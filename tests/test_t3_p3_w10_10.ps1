@@ -3,15 +3,48 @@
 # entries against deterministic Unity/packet doubles. No game or disk outputs.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$transport = Get-Content -Raw (Join-Path $root 'src/Networking/EtgMultiplayerDemonWallDeathTransport.cs')
-$binding = Get-Content -Raw (Join-Path $root 'src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerDemonWallDeathHostBinding.cs')
-$replay = Get-Content -Raw (Join-Path $root 'src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerDemonWallDeathReplay.cs')
-if ($transport.Contains('partial class EtgMultiplayerPlugin')) { throw 'Plugin partial remains in transport' }
-$bind = $binding.Substring($binding.IndexOf('namespace EtgMultiplayer'))
-$bind = $bind.Substring(0,$bind.IndexOf('        // Cache census'))
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+$parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion('CSharp5')
+function Namespace1010($path,[switch]$NoPluginPartial) {
+    $source = [IO.File]::ReadAllText((Join-Path $root $path))
+    if ($NoPluginPartial -and $source.Contains('partial class EtgMultiplayerPlugin')) { throw 'Plugin partial remains in transport' }
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$parse)
+    if ($tree.GetRoot().ContainsDiagnostics) { throw ($tree.GetDiagnostics() -join [Environment]::NewLine) }
+    $ns = @($tree.GetRoot().Members | Where-Object { $_.Name.ToString() -ceq 'EtgMultiplayer' })
+    if ($ns.Count -ne 1) { throw "Missing or ambiguous EtgMultiplayer namespace in $path" }
+    $ns[0]
+}
+function Member1010($owner,$name) {
+    $found = @($owner.Members | Where-Object {
+        $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+    })
+    if ($found.Count -ne 1) { throw "Missing or ambiguous member: $name" }
+    $found[0]
+}
+$leaf = 'src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerDemonWallDeath'
+$transport = Namespace1010 'src/Networking/EtgMultiplayerDemonWallDeathTransport.cs' -NoPluginPartial
+$units = @($transport; Namespace1010 ($leaf+'HostBinding.cs'); Namespace1010 ($leaf+'Host.cs'); Namespace1010 ($leaf+'Replay.cs'))
+$owner = Member1010 (Namespace1010 'src/Presentation/EtgMultiplayerCorpsePresentation.cs') EtgMultiplayerPlugin
+$members = @($owner.Members | Where-Object {
+    $null -ne $_.ExplicitInterfaceSpecifier -and $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'DemonWallDeathTransport.IHost'
+})
+foreach ($name in 'ReadDemonWallReplica','HandleDemonWallDeath','TryRetainDemonWallDeath','TickDemonWallDeathStreams',
+    'ClearDemonWallDeathStreams','DemonWallDeathHostState','demonWallDeathHostState') {
+    $members += Member1010 $owner $name
+}
+$nl = [Environment]::NewLine
+# Preserve the production class's interface and per-instance holder. Compile the
+# complete binding (including its real sender), not a replacement receiver.
+$bind = 'namespace EtgMultiplayer {' + $owner.ToString().Substring(0,$owner.OpenBraceToken.SpanStart-$owner.SpanStart+1) +
+    $nl + (($members | ForEach-Object ToString) -join $nl) + $nl
+$net = Namespace1010 'src/Networking/EtgMultiplayerTransport.cs'
+$deps = @((Member1010 $net PeerHandle); (Member1010 $net SendResult);
+    (Member1010 (Namespace1010 'src/Runtime/EtgMultiplayerWorkScheduler.cs') FrameWorkGovernor))
 $stubs = @'
 using System;
 using System.Collections.Generic;
+using System.Net;
+using System.Text;
 using UnityEngine;
 namespace UnityEngine {
     public class Object { public bool destroyed; public static void Destroy(Object item) { item.destroyed=true; } }
@@ -36,9 +69,12 @@ namespace Dungeonator {
 public class Player {public Dungeonator.RoomHandler CurrentRoom;}
 public class GameManager {public static GameManager Instance; public bool IsLoadingLevel; public Dungeonator.Dungeon Dungeon; public Player PrimaryPlayer;}
 namespace EtgMultiplayer {
-    public static class DemonWallDeathSampler { public const string Guid="wall"; }
+    public static class DemonWallDeathSampler { public const string Guid="wall"; public class Frame {} public struct SpriteState {} }
     public static class DemonWallDeathWire {
         public class Frame { public bool Ended; public uint Sequence; }
+        // This receiver suite never encodes a sender frame.
+        public static bool Capture(ushort id,uint seq,DemonWallDeathSampler.Frame sample,Func<int,DemonWallDeathSampler.SpriteState,uint> key,out Frame f){throw new InvalidOperationException("unexpected send capture");}
+        public static byte[] Encode(Frame f,byte rev){throw new InvalidOperationException("unexpected send encoding");}
         public static bool Finite(float x){return !float.IsNaN(x) && !float.IsInfinity(x);}
         public static bool Validate(byte[] p,byte rev){return p!=null && p.Length==4 && p[0]==rev;}
         public static ushort EnemyOf(byte[] p){return p[1];} public static uint SequenceOf(byte[] p){return p[2];}
@@ -54,6 +90,7 @@ namespace EtgMultiplayer {
 }
 '@
 $fixture = @'
+        private sealed class DemonWallDeathCapture {} // Opaque sender state; never populated on this receive path.
         private bool IsClient=true,sessionStarted=true;
         private uint sessionEpoch=1; private System.Guid wireSessionId=System.Guid.NewGuid();
         private int myFloor=1; private const byte ProtocolRevision=7;
@@ -91,7 +128,8 @@ $fixture = @'
     }
 }
 '@
-$code = $stubs + [Environment]::NewLine + $transport.Substring($transport.IndexOf('namespace EtgMultiplayer')) + [Environment]::NewLine + $replay.Substring($replay.IndexOf('namespace EtgMultiplayer')) + [Environment]::NewLine + $bind + $fixture
+$code = $stubs + $nl + (($units | ForEach-Object ToString) -join $nl) + $nl +
+    'namespace EtgMultiplayer {' + $nl + (($deps | ForEach-Object ToString) -join $nl) + '}' + $nl + $bind + $fixture
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/warn:0'
 $count = [EtgMultiplayer.EtgMultiplayerPlugin]::TestW1010()
 "W10-10 PASS: $count runtime checks; production receiver, replay and plugin entries compiled under C# 5."

@@ -2,172 +2,172 @@ using System;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
-    {
-        private static class PacketCombat
-        {
-            internal static bool TryValidate(byte[] data, int offset, int length, byte opcode,
-                PacketEntry entry, out bool valid)
-            {
-                switch (opcode)
-                {
-                    case ProjectileDescriptorWire.MsgEnemyTerminalDefinition:
-                        ushort owner;
-                        uint catalog, fingerprint;
-                        ProjectileDescriptorWire.DescriptorError descriptorError;
-                        valid = ProjectileDescriptorWire.ValidateTerminalDefinitionRange(data, offset, length,
-                            ProtocolRevision, out owner, out catalog, out fingerprint, out descriptorError);
-                        return true;
-                    case ProjectileDescriptorCatalog.MsgTemplateCatalogRequest:
-                        valid = length == ProjectileDescriptorCatalog.RequestSize && data[offset + 5] == ProtocolRevision;
-                        return true;
-                    case ProjectileDescriptorCatalog.MsgTemplateCatalog:
-                        valid = ProjectileDescriptorCatalog.ValidateCatalogShape(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MsgEnemyHit:
-                        valid = IsCompleteEnemyHit(data, offset, length);
-                        return true;
-                    case MsgEnemyHitAck:
-                    case MsgProjectileContact:
-                    case MsgProjectileContactAck:
-                        valid = length >= PacketSize;
-                        return true;
-                    case InstantSlowWire.Message:
-                        valid = InstantSlowWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MsgBlackHoleState:
-                    case MsgBlackHoleEnd:
-                        valid = BlackHolePresentationWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    // Packed 0x30/0x77 are admitted only by the world envelope, never here.
-                    case MsgProjectileSnapshot:
-                        valid = ShotRecordLayout.IsCompleteProjectileAt(data, offset, length);
-                        return true;
-                    case MsgProjectileRemove:
-                        valid = IsCompleteProjectileRemoveRange(data, offset, length);
-                        return true;
-                    case MsgInstantSingleVisual:
-                        valid = InstantSingleVisualWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    // Shape must decline both: envelope preparation owns 0x39 and borrows 0x3A.
-                    case WireProtocol.MsgEnemyHitBatch:
-                        if (entry == PacketEntry.Shape) break;
-                        valid = ValidateEnemyHitBatchPacket(PacketInput.Exact(data, offset, length));
-                        return true;
-                    case WireProtocol.MsgEnemyHitBatchAck:
-                        if (entry == PacketEntry.Shape) break;
-                        valid = ValidateEnemyHitBatchAckRange(data, offset, length);
-                        return true;
-                    case CompatAttachedVfxWire.Message:
-                        valid = CompatAttachedVfxWire.ValidateRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MsgCompatProjectileImpactVfx:
-                        CompatProjectileImpactVfxEvent impact;
-                        valid = CompatProjectileImpactVfxWire.TryReadRange(data, offset, length, ProtocolRevision, out impact);
-                        return true;
-                    case CompatExploderVfxWire.Message:
-                        CompatExploderVfxWire.Frame explosion;
-                        valid = CompatExploderVfxWire.TryReadRange(data, offset, length, ProtocolRevision, out explosion);
-                        return true;
-                    case MsgCompatPersistentVisual:
-                        valid = CompatPersistentVisualWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case CompatWorldPointVfxWire.Message:
-                        valid = CompatWorldPointVfxWire.ValidateRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case ProjectileDestroyAudioWire.Message:
-                        valid = ProjectileDestroyAudioWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case BigShotgunWire.Message:
-                        valid = BigShotgunWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MsgRocketState:
-                    case MsgRocketEnd:
-                        valid = IsCompleteRocketPacketSlice(PacketInput.Slice(data, offset, length));
-                        return true;
-                    case MsgRocketAck:
-                        valid = length == PacketSize;
-                        return true;
-                    case MsgPlayerShots:
-                    case MsgPlayerShotEnds:
-                        valid = IsCompletePlayerShotPacket(data, opcode == MsgPlayerShotEnds, offset, length);
-                        return true;
-                    case MsgPlayerMesh:
-                        valid = IsCompletePlayerMeshSlice(PacketInput.Slice(data, offset, length));
-                        return true;
-                    case MsgPlayerMeshEnds:
-                        int count = data[offset + 6];
-                        valid = count > 0 && count <= 240 && data[offset + 7] == ProtocolRevision && length == 8 + count * 4;
-                        return true;
-                    case MsgBlankUsed:
-                        valid = length >= BlankDatagramSize && data[offset + 7] == ProtocolRevision
-                            && length == Math.Max(BlankDatagramSize,
-                                BlankCapabilityIdsOffset + data[offset + BlankCapabilityCountOffset] * 4);
-                        return true;
-                    case MsgBlankAck:
-                        valid = length == 16 && data[offset + 7] == ProtocolRevision && data[offset + 6] <= 2;
-                        return true;
-                    case EnemyLaserWire.MsgEnemyLaser:
-                        valid = EnemyLaserWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case DaggerReticleWire.Message:
-                        valid = DaggerReticleWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MimicBeamWire.Message:
-                        // Whole decodes a frame; even an exact-array Slice only validates a fragment.
-                        valid = entry == PacketEntry.Whole
-                            ? MimicBeamWire.Valid(PacketInput.Exact(data, offset, length), ProtocolRevision)
-                            : MimicBeamWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case AuthoredAudioDeliveryWire.Message:
-                    case AuthoredAudioDeliveryWire.AckMessage:
-                        valid = AuthoredAudioDeliveryWire.Validate(data, offset, length, ProtocolRevision);
-                        return true;
-                    case ProjectileReflectionTransportWire.Message:
-                        valid = ProjectileReflectionTransportWire.Validate(data, offset, length);
-                        return true;
-                    case GhostShotWire.MsgGhostShotIntent:
-                    case GhostShotWire.MsgGhostShotState:
-                    case GhostShotWire.MsgGhostShotEnd:
-                        valid = GhostShotWire.ValidateShapeSlice(PacketInput.Slice(data, offset, length), ProtocolRevision);
-                        return true;
-                    case ChallengeFriendlyFireWire.Message:
-                        valid = ChallengeFriendlyFireWire.IsCompleteSlice(PacketInput.Slice(data, offset, length),
-                            Magic, ProtocolRevision);
-                        return true;
-                    case MsgBlankBossCap:
-                        valid = length == WireProtocol.BlankBossCapPacketSize && data[offset + 7] == ProtocolRevision
-                            && data[offset + 5] == 0 && data[offset + 6] == 0;
-                        return true;
-                }
-                valid = false;
-                return false;
-            }
+    using Port = EtgMultiplayerPlugin.CombatPacketAccess;
 
-            private static bool IsCompleteEnemyHit(byte[] data, int offset, int length)
+    // The caller has already checked the common header and range.
+    internal static class CombatPacketRules
+    {
+        internal static bool TryValidate(byte[] data, int offset, int length, byte opcode,
+            bool whole, bool shape, out bool valid)
+        {
+            switch (opcode)
             {
-                if (length < 32) return false;
-                PacketSlice packet = PacketInput.Slice(data, offset, length);
-                switch (packet[6] & 0xFC)
-                {
-                    case EnemyHitInstantSingle:
-                        return length == 36 && IsFinite(packet.ReadSingle(32));
-                    case EnemyHitBlackHoleNova:
-                    case EnemyHitNativeBlueGuon:
-                        return length == 32;
-                    case EnemyHitWolf:
-                        return length == 32 || (length == 52 && packet[32] == 8
-                            && packet[33] == 0 && packet[34] == 0 && packet[35] == 0);
-                    case EnemyHitNativePlayerExplosion:
-                        return length == 32 || (length == 52 && packet[32] == 1
-                            && FreezeHitPacketValid(data, offset, length));
-                    case EnemyHitFreeze:
-                        return FreezeHitPacketValid(data, offset, length);
-                    case EnemyHitDevolver:
-                        return length >= 48 && length <= WireProtocol.MaxInnerPayload && (length - 32) % 16 == 0;
-                    default:
-                        return (packet[6] & EnemyHitNativePlayerSword) == 0 || length >= 36;
-                }
+                case ProjectileDescriptorWire.MsgEnemyTerminalDefinition:
+                    ushort owner;
+                    uint catalog, fingerprint;
+                    ProjectileDescriptorWire.DescriptorError descriptorError;
+                    valid = ProjectileDescriptorWire.ValidateTerminalDefinitionRange(data, offset, length,
+                        WireProtocol.Revision, out owner, out catalog, out fingerprint, out descriptorError);
+                    return true;
+                case ProjectileDescriptorCatalog.MsgTemplateCatalogRequest:
+                    valid = length == ProjectileDescriptorCatalog.RequestSize && data[offset + 5] == WireProtocol.Revision;
+                    return true;
+                case ProjectileDescriptorCatalog.MsgTemplateCatalog:
+                    valid = ProjectileDescriptorCatalog.ValidateCatalogShape(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case Port.MsgEnemyHit:
+                    valid = IsCompleteEnemyHit(data, offset, length);
+                    return true;
+                case Port.MsgEnemyHitAck:
+                case Port.MsgProjectileContact:
+                case Port.MsgProjectileContactAck:
+                    valid = length >= Port.PacketSize;
+                    return true;
+                case InstantSlowWire.Message:
+                    valid = InstantSlowWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case BlackHolePresentationWire.StateMessage:
+                case BlackHolePresentationWire.EndMessage:
+                    valid = BlackHolePresentationWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                // Packed 0x30/0x77 are admitted only by the world envelope, never here.
+                case Port.MsgProjectileSnapshot:
+                    valid = ShotRecordLayout.IsCompleteProjectileAt(data, offset, length);
+                    return true;
+                case Port.MsgProjectileRemove:
+                    valid = Port.ProjectileRemove(data, offset, length);
+                    return true;
+                case InstantSingleVisualWire.Message:
+                    valid = InstantSingleVisualWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                // Shape must decline both: envelope preparation owns 0x39 and borrows 0x3A.
+                case WireProtocol.MsgEnemyHitBatch:
+                    if (shape) break;
+                    valid = Port.HitBatch(PacketInput.Exact(data, offset, length));
+                    return true;
+                case WireProtocol.MsgEnemyHitBatchAck:
+                    if (shape) break;
+                    valid = Port.HitBatchAck(data, offset, length);
+                    return true;
+                case CompatAttachedVfxWire.Message:
+                    valid = CompatAttachedVfxWire.ValidateRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case CompatProjectileImpactVfxWire.Message:
+                    CompatProjectileImpactVfxEvent impact;
+                    valid = CompatProjectileImpactVfxWire.TryReadRange(data, offset, length, WireProtocol.Revision, out impact);
+                    return true;
+                case CompatExploderVfxWire.Message:
+                    CompatExploderVfxWire.Frame explosion;
+                    valid = CompatExploderVfxWire.TryReadRange(data, offset, length, WireProtocol.Revision, out explosion);
+                    return true;
+                case CompatPersistentVisualWire.Message:
+                    valid = CompatPersistentVisualWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case CompatWorldPointVfxWire.Message:
+                    valid = CompatWorldPointVfxWire.ValidateRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case ProjectileDestroyAudioWire.Message:
+                    valid = ProjectileDestroyAudioWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case BigShotgunWire.Message:
+                    valid = BigShotgunWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case Port.MsgRocketState:
+                case Port.MsgRocketEnd:
+                    valid = Port.Rocket(PacketInput.Slice(data, offset, length));
+                    return true;
+                case Port.MsgRocketAck:
+                    valid = length == Port.PacketSize;
+                    return true;
+                case Port.MsgPlayerShots:
+                case Port.MsgPlayerShotEnds:
+                    valid = Port.PlayerShots(data, opcode == Port.MsgPlayerShotEnds, offset, length);
+                    return true;
+                case Port.MsgPlayerMesh:
+                    valid = Port.PlayerMesh(PacketInput.Slice(data, offset, length));
+                    return true;
+                case Port.MsgPlayerMeshEnds:
+                    int count = data[offset + 6];
+                    valid = count > 0 && count <= 240 && data[offset + 7] == WireProtocol.Revision && length == 8 + count * 4;
+                    return true;
+                case Port.MsgBlankUsed:
+                    valid = length >= Port.BlankDatagramSize && data[offset + 7] == WireProtocol.Revision
+                        && length == Math.Max(Port.BlankDatagramSize,
+                            Port.BlankCapabilityIdsOffset + data[offset + Port.BlankCapabilityCountOffset] * 4);
+                    return true;
+                case Port.MsgBlankAck:
+                    valid = length == 16 && data[offset + 7] == WireProtocol.Revision && data[offset + 6] <= 2;
+                    return true;
+                case EnemyLaserWire.MsgEnemyLaser:
+                    valid = EnemyLaserWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case DaggerReticleWire.Message:
+                    valid = DaggerReticleWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case MimicBeamWire.Message:
+                    // Whole decodes a frame; even an exact-array Slice only validates a fragment.
+                    valid = whole
+                        ? MimicBeamWire.Valid(PacketInput.Exact(data, offset, length), WireProtocol.Revision)
+                        : MimicBeamWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case AuthoredAudioDeliveryWire.Message:
+                case AuthoredAudioDeliveryWire.AckMessage:
+                    valid = AuthoredAudioDeliveryWire.Validate(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case ProjectileReflectionTransportWire.Message:
+                    valid = ProjectileReflectionTransportWire.Validate(data, offset, length);
+                    return true;
+                case GhostShotWire.MsgGhostShotIntent:
+                case GhostShotWire.MsgGhostShotState:
+                case GhostShotWire.MsgGhostShotEnd:
+                    valid = GhostShotWire.ValidateShapeSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
+                    return true;
+                case ChallengeFriendlyFireWire.Message:
+                    valid = ChallengeFriendlyFireWire.IsCompleteSlice(PacketInput.Slice(data, offset, length),
+                        Port.Magic, WireProtocol.Revision);
+                    return true;
+                case WireProtocol.MsgBlankBossCap:
+                    valid = length == WireProtocol.BlankBossCapPacketSize && data[offset + 7] == WireProtocol.Revision
+                        && data[offset + 5] == 0 && data[offset + 6] == 0;
+                    return true;
+            }
+            valid = false;
+            return false;
+        }
+
+        private static bool IsCompleteEnemyHit(byte[] data, int offset, int length)
+        {
+            if (length < 32) return false;
+            PacketSlice packet = PacketInput.Slice(data, offset, length);
+            switch (packet[6] & 0xFC)
+            {
+                case Port.EnemyHitInstantSingle:
+                    return length == 36 && Port.Finite(packet.ReadSingle(32));
+                case Port.EnemyHitBlackHoleNova:
+                case Port.EnemyHitNativeBlueGuon:
+                    return length == 32;
+                case Port.EnemyHitWolf:
+                    return length == 32 || (length == 52 && packet[32] == 8
+                        && packet[33] == 0 && packet[34] == 0 && packet[35] == 0);
+                case Port.EnemyHitNativePlayerExplosion:
+                    return length == 32 || (length == 52 && packet[32] == 1
+                        && Port.FreezeHit(data, offset, length));
+                case Port.EnemyHitFreeze:
+                    return Port.FreezeHit(data, offset, length);
+                case Port.EnemyHitDevolver:
+                    return length >= 48 && length <= WireProtocol.MaxInnerPayload && (length - 32) % 16 == 0;
+                default:
+                    return (packet[6] & Port.EnemyHitNativePlayerSword) == 0 || length >= 36;
             }
         }
     }

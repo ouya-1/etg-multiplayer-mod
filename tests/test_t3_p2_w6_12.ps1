@@ -75,12 +75,44 @@ public static class W612 {
  public static int Fields(TypeDeclarationSyntax p){return p.Members.OfType<FieldDeclarationSyntax>().Where(f=>!f.Modifiers.Any(SyntaxKind.StaticKeyword)&&!f.Modifiers.Any(SyntaxKind.ConstKeyword)).Sum(f=>f.Declaration.Variables.Count);}
  public static int PluginFields(SyntaxNode r){return r.DescendantNodes().OfType<ClassDeclarationSyntax>().Where(c=>c.Identifier.ValueText=="EtgMultiplayerPlugin").Sum(c=>Fields(c));}
  public static string Project(TypeDeclarationSyntax p,string[] names){return String.Join("\n",names.Select(n=>M(p,n).ToString()));}
- public static string Host(TypeDeclarationSyntax p){
-  var m=M(p,"TryRolloverHostCoins"); var ss=m.Body.Statements;
-  Need(Tok(ss[0]).Contains("||coinBaselineSnapshots.AtSequenceLimit||currencyState.worldCoins.Count>1024)returnfalse;"),"rollover cap");
-  int i=Array.FindIndex(ss.Select(Tok).ToArray(),s=>s.StartsWith("byte[]payload=BuildCoinBaseline("));
-  Need(i>0&&Tok(ss[i+1])=="if(!CoinBaselineWire.ValidPayload(payload))returnfalse;"&&Tok(ss[i+2]).Contains("newCoinBaselineWire.Snapshot(payload,coinBaselineSnapshots.PreparedSequence,hostFloorCounter,revision-1)")&&Tok(ss[i+3])=="currencyState.coinTerminals.InstallPreparedBaseline(replacement);"&&Tok(ss[i+4])=="coinNamespaceInstall.CommitPreparedHostRollover();"&&Tok(ss[i+5])=="coinBaselineSnapshots.CommitNextSequence();","host order");
-  return String.Join("\n",ss.Skip(i).Take(6).Select(s=>s.ToString()))+"\nreturn true;";
+ public static MemberDeclarationSyntax Member(TypeDeclarationSyntax p,string name){
+  return p.Members.Single(m=>{
+   var field=m as FieldDeclarationSyntax; if(field!=null)return field.Declaration.Variables.Any(v=>v.Identifier.ValueText==name);
+   var method=m as MethodDeclarationSyntax; if(method!=null)return method.Identifier.ValueText==name;
+   var prop=m as PropertyDeclarationSyntax; if(prop!=null)return prop.Identifier.ValueText==name;
+   var type=m as TypeDeclarationSyntax; if(type!=null)return type.Identifier.ValueText==name;
+   var ctor=m as ConstructorDeclarationSyntax; return ctor!=null&&ctor.Identifier.ValueText==name;
+  });
+ }
+ // Keep the real rollover method, its complete port path and the source type headers;
+ // grant/ACK methods on the same interface are unrelated to the snapshot contract.
+ static readonly string[] rollover={"RolloverReady","WithinLimits","Prepare","Build","PreparedSequence","Floor","Install","CommitSequence","Reconcile","ClearDeliveries","Register"};
+ static string Shape(TypeDeclarationSyntax t,IEnumerable<string> members){
+  return t.ToString().Substring(0,t.OpenBraceToken.SpanStart-t.SpanStart+1)+"\n"+String.Join("\n",members)+"\n}";
+ }
+ public static string RolloverCore(TypeDeclarationSyntax c){
+  var api=(InterfaceDeclarationSyntax)Member(c,"IPort");
+  return Shape(c,new[]{Member(c,"coinNamespace").ToString(),Member(c,"Active").ToString(),
+   M(c,"CommitPreparedHostRollover").ToString(),Shape(api,rollover.Select(n=>Member(api,n).ToString())),M(c,"TryRollover").ToString()});
+ }
+ public static string RolloverPort(TypeDeclarationSyntax p){
+  return Shape(p,new[]{"owner","source","CoinNamespacePort"}.Concat(rollover).Select(n=>Member(p,n).ToString()));
+ }
+ public static void VerifyHost(TypeDeclarationSyntax c,TypeDeclarationSyntax owner,TypeDeclarationSyntax port){
+  Need(Tok(M(owner,"TryRolloverHostCoins").Body)=="{returncoinNamespaceInstall.TryRollover(newCoinNamespacePort(this,null));}"&&
+   Tok(port.BaseList)==":CoinNamespaceInstallCore.IPort","rollover route");
+  var ss=M(c,"TryRollover").Body.Statements;
+  Need(Tok(ss[0])=="if(!port.RolloverReady||Active==ulong.MaxValue||!port.WithinLimits)returnfalse;"&&
+   Tok(Member(port,"WithinLimits"))=="publicboolWithinLimits{get{return!owner.coinBaselineSnapshots.AtSequenceLimit&&owner.currencyState.worldCoins.Count<=1024;}}","rollover cap");
+  int i=Array.FindIndex(ss.Select(Tok).ToArray(),s=>s=="byte[]payload=port.Build(replacement,Active+1);");
+  Need(i>0&&Tok(ss[i+1])=="if(!CoinBaselineWire.ValidPayload(payload))returnfalse;"&&
+   Tok(ss[i+2]).Contains("newCoinBaselineWire.Snapshot(payload,port.PreparedSequence,port.Floor,revision-1)")&&
+   Tok(ss[i+3])=="port.Install(replacement);"&&Tok(ss[i+4])=="CommitPreparedHostRollover();"&&Tok(ss[i+5])=="port.CommitSequence();","host order");
+  Need(Tok(M(port,"Build").Body)=="{returnowner.BuildCoinBaseline(replacement,generation);}"&&
+   Tok(Member(port,"PreparedSequence"))=="publiculongPreparedSequence{get{returnowner.coinBaselineSnapshots.PreparedSequence;}}"&&
+   Tok(Member(port,"Floor"))=="publicintFloor{get{returnowner.hostFloorCounter;}}"&&
+   Tok(M(port,"Install").Body)=="{owner.currencyState.coinTerminals.InstallPreparedBaseline(replacement);}"&&
+   Tok(M(port,"CommitSequence").Body)=="{owner.coinBaselineSnapshots.CommitNextSequence();}","host port bindings");
  }
  public static string Clear(TypeDeclarationSyntax p){
   var i=M(p,"ClearWorldCoins").Body.Statements.OfType<IfStatementSyntax>().Single(s=>s.Condition.ToString()=="hosting"&&s.Else!=null);
@@ -126,12 +158,22 @@ foreach($f in $files){
  try{$tree=[W612]::Parse($s);[W612]::Audit($tree,$coreFile,$holderFile)}catch{throw "$r : $_"}
  if($coreFile){$corePluginFields=[W612]::PluginFields($tree);$parts[$f.Name]=$tree.Members[0].Members[0]}
  elseif($transferFile){$transferTree=$tree; $pump=[W612]::Pump($tree)}
- elseif($holderFile -or ($r.StartsWith($economy) -and $f.Name -cin @('EtgMultiplayerCoinNamespace.cs','EtgMultiplayerCurrency.cs'))){$parts[$f.Name]=[W612]::Plugin($tree)}
+ elseif($r -ceq ($economy+'EtgMultiplayerCoinNamespace.cs')){
+  $ns=$tree.Members[0];$n=$ns.Members[0];$nsPluginFields=[W612]::PluginFields($tree)
+  if($tree.Members.Count -ne 1 -or $ns.Name.ToString() -cne 'EtgMultiplayer' -or $ns.Members.Count -ne 1 -or
+     $n.Identifier.ValueText -cne 'CoinNamespaceInstallCore' -or $n.Modifiers.ToString() -cne 'internal sealed'){throw 'expected standalone CoinNamespaceInstallCore'}
+ }
+ elseif($r -ceq 'Gameplay/ItemsAndOther/Loot/EtgMultiplayerPersonalLootDedup.cs'){$nsOwner=[W612]::Plugin($tree)}
+ elseif($holderFile -or $r -ceq ($economy+'EtgMultiplayerCurrency.cs')){$parts[$f.Name]=[W612]::Plugin($tree)}
 }
 if([W612]::owners -ne 1 -or [W612]::holders -ne 1 -or ([W612]::writes -join '/') -ne '2/2' -or [W612]::innerWrites -ne 4){throw 'wrong owner/write counts'}
 $bad=@('coinBaselineSequence=9;','++p.coinBaselineSequence;','F(ref p.coinBaselineSequence);','F(out pendingCoinSnapshot);','x.pendingCoinSnapshot.seenChunks[0]=false;','F(coinBaselineSnapshots);','coinBaselineSnapshots.PreparedSequence++;','F(coinBaselineSnapshots.ReleasePending);','p.\u0070endingCoinSnapshot=null;')
 foreach($m in $bad){try{[W612]::Audit([W612]::Parse("class Bad{void M(){$m}}"),$false,$false)}catch{if($_.Exception.GetBaseException().Message.StartsWith('ownership:')){continue};throw};throw "undetected: $m"}
-$t=$parts['EtgMultiplayerNpcTradeNetwork.cs'];$n=$parts['EtgMultiplayerCoinNamespace.cs'];$u=$parts['EtgMultiplayerCurrency.cs'];$c=$parts['EtgMultiplayerCoinBaselineSnapshotStateCore.cs']
+$t=$parts['EtgMultiplayerNpcTradeNetwork.cs'];$u=$parts['EtgMultiplayerCurrency.cs'];$c=$parts['EtgMultiplayerCoinBaselineSnapshotStateCore.cs']
+$nsPort=[W612]::Member($nsOwner,'CoinNamespacePort')
+[W612]::VerifyHost($n,$nsOwner,$nsPort)
+$nsCore=[W612]::RolloverCore($n);$nsPortSource=[W612]::RolloverPort($nsPort)
+$nsHolder=[W612]::Member($nsOwner,'coinNamespaceInstall');$nsRoute=[W612]::M($nsOwner,'TryRolloverHostCoins')
 [W612]::VerifyTransfer($t,$pump)
 $stateNames='coinBaselineSnapshots','coinBaselineDeliveries','coinBaselineReceiver','coinSnapshotApplying','coinSnapshotRevisionBoundary'
 $holder=($t.Members | Where-Object {$_.Declaration.Variables.Identifier.ValueText | Where-Object {$_ -cin $stateNames}} | ForEach-Object ToString) -join [char]10
@@ -139,9 +181,9 @@ if (($holder -split ';').Count -ne 6) { throw 'Expected five projected transfer 
 $port=[W612]::Port($t)
 $pumpImports=($transferTree.Usings | ForEach-Object ToString) -join [char]10
 $pumpUnit=$transferTree.Members[0].ToString()
-$coinConsts=($u.Members | Where-Object {$_.Declaration.Variables.Identifier.ValueText -cin 'CoinPhaseGrounded','CoinBaselineRequestSeconds'} | ForEach-Object ToString) -join [char]10
+$coinConsts=($u.Members | Where-Object {$_.Declaration.Variables.Identifier.ValueText | Where-Object {$_ -cin 'CoinPhaseGrounded','CoinPhaseExpired','CoinBaselineRequestSeconds'}} | ForEach-Object ToString) -join [char]10
 $queue=[W612]::Project($t,[string[]]@('MatchesCoinBaselineSnapshot','BeginOrKeepCoinBaselineSnapshot','QueueCoinBaseline','TickCoinBaselineRecovery','ApplyPendingCoinSnapshot','ResetCoinBaselineTransfers'))
-$hostSteps=[W612]::Host($n);$clean=[W612]::Clear($u)
+$clean=[W612]::Clear($u)
 $delivery=($t.Members|Where-Object {$_.Kind() -eq 'ClassDeclaration' -and $_.Identifier.ValueText -ceq 'CoinBaselineDelivery'}).ToString()
 $fixture=@"
 using System.Reflection;
@@ -167,7 +209,11 @@ class CoinTerminalLedger{internal class Record{internal uint CoinId,Revision;int
  internal bool AtCapacity { get { return false; } }
  internal Dictionary<uint,Record> SnapshotRecords(){return new Dictionary<uint,Record>();}
  internal void CompactBehindCut(uint revision){throw new InvalidOperationException("empty ledger cannot compact");}
- internal Action AtInstall;internal void InstallPreparedBaseline(object p){AtInstall();}}
+ internal bool RevisionExhausted;
+ internal static CoinTerminalLedger CreateNamespace(){return new CoinTerminalLedger();}
+ internal bool MarkGrounded(uint id,uint revision){throw new InvalidOperationException("unexpected grounded coin");}
+ internal uint RevisionOf(uint id){throw new InvalidOperationException("unexpected coin revision lookup");}
+ internal Action AtInstall;internal void InstallPreparedBaseline(CoinTerminalLedger p){AtInstall();}}
 class Progress{internal float CoinBaselineRequestAt;internal Action OnReset;internal void ResetBaselineRequest(){OnReset();}
  internal void DeferBaselineRequest(float now){CoinBaselineRequestAt=now;}}
 class EtgMultiplayerCurrencyState{
@@ -175,16 +221,23 @@ class EtgMultiplayerCurrencyState{
  internal CoinTerminalLedger coinTerminals=new CoinTerminalLedger();
  internal Progress coinIncomeProgress=new Progress();internal bool incomeBaselineInstalled;
  internal Dictionary<uint,EtgMultiplayerPlugin.WorldCoin> worldCoins=new Dictionary<uint,EtgMultiplayerPlugin.WorldCoin>();
+ internal List<EtgMultiplayerPlugin.CoinFlight> coinFlights=new List<EtgMultiplayerPlugin.CoinFlight>();
+ internal List<int> coinRemoveResends=new List<int>(),coinClaims=new List<int>();
+ internal Dictionary<int,EtgMultiplayerPlugin.AnnounceWindow> announceWindows=new Dictionary<int,EtgMultiplayerPlugin.AnnounceWindow>();
+ internal List<uint> announcePruneScratch=new List<uint>();
  internal void InvalidatePair(){incomeBaselineInstalled=false;}
 }
 $c
+$nsCore
 public partial class EtgMultiplayerPlugin{
 $coinConsts
 $holder
 $delivery
 $port
 $queue
-bool HostCommit(object replacement,uint revision){$hostSteps}
+$nsHolder
+$nsRoute
+$nsPortSource
 void ClientClear()$clean
 internal class Handle{internal bool IsValid=true;}
 internal class Peer{internal int assignedSlot=1;internal Guid incarnationId=Guid.NewGuid();internal Handle handle=new Handle();}
@@ -192,14 +245,21 @@ internal class WorldCoin {
  internal uint coinId,revision;internal byte phase;internal int floor;internal Pose position;
  internal struct Pose{internal float x,y;}
 }
-class NamespaceState{internal ulong Active=1;internal Action Before;internal void CommitPreparedHostRollover(){Before();Active++;}}
+internal class CoinFlight{internal WorldCoin coin;}
+internal struct AnnounceReceipt{internal uint CoinId,Revision;}
+internal class AnnounceWindow{internal Dictionary<uint,AnnounceReceipt> Active=new Dictionary<uint,AnnounceReceipt>();}
+void RetireCoinView(WorldCoin coin){throw new InvalidOperationException("unexpected coin retirement");}
 class Readiness{internal bool GameplayAllowed;internal void CancelInstall(string reason){throw new InvalidOperationException("unexpected readiness change");}}
 readonly Readiness recoveryReadiness=new Readiness();
-readonly NamespaceState coinNamespaceInstall=new NamespaceState();readonly EtgMultiplayerCurrencyState currencyState=new EtgMultiplayerCurrencyState();
+readonly EtgMultiplayerCurrencyState currencyState=new EtgMultiplayerCurrencyState();
 Guid wireSessionId=Guid.NewGuid(),branch=Guid.NewGuid();uint sessionEpoch=1,localOriginBinding=1;int myFloor=1,mySlot=1,hostFloorCounter=1;
 bool IsClient=true,sessionStarted=true,hosting=true,ready;byte[] bytes={5};int builds,requests;string reason;Action<byte[]> onApply;Action onWorld;
-int branchReads; Guid IncomeBranch(){branchReads++;return branch;}void TryRolloverHostCoins(){}void WorldCoinReset(){onWorld();}
-Peer FindPeerBySlot(int slot){throw new InvalidOperationException("empty ledger cannot publish a cut");}
+int branchReads; Guid IncomeBranch(){branchReads++;return branch;}void WorldCoinReset(){onWorld();}
+int nextRolloverSeat;
+Peer FindPeerBySlot(int slot){
+ if(nextRolloverSeat==0)throw new InvalidOperationException("empty ledger cannot publish a cut");
+ C(slot==nextRolloverSeat++&&coinNamespaceInstall.Active==2&&Seq()==1,"seat lookup after commits"); return null;
+}
 byte[] WrapRunPacket(byte[] packet){throw new InvalidOperationException("unexpected wire wrapping");}
 SendResult TrySendTo(byte[] packet,Handle handle){throw new InvalidOperationException("unexpected transport send");}
 byte[] BuildCoinBaseline(params object[] args){builds++;return bytes;}bool IncomeApplicationReady(bool v){return ready;}
@@ -229,13 +289,20 @@ void Exercise(){
  BeginOrKeepCoinBaselineSnapshot(7);var old=coinBaselineReceiver;coinSnapshotApplying=true;coinSnapshotRevisionBoundary=8;ResetCoinBaselineTransfers();
  C(Seq()==0&&coinBaselineDeliveries.Count==0&&!ReferenceEquals(old,coinBaselineReceiver)&&a.HasPending&&!coinSnapshotApplying&&coinSnapshotRevisionBoundary==0,"reset receiver/sequence but do not eagerly clear pending");
  TickCoinBaselineRecovery(0);C(!a.HasPending,"replaced receiver expires window");requests=0;
- bool installed=false,ns=false;currencyState.coinTerminals.AtInstall=delegate{C(Seq()==0&&coinNamespaceInstall.Active==1,"install before namespace/id");installed=true;};
- coinNamespaceInstall.Before=delegate{C(installed&&Seq()==0,"namespace before id");ns=true;};
- bytes=null;C(!HostCommit(new object(),3)&&!installed&&Seq()==0,"invalid host snapshot");
- bytes=new byte[]{255};bool caught=false;try{HostCommit(new object(),3);}catch(ApplicationException){caught=true;}C(caught&&!installed&&Seq()==0,"snapshot constructor before commits");
- bytes=new byte[]{5};currencyState.coinTerminals.AtInstall=delegate{throw new ApplicationException("ledger");};caught=false;try{HostCommit(new object(),3);}catch(ApplicationException){caught=true;}C(caught&&!ns&&Seq()==0,"ledger throw before namespace/id");
+ currencyState.coinTerminals.RevisionExhausted=true;
+ bool installed=false;currencyState.coinTerminals.AtInstall=delegate{C(Seq()==0&&coinNamespaceInstall.Active==1,"install before namespace/id");installed=true;};
+ bytes=null;C(!TryRolloverHostCoins()&&!installed&&coinNamespaceInstall.Active==1&&Seq()==0,"invalid host snapshot");
+ bytes=new byte[]{255};bool caught=false;try{TryRolloverHostCoins();}catch(ApplicationException){caught=true;}C(caught&&!installed&&coinNamespaceInstall.Active==1&&Seq()==0,"snapshot constructor before commits");
+ bytes=new byte[]{5};currencyState.coinTerminals.AtInstall=delegate{throw new ApplicationException("ledger");};caught=false;try{TryRolloverHostCoins();}catch(ApplicationException){caught=true;}C(caught&&!installed&&coinNamespaceInstall.Active==1&&Seq()==0,"ledger throw before namespace/id");
+ // On an isolated peer, fault only the sequence commit after ledger installation.
+ // The real namespace must already have advanced, but the saved sequence must not.
+ var order=new EtgMultiplayerPlugin();var saved=order.coinBaselineSnapshots;order.currencyState.coinTerminals.RevisionExhausted=true;
+ FieldInfo snapshotHolder=typeof(EtgMultiplayerPlugin).GetField("coinBaselineSnapshots",BindingFlags.NonPublic|BindingFlags.Instance);
+ order.currencyState.coinTerminals.AtInstall=delegate{C(order.coinNamespaceInstall.Active==1&&order.Seq()==0,"install before namespace/id");snapshotHolder.SetValue(order,null);};
+ caught=false;try{order.TryRolloverHostCoins();}catch(NullReferenceException){caught=snapshotHolder.GetValue(order)==null;}finally{snapshotHolder.SetValue(order,saved);}
+ C(caught&&order.coinNamespaceInstall.Active==2&&order.Seq()==0,"namespace before id");
  currencyState.coinTerminals.AtInstall=delegate{C(coinNamespaceInstall.Active==1&&Seq()==0,"live ledger before commits");installed=true;};
- C(HostCommit(new object(),3)&&installed&&ns&&coinNamespaceInstall.Active==2&&Seq()==1,"ordered host commits");
+ nextRolloverSeat=1;C(TryRolloverHostCoins()&&installed&&coinNamespaceInstall.Active==2&&Seq()==1&&nextRolloverSeat==4,"ordered host commits");nextRolloverSeat=0;currencyState.coinTerminals.RevisionExhausted=false;
  BeginOrKeepCoinBaselineSnapshot(7);C(a.HasPending&&!a.HasPayload&&a.MarkNewChunk(Packet(1024)),"out of order first chunk");a.DeferPendingRetry(8);
  BeginOrKeepCoinBaselineSnapshot(7);C(!a.MarkNewChunk(Packet(1024))&&a.MarkNewChunk(Packet(0))&&!a.RetryDue(7.9f)&&a.RetryDue(8),"duplicate keeps timer and bitmap");
  TickCoinBaselineRecovery(7);C(requests==0,"not due");TickCoinBaselineRecovery(8);C(requests==1&&reason=="coin-snapshot-incomplete","retry at boundary");
@@ -251,4 +318,4 @@ void Exercise(){
 "@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649,0414,0219'
 $checks=[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-"PASS #2701 sources=$($files.Count) privateFields=2 holder=1 rawReferences=$([W612]::rawRefs) directWrites(sequence/pending)=$([W612]::writes -join '/') pendingMemberWrites=$([W612]::innerWrites) outsideRawReads/Writes/refOut=0/0/0 mutableEscapes=0 controls=$($bad.Count) strictCSharp5RuntimeChecks=$checks warm8192ReuseBytes=$([EtgMultiplayer.EtgMultiplayerPlugin]::ReuseBytes) pluginFields(Pump/NpcHolder/Namespace/Currency/CoreFile)=$([W612]::Fields($pump))/$([W612]::Fields($t))/$([W612]::Fields($n))/$([W612]::Fields($u))/$corePluginFields"
+"PASS #2701 sources=$($files.Count) privateFields=2 holder=1 rawReferences=$([W612]::rawRefs) directWrites(sequence/pending)=$([W612]::writes -join '/') pendingMemberWrites=$([W612]::innerWrites) outsideRawReads/Writes/refOut=0/0/0 mutableEscapes=0 controls=$($bad.Count) strictCSharp5RuntimeChecks=$checks warm8192ReuseBytes=$([EtgMultiplayer.EtgMultiplayerPlugin]::ReuseBytes) pluginFields(Pump/NpcHolder/Namespace/Currency/CoreFile)=$([W612]::Fields($pump))/$([W612]::Fields($t))/$nsPluginFields/$([W612]::Fields($u))/$corePluginFields"

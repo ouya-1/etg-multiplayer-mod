@@ -5,7 +5,7 @@ namespace EtgMultiplayer
 {
     internal sealed partial class EtgMultiplayerGoopState
     {
-        internal readonly EtgMultiplayerPlugin.GoopCaptureReplayCore Capture = new EtgMultiplayerPlugin.GoopCaptureReplayCore();
+        internal readonly GoopCaptureReplayCore Capture = new GoopCaptureReplayCore();
         internal bool applyingNetworkGoop { get { return Capture.ApplyingNetworkGoop; } }
         internal ulong nextGoopOpId { get { return Capture.NextGoopOpId; } }
         internal ulong goopNextExpectedOpId { get { return Capture.NextExpectedOpId; } }

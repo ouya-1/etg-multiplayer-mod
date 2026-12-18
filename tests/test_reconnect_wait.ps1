@@ -187,6 +187,13 @@ private static bool TryValidatePacketShape(byte[] data,int offset,int length,byt
         # Excluded domains have no selected labels in this narrowly scoped fixture.
         foreach ($id in 'B01','B02','B03','B04','B05','B06') {
             if ($Targets.ContainsKey($id)) { continue }
+            if ($id -ceq 'B03' -and $Index.Compilation.GetTypeByMetadataName('EtgMultiplayer.CombatPacketRules')) {
+                $other = Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.CombatPacketRules' -Kind Method -Name TryValidate -ParameterTypes 'System.Byte[]','System.Int32','System.Int32','System.Byte','System.Boolean','System.Boolean','System.Boolean' -RefKinds None,None,None,None,None,None,Out
+                # As with the other excluded domains, decline all opcodes; use the live signature.
+                if ($other.Node.ReturnType.ToString() -cne 'bool' -or 'internal' -notin $other.Node.Modifiers.ValueText -or 'static' -notin $other.Node.Modifiers.ValueText) { throw 'Expected internal static bool CombatPacketRules.TryValidate' }
+                $pieces += "private static class CombatPacketRules { internal static bool TryValidate$($other.Node.ParameterList){valid=false;return false;} }"
+                continue
+            }
             $other = Get-PacketDomainValidator $Index $id
             $domain = $other.Node.Parent.Identifier.ValueText
             $pieces += "private static class $domain { internal static bool TryValidate(byte[] data,int offset,int length,byte opcode,PacketEntry entry,out bool valid){valid=false;return false;} }"
@@ -297,7 +304,7 @@ $ids = @(
     }
     foreach ($alias in 'rosterRevision','pendingStartSeen','followLoadTimer','localGhostSpeed','activeFloorDifficultyRules') { "P:$type.$alias" }
     foreach ($ownerType in 'HeartbeatIdentityAnnouncementCore','IdentityAnnouncementSequenceCore','MidRunGhostWaitFlagCore',
-        'SettlementDisplayStateCore','CoopRecoveryInteractionCore','HeroSacrificeFlowCore',
+        'SettlementDisplayStateCore','HeroSacrificeFlowCore',
         'FriendshipCookieRevivalLeaseCore','CoopChestRevivalContextCore','BossRevivalInvocationCore') { "T:$type.$ownerType" }
     foreach ($alias in 'localSessionLeftNatively','lastSentIdentity','localMidRunGhostWaiting') { "P:$type.$alias" }
     if (!$legacyLife) {
@@ -343,6 +350,7 @@ $terminalPhase = New-TestProjection -Index $index -Prefix 'internal sealed class
 )
 $shared = New-TestProjection -Index $index -Prefix 'using System.Globalization; using PlayerController = EtgMultiplayer.EtgMultiplayerPlugin.PlayerController;' -Suffix $terminalPhase.Code -MemberIds @(
     'T:EtgMultiplayer.ReconnectWait'
+    'T:EtgMultiplayer.CoopRecoveryInteractionCore'
     'T:EtgMultiplayer.PendingRemoteLeave'
     'T:EtgMultiplayer.IdentityRosterCore'
     'T:EtgMultiplayer.EtgMultiplayerLocalLifeState'

@@ -16,7 +16,14 @@ $labels = foreach ($op in $ops) {
     $row.Name
 }
 $now = New-PacketDomainIndex
-$validator = Get-PacketDomainValidator $now B03
+$combatRules = Get-TestMember -Index $now -Id 'T:EtgMultiplayer.CombatPacketRules'
+$validator = Get-TestMember -Index $now -TypeName 'EtgMultiplayer.CombatPacketRules' -Kind Method -Name TryValidate `
+    -ParameterTypes System.Byte[],System.Int32,System.Int32,System.Byte,System.Boolean,System.Boolean,System.Boolean `
+    -RefKinds None,None,None,None,None,None,Out
+$modifiers = @($validator.Node.Modifiers | ForEach-Object ValueText)
+if ($validator.Node.ReturnType.ToString() -cne 'bool' -or 'internal' -notin $modifiers -or 'static' -notin $modifiers) {
+    throw 'Expected internal static bool CombatPacketRules.TryValidate'
+}
 $actual = @(Get-PacketOuterCases $now $validator)
 if (($actual.Opcode | Sort-Object) -join ',' -cne ($ops -join ',')) { throw 'Wrong PacketCombat ownership' }
 
@@ -54,6 +61,13 @@ function Get-CombatProjection($Index, [bool]$Legacy) {
         'namespace After {'
         $packetInput.Usings
         $packetInput.Source
+        '}'
+        # Both files use the alias Port for different bridges. Preserve its lexical scope.
+        'namespace After {'
+        $combatRules.Node.Parent.Usings.ToString()
+        $combatRules.Source
+        '}'
+        'namespace After {'
     }
     'enum DamageCategory { Unstoppable = 4 }'
     $types = @'
@@ -114,7 +128,7 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         $methods += 'DevolverHitPacketValid','IsCompleteLowEnemyHit','ValidateEnemyHitBatchAckPacket',
             'IsCompleteRocketPacket','IsCompletePlayerMesh'
     } else {
-        $members += "T:$plugin.PacketEntry",$packetInput.BridgeId,"T:$plugin.PacketCombat"
+        $members += "T:$plugin.PacketEntry",$packetInput.BridgeId,"T:$plugin.CombatPacketAccess"
         $members += (Get-PacketEntryMembers $Index).Whole.Id
         $methods += 'IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketCore','TryValidatePacketShape'
     }
@@ -158,7 +172,8 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         @'
         internal static bool Probe(byte[] d, int o, int n, PacketEntry entry, out bool valid)
         {
-            return PacketCombat.TryValidate(d, o, n, d[o + 4], entry, out valid);
+            return CombatPacketRules.TryValidate(d, o, n, d[o + 4],
+                entry == PacketEntry.Whole, entry == PacketEntry.Shape, out valid);
         }
 '@
     }
@@ -540,7 +555,7 @@ $code += @'
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Test-Path -LiteralPath $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
-$scratch = Join-Path (Get-TestInputPlainItem $root).FullName ("etgm-B03-$PID-" + [guid]::NewGuid().ToString('N'))
+$scratch = Join-Path (Get-TestInputPlainItem ([IO.Path]::GetTempPath())).FullName ("etgm-B03-$PID-" + [guid]::NewGuid().ToString('N'))
 $src = Join-Path $scratch 'CombatTest.cs'
 $exe = Join-Path $scratch 'CombatTest.exe'
 $saveTemp, $saveTmp = $env:TEMP, $env:TMP

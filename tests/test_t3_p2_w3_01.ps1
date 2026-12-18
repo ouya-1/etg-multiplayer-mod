@@ -82,7 +82,7 @@ foreach ($f in $files) {
     if ($f.Name -like 'EtgMultiplayerGoop*.cs' -and $root.ContainsDiagnostics) { throw "C#5 syntax: $f" }
     if ($owner) { $core = $unit }
     if ($f.BaseName -eq 'EtgMultiplayerGoopState') {
-        $views = $root.Members[0].Members[0].Members.Where({$_.Identifier.ValueText -in 'goopNextExpectedOpId','nextGoopOpId','applyingNetworkGoop' -or $_.ToString().StartsWith('internal readonly EtgMultiplayerPlugin.GoopCaptureReplayCore Capture')})
+        $views = $root.Members[0].Members[0].Members.Where({$_.Identifier.ValueText -in 'goopNextExpectedOpId','nextGoopOpId','applyingNetworkGoop' -or $_.ToString().StartsWith('internal readonly GoopCaptureReplayCore Capture')})
     }
     if ($f.BaseName -eq 'EtgMultiplayerGoop') {
         $methods = $root.Members[0].Members[0].Members
@@ -101,7 +101,12 @@ function CheckOrder($body,$steps) {
 CheckOrder $floor @('ResetGoopFloods();','ClearGoopCaptureScopes();','Capture.ResetLiveBatch();','Capture.ResetFloorReplay();','Capture.ResetOfferClock();','Capture.ClearDeferredLive();')
 CheckOrder $wire @('Capture.ResetOpIds();','appliedGoopOpIds.Clear();','appliedGoopOpOrder.Clear();','Capture.ResetWireSequences();','Capture.ForgetLiveSequence();')
 if ($floor.Contains('ResetOpIds') -or $views.Count -ne 4) { throw 'Session lifetime or compatibility facades' }
+$apply = [CaptureAudit]::Parse([IO.File]::ReadAllText((Join-Path $dir 'EtgMultiplayerGoopReplayApply.cs')))
+$bridgeNames = 'CanCaptureGoopCell','ShouldObserveGoopPosition','TryReadGoopCaptureRefresh','SetGoopCaptureCellOwner','ObserveGoopCaptureFlood','BuildGoopCaptureDefinitions','NoteGoopCaptureDefinitionsBuilt','BroadcastGoopCaptureDefinitions','SendGoopCaptureDefinitions'
+$bridges = $apply.Members[0].Members[0].Members.Where({$_.Identifier.ValueText -cin $bridgeNames})
+if ($bridges.Count -ne $bridgeNames.Count) { throw 'Incomplete capture bridge projection' }
 $code = @"
+using System.Collections;
 $core
 namespace EtgMultiplayer {
 internal sealed class EtgMultiplayerGoopState {
@@ -111,12 +116,13 @@ internal sealed class EtgMultiplayerGoopState {
     internal readonly List<int> goopPrimitiveBurnEvidence = new List<int>();
     internal long goopDefinitionTablesBuilt;
 }
+internal struct IntVector2 {}
 public class DeadlyDeadlyGoopManager {
     public class GoopPositionData { public bool IsOnFire; public float remainingLifespan; }
 }
 public partial class EtgMultiplayerPlugin {
     internal sealed class GoopOp {}
-    internal struct IntVector2 {}
+    $($bridges -join [Environment]::NewLine)
     bool SetFriendlyGoopCell(DeadlyDeadlyGoopManager m, IntVector2 c, bool friendly) { return friendly; }
     System.Collections.IEnumerator GoopObserveHostFlood(DeadlyDeadlyGoopManager manager, System.Collections.IEnumerator native, GoopOp owner)
     { return native; }

@@ -6,6 +6,39 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // Capture owns the nested scopes and definition cache. These calls retain the
+        // plugin's existing native gates, counters and synchronous world transport.
+        internal static bool CanCaptureGoopCell(EtgMultiplayerPlugin plugin)
+        {
+            return GoopCellCaptureGate(plugin);
+        }
+
+        internal bool ShouldObserveGoopPosition()
+        {
+            return goopState.Causality.Creating || GoopCellAuthorityHost(this);
+        }
+
+        internal static bool TryReadGoopCaptureRefresh(DeadlyDeadlyGoopManager.GoopPositionData cell,
+            out GoopNativeAddRefresh before)
+        {
+            return GoopReadAddRefresh(cell, out before);
+        }
+
+        internal bool SetGoopCaptureCellOwner(DeadlyDeadlyGoopManager manager, IntVector2 cell, bool friendly)
+        {
+            return SetFriendlyGoopCell(manager, cell, friendly);
+        }
+
+        internal IEnumerator ObserveGoopCaptureFlood(DeadlyDeadlyGoopManager manager, IEnumerator native, GoopOp owner)
+        {
+            return GoopObserveHostFlood(manager, native, owner);
+        }
+
+        internal byte[] BuildGoopCaptureDefinitions() { return BuildGoopDefinitionTable(); }
+        internal void NoteGoopCaptureDefinitionsBuilt() { goopState.goopDefinitionTablesBuilt++; }
+        internal void BroadcastGoopCaptureDefinitions(byte[] packet) { BroadcastWorldPacket(packet); }
+        internal void SendGoopCaptureDefinitions(byte[] packet, Peer peer) { SendWorldPacket(packet, peer.handle); }
+
         // ---- client replay ----
 
         private static void LogGoopOpsAreaOutOfRange(string source, byte kind, ulong opId, float ax, float ay, int length)

@@ -57,9 +57,21 @@ function Get-BlankGateProjection([string]$directory, [bool]$includeEnvironment) 
         }
     }
     if ($whole.Count) { throw 'Mixed old/new Blank routing.' }
+    $combat = 'EtgMultiplayer.CombatPacketRules'
+    $standalone = $index.Compilation.GetTypeByMetadataName($combat)
     $cases = @(foreach ($domain in 'B03','B05') {
         if ($domain -eq 'B05' -and !$includeEnvironment) { continue }
-        $member = Get-PacketDomainValidator $index $domain
+        if ($domain -eq 'B03' -and $standalone) {
+            $member = Get-TestMember -Index $index -TypeName $combat -Kind Method -Name TryValidate `
+                -ParameterTypes System.Byte[],System.Int32,System.Int32,System.Byte,System.Boolean,System.Boolean,System.Boolean `
+                -RefKinds None,None,None,None,None,None,Out
+            $alias = @($member.Node.Parent.Parent.Usings | Where-Object { $_.Alias -and $_.Alias.Name.Identifier.ValueText -ceq 'Port' })
+            if ($member.Node.ReturnType.ToString() -cne 'bool' -or 'static' -cnotin $member.Node.Modifiers.Text -or
+                'internal' -cnotin $member.Node.Modifiers.Text -or $alias.Count -ne 1 -or
+                $alias[0].Name.ToString() -cne 'EtgMultiplayerPlugin.CombatPacketAccess') { throw 'Unexpected combat validator or port' }
+        } else {
+            $member = Get-PacketDomainValidator $index $domain
+        }
         Get-PacketOuterCases $index $member | Where-Object Opcode -in $ops
     })
     if ($cases.Count -ne $ops.Count -or @($cases.Opcode | Sort-Object -Unique).Count -ne $ops.Count) {
@@ -67,6 +79,19 @@ function Get-BlankGateProjection([string]$directory, [bool]$includeEnvironment) 
     }
     $labels = ($cases.Name | ForEach-Object { 'case ' + $_ + ':' }) -join ' '
     $sections = ($cases.Section | ForEach-Object ToFullString) -join $newline
+    if ($standalone) {
+        # Project the real cases inside the host, where these immutable port forwards
+        # resolve directly. Keep the unqualified shape used by the mutation fixtures.
+        foreach ($name in @([regex]::Matches($sections,'\bPort\.(\w+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)) {
+            $bridge = Get-TestMember -Index $index -TypeName 'EtgMultiplayer.EtgMultiplayerPlugin+CombatPacketAccess' -Kind Field -Name $name
+            $variable = @($bridge.Node.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq $name })
+            if ('const' -cnotin $bridge.Node.Modifiers.Text -or $variable.Count -ne 1 -or
+                $variable[0].Initializer.Value.ToString() -cne "EtgMultiplayerPlugin.$name") { throw "Unrecognized blank port: $name" }
+            $pattern = '\bPort\.' + [regex]::Escape($name) + '\b'
+            $sections = $sections -creplace $pattern,$name
+            $labels = $labels -creplace $pattern,$name
+        }
+    }
     [pscustomobject]@{
         Whole = $labels + ' bool accepted; return BlankDomainProjection(data,0,data.Length,data[4],PacketEntry.Whole,out accepted) && accepted;'
         Range = $labels + ' return BlankDomainProjection(data,offset,length,data[offset+4],PacketEntry.Shape,out valid);'
@@ -687,7 +712,7 @@ $fixture = $fixture.Replace('__ORIGIN__',$originType).Replace('__FLIP__',$native
     Replace('__EFFECT_SCOPE__',(Section Combat 'private readonly EtgMultiplayerEffectAttributionState effectAttributionState' 'private void ResetEffectAttributionScope(')).
     Replace('__WHOLE__',$gates.Whole).Replace('__RANGE__',$gates.Range).Replace('__PACKET_MEMBERS__',$gates.Members)
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$work = Join-Path $repo ('.r7-blanks-' + [Guid]::NewGuid().ToString('N'))
+$work = Join-Path ([IO.Path]::GetTempPath()) ('.r7-blanks-' + [Guid]::NewGuid().ToString('N'))
 $cs = Join-Path $work 'Offline.cs'
 $exe = Join-Path $work 'Offline.exe'
 $oldTemp,$oldTmp = $env:TEMP,$env:TMP

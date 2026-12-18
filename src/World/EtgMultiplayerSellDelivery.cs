@@ -1,15 +1,37 @@
 using System;
-using System.Runtime.InteropServices;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using UnityEngine;
+using EnvironmentState = EtgMultiplayer.EtgMultiplayerPlugin.EnvironmentState;
+using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
+using Wire = EtgMultiplayer.EtgMultiplayerPlugin.EconomyPacketAccess;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class SellDeliveryChannel
     {
-        private const byte MsgSellControl = 0x64;
-        private const byte SellBeginAck = 1, SellPitStage = 2, SellPitAck = 3;
-        private readonly Dictionary<int, byte[]> sellPickupRemovals = new Dictionary<int, byte[]>();
+        private const byte MsgSellControl = Wire.MsgSellControl, SellBeginAck = Wire.SellBeginAck,
+            SellPitStage = Wire.SellPitStage, SellPitAck = Wire.SellPitAck;
+        private const byte EnvironmentTriggered = Wire.EnvironmentTriggered, EnvironmentSellPit = Wire.EnvironmentSellPit;
+        private const byte ProtocolRevision = WireProtocol.Revision;
+        private const uint Magic = WireProtocol.Magic;
+
+        internal interface IHost
+        {
+            Dictionary<PeerHandle, Peer>.ValueCollection Peers { get; }
+            PeerHandle AckTarget { get; }
+            byte[] NewControl(int id);
+            bool TryApplyStage(int id, byte[] packet, out float phase);
+        }
+
+        private readonly IHost host;
+        private readonly Action<byte[], PeerHandle> SendWorldPacket;
+
+        internal SellDeliveryChannel(IHost host, Action<byte[], PeerHandle> sendWorldPacket)
+        {
+            this.host = host;
+            this.SendWorldPacket = sendWorldPacket;
+        }
 
         private sealed class SellPitDelivery
         {
@@ -30,7 +52,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, SellPitDelivery> sellPitDeliveries = new Dictionary<int, SellPitDelivery>();
         private readonly Dictionary<int, SellPitReplay> sellPitReplays = new Dictionary<int, SellPitReplay>();
 
-        private static bool IsCompleteSellControlPacket(byte[] packet)
+        internal static bool IsCompleteSellControlPacket(byte[] packet)
         {
             if (packet.Length < 24 || packet[7] != ProtocolRevision || BitConverter.ToInt32(packet, 8) <= 0) return false;
             uint revision = BitConverter.ToUInt32(packet, 12);
@@ -39,7 +61,7 @@ namespace EtgMultiplayer
             if (packet[6] != SellPitStage || packet.Length != 40 || revision < 1 || revision > 3
                 || packet[24] != EnvironmentTriggered || packet[25] != EnvironmentSellPit) return false;
             float phase = BitConverter.ToSingle(packet, 28);
-            return IsFinite(BitConverter.ToSingle(packet, 16)) && IsFinite(BitConverter.ToSingle(packet, 20))
+            return Wire.Finite(BitConverter.ToSingle(packet, 16)) && Wire.Finite(BitConverter.ToSingle(packet, 20))
                 && (phase == 1f || phase == 2f || phase == 3f);
         }
 
@@ -70,114 +92,70 @@ namespace EtgMultiplayer
             }
         }
 
-        private void SendSellControlAck(byte kind, int id, uint revision)
+        internal void SendSellControlAck(byte kind, int id, uint revision)
         {
-            byte[] packet = BuildPickupControl(MsgSellControl, id);
+            byte[] packet = host.NewControl(id);
             packet[6] = kind;
             packet[7] = ProtocolRevision;
             new SellDeliveryWord { UInt = revision }.Write(packet, 12);
-            SendWorldPacket(packet, manualPeer);
+            SendWorldPacket(packet, host.AckTarget);
         }
 
-        private void HandleSellControl(byte[] packet, PeerHandle source)
+        internal void ReceiveStage(int id, uint revision, byte[] packet)
         {
-            int id = BitConverter.ToInt32(packet, 8);
-            uint revision = BitConverter.ToUInt32(packet, 12);
-            if (IsClient)
+            SellPitReplay replay;
+            if (!sellPitReplays.TryGetValue(id, out replay))
             {
-                if (packet[6] != SellPitStage) return;
-                SellPitReplay replay;
-                if (!sellPitReplays.TryGetValue(id, out replay))
-                {
-                    replay = new SellPitReplay();
-                    sellPitReplays.Add(id, replay);
-                }
-                if (revision <= replay.revision)
-                {
-                    if (!replay.awaitingAck) SendSellControlAck(SellPitAck, id, replay.revision);
-                    return;
-                }
-                replay.pending[revision] = packet;
+                replay = new SellPitReplay();
+                sellPitReplays.Add(id, replay);
+            }
+            if (revision <= replay.revision)
+            {
+                if (!replay.awaitingAck) SendSellControlAck(SellPitAck, id, replay.revision);
                 return;
             }
-            Peer peer;
-            if (!hosting || !peers.TryGetValue(source, out peer) || peer.assignedSlot <= 0) return;
-            if (packet[6] == SellBeginAck)
-            {
-                SellPickupPresentation sale;
-                if (sellPickupPresentations.TryGetValue(id, out sale) && sale.recipients.Contains(peer.originBinding))
-                    sale.acknowledged.Add(peer.originBinding);
-            }
-            else if (packet[6] == SellPitAck)
-            {
-                SellPitDelivery delivery;
-                uint previous;
-                if (sellPitDeliveries.TryGetValue(id, out delivery) && delivery.acknowledged.TryGetValue(peer.originBinding, out previous)
-                    && revision > previous && revision <= delivery.stages.Count)
-                    delivery.acknowledged[peer.originBinding] = revision;
-            }
+            replay.pending[revision] = packet;
         }
 
-        private bool DeferSellPickupRemoval(int id, byte[] packet)
+        internal void AcknowledgeStage(int id, uint binding, uint revision)
         {
-            if (packet[23] != 1 || BitConverter.ToUInt16(packet, 5) != myFloor) return false;
-            SellPickupPresentation sale;
-            if (sellPickupPresentations.TryGetValue(id, out sale) && sale.beginAcknowledged && sale.displayScale <= 0.01f)
-            {
-                sellPickupRemovals.Remove(id);
-                if (sale.owner == participantId)
-                {
-                    GameObject target = GameObject.FindGameObjectWithTag("SellCellController");
-                    SellCellController seller = target != null ? target.GetComponent<SellCellController>() : null;
-                    if (seller != null) seller.SellPitDweller.SendPlaymakerEvent("playerSoldSomething");
-                }
-                return false;
-            }
-            sellPickupRemovals[id] = packet;
-            pendingPickupSpawns.Remove(id);
-            pickupSpawnRetryAt.Remove(id);
-            NetPickup entry;
-            if (netPickupsById.TryGetValue(id, out entry) && entry.pickup != null)
-            {
-                entry.pickup.IsBeingSold = true;
-                DetachPickupInteraction(entry.pickup);
-            }
-            return true;
+            SellPitDelivery delivery;
+            uint previous;
+            if (sellPitDeliveries.TryGetValue(id, out delivery) && delivery.acknowledged.TryGetValue(binding, out previous)
+                && revision > previous && revision <= delivery.stages.Count)
+                delivery.acknowledged[binding] = revision;
         }
 
-        private void SendPickupOutcomePacket(byte[] packet, Peer peer)
+        internal static byte[] OutcomeForRecipient(byte[] packet, byte[] original, ref byte[] removalPacket,
+            bool beneficiary, bool saleRecipient, int hostFloorCounter)
         {
-            int id = BitConverter.ToInt32(packet, 8);
-            PickupOutcome outcome = pickupOutcomes[id];
-            if (!outcome.beneficiaries.Contains(peer.participantId))
+            if (!beneficiary)
             {
-                if (outcome.removalPacket == null)
+                if (removalPacket == null)
                 {
-                    outcome.removalPacket = (byte[])outcome.packet.Clone();
-                    outcome.removalPacket[22] = byte.MaxValue;
-                    Array.Clear(outcome.removalPacket, 24, 16);
+                    removalPacket = (byte[])original.Clone();
+                    removalPacket[22] = byte.MaxValue;
+                    Array.Clear(removalPacket, 24, 16);
                 }
-                packet = outcome.removalPacket;
+                packet = removalPacket;
             }
-            SellPickupPresentation sale;
-            if (sellPickupPresentations.TryGetValue(id, out sale)
-                && sale.recipients.Contains(peer.originBinding))
+            if (saleRecipient)
             {
                 packet = (byte[])packet.Clone();
                 packet[23] = 1;
                 new SellDeliveryWord { Short = (ushort)hostFloorCounter }.Write16(packet, 5);
             }
-            SendRunPacket(packet, peer.handle);
+            return packet;
         }
 
-        private void QueueSellPitStage(EnvironmentState state)
+        internal void QueueSellPitStage(EnvironmentState state, float peerTimeout)
         {
             SellPitDelivery delivery;
             if (!sellPitDeliveries.TryGetValue(state.id, out delivery))
             {
                 delivery = new SellPitDelivery();
-                foreach (Peer peer in peers.Values)
-                    if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout) delivery.acknowledged[peer.originBinding] = 0;
+                foreach (Peer peer in host.Peers)
+                    if (peer.assignedSlot > 0 && peer.lastRx < peerTimeout) delivery.acknowledged[peer.originBinding] = 0;
                 sellPitDeliveries.Add(state.id, delivery);
             }
             byte[] packet = new byte[40];
@@ -196,29 +174,29 @@ namespace EtgMultiplayer
             delivery.nextSend = 0f;
         }
 
-        private void SendSellPitSnapshot(EnvironmentState state, byte[] packet)
+        internal void SendSellPitSnapshot(EnvironmentState state, byte[] packet, float peerTimeout)
         {
             if (state.hitPoints != 3f) return;
             SellPitDelivery delivery;
             sellPitDeliveries.TryGetValue(state.id, out delivery);
-            foreach (Peer peer in peers.Values)
-                if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout
+            foreach (Peer peer in host.Peers)
+                if (peer.assignedSlot > 0 && peer.lastRx < peerTimeout
                     && (delivery == null || !delivery.acknowledged.ContainsKey(peer.originBinding)))
                     SendWorldPacket(packet, peer.handle);
         }
 
-        private void TickSellPitDelivery()
+        internal void TickSellPitDelivery(bool isClient, float peerTimeout, float retryInterval)
         {
-            if (!IsClient)
+            if (!isClient)
             {
                 foreach (SellPitDelivery delivery in sellPitDeliveries.Values)
                 {
                     if (Time.unscaledTime < delivery.nextSend) continue;
-                    delivery.nextSend = Time.unscaledTime + PickupRetryInterval;
-                    foreach (Peer peer in peers.Values)
+                    delivery.nextSend = Time.unscaledTime + retryInterval;
+                    foreach (Peer peer in host.Peers)
                     {
                         uint acknowledged;
-                        if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout
+                        if (peer.assignedSlot > 0 && peer.lastRx < peerTimeout
                             && delivery.acknowledged.TryGetValue(peer.originBinding, out acknowledged)
                             && acknowledged < delivery.stages.Count)
                             SendWorldPacket(delivery.stages[(int)acknowledged], peer.handle);
@@ -240,15 +218,19 @@ namespace EtgMultiplayer
                 }
                 byte[] packet;
                 if (!replay.pending.TryGetValue(replay.revision + 1, out packet)) continue;
-                HandleSellPitState(packet);
-                EnvironmentState state = environmentState.environmentStates[pair.Key];
-                if (!state.terminalTrigger) ApplySellPitState(state);
-                if (!state.terminalTrigger) continue;
+                float phase;
+                if (!host.TryApplyStage(pair.Key, packet, out phase)) continue;
                 replay.revision++;
                 replay.pending.Remove(replay.revision);
-                replay.hold = state.hitPoints == 2f ? 0.25f : 0f;
+                replay.hold = phase == 2f ? 0.25f : 0f;
                 replay.awaitingAck = true;
             }
+        }
+
+        internal void Clear()
+        {
+            sellPitDeliveries.Clear();
+            sellPitReplays.Clear();
         }
     }
 }

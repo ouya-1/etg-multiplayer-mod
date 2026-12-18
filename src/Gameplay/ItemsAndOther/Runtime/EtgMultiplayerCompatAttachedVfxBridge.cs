@@ -314,5 +314,64 @@ namespace EtgMultiplayer
             }
             spawned.transform.localPosition = spawned.transform.localPosition.QuantizeFloor(0.0625f);
         }
+
+        // CacheCensus walks the declared fields of this exact per-plugin box.
+        internal sealed class ScarfMeshDisplayState
+        {
+            internal readonly Dictionary<int, ScarfMeshReplication.ScarfMeshView> scarfMeshViews = new Dictionary<int, ScarfMeshReplication.ScarfMeshView>();
+            // 每槽位最后接受的 seq：重复/乱序的包不落盘（退会时随视图一起清）。
+            internal readonly Dictionary<int, uint> scarfMeshSeen = new Dictionary<int, uint>();
+            internal uint scarfMeshNextSeq;
+            internal float scarfMeshAt;
+            internal IdleBroadcastCadence scarfMeshBroadcast;
+            internal readonly List<Vector3> scarfMeshPoints = new List<Vector3>(ScarfMeshWire.VertexCount);
+            internal readonly float[] scarfMeshVertices = new float[ScarfMeshWire.VertexCount * 3];
+            internal Material scarfMeshMaterial;
+            internal long scarfMeshCaptured, scarfMeshAbsent, scarfMeshSent, scarfMeshSendFailed;
+            internal long scarfMeshSendNotConnected, scarfMeshReceived, scarfMeshApplied, scarfMeshAbsentApplied;
+            internal long scarfMeshRejected, scarfMeshDuplicate, scarfMeshOwnSlot;
+            internal long scarfMeshMissingMaterial, scarfMeshLogLines;
+        }
+
+        private readonly ScarfMeshDisplayState scarfMeshDisplayState = new ScarfMeshDisplayState();
+
+        internal struct ScarfMeshPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal ScarfMeshPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal const byte Revision = ProtocolRevision;
+            internal const float Interval = ProjectileSnapshotInterval;
+            internal ScarfMeshDisplayState State { get { return owner.scarfMeshDisplayState; } }
+            internal bool SessionStarted { get { return owner.sessionStarted; } }
+            internal bool Hosting { get { return owner.hosting; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal byte MySlot { get { return owner.mySlot; } }
+            internal bool HasWireSession { get { return owner.wireSessionId != Guid.Empty && owner.sessionEpoch != 0; } }
+
+            internal bool PresentationVisible(int slot)
+            {
+                RemotePresentation presentation;
+                return owner.ghosts.ContainsKey(slot)
+                    && owner.remotePresentations.TryGetValue(slot, out presentation) && presentation.visible;
+            }
+
+            internal SendResult SendToHost(byte[] data) { return owner.TrySendWorldPacketToPeer(data, owner.manualPeer); }
+            internal bool Broadcast(byte[] data) { return owner.BroadcastWorldPacket(data); }
+            internal void Log(string line) { owner.LogBoth(line); }
+        }
+
+        private void TickScarfMesh() { ScarfMeshReplication.TickScarfMesh(new ScarfMeshPort(this)); }
+        private void HandleScarfMesh(byte[] data) { ScarfMeshReplication.HandleScarfMesh(new ScarfMeshPort(this), data); }
+        private void HandleScarfMeshUplink(byte[] data, Peer connection)
+        {
+            if (!hosting || IsClient || connection == null) return;
+            ScarfMeshReplication.HandleScarfMeshUplink(new ScarfMeshPort(this), data, connection.assignedSlot);
+        }
+        private void ApplyScarfVisibility(int slot, bool visible)
+        {
+            ScarfMeshReplication.ApplyScarfVisibility(scarfMeshDisplayState, slot, visible);
+        }
+        private void ReleaseScarfMesh(int slot) { ScarfMeshReplication.ReleaseScarfMesh(scarfMeshDisplayState, slot); }
+        private void ReleaseAllScarfMesh() { ScarfMeshReplication.ReleaseAllScarfMesh(scarfMeshDisplayState); }
     }
 }

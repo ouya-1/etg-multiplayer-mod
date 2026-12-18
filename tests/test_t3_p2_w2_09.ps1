@@ -119,8 +119,11 @@ $members = foreach ($name in ('currencyState WorldCoin CoinFlight PendingIncomeC
 $members += PluginMember CurrencyWorldView CreateCoinReplica
 $types += (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.SharedPickupSpawnScopeCore').Node
 $members += PluginMember Pickups spawningSharedPickup
-$members += PluginMember CoinNamespace CoinNamespaceInstallCore
-$members += PluginMember CoinNamespace coinNamespaceInstall
+$install = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CoinNamespaceInstallCore').Node
+$resetMembers = $install.Members.Where({$_.Identifier.ValueText -ceq 'ResetIncome' -or $_.Declaration.Variables.Identifier.ValueText -cin 'coinNamespace','installingCoinNamespace','replacingCoinNamespace'})
+if($resetMembers.Count -ne 4){throw 'Missing namespace reset closure'}
+$types += 'internal sealed class CoinNamespaceInstallCore { ' + ($resetMembers -join [Environment]::NewLine) + ' }'
+$members += PluginMember PersonalLootDedup coinNamespaceInstall
 $members += PluginMember CoinAttract CoinAttractSnapshotFrameCore
 $members += PluginMember CoinAttract coinAttractSnapshot
 $members += PluginMember NpcTradeNetwork coinBaselineSnapshots

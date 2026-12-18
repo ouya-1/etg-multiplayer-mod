@@ -1,10 +1,56 @@
 using System;
-using System.Collections.Generic;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class CoinNamespaceInstallCore
     {
+        private ulong coinNamespace = 1;
+        private ulong installingCoinNamespace;
+        private bool replacingCoinNamespace;
+
+        public ulong Active { get { return coinNamespace; } }
+        public bool IsReplacing { get { return replacingCoinNamespace; } }
+
+        public void CommitPreparedHostRollover()
+        {
+            coinNamespace++;
+        }
+
+        public void BeginClientInstall(ulong generation)
+        {
+            installingCoinNamespace = generation;
+        }
+
+        public bool NeedsReplacement(bool force)
+        {
+            return force || installingCoinNamespace > coinNamespace;
+        }
+
+        public bool ApplyPreparedClientNamespace(bool force)
+        {
+            replacingCoinNamespace = NeedsReplacement(force);
+            if (replacingCoinNamespace)
+                coinNamespace = installingCoinNamespace > 0 ? installingCoinNamespace : 1;
+            return replacingCoinNamespace;
+        }
+
+        public void EndCoinStateInstall()
+        {
+            replacingCoinNamespace = false;
+        }
+
+        public void EndClientInstall()
+        {
+            installingCoinNamespace = 0;
+        }
+
+        public void ResetIncome()
+        {
+            coinNamespace = 1;
+            installingCoinNamespace = 0;
+            replacingCoinNamespace = false;
+        }
+
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
         private struct CoinNamespaceBytes
         {
@@ -33,70 +79,18 @@ namespace EtgMultiplayer
             packet[offset + 7] = bytes.b7;
         }
 
-        private readonly CoinNamespaceInstallCore coinNamespaceInstall = new CoinNamespaceInstallCore();
-
-        private sealed class CoinNamespaceInstallCore
-        {
-            private ulong coinNamespace = 1;
-            private ulong installingCoinNamespace;
-            private bool replacingCoinNamespace;
-
-            public ulong Active { get { return coinNamespace; } }
-            public bool IsReplacing { get { return replacingCoinNamespace; } }
-
-            public void CommitPreparedHostRollover()
-            {
-                coinNamespace++;
-            }
-
-            public void BeginClientInstall(ulong generation)
-            {
-                installingCoinNamespace = generation;
-            }
-
-            public bool NeedsReplacement(bool force)
-            {
-                return force || installingCoinNamespace > coinNamespace;
-            }
-
-            public bool ApplyPreparedClientNamespace(bool force)
-            {
-                replacingCoinNamespace = NeedsReplacement(force);
-                if (replacingCoinNamespace)
-                    coinNamespace = installingCoinNamespace > 0 ? installingCoinNamespace : 1;
-                return replacingCoinNamespace;
-            }
-
-            public void EndCoinStateInstall()
-            {
-                replacingCoinNamespace = false;
-            }
-
-            public void EndClientInstall()
-            {
-                installingCoinNamespace = 0;
-            }
-
-            public void ResetIncome()
-            {
-                coinNamespace = 1;
-                installingCoinNamespace = 0;
-                replacingCoinNamespace = false;
-            }
-        }
-
-        private byte[] StampCoinPacket(byte[] payload, ulong generation = 0)
+        internal byte[] StampCoinPacket(byte[] payload, ulong generation = 0)
         {
             byte[] packet = new byte[payload.Length + 8];
             Buffer.BlockCopy(payload, 0, packet, 0, payload.Length);
-            CoinNamespaceWrite64(packet, payload.Length, generation == 0 ? coinNamespaceInstall.Active : generation);
+            CoinNamespaceWrite64(packet, payload.Length, generation == 0 ? Active : generation);
             return packet;
         }
 
-        private static bool UnpackCoinPacket(ref byte[] packet, out ulong generation)
+        internal static bool UnpackCoinPacket(ref byte[] packet, out ulong generation)
         {
             generation = 0;
-            if (packet == null || packet.Length < 14 || packet[5] != ProtocolRevision) return false;
+            if (packet == null || packet.Length < 14 || packet[5] != WireProtocol.Revision) return false;
             generation = BitConverter.ToUInt64(packet, packet.Length - 8);
             if (generation == 0) return false;
             byte[] payload = new byte[packet.Length - 8];
@@ -105,28 +99,50 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static bool IsCompleteCoinPacket(byte[] packet, int size)
+        internal static bool IsCompleteCoinPacket(byte[] packet, int size)
         {
-            return packet != null && packet.Length == size + 8 && packet[5] == ProtocolRevision
+            return packet != null && packet.Length == size + 8 && packet[5] == WireProtocol.Revision
                 && BitConverter.ToUInt64(packet, size) != 0;
         }
 
-        private bool AcceptCoinPacket(ref byte[] packet, Peer peer = null, bool acknowledgement = false)
+        internal interface IPort
+        {
+            bool Hosting { get; }
+            byte GrantTag { get; }
+            int GrantSize { get; }
+            void RequestBaseline();
+            WalletApplication LocalWallet();
+            void Ack(ulong seq);
+            void Hold();
+            bool RolloverReady { get; }
+            bool WithinLimits { get; }
+            bool Prepare(CoinTerminalLedger replacement, out uint revision);
+            byte[] Build(CoinTerminalLedger replacement, ulong generation);
+            ulong PreparedSequence { get; }
+            int Floor { get; }
+            void Install(CoinTerminalLedger replacement);
+            void CommitSequence();
+            void Reconcile();
+            void ClearDeliveries();
+            void Register(int slot, CoinBaselineWire.Snapshot snapshot);
+        }
+
+        internal bool AcceptCoinPacket<T>(ref byte[] packet, T port, bool acknowledgement) where T : struct, IPort
         {
             ulong generation;
             if (!UnpackCoinPacket(ref packet, out generation)) return false;
             // Income acknowledgements remain branch/participant/incarnation scoped.
             // A receiver on an older coin namespace must still be able to request repair.
-            if (acknowledgement || generation == coinNamespaceInstall.Active) return true;
-            if (hosting)
+            if (acknowledgement || generation == Active) return true;
+            if (port.Hosting)
             {
-                if (peer != null) QueueCoinBaseline(peer);
+                port.RequestBaseline();
                 return false;
             }
-            if (generation < coinNamespaceInstall.Active)
+            if (generation < Active)
             {
-                if (packet[4] != MsgCoinGrant || packet.Length != CoinGrantPacketSize) return false;
-                WalletApplication wallet = LocalWallet();
+                if (packet[4] != port.GrantTag || packet.Length != port.GrantSize) return false;
+                WalletApplication wallet = port.LocalWallet();
                 IncomeCommit commit = new IncomeCommit {
                     BranchId = EnvelopeCodec.ReadGuid(packet, 6),
                     CommitSeq = BitConverter.ToUInt64(packet, 22),
@@ -142,96 +158,30 @@ namespace EtgMultiplayer
                 if (commit.CommitSeq <= wallet.InMemoryAppliedCommit
                     && commit.CumulativeEarned <= wallet.InMemoryAppliedEarned)
                 {
-                    SendIncomeAck(commit.CommitSeq, WalletAckState());
+                    port.Ack(commit.CommitSeq);
                     return false;
                 }
             }
-            HoldCoinGrant();
+            port.Hold();
             return false;
         }
 
-        private bool TryRolloverHostCoins()
+        internal bool TryRollover<T>(T port) where T : struct, IPort
         {
-            if (!hosting || !sessionStarted || hostFloorCounter < 1 || hostFloorCounter > ushort.MaxValue
-                || !currencyState.coinTerminals.RevisionExhausted || coinNamespaceInstall.Active == ulong.MaxValue
-                || coinBaselineSnapshots.AtSequenceLimit || currencyState.worldCoins.Count > 1024) return false;
+            if (!port.RolloverReady || Active == ulong.MaxValue || !port.WithinLimits) return false;
             CoinTerminalLedger replacement = CoinTerminalLedger.CreateNamespace();
-            // Revision one represents retired IDs from the previous namespace.
-            // Live IDs are never recycled and start strictly above this cut.
-            uint revision = 2;
-            HashSet<uint> grounded = new HashSet<uint>();
-            foreach (KeyValuePair<uint, CoinTerminalLedger.Record> pair in currencyState.coinTerminals.SnapshotRecords())
-            {
-                CoinTerminalLedger.Record record = pair.Value;
-                if (pair.Key == 0 || record.CoinId != pair.Key || record.Revision == 0) return false;
-                if (record.State != CoinTerminalState.Grounded)
-                {
-                    if (record.State != CoinTerminalState.Collected && record.State != CoinTerminalState.Expired)
-                        return false;
-                    continue;
-                }
-                WorldCoin coin;
-                if (!currencyState.worldCoins.TryGetValue(pair.Key, out coin) || coin == null || coin.coinId != pair.Key
-                    || coin.revision != record.Revision) return false;
-                grounded.Add(pair.Key);
-                if (currencyState.pendingCoinExpirations.Contains(pair.Key) && coin.phase == CoinPhaseExpired) continue;
-                if (coin.phase != CoinPhaseGrounded || coin.floor != hostFloorCounter
-                    || float.IsNaN(coin.position.x) || float.IsInfinity(coin.position.x)
-                    || float.IsNaN(coin.position.y) || float.IsInfinity(coin.position.y)
-                    || !replacement.MarkGrounded(pair.Key, revision++)) return false;
-            }
-            foreach (KeyValuePair<uint, WorldCoin> pair in currencyState.worldCoins)
-                if (!grounded.Contains(pair.Key)) return false;
-            foreach (uint id in currencyState.pendingCoinExpirations)
-                if (!grounded.Contains(id) || currencyState.worldCoins[id].phase != CoinPhaseExpired) return false;
-
-            byte[] payload = BuildCoinBaseline(replacement, coinNamespaceInstall.Active + 1);
+            uint revision;
+            if (!port.Prepare(replacement, out revision)) return false;
+            byte[] payload = port.Build(replacement, Active + 1);
             if (!CoinBaselineWire.ValidPayload(payload)) return false;
             CoinBaselineWire.Snapshot snapshot = new CoinBaselineWire.Snapshot(payload,
-                coinBaselineSnapshots.PreparedSequence, hostFloorCounter, revision - 1);
-            // The immutable replacement exists before any live authority is changed.
-            currencyState.coinTerminals.InstallPreparedBaseline(replacement);
-            coinNamespaceInstall.CommitPreparedHostRollover();
-            coinBaselineSnapshots.CommitNextSequence();
-            foreach (WorldCoin coin in new List<WorldCoin>(currencyState.worldCoins.Values))
-            {
-                if (currencyState.pendingCoinExpirations.Contains(coin.coinId))
-                {
-                    RetireCoinView(coin);
-                    currencyState.worldCoins.Remove(coin.coinId);
-                }
-                else coin.revision = currencyState.coinTerminals.RevisionOf(coin.coinId);
-            }
-            foreach (CoinFlight flight in currencyState.coinFlights) RetireCoinView(flight.coin);
-            currencyState.coinFlights.Clear();
-            currencyState.pendingCoinExpirations.Clear();
-            currencyState.coinRemoveResends.Clear();
-            currencyState.coinClaims.Clear();
-            foreach (AnnounceWindow window in currencyState.announceWindows.Values)
-            {
-                if (window == null || window.Active.Count == 0) continue;
-                currencyState.announcePruneScratch.Clear();
-                foreach (uint k in window.Active.Keys) currencyState.announcePruneScratch.Add(k);
-                for (int i = 0; i < currencyState.announcePruneScratch.Count; i++)
-                {
-                    uint k = currencyState.announcePruneScratch[i];
-                    AnnounceReceipt receipt = window.Active[k];
-                    if (receipt.CoinId == 0u) continue;
-                    uint current = currencyState.coinTerminals.RevisionOf(receipt.CoinId);
-                    receipt.Revision = current == 0u ? 1u : current;
-                    window.Active[k] = receipt;
-                }
-            }
-            coinBaselineDeliveries.Clear();
-            for (int slot = 1; slot <= 3; slot++)
-            {
-                Peer peer = FindPeerBySlot(slot);
-                if (peer == null || peer.assignedSlot != slot || !peer.handle.IsValid) continue;
-                coinBaselineDeliveries[slot] = new CoinBaselineDelivery {
-                    peer = peer, incarnation = peer.incarnationId, wire = wireSessionId,
-                    epoch = sessionEpoch, snapshot = snapshot
-                };
-            }
+                port.PreparedSequence, port.Floor, revision - 1);
+            port.Install(replacement);
+            CommitPreparedHostRollover();
+            port.CommitSequence();
+            port.Reconcile();
+            port.ClearDeliveries();
+            for (int slot = 1; slot <= 3; slot++) port.Register(slot, snapshot);
             return true;
         }
     }

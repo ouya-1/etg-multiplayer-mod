@@ -1,8 +1,8 @@
 // #643 运行端：血红围巾（ID 436 BlinkPassiveItem）的持续飘动网格。
 //
 // 采集端不挂 Harmony：每 `ProjectileSnapshotInterval`（0.05s，与玩家网格同拍）扫**本机**
-// `PrimaryPlayer.passiveItems` 里那件 `BlinkPassiveItem`，用一次缓存好的 `FieldInfo` 读它的
-// 私有字段 `m_scarf`，再读原生那个 `ScarfAttachmentDoer` 的私有 `m_mesh` / `m_mr`。
+// `PrimaryPlayer.passiveItems` 里那件 `BlinkPassiveItem`，直接读它的 `m_scarf`，再读
+// 原生 `ScarfAttachmentDoer` 的 `m_mesh` / `m_mr`，热路径不做反射。
 // 这样会话开始前就拿到物品、之后被 Drop/销毁的情形都能被看见：读到 null 就发**缺席**包
 // （退场连发，之后低频校正），下一拍仍在扫，重建后自然恢复。
 //
@@ -19,16 +19,18 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
+using ScarfMeshPort = EtgMultiplayer.EtgMultiplayerPlugin.ScarfMeshPort;
+using ScarfMeshDisplayState = EtgMultiplayer.EtgMultiplayerPlugin.ScarfMeshDisplayState;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class ScarfMeshReplication
     {
         private const int ScarfMeshLogLimit = 40;
         private const int ScarfMeshTriangleCount = 54;
         private const int ScarfMeshSegmentCount = 9;
 
-        private sealed class ScarfMeshView
+        internal sealed class ScarfMeshView
         {
             public GameObject root;
             public MeshFilter filter;
@@ -38,24 +40,6 @@ namespace EtgMultiplayer
             public Vector3[] pointScratch;
         }
 
-        private sealed class ScarfMeshDisplayState
-        {
-            internal readonly Dictionary<int, ScarfMeshView> scarfMeshViews = new Dictionary<int, ScarfMeshView>();
-            // 每槽位最后接受的 seq：重复/乱序的包不落盘（退会时随视图一起清）。
-            internal readonly Dictionary<int, uint> scarfMeshSeen = new Dictionary<int, uint>();
-            internal uint scarfMeshNextSeq;
-            internal float scarfMeshAt;
-            internal IdleBroadcastCadence scarfMeshBroadcast;
-            internal readonly List<Vector3> scarfMeshPoints = new List<Vector3>(ScarfMeshWire.VertexCount);
-            internal readonly float[] scarfMeshVertices = new float[ScarfMeshWire.VertexCount * 3];
-            internal Material scarfMeshMaterial;
-            internal long scarfMeshCaptured, scarfMeshAbsent, scarfMeshSent, scarfMeshSendFailed;
-            internal long scarfMeshSendNotConnected, scarfMeshReceived, scarfMeshApplied, scarfMeshAbsentApplied;
-            internal long scarfMeshRejected, scarfMeshDuplicate, scarfMeshOwnSlot;
-            internal long scarfMeshMissingMaterial, scarfMeshLogLines;
-        }
-
-        private readonly ScarfMeshDisplayState scarfMeshDisplayState = new ScarfMeshDisplayState();
         private static readonly FieldInfo scarfMeshScarfField = typeof(BlinkPassiveItem).GetField("m_scarf",
             BindingFlags.NonPublic | BindingFlags.Instance);
         private static readonly FieldInfo scarfMeshMeshField = typeof(ScarfAttachmentDoer).GetField("m_mesh",
@@ -83,14 +67,15 @@ namespace EtgMultiplayer
         }
 
         // 每 0.05s 一次：本机自己的那份围巾（host 与 client 都产出自己那一份）。
-        private void TickScarfMesh()
+        internal static void TickScarfMesh(ScarfMeshPort port)
         {
-            if (!sessionStarted || (!hosting && !IsClient)) return;
+            if (!port.SessionStarted || (!port.Hosting && !port.IsClient)) return;
             // 客机还没拿到座位号时无法署名，等分配后再发（与 #640/#647 的口径一致）。
-            if (IsClient && mySlot <= 0) return;
-            if (wireSessionId == Guid.Empty || sessionEpoch == 0) return;
-            if (Time.unscaledTime - scarfMeshDisplayState.scarfMeshAt < ProjectileSnapshotInterval) return;
-            scarfMeshDisplayState.scarfMeshAt = Time.unscaledTime;
+            if (port.IsClient && port.MySlot <= 0) return;
+            if (!port.HasWireSession) return;
+            ScarfMeshDisplayState state = port.State;
+            if (Time.unscaledTime - state.scarfMeshAt < ScarfMeshPort.Interval) return;
+            state.scarfMeshAt = Time.unscaledTime;
 
             GameManager manager = GameManager.Instance;
             PlayerController player = manager == null ? null : manager.PrimaryPlayer;
@@ -119,9 +104,9 @@ namespace EtgMultiplayer
                     MeshRenderer renderer = scarf.m_mr;
                     if (mesh != null && mesh.vertexCount == ScarfMeshWire.VertexCount)
                     {
-                        mesh.GetVertices(scarfMeshDisplayState.scarfMeshPoints);
-                        List<Vector3> points = scarfMeshDisplayState.scarfMeshPoints;
-                        vertices = scarfMeshDisplayState.scarfMeshVertices;
+                        mesh.GetVertices(state.scarfMeshPoints);
+                        List<Vector3> points = state.scarfMeshPoints;
+                        vertices = state.scarfMeshVertices;
                         for (int i = 0; i < points.Count; i++)
                         {
                             vertices[i * 3] = points[i].x;
@@ -137,87 +122,85 @@ namespace EtgMultiplayer
                 }
             }
             int count = vertices == null ? ScarfMeshWire.AbsentCount : ScarfMeshWire.VertexCount;
-            if (!scarfMeshDisplayState.scarfMeshBroadcast.ShouldSend(scarfMeshDisplayState.scarfMeshAt, vertices != null)) return;
-            uint seq = ++scarfMeshDisplayState.scarfMeshNextSeq;
-            if (seq == 0u) seq = ++scarfMeshDisplayState.scarfMeshNextSeq;
-            byte[] packet = ScarfMeshWire.Build(IsClient ? (byte)mySlot : (byte)0,
-                (ushort)ScarfMeshWire.ItemId, flags, layer, seq, vertices, count, ProtocolRevision);
-            if (packet == null) { scarfMeshDisplayState.scarfMeshSendFailed++; return; }
-            if (vertices == null) scarfMeshDisplayState.scarfMeshAbsent++; else scarfMeshDisplayState.scarfMeshCaptured++;
-            if (IsClient)
+            if (!state.scarfMeshBroadcast.ShouldSend(state.scarfMeshAt, vertices != null)) return;
+            uint seq = ++state.scarfMeshNextSeq;
+            if (seq == 0u) seq = ++state.scarfMeshNextSeq;
+            byte[] packet = ScarfMeshWire.Build(port.IsClient ? port.MySlot : (byte)0,
+                (ushort)ScarfMeshWire.ItemId, flags, layer, seq, vertices, count, ScarfMeshPort.Revision);
+            if (packet == null) { state.scarfMeshSendFailed++; return; }
+            if (vertices == null) state.scarfMeshAbsent++; else state.scarfMeshCaptured++;
+            if (port.IsClient)
             {
-                SendResult result = TrySendWorldPacketToPeer(packet, manualPeer);
+                SendResult result = port.SendToHost(packet);
                 if (result != SendResult.Sent && result != SendResult.BufferConsumed)
                 {
-                    scarfMeshDisplayState.scarfMeshSendFailed++;
+                    state.scarfMeshSendFailed++;
                     return;
                 }
-                scarfMeshDisplayState.scarfMeshSent++;
+                state.scarfMeshSent++;
             }
-            else if (BroadcastWorldPacket(packet)) scarfMeshDisplayState.scarfMeshSent++;
-            else scarfMeshDisplayState.scarfMeshSendNotConnected++;
+            else if (port.Broadcast(packet)) state.scarfMeshSent++;
+            else state.scarfMeshSendNotConnected++;
         }
 
         // 客机收主机（含主机转发的其它客机）那一份。自己槽位的回环不重复呈现。
-        private void HandleScarfMesh(byte[] data)
+        internal static void HandleScarfMesh(ScarfMeshPort port, byte[] data)
         {
-            if (!IsClient) return;
+            if (!port.IsClient) return;
             byte ownerSlot, flags, layer;
             ushort itemId;
             uint seq;
             float[] vertices;
             ScarfMeshWire.ReadValidated(data, out ownerSlot, out itemId, out flags,
                 out layer, out seq, out vertices);
-            if (ownerSlot == mySlot) { scarfMeshDisplayState.scarfMeshOwnSlot++; return; }
-            ApplyScarfMesh(ownerSlot, flags, layer, seq, vertices);
+            if (ownerSlot == port.MySlot) { port.State.scarfMeshOwnSlot++; return; }
+            ApplyScarfMesh(port, ownerSlot, flags, layer, seq, vertices);
         }
 
         // 主机收客机上行：槽位取连接的分配结果（不信包内自称），本地先应用，再原样转发给其余客机。
-        private void HandleScarfMeshUplink(byte[] data, Peer connection)
+        internal static void HandleScarfMeshUplink(ScarfMeshPort port, byte[] data, int assignedSlot)
         {
-            if (!hosting || IsClient || connection == null) return;
             byte ownerSlot, flags, layer;
             ushort itemId;
             uint seq;
             float[] vertices;
             ScarfMeshWire.ReadValidated(data, out ownerSlot, out itemId, out flags,
                 out layer, out seq, out vertices);
-            if (ownerSlot == 0 || ownerSlot != connection.assignedSlot) { scarfMeshDisplayState.scarfMeshRejected++; return; }
-            ApplyScarfMesh(ownerSlot, flags, layer, seq, vertices);
-            if (!BroadcastWorldPacket(data)) scarfMeshDisplayState.scarfMeshSendNotConnected++;
+            if (ownerSlot == 0 || ownerSlot != assignedSlot) { port.State.scarfMeshRejected++; return; }
+            ApplyScarfMesh(port, ownerSlot, flags, layer, seq, vertices);
+            if (!port.Broadcast(data)) port.State.scarfMeshSendNotConnected++;
         }
 
-        private void ApplyScarfMesh(byte ownerSlot, byte flags, byte layer, uint seq, float[] vertices)
+        private static void ApplyScarfMesh(ScarfMeshPort port, byte ownerSlot, byte flags, byte layer, uint seq, float[] vertices)
         {
-            scarfMeshDisplayState.scarfMeshReceived++;
+            ScarfMeshDisplayState state = port.State;
+            state.scarfMeshReceived++;
             uint highest;
-            if (scarfMeshDisplayState.scarfMeshSeen.TryGetValue(ownerSlot, out highest)
+            if (state.scarfMeshSeen.TryGetValue(ownerSlot, out highest)
                 && unchecked((int)(seq - highest)) <= 0)
             {
-                scarfMeshDisplayState.scarfMeshDuplicate++;
+                state.scarfMeshDuplicate++;
                 return;
             }
-            scarfMeshDisplayState.scarfMeshSeen[ownerSlot] = seq;
+            state.scarfMeshSeen[ownerSlot] = seq;
             if (vertices == null)
             {
                 // 这一槽位此刻确实没有源：真清理自己的那一份，不留上一帧的残影；包是周期重发的，
                 // 下一拍仍在就再建（不是一次性 end）。seq 记忆**保留**，缺席之前的旧包不能把视图复活。
-                DestroyScarfMeshView(ownerSlot);
-                scarfMeshDisplayState.scarfMeshAbsentApplied++;
+                DestroyScarfMeshView(state, ownerSlot);
+                state.scarfMeshAbsentApplied++;
                 return;
             }
-            RemotePresentation presentation;
-            bool ghostVisible = ghosts.ContainsKey(ownerSlot)
-                && remotePresentations.TryGetValue(ownerSlot, out presentation) && presentation.visible;
+            bool ghostVisible = port.PresentationVisible(ownerSlot);
             ScarfMeshView view;
-            if (!scarfMeshDisplayState.scarfMeshViews.TryGetValue(ownerSlot, out view))
+            if (!state.scarfMeshViews.TryGetValue(ownerSlot, out view))
             {
-                view = CreateScarfMeshView(ownerSlot);
+                view = CreateScarfMeshView(port, ownerSlot);
                 // 没有模板材质就建不出这一份表现：本拍跳过，下一拍仍在就再来（包是周期重发的）。
                 if (view == null) return;
             }
             view.sourceVisible = (flags & ScarfMeshWire.FlagVisible) != 0;
-            ApplyScarfVisibility(ownerSlot, ghostVisible);
+            ApplyScarfVisibility(state, ownerSlot, ghostVisible);
             if (view.root.layer != layer) view.root.layer = layer;
             int pointCount = vertices.Length / 3;
             if (view.pointScratch == null || view.pointScratch.Length != pointCount)
@@ -229,24 +212,24 @@ namespace EtgMultiplayer
             // 原生每帧这两句（`ScarfAttachmentDoer.cs:162-163`）：光照与剔除都用它们。
             view.mesh.RecalculateBounds();
             view.mesh.RecalculateNormals();
-            scarfMeshDisplayState.scarfMeshApplied++;
-            if (scarfMeshDisplayState.scarfMeshLogLines < ScarfMeshLogLimit)
-                ScarfMeshLog("apply slot=" + ownerSlot + " visible=" + view.renderer.enabled + " layer=" + layer
+            state.scarfMeshApplied++;
+            if (state.scarfMeshLogLines < ScarfMeshLogLimit)
+                ScarfMeshLog(port, "apply slot=" + ownerSlot + " visible=" + view.renderer.enabled + " layer=" + layer
                     + " seq=" + seq);
         }
 
         // 收包与逐帧身体呈现共用；身体隐藏不必等下一份网格包。
-        private void ApplyScarfVisibility(int ownerSlot, bool presentationVisible)
+        internal static void ApplyScarfVisibility(ScarfMeshDisplayState state, int ownerSlot, bool presentationVisible)
         {
             ScarfMeshView view;
-            if (!scarfMeshDisplayState.scarfMeshViews.TryGetValue(ownerSlot, out view)) return;
+            if (!state.scarfMeshViews.TryGetValue(ownerSlot, out view)) return;
             bool visible = view.sourceVisible && presentationVisible;
             if (view.renderer.enabled != visible) view.renderer.enabled = visible;
         }
 
-        private ScarfMeshView CreateScarfMeshView(int ownerSlot)
+        private static ScarfMeshView CreateScarfMeshView(ScarfMeshPort port, int ownerSlot)
         {
-            Material material = ScarfMeshMaterial();
+            Material material = ScarfMeshMaterial(port);
             if (material == null) return null;
             ScarfMeshView view = new ScarfMeshView();
             view.root = new GameObject("EtgmScarf_slot" + ownerSlot);
@@ -262,60 +245,62 @@ namespace EtgMultiplayer
             view.mesh.triangles = (int[])scarfMeshTriangles.Clone();
             view.mesh.uv = new Vector2[ScarfMeshWire.VertexCount];
             view.filter.sharedMesh = view.mesh;
-            scarfMeshDisplayState.scarfMeshViews[ownerSlot] = view;
-            ScarfMeshLog("view created slot=" + ownerSlot + " material=" + material.name);
+            port.State.scarfMeshViews[ownerSlot] = view;
+            ScarfMeshLog(port, "view created slot=" + ownerSlot + " material=" + material.name);
             return view;
         }
 
         // 材质来自同一件物品模板上的 `BlinkPassiveItem.ScarfPrefab.ScarfMaterial`（两个都是公有字段）。
-        private Material ScarfMeshMaterial()
+        private static Material ScarfMeshMaterial(ScarfMeshPort port)
         {
-            if (scarfMeshDisplayState.scarfMeshMaterial != null) return scarfMeshDisplayState.scarfMeshMaterial;
+            ScarfMeshDisplayState state = port.State;
+            if (state.scarfMeshMaterial != null) return state.scarfMeshMaterial;
             PickupObject template = PickupObjectDatabase.GetById(ScarfMeshWire.ItemId);
             BlinkPassiveItem blink = template as BlinkPassiveItem;
-            if (blink != null && blink.ScarfPrefab != null) scarfMeshDisplayState.scarfMeshMaterial = blink.ScarfPrefab.ScarfMaterial;
-            if (scarfMeshDisplayState.scarfMeshMaterial == null)
+            if (blink != null && blink.ScarfPrefab != null) state.scarfMeshMaterial = blink.ScarfPrefab.ScarfMaterial;
+            if (state.scarfMeshMaterial == null)
             {
-                scarfMeshDisplayState.scarfMeshMissingMaterial++;
-                ScarfMeshLog("template material unavailable item=" + ScarfMeshWire.ItemId);
+                state.scarfMeshMissingMaterial++;
+                ScarfMeshLog(port, "template material unavailable item=" + ScarfMeshWire.ItemId);
             }
-            return scarfMeshDisplayState.scarfMeshMaterial;
+            return state.scarfMeshMaterial;
         }
 
         // 真正清理：销毁自己建的根与 mesh，并把这个槽位的 seq 记忆一起丢掉（退会/换人后重新从 1 开始）。
-        private void ReleaseScarfMesh(int ownerSlot)
+        internal static void ReleaseScarfMesh(ScarfMeshDisplayState state, int ownerSlot)
         {
-            DestroyScarfMeshView(ownerSlot);
-            scarfMeshDisplayState.scarfMeshSeen.Remove(ownerSlot);
+            DestroyScarfMeshView(state, ownerSlot);
+            state.scarfMeshSeen.Remove(ownerSlot);
         }
 
-        private void DestroyScarfMeshView(int ownerSlot)
+        private static void DestroyScarfMeshView(ScarfMeshDisplayState state, int ownerSlot)
         {
             ScarfMeshView view;
-            if (!scarfMeshDisplayState.scarfMeshViews.TryGetValue(ownerSlot, out view)) return;
+            if (!state.scarfMeshViews.TryGetValue(ownerSlot, out view)) return;
             if (view.root != null) UnityEngine.Object.Destroy(view.root);
             if (view.mesh != null) UnityEngine.Object.Destroy(view.mesh);
-            scarfMeshDisplayState.scarfMeshViews.Remove(ownerSlot);
+            state.scarfMeshViews.Remove(ownerSlot);
         }
 
-        private void ReleaseAllScarfMesh()
+        internal static void ReleaseAllScarfMesh(ScarfMeshDisplayState state)
         {
-            scarfMeshDisplayState.scarfMeshBroadcast = default(IdleBroadcastCadence);
-            if (scarfMeshDisplayState.scarfMeshViews.Count == 0)
+            state.scarfMeshBroadcast = default(IdleBroadcastCadence);
+            if (state.scarfMeshViews.Count == 0)
             {
-                scarfMeshDisplayState.scarfMeshSeen.Clear();
+                state.scarfMeshSeen.Clear();
                 return;
             }
-            List<int> slots = new List<int>(scarfMeshDisplayState.scarfMeshViews.Keys);
-            for (int i = 0; i < slots.Count; i++) ReleaseScarfMesh(slots[i]);
-            scarfMeshDisplayState.scarfMeshSeen.Clear();
+            List<int> slots = new List<int>(state.scarfMeshViews.Keys);
+            for (int i = 0; i < slots.Count; i++) ReleaseScarfMesh(state, slots[i]);
+            state.scarfMeshSeen.Clear();
         }
 
-        private void ScarfMeshLog(string line)
+        private static void ScarfMeshLog(ScarfMeshPort port, string line)
         {
-            if (scarfMeshDisplayState.scarfMeshLogLines >= ScarfMeshLogLimit) return;
-            scarfMeshDisplayState.scarfMeshLogLines++;
-            LogBoth("[scarf-mesh] " + line);
+            ScarfMeshDisplayState state = port.State;
+            if (state.scarfMeshLogLines >= ScarfMeshLogLimit) return;
+            state.scarfMeshLogLines++;
+            port.Log("[scarf-mesh] " + line);
         }
     }
 }

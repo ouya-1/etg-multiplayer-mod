@@ -29,11 +29,12 @@ function Owner([string]$unit, [string]$name) {
     if ($types.Count -ne 1 -or $tree.GetRoot().ContainsDiagnostics) { throw "Invalid projection: $unit.$name" }
     $types[0]
 }
-function OwnedMember($owner, [string]$name) {
+function OwnedMember($owner, [string]$name, [switch]$Node) {
     $members = @($owner.Members | Where-Object {
         $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
     })
     if ($members.Count -ne 1) { throw "Missing or ambiguous member: $($owner.Identifier).$name" }
+    if ($Node) { return $members[0] }
     $members[0].ToFullString()
 }
 # The four claim partials still own the exercised plugin paths. Durability is
@@ -119,7 +120,6 @@ public partial class EtgMultiplayerPlugin {
     uint nextCoinId=2067,nextCoinClaimId=1;
     uint coinSnapshotRevisionBoundary;
     bool coinSnapshotApplying;
-    readonly CoinNamespaceInstallCore coinNamespaceInstall=new CoinNamespaceInstallCore();
     readonly CoinIncomeProgressCore coinIncomeProgress=new CoinIncomeProgressCore();
     long liveBaselineCoins,liveBaselineInstalls;
     float coinSpawnResendAt; PeerHandle manualPeer;
@@ -180,7 +180,7 @@ $members = @(
 $parts = @(
     $source
     & (Join-Path $PSScriptRoot 'test_coin_packet_alloc.ps1') -ProjectMethods @('SelectPose','Spawn','Claim','Grant')
-    Block (Read-Source CoinNamespace) 'private sealed class CoinNamespaceInstallCore'
+    OwnedMember (Owner PersonalLootDedup EtgMultiplayerPlugin) coinNamespaceInstall
     foreach ($unit in 'CoinIncomeProgressCore','CoinAnnounceRingRules') {
         $raw = Read-Source $unit
         $ns = $raw.IndexOf('{', $raw.IndexOf('namespace EtgMultiplayer')) + 1
@@ -489,6 +489,17 @@ $fixture = @'
 '@
 $fixture += "`nnamespace EtgMultiplayer { internal static class IncomeJournalDurability {`n" +
     (OwnedMember $durability CommitContentHash) + "`n} }`n"
+# The claim fixture needs the namespace's install state, not its transport/rollover port.
+# Project the same state and transitions as before, now on their actual namespace owner.
+$install = Owner CoinNamespace CoinNamespaceInstallCore
+$installState = foreach ($name in 'coinNamespace','installingCoinNamespace','replacingCoinNamespace',
+    'Active','IsReplacing','CommitPreparedHostRollover','BeginClientInstall','NeedsReplacement',
+    'ApplyPreparedClientNamespace','EndCoinStateInstall','EndClientInstall','ResetIncome') {
+    OwnedMember $install $name -Node
+}
+$projected = $install.WithMembers([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::List[Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax](
+    [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax[]]$installState))
+$fixture += "`nnamespace $($install.Parent.Name) {`n" + $projected.ToString() + "`n}`n"
 $income = Read-Source Income
 if ($InMemory) {
     $incomeBody=$income.Substring($income.IndexOf('namespace EtgMultiplayer'))

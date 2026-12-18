@@ -3,19 +3,30 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
 $units = Get-H2UnitIndex (Join-Path $root 'src')
-function Get-ProductMethod([string]$File, [string]$Name) {
-    $text = [IO.File]::ReadAllText(($units.get_Item("$File.cs")))
-    $match = [regex]::Match($text, '(?ms)^        private void ' + $Name + '\([^\r\n]*\)\r?\n        \{.*?^        \}')
-    if (-not $match.Success) { throw "Missing production method: $Name" }
-    $match.Value
+function Get-ProductMember([string]$File, [string]$Name, [string]$Owner = 'EtgMultiplayerPlugin') {
+    $rootNode = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+        [IO.File]::ReadAllText($units.get_Item("$File.cs"))).GetRoot()
+    $type = @($rootNode.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $Owner })
+    if ($type.Count -ne 1) { throw "Expected one $Owner in $File" }
+    $member = @($type[0].Members | Where-Object {
+        if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { $Name -cin $_.Declaration.Variables.Identifier.ValueText }
+        else { $_.Identifier.ValueText -ceq $Name }
+    })
+    if ($member.Count -ne 1) { throw "Missing or ambiguous member: $Owner.$Name" }
+    $member[0].ToString()
 }
-$audio = Get-ProductMethod 'EtgMultiplayerAllocAttribution' 'AaReport'
-$generation = Get-ProductMethod 'EtgMultiplayerLayoutBarrier' 'TickGenerationDiag'
-$goop = Get-ProductMethod 'EtgMultiplayerGoopBaseline' 'GoopBaselineLogInstallSamples'
-$stats = Get-ProductMethod 'EtgMultiplayerStats' 'LogPlayerStatsWindow'
-$death = (Get-ProductMethod 'EtgMultiplayerCombat' 'NoteEnemyDeathCredit') + "`n" +
-    (Get-ProductMethod 'EtgMultiplayerCombat' 'RecordEnemyRoomDeath') + "`n" +
-    (Get-ProductMethod 'EtgMultiplayerCombat' 'RecordRoomKill')
+$audio = Get-ProductMember 'EtgMultiplayerAllocAttribution' 'AaReport' 'FrameAllocationAttribution'
+$generation = Get-ProductMember 'EtgMultiplayerLayoutBarrier' 'TickGenerationDiag'
+$goop = Get-ProductMember 'EtgMultiplayerGoopBaseline' 'GoopBaselineLogInstallSamples'
+$stats = Get-ProductMember 'EtgMultiplayerStats' 'LogPlayerStatsWindow' 'PlayerStatsReplication'
+$statsHost = 'EtgMultiplayerMinimapDockDrop'
+$statsForward = Get-ProductMember $statsHost 'LogPlayerStatsWindow'
+$statsPort = foreach ($name in 'owner','StatsPort','statsLocalState','statsTable','verboseLogs','perfReportAlways',
+    'MeterDiagnosticState','DescribeMeterAuthority','LogBoth') { Get-ProductMember $statsHost $name 'StatsPort' }
+$death = (Get-ProductMember 'EtgMultiplayerCombat' 'NoteEnemyDeathCredit') + "`n" +
+    (Get-ProductMember 'EtgMultiplayerCombat' 'RecordEnemyRoomDeath') + "`n" +
+    (Get-ProductMember 'EtgMultiplayerCombat' 'RecordRoomKill')
 
 $progressRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
     [IO.File]::ReadAllText($units['EtgMultiplayerCombatReplicationProgressCore.cs'])).GetRoot()
@@ -80,12 +91,12 @@ $generation
     private readonly byte[] goopInstallSampleGc = { 0, 0, 1, 0 };
 $goop
 
-    private sealed class StatsTable { public int Revision = 1; public long Rejections = 0; }
-    private readonly StatsTable statsTable = new StatsTable();
+    internal sealed class PlayerStatsTable { public int Revision = 1; public long Rejections = 0; }
+    private readonly PlayerStatsTable statsTable = new PlayerStatsTable();
     private readonly StatsLocalState statsLocalState = new StatsLocalState();
     private int meterRevision, stealthSlots;
     private long meterFaults;
-    private sealed class StatsLocalState
+    internal sealed class StatsLocalState
     {
         public float statsDiagRepeatAt;
         public int statsDiagRevision, statsDiagMeterRevision, statsDiagStealthSlots;
@@ -95,9 +106,16 @@ $goop
     }
     private int MeterDiagnosticState(out long faults, out int stealth)
     { faults = meterFaults; stealth = stealthSlots; return meterRevision; }
-    private string DescribePlayerStatsAuthority() { return "faults=" + statsLocalState.statsRejected; }
     private string DescribeMeterAuthority() { return "revision=" + meterRevision; }
+    internal struct StatsPort {
+$($statsPort -join [Environment]::NewLine)
+    }
+    private static class PlayerStatsReplication {
+        // Keep the deterministic formatting seam; the production gate decides when to call it.
+        private static string DescribePlayerStatsAuthority(StatsPort port) { return "faults=" + port.statsLocalState.statsRejected; }
 $stats
+    }
+$statsForward
 
     private sealed class HealthHaver
     {

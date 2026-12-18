@@ -5,7 +5,7 @@ $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
 $authority = Get-SessionAuthorityProjection (Join-Path $src Session)
 $units = 'Menu','SteamBridge','Session','Reconnect','ModPresentationUi'
-$index = New-TestInputIndex -SourceFiles @(foreach ($unit in $units + @('ModProtocolIngress','SessionAuthorityCore','SessionAuthorityAccess','Lifecycle','ModNetworkHeartbeat','ConnectionStateCore','SessionAdmissionTransitionsCore','CoopRecoveryInteractionCore','MidRunJoinWarpIntentCore','FloorReadyCore','FloorArrivalHandoffCore','LobbyRules','Mod')) {
+$index = New-TestInputIndex -SourceFiles @(foreach ($unit in $units + @('ModProtocolIngress','SessionAuthorityCore','SessionAuthorityAccess','Lifecycle','ModNetworkHeartbeat','ConnectionStateCore','SessionAdmissionTransitionsCore','CoopRecoveryInteractionCore','RecoveryCompletion','MidRunJoinWarpIntentCore','FloorReadyCore','FloorArrivalHandoffCore','LobbyRules','Mod')) {
     (Get-ChildItem $src -Recurse -File -Filter "EtgMultiplayer$unit.cs").FullName
 })
 $names = 'sessionStarted','hosting','hostFloorCounter','mySlot','myFloor','sessionEpoch'
@@ -212,10 +212,10 @@ $members = (& (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -P
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $slotOwners = New-TestProjection -Index $index -MemberIds @(
     "T:$owner.HeartbeatIdentityAnnouncementCore"; "F:$owner.heartbeatIdentity"; "P:$owner.lastSentIdentity"; "F:$owner.MsgPlayerState"
-    "T:$owner.CoopRecoveryInteractionCore"; "F:$owner.coopRecoveryInteraction"
+    "F:$owner.coopRecoveryInteraction"
 )
 $floorOwners = New-TestProjection -Index $index -MemberIds @(
-    'T:EtgMultiplayer.FloorReadyCore', 'T:EtgMultiplayer.MidRunJoinWarpIntentCore'
+    'T:EtgMultiplayer.CoopRecoveryInteractionCore', 'T:EtgMultiplayer.FloorReadyCore', 'T:EtgMultiplayer.MidRunJoinWarpIntentCore'
 )
 $count = Get-TestMember -Index $index -TypeName 'EtgMultiplayer.FoyerLobbyRules' -Kind Method -Name Count
 $code = $fixture.Replace('/* MEMBERS */', ($members + [Environment]::NewLine + $slotOwners.Code)) + [Environment]::NewLine + $authority.Core

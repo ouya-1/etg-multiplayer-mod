@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : SellDeliveryChannel.IHost
     {
         [StructLayout(LayoutKind.Explicit)]
         private struct SellPresentationNative32
@@ -30,6 +30,8 @@ namespace EtgMultiplayer
             }
         }
 
+        private const byte MsgSellControl = 0x64;
+        private const byte SellBeginAck = 1, SellPitStage = 2, SellPitAck = 3;
         private const byte MsgSellPickup = 0x5D;
         private const byte EnvironmentSellPit = 16;
         private const int SellPickupTailSize = 8;
@@ -56,9 +58,105 @@ namespace EtgMultiplayer
             public float firstScale, displayScale;
         }
 
+        private readonly Dictionary<int, byte[]> sellPickupRemovals = new Dictionary<int, byte[]>();
         private readonly Dictionary<int, SellPickupPresentation> sellPickupPresentations = new Dictionary<int, SellPickupPresentation>();
         private readonly Dictionary<int, byte> sellPitApplied = new Dictionary<int, byte>();
         private readonly List<int> sellPickupRetired = new List<int>();
+
+        // The world route and both journals belong to this plugin, not to a shared session singleton.
+        private SellDeliveryChannel sellDelivery;
+        private SellDeliveryChannel SellDelivery
+        {
+            get { return sellDelivery ?? (sellDelivery = new SellDeliveryChannel(this, SendWorldPacket)); }
+        }
+
+        Dictionary<PeerHandle, Peer>.ValueCollection SellDeliveryChannel.IHost.Peers { get { return peers.Values; } }
+        PeerHandle SellDeliveryChannel.IHost.AckTarget { get { return manualPeer; } }
+        byte[] SellDeliveryChannel.IHost.NewControl(int id) { return BuildPickupControl(MsgSellControl, id); }
+
+        bool SellDeliveryChannel.IHost.TryApplyStage(int id, byte[] packet, out float phase)
+        {
+            HandleSellPitState(packet);
+            EnvironmentState state = environmentState.environmentStates[id];
+            if (!state.terminalTrigger) ApplySellPitState(state);
+            phase = state.hitPoints;
+            return state.terminalTrigger;
+        }
+
+        private static bool IsCompleteSellControlPacket(byte[] packet)
+        {
+            return SellDeliveryChannel.IsCompleteSellControlPacket(packet);
+        }
+
+        private void SendSellControlAck(byte kind, int id, uint revision)
+        {
+            SellDelivery.SendSellControlAck(kind, id, revision);
+        }
+
+        private void HandleSellControl(byte[] packet, PeerHandle source)
+        {
+            int id = BitConverter.ToInt32(packet, 8);
+            uint revision = BitConverter.ToUInt32(packet, 12);
+            if (IsClient)
+            {
+                if (packet[6] == SellPitStage) SellDelivery.ReceiveStage(id, revision, packet);
+                return;
+            }
+            Peer peer;
+            if (!hosting || !peers.TryGetValue(source, out peer) || peer.assignedSlot <= 0) return;
+            if (packet[6] == SellBeginAck)
+            {
+                SellPickupPresentation sale;
+                if (sellPickupPresentations.TryGetValue(id, out sale) && sale.recipients.Contains(peer.originBinding))
+                    sale.acknowledged.Add(peer.originBinding);
+            }
+            else if (packet[6] == SellPitAck)
+                SellDelivery.AcknowledgeStage(id, peer.originBinding, revision);
+        }
+
+        private bool DeferSellPickupRemoval(int id, byte[] packet)
+        {
+            if (packet[23] != 1 || BitConverter.ToUInt16(packet, 5) != myFloor) return false;
+            SellPickupPresentation sale;
+            if (sellPickupPresentations.TryGetValue(id, out sale) && sale.beginAcknowledged && sale.displayScale <= 0.01f)
+            {
+                sellPickupRemovals.Remove(id);
+                if (sale.owner == participantId)
+                {
+                    GameObject target = GameObject.FindGameObjectWithTag("SellCellController");
+                    SellCellController seller = target != null ? target.GetComponent<SellCellController>() : null;
+                    if (seller != null) seller.SellPitDweller.SendPlaymakerEvent("playerSoldSomething");
+                }
+                return false;
+            }
+            sellPickupRemovals[id] = packet;
+            pendingPickupSpawns.Remove(id);
+            pickupSpawnRetryAt.Remove(id);
+            NetPickup entry;
+            if (netPickupsById.TryGetValue(id, out entry) && entry.pickup != null)
+            {
+                entry.pickup.IsBeingSold = true;
+                DetachPickupInteraction(entry.pickup);
+            }
+            return true;
+        }
+
+        private void SendPickupOutcomePacket(byte[] packet, Peer peer)
+        {
+            int id = BitConverter.ToInt32(packet, 8);
+            PickupOutcome outcome = pickupOutcomes[id];
+            SellPickupPresentation sale;
+            bool beneficiary = outcome.beneficiaries.Contains(peer.participantId);
+            bool saleRecipient = sellPickupPresentations.TryGetValue(id, out sale) && sale.recipients.Contains(peer.originBinding);
+            packet = SellDeliveryChannel.OutcomeForRecipient(packet, outcome.packet, ref outcome.removalPacket,
+                beneficiary, saleRecipient, hostFloorCounter);
+            SendRunPacket(packet, peer.handle);
+        }
+
+        private void SendSellPitSnapshot(EnvironmentState state, byte[] packet)
+        {
+            SellDelivery.SendSellPitSnapshot(state, packet, PeerTimeout);
+        }
 
         private void InstallSellPresentationHooks(Harmony harmony)
         {
@@ -264,7 +362,7 @@ namespace EtgMultiplayer
                 }
             }
             foreach (int id in sellPickupRetired) sellPickupPresentations.Remove(id);
-            TickSellPitDelivery();
+            SellDelivery.TickSellPitDelivery(IsClient, PeerTimeout, PickupRetryInterval);
         }
 
         public static void SellPitOpeningPostfix(SellCellController __instance, ref IEnumerator __result)
@@ -311,7 +409,7 @@ namespace EtgMultiplayer
             state.revision++;
             state.hitPoints = phase;
             state.terminalTrigger = true;
-            QueueSellPitStage(state);
+            SellDelivery.QueueSellPitStage(state, PeerTimeout);
             PublishEnvironmentState(state, EnvironmentTriggered);
         }
 
@@ -369,8 +467,7 @@ namespace EtgMultiplayer
             sellPickupRetired.Clear();
             sellPitApplied.Clear();
             sellPickupRemovals.Clear();
-            sellPitDeliveries.Clear();
-            sellPitReplays.Clear();
+            if (sellDelivery != null) sellDelivery.Clear();
         }
     }
 }

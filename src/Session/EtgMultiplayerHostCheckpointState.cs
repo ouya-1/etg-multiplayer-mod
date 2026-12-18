@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -11,6 +11,21 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        internal static CompatPickupWireMap CurrentRecoveryPickupMap()
+        {
+            return Instance == null ? null : Instance.pickupWireMap;
+        }
+
+        internal static void RequirePickupReference(bool valid, string message)
+        {
+            RequireRecovery(valid, message);
+        }
+
+        internal static byte RecoveryPickupKind(PickupObject item)
+        {
+            return EquipmentKind(item);
+        }
+
         private readonly RunFloorDifficultySelectionCore runFloorDifficulty = new RunFloorDifficultySelectionCore();
         private RunDifficultyRules lockedRunDifficultyRules { get { return runFloorDifficulty.LockedRun; } }
         private RunDifficultyRules activeFloorDifficultyRules { get { return runFloorDifficulty.ActiveFloor; } }

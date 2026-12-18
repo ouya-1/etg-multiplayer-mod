@@ -187,6 +187,79 @@ namespace EtgMultiplayer
             }
         }
 
+        // Immutable plugin definitions and private validators still owned by their subsystems.
+        internal static class CombatPacketAccess
+        {
+            internal const byte MsgEnemyHit = EtgMultiplayerPlugin.MsgEnemyHit;
+            internal const byte MsgEnemyHitAck = EtgMultiplayerPlugin.MsgEnemyHitAck;
+            internal const byte MsgProjectileContact = EtgMultiplayerPlugin.MsgProjectileContact;
+            internal const byte MsgProjectileContactAck = EtgMultiplayerPlugin.MsgProjectileContactAck;
+            internal const byte MsgProjectileSnapshot = EtgMultiplayerPlugin.MsgProjectileSnapshot;
+            internal const byte MsgProjectileRemove = EtgMultiplayerPlugin.MsgProjectileRemove;
+            internal const byte MsgRocketState = EtgMultiplayerPlugin.MsgRocketState;
+            internal const byte MsgRocketEnd = EtgMultiplayerPlugin.MsgRocketEnd;
+            internal const byte MsgRocketAck = EtgMultiplayerPlugin.MsgRocketAck;
+            internal const byte MsgPlayerShots = EtgMultiplayerPlugin.MsgPlayerShots;
+            internal const byte MsgPlayerShotEnds = EtgMultiplayerPlugin.MsgPlayerShotEnds;
+            internal const byte MsgPlayerMesh = EtgMultiplayerPlugin.MsgPlayerMesh;
+            internal const byte MsgPlayerMeshEnds = EtgMultiplayerPlugin.MsgPlayerMeshEnds;
+            internal const byte MsgBlankUsed = EtgMultiplayerPlugin.MsgBlankUsed;
+            internal const byte MsgBlankAck = EtgMultiplayerPlugin.MsgBlankAck;
+            internal const byte EnemyHitInstantSingle = EtgMultiplayerPlugin.EnemyHitInstantSingle;
+            internal const byte EnemyHitBlackHoleNova = EtgMultiplayerPlugin.EnemyHitBlackHoleNova;
+            internal const byte EnemyHitNativeBlueGuon = EtgMultiplayerPlugin.EnemyHitNativeBlueGuon;
+            internal const byte EnemyHitWolf = EtgMultiplayerPlugin.EnemyHitWolf;
+            internal const byte EnemyHitNativePlayerExplosion = EtgMultiplayerPlugin.EnemyHitNativePlayerExplosion;
+            internal const byte EnemyHitFreeze = EtgMultiplayerPlugin.EnemyHitFreeze;
+            internal const byte EnemyHitDevolver = EtgMultiplayerPlugin.EnemyHitDevolver;
+            internal const byte EnemyHitNativePlayerSword = EtgMultiplayerPlugin.EnemyHitNativePlayerSword;
+            internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
+            internal const int BlankDatagramSize = EtgMultiplayerPlugin.BlankDatagramSize;
+            internal const int BlankCapabilityCountOffset = EtgMultiplayerPlugin.BlankCapabilityCountOffset;
+            internal const int BlankCapabilityIdsOffset = EtgMultiplayerPlugin.BlankCapabilityIdsOffset;
+            internal const uint Magic = EtgMultiplayerPlugin.Magic;
+
+            internal static bool ProjectileRemove(byte[] data, int offset, int length)
+            {
+                return IsCompleteProjectileRemoveRange(data, offset, length);
+            }
+
+            internal static bool HitBatch(byte[] data)
+            {
+                return ValidateEnemyHitBatchPacket(data);
+            }
+
+            internal static bool HitBatchAck(byte[] data, int offset, int length)
+            {
+                return ValidateEnemyHitBatchAckRange(data, offset, length);
+            }
+
+            internal static bool Rocket(PacketSlice packet)
+            {
+                return IsCompleteRocketPacketSlice(packet);
+            }
+
+            internal static bool PlayerShots(byte[] data, bool ending, int offset, int length)
+            {
+                return IsCompletePlayerShotPacket(data, ending, offset, length);
+            }
+
+            internal static bool PlayerMesh(PacketSlice packet)
+            {
+                return IsCompletePlayerMeshSlice(packet);
+            }
+
+            internal static bool Finite(float value)
+            {
+                return IsFinite(value);
+            }
+
+            internal static bool FreezeHit(byte[] data, int offset, int length)
+            {
+                return FreezeHitPacketValid(data, offset, length);
+            }
+        }
+
         private static class CompletePacketScratch
         {
             [ThreadStatic] private static byte[][] buffers;
@@ -253,7 +326,8 @@ namespace EtgMultiplayer
             // Short-circuit on ownership, not validity. No domain owns 0x00.
             return PacketPlayer.TryValidate(data, offset, length, opcode, entry, out valid)
                 || PacketActors.TryValidate(data, offset, length, opcode, entry, out valid)
-                || PacketCombat.TryValidate(data, offset, length, opcode, entry, out valid)
+                || CombatPacketRules.TryValidate(data, offset, length, opcode,
+                    entry == PacketEntry.Whole, entry == PacketEntry.Shape, out valid)
                 || PacketWorld.TryValidate(data, offset, length, opcode, entry, out valid)
                 || PacketEconomy.TryValidate(data, offset, length, opcode, entry, out valid)
                 || PacketSession.TryValidate(data, offset, length, opcode, entry, out valid);

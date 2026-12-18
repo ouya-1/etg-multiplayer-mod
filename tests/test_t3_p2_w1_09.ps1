@@ -106,6 +106,13 @@ function OwnerSlice($field, $names) {
     $type = $h.Node.Declaration.Type.ToString()
     $symbol = $index.Compilation.GetTypeByMetadataName("$owner+$type")
     if (!$symbol) { $symbol = $index.Compilation.GetTypeByMetadataName("EtgMultiplayer.$type") }
+    if ($h.Node.Declaration.Type -is [Microsoft.CodeAnalysis.CSharp.Syntax.GenericNameSyntax]) {
+        $g = $h.Node.Declaration.Type
+        $symbol = $index.Compilation.GetTypeByMetadataName('EtgMultiplayer.' + $g.Identifier.ValueText + [char]96 + $g.Arity)
+        $decl = $symbol.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None)
+        $type = $decl.Identifier.ValueText + $decl.TypeParameterList.ToString() + ' ' + ($decl.ConstraintClauses -join ' ')
+        $names += ' ' + $decl.Identifier.ValueText
+    }
     $members = $symbol.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None).Members
     $lookup = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     foreach ($m in $members) {
@@ -261,6 +268,9 @@ namespace EtgMultiplayer {
     List<PlayerController> godModePlayers = new List<PlayerController>();
     ClientInventoryPreparation clientInventoryPreparation;
     class HostCheckpoint {}
+    class CheckpointNativeRestore {}
+    static void finishCheckpointCapture(HostCheckpoint checkpoint) {}
+    static void captureCheckpointLayout(HostCheckpoint checkpoint) {}
     PlayerVitals localVitals = new PlayerVitals();
     bool localDowned;
     bool IsClient, DebugModeEnabled, DebugGodModeSelected, settlementPending, settlementFinalized, suppressWipeDeathAnimation;

@@ -361,5 +361,113 @@ namespace EtgMultiplayer
             if (!(bool)minimapUiActiveField.GetValue(__instance)) return;
             ArrangeDockItemsAfterDrop(__instance);
         }
+
+        // Player statistics: instance storage and native/network boundary.
+        private readonly PlayerStatsTable statsTable =
+            new PlayerStatsTable(MaxPeers, PlayerStatsWire.StatIndexCount);
+        // 本机自己那一槽的采集缓冲 / 上一次真正发出去的终值（变化去重的比较对象）。
+        internal sealed class StatsLocalState
+        {
+            public readonly float[] statsScratch = new float[PlayerStatsWire.StatIndexCount];
+            public readonly float[] statsLastSent = new float[PlayerStatsWire.StatIndexCount];
+            public readonly List<int> statsMirrorScratch = new List<int>();
+            public readonly Dictionary<int, float[]> statsSnapshotRows = new Dictionary<int, float[]>();
+            public int statsFloor = -1;
+            public int[] statsSnapshotSlots = new int[0];
+            public float[][] statsSnapshotValues = new float[0][];
+            public float statsSendTimer;
+            public float statsSnapshotTimer;
+            public float statsDiagTimer;
+            public float statsDiagRepeatAt;
+            public int statsDiagRevision, statsDiagMeterRevision, statsDiagStealthSlots;
+            public long statsDiagFaults, statsDiagMeterFaults;
+            public bool statsDirty;
+            public bool statsBaselineSent;
+            public bool hasStatsSnapshot;
+            public uint statsSnapshotRevision;
+            public long statsReportsSent, statsSendSkipped, statsDedupSkipped, statsAccepted, statsRejected;
+            public long statsSlotMismatch, playerStatsSnapshotsSent, statsSnapshotRejected, statsSnapshotsApplied;
+            public long statsSelfDrift, statsCollected, statsCollectFailed, statsNonFinite, statsResendsQueued;
+        }
+        private readonly StatsLocalState statsLocalState = new StatsLocalState();
+        private readonly Dictionary<int, Peer> statsReportOwners = new Dictionary<int, Peer>();
+
+        internal struct StatsPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal StatsPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal uint Magic { get { return EtgMultiplayerPlugin.Magic; } }
+            internal byte ProtocolRevision { get { return EtgMultiplayerPlugin.ProtocolRevision; } }
+            internal StatsLocalState statsLocalState { get { return owner.statsLocalState; } }
+            internal PlayerStatsTable statsTable { get { return owner.statsTable; } }
+            internal bool sessionStarted { get { return owner.sessionStarted; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal byte mySlot { get { return owner.mySlot; } }
+            internal bool hosting { get { return owner.hosting; } }
+            internal int myFloor { get { return owner.myFloor; } }
+            internal int hostFloorCounter { get { return owner.hostFloorCounter; } }
+            internal bool verboseLogs { get { return owner.verboseLogs; } }
+            internal bool perfReportAlways { get { return owner.perfReportAlways; } }
+            internal bool LocalVitalsReady() { return owner.LocalVitalsReady(); }
+            internal object TurboModifier(PlayerController player) { return EnemyProjectileTurboModifier.GetValue(player); }
+            internal SendResult SendReport(byte[] packet) { return owner.TrySendWorldPacketToPeer(packet, owner.manualPeer); }
+            internal void RememberOwner(int slot) { owner.statsReportOwners[slot] = owner.FindPeerBySlot(slot); }
+            internal void ClearOwners() { owner.statsReportOwners.Clear(); }
+            internal int MeterDiagnosticState(out long faults, out int slots) { return owner.MeterDiagnosticState(out faults, out slots); }
+            internal string DescribeMeterAuthority() { return owner.DescribeMeterAuthority(); }
+            internal void LogBoth(string line) { owner.LogBoth(line); }
+            internal void BroadcastWorldPacket(byte[] packet) { owner.BroadcastWorldPacket(packet); }
+        }
+
+        private int LocalStatsSlot()
+        { return PlayerStatsReplication.LocalStatsSlot(new StatsPort(this)); }
+
+        private void NoteLocalStatDirty()
+        { PlayerStatsReplication.NoteLocalStatDirty(new StatsPort(this)); }
+
+        private bool CollectLocalStatValues(float[] into)
+        { return PlayerStatsReplication.CollectLocalStatValues(new StatsPort(this), into); }
+
+        private void TickPlayerStats(float dt)
+        { PlayerStatsReplication.TickPlayerStats(new StatsPort(this), dt); }
+
+        private void LogPlayerStatsWindow(float now)
+        { PlayerStatsReplication.LogPlayerStatsWindow(new StatsPort(this), now); }
+
+        private byte[] BuildPlayerStatsPacket(int slot, float[] values)
+        { return PlayerStatsReplication.BuildPlayerStatsPacket(new StatsPort(this), slot, values); }
+
+        private void AcceptPlayerStats(int slot, byte[] packet)
+        { PlayerStatsReplication.AcceptPlayerStats(new StatsPort(this), slot, packet); }
+
+        private byte[] BuildPlayerStatsSnapshot()
+        { return PlayerStatsReplication.BuildPlayerStatsSnapshot(new StatsPort(this)); }
+
+        private void BroadcastPlayerStats()
+        { PlayerStatsReplication.BroadcastPlayerStats(new StatsPort(this)); }
+
+        private void HandlePlayerStatsSnapshot(byte[] data)
+        { PlayerStatsReplication.HandlePlayerStatsSnapshot(new StatsPort(this), data); }
+
+        private string DescribePlayerStatsAuthority()
+        { return PlayerStatsReplication.DescribePlayerStatsAuthority(new StatsPort(this)); }
+
+        private void RefreshPlayerStatsFloor()
+        { PlayerStatsReplication.RefreshPlayerStatsFloor(new StatsPort(this)); }
+
+        private void ResetPlayerStatsSession()
+        { PlayerStatsReplication.ResetPlayerStatsSession(new StatsPort(this)); }
+
+        public byte[] StatsReportForTest(int slot, float[] values)
+        { return PlayerStatsReplication.StatsReportForTest(new StatsPort(this), slot, values); }
+
+        public byte[] StatsSnapshotForTest()
+        { return PlayerStatsReplication.StatsSnapshotForTest(new StatsPort(this)); }
+
+        public string StatsAuthorityForTest()
+        { return PlayerStatsReplication.StatsAuthorityForTest(new StatsPort(this)); }
+
+        public string StatsValuesForTest(int slot)
+        { return PlayerStatsReplication.StatsValuesForTest(new StatsPort(this), slot); }
     }
 }

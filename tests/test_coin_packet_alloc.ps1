@@ -27,7 +27,10 @@ function Slice([string]$text, $start, $end) {
 # Use the real standalone codec rather than a copied builder or a replacement oracle.
 function MemberText([string]$text,[string]$name) {
     $t=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
-    $m=@($t.GetRoot().Members.Members.Members | Where-Object { $_.Identifier.ValueText -ceq $name })
+    $m=@($t.GetRoot().Members.Members.Members | Where-Object {
+        if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { $name -cin $_.Declaration.Variables.Identifier.ValueText }
+        else { $_.Identifier.ValueText -ceq $name }
+    })
     if($m.Count -ne 1) {throw "Missing or ambiguous member: $name"}
     $m[0].ToString()
 }
@@ -35,13 +38,20 @@ Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 if($CurrencyDomain) {
     $paths=& (Join-Path $repo 'tools/extract_product_members.ps1') -Source $sourceDir -Domain Currency -PathsOnly
+    # This mode returns plugin bodies for the pose span readers, not namespace-level services.
+    $standalone = @{
+        'EtgMultiplayerCurrencyPacketAdapters.cs' = 'CoinPacketBodyCodec'
+        'EtgMultiplayerCurrencyDurability.cs' = 'IncomeJournalDurability'
+    }
     $text=foreach($path in $paths){
         $raw=[IO.File]::ReadAllText($path)
         $t=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($raw)
         $cl=$t.GetRoot().Members.Members
         if($cl.Count -ne 1 -or $t.GetRoot().ContainsDiagnostics){throw "Invalid currency input: $path"}
-        if($cl.Identifier.ValueText -ceq 'CoinPacketBodyCodec'){continue}
-        if($cl.Identifier.ValueText -cne 'EtgMultiplayerPlugin'){throw "Unexpected currency owner: $path"}
+        $owner = $standalone[[IO.Path]::GetFileName($path)]
+        if (!$owner) { $owner = 'EtgMultiplayerPlugin' }
+        if ($cl.Identifier.ValueText -cne $owner) { throw "Expected $owner in $path" }
+        if ($owner -cne 'EtgMultiplayerPlugin') { continue }
         $raw.Substring($cl.OpenBraceToken.Span.End,$cl.CloseBraceToken.Span.Start-$cl.OpenBraceToken.Span.End)
     }
     return ($text -join [Environment]::NewLine)
@@ -53,6 +63,18 @@ function HarnessCodec($names) {
     'private static class CoinPacketBodyCodec {'
     foreach($n in $names) { (MemberText (Source CurrencyPacketAdapters $false) $n).Replace('EtgMultiplayerPlugin.','') }
     '}'
+}
+function CurrentStampProjection {
+    # Only the install/stamp path belongs in this packet fixture, not live wallet/network dependencies.
+    $core = Source CoinNamespace $false
+    $hostUnit = Source PersonalLootDedup $false
+    'internal sealed class CoinNamespaceInstallCore {'
+    foreach ($name in 'coinNamespace','installingCoinNamespace','replacingCoinNamespace','Active','BeginClientInstall',
+        'NeedsReplacement','ApplyPreparedClientNamespace','EndCoinStateInstall','EndClientInstall','CoinNamespaceBytes',
+        'CoinNamespaceWrite64','StampCoinPacket') { MemberText $core $name }
+    '}'
+    MemberText $hostUnit coinNamespaceInstall
+    MemberText $hostUnit StampCoinPacket
 }
 if($ProjectMethods){ return (HarnessCodec $ProjectMethods) -join [Environment]::NewLine }
 if($CurrentBodyOnly){
@@ -75,8 +97,7 @@ if($CurrentBodyOnly){
         foreach($n in 'CoinWirePose','BuildCoinSpawn','BuildCoinClaim','BuildCoinGrant','BuildCoinLedger','BuildCoinAdopt','BuildCoinRemove'){MemberText $currency $n}
         Slice $currency 'private const byte MsgCoinSpawn =' 'private const byte CoinPhaseGrounded'
         'const uint Magic=0x4D475445; const byte ProtocolRevision=255;'
-        $stamp=Source CoinNamespace $false
-        Slice $stamp '[System.Runtime.InteropServices.StructLayout' 'private static bool UnpackCoinPacket('
+        CurrentStampProjection
         @'
 public static void Go(){
  var p=new EtgMultiplayerPlugin(); var coin=new WorldCoin {coinId=0x89abcdef,pickupObjectId=65534,amount=10003,revision=0xf0123456,ordinal=321,sourceEventId=0xfedcba9876543210UL,position=new Vector2{x=9,y=-8}};
@@ -130,13 +151,12 @@ function Builders($name) {
     $currency = Source Currency $before
     "class $name {"
     Slice $currency 'private const byte MsgCoinSpawn =' 'private const byte CoinPhaseGrounded'
-    $stamp = Source CoinNamespace $before
-    if ($stamp.Contains('private static void CoinNamespaceWrite64(')) {
-        Slice $stamp '[System.Runtime.InteropServices.StructLayout' 'private byte[] StampCoinPacket('
+    if ($before) {
+        $stamp = Source CoinNamespace $true
+        Slice $stamp 'private byte[] StampCoinPacket(' 'private static bool UnpackCoinPacket('
+    } else {
+        CurrentStampProjection
         'public After() { coinNamespaceInstall.BeginClientInstall(coinNamespace); coinNamespaceInstall.ApplyPreparedClientNamespace(false); coinNamespaceInstall.EndCoinStateInstall(); coinNamespaceInstall.EndClientInstall(); }'
-    }
-    Slice $stamp 'private byte[] StampCoinPacket(' 'private static bool UnpackCoinPacket('
-    if (!$before) {
         Slice (Source Combat $false) '// Native byte order, like BitConverter' '// Sequential Guid matches'
     }
     if ($before) {

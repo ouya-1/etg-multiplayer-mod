@@ -53,7 +53,11 @@ Capture goopDefinitions goopRegisteredDefinitionKeys goopReceivedDefinitionKeys 
 goopDefinitionByName goopCustomRegistry goopDefinitionTablesSent goopDefinitionTablesBuilt
 goopDefinitionResends goopDefinitionMismatches goopDefinitionResolveMisses
 '@
-$core = (GoopType1210 CaptureReplayCore EtgMultiplayerPlugin).Members | Where-Object { $_.Identifier.ValueText -ceq 'GoopCaptureReplayCore' }
+$core = GoopType1210 CaptureReplayCore GoopCaptureReplayCore
+if ($core.Modifiers.ToString() -cne 'internal sealed' -or $core.Parent.Members.Count -ne 1) {
+    throw 'CaptureReplayCore must contain only the standalone GoopCaptureReplayCore'
+}
+$common += Members1210 (GoopType1210 ReplayApply EtgMultiplayerPlugin) 'BuildGoopCaptureDefinitions NoteGoopCaptureDefinitionsBuilt BroadcastGoopCaptureDefinitions'
 $capture = Members1210 $core @'
 goopInvalidDrops goopDefinitionsDirty goopDefinitionTableBytes goopDefinitionResendPending goopDefinitionTableNeed
 InvalidDrops DefinitionsDirty DefinitionResendPending DefinitionTableNeed RejectInvalid AcceptDefinitions
@@ -113,9 +117,9 @@ internal sealed class EtgMultiplayerGoopState {
     /*STATE*/
     internal int arms; internal void ArmKeepingThrottle() { arms++; }
 }
+internal sealed class GoopCaptureReplayCore { /*CAPTURE*/ }
 public partial class EtgMultiplayerPlugin {
     /*COMMON*/
-    internal sealed class GoopCaptureReplayCore { /*CAPTURE*/ }
     /*PRODUCT*/
     const byte ProtocolRevision=255;
     bool sessionStarted,hosting; uint clientGoopBaselineId;

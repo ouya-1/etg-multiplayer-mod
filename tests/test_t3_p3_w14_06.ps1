@@ -6,6 +6,11 @@ $root = Split-Path -Parent $PSScriptRoot
 $path = 'src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerMineFlayerTrailHost.cs'
 $base = 'af12e68697c68fd1a7972e2fa01c7e9df9ecf9db'
 function Read-Source([string]$p) { [IO.File]::ReadAllText((Join-Path $root $p)) }
+function Frozen([string]$p) {
+    $lines = git --no-optional-locks -C $root show ($base + ':' + $p)
+    if ($LASTEXITCODE) { throw "Missing W14 baseline input: $base $p" }
+    $lines -join [char]10
+}
 Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
@@ -23,9 +28,7 @@ function Node($parent, [string]$name) {
 function TypeNode([string]$s, [string]$name) { Node ((Parse $s).Members[0]) $name }
 function Members($owner, $names) { foreach ($name in $names) { (Node $owner $name).ToString() } }
 
-$old = git --no-optional-locks -C $root show ($base + ':' + $path)
-if ($LASTEXITCODE) { throw "Missing W14 baseline $base" }
-$old = ($old -join [char]10).Replace('public partial class EtgMultiplayerPlugin','public partial class BeforePlugin')
+$old = (Frozen $path).Replace('public partial class EtgMultiplayerPlugin','public partial class BeforePlugin')
 $domain = Read-Source $path
 $file = (Parse $domain).Members[0]
 $pump = Node $file 'MineFlayerTrailHostPump'
@@ -35,15 +38,14 @@ $boss = TypeNode (Read-Source 'src/Gameplay/Combat/EtgMultiplayerBossChildren.cs
 $box = Node $boss 'MineFlayerTrailHostState'
 $oldHost = TypeNode $old 'BeforePlugin'
 $oldBox = Node $oldHost 'MineFlayerTrailHostState'
-$bossBefore = git --no-optional-locks -C $root show ($base + ':src/Gameplay/Combat/EtgMultiplayerBossChildren.cs')
-if ($LASTEXITCODE) { throw 'Missing pre-move BossChildren owner' }
+$bossBefore = Frozen 'src/Gameplay/Combat/EtgMultiplayerBossChildren.cs'
 function InstanceFields($owner) {
     foreach ($f in $owner.Members) {
         if ($f -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
             $f.Modifiers.Text -notcontains 'static' -and $f.Modifiers.Text -notcontains 'const') { $f.ToString() }
     }
 }
-$oldBoss = TypeNode ($bossBefore -join [char]10) 'EtgMultiplayerPlugin'
+$oldBoss = TypeNode $bossBefore 'EtgMultiplayerPlugin'
 $oldFields = @(InstanceFields $oldBoss) + @(InstanceFields $oldHost)
 $newFields = @(InstanceFields $boss)
 if ((($oldFields | Sort-Object -CaseSensitive) -join '|') -cne
@@ -56,9 +58,23 @@ $bindings = Members $boss @('MineFlayerTrailHostState','mineFlayerTrailHostState
     'MineFlayerTrailHostScope','MineFlayerTrailScopeMatches','MineFlayerTrailPumpPort','TickMineFlayerTrailSender',
     'SendMineFlayerTrailPacket','ClearMineFlayerTrailSender')
 $enemy = 'src/Gameplay/ItemsAndOther/Enemies/'
-$cap = TypeNode (Read-Source ($enemy+'EtgMultiplayerMineFlayerTrailCapture.cs')) 'EtgMultiplayerPlugin'
-$visual = TypeNode (Read-Source 'src/Presentation/EtgMultiplayerEnemyVisuals.cs') 'EtgMultiplayerPlugin'
-$common = @(Members $cap @('MineFlayerTrailCapture','CanCaptureMineFlayerTrails')) + @((Node $visual 'PublishMineFlayerTrailCapture').ToString())
+$capPath = $enemy+'EtgMultiplayerMineFlayerTrailCapture.cs'
+$visualPath = 'src/Presentation/EtgMultiplayerEnemyVisuals.cs'
+$capNames = @('MineFlayerTrailCapture','CanCaptureMineFlayerTrails')
+$oldCap = TypeNode (Frozen $capPath) 'EtgMultiplayerPlugin'
+$oldVisual = TypeNode (Frozen $visualPath) 'EtgMultiplayerPlugin'
+$oldCommon = @(Members $oldCap $capNames) + @((Node $oldVisual 'PublishMineFlayerTrailCapture').ToString())
+
+# W15 keeps the concrete record private on the host; its real fields now live on the loop's base type.
+$capUnit = Parse (Read-Source $capPath)
+$loop = Node ($capUnit.Members[0]) 'MineFlayerTrailCaptureLoop'
+$record = Node $loop 'Capture'
+$netAlias = @($capUnit.Usings | Where-Object { $_.Alias -and $_.Alias.Name.Identifier.ValueText -ceq 'NetworkProjectile' })
+if ($netAlias.Count -ne 1 -or $loop.Modifiers.ToString() -cne 'internal static' -or
+    $record.Modifiers.ToString() -cne 'internal abstract') { throw 'Missing standalone capture loop record or projectile alias' }
+$cap = TypeNode (Read-Source ($enemy+'EtgMultiplayerHelicopterSnow.cs')) 'EtgMultiplayerPlugin'
+$visual = TypeNode (Read-Source $visualPath) 'EtgMultiplayerPlugin'
+$common = @(Members $cap $capNames) + @((Node $visual 'PublishMineFlayerTrailCapture').ToString())
 $publish = Node (TypeNode (Read-Source 'src/Networking/EtgMultiplayerMineFlayerTrailTransport.cs') 'MineFlayerTrailTransport') 'Publish'
 $sampler = TypeNode (Read-Source ($enemy+'EtgMultiplayerMineFlayerTrailSampler.cs')) 'MineFlayerTrailSampler'
 $samples = @($sampler.Members | Where-Object { $_.Identifier.Text -cin 'Snapshot','Finite','Valid' -or
@@ -113,7 +129,7 @@ public partial class PLUGIN {
     private const float PeerTimeout=5f;
     private const byte ProtocolRevision=WireProtocol.Revision;
     private sealed class Peer { public int assignedSlot; public float lastRx; }
-    private sealed class NetworkProjectile {}
+    internal sealed partial class NetworkProjectile {}
     private struct Attempt { public uint id,sequence; public bool end; public int peer,length; public float x; }
     private readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     private FrameWorkGovernor workGovernor;
@@ -329,6 +345,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using UnityEngine;
+$($netAlias[0].ToString())
 $engine
 $($units -join [Environment]::NewLine)
 namespace EtgMultiplayer {
@@ -336,7 +353,8 @@ namespace EtgMultiplayer {
     public static class WireProtocol { $($constants -join [Environment]::NewLine) }
     public sealed class MineFlayerTrailSampler { $($samples -join [Environment]::NewLine) }
     internal static class MineFlayerTrailTransport { $publish }
-    public partial class BeforePlugin { $($common -join [Environment]::NewLine) }
+    internal static class MineFlayerTrailCaptureLoop { $record }
+    public partial class BeforePlugin { $($oldCommon -join [Environment]::NewLine) }
     public partial class EtgMultiplayerPlugin { $($bindings -join [Environment]::NewLine)
         $($common -join [Environment]::NewLine) }
     $($cases.Replace('PLUGIN','BeforePlugin'))

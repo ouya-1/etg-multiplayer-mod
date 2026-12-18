@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
 
 . (Join-Path $PSScriptRoot 't3/Life/Sources.ps1')
-# Adapt only the shared projection's old lookup, without modifying the shared fixture.
+# Map legacy lookups to their current owners without modifying the shared fixture.
 $revivalProjection = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 't3/Life/Revival.ps1'))
 $oldLookup = "Take TerminalCoordination 'TerminalReplaySettlementCore terminalReplaySettlement terminalSettlementPhase'"
 $newLookup = @'
@@ -12,7 +12,14 @@ Take-CoreSlice TerminalCoordination TerminalVictoryCoordinator 'Phase AcceptLife
     Take ResultRestart 'terminalReplaySettlement terminalSettlementPhase'
 '@
 if ([regex]::Matches($revivalProjection,[regex]::Escape($oldLookup)).Count -ne 1) { throw 'Ambiguous terminal settlement projection' }
-. ([scriptblock]::Create($revivalProjection.Replace($oldLookup,$newLookup)))
+$revivalProjection = $revivalProjection.Replace($oldLookup,$newLookup)
+$oldInteraction = "Take CoopRecoveryInteractionCore 'CoopRecoveryInteractionCore coopRecoveryInteraction'"
+$newInteraction = @'
+Take CoopRecoveryInteractionCore $null CoopRecoveryInteractionCore
+    Take RecoveryCompletion 'coopRecoveryInteraction'
+'@
+if ([regex]::Matches($revivalProjection,[regex]::Escape($oldInteraction)).Count -ne 1) { throw 'Ambiguous interaction core projection' }
+. ([scriptblock]::Create($revivalProjection.Replace($oldInteraction,$newInteraction)))
 
 # b3584e4d (Lifecycle blob 6657978a): only the storage and its accessors
 # differ between the two projections. Both run the same real lifecycle paths.

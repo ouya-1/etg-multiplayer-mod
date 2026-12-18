@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using RecoveryPickupRefs = EtgMultiplayer.EtgMultiplayerPlugin.RecoveryPickupRefs;
 
 namespace EtgMultiplayer
 {

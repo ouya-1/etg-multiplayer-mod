@@ -2,18 +2,14 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using NetworkProjectile = EtgMultiplayer.EtgMultiplayerPlugin.NetworkProjectile;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class MineFlayerTrailCaptureLoop
     {
-        private sealed class MineFlayerTrailOwner
-        {
-            public AIActor actor;
-            public MineFlayerTrailResources resources;
-        }
-
-        private sealed class MineFlayerTrailCapture
+        // The sender and the capture map share the same private plugin record.
+        internal abstract class Capture
         {
             public uint id, sequence;
             public int owner, floor;
@@ -27,205 +23,183 @@ namespace EtgMultiplayer
             public float sampledAt;
         }
 
-        private sealed class MineFlayerTrailCaptureTailState
+        internal interface IPort<T>
         {
-            public readonly Dictionary<int, MineFlayerTrailOwner> mineFlayerTrailOwners =
-                new Dictionary<int, MineFlayerTrailOwner>();
-            public readonly List<uint> mineFlayerTrailRemoved = new List<uint>();
-            public object mineFlayerTrailGeneration = new object();
-            public Coroutine mineFlayerTrailRoutine;
-            public int mineFlayerTrailErrors;
+            bool CanCapture { get; }
+            bool HasLiveBosses { get; }
+            int Floor { get; }
+            object Generation { get; set; }
+            Coroutine Routine { get; set; }
+            EtgMultiplayerProjectilesState Projectiles { get; }
+            List<uint> Removed { get; }
+            bool OwnerChanged(T capture);
+            AIActor FindActor(int id);
+            T NewCapture();
+            MineFlayerTrailResources Resources(int id, AIActor actor);
+            void Publish(T capture);
+            void Failed(object error);
+            void Stop(Coroutine routine);
+            void ClearScratch();
         }
 
-        private readonly MineFlayerTrailCaptureTailState mineFlayerTrailCaptureTailState = new MineFlayerTrailCaptureTailState();
-        private readonly Dictionary<uint, MineFlayerTrailCapture> mineFlayerTrailCaptures =
-            new Dictionary<uint, MineFlayerTrailCapture>();
-
-        private bool CanCaptureMineFlayerTrails()
-        {
-            return !IsClient && hosting && sessionStarted && CanCreateEnemyDummies();
-        }
-
-        private void TickMineFlayerTrailCaptures()
-        {
-            if (!HasLiveBosses || mineFlayerTrailCaptureTailState.mineFlayerTrailRoutine != null || !CanCaptureMineFlayerTrails()) return;
-            mineFlayerTrailCaptureTailState.mineFlayerTrailRoutine = StartCoroutine(ObserveMineFlayerTrails(mineFlayerTrailCaptureTailState.mineFlayerTrailGeneration));
-        }
-
-        private IEnumerator ObserveMineFlayerTrails(object generation)
+        internal static IEnumerator Observe<T, TPort>(TPort port, Dictionary<uint, T> captures,
+            object generation, float interval) where T : Capture where TPort : struct, IPort<T>
         {
             var endOfFrame = new WaitForEndOfFrame();
             float sampleAt = 0f;
             try
             {
-                while (object.ReferenceEquals(generation, mineFlayerTrailCaptureTailState.mineFlayerTrailGeneration))
+                while (object.ReferenceEquals(generation, port.Generation))
                 {
                     // Native CustomTrailRenderer updates after rigidbody movement.
                     yield return endOfFrame;
-                    if (!object.ReferenceEquals(generation, mineFlayerTrailCaptureTailState.mineFlayerTrailGeneration)) yield break;
-                    if (!CanCaptureMineFlayerTrails())
+                    if (!object.ReferenceEquals(generation, port.Generation)) yield break;
+                    if (!port.CanCapture)
                     {
-                        foreach (var capture in mineFlayerTrailCaptures.Values)
-                            EndMineFlayerTrailCapture(capture);
+                        foreach (var capture in captures.Values) End(port, capture);
                         yield break;
                     }
                     float now = Time.unscaledTime;
                     if (float.IsNaN(now) || float.IsInfinity(now) || now < sampleAt) continue;
-                    sampleAt = now + ProjectileSnapshotInterval;
-                    SampleMineFlayerTrailCaptures();
-                    if (!HasLiveBosses && mineFlayerTrailCaptures.Count == 0) yield break;
+                    sampleAt = now + interval;
+                    Sample(port, captures);
+                    if (!port.HasLiveBosses && captures.Count == 0) yield break;
                 }
             }
             finally
             {
-                if (object.ReferenceEquals(generation, mineFlayerTrailCaptureTailState.mineFlayerTrailGeneration))
-                    mineFlayerTrailCaptureTailState.mineFlayerTrailRoutine = null;
+                if (object.ReferenceEquals(generation, port.Generation)) port.Routine = null;
             }
         }
 
-        private bool LiveMineFlayerTrailProjectile(uint id, NetworkProjectile state)
+        private static bool Live(uint id, NetworkProjectile state, Dictionary<Projectile, uint> ids)
         {
             uint mapped;
             return id != 0 && state != null && state.id == id && state.kind == 0
                 && state.module == 0 && state.variant == 0 && state.projectile != null
                 && state.projectile.gameObject.activeInHierarchy
                 && state.projectile.specRigidbody != null && state.projectile.specRigidbody.enabled
-                && projectilesState.hostProjectileIds.TryGetValue(state.projectile, out mapped) && mapped == id;
+                && ids.TryGetValue(state.projectile, out mapped) && mapped == id;
         }
 
-        private void SampleMineFlayerTrailCaptures()
+        private static void Sample<T, TPort>(TPort port, Dictionary<uint, T> captures)
+            where T : Capture where TPort : struct, IPort<T>
         {
-            mineFlayerTrailCaptureTailState.mineFlayerTrailRemoved.Clear();
-            foreach (var pair in mineFlayerTrailCaptures)
+            var projectiles = port.Projectiles;
+            var removed = port.Removed;
+            removed.Clear();
+            foreach (var pair in captures)
             {
-                MineFlayerTrailCapture capture = pair.Value;
+                T capture = pair.Value;
                 NetworkProjectile state;
-                EnemyState owner;
-                if (!projectilesState.hostProjectiles.TryGetValue(pair.Key, out state))
+                if (!projectiles.hostProjectiles.TryGetValue(pair.Key, out state))
                 {
-                    EndMineFlayerTrailCapture(capture);
-                    mineFlayerTrailCaptureTailState.mineFlayerTrailRemoved.Add(pair.Key);
+                    End(port, capture);
+                    removed.Add(pair.Key);
                 }
-                else if (!capture.ended && (capture.floor != hostFloorCounter
-                    || !LiveMineFlayerTrailProjectile(pair.Key, state)
+                else if (!capture.ended && (capture.floor != port.Floor
+                    || !Live(pair.Key, state, projectiles.hostProjectileIds)
                     || !object.ReferenceEquals(capture.state, state)
                     || !object.ReferenceEquals(capture.projectile, state.projectile)
-                    || capture.owner != state.owner
-                    || capture.template != state.template
-                    || (enemyStates.TryGetValue(capture.owner, out owner)
-                        && (owner == null || owner.floor != capture.floor
-                            || !object.ReferenceEquals(owner.actor, capture.actor)))))
-                    EndMineFlayerTrailCapture(capture);
+                    || capture.owner != state.owner || capture.template != state.template
+                    || port.OwnerChanged(capture)))
+                    End(port, capture);
             }
-            foreach (uint id in mineFlayerTrailCaptureTailState.mineFlayerTrailRemoved) mineFlayerTrailCaptures.Remove(id);
+            foreach (uint id in removed) captures.Remove(id);
 
-            foreach (var pair in projectilesState.hostProjectiles)
+            foreach (var pair in projectiles.hostProjectiles)
             {
-                MineFlayerTrailCapture capture;
-                if (!mineFlayerTrailCaptures.TryGetValue(pair.Key, out capture))
+                T capture;
+                if (!captures.TryGetValue(pair.Key, out capture))
                 {
                     NetworkProjectile state = pair.Value;
-                    EnemyState owner;
-                    if (!LiveMineFlayerTrailProjectile(pair.Key, state)
-                        || state.owner < 0 || state.owner > ushort.MaxValue
-                        || !enemyStates.TryGetValue(state.owner, out owner) || owner == null
-                        || owner.floor != hostFloorCounter || IsEnemyTombstoned(state.owner)
-                        || owner.actor == null || owner.actor.EnemyGuid != MineFlayerTrailResources.Guid
-                        || owner.actor.CompanionOwner != null || owner.actor.IsGone
-                        || (owner.actor.healthHaver != null && owner.actor.healthHaver.IsDead)) continue;
-                    AIBulletBank bank = owner.actor.bulletBank;
+                    if (!Live(pair.Key, state, projectiles.hostProjectileIds)
+                        || state.owner < 0 || state.owner > ushort.MaxValue) continue;
+                    AIActor actor = port.FindActor(state.owner);
+                    if (actor == null || actor.EnemyGuid != MineFlayerTrailResources.Guid
+                        || actor.CompanionOwner != null || actor.IsGone
+                        || (actor.healthHaver != null && actor.healthHaver.IsDead)) continue;
+                    AIBulletBank bank = actor.bulletBank;
                     if (bank == null || bank.Bullets == null || state.template >= bank.Bullets.Count
                         || bank.Bullets[state.template] == null
                         || bank.Bullets[state.template].Name != "bounce") continue;
-                    if (mineFlayerTrailCaptures.Count >= 256)
+                    if (captures.Count >= 256)
                     {
-                        MineFlayerTrailCaptureFailed("Mine Flayer trail capture capacity");
+                        port.Failed("Mine Flayer trail capture capacity");
                         continue;
                     }
-                    capture = new MineFlayerTrailCapture {
-                        id = pair.Key, owner = state.owner, template = state.template, floor = hostFloorCounter,
-                        state = state, projectile = state.projectile, actor = owner.actor
-                    };
-                    mineFlayerTrailCaptures.Add(pair.Key, capture);
+                    capture = port.NewCapture();
+                    capture.id = pair.Key;
+                    capture.owner = state.owner;
+                    capture.template = state.template;
+                    capture.floor = port.Floor;
+                    capture.state = state;
+                    capture.projectile = state.projectile;
+                    capture.actor = actor;
+                    captures.Add(pair.Key, capture);
                 }
                 if (capture.ended) continue;
                 try
                 {
                     if (capture.sampler == null)
                     {
-                        MineFlayerTrailOwner resource;
-                        if (!mineFlayerTrailCaptureTailState.mineFlayerTrailOwners.TryGetValue(capture.owner, out resource)
-                            || !object.ReferenceEquals(resource.actor, capture.actor))
-                        {
-                            if (!mineFlayerTrailCaptureTailState.mineFlayerTrailOwners.ContainsKey(capture.owner) && mineFlayerTrailCaptureTailState.mineFlayerTrailOwners.Count >= 32)
-                                throw new InvalidOperationException("Mine Flayer trail owner capacity");
-                            resource = new MineFlayerTrailOwner { actor = capture.actor };
-                            mineFlayerTrailCaptureTailState.mineFlayerTrailOwners[capture.owner] = resource;
-                            resource.resources = new MineFlayerTrailResources(capture.actor);
-                        }
-                        if (resource.resources == null)
-                            throw new InvalidOperationException("Mine Flayer trail resource unavailable");
-                        capture.sampler = new MineFlayerTrailSampler(resource.resources, capture.projectile);
+                        var resources = port.Resources(capture.owner, capture.actor);
+                        capture.sampler = new MineFlayerTrailSampler(resources, capture.projectile);
                     }
                     capture.sampler.Sample();
                     capture.frame = capture.sampler.Current;
-                    NextMineFlayerTrailSequence(capture);
+                    NextSequence(capture);
                     capture.sampledAt = Time.unscaledTime;
-                    PublishMineFlayerTrailCapture(capture);
+                    port.Publish(capture);
                 }
                 catch (Exception error)
                 {
-                    EndMineFlayerTrailCapture(capture);
-                    MineFlayerTrailCaptureFailed(error);
+                    End(port, capture);
+                    port.Failed(error);
                 }
             }
         }
 
-        private void MineFlayerTrailCaptureFailed(object error)
-        {
-            if (++mineFlayerTrailCaptureTailState.mineFlayerTrailErrors <= 8)
-                try { LogBoth("Mine Flayer trail observation failed: " + error); } catch { }
-        }
-
-        private static void NextMineFlayerTrailSequence(MineFlayerTrailCapture capture)
+        private static void NextSequence(Capture capture)
         {
             capture.sequence = unchecked(capture.sequence + 1);
             if (capture.sequence == 0) capture.sequence = 1;
         }
 
-        private void EndMineFlayerTrailCapture(MineFlayerTrailCapture capture, bool publish = true)
+        private static void End<T, TPort>(TPort port, T capture, bool publish = true)
+            where T : Capture where TPort : struct, IPort<T>
         {
             if (capture.ended) return;
             capture.ended = true;
-            NextMineFlayerTrailSequence(capture);
+            NextSequence(capture);
             capture.frame = null;
             capture.sampler = null;
             capture.state = null;
             capture.projectile = null;
             capture.actor = null;
             capture.sampledAt = Time.unscaledTime;
-            if (publish) PublishMineFlayerTrailCapture(capture);
+            if (publish) port.Publish(capture);
         }
 
-        private void RemoveMineFlayerTrailCapture(uint id)
+        internal static void Remove<T, TPort>(TPort port, Dictionary<uint, T> captures, uint id)
+            where T : Capture where TPort : struct, IPort<T>
         {
-            MineFlayerTrailCapture capture;
-            if (!mineFlayerTrailCaptures.TryGetValue(id, out capture)) return;
-            EndMineFlayerTrailCapture(capture);
-            mineFlayerTrailCaptures.Remove(id);
+            T capture;
+            if (!captures.TryGetValue(id, out capture)) return;
+            End(port, capture);
+            captures.Remove(id);
         }
 
-        private void ClearMineFlayerTrailCaptures()
+        internal static void Clear<T, TPort>(TPort port, Dictionary<uint, T> captures)
+            where T : Capture where TPort : struct, IPort<T>
         {
-            Coroutine routine = mineFlayerTrailCaptureTailState.mineFlayerTrailRoutine;
-            mineFlayerTrailCaptureTailState.mineFlayerTrailGeneration = new object();
-            mineFlayerTrailCaptureTailState.mineFlayerTrailRoutine = null;
-            if (routine != null) StopCoroutine(routine);
-            foreach (var capture in mineFlayerTrailCaptures.Values) EndMineFlayerTrailCapture(capture, false);
-            mineFlayerTrailCaptures.Clear();
-            mineFlayerTrailCaptureTailState.mineFlayerTrailOwners.Clear();
-            mineFlayerTrailCaptureTailState.mineFlayerTrailRemoved.Clear();
-            mineFlayerTrailCaptureTailState.mineFlayerTrailErrors = 0;
+            Coroutine routine = port.Routine;
+            port.Generation = new object();
+            port.Routine = null;
+            if (routine != null) port.Stop(routine);
+            foreach (var capture in captures.Values) End(port, capture, false);
+            captures.Clear();
+            port.ClearScratch();
         }
     }
 }

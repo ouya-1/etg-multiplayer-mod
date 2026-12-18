@@ -36,6 +36,11 @@ $relocated = @{
         Prior = 'movingHazardCorrections','movingHazardNodeWaits','movingHazardRemoteWaits','movingHazardNodeWaitSequence'
     }
 }
+function WallProjection($type, $members) {
+    $header = $type.ToString().Substring(0, $type.OpenBraceToken.SpanStart - $type.SpanStart)
+    $header + '{' + [Environment]::NewLine + (($members | ForEach-Object ToString) -join [Environment]::NewLine) + '}'
+}
+$wallParts = [Collections.Generic.List[string]]::new()
 $parts = [Collections.Generic.List[string]]::new()
 $before = $after = $moved = $physicalAfter = 0
 foreach ($row in $cases) {
@@ -44,8 +49,8 @@ foreach ($row in $cases) {
     $owner = $state.Substring(0,1).ToLowerInvariant() + $state.Substring(1)
     $tree = $index.Compilation.SyntaxTrees | Where-Object { [IO.Path]::GetFileName($_.FilePath) -ieq "EtgMultiplayer$name.cs" }
     if ($name -ceq 'DemonWallDeathHost') {
-        # W7 keeps the census holder and its list in HostBinding; verify the real
-        # standalone fields/constructor/Clear and the real plugin adapter.
+        # W15 routes the private census holder through a standalone binding. Compile
+        # both constructors, the live order list, and each step of the actual clear path.
         $types = @($tree.GetRoot().Members[0].Members)
         if ($types.Count -ne 1 -or $types[0].Identifier.Text -cne $name -or
             $types[0].Modifiers.ToString() -cne 'internal sealed') { throw 'Wall sender standalone type' }
@@ -56,8 +61,19 @@ foreach ($row in $cases) {
             @($hostFields | Where-Object { $_.Modifiers.ToString() -cnotin 'private','private readonly' }).Count) {
             throw 'Wall sender storage or visibility'
         }
-        $capFile = @($sourceFiles | Where-Object Name -ceq 'EtgMultiplayerDemonWallDeathHostBinding.cs')
-        if ($capFile.Count -ne 1) { throw 'Wall capture file' }
+        $bindingFile = @($sourceFiles | Where-Object Name -ceq 'EtgMultiplayerDemonWallDeathHostBinding.cs')
+        $capFile = @($sourceFiles | Where-Object Name -ceq 'EtgMultiplayerCorpsePresentation.cs')
+        if ($bindingFile.Count -ne 1 -or $capFile.Count -ne 1) { throw 'Wall binding or census host file' }
+        $bindingTree = (New-TestInputIndex -SourceFiles @($bindingFile[0].FullName)).Compilation.SyntaxTrees[0]
+        $bindingNs = $bindingTree.GetRoot().Members[0]
+        $bindingTypes = @($bindingNs.Members)
+        if ($bindingNs.Name.ToString() -cne 'EtgMultiplayer' -or $bindingTypes.Count -ne 1 -or
+            $bindingTypes[0].Identifier.Text -cne 'DemonWallDeathBinding' -or
+            $bindingTypes[0].Modifiers.ToString() -cne 'internal sealed') { throw 'Wall standalone binding' }
+        $binding = $bindingTypes[0]
+        $bindingFields = @($binding.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] })
+        $bindingOps = @($binding.Members | Where-Object { $_.Identifier.Text -cin 'DemonWallDeathBinding','ClearSender' })
+        if ($bindingOps.Count -ne 2) { throw 'Wall binding constructor or clear entry' }
         $capTree = (New-TestInputIndex -SourceFiles @($capFile[0].FullName)).Compilation.SyntaxTrees[0]
         $cap = $capTree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }
         $box = @($cap.Members | Where-Object { $_.Identifier.Text -ceq $state })
@@ -67,9 +83,8 @@ foreach ($row in $cases) {
         if ($box.Count -ne 1 -or $box[0].Modifiers.ToString() -cne 'private sealed' -or
             $ref.Count -ne 1 -or $ref[0].ToString() -cne "private readonly $state $owner = new $state();" -or
             $clear.Count -ne 1 -or $hostOps.Count -ne 2) { throw 'Wall census owner or clear entry' }
-        $typeParams = if ($types[0].TypeParameterList) { $types[0].TypeParameterList.ToString() } else { '' }
-        $parts.Add("internal sealed class $name$typeParams {" + [Environment]::NewLine +
-            ((@($hostFields) + @($hostOps) | ForEach-Object ToString) -join [Environment]::NewLine) + '}')
+        $wallParts.Add((WallProjection $types[0] (@($hostFields) + @($hostOps))))
+        $wallParts.Add((WallProjection $binding (@($bindingFields) + @($bindingOps))))
         $parts.Add($box[0].ToString()); $parts.Add($ref[0].ToString()); $parts.Add($clear[0].ToString())
         $left = $ref.Count
         $physicalAfter += $left; $before += $old; $after += $left; $moved += $count
@@ -172,6 +187,12 @@ $code = @'
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using EtgMultiplayer;
+namespace EtgMultiplayer {
+    internal struct PeerHandle { public int id; }
+    internal sealed class DemonWallDeathTransport {}
+    __WALL_PROJECTIONS__
+}
 namespace UnityEngine {
     static class Object { public static void Destroy(object obj) {} }
 }
@@ -224,7 +245,7 @@ public sealed class TrackI6Check {
     int retired;
     void RetireHelicopterDeath(HelicopterDeathLease l) { retired++; }
 
-    struct PeerHandle { public int id; } enum SendResult { Sent }
+    enum SendResult { Sent }
     class MineFlayerTrailCapture {}
     class MineFlayerTrailSender { public int clears; public void Clear() { clears++; } }
     internal sealed class DemonWallDeathCapture {}
@@ -303,8 +324,11 @@ public sealed class TrackI6Check {
         var bdy = a.babyDragunState;
         bdy.babyDragunOrbitals.Add(1,new PlayerOrbital()); bdy.babyDragunLatest = 2;
         bdy.babyDragunCapture = new BabyDragunCapture(); bdy.existingNativeBabyDragun = new BabyDragunController();
-        var d = a.demonWallDeathHostState.Sender;
-        var d2 = b.demonWallDeathHostState.Sender;
+        var sender = typeof(DemonWallDeathBinding<DemonWallDeathCapture>).GetField("sender", flags);
+        Check(sender != null && sender.IsPrivate && sender.IsInitOnly &&
+            sender.FieldType == typeof(DemonWallDeathHost<DemonWallDeathCapture>), "wall binding owns typed sender");
+        var d = sender.GetValue(a.demonWallDeathHostState.Binding);
+        var d2 = sender.GetValue(b.demonWallDeathHostState.Binding);
         var dPeers = (PeerHandle[])WallField("demonWallSendPeers").GetValue(d);
         var nextPeers = (PeerHandle[])WallField("demonWallNextPeers").GetValue(d);
         var clock = WallField("demonWallSendClock");
@@ -364,6 +388,7 @@ public sealed class TrackI6Check {
     }
 }
 '@
+$code = $code.Replace('__WALL_PROJECTIONS__', ($wallParts -join [Environment]::NewLine))
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0169,0414,0649'
 [TrackI6Check]::Run()
 "PASS I6 C#5: historical direct $before -> $after, moved $moved, net $($before-$after); physical after P2=$physicalAfter; Goop anchors, defaults, isolation, repeated cleanup."

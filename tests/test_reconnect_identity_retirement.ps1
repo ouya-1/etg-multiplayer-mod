@@ -74,6 +74,11 @@ try {
     if ($currentOwners) {
         $units += 'EtgMultiplayerRosterAnnouncementLedgerCore.cs','EtgMultiplayerConnectionStateCore.cs','EtgMultiplayerSessionAdmissionTransitionsCore.cs','EtgMultiplayerCoopRecoveryInteractionCore.cs'
         $specifications['EtgMultiplayerSession.cs'] = @($specifications['EtgMultiplayerSession.cs'] | Where-Object { $_ -cne 'hasRosterRevision' }) + @('rosterAnnouncements','sessionAdmission','ClearRetiredSlotVisuals')
+        # The complete historical core unit also contained the plugin's owner field.
+        # W15 leaves a pure namespace type and moves that field to RecoveryCompletion.
+        if (!(Read-Product 'EtgMultiplayerCoopRecoveryInteractionCore.cs').Contains('CoopRecoveryInteractionCore coopRecoveryInteraction')) {
+            $specifications['EtgMultiplayerRecoveryCompletion.cs'] = @('coopRecoveryInteraction')
+        }
         $specifications['EtgMultiplayerModNetworkHeartbeat.cs'] = @('connectionState')
         $specifications['EtgMultiplayerIdentity.cs'] += 'runIdentityHello'
         $units += 'EtgMultiplayerRunIdentityHelloStateCore.cs'

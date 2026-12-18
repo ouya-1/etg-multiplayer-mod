@@ -8,6 +8,119 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private readonly CoinNamespaceInstallCore coinNamespaceInstall = new CoinNamespaceInstallCore();
+
+        private byte[] StampCoinPacket(byte[] payload, ulong generation = 0)
+        { return coinNamespaceInstall.StampCoinPacket(payload, generation); }
+
+        private static bool UnpackCoinPacket(ref byte[] packet, out ulong generation)
+        { return CoinNamespaceInstallCore.UnpackCoinPacket(ref packet, out generation); }
+
+        private static bool IsCompleteCoinPacket(byte[] packet, int size)
+        { return CoinNamespaceInstallCore.IsCompleteCoinPacket(packet, size); }
+
+        private bool AcceptCoinPacket(ref byte[] packet, Peer peer = null, bool acknowledgement = false)
+        { return coinNamespaceInstall.AcceptCoinPacket(ref packet, new CoinNamespacePort(this, peer), acknowledgement); }
+
+        private bool TryRolloverHostCoins()
+        { return coinNamespaceInstall.TryRollover(new CoinNamespacePort(this, null)); }
+
+        private struct CoinNamespacePort : CoinNamespaceInstallCore.IPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            private readonly Peer source;
+            internal CoinNamespacePort(EtgMultiplayerPlugin owner, Peer peer) { this.owner = owner; source = peer; }
+            public bool Hosting { get { return owner.hosting; } }
+            public byte GrantTag { get { return MsgCoinGrant; } }
+            public int GrantSize { get { return CoinGrantPacketSize; } }
+            public void RequestBaseline() { if (source != null) owner.QueueCoinBaseline(source); }
+            public WalletApplication LocalWallet() { return owner.LocalWallet(); }
+            public void Ack(ulong seq) { owner.SendIncomeAck(seq, owner.WalletAckState()); }
+            public void Hold() { owner.HoldCoinGrant(); }
+            public bool RolloverReady { get { return owner.hosting && owner.sessionStarted && owner.hostFloorCounter >= 1
+                && owner.hostFloorCounter <= ushort.MaxValue && owner.currencyState.coinTerminals.RevisionExhausted; } }
+            public bool WithinLimits { get { return !owner.coinBaselineSnapshots.AtSequenceLimit && owner.currencyState.worldCoins.Count <= 1024; } }
+            public bool Prepare(CoinTerminalLedger replacement, out uint revision)
+            {
+                // Revision one represents retired IDs from the previous namespace.
+                // Live IDs are never recycled and start strictly above this cut.
+                revision = 2;
+                HashSet<uint> grounded = new HashSet<uint>();
+                foreach (KeyValuePair<uint, CoinTerminalLedger.Record> pair in owner.currencyState.coinTerminals.SnapshotRecords())
+                {
+                    CoinTerminalLedger.Record record = pair.Value;
+                    if (pair.Key == 0 || record.CoinId != pair.Key || record.Revision == 0) return false;
+                    if (record.State != CoinTerminalState.Grounded)
+                    {
+                        if (record.State != CoinTerminalState.Collected && record.State != CoinTerminalState.Expired)
+                            return false;
+                        continue;
+                    }
+                    WorldCoin coin;
+                    if (!owner.currencyState.worldCoins.TryGetValue(pair.Key, out coin) || coin == null || coin.coinId != pair.Key
+                        || coin.revision != record.Revision) return false;
+                    grounded.Add(pair.Key);
+                    if (owner.currencyState.pendingCoinExpirations.Contains(pair.Key) && coin.phase == CoinPhaseExpired) continue;
+                    if (coin.phase != CoinPhaseGrounded || coin.floor != owner.hostFloorCounter
+                        || float.IsNaN(coin.position.x) || float.IsInfinity(coin.position.x)
+                        || float.IsNaN(coin.position.y) || float.IsInfinity(coin.position.y)
+                        || !replacement.MarkGrounded(pair.Key, revision++)) return false;
+                }
+                foreach (KeyValuePair<uint, WorldCoin> pair in owner.currencyState.worldCoins)
+                    if (!grounded.Contains(pair.Key)) return false;
+                foreach (uint id in owner.currencyState.pendingCoinExpirations)
+                    if (!grounded.Contains(id) || owner.currencyState.worldCoins[id].phase != CoinPhaseExpired) return false;
+                return true;
+            }
+            public byte[] Build(CoinTerminalLedger replacement, ulong generation) { return owner.BuildCoinBaseline(replacement, generation); }
+            public ulong PreparedSequence { get { return owner.coinBaselineSnapshots.PreparedSequence; } }
+            public int Floor { get { return owner.hostFloorCounter; } }
+            public void Install(CoinTerminalLedger replacement) { owner.currencyState.coinTerminals.InstallPreparedBaseline(replacement); }
+            public void CommitSequence() { owner.coinBaselineSnapshots.CommitNextSequence(); }
+            public void Reconcile()
+            {
+                foreach (WorldCoin coin in new List<WorldCoin>(owner.currencyState.worldCoins.Values))
+                {
+                    if (owner.currencyState.pendingCoinExpirations.Contains(coin.coinId))
+                    {
+                        owner.RetireCoinView(coin);
+                        owner.currencyState.worldCoins.Remove(coin.coinId);
+                    }
+                    else coin.revision = owner.currencyState.coinTerminals.RevisionOf(coin.coinId);
+                }
+                foreach (CoinFlight flight in owner.currencyState.coinFlights) owner.RetireCoinView(flight.coin);
+                owner.currencyState.coinFlights.Clear();
+                owner.currencyState.pendingCoinExpirations.Clear();
+                owner.currencyState.coinRemoveResends.Clear();
+                owner.currencyState.coinClaims.Clear();
+                foreach (AnnounceWindow window in owner.currencyState.announceWindows.Values)
+                {
+                    if (window == null || window.Active.Count == 0) continue;
+                    owner.currencyState.announcePruneScratch.Clear();
+                    foreach (uint k in window.Active.Keys) owner.currencyState.announcePruneScratch.Add(k);
+                    for (int i = 0; i < owner.currencyState.announcePruneScratch.Count; i++)
+                    {
+                        uint k = owner.currencyState.announcePruneScratch[i];
+                        AnnounceReceipt receipt = window.Active[k];
+                        if (receipt.CoinId == 0u) continue;
+                        uint current = owner.currencyState.coinTerminals.RevisionOf(receipt.CoinId);
+                        receipt.Revision = current == 0u ? 1u : current;
+                        window.Active[k] = receipt;
+                    }
+                }
+            }
+            public void ClearDeliveries() { owner.coinBaselineDeliveries.Clear(); }
+            public void Register(int slot, CoinBaselineWire.Snapshot snapshot)
+            {
+                Peer peer = owner.FindPeerBySlot(slot);
+                if (peer == null || peer.assignedSlot != slot || !peer.handle.IsValid) return;
+                owner.coinBaselineDeliveries[slot] = new CoinBaselineDelivery {
+                    peer = peer, incarnation = peer.incarnationId, wire = owner.wireSessionId,
+                    epoch = owner.sessionEpoch, snapshot = snapshot
+                };
+            }
+        }
+
         private bool personalLootDedupHooksInstalled;
         private static bool seededDedupBypass;
         private sealed class SeededDedupState { public List<GameObject> original; }

@@ -109,7 +109,7 @@ if ($wireReset.Statements[-1].ToString() -cne 'goopState.Repair.DiscardResidual(
 $floor = $clear.Statements.Where({ $_.ToString() -match '^goopState\.Repair\.' })
 $fields = foreach ($node in $state) {
     if ($node.Identifier.ValueText -ceq 'goopTransformBaselineCut' -or $node.ToString().StartsWith('internal readonly GoopRepairWatermarkCore Repair') -or
-        $node.ToString().StartsWith('internal readonly EtgMultiplayerPlugin.GoopCaptureReplayCore Capture') -or
+        $node.ToString().StartsWith('internal readonly GoopCaptureReplayCore Capture') -or
         $node.ToString() -match '^internal (bool|uint|ulong|int|long|float) ' -or
         $node.ToString() -match '^internal readonly (List<ulong>|Dictionary<ulong, byte>) ') { $node.ToString() }
 }
@@ -269,9 +269,22 @@ $code += @'
 }
 '@
 # Include the actual capture commands and state views used by this projection.
-$capture = Get-H2GoopCoreMembers (Get-H2UnitIndex $src) GoopCaptureReplayCore Capture $code
-$code += ' namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { internal sealed class GoopCaptureReplayCore { ' +
-    ($capture -join [Environment]::NewLine) + ' } } }'
+$captureOwner = Get-H2GoopUnitMembers (Get-H2UnitIndex $src) GoopCaptureReplayCore -NamespaceTypes
+if ($captureOwner.Identifier.ValueText -cne 'GoopCaptureReplayCore') { throw 'Missing standalone capture owner' }
+$needed = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+foreach ($hit in [regex]::Matches($code,'\bCapture\s*\.\s*(\w+)')) { [void]$needed.Add($hit.Groups[1].Value) }
+$keep=[Collections.Generic.HashSet[int]]::new()
+do {
+    $before=$keep.Count
+    foreach ($node in $captureOwner.Members) {
+        $ids=@($node.Identifier.ValueText)+@($node.Declaration.Variables.Identifier.ValueText)
+        if (@($ids.Where({$_ -and $needed.Contains($_)})).Count -and $keep.Add($node.SpanStart)) {
+            foreach ($tok in $node.DescendantTokens()){[void]$needed.Add($tok.ValueText)}
+        }
+    }
+} while($before -ne $keep.Count)
+$capture=$captureOwner.Members.Where({$keep.Contains($_.SpanStart)})
+$code += ' namespace EtgMultiplayer { internal sealed class GoopCaptureReplayCore { ' + ($capture -join [Environment]::NewLine) + ' } }'
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 $count = [EtgMultiplayer.EtgMultiplayerPlugin]::Verify()
 "PASS T3-P2-W2-01 src=$($files.Count) private=19 externalWrites=0 refOut=0 mutableEscapes=0 negatives=5 C#5 checks=$count"

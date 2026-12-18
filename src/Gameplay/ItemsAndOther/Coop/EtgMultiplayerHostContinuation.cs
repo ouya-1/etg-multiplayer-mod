@@ -9,6 +9,28 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static readonly Action<HostCheckpoint> finishCheckpointCapture =
+            delegate(HostCheckpoint checkpoint) { checkpoint.floor.cloneSlot = 0; };
+        private static readonly Action<HostCheckpoint> captureCheckpointLayout =
+            delegate(HostCheckpoint checkpoint) { checkpoint.layout = CheckpointLayoutHash(); };
+        private readonly HostCheckpointHandoffCore<HostCheckpoint, CheckpointNativeRestore> checkpointHandoff =
+            new HostCheckpointHandoffCore<HostCheckpoint, CheckpointNativeRestore>(finishCheckpointCapture, captureCheckpointLayout);
+
+        private CheckpointNativeRestore activeCheckpointNativeRestore { get { return checkpointHandoff.ActiveCheckpointNativeRestore; } }
+        private HostCheckpoint availableHostCheckpoint { get { return checkpointHandoff.AvailableHostCheckpoint; } }
+        private CheckpointNativeRestore clientCheckpointNativeRestore { get { return checkpointHandoff.ClientCheckpointNativeRestore; } }
+        private HostCheckpoint clientHostCheckpoint { get { return checkpointHandoff.ClientHostCheckpoint; } }
+        private uint clientHostResumeCompletedEpoch { get { return checkpointHandoff.ClientHostResumeCompletedEpoch; } }
+        private HostCheckpoint continuingHostCheckpoint { get { return checkpointHandoff.ContinuingHostCheckpoint; } }
+        private string hostCheckpointError { get { return checkpointHandoff.HostCheckpointError; } }
+        private CheckpointNativeRestore hostCheckpointNativeRestore { get { return checkpointHandoff.HostCheckpointNativeRestore; } }
+        private float hostCheckpointNoticeUntil { get { return checkpointHandoff.HostCheckpointNoticeUntil; } }
+        private float hostCheckpointRetry { get { return checkpointHandoff.HostCheckpointRetry; } }
+        private bool hostContinuationPending { get { return checkpointHandoff.HostContinuationPending; } }
+        private bool hostContinuationPrepared { get { return checkpointHandoff.HostContinuationPrepared; } }
+        private bool hostSelectingCharacter { get { return checkpointHandoff.HostSelectingCharacter; } }
+        private HostCheckpoint pendingHostCheckpoint { get { return checkpointHandoff.PendingHostCheckpoint; } }
+
         private byte[] bufferedHostCheckpoint;
         private ushort bufferedHostCheckpointVersion;
         private string hostCheckpointPath;

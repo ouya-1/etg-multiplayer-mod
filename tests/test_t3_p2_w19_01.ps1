@@ -32,7 +32,8 @@ public sealed class W1901Audit : CSharpSyntaxWalker
     readonly Dictionary<string, string> facades = new Dictionary<string, string>();
     readonly Dictionary<string, InvocationExpressionSyntax> calls = new Dictionary<string, InvocationExpressionSyntax>();
     string core, storage, lifecycleWord, rescueMessage, prepareKind;
-    bool ownerFile;
+    bool ownerFile, storageFile;
+    public string CoreSource { get { return core; } }
     public int Sites { get { return calls.Count; } }
     static void Need(bool condition, string label) { if (!condition) throw new InvalidOperationException(label); }
     static string Flat(SyntaxNode n) { return string.Concat(n.DescendantTokens().Select(t => t.Text)); }
@@ -42,6 +43,7 @@ public sealed class W1901Audit : CSharpSyntaxWalker
     }
     public void Scan(string source, string path, bool isOwner) {
         ownerFile = isOwner;
+        storageFile = path.Replace((char)92, '/').EndsWith("/Session/EtgMultiplayerRecoveryCompletion.cs", StringComparison.Ordinal);
         var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.CSharp5), path);
         var error = tree.GetDiagnostics().FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error);
         Need(error == null, "Malformed source: " + error);
@@ -52,7 +54,7 @@ public sealed class W1901Audit : CSharpSyntaxWalker
     }
     public override void VisitClassDeclaration(ClassDeclarationSyntax n) {
         if (n.Identifier.ValueText == Core) {
-            Need(ownerFile && core == null && TypeOf(n) == "EtgMultiplayerPlugin" && n.Modifiers.Any(SyntaxKind.PrivateKeyword)
+            Need(ownerFile && core == null && n.Parent is NamespaceDeclarationSyntax && ((NamespaceDeclarationSyntax)n.Parent).Name.ToString() == "EtgMultiplayer" && n.Modifiers.Any(SyntaxKind.InternalKeyword)
                 && n.Modifiers.Any(SyntaxKind.SealedKeyword), "Wrong/duplicate core owner");
             core = n.ToString();
         }
@@ -70,7 +72,7 @@ public sealed class W1901Audit : CSharpSyntaxWalker
                     && n.Modifiers.Any(SyntaxKind.PrivateKeyword) && !n.Modifiers.Any(SyntaxKind.StaticKeyword)
                     && Flat(n.Declaration.Type) == (name == "localRescueTarget" ? "int" : "bool"), "Invalid state field: " + name);
             if (name == State) {
-                Need(ownerFile && TypeOf(n) == "EtgMultiplayerPlugin" && storage == null
+                Need(storageFile && TypeOf(n) == "EtgMultiplayerPlugin" && storage == null
                     && Flat(n) == "privatereadonly" + Core + State + "=new" + Core + "();", "State must be readonly and per plugin");
                 storage = n.ToString();
             }
@@ -153,7 +155,7 @@ public sealed class W1901Audit : CSharpSyntaxWalker
         Need(core != null && storage != null && fields.SetEquals(Names) && facades.Count == 2 && Sites == 17
             && lifecycleWord != null && rescueMessage != null && prepareKind != null, "Incomplete source/command inventory");
         var b = new StringBuilder();
-        b.AppendLine(core).AppendLine(storage).AppendLine(facades[Names[0]]).AppendLine(facades[Names[2]])
+        b.AppendLine(storage).AppendLine(facades[Names[0]]).AppendLine(facades[Names[2]])
          .AppendLine(lifecycleWord).AppendLine(rescueMessage).AppendLine(prepareKind);
         foreach (var key in new[] { "TickLocalRescueInput/TryBeginRescuePulse", "ResetClientHostContinuation/ClearHostResumeRequirement",
             "OpenNativeNetworkMenu/CloseNetworkPanel", "ApplyReceivedSettlement/CloseNetworkPanel", "ToggleNetworkUi/ToggleNetworkPanel",
@@ -506,7 +508,9 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.InteropServices;
-namespace W1901Offline { public partial class EtgMultiplayerPlugin {
+namespace W1901Offline {
+$($audit.CoreSource)
+public partial class EtgMultiplayerPlugin {
 $projection
 $fixture
 } }

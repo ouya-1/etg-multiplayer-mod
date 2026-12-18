@@ -7,6 +7,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const int ClientRecoveryCompletionCapacity = 8;
+        private readonly CoopRecoveryInteractionCore coopRecoveryInteraction = new CoopRecoveryInteractionCore();
         private readonly Dictionary<PlayerController, ClientRecoveryCompletion> clientRecoveryCompletions =
             new Dictionary<PlayerController, ClientRecoveryCompletion>();
         private readonly ClientRecoveryCompletionGateCore clientRecoveryCompletionGate = new ClientRecoveryCompletionGateCore();

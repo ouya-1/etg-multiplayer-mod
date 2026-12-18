@@ -39,8 +39,19 @@ if (!$Baseline -and ($oldOwner -or $codec -notmatch '\binternal\s+static\s+class
     throw 'Recovery pickup policy must be a namespace-level static class, not a plugin partial.'
 }
 $adapters = if (!$oldOwner) { Members $state $plugin $adapterNames }
+$refsSource = Source 'Session/EtgMultiplayerRecoveryPickupRefs.cs'
+$refsUnit = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($refsSource).GetRoot()
+$topRefs = @($refsUnit.Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'RecoveryPickupRefs' })
+# Baselines with a nested refs type used the plugin's private methods directly.
+$refsBridges = if (!$Baseline -or $topRefs.Count) {
+    if ($topRefs.Count -ne 1 -or $topRefs[0].Modifiers.ToString() -cne 'internal sealed') {
+        throw 'Expected namespace-level RecoveryPickupRefs'
+    }
+    Members (Source 'Session/EtgMultiplayerHostCheckpointState.cs') $plugin @('CurrentRecoveryPickupMap','RequirePickupReference','RecoveryPickupKind')
+}
 $decls = @(
     $adapters
+    $refsBridges
     Members $pickup $plugin @('MaxPickupStateBytes','PickupStateMinimum','PickupState','EquipmentKind','PickupStateEncodedSize',
         'TryMetronomeLayout','TryMetronomeGun','EncodePickupState','EncodePickupStateCore','DecodePickupStateCore')
     Members $state $plugin @('RequireRecovery','RecoveryEquipment','WriteRecoveryEquipment','ReadRecoveryEquipment')
@@ -50,7 +61,7 @@ $decls = @(
 $catalog = Members (Source 'Gameplay/ItemsAndOther/Loot/EtgMultiplayerCompatPickups.cs') 'CompatPickupCatalog' @('MaxKeyBytes','byKey','byId','Register','TryGetKey')
 $units = @(
     $codec
-    Source 'Session/EtgMultiplayerRecoveryPickupRefs.cs'
+    $refsSource
     Source 'Networking/EtgMultiplayerCompatWireMap.cs'
     Source 'Gameplay/ItemsAndOther/Runtime/EtgMultiplayerCompatCatalogHello.cs'
     Source 'Gameplay/ItemsAndOther/Runtime/EtgMultiplayerCompatEquipmentRefs.cs'
