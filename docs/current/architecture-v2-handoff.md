@@ -1,6 +1,22 @@
 # 架构 V2 接手断点（2026-12-19，#3158）
 
-## 06:42 断点（Architecture V2 已按用户指令暂停待审阅）
+## 07:20 断点（#3158 收口至 Full8；Architecture V2 保持暂停待审）
+
+- **Architecture V2 产品重构保持暂停**：主仓与迁移树 `src/` 均零改动（`SRC_DIFF_EMPTY=True`），未派发任何 A1–A4 / B0–B3 源码实现任务；三份只读勘察与方案留待用户审阅决策。
+- **本轮新增 4 批并发 Magpie Dot（Batch 8–11，累计 11 批 76/76 全部 `ok`，`dots4/dot` + `dots5/dot`）收口成果**：
+  - **`test_boss_intro_native_il.ps1` 退出挂起根因修复**：原 `foreach` 复用 PowerShell 自动变量 `$input` 导致重定向 stdin 保持打开时挂起；改为 `$artifactPath` 并修正隔离产物目录后，保持重定向 stdin 打开、30s 硬超时连续 2 次均自然退出 **`0`**（`874ms` / `901ms`，`PASS checks=18`、`nativeUnityExecution=false`）。
+  - **`contracts/` 纯净收口**：最后 1 个非 `$core` 脚本 `test_steam_packet_membership.ps1` 已迁至 `support/contracts-pending/`，`contracts/` 顶层仅余 `11` 个 `$core` `test_*.ps1`（加 `PacketDomainProjection.ps1`）。
+  - **清单与非离线隔离**：`offline_manifest.json` 扩至 **`610` 条**（0 重复/0 违规/0 悬空）；无覆盖迁出 `46+1`（含 `#539` 至 `support/game-dll/Gameplay/`，已补录 `run_game_dll_contracts.ps1` 至 15 目标）；`16` 项因写集外调用方保留并记 `SKIPPED_HAS_CALLER`（32 条调用边按 5 组归档于 `batch10/result_10b_skipped16.json`）。
+  - **消除提交删根隐患（`10D` 检出、`11B/11C` 修复）**：`test_teammate_presentation_offline.ps1` 已改读本地落盘夹具 `support/restored-companions/TeammatePresentationCaptureTests.cs`（27/27 过，移除 `HEAD:tests/`）；`test_track_j1_state.ps1`、`BossAssemblyHandshakeTests.cs`（6 路径）、`test_r4_contract_core.ps1`（固定到 `34fe8d50f:tests/`）已纠偏；`923` 个 Lab `.ps1` 全量 AST `0` 语法错误。
+- **迁移树（`C:\workbase\etg-wt-test-migration`，`refactor/unify-test-lab`，HEAD `34fe8d50f`，`WT_TESTS_EXISTS=False`）最新实测**：
+  - `3158-core-final2.json`：**`Core 11/11 PASS`（`exit=0`，`BLOCKED=0`）**。
+  - `3158-affected-final2.json`（Session）：`292 PASS / 45 FAIL / 33 BLOCKED`（0 超时/0 缺失）。
+  - `3158-full8.json`：**`529 PASS / 92 FAIL / 0 TIMEOUT / 0 MISSING / 87 BLOCKED`**（自接手 `76 PASS / 598 BLOCKED` 净增 **`+453 PASS`、`-511 BLOCKED`**；`build_and_verify` 所需 **`12/12` 项历史离线门禁全部 `PASS`**）。
+  - `FAIL=92`（`Diag=5`、`Gameplay=41`、`Net=12`、`Pres=1`、`Session=14`、`World=19`）与 `BLOCKED=87`（`Core=0`、`Diag=5`、`Gameplay=45`、`Net=14`、`Pres=4`、`Session=16`、`World=3`）：主因系跨模块投影迁移、旧波次布局门槛、历史 402/403 vs 410 版本断言、`16` 项带调用方非离线脚本及缺外部反编译/实机资产。未删用例造绿。
+  - 另记：`build/product-compile.rsp` 仍引用 GameRoot 外的默认 publicized `Assembly-CSharp.dll`，与 `run_game_dll_contracts.ps1` 的 `Require-Rsp` 边界冲突（未放宽校验）。
+- 下一步：待用户确认是否将当前 `#3158` 迁移树（`529 PASS / Core 11/11 / 12/12 必测 / 4/4 程序集检查过`）显式路径审阅并受控集成至 `main`；Architecture V2 继续暂停待审。**勿直接提交当前索引或强删迁移树。**
+
+## 06:42 历史断点（参考）
 
 - **Architecture V2 产品重构已暂停**：主仓与迁移树 `src/` 均零改动，未派发任何 A1–A4 / B0–B3 源码实现任务；仅产出三份只读勘察/方案供审阅（对话内已汇报要点：`#3048/#3054` 错位、`A1` `CacheCensus`、`A2` 暂空不盲缩、`A3` 暂空不盲删、`A4` 3 组跨域寄存迁出 14 文件、`B0–B3` 与 `Phase C` 排序）。
 - **#3158 测试迁移树（`C:\workbase\etg-wt-test-migration`，`refactor/unify-test-lab`，HEAD `34fe8d50f`，无根 `tests/`）验证结果**：
