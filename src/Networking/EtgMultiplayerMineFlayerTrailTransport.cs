@@ -4,196 +4,185 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class MineFlayerTrailTransport
     {
-        private sealed class MineFlayerTrailStream
+        internal sealed class Stream
         {
-            public NetworkProjectile State;
-            public Projectile Projectile;
-            public MineFlayerTrailVisual View;
-            public uint Drawn;
+            internal object Replica;
+            internal Projectile Projectile;
+            internal MineFlayerTrailVisual View;
+            internal uint Drawn;
         }
 
-        private sealed class MineFlayerTrailTransportTailState
+        internal sealed class State
         {
-            internal readonly MineFlayerTrailReplay mineFlayerTrailReplay = new MineFlayerTrailReplay();
-            internal MineFlayerTrailResources mineFlayerTrailClientResource;
-            internal int mineFlayerTrailStreamErrors;
+            internal readonly MineFlayerTrailReplay Replay = new MineFlayerTrailReplay();
+            internal readonly Dictionary<uint, Stream> Streams = new Dictionary<uint, Stream>();
+            internal readonly List<uint> Removals = new List<uint>();
+            internal MineFlayerTrailResources Resource;
+            internal int Errors;
         }
-        private readonly MineFlayerTrailTransportTailState mineFlayerTrailTransportTailState = new MineFlayerTrailTransportTailState();
-        private readonly Dictionary<uint, MineFlayerTrailStream> mineFlayerTrailStreams =
-            new Dictionary<uint, MineFlayerTrailStream>();
-        private readonly List<uint> mineFlayerTrailStreamRemovals = new List<uint>();
 
-        private void PublishMineFlayerTrailCapture(MineFlayerTrailCapture capture)
+        internal static bool Publish<T>(Dictionary<uint, T> pending, uint id, T capture)
         {
-            if (IsClient || !hosting || !sessionStarted || capture.floor != hostFloorCounter
-                || !MineFlayerTrailHostScope()) return;
-            if (!mineFlayerTrailPending.ContainsKey(capture.id) && mineFlayerTrailPending.Count >= 256)
-            { MineFlayerTrailCaptureFailed("Mine Flayer trail pending capacity"); return; }
+            if (!pending.ContainsKey(id) && pending.Count >= 256) return false;
             // Ended captures release native references but survive map removal here.
-            mineFlayerTrailPending[capture.id] = capture;
+            pending[id] = capture;
+            return true;
         }
 
         // Only called after the common host/session/floor envelope gate.
-        private void HandleMineFlayerTrail(byte[] data)
+        internal static void Receive(State client, EtgMultiplayerPlugin.MineFlayerTrailPort port, byte revision, byte[] data)
         {
-            if (!IsClient || !sessionStarted || !CanCreateEnemyDummies()) return;
             MineFlayerTrailWire.Header header;
-            if (!MineFlayerTrailWire.TryHeader(data, ProtocolRevision, out header)) return;
-            if (projectilesState.removedProjectileIds.Contains(header.ProjectileId))
+            if (!MineFlayerTrailWire.TryHeader(data, revision, out header)) return;
+            if (port.IsRemoved(header.ProjectileId))
             {
-                RetireMineFlayerTrail(header.ProjectileId);
+                Retire(client, header.ProjectileId);
                 return;
             }
             MineFlayerTrailWire.Frame complete;
-            if (!mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Receive(data, ProtocolRevision, Time.unscaledTime, out complete)) return;
-            if (complete.Ended) { DisposeMineFlayerTrailStream(complete.ProjectileId); return; }
-            if (!mineFlayerTrailStreams.ContainsKey(complete.ProjectileId))
+            if (!client.Replay.Receive(data, revision, Time.unscaledTime, out complete)) return;
+            if (complete.Ended) { DisposeStream(client, complete.ProjectileId); return; }
+            if (!client.Streams.ContainsKey(complete.ProjectileId))
             {
-                if (mineFlayerTrailStreams.Count >= 256)
+                if (client.Streams.Count >= 256)
                 {
-                    mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Retire(complete.ProjectileId);
-                    MineFlayerTrailStreamFailed("Mine Flayer trail view capacity");
+                    client.Replay.Retire(complete.ProjectileId);
+                    Failed(client, port, "Mine Flayer trail view capacity");
                     return;
                 }
-                mineFlayerTrailStreams.Add(complete.ProjectileId, new MineFlayerTrailStream());
+                client.Streams.Add(complete.ProjectileId, new Stream());
             }
         }
 
-        private void TickMineFlayerTrailStreams()
+        internal static void Tick(State client, EtgMultiplayerPlugin.MineFlayerTrailPort port)
         {
-            if (!IsClient || !sessionStarted)
-            {
-                ClearMineFlayerTrailStreams();
-                return;
-            }
             float now = Time.unscaledTime;
             if (!MineFlayerTrailWire.Finite(now) || now < 0) return;
-            mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Expire(now);
-            bool ready = CanCreateEnemyDummies();
-            mineFlayerTrailStreamRemovals.Clear();
-            foreach (var pair in mineFlayerTrailStreams)
+            client.Replay.Expire(now);
+            bool ready = port.Ready;
+            client.Removals.Clear();
+            foreach (var pair in client.Streams)
             {
                 uint id = pair.Key;
-                MineFlayerTrailStream stream = pair.Value;
+                Stream stream = pair.Value;
                 MineFlayerTrailWire.Frame frame;
                 float received;
-                if (projectilesState.removedProjectileIds.Contains(id))
+                if (port.IsRemoved(id))
                 {
-                    mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Retire(id);
-                    mineFlayerTrailStreamRemovals.Add(id);
+                    client.Replay.Retire(id);
+                    client.Removals.Add(id);
                     continue;
                 }
-                if (!mineFlayerTrailTransportTailState.mineFlayerTrailReplay.TryGet(id, out frame, out received))
+                if (!client.Replay.TryGet(id, out frame, out received))
                 {
-                    HideMineFlayerTrailStream(stream);
-                    if (stream.State == null) mineFlayerTrailStreamRemovals.Add(id);
+                    Hide(stream);
+                    if (stream.Replica == null) client.Removals.Add(id);
                     continue;
                 }
                 if (!ready)
                 {
-                    HideMineFlayerTrailStream(stream);
+                    Hide(stream);
                     continue;
                 }
-                NetworkProjectile state;
-                if (!projectilesState.remoteProjectiles.TryGetValue(id, out state))
+                var replica = new EtgMultiplayerPlugin.MineFlayerTrailPort.Replica();
+                if (!replica.Find(port, id))
                 {
                     // A complete visual may precede the projectile descriptor.
                     // Once bound, losing that exact replica is terminal.
-                    if (stream.State != null)
+                    if (stream.Replica != null)
                     {
-                        mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Retire(id);
-                        mineFlayerTrailStreamRemovals.Add(id);
+                        client.Replay.Retire(id);
+                        client.Removals.Add(id);
                     }
                     continue;
                 }
-                if (state == null || state.id != id || state.kind != 0 || state.module != 0 || state.variant != 0
-                    || state.owner != frame.Owner || state.template != frame.Template
-                    || state.projectile == null || !state.projectile.gameObject.activeInHierarchy
-                    || (stream.State != null && (!object.ReferenceEquals(stream.State, state)
-                        || !object.ReferenceEquals(stream.Projectile, state.projectile))))
+                if (!replica.Matches(id, frame)
+                    || replica.Projectile == null || !replica.Projectile.gameObject.activeInHierarchy
+                    || (stream.Replica != null && (!object.ReferenceEquals(stream.Replica, replica.Identity)
+                        || !object.ReferenceEquals(stream.Projectile, replica.Projectile))))
                 {
-                    mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Retire(id);
-                    mineFlayerTrailStreamRemovals.Add(id);
+                    client.Replay.Retire(id);
+                    client.Removals.Add(id);
                     continue;
                 }
                 try
                 {
-                    if (stream.State == null)
+                    if (stream.Replica == null)
                     {
-                        string guid = ResourceGuidFor(state.owner);
+                        string guid = port.ResourceGuid(replica.Owner);
                         if (string.IsNullOrEmpty(guid)) continue;
                         if (guid != MineFlayerTrailResources.Guid)
                             throw new InvalidOperationException("Mine Flayer trail owner identity mismatch");
-                        AIActor template = ResolveEnemyTemplate(state.owner);
+                        AIActor template = port.EnemyTemplate(replica.Owner);
                         if (template == null) continue;
-                        if (mineFlayerTrailTransportTailState.mineFlayerTrailClientResource == null)
-                            mineFlayerTrailTransportTailState.mineFlayerTrailClientResource = new MineFlayerTrailResources(template);
+                        if (client.Resource == null)
+                            client.Resource = new MineFlayerTrailResources(template);
                         AIBulletBank bank = template.bulletBank;
-                        if (bank == null || bank.Bullets == null || state.template >= bank.Bullets.Count
-                            || bank.Bullets[state.template] == null || bank.Bullets[state.template].Name != "bounce"
-                            || bank.Bullets[state.template].BulletObject == null
-                            || bank.Bullets[state.template].BulletObject.GetComponent<Projectile>()
-                                != mineFlayerTrailTransportTailState.mineFlayerTrailClientResource.Template)
+                        if (bank == null || bank.Bullets == null || replica.Template >= bank.Bullets.Count
+                            || bank.Bullets[replica.Template] == null || bank.Bullets[replica.Template].Name != "bounce"
+                            || bank.Bullets[replica.Template].BulletObject == null
+                            || bank.Bullets[replica.Template].BulletObject.GetComponent<Projectile>()
+                                != client.Resource.Template)
                             throw new InvalidOperationException("Mine Flayer trail projectile template mismatch");
-                        stream.State = state;
-                        stream.Projectile = state.projectile;
+                        stream.Replica = replica.Identity;
+                        stream.Projectile = replica.Projectile;
                     }
                     if (stream.Drawn == frame.Sequence) continue;
-                    if (stream.View == null) stream.View = new MineFlayerTrailVisual(mineFlayerTrailTransportTailState.mineFlayerTrailClientResource);
+                    if (stream.View == null) stream.View = new MineFlayerTrailVisual(client.Resource);
                     if (!stream.View.Apply(frame.Mesh))
                         throw new InvalidOperationException("Mine Flayer trail view rejected complete frame");
                     stream.Drawn = frame.Sequence;
                 }
                 catch (Exception error)
                 {
-                    mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Retire(id);
-                    mineFlayerTrailStreamRemovals.Add(id);
-                    MineFlayerTrailStreamFailed(error);
+                    client.Replay.Retire(id);
+                    client.Removals.Add(id);
+                    Failed(client, port, error);
                 }
             }
-            foreach (uint id in mineFlayerTrailStreamRemovals) DisposeMineFlayerTrailStream(id);
+            foreach (uint id in client.Removals) DisposeStream(client, id);
         }
 
-        private void MineFlayerTrailStreamFailed(object error)
+        private static void Failed(State client, EtgMultiplayerPlugin.MineFlayerTrailPort port, object error)
         {
-            if (++mineFlayerTrailTransportTailState.mineFlayerTrailStreamErrors <= 8)
-                try { LogBoth("Mine Flayer trail replay failed: " + error); } catch { }
+            if (++client.Errors <= 8)
+                try { port.Log("Mine Flayer trail replay failed: " + error); } catch { }
         }
 
-        private void DisposeMineFlayerTrailStream(uint id)
+        private static void DisposeStream(State client, uint id)
         {
-            MineFlayerTrailStream stream;
-            if (!mineFlayerTrailStreams.TryGetValue(id, out stream)) return;
-            HideMineFlayerTrailStream(stream);
-            mineFlayerTrailStreams.Remove(id);
+            Stream stream;
+            if (!client.Streams.TryGetValue(id, out stream)) return;
+            Hide(stream);
+            client.Streams.Remove(id);
         }
 
-        private static void HideMineFlayerTrailStream(MineFlayerTrailStream stream)
+        private static void Hide(Stream stream)
         {
             if (stream.View != null) stream.View.Dispose();
             stream.View = null;
             stream.Drawn = 0;
         }
 
-        private void RetireMineFlayerTrail(uint id)
+        internal static void Retire(State client, uint id)
         {
             // The existing projectile tombstone also rejects packets if the
             // bounded replay ordering table is already full.
-            if (mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Contains(id)) mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Retire(id);
-            DisposeMineFlayerTrailStream(id);
+            if (client.Replay.Contains(id)) client.Replay.Retire(id);
+            DisposeStream(client, id);
         }
 
-        private void ClearMineFlayerTrailStreams()
+        internal static void Clear(State client)
         {
-            foreach (MineFlayerTrailStream stream in mineFlayerTrailStreams.Values)
+            foreach (Stream stream in client.Streams.Values)
                 if (stream.View != null) stream.View.Dispose();
-            mineFlayerTrailStreams.Clear();
-            mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Clear();
-            mineFlayerTrailStreamRemovals.Clear();
-            mineFlayerTrailTransportTailState.mineFlayerTrailClientResource = null;
-            mineFlayerTrailTransportTailState.mineFlayerTrailStreamErrors = 0;
+            client.Streams.Clear();
+            client.Replay.Clear();
+            client.Removals.Clear();
+            client.Resource = null;
+            client.Errors = 0;
         }
     }
 }

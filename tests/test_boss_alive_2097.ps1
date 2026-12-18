@@ -57,9 +57,17 @@ $members = @(Members $boss @('MsgBossState','BossRecordSize','BossPacketFlagHost
     'BossPacketFlagHostLockToRoom','BossPacketFlagHostPitTilesBlocked','BossPacketFlagHostSpotlight',
     'BossPacketFlagHostBlankLimited','bossSendTimer','bossSequence',
     'bossSendCandidateFrames','bossSendAcceptedTogether','bossSendNoBarLogged','bossSendSeenIds','BossFrame'))
+if ($Baseline) {
 $members += Members $visual @('BroEnrageActiveField','BroOverheadInstanceField','BroOverheadTimerField',
     'BossActorVisualState','bossActorVisuals','bossActorVisualSent','bossActorVisualDropped','TickBossActorVisuals',
     'DropBossActorVisual','DropBossActorVisualObjects','ClearBossActorVisuals')
+} else {
+    $replay = @((Parse (Product 'EtgMultiplayerBossActorVisuals.cs')).Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'BroEnrageVisualReplay' })
+    if ($replay.Count -ne 1 -or $replay[0].Modifiers.ToString() -cne 'internal static') { throw 'Missing standalone BroEnrageVisualReplay' }
+    $replayMembers = Members $replay[0] @('ActorState','GetOrCreate','Capture','DropObjects','Drop','Clear')
+    $members += Members $parts @('BroEnrageActiveField','BroOverheadInstanceField','BroOverheadTimerField',
+        'bossActorVisuals','bossActorVisualSent','bossActorVisualDropped','TickBossActorVisuals','DropBossActorVisual','ClearBossActorVisuals')
+}
 $members += Members $parts @('FloatBytesUnion','scratchBossParts','WriteSingleLittleEndian','bossPartsSequence','BroadcastBossParts','BodyPrefabIndex')
 $members += Members $children @('BossChildrenRetirement','bossChildrenRetirements','HasMirroredBossChildren')
 $members += $childrenPublisher
@@ -123,6 +131,10 @@ $fixture = $fixture.Replace('UpdateClientBossBars(visible, room, visible.Count =
     'var signature = new List<long>(); if (visible.Count != 0) signature.Add(BossBarKey(77, 0)); UpdateClientBossBars(visible, room, signature);')
 $source = 'using System; using System.Collections.Generic; using System.Net; using System.Net.Sockets; using System.Reflection; using System.Runtime.InteropServices; using System.Text;' + "`n" + $fixture
 $source += "`nnamespace EtgMultiplayer { partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n}}`n"
+if (!$Baseline) {
+    $source += 'namespace HarmonyLib { internal static class AccessTools { public static System.Reflection.FieldInfo Field(System.Type type, string name) { return type.GetField(name, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static); } } }'
+    $source += "`nnamespace EtgMultiplayer { internal static class BroEnrageVisualReplay {`n" + ($replayMembers -join "`n") + "`n}}`n"
+}
 foreach ($wire in 'EtgMultiplayerProjectileWire.cs','EtgMultiplayerBossPartsWire.cs',
         'EtgMultiplayerBossActorVisualWire.cs','EtgMultiplayerBossPresentationLifetime.cs') {
     $source += "`n" + ((Parse (Product $wire)).Members.ToFullString() -join "`n")

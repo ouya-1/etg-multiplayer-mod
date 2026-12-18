@@ -77,8 +77,19 @@ try {
         $specifications['EtgMultiplayerModNetworkHeartbeat.cs'] = @('connectionState')
         $specifications['EtgMultiplayerIdentity.cs'] += 'runIdentityHello'
         $units += 'EtgMultiplayerRunIdentityHelloStateCore.cs'
-        $specifications['EtgMultiplayerClientRecoveryGateCore.cs'] = @('ClientRecoveryGateCore','clientRecoveryGate')
-        $specifications['EtgMultiplayerLobbyRemoval.cs'] = @('admissionAttemptId')
+        $gateFile = 'EtgMultiplayerClientRecoveryGateCore.cs'
+        if ((Read-Type $gateFile 'ClientRecoveryGateCore').Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax]) {
+            $units += $gateFile
+            $specifications['EtgMultiplayerRecoveryJournal.cs'] = @('clientRecoveryGate')
+        } else {
+            # Historical sources keep the gate and its owner together in the plugin partial.
+            $specifications[$gateFile] = @('ClientRecoveryGateCore','clientRecoveryGate')
+        }
+        # W13-05 moved the actual admission-attempt view to the Steam directory adapter.
+        $attemptFile = if ((Read-Product 'EtgMultiplayerLobbyRemoval.cs').Contains('internal static class LobbyRemovalFlow')) {
+            'EtgMultiplayerSteamDirectory.cs'
+        } else { 'EtgMultiplayerLobbyRemoval.cs' }
+        $specifications[$attemptFile] = @('admissionAttemptId')
         $specifications['EtgMultiplayerCoinAttract.cs'] = @('coinAttractSnapshot','CoinAttractSnapshotFrameCore')
         $specifications['EtgMultiplayerSteamBridge.cs'] = @('steamBoundPeerHandle','SteamBoundPeerHandleCore')
         $specifications['EtgMultiplayerLifecycle.cs'] = @('RunCleanupStepIsolated','ClearClientLinkEffects','ClearClientLinkPresentation','ClearTransientRevivals')

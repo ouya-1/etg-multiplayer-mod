@@ -45,19 +45,76 @@ namespace EtgMultiplayer
         }
     }
 
+    internal static class RunFloorDifficultySelection
+    {
+        // A miss needs the reservation mask only when leaving an already locked floor.
+        internal static bool TrySelectWithoutRoster(RunFloorDifficultySelectionCore state,
+            uint epoch, uint generation, out RunDifficultyRules rules)
+        {
+            if (state.IsLockedFloor(epoch, generation))
+                rules = state.ActiveFloor;
+            else if (state.HasPendingFloor && state.PendingEpoch == epoch && state.PendingGeneration == generation)
+                rules = state.PendingFloor;
+            else
+            {
+                rules = state.BeginCandidate();
+                if (state.HasLockedFloor) return false;
+                // Even a late saved floor inherits its frozen count on the first destination.
+                state.FreezeCandidate(epoch, generation, rules.ActiveFloorPlayerCount);
+            }
+            return true;
+        }
+    }
+
     internal sealed class RunFloorDifficultySelectionCore
     {
-        private RunDifficultyRules lockedRunDifficultyRules;
-        private RunDifficultyRules activeFloorDifficultyRules;
+        private RunDifficultyRules lockedRunDifficultyRules, activeFloorDifficultyRules, pendingFloorDifficultyRules;
+        private uint lockedFloorDiffEpoch, lockedFloorDiffGen;
 
         internal RunDifficultyRules LockedRun { get { return lockedRunDifficultyRules; } }
         internal RunDifficultyRules ActiveFloor { get { return activeFloorDifficultyRules; } }
+        internal RunDifficultyRules PendingFloor { get { return pendingFloorDifficultyRules; } }
+        internal bool HasLockedFloor { get; private set; }
+        internal bool HasPendingFloor { get; private set; }
+        internal uint PendingEpoch { get; private set; }
+        internal uint PendingGeneration { get; private set; }
+        internal bool LegacyContinuationMigrated { get; private set; }
 
         internal void LockOnRunStart(int startingMemberCount, RunDifficultyRules rules)
         {
+            ClearPendingFloor();
             lockedRunDifficultyRules = rules;
             lockedRunDifficultyRules.ActiveFloorPlayerCount = (byte)System.Math.Max(1, System.Math.Min(4, startingMemberCount));
             activeFloorDifficultyRules = lockedRunDifficultyRules;
+            HasLockedFloor = false;
+            LegacyContinuationMigrated = false;
+        }
+
+        internal bool IsLockedFloor(uint epoch, uint generation)
+        {
+            return HasLockedFloor && lockedFloorDiffEpoch == epoch && lockedFloorDiffGen == generation;
+        }
+
+        internal RunDifficultyRules BeginCandidate()
+        {
+            pendingFloorDifficultyRules = activeFloorDifficultyRules;
+            return pendingFloorDifficultyRules;
+        }
+
+        internal RunDifficultyRules FreezeCandidate(uint epoch, uint generation, int playerCount)
+        {
+            pendingFloorDifficultyRules.ActiveFloorPlayerCount = (byte)playerCount;
+            PendingEpoch = epoch;
+            PendingGeneration = generation;
+            HasPendingFloor = true;
+            return pendingFloorDifficultyRules;
+        }
+
+        internal void ClearPendingFloor()
+        {
+            HasPendingFloor = false;
+            PendingEpoch = PendingGeneration = 0;
+            pendingFloorDifficultyRules = default(RunDifficultyRules);
         }
 
         internal void ApplyAuthoritativeFloor(RunDifficultyRules rules, bool firstFloor)
@@ -66,101 +123,33 @@ namespace EtgMultiplayer
             activeFloorDifficultyRules = rules;
         }
 
+        internal void LockFloorKey(uint epoch, uint generation)
+        {
+            lockedFloorDiffEpoch = epoch;
+            lockedFloorDiffGen = generation;
+            HasLockedFloor = true;
+            ClearPendingFloor();
+        }
+
         internal void RestoreRun(RunDifficultyRules rules)
         {
             lockedRunDifficultyRules = activeFloorDifficultyRules = rules;
         }
 
+        internal void RestoreContinuation(RunDifficultyRules rules, bool migratedFromLegacy)
+        {
+            ClearPendingFloor();
+            RestoreRun(rules);
+            LegacyContinuationMigrated = migratedFromLegacy;
+            HasLockedFloor = false;
+        }
+
         internal void Reset()
         {
+            ClearPendingFloor();
             RestoreRun(default(RunDifficultyRules));
-        }
-    }
-
-    public partial class EtgMultiplayerPlugin
-    {
-        private readonly RunFloorDifficultySelectionCore runFloorDifficulty = new RunFloorDifficultySelectionCore();
-        private RunDifficultyRules lockedRunDifficultyRules { get { return runFloorDifficulty.LockedRun; } }
-        private RunDifficultyRules activeFloorDifficultyRules { get { return runFloorDifficulty.ActiveFloor; } }
-        private RunDifficultyRules pendingFloorDifficultyRules;
-        private uint pendingFloorDiffEpoch, pendingFloorDiffGen;
-        private bool hasPendingFloorDifficulty;
-        private uint lockedFloorDiffEpoch, lockedFloorDiffGen;
-        private bool hasLockedFloorDifficulty, legacyContinuationDifficultyMigrated;
-
-        internal RunDifficultyRules GetLockedRunDifficultyRules() { return lockedRunDifficultyRules; }
-        internal RunDifficultyRules GetActiveFloorDifficultyRules() { return activeFloorDifficultyRules; }
-        internal int GetActiveFloorPlayerCount() { return System.Math.Max(1, (int)activeFloorDifficultyRules.ActiveFloorPlayerCount); }
-
-        private int CountAuthoritativeFloorParticipants()
-        {
-            // The reservation mask includes the host and deduplicates assigned participant slots.
-            return FoyerLobbyRules.Count(LobbySeatReservationMask());
-        }
-
-        private void LockRunDifficultyOnSessionStart(int startingMemberCount)
-        {
-            LockRunDifficultyOnSessionStart(startingMemberCount,
-                gunslingerRelayStarting ? gunslingerRelayRules : lobbyDifficulty);
-        }
-
-        private void LockRunDifficultyOnSessionStart(int startingMemberCount, RunDifficultyRules rules)
-        {
-            ClearPendingFloorDifficulty();
-            runFloorDifficulty.LockOnRunStart(startingMemberCount, rules);
-            hasLockedFloorDifficulty = false;
-            legacyContinuationDifficultyMigrated = false;
-        }
-
-        private RunDifficultyRules LockOrGetFloorDifficulty(uint epoch, uint generation)
-        {
-            if (hasLockedFloorDifficulty && lockedFloorDiffEpoch == epoch && lockedFloorDiffGen == generation)
-                return activeFloorDifficultyRules;
-            if (hasPendingFloorDifficulty && pendingFloorDiffEpoch == epoch && pendingFloorDiffGen == generation)
-                return pendingFloorDifficultyRules;
-
-            // Early sends and the checkpoint share one candidate. The current floor remains live.
-            pendingFloorDifficultyRules = activeFloorDifficultyRules;
-            // The first destination after start/restore inherits its frozen count, even on a later saved floor.
-            if (hasLockedFloorDifficulty)
-                pendingFloorDifficultyRules.ActiveFloorPlayerCount = (byte)CountAuthoritativeFloorParticipants();
-            pendingFloorDiffEpoch = epoch;
-            pendingFloorDiffGen = generation;
-            hasPendingFloorDifficulty = true;
-            return pendingFloorDifficultyRules;
-        }
-
-        private void ClearPendingFloorDifficulty()
-        {
-            hasPendingFloorDifficulty = false;
-            pendingFloorDiffEpoch = pendingFloorDiffGen = 0;
-            pendingFloorDifficultyRules = default(RunDifficultyRules);
-        }
-
-        private void ApplyAuthoritativeFloorDifficulty(RunDifficultyRules rules)
-        {
-            runFloorDifficulty.ApplyAuthoritativeFloor(rules, !hasLockedFloorDifficulty);
-            lockedFloorDiffEpoch = currentFloorDescriptor.epoch;
-            lockedFloorDiffGen = (uint)currentFloorDescriptor.generation;
-            hasLockedFloorDifficulty = true;
-            ClearPendingFloorDifficulty();
-        }
-
-        internal void ApplyContinuationRunDifficulty(RunDifficultyRules rules, bool migratedFromLegacy)
-        {
-            ClearPendingFloorDifficulty();
-            runFloorDifficulty.RestoreRun(rules);
-            legacyContinuationDifficultyMigrated = migratedFromLegacy;
-            hasLockedFloorDifficulty = false;
-            lobbyReadiness.ResumeRun(rules);
-        }
-
-        internal void ResetRunDifficultyState()
-        {
-            ClearPendingFloorDifficulty();
-            runFloorDifficulty.Reset();
             lockedFloorDiffEpoch = lockedFloorDiffGen = 0;
-            hasLockedFloorDifficulty = legacyContinuationDifficultyMigrated = false;
+            HasLockedFloor = LegacyContinuationMigrated = false;
         }
     }
 }

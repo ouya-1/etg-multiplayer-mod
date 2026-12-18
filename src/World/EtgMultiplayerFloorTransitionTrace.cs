@@ -5,92 +5,92 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
-    {
-        private enum FloorPacketTraceGate { Dispatch, PoseRoute, Epoch, Wire, Floor, Source }
+    internal enum FloorPacketTraceGate { Dispatch, PoseRoute, Epoch, Wire, Floor, Source }
 
-        private sealed class FloorTransitionTraceState
+    internal static class FloorTransitionTrace
+    {
+        internal sealed class State
         {
-            internal bool floorTransitionTraceActive;
-            internal uint floorTransitionTraceEpoch;
-            internal int floorTransitionTraceFloor, floorTransitionTraceLines;
-            internal float floorTransitionTraceStarted, floorTransitionTraceNextLog;
-            internal float floorTransitionStageStarted, floorTransitionLastPacket = -1f, floorTransitionLastDispatch = -1f;
-            internal string floorTransitionTraceStage, floorTransitionTraceWire, floorTransitionTraceScene;
-            internal readonly uint[] floorTransitionDispatch = new uint[256];
-            internal readonly uint[] floorTransitionGates = new uint[6];
+            internal bool Active;
+            internal uint Epoch;
+            internal int Floor, Lines;
+            internal float Started, NextLog, StageStarted, LastPacket = -1f, LastDispatch = -1f;
+            internal string Stage, Wire, Scene;
+            internal readonly uint[] Dispatch = new uint[256];
+            internal readonly uint[] Gates = new uint[6];
         }
 
-        private readonly FloorTransitionTraceState floorTraceState = new FloorTransitionTraceState();
-
-        private void BeginFloorTransitionTrace(FloorDescriptor floor)
+        // The plugin samples native details only after a line has been admitted.
+        internal interface IOutput
         {
-            TraceFloorTransition("superseded", true);
-            if (!IsClient || !sessionStarted || floor == null) return;
-            Array.Clear(floorTraceState.floorTransitionDispatch, 0, floorTraceState.floorTransitionDispatch.Length);
-            Array.Clear(floorTraceState.floorTransitionGates, 0, floorTraceState.floorTransitionGates.Length);
-            floorTraceState.floorTransitionTraceEpoch = floor.epoch;
-            floorTraceState.floorTransitionTraceFloor = floor.generation;
-            floorTraceState.floorTransitionTraceScene = floor.scene;
-            floorTraceState.floorTransitionTraceWire = WireSessionKey.ShortId(wireSessionId);
-            floorTraceState.floorTransitionTraceStarted = Time.realtimeSinceStartup;
-            floorTraceState.floorTransitionStageStarted = floorTraceState.floorTransitionTraceStarted;
-            floorTraceState.floorTransitionLastPacket = floorTraceState.floorTransitionLastDispatch = -1f;
-            floorTraceState.floorTransitionTraceNextLog = 0f;
-            floorTraceState.floorTransitionTraceLines = 0;
-            floorTraceState.floorTransitionTraceStage = null;
-            floorTraceState.floorTransitionTraceActive = true;
-            TraceFloorTransition("descriptor-accepted");
+            void WriteFloorTransition(string line, int tracedFloor);
+        }
+
+        internal static void Begin(State state, uint epoch, int floor, string scene, Guid wireSessionId)
+        {
+            Array.Clear(state.Dispatch, 0, state.Dispatch.Length);
+            Array.Clear(state.Gates, 0, state.Gates.Length);
+            state.Epoch = epoch;
+            state.Floor = floor;
+            state.Scene = scene;
+            state.Wire = WireSessionKey.ShortId(wireSessionId);
+            state.Started = Time.realtimeSinceStartup;
+            state.StageStarted = state.Started;
+            state.LastPacket = state.LastDispatch = -1f;
+            state.NextLog = 0f;
+            state.Lines = 0;
+            state.Stage = null;
+            state.Active = true;
         }
 
         // Counts admission to a handler, never successful application to a native object.
-        private void TraceFloorTransitionPacket(byte type, FloorPacketTraceGate gate)
+        internal static void Packet(State state, byte type, FloorPacketTraceGate gate)
         {
-            if (!floorTraceState.floorTransitionTraceActive) return;
-            floorTraceState.floorTransitionLastPacket = Time.realtimeSinceStartup;
-            if (gate == FloorPacketTraceGate.Dispatch) floorTraceState.floorTransitionLastDispatch = floorTraceState.floorTransitionLastPacket;
+            if (!state.Active) return;
+            state.LastPacket = Time.realtimeSinceStartup;
+            if (gate == FloorPacketTraceGate.Dispatch) state.LastDispatch = state.LastPacket;
             int index = (int)gate;
-            if (floorTraceState.floorTransitionGates[index] < uint.MaxValue) floorTraceState.floorTransitionGates[index]++;
-            if (gate == FloorPacketTraceGate.Dispatch && floorTraceState.floorTransitionDispatch[type] < uint.MaxValue)
-                floorTraceState.floorTransitionDispatch[type]++;
+            if (state.Gates[index] < uint.MaxValue) state.Gates[index]++;
+            if (gate == FloorPacketTraceGate.Dispatch && state.Dispatch[type] < uint.MaxValue)
+                state.Dispatch[type]++;
         }
 
-        private string FloorTransitionTrafficSummary()
+        private static string TrafficSummary(State state)
         {
             StringBuilder text = new StringBuilder("rxCumulative=[dispatch=");
-            text.Append(floorTraceState.floorTransitionGates[0]).Append(",poseRoute=").Append(floorTraceState.floorTransitionGates[1]);
-            text.Append(",rejectEpoch=").Append(floorTraceState.floorTransitionGates[2]);
-            text.Append(",rejectWire=").Append(floorTraceState.floorTransitionGates[3]);
-            text.Append(",rejectFloor=").Append(floorTraceState.floorTransitionGates[4]);
-            text.Append(",rejectSource=").Append(floorTraceState.floorTransitionGates[5]).Append("] dispatchTypes=[");
+            text.Append(state.Gates[0]).Append(",poseRoute=").Append(state.Gates[1]);
+            text.Append(",rejectEpoch=").Append(state.Gates[2]);
+            text.Append(",rejectWire=").Append(state.Gates[3]);
+            text.Append(",rejectFloor=").Append(state.Gates[4]);
+            text.Append(",rejectSource=").Append(state.Gates[5]).Append("] dispatchTypes=[");
             int shown = 0, omitted = 0;
-            for (int i = 0; i < floorTraceState.floorTransitionDispatch.Length; i++)
+            for (int i = 0; i < state.Dispatch.Length; i++)
             {
-                if (floorTraceState.floorTransitionDispatch[i] == 0) continue;
+                if (state.Dispatch[i] == 0) continue;
                 if (shown == 16) { omitted++; continue; }
                 if (shown++ != 0) text.Append(',');
-                text.Append(i.ToString("X2", CultureInfo.InvariantCulture)).Append(':').Append(floorTraceState.floorTransitionDispatch[i]);
+                text.Append(i.ToString("X2", CultureInfo.InvariantCulture)).Append(':').Append(state.Dispatch[i]);
             }
             return text.Append("] omittedTypes=").Append(omitted)
-                .Append(" packetGateAge=").Append(FloorTransitionAge(floorTraceState.floorTransitionLastPacket))
-                .Append(" dispatchAge=").Append(FloorTransitionAge(floorTraceState.floorTransitionLastDispatch)).ToString();
+                .Append(" packetGateAge=").Append(Age(state.LastPacket))
+                .Append(" dispatchAge=").Append(Age(state.LastDispatch)).ToString();
         }
 
-        private static string FloorTransitionAge(float observedAt)
+        private static string Age(float observedAt)
         {
             float age = Time.realtimeSinceStartup - observedAt;
             return observedAt < 0f || age < 0f || float.IsNaN(age) || float.IsInfinity(age)
                 ? "unknown" : age.ToString("0.000", CultureInfo.InvariantCulture);
         }
 
-        private string FloorTransitionMissingChunks()
+        internal static string MissingChunks(bool[] chunks)
         {
-            if (clientGenAuthChunks == null) return " missingChunks=unknown";
+            if (chunks == null) return " missingChunks=unknown";
             StringBuilder indices = new StringBuilder();
             int missing = 0;
-            for (int i = 0; i < clientGenAuthChunks.Length; i++)
+            for (int i = 0; i < chunks.Length; i++)
             {
-                if (clientGenAuthChunks[i]) continue;
+                if (chunks[i]) continue;
                 if (missing < 8)
                 {
                     if (missing != 0) indices.Append(',');
@@ -101,47 +101,27 @@ namespace EtgMultiplayer
             return " missingChunks=" + missing + " missingFirst8=[" + indices + "]";
         }
 
-        private string FloorTransitionNativeDetails()
+        internal static void Record(State state, string stage, bool terminal, IOutput output)
         {
-            try
-            {
-                return " snapshotFloor=" + clientGenAuthFloor + " snapshotEpoch=" + clientGenAuthEpoch
-                    + " chunks=" + clientGenAuthReceived + "/" + (clientGenAuthChunks == null ? 0 : clientGenAuthChunks.Length)
-                    + " snapshotComplete=" + clientGenAuthComplete
-                    + " snapshotReady=" + ClientGenAuthorityReadyForFloor(floorTraceState.floorTransitionTraceFloor)
-                    + FloorTransitionMissingChunks()
-                    + " followDelay=" + followLoadTimer.ToString("0.000", CultureInfo.InvariantCulture)
-                    + " nativeLoad=" + (clientLoadingFloor != null)
-                    + " lastFollowed=" + lastFollowedFloor + " pendingStart=" + pendingStartSeen
-                    + " " + NativeFloorReadyBreakdown(currentFloorDescriptor)
-                    + " nativeStages=[" + NativeGenerationTraceSummary() + "]";
-            }
-            catch (Exception error) { return " detailError=" + error.GetType().Name; }
-        }
-
-        private void TraceFloorTransition(string stage, bool terminal = false)
-        {
-            if (!floorTraceState.floorTransitionTraceActive) return;
+            if (!state.Active) return;
             float now = Time.realtimeSinceStartup;
-            bool stageChanged = stage != floorTraceState.floorTransitionTraceStage;
-            if (stageChanged) floorTraceState.floorTransitionStageStarted = now;
-            floorTraceState.floorTransitionTraceStage = stage;
+            bool stageChanged = stage != state.Stage;
+            if (stageChanged) state.StageStarted = now;
+            state.Stage = stage;
             // A terminal record has its own slot, even after repeated blocker changes.
-            if (!terminal && (floorTraceState.floorTransitionTraceLines >= 64
-                || (!stageChanged && now < floorTraceState.floorTransitionTraceNextLog))) return;
-            floorTraceState.floorTransitionTraceNextLog = now + 5f;
-            floorTraceState.floorTransitionTraceLines++;
-            if (terminal) floorTraceState.floorTransitionTraceActive = false;
+            if (!terminal && (state.Lines >= 64 || (!stageChanged && now < state.NextLog))) return;
+            state.NextLog = now + 5f;
+            state.Lines++;
+            if (terminal) state.Active = false;
             try
             {
-                LogBoth("FLOOR-TRANSITION floor=" + floorTraceState.floorTransitionTraceFloor
-                    + " epoch=" + floorTraceState.floorTransitionTraceEpoch + " wire=" + floorTraceState.floorTransitionTraceWire
-                    + " target=" + floorTraceState.floorTransitionTraceScene + " stage=" + stage + " terminal=" + terminal
+                output.WriteFloorTransition("FLOOR-TRANSITION floor=" + state.Floor
+                    + " epoch=" + state.Epoch + " wire=" + state.Wire
+                    + " target=" + state.Scene + " stage=" + stage + " terminal=" + terminal
                     + " frame=" + Time.frameCount
-                    + " elapsed=" + (now - floorTraceState.floorTransitionTraceStarted).ToString("0.000", CultureInfo.InvariantCulture)
-                    + " stageElapsed=" + FloorTransitionAge(floorTraceState.floorTransitionStageStarted)
-                    + " line=" + floorTraceState.floorTransitionTraceLines + " " + FloorTransitionTrafficSummary()
-                    + FloorTransitionNativeDetails());
+                    + " elapsed=" + (now - state.Started).ToString("0.000", CultureInfo.InvariantCulture)
+                    + " stageElapsed=" + Age(state.StageStarted)
+                    + " line=" + state.Lines + " " + TrafficSummary(state), state.Floor);
             }
             catch { }
         }

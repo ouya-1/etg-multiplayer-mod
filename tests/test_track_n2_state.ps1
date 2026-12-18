@@ -48,6 +48,56 @@ function Fields($type) {
 }
 . "$PSScriptRoot/test_t3_p3_w7_06.ps1"
 . "$PSScriptRoot/test_t3_p3_w11_06.ps1"
+function Get-W1308LegacyProjection([string]$name,[string]$capture,[string]$service) {
+    $capture=$capture.Replace("`r`n","`n"); $service=$service.Replace("`r`n","`n")
+    $a=$capture.IndexOf('        // W13-08: per-plugin transport state and capture publication.'); $b=$capture.IndexOf('        // W13-08: narrow transport port and entry points.'); $e=$capture.IndexOf('        // End W13-08 transport bindings.')
+    if($a -lt 0 -or $b -le $a -or $e -le $b -or $service -match 'partial\s+class\s+EtgMultiplayerPlugin') {throw 'W13-08 production ownership'}
+    $bindings=$capture.Substring($b+'        // W13-08: narrow transport port and entry points.'.Length,$e-$b-'        // W13-08: narrow transport port and entry points.'.Length)
+    $expectedBindings=@'
+        internal struct BashelliskTransportPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal BashelliskTransportPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal bool sessionStarted { get { return owner.sessionStarted; } }
+            internal byte ProtocolRevision { get { return EtgMultiplayerPlugin.ProtocolRevision; } }
+            internal Dictionary<ushort, BashelliskDeathStream> bashelliskDeathStreams { get { return owner.bashelliskDeathStreams; } }
+            internal BashelliskDeathTransportState bashelliskDeathTransportState { get { return owner.bashelliskDeathTransportState; } }
+            internal void LogBoth(string message) { owner.LogBoth(message); }
+            internal AIActor ResolveEnemyResourcePrefab(string guid) { return EtgMultiplayerPlugin.ResolveEnemyResourcePrefab(guid); }
+            internal bool TryPosition(int id, AIActor actor, out Vector2 net)
+            {
+                EnemyState state;
+                if (!owner.enemyStates.TryGetValue(id, out state) || !object.ReferenceEquals(state.actor, actor))
+                { net = default(Vector2); return false; }
+                net = state.net; return true;
+            }
+        }
+        private void HandleBashelliskDeath(byte[] packet)
+        { BashelliskDeathTransport.HandleBashelliskDeath(new BashelliskTransportPort(this), packet); }
+        private void TickBashelliskDeathStreams()
+        { BashelliskDeathTransport.TickBashelliskDeathStreams(new BashelliskTransportPort(this)); }
+        private void ClearBashelliskDeathStreams()
+        { BashelliskDeathTransport.ClearBashelliskDeathStreams(new BashelliskTransportPort(this)); }
+        private bool TryBeginBashelliskDeathView(int id, AIActor actor)
+        { return BashelliskDeathTransport.TryBeginBashelliskDeathView(new BashelliskTransportPort(this), id, actor); }
+'@
+    if((W1106Tokens ("class Host{"+$bindings+"}")) -cne (W1106Tokens ("class Host{"+$expectedBindings+"}"))) {throw 'W13-08 adapter contracts'}
+    if($name -ceq 'BashelliskDeathCapture'){ return $capture.Remove($a,$e+'        // End W13-08 transport bindings.'.Length-$a) }
+    $hostMembers=$capture.Substring($a+'        // W13-08: per-plugin transport state and capture publication.'.Length,$b-$a-'        // W13-08: per-plugin transport state and capture publication.'.Length).Replace('internal sealed class','private sealed class')
+    $typ=W1106Type $service 'BashelliskDeathTransport'
+    if($typ.Modifiers.ToString() -cne 'internal static' -or $typ.Members.Count -ne 6){throw 'W13-08 service shape'}
+    $body=($typ.Members | ForEach-Object {$_.ToString()}) -join "`n"
+    $body=$body.Replace('internal static void HandleBashelliskDeath(EtgMultiplayerPlugin.BashelliskTransportPort port, byte[] packet)','private void HandleBashelliskDeath(byte[] packet)')
+    $body=$body.Replace('internal static void TickBashelliskDeathStreams(EtgMultiplayerPlugin.BashelliskTransportPort port)','private void TickBashelliskDeathStreams()')
+    $body=$body.Replace('internal static void ClearBashelliskDeathStreams(EtgMultiplayerPlugin.BashelliskTransportPort port)','private void ClearBashelliskDeathStreams()')
+    $body=$body.Replace('internal static bool BashelliskViewRefused(EtgMultiplayerPlugin.BashelliskTransportPort port, int id, string reason)','private bool BashelliskViewRefused(int id, string reason)')
+    $body=$body.Replace('internal static bool TryBeginBashelliskDeathView(EtgMultiplayerPlugin.BashelliskTransportPort port, int id, AIActor actor)','private bool TryBeginBashelliskDeathView(int id, AIActor actor)')
+    $body=$body.Replace('BashelliskViewRefused(port, ','BashelliskViewRefused(').Replace('EtgMultiplayerPlugin.BashelliskDeathStream','BashelliskDeathStream')
+    $body=$body.Replace('Vector2 net;','EnemyState state;').Replace('!port.TryPosition(id, actor, out net)','!enemyStates.TryGetValue(id, out state) || !object.ReferenceEquals(state.actor, actor)').Replace('FloorToInt(net.','FloorToInt(state.net.')
+    $body=$body.Replace('port.','')
+    return "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { `n"+$hostMembers+"`n"+$body+"`n} }"
+}
 $members = @()
 foreach ($name in $plan.Keys) {
     $before, $count, $kind = $plan[$name]
@@ -60,6 +110,9 @@ foreach ($name in $plan.Keys) {
     $live = [IO.File]::ReadAllText($currentPath)
     if ($name -ceq 'DragunIntroCapture') {
         $live = Get-W1106LegacyProjection $live ([IO.File]::ReadAllText($byLeaf['EtgMultiplayerDragunIntroTransport.cs']))
+    }
+    if ($name -cin 'BashelliskDeathCapture','BashelliskDeathTransport') {
+        $live=Get-W1308LegacyProjection $name ([IO.File]::ReadAllText($byLeaf['EtgMultiplayerBashelliskDeathCapture.cs'])) ([IO.File]::ReadAllText($byLeaf['EtgMultiplayerBashelliskDeathTransport.cs']))
     }
     $new = Plugin (Get-W706LegacyProjection $name $live)
     $box = $new.Members | Where-Object { $_.Identifier.ValueText -ceq $kind }
@@ -96,7 +149,7 @@ foreach ($name in $plan.Keys) {
         }
     }
     $afterMembers = foreach ($m in $new.Members) { if ($m -ne $box) { $m.ToString().Replace("$id.",'') } }
-    if ($name -ceq 'DragunIntroCapture') {
+    if ($name -cin 'DragunIntroCapture','BashelliskDeathCapture','BashelliskDeathTransport') {
         # Members now span two files; compare every C# token, independently of the new indentation.
         $beforeMembers = W1106Tokens ("class Legacy {" + ($beforeMembers -join [Environment]::NewLine) + "}")
         $afterMembers = W1106Tokens ("class Legacy {" + ($afterMembers -join [Environment]::NewLine) + "}")

@@ -53,15 +53,18 @@ foreach ($generation in 409,410) {
         Constants $protocol 'Revision CompatibilityRevision'
         '} static class ContentManifest {'
         Constants $manifest 'HelloFingerprintOffset HelloAttemptOffset HelloCompatibilityOffset HelloSize'
-        '} public class Gate {'
+        '}'
         if ($generation -eq 410) {
-            $owner = Source 'src/Session/EtgMultiplayerWireSessionAdmissionIdentityCore.cs'
-            'private sealed class WireSessionAdmissionIdentityCore {'
-            One $owner '^            private long contentManifestRejections;'
-            One $owner '^            private long protocolMismatchRejects;'
-            foreach ($reject in 'RejectProtocolMismatch','RejectContentManifest') { One $owner ("^            internal void $reject" + '\(\) \{[^}]+\}') }
-            '}'
-            One $id '^        private readonly WireSessionAdmissionIdentityCore wireAdmission = [^;]+;'
+            $owner = One (Source 'src/Session/EtgMultiplayerWireSessionAdmissionIdentityCore.cs') '^    internal static class WireSessionAdmissionIdentityCore\b.*?^    \}'
+            # Keep the original counter/mutator checks, but compile the whole production owner.
+            $null = One $owner '^            private long contentManifestRejections;'
+            $null = One $owner '^            private long protocolMismatchRejects;'
+            foreach ($reject in 'RejectProtocolMismatch','RejectContentManifest') { $null = One $owner ("^            internal void $reject" + '\(\) \{[^}]+\}') }
+            $owner
+        }
+        'public class Gate {'
+        if ($generation -eq 410) {
+            One $id '^        private readonly WireSessionAdmissionIdentityCore\.State wireAdmission = new WireSessionAdmissionIdentityCore\.State\(\);'
         }
         Constants $id 'MsgHello HelloRequesterBoundBlankAck ProtocolRevision'
         Constants $runtime 'Magic PacketSize MsgSlotAssign'

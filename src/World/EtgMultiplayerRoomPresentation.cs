@@ -133,6 +133,7 @@ namespace EtgMultiplayer
 
         private sealed class RoomPresentationState
         {
+            internal readonly CameraZoom.Service zoom = new CameraZoom.Service();
             internal float occDiagNextAt;
             internal string occDiagLast = "";
             internal int occDiagStable;
@@ -149,6 +150,90 @@ namespace EtgMultiplayer
         }
 
         private readonly RoomPresentationState roomPresentationState = new RoomPresentationState();
+
+        // Native camera owners keep their existing constants and entry points.
+        private const int ZoomLeaseBossIntro = 1 << 0;
+        private const int ZoomLeaseBossCombat = 1 << 1;
+        private const int ZoomLeaseBossDeath = 1 << 2;
+        private const int ZoomLeasePastScene = 1 << 3;
+        private const int ZoomLeaseRatMech = 1 << 4;
+        private const int ZoomLeaseMinigame = 1 << 5;
+        private int activeZoomLeases { get { return roomPresentationState.zoom.ActiveLeases; } }
+
+        private int SpecialCameraZoomContextMask(GameManager gm)
+        {
+            int mask = 0;
+            if (gm == null) return 1 << 0;
+            if (gm.IsLoadingLevel) mask |= 1 << 1;
+            if (gm.IsPaused) mask |= 1 << 2;
+            if (GameManager.IsBossIntro) mask |= 1 << 3;
+            if (activeZoomLeases != 0) mask |= 1 << 4;
+            if (clientBossIntro) mask |= 1 << 5;
+            if (bossDeathView != null) mask |= 1 << 6;
+            if (pastSceneActive) mask |= 1 << 7;
+            if (minigameAuthority.IsActive) mask |= 1 << 8;
+            if (IsParallelPunchoutActive()) mask |= 1 << 9;
+            if (clientMechCameraApplied) mask |= 1 << 10;
+            if (bossCombatViewLeaseApplied) mask |= 1 << 11;
+            PlayerController player = gm.PrimaryPlayer;
+            if (player != null && player.CurrentRoom != null && player.CurrentRoom.area != null
+                && player.CurrentRoom.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS)
+                mask |= 1 << 12;
+            if (bossChildrenRetirements != null && bossChildrenRetirements.Count > 0)
+                mask |= 1 << 13;
+            return mask;
+        }
+
+        private bool IsSpecialCameraZoomContextActive(GameManager gm)
+        {
+            return SpecialCameraZoomContextMask(gm) != 0;
+        }
+
+        private void TickCameraZoomBaseline()
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.MainCameraController == null) return;
+            CameraController cam = gm.MainCameraController;
+            roomPresentationState.zoom.ObserveCamera(cam);
+            roomPresentationState.zoom.SampleBaseline(cam, IsSpecialCameraZoomContextActive(gm));
+        }
+
+        private float NormalizeHostZoom(float rawZoom)
+        {
+            return roomPresentationState.zoom.NormalizeHostZoom(rawZoom);
+        }
+
+        private float LocalZoomBaselineTarget()
+        {
+            return roomPresentationState.zoom.LocalZoomBaselineTarget();
+        }
+
+        private void AcquireZoomLease(int leaseBit, CameraController cam)
+        {
+            roomPresentationState.zoom.Acquire(leaseBit, cam);
+        }
+
+        private float ApplyZoomLeaseRelative(int leaseBit, CameraController cam, float ratioTarget, float ratioCurrent,
+            bool applyCurrent, bool immediate)
+        {
+            return roomPresentationState.zoom.Apply(leaseBit, cam, ratioTarget, ratioCurrent, applyCurrent, immediate);
+        }
+
+        private void ReleaseZoomLease(int leaseBit, CameraController cam, bool immediate, bool yieldedToOtherOwner)
+        {
+            roomPresentationState.zoom.Release(leaseBit, cam, immediate, yieldedToOtherOwner);
+        }
+
+        private void ResetCameraZoomLeases()
+        {
+            if (clientMechCameraApplied) ReleaseClientMechCamera();
+            if (bossCombatViewLeaseApplied)
+                ReleaseBossCombatViewLease(GameManager.HasInstance ? GameManager.Instance : null, false);
+            roomPresentationState.zoom.RestoreAndClearLeases();
+            bossRoomViewLease.ResetCombatView();
+            ratMechCameraLease.Reset();
+            roomPresentationState.zoom.FinishReset();
+        }
 
         private readonly HashSet<string> roomEventsLogged = new HashSet<string>();
 

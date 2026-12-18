@@ -21,7 +21,7 @@ public static class W1005Audit {
         if(e!=null) throw new Exception(e.ToString()); return tree.GetRoot();
     }
     static void Fail(SyntaxToken t,string m) { throw new Exception(m+" "+t.GetLocation().GetLineSpan()); }
-    public static void Scan(SyntaxNode root,bool rat,bool zoom) {
+    public static void Scan(SyntaxNode root,bool rat,bool resetHost) {
         foreach(var tr in root.DescendantTrivia().Where(t=>t.IsKind(SyntaxKind.DisabledTextTrivia)))
             if(SyntaxFactory.ParseTokens(tr.ToString()).Any(t=>t.ValueText==Flag||t.ValueText==Core||t.ValueText==Slot))
                 throw new Exception("inactive lease use "+tr.GetLocation().GetLineSpan());
@@ -51,7 +51,8 @@ public static class W1005Audit {
                 string member=ma.Name.Identifier.ValueText;
                 if(rat && member=="Applied" && m is PropertyDeclarationSyntax && Flat(m)=="privatebool"+Flag+"{get{return"+Slot+".Applied;}}") continue;
                 if(ma.Parent is InvocationExpressionSyntax && ((rat&&member=="TryAcquire"&&caller=="UpdateClientMechCamera")||
-                    (rat&&member=="TryRelease"&&caller=="ReleaseClientMechCamera")||(zoom&&member=="Reset"&&caller=="ResetCameraZoomLeases"))) continue;
+                    (rat&&member=="TryRelease"&&caller=="ReleaseClientMechCamera")||
+                    (resetHost&&member=="Reset"&&caller=="ResetCameraZoomLeases"&&owner!=null&&owner.Identifier.ValueText=="EtgMultiplayerPlugin"))) continue;
                 Fail(t,"unauthorized lease operation");
             }
             if(rat && owner!=null && owner.Identifier.ValueText==Core) {
@@ -76,24 +77,31 @@ public static class W1005Audit {
             Reads++;
         }
     }
-    public static string Members(SyntaxNode root,string[] names) {
+    public static string Members(SyntaxNode root,string[] names,string nested) {
         var p=root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="EtgMultiplayerPlugin");
-        return String.Join("\n",names.Select(key=>p.Members.Single(m=>(m is ClassDeclarationSyntax && ((ClassDeclarationSyntax)m).Identifier.ValueText==key) ||
+        if(nested.Length!=0) p=p.Members.OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText==nested);
+        var selected=names.Select(key=>p.Members.Single(m=>(m is ClassDeclarationSyntax && ((ClassDeclarationSyntax)m).Identifier.ValueText==key) ||
             (m is FieldDeclarationSyntax && ((FieldDeclarationSyntax)m).Declaration.Variables.Any(v=>v.Identifier.ValueText==key)) ||
             (m is PropertyDeclarationSyntax && ((PropertyDeclarationSyntax)m).Identifier.ValueText==key) ||
-            (m is MethodDeclarationSyntax && ((MethodDeclarationSyntax)m).Identifier.ValueText==key)).ToString()));
+            (m is MethodDeclarationSyntax && ((MethodDeclarationSyntax)m).Identifier.ValueText==key))).ToArray();
+        return nested.Length==0 ? String.Join("\n",selected.Select(m=>m.ToString())) : p.WithMembers(SyntaxFactory.List(selected)).ToString();
     }
 }
 '@
 $ratPath = [IO.Path]::GetFullPath((Join-Path $root 'Gameplay/Combat/EtgMultiplayerRatBossRooms.cs'))
 $zoomPath = [IO.Path]::GetFullPath((Join-Path $root 'Presentation/EtgMultiplayerCameraZoom.cs'))
+$roomPath = [IO.Path]::GetFullPath((Join-Path $root 'World/EtgMultiplayerRoomPresentation.cs'))
 foreach ($f in $files) {
     $tree=[W1005Audit]::Parse([IO.File]::ReadAllText($f.FullName),$f.FullName)
-    [W1005Audit]::Scan($tree,($f.FullName -eq $ratPath),($f.FullName -eq $zoomPath))
-    if($f.FullName -eq $ratPath){$rat=[W1005Audit]::Members($tree,@('RatMechCameraLeaseCore','ratMechCameraLease','clientMechCameraApplied','UpdateClientMechCamera','ReleaseClientMechCamera'))}
-    if($f.FullName -eq $zoomPath){$zoom=[W1005Audit]::Members($tree,@('CameraZoomState','cameraZoomState','activeZoomLeases','ZoomLeaseRatMech','ResetCameraZoomLeases'))}
+    [W1005Audit]::Scan($tree,($f.FullName -eq $ratPath),($f.FullName -eq $roomPath))
+    if($f.FullName -eq $ratPath){$rat=[W1005Audit]::Members($tree,@('RatMechCameraLeaseCore','ratMechCameraLease','clientMechCameraApplied','UpdateClientMechCamera','ReleaseClientMechCamera'),'')}
+    if($f.FullName -eq $zoomPath){$zoomDomain=$tree.ToFullString()}
+    if($f.FullName -eq $roomPath){
+        $roomOwner=[W1005Audit]::Members($tree,@('zoom'),'RoomPresentationState')
+        $zoomHost=[W1005Audit]::Members($tree,@('roomPresentationState','activeZoomLeases','ZoomLeaseRatMech','LocalZoomBaselineTarget','ResetCameraZoomLeases'),'')
+    }
 }
-if(!$rat -or !$zoom -or [W1005Audit]::Writes -ne 3 -or [W1005Audit]::Copies -ne 1 -or [W1005Audit]::Slots -ne 1 -or [W1005Audit]::Getters -ne 1) {throw 'lease ownership audit failed'}
+if(!$rat -or !$zoomDomain -or !$roomOwner -or !$zoomHost -or [W1005Audit]::Writes -ne 3 -or [W1005Audit]::Copies -ne 1 -or [W1005Audit]::Slots -ne 1 -or [W1005Audit]::Getters -ne 1) {throw 'lease ownership audit failed'}
 $neg=0
 foreach ($bad in 'clientMechCameraApplied=true;', 'other.clientMechCameraApplied &= false;', 'Pass(ref clientMechCameraApplied);','Pass(out other.clientMechCameraApplied);','var stolen=ratMechCameraLease;') {
     $blocked=$false
@@ -105,35 +113,44 @@ foreach ($bad in 'clientMechCameraApplied=true;', 'other.clientMechCameraApplied
 $fixture=@"
 using System;
 using System.Collections.Generic;
+using W1005;
+$zoomDomain
+namespace UnityEngine {
+    static class Mathf {internal static float Abs(float f){return Math.Abs(f);} internal static float Min(float a,float b){return Math.Min(a,b);}
+        internal static float Max(float a,float b){return Math.Max(a,b);} internal static float Clamp(float f,float lo,float hi){return Math.Min(hi,Math.Max(f,lo));}}
+    static class Time {internal const float unscaledTime=20f;}
+}
 namespace W1005 {
+using EtgMultiplayer;
+class CameraController {
+    internal float OverrideZoomScale=1f,CurrentZoomScale=1f; internal bool ManualControl; bool locked;
+    internal bool LockToRoom { get{return locked;} set{locked=value;EtgMultiplayerPlugin.Event(value?"lock":"unlock");} }
+    internal void SetZoomScaleImmediate(float value){OverrideZoomScale=CurrentZoomScale=value;}
+}
+class GameManager {internal static GameManager Instance=new GameManager(); internal static bool HasInstance {get{return Instance!=null;}}
+    internal CameraController MainCameraController=new CameraController();internal bool IsLoadingLevel;}
+class Pixelator {internal static Pixelator Instance; internal static bool HasInstance {get{return Instance!=null;}}}
 public class EtgMultiplayerPlugin {
 $rat
-$zoom
+$roomOwner
+$zoomHost
     static readonly List<string> log=new List<string>(); static EtgMultiplayerPlugin watching;
-    static void Event(string name){log.Add(name+":"+(watching.clientMechCameraApplied?"1":"0"));}
+    internal static void Event(string name){log.Add(name+":"+(watching.clientMechCameraApplied?"1":"0"));}
     static void Expect(string s){var actual=String.Join(",",log.ToArray()); log.Clear(); if(actual!=s)throw new Exception("expected "+s+" got "+actual);}
     static void Check(bool b,string s){if(!b) throw new Exception(s);}
-    class CameraController {internal float OverrideZoomScale=1f,CurrentZoomScale=1f; bool locked;
-        internal bool LockToRoom { get{return locked;} set{locked=value;Event(value?"lock":"unlock");} } }
-    class GameManager {internal static GameManager Instance=new GameManager(); internal static bool HasInstance {get{return Instance!=null;}}
-        internal CameraController MainCameraController=new CameraController();internal bool IsLoadingLevel;}
     static class Projectile {internal static void SetGlobalProjectileDepth(float f){Check(f==4f,"depth");Event("depth");}
         internal static void ResetGlobalProjectileDepth(){Event("undepth");}}
     static class BasicBeamController {internal static void SetGlobalBeamHeight(float f){Check(f==4f,"beam");Event("beam");}
         internal static void ResetGlobalBeamHeight(){Event("unbeam");}}
-    static class Mathf {internal static float Abs(float f){return Math.Abs(f);} internal static float Min(float a,float b){return Math.Min(a,b);}
-        internal static float Max(float a,float b){return Math.Max(a,b);} internal static float Clamp(float f,float lo,float hi){return Math.Min(hi,Math.Max(f,lo));}}
-    static class Time {internal const float unscaledTime=20f;}
     class Focus {internal void Clear(){Event("focus");}}
     class Mini {internal bool IsActive;}
-    class Boss {internal void ResetCombatView(){Event("bossreset");
+    class Boss {internal void ResetCombatView(){Check(watching.activeZoomLeases==0,"clear zoom mask before boss reset");Event("bossreset");
         // Reacquire in this boundary only during the designated fault-injection trial:
         // final cleanup must still clear a lease reintroduced by another lease's reset.
         if(watching.reenter){watching.reenter=false;watching.UpdateClientMechCamera();} } }
     readonly Focus clientBossFocus=new Focus();readonly Mini minigameAuthority=new Mini();readonly Boss bossRoomViewLease=new Boss();
     bool applicationQuitting,clientBossIntro,bossCombatViewLeaseApplied,want,reenter,fault;
     bool ShouldHoldClientMechCamera(){return want;} bool IsParallelPunchoutActive(){return false;}
-    float LocalZoomBaselineTarget(){return 1f;}
     void ApplyZoomLeaseRelative(int lease,CameraController c,float target,float current,bool a,bool b){
         Check(lease==16&&target==0.66f&&current==0.66f&&a&&b,"relative zoom"); Event("zoom");if(fault)throw new ApplicationException();c.OverrideZoomScale=target;}
     void ReleaseZoomLease(int lease,CameraController cam,bool immediate,bool skip){Check(lease==16&&immediate,"release");Event(skip?"skip":"restore");}
@@ -155,9 +172,14 @@ $zoom
         }
         a.fault=true;try{a.UpdateClientMechCamera();throw new Exception("no injected failure");}catch(ApplicationException){}
         Expect("zoom:1");Check(a.clientMechCameraApplied,"exception ordering");a.fault=false;
+        a.roomPresentationState.zoom.Acquire(ZoomLeaseRatMech,gm.MainCameraController);
+        Check(a.activeZoomLeases==ZoomLeaseRatMech && b.activeZoomLeases==0,"independent zoom masks before reset");
         a.bossCombatViewLeaseApplied=true;a.reenter=true;a.ResetCameraZoomLeases();
         Expect("focus:0,restore:0,unlock:0,undepth:0,unbeam:0,bossrelease:0,bossreset:0,zoom:1,lock:1,depth:1,beam:1");
-        Check(!a.clientMechCameraApplied&&!b.clientMechCameraApplied && a.cameraZoomState.hostExternalZoomCooldownUntil==20.6f,"final unconditional reset");
+        // Read the same deadline without changing the production service's private field.
+        var cooldown=typeof(CameraZoom.Service).GetField("hostExternalZoomCooldownUntil",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
+        Check(!a.clientMechCameraApplied&&!b.clientMechCameraApplied && cooldown!=null &&
+            (float)cooldown.GetValue(a.roomPresentationState.zoom)==20.6f && (float)cooldown.GetValue(b.roomPresentationState.zoom)==0f,"final unconditional reset");
     }
 }
 }

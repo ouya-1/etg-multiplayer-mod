@@ -2,15 +2,27 @@
 param([switch]$ProjectionOnly)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
-$source=Get-Content -Raw (Join-Path $root 'src/Session/EtgMultiplayerClientRecoveryGateCore.cs')
-$core=$source.Substring($source.IndexOf('private sealed class ClientRecoveryGateCore'))
-$core=$core.Substring(0,$core.LastIndexOf('    }'))
+. (Join-Path $root 'tools/test_input_index.ps1')
+$index=New-TestInputIndex -SourceFiles @(
+    (Join-Path $root 'src/Session/EtgMultiplayerClientRecoveryGateCore.cs')
+    (Join-Path $root 'src/Session/EtgMultiplayerRecoveryJournal.cs')
+)
+$gate=Get-TestMember -Index $index -Id 'T:EtgMultiplayer.ClientRecoveryGateCore'
+$owner='EtgMultiplayer.EtgMultiplayerPlugin'
+$members=(New-TestProjection -Index $index -MemberIds @(
+    "F:$owner.clientRecoveryGate"
+    "P:$owner.clientRecoveryRequired"
+    "P:$owner.pendingClientJournal"
+    "P:$owner.clientRecoveryHandshake"
+)).Code
+# Callers splice class members, while the standalone test compiles the core in its real namespace.
+$core=$gate.Source + [Environment]::NewLine + $members
 if ($ProjectionOnly) {return $core}
 $names='clientRecoveryRequired|pendingClientJournal|clientRecoveryHandshake'
 $paths=Get-ChildItem (Join-Path $root src) -File -Filter '*.cs' -Recurse
 $external=Select-String -LiteralPath $paths.FullName -CaseSensitive -Pattern "\b($names)\s*=(?!=)|\b(ref|out)\s+($names)\b"
 if ($external) {throw ($external|Out-String)}
-if ([regex]::Matches($core,'private readonly ClientRecoveryGateCore clientRecoveryGate = new ClientRecoveryGateCore\(\);').Count -ne 1 -or
+if ([regex]::Matches($core,'private readonly (ClientRecoveryGateCore\.State<ClientRecoveryJournal, ClientRecoveryHandshake>) clientRecoveryGate = new \1\(\);').Count -ne 1 -or
     [regex]::Matches($core,"\b($names) \{ get \{ return clientRecoveryGate\.").Count -ne 3 -or $core -match '\bset\s*\{') {throw 'owner/getters'}
 $sites=Select-String -LiteralPath $paths.FullName -Pattern 'clientRecoveryGate\.\w+\(' -CaseSensitive
 # Two of the original release sites now pass the same gate command to Retire.
@@ -19,7 +31,8 @@ $progress=(Get-Content -Raw (Join-Path $root 'src/Session/EtgMultiplayerClientRe
 if ($progress -cnotmatch 'void Retire\(System.Action retireGateAndPreparation\)\s*\{\s*clientRecoveryApplied = recoverySelectingCharacter = false;\s*retireGateAndPreparation\(\);\s*clientRecoveryCompletedEpoch = 0;' -or
     [regex]::Matches($progress,'\bretireGateAndPreparation\(\);').Count -ne 1) {throw 'Retire must invoke its gate command exactly once before clearing completion'}
 if($bound.Count -ne 2 -or $sites.Count + $bound.Count -ne 24 -or @(($sites.Path + $bound.Path)|Sort-Object -Unique).Count -ne 7){throw "gate sites: $($sites.Count) direct + $($bound.Count) bound"}
-$code="public class RecoveryGateTests { $core" + @"
+$code="using EtgMultiplayer;" + [Environment]::NewLine + $gate.Node.Parent.ToString() +
+    [Environment]::NewLine + "public class RecoveryGateTests { $members" + @"
     class ClientRecoveryJournal {}
     class ClientRecoveryHandshake {}
     static void Check(bool ok,string label){ if(!ok)throw new System.Exception(label); }

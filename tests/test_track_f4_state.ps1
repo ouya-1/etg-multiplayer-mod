@@ -80,6 +80,31 @@ function Read-PartsProjection($text) {
     }
     Read-Plugin ("class EtgMultiplayerPlugin {" + ($pieces -join [Environment]::NewLine) + "}")
 }
+# F4 predates the Mine Flayer transport. Remove only its six new declarations
+# and its exact per-instance state reference before comparing the historic visual
+# members. Unexpected fields/methods still go through the original layout/logic checks.
+function Read-VisualsProjection([string]$text) {
+    $plugin = Read-Plugin $text
+    $state = @($plugin.Members | Where-Object { $_.Identifier.Text -ceq 'EnemyVisualsState' })
+    $field = @($state.Members | Where-Object {
+        $_.ToString() -ceq 'internal readonly MineFlayerTrailTransport.State mineFlayerTrails = new MineFlayerTrailTransport.State();'
+    })
+    if ($field.Count -ne 1) { throw 'Missing or duplicate per-instance Mine Flayer state' }
+    $additions = @($field[0])
+    foreach ($signature in @(
+        'internal struct MineFlayerTrailPort','private void PublishMineFlayerTrailCapture(MineFlayerTrailCapture capture)',
+        'private void HandleMineFlayerTrail(byte[] data)','private void TickMineFlayerTrailStreams()',
+        'private void RetireMineFlayerTrail(uint id)','private void ClearMineFlayerTrailStreams()'
+    )) {
+        $member = @($plugin.Members | Where-Object { ($_.ToString() -split '\{',2)[0].Trim() -ceq $signature })
+        if ($member.Count -ne 1) { throw "Missing or duplicate trail boundary: $signature" }
+        $additions += $member[0]
+    }
+    foreach ($m in ($additions | Sort-Object SpanStart -Descending)) {
+        $text = $text.Remove($m.SpanStart, $m.Span.Length)
+    }
+    Read-Plugin $text
+}
 function CSharpTokens($text) {
     ([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens($text,0,0,$options) | ForEach-Object Text) -join '|'
 }
@@ -120,7 +145,7 @@ for ($i = 0; $i -lt $paths.Length; $i++) {
     if ($LASTEXITCODE) { throw "Cannot read baseline $base $file" }
     $old = Read-Plugin ($oldText -join [Environment]::NewLine)
     $newText = [IO.File]::ReadAllText((Join-Path $root $file))
-    $new = if ($i -eq 4) { Read-PartsProjection $newText } else { Read-Plugin $newText }
+    $new = if ($i -eq 4) { Read-PartsProjection $newText } elseif ($i -eq 3) { Read-VisualsProjection $newText } else { Read-Plugin $newText }
     $name = [IO.Path]::GetFileNameWithoutExtension($file).Substring('EtgMultiplayer'.Length) + 'State'
     $ref = $refs[$i]
     $state = @($new.Members | Where-Object { $_.Identifier.Text -ceq $name })

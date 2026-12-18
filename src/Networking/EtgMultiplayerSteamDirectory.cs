@@ -29,6 +29,107 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        // W13-05: lobby-removal transport adapter, per-plugin records stay reflectable.
+        private struct LobbyRemovalPort : LobbyRemovalFlow.IPort
+        {
+            private readonly EtgMultiplayerPlugin plugin;
+            internal LobbyRemovalPort(EtgMultiplayerPlugin owner) { plugin = owner; }
+            public Dictionary<Guid, PendingLobbyRemoval> Entries { get { return plugin.pendingLobbyRemovals; } }
+            public bool Hosting { get { return plugin.hosting; } }
+            public bool Client { get { return plugin.IsClient; } }
+            public byte Kick { get { return MsgLobbyKick; } }
+            public byte Hello { get { return MsgHello; } }
+            public byte Reject { get { return MsgReject; } }
+            public float Now { get { return Time.unscaledTime; } }
+            public string SteamId(PeerHandle handle) { return plugin.IsSteamPeerHandle(handle) ? plugin.SteamIdOfPeer(handle) : ""; }
+            public byte[] Build(Guid attempt, int slot, bool rejection) { return plugin.BuildLobbyRemoval(attempt, slot, rejection); }
+            public void Send(byte[] packet, PeerHandle handle) { plugin.SendTo(packet, handle); }
+            public void Forget(string id) { plugin.ForgetSteamPeerRecord(id); }
+            public Guid ReadId(byte[] packet, int offset) { return ReadParticipantId(packet, offset); }
+        }
+
+        private const byte RejectReasonRemoved = 5;
+        private Guid admissionAttemptId { get { return sessionAdmission.AdmissionAttemptId; } }
+        internal sealed class PendingLobbyRemoval
+        {
+            public PeerHandle handle;
+            public Guid attempt;
+            public string steamId;
+            public byte[] packet;
+            public float nextSendAt, expiresAt;
+        }
+        private readonly Dictionary<Guid, PendingLobbyRemoval> pendingLobbyRemovals =
+            new Dictionary<Guid, PendingLobbyRemoval>();
+
+        private byte[] BuildLobbyRemoval(Guid attempt, int slot, bool rejection)
+        {
+            byte[] packet = new byte[40];
+            WritePacketHeader(packet, rejection ? MsgReject : MsgLobbyKick, 0, Vector3.zero,
+                rejection ? RejectReasonRemoved : (byte)0, 0, 0);
+            packet[7] = ProtocolRevision;
+            LobbyRemovalFlow.LobbyRemovalWrite32(packet, 8, unchecked((uint)lobbyEpoch));
+            packet[12] = (byte)slot;
+            Array.Copy(attempt.ToByteArray(), 0, packet, 24, 16);
+            return packet;
+        }
+
+        private void QueueLobbyRemoval(Guid identity, Guid attempt, PeerHandle handle, int slot, bool rejection)
+        {
+            LobbyRemovalFlow.QueueLobbyRemoval(new LobbyRemovalPort(this), identity, attempt, handle, slot, rejection);
+        }
+
+        private bool SteamRemovalPending(string sender)
+        {
+            return LobbyRemovalFlow.SteamRemovalPending(new LobbyRemovalPort(this), sender);
+        }
+
+        private bool HasPendingLobbyRemovalForHandle(PeerHandle handle)
+        {
+            return LobbyRemovalFlow.HasPendingLobbyRemovalForHandle(new LobbyRemovalPort(this), handle);
+        }
+
+        private void FinishLobbyRemoval(Guid identity)
+        {
+            LobbyRemovalFlow.FinishLobbyRemoval(new LobbyRemovalPort(this), identity);
+        }
+
+        private void ClearLobbyRemovals()
+        {
+            LobbyRemovalFlow.ClearLobbyRemovals(new LobbyRemovalPort(this));
+        }
+
+        private void TickLobbyRemovals()
+        {
+            LobbyRemovalFlow.TickLobbyRemovals(new LobbyRemovalPort(this));
+        }
+
+        private bool HandleRemovedPeerPacket(byte[] packet, PeerHandle from, int offset = 0)
+        {
+            return LobbyRemovalFlow.HandleRemovedPeerPacket(new LobbyRemovalPort(this), packet, from, offset);
+        }
+
+        private void AcceptLobbyRemoval(byte[] packet)
+        {
+            if (!IsClient || admissionAttemptId == Guid.Empty
+                || ReadParticipantId(packet, 24) != admissionAttemptId) return;
+            byte[] ack = (byte[])packet.Clone();
+            ack[4] = MsgLobbyKick;
+            ack[6] = 1;
+            for (int i = 0; i < 3; i++) SendTo(ack, manualPeer);
+            ReleaseRecoveryProtection();
+            ResetLocalSessionState();
+            SteamSessionTeardown("removed-from-lobby");
+            connectionState.SetLinkError(MenuText("Removed by room host.", "已被房主移出房间。"));
+            LogBoth("LOBBY_REMOVED terminal; automatic retries stopped.");
+            if (GameManager.HasInstance)
+            {
+                if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
+                GameManager.Instance.LoadMainMenu();
+                sessionAdmission.RequestMenuReopenAfterLeave();
+            }
+        }
+        // End lobby-removal adapter.
+
         private const string DiscoveryMod = "etg-multiplayer";
         private string steamRoomName = "";
         private readonly SteamRoomDirectoryVisibilityCore steamDirectoryVisibility = new SteamRoomDirectoryVisibilityCore();

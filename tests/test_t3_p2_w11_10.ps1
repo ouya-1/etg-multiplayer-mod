@@ -12,11 +12,14 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 public static class W1110Audit {
     const string Raw="npcHostJournalGeneration", Owner="HostNpcJournalGenerationCore", Holder="npcHostJournalClock";
+    const string Tail="npcTradeStorageTail", Backing="hostJournalClock";
     public static int Fields, Stores, Facades, Commands, RecoveryReads;
     public static SyntaxNode Parse(string s) {
         return CSharpSyntaxTree.ParseText(s,new CSharpParseOptions(LanguageVersion.CSharp5)).GetRoot();
     }
-    static bool Tracked(SyntaxToken t) { return t.IsKind(SyntaxKind.IdentifierToken) && (t.ValueText==Raw || t.ValueText==Holder); }
+    static bool Tracked(SyntaxToken t) {
+        return t.IsKind(SyntaxKind.IdentifierToken) && (t.ValueText==Raw || t.ValueText==Holder || t.ValueText==Tail || t.ValueText==Backing);
+    }
     public static string Audit(string s,int file,bool count) {
         var r=Parse(s);
         foreach(var tr in r.DescendantTrivia())
@@ -26,14 +29,28 @@ public static class W1110Audit {
             var n=t.Parent;
             var owner=n.AncestorsAndSelf().OfType<TypeDeclarationSyntax>().FirstOrDefault();
             string who=owner==null ? "" : owner.Identifier.ValueText;
+            bool storage=file==1 && who=="EtgMultiplayerPlugin";
+            bool field=n is VariableDeclaratorSyntax && n.Parent.Parent is FieldDeclarationSyntax;
+            var access=n.Parent as MemberAccessExpressionSyntax;
+            if(t.ValueText==Tail) {
+                if(storage && (field || (access!=null && access.Expression==n))) continue;
+                return "holder escape";
+            }
+            if(t.ValueText==Backing) {
+                if(file==1 && who=="NpcTradeStorageTailState" && field) continue;
+                var getter=n.Ancestors().OfType<PropertyDeclarationSyntax>().FirstOrDefault();
+                if(storage && getter!=null && getter.Identifier.ValueText==Holder && access!=null &&
+                    access.Name==n && access.Expression.ToString()==Tail && access.Parent is ReturnStatementSyntax) continue;
+                return "holder escape";
+            }
             if(t.ValueText==Holder) {
-                var v=n as VariableDeclaratorSyntax;
-                if(v!=null && file==1 && who=="EtgMultiplayerPlugin") continue;
-                var a=n.Parent as MemberAccessExpressionSyntax;
-                if(a!=null && a.Expression==n && ((file==1 && a.Name.Identifier.ValueText=="Current") ||
-                        ((file==1 || file==2) && a.Name.Identifier.ValueText=="InvalidateSnapshot" &&
-                        a.Parent is InvocationExpressionSyntax))) {
-                    if(count && a.Name.Identifier.ValueText=="InvalidateSnapshot") Commands++;
+                var clock=n as PropertyDeclarationSyntax;
+                if(storage && clock!=null && clock.Type.ToString()==Owner && clock.AccessorList!=null &&
+                    clock.AccessorList.Accessors.Count==1 && clock.AccessorList.Accessors[0].IsKind(SyntaxKind.GetAccessorDeclaration)) continue;
+                if(access!=null && access.Expression==n && ((storage && access.Name.Identifier.ValueText=="Current") ||
+                        ((storage || (file==2 && who=="EtgMultiplayerPlugin")) && access.Name.Identifier.ValueText=="InvalidateSnapshot" &&
+                        access.Parent is InvocationExpressionSyntax))) {
+                    if(count && access.Name.Identifier.ValueText=="InvalidateSnapshot") Commands++;
                     continue;
                 }
                 return "holder escape";
@@ -66,6 +83,10 @@ public static class W1110Audit {
         }
         return null;
     }
+    public static string NamespaceType(string s,string name) {
+        var ns=Parse(s).DescendantNodes().OfType<NamespaceDeclarationSyntax>().Single(x=>x.Name.ToString()=="EtgMultiplayer");
+        return ns.Members.OfType<BaseTypeDeclarationSyntax>().Single(t=>t.Identifier.ValueText==name).ToString();
+    }
     public static string Member(string s,string name) {
         var plugin=Parse(s).DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="EtgMultiplayerPlugin");
         return plugin.Members.Single(m=>{
@@ -78,7 +99,8 @@ public static class W1110Audit {
     }
 }
 '@
-$journalPath = Join-Path $src 'World/EtgMultiplayerNpcHostJournal.cs'
+# W13-11 keeps the journal DTO, adapter and generation holder in the storage partial.
+$journalPath = Join-Path $src 'World/EtgMultiplayerNpcTradeStorage.cs'
 $contribPath = Join-Path $src 'World/EtgMultiplayerNpcContributions.cs'
 $recoveryPath = Join-Path $src 'Session/EtgMultiplayerRecoveryCommit.cs'
 $files = @(Get-ChildItem $src -File -Recurse -Filter '*.cs')
@@ -100,6 +122,11 @@ foreach ($c in @(
     if ([W1110Audit]::Audit(('class Foreign { void Bad(){'+$c[0]+'} }'),0,$false) -cne $c[1]) { throw "Missed negative: $($c[0])" }
     $neg++
 }
+# Even inside the owning partial, neither layer may escape via an alias.
+foreach ($s in 'var alias=npcTradeStorageTail;', 'var alias=npcTradeStorageTail.hostJournalClock;') {
+    if ([W1110Audit]::Audit(('class EtgMultiplayerPlugin { void Bad(){'+$s+'} }'),1,$false) -cne 'holder escape') { throw "Missed negative: $s" }
+    $neg++
+}
 $j = [IO.File]::ReadAllText($journalPath)
 $c = [IO.File]::ReadAllText($contribPath)
 function Ordered([string]$body,[string[]]$steps) {
@@ -112,19 +139,30 @@ function Ordered([string]$body,[string[]]$steps) {
 Ordered ([W1110Audit]::Member($j,'PersistNpcContributionState')) @('if(IsClient)returnPersistClientRecovery();','npcJournalRetry.MarkDirty();','npcHostJournalClock.InvalidateSnapshot();','returnPersistNpcHostJournal();')
 Ordered ([W1110Audit]::Member($c,'InstallNpcContributionRecords')) @('npcContributions.Clear();','npcContributions.AddRange(restored);','npcContributionRoutines.Clear();','npcHostJournalClock.InvalidateSnapshot();')
 Ordered ([W1110Audit]::Member($c,'ResetNpcContributions')) @('ResetNpcTransactions();','npcContributions.Clear();','npcContributionRoutines.Clear();','npcJournalRetry.Reset();','npcHostJournalClock.InvalidateSnapshot();')
-Ordered ([W1110Audit]::Member($j,'PersistNpcHostJournal')) @('intgeneration=npcHostJournalGeneration;','CaptureCrestRecoveryInventory(','CaptureNpcContributions(','CaptureNpcHostTransactions(','EncodeNpcHostJournal(','if(!NpcHostJournalCurrent(','if(generation!=npcHostJournalGeneration)returnfalse;','NpcHostJournalPath(','ReadRecoveryFile(','WriteRecoveryFile(','npcJournalRetry.MarkSaved();','finally{npcHostJournalWriting=false;}')
+Ordered ([W1110Audit]::Member($j,'PersistNpcHostJournal')) @('intgeneration=npcHostJournalGeneration;','CaptureCrestRecoveryInventory(','CaptureNpcContributions(','CaptureNpcHostTransactions(','EncodeNpcHostJournal(','if(!NpcHostJournalCurrent(','if(!NpcHostJournalPolicy.SameGeneration(generation,npcHostJournalGeneration))returnfalse;','NpcHostJournalPath(','ReadRecoveryFile(','WriteRecoveryFile(','npcJournalRetry.MarkSaved();','finally{npcHostJournalWriting=false;}')
 Ordered ([IO.File]::ReadAllText($recoveryPath)) @('npcGeneration=npcHostJournalGeneration,','npcHostJournalGeneration==restore.npcGeneration')
 $members = @(
-    foreach ($n in @('HostNpcJournalGenerationCore','npcHostJournalClock','npcHostJournalGeneration','npcHostJournalWriting','npcJournalRetry','RecoveryKindNpcHost','NpcHostJournal','PersistNpcContributionState','PersistNpcHostJournal','SameNpcHostPayload')) { [W1110Audit]::Member($j,$n) }
+    foreach ($n in @('NpcTradeStorageTailState','npcTradeStorageTail','HostNpcJournalGenerationCore','npcHostJournalClock','npcHostJournalGeneration','npcHostJournalWriting','npcJournalRetry','RecoveryKindNpcHost','NpcHostJournal','PersistNpcContributionState','PersistNpcHostJournal','SameNpcHostPayload')) { [W1110Audit]::Member($j,$n) }
     foreach ($n in @('InstallNpcContributionRecords','ResetNpcContributions')) { [W1110Audit]::Member($c,$n) }
 )
 $retry = [IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerNpcJournalRetryCore.cs'))
+$wire = [IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerCrestOfferingWire.cs'))
+$policyTypes = @(
+    [W1110Audit]::NamespaceType([IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerNpcHostJournal.cs')), 'NpcHostJournalPolicy')
+    [W1110Audit]::NamespaceType([IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerNpcRewardReceipt.cs')), 'NpcRewardEvidence')
+    [W1110Audit]::NamespaceType($wire, 'CrestOfferingCommand')
+    [W1110Audit]::NamespaceType($wire, 'CrestOfferingFrame')
+)
 $code = @"
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using EtgMultiplayer;
 $retry
+namespace EtgMultiplayer {
+$($policyTypes -join [Environment]::NewLine)
+}
 namespace W1110 {
 public class EtgMultiplayerPlugin {
 $($members -join [Environment]::NewLine)
@@ -135,6 +173,7 @@ $($members -join [Environment]::NewLine)
         public static GameManager Instance=new GameManager();
         public PlayerController PrimaryPlayer=new PlayerController();
     }
+    class NpcTrade {} // Only the element type of the unrelated tail-state list is needed here.
     class NpcContribution {} class RecoveryInventory {} class CrestRecoverySnapshot {}
     readonly List<NpcContribution> npcContributions=new List<NpcContribution>();
     readonly List<object> npcContributionRoutines=new List<object>();
@@ -171,10 +210,17 @@ $($members -join [Environment]::NewLine)
         var fs=core.GetFields(flags);var ps=core.GetProperties(flags);var ms=core.GetMethods(flags);
         Check(core.IsNestedPrivate && core.IsSealed && fs.Length==1 && fs[0].IsPrivate && !fs[0].IsStatic &&
             fs[0].FieldType==typeof(int) && fs[0].Name=="npcHostJournalGeneration","sole private instance storage");
-        var holder=typeof(EtgMultiplayerPlugin).GetField("npcHostJournalClock",flags);
+        var tail=typeof(NpcTradeStorageTailState);
+        var holder=typeof(EtgMultiplayerPlugin).GetField("npcTradeStorageTail",flags);
+        var backing=tail.GetField("hostJournalClock",flags);
+        var clock=typeof(EtgMultiplayerPlugin).GetProperty("npcHostJournalClock",flags);
         var facade=typeof(EtgMultiplayerPlugin).GetProperty("npcHostJournalGeneration",flags);
-        Check(holder.IsInitOnly && holder.IsPrivate && !holder.IsStatic && holder.FieldType==core &&
+        Check(holder.IsInitOnly && holder.IsPrivate && !holder.IsStatic && holder.FieldType==tail &&
+            tail.IsNestedPrivate && tail.IsSealed && backing.IsInitOnly && backing.IsAssembly && !backing.IsStatic && backing.FieldType==core &&
+            clock.CanRead && !clock.CanWrite && clock.PropertyType==core && clock.GetGetMethod(true).IsPrivate && !clock.GetGetMethod(true).IsStatic &&
             facade.CanRead && !facade.CanWrite && facade.PropertyType==typeof(int),"readonly owner and facade");
+        Check(ReferenceEquals(a.npcHostJournalClock,a.npcTradeStorageTail.hostJournalClock) &&
+            ReferenceEquals(b.npcHostJournalClock,b.npcTradeStorageTail.hostJournalClock),"forward the owned clock");
         Check(ps.Length==1 && ps[0].CanRead && !ps[0].CanWrite && ps[0].PropertyType==typeof(int) &&
             ms.Length==2,"no owner setters/collection escapes");
         foreach(var m in ms) Check(!m.IsStatic && m.GetParameters().Length==0 &&

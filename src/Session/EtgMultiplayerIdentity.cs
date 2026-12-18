@@ -76,7 +76,7 @@ namespace EtgMultiplayer
         // session; it changes when a new host process takes over (resume or
         // coordinated restart) and is carried in every envelope, so a pose from
         // an older host process can never be applied as if it were current.
-        private readonly WireSessionAdmissionIdentityCore wireAdmission = new WireSessionAdmissionIdentityCore();
+        private readonly WireSessionAdmissionIdentityCore.State wireAdmission = new WireSessionAdmissionIdentityCore.State();
         private Guid wireSessionId { get { return wireAdmission.WireSessionId; } }
         private long wireSessionHolders;
         private readonly OriginBindingTable originBindings = new OriginBindingTable();
@@ -132,7 +132,10 @@ namespace EtgMultiplayer
         // real incarnation change and resets the pose namespaces.
         private bool AcceptWireSession(Guid candidate)
         {
-            if (!wireAdmission.TryAcceptClient(this, candidate)) return false;
+            if (!WireSessionAdmissionIdentityCore.CanAcceptClient(wireSessionId, candidate)) return false;
+            if (wireSessionId != Guid.Empty) ClearGoopState();
+            ResetGoopWireSession();
+            wireAdmission.AcceptClient(candidate);
             originBindings.Clear();
             localIncarnationId = Guid.Empty;
             connectionNonce = 0;

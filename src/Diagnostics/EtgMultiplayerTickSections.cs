@@ -35,7 +35,7 @@ namespace EtgMultiplayer
     //   * 输出成本：每窗口最多 `SlotCount + 1` = 37 行；累计**明细行**硬上限
     //     `DetailLineBudget`（400 行可容纳 10 个窗口），之后自动降级为每窗口 1 行汇总，
     //     因此日志增长有界（每 10s 至多 37 行、长跑至多 1 行）。
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : FloorTransitionTrace.IOutput
     {
         // ---- slot 定义 -------------------------------------------------------
         // slot id 的**数值顺序就是 Update 里的调用顺序**，也是输出顺序：两条链上
@@ -152,6 +152,8 @@ namespace EtgMultiplayer
 
         private sealed class TickSectionsTailState
         {
+            internal readonly FloorTransitionTrace.State floorTrace = new FloorTransitionTrace.State();
+
             internal readonly long[] tickSectionSamples = new long[TickSectionSlotCount];
             internal readonly long[] tickSectionTicks = new long[TickSectionSlotCount];
             internal readonly long[] tickSectionMaxTicks = new long[TickSectionSlotCount];
@@ -175,6 +177,44 @@ namespace EtgMultiplayer
             internal readonly StringBuilder worldTickLine = new StringBuilder(256);
         }
         private readonly TickSectionsTailState tickTail = new TickSectionsTailState();
+
+        private void BeginFloorTransitionTrace(FloorDescriptor floor)
+        {
+            TraceFloorTransition("superseded", true);
+            if (!IsClient || !sessionStarted || floor == null) return;
+            FloorTransitionTrace.Begin(tickTail.floorTrace, floor.epoch, floor.generation, floor.scene, wireSessionId);
+            TraceFloorTransition("descriptor-accepted");
+        }
+
+        private void TraceFloorTransitionPacket(byte type, FloorPacketTraceGate gate)
+        {
+            FloorTransitionTrace.Packet(tickTail.floorTrace, type, gate);
+        }
+
+        private void TraceFloorTransition(string stage, bool terminal = false)
+        {
+            FloorTransitionTrace.Record(tickTail.floorTrace, stage, terminal, this);
+        }
+
+        void FloorTransitionTrace.IOutput.WriteFloorTransition(string line, int tracedFloor)
+        {
+            string details;
+            try
+            {
+                details = " snapshotFloor=" + clientGenAuthFloor + " snapshotEpoch=" + clientGenAuthEpoch
+                    + " chunks=" + clientGenAuthReceived + "/" + (clientGenAuthChunks == null ? 0 : clientGenAuthChunks.Length)
+                    + " snapshotComplete=" + clientGenAuthComplete
+                    + " snapshotReady=" + ClientGenAuthorityReadyForFloor(tracedFloor)
+                    + FloorTransitionTrace.MissingChunks(clientGenAuthChunks)
+                    + " followDelay=" + followLoadTimer.ToString("0.000", CultureInfo.InvariantCulture)
+                    + " nativeLoad=" + (clientLoadingFloor != null)
+                    + " lastFollowed=" + lastFollowedFloor + " pendingStart=" + pendingStartSeen
+                    + " " + NativeFloorReadyBreakdown(currentFloorDescriptor)
+                    + " nativeStages=[" + NativeGenerationTraceSummary() + "]";
+            }
+            catch (Exception error) { details = " detailError=" + error.GetType().Name; }
+            LogBoth(line + details);
+        }
 
         // 明细行的累计行数上限：400 行可容纳 10 个窗口 × 37 行。用完即只留汇总行。
         // `ETGM_TICK_DETAIL_LINES` 只决定运行时用哪个上限，不设时逐位等于本常量（#272m / C1）。

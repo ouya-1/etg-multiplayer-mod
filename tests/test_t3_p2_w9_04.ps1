@@ -17,7 +17,9 @@ public static class W904Audit {
     public static List<string> Plugin=new List<string>();
     public static string DeliveryCore,HostBase,Wire,Revision,Handle,Result,Clear;
     static HashSet<string> fields=new HashSet<string>();
-    static int cores, owners;
+    const string Host="Presentation/EtgMultiplayerAuthoredAudioPlayback.cs";
+    public static string Audio, Sink;
+    static int cores, owners, stateOwners;
     static bool Target(string s){return s==Q || s==P || s==L;}
     static void Check(bool b,string s){if(!b)throw new Exception(s);}
     static string Flat(SyntaxNode n){return String.Concat(n.DescendantTokens().Select(t=>t.Text));}
@@ -43,11 +45,29 @@ public static class W904Audit {
                 var retire=t.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="RetireUndelivered");
                 Check(retire.Body.Statements.Select(Flat).SequenceEqual(new[]{"kickableKickAudioSendNotConnected+=kickableKickAudioQueue.Count+(kickableKickAudioPending==null?0:kickableKickAudioPending.count);","kickableKickAudioQueue.Clear();","kickableKickAudioPending=null;"}),"reset order");
             }
-            if(n=="EtgMultiplayerPlugin" && file==Main){
-                Check(t.BaseList!=null && Flat(t.BaseList)==":KickableAudioPendingDeliveryCore.IHost","delivery host contract");
+            if(n=="EtgMultiplayerPlugin" && file==Host){
+                Check(t.BaseList!=null && Flat(t.BaseList)==":KickableKickAudio.IHost","delivery host contract");
                 HostBase=t.BaseList.ToString();
+                foreach(var p in t.Members.OfType<PropertyDeclarationSyntax>()){
+                    if(p.Identifier.ValueText=="kickableAudioDelivery"){
+                        Check(Flat(p)=="privateKickableAudioPendingDeliveryCorekickableAudioDelivery{get{returnkickAudio.Delivery;}}","owner forwarding");
+                        Plugin.Add(p.ToString());
+                    }
+                    if(p.ExplicitInterfaceSpecifier!=null && p.ExplicitInterfaceSpecifier.Name.ToString()=="KickableKickAudio.IHost" &&
+                       (p.Identifier.ValueText=="Buffering" || p.Identifier.ValueText=="CanPublish"))Plugin.Add(p.ToString());
+                }
             }
-            if(n=="KickAudioState" && file==Main)Plugin.Add(t.ToString());
+            if(file==Main && n=="KickableKickAudio"){
+                Check(t.Modifiers.ToString()=="internal static" && t.Parent is NamespaceDeclarationSyntax,"standalone kick audio");
+                var names=new[]{"KickableKickAudioQueueLimit","KickableKickAudioLogLimit","KickableKickAudioEmitterCount",
+                    "IHost","KickAudioState","Capture","Tick","Log"};
+                var members=t.Members.Where(m=>names.Any(k=>m is BaseTypeDeclarationSyntax && ((BaseTypeDeclarationSyntax)m).Identifier.ValueText==k ||
+                    m is MethodDeclarationSyntax && ((MethodDeclarationSyntax)m).Identifier.ValueText==k ||
+                    m is FieldDeclarationSyntax && ((FieldDeclarationSyntax)m).Declaration.Variables.Any(v=>v.Identifier.ValueText==k))).ToArray();
+                Check(members.Length==names.Length,"incomplete kick audio production projection");
+                Audio="internal static class KickableKickAudio {"+String.Join("\n",members.Select(m=>m.ToString()))+"}";
+            }
+            if(file=="Runtime/EtgPluginContext.cs" && n=="IEtgDiagnosticsSink")Sink=t.ToString();
             if(n=="PeerHandle" && file=="Networking/EtgMultiplayerTransport.cs")Handle=t.ToString();
             if(n=="KickableKickAudioWire" && file=="Networking/EtgMultiplayerKickableKickAudioWire.cs")Wire=t.ToString();
             foreach(var f in t.Members.OfType<FieldDeclarationSyntax>()){
@@ -56,17 +76,20 @@ public static class W904Audit {
                     string k=v.Identifier.ValueText;
                     if(Target(k))Check(file==File && n==Core && f.Modifiers.ToString()==(k==Q?"private readonly":"private") && f.Declaration.Type.ToString()==(k==Q?"Queue<KickableKickAudioWire.Record>":k==P?"KickableKickAudioPending":"long") && fields.Add(k),"external or duplicate storage: "+k);
                     if(file=="Networking/EtgMultiplayerProtocol.cs" && n=="WireProtocol" && k=="Revision")Revision=f.ToString();
-                    if(k=="kickableAudioDelivery"){
-                        Check(n=="EtgMultiplayerPlugin" && file==Main && Flat(f)=="privatereadonlyKickableAudioPendingDeliveryCorekickableAudioDelivery=newKickableAudioPendingDeliveryCore();","not per-instance");
-                        owners++;Plugin.Add(f.ToString());
+                    if(f.Declaration.Type.ToString()=="KickableAudioPendingDeliveryCore"){
+                        Check(n=="KickAudioState" && file==Main && Flat(f)=="internalreadonlyKickableAudioPendingDeliveryCoreDelivery=newKickableAudioPendingDeliveryCore();","not per-instance");
+                        owners++;
                     }
-                    if(file==Main && (k=="kickAudio" || k=="KickableKickAudioQueueLimit"))Plugin.Add(f.ToString());
+                    if(k=="kickAudio"){
+                        Check(n=="EtgMultiplayerPlugin" && file==Host && Flat(f)=="privatereadonlyKickableKickAudio.KickAudioStatekickAudio=newKickableKickAudio.KickAudioState();","not per-plugin kick audio");
+                        stateOwners++;Plugin.Add(f.ToString());
+                    }
                 }
             }
             if(n=="EtgMultiplayerPlugin")
                 foreach(var m in t.Members.OfType<MethodDeclarationSyntax>()){
                     string k=m.Identifier.ValueText;
-                    if(file==Main && (k=="CaptureKickableKickAudio" || k=="TickKickableKickAudio" ||
+                    if(file==Host && (k=="CaptureKickableKickAudio" || k=="TickKickableKickAudio" ||
                         (m.ExplicitInterfaceSpecifier!=null && m.ExplicitInterfaceSpecifier.Name.ToString()=="KickableAudioPendingDeliveryCore.IHost")))Plugin.Add(m.ToString());
                     if(file=="Session/EtgMultiplayerSession.cs" && k=="ClearRemotePlayers"){
                         var st=m.Body.Statements.Last();Check(Flat(st)=="kickableAudioDelivery.RetireUndelivered();","ClearRemotePlayers retirement"); Clear=st.ToString();
@@ -79,7 +102,7 @@ public static class W904Audit {
             Check(file==File && TypeOf(v).Identifier.ValueText==Core,"external target reference: "+file);
         }
     }
-    public static void Finish(){Check(cores==1 && owners==1 && fields.SetEquals(new[]{Q,P,L}) && DeliveryCore!=null && HostBase!=null && Wire!=null && Revision!=null && Handle!=null && Result!=null && Clear!=null && Plugin.Count==11,"incomplete product projection");}
+    public static void Finish(){Check(cores==1 && owners==1 && stateOwners==1 && Audio!=null && Sink!=null && fields.SetEquals(new[]{Q,P,L}) && DeliveryCore!=null && HostBase!=null && Wire!=null && Revision!=null && Handle!=null && Result!=null && Clear!=null && Plugin.Count==11,"incomplete product projection");}
 }
 '@
 $files=@(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter '*.cs')
@@ -109,8 +132,10 @@ using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 namespace EtgMultiplayer {
+// The delivery-only fixture never creates native replay emitters.
+internal class GameObject {} internal struct Vector3 {}
 static class WireProtocol {public const uint Magic=0x4D475445;public const int MaxInnerPayload=1164;
-'@ + [W904Audit]::Revision + '}' + [char]10 + (@([W904Audit]::Wire,[W904Audit]::Result,[W904Audit]::Handle,[W904Audit]::DeliveryCore) -join [char]10) + [char]10 + 'public partial class EtgMultiplayerPlugin ' + [W904Audit]::HostBase + ' {' + [char]10 + ([W904Audit]::Plugin -join [char]10) + [char]10 + 'void ClearForFixture(){' + [W904Audit]::Clear + '}' + [char]10 + @'
+'@ + [W904Audit]::Revision + '}' + [char]10 + (@([W904Audit]::Wire,[W904Audit]::Result,[W904Audit]::Handle,[W904Audit]::DeliveryCore,[W904Audit]::Sink,[W904Audit]::Audio) -join [char]10) + [char]10 + 'public partial class EtgMultiplayerPlugin ' + [W904Audit]::HostBase + ' {' + [char]10 + ([W904Audit]::Plugin -join [char]10) + [char]10 + 'void ClearForFixture(){' + [W904Audit]::Clear + '}' + [char]10 + @'
     const byte ProtocolRevision=255; const float PeerTimeout=8f;
     bool hosting=true, IsClient, sessionStarted=true, TransportReady=true, bufferOK=true;
     uint sessionEpoch=1; int hostFloorCounter=1; Guid wireSessionId=Guid.NewGuid();
@@ -128,7 +153,8 @@ static class WireProtocol {public const uint Magic=0x4D475445;public const int M
         if(!KickableKickAudioWire.TryRead(b,ProtocolRevision,out owner,out rec) || owner!=0)throw new Exception("bad real wire");
         deliveries.Add(t.id+":"+String.Join(",",rec.Select(r=>r.eventSeq.ToString())));return peers[t].result;
     }
-    class KickableBinding {public int id;}void KickableKickAudioLog(string s){}
+    class KickableBinding {public int id;}void IEtgDiagnosticsSink.LogBoth(string s){}
+    bool KickableKickAudio.IHost.TryGetReplayEmitter(out GameObject emitter,out Vector3 at){throw new InvalidOperationException("unexpected client replay in host delivery test");}
     void Capture(int n){for(int i=0;i<n;i++)CaptureKickableKickAudio(new KickableBinding{id=123},0);}
     object F(string name){return kickableAudioDelivery.GetType().GetField(name,BindingFlags.NonPublic|BindingFlags.Instance).GetValue(kickableAudioDelivery);}
     long Lost(){return (long)F("kickableKickAudioSendNotConnected");}object Pending(){return F("kickableKickAudioPending");}

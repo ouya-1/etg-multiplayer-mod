@@ -4,8 +4,91 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : KickableKickAudio.IHost
     {
+        // #642：会话清理与销毁仍指向原采集入口所用的同一实例。
+        private readonly KickableKickAudio.KickAudioState kickAudio = new KickableKickAudio.KickAudioState();
+        private KickableAudioPendingDeliveryCore kickableAudioDelivery { get { return kickAudio.Delivery; } }
+        private Dictionary<int, uint> kickableKickAudioSeen { get { return kickAudio.Seen; } }
+        private GameObject[] kickableKickAudioEmitters { get { return kickAudio.Emitters; } }
+
+        private void CaptureKickableKickAudio(KickableBinding binding, int requesterSlot)
+        {
+            KickableKickAudio.Capture(kickAudio, this, sessionEpoch, wireSessionId, hostFloorCounter,
+                binding == null ? 0 : binding.id, requesterSlot);
+        }
+
+        private void TickKickableKickAudio()
+        {
+            KickableKickAudio.Tick(kickAudio, this, sessionEpoch, wireSessionId, hostFloorCounter);
+        }
+
+        private void HandleKickableKickAudio(byte[] data)
+        {
+            KickableKickAudio.Handle(kickAudio, this, IsClient, ProtocolRevision, data);
+        }
+
+        bool KickableKickAudio.IHost.CanPublish { get { return hosting && !IsClient && sessionStarted; } }
+        bool KickableKickAudio.IHost.Buffering
+        {
+            get { return gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3; }
+        }
+
+        bool KickableKickAudio.IHost.TryGetReplayEmitter(out GameObject emitter, out Vector3 at)
+        {
+            emitter = null;
+            at = default(Vector3);
+            Peer primary;
+            if (!remotePlayers.TryGetValue(0, out primary) || !primary.hasPos) return false;
+            emitter = KickableKickAudio.GetEmitter(kickAudio);
+            if (emitter == null) return false;
+            at = primary.netPos;
+            return true;
+        }
+
+        void KickableAudioPendingDeliveryCore.IHost.CountBuildFailure(int count)
+        {
+            kickAudio.kickableKickAudioSendFailed += count;
+        }
+
+        bool KickableAudioPendingDeliveryCore.IHost.Buffer(byte[] packet, int count)
+        {
+            if (!BroadcastWorldPacket(packet)) return false;
+            kickAudio.kickableKickAudioBuffered += count;
+            return true;
+        }
+
+        List<PeerHandle> KickableAudioPendingDeliveryCore.IHost.CollectTargets()
+        {
+            List<PeerHandle> targets = new List<PeerHandle>();
+            if (TransportReady)
+                foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+                    if (pair.Value.assignedSlot > 0 && pair.Value.lastRx < PeerTimeout && PeerSendable(pair.Key))
+                        targets.Add(pair.Key);
+            return targets;
+        }
+
+        bool KickableAudioPendingDeliveryCore.IHost.IsTargetGone(PeerHandle target)
+        {
+            Peer peer;
+            return !peers.TryGetValue(target, out peer) || peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout;
+        }
+
+        bool KickableAudioPendingDeliveryCore.IHost.TrySend(byte[] packet, PeerHandle target, int count)
+        {
+            if (!TransportReady || !PeerSendable(target)) return false;
+            kickAudio.kickableKickAudioSendAttempts += count;
+            SendResult result = TrySendWorldPacketToPeer(packet, target);
+            if (result == SendResult.Sent || result == SendResult.BufferConsumed)
+            {
+                kickAudio.kickableKickAudioSent += count;
+                return true;
+            }
+            if (result != SendResult.WouldBlock && result != SendResult.NotConnected)
+                kickAudio.kickableKickAudioSendFailed += count;
+            return false;
+        }
+
         partial void MarkOwnedAudioEmitterRegistered(GameObject target, bool value);
         private const int AuthoredAudioPlaybackEmitterLimit = 128, AuthoredAudioPlaybackBudget = 32;
         private const int AuthoredAudioPlaybackIdleLimit = 32;

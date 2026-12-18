@@ -365,6 +365,7 @@ namespace EtgMultiplayer
 
         private sealed class EnemyVisualsState
         {
+            internal readonly MineFlayerTrailTransport.State mineFlayerTrails = new MineFlayerTrailTransport.State();
             internal readonly Dictionary<int, ReplicaStackView> replicaStackViews = new Dictionary<int, ReplicaStackView>();
             internal readonly List<int> scratchReplicaStackIds = new List<int>();
             internal float replicaStackPruneTimer;
@@ -388,6 +389,58 @@ namespace EtgMultiplayer
             internal int replicaGunHandLogs;
             internal long replicaGunHandFailures;
         }
+
+        // Keep capture and replica records on the gameplay side. The port borrows
+        // the live record (not a copy) and never boxes the per-tick lookup.
+        internal struct MineFlayerTrailPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal MineFlayerTrailPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal bool Ready { get { return owner.CanCreateEnemyDummies(); } }
+            internal bool IsRemoved(uint id) { return owner.projectilesState.removedProjectileIds.Contains(id); }
+            internal string ResourceGuid(int id) { return owner.ResourceGuidFor(id); }
+            internal AIActor EnemyTemplate(int id) { return owner.ResolveEnemyTemplate(id); }
+            internal void Log(string text) { owner.LogBoth(text); }
+
+            internal struct Replica
+            {
+                private NetworkProjectile value;
+                internal bool Find(MineFlayerTrailPort port, uint id)
+                { return port.owner.projectilesState.remoteProjectiles.TryGetValue(id, out value); }
+                internal bool Matches(uint id, MineFlayerTrailWire.Frame frame)
+                {
+                    return value != null && value.id == id && value.kind == 0 && value.module == 0
+                        && value.variant == 0 && value.owner == frame.Owner && value.template == frame.Template;
+                }
+                internal object Identity { get { return value; } }
+                internal Projectile Projectile { get { return value.projectile; } }
+                internal int Owner { get { return value.owner; } }
+                internal ushort Template { get { return value.template; } }
+            }
+        }
+
+        private void PublishMineFlayerTrailCapture(MineFlayerTrailCapture capture)
+        {
+            if (IsClient || !hosting || !sessionStarted || capture.floor != hostFloorCounter
+                || !MineFlayerTrailHostScope()) return;
+            if (!MineFlayerTrailTransport.Publish(mineFlayerTrailPending, capture.id, capture))
+                MineFlayerTrailCaptureFailed("Mine Flayer trail pending capacity");
+        }
+
+        private void HandleMineFlayerTrail(byte[] data)
+        {
+            if (!IsClient || !sessionStarted || !CanCreateEnemyDummies()) return;
+            MineFlayerTrailTransport.Receive(visualState.mineFlayerTrails, new MineFlayerTrailPort(this), ProtocolRevision, data);
+        }
+
+        private void TickMineFlayerTrailStreams()
+        {
+            if (!IsClient || !sessionStarted) { ClearMineFlayerTrailStreams(); return; }
+            MineFlayerTrailTransport.Tick(visualState.mineFlayerTrails, new MineFlayerTrailPort(this));
+        }
+
+        private void RetireMineFlayerTrail(uint id) { MineFlayerTrailTransport.Retire(visualState.mineFlayerTrails, id); }
+        private void ClearMineFlayerTrailStreams() { MineFlayerTrailTransport.Clear(visualState.mineFlayerTrails); }
 
         private readonly EnemyVisualsState visualState = new EnemyVisualsState();
         private long replicaTouchCalls, replicaTouchSkipHost, replicaTouchSkipNoBody;

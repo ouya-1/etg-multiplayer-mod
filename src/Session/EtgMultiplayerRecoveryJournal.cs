@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -9,6 +9,11 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private readonly ClientRecoveryGateCore.State<ClientRecoveryJournal, ClientRecoveryHandshake> clientRecoveryGate = new ClientRecoveryGateCore.State<ClientRecoveryJournal, ClientRecoveryHandshake>();
+        private bool clientRecoveryRequired { get { return clientRecoveryGate.Required; } }
+        private ClientRecoveryJournal pendingClientJournal { get { return clientRecoveryGate.Journal; } }
+        private ClientRecoveryHandshake clientRecoveryHandshake { get { return clientRecoveryGate.Handshake; } }
+
         private sealed class RecoveryDrop
         {
             public int operation;

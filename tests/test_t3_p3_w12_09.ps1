@@ -11,7 +11,7 @@ $bindings = Join-Path $traversal 'EtgMultiplayerCrestBindingCore.cs'
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $inputs = @($journal, $offering, $bindings, $wire,
     "$root/src/Session/EtgMultiplayerRecoveryState.cs", "$root/src/Session/EtgMultiplayerRecoveryJournal.cs",
-    "$root/src/Session/EtgMultiplayerHostCheckpointState.cs", "$root/src/World/EtgMultiplayerNpcHostJournal.cs")
+    "$root/src/Session/EtgMultiplayerHostCheckpointState.cs", "$root/src/World/EtgMultiplayerNpcTradeStorage.cs")
 $index = New-TestInputIndex -SourceFiles $inputs
 $core = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CrestRecoveryJournal'
 $decls = @($core.Node.GetLocation().SourceTree.GetRoot().Members[0].Members)

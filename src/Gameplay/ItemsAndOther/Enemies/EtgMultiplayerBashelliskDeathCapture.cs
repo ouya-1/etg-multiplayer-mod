@@ -304,5 +304,69 @@ namespace EtgMultiplayer
             foreach (var capture in bashelliskDeathCaptures.Values) DisposeBashelliskCapture(capture);
             bashelliskDeathCaptures.Clear();
         }
+        // W13-08: per-plugin transport state and capture publication.
+        internal sealed class BashelliskDeathStream
+        {
+            public BashelliskDeathWire.Assembler assembler;
+            public BashelliskDeathWire.Frame frame;
+            public float expiresAt;
+            public bool closed;
+            public BashelliskDeathVisual view;
+            public BashelliskDeathResources resources;
+            public Dungeonator.RoomHandler room;
+            public Dungeonator.Dungeon dungeon;
+            public bool terminalReceived;
+            public int applies;
+        }
+        private readonly Dictionary<ushort, BashelliskDeathStream> bashelliskDeathStreams =
+            new Dictionary<ushort, BashelliskDeathStream>();
+
+        private void PublishBashelliskCapture(BashelliskDeathCapture capture, byte[][] packets)
+        {
+            if (IsClient || !hosting || !sessionStarted || !BashelliskCaptureCurrent(capture)
+                || capture.frame == null) return;
+            foreach (byte[] packet in packets) BroadcastWorldPacket(packet);
+            if (capture.frame.Sequence <= 4 || capture.frame.Ended)
+                LogBoth("Bashellisk death publish seq=" + capture.frame.Sequence
+                    + " parts=" + capture.frame.Parts.Length + " chunks=" + packets.Length
+                    + " ended=" + capture.frame.Ended);
+        }
+
+        internal sealed class BashelliskDeathTransportState
+        {
+            public int bashelliskDeathPackets, bashelliskDeathInvalid, bashelliskDeathFrames;
+        }
+
+        private readonly BashelliskDeathTransportState bashelliskDeathTransportState = new BashelliskDeathTransportState();
+
+        // W13-08: narrow transport port and entry points.
+        internal struct BashelliskTransportPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal BashelliskTransportPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal bool sessionStarted { get { return owner.sessionStarted; } }
+            internal byte ProtocolRevision { get { return EtgMultiplayerPlugin.ProtocolRevision; } }
+            internal Dictionary<ushort, BashelliskDeathStream> bashelliskDeathStreams { get { return owner.bashelliskDeathStreams; } }
+            internal BashelliskDeathTransportState bashelliskDeathTransportState { get { return owner.bashelliskDeathTransportState; } }
+            internal void LogBoth(string message) { owner.LogBoth(message); }
+            internal AIActor ResolveEnemyResourcePrefab(string guid) { return EtgMultiplayerPlugin.ResolveEnemyResourcePrefab(guid); }
+            internal bool TryPosition(int id, AIActor actor, out Vector2 net)
+            {
+                EnemyState state;
+                if (!owner.enemyStates.TryGetValue(id, out state) || !object.ReferenceEquals(state.actor, actor))
+                { net = default(Vector2); return false; }
+                net = state.net; return true;
+            }
+        }
+        private void HandleBashelliskDeath(byte[] packet)
+        { BashelliskDeathTransport.HandleBashelliskDeath(new BashelliskTransportPort(this), packet); }
+        private void TickBashelliskDeathStreams()
+        { BashelliskDeathTransport.TickBashelliskDeathStreams(new BashelliskTransportPort(this)); }
+        private void ClearBashelliskDeathStreams()
+        { BashelliskDeathTransport.ClearBashelliskDeathStreams(new BashelliskTransportPort(this)); }
+        private bool TryBeginBashelliskDeathView(int id, AIActor actor)
+        { return BashelliskDeathTransport.TryBeginBashelliskDeathView(new BashelliskTransportPort(this), id, actor); }
+        // End W13-08 transport bindings.
     }
 }

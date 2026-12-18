@@ -119,7 +119,9 @@ Ordered $bf 'BeginClientBossIntro' @('bossRoomViewLease.BeginIntroMinimap(Minima
 Ordered $bf 'EndClientBossIntro' @('bossRoomViewLease.EndIntroMinimap();','BraveTime.ClearMultiplier(gameObject);')
 Ordered $bf 'TickBossCombatViewLease' @('if(bossRoomViewLease.TryAcquireCombatView())','AcquireZoomLease(ZoomLeaseBossCombat,camera);')
 Ordered $bf 'ReleaseBossCombatViewLease' @('ClearDragunHeadFocus();','if(!bossRoomViewLease.TryReleaseCombatView())return;','ReleaseZoomLease(')
-Ordered 'Presentation/EtgMultiplayerCameraZoom.cs' 'ResetCameraZoomLeases' @('if(bossCombatViewLeaseApplied)ReleaseBossCombatViewLease(','activeZoomLeases=0;','bossRoomViewLease.ResetCombatView();')
+# The host still releases the boss lease, clears the real service mask, then resets the boss owner.
+Ordered 'World/EtgMultiplayerRoomPresentation.cs' 'ResetCameraZoomLeases' @('if(bossCombatViewLeaseApplied)ReleaseBossCombatViewLease(','roomPresentationState.zoom.RestoreAndClearLeases();','bossRoomViewLease.ResetCombatView();')
+Ordered 'Presentation/EtgMultiplayerCameraZoom.cs' 'RestoreAndClearLeases' @('activeZoomLeases=0;')
 Ordered 'Gameplay/Combat/EtgMultiplayerEnemyReplicaLifecycle.cs' 'HostDragunPitTilesPostfix' @('if(value)','plugin.bossRoomViewLease.BlockPitTiles(__instance.aiActor.ParentRoom.area.basePosition);','elseplugin.bossRoomViewLease.UnblockPitTiles();')
 Ordered 'Gameplay/ItemsAndOther/UI/EtgMultiplayerMinimap.cs' 'ReleaseAbandonedBossIntroMinimap' @('if(!bossRoomViewLease.HasIntroMinimap)return;','ShouldReleaseAbandonedBossIntroMinimap(','bossRoomViewLease.AbandonIntroMinimap();')
 

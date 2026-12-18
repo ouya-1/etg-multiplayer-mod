@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : PlayerImpactAudioRuntime.IPlayback
     {
         private const int AuthoredAudioPeerLimit = 3, AuthoredAudioLeaseLimit = 2048;
         // 死亡当帧租约的宽限秒数。与 #368 死亡表同量级（8 s）取 1 s：只需要覆盖
@@ -1133,6 +1133,267 @@ namespace EtgMultiplayer
                 peer.sender.EnqueueOwned(packet);
                 peer.emitters.Remove(identity.emitterLease);
             }
+        }
+
+        // #250: connection authority, send/relay, native emitters and diagnostics stay with the plugin.
+        private const float PlayerImpactDiagnosticSeconds = 10f;
+        private readonly PlayerImpactAudioRuntime.State impactRuntime = new PlayerImpactAudioRuntime.State(MaxPeers);
+
+        private readonly GameObject[] playerImpactEmitters
+            = new GameObject[PlayerImpactAudioRuntime.PlayerImpactPlaybackEmitterLimit];
+        private long playerImpactSent, playerImpactPackets;
+        private long playerImpactSendFailed;
+        private long playerImpactSendTicks;
+        private long playerImpactRecv, playerImpactPlayed;
+        private long playerImpactRecvDup, playerImpactRecvOutOfOrder;
+        private long playerImpactRecvOldBinding, playerImpactRecvOwnSlot, playerImpactRecvStale;
+
+        // W-8 每帧入口：cheap return（无会话/无 hooks/无状态时不遍历任何表）。
+        private void TickPlayerImpactAudio(float dt)
+        {
+            if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty)
+            {
+                if (impactRuntime.playerImpactRuntimeActive) PlayerImpactAudioRuntime.Clear(impactRuntime);
+                if (playerImpactOriginKnown || playerImpactSendQueue.Count > 0)
+                    PlayerImpactClearCaptureState();
+                return;
+            }
+            if (IsClient && mySlot <= 0)
+            {
+                if (impactRuntime.playerImpactRuntimeActive) PlayerImpactAudioRuntime.Clear(impactRuntime);
+                return;
+            }
+            if (!playerImpactHooksReady && !impactRuntime.playerImpactRuntimeActive) return;
+            if (!PlayerImpactRuntimeScopeCurrent())
+            {
+                PlayerImpactAudioRuntime.Clear(impactRuntime);
+            }
+            impactRuntime.playerImpactRuntimeActive = true;
+            PlayerImpactTickCapture();
+            PlayerImpactFlushSends();
+            PlayerImpactAudioRuntime.TickPlayback(impactRuntime, this, ref playerImpactPlayed, ref playerImpactRecvStale);
+            PlayerImpactTickDiagnostics();
+        }
+
+        private bool PlayerImpactRuntimeScopeCurrent()
+        {
+            if (IsClient && mySlot <= 0) return false;
+            int slot = IsClient ? mySlot : 0;
+            int floor = IsClient ? myFloor : hostFloorCounter;
+            return PlayerImpactAudioRuntime.ScopeCurrent(impactRuntime, wireSessionId, sessionEpoch, floor, slot);
+        }
+
+        // client 收 host 广播（W-5 分发）。
+        private void HandlePlayerImpactAudio(byte[] data)
+        {
+            if (!IsClient) return;
+            PlayerImpactAudioPacket packet;
+            if (!PlayerImpactAudioWire.TryRead(data, ProtocolRevision, out packet))
+            {
+                impactRuntime.playerImpactRecvRejected++;
+                return;
+            }
+            if (packet.ownerSlot == mySlot)
+            {
+                playerImpactRecvOwnSlot += packet.records.Length;
+                return;
+            }
+            PlayerImpactAcceptPacket(packet, packet.ownerSlot);
+        }
+
+        // host 收 client 上行（W-3 分支）：本地播放 + 广播给全部 client（保留源 ownerSlot）。
+        private void HandlePlayerImpactAudioUplink(byte[] data, Peer connection)
+        {
+            if (!hosting || IsClient || connection == null) return;
+            int sourceSlot = connection.assignedSlot;
+            if (sourceSlot <= 0)
+            {
+                playerImpactRecvOldBinding++;
+                return;
+            }
+            PlayerImpactAudioPacket packet;
+            if (!PlayerImpactAudioWire.TryRead(data, ProtocolRevision, out packet))
+            {
+                impactRuntime.playerImpactRecvRejected++;
+                return;
+            }
+            // 源槽取连接分配结果，不信包内自称。
+            if (packet.ownerSlot != sourceSlot)
+            {
+                playerImpactRecvOldBinding++;
+                return;
+            }
+            PlayerImpactAcceptPacket(packet, sourceSlot);
+            if (!BroadcastWorldPacket(data)) playerImpactSendFailed++;
+        }
+
+        private void PlayerImpactAcceptPacket(PlayerImpactAudioPacket packet, int slotIndex)
+        {
+            // These per-plugin counters are also read by the existing playback probes.
+            PlayerImpactAudioRuntime.Accept(impactRuntime, packet, slotIndex, this, ref playerImpactRecv,
+                ref playerImpactRecvDup, ref playerImpactRecvOutOfOrder, ref playerImpactRecvOldBinding);
+        }
+
+        // 发送侧：每 tick 每源槽最多 1 包、≤15 记录；无 ACK、不重传，失败/过龄如实计数。
+        private void PlayerImpactFlushSends()
+        {
+            if (playerImpactSendQueue.Count == 0) return;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            int count = playerImpactSendQueue.Count < PlayerImpactAudioWire.MaxRecords
+                ? playerImpactSendQueue.Count : PlayerImpactAudioWire.MaxRecords;
+            PlayerImpactAudioRecord[] records = new PlayerImpactAudioRecord[count];
+            for (int i = 0; i < count; i++)
+            {
+                PlayerImpactPending pending = playerImpactSendQueue.Dequeue();
+                records[i].shotId = pending.shotId;
+                records[i].ordinal = pending.ordinal;
+                records[i].sourceMillis = pending.sourceMillis;
+                records[i].x = pending.x;
+                records[i].y = pending.y;
+                records[i].z = pending.z;
+                records[i].token = pending.token;
+            }
+            byte[] packet = PlayerImpactAudioWire.Encode((byte)playerImpactCaptureSlot,
+                playerImpactGeneration, records, 0, count, ProtocolRevision);
+            if (packet == null)
+            {
+                playerImpactSendFailed += count;
+                return;
+            }
+            bool sent = false;
+            if (IsClient)
+            {
+                if (!HasManualPeer) impactRuntime.playerImpactSendNotConnected += count;
+                else
+                {
+                    SendResult result = TrySendWorldPacketToPeer(packet, manualPeer);
+                    if (result == SendResult.Sent) sent = true;
+                    else if (result == SendResult.NotConnected) impactRuntime.playerImpactSendNotConnected += count;
+                    else if (result == SendResult.WouldBlock || result == SendResult.BufferConsumed)
+                        impactRuntime.playerImpactSendWouldBlock += count;
+                    else playerImpactSendFailed += count;
+                }
+            }
+            else
+            {
+                sent = BroadcastWorldPacket(packet);
+                if (!sent) impactRuntime.playerImpactSendNotConnected += count;
+            }
+            if (sent)
+            {
+                playerImpactSent += count;
+                playerImpactPackets++;
+                impactRuntime.playerImpactBytes += packet.Length;
+            }
+            playerImpactSendTicks += System.Diagnostics.Stopwatch.GetTimestamp() - started;
+        }
+
+        uint PlayerImpactAudioRuntime.IPlayback.NowMillis
+        {
+            get { return (uint)(Time.unscaledTime * 1000f); }
+        }
+
+        bool PlayerImpactAudioRuntime.IPlayback.Play(PlayerImpactAudioRecord entry)
+        {
+            GameObject emitter = PlayerImpactNextEmitter();
+            if (emitter == null)
+            {
+                impactRuntime.playerImpactEmitterPoolExhausted++;
+                return false;
+            }
+            string eventName = PlayerImpactAudioWire.BuildEventName(entry.token);
+            if (string.IsNullOrEmpty(eventName)) return false;
+            emitter.transform.position = new Vector3(entry.x, entry.y, entry.z);
+            try
+            {
+                if (AkSoundEngine.SetObjectPosition(emitter, entry.x, entry.y, entry.y,
+                    0f, 0f, 1f, 0f, 1f, 0f) != AKRESULT.AK_Success) return false;
+                playerImpactNativePlaybackDepth++;
+                try { AkSoundEngine.PostEvent(eventName, emitter); }
+                finally { playerImpactNativePlaybackDepth--; }
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private GameObject PlayerImpactNextEmitter()
+        {
+            if (!impactRuntime.playerImpactEmittersAttempted)
+            {
+                impactRuntime.playerImpactEmittersAttempted = true;
+                for (int i = 0; i < playerImpactEmitters.Length; i++) PlayerImpactEnsureEmitter(i);
+            }
+            int index = impactRuntime.playerImpactEmitterCursor;
+            impactRuntime.playerImpactEmitterCursor = (impactRuntime.playerImpactEmitterCursor + 1) % playerImpactEmitters.Length;
+            if (playerImpactEmitters[index] == null) PlayerImpactEnsureEmitter(index);
+            return playerImpactEmitters[index];
+        }
+
+        private void PlayerImpactEnsureEmitter(int index)
+        {
+            if (playerImpactEmitters[index] != null) return;
+            try
+            {
+                GameObject emitter = new GameObject("EtgmImpactAudio_" + index);
+                if (AkSoundEngine.RegisterGameObj(emitter) != AKRESULT.AK_Success)
+                {
+                    impactRuntime.playerImpactEmitterPoolExhausted++;
+                    UnityEngine.Object.Destroy(emitter);
+                    return;
+                }
+                emitter.AddComponent<OwnedAudioEmitter>();
+                playerImpactEmitters[index] = emitter;
+            }
+            catch (Exception)
+            {
+                impactRuntime.playerImpactEmitterPoolExhausted++;
+            }
+        }
+
+        partial void MarkOwnedAudioEmitterRegistered(GameObject target, bool value)
+        {
+            OwnedAudioEmitter.MarkRegistered(target, value);
+        }
+
+        // 固定周期诊断行（T-6 analyze 按字段名读）。
+        private void PlayerImpactTickDiagnostics()
+        {
+            if (!verboseLogs) return;
+            float now = Time.unscaledTime;
+            if (impactRuntime.playerImpactDiagnosticAt >= 0f && now - impactRuntime.playerImpactDiagnosticAt < PlayerImpactDiagnosticSeconds) return;
+            impactRuntime.playerImpactDiagnosticAt = now;
+            LogBoth("[impact-audio] captured=" + playerImpactCaptured
+                + " sent=" + playerImpactSent
+                + " recv=" + playerImpactRecv
+                + " played=" + playerImpactPlayed
+                + " bytes=" + impactRuntime.playerImpactBytes
+                + " packets=" + playerImpactPackets
+                + " queueFull=" + playerImpactSendQueueFull
+                + " stale=" + (playerImpactSendStale + playerImpactRecvStale)
+                + " capacity=" + impactRuntime.playerImpactRecvCapacity
+                + " dup=" + playerImpactRecvDup
+                + " outOfOrder=" + playerImpactRecvOutOfOrder
+                + " oldBinding=" + playerImpactRecvOldBinding
+                + " ownSlot=" + playerImpactRecvOwnSlot
+                + " nameRejected=" + playerImpactNameRejected
+                + " ownerRejected=" + playerImpactOwnerRejected
+                + " originRejects=" + playerImpactOriginRejects
+                + " streamEvicted=" + playerImpactStreamEvicted
+                + " ordinalExhausted=" + playerImpactOrdinalExhausted
+                + " captureFailures=" + playerImpactCaptureFailures
+                + " captureTicks=" + playerImpactCaptureTicks
+                + " sendTicks=" + playerImpactSendTicks
+                + " playTicks=" + impactRuntime.playerImpactPlayTicks
+                + " frameDrops=" + impactRuntime.playerImpactFrameDrops
+                + " pumpOverflow=" + pumpOverflow
+                + " notConnected=" + impactRuntime.playerImpactSendNotConnected
+                + " wouldBlock=" + impactRuntime.playerImpactSendWouldBlock
+                + " sendFailed=" + playerImpactSendFailed
+                + " emitterPoolExhausted=" + impactRuntime.playerImpactEmitterPoolExhausted
+                + " playFailures=" + impactRuntime.playerImpactPlayFailures);
         }
     }
 }

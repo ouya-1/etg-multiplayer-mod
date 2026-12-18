@@ -11,6 +11,58 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private readonly RunFloorDifficultySelectionCore runFloorDifficulty = new RunFloorDifficultySelectionCore();
+        private RunDifficultyRules lockedRunDifficultyRules { get { return runFloorDifficulty.LockedRun; } }
+        private RunDifficultyRules activeFloorDifficultyRules { get { return runFloorDifficulty.ActiveFloor; } }
+        private bool hasLockedFloorDifficulty { get { return runFloorDifficulty.HasLockedFloor; } }
+        private bool hasPendingFloorDifficulty { get { return runFloorDifficulty.HasPendingFloor; } }
+        private uint pendingFloorDiffEpoch { get { return runFloorDifficulty.PendingEpoch; } }
+        private uint pendingFloorDiffGen { get { return runFloorDifficulty.PendingGeneration; } }
+
+        internal RunDifficultyRules GetLockedRunDifficultyRules() { return lockedRunDifficultyRules; }
+        internal RunDifficultyRules GetActiveFloorDifficultyRules() { return activeFloorDifficultyRules; }
+        internal int GetActiveFloorPlayerCount() { return System.Math.Max(1, (int)activeFloorDifficultyRules.ActiveFloorPlayerCount); }
+
+        private int CountAuthoritativeFloorParticipants()
+        {
+            // The reservation mask includes the host and deduplicates assigned participant slots.
+            return FoyerLobbyRules.Count(LobbySeatReservationMask());
+        }
+
+        private void LockRunDifficultyOnSessionStart(int startingMemberCount)
+        {
+            LockRunDifficultyOnSessionStart(startingMemberCount,
+                gunslingerRelayStarting ? gunslingerRelayRules : lobbyDifficulty);
+        }
+
+        private void LockRunDifficultyOnSessionStart(int startingMemberCount, RunDifficultyRules rules)
+        {
+            runFloorDifficulty.LockOnRunStart(startingMemberCount, rules);
+        }
+
+        private RunDifficultyRules LockOrGetFloorDifficulty(uint epoch, uint generation)
+        {
+            RunDifficultyRules rules;
+            if (RunFloorDifficultySelection.TrySelectWithoutRoster(runFloorDifficulty, epoch, generation, out rules)) return rules;
+            return runFloorDifficulty.FreezeCandidate(epoch, generation, CountAuthoritativeFloorParticipants());
+        }
+
+        private void ClearPendingFloorDifficulty() { runFloorDifficulty.ClearPendingFloor(); }
+
+        private void ApplyAuthoritativeFloorDifficulty(RunDifficultyRules rules)
+        {
+            runFloorDifficulty.ApplyAuthoritativeFloor(rules, !hasLockedFloorDifficulty);
+            runFloorDifficulty.LockFloorKey(currentFloorDescriptor.epoch, (uint)currentFloorDescriptor.generation);
+        }
+
+        internal void ApplyContinuationRunDifficulty(RunDifficultyRules rules, bool migratedFromLegacy)
+        {
+            runFloorDifficulty.RestoreContinuation(rules, migratedFromLegacy);
+            lobbyReadiness.ResumeRun(rules);
+        }
+
+        internal void ResetRunDifficultyState() { runFloorDifficulty.Reset(); }
+
         private const int MaxCheckpointPlayerBytes = 256 * 1024;
         private static readonly FieldInfo NativeSessionStats = typeof(GameStatsManager).GetField(
             "m_sessionStats", BindingFlags.Instance | BindingFlags.NonPublic);

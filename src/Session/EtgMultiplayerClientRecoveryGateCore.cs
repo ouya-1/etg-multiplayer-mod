@@ -1,18 +1,20 @@
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class ClientRecoveryGateCore
     {
-        private sealed class ClientRecoveryGateCore
+        internal sealed class State<TJournal, THandshake>
+            where TJournal : class
+            where THandshake : class
         {
             private bool required;
-            private ClientRecoveryJournal journal;
-            private ClientRecoveryHandshake handshake;
+            private TJournal journal;
+            private THandshake handshake;
 
             internal bool Required { get { return required; } }
-            internal ClientRecoveryJournal Journal { get { return journal; } }
-            internal ClientRecoveryHandshake Handshake { get { return handshake; } }
+            internal TJournal Journal { get { return journal; } }
+            internal THandshake Handshake { get { return handshake; } }
 
-            internal void StageJournal(ClientRecoveryJournal value) { journal = value; }
+            internal void StageJournal(TJournal value) { journal = value; }
             internal void DiscardJournal() { journal = null; }
             internal void RequireJournalRecovery() { required = true; }
             internal void ClearRequirement() { required = false; }
@@ -20,9 +22,9 @@ namespace EtgMultiplayer
 
             // Transport invalidation is independent of the journal and local recovery gate.
             internal void InvalidateHandshake() { handshake = null; }
-            internal void BindValidatedHandshake(ClientRecoveryHandshake value) { handshake = value; }
+            internal void BindValidatedHandshake(THandshake value) { handshake = value; }
 
-            internal bool TryConsumePublishedHandshake(ClientRecoveryHandshake expected)
+            internal bool TryConsumePublishedHandshake(THandshake expected)
             {
                 if (expected == null || !object.ReferenceEquals(handshake, expected)) return false;
                 journal = null;
@@ -30,10 +32,5 @@ namespace EtgMultiplayer
                 return true;
             }
         }
-
-        private readonly ClientRecoveryGateCore clientRecoveryGate = new ClientRecoveryGateCore();
-        private bool clientRecoveryRequired { get { return clientRecoveryGate.Required; } }
-        private ClientRecoveryJournal pendingClientJournal { get { return clientRecoveryGate.Journal; } }
-        private ClientRecoveryHandshake clientRecoveryHandshake { get { return clientRecoveryGate.Handshake; } }
     }
 }

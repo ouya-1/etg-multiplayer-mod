@@ -8,6 +8,7 @@ $opt = [CSharpParseOptions]::Default.WithLanguageVersion([LanguageVersion]::CSha
 $src = (Resolve-Path "$PSScriptRoot/../src").Path
 $run = 'Session/EtgMultiplayerDifficultyRun.cs'
 $bridge = 'Session/EtgMultiplayerModSessionFloorBridge.cs'
+$ownerPath = 'Session/EtgMultiplayerHostCheckpointState.cs'
 $names = 'activeFloorDifficultyRules','lockedRunDifficultyRules'
 $readers = @{}
 $readerRole = @{}
@@ -21,6 +22,10 @@ function Scan([string]$code,[string]$path) {
         if ($core.Count -ne 1) { throw 'expected one core' }
         $core = $core[0]
         $script:coreNode = $core
+        $script:selection = @($root.Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'RunFloorDifficultySelection' })
+        if ($selection.Count -ne 1) { throw 'expected one selection service' }
+    }
+    if ($path -ceq $ownerPath) {
         $script:plugin = $root.Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
     }
     if ($path -ceq $bridge) { $script:start = $root.Members[0].Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'StartSession' } }
@@ -32,7 +37,7 @@ function Scan([string]$code,[string]$path) {
         $n = $t.Parent
         $inside = $core -and $core.Span.Contains($t.Span)
         if ($inside -and $n -isnot [IdentifierNameSyntax]) { continue }
-        if ($n -is [PropertyDeclarationSyntax] -and $path -ceq $run -and $n.Parent -is [ClassDeclarationSyntax] -and $n.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin') {
+        if ($n -is [PropertyDeclarationSyntax] -and $path -ceq $ownerPath -and $n.Parent -is [ClassDeclarationSyntax] -and $n.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin') {
             $want = if ($t.ValueText -ceq $names[0]) { 'runFloorDifficulty.ActiveFloor' } else { 'runFloorDifficulty.LockedRun' }
             $acc = $n.AccessorList.Accessors
             if ($n.Type.ToString() -cne 'RunDifficultyRules' -or $acc.Count -ne 1 -or $acc[0].Keyword.ValueText -cne 'get' -or $acc[0].Body.Statements.Count -ne 1 -or $acc[0].Body.Statements[0] -isnot [ReturnStatementSyntax] -or $acc[0].Body.Statements[0].Expression.ToString() -cne $want) { throw "non-snapshot facade $n" }
@@ -77,10 +82,27 @@ function BodyIs($method,[string]$statements) {
     $want = ($expected.DescendantTokens() | ForEach-Object Text) -join ' '
     if ($actual -cne $want) { throw "write or read order changed: $($method.Identifier): $actual != $want" }
 }
+# W13 moved the old pending/key/flag members onto this same core. Pin their exact
+# declarations; below, apply the original two-snapshot contract to its original members.
+$expectedExtra = @(
+ 'private uint lockedFloorDiffEpoch, lockedFloorDiffGen;',
+ 'internal RunDifficultyRules PendingFloor { get { return pendingFloorDifficultyRules; } }',
+ 'internal bool HasLockedFloor { get; private set; }','internal bool HasPendingFloor { get; private set; }',
+ 'internal uint PendingEpoch { get; private set; }','internal uint PendingGeneration { get; private set; }',
+ 'internal bool LegacyContinuationMigrated { get; private set; }'
+)
+$extraMethods = @{'IsLockedFloor'='bool IsLockedFloor(uint epoch, uint generation)'; 'BeginCandidate'='RunDifficultyRules BeginCandidate()'; 'FreezeCandidate'='RunDifficultyRules FreezeCandidate(uint epoch, uint generation, int playerCount)'}
+foreach ($sig in $expectedExtra) { if (@($coreNode.Members | Where-Object { $_.ToString() -ceq $sig }).Count -ne 1) { throw "moved storage changed: $sig" } }
 $fields = @(foreach ($m in $coreNode.Members) {
+    if ($m.ToString() -cin $expectedExtra) { continue }
+    if ($m -is [MethodDeclarationSyntax] -and $extraMethods.ContainsKey($m.Identifier.ValueText)) {
+        if ($m.Modifiers.ToString() -cne 'internal' -or ("$($m.ReturnType) $($m.Identifier)$($m.ParameterList)" -cne $extraMethods[$m.Identifier.ValueText])) { throw "state escape: $m" }
+        continue
+    }
     if ($m -is [FieldDeclarationSyntax]) {
         if ($m.Modifiers.ToString() -cne 'private' -or $m.Declaration.Type.ToString() -cne 'RunDifficultyRules') { throw "not private instance storage: $m" }
-        $m.Declaration.Variables | ForEach-Object { $_.Identifier.ValueText }
+        if ($m.Declaration.Variables.ToString() -cne 'lockedRunDifficultyRules, activeFloorDifficultyRules, pendingFloorDifficultyRules') { throw 'wrong snapshot/pending storage' }
+        $m.Declaration.Variables | Where-Object { $_.Identifier.ValueText -cne 'pendingFloorDifficultyRules' } | ForEach-Object { $_.Identifier.ValueText }
     } elseif ($m -is [PropertyDeclarationSyntax]) {
         if ($m.Type.ToString() -cne 'RunDifficultyRules' -or $m.AccessorList.Accessors.Count -ne 1 -or $m.AccessorList.Accessors[0].Keyword.ValueText -cne 'get') { throw "mutable snapshot: $m" }
     } elseif ($m -is [MethodDeclarationSyntax]) {
@@ -89,13 +111,13 @@ $fields = @(foreach ($m in $coreNode.Members) {
 })
 if ($fields.Count -ne 2 -or (Compare-Object $names $fields -CaseSensitive)) { throw 'wrong fields' }
 foreach ($n in $names) { [void](Member $plugin $n) }
-BodyIs (Member $coreNode 'LockOnRunStart') 'lockedRunDifficultyRules = rules; lockedRunDifficultyRules.ActiveFloorPlayerCount = (byte)System.Math.Max(1, System.Math.Min(4, startingMemberCount)); activeFloorDifficultyRules = lockedRunDifficultyRules;'
+BodyIs (Member $coreNode 'LockOnRunStart') 'ClearPendingFloor(); lockedRunDifficultyRules = rules; lockedRunDifficultyRules.ActiveFloorPlayerCount = (byte)System.Math.Max(1, System.Math.Min(4, startingMemberCount)); activeFloorDifficultyRules = lockedRunDifficultyRules; HasLockedFloor = false; LegacyContinuationMigrated = false;'
 BodyIs (Member $coreNode 'ApplyAuthoritativeFloor') 'if (firstFloor) lockedRunDifficultyRules = rules; activeFloorDifficultyRules = rules;'
 BodyIs (Member $coreNode 'RestoreRun') 'lockedRunDifficultyRules = activeFloorDifficultyRules = rules;'
-BodyIs (Member $coreNode 'Reset') 'RestoreRun(default(RunDifficultyRules));'
+BodyIs (Member $coreNode 'Reset') 'ClearPendingFloor(); RestoreRun(default(RunDifficultyRules)); lockedFloorDiffEpoch = lockedFloorDiffGen = 0; HasLockedFloor = LegacyContinuationMigrated = false;'
 BodyIs (Member $plugin 'GetLockedRunDifficultyRules') 'return lockedRunDifficultyRules;'
 BodyIs (Member $plugin 'GetActiveFloorDifficultyRules') 'return activeFloorDifficultyRules;'
-BodyIs (Member $plugin 'ResetRunDifficultyState') 'ClearPendingFloorDifficulty(); runFloorDifficulty.Reset(); lockedFloorDiffEpoch = lockedFloorDiffGen = 0; hasLockedFloorDifficulty = legacyContinuationDifficultyMigrated = false;'
+BodyIs (Member $plugin 'ResetRunDifficultyState') 'runFloorDifficulty.Reset();'
 # Project the real StartSession slice including both branches, without running the game.
 $statements = @($start.Body.Statements | ForEach-Object { $_.ToString() })
 $lo = [Array]::IndexOf($statements,'RunDifficultyRules startingRules = lockedRunDifficultyRules;')
@@ -109,7 +131,14 @@ $fixture = @(
 $rulesCode
 'namespace EtgMultiplayer {'
 $coreNode.ToString()
-$plugin.ToString()
+$selection[0].ToString()
+'public partial class EtgMultiplayerPlugin {'
+foreach ($n in @('runFloorDifficulty','lockedRunDifficultyRules','activeFloorDifficultyRules','hasLockedFloorDifficulty','hasPendingFloorDifficulty','pendingFloorDiffEpoch','pendingFloorDiffGen','GetLockedRunDifficultyRules','GetActiveFloorDifficultyRules','GetActiveFloorPlayerCount','CountAuthoritativeFloorParticipants','LockRunDifficultyOnSessionStart','LockOrGetFloorDifficulty','ClearPendingFloorDifficulty','ApplyAuthoritativeFloorDifficulty','ApplyContinuationRunDifficulty','ResetRunDifficultyState')) {
+    $match=@($plugin.Members | Where-Object { $_.Identifier.ValueText -ceq $n -or $_.Declaration.Variables.Identifier.ValueText -ccontains $n })
+    if ($match.Count -ne (1+[int]($n -ceq 'LockRunDifficultyOnSessionStart'))) { throw "unexpected adapter count: $n" }
+    $match | ForEach-Object ToString
+}
+'}'
 'public static class FoyerLobbyRules {'
 $count.ToString()
 '} public partial class EtgMultiplayerPlugin {'
@@ -117,6 +146,12 @@ $count.ToString()
 $fragment
 '}'
 @'
+// Test-only observations of the real relocated fields; no production behavior is replaced.
+bool legacyContinuationDifficultyMigrated { get { return runFloorDifficulty.LegacyContinuationMigrated; } }
+RunDifficultyRules pendingFloorDifficultyRules { get { return runFloorDifficulty.PendingFloor; } }
+uint ReadCoreKey(string name) { return (uint)typeof(RunFloorDifficultySelectionCore).GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(runFloorDifficulty); }
+uint lockedFloorDiffEpoch { get { return ReadCoreKey("lockedFloorDiffEpoch"); } }
+uint lockedFloorDiffGen { get { return ReadCoreKey("lockedFloorDiffGen"); } }
 const uint sessionEpoch = 7;
 class Floor { public uint epoch = sessionEpoch; public int generation = 1; }
 Floor currentFloorDescriptor = new Floor();
