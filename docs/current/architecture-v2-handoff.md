@@ -1,6 +1,15 @@
 # 架构 V2 接手断点（2026-12-19，#3158）
 
-## 03:56 紧急续接（以本节为准）
+## 05:43 续接断点（以本节为准）
+
+- 主仓起点 `61d11fa4e`，迁移仍在 `C:\workbase\etg-wt-test-migration`（`refactor/unify-test-lab`，HEAD `34fe8d50f`），**`src/` 仍零改动**，未暂存修改 31 个、暂存区 1,611 删除未动。**勿直接提交索引或删树。** 全程仅离线、不部署、未用 WINDOW。
+- 已完成 3 批 8 并发 Magpie Dot（`dots4/dot` × 4 + `dots5/dot` × 4，全部 24/24 返回 `ok`）：
+  - **Batch 1**：修复 `test_plan_916_meduzi_audio.ps1`（`IHost` / `BeginNative` / `EndNative`）与 `test_goop_cell_capture.ps1`（`CaptureReplayCore` / `LiveJournalPolicy`，96 检查 0 败）；审查 477/598 项 `BLOCKED`（`298 ADMIT_OFFLINE`）；完成无同名旧文件与消费者审计（65 处活跃旧引用、4 处动态引用、12 处混合实机入口）。
+  - **Batch 2**：`offline_manifest.json` 增至 366 条；**独立复核 Task A/B 均为 `PASS`**、20 项异常分类全部 confirmed；审查完剩余 `Gameplay-2` 121 项（`105 ADMIT_OFFLINE`）；修复 `8` 处失效消费者/JSON 引用（56 项 `MISSING_TARGET` 含 `r1-fixture-sources.txt` 缺 31/77、`test-dungeon` 在 `HEAD` 亦无）；`Pres/Diag` 5 项与 `Session` 14 项修通；**454 个无同名旧文件深核完成**（`380 GENUINELY_DROPPED_OFFLINE`、`38 PROBE_OR_LIVE`、`33 SUPPORT_OR_FIXTURE_ONLY`、`2 MERGED`、`1 RETIRED`，共 61 项高优先级待补迁）。
+  - **Batch 3**：`offline_manifest.json` 扩至 **490 条**（0 重复/0 违规）；在 `Full5`（376 项已准入：**`PASS=240` / `FAIL=136` / `BLOCKED=300`**）基础上按域修通 **`40` 项失败**（`Diag/Pres 10`、`World 11`、`Net 8`、`Gameplay 8`、`Session 3`，均已在清单内）；从 `HEAD:tests/` 独占补迁 `28` 个 `.cs` 夹具至 `support/`、`28` 个契约/wire/steam-sockets/stage3 `.ps1` 至 `contracts/`（PS7 AST 28/28 通过，`test_steam_sockets` 过，15 项待对齐投影/补伴随 C#）；完成 `batch4_plan.json`（含 `3 contracts`、`4 tools`、`31 R1`、`9 MOVE_TO_PROBES`、`14 NEEDS_GAME_DLL_GATE` 及 `5A-5D` 分批）。
+- 下一步：派发 Batch 4（`4A_contracts`、`4B_r1`、`4C_tools_pass`、`4D_probes_and_dll_separation` + 补迁 `contracts` 缺失伴随 C# 并修 15 项恢复失败 + 推进 `5A-5D`），随后重跑 `3158-full6.json` 并按域清理剩余失败/纯布局过期项，最后受控集成并独立复验 `BuildOnly`、`Harmony`、`Core`、`Full`。产品 V2 暂不启动。
+
+## 03:56 历史续接（参考）
 
 - 主仓本轮起点 `5d2e8fa44`。迁移仍只在 `C:\workbase\etg-wt-test-migration`，HEAD `34fe8d50f`，`src` 无差异，暂存仅 1611 删除、1307 未跟踪、31 未暂存修改。**不要直接提交索引或删树。** 本轮 Session、Presentation 两个只读 Dot 都已返回，无待接派单。仅离线，不部署，未用 WINDOW。
 - 已按审查额外登记 26 项（共 68 项 + Core 10）。Full 中间报告 `3158-full3.json` 是 **64 PASS / 14 FAIL / 598 BLOCKED**，不是最终数。其后修复结算协调器、恢复提交端口、心跳/大厅、挑战、到达状态、音频和协议投影。最新 `3158-core2.json` 10 PASS，`3158-affected2.json`（Session 路径）42 PASS / 1 FAIL（GoopRecord）/ 276 BLOCKED。上轮 5 个原失败中 4 个已在单测或 Affected 通过；不改历史报告。
