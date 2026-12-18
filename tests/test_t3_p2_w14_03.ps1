@@ -27,7 +27,7 @@ function ExternalNames($root, [bool]$ownerFile) {
         $owner = $t.Parent
         while ($null -ne $owner -and $owner -isnot $typeNode) { $owner = $owner.Parent }
         if (!$ownerFile -or $null -eq $owner -or $owner.Identifier.ValueText -cne $coreName -or
-            $owner.Parent -isnot $typeNode -or $owner.Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin') { $count++ }
+            $owner.Parent -isnot $typeNode -or $owner.Parent.Identifier.ValueText -cne 'KeyConflictDisplayState') { $count++ }
     }
     # Fail closed for matching identifiers in inactive conditional branches as well.
     foreach ($trivia in $root.DescendantTrivia()) {
@@ -66,7 +66,17 @@ foreach ($mutation in $negatives) {
 $core = Node $noticeRoot $typeNode $coreName
 $clockField = (Node $noticeRoot $varNode 'keyConflictRescanClock').Parent.Parent
 Require ((Tokens $clockField) -ceq 'privatereadonlyKeyConflictRescanClockCorekeyConflictRescanClock=newKeyConflictRescanClockCore();') 'Expected one readonly clock per plugin'
-$tick = Node $noticeRoot $methodNode 'TickKeyConflictNotice'
+$optionsFile = Join-Path $src 'Gameplay/ItemsAndOther/UI/EtgMultiplayerKeyOptions.cs'
+$optionsRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($optionsFile), $options).GetRoot()
+$serviceField = (Node $optionsRoot $varNode 'keyConflictDisplay').Parent.Parent
+Require ((Tokens $serviceField) -ceq 'privatereadonlyKeyConflictDisplayStatekeyConflictDisplay=newKeyConflictDisplayState();') 'One display and clock per plugin'
+$clockView = Node $optionsRoot ([Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]) 'keyConflictRescanClock'
+Require ((Tokens $clockView) -ceq 'privateKeyConflictDisplayStatekeyConflictRescanClock{get{returnkeyConflictDisplay;}}') 'Language and frame must share the same service'
+$display = Node $noticeRoot $typeNode 'KeyConflictDisplayState'
+$dueForward = $display.Members | Where-Object { $_ -is $methodNode -and $_.Identifier.ValueText -ceq 'IsDue' }
+$resetForward = $display.Members | Where-Object { $_ -is $methodNode -and $_.Identifier.ValueText -ceq 'ResetForLanguageChange' }
+Require ((Tokens $dueForward.Body) -ceq '{returnkeyConflictRescanClock.IsDue(now);}' -and (Tokens $resetForward.Body) -ceq '{keyConflictRescanClock.ResetForLanguageChange();}') 'Clock forwarding'
+$tick = Node $optionsRoot $methodNode 'TickKeyConflictNotice'
 $refresh = Node $noticeRoot $methodNode 'RefreshKeyConflicts'
 $show = Node $noticeRoot $methodNode 'ShowKeyConflict'
 $draw = Node $noticeRoot $methodNode 'DrawKeyConflictNotice'

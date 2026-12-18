@@ -86,6 +86,9 @@ $byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]:
 foreach ($sourceFile in Get-EtgmSourceFile (Join-Path $root 'src')) { $byLeaf.Add($sourceFile.Name, $sourceFile.FullName) }
 $currentPaths = foreach ($file in $files) { $byLeaf.get_Item([IO.Path]::GetFileName($file)) }
 $new = New-TestInputIndex -SourceFiles $currentPaths
+# Only the key-conflict file exited the partial. Reassemble its N4 view from verified live members.
+. (Join-Path $PSScriptRoot 'test_t3_p3_w7_07.ps1') -ProjectionOnly
+$keyIndex = New-TestInputIndex -VirtualSource @([pscustomobject]@{Path=$currentPaths[14];Text=(Get-W707Projection $root)})
 $ct = [Threading.CancellationToken]::None
 function Plugin($index, $i) {
     $node = $index.Compilation.SyntaxTrees[$i].GetCompilationUnitRoot($ct)
@@ -237,11 +240,11 @@ $moves=@{
 $prior = $after = $moved = $liveAfter = 0
 $projection = foreach ($i in 0..15) {
     $a = Plugin $old $i
-    $live = Plugin $new $i
+    $live = if ($i -eq 14) { Plugin $keyIndex 0 } else { Plugin $new $i }
     $b=$live
     $owner = $owners[$i]
     if ($i -eq 0 -or $moves.ContainsKey($owner)) {
-        $tree=$new.Compilation.SyntaxTrees[$i]
+        $tree=if ($i -eq 14) {$keyIndex.Compilation.SyntaxTrees[0]} else {$new.Compilation.SyntaxTrees[$i]}
         $s=$tree.ToString().Replace([string][char]13,'')
         if ($i -eq 0) {
             $grant='pickupGrantAndIdentity.TakePickupNetId()'

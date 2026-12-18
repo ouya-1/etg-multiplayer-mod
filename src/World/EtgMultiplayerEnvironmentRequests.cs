@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
@@ -1634,6 +1634,71 @@ namespace EtgMultiplayer
                 EnvironmentLogThrottled("expired", "Environment request expired without a host response, id="
                     + request.id + " txn=" + request.txn + " attempts=" + request.attempts);
             }
+        }
+
+        // Keep the plugin-facing contract; wire values and decisions belong to TrapAndFuseRules.
+        private const byte EnvironmentChestFuseLit = TrapAndFuseRules.EnvironmentChestFuseLit;
+        private const byte EnvironmentChestFuseKilled = TrapAndFuseRules.EnvironmentChestFuseKilled;
+        private const byte EnvironmentChestFuseExploded = TrapAndFuseRules.EnvironmentChestFuseExploded;
+        private const byte EnvironmentChestMimicTransformed = TrapAndFuseRules.EnvironmentChestMimicTransformed;
+        internal const byte BrazierActionFlipNorth = TrapAndFuseRules.BrazierActionFlipNorth;
+        internal const byte BrazierActionFlipEast = TrapAndFuseRules.BrazierActionFlipEast;
+        internal const byte BrazierActionFlipSouth = TrapAndFuseRules.BrazierActionFlipSouth;
+        internal const byte BrazierActionFlipWest = TrapAndFuseRules.BrazierActionFlipWest;
+        internal const byte BrazierActionBreak = TrapAndFuseRules.BrazierActionBreak;
+        internal const byte BabyDragunActionBase = TrapAndFuseRules.BabyDragunActionBase;
+        internal const byte BabyDragunActionReleased = TrapAndFuseRules.BabyDragunActionReleased;
+        internal const byte InvisibleBridgeActionBase = TrapAndFuseRules.InvisibleBridgeActionBase;
+        internal const int InvisibleBridgeGenMod = TrapAndFuseRules.InvisibleBridgeGenMod;
+        internal const byte GungeonEggActionHatch = TrapAndFuseRules.GungeonEggActionHatch;
+        internal static bool IsChestFuseStatus(byte status)
+        {
+            return TrapAndFuseRules.IsChestFuseStatus(status);
+        }
+        internal static int ClassifyBasicTrapReplayState(int currentState, bool isTimerTrap)
+        {
+            return TrapAndFuseRules.ClassifyBasicTrapReplayState(currentState, isTimerTrap);
+        }
+        internal static bool ShouldApplyChestFuseTransition(bool chestBroken, bool chestOpen,
+            byte currentFuseStatus, byte incomingStatus)
+        {
+            return TrapAndFuseRules.ShouldApplyChestFuseTransition(chestBroken, chestOpen, currentFuseStatus, incomingStatus);
+        }
+        internal static byte EncodeMineCartSwitchDirection(bool useAlternate)
+        {
+            return TrapAndFuseRules.EncodeMineCartSwitchDirection(useAlternate);
+        }
+        internal static bool TryDecodeMineCartSwitchDirection(byte direction, out bool useAlternate)
+        {
+            return TrapAndFuseRules.TryDecodeMineCartSwitchDirection(direction, out useAlternate);
+        }
+        internal static byte EncodeBrazierFlipVector(float dx, float dy)
+        {
+            return TrapAndFuseRules.EncodeBrazierFlipVector(dx, dy);
+        }
+        internal static bool TryDecodeBrazierAction(byte action, out bool isBreak, out float dirX, out float dirY)
+        {
+            return TrapAndFuseRules.TryDecodeBrazierAction(action, out isBreak, out dirX, out dirY);
+        }
+        internal static byte EncodeBabyDragunJailAction(int itemsEaten, bool released)
+        {
+            return TrapAndFuseRules.EncodeBabyDragunJailAction(itemsEaten, released);
+        }
+        internal static bool TryDecodeBabyDragunJailAction(byte action, out int itemsEaten, out bool released)
+        {
+            return TrapAndFuseRules.TryDecodeBabyDragunJailAction(action, out itemsEaten, out released);
+        }
+        internal static int ComputeInvisibleBridgeSeed(int floorSeed, int baseX, int baseY, int generation)
+        {
+            return TrapAndFuseRules.ComputeInvisibleBridgeSeed(floorSeed, baseX, baseY, generation);
+        }
+        internal static byte EncodeInvisibleBridgeGeneration(int generation)
+        {
+            return TrapAndFuseRules.EncodeInvisibleBridgeGeneration(generation);
+        }
+        internal static bool TryDecodeInvisibleBridgeGeneration(byte action, out int generation)
+        {
+            return TrapAndFuseRules.TryDecodeInvisibleBridgeGeneration(action, out generation);
         }
     }
 }

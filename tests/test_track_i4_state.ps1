@@ -1,4 +1,5 @@
 #requires -Version 7.0
+param([switch]$DropInfoOnly)
 # Compare declarations and executable members to the pre-I4 snapshot, then
 # compile only the ten life-cycle containers and a real reset, in memory.
 $ErrorActionPreference='Stop'
@@ -48,6 +49,50 @@ function ConvertFrom-Q2Highlight([string]$source) {
     }
     return $source
 }
+# Compare non-extracted members using the original I4 token-for-token gate.
+# The four intentionally different bodies are projected only after checking their
+# exact new adapters and executing both complete production source pairs.
+function ConvertFrom-W705DropInfo([string]$binding) {
+    $baseline='6ff46b50b82ef087f1e2825ac5c23fb5f4532dbd:src/Gameplay/ItemsAndOther/UI/EtgMultiplayerDropInfoText.cs'
+    $oldText=@(git -C $repo cat-file blob $baseline) -join [char]10
+    if($LASTEXITCODE){throw "Missing W7-05 predecessor"}
+    $marker='        // Toggle binding and drawing stay on the plugin.'
+    if(([regex]::Matches($binding,[regex]::Escape($marker))).Count -ne 1){throw "Missing W7-05 binding boundary"}
+    $prefix=$binding.Substring(0,$binding.IndexOf($marker,[StringComparison]::Ordinal))+"    }"+[char]10+"}"
+    $idx=New-TestInputIndex -VirtualSource @(@{Path='pre.cs';Text=$oldText},@{Path='binding.cs';Text=$prefix})
+    $pre,$live=foreach($tree in $idx.Compilation.SyntaxTrees){
+        $tree.GetRoot().DescendantNodes().Where({$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'})
+    }
+    $factory='private static DropInfoTextDocument CreateDropInfoTextBuiltin(bool english){DropInfoTextDocument doc=new DropInfoTextDocument();doc.version=1;'
+    $neutral='styleSeparator','ellipsis','qualityKeys','styleKeys','classKeys','currencyKeys'
+    foreach($field in 'title','qualityLabel','styleLabel','styleSeparator','cycleHint','ellipsis','qualityKeys','qualityTexts','styleKeys','styleTexts','ownerPendingShare','ownerMineShared','ownerSharedAnyone','ownerTeammate','ownerMine','labels','classKeys','classTexts','currencyKeys','currencyTexts'){
+        $method=$field.Substring(0,1).ToUpperInvariant()+$field.Substring(1)
+        $arg=if($field -cnotin $neutral){'english'}else{''}
+        $factory+="doc.$field=DropInfoText.$method($arg);"
+    }
+    $adapters=[ordered]@{
+        DropInfoTextBuiltinChinese='private static DropInfoTextDocument DropInfoTextBuiltinChinese(){if(dropInfoTextBuiltin==null)dropInfoTextBuiltin=CreateDropInfoTextBuiltin(false);return dropInfoTextBuiltin;}'
+        DropInfoTextBuiltinEnglish='private static DropInfoTextDocument DropInfoTextBuiltinEnglish(){if(dropInfoTextBuiltinEn==null)dropInfoTextBuiltinEn=CreateDropInfoTextBuiltin(true);return dropInfoTextBuiltinEn;}'
+        CreateDropInfoTextBuiltin=$factory+'return doc;}'
+        DropInfoTextOr='private static string DropInfoTextOr(string custom,string fallback){return DropInfoText.TextOr(custom,fallback);}'
+        DropInfoTextLabel='private string DropInfoTextLabel(DropInfoLabel label){return DropInfoText.Label(DropInfoTextCurrent().labels,(int)label,DropInfoTextBuiltin().labels);}'
+    }
+    # Fail before projecting anything if live localized content or behavior differs.
+    & (Join-Path $PSScriptRoot 'test_t3_p3_w7_05.ps1') | Out-Host
+    $edits=@(foreach($name in $adapters.Keys){
+        $method=@($live.Members | Where-Object {$_.Identifier.ValueText -ceq $name})
+        if($method.Count -ne 1 -or ($method[0].ToString() -creplace '\s+','') -cne ($adapters[$name] -creplace '\s+','')){throw "Unexpected W7-05 adapter: $name"}
+        $old=@($pre.Members | Where-Object {$_.Identifier.ValueText -ceq $name})
+        if($name -ceq 'CreateDropInfoTextBuiltin' -and $old.Count -eq 0){$value=''}
+        elseif($name -cne 'CreateDropInfoTextBuiltin' -and $old.Count -eq 1){$value=$old[0].ToString()}
+        else{throw "Unexpected W7-05 baseline: $name"}
+        [pscustomobject]@{Start=$method[0].Span.Start; Length=$method[0].Span.Length; Value=$value}
+    })
+    foreach($edit in $edits|Sort-Object Start -Descending){
+        $prefix=$prefix.Remove($edit.Start,$edit.Length).Insert($edit.Start,$edit.Value)
+    }
+    $prefix
+}
 function Test-I4([switch]$Historical) {
 if (!$Historical) { $sourceFiles = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src')) }
 $probe=@'
@@ -68,6 +113,7 @@ public sealed class I4Probe {
 $total=0
 for($i=0;$i -lt $names.Count;$i++){
     $name=$names[$i]
+    if($DropInfoOnly -and $name -cne 'DropInfoText'){continue}
     $path="src/Gameplay/ItemsAndOther/EtgMultiplayer$name.cs"
     $box=$name+'LocalState'
     $prefix=$box.Substring(0,1).ToLowerInvariant()+$box.Substring(1)
@@ -79,9 +125,13 @@ for($i=0;$i -lt $names.Count;$i++){
         $current=$snapshot -join [char]10
     }
     else {
-        $found = @($sourceFiles | Where-Object Name -ieq "EtgMultiplayer$name.cs")
+        $leaf=if($name -ceq 'DropInfoText'){'EtgMultiplayerDropInfoToggle.cs'}else{"EtgMultiplayer$name.cs"}
+        $found = @($sourceFiles | Where-Object Name -ieq $leaf)
         if ($found.Count -ne 1) { throw "Expected one EtgMultiplayer$name.cs in src, found $($found.Count)" }
         $current=[IO.File]::ReadAllText((Get-TestInputPlainItem $found[0].FullName).FullName)
+    }
+    if(!$Historical -and $name -ceq 'DropInfoText'){
+        $current=ConvertFrom-W705DropInfo $current
     }
     if(!$Historical -and $name -ceq 'PickupHighlight'){
         'Q2: reverse-projecting PickupHighlight for historical I4+P1 totals'
@@ -129,6 +179,24 @@ for($i=0;$i -lt $names.Count;$i++){
     }
     $total+=$newFields.Count
     "$name $($oldFields.Count) -> $($newFields.Count) moved=$($inside.Count)"
+}
+if($DropInfoOnly){
+    if($total -ne 6 -or $inside.Count -ne 14){throw 'I4 focused DropInfo field totals'}
+    $probe+=@'
+    public static void Check() {
+        var a=new I4Probe(); var b=new I4Probe();
+        if(a.dropInfoTextLocalState==null || b.dropInfoTextLocalState==null ||
+           Object.ReferenceEquals(a.dropInfoTextLocalState,b.dropInfoTextLocalState)) throw new Exception("alias");
+        a.dropInfoTextLocalState.dropInfoTextGeneration=5;
+        if(b.dropInfoTextLocalState.dropInfoTextGeneration!=0) throw new Exception("generation alias");
+    }
+}
+'@
+    $type=if($Historical){'HistoricalI4DropInfoProbe'}else{'CurrentI4DropInfoProbe'}
+    Add-Type -TypeDefinition ($probe.Replace('I4Probe',$type)) -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
+    ($type -as [type])::Check()
+    "PASS I4 focused DropInfo: 19 -> 6, 14 moved; original member equivalence, isolated state (historical=$Historical)"
+    return
 }
 $probe+=@'
     public static int Check() {

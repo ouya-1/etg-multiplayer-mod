@@ -1,10 +1,13 @@
 # W11-11: Roslyn C#5 source ownership, call boundaries, and an in-memory projection.
+. (Join-Path $PSScriptRoot 'test_t3_p3_w7_09.ps1') -ProjectionOnly
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $src=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../src')).Path
 $files=@(Get-ChildItem -LiteralPath $src -File -Force -Recurse -Filter '*.cs')
 $pres='Presentation/EtgMultiplayerPlayerPresentation.cs'
 $outlines='Gameplay/ItemsAndOther/UI/EtgMultiplayerOutlines.cs'
+$adapter='Gameplay/ItemsAndOther/UI/EtgMultiplayerNames.cs'
+$adapterChecked=$false
 $type='PlayerOutlineColdFrameMarkerCore'; $owner='playerOutlineColdFrameMarker'; $raw='outlineCreatedThisFrame'
 $opt=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 $parts=@{}; $seen=@{type=0;owner=0;raw=0;local=0;remote=0;sample=0;clear=0}
@@ -56,6 +59,10 @@ function Audit($root,[string]$path,$counts){
 foreach($f in $files){
  $path=[IO.Path]::GetRelativePath($src,$f.FullName).Replace('\','/')
  $s=[IO.File]::ReadAllText($f.FullName)
+ if ($path -ceq $pres) { $s=Get-W709PriorPresentation $s }
+ if ($path -ceq $outlines) { $s=Get-W709PriorOutlines $s }
+ # Reverse only the exact W7-09 adapter; audit all other code in this file too.
+ if ($path -ceq $adapter) { $s=Get-W709PriorHost $s; $adapterChecked=$true }
  $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s,$opt);$r=$tree.GetRoot()
  if($r.ContainsDiagnostics){foreach($d in $tree.GetDiagnostics()){if($d.Severity -eq 'Error'){throw "$path : $d"}}}
  # Escaped identifiers take the Roslyn token path too. Never filter by basename or plugin partial.
@@ -86,6 +93,7 @@ foreach($f in $files){
   }
  }
 }
+if(!$adapterChecked){throw 'missing W7-09 outline adapter host'}
 if($parts.Count -ne 6 -or $seen.type -ne 3 -or $seen.raw -ne 4 -or $seen.owner -ne 1 -or $seen.local -ne 1 -or $seen.remote -ne 1 -or $seen.sample -ne 1 -or $seen.clear -ne 1){throw "source audit counts: $($seen|Out-String), parts=$($parts.Keys)"}
 $neg=0
 foreach($stmt in 'outlineCreatedThisFrame=true;','Use(ref outlineCreatedThisFrame);','Use(out \u006futlineCreatedThisFrame);','Use(playerOutlineColdFrameMarker);','playerOutlineColdFrameMarker=null;','playerOutlineColdFrameMarker.Mark();'){

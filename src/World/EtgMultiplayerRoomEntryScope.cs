@@ -9,89 +9,109 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private sealed class RemoteRoomEntryToken
-        {
-            public RoomHandler room;
-            public PlayerController player;
-        }
-        private sealed class NativeRoomEntryScope
-        {
-            public EtgMultiplayerPlugin owner;
-            public NativeRoomEntryScope previous;
-            public RoomHandler room;
-            public PlayerController player;
-            public bool remote;
-        }
-        private static bool remoteRoomEntryPhysicsReady;
-        private RemoteRoomEntryToken pendingRemoteRoomEntry;
-        private NativeRoomEntryScope activeNativeRoomEntry;
-
-        private static void AssertRemoteRoomEntryPrefixFirst()
-        {
-            Patches info = Harmony.GetPatchInfo(NativeRoomEntered);
-            if (info == null) throw new InvalidOperationException("Remote room entry prefix order unavailable");
-            Patch[] prefixes = new Patch[info.Prefixes.Count]; info.Prefixes.CopyTo(prefixes, 0);
-            List<MethodInfo> sorted = PatchProcessor.GetSortedPatchMethods(NativeRoomEntered, prefixes);
-            MethodInfo expected = typeof(EtgMultiplayerPlugin).GetMethod("RemoteRoomEnteredScopePrefix");
-            if (sorted.Count == 0 || sorted[0] != expected)
-                throw new InvalidOperationException("Remote room entry has an unsupported earlier prefix");
-        }
-
-        private void InvokeRemoteRoomEntered(RoomHandler room, PlayerController player)
-        {
-            if (!remoteRoomEntryPhysicsReady)
-                throw new InvalidOperationException("Remote room entry physics isolation unavailable");
-            // Priority.First alone is not an ownership guarantee: another prefix
-            // can have higher priority or a before constraint and re-enter with
-            // identical arguments before our token is claimed. Refuse synthetic
-            // entry before invoking any callback; ordinary native entry is intact.
-            AssertRemoteRoomEntryPrefixFirst();
-            RemoteRoomEntryToken previous = pendingRemoteRoomEntry;
-            pendingRemoteRoomEntry = new RemoteRoomEntryToken { room = room, player = player };
-            networkRoomLedger.EnterRemoteEntry();
-            try { NativeRoomEntered.Invoke(room, new object[] { player }); }
-            finally { pendingRemoteRoomEntry = previous; networkRoomLedger.LeaveRemoteEntry(); }
-        }
-
-        // Claim exactly the requested invocation, before any original entry code.
-        // A genuine native re-entry (including the same room/player) gets its own
-        // non-remote scope. A global depth alone cannot make that distinction.
         public static void RemoteRoomEnteredScopePrefix(RoomHandler __instance,
             PlayerController __0, out object __state)
         {
             __state = null;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
-            RemoteRoomEntryToken pending = plugin.pendingRemoteRoomEntry;
-            bool remote = pending != null && Object.ReferenceEquals(pending.room, __instance)
-                && Object.ReferenceEquals(pending.player, __0);
-            if (remote)
-            {
-                AssertRemoteRoomEntryPrefixFirst();
-                plugin.pendingRemoteRoomEntry = null;
-            }
-            NativeRoomEntryScope scope = new NativeRoomEntryScope { owner = plugin,
-                previous = plugin.activeNativeRoomEntry, room = __instance, player = __0, remote = remote };
-            plugin.activeNativeRoomEntry = scope;
-            __state = scope;
+            __state = plugin.remoteRoomEntryScope.Enter(__instance, __0, NativeRoomEntered);
         }
 
         public static Exception RemoteRoomEnteredScopeFinalizer(Exception __exception, object __state)
         {
-            NativeRoomEntryScope scope = __state as NativeRoomEntryScope;
-            if (scope != null) scope.owner.activeNativeRoomEntry = scope.previous;
+            RemoteRoomEntryScopeCore.Leave(__state);
             return __exception;
         }
 
-        public static bool ShouldSkipRemoteRoomEntryPhysics(RoomHandler room, PlayerController player)
+        public static IEnumerable<CodeInstruction> RemoteRoomEnteredPhysicsTranspiler(
+            IEnumerable<CodeInstruction> instructions, ILGenerator generator)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            NativeRoomEntryScope scope = plugin == null ? null : plugin.activeNativeRoomEntry;
+            return RemoteRoomEntryScopeCore.RewritePhysics(instructions, generator);
+        }
+    }
+
+    internal sealed class RemoteRoomEntryScopeCore
+    {
+        private sealed class RemoteRoomEntryToken
+        {
+            public RoomHandler room;
+            public PlayerController player;
+        }
+
+        private sealed class NativeRoomEntryScope
+        {
+            public RemoteRoomEntryScopeCore owner;
+            public NativeRoomEntryScope previous;
+            public RoomHandler room;
+            public PlayerController player;
+            public bool remote;
+        }
+
+        private RemoteRoomEntryToken pendingRemoteRoomEntry;
+        private NativeRoomEntryScope activeNativeRoomEntry;
+
+        private static void AssertRemoteRoomEntryPrefixFirst(MethodInfo nativeRoomEntered)
+        {
+            Patches info = Harmony.GetPatchInfo(nativeRoomEntered);
+            if (info == null) throw new InvalidOperationException("Remote room entry prefix order unavailable");
+            Patch[] prefixes = new Patch[info.Prefixes.Count]; info.Prefixes.CopyTo(prefixes, 0);
+            List<MethodInfo> sorted = PatchProcessor.GetSortedPatchMethods(nativeRoomEntered, prefixes);
+            MethodInfo expected = typeof(EtgMultiplayerPlugin).GetMethod("RemoteRoomEnteredScopePrefix");
+            if (sorted.Count == 0 || sorted[0] != expected)
+                throw new InvalidOperationException("Remote room entry has an unsupported earlier prefix");
+        }
+
+        internal void InvokeRemoteRoomEntered(RoomHandler room, PlayerController player, MethodInfo nativeRoomEntered,
+            NetworkRoomApplyLedgerCore networkRoomLedger, bool physicsReady)
+        {
+            if (!physicsReady)
+                throw new InvalidOperationException("Remote room entry physics isolation unavailable");
+            // Priority.First alone is not an ownership guarantee: another prefix
+            // can have higher priority or a before constraint and re-enter with
+            // identical arguments before our token is claimed. Refuse synthetic
+            // entry before invoking any callback; ordinary native entry is intact.
+            AssertRemoteRoomEntryPrefixFirst(nativeRoomEntered);
+            RemoteRoomEntryToken previous = pendingRemoteRoomEntry;
+            pendingRemoteRoomEntry = new RemoteRoomEntryToken { room = room, player = player };
+            networkRoomLedger.EnterRemoteEntry();
+            try { nativeRoomEntered.Invoke(room, new object[] { player }); }
+            finally { pendingRemoteRoomEntry = previous; networkRoomLedger.LeaveRemoteEntry(); }
+        }
+
+        // Claim exactly the requested invocation, before any original entry code.
+        // A genuine native re-entry (including the same room/player) gets its own
+        // non-remote scope. A global depth alone cannot make that distinction.
+        internal object Enter(RoomHandler room, PlayerController player, MethodInfo nativeRoomEntered)
+        {
+            RemoteRoomEntryToken pending = pendingRemoteRoomEntry;
+            bool remote = pending != null && Object.ReferenceEquals(pending.room, room)
+                && Object.ReferenceEquals(pending.player, player);
+            if (remote)
+            {
+                AssertRemoteRoomEntryPrefixFirst(nativeRoomEntered);
+                pendingRemoteRoomEntry = null;
+            }
+            NativeRoomEntryScope scope = new NativeRoomEntryScope { owner = this,
+                previous = activeNativeRoomEntry, room = room, player = player, remote = remote };
+            activeNativeRoomEntry = scope;
+            return scope;
+        }
+
+        internal static void Leave(object state)
+        {
+            NativeRoomEntryScope scope = state as NativeRoomEntryScope;
+            if (scope != null) scope.owner.activeNativeRoomEntry = scope.previous;
+        }
+
+        internal bool ShouldSkipPhysics(RoomHandler room, PlayerController player)
+        {
+            NativeRoomEntryScope scope = activeNativeRoomEntry;
             return scope != null && scope.remote && Object.ReferenceEquals(scope.room, room)
                 && Object.ReferenceEquals(scope.player, player);
         }
 
-        private bool IsSyntheticRemoteRoomEvent()
+        internal bool IsSyntheticRemoteRoomEvent(NetworkRoomApplyLedgerCore networkRoomLedger)
         {
             // Boss-trigger forwarding also owns a depth, but a real OnEntered
             // nested inside it must retain its original behavior.
@@ -115,7 +135,7 @@ namespace EtgMultiplayer
         // selection block; it still executes SetRoomActive and every later native
         // event. No PhysicsEngine methods, map, collider or player fields are patched.
         // Unknown IL shape is a hard failure, never a guessed or partial rewrite.
-        public static IEnumerable<CodeInstruction> RemoteRoomEnteredPhysicsTranspiler(
+        internal static IEnumerable<CodeInstruction> RewritePhysics(
             IEnumerable<CodeInstruction> instructions, ILGenerator generator)
         {
             List<CodeInstruction> body = new List<CodeInstruction>();

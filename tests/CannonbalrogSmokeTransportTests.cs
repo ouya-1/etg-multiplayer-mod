@@ -49,27 +49,39 @@ namespace EtgMultiplayer
         public void SmokePacket(byte[] bytes) { HandleCannonbalrogSmoke(bytes); }
         public void SmokeTick() { TickCannonbalrogSmokeStreams(); }
         public void SmokeClear() { ClearCannonbalrogSmokeStreams(); }
-        public int SmokeStreams { get { return cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.Count; } }
-        public CannonbalrogSmokeReplay SmokeReplay { get { return cannonbalrogSmokeTransportState.cannonbalrogSmokeReplay; } }
-        public int SmokeErrors { get { return cannonbalrogSmokeTransportState.cannonbalrogSmokeStreamErrors; } }
-        public float SmokeClock { get { return cannonbalrogSmokeTransportState.cannonbalrogSmokeClientClock; } }
+        // Test-only projection: do not publish the replay, stream map, or mutable
+        // records through the production boundary merely for fixture access.
+        private static T SmokeField<T>(object owner, string name)
+        {
+            return (T)owner.GetType().GetField(name, System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public).GetValue(owner);
+        }
+        private object SmokeState { get { return SmokeField<object>(cannonbalrogSmokeTransport, "cannonbalrogSmokeTransportState"); } }
+        private System.Collections.IDictionary SmokeStreamMap
+        { get { return SmokeField<System.Collections.IDictionary>(SmokeState, "cannonbalrogSmokeStreams"); } }
+        public int SmokeStreams { get { return SmokeStreamMap.Count; } }
+        public CannonbalrogSmokeReplay SmokeReplay { get { return SmokeField<CannonbalrogSmokeReplay>(SmokeState, "cannonbalrogSmokeReplay"); } }
+        public int SmokeErrors { get { return SmokeField<int>(SmokeState, "cannonbalrogSmokeStreamErrors"); } }
+        public float SmokeClock { get { return SmokeField<float>(SmokeState, "cannonbalrogSmokeClientClock"); } }
         public void SmokePosition(int id, Vector3 position) { enemyStates[id].net = position; }
         public CannonbalrogSmokeVisual SmokeView(ushort id)
         {
-            CannonbalrogSmokeStream stream;
-            return cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.TryGetValue(id, out stream) ? stream.View : null;
+            object stream = SmokeStreamMap[id];
+            return stream == null ? null : SmokeField<CannonbalrogSmokeVisual>(stream, "View");
         }
         public bool SmokeClosed(ushort id)
         {
-            CannonbalrogSmokeStream stream;
-            return cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.TryGetValue(id, out stream) && stream.Closed;
+            object stream = SmokeStreamMap[id];
+            return stream != null && SmokeField<bool>(stream, "Closed");
         }
         public bool SmokeReleased(ushort id)
         {
-            CannonbalrogSmokeStream stream;
-            return cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.TryGetValue(id, out stream) && stream.Closed
-                && ReferenceEquals(stream.Actor, null) && ReferenceEquals(stream.World, null)
-                && ReferenceEquals(stream.Room, null) && stream.View == null;
+            object stream = SmokeStreamMap[id];
+            return stream != null && SmokeField<bool>(stream, "Closed")
+                && ReferenceEquals(SmokeField<object>(stream, "Actor"), null)
+                && ReferenceEquals(SmokeField<object>(stream, "World"), null)
+                && ReferenceEquals(SmokeField<object>(stream, "Room"), null)
+                && SmokeField<CannonbalrogSmokeVisual>(stream, "View") == null;
         }
     }
 }

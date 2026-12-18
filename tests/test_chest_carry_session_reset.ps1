@@ -76,6 +76,14 @@ $environmentNames = @(
 # Preserve both the nested EnvironmentState type and the environmentState owner field.
 $members = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
 foreach ($name in $environmentNames) { $members[$name] = (Read-Member $environmentType $name).ToString() }
+# Project only the plugin compatibility members whose production implementations moved to TrapAndFuseRules.
+$trapRules = Read-Type 'EtgMultiplayerTrapAndFuseRules.cs' 'TrapAndFuseRules'
+foreach ($rule in $trapRules.Members) {
+    $name = if ($rule -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+        $rule.Declaration.Variables[0].Identifier.ValueText
+    } else { $rule.Identifier.ValueText }
+    $members[$name] = (Read-Member $environmentType $name).ToString()
+}
 $members['IsReceiptTerminal'] = (Read-Member $environmentType 'IsReceiptTerminal' 'byte,byte').ToString()
 # Keep the full replay dispatcher. Unrelated native scenes must never execute in a carry test.
 foreach ($name in @(

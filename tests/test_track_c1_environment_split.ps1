@@ -65,6 +65,11 @@ foreach ($unit in $units) {
     Check ([IO.File]::ReadAllLines($path).Length -le 2000) "$path <= 2000 lines"
     $members = @(Members (Parse $text $path))
     if (!$unit) { $rootMembers = $members }
+    if ($unit -ceq 'Requests') {
+        $trapAdapters = @($members | Where-Object { $_.ToString().Contains('TrapAndFuseRules.') })
+        Check ($trapAdapters.Count -eq 26) 'W7-08 has exactly 14 constant aliases and 12 method forwarders'
+        $members = @($members | Where-Object { $trapAdapters -notcontains $_ })
+    }
     $source += $members
 }
 $rulePath = Resolve-EtgmSrc 'EtgMultiplayerEnvironmentRefactorRules.cs'
@@ -126,7 +131,7 @@ foreach ($name in 'EnvironmentRequestTotalTimeout','EnvironmentRequestWait','Env
     $constants += (Field $source $name).ToString()
 }
 $fuse = Resolve-EtgmSrc 'EtgMultiplayerTrapAndFuseRules.cs'
-$fuseFields = @(Members (Parse ([IO.File]::ReadAllText($fuse)) $fuse))
+$fuseFields = $trapAdapters
 foreach ($name in 'EnvironmentChestMimicTransformed','EnvironmentChestFuseExploded') {
     $constants += (Field $fuseFields $name).ToString()
 }
@@ -218,7 +223,7 @@ $suffix = @'
 }
 }
 '@
-$code = @($prefix) + $constants + $surface + @($suffix,$rules)
+$code = @($prefix) + $constants + $surface + @($suffix,$rules,([IO.File]::ReadAllText($fuse).Replace('using System;','')))
 Add-Type -TypeDefinition ($code -join [Environment]::NewLine) -CompilerOptions '/langversion:5','/warn:0'
 [EtgMultiplayer.C1EnvironmentFixture]::Run()
 "C1_INTEGRITY PASS checks=$checks members=$($source.Count) rootFields=$($afterFields.Count) files=7 harmonySites=70"

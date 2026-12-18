@@ -2,12 +2,12 @@ using System;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class TrapAndFuseRules
     {
-        private const byte EnvironmentChestFuseLit = 9;
-        private const byte EnvironmentChestFuseKilled = 10;
-        private const byte EnvironmentChestFuseExploded = 11;
-        private const byte EnvironmentChestMimicTransformed = 12;
+        internal const byte EnvironmentChestFuseLit = 9;
+        internal const byte EnvironmentChestFuseKilled = 10;
+        internal const byte EnvironmentChestFuseExploded = 11;
+        internal const byte EnvironmentChestMimicTransformed = 12;
         internal const byte BrazierActionFlipNorth = 11;
         internal const byte BrazierActionFlipEast = 12;
         internal const byte BrazierActionFlipSouth = 13;

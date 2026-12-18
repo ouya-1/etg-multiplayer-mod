@@ -6,8 +6,54 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : EnemyExplosionVisuals.IHost
     {
+        internal sealed class EnemyExplosionVisualsState
+        {
+            public readonly List<EnemyExplosionVisuals.ExplosionSend> explosionSends = new List<EnemyExplosionVisuals.ExplosionSend>();
+            public readonly EnemyExplosionWire.Replay explosionReplay = new EnemyExplosionWire.Replay();
+            public readonly PendingCreationQueue<uint, EnemyExplosionVisuals.PendingExplosionVisual> pendingExplosionVisuals =
+                new PendingCreationQueue<uint, EnemyExplosionVisuals.PendingExplosionVisual>();
+            public readonly Dictionary<int, EnemyExplosionVisuals.ExplosionPrefabSafety> explosionPrefabSafety = new Dictionary<int, EnemyExplosionVisuals.ExplosionPrefabSafety>();
+            public float explosionPulseAt, explosionDiagAt;
+            public long explosionReceived, explosionRendered, explosionExpired, explosionResourceMissing, explosionSendOverflow;
+            public long explosionSoundPlayed, explosionSoundSkipped, explosionSoundTicks;
+            public long explosionSoundTicksMax;
+        }
+
+        private readonly EnemyExplosionVisualsState explosionState = new EnemyExplosionVisualsState();
+
+        private readonly Dictionary<uint, EnemyExplosionVisuals.ExplosionView> explosionViews = new Dictionary<uint, EnemyExplosionVisuals.ExplosionView>();
+        private List<uint> explosionViewIdsScratch;
+        private long explosionSoundErrors;
+        private EnemyExplosionVisuals enemyExplosionVisuals;
+
+        private EnemyExplosionVisuals ExplosionVisuals
+        {
+            get { return enemyExplosionVisuals ?? (enemyExplosionVisuals = new EnemyExplosionVisuals(this, explosionState, explosionViews)); }
+        }
+
+        bool EnemyExplosionVisuals.IHost.IsClient { get { return IsClient; } }
+        bool EnemyExplosionVisuals.IHost.Hosting { get { return hosting; } }
+        bool EnemyExplosionVisuals.IHost.SessionStarted { get { return sessionStarted; } }
+        bool EnemyExplosionVisuals.IHost.Verbose { get { return verboseLogs; } }
+        long EnemyExplosionVisuals.IHost.Observed { get { return explosionObserved; } }
+        long EnemyExplosionVisuals.IHost.WarningsObserved { get { return explosionWarningsObserved; } }
+        long EnemyExplosionVisuals.IHost.ObservationErrors { get { return explosionObservationErrors; } }
+        bool EnemyExplosionVisuals.IHost.CanCreateEnemyDummies() { return CanCreateEnemyDummies(); }
+        void EnemyExplosionVisuals.IHost.BroadcastWorldPacket(byte[] packet) { BroadcastWorldPacket(packet); }
+        void EnemyExplosionVisuals.IHost.LogBoth(string text) { LogBoth(text); }
+        AIActor EnemyExplosionVisuals.IHost.ResolveEnemyResourcePrefab(string identity) { return ResolveEnemyResourcePrefab(identity); }
+        void EnemyExplosionVisuals.IHost.Present(EnemyExplosionWire.Frame frame, float age) { PresentNativeExplosionVisual(frame, age); }
+
+        // Both capture and the diagnostic observer use these original method identities.
+        private void QueueEnemyExplosionVisual(EnemyExplosionWire.Frame frame) { ExplosionVisuals.QueueEnemyExplosionVisual(frame); }
+        private void PresentNativeExplosionVisual(EnemyExplosionWire.Frame frame, float age) { ExplosionVisuals.PresentNativeExplosionVisual(frame, age); }
+        private void HandleEnemyExplosionVisual(byte[] packet) { ExplosionVisuals.HandleEnemyExplosionVisual(packet); }
+        private void TickEnemyExplosionVisuals() { ExplosionVisuals.TickEnemyExplosionVisuals(ref explosionViewIdsScratch, ref explosionSoundErrors); }
+        private void ClearEnemyExplosionVisuals() { ExplosionVisuals.ClearEnemyExplosionVisuals(nativeExplosionLifetime); }
+        private static bool ExplosionVisualPrefabSafe(GameObject prefab, int depth) { return EnemyExplosionVisuals.ExplosionVisualPrefabSafe(prefab, depth); }
+
         private sealed class NativeExplosionScope
         {
             public Guid guid;

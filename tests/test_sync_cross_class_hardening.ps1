@@ -38,7 +38,8 @@ $dynamite = Method $childPose ApplyEnemyChildPose
 Contract $dynamite '(?s)EnemyChildPoseWire\.FlagEnabled.*?PrepareEnemyChildReplicaAnimator\(.*?animator\.enabled\s*=\s*\w+\s*;' 'disable unsafe Dynamite playback before enable'
 $eyes = Method $childAnim ApplyEnemyChildAnimation
 Contract $eyes '(?s)PrepareEnemyChildReplicaAnimator\(.*?SetActive\(' 'disable unsafe eyes playback before activation'
-foreach ($route in $dynamite,$eyes) {
+Contract $dynamite 'bool resuming\s*=\s*EnemyChildAnimation\.ShouldResumeShortChildLoop\(' 'Dynamite uses the shared correction owner'
+foreach ($route in $dynamite.Replace('EnemyChildAnimation.',''),$eyes) {
     Contract $route '(?s)bool resuming\s*=\s*ShouldResumeShortChildLoop\(.*?waking\s*\|\|\s*resuming.*?AlignShortChildLoopFrame\(.*?ShouldResumeShortChildLoop\(.*?animator\.Resume\(' 'resume local short loop at host phase without waiting for cooldown'
 }
 Contract $dynamite 'ShouldCorrectShortChildLoop\(' 'Dynamite uses short-loop correction'
@@ -135,7 +136,8 @@ public class CrossClassHardeningProbe {
     bool ClientRecoveryBlocked, CheckpointLocalBlocked, grant;
     readonly HashSet<int> completedPickupGrants = new HashSet<int>();
     readonly Dictionary<int,PickupOutcome> pickupOutcomes = new Dictionary<int,PickupOutcome>();
-    readonly Dictionary<uint,WorldCoin> worldCoins = new Dictionary<uint,WorldCoin>();
+    sealed class CurrencyState { internal readonly Dictionary<uint,WorldCoin> worldCoins = new Dictionary<uint,WorldCoin>(); }
+    readonly CurrencyState currencyState = new CurrencyState();
     readonly Dictionary<int,NetPickup> netPickupsById = new Dictionary<int,NetPickup>();
     List<AIActor> CopyPlayerReplicaRoomBucket(RoomHandler room,List<AIActor> output,bool requireHittable) {
         output.Clear();
@@ -150,6 +152,7 @@ public class CrossClassHardeningProbe {
     }
 '@
     Method $root IsReplicaLoopSectionStartValid
+    Method $childPose ChildAnimationLoopValid
     Method $childAnim ShouldCorrectShortChildLoop
     Method $childAnim PrepareEnemyChildReplicaAnimator
     Method $childAnim ShouldResumeShortChildLoop
@@ -314,7 +317,7 @@ public class CrossClassHardeningProbe {
         PickupObjectDatabase.entries[74]=new CurrencyPickup {PickupObjectId=74,currencyValue=50};
         var coin=new WorldCoin {floor=myFloor,personalOwnerSlot=1,pickupObjectId=74,amount=9,revision=3,
             pickup=PickupObjectDatabase.entries[74]};
-        worldCoins[81]=coin;
+        currencyState.worldCoins[81]=coin;
         Check(PersonalCoinPickupEventName(81,4,1,9)=="Play_OBJ_coin_large_01","matched live personal #74 uses its identity, not amount");
         Check(PersonalCoinPickupEventName(81,3,1,9)==null && PersonalCoinPickupEventName(81,4,2,9)==null,"stale revision or different owner does not borrow live gold");
         Check(PersonalCoinPickupEventName(99,10,1,50)=="Play_OBJ_coin_large_01","stock fallback medium/large identities are unique");

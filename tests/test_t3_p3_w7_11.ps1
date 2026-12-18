@@ -1,0 +1,129 @@
+#requires -Version 7.0
+# Rejoin the split by method identity, not by snapshotting the new source as the oracle.
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+& {
+    $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+    function Unit($file, [bool]$baseline) {
+        $path = "src/Presentation/EtgMultiplayerEnemyChild$file.cs"
+        $source = if ($baseline) { (git --no-optional-locks -C $repo show "6ff46b50b82e:$path") -join [char]10 } else { [IO.File]::ReadAllText((Join-Path $repo $path)) }
+        if (!$source) { throw "Missing $path" }
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$options)
+        foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$path $d" } }
+        $tree.GetRoot().Members[0].Members
+    }
+    function Tokens($node) { $node.DescendantTokens().Text -join '' }
+    function Methods($node) { @($node.Members.Where({$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]})) }
+    function Fields($node) { @($node.Members.Where({$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]})) }
+    $oa=Unit Animation $true; $op=Unit Pose $true; $core=Unit Animation $false; $bridge=Unit Pose $false
+    if ($core.Count -ne 1 -or $core.Identifier.ValueText -cne 'EnemyChildAnimation' -or $core.Modifiers.ToString() -cne 'internal sealed' -or $bridge.Identifier.ValueText -cne 'EtgMultiplayerPlugin') {throw 'wrong owners'}
+    $bind='BindEnemyChildAnimationView'; $apply='ApplyEnemyChildAnimation'; $reset='ResetEnemyChildAnimationState'
+    $moved=@('FindEnemyChildAnimationChild',$bind,'GetEnemyChildAnimationRecord','QueueEnemyChildAnimationRecord','CommitEnemyChildAnimationHost','StorePendingEnemyChildAnimation','PrepareEnemyChildReplicaAnimator','ShouldCorrectShortChildLoop','ShouldResumeShortChildLoop','AlignShortChildLoopFrame',$apply,'FindEnemyChildAnimationClip',$reset)
+    $internal=@($bind,'QueueEnemyChildAnimationRecord','CommitEnemyChildAnimationHost','StorePendingEnemyChildAnimation','PrepareEnemyChildReplicaAnimator','ShouldCorrectShortChildLoop','ShouldResumeShortChildLoop','AlignShortChildLoopFrame',$apply,$reset)
+    $engineCalls=@($bind,'QueueEnemyChildAnimationRecord','CommitEnemyChildAnimationHost','StorePendingEnemyChildAnimation',$apply)
+    $cross=@('PrepareEnemyChildReplicaAnimator','ShouldCorrectShortChildLoop','ShouldResumeShortChildLoop','AlignShortChildLoopFrame')
+    $gate='if(childAnimationState.enemyChildAnimationQueued>=EnemyChildAnimationWire.MaxRecords)FlushEnemyChildAnimationBatch();'
+    $tested=0
+    foreach ($from in $oa,$op) {
+        foreach ($method in (Methods $from)) {
+            $n=$method.Identifier.ValueText
+            $to=if ($moved -ccontains $n) {$core} else {$bridge}
+            $hits=@((Methods $to).Where({$_.Identifier.ValueText -ceq $n}))
+            if ($hits.Count -ne 1) {throw "missing or extra $n"}
+            $want=Tokens $method
+            if ($internal -ccontains $n) {$want=$want -creplace '^private','internal'}
+            if ($moved -ccontains $n) {
+                $want=$want.Replace('IsReplicaLoopSectionStartValid(','EtgMultiplayerPlugin.ChildAnimationLoopValid(').Replace('IsEnemySampleNewer(','EtgMultiplayerPlugin.ChildAnimationSampleNewer(')
+                if ($n -ceq $bind) {$want=$want.Replace('outChildAnimationViewview)','outChildAnimationViewview,reflongchildAnimationMissing)')}
+                if ($n -ceq $apply) {$want=$want.Replace('EnemyChildAnimationWire.Recordrecord)','EnemyChildAnimationWire.Recordrecord,reflongchildAnimationClipResolved,reflongchildAnimationClipUnresolved,reflongchildAnimationAnimatorEnabled)')}
+                if ($n -ceq 'QueueEnemyChildAnimationRecord') {$want=$want.Replace($gate,'')}
+            } elseif ($from -eq $oa) {
+                foreach ($call in $engineCalls) {$want=$want.Replace($call+'(', 'childAnimationState.Engine.'+$call+'(')}
+                $want=$want.Replace('outview)','outview,refchildAnimationMissing)').Replace('ApplyEnemyChildAnimation(view,record)','ApplyEnemyChildAnimation(view,record,refchildAnimationClipResolved,refchildAnimationClipUnresolved,refchildAnimationAnimatorEnabled)')
+                $want=$want.Replace('childAnimationState.Engine.QueueEnemyChildAnimationRecord(', $gate+'childAnimationState.Engine.QueueEnemyChildAnimationRecord(')
+            } else {
+                foreach ($call in $cross) {$want=$want.Replace($call+'(', 'EnemyChildAnimation.'+$call+'(')}
+            }
+            if ((Tokens $hits[0]) -cne $want) {throw "changed signature, expression or order: $n"}
+            $tested++
+        }
+    }
+    $extra=@('privatevoidResetEnemyChildAnimationState(){childAnimationState.Engine.ResetEnemyChildAnimationState();}',
+             'internalstaticboolChildAnimationSampleNewer(uintincoming,uintprevious){returnIsEnemySampleNewer(incoming,previous);}',
+             'internalstaticboolChildAnimationLoopValid(tk2dSpriteAnimationClipclip){returnIsReplicaLoopSectionStartValid(clip);}')
+    $actual=@((Methods $bridge) | ForEach-Object {Tokens $_})
+    foreach ($adapter in $extra) {if ($actual -cnotcontains $adapter){throw "adapter: $adapter"}}
+    if (@(Methods $bridge).Count+@(Methods $core).Count -ne $tested+3) {throw 'unaccounted method'}
+    # Pin every field, initializer, nested record, diagnostic counter and cache root in both original units.
+    $newFields=@((Fields $bridge)+(Fields $core) | ForEach-Object {Tokens $_} | Sort-Object)
+    $oldFields=@((Fields $op)+(Fields $oa) | ForEach-Object {Tokens $_})+@('privatereadonlyEtgMultiplayerPlugin.EnemyChildAnimationStatechildAnimationState;')
+    if (($newFields -join '|') -cne (($oldFields | Sort-Object) -join '|')) {throw 'field or initializer drift'}
+    foreach ($from in $op,$oa) {
+        foreach ($old in $from.Members.Where({$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax]})) {
+            $n=$old.Identifier.ValueText; $to=if ($n -cin 'ChildAnimationView','PendingChildAnimation') {$core} else {$bridge}
+            $hit=@($to.Members.Where({$_.Identifier.ValueText -ceq $n}))
+            if ($hit.Count -ne 1){throw "nested class $n"}
+            $want=Tokens $old
+            if ($n -cin 'ChildAnimationView','PendingChildAnimation','EnemyChildAnimationState') {$want=$want -creplace '^privatesealed','internalsealed'}
+            if ($n -ceq 'EnemyChildAnimationState') {$want=$want.Replace('EnemyChildAnimationState{','EnemyChildAnimationState{internalreadonlyEnemyChildAnimationEngine;internalEnemyChildAnimationState(){Engine=newEnemyChildAnimation(this);}') }
+            if ((Tokens $hit[0]) -cne $want) {throw "state/record change: $n"}
+        }
+    }
+    $ctor=@($core.Members.Where({$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax]}))
+    if ($ctor.Count -ne 1 -or (Tokens $ctor[0]) -cne 'internalEnemyChildAnimation(EtgMultiplayerPlugin.EnemyChildAnimationStatestate){childAnimationState=state;}') {throw 'owner wiring'}
+    "W7-11 PASS: $tested original methods + 3 adapters; all fields, cache types, initializers and per-plugin owner checked; C#5 syntax, no game."
+}
+# Compile the actual core and all of its plugin-side adapters together. Only game and transport primitives are stand-ins.
+$animPath=Join-Path $repo 'src/Presentation/EtgMultiplayerEnemyChildAnimation.cs'
+$pose=[IO.File]::ReadAllText((Join-Path $repo 'src/Presentation/EtgMultiplayerEnemyChildPose.cs'))
+$wire=[IO.File]::ReadAllText((Get-ChildItem (Join-Path $repo 'src') -Recurse -Filter EtgMultiplayerEnemyChildAnimationWire.cs).FullName)
+$pose=$pose.Substring(0,$pose.IndexOf('        private const float EnemyChildPoseSampleInterval'))+"    }"+[char]10+"}"
+$usings=@('using System;','using System.Collections.Generic;','using System.Text;','using UnityEngine;')+@([regex]::Matches($pose,'(?m)^using (?:ChildAnimationView|PendingChildAnimation) = [^;]+;').Value)
+$units=@($wire,[IO.File]::ReadAllText($animPath),$pose) | ForEach-Object {$_ -creplace '(?m)^using [^;]+;', ''}
+$standins=@'
+namespace UnityEngine {
+ public class Component { public Transform transform; public GameObject gameObject; public T GetComponent<T>() where T:class{return null;} }
+ public class Transform:Component {public string name; public Vector3 localPosition,localEulerAngles,localScale; public Transform Find(string n){return null;} public T[] GetComponentsInChildren<T>(bool b){return new T[0];}}
+ public struct Vector3 {public float x,y,z;} public class GameObject {public bool activeInHierarchy,activeSelf;public void SetActive(bool v){activeSelf=v;}}
+ public static class Time {public static float unscaledTime,unscaledDeltaTime;} public static class Mathf {public static int Clamp(int n,int a,int b){return Math.Max(a,Math.Min(n,b));}public static float Min(float a,float b){return Math.Min(a,b);}}
+ public class Renderer {public bool enabled;}
+}
+public class AIActor:Component {} public class CoalGuyController {public tk2dSpriteAnimator eyes;}
+public class tk2dBaseSprite:Component {public Renderer renderer; public object Collection; public int spriteId;public void SetSprite(object x,int id){Collection=x;spriteId=id;}}
+public class tk2dSpriteAnimationClip {public enum WrapMode{Loop,LoopSection} public WrapMode wrapMode; public string name; public float fps;public int loopStart;public tk2dSpriteAnimationFrame[] frames;}
+public class tk2dSpriteAnimationFrame {public object spriteCollection;public int spriteId;}
+public class ClipLibrary {public tk2dSpriteAnimationClip[] clips;}
+public class tk2dSpriteAnimator:Component {public tk2dBaseSprite sprite;public bool enabled,Playing,Paused,playAutomatically; public static bool g_Paused; public ClipLibrary Library;public tk2dSpriteAnimationClip CurrentClip;public int CurrentFrame;public float clipTime;
+public void SetFrame(int n,bool f){CurrentFrame=n;}public void Stop(){Playing=false;}public void ForceClearCurrentClip(){CurrentClip=null;}public void Resume(){Paused=false;}public void Play(tk2dSpriteAnimationClip c,float t,float fps,bool p=false){CurrentClip=c;Playing=true;Paused=p;} public tk2dSpriteAnimationClip GetClipByName(string n){return null;}}
+namespace EtgMultiplayer {
+static class EnemyChildPlayback {internal static int ReadFrame(tk2dSpriteAnimator a){return a.CurrentFrame;}internal static void Seek(tk2dSpriteAnimator a,int n,bool b){a.SetFrame(n,b);}internal static int Drift(int x,int y,tk2dSpriteAnimationClip c){return Math.Abs(x-y);}}
+static class WireProtocol {public const uint Magic=0x4D475445;public const int MaxInnerPayload=1164;}
+static class ProjectileWire {public static void WriteUInt16(byte[] d,int o,ushort x){BitConverter.GetBytes(x).CopyTo(d,o);}public static void WriteUInt32(byte[] d,int o,uint x){BitConverter.GetBytes(x).CopyTo(d,o);}public static void WriteSingle(byte[] d,int o,float x){BitConverter.GetBytes(x).CopyTo(d,o);}}
+public partial class EtgMultiplayerPlugin {
+class EnemyState {public AIActor actor;public int floor;public string guid;} Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
+bool IsClient=true,hosting,sessionStarted;int hostFloorCounter;const byte ProtocolRevision=255;
+static bool IsEnemySampleNewer(uint a,uint b){return unchecked((int)(a-b))>0;}
+static bool IsReplicaLoopSectionStartValid(tk2dSpriteAnimationClip c){return c!=null&&c.frames!=null&&c.frames.Length!=0&&(c.wrapMode!=tk2dSpriteAnimationClip.WrapMode.LoopSection||(c.loopStart>=0&&c.loopStart<c.frames.Length));}
+bool BroadcastWorldPacket(byte[] d){return true;} void LogBoth(string s){}
+static void Check(bool b,string s){if(!b)throw new Exception(s);}
+public static string ProbeW711(){
+Time.unscaledTime=0f;var p=new EtgMultiplayerPlugin();var h=p.childAnimationState;var r=new EnemyChildAnimationWire.Record{id=7,seq=3};
+byte[] d=EnemyChildAnimationWire.Build(255,new[]{r},0,1);
+Check(d.Length==63 && d[4]==0x1d,"wire");p.HandleEnemyChildAnimation(d);
+Check(p.childAnimationReceived==1&&h.enemyChildAnimationPending[7].record.seq==3,"packet pending");
+r.seq=2;h.Engine.StorePendingEnemyChildAnimation(r);Check(h.enemyChildAnimationPending[7].record.seq==3,"reject stale");
+r.seq=4;h.Engine.StorePendingEnemyChildAnimation(r);r.seq=19;Check(h.enemyChildAnimationPending[7].record.seq==4,"owned copy");
+for(ushort id=8;id<264;id++){r.id=id;h.Engine.StorePendingEnemyChildAnimation(r);}
+Check(h.enemyChildAnimationPending.Count==256&&h.childAnimationPendingOverflow==1,"capacity");
+r.id=7;r.seq=24;h.Engine.StorePendingEnemyChildAnimation(r);Check(h.enemyChildAnimationPending[7].record.seq==24,"refresh full");
+Time.unscaledTime=6;p.TickPendingEnemyChildAnimation(0);Check(h.enemyChildAnimationPending.Count==256,"exact ttl");
+Time.unscaledTime=6.01f;p.TickPendingEnemyChildAnimation(0);Check(h.enemyChildAnimationPending.Count==0&&p.childAnimationDrops==256,"expiry");
+p.HandleEnemyChildAnimation(new byte[0]);Check(p.childAnimationInvalid==1,"invalid");
+p.ResetEnemyChildAnimationState();Check(h.childAnimationPendingOverflow==0&&p.childAnimationDrops==256,"reset");
+return "W7-11 C#5 core + production adapters, actual 0x1D codec: 10 runtime checks PASS";}}
+}
+'@
+if (-not ('EtgMultiplayer.EtgMultiplayerPlugin' -as [type])) {
+    Add-Type -TypeDefinition (($usings+$units+@($standins)) -join [char]10) -CompilerOptions '/langversion:5','/warn:0'
+}
+[EtgMultiplayer.EtgMultiplayerPlugin]::ProbeW711()

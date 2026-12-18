@@ -32,8 +32,10 @@ if (@($fields | Where-Object { $_.Type.ToString() -ceq $coreName }).Count -ne 1)
 $visual = Resolve-CurrentSource 'EtgMultiplayerEnemyExplosionVisuals.cs'
 $direct = @($fields | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -ceq $owner.Path })
 $i8 = @($fields | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -ceq $visual })
-if ($direct.Count -ne 7 -or $i8.Count -ne 4 -or
-    (Compare-Object @('explosionState','explosionViews','explosionViewIdsScratch','explosionSoundErrors') $i8.Name)) { throw 'Direct field inventory changed' }
+$expectedCapture = 'nativeExplosionLifetime','explosionSequence','explosionObserved','explosionWarningsObserved',
+    'explosionObservationErrors','explosionTriggers','explosionChains','enemyExplosionVisuals',
+    'explosionState','explosionViews','explosionViewIdsScratch','explosionSoundErrors'
+if ($direct.Count -ne 12 -or $i8.Count -ne 0 -or (Compare-Object $expectedCapture $direct.Name)) { throw 'Direct field inventory changed' }
 
 # Pin the seven mutations and two explicit initializers to their fields and methods.
 $coreTree = $index.Compilation.SyntaxTrees | Where-Object FilePath -CEQ $core.Path
@@ -134,7 +136,9 @@ function MethodSource([string]$name) {
 foreach ($name in 'MakeNativeExplosionScope','NativeMechDeathExplosionsPostfix') {
     if ((MethodSource $name) -cnotmatch 'generation\s*=\s*(plugin\.)?nativeExplosionLifetime\.Generation\b') { throw "Generation not captured by $name" }
 }
-$clear = MethodSource ClearEnemyExplosionVisuals
+$clearEntry = MethodSource ClearEnemyExplosionVisuals
+if ($clearEntry -cnotmatch 'ExplosionVisuals\.ClearEnemyExplosionVisuals\(nativeExplosionLifetime\);') { throw 'Capture clear route' }
+$clear = (Get-TestMember -Index $index -Id 'M:EtgMultiplayer.EnemyExplosionVisuals.ClearEnemyExplosionVisuals(EtgMultiplayer.NativeExplosionLifetimeCore)').Source
 $order = 'nativeExplosionLifetime.AdvanceGeneration();','DestroyExplosionView(id);','pendingExplosionVisuals.Clear();',
          'explosionPrefabSafety.Clear();','explosionReplay.Clear();','explosionSends.Clear();','nativeExplosionLifetime.ClearTracked();','explosionPulseAt = 0;'
 $at = 0
@@ -161,6 +165,8 @@ namespace EtgMultiplayer {
         $(MethodSource NativeExplosionFrame)
         $(MethodSource FlushNativeExplosionSpawns)
         $(MethodSource NativeExplosionDespawnPrefix)
+        $clearEntry
+        EtgMultiplayerPlugin ExplosionVisuals { get { return this; } }
         $clear
 
         static EtgMultiplayerPlugin Instance;
@@ -270,4 +276,4 @@ namespace EtgMultiplayer {
 "@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649'
 $checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-"PASS L4: sources=$($index.Sources.Count) capture=9->7 visuals=4->4 coreWrites=$($writes.Count) initializers=2 externalWrites=0 controls=$($neg.Count) runtimeChecks=$checks C#5"
+"PASS L4: sources=$($index.Sources.Count) capture=7+4+1 visualsPluginFields=0 coreWrites=$($writes.Count) initializers=2 externalWrites=0 controls=$($neg.Count) runtimeChecks=$checks C#5"

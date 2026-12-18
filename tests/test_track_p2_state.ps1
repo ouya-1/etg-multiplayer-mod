@@ -47,6 +47,8 @@ function Assert-TrackCoreBodies($index,[string]$type,[hashtable]$bodies) {
     }
 }
 if($HarnessOnly){ return }
+. (Join-Path $PSScriptRoot 'test_t3_p3_w7_09.ps1') -ProjectionOnly
+
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 . (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
@@ -92,7 +94,9 @@ foreach($i in 0..5){
     if($LASTEXITCODE){throw $path}
     $old=Plugin ($base -join [char]10)
     $current=$byLeaf.get_Item([IO.Path]::GetFileName($path))
-    $new=Plugin ([IO.File]::ReadAllText($current).Replace([string][char]13,''))
+    $live=[IO.File]::ReadAllText($current).Replace([string][char]13,'')
+    if ($i -eq 0) { $live=Get-W709PriorOutlines $live }
+    $new=Plugin $live
     $orig=@(Fields $old);$direct=@(Fields $new)
     $holder=$new.Members|Where-Object {$_.Identifier.Text -ceq $type}
     $ref=$direct|Where-Object {$_.Identifier.Text -ceq $box}

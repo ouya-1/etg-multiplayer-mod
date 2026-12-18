@@ -17,11 +17,12 @@ $assemblySource = Resolve-EtgmSrc $project 'EtgMultiplayerBossAssembly.cs'
 $bossSource = Resolve-EtgmSrc $project 'EtgMultiplayerBosses.cs'
 $roomsSource = Resolve-EtgmSrc $project 'EtgMultiplayerRooms.cs'
 $scopeSource = Resolve-EtgmSrc $project 'EtgMultiplayerRoomEntryScope.cs'
+$npcSource = Resolve-EtgmSrc $project 'EtgMultiplayerNpcCoopFixes.cs'
 $ledgerSource = Resolve-EtgmSrc $project 'EtgMultiplayerNetworkRoomApplyLedgerCore.cs'
 $fixtureSource = Join-Path $PSScriptRoot 'BossIntroSelectionTests.cs'
 $inputDirectory = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputDirectory
-$manifest = foreach ($path in @($assemblySource, $bossSource, $roomsSource, $scopeSource, $ledgerSource, $fixtureSource, $PSCommandPath)) {
+$manifest = foreach ($path in @($assemblySource, $bossSource, $roomsSource, $scopeSource, $npcSource, $ledgerSource, $fixtureSource, $PSCommandPath)) {
     $snapshot = Join-Path $inputDirectory (Split-Path -Leaf $path)
     Copy-Item -LiteralPath $path -Destination $snapshot
     [pscustomobject]@{ source = $path; snapshot = $snapshot; sha256 = (Get-FileHash -LiteralPath $snapshot).Hash }
@@ -43,12 +44,24 @@ $roomsText = [IO.File]::ReadAllText((Join-Path $inputDirectory 'EtgMultiplayerRo
 $ledgerOwner = [regex]::Matches($roomsText,'private readonly NetworkRoomApplyLedgerCore networkRoomLedger = new NetworkRoomApplyLedgerCore\(\);')
 if ($ledgerOwner.Count -ne 1) { throw 'Missing unique room ledger owner' }
 $pieces.Add($ledgerOwner[0].Value)
+$npcText = [IO.File]::ReadAllText((Join-Path $inputDirectory 'EtgMultiplayerNpcCoopFixes.cs'))
+$scopeOwner = [regex]::Matches($npcText,'private readonly RemoteRoomEntryScopeCore remoteRoomEntryScope = new RemoteRoomEntryScopeCore\(\);')
+if ($scopeOwner.Count -ne 1) { throw 'Missing unique room entry scope owner' }
+$pieces.Add($scopeOwner[0].Value)
+$scope = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+    [IO.File]::ReadAllText((Join-Path $inputDirectory 'EtgMultiplayerRoomEntryScope.cs'))).GetRoot().Members.Members |
+    Where-Object { $_.Identifier.ValueText -ceq 'RemoteRoomEntryScopeCore' }
+$predicate = @($scope.Members | Where-Object { $_.Identifier.ValueText -ceq 'IsSyntheticRemoteRoomEvent' })
+if ($predicate.Count -ne 1) { throw 'Missing unique room entry scope predicate' }
+$pieces.Add('private sealed partial class RemoteRoomEntryScopeCore {')
+$pieces.Add($predicate[0].ToString())
+$pieces.Add('}')
 $groups = @(
     @{ File = 'EtgMultiplayerBossAssembly.cs'; Methods = @('BossIntroRoom', 'FindAssembledBossIntro',
         'BossAssemblyIntroPrefix', 'BossStateIntro', 'FindRoomBossPresentationIntro') },
     @{ File = 'EtgMultiplayerBosses.cs'; Methods = @('BossPortraitSettings', 'BossHealthBarName') },
     @{ File = 'EtgMultiplayerRooms.cs'; Methods = @('RemoteBossWalkInGuard') },
-    @{ File = 'EtgMultiplayerRoomEntryScope.cs'; Methods = @('IsSyntheticRemoteRoomEvent') }
+    @{ File = 'EtgMultiplayerNpcCoopFixes.cs'; Methods = @('IsSyntheticRemoteRoomEvent') }
 )
 foreach ($group in $groups) {
     $body = [IO.File]::ReadAllText((Join-Path $inputDirectory $group.File))
@@ -61,17 +74,7 @@ foreach ($group in $groups) {
 $pieces.Add('}')
 $extracted = Join-Path $run 'BossIntroMethods.cs'
 [IO.File]::WriteAllText($extracted, ($pieces -join "`r`n"))
-$fixture = Join-Path $run 'BossIntroSelectionFixture.cs'
-$fixtureText = [IO.File]::ReadAllText((Join-Path $inputDirectory 'BossIntroSelectionTests.cs'))
-foreach ($change in @(
-    @('private int remoteRoomEntryDepth;', ''),
-    @('Instance.remoteRoomEntryDepth = 1;', 'Instance.networkRoomLedger.EnterRemoteEntry();'),
-    @('Instance.remoteRoomEntryDepth = 0;', 'Instance.networkRoomLedger.LeaveRemoteEntry();')
-)) {
-    if ([regex]::Matches($fixtureText,[regex]::Escape($change[0])).Count -ne 1) { throw "Fixture depth setup changed: $($change[0])" }
-    $fixtureText = $fixtureText.Replace($change[0], $change[1])
-}
-[IO.File]::WriteAllText($fixture,$fixtureText)
+$fixture = Join-Path $inputDirectory 'BossIntroSelectionTests.cs'
 $exe = Join-Path $run 'BossIntroTests.exe'
 @($manifest) + @([pscustomobject]@{ source = 'extracted product methods'; snapshot = $extracted;
     sha256 = (Get-FileHash -LiteralPath $extracted).Hash }) |

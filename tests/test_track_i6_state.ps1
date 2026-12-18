@@ -29,6 +29,39 @@ foreach ($row in $cases) {
     $state = $name + 'State'
     $owner = $state.Substring(0,1).ToLowerInvariant() + $state.Substring(1)
     $tree = $index.Compilation.SyntaxTrees | Where-Object { [IO.Path]::GetFileName($_.FilePath) -ieq "EtgMultiplayer$name.cs" }
+    if ($name -ceq 'DemonWallDeathHost') {
+        # W7 keeps the census holder and its list in HostBinding; verify the real
+        # standalone fields/constructor/Clear and the real plugin adapter.
+        $types = @($tree.GetRoot().Members[0].Members)
+        if ($types.Count -ne 1 -or $types[0].Identifier.Text -cne $name -or
+            $types[0].Modifiers.ToString() -cne 'internal sealed') { throw 'Wall sender standalone type' }
+        $hostFields = @($types[0].Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Modifiers.Text -notcontains 'const'
+        })
+        if (@($hostFields.Declaration.Variables).Count -ne $count -or
+            @($hostFields | Where-Object { $_.Modifiers.ToString() -cnotin 'private','private readonly' }).Count) {
+            throw 'Wall sender storage or visibility'
+        }
+        $capFile = @($sourceFiles | Where-Object Name -ceq 'EtgMultiplayerDemonWallDeathHostBinding.cs')
+        if ($capFile.Count -ne 1) { throw 'Wall capture file' }
+        $capTree = (New-TestInputIndex -SourceFiles @($capFile[0].FullName)).Compilation.SyntaxTrees[0]
+        $cap = $capTree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }
+        $box = @($cap.Members | Where-Object { $_.Identifier.Text -ceq $state })
+        $ref = @($cap.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Declaration.Type.ToString() -ceq $state })
+        $clear = @($cap.Members | Where-Object { $_.Identifier.Text -ceq $extract })
+        $hostOps = @($types[0].Members | Where-Object { $_.Identifier.Text -cin $name,'Clear' })
+        if ($box.Count -ne 1 -or $box[0].Modifiers.ToString() -cne 'private sealed' -or
+            $ref.Count -ne 1 -or $ref[0].ToString() -cne "private readonly $state $owner = new $state();" -or
+            $clear.Count -ne 1 -or $hostOps.Count -ne 2) { throw 'Wall census owner or clear entry' }
+        $typeParams = if ($types[0].TypeParameterList) { $types[0].TypeParameterList.ToString() } else { '' }
+        $parts.Add("internal sealed class $name$typeParams {" + [Environment]::NewLine +
+            ((@($hostFields) + @($hostOps) | ForEach-Object ToString) -join [Environment]::NewLine) + '}')
+        $parts.Add($box[0].ToString()); $parts.Add($ref[0].ToString()); $parts.Add($clear[0].ToString())
+        $left = $ref.Count
+        $physicalAfter += $left; $before += $old; $after += $left; $moved += $count
+        "$name historical direct $old -> $left (moved $count)"
+        continue
+    }
     $plugin = $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }
     $boxes = @($plugin.Members | Where-Object { $_.Identifier.Text -ceq $state })
     if ($boxes.Count -ne 1 -or $boxes[0].Modifiers.ToString() -cne 'private sealed') { throw "$state type" }
@@ -162,7 +195,7 @@ public sealed class TrackI6Check {
     struct PeerHandle { public int id; } enum SendResult { Sent }
     class MineFlayerTrailCapture {}
     class MineFlayerTrailSender { public int clears; public void Clear() { clears++; } }
-    class DemonWallDeathCapture {}
+    internal sealed class DemonWallDeathCapture {}
     class FuselierTrapOwner { public int enemy; } class FuselierTrapBinding {}
     class FuselierTrapReplica { public GameObject instance; } class FuselierTrapPoof { public GameObject instance; }
     static class FuselierTrapWire { public const int KindClear = 1; public struct Record {} }
@@ -182,6 +215,9 @@ public sealed class TrackI6Check {
 
     static void Check(bool condition, string message) {
         if (!condition) throw new Exception(message);
+    }
+    static FieldInfo WallField(string name) {
+        return typeof(DemonWallDeathHost<DemonWallDeathCapture>).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
     }
     public static void Run() {
         TrackI6Check a = new TrackI6Check(), b = new TrackI6Check();
@@ -235,10 +271,21 @@ public sealed class TrackI6Check {
         var bdy = a.babyDragunState;
         bdy.babyDragunOrbitals.Add(1,new PlayerOrbital()); bdy.babyDragunLatest = 2;
         bdy.babyDragunCapture = new BabyDragunCapture(); bdy.existingNativeBabyDragun = new BabyDragunController();
-        var d = a.demonWallDeathHostState;
-        Check(d.demonWallSendClock == -1f && d.demonWallNextPeers.Length == 3, "wall defaults");
-        d.demonWallSendPeers[0].id = 1; d.demonWallSentFrame = true; d.demonWallAdapterBytes = 8;
-        d.demonWallSendOrder.Add(new DemonWallDeathCapture()); d.demonWallSendClock = 7;
+        var d = a.demonWallDeathHostState.Sender;
+        var d2 = b.demonWallDeathHostState.Sender;
+        var dPeers = (PeerHandle[])WallField("demonWallSendPeers").GetValue(d);
+        var nextPeers = (PeerHandle[])WallField("demonWallNextPeers").GetValue(d);
+        var clock = WallField("demonWallSendClock");
+        var sentFrame = WallField("demonWallSentFrame");
+        var bytes = WallField("demonWallAdapterBytes");
+        var order = a.demonWallDeathHostState.demonWallSendOrder;
+        Check(d != d2 && dPeers != WallField("demonWallSendPeers").GetValue(d2) &&
+            nextPeers != WallField("demonWallNextPeers").GetValue(d2) &&
+            object.ReferenceEquals(order, WallField("demonWallSendOrder").GetValue(d)) &&
+            !object.ReferenceEquals(order, WallField("demonWallSendOrder").GetValue(d2)), "wall census and isolation");
+        Check((float)clock.GetValue(d) == -1f && nextPeers.Length == 3, "wall defaults");
+        dPeers[0].id = 1; sentFrame.SetValue(d, true); bytes.SetValue(d, 8L);
+        order.Add(new DemonWallDeathCapture()); clock.SetValue(d, 7f);
         var t = a.targetsState;
         Check(t.targetLocalFootprintFrame == -1 && t.targetCandidateScratch.Length == 8 &&
             t.targetLosIgnoreScratch.Length == 16, "target defaults");
@@ -248,7 +295,7 @@ public sealed class TrackI6Check {
         v.movingPathById.Add(3,new MovingPathHazardEntry()); v.movingHazardRxSeq = 5;
         v.movingHazardCacheFloor = 6; v.movingHazardRebuildAt = 4;
         Check(b.corpsesState.corpseRemovals.Count == 0 && b.helicopterDeathState.helicopterSequence == 0 &&
-            b.demonWallDeathHostState.demonWallSendPeers[0].id == 0, "second instance");
+            ((PeerHandle[])WallField("demonWallSendPeers").GetValue(d2))[0].id == 0, "second instance");
         for (int i=1; i<=2; ++i) {
             a.ResetCorpseState("test");
             a.ClearClientDragunSpotlight(); a.ClearClientDemonWallPlay(); a.ClearClientBossArenaPlay();
@@ -269,8 +316,8 @@ public sealed class TrackI6Check {
                 "trap cleanup once");
             Check(bdy.babyDragunCapture == null && bdy.existingNativeBabyDragun == null &&
                 bdy.babyDragunLatest == 0 && bdy.babyDragunOrbitals.Count == 0 && a.BabyDragunScopeCurrent(), "baby scope");
-            Check(d.demonWallSendPeers[0].id == 0 && !d.demonWallSentFrame && d.demonWallAdapterBytes == 0 &&
-                d.demonWallSendOrder.Count == 0 && d.demonWallSendClock == -1f, "wall reset");
+            Check(dPeers[0].id == 0 && !(bool)sentFrame.GetValue(d) && (long)bytes.GetValue(d) == 0 &&
+                order.Count == 0 && (float)clock.GetValue(d) == -1f, "wall reset");
             Check(t.targetSelectionRooms.Count == 0 && t.targetSelectionTimer == 0 &&
                 t.targetLocalFootprintFrame == -1, "targets reset");
             Check(v.movingPathById.Count == 0 && v.movingHazardRxSeq == 0 &&

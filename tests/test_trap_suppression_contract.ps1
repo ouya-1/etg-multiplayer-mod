@@ -1,7 +1,9 @@
 param(
     [switch]$Quiet,
     # 默认产品源；只有"证明本套件真的会红"的自检才把它指向注入过洞的副本（不碰 src/）。
-    [string]$ProductDir = ''
+    [string]$ProductDir = '',
+    # Isolated installations may keep their own Managed and BepInEx reference roots.
+    [string]$ReferenceRoot = ''
 )
 # 离线契约（第 12 轮追加）：`EtgMultiplayerPlugin.TrapSuppressionAllowed` 的**编译期钉子** + **真值表执行** + 常态化负控。
 #
@@ -20,12 +22,11 @@ param(
 #     这件事每次都会被抓到。
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
-$root = Split-Path -Parent $project
+$root = if ($ReferenceRoot) { [IO.Path]::GetFullPath($ReferenceRoot) } else { Split-Path -Parent $project }
 $out = Join-Path $project ('build\next-round\trap-suppression-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $full = [IO.Path]::GetFullPath($out)
 $allowed = [IO.Path]::GetFullPath((Join-Path $project 'build\next-round')) + [IO.Path]::DirectorySeparatorChar
 if (-not $full.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) { throw 'test output must be under build/next-round' }
-New-Item -ItemType Directory -Path $full -Force | Out-Null
 
 $managed = Join-Path $root 'EtG_Data\Managed'
 # 与 `build_and_run.ps1` 的插件构建**同一套引用**；只编到临时目录，绝不覆盖 `build\EtgMultiplayerMod.dll`。
@@ -42,10 +43,17 @@ $references = @(
     "$managed\UnityEngine.IMGUIModule.dll", "$managed\UnityEngine.ParticleSystemModule.dll",
     "$managed\UnityEngine.TextRenderingModule.dll",
     # 与 `build_and_run.ps1:16,32` 同一套引用：掉落物信息卡文案的 JSON 装载
-    # （`EtgMultiplayerDropInfoText.cs` 的 `JsonUtility`）需要它。旧列表漏了这条 ⇒
+    # （`EtgMultiplayerDropInfoToggle.cs` 私有绑定的 `JsonUtility`）需要它。旧列表漏了这条 ⇒
     # "compile-time-contract-compiles" 自检因**夹具缺引用**误报 MISMATCH（非产品红）。
     "$managed\UnityEngine.JSONSerializeModule.dll"
 ) | ForEach-Object { "-r:$_" }
+# In isolated mode fail before source copies/artifacts if the selected game
+# references do not exist. Never fall back to a parent or another worktree.
+if ($ReferenceRoot) {
+    $missing=@($references | ForEach-Object { $_.Substring(3) } | Where-Object { -not [IO.File]::Exists($_) })
+    if ($missing.Count) { throw "Missing $($missing.Count) selected game references under $root; first: $($missing[0])" }
+}
+New-Item -ItemType Directory -Path $full -Force | Out-Null
 $compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $contract = Join-Path $PSScriptRoot 'TrapSuppressionContract.cs'
 $productDir = if ($ProductDir) { [IO.Path]::GetFullPath($ProductDir) } else { Join-Path $project 'src' }

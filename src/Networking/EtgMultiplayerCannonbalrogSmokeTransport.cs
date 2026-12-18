@@ -4,9 +4,39 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class CannonbalrogSmokeTransport
     {
-        private sealed class CannonbalrogSmokeStream
+        // The shell projects the plugin's private enemy record by value. A present
+        // but null record is deliberately different from an unknown id.
+        internal struct Replica
+        {
+            internal readonly bool Valid;
+            internal readonly AIActor Actor;
+            internal readonly int Floor;
+            internal readonly Vector3 Net;
+
+            internal Replica(AIActor actor, int floor, Vector3 net)
+            {
+                Valid = true;
+                Actor = actor;
+                Floor = floor;
+                Net = net;
+            }
+        }
+
+        internal interface IHost
+        {
+            bool IsClient { get; }
+            bool SessionStarted { get; }
+            int MyFloor { get; }
+            bool CanCreateEnemyDummies();
+            bool TryGetReplica(ushort id, out Replica replica);
+            bool IsEnemyTombstoned(ushort id);
+            AIActor ResolveTemplate();
+            void LogBoth(string message);
+        }
+
+        internal sealed class CannonbalrogSmokeStream
         {
             public Dungeonator.Dungeon World;
             public Dungeonator.RoomHandler Room;
@@ -20,15 +50,22 @@ namespace EtgMultiplayer
         private sealed class CannonbalrogSmokeTransportState
         {
             public readonly CannonbalrogSmokeReplay cannonbalrogSmokeReplay = new CannonbalrogSmokeReplay();
-            public readonly Dictionary<ushort, CannonbalrogSmokeStream> cannonbalrogSmokeStreams =
-                new Dictionary<ushort, CannonbalrogSmokeStream>();
+            public readonly Dictionary<ushort, CannonbalrogSmokeStream> cannonbalrogSmokeStreams;
+            internal CannonbalrogSmokeTransportState(Dictionary<ushort, CannonbalrogSmokeStream> streams)
+            {
+                cannonbalrogSmokeStreams = streams;
+            }
             public float cannonbalrogSmokeClientClock;
             public int cannonbalrogSmokeStreamErrors;
             public float cannonbalrogSmokeClientDiagAt;
             public long cannonbalrogSmokeCompleted, cannonbalrogSmokeApplied;
         }
 
-        private readonly CannonbalrogSmokeTransportState cannonbalrogSmokeTransportState = new CannonbalrogSmokeTransportState();
+        private readonly CannonbalrogSmokeTransportState cannonbalrogSmokeTransportState;
+        internal CannonbalrogSmokeTransport(Dictionary<ushort, CannonbalrogSmokeStream> streams)
+        {
+            cannonbalrogSmokeTransportState = new CannonbalrogSmokeTransportState(streams);
+        }
 
         private bool AdvanceCannonbalrogSmokeClock(float now)
         {
@@ -39,11 +76,11 @@ namespace EtgMultiplayer
 
         // Only reached after the existing world envelope has authenticated the
         // authority, session and floor. A digest is not an authority check.
-        private void HandleCannonbalrogSmoke(byte[] data)
+        internal void HandleCannonbalrogSmoke(IHost host, byte revision, byte[] data)
         {
-            if (!IsClient || !sessionStarted || !CanCreateEnemyDummies()) return;
+            if (!host.IsClient || !host.SessionStarted || !host.CanCreateEnemyDummies()) return;
             CannonbalrogSmokeWire.Header header;
-            if (!CannonbalrogSmokeWire.TryHeader(data, ProtocolRevision, out header)) return;
+            if (!CannonbalrogSmokeWire.TryHeader(data, revision, out header)) return;
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null
                 || !AdvanceCannonbalrogSmokeClock(Time.unscaledTime)) return;
@@ -51,29 +88,29 @@ namespace EtgMultiplayer
             if (!cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.TryGetValue(header.EnemyId, out stream))
             {
                 if (cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.Count >= CannonbalrogSmokeReplay.MaxTracked) return;
-                stream = new CannonbalrogSmokeStream { World = gm.Dungeon, Floor = myFloor };
+                stream = new CannonbalrogSmokeStream { World = gm.Dungeon, Floor = host.MyFloor };
                 cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.Add(header.EnemyId, stream);
             }
-            if (!CannonbalrogSmokeStreamAlive(header.EnemyId, stream, gm)) return;
+            if (!CannonbalrogSmokeStreamAlive(host, header.EnemyId, stream, gm)) return;
             CannonbalrogSmokeCodec.Frame complete;
-            if (cannonbalrogSmokeTransportState.cannonbalrogSmokeReplay.Receive(data, ProtocolRevision, Time.unscaledTime, out complete))
+            if (cannonbalrogSmokeTransportState.cannonbalrogSmokeReplay.Receive(data, revision, Time.unscaledTime, out complete))
             {
                 cannonbalrogSmokeTransportState.cannonbalrogSmokeCompleted++;
                 if (complete.Ended) CloseCannonbalrogSmokeStream(header.EnemyId, stream);
             }
         }
 
-        private bool CannonbalrogSmokeStreamAlive(ushort id, CannonbalrogSmokeStream stream, GameManager gm)
+        private bool CannonbalrogSmokeStreamAlive(IHost host, ushort id, CannonbalrogSmokeStream stream, GameManager gm)
         {
             if (stream.Closed) return false;
-            EnemyState state;
-            bool hasState = enemyStates.TryGetValue(id, out state);
+            Replica state;
+            bool hasState = host.TryGetReplica(id, out state);
             if (gm == null || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null
-                || !object.ReferenceEquals(stream.World, gm.Dungeon) || stream.Floor != myFloor
-                || IsEnemyTombstoned(id)
-                || (hasState && (state == null || state.floor != myFloor || state.actor == null
-                    || state.actor.EnemyGuid != CannonbalrogSmokeResources.Guid))
-                || (stream.Bound && (!hasState || !object.ReferenceEquals(stream.Actor, state.actor)
+                || !object.ReferenceEquals(stream.World, gm.Dungeon) || stream.Floor != host.MyFloor
+                || host.IsEnemyTombstoned(id)
+                || (hasState && (!state.Valid || state.Floor != host.MyFloor || state.Actor == null
+                    || state.Actor.EnemyGuid != CannonbalrogSmokeResources.Guid))
+                || (stream.Bound && (!hasState || !object.ReferenceEquals(stream.Actor, state.Actor)
                     || gm.PrimaryPlayer == null
                     || !object.ReferenceEquals(stream.Room, gm.PrimaryPlayer.CurrentRoom)
                     || !CannonbalrogSmokeReplicaInRoom(state, stream.Room))))
@@ -84,9 +121,9 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private void TickCannonbalrogSmokeStreams()
+        internal void TickCannonbalrogSmokeStreams(IHost host)
         {
-            if (!IsClient || !sessionStarted)
+            if (!host.IsClient || !host.SessionStarted)
             {
                 ClearCannonbalrogSmokeStreams();
                 return;
@@ -94,11 +131,11 @@ namespace EtgMultiplayer
             if (!AdvanceCannonbalrogSmokeClock(Time.unscaledTime)) return;
             cannonbalrogSmokeTransportState.cannonbalrogSmokeReplay.Expire(Time.unscaledTime);
             GameManager gm = GameManager.Instance;
-            bool ready = CanCreateEnemyDummies();
+            bool ready = host.CanCreateEnemyDummies();
             foreach (var pair in cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams)
             {
                 CannonbalrogSmokeStream stream = pair.Value;
-                if (!CannonbalrogSmokeStreamAlive(pair.Key, stream, gm)) continue;
+                if (!CannonbalrogSmokeStreamAlive(host, pair.Key, stream, gm)) continue;
                 CannonbalrogSmokeCodec.Frame frame;
                 float received;
                 if (!ready || !cannonbalrogSmokeTransportState.cannonbalrogSmokeReplay.TryGet(pair.Key, out frame, out received))
@@ -106,13 +143,13 @@ namespace EtgMultiplayer
                     HideCannonbalrogSmokeStream(stream);
                     continue;
                 }
-                EnemyState state;
-                if (!enemyStates.TryGetValue(pair.Key, out state) || gm.PrimaryPlayer == null
+                Replica state;
+                if (!host.TryGetReplica(pair.Key, out state) || gm.PrimaryPlayer == null
                     || !CannonbalrogSmokeReplicaInRoom(state, gm.PrimaryPlayer.CurrentRoom)) continue;
                 if (!stream.Bound)
                 {
                     stream.Bound = true;
-                    stream.Actor = state.actor;
+                    stream.Actor = state.Actor;
                     stream.Room = gm.PrimaryPlayer.CurrentRoom;
                 }
                 if (stream.Drawn == frame.Sequence) continue;
@@ -120,7 +157,7 @@ namespace EtgMultiplayer
                 {
                     if (stream.View == null)
                     {
-                        AIActor template = ResolveEnemyResourcePrefab(CannonbalrogSmokeResources.Guid) as AIActor;
+                        AIActor template = host.ResolveTemplate();
                         if (template == null) continue;
                         stream.View = new CannonbalrogSmokeVisual(pair.Key, template);
                     }
@@ -133,7 +170,7 @@ namespace EtgMultiplayer
                 {
                     CloseCannonbalrogSmokeStream(pair.Key, stream);
                     if (++cannonbalrogSmokeTransportState.cannonbalrogSmokeStreamErrors <= 8)
-                        try { LogBoth("Cannonbalrog smoke replay failed: " + error); } catch { }
+                        try { host.LogBoth("Cannonbalrog smoke replay failed: " + error); } catch { }
                 }
             }
             if (cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.Count != 0
@@ -145,7 +182,7 @@ namespace EtgMultiplayer
                     if (stream.View != null) views++;
                 try
                 {
-                    LogBoth("Cannonbalrog smoke client complete=" + cannonbalrogSmokeTransportState.cannonbalrogSmokeCompleted
+                    host.LogBoth("Cannonbalrog smoke client complete=" + cannonbalrogSmokeTransportState.cannonbalrogSmokeCompleted
                         + " applied=" + cannonbalrogSmokeTransportState.cannonbalrogSmokeApplied + " views=" + views
                         + " errors=" + cannonbalrogSmokeTransportState.cannonbalrogSmokeStreamErrors);
                 }
@@ -153,13 +190,13 @@ namespace EtgMultiplayer
             }
         }
 
-        private static bool CannonbalrogSmokeReplicaInRoom(EnemyState state, Dungeonator.RoomHandler room)
+        private static bool CannonbalrogSmokeReplicaInRoom(Replica state, Dungeonator.RoomHandler room)
         {
             GameManager gm = GameManager.Instance;
-            if (state == null || room == null || gm == null || gm.Dungeon == null || gm.Dungeon.data == null
-                || !CannonbalrogSmokeWire.Finite(state.net.x) || !CannonbalrogSmokeWire.Finite(state.net.y))
+            if (!state.Valid || room == null || gm == null || gm.Dungeon == null || gm.Dungeon.data == null
+                || !CannonbalrogSmokeWire.Finite(state.Net.x) || !CannonbalrogSmokeWire.Finite(state.Net.y))
                 return false;
-            IntVector2 cell = new IntVector2(Mathf.FloorToInt(state.net.x), Mathf.FloorToInt(state.net.y));
+            IntVector2 cell = new IntVector2(Mathf.FloorToInt(state.Net.x), Mathf.FloorToInt(state.Net.y));
             return gm.Dungeon.data.CheckInBoundsAndValid(cell)
                 && object.ReferenceEquals(gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell), room);
         }
@@ -181,7 +218,7 @@ namespace EtgMultiplayer
             stream.Drawn = 0;
         }
 
-        private void ClearCannonbalrogSmokeStreams()
+        internal void ClearCannonbalrogSmokeStreams()
         {
             foreach (CannonbalrogSmokeStream stream in cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.Values)
                 HideCannonbalrogSmokeStream(stream);

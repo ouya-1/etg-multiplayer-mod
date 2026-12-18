@@ -29,7 +29,7 @@ function Extract($source, $pattern) {
 }
 $action = Extract $hooks 'private const byte BracketKeyTrapAction = 0xEF;'
 $pickup = Extract $rules 'public const int BracketKeyPickupId = 439;'
-$authorityPrefix = Extract $authority '^        private static bool ClientItemAuthorityPrefix\(\).*?^        \}'
+[void](Extract $authority '^        private static bool ClientItemAuthorityPrefix\(\).*?^        \}')
 $production = foreach ($name in 'BracketKeyDamagePrefix','ClientBracketKeyDoEffectPrefix','ClientBracketKeyDoEffectFinalizer','ApplyBracketKeyTrapPrefix') {
     Extract $hooks ("^        private static (?:bool|void) $name\(" + '.*?^        \}')
 }
@@ -40,13 +40,14 @@ $code = @"
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+$authority
+namespace EtgMultiplayer {
 class MasteryHiddenFloorRules {
     $pickup
     $($logic -join [Environment]::NewLine)
 }
-public class EtgMultiplayerPlugin {
+public partial class EtgMultiplayerPlugin {
     $action
-    $authorityPrefix
     $($production -join [Environment]::NewLine)
 "@ + @'
 
@@ -251,6 +252,7 @@ public class EtgMultiplayerPlugin {
         foreach(string s in new[]{"host","offline","other item","no room","secondary","local","queue full"}) Client(s);
         return "PASS #2364: "+cases+" cases; action=0xEF, Revision=255, CompatibilityRevision=410";
     }
+}
 }
 '@
 $type = Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649' -PassThru |

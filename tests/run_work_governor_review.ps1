@@ -290,7 +290,7 @@ try {
     $sourceRels = @((Resolve-EtgmSrc $project 'EtgMultiplayerWorkScheduler.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerMod.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerWorld.cs' -Relative),
         (Resolve-EtgmSrc $project 'EtgMultiplayerProjectiles.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerGoopBaseline.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerBlanks.cs' -Relative),
         (Resolve-EtgmSrc $project 'EtgMultiplayerCannonbalrogSmokeHost.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerMineFlayerTrailHost.cs' -Relative),
-        (Resolve-EtgmSrc $project 'EtgMultiplayerDemonWallDeathHost.cs' -Relative), 'tests\WorkGovernorClockTests.cs',
+        (Resolve-EtgmSrc $project 'EtgMultiplayerDemonWallDeathHost.cs' -Relative), (Resolve-EtgmSrc $project 'EtgMultiplayerDemonWallDeathCapture.cs' -Relative), 'tests\WorkGovernorClockTests.cs',
         'tests\WorkGovernorClockBudgetTests.cs', 'tools\prune_local_outputs.ps1', 'tools\prune_local.ps1')
     foreach ($rel in $sourceRels) { $sources += Get-Identity (Join-Path $project $rel) }
     foreach ($name in $runnerNames) { $sources += Get-Identity (Join-Path $PSScriptRoot $name) }

@@ -35,9 +35,11 @@ $msCanon = '(System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagn
 $secCanon = '(System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency)'
 # 接线后的源级正控：每个文件的精确毫秒钟出现次数（含别名定义），秒域按文件单独核对。
 $wired = @('EtgMultiplayerMod.cs','EtgMultiplayerWorld.cs','EtgMultiplayerProjectiles.cs','EtgMultiplayerGoopBaseline.cs',
-    'EtgMultiplayerBlanks.cs','EtgMultiplayerCannonbalrogSmokeHost.cs','EtgMultiplayerMineFlayerTrailHost.cs','EtgMultiplayerDemonWallDeathHost.cs')
+    'EtgMultiplayerBlanks.cs','EtgMultiplayerCannonbalrogSmokeHost.cs','EtgMultiplayerMineFlayerTrailHost.cs','EtgMultiplayerDemonWallDeathHost.cs',
+    'EtgMultiplayerDemonWallDeathCapture.cs')
 $msExpect = @{ 'EtgMultiplayerMod.cs'=26; 'EtgMultiplayerWorld.cs'=9; 'EtgMultiplayerProjectiles.cs'=2; 'EtgMultiplayerBlanks.cs'=1;
-    'EtgMultiplayerGoopBaseline.cs'=2; 'EtgMultiplayerCannonbalrogSmokeHost.cs'=4; 'EtgMultiplayerMineFlayerTrailHost.cs'=4; 'EtgMultiplayerDemonWallDeathHost.cs'=4 }
+    'EtgMultiplayerGoopBaseline.cs'=2; 'EtgMultiplayerCannonbalrogSmokeHost.cs'=4; 'EtgMultiplayerMineFlayerTrailHost.cs'=4; 'EtgMultiplayerDemonWallDeathHost.cs'=4;
+    'EtgMultiplayerDemonWallDeathCapture.cs'=1 }
 $secExpect = @{ 'EtgMultiplayerGoopBaseline.cs'=3 }
 $methods = 'BeginFrame|EndFrame|Enter|Exit|RemainingMsAt|TryReserveWorkFor|TryReserveWork|NoteStreamWaiting|NoteStreamDeferred|StreamWaitMs'
 
@@ -119,8 +121,20 @@ function Split-Args([string]$argText) {
     $list += $cur.Trim()
     return ,$list
 }
+# Count the same four live sender reads after extraction. Resolve the concrete
+# adapter's actual return expression, not its name, so a wrong clock still fails.
+$wallAdapter = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerDemonWallDeathCapture.cs') -Raw
+$wallReturns = [regex]::Matches($wallAdapter, '\binternal\s+static\s+double\s+BudgetMilliseconds\s*\(\s*\)\s*\{\s*return\s+([^;{}]+);\s*\}')
+if ($wallReturns.Count -ne 1) { throw 'Demon Wall budget clock adapter missing or ambiguous' }
+function Get-ClockSource([string]$path) {
+    $sourceText = Get-Content -LiteralPath $path -Raw
+    if ([IO.Path]::GetFileName($path) -ceq 'EtgMultiplayerDemonWallDeathHost.cs') {
+        return $sourceText.Replace('DemonWallDeathSendAdapter.BudgetMilliseconds()', $wallReturns[0].Groups[1].Value.Trim())
+    }
+    return $sourceText
+}
 function Get-Callsites([string]$path) {
-    $text = Get-Content -LiteralPath $path -Raw
+    $text = Get-ClockSource $path
     $found = @()
     foreach ($hit in [regex]::Matches($text, "workGovernor\.($methods)\s*\(")) {
         $openIndex = $hit.Index + $hit.Length - 1
@@ -145,7 +159,7 @@ $sec = @($calls | Where-Object kind -eq 'SEC')
 $perFile = @()
 foreach ($file in $wired) {
     $files = if ($file -eq 'EtgMultiplayerProjectiles.cs') { $projectileFiles } else { $file }
-    $text = ($files | ForEach-Object { Get-Content -LiteralPath (Resolve-EtgmSrc $_) -Raw }) -join [Environment]::NewLine
+    $text = ($files | ForEach-Object { Get-ClockSource (Resolve-EtgmSrc $_) }) -join [Environment]::NewLine
     $msCount = ([regex]::Matches($text, [regex]::Escape($msCanon))).Count
     $secCount = ([regex]::Matches($text, [regex]::Escape($secCanon))).Count
     $rtss = ([regex]::Matches($text, 'realtimeSinceStartup')).Count

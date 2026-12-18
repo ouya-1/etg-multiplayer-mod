@@ -39,6 +39,14 @@ foreach ($name in $plan.Keys) {
     $base = git --no-optional-locks -C $repo show "2a2f0359:$path"
     if ($LASTEXITCODE) { throw "Missing I9 baseline $path" }
     $lines = [IO.File]::ReadAllLines((Join-Path $repo $path))
+    # W7-11 first checks every current member against the pre-split units (including
+    # call order, qualified writes, cache fields and owner identity). Feed the
+    # proven pre-split units to I9's earlier two-tree comparison, preserving its checks.
+    if ($name -ceq 'EnemyChildAnimation') { & (Join-Path $PSScriptRoot 'test_t3_p3_w7_11.ps1') }
+    if ($name -cin 'EnemyChildAnimation','EnemyChildPose') {
+        $lines = git --no-optional-locks -C $repo show "6ff46b50b82e:$path"
+        if ($LASTEXITCODE) { throw "Missing pre-split I9 input $path" }
+    }
     $idx = New-TestInputIndex -VirtualSource @(
         @{Path='before.cs'; Text=($base -join [char]10)}
         @{Path='after.cs'; Text=($lines -join [char]10)}

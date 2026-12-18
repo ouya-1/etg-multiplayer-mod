@@ -1,6 +1,7 @@
 #requires -Version 7.0
 # I5: check the actual declarations and every method (including cleanup) against the
 # frozen pre-move source. Compile only the boxes and selected reset paths in memory.
+. (Join-Path $PSScriptRoot 'test_t3_p3_w7_09.ps1') -ProjectionOnly
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
 $sourceFiles = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src'))
@@ -105,6 +106,7 @@ foreach ($name in $cases.Keys) {
     $found = @($sourceFiles | Where-Object Name -ieq "EtgMultiplayer$name.cs")
     if ($found.Count -ne 1) { throw "Expected one EtgMultiplayer$name.cs in src, found $($found.Count)" }
     $src=[IO.File]::ReadAllText($found[0].FullName)
+    if ($name -ceq 'Outlines') { $src=Get-W709PriorOutlines $src }
     $live=ParsePlugin $src
     $priorOwners = $src
     if ($name -ceq 'BrowserUi') {

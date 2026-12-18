@@ -4,67 +4,15 @@ using System.IO;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class NpcCheckpointTrades
     {
-        private static void ValidateNpcCheckpoint(CheckpointPlayer player, uint epoch, int destinationFloor)
+        // The barrier captures the departing floor; its destination has not started yet.
+        internal static bool InSnapshot(uint recordEpoch, int recordFloor, uint epoch, int destinationFloor)
         {
-            RequireRecovery(player != null && epoch != 0 && destinationFloor > 0
-                && destinationFloor <= ushort.MaxValue, "Invalid NPC checkpoint context.");
-            ValidateNpcContributionInventory(player.npcContributions, player.identity, player.inventory);
-            NpcTradeCodec.ValidateOwner(player.npcTransactions, player.identity, epoch, destinationFloor - 1);
-            // The barrier captures the departing floor; its destination has not started yet.
-            foreach (NpcContribution record in player.npcContributions)
-                RequireRecovery(record.epoch == epoch && record.floor < destinationFloor,
-                    "NPC contribution is outside the checkpoint snapshot.");
+            return recordEpoch == epoch && recordFloor < destinationFloor;
         }
 
-        private static bool NpcCheckpointMatches(CheckpointPlayer player, Guid participant,
-            byte slot, uint epoch, int destinationFloor)
-        {
-            if (player == null || player.identity != participant || player.slot != slot) return false;
-            try { ValidateNpcCheckpoint(player, epoch, destinationFloor); return true; }
-            catch (InvalidDataException) { return false; }
-        }
-
-        private static void RebaseNpcCheckpoint(HostCheckpoint checkpoint, uint epoch)
-        {
-            RequireRecovery(epoch != 0, "Invalid NPC continuation epoch.");
-            // Validate and copy the complete roster before changing any record. Original IDs,
-            // operations and origin epochs remain evidence, never authority in the new world.
-            Dictionary<CheckpointPlayer, byte[]> trades = new Dictionary<CheckpointPlayer, byte[]>();
-            List<NpcTrade> authority = NpcTradeCodec.DecodeOptional(checkpoint.npcTransactions);
-            ValidateNpcTradeCheckpoint(checkpoint);
-            Dictionary<CheckpointPlayer, List<NpcContribution>> copies =
-                new Dictionary<CheckpointPlayer, List<NpcContribution>>();
-            foreach (CheckpointPlayer player in checkpoint.players.Values)
-            {
-                ValidateNpcCheckpoint(player, checkpoint.epoch, checkpoint.floor.generation);
-                List<NpcContribution> records = new List<NpcContribution>();
-                foreach (NpcContribution source in player.npcContributions)
-                {
-                    NpcContribution copy = CopyNpcContribution(source);
-                    copy.epoch = epoch;
-                    records.Add(copy);
-                }
-                copies.Add(player, records);
-                List<NpcTrade> local = NpcTradeCodec.DecodeOptional(player.npcTransactions);
-                foreach (NpcTrade trade in local) trade.epoch = epoch;
-                trades.Add(player, NpcTradeCodec.Encode(local));
-            }
-            foreach (NpcTrade trade in authority) trade.epoch = epoch;
-            byte[] authorityBytes = NpcTradeCodec.Encode(authority);
-            foreach (KeyValuePair<CheckpointPlayer, List<NpcContribution>> pair in copies)
-            {
-                pair.Key.npcContributions.Clear();
-                pair.Key.npcContributions.AddRange(pair.Value);
-                pair.Key.npcTransactions = trades[pair.Key];
-                if (pair.Key.crest != null)
-                    foreach (CrestOfferingFrame frame in pair.Key.crest.transactions) frame.epoch = epoch;
-            }
-            checkpoint.npcTransactions = authorityBytes;
-        }
-
-        private static bool HarmlessUnreservedNpcTrade(NpcTrade trade)
+        internal static bool HarmlessUnreserved(NpcTrade trade)
         {
             if (trade.result != null || trade.proposedResult != null || trade.claim != NpcTradeClaim.None) return false;
             foreach (NpcTradePayment payment in trade.payments)
@@ -72,53 +20,44 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static void ValidateNpcTradeCheckpoint(HostCheckpoint checkpoint)
+        internal static List<NpcTrade> ReadAuthority(byte[] journal, Guid host, Guid branch, uint epoch, int destinationFloor)
         {
-            RequireRecovery(checkpoint != null && checkpoint.floor != null, "Missing NPC checkpoint authority.");
-            List<NpcTrade> authority = NpcTradeCodec.DecodeOptional(checkpoint.npcTransactions);
+            List<NpcTrade> authority = NpcTradeCodec.DecodeOptional(journal);
             foreach (NpcTrade trade in authority)
-                RequireRecovery(trade.host == checkpoint.host && trade.branch == checkpoint.incomeBranch
-                    && trade.epoch == checkpoint.epoch && trade.floor < checkpoint.floor.generation,
-                    "NPC host authority is outside the coherent checkpoint.");
-            foreach (CheckpointPlayer player in checkpoint.players.Values)
-                foreach (NpcTrade local in NpcTradeCodec.DecodeOptional(player.npcTransactions))
+                if (trade.host != host || trade.branch != branch || !InSnapshot(trade.epoch, trade.floor, epoch, destinationFloor))
+                    throw new InvalidDataException("NPC host authority is outside the coherent checkpoint.");
+            return authority;
+        }
+
+        internal static void ValidateRecipient(List<NpcTrade> authority, byte[] journal)
+        {
+            foreach (NpcTrade local in NpcTradeCodec.DecodeOptional(journal))
+            {
+                NpcTrade host = NpcTradeCodec.Find(authority, local.id);
+                if ((host == null || !NpcTradeCodec.SameIdentity(host, local)) && !HarmlessUnreserved(local))
+                    throw new InvalidDataException("NPC recipient checkpoint has no host reservation.");
+                if (host == null) continue;
+                foreach (NpcTradePayment payment in local.payments)
                 {
-                    NpcTrade host = NpcTradeCodec.Find(authority, local.id);
-                    RequireRecovery((host != null && NpcTradeCodec.SameIdentity(host, local)) || HarmlessUnreservedNpcTrade(local),
-                        "NPC recipient checkpoint has no host reservation.");
-                    if (host == null) continue;
-                    foreach (NpcTradePayment payment in local.payments)
-                    {
-                        NpcTradePayment stored = host.Payment(payment.id);
-                        if (stored == null && !payment.authorized
-                            && (payment.local == NpcTradeLocalPayment.Waiting || payment.local == NpcTradeLocalPayment.Cancelled)) continue;
-                        RequireRecovery(stored != null && stored.inventoryIndex == payment.inventoryIndex
-                            && NpcTradeCodec.Same(stored.equipment, payment.equipment),
-                            "NPC recipient checkpoint payment disagrees with the host.");
-                    }
-                    if (local.result != null)
-                        RequireRecovery(host.pickupId == local.pickupId && NpcTradeCodec.Same(host.result, local.result),
-                            "NPC recipient checkpoint result disagrees with the host.");
-                    RequireRecovery(host.claim >= local.claim, "NPC recipient claim precedes its authority.");
+                    NpcTradePayment stored = host.Payment(payment.id);
+                    if (stored == null && !payment.authorized
+                        && (payment.local == NpcTradeLocalPayment.Waiting || payment.local == NpcTradeLocalPayment.Cancelled)) continue;
+                    if (stored == null || stored.inventoryIndex != payment.inventoryIndex
+                        || !NpcTradeCodec.Same(stored.equipment, payment.equipment))
+                        throw new InvalidDataException("NPC recipient checkpoint payment disagrees with the host.");
                 }
+                if (local.result != null && (host.pickupId != local.pickupId || !NpcTradeCodec.Same(host.result, local.result)))
+                    throw new InvalidDataException("NPC recipient checkpoint result disagrees with the host.");
+                if (host.claim < local.claim)
+                    throw new InvalidDataException("NPC recipient claim precedes its authority.");
+            }
         }
 
-        private void ValidateNpcCheckpointRestore(CheckpointPlayer player)
+        // Only decoded copies are rebased; original journals stay intact until the whole roster is ready.
+        internal static byte[] Rebase(List<NpcTrade> trades, uint epoch)
         {
-            RequireRecovery(player.identity == participantId
-                && player.slot == (IsClient ? mySlot : (byte)0), "NPC checkpoint restore has the wrong participant.");
-            foreach (NpcContribution record in player.npcContributions)
-                RequireRecovery(record.epoch == sessionEpoch, "NPC checkpoint restore has the wrong epoch.");
-            ValidateNpcContributionInventory(player.npcContributions, player.identity, player.inventory);
+            foreach (NpcTrade trade in trades) trade.epoch = epoch;
+            return NpcTradeCodec.Encode(trades);
         }
-
-        private void RestoreNpcCheckpoint(CheckpointPlayer player)
-        {
-            ValidateNpcCheckpointRestore(player);
-            RestoreNpcContributionRecords(player.npcContributions);
-            RestoreNpcTradeCheckpoint(player);
-        }
-
-        partial void RestoreNpcTradeCheckpoint(CheckpointPlayer player);
     }
 }

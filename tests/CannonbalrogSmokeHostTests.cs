@@ -30,8 +30,8 @@ namespace EtgMultiplayer
         public bool HostReleased { get { return cannonbalrogSmokeHostState.cannonbalrogSmokeWorld == null && !cannonbalrogSmokeHostState.cannonbalrogSmokeHostBound; } }
         public float HostClock { get { return cannonbalrogSmokeHostState.cannonbalrogSmokeHostClock; } }
         public int HostErrors { get { return cannonbalrogSmokeHostState.cannonbalrogSmokeHostErrors; } }
-        public long SmokeCompleted { get { return cannonbalrogSmokeTransportState.cannonbalrogSmokeCompleted; } }
-        public long SmokeApplied { get { return cannonbalrogSmokeTransportState.cannonbalrogSmokeApplied; } }
+        public long SmokeCompleted { get { return SmokeField<long>(SmokeState, "cannonbalrogSmokeCompleted"); } }
+        public long SmokeApplied { get { return SmokeField<long>(SmokeState, "cannonbalrogSmokeApplied"); } }
         public void HostLog(float now) { LogCannonbalrogSmokeHost(now); }
         public void CaptureFloor(int id, int floor) { cannonbalrogSmokeCaptures[id].floor = floor; }
         public void CaptureSequence(int id, uint sequence) { cannonbalrogSmokeCaptures[id].frame.Sequence = sequence; }

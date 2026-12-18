@@ -46,6 +46,7 @@ function Fields($type) {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Modifiers.ToString() -notmatch '\b(static|const)\b'
     }
 }
+. "$PSScriptRoot/test_t3_p3_w7_06.ps1"
 $members = @()
 foreach ($name in $plan.Keys) {
     $before, $count, $kind = $plan[$name]
@@ -55,7 +56,7 @@ foreach ($name in $plan.Keys) {
     if ($LASTEXITCODE) { throw "Missing baseline: $path" }
     $old = Plugin ($oldText -join [Environment]::NewLine)
     $currentPath = $byLeaf.get_Item("EtgMultiplayer$name.cs")
-    $new = Plugin ((Get-Content -LiteralPath $currentPath) -join [Environment]::NewLine)
+    $new = Plugin (Get-W706LegacyProjection $name ([IO.File]::ReadAllText($currentPath)))
     $box = $new.Members | Where-Object { $_.Identifier.ValueText -ceq $kind }
     $direct = @(Fields $new)
     $owner = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq $kind })

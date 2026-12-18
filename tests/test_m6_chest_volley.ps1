@@ -17,7 +17,7 @@ function Resolve-Source([string]$leaf) {
 $files = @{
     env = 'EtgMultiplayerEnvironment.cs'; views = 'EtgMultiplayerEnvironmentReplayViews.cs'
     identity = 'EtgMultiplayerEnvironmentIdentityIndex.cs'; scene = 'EtgMultiplayerEnvironmentSceneObjects.cs'
-    estate = 'EtgMultiplayerEnvironmentState.cs'; fuse = 'EtgMultiplayerTrapAndFuseRules.cs'
+    estate = 'EtgMultiplayerEnvironmentState.cs'; fuse = 'EtgMultiplayerTrapAndFuseRules.cs'; requests = 'EtgMultiplayerEnvironmentRequests.cs'
     carry = 'EtgMultiplayerChestCarrySource.cs'; reconnect = 'EtgMultiplayerCompatChestReconnect.cs'
     custom = 'EtgMultiplayerCompatCustomChest.cs'; guns = 'EtgMultiplayerCompatShadowGuns.cs'
     weapons = 'EtgMultiplayerWeapons.cs'; wstate = 'EtgMultiplayerWeaponsState.cs'
@@ -96,14 +96,14 @@ $chest = @(
     '} readonly EnvironmentReplayQueueCore replayQueue = new EnvironmentReplayQueueCore();'
     Members-M6 env 'ChestEnd ChestEndFor ChestTerminalView MsgEnvironmentState EnvironmentPacketSize ChestFuseDuration EnvironmentMinor EnvironmentMajor EnvironmentObject EnvironmentTableSpawn EnvironmentTrap EnvironmentAlive EnvironmentBroken EnvironmentSpawned EnvironmentOpened EnvironmentTriggered EnvironmentFlipDirectionOffset EnvironmentColumn EnvironmentColumnCracked EnvironmentPedestal'
     Members-M6 carry 'EnvironmentChestCarried'
-    Members-M6 fuse 'EnvironmentChestFuseLit EnvironmentChestFuseKilled EnvironmentChestFuseExploded EnvironmentChestMimicTransformed IsChestFuseStatus'
+    Members-M6 requests 'EnvironmentChestFuseLit EnvironmentChestFuseKilled EnvironmentChestFuseExploded EnvironmentChestMimicTransformed IsChestFuseStatus'
     Members-M6 identity 'CurrentChestEnd ChestLedgerEnd'
     Members-M6 views 'BuildEnvironmentStatePacket HandleEnvironmentState TryReplayMajorHitPoints TryReplayBrokenMajor ClampMajorBreakDirection'
     Members-M6 scene 'ChestTerminalSpawnPostfix GuardChestSpawn ChestBreakAnimation ChestClip ChestView StopChestIdle TrackChestEnd RepairChestView RepairTerminalChests ReplayRetiredChestCarry TryReplayBrokenChest TryReplayChestOpen TryReplayChestFuse'
 )
 $envFixture = $trees.envTest.ToString().Replace('replayingCoopChestBreak, replayingChestFuse, replayingEnvironment, verboseLogs','replayingCoopChestBreak, verboseLogs').Replace('private int environmentColumnRegressions;', 'private long environmentColumnRegressions { get { return replayQueue.ColumnRegressions; } } private bool replayingChestFuse { get { return replayQueue.ReplayingChestFuse; } } private bool replayingEnvironment { get { return replayQueue.ReplayingEnvironment; } }')
 $trees.envTest = Parse-M6 $envFixture $files.envTest
-Run-M6 'Chest' @('wire','reconnect','custom','reconnectTest','envTest') $chest 'using Dungeonator;'
+Run-M6 'Chest' @('fuse','wire','reconnect','custom','reconnectTest','envTest') $chest 'using Dungeonator;'
 $volley = @(
     Members-M6 guns 'firedShotSources EncodeForcedRelaySource DecodeShotSourceId IsShadowEligibleSource CanShadowDirectShot RememberFiredShot ConfirmDirectShadowShot ForgetFiredShot PlayerShotSourceId ShadowDrawsPlayerShot'
     Members-M6 weapons 'ShadowShotHand PhaseIdle PhaseFire PhaseSlash ShadowShotBit'

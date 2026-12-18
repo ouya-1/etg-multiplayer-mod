@@ -5,8 +5,52 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : IKeyConflictHost
     {
+        // The language hook in Menu uses the old clock name. Both paths reach this one owner.
+        private readonly KeyConflictDisplayState keyConflictDisplay = new KeyConflictDisplayState();
+        private KeyConflictDisplayState keyConflictRescanClock { get { return keyConflictDisplay; } }
+
+        KeyCode IKeyConflictHost.Key(int target) { return MultiplayerKey(target); }
+        string IKeyConflictHost.Label(int target) { return MultiplayerKeyLabel(target); }
+        string IKeyConflictHost.Text(string english, string chinese) { return MenuText(english, chinese); }
+        bool IKeyConflictHost.TryInput(PlayerController player, out BraveInput input) { return TryGetBraveInput(player, out input); }
+        float IKeyConflictHost.Scale() { return HudScale(); }
+        void IKeyConflictHost.Log(string message) { LogBoth(message); }
+
+        private static string MultiplayerKeyLabel(int target)
+        {
+            switch (target)
+            {
+                case 0: return MenuText("Network Panel", "网络面板");
+                case 1: return MenuText("Share Loadout", "装备公开");
+                case 2: return MenuText("Invite Friends", "邀请好友");
+                case 3: return MenuText("Cycle Drop", "切换掉落物");
+                default: return MenuText("Toggle Info Panel", "左侧图鉴开关");
+            }
+        }
+
+        private KeyCode MultiplayerKey(int target)
+        {
+            return target == 0 ? cfgToggleKey.Value : target == 1 ? cfgShareKey.Value
+                : target == 2 ? cfgInviteKey.Value : target == 3 ? cfgPickupCycleKey.Value
+                : DropInfoToggleKey;
+        }
+
+        private void TickKeyConflictNotice()
+        {
+            if (keyConflictRescanClock.IsDue(Time.unscaledTime)) RefreshKeyConflicts();
+            if (nativeRebindTarget >= 0 || (multiplayerOptionsMenu != null && multiplayerOptionsMenu.IsVisible)) return;
+            GameManager gm = GameManager.Instance;
+            if (gm == null || gm.IsLoadingLevel || gm.IsPaused || settlementVisible) return;
+            for (int target = 0; target < keyConflictDisplay.TargetCount; target++)
+                if (Input.GetKeyDown(MultiplayerKey(target))) { ShowKeyConflict(target); }
+        }
+
+        private void RefreshKeyConflicts() { keyConflictDisplay.RefreshKeyConflicts(this); }
+        private void ShowKeyConflict(int target) { keyConflictDisplay.ShowKeyConflict(this, target); }
+        private void DrawKeyConflictNotice() { keyConflictDisplay.DrawKeyConflictNotice(this); }
+
         // The mod's rebindable keys live in the NATIVE options menu's
         // keyboard-bindings tab (ESC -> options -> keyboard), styled and
         // keyboard-navigated like the native rows.  Clicking a row opens the
@@ -230,9 +274,9 @@ namespace EtgMultiplayer
                 if (secondary != null)
                 {
                     secondary.IsVisible = true;
-                    secondary.Text = string.IsNullOrEmpty(multiplayerKeyConflicts[target])
+                    secondary.Text = string.IsNullOrEmpty(keyConflictDisplay.ConflictAt(target))
                         ? MenuText("Esc to cancel; native game bindings stay untouched", "Esc 取消；不会修改游戏原生按键")
-                        : multiplayerKeyConflicts[target];
+                        : keyConflictDisplay.ConflictAt(target);
                 }
             }
             catch (Exception) { }

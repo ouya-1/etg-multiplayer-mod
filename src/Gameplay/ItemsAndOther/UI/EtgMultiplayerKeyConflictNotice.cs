@@ -5,30 +5,23 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal interface IKeyConflictHost
     {
-        private static string MultiplayerKeyLabel(int target)
-        {
-            switch (target)
-            {
-                case 0: return MenuText("Network Panel", "网络面板");
-                case 1: return MenuText("Share Loadout", "装备公开");
-                case 2: return MenuText("Invite Friends", "邀请好友");
-                case 3: return MenuText("Cycle Drop", "切换掉落物");
-                default: return MenuText("Toggle Info Panel", "左侧图鉴开关");
-            }
-        }
+        KeyCode Key(int target);
+        string Label(int target);
+        string Text(string english, string chinese);
+        bool TryInput(PlayerController player, out BraveInput input);
+        float Scale();
+        void Log(string message);
+    }
 
+    internal sealed class KeyConflictDisplayState
+    {
         private static readonly GungeonActions.GungeonActionType[] NativeGameplayActionTypes = BuildNativeGameplayActionTypes();
         private readonly string[] multiplayerKeyConflicts = new string[5];
-        private sealed class KeyConflictDisplayState
-        {
-            public readonly List<string> keyConflictScratchNames = new List<string>(8);
-            public string keyConflictNotice;
-            public GUIStyle keyConflictNoticeStyle;
-        }
-
-        private readonly KeyConflictDisplayState keyConflictDisplay = new KeyConflictDisplayState();
+        private readonly List<string> keyConflictScratchNames = new List<string>(8);
+        private string keyConflictNotice;
+        private GUIStyle keyConflictNoticeStyle;
         private sealed class KeyConflictRescanClockCore
         {
             private float keyConflictScanAt;
@@ -42,6 +35,11 @@ namespace EtgMultiplayer
         private readonly KeyConflictRescanClockCore keyConflictRescanClock = new KeyConflictRescanClockCore();
         private float keyConflictNoticeUntil;
 
+        internal int TargetCount { get { return multiplayerKeyConflicts.Length; } }
+        internal string ConflictAt(int target) { return multiplayerKeyConflicts[target]; }
+        internal bool IsDue(float now) { return keyConflictRescanClock.IsDue(now); }
+        internal void ResetForLanguageChange() { keyConflictRescanClock.ResetForLanguageChange(); }
+
         private static GungeonActions.GungeonActionType[] BuildNativeGameplayActionTypes()
         {
             Array all = Enum.GetValues(typeof(GungeonActions.GungeonActionType));
@@ -52,13 +50,6 @@ namespace EtgMultiplayer
                 if (NativeGameplayAction(type)) list.Add(type);
             }
             return list.ToArray();
-        }
-
-        private KeyCode MultiplayerKey(int target)
-        {
-            return target == 0 ? cfgToggleKey.Value : target == 1 ? cfgShareKey.Value
-                : target == 2 ? cfgInviteKey.Value : target == 3 ? cfgPickupCycleKey.Value
-                : DropInfoToggleKey;
         }
 
         private static bool NativeGameplayAction(GungeonActions.GungeonActionType type)
@@ -76,27 +67,27 @@ namespace EtgMultiplayer
                 || type == GungeonActions.GungeonActionType.SwapDualGuns;
         }
 
-        private static string NativeKeyActionName(GungeonActions.GungeonActionType type, PlayerAction action)
+        private static string NativeKeyActionName(IKeyConflictHost host, GungeonActions.GungeonActionType type, PlayerAction action)
         {
             switch (type)
             {
-                case GungeonActions.GungeonActionType.Interact: return MenuText("Interact", "交互／拾取");
-                case GungeonActions.GungeonActionType.Shoot: return MenuText("Shoot", "射击");
-                case GungeonActions.GungeonActionType.DodgeRoll: return MenuText("Dodge Roll", "翻滚");
-                case GungeonActions.GungeonActionType.Reload: return MenuText("Reload", "换弹");
-                case GungeonActions.GungeonActionType.UseItem: return MenuText("Use Item", "使用道具");
-                case GungeonActions.GungeonActionType.Map: return MenuText("Map", "地图");
-                case GungeonActions.GungeonActionType.Blank: return MenuText("Blank", "空响弹");
-                case GungeonActions.GungeonActionType.Pause: return MenuText("Pause", "暂停");
-                case GungeonActions.GungeonActionType.Left: return MenuText("Move Left", "向左移动");
-                case GungeonActions.GungeonActionType.Right: return MenuText("Move Right", "向右移动");
-                case GungeonActions.GungeonActionType.Up: return MenuText("Move Up", "向上移动");
-                case GungeonActions.GungeonActionType.Down: return MenuText("Move Down", "向下移动");
+                case GungeonActions.GungeonActionType.Interact: return host.Text("Interact", "交互／拾取");
+                case GungeonActions.GungeonActionType.Shoot: return host.Text("Shoot", "射击");
+                case GungeonActions.GungeonActionType.DodgeRoll: return host.Text("Dodge Roll", "翻滚");
+                case GungeonActions.GungeonActionType.Reload: return host.Text("Reload", "换弹");
+                case GungeonActions.GungeonActionType.UseItem: return host.Text("Use Item", "使用道具");
+                case GungeonActions.GungeonActionType.Map: return host.Text("Map", "地图");
+                case GungeonActions.GungeonActionType.Blank: return host.Text("Blank", "空响弹");
+                case GungeonActions.GungeonActionType.Pause: return host.Text("Pause", "暂停");
+                case GungeonActions.GungeonActionType.Left: return host.Text("Move Left", "向左移动");
+                case GungeonActions.GungeonActionType.Right: return host.Text("Move Right", "向右移动");
+                case GungeonActions.GungeonActionType.Up: return host.Text("Move Up", "向上移动");
+                case GungeonActions.GungeonActionType.Down: return host.Text("Move Down", "向下移动");
                 default: return action.Name;
             }
         }
 
-        private void RefreshKeyConflicts()
+        internal void RefreshKeyConflicts(IKeyConflictHost host)
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm != null && gm.IsLoadingLevel)
@@ -108,7 +99,7 @@ namespace EtgMultiplayer
             BraveInput input;
             if (player != null)
             {
-                if (!TryGetBraveInput(player, out input)) input = BraveInput.PlayerlessInstance;
+                if (!host.TryInput(player, out input)) input = BraveInput.PlayerlessInstance;
             }
             else
             {
@@ -117,11 +108,11 @@ namespace EtgMultiplayer
             GungeonActions actions = input != null ? input.ActiveActions : null;
             for (int target = 0; target < multiplayerKeyConflicts.Length; target++)
             {
-                KeyCode key = MultiplayerKey(target);
-                keyConflictDisplay.keyConflictScratchNames.Clear();
+                KeyCode key = host.Key(target);
+                keyConflictScratchNames.Clear();
                 for (int other = 0; other < multiplayerKeyConflicts.Length; other++)
-                    if (other != target && key != KeyCode.None && key == MultiplayerKey(other))
-                        keyConflictDisplay.keyConflictScratchNames.Add(MultiplayerKeyLabel(other));
+                    if (other != target && key != KeyCode.None && key == host.Key(other))
+                        keyConflictScratchNames.Add(host.Label(other));
                 if (actions != null)
                 {
                     for (int t = 0; t < NativeGameplayActionTypes.Length; t++)
@@ -134,56 +125,46 @@ namespace EtgMultiplayer
                         {
                             KeyBindingSource keyboard = bindings[b] as KeyBindingSource;
                             if (keyboard == null || !MultiplayerKeyConflict.Overlaps(keyboard.Control, key)) continue;
-                            keyConflictDisplay.keyConflictScratchNames.Add(NativeKeyActionName(type, action));
+                            keyConflictScratchNames.Add(NativeKeyActionName(host, type, action));
                             break;
                         }
                     }
                 }
-                multiplayerKeyConflicts[target] = keyConflictDisplay.keyConflictScratchNames.Count == 0 ? null
-                    : MenuText(
-                        "Key conflict: " + key + " is bound to [" + MultiplayerKeyLabel(target) + "] and [" + string.Join(", ", keyConflictDisplay.keyConflictScratchNames.ToArray()) + "]",
-                        "快捷键冲突：" + key + " 同时绑定【" + MultiplayerKeyLabel(target) + "】与【" + string.Join("、", keyConflictDisplay.keyConflictScratchNames.ToArray()) + "】");
+                multiplayerKeyConflicts[target] = keyConflictScratchNames.Count == 0 ? null
+                    : host.Text(
+                        "Key conflict: " + key + " is bound to [" + host.Label(target) + "] and [" + string.Join(", ", keyConflictScratchNames.ToArray()) + "]",
+                        "快捷键冲突：" + key + " 同时绑定【" + host.Label(target) + "】与【" + string.Join("、", keyConflictScratchNames.ToArray()) + "】");
             }
             keyConflictRescanClock.ScanCompleted(Time.unscaledTime);
         }
 
-        private void ShowKeyConflict(int target)
+        internal void ShowKeyConflict(IKeyConflictHost host, int target)
         {
             if (target < 0 || target >= multiplayerKeyConflicts.Length || string.IsNullOrEmpty(multiplayerKeyConflicts[target])) return;
-            keyConflictDisplay.keyConflictNotice = multiplayerKeyConflicts[target]
-                + MenuText("\nChange in Options -> Controls (native keys stay untouched)", "\n可在 选项 → 按键设置 中修改（不会自动改键）");
+            keyConflictNotice = multiplayerKeyConflicts[target]
+                + host.Text("\nChange in Options -> Controls (native keys stay untouched)", "\n可在 选项 → 按键设置 中修改（不会自动改键）");
             keyConflictNoticeUntil = Time.unscaledTime + 2f;
-            LogBoth(multiplayerKeyConflicts[target]);
+            host.Log(multiplayerKeyConflicts[target]);
         }
 
-        private void TickKeyConflictNotice()
+        internal void DrawKeyConflictNotice(IKeyConflictHost host)
         {
-            if (keyConflictRescanClock.IsDue(Time.unscaledTime)) RefreshKeyConflicts();
-            if (nativeRebindTarget >= 0 || (multiplayerOptionsMenu != null && multiplayerOptionsMenu.IsVisible)) return;
-            GameManager gm = GameManager.Instance;
-            if (gm == null || gm.IsLoadingLevel || gm.IsPaused || settlementVisible) return;
-            for (int target = 0; target < multiplayerKeyConflicts.Length; target++)
-                if (Input.GetKeyDown(MultiplayerKey(target))) { ShowKeyConflict(target); }
-        }
-
-        private void DrawKeyConflictNotice()
-        {
-            if (string.IsNullOrEmpty(keyConflictDisplay.keyConflictNotice) || Time.unscaledTime >= keyConflictNoticeUntil) return;
+            if (string.IsNullOrEmpty(keyConflictNotice) || Time.unscaledTime >= keyConflictNoticeUntil) return;
             // GUI-only, non-modal and non-interactive. Unscaled lifetime is exactly
             // two seconds even if a conflicting key opens a pause/options panel.
-            if (keyConflictDisplay.keyConflictNoticeStyle == null)
+            if (keyConflictNoticeStyle == null)
             {
-                keyConflictDisplay.keyConflictNoticeStyle = new GUIStyle(GUI.skin.box);
-                keyConflictDisplay.keyConflictNoticeStyle.alignment = TextAnchor.MiddleCenter;
-                keyConflictDisplay.keyConflictNoticeStyle.wordWrap = true;
-                keyConflictDisplay.keyConflictNoticeStyle.normal.textColor = new Color(1f, 0.8f, 0.3f);
+                keyConflictNoticeStyle = new GUIStyle(GUI.skin.box);
+                keyConflictNoticeStyle.alignment = TextAnchor.MiddleCenter;
+                keyConflictNoticeStyle.wordWrap = true;
+                keyConflictNoticeStyle.normal.textColor = new Color(1f, 0.8f, 0.3f);
             }
-            float scale = HudScale();
-            keyConflictDisplay.keyConflictNoticeStyle.fontSize = Mathf.Max(13, Mathf.RoundToInt(15f * scale));
+            float scale = host.Scale();
+            keyConflictNoticeStyle.fontSize = Mathf.Max(13, Mathf.RoundToInt(15f * scale));
             float width = Mathf.Min(800f * scale, Screen.width - 24f);
-            float height = Mathf.Max(64f * scale, keyConflictDisplay.keyConflictNoticeStyle.CalcHeight(new GUIContent(keyConflictDisplay.keyConflictNotice), width) + 16f);
+            float height = Mathf.Max(64f * scale, keyConflictNoticeStyle.CalcHeight(new GUIContent(keyConflictNotice), width) + 16f);
             GUI.Box(new Rect((Screen.width - width) * 0.5f, Screen.height - height - 18f * scale, width, height),
-                keyConflictDisplay.keyConflictNotice, keyConflictDisplay.keyConflictNoticeStyle);
+                keyConflictNotice, keyConflictNoticeStyle);
         }
     }
 }

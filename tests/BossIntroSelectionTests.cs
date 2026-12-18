@@ -73,9 +73,11 @@ public partial class EtgMultiplayerPlugin
     public static EtgMultiplayerPlugin Instance;
     private bool sessionStarted;
     private bool IsClient;
-    private int remoteRoomEntryDepth;
-    private sealed class NativeRoomEntryScope { public bool remote; }
-    private NativeRoomEntryScope activeNativeRoomEntry;
+    private sealed partial class RemoteRoomEntryScopeCore
+    {
+        internal sealed class NativeRoomEntryScope { public bool remote; }
+        internal NativeRoomEntryScope activeNativeRoomEntry;
+    }
     private RoomHandler ownedArrivalRoom;
     private bool BossAssemblyOwnsArrival(RoomHandler room) { return room != null && room == ownedArrivalRoom; }
     private sealed class BossAssembly { public byte phase; public bool introPending; public RoomHandler room; public Component selectedIntro; }
@@ -226,17 +228,17 @@ public partial class EtgMultiplayerPlugin
         Check(!RemoteBossWalkInGuard(root), "room-owned boarding suppresses second native walk-in");
         Check(!RemoteBossWalkInGuard(actorIntro), "actor boarding still suppresses second native walk-in");
         Check(RemoteBossWalkInGuard(new GenericIntroDoer(other)), "unowned room retains native walk-in");
-        Instance.remoteRoomEntryDepth = 1;
+        Instance.networkRoomLedger.EnterRemoteEntry();
         Check(!RemoteBossWalkInGuard(new GenericIntroDoer(other)), "remote entry still suppresses native walk-in");
-        Instance.activeNativeRoomEntry = new NativeRoomEntryScope { remote = false };
+        Instance.remoteRoomEntryScope.activeNativeRoomEntry = new RemoteRoomEntryScopeCore.NativeRoomEntryScope { remote = false };
         Check(RemoteBossWalkInGuard(new GenericIntroDoer(other)), "nested genuine native scope retains unowned walk-in");
         Check(!RemoteBossWalkInGuard(root), "nested genuine native scope still respects owned arrival");
-        Instance.activeNativeRoomEntry.remote = true;
+        Instance.remoteRoomEntryScope.activeNativeRoomEntry.remote = true;
         Check(!RemoteBossWalkInGuard(new GenericIntroDoer(other)), "nested synthetic scope still blocks walk-in");
-        Instance.activeNativeRoomEntry = null;
+        Instance.remoteRoomEntryScope.activeNativeRoomEntry = null;
         Instance.sessionStarted = false;
         Check(RemoteBossWalkInGuard(root), "offline walk-in ignores multiplayer arrival ownership");
-        Instance.sessionStarted = true; Instance.remoteRoomEntryDepth = 0;
+        Instance.sessionStarted = true; Instance.networkRoomLedger.LeaveRemoteEntry();
         Instance.ownedArrivalRoom = null;
         var proxy = new AIActor { ParentRoom = room };
         var gate = new BossAssembly { phase = 2, room = room, selectedIntro = root };

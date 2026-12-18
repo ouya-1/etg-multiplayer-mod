@@ -1,11 +1,117 @@
 #if !ETGM_DIFFICULTY_OFFLINE_TEST
 using System;
 using System.Text;
+using System.Collections.Generic;
+using SubPartView = EtgMultiplayer.EnemySubParts.SubPartView;
+using PendingSubPart = EtgMultiplayer.EnemySubParts.PendingSubPart;
+using ToadieScepterView = EtgMultiplayer.EnemySubParts.ToadieScepterView;
 
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // Keep the census root and the real-play diagnostic fields on the plugin.
+        internal sealed class EnemySubPartsState
+        {
+            internal readonly Dictionary<int, SubPartView> enemySubPartViews = new Dictionary<int, SubPartView>();
+            internal readonly Dictionary<long, PendingSubPart> enemySubPartsPending = new Dictionary<long, PendingSubPart>();
+            internal readonly Dictionary<long, uint> enemySubPartsAppliedSeq = new Dictionary<long, uint>();
+            // #77 part 2 的三张独立表：**绝不**复用 (id<<1)|part 的既有键（part=2 会与 id+1 的 part=0 撞键）。
+            internal readonly Dictionary<int, ToadieScepterView> toadieScepterViews =
+                new Dictionary<int, ToadieScepterView>();
+            internal readonly Dictionary<int, PendingSubPart> toadieScepterPending =
+                new Dictionary<int, PendingSubPart>();
+            internal readonly Dictionary<int, uint> toadieScepterAppliedSeq = new Dictionary<int, uint>();
+            internal readonly List<EnemySubPartsWire.Record> enemySubPartsBatch = new List<EnemySubPartsWire.Record>();
+            internal readonly EnemySubPartsWire.Record enemySubPartsScratch = new EnemySubPartsWire.Record();
+            internal readonly List<int> enemySubPartsScratchIds = new List<int>();
+            internal readonly List<long> enemySubPartsScratchKeys = new List<long>();
+            internal readonly List<int> enemySubPartsScratchKeysToadie = new List<int>();
+            internal float enemySubPartsLastSample;
+            internal float enemySubPartsPendingTimer;
+            internal float enemySubPartsLogTimer;
+            internal int enemySubPartsQueued;
+            internal long toadieSceptersSent, toadieSceptersApplied, toadieSceptersStopped;
+            internal long toadieSceptersDetached, toadieSceptersStale, toadieSceptersClipMissing;
+            internal long enemySubPartsLogLines;
+        }
+
+        private readonly EnemySubPartsState partsState = new EnemySubPartsState();
+        private long enemySubPartsSentRecords, enemySubPartsReceived, enemySubPartsApplied;
+        private long enemySubPartsInvalid, enemySubPartsStaleSeq, enemySubPartsMissing;
+        private long enemySubPartsClipMissing, enemySubPartsAnimatorEnabled, enemySubPartsShadowApplied;
+        private long enemySubPartsSpriteMismatch, enemySubPartsPendingDropped, enemySubPartsResolveFailed;
+
+        private EnemySubParts enemySubParts;
+        private EnemySubParts SubParts
+        {
+            get { return enemySubParts ?? (enemySubParts = new EnemySubParts(new EnemySubPartsPort(this), partsState)); }
+        }
+
+        private void BroadcastEnemySubParts() { SubParts.BroadcastEnemySubParts(); }
+        private void HandleEnemySubParts(byte[] data) { SubParts.HandleEnemySubParts(data); }
+        private void TickEnemySubParts(float dt) { SubParts.TickEnemySubParts(dt); }
+        private void ClearEnemySubPartsState() { SubParts.ClearEnemySubPartsState(); }
+        private static void HideTerminalMuleShadow(EnemyState state) { EnemySubParts.HideTerminalMuleShadow(state.guid, state.actor); }
+
+        internal sealed class EnemySubPartsPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal EnemySubPartsPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal bool SessionStarted { get { return owner.sessionStarted; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal int HostFloor { get { return owner.hostFloorCounter; } }
+            internal int Count { get { return owner.enemyStates.Count; } }
+            internal bool Contains(int id) { return owner.enemyStates.ContainsKey(id); }
+            internal bool Send(byte[] packet) { return owner.BroadcastWorldPacket(packet); }
+            internal void Log(string value) { owner.LogBoth(value); }
+            internal static bool Newer(uint seq, uint previous) { return IsEnemySampleNewer(seq, previous); }
+
+            internal void SampleEnemies(EnemySubParts parts)
+            {
+                foreach (KeyValuePair<int, EnemyState> kv in owner.enemyStates)
+                {
+                    EnemyState state = kv.Value;
+                    if (state != null && state.actor != null) parts.SampleEnemy(kv.Key, state.actor, state.guid, state.floor);
+                }
+            }
+
+            internal AIActor Actor(int id, out string guid)
+            {
+                EnemyState state;
+                if (owner.enemyStates.TryGetValue(id, out state) && state != null) { guid = state.guid; return state.actor; }
+                guid = null;
+                return null;
+            }
+
+            internal bool TryShadow(int id, out AIActor actor, out bool visible)
+            {
+                EnemyState state;
+                if (owner.enemyStates.TryGetValue(id, out state))
+                {
+                    actor = state.actor;
+                    visible = state.hasSampleSeq && !state.inactive && !state.gone && !state.clientTerminal;
+                    return true;
+                }
+                actor = null;
+                visible = false;
+                return false;
+            }
+
+            internal long enemySubPartsSentRecords { get { return owner.enemySubPartsSentRecords; } set { owner.enemySubPartsSentRecords = value; } }
+            internal long enemySubPartsReceived { get { return owner.enemySubPartsReceived; } set { owner.enemySubPartsReceived = value; } }
+            internal long enemySubPartsApplied { get { return owner.enemySubPartsApplied; } set { owner.enemySubPartsApplied = value; } }
+            internal long enemySubPartsInvalid { get { return owner.enemySubPartsInvalid; } set { owner.enemySubPartsInvalid = value; } }
+            internal long enemySubPartsStaleSeq { get { return owner.enemySubPartsStaleSeq; } set { owner.enemySubPartsStaleSeq = value; } }
+            internal long enemySubPartsMissing { get { return owner.enemySubPartsMissing; } set { owner.enemySubPartsMissing = value; } }
+            internal long enemySubPartsClipMissing { get { return owner.enemySubPartsClipMissing; } set { owner.enemySubPartsClipMissing = value; } }
+            internal long enemySubPartsAnimatorEnabled { get { return owner.enemySubPartsAnimatorEnabled; } set { owner.enemySubPartsAnimatorEnabled = value; } }
+            internal long enemySubPartsShadowApplied { get { return owner.enemySubPartsShadowApplied; } set { owner.enemySubPartsShadowApplied = value; } }
+            internal long enemySubPartsSpriteMismatch { get { return owner.enemySubPartsSpriteMismatch; } set { owner.enemySubPartsSpriteMismatch = value; } }
+            internal long enemySubPartsPendingDropped { get { return owner.enemySubPartsPendingDropped; } set { owner.enemySubPartsPendingDropped = value; } }
+            internal long enemySubPartsResolveFailed { get { return owner.enemySubPartsResolveFailed; } set { owner.enemySubPartsResolveFailed = value; } }
+        }
+
         private long runStatsDispatchReached, hwpStatsEntered;
 
         private readonly EtgMultiplayerGoopIngressCountersCore goopIngressCounters = new EtgMultiplayerGoopIngressCountersCore();

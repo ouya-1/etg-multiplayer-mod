@@ -183,7 +183,7 @@ public class AIBulletBank {
 class ForgeHammerController {}
 class BossStatuesController { public AIBulletBank bulletBank; }
 namespace EtgMultiplayer {
-public partial class EtgMultiplayerPlugin {
+public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
     static int checks;
     static void Check(bool ok,string label){checks++; if(!ok) throw new Exception(label);}
     static EtgMultiplayerPlugin Instance;
@@ -242,6 +242,8 @@ public partial class EtgMultiplayerPlugin {
     One $visibility '^    private Color SlotOutlineColor\(int slot\).*?^    \}'
     One $present '^        private const float HurtBlinkInterval = [^;]+;'
     Methods $present ApplyPresentation
+    One (Unit 'EtgMultiplayerNames.cs') '^        private readonly PlayerOutlines playerOutlines = .*?^        private string DescribeOutlines\(\) [^\r\n]+'
+    'long OutlineCounter(string name){const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;object state=typeof(PlayerOutlines).GetField("outlinesDisplayState",flags).GetValue(playerOutlines);return (long)state.GetType().GetField(name,flags).GetValue(state);}'
     One $present '^        private sealed class PlayerOutlineColdFrameMarkerCore\b.*?^        \}'
     One $present '^        private readonly PlayerOutlineColdFrameMarkerCore playerOutlineColdFrameMarker = [^;]+;'
     'void BindHighlights(){'
@@ -588,7 +590,7 @@ public partial class EtgMultiplayerPlugin {
             EnsureRemoteOutline(1,missing,0); EnsureRemoteOutline(2,eevee,(byte)PlayableCharacters.Eevee);
         }
         SpriteOutlineManager.unavailable=false;
-        Check(SpriteOutlineManager.adds==adds+1 && outlinesDisplayState.outlineEeveeSkipped==1 && outlinesDisplayState.outlineUnavailable==1,"negative caching");
+        Check(SpriteOutlineManager.adds==adds+1 && OutlineCounter("outlineEeveeSkipped")==1 && OutlineCounter("outlineUnavailable")==1,"negative caching");
         player.sprite=new tk2dBaseSprite();
         for(int i=0;i<100;i++)TickLocalOutline();
         Check(player.sprite.transform.finds==1,"local missing cached");
@@ -615,10 +617,23 @@ public partial class EtgMultiplayerPlugin {
             cfgHighlightTeammates.Value=false; EnsureRemoteOutline(0,normal,0);cfgHighlightTeammates.Value=true;
         }
         long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
-        Check(native.writes==1 && outlineCreated==1 && outlinesDisplayState.outlineEeveeSkipped==1 && outlinesDisplayState.outlineUnavailable==1,"warm path not bypassed");
+        Check(native.writes==1 && outlineCreated==1 && OutlineCounter("outlineEeveeSkipped")==1 && OutlineCounter("outlineUnavailable")==1,"warm path not bypassed");
         return bytes;
     }
+    static void VerifyOutlineProbe(){
+        var a=new EtgMultiplayerPlugin(); var b=new EtgMultiplayerPlugin();
+        const System.Reflection.BindingFlags hidden=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
+        foreach(string name in new string[]{"outlineCreated","outlineSpritesLive","outlineCpuMs","outlineCpuCount","outlineCpuCursor","outlineFrames","outlineColdFrames"})
+            Check(typeof(EtgMultiplayerPlugin).GetProperty(name,hidden).GetValue(a,null)!=null,"probe: "+name);
+        for(int i=0;i<513;i++) a.RecordOutlineCpu(i==512?.3f:.1f,true);
+        a.RecordOutlineCpu(5f,false);
+        Check(a.outlineFrames==514 && a.outlineColdFrames==1 && a.outlineCpuCount==512 && a.outlineCpuCursor==1,"warm wrap / cold excluded");
+        Check(a.outlineCpuMs.Length==512 && a.outlineCpuMs[0]==.3f && a.outlineCpuMs[1]==.1f && b.outlineFrames==0 && b.outlineCpuMs!=a.outlineCpuMs,"ring order and independent owner");
+        string diag=(string)typeof(EtgMultiplayerPlugin).GetMethod("DescribeOutlines",hidden).Invoke(a,null);
+        Check(diag.Contains("cpu=warm512:514:over1<=p95budget:overAll2<=5pct:cold1"),"diagnostic reflection");
+    }
     public static string Run(){
+        VerifyOutlineProbe();
         Check(BirthGroupPolicyTests.Main(new string[0])==0,"birth policy");
         new EtgMultiplayerPlugin().ComponentCache();
         new EtgMultiplayerPlugin().BirthAndCommit();

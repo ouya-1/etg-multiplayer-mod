@@ -46,7 +46,8 @@ $fixture = @'
     static class Time { public const int frameCount = 9; }
     static class BraveTime { public const float ScaledTimeSinceStartup = 1f; }
     bool IsClient = true, sessionStarted = true, fail;
-    int explosionSoundErrors, visits;
+    long explosionSoundErrors;
+    int visits;
     string trace = "";
     bool CanCreateEnemyDummies() {
         visits++;
@@ -104,10 +105,18 @@ foreach ($variant in 'Before','After') {
     $code += "`nclass $variant {`n" + $fixture + "`n"
     $fields = @('explosionViews')
     if ($variant -eq 'After') { $fields += 'explosionViewIdsScratch' }
+    $storage = if ($variant -eq 'Before') { $source } else {
+        [IO.File]::ReadAllText((Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerNativeExplosionCapture.cs'))
+    }
     foreach ($field in $fields) {
-        $line = @($source -split '\r?\n' | Where-Object { $_ -cmatch "^        private .* $field( = .*|);" })
+        $line = @($storage -split '\r?\n' | Where-Object { $_ -cmatch "^        private .* $field( = .*|);" })
         if ($line.Count -ne 1) { throw "Missing or ambiguous $field" }
-        $code += $line[0] + "`n"
+        $declaration = if ($variant -eq 'After') { $line[0].Replace('EnemyExplosionVisuals.ExplosionView','ExplosionView') } else { $line[0] }
+        $code += $declaration + "`n"
+    }
+    if ($variant -eq 'After') {
+        $code += 'After host { get { return this; } } bool SessionStarted { get { return sessionStarted; } }
+            void PresentNativeExplosionDefaultSound(ExplosionView view, ref long errors) { PresentNativeExplosionDefaultSound(view); }'
     }
     # Extract the actual sweep after pending drain; stand in for Unity room lookup.
     $start = $source.IndexOf('if (explosionViews.Count == 0) return;')

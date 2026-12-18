@@ -19,8 +19,23 @@ using UnityEngine;
 // SpriteChanged handler; what runs per frame is the visibility application below).
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class PlayerOutlines
     {
+        internal interface IView
+        {
+            bool HighlightTeammates { get; }
+            void MarkCold();
+            void LogOutlineError(string message);
+        }
+
+        internal long Created { get { return outlineCreated; } }
+        internal int Live { get { return outlineSpritesLive; } }
+        internal float[] Samples { get { return outlineCpuMs; } }
+        internal int SampleCount { get { return outlinesDisplayState.outlineCpuCount; } }
+        internal int Cursor { get { return outlinesDisplayState.outlineCpuCursor; } }
+        internal long Frames { get { return outlinesDisplayState.outlineFrames; } }
+        internal long ColdFrames { get { return outlinesDisplayState.outlineColdFrames; } }
+
         // A missing/unsupported child is also a cached result for this body.
         private struct OutlineBinding
         {
@@ -40,7 +55,7 @@ namespace EtgMultiplayer
 
         private sealed class OutlinesDisplayState
         {
-            internal readonly OutlineBinding[] remoteOutlines = new OutlineBinding[MaxPeers + 1];
+            internal readonly OutlineBinding[] remoteOutlines = new OutlineBinding[EtgMultiplayerPlugin.MaxPeers + 1];
             internal OutlineBinding localOutline;
             internal PlayerController localOutlineOwner;
             internal Color localOutlineOriginal;
@@ -83,12 +98,12 @@ namespace EtgMultiplayer
             // 同一套），描边只是把它按 OutlineLuminance 调暗。以前这里按 `Clamp(slot - 1, 0, 2)`
             // 取 GhostColors——槽位 0（主机）会被夹到槽位 1 的颜色，在客户端上主机与 P2 的描边同色，
             // 四个角色站在一起时无法区分（2026-09-17 新判据实测：C/D 端读到重复色，A/B 端三色互异）。
-            Color baseColor = SlotColor(slot);
+            Color baseColor = EtgMultiplayerPlugin.SlotColor(slot);
             return new Color(baseColor.r * OutlineLuminance, baseColor.g * OutlineLuminance,
                 baseColor.b * OutlineLuminance, 1f);
         }
 
-        private void RecordOutlineCpu(float ms, bool warm)
+        internal void RecordOutlineCpu(float ms, bool warm)
         {
             outlinesDisplayState.outlineFrames++;
             if (ms > OutlineCpuBudgetMs) outlinesDisplayState.outlineCpuOverAll++;
@@ -114,17 +129,13 @@ namespace EtgMultiplayer
 
         // Borrow only the native NORMAL child. Never enable the local body or
         // touch its shader, shared atlas, or Eevee's four directional outlines.
-        private void TickLocalOutline()
+        internal void TickLocalOutline(IView view, PlayerController player, int slot, int colorId)
         {
-            bool client = IsClient;
-            PlayerController player = cfgHighlightSelf != null && cfgHighlightSelf.Value
-                && (client ? mySlot > 0 && link == LinkState.Connected : hosting)
-                && GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             tk2dBaseSprite body = player != null && player.characterIdentity != PlayableCharacters.Eevee
                 ? player.sprite : null;
             if (body == null || outlinesDisplayState.localOutlineOwner != player || outlinesDisplayState.localOutline.body != body)
             {
-                RestoreLocalOutline();
+                RestoreLocalOutline(colorId);
                 if (body == null) return;
                 outlinesDisplayState.localOutlineOwner = player;
                 outlinesDisplayState.localOutline.body = body;
@@ -135,11 +146,10 @@ namespace EtgMultiplayer
             if (LocalOutlineInHitFlash(player)) { outlinesDisplayState.localOutlineFlashing = true; return; }
             bool afterFlash = outlinesDisplayState.localOutlineFlashing;
             outlinesDisplayState.localOutlineFlashing = false;
-            int slot = client ? mySlot : 0;
             if (outlinesDisplayState.localOutline.sprite != null && outlinesDisplayState.localOutline.sprite.transform.parent == body.transform)
             {
                 if (!outlinesDisplayState.localOutline.Matches()) return; // material replaced by another effect
-                Color current = outlinesDisplayState.localOutline.material.GetColor(RemoteOverrideColorId);
+                Color current = outlinesDisplayState.localOutline.material.GetColor(colorId);
                 if (current == outlinesDisplayState.localOutline.color && slot == outlinesDisplayState.localOutlineSlot) return;
                 if (current != outlinesDisplayState.localOutline.color && !(afterFlash && current == outlinesDisplayState.localOutlineOriginal)) return;
             }
@@ -157,35 +167,35 @@ namespace EtgMultiplayer
                 Renderer renderer = child.renderer;
                 Material material = renderer != null ? renderer.sharedMaterial : null;
                 if (material == null || material.shader == null || material.shader.name != "Brave/Internal/SinglePassOutline"
-                    || !material.HasProperty(RemoteOverrideColorId)) return;
-                Color original = material.GetColor(RemoteOverrideColorId);
+                    || !material.HasProperty(colorId)) return;
+                Color original = material.GetColor(colorId);
                 if (original != player.outlineColor) return;
                 outlinesDisplayState.localOutline.sprite = child;
                 outlinesDisplayState.localOutline.renderer = renderer;
                 outlinesDisplayState.localOutline.material = material;
                 outlinesDisplayState.localOutline.shader = material.shader;
                 outlinesDisplayState.localOutlineOriginal = original;
-                playerOutlineColdFrameMarker.Mark();
+                view.MarkCold();
             }
             outlinesDisplayState.localOutlineSlot = slot;
             outlinesDisplayState.localOutline.color = OutlineColorForSlot(slot);
-            outlinesDisplayState.localOutline.material.SetColor(RemoteOverrideColorId, outlinesDisplayState.localOutline.color);
+            outlinesDisplayState.localOutline.material.SetColor(colorId, outlinesDisplayState.localOutline.color);
             // EndFlashOnHit may replay sourceColors even after the white phase.
             if (player.healthHaver != null)
                 player.healthHaver.UpdateCachedOutlineColor(outlinesDisplayState.localOutline.material, outlinesDisplayState.localOutline.color);
         }
 
-        private void RestoreLocalOutline()
+        internal void RestoreLocalOutline(int colorId)
         {
             if (ReferenceEquals(outlinesDisplayState.localOutlineOwner, null)) return;
             if (outlinesDisplayState.localOutline.Matches())
             {
                 bool flashing = outlinesDisplayState.localOutlineOwner != null && LocalOutlineInHitFlash(outlinesDisplayState.localOutlineOwner);
-                if (flashing || outlinesDisplayState.localOutline.material.GetColor(RemoteOverrideColorId) == outlinesDisplayState.localOutline.color)
+                if (flashing || outlinesDisplayState.localOutline.material.GetColor(colorId) == outlinesDisplayState.localOutline.color)
                 {
                     if (outlinesDisplayState.localOutlineOwner != null && outlinesDisplayState.localOutlineOwner.healthHaver != null)
                         outlinesDisplayState.localOutlineOwner.healthHaver.UpdateCachedOutlineColor(outlinesDisplayState.localOutline.material, outlinesDisplayState.localOutlineOriginal);
-                    if (!flashing) outlinesDisplayState.localOutline.material.SetColor(RemoteOverrideColorId, outlinesDisplayState.localOutlineOriginal);
+                    if (!flashing) outlinesDisplayState.localOutline.material.SetColor(colorId, outlinesDisplayState.localOutlineOriginal);
                 }
             }
             outlinesDisplayState.localOutlineOwner = null;
@@ -193,12 +203,7 @@ namespace EtgMultiplayer
             outlinesDisplayState.localOutlineFlashing = false;
         }
 
-        private bool HighlightTeammates
-        {
-            get { return cfgHighlightTeammates == null || cfgHighlightTeammates.Value; }
-        }
-
-        private void EnsureRemoteOutline(int slot, tk2dBaseSprite body, byte character)
+        internal void EnsureRemoteOutline(IView view, int slot, tk2dBaseSprite body, byte character)
         {
             OutlineBinding old = outlinesDisplayState.remoteOutlines[slot];
             if (!ReferenceEquals(old.body, null))
@@ -213,12 +218,12 @@ namespace EtgMultiplayer
                 else outlinesDisplayState.outlineRebinds++;
                 ReleaseRemoteOutline(slot, "body-rebuilt", false);
             }
-            if (body == null || !HighlightTeammates) return;
+            if (body == null || !view.HighlightTeammates) return;
             outlinesDisplayState.remoteOutlines[slot].body = body;
             if (character == (byte)PlayableCharacters.Eevee) { outlinesDisplayState.outlineEeveeSkipped++; return; }
             // Native Add removes any existing outline first. Do not take one over.
             if (FindOutlineChild(body) != null) { outlinesDisplayState.outlineForeignSkipped++; return; }
-            playerOutlineColdFrameMarker.Mark();
+            view.MarkCold();
             long start = Stopwatch.GetTimestamp();
             try
             {
@@ -240,7 +245,7 @@ namespace EtgMultiplayer
             catch (Exception e)
             {
                 outlinesDisplayState.outlineUnavailable++;
-                LogBoth("outline for slot " + slot + " failed: " + e.Message);
+                view.LogOutlineError("outline for slot " + slot + " failed: " + e.Message);
             }
             float elapsed = (float)((Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency);
             if (elapsed > outlinesDisplayState.outlineCreateWorstMs) outlinesDisplayState.outlineCreateWorstMs = elapsed;
@@ -257,7 +262,7 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private void SetRemoteOutlineVisible(int slot, bool value)
+        internal void SetRemoteOutlineVisible(int slot, bool value)
         {
             OutlineBinding binding = outlinesDisplayState.remoteOutlines[slot];
             if (!binding.Matches() || binding.renderer.enabled == value) return;
@@ -265,7 +270,7 @@ namespace EtgMultiplayer
             outlinesDisplayState.outlineToggles++;
         }
 
-        private void ReleaseRemoteOutline(int slot, string reason, bool count)
+        internal void ReleaseRemoteOutline(int slot, string reason, bool count)
         {
             // Orphan cleanup can pass a ghost key after its slot mapping was lost.
             if ((uint)slot >= (uint)outlinesDisplayState.remoteOutlines.Length) return;
@@ -284,7 +289,7 @@ namespace EtgMultiplayer
             if (count) outlinesDisplayState.outlineReleased++;
         }
 
-        private string DescribeOutlines()
+        internal string DescribeOutlines()
         {
             int over = 0;
             int sampled = outlinesDisplayState.outlineCpuCount == 0 ? 1 : outlinesDisplayState.outlineCpuCount;

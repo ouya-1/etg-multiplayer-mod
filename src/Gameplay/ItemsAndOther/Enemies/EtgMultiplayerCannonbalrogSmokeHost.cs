@@ -4,8 +4,44 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : CannonbalrogSmokeTransport.IHost
     {
+        // CacheCensus enumerates this exact nested holder and its real dictionary.
+        private sealed class CannonbalrogSmokeTransportState
+        {
+            internal readonly Dictionary<ushort, CannonbalrogSmokeTransport.CannonbalrogSmokeStream> cannonbalrogSmokeStreams =
+                new Dictionary<ushort, CannonbalrogSmokeTransport.CannonbalrogSmokeStream>();
+            internal readonly CannonbalrogSmokeTransport Receiver;
+            internal CannonbalrogSmokeTransportState()
+            {
+                Receiver = new CannonbalrogSmokeTransport(cannonbalrogSmokeStreams);
+            }
+        }
+
+        private readonly CannonbalrogSmokeTransportState cannonbalrogSmokeTransportState = new CannonbalrogSmokeTransportState();
+        private CannonbalrogSmokeTransport cannonbalrogSmokeTransport { get { return cannonbalrogSmokeTransportState.Receiver; } }
+
+        bool CannonbalrogSmokeTransport.IHost.IsClient { get { return IsClient; } }
+        bool CannonbalrogSmokeTransport.IHost.SessionStarted { get { return sessionStarted; } }
+        int CannonbalrogSmokeTransport.IHost.MyFloor { get { return myFloor; } }
+        bool CannonbalrogSmokeTransport.IHost.CanCreateEnemyDummies() { return CanCreateEnemyDummies(); }
+        bool CannonbalrogSmokeTransport.IHost.IsEnemyTombstoned(ushort id) { return IsEnemyTombstoned(id); }
+        AIActor CannonbalrogSmokeTransport.IHost.ResolveTemplate() { return ResolveEnemyResourcePrefab(CannonbalrogSmokeResources.Guid) as AIActor; }
+        void CannonbalrogSmokeTransport.IHost.LogBoth(string message) { LogBoth(message); }
+
+        bool CannonbalrogSmokeTransport.IHost.TryGetReplica(ushort id, out CannonbalrogSmokeTransport.Replica replica)
+        {
+            EnemyState state;
+            bool found = enemyStates.TryGetValue(id, out state);
+            replica = state == null ? new CannonbalrogSmokeTransport.Replica()
+                : new CannonbalrogSmokeTransport.Replica(state.actor, state.floor, state.net);
+            return found;
+        }
+
+        private void HandleCannonbalrogSmoke(byte[] data) { cannonbalrogSmokeTransport.HandleCannonbalrogSmoke(this, ProtocolRevision, data); }
+        private void TickCannonbalrogSmokeStreams() { cannonbalrogSmokeTransport.TickCannonbalrogSmokeStreams(this); }
+        private void ClearCannonbalrogSmokeStreams() { cannonbalrogSmokeTransport.ClearCannonbalrogSmokeStreams(); }
+
         private sealed class CannonbalrogSmokeHostState
         {
             public readonly CannonbalrogSmokeSender cannonbalrogSmokeSender = new CannonbalrogSmokeSender();

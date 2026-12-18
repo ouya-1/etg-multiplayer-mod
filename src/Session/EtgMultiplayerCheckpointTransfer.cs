@@ -503,6 +503,93 @@ namespace EtgMultiplayer
                     peer.processIdentity, null, 0, host.floor.cloneSlot), peer.handle);
         }
 
+        private static void ValidateNpcCheckpoint(CheckpointPlayer player, uint epoch, int destinationFloor)
+        {
+            RequireRecovery(player != null && epoch != 0 && destinationFloor > 0
+                && destinationFloor <= ushort.MaxValue, "Invalid NPC checkpoint context.");
+            ValidateNpcContributionInventory(player.npcContributions, player.identity, player.inventory);
+            NpcTradeCodec.ValidateOwner(player.npcTransactions, player.identity, epoch, destinationFloor - 1);
+            foreach (NpcContribution record in player.npcContributions)
+                RequireRecovery(NpcCheckpointTrades.InSnapshot(record.epoch, record.floor, epoch, destinationFloor),
+                    "NPC contribution is outside the checkpoint snapshot.");
+        }
+
+        private static bool NpcCheckpointMatches(CheckpointPlayer player, Guid participant,
+            byte slot, uint epoch, int destinationFloor)
+        {
+            if (player == null || player.identity != participant || player.slot != slot) return false;
+            try { ValidateNpcCheckpoint(player, epoch, destinationFloor); return true; }
+            catch (System.IO.InvalidDataException) { return false; }
+        }
+
+        private static void RebaseNpcCheckpoint(HostCheckpoint checkpoint, uint epoch)
+        {
+            RequireRecovery(epoch != 0, "Invalid NPC continuation epoch.");
+            // Validate and copy the complete roster before changing any record. Original IDs,
+            // operations and origin epochs remain evidence, never authority in the new world.
+            Dictionary<CheckpointPlayer, byte[]> trades = new Dictionary<CheckpointPlayer, byte[]>();
+            List<NpcTrade> authority = NpcTradeCodec.DecodeOptional(checkpoint.npcTransactions);
+            ValidateNpcTradeCheckpoint(checkpoint);
+            Dictionary<CheckpointPlayer, List<NpcContribution>> copies =
+                new Dictionary<CheckpointPlayer, List<NpcContribution>>();
+            foreach (CheckpointPlayer player in checkpoint.players.Values)
+            {
+                ValidateNpcCheckpoint(player, checkpoint.epoch, checkpoint.floor.generation);
+                List<NpcContribution> records = new List<NpcContribution>();
+                foreach (NpcContribution source in player.npcContributions)
+                {
+                    NpcContribution copy = CopyNpcContribution(source);
+                    copy.epoch = epoch;
+                    records.Add(copy);
+                }
+                copies.Add(player, records);
+                List<NpcTrade> local = NpcTradeCodec.DecodeOptional(player.npcTransactions);
+                trades.Add(player, NpcCheckpointTrades.Rebase(local, epoch));
+            }
+            byte[] authorityBytes = NpcCheckpointTrades.Rebase(authority, epoch);
+            foreach (KeyValuePair<CheckpointPlayer, List<NpcContribution>> pair in copies)
+            {
+                pair.Key.npcContributions.Clear();
+                pair.Key.npcContributions.AddRange(pair.Value);
+                pair.Key.npcTransactions = trades[pair.Key];
+                if (pair.Key.crest != null)
+                    foreach (CrestOfferingFrame frame in pair.Key.crest.transactions) frame.epoch = epoch;
+            }
+            checkpoint.npcTransactions = authorityBytes;
+        }
+
+        private static bool HarmlessUnreservedNpcTrade(NpcTrade trade)
+        {
+            return NpcCheckpointTrades.HarmlessUnreserved(trade);
+        }
+
+        private static void ValidateNpcTradeCheckpoint(HostCheckpoint checkpoint)
+        {
+            RequireRecovery(checkpoint != null && checkpoint.floor != null, "Missing NPC checkpoint authority.");
+            List<NpcTrade> authority = NpcCheckpointTrades.ReadAuthority(checkpoint.npcTransactions,
+                checkpoint.host, checkpoint.incomeBranch, checkpoint.epoch, checkpoint.floor.generation);
+            foreach (CheckpointPlayer player in checkpoint.players.Values)
+                NpcCheckpointTrades.ValidateRecipient(authority, player.npcTransactions);
+        }
+
+        private void ValidateNpcCheckpointRestore(CheckpointPlayer player)
+        {
+            RequireRecovery(player.identity == participantId
+                && player.slot == (IsClient ? mySlot : (byte)0), "NPC checkpoint restore has the wrong participant.");
+            foreach (NpcContribution record in player.npcContributions)
+                RequireRecovery(record.epoch == sessionEpoch, "NPC checkpoint restore has the wrong epoch.");
+            ValidateNpcContributionInventory(player.npcContributions, player.identity, player.inventory);
+        }
+
+        private void RestoreNpcCheckpoint(CheckpointPlayer player)
+        {
+            ValidateNpcCheckpointRestore(player);
+            RestoreNpcContributionRecords(player.npcContributions);
+            RestoreNpcTradeCheckpoint(player);
+        }
+
+        partial void RestoreNpcTradeCheckpoint(CheckpointPlayer player);
+
         private void CancelCheckpointTransactions()
         {
             HostCheckpointBarrier barrier = hostCheckpointBarrier;

@@ -265,6 +265,25 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private static bool remoteRoomEntryPhysicsReady;
+        private readonly RemoteRoomEntryScopeCore remoteRoomEntryScope = new RemoteRoomEntryScopeCore();
+
+        private void InvokeRemoteRoomEntered(RoomHandler room, PlayerController player)
+        {
+            remoteRoomEntryScope.InvokeRemoteRoomEntered(room, player, NativeRoomEntered, networkRoomLedger, remoteRoomEntryPhysicsReady);
+        }
+
+        private bool IsSyntheticRemoteRoomEvent()
+        {
+            return remoteRoomEntryScope.IsSyntheticRemoteRoomEvent(networkRoomLedger);
+        }
+
+        public static bool ShouldSkipRemoteRoomEntryPhysics(RoomHandler room, PlayerController player)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin != null && plugin.remoteRoomEntryScope.ShouldSkipPhysics(room, player);
+        }
+
         public static bool NpcSyntheticRoomEventPrefix()
         {
             EtgMultiplayerPlugin plugin = Instance;

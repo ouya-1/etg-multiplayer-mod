@@ -41,6 +41,48 @@ function Project($plugin, $state) {
         if ($member.Identifier.Text -cin $methods) { $member.ToString() }
     }
 }
+# Reassemble the original logical member view from the actual W7 holder and
+# mirror. Exact substitutions only: a change in a guard or operand still fails.
+function Read-PartsProjection($text) {
+    $ingress = Read-Plugin ([IO.File]::ReadAllText((Join-Path $root 'src/Networking/EtgMultiplayerModProtocolIngress.cs')))
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text,$options)
+    $core = $tree.GetRoot().Members.Members
+    if ($core.Identifier.Text -cne 'EnemySubParts' -or $core.Modifiers.ToString() -cne 'internal sealed') { throw 'Wrong mirror type' }
+    $holder = $ingress.Members | Where-Object { $_.Identifier.Text -ceq 'EnemySubPartsState' }
+    if ($holder.Modifiers.ToString() -cne 'internal sealed') { throw 'Wrong census holder' }
+    $portType = $ingress.Members | Where-Object { $_.Identifier.Text -ceq 'EnemySubPartsPort' }
+    $visitor = $portType.Members | Where-Object { $_.Identifier.Text -ceq 'SampleEnemies' }
+    $realFields = @(Fields $ingress | Where-Object { $_.Declaration.Variables[0].Identifier.Text -cmatch '^(partsState$|enemySubParts[A-Z])' })
+    $pieces = @()
+    foreach ($m in $core.Members) {
+        if ($m.Identifier.Text -ceq 'SampleEnemy' -or $m -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax]) { continue }
+        if ($m.Declaration.Variables.Identifier.Text -contains 'port') { continue }
+        if ($m.Declaration.Variables.Identifier.Text -contains 'partsState') {
+            $pieces += $holder.ToString().Replace('internal sealed class','private sealed class')
+            $pieces += $realFields | ForEach-Object ToString
+            continue
+        }
+        $t = $m.ToString().Replace('internal ','private ').Replace('port.SessionStarted','sessionStarted').Replace('port.IsClient','IsClient').Replace('port.Count','enemyStates.Count').Replace('port.Contains(','enemyStates.ContainsKey(').Replace('port.Send(','BroadcastWorldPacket(').Replace('port.Log(','LogBoth(').Replace('EtgMultiplayerPlugin.EnemySubPartsPort.Newer(','IsEnemySampleNewer(').Replace('WireProtocol.Revision','ProtocolRevision').Replace('port.enemySubParts','enemySubParts')
+        if ($m.Identifier.Text -ceq 'BroadcastEnemySubParts') {
+            $sampler = $core.Members | Where-Object { $_.Identifier.Text -ceq 'SampleEnemy' }
+            $b = ($sampler.Body.Statements | ForEach-Object ToString) -join [Environment]::NewLine
+            $b = $b.Replace('port.HostFloor','hostFloorCounter').Replace('port.enemySubPartsMissing','enemySubPartsMissing') -creplace '\bid\b','kv.Key' -creplace '\bactor\b','state.actor' -creplace '\bguid\b','state.guid' -creplace '\bfloor\b','state.floor' -creplace 'return;','continue;'
+            $enumeration = $visitor.Body.Statements[0].ToString().Replace('owner.enemyStates','enemyStates')
+            $visit = 'if (state != null && state.actor != null) parts.SampleEnemy(kv.Key, state.actor, state.guid, state.floor);'
+            if ($visitor.Body.Statements.Count -ne 1 -or !$enumeration.Contains($visit)) { throw 'Enemy enumeration adapter drift' }
+            $t = $t.Replace('port.SampleEnemies(this);',$enumeration.Replace($visit,"if (state == null || state.actor == null) continue; $b"))
+        }
+        if ($m.Identifier.Text -ceq 'HideTerminalMuleShadow') { $t=$t.Replace('string guid, AIActor actor','EnemyState state').Replace('String.Equals(guid','String.Equals(state.guid').Replace('= actor.ShadowObject','= state.actor.ShadowObject') }
+        if ($m.Identifier.Text -ceq 'TickEnemySubParts') { $t=$t -creplace 'AIActor actor;\s*bool visible;','EnemyState state;'; $t=$t.Replace('!port.TryShadow(pair.Key, out actor, out visible) || actor == null','!enemyStates.TryGetValue(pair.Key, out state) || state.actor == null').Replace('ReferenceEquals(actor,','ReferenceEquals(state.actor,').Replace('!= actor.ShadowObject','!= state.actor.ShadowObject').Replace('&& visible;','&& state.hasSampleSeq && !state.inactive && !state.gone && !state.clientTerminal;') }
+        if ($m.Identifier.Text -cin @('ApplyEnemySubPart','ApplyToadieScepterPart')) { $t=$t -creplace 'string guid;\s*AIActor actor = port.Actor\(id, out guid\);\s*if \(actor == null\)','EnemyState state; if (!enemyStates.TryGetValue(id, out state) || state == null || state.actor == null)'; $t=$t.Replace('String.Equals(guid','String.Equals(state.guid').Replace('id, actor,','id, state.actor,').Replace('!= actor.transform','!= state.actor.transform') }
+        if ($m.Identifier.Text -ceq 'PruneStaleToadieScepters') { $t=$t -creplace 'string guid;\s*AIActor actor = port.Actor\(kv.Key, out guid\);','AIActor actor = null; EnemyState state; if (enemyStates.TryGetValue(kv.Key, out state) && state != null) actor = state.actor;' }
+        $pieces += $t
+    }
+    Read-Plugin ("class EtgMultiplayerPlugin {" + ($pieces -join [Environment]::NewLine) + "}")
+}
+function CSharpTokens($text) {
+    ([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens($text,0,0,$options) | ForEach-Object Text) -join '|'
+}
 $constants = @('ReplicaDiagSeconds','EnemyChildPendingSeconds','EnemyVfxPendingSeconds',
     'EnemyChildPendingMax','EnemyVfxPendingMax')
 $methods = @(
@@ -77,7 +119,8 @@ for ($i = 0; $i -lt $paths.Length; $i++) {
     $oldText = git -C $root show ($base + ':' + $file)
     if ($LASTEXITCODE) { throw "Cannot read baseline $base $file" }
     $old = Read-Plugin ($oldText -join [Environment]::NewLine)
-    $new = Read-Plugin ([IO.File]::ReadAllText((Join-Path $root $file)))
+    $newText = [IO.File]::ReadAllText((Join-Path $root $file))
+    $new = if ($i -eq 4) { Read-PartsProjection $newText } else { Read-Plugin $newText }
     $name = [IO.Path]::GetFileNameWithoutExtension($file).Substring('EtgMultiplayer'.Length) + 'State'
     $ref = $refs[$i]
     $state = @($new.Members | Where-Object { $_.Identifier.Text -ceq $name })
@@ -110,7 +153,15 @@ for ($i = 0; $i -lt $paths.Length; $i++) {
     # not just the subset that is compiled below.
     $logic = @($old.Members | Where-Object { $_ -notin $original } | ForEach-Object ToString)
     $updated = @($new.Members | Where-Object { $_ -notin $outer -and $_ -ne $state } | ForEach-Object ToString)
-    if ((($logic -join '|') -replace '\r\n',"`n") -cne (($updated -join '|').Replace("$ref.",'') -replace '\r\n',"`n")) { throw "Logic drift: $name" }
+    $leftText = ($logic -join '|') -replace '\r\n',"`n"
+    $rightText = ($updated -join '|').Replace("$ref.",'') -replace '\r\n',"`n"
+    if ($name -ceq 'EnemyVfxState') {
+        $leftText=$leftText.Replace('HasMimicIntro(actor)','MimicIntro.HasMimicIntro(actor)').Replace('actor.EnemyGuid == MeduziMuzzleGuid','actor.EnemyGuid == MeduziMuzzle.Guid')
+    }
+    if ($name -ceq 'EnemySubPartsState') {
+        $leftText=CSharpTokens $leftText; $rightText=CSharpTokens $rightText
+    }
+    if ($leftText -cne $rightText) { throw "Logic drift: $name" }
     $pattern = '\b(?:' + ($names -join '|') + ')\b'
     $newBody = $updated -join '|'
     foreach ($hit in [regex]::Matches($newBody,$pattern)) {

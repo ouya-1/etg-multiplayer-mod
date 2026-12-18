@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : PlayerOutlines.IView
     {
         [StructLayout(LayoutKind.Explicit)]
         private struct NamesNative
@@ -376,6 +376,43 @@ namespace EtgMultiplayer
         // 承担（`OutlineColorForSlot`，与左上角队伍 HUD 同色）；四个角色站在一起时描边即可区分，
         // 小三角只是重复一层视觉噪声。失去的唯一能力是"队友在屏幕外/身体被隐藏时的边缘提示"，
         // 这部分交给小地图与队伍 HUD。
+        private readonly PlayerOutlines playerOutlines = new PlayerOutlines();
+
+        private bool HighlightTeammates
+        {
+            get { return cfgHighlightTeammates == null || cfgHighlightTeammates.Value; }
+        }
+        bool PlayerOutlines.IView.HighlightTeammates { get { return HighlightTeammates; } }
+        void PlayerOutlines.IView.MarkCold() { playerOutlineColdFrameMarker.Mark(); }
+        void PlayerOutlines.IView.LogOutlineError(string message) { LogBoth(message); }
+
+        private void TickLocalOutline()
+        {
+            bool client = IsClient;
+            PlayerController player = cfgHighlightSelf != null && cfgHighlightSelf.Value
+                && (client ? mySlot > 0 && link == LinkState.Connected : hosting)
+                && GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            playerOutlines.TickLocalOutline(this, player, client ? mySlot : 0, RemoteOverrideColorId);
+        }
+        private void RestoreLocalOutline() { playerOutlines.RestoreLocalOutline(RemoteOverrideColorId); }
+        private void EnsureRemoteOutline(int slot, tk2dBaseSprite body, byte character)
+        {
+            playerOutlines.EnsureRemoteOutline(this, slot, body, character);
+        }
+        private void ReleaseRemoteOutline(int slot, string reason, bool count) { playerOutlines.ReleaseRemoteOutline(slot, reason, count); }
+        private void SetRemoteOutlineVisible(int slot, bool value) { playerOutlines.SetRemoteOutlineVisible(slot, value); }
+        private void RecordOutlineCpu(float ms, bool warm) { playerOutlines.RecordOutlineCpu(ms, warm); }
+
+        // FourPlayerScenario and PerfOutlineProbe use these names on the plugin instance.
+        private long outlineCreated { get { return playerOutlines.Created; } }
+        private int outlineSpritesLive { get { return playerOutlines.Live; } }
+        private float[] outlineCpuMs { get { return playerOutlines.Samples; } }
+        private int outlineCpuCount { get { return playerOutlines.SampleCount; } }
+        private int outlineCpuCursor { get { return playerOutlines.Cursor; } }
+        private long outlineFrames { get { return playerOutlines.Frames; } }
+        private long outlineColdFrames { get { return playerOutlines.ColdFrames; } }
+        private string DescribeOutlines() { return playerOutlines.DescribeOutlines(); }
+
         private void DrawCenteredHint(string text, Color color)
         {
             // P5-27：屏幕底部的居中大字提示同样随分辨率缩放（框 460x28 / 距底 130 / 字号 14）。

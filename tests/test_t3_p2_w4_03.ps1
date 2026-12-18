@@ -6,8 +6,10 @@ $owner = 'World/EtgMultiplayerNetworkRoomApplyLedgerCore.cs'
 $rooms = 'World/EtgMultiplayerRooms.cs'
 $life = 'Gameplay/Combat/EtgMultiplayerModEnemyLifecycle.cs'
 $entry = 'World/EtgMultiplayerRoomEntryScope.cs'
-$sites = @($rooms, $life, $entry, $owner, 'World/EtgMultiplayerMapTeleport.cs', 'World/EtgMultiplayerRoomAdmission.cs',
+$npc = 'World/EtgMultiplayerNpcCoopFixes.cs'
+$sites = @($rooms, $life, $entry, $npc, $owner, 'World/EtgMultiplayerMapTeleport.cs', 'World/EtgMultiplayerRoomAdmission.cs',
     'Session/EtgMultiplayerModSessionFloorBridge.cs', 'Gameplay/Combat/EtgMultiplayerGunSoulWorld.cs',
+    'Gameplay/Combat/EtgMultiplayerGunSoulResetOwnershipCore.cs',
     'Gameplay/ItemsAndOther/Enemies/EtgMultiplayerGripMasterBanish.cs',
     'Gameplay/ItemsAndOther/Environment/EtgMultiplayerPressureDoorState.cs')
 $refs = @([Microsoft.CodeAnalysis.SyntaxTree].Assembly.Location, [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree].Assembly.Location,
@@ -151,13 +153,16 @@ function ApplyScope($file, $method, $receiver, $saved) {
 }
 ApplyScope $rooms 'ClientRoomEnteredPostfix' 'plugin.networkRoomLedger' 'wasApplying'
 ApplyScope 'World/EtgMultiplayerRoomAdmission.cs' 'SealClientEnteredRoom' 'networkRoomLedger' 'wasApplying'
-ApplyScope 'Gameplay/Combat/EtgMultiplayerGunSoulWorld.cs' 'GunSoulResetRooms' 'plugin.networkRoomLedger' 'previous'
+Order 'Gameplay/Combat/EtgMultiplayerGunSoulWorld.cs' 'GunSoulResetRooms' @('GunSoulResetOwnershipCore.GunSoulResetRooms(room);')
+ApplyScope 'Gameplay/Combat/EtgMultiplayerGunSoulResetOwnershipCore.cs' 'GunSoulResetRooms' 'plugin.networkRoomLedger' 'previous'
 ApplyScope 'Gameplay/ItemsAndOther/Enemies/EtgMultiplayerGripMasterBanish.cs' 'ObserveGripMasterRespawn' 'networkRoomLedger' 'wasApplying'
 ApplyScope $rooms 'TickNetworkRooms' 'networkRoomLedger' 'false'
 ApplyScope 'Session/EtgMultiplayerModSessionFloorBridge.cs' 'HandleRoomSeal' 'networkRoomLedger' 'false'
 Order $rooms 'ObserveNetworkRooms' @('networkRoomLedger.EnterRemoteEntry();try{','finally{networkRoomLedger.LeaveRemoteEntry();}')
 $bossPair = @('networkRoomLedger.EnterRemoteEntry();hostTriggeredBossIntros.Add(actor.GetInstanceID());try{','finally{networkRoomLedger.LeaveRemoteEntry();}')
 Order $rooms 'ActivateRemoteBossZone' ($bossPair + $bossPair)
+Order $npc 'InvokeRemoteRoomEntered' @('remoteRoomEntryScope.InvokeRemoteRoomEntered(room,player,NativeRoomEntered,networkRoomLedger,remoteRoomEntryPhysicsReady);')
+Order $npc 'IsSyntheticRemoteRoomEvent' @('returnremoteRoomEntryScope.IsSyntheticRemoteRoomEvent(networkRoomLedger);')
 Order $entry 'InvokeRemoteRoomEntered' @('pendingRemoteRoomEntry=newRemoteRoomEntryToken','networkRoomLedger.EnterRemoteEntry();try{','finally{pendingRemoteRoomEntry=previous;networkRoomLedger.LeaveRemoteEntry();}')
 Order $rooms 'ClientRoomMutationGuard' @('||plugin.networkRoomLedger.IsApplying;')
 Order $rooms 'ClientWillSealOnEntry' @('||plugin.networkRoomLedger.IsApplying)returntrue;')
@@ -262,9 +267,9 @@ public sealed class RoomLedgerCases {
         c.BeginApply(); c.EnterRemoteEntry();
         try { c.EnterRemoteEntry(); try { throw new InvalidOperationException(); } finally { c.LeaveRemoteEntry(); } }
         catch (InvalidOperationException) {}
-        Check(c.InRemoteEntry && Value<int>(c,"remoteRoomEntryDepth") == 1 && p.IsSyntheticRemoteRoomEvent(), "balanced nested entry");
-        p.activeNativeRoomEntry = new NativeEntry(); Check(!p.IsSyntheticRemoteRoomEvent(), "local token overrides depth");
-        p.activeNativeRoomEntry.remote = true; Check(p.IsSyntheticRemoteRoomEvent(), "remote token wins");
+        Check(c.InRemoteEntry && Value<int>(c,"remoteRoomEntryDepth") == 1 && p.IsSyntheticRemoteRoomEvent(c), "balanced nested entry");
+        p.activeNativeRoomEntry = new NativeEntry(); Check(!p.IsSyntheticRemoteRoomEvent(c), "local token overrides depth");
+        p.activeNativeRoomEntry.remote = true; Check(p.IsSyntheticRemoteRoomEvent(c), "remote token wins");
         p.activeNativeRoomEntry = null;
 
         Time.unscaledTime = 0f; Check(c.TryLogTeleporterReconcile(), "first unscaled log");
@@ -282,7 +287,7 @@ public sealed class RoomLedgerCases {
         Check(c.IsApplying && c.InRemoteEntry && Value<int>(c,"remoteRoomEntryDepth") == 1, "resets do not close live scopes");
         Check(c.TryLogTeleporterReconcile(), "floor reset reopens log immediately");
         c.LeaveRemoteEntry(); c.RestoreApply(false);
-        Check(!p.IsSyntheticRemoteRoomEvent() && !c.IsApplying, "outer scopes close");
+        Check(!p.IsSyntheticRemoteRoomEvent(c) && !c.IsApplying, "outer scopes close");
         Defaults(other);
         return checks;
     }

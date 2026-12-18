@@ -1,4 +1,10 @@
-param([string]$OutputDirectory = '')
+param([string]$OutputDirectory = '', [switch]$ReceiverFixtureOnly)
+# Offline receiver subset: never enter the filesystem/process fence in this mode.
+if ($ReceiverFixtureOnly) {
+    if ($OutputDirectory) { throw 'No output directory in receiver fixture mode' }
+    & "$PSScriptRoot/test_t3_p3_w7_06.ps1" -SmokeFixtureOnly
+    return
+}
 function Resolve-EtgmSrc([string]$Root, [string]$FileName, [switch]$Relative) {
     $dir = Join-Path $Root 'src'
     $hits = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $FileName -ErrorAction Stop |
@@ -1277,36 +1283,36 @@ $mutants = @(
         'sender rejects invalid capture time 2'),
     @('sender-capture-time-old', 16, 'now - capturedAt >= SendSeconds', 'false',
         'sender rejects invalid capture time 0.8'),
-    @('client-packet-role', 19, '!IsClient || !sessionStarted || !CanCreateEnemyDummies()',
-        '!sessionStarted || !CanCreateEnemyDummies()', 'transport early admission 0'),
-    @('client-packet-session', 19, '!IsClient || !sessionStarted || !CanCreateEnemyDummies()',
-        '!IsClient || !CanCreateEnemyDummies()', 'transport early admission 1'),
-    @('client-packet-ready', 19, '!IsClient || !sessionStarted || !CanCreateEnemyDummies()',
-        '!IsClient || !sessionStarted', 'transport early admission 2'),
-    @('client-packet-header', 19, 'if (!CannonbalrogSmokeWire.TryHeader(data, ProtocolRevision, out header)) return;',
-        'CannonbalrogSmokeWire.TryHeader(data, ProtocolRevision, out header);', 'transport malformed no allocation'),
+    @('client-packet-role', 19, '!host.IsClient || !host.SessionStarted || !host.CanCreateEnemyDummies()',
+        '!host.SessionStarted || !host.CanCreateEnemyDummies()', 'transport early admission 0'),
+    @('client-packet-session', 19, '!host.IsClient || !host.SessionStarted || !host.CanCreateEnemyDummies()',
+        '!host.IsClient || !host.CanCreateEnemyDummies()', 'transport early admission 1'),
+    @('client-packet-ready', 19, '!host.IsClient || !host.SessionStarted || !host.CanCreateEnemyDummies()',
+        '!host.IsClient || !host.SessionStarted', 'transport early admission 2'),
+    @('client-packet-header', 19, 'if (!CannonbalrogSmokeWire.TryHeader(data, revision, out header)) return;',
+        'CannonbalrogSmokeWire.TryHeader(data, revision, out header);', 'transport malformed no allocation'),
     @('client-owner-cap', 19, 'cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.Count >= CannonbalrogSmokeReplay.MaxTracked',
         'false', 'transport bounded closed owners'),
     @('client-world', 19, '!object.ReferenceEquals(stream.World, gm.Dungeon)',
         'false', 'transport binds world before partial assembly'),
-    @('client-floor', 19, 'stream.Floor != myFloor', 'false', 'transport binds floor before partial assembly'),
-    @('client-tombstone', 19, 'IsEnemyTombstoned(id)', 'false', 'transport admission 6'),
-    @('client-actor-floor', 19, 'state.floor != myFloor', 'false', 'transport admission 8'),
-    @('client-actor-guid', 19, 'state.actor.EnemyGuid != CannonbalrogSmokeResources.Guid',
+    @('client-floor', 19, 'stream.Floor != host.MyFloor', 'false', 'transport binds floor before partial assembly'),
+    @('client-tombstone', 19, 'host.IsEnemyTombstoned(id)', 'false', 'transport admission 6'),
+    @('client-actor-floor', 19, 'state.Floor != host.MyFloor', 'false', 'transport admission 8'),
+    @('client-actor-guid', 19, 'state.Actor.EnemyGuid != CannonbalrogSmokeResources.Guid',
         'false', 'transport admission 7'),
-    @('client-bound-actor', 19, '!object.ReferenceEquals(stream.Actor, state.actor)',
+    @('client-bound-actor', 19, '!object.ReferenceEquals(stream.Actor, state.Actor)',
         'false', 'transport bound identity closes 1'),
     @('client-bound-room', 19, '!object.ReferenceEquals(stream.Room, gm.PrimaryPlayer.CurrentRoom)',
         'false', 'transport bound identity closes 3'),
     @('client-bound-position', 19, '!CannonbalrogSmokeReplicaInRoom(state, stream.Room)',
         'false', 'transport bound identity closes 4'),
-    @('client-tick-life', 19, 'if (!CannonbalrogSmokeStreamAlive(pair.Key, stream, gm)) continue;',
+    @('client-tick-life', 19, 'if (!CannonbalrogSmokeStreamAlive(host, pair.Key, stream, gm)) continue;',
         'if (gm == null || stream.Closed) continue;', 'transport bound identity closes 1'),
     @('client-clock-finite', 19, '!CannonbalrogSmokeWire.Finite(now)', 'false', 'transport invalid clock 0'),
     @('client-clock-monotonic', 19, 'now < cannonbalrogSmokeTransportState.cannonbalrogSmokeClientClock', 'false', 'transport invalid clock 4'),
-    @('client-tick-role', 19, 'if (!IsClient || !sessionStarted)', 'if (!sessionStarted)',
+    @('client-tick-role', 19, 'if (!host.IsClient || !host.SessionStarted)', 'if (!host.SessionStarted)',
         'transport invalidation 0'),
-    @('client-tick-session', 19, 'if (!IsClient || !sessionStarted)', 'if (!IsClient)',
+    @('client-tick-session', 19, 'if (!host.IsClient || !host.SessionStarted)', 'if (!host.IsClient)',
         'transport invalidation 1'),
     @('client-ready-hide', 19, '!ready || !cannonbalrogSmokeTransportState.cannonbalrogSmokeReplay.TryGet',
         '!cannonbalrogSmokeTransportState.cannonbalrogSmokeReplay.TryGet', 'transport transient readiness hides only'),
@@ -1346,7 +1352,7 @@ $mutants = @(
         'transport clear resets errors'),
     @('client-error-log-limit', 19, '++cannonbalrogSmokeTransportState.cannonbalrogSmokeStreamErrors <= 8',
         '++cannonbalrogSmokeTransportState.cannonbalrogSmokeStreamErrors <= 9', 'transport failed resources close and bounded log'),
-    @('client-net-position', 19, 'Mathf.FloorToInt(state.net.x), Mathf.FloorToInt(state.net.y)',
+    @('client-net-position', 19, 'Mathf.FloorToInt(state.Net.x), Mathf.FloorToInt(state.Net.y)',
         '0, 0', 'transport uses authoritative room coordinates'),
     @('sender-duplicate', 16, 'unchecked((int)(frame.Sequence - owner.Sequence)) <= 0',
         'unchecked((int)(frame.Sequence - owner.Sequence)) < 0', 'sender duplicate sequence'),
