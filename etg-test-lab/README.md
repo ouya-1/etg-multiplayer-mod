@@ -2,7 +2,19 @@
 
 > **后续会话入口**：完整命令、工作流、参数与场景扩展说明见 [TESTING_GUIDE.md](./TESTING_GUIDE.md)；已知问题、限制与待办见 [ISSUES.md](./ISSUES.md)。
 
-本目录独立于 `src/`、`tests/` 与玩家正式 `BepInEx\plugins\`，提供两道可直接一键运行的自动化安检门（严格不触碰 Steam 存档、`.codex/` 或产品 `src/`）：
+## 离线回归：从这里开始
+
+`etg-test-lab/` 是唯一正式测试根目录。仓库根 `tests/` 已退役，在迁移及调用方切换验证完成前只留作核对，不新增、不在本阶段删除。新的长期行为测试按业务规则、状态、协议或真实缺陷归档，不为每张重构工单单建 `.ps1`。
+
+从仓库根运行唯一正式离线入口 `etg-test-lab/run_offline.ps1 -Suite Core|Affected|Full`（三选一）：
+
+```powershell
+pwsh -NoProfile -File ./etg-test-lab/run_offline.ps1 -Suite Core
+```
+
+`contracts/` 放构建、Harmony 和协议契约；`offline/` 按 Networking、Session、World、Gameplay、Presentation、Diagnostics 六域组织行为用例。`etg-test-lab/fixtures/` 放固定输入与模板，`support/` 放共享辅助代码，`etg-test-lab/probes/` 放探针。离线套件不启动游戏，也不部署。
+
+以下是静态诊断和经授权的实机流程，不是离线套件的替代入口。命令均在 `etg-test-lab/` 内运行。
 
 ## 1. L0 代码静态审计（PowerShell 7，无需开游戏）
 ```powershell
@@ -23,7 +35,7 @@ pwsh -NoProfile -File ".\run_e2e_duo.ps1" -Scenario kickable -Mode headless
 - 新场景 `-Scenario quarantine`、`drill`、`bullat` 已接入，不代表通过。`run.json` 记录 `modSha256`；`filteredNoiseCount` 不是原始错误数。
 - 运行后自动调用 `compare\compare_run.py` 输出三态判定与退出码：`0 = PASS`、`1 = FAIL`、`2 = INVALID`（缺证据绝不假绿），并须核验 `RESIDUAL_ETG=0`。
 
-## 3. 比较器离线自测
+## 3. 比较器诊断（非套件入口）
 ```powershell
 python ".\compare\test_compare_self.py"
 ```

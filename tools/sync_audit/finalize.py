@@ -182,7 +182,7 @@ def build(out, require_repeat):
     protection = json.loads((out / "protection-check.json").read_text())
     checks["protected_baseline_unchanged"] = protected.returncode == 0 and not protection["newProtectedFiles"]
     artifacts = json.loads((out / "artifact-identities.json").read_text())
-    tools = [file_record(p, "audit_tool_or_test") for root in (project / "tools/sync_audit", project / "tests/sync_audit")
+    tools = [file_record(p, "audit_tool_or_test") for root in (project / "tools/sync_audit", project / "etg-test-lab/support/sync_audit")
              for p in sorted(root.rglob("*")) if p.is_file() and not any(x in p.parts for x in ("bin", "obj", "__pycache__"))]
     inputs["auditToolIdentities"] = tools
     inputs["pipelineVersions"] = manifest["versions"]
@@ -212,7 +212,7 @@ def build(out, require_repeat):
         "entryValidation": file_record(entry_path, "executable_entry_and_fresh_reuse") if entry_validation else None,
         "protectionCommand": {"command": protection_command, "exitCode": protected.returncode, "stdout": protected.stdout},
         "protection": protection, "newFiles": tools,
-        "newToolAndTestFilePaths": sorted(str(p) for root in (project / "tools/sync_audit", project / "tests/sync_audit")
+        "newToolAndTestFilePaths": sorted(str(p) for root in (project / "tools/sync_audit", project / "etg-test-lab/support/sync_audit")
                                           for p in root.rglob("*") if p.is_file()),
         "newAuditFilePaths": sorted({str(p) for p in out.rglob("*") if p.is_file()} |
                                    {str(out / n) for n in ("summary.txt", "index.json", "audit-validation.json",

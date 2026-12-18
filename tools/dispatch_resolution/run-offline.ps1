@@ -44,7 +44,7 @@ try {
         command=@('dotnet')+$argv; cwd=$project; startedUtc=$started.ToString('o');
         expectedInputsSha256=$ExpectedInputsSha256; expectedUnresolvedSha256=$ExpectedUnresolvedSha256;
         inputs=$inputIdentity; unresolved=$unresolvedIdentity; tool=(Identity $tool); cecil=(Identity $cecil);
-        sourceHashes=@(Get-ChildItem tools\dispatch_resolution,tests\dispatch_resolution -File | ForEach-Object { Identity $_.FullName });
+        sourceHashes=@(Get-ChildItem tools\dispatch_resolution,etg-test-lab\support\dispatch_resolution -File | ForEach-Object { Identity $_.FullName });
         noGameLaunch=$true; noDeployment=$true; productVerification=$false
     })
     if ($inputIdentity.sha256 -cne $ExpectedInputsSha256.ToUpperInvariant() -or

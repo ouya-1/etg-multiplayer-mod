@@ -96,8 +96,8 @@ try {
     $source = Join-Path $lab 'CatalogExporterPlugin.cs'
     $summary = Join-Path $lab 'summarize_catalog.py'
     $modRoot = Split-Path -Parent (Split-Path -Parent $lab)
-    $desktopSource = Join-Path $modRoot 'tests\ProbeBackgroundDesktop.cs'
-    $patchSource = Join-Path $modRoot 'tests\ProbeSaveIsolationPatcher.cs'
+    $desktopSource = Join-Path $modRoot 'etg-test-lab\probes\ProbeBackgroundDesktop.cs'
+    $patchSource = Join-Path $modRoot 'etg-test-lab\probes\ProbeSaveIsolationPatcher.cs'
     foreach ($f in @($csc,$source,$summary,$desktopSource,$patchSource,
           "$GameRoot\EtG.exe","$GameRoot\winhttp.dll","$managed\Assembly-CSharp.dll",
           "$core\Mono.Cecil.dll","$core\BepInEx.Preloader.dll","$core\BepInEx.dll","$core\0Harmony.dll")) {

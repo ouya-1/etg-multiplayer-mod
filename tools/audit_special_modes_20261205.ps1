@@ -98,7 +98,7 @@ Add-Type -TypeDefinition ("using System;`nusing System.Collections.Generic;`nusi
 [EtgMultiplayer.SpecialModeAuditProbe]::Run()
 $consumer = [IO.File]::ReadAllText($byLeaf.get_Item('EtgMultiplayerChallengeConsumers.cs'))
 $zoneMethod = [regex]::Match($consumer, '(?ms)^        public static bool RoomChallengeZoneUpdatePrefix\(.*?^        \}').Value
-$zoneFixture = [IO.File]::ReadAllText((Join-Path $project 'tests/ChallengeZoneProgressTests.cs'))
+$zoneFixture = [IO.File]::ReadAllText((Join-Path $project 'etg-test-lab/support/ChallengeZoneProgressTests.cs'))
 $zoneProbe = @'
 namespace EtgMultiplayer {
 public partial class EtgMultiplayerPlugin {

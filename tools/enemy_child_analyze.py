@@ -2,7 +2,7 @@
 
 usage: python -I tools/enemy_child_analyze.py <host-lines> <client-lines> <inventory.json> <out-prefix> [roster-lines]
 <host-lines>/<client-lines> are the [enemy-child] lines of each end's etgm_logs (ETGM_ENEMY_CHILD_TRACE=1);
-<inventory.json> is tests/fixtures/enemy-roster/child-inventory-369.json (guid -> name, issue); [roster-lines] are
+<inventory.json> is etg-test-lab/fixtures/enemy-roster/child-inventory-369.json (guid -> name, issue); [roster-lines] are
 the ROSTER lines of the host's realplay.log. Only reads those files; writes <out-prefix>.json and <out-prefix>.md.
 
 What each end logs (EtgMultiplayerEnemyChildAnimator.cs):

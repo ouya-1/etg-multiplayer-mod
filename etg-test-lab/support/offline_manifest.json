@@ -1,0 +1,5672 @@
+{
+  "schemaVersion": 1,
+  "tests": [
+    {
+      "path": "offline/Session/test_t3_p3_w13_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Handshake isolation and invalidation"
+    },
+    {
+      "path": "offline/Session/test_t3_p3_w14_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Restore retries and release"
+    },
+    {
+      "path": "offline/Session/test_t3_p3_w15_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checkpoint publication retry and isolation"
+    },
+    {
+      "path": "offline/Session/test_t3_p3_w17_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Truncation, old tails and sequence"
+    },
+    {
+      "path": "offline/Session/test_t3_p3_w15_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Restore mapping rejection"
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w7_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Roster broadcast clock and isolation"
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w5_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Cross-floor slots, acknowledgements and cleanup"
+    },
+    {
+      "path": "offline/Session/test_stage5_7_8_disconnect_and_inventory.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Disconnect and inventory isolation"
+    },
+    {
+      "path": "offline/Session/test_t3_p3_w19_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Retry budgets and slot rebinding"
+    },
+    {
+      "path": "offline/Presentation/test_plan_2101_audio_cumack_eval.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Cumulative audio acknowledgement simulation"
+    },
+    {
+      "path": "offline/Presentation/test_plan_2101_audio_cumack_runtime.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Audio negotiation and retransmission"
+    },
+    {
+      "path": "offline/Presentation/test_plan_916_meduzi_audio.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Meduzi audio with stubs"
+    },
+    {
+      "path": "offline/Presentation/test_plan_w1_g4_audio_hook_hotpath.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Audio hot path allocation"
+    },
+    {
+      "path": "offline/Presentation/test_plan_w5_g3_audio_actor_index.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Audio actor cache"
+    },
+    {
+      "path": "offline/Presentation/test_plan_2359_f2_dragun_focus.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Camera focus lease"
+    },
+    {
+      "path": "offline/Presentation/test_t3_p2_w11_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Light reset"
+    },
+    {
+      "path": "offline/Presentation/test_t3_p3_w19_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Ghost projectile isolation and replay"
+    },
+    {
+      "path": "offline/Gameplay/test_past_scene_outcome.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Past outcome, input release and terminal coordination with fake camera and network"
+    },
+    {
+      "path": "offline/Gameplay/test_past_scene_send_states.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Send retry with recorded transport"
+    },
+    {
+      "path": "offline/Gameplay/test_state_frame_coalesce.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Frame packing with fake Steam bridge"
+    },
+    {
+      "path": "offline/Networking/test_compat_beam_relay.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Beam relay projection with Unity stand-ins"
+    },
+    {
+      "path": "offline/Session/test_forge_hammer_product.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Hammer projectile serialization and fake effects"
+    },
+    {
+      "path": "offline/World/test_boss_boarding_ownership.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Boarding ownership with fake rooms"
+    },
+    {
+      "path": "offline/World/test_boss_intro_selection.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Intro selection and mutation controls"
+    },
+    {
+      "path": "offline/World/test_environment_trap_index.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Trap cache and request projection"
+    },
+    {
+      "path": "offline/World/test_floor5_past_perf_cache.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Room cache projection in memory"
+    },
+    {
+      "path": "offline/Diagnostics/test_stage2_6_env_txn_cursor.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Environment transaction floor reset and wraparound"
+    },
+    {
+      "path": "offline/Diagnostics/test_p3_wiki_settlement_portraits.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Portrait cache and decode retry"
+    },
+    {
+      "path": "offline/Diagnostics/test_plan_w1_g6_vitals_impact_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Vitals and impact allocation"
+    },
+    {
+      "path": "offline/Diagnostics/test_plan_w2_g4_hot_alloc_a.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "In-memory hot path allocation"
+    },
+    {
+      "path": "offline/Diagnostics/test_plan_w2_g6_hot_alloc_c.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "In-memory hot path allocation"
+    },
+    {
+      "path": "offline/Diagnostics/test_plan_w4_g5_hot_alloc_f.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "In-memory hot path allocation"
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p3_w6_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Trapdoor packet isolation"
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p3_w21_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Audio retry and retirement"
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w12_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "In-memory packet routing"
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w16_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Packet shape projection"
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w20_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Active item protocol projection"
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w20_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Receive pump with fixture ports"
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w15_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "In-memory transport lifecycle"
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w8_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Transport state with fixture ports"
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w14_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "In-memory disconnect state"
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w13_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Leave retry projection"
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w5_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Snapshot clock projection"
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w19_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Shot lease with fixture ports"
+    },
+    {
+      "path": "offline/Session/test_session_authority_core.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "scratch",
+        "compiler"
+      ],
+      "review": "Session role transitions using the standalone production core and local C# fixture."
+    },
+    {
+      "path": "offline/Session/test_foyer_lobby.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "scratch",
+        "compiler"
+      ],
+      "review": "Foyer rules, seat wire and navigation, then local heartbeat projection."
+    },
+    {
+      "path": "offline/Diagnostics/test_heartbeat_pose.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "scratch",
+        "compiler"
+      ],
+      "review": "Heartbeat pose methods compiled in a per-run temporary directory with fake endpoints."
+    },
+    {
+      "path": "offline/Networking/test_steam_legacy_delivery.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "scratch",
+        "compiler"
+      ],
+      "review": "Local fake SDK transport and R13 managed contracts. No Steam session."
+    },
+    {
+      "path": "offline/World/test_boss_assembly_doors.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "scratch",
+        "compiler"
+      ],
+      "review": "Boss door production hooks, local C# 5 fixture and rejection controls; temporary output only."
+    },
+    {
+      "path": "offline/World/test_goop_cell_capture.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "scratch",
+        "compiler"
+      ],
+      "review": "Goop cell capture projections and local fixture; no Unity runtime."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w11_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "C#5 replica cadence, source AST, accounting and reset; sends/cleanup replaced by fixture counters, six rejected access controls."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w12_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "In-memory real forge ID and exact projected call order with in-memory registries and fake activation, six negative AST controls."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w9_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Read-only Roslyn owner audit and pickup-acquisition lifecycle projection in memory with stand-in inventory/scene; four negative controls."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w12_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Reviewed whole generic pickup-sharing decision service; local in-memory fake world/room and byte-array fixture, real adapters only read as text."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w17_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Reviewed sequence/lock/retire and MarkSilent adapter bodies; in-memory ownership checks using fake input/scene state, no game assemblies or process."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w17_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Reviewed whole restart coordinator and flags plus extracted authorization predicate. Interface broadcasts and native scene entry are counters in the fake port; System.Net is an unused using."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w17_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Real browser UI and directory projections with fixture Steamworks types, no installed game or network modules; CoreCLR references only."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w18_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Reads two production files and compiles only the baseline array-row/identity routines in memory; no process launch, runtime or file output."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w18_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "In-memory actual Trail codecs, flow and projected methods; GameObject/renderer and timers are local stand-ins. No runtime or sockets."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w18_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Reviewed five actual projection members and Retiring ledger; Unity Object, clock, and spawn manager are fake local classes."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w19_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Single fixed local Git show of tracked baseline; no promisor clone, no Git writes; C#5 descriptor, wire and state with fake Unity/transport and two negative controls."
+    },
+    {
+      "path": "offline/Presentation/test_p3_mineflayer_visuals.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Actual selector and two caller branches compiled only against fake actor/sprite/transform types; read-only source and in-memory tests."
+    },
+    {
+      "path": "offline/Presentation/test_plan_w1_g1_reinforcement_vfx.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Reviewed selected snapshot preparation, reset, local array encoder and pure cadence struct; mocked transport constants, never calls production Tick or native audio."
+    },
+    {
+      "path": "offline/Presentation/test_plan_w1_g2_authored_audio_inbox.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compiled whole authored audio delivery code (collections, byte/text codecs, struct layout) against local WireProtocol constants; in-memory queue/copy/allocation only."
+    },
+    {
+      "path": "offline/Presentation/test_t3_p2_w11_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Read-only C# source scan plus in-memory marker model; inspected restored W7 helper and all assertions; no process/file outputs."
+    },
+    {
+      "path": "offline/Session/test_glitchbeholster_offline.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Inspected declared csc source slices and local fixture, parser-only validation of native wrapper, stdlib-only Python analyzer on synthetic local receipts; private scratch, no native launch."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w14_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Read-only guarded source walker and C#5 room-seal state projection against stand-in room native operations; in-memory only."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w19_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Actual NPC trade message, journal and coin pump projections in memory; fake transport and native port; no storage-writing members."
+    },
+    {
+      "path": "offline/Presentation/test_authored_audio_delivery_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares authored-audio packet bytes, coordinate boundaries and allocation against the prior encoder."
+    },
+    {
+      "path": "offline/Presentation/test_plan_2367_settlement.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "scratch",
+        "compiler"
+      ],
+      "review": "Checks settlement calculation and HUD placement using the compiled difficulty fixture."
+    },
+    {
+      "path": "offline/Presentation/test_plan_w3_g4_projectile_loop_anim.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Tests valid projectile loop playback, smoothing, duplicate sprites and out-of-clip frames."
+    },
+    {
+      "path": "offline/Presentation/test_r23_b_authoredaudiocaptu.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks audio capture FIFO ordering, emitter leases, replay and uplink expiry."
+    },
+    {
+      "path": "offline/Presentation/test_sync_2395_door_relock.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "scratch",
+        "compiler"
+      ],
+      "review": "Verifies door relocking, stale registration cleanup and idempotent replay."
+    },
+    {
+      "path": "offline/Presentation/test_sync_2402_shark_tiger_vfx.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "scratch",
+        "compiler"
+      ],
+      "review": "Tests shark and tiger hit effects, fallback routing and acknowledgement handling."
+    },
+    {
+      "path": "offline/Presentation/test_sync_bullat_short_loop_anim.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks loop/fidget body playback and recovery of cached frames after camera reentry."
+    },
+    {
+      "path": "offline/Presentation/test_t3_p2_w4_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks admission revocation, seating and idempotent team-room state transitions."
+    },
+    {
+      "path": "offline/Presentation/test_t3_p3_w12_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares boss outro snapshots, replica identity and warm allocation against the previous implementation."
+    },
+    {
+      "path": "offline/Presentation/test_t3_p3_w17_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks HUD row truncation, overlays, viewport decisions and independent native control measurement."
+    },
+    {
+      "path": "offline/Diagnostics/test_baby_dragun_pose_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Baby Dragun pose encoding and per-packet allocation against the prior encoder."
+    },
+    {
+      "path": "offline/Diagnostics/test_cleanup_isolation_closeout.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises disconnect/reconnect cleanup and player-state isolation with projected production methods."
+    },
+    {
+      "path": "offline/Diagnostics/test_coin_announce_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks coin announcement bytes, host recent-mint handling and allocation against the baseline."
+    },
+    {
+      "path": "offline/Diagnostics/test_coin_baseline_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Tests baseline coin packets, namespace stamping and ledger boundaries with empty and large populations."
+    },
+    {
+      "path": "offline/Diagnostics/test_coin_commit_hash_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares commit-checksum results and allocation across thousands of coin outcomes."
+    },
+    {
+      "path": "offline/Diagnostics/test_coin_remaining_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares remaining currency serialization paths for byte equality, GUID handling and allocation."
+    },
+    {
+      "path": "offline/Diagnostics/test_coin_result_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks claim answers and coin-result ownership, encoding boundaries and allocation."
+    },
+    {
+      "path": "offline/Diagnostics/test_dagger_reticles_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises dagger-reticle scratch reentry, operation ordering, exception handling and allocation."
+    },
+    {
+      "path": "offline/Diagnostics/test_env_request_cursor_closeout.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Tests isolated environment request cursors and warmed allocation under repeated cycles."
+    },
+    {
+      "path": "offline/Diagnostics/test_pedestal_view_scratch.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks pedestal scratch reuse and visible results against a pre-change baseline."
+    },
+    {
+      "path": "offline/Diagnostics/test_plan_2366_punchout_timing.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises Punch-Out input and timing traces, skipped frames and bounded slow-frame reporting."
+    },
+    {
+      "path": "offline/Diagnostics/test_plan_w4_g4_hot_alloc_e.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Tests visual encoder scratch usage for gull outro, helicopter, single visual and challenge circle."
+    },
+    {
+      "path": "offline/Diagnostics/test_r37_b_activeeffects.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks active-item reset, flag admission and replay result gating without extra allocation."
+    },
+    {
+      "path": "offline/Diagnostics/test_r38_b_activeeffects.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks active-item binding, receipt flags and scheduled resends with allocation assertions."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w10_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises lease registration and cleanup around coroutine startup, abortion and transition."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w12_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks foyer-gate diagnostic cadence, reset and wait/start bypass behavior."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w13_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks player-mesh ID ownership, recovery resumption and snapshot guard boundaries."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w13_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks slot publication, state-before-build ordering and interval boundaries."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w13_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises recovery transaction admission, reentry refusal and exception-safe cleanup."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w15_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Tests per-instance transition gating, retired handshakes and reset behavior."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w15_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks death-summary lifecycle transitions across callers and shutdown logging order."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w16_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises victory-settlement admission, retained claims on exceptions and instance isolation."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w16_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks persisted warp-state integration, recovery journal binding and bounds handling."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w1_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Tests environment-index warmup budgets, rebuild masks and retry deadlines."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w1_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks shot ID reservation and cleanup under independent gate and namespace transitions."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w2_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Tests descriptor publication rollback, failure logging and isolation between owners."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w5_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Verifies frame and audio-post timing, cancellation and sample visibility to the recorder."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w8_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks hook registration, page discovery and scan suppression after reinstallation."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w8_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks diagnostic logging quotas under normal, invalid and throwing sink conditions."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p2_w9_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Tests reset order and monotonic recovery debt across journal, inbox and uplink paths."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p3_w14_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares allocation-window subscriptions, sample ordering and emitted reports with a pinned baseline."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p3_w20_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks shutdown logger buffering, deadlines and immediate versus clean flushing."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p3_w6_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares profiler mark timing, log counts and peak-frame reads with a baseline implementation."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p3_w6_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares glitch Beholster room, role and replica cleanup traces with the pinned implementation."
+    },
+    {
+      "path": "offline/Diagnostics/test_t3_p3_w7_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Tests key conflict matching, notification cadence, GUI caching and per-instance isolation."
+    },
+    {
+      "path": "offline/Diagnostics/test_track_f5_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares repeated profiler reporting, empty/reset behavior and output equivalence."
+    },
+    {
+      "path": "offline/Diagnostics/test_track_q7_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "scratch",
+        "compiler"
+      ],
+      "review": "Exercises production receive latency accumulation and a local receive-pump trace against its baseline."
+    },
+    {
+      "path": "offline/Diagnostics/test_track_v8_o1_cache_census.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks cache-census enumeration, exception isolation and reuse of reflection plans."
+    },
+    {
+      "path": "offline/Diagnostics/test_wave1_w2_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares jammed, door-lock and moving-hazard wire packets and allocation."
+    },
+    {
+      "path": "offline/Diagnostics/test_wave1_w4_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares crest and charge encoding plus session inputs for equivalent output."
+    },
+    {
+      "path": "offline/Diagnostics/test_wave2_w1_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares four encoder and validation paths, including projectile descriptors and gull outro."
+    },
+    {
+      "path": "offline/Diagnostics/test_wave2_w3_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks chest reconnect, sell delivery, torch and transmogrify layouts and allocation."
+    },
+    {
+      "path": "offline/Diagnostics/test_wave2_w4_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares gun soul, boss flags, shotgun and Baby Dragun packet encoders over boundary cases."
+    },
+    {
+      "path": "offline/Diagnostics/test_wave2_w5_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares Blockner, adrenaline, armor-drop and kickable wire outputs and allocations."
+    },
+    {
+      "path": "offline/Diagnostics/test_wave3_w4_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks poof, water, descriptor and NPC trade packets for chunk and alias isolation."
+    },
+    {
+      "path": "offline/Diagnostics/test_wave3_w5_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares Meduzi, custom chest, generation authority and cooperative signal wire encoders."
+    },
+    {
+      "path": "offline/Diagnostics/test_wave3_w6_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks fireplace, rat theft, Bullet King and boss visual bytes across bounded and multibyte inputs."
+    },
+    {
+      "path": "offline/Diagnostics/test_wave4_w1_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares kickable and audio, table rage, challenge circle and hollow presentation encoding."
+    },
+    {
+      "path": "offline/Diagnostics/test_wave4_w3_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Tests vitals, death-stream, recovery and baseline-transfer encoders and real call-site behavior."
+    },
+    {
+      "path": "offline/Diagnostics/test_wave4_w4_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks the exact equipment, consumable, names and lobby writes for byte equality and allocation."
+    },
+    {
+      "path": "offline/Diagnostics/test_wave4_w5_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares Super Hot, Meduzi corpse, Spice and room lighting wire encoding and allocation."
+    },
+    {
+      "path": "offline/Session/test_chest_carry_session_reset.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises clearing chest carry ownership at leave, start and floor transitions."
+    },
+    {
+      "path": "offline/Session/test_cross_session_coin_reset.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks that coin baselines reset across session and branch changes without accepting stale generations."
+    },
+    {
+      "path": "offline/Session/test_minecart_session_prefix.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks when the minecart prefix suppresses native actions and which diagnostics it records."
+    },
+    {
+      "path": "offline/Session/test_p3b_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks that two live plugin contexts isolate session roles, configuration and logging."
+    },
+    {
+      "path": "offline/Session/test_p3b_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks cleanup ordering and role isolation even when a logging callback fails."
+    },
+    {
+      "path": "offline/Session/test_plan_2311_w2_g1_ghost_seat_dedup.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks that ghost state deduplicates correctly on seat reuse, reconnect and periodic rebroadcast."
+    },
+    {
+      "path": "offline/Session/test_r18_c_identity.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks that rebinding a seat rejects the old identity without advancing receive or Spice state."
+    },
+    {
+      "path": "offline/Session/test_r2_batch1_goop_recovery.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks goop cell bounds, refused baseline receipt and the timed-out floor gate."
+    },
+    {
+      "path": "offline/Session/test_r9_b_session.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks that stale acknowledgments cannot retire or suppress current blank retries after rebind."
+    },
+    {
+      "path": "offline/Session/test_reconnect_broadcast_streams.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks reconnect broadcast resets and host-generation isolation without sending packets."
+    },
+    {
+      "path": "offline/Session/test_reconnect_identity_retirement.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks whether old identity and roster state is retired before fresh reconnect identities are admitted."
+    },
+    {
+      "path": "offline/Session/test_reconnect_wait.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks wait and grace choices for missing participants after a disconnect."
+    },
+    {
+      "path": "offline/Session/test_replica_root_playback_recovery.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks animation playback recovery after freezing, rewinding and waking replica roots."
+    },
+    {
+      "path": "offline/Session/test_session_authority_connection.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks admitted-slot traces and publication of clean recovery links."
+    },
+    {
+      "path": "offline/Session/test_session_authority_run.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks session role and floor snapshots across actual command and foyer transition edges."
+    },
+    {
+      "path": "offline/Session/test_session_state_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source"
+      ],
+      "review": "Checks the semantic prohibition on direct session-state writes and guards the authority command surface."
+    },
+    {
+      "path": "offline/Session/test_stage2_3_map_teleport_admission.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks map teleport admission and allocation for client and host rules."
+    },
+    {
+      "path": "offline/Session/test_stage5_13_exit_cleanup_matrix.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks exit and restart cleanup ordering and ensures host and client state detach independently."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w10_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks armor-drop replay sequence ordering, duplicate rejection and wraparound."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w11_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks crate request throttling and failed sends without cross-instance state leakage."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w12_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks that recovery restores guard state after nested inventory work and failures."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w13_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks the lifetime of lobby rules across host, client and checkpoint restoration."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w18_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks reconnect menu reopening and lifetime counters across repeated session resets."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w1_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks protected cooperative recovery snapshots across replacement, acknowledgment and session reset."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w2_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks lobby revision updates and clock boundaries for team and foyer changes."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w3_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks host checkpoint selection, retries and cancellation without losing another owner's state."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w3_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks that network menu UI state is rebuilt or reused correctly across independent views."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w3_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks ready state and difficulty snapshots across host epochs and foyer reset."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w4_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks one-time recovery handshake dispatch and copy isolation at publication."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w5_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Boss Rush foyer selection and rejection across client rotation and frozen rules."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w6_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks player-shot identifiers, snapshot timing and retirement counts across lifecycle calls."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w9_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks direct-connect input and escape consumption without duplicate actions in a single frame."
+    },
+    {
+      "path": "offline/Session/test_t3_p3_w12_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks persistent visual publish, relay, snapshot and duplicate detach admission."
+    },
+    {
+      "path": "offline/Session/test_t3_p3_w16_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks roster admission packets and post-callback revalidation after seat removal."
+    },
+    {
+      "path": "offline/Session/test_track_j3_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks join-clock retry and timeout boundaries without cross-instance interference."
+    },
+    {
+      "path": "offline/Session/test_track_l1_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks generation wait replacement and that verified snapshots do not alias mutable buffers."
+    },
+    {
+      "path": "offline/Session/test_track_l6_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks crest binding epochs, pruning and pending actions when peer state changes."
+    },
+    {
+      "path": "offline/Session/test_v8_r3_client_recovery_gate.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks that a staged client recovery handshake is published and consumed once."
+    },
+    {
+      "path": "offline/Gameplay/test_batch1_quiet_windows.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks quiet-window timer renewal and diagnostics."
+    },
+    {
+      "path": "offline/Gameplay/test_blue_shotgun_wave_geometry.ps1",
+      "capabilities": [
+        "offline",
+        "source"
+      ],
+      "review": "Checks five-bullet wave geometry and counterexamples."
+    },
+    {
+      "path": "offline/Gameplay/test_connection_state_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks connection state ownership and getter isolation."
+    },
+    {
+      "path": "offline/Gameplay/test_effect_attribution_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks effect attribution scope nesting and exception cleanup."
+    },
+    {
+      "path": "offline/Gameplay/test_ghost_shot_delivery.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks ghost-shot delivery through the real host routing path."
+    },
+    {
+      "path": "offline/Gameplay/test_keybullet_fade.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks keybullet fade and terminal state."
+    },
+    {
+      "path": "offline/Gameplay/test_lifecycle_local_baseline.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks revival and lifecycle traces against a frozen storage baseline."
+    },
+    {
+      "path": "offline/Gameplay/test_m6_perf_outline.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks batch packing, visibility and outline allocations."
+    },
+    {
+      "path": "offline/Gameplay/test_p3b_13.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks role projection and Harmony dispatch."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_13_knife_shield_sync.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks knife-shield slots, throw, replication and teardown."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2130_reflection_watermark.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks reflection timestamp gates, replay and restoration."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2131_flash_clamp_phantom.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks flash clamp, renderer rebinding and restoration."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2311_w1_g1_ghost_shots.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks ghost-shot host routing and delivery baseline."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2311_w1_g4_dual_rescue.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks dual rescue completion order and cancelled channels."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2311_w1_g5_shot_priority_retire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks shot priority bounds and retirement accounting."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2311_w1_g6_birth_group_accounting.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks birth-group eviction, recovery and terminal accounting."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2311_w2_g3_revive_snapshot_dedup.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks revival snapshot deduplication and heartbeat restart."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2359_f1_rat_pit_sweep.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Rat Punchout pit-sweep decisions."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2361_coin_claim_orbit.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks coin claim lock, orbit and delivery state."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2362_rat_chest_per_beneficiary.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Rat chest ownership, rollback and reward retry."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2364_bracket_key.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks bracket-key damage and room-clear authority."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_6_glitter_hit_uplink.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks glitter-hit uplink attribution and wire round trips."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_w2_g2_projectile_send_reasons.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks projectile correction and send-reason decisions."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_w2_g3_companion_stationary_throttle.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks stationary companion replication throttling."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_w3_g5_straight_beam_model.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks straight-beam geometry and malformed mesh rejection."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_w4_g1_enemy_registry_index.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks enemy-registry indexing, eviction and recovery."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_w5_g1_projectile_owner_index.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks projectile ownership lookup across stale and rebound enemies."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_w5_g2_combat_healthhaver_pool.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks combat health-pool batching and acknowledgement reuse."
+    },
+    {
+      "path": "offline/Gameplay/test_projectile_reflection_lease_discovery.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks reflection lease discovery and replay ordering."
+    },
+    {
+      "path": "offline/Gameplay/test_r14_c_playercigarette.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks cigarette visual replication and pooled wire fragments."
+    },
+    {
+      "path": "offline/Gameplay/test_r37_a_playershots.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks shot-end packet rejection, duplicate latch and notification ordering."
+    },
+    {
+      "path": "offline/Gameplay/test_r39_a_activeeffects.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks dispersal visibility, origins and burst age limits."
+    },
+    {
+      "path": "offline/Gameplay/test_r3_active_remaining_sync.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks room-item eligibility and time-slow cleanup."
+    },
+    {
+      "path": "offline/Gameplay/test_r40_b_playershots.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks re-entrant shot-end sending, row masks and queue deduplication."
+    },
+    {
+      "path": "offline/Gameplay/test_stage1_5_frame_trace_baseline.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks frame dispatch order, recovery branches and negative controls."
+    },
+    {
+      "path": "offline/Gameplay/test_stage4_15_to_20_mastery_domains.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks mastery entry, domain clearing and authority decisions."
+    },
+    {
+      "path": "offline/Gameplay/test_stage5_5_6_cleanup_and_leave.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks cleanup sequencing, leaving and reconnect interactions."
+    },
+    {
+      "path": "offline/Gameplay/test_stage6_13_14_mod_extracts.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks recovery playback interpolation and visibility sequence."
+    },
+    {
+      "path": "offline/Gameplay/test_sync_2398_junkan_poison.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks Junkan poison authority and health attribution."
+    },
+    {
+      "path": "offline/Gameplay/test_sync_2400_raiden_reverse_beam.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks Raiden reverse beam capture, rendering and teardown."
+    },
+    {
+      "path": "offline/Gameplay/test_sync_2411_sellpit_escrow_debris.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks sell-pit escrow acknowledgement and reset."
+    },
+    {
+      "path": "offline/Gameplay/test_sync_clown_mask_divzero.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks clown-mask pose, animation and unsafe calls."
+    },
+    {
+      "path": "offline/Gameplay/test_sync_continuous_muzzle_and_residual_shots.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks continuous muzzle sampling, shot history and teardown."
+    },
+    {
+      "path": "offline/Gameplay/test_sync_cross_class_hardening.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks cross-class selection gates and route consistency."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w10_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks shot scope lifetime through replay exceptions and reset."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w10_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks camera lease acquisition, ordering and restoration."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w11_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks cookie revival cancellation and Gun Soul reset."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w11_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks hello cadence, gameplay run ID and capture policy."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w11_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks black-hole frame cadence and clear sequences."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w12_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks victory replay cancellation and terminal settlement order."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w12_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks notice-click timing across two draw paths."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w12_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks gunslinger relay timeout and foyer restart ordering."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w13_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks past-duel coroutine completion, reset and acknowledgements."
+    },
+    {
+      "path": "offline/Networking/test_corpse_blast_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares corpse blast send-loop bytes, batching and warm allocation with a substituted transport."
+    },
+    {
+      "path": "offline/Networking/test_plan_2311_w2_g5_birth_group_edges.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises birth-group caps, rejected tombstones and forwarding clocks with synthetic membership."
+    },
+    {
+      "path": "offline/Networking/test_plan_w4_g2_env_terminal_ack.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises environment terminal receipt suppression, retries, membership changes and reset."
+    },
+    {
+      "path": "offline/Networking/test_r11_a_world.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Executes environment dispatch, transfer tracking and aggregate receipt admission with input doubles."
+    },
+    {
+      "path": "offline/Networking/test_r11_c_blackholepresentat.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises black-hole and dagger state, display lease expiry and cleanup with in-memory endpoints."
+    },
+    {
+      "path": "offline/Networking/test_r12_a_babydragun.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Tests Baby Dragun promotion, identity-bound ghost leases and warm allocations with fake Unity objects."
+    },
+    {
+      "path": "offline/Networking/test_r14_a_companions.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises companion RageFace relay, visual lease expiry and same-instance ownership."
+    },
+    {
+      "path": "offline/Networking/test_r15_a_world.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises ghost lifecycle and target lookup using actual dispatch and simulated native visits."
+    },
+    {
+      "path": "offline/Networking/test_r22_a_heartstorage.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises HeartStorage deposit, withdrawal expiry and legacy ACK behavior with stubbed game objects."
+    },
+    {
+      "path": "offline/Networking/test_r32_a_corpses.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Exercises corpse envelope gates, lease retirement and synthetic UDP loss with the current protocol."
+    },
+    {
+      "path": "offline/Networking/test_r5_active_r4d.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises active-item receipt outcomes, grant protection and age-window release."
+    },
+    {
+      "path": "offline/Networking/test_r7_blanks_sync.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Exercises Blank gates, causal table replay and zero-allocation scheduling."
+    },
+    {
+      "path": "offline/Networking/test_receive_pump_trace.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Compares receive-pump dispatch, latency accounting and deadline behavior under virtual time."
+    },
+    {
+      "path": "offline/Networking/test_stage2_4_hit_ack_history.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises hit-ACK history duplicate, eviction and epoch-reset behavior plus warm allocations."
+    },
+    {
+      "path": "offline/Networking/test_stage6_7_8_15_mod_extracts.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises shutdown ordering, underlying connection retirement and idempotent log closure."
+    },
+    {
+      "path": "offline/Networking/test_stage6_9_to_12_mod_extracts.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises enemy-removal retries, recovery replay and expiry with memory-only endpoints."
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w2_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises gun-soul retention, owner cursor reset and isolation across instances."
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w4_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises Steam board caching, repeated rebuild and teardown with fake controls."
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w4_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises combat hit/effect scope save, restore and nested reset ordering."
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w4_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises connection disposition, retained diagnostics and cleanup isolation under simulated failure."
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w5_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises browser join state, teardown and distinct native-menu ownership with fake controls."
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w6_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises transport selection fallback, binding retention and scoped disposal without a socket."
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w6_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises coin-baseline sequence admission, pending snapshot state and reset ordering."
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w7_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises Steam-room visibility refresh, deadline equality and invalidation isolation."
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w7_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises template-restart dwell, peer barriers and reset order across four entry paths."
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w7_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises UDP ownership through failed and normal disposal with independent lifetimes."
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w8_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises replay ownership, admission sequence and malformed binding rejection."
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w9_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises reflection lease batching, stale-peer rejection and atomic owner admission."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w11_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises Lich Cosmic capacity, material restoration and two-owner teardown."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w13_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises impact delivery batching, deadline, retry and unchanged logging schema."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w13_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises trace terminal cleanup, saturating diagnostics and warm opcode accounting."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w13_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises kick-audio queue acceptance, duplicate suppression and receiver reset."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w14_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises packet byte ownership, bounds and whole/slice/shape validation."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w14_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises terminal deadline, repeat outcome and independent settlement ownership."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w14_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises Mine Flayer trail retry, terminal frames and denied-tick allocations."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w15_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises wall stream sender and receive paths, peer binding and mutation detection."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w16_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises reflection delivery identity, watermark ordering and peer lease refresh."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w16_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises session-gated co-op phrase and ping delivery, expiry and isolation."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w16_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises send coalescing thresholds, fixed-slot capacity and steady-state allocation."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w16_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises legacy and Sockets adapters, host dispatch and cleanup against a managed fake SDK."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w20_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises identity wire, retry timers and reset with independent port instances."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w20_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises reflection lifetime retirement, bounded demand and warm allocation against baseline and current code."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w20_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises player-shot reservation, abort cleanup and failed-capture allocation."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w22_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises world-ingress role, shape and opcode routing with real callback signatures."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w7_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises wall-capture sender equivalence, error budget and stale scope cleanup."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w9_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises Steam membership recovery rejection, ordering and retry exhaustion."
+    },
+    {
+      "path": "offline/Networking/test_v8_c5_steam_notice.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises notice lifetimes, callback order and per-instance Steam join state."
+    },
+    {
+      "path": "offline/Networking/test_wave1_w3_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Verifies wire allocation and byte equality for the original and current production encoders."
+    },
+    {
+      "path": "offline/Networking/test_wave2_w2_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises allocation and wire equivalence for GunSoul ACK encoding and the production send expression."
+    },
+    {
+      "path": "offline/Networking/test_wave3_w1_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises the actual original and current wire encoders for byte and allocation invariants."
+    },
+    {
+      "path": "offline/Networking/test_wd_g3_ghost_nudge_per_peer.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises peer-local ghost clip nudges, exact Play count and rebuilding isolation."
+    },
+    {
+      "path": "offline/World/test_batch1_readiness_trap_tp.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_boss_camera_focus_all.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The compiled fixture checks Megalich, Rat/RatMech, generic camera anchors, actor swap, and proxy cleanup."
+    },
+    {
+      "path": "offline/World/test_g2_runtime_config.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_goop_float_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_kickable_deregister_idempotent.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_m6_cheese_goop.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The in-memory goop and wire rules cover cheese eligibility and rollback/digest integration."
+    },
+    {
+      "path": "offline/World/test_m6_chest_volley.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The in-memory chest fixtures check volley leases, receiver replays and terminal chest repair bindings."
+    },
+    {
+      "path": "offline/World/test_map_teleport_arrival_rules.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The in-memory arrival rules check commitment, rejection, safe arrival and room/floor isolation."
+    },
+    {
+      "path": "offline/World/test_map_teleport_request.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The projected map request checks transaction classification and rejects late or duplicate outcomes."
+    },
+    {
+      "path": "offline/World/test_p3_room_capacity.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The in-memory room-capacity test exercises room guards and allocation-free null-data calls."
+    },
+    {
+      "path": "offline/World/test_plan_2311_w1_g3_midrun_catchup.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_plan_2311_w2_g4_challenge_dungeon_cache.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The compiled challenge-dungeon fixture checks same-floor cache isolation and terminal None re-broadcast."
+    },
+    {
+      "path": "offline/World/test_plan_2359_f3_map_teleport.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The projected fixture tests authority, pad reveal and repair, retry, and arrival order."
+    },
+    {
+      "path": "offline/World/test_plan_w1_g5_crossfloor_cache_cleanup.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_plan_w3_g3_pose_batch.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_plan_w5_g4_boss_signature_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_plan_w5_g5_env_due_queue.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r12_c_goop.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r17_b_world.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r22_c_drillrooms.ps1",
+      "capabilities": [
+        "offline",
+        "source"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r24_a_pickups.ps1",
+      "capabilities": [
+        "offline",
+        "source"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r24_b_masteryhiddenfloor.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r24_c_drillrooms.ps1",
+      "capabilities": [
+        "offline",
+        "source"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r28_b_goop.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r29_a_goopnativeadapter.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r2_batch2_boss_past_music.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r2_batch3_shards_routing_diag.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r32_c_goopbaseline.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r34_a_goop.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r36_c_goopbaseline.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r38_a_world.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r40_a_activeeffects.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_r8_a_goopbaseline.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_rooms_state_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The room-state fixture checks packet shape, guard failure, re-entry, exception recovery, and hot allocation."
+    },
+    {
+      "path": "offline/World/test_stage2_5_hidden_floor_dwell.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_stage2_7_env_txn_callers.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_stage4_3_shop_stealable.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_stage4_7_to_10_mastery_domains.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_stagec4_goop_replay_timing.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_sync_2394_trap_reset.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_sync_2399_unmapped_pickup.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_sync_2401_client_bleed.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_sync_2403_chest_fuse_time.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_sync_glaive_reinforcement_filter.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_sync_shared_key_pickup_audio.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w10_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w10_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w10_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w11_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w12_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w17_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w17_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w1_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w1_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w1_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w2_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w3_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w3_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w3_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w4_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w5_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w6_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w8_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w9_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w9_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w11_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w13_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w13_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w16_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w16_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w17_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w17_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w17_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w18_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w19_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w6_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w7_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w7_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w7_08.ps1",
+      "capabilities": [
+        "offline",
+        "source"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_t3_p3_w9_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_track_c1_environment_split.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_track_i7_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_track_j4_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_track_k5_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_track_k7_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_track_m2_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_track_m4_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_track_m5_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_track_m6_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_track_q5_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_v8_c1_environment_attribution.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Direct execution runs the C#5 attribution fixture for isolated scopes, exact rollback, and timeout while dot-sourcing exposes its helpers."
+    },
+    {
+      "path": "offline/World/test_v8_c2_generation_wait.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_v8_r1_shared_pickup_spawn_scope.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_v8_r4_goop_baseline_request.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_wave1_w1_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w13_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks guide death replay admission, iterator settlement and lease reset."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w13_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks freeze damage attribution across nested explosions."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w13_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks capture and publication of frozen Spice loot counts."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w13_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks settlement cache keys and menu reset transitions."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w14_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks key conflict display timing and language changes."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w15_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks branch snapshot creation, retention and lazy initialization."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w1_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks damage credit sequencing and encoded send data."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w1_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks wake throttling, cursor movement and reset ordering."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w1_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks enemy rescan cursor limits and corpse scan admission."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w1_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks remote weapon descriptor invalidation and aim reset."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w2_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks projectile replica metrics across events and resets."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w2_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks active-item resend fan-out, replay budget and reset."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w2_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks environment application, phase counters and ordered clear."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w2_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks environment clocks, dirty rebuilding, rotation and reset."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w2_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks coin registration, isolation and ledger updates."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w3_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks personal coin baseline requests and resend clocks."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w3_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks pending weapon state overrides and aim-reset ordering."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w3_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks generation assembly opening, freeze and closure."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w4_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks player shot queues, replay and cleanup."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w4_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks room-view cache invalidation and pit tile lookup."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w4_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks capture scope entry and exit ordering."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w5_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks projectile record layout and host application state."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w5_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks income owner updates, counters and reset."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w5_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks item poof capture accounting and native-boundary calls."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w6_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks dummy spawn rollback and room-frame cache invalidation."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w6_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks client room entry and door-open deduplication."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w6_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks loot counter mutations and mastery trimming."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w7_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks restart flag guards and state transitions."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w7_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks pickup grant scope and identity isolation."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w7_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks receive pump backlog peaks and reset boundaries."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w8_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Gun Soul recovery state and iterator progression."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w8_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks player vitals update and state isolation."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w8_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks boss revival admission and actor restoration."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w8_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks table effect origin propagation and nested capture."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w9_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks enemy hit sequence and stat receipt reset boundaries."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w9_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Gun Soul resurrection-start observation and replay."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w10_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks drop-information card selection, rendering and fallback."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w10_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Pilot Past beam mesh overlap and hit decisions."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w10_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Demon Wall death retention, streaming and clearing."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w11_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks remote projectile presentation and visual teardown."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w11_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Dragun capture dispatch and replay transport."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w11_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks statue-eye replay rejection, deduplication and cleanup."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w11_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks spinning trap angular correction and wrapped values."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w12_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks physics broad-phase gating and callback ordering."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w12_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks enemy health record batching, receive and wire layout."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w12_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks dummy body and enemy prefab lookup fallbacks."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w12_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks boss shot latching, origin and replay ownership."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w12_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Crest recovery decoding and offering state transitions."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w13_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks camera zoom context selection and fallback."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w14_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks packet classification and rejection dispatch."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w14_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks coin cut and two transfer implementations."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w14_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks wallet persistence, replay and acknowledgments."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w14_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks meter sampling, publication and visual keys."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w14_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Dragun intro capture, bridge and wire behavior."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w14_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks pickup selection, rescan deadlines and sharing."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w15_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks co-op recovery interaction target and resume flags."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w15_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks cosmic visual flags, asset reuse and material updates."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w15_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks host behavior under projected mutation controls."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w16_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks coin announcements, incarnation checking and retirement."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w17_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks child-animation playback, state and codec integration."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w18_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks gun lifecycle, host broadcast and detached-gun rejection."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w18_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks projectile birth batching and snapshot routing."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w18_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks presentation name serialization and output bounds."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w18_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Spectre polling, angles and change suppression."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w18_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Meduzi stone-wave hit decisions and adapter order."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w18_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks remote gun attachment, animation and teardown."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w19_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks world recovery history and topology-cut admission."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w19_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks boss part capture, batching and sequencing."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w19_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks boss manual death selection and timeout retirement."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w19_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks projectile snapshot wire encoding and host ownership."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w20_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks rope traversal refusal and scene-dependent admission."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w21_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks death rendering updates across distinct registries."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w21_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks coin registration, terminal state and host callbacks."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w21_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks remote visual bridge, native catalog and display callbacks."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w22_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks corpse kick replication and per-instance deduplication."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w22_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks window visibility, placement, input and cleanup."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w4_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks NPC light and speech readiness under visibility gates."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w5_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks torch Harmony prefix admission and native fallthrough."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w6_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks pickup recovery encoding, resolution and mutation guards."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w6_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks client-only scanner admission and same-frame suppression."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w7_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks drop information template selection and language invalidation."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w7_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks explosion visual admission, depth and prefab safety."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w7_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks enemy subpart mirroring, floor checks and record format."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w8_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks item policy selection and reflection call contracts."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w9_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks scoreboard identity, ranking and row caching."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w9_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks held weapon sampling and traversal lifecycle."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w9_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks audio receive, emit callbacks and cleanup."
+    },
+    {
+      "path": "offline/Gameplay/test_track_c6_currency_partition.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks currency partition, wraparound and unadopted tokens."
+    },
+    {
+      "path": "offline/Gameplay/test_track_f1_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks enemy gameplay state initialization and reset."
+    },
+    {
+      "path": "offline/Gameplay/test_track_f4_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks replica visual cache isolation and repeated reset."
+    },
+    {
+      "path": "offline/Gameplay/test_track_f6_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks gameplay state field initialization and production reset paths."
+    },
+    {
+      "path": "offline/Gameplay/test_track_i6_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Demon Wall and goop state ownership and initial values."
+    },
+    {
+      "path": "offline/Gameplay/test_track_i8_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks pit sweep and gameplay state owner isolation."
+    },
+    {
+      "path": "offline/Gameplay/test_track_i9_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks enemy child animation, sequence state and runtime ownership."
+    },
+    {
+      "path": "offline/Gameplay/test_track_k1_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks boss and enemy beam ownership and hold behavior."
+    },
+    {
+      "path": "offline/Gameplay/test_track_k2_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks boss death replay cleanup and death-show admission."
+    },
+    {
+      "path": "offline/Gameplay/test_track_k4_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks gameplay capture isolation and repeated cleanup."
+    },
+    {
+      "path": "offline/Gameplay/test_track_l3_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks bloodthirst damage accumulation and flushing intervals."
+    },
+    {
+      "path": "offline/Gameplay/test_track_l4_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks explosion attribution, observation counters and diagnostics."
+    },
+    {
+      "path": "offline/Gameplay/test_track_n1_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks ghost controller forwards, isolated counters and integration."
+    },
+    {
+      "path": "offline/Gameplay/test_track_n3_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Gun Soul, ghost shots and reconnect replay controls."
+    },
+    {
+      "path": "offline/Gameplay/test_v8_c3_meduzi_intro.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Meduzi intro lease transfers, start and stop."
+    },
+    {
+      "path": "offline/Gameplay/test_v8_r2_income_baseline_gate.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks income baseline rebuilding and wallet journal rebinding."
+    },
+    {
+      "path": "offline/Gameplay/test_wave3_w2_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks projectile and boss wire encoder allocation parity."
+    },
+    {
+      "path": "offline/Gameplay/test_wf1_mimic_beam_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks Mimic beam packet capacity and envelope validation."
+    },
+    {
+      "path": "offline/Presentation/test_t3_p3_w10_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Exercises presentation clocks, HUD geometry and per-owner timing and style isolation."
+    },
+    {
+      "path": "offline/Diagnostics/test_explosion_views_2312.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Compares explosion-view presentation traces, default sound and allocations against the earlier behavior."
+    },
+    {
+      "path": "offline/Diagnostics/test_p3b_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks obstacle registration, missing-field handling and pathfinder behavior with mutation controls."
+    },
+    {
+      "path": "offline/Diagnostics/test_plan_w3_g6_hot_alloc_d.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks warmed scratch reuse and packet isolation for four sampled visual-effect encoders."
+    },
+    {
+      "path": "offline/Diagnostics/test_wave4_w2_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks single visual, Lich, coin namespace, restart and replica-parts packet equivalence."
+    },
+    {
+      "path": "offline/Session/test_pickup_session_reset.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks that pickup teardown preserves floor cleanup while resetting session state."
+    },
+    {
+      "path": "offline/Session/test_track_m3_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks death summary page replacement, late binding and idempotent cleanup."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w1_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks browser pagination, distance filters and refresh ordering."
+    },
+    {
+      "path": "offline/Session/test_lobby_metrics.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks pixel scaling, readability and positioning for lobby controls."
+    },
+    {
+      "path": "offline/Session/test_outage_hold.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks that stale enemies are retained during an outage but retire after the grace period."
+    },
+    {
+      "path": "offline/Session/test_plan_2129_recovery_vitals_equipment.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks deep copying and equality of recovery vitals and equipment pages."
+    },
+    {
+      "path": "offline/Session/test_plan_2367_lobby.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks difficulty configuration, tier selection and invalid preference fallback in the lobby."
+    },
+    {
+      "path": "offline/Session/test_plan_2367_modes.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks mode selection, challenge charging and rejection of unauthorized snapshots."
+    },
+    {
+      "path": "offline/Session/test_plan_7_paradox_eevee_recovery.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks that recovery restores the correct cosmic character texture without replacing foreign textures."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w6_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks checkpoint barrier notification ordering and cleanup on send failure."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w7_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks restored difficulty and freezes repeated floor requests at the correct selection."
+    },
+    {
+      "path": "offline/Session/test_m6_admission.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks cross-generation rejection of Hello and SlotAssign wire messages."
+    },
+    {
+      "path": "offline/Session/test_t3_p3_w13_04.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Compares checkpoint difficulty and selection transitions including truncated or aborted state."
+    },
+    {
+      "path": "offline/Session/test_wave3_w3_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks encoder byte layouts and allocations for checkpoints, enemy effects and recovery."
+    },
+    {
+      "path": "offline/Networking/restored/test_gunsoul_reset_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_lifecycle_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_plan_w5_g6_companion_wire_pool.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_t3_p3_w15_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_t3_p3_w17_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_enemy_child_animator_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_enemy_form_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_kickable_kick_audio_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_player_burn_burst_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_scarf_mesh_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_t3_p2_w9_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_bashellisk_death_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_bashellisk_death_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_bello_reaction_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_big_shotgun_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_boss_actor_visual_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_boss_parts_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_challenge_ff_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_challenge_placeable_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_challenge_room_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_chest_carry_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_combat_wire_encode.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_coop_past_duel_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_door_lord_scene_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_dragun_intro_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_drill_room_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_forge_hammer_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_magnificence_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_meduzi_visuals_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_minecart_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_npc_doctor_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_pickups_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_r8_b_goopwire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_rat_theft_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_rat_trapdoor_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_shrine_rules_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_t3_p2_w4_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_t3_p3_w17_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_track_v8_w1_mimicbeam_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_visual_wire_encode.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_wave2_w6_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/Networking/restored/test_wave4_w6_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 networking/protocol test verified passing offline."
+    },
+    {
+      "path": "offline/World/restored/test_t3_p2_w2_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+    },
+    {
+      "path": "offline/World/restored/test_t3_p3_w18_12.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+    },
+    {
+      "path": "offline/Gameplay/restored/test_t3_p3_w6_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+    },
+    {
+      "path": "offline/Gameplay/restored/test_t3_p3_w7_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+    },
+    {
+      "path": "offline/World/restored/test_t3_p2_w11_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+    },
+    {
+      "path": "offline/Gameplay/restored/test_t3_p2_w16_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+    },
+    {
+      "path": "offline/World/restored/test_t3_p2_w6_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+    },
+    {
+      "path": "offline/Gameplay/restored/test_t3_p3_w15_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+    },
+    {
+      "path": "offline/World/restored/test_t3_p3_w21_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+    },
+    {
+      "path": "offline/World/restored/test_t3_p3_w5_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+    },
+    {
+      "path": "offline/World/restored/test_t3_p3_w8_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+    },
+    {
+      "path": "offline/World/restored/test_t3_p2_w11_03.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+    },
+    {
+      "path": "offline/Gameplay/restored/test_t3_p3_w12_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+    },
+    {
+      "path": "offline/Presentation/restored/test_t3_p3_w15_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Restored high-priority P1 offline test verified passing."
+    },
+    {
+      "path": "offline/World/test_boss_alive_2097_in_memory.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks dropped, repeated and stale boss state using the fixed in-memory datagram transport."
+    },
+    {
+      "path": "offline/Networking/contracts/test_steam_sockets.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/contracts/test_blank_capability_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/contracts/test_cold_wire_2096.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/contracts/test_steam_sockets_room_policy.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/contracts/test_wave1_w5_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/contracts/test_wave1_w6_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/contracts/test_packet_domain_matrix.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/contracts/test_stage3_1_room_state_packet.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/contracts/test_stage3_2_run_stats_packet.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/contracts/test_stage3_3_spectre_phase_packet.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/contracts/test_stage3_4_vitals_packet.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/contracts/test_stage3_5_superhot_packet.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Presentation/test_t3_p3_w7_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/World/test_track_i4_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Gameplay/test_dragun_observation_summary.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Gameplay/test_native_enemy_quarantine_on_player_entered.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Gameplay/test_p3b_05.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2367_elite.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2367_rescue_rewards.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2367_scaling.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Gameplay/test_r19_a_mimicbeam.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Gameplay/test_shared_keys.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Gameplay/test_stage4_5_6_mastery_entries.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p3_w13_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/test_plan_2367_run.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/test_plan_w1_g3_wrap_pose_origin.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/test_plan_w3_g2_downwell_batch.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/test_t3_p2_w13_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w13_01.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/World/test_boss_fixture_elevator_diagnostics.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/World/test_boss_fixture_elevator_gate.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/World/test_boss_receive_2310.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/World/test_boss_route_plan.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/World/test_bosscase_gates.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/World/test_floor_window_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/World/test_npc_reward_delivery.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/World/test_plan_2367_boss_f1_f3.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/World/test_plan_2367_boss_f4_f6.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/World/test_plan_2367_boss_secret.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/World/test_stage4_11_to_14_mastery_domains.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Presentation/test_teammate_presentation_offline.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Gameplay/test_birth_group_policy.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks the birth-group policy against its compiled offline fixture."
+    },
+    {
+      "path": "offline/Gameplay/test_combat_snapshot_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Compares combat snapshot bytes, bounds and writer allocations."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_13_orbital_knife_capacity.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks orbital knife capacity, wire layout, paging and truncation."
+    },
+    {
+      "path": "offline/Gameplay/test_player_impact_encode.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks player-impact token bounds and encoding."
+    },
+    {
+      "path": "offline/Networking/restored/test_enemy_death_drop_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Exercises enemy death-drop wire serialization."
+    },
+    {
+      "path": "offline/Networking/restored/test_enemy_special_animation_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Exercises special-animation wire serialization."
+    },
+    {
+      "path": "offline/Networking/restored/test_enemy_vfx_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Exercises enemy visual-effects wire serialization."
+    },
+    {
+      "path": "offline/Networking/restored/test_past_scene_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks past-scene wire serialization."
+    },
+    {
+      "path": "offline/Networking/restored/test_player_item_poof_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks item-poof wire serialization."
+    },
+    {
+      "path": "offline/Session/test_track_l2_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks rat-maze baseline ownership and mutation controls."
+    },
+    {
+      "path": "offline/Session/test_track_q1_sites.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks rat-maze input selection and sequence mismatch behavior."
+    },
+    {
+      "path": "offline/Gameplay/test_track_n2_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Validates enemy smoke capture and historical ownership against the production state bindings."
+    },
+    {
+      "path": "offline/Networking/restored/test_cold_visual_wire_allocations.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks cold-path visual packet bytes and allocation behavior across boss and projectile wire formats."
+    },
+    {
+      "path": "offline/Networking/restored/test_compat_wire_map.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks deterministic compatibility-map ordering and production catalog handshake validation."
+    },
+    {
+      "path": "offline/Networking/restored/test_enemy_presentation_wire_allocations.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks the enemy laser, VFX and health wire representations and their allocations."
+    },
+    {
+      "path": "offline/Networking/restored/test_enemy_shard_fx_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Verifies enemy shard FX wire encoding and catches intentionally changed production behavior."
+    },
+    {
+      "path": "offline/Networking/restored/test_player_downwell_afterimage_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks player Downwell after-image serialization with the production projectile and transport wire code."
+    },
+    {
+      "path": "offline/Networking/restored/test_reinforcement_wire_allocations.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks reinforcement VFX packet semantics and allocation bounds."
+    },
+    {
+      "path": "offline/Gameplay/test_r39_b_playershots.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks production player-shot end handling, per-slot latch and lease validation."
+    },
+    {
+      "path": "offline/Networking/restored/test_plan_w4_g3_projectile_wire_pack.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks the projectile packing branch and production envelope validation and decoding."
+    },
+    {
+      "path": "offline/Diagnostics/restored/test_p3b_15_integration.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "P3B integration runtime checks and negative controls against current production entry points."
+    },
+    {
+      "path": "offline/Session/test_session_authority_reflection.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Session authority StateField reflection audit comparing legacy and modern ownership."
+    }
+  ]
+}

@@ -2,7 +2,19 @@
 
 ## 1. 测试实验室做什么
 
-`etg-test-lab` 用来检查候选 DLL 的静态规则、双端运行行为和可复核的回归证据。
+`etg-test-lab/` 是唯一正式测试根目录。唯一正式离线入口是 `etg-test-lab/run_offline.ps1 -Suite Core|Affected|Full`；从仓库根运行：
+
+```powershell
+pwsh -NoProfile -File ./etg-test-lab/run_offline.ps1 -Suite Core
+pwsh -NoProfile -File ./etg-test-lab/run_offline.ps1 -Suite Affected -ChangedPaths src/Networking/EtgMultiplayerSteamLobby.cs
+pwsh -NoProfile -File ./etg-test-lab/run_offline.ps1 -Suite Full
+```
+
+`Core` 查公共契约；`Affected` 按变更选择领域，共享或无法归类的路径扩大覆盖，显式 `-Domain` 不再同时扫描工作树；`Full` 查全部已迁入的离线契约与领域用例。三者均不启动游戏或部署。迁移未验收前，不把候选中移除旧目录当作退役完成。
+
+仅执行入口明确列出的核心契约和 `support/offline_manifest.json` 中经审查的离线用例。登记领域用例前核对直接及间接执行路径、默认参数和独占输出，排除实机、部署或需要特殊授权的入口。登记路径必须在相应领域下，记录能力及用途，不绑定文件内容哈希。未审查的候选报 `BLOCKED`，缺失必测项报 `MISSING`，二者均非通过。合并或退役时同步调整调用方和套件；不按工单新增脚本。
+
+下表列的是静态诊断、实机验证与既有运行证据复核，不能替代离线套件；启动实机必须另有明确授权。
 
 | 层级 | 入口 | 能回答的问题 |
 |---|---|---|
@@ -14,7 +26,7 @@
 
 ### 三条红线
 
-1. **无头兼容只改 `runner/DriverPlugin.cs`。** 必须以 `GraphicsDeviceType.Null` 为保护条件。不得为了让实验室通过而在产品的 `src/`、`tests/`、`tools/` 中加入绕过逻辑。
+1. **无头兼容只改 `runner/DriverPlugin.cs`。** 必须以 `GraphicsDeviceType.Null` 为保护条件。不得为了让实验室通过而在 `src/`、`tools/` 或测试套件中加入绕过逻辑。
 2. **不触碰 `.codex/` 或 Steam 存档。** 使用实验室隔离的配置和存档，不拿真实玩家数据做测试。
 3. **双端任务串行运行，结束后核验 `RESIDUAL_ETG=0`。** 启动器检测到任何已有的 `EtG.exe` 都会拒绝启动。等待已有游戏正常退出，不绕过保护，不批量结束无关进程。
 
@@ -38,7 +50,7 @@ Set-Location -LiteralPath 'C:\Program Files (x86)\Steam\steamapps\common\Enter t
 .\etg-audit\run_audit.ps1 -Rules 'quarantine,deregister,animator'
 ```
 
-**② 离线自测：检查审计基线和比对器，不启动游戏。**
+**② 专项诊断：检查审计基线和比对器，不启动游戏，不代替离线套件。**
 
 ```powershell
 pwsh -NoProfile -File .\etg-audit\test_audit_baseline.ps1
@@ -74,8 +86,15 @@ $LASTEXITCODE
 
 ## 3. 目录与职责
 
+按仓库相对路径引用探针与固定输入，例如 `etg-test-lab/probes/RuntimeDiffProbe.cs`、`etg-test-lab/fixtures/pose-availability/`；不要回指已退役目录。
+
 ```text
 etg-test-lab/
+├── run_offline.ps1             唯一正式离线套件入口
+├── contracts/                 公共构建、Harmony 和协议契约
+├── offline/                   Networking、Session、World、Gameplay、Presentation、Diagnostics
+├── fixtures/                  固定输入、样本及模板
+├── support/                   共享辅助代码（不是测试入口）
 ├── run_e2e_duo.ps1             双端主入口：编译、隔离、启动、比对、清理
 ├── etg-audit/
 │   ├── run_audit.ps1          L0 静态审计入口

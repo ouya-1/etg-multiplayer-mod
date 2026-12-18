@@ -204,14 +204,14 @@ $patcherDll = Join-Path $binDir 'ProbeSaveIsolationPatcher.dll'
 $driverDll  = Join-Path $binDir 'DriverPlugin.dll'
 $probeDll   = Join-Path $binDir 'RuntimeDiffProbe.dll'
 
-& $csc /nologo /utf8output /langversion:5 /target:library "/out:$bgDll" (Join-Path $modRoot 'tests\ProbeBackgroundDesktop.cs')
+& $csc /nologo /utf8output /langversion:5 /target:library "/out:$bgDll" (Join-Path $modRoot 'etg-test-lab\probes\ProbeBackgroundDesktop.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Compile ProbeBackgroundDesktop failed' }
 
 & $csc /nologo /noconfig /nostdlib+ /utf8output /langversion:5 /debug- /target:library `
     "/out:$patcherDll" `
     "/r:$managed\mscorlib.dll" "/r:$managed\System.dll" "/r:$managed\System.Core.dll" `
     "/r:$bepCore\Mono.Cecil.dll" `
-    (Join-Path $modRoot 'tests\ProbeSaveIsolationPatcher.cs')
+    (Join-Path $modRoot 'etg-test-lab\probes\ProbeSaveIsolationPatcher.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Compile ProbeSaveIsolationPatcher failed' }
 
 $driverSources = @(Get-ChildItem -LiteralPath (Join-Path $labRoot 'runner') -Filter '*.cs' | Sort-Object Name | ForEach-Object { $_.FullName })

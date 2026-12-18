@@ -53,7 +53,9 @@ if ($PSCmdlet.ParameterSetName -eq 'Domain') {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
                 $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
         })
-        if ($plugin.Count -ne 1 -or $tree.GetRoot().ContainsDiagnostics) { throw "Invalid partial: $path" }
+        if ($tree.GetRoot().ContainsDiagnostics) { throw "Invalid C# input: $path" }
+        if (!$plugin.Count -and $path -ne $paths[0] -and $tree.GetRoot().Members.Members.Count) { continue }
+        if ($plugin.Count -ne 1) { throw "Expected one plugin host: $path" }
         $start = $plugin[0].OpenBraceToken.Span.End
         $end = $plugin[0].CloseBraceToken.Span.Start
         if ($path -eq $paths[0]) {

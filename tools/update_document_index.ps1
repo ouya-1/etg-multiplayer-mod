@@ -35,6 +35,8 @@ foreach ($record in $catalog.records) {
             $fixture.Split('/') -contains '..') {
             throw "非法 fixture 路径：$fixture"
         }
+        # The immutable catalog records the historical identity; resolve its current copy only after validation.
+        $fixture = 'etg-test-lab/' + $fixture.Substring('tests/'.Length)
         if (-not (Test-Path -LiteralPath (Join-Path $root $fixture) -PathType Leaf)) {
             throw "缺少兼容测试输入：$fixture"
         }
@@ -63,7 +65,7 @@ $indexPath = Join-Path $history 'INDEX.md'
         '- [逐文件原路径与 Git 历史映射](catalog.json)；历史 SHA256 与字节数字段仅作记录，不参与当前判定；保留 Git 历史出处核对。',
         '- [父目录及 local 另 14 份旧文的 Git 历史映射](parent-retirement.json)。',
         ('- [删除前不可变提交](' + $web + '/src/commit/' + $catalog.archiveCommit + ')。'),
-        '- [必要旧审核输入](../../tests/fixtures/legacy-goal-20261008/README.md)。',
+        '- [必要旧审核输入](../../etg-test-lab/fixtures/legacy-goal-20261008/README.md)。',
         '- [数周已有能力与当前缺口](../current/PROJECT_STATUS.md)。',
         '- [V47 历史检查点](../../local/sync-implementation-20261009-084000/checkpoint-v47.md)，不是当前项目起点。',
         '',

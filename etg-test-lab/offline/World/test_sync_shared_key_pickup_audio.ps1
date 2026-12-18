@@ -1,0 +1,278 @@
+# Compile and execute production pickup paths in memory; Unity and Wwise are test doubles.
+$ErrorActionPreference = 'Stop'
+$src = Join-Path ((Join-Path $PSScriptRoot '../../..')) 'src'
+$sourceFiles = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter '*.cs')
+function Resolve-Source([string]$leaf) {
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $src, found $($found.Count)" }
+    $found[0].FullName
+}
+$pickups = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerPickups.cs'))
+$keys = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerSharedKeys.cs'))
+$core = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerSharedKeysCore.cs'))
+function Method([string]$source, [string]$name) {
+    $pattern = '(?ms)^        (?:private|public)(?: static)? \w+ ' + [regex]::Escape($name) + '\(.*?^        \}'
+    $found = [regex]::Matches($source, $pattern)
+    if ($found.Count -ne 1) { throw "Expected one production method $name, found $($found.Count)" }
+    $found[0].Value
+}
+if ([regex]::Matches($pickups, '\bPlaySharedGroundKeyPickupChime\(').Count -ne 2 -or
+    [regex]::Matches($keys, '\bPlaySharedGroundKeyPickupChime\(').Count -ne 1) {
+    throw 'Expected one chime helper and only the two ground-pickup call sites.'
+}
+$unit = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerPickupOutcomeCapacityGateCore.cs'))
+$gate = [regex]::Matches($unit, '(?ms)^    internal sealed class PickupOutcomeCapacityGateCore\s*\{.*?^    \}')
+if ($gate.Count -ne 1) { throw 'Expected exactly one production capacity gate' }
+$production = @(
+    foreach ($name in 'CommitHostPickup', 'FinishClientPickupOutcome', 'HandlePickupReject', 'RememberSharedKeyChimeClaim',
+        'IsCurrentSharedKeyChimeClaim', 'ClearDeferredPickupOutcomes', 'AcknowledgeDurablePickupGrants') { Method $pickups $name }
+    foreach ($name in 'IsOrdinarySharedKey', 'OrdinarySharedKey', 'NoteSharedKeyCollected',
+        'PlaySharedGroundKeyPickupChime', 'CreditSharedKeyPickup', 'ApplySharedKeyMirror') { Method $keys $name }
+) -join [Environment]::NewLine
+$source = @"
+using System;
+using System.Collections.Generic;
+using EtgMultiplayer;
+$unit
+public sealed class SharedGroundKeyChimeFixture
+{
+    const byte MaxPeers = 3, MsgPickupRemove = 1;
+    const int NpcJailKeyId = 392;
+    const float PeerTimeout = 5;
+    struct PeerHandle {}
+    sealed class Peer { public int assignedSlot = 1; public float lastRx = 0; public Guid participantId = Guid.Empty; }
+    sealed class GameObject {}
+    sealed class PlayerConsumables { public int KeyBullets = 1; }
+    sealed class PlayerController {
+        public GameObject gameObject = new GameObject();
+        public PlayerConsumables carriedConsumables = new PlayerConsumables();
+        public bool HasGottenKeyThisRun;
+    }
+    sealed class GameManager {
+        public static GameManager Instance;
+        public static bool HasInstance { get { return Instance != null; } }
+        public PlayerController PrimaryPlayer = new PlayerController();
+    }
+    sealed class GameUIRoot {
+        public static readonly GameUIRoot Instance = new GameUIRoot();
+        public static bool HasInstance { get { return true; } }
+    }
+    static class AkSoundEngine {
+        public static int Count;
+        public static string Name;
+        public static GameObject Emitter;
+        public static Func<bool> Allowed;
+        public static bool TooEarly;
+        public static uint PostEvent(string name, GameObject emitter) {
+            if (Allowed != null && !Allowed()) TooEarly = true;
+            Count++; Name = name; Emitter = emitter;
+            return 1;
+        }
+        public static void Clear() { Count = 0; Name = null; Emitter = null; Allowed = null; TooEarly = false; }
+    }
+    interface IPlayerInteractable {}
+    static class RoomHandler {
+        public static List<IPlayerInteractable> unassignedInteractableObjects = new List<IPlayerInteractable>();
+    }
+    class PickupObject { public int PickupObjectId; }
+    sealed class KeyBulletPickup : PickupObject { public int numberKeyBullets = 1; public bool IsRatKey; }
+    sealed class PickupState { public int pickupId; public int kind = 4; public float[] extra = new float[1]; }
+    struct SharedKeyChimeClaim {
+        public PlayerController collector;
+        public int scene, floor;
+        public uint epoch, binding;
+    }
+    static class Time { public static float unscaledTime = 1f; }
+    sealed class ClientRecoveryJournal { public int[] grants = new[] { 1 }; }
+    PeerHandle manualPeer = new PeerHandle();
+    const byte MsgPickupAck = 0x5b;
+    bool IsClient = true, ClientRecoveryBlocked, CheckpointLocalBlocked = false;
+    uint sessionEpoch = 1, localOriginBinding = 7;
+    int pickupOutcomeScene, sentAcks;
+    readonly Queue<KeyValuePair<int, PickupOutcome>> deferredPickupOutcomes = new Queue<KeyValuePair<int, PickupOutcome>>();
+    void QueuePickupOutcome(KeyValuePair<int, PickupOutcome> pair, float now, bool recovering) {}
+    byte[] BuildPickupControl(byte code, int id) { return new byte[] { code, (byte)id }; }
+    void SendRunPacket(byte[] packet, PeerHandle peer) {
+        Check(packet[0] == MsgPickupAck && packet[1] == 1, "wrong durable pickup ACK");
+        sentAcks++;
+    }
+    sealed class NetPickup {
+        public int netId, pickupObjectId;
+        public PickupState state; public PickupObject pickup;
+        public object position = null;
+        public bool claimed, pendingClaim;
+        public SharedKeyChimeClaim chimeClaim;
+    }
+    sealed class PickupOutcome {
+        public PickupState state; public PickupObject localPickup; public Guid winner;
+        public SharedKeyChimeClaim chimeClaim;
+        public byte slot; public byte[] packet;
+        public HashSet<Guid> beneficiaries = new HashSet<Guid>();
+    }
+    sealed class PickupAcquisition { public bool rejected = false, attempted = false; }
+    static class SharedKeyPolicy {
+        const int OrdinaryKeyId = 67, IronKeyId = 147, RatKeyId = 727, NpcJailKeyId = 392;
+$(Method $core 'IsOrdinarySharedKeyItemId')
+    }
+    static class PickupObjectDatabase {
+        public static bool HasInstance = true;
+        public static PickupObject GetById(int id) { return Key(id); }
+    }
+    sealed class SharedKeyLedger {
+        readonly object gate = new object();
+        readonly HashSet<int> pickups = new HashSet<int>();
+        public int Balance = 1, Version;
+        bool CanCredit(int amount) { return amount > 0; }
+        void Credit(int amount) { Balance += amount; Version++; }
+$(Method $core 'TryCreditPickup')
+    }
+    readonly SharedKeyLedger sharedKeyLedger = new SharedKeyLedger();
+    readonly Dictionary<int, PickupOutcome> pickupOutcomes = new Dictionary<int, PickupOutcome>();
+    readonly Dictionary<int, NetPickup> netPickupsById = new Dictionary<int, NetPickup>();
+    readonly Dictionary<int, Peer> participants = new Dictionary<int, Peer>();
+    readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+    readonly Dictionary<PickupState, PickupAcquisition> pickupAcquisitions = new Dictionary<PickupState, PickupAcquisition>();
+    readonly HashSet<int> completedPickupGrants = new HashSet<int>(), pendingRecoveryPickupAcks = new HashSet<int>();
+    readonly Guid participantId = Guid.NewGuid(), remote = Guid.NewGuid();
+    bool SharedKeysActive = true, sharedKeyMirrorApplying, ready = true;
+    readonly PickupOutcomeCapacityGateCore pickupOutcomeCapacityGate = new PickupOutcomeCapacityGateCore();
+    SharedGroundKeyChimeFixture() { pickupOutcomeCapacityGate.RememberFailedReclaim(); }
+    bool localDowned = false, settlementPending = false, settlementFinalized = false;
+    int sharedKeyBalance = 1, hostFloorCounter = 1, myFloor = 1, mySlot = 1, pickupOutcomeWaits, retired, native;
+    long sharedKeyVersion;
+    bool SharedKeyHostReady() { return ready; }
+    void BroadcastSharedKeySnapshot() { ApplySharedKeyMirror(sharedKeyLedger.Balance, sharedKeyLedger.Version); }
+    void DoorLog(string a, string b) {}
+    void LogBoth(string log) {}
+    Guid ParticipantForSlot(int slot) { return slot == 0 ? participantId : remote; }
+    byte[] BuildPickupMessage(byte code, int id, PickupState state, object pos, Guid winner, byte slot) { return new byte[1]; }
+    void NotifyHostPickupClaimedForRatTheft(NetPickup entry, byte slot) {}
+    void ApplySpreadAmmoTeammateShare() {}
+    void CommitNpcRewardPickup(PickupObject pick) {}
+    void UnregisterPickup(NetPickup entry, bool keep) { retired++; }
+    void SendPickupOutcomePacket(byte[] bytes, Peer peer) {}
+    void CommitRainbowChoice(NetPickup entry) {}
+    bool LocalVitalsReady() { return true; }
+    bool TryAcquireSharedPickup(PickupState state, PickupObject pick, PlayerController player) { native++; return true; }
+    bool CanCollectWorldConsumable(PickupObject pick, PlayerController player) { return true; }
+    void DestroyGroundPickup(PickupObject pick, string why) { retired++; }
+    void MarkClientRecoveryDirty() {}
+$production
+    static PickupObject Key(int type) {
+        if (type == 67 || type == 147 || type == 727)
+            return new KeyBulletPickup { PickupObjectId = type, IsRatKey = type == 727 };
+        return new PickupObject { PickupObjectId = type };
+    }
+    static NetPickup Entry(int id, int type) {
+        return new NetPickup { netId = id, pickupObjectId = type, state = new PickupState { pickupId = type }, pickup = Key(type) };
+    }
+    PickupOutcome Receipt(int id, int type, byte slot, bool winner, bool view, bool didClaim = true) {
+        var entry = Entry(id, type);
+        if (winner && didClaim) RememberSharedKeyChimeClaim(entry, GameManager.Instance.PrimaryPlayer);
+        var outcome = new PickupOutcome {
+            state = entry.state, localPickup = view ? entry.pickup : null, chimeClaim = entry.chimeClaim,
+            slot = slot, winner = winner ? participantId : remote
+        };
+        pickupOutcomes[id] = outcome;
+        return outcome;
+    }
+    static void Check(bool pass, string name) { if (!pass) throw new InvalidOperationException(name); }
+    static void Expect(int count, string name) {
+        Check(AkSoundEngine.Count == count && !AkSoundEngine.TooEarly, name);
+        if (count != 0) Check(AkSoundEngine.Name == "Play_OBJ_key_pickup_01"
+            && ReferenceEquals(AkSoundEngine.Emitter, GameManager.Instance.PrimaryPlayer.gameObject), name + " event/emitter");
+        Console.WriteLine("PASS " + name + ": " + count);
+    }
+    static SharedGroundKeyChimeFixture Fresh() {
+        AkSoundEngine.Clear(); GameManager.Instance = new GameManager();
+        return new SharedGroundKeyChimeFixture();
+    }
+    static void SettledAndAcked(SharedGroundKeyChimeFixture client, PickupOutcome win, string label) {
+        client.FinishClientPickupOutcome(1, win);
+        Check(client.completedPickupGrants.Contains(1) && client.pendingRecoveryPickupAcks.Contains(1)
+            && client.native == 0, label + " must still settle shared grant");
+        client.AcknowledgeDurablePickupGrants(new ClientRecoveryJournal());
+        client.AcknowledgeDurablePickupGrants(new ClientRecoveryJournal());
+        Check(client.sentAcks == 1 && !client.pickupOutcomes.ContainsKey(1)
+            && !client.pendingRecoveryPickupAcks.Contains(1), label + " must still send one durable ACK");
+        Expect(0, label + " settlement/ACK");
+    }
+    public static void Run() {
+        foreach (int type in new int[] { 67, 147 }) {
+            var host = Fresh();
+            var entry = Entry(1, type);
+            AkSoundEngine.Allowed = delegate { return host.sharedKeyLedger.Version == 1 && entry.claimed
+                && host.pickupOutcomes.ContainsKey(1) && !host.pickupOutcomeCapacityGate.IsBlocked && host.retired == 1; };
+            host.CommitHostPickup(entry, 0);
+            Expect(1, "host authoritative " + type);
+            AkSoundEngine.Clear();
+            host.CommitHostPickup(entry, 0); host.CommitHostPickup(Entry(1, type), 0);
+            Expect(0, "host replay " + type);
+            Check(host.sharedKeyLedger.Balance == 2 && host.native == 0, "host no second credit/native");
+            var client = Fresh();
+            var win = client.Receipt(1, type, 1, true, type == 67);
+            AkSoundEngine.Allowed = delegate { return client.completedPickupGrants.Contains(1)
+                && client.pendingRecoveryPickupAcks.Contains(1) && client.retired == 1; };
+            client.FinishClientPickupOutcome(1, win);
+            Expect(1, "client winner " + type);
+            AkSoundEngine.Clear();
+            client.FinishClientPickupOutcome(1, client.Receipt(1, type, 1, true, true));
+            Expect(0, "client replay " + type);
+            client.ApplySharedKeyMirror(2, 1); client.ApplySharedKeyMirror(2, 1);
+            Expect(0, "repeat snapshot " + type);
+            Check(client.native == 0 && GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 2, "client mirror only");
+        }
+        var newFloor = Fresh();
+        var oldFloorWin = newFloor.Receipt(1, 67, 1, true, true);
+        newFloor.ClearDeferredPickupOutcomes();
+        Check(oldFloorWin.localPickup == null && newFloor.pickupOutcomes.ContainsKey(1), "old ground view gone, outcome retained");
+        newFloor.myFloor++;
+        SettledAndAcked(newFloor, oldFloorWin, "winning old floor");
+        var recovering = Fresh();
+        var oldRecoveryWin = recovering.Receipt(1, 147, 1, true, true);
+        recovering.ClearDeferredPickupOutcomes();
+        Check(oldRecoveryWin.localPickup == null, "recovery must clear the old view");
+        SettledAndAcked(recovering, oldRecoveryWin, "winning old scene after same-floor recovery");
+        var rebind = Fresh();
+        var oldBindingWin = rebind.Receipt(1, 147, 1, true, false);
+        rebind.localOriginBinding++;
+        SettledAndAcked(rebind, oldBindingWin, "winning retired recovery binding");
+        var noClaim = Fresh();
+        SettledAndAcked(noClaim, noClaim.Receipt(1, 67, 1, true, false, false), "winning without local claim");
+        var blocked = Fresh();
+        var blockedWin = blocked.Receipt(1, 67, 1, true, true);
+        blocked.ClientRecoveryBlocked = true;
+        SettledAndAcked(blocked, blockedWin, "winning during recovery");
+        var rejected = Fresh();
+        rejected.ready = false;
+        rejected.CommitHostPickup(Entry(1, 67), 0);
+        Check(rejected.pickupOutcomes.Count == 0 && rejected.sharedKeyLedger.Version == 0, "rejection no commit");
+        Expect(0, "rejected credit");
+        var deniedClient = Fresh();
+        var pending = Entry(1, 147);
+        pending.pendingClaim = true;
+        deniedClient.netPickupsById[1] = pending;
+        var rejection = new byte[40];
+        Buffer.BlockCopy(BitConverter.GetBytes(1), 0, rejection, 8, 4);
+        deniedClient.HandlePickupReject(rejection);
+        deniedClient.HandlePickupReject(rejection);
+        Check(!pending.pendingClaim && deniedClient.completedPickupGrants.Count == 0, "client rejected and not completed");
+        Expect(0, "client rejection and replay");
+        var remoteHost = Fresh();
+        remoteHost.CommitHostPickup(Entry(1, 147), 1);
+        Check(remoteHost.sharedKeyLedger.Version == 1, "remote host still credits");
+        Expect(0, "host watching client pickup");
+        var remoteClient = Fresh();
+        remoteClient.FinishClientPickupOutcome(1, remoteClient.Receipt(1, 67, 0, false, true));
+        Expect(0, "client watching host pickup");
+        var other = Fresh();
+        other.CommitHostPickup(Entry(1, 67), 255);
+        other.CommitHostPickup(Entry(2, 727), 0);
+        other.FinishClientPickupOutcome(3, other.Receipt(3, 727, 1, true, true));
+        Expect(0, "retire only / rat key (extra chime)");
+        Check(other.native == 1 && other.sharedKeyLedger.Version == 0, "non-shared key keeps native acquisition");
+    }
+}
+"@
+Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5' -IgnoreWarnings -ErrorAction Stop
+[SharedGroundKeyChimeFixture]::Run()

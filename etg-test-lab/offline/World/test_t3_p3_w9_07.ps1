@@ -1,0 +1,158 @@
+#requires -Version 7.3
+# Compile the live cache, scene walker and the two plugin entry points in memory with C# 5.
+$ErrorActionPreference = 'Stop'
+$world = Join-Path $PSScriptRoot '../../../src/World'
+$cacheFile = Join-Path $world 'EtgMultiplayerHiddenFloorSceneCache.cs'
+$scenesFile = Join-Path $world 'EtgMultiplayerFloorScenes.cs'
+$entriesFile = Join-Path $world 'EtgMultiplayerHiddenFloorEntries.cs'
+Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
+. (Join-Path $PSScriptRoot '../Gameplay/helpers/TrackFixtureHarness.ps1') -HarnessOnly
+$parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+function Classes($path) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path), $parse)
+    foreach ($ns in $tree.GetRoot().Members) {
+        if ($ns.Name.ToString() -ceq 'EtgMultiplayer') {
+            $ns.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] }
+        }
+    }
+}
+$cacheTypes = @(Classes $cacheFile)
+$type = @($cacheTypes | Where-Object { $_.Identifier.ValueText -ceq 'HiddenFloorSceneCache' })
+if ($type.Count -ne 1 -or $type[0].Modifiers.ToString() -cne 'internal sealed' -or
+    @($cacheTypes | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Count) {
+    throw 'Expected a standalone internal sealed HiddenFloorSceneCache without a plugin partial'
+}
+$plugin = @(Classes $entriesFile | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+if ($plugin.Count -ne 1) { throw 'Missing hidden-floor entries partial' }
+$bridges = foreach ($name in 'EnsureHiddenFloorSceneCache','HiddenFloorCandidates') {
+    $member = @($plugin[0].Members | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
+    })
+    if ($member.Count -ne 1 -or $member[0].Modifiers.ToString() -cne 'private static') { throw "Expected one private static $name" }
+    $member[0].ToString()
+}
+$fixture = @'
+using System;
+using System.Collections.Generic;
+using Dungeonator;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace UnityEngine.SceneManagement {
+    public class Scene {
+        public bool Valid = true;
+        public readonly List<GameObject> Roots = new List<GameObject>();
+        public bool IsValid() { return Valid; }
+        public void GetRootGameObjects(List<GameObject> result) { result.AddRange(Roots); }
+    }
+}
+namespace UnityEngine {
+    public class Component {}
+    public class MonoBehaviour : Component {}
+    public class GameObject {
+        public Scene scene;
+        public MonoBehaviour[] Children;
+        public int Scans;
+        public static GameObject RoomsHost;
+        public static GameObject Find(string name) { return name == "_Rooms" ? RoomsHost : null; }
+        public void GetComponentsInChildren(bool includeInactive, List<MonoBehaviour> result) {
+            if (!includeInactive) throw new Exception("Inactive floor components must be included");
+            Scans++; result.Clear(); result.AddRange(Children);
+        }
+    }
+    public static class Time { public static float unscaledTime; }
+    public static class Resources {
+        public static int Reads;
+        public static T[] FindObjectsOfTypeAll<T>() { Reads++; return new T[1]; }
+    }
+}
+namespace Dungeonator {
+    public class Dungeon {
+        public class Data { public List<object> rooms = new List<object>(); }
+        public Data data = new Data();
+        public GameObject gameObject;
+    }
+}
+class GameManager { public static GameManager Instance; public static bool HasInstance { get { return Instance != null; } } public Dungeon Dungeon; }
+class CrestDoorController : MonoBehaviour {}
+class SecretFloorInteractableController : MonoBehaviour {}
+class FireplaceController : MonoBehaviour {}
+class SellCellController : MonoBehaviour {}
+class HellDragZoneController : MonoBehaviour {}
+class ResourcefulRatMinesHiddenTrapdoor : MonoBehaviour {}
+class SimpleSecretRoomTrigger : MonoBehaviour {}
+class BabyDragunJailController : MonoBehaviour {}
+class DemonFaceController : MonoBehaviour {}
+class AppliesGoopDoerModifier : MonoBehaviour {}
+
+namespace EtgMultiplayer {
+    class EtgMultiplayerPlugin {
+        static EtgMultiplayerPlugin Instance;
+        bool IsClient;
+        int myFloor, hostFloorCounter;
+'@ + [char]10 + ($bridges -join [char]10) + [char]10 + @'
+        static int checks;
+        static void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }
+        static GameObject Root(params MonoBehaviour[] children) {
+            GameObject root = new GameObject { scene = new Scene(), Children = children };
+            root.scene.Roots.Add(root);
+            return root;
+        }
+        public static void Main() {
+            var cache = HiddenFloorSceneCache.Shared;
+            var empty = HiddenFloorSceneCache.Empty<CrestDoorController>.Items;
+            Check(empty.Length == 0 && HiddenFloorCandidates<CrestDoorController>() == empty, "no GameManager: stable typed empty");
+            var a = new CrestDoorController(); var b = new CrestDoorController(); var c = new CrestDoorController();
+            var root = Root(a, null, new FireplaceController());
+            var extra = GameObject.RoomsHost = Root(b);
+            var d = new Dungeon { gameObject = root };
+            GameManager.Instance = new GameManager { Dungeon = d };
+            Time.unscaledTime = 10;
+            var first = HiddenFloorCandidates<CrestDoorController>();
+            Check(first == cache.CrestDoors && first.Length == 2 && first[0] == a && first[1] == b, "shared, ordered primary + additive roots");
+            Check(cache.Fireplaces.Length == 1 && cache.DemonFaces == HiddenFloorSceneCache.Empty<DemonFaceController>.Items, "typed filtering and typed empty");
+            Check(root.Scans == 1 && extra.Scans == 1, "one scan per scene");
+            root.Children[0] = c;
+            Instance = new EtgMultiplayerPlugin { hostFloorCounter = 0, myFloor = 21 };
+            Check(cache.RefreshIfNeeded(d, 0, 11.99f, true) && cache.CrestDoors == first, "missing plugin used floor zero and unscaled time");
+            Time.unscaledTime = 12;
+            Check(HiddenFloorCandidates<CrestDoorController>() == first && root.Scans == 1, "host ignores myFloor; hot reads never poll same floor");
+            Check(cache.RefreshIfNeeded(d, 0, 12f, true) && cache.CrestDoors != first && cache.CrestDoors[0] == c && root.Scans == 2, "opt-in refresh at exactly two seconds");
+            Instance.hostFloorCounter = 1;
+            var host = HiddenFloorCandidates<CrestDoorController>();
+            Check(host == cache.CrestDoors && root.Scans == 3, "host counter change invalidates");
+            Instance.myFloor = 1; Instance.IsClient = true; Instance.hostFloorCounter = 9;
+            Check(HiddenFloorCandidates<CrestDoorController>() == host && root.Scans == 3, "client ignores host counter");
+            Instance.myFloor = 2;
+            var client = HiddenFloorCandidates<CrestDoorController>();
+            Check(client != host && root.Scans == 4, "client floor change invalidates");
+            d.data.rooms.Add(new object());
+            Check(HiddenFloorCandidates<CrestDoorController>() != client && root.Scans == 5, "room-count change invalidates");
+            var catalog = cache.LoadedGoopCatalog(d, 2, 0f);
+            Check(cache.LoadedGoopCatalog(d, 2, 100f) == catalog && Resources.Reads == 1, "same dungeon and floor reuse catalog");
+
+            root.scene.Valid = false;
+            Check(!EnsureHiddenFloorSceneCache(d) && HiddenFloorCandidates<CrestDoorController>() == empty, "invalid scene returns false / typed empty");
+            Check(cache.CrestDoors == empty && cache.Candidates<MonoBehaviour>() == HiddenFloorSceneCache.Empty<MonoBehaviour>.Items, "invalid scene clears typed and component storage");
+            Check(cache.LoadedGoopCatalog(d, 2, 101f) != catalog && Resources.Reads == 2, "invalidation clears catalog");
+            root.scene.Valid = true;
+            Check(HiddenFloorCandidates<CrestDoorController>()[0] == c && root.Scans == 6, "valid scene re-scans after invalidation");
+            d.data = null;
+            Check(HiddenFloorCandidates<CrestDoorController>() == empty && cache.CrestDoors == empty, "null data clears a populated cache");
+            d.data = new Dungeon.Data();
+            var replacement = Root(b); GameObject.RoomsHost = null;
+            d.gameObject = replacement;
+            Check(HiddenFloorCandidates<CrestDoorController>()[0] == b, "restored data resolves replacement scene");
+            d.gameObject = root;
+            var primaryOnly = HiddenFloorCandidates<CrestDoorController>();
+            Check(primaryOnly.Length == 1 && primaryOnly[0] == c && root.Scans == 7, "same dungeon and floor but new scene invalidates");
+            GameManager.Instance.Dungeon = new Dungeon { gameObject = root };
+            Check(HiddenFloorCandidates<CrestDoorController>() != primaryOnly && root.Scans == 8, "new dungeon identity invalidates even in same scene");
+            GameManager.Instance.Dungeon = null;
+            Check(!EnsureHiddenFloorSceneCache(null) && HiddenFloorCandidates<CrestDoorController>() == empty && cache.CrestDoors == empty, "null dungeon clears populated cache and reuses typed empty");
+            Console.WriteLine("PASS T3-P3-W9-07: {0} C#5 cache/entry checks; offline", checks);
+        }
+    }
+}
+'@
+Invoke-P2Fixture $fixture @($cacheFile, $scenesFile) 'EtgMultiplayer.EtgMultiplayerPlugin'

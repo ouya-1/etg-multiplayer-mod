@@ -3,7 +3,7 @@ replay records and tallies frame-event VFX on both ends, per GUID and per roster
 
 usage: python -I tools/enemy_vfx_analyze.py <host-lines> <client-lines> <inventory.json> <out-prefix> [roster-lines]
 <host-lines>/<client-lines> are the [enemy-vfx] lines of each end's etgm_logs (ETGM_ENEMY_VFX_TRACE=1);
-<inventory.json> is tests/fixtures/enemy-roster/vfx-inventory-368.json; [roster-lines] are the ROSTER lines of
+<inventory.json> is etg-test-lab/fixtures/enemy-roster/vfx-inventory-368.json; [roster-lines] are the ROSTER lines of
 the host's realplay.log. Only reads those files; writes <out-prefix>.json and <out-prefix>.md.
 
 The host forwards frame-event VFX too (tx src=f) and the client yields its own frame events on the replicas
