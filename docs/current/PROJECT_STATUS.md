@@ -1,10 +1,8 @@
 # 当前项目状态
 
-## 当前阶段：价值审查与选择性收尾（2026-12-18）
+## 当前阶段：测试迁移（2026-12-19）
 
-`main@ef9a767a4` 已合 W20–22；含插件 `partial` 的源码文件为 346 个，只作基线。Codex 审查后，W23–25 仅选 W24-02 EscapeWorld（#3109）移植；其余 35 票按策略取消，不计功能交付，不代表已关票。
-
-随后将根 `tests/` 迁入 `etg-test-lab/`，补修 CacheCensus #3081/#3083、#3048/#3054，再按业务价值做 P0/P1 切片。实施顺序见 [NEXT_GOAL](NEXT_GOAL.md)。
+`34fe8d50f` 已合 #3109 EscapeWorld，W23–25 其余 35 票不合。#3158 接续 `refactor/unify-test-lab`，尚未合入；[断点与验证边界](architecture-v2-handoff.md)。仅离线，产品冻结。
 
 ## 发行与现场记录
 
