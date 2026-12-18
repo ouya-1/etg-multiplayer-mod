@@ -5306,6 +5306,16 @@
       "review": "Verified offline pass during #3158 Batch 6 closeout."
     },
     {
+      "path": "offline/Networking/test_plan_w3_g1_enemy_hit_batch.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "In-memory hit codec and ACK dispatch, including nested observer failure; simulated damage and transport."
+    },
+    {
       "path": "offline/Networking/test_plan_w3_g2_downwell_batch.ps1",
       "capabilities": [
         "offline",

@@ -73,7 +73,7 @@ $rows=@(foreach ($rel in $paths){
     '*/test_beam_minor_collision.ps1' {
       foreach($n in '0Harmony','Mono.Cecil','MonoMod.RuntimeDetour','MonoMod.Utils'){Require-File (Join-Path $core ($n+'.dll'))}
       foreach($n in 'UnityEngine','UnityEngine.CoreModule'){Require-File (Join-Path $managed ($n+'.dll'))}
-      $argv=@('-GameRoot',$g,'-OutputDirectory',$out);break}
+      $argv=@('-GameRoot',$g);break}
     '*/test_past_scene_bursts.ps1' {
       foreach($n in '0Harmony','Mono.Cecil','MonoMod.RuntimeDetour','MonoMod.Utils'){Require-File (Join-Path $core ($n+'.dll'))}
       $argv=@('-GameDirectory',$g,'-OutputDirectory',$out);break}

@@ -99,6 +99,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        bool IsSequentialPastTransitionLocked() { return false; }
         static partial void OnPastSceneObstacleReinitialized(object obstacle);
         private sealed class PastSceneBody { public AIActor Actor; public GameObject Root; }
         private sealed class PastSceneSend { public byte[][] Packets; public int Next; }

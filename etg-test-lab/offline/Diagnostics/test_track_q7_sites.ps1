@@ -5,112 +5,106 @@ $root = (Join-Path $PSScriptRoot '../../..')
 . (Join-Path $root 'tools/test_input_index.ps1')
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $coreName = 'EtgMultiplayer.ReceiveLatencyCore'
-$paths = 'src/Diagnostics/EtgMultiplayerProfiler.cs','src/Networking/EtgMultiplayerModReceivePump.cs'
-$corePath = Join-Path $root 'src/Diagnostics/EtgMultiplayerReceiveLatencyCore.cs'
-$storage = 'perfSlowReceiveFrames','perfWorstHandlerMs','perfWorstHandlerType'
+$flowName = 'EtgMultiplayer.DatagramReceiveFlow'
 $index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
 $core = Get-TestMember -Index $index -Id "T:$coreName"
 $owner = Get-TestMember -Index $index -Id "F:$plugin.receiveLatencyCore"
-if ($core.Path -ne $corePath -or $core.Node.Modifiers.ToString() -cne 'internal sealed' -or
-    $core.Node.Members.Count -ne 9 -or $core.Node.Parent.Members.Count -ne 1 -or
-    $core.Node.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
-    $core.Node.Parent.Name.ToString() -cne 'EtgMultiplayer' -or
-    $core.Node.Parent.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax] -or
-    $core.Node.Parent.Parent.Members.Count -ne 1 -or
-    $owner.Path -ne (Join-Path $root $paths[0]) -or
-    $owner.Node.ToString() -cne 'private readonly ReceiveLatencyCore receiveLatencyCore = new ReceiveLatencyCore();') {
-    throw 'Expected one namespace-level internal sealed core, three fields, three queries, three commands and one readonly owner'
-}
+$corePath = $core.Path
+$storage = 'perfSlowReceiveFrames','perfWorstHandlerMs','perfWorstHandlerType'
 $queries = @{ SlowFrames='long'; WorstMs='double'; WorstType='byte' }
+$hostType = $index.Compilation.GetTypeByMetadataName($plugin)
+$members = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers',[type[]]@()).Invoke($hostType,@())
+$owners = @($members | Where-Object { $_.Kind.ToString() -eq 'Field' -and $_.Type.ToString() -ceq $coreName })
+if ($owners.Count -ne 1 -or $owners[0].Name -cne $owner.Name -or $owners[0].IsStatic -or
+    !$owners[0].IsReadOnly -or $owners[0].DeclaredAccessibility.ToString() -cne 'Private' -or
+    $core.Node.Modifiers.Text -contains 'public') { throw 'Missing unique, private, readonly per-plugin latency owner' }
 foreach ($name in $queries.Keys) {
     $p = (Get-TestMember -Index $index -Id "P:$coreName.$name").Node
-    # FourPlayerScenario.NestedProperty uses GetProperty(name) on the private owner.
-    if ($p.Modifiers.ToString() -cne 'public' -or $p.Type.ToString() -cne $queries[$name] -or
-        ($p.AccessorList.Accessors.Keyword.Text -join ',') -cne 'get') { throw "Bad read-only query: $name" }
-}
-foreach ($method in 'Reset','ObserveHandler(System.Double,System.Byte)','ObserveFrame(System.Double)') {
-    $m = (Get-TestMember -Index $index -Id "M:$coreName.$method").Node
-    if ($m.ReturnType.ToString() -cne 'void' -or $m.Modifiers.ToString() -cne 'internal') { throw "Command: $method" }
+    if ($p.Modifiers.Text -cnotcontains 'public' -or $p.Modifiers.Text -ccontains 'static' -or
+        $p.Type.ToString() -cne $queries[$name] -or ($p.AccessorList -and
+        ($p.AccessorList.Accessors.Keyword.Text -join ',') -cne 'get')) { throw "Bad reflected query: $name" }
 }
 
-# Check this track's delta independently of any parallel edits elsewhere in src.
-function Direct-Fields($idx) {
-    $type = $idx.Compilation.GetTypeByMetadataName($plugin)
-    $members = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers',[type[]]@()).Invoke($type,@())
-    $members | Where-Object { $_.Kind.ToString() -eq 'Field' -and !$_.IsStatic -and !$_.IsImplicitlyDeclared }
+$contracts = @{
+    PerfReset=@('perfReceiveTotalMs=0.0;', 'receiveLatencyCore.Reset();', 'slowHandlerSamples.Clear();')
+    DrainDeferredDatagram=@('longbufferedStart=p.Ticks;', 'pendingDatagramDelay.RecordDeferred(p.ProfileSeconds(bufferedStart-bufferedReceived));',
+        'p.HandlePacket(buffered,bufferedOffset,bufferedCount,bufferedFrom);', 'doublebufferedMs=p.ProfileSeconds(p.Ticks-bufferedStart)*1000.0;',
+        'if(p.Profiling)p.ProfileDatagram(buffered,bufferedOffset,bufferedCount,bufferedStart,bufferedReceived);',
+        'bytebufferedType=InnerTypeOf(buffered,bufferedOffset,bufferedCount);', 'p.ObserveHandler(bufferedMs,bufferedType);', 'p.PerfFrameItem(bufferedMs);')
+    HandleImmediateDatagram=@('doublehandleStart=Time.realtimeSinceStartup;', 'pendingDatagramDelay.RecordImmediate(p.ProfileSeconds(p.Ticks-receivedTicks));',
+        'longhandlerStartTicks=p.Ticks;', 'p.HandlePacket(data,offset,count,received.peer);', 'doublehandleMs=(Time.realtimeSinceStartup-handleStart)*1000.0;',
+        'p.PerfFrameItem(handleMs);', 'if(p.Profiling)p.ProfileDatagram(data,offset,count,handlerStartTicks,receivedTicks);', 'p.ObserveHandler(handleMs,innerType);')
+    FinishReceiveFrame=@('doubleframeReceiveMs=p.ProfileSeconds(p.Ticks-pumpStartTicks)*1000.0;', 'p.PerfReceive(frameReceiveMs);', 'p.ObserveFrame(frameReceiveMs);')
 }
-$original = foreach ($path in $paths) {
-    $lines = git --no-optional-locks -C $root cat-file blob "e1154440:$path"
-    if ($LASTEXITCODE) { throw "Missing baseline: $path" }
-    @{Path=(Join-Path $root $path); Text=($lines -join [char]10)}
+function Test-Order([string[]]$actual,[string[]]$required) {
+    $last = -1
+    foreach ($call in $required) {
+        $at = [array]::IndexOf($actual,$call)
+        if ($at -le $last -or [array]::LastIndexOf($actual,$call) -ne $at) { return $false }
+        $last = $at
+    }
+    return $true
 }
-$baseline = New-TestInputIndex -VirtualSource $original
-$before = @(Direct-Fields $baseline)
-$after = @(Direct-Fields $index)
-if (@($after | Where-Object { $_.Type.ToString() -ceq $coreName }).Count -ne 1 -or
-    @($after | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -eq $corePath }).Count) {
-    throw 'Duplicate owner or new direct plugin field in core file'
+$allowed = @()
+$reset = Get-TestMember -Index $index -Id "M:$plugin.PerfReset"
+$allowed += @{ Site=$reset; Call='receiveLatencyCore.Reset();' }
+foreach ($name in $contracts.Keys) {
+    $method = if ($name -ceq 'PerfReset') { $reset } else { Get-TestMember -Index $index -TypeName $flowName -Kind Method -Name $name }
+    $actual = [string[]]@($method.Node.Body.Statements | ForEach-Object { $_.DescendantTokens().Text -join '' })
+    $required = $contracts[$name]
+    if (!(Test-Order $actual $required)) { throw "Changed clock/dispatch/gate/order: $name" }
+    $a = [array]::IndexOf($actual,$required[-2]); $b = [array]::IndexOf($actual,$required[-1])
+    $actual[$a],$actual[$b] = $actual[$b],$actual[$a]
+    if (Test-Order $actual $required) { throw "Missed reordered site: $name" }
+    $actual[$a],$actual[$b] = $actual[$b],$actual[$a]; $actual[$b] = ''
+    if (Test-Order $actual $required) { throw "Missed dropped site: $name" }
 }
-foreach ($name in $storage) {
-    $f = Get-TestMember -Index $index -Id "F:$coreName.$name"
-    $prior = Get-TestMember -Index $baseline -Id "F:$plugin.$name"
-    if ($f.Node.Modifiers.ToString() -cne 'private' -or $f.Node.ToString() -cne $prior.Node.ToString()) {
-        throw "Changed or exposed storage: $name"
+$flow = Get-TestMember -Index $index -Id "T:$flowName"
+function Get-Observers($flowNode) {
+    foreach ($m in $flowNode.Members) {
+        if ($m -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { continue }
+        foreach ($inv in $m.DescendantNodes()) {
+            if ($inv -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -or
+                $inv.Expression -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -or
+                $inv.Expression.Name.Identifier.ValueText -cnotin 'ObserveHandler','ObserveFrame') { continue }
+            $m.Identifier.ValueText + ':' + ($inv.DescendantTokens().Text -join '')
+        }
     }
 }
-foreach ($i in 0,1) {
-    $path = $original[$i].Path
-    $old = @($before | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -eq $path })
-    $new = @($after | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -eq $path })
-    $expected = foreach ($name in $old.Name) {
-        if ($name -ceq $storage[0]) { 'receiveLatencyCore' }
-        elseif ($name -ceq 'pendingDatagramQueueDelay') { 'pendingDatagramDelay' }
-        elseif ($name -ceq 'pumpLeftoverEpochPeak') { 'receivePumpBacklogPeakCore' }
-        elseif ($name -cnotin $storage) { $name }
+$expected = @('DrainDeferredDatagram:p.ObserveHandler(bufferedMs,bufferedType)',
+    'HandleImmediateDatagram:p.ObserveHandler(handleMs,innerType)','FinishReceiveFrame:p.ObserveFrame(frameReceiveMs)') | Sort-Object
+$observers = @(Get-Observers $flow.Node | Sort-Object)
+if (($observers -join '|') -cne ($expected -join '|')) { throw "Unexpected latency observation: $observers" }
+$extra = $flow.Source.Replace('p.ObserveFrame(frameReceiveMs);','p.ObserveFrame(frameReceiveMs); if (p.Profiling) p.ObserveFrame(frameReceiveMs);')
+$extraTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($extra)
+$duplicate = @(Get-Observers $extraTree.GetRoot().Members[0] | Sort-Object)
+if ($duplicate.Count -ne $expected.Count + 1 -or ($duplicate | Where-Object { $_ -ceq 'FinishReceiveFrame:p.ObserveFrame(frameReceiveMs)' }).Count -ne 2) {
+    throw 'Missed nested duplicate frame observation'
+}
+$finish = (Get-TestMember -Index $index -TypeName $flowName -Kind Method -Name FinishReceiveFrame).Node
+$left = @($finish.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+    ($_.Condition.DescendantTokens().Text -join '') -ceq 'left>0' })
+if ($left.Count -ne 1 -or $left[0].Span.End -ge ($finish.Body.Statements | Where-Object {
+    ($_.DescendantTokens().Text -join '') -ceq $contracts.FinishReceiveFrame[0] }).Span.Start -or
+    !(Test-Order @($left[0].Statement.Statements | ForEach-Object { $_.DescendantTokens().Text -join '' }) @(
+        'pumpFramesWithLeftover++;','receivePumpBacklogPeakCore.ObserveLeftover(left);','goopChunkPumpLeftover+=left;'))) {
+    throw 'Changed leftover gate/accounting/observation order'
+}
+
+$iface = $index.Compilation.GetTypeByMetadataName("$flowName+IPort")
+foreach ($pair in @(@('ObserveHandler','System.Double,System.Byte'),@('ObserveFrame','System.Double'))) {
+    $sig = [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId(
+        "M:$flowName.IPort.$($pair[0])($($pair[1]))",$index.Compilation)
+    if ($sig.Length -ne 1 -or ![Microsoft.CodeAnalysis.SymbolEqualityComparer]::Default.Equals($sig[0].ContainingType,$iface)) {
+        throw "Missing receive-flow interface member: $($pair[0])"
     }
-    if ($old.Count -ne @(101,32)[$i] -or $new.Count -ne @(99,32)[$i] -or
-        ($new.Name -join ',') -cne ($expected -join ',')) { throw "Unexpected field inventory: $path" }
-}
-
-# The moved commands must still perform the assignment/clamp/peak test removed
-# from the three pump methods. The trace below also checks the resulting behavior.
-$neighbours = @{
-    'PendingDatagramDelayCore.RecordDeferred(System.Double)' = '{pendingDatagramQueueDelay=elapsedSeconds;}'
-    'PendingDatagramDelayCore.RecordImmediate(System.Double)' = '{pendingDatagramQueueDelay=Math.Max(0.0,elapsedSeconds);}'
-    'ReceivePumpBacklogPeakCore.ObserveLeftover(System.Int32)' = '{if(left>pumpLeftoverEpochPeak)pumpLeftoverEpochPeak=left;}'
-}
-foreach ($key in $neighbours.Keys) {
-    $command = Get-TestMember -Index $index -Id "M:$plugin.$key"
-    if (($command.Node.Body.DescendantTokens().Text -join '') -cne $neighbours[$key]) { throw "Changed receive-pump owner: $key" }
-}
-
-# Compare affected method tokens with the original plus the four Q7 substitutions.
-# This covers both clocks, profiling gates/order, samples, lane policy and the reset location.
-function Method-Tokens($idx, $path, $name) {
-    $tree = $idx.Compilation.SyntaxTrees | Where-Object FilePath -eq $path
-    $method = @($tree.GetRoot().Members.Members.Members | Where-Object { $_.Identifier.ValueText -ceq $name })
-    if ($method.Count -ne 1) { throw "Missing or duplicate method: $name" }
-    $method[0].DescendantTokens().Text -join ''
-}
-$sites = @(
-    @(0,'PerfReset','perfSlowReceiveFrames=0;perfWorstHandlerMs=0.0;perfWorstHandlerType=0;', 'receiveLatencyCore.Reset();'),
-    @(1,'DrainDeferredDatagram','if(bufferedMs>perfWorstHandlerMs){perfWorstHandlerMs=bufferedMs;perfWorstHandlerType=bufferedType;}',
-        'receiveLatencyCore.ObserveHandler(bufferedMs,bufferedType);'),
-    @(1,'HandleImmediateDatagram','if(handleMs>perfWorstHandlerMs){perfWorstHandlerMs=handleMs;perfWorstHandlerType=innerType;}',
-        'receiveLatencyCore.ObserveHandler(handleMs,innerType);'),
-    @(1,'FinishReceiveFrame','if(frameReceiveMs>2.5)perfSlowReceiveFrames++;','receiveLatencyCore.ObserveFrame(frameReceiveMs);')
-)
-foreach ($site in $sites) {
-    $path = $original[$site[0]].Path
-    $old = Method-Tokens $baseline $path $site[1]
-    $new = Method-Tokens $index $path $site[1]
-    # Preserve the complete method comparison, accounting only for the three Phase 2
-    # calls that replaced writes to the separate queue-delay and backlog owners.
-    $want = $old.Replace($site[2],$site[3]).
-        Replace('pendingDatagramQueueDelay=ProfileSeconds(bufferedStart-bufferedReceived);','pendingDatagramDelay.RecordDeferred(ProfileSeconds(bufferedStart-bufferedReceived));').
-        Replace('pendingDatagramQueueDelay=Math.Max(0.0,ProfileSeconds(profileClock.ElapsedTicks-receivedTicks));','pendingDatagramDelay.RecordImmediate(ProfileSeconds(profileClock.ElapsedTicks-receivedTicks));').
-        Replace('if(left>pumpLeftoverEpochPeak)pumpLeftoverEpochPeak=left;','receivePumpBacklogPeakCore.ObserveLeftover(left);')
-    if (!$old.Contains($site[2]) -or $want -cne $new) { throw "Changed timing site: $($site[1])" }
+    $impl = [Microsoft.CodeAnalysis.ITypeSymbol].GetMethod('FindImplementationForInterfaceMember').Invoke($hostType,@($sig[0]))
+    if (!$impl) { throw "Missing production adapter: $($pair[0])" }
+    $bridge = Get-TestMember -Index $index -Id ([Microsoft.CodeAnalysis.DocumentationCommentId]::CreateDeclarationId($impl))
+    $argsText = $bridge.Node.ParameterList.Parameters.Identifier.ValueText -join ','
+    $call = 'receiveLatencyCore.'+$pair[0]+'('+$argsText+');'
+    if (($bridge.Node.Body.DescendantTokens().Text -join '') -cne ('{'+$call+'}')) { throw "Wrong owner or arguments: $($pair[0])" }
+    $allowed += @{ Site=$bridge; Call=$call }
 }
 
 # ValueText handles escaped identifiers. No storage use outside the class; no alias,
@@ -138,10 +132,9 @@ function Find-Violations($idx) {
                 continue
             }
             $statement = $access.Parent.Parent
-            $method = $statement.Parent.Parent
-            if ($method -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) {
-                $calls = @($sites | Where-Object { $_[1] -ceq $method.Identifier.ValueText -and
-                    $tree.FilePath -eq $original[$_[0]].Path -and $_[3] -ceq ($statement.DescendantTokens().Text -join '') })
+            if ($statement -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax]) {
+                $calls = @($allowed | Where-Object { $tree.FilePath -eq $_.Site.Path -and $statement.Parent.Span.Equals($_.Site.Node.Body.Span) -and
+                    $_.Call -ceq ($statement.DescendantTokens().Text -join '') })
                 if ($calls.Count -eq 1) { continue }
             }
             "unexpected:$($access.Name)"
@@ -168,6 +161,30 @@ if (($controls -join ',') -cne 'storage:perfSlowReceiveFrames,storage:perfWorstH
 $violations = @(Find-Violations $index)
 if ($violations.Count) { throw "External access: $violations" }
 
+$neighbors = New-TestProjection -Index $index -MemberIds @("T:$flowName.PendingDatagramDelayCore","T:$flowName.ReceivePumpBacklogPeakCore") -Prefix 'using System; namespace Q7_Adjacent {' -Suffix @'
+public static class Probe {
+    public static void Verify() {
+        var delay = new PendingDatagramDelayCore();
+        double value;
+        delay.RecordDeferred(-0.25); delay.BeginPacket(out value);
+        if (value != -0.25) throw new Exception("deferred must not clamp");
+        delay.BeginPacket(out value); if (value != 0) throw new Exception("delay must be consumed");
+        delay.RecordImmediate(-0.25); delay.BeginPacket(out value);
+        if (value != 0) throw new Exception("negative immediate delay");
+        delay.RecordImmediate(0.125); delay.BeginPacket(out value);
+        if (value != 0.125) throw new Exception("positive immediate delay");
+        var peak = new ReceivePumpBacklogPeakCore();
+        peak.ObserveLeftover(-1); if (peak.EpochPeak != 0) throw new Exception("negative peak");
+        peak.ObserveLeftover(8); peak.ObserveLeftover(2);
+        if (peak.EpochPeak != 8) throw new Exception("epoch max");
+        peak.ResetEpoch(); if (peak.EpochPeak != 0) throw new Exception("epoch reset");
+    }
+}
+}
+'@
+Add-Type -TypeDefinition $neighbors.Code -CompilerOptions '/langversion:5'
+[Q7_Adjacent.Probe]::Verify()
+
 # Compile the real holder and namespace-level core in isolated probes. Each mutant must
 # trigger its own failure rather than merely failing compilation or an earlier case.
 $template = @'
@@ -191,7 +208,9 @@ namespace Q7_VARIANT {
         }
         public static string Verify() {
             var p = new Probe();
-            var c = p.receiveLatencyCore;
+            var field = typeof(Probe).GetField("receiveLatencyCore", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            if (field == null || !field.IsPrivate || !field.IsInitOnly) return "reflected owner";
+            var c = (ReceiveLatencyCore)field.GetValue(p);
             if (c.SlowFrames != 0 || c.WorstMs != 0.0 || c.WorstType != 0) return "defaults";
             c.ObserveHandler(0, 12);
             c.ObserveHandler(double.NaN, 34);
@@ -251,7 +270,6 @@ foreach ($case in $probes) {
     $result = $type::Verify()
     if ($result -cne $case[3]) { throw "Probe $($case[0]): $result; expected $($case[3])" }
 }
-# Compare immediate and deferred pump results, including profiling disabled, to Wave 1.
-pwsh -NoProfile -File (Join-Path $PSScriptRoot '../Networking/test_receive_pump_trace.ps1') -Baseline e1154440
+pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot '../Networking/test_receive_pump_trace.ps1') -Baseline e1154440
 if ($LASTEXITCODE) { throw "Wave 1 pump trace failed: $LASTEXITCODE" }
-"PASS Q7 C#5 sources=$($index.Sources.Count) Profiler=101->99 Pump=32->32 Core=0->0 directDelta=-2 externalWrites=$($violations.Count) sites=4 controls=$($controls.Count)+4 hotLoop=100000 alloc=0B"
+"PASS Q7 latency ownership, four ordered timing sites and two production port bridges; scanner=$($controls.Count) order=8 nestedDuplicate=1 neighboringOwners=2 behavioral mutants=4 hotLoop=100000 alloc=0B"

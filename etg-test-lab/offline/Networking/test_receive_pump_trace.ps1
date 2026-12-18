@@ -3,6 +3,7 @@
 param([ValidatePattern('^[a-fA-F0-9]{7,40}$')][string]$Baseline = '68f9f7f9')
 $ErrorActionPreference = 'Stop'
 $repo = ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))
+. (Join-Path $repo 'tools/test_input_index.ps1')
 $commit = git --no-optional-locks -C $repo rev-parse --verify "$Baseline^{commit}"
 if ($LASTEXITCODE) { throw "Unknown local baseline: $Baseline" }
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -51,7 +52,7 @@ function Wire($name, $fields = 'Message', $file = $name) {
 }
 
 function Dependencies {
-    'using System.Diagnostics; using System.Net.Sockets;'
+    'using System; using System.Collections.Generic; using System.Diagnostics; using System.Net.Sockets;'
     if (!$revision -or !$oldLayout) { Unit ReceiveLatencyCore }
     'namespace EtgMultiplayer {'
     Wire WireProtocol 'MsgWorldEnvelope MsgEnemyTransmogrify DatagramBudget EnvelopeSize' Protocol
@@ -69,8 +70,27 @@ function Dependencies {
         'StatueEyeWire','GullOutroWire','ReinforcementVfxWire','ProjectileReflectionTransportWire','HelicopterDeathWire',
         'RoomLightingWire','BashelliskDeathWire','MimicBeamWire','DragunIntroWire','EnemyTransmogrifyWire',
         'EnemyDeathDropWire','EnemyFormWire','ProjectileDestroyAudioWire','EnemyChildPoseWire') { Wire $wire }
-    if ($standaloneSelection) { 'public partial class EtgMultiplayerPlugin : IHostTransportBinding {' }
+    if ($flowBridge) { 'public partial class EtgMultiplayerPlugin : IHostTransportBinding, DatagramReceiveFlow.IPort {' }
+    elseif ($standaloneSelection) { 'public partial class EtgMultiplayerPlugin : IHostTransportBinding {' }
     else { 'public partial class EtgMultiplayerPlugin {' }
+    if ($flowBridge) {
+        $portMembers = foreach ($ref in $index.Compilation.GetTypeByMetadataName('EtgMultiplayer.EtgMultiplayerPlugin').DeclaringSyntaxReferences) {
+            $ref.GetSyntax([Threading.CancellationToken]::None).Members
+        }
+        foreach ($m in $portMembers) {
+            $source = $m.ToString()
+            if ($m.Identifier.ValueText -ceq 'ReceiveOpcode' -or
+                [string]$m.ExplicitInterfaceSpecifier.Name -ceq 'EtgMultiplayer.DatagramReceiveFlow.IPort' -or
+                ($m -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $source -cmatch '\b(receiveFlow|DatagramReceiveFlow)\b') -or
+                $m.Identifier.ValueText -cin @('PumpReceive','ClearDeferredDatagrams','DropDeferredPacketsFrom','InnerTypeOf','IsBudgetExemptDatagram','UdpCatchUpSeconds')) { $source }
+        }
+    }
+    'internal partial class SteamSocketsTransport {'
+    Members SteamSocketsTransport 'ReceiveBatchSlots receiveBatchLimit ReceiveBatchLimit StagingCapacity' SteamSocketsTransport
+    Observe (Members SteamSocketsTransport SetReceiveBatchLimit SteamSocketsTransport) '(?=receiveBatchLimit = limit;)' 'Trace("limit", limit);'
+    Members SteamSocketsTransport 'PeerRecord byPeerId StateConnected disposed transportFatal pumpSerial clock TryGetRecord' SteamSocketsTransport
+    Observe (Members SteamSocketsTransport IsCurrentReceivedPacket SteamSocketsTransport) 'if \(packet == null \|\| disposed \|\| transportFatal\) return false;' 'Trace("generation", packet.receivePumpSerial, packet.connectionToken);'
+    '}'
     Members Mod 'MsgPlayerState MsgEnemySnap MsgEnemySpawn MsgEnemyRemove'
     Members Goop $goop
     Members World 'MsgWorldEnvelope MsgEnemyDeath WorldEnvelopeSize'
@@ -99,8 +119,6 @@ function Dependencies {
     } else { '}}' }
 }
 
-# The only instrumentation in the compiled copies reads loop locals and counts Release calls
-# before the production pool clears the lease. It neither advances the clock nor changes policy.
 function Observe($code, $anchor, $probe) {
     $hits = [regex]::Matches($code, $anchor)
     if ($hits.Count -ne 1) { throw "Expected one trace point: $anchor" }
@@ -132,7 +150,7 @@ public partial class EtgMultiplayerPlugin {
         public long ElapsedTicks { get { return us * Stopwatch.Frequency / 1000000; } }
         public TimeSpan Elapsed { get { return TimeSpan.FromTicks(us * 10); } }
     }
-    static class Time {
+    internal static class Time {
         public static float unscaledDeltaTime;
         public static float realtimeSinceStartup { get { return current.profileClock.us / 1000000f; } }
         public static float unscaledTime { get { return 5f + realtimeSinceStartup; } }
@@ -200,14 +218,18 @@ public partial class EtgMultiplayerPlugin {
 #endif
         public int PendingBytes { get { probes++; Trace("pending", pending); return pending; } }
     }
-    class SteamSocketsTransport : Adapter {
+    internal partial class SteamSocketsTransport : Adapter {
         public long ReceiveMessagesReceived;
-        public int StagingCapacity = 64, StagedCount, limit;
-        public void SetReceiveBatchLimit(int n) { limit = n; Trace("limit", n); }
-        public bool IsCurrentReceivedPacket(ReceivedPacket p) {
-            Trace("generation", p.receivePumpSerial, p.connectionToken);
-            return p.connectionToken == 1;
+        public int StagedCount;
+        public int limit { get { return ReceiveBatchLimit; } }
+        public SteamSocketsTransport() {
+            clock = delegate { return current.profileClock.Elapsed.TotalSeconds; };
+            pumpSerial = 1;
+            byPeerId.Add(1, new PeerRecord { Accepted = true, State = StateConnected, Token = 1,
+                PumpSerial = pumpSerial, PumpOwnershipConfirmed = true });
         }
+        void ReconcileOwnedRecord(PeerRecord record, double now) { throw new NotSupportedException("native reconcile"); }
+        void RecomputeState() { throw new NotSupportedException("native state"); }
     }
     internal class CompositeHostTransport : Adapter, ILanDrainReceive {
         public string drainInputs = "";
@@ -270,25 +292,32 @@ public partial class EtgMultiplayerPlugin {
     const byte Bulk = 0x0E, State = 0x35, Heartbeat = 0x02;
     ReceivedPacket Packet(byte type = Bulk, bool wrapped = false, int length = 8, int id = 1) {
         byte[] b = Header(type, wrapped, 3, length);
-        var p = new ReceivedPacket { Owner = new ReceivedPacketPool(), receivePumpSerial = issued.Count + 1,
-            buffer = b, offset = 3, count = b.Length - 3, receivedAt = double.NaN,
-            peer = new PeerHandle { id = id, endpoint = UsesUdpTransport ? new IPEndPoint(IPAddress.Loopback, 1) : null } };
-        issued.Add(p); byBuffer.Add(b, p);
+        var p = new ReceivedPacketPool().Rent(b.Length);
+        Buffer.BlockCopy(b, 0, p.buffer, 0, b.Length);
+        p.receivePumpSerial = issued.Count + 1; p.offset = 3; p.count = b.Length - 3; p.receivedAt = double.NaN;
+        p.peer = new PeerHandle { id = id, endpoint = UsesUdpTransport ? new IPEndPoint(IPAddress.Loopback, 1) : null };
+        issued.Add(p); byBuffer.Add(p.buffer, p);
+        Trace("rent", p.receivePumpSerial, p.count);
         return p;
     }
     void Add(ReceivedPacket p, int us = 0, int physical = 0, int staged = 0, Action after = null) {
         reads.Enqueue(new Read { result = ReceiveResult.Packet, item = p, us = us, physical = physical, staged = staged, after = after });
     }
     void Park(ReceivedPacket p) {
+#if RECEIVE_FLOW
+        receiveFlow.deferredDatagrams.Enqueue(new DatagramReceiveFlow.DeferredDatagram(p, profileClock.ElapsedTicks));
+        receiveFlow.deferredQueueBytes += p.count;
+#else
         deferredDatagrams.Enqueue(new DeferredDatagram(p, profileClock.ElapsedTicks));
         deferredQueueBytes += p.count;
+#endif
     }
     internal static void RecordRelease(ReceivedPacket p) {
         if (!current.released.Add(p)) throw new Exception("double release");
         Trace("release", p.receivePumpSerial);
         leases++;
     }
-    void RecordBudget(int attempts, int remaining, int processed) {
+    internal void RecordBudget(int attempts, int remaining, int processed) {
         attemptsSeen = attempts; remainingSeen = remaining; processedSeen = processed;
         Trace("budget", attempts, remaining, processed, deferredDatagrams.Count, deferredQueueBytes, receivePreferDeferred);
     }
@@ -474,7 +503,12 @@ public partial class EtgMultiplayerPlugin {
         var drop = p.Packet(); var keep = p.Packet(id: 2); p.Park(drop); p.Park(keep);
         p.DropDeferredPacketsFrom(drop.peer);
         Check(drop.Owner == null && keep.Owner != null && p.deferredQueueBytes == 8, "rebind keeps other peer");
-        p.listenFailed = p.receivePreferDeferred = p.udpClientReceiveLimited = true; p.Frame();
+#if RECEIVE_FLOW
+        p.listenFailed = p.receiveFlow.receivePreferDeferred = p.receiveFlow.udpClientReceiveLimited = true;
+#else
+        p.listenFailed = p.receivePreferDeferred = p.udpClientReceiveLimited = true;
+#endif
+        p.Frame();
         Check(keep.Owner == null && !p.receivePreferDeferred && !p.udpClientReceiveLimited && p.finished == 0, "not ready");
         p.Done();
     }
@@ -495,7 +529,12 @@ public partial class EtgMultiplayerPlugin {
         }
         p.Add(p.Packet(length: p.udpTransport.MaxDatagramBytes), 3001); p.Frame();
         Check(p.deferredQueueBytes == 2097152 && p.processedSeen == 1 && p.pumpDeferred == 1, "exact byte fit");
-        p.receivePreferDeferred = false; p.handlerUs = 3001;
+#if RECEIVE_FLOW
+        p.receiveFlow.receivePreferDeferred = false;
+#else
+        p.receivePreferDeferred = false;
+#endif
+        p.handlerUs = 3001;
         p.Add(p.Packet(Heartbeat)); p.Frame();
         Check(p.reads.Count == 1 && p.deferredQueueBytes == 2097152 - 65507, "byte reservation before read");
         p.Frame(); p.Done();
@@ -574,8 +613,24 @@ function Run-Projection($revision) {
     $ownedTransport = if ($revision) { [bool]($oldPaths -clike '*/EtgMultiplayerHostTransportSelectionCore.cs') }
         else { [bool]$newFiles.Where({ $_.Name -ceq 'EtgMultiplayerHostTransportSelectionCore.cs' }) }
     $standaloneSelection = $ownedTransport -and (Unit HostTransportSelectionCore) -cmatch 'internal sealed class HostTransportSelectionCore'
-    $probe = 'RecordBudget(attempts, nativeRemaining, processed);'
-    $pump = Observe (Unit ModReceivePump) 'while \(processed < MaxDatagramsPerFrame && attempts < MaxDatagramsPerFrame\)\s*\{' $probe
+    $flowBridge = $null
+    $pump = Unit ModReceivePump
+    if ($pump -cmatch '\bclass\s+DatagramReceiveFlow\b') {
+        $hostInputs = if ($revision) {
+            $paths = @(git --no-optional-locks -C $repo grep -l -E '(DatagramReceiveFlow|receiveFlow)' $revision -- 'src/*.cs')
+            foreach ($path in $paths) { @{Path=$path; Text=((git --no-optional-locks -C $repo cat-file blob $path) -join [Environment]::NewLine)} }
+        } else {
+            foreach ($path in ($newFiles | Select-String -CaseSensitive -Pattern '\b(DatagramReceiveFlow|receiveFlow)\b' -List).Path) {
+                @{Path=$path;Text=[IO.File]::ReadAllText($path)}
+            }
+        }
+        $index = New-TestInputIndex -VirtualSource @($hostInputs)
+        $flowBridge = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EtgMultiplayerPlugin.ReceiveOpcode'
+        $pump = 'using SteamSocketsTransport = EtgMultiplayer.EtgMultiplayerPlugin.SteamSocketsTransport; using Time = EtgMultiplayer.EtgMultiplayerPlugin.Time;' + [Environment]::NewLine + $pump
+    }
+    $probe = if ($flowBridge) { '((EtgMultiplayerPlugin)p).RecordBudget(attempts, nativeRemaining, processed);' }
+             else { 'RecordBudget(attempts, nativeRemaining, processed);' }
+    $pump = Observe $pump 'while \(processed < MaxDatagramsPerFrame && attempts < MaxDatagramsPerFrame\)\s*\{' $probe
     $pump = Observe $pump '(?=udpClientReceiveLimited = udpClient &&)' $probe
     $transport = Observe (Unit Transport) '(?=if \(Owner != null\) Owner.RecycleReceivedPacket\(this\);)' 'EtgMultiplayerPlugin.RecordRelease(this);'
     # Only the pre-Q7 fixture reads the three original profiler fields.
@@ -593,7 +648,7 @@ function Run-Projection($revision) {
     }
     $udpTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Unit UdpTransport), $options)
     $standaloneUdp = @($udpTree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'UdpTransport' }).Count -eq 1
-    $defines = @(if ($ownedTransport) { '/define:P2_TRANSPORT_OWNER' }; if ($standaloneUdp) { '/define:P3_STANDALONE_UDP' })
+    $defines = @(if ($flowBridge) { '/define:RECEIVE_FLOW' }; if ($ownedTransport) { '/define:P2_TRANSPORT_OWNER' }; if ($standaloneUdp) { '/define:P3_STANDALONE_UDP' })
     $sources = @{
         'Pump.cs' = $pump
         'Transport.cs' = $transport

@@ -43,7 +43,7 @@ $members = foreach ($name in $names) {
 if ($text.Contains('CanStreamPastSceneDeath(')) {
     $members += 'private sealed class FloorDescriptor { public string scene = ""; } private FloorDescriptor currentFloorDescriptor = null;'
 }
-$members += @($methods | Where-Object { $_.Identifier.ValueText -in 'CanStreamPastSceneDeath','PastSceneField','ReadPastSceneRenderer','PublishPastSceneRenderer','ApplyPastSceneControl' } |
+$members += @($methods | Where-Object { $_.Identifier.ValueText -in 'CanStreamPastSceneDeath','PastSceneField','ReadPastSceneRenderer','PublishPastSceneRenderer','ApplyPastSceneControl','OnClientSeqPastOverlayFilter','OnClientSequentialPastTransitionFrame' } |
     ForEach-Object ToFullString)
 $declarations = 'pastSceneRemovedScratch','pastSceneRootScans','pastSceneSendIds','PastSceneDeathFields','PastSceneFields',
     'EmptyPastComponents','pastSceneCachedFog','pastSceneClientFogAt','pastSceneLastViewAt'

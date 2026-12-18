@@ -137,8 +137,10 @@ namespace UnityEngine
     public class Texture : Object { public string name; public int width, height; }
     public class Shader : Object { public string name; }
     // #619：tk2d 图集纹理没有名字，主机改用 collectionName#spriteId 作为身份。
+    public class tk2dSpriteFromTexture : Component { public Texture texture; }
     public class tk2dSpriteCollectionData : Object
     {
+        public bool Transient;
         public string spriteCollectionName = "";
         public tk2dSpriteDefinition[] spriteDefinitions = new tk2dSpriteDefinition[0];
         public Material[] materialInsts = new Material[0];
@@ -191,7 +193,23 @@ namespace UnityEngine
         public int subMeshCount;
         public Bounds bounds;
         private readonly Dictionary<int, int[]> triangles = new Dictionary<int, int[]>();
-        public void Clear() { triangles.Clear(); }
+        public void MarkDynamic() { }
+        public void Clear(bool keepVertexLayout = true)
+        {
+            triangles.Clear();
+            vertices = normals = new Vector3[0];
+            uv = uv2 = new Vector2[0];
+            colors32 = new Color32[0];
+        }
+        public void SetVertices(List<Vector3> values) { vertices = values.ToArray(); }
+        public void SetUVs(int channel, List<Vector2> values)
+        {
+            if (channel == 0) uv = values.ToArray();
+            else if (channel == 1) uv2 = values.ToArray();
+            else throw new ArgumentOutOfRangeException("channel");
+        }
+        public void SetColors(List<Color32> values) { colors32 = values.ToArray(); }
+        public void SetNormals(List<Vector3> values) { normals = values.ToArray(); }
         public int automaticBounds, explicitBounds, slotsAtBounds;
         public void SetTriangles(int[] values, int submesh, bool calculateBounds = true)
         { triangles[submesh] = values; if (calculateBounds) automaticBounds++; }

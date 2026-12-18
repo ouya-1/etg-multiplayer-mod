@@ -27,7 +27,9 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         static EtgMultiplayerPlugin Instance = new EtgMultiplayerPlugin();
-        bool sessionStarted = true, IsClient = true, replayingEnvironment = false;
+        sealed class EnvironmentState { public bool replayingEnvironment; }
+        readonly EnvironmentState environmentState = new EnvironmentState();
+        bool sessionStarted = true, IsClient = true;
         bool ready = true;
         readonly List<MinorBreakable> requests = new List<MinorBreakable>();
         bool EnvironmentSceneReady() { return ready; }
@@ -104,12 +106,12 @@ namespace EtgMultiplayer
             {
                 Instance.IsClient = role != "host";
                 Instance.sessionStarted = role != "solo";
-                Instance.replayingEnvironment = role == "replay";
+                Instance.environmentState.replayingEnvironment = role == "replay";
                 pot.minorBreakable.NativeCalls = mirror.minorBreakable.NativeCalls = 0;
                 Check(beam.HandleBeamFrame(true) == target && pot.minorBreakable.NativeCalls == 2
                     && mirror.minorBreakable.NativeCalls == 1 && sent.Count == 0, role + ": original Break paths");
             }
-            Instance.replayingEnvironment = false;
+            Instance.environmentState.replayingEnvironment = false;
             pot.minorBreakable.NativeCalls = mirror.minorBreakable.NativeCalls = 0;
             Instance.ready = false;
             Check(beam.HandleBeamFrame(false) == target && sent.Count == 0 && beam.Queries == 3,
