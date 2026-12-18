@@ -9,6 +9,31 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // Escape-world entry points retain their declaring type for existing callers and emitted IL.
+        public static void EscapeWorldReset(Dungeonator.RoomHandler room, PlayerController.EscapeSealedRoomStyle style)
+        {
+            EtgMultiplayer.EtgMultiplayerEscapeWorldHelper.Reset(room, style);
+        }
+
+        public static System.Collections.ObjectModel.ReadOnlyCollection<Projectile> EscapeWorldProjectiles(
+            Dungeonator.RoomHandler room, PlayerController.EscapeSealedRoomStyle style)
+        {
+            return EtgMultiplayer.EtgMultiplayerEscapeWorldHelper.Projectiles(room, style);
+        }
+
+        private bool EscapeRoomOccupied(Dungeonator.RoomHandler room, bool includeDependencies)
+        {
+            return EtgMultiplayer.EtgMultiplayerEscapeWorldHelper.Occupied(this, room, includeDependencies);
+        }
+
+        internal bool EscapeWorldSessionStarted { get { return sessionStarted; } }
+        internal bool EscapeWorldIsClient { get { return IsClient; } }
+        internal bool EscapeWorldIsCoopDown(int slot) { return IsCoopDown(slot); }
+        internal bool EscapeWorldTryCoopPosition(int slot, out UnityEngine.Vector2 position)
+        {
+            return TryCoopPosition(slot, out position);
+        }
+
         private static readonly FieldInfo CrestTextBoxes = AccessTools.Field(typeof(TextBoxManager), "extantTextBoxMap");
         private static readonly FieldInfo CrestOptionsVisible = AccessTools.Field(typeof(GameUIRoot), "m_displayingPlayerConversationOptions");
         private static readonly FieldInfo CrestOptionSelected = AccessTools.Field(typeof(GameUIRoot), "hasSelectedOption");
