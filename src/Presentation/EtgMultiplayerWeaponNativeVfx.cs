@@ -10,7 +10,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : RemoteLifeOrbDisplay.IHost
     {
 
         internal struct GunVfxEvent
@@ -811,12 +811,31 @@ namespace EtgMultiplayer
             }
         }
 
+        private void ReplayRemoteLifeOrb(int slot, Peer peer, RemoteGunVisual visual)
+        {
+            if (peer == null || peer.remoteGunId != LifeOrbGunId || visual.go == null || visual.body == null) return;
+            bool level = (peer.remoteGunState & LifeOrbSoulStateBit) != 0;
+            bool release = peer.remotePhase != PhaseFire && (peer.remoteOperationFlags & FlagFireCaptured) == 0
+                && (peer.remoteOperationFlags & FlagLifeOrbRelease) != 0 && peer.poseGate.Watermark.HasPoseSeq;
+            weaponsState.lifeOrb.ReplayRemoteLifeOrb(this, slot, peer.remoteGunId, visual.go, visual.body,
+                visual.mirrored, level, release, release ? peer.poseGate.Watermark.PoseSeq : 0u,
+                ref peer.hasLifeOrbReleasePose, ref peer.lastLifeOrbReleasePose);
+        }
+
+        Gun RemoteLifeOrbDisplay.IHost.GunTemplate(ushort id) { return NativeGunTemplateFor(id); }
+        tk2dBaseSprite RemoteLifeOrbDisplay.IHost.BodySprite(int slot, GameObject body) { return BodySpriteFor(slot, body); }
+        void RemoteLifeOrbDisplay.IHost.Log(string message) { LogBoth(message); }
+
         private Gun GunTemplateFor(Peer peer)
         {
-            if (peer == null) return null;
+            return peer == null ? null : NativeGunTemplateFor(peer.remoteGunId);
+        }
+
+        private Gun NativeGunTemplateFor(ushort id)
+        {
             try
             {
-                GunVisualResource resource = ResolveGunVisual(peer.remoteGunId);
+                GunVisualResource resource = ResolveGunVisual(id);
                 return resource != null ? resource.nativeGun : null;
             }
             catch (Exception) { return null; }
@@ -899,7 +918,7 @@ namespace EtgMultiplayer
                 // change discards it, and the new visual's own lease retires later copies.
                 RetireRemoteReloadSceneTransient(slot);
                 // lane #229: the LifeOrb overhead lease is retired with the gun visual it belongs to.
-                RetireRemoteLifeOrb(slot);
+                weaponsState.lifeOrb.RetireRemoteLifeOrb(slot);
             }
             RemoteGunVfxLease lease;
             if (!weaponsState.remoteGunVfxLeases.TryGetValue(slot, out lease)) return;

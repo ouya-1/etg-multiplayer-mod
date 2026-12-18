@@ -5,54 +5,57 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class RainbowLootGroup
     {
-        private sealed class RainbowLootGroup
+        private readonly Chest chest;
+        private readonly HashSet<Guid> selectedOwners = new HashSet<Guid>();
+
+        private RainbowLootGroup(Chest chest)
         {
-            public Chest chest;
-            public readonly HashSet<Guid> selectedOwners = new HashSet<Guid>();
+            this.chest = chest;
         }
 
-        public static bool RainbowLootProcessingPrefix(Chest __instance, List<DebrisObject> items,
-            ref IEnumerator __result)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return true;
-            if (IsNpcPersonalReward(__instance)) return true;
-            __result = plugin.RegisterRainbowLoot(__instance, items);
-            return false;
-        }
-
-        private IEnumerator RegisterRainbowLoot(Chest chest, List<DebrisObject> items)
+        internal static IEnumerator Register(EtgMultiplayerPlugin host, Chest chest, List<DebrisObject> items)
         {
             if (chest.majorBreakable != null) chest.majorBreakable.Break(Vector2.zero);
-            RainbowLootGroup group = new RainbowLootGroup { chest = chest };
+            RainbowLootGroup group = new RainbowLootGroup(chest);
             foreach (DebrisObject debris in items)
             {
                 if (debris == null) continue;
-                PickupObject pickup = debris.GetComponentInChildren<PickupObject>();
-                PickupState state = CapturePickupState(pickup);
-                if (state == null) continue;
-                pendingLocalDrops.Remove(pickup.GetInstanceID());
-                RegisterPersonalWorldLoot(pickup, state, false, group);
+                host.RegisterRainbowOption(debris.GetComponentInChildren<PickupObject>(), group);
             }
             yield break;
         }
 
-        private void CommitRainbowChoice(NetPickup choice)
+        internal bool HasSelected(Guid owner)
         {
-            RainbowLootGroup group = choice.rainbowGroup;
-            if (group == null) return;
-            choice.rainbowGroup = null;
-            group.selectedOwners.Add(choice.owner);
-            List<NetPickup> remaining = new List<NetPickup>();
-            foreach (NetPickup entry in netPickupsById.Values)
-                if (entry.rainbowGroup == group && entry.owner == choice.owner) remaining.Add(entry);
-            foreach (NetPickup entry in remaining) CommitHostPickup(entry, 255);
-            if (choice.owner == participantId && group.chest != null)
+            return selectedOwners.Contains(owner);
+        }
+
+        internal void Select(EtgMultiplayerPlugin host, Guid owner)
+        {
+            selectedOwners.Add(owner);
+            host.RetireRainbowAlternatives(this, owner);
+        }
+
+        internal void ShowLocalNote()
+        {
+            if (chest != null)
                 LootEngine.SpawnBowlerNote(GameManager.Instance.RewardManager.BowlerNotePostRainbow,
-                    group.chest.transform.position.XY() + new Vector2(1f, 1.5f),
-                    group.chest.transform.position.GetAbsoluteRoom(), doPoof: true);
+                    chest.transform.position.XY() + new Vector2(1f, 1.5f),
+                    chest.transform.position.GetAbsoluteRoom(), doPoof: true);
+        }
+    }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        public static bool RainbowLootProcessingPrefix(Chest __instance, List<DebrisObject> items,
+            ref IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || IsNpcPersonalReward(__instance)) return true;
+            __result = RainbowLootGroup.Register(plugin, __instance, items);
+            return false;
         }
     }
 }

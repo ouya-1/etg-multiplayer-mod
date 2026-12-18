@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : IClientBleedSender
     {
         private static readonly FieldInfo BarrageSynergyGunField =
             AccessTools.Field(typeof(BarrageSynergyProcessor), "m_gun");
@@ -89,6 +89,23 @@ namespace EtgMultiplayer
         {
             int local = pickupWireMap != null ? pickupWireMap.FromWirePickupId(wireId) : -1;
             return local >= 0 && PickupObjectDatabase.HasInstance ? PickupObjectDatabase.GetById(local) : null;
+        }
+
+        private const byte ClientBleedStatusTrapAction = 0xB9;
+
+        bool IClientBleedSender.TrySendClientBleed(int enemyId, ushort wireGun, float amount)
+        {
+            return SendCustomEnvironmentTrapRequest(enemyId, new Vector2(amount, wireGun), ClientBleedStatusTrapAction);
+        }
+
+        private static bool TryReadClientBleed(Vector2 position, out float amount)
+        {
+            amount = 0f;
+            if (!ClientBleedCore.IsValidClientBleedAmount(position.x) || !IsFinite(position.y)
+                || position.y < 0f || position.y > NoRemoteGun || position.y != (ushort)position.y) return false;
+            // Preserve the existing full charge for the native projectile sentinel.
+            amount = position.x == -1f ? 1f : position.x;
+            return true;
         }
 
         private bool SendCustomEnvironmentTrapRequest(int customId, Vector2 position, byte direction, int sourceWire = 0)

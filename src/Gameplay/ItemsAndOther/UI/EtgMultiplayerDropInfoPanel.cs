@@ -8,7 +8,7 @@ using UnityEngine;
 // 结构化解析在 EtgMultiplayerDropInfoLayout.cs；数值来源与语义见 EtgMultiplayerDropInfoDetails.cs。
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : DropInfoDetails.ISynergyContext
     {
         // ---- 尺寸（全部 × HudScale()）--------------------------------------
         // 行高取样式自身行高，给位图字形留下实际高度，避免裁掉下半截。
@@ -1153,7 +1153,7 @@ namespace EtgMultiplayer
             signature = signature * 31 + DropInfoOwnerBucket(pickup);
             signature = signature * 31 + ShareKeyName().GetHashCode();
             Gun gun = pickup as Gun;
-            if (gun != null) signature = signature * 31 + DropInfoGunStatsSignature(gun);
+            if (gun != null) signature = signature * 31 + DropInfoDetails.GunStatsSignature(gun);
             signature = signature * 31 + DropInfoSynergySignature();
             ShopItemController shop = candidate.native as ShopItemController;
             if (shop != null) signature = signature * 31 + shop.ModifiedPrice;
@@ -1212,6 +1212,52 @@ namespace EtgMultiplayer
             return signature;
         }
 
+        string DropInfoDetails.IText.TypeGun { get { return DropInfoTextTypeGun(); } }
+        string DropInfoDetails.IText.TypeActive { get { return DropInfoTextTypeActive(); } }
+        string DropInfoDetails.IText.TypePassive { get { return DropInfoTextTypePassive(); } }
+        string DropInfoDetails.IText.TypePickup { get { return DropInfoTextTypePickup(); } }
+        string DropInfoDetails.IText.PerSecond { get { return DropInfoTextPerSecond(); } }
+        string DropInfoDetails.IText.Explosion { get { return DropInfoTextExplosion(); } }
+        string DropInfoDetails.IText.Estimated { get { return DropInfoTextEstimated(); } }
+        string DropInfoDetails.IText.Damage { get { return DropInfoTextDamage(); } }
+        string DropInfoDetails.IText.Magazine { get { return DropInfoTextMagazine(); } }
+        string DropInfoDetails.IText.ReserveAmmo { get { return DropInfoTextReserveAmmo(); } }
+        string DropInfoDetails.IText.Infinite { get { return DropInfoTextInfinite(); } }
+        string DropInfoDetails.IText.Reload { get { return DropInfoTextReload(); } }
+        string DropInfoDetails.IText.FireInterval { get { return DropInfoTextFireInterval(); } }
+        string DropInfoDetails.IText.Burst { get { return DropInfoTextBurst(); } }
+        string DropInfoDetails.IText.BurstInterval { get { return DropInfoTextBurstInterval(); } }
+        string DropInfoDetails.IText.Charge { get { return DropInfoTextCharge(); } }
+        string DropInfoDetails.IText.ProjectileSpeed { get { return DropInfoTextProjectileSpeed(); } }
+        string DropInfoDetails.IText.Range { get { return DropInfoTextRange(); } }
+        string DropInfoDetails.IText.Knockback { get { return DropInfoTextKnockback(); } }
+        string DropInfoDetails.IText.Spread { get { return DropInfoTextSpread(); } }
+        string DropInfoDetails.IText.Modules { get { return DropInfoTextModules(); } }
+        string DropInfoDetails.IText.Synergy { get { return DropInfoTextSynergy(); } }
+        string DropInfoDetails.IText.SynergyActive { get { return DropInfoTextSynergyActive(); } }
+        string DropInfoDetails.IText.SynergyMore { get { return DropInfoTextSynergyMore(); } }
+        string DropInfoDetails.IText.SynergyAny { get { return DropInfoTextSynergyAny(); } }
+        string DropInfoDetails.IText.Owned { get { return DropInfoIsEnglish() ? "[Owned]" : "[已有]"; } }
+        string DropInfoDetails.IText.GunClassName(GunClass gunClass) { return DropInfoTextGunClass(gunClass); }
+        string DropInfoDetails.IText.PickupName(PickupObject pickup) { return DropInfoName(pickup); }
+        string DropInfoDetails.IText.SynergyName(string key) { return StringTableManager.GetSynergyString(key, 0); }
+
+        void DropInfoDetails.ISynergyContext.CurrentPlayers(out PlayerController primary, out PlayerController secondary)
+        {
+            GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
+            primary = manager != null ? manager.PrimaryPlayer : null;
+            secondary = manager != null ? manager.SecondaryPlayer : null;
+        }
+
+        private string FormatDropInfoSynergies(PickupObject pickup)
+        {
+            GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
+            AdvancedSynergyDatabase database = manager != null ? manager.SynergyManager : null;
+            AdvancedSynergyEntry[] entries = database != null ? database.synergies : null;
+            if (entries == null || pickup == null) return "";
+            return DropInfoDetails.SynergyText(pickup, entries, manager.PrimaryPlayer, manager.SecondaryPlayer, this);
+        }
+
         private DropInfoRow BuildDropInfoRow(PickupHighlightCandidate candidate, float textWidth, float scale)
         {
             PickupObject pickup = candidate.pickup;
@@ -1227,10 +1273,10 @@ namespace EtgMultiplayer
             row.qualityColor = DropInfoQualityColor(pickup.quality);
             Gun gun = pickup as Gun;
             string style = gun != null ? DropInfoShootStyle(gun) : "";
-            row.type = DropInfoTextTypeLabel() + " " + DropInfoItemType(pickup);
+            row.type = DropInfoTextTypeLabel() + " " + DropInfoDetails.ItemType(pickup, this);
             if (style.Length > 0) row.type += " | " + style;
             StringBuilder stats = new StringBuilder();
-            if (gun != null) AppendDropInfoGunStats(stats, gun);
+            if (gun != null) DropInfoDetails.AppendGunStats(stats, gun, this);
             ShopItemController shop = candidate.native as ShopItemController;
             // 价格行接在枪械数值后；非枪械没有上一段，不先留一个空行。
             if (shop != null)
@@ -1265,12 +1311,12 @@ namespace EtgMultiplayer
                 if (active.roomCooldown > 0) stats.Append(stats.Length == start ? "\n" : " | ").Append(DropInfoTextRoomCooldown())
                     .Append(' ').Append(active.roomCooldown);
                 if (active.timeCooldown > 0f) stats.Append(stats.Length == start ? "\n" : " | ").Append(DropInfoTextTimeCooldown())
-                    .Append(' ').Append(DropInfoNumber(active.timeCooldown)).Append('s');
+                    .Append(' ').Append(DropInfoDetails.Number(active.timeCooldown)).Append('s');
                 if (active.damageCooldown > 0f) stats.Append(stats.Length == start ? "\n" : " | ").Append(DropInfoTextDamageCooldown())
-                    .Append(' ').Append(DropInfoNumber(active.damageCooldown));
+                    .Append(' ').Append(DropInfoDetails.Number(active.damageCooldown));
             }
             row.stats = stats.ToString();
-            row.synergy = DropInfoSynergyText(pickup);
+            row.synergy = FormatDropInfoSynergies(pickup);
             row.description = DropInfoDescription(pickup, gun);
             row.note = DropInfoOwnerNote(pickup);
             row.itemNote = DropInfoItemNote(pickup);

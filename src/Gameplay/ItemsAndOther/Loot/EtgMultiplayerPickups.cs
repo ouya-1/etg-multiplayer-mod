@@ -1131,6 +1131,23 @@ namespace EtgMultiplayer
                 + " item=" + entry.pickupObjectId + " floor=" + hostFloorCounter);
         }
 
+        private void CommitRainbowChoice(NetPickup choice)
+        {
+            RainbowLootGroup group = choice.rainbowGroup;
+            if (group == null) return;
+            choice.rainbowGroup = null;
+            group.Select(this, choice.owner);
+            if (choice.owner == participantId) group.ShowLocalNote();
+        }
+
+        internal void RetireRainbowAlternatives(RainbowLootGroup group, Guid owner)
+        {
+            List<NetPickup> remaining = new List<NetPickup>();
+            foreach (NetPickup entry in netPickupsById.Values)
+                if (entry.rainbowGroup == group && entry.owner == owner) remaining.Add(entry);
+            foreach (NetPickup entry in remaining) CommitHostPickup(entry, 255);
+        }
+
         private bool CommitDirectHostPickup(PickupObject prefab, byte slot, Vector2 position)
         {
             if (IsClient || prefab == null || slot == 0 || slot > MaxPeers) return false;

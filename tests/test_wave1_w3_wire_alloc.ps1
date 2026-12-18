@@ -36,12 +36,13 @@ try {
         $cs += @'
 namespace EtgMultiplayer {
 static class WireProtocol { public const uint Magic = 0x4D475445u; }
+static class BlankEffectProfiles { public const int BlankCapabilitySlots = 4; }
 // Stub only external context; extract the actual ACK serialization, not scheduling or I/O.
 class Blank {
     struct Vector2 { public float x,y; }
     const uint Magic = WireProtocol.Magic;
     const byte ProtocolRevision = 255, mySlot = 3;
-    const int BlankCapabilitySlots = 4;
+    const int BlankCapabilitySlots = BlankEffectProfiles.BlankCapabilitySlots; // pre-extraction snapshot
     bool IsClient = true;
     static class pickupWireMap { public static int ToWirePickupId(int id) { return id; } }
     static class Mathf { public static int Min(int a,int b) { return Math.Min(a,b); } }

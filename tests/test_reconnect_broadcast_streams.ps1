@@ -179,7 +179,6 @@ try {
     $native = $native.Replace('hosting = sessionStarted = false;', 'sessionAuthority.LeaveSessionFlags();').Replace('sessionEpoch = 0;', '')
     $native = $native.Replace('hostFloorCounter = myFloor = 0;', 'sessionAuthority.ClearFloors();')
     $native = $native.Replace('private readonly float[] blankServiceAt = new float[4];', '')
-    $native = $native.Replace('class BlankEffectSpec { }', 'class BlankEffectSpec { public bool reflectsEnemyBullets; }')
     $native = $native.Replace('void ExecuteHostBlank(PendingBlankReplay pending) { hostExecutions++; }',
         'BlankEffectOutcome ExecuteHostBlank(PendingBlankReplay pending) { hostExecutions++; throw new NotSupportedException("Host effects are not fixture inputs"); }')
     $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReconnectBroadcastStreamTests.cs'))

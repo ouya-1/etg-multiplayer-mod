@@ -46,6 +46,9 @@ $cs += $r11Handle
 $cs += 'class FlippableCover {}' + [Environment]::NewLine
 $cs += Get-T3Members EnvironmentState EnvironmentReplayQueueCore ''
 $cs += @'
+internal static class BlankEffectProfiles {
+    internal static int[] CollectBlankCapabilityIds(object who,out uint r){r=0;return null;}
+}
 public partial class EtgMultiplayerPlugin {
     const int MaxPeers=3, PacketSize=24, GoopHostRequestSlots=MaxPeers+1;
     const byte MsgSlotAssign=3, MsgGoopBaselineApplied=GoopWire.MsgGoopBaselineApplied,
@@ -133,7 +136,6 @@ public partial class EtgMultiplayerPlugin {
     Guid blankRequestSession;
     int blankCapabilitySent,blankRequestsSent,blankRequestFailures,blankRequestRetries;
     const float BlankRequestRetryInterval=.4f,BlankRequestDeadline=3;
-    int[] CollectBlankCapabilityIds(object who,out uint r){r=0;return null;}
     byte[] BuildBlankDatagram(Vector2 c,float r,float t,bool s,bool w,bool b,uint txn,bool x,int y,bool z) {
         byte[] p=new byte[52]; ProjectileWire.WriteUInt32(p,24,txn);return p;
     }

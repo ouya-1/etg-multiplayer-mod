@@ -25,7 +25,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : KickableAudioPendingDeliveryCore.IHost
     {
         private const int KickableKickAudioQueueLimit = 32;
         private const int KickableKickAudioLogLimit = 40;
@@ -66,7 +66,7 @@ namespace EtgMultiplayer
                 kickAudio.kickableKickAudioNoBinding++;
                 return;
             }
-            if (kickableAudioDelivery.MakeRoomForCapture()) kickAudio.kickableKickAudioQueueFull++;
+            if (kickableAudioDelivery.MakeRoomForCapture(KickableKickAudioQueueLimit)) kickAudio.kickableKickAudioQueueFull++;
             KickableKickAudioWire.Record record;
             record.kickId = (uint)binding.id;
             record.eventSeq = ++kickAudio.kickableKickAudioNextSeq;
@@ -93,7 +93,57 @@ namespace EtgMultiplayer
                 kickAudio.kickableKickAudioSession = wireSessionId;
                 kickAudio.kickableKickAudioFloor = hostFloorCounter;
             }
-            kickableAudioDelivery.Deliver(this);
+            if (!kickableAudioDelivery.HasWork()) return;
+            if (!hosting || IsClient || !sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty)
+            {
+                kickableAudioDelivery.RetireUndelivered();
+                return;
+            }
+            bool buffering = gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3;
+            kickableAudioDelivery.Deliver(this, buffering);
+        }
+
+        void KickableAudioPendingDeliveryCore.IHost.CountBuildFailure(int count)
+        {
+            kickAudio.kickableKickAudioSendFailed += count;
+        }
+
+        bool KickableAudioPendingDeliveryCore.IHost.Buffer(byte[] packet, int count)
+        {
+            if (!BroadcastWorldPacket(packet)) return false;
+            kickAudio.kickableKickAudioBuffered += count;
+            return true;
+        }
+
+        List<PeerHandle> KickableAudioPendingDeliveryCore.IHost.CollectTargets()
+        {
+            List<PeerHandle> targets = new List<PeerHandle>();
+            if (TransportReady)
+                foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+                    if (pair.Value.assignedSlot > 0 && pair.Value.lastRx < PeerTimeout && PeerSendable(pair.Key))
+                        targets.Add(pair.Key);
+            return targets;
+        }
+
+        bool KickableAudioPendingDeliveryCore.IHost.IsTargetGone(PeerHandle target)
+        {
+            Peer peer;
+            return !peers.TryGetValue(target, out peer) || peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout;
+        }
+
+        bool KickableAudioPendingDeliveryCore.IHost.TrySend(byte[] packet, PeerHandle target, int count)
+        {
+            if (!TransportReady || !PeerSendable(target)) return false;
+            kickAudio.kickableKickAudioSendAttempts += count;
+            SendResult result = TrySendWorldPacketToPeer(packet, target);
+            if (result == SendResult.Sent || result == SendResult.BufferConsumed)
+            {
+                kickAudio.kickableKickAudioSent += count;
+                return true;
+            }
+            if (result != SendResult.WouldBlock && result != SendResult.NotConnected)
+                kickAudio.kickableKickAudioSendFailed += count;
+            return false;
         }
 
         private void HandleKickableKickAudio(byte[] data)

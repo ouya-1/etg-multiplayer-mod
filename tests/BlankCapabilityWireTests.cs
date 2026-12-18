@@ -68,14 +68,14 @@ namespace EtgMultiplayer
         }
         private CompatPickupWireMap pickupWireMap;
         private readonly List<byte[]> sentReferences = new List<byte[]>();
-        private BlankEffectSpec executedCapability;
+        private BlankEffectProfiles.BlankEffectSpec executedCapability;
         private void SendWorldPacket(byte[] packet, PeerHandle target)
         {
             sentReferences.Add(packet);
             sent.Add(new SentPacket { bytes = (byte[])packet.Clone(), target = target });
         }
         internal static BlankEffectOutcome ExecuteBlankEffect(Vector2 center, float radius, float timeAtMaxRadius,
-            bool silent, bool breaksWalls, bool breaksObjects, bool authoritative, BlankEffectSpec capability = null,
+            bool silent, bool breaksWalls, bool breaksObjects, bool authoritative, BlankEffectProfiles.BlankEffectSpec capability = null,
             int blankerSlot = -1, bool observeReflection = false)
         {
             if (effectOwner == null || !effectOwner.replayingBlank || authoritative == effectOwner.IsClient)
@@ -198,7 +198,7 @@ namespace EtgMultiplayer
             Receive(exchange, packet);
             Require(LastAck(exchange)[6] == BlankAckAccepted && exchange.host.pendingBlankReplays.Count == 1,
                 "Complete request was not admitted once.");
-            BlankEffectSpec spec = exchange.host.pendingBlankReplays[0].capability;
+            BlankEffectProfiles.BlankEffectSpec spec = exchange.host.pendingBlankReplays[0].capability;
             if (identifiers.Length == 0)
             {
                 Require(spec == null && PickupObjectDatabase.Reads == 0, "Empty capability unexpectedly resolved items.");

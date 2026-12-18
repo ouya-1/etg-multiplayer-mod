@@ -65,6 +65,16 @@ foreach ($name in $cases.Keys) {
     # L3 already replaced three retained fields before M4's baseline.
     # Check the entire current partial verbatim before undoing just its L3 delta.
     if ($name -ceq 'StatusMorphKillSynergies') {
+        # Verify and reverse only W5-08's three bleed-owner calls before the frozen full-partial comparison.
+        $bleedSites = [ordered]@{
+            '                plugin.clientBleed.Clear();' = '                plugin.ClearClientBleed();'
+            '                plugin.clientBleed.Observe(plugin, enemyId,' = '                plugin.ObserveClientBleed(enemyId,'
+            ([char]10 + '            clientBleed.Clear();') = ([char]10 + '            ClearClientBleed();')
+        }
+        foreach ($site in $bleedSites.Keys) {
+            Assert-K1 ([regex]::Matches($source,[regex]::Escape($site)).Count -eq 1) "W5-08: $site"
+            $source = $source.Replace($site,$bleedSites[$site])
+        }
         # The plugin still owns the one bleed cache. Undo only its declaration move and qualified call.
         $cache = '        private static GameActorBleedEffect cachedStandardBleedTemplate;' + [char]10
         $qualified = 'EtgMultiplayerClientBleedEffects.GetClientBleedRuntimeEffect(state.actor,' + [char]10 +

@@ -187,7 +187,7 @@ namespace EtgMultiplayer
                 plugin.clientStatusEffectFloor = plugin.myFloor;
                 plugin.statusMorphKillSynergiesTailState.clientCharmStatusLastSentAt.Clear();
                 plugin.clientSpeedStatusLastSentAt.Clear();
-                plugin.ClearClientBleed();
+                plugin.clientBleed.Clear();
                 plugin.statusMorphKillSynergiesTailState.clientCheeseStatusLastSentAt.Clear();
                 plugin.clientCheesePartialAccum.Clear();
             }
@@ -244,7 +244,7 @@ namespace EtgMultiplayer
             if (bleed != null)
             {
                 Gun gun = __2 != null ? __2.PossibleSourceGun : null;
-                plugin.ObserveClientBleed(enemyId, gun != null ? plugin.ToWireGunId(gun.PickupObjectId) : NoRemoteGun,
+                plugin.clientBleed.Observe(plugin, enemyId, gun != null ? plugin.ToWireGunId(gun.PickupObjectId) : NoRemoteGun,
                     __1, now);
                 return;
             }
@@ -856,7 +856,7 @@ namespace EtgMultiplayer
             clientStatusEffectFloor = int.MinValue;
             statusMorphKillSynergiesTailState.clientCharmStatusLastSentAt.Clear();
             clientSpeedStatusLastSentAt.Clear();
-            ClearClientBleed();
+            clientBleed.Clear();
             statusMorphKillSynergiesTailState.clientCheeseStatusLastSentAt.Clear();
             clientCheesePartialAccum.Clear();
         }

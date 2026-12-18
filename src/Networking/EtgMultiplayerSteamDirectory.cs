@@ -78,7 +78,7 @@ namespace EtgMultiplayer
                 || steamMembershipOperation != steamLobby.OperationGeneration;
             bool publish = false;
             float now = Time.unscaledTime;
-            if (steamDirectoryVisibility.TryBeginMembershipRefresh(scopeChanged, now))
+            if (steamDirectoryVisibility.TryBeginMembershipRefresh(scopeChanged, now, SteamMembershipRefreshSeconds))
             {
                 steamMembershipLobby = steamLobbyId.m_SteamID;
                 steamMembershipSession = steamLobby;

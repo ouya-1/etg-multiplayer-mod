@@ -41,6 +41,12 @@ namespace EtgMultiplayer
         public void NoteWorkDeferred(int category) { }
         public void SettleWork(int category, double estimate, double duration) { }
     }
+    internal static class BlankEffectProfiles
+    {
+        internal sealed class BlankEffectSpec { public string Describe() { return "no-capabilities"; } }
+        internal static int[] CollectBlankCapabilityIds(PlayerController player, out uint revision)
+        { revision = 0; return new int[0]; }
+    }
     public partial class EtgMultiplayerPlugin
     {
         private bool IsCoopDown(int slot) { return false; }
@@ -51,7 +57,6 @@ namespace EtgMultiplayer
             public PeerHandle handle = new PeerHandle(1);
             public float lastRx;
         }
-        private sealed class BlankEffectSpec { public string Describe() { return "no-capabilities"; } }
         private sealed class SentPacket { public byte[] bytes; public PeerHandle target; }
         private const uint Magic = WireProtocol.Magic;
         private const byte ProtocolRevision = WireProtocol.Revision;
@@ -79,11 +84,9 @@ namespace EtgMultiplayer
         private void PerfBusinessApplied(float time, string source) { }
         private void SendWorldPacket(byte[] packet, PeerHandle target)
         { sent.Add(new SentPacket { bytes = (byte[])packet.Clone(), target = target }); }
-        private static int[] CollectBlankCapabilityIds(PlayerController player, out uint revision)
-        { revision = 0; return new int[0]; }
-        private BlankEffectSpec ReadBlankCapability(byte[] packet, int slot) { return null; }
+        private BlankEffectProfiles.BlankEffectSpec ReadBlankCapability(byte[] packet, int slot) { return null; }
         private static void ExecuteBlankEffect(Vector2 center, float radius, float duration,
-            bool silent, bool walls, bool objects, bool authoritative, BlankEffectSpec capability = null)
+            bool silent, bool walls, bool objects, bool authoritative, BlankEffectProfiles.BlankEffectSpec capability = null)
         {
             if (capability != null)
                 throw new InvalidOperationException("Native blank capabilities are outside this fixture.");

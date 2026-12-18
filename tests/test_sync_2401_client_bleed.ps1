@@ -28,17 +28,25 @@ function Member([string]$src, [string]$name) {
 }
 $mastery = @(
     Read-Source 'EtgMultiplayerMasteryHiddenFloor.cs'
-    Read-Source 'EtgMultiplayerClientBleed.cs'
+    Read-Source 'EtgMultiplayerEnvActionSendSynergies.cs'
     Read-Source 'EtgMultiplayerStatusMorphKillSynergies.cs'
 ) -join [Environment]::NewLine
 $environment = (Read-Source 'EtgMultiplayerEnvironment.cs') + [Environment]::NewLine +
     (Read-Source 'EtgMultiplayerEnvironmentRequests.cs')
+$core = Plain (Resolve-EtgmSrc 'EtgMultiplayerClientBleed.cs')
+$coreSource = [IO.File]::ReadAllText($core)
+if ($coreSource -cnotmatch '(?m)^    internal sealed class ClientBleedCore\s*\{' -or
+    $coreSource -match '\bEtgMultiplayerPlugin\b|\bUnityEngine\b') {
+    throw 'Expected standalone client bleed batch/retry owner'
+}
 $ledger = Plain (Resolve-EtgmSrc 'EtgMultiplayerTransactionLedger.cs')
 $effects = Plain (Resolve-EtgmSrc 'EtgMultiplayerClientBleedEffects.cs')
 $protocol = Read-Source 'EtgMultiplayerProtocol.cs'
 if ($protocol -notmatch 'public const byte Revision\s*=\s*255;') { throw 'Expected wire revision 255' }
 if ($protocol -notmatch 'CompatibilityRevision\s*=\s*410;') { throw 'Expected working compatibility 410' }
-$batch = [regex]::Match($mastery, '(?m)^        private const float ClientBleedBatchSeconds[\s\S]*?^        private readonly Queue<long> clientBleedSentinels[^\r\n]*')
+$owner = [regex]::Matches($mastery, '(?m)^        private readonly ClientBleedCore clientBleed = new ClientBleedCore\(\);\r?$')
+$adapter = [regex]::Matches($mastery, '(?ms)^        bool IClientBleedSender\.TrySendClientBleed\(int enemyId, ushort wireGun, float amount\)\s*\{.*?^        \}')
+if ($owner.Count -ne 1 -or $adapter.Count -ne 1) { throw 'Missing unique production bleed owner or sender' }
 $statusFields = [regex]::Matches($mastery, '(?m)^        private (?:const byte Client(?:Bleed|Cheese)StatusTrapAction|static GameActor(?:Bleed|Cheese)Effect cachedStandard(?:BleedTemplate|CheeseEffect))\b[^;\r\n]*;')
 if ($statusFields.Count -ne 4) { throw 'Missing plugin status fields' }
 $effectsSource = [IO.File]::ReadAllText($effects)
@@ -47,7 +55,7 @@ if ($effectsSource -cnotmatch '(?m)^    internal static class EtgMultiplayerClie
     $effectsSource -match 'partial\s+class\s+EtgMultiplayerPlugin|static\s+GameActorBleedEffect\s+cachedStandardBleedTemplate\s*;') {
     throw 'Expected the standalone bleed helper and plugin-owned cache'
 }
-if (!$batch.Success) { throw 'Missing production batch fields' }
+if ($mastery -cnotmatch 'public partial class EtgMultiplayerPlugin : IClientBleedSender\b') { throw 'Missing production sender binding' }
 $constants = [regex]::Matches($environment, '(?m)^[\t ]*private const (?:byte|int) (?:EnvironmentPacketSize|EnvironmentFlipDirectionOffset|MsgEnvironmentState|EnvironmentTrapRequest|EnvironmentTrap) = [^;]+;')
 if ($constants.Count -ne 5) { throw 'Missing environment transport constants' }
 $code = @(
@@ -150,7 +158,7 @@ public static class ProjectileWire {
     public static void WriteUInt32(byte[] p,int at,uint v) { Array.Copy(BitConverter.GetBytes(v),0,p,at,4); }
     public static void WriteSingle(byte[] p,int at,float v) { Array.Copy(BitConverter.GetBytes(v),0,p,at,4); }
 }
-public sealed class EtgMultiplayerPlugin {
+public sealed class EtgMultiplayerPlugin : IClientBleedSender {
     private const byte ProtocolRevision = 255;
     private const byte EnvironmentAckUnknown = 8, EnvironmentAckApplied = 9;
     private bool IsClient = true, sessionStarted = true;
@@ -174,19 +182,20 @@ public sealed class EtgMultiplayerPlugin {
     }
 '@
 $constants | ForEach-Object { $_.Value }
-$batch.Value
+$owner[0].Value
+$adapter[0].Value
 $statusFields | ForEach-Object { $_.Value }
-(Member $mastery 'IsValidClientBleedAmount')
-(Member $mastery 'ObserveClientBleed')
-(Member $mastery 'ClearClientBleed')
 (Member $mastery 'TickClientBleed')
-(Member $mastery 'FlushClientBleed')
 (Member $mastery 'TryReadClientBleed')
 (Member $mastery 'ResolveStandardCheeseEffect')
 (Member $mastery 'ApplyClientBleedCheeseStatusTrapPrefix')
 (Member $environment 'BuildEnvironmentTrapRequestPacket')
 @'
     private const string ExpectedBleedId = "etgmp_client_bleed";
+    private int BleedCount(string field) {
+        var info = typeof(ClientBleedCore).GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        return ((System.Collections.ICollection)info.GetValue(clientBleed)).Count;
+    }
     private static void Check(bool ok,string label) { if(!ok) throw new Exception(label); }
     private static bool Find(List<byte[]> rows,int id,ushort gun,float amount,float applied) {
         foreach (byte[] p in rows) {
@@ -203,34 +212,34 @@ $statusFields | ForEach-Object { $_.Value }
     }
     private static int RunFixture() {
         var f = new EtgMultiplayerPlugin();
-        f.ObserveClientBleed(7, 31, 0.125f, 1f);
-        f.ObserveClientBleed(7, 31, 0.25f, 1.1f);
-        f.ObserveClientBleed(7, 32, 0.0625f, 1f);
-        f.ObserveClientBleed(8, 31, 0.5f, 1f);
-        f.ObserveClientBleed(7, 31, -1f, 1.2f);
+        f.clientBleed.Observe(f, 7, 31, 0.125f, 1f);
+        f.clientBleed.Observe(f, 7, 31, 0.25f, 1.1f);
+        f.clientBleed.Observe(f, 7, 32, 0.0625f, 1f);
+        f.clientBleed.Observe(f, 8, 31, 0.5f, 1f);
+        f.clientBleed.Observe(f, 7, 31, -1f, 1.2f);
         Check(f.sent.Count == 1 && Find(f.sent,7,31,-1f,1f),"native sentinel immediate and separate");
-        f.FlushClientBleed(1.24f);
+        f.clientBleed.Flush(f, 1.24f);
         Check(f.sent.Count == 1,"no early flush");
         f.ready=false;
-        f.FlushClientBleed(1.25f);
+        f.clientBleed.Flush(f, 1.25f);
         Check(f.sent.Count == 1,"unaccepted batch retained");
         f.ready=true;
-        f.FlushClientBleed(1.6f);
-        f.FlushClientBleed(2f);
+        f.clientBleed.Flush(f, 1.6f);
+        f.clientBleed.Flush(f, 2f);
         Check(f.sent.Count == 4 && Find(f.sent,7,31,.375f,.375f)
             && Find(f.sent,7,32,.0625f,.0625f) && Find(f.sent,8,31,.5f,.5f),
             "last fractions preserved by target/source without duplicate flush");
-        f.ObserveClientBleed(9, 31, 3f, 3f);
-        f.ObserveClientBleed(9, 31, 2f, 3f);
-        f.FlushClientBleed(3.25f);
-        f.FlushClientBleed(3.26f);
+        f.clientBleed.Observe(f, 9, 31, 3f, 3f);
+        f.clientBleed.Observe(f, 9, 31, 2f, 3f);
+        f.clientBleed.Flush(f, 3.25f);
+        f.clientBleed.Flush(f, 3.26f);
         Check(f.sent.Count == 6 && Find(f.sent,9,31,4f,4f) && Find(f.sent,9,31,1f,1f),"preserved bounded split");
         foreach(float amount in new float[]{ 0f, -.125f, float.NaN, float.PositiveInfinity, 5f }) {
-            f.ObserveClientBleed(8, 31, amount, 4f);
+            f.clientBleed.Observe(f, 8, 31, amount, 4f);
             float ignored;
             Check(!TryReadClientBleed(new Vector2(amount,31),out ignored),"invalid amount rejected");
         }
-        f.FlushClientBleed(5f);
+        f.clientBleed.Flush(f, 5f);
         Check(f.sent.Count == 6,"invalid amounts were not sent");
         var ledger = new EtgMultiplayer.EnvironmentTransactionLedger();
         ledger.Admit(7,EtgMultiplayer.EnvironmentTransactionLedger.Accepted);
@@ -238,36 +247,56 @@ $statusFields | ForEach-Object { $_.Value }
         Check(!ledger.IsNew(7)&&ledger.Contains(7)&&ledger.StatusOf(7)==EtgMultiplayer.EnvironmentTransactionLedger.Executed,
             "one execution per transaction");
         f.ready = false;
-        f.ObserveClientBleed(12,50,-1f,6f);
-        f.ObserveClientBleed(12,50,-1f,6f);
-        f.ObserveClientBleed(12,50,.1f,6f);
-        f.ObserveClientBleed(12,50,.4f,6f);
+        f.clientBleed.Observe(f, 12,50,-1f,6f);
+        f.clientBleed.Observe(f, 12,50,-1f,6f);
+        f.clientBleed.Observe(f, 12,50,.1f,6f);
+        f.clientBleed.Observe(f, 12,50,.4f,6f);
         f.TickClientBleed(6.1f);
-        Check(f.clientBleedSentinels.Count == 2 && f.sent.Count == 6,"failed sentinel stays separate");
+        Check(f.BleedCount("clientBleedSentinels") == 2 && f.sent.Count == 6,"failed sentinel stays separate");
         f.ready = true;
         f.TickClientBleed(6.2f);
         Check(f.sent.Count == 8 && Find(f.sent,12,50,-1f,1f),"both sentinels retry before normal due time");
         f.TickClientBleed(6.3f);
         f.TickClientBleed(7f);
-        Check(f.sent.Count == 9 && Find(f.sent,12,50,.5f,.5f) && f.clientBleedBatches.Count == 0
-            && f.clientBleedSentinels.Count == 0,"float rounding never leaves a positive tail");
+        Check(f.sent.Count == 9 && Find(f.sent,12,50,.5f,.5f) && f.BleedCount("clientBleedBatches") == 0
+            && f.BleedCount("clientBleedSentinels") == 0,"float rounding never leaves a positive tail");
         f.ready = false;
-        f.ObserveClientBleed(12,50,-1f,7f);
-        f.ObserveClientBleed(12,50,.5f,7f);
+        f.clientBleed.Observe(f, 12,50,-1f,7f);
+        f.clientBleed.Observe(f, 12,50,.5f,7f);
         f.myFloor = 1;
         f.ready = true;
         f.TickClientBleed(8f);
-        Check(f.sent.Count == 9 && f.clientBleedSentinels.Count == 0 && f.clientBleedBatches.Count == 0,
+        Check(f.sent.Count == 9 && f.BleedCount("clientBleedSentinels") == 0 && f.BleedCount("clientBleedBatches") == 0,
             "old floor amount and sentinel cleared");
         f.clientStatusEffectFloor = f.myFloor;
         f.ready = false;
-        f.ObserveClientBleed(12,50,-1f,9f);
-        f.ObserveClientBleed(12,50,.5f,9f);
-        f.ClearClientBleed();
+        f.clientBleed.Observe(f, 12,50,-1f,9f);
+        f.clientBleed.Observe(f, 12,50,.5f,9f);
+        f.clientBleed.Clear();
         f.ready = true;
         f.TickClientBleed(10f);
-        Check(f.sent.Count == 9 && f.clientBleedSentinels.Count == 0 && f.clientBleedBatches.Count == 0,
+        Check(f.sent.Count == 9 && f.BleedCount("clientBleedSentinels") == 0 && f.BleedCount("clientBleedBatches") == 0,
             "reset clears both queues");
+
+        var other = new EtgMultiplayerPlugin();
+        f.ready = false;
+        f.clientBleed.Observe(f, 20, 50, -1f, 11f);
+        f.clientBleed.Observe(f, 20, 50, 4f, 11f);
+        f.clientBleed.Observe(f, 20, 50, 2f, 11f);
+        other.clientBleed.Observe(other, 20, 50, .25f, 11f);
+        other.TickClientBleed(11.25f);
+        f.TickClientBleed(11.25f);
+        Check(other.sent.Count == 1 && Find(other.sent,20,50,.25f,.25f) && !other.clientBleed.HasPending
+            && f.sent.Count == 9 && f.BleedCount("clientBleedSentinels") == 1 && f.BleedCount("clientBleedBatches") == 1,
+            "two instances with the same key isolate state and failed fragment");
+        f.ready = true;
+        f.TickClientBleed(11.26f);
+        Check(f.sent.Count == 11 && Find(f.sent,20,50,-1f,1f) && Find(f.sent,20,50,4f,4f)
+            && BitConverter.ToSingle(f.sent[9],16) == -1f && BitConverter.ToSingle(f.sent[10],16) == 4f,
+            "FIFO sentinel precedes the accepted first fragment");
+        f.TickClientBleed(11.27f);
+        Check(f.sent.Count == 12 && Find(f.sent,20,50,2f,2f) && !f.clientBleed.HasPending,
+            "failed send retained all six points, with one fragment per tick");
 
         var h = new EtgMultiplayerPlugin { IsClient=false, hosting=true };
         var a = new GameActor(); var b = new GameActor();
@@ -361,7 +390,7 @@ try {
     $file = Join-Path $dir 'fixture.cs'; $exe = Join-Path $dir 'fixture.exe'
     [IO.File]::WriteAllLines($file, [string[]]$code, [Text.UTF8Encoding]::new($false))
     $fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319'
-    & (Join-Path $fw 'csc.exe') /nologo /noconfig /utf8output /langversion:5 /codepage:65001 "/r:$fw\System.dll" "/out:$exe" $file $ledger $effects
+    & (Join-Path $fw 'csc.exe') /nologo /noconfig /utf8output /langversion:5 /codepage:65001 "/r:$fw\System.dll" "/out:$exe" $file $ledger $effects $core
     $compileExit = $LASTEXITCODE
     "Framework csc /langversion:5 exit=$compileExit"
     if ($compileExit) { throw "Compiler exit $compileExit" }

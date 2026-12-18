@@ -13,24 +13,29 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 public static class W904Audit {
     const string Core="KickableAudioPendingDeliveryCore", Main="World/EtgMultiplayerKickableKickAudio.cs", File="World/EtgMultiplayerKickableAudioPendingDeliveryCore.cs";
-    const string P="kickableKickAudioPending", L="kickableKickAudioSendNotConnected";
+    const string Q="kickableKickAudioQueue", P="kickableKickAudioPending", L="kickableKickAudioSendNotConnected";
     public static List<string> Plugin=new List<string>();
-    public static string Wire,Result,Clear;
+    public static string DeliveryCore,HostBase,Wire,Revision,Handle,Result,Clear;
     static HashSet<string> fields=new HashSet<string>();
     static int cores, owners;
-    static bool Target(string s){return s==P || s==L;}
+    static bool Target(string s){return s==Q || s==P || s==L;}
     static void Check(bool b,string s){if(!b)throw new Exception(s);}
     static string Flat(SyntaxNode n){return String.Concat(n.DescendantTokens().Select(t=>t.Text));}
     static TypeDeclarationSyntax TypeOf(SyntaxNode n){return n.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();}
     public static void Scan(string file,string text) {
         var root=CSharpSyntaxTree.ParseText(text,new CSharpParseOptions(LanguageVersion.CSharp5)).GetRoot();
         foreach(var trivia in root.DescendantTrivia().Where(t=>t.IsKind(SyntaxKind.DisabledTextTrivia)))
-            Check(!trivia.ToString().Contains(P) && !trivia.ToString().Contains(L),"conditional target reference "+file);
+            Check(!trivia.ToString().Contains(Q) && !trivia.ToString().Contains(P) && !trivia.ToString().Contains(L),"conditional target reference "+file);
         foreach(var t in root.DescendantNodes().OfType<TypeDeclarationSyntax>()){
             string n=t.Identifier.ValueText;
+            if(file==File)Check(n!="EtgMultiplayerPlugin","partial plugin in delivery file");
             if(n==Core){
-                Check(file==File && t.Modifiers.ToString()=="private sealed" && TypeOf(t).Identifier.ValueText=="EtgMultiplayerPlugin","unexpected core");
-                ++cores;Plugin.Add(t.ToString());
+                var ns=t.Parent as NamespaceDeclarationSyntax;
+                Check(file==File && t.Modifiers.ToString()=="internal sealed" && ns!=null && ns.Name.ToString()=="EtgMultiplayer","unexpected core");
+                ++cores;DeliveryCore=t.ToString();
+                Check(t.Members.OfType<FieldDeclarationSyntax>().SelectMany(f=>f.Declaration.Variables).Select(v=>v.Identifier.ValueText).SequenceEqual(new[]{Q,P,L}),"delivery storage order");
+                var hostOnly=new[]{"EtgMultiplayerPlugin","Peer","peers","TransportReady","PeerSendable","TrySendWorldPacketToPeer","BroadcastWorldPacket"};
+                Check(!t.DescendantNodes().OfType<IdentifierNameSyntax>().Any(x=>hostOnly.Contains(x.Identifier.ValueText)),"private peer/transport dependency in core");
                 foreach(var m in t.Members.OfType<MethodDeclarationSyntax>()){
                     Check(new[]{"bool","void"}.Contains(m.ReturnType.ToString()) && !m.ParameterList.Parameters.Any(a=>a.Modifiers.Any()),"mutable return/byref command");
                 }
@@ -38,13 +43,19 @@ public static class W904Audit {
                 var retire=t.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="RetireUndelivered");
                 Check(retire.Body.Statements.Select(Flat).SequenceEqual(new[]{"kickableKickAudioSendNotConnected+=kickableKickAudioQueue.Count+(kickableKickAudioPending==null?0:kickableKickAudioPending.count);","kickableKickAudioQueue.Clear();","kickableKickAudioPending=null;"}),"reset order");
             }
+            if(n=="EtgMultiplayerPlugin" && file==Main){
+                Check(t.BaseList!=null && Flat(t.BaseList)==":KickableAudioPendingDeliveryCore.IHost","delivery host contract");
+                HostBase=t.BaseList.ToString();
+            }
             if(n=="KickAudioState" && file==Main)Plugin.Add(t.ToString());
+            if(n=="PeerHandle" && file=="Networking/EtgMultiplayerTransport.cs")Handle=t.ToString();
             if(n=="KickableKickAudioWire" && file=="Networking/EtgMultiplayerKickableKickAudioWire.cs")Wire=t.ToString();
             foreach(var f in t.Members.OfType<FieldDeclarationSyntax>()){
                 if(n==Core)Check(f.Modifiers.Any(SyntaxKind.PrivateKeyword) && !f.Modifiers.Any(SyntaxKind.StaticKeyword),"exposed core storage");
                 foreach(var v in f.Declaration.Variables){
                     string k=v.Identifier.ValueText;
-                    if(Target(k))Check(file==File && n==Core && f.Modifiers.ToString()=="private" && f.Declaration.Type.ToString()==(k==P?"KickableKickAudioPending":"long") && fields.Add(k),"external or duplicate storage: "+k);
+                    if(Target(k))Check(file==File && n==Core && f.Modifiers.ToString()==(k==Q?"private readonly":"private") && f.Declaration.Type.ToString()==(k==Q?"Queue<KickableKickAudioWire.Record>":k==P?"KickableKickAudioPending":"long") && fields.Add(k),"external or duplicate storage: "+k);
+                    if(file=="Networking/EtgMultiplayerProtocol.cs" && n=="WireProtocol" && k=="Revision")Revision=f.ToString();
                     if(k=="kickableAudioDelivery"){
                         Check(n=="EtgMultiplayerPlugin" && file==Main && Flat(f)=="privatereadonlyKickableAudioPendingDeliveryCorekickableAudioDelivery=newKickableAudioPendingDeliveryCore();","not per-instance");
                         owners++;Plugin.Add(f.ToString());
@@ -55,7 +66,8 @@ public static class W904Audit {
             if(n=="EtgMultiplayerPlugin")
                 foreach(var m in t.Members.OfType<MethodDeclarationSyntax>()){
                     string k=m.Identifier.ValueText;
-                    if(file==Main && (k=="CaptureKickableKickAudio" || k=="TickKickableKickAudio"))Plugin.Add(m.ToString());
+                    if(file==Main && (k=="CaptureKickableKickAudio" || k=="TickKickableKickAudio" ||
+                        (m.ExplicitInterfaceSpecifier!=null && m.ExplicitInterfaceSpecifier.Name.ToString()=="KickableAudioPendingDeliveryCore.IHost")))Plugin.Add(m.ToString());
                     if(file=="Session/EtgMultiplayerSession.cs" && k=="ClearRemotePlayers"){
                         var st=m.Body.Statements.Last();Check(Flat(st)=="kickableAudioDelivery.RetireUndelivered();","ClearRemotePlayers retirement"); Clear=st.ToString();
                     }
@@ -67,7 +79,7 @@ public static class W904Audit {
             Check(file==File && TypeOf(v).Identifier.ValueText==Core,"external target reference: "+file);
         }
     }
-    public static void Finish(){Check(cores==1 && owners==1 && fields.SetEquals(new[]{P,L}) && Wire!=null && Result!=null && Clear!=null && Plugin.Count==7,"incomplete product projection");}
+    public static void Finish(){Check(cores==1 && owners==1 && fields.SetEquals(new[]{Q,P,L}) && DeliveryCore!=null && HostBase!=null && Wire!=null && Revision!=null && Handle!=null && Result!=null && Clear!=null && Plugin.Count==11,"incomplete product projection");}
 }
 '@
 $files=@(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter '*.cs')
@@ -80,28 +92,30 @@ foreach($case in @(
     @('kickableKickAudioPending = null;', 'external target reference:'),
     @('++this.kickableKickAudioSendNotConnected;', 'external target reference:'),
     @('M(ref kickableKickAudioSendNotConnected);', 'ref/out escape:'),
-    @('M(out x.kickableKickAudioPending);', 'ref/out escape:')
+    @('M(out x.kickableKickAudioPending);', 'ref/out escape:'),
+    @('kickableKickAudioQueue.Clear();', 'external target reference:'),
+    @('M(ref x.kickableKickAudioQueue);', 'ref/out escape:')
 )){
     try{[W904Audit]::Scan('negative.cs',"class Bad { void M() { $($case[0]) } }")}
     catch{if(!$_.Exception.ToString().Contains($case[1])){throw};$neg++}
 }
-if($neg -ne 4){throw "missed negative control: $neg/4"}
+if($neg -ne 6){throw "missed negative control: $neg/6"}
 
 $model = @'
 using System;
 using System.Linq;
 using System.Collections.Generic;
+using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 namespace EtgMultiplayer {
-static class WireProtocol {public const uint Magic=0x4D475445;public const int MaxInnerPayload=1164;}
-'@ + [char]10 + [W904Audit]::Wire + [char]10 + [W904Audit]::Result + [char]10 + 'public partial class EtgMultiplayerPlugin {' + [char]10 + ([W904Audit]::Plugin -join [char]10) + [char]10 + 'void ClearForFixture(){' + [W904Audit]::Clear + '}' + [char]10 + @'
+static class WireProtocol {public const uint Magic=0x4D475445;public const int MaxInnerPayload=1164;
+'@ + [W904Audit]::Revision + '}' + [char]10 + (@([W904Audit]::Wire,[W904Audit]::Result,[W904Audit]::Handle,[W904Audit]::DeliveryCore) -join [char]10) + [char]10 + 'public partial class EtgMultiplayerPlugin ' + [W904Audit]::HostBase + ' {' + [char]10 + ([W904Audit]::Plugin -join [char]10) + [char]10 + 'void ClearForFixture(){' + [W904Audit]::Clear + '}' + [char]10 + @'
     const byte ProtocolRevision=255; const float PeerTimeout=8f;
     bool hosting=true, IsClient, sessionStarted=true, TransportReady=true, bufferOK=true;
     uint sessionEpoch=1; int hostFloorCounter=1; Guid wireSessionId=Guid.NewGuid();
     class Frame{public int phase;} class Reset{public bool worldStarted=true;public Frame frame=new Frame();}
     Reset gunSoulReset;
-    struct PeerHandle {public int id;}
     class Peer {public int assignedSlot;public float lastRx; public bool ready=true;public SendResult result;}
     Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     Peer PeerAt(int n){return peers[new PeerHandle{id=n}];}
@@ -150,7 +164,9 @@ static class WireProtocol {public const uint Magic=0x4D475445;public const int M
         var a=new EtgMultiplayerPlugin();var b=Backlog();
         a.State(0,0,0,"defaults");Check(!Object.ReferenceEquals(a.kickableAudioDelivery,b.kickableAudioDelivery),"separate instances");
         a.AddPeer(1,SendResult.Sent);a.AddPeer(2,SendResult.WouldBlock);a.AddPeer(3,SendResult.NotConnected);
+        var firstPass=a.peers.Keys.Reverse().Select(t=>t.id+":1,2").ToArray();
         a.Capture(2);a.TickKickableKickAudio();a.Capture(1);
+        Check(a.deliveries.SequenceEqual(firstPass),"visit captured targets in reverse order");
         a.State(1,2,0,"old batch retained");Check(a.kickAudio.kickableKickAudioSent==2 && a.kickAudio.kickableKickAudioSendFailed==0 && a.kickAudio.kickableKickAudioSendAttempts==6,"result accounting");
         a.gunSoulReset=new Reset();a.TickKickableKickAudio();Check(a.deliveries.Count==3 && a.bufferedCalls==0,"barrier holds partial batch");
         a.gunSoulReset.frame.phase=3;a.PeerAt(3).lastRx=PeerTimeout;a.TickKickableKickAudio();
@@ -179,9 +195,18 @@ static class WireProtocol {public const uint Magic=0x4D475445;public const int M
         var z=Backlog();z.Capture(31);z.State(32,0,0,"last pending record evicted");
         Check(z.kickAudio.kickableKickAudioQueueFull==2,"eviction count");
     }
-    public static int Run(){Resets();Mixed();BufferAndCapacity();return checks;}
+    static void HostBoundary(){
+        var a=Backlog();a.peers.Remove(new PeerHandle{id=1});a.PeerAt(2).assignedSlot=0;a.TransportReady=false;
+        a.TickKickableKickAudio();a.State(1,0,4,"missing and unassigned peers retired before transport readiness");
+        Check(a.deliveries.Count==2 && a.kickAudio.kickableKickAudioSendAttempts==4,"gone targets not retried");
+        a.TickKickableKickAudio();a.State(0,0,5,"unready transport has no fresh targets");
+        var bad=new EtgMultiplayerPlugin();bad.Capture(1);bad.kickableAudioDelivery.Enqueue(new KickableKickAudioWire.Record());
+        bad.gunSoulReset=new Reset();bad.TickKickableKickAudio();bad.State(0,0,0,"invalid encoding consumed once");
+        Check(bad.kickAudio.kickableKickAudioSendFailed==2 && bad.bufferedCalls==0 && bad.deliveries.Count==0,"build failure before buffering or sending");
+    }
+    public static int Run(){Resets();Mixed();BufferAndCapacity();HostBoundary();return checks;}
 }}
 '@
 Add-Type -TypeDefinition $model -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 $count=[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-Write-Output ("PASS #2728: src={0}; privateFields=2; externalReferences=0; externalWrites=0; refOut=0; mutableEscapes=0; negative={1}/4; CSharp5 in-memory checks={2}" -f $files.Count,$neg,$count)
+Write-Output ("PASS #2728/#2881: src={0}; privateFields=3; externalReferences=0; externalWrites=0; refOut=0; mutableEscapes=0; negative={1}/6; CSharp5 in-memory checks={2}" -f $files.Count,$neg,$count)

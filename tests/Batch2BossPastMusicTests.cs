@@ -30,16 +30,91 @@ namespace EtgMultiplayerTests
 
         private static void TestBug07GunonReplicaDiscardExemption()
         {
-            Check(!(bool)CallStatic("ShouldExemptReplicaDiscard", false, false, false, false),
+            Check(!ReplicaDiscardManager.ShouldExemptReplicaDiscard(false, false, false, false),
                 "b07-unowned-replica-not-exempt");
-            Check((bool)CallStatic("ShouldExemptReplicaDiscard", true, false, false, false),
+            Check(ReplicaDiscardManager.ShouldExemptReplicaDiscard(true, false, false, false),
                 "b07-alive-nonterminal-exempt");
-            Check((bool)CallStatic("ShouldExemptReplicaDiscard", false, true, false, false),
+            Check(ReplicaDiscardManager.ShouldExemptReplicaDiscard(false, true, false, false),
                 "b07-active-death-playback-exempt");
-            Check((bool)CallStatic("ShouldExemptReplicaDiscard", false, false, true, false),
+            Check(ReplicaDiscardManager.ShouldExemptReplicaDiscard(false, false, true, false),
                 "b07-pending-death-visual-exempt");
-            Check((bool)CallStatic("ShouldExemptReplicaDiscard", false, false, false, true),
+            Check(ReplicaDiscardManager.ShouldExemptReplicaDiscard(false, false, false, true),
                 "b07-active-gunon-replay-exempt");
+        }
+
+        private static void TestDiscardLeaseLifecycle()
+        {
+            ReplicaDiscardManager manager = new ReplicaDiscardManager();
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+            IReplicaDiscardHost port = host;
+            long fallbacks = 0;
+            AIActor a = new AIActor();
+            AIActor b = new AIActor();
+            UnityEngine.Time.unscaledTime = 10f;
+            host.gunonReplayLeases[1] = new EtgMultiplayerPlugin.GunonReplayLease { Actor = a };
+            manager.Schedule(port, a);
+            Check(a.gameObject.leases == 0, "b07-active-gunon-not-scheduled");
+            host.gunonReplayLeases[1].Finished = true;
+            host.gunonReplayLeases[2] = new EtgMultiplayerPlugin.GunonReplayLease { Actor = b };
+            Check(!port.HasGunonReplay(a) && port.HasGunonReplay(b), "b07-finished-or-foreign-gunon-not-exempt");
+            host.gunonReplayLeases.Clear();
+            a.gameObject.activeInHierarchy = false;
+            manager.Schedule(port, null);
+            manager.Schedule(port, a);
+            Check(a.gameObject.leases == 0, "b07-inactive-not-scheduled");
+            a.gameObject.activeInHierarchy = true;
+            manager.Schedule(port, a);
+            manager.Schedule(port, a);
+            Check(a.gameObject.leases == 1, "b07-dedup-owned-lease");
+            UnityEngine.Time.unscaledTime = 12.999f;
+            manager.Tick(port, true, ref fallbacks);
+            Check(!a.gameObject.latest.destroyed && fallbacks == 0, "b07-three-second-grace");
+            UnityEngine.Time.unscaledTime = 13f;
+            manager.Tick(port, false, ref fallbacks);
+            Check(!a.gameObject.latest.destroyed && fallbacks == 0, "b07-client-only");
+            manager.Tick(port, true, ref fallbacks);
+            Check(a.gameObject.latest.destroyed && a.gameObject.destroyed && a.gameObject.calls == "PSD" && fallbacks == 1,
+                "b07-exact-deadline-unowned-fallback");
+
+            for (int i = 0; i < 4; i++)
+            {
+                a = new AIActor();
+                manager.Schedule(port, a);
+                var state = new EtgMultiplayerPlugin.EnemyState { actor = a, clientTerminal = i != 0 };
+                host.enemyStates[1] = state;
+                host.activeEnemyDeaths[a.gameObject.GetInstanceID()] = new EtgMultiplayerPlugin.EnemyDeathPlayback {
+                    body = i == 1 ? a.gameObject : b.gameObject
+                };
+                if (i == 2) host.pendingEnemyDeathVisuals.Add(new EtgMultiplayerPlugin.PendingEnemyDeathVisual { state = state });
+                if (i == 3) host.gunonReplayLeases[1] = new EtgMultiplayerPlugin.GunonReplayLease { Actor = a };
+                UnityEngine.Time.unscaledTime += 3f;
+                manager.Tick(port, true, ref fallbacks);
+                Check(a.gameObject.latest.destroyed && !a.gameObject.destroyed && a.gameObject.calls == "" && fallbacks == 1,
+                    "b07-real-host-exemption-" + i);
+                host.activeEnemyDeaths.Clear(); host.pendingEnemyDeathVisuals.Clear(); host.gunonReplayLeases.Clear();
+            }
+            for (int mode = 1; mode <= 2; mode++)
+            {
+                a = new AIActor();
+                a.gameObject.despawnMode = mode;
+                host.enemyStates[1] = new EtgMultiplayerPlugin.EnemyState { actor = a, clientTerminal = true };
+                host.activeEnemyDeaths[a.gameObject.GetInstanceID()] = new EtgMultiplayerPlugin.EnemyDeathPlayback { body = b.gameObject };
+                manager.Schedule(port, a);
+                UnityEngine.Time.unscaledTime += 3f;
+                manager.Tick(port, true, ref fallbacks);
+                Check(a.gameObject.latest.destroyed && a.gameObject.destroyed == (mode == 2) && a.gameObject.calls == "PSD"
+                    && fallbacks == 1 + mode, "b07-terminal-and-wrong-body-not-exempt-" + mode);
+            }
+            a = new AIActor();
+            manager.Schedule(port, a);
+            var lost = a.gameObject.latest;
+            lost.GetType().GetMethod("OnDisable", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(lost, null);
+            manager.Schedule(port, b);
+            manager.Clear();
+            Check(lost.destroyed && !a.gameObject.destroyed && b.gameObject.latest.destroyed && b.gameObject.destroyed,
+                "b07-clear-respects-lease-ownership");
+            manager.Tick(port, true, ref fallbacks);
+            Check(fallbacks == 3, "b07-clear-drains-without-fallback");
         }
 
         private static void TestBug08DynamicSpriteFromTextureIdentity()
@@ -152,6 +227,7 @@ namespace EtgMultiplayerTests
         public static int Main()
         {
             TestBug07GunonReplicaDiscardExemption();
+            TestDiscardLeaseLifecycle();
             TestBug08DynamicSpriteFromTextureIdentity();
             TestBug09ParallelPunchoutMusicIsolation();
             TestBug10BundlePrefabIndex();

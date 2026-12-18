@@ -101,8 +101,26 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin
 {
     private sealed class EnemyState { public AIActor actor; }
     private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
-    private readonly Dictionary<Projectile, uint> hostProjectileIds = new Dictionary<Projectile, uint>();
-    private readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
+    private sealed class ProbeProjectileState
+    {
+        internal readonly Dictionary<Projectile, uint> hostProjectileIds = new Dictionary<Projectile, uint>();
+        internal readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
+    }
+    private readonly ProbeProjectileState projectilesState = new ProbeProjectileState();
+    private const ushort NoRemoteGun = ushort.MaxValue;
+    private sealed class ProbeWireMap
+    {
+        public bool reverseSix;
+        public int ToWirePickupId(int local, bool gun)
+        {
+            return reverseSix && local >= 300 && local <= 305 ? 1105 - local : local;
+        }
+        public int FromWirePickupId(int wire, bool gun)
+        {
+            return reverseSix && wire >= 800 && wire <= 805 ? 1105 - wire : wire;
+        }
+    }
+    private readonly ProbeWireMap pickupWireMap = new ProbeWireMap();
     private readonly Dictionary<Projectile, uint> localPlayerShots = new Dictionary<Projectile, uint>();
     public bool hosting = true, IsClient, sessionStarted = true;
     public readonly List<string> captures = new List<string>();
@@ -134,12 +152,13 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin
             if (entry.Value.actor == actor) { id = entry.Key; return true; }
         id = -1; return false;
     }
-    private void LogBoth(string message) { }
+    private readonly List<string> captureLogs = new List<string>();
+    private void LogBoth(string message) { captureLogs.Add(message); }
     private void RegisterHostProjectile(Projectile shot, int owner, byte kind, ushort template, byte module, byte variant)
     {
         registrations++;
         registrationEvents.Add(registrations + "/" + shot.PrefabName);
-        hostProjectileIds[shot] = (uint)registrations;
+        projectilesState.hostProjectileIds[shot] = (uint)registrations;
         captures.Add(owner + "/" + kind + "/" + template + "/" + module + "/" + variant);
     }
     private static bool ProjectileMatches(Projectile prefab, Projectile live, bool nameOnly)
@@ -297,6 +316,49 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin
         overrideActor.GetComponentsInChildren<BeholsterTentacleController>(true)[0].GunId = 301;
         Check(overrides.ResolveBeholsterProjectilePrefab(invalid, overrides.enemyStates[77]) == null,
             "ambiguous duplicate gun identity never substitutes another template");
+
+        // A non-identity map must determine both payload and ordering. Attach the
+        // same guns to two plugin instances, then release only one subscription set.
+        overrideActor.GetComponentsInChildren<BeholsterTentacleController>(true)[0].GunId = 305;
+        overrides.ClearBeholsterProjectileSources();
+        overrides.pickupWireMap.reverseSix = true;
+        overrides.AttachBeholsterProjectileSources(overrideActor);
+        EtgMultiplayerPlugin second = new EtgMultiplayerPlugin();
+        second.enemyStates[81] = new EnemyState { actor = overrideActor };
+        second.AttachBeholsterProjectileSources(overrideActor);
+        overrideGuns[0].Fire(Shot("first shared", overrideGuns[0]));
+        Check(overrides.captures[6] == "77/3/805/0/5" && second.captures[0] == "81/3/300/0/0",
+            "instances retain independent network owners, maps and sorted indices");
+        NetworkProjectile remapped = new NetworkProjectile { owner = 77, template = 805, kind = 3, variant = 5 };
+        Check(ReferenceEquals(overrides.ResolveBeholsterProjectilePrefab(remapped, null),
+            overrideGuns[0].DefaultModule.projectiles[0]), "mapped wire id resolves through inverse map");
+        second.ReleaseBeholsterProjectileSources(overrideActor.GetInstanceID());
+        Check(overrideGuns[0].CallbackCount == 1 && second.beholsterProjectileSources.Count == 0 &&
+            overrides.beholsterProjectileSources.Count == 6, "teardown cannot detach another instance");
+        for (int i = 0; i < 13; i++) overrideGuns[0].Fire(Shot("repeat", overrideGuns[0]));
+        Check(overrides.captureLogs.Count == 18 && overrides.captureLogs[17].EndsWith(" logs=12") &&
+            second.captures.Count == 1, "capture logging caps at 12 per floor, not per gun");
+        Projectile foreign = Shot("replica", overrideGuns[0]);
+        overrides.projectilesState.remoteProjectileIds.Add(foreign, 9);
+        int before = overrides.registrations;
+        overrideGuns[0].Fire(foreign);
+        overrideActor.CompanionOwner = new object();
+        overrideGuns[0].Fire(Shot("companion", overrideGuns[0]));
+        overrideActor.CompanionOwner = null;
+        Check(overrides.registrations == before, "replica and companion callbacks rejected");
+        Action<Projectile> stale = overrideGuns[0].PostProcessProjectile;
+        overrides.ClearBeholsterProjectileSources();
+        stale(Shot("stale", overrideGuns[0]));
+        Check(overrides.registrations == before, "saved callback cannot resurrect a cleared source");
+        overrideGuns[4].CurrentOwner = null;
+        overrides.AttachBeholsterProjectileSources(overrideActor);
+        Check(overrides.beholsterProjectileSources.Count == 0 && overrideGuns[0].CallbackCount == 0,
+            "ownership preflight cannot partially subscribe five guns");
+        overrideGuns[4].CurrentOwner = overrideActor;
+        overrides.AttachBeholsterProjectileSources(overrideActor);
+        overrideGuns[0].Fire(Shot("new floor", overrideGuns[0]));
+        Check(overrides.captureLogs.Count == 19 && overrides.captureLogs[18].EndsWith(" logs=1"),
+            "clear starts a fresh floor log budget");
 
         Console.WriteLine("BEHOLSTER_PROJECTILES PASS checks=" + checks);
         return 0;

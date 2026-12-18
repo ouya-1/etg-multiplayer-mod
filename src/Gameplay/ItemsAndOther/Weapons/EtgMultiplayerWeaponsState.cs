@@ -384,10 +384,6 @@ namespace EtgMultiplayer
         // footer offsets retain their layout.
         internal byte lifeOrbStateBits;
 
-        internal readonly Dictionary<int, EtgMultiplayerPlugin.RemoteLifeOrbState> remoteLifeOrbStates =
-            new Dictionary<int, EtgMultiplayerPlugin.RemoteLifeOrbState>();
-        internal long lifeOrbShown, lifeOrbReleased, lifeOrbRetired, lifeOrbMissed, lifeOrbSamples;
-        internal long lifeOrbLogs;
-        internal bool lifeOrbTemplateMissingLogged;
+        internal readonly RemoteLifeOrbDisplay lifeOrb = new RemoteLifeOrbDisplay();
     }
 }

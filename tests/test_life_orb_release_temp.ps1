@@ -1,12 +1,14 @@
 #requires -Version 7.0
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName='Full')]
 param(
-    [Parameter(Mandatory)][string]$Out,
-    [Parameter(Mandatory)][string]$NativeSource,
-    [Parameter(Mandatory)][string]$CoreDirectory,
-    [Parameter(Mandatory)][string]$ParserDirectory,
-    [ValidateSet('None', 'OldRelease')][string]$Mutation = 'None',
-    [switch]$ExpectRegression
+    [Parameter(Mandatory, ParameterSetName='Full')][string]$Out,
+    [Parameter(Mandatory, ParameterSetName='Full')][string]$NativeSource,
+    [Parameter(Mandatory, ParameterSetName='Full')][string]$CoreDirectory,
+    [Parameter(Mandatory, ParameterSetName='Full')][string]$ParserDirectory,
+    [Parameter(Mandatory, ParameterSetName='Display')][switch]$RemoteDisplayOnly,
+    [Parameter(ParameterSetName='Display')][ValidateSet('None','RepeatPose','AllowFire','SkipReleaseRetirement')][string]$DisplayMutation = 'None',
+    [Parameter(ParameterSetName='Full')][ValidateSet('None', 'OldRelease')][string]$Mutation = 'None',
+    [Parameter(ParameterSetName='Full')][switch]$ExpectRegression
 )
 function Resolve-EtgmSrc([string]$root, [string]$fileName) {
     $dir = Join-Path $root 'src'
@@ -19,6 +21,65 @@ function Resolve-EtgmSrc([string]$root, [string]$fileName) {
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $project = Split-Path -Parent $PSScriptRoot
+# Isolated C# 5 projection of the entire display domain plus the actual host adapter.
+# This additional run does not replace the native-source / Harmony / footer mutation harness below.
+if ($RemoteDisplayOnly) {
+    $root = $project
+    $unit = { param($leaf) [IO.File]::ReadAllText((Resolve-EtgmSrc $root ("EtgMultiplayer" + $leaf + ".cs"))) }
+    $domain = & $unit WeaponLifeOrb
+    $members = {
+        param($leaf, $typeName, [string[]]$names)
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((& $unit $leaf))
+        $type = @($tree.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $typeName })
+        if (!$type.Count) { throw "Missing type: $leaf.$typeName" }
+        foreach ($name in $names) {
+            $hits = @($type.Members | Where-Object {
+                $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+            })
+            if ($hits.Count -ne 1) { throw "Expected one $leaf.$typeName.$name, got $($hits.Count)" }
+            $hits[0].ToString()
+        }
+    }
+    $csharp5 = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+        [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+    foreach ($unitName in @('WeaponLifeOrb','WeaponsState','WeaponNativeVfx','WeaponRemoteVisual')) {
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((& $unit $unitName), $csharp5)
+        $errors = @($tree.GetDiagnostics() | Where-Object Severity -eq Error)
+        if ($errors.Count) { throw "$unitName failed C#5 parse: $errors" }
+    }
+    $replay = & $members WeaponNativeVfx EtgMultiplayerPlugin @('ReplayRemoteGunVfx')
+    $retire = & $members WeaponNativeVfx EtgMultiplayerPlugin @('RetireRemoteGunVfx')
+    if ($domain -match 'partial class EtgMultiplayerPlugin' -or
+        $replay -notmatch 'ReplayRemoteReloadScene\([^;]+;\s*ReplayRemoteLifeOrb\(slot, peer, visual\);' -or
+        $retire -notmatch 'RetireRemoteReloadSceneTransient\(slot\);[\s\S]+?weaponsState\.lifeOrb\.RetireRemoteLifeOrb\(slot\);' -or
+        (& $unit WeaponRemoteVisual) -notmatch 'weaponsState\.lifeOrb\.DescribeLifeOrb\(\)') {
+        throw 'Life Orb owner, ordered replay/teardown or diagnostic integration changed'
+    }
+    $inputText = @(
+        $domain
+        'namespace EtgMultiplayer { internal sealed class WeaponsFixture {'
+        & $members WeaponsState EtgMultiplayerWeaponsState @('lifeOrb')
+        '} public partial class EtgMultiplayerPlugin : RemoteLifeOrbDisplay.IHost {'
+        & $members Mod EtgMultiplayerPlugin @('MaxPeers')
+        & $members Weapons EtgMultiplayerPlugin @('LifeOrbGunId','LifeOrbSoulStateBit','PhaseFire','FlagFireCaptured','FlagLifeOrbRelease')
+        & $members WeaponNativeVfx EtgMultiplayerPlugin @('ReplayRemoteLifeOrb','GunTemplate','BodySprite','Log','NativeGunTemplateFor','GunTemplateFor')
+        '} }'
+        [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'LifeOrbReleaseTests.cs'))
+    ) -join [Environment]::NewLine
+    if ($DisplayMutation -ne 'None') {
+        $change = switch ($DisplayMutation) {
+            RepeatPose { 'releaseSample && (!hasReleasePose || lastReleasePose != pose)'; 'releaseSample' }
+            AllowFire { 'peer.remotePhase != PhaseFire && '; '' }
+            SkipReleaseRetirement { 'RetireLifeOrbOverhead(state);' + [char]10 + '            LogLifeOrb(host, "release"'; 'LogLifeOrb(host, "release"' }
+        }
+        $inputText = $inputText.Replace([string][char]13, '')
+        if (!$inputText.Contains($change[0])) { throw "Missing mutation anchor: $DisplayMutation" }
+        $inputText = $inputText.Replace([string]$change[0], [string]$change[1])
+    }
+    Add-Type -TypeDefinition $inputText -CompilerOptions '/langversion:5','/define:LIFEORB_DISPLAY_ONLY','/optimize+','/warn:0'
+    [EtgMultiplayer.EtgMultiplayerPlugin]::VerifyRemoteOrbDisplay()
+    return
+}
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 if (-not [IO.Path]::IsPathFullyQualified($Out)) { throw 'Out must be absolute.' }
 $Out = [IO.Path]::GetFullPath($Out).TrimEnd('\')

@@ -81,6 +81,15 @@ namespace EtgMultiplayer
             }
         }
 
+        private readonly ClientBleedCore clientBleed = new ClientBleedCore();
+
+        private void TickClientBleed(float now)
+        {
+            if (!clientBleed.HasPending) return;
+            if (!IsClient || !sessionStarted || clientStatusEffectFloor != myFloor) clientBleed.Clear();
+            else clientBleed.Flush(this, now);
+        }
+
         private void TickMasteryAndHiddenFloor()
         {
             if (IsClient && sessionStarted && activeEffectsState.activeItemFairyGrants != 0)

@@ -128,7 +128,7 @@ namespace EtgMultiplayer
         private const byte BlankReasonInvalid = 3;
         private static Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController> blankAdditionalEffects;
         private static SilencerInstance blankDamageSilencer;
-        private static BlankEffectSpec blankDamageCapability;
+        private static BlankEffectProfiles.BlankEffectSpec blankDamageCapability;
 
         private const int PendingBlankCapacity = 32;         // total queued replays
         private const int BlankRequestsPerConnection = 8;    // accepted, not yet executed
@@ -249,7 +249,7 @@ namespace EtgMultiplayer
             // R9 (plan 12.4): the initiator's blank-modification capability, already resolved against
             // this build's own database when the request was admitted.  Null means "no supported
             // capability", which leaves the blank behaving exactly as it did before this feature.
-            public BlankEffectSpec capability;
+            public BlankEffectProfiles.BlankEffectSpec capability;
         }
 
         private readonly List<PendingBlankReplay> pendingBlankReplays = new List<PendingBlankReplay>();
@@ -955,7 +955,7 @@ namespace EtgMultiplayer
             // have in this build simply contributes nothing.
             uint capabilityRevision;
             GameManager capabilityGame = GameManager.HasInstance ? GameManager.Instance : null;
-            int[] capabilityIds = CollectBlankCapabilityIds(
+            int[] capabilityIds = BlankEffectProfiles.CollectBlankCapabilityIds(
                 capabilityGame != null ? capabilityGame.PrimaryPlayer : null, out capabilityRevision);
             byte[] packet = BuildBlankDatagram(center, radius, timeAtMaxRadius, silent, breaksWalls,
                 breaksObjects, txn, false, capabilityIds == null ? 0 : capabilityIds.Length, reflectsBullets);
@@ -1383,7 +1383,7 @@ namespace EtgMultiplayer
         private void WriteBlankCapability(byte[] packet, uint revision, int[] ids)
         {
             WriteBlankBits(packet, BlankCapabilityRevisionOffset, revision);
-            int count = ids == null ? 0 : Mathf.Min(ids.Length, BlankCapabilitySlots);
+            int count = ids == null ? 0 : Mathf.Min(ids.Length, BlankEffectProfiles.BlankCapabilitySlots);
             packet[BlankCapabilityCountOffset] = (byte)count;
             // Revision identifies the sender's inventory snapshot. Map the item references,
             // not the revision, slot or transaction. An unregistered item grants no modifier.
@@ -1393,14 +1393,14 @@ namespace EtgMultiplayer
 
         // Reads the capability block a request carries.  Returns null when the sender named nothing,
         // which is the normal case for a player with no blank-modification items.
-        private BlankEffectSpec ReadBlankCapability(byte[] packet, int sourceSlot)
+        private BlankEffectProfiles.BlankEffectSpec ReadBlankCapability(byte[] packet, int sourceSlot)
         {
             if (packet.Length < BlankCapabilityIdsOffset) return null;
             int count = packet[BlankCapabilityCountOffset];
             bool reflectsBullets = (packet[6] & BlankFlagReflectsBullets) != 0;
             if (count <= 0) return reflectsBullets
-                ? new BlankEffectSpec { sourceSlot = sourceSlot, reflectsEnemyBullets = true } : null;
-            if (count > BlankCapabilitySlots)
+                ? new BlankEffectProfiles.BlankEffectSpec { sourceSlot = sourceSlot, reflectsEnemyBullets = true } : null;
+            if (count > BlankEffectProfiles.BlankCapabilitySlots)
             {
                 blankCapabilityRejected++;
                 blankCapabilityLastRefusal = "count=" + count;
@@ -1411,13 +1411,13 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
                 ids[i] = pickupWireMap.FromWirePickupId(BitConverter.ToInt32(packet, BlankCapabilityIdsOffset + i * 4));
             int rejected;
-            BlankEffectSpec spec = ResolveBlankCapability(revision, ids, sourceSlot, out rejected);
+            BlankEffectProfiles.BlankEffectSpec spec = BlankEffectProfiles.ResolveBlankCapability(revision, ids, sourceSlot, out rejected);
             if (rejected > 0)
             {
                 blankCapabilityRejected += rejected;
                 blankCapabilityLastRefusal = "rejected=" + rejected + " of " + count;
             }
-            if (spec == null && reflectsBullets) spec = new BlankEffectSpec { sourceSlot = sourceSlot };
+            if (spec == null && reflectsBullets) spec = new BlankEffectProfiles.BlankEffectSpec { sourceSlot = sourceSlot };
             if (spec == null) return null;
             spec.reflectsEnemyBullets |= reflectsBullets;
             blankCapabilityAccepted++;
@@ -1653,7 +1653,7 @@ namespace EtgMultiplayer
         // in range are destroyed for ordinary blanks. A reflective blank
         // leaves them to the authoritative projectile stream instead.
         internal static BlankEffectOutcome ExecuteBlankEffect(Vector2 center, float radius, float timeAtMaxRadius,
-            bool silent, bool breaksWalls, bool breaksObjects, bool authoritative, BlankEffectSpec capability = null,
+            bool silent, bool breaksWalls, bool breaksObjects, bool authoritative, BlankEffectProfiles.BlankEffectSpec capability = null,
             int blankerSlot = -1, bool observeReflection = false)
         {
             GameObject silencerObject = null;
@@ -1693,7 +1693,7 @@ namespace EtgMultiplayer
                         blankAdditionalEffects(silencer, item, center, null);
                     }
                 SilencerInstance previousSilencer = blankDamageSilencer;
-                BlankEffectSpec previousCapability = blankDamageCapability;
+                BlankEffectProfiles.BlankEffectSpec previousCapability = blankDamageCapability;
                 blankDamageSilencer = silencer;
                 blankDamageCapability = authoritative ? capability : null;
                 try

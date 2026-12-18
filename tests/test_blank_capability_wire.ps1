@@ -71,7 +71,6 @@ try {
         'EtgMultiplayerIdentity.cs' = @('localOriginBinding')
         'EtgMultiplayerSession.cs' = @('sessionAdmission')
         'EtgMultiplayerModNetworkHeartbeat.cs' = @('IsClient', 'SetManualPeer', 'ClearManualPeer')
-        'EtgMultiplayerEffectProfiles.cs' = @('BlankCapabilitySlots', 'BlankEffectSpec', 'CollectBlankCapabilityIds', 'ResolveBlankCapability')
         'EtgMultiplayerCombat.cs' = @('effectAttributionState', 'applyingEffectAttributionSlot',
             'BeginEffectAttributionScope', 'EndEffectAttributionScope')
         'EtgMultiplayerFreezeHits.cs' = @('freezeHitAttribution')
@@ -104,16 +103,25 @@ try {
                 $text = Mutate $text '(packet.Length - BlankCapabilityIdsOffset) / 4' '(BlankDatagramSize - BlankCapabilityIdsOffset) / 4'
                 $result.mutations += "${file}::$name"
             }
-            if ($NegativeControl -eq 'duplicate' -and $name -eq 'CollectBlankCapabilityIds') {
-                $text = Mutate $text 'ids.Add(item.PickupObjectId);' 'if (!ids.Contains(item.PickupObjectId)) ids.Add(item.PickupObjectId);'
-                $result.mutations += "${file}::$name"
-            }
             if ($NegativeControl -eq 'shortretry' -and $name -eq 'TickBlankRequests') {
                 $text = Mutate $text 'SendWorldPacket(pending.packet, manualPeer);' 'byte[] truncated = new byte[Math.Min(52, pending.packet.Length)]; Array.Copy(pending.packet, truncated, truncated.Length); SendWorldPacket(truncated, manualPeer);'
                 $result.mutations += "${file}::$name"
             }
             $declarations.Add($text)
             $result.members += "${file}::$name"
+        }
+    }
+    $file = 'EtgMultiplayerEffectProfiles.cs'
+    $profiles = Read-Type $file 'BlankEffectProfiles'
+    $profileCode = $profiles.ToString()
+    foreach ($name in 'BlankCapabilitySlots','BlankEffectSpec','CollectBlankCapabilityIds','ResolveBlankCapability') {
+        $member = Read-Member $profiles $name
+        $result.members += "${file}::$name"
+        if ($NegativeControl -eq 'duplicate' -and $name -eq 'CollectBlankCapabilityIds') {
+            $text = $member.ToString()
+            $changed = Mutate $text 'ids.Add(item.PickupObjectId);' 'if (!ids.Contains(item.PickupObjectId)) ids.Add(item.PickupObjectId);'
+            $profileCode = Mutate $profileCode $text $changed
+            $result.mutations += "${file}::$name"
         }
     }
     $gates = & (Join-Path $PSScriptRoot 'test_r7_blanks_sync.ps1') -ProjectPacketGates -ProjectionSourceDirectory $source
@@ -135,8 +143,8 @@ try {
     $scaffoldPath = Join-Path $PSScriptRoot 'BlankDuplicateAckNativeStubs.cs'
     $scaffold = [IO.File]::ReadAllText($scaffoldPath)
     $scaffoldRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($scaffold).GetRoot()
-    $excludedTypes = @('PlayerController', 'GameManager', 'Mathf', 'BlankEffectSpec')
-    $excludedMethods = @('CollectBlankCapabilityIds', 'ReadBlankCapability', 'ExecuteBlankEffect', 'SendWorldPacket')
+    $excludedTypes = @('PlayerController', 'GameManager', 'Mathf', 'BlankEffectProfiles')
+    $excludedMethods = @('ReadBlankCapability', 'ExecuteBlankEffect', 'SendWorldPacket')
     $excluded = @($scaffoldRoot.DescendantNodes() | Where-Object {
         ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -cin $excludedTypes) -or
         ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -cin $excludedMethods)
@@ -153,7 +161,7 @@ try {
         $test = Mutate $test "exchange.$role.currentEnvelopeBinding = 0;" "exchange.$role.worldReplayOrigin.RestoreRecoveryEnvelope(0);"
     }
     $code = 'using System; using System.Collections.Generic; using System.Runtime.InteropServices; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
-        ($declarations -join [Environment]::NewLine) + '}}'
+        ($declarations -join [Environment]::NewLine) + '}' + $profileCode + '}'
     $texts = @($code, $scaffold, $test, [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CompatConsumableTypes.cs')))
     foreach ($name in 'CompatPickups','CompatWireMap','CompatCatalogHello','Protocol','ReliableStream','EnvironmentAttributionCore','EffectAttributionState','SessionAdmissionTransitionsCore') {
         $texts += [IO.File]::ReadAllText((Get-C1Source $source "EtgMultiplayer$name.cs"))

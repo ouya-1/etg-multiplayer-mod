@@ -76,10 +76,14 @@ public static class FoyerNavAudit
         string[] required = { "ResetFoyerLobby","SetFoyerLobbyCollapsed","StartTeamCharacterSelection","TickNativeNetworkMenu",
             "CreateNativeNetworkMenu","EnsureSteamBoardControls","HoldFoyerLobbyInput" };
         var views = new Dictionary<string,PropertyDeclarationSyntax>();
+        var fixtureTypes = new List<BaseTypeDeclarationSyntax>();
+        string[] fixtureNames = { "SteamRoomDirectoryVisibilityCore", "SteamRoomVisibility", "SessionAdmissionTransitionsCore" };
         ClassDeclarationSyntax core = null; FieldDeclarationSyntax holder = null; int files = 0, insideWrites = 0, outsideReads = 0;
         foreach (string file in Directory.EnumerateFiles(src,"*.cs",SearchOption.AllDirectories)) {
             files++;
             var root = CSharpSyntaxTree.ParseText(File.ReadAllText(file),Parse,file).GetRoot();
+            foreach (var ns in root.ChildNodes().OfType<NamespaceDeclarationSyntax>().Where(n => n.Name.ToString()=="EtgMultiplayer"))
+                fixtureTypes.AddRange(ns.Members.OfType<BaseTypeDeclarationSyntax>().Where(t => fixtureNames.Contains(t.Identifier.ValueText)));
             foreach (var tr in root.DescendantTrivia().Where(t => t.IsKind(SyntaxKind.DisabledTextTrivia) || t.IsKind(SyntaxKind.SkippedTokensTrivia)))
                 Need(!SyntaxFactory.ParseTokens(tr.ToString()).Any(t => Fields.Contains(t.ValueText) || t.ValueText == Holder),
                     "unexamined target in inactive or skipped text: " + file);
@@ -145,6 +149,7 @@ public static class FoyerNavAudit
             "original connected branch / delay start order");
         Need(Flat(methods["HoldFoyerLobbyInput"].Body.Statements[0]) == "if(foyerLobbyCollapsed){ReleaseFoyerLobbyInput();return;}","collapsed must release input");
         string projection = harness.Replace("/*CORE*/",core.ToString()).Replace("/*OWNER*/",holder.ToString())
+            .Replace("/*FIXTURE_TYPES*/",String.Join("\n",fixtureTypes.Select(t => t.ToString())))
             .Replace("/*READS*/",String.Join("\n",Fields.Select(n => views[n].ToString())))
             .Replace("/*TOGGLE*/",methods["SetFoyerLobbyCollapsed"].ToString()).Replace("/*TEAM*/",methods["StartTeamCharacterSelection"].ToString())
             .Replace("/*MENU*/",Callback(methods["CreateNativeNetworkMenu"],"networkSteamHostButton"))
@@ -161,6 +166,7 @@ using System;
 using System.Collections.Generic;
 namespace UnityEngine { static class Object { internal static T FindObjectOfType<T>() where T : class { return null; } } }
 namespace EtgMultiplayer {
+    /*FIXTURE_TYPES*/
     /*CORE*/
     public sealed class FoyerNavProbe {
         /*OWNER*/
@@ -178,12 +184,12 @@ namespace EtgMultiplayer {
         sealed class Panel { internal float lanCopyFeedbackUntil; }
         readonly Panel lobbyPanelState = new Panel();
         enum NetworkMenuView { Other, Steam, SteamCreate }
-        enum SteamRoomVisibility { Unselected }
         enum LinkState { Offline, Connected }
-        sealed class Visibility { internal void SelectRoomVisibility(SteamRoomVisibility v) {} }
-        readonly Visibility steamDirectoryVisibility = new Visibility();
+        readonly SteamRoomDirectoryVisibilityCore steamDirectoryVisibility = new SteamRoomDirectoryVisibilityCore();
+        readonly SessionAdmissionTransitionsCore sessionAdmission = new SessionAdmissionTransitionsCore();
+        bool clientTeamEntryGranted { get { return sessionAdmission.ClientTeamEntryGranted; } }
         NetworkMenuView networkMenuView; LinkState link;
-        bool hosting, IsClient, roomOpen, SteamHasLobby, admissions, browserCreatingRoom, pendingRuleEditMenu, clientTeamEntryGranted, foyerLanScanned;
+        bool hosting, IsClient, roomOpen, SteamHasLobby, admissions, browserCreatingRoom, pendingRuleEditMenu, foyerLanScanned;
         int mySlot, scans, invites, entered; byte lobbyLocalCharacter; readonly uint[] lobbyAcknowledgedRequests = new uint[1];
         Action onScan, onHide;
         bool TeamRoomOpen() { return roomOpen; }
@@ -232,12 +238,14 @@ namespace EtgMultiplayer {
             Check(a.invites==1 && a.scans==scans && a.foyerLanIndex==0,"Steam invite is not LAN switching");
             a.SteamHasLobby=false; a.networkMenuView=NetworkMenuView.Other; a.MenuLan(); a.PanelLan();
             Check(a.scans==scans,"wrong page"); a.networkMenuView=NetworkMenuView.Steam; a.roomOpen=false;
+            a.steamDirectoryVisibility.SelectRoomVisibility(SteamRoomVisibility.Public);
             a.PanelLan(); a.MenuLan(); Check(a.scans==scans && a.networkMenuView==NetworkMenuView.SteamCreate,"closed room");
+            Check(a.steamDirectoryVisibility.RoomVisibility==SteamRoomVisibility.Unselected,"new room clears previous visibility choice");
             a.networkMenuView=NetworkMenuView.Steam; a.roomOpen=true; a.MenuLan(); a.MenuLan();
             b.networkMenuView=NetworkMenuView.Steam; b.roomOpen=true; b.foyerLanAddresses.Add("X"); b.foyerLanAddresses.Add("Y");
             b.MenuLan(); b.SetFoyerLobbyCollapsed(true);
             Check(a.foyerLanIndex==2 && !a.foyerLobbyCollapsed && b.foyerLanIndex==1 && b.foyerLobbyCollapsed,"distinct live instances");
-            a.pendingRuleEditMenu=a.clientTeamEntryGranted=a.foyerLanScanned=true; a.lobbyAcknowledgedRequests[0]=42;
+            a.pendingRuleEditMenu=a.foyerLanScanned=true; a.sessionAdmission.ObserveTeamEntryGrant(1); a.lobbyAcknowledgedRequests[0]=42;
             var trace=new List<string>();
             a.teamEntry.OnReset=delegate{Check(a.foyerLobbyCollapsed && a.foyerLanIndex==2 && a.foyerLanAddresses.Count==3
                 && a.foyerLanScanned && !a.pendingRuleEditMenu && !a.clientTeamEntryGranted,"reset starts collapsed"); trace.Add("team");};
@@ -254,7 +262,7 @@ namespace EtgMultiplayer {
             t.SetFoyerLobbyCollapsed(false); Check(!t.StartTeamCharacterSelection() && !t.foyerLobbyCollapsed && t.entered==1,"already committed");
             var g=new FoyerNavProbe(); g.networkMenuView=NetworkMenuView.Steam; g.IsClient=true; g.mySlot=1; g.link=LinkState.Connected;
             g.GrantedBranch(); Check(!g.foyerLobbyCollapsed && g.entered==0,"ungranted menu remains expanded");
-            g.clientTeamEntryGranted=true; g.link=LinkState.Offline; g.GrantedBranch(); Check(!g.foyerLobbyCollapsed,"disconnected grant ignored");
+            g.sessionAdmission.ObserveTeamEntryGrant(1); g.link=LinkState.Offline; g.GrantedBranch(); Check(!g.foyerLobbyCollapsed,"disconnected grant ignored");
             g.link=LinkState.Connected; g.GrantedBranch(); Check(g.foyerLobbyCollapsed && g.entered==1,"granted menu collapses");
             var d=new FoyerNavProbe(); Time.unscaledTime=0; d.ConnectedDelay(); Time.unscaledTime=0.35f; d.ConnectedDelay();
             Check(!d.foyerLobbyCollapsed && d.entered==0,"exact connected delay does not enter");

@@ -4,11 +4,20 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    // One plugin instance supplies the ID map and the native-shot callback. Private
+    // packet/actor records and authority decisions never cross this boundary.
+    internal interface IBeholsterProjectilePort
+    {
+        ushort WireGun(int localId);
+        ushort LocalGun(ushort wireId);
+        void Capture(BeholsterTentacleController tentacle, byte index, Projectile shot);
+    }
+
     // #82: a Beholster tentacle fires its own Gun, not aiShooter.CurrentGun. Capture
     // that exact native Gun after Gun.ShootSingleProjectile has applied its overrides.
     // The existing 0x30 descriptor identifies ordinary modules; kind=3 additionally
     // identifies a prefab OverrideProjectile. No client-side gun simulation is needed.
-    public partial class EtgMultiplayerPlugin
+    internal sealed class BeholsterProjectileSources
     {
         private sealed class BeholsterProjectileSource
         {
@@ -21,50 +30,46 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, BeholsterProjectileSource> beholsterProjectileSources =
             new Dictionary<int, BeholsterProjectileSource>();
         private int beholsterProjectileCaptureLogs;
-        private const byte BeholsterOverrideProjectileKind = 3;
+        internal int Count { get { return beholsterProjectileSources.Count; } }
 
         // The prefab, not the runtime Gun clone, is the deterministic template source.
         // BeholsterTentacleController.Start replaces Gun.DefaultModule.projectiles with
         // OverrideProjectile; resolving kind=1 against the global Gun id would therefore
         // recreate DL45 instead of the real football/grenade. The client replica derives
         // from the same native prefab and has not run that Start replacement.
-        private List<BeholsterTentacleController> BeholsterProjectileTentacles(AIActor actor)
+        private List<BeholsterTentacleController> BeholsterProjectileTentacles(AIActor actor, int tentacleCount,
+            ushort noGun, IBeholsterProjectilePort port)
         {
-            if (!IsBeholsterChildActor(actor)) return null;
             BeholsterTentacleController[] found = actor.GetComponentsInChildren<BeholsterTentacleController>(true);
-            if (found == null || found.Length != BeholsterChildTentacles) return null;
+            if (found == null || found.Length != tentacleCount) return null;
             // The variant byte is an index among six guns. Order by the same stable IDs
             // carried by the template, not by the order in which each installation loaded them.
             List<BeholsterTentacleController> ordered = new List<BeholsterTentacleController>(found.Length);
             for (int i = 0; i < found.Length; i++)
             {
-                ushort wireId = found[i] != null ? ToWireGunId(found[i].GunId) : NoRemoteGun;
-                if (wireId == NoRemoteGun) return null;
+                ushort wireId = found[i] != null ? port.WireGun(found[i].GunId) : noGun;
+                if (wireId == noGun) return null;
                 int at = ordered.Count;
-                while (at > 0 && ToWireGunId(ordered[at - 1].GunId) > wireId) at--;
+                while (at > 0 && port.WireGun(ordered[at - 1].GunId) > wireId) at--;
                 if (at > 0 && ordered[at - 1].GunId == found[i].GunId) return null;
                 ordered.Insert(at, found[i]);
             }
             return ordered;
         }
 
-        private Projectile ResolveBeholsterProjectilePrefab(NetworkProjectile state, EnemyState owner)
+        internal Projectile ResolveOverride(AIActor source, ushort template, byte variant,
+            int tentacleCount, ushort noGun, IBeholsterProjectilePort port)
         {
-            if (state == null || state.kind != BeholsterOverrideProjectileKind || state.module != 0) return null;
-            AIActor source = owner != null && owner.actor != null ? owner.actor : ResolveEnemyTemplate(state.owner);
-            List<BeholsterTentacleController> ordered = BeholsterProjectileTentacles(source);
-            if (ordered == null || state.variant >= ordered.Count) return null;
-            BeholsterTentacleController tentacle = ordered[state.variant];
-            ushort localGunId = FromWireGunId(state.template);
-            return localGunId != NoRemoteGun && tentacle.GunId == localGunId ? tentacle.OverrideProjectile : null;
+            List<BeholsterTentacleController> ordered = BeholsterProjectileTentacles(source, tentacleCount, noGun, port);
+            if (ordered == null || variant >= ordered.Count) return null;
+            BeholsterTentacleController tentacle = ordered[variant];
+            ushort localGunId = port.LocalGun(template);
+            return localGunId != noGun && tentacle.GunId == localGunId ? tentacle.OverrideProjectile : null;
         }
 
-        private void AttachBeholsterProjectileSources(AIActor actor)
+        internal void Attach(AIActor actor, int owner, int tentacleCount, ushort noGun, IBeholsterProjectilePort port)
         {
-            if (!sessionStarted || !hosting || IsClient) return;
-            int owner;
-            if (!TryFindEnemyActor(actor, out owner)) return;
-            List<BeholsterTentacleController> tentacles = BeholsterProjectileTentacles(actor);
+            List<BeholsterTentacleController> tentacles = BeholsterProjectileTentacles(actor, tentacleCount, noGun, port);
             if (tentacles == null) return;
             for (int i = 0; i < tentacles.Count; i++)
             {
@@ -72,11 +77,11 @@ namespace EtgMultiplayer
                 if (gun == null || !object.ReferenceEquals(gun.CurrentOwner, actor)) return;
             }
             for (int i = 0; i < tentacles.Count; i++)
-                AttachBeholsterProjectileSource(actor, owner, tentacles[i], (byte)i);
+                AttachBeholsterProjectileSource(actor, owner, tentacles[i], (byte)i, port);
         }
 
         private void AttachBeholsterProjectileSource(AIActor actor, int owner,
-            BeholsterTentacleController tentacle, byte index)
+            BeholsterTentacleController tentacle, byte index, IBeholsterProjectilePort port)
         {
             Gun gun = tentacle.Gun;
             int key = gun.GetInstanceID();
@@ -88,53 +93,33 @@ namespace EtgMultiplayer
             BeholsterProjectileSource source = new BeholsterProjectileSource {
                 actor = actor, gun = gun, owner = owner
             };
-            source.observer = delegate(Projectile shot) { CaptureBeholsterProjectile(tentacle, index, shot); };
+            source.observer = delegate(Projectile shot) { port.Capture(tentacle, index, shot); };
             gun.PostProcessProjectile += source.observer;
             beholsterProjectileSources[key] = source;
         }
 
-        private void CaptureBeholsterProjectile(BeholsterTentacleController tentacle, byte index, Projectile shot)
+        internal bool TryGetOwner(Gun gun, out int owner)
         {
-            if (!sessionStarted || !hosting || IsClient || shot == null) return;
-            if (shot.GetComponent<BeamController>() != null || localPlayerShots.ContainsKey(shot)
-                || projectilesState.hostProjectileIds.ContainsKey(shot) || projectilesState.remoteProjectileIds.ContainsKey(shot)) return;
-            Gun gun = tentacle != null ? tentacle.Gun : null;
+            owner = -1;
             BeholsterProjectileSource source;
             if (gun == null || !beholsterProjectileSources.TryGetValue(gun.GetInstanceID(), out source)
-                || !object.ReferenceEquals(source.gun, gun)) return;
+                || !object.ReferenceEquals(source.gun, gun)) return false;
             // The delegate can run during teardown. Do not register an unowned replica.
             if (source.actor == null || source.actor.CompanionOwner != null
-                || !object.ReferenceEquals(gun.CurrentOwner, source.actor)) return;
-            if (tentacle.OverrideProjectile != null && ProjectileMatches(tentacle.OverrideProjectile, shot, false))
-            {
-                ushort wireId = ToWireGunId(gun.PickupObjectId);
-                if (wireId == NoRemoteGun) return;
-                RegisterHostProjectile(shot, source.owner, BeholsterOverrideProjectileKind, wireId, 0, index);
-                NoteBeholsterProjectileCapture(gun, shot);
-                return;
-            }
-            for (int matchMode = 0; matchMode < 2; matchMode++)
-            {
-                NetworkProjectile description = DescribeGunShot(gun, shot, matchMode, false);
-                if (description == null) continue;
-                RegisterHostProjectile(shot, source.owner, description.kind, description.template,
-                    description.module, description.variant);
-                NoteBeholsterProjectileCapture(gun, shot);
-                return;
-            }
+                || !object.ReferenceEquals(gun.CurrentOwner, source.actor)) return false;
+            owner = source.owner;
+            return true;
         }
 
-        private void NoteBeholsterProjectileCapture(Gun gun, Projectile shot)
+        internal bool TryCountCapture(out int number)
         {
-            if (beholsterProjectileCaptureLogs >= 12) return;
-            beholsterProjectileCaptureLogs++;
-            uint id;
-            projectilesState.hostProjectileIds.TryGetValue(shot, out id);
-            LogBoth("BEHOLSTER-PROJECTILE captured id=" + id + " gun=" + gun.PickupObjectId
-                + " name=" + shot.name + " logs=" + beholsterProjectileCaptureLogs);
+            number = beholsterProjectileCaptureLogs;
+            if (number >= 12) return false;
+            number = ++beholsterProjectileCaptureLogs;
+            return true;
         }
 
-        private void ReleaseBeholsterProjectileSources(int actorInstanceId)
+        internal void Release(int actorInstanceId)
         {
             List<int> stale = null;
             foreach (KeyValuePair<int, BeholsterProjectileSource> entry in beholsterProjectileSources)
@@ -150,7 +135,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < stale.Count; i++) beholsterProjectileSources.Remove(stale[i]);
         }
 
-        private void ClearBeholsterProjectileSources()
+        internal void Clear()
         {
             foreach (KeyValuePair<int, BeholsterProjectileSource> entry in beholsterProjectileSources)
                 if (entry.Value.gun != null && entry.Value.observer != null)

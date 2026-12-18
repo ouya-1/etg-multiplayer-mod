@@ -8,23 +8,62 @@ using UnityEngine;
 // 协同来自游戏自己的 AdvancedSynergyDatabase；物品备注可由 dropinfo.json 的 noteKeys/noteTexts 补充。
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class DropInfoDetails
     {
+        // Labels are resolved lazily by the calling panel, including its current JSON overrides.
+        internal interface IText
+        {
+            string TypeGun { get; }
+            string TypeActive { get; }
+            string TypePassive { get; }
+            string TypePickup { get; }
+            string PerSecond { get; }
+            string Explosion { get; }
+            string Estimated { get; }
+            string Damage { get; }
+            string Magazine { get; }
+            string ReserveAmmo { get; }
+            string Infinite { get; }
+            string Reload { get; }
+            string FireInterval { get; }
+            string Burst { get; }
+            string BurstInterval { get; }
+            string Charge { get; }
+            string ProjectileSpeed { get; }
+            string Range { get; }
+            string Knockback { get; }
+            string Spread { get; }
+            string Modules { get; }
+            string Synergy { get; }
+            string SynergyActive { get; }
+            string SynergyMore { get; }
+            string SynergyAny { get; }
+            string Owned { get; }
+            string GunClassName(GunClass gunClass);
+            string PickupName(PickupObject pickup);
+            string SynergyName(string key);
+        }
+
         // 一件物品可能挂在很多协同上；面板只列前几条，避免把整页正文挤掉。
         private const int DropInfoSynergyLineCap = 6;
         private const int DropInfoSynergyNameCap = 3;
 
-        private static string DropInfoNumber(float value)
+        internal interface ISynergyContext : IText
+        {
+            void CurrentPlayers(out PlayerController primary, out PlayerController secondary);
+        }
+
+        internal static string Number(float value)
         {
             return value.ToString("0.##", CultureInfo.InvariantCulture);
         }
 
-        private string DropInfoItemType(PickupObject pickup)
+        internal static string ItemType(PickupObject pickup, IText labels)
         {
-            if (pickup is Gun) return DropInfoTextTypeGun();
-            if (pickup is PlayerItem) return DropInfoTextTypeActive();
-            if (pickup is PassiveItem) return DropInfoTextTypePassive();
-            return DropInfoTextTypePickup();
+            if (pickup is Gun) return labels.TypeGun;
+            if (pickup is PlayerItem) return labels.TypeActive;
+            if (pickup is PassiveItem) return labels.TypePassive;
+            return labels.TypePickup;
         }
 
         private static float DropInfoProjectileDamage(Projectile projectile)
@@ -57,7 +96,7 @@ namespace EtgMultiplayer
                 if (text != null)
                 {
                     if (text.Length > 0) text.Append('/');
-                    text.Append(DropInfoNumber(projectile.baseData.damage));
+                    text.Append(Number(projectile.baseData.damage));
                 }
             }
             return count > 0 ? total / count : 0f;
@@ -103,14 +142,14 @@ namespace EtgMultiplayer
 
         // 返回**一次射击**的伤害（变体池平均 + 爆炸平均）；光束的 baseData.damage 本身是每秒值，
         // 同样只取平均，不再乘开火次数。`damagePerShot` 供 DPS 汇总使用。
-        private string DropInfoGunDamageText(ProjectileModule module, out float damagePerShot)
+        private static string DropInfoGunDamageText(IText labels, ProjectileModule module, out float damagePerShot)
         {
             StringBuilder text = new StringBuilder();
             float explosion;
             damagePerShot = DropInfoModuleDamagePerShot(module, text, out explosion);
-            if (module.shootStyle == ProjectileModule.ShootStyle.Beam) text.Append(DropInfoTextPerSecond());
+            if (module.shootStyle == ProjectileModule.ShootStyle.Beam) text.Append(labels.PerSecond);
             if (explosion > 0f)
-                text.Append(' ').Append(DropInfoTextExplosion()).Append(' ').Append(DropInfoNumber(explosion));
+                text.Append(' ').Append(labels.Explosion).Append(' ').Append(Number(explosion));
             return text.ToString();
         }
 
@@ -126,7 +165,7 @@ namespace EtgMultiplayer
                     Projectile projectile = module.chargeProjectiles[i].Projectile;
                     if (projectile == null || projectile.baseData == null) continue;
                     if (text.Length > 0) text.Append('/');
-                    text.Append(DropInfoNumber(projectile.baseData.damage));
+                    text.Append(Number(projectile.baseData.damage));
                 }
                 Projectile full = DropInfoFullChargeProjectile(module);
                 explosion = DropInfoProjectileExplosion(full);
@@ -141,12 +180,12 @@ namespace EtgMultiplayer
 
         // 一次射击的总伤害文本。多模块（霰弹/齐射）在一次射击里**同时**发射，所以伤害行给合计，
         // 与 DPS 的汇总口径一致；否则会出现“伤害 3 / DPS 60”这种看起来自相矛盾的卡片。
-        private string DropInfoGunDamageValues(Gun gun, ProjectileModule defaultModule)
+        private static string DropInfoGunDamageValues(IText labels, Gun gun, ProjectileModule defaultModule)
         {
             if (gun.Volley == null || gun.Volley.ModulesAreTiers || gun.Volley.projectiles.Count <= 1)
             {
                 float single;
-                return DropInfoGunDamageText(defaultModule, out single);
+                return DropInfoGunDamageText(labels, defaultModule, out single);
             }
             float total = 0f;
             bool beam = false;
@@ -155,32 +194,32 @@ namespace EtgMultiplayer
                 ProjectileModule module = gun.Volley.projectiles[i];
                 if (module == null) continue;
                 float damage;
-                DropInfoGunDamageText(module, out damage);
+                DropInfoGunDamageText(labels, module, out damage);
                 total += damage;
                 if (module.shootStyle == ProjectileModule.ShootStyle.Beam) beam = true;
             }
-            return DropInfoNumber(total) + (beam ? DropInfoTextPerSecond() : "");
+            return Number(total) + (beam ? labels.PerSecond : "");
         }
 
-        private void AppendDropInfoGunStats(StringBuilder stats, Gun gun)
+        internal static void AppendGunStats(StringBuilder stats, Gun gun, IText labels)
         {
             ProjectileModule defaultModule = gun.DefaultModule;
             if (defaultModule == null) return;
-            stats.Append(DropInfoTextGunClass(gun.gunClass)).Append(" | DPS ")
-                .Append(DropInfoNumber(DropInfoEstimatedDps(gun))).Append(" (").Append(DropInfoTextEstimated()).Append(')')
-                .Append(" | ").Append(DropInfoTextDamage()).Append(' ')
-                .Append(DropInfoGunDamageValues(gun, defaultModule));
+            stats.Append(labels.GunClassName(gun.gunClass)).Append(" | DPS ")
+                .Append(Number(DropInfoEstimatedDps(labels, gun))).Append(" (").Append(labels.Estimated).Append(')')
+                .Append(" | ").Append(labels.Damage).Append(' ')
+                .Append(DropInfoGunDamageValues(labels, gun, defaultModule));
             // 原生 `ClipCapacity` 在 `numberOfShotsInClip <= 0` 时回退成 `AdjustedMaxAmmo`（总上限），
             // 此时再写“弹匣”就等于把同一个数字写两遍，而且“弹匣”这个词是错的；无限弹时更会变成 int.MaxValue。
             stats.Append('\n');
             int shotsInClip = defaultModule.GetModNumberOfShotsInClip(gun.CurrentOwner);
             if (shotsInClip > 0)
-                stats.Append(DropInfoTextMagazine()).Append(' ').Append(shotsInClip).Append(" | ");
-            stats.Append(DropInfoTextReserveAmmo()).Append(' ')
+                stats.Append(labels.Magazine).Append(' ').Append(shotsInClip).Append(" | ");
+            stats.Append(labels.ReserveAmmo).Append(' ')
                 // 原生 `maxAmmo` 是“弹匣 + 后备”的总上限（UI 的 ammo/maxAmmo），不是单指后备弹。
-                .Append(gun.InfiniteAmmo ? DropInfoTextInfinite() : DropInfoNumber(gun.AdjustedMaxAmmo))
-                .Append(" | ").Append(DropInfoTextReload()).Append(' ')
-                .Append(DropInfoNumber(gun.AdjustedReloadTime)).Append('s');
+                .Append(gun.InfiniteAmmo ? labels.Infinite : Number(gun.AdjustedMaxAmmo))
+                .Append(" | ").Append(labels.Reload).Append(' ')
+                .Append(Number(gun.AdjustedReloadTime)).Append('s');
             float speed = 0f, range = 0f, force = 0f;
             int projectileCount = 0;
             if (defaultModule.shootStyle == ProjectileModule.ShootStyle.Charged)
@@ -213,23 +252,23 @@ namespace EtgMultiplayer
                 range /= count;
                 force /= count;
             }
-            stats.Append('\n').Append(DropInfoTextFireInterval()).Append(' ')
-                .Append(DropInfoNumber(defaultModule.cooldownTime)).Append('s');
+            stats.Append('\n').Append(labels.FireInterval).Append(' ')
+                .Append(Number(defaultModule.cooldownTime)).Append('s');
             if (defaultModule.shootStyle == ProjectileModule.ShootStyle.Burst)
-                stats.Append(" | ").Append(DropInfoTextBurst()).Append(' ')
+                stats.Append(" | ").Append(labels.Burst).Append(' ')
                     .Append(defaultModule.burstShotCount).Append(" | ")
-                    .Append(DropInfoTextBurstInterval()).Append(' ')
-                    .Append(DropInfoNumber(defaultModule.burstCooldownTime)).Append('s');
+                    .Append(labels.BurstInterval).Append(' ')
+                    .Append(Number(defaultModule.burstCooldownTime)).Append('s');
             if (defaultModule.shootStyle == ProjectileModule.ShootStyle.Charged)
-                stats.Append(" | ").Append(DropInfoTextCharge()).Append(' ')
-                    .Append(DropInfoNumber(defaultModule.LongestChargeTime)).Append('s');
-            stats.Append(" | ").Append(DropInfoTextProjectileSpeed()).Append(' ').Append(DropInfoNumber(speed));
-            stats.Append('\n').Append(DropInfoTextRange()).Append(' ').Append(DropInfoNumber(range));
+                stats.Append(" | ").Append(labels.Charge).Append(' ')
+                    .Append(Number(defaultModule.LongestChargeTime)).Append('s');
+            stats.Append(" | ").Append(labels.ProjectileSpeed).Append(' ').Append(Number(speed));
+            stats.Append('\n').Append(labels.Range).Append(' ').Append(Number(range));
             // 散布是模块属性，不随变体池里的弹丸条数累加。
-            stats.Append(" | ").Append(DropInfoTextKnockback()).Append(' ').Append(DropInfoNumber(force));
-            stats.Append(" | ").Append(DropInfoTextSpread()).Append(' ').Append(DropInfoNumber(defaultModule.angleVariance));
+            stats.Append(" | ").Append(labels.Knockback).Append(' ').Append(Number(force));
+            stats.Append(" | ").Append(labels.Spread).Append(' ').Append(Number(defaultModule.angleVariance));
             if (gun.Volley != null && gun.Volley.projectiles.Count > 1)
-                stats.Append('\n').Append(DropInfoTextModules()).Append(' ').Append(gun.Volley.projectiles.Count);
+                stats.Append('\n').Append(labels.Modules).Append(' ').Append(gun.Volley.projectiles.Count);
         }
 
         // 原生 `GetEstimatedShotsPerSecond` 只算冷却与换弹；蓄力枪每一发还要按住蓄满，
@@ -245,14 +284,14 @@ namespace EtgMultiplayer
 
         // 与 Wiki 口径一致的基础估算：单发伤害（含命中爆炸）× 原生连射/换弹射速；光束按每秒值。
         // 不含玩家属性、协同改写、特殊控制器、反弹或命中率，所以卡片标“基础估算”。
-        private float DropInfoEstimatedDps(Gun gun)
+        private static float DropInfoEstimatedDps(IText labels, Gun gun)
         {
             ProjectileModule defaultModule = gun.DefaultModule;
             if (defaultModule == null) return 0f;
             if (gun.Volley == null || gun.Volley.ModulesAreTiers)
             {
                 float damage;
-                DropInfoGunDamageText(defaultModule, out damage);
+                DropInfoGunDamageText(labels, defaultModule, out damage);
                 if (defaultModule.shootStyle == ProjectileModule.ShootStyle.Beam) return damage;
                 return damage * DropInfoModuleShotsPerSecond(defaultModule, gun.AdjustedReloadTime);
             }
@@ -262,7 +301,7 @@ namespace EtgMultiplayer
                 ProjectileModule module = gun.Volley.projectiles[i];
                 if (module == null) continue;
                 float damage;
-                DropInfoGunDamageText(module, out damage);
+                DropInfoGunDamageText(labels, module, out damage);
                 if (module.shootStyle == ProjectileModule.ShootStyle.Beam) total += damage;
                 else total += damage * DropInfoModuleShotsPerSecond(module, gun.AdjustedReloadTime);
             }
@@ -271,14 +310,9 @@ namespace EtgMultiplayer
 
         // 名称来自原生协同表；搭配物分开写“必需 + 可选（任选）”。`已激活` 用原生
         // `SynergyIsActive` 判定，和 PlayerStats 给属性加成时用的是同一条谓词。
-        private string DropInfoSynergyText(PickupObject pickup)
+        internal static string SynergyText(PickupObject pickup, AdvancedSynergyEntry[] entries,
+            PlayerController primary, PlayerController secondary, ISynergyContext labels)
         {
-            GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
-            AdvancedSynergyDatabase database = manager != null ? manager.SynergyManager : null;
-            AdvancedSynergyEntry[] entries = database != null ? database.synergies : null;
-            if (entries == null || pickup == null) return "";
-            PlayerController primary = manager.PrimaryPlayer;
-            PlayerController secondary = manager.SecondaryPlayer;
             List<int> active = primary != null ? primary.ActiveExtraSynergies : null;
             StringBuilder text = new StringBuilder();
             int shown = 0, hidden = 0;
@@ -289,12 +323,12 @@ namespace EtgMultiplayer
                 if (entry.ActivationStatus == SynergyEntry.SynergyActivation.INACTIVE
                     || entry.ActivationStatus == SynergyEntry.SynergyActivation.DEMO) continue;
                 if (!DropInfoSynergyContains(entry, pickup.PickupObjectId)) continue;
-                string name = DropInfoSynergyName(entry);
-                string needs = DropInfoSynergyNeeds(entry, pickup.PickupObjectId);
+                string name = DropInfoSynergyName(entry, labels);
+                string needs = DropInfoSynergyNeeds(entry, pickup.PickupObjectId, labels);
                 if (name.Length == 0 && needs.Length == 0) continue;
                 if (shown >= DropInfoSynergyLineCap) { hidden++; continue; }
                 if (shown > 0) text.Append('\n');
-                text.Append(DropInfoTextSynergy()).Append(' ');
+                text.Append(labels.Synergy).Append(' ');
                 if (name.Length > 0) text.Append(name);
                 if (needs.Length > 0)
                 {
@@ -302,11 +336,11 @@ namespace EtgMultiplayer
                     text.Append('(').Append(needs).Append(')');
                 }
                 if (DropInfoSynergyActive(entry, i, active, primary, secondary))
-                    text.Append(' ').Append(DropInfoTextSynergyActive());
+                    text.Append(' ').Append(labels.SynergyActive);
                 shown++;
             }
             if (hidden > 0)
-                text.Append('\n').Append(DropInfoTextSynergyMore()).Append(' ').Append(hidden);
+                text.Append('\n').Append(labels.SynergyMore).Append(' ').Append(hidden);
             return text.ToString();
         }
 
@@ -333,12 +367,12 @@ namespace EtgMultiplayer
             return ids != null && ids.Contains(pickupId);
         }
 
-        private static string DropInfoSynergyName(AdvancedSynergyEntry entry)
+        private static string DropInfoSynergyName(AdvancedSynergyEntry entry, IText labels)
         {
             if (string.IsNullOrEmpty(entry.NameKey)) return "";
             try
             {
-                string name = StringTableManager.GetSynergyString(entry.NameKey, 0);
+                string name = labels.SynergyName(entry.NameKey);
                 if (!string.IsNullOrEmpty(name) && name[0] != '#') return name;
             }
             catch (Exception) { }
@@ -346,7 +380,7 @@ namespace EtgMultiplayer
         }
 
         // 面板宽度有限：必需项与可选池分开；每类最多列 3 个，其余用省略号。
-        private string DropInfoSynergyNeeds(AdvancedSynergyEntry entry, int ownId)
+        private static string DropInfoSynergyNeeds(AdvancedSynergyEntry entry, int ownId, ISynergyContext labels)
         {
             List<int> mandatory = new List<int>();
             DropInfoSynergyAddIds(mandatory, entry.MandatoryGunIDs, ownId);
@@ -354,34 +388,33 @@ namespace EtgMultiplayer
             List<int> optional = new List<int>();
             DropInfoSynergyAddIds(optional, entry.OptionalGunIDs, ownId);
             DropInfoSynergyAddIds(optional, entry.OptionalItemIDs, ownId);
-            GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
-            PlayerController primary = manager != null ? manager.PrimaryPlayer : null;
-            PlayerController secondary = manager != null ? manager.SecondaryPlayer : null;
+            PlayerController primary, secondary;
+            labels.CurrentPlayers(out primary, out secondary);
             StringBuilder needs = new StringBuilder();
-            DropInfoSynergyAppendNames(needs, mandatory, " + ", primary, secondary);
+            DropInfoSynergyAppendNames(needs, mandatory, " + ", primary, secondary, labels);
             if (optional.Count > 0)
             {
                 if (needs.Length > 0) needs.Append(" | ");
-                needs.Append(DropInfoTextSynergyAny()).Append(' ');
-                DropInfoSynergyAppendNames(needs, optional, " / ", primary, secondary);
+                needs.Append(labels.SynergyAny).Append(' ');
+                DropInfoSynergyAppendNames(needs, optional, " / ", primary, secondary, labels);
             }
             return needs.ToString();
         }
 
         // 返回实际写了几个名字；`separator` 只写在名字之间，空名字不会留下多余分隔符。
         private static int DropInfoSynergyAppendNames(StringBuilder into, List<int> ids, string separator,
-            PlayerController primary, PlayerController secondary)
+            PlayerController primary, PlayerController secondary, IText labels)
         {
             int shown = 0;
             for (int i = 0; i < ids.Count; i++)
             {
-                string name = DropInfoSynergyPickupName(ids[i]);
+                string name = DropInfoSynergyPickupName(ids[i], labels);
                 if (name.Length == 0) continue;
                 if (shown >= DropInfoSynergyNameCap) { into.Append(" …"); break; }
                 if (shown > 0) into.Append(separator);
                 into.Append(name);
                 if (DropInfoPlayerOwnsPickup(primary, ids[i]) || DropInfoPlayerOwnsPickup(secondary, ids[i]))
-                    into.Append(System.AppDomain.CurrentDomain.GetData("ETGM_UI_EN") != null ? "[Owned]" : "[已有]");
+                    into.Append(labels.Owned);
                 shown++;
             }
             return shown;
@@ -416,19 +449,19 @@ namespace EtgMultiplayer
                 if (ids[i] != ownId && !into.Contains(ids[i])) into.Add(ids[i]);
         }
 
-        private static string DropInfoSynergyPickupName(int pickupId)
+        private static string DropInfoSynergyPickupName(int pickupId, IText labels)
         {
             try
             {
                 PickupObject pickup = PickupObjectDatabase.GetById(pickupId);
-                return pickup != null ? DropInfoName(pickup) : "";
+                return pickup != null ? labels.PickupName(pickup) : "";
             }
             catch (Exception) { return ""; }
         }
 
         // 地面物品通常无主；商店模板被本地玩家持有时，读取实际加成后的弹匣/备弹/换弹。
         // 伤害/DPS 仍按模块基础值，不把某个玩家当前的伤害加成写进“基础估算”。
-        private int DropInfoGunStatsSignature(Gun gun)
+        internal static int GunStatsSignature(Gun gun)
         {
             if (gun == null) return 0;
             ProjectileModule module = gun.DefaultModule;

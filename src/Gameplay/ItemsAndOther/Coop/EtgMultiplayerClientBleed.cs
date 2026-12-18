@@ -1,12 +1,14 @@
-using System;
 using System.Collections.Generic;
-using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal interface IClientBleedSender
     {
-        private const byte ClientBleedStatusTrapAction = 0xB9;
+        bool TrySendClientBleed(int enemyId, ushort wireGun, float amount);
+    }
+
+    internal sealed class ClientBleedCore
+    {
         private const float ClientBleedBatchSeconds = 0.25f;
         private const float ClientBleedMaxAmount = 4f;
         private struct ClientBleedBatch
@@ -18,18 +20,18 @@ namespace EtgMultiplayer
         private readonly List<long> clientBleedDue = new List<long>();
         private readonly Queue<long> clientBleedSentinels = new Queue<long>();
 
-        private static bool IsValidClientBleedAmount(float amount)
+        internal static bool IsValidClientBleedAmount(float amount)
         {
             return amount == -1f || (amount > 0f && amount <= ClientBleedMaxAmount);
         }
 
-        private void ObserveClientBleed(int enemyId, ushort wireGun, float amount, float now)
+        internal void Observe(IClientBleedSender sender, int enemyId, ushort wireGun, float amount, float now)
         {
             if (!IsValidClientBleedAmount(amount)) return;
             long key = ((long)enemyId << 32) | wireGun;
             if (amount == -1f)
             {
-                if (!SendCustomEnvironmentTrapRequest(enemyId, new Vector2(amount, wireGun), ClientBleedStatusTrapAction))
+                if (!sender.TrySendClientBleed(enemyId, wireGun, amount))
                     clientBleedSentinels.Enqueue(key);
                 return;
             }
@@ -39,27 +41,24 @@ namespace EtgMultiplayer
             clientBleedBatches[key] = batch;
         }
 
-        private void ClearClientBleed()
+        internal void Clear()
         {
             clientBleedBatches.Clear();
             clientBleedDue.Clear();
             clientBleedSentinels.Clear();
         }
 
-        private void TickClientBleed(float now)
+        internal bool HasPending
         {
-            if (clientBleedBatches.Count == 0 && clientBleedSentinels.Count == 0) return;
-            if (!IsClient || !sessionStarted || clientStatusEffectFloor != myFloor) ClearClientBleed();
-            else FlushClientBleed(now);
+            get { return clientBleedBatches.Count != 0 || clientBleedSentinels.Count != 0; }
         }
 
-        private void FlushClientBleed(float now)
+        internal void Flush(IClientBleedSender sender, float now)
         {
             while (clientBleedSentinels.Count > 0)
             {
                 long key = clientBleedSentinels.Peek();
-                if (!SendCustomEnvironmentTrapRequest((int)(key >> 32), new Vector2(-1f, (ushort)key),
-                    ClientBleedStatusTrapAction)) break;
+                if (!sender.TrySendClientBleed((int)(key >> 32), (ushort)key, -1f)) break;
                 clientBleedSentinels.Dequeue();
             }
             clientBleedDue.Clear();
@@ -72,8 +71,7 @@ namespace EtgMultiplayer
                 if (!clientBleedBatches.TryGetValue(key, out batch)) continue;
                 bool fragment = batch.amount > ClientBleedMaxAmount;
                 float amount = fragment ? ClientBleedMaxAmount : (float)batch.amount;
-                if (!SendCustomEnvironmentTrapRequest((int)(key >> 32), new Vector2(amount, (ushort)key),
-                    ClientBleedStatusTrapAction)) continue;
+                if (!sender.TrySendClientBleed((int)(key >> 32), (ushort)key, amount)) continue;
                 if (!fragment) clientBleedBatches.Remove(key);
                 else
                 {
@@ -82,16 +80,6 @@ namespace EtgMultiplayer
                 }
             }
             clientBleedDue.Clear();
-        }
-
-        private static bool TryReadClientBleed(Vector2 position, out float amount)
-        {
-            amount = 0f;
-            if (!IsValidClientBleedAmount(position.x) || !IsFinite(position.y)
-                || position.y < 0f || position.y > NoRemoteGun || position.y != (ushort)position.y) return false;
-            // Preserve the existing full charge for the native projectile sentinel.
-            amount = position.x == -1f ? 1f : position.x;
-            return true;
         }
     }
 }

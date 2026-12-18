@@ -16,7 +16,14 @@ namespace EtgMultiplayer
         }
     }
 
-    public partial class EtgMultiplayerPlugin
+    internal interface IReplicaDiscardHost
+    {
+        bool HasGunonReplay(AIActor actor);
+        bool IsPresenting(AIActor actor);
+        void DropBodyParts(AIActor actor);
+    }
+
+    internal sealed class ReplicaDiscardManager
     {
         private readonly List<ReplicaDiscardLease> replicaDiscardBodies = new List<ReplicaDiscardLease>();
 
@@ -26,21 +33,21 @@ namespace EtgMultiplayer
             return aliveNonTerminal || activeDeathPlayback || pendingDeathVisual || activeGunonReplay;
         }
 
-        private void ScheduleReplicaDiscard(EnemyState state)
+        internal void Schedule(IReplicaDiscardHost host, AIActor actor)
         {
-            if (state == null || state.actor == null || !state.actor.gameObject.activeInHierarchy) return;
-            if (HasActiveGunonReplayLease(state.actor)) return;
+            if (actor == null || !actor.gameObject.activeInHierarchy) return;
+            if (host.HasGunonReplay(actor)) return;
             foreach (ReplicaDiscardLease pending in replicaDiscardBodies)
-                if (pending != null && pending.ownsBody && ReferenceEquals(pending.actor, state.actor)) return;
-            ReplicaDiscardLease lease = state.actor.gameObject.AddComponent<ReplicaDiscardLease>();
-            lease.actor = state.actor;
+                if (pending != null && pending.ownsBody && ReferenceEquals(pending.actor, actor)) return;
+            ReplicaDiscardLease lease = actor.gameObject.AddComponent<ReplicaDiscardLease>();
+            lease.actor = actor;
             lease.deadline = Time.unscaledTime + 3f;
             replicaDiscardBodies.Add(lease);
         }
 
-        private void TickReplicaDiscards()
+        internal void Tick(IReplicaDiscardHost host, bool isClient, ref long replicaDiscardFallbacks)
         {
-            if (!IsClient || replicaDiscardBodies.Count == 0) return;
+            if (!isClient || replicaDiscardBodies.Count == 0) return;
             for (int index = replicaDiscardBodies.Count - 1; index >= 0; index--)
             {
                 ReplicaDiscardLease lease = replicaDiscardBodies[index];
@@ -48,28 +55,10 @@ namespace EtgMultiplayer
                 replicaDiscardBodies.RemoveAt(index);
                 if (lease == null) continue;
                 AIActor actor = lease.actor;
-                bool aliveNonTerminal = false;
-                bool activeDeathPlayback = false;
-                bool pendingDeathVisual = false;
-                bool activeGunonReplay = false;
-                if (actor != null)
-                {
-                    foreach (EnemyState current in enemyStates.Values)
-                        if (current != null && ReferenceEquals(current.actor, actor) && !current.clientTerminal) { aliveNonTerminal = true; break; }
-                    EnemyDeathPlayback playback;
-                    activeDeathPlayback = activeEnemyDeaths.TryGetValue(actor.gameObject.GetInstanceID(), out playback)
-                        && playback.body == actor.gameObject;
-                    if (!aliveNonTerminal && !activeDeathPlayback)
-                        foreach (PendingEnemyDeathVisual pending in pendingEnemyDeathVisuals)
-                            if (pending.state != null && ReferenceEquals(pending.state.actor, actor)) { pendingDeathVisual = true; break; }
-                    if (!aliveNonTerminal && !activeDeathPlayback && !pendingDeathVisual)
-                        activeGunonReplay = HasActiveGunonReplayLease(actor);
-                }
-                bool presenting = ShouldExemptReplicaDiscard(aliveNonTerminal, activeDeathPlayback,
-                    pendingDeathVisual, activeGunonReplay);
+                bool presenting = actor != null && host.IsPresenting(actor);
                 if (lease.ownsBody && actor != null && !presenting)
                 {
-                    DropReplicaBodyPartsFor(actor);
+                    host.DropBodyParts(actor);
                     DrawSmoothing.Clear(actor);
                     try
                     {
@@ -82,7 +71,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private void ClearReplicaDiscards()
+        internal void Clear()
         {
             foreach (ReplicaDiscardLease lease in replicaDiscardBodies)
             {

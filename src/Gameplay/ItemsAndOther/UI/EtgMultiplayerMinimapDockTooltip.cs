@@ -563,7 +563,7 @@ namespace EtgMultiplayer
             row.name = FitDropInfoText(row.fullName, textWidth, 16f * scale);
             row.quality = DropInfoQualityText(item.quality);
             row.qualityColor = DropInfoQualityColor(item.quality);
-            row.type = DropInfoTextTypeLabel() + " " + DropInfoItemType(item);
+            row.type = DropInfoTextTypeLabel() + " " + DropInfoDetails.ItemType(item, this);
 
             StringBuilder stats = new StringBuilder();
             try
@@ -579,7 +579,7 @@ namespace EtgMultiplayer
             catch (Exception) { }
             row.stats = stats.ToString();
 
-            row.synergy = DropInfoSynergyText(item);
+            row.synergy = FormatDropInfoSynergies(item);
             row.description = DropInfoDescription(item, null);
             row.note = "";
             row.itemNote = DropInfoItemNote(item);

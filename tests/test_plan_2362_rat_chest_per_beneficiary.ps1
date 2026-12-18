@@ -17,6 +17,7 @@ function Member([string]$text, [string]$name) {
 }
 $environment = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Environment
 $world = Source 'WorldLoot'
+$rainbow = Source 'RainbowLoot'
 $pickups = Source 'Pickups'
 $creation = Extract (Member $pickups 'CreateOwnedSharedPickup') 'DebrisObject debris;.*?finally \{ pickupsLocalState\.spawn\.Clear\(\); \}'
 if ((Member $world 'BossPedestalContentsPostfix') -notmatch 'plugin\.TryRememberPersonalLootTemplate\(template\);' -or
@@ -160,7 +161,11 @@ $members
         static PlayerController npcPersonalSpawnPlayer;
         static NpcPersonalRewardSource NpcPersonalSource(Chest c) { return null; }
         static void TrackNpcWinchesterChestLoot(Chest c, int n, List<DebrisObject> d) {}
-        class RainbowLootGroup { public HashSet<Guid> selectedOwners = new HashSet<Guid>(); }
+        class RainbowLootGroup {
+            public RainbowLootGroup(Guid selected) { selectedOwners.Add(selected); }
+            $(Extract $rainbow '^        private readonly HashSet<Guid> selectedOwners = [^;]+;')
+            $(Extract $rainbow '^        internal bool HasSelected\(Guid owner\).*?^        \}')
+        }
         class PickupState {
             public int pickupId, ammo; public byte kind;
             public PickupState CopyForAcquisition() { return (PickupState)MemberwiseClone(); }
@@ -378,6 +383,18 @@ $members
                 p.Drop(0)==801 && chest.lootTable.rolls==1,"overflow did not recover");
         }
         public static string Run() {
+            // Backfill must consult this exact chest's owner set rather than suppressing everyone.
+            foreach (int chosen in new int[] { 0, 1 }) {
+                var h=Start(0,0,0);
+                var group=new RainbowLootGroup(h.ParticipantForSlot(chosen));
+                var ground=PickupObjectDatabase.GetById(700);
+                h.RegisterPersonalWorldLoot(ground,CapturePickupState(ground),false,group);
+                Check(h.drops.Count==3 && !h.drops.ContainsKey(h.ParticipantForSlot(chosen))
+                    && h.hostRetired==(chosen==0),"rainbow suppressed the wrong owner or original");
+                h.BackfillPersonalLootForLateJoins();
+                Check(h.drops.Count==3 && h.Drop(2)==700 && h.Drop(3)==700
+                    && h.personalLootTemplates[0].materializedOwners.Count==4,"rainbow backfill rerolled or repeated");
+            }
             CheckAllPinned();
             CheckCreationThrow(true);
             CheckCreationThrow(false);
@@ -421,7 +438,7 @@ $members
             Check(ShouldReplaceWholeRatChest(GameManager.Instance.PrimaryPlayer,667,normal),"multi-ID bypassed");
             normal.forceContentIds.RemoveAt(1); a.sessionStarted=false;
             Check(ShouldReplaceWholeRatChest(GameManager.Instance.PrimaryPlayer,667,normal),"offline bypassed");
-            return "PASS #2362 C# 5: 24 Rat owner cases; 9 roll retries; DropGun and SpawnItem throws, re-entry and pending guard; FIFO pressure, all-pinned cap and release; non-Rat, multi-ID, offline, null creation and late join.";
+            return "PASS #2362 C# 5: 24 Rat owner cases; 9 roll retries; 4 Rainbow owner/backfill checks; DropGun and SpawnItem throws, re-entry and pending guard; FIFO pressure, all-pinned cap and release; non-Rat, multi-ID, offline, null creation and late join.";
         }
     }
 }

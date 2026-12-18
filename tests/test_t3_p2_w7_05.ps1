@@ -69,8 +69,8 @@ public static class W705Scan {
             var method=call.Ancestors().OfType<MethodDeclarationSyntax>().First();
             string m=method.Identifier.ValueText,args=T(call.ArgumentList),body=T(method);
             if(op=="TryBeginMembershipRefresh"){
-                Need(m=="RefreshSteamMembership" && args=="(scopeChanged,now)","unexpected refresh");
-                Order(body,"floatnow=Time.unscaledTime;","if(steamDirectoryVisibility.TryBeginMembershipRefresh(scopeChanged,now)){","steamMembershipLobby=steamLobbyId.m_SteamID;","steamMembershipSession=steamLobby;","steamMembershipOperation=steamLobby.OperationGeneration;","steamMembershipOrder.Clear();","try{");Refreshes++;
+                Need(m=="RefreshSteamMembership" && args=="(scopeChanged,now,SteamMembershipRefreshSeconds)","unexpected refresh");
+                Order(body,"floatnow=Time.unscaledTime;","if(steamDirectoryVisibility.TryBeginMembershipRefresh(scopeChanged,now,SteamMembershipRefreshSeconds)){","steamMembershipLobby=steamLobbyId.m_SteamID;","steamMembershipSession=steamLobby;","steamMembershipOperation=steamLobby.OperationGeneration;","steamMembershipOrder.Clear();","try{");Refreshes++;
             }else if(op=="InvalidateMembership"){
                 if(m=="FailSteamConnectAttempt"){
                     Need(call.Ancestors().OfType<IfStatementSyntax>().Any(x=>T(x.Condition)=="recovering"),"failure scope");
@@ -144,8 +144,9 @@ public partial class EtgMultiplayerPlugin {
         var p=new EtgMultiplayerPlugin();var q=new EtgMultiplayerPlugin();
         var c=p.steamDirectoryVisibility;var b=q.steamDirectoryVisibility;
         Check(!c.DirectoryVisible && p.steamRoomVisibility==default(SteamRoomVisibility) && p.steamRoomVisibility==SteamRoomVisibility.Unselected,"defaults");
-        Check(!c.TryBeginMembershipRefresh(false,-2f) && c.TryBeginMembershipRefresh(false,-1f),"initial deadline -1");
-        Check(!c.TryBeginMembershipRefresh(false,Single.NaN),"NaN not expired");
+        Check(c.GetType().FullName=="EtgMultiplayer.SteamRoomDirectoryVisibilityCore" && c.GetType().IsSealed && c.GetType().IsNotPublic,"namespace-level internal sealed owner");
+        Check(!c.TryBeginMembershipRefresh(false,-2f,SteamMembershipRefreshSeconds) && c.TryBeginMembershipRefresh(false,-1f,SteamMembershipRefreshSeconds),"initial deadline -1");
+        Check(!c.TryBeginMembershipRefresh(false,Single.NaN,SteamMembershipRefreshSeconds),"NaN not expired");
         c.SelectRoomVisibility(SteamRoomVisibility.Public);p.Toggle(true);Check(p.requests==1 && c.DirectoryVisible,"show and request");
         p.TickSteamDirectory();Check(p.requests==2,"visible directory tick");p.directoryBusy=true;p.Toggle(false);
         Check(!c.DirectoryVisible && p.directoryBusy && p.requests==2,"leaving hides without clearing busy");
@@ -168,7 +169,8 @@ public partial class EtgMultiplayerPlugin {
         c.InvalidateMembership();SteamMatchmaking.fail=true;Check(!p.RefreshSteamMembership() && SteamMatchmaking.queries==6,"event forces read");
         SteamMatchmaking.fail=false;Check(!p.RefreshSteamMembership() && SteamMatchmaking.queries==6,"deadline recorded before throwing SDK");
         Time.unscaledTime=7f;Check(p.RefreshSteamMembership() && SteamMatchmaking.queries==7,"retry after one second");
-        Check(!b.DirectoryVisible && q.steamRoomVisibility==SteamRoomVisibility.Unselected && b.TryBeginMembershipRefresh(false,-1f),"second instance");
+        Check(!b.DirectoryVisible && q.steamRoomVisibility==SteamRoomVisibility.Unselected && b.TryBeginMembershipRefresh(false,-1f,2.5f),"second instance");
+        Check(!b.TryBeginMembershipRefresh(false,1.499f,SteamMembershipRefreshSeconds) && b.TryBeginMembershipRefresh(false,1.5f,SteamMembershipRefreshSeconds),"deadline uses caller-supplied interval");
         var flags=System.Reflection.BindingFlags.DeclaredOnly|System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static;
         foreach(var f in c.GetType().GetFields(flags))Check(f.IsPrivate && !f.IsStatic && f.FieldType.IsValueType,"private scalar state");
         foreach(var m in c.GetType().GetMethods(flags)){Check(!m.IsStatic && (m.ReturnType==typeof(void)||m.ReturnType.IsValueType),"no object escape");foreach(var arg in m.GetParameters())Check(!arg.ParameterType.IsByRef && arg.ParameterType.IsValueType,"no byref/collection");}

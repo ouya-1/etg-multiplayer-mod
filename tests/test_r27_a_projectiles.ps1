@@ -1,10 +1,16 @@
 #requires -Version 7.0
+param([switch]$BeholsterOnly)
 # Offline C# 5 probe. Compile production methods/slices; no Unity, native pool or network.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $root 'src'
+function Resolve-ProjectileSource([string]$name) {
+    $matches = @(Get-ChildItem -LiteralPath $src -Filter ("EtgMultiplayer" + $name + ".cs") -Recurse -File)
+    if ($matches.Count -ne 1) { throw "Expected one source file for $name; found $($matches.Count)" }
+    $matches[0].FullName
+}
 function Read-Source($name) {
-    [IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$name.cs"))
+    [IO.File]::ReadAllText((Resolve-ProjectileSource $name))
 }
 function Part([string]$source, [string]$start, [string]$end) {
     $a = $source.IndexOf($start, [StringComparison]::Ordinal)
@@ -13,6 +19,38 @@ function Part([string]$source, [string]$start, [string]$end) {
     if ($b -lt 0) { throw "Missing $end after $start" }
     $source.Substring($a, $b - $a)
 }
+# Native types are stubbed; the lifecycle service, private-record adapter, gun
+# description/resolution and wire map translation methods are production source.
+$life = Read-Source ProjectileReplicaLifecycle
+$shots = Read-Source PlayerShots
+$adapterDecl = (Part $life 'public partial class EtgMultiplayerPlugin' '        // Beholster projectile adapter.').TrimEnd()
+$adapter = Part $life '        // Beholster projectile adapter.' '        // End Beholster projectile adapter.'
+$methods = Part $shots '        private static tk2dBaseSprite PlayerShotSprite(' '        private NetworkProjectile DescribePlayerShot('
+$mapping = Part (Read-Source WeaponDescriptorWire) '        private ushort ToWireGunId(' '        internal sealed class RemoteWeaponDescriptor'
+$projection = "using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer {`n$adapterDecl`n$adapter`n$methods`n$mapping`n} }`n"
+$probeDir = Join-Path $root ('.r27-a-beholster-' + [guid]::NewGuid().ToString('N'))
+$probeCs = Join-Path $probeDir 'Adapter.cs'
+$probeExe = Join-Path $probeDir 'Beholster.exe'
+$fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
+$oldTmp,$oldTemp = $env:TMP,$env:TEMP
+$null = New-Item -ItemType Directory -Path $probeDir
+try {
+    $env:TMP=$env:TEMP=$probeDir
+    [IO.File]::WriteAllText($probeCs,$projection)
+    $core = Resolve-ProjectileSource BeholsterProjectiles
+    $test = Join-Path $PSScriptRoot 'BeholsterProjectileTests.cs'
+    & "$fw\csc.exe" /nologo /noconfig /langversion:5 /optimize+ /codepage:65001 /nowarn:0649 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$probeExe" $core $probeCs $test
+    if ($LASTEXITCODE) { throw "Beholster compile failed: $LASTEXITCODE" }
+    & $probeExe
+    if ($LASTEXITCODE) { throw "Beholster test failed: $LASTEXITCODE" }
+} finally {
+    $env:TMP,$env:TEMP=$oldTmp,$oldTemp
+    [IO.File]::Delete($probeExe)
+    [IO.File]::Delete($probeCs)
+    [IO.Directory]::Delete($probeDir,$false)
+}
+if ($BeholsterOnly) { return }
+
 $p = Read-Source Projectiles
 $wire = Read-Source Protocol
 if (!$wire.Contains('public const byte Revision = 255;') -or
@@ -400,7 +438,7 @@ class Probe {
 "@
 $fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
 $refs = foreach($name in 'ProjectileTemplateCache','ProjectileTemplateKey','ProjectileWire','ProjectileDescriptor'){
-    Join-Path $src "EtgMultiplayer$name.cs"
+    Resolve-ProjectileSource $name
 }
 $dir = Join-Path $root ('.r27-a-' + [guid]::NewGuid().ToString('N'))
 $cs = Join-Path $dir 'Probe.cs'

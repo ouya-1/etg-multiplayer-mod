@@ -513,6 +513,26 @@ namespace EtgMultiplayer
 
 
 
+        private static bool UpdateChallengeShrineRoom(RoomHandler room, ref float noEnemySealTime)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.ShrineAuthorityOn()) return true;
+            if (plugin.IsClient || !room.IsSealed) return false;
+
+            PlayerController local = GameManager.Instance.PrimaryPlayer;
+            bool occupied = plugin.IsLivingLocalRoomOccupant(local) && local.CurrentRoom == room;
+            if (!occupied)
+                foreach (Peer peer in plugin.remotePlayers.Values)
+                    if (plugin.ResolveRemoteRoom(peer) == room)
+                    {
+                        occupied = true;
+                        break;
+                    }
+
+            ChallengeShrineSealTimer.Tick(room, occupied, ref noEnemySealTime);
+            return false;
+        }
+
         private RoomHandler ResolveRemoteRoom(Peer peer)
         {
             PlayerVitals vitals;

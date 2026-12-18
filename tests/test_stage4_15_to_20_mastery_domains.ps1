@@ -25,7 +25,7 @@ $kill=Member $status TryCreditClientBloodthirstKill
 $null=One $kill '(?s)clientBloodthirstHitAt\.Remove\(enemyId\);.*?BloodthirstKillsField\.SetValue'
 $null=One (Member $bullet ClientSharkExplosiveCapturePrefix) '(?s)__instance.Owner == primary.*?EXPLOSIVE_SHARKS.*?state\.previous = pendingPlayerExplosionSource;'
 $template=Member $ach ClearMasteryTemplates
-if($template -match 'ClearClientBleed|ClearMasteryStatus|ClearMasteryOrbital|localMasteryCreditedFloors'){throw 'Template cleanup absorbed session state'}
+if($template -match 'ClearClientBleed|clientBleed\.Clear|ClearMasteryStatus|ClearMasteryOrbital|localMasteryCreditedFloors'){throw 'Template cleanup absorbed session state'}
 # Expand only direct calls in the real entry point. Reject dead branches, omitted
 # delegates, duplicate clears and reordering across the World/Combat/Item boundary.
 . (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
@@ -110,7 +110,7 @@ for ($i=0; $i -lt $expected.Count; $i++) {
     if ($expanded[$i] -cne $expected[$i]) { throw "Reset #$($i+1): expected $($expected[$i]), got $($expanded[$i])" }
 }
 'PASS Mastery reset: 39 ordered statements'
-$null=One (Member $status ClearMasteryStatusState) '(?s)clientSpeedStatusLastSentAt\.Clear\(\);.*?ClearClientBleed\(\);.*?clientCheesePartialAccum\.Clear\(\);'
+$null=One (Member $status ClearMasteryStatusState) '(?s)clientSpeedStatusLastSentAt\.Clear\(\);.*?clientBleed\.Clear\(\);.*?clientCheesePartialAccum\.Clear\(\);'
 $members=@(
     Member $orbit AccumulateAndFlushReplicaAuraDamage
     Member $orbit ApplySackKnightPoisonTrapPrefix

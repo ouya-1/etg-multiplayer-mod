@@ -6,8 +6,81 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : IBeholsterProjectilePort
     {
+        // Beholster projectile adapter. NetworkProjectile and EnemyState stay private here.
+        private readonly BeholsterProjectileSources beholsterProjectileSources = new BeholsterProjectileSources();
+        private const byte BeholsterOverrideProjectileKind = 3;
+
+        ushort IBeholsterProjectilePort.WireGun(int localId) { return ToWireGunId(localId); }
+        ushort IBeholsterProjectilePort.LocalGun(ushort wireId) { return FromWireGunId(wireId); }
+
+        private Projectile ResolveBeholsterProjectilePrefab(NetworkProjectile state, EnemyState owner)
+        {
+            if (state == null || state.kind != BeholsterOverrideProjectileKind || state.module != 0) return null;
+            AIActor source = owner != null && owner.actor != null ? owner.actor : ResolveEnemyTemplate(state.owner);
+            if (!IsBeholsterChildActor(source)) return null;
+            return beholsterProjectileSources.ResolveOverride(source, state.template, state.variant,
+                BeholsterChildTentacles, NoRemoteGun, this);
+        }
+
+        private void AttachBeholsterProjectileSources(AIActor actor)
+        {
+            if (!sessionStarted || !hosting || IsClient) return;
+            int owner;
+            if (!TryFindEnemyActor(actor, out owner)) return;
+            if (!IsBeholsterChildActor(actor)) return;
+            beholsterProjectileSources.Attach(actor, owner, BeholsterChildTentacles, NoRemoteGun, this);
+        }
+
+        void IBeholsterProjectilePort.Capture(BeholsterTentacleController tentacle, byte index, Projectile shot)
+        {
+            if (!sessionStarted || !hosting || IsClient || shot == null) return;
+            if (shot.GetComponent<BeamController>() != null || localPlayerShots.ContainsKey(shot)
+                || projectilesState.hostProjectileIds.ContainsKey(shot) || projectilesState.remoteProjectileIds.ContainsKey(shot)) return;
+            Gun gun = tentacle != null ? tentacle.Gun : null;
+            int owner;
+            if (!beholsterProjectileSources.TryGetOwner(gun, out owner)) return;
+            if (tentacle.OverrideProjectile != null && ProjectileMatches(tentacle.OverrideProjectile, shot, false))
+            {
+                ushort wireId = ToWireGunId(gun.PickupObjectId);
+                if (wireId == NoRemoteGun) return;
+                RegisterHostProjectile(shot, owner, BeholsterOverrideProjectileKind, wireId, 0, index);
+                NoteBeholsterProjectileCapture(gun, shot);
+                return;
+            }
+            for (int matchMode = 0; matchMode < 2; matchMode++)
+            {
+                NetworkProjectile description = DescribeGunShot(gun, shot, matchMode, false);
+                if (description == null) continue;
+                RegisterHostProjectile(shot, owner, description.kind, description.template,
+                    description.module, description.variant);
+                NoteBeholsterProjectileCapture(gun, shot);
+                return;
+            }
+        }
+
+        private void NoteBeholsterProjectileCapture(Gun gun, Projectile shot)
+        {
+            int number;
+            if (!beholsterProjectileSources.TryCountCapture(out number)) return;
+            uint id;
+            projectilesState.hostProjectileIds.TryGetValue(shot, out id);
+            LogBoth("BEHOLSTER-PROJECTILE captured id=" + id + " gun=" + gun.PickupObjectId
+                + " name=" + shot.name + " logs=" + number);
+        }
+
+        private void ReleaseBeholsterProjectileSources(int actorInstanceId)
+        {
+            beholsterProjectileSources.Release(actorInstanceId);
+        }
+
+        private void ClearBeholsterProjectileSources()
+        {
+            beholsterProjectileSources.Clear();
+        }
+        // End Beholster projectile adapter.
+
         private NetworkProjectile RentClientNetworkProjectile()
         {
             return projectilesState.clientProjectileStatePool.Count > 0 ? projectilesState.clientProjectileStatePool.Pop() : new NetworkProjectile();

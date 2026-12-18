@@ -23,7 +23,9 @@ $tmpDir = Join-Path $env:TEMP ("etgm-batch2-tests-" + [Guid]::NewGuid().ToString
 New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 
 try {
-    $b07 = Extract-Block 'EtgMultiplayerReplicaDiscard.cs' '(?s)internal static bool ShouldExemptReplicaDiscard\(.*?\n        \}' 'ShouldExemptReplicaDiscard'
+    $discardSource = Resolve-EtgmSrc $repoRoot 'EtgMultiplayerReplicaDiscard.cs'
+    $gunonQuery = Extract-Block 'EtgMultiplayerGunonDeathReplay.cs' '(?s)private bool HasActiveGunonReplayLease\(AIActor actor\).*?\n        \}' 'Gunon replay lease query'
+    $discardPorts = Extract-Block 'EtgMultiplayerModEnemyLifecycle.cs' '(?s)bool IReplicaDiscardHost\.HasGunonReplay\(AIActor actor\).*?bool IReplicaDiscardHost\.IsPresenting\(AIActor actor\).*?\n        \}' 'discard host projections'
     $b08 = Extract-Block 'EtgMultiplayerPastSceneVisual.cs' '(?s)public const string SpriteFromTexturePrefix.*?\n        \}' 'ResolveMaterialTextureKey'
     $b09Enum = Extract-Block 'EtgMultiplayerBossMusic.cs' '(?s)internal enum ParallelPunchoutMusicAction.*?\n        \}' 'ParallelPunchoutMusicAction'
     $b09Fn = Extract-Block 'EtgMultiplayerBossMusic.cs' '(?s)internal static ParallelPunchoutMusicAction EvaluateParallelPunchoutMusicControl\(.*?\n        \}' 'EvaluateParallelPunchoutMusicControl'
@@ -36,16 +38,62 @@ try {
 using System;
 using System.Collections.Generic;
 
+namespace UnityEngine
+{
+    public class Object
+    {
+        public bool destroyed;
+        public static void Destroy(Object value) { value.destroyed = true; }
+    }
+    public class MonoBehaviour : Object {}
+    public sealed class GameObject : Object
+    {
+        public bool activeInHierarchy = true;
+        public int leases, despawnMode;
+        public MonoBehaviour latest;
+        public string calls = "";
+        public int GetInstanceID() { return GetHashCode(); }
+        public T AddComponent<T>() where T : MonoBehaviour, new()
+        {
+            T value = new T(); latest = value; leases++; return value;
+        }
+    }
+    public static class Time { public static float unscaledTime; }
+}
+public sealed class AIActor { public readonly UnityEngine.GameObject gameObject = new UnityEngine.GameObject(); }
+public static class SpawnManager
+{
+    public static bool Despawn(UnityEngine.GameObject body)
+    {
+        body.calls += "D";
+        if (body.despawnMode == 2) throw new InvalidOperationException();
+        return body.despawnMode == 1;
+    }
+}
 namespace EtgMultiplayer
 {
+    internal static class DrawSmoothing
+    {
+        internal static void Clear(AIActor actor) { actor.gameObject.calls += "S"; }
+    }
     public static class PastSceneCapture
     {
         $b08
     }
 
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : IReplicaDiscardHost
     {
-        $b07
+        internal sealed class EnemyState { internal AIActor actor; internal bool clientTerminal; }
+        internal sealed class EnemyDeathPlayback { internal UnityEngine.GameObject body; }
+        internal sealed class PendingEnemyDeathVisual { internal EnemyState state; }
+        internal readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        internal readonly Dictionary<int, EnemyDeathPlayback> activeEnemyDeaths = new Dictionary<int, EnemyDeathPlayback>();
+        internal readonly List<PendingEnemyDeathVisual> pendingEnemyDeathVisuals = new List<PendingEnemyDeathVisual>();
+        internal sealed class GunonReplayLease { internal AIActor Actor; internal bool Finished; }
+        internal readonly Dictionary<int, GunonReplayLease> gunonReplayLeases = new Dictionary<int, GunonReplayLease>();
+        $gunonQuery
+        private void DropReplicaBodyPartsFor(AIActor actor) { actor.gameObject.calls += "P"; }
+        $discardPorts
         $b09
         $b10
         $b12
@@ -56,7 +104,7 @@ namespace EtgMultiplayer
 
     $exePath = Join-Path $tmpDir "Batch2BossPastMusicTests.exe"
     $srcPath = Join-Path $PSScriptRoot "Batch2BossPastMusicTests.cs"
-    & $csc /nologo /utf8output /langversion:5 /target:exe "/out:$exePath" $extractCs $srcPath
+    & $csc /nologo /utf8output /langversion:5 /target:exe "/out:$exePath" $extractCs $discardSource $srcPath
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to compile Batch2BossPastMusicTests.cs (exit $LASTEXITCODE)"
     }

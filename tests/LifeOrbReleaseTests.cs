@@ -1,3 +1,145 @@
+#if LIFEORB_DISPLAY_ONLY
+namespace Dungeonator { }
+namespace UnityEngine
+{
+    public class Object { public static int destroyed; public static void Destroy(Object obj) { destroyed++; } }
+    public class GameObject : Object
+    {
+        public readonly Transform transform = new Transform();
+        public tk2dBaseSprite sprite;
+        public GameObject(string name = null) { }
+        public T GetComponent<T>() where T : class { return sprite as T; }
+    }
+    public class Transform
+    {
+        public Transform parent; public Vector3 localPosition, localScale; public Quaternion localRotation;
+        public Vector3 position { get { return localPosition; } set { localPosition = value; } }
+    }
+    public struct Vector3
+    {
+        public float y;
+        public static Vector3 up { get { return new Vector3 { y = 1 }; } }
+        public Vector3 ToVector3ZUp() { return this; }
+        public Vector3 QuantizeFloor(float grid) { return this; }
+        public static Vector3 operator +(Vector3 a, Vector3 b) { return new Vector3 { y = a.y + b.y }; }
+    }
+    public struct Quaternion { public static Quaternion identity { get { return new Quaternion(); } } }
+}
+public class tk2dBaseSprite
+{
+    public enum Anchor { MiddleCenter }
+    public tk2dBaseSprite attachParent;
+    public UnityEngine.Vector3 WorldCenter, placed;
+    public float HeightOffGround;
+    public int attaches, detaches;
+    public void PlaceAtPositionByAnchor(UnityEngine.Vector3 p, Anchor a) { placed = p; }
+    public void AttachRenderer(tk2dBaseSprite s) { s.attachParent = this; attaches++; }
+    public void DetachRenderer(tk2dBaseSprite s) { s.attachParent = null; detaches++; }
+}
+public class Gun
+{
+    public UnityEngine.Transform barrelOffset = new UnityEngine.Transform();
+    public LifeOrbGunModifier modifier;
+    public T GetComponent<T>() where T : class { return modifier as T; }
+}
+public class LifeOrbGunModifier { public UnityEngine.GameObject OverheadVFX, OnBurstGunVFX; }
+public class SpawnManager
+{
+    public static readonly SpawnManager Instance = new SpawnManager();
+    public readonly UnityEngine.Transform VFX = new UnityEngine.Transform();
+    public static int bursts, shows, retired;
+    public static float burstY;
+    public static string order = "";
+    public static bool pooled = true;
+    public static UnityEngine.GameObject lastShown;
+    public static UnityEngine.GameObject SpawnVFX(UnityEngine.GameObject prefab)
+    { shows++; order += "S"; return lastShown = new UnityEngine.GameObject { sprite = new tk2dBaseSprite() }; }
+    public static UnityEngine.GameObject SpawnVFX(UnityEngine.GameObject prefab, UnityEngine.Vector3 p, UnityEngine.Quaternion r)
+    { bursts++; order += "B"; burstY = p.y; return new UnityEngine.GameObject(); }
+    public static bool Despawn(UnityEngine.GameObject go)
+    { if (go.transform.parent != Instance.VFX) throw new Exception("pool reparent"); retired++; order += "R"; return pooled; }
+}
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private readonly WeaponsFixture weaponsState = new WeaponsFixture();
+        private sealed class Peer
+        {
+            public ushort remoteGunId;
+            public byte remoteGunState, remotePhase, remoteOperationFlags;
+            public bool hasLifeOrbReleasePose; public uint lastLifeOrbReleasePose;
+            public readonly Gate poseGate = new Gate();
+        }
+        private sealed class Gate { public readonly Mark Watermark = new Mark(); }
+        private sealed class Mark { public bool HasPoseSeq; public uint PoseSeq; }
+        private struct RemoteGunVisual { public GameObject go, body; public bool mirrored; }
+        private sealed class GunVisualResource { public Gun nativeGun; }
+        private readonly GunVisualResource resource = new GunVisualResource();
+        private int resolves, missingLogs;
+        private GunVisualResource ResolveGunVisual(ushort id) { if (id != LifeOrbGunId) throw new Exception(); resolves++; return resource; }
+        private tk2dBaseSprite BodySpriteFor(int slot, GameObject body) { return body.sprite; }
+        private void LogBoth(string message) { if (message.StartsWith("lifeorb template unavailable")) missingLogs++; }
+        private static int checks;
+        private static void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }
+        public static string VerifyRemoteOrbDisplay()
+        {
+            var host = new EtgMultiplayerPlugin(); var display = host.weaponsState.lifeOrb;
+            var peer = new Peer { remoteGunId = LifeOrbGunId, remoteGunState = LifeOrbSoulStateBit };
+            var sprite = new tk2dBaseSprite { WorldCenter = new Vector3 { y = 3 } };
+            var visual = new RemoteGunVisual { go = new GameObject(), body = new GameObject { sprite = sprite }, mirrored = true };
+            var gun = new Gun { modifier = new LifeOrbGunModifier { OverheadVFX = new GameObject(), OnBurstGunVFX = new GameObject() } };
+            gun.barrelOffset.localPosition = new Vector3 { y = 7 }; host.resource.nativeGun = gun;
+            host.ReplayRemoteLifeOrb(1, null, visual);
+            peer.remoteGunId = 550; host.ReplayRemoteLifeOrb(1, peer, visual); peer.remoteGunId = LifeOrbGunId;
+            host.ReplayRemoteLifeOrb(1, peer, new RemoteGunVisual { go = visual.go });
+            host.ReplayRemoteLifeOrb(1, peer, new RemoteGunVisual { body = visual.body });
+            Check(display.DescribeLifeOrb() == " lifeorb=show0:rel0:ret0:miss0:smp0:st0", "reject before creating slot");
+            host.ReplayRemoteLifeOrb(1, peer, visual); host.ReplayRemoteLifeOrb(1, peer, visual);
+            Check(SpawnManager.order == "S" && sprite.attaches == 1 && host.resolves == 1, "held soul shown once");
+            Check(SpawnManager.lastShown.transform.parent == visual.body.transform, "body parent");
+            Check(SpawnManager.lastShown.sprite.placed.y == 4 && SpawnManager.lastShown.sprite.HeightOffGround == .2f, "center, lift and height");
+            peer.remoteOperationFlags = FlagLifeOrbRelease; host.ReplayRemoteLifeOrb(1, peer, visual);
+            Check(!peer.hasLifeOrbReleasePose && SpawnManager.bursts == 0, "no accepted pose");
+            var mark = peer.poseGate.Watermark; mark.HasPoseSeq = true; mark.PoseSeq = uint.MaxValue;
+            peer.remotePhase = PhaseFire; host.ReplayRemoteLifeOrb(1, peer, visual);
+            peer.remotePhase = 0; peer.remoteOperationFlags |= FlagFireCaptured; host.ReplayRemoteLifeOrb(1, peer, visual);
+            Check(!peer.hasLifeOrbReleasePose && SpawnManager.bursts == 0, "two fire exclusions");
+            peer.remoteOperationFlags = FlagLifeOrbRelease; host.ReplayRemoteLifeOrb(1, peer, visual);
+            Check(SpawnManager.order == "SBRS" && sprite.detaches == 1 && peer.lastLifeOrbReleasePose == uint.MaxValue, "release before showing new soul");
+            Check(SpawnManager.burstY == -7 && peer.hasLifeOrbReleasePose, "mirrored template barrel");
+            host.ReplayRemoteLifeOrb(1, peer, visual); Check(SpawnManager.bursts == 1, "duplicate draw");
+            display.RetireRemoteLifeOrb(1); host.ReplayRemoteLifeOrb(1, peer, visual);
+            Check(SpawnManager.order == "SBRSRS" && SpawnManager.bursts == 1, "visual reset preserves peer consumption");
+            mark.PoseSeq = 0; peer.remoteGunState = 0; visual.mirrored = false;
+            host.ReplayRemoteLifeOrb(1, peer, visual);
+            Check(peer.lastLifeOrbReleasePose == 0 && SpawnManager.bursts == 2 && SpawnManager.burstY == 7, "wrap and unmirrored barrel");
+            peer.hasLifeOrbReleasePose = false; host.ReplayRemoteLifeOrb(1, peer, visual);
+            Check(SpawnManager.bursts == 3, "session consumption reset");
+            mark.PoseSeq++; gun.barrelOffset = null; host.ReplayRemoteLifeOrb(1, peer, visual);
+            Check(SpawnManager.bursts == 3 && peer.lastLifeOrbReleasePose == 1, "consume even on missing anchor");
+            host.resource.nativeGun = null; peer.remoteGunState = LifeOrbSoulStateBit;
+            host.ReplayRemoteLifeOrb(1, peer, visual); host.ReplayRemoteLifeOrb(1, peer, visual);
+            Check(host.missingLogs == 1 && display.DescribeLifeOrb().Contains(":miss3:"), "missing template logged once");
+            host.resource.nativeGun = gun; peer.remoteOperationFlags = 0;
+            host.ReplayRemoteLifeOrb(1, peer, visual);
+            for (int i = 0; i < 8192; i++) host.ReplayRemoteLifeOrb(1, peer, visual);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100000; i++) host.ReplayRemoteLifeOrb(1, peer, visual);
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Check(bytes == 0 && SpawnManager.bursts == 3, "steady replay allocations and effects");
+            SpawnManager.pooled = false; display.RetireRemoteLifeOrb(1); display.RetireRemoteLifeOrb(1);
+            Check(UnityEngine.Object.destroyed == 1 && display.DescribeLifeOrb().EndsWith(":st0"), "pool fallback; idempotent retire");
+            for (int i = 0; i <= MaxPeers; i++) host.ReplayRemoteLifeOrb(i, peer, visual);
+            Check(display.DescribeLifeOrb().EndsWith(":st" + (MaxPeers + 1)), "slot limit inclusive");
+            host.ReplayRemoteLifeOrb(MaxPeers + 1, peer, visual);
+            Check(display.DescribeLifeOrb().EndsWith(":st1"), "eviction on following insertion");
+            Check(new EtgMultiplayerPlugin().weaponsState.lifeOrb.DescribeLifeOrb() == " lifeorb=show0:rel0:ret0:miss0:smp0:st0", "isolated host");
+            return "LIFEORB_DISPLAY PASS C#5 CoreCLR checks=" + checks + " draws=100000 allocated=" + bytes + " B native=false";
+        }
+    }
+}
+#else
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -374,3 +516,5 @@ public static class LifeOrbReleaseTests
 {
     public static int Main() { return EtgMultiplayer.EtgMultiplayerPlugin.Run(); }
 }
+
+#endif

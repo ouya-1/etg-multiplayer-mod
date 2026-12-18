@@ -1424,6 +1424,14 @@ namespace EtgMultiplayer
             return null;
         }
 
+        internal void RegisterRainbowOption(PickupObject pickup, RainbowLootGroup group)
+        {
+            PickupState state = CapturePickupState(pickup);
+            if (state == null) return;
+            pendingLocalDrops.Remove(pickup.GetInstanceID());
+            RegisterPersonalWorldLoot(pickup, state, false, group);
+        }
+
         private void RegisterPersonalWorldLoot(PickupObject original, PickupState state, bool bossReward,
             RainbowLootGroup rainbowGroup = null)
         {
@@ -1528,7 +1536,7 @@ namespace EtgMultiplayer
             if (template == null || template.creatingCopy || slot < 0 || slot > MaxPeers) return;
             Guid owner = ParticipantForSlot(slot);
             if (owner == Guid.Empty || template.materializedOwners.Contains(owner)) return;
-            if (template.rainbowGroup != null && template.rainbowGroup.selectedOwners.Contains(owner))
+            if (template.rainbowGroup != null && template.rainbowGroup.HasSelected(owner))
             {
                 template.materializedOwners.Add(owner);
                 if (slot == 0) DestroyGroundPickup(template.original, "rainbow-not-selected");

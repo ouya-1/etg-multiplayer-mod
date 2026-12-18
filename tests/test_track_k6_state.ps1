@@ -52,9 +52,9 @@ function Rest($type, $except) {
 # Reverse only the *pinned* migration hunks in memory after matching every new
 # line and its context exactly. Never derive a delta from the working tree.
 # This projection is for historical comparisons only; compile the live members.
-function Get-PreP2View([string]$rootDir, [string]$path, [string]$live) {
-    $patch = @(git --no-optional-locks -C $rootDir -c color.ui=false diff --no-ext-diff --no-textconv --unified=3 380f8a1a 57ca09e67 -- $path)
-    if ($LASTEXITCODE -or !$patch.Count) { throw "Missing pinned P2 migration: $path" }
+function Get-PreMigrationView([string]$rootDir, [string]$path, [string]$live, [string]$from, [string]$to) {
+    $patch = @(git --no-optional-locks -C $rootDir -c color.ui=false diff --no-ext-diff --no-textconv --unified=3 $from $to -- $path)
+    if ($LASTEXITCODE -or !$patch.Count) { throw "Missing pinned migration: $path ($from..$to)" }
     $lines = [Collections.Generic.List[string]]::new([string[]]($live.Replace("`r",'') -split "`n"))
     for ($i = $patch.Count - 1; $i -ge 0; --$i) {
         if ($patch[$i] -cnotmatch '^@@ -[0-9]+(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@') { continue }
@@ -68,7 +68,7 @@ function Get-PreP2View([string]$rootDir, [string]$path, [string]$live) {
             if ($line.StartsWith(' ') -or $line.StartsWith('+')) { $now.Add($line.Substring(1)) }
         }
         if ($now.Count -ne $count -or $start -lt 0 -or $start + $count -gt $lines.Count -or
-            ($now -join "`n") -cne ($lines.GetRange($start,$count) -join "`n")) { throw "$path differs from reviewed P2 migration at line $($start+1)" }
+            ($now -join "`n") -cne ($lines.GetRange($start,$count) -join "`n")) { throw "$path differs from reviewed migration $to at line $($start+1)" }
         $lines.RemoveRange($start,$count); $lines.InsertRange($start,$old)
     }
     $lines -join "`n"
@@ -88,8 +88,18 @@ foreach ($unit in $plan.Keys) {
     $physical = @{Lifecycle=21; Identity=17; Reconnect=23; ModSessionFloorBridge=2; ModNetworkHeartbeat=44;
         Session=16; DemonWallDeathTransport=3; MineFlayerTrailTransport=3; SteamDirectory=29}
     if (@(Fields $live).Count -ne $physical[$unit]) { throw "$unit P2 physical field count" }
+    if ($unit -ceq 'SteamDirectory') {
+        # W5: reverse only the new interval argument for the pinned P2 comparison; compile the live owner below.
+        $call = 'steamDirectoryVisibility.TryBeginMembershipRefresh(scopeChanged, now, SteamMembershipRefreshSeconds)'
+        if ([regex]::Matches($current, [regex]::Escape($call)).Count -ne 1) { throw 'SteamDirectory W5 interval call' }
+        $current = $current.Replace($call, 'steamDirectoryVisibility.TryBeginMembershipRefresh(scopeChanged, now)')
+    }
+    if ($unit -ceq 'Session') {
+        # The verified Session hub-port insertion shifted the pinned P2 hunks. Reverse its exact hunk first.
+        $current = Get-PreMigrationView $repo $path $current '713d0802d' 'e57886507'
+    }
     if ($unit -cnotin 'DemonWallDeathTransport','MineFlayerTrailTransport') {
-        $current = Get-PreP2View $repo $path $current
+        $current = Get-PreMigrationView $repo $path $current '380f8a1a' '57ca09e67'
     }
     $new = Plugin $current
     $liveCount = @(Fields $new).Count
@@ -216,8 +226,7 @@ function Members($unit,$list) {
             '}'
             Get-T3Members ClientRecoveryProgressCore 'clientRecoveryProgress clientRecoveryApplied'
         } elseif ($unit -ceq 'SteamDirectory' -and $id -ceq 'directoryVisible') {
-            Get-T3Members SteamDirectory 'directoryBusy steamDirectoryVisibility SteamMembershipRefreshSeconds'
-            Get-T3Members SteamRoomDirectoryVisibilityCore 'SteamRoomDirectoryVisibilityCore'
+            Get-T3Members SteamDirectory 'directoryBusy steamDirectoryVisibility'
         } else { & $legacyMembers $unit $id }
     }
 }
@@ -226,8 +235,10 @@ $probe = @(
     Source PlayerPoseBatchWire
     Source LocalPoseRefsCore
     Source NetworkMenuJoinViewCore
+    Source SteamRoomDirectoryVisibilityCore
     'class MainMenuFoyerController {} class dfButton {}'
     'namespace EtgMultiplayer {'
+    Get-T3Members SteamDirectory 'SteamRoomVisibility' ''
     'class tk2dBaseSprite { public T GetComponent<T>() { return default(T); } }'
     'class tk2dSpriteAnimator {}'
     'class tk2dSpriteAnimationClip { public string name; }'
@@ -553,7 +564,6 @@ $probe = @(
     Clock joinClock=new Clock();
     enum NetworkMenuView { Connecting }
     void SetNetworkMenuView(NetworkMenuView v) {}
-    enum SteamRoomVisibility { Public, Friends }
     string steamError;
     static class Mathf { public static float Min(float x,float y) { return Math.Min(x,y); } }
     void InstallSteamBridge() {}

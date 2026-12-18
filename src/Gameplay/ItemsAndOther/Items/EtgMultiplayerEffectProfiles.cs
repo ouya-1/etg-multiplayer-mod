@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class BlankEffectProfiles
     {
         internal const int BlankCapabilitySlots = byte.MaxValue;
 

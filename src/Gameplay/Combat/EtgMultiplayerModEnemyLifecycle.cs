@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin : IEtgEnemyLifecycleRoute
+    public partial class EtgMultiplayerPlugin : IEtgEnemyLifecycleRoute, IReplicaDiscardHost
     {
         // The hook keeps its observation/audio prelude. The route uses this owner's
         // lifecycle operation, not the static Harmony entry or a second registry.
@@ -17,6 +17,31 @@ namespace EtgMultiplayer
         void IEtgEnemyLifecycleRoute.SpawnEnemy(byte[] packet) { HandleEnemySpawn(packet); }
         void IEtgEnemyLifecycleRoute.TickEnemy(float dt) { TickEnemySync(dt); }
         void IEtgEnemyLifecycleRoute.RetireEnemy(byte[] packet) { HandleEnemyRemove(packet); }
+
+        private readonly ReplicaDiscardManager replicaDiscards = new ReplicaDiscardManager();
+
+        bool IReplicaDiscardHost.HasGunonReplay(AIActor actor) { return HasActiveGunonReplayLease(actor); }
+
+        void IReplicaDiscardHost.DropBodyParts(AIActor actor) { DropReplicaBodyPartsFor(actor); }
+
+        bool IReplicaDiscardHost.IsPresenting(AIActor actor)
+        {
+            bool aliveNonTerminal = false;
+            bool pendingDeathVisual = false;
+            bool activeGunonReplay = false;
+            foreach (EnemyState current in enemyStates.Values)
+                if (current != null && ReferenceEquals(current.actor, actor) && !current.clientTerminal) { aliveNonTerminal = true; break; }
+            EnemyDeathPlayback playback;
+            bool activeDeathPlayback = activeEnemyDeaths.TryGetValue(actor.gameObject.GetInstanceID(), out playback)
+                && playback.body == actor.gameObject;
+            if (!aliveNonTerminal && !activeDeathPlayback)
+                foreach (PendingEnemyDeathVisual pending in pendingEnemyDeathVisuals)
+                    if (pending.state != null && ReferenceEquals(pending.state.actor, actor)) { pendingDeathVisual = true; break; }
+            if (!aliveNonTerminal && !activeDeathPlayback && !pendingDeathVisual)
+                activeGunonReplay = HasActiveGunonReplayLease(actor);
+            return ReplicaDiscardManager.ShouldExemptReplicaDiscard(aliveNonTerminal, activeDeathPlayback,
+                pendingDeathVisual, activeGunonReplay);
+        }
 
         private const float EnemySnapInterval = 1f / 60f; // 60Hz delta enemy snapshots
         private const float EnemyIdleRefreshInterval = 0.4f;
@@ -2524,7 +2549,7 @@ namespace EtgMultiplayer
                         HandleClientMimicDeathCleanup(st);
                     // P3-2：无论走了哪条可视化分支，都登记一次**兜底复核**（3s 后仍在且存活 ⇒ 强制销毁）。
                     if (!streamedDeath && !HasCorpseGrace(id))
-                        ScheduleReplicaDiscard(st);
+                        replicaDiscards.Schedule(this, st != null ? st.actor : null);
                     DropClientSpecialEnemyReplica(id);
                     RemoveEnemyState(id);
                 }
@@ -2569,7 +2594,7 @@ namespace EtgMultiplayer
         private void TickEnemyGhosts(float dt)
         {
             if (IsClient && corpseGraces.Count > 0) ExpireCorpseGraces();
-            TickReplicaDiscards();
+            replicaDiscards.Tick(this, IsClient, ref replicaDiscardFallbacks);
             if (enemyStates.Count == 0) { TickReplicaBodyParts(); return; }
             enemyLifecycleState.enemyTickLog++;
             if (verboseLogs && enemyLifecycleState.enemyTickLog % 300 == 1)
@@ -2816,7 +2841,7 @@ namespace EtgMultiplayer
             pendingEnemyPoses.Clear();
             missingEnemyIds.Clear();
             removedEnemyIds.Clear();
-            ClearReplicaDiscards();
+            replicaDiscards.Clear();
             ClearCorpseGraces();
             // The evicted-tombstone memory is floor/session scoped as well;
             // a new floor's ids start over, so keeping the filter would reject

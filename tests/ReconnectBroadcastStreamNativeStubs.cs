@@ -33,6 +33,11 @@ namespace EtgMultiplayer
     public enum TransportKind { Udp, Steam }
     public enum SteamBackendKind { LegacyP2P, Sockets }
 
+    internal static class BlankEffectProfiles
+    {
+        internal sealed class BlankEffectSpec { public bool reflectsEnemyBullets; }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private sealed class EndpointLedger { public int clears; public void Clear() { clears++; } }
@@ -47,7 +52,6 @@ namespace EtgMultiplayer
             public object genAuthoritySend;
             public readonly EndpointLedger blankLedger = new EndpointLedger(), environmentLedger = new EndpointLedger();
         }
-        private sealed class BlankEffectSpec { }
         private sealed class PortSetting { public int Value = 27015; }
         private sealed class UdpEndpoint
         {
@@ -162,7 +166,7 @@ namespace EtgMultiplayer
         private static double ProfileSeconds(long ticks) { return (double)ticks / Stopwatch.Frequency; }
         private void PerfDeferredWork(double duration, string source) { }
         private void PerfBusinessApplied(float time, string source) { }
-        private BlankEffectSpec ReadBlankCapability(byte[] packet, int slot) { return null; }
+        private BlankEffectProfiles.BlankEffectSpec ReadBlankCapability(byte[] packet, int slot) { return null; }
         private void SendBlankAck(byte slot, uint transaction, byte state, byte reason, PeerHandle target)
         { requestAcks.Add(new BlankAckObservation { transaction = transaction, state = state }); }
         private void ExecuteHostBlank(PendingBlankReplay pending) { hostExecutions++; }

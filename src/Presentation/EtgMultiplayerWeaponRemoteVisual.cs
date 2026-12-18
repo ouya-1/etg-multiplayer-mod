@@ -1423,7 +1423,7 @@ namespace EtgMultiplayer
                 + ":dedup" + weaponsState.reloadSceneDedup + ":drop" + weaponsState.reloadSceneDropped
                 + ":ret" + weaponsState.reloadSceneRetired
                 // lane #229: the LifeOrb diag rides on the same bounded report line, once.
-                + ":last[" + weaponsState.descriptorLastRefusal.ToString() + "]" + DescribeLifeOrb()
+                + ":last[" + weaponsState.descriptorLastRefusal.ToString() + "]" + weaponsState.lifeOrb.DescribeLifeOrb()
                 // lane #221 charge consumer diagnostics: starts / level changes / spawns /
                 // retires / N-A resources, last flags seen, and the last anchor local offset
                 // (the descriptor-anchor residual for the native chargeOffset).
