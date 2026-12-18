@@ -10,6 +10,20 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private readonly ProjectileReflectionCapability projectileReflectionCapability = new ProjectileReflectionCapability();
+
+        private void NoteRuntimeObservedReflector()
+        {
+            projectileReflectionCapability.NoteRuntimeObservedReflector();
+        }
+
+        private void UpdateProjectileReflectionLeasePrefetch()
+        {
+            if (!IsClient || projectilesState.remoteProjectiles.Count == 0) return;
+            bool? desired = projectileReflectionCapability.SamplePrefetch();
+            if (desired.HasValue) SetReflectionLeasePrefetch(desired.Value);
+        }
+
         // Native references stay local. Encoded observations exist only when both
         // actors can be resolved, and are not a restorable component snapshot.
         private sealed class NativeReflectionSnapshot

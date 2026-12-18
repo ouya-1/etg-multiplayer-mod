@@ -13,6 +13,66 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
 
+        // The bindings and network operations remain private to the plugin. The value-type
+        // adapter carries the current binding without allocating a delegate per door or tick.
+        private struct RatTrapdoorPackets : RatTrapdoorState.IPackets
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            private readonly RatTrapdoorBinding binding;
+
+            internal RatTrapdoorPackets(EtgMultiplayerPlugin owner, RatTrapdoorBinding binding)
+            {
+                this.owner = owner;
+                this.binding = binding;
+            }
+
+            public void Request(RatTrapdoorMessage value) { owner.SendRatTrapdoorRequest(binding, value); }
+            public void Broadcast(RatTrapdoorMessage value) { owner.BroadcastWorldPacket(RatTrapdoorWire.Build(value, ProtocolRevision)); }
+        }
+
+        private void TickRatTrapdoors(float dt)
+        {
+            foreach (RatTrapdoorBinding binding in ratTrapdoors.Values)
+            {
+                if (binding.Door == null) continue;
+                if (IsClient)
+                {
+                    RatTrapdoorMirror mirror;
+                    if (ratTrapdoorMirrors.TryGetValue(binding.Id, out mirror))
+                        RatTrapdoorState.Apply(binding.Door, mirror.State, mirror.Pixels, ref mirror.MaskChanged,
+                            ref binding.AppliedSequence, ref ratTrapdoorReplay, RatBlendColors, RatBlendTexture,
+                            RatUpdateDust, RatHasCreatedRoom);
+                }
+                if (Time.unscaledTime < binding.SendAt) continue;
+                binding.SendAt = Time.unscaledTime + 0.1f;
+                RatTrapdoorPackets output = new RatTrapdoorPackets(this, binding);
+                if (IsClient)
+                    RatTrapdoorState.FlushClient(binding.Digs, binding.PendingGoop, ref binding.GoopPending, output);
+                else
+                    RatTrapdoorState.Publish(binding.Door, binding.State, binding.ChangedChunks, ref binding.MaskChanged,
+                        ref binding.SnapshotCursor, ref binding.SnapshotAt, RatBlendColors, RatCreatedRoom, output);
+            }
+        }
+
+        private void HandleRatTrapdoorState(RatTrapdoorMessage value)
+        {
+            RatTrapdoorMirror mirror;
+            if (!ratTrapdoorMirrors.TryGetValue(value.Id, out mirror))
+            {
+                mirror = new RatTrapdoorMirror();
+                ratTrapdoorMirrors.Add(value.Id, mirror);
+            }
+            RatTrapdoorState.Receive(value, ref mirror.State, mirror.ChunkSequences, mirror.Pixels, ref mirror.MaskChanged);
+        }
+
+        private void ClearRatTrapdoors()
+        {
+            ratTrapdoors.Clear();
+            ratTrapdoorMirrors.Clear();
+            ratTrapdoorReplay = null;
+            ratTrapdoorBlankContext.ClearTarget();
+        }
+
         private static bool IsEnvironmentDirection(byte direction)
         {
             return direction == (byte)DungeonData.Direction.NORTH

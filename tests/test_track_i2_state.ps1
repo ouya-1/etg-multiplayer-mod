@@ -9,12 +9,32 @@ $expected = [ordered]@{
 }
 $paths = foreach ($name in $expected.Keys) { "$PSScriptRoot/../src/Gameplay/Combat/EtgMultiplayer$name.cs" }
 $paths += "$PSScriptRoot/../src/Gameplay/Combat/EtgMultiplayerPlayerShotLifecycleCountersCore.cs"
+$paths += "$PSScriptRoot/../src/Diagnostics/EtgMultiplayerProfiler.cs"
 $index = New-TestInputIndex -SourceFiles $paths
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 function Member($kind, $name) {
     Get-TestMember -Index $index -Id ($kind + ':' + $owner + '.' + $name)
 }
 $parts = foreach ($name in $expected.Keys) {
+    if ($name -ceq 'CombatProfile') {
+        # W6 promoted this field-only box to the behavior owner, without adding a second state object.
+        $box = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CombatProfile'
+        $holder = Member F combatProfile
+        $labels = Get-TestMember -Index $index -Id 'F:EtgMultiplayer.CombatProfile.Names'
+        $storage = @($box.Node.Members.Where({ $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] }))
+        $instance = @($storage.Where({ $_.Modifiers.Text -cnotcontains 'static' }) | ForEach-Object ToString)
+        $layout = @(foreach ($item in 'double frameMs','double totalMs','double maxMs','long count','int peakFrame') {
+            $t,$n = $item.Split(' ')
+            "private readonly ${t}[] $n = new ${t}[(int)CombatProfilePart.Count];"
+        }) + 'private long markTicks;'
+        if ($instance.Count -ne $expected[$name] -or ($instance -join '|') -cne ($layout -join '|') -or
+            $storage.Count -ne $instance.Count + 1 -or $labels.Node.Modifiers.ToString() -cne 'private static readonly' -or
+            $labels.Node.Declaration.Type.ToString() -cne 'string[]' -or $box.Node.Modifiers.ToString() -cne 'internal sealed' -or
+            $holder.Source -cne 'private readonly CombatProfile combatProfile = new CombatProfile();' -or
+            [IO.Path]::GetFileName($box.Path) -cne 'EtgMultiplayerCombatProfile.cs' -or
+            [IO.Path]::GetFileName($holder.Path) -cne 'EtgMultiplayerProfiler.cs') { throw 'Invalid standalone CombatProfile state' }
+        continue
+    }
     $type = $name + 'State'
     $field = [char]::ToLowerInvariant($type[0]).ToString() + $type.Substring(1)
     $box = Member T $type

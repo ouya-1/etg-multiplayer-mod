@@ -27,43 +27,43 @@ namespace EtgMultiplayer
     //
     // 边界：不新增 Harmony 钩子、不新增消息/opcode（Revision 139 不变）、不改
     // src/EtgMultiplayerBeholsterCharge.cs（主树版本为权威）、不引用旁支 wip/84-scream2。
-    public partial class EtgMultiplayerPlugin
+    internal sealed class GlitchBeholsterVisuals
     {
-        private sealed class GlitchBeholsterTailState
+        // Borrow the live role and diagnostic identity; native calls precede their reads.
+        internal interface IReplica : IEtgDiagnosticsSink
         {
-            public int glitchBeholsterBodies;
-            public int glitchBeholsterRooms;
-            public int glitchBeholsterFailures;
-            public int glitchBeholsterLogged;
+            bool IsClient { get; }
+            ushort WireId { get; }
+            string Guid { get; }
         }
 
-        private readonly GlitchBeholsterTailState glitchBeholsterTailState = new GlitchBeholsterTailState();
+        private int glitchBeholsterBodies;
+        private int glitchBeholsterRooms;
+        private int glitchBeholsterFailures;
+        private int glitchBeholsterLogged;
 
         // 由复制体创建尾部调用：src/EtgMultiplayerMod.cs:2563（RestoreReplicaNativeVisuals 之后 1 行；
         // #93 合入 0522972 后由 sisyphus 放行，离线门报 call-site=wired；上下文见 PREREG §4.3）。
-        private void RestoreReplicaGlitchBeholsterVisuals(EnemyState state)
+        internal void Restore<T>(AIActor actor, T replica) where T : struct, IReplica
         {
-            if (!IsClient) return;
-            if (state == null || state.actor == null) return;
-            AIActor actor = state.actor;
             try
             {
                 // 原生门禁是"这一具是不是 Beholster"+"房间名是不是 DoubleBeholsterRoom01"（:70-71）。
                 BeholsterController controller = actor.GetComponent<BeholsterController>();
                 RoomHandler room = controller == null ? null : ReplicaRoomForGlitch(actor);
                 string roomName = room == null || room.area == null ? null : room.area.PrototypeRoomName;
-                if (!GlitchBeholsterRules.ShouldApply(IsClient, controller != null, roomName)) return;
+                if (!GlitchBeholsterRules.ShouldApply(replica.IsClient, controller != null, roomName)) return;
 
                 tk2dBaseSprite sprite = actor.sprite;
                 if (sprite == null || sprite.renderer == null)
                 {
-                    NoteGlitchBeholsterSkipped(state, "sprite");
+                    NoteGlitchBeholsterSkipped(replica, "sprite");
                     return;
                 }
                 Shader shader = ShaderCache.Acquire(GlitchBeholsterRules.ShaderName);
                 if (shader == null)
                 {
-                    NoteGlitchBeholsterSkipped(state, "shader");
+                    NoteGlitchBeholsterSkipped(replica, "shader");
                     return;
                 }
 
@@ -77,7 +77,7 @@ namespace EtgMultiplayer
                 Material material = sprite.renderer.material;
                 if (material == null)
                 {
-                    NoteGlitchBeholsterSkipped(state, "material");
+                    NoteGlitchBeholsterSkipped(replica, "material");
                     return;
                 }
                 material.shader = shader;
@@ -90,31 +90,31 @@ namespace EtgMultiplayer
                 if (manager != null && manager.Dungeon != null && !manager.Dungeon.IsGlitchDungeon)
                 {
                     manager.Dungeon.IsGlitchDungeon = true;
-                    glitchBeholsterTailState.glitchBeholsterRooms++;
+                    glitchBeholsterRooms++;
                 }
 
-                glitchBeholsterTailState.glitchBeholsterBodies++;
-                if (glitchBeholsterTailState.glitchBeholsterLogged < 8)
+                glitchBeholsterBodies++;
+                if (glitchBeholsterLogged < 8)
                 {
-                    glitchBeholsterTailState.glitchBeholsterLogged++;
-                    LogBoth("glitch beholster replica material id=" + state.wireId + " guid=" + state.guid
+                    glitchBeholsterLogged++;
+                    replica.LogBoth("glitch beholster replica material id=" + replica.WireId + " guid=" + replica.Guid
                         + " sprite=" + sprite.name + " shader=" + shader.name);
                 }
             }
             catch (Exception e)
             {
-                NoteGlitchBeholsterSkipped(state, e.GetType().Name + " " + e.Message);
+                NoteGlitchBeholsterSkipped(replica, e.GetType().Name + " " + e.Message);
             }
         }
 
-        private void NoteGlitchBeholsterSkipped(EnemyState state, string reason)
+        private void NoteGlitchBeholsterSkipped<T>(T replica, string reason) where T : struct, IReplica
         {
-            glitchBeholsterTailState.glitchBeholsterFailures++;
-            if (glitchBeholsterTailState.glitchBeholsterFailures <= 8)
+            glitchBeholsterFailures++;
+            if (glitchBeholsterFailures <= 8)
             {
-                LogBoth("glitch beholster replica visual skipped: " + reason
-                    + " id=" + (state == null ? 0 : state.wireId)
-                    + " guid=" + (state == null || state.guid == null ? "-" : state.guid));
+                replica.LogBoth("glitch beholster replica visual skipped: " + reason
+                    + " id=" + replica.WireId
+                    + " guid=" + (replica.Guid == null ? "-" : replica.Guid));
             }
         }
 

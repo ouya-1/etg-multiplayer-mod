@@ -35,6 +35,30 @@ namespace EtgMultiplayer
         private readonly EnemyTransmogrifyTracker enemyTransmogrifyTracker = new EnemyTransmogrifyTracker();
         private readonly HashSet<int> pendingTransmogrifiedIds = new HashSet<int>();
         private ClientTransmogrifyView clientTransmogrifyView;
+        private readonly GlitchBeholsterVisuals glitchBeholsterVisuals = new GlitchBeholsterVisuals();
+
+        private void RestoreReplicaGlitchBeholsterVisuals(EnemyState state)
+        {
+            if (!IsClient) return;
+            if (state == null || state.actor == null) return;
+            glitchBeholsterVisuals.Restore(state.actor, new GlitchBeholsterReplica(this, state));
+        }
+
+        // This value stays on the call stack; no per-body delegate or boxed view.
+        private struct GlitchBeholsterReplica : GlitchBeholsterVisuals.IReplica
+        {
+            private readonly EtgMultiplayerPlugin plugin;
+            private readonly EnemyState state;
+            internal GlitchBeholsterReplica(EtgMultiplayerPlugin plugin, EnemyState state)
+            {
+                this.plugin = plugin;
+                this.state = state;
+            }
+            public bool IsClient { get { return plugin.IsClient; } }
+            public ushort WireId { get { return state.wireId; } }
+            public string Guid { get { return state.guid; } }
+            public void LogBoth(string message) { plugin.LogBoth(message); }
+        }
 
         private void InstallEnemyTransmogrifyHooks(Harmony harmony)
         {

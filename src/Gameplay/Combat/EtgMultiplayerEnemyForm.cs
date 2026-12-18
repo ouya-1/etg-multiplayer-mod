@@ -48,8 +48,18 @@ namespace EtgMultiplayer
         }
 
         private readonly EnemyFormState enemyFormState = new EnemyFormState();
-        private sealed partial class EnemyFormDiagnosticBudgetCore
+        private readonly EnemyFormDiagnosticBudgetCore enemyFormDiagnosticBudget = new EnemyFormDiagnosticBudgetCore();
+        private sealed class EnemyFormDiagnosticBudgetCore
         {
+            private int enemyFormLogLines;
+
+            internal bool TryTakeApplyFailure()
+            {
+                if (enemyFormLogLines >= 8) return false;
+                enemyFormLogLines++;
+                return true;
+            }
+
             internal bool TryTakeSummary(EnemyFormState traffic)
             {
                 if (enemyFormLogLines >= 16) return false;
@@ -507,6 +517,125 @@ namespace EtgMultiplayer
                     LogBoth("enemy form apply failed id=" + record.id + " " + error.Message);
                 }
             }
+        }
+
+        private const string KeybulletBlendShader = "Brave/LitBlendUber";
+        private static readonly int KeybulletVertexColor = Shader.PropertyToID("_VertexColor");
+
+        // 客机侧为每一具正在「消失中」的副本记的原材质，退回到非消失态时换回去。
+        internal sealed class KeybulletFade
+        {
+            public Shader originalShader;
+            public Material originalMaterial;
+            public bool applied;
+            public float originalAlpha = 1f;
+            public float lastWrittenAlpha;
+            public tk2dSprite shadow;
+            public float originalShadowAlpha = 1f;
+            public float lastWrittenShadowAlpha = 1f;
+            // 本分支动过 `usesOverrideMaterial` 前的值；只在正常退回时恢复。
+            public bool originalUsesOverride;
+            // 原生抬高 `HeightOffGround = 1f` 在 `!IsBlackPhantom` 守卫之外：黑幻影也要抬。
+            // 抬之前那一具自己的高度单独记，`heightRaised` 保证只存一次、只在真抬过时恢复。
+            public bool heightRaised;
+            public float originalHeight;
+            // 副本从产品表里消失后还要再看几拍才把这条记录丢掉（同一帧里 `obj=` 仍可能被采到）。
+            public int misses;
+            // 建记录时那一具本身。Unity 的 `GetInstanceID()` 会在对象销毁后被新对象复用：
+            // 只看 id 的话，旧记录会被「新副本拿到同一 id」判成还活着。按引用比，不复用判断。
+            public AIActor actor;
+        }
+
+        private readonly KeybulletFadePresentation keybulletFadePresentation =
+            new KeybulletFadePresentation(KeybulletBlendShader, KeybulletVertexColor);
+
+        private readonly System.Collections.Generic.Dictionary<int, KeybulletFade> keybulletFades =
+            new System.Collections.Generic.Dictionary<int, KeybulletFade>();
+
+        // `record.state == 3` 就是 `KeybulletFleeBehavior.State.Disappearing`（线上契约见
+        // `EnemyFormWire.AdapterKeybullet`）。其余状态一律视为「不在消失中」。
+        private void ApplyKeybulletFade(AIActor actor, byte adapter, byte state)
+        {
+            if (actor == null || actor.sprite == null || actor.sprite.renderer == null) return;
+            int id = 0;
+            try { id = actor.GetInstanceID(); } catch (Exception) { return; }
+            bool disappearing = adapter == EnemyFormWire.AdapterKeybullet && state == 3;
+            KeybulletFade fade;
+            if (!keybulletFades.TryGetValue(id, out fade) || fade == null || !ReferenceEquals(fade.actor, actor))
+            {
+                if (!disappearing) return;
+                // id 已被另一具复用：旧记录（连同它记着的原材质）对新副本没有意义，换一条新的。
+                fade = new KeybulletFade();
+                fade.actor = actor;
+                keybulletFades[id] = fade;
+            }
+            try
+            {
+                keybulletFadePresentation.Apply(actor, disappearing, fade);
+            }
+            catch (Exception error)
+            {
+                if (enemyFormDiagnosticBudget.TryTakeApplyFailure())
+                {
+                    LogBoth("keybullet fade apply failed id=" + id + " " + error.GetType().Name + ":" + error.Message);
+                }
+            }
+        }
+
+        // 每帧推进淡出（`ApplyEnemyForm` 只在收到记录时跑一次；alpha 是连续的），顺手回收已经不在
+        // 产品表里的条目。
+        //
+        // 存活判定用**引用**而不是实例 id：Unity 的 `GetInstanceID()` 会在对象销毁后被新对象复用，
+        // 只看 id 会把旧记录判成还活着、进而把这套淡出施加到一具无关的新副本上（核验 R-B 提过）。
+        private void TickKeybulletFades()
+        {
+            if (keybulletFades.Count == 0) return;
+            // 现存副本先收成一张 id→actor 表：回收是每条记录每帧判一次，逐条遍历 `enemyStates`
+            // 会变成 O(记录数 × 敌人数)。
+            keybulletFadeActor.Clear();
+            foreach (System.Collections.Generic.KeyValuePair<int, EnemyState> pair in enemyStates)
+            {
+                EnemyState state = pair.Value;
+                if (state == null || state.actor == null) continue;
+                int liveId = 0;
+                try { liveId = state.actor.GetInstanceID(); }
+                catch (Exception) { continue; }
+                keybulletFadeActor[liveId] = state.actor;
+            }
+            keybulletFadeScratch.Clear();
+            foreach (System.Collections.Generic.KeyValuePair<int, KeybulletFade> pair in keybulletFades)
+                keybulletFadeScratch.Add(pair.Key);
+            for (int i = 0; i < keybulletFadeScratch.Count; i++)
+            {
+                int id = keybulletFadeScratch[i];
+                KeybulletFade fade = keybulletFades[id];
+                if (fade == null) continue;
+                AIActor live = null;
+                keybulletFadeActor.TryGetValue(id, out live);
+                if (live == null || !ReferenceEquals(live, fade.actor))
+                {
+                    // 副本已经不在产品表里（或者这个 id 已经被另一具拿走）：连续两拍如此才丢掉
+                    // （同一帧里 `obj=` 仍可能被采到；换层时也可能有一拍的空窗）。
+                    if (++fade.misses >= 2) keybulletFades.Remove(id);
+                    continue;
+                }
+                fade.misses = 0;
+                if (!fade.applied) continue;
+                ApplyKeybulletFade(live, EnemyFormWire.AdapterKeybullet, (byte)3);
+            }
+        }
+
+        private readonly System.Collections.Generic.Dictionary<int, AIActor> keybulletFadeActor =
+            new System.Collections.Generic.Dictionary<int, AIActor>();
+
+        private readonly System.Collections.Generic.List<int> keybulletFadeScratch =
+            new System.Collections.Generic.List<int>();
+
+        private void ClearKeybulletFades()
+        {
+            keybulletFades.Clear();
+            keybulletFadeScratch.Clear();
+            keybulletFadeActor.Clear();
         }
 
         private void ApplyDisplacerVisual(AIActor actor, EnemyFormWire.Record record)

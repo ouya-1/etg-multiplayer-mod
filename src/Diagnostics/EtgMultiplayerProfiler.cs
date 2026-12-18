@@ -1022,6 +1022,26 @@ namespace EtgMultiplayer
         private const int GhostProfileCorpseAndMisc = 4;
         private static readonly string[] GhostProfileNames = { "players", "companions", "enemies", "enemyStatus", "corpseMisc" };
 
+        private readonly CombatProfile combatProfile = new CombatProfile();
+        // Read Unity's frame number only on a new peak, without allocating at each mark.
+        private static readonly Func<int> CombatProfileFrameNumber = delegate { return Time.frameCount; };
+
+        private void ProfileCombatBegin()
+        {
+            if (profileEnabled) combatProfile.Begin(profileClock.ElapsedTicks);
+        }
+
+        private void ProfileCombatMark(CombatProfilePart part)
+        {
+            if (profileEnabled)
+                combatProfile.Mark(part, profileClock.ElapsedTicks, Stopwatch.Frequency, CombatProfileFrameNumber);
+        }
+
+        private void ClearCombatProfileFrame() { combatProfile.ClearFrame(); }
+        private string CombatProfileFrameDetails() { return combatProfile.FrameDetails(); }
+        private void ReportCombatProfile() { combatProfile.Report(verboseLogs || perfReportAlways, this); }
+        private void ResetCombatProfileWindow() { combatProfile.ResetWindow(); }
+
         private long ProfileGhostBegin()
         {
             return profileEnabled ? profileClock.ElapsedTicks : 0L;

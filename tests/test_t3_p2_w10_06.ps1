@@ -7,7 +7,7 @@ Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 $trap = [IO.Path]::GetFullPath((Join-Path $src 'Gameplay/Combat/EtgMultiplayerRatTrapdoor.cs'))
-$state = Join-Path $src 'Gameplay/Combat/EtgMultiplayerRatTrapdoorState.cs'
+$state = Join-Path $src 'World/EtgMultiplayerEnvironmentReplayViews.cs'
 $wire = Join-Path $src 'Networking/EtgMultiplayerRatTrapdoorWire.cs'
 $field = 'ratTrapdoorBlank'
 $core = 'RatTrapdoorBlankContextCore'

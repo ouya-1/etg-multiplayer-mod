@@ -16,7 +16,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 public static class W805 {
  const string C="WorldReplayOriginContextCore",H="worldReplayOrigin",A="currentEnvelopeBinding";
  static string[] raw={"remoteBlankTable","activeBlankTable","envelopeOrigin"};
- public static string Core,Owner,Alias,Iter,Flip,Queue,Tick,Work;
+ public static string Core,Owner,Alias,Iter,Flip,Queue,Tick,ReceiveOwner;
  public static int Sites,Reads; public static readonly HashSet<string> Readers=new HashSet<string>();
  static void Need(bool b,string s){if(!b)throw new Exception(s);}
  static string T(SyntaxNode n){return string.Concat(n.DescendantTokens().Select(t=>t.Text));}
@@ -57,7 +57,7 @@ public static class W805 {
    }
    foreach(var c in root.DescendantNodes().OfType<ClassDeclarationSyntax>()){
      if(c.Identifier.ValueText==C){Need(Core==null && c.Modifiers.Any(SyntaxKind.PrivateKeyword) && c.Modifiers.Any(SyntaxKind.SealedKeyword),"core");Core=c.ToString();}
-     if(c.Identifier.ValueText=="RecoveryReceiveWork")Work=c.ToString();
+     foreach(var f in c.Members.OfType<FieldDeclarationSyntax>()) if(f.Declaration.Variables.Any(v=>v.Identifier.ValueText=="recoveryReceiveQueue")) {Need(ReceiveOwner==null,"recovery owner");ReceiveOwner=f.ToString();}
    }
    foreach(var m in root.DescendantNodes().OfType<MethodDeclarationSyntax>()){
      switch(m.Identifier.ValueText){
@@ -78,7 +78,8 @@ foreach($bad in 'p.currentEnvelopeBinding=1;','F(out p.currentEnvelopeBinding);'
  catch{if($_.Exception.ToString() -notmatch 'outside raw|owner escape'){throw};$neg++}
 }
 if($neg -ne 5){throw 'negative controls accepted'}
-$model='using System;using System.Collections;using System.Collections.Generic;public class W805Runtime{'+[W805]::Core+[W805]::Owner+[W805]::Alias+[W805]::Iter+[W805]::Flip+[W805]::Work+[W805]::Queue+[W805]::Tick+@'
+$receiveSource=[IO.File]::ReadAllText((Join-Path $root 'src/Session/EtgMultiplayerRecoveryReceive.cs'))
+$model='using System.Collections;using EtgMultiplayer;'+$receiveSource+'public class W805Runtime{'+[W805]::Core+[W805]::Owner+[W805]::Alias+[W805]::Iter+[W805]::Flip+[W805]::ReceiveOwner+[W805]::Queue+[W805]::Tick+@'
  class Vector2{} static class DungeonData{public enum Direction{X,Y}}
  class FlippableCover{public bool IsFlipped;public DungeonData.Direction DirectionFlipped; public object specRigidbody=new object();public Action during;
    public void ForceSetFlipper(object p){}public void Flip(DungeonData.Direction d){during();IsFlipped=true;DirectionFlipped=d;}}
@@ -86,9 +87,9 @@ $model='using System;using System.Collections;using System.Collections.Generic;p
  class Scope{public bool replayingTableFlip; public Scope replayQueue {get{return this;}} public void BeginTableReplay(){replayingTableFlip=true;}public void EndTableReplay(bool b){replayingTableFlip=b;}}
  Scope environmentState=new Scope(); bool remote=true;bool IsRemoteBlankTable(FlippableCover t){return remote;}
  void MoveTableToWorldPosition(FlippableCover t,Vector2 p){}void ReindexTableAfterMove(FlippableCover t){}void EnvironmentLogThrottled(string k,string msg){}
- class PeerHandle{}class Peer{public uint originBinding;}Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
- Queue<RecoveryReceiveWork> recoveryReceiveQueue=new Queue<RecoveryReceiveWork>();bool sessionStarted=true,IsClient;Guid wireSessionId;uint sessionEpoch;int myFloor,hostFloorCounter;PeerHandle manualPeer;
- static class WireProtocol{public const int ScopeFloor=2;public static int ScopeOf(int b){return 0;}}
+ class Peer{public uint originBinding;}Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
+ bool sessionStarted=true,IsClient;Guid wireSessionId;uint sessionEpoch;int myFloor,hostFloorCounter;PeerHandle manualPeer;
+
  const byte MsgNpcTradeRequest=1,MsgNpcTradeReply=2;static class CrestOfferingWire{public const byte Message=3;}static class NpcOxSourceWire{public const byte Message=4;}
  Action handled;void ProcessReceivedNpcTradeRequest(byte[] p,PeerHandle s){handled();}void ProcessReceivedNpcTradeReply(byte[] p){handled();}void ProcessReceivedCrestOffering(byte[] p,PeerHandle s){handled();}void ProcessReceivedNpcOxSource(byte[] p){handled();}
  static int checks;static void Ok(bool b){if(!b)throw new Exception("runtime check "+checks);checks++;}
@@ -115,6 +116,7 @@ $model='using System;using System.Collections;using System.Collections.Generic;p
    return checks;
  }
 }
+namespace EtgMultiplayer { internal struct PeerHandle{} internal static class WireProtocol{public const int ScopeFloor=2;public static int ScopeOf(int b){return 0;}} }
 '@
 Add-Type -TypeDefinition $model -CompilerOptions '/langversion:5','/nowarn:0649,0414'
 $n=[W805Runtime]::Verify()

@@ -1,151 +1,151 @@
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    using PacketEntry = EtgMultiplayerPlugin.PacketEntry;
+    using Port = EtgMultiplayerPlugin.PlayerPacketAccess;
+
+    internal static class PacketPlayer
     {
-        private static class PacketPlayer
+        internal static bool TryValidate(byte[] data, int offset, int length, byte opcode,
+            PacketEntry entry, out bool valid)
         {
-            internal static bool TryValidate(byte[] data, int offset, int length, byte opcode,
-                PacketEntry entry, out bool valid)
+            switch (opcode)
             {
-                switch (opcode)
-                {
-                    case MsgPlayerState:
-                        RoomFootprint footprint;
-                        valid = length == PlayerStatePacketSize && data[offset + WeaponFooterOffset] == ProtocolRevision
-                            && RoomFootprintWire.TryReadAt(data, offset, length, out footprint);
-                        return true;
-                    case WireProtocol.MsgPlayerPoseBatch:
-                        // Slice and Shape copy even an exact array, but never beyond the inner budget.
-                        valid = entry == PacketEntry.Whole
-                            ? ValidatePlayerPoseBatchPacket(data)
-                            : length <= WireProtocol.MaxInnerPayload
-                                && ValidatePlayerPoseBatchPacket(CompletePacketScratch.Copy(data, offset, length));
-                        return true;
-                    case MsgWeaponDescriptor:
-                        valid = length == WeaponDescriptorSize && data[offset + 6] == ProtocolRevision
-                            && (data[offset + 7] == WeaponDescriptorKindGun || data[offset + 7] == WeaponDescriptorKindEmpty);
-                        return true;
-                    case MsgWeaponDescriptorRequest:
-                        valid = length == 12 && data[offset + 6] == ProtocolRevision && data[offset + 7] == 1;
-                        return true;
-                    case MsgRunStats:
-                        valid = IsCompleteRunStatsPacket(length, data[offset + 6], data[offset + 7]);
-                        return true;
-                    case MsgPlayerDownwellAfterImageEvent:
-                    case MsgPlayerDownwellAfterImageState:
-                        valid = PlayerDownwellAfterImageWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case CompanionPetWire.Message:
-                        valid = CompanionPetWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MsgPlayerBattleStandardState:
-                        valid = PlayerBattleStandardWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MsgPlayerCosmic:
-                        valid = PlayerCosmicWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MsgPlayerRageFaceState:
-                    case MsgPlayerRageFaceEvent:
-                        valid = PlayerRageFaceWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MsgPlayerJetpackState:
-                        valid = PlayerJetpackWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MsgGunLightState:
-                        valid = GunLightWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MsgTalkingGunState:
-                        valid = TalkingGunWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MsgVitalsReport:
-                        valid = IsCompleteVitals0x34Packet(length);
-                        return true;
-                    case MsgVitalsSnapshot:
-                        valid = IsCompleteVitals0x35Packet(length, data[offset + 6]);
-                        return true;
-                    case MsgCoopLife:
-                        valid = data[offset + 6] == 4 && length == 16 + 4 * CoopLifeRecordSize;
-                        return true;
-                    case MsgRescuePulse:
-                        valid = length == PacketSize;
-                        return true;
-                    case PlayerCheeseWire.Message:
-                        valid = PlayerCheeseWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case PlayerCardboardWire.Message:
-                        valid = PlayerCardboardWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MsgPlayerCigaretteState:
-                    case MsgPlayerCigaretteEvent:
-                        valid = PlayerCigaretteWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MsgPlayerViewport:
-                        valid = IsCompletePlayerViewportSlice(PacketInput.Slice(data, offset, length));
-                        return true;
-                    case MsgSpectrePhase:
-                        valid = IsCompleteSpectrePhasePacket(length, data[offset + 7]);
-                        return true;
-                    case MsgPlayerName:
-                        valid = Instance != null && IsCompletePlayerNamePacketSlice(PacketInput.Slice(data, offset, length));
-                        return true;
-                    case PlayerStatsWire.MsgPlayerStats:
-                    case PlayerStatsWire.MsgPlayerStatsSnapshot:
-                        valid = PlayerStatsWire.ValidateRange(data, offset, length, opcode, ProtocolRevision);
-                        return true;
-                    case CompanionsWire.MsgState:
-                        valid = CompanionsWire.IsStateShapeSlice(PacketInput.Slice(data, offset, length), ProtocolRevision);
-                        return true;
-                    case CompanionsWire.MsgEnds:
-                        valid = CompanionsWire.IsEndsShapeSlice(PacketInput.Slice(data, offset, length), ProtocolRevision);
-                        return true;
-                    case PlayerImpactAudioWire.Message:
-                        valid = PlayerImpactAudioWire.Validate(data, offset, length, ProtocolRevision);
-                        return true;
-                    case PlayerBurnBurstWire.Message:
-                        valid = PlayerBurnBurstWire.ValidateRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case PlayerItemPoofWire.Message:
-                        valid = PlayerItemPoofWire.ValidateRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MsgSuperhotState:
-                    case MsgSuperhotReport:
-                        valid = IsCompleteSuperhotPacket(data, offset, length, opcode);
-                        return true;
-                    case ScarfMeshWire.Message:
-                        valid = ScarfMeshWire.ValidateRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case PlayerDustWire.Message:
-                        valid = PlayerDustWire.ValidRange(data, offset, length, ProtocolRevision);
-                        return true;
-                    case MsgPlayerArmorDrop:
-                        valid = PlayerArmorDropWire.ValidSlice(PacketInput.Slice(data, offset, length), ProtocolRevision);
-                        return true;
-                    case MsgHuntProgress:
-                    case MsgHuntProgressAck:
-                        valid = HuntProgressPacketValidSlice(PacketInput.Slice(data, offset, length));
-                        return true;
-                    case MsgEnemyKillProgress:
-                    case MsgEnemyKillProgressAck:
-                        valid = EnemyKillProgressPacketValidSlice(PacketInput.Slice(data, offset, length));
-                        return true;
-                    case MsgBossFlagProgress:
-                    case MsgBossFlagProgressAck:
-                        valid = BossFlagProgressPacketValidSlice(PacketInput.Slice(data, offset, length));
-                        return true;
-                    case GunSoulResetWire.Message:
-                        valid = GunSoulResetWire.IsCompleteSlice(PacketInput.Slice(data, offset, length), ProtocolRevision);
-                        return true;
-                    case GunSoulResetWire.AckMessage:
-                        valid = length == 12 && data[offset + 7] == ProtocolRevision
-                            && data[offset + 5] >= 1 && data[offset + 5] <= 4;
-                        return true;
-                    case GunSoulResetWire.BonfireMessage:
-                        valid = length == 16 && data[offset + 7] == ProtocolRevision;
-                        return true;
-                    default:
-                        valid = false;
-                        return false;
-                }
+                case Port.MsgPlayerState:
+                    RoomFootprint footprint;
+                    valid = length == Port.PlayerStatePacketSize && data[offset + Port.WeaponFooterOffset] == WireProtocol.Revision
+                        && RoomFootprintWire.TryReadAt(data, offset, length, out footprint);
+                    return true;
+                case WireProtocol.MsgPlayerPoseBatch:
+                    // Slice and Shape copy even an exact array, but never beyond the inner budget.
+                    valid = entry == PacketEntry.Whole
+                        ? Port.PoseBatch(data)
+                        : length <= WireProtocol.MaxInnerPayload
+                            && Port.PoseBatchSlice(data, offset, length);
+                    return true;
+                case Port.MsgWeaponDescriptor:
+                    valid = length == EtgMultiplayerPlugin.WeaponDescriptorSize && data[offset + 6] == WireProtocol.Revision
+                        && (data[offset + 7] == EtgMultiplayerPlugin.WeaponDescriptorKindGun || data[offset + 7] == EtgMultiplayerPlugin.WeaponDescriptorKindEmpty);
+                    return true;
+                case Port.MsgWeaponDescriptorRequest:
+                    valid = length == 12 && data[offset + 6] == WireProtocol.Revision && data[offset + 7] == 1;
+                    return true;
+                case Port.MsgRunStats:
+                    valid = EtgMultiplayerPlugin.IsCompleteRunStatsPacket(length, data[offset + 6], data[offset + 7]);
+                    return true;
+                case PlayerDownwellAfterImageWire.EventMessage:
+                case PlayerDownwellAfterImageWire.StateMessage:
+                    valid = PlayerDownwellAfterImageWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case CompanionPetWire.Message:
+                    valid = CompanionPetWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case PlayerBattleStandardWire.Message:
+                    valid = PlayerBattleStandardWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case PlayerCosmicWire.Message:
+                    valid = PlayerCosmicWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case PlayerRageFaceWire.StateMessage:
+                case PlayerRageFaceWire.EventMessage:
+                    valid = PlayerRageFaceWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case PlayerJetpackWire.Message:
+                    valid = PlayerJetpackWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case GunLightWire.Message:
+                    valid = GunLightWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case TalkingGunWire.StateMessage:
+                    valid = TalkingGunWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case Port.MsgVitalsReport:
+                    valid = EtgMultiplayerPlugin.IsCompleteVitals0x34Packet(length);
+                    return true;
+                case Port.MsgVitalsSnapshot:
+                    valid = EtgMultiplayerPlugin.IsCompleteVitals0x35Packet(length, data[offset + 6]);
+                    return true;
+                case Port.MsgCoopLife:
+                    valid = data[offset + 6] == 4 && length == 16 + 4 * Port.CoopLifeRecordSize;
+                    return true;
+                case Port.MsgRescuePulse:
+                    valid = length == Port.PacketSize;
+                    return true;
+                case PlayerCheeseWire.Message:
+                    valid = PlayerCheeseWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case PlayerCardboardWire.Message:
+                    valid = PlayerCardboardWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case PlayerCigaretteWire.StateMessage:
+                case PlayerCigaretteWire.EventMessage:
+                    valid = PlayerCigaretteWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case Port.MsgPlayerViewport:
+                    valid = Port.Viewport(new PacketSlice(data, offset, length));
+                    return true;
+                case Port.MsgSpectrePhase:
+                    valid = EtgMultiplayerPlugin.IsCompleteSpectrePhasePacket(length, data[offset + 7]);
+                    return true;
+                case Port.MsgPlayerName:
+                    valid = Port.Name(data, offset, length);
+                    return true;
+                case PlayerStatsWire.MsgPlayerStats:
+                case PlayerStatsWire.MsgPlayerStatsSnapshot:
+                    valid = PlayerStatsWire.ValidateRange(data, offset, length, opcode, WireProtocol.Revision);
+                    return true;
+                case CompanionsWire.MsgState:
+                    valid = CompanionsWire.IsStateShapeSlice(new PacketSlice(data, offset, length), WireProtocol.Revision);
+                    return true;
+                case CompanionsWire.MsgEnds:
+                    valid = CompanionsWire.IsEndsShapeSlice(new PacketSlice(data, offset, length), WireProtocol.Revision);
+                    return true;
+                case PlayerImpactAudioWire.Message:
+                    valid = PlayerImpactAudioWire.Validate(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case PlayerBurnBurstWire.Message:
+                    valid = PlayerBurnBurstWire.ValidateRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case PlayerItemPoofWire.Message:
+                    valid = PlayerItemPoofWire.ValidateRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case Port.MsgSuperhotState:
+                case Port.MsgSuperhotReport:
+                    valid = EtgMultiplayerPlugin.IsCompleteSuperhotPacket(data, offset, length, opcode);
+                    return true;
+                case ScarfMeshWire.Message:
+                    valid = ScarfMeshWire.ValidateRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case PlayerDustWire.Message:
+                    valid = PlayerDustWire.ValidRange(data, offset, length, WireProtocol.Revision);
+                    return true;
+                case PlayerArmorDropWire.Message:
+                    valid = PlayerArmorDropWire.ValidSlice(new PacketSlice(data, offset, length), WireProtocol.Revision);
+                    return true;
+                case Port.MsgHuntProgress:
+                case Port.MsgHuntProgressAck:
+                    valid = Port.HuntProgress(new PacketSlice(data, offset, length));
+                    return true;
+                case Port.MsgEnemyKillProgress:
+                case Port.MsgEnemyKillProgressAck:
+                    valid = Port.EnemyKillProgress(new PacketSlice(data, offset, length));
+                    return true;
+                case Port.MsgBossFlagProgress:
+                case Port.MsgBossFlagProgressAck:
+                    valid = Port.BossFlagProgress(new PacketSlice(data, offset, length));
+                    return true;
+                case GunSoulResetWire.Message:
+                    valid = GunSoulResetWire.IsCompleteSlice(new PacketSlice(data, offset, length), WireProtocol.Revision);
+                    return true;
+                case GunSoulResetWire.AckMessage:
+                    valid = length == 12 && data[offset + 7] == WireProtocol.Revision
+                        && data[offset + 5] >= 1 && data[offset + 5] <= 4;
+                    return true;
+                case GunSoulResetWire.BonfireMessage:
+                    valid = length == 16 && data[offset + 7] == WireProtocol.Revision;
+                    return true;
+                default:
+                    valid = false;
+                    return false;
             }
         }
     }

@@ -1,4 +1,5 @@
 #requires -Version 7
+param([switch]$MimicOnly)
 # Real persistent codec/controller, Unity bridge, World origin gate, charge sampler,
 # replay, draw and mesh code. Fixtures replace the game, roster and transport only.
 $ErrorActionPreference = 'Stop'
@@ -29,7 +30,7 @@ function Slice($s, $a, $b) {
 $protocol = [IO.File]::ReadAllText((Unit Protocol))
 $world = [IO.File]::ReadAllText((Unit World))
 $key = [IO.File]::ReadAllText((Unit BossChildrenWire))
-$units = foreach ($name in 'CompatPersistentVisual','CompatPersistentVisualUnity','BeholsterCharge','BeholsterChargeWire','ReplaySpriteMesh') { Unit $name }
+$units = foreach ($name in 'CompatPersistentVisual','CompatPersistentVisualUnity','BeholsterCharge','MimicIntro','CannonbalrogEyes','BeholsterChargeWire','ReplaySpriteMesh') { Unit $name }
 $code = @'
 using System;
 using System.Collections.Generic;
@@ -40,7 +41,7 @@ using C = EtgMultiplayer.BeholsterChargeWire;
 namespace HarmonyLib {
     public class Harmony { public void Patch(object m, HarmonyMethod postfix) {} }
     public class HarmonyMethod { public HarmonyMethod(Type t,string s) {} }
-    public class AccessTools { public static object Method(Type t,string s) { return null; } }
+    public class AccessTools { public static object Method(Type t,string s,Type[] parameters=null) { return null; } }
 }
 namespace UnityEngine {
     public class Object {
@@ -51,6 +52,7 @@ namespace UnityEngine {
         public byte r,g,b,a;
         public Color32(byte r,byte g,byte b,byte a) { this.r=r; this.g=g; this.b=b; this.a=a; }
     }
+    public struct Vector2 {}
     public struct Vector3 {
         public float x,y,z;
         public static Vector3 zero;
@@ -130,7 +132,8 @@ public class tk2dSpriteAnimationFrame { public tk2dSpriteCollectionData spriteCo
 public class tk2dSpriteAnimationClip { public tk2dSpriteAnimationFrame[] frames; }
 public class tk2dSpriteAnimator { public tk2dSpriteAnimator Library; public tk2dSpriteAnimationClip[] clips; }
 public class Health { public bool IsDead; }
-public class AIActor:MonoBehaviour { public object CompanionOwner; public bool IsGone; public Health healthHaver=new Health(); }
+public class AIAnimator:MonoBehaviour { public class NamedVFXPool { public string name; public VFXPool vfxPool; } public NamedVFXPool[] OtherVFX; public AIActor aiActor; }
+public class AIActor:MonoBehaviour { public string EnemyGuid; public AIAnimator aiAnimator; public object CompanionOwner; public bool IsGone; public Health healthHaver=new Health(); }
 public class BeholsterController:MonoBehaviour { public AIActor aiActor; public VFXPool chargeUpVfx,chargeDownVfx; }
 public class Single { public GameObject effect; }
 public class Group { public Single[] effects={new Single()}; }
@@ -166,9 +169,6 @@ public partial class EtgMultiplayerPlugin {
     bool CanCreateEnemyDummies(){return true;}
     bool IsEnemyTombstoned(int id){return tombstone;}
     bool TryFindEnemyActor(AIActor actor,out int id){id=5;return true;}
-    void TrackChargeCandidates(){}
-    static VFXPool MimicIntroPool(AIActor actor){return null;}
-    static VFXPool CannonbalrogEyePool(AIActor actor,byte kind){return null;}
     void LogBoth(string msg){}
     bool LocalVitalsReady(){return true;}
     Peer FindPeerBySlot(int s){Peer p;remotePlayers.TryGetValue(s,out p);return p;}
@@ -520,6 +520,63 @@ __WORLD__
         h.ClearBeholsterCharge();c.ClearBeholsterCharge();
         Check(h.chargeOwners.Count==0 && c.chargeReplay.Values.Count==0,"session cleanup");
     }
+    public static void RunMimicIntro() {
+        string[] guids={"d8d651e3484f471ba8a2daa4bf535ce6","abfb454340294a0992f4173d6e5898a8","2ebf8ef6728648089babb507dec4edb7"};
+        foreach(string g in guids) Check(MimicIntro.HasMimicIntro(new AIActor{EnemyGuid=g}),"GUID allowlist");
+        Check(!MimicIntro.HasMimicIntro(null) && !MimicIntro.HasMimicIntro(new AIActor{EnemyGuid=guids[0].ToUpperInvariant()}),"exact GUID/null");
+        var pool=Pool(1,new tk2dSpriteCollectionData());
+        var prefab=pool.effects[0].effects[0].effect;
+        prefab.name="VFX_Mimic_Intro_Muzzleflash";
+        var entry=new AIAnimator.NamedVFXPool{name="intro_shoot",vfxPool=pool};
+        var a=new AIActor{EnemyGuid=guids[0]};
+        Check(MimicIntro.MimicIntroPool(a)==null,"missing animator");
+        a.aiAnimator=new AIAnimator{aiActor=a};
+        Check(MimicIntro.MimicIntroPool(a)==null,"missing entries");
+        a.aiAnimator.OtherVFX=new[]{null,entry};
+        Check(ReferenceEquals(pool,MimicIntro.MimicIntroPool(a)),"exact prefab");
+        a.aiAnimator.OtherVFX=new[]{entry,entry};
+        Check(MimicIntro.MimicIntroPool(a)==null,"duplicate named entries");
+        a.aiAnimator.OtherVFX=new[]{entry};
+        entry.name="INTRO_SHOOT";Check(MimicIntro.MimicIntroPool(a)==null,"case-sensitive name");entry.name="intro_shoot";
+        prefab.name="other";Check(MimicIntro.MimicIntroPool(a)==null,"wrong asset");prefab.name="VFX_Mimic_Intro_Muzzleflash";
+        var sprite=prefab.component;prefab.AddComponent<tk2dBaseSprite>();
+        Check(MimicIntro.MimicIntroPool(a)==null,"not plain sprite");prefab.component=sprite;
+        var original=pool.effects;pool.effects=new[]{original[0],original[0]};
+        Check(MimicIntro.MimicIntroPool(a)==null,"multiple prefab groups");pool.effects=original;
+        var h=Side(false);var other=Side(false);var c=Side(true);
+        h.enemyStates[5]=new EnemyState{actor=a};
+        var cannon=new AIActor{EnemyGuid=CannonbalrogEyeGuid,aiAnimator=new AIAnimator{OtherVFX=new[]{new AIAnimator.NamedVFXPool{name="eyeflash",vfxPool=pool}}}};
+        h.enemyStates[11]=new EnemyState{actor=cannon};
+        h.RegisterChargeCandidate(5,h.enemyStates[5]);h.RegisterChargeCandidate(5,h.enemyStates[5]);
+        h.RegisterChargeCandidate(11,h.enemyStates[11]);h.RegisterChargeCandidate(7,new EnemyState{actor=new AIActor{EnemyGuid="other"}});
+        h.chargeCandidates.Add(98);h.chargeCandidates.Add(99);h.enemyStates[99]=new EnemyState();
+        h.TrackChargeCandidates();
+        Check(h.chargeCandidates.SetEquals(new[]{5,11}) && other.chargeCandidates.Count==0 && other.chargeOwners.Count==0,"dedup/skip/stale/per instance");
+        var owner=h.chargeOwners[5];
+        Check(ReferenceEquals(owner.mimicIntroPool,pool) && ReferenceEquals(h.chargeOwners[11].cannonEyeFlashPool,pool),"distinct candidate routes");
+        Check(ReferenceEquals(owner,h.TrackMimicIntroOwner(5,a)),"reuse");
+        var staleActor=new AIActor{EnemyGuid=guids[0]};
+        Check(h.TrackMimicIntroOwner(5,staleActor)==null && h.TrackMimicIntroOwner(-1,a)==null && h.TrackMimicIntroOwner(65536,a)==null,"binding and range");
+        c.enemyStates[5]=new EnemyState{actor=a};Check(c.TrackMimicIntroOwner(5,a)==null,"no client capture");
+        h.enemyStates[5].floor++;Check(h.TrackMimicIntroOwner(5,a)==null,"floor gate");h.enemyStates[5].floor--;
+        h.tombstone=true;Check(h.TrackMimicIntroOwner(5,a)==null,"tombstone gate");h.tombstone=false;
+        a.IsGone=true;Check(h.TrackMimicIntroOwner(5,a)==null,"gone gate");a.IsGone=false;
+        a.healthHaver.IsDead=true;Check(h.TrackMimicIntroOwner(5,a)==null,"death gate");a.healthHaver.IsDead=false;
+        a.CompanionOwner=new object();Check(h.TrackMimicIntroOwner(5,a)==null,"companion gate");a.CompanionOwner=null;
+        Instance=h;CannonbalrogEyePostfix(a.aiAnimator,"intro_shoot");
+        Check(h.last!=null && h.last[4]==0xB2 && h.last[26]==C.MimicIntro && BitConverter.ToUInt16(h.last,12)==5,"hook -> native completed observation -> wire");
+        uint oldId=BitConverter.ToUInt32(h.last,16);CannonbalrogEyePostfix(a.aiAnimator,"intro_shoot");
+        Check(oldId!=BitConverter.ToUInt32(h.last,16) && h.sends==2,"new generation for reused source");
+        var beforeId=owner.nextId;var beforeAt=owner.visibleAt;entry.vfxPool=null;
+        var rebound=h.TrackMimicIntroOwner(5,a);
+        Check(!ReferenceEquals(owner,rebound) && rebound.nextId==beforeId && rebound.visibleAt==beforeAt && rebound.mimicIntroPool==null,"rebind preserves counters even with lost pool");
+        h.enemyStates[8]=new EnemyState{actor=a};Check(h.TrackMimicIntroOwner(8,a)==null,"new owner without pool denied");
+        entry.vfxPool=pool;
+        while(h.chargeOwners.Count<C.MaxOwners)h.chargeOwners[100+h.chargeOwners.Count]=new ChargeOwner();
+        Check(h.TrackMimicIntroOwner(8,a)==null && h.TrackMimicIntroOwner(5,a)!=null,"capacity only forbids new owner");
+        h.ClearBeholsterCharge();Check(h.chargeCandidates.Count==0 && h.chargeOwners.Count==0,"cleanup");
+        Console.WriteLine("T3 P3 W6-07: checks={0} failures=0 nativeUnityExecution=false",checks);
+    }
     public static void Run() {
         Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403
             && WireProtocol.MaxInnerPayload==1164 && W.MaxPages==11,"limits");
@@ -548,7 +605,7 @@ try {
     Plain $dll
     $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
     $type = $assembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin', $true)
-    $type::Run()
+    if ($MimicOnly) { $type::RunMimicIntro() } else { $type::Run() }
 } finally {
     $env:TEMP, $env:TMP = $temp, $tmp
     Plain $dir

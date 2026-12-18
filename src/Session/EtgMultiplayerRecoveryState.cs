@@ -257,6 +257,30 @@ namespace EtgMultiplayer
                     "Invalid recovery stat modifier.");
         }
 
+        private static byte[] EncodeRecoveryPickupState(PickupState state, RecoveryPickupRefs refs)
+        {
+            if (refs == null || state == null) return EncodePickupState(state);
+            int gun;
+            Type layout;
+            RequireRecovery(TryMetronomeGun(state, out gun, out layout), "Invalid saved Metronome gun link.");
+            gun = RecoveryPickupStateCodec.WriteGunId(gun, refs);
+            byte[] bytes = EncodePickupStateCore(state, null, refs.StoreId, gun);
+            RecoveryPickupStateCodec.MarkExternalGun(bytes, layout, gun);
+            return bytes;
+        }
+
+        private static PickupState DecodeRecoveryPickupState(byte[] bytes, RecoveryPickupRefs refs)
+        {
+            PickupState state = DecodePickupStateCore(bytes, 0, bytes.Length, null, refs != null);
+            if (refs == null || state == null) return state;
+            RecoveryPickupStateCodec.ReadPickupIds(refs, ref state.pickupId, state.kind, state.mergedGunIds);
+            int gun;
+            Type layout;
+            RequireRecovery(TryMetronomeGun(state, out gun, out layout), "Invalid saved Metronome gun link.");
+            RecoveryPickupStateCodec.ReadGunLink(refs, state.extra, bytes[3], layout, gun);
+            return state;
+        }
+
         private static void WriteRecoveryEquipment(BinaryWriter writer, List<RecoveryEquipment> items, byte kind, RecoveryPickupRefs refs = null)
         {
             writer.Write((ushort)items.Count);

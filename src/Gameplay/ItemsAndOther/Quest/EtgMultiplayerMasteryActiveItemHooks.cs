@@ -290,5 +290,57 @@ namespace EtgMultiplayer
                     finalizer: new HarmonyMethod(hooks, "ClientLocalGunDepletionChestOpenFinalizer"));
             }
         }
+
+        private const byte ShopStealableOnTrapAction = 0xB5;
+        private const byte ShopStealableOffTrapAction = 0xB4;
+        private readonly ShopStealableCore shopStealable = new ShopStealableCore(ShopStealableTrapId);
+
+        private static int ShopStealableTrapId(BaseShopController shop)
+        {
+            return EnvironmentId(EnvironmentTrap, shop);
+        }
+
+        private static void PublishShopStealableUpdate(EtgMultiplayerPlugin plugin, BaseShopController shop)
+        {
+            if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted || shop == null) return;
+            plugin.shopStealable.EnterFloor(plugin.hostFloorCounter);
+            int id = ShopStealableTrapId(shop);
+            if (id <= 0) return;
+            bool stealable = shop.IsCapableOfBeingStolenFrom;
+            if (!plugin.shopStealable.TryRecordChange(id, stealable)) return;
+            byte action = stealable ? ShopStealableOnTrapAction : ShopStealableOffTrapAction;
+            EnvironmentState state;
+            if (!plugin.environmentState.environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = shop.transform.position };
+                plugin.environmentState.environmentStates[id] = state;
+            }
+            state.kind = EnvironmentTrap;
+            state.position = shop.transform.position;
+            state.switchDirection = action;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            plugin.PublishEnvironmentState(state, EnvironmentTriggered, action);
+        }
+
+        private static bool ReplayShopStealableTrap(EtgMultiplayerPlugin plugin, byte[] packet, ref bool result)
+        {
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                || packet == null || packet.Length < EnvironmentPacketSize || packet[25] != EnvironmentTrap)
+                return true;
+            byte action = packet[EnvironmentFlipDirectionOffset];
+            if (action != ShopStealableOnTrapAction && action != ShopStealableOffTrapAction) return true;
+            int id = BitConverter.ToInt32(packet, 8);
+            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            BaseShopController shop = plugin.shopStealable.FindShopByTrapIdOrPosition(StaticReferenceManager.AllShops, id, position);
+            if (shop == null)
+            {
+                result = false;
+                return false;
+            }
+            shop.SetCapableOfBeingStolenFrom(action == ShopStealableOnTrapAction, "HostShopStealSync");
+            result = true;
+            return false;
+        }
     }
 }

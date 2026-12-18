@@ -29,14 +29,14 @@ $expected = [ordered]@{
     PlayerCosmic = 'playerCosmicViews playerCosmicLast playerCosmicSequence playerCosmicNextSend'
     ChallengePlaceables = 'challengePlaceables nextChallengePlaceable challengePlaceableSequence challengePlaceableSendScratch'
 }
-function Plugin([string]$src) {
+function Plugin([string]$src, [string]$className = 'EtgMultiplayerPlugin') {
     $tree = [CSharpSyntaxTree]::ParseText($src,$options)
     $errors = @($tree.GetDiagnostics() | Where-Object Severity -eq Error)
     if ($errors.Count) { throw ($errors -join '; ') }
     $hits = @($tree.GetRoot().DescendantNodes() | Where-Object {
-        $_ -is [ClassDeclarationSyntax] -and $_.Identifier.Text -ceq 'EtgMultiplayerPlugin'
+        $_ -is [ClassDeclarationSyntax] -and $_.Identifier.Text -ceq $className
     })
-    if ($hits.Count -ne 1) { throw "Plugin count: $name" }
+    if ($hits.Count -ne 1) { throw "Class count for ${className}: $($hits.Count)" }
     $hits[0]
 }
 function InstanceField($m) {
@@ -66,6 +66,50 @@ $parts = foreach ($name in $expected.Keys) {
     if ($LASTEXITCODE) { throw "Missing baseline: $path" }
     $text = [IO.File]::ReadAllText((Resolve-CurrentSource "EtgMultiplayer$name.cs")).Replace([string][char]13,'')
     $old = Plugin ($oldText -join [char]10)
+    if ($name -ceq 'GlitchBeholster') {
+        # W6-04 moved the same four counters and three methods to a namespace owner.
+        # Compare all pinned method text except the exact bridge and live-view substitutions.
+        $core = Plugin $text 'GlitchBeholsterVisuals'
+        $adapter = Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerEnemyTransmogrify.cs')).Replace([string][char]13,''))
+        $holder = @($adapter.Members.Where({ (InstanceField $_) -and $_.Declaration.Variables[0].Identifier.Text -ceq 'glitchBeholsterVisuals' }))
+        $orig = Fields $old
+        $inner = Fields $core
+        if ($core.Parent -isnot [NamespaceDeclarationSyntax] -or $core.Modifiers.ToString() -cne 'internal sealed' -or
+            $core.Members.Count -ne 8 -or $orig.Count -ne 4 -or ($inner.Keys -join ' ') -cne $expected[$name] -or
+            $holder.Count -ne 1 -or $holder[0].ToString() -cne 'private readonly GlitchBeholsterVisuals glitchBeholsterVisuals = new GlitchBeholsterVisuals();') {
+            throw 'GlitchBeholster standalone owner/holder'
+        }
+        foreach ($key in $orig.Keys) { if ($inner[$key] -cne $orig[$key]) { throw "Moved field: $key" } }
+        $prior = $old.Members.Where({$_.Identifier.Text -ceq 'RestoreReplicaGlitchBeholsterVisuals'})[0].ToString()
+        $where = $prior.IndexOf('            AIActor actor = state.actor;', [StringComparison]::Ordinal)
+        $tail = $prior.IndexOf('            try', [StringComparison]::Ordinal)
+        if ($where -lt 0 -or $tail -le $where) { throw 'GlitchBeholster pinned split' }
+        $bridge = $adapter.Members.Where({$_.Identifier.Text -ceq 'RestoreReplicaGlitchBeholsterVisuals'})[0]
+        $wantBridge = $prior.Substring(0,$where) + '            glitchBeholsterVisuals.Restore(state.actor, new GlitchBeholsterReplica(this, state));' + [char]10 + '        }'
+        if ($bridge.ToString() -cne $wantBridge) { throw 'GlitchBeholster entry guards or forwarding' }
+        $want = 'internal void Restore<T>(AIActor actor, T replica) where T : struct, IReplica' + [char]10 + '        {' + [char]10 + $prior.Substring($tail)
+        $want = $want.Replace('ShouldApply(IsClient,','ShouldApply(replica.IsClient,').Replace('Skipped(state,','Skipped(replica,').Replace(
+            'LogBoth(','replica.LogBoth(').Replace('state.wireId','replica.WireId').Replace('state.guid','replica.Guid')
+        $skip = $old.Members.Where({$_.Identifier.Text -ceq 'NoteGlitchBeholsterSkipped'})[0].ToString().Replace(
+            'NoteGlitchBeholsterSkipped(EnemyState state, string reason)','NoteGlitchBeholsterSkipped<T>(T replica, string reason) where T : struct, IReplica').Replace(
+            'LogBoth(','replica.LogBoth(').Replace('(state == null ? 0 : state.wireId)','replica.WireId').Replace(
+            'state == null || state.guid == null ? "-" : state.guid','replica.Guid == null ? "-" : replica.Guid')
+        $pinnedRoom = $old.Members.Where({$_.Identifier.Text -ceq 'ReplicaRoomForGlitch'})[0].ToString()
+        $actualMethods = @($core.Members.Where({$_ -is [MethodDeclarationSyntax]}) | ForEach-Object ToString)
+        if (($actualMethods -join [char]10) -cne (@($want,$skip,$pinnedRoom) -join [char]10)) { throw 'Access or member drift: GlitchBeholster' }
+        $view = $adapter.Members.Where({$_ -is [StructDeclarationSyntax] -and $_.Identifier.Text -ceq 'GlitchBeholsterReplica'})[0]
+        $wantView = 'privatestructGlitchBeholsterReplica:GlitchBeholsterVisuals.IReplica{privatereadonlyEtgMultiplayerPluginplugin;privatereadonlyEnemyStatestate;' +
+            'internalGlitchBeholsterReplica(EtgMultiplayerPluginplugin,EnemyStatestate){this.plugin=plugin;this.state=state;}' +
+            'publicboolIsClient{get{returnplugin.IsClient;}}publicushortWireId{get{returnstate.wireId;}}publicstringGuid{get{returnstate.guid;}}publicvoidLogBoth(stringmessage){plugin.LogBoth(message);}}'
+        if (($view.DescendantTokens().Text -join '') -cne $wantView) { throw 'GlitchBeholster live view' }
+        $before += $orig.Count; $after += $holder.Count; $total += $inner.Count
+        Write-Host "GlitchBeholster $($orig.Count) -> $($holder.Count), moved $($inner.Count) (standalone)"
+        'private sealed class GlitchBeholsterVisuals {'
+        $core.Members.Where({InstanceField $_}) | ForEach-Object ToString
+        '}'
+        $holder[0].ToString()
+        continue
+    }
     $new = Plugin $text
     $type = $name + 'TailState'
     $field = $type.Substring(0,1).ToLowerInvariant() + $type.Substring(1)
@@ -123,6 +167,21 @@ $parts = foreach ($name in $expected.Keys) {
         if (!$code.Contains('voidRecordCheeseAudio(floatnow){hostCheeseLastEatAudioAt=now;}')) { throw 'P2 cheese audio clock' }
         $a = $a.Replace('activeEffectsState.hostCheeseLastEatAudioAt = Time.unscaledTime;',
             'activeEffectsState.activeUseLedger.RecordCheeseAudio(Time.unscaledTime);')
+        # The sibling time-slow extraction can land separately. Bind the sole empty coroutine
+        # to its actual owner; in both layouts the original signature/body and full caller must match.
+        $timer = [CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerItemTimeSlowHooks.cs')),$options).GetRoot()
+        $empty = @($timer.DescendantNodes().Where({$_ -is [MethodDeclarationSyntax] -and $_.Identifier.Text -ceq 'EmptyItemRoutine'}))
+        if ($empty.Count -ne 1) { throw 'K4 empty coroutine declaration count' }
+        $timerOwner = $empty[0].Parent
+        $emptyCode = $empty[0].DescendantTokens().Text -join ''
+        $signature = 'staticSystem.Collections.IEnumeratorEmptyItemRoutine(){yieldbreak;}'
+        if ($timerOwner.Identifier.Text -ceq 'OnlineItemTimeSlow' -and $timerOwner.Modifiers.ToString() -ceq 'internal static' -and
+            $timerOwner.Parent -is [NamespaceDeclarationSyntax] -and $timerOwner.Parent.Name.ToString() -ceq 'EtgMultiplayer' -and
+            $emptyCode -ceq ('internal'+$signature)) {
+            $a = $a.Replace('__result = EmptyItemRoutine();','__result = OnlineItemTimeSlow.EmptyItemRoutine();')
+        } elseif ($timerOwner.Identifier.Text -cne 'EtgMultiplayerPlugin' -or $emptyCode -cne ('private'+$signature)) {
+            throw 'K4 empty coroutine owner, signature or body'
+        }
     } elseif ($name -ceq 'ChallengePlaceables') {
         $cursor = (Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerForgeHammer.cs')))).Members.Where({$_.Identifier.ValueText -ceq 'ForgeHammerIdCursorCore'})
         if (!(($cursor.DescendantTokens().Text -join '').Contains('ushortNextId(){unchecked{return++nextForgeHammerId;}}'))) { throw 'P2 hammer cursor' }
@@ -224,7 +283,7 @@ public class TrackK4
             object x = f.GetValue(a), y = f.GetValue(b);
             if (x == null) { Check(y == null && !f.IsInitOnly, f.Name); continue; }
             Check(y != null && !Object.ReferenceEquals(x, y), "shared " + f.Name);
-            if (f.FieldType.Name.EndsWith("TailState", StringComparison.Ordinal)) Isolated(x, y);
+            if (f.FieldType.Name.EndsWith("TailState", StringComparison.Ordinal) || f.FieldType.Name == "GlitchBeholsterVisuals") Isolated(x, y);
         }
     }
     public static void Run()
@@ -238,7 +297,9 @@ public class TrackK4
             Check(f != null && Convert.ToInt64(f.GetValue(a)) == (key == "meterBursts" ? 23 : key == "statueEyeErrors" ? 17 : 19), key);
         }
         Check(a.predatorLockOnTailState.predatorLockOnLastFailureLog == -99f, "predator sentinel");
-        a.glitchBeholsterTailState.glitchBeholsterLogged++;
+        FieldInfo glitchLogged = typeof(GlitchBeholsterVisuals).GetField("glitchBeholsterLogged", BindingFlags.NonPublic | BindingFlags.Instance);
+        Check(glitchLogged != null && glitchLogged.FieldType == typeof(int) && (int)glitchLogged.GetValue(a.glitchBeholsterVisuals) == 0, "glitch counter default");
+        glitchLogged.SetValue(a.glitchBeholsterVisuals, 1);
         var eye = a.statueEyeTailState;
         var trail = a.statueTrailTailState;
         eye.statueEyeViews.Add(1,new StatueEyeView());
@@ -308,7 +369,7 @@ public class TrackK4
                 a.challengePlaceablesTailState.challengePlaceables.Count == 0, "challenge");
         }
         Check(b.statueTrailTailState.statueTrailEpoch == 0 && b.crestStateTailState.crestDoorResetSerial == 0 &&
-            b.glitchBeholsterTailState.glitchBeholsterLogged == 0, "instance isolation");
+            (int)glitchLogged.GetValue(a.glitchBeholsterVisuals) == 1 && (int)glitchLogged.GetValue(b.glitchBeholsterVisuals) == 0, "instance isolation");
     }
 '@
 $source = (@($fixture) + $parts + @('}')) -join [Environment]::NewLine

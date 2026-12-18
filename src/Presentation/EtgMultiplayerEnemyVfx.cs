@@ -549,7 +549,7 @@ namespace EtgMultiplayer
             if (actor.EnemyGuid == AdvancedDraGunEnemyGuid)
                 return name != "roar_shake" && name != "death_small_shake"
                     && name != "death_big_shake" && name != "death_slow_shake";
-            if (name == "intro_shoot" && HasMimicIntro(actor)) return true;
+            if (name == "intro_shoot" && MimicIntro.HasMimicIntro(actor)) return true;
             if ((name == "eyeflash" || name == "shoot_vfx") && actor.EnemyGuid == CannonbalrogEyeGuid) return true;
             return false;
         }

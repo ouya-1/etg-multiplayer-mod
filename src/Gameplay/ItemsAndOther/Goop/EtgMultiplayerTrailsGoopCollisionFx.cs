@@ -466,7 +466,7 @@ namespace EtgMultiplayer
                 || spawnObject.GetComponent<GoopPlaceable>() != null
                 || spawnObject.GetComponent<TemporaryRadialIgniter>() != null;
             if (!isGoopOrManaged) return true;
-            __result = EmptyItemRoutine();
+            __result = OnlineItemTimeSlow.EmptyItemRoutine();
             return false;
         }
 

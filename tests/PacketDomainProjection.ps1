@@ -79,6 +79,9 @@ function Get-PacketDomainMap {
 # Each result exposes .Source, .Node and .Id for New-TestProjection.
 function Get-PacketDomainValidator($Index, [string]$Domain) {
     $type = @(Get-PacketDomainMap -Domain $Domain)[0].TypeName
+    if ($Domain -eq 'B02' -and $Index.Compilation.GetTypeByMetadataName('EtgMultiplayer.PacketPlayer')) {
+        $type = 'EtgMultiplayer.PacketPlayer'
+    }
     $argsForMethod = @{
         Index = $Index; TypeName = $type; Kind = 'Method'; Name = 'TryValidate'
         ParameterTypes = 'System.Byte[]','System.Int32','System.Int32','System.Byte','EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry','System.Boolean'

@@ -1013,6 +1013,41 @@ namespace EtgMultiplayer
             }
         }
 
+        private readonly RecoveryReceiveQueue<Peer> recoveryReceiveQueue =
+            new RecoveryReceiveQueue<Peer>(delegate(Peer peer) { return peer.originBinding; });
+
+        private void QueueRecoveryReceive(byte[] packet, PeerHandle source)
+        {
+            Peer peer;
+            if (!peers.TryGetValue(source, out peer)) return;
+            recoveryReceiveQueue.Enqueue(packet, source, peer, wireSessionId, sessionEpoch,
+                currentEnvelopeBinding, IsClient ? myFloor : hostFloorCounter, IsClient);
+        }
+
+        private void TickRecoveryReceive()
+        {
+            int budget = recoveryReceiveQueue.Count;
+            while (budget-- > 0 && recoveryReceiveQueue.Count > 0)
+            {
+                RecoveryReceiveQueue<Peer>.Delivery work;
+                if (!recoveryReceiveQueue.TakeCurrent(sessionStarted, IsClient, wireSessionId, sessionEpoch,
+                    peers, manualPeer, IsClient ? myFloor : hostFloorCounter, out work)) continue;
+                uint previousBinding = currentEnvelopeBinding;
+                worldReplayOrigin.EnterRecoveryEnvelope(work.binding);
+                try
+                {
+                    switch (work.packet[4])
+                    {
+                        case MsgNpcTradeRequest: ProcessReceivedNpcTradeRequest(work.packet, work.source); break;
+                        case MsgNpcTradeReply: ProcessReceivedNpcTradeReply(work.packet); break;
+                        case CrestOfferingWire.Message: ProcessReceivedCrestOffering(work.packet, work.source); break;
+                        case NpcOxSourceWire.Message: ProcessReceivedNpcOxSource(work.packet); break;
+                    }
+                }
+                finally { worldReplayOrigin.RestoreRecoveryEnvelope(previousBinding); }
+            }
+        }
+
         private void TickClientRecovery(float dt)
         {
             TickRecoveryReceive();

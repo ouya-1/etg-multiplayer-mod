@@ -39,7 +39,7 @@ namespace EtgMultiplayer
         private static bool ClientMineOrDecoyStartPrefix(ref System.Collections.IEnumerator __result)
         {
             if (ClientMineOrDecoyAuthorityPrefix()) return true;
-            __result = EmptyItemRoutine();
+            __result = OnlineItemTimeSlow.EmptyItemRoutine();
             return false;
         }
 

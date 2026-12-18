@@ -36,7 +36,7 @@ using UnityEngine;
 namespace EtgMultiplayer
 {
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
-    public partial class EtgMultiplayerPlugin : BaseUnityPlugin
+    public partial class EtgMultiplayerPlugin : BaseUnityPlugin, CoopCommsHud.IContext
     {
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";
@@ -1806,6 +1806,87 @@ namespace EtgMultiplayer
         {
             return data != null && data.Length >= PacketSize + HeartbeatDatagramCountSize + HeartbeatPingSize;
         }
+
+        // The HUD owns local input and drawing; the plugin supplies the current session and map facts.
+        private readonly CoopCommsHud coopCommsHud = new CoopCommsHud(MaxPeers, MinimapWorldScale);
+
+        bool CoopCommsHud.IContext.TryGetView(out Camera camera, out Minimap map)
+        {
+            camera = null;
+            map = null;
+            if (!sessionStarted || !GameManager.HasInstance || IsHostOrClientLoading()
+                || gameOverRequested || settlementPending || settlementVisible || settlementFinalized
+                || ClientRecoveryBlocked || (IsClient && mySlot == 0)) return false;
+            GameManager gm = GameManager.Instance;
+            if (gm.IsFoyer || gm.IsPaused || personalPauseActive || GameManager.IsBossIntro || clientBossIntro
+                || gm.PrimaryPlayer == null || gm.Dungeon == null || gm.Dungeon.data == null
+                || panelOpen || nativeRebindTarget >= 0 || dfGUIManager.ActiveControl is dfTextbox
+                || (multiplayerOptionsMenu != null && multiplayerOptionsMenu.IsVisible)
+                || (AmmonomiconController.HasInstance && (AmmonomiconController.Instance.IsOpen || AmmonomiconController.Instance.IsOpening))
+                || (GameUIRoot.HasInstance && GameUIRoot.Instance != null && (GameUIRoot.Instance.MetalGearActive || GameUIRoot.Instance.DisplayingConversationBar))) return false;
+            Minimap minimap = Minimap.HasInstance ? Minimap.Instance : null;
+            if (minimap != null && minimap.IsFullscreen)
+            {
+                // The expanded map sets OnlyMovement; it is not the pause menu. Use its map
+                // content camera, not MinimapUIController.minimapCamera (the inventory UI).
+                // The corner-map preference is not an expanded-map restriction. The Rat
+                // floor can open the inventory here with its map camera deliberately blank.
+                RoomHandler localRoom = gm.PrimaryPlayer.CurrentRoom;
+                if (!Minimap.DoMinimap || minimap.TemporarilyPreventMinimap
+                    || gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.RESOURCEFUL_RAT
+                    || (localRoom != null && localRoom.PreventMinimapUpdates)) return false;
+                map = minimap;
+                camera = map.cameraRef;
+            }
+            else
+            {
+                if (gm.PrimaryPlayer.CurrentInputState != PlayerInputState.AllInput) return false;
+                if (gm.MainCameraController != null) camera = gm.MainCameraController.Camera;
+            }
+            return camera != null;
+        }
+
+        bool CoopCommsHud.IContext.MapPointVisible(Vector2 world)
+        {
+            DungeonData data = GameManager.Instance.Dungeon.data;
+            IntVector2 cell = world.ToIntVector2(VectorConversions.Floor);
+            if (!data.CheckInBoundsAndValid(cell)) return false;
+            RoomHandler room = data[cell].parentRoom;
+            return room != null && !room.PreventMinimapUpdates && (room.RevealedOnMap || IsRoomExploredByParty(room));
+        }
+
+        bool CoopCommsHud.IContext.TryGetBearingCenter(int slot, Plane[] frustum, out Vector3 center)
+        {
+            center = Vector3.zero;
+            Peer peer;
+            RemotePresentation presentation;
+            GameObject ghost;
+            if (!remotePlayers.TryGetValue(slot, out peer) || !peer.hasPos || peer.floor != (IsClient ? myFloor : hostFloorCounter)
+                || !CoopSlotConnected(slot) || !remotePresentations.TryGetValue(slot, out presentation) || !presentation.visible
+                || !ghosts.TryGetValue(slot, out ghost)) return false;
+            // The rendered body follows delayed/interpolated pose samples. The newest packet
+            // can already be offscreen while the sprite is still fully or partly in view.
+            tk2dBaseSprite body = BodySpriteFor(slot, ghost);
+            if (body == null || body.renderer == null || !body.renderer.enabled) return false;
+            Bounds bounds = body.renderer.bounds;
+            if (GeometryUtility.TestPlanesAABB(frustum, bounds)) return false;
+            RoomHandler localRoom = GameManager.Instance.PrimaryPlayer.CurrentRoom;
+            RoomHandler remoteRoom = peer.remoteOccupiedRoom ?? bounds.center.GetAbsoluteRoom();
+            if ((localRoom != null && localRoom.PreventMinimapUpdates) || (remoteRoom != null && remoteRoom.PreventMinimapUpdates)
+                || (Minimap.HasInstance && Minimap.Instance.TemporarilyPreventMinimap)) return false;
+            center = bounds.center;
+            return true;
+        }
+
+        float CoopCommsHud.IContext.HudScale() { return HudScale(); }
+        int CoopCommsHud.IContext.LocalSlot { get { return IsClient ? mySlot : 0; } }
+        Vector3 CoopCommsHud.IContext.AimPlanePoint { get { return GameManager.Instance.PrimaryPlayer.gunAttachPoint.position; } }
+        Color CoopCommsHud.IContext.SlotColor(int slot) { return SlotColor(slot); }
+        string CoopCommsHud.IContext.SlotLabel(int slot) { return slotLabels[slot]; }
+        bool CoopCommsHud.IContext.TryGetPing(int slot, out float x, out float y) { return TryGetCoopPing(slot, out x, out y); }
+        bool CoopCommsHud.IContext.TryGetPhrase(int slot, out byte phrase) { return TryGetCoopPhrase(slot, out phrase); }
+        void CoopCommsHud.IContext.SendPing(float x, float y) { SendCoopPing(x, y); }
+        void CoopCommsHud.IContext.SendPhrase(byte phrase) { SendCoopPhrase(phrase); }
 
         // ---------- UI ----------
 

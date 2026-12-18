@@ -1,9 +1,23 @@
 #requires -Version 7.0
-# Offline C# 5 fixture for the real shop synchronization partial.
+# Compile the real two hook stubs, the namespace core and both private adapters in memory.
 $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot '../src'
-$shop = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerShopStealable.cs')
-$environment = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerEnvironment.cs')
+$shop = Get-Content -Raw -LiteralPath (Join-Path $src 'World/EtgMultiplayerShopStealable.cs')
+$environment = Get-Content -Raw -LiteralPath (Join-Path $src 'World/EtgMultiplayerEnvironment.cs')
+$hooks = Get-Content -Raw -LiteralPath (Join-Path $src 'Gameplay/ItemsAndOther/Quest/EtgMultiplayerMasteryActiveItemHooks.cs')
+$adapterParts = foreach ($pattern in @(
+    '(?m)^        private const byte ShopStealableOnTrapAction = [^;]+;',
+    '(?m)^        private const byte ShopStealableOffTrapAction = [^;]+;',
+    '(?m)^        private readonly ShopStealableCore shopStealable = [^;]+;',
+    '(?ms)^        private static int ShopStealableTrapId\(.*?^        \}',
+    '(?ms)^        private static void PublishShopStealableUpdate\(.*?^        \}',
+    '(?ms)^        private static bool ReplayShopStealableTrap\(.*?^        \}'
+)) {
+    $matchesForPart = [regex]::Matches($hooks, $pattern)
+    if ($matchesForPart.Count -ne 1) { throw "Expected exactly one production member matching $pattern" }
+    $matchesForPart[0].Value
+}
+$adapters = $adapterParts -join [Environment]::NewLine
 $constants = [regex]::Matches($environment, '(?m)^        private const (?:byte|int) (?:EnvironmentTrap|EnvironmentTriggered|EnvironmentPacketSize|EnvironmentFlipDirectionOffset) = [^;]+;')
 if ($constants.Count -ne 4) { throw 'Missing production environment constants' }
 $fields = ($constants | ForEach-Object Value) -join [Environment]::NewLine
@@ -18,8 +32,6 @@ namespace UnityEngine {
     }
 }
 namespace EtgMultiplayer {
-    public partial class EtgMultiplayerPlugin {
-$fields
         public class Scene {
             public bool valid=true;
             public bool IsValid(){return valid;}
@@ -39,6 +51,9 @@ $fields
         static class StaticReferenceManager {
             public static List<BaseShopController> AllShops;
         }
+    public partial class EtgMultiplayerPlugin {
+$fields
+$adapters
         sealed class EnvironmentState {
             public int id;
             public byte kind,switchDirection;
@@ -49,7 +64,10 @@ $fields
         bool IsClient, hosting=true, sessionStarted=true;
         int hostFloorCounter=1, publishes;
         byte lastStatus,lastAction;
-        readonly Dictionary<int,EnvironmentState> environmentStates=new Dictionary<int,EnvironmentState>();
+        sealed class EnvironmentStore {
+            internal readonly Dictionary<int,EnvironmentState> environmentStates=new Dictionary<int,EnvironmentState>();
+        }
+        readonly EnvironmentStore environmentState = new EnvironmentStore();
         static int EnvironmentId(byte type,BaseShopController shop){return shop.id;}
         static bool IsFinite(float v){return !float.IsInfinity(v)&&!float.IsNaN(v);}
         void PublishEnvironmentState(EnvironmentState state,byte status,byte action){publishes++;lastStatus=status;lastAction=action;}
@@ -78,7 +96,7 @@ $fields
             Check(host.publishes==0,"initial false is silent");
             shop.IsCapableOfBeingStolenFrom=true;
             HostShopStealableSyncPostfix(shop);
-            var state=host.environmentStates[7];
+            var state=host.environmentState.environmentStates[7];
             Check(host.publishes==1&&state.id==7&&state.kind==EnvironmentTrap&&state.position.x==3&&state.position.y==4
                 &&state.switchDirection==0xB5&&state.revision==1&&host.lastStatus==EnvironmentTriggered&&host.lastAction==0xB5,
                 "on published with exact payload");
@@ -88,11 +106,23 @@ $fields
             Check(host.publishes==2&&state.switchDirection==0xB4&&state.revision==2&&host.lastAction==0xB4,"off transition");
             shop.IsCapableOfBeingStolenFrom=true;HostShopStealableSyncPostfix(shop);
             host.hostFloorCounter++;HostShopStealableSyncPostfix(shop);
-            Check(host.publishes==4&&host.hostShopStealableFloor==2&&state.revision==4,"first on in a new floor republishes");
+            Check(host.publishes==4&&(int)typeof(ShopStealableCore).GetField("hostShopStealableFloor",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).GetValue(host.shopStealable)==2&&state.revision==4,"first on in a new floor republishes");
             state.revision=uint.MaxValue;shop.IsCapableOfBeingStolenFrom=false;HostShopStealableSyncPostfix(shop);
             Check(host.publishes==5&&state.revision==1,"revision skips zero");
-            HostShopStealableSyncPostfix(Add(0,5,5));
+            var zero=Add(0,5,5);zero.IsCapableOfBeingStolenFrom=true;
+            HostShopStealableSyncPostfix(zero);
             Check(host.publishes==5,"nonpositive environment ID is ignored");
+
+            shop.IsCapableOfBeingStolenFrom=true;HostShopStealableSyncPostfix(shop);
+            var second=Instance=new EtgMultiplayerPlugin{hostFloorCounter=2};
+            HostShopStealableSyncPostfix(shop);
+            Check(host.publishes==6&&second.publishes==1,"same floor and ID are independent across plugin instances");
+            Instance=host;host.hostFloorCounter=3;HostShopStealableSyncPostfix(zero);
+            host.hostFloorCounter=2;HostShopStealableSyncPostfix(shop);
+            Check(host.publishes==7&&second.publishes==1,"floor is reset even before an invalid ID");
+            host.hosting=false;host.hostFloorCounter=3;HostShopStealableSyncPostfix(shop);
+            host.hosting=true;host.hostFloorCounter=2;HostShopStealableSyncPostfix(shop);
+            Check(host.publishes==7,"inactive host cannot reset the floor cache");
 
             var client=new EtgMultiplayerPlugin{IsClient=true,hosting=false};
             StaticReferenceManager.AllShops.Clear();
@@ -100,7 +130,7 @@ $fields
             bool ok=false;
             Check(!TryReplayShopStealableTrapPrefix(client,Packet(10,0,0,0xB5),ref ok)&&ok&&far.calls==1&&near.calls==0
                 &&far.IsCapableOfBeingStolenFrom&&far.source=="HostShopStealSync","exact ID beats position");
-            Check(FindShopByTrapIdOrPosition(10,new Vector2(float.NaN,0))==far,"nonfinite coordinate does not block exact ID");
+            Check(client.shopStealable.FindShopByTrapIdOrPosition(StaticReferenceManager.AllShops,10,new Vector2(float.NaN,0))==far,"nonfinite coordinate does not block exact ID");
             StaticReferenceManager.AllShops.Clear();
             var first=Add(20,2,0);var last=Add(21,-2,0);
             var invalid=Add(22,0,0);invalid.gameObject.scene.valid=false;
@@ -113,6 +143,23 @@ $fields
             ok=false;
             Check(TryReplayShopStealableTrapPrefix(client,Packet(30,100,100,0xBA),ref ok)&&!ok&&spawned.calls==1,"unrelated action falls through");
             Check(TryReplayShopStealableTrapPrefix(host,missing,ref ok)&&!ok&&spawned.calls==1,"wrong role falls through");
+            ok=true;
+            Check(TryReplayShopStealableTrapPrefix(null,missing,ref ok)&&ok,"null owner preserves result");
+            Check(TryReplayShopStealableTrapPrefix(client,null,ref ok)&&ok,"null packet preserves result");
+            Check(TryReplayShopStealableTrapPrefix(client,new byte[EnvironmentPacketSize-1],ref ok)&&ok,"short packet falls through");
+            var wrongKind=Packet(30,100,100,0xB5);wrongKind[25]=(byte)(EnvironmentTrap+1);
+            Check(TryReplayShopStealableTrapPrefix(client,wrongKind,ref ok)&&ok&&spawned.calls==1,"wrong kind falls through");
+            client.sessionStarted=false;
+            Check(TryReplayShopStealableTrapPrefix(client,missing,ref ok)&&ok&&spawned.calls==1,"inactive session falls through");
+            client.sessionStarted=true;StaticReferenceManager.AllShops=null;
+            Check(!TryReplayShopStealableTrapPrefix(client,missing,ref ok)&&!ok,"null shop list defers");
+            StaticReferenceManager.AllShops=new List<BaseShopController>{null};
+            var outside=Add(41,2.01f,0);
+            Check(!TryReplayShopStealableTrapPrefix(client,Packet(42,0,0,0xB5),ref ok)&&!ok&&outside.calls==0,"outside two-unit radius");
+            var close=Add(42,0,0);var exact=Add(43,90,90);
+            Check(!TryReplayShopStealableTrapPrefix(client,Packet(43,0,0,0xB5),ref ok)&&ok&&close.calls==0&&exact.calls==1,"late exact ID beats earlier fallback");
+            Check(!TryReplayShopStealableTrapPrefix(client,Packet(99,float.PositiveInfinity,0,0xB5),ref ok)&&!ok&&close.calls==0,"infinite position never falls back");
+            Check(!TryReplayShopStealableTrapPrefix(client,Packet(43,0,float.NaN,0xB5),ref ok)&&ok&&exact.calls==2,"repeat playback still reaches setter on exact ID");
             Console.WriteLine("PASS Stage 4.3: {0} checks",checks);
         }
     }

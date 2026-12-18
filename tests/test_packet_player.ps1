@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline = '68f9f7f9')
+param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline = '68f9f7f9', [switch]$InMemory)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'PacketDomainProjection.ps1')
 $root = Split-Path $PSScriptRoot
@@ -11,20 +11,7 @@ if ($opcodes.Count -ne 47) { throw 'Expected 47 B02 opcodes' }
 # five domains nor their old Range files, even after the common entry is wired.
 $old = New-PacketDomainIndex -Baseline $Baseline
 $cases = Get-PacketLegacyCases $old
-$files = @(
-    'Mod','PacketInput','PacketPlayer','PacketValidation','PacketSlice','Protocol','Identity',
-    'Weapons','Combat','Vitals','Lifecycle','EnemyViews','Spectres','Names','Superhot','Session',
-    'HollowPresentation','HuntProgress','EnemyKillProgress','BossFlagProgress','EnvMechanisms',
-    'MasteryHiddenFloorRules','PlayerArmorDrop','PlayerBattleStandard','PlayerCigarette','PlayerCosmic',
-    'PlayerDownwellAfterImage','PlayerJetpack','PlayerRageFace','GunLight','TalkingGun',
-    'ProjectileWire','RoomFootprintWire','PlayerPoseBatchWire','PlayerDownwellAfterImageWire',
-    'CompanionPetWire','PlayerCosmicWire','PlayerCheeseWire','PlayerCardboardWire','StatsWire',
-    'CompanionsWire','AuthoredAudioPlayerImpactWire','PlayerBurnBurstWire','PlayerItemPoofWire',
-    'ScarfMeshWire','PlayerDustWire','PlayerArmorDropWire','GunSoulResetWire'
-) | ForEach-Object { "EtgMultiplayer$_.cs" }
-$files += 'PlayerBattleStandardWire.cs','PlayerCigaretteWire.cs','PlayerJetpackWire.cs',
-    'PlayerRageFaceWire.cs','GunLightWire.cs','TalkingGunWire.cs'
-$live = New-TestInputIndex -SourceFiles @($files | ForEach-Object { Join-Path $root "src/$_" })
+$live = New-PacketDomainIndex
 $validator = Get-PacketDomainValidator $live B02
 $actual = @(Get-PacketOuterCases $live $validator)
 if ($actual.Count -ne 47 -or (Compare-Object $opcodes $actual.Opcode)) { throw 'B02 ownership changed' }
@@ -73,6 +60,11 @@ function Project-Player($index, [string]$space) {
     $legacy = $space -eq 'Before'
     'using System; using System.Collections.Generic; using System.Text; using System.Runtime.InteropServices;'
     "namespace $space {"
+    if (!$legacy) {
+        $domain = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketPlayer'
+        foreach ($using in $domain.Node.Parent.Usings) { $using.ToString() }
+        $domain.Source
+    }
     'public static class WireProtocol {'
     foreach ($field in 'Magic','Revision','DatagramBudget','EnvelopeSize','MaxInnerPayload','MsgPlayerPoseBatch','MsgWorldEnvelope') {
         (Get-TestMember -Index $index -TypeName EtgMultiplayer.WireProtocol -Kind Field -Name $field).Source
@@ -135,7 +127,7 @@ function Project-Player($index, [string]$space) {
     }
     if ($legacy) { Project-Legacy }
     else {
-        foreach ($name in 'PacketEntry','PacketInput','PacketPlayer') {
+        foreach ($name in 'PacketEntry','PacketInput','PlayerPacketAccess') {
             (Get-TestMember -Index $index -Id "T:$owner.$name").Source
         }
     }
@@ -402,6 +394,33 @@ static class PlayerMatrix
 }
 '@
 $harness = $harness.Replace('OPCODES', ($opcodes -join ', ')) + [Environment]::NewLine + ($enums -join [Environment]::NewLine)
+
+# Optional file-free C# 5 entry for tickets with an exclusive write-set.
+# Keep the Framework compiler and all matrix expectations as the default.
+if ($InMemory) {
+    $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+        [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+    $trees = [Microsoft.CodeAnalysis.SyntaxTree[]]@(foreach ($unit in $before, $after, $harness) {
+        [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([string]$unit, $options)
+    })
+    $refs = [Microsoft.CodeAnalysis.MetadataReference[]]@(foreach ($dll in (
+        [AppContext]::GetData('TRUSTED_PLATFORM_ASSEMBLIES').Split([IO.Path]::PathSeparator) | Select-Object -Unique)) {
+        [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($dll)
+    })
+    $settings = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new(
+        [Microsoft.CodeAnalysis.OutputKind]::ConsoleApplication)
+    $compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create(
+        ('B02_' + [Guid]::NewGuid().ToString('N')), $trees, $refs, $settings)
+    $stream = [IO.MemoryStream]::new()
+    try {
+        $emit = $compilation.Emit($stream)
+        if (!$emit.Success) { throw (($emit.Diagnostics | Where-Object Severity -eq Error) -join [Environment]::NewLine) }
+        $assembly = [Reflection.Assembly]::Load($stream.ToArray())
+        $result = $assembly.EntryPoint.Invoke($null, $null)
+        if ($result -ne 0) { throw "B02 in-memory matrix exit $result" }
+    } finally { $stream.Dispose() }
+    return
+}
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $parent = Get-TestInputPlainItem (Split-Path $root)

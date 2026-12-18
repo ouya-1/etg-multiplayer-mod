@@ -1,26 +1,21 @@
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class ProjectileReflectionCapability
     {
         private int reflectionLeasePrefetchFrame = -1;
         private bool runtimeObservedReflector;
 
-        private void NoteRuntimeObservedReflector()
+        internal void NoteRuntimeObservedReflector()
         {
             runtimeObservedReflector = true;
         }
 
-        private void UpdateProjectileReflectionLeasePrefetch()
+        internal bool? SamplePrefetch()
         {
-            if (!IsClient || projectilesState.remoteProjectiles.Count == 0) return;
             int frame = UnityEngine.Time.frameCount;
-            if (reflectionLeasePrefetchFrame == frame) return;
+            if (reflectionLeasePrefetchFrame == frame) return null;
             reflectionLeasePrefetchFrame = frame;
-            if (runtimeObservedReflector)
-            {
-                SetReflectionLeasePrefetch(true);
-                return;
-            }
+            if (runtimeObservedReflector) return true;
             GameManager manager = GameManager.Instance;
             PlayerController player = manager == null ? null : manager.PrimaryPlayer;
             bool desired = player != null && PlayerCanReflectProjectiles(player);
@@ -29,7 +24,7 @@ namespace EtgMultiplayer
                 PlayerController partner = manager.GetOtherPlayer(player);
                 desired = partner != null && PlayerCanReflectProjectiles(partner);
             }
-            SetReflectionLeasePrefetch(desired);
+            return desired;
         }
 
         private static bool PlayerCanReflectProjectiles(PlayerController player)

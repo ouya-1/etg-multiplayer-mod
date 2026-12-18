@@ -26,6 +26,30 @@ $source = if ($SourcePath) { [IO.Path]::GetFullPath($SourcePath) } else { Resolv
 $test = Join-Path $PSScriptRoot 'KeybulletFadeTests.cs'
 $exe = Join-Path $run 'KeybulletFadeTests.exe'
 $sources = @($source, $test)
+# Before W6-08 the standalone source was itself the plugin partial. Keep supplied
+# historical sources self-contained; for the extracted layout take the real owner
+# members from the same source directory, never from a different revision.
+if ([IO.File]::ReadAllText($source) -match 'internal sealed class KeybulletFadePresentation') {
+    foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') { Add-Type -Path (Join-Path $PSHOME "$dll.dll") }
+    $owner = Join-Path (Split-Path -Parent $source) 'EtgMultiplayerEnemyForm.cs'
+    $opts = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($owner),$opts)
+    if (@($tree.GetDiagnostics() | Where-Object Severity -eq Error).Count) { throw 'EnemyForm owner C#5 parse failure' }
+    $p = $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+    $wanted = 'KeybulletBlendShader','KeybulletVertexColor','keybulletFades','keybulletFadeActor','keybulletFadeScratch',
+        'KeybulletFade','ApplyKeybulletFade','TickKeybulletFades','ClearKeybulletFades','keybulletFadePresentation',
+        'EnemyFormDiagnosticBudgetCore','enemyFormDiagnosticBudget'
+    $members = foreach ($name in $wanted) {
+        $m = @($p.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+        if ($m.Count -ne 1) { throw "Expected one owner member: $name" }
+        $m[0].ToString()
+    }
+    $projected = Join-Path $run 'KeybulletOwner.cs'
+    $ownerText = @('using System; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {',
+        'private sealed class EnemyFormState { public long Sent, Received; }') + $members + '}}'
+    [IO.File]::WriteAllText($projected,($ownerText -join [Environment]::NewLine),[Text.UTF8Encoding]::new($false))
+    $sources += $projected
+}
 $compileCommand = @($csc, '/nologo', '/noconfig', '/langversion:5', '/codepage:65001', '/target:exe', ('/out:' + $exe)) + $sources
 $compileOutput = & $csc /nologo /noconfig /langversion:5 /codepage:65001 /target:exe ('/out:' + $exe) $sources 2>&1
 $compileExit = $LASTEXITCODE
@@ -64,4 +88,5 @@ $result['passed'] = ($runExit -eq 0 -and $result['failures'] -eq 0)
 Save-Result
 Write-Output ('OUTPUT_DIRECTORY=' + $run)
 Write-Output ('RESULT=' + (Join-Path $run 'result.json'))
-if ($runExit -ne 0) { throw 'TEST_FAILED(KeybulletFade)' }
+if (!$result['passed'] -or $summary.Count -ne 1 -or $result['checks'] -lt 1) { throw 'TEST_FAILED(KeybulletFade)' }
+Write-Output $summary[0].Value

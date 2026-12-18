@@ -3,58 +3,64 @@ using System.Collections.Generic;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class RecoveryReceiveQueue<TPeer> where TPeer : class
     {
-        private sealed class RecoveryReceiveWork
+        internal struct Delivery
         {
-            public byte[] packet;
-            public PeerHandle source;
-            public Peer peer;
-            public Guid wire;
-            public uint epoch, binding;
-            public int floor;
-            public bool client;
+            internal byte[] packet;
+            internal PeerHandle source;
+            internal uint binding;
         }
 
-        private readonly Queue<RecoveryReceiveWork> recoveryReceiveQueue = new Queue<RecoveryReceiveWork>();
-
-        private void QueueRecoveryReceive(byte[] packet, PeerHandle source)
+        private sealed class Ticket
         {
-            Peer peer;
-            if (!peers.TryGetValue(source, out peer)) return;
-            recoveryReceiveQueue.Enqueue(new RecoveryReceiveWork {
-                packet = packet, source = source, peer = peer, wire = wireSessionId,
-                epoch = sessionEpoch, binding = currentEnvelopeBinding,
-                floor = IsClient ? myFloor : hostFloorCounter, client = IsClient });
+            internal Delivery delivery;
+            internal TPeer peer;
+            internal Guid wire;
+            internal uint epoch;
+            internal int floor;
+            internal bool client;
         }
 
-        private void TickRecoveryReceive()
+        private readonly Queue<Ticket> pending = new Queue<Ticket>();
+        private readonly Func<TPeer, uint> originBinding;
+
+        internal RecoveryReceiveQueue(Func<TPeer, uint> originBinding)
         {
-            int budget = recoveryReceiveQueue.Count;
-            while (budget-- > 0 && recoveryReceiveQueue.Count > 0)
+            this.originBinding = originBinding;
+        }
+
+        internal int Count { get { return pending.Count; } }
+
+        internal void Clear()
+        {
+            pending.Clear();
+        }
+
+        internal void Enqueue(byte[] packet, PeerHandle source, TPeer peer, Guid wire, uint epoch,
+            uint binding, int floor, bool client)
+        {
+            pending.Enqueue(new Ticket {
+                delivery = new Delivery { packet = packet, source = source, binding = binding },
+                peer = peer, wire = wire, epoch = epoch, floor = floor, client = client });
+        }
+
+        internal bool TakeCurrent(bool started, bool client, Guid wire, uint epoch,
+            Dictionary<PeerHandle, TPeer> peers, PeerHandle manualPeer, int floor, out Delivery delivery)
+        {
+            Ticket work = pending.Dequeue();
+            TPeer peer;
+            if (!started || work.client != client || work.wire != wire || work.epoch != epoch
+                || !peers.TryGetValue(work.delivery.source, out peer) || !ReferenceEquals(peer, work.peer)
+                || (!client && originBinding(peer) != work.delivery.binding)
+                || (client && !manualPeer.Equals(work.delivery.source))
+                || (WireProtocol.ScopeOf(work.delivery.packet[4]) == WireProtocol.ScopeFloor && work.floor != floor))
             {
-                RecoveryReceiveWork work = recoveryReceiveQueue.Dequeue();
-                Peer peer;
-                if (!sessionStarted || work.client != IsClient || work.wire != wireSessionId || work.epoch != sessionEpoch
-                    || !peers.TryGetValue(work.source, out peer) || !ReferenceEquals(peer, work.peer)
-                    || (!IsClient && peer.originBinding != work.binding)
-                    || (IsClient && !manualPeer.Equals(work.source))
-                    || (WireProtocol.ScopeOf(work.packet[4]) == WireProtocol.ScopeFloor
-                        && work.floor != (IsClient ? myFloor : hostFloorCounter))) continue;
-                uint previousBinding = currentEnvelopeBinding;
-                worldReplayOrigin.EnterRecoveryEnvelope(work.binding);
-                try
-                {
-                    switch (work.packet[4])
-                    {
-                        case MsgNpcTradeRequest: ProcessReceivedNpcTradeRequest(work.packet, work.source); break;
-                        case MsgNpcTradeReply: ProcessReceivedNpcTradeReply(work.packet); break;
-                        case CrestOfferingWire.Message: ProcessReceivedCrestOffering(work.packet, work.source); break;
-                        case NpcOxSourceWire.Message: ProcessReceivedNpcOxSource(work.packet); break;
-                    }
-                }
-                finally { worldReplayOrigin.RestoreRecoveryEnvelope(previousBinding); }
+                delivery = default(Delivery);
+                return false;
             }
+            delivery = work.delivery;
+            return true;
         }
     }
 }

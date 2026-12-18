@@ -40,12 +40,12 @@ public static class W811Audit {
                 CounterUses++;continue;
             }
             if(t.ValueText==Core){
-                if(inCore && n==cls && cls.Modifiers.ToString()=="private sealed partial"){CoreParts++;projection+=cls+"\n";continue;}
-                if(unit==2 && n.Ancestors().OfType<FieldDeclarationSyntax>().Any(f=>f.Declaration.Variables.Single().Identifier.ValueText==Holder))continue;
+                if(inCore && n==cls && cls.Modifiers.ToString()=="private sealed"){CoreParts++;projection+=cls+"\n";continue;}
+                if(unit==1 && n.Ancestors().OfType<FieldDeclarationSyntax>().Any(f=>f.Declaration.Variables.Single().Identifier.ValueText==Holder))continue;
                 throw new Exception("core exposure: "+path);
             }
             var v=n as VariableDeclaratorSyntax;
-            if(unit==2 && cls.Identifier.ValueText=="EtgMultiplayerPlugin" && v!=null && v.Parent.Parent is FieldDeclarationSyntax){
+            if(unit==1 && cls.Identifier.ValueText=="EtgMultiplayerPlugin" && v!=null && v.Parent.Parent is FieldDeclarationSyntax){
                 var f=(FieldDeclarationSyntax)v.Parent.Parent;
                 if(f.Modifiers.ToString()!="private readonly" || f.Declaration.Type.ToString()!=Core || v.Initializer==null || v.Initializer.Value.ToString()!="new "+Core+"()")throw new Exception("bad holder");
                 Holders++;projection+=f+"\n";continue;
@@ -53,20 +53,21 @@ public static class W811Audit {
             var call=n.Parent as MemberAccessExpressionSyntax;
             var invoke=call==null?null:call.Parent as InvocationExpressionSyntax;
             var m2=n.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
-            bool apply=(unit==1 && m2!=null && m2.Identifier.ValueText=="ApplyEnemyForm") || (unit==2 && m2!=null && m2.Identifier.ValueText=="ApplyKeybulletFade");
+            bool apply=(unit==1 && m2!=null && m2.Identifier.ValueText=="ApplyEnemyForm") || (unit==1 && m2!=null && m2.Identifier.ValueText=="ApplyKeybulletFade");
             bool summary=unit==1 && m2!=null && m2.Identifier.ValueText=="LogEnemyForm";
             if(call==null || call.Expression!=n || invoke==null ||
                !(apply && call.Name.ToString()=="TryTakeApplyFailure" && n.Ancestors().OfType<CatchClauseSyntax>().Any() ||
                  summary && call.Name.ToString()=="TryTakeSummary"))throw new Exception("owner escape or illegal call: "+path);
             GateCalls++;
         }
-        if(unit!=0){
-            string name=unit==1?"ApplyEnemyForm":"ApplyKeybulletFade";
-            var m=root.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText==name);
-            var h=m.DescendantNodes().OfType<CatchClauseSyntax>().Single(x=>x.Block.ToString().Contains(Holder));
-            projection+="void "+(unit==1?"ProbeApply":"ProbeFade")+"(){ int id=37; var record=new Record(); try { throw new Exception(\"boom\"); } "+h+"}\n";
-            if(unit==1)projection+=root.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="LogEnemyForm").ToString()+"\n";
-            projection+=root.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText==(unit==1?"ClearEnemyForm":"ClearKeybulletFades")).ToString()+"\n";
+        if(unit==1){
+            foreach(string name in new string[]{"ApplyEnemyForm","ApplyKeybulletFade"}){
+                var m=root.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText==name);
+                var h=m.DescendantNodes().OfType<CatchClauseSyntax>().Single(x=>x.Block.ToString().Contains(Holder));
+                projection+="void "+(name=="ApplyEnemyForm"?"ProbeApply":"ProbeFade")+"(){ int id=37; var record=new Record(); try { throw new Exception(\"boom\"); } "+h+"}\n";
+            }
+            foreach(string name in new string[]{"LogEnemyForm","ClearEnemyForm","ClearKeybulletFades"})
+                projection+=root.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText==name).ToString()+"\n";
         }
         return projection;
     }
@@ -79,7 +80,7 @@ foreach($f in $files){
     $u=if($p -ceq 'Gameplay/Combat/EtgMultiplayerEnemyForm.cs'){1}elseif($p -ceq 'Gameplay/Combat/EtgMultiplayerEnemyFormKeybullet.cs'){2}else{0}
     $projection += [W811Audit]::Scan([IO.File]::ReadAllText($f.FullName),$p,$u)
 }
-if([W811Audit]::Storage -ne 1 -or [W811Audit]::Holders -ne 1 -or [W811Audit]::CoreParts -ne 2 -or [W811Audit]::GateCalls -ne 3 -or [W811Audit]::CounterUses -ne 4){throw 'inventory drift'}
+if([W811Audit]::Storage -ne 1 -or [W811Audit]::Holders -ne 1 -or [W811Audit]::CoreParts -ne 1 -or [W811Audit]::GateCalls -ne 3 -or [W811Audit]::CounterUses -ne 4){throw 'inventory drift'}
 $negative=@('enemyFormLogLines++;','this.enemyFormLogLines=1;','F(ref enemyFormLogLines);','F(out enemyFormLogLines);','F(enemyFormDiagnosticBudget);')
 foreach($b in $negative){
     try{[void][W811Audit]::Scan("class Bad { void X(){ $b } }",'negative',0)}

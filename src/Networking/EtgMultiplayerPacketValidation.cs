@@ -4,6 +4,69 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // Bridge only data and operations still private to the host; do not expose its mutable state.
+        internal static class PlayerPacketAccess
+        {
+            internal const byte MsgPlayerState = EtgMultiplayerPlugin.MsgPlayerState;
+            internal const byte MsgWeaponDescriptor = EtgMultiplayerPlugin.MsgWeaponDescriptor;
+            internal const byte MsgWeaponDescriptorRequest = EtgMultiplayerPlugin.MsgWeaponDescriptorRequest;
+            internal const byte MsgRunStats = EtgMultiplayerPlugin.MsgRunStats;
+            internal const byte MsgVitalsReport = EtgMultiplayerPlugin.MsgVitalsReport;
+            internal const byte MsgVitalsSnapshot = EtgMultiplayerPlugin.MsgVitalsSnapshot;
+            internal const byte MsgCoopLife = EtgMultiplayerPlugin.MsgCoopLife;
+            internal const byte MsgRescuePulse = EtgMultiplayerPlugin.MsgRescuePulse;
+            internal const byte MsgPlayerViewport = EtgMultiplayerPlugin.MsgPlayerViewport;
+            internal const byte MsgSpectrePhase = EtgMultiplayerPlugin.MsgSpectrePhase;
+            internal const byte MsgPlayerName = EtgMultiplayerPlugin.MsgPlayerName;
+            internal const byte MsgSuperhotState = EtgMultiplayerPlugin.MsgSuperhotState;
+            internal const byte MsgSuperhotReport = EtgMultiplayerPlugin.MsgSuperhotReport;
+            internal const byte MsgHuntProgress = EtgMultiplayerPlugin.MsgHuntProgress;
+            internal const byte MsgHuntProgressAck = EtgMultiplayerPlugin.MsgHuntProgressAck;
+            internal const byte MsgEnemyKillProgress = EtgMultiplayerPlugin.MsgEnemyKillProgress;
+            internal const byte MsgEnemyKillProgressAck = EtgMultiplayerPlugin.MsgEnemyKillProgressAck;
+            internal const byte MsgBossFlagProgress = EtgMultiplayerPlugin.MsgBossFlagProgress;
+            internal const byte MsgBossFlagProgressAck = EtgMultiplayerPlugin.MsgBossFlagProgressAck;
+            internal const int PlayerStatePacketSize = EtgMultiplayerPlugin.PlayerStatePacketSize;
+            internal const int WeaponFooterOffset = EtgMultiplayerPlugin.WeaponFooterOffset;
+            internal const int CoopLifeRecordSize = EtgMultiplayerPlugin.CoopLifeRecordSize;
+            internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
+
+            internal static bool PoseBatch(byte[] data)
+            {
+                return ValidatePlayerPoseBatchPacket(data);
+            }
+
+            internal static bool PoseBatchSlice(byte[] data, int offset, int length)
+            {
+                return ValidatePlayerPoseBatchPacket(CompletePacketScratch.Copy(data, offset, length));
+            }
+
+            internal static bool Name(byte[] data, int offset, int length)
+            {
+                return Instance != null && IsCompletePlayerNamePacketSlice(new PacketSlice(data, offset, length));
+            }
+
+            internal static bool Viewport(PacketSlice packet)
+            {
+                return IsCompletePlayerViewportSlice(packet);
+            }
+
+            internal static bool HuntProgress(PacketSlice packet)
+            {
+                return HuntProgressPacketValidSlice(packet);
+            }
+
+            internal static bool EnemyKillProgress(PacketSlice packet)
+            {
+                return EnemyKillProgressPacketValidSlice(packet);
+            }
+
+            internal static bool BossFlagProgress(PacketSlice packet)
+            {
+                return BossFlagProgressPacketValidSlice(packet);
+            }
+        }
+
         private static class CompletePacketScratch
         {
             [ThreadStatic] private static byte[][] buffers;
@@ -88,29 +151,29 @@ namespace EtgMultiplayer
                 && length == 12 + roomCount * RoomRecordSize;
         }
 
-        private static bool IsCompleteRunStatsPacket(int length, byte count, byte revision)
+        internal static bool IsCompleteRunStatsPacket(int length, byte count, byte revision)
         {
             return revision == WireProtocol.Revision && count <= StatsMaxRecordsPerPacket
                 && length == 12 + count * StatsRecordSize;
         }
 
-        private static bool IsCompleteSpectrePhasePacket(int length, byte revision)
+        internal static bool IsCompleteSpectrePhasePacket(int length, byte revision)
         {
             return length == PacketSize && revision == WireProtocol.Revision;
         }
 
-        private static bool IsCompleteVitals0x34Packet(int length)
+        internal static bool IsCompleteVitals0x34Packet(int length)
         {
             return length == 20 + VitalsRecordSize;
         }
 
-        private static bool IsCompleteVitals0x35Packet(int length, byte count)
+        internal static bool IsCompleteVitals0x35Packet(int length, byte count)
         {
             // Snapshots allow trailing bytes, unlike fixed-size reports.
             return count <= 4 && length >= 12 + count * VitalsRecordSize;
         }
 
-        private static bool IsCompleteSuperhotPacket(byte[] data, int offset, int length, byte opcode)
+        internal static bool IsCompleteSuperhotPacket(byte[] data, int offset, int length, byte opcode)
         {
             if (length != PacketSize || data[offset + 7] != WireProtocol.Revision || data[offset + 6] > 1)
                 return false;

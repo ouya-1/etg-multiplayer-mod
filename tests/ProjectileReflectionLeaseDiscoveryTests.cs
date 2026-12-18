@@ -59,7 +59,39 @@ namespace EtgMultiplayer
         public override int GetHashCode() { return identity; }
     }
     static class ProjectileReflectionTransportWire { internal static byte[] WrapDelivery(byte[] bytes) { return bytes; } }
-    class PlayerController { internal bool capable; }
+    enum CustomSynergyType { ELDER_BLANK_BULLETS, MIRROR_SHIELD, LIGHTKNIVES }
+    class PassiveItem { internal bool PickedUp; internal PlayerController Owner; }
+    class PassiveReflectItem : PassiveItem { }
+    class BlankModificationItem : PassiveItem { internal bool BlankReflectsEnemyBullets; }
+    class PlayerItem { internal PlayerController LastOwner; }
+    class ReflectShieldPlayerItem : PlayerItem { }
+    class ActiveShieldItem : PlayerItem { }
+    class KnifeShieldItem : PlayerItem { }
+    class KnifeShieldEffect { }
+    class ProjectileModule
+    {
+        internal class ChargeProjectile { internal bool ReflectsIncomingBullets; }
+        internal List<ChargeProjectile> chargeProjectiles;
+    }
+    class ProjectileVolleyData { internal List<ProjectileModule> projectiles; }
+    class Gun
+    {
+        internal bool IsHeroSword, HeroSwordDoesntBlank, blankDuringReload, reflectDuringReload;
+        internal ProjectileModule singleModule, DefaultModule;
+        internal ProjectileVolleyData Volley, RawSourceVolley, OptionalReloadVolley;
+    }
+    class PlayerInventory { internal readonly List<Gun> AllGuns = new List<Gun>(); }
+    class PlayerController
+    {
+        internal readonly HashSet<CustomSynergyType> synergies = new HashSet<CustomSynergyType>();
+        internal bool HasActiveBonusSynergy(CustomSynergyType type) { return synergies.Contains(type); }
+        internal readonly List<PassiveItem> passiveItems = new List<PassiveItem>();
+        internal readonly List<PlayerItem> activeItems = new List<PlayerItem>();
+        internal Gun CurrentGun, CurrentSecondaryGun;
+        internal PlayerInventory inventory;
+        internal KnifeShieldEffect effect;
+        internal T GetComponentInChildren<T>() where T : class { return effect as T; }
+    }
     class GameManager
     {
         internal enum GameType { Normal, COOP_2_PLAYER }
@@ -71,11 +103,25 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class FixtureProjectileMaps
+        {
+            internal readonly Dictionary<uint, NetworkProjectile> hostProjectiles = new Dictionary<uint, NetworkProjectile>();
+            internal readonly Dictionary<uint, NetworkProjectile> remoteProjectiles = new Dictionary<uint, NetworkProjectile>();
+            internal readonly Dictionary<uint, NetworkProjectile> pendingProjectiles = new Dictionary<uint, NetworkProjectile>();
+            internal readonly Dictionary<Projectile,uint> remoteProjectileIds = new Dictionary<Projectile,uint>();
+            internal readonly Dictionary<Projectile,uint> preparedProjectileIds = new Dictionary<Projectile,uint>();
+            internal readonly HashSet<uint> removedProjectileIds = new HashSet<uint>();
+            internal Action<Projectile> cachedOnNetworkProjectileDestroyed;
+            internal readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
+            internal readonly HashSet<Projectile> unresolvedEnemyProjectiles = new HashSet<Projectile>();
+            internal readonly Dictionary<Projectile,uint> hostProjectileIds = new Dictionary<Projectile,uint>();
+        }
+        private readonly FixtureProjectileMaps projectilesState = new FixtureProjectileMaps();
+
         private sealed class ProjectileMotionHistory
         {
             internal void Add(float x, float y, float z, float t, uint seq) { }
         }
-        private struct Prediction { internal bool Active; internal ulong ExpectedLeaseVersion; }
         private sealed class NetworkProjectile
         {
             internal uint id, sequence;
@@ -88,7 +134,7 @@ namespace EtgMultiplayer
             internal ProjectileReflectionReplicaState reflection;
             internal ProjectileReflectionObservation reflectionObservation;
             internal ProjectileReflectionAgunimState reflectionAgunim;
-            internal Prediction reflectionPrediction;
+            internal ClientReflectionPredictionState reflectionPrediction;
             internal Vector3 position;
             internal Vector2 velocity, scale;
             internal ushort spriteId;
@@ -101,6 +147,7 @@ namespace EtgMultiplayer
         {
             internal int handle = 7, leaseQueryCursor;
             internal bool ready=true, closed;
+            internal readonly Queue<ProjectileReflectionLease> grantRetries = new Queue<ProjectileReflectionLease>();
             internal ulong nextLeaseQuery;
             internal float lastLeaseQuery=float.NaN;
             internal ProjectileReflectionMessageDelivery delivery;
@@ -125,7 +172,6 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<Projectile, HostProjectileReflection> hostProjectileReflections =
             new Dictionary<Projectile, HostProjectileReflection>();
-        private readonly Dictionary<uint, NetworkProjectile> hostProjectiles = new Dictionary<uint, NetworkProjectile>();
         private HostProjectileReflection EnsureHostProjectileReflection(Projectile p) { throw new NotSupportedException(); }
         private bool HostReflectionCurrent(HostProjectileReflection e) { return false; }
         private static readonly Guid session = Guid.NewGuid(), branch = Guid.NewGuid();
@@ -136,18 +182,13 @@ namespace EtgMultiplayer
         private Guid CurrentBranchId() { return branch; }
         private Guid EnsureLocalIncarnation() { return host.Incarnation; }
         private uint LocalOriginBinding() { return client.ConnectionGeneration; }
-        private bool IsClient = true, hosting, sessionStarted = true, runtimeObservedReflector, closeInFlush;
-        private int spawningRemoteProjectileReplica, reflectionLeasePrefetchFrame = -1;
+        private bool IsClient = true, hosting, sessionStarted = true, closeInFlush;
+        private int spawningRemoteProjectileReplica;
         private static EtgMultiplayerPlugin Instance;
         private object projectileReflectionLifetime = new object(), reflectionTransportScope;
         private long reflectionTransportRetired, reflectionSnapshotsRejected, reflectionSnapshotsApplied;
         private readonly List<NativeReflectionQuarantine> nativeReflectionQuarantines = new List<NativeReflectionQuarantine>();
-        private readonly Dictionary<uint, NetworkProjectile> remoteProjectiles = new Dictionary<uint, NetworkProjectile>();
-        private readonly Dictionary<uint, NetworkProjectile> pendingProjectiles = new Dictionary<uint, NetworkProjectile>();
-        private readonly Dictionary<Projectile,uint> remoteProjectileIds = new Dictionary<Projectile,uint>();
-        private readonly Dictionary<Projectile,uint> preparedProjectileIds = new Dictionary<Projectile,uint>();
         private readonly Dictionary<Projectile,uint> clientReflectionSeenProjects = new Dictionary<Projectile,uint>();
-        private readonly HashSet<uint> removedProjectileIds = new HashSet<uint>();
         private readonly Dictionary<int, ReflectionTransportPeer> reflectionTransportPeers =
             new Dictionary<int, ReflectionTransportPeer>();
         private readonly ReflectionTransportPeer peer = new ReflectionTransportPeer();
@@ -162,14 +203,9 @@ namespace EtgMultiplayer
         private void TriggerClientReflectionRejectGrace() { }
         private void ApplyProjectileVisual(NetworkProjectile state) { }
         private static bool IsProjectileSampleNewer(uint next, uint prev) { return unchecked((int)(next-prev)) > 0; }
-        private bool PlayerCanReflectProjectiles(PlayerController player) { return player.capable; }
 
         // Non-lease dependencies of NetworkProjectileReused.
-        private Action<Projectile> cachedOnNetworkProjectileDestroyed;
-        private readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
         private readonly HashSet<Projectile> firedShotSources = new HashSet<Projectile>();
-        private readonly HashSet<Projectile> unresolvedEnemyProjectiles = new HashSet<Projectile>();
-        private readonly Dictionary<Projectile,uint> hostProjectileIds = new Dictionary<Projectile,uint>();
         private static void ForgetShadowProjectile(Projectile p) { }
         private void RetireHostProjectileReflection(Projectile p, bool remove) { }
         private void ForgetLocalPlayerShot(Projectile p, bool remove) { }
@@ -248,18 +284,18 @@ namespace EtgMultiplayer
         {
             Projectile p = new Projectile { identity = ++objects, native = urgent ? new AgunimReflectProjectile() : null };
             NetworkProjectile state = new NetworkProjectile { id=id, projectile=p };
-            remoteProjectiles.Add(id, state);
-            remoteProjectileIds.Add(p, id);
+            projectilesState.remoteProjectiles.Add(id, state);
+            projectilesState.remoteProjectileIds.Add(p, id);
             RememberClientReflectionProjection(p, id);
             return state;
         }
         private int objects;
         private void Remove(uint id)
         {
-            NetworkProjectile state = remoteProjectiles[id];
+            NetworkProjectile state = projectilesState.remoteProjectiles[id];
             RememberClientReflectionProjection(state.projectile, id);
-            remoteProjectileIds.Remove(state.projectile);
-            remoteProjectiles.Remove(id);
+            projectilesState.remoteProjectileIds.Remove(state.projectile);
+            projectilesState.remoteProjectiles.Remove(id);
         }
         private void ApplySnapshot(uint id, ulong version, bool owner)
         {
@@ -333,7 +369,7 @@ namespace EtgMultiplayer
             if (retryDue) peer.lastLeaseQuery = now;
             List<NetworkProjectile> worlds = new List<NetworkProjectile>();
             worlds.Clear();
-            foreach (NetworkProjectile world in remoteProjectiles.Values) worlds.Add(world);
+            foreach (NetworkProjectile world in projectilesState.remoteProjectiles.Values) worlds.Add(world);
             if (worlds.Count == 0) { peer.leaseQueryCursor = 0; return; }
             int start = peer.leaseQueryCursor % worlds.Count;
             int queued = 0;
@@ -433,10 +469,10 @@ namespace EtgMultiplayer
             LeaseDiscoveryIndex d = leaseDiscovery;
             if (d == null) return;
             Check(d.owner == peer && d.channel == peer.delivery && d.lifetime == projectileReflectionLifetime, "owner");
-            Check(!d.topologyDirty && d.count == remoteProjectiles.Count && d.byId.Count == d.nodes.Count
+            Check(!d.topologyDirty && d.count == projectilesState.remoteProjectiles.Count && d.byId.Count == d.nodes.Count
                 && d.byObject.Count == d.nodes.Count && peer.leaseQueries.Count <= 16, "cardinality");
             int rank = 0, last = -1, members = 0;
-            foreach (NetworkProjectile world in remoteProjectiles.Values)
+            foreach (NetworkProjectile world in projectilesState.remoteProjectiles.Values)
             {
                 LeaseNode n = d.byRank[rank];
                 bool current = ReflectionLeaseObjectCurrent(world, world.projectile);
@@ -521,11 +557,11 @@ namespace EtgMultiplayer
                 PendingReflectionLeaseQuery a=pair.Value, b=other.leaseQueries[pair.Key];
                 Check(LeasePendingCurrent(peer,a) && SameLookup(a.query,b.query) && a.queuedAt==b.queuedAt
                     && a.channel.Route.Stream==b.channel.Route.Stream && a.projectile.identity==b.projectile.identity
-                    && a.world==remoteProjectiles[pair.Key] && b.world==oracle.remoteProjectiles[pair.Key], "pending identity");
+                    && a.world==projectilesState.remoteProjectiles[pair.Key] && b.world==oracle.projectilesState.remoteProjectiles[pair.Key], "pending identity");
             }
-            foreach(NetworkProjectile a in remoteProjectiles.Values)
+            foreach(NetworkProjectile a in projectilesState.remoteProjectiles.Values)
             {
-                NetworkProjectile b=oracle.remoteProjectiles[a.id];
+                NetworkProjectile b=oracle.projectilesState.remoteProjectiles[a.id];
                 Check(a.reflectionLeaseAttemptAt==b.reflectionLeaseAttemptAt
                     && a.reflectionLeaseDemandUntil==b.reflectionLeaseDemandUntil
                     && SameLookup(a.reflectionLease,b.reflectionLease)
@@ -555,14 +591,14 @@ namespace EtgMultiplayer
 
         private static void DemandBoth(EtgMultiplayerPlugin a, EtgMultiplayerPlugin b, uint id)
         {
-            a.NoteProjectileReflectionLeaseDemand(id,a.remoteProjectiles[id].projectile);
-            b.NoteProjectileReflectionLeaseDemand(id,b.remoteProjectiles[id].projectile);
+            a.NoteProjectileReflectionLeaseDemand(id,a.projectilesState.remoteProjectiles[id].projectile);
+            b.NoteProjectileReflectionLeaseDemand(id,b.projectilesState.remoteProjectiles[id].projectile);
         }
 
         private static void ImmediateBoth(EtgMultiplayerPlugin a, EtgMultiplayerPlugin b, uint id)
         {
-            a.TryEnqueueImmediateTier0LeaseQuery(a.remoteProjectiles[id]);
-            b.OracleImmediate(b.remoteProjectiles[id]);
+            a.TryEnqueueImmediateTier0LeaseQuery(a.projectilesState.remoteProjectiles[id]);
+            b.OracleImmediate(b.projectilesState.remoteProjectiles[id]);
             a.Compare(b);
         }
 
@@ -635,8 +671,8 @@ namespace EtgMultiplayer
                     if(mode=="mixed" || mode=="churn") DemandBoth(a,b,id);
                     if(mode=="off")
                     {
-                        a.RememberClientReflectionProjection(a.remoteProjectiles[id].projectile,id);
-                        b.RememberClientReflectionProjection(b.remoteProjectiles[id].projectile,id);
+                        a.RememberClientReflectionProjection(a.projectilesState.remoteProjectiles[id].projectile,id);
+                        b.RememberClientReflectionProjection(b.projectilesState.remoteProjectiles[id].projectile,id);
                     }
                 }
                 if(mode!="pending" && mode!="backpressure" && mode!="full")
@@ -746,7 +782,7 @@ namespace EtgMultiplayer
                 Time.unscaledTime=t;
                 ReplyBoth(a,b,1,1,ProjectileReflectionLeaseStatus.Available,1,true);
                 TickBoth(a,b,t);
-                Check((a.remoteProjectiles[1].reflectionLease!=null)==(t<2), "reply age");
+                Check((a.projectilesState.remoteProjectiles[1].reflectionLease!=null)==(t<2), "reply age");
             }
             a=new EtgMultiplayerPlugin(); b=new EtgMultiplayerPlugin();
             a.Stream(stream); b.Stream(stream);
@@ -758,7 +794,7 @@ namespace EtgMultiplayer
             Check(a.peer.leaseQueries.Count==1, "snapshot manufactured capacity");
             ReplyBoth(a,b,1,2,ProjectileReflectionLeaseStatus.Busy,1,true);
             TickBoth(a,b,2.01f);
-            Check(a.peer.nextLeaseQuery==2 && a.remoteProjectiles[1].reflectionLease!=null, "busy lost snapshot");
+            Check(a.peer.nextLeaseQuery==2 && a.projectilesState.remoteProjectiles[1].reflectionLease!=null, "busy lost snapshot");
             a.ApplySnapshot(1,4,false); b.ApplySnapshot(1,4,false);
             TickBoth(a,b,2.24999f); TickBoth(a,b,2.25f); TickBoth(a,b,2.25001f);
             Check(a.peer.nextLeaseQuery==3,"urgent cooldown");
@@ -766,7 +802,7 @@ namespace EtgMultiplayer
             TickBoth(a,b,2.51f);
             ReplyBoth(a,b,1,4,ProjectileReflectionLeaseStatus.Available,3,true);
             TickBoth(a,b,2.8f);
-            Check(a.remoteProjectiles[1].reflectionLease==null, "obsolete holder/version");
+            Check(a.projectilesState.remoteProjectiles[1].reflectionLease==null, "obsolete holder/version");
             ProjectileReflectionMessageDelivery old=a.peer.delivery;
             stream=Guid.NewGuid(); a.Stream(stream); b.Stream(stream);
             TickBoth(a,b,2.81f);
@@ -807,15 +843,15 @@ namespace EtgMultiplayer
             a.NoteProjectileReflectionLeaseDemand(1,p);
             a.TryEnqueueImmediateTier0LeaseQuery(s);
             a.QueueProjectileReflectionLeaseQueries(a.peer,Time.unscaledTime=2);
-            Check(s.reflectionLeaseRetired && a.remoteProjectiles[1]==s && a.remoteProjectileIds[p]==1
+            Check(s.reflectionLeaseRetired && a.projectilesState.remoteProjectiles[1]==s && a.projectilesState.remoteProjectileIds[p]==1
                 && a.leaseDiscovery.nodes.Count==0 && a.peer.leaseQueries.Count==0 && a.peer.nextLeaseQuery==1,
                 "local birth revived the old remote ID");
 
             // A fresh registration can use the same object, even after local reuse.
             a.Remove(1);
             s=new NetworkProjectile {id=2,projectile=p};
-            a.remoteProjectiles.Add(2,s);
-            a.remoteProjectileIds.Add(p,2);
+            a.projectilesState.remoteProjectiles.Add(2,s);
+            a.projectilesState.remoteProjectileIds.Add(p,2);
             a.RememberClientReflectionProjection(p,2);
             a.QueueProjectileReflectionLeaseQueries(a.peer,2);
             Check(a.peer.leaseQueries[2].query.Nonce==2,"fresh registration suppressed");
@@ -856,22 +892,22 @@ namespace EtgMultiplayer
             Time.unscaledTime=1;
             NetworkProjectile s=a.Add(1,false);
             s.flags=0x40;
-            a.pendingProjectiles.Add(1,s);
+            a.projectilesState.pendingProjectiles.Add(1,s);
             a.AdmitFlagOnlyReplica(s);
             PendingReflectionLeaseQuery first=a.peer.leaseQueries[1];
             // Failure after admission drops both maps, without retirement or ResetForPool.
-            a.remoteProjectileIds.Remove(s.projectile);
-            a.remoteProjectiles.Remove(1);
+            a.projectilesState.remoteProjectileIds.Remove(s.projectile);
+            a.projectilesState.remoteProjectiles.Remove(1);
             s.projectile.destroyed=true;
             if (sweepFirst) a.QueueProjectileReflectionLeaseQueries(a.peer,1);
             Time.unscaledTime=2;
-            s=a.pendingProjectiles[1];
+            s=a.projectilesState.pendingProjectiles[1];
             Check(ReferenceEquals(s.reflectionLeaseProjectile,first.projectile),"failed attempt lost its stamp");
             s.projectile=new Projectile {identity=++a.objects};
-            a.remoteProjectiles.Add(1,s);
-            a.remoteProjectileIds.Add(s.projectile,1);
+            a.projectilesState.remoteProjectiles.Add(1,s);
+            a.projectilesState.remoteProjectileIds.Add(s.projectile,1);
             a.AdmitFlagOnlyReplica(s);
-            a.pendingProjectiles.Remove(1);
+            a.projectilesState.pendingProjectiles.Remove(1);
             a.QueueProjectileReflectionLeaseQueries(a.peer,2);
             PendingReflectionLeaseQuery retry;
             Check(a.peer.leaseQueries.TryGetValue(1,out retry),"replacement not admitted");
@@ -928,25 +964,25 @@ namespace EtgMultiplayer
             a.QueueProjectileReflectionLeaseQueries(a.peer,1);
             old=a.leaseDiscovery.byId[1];
             Check(old.birth!=birth && a.peer.leaseQueries[1].query.Nonce==2,"same triple inherited old birth");
-            a.remoteProjectileIds.Remove(p); p.destroyed=true;
+            a.projectilesState.remoteProjectileIds.Remove(p); p.destroyed=true;
             a.RetireProjectileReflectionLease(p);
             Clean(old);
             Check(s.reflectionLeaseRetired && a.peer.leaseQueries.Count==0 && a.reflectionLeaseExpired==0,
                 "destroyed-null or missing reverse map retirement");
-            a.remoteProjectiles.Clear();
+            a.projectilesState.remoteProjectiles.Clear();
             a.QueueProjectileReflectionLeaseQueries(a.peer,1);
             Check(a.peer.leaseQueryCursor==0 && a.leaseDiscovery.nodes.Count==0,"empty cursor");
             p.destroyed=false;
             s=new NetworkProjectile {id=2,projectile=p};
-            a.remoteProjectiles[2]=s;
-            a.remoteProjectileIds[p]=2;
+            a.projectilesState.remoteProjectiles[2]=s;
+            a.projectilesState.remoteProjectileIds[p]=2;
             a.RememberClientReflectionProjection(p,2);
             a.QueueProjectileReflectionLeaseQueries(a.peer,1);
             old=a.leaseDiscovery.byId[2];
             a.Remove(2); s=a.Add(2,false);
-            a.remoteProjectileIds.Remove(s.projectile);
+            a.projectilesState.remoteProjectileIds.Remove(s.projectile);
             s.projectile.identity=p.identity; // Model recycled integer ID, distinct managed identity.
-            a.remoteProjectileIds.Add(s.projectile,2);
+            a.projectilesState.remoteProjectileIds.Add(s.projectile,2);
             a.QueueProjectileReflectionLeaseQueries(a.peer,1);
             Clean(old);
             Check(a.leaseDiscovery.byId[2].projectile==s.projectile && a.leaseDiscovery.byId[2].world==s,
@@ -969,15 +1005,15 @@ namespace EtgMultiplayer
             a.QueueProjectileReflectionLeaseQueries(a.peer,1);
             Check(a.leaseDiscovery.byId.ContainsKey(2),"replica birth did not clear quarantine");
             NetworkProjectile metadata=new NetworkProjectile {id=3};
-            a.pendingProjectiles[3]=metadata;
+            a.projectilesState.pendingProjectiles[3]=metadata;
             a.ApplySnapshot(3,1,true);
             a.QueueProjectileReflectionLeaseQueries(a.peer,1);
             Check(!a.leaseDiscovery.byId.ContainsKey(3),"metadata-only birth");
-            a.pendingProjectiles.Clear(); metadata.projectile=new Projectile {identity=999};
-            a.remoteProjectiles[3]=metadata;
+            a.projectilesState.pendingProjectiles.Clear(); metadata.projectile=new Projectile {identity=999};
+            a.projectilesState.remoteProjectiles[3]=metadata;
             a.QueueProjectileReflectionLeaseQueries(a.peer,1);
             Check(!a.leaseDiscovery.byId.ContainsKey(3),"partial mapping admitted");
-            a.remoteProjectileIds[metadata.projectile]=3;
+            a.projectilesState.remoteProjectileIds[metadata.projectile]=3;
             a.RememberClientReflectionProjection(metadata.projectile,3);
             ProjectileReflectionSpawnPrefix(metadata.projectile,true,ref spawn);
             a.ApplySnapshot(3,2,true);
@@ -1006,9 +1042,10 @@ namespace EtgMultiplayer
             a.peer.ready=true;
             for(uint i=1;i<=1025;i++) a.Add(i,false);
             GameManager.Instance=new GameManager { PrimaryPlayer=new PlayerController(),
-                partner=new PlayerController {capable=true}, CurrentGameType=GameManager.GameType.COOP_2_PLAYER };
+                partner=new PlayerController(), CurrentGameType=GameManager.GameType.COOP_2_PLAYER };
+            GameManager.Instance.partner.synergies.Add(CustomSynergyType.ELDER_BLANK_BULLETS);
             a.UpdateProjectileReflectionLeasePrefetch();
-            GameManager.Instance.partner.capable=false; a.UpdateProjectileReflectionLeasePrefetch();
+            GameManager.Instance.partner.synergies.Remove(CustomSynergyType.ELDER_BLANK_BULLETS); a.UpdateProjectileReflectionLeasePrefetch();
             Check(a.reflectionLeasePrefetch,"partner/frame latch");
             Time.frameCount++; a.UpdateProjectileReflectionLeasePrefetch();
             Check(!a.reflectionLeasePrefetch,"prefetch off");

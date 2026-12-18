@@ -1,17 +1,19 @@
 using System;
+using System.Collections.Generic;
+using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class MimicIntro
     {
-        private static bool HasMimicIntro(AIActor actor)
+        internal static bool HasMimicIntro(AIActor actor)
         {
             return actor != null && (actor.EnemyGuid == "d8d651e3484f471ba8a2daa4bf535ce6"
                 || actor.EnemyGuid == "abfb454340294a0992f4173d6e5898a8"
                 || actor.EnemyGuid == "2ebf8ef6728648089babb507dec4edb7");
         }
 
-        private static VFXPool MimicIntroPool(AIActor actor)
+        internal static VFXPool MimicIntroPool(AIActor actor)
         {
             if (!HasMimicIntro(actor) || actor.aiAnimator == null || actor.aiAnimator.OtherVFX == null)
                 return null;
@@ -30,64 +32,47 @@ namespace EtgMultiplayer
             return sprites.Length == 1 && sprites[0] is tk2dSprite ? pool : null;
         }
 
-        private ChargeOwner TrackMimicIntroOwner(int id, AIActor actor)
+        internal static GameObject SingleChargePrefab(VFXPool pool)
         {
-            EnemyState state;
-            if (IsClient || !hosting || !sessionStarted || !CanCreateEnemyDummies()
-                || !HasMimicIntro(actor) || actor.CompanionOwner != null || actor.IsGone
-                || actor.healthHaver == null || actor.healthHaver.IsDead
-                || id < 0 || id > ushort.MaxValue || IsEnemyTombstoned(id)
-                || !enemyStates.TryGetValue(id, out state) || !object.ReferenceEquals(state.actor, actor)
-                || state.floor != hostFloorCounter) return null;
-            VFXPool pool = MimicIntroPool(actor);
-            ChargeOwner owner;
-            bool known = chargeOwners.TryGetValue(id, out owner);
-            if (known && object.ReferenceEquals(owner.actor, actor)
-                && object.ReferenceEquals(owner.mimicIntroPool, pool)) return owner;
-            if (!known && (pool == null || chargeOwners.Count >= BeholsterChargeWire.MaxOwners)) return null;
-            uint nextId = known ? owner.nextId : 0;
-            float visibleAt = known ? owner.visibleAt : -1000f;
-            chargeOwners[id] = owner = new ChargeOwner {
-                actor = actor, mimicIntroPool = pool, nextId = nextId, visibleAt = visibleAt };
-            return owner;
+            return pool != null && pool.effects != null && pool.effects.Length == 1
+                && pool.effects[0] != null && pool.effects[0].effects != null
+                && pool.effects[0].effects.Length == 1 && pool.effects[0].effects[0] != null
+                ? pool.effects[0].effects[0].effect : null;
+        }
+        internal static void RegisterCandidate(HashSet<int> candidates, int id, AIActor actor, string cannonGuid)
+        {
+            if (actor.EnemyGuid == cannonGuid || HasMimicIntro(actor)) candidates.Add(id);
         }
 
-        private void ObserveMimicIntro(int id, AIActor actor)
+        internal interface ICandidateOwner
         {
-            ChargeOwner owner = TrackMimicIntroOwner(id, actor);
-            if (owner == null) return;
-            // A completed native PlayVfx starts a new intro effect generation, even
-            // when the pool reuses an object that was still active at the last sample.
-            owner.sources.Clear();
-            SampleBeholsterCharge(id, owner, true);
+            AIActor FindActor(int id);
+            void TrackCannon(int id, AIActor actor);
+            void TrackMimic(int id, AIActor actor);
+            void ObservationFailed(Exception error);
         }
 
-        private void RegisterChargeCandidate(int id, EnemyState state)
+        // The caller owns both collections. Defer removals until enumeration finishes.
+        internal static void TrackCandidates<T>(HashSet<int> candidates, List<int> removed,
+            string cannonGuid, T owner) where T : struct, ICandidateOwner
         {
-            AIActor actor = state.actor;
-            if (actor.EnemyGuid == CannonbalrogEyeGuid || HasMimicIntro(actor)) chargeCandidates.Add(id);
-        }
-
-        private void TrackChargeCandidates()
-        {
-            chargeIds.Clear();
-            foreach (int id in chargeCandidates)
+            removed.Clear();
+            foreach (int id in candidates)
             {
-                EnemyState state;
-                if (!enemyStates.TryGetValue(id, out state) || state.actor == null)
+                AIActor actor = owner.FindActor(id);
+                if (actor == null)
                 {
-                    chargeIds.Add(id);
+                    removed.Add(id);
                     continue;
                 }
-                AIActor actor = state.actor;
                 try
                 {
-                    if (actor.EnemyGuid == CannonbalrogEyeGuid) TrackCannonbalrogEyeOwner(id, actor);
-                    else TrackMimicIntroOwner(id, actor);
+                    if (actor.EnemyGuid == cannonGuid) owner.TrackCannon(id, actor);
+                    else owner.TrackMimic(id, actor);
                 }
-                catch (Exception e) { ChargeObservationFailed(e); }
+                catch (Exception e) { owner.ObservationFailed(e); }
             }
-            foreach (int id in chargeIds) chargeCandidates.Remove(id);
+            foreach (int id in removed) candidates.Remove(id);
         }
     }
 }

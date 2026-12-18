@@ -44,6 +44,7 @@ $parts = @(
     foreach ($unit in 'LeaseDiscovery','Delivery','Messages','Observation','State','ReplicaState') {
         (ReflectionUnit $unit).ToString()
     }
+    (ReflectionUnit Capability).ToString()
     'namespace EtgMultiplayer {'
     Pick (ReflectionUnit Handoff) @('ProjectileReflectionParticipant','ProjectileReflectionLease',
         'ProjectileReflectionRequest','ProjectileReflectionGrant')
@@ -55,6 +56,9 @@ $parts = @(
     $world = Source (Resolve-EtgmSrc $project 'EtgMultiplayerProjectileNativeCapture.cs')
     $plugin = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($world).GetRoot().Members[0].Members[0]
     Pick $plugin @('NetworkProjectileReused')
+    $projectiles = Source (Resolve-EtgmSrc $project 'EtgMultiplayerProjectiles.cs')
+    $projectilePlugin = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($projectiles).GetRoot().Members[0].Members[0]
+    Pick $projectilePlugin @('ClientReflectionPredictionPhase','ClientReflectionPredictionState')
     Pick (ReflectionUnit Replicas).Members[0] @('LeaseSnapshotChanged','LeaseReplicaMaterialized',
         'ApplyProjectileReflectionSnapshot')
     Pick (ReflectionUnit Native).Members[0] @('MarkLeaseTopologyDirty','ReleaseLeaseLifetime','CaptureLeaseBirth',
@@ -65,7 +69,11 @@ $parts = @(
         'ProjectileReflectionSpawnObserveFinalizer','ProjectileReflectionSpawnFinalizer')
     Pick (ReflectionUnit Transport).Members[0] @('ReleaseLeaseChannel','ReflectionTransportDue',
         'CloseReflectionTransportPeer','ClearProjectileReflectionTransport','FlushReflectionTransportBatch')
-    Pick (ReflectionUnit Capability).Members[0] @('NoteRuntimeObservedReflector','UpdateProjectileReflectionLeasePrefetch')
+    $nativePlugin = (ReflectionUnit Native).Members[0]
+    $holder = @($nativePlugin.Members | Where-Object { $_.Declaration -and $_.Declaration.Type -and $_.Declaration.Type.ToString() -ceq 'ProjectileReflectionCapability' })
+    if ($holder.Count -ne 1) { throw 'Expected one native capability owner' }
+    $holder[0].ToString()
+    Pick $nativePlugin @('NoteRuntimeObservedReflector','UpdateProjectileReflectionLeasePrefetch')
     # Project only this self-contained memory test. No loopback/sockets or test executable.
     $cases = Source (Join-Path $PSScriptRoot 'ProjectileReflectionDeliveryTests.cs')
     $deliveryFixture = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($cases).GetRoot().Members[0]

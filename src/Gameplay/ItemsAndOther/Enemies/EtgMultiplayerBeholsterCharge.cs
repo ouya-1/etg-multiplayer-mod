@@ -261,24 +261,73 @@ namespace EtgMultiplayer
                 template.valid = false;
             else template.collections[key] = collection;
         }
-        private static GameObject SingleChargePrefab(VFXPool pool)
+        private ChargeOwner TrackMimicIntroOwner(int id, AIActor actor)
         {
-            return pool != null && pool.effects != null && pool.effects.Length == 1
-                && pool.effects[0] != null && pool.effects[0].effects != null
-                && pool.effects[0].effects.Length == 1 && pool.effects[0].effects[0] != null
-                ? pool.effects[0].effects[0].effect : null;
+            EnemyState state;
+            if (IsClient || !hosting || !sessionStarted || !CanCreateEnemyDummies()
+                || !MimicIntro.HasMimicIntro(actor) || actor.CompanionOwner != null || actor.IsGone
+                || actor.healthHaver == null || actor.healthHaver.IsDead
+                || id < 0 || id > ushort.MaxValue || IsEnemyTombstoned(id)
+                || !enemyStates.TryGetValue(id, out state) || !object.ReferenceEquals(state.actor, actor)
+                || state.floor != hostFloorCounter) return null;
+            VFXPool pool = MimicIntro.MimicIntroPool(actor);
+            ChargeOwner owner;
+            bool known = chargeOwners.TryGetValue(id, out owner);
+            if (known && object.ReferenceEquals(owner.actor, actor)
+                && object.ReferenceEquals(owner.mimicIntroPool, pool)) return owner;
+            if (!known && (pool == null || chargeOwners.Count >= BeholsterChargeWire.MaxOwners)) return null;
+            uint nextId = known ? owner.nextId : 0;
+            float visibleAt = known ? owner.visibleAt : -1000f;
+            chargeOwners[id] = owner = new ChargeOwner {
+                actor = actor, mimicIntroPool = pool, nextId = nextId, visibleAt = visibleAt };
+            return owner;
         }
+
+        private void ObserveMimicIntro(int id, AIActor actor)
+        {
+            ChargeOwner owner = TrackMimicIntroOwner(id, actor);
+            if (owner == null) return;
+            // A completed native PlayVfx starts a new intro effect generation, even
+            // when the pool reuses an object that was still active at the last sample.
+            owner.sources.Clear();
+            SampleBeholsterCharge(id, owner, true);
+        }
+
+        private void RegisterChargeCandidate(int id, EnemyState state)
+        {
+            MimicIntro.RegisterCandidate(chargeCandidates, id, state.actor, CannonbalrogEyeGuid);
+        }
+
+        private struct ChargeCandidateOwner : MimicIntro.ICandidateOwner
+        {
+            private readonly EtgMultiplayerPlugin plugin;
+            internal ChargeCandidateOwner(EtgMultiplayerPlugin plugin) { this.plugin = plugin; }
+            public AIActor FindActor(int id)
+            {
+                EnemyState state;
+                return plugin.enemyStates.TryGetValue(id, out state) ? state.actor : null;
+            }
+            public void TrackCannon(int id, AIActor actor) { plugin.TrackCannonbalrogEyeOwner(id, actor); }
+            public void TrackMimic(int id, AIActor actor) { plugin.TrackMimicIntroOwner(id, actor); }
+            public void ObservationFailed(Exception error) { plugin.ChargeObservationFailed(error); }
+        }
+
+        private void TrackChargeCandidates()
+        {
+            MimicIntro.TrackCandidates(chargeCandidates, chargeIds, CannonbalrogEyeGuid, new ChargeCandidateOwner(this));
+        }
+
         private ChargeTemplate GetChargeTemplate(ChargeView view, byte kind)
         {
             ChargeTemplate template;
             BeholsterController controller = view.actor.GetComponent<BeholsterController>();
             VFXPool pool = kind == BeholsterChargeWire.MeduziMuzzle
                 ? null
-                : (kind == BeholsterChargeWire.MimicIntro ? MimicIntroPool(view.actor)
+                : (kind == BeholsterChargeWire.MimicIntro ? MimicIntro.MimicIntroPool(view.actor)
                 : (kind == BeholsterChargeWire.CannonEyeFlash || kind == BeholsterChargeWire.CannonEyeLoop
                     ? CannonbalrogEyePool(view.actor, kind)
                     : (controller == null ? null : (kind == BeholsterChargeWire.Up ? controller.chargeUpVfx : controller.chargeDownVfx))));
-            GameObject prefab = SingleChargePrefab(pool);
+            GameObject prefab = MimicIntro.SingleChargePrefab(pool);
             if (view.templates.TryGetValue(kind, out template)
                 && object.ReferenceEquals(template.pool, pool) && object.ReferenceEquals(template.prefab, prefab))
                 return template;

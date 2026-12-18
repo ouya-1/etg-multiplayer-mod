@@ -11,7 +11,7 @@ $cases = @(
     ,@('Jammed','JammedState',46,15)
     ,@('LordOfTheJammed','LordOfTheJammedState',53,6)
     ,@('EnemyStatus','EnemyStatusState',35,7)
-    ,@('EnemyForm','EnemyFormState',17,2)
+    ,@('EnemyForm','EnemyFormState',17,6)
 )
 $methods = 'ResetJammedState','ClearJammedSessionEpochs','ClearJammedMirrors','NextJammedRunId',
     'ResetLordOfTheJammedState','NextLordOfTheJammedEpoch','ResetEnemyStatusState','ClearEnemyForm',
@@ -37,20 +37,22 @@ $members = foreach ($case in $cases) {
             if ($member.Declaration.Type.ToString() -ceq $case[1] -and $member.Modifiers.ToString() -cne 'private readonly') {
                 throw "$unit state reference must be readonly"
             }
-            $member.ToString()
+            if ($unit -cne 'EnemyForm' -or $member.Declaration.Type.ToString() -ceq 'EnemyFormState') {
+                $member.ToString()
+            }
         } elseif ($member.Identifier.ValueText -cin $methods) {
             $member.ToString()
         }
     }
     if ($unit -ceq 'EnemyForm') {
-        # The lifetime budget now belongs to the keybullet partial.
-        $peer = @($sourceFiles | Where-Object Name -ceq 'EtgMultiplayerEnemyFormKeybullet.cs')
-        if ($peer.Count -ne 1) { throw 'Missing unique keybullet partial' }
-        $p = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($peer[0].FullName),$opt).GetRoot().Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }
-        $budget = @($p.Members | Where-Object { $_.Identifier.Text -ceq 'EnemyFormDiagnosticBudgetCore' })
-        if ($budget.Count -ne 1 -or @($budget[0].Members | Where-Object { $_.ToString() -ceq 'private int enemyFormLogLines;' }).Count -ne 1 -or
-            @($p.Members | Where-Object { $_.ToString() -ceq 'private readonly EnemyFormDiagnosticBudgetCore enemyFormDiagnosticBudget = new EnemyFormDiagnosticBudgetCore();' }).Count -ne 1) { throw 'Enemy form log budget ownership' }
-        $direct++
+        $budget = @($plugin.Members | Where-Object { $_.Identifier.Text -ceq 'EnemyFormDiagnosticBudgetCore' })
+        $owned = @($plugin.Members | Where-Object { $_.Modifiers.ToString() -ceq 'private readonly' } | ForEach-Object { $_.Declaration.Variables.Identifier.ValueText })
+        if ($budget.Count -ne 1 -or $budget[0].Modifiers.ToString() -cne 'private sealed' -or
+            @($budget[0].Members | Where-Object { $_.ToString() -ceq 'private int enemyFormLogLines;' }).Count -ne 1 -or
+            @($plugin.Members | Where-Object { $_.ToString() -ceq 'private readonly EnemyFormDiagnosticBudgetCore enemyFormDiagnosticBudget = new EnemyFormDiagnosticBudgetCore();' }).Count -ne 1) { throw 'Enemy form log budget ownership' }
+        foreach ($field in 'enemyFormState','enemyFormDiagnosticBudget','keybulletFades','keybulletFadeScratch','keybulletFadeActor','keybulletFadePresentation') {
+            if ($owned -cnotcontains $field) { throw "EnemyForm ownership missing: $field" }
+        }
     }
     if ($direct -ne $case[3]) { throw "$unit unexpected direct fields: $direct" }
 }

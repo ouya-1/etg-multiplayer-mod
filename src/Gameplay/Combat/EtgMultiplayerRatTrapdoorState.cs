@@ -1,65 +1,56 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Dungeonator;
 using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class RatTrapdoorState
     {
-        private void TickRatTrapdoors(float dt)
+        internal interface IPackets
         {
-            foreach (RatTrapdoorBinding binding in ratTrapdoors.Values)
+            void Request(RatTrapdoorMessage value);
+            void Broadcast(RatTrapdoorMessage value);
+        }
+
+        internal static void FlushClient<T>(Dictionary<int, float> digs, byte[] pendingGoop,
+            ref bool goopPending, T output) where T : struct, IPackets
+        {
+            if (digs.Count != 0)
             {
-                if (binding.Door == null) continue;
-                if (IsClient)
+                List<RatTrapdoorDig> batch = new List<RatTrapdoorDig>();
+                foreach (KeyValuePair<int, float> dig in digs)
                 {
-                    RatTrapdoorMirror mirror;
-                    if (ratTrapdoorMirrors.TryGetValue(binding.Id, out mirror)) ApplyRatTrapdoorMirror(binding, mirror);
-                }
-                if (Time.unscaledTime < binding.SendAt) continue;
-                binding.SendAt = Time.unscaledTime + 0.1f;
-                if (IsClient)
-                {
-                    if (binding.Digs.Count != 0)
+                    if (dig.Value <= 0f) continue;
+                    batch.Add(new RatTrapdoorDig { Pixel = (ushort)dig.Key, Radius = 10, Amount = dig.Value });
+                    if (batch.Count == RatTrapdoorWire.MaxDigs)
                     {
-                        List<RatTrapdoorDig> batch = new List<RatTrapdoorDig>();
-                        foreach (KeyValuePair<int, float> dig in binding.Digs)
-                        {
-                            if (dig.Value <= 0f) continue;
-                            batch.Add(new RatTrapdoorDig { Pixel = (ushort)dig.Key, Radius = 10, Amount = dig.Value });
-                            if (batch.Count == RatTrapdoorWire.MaxDigs)
-                            {
-                                SendRatTrapdoorRequest(binding, new RatTrapdoorMessage { Operation = RatTrapdoorWire.Dig, Digs = batch.ToArray() });
-                                batch.Clear();
-                            }
-                        }
-                        if (batch.Count != 0)
-                            SendRatTrapdoorRequest(binding, new RatTrapdoorMessage { Operation = RatTrapdoorWire.Dig, Digs = batch.ToArray() });
-                        binding.Digs.Clear();
+                        output.Request(new RatTrapdoorMessage { Operation = RatTrapdoorWire.Dig, Digs = batch.ToArray() });
+                        batch.Clear();
                     }
-                    if (binding.GoopPending)
-                    {
-                        SendRatTrapdoorRequest(binding, new RatTrapdoorMessage { Operation = RatTrapdoorWire.Goop, Pixels = binding.PendingGoop });
-                        Array.Clear(binding.PendingGoop, 0, binding.PendingGoop.Length);
-                        binding.GoopPending = false;
-                    }
-                    continue;
                 }
-                PublishRatTrapdoor(binding);
+                if (batch.Count != 0)
+                    output.Request(new RatTrapdoorMessage { Operation = RatTrapdoorWire.Dig, Digs = batch.ToArray() });
+                digs.Clear();
+            }
+            if (goopPending)
+            {
+                output.Request(new RatTrapdoorMessage { Operation = RatTrapdoorWire.Goop, Pixels = pendingGoop });
+                Array.Clear(pendingGoop, 0, pendingGoop.Length);
+                goopPending = false;
             }
         }
 
-        private void PublishRatTrapdoor(RatTrapdoorBinding binding)
+        internal static void Publish<T>(ResourcefulRatMinesHiddenTrapdoor door, RatTrapdoorMessage state,
+            bool[] changed, ref bool maskChanged, ref int snapshotCursor, ref float snapshotAt,
+            FieldInfo blendColors, FieldInfo createdRoom, T output) where T : struct, IPackets
         {
-            ResourcefulRatMinesHiddenTrapdoor door = binding.Door;
-            RatTrapdoorMessage state = binding.State;
-            bool[] changed = binding.ChangedChunks;
             Array.Clear(changed, 0, changed.Length);
             bool dirty = state.Sequence == 0;
-            if (binding.MaskChanged)
+            if (maskChanged)
             {
-                Color[] colors = (Color[])RatBlendColors.GetValue(door);
+                Color[] colors = (Color[])blendColors.GetValue(door);
                 for (int pixel = 0; pixel < colors.Length; pixel++)
                 {
                     byte amount = (byte)Mathf.RoundToInt(Mathf.Clamp01(colors[pixel].r) * 255f);
@@ -70,9 +61,9 @@ namespace EtgMultiplayer
                     changed[pixel / RatTrapdoorWire.ChunkPixels] = true;
                     dirty = true;
                 }
-                binding.MaskChanged = false;
+                maskChanged = false;
             }
-            RoomHandler room = (RoomHandler)RatCreatedRoom.GetValue(door);
+            RoomHandler room = (RoomHandler)createdRoom.GetValue(door);
             byte flags = (byte)((room != null ? RatTrapdoorWire.Open : 0) | (!door.Lock.Suppress ? RatTrapdoorWire.LockVisible : 0));
             if (state.Reveal != door.RevealPercentage || state.Flags != flags)
             {
@@ -91,106 +82,93 @@ namespace EtgMultiplayer
                     if (changed[chunk])
                     {
                         state.Chunk = chunk;
-                        BroadcastWorldPacket(RatTrapdoorWire.Build(state, ProtocolRevision));
+                        output.Broadcast(state);
                     }
             }
-            if (binding.SnapshotCursor < 0 && Time.unscaledTime >= binding.SnapshotAt) binding.SnapshotCursor = 0;
-            if (binding.SnapshotCursor >= 0 && state.Reveal >= 1f)
+            if (snapshotCursor < 0 && Time.unscaledTime >= snapshotAt) snapshotCursor = 0;
+            if (snapshotCursor >= 0 && state.Reveal >= 1f)
             {
                 if (!dirty || !changed[0])
                 {
                     state.Chunk = 0;
-                    BroadcastWorldPacket(RatTrapdoorWire.Build(state, ProtocolRevision));
+                    output.Broadcast(state);
                 }
-                binding.SnapshotCursor = -1;
-                binding.SnapshotAt = Time.unscaledTime + 3f;
+                snapshotCursor = -1;
+                snapshotAt = Time.unscaledTime + 3f;
                 return;
             }
-            for (int sent = 0; sent < 2 && binding.SnapshotCursor >= 0;)
+            for (int sent = 0; sent < 2 && snapshotCursor >= 0;)
             {
-                int chunk = binding.SnapshotCursor++;
+                int chunk = snapshotCursor++;
                 if (!dirty || !changed[chunk])
                 {
                     state.Chunk = (byte)chunk;
-                    BroadcastWorldPacket(RatTrapdoorWire.Build(state, ProtocolRevision));
+                    output.Broadcast(state);
                     sent++;
                 }
-                if (binding.SnapshotCursor == RatTrapdoorWire.Chunks)
+                if (snapshotCursor == RatTrapdoorWire.Chunks)
                 {
-                    binding.SnapshotCursor = -1;
-                    binding.SnapshotAt = Time.unscaledTime + 3f;
+                    snapshotCursor = -1;
+                    snapshotAt = Time.unscaledTime + 3f;
                 }
             }
         }
 
-        private void HandleRatTrapdoorState(RatTrapdoorMessage value)
+        internal static void Receive(RatTrapdoorMessage value, ref RatTrapdoorMessage state,
+            uint[] chunkSequences, byte[] pixels, ref bool maskChanged)
         {
-            RatTrapdoorMirror mirror;
-            if (!ratTrapdoorMirrors.TryGetValue(value.Id, out mirror))
-            {
-                mirror = new RatTrapdoorMirror();
-                ratTrapdoorMirrors.Add(value.Id, mirror);
-            }
-            if (mirror.State == null || unchecked((int)(value.Sequence - mirror.State.Sequence)) > 0)
-                mirror.State = value;
-            uint previous = mirror.ChunkSequences[value.Chunk];
+            if (state == null || unchecked((int)(value.Sequence - state.Sequence)) > 0)
+                state = value;
+            uint previous = chunkSequences[value.Chunk];
             if (previous != 0 && unchecked((int)(value.Sequence - previous)) <= 0) return;
-            mirror.ChunkSequences[value.Chunk] = value.Sequence;
+            chunkSequences[value.Chunk] = value.Sequence;
             int start = value.Chunk * RatTrapdoorWire.ChunkBytes;
             for (int offset = 0; offset < value.Pixels.Length; offset++)
             {
-                if (mirror.Pixels[start + offset] == value.Pixels[offset]) continue;
-                mirror.Pixels[start + offset] = value.Pixels[offset];
-                mirror.MaskChanged = true;
+                if (pixels[start + offset] == value.Pixels[offset]) continue;
+                pixels[start + offset] = value.Pixels[offset];
+                maskChanged = true;
             }
         }
 
-        private void ApplyRatTrapdoorMirror(RatTrapdoorBinding binding, RatTrapdoorMirror mirror)
+        internal static void Apply(ResourcefulRatMinesHiddenTrapdoor door, RatTrapdoorMessage state,
+            byte[] pixels, ref bool maskChanged, ref uint appliedSequence, ref RatTrapdoorMessage replay,
+            FieldInfo blendColors, FieldInfo blendTexture, MethodInfo updateDust, FieldInfo hasCreatedRoom)
         {
-            ResourcefulRatMinesHiddenTrapdoor door = binding.Door;
-            RatTrapdoorMessage state = mirror.State;
             if (state == null) return;
-            if (!mirror.MaskChanged && binding.AppliedSequence == state.Sequence) return;
-            if (mirror.MaskChanged)
+            if (!maskChanged && appliedSequence == state.Sequence) return;
+            if (maskChanged)
             {
-                Color[] colors = (Color[])RatBlendColors.GetValue(door);
+                Color[] colors = (Color[])blendColors.GetValue(door);
                 for (int pixel = 0; pixel < colors.Length; pixel++)
                 {
-                    float goop = mirror.Pixels[pixel * 2 + 1] / 255f;
-                    colors[pixel] = new Color(mirror.Pixels[pixel * 2] / 255f, goop, goop, 1f);
+                    float goop = pixels[pixel * 2 + 1] / 255f;
+                    colors[pixel] = new Color(pixels[pixel * 2] / 255f, goop, goop, 1f);
                 }
-                Texture2D texture = (Texture2D)RatBlendTexture.GetValue(door);
+                Texture2D texture = (Texture2D)blendTexture.GetValue(door);
                 texture.SetPixels(colors);
                 texture.Apply();
-                mirror.MaskChanged = false;
+                maskChanged = false;
             }
             if (door.RevealPercentage != state.Reveal)
             {
                 door.RevealPercentage = state.Reveal;
                 door.BlendMaterial.SetFloat("_BlendMin", state.Reveal);
                 door.LockBlendMaterial.SetFloat("_BlendMin", state.Reveal);
-                RatUpdateDust.Invoke(door, null);
+                updateDust.Invoke(door, null);
             }
             if ((state.Flags & RatTrapdoorWire.LockVisible) != 0 && door.Lock.Suppress)
             {
                 door.Lock.Suppress = false;
                 Minimap.Instance.RegisterRoomIcon(door.transform.position.GetAbsoluteRoom(), door.MinimapIcon);
             }
-            if ((state.Flags & RatTrapdoorWire.Open) != 0 && !(bool)RatHasCreatedRoom.GetValue(door))
+            if ((state.Flags & RatTrapdoorWire.Open) != 0 && !(bool)hasCreatedRoom.GetValue(door))
             {
-                ratTrapdoorReplay = state;
+                replay = state;
                 try { door.Open(); }
-                finally { ratTrapdoorReplay = null; }
+                finally { replay = null; }
             }
-            binding.AppliedSequence = state.Sequence;
-        }
-
-        private void ClearRatTrapdoors()
-        {
-            ratTrapdoors.Clear();
-            ratTrapdoorMirrors.Clear();
-            ratTrapdoorReplay = null;
-            ratTrapdoorBlankContext.ClearTarget();
+            appliedSequence = state.Sequence;
         }
     }
 }
