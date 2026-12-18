@@ -398,5 +398,128 @@ namespace EtgMultiplayer
             packet[offset + 2] = bytes.B2;
             packet[offset + 3] = bytes.B3;
         }
+
+        // ---- wallet plumbing (plan 6.3) ----
+
+        private WalletApplication LocalWallet()
+        {
+            return WalletFor(participantId);
+        }
+
+        // The income namespace this process must use: the host's own branch, or
+        // the one the host published to this client.  Before a client has one it
+        // falls back to its local derivation, which is only ever used to ask for
+        // the real branch - no commit is accepted against it.
+        private Guid IncomeBranch()
+        {
+            if (!IsClient) return CurrentBranchId();
+            return currencyState.incomeBranchAuthority != Guid.Empty ? currencyState.incomeBranchAuthority : CurrentBranchId();
+        }
+
+        private WalletApplication WalletFor(Guid participant)
+        {
+            WalletApplication wallet;
+            if (currencyState.incomeWallets.TryGetValue(participant, out wallet)) return wallet;
+            wallet = new WalletApplication();
+            wallet.Reset(participant, CurrentBranchId());
+            currencyState.incomeWallets[participant] = wallet;
+            return wallet;
+        }
+
+        private string IncomeJournalPath()
+        {
+            string directory = recoveryDirectory;
+            if (string.IsNullOrEmpty(directory))
+                directory = Path.Combine(BepInEx.Paths.ConfigPath, "EtgMultiplayerRecovery");
+            return Path.Combine(directory, "income-" + participantId.ToString("N") + ".bin");
+        }
+
+        // A commit may only be applied to a wallet that exists, on the session's
+        // own branch, with the installed baseline.  Anything else keeps the
+        // commit pending instead of crediting a wallet that is not there
+        // (plan 6.2 rule 3; the frozen path credited unconditionally).
+        private bool IncomeApplicationReady(bool installingBaseline = false)
+        {
+            if (!sessionStarted || (!installingBaseline && !currencyState.incomeBaselineInstalled)) return false;
+            if (IsClient && mySlot <= 0) return false;
+            GameManager gm = GameManager.Instance;
+            if (gm == null || gm.IsFoyer || gm.IsLoadingLevel) return false;
+            if (IsClient && (pendingStartSeen || followLoadTimer >= 0f || clientLoadingFloor != null)) return false;
+            PlayerController player = gm.PrimaryPlayer;
+            if (player == null || player.carriedConsumables == null) return false;
+            return true;
+        }
+
+        private struct IncomeJournalPort : IncomeJournalDurability.IPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal IncomeJournalPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            public float Now { get { return Time.unscaledTime; } }
+            public float PersistSeconds { get { return RecoveryPersistSeconds; } }
+            public float RetrySeconds { get { return IncomePersistRetrySeconds; } }
+            public int MaxAttempts { get { return IncomePersistMaxAttempts; } }
+            public bool Client { get { return owner.IsClient; } }
+            public Guid Participant { get { return owner.participantId; } }
+            public WalletApplication LocalWallet() { return owner.LocalWallet(); }
+            public string JournalPath() { return owner.IncomeJournalPath(); }
+            public RecoveryFileWriter.Write Enqueue(string path, byte[] payload) { return recoveryFileWriter.Enqueue(path, RecoveryKindIncome, payload); }
+            public bool Done(RecoveryFileWriter.Write write) { return recoveryFileWriter.IsCompleted(write); }
+            public void Wait(RecoveryFileWriter.Write write) { recoveryFileWriter.Wait(write); }
+            public byte[] ReadJournal() { return ReadRecoveryFile(owner.IncomeJournalPath(), RecoveryKindIncome); }
+            public void Log(string message) { owner.LogBoth(message); }
+            public void Ack(ulong seq) { owner.SendIncomeAck(seq, AckDurable); }
+        }
+
+        internal static void PutIncomeWord64(byte[] data, int offset, ulong value)
+        {
+            new StatsBytes { U64 = value }.Put64(data, offset);
+        }
+
+        internal static void PutIncomeWord32(byte[] data, int offset, uint value)
+        {
+            new StatsBytes { U32 = value }.Put32(data, offset);
+        }
+
+        private static uint CommitContentHash(Guid branch, ulong commitSeq, long cumulative, uint coinId,
+            ulong sourceEventId, uint ordinal)
+        {
+            return IncomeJournalDurability.CommitContentHash(branch, commitSeq, cumulative, coinId, sourceEventId, ordinal);
+        }
+
+        private static IncomeCommit SyntheticCommit(Guid branch, ulong commitSeq, long cumulative,
+            uint coinId, uint contentHash)
+        {
+            return IncomeJournalDurability.SyntheticCommit(branch, commitSeq, cumulative, coinId, contentHash);
+        }
+
+        private void RequestIncomePersist()
+        {
+            IncomeJournalDurability.RequestIncomePersist(currencyState, new IncomeJournalPort(this));
+        }
+
+        private void TickIncomePersist(float now)
+        {
+            IncomeJournalDurability.TickIncomePersist(currencyState, new IncomeJournalPort(this), now);
+        }
+
+        private void WaitForIncomeRecoveryWrite()
+        {
+            IncomeJournalDurability.WaitForIncomeRecoveryWrite(currencyState, new IncomeJournalPort(this));
+        }
+
+        private void CompleteIncomeRecoveryWrite(float now)
+        {
+            IncomeJournalDurability.CompleteIncomeRecoveryWrite(currencyState, new IncomeJournalPort(this), now);
+        }
+
+        private RecoveryFileWriter.Write WriteIncomeJournal(WalletApplication wallet, ulong commitSeq, long cumulative)
+        {
+            return IncomeJournalDurability.WriteIncomeJournal(currencyState, new IncomeJournalPort(this), wallet, commitSeq, cumulative);
+        }
+
+        private void ReconcileIncomeJournal(WalletApplication preparedWallet = null)
+        {
+            IncomeJournalDurability.ReconcileIncomeJournal(currencyState, new IncomeJournalPort(this), preparedWallet);
+        }
     }
 }

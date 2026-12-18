@@ -5,8 +5,86 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : FrameAllocationAttribution.IHost
     {
+        bool CacheCensusReporter.IHost.IsClient { get { return IsClient; } }
+        bool FrameAllocationAttribution.IHost.VerboseLogs { get { return verboseLogs; } }
+        bool FrameAllocationAttribution.IHost.PerfReportAlways { get { return perfReportAlways; } }
+        bool FrameAllocationAttribution.IHost.HeavyRecorder { get { return AllocRecHeavy; } }
+        long FrameAllocationAttribution.IHost.AudioHookTicks { get { return authoredAudioHookSample.Ticks; } }
+        int FrameAllocationAttribution.IHost.AudioHookCalls { get { return authoredAudioHookSample.Calls; } }
+        Camera FrameAllocationAttribution.IHost.LastRenderCamera { set { allocRenderCamera = value; } }
+        string FrameAllocationAttribution.IHost.DescribeHooks(double frames) { return DescribeAllocHooks(frames); }
+        void FrameAllocationAttribution.IHost.RecordFrameEnd(long prevD, long mod, long pre, long mid, long tail,
+            float engineMs, int gcDelta, float now)
+        {
+            AllocRecorderFrameEnd(prevD, mod, pre, mid, tail, engineMs, gcDelta, now);
+        }
+
+        private readonly FrameAllocationAttribution allocAttributionState = new FrameAllocationAttribution();
+        private static readonly float allocReportIntervalSeconds = FrameAllocationAttribution.ReadAllocReportInterval();
+
+        // Recorder and the frame ledger read these views; the sampler keeps the only values.
+        private bool allocCameraHooked { get { return allocAttributionState.CameraHooked; } }
+        private long allocMarkA { get { return allocAttributionState.MarkA; } set { allocAttributionState.MarkA = value; } }
+        private long allocMarkD { get { return allocAttributionState.MarkD; } }
+        private long allocMarkLate { get { return allocAttributionState.MarkLate; } }
+        private long allocMarkPreRender { get { return allocAttributionState.MarkPreRender; } }
+        private long allocMarkPostRender { get { return allocAttributionState.MarkPostRender; } }
+        private float allocTB { get { return allocAttributionState.TB; } }
+        private float allocTC { get { return allocAttributionState.TC; } }
+        private float allocTD { get { return allocAttributionState.TD; } }
+        private float allocTLate { get { return allocAttributionState.TLate; } }
+        private float allocTPre { get { return allocAttributionState.TPre; } }
+        private float allocTPostFirst { get { return allocAttributionState.TPostFirst; } }
+        private float allocTPostLast { get { return allocAttributionState.TPostLast; } }
+        private long allocProbeNs { get { return allocAttributionState.ProbeNs; } }
+
+        // #23 / 用户 2026-10-19 观察：可破坏物破碎 与 近距离多弹幕命中 会"突然卡一下"。
+        // 两件事的共同点是**同帧大量 Wwise PostEvent**，而 `PostAuthoredAudio` 是每个 PostEvent
+        // 都要走的 Harmony 钩子（还会沿 transform 父链找 NativeEnemyQuarantine）。
+        // 下面把钩子耗时按帧累计，并在长帧里记录"该帧钩子占多少"。
+        private sealed class AuthoredAudioHookSampleCore
+        {
+            private long aaHookTicks;
+            private int aaHookCalls;
+
+            internal long Ticks { get { return aaHookTicks; } }
+            internal int Calls { get { return aaHookCalls; } }
+
+            internal void BeginFrame()
+            {
+                aaHookTicks = 0;
+                aaHookCalls = 0;
+            }
+
+            internal void RecordCall(long elapsedTicks)
+            {
+                aaHookTicks += elapsedTicks;
+                aaHookCalls++;
+            }
+        }
+
+        private readonly AuthoredAudioHookSampleCore authoredAudioHookSample = new AuthoredAudioHookSampleCore();
+
+        private static long AllocNow() { return FrameAllocationAttribution.AllocNow(); }
+        private void AllocSelfTest() { allocAttributionState.SelfTest(this); }
+        private void AllocHookCamera() { allocAttributionState.HookCamera(this); }
+        private void AllocMarkSession() { allocAttributionState.MarkSession(); }
+        private void AllocMarkTail() { allocAttributionState.MarkTail(); }
+        private void AllocLateProbe() { allocAttributionState.LateProbe(); }
+        private void AllocFrameEnd() { allocAttributionState.EndFrame(allocReportIntervalSeconds); }
+
+        private void AllocFrameBegin()
+        {
+            AllocSelfTest();
+            AllocHookCamera();
+            allocAttributionState.aaFrameStartRealtime = Time.realtimeSinceStartup;
+            authoredAudioHookSample.BeginFrame();
+            AllocRecorderFrameBegin(Time.realtimeSinceStartup);
+            allocAttributionState.allocT0 = Time.realtimeSinceStartup;
+            allocMarkA = AllocNow();
+        }
         // #23 allocation hooks (default off; ETGM_ALLOC_HOOKS=1).
         //
         // The segment probe (ALLOC-ATTR) can only say "the client allocates more in postUpd/render";

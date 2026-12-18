@@ -67,6 +67,61 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        // Supply the session domain with host-owned wire definitions and exact-array readers.
+        internal static class SessionPacketAccess
+        {
+            internal const byte MsgHeartbeat = EtgMultiplayerPlugin.MsgHeartbeat;
+            internal const byte MsgLeaveSession = EtgMultiplayerPlugin.MsgLeaveSession;
+            internal const byte MsgRestartFoyer = EtgMultiplayerPlugin.MsgRestartFoyer;
+            internal const byte MsgSlotAssign = EtgMultiplayerPlugin.MsgSlotAssign;
+            internal const byte MsgSessionStart = EtgMultiplayerPlugin.MsgSessionStart;
+            internal const byte MsgFloorSync = EtgMultiplayerPlugin.MsgFloorSync;
+            internal const byte MsgIdentity = EtgMultiplayerPlugin.MsgIdentity;
+            internal const byte MsgRoster = EtgMultiplayerPlugin.MsgRoster;
+            internal const byte MsgReject = EtgMultiplayerPlugin.MsgReject;
+            internal const byte MsgHello = EtgMultiplayerPlugin.MsgHello;
+            internal const byte MsgRecoveryHandshake = EtgMultiplayerPlugin.MsgRecoveryHandshake;
+            internal const byte MsgCheckpoint = EtgMultiplayerPlugin.MsgCheckpoint;
+            internal const byte MsgLobbyReady = EtgMultiplayerPlugin.MsgLobbyReady;
+            internal const byte MsgLobbyState = EtgMultiplayerPlugin.MsgLobbyState;
+            internal const byte MsgLobbyAck = EtgMultiplayerPlugin.MsgLobbyAck;
+            internal const byte MsgLobbyName = EtgMultiplayerPlugin.MsgLobbyName;
+            internal const byte MsgLobbyFoyerReady = EtgMultiplayerPlugin.MsgLobbyFoyerReady;
+            internal const byte MsgLobbyGameplayBegin = EtgMultiplayerPlugin.MsgLobbyGameplayBegin;
+            internal const byte MsgLobbyKick = EtgMultiplayerPlugin.MsgLobbyKick;
+            internal const byte MsgSettlement = EtgMultiplayerPlugin.MsgSettlement;
+            internal const byte MsgSettlementAck = EtgMultiplayerPlugin.MsgSettlementAck;
+            internal const byte MsgFinalStatsReady = EtgMultiplayerPlugin.MsgFinalStatsReady;
+            internal const byte MsgFoyerShortcutSync = EtgMultiplayerPlugin.MsgFoyerShortcutSync;
+            internal const byte RejectReasonRemoved = EtgMultiplayerPlugin.RejectReasonRemoved;
+            internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
+            internal const int RecoveryHandshakeSize = EtgMultiplayerPlugin.RecoveryHandshakeSize;
+            internal const int SettlementHeaderSize = EtgMultiplayerPlugin.SettlementHeaderSize;
+            internal const int SettlementRecordSize = EtgMultiplayerPlugin.SettlementRecordSize;
+            internal const int SettlementProtocolOffset = EtgMultiplayerPlugin.SettlementProtocolOffset;
+            internal const int SettlementAckSize = EtgMultiplayerPlugin.SettlementAckSize;
+
+            internal static byte[] Exact(byte[] data, int offset, int length)
+            {
+                return PacketInput.Exact(data, offset, length);
+            }
+
+            internal static bool Identity(byte[] packet)
+            {
+                return IsCompleteIdentityPacket(packet);
+            }
+
+            internal static bool Checkpoint(byte[] packet)
+            {
+                return IsCompleteCheckpointPacket(packet);
+            }
+
+            internal static Guid ReadParticipantId(byte[] data, int offset)
+            {
+                return EtgMultiplayerPlugin.ReadParticipantId(data, offset);
+            }
+        }
+
         private enum ClientGameplayReadiness
         {
             Handshaking = 0,

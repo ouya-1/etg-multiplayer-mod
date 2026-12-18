@@ -116,8 +116,19 @@ $gateCode = @(
         $identity = Gate-Type $idFile EtgMultiplayerPlugin $rev
         $session = Gate-Type 'src/Session/EtgMultiplayerSession.cs' EtgMultiplayerPlugin $rev
         $runtime = Gate-Type 'src/Runtime/EtgMultiplayerMod.cs' EtgMultiplayerPlugin $rev
-        $dispatch = Gate-Type 'src/Networking/EtgMultiplayerPacketSession.cs' EtgMultiplayerPlugin $rev
-        if (!(Flat $dispatch).Contains('TeamEntryWire.Valid(PacketInput.Exact(data,offset,length),ProtocolRevision)')) { throw "C$rev SlotAssign gate not wired" }
+        $dispatchFile = 'src/Networking/EtgMultiplayerPacketSession.cs'
+        if ($rev -eq 409) {
+            $dispatch = Member (Gate-Type $dispatchFile EtgMultiplayerPlugin $rev) PacketSession
+            $slotLabel = 'caseMsgSlotAssign:'
+        } else {
+            $dispatch = Gate-Type $dispatchFile PacketSession $rev
+            $slotLabel = 'casePort.MsgSlotAssign:'
+        }
+        $slot = @((Member $dispatch TryValidate).DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax] -and
+                @($_.Labels | ForEach-Object { Flat $_ }) -ccontains $slotLabel
+        })
+        if ($slot.Count -ne 1 -or !(Flat $slot[0]).Contains('TeamEntryWire.Valid(PacketInput.Exact(data,offset,length),ProtocolRevision)')) { throw "C$rev SlotAssign gate not wired" }
         'static class WireProtocol {'
         Members $protocol @('Revision','CompatibilityRevision')
         '} static class ContentManifest {'

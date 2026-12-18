@@ -165,7 +165,7 @@ public class Plan916Plugin {
     }
     $(Part (Source BossRoomViewLeaseCore) 'internal sealed class BossRoomViewLeaseCore' ([string][char]10+'}'))
     readonly BossRoomViewLeaseCore bossRoomViewLease = new BossRoomViewLeaseCore();
-    $(Part (Source AllocAttribution) 'private sealed class AuthoredAudioHookSampleCore' 'private long aaWinCalls')
+    $(Part (Source AllocHooks) 'private sealed class AuthoredAudioHookSampleCore' 'private static long AllocNow()')
     bool personalPauseActive,clientOldKingIntroStarted,bossSavedPreventPausing,zoom;
     string clientOldKingIntroClip,OldKingGuid="oldking";
     int ZoomLeaseBossIntro,clientBossIntroFrames,bossCameraLeaseAppliedPosition,bossCameraLeaseSavedPosition,bossSequence;

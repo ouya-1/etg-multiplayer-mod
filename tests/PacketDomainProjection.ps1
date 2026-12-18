@@ -80,7 +80,7 @@ function Get-PacketDomainMap {
 function Get-PacketDomainValidator($Index, [string]$Domain) {
     $type = @(Get-PacketDomainMap -Domain $Domain)[0].TypeName
     # The historical map is intentionally unchanged. Resolve a migrated domain at its actual owner.
-    $standalone = @{ B02='EtgMultiplayer.PacketPlayer'; B04='EtgMultiplayer.PacketActors'; B06='EtgMultiplayer.PacketEconomy' }[$Domain]
+    $standalone = @{ B01='EtgMultiplayer.PacketSession'; B02='EtgMultiplayer.PacketPlayer'; B04='EtgMultiplayer.PacketActors'; B06='EtgMultiplayer.PacketEconomy' }[$Domain]
     if ($standalone -and $Index.Compilation.GetTypeByMetadataName($standalone)) {
         $type = $standalone
     }
@@ -95,6 +95,16 @@ function Get-PacketDomainValidator($Index, [string]$Domain) {
         throw "Expected internal static bool $type.TryValidate"
     }
     $member
+}
+
+# Standalone PacketInput keeps its lexical alias; the storage bridge is still a host member.
+function Get-PacketInputProjection($Index) {
+    $inputType = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketInput'
+    [pscustomobject]@{
+        Usings = $inputType.Node.Parent.Usings.ToString()
+        Source = $inputType.Source
+        BridgeId = 'T:EtgMultiplayer.EtgMultiplayerPlugin.PacketInputAccess'
+    }
 }
 
 function Get-PacketEntryMembers($Index) {

@@ -52,25 +52,17 @@ namespace EtgMultiplayer
     //
     // 结论：这 6 项里"颜色"这一层在协议 46 里**已经**是逐帧镜像的（比 1 个 bit 更高保真），
     // 本模块补的是(1) 状态位本身（诊断/HUD/未来挂点）、(2) 原生确实存在但镜像端缺的那两股爆发。
-    public partial class EtgMultiplayerPlugin
+    internal static class PlayerMeterPresentation
     {
-        private readonly MeterTable meterTable = new MeterTable(MaxPeers);
-        private sealed class MetersTailState
+        internal struct Hitbox
         {
-            public readonly List<int> meterSlotsScratch = new List<int>();
-            public long meterCollectFailed, meterUpdates, meterVfxMissing;
-            public long meterPresentFrames, meterPresentSlots;
+            internal Vector2 offset;
+            internal Vector2 size;
         }
-
-        private readonly MetersTailState metersTailState = new MetersTailState();
-        private readonly Dictionary<int, MeterSparkState> meterSparks = new Dictionary<int, MeterSparkState>();
-
-        private byte meterLastBits;
-        private long meterReads, meterBursts;
 
         // 每个槽位的爆发计数器（与实体侧的 `EnemyStatusVfx` 同一个套路：登记表比"每帧重建"便宜，
         // 而且状态清了就要把条目收掉）。
-        private sealed class MeterSparkState
+        internal sealed class MeterSparkState
         {
             public float embers;
             public float flames;
@@ -81,13 +73,13 @@ namespace EtgMultiplayer
 
         // 本机自己那名玩家的 meter 位。读不到就返回**上一次**的位（保持最后一次已知状态），
         // 不制造"状态清了"的假事件——这是表现层，宁可少显示一次也不能造事件。
-        private byte CollectLocalMeterBits()
+        internal static byte CollectLocalMeterBits(ref byte lastBits, ref long reads, ref long collectFailed)
         {
             try
             {
                 GameManager gm = GameManager.Instance;
                 PlayerController player = gm == null ? null : gm.PrimaryPlayer;
-                if (player == null) { metersTailState.meterCollectFailed++; return meterLastBits; }
+                if (player == null) { collectFailed++; return lastBits; }
                 byte bits = 0;
                 // 燃烧：布尔口与 meter 都要看——原生火焰 VFX 挂在 `IsOnFire` 上
                 // （`decompiled/PlayerController.cs:663-690`），红色叠加挂在 meter 上（`:2167-2190`）。
@@ -97,14 +89,14 @@ namespace EtgMultiplayer
                 if (player.CurrentStoneGunTimer > 0f) bits |= MeterWire.Petrified;
                 if (LocalRageActive(player)) bits |= MeterWire.Rage;
                 bits = MeterWire.Mask(bits);
-                meterLastBits = bits;
-                meterReads++;
+                lastBits = bits;
+                reads++;
                 return bits;
             }
             catch (Exception)
             {
-                metersTailState.meterCollectFailed++;
-                return meterLastBits;
+                collectFailed++;
+                return lastBits;
             }
         }
 
@@ -134,54 +126,50 @@ namespace EtgMultiplayer
         }
 
         // 主机侧权威表 / 客户端侧镜像表的唯一写入口（形态与 `NotePlayerCurse` 相同）。
-        private void NotePlayerMeters(int slot, byte bits)
+        internal static void NotePlayerMeters(MeterTable table, int slot, byte bits, ref long updates)
         {
-            if (meterTable.Set(slot, bits)) metersTailState.meterUpdates++;
+            if (table.Set(slot, bits)) updates++;
         }
 
         // 他人视图：只有**原生确实看得见、而镜像端缺**的两股爆发要自己发。位置取 vitals 通道里
         // 那一槽的命中盒（`hitboxOffset/hitboxSize` 随生命一起上来的），所以爆发落在与射手
         // 自己屏幕上同一个身体范围里。
-        private void TickMeterPresentation(float dt)
+        internal static void TickMeterPresentation(EtgMultiplayerPlugin plugin, float dt, MeterTable table,
+            Dictionary<int, MeterSparkState> sparks, List<int> slots, ref long presentSlots,
+            ref long bursts, ref long vfxMissing)
         {
-            if (dt <= 0f || !sessionStarted) return;
-            metersTailState.meterPresentFrames++;
-            metersTailState.meterSlotsScratch.Clear();
-            meterTable.CopySlots(metersTailState.meterSlotsScratch);
+            slots.Clear();
+            table.CopySlots(slots);
             int shader = ShaderQualityValue();
             bool shaderHigh = shader == 2;                       // HIGH（原生火星的闸门）
             bool shaderAboveVeryLow = shader != 0 && shader != 3; // 原生黑烟的闸门
-            for (int s = 0; s < metersTailState.meterSlotsScratch.Count; s++)
+            for (int s = 0; s < slots.Count; s++)
             {
-                int slot = metersTailState.meterSlotsScratch[s];
-                byte bits = meterTable.BitsFor(slot);
+                int slot = slots[s];
+                byte bits = table.BitsFor(slot);
                 MeterSparkState state;
                 if (bits == 0)
                 {
-                    meterSparks.Remove(slot);
+                    sparks.Remove(slot);
                     continue;
                 }
                 GameObject ghost;
-                PlayerVitals vitals;
-                if (!ghosts.TryGetValue(slot, out ghost) || ghost == null
-                    || !playerVitals.TryGetValue(slot, out vitals) || vitals == null)
+                Hitbox hitbox;
+                if (!plugin.TryGetMeterBody(slot, out ghost, out hitbox))
                 {
-                    meterSparks.Remove(slot);
+                    sparks.Remove(slot);
                     continue;
                 }
-                if (!meterSparks.TryGetValue(slot, out state))
+                if (!sparks.TryGetValue(slot, out state))
                 {
                     state = new MeterSparkState();
-                    meterSparks[slot] = state;
+                    sparks[slot] = state;
                 }
-                metersTailState.meterPresentSlots++;
-                if ((bits & MeterWire.Fire) != 0 && PresentationFor(slot).visible)
-                    EmitBurningSparks(state, ghost.transform.position, vitals, dt, shaderHigh);
-                if ((bits & MeterWire.Rage) != 0)
-                {
-                    if (PresentationFor(slot).visible)
-                        EmitRageSparks(state, ghost.transform.position, vitals, dt, shaderAboveVeryLow);
-                }
+                presentSlots++;
+                if ((bits & MeterWire.Fire) != 0 && plugin.MeterSlotVisible(slot))
+                    EmitBurningSparks(plugin, state, ghost.transform.position, hitbox, dt, shaderHigh, ref bursts, ref vfxMissing);
+                if ((bits & MeterWire.Rage) != 0 && plugin.MeterSlotVisible(slot))
+                    EmitRageSparks(state, ghost.transform.position, hitbox, dt, shaderAboveVeryLow, ref bursts, ref vfxMissing);
             }
         }
 
@@ -199,11 +187,11 @@ namespace EtgMultiplayer
         //   * 火苗 `STRAIGHT_UP_FIRE`（绿火 `STRAIGHT_UP_GREEN_FIRE`）：
         //     `round(flameNumPerSquareUnit * 0.5 * min(30, 面积))`/秒，方向/速度都是 0。
         // 只调用 `GlobalSparksDoer`，不碰 `HealthHaver` ⇒ 不产生任何伤害或点燃判定。
-        private void EmitBurningSparks(MeterSparkState state, Vector3 position, PlayerVitals vitals,
-            float dt, bool shaderHigh)
+        private static void EmitBurningSparks(EtgMultiplayerPlugin plugin, MeterSparkState state, Vector3 position,
+            Hitbox hitbox, float dt, bool shaderHigh, ref long bursts, ref long vfxMissing)
         {
-            Vector2 center = (Vector2)position + vitals.hitboxOffset;
-            Vector2 half = vitals.hitboxSize * 0.5f;
+            Vector2 center = (Vector2)position + hitbox.offset;
+            Vector2 half = hitbox.size * 0.5f;
             Vector2 bottomLeft = center - half;
             Vector2 topRight = center + half;
             if (shaderHigh)
@@ -218,9 +206,9 @@ namespace EtgMultiplayer
                         GlobalSparksDoer.DoRandomParticleBurst(count, bottomLeft, topRight,
                             new Vector3(1f, 1f, 0f), 120f, 0.75f, null, null, null,
                             GlobalSparksDoer.SparksType.EMBERS_SWIRLING);
-                        meterBursts++;
+                        bursts++;
                     }
-                    catch (Exception) { metersTailState.meterVfxMissing++; }
+                    catch (Exception) { vfxMissing++; }
                 }
             }
             GameActorFireEffect fire = null;
@@ -228,13 +216,13 @@ namespace EtgMultiplayer
             {
                 // 火的速率参数取自本端自己的 goop 定义表里那个 fire 效果（定义表是 R4 同步过来的，
                 // 四端拿到同一份数据）；解析不到就只发火星、把缺口计数——不猜预制体、不编速率。
-                GameActorEffect effect = StatusEffectFor("fire");
+                GameActorEffect effect = plugin.MeterFireEffect();
                 fire = effect as GameActorFireEffect;
             }
             catch (Exception) { fire = null; }
-            if (fire == null) { metersTailState.meterVfxMissing++; return; }
+            if (fire == null) { vfxMissing++; return; }
             int perSecond = Mathf.RoundToInt((float)fire.flameNumPerSquareUnit * 0.5f
-                * Mathf.Min(30f, Mathf.Min(vitals.hitboxSize.x * vitals.hitboxSize.y)));
+                * Mathf.Min(30f, Mathf.Min(hitbox.size.x * hitbox.size.y)));
             state.flames += dt * (float)perSecond;
             if (state.flames <= 1f) return;
             int flames = Mathf.FloorToInt(state.flames);
@@ -248,95 +236,62 @@ namespace EtgMultiplayer
                     null, null, null, fire.IsGreenFire
                         ? GlobalSparksDoer.SparksType.STRAIGHT_UP_GREEN_FIRE
                         : GlobalSparksDoer.SparksType.STRAIGHT_UP_FIRE);
-                meterBursts++;
+                bursts++;
             }
-            catch (Exception) { metersTailState.meterVfxMissing++; }
+            catch (Exception) { vfxMissing++; }
         }
 
         // 原生 `RagePassiveItem.HandleRage` 的那条循环（`decompiled/RagePassiveItem.cs:81-86`）：
         // `particleCounter += dt*40`，爆发 `BLACK_PHANTOM_SMOKE`、方向 up、速度 90、寿命 0.5，
         // 喷射范围是身体矩形的左下/右上。
-        private void EmitRageSparks(MeterSparkState state, Vector3 position, PlayerVitals vitals,
-            float dt, bool shaderAboveVeryLow)
+        private static void EmitRageSparks(MeterSparkState state, Vector3 position, Hitbox hitbox,
+            float dt, bool shaderAboveVeryLow, ref long bursts, ref long vfxMissing)
         {
             if (!shaderAboveVeryLow) return;
             state.rage += dt * 40f;
             if (state.rage <= 1f) return;
             int count = Mathf.FloorToInt(state.rage);
             state.rage -= count;
-            Vector2 center = (Vector2)position + vitals.hitboxOffset;
-            Vector2 half = vitals.hitboxSize * 0.5f;
+            Vector2 center = (Vector2)position + hitbox.offset;
+            Vector2 half = hitbox.size * 0.5f;
             try
             {
                 GlobalSparksDoer.DoRandomParticleBurst(count, center - half, center + half,
                     Vector3.up, 90f, 0.5f, null, null, null,
                     GlobalSparksDoer.SparksType.BLACK_PHANTOM_SMOKE);
-                meterBursts++;
+                bursts++;
             }
-            catch (Exception) { metersTailState.meterVfxMissing++; }
-        }
-
-        private void ResetMeterSession()
-        {
-            meterTable.Clear();
-            meterSparks.Clear();
-            meterLastBits = 0;
-            meterReads = metersTailState.meterUpdates = meterBursts = metersTailState.meterVfxMissing = 0;
-            metersTailState.meterPresentFrames = metersTailState.meterPresentSlots = 0;
+            catch (Exception) { vfxMissing++; }
         }
 
         // 诊断行（夹具抓取）：每槽位 5 个状态的字符位 + 计数。`F-C--` = 火与诅咒罐。
-        private string DescribeMeterAuthority()
+        internal static string DescribeMeterAuthority(MeterTable table, long updates, long reads, long collectFailed,
+            long bursts, long vfxMissing, long presentSlots, long presentFrames, Dictionary<int, EtgMultiplayerPlugin.Peer> peers)
         {
             StringBuilder sb = new StringBuilder();
-            sb.Append(meterTable.Describe());
-            sb.Append(":upd").Append(metersTailState.meterUpdates).Append(":read").Append(meterReads)
-                .Append(":readFail").Append(metersTailState.meterCollectFailed).Append(":burst").Append(meterBursts)
-                .Append(":vfxMissing").Append(metersTailState.meterVfxMissing).Append(":slots").Append(metersTailState.meterPresentSlots)
-                .Append(":frames").Append(metersTailState.meterPresentFrames);
-            sb.Append(":stealthSlots").Append(CountStealthedMeterPeers());
+            sb.Append(table.Describe());
+            sb.Append(":upd").Append(updates).Append(":read").Append(reads)
+                .Append(":readFail").Append(collectFailed).Append(":burst").Append(bursts)
+                .Append(":vfxMissing").Append(vfxMissing).Append(":slots").Append(presentSlots)
+                .Append(":frames").Append(presentFrames);
+            sb.Append(":stealthSlots").Append(CountStealthedMeterPeers(peers));
             return sb.ToString();
         }
 
-        private int CountStealthedMeterPeers()
+        private static int CountStealthedMeterPeers(Dictionary<int, EtgMultiplayerPlugin.Peer> peers)
         {
             int stealth = 0;
-            foreach (KeyValuePair<int, Peer> pair in remotePlayers)
+            foreach (KeyValuePair<int, EtgMultiplayerPlugin.Peer> pair in peers)
                 if (pair.Value != null && pair.Value.remoteStealthed) stealth++;
             return stealth;
         }
 
-        private int MeterDiagnosticState(out long faults, out int stealthSlots)
+        internal static int MeterDiagnosticState(MeterTable table, long collectFailed, long vfxMissing,
+            Dictionary<int, EtgMultiplayerPlugin.Peer> peers, out long faults, out int stealthSlots)
         {
-            faults = meterTable.Rejections + metersTailState.meterCollectFailed + metersTailState.meterVfxMissing;
-            stealthSlots = CountStealthedMeterPeers();
-            return meterTable.Revision;
-        }
-
-        // ---------------------------------------------------------------------------------------
-        // 离线自检入口（`build/probe-stats-*` 反射驱动；**产品行为零改动**）。
-        // ---------------------------------------------------------------------------------------
-
-        // 从**产品自己那条上报路径**产出的字节里取状态位并落进权威表：偏移用的是
-        // `MeterWire.StatusOffsetInCore`（与 `WriteVitalsCore`/`ReadVitalsCore` 同一个常量），
-        // 所以"写进去的那一位"和"读出来的那一位"不可能各写一个 3。
-        public string MeterAuthorityForTest(int slot, byte[] reportPacket)
-        {
-            if (reportPacket == null || reportPacket.Length < 8 + MeterWire.StatusOffsetInCore + 1) return "";
-            byte raw = reportPacket[8 + MeterWire.StatusOffsetInCore];
-            NotePlayerMeters(slot, raw);
-            return DescribeMeterAuthority();
-        }
-
-        public string MeterAuthorityForTest()
-        {
-            return DescribeMeterAuthority();
-        }
-
-        // 位表本体（夹具不必自己写一份掩码）。
-        public bool MeterBitForTest(int position)
-        {
-            return MeterWire.BitAt(position) != 0;
+            faults = table.Rejections + collectFailed + vfxMissing;
+            stealthSlots = CountStealthedMeterPeers(peers);
+            return table.Revision;
         }
     }
 }

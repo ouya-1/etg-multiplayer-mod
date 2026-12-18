@@ -22,6 +22,20 @@ $index = New-TestInputIndex -SourceFiles @(foreach ($row in $cases) {
     if ($found.Count -ne 1) { throw "Expected one $leaf in src, found $($found.Count)" }
     $found[0].FullName
 })
+# These standalone leaves keep their per-plugin state in a neighboring partial.
+# Only the listed, pre-existing neighbor fields are outside the I6 census.
+$relocated = @{
+    MineFlayerTrailHost = @{
+        Core = 'MineFlayerTrailHostPump'; Adapter = 'EtgMultiplayerBossChildren.cs'
+        Prior = 'bossChildren','bossChildrenFrames','bossChildrenRetirements','bossChildrenExpired',
+            'bossChildrenSampleScratch','bossChildCollectionKeys','bossChildrenEncodeScratch',
+            'bossChildrenSequence','bossChildrenRejectedLogs'
+    }
+    MovingHazards = @{
+        Core = 'MovingHazardReplication'; Adapter = 'EtgMultiplayerMovingHazardPhysics.cs'
+        Prior = 'movingHazardCorrections','movingHazardNodeWaits','movingHazardRemoteWaits','movingHazardNodeWaitSequence'
+    }
+}
 $parts = [Collections.Generic.List[string]]::new()
 $before = $after = $moved = $physicalAfter = 0
 foreach ($row in $cases) {
@@ -62,15 +76,17 @@ foreach ($row in $cases) {
         "$name historical direct $old -> $left (moved $count)"
         continue
     }
-    if ($name -ceq 'MovingHazards') {
-        $core = @($tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'MovingHazardReplication' })
+    $relocation = $relocated[$name]
+    if ($relocation) {
+        $types = $tree.GetRoot().Members[0].Members
+        $core = @($types | Where-Object { $_.Identifier.Text -ceq $relocation.Core })
         if ($core.Count -ne 1 -or $core[0].Modifiers.ToString() -cne 'internal static' -or
-            @($tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }).Count) {
-            throw 'Moving hazard standalone owner'
+            @($types | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }).Count) {
+            throw "$name standalone owner"
         }
-        $physics = @($sourceFiles | Where-Object Name -ceq 'EtgMultiplayerMovingHazardPhysics.cs')
-        if ($physics.Count -ne 1) { throw 'Moving hazard physics adapter' }
-        $tree = (New-TestInputIndex -SourceFiles @($physics[0].FullName)).Compilation.SyntaxTrees[0]
+        $adapter = @($sourceFiles | Where-Object Name -ceq $relocation.Adapter)
+        if ($adapter.Count -ne 1) { throw "$name state adapter" }
+        $tree = (New-TestInputIndex -SourceFiles @($adapter[0].FullName)).Compilation.SyntaxTrees[0]
     }
     $plugin = $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }
     $boxes = @($plugin.Members | Where-Object { $_.Identifier.Text -ceq $state })
@@ -82,14 +98,11 @@ foreach ($row in $cases) {
     }
     $fields = @($plugin.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] })
     $direct = @($fields | Where-Object { $_.Modifiers.Text -notcontains 'static' -and $_.Modifiers.Text -notcontains 'const' })
-    if ($name -ceq 'MovingHazards') {
-        # Four pre-existing physics fields share this file now. Verify them
-        # explicitly before counting the original I6 fields.
-        $prior = @('movingHazardCorrections','movingHazardNodeWaits','movingHazardRemoteWaits','movingHazardNodeWaitSequence')
-        if (@($direct | Where-Object { $_.Declaration.Variables[0].Identifier.Text -cin $prior }).Count -ne 4) {
-            throw 'Moving hazard adjacent physics fields'
-        }
-        $direct = @($direct | Where-Object { $_.Declaration.Variables[0].Identifier.Text -cnotin $prior })
+    if ($relocation) {
+        $prior = @($direct | Where-Object { $_.Declaration.Variables[0].Identifier.Text -cin $relocation.Prior })
+        $priorNames = @($prior.Declaration.Variables.Identifier.Text)
+        if (($priorNames -join '|') -cne ($relocation.Prior -join '|')) { throw "$name adjacent fields" }
+        $direct = @($direct | Where-Object { $_ -notin $prior })
     }
     $refs = @($fields | Where-Object { $_.Declaration.Type.ToString() -ceq $state })
     $n = @($box.Members.Declaration.Variables).Count

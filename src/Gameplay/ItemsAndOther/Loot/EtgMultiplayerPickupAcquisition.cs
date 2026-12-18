@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : PickupHighlightController.IHost
     {
         private sealed class PickupAcquisition
         {
@@ -435,6 +435,67 @@ namespace EtgMultiplayer
             }
             if (calls != 1) throw new InvalidOperationException("Native random acquisition shape changed.");
             return body;
+        }
+
+        internal const bool PickupHighlightIncludeCurrency = false;
+
+        // 高亮候选的可见透明度下限，同时供左侧面板读取。
+        internal const float PickupHighlightMinAlpha = 0.01f;
+
+        // Rebindable in the native keyboard-options tab; V remains the default.
+        private KeyCode PickupCycleKey { get { return cfgPickupCycleKey != null ? cfgPickupCycleKey.Value : KeyCode.V; } }
+
+        // 候选：本端 2.5f 内、本端可见、同房间的一件**内容 + 它在这里的实际展示**。
+        // `pickup` 只负责内容（名称/品质/说明/图标）；`sprite` 是这一处真正画出来的那一个 ——
+        // 地面就是物件自己，奖励台是 `m_itemDisplaySprite`，商店是货位自己建的 sprite。
+        // 两者必须分开：奖励台/商店的 `contents`/`item` 是**模板**，拿它的 sprite 判可见性与位置会判错
+        //（#295/#296 正文明确要求"不能把它的精灵可见性或位置当作实际展示状态"）。
+        // `native` 是原生"靠近 1f 自己点亮描边"所操作的那个可交互对象（地面=物件、奖励台=台子、商店=货位），
+        // 退出时判"原生此刻还想点亮"必须问它，否则会把原生刚写的白盖回黑。
+        // `instanceId` 是**候选身份**（地面=物件、奖励台=台子、商店=货位）：模板被两处共用时也不会被误并，
+        // 同时给"同距稳定序"（`List.Sort` 不稳定，不带它同距两件会在扫描间抖序，描边与面板就会闪）。
+        internal struct PickupHighlightCandidate
+        {
+            public PickupObject pickup;
+            public tk2dBaseSprite sprite;
+            public IPlayerInteractable native;
+            public float distanceSquared;
+            public int instanceId;
+        }
+
+        private readonly List<PickupHighlightCandidate> pickupHighlightCandidates =
+            new List<PickupHighlightCandidate>();
+
+        // 扫描、面板与共享选择共用上面的私有列表，只把选择结果提供给其他调用方。
+        private PickupHighlightController pickupHighlightController;
+        private PickupHighlightController PickupHighlights
+        {
+            get
+            {
+                return pickupHighlightController ?? (pickupHighlightController =
+                    new PickupHighlightController(this, pickupHighlightCandidates));
+            }
+        }
+
+        // Rebindable input and diagnostics are read at their original points in the tick.
+        bool PickupHighlightController.IHost.CycleBlocked { get { return panelOpen || settlementPending || settlementFinalized; } }
+        KeyCode PickupHighlightController.IHost.CycleKey { get { return PickupCycleKey; } }
+        bool PickupHighlightController.IHost.Verbose { get { return verboseLogs; } }
+        bool PickupHighlightController.IHost.SessionStarted { get { return sessionStarted; } }
+
+        private int pickupHighlightSelection { get { return PickupHighlights.Selection; } }
+        private bool pickupHighlightManual { get { return PickupHighlights.Manual; } }
+
+        private void TickPickupHighlight() { PickupHighlights.Tick(); }
+        private bool TryGetSelectedPickupHighlight(out PickupHighlightCandidate candidate)
+        {
+            return PickupHighlights.TryGetSelectedPickupHighlight(out candidate);
+        }
+
+        // The sharing policy remains authoritative, including its opened-secret-room rule.
+        internal static bool NativePickupRoomsMatch(Dungeonator.RoomHandler playerRoom, Dungeonator.RoomHandler pickupRoom)
+        {
+            return PickupShareRoomMatch(playerRoom, pickupRoom);
         }
     }
 }

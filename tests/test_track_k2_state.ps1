@@ -12,11 +12,14 @@ function Resolve-CurrentSource([string]$leaf) {
     $found[0]
 }
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-function Plugin($source) {
+function Get-K2Type($source,$typeName) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$options)
     if (@($tree.GetDiagnostics()).Count) { throw ($tree.GetDiagnostics() -join '; ') }
-    $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+    $hits = @($tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq $typeName })
+    if ($hits.Count -ne 1) { throw "Expected one namespace-level $typeName; found $($hits.Count)" }
+    $hits[0]
 }
+function Plugin($source) { Get-K2Type $source 'EtgMultiplayerPlugin' }
 function Fields($node) {
     foreach ($m in $node.Members) {
         if ($m.Kind() -ne 'FieldDeclaration' -or $m.Modifiers.ToString() -match 'static|const') { continue }
@@ -279,9 +282,22 @@ foreach ($name in $keep.Keys) {
 }
 Same "$before/$after/$moved/$patches" '88/37/59/27' 'totals'
 
-$settlement = Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerTerminalCoordination.cs')))
-$members += $settlement.Members.Where({$_.Identifier.ValueText -cin 'TerminalReplaySettlementCore','clientEndingReplayAborted' -or
-    ($_.Kind().ToString() -eq 'FieldDeclaration' -and $_.Declaration.Variables.Identifier.ValueText -ccontains 'terminalReplaySettlement')}) | ForEach-Object ToString
+# W14: the real per-plugin binding is in ResultRestart; the former core's state
+# API now lives on the namespace-level coordinator. Project both in their scopes.
+$bridge = Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerResultRestart.cs')))
+$binding = @($bridge.Members.Where({$_.Identifier.ValueText -ceq 'clientEndingReplayAborted' -or
+    ($_.Kind().ToString() -eq 'FieldDeclaration' -and $_.Declaration.Variables.Identifier.ValueText -ccontains 'terminalReplaySettlement')}) | ForEach-Object ToString)
+Same $binding @('private readonly TerminalVictoryCoordinator terminalReplaySettlement = new TerminalVictoryCoordinator();',
+    'private bool clientEndingReplayAborted { get { return terminalReplaySettlement.ReplayAborted; } }') 'W14 settlement binding'
+$members += $binding
+$coordinator = Get-K2Type ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerTerminalCoordination.cs'))) 'TerminalVictoryCoordinator'
+Same $coordinator.Modifiers.ToString() 'internal sealed' 'W14 coordinator visibility'
+$stateApi = foreach ($key in 'ReplayAborted','Phase','AbortReplay','ClearReplayAbort','AcceptLifecyclePhase','ResetSettlementPhase') {
+    $hit = @($coordinator.Members.Where({ $_.Identifier.ValueText -ceq $key }))
+    if ($hit.Count -ne 1) { throw "W14 coordinator member: $key" }
+    $hit[0].ToString()
+}
+$coordinatorSlice = "$($coordinator.Modifiers) class $($coordinator.Identifier) {" + ($stateApi -join [Environment]::NewLine) + '}'
 
 # Only external collaborators are stubbed. All tested fields, initializers, cleanup,
 # finishing methods, scratch buffer and all seven hook installers come from src.
@@ -481,6 +497,7 @@ public class EtgMultiplayerPlugin {
 }
 '@
 $fixture = $fixture.Replace('// PRODUCT', ($members -join [Environment]::NewLine)).Replace('// IDENTITY', ($identity -join [Environment]::NewLine))
+$fixture += [Environment]::NewLine + $coordinatorSlice
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649,0169,0414' -ErrorAction Stop
 $count = [EtgMultiplayerPlugin]::Test()
 "PASS K2 88 -> 37 (-51), 59 migrated / 8 owners, $patches patch sites / 31 simulated calls, $count offline C# 5 checks"

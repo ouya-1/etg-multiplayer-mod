@@ -1,33 +1,16 @@
 using System;
 using System.Collections.Generic;
+using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
+using Port = EtgMultiplayer.EtgMultiplayerPlugin.CoinBaselinePort;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class CoinBaselineTransferPump
     {
-        private sealed class CoinBaselineDelivery
+        internal static bool TryAdvanceHostCoinCut(Port port, EtgMultiplayerCurrencyState currencyState)
         {
-            internal Peer peer;
-            internal Guid incarnation, wire;
-            internal uint epoch;
-            internal CoinBaselineWire.Snapshot snapshot;
-            internal int cursor;
-            internal float nextAt;
-        }
-
-        private readonly CoinBaselineSnapshotStateCore coinBaselineSnapshots = new CoinBaselineSnapshotStateCore();
-        private readonly Dictionary<int, CoinBaselineDelivery> coinBaselineDeliveries =
-            new Dictionary<int, CoinBaselineDelivery>();
-        private CoinBaselineWire.Receiver coinBaselineReceiver = new CoinBaselineWire.Receiver();
-        private bool coinSnapshotApplying;
-        private uint coinSnapshotRevisionBoundary;
-
-        private bool TryAdvanceHostCoinCut()
-        {
-            TryRolloverHostCoins();
-            if (currencyState.pendingCoinExpirations.Count != 0) return false;
-            if (!hosting || !sessionStarted || hostFloorCounter < 1 || !currencyState.coinTerminals.AtCapacity
-                || coinBaselineSnapshots.AtSequenceLimit || currencyState.worldCoins.Count > 1024) return false;
+            if (!port.PrepareHost() || port.HostFloor < 1 || !currencyState.coinTerminals.AtCapacity
+                || port.AtSequenceLimit || currencyState.worldCoins.Count > 1024) return false;
             uint frontier = currencyState.coinTerminals.CutRevision;
             int grounded = 0;
             foreach (KeyValuePair<uint, CoinTerminalLedger.Record> pair in currencyState.coinTerminals.SnapshotRecords())
@@ -37,10 +20,10 @@ namespace EtgMultiplayer
                 if (record.Revision > frontier) frontier = record.Revision;
                 if (record.State == CoinTerminalState.Grounded)
                 {
-                    WorldCoin coin;
+                    EtgMultiplayerPlugin.WorldCoin coin;
                     if (!currencyState.worldCoins.TryGetValue(pair.Key, out coin) || coin == null
                         || coin.coinId != pair.Key || coin.revision != record.Revision
-                        || coin.phase != CoinPhaseGrounded || coin.floor != hostFloorCounter
+                        || coin.phase != Port.GroundedPhase || coin.floor != port.HostFloor
                         || float.IsNaN(coin.position.x) || float.IsInfinity(coin.position.x)
                         || float.IsNaN(coin.position.y) || float.IsInfinity(coin.position.y)) return false;
                     grounded++;
@@ -51,165 +34,98 @@ namespace EtgMultiplayer
             if (grounded != currencyState.worldCoins.Count || frontier <= currencyState.coinTerminals.CutRevision) return false;
             // Freeze complete evidence before reclaiming. Receipt is still required at
             // the receiver; enqueueing or sending a chunk never installs its cut there.
-            byte[] payload = BuildCoinBaseline();
+            byte[] payload = port.BuildPayload();
             if (!CoinBaselineWire.ValidPayload(payload)) return false;
             CoinBaselineTransferWrite(payload, 38, frontier);
             CoinBaselineWire.Snapshot snapshot = new CoinBaselineWire.Snapshot(payload,
-                coinBaselineSnapshots.PreparedSequence, hostFloorCounter, frontier);
-            coinBaselineSnapshots.CommitNextSequence();
-            coinBaselineDeliveries.Clear();
+                port.PreparedSequence, port.HostFloor, frontier);
+            port.CommitSequence();
+            port.ClearDeliveries();
             for (int slot = 1; slot <= 3; slot++)
             {
-                Peer peer = FindPeerBySlot(slot);
+                Peer peer = port.PeerAt(slot);
                 if (peer == null || peer.assignedSlot != slot || !peer.handle.IsValid) continue;
-                coinBaselineDeliveries[slot] = new CoinBaselineDelivery {
-                    peer = peer, incarnation = peer.incarnationId, wire = wireSessionId,
-                    epoch = sessionEpoch, snapshot = snapshot
-                };
+                port.Enqueue(slot, peer, snapshot);
             }
             currencyState.coinTerminals.CompactBehindCut(frontier);
             return true;
         }
 
-        private void QueueCoinBaseline(Peer peer)
+        internal static void QueueCoinBaseline(Port port, EtgMultiplayerCurrencyState currencyState, Peer peer)
         {
-            TryRolloverHostCoins();
-            if (currencyState.pendingCoinExpirations.Count != 0) return;
-            if (!hosting || !sessionStarted || peer == null || peer.assignedSlot < 1
-                || peer.assignedSlot > 3 || !peer.handle.IsValid || hostFloorCounter < 1) return;
-            TryAdvanceHostCoinCut();
-            CoinBaselineDelivery existing;
-            if (coinBaselineDeliveries.TryGetValue(peer.assignedSlot, out existing)
-                && existing.peer == peer && existing.incarnation == peer.incarnationId
-                && existing.epoch == sessionEpoch && existing.wire == wireSessionId
-                && existing.snapshot.floor == hostFloorCounter) return;
-            if (coinBaselineSnapshots.AtSequenceLimit) return;
+            if (!port.PrepareHost() || peer == null || peer.assignedSlot < 1
+                || peer.assignedSlot > 3 || !peer.handle.IsValid || port.HostFloor < 1) return;
+            TryAdvanceHostCoinCut(port, currencyState);
+            if (port.DeliveryAt(peer.assignedSlot).Matches(port, peer) || port.AtSequenceLimit) return;
             uint frontier = currencyState.coinTerminals.CutRevision;
             foreach (KeyValuePair<uint, CoinTerminalLedger.Record> record in currencyState.coinTerminals.SnapshotRecords())
                 if (record.Value.Revision > frontier) frontier = record.Value.Revision;
-            byte[] payload = BuildCoinBaseline();
+            byte[] payload = port.BuildPayload();
             if (!CoinBaselineWire.ValidPayload(payload)) return;
-            coinBaselineDeliveries[peer.assignedSlot] = new CoinBaselineDelivery {
-                peer = peer, incarnation = peer.incarnationId, wire = wireSessionId, epoch = sessionEpoch,
-                snapshot = new CoinBaselineWire.Snapshot(payload, coinBaselineSnapshots.CommitNextSequence(), hostFloorCounter, frontier)
-            };
+            port.Enqueue(peer.assignedSlot, peer,
+                new CoinBaselineWire.Snapshot(payload, port.CommitSequence(), port.HostFloor, frontier));
         }
 
-        private void TickCoinBaselineTransfers(float now)
+        internal static void TickCoinBaselineTransfers(Port port, float now)
         {
-            TryRolloverHostCoins();
-            if (currencyState.pendingCoinExpirations.Count != 0) return;
-            if (!hosting || !sessionStarted) return;
+            if (!port.PrepareHost()) return;
             for (int slot = 1; slot <= 3; slot++)
             {
-                CoinBaselineDelivery delivery;
-                if (!coinBaselineDeliveries.TryGetValue(slot, out delivery)) continue;
-                Peer peer = FindPeerBySlot(slot);
-                if (peer != delivery.peer || peer == null || peer.incarnationId != delivery.incarnation
-                    || sessionEpoch != delivery.epoch || wireSessionId != delivery.wire
-                    || hostFloorCounter != delivery.snapshot.floor)
-                { coinBaselineDeliveries.Remove(slot); continue; }
-                if (now < delivery.nextAt) continue;
-                delivery.nextAt = now + 0.1f;
-                // Each peer gets one bounded datagram per tick, even if another peer is congested.
-                SendResult result = TrySendTo(WrapRunPacket(delivery.snapshot.Packet(delivery.cursor)), peer.handle);
-                if (result != SendResult.Sent && result != SendResult.BufferConsumed) continue;
-                delivery.cursor++;
-                if (delivery.cursor == delivery.snapshot.Count) coinBaselineDeliveries.Remove(slot);
+                Port.Seat delivery = port.DeliveryAt(slot);
+                if (!delivery.Exists) continue;
+                Peer peer = port.PeerAt(slot);
+                if (!delivery.Matches(port, peer)) { port.RemoveDelivery(slot); continue; }
+                if (now < delivery.NextAt) continue;
+                // A blocked seat retries the same chunk without consuming another seat's turn.
+                SendResult result = port.Send(delivery.Packet(now + 0.1f), peer);
+                if ((result == SendResult.Sent || result == SendResult.BufferConsumed) && delivery.Advance())
+                    port.RemoveDelivery(slot);
             }
         }
 
-        private void TickCoinBaselineRecovery(float now)
+        internal static void TickCoinBaselineRecovery(Port port, EtgMultiplayerCurrencyState currencyState, float now)
         {
-            if (!IsClient || !sessionStarted || mySlot <= 0) return;
-            coinBaselineSnapshots.ExpireStale(this);
-            if (coinBaselineSnapshots.HasPending)
+            if (!port.ClientStarted || !port.HasLocalSeat) return;
+            if (port.HasCurrentWindow())
             {
-                if (coinBaselineSnapshots.HasPayload)
-                {
-                    if (IncomeApplicationReady(true)) coinBaselineSnapshots.ApplyPending(this);
-                    return;
-                }
-                // Detect a stalled transfer even if an earlier snapshot was
-                // installed. RequestIncomeBaseline separately throttles retries.
-                if (coinBaselineSnapshots.RetryDue(now)) RequestIncomeBaseline("coin-snapshot-incomplete");
+                if (port.HasPayload) port.ApplyIfReady();
+                else if (port.RetryDue(now)) port.Request("coin-snapshot-incomplete");
                 return;
             }
             if (!currencyState.incomeBaselineInstalled && now >= currencyState.coinIncomeProgress.CoinBaselineRequestAt)
-                RequestIncomeBaseline("retry");
+                port.Request("retry");
         }
 
-        internal bool MatchesCoinBaselineSnapshot(CoinBaselineWire.Receiver receiver, Guid wire, uint epoch,
-            uint binding, int floor, Guid branch)
+        internal static void HandleCoinBaselineChunk(Port port, EtgMultiplayerCurrencyState currencyState, byte[] packet)
         {
-            return receiver == coinBaselineReceiver && wire == wireSessionId && epoch == sessionEpoch
-                && binding == localOriginBinding && floor == myFloor && branch == IncomeBranch();
-        }
-
-        private void BeginOrKeepCoinBaselineSnapshot(ulong sequence)
-        {
-            if (!coinBaselineSnapshots.IsCurrentSequence(this, sequence))
-                coinBaselineSnapshots.Begin(coinBaselineReceiver, wireSessionId, sessionEpoch, myFloor,
-                    localOriginBinding, IncomeBranch(), sequence);
-        }
-
-        private void HandleCoinBaselineChunk(byte[] packet)
-        {
-            if (!IsClient || !sessionStarted) return;
+            if (!port.ClientStarted) return;
             byte[] payload;
-            CoinBaselineWire.Result result = coinBaselineReceiver.Accept(packet, wireSessionId, sessionEpoch,
-                myFloor, out payload);
+            CoinBaselineWire.Result result = port.Accept(packet, out payload);
             if (result == CoinBaselineWire.Result.Ignored) return;
-            // Run-scoped transport can deliver another floor during a transition.
-            // It must neither cancel nor supersede this floor's receive window.
-            if (result == CoinBaselineWire.Result.Rejected
-                && CoinBaselineWire.Validate(packet) && BitConverter.ToInt32(packet, 24) != myFloor) return;
+            // A valid packet for another floor must not cancel this receive window.
+            if (result == CoinBaselineWire.Result.Rejected && CoinBaselineWire.Validate(packet)
+                && BitConverter.ToInt32(packet, 24) != port.LocalFloor) return;
             if (result == CoinBaselineWire.Result.Pending || result == CoinBaselineWire.Result.Complete)
             {
-                ulong sequence = BitConverter.ToUInt64(packet, 8);
-                BeginOrKeepCoinBaselineSnapshot(sequence);
+                port.BeginOrKeep(BitConverter.ToUInt64(packet, 8));
                 if (result == CoinBaselineWire.Result.Pending)
                 {
-                    // Accept validates size and offset but also returns Pending
-                    // for duplicates. Count each index once, in any order.
-                    if (coinBaselineSnapshots.MarkNewChunk(packet))
-                    {
-                        float nextRetry = UnityEngine.Time.unscaledTime + CoinBaselineRequestSeconds;
-                        coinBaselineSnapshots.DeferPendingRetry(nextRetry);
-                        currencyState.coinIncomeProgress.DeferBaselineRequest(nextRetry);
-                    }
+                    // Pending also includes duplicates. Only new evidence buys time.
+                    if (port.MarkNewChunk(packet))
+                        port.DeferRetry(UnityEngine.Time.unscaledTime + Port.RequestSeconds);
                     return;
                 }
-                coinBaselineSnapshots.CompletePending(payload);
+                port.Complete(payload);
             }
-            else coinBaselineSnapshots.ReleasePending();
+            else port.Release();
             currencyState.InvalidatePair();
-            if (recoveryReadiness.GameplayAllowed) recoveryReadiness.CancelInstall("coin-snapshot-pending");
+            port.CancelInstallIfAllowed();
             if (result != CoinBaselineWire.Result.Complete)
             {
-                RequestIncomeBaseline("coin-snapshot-incomplete");
+                port.Request("coin-snapshot-incomplete");
                 return;
             }
-            if (IncomeApplicationReady(true)) coinBaselineSnapshots.ApplyPending(this);
-        }
-
-        internal void ApplyPendingCoinSnapshot(byte[] payload)
-        {
-            // Recheck namespace, branch, watermark and terminal evidence at
-            // install time; the transfer frontier is not a coin generation.
-            coinSnapshotApplying = true;
-            coinSnapshotRevisionBoundary = coinBaselineReceiver.Frontier;
-            try { HandleCoinBaseline(payload); }
-            finally { coinSnapshotApplying = false; }
-        }
-
-        private void ResetCoinBaselineTransfers()
-        {
-            coinBaselineDeliveries.Clear();
-            coinBaselineReceiver = new CoinBaselineWire.Receiver();
-            coinBaselineSnapshots.ResetSequence();
-            coinSnapshotApplying = false;
-            coinSnapshotRevisionBoundary = 0;
+            port.ApplyIfReady();
         }
 
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]

@@ -755,6 +755,14 @@ namespace EtgMultiplayer
 
         private static readonly RecoveryFileWriter recoveryFileWriter = new RecoveryFileWriter(WriteRecoveryFileCore);
         private const float RecoveryPersistSeconds = 3f;
+        internal const float ClientRecoveryPersistInterval = RecoveryPersistSeconds;
+
+        private readonly ClientRecoveryProgressCore clientRecoveryProgress = new ClientRecoveryProgressCore();
+        private bool clientRecoveryApplied { get { return clientRecoveryProgress.Applied; } }
+        private uint clientRecoveryCompletedEpoch { get { return clientRecoveryProgress.CompletedEpoch; } }
+        private PlayerController recoveryProtectedPlayer { get { return clientRecoveryProgress.ProtectedPlayer; } }
+        private bool recoverySavedPreventDamage { get { return clientRecoveryProgress.SavedPreventDamage; } }
+        internal void ForwardPendingRecoveryHandshake(byte[] packet) { ProcessPendingRecoveryHandshake(packet); }
 
         private static void WriteRecoveryFile(string path, byte kind, byte[] payload)
         {

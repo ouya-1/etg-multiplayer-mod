@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Dungeonator;
 using UnityEngine;
+using PickupHighlightCandidate = EtgMultiplayer.EtgMultiplayerPlugin.PickupHighlightCandidate;
 
 // 掉落物"靠近白描边 + 左侧信息面板"的**单一目标选择层**（用户需求 2026-09-20 第①项 + 第②项，
 // 同日两次更正后的最终语义）。
@@ -64,8 +65,28 @@ using UnityEngine;
 //     因为左侧信息面板是文字 UI、不属于"描边"这个调试开关。
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class PickupHighlightController
     {
+        internal interface IHost : IEtgDiagnosticsSink
+        {
+            bool CycleBlocked { get; }
+            KeyCode CycleKey { get; }
+            bool Verbose { get; }
+            bool SessionStarted { get; }
+        }
+
+        private readonly IHost owner;
+        private readonly List<PickupHighlightCandidate> pickupHighlightCandidates;
+
+        internal PickupHighlightController(IHost owner, List<PickupHighlightCandidate> candidates)
+        {
+            this.owner = owner;
+            pickupHighlightCandidates = candidates;
+        }
+
+        internal int Selection { get { return pickupHighlightSelection; } }
+        internal bool Manual { get { return pickupHighlightManual; } }
+
         // 触发半径。原生"靠近变白"的窗口是 1f（见 `PlayerController.cs:8296`：
         // `m_currentRoom.GetNearestInteractable(base.CenterPosition, 1f, this)`，五个掉落物类的
         // `GetOverrideMaxDistance()` 都 `return -1f` ⇒ 用调用方的 maxDistance）。这里取 2.5f，与 mod 自己
@@ -81,13 +102,6 @@ namespace EtgMultiplayer
         private const float PickupHighlightZOffset = 0.1f;
         private static readonly Color PickupHighlightColor = Color.white;
         private static readonly Color PickupHighlightRestColor = Color.black;
-        internal const bool PickupHighlightIncludeCurrency = false;
-
-        // "可见"判据的透明度下限（见文件头"可见"的口径）。
-        internal const float PickupHighlightMinAlpha = 0.01f;
-
-        // Rebindable in the native keyboard-options tab; V remains the default.
-        private KeyCode PickupCycleKey { get { return cfgPickupCycleKey != null ? cfgPickupCycleKey.Value : KeyCode.V; } }
 
         // 候选扫描节流：20Hz 足够（"靠近"是几何事件，玩家 8 单位/秒 ⇒ 50ms 只走 0.4 格），换来把每帧的
         // `AllDebris` 线性扫描降到每 3 帧一次。**每帧仍然重写白色** —— 那只有 2 次材质属性写入，但必须
@@ -111,26 +125,6 @@ namespace EtgMultiplayer
             public int pickupId;            // `PickupObject.PickupObjectId`（日志用）
         }
 
-        // 候选：本端 2.5f 内、本端可见、同房间的一件**内容 + 它在这里的实际展示**。
-        // `pickup` 只负责内容（名称/品质/说明/图标）；`sprite` 是这一处真正画出来的那一个 ——
-        // 地面就是物件自己，奖励台是 `m_itemDisplaySprite`，商店是货位自己建的 sprite。
-        // 两者必须分开：奖励台/商店的 `contents`/`item` 是**模板**，拿它的 sprite 判可见性与位置会判错
-        //（#295/#296 正文明确要求"不能把它的精灵可见性或位置当作实际展示状态"）。
-        // `native` 是原生"靠近 1f 自己点亮描边"所操作的那个可交互对象（地面=物件、奖励台=台子、商店=货位），
-        // 退出时判"原生此刻还想点亮"必须问它，否则会把原生刚写的白盖回黑。
-        // `instanceId` 是**候选身份**（地面=物件、奖励台=台子、商店=货位）：模板被两处共用时也不会被误并，
-        // 同时给"同距稳定序"（`List.Sort` 不稳定，不带它同距两件会在扫描间抖序，描边与面板就会闪）。
-        internal struct PickupHighlightCandidate
-        {
-            public PickupObject pickup;
-            public tk2dBaseSprite sprite;
-            public IPlayerInteractable native;
-            public float distanceSquared;
-            public int instanceId;
-        }
-
-        private readonly List<PickupHighlightCandidate> pickupHighlightCandidates =
-            new List<PickupHighlightCandidate>();
         private static readonly Comparison<PickupHighlightCandidate> PickupHighlightCandidateOrder =
             ComparePickupHighlightCandidates;
 
@@ -161,7 +155,7 @@ namespace EtgMultiplayer
         private long pickupHighlightApplied, pickupHighlightCycles;
         private readonly PickupHighlightScanCore pickupHighlightScanCore = new PickupHighlightScanCore();
 
-        private void TickPickupHighlight()
+        internal void Tick()
         {
             // ① 失效清理：被高亮的那件已被销毁（捡走/换层）⇒ 立刻丢状态并收回自建材质。
             CleanupStalePickupHighlight();
@@ -225,12 +219,6 @@ namespace EtgMultiplayer
             return true;
         }
 
-        // The sharing policy remains authoritative, including its opened-secret-room rule.
-        internal static bool NativePickupRoomsMatch(RoomHandler playerRoom, RoomHandler pickupRoom)
-        {
-            return PickupShareRoomMatch(playerRoom, pickupRoom);
-        }
-
         private void CollectPickupHighlightCandidates(Vector2 position, RoomHandler room)
         {
             pickupHighlightCandidates.Clear();
@@ -270,7 +258,7 @@ namespace EtgMultiplayer
             pickupHighlightSelectedId = pickupHighlightCandidates[0].instanceId;
         }
 
-        private bool TryGetSelectedPickupHighlight(out PickupHighlightCandidate candidate)
+        internal bool TryGetSelectedPickupHighlight(out PickupHighlightCandidate candidate)
         {
             candidate = default(PickupHighlightCandidate);
             if (pickupHighlightSelection < 0 || pickupHighlightSelection >= pickupHighlightCandidates.Count)
@@ -303,14 +291,14 @@ namespace EtgMultiplayer
 
         private bool PickupCycleKeyPressed()
         {
-            if (panelOpen || settlementPending || settlementFinalized) return false;
+            if (owner.CycleBlocked) return false;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController player = gm != null ? gm.PrimaryPlayer : null;
             if (player == null || player.IsInputOverridden) return false;
             // 与原生找可交互物的门一致（`PlayerController.cs:8292` 两类输入态），过场/菜单里不抢键。
             PlayerInputState state = player.CurrentInputState;
             if (state != PlayerInputState.AllInput && state != PlayerInputState.FoyerInputOnly) return false;
-            return Input.GetKeyDown(PickupCycleKey);
+            return Input.GetKeyDown(owner.CycleKey);
         }
 
 
@@ -374,7 +362,7 @@ namespace EtgMultiplayer
             catch (Exception e)
             {
                 pickupHighlightLocalState.pickupHighlightMissing++;
-                LogBoth("PICKUP-HIGHLIGHT create failed id=" + PickupHighlightId(pickup) + " err=" + e.Message);
+                owner.LogBoth("PICKUP-HIGHLIGHT create failed id=" + PickupHighlightId(pickup) + " err=" + e.Message);
                 return;
             }
 
@@ -495,7 +483,7 @@ namespace EtgMultiplayer
             catch (Exception e)
             {
                 pickupHighlightLocalState.pickupHighlightMissing++;
-                LogBoth("PICKUP-HIGHLIGHT restore failed: " + e.Message);
+                owner.LogBoth("PICKUP-HIGHLIGHT restore failed: " + e.Message);
             }
         }
 
@@ -549,7 +537,7 @@ namespace EtgMultiplayer
         {
             if (pickupHighlightLocalState.pickupHighlightOnLogs >= PickupHighlightTransitionLogCap) return;
             pickupHighlightLocalState.pickupHighlightOnLogs++;
-            LogBoth("PICKUP-HIGHLIGHT on id=" + binding.pickupId
+            owner.LogBoth("PICKUP-HIGHLIGHT on id=" + binding.pickupId
                 + " name=" + (binding.pickup != null ? binding.pickup.name : "-")
                 + " kind=" + (binding.owned ? "created" : "recolored")
                 + " dist=" + distance.ToString("F2")
@@ -561,7 +549,7 @@ namespace EtgMultiplayer
         {
             if (pickupHighlightLocalState.pickupHighlightOffLogs >= PickupHighlightTransitionLogCap) return;
             pickupHighlightLocalState.pickupHighlightOffLogs++;
-            LogBoth("PICKUP-HIGHLIGHT off state=" + state + " reason=" + reason
+            owner.LogBoth("PICKUP-HIGHLIGHT off state=" + state + " reason=" + reason
                 + " id=" + binding.pickupId
                 + " name=" + (binding.pickup != null ? binding.pickup.name : "-"));
         }
@@ -570,13 +558,13 @@ namespace EtgMultiplayer
         // `live=` 恒 ≤1（用户要求：只描边选中那一件）。
         private void EmitPickupHighlightLine(float now)
         {
-            if (!verboseLogs || (pickupHighlightLocalState.pickupHighlightLogAt > 0f && now < pickupHighlightLocalState.pickupHighlightLogAt)) return;
+            if (!owner.Verbose || (pickupHighlightLocalState.pickupHighlightLogAt > 0f && now < pickupHighlightLocalState.pickupHighlightLogAt)) return;
             pickupHighlightLocalState.pickupHighlightLogAt = now + PickupHighlightLogInterval;
-            if (!sessionStarted && pickupHighlightApplied == 0 && pickupHighlightLocalState.pickupHighlightRestored == 0
+            if (!owner.SessionStarted && pickupHighlightApplied == 0 && pickupHighlightLocalState.pickupHighlightRestored == 0
                 && pickupHighlightLocalState.pickupHighlightMissing == 0 && pickupHighlightLocalState.pickupHighlightDisabled == 0
                 && pickupHighlightLocalState.pickupHighlightLeftNative == 0) return;
             int count = pickupHighlightCandidates.Count;
-            LogBoth("PICKUP-HIGHLIGHT win=" + PickupHighlightLogInterval.ToString("F0") + "s"
+            owner.LogBoth("PICKUP-HIGHLIGHT win=" + PickupHighlightLogInterval.ToString("F0") + "s"
                 + " live=" + (pickupHighlight != null ? 1 : 0)
                 + " candidates=" + count
                 + " sel=" + (pickupHighlightSelection >= 0 ? pickupHighlightSelection + 1 : 0) + "/" + count

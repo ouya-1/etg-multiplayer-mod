@@ -3,6 +3,7 @@ $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $src=Join-Path $root 'src'
 $names='src/Gameplay/ItemsAndOther/UI/EtgMultiplayerNames.cs'
+$guard='src/Gameplay/ItemsAndOther/UI/EtgMultiplayerBackgroundInputGuard.cs'
 $wait='src/Session/EtgMultiplayerReconnectWait.cs'
 $opt=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::new([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 function Check([bool]$ok,[string]$msg){if(-not $ok){throw $msg}}
@@ -14,14 +15,15 @@ function Audit([string]$path,[string]$source) {
  $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$opt)
  foreach($d in $tree.GetDiagnostics()){if($d.Severity -eq 'Error'){throw "$path | $d"}}
  # Ordinary and Unicode-escaped spellings: Roslyn Identifier.ValueText below is authoritative.
- if($source -cnotmatch 'noticeClickBlock|NoticeClickBlockClock|\\[uU]'){return}
+ if($path -cne $wait -and $source -cnotmatch 'noticeClickBlock|NoticeClickBlockClock|\\[uU]'){return}
  foreach($n in $tree.GetRoot().DescendantNodes()){
    $kind=$n.GetType().Name
    if($kind -notin 'VariableDeclaratorSyntax','ClassDeclarationSyntax','IdentifierNameSyntax','MethodDeclarationSyntax'){continue}
    $id=$n.Identifier.ValueText
    if($kind -eq 'MethodDeclarationSyntax'){
      if($path -ceq $names -and $id -ceq 'DrawNotices' -and $n.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'){$found.notice=$n.ToFullString()}
-     if($path -ceq $wait -and $id -ceq 'Draw' -and $n.Parent.Identifier.ValueText -ceq 'ReconnectWait'){$found.reconnect=$n.ToFullString()}
+     if($path -ceq $wait -and $id -ceq 'Draw' -and $n.Parent.Identifier.ValueText -ceq 'ReconnectWait'){$found.forward=$n.ToFullString()}
+     if($path -ceq $guard -and $id -ceq 'DrawWaitOverlay' -and $n.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $n.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'ReconnectWait.IHost'){$found.reconnect=$n.ToFullString()}
      continue
    }
    if($id -cnotin 'noticeClickBlockUntil','noticeClickBlockClock','NoticeClickBlockClockCore'){continue}
@@ -70,9 +72,8 @@ function Audit([string]$path,[string]$source) {
      continue
    }
    $site=($path -ceq $names -and $meth.Identifier.ValueText -ceq 'DrawNotices' -and $cls.Identifier.ValueText -ceq 'EtgMultiplayerPlugin')
-   $nested=($path -ceq $wait -and $meth.Identifier.ValueText -ceq 'Draw' -and $cls.Identifier.ValueText -ceq 'ReconnectWait')
+   $nested=($path -ceq $guard -and $meth.Identifier.ValueText -ceq 'DrawWaitOverlay' -and $cls.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $meth.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'ReconnectWait.IHost')
    $expr=$n; $prefix=''
-   if($nested){$expr=$n.Parent;$prefix='p.'}
    $call=$expr.Parent.Parent
    if((!$site -and !$nested) -or $call.GetType().Name -ne 'InvocationExpressionSyntax'){$viol.Add("unexpected owner access: $path");continue}
    $callText=Flat $call
@@ -103,7 +104,7 @@ while($dirs.Count){
 }
 Check (!$viol.Count) ("all-src ownership failure: "+($viol -join '; '))
 Check ($counts.raw -eq 1 -and $counts.rawUse -eq 2 -and $counts.cores -eq 1 -and $counts.owners -eq 1 -and $counts.ownerType -eq 2 -and $counts.reads -eq 2 -and $counts.arms -eq 2) ('wrong ownership/call counts: '+($counts|ConvertTo-Json -Compress))
-Check ($found.core -and $found.owner -and $found.notice -and $found.reconnect) 'projected member not found'
+Check ($found.core -and $found.owner -and $found.notice -and $found.reconnect -and $found.forward) 'projected member not found'
 "Roslyn C#5 src=$num core=1 owner=1 deadline=1 guards=2 exitArms=2 outsideRawAccess=0 outsideRawWrites=0 refOut=0 ownerEscapes=0"
 # Each mutant must actually be seen by the same production scanner.
 foreach($case in @('noticeClickBlockClock.noticeClickBlockUntil=9f;', 'Touch(ref noticeClickBlockClock.noticeClickBlockUntil);','Touch(out noticeClickBlockClock.noticeClickBlockUntil);','object alias=noticeClickBlockClock;')){
@@ -130,7 +131,13 @@ class UiSkin {
  public static void DrawBanner(Rect b,string s,int f){Banners++;}
  public static bool DrawButton(Rect b,string s,int f){if(Click!=s)return false;Time.Now=ClickTime;return true;}
 }
-public class EtgMultiplayerPlugin {
+class ReconnectWait {
+ public interface IHost {bool DrawWaitOverlay(ReconnectWait wait);}
+ public byte Slot=1;
+ public void PauseFor(IHost host,object target,byte slot,int generation){Slot=slot;} public void Clear(IHost host){Slot=0;}
+'@ + $found.forward + @'
+}
+public class EtgMultiplayerPlugin : ReconnectWait.IHost {
 '@ + $found.core + $found.owner + $found.notice + @'
  class Peer {public int assignedSlot,handle;}
  private Dictionary<int,Peer> participants=new Dictionary<int,Peer>(),peers=new Dictionary<int,Peer>();
@@ -152,12 +159,8 @@ public class EtgMultiplayerPlugin {
    if(!noticeClickBlockClock.IsBlocked(Time.Now))throw new Exception("leave ran before arm");
    if(throwOnLeave)throw new InvalidOperationException("test leave");
  }
- class ReconnectWait {
-  public byte Slot=1;Peer target;
-  static int ActiveFloor(EtgMultiplayerPlugin p){return p.ready?1:0;}
-  void Set(EtgMultiplayerPlugin p,byte s,int g){Slot=s;}void Clear(EtgMultiplayerPlugin p){Slot=0;}
+ int ActiveReconnectWaitFloor(){return ready?1:0;}
 '@ + $found.reconnect + @'
- }
  static int samples;
  static void Assert(bool ok,string s){samples++;if(!ok)throw new Exception("projection: "+s);}
  static void Frame(float guard,string button,float click){

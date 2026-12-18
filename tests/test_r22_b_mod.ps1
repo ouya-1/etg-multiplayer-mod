@@ -110,9 +110,9 @@ $members = @(
     '}'
     Pick $recovery @('gunSoulWorldState','gunSoulWorldProgress','gunSoulOnlineReceipt','GunSoulOnlineWorldReceiptCore')
     'private sealed class ClientRecoveryProgressCore {'
-    Pick (Nested (Source ClientRecoveryProgressCore) ClientRecoveryProgressCore) @('clientRecoveryTimer','RequestPersistence')
+    Pick (Source ClientRecoveryProgressCore ClientRecoveryProgressCore) @('clientRecoveryTimer','RequestPersistence')
     '}'
-    Pick (Source ClientRecoveryProgressCore) clientRecoveryProgress
+    Pick (Source RecoveryState) clientRecoveryProgress
     Pick (Source GunSoulWorld) @('GunSoulActiveEnemies','GunSoulRoomShouldReset')
     Pick (Source GunSoulWorldRecovery) @('GunSoulLivePlayerReady','CopyGunSoulFrame')
     Pick (Source IdentityAnnouncements) @('IdentityAnnouncementCursor','identityAnnouncements','retiredIdentityBindings',

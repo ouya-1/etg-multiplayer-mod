@@ -3,6 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $src = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../src'))
 $owner = Join-Path $src 'Session/EtgMultiplayerClientRecoveryProgressCore.cs'
+$viewOwner = Join-Path $src 'Session/EtgMultiplayerRecoveryState.cs'
 $libs = @('Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') | ForEach-Object { Join-Path $PSHOME "$_.dll" }
 foreach ($lib in $libs) { Add-Type -Path $lib }
 Add-Type -ReferencedAssemblies ($libs + @('System.Runtime','System.Linq','System.Collections','System.Collections.Immutable')) -CompilerOptions '/langversion:5','/nowarn:1701,1702' -TypeDefinition @'
@@ -19,15 +20,30 @@ public static class RecoveryProgressAudit
     static readonly HashSet<string> Views = new HashSet<string>("clientRecoveryApplied clientRecoveryCompletedEpoch recoveryProtectedPlayer recoverySavedPreventDamage".Split(' '));
     public static int Fields, Facades, Publications, Retirements;
     static SyntaxNode Root(string s) { return CSharpSyntaxTree.ParseText(s, new CSharpParseOptions(LanguageVersion.CSharp5)).GetRoot(); }
+    static ClassDeclarationSyntax NamespaceType(SyntaxNode root, string name)
+    {
+        return root.ChildNodes().OfType<NamespaceDeclarationSyntax>().Single(n => n.Name.ToString() == "EtgMultiplayer")
+            .Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == name);
+    }
+    public static string HostBindings(string source)
+    {
+        var members = NamespaceType(Root(source), "EtgMultiplayerPlugin").Members;
+        var fields = new[] { "ClientRecoveryPersistInterval", "clientRecoveryProgress" }.Select(name =>
+            members.OfType<FieldDeclarationSyntax>().Single(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText == name)).ToString());
+        var views = Views.Select(name => members.OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == name).ToString());
+        var forward = members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "ForwardPendingRecoveryHandshake");
+        return string.Join(Environment.NewLine, fields.Concat(views).Concat(new[] { forward.ToString() }));
+    }
     public static string Body(string source,string name)
     {
         return Root(source).DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == name).Body.ToString();
     }
-    public static int Errors(string text,bool owner)
+    public static int Errors(string text,bool owner,bool viewOwner)
     {
         var root = Root(text);
         if (!Names.Any(x => text.IndexOf(x,StringComparison.Ordinal) >= 0) && !text.Contains("clientRecoveryProgress")) return 0;
-        var core = owner ? root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "ClientRecoveryProgressCore") : null;
+        var core = owner ? NamespaceType(root, "ClientRecoveryProgressCore") : null;
+        var host = viewOwner ? NamespaceType(root, "EtgMultiplayerPlugin") : null;
         int bad = root.ContainsDiagnostics ? 1 : 0;
         if (owner)
         {
@@ -51,7 +67,7 @@ public static class RecoveryProgressAudit
             }
             var prop = n as PropertyDeclarationSyntax;
             if (prop != null && Names.Contains(prop.Identifier.ValueText)) {
-                if (!owner || !Views.Contains(prop.Identifier.ValueText) || prop.AccessorList == null || prop.AccessorList.Accessors.Count != 1 ||
+                if (prop.Parent != host || !Views.Contains(prop.Identifier.ValueText) || prop.AccessorList == null || prop.AccessorList.Accessors.Count != 1 ||
                     !prop.AccessorList.Accessors[0].IsKind(SyntaxKind.GetAccessorDeclaration)) bad++;
                 else Facades++;
             }
@@ -89,13 +105,13 @@ public static class RecoveryProgressAudit
 $files = @(Get-ChildItem -LiteralPath $src -Recurse -File -Filter '*.cs' -Force)
 foreach ($f in $files) {
     $text = [IO.File]::ReadAllText($f.FullName)
-    $violations = [RecoveryProgressAudit]::Errors($text, $f.FullName -eq $owner)
+    $violations = [RecoveryProgressAudit]::Errors($text, $f.FullName -eq $owner, $f.FullName -eq $viewOwner)
     if ($violations) { throw "$($f.FullName): $violations ownership/syntax violations" }
 }
 if ([RecoveryProgressAudit]::Fields -ne 9 -or [RecoveryProgressAudit]::Facades -ne 4 -or [RecoveryProgressAudit]::Publications -ne 1 -or [RecoveryProgressAudit]::Retirements -ne 4) { throw 'Missing owner fields, views or lifecycle sites' }
 $badCases = @('s.clientRecoveryApplied = true;', 's.clientRecoveryCompletedEpoch++;', 'F(ref s.recoverySavedPreventDamage);', 'F(out s.recoveryProtectedPlayer);', 's.pendingRecoveryHandshakePacket[0] = 1;', 'var leaked = s.pendingRecoveryHandshakePacket;')
 foreach ($bad in $badCases) {
-    if ([RecoveryProgressAudit]::Errors("class Bad { void M(){ $bad } }", $false) -ne 1) { throw "Negative control escaped: $bad" }
+    if ([RecoveryProgressAudit]::Errors("class Bad { void M(){ $bad } }", $false, $false) -ne 1) { throw "Negative control escaped: $bad" }
 }
 $orderCount = 0
 function Order($file, $method, [string[]]$steps) {
@@ -122,9 +138,10 @@ Order $r 'TickClientRecoveryPersistence' @('clientRecoveryProgress.IsPersistence
 Order $r 'HandleRecoveryHandshake' @('!ClientRecoveryHandshakeMatches(packet, source)','clientRecoveryProgress.StageHandshake(packet);','pendingRecoveryHandshakePeer = source;')
 Order $r 'ProcessPendingRecoveryHandshake' @('!ClientRecoveryHandshakeMatches(packet, pendingRecoveryHandshakePeer)','CompleteClientRecoveryHandshake(packet, pendingRecoveryHandshakePeer);','RepublishLocalDoctorPresentation();')
 $core = [IO.File]::ReadAllText($owner)
-$state = [IO.File]::ReadAllText((Join-Path $src 'Session/EtgMultiplayerRecoveryState.cs'))
+$state = [IO.File]::ReadAllText($viewOwner)
 $persistConst = [regex]::Match($state, 'private const float RecoveryPersistSeconds = [^;]+;').Value
 if (!$persistConst) { throw 'Real persistence interval not found' }
+$bindings = $persistConst + [Environment]::NewLine + [RecoveryProgressAudit]::HostBindings($state)
 $harness = @'
 namespace EtgMultiplayer
 {
@@ -135,7 +152,7 @@ namespace EtgMultiplayer
         public bool PreventAllDamage { get { if (read != null) read(); return Value; } }
     }
     public partial class EtgMultiplayerPlugin {
-        PERSIST_CONST
+        HOST_BINDINGS
         private int packets, last;
         private System.Action consuming;
         private int checks;
@@ -200,6 +217,6 @@ namespace EtgMultiplayer
     }
 }
 '@
-Add-Type -TypeDefinition ($core + [Environment]::NewLine + $harness.Replace('PERSIST_CONST',$persistConst)) -CompilerOptions '/langversion:5'
+Add-Type -TypeDefinition ($core + [Environment]::NewLine + $harness.Replace('HOST_BINDINGS',$bindings)) -CompilerOptions '/langversion:5'
 $n = [EtgMultiplayer.EtgMultiplayerPlugin]::Verify()
 "PASS #2666: src=$($files.Count), privateFields=9, getterFacades=4, externalWrites=0, refOut=0, mutableEscapes=0; retireSites=4, publishSites=1, order=$orderCount, negatives=$($badCases.Count), C#5 runtime=$n"

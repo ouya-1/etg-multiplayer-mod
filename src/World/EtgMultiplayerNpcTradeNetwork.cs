@@ -6,6 +6,158 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class CoinBaselineDelivery
+        {
+            internal Peer peer;
+            internal Guid incarnation, wire;
+            internal uint epoch;
+            internal CoinBaselineWire.Snapshot snapshot;
+            internal int cursor;
+            internal float nextAt;
+        }
+
+        private readonly CoinBaselineSnapshotStateCore coinBaselineSnapshots = new CoinBaselineSnapshotStateCore();
+        private readonly Dictionary<int, CoinBaselineDelivery> coinBaselineDeliveries =
+            new Dictionary<int, CoinBaselineDelivery>();
+        private CoinBaselineWire.Receiver coinBaselineReceiver = new CoinBaselineWire.Receiver();
+        private bool coinSnapshotApplying;
+        private uint coinSnapshotRevisionBoundary;
+
+        // A stack-only adapter over this plugin. No snapshot or delivery state lives in the pump.
+        internal struct CoinBaselinePort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal CoinBaselinePort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+
+            internal bool PrepareHost()
+            {
+                owner.TryRolloverHostCoins();
+                return owner.currencyState.pendingCoinExpirations.Count == 0 && owner.hosting && owner.sessionStarted;
+            }
+            internal int HostFloor { get { return owner.hostFloorCounter; } }
+            internal const byte GroundedPhase = CoinPhaseGrounded;
+            internal bool AtSequenceLimit { get { return owner.coinBaselineSnapshots.AtSequenceLimit; } }
+            internal ulong PreparedSequence { get { return owner.coinBaselineSnapshots.PreparedSequence; } }
+            internal ulong CommitSequence() { return owner.coinBaselineSnapshots.CommitNextSequence(); }
+            internal byte[] BuildPayload() { return owner.BuildCoinBaseline(); }
+            internal Peer PeerAt(int slot) { return owner.FindPeerBySlot(slot); }
+
+            internal void ClearDeliveries() { owner.coinBaselineDeliveries.Clear(); }
+            internal void RemoveDelivery(int slot) { owner.coinBaselineDeliveries.Remove(slot); }
+            internal void Enqueue(int slot, Peer peer, CoinBaselineWire.Snapshot snapshot)
+            {
+                owner.coinBaselineDeliveries[slot] = new CoinBaselineDelivery {
+                    peer = peer, incarnation = peer.incarnationId, wire = owner.wireSessionId,
+                    epoch = owner.sessionEpoch, snapshot = snapshot
+                };
+            }
+
+            // Keep the selected delivery across the send, just as the original loop did.
+            // Neither the dictionary nor the private delivery is exposed.
+            internal struct Seat
+            {
+                private readonly CoinBaselineDelivery delivery;
+                internal Seat(EtgMultiplayerPlugin owner, int slot)
+                {
+                    owner.coinBaselineDeliveries.TryGetValue(slot, out delivery);
+                }
+                internal bool Exists { get { return delivery != null; } }
+                internal bool Matches(CoinBaselinePort port, Peer current)
+                {
+                    return delivery != null && current != null && delivery.peer == current
+                        && delivery.incarnation == current.incarnationId && delivery.epoch == port.owner.sessionEpoch
+                        && delivery.wire == port.owner.wireSessionId && delivery.snapshot.floor == port.owner.hostFloorCounter;
+                }
+                internal float NextAt { get { return delivery.nextAt; } }
+                internal byte[] Packet(float retryAt)
+                {
+                    delivery.nextAt = retryAt;
+                    return delivery.snapshot.Packet(delivery.cursor);
+                }
+                internal bool Advance() { return ++delivery.cursor == delivery.snapshot.Count; }
+            }
+
+            internal Seat DeliveryAt(int slot) { return new Seat(owner, slot); }
+            internal SendResult Send(byte[] packet, Peer peer)
+            { return owner.TrySendTo(owner.WrapRunPacket(packet), peer.handle); }
+
+            internal bool ClientStarted { get { return owner.IsClient && owner.sessionStarted; } }
+            internal bool HasLocalSeat { get { return owner.mySlot > 0; } }
+            internal int LocalFloor { get { return owner.myFloor; } }
+            internal CoinBaselineWire.Result Accept(byte[] packet, out byte[] payload)
+            { return owner.coinBaselineReceiver.Accept(packet, owner.wireSessionId, owner.sessionEpoch, owner.myFloor, out payload); }
+            internal bool HasCurrentWindow()
+            {
+                owner.coinBaselineSnapshots.ExpireStale(owner);
+                return owner.coinBaselineSnapshots.HasPending;
+            }
+            internal bool HasPayload { get { return owner.coinBaselineSnapshots.HasPayload; } }
+            internal bool RetryDue(float now) { return owner.coinBaselineSnapshots.RetryDue(now); }
+            internal void BeginOrKeep(ulong sequence) { owner.BeginOrKeepCoinBaselineSnapshot(sequence); }
+            internal bool MarkNewChunk(byte[] packet) { return owner.coinBaselineSnapshots.MarkNewChunk(packet); }
+            internal const float RequestSeconds = CoinBaselineRequestSeconds;
+            internal void DeferRetry(float nextRetry)
+            {
+                owner.coinBaselineSnapshots.DeferPendingRetry(nextRetry);
+                owner.currencyState.coinIncomeProgress.DeferBaselineRequest(nextRetry);
+            }
+            internal void Complete(byte[] payload) { owner.coinBaselineSnapshots.CompletePending(payload); }
+            internal void Release() { owner.coinBaselineSnapshots.ReleasePending(); }
+            internal void CancelInstallIfAllowed()
+            {
+                if (owner.recoveryReadiness.GameplayAllowed) owner.recoveryReadiness.CancelInstall("coin-snapshot-pending");
+            }
+            internal void Request(string reason) { owner.RequestIncomeBaseline(reason); }
+            internal void ApplyIfReady()
+            {
+                if (owner.IncomeApplicationReady(true)) owner.coinBaselineSnapshots.ApplyPending(owner);
+            }
+        }
+
+        private bool TryAdvanceHostCoinCut()
+        { return CoinBaselineTransferPump.TryAdvanceHostCoinCut(new CoinBaselinePort(this), currencyState); }
+        private void QueueCoinBaseline(Peer peer)
+        { CoinBaselineTransferPump.QueueCoinBaseline(new CoinBaselinePort(this), currencyState, peer); }
+        private void TickCoinBaselineTransfers(float now)
+        { CoinBaselineTransferPump.TickCoinBaselineTransfers(new CoinBaselinePort(this), now); }
+        private void TickCoinBaselineRecovery(float now)
+        { CoinBaselineTransferPump.TickCoinBaselineRecovery(new CoinBaselinePort(this), currencyState, now); }
+        private void HandleCoinBaselineChunk(byte[] packet)
+        { CoinBaselineTransferPump.HandleCoinBaselineChunk(new CoinBaselinePort(this), currencyState, packet); }
+
+        internal bool MatchesCoinBaselineSnapshot(CoinBaselineWire.Receiver receiver, Guid wire, uint epoch,
+            uint binding, int floor, Guid branch)
+        {
+            return receiver == coinBaselineReceiver && wire == wireSessionId && epoch == sessionEpoch
+                && binding == localOriginBinding && floor == myFloor && branch == IncomeBranch();
+        }
+
+        private void BeginOrKeepCoinBaselineSnapshot(ulong sequence)
+        {
+            if (!coinBaselineSnapshots.IsCurrentSequence(this, sequence))
+                coinBaselineSnapshots.Begin(coinBaselineReceiver, wireSessionId, sessionEpoch, myFloor,
+                    localOriginBinding, IncomeBranch(), sequence);
+        }
+
+        internal void ApplyPendingCoinSnapshot(byte[] payload)
+        {
+            // Recheck namespace, branch, watermark and terminal evidence at
+            // install time; the transfer frontier is not a coin generation.
+            coinSnapshotApplying = true;
+            coinSnapshotRevisionBoundary = coinBaselineReceiver.Frontier;
+            try { HandleCoinBaseline(payload); }
+            finally { coinSnapshotApplying = false; }
+        }
+
+        private void ResetCoinBaselineTransfers()
+        {
+            coinBaselineDeliveries.Clear();
+            coinBaselineReceiver = new CoinBaselineWire.Receiver();
+            coinBaselineSnapshots.ResetSequence();
+            coinSnapshotApplying = false;
+            coinSnapshotRevisionBoundary = 0;
+        }
+
         private const byte MsgNpcTradeRequest = 0xB3;
         private const byte MsgNpcTradeReply = 0xB4;
         private readonly NpcTradeInbox npcTradeInbox = new NpcTradeInbox();

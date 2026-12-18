@@ -13,30 +13,42 @@ $root = Split-Path $PSScriptRoot -Parent
 $path = 'EtgMultiplayerCurrency.cs'
 $old = git -C $root show "0e123062:src/$path"
 if ($LASTEXITCODE) { throw 'Missing 0e123062 baseline' }
-$new = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerCurrencyDurability.cs')
-$combat = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerCombat.cs')
+$src = Join-Path $root 'src'
+$new = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $src 'EtgMultiplayerCurrencyDurability.cs')
+$combat = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $src 'EtgMultiplayerCombat.cs')
+$journal = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $src 'EtgMultiplayerRecoveryJournal.cs')
 
 function Extract($text, $pattern) {
     $match = [regex]::Match($text, $pattern + '.*?^        \}', 'Multiline, Singleline')
     if (!$match.Success) { throw "Cannot extract $pattern" }
     $match.Value
 }
-$method = 'private static uint CommitContentHash\('
-$before = (Extract ($old -join [Environment]::NewLine) $method).Replace('CommitContentHash(', 'Baseline(')
-$after = Extract $new $method
+$before = (Extract ($old -join [Environment]::NewLine) 'private static uint CommitContentHash\(').Replace('CommitContentHash(', 'Baseline(')
+if ($new -cnotmatch '(?m)^    internal static class IncomeJournalDurability\s*$') { throw 'Missing production hash owner' }
+$after = Extract $new 'internal static uint CommitContentHash\('
 $layout = Extract $combat '\[System\.Runtime\.InteropServices\.StructLayout[^\n]+\]\s+private struct StatsBytes\b'
+$put32 = Extract $journal 'internal static void PutIncomeWord32\('
+$put64 = Extract $journal 'internal static void PutIncomeWord64\('
 
 Add-Type -CompilerOptions '/langversion:5','/optimize+' -TypeDefinition @"
 using System;
-public static class CoinCommitHashTest
+internal static class IncomeJournalDurability
+{
+$after
+}
+internal static class EtgMultiplayerPlugin
 {
 $layout
+$put32
+$put64
+}
+public static class CoinCommitHashTest
+{
 $before
-$after
     static void Check(Guid g, ulong seq, long sum, uint coin, ulong source, uint ordinal)
     {
         uint expected = Baseline(g, seq, sum, coin, source, ordinal);
-        uint actual = CommitContentHash(g, seq, sum, coin, source, ordinal);
+        uint actual = IncomeJournalDurability.CommitContentHash(g, seq, sum, coin, source, ordinal);
         if (expected != actual || actual == 0)
             throw new Exception(String.Format("seq={0}, sum={1}: {2} != {3}", seq, sum, expected, actual));
     }
@@ -48,7 +60,7 @@ $after
         uint total = 0;
         for (uint i = 0; i < count; i++)
             total ^= baseline ? Baseline(Guid.Empty, i, -(long)i, i, i, i)
-                              : CommitContentHash(Guid.Empty, i, -(long)i, i, i, i);
+                              : IncomeJournalDurability.CommitContentHash(Guid.Empty, i, -(long)i, i, i, i);
         sink = total;
         return GC.GetAllocatedBytesForCurrentThread() - start;
     }

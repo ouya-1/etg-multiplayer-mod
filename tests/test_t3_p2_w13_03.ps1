@@ -18,6 +18,7 @@ public static class W1303GuideAudit
     const string Field="guideEndingReplay", Owner="guideEndingLease", Core="GuideEndingReplayLeaseCore", Lease="GuideEndingReplayLease";
     const string Replay="/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerGuideDeathReplay.cs";
     const string Terminal="/Gameplay/ItemsAndOther/Coop/EtgMultiplayerTerminalCoordination.cs";
+    const string Restart="/Gameplay/ItemsAndOther/Coop/EtgMultiplayerResultRestart.cs";
     const string Sequence="/Gameplay/ItemsAndOther/Coop/EtgMultiplayerSequentialPasts.cs";
     const string Life="/Session/EtgMultiplayerLifecycle.cs";
     static readonly CSharpParseOptions C5=new CSharpParseOptions(LanguageVersion.CSharp5);
@@ -83,7 +84,7 @@ public static class W1303GuideAudit
         foreach(string path in Directory.EnumerateFiles(src,"*.cs",SearchOption.AllDirectories)){
             string rel=path.Substring(src.Length).Replace('\\','/'); ++Files;
             var tree=CSharpSyntaxTree.ParseText(File.ReadAllText(path),C5,path); var root=tree.GetRoot();
-            if(rel==Replay || rel==Terminal || rel==Sequence || rel==Life){
+            if(rel==Replay || rel==Terminal || rel==Sequence || rel==Restart || rel==Life){
                 Need(!tree.GetDiagnostics().Any(d=>d.Severity==DiagnosticSeverity.Error),"parse error: "+rel); roots.Add(rel,root);
             }
             Audit(root,rel==Replay,rel);
@@ -92,7 +93,7 @@ public static class W1303GuideAudit
                 Need(rel==Replay && m.Ancestors().OfType<MethodDeclarationSyntax>().First().Identifier.ValueText=="StartGuideEndingReplay","unguarded admission: "+rel);++calls;
             }
         }
-        Need(calls==1 && roots.Count==4,"entry inventory");
+        Need(calls==1 && roots.Count==5,"entry inventory");
         Reject("p.guideEndingReplay=null;","external direct write");
         Reject("(p.guideEndingReplay) += x;","external direct write");
         Reject("++this.guideEndingReplay;","external direct write");
@@ -101,7 +102,7 @@ public static class W1303GuideAudit
         Reject("var t=__makeref(p.guideEndingReplay);","slot reference escape");
         Audit(CSharpSyntaxTree.ParseText("class Elsewhere { void Mark(){ p.guideEndingReplay.NativeVictoryReached=true; } }",C5).GetRoot(),false,"interior mark");
 
-        var replay=roots[Replay]; var terminal=roots[Terminal];
+        var replay=roots[Replay]; var terminal=roots[Restart];
         var core=One<ClassDeclarationSyntax>(replay,Core);
         Need(core.Modifiers.ToString()=="private sealed","core scope");
         Need(Flat(core.Members.OfType<FieldDeclarationSyntax>().Single())=="private"+Lease+Field+";","private default instance slot");
@@ -117,7 +118,8 @@ public static class W1303GuideAudit
         Need(admission!=null && admission.Statement is ReturnStatementSyntax &&
             Flat(admission.Condition)=="!IsClient||clientEndingReplayAborted||victorySettlementRequested||controller==null||guideEndingReplay!=null","admission before native setup");
         var settle=One<MethodDeclarationSyntax>(terminal,"TryCompleteClientVictory");
-        var completion=settle.DescendantNodes().OfType<IfStatementSyntax>().Single(i=>Flat(i.Condition)==Field+"!=null");
+        var release=One<MethodDeclarationSyntax>(terminal,"ReleaseSettledEndingReplays");
+        var completion=release.DescendantNodes().OfType<IfStatementSyntax>().Single(i=>Flat(i.Condition)==Field+"!=null");
         Need(Flat(completion.Statement)=="{guideEndingCompleted++;guideEndingLease.ReleaseCurrent();}","count before release");
         var seq=One<MethodDeclarationSyntax>(roots[Sequence],"ApplyClientSequentialPastTransition").Body.Statements.OfType<IfStatementSyntax>().Single(i=>Flat(i.Condition)==Field+"!=null");
         Need(Flat(seq.Statement)=="{ClearGuideReplays();terminalReplaySettlement.AbortReplay();}","sequential can observe and request cleanup only");
@@ -127,9 +129,11 @@ public static class W1303GuideAudit
         var parts=new List<SyntaxNode>{core,owner,facade,One<ClassDeclarationSyntax>(replay,Lease),One<ClassDeclarationSyntax>(replay,"GuideDeathReplayTailState"),
             One<FieldDeclarationSyntax>(replay,"guideDeathReplayTailState"),One<FieldDeclarationSyntax>(replay,"guideEndingMoveNextDepth"),
             One<FieldDeclarationSyntax>(replay,"guideEndingCompleted"),One<FieldDeclarationSyntax>(replay,"GuideEndingRoutine"),start,
-            One<ClassDeclarationSyntax>(terminal,"TerminalReplaySettlementCore"),One<FieldDeclarationSyntax>(terminal,"terminalReplaySettlement"),
+            One<ClassDeclarationSyntax>(roots[Terminal],"TerminalVictoryCoordinator"),One<FieldDeclarationSyntax>(terminal,"terminalReplaySettlement"),
             One<PropertyDeclarationSyntax>(terminal,"clientEndingReplayAborted"),One<PropertyDeclarationSyntax>(terminal,"ClientEndingReplayRequired"),
-            One<PropertyDeclarationSyntax>(terminal,"ClientEndingReplayReady"),settle,life};
+            One<PropertyDeclarationSyntax>(terminal,"ClientEndingReplayReady"),settle,life,release};
+        foreach(string name in new[]{"TerminalVictoryRequested","HasTerminalEndingReplay"})parts.Add(One<PropertyDeclarationSyntax>(terminal,name));
+        foreach(string name in new[]{"ClearTimedOutTerminalReplay","TryOpenTerminalVictoryPage","ApplyPendingTerminalSettlement"})parts.Add(One<MethodDeclarationSyntax>(terminal,name));
         foreach(string name in new[]{"RunGuideEndingReplay","AdvanceGuideEnding","FinishGuideEndingReplay","ClearGuideReplays"})
             parts.Add(One<MethodDeclarationSyntax>(replay,name));
         return fixture.Replace("/*REAL*/",string.Join("\n",parts.Select(n=>n.ToString()))).Replace("/*SEQ*/",seq.ToString());
@@ -146,8 +150,10 @@ public class EtgMultiplayerPlugin {
     /*REAL*/
     void SequentialGuideBranch() { /*SEQ*/ }
     static EtgMultiplayerPlugin Instance;
-    bool IsClient=true,sessionStarted=true,clientVictoryPageOpening,hostVictoryReceived,victorySettlementRequested,settlementFinalized;
-    float clientEndingStartDeadline;
+    bool IsClient=true,sessionStarted=true,clientVictoryPageOpening,victorySettlementRequested,settlementFinalized;
+    bool hostVictoryReceived { set { if(value) terminalReplaySettlement.ReceiveHostVictoryOutcome(); else terminalReplaySettlement.Reset(); } }
+    class PastSceneWire {internal const byte Outcome=1;internal class Frame{public byte Kind;public int Id;public float[] Values;}}
+    byte[][] PublishTerminalVictoryFrame(PastSceneWire.Frame unused){ throw new InvalidOperationException("unexpected host publish"); }
     sealed class Floor { internal string scene; } Floor currentFloorDescriptor;
     sealed class Display { internal bool HasPacket; } readonly Display settlementDisplay=new Display();
     GuideEndingReplayLease convictEndingReplay; int convictEndingMoveNextDepth,convictEndingCompleted;

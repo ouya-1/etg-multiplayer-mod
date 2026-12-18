@@ -14,10 +14,15 @@ function W1106Member($t,$name) {
     $hits=@($t.Members|Where-Object {$_.Identifier.ValueText -ceq $name -or ($_.Declaration -and $_.Declaration.Variables[0].Identifier.ValueText -ceq $name)} -ErrorAction SilentlyContinue)
     if($hits.Count -ne 1){throw "Member: $name"}; $hits[0]
 }
-function Get-W1106LegacyProjection($source,$transport) {
+function W1106BridgeSource {
+    [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerDragunBridge.cs'))
+}
+# The N2 projector still supplies the capture and transport sources as two arguments.
+function Get-W1106LegacyProjection($source,$transport,$bridge=(W1106BridgeSource)) {
     $r=W1106Type $source DragunIntroCapture
     $l=W1106Type $source DragunIntroCaptureLoop
-    $p=W1106Type $transport EtgMultiplayerPlugin
+    $p=W1106Type $bridge EtgMultiplayerPlugin
+    if ((W1106Type $transport DragunIntroTransportController).Modifiers.ToString() -cne 'internal static') {throw 'Transport controller ownership'}
     if($r.Modifiers.ToString() -cne 'internal sealed' -or $l.Modifiers.ToString() -cne 'internal static' -or
         $source -match 'partial\s+class|EtgMultiplayerPlugin' -or $l.Members.Count -ne 6 -or
         $p.BaseList.ToString() -notmatch 'DragunIntroCaptureLoop\.IHost'){throw 'Capture loop ownership'}
@@ -56,23 +61,24 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 $root=Split-Path $PSScriptRoot
 $a=Get-Content "$root/src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerDragunIntroCapture.cs" -Raw
 $b=Get-Content "$root/src/Networking/EtgMultiplayerDragunIntroTransport.cs" -Raw
-$null=W1106Tokens $a; $null=W1106Tokens $b
+$bridge=W1106BridgeSource
+$null=W1106Tokens $a; $null=W1106Tokens $b; $null=W1106Tokens $bridge
 $base=@(git --no-optional-locks -C $root show '5b1805430:src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerDragunIntroCapture.cs') -join [Environment]::NewLine
 if($LASTEXITCODE){throw 'Missing W11 baseline'}
-function Assert-W1106($x,$y) {
-    $legacy=Get-W1106LegacyProjection $x $y
+function Assert-W1106($capture,$hostSource) {
+    $legacy=Get-W1106LegacyProjection $capture $b $hostSource
     if((W1106Tokens ($base.Substring($base.IndexOf('namespace EtgMultiplayer')))) -cne (W1106Tokens $legacy)){throw 'Historical capture method or state changed'}
 }
-Assert-W1106 $a $b
+Assert-W1106 $a $bridge
 foreach($pair in @(@('>= 32','> 32'),@('+ 0.05f','+ 0.04f'),@('if (old.closed) continue;','if (!old.closed) continue;'),@('capture.closed = true;','capture.closed = false;'),@('<= 8','< 8'),@('ClearDragunIntroStreams();',''),@('!IsEnemyTombstoned(capture.id)','IsEnemyTombstoned(capture.id)'))) {
-    if(!$a.Contains($pair[0]) -and !$b.Contains($pair[0])){throw "Missing negative anchor $($pair[0])"}
-    $caught=$false; try {Assert-W1106 ($a.Replace($pair[0],$pair[1])) ($b.Replace($pair[0],$pair[1]))}catch{$caught=$true}
+    if(!$a.Contains($pair[0]) -and !$bridge.Contains($pair[0])){throw "Missing negative anchor $($pair[0])"}
+    $caught=$false; try {Assert-W1106 ($a.Replace($pair[0],$pair[1])) ($bridge.Replace($pair[0],$pair[1]))}catch{$caught=$true}
     if(!$caught){throw "Mutation survived: $($pair[0])"}
 }
 'PASS W11-06: C#5 source parity, all 7 mutations rejected'
 
-# Compile the real loop and the actual transport adapter, substituting only engine/IO boundaries.
-$pt=W1106Type $b EtgMultiplayerPlugin
+# Compile the real loop and its host adapter, substituting only engine/IO boundaries.
+$pt=W1106Type $bridge EtgMultiplayerPlugin
 $adapter=@($pt.Members | Where-Object {
     ($_.ExplicitInterfaceSpecifier -and $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'DragunIntroCaptureLoop.IHost') -or
     $_.Identifier.ValueText -cin 'DragunIntroCaptureState','TickDragunIntroCaptures','ClearDragunIntroCaptures' -or

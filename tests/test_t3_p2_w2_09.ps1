@@ -123,7 +123,7 @@ $members += PluginMember CoinNamespace CoinNamespaceInstallCore
 $members += PluginMember CoinNamespace coinNamespaceInstall
 $members += PluginMember CoinAttract CoinAttractSnapshotFrameCore
 $members += PluginMember CoinAttract coinAttractSnapshot
-$members += PluginMember CoinBaselineTransfer coinBaselineSnapshots
+$members += PluginMember NpcTradeNetwork coinBaselineSnapshots
 # This floor-reset fixture never decodes a snapshot. Keep its payload opaque, but
 # use the production storage declaration and the production release operation.
 $snapshot = 'EtgMultiplayer.CoinBaselineSnapshotStateCore'

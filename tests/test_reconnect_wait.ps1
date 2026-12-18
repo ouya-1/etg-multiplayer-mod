@@ -51,25 +51,56 @@ function Get-B09PacketProjection($Index, [hashtable]$Targets, [switch]$WholeOnly
             $validator = Get-PacketDomainValidator $Index $id
             $cases = @(Get-PacketOuterCases $Index $validator)
             $mapped = @(Get-PacketDomainMap -Domain $id).Opcode
-            foreach ($name in $Targets[$id]) {
-                $row = @($cases | Where-Object Name -CEQ $name)
+            $sessionPort = $id -ceq 'B01' -and
+                $validator.Node.Parent.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax]
+            $selected = foreach ($name in $Targets[$id]) {
+                $row = @($cases | Where-Object { $_.Name -ceq $name -or ($sessionPort -and $_.Name -ceq "Port.$name") })
                 if ($row.Count -ne 1 -or $row[0].Opcode -notin $mapped) { throw "Missing or misplaced $id $name" }
                 $names += $name
                 $ops += $row[0].Opcode
+                $row[0].Name
             }
             $domain = $validator.Node.Parent.Identifier.ValueText
             $domains += $domain
-            $node = Select-B09Cases $validator $Targets[$id]
-            "private static class $domain { $node }"
+            $node = Select-B09Cases $validator $selected
+            "private static class $domain {"
+            if ($sessionPort) {
+                # This helper emits members of the projected plugin. Recreate the namespace alias
+                # inside this one domain from exactly the production port members it still calls.
+                $revision = (Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.WireProtocol.Revision').Source
+                "private static class WireProtocol { $revision }"
+                (Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.PacketSession.ProtocolRevision').Source
+                $port = (Get-TestMember -Index $Index -Id "T:$type.SessionPacketAccess").Node
+                'private static class Port {'
+                $calls = @($node.DescendantNodes() | Where-Object {
+                    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and $_.Expression.ToString() -ceq 'Port'
+                } | ForEach-Object { $_.Name.Identifier.ValueText } | Sort-Object -CaseSensitive -Unique)
+                foreach ($name in $calls) {
+                    $found = @($port.Members | Where-Object {
+                        $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+                    })
+                    if ($found.Count -ne 1) { throw "Missing or ambiguous session port member: $name" }
+                    $found[0].ToString()
+                }
+                '}'
+            }
+            $node.ToString()
+            '}'
         }
     )
     $inputMethods = @()
     if ($Targets.B02 -or $Targets.B05) { $inputMethods += 'Slice' }
     if ($ControlSlice) { $inputMethods += 'Exact' }
     if ($inputMethods.Count) {
+        $standalone = $Index.Compilation.GetTypeByMetadataName('EtgMultiplayer.PacketInput')
+        $inputOwner = if ($standalone) { 'EtgMultiplayer.PacketInput' } else { "$type+PacketInput" }
         $pieces += 'private static class PacketInput {'
         foreach ($name in $inputMethods) {
-            $pieces += (Get-TestMember -Index $Index -TypeName "$type+PacketInput" -Kind Method -Name $name).Source
+            $pieces += (Get-TestMember -Index $Index -TypeName $inputOwner -Kind Method -Name $name).Source
+        }
+        if ($standalone -and $ControlSlice) {
+            $inputPort = (Get-TestMember -Index $Index -Id "T:$type.PacketInputAccess").Node
+            $pieces += $inputPort.WithIdentifier([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::Identifier('Port')).ToString()
         }
         $pieces += '}'
     }
@@ -252,7 +283,7 @@ $methods = @(
     'NativePlayerInputReady HandleRemoteLeave TryConsumeRemoteLeave ShouldClearRunMidGameSave RetireSessionForMainMenu TickRemoteLeave ApplyHostDirectedGhostWait'
     'GetCoopLife SetLifePhase LifeIsDown BuildCoopLifePacket HandleCoopLife TickCoopLifecycle ApplyLocalCoopRevival'
     'SetLocalDowned SetLocalLifePhase SetLocalRecoveryStart SetLocalAliveAndClearRecoveryStart'
-    'GetActiveFloorPlayerCount GetActiveFloorDifficultyRules'
+    'GetActiveFloorPlayerCount GetActiveFloorDifficultyRules ActiveReconnectWaitFloor'
 ) -split ' '
 $legacyLife = $LifecycleRevision -and [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId(
     "F:$type.coopLifeRevision", $index.Compilation).Length
@@ -266,7 +297,7 @@ $ids = @(
     }
     foreach ($alias in 'rosterRevision','pendingStartSeen','followLoadTimer','localGhostSpeed','activeFloorDifficultyRules') { "P:$type.$alias" }
     foreach ($ownerType in 'HeartbeatIdentityAnnouncementCore','IdentityAnnouncementSequenceCore','MidRunGhostWaitFlagCore',
-        'TerminalReplaySettlementCore','SettlementDisplayStateCore','CoopRecoveryInteractionCore','HeroSacrificeFlowCore',
+        'SettlementDisplayStateCore','CoopRecoveryInteractionCore','HeroSacrificeFlowCore',
         'FriendshipCookieRevivalLeaseCore','CoopChestRevivalContextCore','BossRevivalInvocationCore') { "T:$type.$ownerType" }
     foreach ($alias in 'localSessionLeftNatively','lastSentIdentity','localMidRunGhostWaiting') { "P:$type.$alias" }
     if (!$legacyLife) {
@@ -292,7 +323,6 @@ $ids = @(
         "P:$type.localRecoveryStart"
     }
     "F:$type.identityRosterCore"
-    "T:$type.ReconnectWait"
     "T:$type.SessionWireBits"
     "T:$type.CoopLife"
     if (!$scalarLife -or [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId("T:$type.LifecycleWord",$index.Compilation).Length) {
@@ -306,7 +336,13 @@ $ids = @(
         (Get-TestMember -Index $index -TypeName $type -Kind Method -Name $method).Id
     }
 )
-$shared = New-TestProjection -Index $index -Prefix 'using System.Globalization;' -MemberIds @(
+# Lifecycle observes and accepts the real phase; the victory publishing/UI paths are outside the fixture.
+$terminalPhase = New-TestProjection -Index $index -Prefix 'internal sealed class TerminalVictoryCoordinator {' -Suffix '}' -MemberIds @(
+    'P:EtgMultiplayer.TerminalVictoryCoordinator.Phase'
+    'M:EtgMultiplayer.TerminalVictoryCoordinator.AcceptLifecyclePhase(System.Byte)'
+)
+$shared = New-TestProjection -Index $index -Prefix 'using System.Globalization; using PlayerController = EtgMultiplayer.EtgMultiplayerPlugin.PlayerController;' -Suffix $terminalPhase.Code -MemberIds @(
+    'T:EtgMultiplayer.ReconnectWait'
     'T:EtgMultiplayer.PendingRemoteLeave'
     'T:EtgMultiplayer.IdentityRosterCore'
     'T:EtgMultiplayer.EtgMultiplayerLocalLifeState'
@@ -327,7 +363,15 @@ $shared = New-TestProjection -Index $index -Prefix 'using System.Globalization;'
 )
 
 $validator = Get-B09PacketProjection $index @{ B01='MsgRoster' } -WholeOnly
-$product = New-TestProjection -Index $index -MemberIds $ids -Suffix $validator
+# The wait implementation was promoted; project the real host interface stubs, not the unrelated Harmony code.
+$waitHost = (Get-TestMember -Index $index -Id "F:$type.reconnectWait").Node.Parent
+$hostMembers = @($waitHost.Members | Where-Object {
+    $_.ExplicitInterfaceSpecifier -and $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'ReconnectWait.IHost'
+})
+$expectedHost = 'WaitClient','ActiveWaitFloor','WaitTargetDone','PrepareWaitInput','LockWaitInput','UnlockWaitInput',
+    'AdvanceWaitRevision','BroadcastWaitDecision','DrawWaitOverlay'
+if (Compare-Object $expectedHost $hostMembers.Identifier.ValueText -CaseSensitive) { throw 'ReconnectWait host interface projection changed' }
+$product = New-TestProjection -Index $index -MemberIds $ids -Suffix ((@($validator) + @($hostMembers | ForEach-Object ToString)) -join "`n")
 
 # Complete the external doubles in memory only. The field-rescue call uses the
 # original fixture's restore counter and input/health effects, never a new receipt.
@@ -352,7 +396,7 @@ private static class SaveManager { public static void DeleteCurrentSlotMidGameSa
 private void EndPersonalBook() { throw new InvalidOperationException("Unexpected personal book"); }
 private void HandoffPersonalPause() { throw new InvalidOperationException("Unexpected personal pause"); }
 private void ResetSequentialPastQueue() { throw UnexpectedLeave(); }
-private partial class PlayerController
+internal partial class PlayerController
 {
     public RoomHandler CurrentRoom { get { throw UnexpectedMidRunJoin(); } }
     public void ForceChangeRoom(RoomHandler room) { throw UnexpectedMidRunJoin(); }
@@ -368,7 +412,11 @@ private void ShowGhostRoom(RoomHandler room, PlayerController p, bool restoring)
 '@
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReconnectWaitTests.cs'))
 $fixture = $fixture.Replace('private sealed class Peer ', 'internal sealed class Peer ').Replace('private struct PeerHandle ', 'internal struct PeerHandle ').
-    Replace('using System;', 'using System; using PeerHandle = EtgMultiplayer.EtgMultiplayerPlugin.PeerHandle;')
+    Replace('using System;', 'using System; using PeerHandle = EtgMultiplayer.EtgMultiplayerPlugin.PeerHandle;').
+    Replace('public partial class EtgMultiplayerPlugin', 'public partial class EtgMultiplayerPlugin : ReconnectWait.IHost').
+    Replace('private sealed class PlayerController', 'internal sealed class PlayerController').
+    Replace('private enum PlayerInputState', 'internal enum PlayerInputState').Replace('private enum ColliderType', 'internal enum ColliderType').
+    Replace('private class Body', 'internal class Body').Replace('private class Health', 'internal class Health')
 $fixture = $fixture -creplace '\bclass (Peer|PlayerController|GameManager)\b', 'partial class $1'
 # Keep the original scenario and its negative native doubles. Read their state
 # through the same owners the extracted production methods now write.

@@ -21,7 +21,28 @@ function Block([string]$body, [string]$header) {
     if ($end -lt 0) { throw "Unterminated production block: $header" }
     $body.Substring($at, $end + 10 - $at)
 }
-$currency = & (Join-Path $PSScriptRoot 'test_coin_packet_alloc.ps1') -CurrencyDomain
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+function Owner([string]$unit, [string]$name) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Source $unit))
+    $types = @($tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq $name })
+    if ($types.Count -ne 1 -or $tree.GetRoot().ContainsDiagnostics) { throw "Invalid projection: $unit.$name" }
+    $types[0]
+}
+function OwnedMember($owner, [string]$name) {
+    $members = @($owner.Members | Where-Object {
+        $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+    })
+    if ($members.Count -ne 1) { throw "Missing or ambiguous member: $($owner.Identifier).$name" }
+    $members[0].ToFullString()
+}
+# The four claim partials still own the exercised plugin paths. Durability is
+# projected in its standalone owner, with its production plugin bridge.
+$currency = @(foreach ($unit in 'Currency','CurrencyClaims','CurrencyWorldView','CurrencyBaseline') {
+    (Owner $unit EtgMultiplayerPlugin).Members | ForEach-Object ToFullString
+}) -join [char]10
+$journal = Owner RecoveryJournal EtgMultiplayerPlugin
+$durability = Owner CurrencyDurability IncomeJournalDurability
 $attract = Read-Source CoinAttract
 $protocol = Read-Source Protocol
 if ($protocol -notmatch '\bRevision\s*=\s*255\s*;' -or $protocol -notmatch '\bCompatibilityRevision\s*=\s*410\s*;') {
@@ -148,7 +169,7 @@ $members = @(
     'private void BeginLocalCoinClaim(', 'private void HandleCoinClaim(',
     'private void HandleCoinResult(', 'private void ReleaseRejectedCoinClaim(',
     'private void RecordAndSendClaimAnswer(', 'private void GrantTeamIncome(',
-    'private void FinishCoin(', 'private static uint CommitContentHash(',
+    'private void FinishCoin(',
     'private byte[] BuildCoinClaim(', 'private byte[] BuildCoinResult(',
     'private byte[] BuildCoinSpawn(', 'private byte[] BuildCoinGrant(',
     'private Vector2 CoinWirePose(', 'private void FollowCoinWirePose(',
@@ -168,6 +189,7 @@ $parts = @(
     & (Join-Path $PSScriptRoot 'test_v8_r2_income_baseline_gate.ps1') -ProjectionOnly
     [regex]::Matches($currency, '(?m)^        private const (?:byte|float|int) (?:MsgCoin|Coin)(?:Phase|Claim|Result|Grant|Spawn|RejectedTouch|Magnet|WirePose|Baseline)\w*\s*=[^;]+;') | ForEach-Object { $_.Value }
     foreach ($header in $members) { Block $currency $header }
+    foreach ($name in 'CommitContentHash','PutIncomeWord32','PutIncomeWord64') { OwnedMember $journal $name }
     '[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]'
     Block (Read-Source Combat) 'private struct StatsBytes'
     $start = $attract.IndexOf('private const float CoinAttractSwitchMargin')
@@ -465,6 +487,8 @@ $fixture = @'
     }
 } }
 '@
+$fixture += "`nnamespace EtgMultiplayer { internal static class IncomeJournalDurability {`n" +
+    (OwnedMember $durability CommitContentHash) + "`n} }`n"
 $income = Read-Source Income
 if ($InMemory) {
     $incomeBody=$income.Substring($income.IndexOf('namespace EtgMultiplayer'))

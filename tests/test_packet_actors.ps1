@@ -108,11 +108,16 @@ $portMembers=foreach($n in 'MsgEnemyRemove','MsgEnemySpawn','MsgEnemyRequest','M
 $portMembers+=foreach($sig in 'Exact(System.Byte[],System.Int32,System.Int32)','EnemySpawn(System.Byte[],System.Int32,System.Int32)','BossState(System.Int32,System.Int32,System.Byte)') {
     Member $cur "M:$portType.$sig"
 }
+$packetInput=Get-PacketInputProjection $cur
 $program=@"
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+namespace EtgMultiplayer {
+$($packetInput.Usings)
+$($packetInput.Source)
+}
 namespace EtgMultiplayer {
 $aliases
 $projected
@@ -122,7 +127,7 @@ public partial class EtgMultiplayerPlugin {
 $($plugin -join ' ')
 $($methods -join [char]10)
 $(Member $cur "T:$owner.PacketEntry")
-$(Member $cur "T:$owner.PacketInput")
+$(Member $cur $packetInput.BridgeId)
 $(Member $cur "T:$owner.CompletePacketScratch")
 internal static class ActorPacketAccess { $($portMembers -join [char]10) }
 static bool IsFinite(float n) { return !float.IsNaN(n) && !float.IsInfinity(n); }

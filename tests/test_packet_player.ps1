@@ -59,6 +59,13 @@ function Project-Legacy {
 function Project-Player($index, [string]$space) {
     $legacy = $space -eq 'Before'
     'using System; using System.Collections.Generic; using System.Text; using System.Runtime.InteropServices;'
+    if (!$legacy) {
+        $packetInput = Get-PacketInputProjection $index
+        "namespace $space {"
+        $packetInput.Usings
+        $packetInput.Source
+        '}'
+    }
     "namespace $space {"
     if (!$legacy) {
         $domain = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketPlayer'
@@ -127,8 +134,8 @@ function Project-Player($index, [string]$space) {
     }
     if ($legacy) { Project-Legacy }
     else {
-        foreach ($name in 'PacketEntry','PacketInput','PlayerPacketAccess') {
-            (Get-TestMember -Index $index -Id "T:$owner.$name").Source
+        foreach ($id in "T:$owner.PacketEntry",$packetInput.BridgeId,"T:$owner.PlayerPacketAccess") {
+            (Get-TestMember -Index $index -Id $id).Source
         }
     }
     @'

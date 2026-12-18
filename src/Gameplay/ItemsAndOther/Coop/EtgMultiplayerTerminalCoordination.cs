@@ -2,132 +2,62 @@ namespace EtgMultiplayer
 {
     using UnityEngine;
 
-    public partial class EtgMultiplayerPlugin
+    internal sealed class TerminalVictoryCoordinator
     {
         private bool hostVictoryReceived;
         private float clientEndingStartDeadline;
-        private bool clientVictoryPageOpening;
-        private readonly TerminalReplaySettlementCore terminalReplaySettlement = new TerminalReplaySettlementCore();
-        private byte[][] hostVictoryOutcomePackets;
-        private bool clientEndingReplayAborted { get { return terminalReplaySettlement.ReplayAborted; } }
-        private byte terminalSettlementPhase { get { return terminalReplaySettlement.Phase; } }
 
-        private sealed class TerminalReplaySettlementCore
+        internal bool PageOpening { get; private set; }
+        internal byte[][] OutcomePackets { get; private set; }
+        internal bool ReplayAborted { get; private set; }
+        internal byte Phase { get; private set; }
+
+        internal void AbortReplay() { ReplayAborted = true; }
+        internal void ClearReplayAbort() { ReplayAborted = false; }
+        internal void AcceptLifecyclePhase(byte phase) { Phase = phase; }
+        internal void ResetSettlementPhase() { Phase = 0; }
+
+        internal void PublishHostVictoryOutcome(EtgMultiplayerPlugin host)
         {
-            private bool clientEndingReplayAborted;
-            private byte terminalSettlementPhase;
-
-            internal bool ReplayAborted { get { return clientEndingReplayAborted; } }
-            internal byte Phase { get { return terminalSettlementPhase; } }
-
-            internal void AbortReplay() { clientEndingReplayAborted = true; }
-            internal void ClearReplayAbort() { clientEndingReplayAborted = false; }
-            internal void AcceptLifecyclePhase(byte phase) { terminalSettlementPhase = phase; }
-            internal void ResetSettlementPhase() { terminalSettlementPhase = 0; }
+            if (OutcomePackets != null) return;
+            OutcomePackets = host.PublishTerminalVictoryFrame(new PastSceneWire.Frame {
+                Kind = PastSceneWire.Outcome, Id = 4, Values = new[] { 0f, 1f, 1f, 0f, 0f, 0f }
+            });
         }
 
-        private bool ClientEndingReplayRequired
-        {
-            get
-            {
-                if (clientEndingReplayAborted) return false;
-                return IsClient && (guideEndingReplay != null || convictEndingReplay != null
-                    || currentFloorDescriptor != null && (currentFloorDescriptor.scene == "fs_guide"
-                        || currentFloorDescriptor.scene == "fs_convict"));
-            }
-        }
-
-        private bool ClientEndingReplayReady
-        {
-            get
-            {
-                if (guideEndingReplay != null)
-                    return guideEndingReplay.Finished && guideEndingReplay.NativeVictoryReached
-                        && guideEndingReplay.Driver.Result == BossNativePresentationDriver.Exit.Completed;
-                if (convictEndingReplay != null)
-                    return convictEndingReplay.Finished && convictEndingReplay.NativeVictoryReached
-                        && convictEndingReplay.Driver.Result == BossNativePresentationDriver.Exit.Completed;
-                return false;
-            }
-        }
-
-        private void PublishHostVictoryOutcome()
-        {
-            if (hostVictoryOutcomePackets != null) return;
-            PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.Outcome, Id = 4,
-                Values = new[] { 0f, 1f, 1f, 0f, 0f, 0f } }, true);
-            hostVictoryOutcomePackets = pastSceneControls[4];
-        }
-
-        private void ReceiveHostVictoryOutcome()
+        internal void ReceiveHostVictoryOutcome()
         {
             if (!hostVictoryReceived) clientEndingStartDeadline = Time.unscaledTime + 5f;
             hostVictoryReceived = true;
-            TryCompleteClientVictory();
         }
 
-        private void TryCompleteClientVictory()
+        internal void TryCompleteClientVictory(EtgMultiplayerPlugin host)
         {
-            if (!IsClient || !hostVictoryReceived) return;
-            if (!victorySettlementRequested)
+            if (!hostVictoryReceived) return;
+            if (!host.TerminalVictoryRequested)
             {
-                if (ClientEndingReplayRequired && !ClientEndingReplayReady)
+                if (host.ClientEndingReplayRequired && !host.ClientEndingReplayReady)
                 {
-                    if (guideEndingReplay != null || convictEndingReplay != null
-                        || Time.unscaledTime < clientEndingStartDeadline || !GameManager.HasInstance) return;
-                    terminalReplaySettlement.AbortReplay();
-                    ClearBossDeathView();
-                    ClearPastScene();
-                    GameManager manager = GameManager.Instance;
-                    PlayerController[] players = manager.AllPlayers;
-                    if (players != null)
-                        foreach (PlayerController player in players)
-                        {
-                            if (player == null) continue;
-                            player.ClearInputOverride("past");
-                            player.ClearInputOverride("time tube");
-                        }
-                    CameraController camera = manager.MainCameraController;
-                    if (camera != null && camera.ManualControl)
-                    {
-                        camera.SetManualControl(false, false);
-                        camera.StartTrackingPlayer();
-                    }
-                    LogBoth("Client Past ending did not start within 5s of authority; opening the victory page.");
+                    // The deadline is for starting the replay, not finishing it.
+                    if (host.HasTerminalEndingReplay || Time.unscaledTime < clientEndingStartDeadline
+                        || !GameManager.HasInstance) return;
+                    AbortReplay();
+                    host.ClearTimedOutTerminalReplay();
                 }
-                OpenClientPastVictoryPage();
-                if (!victorySettlementRequested) return;
-                if (guideEndingReplay != null)
-                {
-                    guideEndingCompleted++;
-                    guideEndingLease.ReleaseCurrent();
-                }
-                if (convictEndingReplay != null)
-                {
-                    convictEndingCompleted++;
-                    convictEndingLease.ReleaseCurrent();
-                }
+                if (!host.TryOpenTerminalVictoryPage()) return;
+                host.ReleaseSettledEndingReplays();
             }
-            if (settlementDisplay.HasPacket && !settlementFinalized) ApplyReceivedSettlement();
+            host.ApplyPendingTerminalSettlement();
         }
 
-        private void TickTerminalCoordination()
-        {
-            if (IsClient) TryCompleteClientVictory();
-        }
-
-        private void ResetTerminalCoordination()
+        internal void Reset()
         {
             hostVictoryReceived = false;
             clientEndingStartDeadline = 0f;
-            clientVictoryPageOpening = false;
-            terminalReplaySettlement.ClearReplayAbort();
-            hostVictoryOutcomePackets = null;
-            terminalReplaySettlement.ResetSettlementPhase();
-            if (IsClient)
-            {
-                settlementDisplay.ResetClientTerminal();
-            }
+            PageOpening = false;
+            ClearReplayAbort();
+            OutcomePackets = null;
+            ResetSettlementPhase();
         }
     }
 }

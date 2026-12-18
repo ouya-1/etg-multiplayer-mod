@@ -15,8 +15,119 @@ namespace EtgMultiplayer
     //   * CameraController.GetCoreOffset 的 allowAimOffset 强制 false：镜头不再朝鼠标偏。
     // 只影响输入表现，不影响后台模拟、网络和伤害判定。
     // 默认开启；ETGM_BACKGROUND_INPUT_GUARD=0 可关。
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : ReconnectWait.IHost
     {
+        private readonly ReconnectWait reconnectWait = new ReconnectWait();
+
+        bool ReconnectWait.IHost.WaitClient { get { return IsClient; } }
+
+        int ReconnectWait.IHost.ActiveWaitFloor() { return ActiveReconnectWaitFloor(); }
+
+        private int ActiveReconnectWaitFloor()
+        {
+            if (!sessionStarted || localSessionLeftNatively || pendingFoyerRestart
+                || NativeBreachReturnSignal() != null
+                || gameOverRequested || settlementPending || settlementFinalized || settlementVisible
+                || IsHostOrClientLoading() || GameManager.Instance.IsFoyer
+                || GameManager.Instance.PrimaryPlayer == null || (lobbyLoadMembers != 0 && !lobbyGameplayBegun)) return 0;
+            if (!IsClient) return hosting ? hostFloorCounter : 0;
+            return mySlot != 0 && !clientRecoveryRequired && !clientHostResumeRequired
+                && ClientFloorEstablished() ? myFloor : 0;
+        }
+
+        bool ReconnectWait.IHost.WaitTargetDone(object candidate, int floor)
+        {
+            Peer target = (Peer)candidate;
+            Peer seat, live;
+            return !participants.TryGetValue(target.participantId, out seat) || seat != target
+                || (peers.TryGetValue(target.handle, out live) && live == target
+                    && !live.recoveryRequired && !live.hostResumeRequired && !live.transportRecoveryPending
+                    && live.loadedFloor == floor);
+        }
+
+        PlayerController ReconnectWait.IHost.PrepareWaitInput(ref GameObject clock)
+        {
+            if (clock == null)
+            {
+                clock = new GameObject("EtgmReconnectWaitClock");
+                clock.transform.SetParent(transform, false);
+            }
+            return GameManager.Instance.PrimaryPlayer;
+        }
+
+        void ReconnectWait.IHost.LockWaitInput(GameObject clock, PlayerController player)
+        {
+            player.SetInputOverride(ReconnectWait.InputKey);
+            BraveTime.SetTimeScaleMultiplier(0f, clock);
+        }
+
+        void ReconnectWait.IHost.UnlockWaitInput(GameObject clock, PlayerController player)
+        {
+            BraveTime.ClearMultiplier(clock);
+            if (player != null) player.ClearInputOverride(ReconnectWait.InputKey);
+        }
+
+        void ReconnectWait.IHost.AdvanceWaitRevision() { rosterAnnouncements.AdvanceMembershipRevision(); }
+        void ReconnectWait.IHost.BroadcastWaitDecision() { BroadcastRoster(); }
+
+        // Reuse #1822 for grace-period warnings. Only a retained seat with no live attachment
+        // offers a pause; don't confuse an early warning, a released seat or a new identity with it.
+        bool ReconnectWait.IHost.DrawWaitOverlay(ReconnectWait wait)
+        {
+            int choices = 0;
+            if (wait.Slot == 0)
+            {
+                if (IsClient || !hosting || !sessionStarted) return false;
+                foreach (Peer seat in participants.Values)
+                    if (seat.assignedSlot > 0 && !peers.ContainsKey(seat.handle)) choices |= 1 << seat.assignedSlot;
+                if (choices == 0) return false;
+            }
+            int generation = ActiveReconnectWaitFloor();
+            if (generation == 0 || IsBlockingOverlayUiOpen() || noticeClickBlockClock.IsBlocked(Time.unscaledTime)
+                || (wait.Slot == 0 && !NativeFloorReady(currentFloorDescriptor))) return false;
+            float scale = HudScale();
+            float width = Mathf.Min(460f * scale, Screen.width - 40f * scale);
+            Rect box = UiSkin.BannerRect(Screen.width * 0.5f, Screen.height * 0.28f, width, 72f * scale);
+            int font = Mathf.Max(13, Mathf.RoundToInt(14f * scale));
+            string text = wait.Slot == 0 ? MenuText("World running · disconnected seats reserved", "世界继续运行 · 已为掉线队友保座")
+                : MenuText("World paused · waiting for ", "世界已暂停 · 等待回归：") + DisplayName(wait.Slot);
+            UiSkin.DrawBanner(box, text, font);
+            float y = box.yMax;
+            if (wait.Slot == 0)
+            {
+                for (int i = 1; i <= MaxPeers; i++)
+                {
+                    if ((choices & (1 << i)) == 0) continue;
+                    string label = MenuText("Pause for ", "暂停等待 ") + slotLabels[i] + " · " + DisplayName(i);
+                    if (UiSkin.DrawButton(new Rect(box.x, y, width, 28f * scale), label, font))
+                    {
+                        Peer target = participants[ParticipantForSlot(i)];
+                        wait.PauseFor(this, target, (byte)i, generation);
+                        BroadcastRoster();
+                        return true;
+                    }
+                    y += 30f * scale;
+                }
+            }
+            else if (!IsClient)
+            {
+                if (UiSkin.DrawButton(new Rect(box.x, y, width, 28f * scale), MenuText("Continue now", "立即继续"), font))
+                {
+                    wait.Clear(this);
+                    BroadcastRoster();
+                    return true;
+                }
+                y += 30f * scale;
+            }
+            if (UiSkin.DrawButton(new Rect(box.x + width * 0.25f, y, width * 0.5f, 28f * scale),
+                MenuText("Leave Session", "退出联机"), font))
+            {
+                noticeClickBlockClock.BlockAfterExitClick(Time.unscaledTime);
+                LeaveMultiplayerToMainMenu();
+            }
+            return true;
+        }
+
         internal static readonly bool backgroundInputGuard =
             Environment.GetEnvironmentVariable("ETGM_BACKGROUND_INPUT_GUARD") != "0";
 

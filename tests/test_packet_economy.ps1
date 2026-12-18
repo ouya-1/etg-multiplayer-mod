@@ -87,6 +87,9 @@ function Get-EconomySource($Index, [string]$Side, $Methods) {
         $domain = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketEconomy'
         foreach ($using in $domain.Node.Parent.Usings) { $using.ToString() }
         $domain.Source
+        'internal static class PacketInput {'
+        (Get-TestMember -Index $Index -Id 'M:EtgMultiplayer.PacketInput.Slice(System.Byte[],System.Int32,System.Int32)').Source
+        '}'
     }
     'public static class WireProtocol {'
     $wireIds = 'Revision','Magic','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgWorldEnvelope' |
@@ -132,7 +135,7 @@ $before = $cases = $legacy = $null
 # Index only this projection's current inputs, not other in-flight domain files.
 $parts = 'Mod','Identity','Protocol','Combat','Clover','Spice','Currency','Pickups','PickupState',
     'SellDelivery','SellPresentation','Environment','CurrencyClaims','ActiveEffects','NpcTradeNetwork',
-    'Magnificence','PacketInput','PacketEconomy','PacketValidation'
+    'Magnificence','PacketInput','PacketEconomy','PacketValidation','PacketWorld'
 $inputs = $wireFiles + @('NpcTradeWire.cs','NpcTradeLedger.cs') + @($parts | ForEach-Object { "EtgMultiplayer$_.cs" })
 $paths = @{}
 foreach ($source in Get-EtgmSourceFile (Join-Path $root 'src')) {
@@ -146,9 +149,6 @@ $actual = @(Get-PacketOuterCases $after $validator | ForEach-Object Opcode | Sor
 if (($actual -join ',') -ne ($ops -join ',')) { throw 'PacketEconomy owner set mismatch' }
 $current = @(
     (Get-TestMember -Index $after -Id "T:$plugin.PacketEntry").Source
-    'private static class PacketInput {'
-    (Get-TestMember -Index $after -Id "M:$plugin.PacketInput.Slice(System.Byte[],System.Int32,System.Int32)").Source
-    '}'
     (Get-TestMember -Index $after -Id "T:$plugin.EconomyPacketAccess").Source
 )
 $newCode = (Get-EconomySource $after Candidate $current) -join $nl

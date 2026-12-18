@@ -113,5 +113,105 @@ namespace EtgMultiplayer
                 if (effect.actor == __instance) remove.Add(effect);
             foreach (RuntimeGameActorEffectData effect in remove) plugin.healthEffectOwners.Remove(effect);
         }
+
+        // 插件诊断按字段名读取每个实例的 meter 表、火花及末次采样。
+        private readonly MeterTable meterTable = new MeterTable(MaxPeers);
+        private sealed class MetersTailState
+        {
+            public readonly List<int> meterSlotsScratch = new List<int>();
+            public long meterCollectFailed, meterUpdates, meterVfxMissing;
+            public long meterPresentFrames, meterPresentSlots;
+        }
+
+        private readonly MetersTailState metersTailState = new MetersTailState();
+        private readonly Dictionary<int, PlayerMeterPresentation.MeterSparkState> meterSparks =
+            new Dictionary<int, PlayerMeterPresentation.MeterSparkState>();
+
+        private byte meterLastBits;
+        private long meterReads, meterBursts;
+
+        private byte CollectLocalMeterBits()
+        {
+            return PlayerMeterPresentation.CollectLocalMeterBits(ref meterLastBits, ref meterReads,
+                ref metersTailState.meterCollectFailed);
+        }
+
+        private void NotePlayerMeters(int slot, byte bits)
+        {
+            PlayerMeterPresentation.NotePlayerMeters(meterTable, slot, bits, ref metersTailState.meterUpdates);
+        }
+
+        private void TickMeterPresentation(float dt)
+        {
+            if (dt <= 0f || !sessionStarted) return;
+            metersTailState.meterPresentFrames++;
+            PlayerMeterPresentation.TickMeterPresentation(this, dt, meterTable, meterSparks, metersTailState.meterSlotsScratch,
+                ref metersTailState.meterPresentSlots, ref meterBursts, ref metersTailState.meterVfxMissing);
+        }
+
+        internal bool TryGetMeterBody(int slot, out UnityEngine.GameObject ghost, out PlayerMeterPresentation.Hitbox hitbox)
+        {
+            PlayerVitals vitals;
+            if (ghosts.TryGetValue(slot, out ghost) && ghost != null
+                && playerVitals.TryGetValue(slot, out vitals) && vitals != null)
+            {
+                hitbox.offset = vitals.hitboxOffset;
+                hitbox.size = vitals.hitboxSize;
+                return true;
+            }
+            hitbox = default(PlayerMeterPresentation.Hitbox);
+            return false;
+        }
+
+        internal bool MeterSlotVisible(int slot) { return PresentationFor(slot).visible; }
+        internal GameActorEffect MeterFireEffect() { return StatusEffectFor("fire"); }
+
+        private void ResetMeterSession()
+        {
+            meterTable.Clear();
+            meterSparks.Clear();
+            meterLastBits = 0;
+            meterReads = metersTailState.meterUpdates = meterBursts = metersTailState.meterVfxMissing = 0;
+            metersTailState.meterPresentFrames = metersTailState.meterPresentSlots = 0;
+        }
+
+        private string DescribeMeterAuthority()
+        {
+            return PlayerMeterPresentation.DescribeMeterAuthority(meterTable, metersTailState.meterUpdates, meterReads,
+                metersTailState.meterCollectFailed, meterBursts, metersTailState.meterVfxMissing, metersTailState.meterPresentSlots,
+                metersTailState.meterPresentFrames, remotePlayers);
+        }
+
+        private int MeterDiagnosticState(out long faults, out int stealthSlots)
+        {
+            return PlayerMeterPresentation.MeterDiagnosticState(meterTable, metersTailState.meterCollectFailed,
+                metersTailState.meterVfxMissing, remotePlayers, out faults, out stealthSlots);
+        }
+
+        // ---------------------------------------------------------------------------------------
+        // 离线自检入口（`build/probe-stats-*` 反射驱动；**产品行为零改动**）。
+        // ---------------------------------------------------------------------------------------
+
+        // 从**产品自己那条上报路径**产出的字节里取状态位并落进权威表：偏移用的是
+        // `MeterWire.StatusOffsetInCore`（与 `WriteVitalsCore`/`ReadVitalsCore` 同一个常量），
+        // 所以"写进去的那一位"和"读出来的那一位"不可能各写一个 3。
+        public string MeterAuthorityForTest(int slot, byte[] reportPacket)
+        {
+            if (reportPacket == null || reportPacket.Length < 8 + MeterWire.StatusOffsetInCore + 1) return "";
+            byte raw = reportPacket[8 + MeterWire.StatusOffsetInCore];
+            NotePlayerMeters(slot, raw);
+            return DescribeMeterAuthority();
+        }
+
+        public string MeterAuthorityForTest()
+        {
+            return DescribeMeterAuthority();
+        }
+
+        // 位表本体（夹具不必自己写一份掩码）。
+        public bool MeterBitForTest(int position)
+        {
+            return MeterWire.BitAt(position) != 0;
+        }
     }
 }

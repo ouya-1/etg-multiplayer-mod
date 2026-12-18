@@ -4,6 +4,22 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // Entry is a caller decision: even an exact array can arrive through Slice.
+        internal enum PacketEntry { Whole, Slice, Shape }
+
+        internal static class PacketInputAccess
+        {
+            internal static byte[] CopyOwned(byte[] data, int offset, int length)
+            {
+                return CopyPacket(data, offset, length);
+            }
+
+            internal static byte[] CopyScratch(byte[] data, int offset, int length)
+            {
+                return CompletePacketScratch.Copy(data, offset, length);
+            }
+        }
+
         internal static class PacketWorld
         {
             // Inputs already passed the entry's packet/range guards. A false return

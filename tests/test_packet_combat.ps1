@@ -49,7 +49,12 @@ function Select-CombatSwitch($Member, $Table) {
 function Get-CombatProjection($Index, [bool]$Legacy) {
     # No game assembly: use the same external enum boundary as test_r36_a_combat.
     # All wire predicates, including the inner 0x20 check in 0x39, are production code.
-    if ($Legacy) { 'namespace Before {' } else { 'namespace After {' }
+    if ($Legacy) { 'namespace Before {' } else {
+        $packetInput = Get-PacketInputProjection $Index
+        'namespace After {'
+        $packetInput.Usings
+        $packetInput.Source
+    }
     'enum DamageCategory { Unstoppable = 4 }'
     $types = @'
 WireProtocol PacketSlice ShotRecordLayout EnvelopeCodec WireEnvelope ProjectileWire
@@ -109,7 +114,7 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         $methods += 'DevolverHitPacketValid','IsCompleteLowEnemyHit','ValidateEnemyHitBatchAckPacket',
             'IsCompleteRocketPacket','IsCompletePlayerMesh'
     } else {
-        $members += "T:$plugin.PacketEntry","T:$plugin.PacketInput","T:$plugin.PacketCombat"
+        $members += "T:$plugin.PacketEntry",$packetInput.BridgeId,"T:$plugin.PacketCombat"
         $members += (Get-PacketEntryMembers $Index).Whole.Id
         $methods += 'IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketCore','TryValidatePacketShape'
     }

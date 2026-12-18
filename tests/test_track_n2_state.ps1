@@ -109,7 +109,10 @@ foreach ($name in $plan.Keys) {
     $currentPath = $byLeaf.get_Item("EtgMultiplayer$name.cs")
     $live = [IO.File]::ReadAllText($currentPath)
     if ($name -ceq 'DragunIntroCapture') {
-        $live = Get-W1106LegacyProjection $live ([IO.File]::ReadAllText($byLeaf['EtgMultiplayerDragunIntroTransport.cs']))
+        # The transport controller and its capture-loop IHost now have different owners.
+        $transport = [IO.File]::ReadAllText($byLeaf['EtgMultiplayerDragunIntroTransport.cs'])
+        $bridge = [IO.File]::ReadAllText($byLeaf['EtgMultiplayerDragunBridge.cs'])
+        $live = Get-W1106LegacyProjection -source $live -transport $transport -bridge $bridge
     }
     if ($name -cin 'BashelliskDeathCapture','BashelliskDeathTransport') {
         $live=Get-W1308LegacyProjection $name ([IO.File]::ReadAllText($byLeaf['EtgMultiplayerBashelliskDeathCapture.cs'])) ([IO.File]::ReadAllText($byLeaf['EtgMultiplayerBashelliskDeathTransport.cs']))
