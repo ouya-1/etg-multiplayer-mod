@@ -9,7 +9,7 @@
 - [逐文件原路径与 Git 历史映射](catalog.json)；历史 SHA256 与字节数字段仅作记录，不参与当前判定；保留 Git 历史出处核对。
 - [父目录及 local 另 14 份旧文的 Git 历史映射](parent-retirement.json)。
 - [删除前不可变提交](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/f57ff66de9e827a2a2ef5c0863ce9c5c8d4667fd)。
-- [必要旧审核输入](../../tests/fixtures/legacy-goal-20261008/README.md)。
+- [必要旧审核输入](../../etg-test-lab/fixtures/legacy-goal-20261008/README.md)。
 - [数周已有能力与当前缺口](../current/PROJECT_STATUS.md)。
 - [全项目审查前十六轮台账（175326b6）](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/175326b6d40d255ad5cea6e037b2db7a182a98ab/docs/current/project-review-20261125.md)与[原验证记录](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/175326b6d40d255ad5cea6e037b2db7a182a98ab/docs/current/evidence-project-review-20261125/verification.md)；当前摘要继续维护原路径，历史失败/验收/清理阻断不改写。
 - [V47 历史检查点](../../local/sync-implementation-20261009-084000/checkpoint-v47.md)，不是当前项目起点。

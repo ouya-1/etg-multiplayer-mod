@@ -20,7 +20,7 @@ ROOT_FILES = {
     ".gitignore", ".gitattributes", "build_and_run.ps1", "codegraph.json",
     "refactor_v2.py", "refactor_v3.py",
 }
-ROOT_DIRS = {"src", "tests", "tools", "docs", "native", "assets", "img",
+ROOT_DIRS = {"src", "tools", "docs", "native", "assets", "img",
              "solutionSpace", "etg-test-lab"}
 BLOCKED_DIRS = {
     "bin", "obj", "build", "__pycache__", "node_modules", ".codegraph", ".zcode",

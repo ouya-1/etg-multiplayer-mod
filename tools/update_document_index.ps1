@@ -53,6 +53,7 @@ foreach ($relative in $catalog.retainedRawEvidence) {
 $indexPath = Join-Path $history 'INDEX.md'
 & {
     $web = 'http://192.168.5.4:51873/admin/etg-multiplayer-mod'
+    $review = "$web/src/commit/175326b6d40d255ad5cea6e037b2db7a182a98ab/docs/current"
     $lines = @(
         '# Git 历史入口',
         '',
@@ -67,6 +68,7 @@ $indexPath = Join-Path $history 'INDEX.md'
         ('- [删除前不可变提交](' + $web + '/src/commit/' + $catalog.archiveCommit + ')。'),
         '- [必要旧审核输入](../../etg-test-lab/fixtures/legacy-goal-20261008/README.md)。',
         '- [数周已有能力与当前缺口](../current/PROJECT_STATUS.md)。',
+        "- [全项目审查前十六轮台账（175326b6）]($review/project-review-20261125.md)与[原验证记录]($review/evidence-project-review-20261125/verification.md)；当前摘要继续维护原路径，历史失败/验收/清理阻断不改写。",
         '- [V47 历史检查点](../../local/sync-implementation-20261009-084000/checkpoint-v47.md)，不是当前项目起点。',
         '',
         '只读查看旧文可用 `git show <archiveCommit>:<原路径>`，不检出覆盖当前工作区。',

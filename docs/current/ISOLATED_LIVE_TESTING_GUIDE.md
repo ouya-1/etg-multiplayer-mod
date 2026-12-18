@@ -10,7 +10,7 @@
 
 1. **不动正式插件目录**：不在游戏根目录的 `BepInEx\plugins\` 覆盖或放入测试/开发 DLL（编译产物先输出到 `multiplayer_mod\build\`，测试只拷贝到 `$env:TEMP` 独占运行目录）。
 2. **不动真实玩家存档**：通过预加载补丁将 `SaveManager.SavePath` / `OldSavePath` 重定向到 `$env:TEMP` 运行目录下的 `save\`；只可按需只读复制 `.options` 设置文件，**绝不读取、写入或修改 `Slot*.save`**。
-3. **不打扰用户当前桌面与任务栏**：由仓库自带的 [ProbeBackgroundDesktop.cs](../../tests/ProbeBackgroundDesktop.cs) 创建隐藏私有桌面启动 `EtG.exe`（在 Windows 默认桌面与任务栏完全不可见，不会弹窗抢鼠标/键盘焦点）。
+3. **不打扰用户当前桌面与任务栏**：由仓库自带的 [ProbeBackgroundDesktop.cs](../../etg-test-lab/probes/ProbeBackgroundDesktop.cs) 创建隐藏私有桌面启动 `EtG.exe`（在 Windows 默认桌面与任务栏完全不可见，不会弹窗抢鼠标/键盘焦点）。
 4. **只杀自己启动的进程并收尾清理**：若已有用户自己在玩的 `EtG.exe` 进程，禁止启动或强杀；跑完立即销毁临时私有桌面与自有进程，删除 `$env:TEMP` 下独占运行目录（仅保留拷出的截图或轻量结果）。
 
 ---
@@ -20,8 +20,8 @@
 | 隔离维度 | 实现组件 | 作用范围 | 说明 |
 |---|---|---|---|
 | **1. 插件与配置隔离** | `EtG.exe --doorstop-enable true --doorstop-target "$bep\core\BepInEx.Preloader.dll"` | 仅本次进程加载 `$env:TEMP\...\A\BepInEx\` | 完整绕开游戏目录下的正式 `BepInEx\plugins` 与个人 `.cfg` |
-| **2. 存档目录隔离** | [ProbeSaveIsolationPatcher.cs](../../tests/ProbeSaveIsolationPatcher.cs) + `generation-probe-owned.txt` | 在 `SaveManager..cctor` 运行前用 Mono.Cecil 改写 `SavePath`/`OldSavePath` | 需要把运行目录上层绝对路径写进 `$runtime\generation-probe-owned.txt` 才能通过所有权校验 |
-| **3. 隐藏私有桌面隔离** | [ProbeBackgroundDesktop.cs](../../tests/ProbeBackgroundDesktop.cs)（`CreateDesktop` + `CreateProcess(lpDesktop)` + Job Object `KILL_ON_JOB_CLOSE`） | 仅窗口展示层面：不出现在主桌面与任务栏 | **不是**文件系统或 Steam 沙盒；依赖 `$owner.Dispose()` 自动销毁桌面并杀死孤儿子进程 |
+| **2. 存档目录隔离** | [ProbeSaveIsolationPatcher.cs](../../etg-test-lab/probes/ProbeSaveIsolationPatcher.cs) + `generation-probe-owned.txt` | 在 `SaveManager..cctor` 运行前用 Mono.Cecil 改写 `SavePath`/`OldSavePath` | 需要把运行目录上层绝对路径写进 `$runtime\generation-probe-owned.txt` 才能通过所有权校验 |
+| **3. 隐藏私有桌面隔离** | [ProbeBackgroundDesktop.cs](../../etg-test-lab/probes/ProbeBackgroundDesktop.cs)（`CreateDesktop` + `CreateProcess(lpDesktop)` + Job Object `KILL_ON_JOB_CLOSE`） | 仅窗口展示层面：不出现在主桌面与任务栏 | **不是**文件系统或 Steam 沙盒；依赖 `$owner.Dispose()` 自动销毁桌面并杀死孤儿子进程 |
 
 ---
 
@@ -74,7 +74,7 @@ try {
         "/out:$bep\patchers\ProbeSaveIsolationPatcher.dll" `
         "/r:$managed\mscorlib.dll" "/r:$managed\System.dll" "/r:$managed\System.Core.dll" `
         "/r:$game\BepInEx\core\Mono.Cecil.dll" `
-        (Join-Path $mod 'tests\ProbeSaveIsolationPatcher.cs')
+        (Join-Path $mod 'etg-test-lab\probes\ProbeSaveIsolationPatcher.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Compile ProbeSaveIsolationPatcher failed' }
 
     # 3) 编写并编译临时探针插件（放 $run 下）
@@ -159,7 +159,7 @@ public sealed class BgProbe : BaseUnityPlugin
     if ($LASTEXITCODE -ne 0) { throw 'Compile LiveProbePlugin failed' }
 
     # 4) 在隐藏 Windows 私有桌面上启动 EtG.exe（任务栏完全不可见，关闭 Job 即自动清理）
-    Add-Type -Path (Join-Path $mod 'tests\ProbeBackgroundDesktop.cs')
+    Add-Type -Path (Join-Path $mod 'etg-test-lab\probes\ProbeBackgroundDesktop.cs')
     $env:ETGM_BG_PROBE_OUT = $run
     $argStr = "--doorstop-enable true --doorstop-target `"$bep\core\BepInEx.Preloader.dll`" " +
               "-windowed -screen-width 1280 -screen-height 720 -screen-fullscreen 0 -logFile `"$runtime\player.log`""
@@ -186,7 +186,7 @@ public sealed class BgProbe : BaseUnityPlugin
 
 ## 四、场景 B：标准双开 / 多开联机自动化实机
 
-当你需要测试**主机 + 客机双端同步、战斗压测、Boss 房、切层或重连**时，优先直接调用仓库现有双开框架 [run_real_play_probe.ps1](../../tests/run_real_play_probe.ps1)：
+当你需要测试**主机 + 客机双端同步、战斗压测、Boss 房、切层或重连**时，优先直接调用仓库现有双开框架 [run_real_play_probe.ps1](../../etg-test-lab/probes/run_real_play_probe.ps1)：
 
 - 完整参数开关与 0 异常通过判据（如 `$env:ETGM_PROBE_COMPACT_WINDOW = '1'`、`$env:ETGM_PROBE_STARTUP_SECONDS = '60'`、`ALLOC-ATTR` / `FRAME-STATS` / `LogOutput.log` 核对）详见 [WORKFLOW_PLAYBOOK.md](WORKFLOW_PLAYBOOK.md) 第三节。
 - **注意差异**：`run_real_play_probe.ps1` 默认在可见桌面上以网格排布两个窗口便于 `DesktopCapture`；若只需静默后台渲染截图或单端测 UI，优先采用上文**场景 A**（`ProbeBackgroundDesktop.cs` + `ScreenCapture.CaptureScreenshot`）。
@@ -203,7 +203,7 @@ public sealed class BgProbe : BaseUnityPlugin
 1. **严格隔离（与场景 A 相同）**：
    - 在 `$env:TEMP\etgm-dual-combat-<id>\` 下分别为 Host A 与 Client B 搭建独立 `BepInEx/{core,plugins,patchers,config}` 与 `saves/` 目录；
    - 两端均加载现编的 `ProbeSaveIsolationPatcher.dll`（`-etgm-probe-save-dir`）与 `build\EtgMultiplayerMod.dll` + 临时编译的探针插件；
-   - 通过 `tests\ProbeBackgroundDesktop.cs`（`[ProbeBackgroundDesktop]::Start($exe, $argStr, $gameDir)`）在隐藏私有桌面启动，结束后统一 `Dispose()` 并核验 `RESIDUAL_ETG=0`、删除临时目录。
+   - 通过 `etg-test-lab\probes\ProbeBackgroundDesktop.cs`（`[ProbeBackgroundDesktop]::Start($exe, $argStr, $gameDir)`）在隐藏私有桌面启动，结束后统一 `Dispose()` 并核验 `RESIDUAL_ETG=0`、删除临时目录。
 2. **无头参数与本机 UDP 自动组队参数**：
    - 两端均传 `-batchmode -nographics --doorstop-enable true --doorstop-target "<roleBepDir>\core\BepInEx.Preloader.dll"`；
    - **Host A 必须传**：`-etgm-listen 27789 -etgm-autohost`（缺少 `-etgm-autohost` 不会自动开房，`lobbyFoyerMask` 会一直为 `0`）；
@@ -228,20 +228,20 @@ public sealed class BgProbe : BaseUnityPlugin
 请先阅读 multiplayer_mod/docs/current/ISOLATED_LIVE_TESTING_GUIDE.md 和 NATIVE_TEST_AUTHORIZATION.md。
 严格按照指南的“场景 A（无感后台私有桌面）”在隐藏 Windows 私有桌面启动一次隔离的 1280x720 窗口化 EtG.exe 来测试/截图【写明目标界面或机制】：
 1. 不修改正式 BepInEx\plugins\、不碰真实存档 Slot*.save、不改动仓库已提交源码；
-2. 用 `--doorstop-target` 指向 $env:TEMP 独占运行目录，编译 `tests\ProbeSaveIsolationPatcher.cs` 隔离存档，并用 `tests\ProbeBackgroundDesktop.cs` 启动保证不出现在我的主桌面与任务栏；
+2. 用 `--doorstop-target` 指向 $env:TEMP 独占运行目录，编译 `etg-test-lab\probes\ProbeSaveIsolationPatcher.cs` 隔离存档，并用 `etg-test-lab\probes\ProbeBackgroundDesktop.cs` 启动保证不出现在我的主桌面与任务栏；
 3. 游戏内用 `ScreenCapture.CaptureScreenshot` 导出截图，结束后确认 0 残留 `EtG.exe` 并清理 `$env:TEMP` 临时运行目录，最后把截图展示给我。
 ```
 
 ### 模板 2：让别的 Agent 跑标准双开联机回归
 ```text
 请先阅读 multiplayer_mod/AGENTS.md、docs/current/NATIVE_TEST_AUTHORIZATION.md 与 docs/current/WORKFLOW_PLAYBOOK.md 第三节。
-调用 `tests/run_real_play_probe.ps1` 在隔离目录下运行双开实机验证【写明对应场景参数】，结束后核查 player.log 与 BepInEx/LogOutput.log 无异常且无残留 EtG.exe，不永久部署到正式插件目录，并清理临时拷贝。
+调用 `etg-test-lab/probes/run_real_play_probe.ps1` 在隔离目录下运行双开实机验证【写明对应场景参数】，结束后核查 player.log 与 BepInEx/LogOutput.log 无异常且无残留 EtG.exe，不永久部署到正式插件目录，并清理临时拷贝。
 ```
 
 ### 模板 3：让跑在 `SessionId=0`（无显卡/MCP 后台）的 Agent 跑无头双端第一层实机战斗回归
 ```text
 请先阅读 multiplayer_mod/docs/current/ISOLATED_LIVE_TESTING_GUIDE.md（重点看场景 C）与 NATIVE_TEST_AUTHORIZATION.md。
-使用 `-batchmode -nographics` + `tests\ProbeBackgroundDesktop.cs` + `tests\ProbeSaveIsolationPatcher.cs` 在 `$env:TEMP` 隔离目录启动 Host A（`-etgm-listen 27789 -etgm-autohost`）与 Client B（`-etgm-listen 27790 -etgm-connect 127.0.0.1:27789`）：
+使用 `-batchmode -nographics` + `etg-test-lab\probes\ProbeBackgroundDesktop.cs` + `etg-test-lab\probes\ProbeSaveIsolationPatcher.cs` 在 `$env:TEMP` 隔离目录启动 Host A（`-etgm-listen 27789 -etgm-autohost`）与 Client B（`-etgm-listen 27790 -etgm-connect 127.0.0.1:27789`）：
 1. 完成大厅选人、双端 `lobbyFoyerMask==3 && lobbyMembers==3` 同步，并通过 `foyerPartyDoor` 正式触发 `StartSession()` 一起切入第一层 `CASTLEGEON`；
 2. 核验双端 `sessionStarted=True`、远端复制体生成、进入同一第一层战斗房并持续 12 秒真实开火交战；
 3. 扫描双端 `BepInEx/LogOutput.log` 确认 0 条 Mod 异常并汇报 `ALLOC-ATTR` / `FRAME-STATS`，结束后保证 `RESIDUAL_ETG=0` 且清理 `$env:TEMP` 临时目录，不碰正式插件与正式存档。

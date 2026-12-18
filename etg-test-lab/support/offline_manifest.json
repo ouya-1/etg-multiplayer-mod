@@ -1045,6 +1045,14 @@
       "review": "Compares repeated profiler reporting, empty/reset behavior and output equivalence."
     },
     {
+      "path": "offline/Diagnostics/test_gitea_sync.ps1",
+      "capabilities": [
+        "offline",
+        "source"
+      ],
+      "review": "Python isolated mode; exercises path classification only, without credentials, Git writes or network."
+    },
+    {
       "path": "offline/Diagnostics/test_track_q7_sites.ps1",
       "capabilities": [
         "offline",
