@@ -8,16 +8,6 @@ $game = (Resolve-Path -LiteralPath $GameRoot).Path
 foreach ($reference in 'EtG_Data/Managed/Assembly-CSharp.dll','BepInEx/core/0Harmony.dll','BepInEx/core/Mono.Cecil.dll') {
     if (-not (Test-Path -LiteralPath (Join-Path $game $reference) -PathType Leaf)) { throw "BLOCKED: missing installed assembly $reference under $game" }
 }
-# An inherited BuildOnly override must never import a DLL from a sibling checkout.
-if ($env:ETGM_PUBLICIZED_ASSEMBLY_CSHARP) {
-    $override = Get-Item -LiteralPath $env:ETGM_PUBLICIZED_ASSEMBLY_CSHARP -ErrorAction SilentlyContinue
-    if (!$override -or $override.PSIsContainer) { throw 'BLOCKED: publicized assembly override is missing.' }
-    $allowedRoots = @($project, $game) | Where-Object {
-        $relative = [IO.Path]::GetRelativePath($_, $override.FullName)
-        -not [IO.Path]::IsPathRooted($relative) -and $relative -notmatch '^\.\.(?:[/\\]|$)'
-    }
-    if (!$allowedRoots) { throw 'BLOCKED: publicized assembly override is outside this checkout and GameRoot.' }
-}
 $pwsh = Join-Path $PSHOME 'pwsh.exe'
 & $pwsh -NoProfile -NonInteractive -File (Join-Path $project 'build_and_run.ps1') -BuildOnly -BuildGameRoot $game
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

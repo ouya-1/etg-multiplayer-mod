@@ -7,21 +7,12 @@ $rsp = Get-Content -LiteralPath 'build/product-compile.rsp'
 $references = [System.Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
 $trees = [System.Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 $parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::new([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-# Compile this write set on the branch baseline so independent worktree edits cannot mask regressions.
-$owned = 'src/Session/EtgMultiplayerHostCheckpointState.cs', 'src/Session/EtgMultiplayerDifficultyScaling.cs'
-$otherEdits = @(& git -c core.quotePath=false diff --name-only HEAD -- src | Where-Object { $_ -notin $owned })
 foreach ($line in $rsp) {
     $entry = $line.Trim('"')
     if ($entry.StartsWith('-r:')) {
         $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($entry.Substring(3)))
     } elseif ($entry.EndsWith('.cs') -and ($entry -notlike '-*')) {
-        $relative = [IO.Path]::GetRelativePath((Get-Location).Path, $entry).Replace('\','/')
-        if ($relative -in $otherEdits) {
-            $source = (& git show "HEAD:$relative") -join [Environment]::NewLine
-            if ($LASTEXITCODE -ne 0) { throw "Cannot isolate parallel edits in $relative." }
-        } else {
-            $source = [IO.File]::ReadAllText($entry)
-        }
+        $source = [IO.File]::ReadAllText($entry)
         $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source, $parse, $entry, [Text.Encoding]::UTF8))
     }
 }
@@ -32,7 +23,7 @@ $errors = @($compilation.GetDiagnostics() | Where-Object Severity -eq 'Error')
 if ($errors.Count) { throw ($errors -join [Environment]::NewLine) }
 $path = 'src/Session/EtgMultiplayerHostCheckpointState.cs'
 $flowText = Get-Content -Raw -LiteralPath $path
-$baselineText = (& git show "HEAD:$path") -join [Environment]::NewLine
+$baselineText = (& git show "ef9a767a4^:$path") -join [Environment]::NewLine
 if ($LASTEXITCODE -ne 0) { throw 'Missing historical checkpoint source.' }
 function Read-MethodBodies($source, $names) {
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source, $parse).GetRoot()

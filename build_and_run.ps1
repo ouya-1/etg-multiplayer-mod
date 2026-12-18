@@ -32,19 +32,21 @@ $src = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot 'src') | ForEach-Object Ful
 $managed = Join-Path $root 'EtG_Data\Managed'
 
 $defaultPublicized = 'C:\workbase\挺进地牢mod开发社区推荐工具\publicized-dll\Assembly-CSharp.dll'
-$assemblyCSharpRef = if ($PublicizedAssemblyCSharp) {
-    $PublicizedAssemblyCSharp
-} elseif ($env:ETGM_PUBLICIZED_ASSEMBLY_CSHARP) {
-    $env:ETGM_PUBLICIZED_ASSEMBLY_CSHARP
-} elseif (Test-Path -LiteralPath $defaultPublicized -PathType Leaf) {
+$pubDir = Join-Path $PSScriptRoot 'build\publicized'
+$pubAsmPath = Join-Path $pubDir 'Assembly-CSharp.dll'
+$override = if ($PublicizedAssemblyCSharp) { $PublicizedAssemblyCSharp } else { $env:ETGM_PUBLICIZED_ASSEMBLY_CSHARP }
+if ($BuildGameRoot -and $override -and [IO.Path]::GetFullPath($override) -ine $pubAsmPath) {
+    throw 'BLOCKED: explicit BuildGameRoot requires publicizing its own Assembly-CSharp.dll in this checkout.'
+}
+$assemblyCSharpRef = if (!$BuildGameRoot -and $override) {
+    $override
+} elseif (!$BuildGameRoot -and (Test-Path -LiteralPath $defaultPublicized -PathType Leaf)) {
     $defaultPublicized
 } else {
     $rawAsmPath = Join-Path $managed 'Assembly-CSharp.dll'
-    $pubDir = Join-Path $PSScriptRoot 'build\publicized'
-    $pubAsmPath = Join-Path $pubDir 'Assembly-CSharp.dll'
     $pubStampPath = $pubAsmPath + '.stamp'
     $rawInfo = Get-Item -LiteralPath $rawAsmPath
-    $wantStamp = "$($rawInfo.Length):$($rawInfo.LastWriteTimeUtc.Ticks)"
+    $wantStamp = "$($rawInfo.FullName):$($rawInfo.Length):$($rawInfo.LastWriteTimeUtc.Ticks)"
     $haveStamp = if (Test-Path -LiteralPath $pubStampPath -PathType Leaf) {
         (Get-Content -LiteralPath $pubStampPath -Raw).Trim()
     } else { '' }

@@ -1,6 +1,6 @@
 #requires -Version 7.0
 param(
-    [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$OutputDirectory = (Join-Path $env:TEMP ('reinforcement-' + [guid]::NewGuid().ToString('N'))),
     [string]$SourceRevision = '',
     [switch]$ExpectAllocationFailure
 )

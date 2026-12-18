@@ -48,11 +48,14 @@ function Require-Rsp([string]$root){
    $raw=$line.Trim().Trim('"')
    if ($raw -match '^(?:-|/)r:(.+)$'){$matches[1].Trim('"')}
  })
- if (!$refs.Count){throw "No metadata references in $rsp"}
+ $publicized=Join-Path $repo 'build/publicized/Assembly-CSharp.dll'
+ $installed=@((Join-Path $root 'EtG_Data/Managed'),(Join-Path $root 'BepInEx/core'))
+ if ($publicized -notin $refs){throw "Missing checkout publicized reference in $rsp"}
  foreach ($ref in $refs){
    Require-File $ref
-   if (![IO.Path]::GetFullPath($ref).StartsWith($root.TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){
-     throw "Response file references metadata outside explicit GameRoot: $ref"
+   if ($ref -eq $publicized){continue}
+   if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ref)) -notin $installed){
+     throw "Response file references metadata outside explicit installation directories: $ref"
    }
  }
 }

@@ -1,4 +1,3 @@
-param([switch] $IsolateConcurrentNetworking)
 $ErrorActionPreference = 'Stop'
 $root = ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..')))
 $source = Get-Content -LiteralPath (Join-Path $root 'src/Networking/EtgMultiplayerAuthoredAudioTransport.cs') -Raw
@@ -42,29 +41,6 @@ $opts = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft
 $opts = $opts.WithAllowUnsafe($true)
 $compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('AuthoredAudioTransportCompileCheck', $trees, $references, $opts)
 $errors = @($compilation.GetDiagnostics() | Where-Object Severity -eq 'Error')
-if ($errors.Count -gt 0 -and $IsolateConcurrentNetworking) {
-    $isolated = @(
-        (Join-Path $root 'src/Networking/EtgMultiplayerModReceivePump.cs'),
-        (Join-Path $root 'src/Networking/EtgMultiplayerChallengeRoomTransport.cs')
-    )
-    $unexpected = @($errors | Where-Object {
-        $_.Location.SourceTree.FilePath -notin $isolated -or
-        $_.Id -notin @('CS0246','CS0539','CS0535','CS0103')
-    })
-    if ($unexpected.Count -eq 0) {
-        Write-Host 'Full worktree build blocked by concurrent networking edits; rerunning with those two files at HEAD in memory only.'
-        foreach ($path in $isolated) {
-            $relative = $path.Substring($root.Length + 1).Replace('\','/')
-            $original = @(& git -C $root show "HEAD:$relative") -join [Environment]::NewLine
-            Require ($LASTEXITCODE -eq 0 -and [bool]$original) "Could not read baseline $relative."
-            $oldTree = $compilation.SyntaxTrees | Where-Object FilePath -eq $path | Select-Object -First 1
-            $newTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($original, $parse, $oldTree.FilePath)
-            $compilation = $compilation.ReplaceSyntaxTree($oldTree, $newTree)
-        }
-        $errors = @($compilation.GetDiagnostics() | Where-Object Severity -eq 'Error')
-    }
-}
-
 if ($errors.Count -gt 0) {
     $errors | Select-Object -First 35 | ForEach-Object { Write-Host $_.ToString() }
     throw "C# 5 product compile failed with $($errors.Count) errors."

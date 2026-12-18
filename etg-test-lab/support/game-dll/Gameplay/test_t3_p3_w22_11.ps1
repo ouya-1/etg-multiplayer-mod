@@ -7,20 +7,12 @@ $rsp = Get-Content -LiteralPath 'build/product-compile.rsp'
 $references = [System.Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
 $trees = [System.Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 $parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::new([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-$owned = @('src/Gameplay/ItemsAndOther/UI/EtgMultiplayerDropInfoPanel.cs', 'src/Gameplay/ItemsAndOther/UI/EtgMultiplayerMinimapDockDrop.cs')
-$parallel = @(& git -c core.quotePath=false diff --name-only HEAD -- src | Where-Object { $_ -notin $owned })
 foreach ($line in $rsp) {
     $entry = $line.Trim('"')
     if ($entry.StartsWith('-r:')) {
         $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($entry.Substring(3)))
     } elseif ($entry.EndsWith('.cs') -and ($entry -notlike '-*')) {
-        $relative = [IO.Path]::GetRelativePath((Get-Location).Path, $entry).Replace('\','/')
-        if ($relative -in $parallel) {
-            $source = (& git show "HEAD:$relative") -join [Environment]::NewLine
-            if ($LASTEXITCODE -ne 0) { throw "Cannot isolate parallel edits in $relative." }
-        } else {
-            $source = [IO.File]::ReadAllText($entry)
-        }
+        $source = [IO.File]::ReadAllText($entry)
         $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source, $parse, $entry, [Text.Encoding]::UTF8))
     }
 }
