@@ -229,7 +229,7 @@ public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
     Methods $protocol 'ValidProjectileHeader IsCompleteProjectileAt'
     '}'
     $dispatch = Unit 'EtgMultiplayerPacketValidation.cs'
-    $bridge = Unit 'EtgMultiplayerActiveEffectProtocol.cs'
+    $bridge = Unit 'EtgMultiplayerActiveEffectFeedback.cs'
     $null = One $dispatch '^\s*using Values = EtgMultiplayerPlugin\.PacketValidationValues;'
     $null = One $bridge '^        internal static class PacketValidationValues\b.*?^        \}'
     'static class Values {'
@@ -245,7 +245,7 @@ public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
     foreach ($name in 'BirthBatchMember','RemoteProjectileCollision','RemoteProjectileExplosion','LoopFrames') {
         One $all ("^        (?:private|internal) sealed class $name\b.*?^        \}")
     }
-    One $replica '^        internal sealed partial class NetworkProjectile.*?^        \}'
+    One (Unit 'EtgMultiplayerBeholsterCharge.cs') '^        internal sealed partial class NetworkProjectile.*?^        \}'
     'internal class State {'
     foreach ($field in [regex]::Matches($state,'(?m)^        internal [^;\r\n]+;(?=\r?$)')) {
         if ($field.Value -cmatch '\b(birth\w+|scratchBirth\w+|prepared\w+|pendingProjectiles|remoteProjectiles|hostProjectiles|hostProjectileIds|captureLedger|projectileChunks|projectile(Remove|Impact|Explosion)Packet|scratchPlainRemoveIds|plainProjectileRemovePackets|bankProjectileComponents|meduziBankCaptureLogs|enemyScriptOwners)\b') {
@@ -266,26 +266,28 @@ public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
     }
     void CommitBirthGroupBatch(uint key,float now,bool release,ref int budget){ ProjectileBirthGroupFlow.CommitBirthGroupBatch(new ProjectileBirthHost(this),key,now,release,ref budget); }'
     Methods $capture 'RemoveHostProjectile RemoveHostProjectilesBatched FlushPlainProjectileRemoves BankProjectileComponent CaptureBankProjectile MeduziBulletSpawned EnemyBankProjectileCreated MeduziBankProjectileIndex ProjectileMatches'
-    Methods $replica 'FindLoop HandleProjectileRemove'
+    (Methods $replica FindLoop) -creplace '\bPort\.TryResolveLoopFrame\(', 'TryResolveLoopFrame('
+    Slice (Unit 'EtgMultiplayerBeholsterCharge.cs') ProjectileLifecyclePort 'TryResolveLoopFrame'
+    (Methods $replica HandleProjectileRemove) -creplace '\bPort port, ','' -creplace '\bport\.State\.', 'projectilesState.' -creplace 'DestroyRemoteProjectile\(port, ', 'DestroyRemoteProjectile('
     'void EndFrame(){'
     One (Methods $mod LateUpdate) 'FlushPlainProjectileRemoves\(\);\s+FlushBirthGroupBatch\(false\);'
     '}'
     Methods $hud SlotColor
     One $visibility '^    private Color SlotOutlineColor\(int slot\).*?^    \}'
     One $present '^        private const float HurtBlinkInterval = [^;]+;'
-    Methods $present ApplyPresentation
+    (Methods $present ApplyPresentation) -creplace '\bEtgMultiplayerPlugin\.PlayerPresentationPort port, ','' -creplace '\bport\.','' -creplace 'SetRemoteGunVisible\(port, ', 'SetRemoteGunVisible('
     Slice $nameHost EtgMultiplayerPlugin 'namePresentation playerOutlines'
     One $nameHost '^        private bool HighlightTeammates\b.*?^        private string DescribeOutlines\(\) [^\r\n]+'
     'internal struct PlayerNamePort {'
     Slice $nameHost PlayerNamePort 'owner PlayerNamePort Connected IsClient ClientSlot Hosting HighlightSelf BindLocalOutline'
     '}'
     'long OutlineCounter(string name){const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;object state=typeof(PlayerOutlines).GetField("outlinesDisplayState",flags).GetValue(playerOutlines);return (long)state.GetType().GetField(name,flags).GetValue(state);}'
-    One $present '^        private sealed class PlayerOutlineColdFrameMarkerCore\b.*?^        \}'
-    One $present '^        private readonly PlayerOutlineColdFrameMarkerCore playerOutlineColdFrameMarker = [^;]+;'
+    One $present '^        internal sealed class PlayerOutlineColdFrameMarkerCore\b.*?^        \}'
+    One $present '^        internal readonly PlayerOutlineColdFrameMarkerCore playerOutlineColdFrameMarker = [^;]+;'
     'void BindHighlights(){'
     One $mod 'cfgHighlightSelf = Config.Bind\(.*?cfgHighlightTeammates = Config.Bind\(.*?;'
     '} void Panel(){'
-    One (Methods $ui DrawPanel) 'bool self = PanelToggle.*?^            \}'
+    (One (Methods $ui DrawPanel) 'bool self = PanelToggle.*?^            \}') -creplace '\bhost\.', '' -creplace 'EtgMultiplayerPlugin\.NetworkUiHost\.MenuText', 'MenuText'
     '}'
 @'
     static readonly Dictionary<tk2dSpriteAnimationClip,LoopFrames> loopCache=new Dictionary<tk2dSpriteAnimationClip,LoopFrames>();

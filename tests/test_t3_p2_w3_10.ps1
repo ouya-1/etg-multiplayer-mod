@@ -46,7 +46,7 @@ public static class RecoveryAudit
                     Tokens(token.Parent) == "privatelongworldPacketsDroppedNoSession{get{returnenemyReplicaRecovery.NoSessionDrops;}}")
                     continue;
                 var arg = token.Parent.Parent as ArgumentSyntax;
-                if (path == "Runtime/EtgMultiplayerModLoggingShutdown.cs" && arg != null &&
+                if (path == "Diagnostics/EtgMultiplayerPerfSwitches.cs" && arg != null &&
                     Tokens(arg) == token.ValueText && arg.Parent.Parent is InvocationExpressionSyntax &&
                     Tokens(arg.Parent.Parent).EndsWith(".Append(worldPacketsDroppedNoSession)"))
                     continue;
@@ -120,7 +120,7 @@ $bad = @('this.enemyMissingClears++;', 'other.enemyRecoveryTimer -= dt;', '++evi
     'F(ref replicaTargetDungeon);', 'F(out x.replicaTargetFrame);', 'worldPacketsDroppedNoSession = 1;',
     'x.Append(ref worldPacketsDroppedNoSession);')
 foreach ($s in $bad) {
-    if (![RecoveryAudit]::Leak("class EtgMultiplayerPlugin { void Bad() { $s } }", 'Runtime/EtgMultiplayerModLoggingShutdown.cs')) {
+    if (![RecoveryAudit]::Leak("class EtgMultiplayerPlugin { void Bad() { $s } }", 'Diagnostics/EtgMultiplayerPerfSwitches.cs')) {
         throw "Missed: $s"
     }
 }

@@ -16,9 +16,9 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 public static class W705Scan {
     const string Core="SteamRoomDirectoryVisibilityCore", Handle="steamDirectoryVisibility";
     static HashSet<string> raw=new HashSet<string>{"directoryVisible","steamRoomVisibility","steamMembershipRefreshAt"};
-    public static string Owner, Alias, Enum, Interval, Refresh, Cancel, Toggle, Tick, Announce, VisibilityField;
+    public static string Owner, Alias, Visibility, Enum, Interval, Refresh, Cancel, Toggle, Tick, Announce, VisibilityField;
     public static bool RecoveryCall,RecoveryMember;
-    public static int Flow,PrivateFields,Selections,Invalidations,Shows,Hides,Refreshes,ExternalReads;
+    public static int Flow,PrivateFields,Selections,Invalidations,Shows,Hides,Refreshes,ExternalReads,PortAliases;
     public static void Need(bool ok,string why){if(!ok)throw new Exception(why);}
     static string T(SyntaxNode node){return String.Concat(node.DescendantTokens().Select(x=>x.Text));}
     static bool Mutation(IdentifierNameSyntax id) {
@@ -28,6 +28,11 @@ public static class W705Scan {
             || n.IsKind(SyntaxKind.PreDecrementExpression)||n.IsKind(SyntaxKind.PostDecrementExpression));
     }
     static void Order(string body,params string[] seq){int i=0;foreach(var s in seq){int p=body.IndexOf(s,i,StringComparison.Ordinal);Need(p>=0,"order: "+s);i=p+s.Length;}}
+    static string Bind(string text) {
+        return text.Replace("port.LobbyId","steamLobbyId").Replace("port.Lobby","steamLobby")
+            .Replace("port.IsHostSide()","SteamIsHostSide()").Replace("port.BridgeRoot()","SteamSocketsBridgeRoot()")
+            .Replace("port.Text(","MenuText(").Replace("DirectoryBusy","directoryBusy");
+    }
     public static void Scan(string src,string file){
         var root=CSharpSyntaxTree.ParseText(src,new CSharpParseOptions(LanguageVersion.CSharp5)).GetRoot();
         if(file=="EtgMultiplayerSteamRecovery.cs"){
@@ -60,15 +65,22 @@ public static class W705Scan {
             var id=t.Parent as IdentifierNameSyntax;
             if(name!=Handle){
                 if(p!=null && name=="steamRoomVisibility"){
-                    Need(T(p)=="privateSteamRoomVisibilitysteamRoomVisibility{get{returnsteamDirectoryVisibility.RoomVisibility;}}" && Alias==null,"writable alias");
+                    Need(file=="EtgMultiplayerFoyerBossRush.cs" && T(p)=="privateEtgMultiplayer.SteamRoomVisibilitysteamRoomVisibility{get{returnsteamDirectory.RoomVisibility;}}" && Alias==null,"writable alias");
                     Alias=p.ToString();continue;
                 }
                 Need(name=="steamRoomVisibility" && id!=null && !Mutation(id),"outside raw write/ref/out/access "+file+" "+name);
-                if(file=="EtgMultiplayerLobbyPresentation.cs")ExternalReads++;
+                if(file=="EtgMultiplayerMenu.cs")ExternalReads++;
+                continue;
+            }
+            if(file=="EtgMultiplayerFoyerBossRush.cs") {
+                var port=t.Parent.AncestorsAndSelf().OfType<PropertyDeclarationSyntax>().FirstOrDefault();
+                Need(port!=null && T(port)=="privateEtgMultiplayer.SteamRoomDirectoryVisibilityCoresteamDirectoryVisibility{get{returnsteamDirectory.steamDirectoryVisibility;}}","owner escaped via host");
+                if(p!=null) PortAliases++;
                 continue;
             }
             if(v!=null){
-                Need(Owner==null && T(v.Parent.Parent)=="privatereadonlySteamRoomDirectoryVisibilityCoresteamDirectoryVisibility=newSteamRoomDirectoryVisibilityCore();","owner lifetime");
+                Need(file=="EtgMultiplayerSteamDirectory.cs" && cls!=null && cls.Identifier.ValueText=="SteamDirectoryCoordinator"
+                    && Owner==null && T(v.Parent.Parent)=="internalreadonlySteamRoomDirectoryVisibilityCoresteamDirectoryVisibility=newSteamRoomDirectoryVisibilityCore();","owner lifetime");
                 Owner=v.Parent.Parent.ToString();continue;
             }
             var access=t.Parent.Parent as MemberAccessExpressionSyntax;
@@ -86,7 +98,7 @@ public static class W705Scan {
             string m=method.Identifier.ValueText,args=T(call.ArgumentList),body=T(method);
             if(op=="TryBeginMembershipRefresh"){
                 Need(m=="RefreshSteamMembership" && args=="(scopeChanged,now,SteamMembershipRefreshSeconds)","unexpected refresh");
-                Order(body,"floatnow=Time.unscaledTime;","if(steamDirectoryVisibility.TryBeginMembershipRefresh(scopeChanged,now,SteamMembershipRefreshSeconds)){","steamMembershipLobby=steamLobbyId.m_SteamID;","steamMembershipSession=steamLobby;","steamMembershipOperation=steamLobby.OperationGeneration;","steamMembershipOrder.Clear();","try{");Refreshes++;
+                Order(body,"floatnow=Time.unscaledTime;","if(steamDirectoryVisibility.TryBeginMembershipRefresh(scopeChanged,now,SteamMembershipRefreshSeconds)){","steamMembershipLobby=port.LobbyId.m_SteamID;","steamMembershipSession=port.Lobby;","steamMembershipOperation=port.Lobby.OperationGeneration;","steamMembershipOrder.Clear();","try{");Refreshes++;
             }else if(op=="InvalidateMembership"){
                 if(m=="FailSteamConnectAttempt"){
                     Need(call.Ancestors().OfType<IfStatementSyntax>().Any(x=>T(x.Condition)=="recovering"),"failure scope");
@@ -111,13 +123,17 @@ public static class W705Scan {
         if(file=="EtgMultiplayerSteamDirectory.cs"){
             Enum=root.DescendantNodes().OfType<EnumDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="SteamRoomVisibility").ToString();
             Interval=root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(x=>x.Identifier.ValueText=="SteamMembershipRefreshSeconds").Parent.Parent.ToString();
-            var ms=root.DescendantNodes().OfType<MethodDeclarationSyntax>();
-            Refresh=ms.Single(x=>x.Identifier.ValueText=="RefreshSteamMembership").ToString();
-            Cancel=ms.Single(x=>x.Identifier.ValueText=="CancelSteamDirectory").ToString();
-            Tick=ms.Single(x=>x.Identifier.ValueText=="TickSteamDirectory").ToString();
+            var coordinator=root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="SteamDirectoryCoordinator");
+            var visibility=coordinator.Members.OfType<PropertyDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="RoomVisibility");
+            Need(T(visibility)=="internalSteamRoomVisibilityRoomVisibility{get{returnsteamDirectoryVisibility.RoomVisibility;}}","wrong coordinator visibility binding");
+            Visibility=visibility.ToString();
+            var ms=coordinator.Members.OfType<MethodDeclarationSyntax>();
+            Refresh=Bind(ms.Single(x=>x.Identifier.ValueText=="RefreshSteamMembership").ToString());
+            Cancel=Bind(ms.Single(x=>x.Identifier.ValueText=="CancelSteamDirectory").ToString());
+            Tick=Bind(ms.Single(x=>x.Identifier.ValueText=="TickSteamDirectory").ToString());
             // Execute the real publication conditional and discovery-field row, not a copy of the classification rules.
             var pub=ms.Single(x=>x.Identifier.ValueText=="TickSteamRoomPublication");
-            Announce=pub.DescendantNodes().OfType<IfStatementSyntax>().Single(x=>T(x.Condition)=="SteamIsHostSide()").ToString();
+            Announce=Bind(pub.DescendantNodes().OfType<IfStatementSyntax>().Single(x=>T(x.Condition)=="port.IsHostSide()").ToString());
             var discovery=ms.Single(x=>x.Identifier.ValueText=="PublishSteamDiscovery");
             VisibilityField=discovery.DescendantNodes().OfType<InitializerExpressionSyntax>().Single(x=>x.Expressions.Count==2 && T(x.Expressions[0])=="\"etgm_visibility\"").ToString();
         }
@@ -125,7 +141,7 @@ public static class W705Scan {
 }
 '@
 foreach($f in $files){[W705Scan]::Scan([IO.File]::ReadAllText($f.FullName),$f.Name)}
-if(![W705Scan]::RecoveryCall -or ![W705Scan]::RecoveryMember -or [W705Scan]::PrivateFields -ne 3 -or [W705Scan]::Flow -ne 127 -or [W705Scan]::Selections -ne 8 -or [W705Scan]::Invalidations -ne 3 -or [W705Scan]::Shows -ne 1 -or [W705Scan]::Hides -ne 2 -or [W705Scan]::Refreshes -ne 1 -or [W705Scan]::ExternalReads -ne 4){throw 'incomplete site inventory'}
+if(![W705Scan]::RecoveryCall -or ![W705Scan]::RecoveryMember -or [W705Scan]::PrivateFields -ne 3 -or [W705Scan]::Flow -ne 127 -or [W705Scan]::Selections -ne 8 -or [W705Scan]::Invalidations -ne 3 -or [W705Scan]::Shows -ne 1 -or [W705Scan]::Hides -ne 2 -or [W705Scan]::Refreshes -ne 1 -or [W705Scan]::ExternalReads -ne 4 -or [W705Scan]::PortAliases -ne 1){throw 'incomplete site inventory'}
 $neg=0
 foreach($bad in 'steamRoomVisibility=SteamRoomVisibility.Public;','M(ref p.steamRoomVisibility);','M(out p.steamMembershipRefreshAt);','p.directoryVisible=false;'){
     try{[W705Scan]::Scan("class Other { void Bad(){ $bad } }",'negative.cs')}
@@ -147,6 +163,7 @@ public partial class EtgMultiplayerPlugin {
     float directoryRefreshAt;int requests;bool hostSide=true;
     class Locations {public int n;public bool pub;public void Publish(Id lobby,bool visible,string unused){n++;pub=visible;}}
     Locations directoryLocations=new Locations();
+    EtgMultiplayerPlugin steamDirectory { get { return this; } }
     bool SteamIsHostSide(){return hostSide;}string SteamSocketsBridgeRoot(){return "";}
 '@+'void Announce(){'+[W705Scan]::Announce+'} string[] DiscoveryVisibility(){return new string[]'+[W705Scan]::VisibilityField+';}'+@'
     void RequestSteamDirectory(bool force){Check(steamDirectoryVisibility.DirectoryVisible,"visible before query");requests++;}
@@ -154,7 +171,7 @@ public partial class EtgMultiplayerPlugin {
     SteamLobbySession steamLobby=new SteamLobbySession(),steamMembershipSession;Id steamLobbyId=new Id{m_SteamID=8};
     ulong steamMembershipLobby;int steamMembershipOperation,steamMembershipPublishedVersion;
     List<ulong> steamMembershipOrder=new List<ulong>();List<string> steamMembershipNames=new List<string>();Dictionary<ulong,string> steamMembershipSnapshot=new Dictionary<ulong,string>();
-'@+[W705Scan]::Owner+[W705Scan]::Alias+[W705Scan]::Interval+[W705Scan]::Refresh+[W705Scan]::Cancel+[W705Scan]::Tick+'void Toggle(bool steamBrowser){'+[W705Scan]::Toggle+'}'+@'
+'@+[W705Scan]::Owner+[W705Scan]::Alias+[W705Scan]::Visibility+[W705Scan]::Interval+[W705Scan]::Refresh+[W705Scan]::Cancel+[W705Scan]::Tick+'void Toggle(bool steamBrowser){'+[W705Scan]::Toggle+'}'+@'
     static int checks;static void Check(bool ok,string why){if(!ok)throw new Exception(why);checks++;}
     public static int Verify(){
         var p=new EtgMultiplayerPlugin();var q=new EtgMultiplayerPlugin();

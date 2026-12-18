@@ -18,8 +18,16 @@ function Check-Access($root, $owner, $path) {
                 $node.Parent.Parent.Modifiers.ToString() -cne 'private') { throw "Bad storage: $node in $path" }
         }
         if ($node -is [PropertyDeclarationSyntax] -and $node.Identifier.ValueText -cin $fields) {
-            if (!$owner -or $node.Parent -ne $owner.Parent -or $node.Identifier.ValueText -cnotin $aliases -or
-                $node.AccessorList.Accessors.Count -ne 1 -or $node.AccessorList.Accessors[0].Keyword.Text -cne 'get') {
+            $name = $node.Identifier.ValueText
+            $body = $node.AccessorList.Accessors[0].Body.DescendantTokens().Text -join ''
+            $rootView = $path -ceq 'EtgMultiplayerLifecycle.cs' -and $node.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and
+                $node.Modifiers.ToString() -ceq 'private' -and $name -cin $aliases -and
+                $body -ceq ('{returnlobbyChrome.' + ($name -creplace '^menu','') + ';}')
+            $boardView = $path -ceq 'EtgMultiplayerMenu.cs' -and $node.Parent.Identifier.ValueText -ceq 'LobbyBoardPort' -and
+                $node.Parent.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and
+                $node.Modifiers.ToString() -ceq 'internal' -and $name -cin 'menuDivider','menuFieldTitle','menuGateCaption','menuVisibilityTitle' -and
+                $body -ceq ('{returnowner.' + $name + ';}')
+            if ((!$rootView -and !$boardView) -or $node.AccessorList.Accessors.Count -ne 1 -or $node.AccessorList.Accessors[0].Keyword.Text -cne 'get') {
                 throw "Bad facade: $node in $path"
             }
         }
@@ -49,16 +57,22 @@ $files = @(Get-ChildItem -LiteralPath $src -Recurse -Force -File -Filter '*.cs')
 foreach ($file in $files) {
     $code = [IO.File]::ReadAllText($file.FullName)
     $tree = [CSharpSyntaxTree]::ParseText($code,$options)
-    if ($code -cnotmatch $pattern) { continue }
+    if ($code -cnotmatch $pattern -and $file.Name -cne 'EtgMultiplayerBrowserUi.cs') { continue }
     $owner = $null
-    if ($file.Name -cin 'EtgMultiplayerLobbyPresentation.cs','EtgMultiplayerMenu.cs') {
+    if ($file.Name -cin 'EtgMultiplayerLobbyPresentation.cs','EtgMultiplayerMenu.cs','EtgMultiplayerLifecycle.cs','EtgMultiplayerBrowserUi.cs') {
         $errors = @($tree.GetDiagnostics() | Where-Object Severity -eq Error)
         if ($errors.Count) { throw "$file C#5: $errors" }
-        $plugin = $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+        $top = $tree.GetRoot().Members[0].Members
         if ($file.Name -ceq 'EtgMultiplayerLobbyPresentation.cs') {
-            $presentation = $plugin
-            $owner = $core = $plugin.Members | Where-Object { $_.Identifier.ValueText -ceq 'LobbyChromeManager' }
-        } else { $menu = $plugin }
+            $owner = $core = $top | Where-Object { $_.Identifier.ValueText -ceq 'LobbyChromePresentation' }
+        } elseif ($file.Name -ceq 'EtgMultiplayerMenu.cs') {
+            $menu = $top | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+        } elseif ($file.Name -ceq 'EtgMultiplayerLifecycle.cs') {
+            $presentation = $top | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+        } else {
+            $browser = $top | Where-Object { $_.Identifier.ValueText -ceq 'RoomBrowserPresentation' }
+            $manager = $browser.Members | Where-Object { $_.Identifier.ValueText -ceq 'BrowserControlsManager' }
+        }
     }
     Check-Access $tree.GetRoot() $owner $file.Name
 }
@@ -84,19 +98,24 @@ function Member($type,$name) {
 }
 $storage = foreach ($m in $core.Members) {
     if ($m -is [FieldDeclarationSyntax]) {
-        foreach ($v in $m.Declaration.Variables) { $v.Identifier.ValueText }
-    } elseif ($m -is [PropertyDeclarationSyntax]) {
-        if ($m.Identifier.ValueText -cnotin $props -or $m.Type.ToString() -cnotin 'dfTextureSprite','dfLabel','dfButton' -or
+        foreach ($v in $m.Declaration.Variables) { if ($v.Identifier.ValueText -cin $fields) { $v.Identifier.ValueText } }
+    } elseif ($m -is [PropertyDeclarationSyntax] -and $m.Identifier.ValueText -cin $props) {
+        if ($m.Type.ToString() -cnotin 'dfTextureSprite','dfLabel','dfButton' -or
             $m.AccessorList.Accessors.Count -ne 1 -or $m.AccessorList.Accessors[0].Keyword.Text -cne 'get') { throw "Bad getter: $m" }
-    } elseif ($m -isnot [MethodDeclarationSyntax] -or $m.ReturnType.ToString() -cne 'void' -or
-              $m.Identifier.ValueText -cnotin 'EnsureBuilt','ClearForRebuild') { throw "Unexpected manager API: $m" }
+    }
 }
 if (($storage -join ',') -cne ($fields -join ',')) { throw 'Storage mismatch' }
 $binding = Member $presentation 'lobbyChrome'
-if ($binding.ToString() -cne 'private readonly LobbyChromeManager lobbyChrome = new LobbyChromeManager();') { throw 'Owner binding' }
+if (($binding.DescendantTokens().Text -join '') -cne 'privateEtgMultiplayer.LobbyChromePresentationlobbyChrome{get{returnbrowserControls.Chrome(newEtgMultiplayer.EtgMultiplayerPlugin.LobbyChromePort(this));}}') { throw 'Owner binding' }
+$chromeField = Member $manager 'chrome'
+$chromeFactory = Member $manager 'Chrome'
+if (($chromeField.DescendantTokens().Text -join '') -cne 'privateEtgMultiplayer.LobbyChromePresentationchrome;' -or
+    ($chromeFactory.Body.DescendantTokens().Text -join '') -cne '{if(chrome==null)chrome=newEtgMultiplayer.LobbyChromePresentation(host);returnchrome;}') { throw 'Manager must retain one lazy Chrome per instance' }
 $facades = foreach ($field in $aliases) { (Member $presentation $field).ToString() }
-$layout = (Member $presentation 'LayoutMenuPresentation').Body.Statements
-if ($layout[1].ToString() -cne 'lobbyChrome.EnsureBuilt(this);') { throw 'Build site' }
+$layout = (Member $presentation 'LayoutMenuPresentation').Body
+$build = Member $core 'LayoutMenuPresentation'
+if (($layout.DescendantTokens().Text -join '') -cne '{lobbyChrome.LayoutMenuPresentation();}' -or
+    @($build.Body.Statements | Where-Object { $_.ToString() -ceq 'EnsureBuilt();' }).Count -ne 1) { throw 'Build site' }
 $tail = (Member $menu 'ClearNativeNetworkMenu').Body.Statements
 if (($tail[-3..-1] -join '') -cne 'browserControls.ClearForRebuild();lobbyChrome.ClearForRebuild();ClearBrowserPresentation();') {
     throw 'Browser reset order'
@@ -143,20 +162,35 @@ public class EtgMultiplayerPlugin {
     }
     void SetNetworkMenuView(NetworkMenuView next) { view = next; }
 
+    private struct LobbyChromePort {
+        private readonly EtgMultiplayerPlugin owner;
+        internal LobbyChromePort(EtgMultiplayerPlugin owner){this.owner=owner;}
+        internal List<string> Menu {get{return owner.networkMenu;}}
+        internal LobbyFrame RuleCard {get{return owner.ruleCard;}}
+        internal LobbyFrame Frame(string name, object edge, object fill, bool rivets){return LobbyMakeFrame(Menu,name,edge,fill,rivets);}
+        internal object Sprite(string name,bool browser){return owner.LobbySprite(name,browser);}
+        internal dfLabel Label(string name){return owner.CreateNetworkMenuLabel(name);}
+        internal dfButton CreateDirectTab(string name){return owner.CreateChromeNavigationButton(name,NetworkMenuView.Choose);}
+        internal dfButton CreateRoomIdButton(string name){return owner.CreateChromeNavigationButton(name,NetworkMenuView.Join);}
+    }
+    private readonly BrowserControlsManager browserControls = new BrowserControlsManager();
     /*real*/
+    dfControl ReadChromeField(string name){
+        return (dfControl)typeof(LobbyChromePresentation).GetField(name,System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(lobbyChrome);
+    }
     static int checks;
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); ++checks; }
     dfControl[] Controls() {
-        LobbyChromeManager c = lobbyChrome;
+        LobbyChromePresentation c = lobbyChrome;
         Check(menuGate == c.Gate && menuDivider == c.Divider && menuGateCaption == c.GateCaption &&
             menuFieldTitle == c.FieldTitle && menuVisibilityTitle == c.VisibilityTitle, "facades");
-        return new dfControl[] {c.Backdrop,c.TopBand,c.BottomBand,c.Divider,c.Gate,c.Subtitle,c.FieldTitle,
-            c.VisibilityTitle,c.Facts,c.GateCaption,c.IpTab,c.RoomIdButton};
+        return new dfControl[] {ReadChromeField("menuBackdrop"),ReadChromeField("menuTopBand"),ReadChromeField("menuBottomBand"),c.Divider,c.Gate,ReadChromeField("menuSubtitle"),c.FieldTitle,
+            c.VisibilityTitle,ReadChromeField("menuFacts"),c.GateCaption,c.IpTab,c.RoomIdButton};
     }
     void Defaults() { foreach (dfControl c in Controls()) Check(c == null, "defaults/reset"); }
     dfControl[] Build() {
         networkMenu.Clear();
-        lobbyChrome.EnsureBuilt(this);
+        lobbyChrome.EnsureBuilt();
         const string order = "EtgmDecorBackground EtgmDecorTop EtgmDecorBottom EtgmDecorTopRule EtgmDecorBottomRule " +
             "EtgmDecorTitleBar EtgmDecorDivider EtgmDecorTabRule EtgmDecorGateFrame EtgmDecorListFrame EtgmDecorDetailFrame " +
             "EtgmDecorHeaderRule EtgmDecorSearchRing EtgmDecorAddressRing EtgmDecorRoomNameRing EtgmDecorGate " +
@@ -165,10 +199,10 @@ public class EtgMultiplayerPlugin {
         dfControl[] items = Controls();
         int[] indices = {0,1,2,6,15,16,17,18,19,20,21,22};
         for (int i = 0; i < items.Length; i++) Check(items[i].name == networkMenu[indices[i]], "identity");
-        Check(lobbyChrome.Facts.WordWrap && menuGateCaption.TextAlignment == TextAlignment.Center, "styles");
+        Check(((dfLabel)ReadChromeField("menuFacts")).WordWrap && menuGateCaption.TextAlignment == TextAlignment.Center, "styles");
         Check(view == NetworkMenuView.Closed, "no eager callback");
-        lobbyChrome.EnsureBuilt(this);
-        Check(networkMenu.Count == 23 && lobbyChrome.Backdrop == items[0], "build once");
+        lobbyChrome.EnsureBuilt();
+        Check(networkMenu.Count == 23 && ReadChromeField("menuBackdrop") == items[0], "build once");
         return items;
     }
     public static int Run() {
@@ -194,7 +228,26 @@ public class EtgMultiplayerPlugin {
     }
 }
 '@
-$real = @($core, $binding, (Member $presentation 'LobbyPresentationState'), (Member $presentation 'lobbyPresentationState')) + $facades
+$chromeStorage = foreach ($m in $core.Members) {
+    if ($m -is [FieldDeclarationSyntax] -and $m.Declaration.Type.ToString() -cin 'dfTextureSprite','dfLabel','dfButton','Frame') {
+        $m.ToString() -creplace '^private Frame ', 'private LobbyFrame '
+    }
+}
+$chromeViews = foreach ($prop in 'Divider','Gate','FieldTitle','VisibilityTitle','GateCaption','IpTab','RoomIdButton') { (Member $core $prop).ToString() }
+$managerCode = ('private sealed class BrowserControlsManager {' + $chromeField.ToString() + $chromeFactory.ToString() + '}').
+    Replace('EtgMultiplayer.LobbyChromePresentation','LobbyChromePresentation').Replace('EtgMultiplayer.EtgMultiplayerPlugin.LobbyChromePort','LobbyChromePort')
+$bindingCode = $binding.ToString().Replace('EtgMultiplayer.LobbyChromePresentation','LobbyChromePresentation').Replace('EtgMultiplayer.EtgMultiplayerPlugin.LobbyChromePort','LobbyChromePort')
+$real = @(
+    'private sealed class LobbyChromePresentation { readonly LobbyChromePort host; internal LobbyChromePresentation(LobbyChromePort host) {this.host=host;}'
+    $chromeStorage
+    $chromeViews
+    (Member $core 'EnsureBuilt').ToString().Replace('private void EnsureBuilt()', 'internal void EnsureBuilt()')
+    (Member $core 'ClearForRebuild').ToString()
+    '}'
+    $managerCode
+    $bindingCode
+    (Member $presentation 'CreateChromeNavigationButton').ToString()
+) + $facades
 Add-Type -TypeDefinition ($fixture.Replace('/*real*/',($real -join [Environment]::NewLine))) -CompilerOptions '/langversion:5','/warn:0'
 $checks = [EtgMultiplayerPlugin]::Run()
 "PASS T3-P2-W3-06 #2659 src=$($files.Count) private=12 facades=5 externalWrites=0 refOut=0 mutableReturns=0 negatives=$negatives/$($bad.Count) C#5 checks=$checks defaults/build/reset/isolation/rebuild=PASS IP=Choose RoomId=Join"

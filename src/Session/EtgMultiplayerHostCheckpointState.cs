@@ -9,140 +9,100 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    using FloorDescriptor = EtgMultiplayer.EtgMultiplayerPlugin.FloorDescriptor;
+    using CheckpointNativeContext = EtgMultiplayer.EtgMultiplayerPlugin.CheckpointNativeContext;
+
+    internal sealed class HostCheckpointCodecAndState
     {
-        internal static CompatPickupWireMap CurrentRecoveryPickupMap()
-        {
-            return Instance == null ? null : Instance.pickupWireMap;
-        }
-
-        internal static void RequirePickupReference(bool valid, string message)
-        {
-            RequireRecovery(valid, message);
-        }
-
-        internal static byte RecoveryPickupKind(PickupObject item)
-        {
-            return EquipmentKind(item);
-        }
-
         private readonly RunFloorDifficultySelectionCore runFloorDifficulty = new RunFloorDifficultySelectionCore();
-        private RunDifficultyRules lockedRunDifficultyRules { get { return runFloorDifficulty.LockedRun; } }
-        private RunDifficultyRules activeFloorDifficultyRules { get { return runFloorDifficulty.ActiveFloor; } }
-        private bool hasLockedFloorDifficulty { get { return runFloorDifficulty.HasLockedFloor; } }
-        private bool hasPendingFloorDifficulty { get { return runFloorDifficulty.HasPendingFloor; } }
-        private uint pendingFloorDiffEpoch { get { return runFloorDifficulty.PendingEpoch; } }
-        private uint pendingFloorDiffGen { get { return runFloorDifficulty.PendingGeneration; } }
+        internal RunFloorDifficultySelectionCore RunFloorDifficulty { get { return runFloorDifficulty; } }
 
-        internal RunDifficultyRules GetLockedRunDifficultyRules() { return lockedRunDifficultyRules; }
-        internal RunDifficultyRules GetActiveFloorDifficultyRules() { return activeFloorDifficultyRules; }
-        internal int GetActiveFloorPlayerCount() { return System.Math.Max(1, (int)activeFloorDifficultyRules.ActiveFloorPlayerCount); }
-
-        private int CountAuthoritativeFloorParticipants()
+        internal void LockRun(int count, RunDifficultyRules rules) { runFloorDifficulty.LockOnRunStart(count, rules); }
+        internal void ClearPendingFloor() { runFloorDifficulty.ClearPendingFloor(); }
+        internal void RestoreContinuation(RunDifficultyRules rules, bool migrated) { runFloorDifficulty.RestoreContinuation(rules, migrated); }
+        internal void ResetRun() { runFloorDifficulty.Reset(); }
+        internal bool TrySelectFloor(uint epoch, uint generation, out RunDifficultyRules rules)
         {
-            // The reservation mask includes the host and deduplicates assigned participant slots.
-            return FoyerLobbyRules.Count(LobbySeatReservationMask());
+            return RunFloorDifficultySelection.TrySelectWithoutRoster(runFloorDifficulty, epoch, generation, out rules);
+        }
+        internal RunDifficultyRules FreezeFloor(uint epoch, uint generation, int count)
+        {
+            return runFloorDifficulty.FreezeCandidate(epoch, generation, count);
+        }
+        internal void ApplyAuthoritativeFloor(RunDifficultyRules rules, FloorDescriptor floor)
+        {
+            runFloorDifficulty.ApplyAuthoritativeFloor(rules, !runFloorDifficulty.HasLockedFloor);
+            runFloorDifficulty.LockFloorKey(floor.epoch, (uint)floor.generation);
         }
 
-        private void LockRunDifficultyOnSessionStart(int startingMemberCount)
+        internal interface IPlayer
         {
-            LockRunDifficultyOnSessionStart(startingMemberCount,
-                gunslingerRelayStarting ? gunslingerRelayRules : lobbyDifficulty);
+            System.Guid identity { get; set; }
+            byte slot { get; set; }
+            SaveManager.SaveSlot nativeSaveSlot { get; set; }
+            GameStats sessionStats { get; set; }
+            GameStats savedStats { get; set; }
+            System.Collections.Generic.HashSet<int> synergies { get; }
+            bool HasVitals { get; }
+            byte[] EncodeInventory(RecoveryPickupRefs refs);
+            byte[] EncodeVitals(RecoveryPickupRefs refs, out string equipment);
+            void WriteNativeTail(BinaryWriter writer, RecoveryPickupRefs refs);
+            void WriteRecoveryTail(BinaryWriter writer, RecoveryPickupRefs refs);
+            void ReadNativeTail(BinaryReader reader, RecoveryPickupRefs refs);
+            void ReadRecoveryTail(BinaryReader reader, RecoveryPickupRefs refs);
         }
 
-        private void LockRunDifficultyOnSessionStart(int startingMemberCount, RunDifficultyRules rules)
+        internal interface IHost
         {
-            runFloorDifficulty.LockOnRunStart(startingMemberCount, rules);
+            System.Guid id { get; set; }
+            System.Guid host { get; set; }
+            long created { get; set; }
+            uint epoch { get; set; }
+            uint layout { get; set; }
+            int hostSeed { get; set; }
+            bool ended { get; set; }
+            EtgMultiplayerPlugin.FloorDescriptor floor { get; set; }
+            EtgMultiplayerPlugin.CheckpointNativeContext native { get; set; }
+            System.Guid incomeBranch { get; set; }
+            ulong incomeCommit { get; set; }
+            long incomeCumulative { get; set; }
+            SharedKeyCheckpoint sharedKeys { get; set; }
+            byte lobbyRules { get; set; }
+            RunDifficultyRules DifficultyRules { get; set; }
+            bool DifficultyMigratedFromLegacy { get; set; }
+            int PlayerCount { get; }
+            bool HasExpectedOwner { get; }
+            void ValidateTradeJournal();
+            void WriteRosterEntry(int slot, BinaryWriter writer, RecoveryPickupRefs refs, HashSet<Guid> identities, string[] cardText);
+            void ReadRosterEntry(BinaryReader reader, RecoveryPickupRefs refs);
+            void WriteRosterTail(BinaryWriter writer, RecoveryPickupRefs refs, string[] cardText);
+            void ReadRosterTail(BinaryReader reader, RecoveryPickupRefs refs);
         }
 
-        private RunDifficultyRules LockOrGetFloorDifficulty(uint epoch, uint generation)
-        {
-            RunDifficultyRules rules;
-            if (RunFloorDifficultySelection.TrySelectWithoutRoster(runFloorDifficulty, epoch, generation, out rules)) return rules;
-            return runFloorDifficulty.FreezeCandidate(epoch, generation, CountAuthoritativeFloorParticipants());
-        }
+        internal const int MaxCheckpointPlayerBytes = 256 * 1024;
+        private const int MaxPeers = EtgMultiplayerPlugin.MaxPeers;
+        private const int MaxRecoveryBytes = EtgMultiplayerPlugin.CheckpointMaxRecoveryBytes;
+        private const string ResourcefulRatScene = EtgMultiplayerPlugin.CheckpointResourcefulRatScene;
+        private const int RatSolutionBytes = EtgMultiplayerPlugin.CheckpointRatSolutionBytes;
+        private const ushort HostCheckpointFormatVersion = EtgMultiplayerPlugin.CheckpointCurrentFormat;
+        private const ushort HostCheckpointStableFormatVersion = EtgMultiplayerPlugin.CheckpointStableFormat;
 
-        private void ClearPendingFloorDifficulty() { runFloorDifficulty.ClearPendingFloor(); }
+        private static void RequireRecovery(bool valid, string message) { EtgMultiplayerPlugin.RequirePickupReference(valid, message); }
+        private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
 
-        private void ApplyAuthoritativeFloorDifficulty(RunDifficultyRules rules)
-        {
-            runFloorDifficulty.ApplyAuthoritativeFloor(rules, !hasLockedFloorDifficulty);
-            runFloorDifficulty.LockFloorKey(currentFloorDescriptor.epoch, (uint)currentFloorDescriptor.generation);
-        }
-
-        internal void ApplyContinuationRunDifficulty(RunDifficultyRules rules, bool migratedFromLegacy)
-        {
-            runFloorDifficulty.RestoreContinuation(rules, migratedFromLegacy);
-            lobbyReadiness.ResumeRun(rules);
-        }
-
-        internal void ResetRunDifficultyState() { runFloorDifficulty.Reset(); }
-
-        private const int MaxCheckpointPlayerBytes = 256 * 1024;
-        private static readonly FieldInfo NativeSessionStats = typeof(GameStatsManager).GetField(
+        internal static readonly FieldInfo NativeSessionStats = typeof(GameStatsManager).GetField(
             "m_sessionStats", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo NativeSavedStats = typeof(GameStatsManager).GetField(
             "m_savedSessionStats", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo NativeSessionSynergies = typeof(GameStatsManager).GetField(
             "m_sessionSynergies", BindingFlags.Instance | BindingFlags.NonPublic);
 
-        private sealed class CheckpointPlayer
+        internal static void CaptureNativeStats(IPlayer player)
         {
-            public Guid identity;
-            public byte slot;
-            public SaveManager.SaveSlot nativeSaveSlot;
-            public RecoveryInventory inventory;
-            public CrestRecoverySnapshot crest;
-            public GunSoulRecovery gunSoul;
-            public PlayerVitals vitals;
-            public GameStats sessionStats, savedStats;
-            public readonly HashSet<int> synergies = new HashSet<int>();
-            public readonly List<NpcContribution> npcContributions = new List<NpcContribution>();
-            public byte[] npcTransactions = new byte[0];
-            public NpcShopPersonal shop;
-        }
-
-        private sealed class CheckpointNativeContext
-        {
-            public int mode, shortcut;
-            public bool turbo, rainbow;
-            public string injectedFlow = "";
-            public RunData run;
-            public MidGameStaticShopData shop;
-            public GameStats generationStats;
-            public readonly HashSet<GungeonFlags> flags = new HashSet<GungeonFlags>();
-            // P5-9：神龛的跨层/跨局持久块（`ShrineMeta`，字段集与生命周期见该文件头）。
-            // 它随 checkpoint 的不透明 blob 走 —— `IsCompleteCheckpointPacket` 只判表头与分块，
-            // 所以这里加字段需要涨独立的 `HostCheckpointFormat`，不改 income 的 `RecoveryFormat`。
-            // 原始 CheckpointPlayer 布局变化仍需同步公共兼容号。
-            public ShrineMeta shrine;
-        }
-
-        private sealed class HostCheckpoint
-        {
-            public Guid id, host;
-            public long created;
-            public uint epoch, layout;
-            public int hostSeed;
-            public bool ended;
-            public FloorDescriptor floor;
-            public CheckpointNativeContext native;
-            // R3: the income ledger snapshot at checkpoint time.  A continuation
-            // restores it on a *new* branch, so rolled-back income can never be
-            // re-applied on top of the restored world.
-            public Guid incomeBranch;
-            public ulong incomeCommit;
-            public long incomeCumulative;
-            public SharedKeyCheckpoint sharedKeys;
-            public byte[] npcTransactions = new byte[0];
-            public byte lobbyRules = 3;
-            public RunDifficultyRules DifficultyRules = RunDifficultyRules.CreateNormal();
-            public bool DifficultyMigratedFromLegacy;
-            // Runtime-only wire images of this frozen restore; cursors and retry timing belong to each peer.
-            public byte[] restoreRaw, restorePreferred, restoreDigest;
-            public readonly Dictionary<int, CheckpointPlayer> players = new Dictionary<int, CheckpointPlayer>();
-            public readonly Dictionary<int, PlayerRunStats> stats = new Dictionary<int, PlayerRunStats>();
-            public readonly Dictionary<int, CoopLife> lives = new Dictionary<int, CoopLife>();
+            GameStatsManager stats = GameStatsManager.Instance;
+            player.sessionStats = CopyNativeStats((GameStats)NativeSessionStats.GetValue(stats));
+            player.savedStats = CopyNativeStats((GameStats)NativeSavedStats.GetValue(stats));
+            foreach (int synergy in (HashSet<int>)NativeSessionSynergies.GetValue(stats)) player.synergies.Add(synergy);
         }
 
         private static GameStats CopyNativeStats(GameStats stats)
@@ -224,7 +184,7 @@ namespace EtgMultiplayer
             return stats;
         }
 
-        private static void WriteCheckpointString(BinaryWriter writer, string value, int maximum)
+        internal static void WriteCheckpointString(BinaryWriter writer, string value, int maximum)
         {
             RequireRecovery(value != null && value.Length <= maximum, "Invalid checkpoint string.");
             foreach (char c in value)
@@ -233,7 +193,7 @@ namespace EtgMultiplayer
             writer.Write((ushort)bytes.Length); writer.Write(bytes);
         }
 
-        private static string ReadCheckpointString(BinaryReader reader, int maximum)
+        internal static string ReadCheckpointString(BinaryReader reader, int maximum)
         {
             int count = reader.ReadUInt16();
             RequireRecovery(count <= maximum, "Checkpoint string is too long.");
@@ -243,14 +203,14 @@ namespace EtgMultiplayer
             return Encoding.ASCII.GetString(bytes);
         }
 
-        private static bool ReadCheckpointBool(BinaryReader reader)
+        internal static bool ReadCheckpointBool(BinaryReader reader)
         {
             byte value = reader.ReadByte();
             RequireRecovery(value <= 1, "Invalid checkpoint flag.");
             return value == 1;
         }
 
-        private static byte[] ReadCheckpointBytes(BinaryReader reader, int length)
+        internal static byte[] ReadCheckpointBytes(BinaryReader reader, int length)
         {
             RequireRecovery(length >= 0 && length <= MaxRecoveryBytes
                 && length <= reader.BaseStream.Length - reader.BaseStream.Position, "Invalid checkpoint byte count.");
@@ -259,41 +219,22 @@ namespace EtgMultiplayer
             return result;
         }
 
-        private string WriteRecoveryStatsRecord(byte[] bytes, int offset, int slot, PlayerRunStats stats, RecoveryPickupRefs refs)
-        {
-            Func<int, int> storeCardId;
-            string equipment = RecoveryRecordRefs.ProjectStatsEquipment(stats.cardItemsText, refs, out storeCardId);
-            WriteRunStatsRecord(bytes, offset, slot, stats, false, equipment, storeCardId);
-            return equipment;
-        }
-
-        private static PlayerRunStats ReadRecoveryStatsRecord(byte[] bytes, int offset, RecoveryPickupRefs refs)
-        {
-            PlayerRunStats row = ReadRunStatsRecord(bytes, offset);
-            if (row != null) RecoveryRecordRefs.ReadEquipment(ref row.cardItemsText, refs, row.cardItems);
-            return row;
-        }
-
-        private static byte[] EncodeCheckpointPlayer(CheckpointPlayer player, RecoveryPickupRefs refs = null)
+        internal static byte[] EncodeCheckpointPlayer(IPlayer player, RecoveryPickupRefs refs = null)
         {
             RequireRecovery(player != null && player.identity != Guid.Empty && player.slot <= MaxPeers
                 && player.nativeSaveSlot >= SaveManager.SaveSlot.A && player.nativeSaveSlot <= SaveManager.SaveSlot.D
-                && player.vitals != null && player.synergies.Count <= 4096, "Invalid checkpoint participant.");
+                && player.HasVitals && player.synergies.Count <= 4096, "Invalid checkpoint participant.");
             using (MemoryStream stream = new MemoryStream())
             using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
             {
                 // A standalone upload owns its header; a roster entry shares the host checkpoint's catalog.
                 if (refs == null) refs = RecoveryPickupRefs.WriteHeader(writer);
-                byte[] inventory = EncodeRecoveryInventory(player.inventory, refs);
-                ValidateNpcContributionInventory(player.npcContributions, player.identity, player.inventory);
-                ValidateCrestRecovery(player.crest, player.inventory, player.identity, 0, 0);
-                byte[] vitals = new byte[VitalsRecordSize];
-                string equipment = refs.WriteText(player.vitals.equipText);
-                WriteVitalsRecord(vitals, 0, player.slot, player.vitals, equipment);
-                RequireRecovery(ReadRecoveryVitals(vitals, 0, refs) != null, "Invalid checkpoint life counters.");
+                byte[] inventory = player.EncodeInventory(refs);
+                string equipment;
+                byte[] vitals = player.EncodeVitals(refs, out equipment);
                 writer.Write(player.identity.ToByteArray()); writer.Write(player.slot); writer.Write((byte)player.nativeSaveSlot);
                 writer.Write(inventory.Length); writer.Write(inventory); writer.Write(vitals);
-                WriteGunSoulRecovery(writer, player.gunSoul, refs);
+                player.WriteNativeTail(writer, refs);
                 WriteCheckpointStats(writer, player.sessionStats);
                 WriteCheckpointStats(writer, player.savedStats);
                 List<int> synergies = new List<int>(player.synergies);
@@ -304,17 +245,14 @@ namespace EtgMultiplayer
                     RequireRecovery(synergy >= 0 && synergy <= 1000000, "Invalid saved synergy.");
                     writer.Write(synergy);
                 }
-                WriteNpcContributions(writer, player.npcContributions, refs);
-                WriteNpcTradeJournal(writer, player.npcTransactions, refs);
-                WriteNpcShopPersonal(writer, player.shop);
-                WriteCrestRecovery(writer, player.crest);
+                player.WriteRecoveryTail(writer, refs);
                 writer.Write(equipment);
                 RequireRecovery(stream.Length <= MaxCheckpointPlayerBytes, "Checkpoint player is too large.");
                 return stream.ToArray();
             }
         }
 
-        private static CheckpointPlayer DecodeCheckpointPlayer(byte[] payload, RecoveryPickupRefs refs = null)
+        internal static T DecodeCheckpointPlayer<T>(byte[] payload, RecoveryPickupRefs refs) where T : class, IPlayer, new()
         {
             if (payload == null || payload.Length > MaxCheckpointPlayerBytes) return null;
             try
@@ -323,26 +261,16 @@ namespace EtgMultiplayer
                 using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
                 {
                     if (refs == null) refs = RecoveryPickupRefs.ReadHeader(reader);
-                    CheckpointPlayer player = new CheckpointPlayer();
+                    T player = new T();
                     player.identity = new Guid(ReadCheckpointBytes(reader, 16)); player.slot = reader.ReadByte();
                     player.nativeSaveSlot = (SaveManager.SaveSlot)reader.ReadByte();
-                    player.inventory = DecodeRecoveryInventory(ReadCheckpointBytes(reader, reader.ReadInt32()), refs);
-                    RequireRecovery(player.inventory != null, "Invalid checkpoint player inventory.");
-                    byte[] vitals = ReadCheckpointBytes(reader, VitalsRecordSize);
-                    RequireRecovery(vitals[0] == player.slot, "Checkpoint life record has the wrong owner.");
-                    player.vitals = ReadRecoveryVitals(vitals, 0, refs);
-                    RequireRecovery(player.vitals != null, "Invalid checkpoint life counters.");
-                    player.gunSoul = ReadGunSoulRecovery(reader, refs);
+                    player.ReadNativeTail(reader, refs);
                     player.sessionStats = ReadCheckpointStats(reader); player.savedStats = ReadCheckpointStats(reader);
                     int count = reader.ReadUInt16();
                     RequireRecovery(count <= 4096, "Too many saved synergies.");
                     for (int i = 0; i < count; i++)
                         RequireRecovery(player.synergies.Add(reader.ReadInt32()), "Duplicate saved synergy.");
-                    player.npcContributions.AddRange(ReadNpcContributions(reader, refs));
-                    player.npcTransactions = ReadNpcTradeJournal(reader, refs);
-                    if (stream.Position < stream.Length) player.shop = ReadNpcShopPersonal(reader);
-                    player.crest = ReadCrestRecovery(reader);
-                    player.vitals.equipText = ReadRecoveryEquipmentText(reader, player.inventory, refs);
+                    player.ReadRecoveryTail(reader, refs);
                     RequireRecovery(stream.Position == stream.Length, "Unexpected checkpoint player suffix.");
                     EncodeCheckpointPlayer(player, refs);
                     return player;
@@ -353,45 +281,7 @@ namespace EtgMultiplayer
             catch (ArgumentException) { return null; }
         }
 
-        private CheckpointPlayer CaptureCheckpointPlayer(bool newRun)
-        {
-            PlayerController player = GameManager.Instance.PrimaryPlayer;
-            CheckpointPlayer result = new CheckpointPlayer();
-            result.identity = participantId; result.slot = IsClient ? mySlot : (byte)0;
-            result.nativeSaveSlot = SaveManager.CurrentSaveSlot;
-            result.inventory = newRun ? CaptureRecoveryInventory(player)
-                : CaptureCrestRecoveryInventory(player, out result.crest);
-            result.shop = CaptureNpcShopPersonal(player);
-            if (newRun)
-            {
-                result.shop.stealChance = 1f; result.shop.stolen = 0;
-                result.shop.empty = result.shop.thief = false;
-            }
-            if (!newRun)
-            {
-                result.npcContributions.AddRange(CaptureNpcContributions(result.inventory));
-                result.npcTransactions = CaptureLocalNpcTrades();
-            }
-            result.gunSoul = CaptureGunSoulRecovery(player, CaptureGunSoulPersonalSequence());
-            PixelCollider hitbox = player.specRigidbody.HitboxPixelCollider;
-            result.vitals = new PlayerVitals {
-                sequence = Math.Max(1u, newRun ? 1u : localVitals.sequence + 1),
-                health = player.healthHaver.GetCurrentHealth(), maximum = player.healthHaver.GetMaxHealth(),
-                armor = player.healthHaver.Armor, flags = (byte)(!newRun && localDowned ? 1 : 0),
-                damageTaken = newRun ? 0d : localVitals.damageTaken,
-                armorLost = newRun ? 0d : localVitals.armorLost, deaths = newRun ? 0 : localVitals.deaths,
-                hitboxOffset = hitbox.UnitCenter - (Vector2)player.transform.position, hitboxSize = hitbox.UnitDimensions
-            };
-            if (!newRun) localVitals.sequence = result.vitals.sequence;
-            GameStatsManager stats = GameStatsManager.Instance;
-            result.sessionStats = CopyNativeStats((GameStats)NativeSessionStats.GetValue(stats));
-            result.savedStats = CopyNativeStats((GameStats)NativeSavedStats.GetValue(stats));
-            foreach (int synergy in (HashSet<int>)NativeSessionSynergies.GetValue(stats)) result.synergies.Add(synergy);
-            EncodeCheckpointPlayer(result);
-            return result;
-        }
-
-        private static void RestoreCheckpointNativeStats(CheckpointPlayer player)
+        internal static void RestoreCheckpointNativeStats(IPlayer player)
         {
             GameStatsManager stats = GameStatsManager.Instance;
             // Native AssignMidGameSavedSessionStats adds; a retry must replace, never add twice.
@@ -400,7 +290,7 @@ namespace EtgMultiplayer
             NativeSessionSynergies.SetValue(stats, new HashSet<int>(player.synergies));
         }
 
-        private static CheckpointNativeContext CaptureCheckpointNativeContext()
+        internal static CheckpointNativeContext CaptureCheckpointNativeContext()
         {
             GameManager gm = GameManager.Instance;
             GameStatsManager stats = GameStatsManager.Instance;
@@ -418,9 +308,6 @@ namespace EtgMultiplayer
             foreach (TrackedStats key in Enum.GetValues(typeof(TrackedStats)))
                 context.generationStats.SetStat(key, stats.GetPlayerStatValue(key));
             foreach (GungeonFlags flag in stats.m_flags) context.flags.Add(flag);
-            // P5-9：神龛元状态（Beholster 上交掩码 + 各神龛累计次数 + Cleanse 用过的房间）。
-            // 台账是插件实例字段，而本函数是 static（checkpoint 捕获族的既有形状）⇒ 走 `Instance`。
-            context.shrine = Instance != null ? Instance.ShrineMetaForCheckpoint() : new ShrineMeta();
             return context;
         }
 
@@ -560,9 +447,11 @@ namespace EtgMultiplayer
             return keys;
         }
 
-        private static byte[] EncodeHostCheckpoint(HostCheckpoint checkpoint, RecoveryPickupRefs refs = null)
+
+        internal static byte[] EncodeHostCheckpoint(IHost checkpoint, RecoveryPickupRefs refs)
         {
-            ValidateNpcTradeCheckpoint(checkpoint);
+            RequireRecovery(checkpoint != null, "Missing NPC checkpoint authority.");
+            checkpoint.ValidateTradeJournal();
             RequireRecovery(checkpoint != null && checkpoint.id != Guid.Empty && checkpoint.host != Guid.Empty
                 && checkpoint.epoch != 0 && checkpoint.hostSeed >= 0 && checkpoint.created > 0
                 && checkpoint.created <= DateTime.MaxValue.Ticks && checkpoint.floor != null
@@ -571,10 +460,10 @@ namespace EtgMultiplayer
                 && checkpoint.floor.nextIndex >= 0 && checkpoint.floor.nextIndex <= 100
                 && BossRushRoutes.ValidDestination(checkpoint.floor.bossRushMode,
                     checkpoint.floor.nextIndex, checkpoint.floor.scene)
-                && ValidPastRoute(checkpoint.floor)
-                && ValidShortcutRoute(checkpoint.floor)
-                && checkpoint.players.Count >= 1 && checkpoint.players.Count <= MaxPeers + 1
-                && checkpoint.players.ContainsKey(0) && checkpoint.players[0].identity == checkpoint.host,
+                && EtgMultiplayerPlugin.CheckpointValidPastRoute(checkpoint.floor)
+                && EtgMultiplayerPlugin.CheckpointValidShortcutRoute(checkpoint.floor)
+                && checkpoint.PlayerCount >= 1 && checkpoint.PlayerCount <= MaxPeers + 1
+                && checkpoint.HasExpectedOwner,
                 "Invalid host checkpoint header.");
             HashSet<Guid> identities = new HashSet<Guid>();
             using (MemoryStream stream = new MemoryStream())
@@ -611,50 +500,15 @@ namespace EtgMultiplayer
                         RequireRecovery(char.IsLetterOrDigit(c) || c == '_', "Invalid checkpoint destination.");
                 }
                 RequireRecovery(checkpoint.floor.scene != ResourcefulRatScene
-                    || ValidRatSolution(checkpoint.floor.ratSolution), "Missing resourceful rat solution.");
+                    || EtgMultiplayerPlugin.CheckpointValidRatSolution(checkpoint.floor.ratSolution), "Missing resourceful rat solution.");
                 if (checkpoint.floor.scene == ResourcefulRatScene)
                     writer.Write(checkpoint.floor.ratSolution);
                 WriteCheckpointNativeContext(writer, checkpoint.native);
-                writer.Write((byte)checkpoint.players.Count);
+                writer.Write((byte)checkpoint.PlayerCount);
                 string[] cardText = refs.Stamped ? new string[MaxPeers + 1] : null;
                 for (int slot = 0; slot <= MaxPeers; slot++)
-                {
-                    CheckpointPlayer player;
-                    if (!checkpoint.players.TryGetValue(slot, out player)) continue;
-                    RequireRecovery(player.slot == slot && identities.Add(player.identity)
-                        && checkpoint.stats.ContainsKey(slot) && checkpoint.stats[slot] != null
-                        && checkpoint.lives.ContainsKey(slot) && checkpoint.lives[slot] != null,
-                        "Inconsistent checkpoint roster.");
-                    ValidateNpcCheckpoint(player, checkpoint.epoch, checkpoint.floor.generation);
-                    if (player.crest != null)
-                        foreach (CrestOfferingFrame frame in player.crest.transactions)
-                            RequireRecovery(frame.epoch == checkpoint.epoch && frame.floor <= checkpoint.floor.generation,
-                                "Crest transaction does not belong to the checkpoint world.");
-                    byte[] bytes = EncodeCheckpointPlayer(player, refs);
-                    writer.Write(bytes.Length); writer.Write(bytes);
-                    // 记录宽度跟着 `StatsRecordSize` 走：§11.89 把统计记录从 32 加到 36 之后，
-                    // 这里写死的 `new byte[32]` 会让 `WriteRunStatsRecord` 直接抛
-                    // "Destination array was not long enough"（实测 `r1-20260918-033504-517`：
-                    // lifecycle 场景每次冻结结算都抛，四端 `infra=INVALID`）。
-                    byte[] stats = new byte[StatsRecordSize];
-                    string projected = Instance.WriteRecoveryStatsRecord(stats, 0, slot, checkpoint.stats[slot], refs);
-                    if (cardText != null) cardText[slot] = projected;
-                    RequireRecovery(ReadRecoveryStatsRecord(stats, 0, refs) != null, "Invalid cooperative statistics.");
-                    writer.Write(stats);
-                    CoopLife life = checkpoint.lives[slot];
-                    RequireRecovery(life.identity == player.identity && life.deaths >= 0 && life.revivedDeaths >= 0
-                        && life.revivedDeaths <= life.deaths && life.reviveFloor >= 0
-                        && life.reviveFloor <= checkpoint.floor.generation, "Invalid cooperative life checkpoint.");
-                    writer.Write(life.deaths); writer.Write(life.revivedDeaths); writer.Write(life.reviveFloor);
-                    writer.Write(life.downed);
-                }
-                WriteNpcTradeJournal(writer, checkpoint.npcTransactions, refs);
-                writer.Write((byte)checkpoint.stats.Count);
-                foreach (var entry in checkpoint.stats)
-                {
-                    writer.Write((byte)entry.Key);
-                    writer.Write(cardText == null ? entry.Value.cardItemsText ?? "" : cardText[entry.Key]);
-                }
+                    checkpoint.WriteRosterEntry(slot, writer, refs, identities, cardText);
+                checkpoint.WriteRosterTail(writer, refs, cardText);
                 if (!string.IsNullOrEmpty(checkpoint.floor.customFloorKey))
                 {
                     writer.Write(0x314B4643u); // "CFK1"
@@ -672,13 +526,8 @@ namespace EtgMultiplayer
             }
         }
 
-        // Raw 0x0E transfers always use the current layout. Only a versioned disk file can migrate.
-        private static HostCheckpoint DecodeHostCheckpoint(byte[] payload)
-        {
-            return DecodeHostCheckpointBody(payload, HostCheckpointFormatVersion);
-        }
 
-        private static HostCheckpoint DecodeHostCheckpointBody(byte[] payload, ushort version)
+        internal static T DecodeHostCheckpointBody<T>(byte[] payload, ushort version) where T : class, IHost, new()
         {
             if (payload == null || payload.Length > MaxRecoveryBytes) return null;
             bool legacy = version == 16 || version == 17 || version == 18;
@@ -689,7 +538,7 @@ namespace EtgMultiplayer
                 using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
                 {
                     RecoveryPickupRefs refs = RecoveryPickupRefs.ReadHeader(reader);
-                    HostCheckpoint checkpoint = new HostCheckpoint();
+                    T checkpoint = new T();
                     checkpoint.id = new Guid(ReadCheckpointBytes(reader, 16));
                     checkpoint.host = new Guid(ReadCheckpointBytes(reader, 16));
                     checkpoint.created = reader.ReadInt64(); checkpoint.ended = ReadCheckpointBool(reader);
@@ -711,42 +560,14 @@ namespace EtgMultiplayer
                         checkpoint.floor.ratSolution = reader.ReadBytes(RatSolutionBytes);
                         RequireRecovery(checkpoint.floor.ratSolution.Length == RatSolutionBytes,
                             "Truncated resourceful rat solution.");
-                        RequireRecovery(ValidRatSolution(checkpoint.floor.ratSolution), "Invalid resourceful rat solution.");
+                        RequireRecovery(EtgMultiplayerPlugin.CheckpointValidRatSolution(checkpoint.floor.ratSolution), "Invalid resourceful rat solution.");
                     }
                     checkpoint.native = ReadCheckpointNativeContext(reader);
                     int count = reader.ReadByte();
                     RequireRecovery(count >= 1 && count <= MaxPeers + 1, "Invalid checkpoint roster size.");
                     for (int i = 0; i < count; i++)
-                    {
-                        CheckpointPlayer player = DecodeCheckpointPlayer(ReadCheckpointBytes(reader, reader.ReadInt32()), refs);
-                        RequireRecovery(player != null && !checkpoint.players.ContainsKey(player.slot),
-                            "Invalid or duplicate checkpoint player.");
-                        checkpoint.players.Add(player.slot, player);
-                        byte[] stats = ReadCheckpointBytes(reader, StatsRecordSize);
-                        RequireRecovery(stats[0] == player.slot, "Statistics belong to a different slot.");
-                        checkpoint.stats.Add(player.slot, ReadRecoveryStatsRecord(stats, 0, refs));
-                        checkpoint.lives.Add(player.slot, new CoopLife {
-                            identity = player.identity, deaths = reader.ReadInt32(), revivedDeaths = reader.ReadInt32(),
-                            reviveFloor = reader.ReadInt32(), downed = ReadCheckpointBool(reader)
-                        });
-                    }
-                    checkpoint.npcTransactions = ReadNpcTradeJournal(reader, refs);
-                    if (refs.Stamped || stream.Position < stream.Length)
-                    {
-                        int equipmentCount = reader.ReadByte();
-                        RequireRecovery(equipmentCount == checkpoint.stats.Count, "Invalid checkpoint equipment count.");
-                        var slots = new HashSet<int>();
-                        for (int index = 0; index < equipmentCount; index++)
-                        {
-                            int slot = reader.ReadByte();
-                            RequireRecovery(checkpoint.stats.ContainsKey(slot) && slots.Add(slot),
-                                "Invalid checkpoint equipment owner.");
-                            ApplyCardItemsText(checkpoint.stats[slot], refs.ReadText(reader.ReadString()));
-                        }
-                    }
-                    else
-                        foreach (var entry in checkpoint.stats)
-                            ApplyCardItemsText(entry.Value, checkpoint.players[entry.Key].vitals.equipText);
+                        checkpoint.ReadRosterEntry(reader, refs);
+                    checkpoint.ReadRosterTail(reader, refs);
                     long optionalEnd = stream.Length - (legacy ? 0 : DifficultyContinuationWire.Dif1BlockLength);
                     if (stream.Position < optionalEnd && BitConverter.ToUInt32(payload, (int)stream.Position) == 0x314B4643u)
                     {
@@ -766,15 +587,18 @@ namespace EtgMultiplayer
                     }
                     if (legacy)
                     {
-                        checkpoint.DifficultyRules = DifficultyContinuationWire.CreateLegacyMigratedRules(count, checkpoint.native.rainbow);
-                        checkpoint.DifficultyRules.SetFlag(RunDifficultyRules.FlagTurbo, checkpoint.native.turbo);
+                        RunDifficultyRules migrated = DifficultyContinuationWire.CreateLegacyMigratedRules(count, checkpoint.native.rainbow);
+                        migrated.SetFlag(RunDifficultyRules.FlagTurbo, checkpoint.native.turbo);
+                        checkpoint.DifficultyRules = migrated;
                         checkpoint.DifficultyMigratedFromLegacy = true;
                     }
                     else
                     {
                         string reason;
-                        if (!DifficultyContinuationWire.TryReadDif1Block(reader, out checkpoint.DifficultyRules, out reason))
+                        RunDifficultyRules decoded;
+                        if (!DifficultyContinuationWire.TryReadDif1Block(reader, out decoded, out reason))
                             return null;
+                        checkpoint.DifficultyRules = decoded;
                     }
                     checkpoint.floor.difficultyRules = checkpoint.DifficultyRules;
                     checkpoint.floor.rainbow = checkpoint.native.rainbow = checkpoint.DifficultyRules.HasFlag(RunDifficultyRules.FlagRainbow);
@@ -788,6 +612,7 @@ namespace EtgMultiplayer
             catch (IOException) { return null; }
             catch (ArgumentException) { return null; }
         }
+
 
         private sealed class LayoutRoomText : IComparable<LayoutRoomText>, IComparable
         {
@@ -835,7 +660,7 @@ namespace EtgMultiplayer
         private static LayoutRoomText[] layoutRoomTexts = new LayoutRoomText[0];
         private static byte[] layoutRoomBytes = new byte[0];
 
-        private static uint CheckpointLayoutHash()
+        internal static uint CheckpointLayoutHash()
         {
             List<RoomHandler> rooms = GameManager.Instance.Dungeon.data.rooms;
             if (layoutRoomTexts.Length < rooms.Count)

@@ -73,7 +73,7 @@ $netAlias = @($capUnit.Usings | Where-Object { $_.Alias -and $_.Alias.Name.Ident
 if ($netAlias.Count -ne 1 -or $loop.Modifiers.ToString() -cne 'internal static' -or
     $record.Modifiers.ToString() -cne 'internal abstract') { throw 'Missing standalone capture loop record or projectile alias' }
 $cap = TypeNode (Read-Source ($enemy+'EtgMultiplayerHelicopterSnow.cs')) 'EtgMultiplayerPlugin'
-$visual = TypeNode (Read-Source $visualPath) 'EtgMultiplayerPlugin'
+$visual = TypeNode (Read-Source 'src/Presentation/EtgMultiplayerWeaponNativeVfx.cs') 'EtgMultiplayerPlugin'
 $common = @(Members $cap $capNames) + @((Node $visual 'PublishMineFlayerTrailCapture').ToString())
 $publish = Node (TypeNode (Read-Source 'src/Networking/EtgMultiplayerMineFlayerTrailTransport.cs') 'MineFlayerTrailTransport') 'Publish'
 $sampler = TypeNode (Read-Source ($enemy+'EtgMultiplayerMineFlayerTrailSampler.cs')) 'MineFlayerTrailSampler'

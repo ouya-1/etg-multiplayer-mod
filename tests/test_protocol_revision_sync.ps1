@@ -29,6 +29,7 @@ $sourceRoot = if ($SourceDirectory) { (Resolve-Path -LiteralPath $SourceDirector
 $testsRoot = if ($TestsDirectory) { (Resolve-Path -LiteralPath $TestsDirectory).Path } else { Join-Path $project 'tests' }
 $protocolPath = Join-Path $sourceRoot 'Networking/EtgMultiplayerProtocol.cs'
 $identityPath = Join-Path $sourceRoot 'Session/EtgMultiplayerIdentity.cs'
+$identityHostPath = Join-Path $sourceRoot 'Session/EtgMultiplayerSessionAuthorityAccess.cs'
 $ownedRunnerPath = Join-Path $testsRoot 'test_owned_presentation.ps1'
 $ownedFixturePath = Join-Path $testsRoot 'OwnedPresentationTests.cs'
 $r13FixturePath = Join-Path $testsRoot 'R13ContractTests.cs'
@@ -67,9 +68,12 @@ Add-Result 'C1' ($compatDecls.Count -eq 1 -and $compatibility -gt $revision) ('c
 
 # ---- V2 Identity 别名 ---------------------------------------------------------------
 $identityText = Read-Text $identityPath
-$aliasPattern = 'private const byte ProtocolRevision = WireProtocol\.Revision;'
+$identityHostText = Read-Text $identityHostPath
+$aliasPattern = '(?m)^\s*internal const byte ProtocolRevision = WireProtocol\.Revision;\s*$'
+$hostAliasPattern = '(?m)^\s*private const byte ProtocolRevision = EtgMultiplayer\.ParticipantIdentityFlow\.ProtocolRevision;\s*$'
 $aliasCount = ([regex]::Matches($identityText, $aliasPattern)).Count
-Add-Result 'V2' ($aliasCount -eq 1) ('identity=' + $identityPath + ' aliases=' + $aliasCount)
+$hostAliasCount = ([regex]::Matches($identityHostText, $hostAliasPattern)).Count
+Add-Result 'V2' ($aliasCount -eq 1 -and $hostAliasCount -eq 1) ('identity=' + $identityPath + ' aliases=' + $aliasCount + ' host=' + $identityHostPath + ' hostAliases=' + $hostAliasCount)
 
 # ---- V3 owned runner 动态化 ---------------------------------------------------------
 $ownedRunner = Read-Text $ownedRunnerPath

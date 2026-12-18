@@ -654,5 +654,192 @@ namespace EtgMultiplayer
             return plugin.sessionStarted && plugin.foyerRushFrozen && plugin.lobbyLoadMembers != 0
                 && plugin.FoyerRushAssemblyMask() == plugin.lobbyLoadMembers;
         }
+
+        #region Steam directory host ports
+        private readonly EtgMultiplayer.SteamDirectoryCoordinator steamDirectory;
+        private const byte RejectReasonRemoved = EtgMultiplayer.SteamDirectoryCoordinator.RejectReasonRemoved;
+        private const float SteamMembershipRefreshSeconds = EtgMultiplayer.SteamDirectoryCoordinator.SteamMembershipRefreshSeconds;
+        private System.Guid admissionAttemptId { get { return sessionAdmission.AdmissionAttemptId; } }
+
+        // CacheCensusReporter reads these exact fields (including the nested holder type).
+        // They are readonly views of the service's original collections, not copies.
+        private readonly Dictionary<Guid, PendingLobbyRemoval> pendingLobbyRemovals;
+        private readonly List<SteamRoomListing> directoryRooms;
+        private readonly Dictionary<ulong, string> steamMembershipSnapshot;
+        private readonly List<ulong> steamMembershipOrder;
+        private readonly List<string> steamMembershipNames;
+        private readonly SteamDirectoryTailState steamDirectoryTailState;
+
+        public EtgMultiplayerPlugin()
+        {
+            steamDirectory = new EtgMultiplayer.SteamDirectoryCoordinator(new SteamDirectoryHost(this));
+            pendingLobbyRemovals = steamDirectory.pendingLobbyRemovals;
+            directoryRooms = steamDirectory.directoryRooms;
+            steamMembershipSnapshot = steamDirectory.steamMembershipSnapshot;
+            steamMembershipOrder = steamDirectory.steamMembershipOrder;
+            steamMembershipNames = steamDirectory.steamMembershipNames;
+            steamDirectoryTailState = steamDirectory.steamDirectoryTailState;
+        }
+
+        internal sealed class PendingLobbyRemoval
+        {
+            public PeerHandle handle;
+            public Guid attempt;
+            public string steamId;
+            public byte[] packet;
+            public float nextSendAt, expiresAt;
+        }
+
+        internal sealed class SteamDirectoryTailState
+        {
+            internal Steamworks.CallResult<Steamworks.LobbyMatchList_t> directoryQuery;
+            internal Steamworks.Callback<Steamworks.LobbyDataUpdate_t> directoryDataUpdate;
+            internal readonly HashSet<ulong> directoryPending = new HashSet<ulong>();
+            internal readonly List<SteamRoomListing> directoryIncoming = new List<SteamRoomListing>();
+            internal float directoryMarkerAt;
+            internal int directoryGeneration;
+            internal float directoryDeadline, directoryNextClick;
+            internal float directoryJoinDeadline;
+            internal int directoryFailureCount;
+        }
+
+        internal struct SteamDirectoryHost
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal SteamDirectoryHost(EtgMultiplayerPlugin owner) { this.owner = owner; }
+
+            internal bool Hosting { get { return owner.hosting; } }
+            internal bool Client { get { return owner.IsClient; } }
+            internal byte Kick { get { return MsgLobbyKick; } }
+            internal byte Hello { get { return MsgHello; } }
+            internal byte Reject { get { return MsgReject; } }
+            internal byte Leave { get { return MsgLeaveSession; } }
+            internal byte Protocol { get { return ProtocolRevision; } }
+            internal uint Epoch { get { return owner.lobbyEpoch; } }
+            internal Guid Attempt { get { return owner.admissionAttemptId; } }
+            internal PeerHandle ManualPeer { get { return owner.manualPeer; } }
+            internal void WriteRemovalHeader(byte[] packet, byte opcode, byte reason)
+            { WritePacketHeader(packet, opcode, 0, UnityEngine.Vector3.zero, reason, 0, 0); }
+            internal bool IsSteamPeer(PeerHandle handle) { return owner.IsSteamPeerHandle(handle); }
+            internal string PeerSteamId(PeerHandle handle) { return owner.SteamIdOfPeer(handle); }
+            internal void Send(byte[] packet, PeerHandle handle) { owner.SendTo(packet, handle); }
+            internal void Forget(string id) { owner.ForgetSteamPeerRecord(id); }
+            internal Guid ReadId(byte[] packet, int offset) { return ReadParticipantId(packet, offset); }
+            internal bool CompletePacket(byte[] packet, int offset, int length) { return IsCompletePacket(packet, offset, length); }
+            internal void ReleaseProtection() { owner.ReleaseRecoveryProtection(); }
+            internal void ResetSession() { owner.ResetLocalSessionState(); }
+            internal void Teardown(string reason) { owner.SteamSessionTeardown(reason); }
+            internal void LinkError(string message) { owner.connectionState.SetLinkError(message); }
+            internal void ReopenMenuAfterLeave() { owner.sessionAdmission.RequestMenuReopenAfterLeave(); }
+            internal void Log(string message) { owner.LogBoth(message); }
+
+            internal SteamLobbySession Lobby { get { return owner.steamLobby; } }
+            internal Steamworks.CSteamID LobbyId { get { return owner.steamLobbyId; } }
+            internal bool HasLobby { get { return owner.SteamHasLobby; } }
+            internal bool Removed(string id) { return owner.lobbyRemovedSteamIds.Contains(id); }
+            internal bool IsHostSide() { return owner.SteamIsHostSide(); }
+            internal bool Started { get { return owner.sessionStarted; } }
+            internal bool Returning { get { return owner.lobbyReturning; } }
+            internal byte Stage { get { return owner.lobbyStage; } }
+            internal bool AllowMidRunJoin { get { return owner.allowMidRunJoin; } }
+            internal bool AllowJoinHere() { return owner.MidRunJoinAllowedInCurrentScene(); }
+            internal int OccupiedSeats() { return owner.OccupiedRunSeats(); }
+            internal bool EntryCommitted { get { return owner.teamEntryCommitted; } }
+            internal byte Difficulty() { return owner.GetAuthoritativeLobbyDifficultyPresetCode(); }
+            internal ushort RecoveryFormat { get { return EtgMultiplayerPlugin.RecoveryFormat; } }
+            internal uint Content() { return owner.LocalContentFingerprint(); }
+            internal string OwnId() { return OwnSteamId(); }
+            internal string BridgeRoot() { return SteamSocketsBridgeRoot(); }
+            internal SteamRoomDispositionCore Disposition { get { return owner.steamRoomDisposition; } }
+            internal void ClearPresence() { owner.steamRoomPresence.Clear(); }
+            internal void RefreshRoster() { owner.RefreshSteamRoster(); }
+            internal void Notice(string text, float seconds) { owner.SetSteamNotice(text, seconds); }
+            internal string Text(string english, string chinese) { return MenuText(english, chinese); }
+            internal void Install() { owner.InstallSteamBridge(); }
+            internal string Availability() { return owner.SteamAvailabilityDetail(); }
+            internal bool Join(string id) { return owner.BeginSteamJoinLobby(id); }
+            internal void DirectoryJoinAccepted(string id)
+            {
+                owner.networkMenuJoinView.SteamJoinAccepted(id);
+                owner.networkMenuJoinView.MarkDirectoryOrigin();
+                owner.joinClock.BeginAttempt(UnityEngine.Time.unscaledTime);
+                owner.SetNetworkMenuView(NetworkMenuView.Connecting);
+            }
+        }
+
+        private string steamRoomName { get { return steamDirectory.SteamRoomName; } set { steamDirectory.SteamRoomName = value; } }
+        private EtgMultiplayer.SteamRoomVisibility steamRoomVisibility { get { return steamDirectory.RoomVisibility; } }
+        private string directoryError { get { return steamDirectory.DirectoryError; } }
+        private string directoryJoinTarget { get { return steamDirectory.DirectoryJoinTarget; } }
+        private float directoryCompletedAt { get { return steamDirectory.DirectoryCompletedAt; } }
+        private string directoryCompletedClock { get { return steamDirectory.DirectoryCompletedClock; } }
+        private uint directoryRevision { get { return steamDirectory.DirectoryRevision; } }
+        private bool directoryStale { get { return steamDirectory.DirectoryStale; } }
+        private bool steamRoomPublicationPending { get { return steamDirectory.SteamRoomPublicationPending; } }
+        private bool directoryBusy { get { return steamDirectory.DirectoryBusy; } }
+        private bool directoryFriends { get { return steamDirectory.DirectoryFriends; } set { steamDirectory.DirectoryFriends = value; } }
+        private bool directoryOnlyJoinable { get { return steamDirectory.DirectoryOnlyJoinable; } set { steamDirectory.DirectoryOnlyJoinable = value; } }
+        private bool directoryOnlyCompatible { get { return steamDirectory.DirectoryOnlyCompatible; } set { steamDirectory.DirectoryOnlyCompatible = value; } }
+        private bool directoryNearby { get { return steamDirectory.DirectoryNearby; } set { steamDirectory.DirectoryNearby = value; } }
+        private EtgMultiplayer.SteamRoomDirectoryVisibilityCore steamDirectoryVisibility { get { return steamDirectory.steamDirectoryVisibility; } }
+        private EtgMultiplayer.SteamDirectoryLocations directoryLocations { get { return steamDirectory.directoryLocations; } }
+
+        private void QueueLobbyRemoval(System.Guid identity, System.Guid attempt, EtgMultiplayer.PeerHandle handle, int slot, bool rejection)
+        { steamDirectory.QueueLobbyRemoval(identity, attempt, handle, slot, rejection); }
+        private bool SteamRemovalPending(string sender)
+        { return steamDirectory.SteamRemovalPending(sender); }
+        private bool HasPendingLobbyRemovalForHandle(EtgMultiplayer.PeerHandle handle)
+        { return steamDirectory.HasPendingLobbyRemovalForHandle(handle); }
+        private void FinishLobbyRemoval(System.Guid identity)
+        { steamDirectory.FinishLobbyRemoval(identity); }
+        private void ClearLobbyRemovals()
+        { steamDirectory.ClearLobbyRemovals(); }
+        private void TickLobbyRemovals()
+        { steamDirectory.TickLobbyRemovals(); }
+        private bool HandleRemovedPeerPacket(byte[] packet, EtgMultiplayer.PeerHandle from, int offset = 0)
+        { return steamDirectory.HandleRemovedPeerPacket(packet, from, offset); }
+        private void AcceptLobbyRemoval(byte[] packet)
+        { steamDirectory.AcceptLobbyRemoval(packet); }
+        private bool RefreshSteamMembership(ulong departed = 0UL)
+        { return steamDirectory.RefreshSteamMembership(departed); }
+        private bool IsActualSteamMember(string id)
+        { return steamDirectory.IsActualSteamMember(id); }
+        private static bool IsActualSteamMember(Steamworks.CSteamID lobby, string id)
+        { return EtgMultiplayer.SteamDirectoryCoordinator.IsActualSteamMember(lobby, id); }
+        private bool IsExpectedSteamMember(string id)
+        { return steamDirectory.IsExpectedSteamMember(id); }
+        private bool BindSteamParticipant(EtgMultiplayer.PeerHandle handle, System.Guid identity, int slot)
+        { return steamDirectory.BindSteamParticipant(handle, identity, slot); }
+        private bool IsSteamControlPeer(string id)
+        { return steamDirectory.IsSteamControlPeer(id); }
+        private bool SteamPacketAuthorized(ulong member, byte[] packet, int offset, int count)
+        { return steamDirectory.SteamPacketAuthorized(member, packet, offset, count); }
+        private void ReleaseSteamParticipant(System.Guid identity)
+        { steamDirectory.ReleaseSteamParticipant(identity); }
+        private void TickSteamRoomPublication()
+        { steamDirectory.TickSteamRoomPublication(); }
+        private void ReleaseStaleSteamLobby(ulong value)
+        { steamDirectory.ReleaseStaleSteamLobby(value); }
+        private bool PublishSteamDiscovery(string phase)
+        { return steamDirectory.PublishSteamDiscovery(phase); }
+        private bool SetSteamRoomJoinable(bool joinable, string phase)
+        { return steamDirectory.SetSteamRoomJoinable(joinable, phase); }
+        private bool ChangeSteamVisibility(EtgMultiplayer.SteamRoomVisibility next)
+        { return steamDirectory.ChangeSteamVisibility(next); }
+        private bool SteamVisibilityChangeAvailable()
+        { return steamDirectory.SteamVisibilityChangeAvailable(); }
+        private bool ValidateSteamRoomAuthority(Steamworks.CSteamID lobby, string text, out bool recovering)
+        { return steamDirectory.ValidateSteamRoomAuthority(lobby, text, out recovering); }
+        private void RequestSteamDirectory(bool force)
+        { steamDirectory.RequestSteamDirectory(force); }
+        private void JoinDirectoryRoom(string id)
+        { steamDirectory.JoinDirectoryRoom(id); }
+        private void TickSteamDirectory()
+        { steamDirectory.TickSteamDirectory(); }
+        private void CancelSteamDirectory()
+        { steamDirectory.CancelSteamDirectory(); }
+        private void ClearSteamParticipantBindings()
+        { steamDirectory.ClearSteamParticipantBindings(); }
+        #endregion
     }
 }

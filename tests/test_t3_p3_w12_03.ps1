@@ -10,7 +10,7 @@ $adapterPath = "$src/Gameplay/Combat/EtgMultiplayerBossRevival.cs"
 $index = New-TestInputIndex -SourceFiles @($health,$adapterPath,
     "$src/Gameplay/Combat/EtgMultiplayerModEnemyLifecycle.cs",
     "$src/Networking/EtgMultiplayerEnemyHealthWire.cs","$src/Networking/EtgMultiplayerProjectileWire.cs",
-    "$src/Networking/EtgMultiplayerProtocol.cs","$src/Session/EtgMultiplayerIdentity.cs")
+    "$src/Networking/EtgMultiplayerProtocol.cs","$src/Session/EtgMultiplayerIdentity.cs","$src/Session/EtgMultiplayerSessionAuthorityAccess.cs")
 function Source([string]$id) { (Get-TestMember -Index $index -Id $id).Source }
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $domain = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EnemyHealthReplication'
@@ -248,7 +248,9 @@ $driver = @'
     }
 '@
 $source = (@($unit.Usings.ToString(), 'using System.Runtime.InteropServices;', $stubs, 'namespace EtgMultiplayer {',
-    'public static class WireProtocol {') + $protocol + @('}', 'internal static class ProjectileWire {') + $projectile +
+    'public static class WireProtocol {') + $protocol + @('}',
+    'internal sealed class ParticipantIdentityFlow {', (Source 'F:EtgMultiplayer.ParticipantIdentityFlow.ProtocolRevision'), '}',
+    'internal static class ProjectileWire {') + $projectile +
     @('}', (Source 'T:EtgMultiplayer.EnemyHealthWire'), $domain.Source, 'public partial class EtgMultiplayerPlugin {',
     (Source "F:$owner.ProtocolRevision"), (Source "M:$owner.IsEnemySampleNewer(System.UInt32,System.UInt32)")) +
     $bridge + @($driver, '}', '}')) -join [Environment]::NewLine

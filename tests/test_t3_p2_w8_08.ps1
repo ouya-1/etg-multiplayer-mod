@@ -85,7 +85,14 @@ foreach($sample in 'this.steamTransport = null;','Drop(out steamSocketsTransport
 }
 try{Scan 'class Other { void M(){ steamBackendTransportSlots.RetireLegacy(this); } }' 'neg.cs';throw 'missed external owner access'}catch{if($_.Exception.Message -notlike 'outside owner access:*'){throw}}
 try{Scan 'class Other { SteamBackendTransportSlotsCore copy = new SteamBackendTransportSlotsCore(); }' 'neg.cs';throw 'missed second holder'}catch{if($_.Exception.Message -notlike 'unexpected Core alias/construction:*'){throw}}
-$expectedReaders=@{'Gameplay/ItemsAndOther/Coop/EtgMultiplayerHostContinuation.cs'=2;'Gameplay/ItemsAndOther/UI/EtgMultiplayerMenu.cs'=4;'Networking/EtgMultiplayerModReceivePump.cs'=4;'Runtime/EtgMultiplayerMod.cs'=2;'Session/EtgMultiplayerReconnect.cs'=3}
+# The receive pump now makes its same four reads through one read-only host port.
+$expectedReaders=@{'Gameplay/ItemsAndOther/Coop/EtgMultiplayerHostContinuation.cs'=2;'Gameplay/ItemsAndOther/UI/EtgMultiplayerMenu.cs'=4;'Networking/EtgMultiplayerChallengeRoomTransport.cs'=1;'Runtime/EtgMultiplayerMod.cs'=2;'Session/EtgMultiplayerReconnect.cs'=3}
+$receiveHost=[CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerChallengeRoomTransport.cs')),$opt).GetRoot()
+$receiveSockets=@($receiveHost.DescendantNodes() | Where-Object {$_ -is [PropertyDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'Sockets' -and $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'EtgMultiplayer.DatagramReceiveFlow.IPort'})
+if($receiveSockets.Count -ne 1 -or ($receiveSockets[0].DescendantTokens().Text -join '') -cne 'SteamSocketsTransportEtgMultiplayer.DatagramReceiveFlow.IPort.Sockets{get{returnsteamSocketsTransport;}}'){throw 'receive sockets read-only forwarding changed'}
+$receivePump=[CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerModReceivePump.cs')),$opt).GetRoot()
+$receiveReads=@($receivePump.DescendantNodes() | Where-Object {$_ -is [MemberAccessExpressionSyntax] -and $_.Name.Identifier.ValueText -ceq 'Sockets' -and $_.Expression.ToString() -ceq 'p'})
+if($receiveReads.Count -ne 4){throw 'receive sockets port reader count changed'}
 if($readers.Count -ne $expectedReaders.Count){throw 'outside reader set changed'}
 foreach($key in $readers.Keys){if($readers[$key] -ne $expectedReaders[$key.Replace('\','/')]){throw "outside reader count changed: $key"}}
 function M($node,$name){$m=@($node.Members | Where-Object {$_.Identifier.ValueText -ceq $name});if($m.Count -ne 1){throw "missing $name"};$m[0]}

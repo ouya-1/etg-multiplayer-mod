@@ -25,7 +25,7 @@ function Source($file,$type,$names) {
 $ns=Unit EtgMultiplayerPacketValidation.cs
 $service=Member $ns PacketValidationDispatcher
 if($ns.Members.Count -ne 1 -or ($service.Modifiers.Text -join ' ') -cne 'internal static'){throw 'Dispatcher must be standalone'}
-$hostSrc=Member (Unit EtgMultiplayerActiveEffectProtocol.cs) EtgMultiplayerPlugin
+$hostSrc=Member (Unit EtgMultiplayerActiveEffectFeedback.cs) EtgMultiplayerPlugin
 $methods=@($service.Members|ForEach-Object {$_.Identifier.ValueText})
 foreach($shim in 'PlayerPacketAccess','ActorPacketAccess','CombatPacketAccess','EconomyPacketAccess','CompletePacketScratch'){[void](Member $hostSrc $shim)}
 # For a concrete integration path use the actual player-domain superhot cases.
@@ -66,6 +66,8 @@ $code=@(
     '}'
     'internal static class WireProtocol {'
     Source EtgMultiplayerProtocol.cs WireProtocol @('Magic','Revision','MaxInnerPayload','DatagramBudget','EnvelopeSize','MsgEnemyHitBatch')
+    '} internal sealed class ParticipantIdentityFlow {'
+    Source EtgMultiplayerIdentity.cs ParticipantIdentityFlow ProtocolRevision
     '} public partial class EtgMultiplayerPlugin {'
     Source EtgMultiplayerEnvironmentRequests.cs EtgMultiplayerPlugin @('PacketEntry','PacketWorld')
     Source EtgMultiplayerMod.cs EtgMultiplayerPlugin @('Magic','PacketSize','IsCompletePacket','MsgRoomSeal')
@@ -74,7 +76,7 @@ $code=@(
     $worldPort=Member (Member (Unit EtgMultiplayerEnvironmentRequests.cs) EtgMultiplayerPlugin) WorldPacketAccess
     foreach($cn in 'PacketSize','MsgRoomSeal','MsgFloorReady'){(Member $worldPort $cn).ToString()}
     '}'
-    Source EtgMultiplayerIdentity.cs EtgMultiplayerPlugin ProtocolRevision
+    Source EtgMultiplayerSessionAuthorityAccess.cs EtgMultiplayerPlugin ProtocolRevision
     Source EtgMultiplayerBosses.cs EtgMultiplayerPlugin BossRecordSize
     Source EtgMultiplayerRooms.cs EtgMultiplayerPlugin RoomRecordSize
     Source EtgMultiplayerCombat.cs EtgMultiplayerPlugin @('StatsRecordSize','StatsMaxRecordsPerPacket','StatsCardSize','StatsSharesSize','StatsMaxShares','StatsShareSize','StatsCardItemsSize','StatsMaxCardItems','StatsCardItemsTextBytes','StatsCardResourceBytes','IsFinite')

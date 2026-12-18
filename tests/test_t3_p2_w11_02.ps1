@@ -40,6 +40,9 @@ public static class W1102Audit {
     Check(!Writing(i),"external runId write/ref/out: "+i.GetLocation().GetLineSpan());readers.Add(file);
    }
    if(n!=Owner)continue;
+   var portView=i.Ancestors().OfType<PropertyDeclarationSyntax>().FirstOrDefault();
+   if(file=="EtgMultiplayerSessionAuthorityAccess.cs"&&Type(i)=="ParticipantIdentityPort"&&portView!=null&&
+      Flat(portView)=="internalEtgMultiplayer.RunIdentityHelloStateCorerunIdentityHello{get{returnowner.runIdentityHello;}}")continue;
    ExpressionSyntax receiver=i;
    var qualifiedOwner=i.Parent as MemberAccessExpressionSyntax;
    if(qualifiedOwner!=null&&qualifiedOwner.Name==i)receiver=qualifiedOwner;
@@ -47,11 +50,16 @@ public static class W1102Audit {
    Check(m!=null&&m.Expression==receiver,"owner escaped/passed/replaced");
    if(m.Name.Identifier.ValueText=="RunId"){
     var p=i.Ancestors().OfType<PropertyDeclarationSyntax>().FirstOrDefault();
-    Check(p!=null&&Flat(p)=="privateGuidrunId{get{returnrunIdentityHello.RunId;}}","getter only");continue;
+    Check(p!=null&&Flat(p)=="privateSystem.GuidrunId{get{returnrunIdentityHello.RunId;}}","getter only");continue;
    }
    var call=m.Parent as InvocationExpressionSyntax;var method=i.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
    Check(call!=null&&call.Expression==m&&method!=null,"mutable or non-command owner access");
-   ops.Add(method.Identifier.ValueText+":"+Flat(call));
+   string command=Flat(call);
+   if(command.StartsWith("port.",StringComparison.Ordinal)){
+    Check(file=="EtgMultiplayerIdentity.cs"&&Type(i)=="ParticipantIdentityFlow"&&method.Identifier.ValueText=="TickParticipantHello","unexpected identity port command");
+    command=command.Replace("port.","");
+   }
+   ops.Add(method.Identifier.ValueText+":"+command);
   }
  }
  static void Ordered(string body,params string[] parts){int at=0;foreach(var s in parts){int n=body.IndexOf(s,at,StringComparison.Ordinal);Check(n>=0,"missing/out of order: "+s);at=n+s.Length;}}
@@ -80,14 +88,22 @@ public static class W1102Audit {
     string n=v.Identifier.ValueText;if(n=="remainingHelloSeconds"||n=="activeGameplayRun"){
      Check(Type(field)==Core&&Flat(field)==("private"+(n=="remainingHelloSeconds"?"float":"Guid")+n+";"),"private raw storage");raw++;
     }
-    if(n==Owner){Check(Flat(field)=="privatereadonly"+Core+Owner+"=new"+Core+"();"&&Type(field)=="EtgMultiplayerPlugin"&&file=="EtgMultiplayerIdentity.cs","owner lifetime and identity location");owners++;pieces.Add(field.ToFullString());}
+    if(n==Owner){Check(Flat(field)=="privatereadonly"+Core+Owner+"=new"+Core+"();"&&Type(field)=="EtgMultiplayerPlugin"&&file=="EtgMultiplayerSessionAuthorityAccess.cs","owner lifetime and identity location");owners++;pieces.Add(field.ToFullString());}
     Check(n!="helloTimer"&&!(n=="runId"&&Type(field)=="EtgMultiplayerPlugin"),"old plugin storage");
    }
    foreach(var p in r.DescendantNodes().OfType<PropertyDeclarationSyntax>().Where(p=>p.Identifier.ValueText=="runId"&&Type(p)=="EtgMultiplayerPlugin")){
-    Check(Flat(p)=="privateGuidrunId{get{returnrunIdentityHello.RunId;}}","run getter");aliases++;pieces.Add(p.ToFullString());
+    Check(Flat(p)=="privateSystem.GuidrunId{get{returnrunIdentityHello.RunId;}}","run getter");aliases++;pieces.Add(p.ToFullString());
    }
    foreach(var m in r.DescendantNodes().OfType<MethodDeclarationSyntax>()){
-    string n=m.Identifier.ValueText;if(n=="TickParticipantHello"||n=="GameplayRunId"){pieces.Add(m.ToFullString());}
+    string n=m.Identifier.ValueText;if(n=="GameplayRunId"){pieces.Add(m.ToFullString());}
+    if(n=="TickParticipantHello"&&Type(m)=="ParticipantIdentityFlow"){
+      body[n]=Flat(m).Replace("port.","").Replace("LocalContentFingerprint(port)","LocalContentFingerprint()");
+      pieces.Add(m.ToFullString().Replace("internal static void TickParticipantHello(EtgMultiplayerPlugin.ParticipantIdentityPort port, float dt)",
+        "private void TickParticipantHello(float dt)").Replace("port.","").Replace("LocalContentFingerprint(port)","LocalContentFingerprint()")
+        .Replace("NoteContentDeferral(port, ","NoteContentDeferral("));
+    }
+    if(n=="TickParticipantHello"&&Type(m)=="EtgMultiplayerPlugin")
+      Check(Flat(m.Body)=="{EtgMultiplayer.ParticipantIdentityFlow.TickParticipantHello(newParticipantIdentityPort(this),dt);}","exact hello host forwarder");
     if(n=="GameplayRunId")Check(file=="EtgMultiplayerFloors.cs"&&Flat(m.ReturnType)=="Guid"&&m.Modifiers.ToString()=="internal"&&m.ParameterList.Parameters.Count==0,"narrow floors read");
     if(n=="Clear"&&Type(m)=="GameplayRunBranchIdentityCore")body["branchClear"]=Flat(m.Body);
     if(n=="CaptureClientJournal"&&Type(m)=="EtgMultiplayerPlugin"&&file=="EtgMultiplayerRecoveryCompletion.cs")body.Add("journalCapture",Flat(m.Body));
@@ -95,7 +111,7 @@ public static class W1102Audit {
      Check(reserveEntry==null&&file=="EtgMultiplayerRecoveryCompletion.cs"&&Flat(m.Body)=="{uintdurable=DurableActiveItemOrdinal();returnClientJournalCodecPolicy.Reserve(durable,activeEffectsState.activeItemUseOrdinal);}","capture forwards the two live ordinals");
      reserveEntry=m.ToFullString();
     }
-    if(new[]{"StartSession","BeginHostContinuation","ApplyRecoveryFloor","ResetLocalSessionState","TickParticipantHello"}.Contains(n)&&Type(m)=="EtgMultiplayerPlugin")body[n]=Flat(m);
+    if(new[]{"StartSession","BeginHostContinuation","ApplyRecoveryFloor","ResetLocalSessionState"}.Contains(n)&&Type(m)=="EtgMultiplayerPlugin")body[n]=Flat(m);
    }
   }
   Check(owners==1&&cores==1&&raw==2&&aliases==1&&pieces.Count==4&&coreCode!=null,"core/owner/getter/projection");
@@ -109,7 +125,7 @@ public static class W1102Audit {
   Check(ops.OrderBy(x=>x).SequenceEqual(expected.OrderBy(x=>x)),"command call sites: "+String.Join(";",ops));
   var counts=readers.GroupBy(x=>x).OrderBy(g=>g.Key).Select(g=>g.Key.Replace("EtgMultiplayer","").Replace(".cs","")+":"+g.Count()).ToArray();
   string observed=String.Join(",",counts);
-  Check(observed=="BlankBossCap:11,HostContinuation:2,Identity:1,MidRunJoin:2,ModSessionFloorBridge:4,Reconnect:4,RecoveryCommit:1,RecoveryCompletion:2,RecoveryState:2,SharedKeys:2","getter reader inventory: "+observed);
+  Check(observed=="BlankBossCap:11,GhostEquipment:1,HostContinuation:2,Identity:1,ModSessionFloorBridge:5,Reconnect:4,RecoveryCompletion:2,RecoveryState:2,SessionAuthorityAccess:1,SharedKeys:2","getter reader inventory: "+observed);
   // The codec is now standalone; the same host captures and rechecks the identity across native callbacks.
   Ordered(body["journalCapture"],"wire=wireSessionId,run=runId;","CaptureCrestRecoveryInventory(","journal.activeItemUseOrdinal=CaptureActiveItemOrdinalReservation();","wireSessionId==wire&&runId==run");
   Check(codecCode!=null&&reserveEntry!=null,"journal policy/host projection");

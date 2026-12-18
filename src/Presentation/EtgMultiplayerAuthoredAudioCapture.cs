@@ -7,8 +7,131 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : EtgMultiplayer.KickableKickAudio.IHost, EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost
     {
+        private readonly EtgMultiplayer.AuthoredAudioPlaybackRuntime authoredPlayback = new EtgMultiplayer.AuthoredAudioPlaybackRuntime();
+        private EtgMultiplayer.KickableKickAudio.KickAudioState kickAudio { get { return authoredPlayback.Kick; } }
+        private KickableAudioPendingDeliveryCore kickableAudioDelivery { get { return kickAudio.Delivery; } }
+        private System.Collections.Generic.Dictionary<int, uint> kickableKickAudioSeen { get { return kickAudio.Seen; } }
+        private GameObject[] kickableKickAudioEmitters { get { return kickAudio.Emitters; } }
+
+        private void CaptureKickableKickAudio(KickableBinding binding, int requesterSlot)
+        {
+            KickableKickAudio.Capture(kickAudio, this, sessionEpoch, wireSessionId, hostFloorCounter,
+                binding == null ? 0 : binding.id, requesterSlot);
+        }
+
+        private void TickKickableKickAudio()
+        {
+            KickableKickAudio.Tick(kickAudio, this, sessionEpoch, wireSessionId, hostFloorCounter);
+        }
+
+        private void HandleKickableKickAudio(byte[] data)
+        {
+            KickableKickAudio.Handle(kickAudio, this, IsClient, ProtocolRevision, data);
+        }
+
+        bool KickableKickAudio.IHost.CanPublish { get { return hosting && !IsClient && sessionStarted; } }
+        bool KickableKickAudio.IHost.Buffering
+        {
+            get { return gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3; }
+        }
+
+        bool KickableKickAudio.IHost.TryGetReplayEmitter(out GameObject emitter, out Vector3 at)
+        {
+            emitter = null;
+            at = default(Vector3);
+            Peer primary;
+            if (!remotePlayers.TryGetValue(0, out primary) || !primary.hasPos) return false;
+            emitter = KickableKickAudio.GetEmitter(kickAudio);
+            if (emitter == null) return false;
+            at = primary.netPos;
+            return true;
+        }
+
+        void KickableAudioPendingDeliveryCore.IHost.CountBuildFailure(int count)
+        {
+            kickAudio.kickableKickAudioSendFailed += count;
+        }
+
+        bool KickableAudioPendingDeliveryCore.IHost.Buffer(byte[] packet, int count)
+        {
+            if (!BroadcastWorldPacket(packet)) return false;
+            kickAudio.kickableKickAudioBuffered += count;
+            return true;
+        }
+
+        System.Collections.Generic.List<EtgMultiplayer.PeerHandle> KickableAudioPendingDeliveryCore.IHost.CollectTargets()
+        {
+            System.Collections.Generic.List<EtgMultiplayer.PeerHandle> targets = new System.Collections.Generic.List<EtgMultiplayer.PeerHandle>();
+            if (TransportReady)
+                foreach (System.Collections.Generic.KeyValuePair<EtgMultiplayer.PeerHandle, Peer> pair in peers)
+                    if (pair.Value.assignedSlot > 0 && pair.Value.lastRx < PeerTimeout && PeerSendable(pair.Key))
+                        targets.Add(pair.Key);
+            return targets;
+        }
+
+        bool KickableAudioPendingDeliveryCore.IHost.IsTargetGone(PeerHandle target)
+        {
+            Peer peer;
+            return !peers.TryGetValue(target, out peer) || peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout;
+        }
+
+        bool KickableAudioPendingDeliveryCore.IHost.TrySend(byte[] packet, PeerHandle target, int count)
+        {
+            if (!TransportReady || !PeerSendable(target)) return false;
+            kickAudio.kickableKickAudioSendAttempts += count;
+            SendResult result = TrySendWorldPacketToPeer(packet, target);
+            if (result == SendResult.Sent || result == SendResult.BufferConsumed)
+            {
+                kickAudio.kickableKickAudioSent += count;
+                return true;
+            }
+            if (result != SendResult.WouldBlock && result != SendResult.NotConnected)
+                kickAudio.kickableKickAudioSendFailed += count;
+            return false;
+        }
+
+        partial void MarkOwnedAudioEmitterRegistered(GameObject target, bool value);
+
+        bool EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.EnsureScope() { return EnsureAuthoredAudioDeliveryScope(); }
+        bool EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.Client { get { return IsClient; } }
+        bool EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.Current { get { return object.ReferenceEquals(Instance, this); } }
+        byte EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.Revision { get { return ProtocolRevision; } }
+        EtgMultiplayer.AuthoredAudioDeliveryInbox EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.Inbox { get { return authoredAudioInbox; } }
+        void EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.Baseline() { authoredAudioBaselineDebt.RequireBaseline(); }
+        int EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.Disposition(EtgMultiplayer.AuthoredAudioDeliveryWire.Frame frame) { return ReinforcementAudioDisposition(frame); }
+        int EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.LocalSlot() { return AuthoredAudioPluginLocalSlot(); }
+        void EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.Mark(UnityEngine.GameObject target, bool value) { MarkOwnedAudioEmitterRegistered(target, value); }
+        void EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.BeginNative() { AuthoredAudioBeginNativePlayback(); }
+        void EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.EndNative() { AuthoredAudioEndNativePlayback(); }
+        bool EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.SetSwitch(string state, UnityEngine.GameObject target) { return AuthoredAudioNativeSetSwitch(AuthoredAudioSwitchGroup, state, target); }
+        UnityEngine.GameObject EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.Manager() { return AuthoredAudioGameManagerObject(); }
+        void EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.Log(string message) { LogBoth(message); }
+        string EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.LiveSwitch(EtgMultiplayer.AuthoredAudioDeliveryWire.Frame frame)
+        {
+            EnemyState owner;
+            return enemyStates.TryGetValue(frame.OwnerId, out owner) && owner.floor == myFloor
+                && owner.guid == frame.Guid && owner.actor != null ? owner.actor.EnemySwitchState : null;
+        }
+        int EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.UplinkTotal()
+        {
+            int total = 0;
+            foreach (AuthoredAudioUplinkEndpoint endpoint in authoredAudioUplinks.Values)
+                total += endpoint.lane.emitters.Count + endpoint.lane.cleanup.Count;
+            return total;
+        }
+        private void StopClientAuthoredAudioForEnemy(ushort ownerId, string stopEvent, string stopEvent2) { authoredPlayback.StopClientAuthoredAudioForEnemy(ownerId, stopEvent, stopEvent2); }
+        private void ClearAuthoredAudioPlayback() { authoredPlayback.ClearAuthoredAudioPlayback(this); }
+        private void DrainAuthoredAudioPlaybackCleanup() { authoredPlayback.DrainAuthoredAudioPlaybackCleanup(this); }
+        private void TickAuthoredAudioPlayback() { authoredPlayback.TickAuthoredAudioPlayback(this); }
+        private void ClearAuthoredAudioUplinkLane(EtgMultiplayer.AuthoredAudioUplinkLane lane) { authoredPlayback.ClearAuthoredAudioUplinkLane(this, lane); }
+        private bool ApplyAuthoredAudioUplinkHead(AuthoredAudioUplinkEndpoint endpoint, EtgMultiplayer.AuthoredAudioDeliveryWire.Frame frame, byte[] packet, out bool consumed, out bool held) { return authoredPlayback.ApplyAuthoredAudioUplinkHead(this, endpoint.lane, endpoint.slot, frame, packet, out consumed, out held); }
+        private const int AuthoredAudioPlaybackEmitterLimit = EtgMultiplayer.AuthoredAudioPlaybackRuntime.AuthoredAudioPlaybackEmitterLimit;
+        private const int AuthoredAudioPlaybackBudget = EtgMultiplayer.AuthoredAudioPlaybackRuntime.AuthoredAudioPlaybackBudget;
+        private const int AuthoredAudioPlaybackHoldBudget = EtgMultiplayer.AuthoredAudioPlaybackRuntime.AuthoredAudioPlaybackHoldBudget;
+        private const int AuthoredAudioPlaybackRetryLimit = EtgMultiplayer.AuthoredAudioPlaybackRuntime.AuthoredAudioPlaybackRetryLimit;
+
         // Observation only: this ring is not a reliable outbox or a playback baseline.
         private const int AuthoredAudioObservationCapacity = 256;
         private static readonly bool authoredAudioFastClient = Environment.GetEnvironmentVariable("ETGM_AUDIO_FAST") != "0";

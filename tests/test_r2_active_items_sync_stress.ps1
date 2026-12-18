@@ -37,7 +37,43 @@ if ($Source) {
     $ports = Get-R2Class $hostFile 'EtgMultiplayerPlugin'
 
     if ($PinView) {
-        $view = $flow.ToString()
+        # W20 split the client protocol and world execution out of their plugin wrappers.
+        # This view is for the old textual pins only; the compiler gets the actual units.
+        $protocolFile = Resolve-EtgmSrc $repo 'EtgMultiplayerActiveEffectProtocol.cs'
+        $protocol = Get-R2Class $protocolFile 'ActiveItemProtocolFlow'
+        $world = Get-R2Class (Resolve-EtgmSrc $repo 'EtgMultiplayerActiveEffectWorld.cs') 'ActiveItemWorldFlow'
+        $feedback = Get-R2Class (Resolve-EtgmSrc $repo 'EtgMultiplayerActiveEffectFeedback.cs') 'EtgMultiplayerPlugin'
+        $protocolView = $protocol.ToString()
+        if ([IO.File]::ReadAllText($protocolFile) -cnotmatch '(?m)^using V = EtgMultiplayer\.EtgMultiplayerPlugin\.AuthorityValues;\r?$') { throw 'Unexpected protocol constants owner' }
+        foreach ($a in @(@($feedback,'ProtocolSlot','mySlot'),@($feedback,'ProtocolHasHost','HasManualPeer'),@($ports,'AuthorityIsClient','IsClient'))) {
+            $p = @($a[0].Members | Where-Object { $_.Identifier.ValueText -ceq $a[1] })
+            if ($p.Count -ne 1 -or $p[0].AccessorList.ToString() -cne ('{ get { return ' + $a[2] + '; } }')) { throw "Unexpected getter: $($a[1])" }
+            $protocolView = $protocolView.Replace(('host.'+$a[1]), $a[2])
+        }
+        foreach ($m in $protocol.Members) {
+            if ($m.Body -and $m.Body.ToString() -cmatch '\bstate\.') {
+                if ($m.Body.Statements[0].ToString() -cne 'EtgMultiplayerActiveEffectsState state = host.AuthorityState;') { throw "Unexpected state owner in $($m.Identifier)" }
+            }
+        }
+        $protocolView = $protocolView.Replace('EtgMultiplayerActiveEffectsState state = host.AuthorityState;', '').Replace('state.','activeEffectsState.')
+        $heal = @($feedback.Members | Where-Object { $_.Identifier.ValueText -ceq 'ProtocolApplyHeal' })
+        if ($heal.Count -ne 1 -or $heal[0].Body.Statements.Count -ne 1 -or $heal[0].Body.Statements[0].ToString() -cne 'return ApplyHealOnThisProcess(item, slot, ordinal);') { throw 'Unexpected heal port' }
+        $protocolView = $protocolView.Replace('host.ProtocolApplyHeal(', 'ApplyHealOnThisProcess(')
+        $confirm = @($feedback.Members | Where-Object { $_.Identifier.ValueText -ceq 'ProtocolConfirmMovement' })
+        if ($confirm.Count -ne 1 -or $confirm[0].ParameterList.ToString() -cne '(PendingActiveItemRequest pending, uint ordinal)') { throw 'Unexpected movement port' }
+        $confirmBody = ($confirm[0].Body.Statements | ForEach-Object ToString) -join [Environment]::NewLine
+        $protocolView = $protocolView.Replace('host.ProtocolConfirmMovement(ackFrom, ordinal);', ($confirmBody -creplace '\bpending\b','ackFrom'))
+        foreach ($m in $protocol.Members) {
+            if ($m.ParameterList.Parameters.Count -and $m.ParameterList.Parameters[0].ToString() -ceq 'EtgMultiplayerPlugin host') {
+                $protocolView = $protocolView.Replace(($m.Identifier.ValueText+'(host, '), ($m.Identifier.ValueText+'('))
+            }
+        }
+        foreach ($n in 'SendActiveItemReceipt','SendActiveItemConsumerReceipt') {
+            $protocolView = $protocolView.Replace("internal static void $n(EtgMultiplayerPlugin host, ", "private void $n(")
+        }
+        $execWorld = @($world.Members | Where-Object { $_.Identifier.ValueText -ceq 'ExecuteAuthoritativeActiveProfile' })
+        if ($execWorld.Count -ne 1) { throw 'Unexpected world execution owner' }
+        $view = $flow.ToString() + [Environment]::NewLine + $protocolView + [Environment]::NewLine + $execWorld[0].ToString()
         $state = @($ports.Members | Where-Object { $_.Identifier.ValueText -ceq 'AuthorityState' })
         if ($state.Count -ne 1 -or $state[0].AccessorList.ToString() -cne '{ get { return activeEffectsState; } }') { throw 'AuthorityState no longer aliases activeEffectsState' }
         $view = $view.Replace('host.AuthorityState.', 'activeEffectsState.')
@@ -70,7 +106,7 @@ if ($Source) {
         $paths = @(& $extractor -Source $Source -Domain $Domain -PathsOnly)
         if ($PathsOnly) { return $paths + $hostFile }
         return (($paths | ForEach-Object {
-            if ($_ -eq $flowFile) { $flow.ToString() } else { (Get-R2Class $_ 'EtgMultiplayerPlugin').ToString() }
+            [IO.File]::ReadAllText($_)
         }) -join [Environment]::NewLine)
     }
     $domainKey = 'EtgMultiplayerActiveEffects.cs'
@@ -83,7 +119,46 @@ if ($Source) {
     $toHost = @($Members[$domainKey] | Where-Object { $_.TrimStart('?') -cin $moved })
     $Members[$domainKey] = @($Members[$domainKey] | Where-Object { $_ -cnotin $toHost })
     $Members[$hostKey] = $toHost + $livePorts
+    # Extract the live host facade, not an imitation of the protocol or world flow.
+    $fb = Get-R2Class (Resolve-EtgmSrc $repo 'EtgMultiplayerActiveEffectFeedback.cs') 'EtgMultiplayerPlugin'
+    $wh = Get-R2Class (Resolve-EtgmSrc $repo $domainKey) 'EtgMultiplayerPlugin'
+    $extra = @($fb.Members.Identifier.ValueText | Where-Object { $_ -cmatch '^Protocol' }) +
+        @($wh.Members.Identifier.ValueText | Where-Object { $_ -cmatch '^ActiveWorld' }) +
+        @('ActiveItemProtocolLimits','PutActiveItemFields','PendingCheeseEatGraceSeconds','PendingCheeseEatSlotCapacity',
+            'MsgCorpseBlastFx','CorpseBlastFxHeader','CorpseBlastFxPointSize','CorpseBlastFxFlagBullet','CorpseBlastFxFlagShield',
+            'CorpseBlastRequestShoot','CorpseBlastRequestShield','CorpseBlastFxMaxPoints','ActiveItemShieldBlockRadius')
+    $Members['EtgMultiplayerEnvironment.cs'] = @('EnvironmentTableSpawn')
+    $Members['EtgMultiplayerCombat.cs'] += 'StatsBytes'
+    $Members['EtgMultiplayerNativeCorpseCapture.cs'] = @('CorpsePositionScale','QuantiseCorpsePosition','QuantiseCorpseDirection')
+    $Members[$domainKey] = @($Members[$domainKey]) + $extra
+    $loggingKey = 'EtgMultiplayerModLoggingShutdown.cs'
+    if ($Members.ContainsKey($loggingKey)) {
+        $perfKey = 'EtgMultiplayerPerfSwitches.cs'
+        $Members[$perfKey] = @($Members[$perfKey] | Where-Object { $_ }) + @($Members[$loggingKey])
+        $Members.Remove($loggingKey)
+    }
     & $extractor -Source $Source -Out $Out -Members $Members -Usings $Usings
+    # Only the actual scalar validation boundary is used by the complete protocol.
+    $valueOwner = @($fb.Members | Where-Object { $_.Identifier.ValueText -ceq 'PacketValidationValues' })
+    $finite = @($valueOwner[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'IsFinite' })
+    if ($valueOwner.Count -ne 1 -or $finite.Count -ne 1) { throw 'Ambiguous finite-value validation port' }
+    $economy = @($fb.Members | Where-Object { $_.Identifier.ValueText -ceq 'EconomyPacketAccess' })
+    $economyConstants = @($economy[0].Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -cin @('MsgActiveItemUse','MsgActiveItemUsed') })
+    $wire = Get-R2Class (Resolve-EtgmSrc $repo 'EtgMultiplayerProtocol.cs') 'WireProtocol'
+    $magic = @($wire.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ceq 'Magic' })
+    $corpse = Get-R2Class (Resolve-EtgmSrc $repo 'EtgMultiplayerCorpses.cs') 'CorpseReplication'
+    $quantise = @($corpse.Members | Where-Object { $_.Identifier.ValueText -cin @('QuantiseCorpsePosition','QuantiseCorpseDirection') })
+    if ($economy.Count -ne 1 -or $economyConstants.Count -ne 2 -or $magic.Count -ne 1 -or $quantise.Count -ne 2) { throw 'Unexpected packet or corpse helper owner' }
+    [IO.File]::AppendAllText($Out, @"
+namespace EtgMultiplayer {
+    internal static class WireProtocol { $($magic[0].ToString()) }
+    internal sealed class CorpseReplication { $($quantise -join [Environment]::NewLine) }
+    public partial class EtgMultiplayerPlugin {
+        internal static class PacketValidationValues { $($finite[0].ToString()) }
+        internal static class EconomyPacketAccess { $($economyConstants -join [Environment]::NewLine) }
+    }
+}
+"@)
     return
 }
 
@@ -99,10 +174,30 @@ function Invoke-R2AuthorityStress {
     # compiler flags, failure propagation and protected scratch cleanup stay untouched.
     $runner = Bind-Once $runner '$productText = & (Join-Path $PSScriptRoot ''../tools/extract_product_members.ps1'')' '$productText = & $extractor'
     $runner = Bind-Once $runner '$memberText = [IO.File]::ReadAllText($members)' '$memberText = [IO.File]::ReadAllText($members) + [Environment]::NewLine + (& $extractor -Source $sourceRoot -PinView)'
-    $runner = Bind-Once $runner '$arguments += $stateCores' '$arguments += $stateCores; $arguments += $byLeaf.get_Item("EtgMultiplayerActiveEffectAuthority.cs")'
+    $runner = Bind-Once $runner '$arguments += $stateCores' '$arguments += $stateCores; $arguments += $byLeaf.get_Item("EtgMultiplayerActiveEffectAuthority.cs"); $arguments += $byLeaf.get_Item("EtgMultiplayerActiveEffectProtocol.cs"); $arguments += $byLeaf.get_Item("EtgMultiplayerActiveEffectWorld.cs")'
     $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ActiveItemAuthorityTests.cs'))
     $fixture = Bind-Once $fixture 'private sealed class Peer' 'internal sealed class Peer'
+    $fixture = Bind-Once $fixture 'private const string EnvironmentTableSpawn = "env-table";' ''
+    $fixture = Bind-Once $fixture 'private string TableId(FlippableCover cover) { return "table-" + cover.name; }' 'private static int TableId(FlippableCover cover) { return 1; }'
 
+    # Update the shared fixture's game/session seams without changing any scenarios.
+    $fixture = Bind-Once $fixture 'private void RunWithFriendlyGoopAuthor(' 'internal void RunWithFriendlyGoopAuthor('
+    $fixture = Bind-Once $fixture 'private void StartCoroutine(' 'internal void StartCoroutine('
+    $fixture = Bind-Once $fixture 'public bool consumable;' 'public PlayerController LastOwner; public bool consumable;'
+    $fixture = Bind-Once $fixture 'public bool IsOrange;' 'public bool IsOrange, HealsBothPlayers, HasHealingSynergy, DoesRevive, ProvidesTemporaryDamageBuff;'
+    $fixture = Bind-Once $fixture 'public float EffectRadius = 5f' 'public float EffectTime; public float EffectRadius = 5f'
+    $fixture = Bind-Once $fixture 'public class SpawnObjectPlayerItem : PlayerItem' 'public class SpawnObjectPlayerItem : FixtureSummon'
+    $fixture = Bind-Once $fixture 'public class CorpseExplodeActiveItem : PlayerItem {' 'public class CorpseExplodeActiveItem : PlayerItem { public GameObject ShieldForCrisisStoneSynergy; public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }'
+    $fixture = Bind-Once $fixture 'public enum EscapeSealedRoomStyle { TELEPORTER }' 'public enum EscapeSealedRoomStyle { TELEPORTER, ESCAPE_SPIN }'
+    $fixture = Bind-Once $fixture 'HELLGEON, CATHEDRALGEON' 'HELLGEON, CATHEDRALGEON, RATGEON'
+    $fixture = Bind-Once $fixture 'RoomCategory { NORMAL, REWARD }' 'RoomCategory { NORMAL, REWARD, BOSS }'
+    $fixture = Bind-Once $fixture 'public bool IsShop;' 'public bool IsShop, IsWildWestEntrance; public Transform hierarchyParent; public AIActor GetNearestEnemy(Vector2 at, out float distance) { distance = -1f; return null; }'
+    $fixture = Bind-Once $fixture 'public class DungeonData' 'public class DungeonData : FixtureDungeonEntrance'
+    $fixture = Bind-Once $fixture 'public class PlayerController' 'public class PlayerController : FixturePlayerWorld'
+    $fixture = Bind-Once $fixture 'public Transform parent;' 'public Transform parent; public T[] GetComponentsInChildren<T>(bool includeInactive) { return new T[0]; }'
+    $fixture = Bind-Once $fixture 'public static int RoundToInt(float value)' 'public static int Clamp(int value, int minimum, int maximum) { return Math.Max(minimum, Math.Min(maximum, value)); } public static int RoundToInt(float value)'
+    $fixture = Bind-Once $fixture 'public int assignedSlot;' 'public int assignedSlot; public uint originBinding; public FixtureEnvironmentLedger environmentLedger;'
+    $fixture = Bind-Once $fixture 'Vector2 ignore)' 'Vector2 ignore, Action onComplete = null, bool ignoreQueues = false)'
     # The standalone production type can use the same Peer as the transport double.
     # Use an exclusive GUID staging directory, and unlink only the five known files.
     $stage = Join-Path ([IO.Path]::GetTempPath()) ('etgm-r2-authority-view-' + [Guid]::NewGuid().ToString('N'))
@@ -135,8 +230,8 @@ function Invoke-R2AuthorityStress {
 # Unity stand-ins, in-memory transports and guarded scratch cleanup as the authority suite.
 if (-not $EmitFixture) {
     $product = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Split-Path $PSScriptRoot) 'EtgMultiplayerActiveEffectWorld.cs')
-    $collect = [regex]::Match($product, '(?ms)^        private void CollectCorpseBlastTargets\(.*?^        \}')
-    $blast = [regex]::Match($product, '(?ms)^        private int ExplodeCorpsesInRoom\(.*?^        \}')
+    $collect = [regex]::Match($product, '(?ms)^        internal static void CollectCorpseBlastTargets\(.*?^        \}')
+    $blast = [regex]::Match($product, '(?ms)^        internal static int ExplodeCorpsesInRoom\(.*?^        \}')
     if (!$collect.Success -or !$blast.Success -or !$blast.Value.Contains('CollectCorpseBlastTargets(') -or
         ($collect.Value + $blast.Value) -match '\.(Remove|RemoveAt|IndexOf|Contains)\s*\(' -or
         [regex]::Matches($collect.Value, '\.RemoveRange\(keep, corpses\.Count - keep\)').Count -ne 1) {
@@ -147,10 +242,74 @@ if (-not $EmitFixture) {
 }
 
 @'
-namespace HarmonyLib { } // unused import on the complete production authority unit
+namespace HarmonyLib
+{
+    public static class AccessTools
+    {
+        public static System.Reflection.MethodInfo Method(Type type, string name)
+        {
+            return type.GetMethod(name, System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+        }
+    }
+}
+public class FixtureSummon : PlayerItem
+{
+    public bool IsCigarettes, IsKageBunshinItem, SpawnRadialCopies, HasOverrideSynergyItem;
+    public GameObject objectToSpawn;
+}
+public class EmptyBottleItem : PlayerItem {}
+public class WandOfWonderItem : PlayerItem {}
+public class EscapeRopeItem : PlayerItem {}
+public static class FixtureNativePositions
+{
+    public static IntVector2 IntXY(this Vector3 value) { return new IntVector2((int)value.x, (int)value.y); }
+}
+public sealed class BaseShopController { public Transform transform = new Transform(); }
+public class FixtureDungeonEntrance { public RoomHandler Entrance; }
+public class FixturePlayerWorld
+{
+    public RoomHandler CurrentRoom;
+    public string ActorName;
+    public EtgMultiplayer.SpeculativeRigidbody specRigidbody;
+}
+public static class StaticReferenceManager
+{
+    public static readonly List<GameObject> AllCorpses = new List<GameObject>();
+}
+public static class EnemyDatabase { public static AIActor GetOrLoadByGuid(string id) { return null; } }
+public static class SpawnManager
+{
+    public static void Despawn(GameObject value) { UnityEngine.Object.Destroy(value); }
+    public static void SpawnVFX(GameObject value, Vector3 position, Quaternion rotation) { }
+}
 namespace EtgMultiplayer
 {
-    public sealed class tk2dBaseSprite { }
+    public sealed class tk2dBaseSprite { public Vector2 WorldCenter; }
+    public class Projectile
+    {
+        public bool collidesWithPlayer, collidesWithEnemies;
+        public readonly Transform transform = new Transform();
+        public SpeculativeRigidbody specRigidbody;
+        public void SetOwnerSafe(PlayerController owner, string name) { }
+        public void SetNewShooter(SpeculativeRigidbody shooter) { }
+        public void DieInAir() { }
+    }
+    public sealed class SpeculativeRigidbody
+    {
+        public bool CollideWithTileMap;
+        public void AddCollisionLayerIgnoreOverride(int mask) { }
+    }
+    public enum CollisionLayer { EnemyBulletBlocker }
+    public static class CollisionMask { public static int LayerToMask(CollisionLayer layer) { return 1 << (int)layer; } }
+    public sealed class AIBulletBank
+    {
+        public GameObject CreateProjectileFromBank(Vector3 at, float direction, string name) { return null; }
+    }
+    public static class BraveMathCollege
+    {
+        public static float Atan2Degrees(Vector2 direction) { return (float)(Math.Atan2(direction.y, direction.x) * 180 / Math.PI); }
+    }
     public static class StressRooms
     {
         public static readonly RoomHandler Here = new RoomHandler();
@@ -165,6 +324,36 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        // Native objects outside this offline scenario; exercised world and protocol decisions still
+        // run in the production classes.
+        internal sealed class NetworkProjectile { internal Projectile projectile; }
+        internal sealed class PendingEnvironmentRequest
+        {
+            internal uint txn;
+            internal bool trapDeferredToExternalQueue;
+        }
+        private sealed class FixtureProjectileState
+        {
+            internal readonly Dictionary<uint, NetworkProjectile> hostProjectiles = new Dictionary<uint, NetworkProjectile>();
+        }
+        internal sealed class FixtureEnvironmentLedger : Dictionary<uint, byte>
+        {
+            internal void Update(uint txn, byte status) { this[txn] = status; }
+        }
+        private sealed class FixtureEnvironmentState { internal PendingEnvironmentRequest resolvingEnvironmentTrap; }
+        private bool RemoteIdentityAdmitted(int slot, uint binding, Peer peer)
+        {
+            return peer != null && peer.assignedSlot == slot && peer.originBinding == binding;
+        }
+        private void RetireHostProjectileAfterNativeDeath(uint id) { projectilesState.hostProjectiles.Remove(id); }
+        internal static void EscapeWorldReset(RoomHandler room, PlayerController.EscapeSealedRoomStyle style) { room.ResetPredefinedRoomLikeDarkSouls(); }
+        internal static System.Collections.ObjectModel.ReadOnlyCollection<Projectile> EscapeWorldProjectiles(RoomHandler room, PlayerController.EscapeSealedRoomStyle style)
+        {
+            return new List<Projectile>().AsReadOnly();
+        }
+        private readonly FixtureProjectileState projectilesState = new FixtureProjectileState();
+        private readonly FixtureEnvironmentState environmentState = new FixtureEnvironmentState();
+
         private enum ClientGameplayReadiness { Ready }
         private ClientGameplayReadiness clientGameplayReadiness = ClientGameplayReadiness.Ready;
         private int clientReadinessBlockMask = 0;

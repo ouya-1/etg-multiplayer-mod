@@ -26,7 +26,7 @@ using UnityEngine;
 // end derived from a monotonic sequence, not a per-frame renderer bool and not a private field.
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class PlayerPresentationRuntime
     {
         internal const int DeathPresentationOffset = RoomFootprintWire.Offset + RoomFootprintWire.Size;
         internal const int DeathPresentationSize = 5;
@@ -43,37 +43,6 @@ namespace EtgMultiplayer
         internal const byte OverrideAnimPaydayMask = 3;
 
         internal const float OverrideAnimRetrySeconds = 1f;
-
-        private static tk2dSpriteAnimation ResolveOverrideAnimationLibrary(byte kind)
-        {
-            return HollowPosePresentation.ResolveOverrideAnimationLibrary(kind);
-        }
-
-        private static bool PlayablePoseClip(tk2dSpriteAnimationClip clip)
-        {
-            return HollowPosePresentation.PlayablePoseClip(clip);
-        }
-
-        private static int PoseClipIndexByName(tk2dSpriteAnimationClip[] clips, string name)
-        {
-            return HollowPosePresentation.PoseClipIndexByName(clips, name);
-        }
-
-        private static byte ClassifyOverrideAnimationLibrary(PlayerController player, tk2dSpriteAnimation lib)
-        {
-            return HollowPosePresentation.ClassifyOverrideAnimationLibrary(player, lib);
-        }
-
-        private void WriteDeathPresentation(byte[] packet, PlayerController player)
-        {
-            HollowPosePresentation.WriteDeathPresentation(packet, player, localDowned, localPoseOverrideKind,
-                localVitals.deaths);
-        }
-
-        private static void IngestDeathPresentation(Peer peer, byte[] packet)
-        {
-            HollowPosePresentation.IngestDeathPresentation(peer, packet);
-        }
 
         private static void ApplyRemoteHollowPresentation(RemotePresentation state, tk2dBaseSprite body,
             bool hollow, bool visible)
@@ -96,7 +65,7 @@ namespace EtgMultiplayer
         private const int PresDowned = 1 << 3;         // co-op life: downed (informational, see above)
         private const int PresStealth = 1 << 4;        // ability visibility (informational)
         private const int PresReady = 1 << 5;          // this process has not started / is loading
-        private const int PresReasonCount = 6;
+        internal const int PresReasonCount = 6;
         // Only three reasons actually hide a remote body.  Readiness is recorded but does not:
         // the lobby is exactly where teammates must stay visible, and "no local player" or "wrong
         // floor" is already handled by the ghost lifecycle (the body is gone, not hidden).  Making
@@ -104,25 +73,7 @@ namespace EtgMultiplayer
         // opposite of what the plan's Ready input is for.
         private const int PresHiddenMask = PresLink | PresBodyResource | PresShooterHidden;
 
-        private sealed class RemotePresentation
-        {
-            public int reasons;
-            public readonly uint[] reasonRevision = new uint[PresReasonCount];
-            public bool visible = true;
-            public float flashUntil;
-            public float hurtTriggeredAt = -10f;
-            public float hurtFlashUntil;
-            public float hurtBlinkUntil;
-            public long flashes;
-            public long applied;
-            public Material ghostMaterial;
-            public float ghostShaderFlag;
-            public Material hollowMaterial;
-            public float hollowShaderFlag;
-            public PlayerShotAfterImage hollowTrail;
-        }
-
-        private readonly Dictionary<int, RemotePresentation> remotePresentations =
+        internal readonly Dictionary<int, RemotePresentation> remotePresentations =
             new Dictionary<int, RemotePresentation>();
 
         private sealed class PlayerPresentationState
@@ -150,7 +101,7 @@ namespace EtgMultiplayer
         private long presentationDownedGreyFrames, presentationDownedGunHidden;
         // Classify the timing sample only. A local bind or any remote build attempt is
         // cold, even if no sprite was created. Marking never limits later work this frame.
-        private sealed class PlayerOutlineColdFrameMarkerCore
+        internal sealed class PlayerOutlineColdFrameMarkerCore
         {
             private bool outlineCreatedThisFrame;
             internal bool IsMarked { get { return outlineCreatedThisFrame; } }
@@ -158,7 +109,7 @@ namespace EtgMultiplayer
             internal void Clear() { outlineCreatedThisFrame = false; }
         }
 
-        private readonly PlayerOutlineColdFrameMarkerCore playerOutlineColdFrameMarker = new PlayerOutlineColdFrameMarkerCore();
+        internal readonly PlayerOutlineColdFrameMarkerCore playerOutlineColdFrameMarker = new PlayerOutlineColdFrameMarkerCore();
         // Warm-path allocation evidence: the managed heap is sampled around this frame's own work
         // every sixteenth frame and the delta accumulated.  A process-wide before/after over a
         // window cannot attribute anything (the fixture's own polling and Unity allocate far more),
@@ -169,9 +120,9 @@ namespace EtgMultiplayer
         private const float HurtBlinkInterval = 0.10f;
         private const float HurtTriggerDedupeSeconds = 0.18f;
 
-        private void TriggerRemoteHurtPresentation(int slot)
+        internal void TriggerRemoteHurtPresentation(EtgMultiplayerPlugin.PlayerPresentationPort port, int slot)
         {
-            if (slot < 0 || slot > MaxPeers) return;
+            if (slot < 0 || slot > EtgMultiplayerPlugin.MaxPeers) return;
             RemotePresentation state = PresentationFor(slot);
             float now = Time.unscaledTime;
             if (now - state.hurtTriggeredAt < HurtTriggerDedupeSeconds) return;
@@ -182,14 +133,14 @@ namespace EtgMultiplayer
             state.flashes++;
             presentationFlashes++;
             GameObject ghost;
-            if (ghosts.TryGetValue(slot, out ghost) && ghost != null)
+            if (port.TryGhost(slot, out ghost) && ghost != null)
             {
                 try { AkSoundEngine.PostEvent("Play_CHR_general_hurt_01", ghost); }
                 catch (Exception) { }
             }
         }
 
-        private RemotePresentation PresentationFor(int slot)
+        internal RemotePresentation PresentationFor(int slot)
         {
             RemotePresentation state;
             if (remotePresentations.TryGetValue(slot, out state)) return state;
@@ -232,27 +183,27 @@ namespace EtgMultiplayer
 
         // Called once per frame from the ghost drive, after the ghosts themselves were updated.
         // Returns the number of bodies whose visibility was written this frame.
-        private int TickPresentation(float dt)
+        internal int TickPresentation(EtgMultiplayerPlugin.PlayerPresentationPort port, float dt)
         {
             long start = Stopwatch.GetTimestamp();
             bool sampleAlloc = (playerPresentationState.presentationTicks & 15) == 0;
             long heapBefore = sampleAlloc ? GC.GetTotalMemory(false) : 0L;
-            TickLocalOutline();
+            port.TickLocalOutline();
             int applied = 0;
             playerPresentationState.presentationTicks++;
-            foreach (KeyValuePair<int, Peer> kv in remotePlayers)
+            foreach (KeyValuePair<int, EtgMultiplayerPlugin.Peer> kv in port.Peers)
             {
-                Peer peer = kv.Value;
+                EtgMultiplayerPlugin.Peer peer = kv.Value;
                 GameObject ghost;
-                if (!ghosts.TryGetValue(kv.Key, out ghost) || ghost == null) continue;
+                if (!port.TryGhost(kv.Key, out ghost) || ghost == null) continue;
                 RemotePresentation state = PresentationFor(peer.assignedSlot);
                 uint poseRevision = peer.hasPoseSeq ? peer.poseSeq : 0u;
                 // 与 `TickGhosts` 同一份口径（含层号迟滞）：层号不一致在宽限内**不隐藏**，避免
                 // "队友一直闪烁"（用户 2026-09-23 现场报，读数 `hiddenBy[link…]` 占绝对多数）。
-                bool sameFloorNow = peer.floor == (IsClient ? myFloor : hostFloorCounter);
-                float mismatchNow = PeerFloorMismatchSeconds(peer, sameFloorNow);
-                bool alive = peer.hasPos && peer.hasIdentity && RemotePoseFresh(peer)
-                    && (sameFloorNow || mismatchNow < GhostFloorMismatchGraceSeconds);
+                bool sameFloorNow = peer.floor == port.CurrentFloor;
+                float mismatchNow = port.FloorMismatchSeconds(peer, sameFloorNow);
+                bool alive = peer.hasPos && peer.hasIdentity && port.PoseFresh(peer)
+                    && (sameFloorNow || mismatchNow < EtgMultiplayerPlugin.PlayerPresentationPort.FloorGraceSeconds);
                 SetPresentationReason(state, PresLink, !alive, poseRevision);
                 SetPresentationReason(state, PresBodyResource, BodySpriteFor(kv.Key, ghost) == null, 0u);
                 SetPresentationReason(state, PresShooterHidden, peer.remoteBodyHidden, poseRevision);
@@ -266,17 +217,15 @@ namespace EtgMultiplayer
                     levelReady = gm != null && !gm.IsLoadingLevel;
                 }
                 catch (Exception) { }
-                SetPresentationReason(state, PresReady, !(sessionStarted && levelReady), 0u);
-                CoopLife life;
-                bool lifeDown = false;
-                if (coopLives.TryGetValue(peer.assignedSlot, out life))
+                SetPresentationReason(state, PresReady, !(port.SessionStarted && levelReady), 0u);
+                bool lifeDown;
+                if (port.TryGetDowned(peer.assignedSlot, out lifeDown))
                 {
                     // R10.1 (plan 13.2): the authority's phase decides how this end presents the
                     // peer.  Downed (and the sticky Cancelled) means grey body and no gun on *this*
                     // end too; Recovering means the body is back.  Stale "visible" still cannot
                     // clear it: the reason is stamped with the life revision it came from.
-                    lifeDown = life.downed;
-                    SetPresentationReason(state, PresDowned, lifeDown, receivedCoopLifeRevision);
+                    SetPresentationReason(state, PresDowned, lifeDown, port.LifeRevision);
                     if (lifeDown) presentationDownedFrames++;
                 }
                 if (peer.remoteStealthed) playerPresentationState.presentationStealthFrames++;
@@ -298,9 +247,9 @@ namespace EtgMultiplayer
                 if (hideSince.TryGetValue(peer.assignedSlot, out playerPresentationState.hideSinceAt))
                     hiddenFor = Time.unscaledTime - playerPresentationState.hideSinceAt;
                 bool visible = !hideWanted || hiddenFor < HideGraceSeconds;
-                if ((pastSceneViewFlags & PastSceneWire.ViewFlags.Ark) != 0
-                    && ((pastSceneViewFlags & PastSceneWire.ViewFlags.AllPlayersHidden) != 0
-                        || peer.assignedSlot == 0 && (pastSceneViewFlags & PastSceneWire.ViewFlags.HostBodyHidden) != 0))
+                if ((port.ViewFlags & PastSceneWire.ViewFlags.Ark) != 0
+                    && ((port.ViewFlags & PastSceneWire.ViewFlags.AllPlayersHidden) != 0
+                        || peer.assignedSlot == 0 && (port.ViewFlags & PastSceneWire.ViewFlags.HostBodyHidden) != 0))
                     visible = false;
                 if (!visible)
                 {
@@ -311,22 +260,22 @@ namespace EtgMultiplayer
                 bool changed = visible != state.visible;
                 // The flash window: started by a real damage-count increase on the vitals channel
                 // and ended by its own deadline, so the receiver never needs a renderer bool.
-                PlayerVitals vitals;
-                if (playerVitals.TryGetValue(peer.assignedSlot, out vitals) && vitals != null)
+                EtgMultiplayerPlugin.PlayerPresentationPort.DamageSource vitals = port.DamageAt(peer.assignedSlot);
+                if (vitals.Exists)
                 {
                     double seen;
                     if (lastFlashDamage.TryGetValue(peer.assignedSlot, out seen))
                     {
-                        if (vitals.damageTaken > seen + 0.001d)
+                        if (vitals.Taken > seen + 0.001d)
                         {
-                            TriggerRemoteHurtPresentation(peer.assignedSlot);
+                            TriggerRemoteHurtPresentation(port, peer.assignedSlot);
                         }
                     }
-                    lastFlashDamage[peer.assignedSlot] = vitals.damageTaken;
+                    lastFlashDamage[peer.assignedSlot] = vitals.Taken;
                 }
                 bool flash = Time.unscaledTime < state.flashUntil;
                 bool wasVisible = state.visible;
-                ApplyPresentation(kv.Key, ghost, peer, state, visible, flash, lifeDown, changed);
+                ApplyPresentation(port, kv.Key, ghost, peer, state, visible, flash, lifeDown, changed);
                 // 用户 2026-09-23 现场报"队友一直闪烁"：**把闪烁变成可测量的量** —— 每帧统计
                 // "可见性真的翻转了"的次数（不是隐藏帧数，因为一段连续隐藏只算一次翻转）。
                 if (visible != wasVisible) presentationFlips++;
@@ -337,12 +286,12 @@ namespace EtgMultiplayer
             }
             // A frame counts as warm unless an outline was created in it; the cold ones are
             // measured and reported separately.
-            RecordOutlineCpu((float)((Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency),
+            port.RecordOutlineCpu((float)((Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency),
                 !playerOutlineColdFrameMarker.IsMarked);
             playerOutlineColdFrameMarker.Clear();
             // P5-25②：他人视图的 meter 表现（燃烧的火星/火苗、愤怒的黑烟）。放在轮廓 CPU 记账
             // **之后**：这一段是状态表现，不该被算进 outline 的温路径样本。
-            TickMeterPresentation(dt);
+            port.TickMeterPresentation(dt);
             if (sampleAlloc)
             {
                 presentationAllocDeltaBytes += GC.GetTotalMemory(false) - heapBefore;
@@ -351,10 +300,11 @@ namespace EtgMultiplayer
             return applied;
         }
 
-        private readonly Dictionary<int, double> lastFlashDamage = new Dictionary<int, double>();
+        internal readonly Dictionary<int, double> lastFlashDamage = new Dictionary<int, double>();
 
         // The single place a remote body, its gun and its outline are made visible or invisible.
-        private void ApplyPresentation(int key, GameObject ghost, Peer peer, RemotePresentation state,
+        private void ApplyPresentation(EtgMultiplayerPlugin.PlayerPresentationPort port, int key, GameObject ghost,
+            EtgMultiplayerPlugin.Peer peer, RemotePresentation state,
             bool visible, bool flash, bool downed, bool changed)
         {
             try
@@ -377,10 +327,10 @@ namespace EtgMultiplayer
                         ApplyRemoteMetalSkin(key, body, peer.remoteMetalSkin);
                     ApplyRemoteHollowPresentation(state, body, peer.remoteHollow, drawVisible);
                 }
-                EnsureRemoteOutline(peer.assignedSlot, body, peer.charIdentity);
-                SetRemoteOutlineVisible(peer.assignedSlot, drawVisible && HighlightTeammates);
-                ApplyScarfVisibility(peer.assignedSlot, drawVisible);
-                if (SetRemoteGunVisible(peer, ghost, drawVisible && !downed) && downed)
+                port.EnsureRemoteOutline(peer.assignedSlot, body, peer.charIdentity);
+                port.SetRemoteOutlineVisible(peer.assignedSlot, drawVisible && port.HighlightTeammates);
+                port.ApplyScarfVisibility(peer.assignedSlot, drawVisible);
+                if (SetRemoteGunVisible(port, peer, ghost, drawVisible && !downed) && downed)
                     presentationDownedGunHidden++;
             }
             catch (Exception) { }
@@ -394,9 +344,9 @@ namespace EtgMultiplayer
         //
         // 原 shader 按槽位记住一次：解除时还原成**它自己原来那份**，
         // 不写死成某个默认名（角色/皮肤不同，默认 shader 也可能不同）。
-        private readonly Dictionary<int, Shader> metalSkinOriginalShader = new Dictionary<int, Shader>();
+        internal readonly Dictionary<int, Shader> metalSkinOriginalShader = new Dictionary<int, Shader>();
         // 上一次已应用的状态；缺项 = 还没应用过（默认 false）。
-        private readonly Dictionary<int, bool> metalSkinLast = new Dictionary<int, bool>();
+        internal readonly Dictionary<int, bool> metalSkinLast = new Dictionary<int, bool>();
 
         private void ApplyRemoteMetalSkin(int slot, tk2dBaseSprite body, bool active)
         {
@@ -407,8 +357,8 @@ namespace EtgMultiplayer
             bool known = metalSkinOriginalShader.TryGetValue(slot, out original);
             if (active)
             {
-                if (material.shader.name == MetalSkinShaderName) return;
-                Shader shader = ShaderCache.Acquire(MetalSkinShaderName);
+                if (material.shader.name == EtgMultiplayerPlugin.PlayerPresentationPort.MetalShaderName) return;
+                Shader shader = ShaderCache.Acquire(EtgMultiplayerPlugin.PlayerPresentationPort.MetalShaderName);
                 if (shader == null) { playerPresentationState.metalSkinMissing++; return; }
                 if (!known) metalSkinOriginalShader[slot] = material.shader;
                 material.shader = shader;
@@ -418,27 +368,15 @@ namespace EtgMultiplayer
             }
             metalSkinLast[slot] = false;
             // 不生效：只有确实被我们换过才还原。
-            if (!known || material.shader.name != MetalSkinShaderName) return;
+            if (!known || material.shader.name != EtgMultiplayerPlugin.PlayerPresentationPort.MetalShaderName) return;
             material.shader = original;
             metalSkinOriginalShader.Remove(slot);
             playerPresentationState.metalSkinRestored++;
         }
 
-        // The body sprite and its animator, resolved once per ghost.  GetComponentsInChildren
-        // allocates an array, and doing it per frame inside the presentation tick is exactly how
-        // "the warm path allocates nothing" stops being true - the tick-scoped measurement below
-        // caught 344B/frame before this cache existed.
-        private sealed class GhostBody
-        {
-            public GameObject ghost;
-            public tk2dBaseSprite sprite;
-            public tk2dBaseSprite animatorSprite;
-            public tk2dSpriteAnimator animator;
-        }
+        internal readonly Dictionary<int, GhostBody> ghostBodies = new Dictionary<int, GhostBody>();
 
-        private readonly Dictionary<int, GhostBody> ghostBodies = new Dictionary<int, GhostBody>();
-
-        private GhostBody GhostBodyFor(int key, GameObject ghost)
+        internal GhostBody GhostBodyFor(int key, GameObject ghost)
         {
             GhostBody cached;
             if (ghostBodies.TryGetValue(key, out cached) && cached.ghost == ghost) return cached;
@@ -468,7 +406,7 @@ namespace EtgMultiplayer
             return bestAnimator;
         }
 
-        private static tk2dBaseSprite FindBodySprite(GameObject ghost)
+        internal static tk2dBaseSprite FindBodySprite(GameObject ghost)
         {
             tk2dSpriteAnimator animator = FindBodyAnimator(ghost);
             if (animator != null)
@@ -479,7 +417,7 @@ namespace EtgMultiplayer
             return ghost != null ? ghost.GetComponentInChildren<tk2dBaseSprite>(true) : null;
         }
 
-        private tk2dBaseSprite BodySpriteFor(int key, GameObject ghost)
+        internal tk2dBaseSprite BodySpriteFor(int key, GameObject ghost)
         {
             if (ghost == null) return null;
             return GhostBodyFor(key, ghost).sprite;
@@ -488,36 +426,49 @@ namespace EtgMultiplayer
         // The gun drive owns *which* gun is drawn; this is only the visibility half of it, so the
         // two never disagree about a hidden body holding a visible gun.  Returns true when this call
         // really changed a renderer, which is what the downed-presentation counter reports.
-        private bool SetRemoteGunVisible(Peer peer, GameObject ghost, bool visible)
+        private static bool SetRemoteGunVisible(EtgMultiplayerPlugin.PlayerPresentationPort port, EtgMultiplayerPlugin.Peer peer,
+            GameObject ghost, bool visible)
         {
             // #225: both hands of a dual pair are one visibility decision; the rule itself lives in
             // the gun drive so a hidden/downed body can never keep one gun of the pair visible.
-            if ((pastSceneViewFlags & PastSceneWire.ViewFlags.Ark) != 0
-                && (pastSceneViewFlags & PastSceneWire.ViewFlags.GunsHidden) != 0) visible = false;
-            return SetRemoteGunVisualsVisible(peer, ghost, visible && !peer.remotePetting);
+            if ((port.ViewFlags & PastSceneWire.ViewFlags.Ark) != 0
+                && (port.ViewFlags & PastSceneWire.ViewFlags.GunsHidden) != 0) visible = false;
+            return port.SetRemoteGunVisualsVisible(peer, ghost, visible && !peer.remotePetting);
         }
 
-        private void ReleasePresentation(int slot)
+        internal void ReleasePresentation(EtgMultiplayerPlugin.PlayerPresentationPort port, int slot)
         {
             if (slot < 0) return;
-            ReleasePlayerCosmicBody(slot);
+            port.ReleasePlayerCosmicBody(slot);
             RemotePresentation presentation;
             if (remotePresentations.TryGetValue(slot, out presentation))
             {
-                if (presentation.ghostMaterial != null) RestoreRemoteGhostFormMaterial(presentation);
+                if (presentation.ghostMaterial != null) port.RestoreGhostFormMaterial(presentation);
                 ReleaseRemoteHollowPresentation(presentation);
             }
             remotePresentations.Remove(slot);
             lastFlashDamage.Remove(slot);
+            Shader originalMetalShader;
+            if (metalSkinOriginalShader.TryGetValue(slot, out originalMetalShader) && originalMetalShader != null)
+            {
+                GhostBody cachedBody;
+                if (ghostBodies.TryGetValue(slot, out cachedBody) && cachedBody != null && cachedBody.sprite != null && cachedBody.sprite.renderer != null)
+                {
+                    Material bodyMaterial = cachedBody.sprite.renderer.material;
+                    if (bodyMaterial != null && bodyMaterial.shader != null
+                        && bodyMaterial.shader.name == EtgMultiplayerPlugin.PlayerPresentationPort.MetalShaderName)
+                        bodyMaterial.shader = originalMetalShader;
+                }
+            }
             metalSkinOriginalShader.Remove(slot);
             metalSkinLast.Remove(slot);
             hideSince.Remove(slot);
             // #643：这一槽位的围巾副本与 seq 记忆跟着身体一起退役（换人/换层/退会/销毁）。
-            ReleaseScarfMesh(slot);
-            ReleaseRemoteOutline(slot, "peer-gone", true);
+            port.ReleaseScarfMesh(slot);
+            port.ReleaseRemoteOutline(slot, "peer-gone", true);
         }
 
-        private string DescribePresentation()
+        internal string DescribePresentation(EtgMultiplayerPlugin.PlayerPresentationPort port)
         {
             int visible = 0, stateCount = 0;
             foreach (KeyValuePair<int, RemotePresentation> kv in remotePresentations)
@@ -531,14 +482,44 @@ namespace EtgMultiplayer
                 + ":stealthFrames" + playerPresentationState.presentationStealthFrames + ":downedFrames" + presentationDownedFrames
                 + ":downedGrey" + presentationDownedGreyFrames + ":downedGunHidden" + presentationDownedGunHidden
                 + ":flash" + presentationFlashes + ":flips" + presentationFlips
-                + ":nudges" + ghostFrameNudges + ":wouldRestart" + ghostFrameWouldRestart + ":stale" + playerPresentationState.presentationStaleIgnored
+                + ":nudges" + port.FrameNudges + ":wouldRestart" + port.FrameWouldRestart + ":stale" + playerPresentationState.presentationStaleIgnored
                 + ":ticks" + playerPresentationState.presentationTicks + ":alloc" + presentationAllocDeltaBytes
                 + "/" + presentationAllocSamples
                 // R10.3（协议 46）：远端两个颜色通道的落地情况（应用次数/材质缺属性/值变化次数）。
-                + " bodyOverride=" + remoteOverrideColorApplied + "/" + remoteOverrideColorMissing
-                + "/" + remoteOverrideColorChanges
-                + " bodyFlat=" + remoteFlatColorApplied + "/" + remoteFlatColorMissing
-                + "/" + remoteFlatColorChanges + " " + DescribeOutlines();
+                + " bodyOverride=" + port.OverrideColorApplied + "/" + port.OverrideColorMissing
+                + "/" + port.OverrideColorChanges
+                + " bodyFlat=" + port.FlatColorApplied + "/" + port.FlatColorMissing
+                + "/" + port.FlatColorChanges + " " + port.DescribeOutlines();
         }
+    }
+
+    internal sealed class RemotePresentation
+    {
+        public int reasons;
+        public readonly uint[] reasonRevision = new uint[PlayerPresentationRuntime.PresReasonCount];
+        public bool visible = true;
+        public float flashUntil;
+        public float hurtTriggeredAt = -10f;
+        public float hurtFlashUntil;
+        public float hurtBlinkUntil;
+        public long flashes;
+        public long applied;
+        public Material ghostMaterial;
+        public float ghostShaderFlag;
+        public Material hollowMaterial;
+        public float hollowShaderFlag;
+        public PlayerShotAfterImage hollowTrail;
+    }
+
+    // The body sprite and its animator, resolved once per ghost.  GetComponentsInChildren
+    // allocates an array, and doing it per frame inside the presentation tick is exactly how
+    // "the warm path allocates nothing" stops being true - the tick-scoped measurement below
+    // caught 344B/frame before this cache existed.
+    internal sealed class GhostBody
+    {
+        public GameObject ghost;
+        public tk2dBaseSprite sprite;
+        public tk2dBaseSprite animatorSprite;
+        public tk2dSpriteAnimator animator;
     }
 }

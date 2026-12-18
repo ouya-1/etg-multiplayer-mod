@@ -73,7 +73,8 @@ $state = $wepDir + 'EtgMultiplayerWeaponsState.cs'
 $op = $wepDir + 'EtgMultiplayerWeaponOperationReplayCore.cs'
 $mod = 'src/Runtime/EtgMultiplayerMod.cs'
 $heart = $sess+'EtgMultiplayerModNetworkHeartbeat.cs'
-$identity = $sess+'EtgMultiplayerIdentity.cs'
+$identity = $sess+'EtgMultiplayerSessionAuthorityAccess.cs'
+$identityFlow = $sess+'EtgMultiplayerIdentity.cs'
 $session = $sess+'EtgMultiplayerSession.cs'
 $plugin = 'EtgMultiplayerPlugin'
 $peer = @(Type-Node ((Tree (Source $heart)).GetRoot()) $plugin)[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'Peer' }
@@ -82,6 +83,8 @@ $real = @(
     (Type-Node ((Tree (Source ($net+'EtgMultiplayerTransport.cs'))).GetRoot()) 'PeerHandle').ToString()
     'public static class WireProtocol {'
     Part ($net+'EtgMultiplayerProtocol.cs') 'WireProtocol' @('Revision')
+    '} internal sealed class ParticipantIdentityFlow {'
+    Part $identityFlow 'ParticipantIdentityFlow' @('ProtocolRevision')
     '} internal static class ProjectileWire {'
     Part ($net+'EtgMultiplayerProjectileWire.cs') 'ProjectileWire' @('WriteUInt16','WriteUInt32')
     '} internal sealed partial class CompatPickupWireMap {'
@@ -102,7 +105,7 @@ $real = @(
     Part $identity $plugin @('ProtocolRevision','pickupWireMap')
     Part $heart $plugin @('peers','manualPeer','HasManualPeer')
     Part $session $plugin @('remotePlayers','PeerTimeout')
-    Part 'src/Presentation/EtgMultiplayerWeaponRemoteVisual.cs' $plugin @('GunVisualResource')
+    Part 'src/Gameplay/ItemsAndOther/Weapons/EtgMultiplayerShooterContactCue.cs' $plugin @('GunVisualResource')
     'internal sealed class Peer {'
     Pick $peer @('assignedSlot','originBinding','handle','lastRx','remoteGunGated','lastDescriptorRequestAt')
     '} } }'

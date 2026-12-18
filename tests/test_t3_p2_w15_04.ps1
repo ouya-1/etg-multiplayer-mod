@@ -25,7 +25,7 @@ $b='src/Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBlanks.cs'
 $h='src/Gameplay/ItemsAndOther/Coop/EtgMultiplayerHostContinuation.cs'
 $s='src/Session/EtgMultiplayerModSessionFloorBridge.cs'
 $f='src/World/EtgMultiplayerFloors.cs'
-$q='src/Gameplay/ItemsAndOther/UI/EtgMultiplayerScoreboard.cs'
+$q='src/Gameplay/Combat/EtgMultiplayerDeathSummaryRegistry.cs'
 $owner='privatereadonlyGameplayRunBranchIdentityCoregameplayRunBranchIdentity=newGameplayRunBranchIdentityCore();'
 $getter='privateGuidrunBranchId{get{returngameplayRunBranchIdentity.Snapshot;}}'
 $counts=@{}; $pieces=@{}; $methods=@{}

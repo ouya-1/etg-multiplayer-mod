@@ -37,14 +37,14 @@ public static class W907Audit
     }
     static string SourceObservation(SyntaxNode file, string method, string origin) {
         return Method(file,method).DescendantNodes().OfType<ExpressionStatementSyntax>()
-            .Single(s => Tokens(s) == Slot+".ObserveSource("+origin+".NeedsBaseline);").ToString();
+            .Single(s => Tokens(s) == "port."+Slot+".ObserveSource("+origin+");").ToString().Replace("port.","").Replace("JournalNeedsBaseline","authoredAudioJournal.NeedsBaseline");
     }
-    static int Requires(SyntaxNode file, string method) {
+    static int Requires(SyntaxNode file, string method, string expected) {
         return Method(file,method).DescendantNodes().OfType<InvocationExpressionSyntax>()
-            .Count(i => Tokens(i) == Slot+".RequireBaseline()");
+            .Count(i => Tokens(i) == expected);
     }
     public static string Project(string src, string fixture) {
-        SyntaxNode transport = null, playback = null;
+        SyntaxNode transport = null, playback = null, plugin = null, capture = null;
         ClassDeclarationSyntax core = null;
         int files = 0;
         string tr = Path.GetFullPath(Path.Combine(src,"Networking/EtgMultiplayerAuthoredAudioTransport.cs"));
@@ -54,16 +54,25 @@ public static class W907Audit
             var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(path),C5,path);
             var root = tree.GetRoot();
             ClassDeclarationSyntax owner = null;
-            if (path == tr) {
-                transport = root;
+            if (path == tr) transport = root;
+            if (Path.GetFileName(path)=="EtgMultiplayerAuthoredAudioCapture.cs") capture=root;
+            if (Path.GetFileName(path)=="EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs") {
+                plugin=root;
                 core = owner = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == Core);
             }
             if (path == pl) playback = root;
-            if (path == tr || path == pl) Check(!tree.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error),path+": syntax");
+            if (path == tr || path == pl || root == plugin || root == capture) Check(!tree.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error),path+": syntax");
             Check(Leaks(root,owner) == 0,"field escape: "+path);
         }
         Check(core != null && playback != null,"missing source");
-        var slot = transport.DescendantNodes().OfType<FieldDeclarationSyntax>().Single(d =>
+        var port = plugin.DescendantNodes().OfType<TypeDeclarationSyntax>().Single(t=>t.Identifier.ValueText=="AuthoredAudioTransportPort");
+        var debt=port.Members.OfType<PropertyDeclarationSyntax>().Single(p=>p.Identifier.ValueText==Slot);
+        Check(Tokens(debt)=="internal"+Core+Slot+"{get{returnPlugin."+Slot+";}}","debt bridge");
+        var journal=port.Members.OfType<PropertyDeclarationSyntax>().Single(p=>p.Identifier.ValueText=="JournalNeedsBaseline");
+        Check(Tokens(journal)=="internalboolJournalNeedsBaseline{get{returnPlugin.authoredAudioJournal.NeedsBaseline;}}","journal bridge");
+        var baseline=Method(capture,"Baseline");
+        Check(Tokens(baseline)=="voidEtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.Baseline(){"+Slot+".RequireBaseline();}","playback bridge");
+        var slot = plugin.DescendantNodes().OfType<FieldDeclarationSyntax>().Single(d =>
             d.Declaration.Variables.Any(v => v.Identifier.ValueText == Slot));
         Check(Tokens(slot) == "privatereadonly"+Core+Slot+"=new"+Core+"();","debt must be per plugin");
         Check(Tokens(core.Members.OfType<FieldDeclarationSyntax>().Single()) == "privatebool"+Field+";","private instance bool");
@@ -81,25 +90,25 @@ public static class W907Audit
             "TickAuthoredAudioUplinkLifecycle","HandleAuthoredAudioUplink","RetireAuthoredAudioUplink",
             "TickAuthoredAudioUplinkEndpoint","TryRelayAuthoredAudioFrame"};
         int[] tcounts = {1,1,5,4,3,1,3,1,1,3,1};
-        for (int i=0;i<tnames.Length;i++) Check(Requires(transport,tnames[i])==tcounts[i],tnames[i]);
+        for (int i=0;i<tnames.Length;i++) Check(Requires(transport,tnames[i],"port."+Slot+".RequireBaseline()")==tcounts[i],tnames[i]);
         string[] pnames = {"DrainAuthoredAudioPlaybackCleanup","ApplyAuthoredAudioPlaybackFrame","TickAuthoredAudioPlayback",
             "DrainAuthoredAudioUplinkLaneCleanup","ApplyAuthoredAudioUplinkHead"};
         int[] pcounts = {1,2,1,1,3};
-        for (int i=0;i<pnames.Length;i++) Check(Requires(playback,pnames[i])==pcounts[i],pnames[i]);
+        for (int i=0;i<pnames.Length;i++) Check(Requires(playback,pnames[i],"host.Baseline()")==pcounts[i],pnames[i]);
         var reset = Method(transport,tnames[0]);
         string[] tail = {"authoredAudioInbox.Clear();","authoredAudioTransportState.authoredAudioDeliveryScopeSet=false;",
             "authoredAudioDeliveryLease=newobject();","authoredAudioDeliveryCaptureLease=null;",Slot+".RequireBaseline();","ClearAuthoredAudioPlayback();"};
-        var actual = reset.Body.Statements.Select(Tokens).Reverse().Take(tail.Length).Reverse().ToArray();
+        var actual = reset.Body.Statements.Select(s=>Tokens(s).Replace("port.","")).Reverse().Take(tail.Length).Reverse().ToArray();
         Check(actual.SequenceEqual(tail),"debt must follow lease rotation, then precede playback clear");
         var error = Method(playback,pnames[0]).DescendantNodes().OfType<CatchClauseSyntax>().Single();
         Console.WriteLine("Roslyn src={0}; external reads/writes=0; ref/out=0; mutable escapes=0; negative write/ref/out=3/3; transport marks=24, playback marks=8, source ORs=3",files);
         return fixture.Replace("/*CORE*/",core.ToString()+"\n"+slot)
-            .Replace("/*RESET*/",reset.ToString())
-            .Replace("/*SEND*/",Method(transport,"TryFlushAuthoredAudioPacket").ToString())
-            .Replace("/*CATCH*/",error.ToString())
-            .Replace("/*JOURNAL*/",SourceObservation(transport,"TickAuthoredAudioHostDelivery","authoredAudioJournal"))
-            .Replace("/*INBOX*/",SourceObservation(transport,"HandleAuthoredAudioDelivery","authoredAudioInbox"))
-            .Replace("/*UPLINK*/",SourceObservation(transport,"HandleAuthoredAudioUplink","endpoint.inbox"));
+            .Replace("/*RESET*/",reset.ToString().Replace("(TransportPort port)","()").Replace("port.","").Replace("(port)","()"))
+            .Replace("/*SEND*/",Method(transport,"TryFlushAuthoredAudioPacket").ToString().Replace("TransportPort port, ","").Replace("internal bool ","private bool ").Replace("port.",""))
+            .Replace("/*CATCH*/",error.ToString().Replace("host.Baseline();",baseline.Body.Statements.Single().ToString()))
+            .Replace("/*JOURNAL*/",SourceObservation(transport,"TickAuthoredAudioHostDelivery","port.JournalNeedsBaseline"))
+            .Replace("/*INBOX*/",SourceObservation(transport,"HandleAuthoredAudioDelivery","port.authoredAudioInbox.NeedsBaseline"))
+            .Replace("/*UPLINK*/",SourceObservation(transport,"HandleAuthoredAudioUplink","endpoint.inbox.NeedsBaseline"));
     }
 }
 '@

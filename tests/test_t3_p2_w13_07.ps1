@@ -54,7 +54,7 @@ public static class Settlement2779Audit
             var root = CSharpSyntaxTree.ParseText(File.ReadAllText(path), C5, path).GetRoot();
             keyOwners += root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Count(v => v.Identifier.ValueText == "settlementViewKeys");
             ClassDeclarationSyntax core = null;
-            if (rel == "Gameplay/ItemsAndOther/UI/EtgMultiplayerScoreboard.cs")
+            if (rel == "Gameplay/Combat/EtgMultiplayerDeathSummaryRegistry.cs")
             {
                 inputs++;
                 core = Named<ClassDeclarationSyntax>(root,Owner);

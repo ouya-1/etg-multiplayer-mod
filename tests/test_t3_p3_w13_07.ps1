@@ -26,7 +26,13 @@ function Type-Node($source, $name) {
 $core = Type-Node $current 'MineFlayerTrailTransport'
 if ($core.Modifiers.ToString() -cne 'internal static' -or $core.Parent.Name.ToString() -cne 'EtgMultiplayer' -or
     $current -cmatch '\bclass\s+EtgMultiplayerPlugin\b') { throw 'Transport is not a standalone internal static owner' }
-$visual = Type-Node (Read-Source 'src/Presentation/EtgMultiplayerEnemyVisuals.cs') 'EtgMultiplayerPlugin'
+$visual = Type-Node (Read-Source 'src/Presentation/EtgMultiplayerWeaponNativeVfx.cs') 'EtgMultiplayerPlugin'
+$flow = Type-Node (Read-Source 'src/Presentation/EtgMultiplayerEnemyVisuals.cs') 'EnemyReplicaVisualFlow'
+$trailFlow = foreach ($n in 'visualState','EnemyReplicaVisualFlow','ReceiveTrail','TickTrails','RetireTrail','ClearTrails') {
+    $m = @($flow.Members | Where-Object { $_.Identifier.Text -ceq $n -or $_.Declaration.Variables.Identifier.Text -ccontains $n })
+    if ($m.Count -ne 1) { throw "Missing or duplicate trail flow member $n" }
+    $m[0].ToString()
+}
 $parts = foreach ($n in @('MineFlayerTrailPort','PublishMineFlayerTrailCapture','HandleMineFlayerTrail',
         'TickMineFlayerTrailStreams','RetireMineFlayerTrail','ClearMineFlayerTrailStreams')) {
     $m = @($visual.Members | Where-Object { $_.Identifier.Text -ceq $n })
@@ -37,7 +43,9 @@ $holder = $visual.Members | Where-Object { $_.Identifier.Text -ceq 'EnemyVisuals
 $field = @($holder.Members | Where-Object { $_.Declaration.Variables.Identifier.Text -ccontains 'mineFlayerTrails' })
 $ref = @($visual.Members | Where-Object { $_.Declaration.Variables.Identifier.Text -ccontains 'visualState' })
 if ($field.Count -ne 1 -or $ref.Count -ne 1) { throw 'Transport state escaped its per-instance box' }
-$parts += "private sealed class EnemyVisualsState { $($field[0]) }"
+$flowLink = @($holder.Members | Where-Object { $_.Identifier.Text -ceq 'EnemyVisualsState' -or $_.Declaration.Variables.Identifier.Text -ccontains 'Flow' })
+if ($flowLink.Count -ne 2) { throw 'Missing per-instance flow link' }
+$parts += "internal sealed class EnemyVisualsState { $($field[0]) $($flowLink -join [Environment]::NewLine) }"
 $parts += $ref[0].ToString()
 $wire = Read-Source 'src/Networking/EtgMultiplayerMineFlayerTrailWire.cs'
 $replay = Read-Source 'src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerMineFlayerTrailReplay.cs'
@@ -256,6 +264,7 @@ $engine
 $($units -join [Environment]::NewLine)
 namespace EtgMultiplayer {
     public sealed class MineFlayerTrailSampler { $($samples -join [Environment]::NewLine) }
+    internal sealed class EnemyReplicaVisualFlow { $($trailFlow -join [Environment]::NewLine) }
     public partial class EtgMultiplayerPlugin { $($parts -join [Environment]::NewLine) }
     $before
     $after

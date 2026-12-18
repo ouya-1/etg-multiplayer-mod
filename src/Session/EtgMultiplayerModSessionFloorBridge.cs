@@ -415,6 +415,8 @@ namespace EtgMultiplayer
         // 全部四端回归。这一行让"布局是否一致"变成可 diff 的读数，而不是靠人眼比地图。
         private sealed class ModSessionFloorBridgeTailState
         {
+            internal readonly EtgMultiplayer.RecoveryCommitCoordinator<ClientRecoveryJournal, ClientJournalRestore, RecoveryCommitPort> journalCommit =
+                new EtgMultiplayer.RecoveryCommitCoordinator<ClientRecoveryJournal, ClientJournalRestore, RecoveryCommitPort>();
             internal int floorFingerprintLogged = -1;
             internal uint floorFingerprintLastHash;
             internal int floorFingerprintLines;
@@ -682,6 +684,490 @@ namespace EtgMultiplayer
         internal void OnSessionStartPressed()
         {
             RequestLobbyStart();
+        }
+
+        // Other recovery partials still use this private receipt identity (including its teleporter ticket).
+        private sealed class ClientJournalRestore : EtgMultiplayer.RecoveryCommitReceipt<ClientRecoveryJournal>
+        {
+            public readonly TeleporterPositionTicket teleporterTicket;
+            public ClientJournalRestore() { teleporterTicket = new TeleporterPositionTicket(this); }
+            public ClientJournalRestore(TeleporterPositionTicket ticket)
+            {
+                teleporterTicket = ticket;
+                snapshot = new ClientRecoveryJournal { position = ticket.snapshot.position };
+            }
+
+            public List<NpcContribution> contributions;
+            public PreparedNpcTradeRestore trades;
+            public PlayerVitals vitals, vitalsOwner, vitalsBefore;
+            public readonly Dictionary<int, PendingDrop> drops = new Dictionary<int, PendingDrop>();
+            public readonly Dictionary<int, PendingDrop> oldDrops = new Dictionary<int, PendingDrop>();
+            public readonly Dictionary<int, RecoveryEscrowSnapshot> oldEscrows =
+                new Dictionary<int, RecoveryEscrowSnapshot>();
+            public readonly Dictionary<int, RecoveryEscrowSnapshot> stagedEscrows =
+                new Dictionary<int, RecoveryEscrowSnapshot>();
+            public readonly HashSet<int> oldGrants = new HashSet<int>();
+        }
+
+        private sealed class RecoveryEscrowSnapshot
+        {
+            public LocalDrop escrow;
+            public PickupObject pickup;
+            public DebrisObject debris;
+            public GameObject root, pickupObject;
+            public PickupState state;
+            public byte[] packet, stateBytes;
+            public bool rejected, durable, active;
+            public uint epoch;
+            public int floor, retractNetId, retractAttempts;
+            public float sentAt, retractAt;
+        }
+
+        private static PlayerVitals CopyRecoveryVitals(PlayerVitals source) { return RecoveryCommitPort.CopyVitals(source); }
+        private static bool RecoveryVitalsSame(PlayerVitals left, PlayerVitals right) { return RecoveryCommitPort.VitalsSame(left, right); }
+
+        private EtgMultiplayer.RecoveryCommitCoordinator<ClientRecoveryJournal, ClientJournalRestore, RecoveryCommitPort> clientJournalRestores
+        {
+            get { return modSessionFloorBridgeTailState.journalCommit; }
+        }
+
+        private EtgMultiplayer.RecoveryCommitCoordinator<ClientRecoveryJournal, ClientJournalRestore, RecoveryCommitPort>.ClientJournalRestoreGuardCore clientJournalRestoreGuard
+        {
+            get { return clientJournalRestores.Guard; }
+        }
+
+        private bool clientJournalRestoreActive { get { return clientJournalRestoreGuard.Active; } }
+
+        private static bool RecoveryBytesSame(byte[] left, byte[] right)
+        {
+            return EtgMultiplayer.RecoveryCommitCoordinator<ClientRecoveryJournal, ClientJournalRestore, RecoveryCommitPort>.RecoveryBytesSame(left, right);
+        }
+
+        private bool ClientJournalRestoreCommitted(ClientRecoveryJournal journal, bool checkPayload = true)
+        {
+            return clientJournalRestores.Committed(new RecoveryCommitPort(this), journal, checkPayload);
+        }
+
+        private bool TryRebindClientJournal(ClientRecoveryJournal journal)
+        {
+            return clientJournalRestores.TryRebind(new RecoveryCommitPort(this), journal);
+        }
+
+        private void RestoreClientJournalTransaction(ClientRecoveryJournal journal)
+        {
+            clientJournalRestores.Restore(new RecoveryCommitPort(this), journal);
+        }
+
+        // This value port borrows the current host only for a call. It owns no journal state.
+        private struct RecoveryCommitPort : EtgMultiplayer.IRecoveryCommitHost<ClientRecoveryJournal, ClientJournalRestore>
+        {
+            private readonly EtgMultiplayerPlugin plugin;
+            internal RecoveryCommitPort(EtgMultiplayerPlugin plugin) { this.plugin = plugin; }
+
+            public int Floor { get { return plugin.myFloor; } }
+            public int FollowedFloor { get { return plugin.lastFollowedFloor; } }
+            public uint Epoch { get { return plugin.sessionEpoch; } }
+            public uint Binding { get { return plugin.localOriginBinding; } }
+            public PeerHandle Connection { get { return plugin.manualPeer; } }
+            public ClientRecoveryJournal Pending { get { return plugin.pendingClientJournal; } }
+            public object Loading { get { return plugin.clientLoadingFloor; } }
+            public FloorDescriptor Descriptor { get { return plugin.currentFloorDescriptor; } }
+            public bool FloorReady() { return NativeFloorReady(plugin.currentFloorDescriptor); }
+            public bool MatchesSession(ClientRecoveryJournal journal)
+            {
+                return journal.identity == plugin.participantId && journal.epoch == plugin.sessionEpoch && journal.slot == plugin.mySlot
+                    && journal.host == plugin.ParticipantForSlot(0) && journal.floor <= plugin.myFloor;
+            }
+
+            public bool CanRebind(PlayerController player)
+            {
+                return plugin.clientRecoveryRequired && !plugin.clientHostResumeRequired
+                    && !plugin.clientRecoveryCompletionActive && !plugin.clientRecoveryCompletions.ContainsKey(player);
+            }
+
+            public bool ReplacementPeers(ClientJournalRestore restore, out Peer transport, out Peer identity)
+            {
+                identity = null;
+                return plugin.peers.TryGetValue(plugin.manualPeer, out transport) && transport != null
+                    && transport.handle.Equals(plugin.manualPeer) && transport.assignedSlot == 0 && !transport.transportRecoveryPending
+                    && (transport.participantId == Guid.Empty || transport.participantId == restore.host)
+                    && plugin.remotePlayers.TryGetValue(0, out identity) && identity != null
+                    && identity.handle.Equals(plugin.manualPeer) && identity.assignedSlot == 0 && identity.participantId == restore.host
+                    && plugin.RemoteIdentityAdmitted(0, identity.originBinding, identity);
+            }
+
+            public void RestartHandshake()
+            {
+                plugin.clientRecoveryProgress.DiscardHandshake();
+                plugin.clientRecoveryGate.InvalidateHandshake(); // SendClientRecoveryHandshake mints a fresh nonce.
+                plugin.clientRecoveryProgress.RequestHandshake();
+            }
+
+            public bool IncomeInstalled { get { return plugin.currencyState.incomeBaselineInstalled; } }
+            public byte[] Encode(ClientRecoveryJournal journal) { return EncodeClientJournal(journal); }
+
+            internal static PlayerVitals CopyVitals(PlayerVitals source)
+            {
+                if (source == null) return null;
+                VitalsEquipmentWire.Page page = source.equipmentPage;
+                return new PlayerVitals {
+                    sequence = source.sequence, flags = source.flags, health = source.health,
+                    maximum = source.maximum, armor = source.armor, damageTaken = source.damageTaken,
+                    armorLost = source.armorLost, deaths = source.deaths, hitboxOffset = source.hitboxOffset,
+                    hitboxSize = source.hitboxSize, equipText = source.equipText,
+                    equipmentRevision = source.equipmentRevision, equipmentComplete = source.equipmentComplete,
+                    equipmentPage = page == null ? null : new VitalsEquipmentWire.Page {
+                        revision = page.revision, length = page.length, index = page.index,
+                        text = page.text, width = page.width },
+                    curse = source.curse, statusBits = source.statusBits, lastPacket = source.lastPacket };
+            }
+
+            internal static bool VitalsSame(PlayerVitals left, PlayerVitals right)
+            {
+                if (left == null || right == null) return ReferenceEquals(left, right);
+                VitalsEquipmentWire.Page leftPage = left.equipmentPage, rightPage = right.equipmentPage;
+                bool samePage = leftPage == null ? rightPage == null : rightPage != null
+                    && leftPage.revision == rightPage.revision && leftPage.length == rightPage.length
+                    && leftPage.index == rightPage.index && leftPage.text == rightPage.text
+                    && leftPage.width == rightPage.width;
+                return left.sequence == right.sequence && left.flags == right.flags
+                    && left.health.Equals(right.health) && left.maximum.Equals(right.maximum)
+                    && left.armor.Equals(right.armor) && left.damageTaken.Equals(right.damageTaken)
+                    && left.armorLost.Equals(right.armorLost) && left.deaths == right.deaths
+                    && left.hitboxOffset.Equals(right.hitboxOffset) && left.hitboxSize.Equals(right.hitboxSize)
+                    && left.equipText == right.equipText && left.equipmentRevision == right.equipmentRevision
+                    && samePage && left.equipmentComplete == right.equipmentComplete
+                    && left.curse == right.curse && left.statusBits == right.statusBits
+                    && left.lastPacket.Equals(right.lastPacket);
+            }
+
+            private static RecoveryEscrowSnapshot CaptureRecoveryEscrow(PendingDrop drop)
+            {
+                RequireRecovery(drop != null && drop.packet != null && drop.state != null
+                    && drop.escrow != null && drop.escrow.pickup != null && drop.escrow.debris != null
+                    && drop.escrow.debris.gameObject != null && drop.escrow.pickup.gameObject != null,
+                    "Existing recovery escrow has no complete native owner.");
+                return new RecoveryEscrowSnapshot {
+                    escrow = drop.escrow, pickup = drop.escrow.pickup, debris = drop.escrow.debris,
+                    root = drop.escrow.debris.gameObject, pickupObject = drop.escrow.pickup.gameObject,
+                    state = drop.state, packet = (byte[])drop.packet.Clone(), stateBytes = EncodePickupState(drop.state),
+                    rejected = drop.rejected, durable = drop.durable, active = drop.escrow.debris.gameObject.activeSelf,
+                    epoch = drop.escrow.epoch, floor = drop.escrow.floor,
+                    retractNetId = drop.retractNetId, retractAttempts = drop.retractAttempts,
+                    sentAt = drop.sentAt, retractAt = drop.retractAt };
+            }
+
+            private static bool RecoveryEscrowSame(PendingDrop drop, RecoveryEscrowSnapshot before)
+            {
+                return drop != null && ReferenceEquals(drop.escrow, before.escrow)
+                    && before.pickup != null && before.debris != null && before.root != null
+                    && before.pickupObject != null && ReferenceEquals(drop.escrow.pickup, before.pickup)
+                    && ReferenceEquals(drop.escrow.debris, before.debris)
+                    && ReferenceEquals(before.debris.gameObject, before.root)
+                    && ReferenceEquals(before.pickup.gameObject, before.pickupObject)
+                    && ReferenceEquals(drop.state, before.state) && RecoveryBytesSame(drop.packet, before.packet)
+                    && RecoveryBytesSame(EncodePickupState(drop.state), before.stateBytes)
+                    && drop.rejected == before.rejected && drop.durable == before.durable
+                    && before.root.activeSelf == before.active && drop.escrow.epoch == before.epoch
+                    && drop.escrow.floor == before.floor && drop.retractNetId == before.retractNetId
+                    && drop.retractAttempts == before.retractAttempts && drop.sentAt.Equals(before.sentAt)
+                    && drop.retractAt.Equals(before.retractAt);
+            }
+
+            public ClientJournalRestore CaptureOwner(ClientRecoveryJournal journal, PlayerController player)
+            {
+                plugin.WaitForIncomeRecoveryWrite();
+                // runId is host-local; clients use their admitted participant and wire session.
+                RequireRecovery(Instance == plugin && plugin.IsClient && plugin.sessionStarted && GameManager.HasInstance
+                    && player != null && player.inventory != null && player.carriedConsumables != null
+                    && player.healthHaver != null && GameManager.Instance.Dungeon != null
+                    && !GameManager.Instance.IsFoyer && !GameManager.Instance.IsLoadingLevel
+                    && plugin.wireSessionId != Guid.Empty && plugin.participantId != Guid.Empty && plugin.localOriginBinding != 0,
+                    "Client recovery has no current native owner.");
+                Peer transport = null, identity = null;
+                RequireRecovery(plugin.peers.TryGetValue(plugin.manualPeer, out transport) && transport != null
+                    && plugin.remotePlayers.TryGetValue(0, out identity) && identity != null
+                    && identity.participantId == journal.host && plugin.RemoteIdentityAdmitted(0, identity.originBinding, identity),
+                    "Client recovery has no admitted host connection.");
+                byte[] bytes = EncodeClientJournal(journal);
+                ClientJournalRestore restore = new ClientJournalRestore {
+                    player = player, manager = GameManager.Instance, inventory = player.inventory,
+                    consumables = player.carriedConsumables, health = player.healthHaver,
+                    dungeon = GameManager.Instance.Dungeon, data = GameManager.Instance.Dungeon.data,
+                    descriptor = plugin.currentFloorDescriptor, loading = plugin.clientLoadingFloor, followedFloor = plugin.lastFollowedFloor,
+                    hostResume = plugin.clientHostResumeRequired, recoveryRequired = plugin.clientRecoveryRequired,
+                    journal = journal, pending = plugin.pendingClientJournal,
+                    snapshot = DecodeClientJournal(bytes), bytes = bytes, wire = plugin.wireSessionId, run = plugin.runId,
+                    participant = plugin.participantId, host = journal.host, epoch = plugin.sessionEpoch, binding = plugin.localOriginBinding,
+                    slot = plugin.mySlot, floor = plugin.myFloor, connection = plugin.manualPeer, transport = transport, identity = identity,
+                    transportBinding = transport.originBinding, transportGeneration = transport.connectionGeneration,
+                    transportParticipant = transport.participantId, identityBinding = identity.originBinding,
+                    identityGeneration = identity.connectionGeneration, npcGeneration = plugin.npcHostJournalGeneration,
+                    tradeGeneration = plugin.npcTradeGeneration, wallet = plugin.LocalWallet(),
+                    nextDrop = plugin.nextDropId, hitSequence = plugin.nextHitSequence,
+                    incomeInstalled = plugin.currencyState.incomeBaselineInstalled, incomeRestored = plugin.currencyState.incomeWalletRestored,
+                    incomeId = plugin.currencyState.incomeBaselineId, incomeBranch = plugin.currencyState.incomeBranchAuthority,
+                    vitalsOwner = plugin.localVitals, vitalsBefore = CopyVitals(plugin.localVitals) };
+                return restore;
+            }
+
+            public void CaptureEscrows(ClientJournalRestore restore)
+            {
+                foreach (int id in plugin.completedPickupGrants) restore.oldGrants.Add(id);
+                foreach (KeyValuePair<int, PendingDrop> pair in plugin.pendingDrops)
+                {
+                    restore.oldDrops.Add(pair.Key, pair.Value);
+                    restore.oldEscrows.Add(pair.Key, CaptureRecoveryEscrow(pair.Value));
+                }
+            }
+
+            // Stable native/session owner. Only a completed install may outlive its transport.
+            public bool OwnerCurrent(ClientJournalRestore restore)
+            {
+                if (restore == null || Instance != plugin || !plugin.IsClient || !plugin.sessionStarted || !GameManager.HasInstance
+                    || !ReferenceEquals(GameManager.Instance, restore.manager) || restore.player == null
+                    || GameManager.Instance.IsFoyer || GameManager.Instance.IsLoadingLevel
+                    || !ReferenceEquals(GameManager.Instance.PrimaryPlayer, restore.player)
+                    || !ReferenceEquals(restore.player.inventory, restore.inventory)
+                    || !ReferenceEquals(restore.player.carriedConsumables, restore.consumables)
+                    || !ReferenceEquals(restore.player.healthHaver, restore.health)
+                    || plugin.clientHostResumeRequired != restore.hostResume || plugin.clientRecoveryRequired != restore.recoveryRequired
+                    || !ReferenceEquals(plugin.pendingClientJournal, restore.pending)
+                    || !plugin.RecoveryIdentityMatches(true, restore.slot, restore.wire, restore.run, restore.participant,
+                        restore.epoch, plugin.localOriginBinding) || plugin.ParticipantForSlot(0) != restore.host) return false;
+                return true;
+            }
+
+            public bool Identified(ClientJournalRestore restore)
+            {
+                if (!OwnerCurrent(restore)
+                    || !plugin.RecoveryIdentityMatches(true, restore.slot, restore.wire, restore.run, restore.participant,
+                        restore.epoch, restore.binding)
+                    || !restore.connection.Equals(plugin.manualPeer)) return false;
+                Peer current;
+                if (!plugin.peers.TryGetValue(restore.connection, out current) || !ReferenceEquals(current, restore.transport)
+                    || !current.handle.Equals(restore.connection) || current.assignedSlot != 0
+                    || current.connectionGeneration != restore.transportGeneration
+                    || current.originBinding != restore.transportBinding || current.participantId != restore.transportParticipant
+                    || !plugin.remotePlayers.TryGetValue(0, out current) || !ReferenceEquals(current, restore.identity)
+                    || !current.handle.Equals(restore.connection) || current.assignedSlot != 0
+                    || current.originBinding != restore.identityBinding || current.participantId != restore.host
+                    || current.connectionGeneration != restore.identityGeneration
+                    || !plugin.RemoteIdentityAdmitted(0, restore.identityBinding, current)) return false;
+                return true;
+            }
+
+            public bool InstallCurrent(ClientJournalRestore restore)
+            {
+                // Only effects the commit itself installed and that must not be silently erased are required
+                // here. Values that legitimately advance while the run continues (completed pickup grants,
+                // drops the player already consumed, income branch, drop and hit counters, npc trade
+                // generations) are deliberately not part of the renewal predicate, or the receipt would
+                // deadlock the first time ordinary gameplay moved them.
+                if (!plugin.currencyState.incomeWalletRestored || !ReferenceEquals(plugin.LocalWallet(), restore.wallet)
+                    || !ReferenceEquals(plugin.localVitals, restore.vitals == null ? restore.vitalsOwner : restore.vitals)) return false;
+                foreach (KeyValuePair<int, PendingDrop> pair in restore.drops)
+                {
+                    PendingDrop current;
+                    if (!plugin.pendingDrops.TryGetValue(pair.Key, out current)) continue;
+                    if (!ReferenceEquals(current, pair.Value)) return false;
+                    RecoveryEscrowSnapshot saved;
+                    if (restore.oldEscrows.TryGetValue(pair.Key, out saved) && !RecoveryEscrowSame(current, saved)) return false;
+                    if (restore.stagedEscrows.TryGetValue(pair.Key, out saved) && !RecoveryEscrowSame(current, saved)) return false;
+                }
+                return true;
+            }
+
+            public void CheckManagedInputs(ClientJournalRestore restore)
+            {
+                RequireRecovery(plugin.npcHostJournalGeneration == restore.npcGeneration && plugin.npcTradeGeneration == restore.tradeGeneration
+                    && ReferenceEquals(plugin.LocalWallet(), restore.wallet) && EtgMultiplayer.RecoveryCommitCoordinator<ClientRecoveryJournal, ClientJournalRestore, RecoveryCommitPort>.RecoveryWalletSame(restore.wallet, restore.walletBefore)
+                    && plugin.nextDropId == restore.nextDrop && plugin.nextHitSequence == restore.hitSequence
+                    && plugin.currencyState.incomeBaselineInstalled == restore.incomeInstalled && plugin.currencyState.incomeWalletRestored == restore.incomeRestored
+                    && plugin.currencyState.incomeBaselineId == restore.incomeId && plugin.currencyState.incomeBranchAuthority == restore.incomeBranch
+                    && ReferenceEquals(plugin.localVitals, restore.vitalsOwner) && VitalsSame(plugin.localVitals, restore.vitalsBefore)
+                    && plugin.completedPickupGrants.SetEquals(restore.oldGrants) && plugin.pendingDrops.Count == restore.oldDrops.Count,
+                    "Recovery managed state changed during native restoration.");
+                foreach (KeyValuePair<int, PendingDrop> pair in restore.oldDrops)
+                {
+                    PendingDrop current;
+                    RequireRecovery(plugin.pendingDrops.TryGetValue(pair.Key, out current) && ReferenceEquals(current, pair.Value)
+                        && RecoveryEscrowSame(current, restore.oldEscrows[pair.Key]),
+                        "Recovery escrow changed during native restoration.");
+                }
+                foreach (KeyValuePair<int, RecoveryEscrowSnapshot> pair in restore.stagedEscrows)
+                    RequireRecovery(RecoveryEscrowSame(restore.drops[pair.Key], pair.Value),
+                        "Staged recovery escrow changed during native restoration.");
+            }
+
+            public void PrepareNpcRecords(ClientJournalRestore restore, ClientRecoveryJournal snapshot)
+            {
+                ValidateClientRecoveryAssets(snapshot);
+                restore.contributions = PrepareNpcContributionRecords(snapshot.npcContributions);
+                restore.trades = plugin.PrepareLocalNpcTrades(snapshot.npcTransactions);
+            }
+
+            public void ReconcileWallet(WalletApplication wallet) { plugin.ReconcileIncomeJournal(wallet); }
+
+            public void PrepareEscrows(ClientJournalRestore restore, ClientRecoveryJournal snapshot)
+            {
+                restore.vitals = snapshot.vitals;
+                foreach (KeyValuePair<int, PendingDrop> pair in restore.oldDrops)
+                {
+                    RecoveryDrop saved = snapshot.drops.Find(delegate(RecoveryDrop value) { return value.operation == pair.Key; });
+                    PendingDrop old = pair.Value;
+                    RequireRecovery(saved != null && RecoveryBytesSame(old.packet, saved.packet)
+                        && old.rejected == saved.rejected && old.durable && old.escrow != null
+                        && old.escrow.pickup != null && old.escrow.debris != null
+                        && old.escrow.epoch == restore.epoch && old.escrow.floor == snapshot.floor
+                        && !old.escrow.debris.gameObject.activeSelf,
+                        "Existing recovery escrow does not match the frozen journal.");
+                    byte[] inner = new byte[saved.packet.Length - WorldEnvelopeSize];
+                    Array.Copy(saved.packet, WorldEnvelopeSize, inner, 0, inner.Length);
+                    int id; Vector2 position;
+                    PickupState state = ReadPickupMessage(inner, out id, out position);
+                    RequireRecovery(state != null && RecoveryBytesSame(EncodePickupState(old.state), EncodePickupState(state)),
+                        "Existing recovery escrow state conflicts with its saved packet.");
+                    restore.drops.Add(pair.Key, old);
+                }
+            }
+
+            public void CancelPosition() { plugin.deferredTeleporterPosition.Cancel(); }
+
+            public void CheckInventoryPreparation(ClientRecoveryJournal journal, PlayerController player)
+            {
+                if (plugin.clientRecoveryInventoryPrepared || plugin.clientInventoryPreparation != null)
+                    plugin.RequireClientInventoryPreparation(journal, player);
+            }
+
+            public bool InventoryPrepared { get { return plugin.clientRecoveryInventoryPrepared; } }
+            public void ApplyInventory(PlayerController player, ClientJournalRestore restore)
+            {
+                plugin.ApplyRecoveryInventory(player, restore.snapshot.inventory, restore.snapshot.gunSoul);
+            }
+            public void RestoreCrest(PlayerController player, ClientJournalRestore restore) { plugin.RestoreCrestRecovery(restore.snapshot.crest, player); }
+            public void RestoreShopPersonal(PlayerController player, ClientJournalRestore restore)
+            {
+                if (restore.snapshot.shop != null) RestoreNpcShopPersonal(player, restore.snapshot.shop.personal);
+            }
+
+            public void StageDrops(ClientJournalRestore restore)
+            {
+                foreach (RecoveryDrop drop in restore.snapshot.drops)
+                {
+                    if (restore.drops.ContainsKey(drop.operation)) continue;
+                    plugin.clientJournalRestores.RequireManagedInputs(this, restore);
+                    byte[] inner = new byte[drop.packet.Length - WorldEnvelopeSize];
+                    Array.Copy(drop.packet, WorldEnvelopeSize, inner, 0, inner.Length);
+                    int id; Vector2 position;
+                    PickupState state = ReadPickupMessage(inner, out id, out position);
+                    PickupObject source = PickupObjectDatabase.GetById(state.pickupId);
+                    RequireRecovery(source != null && EquipmentKind(source) == state.kind, "Missing recovery escrow asset.");
+                    plugin.clientJournalRestores.RequireCurrent(this, restore);
+                    bool previous = plugin.spawningSharedPickup;
+                    DebrisObject debris;
+                    plugin.pickupsLocalState.spawn.Enter();
+                    try
+                    {
+                        debris = LootEngine.SpawnItem(source.gameObject, restore.player.CenterPosition, Vector2.zero, 0f,
+                            invalidUntilGrounded: false, doDefaultItemPoof: false, disableHeightBoost: true);
+                    }
+                    finally { plugin.pickupsLocalState.spawn.Restore(previous); }
+                    if (debris != null && debris.gameObject != null) restore.created.Add(debris.gameObject);
+                    plugin.clientJournalRestores.RequireCurrent(this, restore);
+                    PickupObject pickup = debris != null ? debris.GetComponentInChildren<PickupObject>() : null;
+                    RequireRecovery(pickup != null, "Could not recreate the pending recovery escrow.");
+                    debris.gameObject.SetActive(false);
+                    plugin.clientJournalRestores.RequireCurrent(this, restore);
+                    plugin.ApplyPickupState(pickup, state, false);
+                    plugin.clientJournalRestores.RequireCurrent(this, restore);
+                    DetachPickupInteraction(pickup);
+                    plugin.clientJournalRestores.RequireCurrent(this, restore);
+                    restore.drops.Add(id, new PendingDrop {
+                        state = state, packet = (byte[])drop.packet.Clone(), rejected = drop.rejected, durable = true,
+                        escrow = new LocalDrop { pickup = pickup, debris = debris, epoch = restore.epoch,
+                            floor = restore.snapshot.floor } });
+                    restore.stagedEscrows.Add(id, CaptureRecoveryEscrow(restore.drops[id]));
+                    RequireRecovery(!restore.stagedEscrows[id].active,
+                        "New recovery escrow did not remain hidden during staging.");
+                }
+            }
+
+            public void RestoreAppearance(PlayerController player, ClientJournalRestore restore)
+            {
+                plugin.RestoreGunSoulRecoveryAppearance(player, restore.snapshot.gunSoul);
+            }
+            public void RestoreShop(ClientJournalRestore restore) { plugin.RestoreNpcShopRecovery(restore); }
+            public void RestoreFloorNpcs(ClientJournalRestore restore)
+            {
+                NpcOxHeldItemRecovery.Restore(restore.player, restore.snapshot.inventory.flags, restore.created,
+                    NpcGiverPicked, NpcGiverRoom);
+                plugin.RestoreNpcJailRecovery(restore);
+                plugin.RestoreNpcOxSources(restore);
+            }
+
+            public bool RestoreGunslingIfPresent(ClientJournalRestore restore)
+            {
+                if (restore.snapshot.gunslingTasks.Count == 0) return false;
+                plugin.RestoreNpcGunslingTasks(restore);
+                return true;
+            }
+
+            public bool RestoreWinchesterIfPresent(ClientJournalRestore restore)
+            {
+                if (restore.snapshot.npcWinchesterGames.Count == 0) return false;
+                plugin.RestoreNpcWinchesterGames(restore);
+                return true;
+            }
+
+            public void RestoreGunSoul(ClientJournalRestore restore)
+            {
+                plugin.RestoreGunSoulPersonalSequence(restore.snapshot.gunSoul == null
+                    ? 0u : restore.snapshot.gunSoul.personalSequence);
+                plugin.gunSoulOnlineReceipt.RestoreJournal(restore.snapshot.gunSoulWorldSequence);
+                plugin.QueueGunSoulRecoveryWorld(restore.snapshot.gunSoul, restore.snapshot.floor, restore.player);
+            }
+
+            public void InstallRecords(ClientJournalRestore restore)
+            {
+                plugin.InstallNpcContributionRecords(restore.contributions);
+                plugin.InstallLocalNpcTrades(restore.trades);
+                plugin.completedPickupGrants.Clear();
+                foreach (int id in restore.snapshot.grants) plugin.completedPickupGrants.Add(id);
+                plugin.pendingDrops.Clear();
+                foreach (KeyValuePair<int, PendingDrop> pair in restore.drops) plugin.pendingDrops.Add(pair.Key, pair.Value);
+            }
+
+            public void InstallProgress(ClientJournalRestore restore)
+            {
+                plugin.currencyState.InstallIncome();
+                plugin.currencyState.incomeBaselinePersistence.AdoptWalletBaseline(restore.wallet);
+                plugin.currencyState.SetWalletRestored(true);
+                plugin.currencyState.incomeBaselinePersistence.AdoptAuthoritativeBranch(restore.snapshot.incomeBranch);
+                plugin.pickupGrantAndIdentity.RestoreDropId(restore.snapshot.nextDrop);
+                plugin.combatProgress.RestorePublishedHitSequence(restore.snapshot.hitSequence);
+                plugin.localVitalsCheckpoint.InstallCheckpointSnapshot(restore.vitals);
+                restore.player.DeathsThisRun = plugin.localVitals.deaths;
+                plugin.RestoreActiveItemOrdinal(restore.snapshot.activeItemUseOrdinal);
+            }
+
+            public void RestoreCredit(byte generation, float applied, uint sequence)
+            {
+                plugin.activeEffectsState.activeUseLedger.RestoreCredit(generation, applied, sequence);
+            }
+
+            public void NotifyInstalled(ClientJournalRestore restore)
+            {
+                plugin.deferredTeleporterPosition.DeferCompleted(restore);
+                plugin.LogBoth("Client recovery inventory and operation journal restored: floor=" + restore.snapshot.floor
+                    + " grants=" + restore.snapshot.grants.Count + " pendingDrops=" + restore.snapshot.drops.Count);
+            }
+
+            public void RetainCrest(PlayerController player) { plugin.RetainMountedCrestBindings(player); }
+            public void CleanupWinchester(ClientJournalRestore restore) { plugin.CleanupNpcWinchesterRestore(restore); }
+            public void CleanupGunsling(ClientJournalRestore restore) { plugin.CleanupNpcGunslingRestore(restore); }
+            public void CancelShop(ClientJournalRestore restore) { plugin.CancelNpcShopRecovery(restore); }
+            public void Log(string message) { plugin.LogBoth(message); }
         }
     }
 }

@@ -11,7 +11,11 @@ function Unit($file) {
 }
 $core=Unit 'Presentation/EtgMultiplayerEnemySubParts.cs'
 if ($core.Identifier.Text -cne 'EnemySubParts' -or $core.Modifiers.ToString() -cne 'internal sealed') { throw 'Expected standalone mirror' }
-$plugin=Unit 'Networking/EtgMultiplayerModProtocolIngress.cs'
+$plugin=@((Unit 'World/EtgMultiplayerNativeEnemyObstacles.cs') | Where-Object {
+    $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' -and $_.Members.Identifier.Text -ccontains 'EnemySubPartsPort'
+})
+if ($plugin.Count -ne 1) { throw 'Expected one EnemySubParts adapter owner' }
+$plugin=$plugin[0]
 $adapter=@($plugin.Members | Where-Object {
     $_.Identifier.Text -cin @('EnemySubPartsState','EnemySubPartsPort','SubParts','BroadcastEnemySubParts','HandleEnemySubParts','TickEnemySubParts','ClearEnemySubPartsState','HideTerminalMuleShadow') -or
     (@($_.Declaration.Variables)[0]).Identifier.Text -cmatch '^(enemySubParts|partsState)' 
@@ -79,7 +83,7 @@ $exercise=@'
 '@
 $code = @(
  'using System; using System.Collections.Generic; using System.Runtime.InteropServices; using UnityEngine;'
- [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $root "src/Networking/EtgMultiplayerModProtocolIngress.cs")),$o).GetRoot().Usings | Where-Object Alias | ForEach-Object ToString
+ [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $root "src/World/EtgMultiplayerNativeEnemyObstacles.cs")),$o).GetRoot().Usings | Where-Object Alias | ForEach-Object ToString
  $fixture; 'namespace EtgMultiplayer {'; $core.ToString(); $wire.ToString()
  'public static class WireProtocol {'; $constants; '} static class ProjectileWire {'; $bits; '} static class BossChildrenWire {'; $hash.ToString(); '}'
  'public partial class EtgMultiplayerPlugin {'; $adapter; $seq.ToString(); $exercise; '}}'

@@ -3,6 +3,7 @@ $ErrorActionPreference='Stop'
 Add-Type -Path (Join-Path $PSHOME Microsoft.CodeAnalysis.dll)
 Add-Type -Path (Join-Path $PSHOME Microsoft.CodeAnalysis.CSharp.dll)
 $root=Split-Path $PSScriptRoot -Parent
+$bridge=[IO.File]::ReadAllText((Join-Path $root "src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerBeholsterCharge.cs"))
 $visual=[IO.File]::ReadAllText((Join-Path $root 'src/Presentation/EtgMultiplayerProjectilePresentation.cs'))
 $life=[IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerProjectileReplicaLifecycle.cs'))
 $options=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
@@ -13,6 +14,12 @@ function Parse([string]$s) {
 $v=Parse $visual
 if($v.Members[0].Members.Count -ne 1 -or $v.Members[0].Members[0].Identifier.ValueText -cne 'ReplicaProjectileTrailPresentation' -or $v.Members[0].Members[0].Modifiers.ToString() -cne 'internal static'){throw 'helper owner'}
 $cl=(Parse $life).Members[0].Members[0]
+$hostSyntax=(Parse $bridge).Members[0].Members.Where({$_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'})[0]
+$wrap=foreach ($name in 'StartRemoteProjectilePresentation','TickRemoteProjectilePresentation','StopRemoteProjectilePresentation','ReplayRemoteProjectileTerminal','ReplayPreparedRemoteProjectileTerminal','ClearRemoteProjectilePresentation') {
+    $hit=@($hostSyntax.Members.Where({$_.Identifier.ValueText -ceq $name}))
+    if($hit.Count -ne 1 -or (($hit[0].Body.DescendantTokens().Text -join '') -cnotmatch ('^\{projectileReplicaLifecycle\.'+$name+'\('))){throw "Missing real presentation port forwarder: $name"}
+    $hit[0].ToString().Replace('projectileReplicaLifecycle.','')
+}
 $names=@('RemoteProjectilePresentationPoolCap','remoteProjectilePresentationPool','scratchRemotePresentationClear','remoteProjectilePresentation','remoteProjectilePresentationIds','StartRemoteProjectilePresentation','TickRemoteProjectilePresentation','StopRemoteProjectilePresentation','ReplayRemoteProjectileTerminal','ReplayPreparedRemoteProjectileTerminal','ClearRemoteProjectilePresentation')
 $parts=foreach($name in $names) {
     $found=@($cl.Members|Where-Object {
@@ -25,6 +32,7 @@ $fixture=@'
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Port = EtgMultiplayer.EtgMultiplayerPlugin.ProjectileLifecyclePort;
 namespace UnityEngine {
 public struct Vector2 {public float x,y; public Vector2(float a,float b){x=a;y=b;} public static Vector2 zero{get{return new Vector2();}} public static bool operator ==(Vector2 a,Vector2 b){return a.x==b.x&&a.y==b.y;}public static bool operator !=(Vector2 a,Vector2 b){return !(a==b);}public override bool Equals(object b){return b is Vector2 && this==(Vector2)b;}public override int GetHashCode(){return 0;}public Vector3 ToVector3ZUp(float z=0){return new Vector3(x,y,z);}public float ToAngle(){return 0;}}
 public struct Vector3 {public float x,y,z;public Vector3(float a,float b,float c){x=a;y=b;z=c;}}
@@ -65,8 +73,15 @@ public partial class EtgMultiplayerPlugin{
  internal class Collision{public float normalX=1,normalY=0;public Vector2 Contact;}
  internal class Explosion{public Vector2 position,sourceNormal;}
  internal class NetworkProjectile{public Projectile projectile;public Collision terminalCollision;public Explosion terminalExplosion;}
- private class State{public Dictionary<uint,NetworkProjectile> remoteProjectiles=new Dictionary<uint,NetworkProjectile>(),preparedProjectiles=new Dictionary<uint,NetworkProjectile>();public Dictionary<Projectile,uint> remoteProjectileIds=new Dictionary<Projectile,uint>();}
+ internal class State{public Dictionary<uint,NetworkProjectile> remoteProjectiles=new Dictionary<uint,NetworkProjectile>(),preparedProjectiles=new Dictionary<uint,NetworkProjectile>();public Dictionary<Projectile,uint> remoteProjectileIds=new Dictionary<Projectile,uint>();}
  State projectilesState=new State();bool IsClient=true,sessionStarted=true;
+ internal struct ProjectileLifecyclePort{
+   private readonly EtgMultiplayerPlugin owner;
+   internal ProjectileLifecyclePort(EtgMultiplayerPlugin owner){this.owner=owner;}
+   internal bool IsClient {get{return owner.IsClient;}}
+   internal bool sessionStarted {get{return owner.sessionStarted;}}
+   internal State State {get{return owner.projectilesState;}}
+ }
  /*ADAPTERS*/
  static int n;static void Check(bool b,string name){if(!b)throw new Exception(name);n++;}
  public static int Run(){n=0;new EtgMultiplayerPlugin().Cases();return n;}
@@ -87,7 +102,7 @@ public partial class EtgMultiplayerPlugin{
  }
 }}
 '@
-$fixture=$fixture.Replace('/*ADAPTERS*/',($parts -join [Environment]::NewLine))
+$fixture=$fixture.Replace('/*ADAPTERS*/',((@($parts)+@($wrap)) -join [Environment]::NewLine))
 # A single compilation unit keeps the helper and test in the same assembly.
 $source=$fixture+[Environment]::NewLine+$visual.Substring($visual.IndexOf('namespace EtgMultiplayer'))
 $null=Parse $source

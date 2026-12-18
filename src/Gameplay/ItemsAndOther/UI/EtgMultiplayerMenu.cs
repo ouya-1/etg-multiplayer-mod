@@ -175,6 +175,232 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        // ---- 大厅控件（CreateNativeNetworkMenu 里懒建一次）------------------------
+        private readonly EtgMultiplayer.SteamBoardControlCacheCore steamBoardCache = new EtgMultiplayer.SteamBoardControlCacheCore();
+        private dfButton networkMidRunJoinButton;
+        private dfButton networkFriendlyGoopButton;
+        private dfButton networkLanCopyButton;
+        private dfButton networkLanSwitchButton;
+        // 单设备预览：cfgDebugFakeJoin 打开后 F7/F8 增减假人格子（只改显示，不进会话）。
+        private int steamBoardFakeCount;
+
+        private LobbyFrame ruleCard;
+        private dfLabel ruleChallenge;
+
+        internal sealed class LobbyPanelState
+        {
+            // 每格是一张带框卡片：Fill 盖住原字，Edge 是 1 像素描边；顶上有槽位色和「重连中」标签。
+            public EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.Frame[] steamBoardCards;
+            public dfTextureSprite[] steamBoardSlotStrip;
+            public dfTextureSprite[] steamBoardChipBg;
+            public dfLabel[] steamBoardChipText;
+            public float lanCopyFeedbackUntil;
+            public bool steamBoardUsingFallback;
+
+            public EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.Frame ruleDialogFrame;
+            public dfLabel ruleTitle, rulePlayers, rulePreset, ruleSummary, rulePreview, ruleDraftPreview;
+            public dfButton rulePrevious, ruleNext, ruleCustom, ruleCancel, ruleApply, ruleReset;
+            public readonly dfButton[] ruleChecks = new dfButton[3], ruleTabs = new dfButton[4],
+                ruleLoads = new dfButton[3], ruleMinus = new dfButton[6], rulePlus = new dfButton[6];
+            public dfPanel ruleDialog;
+            public RunDifficultyRules ruleDraft;
+            public DifficultyPresetId ruleTemplate;
+            public int rulePage;
+            public RuleStep[][] rulePages;
+            internal readonly EtgMultiplayer.LobbyBoardPresentation Presentation = new EtgMultiplayer.LobbyBoardPresentation();
+        }
+
+        private readonly LobbyPanelState lobbyPanelState = new LobbyPanelState();
+        // ruleNames 留在插件上，后续初始化器也留在这里，保持原始构造次序。
+        private readonly dfLabel[] ruleNames = new dfLabel[6], ruleValues = new dfLabel[6];
+        private readonly byte[] ruleBits = { RunDifficultyRules.FlagScaleByPlayers,
+            RunDifficultyRules.FlagEnhancedBoss, RunDifficultyRules.FlagElites };
+        private readonly EtgMultiplayer.LobbyNavigation ruleNavigation = new EtgMultiplayer.LobbyNavigation();
+
+        internal enum RuleUnit { Switch, Percent, Time, Number, Revive }
+
+        internal sealed class RuleStep
+        {
+            public readonly string English, Chinese;
+            public readonly int Min, Max, Step;
+            public readonly RuleUnit Unit;
+            public readonly System.Func<int> Read;
+            public readonly System.Action<int> Write;
+
+            public RuleStep(string en, string zh, int min, int max, int step, RuleUnit unit,
+                System.Func<int> read, System.Action<int> write)
+            {
+                English = en; Chinese = zh;
+                Min = min; Max = max; Step = step; Unit = unit;
+                Read = read; Write = write;
+            }
+
+            public int Value()
+            {
+                int v = Read();
+                return Unit == RuleUnit.Revive && v == RunDifficultyRules.BossReviveVanillaSentinel ? 0 : v;
+            }
+
+            public string Format(int v)
+            {
+                if (Unit == RuleUnit.Switch) return v == 0 ? MenuText("Off", "关") : MenuText("On", "开");
+                if (Unit == RuleUnit.Percent) return v / 100 + "%";
+                if (Unit == RuleUnit.Time) return (v / 1000f).ToString("0.#") + MenuText(" s", " 秒");
+                if (Unit == RuleUnit.Revive && v == 0) return MenuText("Vanilla", "原样");
+                return v.ToString();
+            }
+        }
+
+        // Board UI gets its menu controls and session operations through this port.
+        internal struct LobbyBoardPort
+        {
+            private readonly EtgMultiplayer.EtgMultiplayerPlugin owner;
+            internal LobbyBoardPort(EtgMultiplayer.EtgMultiplayerPlugin owner) { this.owner = owner; }
+            // Keep chrome's private types behind the port, including on branches without a shared chrome core.
+            internal struct Frame
+            {
+                private readonly LobbyFrame value;
+                internal Frame(object value) { this.value = (LobbyFrame)value; }
+                internal object Handle { get { return value; } }
+                internal bool HasValue { get { return value != null; } }
+                internal dfTextureSprite Fill { get { return value.Fill; } }
+            }
+            internal enum ButtonKind
+            {
+                Primary = (int)LobbyButtonKind.Primary, Secondary = (int)LobbyButtonKind.Secondary,
+                Danger = (int)LobbyButtonKind.Danger, Selected = (int)LobbyButtonKind.Selected
+            }
+            internal enum CheckState
+            {
+                Unchecked = (int)LobbyCheckState.Unchecked, Checked = (int)LobbyCheckState.Checked,
+                Pending = (int)LobbyCheckState.Pending
+            }
+            internal enum View
+            {
+                Closed = (int)NetworkMenuView.Closed, Choose = (int)NetworkMenuView.Choose, Steam = (int)NetworkMenuView.Steam,
+                SteamCreate = (int)NetworkMenuView.SteamCreate, SteamBrowser = (int)NetworkMenuView.SteamBrowser,
+                Join = (int)NetworkMenuView.Join, Connecting = (int)NetworkMenuView.Connecting
+            }
+            internal bool allowMidRunJoin { get { return owner.allowMidRunJoin; } }
+            internal int boundPort { get { return owner.boundPort; } }
+            internal BepInEx.Configuration.ConfigEntry<bool> cfgDebugFakeJoin { get { return owner.cfgDebugFakeJoin; } }
+            internal System.Collections.Generic.List<string> foyerLanAddresses { get { return owner.foyerLanAddresses; } }
+            internal bool foyerLanScanned { get { return owner.foyerLanScanned; } }
+            internal EtgMultiplayer.FoyerLobbyNavigationCore foyerLobbySelection { get { return owner.foyerLobbySelection; } }
+            internal static UnityEngine.Color32 LobbyCoral { get { return EtgMultiplayer.EtgMultiplayerPlugin.LobbyCoral; } }
+            internal static UnityEngine.Color32 LobbyGreen { get { return EtgMultiplayer.EtgMultiplayerPlugin.LobbyGreen; } }
+            internal static UnityEngine.Color32 LobbyInk { get { return EtgMultiplayer.EtgMultiplayerPlugin.LobbyInk; } }
+            internal static UnityEngine.Color32 LobbyMuted { get { return EtgMultiplayer.EtgMultiplayerPlugin.LobbyMuted; } }
+            internal EtgMultiplayer.LobbyPanelInputSessionCore lobbyPanelInput { get { return owner.lobbyPanelInput; } }
+            internal EtgMultiplayer.EtgMultiplayerPlugin.LobbyPanelState lobbyPanelState { get { return owner.lobbyPanelState; } }
+            internal static UnityEngine.Color32 LobbySky { get { return EtgMultiplayer.EtgMultiplayerPlugin.LobbySky; } }
+            internal static int MaxPeers { get { return EtgMultiplayer.EtgMultiplayerPlugin.MaxPeers; } }
+            internal EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.Frame menuDetailFrame { get { return new Frame(owner.menuDetailFrame); } }
+            internal dfTextbox networkAddressInput { get { return owner.networkAddressInput; } }
+            internal dfButton networkFriendlyGoopButton { get { return owner.networkFriendlyGoopButton; } set { owner.networkFriendlyGoopButton = value; } }
+            internal dfButton networkLanCopyButton { get { return owner.networkLanCopyButton; } set { owner.networkLanCopyButton = value; } }
+            internal dfButton networkLanSwitchButton { get { return owner.networkLanSwitchButton; } set { owner.networkLanSwitchButton = value; } }
+            internal EtgMultiplayer.LobbyNavigation networkLobbyNavigation { get { return owner.networkLobbyNavigation; } }
+            internal dfPanel networkMenu { get { return owner.networkMenu; } }
+            internal EtgMultiplayer.NetworkMenuJoinViewCore networkMenuJoinView { get { return owner.networkMenuJoinView; } }
+            internal EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.View networkMenuView { get { return (View)owner.networkMenuView; } }
+            internal dfButton networkMidRunJoinButton { get { return owner.networkMidRunJoinButton; } set { owner.networkMidRunJoinButton = value; } }
+            internal dfButton networkSteamFriendsButton { get { return owner.networkSteamFriendsButton; } }
+            internal dfButton networkSteamHostButton { get { return owner.networkSteamHostButton; } }
+            internal dfButton networkSteamJoinButton { get { return owner.networkSteamJoinButton; } }
+            internal dfLabel networkSteamMembers { get { return owner.networkSteamMembers; } }
+            internal dfButton networkSteamPublicButton { get { return owner.networkSteamPublicButton; } }
+            internal dfButton networkSteamStartButton { get { return owner.networkSteamStartButton; } }
+            internal dfLabel networkSteamStatus { get { return owner.networkSteamStatus; } }
+            internal byte[] ruleBits { get { return owner.ruleBits; } }
+            internal EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.Frame ruleCard { get { return new Frame(owner.ruleCard); } set { owner.ruleCard = (LobbyFrame)value.Handle; } }
+            internal dfLabel ruleChallenge { get { return owner.ruleChallenge; } set { owner.ruleChallenge = value; } }
+            internal dfLabel[] ruleNames { get { return owner.ruleNames; } }
+            internal EtgMultiplayer.LobbyNavigation ruleNavigation { get { return owner.ruleNavigation; } }
+            internal dfLabel[] ruleValues { get { return owner.ruleValues; } }
+            internal EtgMultiplayer.SteamBoardControlCacheCore steamBoardCache { get { return owner.steamBoardCache; } }
+            internal float steamBoardCopyFeedbackUntil { get { return owner.steamBoardCopyFeedbackUntil; } set { owner.steamBoardCopyFeedbackUntil = value; } }
+            internal int steamBoardFakeCount { get { return owner.steamBoardFakeCount; } set { owner.steamBoardFakeCount = value; } }
+            internal EtgMultiplayer.SteamLobbySession steamLobby { get { return owner.steamLobby; } }
+            internal bool CanLocalHostEditLobbyDifficulty() { return owner.CanLocalHostEditLobbyDifficulty(); }
+            internal dfButton CreateNetworkMenuButton(string name, MouseEventHandler action) { return owner.CreateNetworkMenuButton(name, action); }
+            internal dfLabel CreateNetworkMenuLabel(string name) { return owner.CreateNetworkMenuLabel(name); }
+            internal static string FitLobbyLabel(dfLabel label, string value) { return EtgMultiplayer.EtgMultiplayerPlugin.FitLobbyLabel(label, value); }
+            internal string FormatDifficultyPresetLabel(byte presetCode) { return owner.FormatDifficultyPresetLabel(presetCode); }
+            internal byte GetAuthoritativeLobbyDifficultyPresetCode() { return owner.GetAuthoritativeLobbyDifficultyPresetCode(); }
+            internal EtgMultiplayer.RunDifficultyRules GetAuthoritativeLobbyDifficultyRules() { return owner.GetAuthoritativeLobbyDifficultyRules(); }
+            internal int GetLobbyPreviewPlayerCount() { return owner.GetLobbyPreviewPlayerCount(); }
+            internal bool HasReceivedAuthoritativeLobbyDifficulty() { return owner.HasReceivedAuthoritativeLobbyDifficulty(); }
+            internal void LayoutMenuPresentation() { owner.LayoutMenuPresentation(); }
+            internal void LobbyActionStyle(dfButton button, EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.ButtonKind kind, string sprite = null, bool browser = false, bool iconOnly = false) { owner.LobbyActionStyle(button, (LobbyButtonKind)kind, sprite, browser, iconOnly); }
+            internal bool LobbyAdmissionsClear() { return owner.LobbyAdmissionsClear(); }
+            internal static void LobbyButtonStyle(dfButton button, dfAtlas atlas, string fill, EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.ButtonKind kind) { EtgMultiplayer.EtgMultiplayerPlugin.LobbyButtonStyle(button, atlas, fill, (LobbyButtonKind)kind); }
+            internal static void LobbyFrameColors(EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.Frame frame, UnityEngine.Color32 edge, UnityEngine.Color32 fill) { EtgMultiplayer.EtgMultiplayerPlugin.LobbyFrameColors((LobbyFrame)frame.Handle, edge, fill); }
+            internal static void LobbyHeading(dfLabel label, float pixels) { EtgMultiplayer.EtgMultiplayerPlugin.LobbyHeading(label, pixels); }
+            internal static dfTextureSprite LobbyImage(dfPanel parent, string name, UnityEngine.Texture texture, UnityEngine.Color color) { return EtgMultiplayer.EtgMultiplayerPlugin.LobbyImage(parent, name, texture, color); }
+            internal static void LobbyLabelStyle(dfLabel label, float pixels) { EtgMultiplayer.EtgMultiplayerPlugin.LobbyLabelStyle(label, pixels); }
+            internal static float LobbyLine(float s) { return EtgMultiplayer.EtgMultiplayerPlugin.LobbyLine(s); }
+            internal static EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.Frame LobbyMakeFrame(dfPanel parent, string name, UnityEngine.Color32 edge, UnityEngine.Color32 fill, bool rivets) { return new Frame(EtgMultiplayer.EtgMultiplayerPlugin.LobbyMakeFrame(parent, name, edge, fill, rivets)); }
+            internal static void LobbyPlace(dfControl control, float x, float y, float w, float h, float s) { EtgMultiplayer.EtgMultiplayerPlugin.LobbyPlace(control, x, y, w, h, s); }
+            internal static void LobbyPlaceFrame(EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.Frame frame, float x, float y, float w, float h, float s) { EtgMultiplayer.EtgMultiplayerPlugin.LobbyPlaceFrame((LobbyFrame)frame.Handle, x, y, w, h, s); }
+            internal static void LobbyPlaceRaw(dfControl control, float x, float y, float w, float h) { EtgMultiplayer.EtgMultiplayerPlugin.LobbyPlaceRaw(control, x, y, w, h); }
+            internal static void LobbyShowFrame(EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.Frame frame, bool visible) { EtgMultiplayer.EtgMultiplayerPlugin.LobbyShowFrame((LobbyFrame)frame.Handle, visible); }
+            internal UnityEngine.Texture2D LobbySprite(string name, bool browser) { return owner.LobbySprite(name, browser); }
+            internal static string MenuText(string english, string chinese) { return EtgMultiplayer.EtgMultiplayerPlugin.MenuText(english, chinese); }
+            internal void ScanFoyerLanAddresses() { owner.ScanFoyerLanAddresses(); }
+            internal void SetLobbyCheck(dfButton button, EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.CheckState state, string caption, bool enabled) { owner.SetLobbyCheck(button, (LobbyCheckState)state, caption, enabled); }
+            internal void SetVisibilitySegments(bool enabled) { owner.SetVisibilitySegments(enabled); }
+            internal static UnityEngine.Color SlotColor(int slot) { return EtgMultiplayer.EtgMultiplayerPlugin.SlotColor(slot); }
+            internal bool SteamIsHostSide() { return owner.SteamIsHostSide(); }
+            internal bool SteamVisibilityChangeAvailable() { return owner.SteamVisibilityChangeAvailable(); }
+            internal EtgMultiplayer.LobbyBoardEntry[] TeamRoomEntries() { return owner.TeamRoomEntries(); }
+            internal string TeamRoomNoticeText() { return owner.TeamRoomNoticeText(); }
+            internal bool TeamRoomOpen() { return owner.TeamRoomOpen(); }
+            internal void ToggleAllowMidRunJoin() { owner.ToggleAllowMidRunJoin(); }
+            internal void ToggleFriendlyGoopDamageRule() { owner.ToggleFriendlyGoopDamageRule(); }
+            internal bool TryCommitHostLobbyDifficulty(EtgMultiplayer.RunDifficultyRules nextRules, bool persistPreference) { return owner.TryCommitHostLobbyDifficulty(nextRules, persistPreference); }
+            internal bool TryCommitHostLobbyDifficulty(EtgMultiplayer.RunDifficultyRules nextRules) { return owner.TryCommitHostLobbyDifficulty(nextRules); }
+            internal int foyerLanIndex { get { return owner.foyerLanIndex; } }
+            internal bool hosting { get { return owner.hosting; } }
+            internal string ipField { get { return owner.ipField; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal byte lobbyRules { get { return owner.lobbyRules; } }
+            internal dfTextureSprite menuDivider { get { return owner.menuDivider; } }
+            internal dfLabel menuFieldTitle { get { return owner.menuFieldTitle; } }
+            internal dfLabel menuGateCaption { get { return owner.menuGateCaption; } }
+            internal dfLabel menuVisibilityTitle { get { return owner.menuVisibilityTitle; } }
+            internal MainMenuFoyerController networkMainMenu { get { return owner.networkMainMenu; } }
+            internal dfButton networkSteamCopyButton { get { return owner.networkSteamCopyButton; } }
+            internal bool SteamHasLobby { get { return owner.SteamHasLobby; } }
+            internal bool teamEntryCommitted { get { return owner.teamEntryCommitted; } }
+            internal float teamLeaveConfirmUntil { get { return owner.teamLeaveConfirmUntil; } }
+            internal bool UsesUdpTransport { get { return owner.UsesUdpTransport; } }
+        }
+
+        private bool SteamBoardActive() { return lobbyPanelState.Presentation.SteamBoardActive(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this)); }
+        private static EtgMultiplayer.RunDifficultyRules RuleTemplate(EtgMultiplayer.DifficultyPresetId id, EtgMultiplayer.RunDifficultyRules source) { return EtgMultiplayer.LobbyBoardPresentation.RuleTemplate(id, source); }
+        private void ChangeRulePreset(int direction) { lobbyPanelState.Presentation.ChangeRulePreset(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), direction); }
+        private void EnsureRuleCard() { lobbyPanelState.Presentation.EnsureRuleCard(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this)); }
+        private void ShowRuleCard(bool show) { lobbyPanelState.Presentation.ShowRuleCard(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), show); }
+        private static string RuleHpPreview(EtgMultiplayer.RunDifficultyRules rules, int n) { return EtgMultiplayer.LobbyBoardPresentation.RuleHpPreview(rules, n); }
+        private static string RuleBlankPreview(EtgMultiplayer.DifficultyPresetId preset) { return EtgMultiplayer.LobbyBoardPresentation.RuleBlankPreview(preset); }
+        private void TickRuleCard() { lobbyPanelState.Presentation.TickRuleCard(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this)); }
+        private void LayoutRuleCard(float w, float h, float s) { lobbyPanelState.Presentation.LayoutRuleCard(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), w, h, s); }
+        private void SetBossReviveValue(bool armor, int value) { lobbyPanelState.Presentation.SetBossReviveValue(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), armor, value); }
+        private void StepRule(int row, int direction) { lobbyPanelState.Presentation.StepRule(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), row, direction); }
+        private dfButton RuleDialogButton(string name, MouseEventHandler click) { return lobbyPanelState.Presentation.RuleDialogButton(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), name, click); }
+        private dfLabel RuleDialogLabel(string name) { return lobbyPanelState.Presentation.RuleDialogLabel(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), name); }
+        private void EnsureRuleDialog() { lobbyPanelState.Presentation.EnsureRuleDialog(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this)); }
+        private void CloseRuleDialog(bool returnFocus) { lobbyPanelState.Presentation.CloseRuleDialog(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), returnFocus); }
+        private void LayoutRuleDialog(float w, float h, float s) { lobbyPanelState.Presentation.LayoutRuleDialog(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), w, h, s); }
+        private void EnsureSteamBoardControls() { lobbyPanelState.Presentation.EnsureSteamBoardControls(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this)); }
+        private void EnsureMidRunJoinButton() { lobbyPanelState.Presentation.EnsureMidRunJoinButton(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this)); }
+        private void HideSteamBoardControls() { lobbyPanelState.Presentation.HideSteamBoardControls(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this)); }
+        private void TickSteamBoardPage() { lobbyPanelState.Presentation.TickSteamBoardPage(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this)); }
+        private void LayoutSteamBoard(EtgMultiplayer.LobbyLayout page, float w, UnityEngine.Vector2 screen, float s) { lobbyPanelState.Presentation.LayoutSteamBoard(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), page, w, screen, s); }
+        private void UpdateSteamBoardSlots(EtgMultiplayer.LobbyLayout page, float s) { lobbyPanelState.Presentation.UpdateSteamBoardSlots(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), page, s); }
+        private string SteamBoardFallbackText(EtgMultiplayer.LobbyBoardEntry[] entries) { return lobbyPanelState.Presentation.SteamBoardFallbackText(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), entries); }
+        private string BoardSubtitle() { return lobbyPanelState.Presentation.BoardSubtitle(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this)); }
         private enum NetworkMenuView { Closed, Choose, Steam, SteamCreate, SteamBrowser, Join, Connecting }
         private readonly NetworkMenuJoinViewCore networkMenuJoinView = new NetworkMenuJoinViewCore();
         private readonly LobbyNavigation networkLobbyNavigation = new LobbyNavigation();

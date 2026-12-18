@@ -65,12 +65,13 @@ $adapter = (($newPart.Members | Select-Object -First $addedCount | ForEach-Objec
 $adapter = 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {' + $adapter + '} }'
 $proto = TypeAt 'src/Networking/EtgMultiplayerProtocol.cs' 'WireProtocol'
 $mod = TypeAt 'src/Runtime/EtgMultiplayerMod.cs' 'EtgMultiplayerPlugin'
-$id = TypeAt 'src/Session/EtgMultiplayerIdentity.cs' 'EtgMultiplayerPlugin'
+$id = TypeAt 'src/Session/EtgMultiplayerSessionAuthorityAccess.cs' 'EtgMultiplayerPlugin'
+$identityFlow = TypeAt 'src/Session/EtgMultiplayerIdentity.cs' 'ParticipantIdentityFlow'
 $life = TypeAt 'src/Session/EtgMultiplayerLifecycle.cs' 'EtgMultiplayerPlugin'
 $hud = TypeAt 'src/Presentation/EtgMultiplayerHud.cs' 'TeamHudPresentation'
 $hudAdapter = TypeAt 'src/Gameplay/ItemsAndOther/UI/EtgMultiplayerMinimapDockDrop.cs' 'EtgMultiplayerPlugin'
 $guard = TypeAt 'src/Gameplay/ItemsAndOther/UI/EtgMultiplayerBackgroundInputGuard.cs' 'EtgMultiplayerPlugin'
-$access = Member (TypeAt 'src/Networking/EtgMultiplayerActiveEffectProtocol.cs' 'EtgMultiplayerPlugin') 'PlayerPacketAccess'
+$access = Member (TypeAt 'src/Gameplay/ItemsAndOther/Items/EtgMultiplayerActiveEffectFeedback.cs' 'EtgMultiplayerPlugin') 'PlayerPacketAccess'
 $pluginDependencies = @(
     foreach ($name in 'Magic','MaxPeers','RemoteOverrideColorId') { (Member $mod $name).ToString() }
     (Member $id 'ProtocolRevision').ToString()
@@ -86,7 +87,8 @@ $pluginDependencies = @(
 $constants = (('Revision','CompatibilityRevision','Magic' | ForEach-Object { (Member $proto $_).ToString() }) -join [char]10)
 $shared = @(
     'using UnityEngine; namespace EtgMultiplayer { internal static class TeamHudPresentation {' + (Member $hud 'SlotColor').ToString() + '} }'
-    'namespace EtgMultiplayer { public static class WireProtocol {' + $constants + '} }'
+    'namespace EtgMultiplayer { public static class WireProtocol {' + $constants + '} internal sealed class ParticipantIdentityFlow { ' +
+        (Member $identityFlow 'ProtocolRevision').ToString() + '} }'
     'using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin : ReconnectWait.IHost {' + ($pluginDependencies -join [char]10) + '} }'
     (ReadUnit 'src/Gameplay/ItemsAndOther/UI/EtgMultiplayerOutlines.cs')
     (ReadUnit 'src/Networking/EtgMultiplayerPacketSlice.cs')

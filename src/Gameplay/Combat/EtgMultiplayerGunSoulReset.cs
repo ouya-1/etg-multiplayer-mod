@@ -117,7 +117,10 @@ namespace EtgMultiplayer
 
         private readonly GunSoulBonfireRecoveryCore bonfireRecovery = new GunSoulBonfireRecoveryCore();
         private int localGunSoulCursedMaximum { get { return bonfireRecovery.CursedMaximum; } }
-        private uint gunSoulSequence;
+        private readonly EtgMultiplayer.GunSoulResetOwnershipService gunSoulResetOwnership = new EtgMultiplayer.GunSoulResetOwnershipService();
+        private uint gunSoulSequence { get { return gunSoulResetOwnership.Sequence; } }
+        private uint gunSoulCompletedSequence { get { return gunSoulResetOwnership.CompletedSequence; } }
+        private EtgMultiplayer.GunSoulResetReadView gunSoulReset { get { return gunSoulResetOwnership.View; } }
         private readonly GunSoulBonfireHandleCore gunSoulBonfireHandle = new GunSoulBonfireHandleCore();
 
         private sealed class GunSoulBonfireHandleCore
@@ -128,7 +131,6 @@ namespace EtgMultiplayer
             internal void Clear() { networkGunSoulBonfire = null; }
         }
 
-        private float gunSoulSendAt;
         private readonly HashSet<RoomHandler> gunSoulVisitedRooms = new HashSet<RoomHandler>();
         private readonly Dictionary<int, uint> gunSoulBonfireReceipts = new Dictionary<int, uint>();
 
@@ -170,7 +172,7 @@ namespace EtgMultiplayer
 
         private bool TryBeginGunSoulReset()
         {
-            return gunSoulResetOwnership.TryBeginGunSoulReset(this);
+            return gunSoulResetOwnership.TryBeginGunSoulReset(new EtgMultiplayer.EtgMultiplayerPlugin.GunSoulResetHost(this));
         }
 
 
@@ -179,12 +181,12 @@ namespace EtgMultiplayer
 
         private void TickGunSoulReset()
         {
-            gunSoulResetOwnership.TickGunSoulReset(this);
+            gunSoulResetOwnership.TickGunSoulReset(new EtgMultiplayer.EtgMultiplayerPlugin.GunSoulResetHost(this));
         }
 
         private void HandleGunSoulReset(byte[] packet)
         {
-            gunSoulResetOwnership.HandleGunSoulReset(this, packet);
+            gunSoulResetOwnership.HandleGunSoulReset(new EtgMultiplayer.EtgMultiplayerPlugin.GunSoulResetHost(this), packet);
         }
 
 
@@ -202,7 +204,7 @@ namespace EtgMultiplayer
 
         private void HandleGunSoulAck(byte[] packet, int slot)
         {
-            gunSoulResetOwnership.HandleGunSoulAck(this, packet, slot);
+            gunSoulResetOwnership.HandleGunSoulAck(new EtgMultiplayer.EtgMultiplayerPlugin.GunSoulResetHost(this), packet, slot);
         }
 
 
@@ -237,13 +239,243 @@ namespace EtgMultiplayer
 
         private void ClearGunSoulReset()
         {
-            gunSoulResetOwnership.ClearGunSoulReset(this);
+            gunSoulResetOwnership.ClearGunSoulReset(new EtgMultiplayer.EtgMultiplayerPlugin.GunSoulResetHost(this));
         }
 
         public static bool GunSoulDungeonResetPrefix()
         {
             return Instance == null || Instance.cookieRevivingPlayer == null
                 || (Instance.gunSoulReset == null && !Instance.gunSoulWorldRecovering);
+        }
+
+        // Keep the transpiler call targets in GunSoulWorld unchanged. Resolve the
+        // current game only at that static boundary; recovery iterators carry their own host.
+        private static class GunSoulResetOwnershipCore
+        {
+            private static GunSoulResetHost Current { get { return new EtgMultiplayer.EtgMultiplayerPlugin.GunSoulResetHost(Instance); } }
+
+            internal static bool GunSoulRoomShouldReset(RoomHandler room)
+            {
+                return EtgMultiplayer.GunSoulResetOwnershipService.GunSoulRoomShouldReset(Current, room);
+            }
+
+            internal static void GunSoulResetRooms(RoomHandler room)
+            {
+                EtgMultiplayer.GunSoulResetOwnershipService.GunSoulResetRooms(Current, room);
+            }
+
+            internal static GameObject GunSoulResetPlaceable(DungeonPlaceable placeable, RoomHandler room, IntVector2 location, bool onlyActors, bool deferConfiguration)
+            {
+                return EtgMultiplayer.GunSoulResetOwnershipService.GunSoulResetPlaceable(Current, placeable, room, location, onlyActors, deferConfiguration);
+            }
+
+            internal static GameObject GunSoulResetActors(DungeonPlaceableBehaviour prefab, RoomHandler room, IntVector2 location, bool deferConfiguration)
+            {
+                return EtgMultiplayer.GunSoulResetOwnershipService.GunSoulResetActors(Current, prefab, room, location, deferConfiguration);
+            }
+
+            internal static GameObject GunSoulResetObjects(DungeonPlaceableBehaviour prefab, RoomHandler room, IntVector2 location, bool deferConfiguration)
+            {
+                return EtgMultiplayer.GunSoulResetOwnershipService.GunSoulResetObjects(Current, prefab, room, location, deferConfiguration);
+            }
+
+            internal static void GunSoulResetFields(RoomHandler room, PrototypePlacedObjectData placed, GameObject result)
+            {
+                room.HandleFields(placed, result);
+                EtgMultiplayer.GunSoulResetOwnershipService.GunSoulResetFields(Current, room, placed, result);
+            }
+
+            internal static bool GunSoulReplayPlacement(RoomHandler room)
+            {
+                return EtgMultiplayer.GunSoulResetOwnershipService.GunSoulReplayPlacement(Current, room);
+            }
+
+            internal static RoomHandler GunSoulResetTarget(DungeonData data)
+            {
+                return EtgMultiplayer.GunSoulResetOwnershipService.GunSoulResetTarget(Current, data);
+            }
+
+            internal static IntVector2 GunSoulResetCell(RoomHandler room, int width, int height)
+            {
+                return EtgMultiplayer.GunSoulResetOwnershipService.GunSoulResetCell(Current, room, width, height);
+            }
+
+            internal static void GunSoulResetFade(Pixelator pixelator, float duration, bool reverse, float hold)
+            {
+                EtgMultiplayer.GunSoulResetOwnershipService.GunSoulResetFade(Current, pixelator, duration, reverse, hold);
+            }
+        }
+
+        // Value-type port to this plugin's existing private game/session operations.
+        internal struct GunSoulResetHost
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal GunSoulResetHost(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal EtgMultiplayer.GunSoulResetOwnershipService Service { get { return owner == null ? null : owner.gunSoulResetOwnership; } }
+            internal GunSoulWorldRecoveryPort World { get { return new EtgMultiplayer.EtgMultiplayerPlugin.GunSoulWorldRecoveryPort(owner); } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal byte Slot { get { return owner.mySlot; } }
+            internal int LocalSlot { get { return owner.IsClient ? owner.mySlot : 0; } }
+            internal Guid ParticipantId { get { return owner.participantId; } }
+            internal bool BonfirePending { get { return owner.bonfireRecovery.HasPending; } }
+            internal int CursedMaximum { get { return owner.localGunSoulCursedMaximum; } }
+            internal RoomHandler BonfireRoom { get { return owner.gunSoulBonfireHandle.Current; } }
+            internal bool ClientRecoveryRequired { get { return owner.clientRecoveryRequired; } }
+            internal bool HostResumeRequired { get { return owner.clientHostResumeRequired; } }
+            internal bool Recovering { get { return owner.gunSoulWorldRecovering; } }
+            internal bool OnlineResultApplied { get { return owner.gunSoulOnlineReceipt.ResultApplied; } }
+            internal int TopologyCount { get { return owner.drillRoomHistory.Count; } }
+            internal DrillRoomEvent TopologyAt(int index) { return owner.drillRoomHistory[index]; }
+
+            internal bool TryGetMember(int slot, out Peer peer)
+            {
+                peer = null;
+                if (!owner.CoopSlotConnected(slot)) return false;
+                if (slot != 0) peer = owner.FindPeerBySlot(slot);
+                return peer == null || !owner.DrillRoomRecoveryActive(peer);
+            }
+
+            internal bool IsDown(int slot) { return owner.IsCoopDown(slot); }
+            internal bool WaitingForReset(int slot)
+            {
+                PlayerVitals vitals;
+                return slot == 0 ? owner.localGunSoulWaiting
+                    : owner.playerVitals.TryGetValue(slot, out vitals) && (vitals.flags & 32) != 0;
+            }
+            internal Guid ParticipantForSlot(int slot) { return owner.ParticipantForSlot(slot); }
+            internal int Deaths(int slot) { return owner.GetCoopLife(slot).deaths; }
+            internal void ResetMapTeleportPending() { owner.ResetMapTeleportPending(); }
+
+            internal void RestorePlayerForReset(PlayerController player)
+            {
+                owner.RecoverCoopPitFall(player);
+                owner.RestoreCoopStatusLayer(player);
+            }
+            internal void ClearRecoveryRevival() { owner.ClearGunSoulRecoveryRevival(); }
+            internal void BeginSelectedRevival(PlayerController player, int deaths, uint sequence)
+            {
+                owner.BeginGunSoulRecoveryRevival(player, GameManager.Instance.Dungeon.data,
+                    deaths, owner.myFloor, owner.sessionEpoch, sequence);
+            }
+            internal void ContinueSelectedReset(PlayerController player) { owner.ContinueGunSoulNativeReset(player, null, selectedReset: true); }
+
+            internal void CommitSelectedRevival(byte selected)
+            {
+                PlayerVitals vitals;
+                if (selected != 0 && owner.playerVitals.TryGetValue(selected, out vitals))
+                    vitals.flags = (byte)(vitals.flags & ~32);
+                if (owner.CoopSlotConnected(selected))
+                    owner.CommitCoopRevival(selected, owner.GetCoopLife(selected).deaths, -1, owner.hostFloorCounter);
+            }
+
+            internal bool TryRestorePlayer()
+            {
+                owner.localRecoveryVitals.ClearGunSoulWait();
+                owner.RestoreCoopPlayer(false);
+                return !owner.localDowned;
+            }
+            internal void CommitPersonalRevival(uint sequence)
+            {
+                owner.gunSoulWorldProgress.CommitPersonalRevival(sequence);
+                owner.BeginLocalRecovery();
+            }
+            internal void DownLocalPlayer() { owner.ApplyCoopDowningNative(GameManager.Instance.PrimaryPlayer, null); }
+
+            internal void TickRecoveryAndBonfire()
+            {
+                owner.gunSoulWorldProgress.ResumePendingLive(owner);
+                owner.TickGunSoulOnlineRecovery();
+                owner.bonfireRecovery.ResendIfDue(owner);
+            }
+
+            internal bool BeginWorldRecovery(uint completedSequence)
+            {
+                if (!owner.gunSoulWorldProgress.BeginClientRecovery(owner.IsClient)) return false;
+                owner.gunSoulWorldState.gunSoulWorldEnd = null;
+                owner.gunSoulWorldState.gunSoulWorldRequestAt = 0f;
+                owner.gunSoulOnlineReceipt.BeginRecovery(completedSequence);
+                owner.gunSoulWorldState.gunSoulOnlineRevival = null;
+                owner.ResetMapTeleportPending();
+                owner.ProtectForRecovery();
+                return true;
+            }
+
+            internal void AcceptRecoveryReceipt()
+            {
+                owner.CompleteGunSoulWorldRecovery();
+                owner.ReleaseRecoveryProtection();
+                owner.MarkClientRecoveryDirty();
+                owner.clientRecoveryProgress.RequestPersistence();
+            }
+
+            internal void ClearWorldRecovery() { owner.ClearGunSoulWorldRecovery(); }
+            internal void ClearPlayerAndBonfire()
+            {
+                owner.localRecoveryVitals.ClearGunSoulWait();
+                owner.bonfireRecovery.ForgetObservation();
+                owner.gunSoulBonfireHandle.Clear();
+                owner.bonfireRecovery.DiscardNotification();
+                owner.gunSoulBonfireReceipts.Clear();
+                owner.gunSoulVisitedRooms.Clear();
+                owner.bonfireRecovery.ResetSequence();
+            }
+
+            internal void RecordAppliedHistory(uint history)
+            {
+                owner.gunSoulWorldProgress.RecordAppliedHistory(history);
+                owner.gunSoulWorldState.gunSoulWorldPending.Remove(history);
+            }
+            internal void FinishReplay()
+            {
+                owner.gunSoulWorldProgress.FinishReplay();
+                owner.gunSoulWorldState.gunSoulWorldRequestAt = 0f;
+            }
+            internal void MarkPlanApplied(uint sequence) { owner.gunSoulWorldAppliedPlans.Add(sequence); }
+            internal void CaptureRetirements() { owner.CaptureGunSoulWorldRetirements(); }
+            internal void ReceiveWorldFrame(GunSoulResetWire.Frame frame) { owner.ReceiveGunSoulWorldFrame(frame); }
+            internal bool LivePlayerReady() { return owner.GunSoulLivePlayerReady(); }
+            internal void AcknowledgeBonfire(uint sequence) { owner.bonfireRecovery.Acknowledge(sequence); }
+            internal void Ack(uint sequence, byte phase) { owner.SendGunSoulAck(sequence, phase); }
+            internal void Broadcast(byte[] packet) { owner.BroadcastWorldPacket(packet); }
+            internal void Send(byte[] packet, PeerHandle target) { owner.SendWorldPacket(packet, target); }
+            internal void BroadcastCoopLife() { owner.BroadcastCoopLife(); }
+
+            internal Peer BoundPeer(int slot)
+            {
+                Peer peer = owner.FindPeerBySlot(slot);
+                return peer != null && owner.currentEnvelopeBinding == peer.originBinding ? peer : null;
+            }
+            internal bool PeerReady(Peer peer) { return owner.GunSoulPeerWorldRecoveryReady(peer); }
+            internal void BeginDrillReplay(Peer peer) { owner.BeginDrillRoomReplay(peer); }
+            internal void BeginDrillRecovery(Peer peer) { owner.BeginDrillRoomRecovery(peer); }
+
+            internal bool BeginRoomApply() { return owner.networkRoomLedger.BeginApply(); }
+            internal void RestoreRoomApply(bool previous) { owner.networkRoomLedger.RestoreApply(previous); }
+            internal bool Visited(RoomHandler room) { return owner.gunSoulVisitedRooms.Contains(room); }
+            internal static bool RoomReward(RoomHandler room) { return (bool)GunSoulRoomReward.GetValue(room); }
+            internal static void SetReward(RoomHandler room, bool rewarded) { GunSoulRoomReward.SetValue(room, rewarded); }
+            internal static void ObstacleReinitialized(SpeculativeRigidbody body) { OnGunSoulWorldObstacleReinitialized(body); }
+            internal static Dictionary<int, RoomEventTriggerArea> Triggers(RoomHandler room)
+            {
+                return (System.Collections.Generic.Dictionary<int, RoomEventTriggerArea>)GunSoulTriggerMap.GetValue(room);
+            }
+            internal static List<PrototypeRoomObjectLayer> Reinforcements(RoomHandler room)
+            {
+                return (System.Collections.Generic.List<PrototypeRoomObjectLayer>)GunSoulReinforcements.GetValue(room);
+            }
+            internal void RetireRoomEnemies(RoomHandler room)
+            {
+                var actors = (System.Collections.Generic.List<AIActor>)GunSoulActiveEnemies.GetValue(room);
+                if (actors != null)
+                    foreach (var enemy in owner.enemyStates)
+                        if (actors.Contains(enemy.Value.actor)) owner.silentRetiredEnemyIds.Add(enemy.Key);
+            }
+            internal void TrackObject(GunSoulResetWire.Step step, GameObject value, RoomHandler room)
+            {
+                if (!owner.IsClient) step.objectId = ++owner.gunSoulWorldState.gunSoulWorldObjectSequence;
+                owner.gunSoulWorldState.gunSoulWorldObjects[step.objectId] = new EtgMultiplayer.EtgMultiplayerPlugin.GunSoulWorldObject {
+                    value = value, room = room, active = value.activeSelf };
+            }
         }
     }
 }

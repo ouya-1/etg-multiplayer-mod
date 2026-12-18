@@ -11,49 +11,17 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class ActiveItemWorldFlow
     {
-        internal sealed class CheeseWheelLease
-        {
-            public uint sessionEpoch;
-            public uint ordinal;
-            public uint endedThrough; // One tombstone per slot, including ends that beat their starts.
-            public float expiresAt;
-        }
-
-        internal sealed class PendingCheeseEatRequest
-        {
-            public int enemyId;
-            public uint txn;
-            public PeerHandle source;
-            public float expiresAt;
-            public uint epoch;
-        }
-        // The authority's own record of the entities it created for a slot.  It is *bookkeeping*, not a
-        // second lifetime: the entity's own controller deploys, fights, undeploys and destroys it (the
-        // portable turret's `maxDuration` and its room-clear hook), and this ledger exists so the
-        // profile's policy is real rather than implied - a floor change drops what belonged to the old
-        // floor, and a late joiner sees the entity only while it is really there (nothing here
-        // re-creates one).
-        internal sealed class SummonedEntity
-        {
-            public GameObject entity;
-            public int slot;
-            public int itemId;
-            public uint ordinal;
-            public string guid;
-            public Vector2 at;
-            public int floor;
-            public float lifetime;
-        }
+        private ActiveItemWorldFlow() { }
 
         // The client-side decision every profile prefix shares: this must be a started session, a
         // client, and this process's own primary player using the item.  The host's own use is the
         // authority and is never intercepted.
-        private PlayerController LocalOwnerForActiveItem(PlayerItem item)
+        internal static PlayerController LocalOwnerForActiveItem(EtgMultiplayerPlugin host, PlayerItem item)
         {
-            if (!sessionStarted || item == null) return null;
-            if (!IsClient) return null;
+            if (!host.AuthoritySessionStarted || item == null) return null;
+            if (!host.AuthorityIsClient) return null;
             PlayerController owner = item.LastOwner;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (owner == null && gm != null) owner = gm.PrimaryPlayer;
@@ -62,46 +30,46 @@ namespace EtgMultiplayer
         }
 
         // The managed profile set of this slice, resolved from the live item itself (never a name).
-        private bool IsManagedActiveProfile(PlayerItem item, byte profile)
+        internal static bool IsManagedActiveProfile(PlayerItem item, byte profile)
         {
-            if (profile == PendingActiveItemRequest.RoomTarget)
+            if (profile == EtgMultiplayerPlugin.PendingActiveItemRequest.RoomTarget)
                 return item != null && !item.consumable && (item is EmptyBottleItem || item is WandOfWonderItem);
-            if (profile == ActiveProfileRevive) return item is HealPlayerItem && item.PickupObjectId == 412;
-            if (profile == ActiveProfileDrill) return item is PaydayDrillItem;
-            if (profile == ActiveProfileStrike || profile == ActiveProfileGoopCircle)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileRevive) return item is HealPlayerItem && item.PickupObjectId == 412;
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileDrill) return item is PaydayDrillItem;
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileStrike || profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileGoopCircle)
             {
                 TargetedAttackPlayerItem targeted = item as TargetedAttackPlayerItem;
                 if (targeted == null) return false;
-                if (profile == ActiveProfileStrike)
+                if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileStrike)
                     return targeted.strikeExplosionData != null && targeted.strikeExplosionData.damage > 0f;
                 return targeted.doesGoop && targeted.goopDefinition != null && targeted.goopRadius > 0f;
             }
-            if (profile == ActiveProfileGoopLine)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileGoopLine)
             {
                 DirectionalAttackActiveItem directional = item as DirectionalAttackActiveItem;
                 return directional != null && directional.doesGoop && directional.goopDefinition != null
                     && directional.attackLength > 0f;
             }
-            if (profile == ActiveProfileRadialControl)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileRadialControl)
             {
                 // Only the immediate form is managed: the native over-time variant applies its effect
                 // from a coroutine over EffectTime (a different, still unsupported slice).
                 RadialSlowItem slow = item as RadialSlowItem;
                 return slow != null && slow.EffectRadius > 0f && slow.EffectTime <= 0f;
             }
-            if (profile == ActiveProfileShield)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileShield)
             {
                 ActiveShieldItem shield = item as ActiveShieldItem;
                 return shield != null && shield.MaxShieldTime > 0f;
             }
-            if (profile == ActiveProfileEscape)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileEscape)
             {
                 // The teleporter family: its destination set is the floor's rooms, which is exactly what
                 // the authority can resolve on its own.  The floor-changing branches (next floor, secret
                 // floor, the creepy eye room) are deliberately not managed - see the host side.
                 return item is TeleporterPrototypeItem;
             }
-            if (profile == ActiveProfileHeal)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileHeal)
             {
                 // Only the "every player" form is managed, and only the plain form of it: the amount has
                 // to be a number every process can resolve from its own copy of the item (the synergy
@@ -113,7 +81,7 @@ namespace EtgMultiplayer
                 return heal != null && heal.HealsBothPlayers && heal.healingAmount > 0f
                     && !heal.HasHealingSynergy && !heal.DoesRevive && !heal.ProvidesTemporaryDamageBuff;
             }
-            if (profile == ActiveProfileSummon)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileSummon)
             {
                 // The spawn-object family, and only its *entity* form: a prefab that is a real `AIActor`
                 // (the portable turret), created at the user's own body and living on its own.  The
@@ -127,7 +95,7 @@ namespace EtgMultiplayer
                 if (spawn.HasOverrideSynergyItem) return false;
                 return SummonEntityPrefab(spawn) != null;
             }
-            if (profile == ActiveProfileRoomObject)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileRoomObject)
             {
                 // The environment family's own item: the folding table.  Managed only when the item
                 // really carries the object it creates - an item whose prefab is missing would have
@@ -136,14 +104,14 @@ namespace EtgMultiplayer
                 FoldingTableItem folding = item as FoldingTableItem;
                 return folding != null && folding.TableToSpawn != null;
             }
-            if (profile == ActiveProfileCorpseBlast)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileCorpseBlast)
             {
                 // 只有真的带着爆炸数据的这一件才算被管理：主机要拿它自己的那份数据去炸，
                 // 数据缺失时应当让原生路径照旧（而不是接受一次什么都炸不掉的提交）。
                 CorpseExplodeActiveItem blast = item as CorpseExplodeActiveItem;
                 return blast != null && blast.CorpseExplosionData != null;
             }
-            if (profile == ActiveProfileEscapeRope)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileEscapeRope)
             {
                 // The family's own item, which is *not* a `TeleporterPrototypeItem` (measured: the
                 // delivered profile-7 hook never saw a rope press).  Its destination set is the floor the
@@ -153,7 +121,7 @@ namespace EtgMultiplayer
                 // against that room and are refusals - never an accepted use that moves nobody.
                 return item is EscapeRopeItem;
             }
-            if (profile == ActiveProfileCheeseWheel)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileCheeseWheel)
             {
                 return item is CheeseWheelItem;
             }
@@ -164,7 +132,7 @@ namespace EtgMultiplayer
         // explicit enemy guid first, then the serialized object).  Managed only when the result is a
         // real actor: the profiles's subject is a world entity that lives on its own, not a projectile
         // or a piece of debris.
-        private static GameObject SummonEntityPrefab(SpawnObjectPlayerItem spawn)
+        internal static GameObject SummonEntityPrefab(SpawnObjectPlayerItem spawn)
         {
             if (spawn == null) return null;
             GameObject prefab = null;
@@ -182,19 +150,19 @@ namespace EtgMultiplayer
             return prefab.GetComponent<AIActor>() != null ? prefab : null;
         }
 
-        private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point)
+        internal static uint SubmitActiveProfile(EtgMultiplayerPlugin host, PlayerItem item, byte profile, Vector2 point)
         {
-            return SubmitActiveProfile(item, profile, point, true, 0);
+            return SubmitActiveProfile(host, item, profile, point, true, 0);
         }
 
-        private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect)
+        internal static uint SubmitActiveProfile(EtgMultiplayerPlugin host, PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect)
         {
-            return SubmitActiveProfile(item, profile, point, replacedLocalEffect, 0);
+            return SubmitActiveProfile(host, item, profile, point, replacedLocalEffect, 0);
         }
 
         // 本地事实："这一端的世界里，用户所在房间还有没有可炸的尸体"。原生的 `DoEffect` 在没有尸体时
         // 走 `ClearCooldowns()`（道具不被消耗），客户端按同一条规则决定要不要提交这次使用。
-        private bool AnyCorpseInUserRoom(PlayerController user)
+        internal static bool AnyCorpseInUserRoom(PlayerController user)
         {
             if (user == null || user.CurrentRoom == null) return false;
             try
@@ -213,21 +181,22 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect,
+        internal static uint SubmitActiveProfile(EtgMultiplayerPlugin host, PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect,
             byte flags, byte lineAimLow = 0, Action<PlayerItem, byte> onExecuted = null)
         {
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
             if (replacedLocalEffect) activeEffectsState.activeUseLedger.RecordSuppressedStrike();
             int itemId = item.PickupObjectId;
-            if (!IsFinite(point.x) || !IsFinite(point.y))
+            if (!host.AuthorityIsFinite(point.x) || !host.AuthorityIsFinite(point.y))
             {
                 activeEffectsState.activeUseLedger.RecordInvalidUse();
-                LogBoth("Active-item profile " + profile + " for " + itemId
+                host.AuthorityLogBoth("Active-item profile " + profile + " for " + itemId
                     + " had a non-finite point; not replicated");
                 return 0;
             }
             if (activeEffectsState.activeItemUseOrdinal == uint.MaxValue) return 0u;
             activeEffectsState.activeUseLedger.NextOrdinal();
-            PendingActiveItemRequest pending = new PendingActiveItemRequest();
+            EtgMultiplayerPlugin.PendingActiveItemRequest pending = new EtgMultiplayerPlugin.PendingActiveItemRequest();
             pending.itemId = itemId;
             pending.ordinal = activeEffectsState.activeItemUseOrdinal;
             pending.profile = profile;
@@ -238,44 +207,44 @@ namespace EtgMultiplayer
             pending.replacedLocalEffect = replacedLocalEffect;
             if (replacedLocalEffect && item != null)
             {
-                PendingActiveUseBatch batch = activeEffectsState.activeItemUseInFlightBatch;
+                EtgMultiplayerPlugin.PendingActiveUseBatch batch = activeEffectsState.activeItemUseInFlightBatch;
                 if (batch == null || !ReferenceEquals(batch.itemRef, item))
                 {
-                    batch = PendingActiveUseBatch.Begin(item);
+                    batch = EtgMultiplayerPlugin.PendingActiveUseBatch.Begin(item);
                     activeEffectsState.activeUseLedger.BeginBatch(batch);
                 }
                 batch.remainingPending++;
                 pending.useBatch = batch;
             }
-            PendingActiveUseBatch.Supersede(activeEffectsState.activeItemPending, item, activeEffectsState.activeItemUseInFlightBatch);
-            PendingActiveUseBatch.Supersede(activeEffectsState.activeItemLate, item, activeEffectsState.activeItemUseInFlightBatch);
+            EtgMultiplayerPlugin.PendingActiveUseBatch.Supersede(activeEffectsState.activeItemPending, item, activeEffectsState.activeItemUseInFlightBatch);
+            EtgMultiplayerPlugin.PendingActiveUseBatch.Supersede(activeEffectsState.activeItemLate, item, activeEffectsState.activeItemUseInFlightBatch);
             // A success awaiting a ready world or native movement may outlive both
             // lists. Keep its movement/receipt intact, not credit for a newer cooldown.
             if (item is TeleporterPrototypeItem)
-                foreach (TeleporterUse use in teleporterUses.Values)
+                foreach (EtgMultiplayerPlugin.TeleporterUse use in host.ActiveWorldTeleporters.Values)
                     if (ReferenceEquals(use.Item, item)) use.Item = null;
             pending.nextAttemptAt = 0f;
-            pending.deadline = Time.unscaledTime + ActiveItemGiveUpSeconds;
+            pending.deadline = Time.unscaledTime + EtgMultiplayerPlugin.ActiveWorldValues.ActiveItemGiveUpSeconds;
             activeEffectsState.activeItemPending.Add(pending);
-            SendActiveItemRequest(pending);
+            host.ActiveWorldSendRequest(pending);
             activeEffectsState.activeUseLedger.RecordUse("profile=" + profile + " item=" + itemId + " ordinal=" + pending.ordinal
                 + " point=" + point);
-            LogBoth("Active-item use " + (replacedLocalEffect ? "submitted (local effect replaced) " : "reported (owner keeps its native effect) ")
+            host.AuthorityLogBoth("Active-item use " + (replacedLocalEffect ? "submitted (local effect replaced) " : "reported (owner keeps its native effect) ")
                 + activeEffectsState.activeItemUseLast);
             return pending.ordinal;
         }
 
-        private static ulong ActiveItemHealKey(int slot, uint ordinal)
+        internal static ulong ActiveItemHealKey(int slot, uint ordinal)
         {
             return ((ulong)(uint)slot << 32) | ordinal;
         }
 
-        private void MarkActiveItemHealApplied(int slot, uint ordinal)
+        internal static void MarkActiveItemHealApplied(EtgMultiplayerActiveEffectsState activeEffectsState, int slot, uint ordinal)
         {
             ulong key = ActiveItemHealKey(slot, ordinal);
             if (activeEffectsState.activeItemHealAppliedKeys.Contains(key)) return;
             activeEffectsState.activeItemHealAppliedKeys.Add(key);
-            if (activeEffectsState.activeItemHealAppliedKeys.Count > ActiveItemHealKeyCapacity)
+            if (activeEffectsState.activeItemHealAppliedKeys.Count > EtgMultiplayerPlugin.ActiveWorldValues.ActiveItemHealKeyCapacity)
                 activeEffectsState.activeItemHealAppliedKeys.RemoveAt(0);
         }
 
@@ -283,8 +252,9 @@ namespace EtgMultiplayer
         // set come from the item's own fields (resolved against this process's database), and the heal
         // itself is the game's own ApplyHealing, so the maximum-health clamp stays the game's.  Only the
         // user's own body is a local act; every other body is this same call on that body's own process.
-        private bool ApplyHealOnThisProcess(HealPlayerItem heal, int initiatorSlot, uint ordinal)
+        internal static bool ApplyHealOnThisProcess(EtgMultiplayerPlugin host, HealPlayerItem heal, int initiatorSlot, uint ordinal)
         {
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
             ulong key = ActiveItemHealKey(initiatorSlot, ordinal);
             // Dead and ghost bodies have a final outcome for this activation. A body or
             // health component that has not loaded yet is still retryable, not proof of death.
@@ -296,7 +266,7 @@ namespace EtgMultiplayer
             if (local == null) return false;
             if (local.IsGhost || (local.healthHaver != null && local.healthHaver.IsDead))
             {
-                MarkActiveItemHealApplied(initiatorSlot, ordinal);
+                MarkActiveItemHealApplied(activeEffectsState, initiatorSlot, ordinal);
                 return true;
             }
             if (local.healthHaver == null || !local.healthHaver.IsAlive) return false;
@@ -304,10 +274,10 @@ namespace EtgMultiplayer
             {
                 // Nothing to add is the item's own data saying "already whole": that is a completed
                 // local outcome, not an unproven one.
-                MarkActiveItemHealApplied(initiatorSlot, ordinal);
+                MarkActiveItemHealApplied(activeEffectsState, initiatorSlot, ordinal);
                 return true;
             }
-            if (heal.IsOrange && initiatorSlot == (IsClient ? mySlot : 0))
+            if (heal.IsOrange && initiatorSlot == (host.AuthorityIsClient ? host.ActiveWorldLocalSlot : 0))
             {
                 StatModifier orange = new StatModifier();
                 orange.amount = 1f;
@@ -317,17 +287,17 @@ namespace EtgMultiplayer
                 local.stats.RecalculateStats(local);
             }
             local.healthHaver.ApplyHealing(amount);
-            MarkActiveItemHealApplied(initiatorSlot, ordinal);
+            MarkActiveItemHealApplied(activeEffectsState, initiatorSlot, ordinal);
             activeEffectsState.activeItemHealApplied++;
             activeEffectsState.activeItemHealAmountLast = amount;
-            LogBoth("Authoritative heal " + heal.PickupObjectId + " from slot " + initiatorSlot + " ordinal "
+            host.AuthorityLogBoth("Authoritative heal " + heal.PickupObjectId + " from slot " + initiatorSlot + " ordinal "
                 + ordinal + " applied to this process's own body (+" + amount + ")");
             return true;
         }
 
         // Compact the registry before any effect callback can append new corpses. Survivors
         // and selected targets both retain their original order; the only trim is at the tail.
-        private void CollectCorpseBlastTargets(List<GameObject> corpses, RoomHandler room)
+        internal static void CollectCorpseBlastTargets(EtgMultiplayerActiveEffectsState activeEffectsState, List<GameObject> corpses, RoomHandler room)
         {
             activeEffectsState.corpseBlastScratch.Clear();
             int keep = 0;
@@ -350,14 +320,15 @@ namespace EtgMultiplayer
         // 并且比原生多一步——把尸体从 `AllCorpses` 里摘掉再销毁。原生只 `Destroy`，注册表里会
         // 留一个已销毁条目（§11.71 记过这是原生行为）；这里由我们控制这条路径，摘干净之后
         // "绑定的那一具没了"就立刻成为 §11.69 那套移除广播的依据。
-        private int ExplodeCorpsesInRoom(CorpseExplodeActiveItem blast, Vector2 origin, int slot,
+        internal static int ExplodeCorpsesInRoom(EtgMultiplayerPlugin host, CorpseExplodeActiveItem blast, Vector2 origin, int slot,
             byte requestFlags)
         {
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             RoomHandler room = gm != null && gm.Dungeon != null && gm.Dungeon.data != null
                 ? gm.Dungeon.data.GetAbsoluteRoomFromPosition(origin.ToIntVector2()) : null;
             if (room == null || blast == null || blast.CorpseExplosionData == null) return 0;
-            CollectCorpseBlastTargets(StaticReferenceManager.AllCorpses, room);
+            CollectCorpseBlastTargets(activeEffectsState, StaticReferenceManager.AllCorpses, room);
             int exploded = 0;
             Exception firstFailure = null;
             // 三个列表是**一份**逐点记录，必须一起清：只清位置而留下上一炸的 flags/direction，
@@ -392,23 +363,23 @@ namespace EtgMultiplayer
                 PlayerController shooter = slot == 0 ? GameManager.Instance.PrimaryPlayer : null;
                 try
                 {
-                    if ((requestFlags & CorpseBlastRequestShoot) != 0)
+                    if ((requestFlags & EtgMultiplayerPlugin.ActiveWorldValues.CorpseBlastRequestShoot) != 0)
                     {
                         float nearestDistance = -1f;
                         AIActor nearest = room.GetNearestEnemy(center, out nearestDistance);
                         if (nearest != null)
                         {
                             bulletDirection = nearest.CenterPosition - center;
-                            FireCorpseSynergyBullet(blast, center, bulletDirection, shooter);
-                            synergyFlags |= CorpseBlastFxFlagBullet;
+                            FireCorpseSynergyBullet(activeEffectsState, blast, center, bulletDirection, shooter);
+                            synergyFlags |= EtgMultiplayerPlugin.ActiveWorldValues.CorpseBlastFxFlagBullet;
                             activeEffectsState.corpseBlastSynergyBullets++;
                         }
                     }
                 }
-                catch (Exception error) { LogBoth("Corpse blast shoot synergy failed: " + error.Message); }
+                catch (Exception error) { host.AuthorityLogBoth("Corpse blast shoot synergy failed: " + error.Message); }
                 try
                 {
-                    if ((requestFlags & CorpseBlastRequestShield) != 0)
+                    if ((requestFlags & EtgMultiplayerPlugin.ActiveWorldValues.CorpseBlastRequestShield) != 0)
                     {
                         if (blast.ShieldForCrisisStoneSynergy == null)
                         {
@@ -418,12 +389,12 @@ namespace EtgMultiplayer
                         {
                             UnityEngine.Object.Instantiate(blast.ShieldForCrisisStoneSynergy,
                                 (Vector3)center, Quaternion.identity);
-                            synergyFlags |= CorpseBlastFxFlagShield;
+                            synergyFlags |= EtgMultiplayerPlugin.ActiveWorldValues.CorpseBlastFxFlagShield;
                             activeEffectsState.corpseBlastSynergyShields++;
                         }
                     }
                 }
-                catch (Exception error) { LogBoth("Corpse blast shield synergy failed: " + error.Message); }
+                catch (Exception error) { host.AuthorityLogBoth("Corpse blast shield synergy failed: " + error.Message); }
                 activeEffectsState.corpseBlastPoints.Add(center);
                 activeEffectsState.corpseBlastFlags.Add(synergyFlags);
                 activeEffectsState.corpseBlastDirections.Add(bulletDirection);
@@ -454,7 +425,7 @@ namespace EtgMultiplayer
         }
         // 接收端：把补射那一发**当表现**造出来（同一串原生调用，然后把碰撞与伤害都关掉）。
         // 造的是同一发原生子弹，所以外观/速度/轨迹与权威端一致；不同的是它在这端不再改任何状态。
-        private bool PresentCorpseSynergyBullet(CorpseExplodeActiveItem blast, Vector2 point,
+        internal static bool PresentCorpseSynergyBullet(CorpseExplodeActiveItem blast, Vector2 point,
             Vector2 direction)
         {
             try
@@ -481,7 +452,7 @@ namespace EtgMultiplayer
         // 权威端：照原生 `CorpseExplodeActiveItem.FireBullet` 的同一串调用补射一发
         // （`decompiled/CorpseExplodeActiveItem.cs:100-115`）：从尸体的 `AIBulletBank` 取弹、
         // 设成不打玩家只打敌人、并把发射者记成道具持有者。伤害因此只发生在权威端。
-        private void FireCorpseSynergyBullet(CorpseExplodeActiveItem blast, Vector2 shootPoint,
+        internal static void FireCorpseSynergyBullet(EtgMultiplayerActiveEffectsState activeEffectsState, CorpseExplodeActiveItem blast, Vector2 shootPoint,
             Vector2 direction, PlayerController owner)
         {
             AIBulletBank bank = blast.GetComponent<AIBulletBank>();
@@ -512,44 +483,39 @@ namespace EtgMultiplayer
         }
 
         // 主机：把这一炸的位置列表广播给所有端（表现用；接收端不重放伤害）。
-        private void SendCorpseBlastFx(int itemId)
+        internal static void SendCorpseBlastFx(EtgMultiplayerPlugin host, int itemId)
         {
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
             if (activeEffectsState.corpseBlastPoints.Count == 0) return;
-            int wireId = ActiveItemWireId(itemId);
+            int wireId = host.ActiveWorldWireId(itemId);
             if (wireId < 0) return;
             int start = 0;
             while (start < activeEffectsState.corpseBlastPoints.Count)
             {
-                int count = Math.Min(CorpseBlastFxMaxPoints, activeEffectsState.corpseBlastPoints.Count - start);
-                byte[] packet = new byte[CorpseBlastFxHeader + count * CorpseBlastFxPointSize];
-                StatsBytes bits = new StatsBytes { U32 = WireProtocol.Magic };
-                bits.Put32(packet, 0);
-                packet[4] = MsgCorpseBlastFx;
+                int count = Math.Min(EtgMultiplayerPlugin.ActiveWorldValues.CorpseBlastFxMaxPoints, activeEffectsState.corpseBlastPoints.Count - start);
+                byte[] packet = new byte[EtgMultiplayerPlugin.ActiveWorldValues.CorpseBlastFxHeader + count * EtgMultiplayerPlugin.ActiveWorldValues.CorpseBlastFxPointSize];
+                EtgMultiplayerPlugin.ActiveWorldWrite32(packet, 0, WireProtocol.Magic);
+                packet[4] = EtgMultiplayerPlugin.ActiveWorldValues.MsgCorpseBlastFx;
                 packet[6] = (byte)count;
-                packet[7] = ProtocolRevision;
-                bits.I32 = wireId;
-                bits.Put32(packet, 8);
+                packet[7] = EtgMultiplayerPlugin.AuthorityValues.ProtocolRevision;
+                EtgMultiplayerPlugin.ActiveWorldWrite32(packet, 8, unchecked((uint)wireId));
                 for (int i = 0; i < count; i++)
                 {
                     Vector2 point = activeEffectsState.corpseBlastPoints[start + i];
-                    int at = CorpseBlastFxHeader + i * CorpseBlastFxPointSize;
-                    bits.U16 = unchecked((ushort)QuantiseCorpsePosition(point.x));
-                    bits.Put16(packet, at);
-                    bits.U16 = unchecked((ushort)QuantiseCorpsePosition(point.y));
-                    bits.Put16(packet, at + 2);
+                    int at = EtgMultiplayerPlugin.ActiveWorldValues.CorpseBlastFxHeader + i * EtgMultiplayerPlugin.ActiveWorldValues.CorpseBlastFxPointSize;
+                    EtgMultiplayerPlugin.ActiveWorldWritePosition(packet, at, point.x);
+                    EtgMultiplayerPlugin.ActiveWorldWritePosition(packet, at + 2, point.y);
                     Vector2 direction = start + i < activeEffectsState.corpseBlastDirections.Count
                         ? activeEffectsState.corpseBlastDirections[start + i] : Vector2.zero;
-                    bits.U16 = unchecked((ushort)QuantiseCorpseDirection(direction.x));
-                    bits.Put16(packet, at + 4);
-                    bits.U16 = unchecked((ushort)QuantiseCorpseDirection(direction.y));
-                    bits.Put16(packet, at + 6);
+                    EtgMultiplayerPlugin.ActiveWorldWriteDirection(packet, at + 4, direction.x);
+                    EtgMultiplayerPlugin.ActiveWorldWriteDirection(packet, at + 6, direction.y);
                     packet[at + 8] = start + i < activeEffectsState.corpseBlastFlags.Count
                         ? activeEffectsState.corpseBlastFlags[start + i] : (byte)0;
                     packet[at + 9] = 0;
                     packet[at + 10] = 0;
                     packet[at + 11] = 0;
                 }
-                BroadcastWorldPacket(packet);
+                host.ActiveWorldBroadcast(packet);
                 activeEffectsState.corpseBlastFxSent += count;
                 start += count;
             }
@@ -558,24 +524,25 @@ namespace EtgMultiplayer
         // 接收端：只重放表现。用的是那件道具自己的 `CorpseExplosionData.effect` 预制体
         // （原生 `Exploder` 生成的就是它，见 `decompiled/Exploder.cs:505`）与它自己的震屏设置，
         // **不跑 `Exploder`**，因此没有伤害、推力或破坏。
-        private void HandleCorpseBlastFx(byte[] data)
+        internal static void HandleCorpseBlastFx(EtgMultiplayerPlugin host, byte[] data)
         {
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
             int count = data[6];
-            if (count <= 0 || data.Length < CorpseBlastFxHeader + count * CorpseBlastFxPointSize)
+            if (count <= 0 || data.Length < EtgMultiplayerPlugin.ActiveWorldValues.CorpseBlastFxHeader + count * EtgMultiplayerPlugin.ActiveWorldValues.CorpseBlastFxPointSize)
             {
                 activeEffectsState.corpseBlastFxInvalid++;
                 return;
             }
-            CorpseExplodeActiveItem blast = ReadActiveItem(BitConverter.ToInt32(data, 8)) as CorpseExplodeActiveItem;
+            CorpseExplodeActiveItem blast = host.AuthorityReadActiveItem(BitConverter.ToInt32(data, 8)) as CorpseExplodeActiveItem;
             ExplosionData fx = blast != null ? blast.CorpseExplosionData : null;
             if (fx == null) { activeEffectsState.corpseBlastFxInvalid++; return; }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             for (int i = 0; i < count; i++)
             {
-                int off = CorpseBlastFxHeader + i * CorpseBlastFxPointSize;
-                Vector2 point = new Vector2(BitConverter.ToInt16(data, off) / CorpsePositionScale,
-                    BitConverter.ToInt16(data, off + 2) / CorpsePositionScale);
-                if (!IsFinite(point.x) || !IsFinite(point.y)) { activeEffectsState.corpseBlastFxInvalid++; continue; }
+                int off = EtgMultiplayerPlugin.ActiveWorldValues.CorpseBlastFxHeader + i * EtgMultiplayerPlugin.ActiveWorldValues.CorpseBlastFxPointSize;
+                Vector2 point = new Vector2(BitConverter.ToInt16(data, off) / EtgMultiplayerPlugin.ActiveWorldValues.CorpsePositionScale,
+                    BitConverter.ToInt16(data, off + 2) / EtgMultiplayerPlugin.ActiveWorldValues.CorpsePositionScale);
+                if (!host.AuthorityIsFinite(point.x) || !host.AuthorityIsFinite(point.y)) { activeEffectsState.corpseBlastFxInvalid++; continue; }
                 Vector2 direction = new Vector2(BitConverter.ToInt16(data, off + 4) / 100f,
                     BitConverter.ToInt16(data, off + 6) / 100f);
                 byte flags = data[off + 8];
@@ -588,15 +555,15 @@ namespace EtgMultiplayer
                     //   * 护盾：在本端放一份同样的物件（静态防御物，客户端不跑伤害结算）；
                     //   * 补射：在本端照同一串原生调用造一发，但**立刻改成纯表现**——不打玩家、
                     //     不打敌人、无伤害，只让它按同样的方向飞出去（各端看到的是同一道弹道）。
-                    if ((flags & CorpseBlastFxFlagShield) != 0 && blast != null
+                    if ((flags & EtgMultiplayerPlugin.ActiveWorldValues.CorpseBlastFxFlagShield) != 0 && blast != null
                         && blast.ShieldForCrisisStoneSynergy != null)
                     {
                         UnityEngine.Object.Instantiate(blast.ShieldForCrisisStoneSynergy,
                             (Vector3)point, Quaternion.identity);
                         activeEffectsState.corpseBlastSynergyShieldsPresented++;
                     }
-                    if ((flags & CorpseBlastFxFlagBullet) != 0 && blast != null
-                        && IsFinite(direction.x) && IsFinite(direction.y)
+                    if ((flags & EtgMultiplayerPlugin.ActiveWorldValues.CorpseBlastFxFlagBullet) != 0 && blast != null
+                        && host.AuthorityIsFinite(direction.x) && host.AuthorityIsFinite(direction.y)
                         && (direction.sqrMagnitude > 0.0001f))
                     {
                         if (PresentCorpseSynergyBullet(blast, point, direction))
@@ -607,7 +574,7 @@ namespace EtgMultiplayer
                 catch (Exception error)
                 {
                     activeEffectsState.corpseBlastFxInvalid++;
-                    LogBoth("Corpse blast presentation failed: " + error.Message);
+                    host.AuthorityLogBoth("Corpse blast presentation failed: " + error.Message);
                 }
             }
         }
@@ -619,48 +586,49 @@ namespace EtgMultiplayer
         // prefab, no direction) has not applied anything, and neither has a family that threw.  The
         // caller must not announce an outcome for a profile that did not apply - a refusal is not an
         // "executed at the request point".
-        private Vector2 ExecuteAuthoritativeActiveProfile(int slot, int itemId, PlayerItem item, byte profile,
+        internal static Vector2 ExecuteAuthoritativeActiveProfile(EtgMultiplayerPlugin host, int slot, int itemId, PlayerItem item, byte profile,
             Vector2 point, Vector2 origin, uint ordinal, byte requestFlags, Func<byte> roomEffect,
             ref byte detail, out bool applied)
         {
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
             applied = true;
-            if (profile == ActiveProfileRevive)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileRevive)
             {
-                applied = ExecuteCookieRevival(origin, slot);
+                applied = host.ActiveWorldRevive(origin, slot);
                 return origin;
             }
             // R11（计划 14.1）：这一整段就是"权威端替 slot 跑了一次激活"。同步产生的原生伤害
             // （爆炸、打击、护盾/补射……）因此有**显式因果**：`BeforeEnemyDamage` 先看这里，
             // 再退回那条"最近 4 秒谁按过 Blank"的窗口启发式。try/finally 保证异常路径也复位，
             // 否则一次抛出的激活会把后面所有伤害都记到它头上。
-            CombatHitScopeCore.EffectFrame previousEffect = combatHitScope.CaptureEffect();
-            combatHitScope.BeginEffect(slot);
-            combatHitScope.DescribeEffect("profile=" + profile + " item=" + itemId + " ordinal=" + ordinal);
+            CombatHitScopeCore.EffectFrame previousEffect = host.ActiveWorldHitScope.CaptureEffect();
+            host.ActiveWorldHitScope.BeginEffect(slot);
+            host.ActiveWorldHitScope.DescribeEffect("profile=" + profile + " item=" + itemId + " ordinal=" + ordinal);
             try
             {
-                if (profile == ActiveProfileDrill)
+                if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileDrill)
                 {
-                    StartRequestedDrill((PaydayDrillItem)item, drillRequest.RequestChest);
+                    host.ActiveWorldStartDrill((PaydayDrillItem)item);
                     return point;
                 }
-                if (profile == ActiveProfileStrike)
+                if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileStrike)
                 {
                     TargetedAttackPlayerItem targeted = (TargetedAttackPlayerItem)item;
                     Exploder.Explode(point, targeted.strikeExplosionData, Vector2.zero);
                     activeEffectsState.activeItemStrikeAccepted++;
                     return point;
                 }
-                if (profile == ActiveProfileGoopCircle)
+                if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileGoopCircle)
                 {
                     TargetedAttackPlayerItem targeted = (TargetedAttackPlayerItem)item;
                     DeadlyDeadlyGoopManager manager =
                         DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(targeted.goopDefinition);
-                    RunWithFriendlyGoopAuthor(() => manager.TimedAddGoopCircle(point, targeted.goopRadius, 1f));
+                    host.RunWithFriendlyGoopAuthor(delegate { manager.TimedAddGoopCircle(point, targeted.goopRadius, 1f); });
                     activeEffectsState.activeItemGoopCircleAccepted++;
                     return point;
                 }
                 // The validated input for profile 3 is a unit vector, not a position.
-                if (profile == ActiveProfileGoopLine)
+                if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileGoopLine)
                 {
                     DirectionalAttackActiveItem directional = (DirectionalAttackActiveItem)item;
                     Vector2 direction = point;
@@ -668,7 +636,7 @@ namespace EtgMultiplayer
                     Vector2 end = start + direction * directional.attackLength;
                     DeadlyDeadlyGoopManager lineManager =
                         DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(directional.goopDefinition);
-                    RunWithFriendlyGoopAuthor(() => lineManager.TimedAddGoopLine(start, end, directional.barrageRadius, 1f));
+                    host.RunWithFriendlyGoopAuthor(delegate { lineManager.TimedAddGoopLine(start, end, directional.barrageRadius, 1f); });
                     activeEffectsState.activeItemGoopLineAccepted++;
                     return start;
                 }
@@ -681,29 +649,29 @@ namespace EtgMultiplayer
             // owner's own native behaviour); what it needs is the window, so its own projectiles stop
             // at that body - measured on the previous candidate as a projectile that passed through the
             // shielded player and died on the floor instead.
-            if (profile == ActiveProfileShield)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileShield)
             {
                 ActiveShieldItem shield = (ActiveShieldItem)item;
-                ApplyActiveItemShieldWindow(slot, ordinal, BraveTime.ScaledTimeSinceStartup + shield.MaxShieldTime);
+                host.ActiveWorldShield(slot, ordinal, BraveTime.ScaledTimeSinceStartup + shield.MaxShieldTime);
                 activeEffectsState.activeItemShieldAccepted++;
-                LogBoth("Authoritative shield window for " + itemId + " on slot " + slot + " until +"
+                host.AuthorityLogBoth("Authoritative shield window for " + itemId + " on slot " + slot + " until +"
                     + shield.MaxShieldTime + "s at " + origin);
                 return point;
             }
-            if (profile == ActiveProfileCheeseWheel)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileCheeseWheel)
             {
                 CheeseWheelItem cw = (CheeseWheelItem)item;
-                float leaseSeconds = (cw.duration > 1f ? cw.duration : 1f) + CheeseWheelLeaseSlackSeconds;
-                CheeseWheelLease lease;
-                if (!activeEffectsState.cheeseWheelLeases.TryGetValue(slot, out lease) || lease.sessionEpoch != sessionEpoch)
+                float leaseSeconds = (cw.duration > 1f ? cw.duration : 1f) + EtgMultiplayerPlugin.ActiveWorldValues.CheeseWheelLeaseSlackSeconds;
+                EtgMultiplayerPlugin.CheeseWheelLease lease;
+                if (!activeEffectsState.cheeseWheelLeases.TryGetValue(slot, out lease) || lease.sessionEpoch != host.AuthoritySessionEpoch)
                 {
-                    lease = new CheeseWheelLease();
+                    lease = new EtgMultiplayerPlugin.CheeseWheelLease();
                     activeEffectsState.cheeseWheelLeases[slot] = lease;
                 }
-                lease.sessionEpoch = sessionEpoch;
+                lease.sessionEpoch = host.AuthoritySessionEpoch;
                 lease.ordinal = ordinal;
                 lease.expiresAt = Time.unscaledTime + leaseSeconds;
-                FlushPendingCheeseEatsForSlot(slot, lease);
+                FlushPendingCheeseEatsForSlot(host, slot, lease);
                 return point;
             }
             // Profile 6: the heal's own "every player" rule, applied here to the host's own body (the
@@ -714,42 +682,42 @@ namespace EtgMultiplayer
             // what it resolved), answers with the room's own base position and runs the item's world
             // half here - the escape's own room reset and the projectile clear are world effects, and a
             // client that runs them only changes its own world.
-            if (profile == ActiveProfileEscape)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileEscape)
             {
                 RoomHandler from = activeEffectsState.pendingEscapeFrom;
                 RoomHandler to = activeEffectsState.pendingEscapeTo;
                 activeEffectsState.activeUseLedger.ClearEscape();
-                byte destination = (byte)(pendingTeleporterResult & TeleporterDestinationMask);
-                if (destination == TeleporterEye)
+                byte destination = (byte)(host.AuthorityPendingTeleporterResult & EtgMultiplayerPlugin.AuthorityValues.TeleporterDestinationMask);
+                if (destination == EtgMultiplayerPlugin.ActiveWorldValues.TeleporterEye)
                 {
-                    to = CreateTeleporterEyeRoom();
+                    to = host.ActiveWorldCreateEye();
                 }
                 activeEffectsState.activeItemEscapeAccepted++;
                 if (to == null) return origin;
                 activeEffectsState.activeItemEscapeAuthorityRoom = new Vector2(to.area.basePosition.x, to.area.basePosition.y);
                 activeEffectsState.activeItemEscapeDestination = "slot=" + slot + " from=" + from.area.basePosition
                     + " to=" + to.area.basePosition + " name=" + RoomName(to);
-                LogBoth("Authoritative escape for " + itemId + " on slot " + slot + ": "
+                host.AuthorityLogBoth("Authoritative escape for " + itemId + " on slot " + slot + ": "
                     + activeEffectsState.activeItemEscapeDestination);
-                if (destination == TeleporterRoom)
+                if (destination == EtgMultiplayerPlugin.AuthorityValues.TeleporterRoom)
                 {
                     to.EnsureUpstreamLocksUnlocked();
                     if (to.IsSecretRoom && to.secretRoomManager != null && to.secretRoomManager.doorObjects.Count > 0)
                         to.secretRoomManager.doorObjects[0].BreakOpen();
-                    StartCoroutine(HostEscapeWorldHalf(from, to, slot, ordinal, delegate {
-                        StartCoroutine(TeleporterRemoteTelefrag((TeleporterPrototypeItem)item, to, slot, ordinal,
-                            (requestFlags & TeleporterSynergy) != 0));
+                    host.StartCoroutine(HostEscapeWorldHalf(host, from, to, slot, ordinal, delegate {
+                        host.StartCoroutine(host.ActiveWorldTelefrag((TeleporterPrototypeItem)item, to, slot, ordinal,
+                            (requestFlags & EtgMultiplayerPlugin.ActiveWorldValues.TeleporterSynergy) != 0));
                     }));
                 }
                 return new Vector2(to.area.basePosition.x, to.area.basePosition.y);
             }
-            if (profile == ActiveProfileHeal)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileHeal)
             {
                 HealPlayerItem heal = (HealPlayerItem)item;
                 activeEffectsState.activeItemHealAccepted++;
-                LogBoth("Authoritative heal for " + itemId + " on slot " + slot + " +" + heal.healingAmount
+                host.AuthorityLogBoth("Authoritative heal for " + itemId + " on slot " + slot + " +" + heal.healingAmount
                     + " (the item's own every-player rule)");
-                ApplyHealOnThisProcess(heal, slot, ordinal);
+                ApplyHealOnThisProcess(host, heal, slot, ordinal);
                 return point;
             }
             // Profile 8: the entity itself.  Created from the item's own prefab field at the authority's
@@ -761,7 +729,7 @@ namespace EtgMultiplayer
             // entity at the body, and the entity's own `sourcePlayer` stays null for a remote owner
             // because the host has no PlayerController for a ghost - so the turret fights with its own
             // base numbers and no owner-only damage modifiers are invented from the host's own stats.
-            if (profile == ActiveProfileSummon)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileSummon)
             {
                 SpawnObjectPlayerItem spawn = (SpawnObjectPlayerItem)item;
                 GameObject prefab = activeEffectsState.pendingSummonPrefab;
@@ -769,7 +737,7 @@ namespace EtgMultiplayer
                 activeEffectsState.activeUseLedger.ClearSummon();
                 if (prefab == null || room == null)
                 {
-                    LogBoth("Authoritative summon for " + itemId + " on slot " + slot
+                    host.AuthorityLogBoth("Authoritative summon for " + itemId + " on slot " + slot
                         + " has no prefab or room; not applied");
                     applied = false;
                     return origin;
@@ -781,7 +749,7 @@ namespace EtgMultiplayer
                 float lifetime = 0f;
                 PortableTurretController turret = entity.GetComponentInChildren<PortableTurretController>(true);
                 if (turret != null) lifetime = turret.maxDuration;
-                SummonedEntity record = new SummonedEntity();
+                EtgMultiplayerPlugin.SummonedEntity record = new EtgMultiplayerPlugin.SummonedEntity();
                 record.entity = entity;
                 record.slot = slot;
                 record.itemId = itemId;
@@ -789,7 +757,7 @@ namespace EtgMultiplayer
                 record.guid = actor != null && !string.IsNullOrEmpty(actor.EnemyGuid) ? actor.EnemyGuid
                     : spawn.enemyGuidToSpawn;
                 record.at = at;
-                record.floor = hostFloorCounter;
+                record.floor = host.ActiveWorldFloor;
                 record.lifetime = lifetime;
                 activeEffectsState.summonedEntities.Add(record);
                 activeEffectsState.activeItemSummonAccepted++;
@@ -801,7 +769,7 @@ namespace EtgMultiplayer
                     + activeEffectsState.activeItemSummonGuid + " prefab=" + prefab.name + " at=" + at + " room="
                     + RoomName(room) + " requireEnemies=" + spawn.RequireEnemiesInRoom + " toss="
                     + spawn.tossForce + " lifetime=" + lifetime;
-                LogBoth("Authoritative summon for " + itemId + " on slot " + slot + ": " + activeEffectsState.activeItemSummonFacts);
+                host.AuthorityLogBoth("Authoritative summon for " + itemId + " on slot " + slot + ": " + activeEffectsState.activeItemSummonFacts);
                 return at;
             }
             // Profile 9: the room object itself, created on the authority at the cell the item's own
@@ -809,23 +777,23 @@ namespace EtgMultiplayer
             // owns its flips and breaks.  No owner-only state is invented: the object is the item's own
             // prefab with the item's own setup calls, and everything that happens to it afterwards is
             // the existing contract's business.
-            if (profile == ActiveProfileRoomObject)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileRoomObject)
             {
                 FoldingTableItem folding = (FoldingTableItem)item;
                 Vector2? cell = activeEffectsState.pendingRoomObjectCell;
                 activeEffectsState.activeUseLedger.ClearRoomObject();
                 if (!cell.HasValue || folding.TableToSpawn == null)
                 {
-                    LogBoth("Authoritative room object for " + itemId + " on slot " + slot
+                    host.AuthorityLogBoth("Authoritative room object for " + itemId + " on slot " + slot
                         + " has no cell or prefab; not applied");
                     applied = false;
                     return origin;
                 }
-                FlippableCover cover = SpawnFoldingTableAuthoritative(cell.Value, folding);
+                FlippableCover cover = host.ActiveWorldSpawnTable(cell.Value, folding);
                 if (cover == null)
                 {
                     activeEffectsState.activeUseLedger.RecordRoomObjectRefusal();
-                    LogBoth("Authoritative room object for " + itemId + " on slot " + slot
+                    host.AuthorityLogBoth("Authoritative room object for " + itemId + " on slot " + slot
                         + " could not be created at " + cell.Value);
                     applied = false;
                     return origin;
@@ -835,8 +803,8 @@ namespace EtgMultiplayer
                 activeEffectsState.activeItemRoomObjectAt = cover.transform.position;
                 activeEffectsState.activeItemRoomObjectFacts = "item=" + itemId + " name=" + folding.name + " prefab="
                     + folding.TableToSpawn.name + " cell=" + cell.Value + " at=" + cover.transform.position
-                    + " envId=" + TableId(cover) + " kind=" + EnvironmentTableSpawn;
-                LogBoth("Authoritative room object for " + itemId + " on slot " + slot + ": "
+                    + " envId=" + EtgMultiplayerPlugin.ActiveWorldTableId(cover) + " kind=" + EtgMultiplayerPlugin.ActiveWorldValues.EnvironmentTableSpawn;
+                host.AuthorityLogBoth("Authoritative room object for " + itemId + " on slot " + slot + ": "
                     + activeEffectsState.activeItemRoomObjectFacts);
                 return cover.transform.position;
             }
@@ -845,14 +813,14 @@ namespace EtgMultiplayer
             // would have reached); the world half - the reset of the room the escape leaves - runs here,
             // on the authority, and the answer carries the room's own base position for the initiator's
             // body, exactly as the teleport profile's answer does.
-            if (profile == ActiveProfileEscapeRope)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileEscapeRope)
             {
                 RoomHandler from = activeEffectsState.pendingRopeFrom;
                 RoomHandler to = activeEffectsState.pendingRopeTo;
                 activeEffectsState.activeUseLedger.ClearRopeRoute();
                 if (from == null || to == null)
                 {
-                    LogBoth("Authoritative escape rope for " + itemId + " on slot " + slot
+                    host.AuthorityLogBoth("Authoritative escape rope for " + itemId + " on slot " + slot
                         + " has no destination room; not applied");
                     applied = false;
                     return origin;
@@ -861,9 +829,9 @@ namespace EtgMultiplayer
                 activeEffectsState.activeItemRopeAuthorityRoom = new Vector2(to.area.basePosition.x, to.area.basePosition.y);
                 activeEffectsState.activeItemRopeDestination = "slot=" + slot + " from=" + from.area.basePosition
                     + " to=" + to.area.basePosition + " name=" + RoomName(to) + " rule=" + activeEffectsState.activeItemRopeRule;
-                LogBoth("Authoritative escape rope for " + itemId + " on slot " + slot + ": "
+                host.AuthorityLogBoth("Authoritative escape rope for " + itemId + " on slot " + slot + ": "
                     + activeEffectsState.activeItemRopeDestination);
-                StartCoroutine(HostRopeWorldHalf(from, to, slot, ordinal));
+                host.StartCoroutine(HostRopeWorldHalf(host, from, to, slot, ordinal));
                 return activeEffectsState.activeItemRopeAuthorityRoom;
             }
             // Profile 11: the corpse blast.  The authority runs the item's own rule over **its own**
@@ -874,18 +842,18 @@ namespace EtgMultiplayer
             // The item's own two synergy branches (`CorpseExplodeActiveItem.cs:62,71`) run here too,
             // but their predicate is a fact of the *initiator's* inventory and arrives as
             // `requestFlags` (see `ActiveItemRequestFlagsOffset`).
-            if (profile == ActiveProfileCorpseBlast)
+            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileCorpseBlast)
             {
                 CorpseExplodeActiveItem blast = (CorpseExplodeActiveItem)item;
-                int exploded = ExplodeCorpsesInRoom(blast, origin, slot, requestFlags);
+                int exploded = ExplodeCorpsesInRoom(host, blast, origin, slot, requestFlags);
                 if (exploded == 0)
                 {
                     applied = false;
                     return origin;
                 }
-                SendCorpseBlastFx(itemId);
+                SendCorpseBlastFx(host, itemId);
                 activeEffectsState.activeItemCorpseBlastAccepted++;
-                LogBoth("Authoritative corpse blast for " + itemId + " on slot " + slot + " at " + origin
+                host.AuthorityLogBoth("Authoritative corpse blast for " + itemId + " on slot " + slot + " at " + origin
                     + " exploded=" + exploded + " synergyFlags=" + requestFlags);
                 return origin;
             }
@@ -893,7 +861,7 @@ namespace EtgMultiplayer
             // capabilities first), and deliberately not a silent fall-through: a profile with no
             // authoritative implementation must not accidentally do one of the implemented ones.
             activeEffectsState.activeUseLedger.RecordInvalidUse();
-            LogBoth("Authoritative active profile " + profile + " for " + itemId + " on slot " + slot
+            host.AuthorityLogBoth("Authoritative active profile " + profile + " for " + itemId + " on slot " + slot
                 + " has no implementation");
             applied = false;
             return origin;
@@ -902,44 +870,45 @@ namespace EtgMultiplayer
             {
                 activeEffectsState.activeUseLedger.RecordInvalidUse();
                 // An exception after removal or FX is not an empty registry.
-                if (profile == ActiveProfileCorpseBlast) throw;
-                LogBoth("Authoritative active profile " + profile + " for " + itemId + " on slot " + slot
+                if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileCorpseBlast) throw;
+                host.AuthorityLogBoth("Authoritative active profile " + profile + " for " + itemId + " on slot " + slot
                     + " failed: " + error.Message);
                 applied = false;
                 return point;
             }
             finally
             {
-                combatHitScope.RestoreEffect(previousEffect);
+                host.ActiveWorldHitScope.RestoreEffect(previousEffect);
             }
         }
 
-        private string RoomName(RoomHandler room)
+        internal static string RoomName(RoomHandler room)
         {
             if (room == null || room.area == null) return "none";
             return room.area.PrototypeRoomName != null ? room.area.PrototypeRoomName : "unnamed";
         }
 
-        private IEnumerator HostEscapeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal,
+        internal static IEnumerator HostEscapeWorldHalf(EtgMultiplayerPlugin host, RoomHandler from, RoomHandler to, int slot, uint ordinal,
             Action onArrived = null)
         {
-            Peer owner;
-            if (!TryPeerBySlot(slot, out owner)) yield break;
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
+            EtgMultiplayerPlugin.Peer owner;
+            if (!ActiveItemAuthorityFlow.TryPeerBySlot(host, slot, out owner)) yield break;
             Guid incarnation = owner.incarnationId;
             int generation = activeEffectsState.activeItemAnswerGeneration;
             // Admission created the table before starting the effect. Bind to that
             // exact ledger, not a future reuse of the same slot and ordinal.
-            Dictionary<uint, ActiveItemAnswer> admitted;
+            Dictionary<uint, EtgMultiplayerPlugin.ActiveItemAnswer> admitted;
             if (!activeEffectsState.activeItemAnswers.TryGetValue(incarnation, out admitted)) yield break;
-            ActiveItemAnswer pending = null;
+            EtgMultiplayerPlugin.ActiveItemAnswer pending = null;
             // The answer is recorded just after the effect starts. Its pending bit pins it
             // until both independent proofs arrive, even during a pause or lost receipt.
             yield return null;
             bool arrived = false;
             while (true)
             {
-                Dictionary<uint, ActiveItemAnswer> answers;
-                ActiveItemAnswer answer;
+                Dictionary<uint, EtgMultiplayerPlugin.ActiveItemAnswer> answers;
+                EtgMultiplayerPlugin.ActiveItemAnswer answer;
                 if (generation != activeEffectsState.activeItemAnswerGeneration
                     || !activeEffectsState.activeItemAnswers.TryGetValue(incarnation, out answers)
                     || !ReferenceEquals(answers, admitted)
@@ -947,7 +916,7 @@ namespace EtgMultiplayer
                     || (pending != null && !ReferenceEquals(answer, pending)))
                     yield break;
                 pending = answer;
-                if (TryPeerBySlot(slot, out owner))
+                if (ActiveItemAuthorityFlow.TryPeerBySlot(host, slot, out owner))
                 {
                     if (owner.incarnationId != incarnation) yield break;
                     Vector2 at;
@@ -959,7 +928,7 @@ namespace EtgMultiplayer
                         yield return null;
                         continue;
                     }
-                    if (!arrived && TryCoopPosition(slot, out at) && at != Vector2.zero)
+                    if (!arrived && host.AuthorityTryCoopPosition(slot, out at) && at != Vector2.zero)
                         arrived = manager.Dungeon.data.GetAbsoluteRoomFromPosition(at.ToIntVector2()) == to;
                     if (arrived && answer.ownerAcked)
                     {
@@ -975,14 +944,14 @@ namespace EtgMultiplayer
                 && (from.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear) || !from.EverHadEnemies);
             if (reset)
             {
-                try { EscapeWorldReset(from, PlayerController.EscapeSealedRoomStyle.TELEPORTER); }
+                try { EtgMultiplayerPlugin.EscapeWorldReset(from, PlayerController.EscapeSealedRoomStyle.TELEPORTER); }
                 catch (Exception error)
                 {
-                    LogBoth("Escape room reset for " + RoomName(from) + " failed: " + error.Message);
+                    host.AuthorityLogBoth("Escape room reset for " + RoomName(from) + " failed: " + error.Message);
                 }
             }
             int cleared = 0;
-            ReadOnlyCollection<Projectile> live = EscapeWorldProjectiles(from,
+            ReadOnlyCollection<Projectile> live = EtgMultiplayerPlugin.EscapeWorldProjectiles(from,
                 PlayerController.EscapeSealedRoomStyle.TELEPORTER);
             for (int i = live.Count - 1; i >= 0; i--)
             {
@@ -993,7 +962,7 @@ namespace EtgMultiplayer
             }
             activeEffectsState.activeItemEscapeWorldHalves++;
             activeEffectsState.activeItemEscapeProjectilesCleared += cleared;
-            LogBoth("Authoritative escape world half for slot " + slot + " ordinal " + ordinal + ": cleared "
+            host.AuthorityLogBoth("Authoritative escape world half for slot " + slot + " ordinal " + ordinal + ": cleared "
                 + cleared + " projectile(s), eligible=" + reset + " left=" + RoomName(from)
                 + " arrived=" + RoomName(to));
         }
@@ -1001,29 +970,30 @@ namespace EtgMultiplayer
         // The initiator's own body is the only body an escape moves (the item's own rule), so the
         // receiving end resolves the authority's destination room in its own dungeon and uses the same
         // native teleport the item's own code uses.
-        private bool ApplyEscapeOnThisProcess(TeleporterPrototypeItem item, Vector2 destinationBase, int initiatorSlot,
+        internal static bool ApplyEscapeOnThisProcess(EtgMultiplayerPlugin host, TeleporterPrototypeItem item, Vector2 destinationBase, int initiatorSlot,
             uint ordinal, byte result)
         {
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
             ulong key = ActiveItemHealKey(initiatorSlot, ordinal);
             if (activeEffectsState.activeItemEscapeAppliedKeys.Contains(key)) return true;
-            if (!IsClient || mySlot != initiatorSlot) return true;
+            if (!host.AuthorityIsClient || host.ActiveWorldLocalSlot != initiatorSlot) return true;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             // Not-ready means exactly that: nothing was applied, so this call proves nothing and the
             // key stays absent - the authority's re-send tries again once the world exists.
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return false;
             PlayerController local = gm.PrimaryPlayer;
             if (local == null || local.healthHaver == null || !local.healthHaver.IsAlive) return false;
-            byte destination = (byte)(result & TeleporterDestinationMask);
-            TeleporterUse use;
-            if (destination != TeleporterRoom && destination != TeleporterEye)
+            byte destination = (byte)(result & EtgMultiplayerPlugin.AuthorityValues.TeleporterDestinationMask);
+            EtgMultiplayerPlugin.TeleporterUse use;
+            if (destination != EtgMultiplayerPlugin.AuthorityValues.TeleporterRoom && destination != EtgMultiplayerPlugin.ActiveWorldValues.TeleporterEye)
             {
-                if (destination != TeleporterNone) PlayRemoteTeleporterEffect(item, local);
-                if (teleporterUses.TryGetValue(ordinal, out use) && (result & TeleporterHalfCooldown) != 0 && use.Item != null)
+                if (destination != EtgMultiplayerPlugin.ActiveWorldValues.TeleporterNone) host.ActiveWorldTeleporterEffect(item, local);
+                if (host.ActiveWorldTeleporters.TryGetValue(ordinal, out use) && (result & EtgMultiplayerPlugin.ActiveWorldValues.TeleporterHalfCooldown) != 0 && use.Item != null)
                     use.Item.DidDamage(local, use.DamageCooldown * 0.5f);
                 activeEffectsState.activeItemEscapeAppliedKeys.Add(key);
-                if (activeEffectsState.activeItemEscapeAppliedKeys.Count > ActiveItemHealKeyCapacity)
+                if (activeEffectsState.activeItemEscapeAppliedKeys.Count > EtgMultiplayerPlugin.ActiveWorldValues.ActiveItemHealKeyCapacity)
                     activeEffectsState.activeItemEscapeAppliedKeys.RemoveAt(0);
-                teleporterUses.Remove(ordinal);
+                host.ActiveWorldTeleporters.Remove(ordinal);
                 return true;
             }
             IntVector2 wanted = new IntVector2(Mathf.RoundToInt(destinationBase.x),
@@ -1042,42 +1012,42 @@ namespace EtgMultiplayer
             if (room == null)
             {
                 activeEffectsState.activeUseLedger.RecordInvalidUse();
-                LogBoth("Escape destination " + wanted + " from the authority is not a room in this dungeon");
+                host.AuthorityLogBoth("Escape destination " + wanted + " from the authority is not a room in this dungeon");
                 return false;
             }
-            if (destination == TeleporterEye)
+            if (destination == EtgMultiplayerPlugin.ActiveWorldValues.TeleporterEye)
             {
-                PlayRemoteTeleporterEffect(item, local);
+                host.ActiveWorldTeleporterEffect(item, local);
                 AkSoundEngine.PostEvent("Play_OBJ_teleport_depart_01", local.gameObject);
                 GameStatsManager.Instance.SetFlag(GungeonFlags.ITEMSPECIFIC_YELLOW_CHAMBER, true);
-                StartCoroutine(EnterRemoteTeleporterEye(local, room));
+                host.StartCoroutine(host.ActiveWorldEnterEye(local, room));
             }
             else
             {
-                if (!teleporterUses.TryGetValue(ordinal, out use))
+                if (!host.ActiveWorldTeleporters.TryGetValue(ordinal, out use))
                 {
-                    use = new TeleporterUse();
-                    teleporterUses.Add(ordinal, use);
+                    use = new EtgMultiplayerPlugin.TeleporterUse();
+                    host.ActiveWorldTeleporters.Add(ordinal, use);
                 }
                 use.Player = local;
-                teleporterApplyingUse = use;
+                host.ActiveWorldApplyingTeleporter = use;
                 try { local.EscapeRoom(PlayerController.EscapeSealedRoomStyle.TELEPORTER, true, room); }
-                finally { teleporterApplyingUse = null; }
+                finally { host.ActiveWorldApplyingTeleporter = null; }
                 if (room.IsSecretRoom && room.secretRoomManager != null && room.secretRoomManager.doorObjects.Count > 0)
                     room.secretRoomManager.doorObjects[0].BreakOpen();
             }
-            if (teleporterUses.TryGetValue(ordinal, out use))
+            if (host.ActiveWorldTeleporters.TryGetValue(ordinal, out use))
             {
-                if ((result & TeleporterHalfCooldown) != 0 && use.Item != null)
+                if ((result & EtgMultiplayerPlugin.ActiveWorldValues.TeleporterHalfCooldown) != 0 && use.Item != null)
                     use.Item.DidDamage(local, use.DamageCooldown * 0.5f);
-                if (destination != TeleporterRoom) teleporterUses.Remove(ordinal);
+                if (destination != EtgMultiplayerPlugin.AuthorityValues.TeleporterRoom) host.ActiveWorldTeleporters.Remove(ordinal);
             }
             activeEffectsState.activeItemEscapeAppliedKeys.Add(key);
-            if (activeEffectsState.activeItemEscapeAppliedKeys.Count > ActiveItemHealKeyCapacity)
+            if (activeEffectsState.activeItemEscapeAppliedKeys.Count > EtgMultiplayerPlugin.ActiveWorldValues.ActiveItemHealKeyCapacity)
                 activeEffectsState.activeItemEscapeAppliedKeys.RemoveAt(0);
             activeEffectsState.activeItemEscapeAppliedRoom = new Vector2(room.area.basePosition.x, room.area.basePosition.y);
             activeEffectsState.activeItemEscapeApplied++;
-            LogBoth("Authoritative escape applied to this process's own body: " + RoomName(room) + " at "
+            host.AuthorityLogBoth("Authoritative escape applied to this process's own body: " + RoomName(room) + " at "
                 + destinationBase);
             return true;
         }
@@ -1088,7 +1058,7 @@ namespace EtgMultiplayer
         // branch the item's own `DoEffect` takes *without* escaping, so the profile refuses it rather
         // than teleporting a body the item's own rule never moved.  Null means the item's own rule
         // proceeds.
-        private string RopeRefusalReason(RoomHandler from)
+        internal static string RopeRefusalReason(RoomHandler from)
         {
             if (from == null) return null;
             if (from.CompletelyPreventLeaving) return "the room completely prevents leaving";
@@ -1114,8 +1084,9 @@ namespace EtgMultiplayer
         // is the game's own private method and the walk belongs to the game - with
         // `Dungeon.data.Entrance` as that method's own last resort.  Which rule answered is kept in
         // `activeItemRopeRule` for the record.
-        private RoomHandler ResolveRopeDestination(GameManager gm, RoomHandler from)
+        internal static RoomHandler ResolveRopeDestination(EtgMultiplayerPlugin host, GameManager gm, RoomHandler from)
         {
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null || from == null) return null;
             DungeonData data = gm.Dungeon.data;
             Transform root = data.Entrance != null && data.Entrance.hierarchyParent != null
@@ -1148,48 +1119,51 @@ namespace EtgMultiplayer
                 }
                 catch (Exception error)
                 {
-                    LogBoth("Escape-rope previous-room resolution failed: " + error.Message);
+                    host.AuthorityLogBoth("Escape-rope previous-room resolution failed: " + error.Message);
                 }
             }
             activeEffectsState.activeUseLedger.ChooseRopeRule("entrance");
             return data.Entrance;
         }
 
-        private IEnumerator HostRopeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal)
+        internal static IEnumerator HostRopeWorldHalf(EtgMultiplayerPlugin host, RoomHandler from, RoomHandler to, int slot, uint ordinal)
         {
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
             // Snapshot values now, before the first MoveNext. A connection can
             // be rebound in place, and remotePlayers owns a separate pose record.
-            Peer owner;
-            bool found = TryPeerBySlot(slot, out owner);
-            return AwaitRopeArrival(from, to, slot, ordinal, activeEffectsState.activeItemAnswerGeneration, sessionEpoch,
+            EtgMultiplayerPlugin.Peer owner;
+            bool found = ActiveItemAuthorityFlow.TryPeerBySlot(host, slot, out owner);
+            return AwaitRopeArrival(host, from, to, slot, ordinal, activeEffectsState.activeItemAnswerGeneration, host.AuthoritySessionEpoch,
                 found ? owner.incarnationId : Guid.Empty, found ? owner.originBinding : 0u);
         }
 
-        private bool RopeOwnerCurrent(int slot, Guid incarnation, uint binding)
+        internal static bool RopeOwnerCurrent(EtgMultiplayerPlugin host, int slot, Guid incarnation, uint binding)
         {
-            Peer owner, pose;
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
+            EtgMultiplayerPlugin.Peer owner, pose;
             Guid admitted;
             return incarnation != Guid.Empty && binding != 0u
                 && activeEffectsState.activeItemAnswerIncarnation.TryGetValue(slot, out admitted) && admitted == incarnation
-                && TryPeerBySlot(slot, out owner) && owner.incarnationId == incarnation
+                && ActiveItemAuthorityFlow.TryPeerBySlot(host, slot, out owner) && owner.incarnationId == incarnation
                 && owner.originBinding == binding
-                && remotePlayers.TryGetValue(slot, out pose) && pose != null && pose.originBinding == binding
-                && RemoteIdentityAdmitted(slot, binding, pose);
+                && host.ActiveWorldTryPose(slot, out pose) && pose != null && pose.originBinding == binding
+                && host.ActiveWorldIdentityAdmitted(slot, binding, pose);
         }
 
-        private IEnumerator AwaitRopeArrival(RoomHandler from, RoomHandler to, int slot, uint ordinal,
+        internal static IEnumerator AwaitRopeArrival(EtgMultiplayerPlugin host, RoomHandler from, RoomHandler to, int slot, uint ordinal,
             int generation, uint epoch, Guid incarnation, uint binding)
         {
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
             float deadline = Time.unscaledTime + 6f;
             bool arrived = false;
             while (Time.unscaledTime < deadline)
             {
                 GameManager manager = GameManager.Instance;
-                if (!sessionStarted || generation != activeEffectsState.activeItemAnswerGeneration || epoch != sessionEpoch
+                if (!host.AuthoritySessionStarted || generation != activeEffectsState.activeItemAnswerGeneration || epoch != host.AuthoritySessionEpoch
                     || manager == null || manager.Dungeon == null || manager.Dungeon.data == null
-                    || !RopeOwnerCurrent(slot, incarnation, binding)) yield break;
+                    || !RopeOwnerCurrent(host, slot, incarnation, binding)) yield break;
                 Vector2 at;
-                if (TryCoopPosition(slot, out at) && at != Vector2.zero)
+                if (host.AuthorityTryCoopPosition(slot, out at) && at != Vector2.zero)
                 {
                     RoomHandler now = GameManager.Instance.Dungeon.data
                         .GetAbsoluteRoomFromPosition(at.ToIntVector2());
@@ -1199,28 +1173,28 @@ namespace EtgMultiplayer
             }
             if (!arrived) yield break;
             GameManager landedManager = GameManager.Instance;
-            arrived = sessionStarted && generation == activeEffectsState.activeItemAnswerGeneration && epoch == sessionEpoch
+            arrived = host.AuthoritySessionStarted && generation == activeEffectsState.activeItemAnswerGeneration && epoch == host.AuthoritySessionEpoch
                 && landedManager != null && landedManager.Dungeon != null && landedManager.Dungeon.data != null;
-            if (!arrived || !RopeOwnerCurrent(slot, incarnation, binding)) yield break;
+            if (!arrived || !RopeOwnerCurrent(host, slot, incarnation, binding)) yield break;
             bool eligible = from != null
                 && from != GameManager.Instance.Dungeon.data.Entrance
                 && (from.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear) || !from.EverHadEnemies);
             if (eligible)
             {
-                try { EscapeWorldReset(from, PlayerController.EscapeSealedRoomStyle.ESCAPE_SPIN); }
+                try { EtgMultiplayerPlugin.EscapeWorldReset(from, PlayerController.EscapeSealedRoomStyle.ESCAPE_SPIN); }
                 catch (Exception error)
                 {
-                    LogBoth("Escape-rope room reset for " + RoomName(from) + " failed: " + error.Message);
+                    host.AuthorityLogBoth("Escape-rope room reset for " + RoomName(from) + " failed: " + error.Message);
                 }
             }
             // Reset may run game callbacks that retire the original seat.
-            if (!RopeOwnerCurrent(slot, incarnation, binding)) yield break;
-            ReadOnlyCollection<Projectile> live = EscapeWorldProjectiles(from,
+            if (!RopeOwnerCurrent(host, slot, incarnation, binding)) yield break;
+            ReadOnlyCollection<Projectile> live = EtgMultiplayerPlugin.EscapeWorldProjectiles(from,
                 PlayerController.EscapeSealedRoomStyle.ESCAPE_SPIN);
             for (int index = live.Count - 1; index >= 0; index--)
                 if (live[index] != null) live[index].DieInAir();
             activeEffectsState.activeItemRopeWorldHalves++;
-            LogBoth("Authoritative escape-rope world half for slot " + slot + " ordinal " + ordinal
+            host.AuthorityLogBoth("Authoritative escape-rope world half for slot " + slot + " ordinal " + ordinal
                 + ": eligible=" + eligible + " left=" + RoomName(from) + " arrived=" + RoomName(to));
         }
 
@@ -1228,11 +1202,12 @@ namespace EtgMultiplayer
         // process resolves the authority's destination room in its own dungeon and places its own body
         // where the item's own code places it: the target room's centred visible clear spot
         // (`HandleResetAndRespawn_CR`'s own placement call).  The world half stays the authority's.
-        private bool ApplyEscapeRopeOnThisProcess(Vector2 destinationBase, int initiatorSlot, uint ordinal)
+        internal static bool ApplyEscapeRopeOnThisProcess(EtgMultiplayerPlugin host, Vector2 destinationBase, int initiatorSlot, uint ordinal)
         {
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
             ulong key = ActiveItemHealKey(initiatorSlot, ordinal);
             if (activeEffectsState.activeItemRopeAppliedKeys.Contains(key)) return true;
-            if (!IsClient || mySlot != initiatorSlot) return true;
+            if (!host.AuthorityIsClient || host.ActiveWorldLocalSlot != initiatorSlot) return true;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return false;
             IntVector2 wanted = new IntVector2(Mathf.RoundToInt(destinationBase.x),
@@ -1251,7 +1226,7 @@ namespace EtgMultiplayer
             if (room == null)
             {
                 activeEffectsState.activeUseLedger.RecordInvalidUse();
-                LogBoth("Escape-rope destination " + wanted + " from the authority is not a room in this"
+                host.AuthorityLogBoth("Escape-rope destination " + wanted + " from the authority is not a room in this"
                     + " dungeon");
                 return false;
             }
@@ -1260,11 +1235,11 @@ namespace EtgMultiplayer
             Vector2 target = room.GetCenteredVisibleClearSpot(3, 3).ToCenterVector2();
             local.TeleportToPoint(target, true);
             activeEffectsState.activeItemRopeAppliedKeys.Add(key);
-            if (activeEffectsState.activeItemRopeAppliedKeys.Count > ActiveItemHealKeyCapacity)
+            if (activeEffectsState.activeItemRopeAppliedKeys.Count > EtgMultiplayerPlugin.ActiveWorldValues.ActiveItemHealKeyCapacity)
                 activeEffectsState.activeItemRopeAppliedKeys.RemoveAt(0);
             activeEffectsState.activeItemRopeAppliedRoom = new Vector2(room.area.basePosition.x, room.area.basePosition.y);
             activeEffectsState.activeItemRopeApplied++;
-            LogBoth("Authoritative escape rope applied to this process's own body: " + RoomName(room)
+            host.AuthorityLogBoth("Authoritative escape rope applied to this process's own body: " + RoomName(room)
                 + " at " + target);
             return true;
         }
@@ -1273,29 +1248,30 @@ namespace EtgMultiplayer
         // GameObject is gone (its own controller destroyed it - the timed undeploy or the room-clear
         // hook) is dropped and counted, and an entity that belonged to a floor the session has left is
         // dropped separately, because those are different events.
-        private void TickSummonedEntities()
+        internal static void TickSummonedEntities(EtgMultiplayerPlugin host)
         {
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
             activeEffectsState.activeUseLedger.BeginSummonCount();
-            if (!hosting || activeEffectsState.summonedEntities.Count == 0) return;
+            if (!host.AuthorityHosting || activeEffectsState.summonedEntities.Count == 0) return;
             for (int i = activeEffectsState.summonedEntities.Count - 1; i >= 0; i--)
             {
-                SummonedEntity record = activeEffectsState.summonedEntities[i];
-                if (record.entity != null && record.floor == hostFloorCounter)
+                EtgMultiplayerPlugin.SummonedEntity record = activeEffectsState.summonedEntities[i];
+                if (record.entity != null && record.floor == host.ActiveWorldFloor)
                 {
                     activeEffectsState.activeUseLedger.CountLiveSummon();
                     continue;
                 }
                 activeEffectsState.summonedEntities.RemoveAt(i);
-                if (record.floor != hostFloorCounter)
+                if (record.floor != host.ActiveWorldFloor)
                 {
                     activeEffectsState.activeItemSummonFloorDrops++;
-                    LogBoth("Summoned entity " + record.guid + " (item " + record.itemId + " on slot "
+                    host.AuthorityLogBoth("Summoned entity " + record.guid + " (item " + record.itemId + " on slot "
                         + record.slot + ") dropped with floor " + record.floor);
                 }
                 else
                 {
                     activeEffectsState.activeItemSummonGone++;
-                    LogBoth("Summoned entity " + record.guid + " (item " + record.itemId + " on slot "
+                    host.AuthorityLogBoth("Summoned entity " + record.guid + " (item " + record.itemId + " on slot "
                         + record.slot + ", ordinal " + record.ordinal + ") is gone after "
                         + record.lifetime + "s of its own lifetime at " + record.at);
                 }
@@ -1306,44 +1282,45 @@ namespace EtgMultiplayer
         // projectiles stop at that player's replicated body.  Without it the bullet passes through a
         // body the host has no collider for and dies on the floor behind it, which is what the previous
         // candidate measured.
-        private void TickActiveItemShieldBlock()
+        internal static void TickActiveItemShieldBlock(EtgMultiplayerPlugin host)
         {
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
             float now = BraveTime.ScaledTimeSinceStartup;
             activeEffectsState.activeItemShieldRemainingForTest = 0f;
-            if (!hosting || activeEffectsState.activeItemShieldUntil.Count == 0) return;
-            foreach (KeyValuePair<int, ActiveItemShieldWindow> pair in activeEffectsState.activeItemShieldUntil)
+            if (!host.AuthorityHosting || activeEffectsState.activeItemShieldUntil.Count == 0) return;
+            foreach (KeyValuePair<int, EtgMultiplayerPlugin.ActiveItemShieldWindow> pair in activeEffectsState.activeItemShieldUntil)
             {
                 float remaining = pair.Value.until - now;
                 if (remaining <= 0f) continue;
                 if (remaining > activeEffectsState.activeItemShieldRemainingForTest) activeEffectsState.activeItemShieldRemainingForTest = remaining;
                 Vector2 origin;
-                if (!TryCoopPosition(pair.Key, out origin)) continue;
+                if (!host.AuthorityTryCoopPosition(pair.Key, out origin)) continue;
                 activeEffectsState.activeItemShieldRemovals.Clear();
-                foreach (KeyValuePair<uint, NetworkProjectile> entry in projectilesState.hostProjectiles)
+                foreach (KeyValuePair<uint, EtgMultiplayerPlugin.NetworkProjectile> entry in host.ActiveWorldProjectiles)
                 {
-                    NetworkProjectile state = entry.Value;
+                    EtgMultiplayerPlugin.NetworkProjectile state = entry.Value;
                     if (state == null || state.projectile == null) continue;
                     // Match HandleProjectileContact: reflections now hit enemies, not players.
                     if (!state.projectile.collidesWithPlayer && state.projectile.collidesWithEnemies) continue;
                     Vector2 at = state.projectile.transform.position;
-                    if (((at - origin).sqrMagnitude) > ActiveItemShieldBlockRadius * ActiveItemShieldBlockRadius)
+                    if (((at - origin).sqrMagnitude) > EtgMultiplayerPlugin.ActiveWorldValues.ActiveItemShieldBlockRadius * EtgMultiplayerPlugin.ActiveWorldValues.ActiveItemShieldBlockRadius)
                         continue;
                     activeEffectsState.activeItemShieldRemovals.Add(entry.Key);
                 }
                 for (int i = 0; i < activeEffectsState.activeItemShieldRemovals.Count; i++)
                 {
                     uint id = activeEffectsState.activeItemShieldRemovals[i];
-                    NetworkProjectile state;
-                    if (!projectilesState.hostProjectiles.TryGetValue(id, out state) || state == null || state.projectile == null) continue;
+                    EtgMultiplayerPlugin.NetworkProjectile state;
+                    if (!host.ActiveWorldProjectiles.TryGetValue(id, out state) || state == null || state.projectile == null) continue;
                     // Retiring a previous projectile can run native callbacks.
                     if (!state.projectile.collidesWithPlayer && state.projectile.collidesWithEnemies) continue;
-                    RetireHostProjectileAfterNativeDeath(id);
+                    host.ActiveWorldRetireProjectile(id);
                     activeEffectsState.activeItemShieldBlocked++;
                 }
             }
         }
 
-        private void ClearCheeseWheelLeaseState()
+        internal static void ClearCheeseWheelLeaseState(EtgMultiplayerActiveEffectsState activeEffectsState)
         {
             activeEffectsState.cheeseWheelLeases.Clear();
             activeEffectsState.pendingCheeseEatsBySlot.Clear();
@@ -1352,161 +1329,168 @@ namespace EtgMultiplayer
             activeEffectsState.activeUseLedger.ResetCheeseAudio();
         }
 
-        private void RetireCheeseWheelSlot(int slot)
+        internal static void RetireCheeseWheelSlot(EtgMultiplayerActiveEffectsState activeEffectsState, int slot)
         {
             activeEffectsState.cheeseWheelLeases.Remove(slot);
             activeEffectsState.pendingCheeseEatsBySlot.Remove(slot);
         }
 
-        private bool HandleActiveItemCheeseEndRequest(int slot, PeerHandle source, PlayerItem item, uint ordinal,
+        internal static bool HandleActiveItemCheeseEndRequest(EtgMultiplayerPlugin host, int slot, PeerHandle source, PlayerItem item, uint ordinal,
             byte profile, byte flags, Vector2 point)
         {
-            if (profile != ActiveProfileCheeseWheel || flags != ActiveItemRequestFlagsCheeseEnded) return false;
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
+            if (profile != EtgMultiplayerPlugin.AuthorityValues.ActiveProfileCheeseWheel || flags != EtgMultiplayerPlugin.ActiveWorldValues.ActiveItemRequestFlagsCheeseEnded) return false;
             if (!IsManagedActiveProfile(item, profile)) { activeEffectsState.activeUseLedger.RecordInvalidUse(); return true; }
-            CheeseWheelLease lease;
-            if (!activeEffectsState.cheeseWheelLeases.TryGetValue(slot, out lease) || lease.sessionEpoch != sessionEpoch)
+            EtgMultiplayerPlugin.CheeseWheelLease lease;
+            if (!activeEffectsState.cheeseWheelLeases.TryGetValue(slot, out lease) || lease.sessionEpoch != host.AuthoritySessionEpoch)
             {
-                lease = new CheeseWheelLease { sessionEpoch = sessionEpoch };
+                lease = new EtgMultiplayerPlugin.CheeseWheelLease { sessionEpoch = host.AuthoritySessionEpoch };
                 activeEffectsState.cheeseWheelLeases[slot] = lease;
             }
             lease.endedThrough = Math.Max(lease.endedThrough, ordinal);
             if (lease.ordinal <= lease.endedThrough) lease.expiresAt = 0f;
-            byte[] answer = BuildActiveItemUsedPacket(slot, item.PickupObjectId, ordinal, profile, point,
-                ActiveItemResultExecuted, ActiveItemReasonNone);
+            byte[] answer = host.AuthorityBuildActiveItemUsedPacket(slot, item.PickupObjectId, ordinal, profile, point,
+                EtgMultiplayerPlugin.AuthorityValues.ActiveItemResultExecuted, EtgMultiplayerPlugin.AuthorityValues.ActiveItemReasonNone);
             if (answer == null) return true;
-            answer[ActiveItemRequestFlagsOffset] = ActiveItemRequestFlagsCheeseEnded;
-            SendWorldPacket(answer, source);
+            answer[EtgMultiplayerPlugin.AuthorityValues.ActiveItemRequestFlagsOffset] = EtgMultiplayerPlugin.ActiveWorldValues.ActiveItemRequestFlagsCheeseEnded;
+            host.ActiveWorldSend(answer, source);
             return true;
         }
 
-        private bool HandleActiveItemCheeseEndResult(byte[] packet, int itemId, uint ordinal, byte profile)
+        internal static bool HandleActiveItemCheeseEndResult(EtgMultiplayerPlugin host, byte[] packet, int itemId, uint ordinal, byte profile)
         {
-            if (profile != ActiveProfileCheeseWheel
-                || packet[ActiveItemRequestFlagsOffset] != ActiveItemRequestFlagsCheeseEnded) return false;
-            if (!IsClient || packet[25] != mySlot || packet[5] != ActiveItemResultExecuted) return true;
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
+            if (profile != EtgMultiplayerPlugin.AuthorityValues.ActiveProfileCheeseWheel
+                || packet[EtgMultiplayerPlugin.AuthorityValues.ActiveItemRequestFlagsOffset] != EtgMultiplayerPlugin.ActiveWorldValues.ActiveItemRequestFlagsCheeseEnded) return false;
+            if (!host.AuthorityIsClient || packet[25] != host.ActiveWorldLocalSlot || packet[5] != EtgMultiplayerPlugin.AuthorityValues.ActiveItemResultExecuted) return true;
             for (int i = activeEffectsState.activeItemPending.Count - 1; i >= 0; i--)
             {
-                PendingActiveItemRequest pending = activeEffectsState.activeItemPending[i];
+                EtgMultiplayerPlugin.PendingActiveItemRequest pending = activeEffectsState.activeItemPending[i];
                 if (pending.itemId == itemId && pending.ordinal == ordinal && pending.profile == profile
-                    && pending.flags == ActiveItemRequestFlagsCheeseEnded)
+                    && pending.flags == EtgMultiplayerPlugin.ActiveWorldValues.ActiveItemRequestFlagsCheeseEnded)
                     activeEffectsState.activeItemPending.RemoveAt(i);
             }
             return true;
         }
 
-        private void SendCheeseWheelLeaseEnd(CheeseWheelItem item)
+        internal static void SendCheeseWheelLeaseEnd(EtgMultiplayerPlugin host, CheeseWheelItem item)
         {
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
             if (item == null) return;
             uint ordinal;
             if (!activeEffectsState.activeItemLocalCheeses.TryGetValue(item, out ordinal)) return;
             activeEffectsState.activeItemLocalCheeses.Remove(item);
-            if (!IsClient || !sessionStarted || ordinal <= activeEffectsState.activeItemRestoredOrdinal
+            if (!host.AuthorityIsClient || !host.AuthoritySessionStarted || ordinal <= activeEffectsState.activeItemRestoredOrdinal
                 || ordinal > activeEffectsState.activeItemUseOrdinal) return;
-            PendingActiveItemRequest pending = new PendingActiveItemRequest();
+            EtgMultiplayerPlugin.PendingActiveItemRequest pending = new EtgMultiplayerPlugin.PendingActiveItemRequest();
             pending.itemId = item.PickupObjectId;
             pending.ordinal = ordinal;
-            pending.profile = ActiveProfileCheeseWheel;
-            pending.flags = ActiveItemRequestFlagsCheeseEnded;
-            pending.deadline = Time.unscaledTime + ActiveItemGiveUpSeconds;
+            pending.profile = EtgMultiplayerPlugin.AuthorityValues.ActiveProfileCheeseWheel;
+            pending.flags = EtgMultiplayerPlugin.ActiveWorldValues.ActiveItemRequestFlagsCheeseEnded;
+            pending.deadline = Time.unscaledTime + EtgMultiplayerPlugin.ActiveWorldValues.ActiveItemGiveUpSeconds;
             activeEffectsState.activeItemPending.Add(pending);
-            SendActiveItemRequest(pending);
+            host.ActiveWorldSendRequest(pending);
         }
 
-        private bool HasActiveHostCheeseLease(int slot)
+        internal static bool HasActiveHostCheeseLease(EtgMultiplayerPlugin host, int slot)
         {
-            CheeseWheelLease lease;
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
+            EtgMultiplayerPlugin.CheeseWheelLease lease;
             return activeEffectsState.cheeseWheelLeases.TryGetValue(slot, out lease)
                 && lease != null
-                && lease.sessionEpoch == sessionEpoch && lease.ordinal > lease.endedThrough
+                && lease.sessionEpoch == host.AuthoritySessionEpoch && lease.ordinal > lease.endedThrough
                 && Time.unscaledTime <= lease.expiresAt;
         }
 
-        private void UpdateHostEnvironmentLedger(int slot, uint txn, byte status)
+        internal static void UpdateHostEnvironmentLedger(EtgMultiplayerPlugin host, int slot, uint txn, byte status)
         {
-            Peer peer;
-            if (TryPeerBySlot(slot, out peer) && peer != null && peer.environmentLedger != null)
+            EtgMultiplayerPlugin.Peer peer;
+            if (ActiveItemAuthorityFlow.TryPeerBySlot(host, slot, out peer) && peer != null && peer.environmentLedger != null)
             {
                 peer.environmentLedger.Update(txn, status);
             }
         }
 
-        private bool TryEnqueuePendingCheeseEat(int slot, int enemyId, uint txn, PeerHandle source)
+        internal static bool TryEnqueuePendingCheeseEat(EtgMultiplayerPlugin host, int slot, int enemyId, uint txn, PeerHandle source)
         {
-            List<PendingCheeseEatRequest> list;
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
+            List<EtgMultiplayerPlugin.PendingCheeseEatRequest> list;
             if (!activeEffectsState.pendingCheeseEatsBySlot.TryGetValue(slot, out list))
             {
-                list = new List<PendingCheeseEatRequest>();
+                list = new List<EtgMultiplayerPlugin.PendingCheeseEatRequest>();
                 activeEffectsState.pendingCheeseEatsBySlot[slot] = list;
             }
             for (int i = 0; i < list.Count; i++)
             {
                 if (list[i].txn == txn || list[i].enemyId == enemyId)
                 {
-                    if (environmentState.resolvingEnvironmentTrap != null && environmentState.resolvingEnvironmentTrap.txn == txn)
-                        environmentState.resolvingEnvironmentTrap.trapDeferredToExternalQueue = true;
+                    if (host.ActiveWorldResolvingTrap != null && host.ActiveWorldResolvingTrap.txn == txn)
+                        host.ActiveWorldResolvingTrap.trapDeferredToExternalQueue = true;
                     return true;
                 }
             }
-            if (list.Count >= PendingCheeseEatSlotCapacity) return false;
-            list.Add(new PendingCheeseEatRequest {
+            if (list.Count >= EtgMultiplayerPlugin.ActiveWorldValues.PendingCheeseEatSlotCapacity) return false;
+            list.Add(new EtgMultiplayerPlugin.PendingCheeseEatRequest {
                 enemyId = enemyId,
                 txn = txn,
                 source = source,
-                expiresAt = Time.unscaledTime + PendingCheeseEatGraceSeconds,
-                epoch = sessionEpoch
+                expiresAt = Time.unscaledTime + EtgMultiplayerPlugin.ActiveWorldValues.PendingCheeseEatGraceSeconds,
+                epoch = host.AuthoritySessionEpoch
             });
-            if (environmentState.resolvingEnvironmentTrap != null && environmentState.resolvingEnvironmentTrap.txn == txn)
-                environmentState.resolvingEnvironmentTrap.trapDeferredToExternalQueue = true;
+            if (host.ActiveWorldResolvingTrap != null && host.ActiveWorldResolvingTrap.txn == txn)
+                host.ActiveWorldResolvingTrap.trapDeferredToExternalQueue = true;
             return true;
         }
 
-        private void FlushPendingCheeseEatsForSlot(int slot, CheeseWheelLease lease)
+        internal static void FlushPendingCheeseEatsForSlot(EtgMultiplayerPlugin host, int slot, EtgMultiplayerPlugin.CheeseWheelLease lease)
         {
-            List<PendingCheeseEatRequest> list;
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
+            List<EtgMultiplayerPlugin.PendingCheeseEatRequest> list;
             if (!activeEffectsState.pendingCheeseEatsBySlot.TryGetValue(slot, out list)) return;
             activeEffectsState.pendingCheeseEatsBySlot.Remove(slot);
             if (list == null || list.Count == 0) return;
             float now = Time.unscaledTime;
             for (int i = 0; i < list.Count; i++)
             {
-                PendingCheeseEatRequest req = list[i];
-                if (req.epoch == sessionEpoch && now <= req.expiresAt && lease != null && now <= lease.expiresAt)
+                EtgMultiplayerPlugin.PendingCheeseEatRequest req = list[i];
+                if (req.epoch == host.AuthoritySessionEpoch && now <= req.expiresAt && lease != null && now <= lease.expiresAt)
                 {
-                    TryExecuteHostCheeseEat(req.enemyId, slot, req.txn, req.source, false);
+                    host.ActiveWorldEat(req.enemyId, slot, req.txn, req.source, false);
                 }
                 else
                 {
-                    SendEnvironmentAck(req.source, EnvironmentAckUnknown, req.txn, req.enemyId, 0f);
-                    UpdateHostEnvironmentLedger(slot, req.txn, EnvironmentAckUnknown);
+                    host.ActiveWorldAck(req.source, EtgMultiplayerPlugin.ActiveWorldValues.EnvironmentAckUnknown, req.txn, req.enemyId, 0f);
+                    UpdateHostEnvironmentLedger(host, slot, req.txn, EtgMultiplayerPlugin.ActiveWorldValues.EnvironmentAckUnknown);
                 }
             }
         }
 
-        private void TickPendingCheeseEats()
+        internal static void TickPendingCheeseEats(EtgMultiplayerPlugin host)
         {
-            if (!hosting || activeEffectsState.pendingCheeseEatsBySlot.Count == 0) return;
+            EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
+            if (!host.AuthorityHosting || activeEffectsState.pendingCheeseEatsBySlot.Count == 0) return;
             activeEffectsState.cheeseEatSlotScratch.Clear();
             foreach (int slot in activeEffectsState.pendingCheeseEatsBySlot.Keys) activeEffectsState.cheeseEatSlotScratch.Add(slot);
             float now = Time.unscaledTime;
             for (int s = 0; s < activeEffectsState.cheeseEatSlotScratch.Count; s++)
             {
                 int slot = activeEffectsState.cheeseEatSlotScratch[s];
-                List<PendingCheeseEatRequest> list;
+                List<EtgMultiplayerPlugin.PendingCheeseEatRequest> list;
                 if (!activeEffectsState.pendingCheeseEatsBySlot.TryGetValue(slot, out list) || list == null) continue;
-                bool hasLease = HasActiveHostCheeseLease(slot);
+                bool hasLease = HasActiveHostCheeseLease(host, slot);
                 for (int i = list.Count - 1; i >= 0; i--)
                 {
-                    PendingCheeseEatRequest req = list[i];
-                    if (req.epoch != sessionEpoch || now > req.expiresAt)
+                    EtgMultiplayerPlugin.PendingCheeseEatRequest req = list[i];
+                    if (req.epoch != host.AuthoritySessionEpoch || now > req.expiresAt)
                     {
                         list.RemoveAt(i);
-                        SendEnvironmentAck(req.source, EnvironmentAckUnknown, req.txn, req.enemyId, 0f);
-                        UpdateHostEnvironmentLedger(slot, req.txn, EnvironmentAckUnknown);
+                        host.ActiveWorldAck(req.source, EtgMultiplayerPlugin.ActiveWorldValues.EnvironmentAckUnknown, req.txn, req.enemyId, 0f);
+                        UpdateHostEnvironmentLedger(host, slot, req.txn, EtgMultiplayerPlugin.ActiveWorldValues.EnvironmentAckUnknown);
                     }
                     else if (hasLease)
                     {
                         list.RemoveAt(i);
-                        TryExecuteHostCheeseEat(req.enemyId, slot, req.txn, req.source, false);
+                        host.ActiveWorldEat(req.enemyId, slot, req.txn, req.source, false);
                     }
                 }
                 if (list.Count == 0) activeEffectsState.pendingCheeseEatsBySlot.Remove(slot);

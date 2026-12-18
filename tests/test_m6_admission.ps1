@@ -28,7 +28,7 @@ function Method($text,$name) {
 }
 function Constants($text,$names) {
     foreach ($name in $names.Split(' ')) {
-        One $text ('^        (?:public|private) const \w+ ' + $name + ' = [^;]+;')
+        One $text ('^        (?:public|private|internal) const \w+ ' + $name + ' = [^;]+;')
     }
 }
 
@@ -37,6 +37,7 @@ foreach ($generation in 409,410) {
     $protocol = Source 'src/Networking/EtgMultiplayerProtocol.cs'
     $id = Source 'src/Session/EtgMultiplayerIdentity.cs'
     $session = Source 'src/Session/EtgMultiplayerSession.cs'
+    $identityAccess = if ($generation -eq 410) { Source 'src/Session/EtgMultiplayerSessionAuthorityAccess.cs' } else { $id }
     $runtime = Source 'src/Runtime/EtgMultiplayerMod.cs'
     $manifest = Source 'src/Gameplay/Combat/EtgMultiplayerProjectileDescriptor.cs'
     $dispatch = Source 'src/Networking/EtgMultiplayerPacketSession.cs'
@@ -64,23 +65,38 @@ foreach ($generation in 409,410) {
         }
         'public class Gate {'
         if ($generation -eq 410) {
-            One $id '^        private readonly WireSessionAdmissionIdentityCore\.State wireAdmission = new WireSessionAdmissionIdentityCore\.State\(\);'
+            One $identityAccess '^        private readonly WireSessionAdmissionIdentityCore\.State wireAdmission = new WireSessionAdmissionIdentityCore\.State\(\);'
         }
         Constants $id 'MsgHello HelloRequesterBoundBlankAck ProtocolRevision'
         Constants $runtime 'Magic PacketSize MsgSlotAssign'
         Constants $session 'MsgReject RejectReasonProtocol RejectReasonContentManifest HelloBoundVisualPages BoundSessionLayoutMask'
-        One $id '^        \[StructLayout\(LayoutKind.Explicit\)\].*?private struct IdentityWireBits.*?^        \}'
+        One $id '^        \[StructLayout\(LayoutKind.Explicit\)\].*?(?:private|internal) struct IdentityWireBits.*?^        \}'
         Method $runtime BuildPacket
         Method $runtime WritePacketHeader
         Method $session StampSessionOffer
         Method $session HandleSessionHello
         Method $session TryAdmitSlotAssignment
-        Method $id BuildSlotAssignment
         # Keep the packet construction and all release checks through the identity gate.
-        'void SendHello() { uint content = LocalContentFingerprint();'
-        One (Method $id TickParticipantHello) 'byte\[\] packet = new byte\[ContentManifest.HelloSize.*?SendTo\(packet, manualPeer\);'
-        '}'
-        One (Method $id HandleParticipantHello) '^        private void HandleParticipantHello\(.*?(?=            if \(lobbyRemovedIdentities)'
+        if ($generation -eq 410) {
+            function Adapt-IdentityPort([string]$text) {
+                # The offline Gate itself supplies the live port's boundary values.
+                $text.Replace('EtgMultiplayerPlugin.ParticipantIdentityPort port, ', '').
+                    Replace('EtgMultiplayerPlugin.Peer', 'Peer').Replace('port.', '').
+                    Replace('(port)', '()').Replace('(port, ', '(').
+                    Replace('internal static ', 'private ')
+            }
+            Adapt-IdentityPort (One $id '^        internal static byte\[\] BuildSlotAssignment\(.*?^        \}')
+            'void SendHello() { uint content = LocalContentFingerprint();'
+            Adapt-IdentityPort (One $id 'byte\[\] packet = new byte\[ContentManifest.HelloSize.*?port.SendTo\(packet, port.manualPeer\);')
+            '}'
+            Adapt-IdentityPort (One $id '^        internal static void HandleParticipantHello\(.*?(?=            if \(port.lobbyRemovedIdentities)')
+        } else {
+            Method $id BuildSlotAssignment
+            'void SendHello() { uint content = LocalContentFingerprint();'
+            One (Method $id TickParticipantHello) 'byte\[\] packet = new byte\[ContentManifest.HelloSize.*?SendTo\(packet, manualPeer\);'
+            '}'
+            One (Method $id HandleParticipantHello) '^        private void HandleParticipantHello\(.*?(?=            if \(lobbyRemovedIdentities)'
+        }
         'passed = true; }'
 @'
         struct PeerHandle {}

@@ -66,9 +66,37 @@ Project $menu $p @('NetworkMenuView','networkMenuView','networkMainMenu','networ
     'ApplyNetworkMenuTextScale','CreateNetworkMenuButton','CreateNetworkMenuLabel','PanelDesignWidth','PanelDesignHeight',
     'PanelLayoutScale','CloseNativeNetworkMenu','ClearNativeNetworkMenu') ("private void MountRows() {" + (($rows | ForEach-Object ToString) -join [Environment]::NewLine) + "}")
 Project $directory 'SteamRoomText' @('Clean')
-Project $directory $p @('directoryRooms','directoryBusy','directoryNearby','directoryError','directoryCompletedAt','directoryCompletedClock',
-    'directoryRevision','directoryStale','SteamDirectoryTailState','steamDirectoryTailState','JoinDirectoryRoom','OnDirectoryData','CancelSteamDirectory','TickSteamDirectory','directoryRefreshAt')
-Project $lobby $p @('LobbyInk','LobbyFrame','LobbyButtonKind','LobbyCheckState','menuListFrame','menuHeaderRule',
+$directoryHost = 'Gameplay/ItemsAndOther/Traversal/EtgMultiplayerFoyerBossRush.cs'
+$dirOwner = Decl $directoryHost $p
+$dirPort = ($dirOwner.Members | Where-Object { $_.Identifier.ValueText -ceq 'SteamDirectoryHost' })
+$portBody = Members $dirPort @('owner','SteamDirectoryHost','Text','Join','DirectoryJoinAccepted')
+Project $directoryHost $p @('SteamDirectoryTailState','directoryBusy','directoryNearby','directoryFriends','directoryOnlyCompatible','directoryOnlyJoinable',
+    'directoryError','directoryJoinTarget','directoryCompletedAt','directoryCompletedClock','directoryRevision','directoryStale',
+    'steamDirectoryVisibility','JoinDirectoryRoom','CancelSteamDirectory','TickSteamDirectory') ("internal struct SteamDirectoryHost {" + $portBody + '
+    internal EtgMultiplayerPlugin FixtureOwner { get { return owner; } }
+    internal FixtureDisposition Disposition { get { return new FixtureDisposition(); } }
+} internal sealed class FixtureDisposition { internal string Error = "fixture join error"; }')
+$trees.Add((FileTree 'Networking/EtgMultiplayerSteamRoomDirectoryVisibilityCore.cs'))
+$trees.Add((Tree ('namespace EtgMultiplayer { ' + (Decl $directory 'SteamRoomVisibility').ToString() + ' }') 'SteamRoomVisibility'))
+Project $directory 'SteamDirectoryCoordinator' @('port','SteamDirectoryCoordinator','directoryRooms','DirectoryBusy','DirectoryFriends',
+    'DirectoryOnlyJoinable','DirectoryOnlyCompatible','DirectoryNearby','directoryError','directoryCompletedAt','directoryCompletedClock',
+    'directoryRevision','directoryStale','DirectoryError','DirectoryJoinTarget','DirectoryCompletedAt','DirectoryCompletedClock','DirectoryRevision',
+    'DirectoryStale','steamDirectoryVisibility','steamDirectoryTailState','JoinDirectoryRoom','OnDirectoryData','CancelSteamDirectory','TickSteamDirectory','directoryRefreshAt') @'
+    internal void FixtureReply(LobbyDataUpdate_t data) { OnDirectoryData(data); }
+    internal void FixtureBumpRevision() { directoryRevision++; }
+    internal void FixtureSetBusy(bool busy) { DirectoryBusy = busy; }
+    internal void FixtureSetStale() { directoryStale=true;directoryCompletedAt=0;directoryCompletedClock="12:34:56"; }
+    private void EnsureDirectoryCallback() {}
+    private SteamRoomListing ReadDirectoryRoom(ulong id) { return port.FixtureOwner.FixtureLatest; }
+    private void RequestSteamDirectory(bool force) { port.FixtureOwner.FixtureRequest(force); }
+    private void CompleteDirectory() {}
+    private void FailDirectory(string reason) { throw new Exception(reason); }
+'@
+$lobbyHost = 'Session/EtgMultiplayerLifecycle.cs'
+Project $lobbyHost $p @('LobbyInk','LobbyFrame','LobbyButtonKind','LobbyCheckState',
+    'LobbyPlace','LobbyLine','LobbyPlaceRaw','LobbyPlaceFrame','LobbySyncRing','LobbyLabelMetrics','LobbyPixelsPerUnit',
+    'LobbyLabelStyle','LobbyHeading','LobbyInputStyle','FitLobbyLabel','LobbyImage')
+Project $lobby 'LobbyChromePresentation' @('host','LobbyChromePresentation','ButtonKind','CheckState','Frame','LobbyInk',
     'LobbyPlace','LobbyLine','LobbyPlaceRaw','LobbyPlaceFrame','LobbySyncRing','LobbyLabelMetrics','LobbyPixelsPerUnit',
     'LobbyLabelStyle','LobbyHeading','LobbyInputStyle','FitLobbyLabel','LobbyImage')
 Project 'Presentation/EtgMultiplayerUiTheme.cs' 'UiTheme' @('Backdrop','Brass','BrassBright','BrassHover','Line','Border','Surface','SurfaceRaised',
@@ -85,6 +113,8 @@ using UnityEngine;
 using Steamworks;
 
 namespace HarmonyLib { internal class FixtureNamespace { } }
+namespace Dungeonator { internal class FixtureNamespace { } }
+namespace EtgMultiplayerMod { internal class FixtureNamespace { } }
 namespace UnityEngine {
     public class Object { public bool Destroyed; public static void Destroy(Object o) { o.Destroyed = true; } }
     public class GameObject : Object { }
@@ -186,15 +216,22 @@ namespace EtgMultiplayer {
         private void SetLobbyCheck(dfButton b,LobbyCheckState state,string text,bool enabled) {b.IsEnabled=enabled;b.Text=text;}
         private void LobbyActionStyle(dfButton b,LobbyButtonKind k,string sprite=null,bool browser=false,bool iconOnly=false) {}
         private sealed class Clearable {internal UnityEngine.Object networkInputMaterial;internal bool DirectoryVisible; internal void ClearForRebuild(){}internal void HideDirectory(){DirectoryVisible=false;}}
-        private readonly Clearable menuTailState=new Clearable(),steamBoardCache=new Clearable(),lobbyChrome=new Clearable(),
-            steamDirectoryVisibility=new Clearable();
+        private readonly Clearable menuTailState=new Clearable(),steamBoardCache=new Clearable(),lobbyChrome=new Clearable();
+        internal struct LobbyChromePort {}
         private void SetNativeMenuButtonsVisible(bool v) {} private void ConfigureNetworkMenuEntry(MainMenuFoyerController m) {}
         private int forcedRequests,accepted; private SteamRoomListing latest; private string acceptedId;
         private void RequestSteamDirectory(bool force) { if(!force)throw new Exception("manual filter refresh must force"); forcedRequests++; }
-        private void EnsureDirectoryCallback() {} private SteamRoomListing ReadDirectoryRoom(ulong id) {return latest;}
+        internal SteamRoomListing FixtureLatest {get{return latest;}}
+        internal void FixtureRequest(bool force) {RequestSteamDirectory(force);}
+        private readonly SteamDirectoryCoordinator steamDirectory;
+        private List<SteamRoomListing> directoryRooms {get{return steamDirectory.directoryRooms;}}
+        private SteamDirectoryTailState steamDirectoryTailState {get{return steamDirectory.steamDirectoryTailState;}}
+        private dfTextureSprite menuHeaderRule,menuSearchRing;
+        private LobbyFrame menuListFrame,menuDetailFrame;
+        public EtgMultiplayerPlugin() { steamDirectory = new SteamDirectoryCoordinator(new SteamDirectoryHost(this)); }
         private bool BeginSteamJoinLobby(string id) {accepted++;acceptedId=id;return true;}
         private void SetNetworkMenuView(NetworkMenuView v) {networkMenuView=v;}
-        private void CompleteDirectory() {} private void FailDirectory(string reason) {throw new Exception(reason);}
+
         private int checks;
         private void Check(bool value,string label) { checks++; if(!value)throw new Exception(label); }
         private static SteamRoomListing Room(int i) {
@@ -244,17 +281,17 @@ namespace EtgMultiplayer {
             for(int row=0;row<5;row++) Check(networkSteamRoomRows[row].IsVisible==(row<2) &&
                 c.IconAt(row).IsVisible==(row<2) && state.browserCells[row,0].IsVisible==(row<2),"page tail visibility "+row);
             directoryRooms.Clear(); foreach(int i in new int[]{11,4,2,10,8,1})directoryRooms.Add(Room(i));
-            directoryRevision++; UpdateBrowser();
+            steamDirectory.FixtureBumpRevision(); UpdateBrowser();
             Check(c.Page==1 && state.browserPageLabel.Text=="6 - 6 / 6" && !c.Next.IsEnabled,"shrinking directory clamps page");
             Check(state.browserSelectedId=="8" && c.Details.Text.StartsWith("Aurora\n") && !state.browserSelection.IsVisible,"ID survives reorder/objects replaced, not a row index");
-            directoryRooms.RemoveAt(4); directoryRevision++; UpdateBrowser();
+            directoryRooms.RemoveAt(4); steamDirectory.FixtureBumpRevision(); UpdateBrowser();
             Check(c.Page==0 && state.browserPageLabel.Text=="1 - 5 / 5","clamp again at five");
             Check(c.Details.Text=="No room selected" && !state.browserSelection.IsVisible && !browserJoin.IsEnabled,"vanished selection is not a replacement row");
             int requests=SteamMatchmaking.Requests.Count; browserJoin.InvokeRaw();
             Check(SteamMatchmaking.Requests.Count==requests,"vanished room cannot start validation");
             directoryRooms.Add(Room(8)); UpdateBrowser();
             Check(cache.Count==5 && state.browserFilterRevision==directoryRevision,"cache not recomputed without revision/dirty/debounce");
-            directoryRevision++; UpdateBrowser();
+            steamDirectory.FixtureBumpRevision(); UpdateBrowser();
             Check(cache.Count==6 && cache==state.browserFiltered && c.Details.Text.StartsWith("Aurora\n"),"returning selected ID resolves against refreshed objects");
             networkSteamRoomRows[3].Press(); UpdateBrowser(); browserJoin.InvokeRaw();
             Check(state.browserSelectedId=="10" && networkSteamRoomRows[3].IsEnabled && !browserJoin.IsEnabled &&
@@ -266,7 +303,7 @@ namespace EtgMultiplayer {
             Time.unscaledTime=state.browserSearchDueAt; UpdateBrowser();
             Check(cache.Count==2 && cache[0].Id=="4" && cache[1].Id=="2" && state.browserSearchDueAt==-1f,"inclusive deadline, case-insensitive stable order");
             Time.unscaledTime=15f; c.Search.Text="nothing"; UpdateBrowser(); Check(cache.Count==2,"new term still pending");
-            directoryRevision++; UpdateBrowser();
+            steamDirectory.FixtureBumpRevision(); UpdateBrowser();
             Check(cache.Count==0 && state.browserPageLabel.Text=="0 / 0" && state.browserEmptyLabel.IsVisible &&
                 !c.Previous.IsEnabled && !c.Next.IsEnabled,"revision forces pending search and empty page");
             c.Search.Text=""; c.Next.InvokeRaw(); c.DirectoryChanged(); UpdateBrowser();
@@ -283,13 +320,13 @@ namespace EtgMultiplayer {
             SetBrowserControlsVisible(true); UpdateBrowser();
         }
         private void Reply(ulong id,byte ok,SteamRoomListing room) {
-            latest=room; OnDirectoryData(new LobbyDataUpdate_t{m_ulSteamIDLobby=id,m_bSuccess=ok});
+            latest=room; steamDirectory.FixtureReply(new LobbyDataUpdate_t{m_ulSteamIDLobby=id,m_bSuccess=ok});
         }
         private void VerifyAndRelease() {
-            var c=browserControls; var state=browserUiDisplayState; directoryStale=true;directoryCompletedAt=0;directoryCompletedClock="12:34:56";
+            var c=browserControls; var state=browserUiDisplayState; steamDirectory.FixtureSetStale();
             networkSteamRoomRows[1].Press(); UpdateBrowser();
             Check(state.browserSelectedId=="4" && networkSteamStatus.Text.Contains("12:34:56 (may be out of date)"),"stale note does not imply admission");
-            directoryBusy=true;UpdateBrowser();Check(!browserJoin.IsEnabled && !browserJoin.Press(),"busy suppresses input");directoryBusy=false;
+            steamDirectory.FixtureSetBusy(true);UpdateBrowser();Check(!browserJoin.IsEnabled && !browserJoin.Press(),"busy suppresses input");steamDirectory.FixtureSetBusy(false);
             steamAvailabilityReason=SteamGameBridge.InstallFailure;UpdateBrowser();
             Check(!browserJoin.IsEnabled && state.browserEmptyLabel.Text=="repair" && !networkSteamRoomRows[0].IsVisible,"repair suppresses rows and join");
             steamAvailabilityReason=""; UpdateBrowser();

@@ -20,11 +20,12 @@ $constants = foreach ($name in 'Revision','EnvelopeSize','DatagramBudget','MaxIn
 # Compile the live receive and send paths; replace only Unity's clock, scope and socket.
 $transport = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerAuthoredAudioTransport.cs')
 $methods = foreach ($name in 'HandleAuthoredAudioDelivery','FlushAuthoredAudioAck','TrySendAuthoredAudioAck') {
-    $method = [regex]::Match($transport, "(?ms)^        private void $name\(.*?^        \}").Value
+    $method = [regex]::Match($transport, "(?ms)^        internal void $name\(TransportPort port,.*?^        \}").Value
     if (!$method) { throw "Missing transport method: $name" }
-    $method
+    $method.Replace('internal void ', 'private void ')
 }
-$debt = [regex]::Match($transport, '(?ms)^        private sealed class AuthoredAudioBaselineDebtCore\b.*?^        private readonly AuthoredAudioBaselineDebtCore authoredAudioBaselineDebt = [^;]+;')
+$hostSource = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs')
+$debt = [regex]::Match($hostSource, '(?ms)^        internal sealed class AuthoredAudioBaselineDebtCore\b.*?^        private readonly AuthoredAudioBaselineDebtCore authoredAudioBaselineDebt = [^;]+;')
 if (!$debt.Success) { throw 'Missing authored audio baseline debt owner' }
 $fixture = @'
 namespace EtgMultiplayer {
@@ -46,7 +47,23 @@ internal sealed class AudioEndpoint {
     enum SendResult { Sent }
     class Clock { internal int frameCount; }
     readonly Clock Time = new Clock();
-    bool EnsureAuthoredAudioDeliveryScope() { return true; }
+    // Project the gameplay-free seam of the extracted transport's port.
+    struct TransportPort {
+        readonly AudioEndpoint endpoint;
+        internal TransportPort(AudioEndpoint endpoint) { this.endpoint = endpoint; }
+        internal bool IsClient { get { return endpoint.IsClient; } }
+        internal byte ProtocolRevision { get { return AudioEndpoint.ProtocolRevision; } }
+        internal Inbox authoredAudioInbox { get { return endpoint.authoredAudioInbox; } }
+        internal object authoredAudioDeliveryLease { get { return endpoint.authoredAudioDeliveryLease; } }
+        internal bool authoredAudioSackEnabled { get { return endpoint.authoredAudioSackEnabled; } }
+        internal AuthoredAudioBaselineDebtCore authoredAudioBaselineDebt { get { return endpoint.authoredAudioBaselineDebt; } }
+        internal PeerHandle manualPeer { get { return AudioEndpoint.manualPeer; } }
+        internal void ClearAuthoredAudioPlayback() { endpoint.ClearAuthoredAudioPlayback(); }
+        internal SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle peer) {
+            return endpoint.TrySendWorldPacketToPeer(packet, peer);
+        }
+    }
+    bool EnsureAuthoredAudioDeliveryScope(TransportPort port) { return true; }
     void ClearAuthoredAudioPlayback() { }
     SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle peer) {
         if (peer!=manualPeer || packet==null || sent!=null) throw new Exception("bad or extra ACK");
@@ -56,9 +73,10 @@ internal sealed class AudioEndpoint {
     internal AudioEndpoint(bool enabled) { authoredAudioSackEnabled=enabled; }
     internal byte[] Deliver(byte[] packet, int frame, out bool immediate) {
         sent=null; Time.frameCount=frame;
-        HandleAuthoredAudioDelivery(packet);
+        var port=new TransportPort(this);
+        HandleAuthoredAudioDelivery(port,packet);
         immediate=sent!=null;
-        FlushAuthoredAudioAck(authoredAudioInbox,manualPeer);
+        FlushAuthoredAudioAck(port,authoredAudioInbox,manualPeer);
         return sent;
     }
     // transport methods

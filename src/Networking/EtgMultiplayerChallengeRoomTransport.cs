@@ -24,7 +24,7 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
 #if !ETGM_DIFFICULTY_OFFLINE_TEST
-        : SendCoalesceFlow.IPort
+        : SendCoalesceFlow.IPort, EtgMultiplayer.DatagramReceiveFlow.IPort
 #endif
     {
         private readonly ChallengeRoomEventSequenceCore challengeRoomEventSequence = new ChallengeRoomEventSequenceCore();
@@ -262,6 +262,144 @@ namespace EtgMultiplayer
         }
 
 #if !ETGM_DIFFICULTY_OFFLINE_TEST
+        private readonly EtgMultiplayer.DatagramReceiveFlow receiveFlow = new EtgMultiplayer.DatagramReceiveFlow();
+        // BeginPacket receives this by out in the session dispatch bridge.
+        private double currentDatagramQueueDelay;
+
+        internal static class ReceiveOpcode
+        {
+            internal const byte MsgGoopBaselineApplied = EtgMultiplayerPlugin.MsgGoopBaselineApplied;
+            internal const byte MsgProjectileSnapshot = EtgMultiplayerPlugin.MsgProjectileSnapshot;
+            internal const byte MsgGoopBaselineBegin = EtgMultiplayerPlugin.MsgGoopBaselineBegin;
+            internal const byte MsgProjectileRemove = EtgMultiplayerPlugin.MsgProjectileRemove;
+            internal const byte MsgEnemyShardBurst = EtgMultiplayerPlugin.MsgEnemyShardBurst;
+            internal const byte MsgGoopBaselineEnd = EtgMultiplayerPlugin.MsgGoopBaselineEnd;
+            internal const int WorldEnvelopeSize = EtgMultiplayerPlugin.WorldEnvelopeSize;
+            internal const byte MsgPlayerShotEnds = EtgMultiplayerPlugin.MsgPlayerShotEnds;
+            internal const byte MsgPlayerMeshEnds = EtgMultiplayerPlugin.MsgPlayerMeshEnds;
+            internal const byte MsgWorldEnvelope = EtgMultiplayerPlugin.MsgWorldEnvelope;
+            internal const byte MsgPlayerState = EtgMultiplayerPlugin.MsgPlayerState;
+            internal const byte MsgEnemyRemove = EtgMultiplayerPlugin.MsgEnemyRemove;
+            internal const byte MsgGoopRequest = EtgMultiplayerPlugin.MsgGoopRequest;
+            internal const byte MsgEnemySpawn = EtgMultiplayerPlugin.MsgEnemySpawn;
+            internal const byte MsgEnemyDeath = EtgMultiplayerPlugin.MsgEnemyDeath;
+            internal const byte MsgEnemySnap = EtgMultiplayerPlugin.MsgEnemySnap;
+            internal const byte MsgRocketEnd = EtgMultiplayerPlugin.MsgRocketEnd;
+            internal const byte MsgGoopChunk = EtgMultiplayerPlugin.MsgGoopChunk;
+            internal const byte MsgGoopOps = EtgMultiplayerPlugin.MsgGoopOps;
+        }
+
+        private long packetsIn { get { return receiveFlow.packetsIn; } }
+        private long snapReadFromSocket { get { return receiveFlow.snapReadFromSocket; } }
+        private long receiveFatal { get { return receiveFlow.receiveFatal; } }
+        private long receiveRejected { get { return receiveFlow.receiveRejected; } }
+        private long receivePhys { get { return receiveFlow.receivePhys; } }
+        private long receiveStagedFrames { get { return receiveFlow.receiveStagedFrames; } }
+        private int receiveStaged { get { return receiveFlow.receiveStaged; } }
+        private bool udpClientReceiveLimited { get { return receiveFlow.udpClientReceiveLimited; } }
+        private long deferredQueueBytes { get { return receiveFlow.deferredQueueBytes; } }
+        private long pumpDeferred { get { return receiveFlow.pumpDeferred; } }
+        private long pumpOverflow { get { return receiveFlow.pumpOverflow; } }
+        private long pumpHardStop { get { return receiveFlow.pumpHardStop; } }
+        private long pumpOverflowBytes { get { return receiveFlow.pumpOverflowBytes; } }
+        private long pumpUnattributed { get { return receiveFlow.pumpUnattributed; } }
+        private long deferredDrainedPackets { get { return receiveFlow.deferredDrainedPackets; } }
+        private long deferredDrainedBytes { get { return receiveFlow.deferredDrainedBytes; } }
+        private float slowPacketLogAt { get { return receiveFlow.slowPacketLogAt; } }
+        private System.Collections.Generic.List<string> slowHandlerSamples { get { return receiveFlow.slowHandlerSamples; } }
+        private EtgMultiplayer.DatagramReceiveFlow.PendingDatagramDelayCore pendingDatagramDelay { get { return receiveFlow.pendingDatagramDelay; } }
+        private System.Collections.Generic.Queue<EtgMultiplayer.DatagramReceiveFlow.DeferredDatagram> deferredDatagrams { get { return receiveFlow.deferredDatagrams; } }
+        private bool receivePreferDeferred { get { return receiveFlow.receivePreferDeferred; } }
+        private long goopChunkBacklogDrops { get { return receiveFlow.goopChunkBacklogDrops; } }
+        private long goopChunkPumpDeferred { get { return receiveFlow.goopChunkPumpDeferred; } }
+        private long goopChunkReadFromSocket { get { return receiveFlow.goopChunkReadFromSocket; } }
+        private long goopChunkHandedToPacket { get { return receiveFlow.goopChunkHandedToPacket; } }
+        private long goopChunkPumpLeftover { get { return receiveFlow.goopChunkPumpLeftover; } }
+        private long pumpFramesWithLeftover { get { return receiveFlow.pumpFramesWithLeftover; } }
+        private int pumpLeftoverPeak { get { return receiveFlow.pumpLeftoverPeak; } }
+        private EtgMultiplayer.DatagramReceiveFlow.ReceivePumpBacklogPeakCore receivePumpBacklogPeakCore { get { return receiveFlow.receivePumpBacklogPeakCore; } }
+        private long goopBaselineBacklogDrops { get { return receiveFlow.goopBaselineBacklogDrops; } }
+        private long goopOpBacklogDrops { get { return receiveFlow.goopOpBacklogDrops; } }
+
+        private const int MaxDatagramsPerFrame = EtgMultiplayer.DatagramReceiveFlow.MaxDatagramsPerFrame;
+        private const float ReceiveSoftSeconds = EtgMultiplayer.DatagramReceiveFlow.ReceiveSoftSeconds;
+        private const float ReceiveHardSeconds = EtgMultiplayer.DatagramReceiveFlow.ReceiveHardSeconds;
+        private const int DeferredQueueCapacity = EtgMultiplayer.DatagramReceiveFlow.DeferredQueueCapacity;
+        private const long DeferredQueueByteCapacity = EtgMultiplayer.DatagramReceiveFlow.DeferredQueueByteCapacity;
+
+        ITransport EtgMultiplayer.DatagramReceiveFlow.IPort.Transport { get { return activeTransport; } }
+        SteamSocketsTransport EtgMultiplayer.DatagramReceiveFlow.IPort.Sockets { get { return steamSocketsTransport; } }
+        UdpTransport EtgMultiplayer.DatagramReceiveFlow.IPort.Udp { get { return udpTransport; } }
+        bool EtgMultiplayer.DatagramReceiveFlow.IPort.UsesSteam { get { return UsesSteamTransport; } }
+        bool EtgMultiplayer.DatagramReceiveFlow.IPort.UsesUdp { get { return UsesUdpTransport; } }
+        bool EtgMultiplayer.DatagramReceiveFlow.IPort.Ready { get { return TransportReady; } }
+        bool EtgMultiplayer.DatagramReceiveFlow.IPort.Client { get { return IsClient; } }
+        TransportKind EtgMultiplayer.DatagramReceiveFlow.IPort.Kind { get { return activeTransportKind; } }
+        bool EtgMultiplayer.DatagramReceiveFlow.IPort.Profiling { get { return profileEnabled; } }
+        long EtgMultiplayer.DatagramReceiveFlow.IPort.Ticks { get { return profileClock.ElapsedTicks; } }
+        double EtgMultiplayer.DatagramReceiveFlow.IPort.Seconds { get { return profileClock.Elapsed.TotalSeconds; } }
+        bool EtgMultiplayer.DatagramReceiveFlow.IPort.IsSteam(PeerHandle peer) { return IsSteamPeerHandle(peer); }
+        bool EtgMultiplayer.DatagramReceiveFlow.IPort.Authorized(PeerHandle peer, byte[] data, int offset, int count) { return SteamPeerPacketAuthorized(peer, data, offset, count); }
+        void EtgMultiplayer.DatagramReceiveFlow.IPort.Unexpected() { steamRoomDisposition.NoteUnexpectedPeer(); }
+        double EtgMultiplayer.DatagramReceiveFlow.IPort.ProfileSeconds(long ticks) { return ProfileSeconds(ticks); }
+        void EtgMultiplayer.DatagramReceiveFlow.IPort.HandlePacket(byte[] data, int offset, int count, PeerHandle from) { HandlePacket(data, offset, count, from); }
+        void EtgMultiplayer.DatagramReceiveFlow.IPort.ProfileDatagram(byte[] data, int offset, int count, long start, long received) { ProfileDatagram(data, offset, count, start, received); }
+        void EtgMultiplayer.DatagramReceiveFlow.IPort.ObserveHandler(double ms, byte opcode) { receiveLatencyCore.ObserveHandler(ms, opcode); }
+        void EtgMultiplayer.DatagramReceiveFlow.IPort.ObserveFrame(double ms) { receiveLatencyCore.ObserveFrame(ms); }
+        void EtgMultiplayer.DatagramReceiveFlow.IPort.PerfFrameItem(double ms) { PerfFrameItem(ms); }
+        void EtgMultiplayer.DatagramReceiveFlow.IPort.Log(string msg) { LogBoth(msg); }
+        void EtgMultiplayer.DatagramReceiveFlow.IPort.ProfileKernelPendingBytes(int depth) { ProfileKernelPendingBytes(depth); }
+        void EtgMultiplayer.DatagramReceiveFlow.IPort.PerfReceiveBytes(int count) { PerfReceiveBytes(count); }
+        void EtgMultiplayer.DatagramReceiveFlow.IPort.ProfileDeferred() { ProfileDeferred(); }
+        void EtgMultiplayer.DatagramReceiveFlow.IPort.PerfReceive(double ms) { PerfReceive(ms); }
+        void EtgMultiplayer.DatagramReceiveFlow.IPort.NoteOverflow(PeerHandle peer, byte opcode)
+        {
+            Peer overflowPeer;
+            peers.TryGetValue(peer, out overflowPeer);
+            NoteUntoleratedDrop(overflowPeer, opcode, "receive-backlog-overflow");
+        }
+
+        private enum NativeReadStep { Stop, Unavailable, Rejected, Packet, PacketPastSoft }
+        private static double UdpCatchUpSeconds(float frameSeconds)
+        { return EtgMultiplayer.DatagramReceiveFlow.UdpCatchUpSeconds(frameSeconds); }
+        private float SampleArrivalTime()
+        { return receiveFlow.SampleArrivalTime(currentDatagramQueueDelay); }
+        private bool AuthorizeReceivedDatagram(ReceivedPacket packet)
+        { return receiveFlow.AuthorizeReceivedDatagram(this, packet); }
+        private void ClearDeferredDatagrams()
+        { receiveFlow.ClearDeferredDatagrams(); }
+        private void DropDeferredPacketsFrom(PeerHandle old)
+        { receiveFlow.DropDeferredPacketsFrom(old); }
+        private static byte InnerTypeOf(byte[] data)
+        { return EtgMultiplayer.DatagramReceiveFlow.InnerTypeOf(data); }
+        private static byte InnerTypeOf(byte[] data, int offset, int count)
+        { return EtgMultiplayer.DatagramReceiveFlow.InnerTypeOf(data, offset, count); }
+        private static bool IsBudgetExemptDatagram(byte[] data, int offset, int count)
+        { return EtgMultiplayer.DatagramReceiveFlow.IsBudgetExemptDatagram(data, offset, count); }
+        private bool SteamInboundStillAuthorized(PeerHandle from, byte[] data, int offset, int count)
+        { return receiveFlow.SteamInboundStillAuthorized(this, from, data, offset, count); }
+        private long PacketReceivedTicks(ReceivedPacket packet, long fallback)
+        { return receiveFlow.PacketReceivedTicks(this, packet, fallback); }
+        private void CountReceiveHardStop()
+        { receiveFlow.CountReceiveHardStop(this); }
+        private void PumpReceive()
+        { receiveFlow.PumpReceive(this); }
+        private bool DrainDeferredDatagram(ref ReceivedPacket received, ref int attempts)
+        { return receiveFlow.DrainDeferredDatagram(this, ref received, ref attempts); }
+        private NativeReadStep ReadNativeDatagram(ref ReceivedPacket received, SteamSocketsTransport socketsForReceive,
+            double softDeadline, double hardDeadline, ref int attempts, ref int nativeRemaining,
+            ref ILanDrainReceive lanDrainOwner, ref bool lanDrained)
+        { return (NativeReadStep)receiveFlow.ReadNativeDatagram(this, ref received, socketsForReceive, softDeadline, hardDeadline, ref attempts, ref nativeRemaining, ref lanDrainOwner, ref lanDrained); }
+        private bool AccountReceivedDatagram(ReceivedPacket received, out long receivedTicks, out byte innerType)
+        { return receiveFlow.AccountReceivedDatagram(this, received, out receivedTicks, out innerType); }
+        private bool DeferOrDropDatagram(ref ReceivedPacket received, long receivedTicks, byte innerType, bool pastSoft)
+        { return receiveFlow.DeferOrDropDatagram(this, ref received, receivedTicks, innerType, pastSoft); }
+        private void HandleImmediateDatagram(ReceivedPacket received, long receivedTicks, byte innerType)
+        { receiveFlow.HandleImmediateDatagram(this, received, receivedTicks, innerType); }
+        private void FinishReceiveFrame(long pumpStartTicks, SteamSocketsTransport socketsForReceive,
+            long socketsReadBefore, ILanDrainReceive lanDrainOwner, bool lanDrained)
+        { receiveFlow.FinishReceiveFrame(this, pumpStartTicks, socketsForReceive, socketsReadBefore, lanDrainOwner, lanDrained); }
+
         private readonly SendCoalesceFlow.State sendFlow = new SendCoalesceFlow.State(MaxPeers);
 
         // Existing diagnostics and session cleanup refer to these private names.

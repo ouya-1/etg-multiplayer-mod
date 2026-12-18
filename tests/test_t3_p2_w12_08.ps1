@@ -28,7 +28,8 @@ function Scan([string]$path,[string]$source){
     }
     if($path -ceq $a){$plugins[$a]=@($r.DescendantNodes()|Where-Object {$_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'IdentityAnnouncementAdmission'})[0]}
     if($path -cin @($i,$b)){
-        $plugins[$path]=@($r.DescendantNodes()|Where-Object {$_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'})[0]
+        $className=if($path -ceq $i){'ParticipantIdentityFlow'}else{'EtgMultiplayerPlugin'}
+        $plugins[$path]=@($r.DescendantNodes()|Where-Object {$_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $className})[0]
     }
     foreach($t in $r.DescendantTokens()){
         $id=$t.ValueText
@@ -51,7 +52,7 @@ function Scan([string]$path,[string]$source){
         if($id -cnotin $watch){continue}
         if($id -ceq $legacy -or $path -cnotin @($a,$i,$b)){throw "forbidden external/legacy access: $path $id"}
         $p=$t.Parent
-        $cl=@($p.AncestorsAndSelf()|Where-Object {$_ -is [ClassDeclarationSyntax]}|Select-Object -First 1)[0].Identifier.ValueText
+        $cl=@($p.AncestorsAndSelf()|Where-Object {$_ -is [TypeDeclarationSyntax]}|Select-Object -First 1)[0].Identifier.ValueText
         $m=@($p.AncestorsAndSelf()|Where-Object {$_ -is [MethodDeclarationSyntax]}|Select-Object -First 1)[0].Identifier.ValueText
         if($id -ceq $raw){
             if($path -cne $a -or $cl -cne $type){throw "forbidden raw access: $path $m"}
@@ -60,9 +61,13 @@ function Scan([string]$path,[string]$source){
             if($m -or !(($path -ceq $a -and $cl -cin @('State',$type)) -or ($path -ceq $b -and $prop.Count -eq 1 -and $prop[0].Identifier.ValueText -ceq $owner))){throw "forbidden type escape: $path $m"}
         }else{
             $allowed=$cl -ceq 'EtgMultiplayerPlugin' -and $path -ceq $b -and !$m -and $p -is [PropertyDeclarationSyntax]
-            if($cl -ceq 'EtgMultiplayerPlugin' -and $p.Parent -is [MemberAccessExpressionSyntax] -and $p.Parent.Parent -is [InvocationExpressionSyntax]){
-                $call=Tok $p.Parent.Parent
-                if($path -ceq $i -and $m -ceq 'BuildIdentityPacket' -and $call -ceq "$owner . AdvanceForPacket ( )"){$allowed=$true}
+            if($path -ceq $b -and $cl -ceq 'ParticipantIdentityPort' -and !$m){
+                $bridgeProp=@($p.AncestorsAndSelf()|Where-Object {$_ -is [PropertyDeclarationSyntax]})[0]
+                $allowed=(Tok $bridgeProp) -ceq "internal EtgMultiplayer . IdentityAnnouncementAdmission . $type $owner { get { return owner . $owner ; } }"
+            }
+            if($cl -ceq 'ParticipantIdentityFlow' -and $p.Parent -is [MemberAccessExpressionSyntax] -and $p.Parent.Parent -is [MemberAccessExpressionSyntax] -and $p.Parent.Parent.Parent -is [InvocationExpressionSyntax]){
+                $call=Tok $p.Parent.Parent.Parent
+                if($path -ceq $i -and $m -ceq 'BuildIdentityPacket' -and $call -ceq "port . $owner . AdvanceForPacket ( )"){$allowed=$true}
             }
             if(!$allowed){throw "forbidden owner write/ref/out/escape: $path $m"}
         }
@@ -73,7 +78,7 @@ $entries=@(Get-ChildItem -LiteralPath $src -Recurse -Force)
 Need (@($entries|Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count -eq 0) 'source link'
 $files=@($entries|Where-Object {!$_.PSIsContainer -and $_.Extension -ieq '.cs'})
 foreach($f in $files){Scan ([IO.Path]::GetRelativePath($src,$f.FullName).Replace('\','/')) ([IO.File]::ReadAllText($f.FullName))}
-Need ($counts['admissionSequenceUses'] -eq 3 -and $counts[$raw] -eq 6 -and $counts[$owner] -eq 2 -and $counts[$type] -eq 4 -and !$counts[$legacy]) 'unexpected source identifier counts'
+Need ($counts['admissionSequenceUses'] -eq 3 -and $counts[$raw] -eq 6 -and $counts[$owner] -eq 4 -and $counts[$type] -eq 5 -and !$counts[$legacy]) 'unexpected source identifier counts'
 $svc=$plugins[$a]; $na=$plugins[$b]; $ni=$plugins[$i]
 $state=Member $svc State
 $core=Member $svc $type
@@ -99,7 +104,12 @@ $control=Tok (Member $svc EnsureNamespace).Body
 Need ($control -ceq '{ if ( wire == Guid . Empty ) return false ; if ( state . Wire != wire ) state . Reset ( wire , announcements ) ; return true ; }') 'namespace gate / consolidated reset'
 foreach($key in $hashes.Keys){
     $node=if($key -ceq 'BuildIdentityPacket'){Member $ni $key}else{Member $na $key}
-    $flat=(Tok $node).Replace("IdentityWireBits . Write ( packet , 48 , $owner . AdvanceForPacket ( ) ) ;","$legacy ++ ; if ( $legacy == 0u ) $legacy ++ ; IdentityWireBits . Write ( packet , 48 , $legacy ) ;").Replace("$owner . Reset ( ) ;","$legacy = 0 ;")
+    $flat=Tok $node
+    if($key -ceq 'BuildIdentityPacket'){
+        $flat=($flat -creplace '^internal static (byte \[\s+\]) BuildIdentityPacket \( EtgMultiplayerPlugin \. ParticipantIdentityPort port , ', 'private $1 BuildIdentityPacket ( ').
+            Replace('port . ','').Replace('LocalOriginBinding ( port )','LocalOriginBinding ( )').Replace('EtgMultiplayerPlugin . Peer','Peer')
+    }
+    $flat=$flat.Replace("IdentityWireBits . Write ( packet , 48 , $owner . AdvanceForPacket ( ) ) ;","$legacy ++ ; if ( $legacy == 0u ) $legacy ++ ; IdentityWireBits . Write ( packet , 48 , $legacy ) ;").Replace("$owner . Reset ( ) ;","$legacy = 0 ;")
     if($key -ceq 'ResetIdentityAnnouncements'){
         Need ($flat.Contains('identityAdmission . Reset ( System . Guid . Empty , rosterAnnouncements ) ;')) 'explicit reset route'
         $flat=$flat.Replace('identityAdmission . Reset ( System . Guid . Empty , rosterAnnouncements ) ;',$body.Replace('WIRE','Guid . Empty'))
@@ -147,7 +157,11 @@ $size=@($na.Members|Where-Object {$_ -is [FieldDeclarationSyntax] -and $_.Declar
 $cs += [Environment]::NewLine + 'internal static class IdentityAnnouncementAdmission {' + [Environment]::NewLine
 foreach($n in @((Field $svc Size),$state,$core,(Member $svc EnsureNamespace))){$cs += $n.ToString()+[Environment]::NewLine}
 $cs += '}'+[Environment]::NewLine
-foreach($n in @((Field $na identityAdmission),(Member $na identityAnnouncementWire),(Member $na identityAnnouncements),(Member $na retiredIdentityBindings),(Member $na $owner),(Member $na identityRosterCore),$size,(Member $ni IdentityWireBits),(Member $ni BuildIdentityPacket),(Member $na ResetIdentityAnnouncements),(Member $na EnsureIdentityAnnouncementNamespace))){$cs+=[Environment]::NewLine+$n.ToString()}
+foreach($n in @((Field $na identityAdmission),(Member $na identityAnnouncementWire),(Member $na identityAnnouncements),(Member $na retiredIdentityBindings),(Member $na $owner),(Member $na identityRosterCore),$size,(Member $ni IdentityWireBits),(Member $na ResetIdentityAnnouncements),(Member $na EnsureIdentityAnnouncementNamespace))){$cs+=[Environment]::NewLine+$n.ToString()}
+# Flatten only the typed host port onto the offline plugin fixture.
+$build=(Member $ni BuildIdentityPacket).ToString().Replace('internal static byte[] BuildIdentityPacket(EtgMultiplayerPlugin.ParticipantIdentityPort port, ', 'private byte[] BuildIdentityPacket(').
+    Replace('port.','').Replace('LocalOriginBinding(port)','LocalOriginBinding()').Replace('EtgMultiplayerPlugin.Peer','Peer')
+$cs += [Environment]::NewLine + $build
 $cs+=@'
 
     static readonly FieldInfo seq=typeof(IdentityAnnouncementAdmission.IdentityAnnouncementSequenceCore).GetField("lastIdentityAnnouncementSequence",BindingFlags.Instance|BindingFlags.NonPublic);

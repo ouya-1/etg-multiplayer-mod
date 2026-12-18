@@ -41,7 +41,7 @@ public static class W502Audit {
             writes[k]++;
         }
     }
-    static MethodDeclarationSyntax M(ClassDeclarationSyntax p,string m){return p.Members.OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText==m);}
+    static MethodDeclarationSyntax M(TypeDeclarationSyntax p,string m){return p.Members.OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText==m);}
     static void Ordered(SyntaxNode node,params string[] parts){
         string s=Flat(node);int i=0;
         foreach(var part in parts){int j=s.IndexOf(part,i,StringComparison.Ordinal);Check(j>=i,"missing/out of order in "+node.Kind()+": "+part);i=j+part.Length;}
@@ -49,6 +49,7 @@ public static class W502Audit {
     public static string Project(string src,out string summary,out string coreSource) {
         var paths=Directory.GetFiles(src,"*.cs",SearchOption.AllDirectories);int[] w=new int[5];int outside=0,holders=0,cores=0,browser=0,presentation=0;
         var byFile=new Dictionary<string,ClassDeclarationSyntax>();
+        var leafByFile=new Dictionary<string,ClassDeclarationSyntax>();
         ClassDeclarationSyntax core=null,hello=null,teamFlow=null;FieldDeclarationSyntax owner=null;
         foreach(string f in paths){
             var r=CSharpSyntaxTree.ParseText(File.ReadAllText(f),opt,f).GetRoot();
@@ -60,6 +61,7 @@ public static class W502Audit {
             if(Path.GetFileName(f)=="EtgMultiplayerRunIdentityHelloStateCore.cs")
                 hello=classes.Single(x=>x.Identifier.ValueText=="RunIdentityHelloStateCore");
             foreach(var p in classes){
+                if(p.Identifier.ValueText=="SteamDirectoryCoordinator"||p.Identifier.ValueText=="LobbyBoardPresentation")leafByFile.Add(Path.GetFileName(f),p);
                 if(p.Identifier.ValueText=="EtgMultiplayerPlugin"){
                     byFile[Path.GetFileName(f)]=p;
                     foreach(var fld in p.Members.OfType<FieldDeclarationSyntax>()){
@@ -81,7 +83,7 @@ public static class W502Audit {
                 browser=r.DescendantNodes().OfType<MemberAccessExpressionSyntax>().Count(x=>Flat(x)=="host.Template");
                 Ordered(build,"browserSearch.Font=host.Template.Font;","browserSearch.TextScale=host.Template.TextScale*0.65f;");
             }
-            if(Path.GetFileName(f)=="EtgMultiplayerLobbyPresentation.cs")presentation=r.DescendantNodes().OfType<IdentifierNameSyntax>().Count(x=>x.Identifier.ValueText=="steamJoining");
+            if(Path.GetFileName(f)=="EtgMultiplayerLobbyPresentation.cs")presentation=r.DescendantNodes().OfType<MemberAccessExpressionSyntax>().Count(x=>Flat(x)=="host.LinkProblem");
         }
         Check(cores==1&&holders==1&&outside==0&&Flat(owner)=="privatereadonly"+C+holder+"=new"+C+"();","one private per-instance owner");
         var ns=core.Parent as NamespaceDeclarationSyntax;
@@ -98,7 +100,7 @@ public static class W502Audit {
         var props=core.Members.OfType<PropertyDeclarationSyntax>().ToArray();
         Check(props.Length==4&&props.All(p=>p.AccessorList.Accessors.Count==1&&p.AccessorList.Accessors[0].IsKind(SyntaxKind.GetAccessorDeclaration)),"core getter escapes");
         Check(core.Members.OfType<MethodDeclarationSyntax>().All(m=>Flat(m.ReturnType)=="void"&&m.ParameterList.Parameters.All(p=>p.Modifiers.Count==0)),"method escape");
-        var menu=byFile["EtgMultiplayerMenu.cs"];var team=byFile["EtgMultiplayerCultistSelection.cs"];var dir=byFile["EtgMultiplayerSteamDirectory.cs"];var bridge=byFile["EtgMultiplayerSteamBridge.cs"];var panel=byFile["EtgMultiplayerLobbyPanel.cs"];
+        var menu=byFile["EtgMultiplayerMenu.cs"];var team=byFile["EtgMultiplayerCultistSelection.cs"];var dir=leafByFile["EtgMultiplayerSteamDirectory.cs"];var bridge=byFile["EtgMultiplayerSteamBridge.cs"];var panel=leafByFile["EtgMultiplayerLobbyPanel.cs"];
         var views=menu.Members.OfType<PropertyDeclarationSyntax>().Where(x=>names.Contains(x.Identifier.ValueText)).ToArray();
         var browserPlugin=byFile["EtgMultiplayerBackgroundInputGuard.cs"];
         Check(Flat(M(browserPlugin,"EnsureBrowserControls").Body)=="{RoomBrowserPresentation.EnsureBrowserControls(newRoomBrowserHost(this));}","browser entry forwarder");
@@ -106,18 +108,23 @@ public static class W502Audit {
         var template=browserHost.Members.OfType<PropertyDeclarationSyntax>().Single(p=>p.Identifier.ValueText=="Template");
         Check(Flat(template)=="internaldfButtonTemplate{get{returnowner.networkMainMenu.NewGameButton;}}","browser template must read this menu's real new-game button");
         Check(views.Length==4&&browser==2&&presentation==1,"compatible readers");
+        var linkProblem=byFile["EtgMultiplayerLifecycle.cs"].DescendantNodes().OfType<PropertyDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="LinkProblem");
+        Check(Flat(linkProblem.AccessorList)=="{get{return!owner.HasManualPeer&&!owner.hosting&&!owner.steamJoining?owner.linkError:null;}}","lobby reads joining state through its host");
         foreach(var p in views)Check(p.Modifiers.Any(SyntaxKind.PrivateKeyword)&&p.AccessorList.Accessors.Count==1&&p.AccessorList.Accessors[0].IsKind(SyntaxKind.GetAccessorDeclaration),"getter-only "+p.Identifier);
         Check(Flat(M(core,"SteamJoinAccepted").Body)=="{steamJoining=true;steamJoinLobbyTarget=target;}","entry writes/order");
         Check(Flat(M(core,"ClearSteamJoin").Body)=="{steamJoining=false;steamJoinLobbyTarget=\"\";}","clear order");
         Check(Flat(M(core,"DirectJoinAccepted").Body)=="{steamJoining=false;}","direct join must not clear target");
         const string h="networkMenuJoinView.";
         Ordered(M(menu,"BeginMenuJoining"),"if(networkMenuView!=NetworkMenuView.Join)return;",h+"ClearBrowserOrigin();","if(!BeginSteamJoinLobby(target))","return;}",h+"SteamJoinAccepted(target);","joinClock.BeginAttempt","SetNetworkMenuView(NetworkMenuView.Connecting);","if(!BeginClientConnection(target))","return;}",h+"DirectJoinAccepted();","joinClock.BeginAttempt");
-        Ordered(M(dir,"OnDirectoryData"),"try{","if(data.m_bSuccess==0)","if(room==null||!room.Joinable)","if(!BeginSteamJoinLobby(id))","return;}",h+"SteamJoinAccepted(id);",h+"MarkDirectoryOrigin();","joinClock.BeginAttempt","SetNetworkMenuView(NetworkMenuView.Connecting);","catch(");
+        Ordered(M(dir,"OnDirectoryData"),"try{","if(data.m_bSuccess==0)","if(room==null||!room.Joinable)","if(!port.Join(id))","return;}","port.DirectoryJoinAccepted(id);","catch(");
+        var directoryPort=byFile["EtgMultiplayerFoyerBossRush.cs"].Members.OfType<StructDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="SteamDirectoryHost");
+        Check(Flat(M(directoryPort,"Join").Body)=="{returnowner.BeginSteamJoinLobby(id);}","directory join uses the real Steam join");
+        Ordered(M(directoryPort,"DirectoryJoinAccepted").Body,"owner."+h+"SteamJoinAccepted(id);","owner."+h+"MarkDirectoryOrigin();","owner.joinClock.BeginAttempt","owner.SetNetworkMenuView(NetworkMenuView.Connecting);");
         Ordered(M(menu,"BackFromNetworkMenu"),"CancelPendingMenuJoin();","SetNetworkMenuView(connectionFromBrowser?NetworkMenuView.SteamBrowser:NetworkMenuView.Join);",h+"ClearBrowserOrigin();");
         Ordered(M(menu,"CancelPendingMenuJoin"),"ResetLocalSessionState();","if(steamJoining||","LeaveSteamLobby(\"menu-cancel\");","ClearPendingSteamJoin();");
         Check(Flat(M(team,"ClearPendingSteamJoin").Body)=="{"+h+"ClearSteamJoin();}","cancel clear");
         var binds=bridge.Members.OfType<MethodDeclarationSyntax>().Where(m=>Flat(m).Contains(h+"ClearSteamJoin();")).ToArray();
-        var helloOwner=byFile["EtgMultiplayerIdentity.cs"].Members.OfType<FieldDeclarationSyntax>().Single(f=>f.Declaration.Variables.Any(v=>v.Identifier.ValueText=="runIdentityHello"));
+        var helloOwner=byFile["EtgMultiplayerSessionAuthorityAccess.cs"].Members.OfType<FieldDeclarationSyntax>().Single(f=>f.Declaration.Variables.Any(v=>v.Identifier.ValueText=="runIdentityHello"));
         Check(Flat(helloOwner)=="privatereadonlyRunIdentityHelloStateCorerunIdentityHello=newRunIdentityHelloStateCore();" &&
             hello!=null && Flat(M(hello,"RequestImmediateHello").Body)=="{remainingHelloSeconds=0f;}","delegated immediate hello must still reset the timer to zero");
         Check(binds.Length==2,"both Steam binds");foreach(var m in binds)Ordered(m,"if(ReconnectCurrentClient(target))return;","PrepareClientRecovery(target);","SetManualPeer(target);","runIdentityHello.RequestImmediateHello();",h+"ClearSteamJoin();");
@@ -130,7 +137,10 @@ public static class W502Audit {
         Check(Flat(ensure.Body)=="{if(owner.networkMainMenu==null)owner."+h+"BindMainMenu(UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>());returnowner.networkMainMenu!=null;}","guarded lazy main menu bind");
         Ordered(M(teamFlow,"Show"),"if(!room.EnsureMainMenu())return;","room.Join(","room.ShowPanel();");
         Ordered(M(teamFlow,"Start"),"!room.CanSelect||!room.AdmissionsClear()||!room.EnsureMainMenu())returnfalse;","room.Commit();","room.EnterFoyer();");
-        Ordered(M(panel,"EnsureSteamBoardControls"),"steamBoardCache.InstallNotice(",h+"InstallCopyButton(CreateNetworkMenuButton(\"EtgmSteamCopy\",delegate","networkLanCopyButton=CreateNetworkMenuButton(");
+        Ordered(M(panel,"EnsureSteamBoardControls"),"boardPort.steamBoardCache.InstallNotice(","boardPort."+h+"InstallCopyButton(boardPort.CreateNetworkMenuButton(\"EtgmSteamCopy\",delegate","boardPort.networkLanCopyButton=boardPort.CreateNetworkMenuButton(");
+        var boardPort=menu.Members.OfType<StructDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="LobbyBoardPort");
+        var joinView=boardPort.Members.OfType<PropertyDeclarationSyntax>().Single(x=>x.Identifier.ValueText==holder);
+        Check(Flat(joinView.AccessorList)=="{get{returnowner.networkMenuJoinView;}}","board port uses the real join owner");
         var clear=M(menu,"ClearNativeNetworkMenu");
         Ordered(clear,"CloseNativeNetworkMenu(false);","networkMenu=null;",h+"ReleaseMainMenu();","steamBoardCache.ClearForRebuild();",h+"ReleaseCopyButton();","ClearBrowserPresentation();");
         string[] negatives={"p.networkMainMenu=x;","F(ref p.networkSteamCopyButton);","F(out steamJoinLobbyTarget);","++p.steamJoining;","connectionFromBrowser|=b;"};

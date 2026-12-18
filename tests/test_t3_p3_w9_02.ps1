@@ -22,9 +22,11 @@ function Require($n,[string[]]$parts) {
 $root=Read-Tree 'src/Gameplay/ItemsAndOther/Coop/EtgMultiplayerTeamSettlement.cs'
 $ns=$root.Members[0]; $render=Member $ns TeamSettlementRenderer
 if ($ns.Members.Count -ne 1 -or $ns.Name.ToString() -cne 'EtgMultiplayer' -or ($render.Modifiers.Text -join ' ') -cne 'internal sealed') {throw 'renderer boundary'}
-$score=Member (Read-Tree 'src/Gameplay/ItemsAndOther/UI/EtgMultiplayerScoreboard.cs').Members[0] EtgMultiplayerPlugin
+$score=Member (Read-Tree 'src/Gameplay/Combat/EtgMultiplayerDeathSummaryRegistry.cs').Members[0] EtgMultiplayerPlugin
+$display=Member (Read-Tree 'src/Gameplay/ItemsAndOther/UI/EtgMultiplayerScoreboard.cs').Members[0] SettlementScoreboard
 $port=Member $score TeamPage; $page=Member $render IPage
-Require (Member $score DrawTeamSettlement) 'if(view!=null)scoreboardState.teamRenderer.DrawTeamSettlement(newTeamPage(this,view));'
+Require (Member $score DrawTeamSettlement) 'if(view!=null)settlementDisplay.DrawTeam(scoreboardState.teamRenderer,newTeamPage(this,view));'
+Require (Member $display DrawTeam) 'renderer.DrawTeamSettlement(page);'
 Require (Member $score ScoreboardState) 'internalreadonlyTeamSettlementRendererteamRenderer=newTeamSettlementRenderer();'
 Require (Member $render DrawTeamSettlement) @('if(TeamSettlementParticipant(view,view.RowAt(i)))count++;','ComputeSettlementBest(view,count);','if(!TeamSettlementParticipant(view,row))continue;DrawSettlementPlayerCard(view,row,','view.CardDrawn();')
 Require (Member $render DrawSettlementPlayerCard) 'boolbest=n<row.NumberCount&&IsBest(n,row.Number(n));'

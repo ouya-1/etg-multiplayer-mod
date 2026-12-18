@@ -17,12 +17,16 @@ public static class W1003Audit
 {
     const string Core = "MidRunJoinWarpIntentCore", Owner = "midRunJoinWarpIntent", Plugin = "EtgMultiplayerPlugin";
     const string CorePath = "Session/EtgMultiplayerMidRunJoinWarpIntentCore.cs";
+    const string Flow = "MidRunJoinFlow", Alias = "WarpIntent", Host = "Gameplay/ItemsAndOther/Coop/EtgMultiplayerGhostEquipment.cs";
     const string Mid = "Session/EtgMultiplayerMidRunJoin.cs", Session = "Session/EtgMultiplayerSession.cs", Floors = "World/EtgMultiplayerFloors.cs";
     const string Pending = "clientHotJoinWarpPending", Floor = "clientHotJoinWarpFloor";
     static readonly CSharpParseOptions Options = new CSharpParseOptions(LanguageVersion.CSharp5);
     static readonly Dictionary<string,MethodDeclarationSyntax> methods = new Dictionary<string,MethodDeclarationSyntax>();
-    static ClassDeclarationSyntax core, ghostFlag;
+    static ClassDeclarationSyntax core, ghostFlag, flow;
     static FieldDeclarationSyntax owner;
+    static PropertyDeclarationSyntax flowAlias, hostAlias, hostFlow;
+    const string AliasBody = "internalMidRunJoinWarpIntentCoreWarpIntent{get{returnmidRunJoinWarpIntent;}}";
+    const string HostAliasBody = "privateEtgMultiplayer.MidRunJoinWarpIntentCoremidRunJoinWarpIntent{get{returnMidRunJoin.WarpIntent;}}";
     static readonly List<string> enums = new List<string>();
     static string Flat(SyntaxNode n) { return string.Concat(n.DescendantTokens().Select(t => t.Text)); }
     static void Need(bool ok, string why) { if (!ok) throw new Exception(why); }
@@ -38,10 +42,17 @@ public static class W1003Audit
         Need(diagnostic == null, "parse: " + diagnostic);
         foreach (var trivia in root.DescendantTrivia().Where(t => t.IsKind(SyntaxKind.DisabledTextTrivia)))
             Need(!new[]{Pending, Floor, Owner}.Any(n => trivia.ToString().Contains(n)), "unchecked conditional storage: " + file);
-        foreach (var token in root.DescendantTokens().Where(t => t.ValueText == Pending || t.ValueText == Floor || t.ValueText == Owner)) {
+        foreach (var token in root.DescendantTokens().Where(t => t.ValueText == Pending || t.ValueText == Floor || t.ValueText == Owner || t.ValueText == Alias)) {
             var node = token.Parent;
             string where = file + ":" + (token.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
-            if (token.ValueText != Owner) {
+            var declaring = node.AncestorsAndSelf().OfType<TypeDeclarationSyntax>().FirstOrDefault();
+            var property = node.AncestorsAndSelf().OfType<PropertyDeclarationSyntax>().FirstOrDefault();
+            bool exactFlowAlias = file == Mid && declaring != null && declaring.Identifier.ValueText == Flow && property != null && Flat(property) == AliasBody;
+            bool exactHostAlias = file == Host && declaring != null && declaring.Identifier.ValueText == Plugin && property != null && Flat(property) == HostAliasBody;
+            if (token.ValueText == Alias) {
+                Need(exactFlowAlias || exactHostAlias, "owner escapes: " + where);
+                if (exactFlowAlias) { Need(flowAlias == null, "duplicate flow alias"); flowAlias = property; }
+            } else if (token.ValueText != Owner) {
                 Need(!node.AncestorsAndSelf().Any(a => a is RefExpressionSyntax || a.IsKind(SyntaxKind.AddressOfExpression)
                     || (a is ArgumentSyntax && ((ArgumentSyntax)a).RefKindKeyword.RawKind != 0)), "ref/out escape: " + where);
                 // Reject even external reads: both original names are private storage, never facades.
@@ -49,10 +60,13 @@ public static class W1003Audit
             } else if (node is VariableDeclaratorSyntax) {
                 var f = node.Ancestors().OfType<FieldDeclarationSyntax>().FirstOrDefault();
                 var c = node.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
-                Need(file == Mid && c != null && c.Identifier.ValueText == Plugin && f != null && owner == null
+                Need(file == Mid && c != null && c.Identifier.ValueText == Flow && f != null && owner == null
                     && Flat(f) == "privatereadonly" + Core + Owner + "=new" + Core + "();", "invalid owner binding: " + where);
                 owner = f;
-            } else {
+            } else if (exactHostAlias) {
+                Need(hostAlias == null, "duplicate host alias");
+                hostAlias = property;
+            } else if (!exactFlowAlias) {
                 var id = node as IdentifierNameSyntax;
                 var member = node.Parent as MemberAccessExpressionSyntax;
                 Need(id != null && member != null && member.Expression == id, "owner escapes: " + where);
@@ -63,18 +77,23 @@ public static class W1003Audit
                 Need(core == null && IsCore(c, file) && c.Modifiers.ToString() == "internal sealed", "duplicate or misplaced core");
                 core = c;
             }
-            if (c.Identifier.ValueText != Plugin) continue;
+            bool service = file == Mid && c.Identifier.ValueText == Flow && c.Parent is NamespaceDeclarationSyntax;
+            bool plugin = c.Identifier.ValueText == Plugin;
+            if (!service && !plugin) continue;
             Need(file != CorePath, "plugin wrapper in standalone core file");
+            if (service) { Need(flow == null && c.Modifiers.ToString() == "internal sealed", "wrong flow owner"); flow = c; }
             foreach (var m in c.Members.OfType<MethodDeclarationSyntax>()) {
                 var name = m.Identifier.ValueText;
-                if ((file == Mid && new[]{"ResetMidRunJoinState","ApplyHostDirectedGhostWait","TickClientHotJoinAutoWarp","ComputeClientGameplayReadiness"}.Contains(name))
-                    || (file == Session && name == "ApplyAdmittedSlot") || (file == Floors && name == "ApplyRecoveryFloor"))
+                if ((service && new[]{"ResetMidRunJoinState","ApplyHostDirectedGhostWait","TickClientHotJoinAutoWarp","ComputeClientGameplayReadiness"}.Contains(name))
+                    || (plugin && file == Session && name == "ApplyAdmittedSlot") || (plugin && file == Floors && name == "ApplyRecoveryFloor"))
                     methods.Add(name,m);
             }
-            if (file == Mid) {
+            if (plugin && file == Host) {
                 enums.AddRange(c.Members.OfType<EnumDeclarationSyntax>().Where(e => e.Identifier.ValueText == "ClientGameplayReadiness"
                     || e.Identifier.ValueText == "ReadinessBlockMask").Select(e => e.ToString()));
                 ghostFlag = c.Members.OfType<ClassDeclarationSyntax>().Single(g => g.Identifier.ValueText == "MidRunGhostWaitFlagCore");
+                hostFlow = c.Members.OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == "MidRunJoin");
+                Need(Flat(hostFlow) == "privateEtgMultiplayer.MidRunJoinFlowMidRunJoin{get{returnmidRunGhostWait.Flow;}}", "incorrect host flow");
             }
         }
     }
@@ -91,9 +110,31 @@ public static class W1003Audit
         return methods[method].DescendantNodes().OfType<InvocationExpressionSyntax>()
             .Where(i => Flat(i.Expression) == Owner + "." + name).Select(i => (ExpressionStatementSyntax)i.Parent).Single();
     }
-    public static string CoreSource() { return core.ToString(); }
+    public static string CoreSource() {
+        var wait = flow.Members.OfType<FieldDeclarationSyntax>().Single(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText == "localMidRunGhostWaiting"));
+        var view = flow.Members.OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == "Waiting");
+        var operations = new[]{"BeginHostDirectedWait","EndWait","PublishDownedRecovery","ResetJoinState"};
+        var projected = flow.Members.OfType<MethodDeclarationSyntax>().Where(m => operations.Contains(m.Identifier.ValueText)).Select(m =>
+            m.ToString().Replace("Port.LifeReasonMidRunWait", "EtgMultiplayerPlugin.LifeReasonMidRunWait"));
+        return core.ToString()+"\ninternal sealed class MidRunJoinFlow {\n"+owner+"\n"+flowAlias+"\n"+wait+"\n"+view+"\n"+
+            string.Join("\n",projected)+"\n}\n";
+    }
+    static string FixturePorts(string code) {
+        return code.Replace("(Port port, ", "(").Replace("(Port port)", "()")
+            .Replace("port.Connected", "(TransportReady && HasManualPeer && link == LinkState.Connected)")
+            .Replace("port.LoadingClientFloor", "(clientLoadingFloor != null)")
+            .Replace("port.ExplicitFloorPending", "(!ExplicitFloorRecoveryReady() && !ClientFloorEstablished())")
+            .Replace("port.RecoveryPending", "(clientRecoveryRequired || clientHostResumeRequired)")
+            .Replace("port.IsClient", "IsClient").Replace("port.SessionStarted", "sessionStarted")
+            .Replace("port.LocalSlot", "mySlot").Replace("port.LocalFloor", "myFloor")
+            .Replace("port.CurrentFloor", "currentFloorDescriptor").Replace("port.FollowedFloor", "lastFollowedFloor")
+            .Replace("port.LocalDowned", "localDowned").Replace("port.LocalVitalsReady", "LocalVitalsReady")
+            .Replace("port.Peers", "remotePlayers").Replace("port.Rooms", "networkRooms")
+            .Replace("Port.RoomKey", "NetworkRoomKey").Replace("Port.LifeReasonMidRunWait", "LifeReasonMidRunWait")
+            .Replace("port.InvalidateDummyRoomFrame", "enemyReplicaAdmission.InvalidateDummyRoomFrame").Replace("port.LogBoth", "LogBoth");
+    }
     public static string Project() {
-        Need(owner != null && core != null && methods.Count == 6 && enums.Count == 2, "incomplete production projection");
+        Need(owner != null && flowAlias != null && hostAlias != null && hostFlow != null && core != null && methods.Count == 6 && enums.Count == 2, "incomplete production projection");
         var fields = core.Members.OfType<FieldDeclarationSyntax>().Select(Flat);
         Need(fields.OrderBy(s=>s).SequenceEqual(new[]{"privatebool"+Pending+";", "privateint"+Floor+";"}.OrderBy(s=>s)), "storage is not two private instance scalars");
         foreach (var m in core.Members.OfType<MethodDeclarationSyntax>())
@@ -114,14 +155,14 @@ public static class W1003Audit
         Need(di > 0 && di+1 < ds.Count && Flat(ds[di-1])=="ResetBlankBossCapForNewFloor(myFloor);" && Flat(ds[di+1])=="BeginClientFloorWait(floor);", "descriptor publication point");
         var ghost = Call("ApplyHostDirectedGhostWait","RetirePending");
         var gb = (BlockSyntax)ghost.Parent; int gi = gb.Statements.IndexOf(ghost);
-        Need(gi > 0 && gi+1 < gb.Statements.Count && Flat(gb.Statements[gi-1])=="midRunGhostWait.BeginHostDirectedWait();"
-            && Flat(gb.Statements[gi+1])=="ProtectCoopPlayer(player);", "ghost takeover order");
+        Need(gi > 0 && gi+1 < gb.Statements.Count && Flat(gb.Statements[gi-1])=="BeginHostDirectedWait();"
+            && Flat(gb.Statements[gi+1])=="port.ProtectCoopPlayer(player);", "ghost takeover order");
         var guard = (IfStatementSyntax)gb.Parent;
-        return string.Join("\n", new[]{ghostFlag.ToString(), owner.ToString(), string.Join("\n",enums),
+        return string.Join("\n", new[]{ghostFlag.ToString(), hostFlow.ToString(), hostAlias.ToString(), string.Join("\n",enums),
             "void OnReset(){"+reset+"}", "void OnDescriptor(FloorDescriptor floor, bool newSession){"+descriptor+"}",
             "void OnWelcome(){"+welcome+"}",
-            "void OnGhost(CoopLife life){if("+guard.Condition+"){"+gb.Statements[gi-1]+ghost.ToString()+"}}",
-            methods["TickClientHotJoinAutoWarp"].ToString(), methods["ComputeClientGameplayReadiness"].ToString()});
+            "void OnGhost(CoopLife life){if("+FixturePorts(guard.Condition.ToString())+"){midRunGhostWait."+gb.Statements[gi-1]+ghost.ToString()+"}}",
+            FixturePorts(methods["TickClientHotJoinAutoWarp"].ToString()), FixturePorts(methods["ComputeClientGameplayReadiness"].ToString())});
     }
 }
 '@
@@ -155,8 +196,8 @@ public sealed class EtgMultiplayerPlugin
     // Only gameplay dependencies are stand-ins. The core, its per-plugin field, tick and
     // readiness methods, descriptor/welcome branches and ghost/reset commands above are real.
     internal sealed class FloorDescriptor { public int generation; public byte lobbyMembers; public bool restart, resume; }
-    const int LifeReasonMidRunWait = 3;
-    sealed class CoopLife { public bool downed; public int reason, anchorFloor; }
+    internal const int LifeReasonMidRunWait = 3;
+    sealed class CoopLife { public bool downed; public byte reason; public int anchorFloor; }
     sealed class Area { public int basePosition = 9; }
     sealed class RoomHandler {
         public enum ActiveEnemyType { RoomClear }
@@ -247,7 +288,7 @@ public sealed class EtgMultiplayerPlugin
         p.OnWelcome();p.State(false,0,"welcomed starting member resets both");
         foreach(int flags in Range(16)){
             p.Arm(4);p.myFloor=4;p.midRunGhostWait.EndWait();p.localDowned=(flags&1)!=0;
-            p.OnGhost(new CoopLife{downed=(flags&2)!=0,reason=(flags&4)!=0?LifeReasonMidRunWait:0,anchorFloor=(flags&8)!=0?4:5});
+            p.OnGhost(new CoopLife{downed=(flags&2)!=0,reason=(byte)((flags&4)!=0?LifeReasonMidRunWait:0),anchorFloor=(flags&8)!=0?4:5});
             bool take=flags==14;
             p.State(!take,4,"ghost guard flags="+flags); Check(p.localMidRunGhostWaiting==take,"ghost takeover paired");
             ghostRows++;

@@ -33,54 +33,66 @@ function Scan([string]$s,[string]$path){
         $p=$t.Parent
         $method=@($p.AncestorsAndSelf() | Where-Object {$_ -is [MethodDeclarationSyntax]} | Select-Object -First 1)
         $methodName=if($method.Count){$method[0].Identifier.ValueText}else{''}
+        $pr=@($p.AncestorsAndSelf() | Where-Object {$_ -is [PropertyDeclarationSyntax]} | Select-Object -First 1)
+        $bridge=if($path -ceq $n -and $pr.Count -eq 1 -and $pr[0].Parent.Identifier.ValueText -ceq 'CorpsePort'){Flat $pr[0]}else{''}
         if($id -ceq 'completedCorpseClaimBindings'){
             $cl=@($p.AncestorsAndSelf() | Where-Object {$_ -is [ClassDeclarationSyntax]} | Select-Object -First 1)
-            if($path -cne $c -or $cl[0].Identifier.ValueText -cne 'CorpseClaimBindingCounterCore'){throw "forbidden raw write/read/ref/out $path"}
+            if($path -cne $n -or $cl[0].Identifier.ValueText -cne 'CorpseClaimBindingCounterCore'){throw "forbidden raw write/read/ref/out $path"}
         }elseif($id -ceq 'corpseClaimsBound'){
-            if($path -cne $c -or !($p -is [PropertyDeclarationSyntax] -or ($methodName -ceq 'DescribeCorpseSync' -and $p.Parent -is [BinaryExpressionSyntax] -and $p.Parent.OperatorToken.Text -ceq '+'))){throw "forbidden legacy write/read/ref/out $path"}
+            if($bridge -ceq 'internallongcorpseClaimsBound{get{returnowner.corpseClaimsBound;}}'){ }
+            elseif($path -ceq $n -and $p -is [PropertyDeclarationSyntax] -and $p.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'){ }
+            elseif($path -ceq $c -and $methodName -ceq 'DescribeCorpseSync' -and $p.Parent -is [MemberAccessExpressionSyntax] -and (Flat $p.Parent) -ceq 'port.corpseClaimsBound' -and $p.Parent.Parent -is [BinaryExpressionSyntax] -and $p.Parent.Parent.OperatorToken.Text -ceq '+'){ }
+            else{throw "forbidden legacy write/read/ref/out $path"}
         }elseif($id -ceq 'corpseClaimBindingCounter'){
-            if($p -is [VariableDeclaratorSyntax] -and $path -ceq $c){ }
-            elseif($p.Parent -is [MemberAccessExpressionSyntax] -and $p.Parent.ToString() -ceq 'corpseClaimBindingCounter.Bound' -and $path -ceq $c -and $p.Parent.Parent -is [ReturnStatementSyntax]){ }
-            elseif($p.Parent -is [MemberAccessExpressionSyntax] -and $p.Parent.ToString() -ceq 'corpseClaimBindingCounter.RecordSuccessfulBinding' -and $p.Parent.Parent.Parent -is [ExpressionStatementSyntax] -and (($path -ceq $c -and $methodName -ceq 'TickCorpseSync') -or ($path -ceq $n -and $methodName -ceq 'BindNativeCorpse'))){ }
+            if($bridge -ceq 'internalCorpseClaimBindingCounterCorecorpseClaimBindingCounter{get{returnowner.corpseClaimBindingCounter;}}'){ }
+            elseif($p -is [VariableDeclaratorSyntax] -and $path -ceq $n){ }
+            elseif($p.Parent -is [MemberAccessExpressionSyntax] -and $p.Parent.ToString() -ceq 'corpseClaimBindingCounter.Bound' -and $path -ceq $n -and $p.Parent.Parent -is [ReturnStatementSyntax]){ }
+            elseif($p.Parent -is [MemberAccessExpressionSyntax] -and (($path -ceq $c -and $methodName -ceq 'TickCorpseSync' -and $p.Parent.Parent -is [MemberAccessExpressionSyntax] -and (Flat $p.Parent.Parent) -ceq 'port.corpseClaimBindingCounter.RecordSuccessfulBinding' -and $p.Parent.Parent.Parent.Parent -is [ExpressionStatementSyntax]) -or ($path -ceq $n -and $methodName -ceq 'BindNativeCorpse' -and (Flat $p.Parent) -ceq 'corpseClaimBindingCounter.RecordSuccessfulBinding' -and $p.Parent.Parent.Parent -is [ExpressionStatementSyntax]))){ }
             else{throw "forbidden owner escape/write/use $path"}
-        }elseif($path -cne $c){throw "forbidden counter type $path"}
+        }elseif($path -cne $n){throw "forbidden counter type $path"}
         $hits[$id]=1+$hits[$id]
     }
 }
 $files=@(Get-ChildItem -LiteralPath $root -Recurse -File -Filter '*.cs')
 foreach($f in $files){Scan ([IO.File]::ReadAllText($f.FullName)) ([IO.Path]::GetRelativePath($root,$f.FullName).Replace('\','/'))}
-$want=@{completedCorpseClaimBindings=3;corpseClaimsBound=2;corpseClaimBindingCounter=4;CorpseClaimBindingCounterCore=3}
+$want=@{completedCorpseClaimBindings=3;corpseClaimsBound=4;corpseClaimBindingCounter=6;CorpseClaimBindingCounterCore=4}
 foreach($k in $want.Keys){Need ($hits[$k] -eq $want[$k]) "unexpected $k uses: $($hits[$k])"}
 $neg=0
 foreach($sample in 'this.completedCorpseClaimBindings++;','F(ref corpseClaimsBound);','F(out corpseClaimBindingCounter);','corpseClaimBindingCounter.RecordSuccessfulBinding();'){
     try{Scan ("class Bad { void M(){"+$sample+"} }") 'Elsewhere/Bad.cs'}catch{if($_.Exception.Message -notlike 'forbidden outside access*'){throw};$neg++;continue}
     throw "missed negative: $sample"
 }
-$cp=$nodes[$c];$np=$nodes[$n];$core=Member $cp CorpseClaimBindingCounterCore
-$owner=@($cp.Members | Where-Object {$_ -is [FieldDeclarationSyntax] -and $_.Declaration.Type.ToString() -ceq 'CorpseClaimBindingCounterCore'})
-$facade=Member $cp corpseClaimsBound
+$cp=$nodes[$c];$np=$nodes[$n];$core=Member $np CorpseClaimBindingCounterCore
+$owner=@($np.Members | Where-Object {$_ -is [FieldDeclarationSyntax] -and $_.Declaration.Type.ToString() -ceq 'CorpseClaimBindingCounterCore'})
+$facade=Member $np corpseClaimsBound
 Need ($owner.Count -eq 1 -and (Flat $owner[0]) -ceq 'privatereadonlyCorpseClaimBindingCounterCorecorpseClaimBindingCounter=newCorpseClaimBindingCounterCore();') 'owner not private readonly per-instance'
-Need ((Flat $core) -ceq 'privatesealedclassCorpseClaimBindingCounterCore{privatelongcompletedCorpseClaimBindings;publiclongBound{get{returncompletedCorpseClaimBindings;}}publicvoidRecordSuccessfulBinding(){completedCorpseClaimBindings++;}}') 'counter internals/default/single write'
+Need ((Flat $core) -ceq 'internalsealedclassCorpseClaimBindingCounterCore{privatelongcompletedCorpseClaimBindings;publiclongBound{get{returncompletedCorpseClaimBindings;}}publicvoidRecordSuccessfulBinding(){completedCorpseClaimBindings++;}}') 'counter internals/default/single write'
 Need ((Flat $facade) -ceq 'privatelongcorpseClaimsBound{get{returncorpseClaimBindingCounter.Bound;}}') 'old member not getter-only'
 $tick=Member $cp TickCorpseSync
-$scan=@($tick.Body.Statements | Where-Object {$_ -is [IfStatementSyntax] -and (Flat $_.Condition) -ceq 'corpseClaims.Count>0'})
+$scan=@($tick.Body.Statements | Where-Object {$_ -is [IfStatementSyntax] -and (Flat $_.Condition) -ceq 'port.corpseClaims.Count>0'})
 Need ($scan.Count -eq 1) 'claim scan not found'
 $scanShape='if(corpseClaims.Count>0){for(intc=corpseClaims.Count-1;c>=0;c--){CorpseClaimclaim=corpseClaims[c];if(Time.unscaledTime>claim.expireAt){corpseClaims.RemoveAt(c);continue;}if(nativeCorpseOwners.ContainsKey(claim.entityId))continue;intindex=TakeCorpseCandidate(claim.at);if(index<0)continue;CorpseCandidatematch=corpseScan[index];corpseEntityByInstance[match.instance]=claim.entityId;corpseBoundObjects[match.instance]=match.body;corpseObjectByEntity[claim.entityId]=match.body;RegisterGullOutroSource(claim.entityId,match.body);corpseClaims.RemoveAt(c);corpseClaimBindingCounter.RecordSuccessfulBinding();}}'
-Need ((Flat $scan[0]) -ceq $scanShape) 'scan match guard/mappings/claim/increment order'
+$port=Member $np CorpsePort
+$nativeOwner=Member $port HasNativeOwner
+Need ((Flat $nativeOwner) -ceq 'internalboolHasNativeOwner(ushortid){returnowner.nativeCorpseOwners.ContainsKey(id);}') 'native reservation bridge'
+function Project($node){$node.ToFullString().Replace('port.','').Replace('EtgMultiplayerPlugin.','')}
+$scanFixture=(Project $scan[0]).Replace('HasNativeOwner(claim.entityId)','nativeCorpseOwners.ContainsKey(claim.entityId)')
+Need (((Flat $scan[0]).Replace('port.','').Replace('EtgMultiplayerPlugin.','').Replace('HasNativeOwner(claim.entityId)','nativeCorpseOwners.ContainsKey(claim.entityId)')) -ceq $scanShape) 'scan match guard/mappings/claim/increment order'
 $bind=Member $np BindNativeCorpse
 $bindingShape='intinstance=corpse.GetInstanceID();if(corpseEntityByInstance.ContainsKey(instance)||corpseObjectByEntity.ContainsKey(owner.entity))return;corpseEntityByInstance[instance]=owner.entity;corpseBoundObjects[instance]=corpse;corpseObjectByEntity[owner.entity]=corpse;boolgull=RegisterGullOutroSource(owner.entity,corpse);nativeCorpseOwners.Remove(owner.entity);for(inti=corpseClaims.Count-1;i>=0;i--)if(corpseClaims[i].entityId==owner.entity)corpseClaims.RemoveAt(i);corpseClaimBindingCounter.RecordSuccessfulBinding();'
 Need ((Flat $bind.Body).StartsWith('{'+$bindingShape+'if(++nativeCorpsesCaptured<=32)',[StringComparison]::Ordinal)) 'native duplicate/mappings/owner/claim/increment order'
 $fin=Member $np NativeCorpseDeathFinalizer
 Need ((Flat $fin).Contains('finally{nativeCorpseScope=__state!=null?__state.previous:null;}return__exception;')) 'native finally/exception identity'
 $reset=Member $cp ResetCorpseState
-$parts=@($core,$owner[0],$facade,$bind,$fin,$reset,(Member $np ResetNativeCorpseCapture),(Member $np NativeCorpseScope),(Member $cp CorpseClaim),(Member $cp CorpseCandidate)) | ForEach-Object {$_.ToFullString()}
+$parts=@($core,$owner[0],$facade,$bind,$fin,(Member $np ResetNativeCorpseCapture),(Member $np NativeCorpseScope),(Member $np CorpseClaim),(Member $np CorpseCandidate)) | ForEach-Object {$_.ToFullString()}
+$parts+=Project $reset
 $stub=@'
 using System;
 using System.Collections.Generic;
 public partial class EtgMultiplayerPlugin {
-    private struct Vector2 { public int pick; }
-    private sealed class GameObject { public int id; public int GetInstanceID(){return id;} public T GetComponent<T>() where T:class {return null;} }
-    private class DebrisObject {}
+    internal struct Vector2 { public int pick; }
+    internal sealed class GameObject { public int id; public int GetInstanceID(){return id;} public T GetComponent<T>() where T:class {return null;} }
+    internal class DebrisObject {}
     private static class Time { public static float unscaledTime=1; }
     private class NativeCorpseOwner { public ushort entity; }
     private static EtgMultiplayerPlugin Instance;
@@ -134,7 +146,7 @@ public partial class EtgMultiplayerPlugin {
     }
 '@
 $nl=[Environment]::NewLine
-$code=$stub+$nl+($parts -join $nl)+$nl+'private void Scan(){'+$scan[0].ToFullString()+'}}'
+$code=$stub+$nl+($parts -join $nl)+$nl+'private void Scan(){'+$scanFixture+'}}'
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/warn:0'
 $count=[EtgMultiplayerPlugin]::Verify()
 "PASS W9-08 src=$($files.Count) C#5 Roslyn; external writes/ref/out=0; owner=1 raw-long=1 Core writes=1 bind sites=2 diagnostic reads=1 negatives=$neg; projected C#5 checks=$count; two instances, scan/native maps, removal order, duplicates, miss, exceptions/finally and two resets covered."

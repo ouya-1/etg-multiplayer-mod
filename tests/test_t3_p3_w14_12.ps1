@@ -69,10 +69,33 @@ $adapters = ($kept + @('pickupHighlightController','PickupHighlights','CycleBloc
     'pickupHighlightSelection','pickupHighlightManual','TickPickupHighlight','TryGetSelectedPickupHighlight','NativePickupRoomsMatch') |
     ForEach-Object { (Named $plugin $_).ToString() }) -join [char]10
 $claims=(ReadNode (Source 'src/Gameplay/ItemsAndOther/Economy/EtgMultiplayerCurrencyClaims.cs')).Members[0]
-$panel=(ReadNode (Source "$ui/EtgMultiplayerDropInfoPanel.cs")).Members[0]
+$panel=(ReadNode (Source "$ui/EtgMultiplayerMinimapDockDrop.cs")).Members[0]
 $diag=(ReadNode (Source 'src/Diagnostics/EtgMultiplayerRoomVisibilityDiagnostics.cs')).Members[0]
-$readers = @((Named $claims 'PrivatePickupToShare').ToString(),(Named $claims 'PickupShareRoomMatch').ToString(),
-    (Named $panel 'DropInfoSelectionText').ToString(),(Named $diag 'LogBoth').ToString()) -join [char]10
+$sharingHost = (ReadNode (Source 'src/Gameplay/ItemsAndOther/Economy/EtgMultiplayerCoinAttract.cs')).Members[0]
+$shareForward = Named $sharingHost 'PrivatePickupToShare'
+if ((Tokens $shareForward.Body) -cne '{ return CurrencyClaims . PrivatePickupToShare < NetPickup , SharingPort > ( new SharingPort ( this ) ) ; }') {
+    throw 'Detached sharing selection port'
+}
+$sharePort = Named $sharingHost 'SharingPort'
+$availability = Named $sharePort 'CanUse'
+if ((Tokens $availability.Body) -cne '{ return global :: EtgMultiplayer . CurrencyClaimCoordinator . CanUsePickupSharing ( Host ) ; }') {
+    throw 'Detached sharing availability port'
+}
+$shareBody = (Named $claims 'PrivatePickupToShare').Body.ToString()
+# Close the production generic selector over the offline NetPickup and use the live row
+# facade. Availability and automatic nearest remain the same existing native doubles.
+$readers = @(
+    'private struct SharingPort {'
+    foreach($n in 'p','SharingPort','Manual','Selected','LocalOwner','Owner','Claimed','PendingClaim','Active','Position','Room') {
+        (Named $sharePort $n).ToString()
+    }
+    'public bool CanUse(){return p.CanUsePickupSharing();} }'
+    ('private NetPickup PrivatePickupToShare() { var p = new SharingPort(this); ' +
+        $shareBody.Substring(1).Replace('T entry;', 'NetPickup entry;').Replace('NearestPrivatePickup<T, P>(p)', 'NearestPrivatePickup()'))
+    (Named $sharingHost 'PickupShareRoomMatch').ToString()
+    (Named $panel 'DropInfoSelectionText').ToString()
+    (Named $diag 'LogBoth').ToString()
+) -join [char]10
 $units = @("$loot/EtgMultiplayerPickupSources.cs","$loot/EtgMultiplayerPickupHighlightScanCore.cs",
     "$loot/EtgMultiplayerSharing.cs",'src/Runtime/EtgPluginContext.cs') | ForEach-Object { Join-Path $repo $_ }
 $fixture = @'
@@ -206,7 +229,7 @@ public partial class EtgMultiplayerPlugin __BASES__ {
     readonly NetPickup automatic=new NetPickup(); bool usable=true;
     bool CanUsePickupSharing(){return usable;}
     NetPickup NearestPrivatePickup(){return automatic;}
-    bool PickupPresentationActive(NetPickup entry){return true;}
+    static bool PickupPresentationActive(NetPickup entry){return true;}
 
     static int checks;
     static void Check(bool ok,string label){if(!ok) throw new Exception(label);checks++;}

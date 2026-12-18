@@ -4,8 +4,8 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'tools/test_input_index.ps1')
-$files = 'src/World/EtgMultiplayerInteractableInfo.cs','src/Gameplay/ItemsAndOther/UI/EtgMultiplayerDropInfoPanel.cs',
-    'src/World/EtgMultiplayerNpcWikiData.cs','src/World/EtgMultiplayerShrineRules.cs'
+$files = 'src/World/EtgMultiplayerInteractableInfo.cs','src/Gameplay/ItemsAndOther/UI/EtgMultiplayerMinimapDockDrop.cs',
+    'src/World/EtgMultiplayerNpcWikiData.cs','src/World/EtgMultiplayerShrineRules.cs','src/Gameplay/ItemsAndOther/UI/EtgMultiplayerDropInfoPanel.cs'
 $index = New-TestInputIndex -SourceFiles @($files | ForEach-Object { Join-Path $root $_ })
 $trees = @($index.Compilation.SyntaxTrees)
 $domain = $trees[0].GetRoot().Members[0]
@@ -24,8 +24,16 @@ foreach ($statement in $draw.Body.Statements) {
 if (!$prefix[-1].Contains('if (!interactableInfo.Draw(this, scale, dropInfoNameStyle, dropInfoBadgeStyle, dropInfoBodyStyles))') -or
     $members.Count -ne 10) { throw 'Panel fallback/adapter not projected' }
 $need = 'interactableInfo dropInfoBodyStyles dropInfoNameStyle dropInfoBadgeStyle DropInfoPanelPad DropInfoPanelTopOffset DropInfoPanelMaxWidth DropInfoPanelGap DropInfoTransitionLogCap dropInfoMeasureContent dropInfoRectX dropInfoRectScale dropInfoScreenW'.Split(' ')
-$fields = @($panel.Members.Where({$_.Kind().ToString() -ceq 'FieldDeclaration' -and
-    @($_.Declaration.Variables.Identifier.ValueText | Where-Object {$_ -cin $need}).Count -gt 0}))
+$fields = @($panel.Members.Where({($_.Kind().ToString() -ceq 'FieldDeclaration' -and
+    @($_.Declaration.Variables.Identifier.ValueText | Where-Object {$_ -cin $need}).Count -gt 0) -or
+    ($_.Kind().ToString() -ceq 'PropertyDeclaration' -and $_.Identifier.ValueText -ceq 'dropInfoRectScale')}))
+$boundsOwner = $trees[4].GetRoot().Members[0].Members.Where({$_.Identifier.ValueText -ceq 'DropInfoPanelPresentation'})[0]
+$boundsMembers=@($boundsOwner.Members.Where({$_.Identifier.ValueText -ceq 'Bounds' -or
+    $_.Declaration.Variables.Identifier.ValueText -ccontains 'RectScale' -or
+    $_.Declaration.Variables.Identifier.ValueText -ccontains 'MaxWidth'}))
+if ($boundsMembers.Count -ne 3) { throw 'Missing actual bounds owner or state' }
+$boundsCode='internal sealed class DropInfoPanelPresentation {' + (($boundsMembers | ForEach-Object ToString) -join [char]10) + '}'
+
 if ($fields.Count -ne $need.Count) { throw 'Incomplete field projection' }
 $helpers = @('DropInfoPanelBounds','FitDropInfoMultiline','DropInfoLineHeight','DropInfoTextHeight','MeasureDropInfoWidth','RecordDropInfoRect' |
     ForEach-Object { $n = $_; $found = @($panel.Members.Where({$_.Identifier.ValueText -ceq $n}))
@@ -122,10 +130,10 @@ namespace EtgMultiplayer {
     struct ShrineMarkers {public ShrineKind kind;}
     static class ShrineRules {public static ShrineKind Classify(ShrineMarkers m){return m.kind;}}
 '@ + [char]10 + $kind.ToString() + [char]10 + '}' + [char]10 + $domain.ToString() + [char]10 +
-    $trees[2].GetRoot().Members[0].ToString() + [char]10 + @'
-namespace EtgMultiplayer {
+    $trees[2].GetRoot().Members[0].ToString() + [char]10 + 'namespace EtgMultiplayer { ' + $boundsCode + [char]10 + @'
     public class EtgMultiplayerPlugin : InteractableInfo.IView {
 '@ + [char]10 + ((@($fields) + @($members) + @($helpers) | ForEach-Object ToString) -join [char]10) + [char]10 + @'
+        readonly DropInfoPanelPresentation dropInfoPresentation=new DropInfoPanelPresentation();
         class RowState {public bool dropInfoVisible; public long dropInfoDisappearLogs;}
         RowState dropInfoState=new RowState(); object dropInfoRow;
         bool gate=true; float scale=1f,teamBottom; public int pickups;

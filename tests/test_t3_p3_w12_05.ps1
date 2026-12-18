@@ -2,7 +2,7 @@
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $s=[IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerEnemyBeamHold.cs'))
-$b=[IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerProjectileReflectionLeaseDiscovery.cs'))
+$b=[IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerProjectileTrapBridge.cs'))
 if ($s.Contains('partial class EtgMultiplayerPlugin') -or !$s.Contains('internal static class EnemyBeamHoldController') -or !$b.Contains('return enemyStates.ContainsKey(id);')) { throw 'beam binding' }
 Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
 $parse=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)

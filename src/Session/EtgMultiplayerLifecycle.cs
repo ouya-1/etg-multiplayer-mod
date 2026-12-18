@@ -2227,5 +2227,158 @@ namespace EtgMultiplayer
         }
 
         static partial void OnTeleportedPlayerReinitialized(SpeculativeRigidbody playerBody);
+
+        // Other menu partials retain their private types and call signatures.
+        private enum LobbyButtonKind
+        {
+            Primary = (int)EtgMultiplayer.LobbyChromePresentation.ButtonKind.Primary,
+            Secondary = (int)EtgMultiplayer.LobbyChromePresentation.ButtonKind.Secondary,
+            Danger = (int)EtgMultiplayer.LobbyChromePresentation.ButtonKind.Danger,
+            Quiet = (int)EtgMultiplayer.LobbyChromePresentation.ButtonKind.Quiet,
+            Tab = (int)EtgMultiplayer.LobbyChromePresentation.ButtonKind.Tab,
+            TabActive = (int)EtgMultiplayer.LobbyChromePresentation.ButtonKind.TabActive,
+            Selected = (int)EtgMultiplayer.LobbyChromePresentation.ButtonKind.Selected,
+            Row = (int)EtgMultiplayer.LobbyChromePresentation.ButtonKind.Row
+        }
+        private enum LobbyCheckState
+        {
+            Unchecked = (int)EtgMultiplayer.LobbyChromePresentation.CheckState.Unchecked,
+            Checked = (int)EtgMultiplayer.LobbyChromePresentation.CheckState.Checked,
+            Pending = (int)EtgMultiplayer.LobbyChromePresentation.CheckState.Pending
+        }
+        private sealed class LobbyFrame : EtgMultiplayer.LobbyChromePresentation.Frame
+        {
+            internal LobbyFrame(dfPanel parent, string name, UnityEngine.Color32 edge, UnityEngine.Color32 fill, bool rivets)
+                : base(parent, name, edge, fill, rivets) { }
+        }
+
+        private EtgMultiplayer.LobbyChromePresentation lobbyChrome
+        {
+            get { return browserControls.Chrome(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyChromePort(this)); }
+        }
+        private dfTextureSprite menuHeaderRule { get { return lobbyChrome.HeaderRule; } }
+        private dfTextureSprite menuSearchRing { get { return lobbyChrome.SearchRing; } }
+        private LobbyFrame menuListFrame { get { return (LobbyFrame)lobbyChrome.ListFrame; } }
+        private LobbyFrame menuDetailFrame { get { return (LobbyFrame)lobbyChrome.DetailFrame; } }
+        private dfTextureSprite menuDivider { get { return lobbyChrome.Divider; } }
+        private dfTextureSprite menuGate { get { return lobbyChrome.Gate; } }
+        private dfLabel menuFieldTitle { get { return lobbyChrome.FieldTitle; } }
+        private dfLabel menuVisibilityTitle { get { return lobbyChrome.VisibilityTitle; } }
+        private dfLabel menuGateCaption { get { return lobbyChrome.GateCaption; } }
+        private static UnityEngine.Color32 LobbyInk { get { return EtgMultiplayer.LobbyChromePresentation.LobbyInk; } }
+        private static UnityEngine.Color32 LobbyMuted { get { return EtgMultiplayer.LobbyChromePresentation.LobbyMuted; } }
+        private static UnityEngine.Color32 LobbyGreen { get { return EtgMultiplayer.LobbyChromePresentation.LobbyGreen; } }
+        private static UnityEngine.Color32 LobbyCoral { get { return EtgMultiplayer.LobbyChromePresentation.LobbyCoral; } }
+        private static UnityEngine.Color32 LobbySky { get { return EtgMultiplayer.LobbyChromePresentation.LobbySky; } }
+
+        private static LobbyFrame LobbyMakeFrame(dfPanel parent, string name, UnityEngine.Color32 edge, UnityEngine.Color32 fill, bool rivets)
+        { return new LobbyFrame(parent, name, edge, fill, rivets); }
+        private static void LobbyPlace(dfControl control, float x, float y, float w, float h, float s)
+        { EtgMultiplayer.LobbyChromePresentation.LobbyPlace(control, x, y, w, h, s); }
+        private static float LobbyLine(float s)
+        { return EtgMultiplayer.LobbyChromePresentation.LobbyLine(s); }
+        private static void LobbyPlaceRaw(dfControl control, float x, float y, float w, float h)
+        { EtgMultiplayer.LobbyChromePresentation.LobbyPlaceRaw(control, x, y, w, h); }
+        private static void LobbyPlaceFrame(LobbyFrame frame, float x, float y, float w, float h, float s)
+        { EtgMultiplayer.LobbyChromePresentation.LobbyPlaceFrame(frame, x, y, w, h, s); }
+        private static void LobbyShowFrame(LobbyFrame frame, bool visible)
+        { EtgMultiplayer.LobbyChromePresentation.LobbyShowFrame(frame, visible); }
+        private static void LobbyFrameColors(LobbyFrame frame, UnityEngine.Color32 edge, UnityEngine.Color32 fill)
+        { EtgMultiplayer.LobbyChromePresentation.LobbyFrameColors(frame, edge, fill); }
+        private static void LobbySyncRing(dfTextureSprite ring, dfControl box, float s)
+        { EtgMultiplayer.LobbyChromePresentation.LobbySyncRing(ring, box, s); }
+        private static void LobbyLabelMetrics(dfLabel label, float pixels)
+        { EtgMultiplayer.LobbyChromePresentation.LobbyLabelMetrics(label, pixels); }
+        private static float LobbyPixelsPerUnit(dfControl control)
+        { return EtgMultiplayer.LobbyChromePresentation.LobbyPixelsPerUnit(control); }
+        private static void LobbyLabelStyle(dfLabel label, float pixels)
+        { EtgMultiplayer.LobbyChromePresentation.LobbyLabelStyle(label, pixels); }
+        private static void LobbyHeading(dfLabel label, float pixels)
+        { EtgMultiplayer.LobbyChromePresentation.LobbyHeading(label, pixels); }
+        private static string FitLobbyLabel(dfLabel label, string value)
+        { return EtgMultiplayer.LobbyChromePresentation.FitLobbyLabel(label, value); }
+        private static void LobbyButtonStyle(dfButton button, dfAtlas atlas, string fill, LobbyButtonKind kind)
+        { EtgMultiplayer.LobbyChromePresentation.LobbyButtonStyle(button, atlas, fill, (EtgMultiplayer.LobbyChromePresentation.ButtonKind)kind); }
+        private static void LobbyInputStyle(dfTextbox box)
+        { EtgMultiplayer.LobbyChromePresentation.LobbyInputStyle(box); }
+        private static dfTextureSprite LobbyImage(dfPanel parent, string name, UnityEngine.Texture texture, UnityEngine.Color color)
+        { return EtgMultiplayer.LobbyChromePresentation.LobbyImage(parent, name, texture, color); }
+        private void SetLobbyCheck(dfButton button, LobbyCheckState state, string caption, bool enabled)
+        { lobbyChrome.SetLobbyCheck(button, (EtgMultiplayer.LobbyChromePresentation.CheckState)state, caption, enabled); }
+        private void SetLobbySegment(dfButton button, bool active, string caption, bool enabled, bool tab)
+        { lobbyChrome.SetLobbySegment(button, active, caption, enabled, tab); }
+        private void SetVisibilitySegments(bool enabled)
+        { lobbyChrome.SetVisibilitySegments(enabled); }
+        private void LobbyActionStyle(dfButton button, LobbyButtonKind kind, string sprite = null, bool browser = false, bool iconOnly = false)
+        { lobbyChrome.LobbyActionStyle(button, (EtgMultiplayer.LobbyChromePresentation.ButtonKind)kind, sprite, browser, iconOnly); }
+        private void LayoutMenuPresentation()
+        { lobbyChrome.LayoutMenuPresentation(); }
+
+        // Read only the widgets and session facts used by the chrome. The menu retains their ownership.
+        internal struct LobbyChromePort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal LobbyChromePort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+
+            internal dfPanel Menu { get { return owner.networkMenu; } }
+            internal dfLabel Title { get { return owner.networkMenuTitle; } }
+            internal dfLabel Status { get { return owner.networkMenuStatus; } }
+            internal dfLabel AddressLabel { get { return owner.networkAddressLabel; } }
+            internal dfTextbox Address { get { return owner.networkAddressInput; } }
+            internal dfTextbox RoomName { get { return owner.networkSteamRoomNameInput; } }
+            internal dfLabel SteamStatus { get { return owner.networkSteamStatus; } }
+            internal dfButton Public { get { return owner.networkSteamPublicButton; } }
+            internal dfButton Friends { get { return owner.networkSteamFriendsButton; } }
+            internal dfButton Back { get { return owner.networkBackButton; } }
+            internal dfButton BrowserJoin { get { return owner.browserJoin; } }
+            internal dfButton Start { get { return owner.networkSteamStartButton; } }
+            internal dfButton Create { get { return owner.networkSteamCreateButton; } }
+            internal dfButton Host { get { return owner.networkHostButton; } }
+            internal dfButton Connect { get { return owner.networkConnectButton; } }
+            internal dfButton MidRunJoin { get { return owner.networkMidRunJoinButton; } }
+            internal dfButton Join { get { return owner.networkJoinButton; } }
+            internal dfButton Reconnect { get { return owner.networkReconnectButton; } }
+            internal dfButton ContinueHost { get { return owner.networkContinueHostButton; } }
+            internal dfButton SteamHost { get { return owner.networkSteamHostButton; } }
+            internal dfButton SteamJoin { get { return owner.networkSteamJoinButton; } }
+            internal dfButton Browse { get { return owner.networkSteamBrowseButton; } }
+
+            internal bool IsConnecting { get { return owner.networkMenuView == NetworkMenuView.Connecting; } }
+            internal bool IsJoin { get { return owner.networkMenuView == NetworkMenuView.Join; } }
+            internal bool IsCreate { get { return owner.networkMenuView == NetworkMenuView.SteamCreate; } }
+            internal bool IsChoose { get { return owner.networkMenuView == NetworkMenuView.Choose; } }
+            internal bool IsBrowser { get { return owner.networkMenuView == NetworkMenuView.SteamBrowser; } }
+            internal bool IsBoard { get { return owner.networkMenuView == NetworkMenuView.Steam && owner.TeamRoomOpen(); } }
+            internal string LinkProblem { get { return !owner.HasManualPeer && !owner.hosting && !owner.steamJoining ? owner.linkError : null; } }
+            internal bool SteamAvailable { get { return owner.steamLobby != null && owner.steamLobby.SteamEntryAvailable; } }
+            internal bool CreatingLobby { get { return owner.steamLobby != null && owner.steamLobby.Phase == SteamLobbyPhase.CreatingLobby; } }
+            internal bool NeedsRepair { get { return owner.steamAvailabilityReason == SteamGameBridge.InstallFailure; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal bool HasSteamLobby { get { return owner.SteamHasLobby; } }
+            internal bool UsesUdp { get { return owner.UsesUdpTransport; } }
+            internal bool FriendDirectory { get { return owner.directoryFriends; } }
+            internal bool AllowsMidRunJoin { get { return owner.allowMidRunJoin; } }
+            internal bool Sockets { get { return EtgMultiplayer.EtgMultiplayerPlugin.SelectedSteamBackendKind() == SteamBackendKind.Sockets; } }
+            internal SteamRoomVisibility Visibility { get { return owner.steamRoomVisibility; } }
+            internal float BadgeWidth { get { return owner.versionBadgeTailState.Width; } }
+            internal void SetBadgeSlot(UnityEngine.Rect slot) { owner.versionBadgeTailState.LobbySlot = slot; }
+
+            internal EtgMultiplayer.LobbyChromePresentation.Frame RuleCard { get { return owner.ruleCard; } }
+            // All menu frame handles that cross back into the private facade come from this factory.
+            internal EtgMultiplayer.LobbyChromePresentation.Frame Frame(string name, UnityEngine.Color32 edge, UnityEngine.Color32 fill, bool rivets)
+            { return LobbyMakeFrame(Menu, name, edge, fill, rivets); }
+            internal dfLabel Label(string name) { return owner.CreateNetworkMenuLabel(name); }
+            internal dfButton CreateDirectTab(string name) { return owner.CreateChromeNavigationButton(name, NetworkMenuView.Choose); }
+            internal dfButton CreateRoomIdButton(string name) { return owner.CreateChromeNavigationButton(name, NetworkMenuView.Join); }
+            internal UnityEngine.Texture2D Sprite(string name, bool browser) { return owner.LobbySprite(name, browser); }
+            internal string Text(string english, string chinese) { return MenuText(english, chinese); }
+            internal float Scale(UnityEngine.Vector2 screen) { return PanelLayoutScale(screen); }
+            internal void LayoutBrowser(LobbyLayout page, float right, UnityEngine.Vector2 screen, float s) { owner.LayoutBrowser(page, right, screen, s); }
+            internal void UpdateBrowser() { owner.UpdateBrowser(); }
+            internal void LayoutBoard(LobbyLayout page, float right, UnityEngine.Vector2 screen, float s) { owner.LayoutSteamBoard(page, right, screen, s); }
+            internal void MatchLayer(dfControl menu) { owner.MatchMenuLayer(menu); }
+        }
+        private dfButton CreateChromeNavigationButton(string name, NetworkMenuView view)
+        { return CreateNetworkMenuButton(name, delegate { SetNetworkMenuView(view); }); }
     }
 }

@@ -34,7 +34,8 @@ $wire = Source 'src/Networking/EtgMultiplayerProtocol.cs'
 $rev = Decl $wire 'public const byte Revision = \d+;'
 $flag = Decl $wire 'internal const byte BirthMemberPacket = [\w]+;'
 $magic = Decl (Source 'src/Runtime/EtgMultiplayerMod.cs') 'private const uint Magic = [\w]+;'
-$revisionBinding = Decl (Source 'src/Session/EtgMultiplayerIdentity.cs') 'private const byte ProtocolRevision = WireProtocol.Revision;'
+$identityRevision = Decl (Source 'src/Session/EtgMultiplayerIdentity.cs') 'internal const byte ProtocolRevision = WireProtocol\.Revision;'
+$revisionBinding = Decl (Source 'src/Session/EtgMultiplayerSessionAuthorityAccess.cs') 'private const byte ProtocolRevision = EtgMultiplayer\.ParticipantIdentityFlow\.ProtocolRevision;'
 $projection = @"
 using System;
 using System.Collections.Generic;
@@ -44,6 +45,7 @@ namespace EtgMultiplayer {
 $($stateRows -join [Environment]::NewLine)
  }
  internal static class WireProtocol { $rev }
+ internal sealed class ParticipantIdentityFlow { $identityRevision }
  internal static class ShotRecordLayout { $flag }
  public partial class EtgMultiplayerPlugin {
  $magic $revisionBinding

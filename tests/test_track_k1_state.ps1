@@ -63,7 +63,7 @@ foreach ($name in $cases.Keys) {
     if ($LASTEXITCODE) { throw "Cannot read $baseline $file" }
     $source = [IO.File]::ReadAllText((Resolve-CurrentSource "EtgMultiplayer$name.cs")).Replace("`r", '')
     if ($name -ceq 'EnemyBeamHold') {
-        $binding = [IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerProjectileReflectionLeaseDiscovery.cs')).Replace("`r",'')
+        $binding = [IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerProjectileTrapBridge.cs')).Replace("`r",'')
         $source = $source.Replace('internal static void TickEnemyBeamHolds(EtgMultiplayerPlugin ctx, ','private void TickEnemyBeamHolds(')
         $source = $source.Replace('internal static void NoteRemoteProjectile(EtgMultiplayerPlugin ctx, ','private void NoteRemoteProjectile(')
         $source = $source.Replace('internal static void ClearEnemyBeamHolds(EtgMultiplayerPlugin ctx, ','private void ClearEnemyBeamHolds(')
@@ -111,12 +111,12 @@ foreach ($name in $cases.Keys) {
         $source = $source.Replace('ctx.TryEnrollEnemyBeamHolds();','TryEnrollEnemyBeamHolds();')
         Assert-K1 ($binding.Contains('private static bool SampleEnemyBeamHoldActive(EnemyState state)
         {
-            return EnemyBeamHoldController.SampleEnemyBeamHoldActive(state.guid, state.actor, ref state.hostBeamHoldShooters);
+            return EtgMultiplayer.EnemyBeamHoldController.SampleEnemyBeamHoldActive(state.guid, state.actor, ref state.hostBeamHoldShooters);
         }
 
-        private void TickEnemyBeamHolds(float dt) { EnemyBeamHoldController.TickEnemyBeamHolds(this, dt); }
-        private void NoteRemoteProjectile(NetworkProjectile state, Projectile prefab) { EnemyBeamHoldController.NoteRemoteProjectile(this, state, prefab); }
-        private void ClearEnemyBeamHolds() { EnemyBeamHoldController.ClearEnemyBeamHolds(this); }
+        private void TickEnemyBeamHolds(float dt) { EtgMultiplayer.EnemyBeamHoldController.TickEnemyBeamHolds(this, dt); }
+        private void NoteRemoteProjectile(NetworkProjectile state, Projectile prefab) { EtgMultiplayer.EnemyBeamHoldController.NoteRemoteProjectile(this, state, prefab); }
+        private void ClearEnemyBeamHolds() { EtgMultiplayer.EnemyBeamHoldController.ClearEnemyBeamHolds(this); }
 
         internal bool BeamHoldClient { get { return IsClient; } }
         internal long BeamHoldUtc { get { return DateTime.UtcNow.Ticks; } }
@@ -132,12 +132,12 @@ foreach ($name in $cases.Keys) {
         internal void BeamHoldLog(string line) { LogBoth(line); }')) 'Beam forwarding, enemy identity, clock and freshness binding changed'
         $m = [regex]::Match($binding,'(?ms)^        // \[BEAM-HOLD-OWNER\]\n(.*?)\n        // \[/BEAM-HOLD-OWNER\]'); Assert-K1 $m.Success 'BEAM-HOLD-OWNER binding'; $body = $m.Groups[1].Value
         $body = $body.Replace('internal sealed class','private sealed class')
-        $body = $body.Replace('EnemyBeamHoldController.EnemyBeamHoldMaxViews','EnemyBeamHoldMaxViews')
+        $body = $body.Replace('EtgMultiplayer.EnemyBeamHoldController.EnemyBeamHoldMaxViews','EnemyBeamHoldMaxViews')
         $source = $source.Replace('        // [BEAM-HOLD-OWNER]',$body)
         $m = [regex]::Match($binding,'(?ms)^        // \[BEAM-HOLD-ENROLL\]\n(.*?)\n        // \[/BEAM-HOLD-ENROLL\]'); Assert-K1 $m.Success 'BEAM-HOLD-ENROLL binding'; $body = $m.Groups[1].Value
         $body = $body.Replace('internal void','private void')
-        $body = $body.Replace('EnemyBeamHoldController.EnemyBeamHoldGuid','EnemyBeamHoldGuid')
-        $body = $body.Replace('EnemyBeamHoldController.TryEnrollEnemyBeamHold(this, pair.Key, state.actor);','TryEnrollEnemyBeamHold(pair.Key, state);')
+        $body = $body.Replace('EtgMultiplayer.EnemyBeamHoldController.EnemyBeamHoldGuid','EnemyBeamHoldGuid')
+        $body = $body.Replace('EtgMultiplayer.EnemyBeamHoldController.TryEnrollEnemyBeamHold(this, pair.Key, state.actor);','TryEnrollEnemyBeamHold(pair.Key, state);')
         $source = $source.Replace('        // [BEAM-HOLD-ENROLL]',$body)
     }
     # L3 already replaced three retained fields before M4's baseline.

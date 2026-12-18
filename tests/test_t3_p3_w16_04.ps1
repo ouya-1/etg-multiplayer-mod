@@ -67,10 +67,12 @@ function PluginPart([string]$body) {
         $lf + $body + $lf + '} }'
 }
 $foyer = TypeNode (Parse (Unit 'Gameplay/ItemsAndOther/Traversal/EtgMultiplayerFoyerLobby.cs')) 'EtgMultiplayerPlugin'
-$runtime = TypeNode (Parse (Unit 'Runtime/EtgMultiplayerMod.cs')) 'EtgMultiplayerPlugin'
+$runtime = @((Parse (Unit 'Runtime/EtgMultiplayerMod.cs')).Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $_.Modifiers.ToString() -ceq 'public sealed partial' })
+if ($runtime.Count -ne 1) { throw 'Expected one main runtime plugin declaration' }
+$runtime = $runtime[0]
 $session = TypeNode (Parse (Unit 'Session/EtgMultiplayerSession.cs')) 'EtgMultiplayerPlugin'
 $menu = TypeNode (Parse (Unit 'Gameplay/ItemsAndOther/UI/EtgMultiplayerMenu.cs')) 'EtgMultiplayerPlugin'
-$identity = TypeNode (Parse (Unit 'Session/EtgMultiplayerIdentity.cs')) 'EtgMultiplayerPlugin'
+$identity = TypeNode (Parse (Unit 'Session/EtgMultiplayerIdentity.cs')) 'ParticipantIdentityFlow'
 # Project the unchanged permission byte and the two real client guards, not a reimplementation.
 $txGrant = @((Member $identity 'BuildSlotAssignment').Body.Statements | Where-Object {
     $_.ToString().StartsWith('packet[44] =',[StringComparison]::Ordinal)
@@ -193,7 +195,13 @@ namespace EtgMultiplayer {
         private void SetNativeMenuButtonsVisible(bool visible){log.Add("buttons:"+visible);}
         private void SetNetworkMenuView(NetworkMenuView mode){view=mode;log.Add("view:"+mode);}
         private void EnterFoyerFromNetworkMenu(){log.Add("enter:"+rosterAnnouncements.TryBeginAnnouncement(0,true));}
+        private struct ParticipantIdentityPort {
+            private readonly EtgMultiplayerPlugin owner;
+            internal ParticipantIdentityPort(EtgMultiplayerPlugin owner){this.owner=owner;}
+            internal bool teamEntryCommitted {get{return owner.teamEntryCommitted;}}
+        }
         private byte[] BuildSlotAssignment(Peer p) {
+            ParticipantIdentityPort port=new ParticipantIdentityPort(this);
             byte[] packet=new byte[45];packet[0]=0xA1;packet[1]=(byte)p.assignedSlot;
             /*TX_NODES*/
             return packet;

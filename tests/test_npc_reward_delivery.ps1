@@ -138,6 +138,9 @@ try {
     $ledger = Write-Generated 'ledger.cs' (Read-Product 'NpcTradeLedger.cs')
     $fixtureText = [IO.File]::ReadAllText($result.fixture)
     $storage = if ((Read-Product 'EtgMultiplayerNpcTradeStorage.cs').Contains('internal static class NpcTradeStorageFlow')) { 'EtgMultiplayerNpcTradeDelivery.cs' } else { 'EtgMultiplayerNpcTradeStorage.cs' }
+    $deliveryOwner = 'EtgMultiplayerNpcTradeDelivery.cs'
+    $liftedDelivery = (Read-Product $deliveryOwner).Contains('internal sealed class NpcTradeDeliveryCoordinator') -and !(Read-Product $deliveryOwner).Contains('public partial class EtgMultiplayerPlugin')
+    if ($liftedDelivery) { $deliveryOwner = 'EtgMultiplayerNpcGunPayment.cs'; $storage = $deliveryOwner }
     $managedJournal = $files.ContainsKey('EtgMultiplayerNpcTradeJournalManager.cs')
     $journalFile = 'EtgMultiplayerNpcTradeJournalManager.cs'
     $resumeOwner = if ((Read-Product 'EtgMultiplayerNpcTradeAdmission.cs').Contains('internal static class NpcTradeAdmissionPolicy')) { 'EtgMultiplayerNpcTalkAdmission.cs' } else { 'EtgMultiplayerNpcTradeAdmission.cs' }
@@ -150,7 +153,7 @@ try {
     }
     if ($managedJournal) {
         $fixtureText = Project-Fixture $fixtureText ([ordered]@{
-            'private readonly List<NpcTrade> npcTrades = new List<NpcTrade>();' = (Member $storage 'private readonly NpcTradeJournalManager npcTradeJournal' -Field)
+            'private readonly List<NpcTrade> npcTrades = new List<NpcTrade>();' = $(if ($liftedDelivery) { Member $storage 'private NpcTradeJournalManager npcTradeJournal {' } else { Member $storage 'private readonly NpcTradeJournalManager npcTradeJournal' -Field })
             'private object npcTradeResume;' = (Member $storage 'private int npcTradeGeneration {')
             'npcTradeTickCursor, npcTradeGeneration, npcTradePersistedGeneration' = 'npcTradeTickCursor, npcTradePersistedGeneration'
             'npcTradeGeneration++;' = 'npcTradeJournal.RecordChange();'
@@ -162,6 +165,18 @@ try {
         })
     }
     $managedIds = $files.ContainsKey('EtgMultiplayerPickupGrantAndIdentityCore.cs')
+    if ($liftedDelivery) {
+        $fix = [ordered]@{}
+        foreach ($name in 'npcTradeRewards', 'npcTradeRewardObjects', 'npcTradeDeferredExports', 'npcTradeRecoveredClaims') {
+            $line = [regex]::Match($fixtureText, '(?m)^        private readonly [^\r\n]+\b'+$name+' = [^\r\n]+;').Value
+            $decl = [regex]::Match($line, 'private readonly (.+) '+$name+' =').Groups[1].Value
+            $prefix = if ($name -eq 'npcTradeRecoveredClaims') { 'private HashSet<Guid> ' } else { 'private System.Collections.Generic.'+$decl.Replace('<Guid,','<System.Guid,')+' ' }
+            $fix[$line] = (Member $deliveryOwner ($prefix+$name+' {'))
+        }
+        $fix['private NpcTradeReward npcTradeClaimInFlight, npcTradeMaterializing;'] = ((Member $deliveryOwner 'private NpcTradeReward npcTradeClaimInFlight'), (Member $deliveryOwner 'private NpcTradeReward npcTradeMaterializing'), (Member $deliveryOwner 'private EtgMultiplayer.NpcTradeDeliveryCoordinator.RewardBook<NpcTradeReward, LocalDrop> NpcRewards') -join [char]10)
+        $fix['private int npcTradeTickCursor, npcTradePersistedGeneration = -1;'] = (Member $deliveryOwner 'private int npcTradePersistedGeneration')
+        $fixtureText = Project-Fixture $fixtureText $fix
+    }
     if ($managedIds) {
         $pickups = 'EtgMultiplayerPickups.cs'
         $fixtureText = Project-Fixture $fixtureText ([ordered]@{
@@ -192,7 +207,7 @@ try {
     }
     $body.Add((Member 'NpcTradeWire.cs' 'internal enum NpcTradeCommand'))
     # Load only dependencies used by the selected revision, including pre-wire-map baselines.
-    $mapReceipts = (Read-Product 'EtgMultiplayerNpcTradeDelivery.cs').Contains('TryMapNpcTradeEquipment(')
+    $mapReceipts = (Read-Product $deliveryOwner).Contains('TryMapNpcTradeEquipment(')
     if ($mapReceipts) {
         $body.Add((Member 'EtgMultiplayerCompatPickups.cs' 'internal sealed class CompatPickupCatalog'))
         $body.Add((Member 'EtgMultiplayerCompatCatalogHello.cs' 'internal static class CompatCatalogHello'))
@@ -208,11 +223,30 @@ try {
         $body.Add((Member 'EtgMultiplayerNpcTradeNetwork.cs' 'internal static byte[] TryMapNpcTradeEquipment(').Replace('Port port','EtgMultiplayerPlugin.NpcTradeMessagePort port'))
         $body.Add('}')
     }
+    if ($liftedDelivery) {
+        $body.Add((Member 'EtgMultiplayerNpcTradeDelivery.cs' 'internal sealed class NpcTradeDeliveryCoordinator'))
+        $body.Add((Member 'EtgMultiplayerNpcTradeStorage.cs' 'internal static class NpcTradeStorageFlow'))
+        $body.Add((Member 'EtgMultiplayerNpcCheckpoint.cs' 'internal static class NpcCheckpointTrades'))
+        $body.Add((Member 'EtgMultiplayerNpcHostJournal.cs' 'internal static class NpcHostJournalPolicy'))
+        $body.Add((Member 'EtgMultiplayerCrestOfferingWire.cs' 'public enum CrestOfferingCommand'))
+        $body.Add((Member 'EtgMultiplayerCrestOfferingWire.cs' 'public sealed class CrestOfferingFrame'))
+    }
     $body.Add('public partial class EtgMultiplayerPlugin {')
+    if ($liftedDelivery) {
+        $body.Add('private sealed class NpcTradeStorageTailState { internal readonly NpcTradeDeliveryCoordinator Delivery = NpcTradeDeliveryCoordinator.WithRewards<NpcTradeReward, LocalDrop>(); }')
+        $body.Add((Member $deliveryOwner 'private readonly NpcTradeStorageTailState npcTradeStorageTail' -Field))
+        foreach ($port in 'NpcTradeClaimPort','NpcTradeRoutePort','NpcLocalPersistencePort','NpcMaintenancePort') {
+            $part = Member $deliveryOwner "private struct ${port} :"
+            # The offline capture boundary dispatches callbacks through the fixture instance.
+            if ($port -eq 'NpcTradeRoutePort') { $part = $part.Replace('EncodeNpcTradeEquipment(CaptureRecoveryEquipment(', 'EncodeNpcTradeEquipment(host.CaptureRecoveryEquipment(') }
+            $body.Add($part)
+        }
+    }
+
     # The historical delivery source was a plugin partial. Its replacement compiles whole;
     # take the private-type adapters and optional-hook declarations from the same revision.
     if ((Read-Product 'EtgMultiplayerNpcRewardDelivery.cs').Contains('internal sealed class NpcRewardDeliveryCore<')) {
-        $tradeDelivery = 'EtgMultiplayerNpcTradeDelivery.cs'
+        $tradeDelivery = $deliveryOwner
         foreach ($signature in 'private sealed class NpcRewardDelivery :', 'private bool TryGetNpcDeliveryOrigin(',
             'partial void HandleNpcRewardGrounded(', 'partial void QueueNpcRewardDelivery(', 'partial void NpcRewardPickupGate(',
             'partial void TickNpcRewardDelivery(', 'partial void CommitNpcRewardPickup(', 'partial void ResetNpcRewardDelivery(') {
@@ -273,7 +307,7 @@ try {
         'private void RetryNpcTrade(',
         'private void TickNpcTransactions(',
         'private void ResetNpcTradeRuntime('
-    )) { $body.Add((Member 'EtgMultiplayerNpcTradeDelivery.cs' $signature)) }
+    )) { $body.Add((Member $deliveryOwner $signature)) }
     foreach ($signature in @('private static void ValidateNpcTradeEquipment(', 'private static byte[] EncodeNpcTradeEquipment(',
         'private static RecoveryEquipment DecodeNpcTradeEquipment(', 'private bool PersistLocalNpcTrades(')) {
         $body.Add((Member $storage $signature))

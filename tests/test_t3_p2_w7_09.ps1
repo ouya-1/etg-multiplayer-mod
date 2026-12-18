@@ -19,13 +19,14 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 public static class W709Audit
 {
     const string Pump = "Networking/EtgMultiplayerModReceivePump.cs";
+    const string Host = "Networking/EtgMultiplayerChallengeRoomTransport.cs";
     const string Goop = "Gameplay/ItemsAndOther/Goop/EtgMultiplayerGoop.cs";
     const string Core = "ReceivePumpBacklogPeakCore";
     const string Owner = "receivePumpBacklogPeakCore";
     const string Back = "pumpLeftoverEpochPeak";
     static readonly CSharpParseOptions C5 = new CSharpParseOptions(LanguageVersion.CSharp5);
     public static string Members, ResetSlice;
-    static int declarations, owners, backingTokens, observations, resets, getters;
+    static int declarations, owners, backingTokens, observations, resets, getters, ports;
     static void Need(bool yes, string why) { if (!yes) throw new InvalidOperationException(why); }
     static T Enclosing<T>(SyntaxNode n) where T : SyntaxNode { return n.AncestorsAndSelf().OfType<T>().FirstOrDefault(); }
     static string Compact(SyntaxNode n) { return string.Concat(n.DescendantTokens().Select(t => t.Text)); }
@@ -45,6 +46,14 @@ public static class W709Audit
             var cls = Enclosing<ClassDeclarationSyntax>(n);
             bool inCore = file == Pump && cls != null && cls.Identifier.ValueText == Core;
             bool inPlugin = cls != null && cls.Identifier.ValueText == "EtgMultiplayerPlugin";
+            bool inFlow = file == Pump && cls != null && cls.Identifier.ValueText == "DatagramReceiveFlow";
+            var bridge = Enclosing<PropertyDeclarationSyntax>(n);
+            if (file == Host && inPlugin && bridge != null && Compact(bridge) ==
+                "privateEtgMultiplayer.DatagramReceiveFlow.ReceivePumpBacklogPeakCorereceivePumpBacklogPeakCore{get{returnreceiveFlow.receivePumpBacklogPeakCore;}}")
+            {
+                if (count && n == bridge) ports++;
+                continue;
+            }
             bool ok = false;
             if (name == Back)
             {
@@ -54,7 +63,7 @@ public static class W709Audit
             else if (name == Core)
             {
                 if (inCore && n == cls && cls.Parent is ClassDeclarationSyntax
-                    && ((ClassDeclarationSyntax)cls.Parent).Identifier.ValueText == "EtgMultiplayerPlugin")
+                    && ((ClassDeclarationSyntax)cls.Parent).Identifier.ValueText == "DatagramReceiveFlow")
                 {
                     ok = true;
                     if (count) declarations++;
@@ -62,25 +71,25 @@ public static class W709Audit
                 else
                 {
                     var field = Enclosing<FieldDeclarationSyntax>(n);
-                    ok = file == Pump && inPlugin && field != null && field.Declaration.Variables.Count == 1
+                    ok = inFlow && field != null && field.Declaration.Variables.Count == 1
                         && field.Declaration.Variables[0].Identifier.ValueText == Owner;
                 }
             }
             else if (n is VariableDeclaratorSyntax)
             {
-                ok = file == Pump && inPlugin && Compact(Enclosing<FieldDeclarationSyntax>(n)) ==
-                    "privatereadonlyReceivePumpBacklogPeakCorereceivePumpBacklogPeakCore=newReceivePumpBacklogPeakCore();";
+                ok = inFlow && Compact(Enclosing<FieldDeclarationSyntax>(n)) ==
+                    "internalreadonlyReceivePumpBacklogPeakCorereceivePumpBacklogPeakCore=newReceivePumpBacklogPeakCore();";
                 if (ok && count) owners++;
             }
             else
             {
                 var member = n.Parent as MemberAccessExpressionSyntax;
                 var m = Enclosing<MethodDeclarationSyntax>(n);
-                if (inPlugin && member != null && member.Expression == n && m != null)
+                if ((inPlugin || inFlow) && member != null && member.Expression == n && m != null)
                 {
                     var call = member.Parent as InvocationExpressionSyntax;
                     var expr = call == null ? null : call.Parent as ExpressionStatementSyntax;
-                    if (file == Pump && m.Identifier.ValueText == "FinishReceiveFrame" && expr != null &&
+                    if (inFlow && m.Identifier.ValueText == "FinishReceiveFrame" && expr != null &&
                         Compact(expr) == Owner + ".ObserveLeftover(left);") { ok = true; if (count) observations++; }
                     else if (file == Goop && m.Identifier.ValueText == "ClearGoopState" && expr != null &&
                         Compact(expr) == Owner + ".ResetEpoch();") { ok = true; if (count) resets++; }
@@ -119,7 +128,7 @@ public static class W709Audit
                 var owner = root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(v => v.Identifier.ValueText == Owner);
                 var field = core.Members.OfType<FieldDeclarationSyntax>().Single();
                 var getter = core.Members.OfType<PropertyDeclarationSyntax>().Single();
-                Need(core.Modifiers.ToString() == "private sealed" && core.Members.Count == 4 &&
+                Need(core.Modifiers.ToString() == "internal sealed" && core.Members.Count == 4 &&
                     Compact(field) == "privateint" + Back + ";" &&
                     Compact(getter) == "internalintEpochPeak{get{return" + Back + ";}}" &&
                     Compact(Method(core,"ObserveLeftover").Body) == "{if(left>" + Back + ")" + Back + "=left;}" &&
@@ -127,15 +136,22 @@ public static class W709Audit
                     "Core must only own its scalar; no setter, collection/alias escape, or redundant write");
                 var finish = Method(root, "FinishReceiveFrame");
                 var positive = finish.DescendantNodes().OfType<IfStatementSyntax>().Single(i => Compact(i.Condition) == "left>0");
-                Need(Compact(positive.Statement) == "{if(hybrid!=null)ProfileKernelPendingBytes(left);pumpFramesWithLeftover++;if(left>pumpLeftoverPeak)pumpLeftoverPeak=left;" +
+                Need(Compact(positive.Statement) == "{if(hybrid!=null)p.ProfileKernelPendingBytes(left);pumpFramesWithLeftover++;if(left>pumpLeftoverPeak)pumpLeftoverPeak=left;" +
                     Owner + ".ObserveLeftover(left);goopChunkPumpLeftover+=left;}", "positive branch and effect order");
                 var pump = Method(root, "PumpReceive");
                 var finishCall = pump.Body.Statements.Last() as ExpressionStatementSyntax;
                 var prior = pump.Body.Statements.Skip(pump.Body.Statements.Count - 2).First() as TryStatementSyntax;
                 Need(prior != null && prior.Finally != null && Compact(prior.Finally.Block).Contains("received.Release();") &&
-                    finishCall != null && Compact(finishCall) == "FinishReceiveFrame(pumpStartTicks,socketsForReceive,socketsReadBefore,lanDrainOwner,lanDrained);",
+                    finishCall != null && Compact(finishCall) == "FinishReceiveFrame(p,pumpStartTicks,socketsForReceive,socketsReadBefore,lanDrainOwner,lanDrained);",
                     "frame accounting must follow the release finally");
-                Members = core.ToString() + "\n" + Enclosing<FieldDeclarationSyntax>(owner).ToString() + "\n" + finish.ToString();
+                Need(finish.ParameterList.Parameters.First().ToString()=="IPort p","receive port binding");
+                // Bind transport and profiler references to the existing offline doubles.
+                string projected=finish.ToString().Replace("internal void FinishReceiveFrame(IPort p,", "private void FinishReceiveFrame(")
+                    .Replace("p.Transport", "activeTransport").Replace("p.Udp", "udpTransport").Replace("p.Ticks", "profileClock.ElapsedTicks")
+                    .Replace("p.ObserveFrame(", "receiveLatencyCore.ObserveFrame(")
+                    .Replace("p.ProfileKernelPendingBytes(", "ProfileKernelPendingBytes(").Replace("p.ProfileSeconds(", "ProfileSeconds(")
+                    .Replace("p.PerfReceive(", "PerfReceive(");
+                Members = core.ToString() + "\n" + Enclosing<FieldDeclarationSyntax>(owner).ToString() + "\n" + projected;
             }
             else
             {
@@ -152,7 +168,7 @@ public static class W709Audit
                     "epoch diagnostic format");
             }
         }
-        Need(declarations == 1 && owners == 1 && backingTokens == 5 && observations == 1 && resets == 1 && getters == 1,
+        Need(declarations == 1 && owners == 1 && backingTokens == 5 && observations == 1 && resets == 1 && getters == 1 && ports == 1,
             "owner/access inventory mismatch");
         string[] bad = { Back + "=42;", "F(ref " + Back + ");", "F(out " + Back + ");",
             Owner + ".EpochPeak++;", "F(ref " + Owner + ");", "var alias=" + Owner + ";", Owner + ".ResetEpoch();" };

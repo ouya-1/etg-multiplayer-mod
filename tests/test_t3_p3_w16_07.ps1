@@ -61,11 +61,14 @@ foreach ($name in 'deathStreamState','EnemyHealthState','enemyHealthState','Enem
 $hostUnit = 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
     (($bridge | ForEach-Object ToString) -join [char]10) + '} }'
 $life = Member ((Parse (Read-Unit ($combat+'EtgMultiplayerModEnemyLifecycle.cs'))).Members[0]) 'EtgMultiplayerPlugin'
-$identity = Member ((Parse (Read-Unit 'src/Session/EtgMultiplayerIdentity.cs')).Members[0]) 'EtgMultiplayerPlugin'
+$identity = Member ((Parse (Read-Unit 'src/Session/EtgMultiplayerSessionAuthorityAccess.cs')).Members[0]) 'EtgMultiplayerPlugin'
 $recent = (Member $life 'PendingDeathResend').ToString()
 $order = (Member $life 'IsEnemySampleNewer').ToString()
 $revision = (Member $identity 'ProtocolRevision').ToString()
-$dependencies = @(Read-Unit ($combat+'EtgMultiplayerEnemyHealth.cs'))
+$identityFlow = Member ((Parse (Read-Unit 'src/Session/EtgMultiplayerIdentity.cs')).Members[0]) 'ParticipantIdentityFlow'
+$identityUnit = 'namespace EtgMultiplayer { internal sealed class ParticipantIdentityFlow {' +
+    (Member $identityFlow 'ProtocolRevision').ToString() + '} }'
+$dependencies = @((Read-Unit ($combat+'EtgMultiplayerEnemyHealth.cs')), $identityUnit)
 foreach ($name in 'Protocol','ReliableStream','DeathStreamWire','EnemyHealthWire','ProjectileWire') {
     $dependencies += Read-Unit ("src/Networking/EtgMultiplayer$name.cs")
 }

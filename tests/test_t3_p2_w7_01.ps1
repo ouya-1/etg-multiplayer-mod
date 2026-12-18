@@ -16,7 +16,7 @@ public static class RosterW7Audit
     const string Core = "RosterAnnouncementLedgerCore";
     static readonly string[] Names = { "hasRosterRevision", "peerAnnounceTimer", "rosterRevision", "sessionFullRejections" };
     static readonly string[] Types = { "bool", "float", "uint", "long" };
-    public static int Fields, Cores, Owners, Facades;
+    public static int Fields, Cores, Owners, Facades, IdentityBridges;
     public static SyntaxNode Parse(string source) {
         return CSharpSyntaxTree.ParseText(source,new CSharpParseOptions(LanguageVersion.CSharp5)).GetRoot();
     }
@@ -25,7 +25,24 @@ public static class RosterW7Audit
         return coreFile && t != null && t.Identifier.ValueText == Core;
     }
     static bool Primitive(string name) { return name=="void" || Types.Contains(name); }
-    public static int Scan(SyntaxNode root, bool coreFile, bool ownerFile) {
+    static bool IsRevisionGetter(PropertyDeclarationSyntax prop, string access, string returned) {
+        if (prop.Identifier.ValueText!="rosterRevision" || prop.Type.ToString()!="uint" ||
+            prop.Modifiers.ToString()!=access || prop.AccessorList==null || prop.AccessorList.Accessors.Count!=1) return false;
+        var get=prop.AccessorList.Accessors[0];
+        return get.IsKind(SyntaxKind.GetAccessorDeclaration) && get.Body!=null && get.Body.Statements.Count==1 &&
+            get.Body.Statements[0].ToString()=="return "+returned+";";
+    }
+    static bool IsIdentityBridge(PropertyDeclarationSyntax prop) {
+        var port=prop.Parent as StructDeclarationSyntax;
+        var host=port==null ? null : port.Parent as ClassDeclarationSyntax;
+        var ns=host==null ? null : host.Parent as NamespaceDeclarationSyntax;
+        return ns!=null && ns.Name.ToString()=="EtgMultiplayer" && host.Identifier.ValueText=="EtgMultiplayerPlugin" &&
+            host.Modifiers.Any(SyntaxKind.PartialKeyword) && port.Identifier.ValueText=="ParticipantIdentityPort" &&
+            port.Modifiers.ToString()=="internal" && port.Members.OfType<FieldDeclarationSyntax>()
+                .Count(f=>f.ToString()=="private readonly EtgMultiplayerPlugin owner;")==1 &&
+            IsRevisionGetter(prop,"internal","owner.rosterRevision");
+    }
+    public static int Scan(SyntaxNode root, bool coreFile, bool ownerFile, bool identityBridgeFile) {
         int errors = 0;
         foreach (var n in root.DescendantNodes()) {
             var cls = n as ClassDeclarationSyntax;
@@ -60,12 +77,10 @@ public static class RosterW7Audit
             var prop = n as PropertyDeclarationSyntax;
             if (prop != null && Names.Contains(prop.Identifier.ValueText)) {
                 var owner=prop.Parent as ClassDeclarationSyntax;
-                if (!ownerFile || owner==null || owner.Identifier.ValueText!="EtgMultiplayerPlugin" ||
-                    prop.Type.ToString()!="uint" || prop.Identifier.ValueText!="rosterRevision" ||
-                    prop.AccessorList==null || prop.AccessorList.Accessors.Count!=1 ||
-                    !prop.AccessorList.Accessors[0].IsKind(SyntaxKind.GetAccessorDeclaration) ||
-                    prop.AccessorList.Accessors[0].Body.Statements.Single().ToString()!="return rosterAnnouncements.Revision;") errors++;
-                else Facades++;
+                if (ownerFile && owner!=null && owner.Identifier.ValueText=="EtgMultiplayerPlugin" &&
+                    IsRevisionGetter(prop,"private","rosterAnnouncements.Revision")) Facades++;
+                else if (identityBridgeFile && IsIdentityBridge(prop)) IdentityBridges++;
+                else errors++;
             }
             var id=n as IdentifierNameSyntax;
             if (id==null || !Names.Contains(id.Identifier.ValueText)) continue;
@@ -114,7 +129,8 @@ public static class RosterW7Audit
 '@
 $core = 'Session/EtgMultiplayerRosterAnnouncementLedgerCore.cs'
 $owner = 'Session/EtgMultiplayerSession.cs'
-$score = 'Gameplay/ItemsAndOther/UI/EtgMultiplayerScoreboard.cs'
+$identityBridge = 'Session/EtgMultiplayerSessionAuthorityAccess.cs'
+$score = 'Gameplay/Combat/EtgMultiplayerDeathSummaryRegistry.cs'
 $files = @(Get-ChildItem -LiteralPath $src -Recurse -Force -File -Filter '*.cs')
 foreach ($f in $files) {
     $path = [IO.Path]::GetRelativePath($src,$f.FullName).Replace('\','/')
@@ -123,14 +139,23 @@ foreach ($f in $files) {
     if ($path -ceq $core) { $coreSource = $source }
     if ($path -ceq $owner) { $ownerRoot = $root }
     if ($path -ceq $score) { $scoreRoot = $root }
-    $errors = [RosterW7Audit]::Scan($root,$path -ceq $core,$path -ceq $owner)
+    $errors = [RosterW7Audit]::Scan($root,$path -ceq $core,$path -ceq $owner,$path -ceq $identityBridge)
     if ($errors) { throw "$path : $errors direct-write/ref/out/ownership errors" }
 }
-if ([RosterW7Audit]::Fields -ne 4 -or [RosterW7Audit]::Cores -ne 1 -or [RosterW7Audit]::Owners -ne 1 -or [RosterW7Audit]::Facades -ne 1) { throw 'Missing an owned field, owner or read-only revision facade.' }
+if ([RosterW7Audit]::Fields -ne 4 -or [RosterW7Audit]::Cores -ne 1 -or [RosterW7Audit]::Owners -ne 1 -or [RosterW7Audit]::Facades -ne 1 -or [RosterW7Audit]::IdentityBridges -ne 1) { throw 'Missing an owned field, owner, read-only revision facade or its read-only identity bridge.' }
 $bad = @('p.rosterRevision++;','--this.peerAnnounceTimer;','p.hasRosterRevision = false;',
     'p.sessionFullRejections += 3;','F(ref p.rosterRevision);','F(out p.hasRosterRevision);')
 foreach ($b in $bad) {
-    if ([RosterW7Audit]::Scan([RosterW7Audit]::Parse("class Outside { void M() { $b } }"),$false,$false) -ne 1) { throw "Mutation escaped audit: $b" }
+    if ([RosterW7Audit]::Scan([RosterW7Audit]::Parse("class Outside { void M() { $b } }"),$false,$false,$false) -ne 1) { throw "Mutation escaped audit: $b" }
+}
+$badIdentityBridge = @'
+namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { internal struct ParticipantIdentityPort {
+    private readonly EtgMultiplayerPlugin owner;
+    internal uint rosterRevision { get { return owner.rosterRevision; } set {} }
+} } }
+'@
+if ([RosterW7Audit]::Scan([RosterW7Audit]::Parse($badIdentityBridge),$false,$false,$true) -ne 1) {
+    throw 'Writable identity facade escaped audit.'
 }
 $fixture = @'
 namespace EtgMultiplayer {
@@ -187,4 +212,4 @@ namespace EtgMultiplayer {
 $fixture = $fixture.Replace('__OWNER__',[RosterW7Audit]::Owner($ownerRoot)).Replace('__CLEAR__',[RosterW7Audit]::ClearTail($ownerRoot)).Replace('__TICK__',[RosterW7Audit]::Tick($ownerRoot)).Replace('__SETTLEMENT__',[RosterW7Audit]::Settlement($scoreRoot))
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition ($coreSource + [Environment]::NewLine + $fixture)
 $checks = [EtgMultiplayer.RosterProjection]::Run()
-Write-Output "PASS #2702 src=$($files.Count) coreFields=4 pluginFields=0 revisionFacade=1 externalWrites=0 refOut=0 mutableEscapes=0 negatives=$($bad.Count) CSharp5Checks=$checks (in-memory; no Unity/network)"
+Write-Output "PASS #2702 src=$($files.Count) coreFields=4 pluginFields=0 revisionFacade=1 readOnlyIdentityBridge=1 externalWrites=0 refOut=0 mutableEscapes=0 negatives=$($bad.Count + 1) CSharp5Checks=$checks (in-memory; no Unity/network)"

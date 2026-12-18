@@ -64,6 +64,12 @@ public static class TeleporterW1112Audit
             string op=Mutation(expr);
             if(op!=null)return "authority view "+op;
             var m=id.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
+            if(file==World && Flat(expr)=="host."+Port && m!=null && ((ClassDeclarationSyntax)m.Parent).Identifier.ValueText=="ActiveItemWorldFlow" &&
+                m.ParameterList.Parameters.Any(p=>Flat(p)=="EtgMultiplayerPluginhost") &&
+                Flat(id.Ancestors().OfType<LocalDeclarationStatementSyntax>().Single())=="bytedestination=(byte)(host."+Port+"&EtgMultiplayerPlugin.AuthorityValues.TeleporterDestinationMask);"){
+                if(count){Reads++;WorldReads++;}
+                return null;
+            }
             if(file!=Auth || Flat(expr)!="host."+Port || m==null || ((ClassDeclarationSyntax)m.Parent).Identifier.ValueText!="ActiveItemAuthorityFlow" ||
                 !m.Modifiers.Any(SyntaxKind.StaticKeyword) || !m.ParameterList.Parameters.Any(p=>Flat(p)=="EtgMultiplayerPluginhost"))return "authority receiver";
             if(count){Reads++;AuthorityReads++;}

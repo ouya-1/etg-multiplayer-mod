@@ -46,7 +46,12 @@ $adapters = @($owner.Members | Where-Object { $null -ne $_.ExplicitInterfaceSpec
 $proto = 'Networking/EtgMultiplayerProtocol.cs'
 $projectiles = Top "$combat/EtgMultiplayerProjectiles.cs"
 $state = Top "$combat/EtgMultiplayerProjectilesState.cs" EtgMultiplayerProjectilesState
-$replica = Top "$combat/EtgMultiplayerProjectileReplicaLifecycle.cs"
+$replica = Top "$combat/EtgMultiplayerProjectileReplicaLifecycle.cs" ProjectileReplicaLifecycle
+$replicaHost = Top 'Gameplay/ItemsAndOther/Enemies/EtgMultiplayerBeholsterCharge.cs'
+$replicaPort = @($replicaHost.Members | Where-Object { $_.Identifier.ValueText -ceq 'ProjectileLifecyclePort' })
+if ($replicaPort.Count -ne 1) { throw 'Expected one ProjectileLifecyclePort' }
+$receive = Top 'Networking/EtgMultiplayerModReceivePump.cs' DatagramReceiveFlow
+$receiveHost = Top 'Networking/EtgMultiplayerChallengeRoomTransport.cs'
 $trap = Top "$combat/EtgMultiplayerProjectileTrapBridge.cs"
 $native = Top "$combat/EtgMultiplayerProjectileNativeCapture.cs"
 $birth = Top "$combat/EtgMultiplayerEnemyProjectileSpeed.cs"
@@ -65,7 +70,16 @@ $recordMembers = 'id projectile owner kind flags template module variant positio
 $projection = @(
     'using System; using System.Collections.Generic; using UnityEngine;'
     'using BirthHost = EtgMultiplayer.EtgMultiplayerPlugin.ProjectileBirthHost;'
+    'using Port = EtgMultiplayer.EtgMultiplayerPlugin.ProjectileLifecyclePort;'
+    'using NetworkProjectile = EtgMultiplayer.EtgMultiplayerPlugin.NetworkProjectile;'
     'namespace EtgMultiplayer {'
+    'internal sealed class ParticipantIdentityFlow {'
+    Pieces (Top 'Session/EtgMultiplayerIdentity.cs' ParticipantIdentityFlow) 'ProtocolRevision'
+    '} internal sealed class DatagramReceiveFlow {'
+    Pieces $receive 'SampleArrivalTime'
+    '} internal sealed class ProjectileReplicaLifecycle {'
+    Pieces $replica 'RentClientNetworkProjectile PruneLateCreateProjectiles AcceptLoopSnapshot'
+    '}'
     'internal static class ProjectileBirthGroupFlow {'
     Pieces $birthFlow 'HandleBirthGroupSeal BirthGroupTraceRecord'
     '}'
@@ -80,17 +94,20 @@ $projection = @(
     $entries
     $adapters
     Pieces $projectiles 'projectilesState MsgProjectileSnapshot ProjectileHeaderSize ProjectileSourceOffset ProjectileRecordSize MaxProjectileSnapshotRecords TrapOwnerFamily birthGroupOff birthGroupTrace BirthGroupTraceCapacity'
-    Pieces (Top 'Session/EtgMultiplayerIdentity.cs') 'ProtocolRevision'
+    Pieces (Top 'Session/EtgMultiplayerSessionAuthorityAccess.cs') 'ProtocolRevision'
     Pieces (Top 'Runtime/EtgMultiplayerMod.cs') 'Magic PluginVersion'
     Pieces (Top 'World/EtgMultiplayerChallengeRoomEffects.cs') 'RoomChallengeProjectileKind'
     Pieces (Top 'Session/EtgMultiplayerModNetworkHeartbeat.cs') 'IsClient'
-    Pieces (Top 'Networking/EtgMultiplayerModReceivePump.cs') 'SampleArrivalTime'
+    Pieces $receiveHost 'receiveFlow SampleArrivalTime'
     Pieces (Top 'Diagnostics/EtgMultiplayerProfiler.cs') 'ProfileEntityRecords'
     Pieces $birth 'HandleBirthGroupSeal BirthGroupTraceRecord'
     'internal struct ProjectileBirthHost {'
     Pieces $birthHost 'Revision TraceEnabled Frame Now'
     '}'
-    Pieces $replica 'RentClientNetworkProjectile PruneLateCreateProjectiles AcceptLoopSnapshot'
+    Pieces $replicaHost 'projectileReplicaLifecycle RentClientNetworkProjectile PruneLateCreateProjectiles AcceptLoopSnapshot'
+    'internal struct ProjectileLifecyclePort {'
+    Pieces $replicaPort[0] 'owner ProjectileLifecyclePort State CorpseProjectileKind TrapBulletHash MatchesCorpseSprite'
+    '}'
     Pieces $trap 'IsTrapOwner TrapBulletHash'
     Pieces $native 'CorpseCollectionKey HasValidCorpseSpriteFrame MatchesCorpseSprite'
     Pieces $lease 'playerShotSourceClock'

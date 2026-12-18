@@ -35,6 +35,10 @@ public class TeleporterController {}
         "F:$owner.ChallengeTrapPhase"
     )
     $extracted = (New-TestProjection -Index $index -MemberIds $ids).Code
+    $flowSource = [IO.File]::ReadAllText((Resolve-EtgmSrc $root 'EtgMultiplayerMidRunJoin.cs'))
+    $flowMethod = [regex]::Matches($flowSource, '(?ms)^        internal ClientGameplayReadiness ComputeClientGameplayReadiness\(Port port, out ReadinessBlockMask mask\).*?^        \}')
+    if ($flowMethod.Count -ne 1) { throw 'Missing unique readiness flow' }
+    $flow = $flowMethod[0].Value.Replace('ComputeClientGameplayReadiness(Port port,', 'ComputeClientGameplayReadiness(EtgMultiplayerPlugin port,')
     $policySrc = Resolve-EtgmSrc $root 'EtgMultiplayerReadinessPolicy.cs'
     $warpSrc = Resolve-EtgmSrc $root 'EtgMultiplayerMidRunJoinWarpIntentCore.cs'
     $testCs = Join-Path $root 'tests/Batch1ReadinessTrapTpTests.cs'
@@ -102,6 +106,19 @@ namespace EtgMultiplayer
         public bool TestExplicitFloorReady, TestFloorEstablished;
         public Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private Dictionary<BasicTrapController, object> challengeFlameTraps = new Dictionary<BasicTrapController, object>();
+
+        private EtgMultiplayerPlugin MidRunJoin { get { return this; } }
+        private EtgMultiplayerPlugin MidRunPort { get { return this; } }
+        private bool SessionStarted { get { return sessionStarted; } }
+        private bool Connected { get { return TransportReady && HasManualPeer && link == LinkState.Connected; } }
+        private int LocalSlot { get { return mySlot; } }
+        private bool LoadingClientFloor { get { return clientLoadingFloor != null; } }
+        private object CurrentFloor { get { return currentFloorDescriptor; } }
+        private int FollowedFloor { get { return lastFollowedFloor; } }
+        private int LocalFloor { get { return myFloor; } }
+        private bool RecoveryPending { get { return clientRecoveryRequired || clientHostResumeRequired; } }
+        private bool ExplicitFloorPending { get { return !ExplicitFloorRecoveryReady() && !ClientFloorEstablished(); } }
+$flow
 
         private bool ExplicitFloorRecoveryReady() { return TestExplicitFloorReady; }
         private bool ClientFloorEstablished() { return TestFloorEstablished; }

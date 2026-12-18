@@ -93,7 +93,7 @@ $files=@(Get-ChildItem -LiteralPath $src -Recurse -Force -File -Filter '*.cs')
 foreach($f in $files){
     $s=[IO.File]::ReadAllText($f.FullName);$ast=Parse $s $f.FullName
     if($s -cmatch 'receivedGhostShotSequence|ghostShotReceiveSequence|GhostShotReceiveSequenceCore|GhostShotSequence|\\[uU][0-9A-Fa-f]'){Check-Sites $ast $f.FullName $counts}
-    if($f.FullName -in $g,$l,$hostPath -or $f.Name -in 'EtgMultiplayerProtocol.cs','EtgMultiplayerGhostShotWire.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerPacketSlice.cs','EtgMultiplayerIdentity.cs'){$trees[$f.Name]=$ast}
+    if($f.FullName -in $g,$l,$hostPath -or $f.Name -in 'EtgMultiplayerProtocol.cs','EtgMultiplayerGhostShotWire.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerPacketSlice.cs','EtgMultiplayerIdentity.cs','EtgMultiplayerSessionAuthorityAccess.cs'){$trees[$f.Name]=$ast}
 }
 Assert ($counts.fields -eq 1 -and $counts.sites -eq 6 -and $counts.types -eq 3 -and $counts.raw -eq 9) "inventory $($counts | Out-String)"
 Assert ($counts.aliasTokens -eq 2 -and $counts.facadeTypes -eq 1 -and $counts.getters -eq 1 -and $counts.getterReads -eq 1) 'only the audited host alias and read-only owner bridge'
@@ -156,8 +156,10 @@ $send=Named $plugin $meth BroadcastGhostShotPacket
 Assert ((Tokens $send) -ceq 'internal void BroadcastGhostShotPacket ( byte [  ] packet ) { BroadcastWorldPacket ( packet ) ; }') 'broadcast forwarding'
 $damage=Named $plugin $meth ApplyGhostShotDamage
 Assert ((Tokens $damage.ParameterList) -ceq '( HealthHaver health , float damage , Vector2 velocity , CollisionData collision )') 'damage bridge signature'
-$aliasRevision=Named (Named $trees['EtgMultiplayerIdentity.cs'] $class EtgMultiplayerPlugin) $var ProtocolRevision
-Assert ((Tokens $aliasRevision.Parent.Parent) -ceq 'private const byte ProtocolRevision = WireProtocol . Revision ;') 'wire revision bridge'
+$aliasRevision=Named (Named $trees['EtgMultiplayerSessionAuthorityAccess.cs'] $class EtgMultiplayerPlugin) $var ProtocolRevision
+$identityRevision=Named (Named $trees['EtgMultiplayerIdentity.cs'] $class ParticipantIdentityFlow) $var ProtocolRevision
+Assert ((Tokens $aliasRevision.Parent.Parent) -ceq 'private const byte ProtocolRevision = EtgMultiplayer . ParticipantIdentityFlow . ProtocolRevision ;' -and
+    (Tokens $identityRevision.Parent.Parent) -ceq 'internal const byte ProtocolRevision = WireProtocol . Revision ;') 'wire revision bridge'
 
 # Rejoin only verified extraction boundaries for comparison with the unchanged historical
 # golden hashes. The runtime projection below compiles the unmodified leaf/host members.

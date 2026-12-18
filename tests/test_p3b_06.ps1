@@ -16,11 +16,41 @@ function Pick($node, $kind, $name) {
 }
 $ingress = Unit 'src/Networking/EtgMultiplayerModProtocolIngress.cs'
 $enemy = Unit 'src/Gameplay/Combat/EtgMultiplayerModEnemyLifecycle.cs'
+$ingressHost = Unit 'src/World/EtgMultiplayerNativeEnemyObstacles.cs'
+$ingressStateFile = Join-Path $root 'src/Networking/EtgMultiplayerIngressState.cs'
+
 $wire = Unit 'src/Networking/EtgMultiplayerStateCoalesce.cs'
 $routes = Join-Path $root 'src/Runtime/EtgDomainRoutes.cs'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+# Keep the production routing and borrow loops. The fixture flattens value
+# ports onto its local owner so counters and native/transport seams remain local.
+function Project-Ingress([string]$method) {
+    $method = $method -creplace '\bPort(?:\.ProgressAndActorsPort)? port,\s*',''
+    $method = $method -creplace '\bport(?:\.[A-Z]\w*)?,\s*(?=(?:type|data)\b)',''
+    $method = $method -creplace '\b(?:ActorKeys|CombatKeys|PlayerKeys|SessionKeys|WorldKeys)\.',''
+    $method = $method.Replace('port.CountChunkEntry()', 'hwpChunkEntered++').
+        Replace('port.CountStatsEntry()', 'hwpStatsEntered++').
+        Replace('port.CountStatsDispatch()', 'runStatsDispatchReached++').
+        Replace('port.CountEnemyRemoveArrival()', 'enemyRemoveArrivals++').
+        Replace('port.EnemyRemoveArrivals', 'enemyRemoveArrivals').
+        Replace('port.Log(', 'LogBoth(').
+        Replace('port.RejectBatch();', 'sessionAdmission.RecordEnvelopeReject(); ProfileInvalidPacket(StateFrameCoalesceWire.Message);').
+        Replace('port.ProfileEnabled', 'profileEnabled').
+        Replace('port.ElapsedTicks', 'profileClock.ElapsedTicks').
+        Replace('port.SpawnEnemy(', 'RouteFixtureSpawnEnemy(').
+        Replace('UnpackScratch', 'coalescedUnpackScratch')
+    $method = $method -creplace '\b(?:Port|port)\.',''
+    $method.Replace('private static bool TryDownProgressAndActors', 'private bool TryDownProgressAndActors')
+}
+$progressPort = Pick $ingressHost StructDeclaration ProgressAndActorsPort
+$progressTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($progressPort,$opt).GetRoot()
+$spawn = Pick $progressTree MethodDeclaration SpawnEnemy
+$spawn = $spawn.Replace('internal void SpawnEnemy(', 'private void RouteFixtureSpawnEnemy(') -creplace '\bowner\b','this'
 $members = @(
-    foreach ($name in 'HandleWorldPacket','TryDownProgressAndActors','HandleStateCoalescedBatch','DispatchStateCoalescedBatch') { Pick $ingress MethodDeclaration $name }
+    foreach ($name in 'HandleWorldPacket','TryDownProgressAndActors','HandleStateCoalescedBatch','DispatchStateCoalescedBatch') {
+        Project-Ingress (Pick $ingress MethodDeclaration $name)
+    }
+    $spawn
     Pick $enemy MethodDeclaration SpawnEnemy
 ) -join [Environment]::NewLine
 $fixture = @'
@@ -70,9 +100,8 @@ internal partial class EtgMultiplayerPlugin : IEtgEnemyLifecycleRoute {
     int enemyRemoveArrivals; long runStatsDispatchReached, hwpStatsEntered, hwpChunkEntered;
     readonly Stopwatch profileClock=Stopwatch.StartNew();
     readonly Admission sessionAdmission=new Admission();
-    readonly Scratch ingressState=new Scratch();
-    readonly StateFrameCoalesceWire.CoalescedSubPacket[] coalescedUnpackScratch=new StateFrameCoalesceWire.CoalescedSubPacket[64];
-    sealed class Scratch { internal readonly byte[][] RealtimeBuffers=new byte[1165][]; }
+    readonly EtgMultiplayerIngressState ingressState=new EtgMultiplayerIngressState();
+    StateFrameCoalesceWire.CoalescedSubPacket[] coalescedUnpackScratch { get { return ingressState.UnpackScratch; } }
     sealed class Admission { internal int Count; internal void RecordEnvelopeReject() { Count++; } }
     METHODS
     void IEtgEnemyLifecycleRoute.EnableEnemy(AIActor actor) { throw new NotSupportedException(); }
@@ -165,7 +194,7 @@ try {
     $env:TEMP=$tmp; $env:TMP=$tmp
     function RunCase($body,$expected) {
         [IO.File]::WriteAllText($cs,$fixture.Replace('METHODS',$body))
-        & $csc /nologo /noconfig /langversion:5 /target:exe /platform:x64 /optimize+ /warn:0 /reference:System.dll "/out:$exe" $routes $cs
+        & $csc /nologo /noconfig /langversion:5 /target:exe /platform:x64 /optimize+ /warn:0 /reference:System.dll "/out:$exe" $routes $ingressStateFile $cs
         if ($LASTEXITCODE -ne 0) { throw "Framework64 C#5 compilation exit $LASTEXITCODE" }
         $line=(& $exe 2>&1 | Out-String).Trim(); $rc=$LASTEXITCODE
         if ($expected) {

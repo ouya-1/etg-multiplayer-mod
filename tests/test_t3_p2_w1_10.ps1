@@ -93,17 +93,33 @@ public static class ShrineAudit2639
                 switch (m.Identifier.ValueText)
                 {
                     case "BeginShrineNative":
-                        Order(body, "replayingShrine = allowEntry;", "shrineDispatch.ResetCapture();", "capturingShrineOutcome = capture;"); break;
+                        if (!txn) { Order(body, "Coordinator.BeginShrineNative(new ShrineTransactionPort(this),"); break; }
+                        Order(body, "port.replayingShrine = allowEntry;", "port.shrineDispatch.ResetCapture();", "port.capturingShrineOutcome = capture;"); break;
                     case "FinishShrineNative":
-                        Order(body, "shrineDispatch.Outcome;", "shrineDispatch.Cell;", "capturingShrineOutcome = false;", "finally", "EndShrineNative(invocation);"); break;
+                        if (!txn) { Order(body, "Coordinator.FinishShrineNative(new ShrineTransactionPort(this), invocation, error);"); break; }
+                        Order(body, "port.shrineDispatch.Outcome;", "port.shrineDispatch.Cell;", "port.capturingShrineOutcome = false;", "finally", "EndShrineNative(port, invocation);"); break;
                     case "EndShrineNative":
-                        Order(body, "shrineNativeInvocation = null;", "replayingShrine = false;", "capturingShrineOutcome = false;", "shrineDispatch.ResetCapture();");
-                        projected += body + "\n"; break;
+                        if (!txn) { Order(body, "Coordinator.EndShrineNative(new ShrineTransactionPort(this), invocation);"); break; }
+                        Order(body, "shrineNativeInvocation = null;", "port.replayingShrine = false;", "port.capturingShrineOutcome = false;", "port.shrineDispatch.ResetCapture();");
+                        projected += "void EndShrineNative(ShrineNativeInvocation invocation)" + m.Body.ToString().Replace("port.", "") + "\n"; break;
+                    case "ClearShrineIndex":
+                        if (main && ((StructDeclarationSyntax)m.Parent).Identifier.ValueText == "ShrineTransactionPort")
+                            Order(body, "owner.shrineIndex.Clear();");
+                        break;
                     case "RetireShrineWork":
-                        Order(body, "shrineIndex.Clear();", "shrineDispatch.ResetScan();", "if (newRun || clearLedger)",
-                            "shrineDispatch.ResetRecipe();", "shrineDispatch.ResetSpentRotation();", "shrineTransactionsTail.shrineDeliveryCursor = 0;"); break;
+                        if (!txn) { Order(body, "Coordinator.RetireShrineWork(new ShrineTransactionPort(this), newRun, clearLedger);"); break; }
+                        Order(body, "port.ClearShrineIndex();", "port.shrineDispatch.ResetScan();", "if (newRun || clearLedger)",
+                            "port.shrineDispatch.ResetRecipe();", "port.shrineDispatch.ResetSpentRotation();", "port.shrineTransactionsTail.shrineDeliveryCursor = 0;"); break;
                     case "FlushShrineDeliveries":
-                        projected += body + "\n"; break;
+                        if (!txn) { Order(body, "Coordinator.FlushShrineDeliveries(new ShrineTransactionPort(this));"); break; }
+                        if (((ClassDeclarationSyntax)m.Parent).Identifier.ValueText != "ShrineTransactionCoordinator"
+                            || m.ParameterList.Parameters.Single().ToString() != "Port port")
+                            throw new Exception("Unexpected delivery coordinator surface");
+                        // Bind the real flush to this fixture's existing host doubles.
+                        projected += "void FlushShrineDeliveries()" + m.Body.ToString()
+                            .Replace("ShrineDeliveryCurrent(port, ", "ShrineDeliveryCurrent(")
+                            .Replace("ShrineDeliveryTargetCurrent(port, ", "ShrineDeliveryTargetCurrent(")
+                            .Replace("port.", "").Replace("Port.", "") + "\n"; break;
                     case "RefreshShrineChestDeliveries":
                         Order(body, "shrineDispatch.HasDeliveryBudget", "shrineDispatch.TrySpendDelivery()", "TrySendWorldPacketToPeer(delivery.outcome", "shrineDispatch.RecordRelay()");
                         if (body.Contains("RecordEffect(") || body.Contains("InvokeReservedShrineNative(")) throw new Exception("Chest reroll");
@@ -130,7 +146,7 @@ using System;
 using System.Collections.Generic;
 public class ShrineFixture2639
 {
-    struct IntVector2 { public int x, y; public static IntVector2 Zero { get { return new IntVector2(); } } }
+    internal struct IntVector2 { public int x, y; public static IntVector2 Zero { get { return new IntVector2(); } } }
     // PROJECT
     sealed class ShrineNativeInvocation {}
     ShrineNativeInvocation shrineNativeInvocation;

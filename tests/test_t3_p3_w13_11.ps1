@@ -24,7 +24,9 @@ if ($leaf.Contains('partial class EtgMultiplayerPlugin') -or $leaf.Contains('Fil
 $policy = (TypeNode $unit 'NpcHostJournalPolicy').ToString()
 $flow = TypeNode (Parse (ReadLocal 'src/World/EtgMultiplayerNpcTradeStorage.cs')) 'NpcTradeStorageFlow'
 $flowParts = 'IHostWriter','PersistHostJournal','RequireRecovery' | ForEach-Object { Member $flow $_ }
-$hostType = TypeNode (Parse (ReadLocal 'src/World/EtgMultiplayerNpcTradeDelivery.cs')) 'EtgMultiplayerPlugin'
+$hostType = TypeNode (Parse (ReadLocal 'src/World/EtgMultiplayerNpcGunPayment.cs')) 'EtgMultiplayerPlugin'
+$delivery = TypeNode (Parse (ReadLocal 'src/World/EtgMultiplayerNpcTradeDelivery.cs')) 'NpcTradeDeliveryCoordinator'
+$generation = 'hostJournalGeneration','HostJournalGeneration','InvalidateHostJournalSnapshot' | ForEach-Object { Member $delivery $_ }
 $parts = @('RecoveryKindNpcHost','NpcHostJournalFormat','npcHostJournalWriting','npcJournalRetry','npcHostJournalClock','npcHostJournalGeneration','HostNpcJournalGenerationCore','NpcHostJournal','NpcTradeStorageTailState','npcTradeStorageTail','PersistNpcContributionState','PersistNpcHostJournal','SameNpcHostPayload','TickNpcHostJournal','NpcHostJournalCurrent') | ForEach-Object { Member $hostType $_ }
 # Keep every writer statement intact. Its physical codec/store calls are static in the mod;
 # M5's memory endpoints keep counters per plugin, so bind those calls to this writer's owner.
@@ -65,11 +67,18 @@ $frame
 $command
 $reward
 $retry
+internal sealed class NpcTradeDeliveryCoordinator {
+$($generation -join [Environment]::NewLine)
+    // Unrelated native reward storage is outside this memory-backed journal fixture.
+    internal static NpcTradeDeliveryCoordinator WithRewards<TReward,TExport>() { return new NpcTradeDeliveryCoordinator(); }
+}
 internal static class NpcTradeStorageFlow {
 $($flowParts -join [Environment]::NewLine)
 }
 public class EtgMultiplayerPlugin {
 class NpcTrade {}
+class NpcTradeReward {}
+class LocalDrop {}
 public static int W13StaleAuthority() {
     var p = new EtgMultiplayerPlugin();
     p.duringEncode = delegate { p.participantId=Guid.NewGuid(); };

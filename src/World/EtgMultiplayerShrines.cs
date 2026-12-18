@@ -77,6 +77,271 @@ namespace EtgMultiplayer
     // ============================================================================================
     public partial class EtgMultiplayerPlugin
     {
+        // The tail is the sole host-side owner of this transaction coordinator.
+        private const int PendingLocalShrineCapacity = 64;
+        private const float ShrinePoseMaxAge = 1.5f;
+        private const int ShrineDeliverySendsPerTick = 4;
+        private const int ShrineDeliveryScanBudget = 128;
+        private static readonly FieldInfo AdvancedTotalUseCountField =
+            AccessTools.Field(typeof(AdvancedShrineController), "m_totalUseCount");
+        private static readonly FieldInfo ChallengeParentRoomField =
+            AccessTools.Field(typeof(ChallengeShrineController), "m_parentRoom");
+
+        internal sealed class ShrineTransactionsTailState
+        {
+            internal readonly global::EtgMultiplayer.ShrineTransactionCoordinator Coordinator = new global::EtgMultiplayer.ShrineTransactionCoordinator();
+            internal ShrineConversationStep shrineConversationStep;
+            internal bool shrineDeliveryActive;
+            internal int shrineReplayRefillCursor, shrineDeliveryCursor;
+            internal readonly Dictionary<int, ShrineAcceptedState> appliedSpentShrineStates = new Dictionary<int, ShrineAcceptedState>();
+            internal readonly List<ShrineAcceptedState> retainedShrineReplayStates = new List<ShrineAcceptedState>();
+        }
+
+        private readonly ShrineTransactionsTailState shrineTransactionsTail = new ShrineTransactionsTailState();
+
+        internal sealed class ShrineLease
+        {
+            public object lifetime;
+            public bool client, started, enabled, hosting, transportReady, recoveryBlocked;
+            public int floor, localSlot, ownerSlot;
+            public uint epoch, localBinding, ownerBinding, ownerGeneration, hostGeneration, hostBinding;
+            public uint hostTransportBinding, hostIdentityGeneration, ownerIdentityGeneration;
+            public Guid wire, localParticipant, ownerParticipant, hostParticipant, hostTransportParticipant;
+            public Peer owner, ownerIdentity, hostPeer, hostIdentity;
+            public PlayerController localPlayer;
+            public PeerHandle host, ownerHandle, ownerIdentityHandle;
+            public UnityEngine.Object dungeon;
+            public CheckpointNativeContext checkpoint;
+        }
+
+        internal sealed class ShrineAcceptedState
+        {
+            public ShrineTransactionKey key;
+            public ShrineLease lease;
+            public byte flags;
+            public ShrineVerdict verdict;
+            public bool donationEvent;
+            public uint donationRevision;
+            public Component shrine;
+            public bool targetBound, stateAttempted, stateDone, stateFailed;
+            public bool stateFeedbackAttempted;
+            public bool ammoAcceptAttempted;
+            public bool reusableShrineAcceptAttempted;
+            public bool reusableCostIncremented;
+            public bool standardShrineAcceptAttempted;
+            public ShrineReplayEntry stateReplay, outcomeReplay;
+        }
+
+        internal sealed class ShrineDeliveryTarget
+        {
+            public Peer peer, identity;
+            public PeerHandle handle, identityHandle;
+            public int slot;
+            public uint binding, generation, identityGeneration;
+            public Guid participant;
+            public bool stateSent, retired;
+            public float due, lastAttempt;
+        }
+
+        internal sealed class ShrineDelivery
+        {
+            public ShrineTransactionKey key;
+            public ShrineLease lease;
+            public byte[] state, outcome;
+            public List<ShrineDeliveryTarget> targets;
+            public int cursor;
+            public bool repeat;
+        }
+
+        internal sealed class ShrineAuthorityTransaction
+        {
+            public ShrineUseRequest request;
+            public ShrineLease lease;
+            public Component shrine;
+            public PlayerController player;
+            public bool nativeAttempted, nativeSucceeded, failed;
+            public ShrineOutcome outcome;
+            public IntVector2 cell;
+        }
+
+        internal sealed class ShrineNativeInvocation
+        {
+            public EtgMultiplayerPlugin plugin;
+            public ShrineLease lease;
+            public Component shrine;
+            public PlayerController player;
+            public ShrineAuthorityTransaction transaction;
+            public bool allowEntry, finished, failed, costRejected;
+            public int usesAtEntry;
+            public byte donationMask;
+        }
+
+        internal sealed class ShrineConversationStep
+        {
+            public Component shrine;
+            public ShrineLease lease;
+            public bool suppressed, reusable, releaseExtra;
+            public int uses, total;
+            public PendingShrineInteraction pending;
+        }
+
+        private sealed class ShrineConversationIterator : IEnumerator, IDisposable
+        {
+            private readonly EtgMultiplayerPlugin plugin;
+            private readonly Component shrine;
+            private readonly IEnumerator original;
+            public ShrineConversationIterator(EtgMultiplayerPlugin plugin, Component shrine, IEnumerator original)
+            {
+                this.plugin = plugin; this.shrine = shrine; this.original = original;
+            }
+            public object Current { get { return original.Current; } }
+            public bool MoveNext()
+            {
+                ShrineConversationStep previous = plugin.shrineTransactionsTail.shrineConversationStep;
+                ShrineConversationStep step = new ShrineConversationStep { shrine = shrine,
+                    lease = plugin.CaptureShrineLease(null) };
+                plugin.shrineTransactionsTail.shrineConversationStep = step;
+                try { return original.MoveNext(); }
+                finally
+                {
+                    plugin.shrineTransactionsTail.shrineConversationStep = previous;
+                    plugin.FinishShrineConversationStep(step);
+                }
+            }
+            public void Reset() { original.Reset(); }
+            public void Dispose()
+            {
+                IDisposable disposable = original as IDisposable;
+                if (disposable != null) disposable.Dispose();
+            }
+        }
+
+        private ShrineLease shrineContext { get { return shrineTransactionsTail.Coordinator.shrineContext; } set { shrineTransactionsTail.Coordinator.shrineContext = value; } }
+        private ShrineNativeInvocation shrineNativeInvocation { get { return shrineTransactionsTail.Coordinator.shrineNativeInvocation; } }
+        private bool shrineTickActive { get { return shrineTransactionsTail.Coordinator.shrineTickActive; } set { shrineTransactionsTail.Coordinator.shrineTickActive = value; } }
+        private bool shrineHostTickActive { get { return shrineTransactionsTail.Coordinator.shrineHostTickActive; } set { shrineTransactionsTail.Coordinator.shrineHostTickActive = value; } }
+        private bool shrineDeferredActive { get { return shrineTransactionsTail.Coordinator.shrineDeferredActive; } set { shrineTransactionsTail.Coordinator.shrineDeferredActive = value; } }
+        private bool shrineReplayActive { get { return shrineTransactionsTail.Coordinator.shrineReplayActive; } set { shrineTransactionsTail.Coordinator.shrineReplayActive = value; } }
+        private System.Collections.Generic.Dictionary<ShrineTransactionKey, ShrineAcceptedState> acceptedShrineStates { get { return shrineTransactionsTail.Coordinator.acceptedShrineStates; } }
+        private System.Collections.Generic.Dictionary<int, ShrineAcceptedState> repeatedShrineStates { get { return shrineTransactionsTail.Coordinator.repeatedShrineStates; } }
+        private System.Collections.Generic.Dictionary<ShrineTransactionKey, ShrineDelivery> shrineDeliveries { get { return shrineTransactionsTail.Coordinator.shrineDeliveries; } }
+        private System.Collections.Generic.Dictionary<uint, PendingShrineInteraction> retiredShrineSettlements { get { return shrineTransactionsTail.Coordinator.retiredShrineSettlements; } }
+
+        private ShrineLease CaptureShrineLease(Peer owner) { return shrineTransactionsTail.Coordinator.CaptureShrineLease(new ShrineTransactionPort(this), owner); }
+        private bool ShrineNativeContextCurrent(ShrineLease lease) { return shrineTransactionsTail.Coordinator.ShrineNativeContextCurrent(new ShrineTransactionPort(this), lease); }
+        private bool ShrineLeaseCurrent(ShrineLease lease) { return shrineTransactionsTail.Coordinator.ShrineLeaseCurrent(new ShrineTransactionPort(this), lease); }
+        private bool PendingShrineCurrent(PendingShrineInteraction pending) { return shrineTransactionsTail.Coordinator.PendingShrineCurrent(new ShrineTransactionPort(this), pending); }
+        private void RemovePendingShrine(PendingShrineInteraction pending, bool unlock) { shrineTransactionsTail.Coordinator.RemovePendingShrine(new ShrineTransactionPort(this), pending, unlock); }
+        private void RetireShrineWork(bool newRun, bool clearLedger = true) { shrineTransactionsTail.Coordinator.RetireShrineWork(new ShrineTransactionPort(this), newRun, clearLedger); }
+        private bool ShrineSettlementIdentityCurrent(ShrineLease previous, ShrineLease current) { return shrineTransactionsTail.Coordinator.ShrineSettlementIdentityCurrent(new ShrineTransactionPort(this), previous, current); }
+        private void RestoreShrineSettlements() { shrineTransactionsTail.Coordinator.RestoreShrineSettlements(new ShrineTransactionPort(this)); }
+        private bool RenewShrineAuthorityTransaction(ShrineAuthorityTransaction transaction, ShrineLease lease) { return shrineTransactionsTail.Coordinator.RenewShrineAuthorityTransaction(new ShrineTransactionPort(this), transaction, lease); }
+        private static int ShrineTotalUses(UnityEngine.Component shrine) { return global::EtgMultiplayer.ShrineTransactionCoordinator.ShrineTotalUses(shrine); }
+        private void HoldShrineConversation(UnityEngine.Component shrine, PendingShrineInteraction pending) { shrineTransactionsTail.Coordinator.HoldShrineConversation(new ShrineTransactionPort(this), shrine, pending); }
+        private void FinishShrineConversationStep(ShrineConversationStep step) { shrineTransactionsTail.Coordinator.FinishShrineConversationStep(new ShrineTransactionPort(this), step); }
+        private void ReleaseShrineConversationLock(UnityEngine.Component shrine) { shrineTransactionsTail.Coordinator.ReleaseShrineConversationLock(new ShrineTransactionPort(this), shrine); }
+        private bool ShrineHeldStateCurrent(PendingShrineInteraction pending) { return shrineTransactionsTail.Coordinator.ShrineHeldStateCurrent(new ShrineTransactionPort(this), pending); }
+        private void AdvanceDeferredShrineConversation(PendingShrineInteraction pending) { shrineTransactionsTail.Coordinator.AdvanceDeferredShrineConversation(new ShrineTransactionPort(this), pending); }
+        private static void InvokeShrineReuse(UnityEngine.Component shrine) { global::EtgMultiplayer.ShrineTransactionCoordinator.InvokeShrineReuse(shrine); }
+        private bool GateShrineTransaction(UnityEngine.Component shrine, global::PlayerController player, bool blank, out object state) { return shrineTransactionsTail.Coordinator.GateShrineTransaction(new ShrineTransactionPort(this), shrine, player, blank, out state); }
+        private ShrineUseRequest MakeShrineReservation(UnityEngine.Component shrine, ShrineKind kind, int id, uint txn, int slot, uint binding, bool blank, int donation) { return shrineTransactionsTail.Coordinator.MakeShrineReservation(new ShrineTransactionPort(this), shrine, kind, id, txn, slot, binding, blank, donation); }
+        private ShrineNativeInvocation BeginShrineNative(UnityEngine.Component shrine, global::PlayerController player, ShrineLease lease, ShrineAuthorityTransaction transaction, bool allowEntry, bool capture, byte donationMask = 0) { return shrineTransactionsTail.Coordinator.BeginShrineNative(new ShrineTransactionPort(this), shrine, player, lease, transaction, allowEntry, capture, donationMask); }
+        private void EndShrineNative(ShrineNativeInvocation invocation) { shrineTransactionsTail.Coordinator.EndShrineNative(new ShrineTransactionPort(this), invocation); }
+        private void FinishShrineNative(ShrineNativeInvocation invocation, System.Exception error) { shrineTransactionsTail.Coordinator.FinishShrineNative(new ShrineTransactionPort(this), invocation, error); }
+        private static bool ShrineNativePaymentRejected(ShrineNativeInvocation invocation) { return global::EtgMultiplayer.ShrineTransactionCoordinator.ShrineNativePaymentRejected(invocation); }
+        private bool InvokeReservedShrineNative(UnityEngine.Component shrine, global::PlayerController player, ShrineLease lease, bool blank, bool capture, out ShrineOutcome outcome, out global::IntVector2 cell, out bool costRejected, byte donationMask = 0) { return shrineTransactionsTail.Coordinator.InvokeReservedShrineNative(new ShrineTransactionPort(this), shrine, player, lease, blank, capture, out outcome, out cell, out costRejected, donationMask); }
+        private System.Collections.Generic.List<ShrineDeliveryTarget> CaptureShrineAudience() { return shrineTransactionsTail.Coordinator.CaptureShrineAudience(new ShrineTransactionPort(this)); }
+        private bool ShrineDeliveryTargetCurrent(ShrineDeliveryTarget target) { return shrineTransactionsTail.Coordinator.ShrineDeliveryTargetCurrent(new ShrineTransactionPort(this), target); }
+        private bool ShrineDeliveryCurrent(ShrineDelivery delivery) { return shrineTransactionsTail.Coordinator.ShrineDeliveryCurrent(new ShrineTransactionPort(this), delivery); }
+        private void RetainShrineDelivery(ShrineTransactionKey key, ShrineLease lease, byte[] state, byte[] outcome, PeerHandle source, bool repeat) { shrineTransactionsTail.Coordinator.RetainShrineDelivery(new ShrineTransactionPort(this), key, lease, state, outcome, source, repeat); }
+        private void FlushShrineDeliveries() { shrineTransactionsTail.Coordinator.FlushShrineDeliveries(new ShrineTransactionPort(this)); }
+        private void PublishShrineDecision(ShrineAuthorityTransaction transaction, ShrineDecision decision, PeerHandle source, bool applyNativeState) { shrineTransactionsTail.Coordinator.PublishShrineDecision(new ShrineTransactionPort(this), transaction, decision, source, applyNativeState); }
+        private bool TryShrineHostLease(out ShrineLease lease) { return shrineTransactionsTail.Coordinator.TryShrineHostLease(new ShrineTransactionPort(this), out lease); }
+        private bool ShrineResultOwnerCurrent(int slot, uint binding) { return shrineTransactionsTail.Coordinator.ShrineResultOwnerCurrent(new ShrineTransactionPort(this), slot, binding); }
+        private bool TryAcceptedShrineState(ShrineTransactionKey key, out ShrineAcceptedState accepted) { return shrineTransactionsTail.Coordinator.TryAcceptedShrineState(new ShrineTransactionPort(this), key, out accepted); }
+        private ShrineAcceptedState NewShrineAcceptedState(ShrineTransactionKey key, byte flags, ShrineLease lease, ShrineVerdict verdict) { return shrineTransactionsTail.Coordinator.NewShrineAcceptedState(new ShrineTransactionPort(this), key, flags, lease, verdict); }
+        private ShrineReplayEntry RenewShrineReplay(ShrineReplayEntry entry) { return shrineTransactionsTail.Coordinator.RenewShrineReplay(new ShrineTransactionPort(this), entry); }
+        private void QueueShrineReplay(ShrineReplayEntry entry) { shrineTransactionsTail.Coordinator.QueueShrineReplay(new ShrineTransactionPort(this), entry); }
+        private static bool ShrineReplayDue(ShrineReplayEntry entry) { return global::EtgMultiplayer.ShrineTransactionCoordinator.ShrineReplayDue(entry); }
+        private static ShrineReplayEntry ReopenShrineReplay(ShrineReplayEntry entry) { return global::EtgMultiplayer.ShrineTransactionCoordinator.ReopenShrineReplay(entry); }
+        private void RefillShrineReplays() { shrineTransactionsTail.Coordinator.RefillShrineReplays(new ShrineTransactionPort(this)); }
+        private bool ShrineReplayTargetCurrent(ShrineReplayEntry entry) { return shrineTransactionsTail.Coordinator.ShrineReplayTargetCurrent(new ShrineTransactionPort(this), entry); }
+        private bool ApplyShrineStateReplay(ShrineReplayEntry entry) { return shrineTransactionsTail.Coordinator.ApplyShrineStateReplay(new ShrineTransactionPort(this), entry); }
+
+        internal struct ShrineTransactionPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal ShrineTransactionPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal EtgMultiplayerPlugin Owner { get { return owner; } }
+            internal bool TryGetGhost(int slot, out UnityEngine.GameObject ghost) { return owner.ghosts.TryGetValue(slot, out ghost); }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal System.Collections.Generic.Dictionary<PeerHandle, Peer> peers { get { return owner.peers; } }
+            internal PeerHandle manualPeer { get { return owner.manualPeer; } }
+            internal System.Collections.Generic.Dictionary<int, Peer> remotePlayers { get { return owner.remotePlayers; } }
+            internal bool sessionStarted { get { return owner.sessionStarted; } }
+            internal bool hosting { get { return owner.hosting; } }
+            internal bool TransportReady { get { return owner.TransportReady; } }
+            internal bool ClientRecoveryBlocked { get { return owner.ClientRecoveryBlocked; } }
+            internal int myFloor { get { return owner.myFloor; } }
+            internal int hostFloorCounter { get { return owner.hostFloorCounter; } }
+            internal byte mySlot { get { return owner.mySlot; } }
+            internal uint sessionEpoch { get { return owner.sessionEpoch; } }
+            internal System.Guid participantId { get { return owner.participantId; } }
+            internal System.Guid wireSessionId { get { return owner.wireSessionId; } }
+            internal CheckpointNativeContext checkpointGenerationContext { get { return owner.checkpointGenerationContext; } }
+            internal System.Collections.Generic.Dictionary<uint, PendingShrineInteraction> pendingShrineUses { get { return owner.pendingShrineUses; } }
+            internal System.Collections.Generic.List<ShrineReplayEntry> pendingShrineReplays { get { return owner.pendingShrineReplays; } }
+            internal ShrineDispatchManager shrineDispatch { get { return owner.shrineDispatch; } }
+            internal System.Collections.Generic.Dictionary<ShrineTransactionKey, ShrineAuthorityTransaction> shrineTransactions { get { return owner.shrineTransactions; } }
+            internal ShrineUseLedger shrineLedger { get { return owner.shrineLedger; } }
+            internal long shrineFloorResets { get { return owner.shrineFloorResets; } set { owner.shrineFloorResets = value; } }
+            internal bool replayingShrine { get { return owner.replayingShrine; } set { owner.replayingShrine = value; } }
+            internal bool capturingShrineOutcome { get { return owner.capturingShrineOutcome; } set { owner.capturingShrineOutcome = value; } }
+            internal long shrineStateBroadcasts { get { return owner.shrineStateBroadcasts; } set { owner.shrineStateBroadcasts = value; } }
+            internal long shrineRequestsAnswered { get { return owner.shrineRequestsAnswered; } set { owner.shrineRequestsAnswered = value; } }
+            internal uint currentEnvelopeBinding { get { return owner.currentEnvelopeBinding; } }
+            internal long shrineReplaysDeferred { get { return owner.shrineReplaysDeferred; } set { owner.shrineReplaysDeferred = value; } }
+            internal ShrineTransactionsTailState shrineTransactionsTail { get { return owner.shrineTransactionsTail; } }
+            internal static bool ShrineAuthorityEnabled { get { return EtgMultiplayerPlugin.ShrineAuthorityEnabled; } }
+            internal static System.Reflection.FieldInfo ShrineParentRoomField { get { return EtgMultiplayerPlugin.ShrineParentRoomField; } }
+            internal static System.Reflection.FieldInfo AdvancedTotalUseCountField { get { return EtgMultiplayerPlugin.AdvancedTotalUseCountField; } }
+            internal static System.Reflection.FieldInfo ChallengeParentRoomField { get { return EtgMultiplayerPlugin.ChallengeParentRoomField; } }
+            internal static float ShrineRequestRetryInterval { get { return EtgMultiplayerPlugin.ShrineRequestRetryInterval; } }
+            internal static float ShrineStateRepeatSeconds { get { return EtgMultiplayerPlugin.ShrineStateRepeatSeconds; } }
+            internal static byte ProtocolRevision { get { return EtgMultiplayerPlugin.ProtocolRevision; } }
+            internal static uint ShrineRepeatTxn { get { return EtgMultiplayerPlugin.ShrineRepeatTxn; } }
+            internal static int ShrineReplayCapacity { get { return EtgMultiplayerPlugin.ShrineReplayCapacity; } }
+            internal static float ShrineReplayLifetime { get { return EtgMultiplayerPlugin.ShrineReplayLifetime; } }
+            internal static int ShrineDeliverySendsPerTick { get { return EtgMultiplayerPlugin.ShrineDeliverySendsPerTick; } }
+            internal static int ShrineDeliveryScanBudget { get { return EtgMultiplayerPlugin.ShrineDeliveryScanBudget; } }
+            internal void ClearPendingHostShrineUses() { owner.pendingHostShrineUses.Clear(); }
+            internal void ClearShrineIndex() { owner.shrineIndex.Clear(); }
+            internal void ClearSpentShrineRepeatAt() { owner.spentShrineRepeatAt.Clear(); }
+            internal void ClearBeholsterCompletionMasks() { owner.beholsterCompletionMasks.Clear(); }
+            internal void ClearReplayedShrineOutcomes() { owner.replayedShrineOutcomes.Clear(); }
+            internal uint LocalOriginBinding() { return owner.LocalOriginBinding(); }
+            internal bool ShrineAuthorityOn() { return owner.ShrineAuthorityOn(); }
+            internal bool RemoteIdentityAdmitted(int a, uint b, Peer p) { return owner.RemoteIdentityAdmitted(a, b, p); }
+            internal void RollbackLocalShrine(PendingShrineInteraction p) { owner.RollbackLocalShrine(p); }
+            internal void RequestShrineOutcome(PendingShrineInteraction p) { owner.RequestShrineOutcome(p); }
+            internal static int ShrineUseCountOf(UnityEngine.Component c) { return EtgMultiplayerPlugin.ShrineUseCountOf(c); }
+            internal static void SetShrineUseCount(UnityEngine.Component c, int uses) { EtgMultiplayerPlugin.SetShrineUseCount(c, uses); }
+            internal void LogBoth(string message) { owner.LogBoth(message); }
+            internal void TrackShrineFloor() { owner.TrackShrineFloor(); }
+            internal void InitializeBeholsterRecipe() { owner.InitializeBeholsterRecipe(); }
+            internal ShrineMarkers ShrineMarkersOf(UnityEngine.Component c) { return owner.ShrineMarkersOf(c); }
+            internal bool RequestBlankShrineRoll(global::AdvancedShrineController c) { return owner.RequestBlankShrineRoll(c); }
+            internal bool RequestShrineConsumption(UnityEngine.Component c, global::PlayerController p, ShrineKind k, bool hostRoll = false) { return owner.RequestShrineConsumption(c, p, k, hostRoll); }
+            internal static int ShrineIdOf(UnityEngine.Component c) { return EtgMultiplayerPlugin.ShrineIdOf(c); }
+            internal uint NextShrineTxn() { return owner.NextShrineTxn(); }
+            internal static byte BeholsterDonationSlot(UnityEngine.Component c, global::PlayerController p) { return EtgMultiplayerPlugin.BeholsterDonationSlot(c, p); }
+            internal SendResult TrySendWorldPacketToPeer(byte[] data, PeerHandle target) { return owner.TrySendWorldPacketToPeer(data, target); }
+            internal bool EnqueueShrineReplay(ShrineTransactionKey key, byte flags, bool spawn, global::IntVector2 cell, ShrineOutcome outcome, ShrineLease lease) { return owner.EnqueueShrineReplay(key, flags, spawn, cell, outcome, lease); }
+            internal UnityEngine.Component FindShrine(int id) { return owner.FindShrine(id); }
+            internal bool ApplyShrineConsumedLocally(int id, byte flags, UnityEngine.Component c, ShrineLease lease, bool mirrorDonation) { return owner.ApplyShrineConsumedLocally(id, flags, c, lease, mirrorDonation); }
+            internal global::tk2dBaseSprite BodySpriteFor(int slot, UnityEngine.GameObject ghost) { return owner.BodySpriteFor(slot, ghost); }
+        }
+
         // 开关（默认开；由 `Config.Bind("Gameplay","ShrineAuthorityV2",true,…)` 控制）。
         private static bool configuredShrineAuthority = true;
         // CaptureShrineLease snapshots this value as well as ShrineAuthorityOn().
@@ -152,7 +417,7 @@ namespace EtgMultiplayer
         private readonly ShrinesState shrinesState = new ShrinesState();
         private readonly ShrineDispatchManager shrineDispatch = new ShrineDispatchManager();
 
-        private sealed class ShrineDispatchManager
+        internal sealed class ShrineDispatchManager
         {
             private float beholsterRecipeSendAt, shrineScanAgainAt;
             private bool beholsterVisualsDirty;
@@ -430,7 +695,7 @@ namespace EtgMultiplayer
             keys.received = true;
         }
 
-        private sealed class PendingShrineInteraction
+        internal sealed class PendingShrineInteraction
         {
             public byte[] sharedKeyReceipt;
             public int shrineId;
@@ -475,7 +740,7 @@ namespace EtgMultiplayer
 
         // 主机已经掷过点的 (shrineId, txn) → 结果（含"这次没出箱"）：重发的请求**不能再跑一次**原生掷点
         // （`OnBlank` 会推进概率状态并可能再生成一口箱），只能重发同一份答案。
-        private sealed class ShrineReplayEntry
+        internal sealed class ShrineReplayEntry
         {
             public int shrineId;
             public byte stateFlags;

@@ -66,7 +66,7 @@ $Script:BlankPattern = [System.Text.RegularExpressions.Regex]::new(
 
 # `== Name` | `== Cls.Name` | `case Name:` | `case Cls.Name:`
 $Script:TokenPattern = [System.Text.RegularExpressions.Regex]::new(
-    '(?:==\s*|\bcase\s+)(?:([A-Za-z_][A-Za-z0-9_]*)\.)?(Msg[A-Za-z0-9_]*|Message|AckMessage|BonfireMessage)\b')
+    '(?:==\s*|\bcase\s+)(?:(?:global::)?([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\.)?(Msg[A-Za-z0-9_]*|Message|AckMessage|BonfireMessage|StateMessage|EventMessage|ProjectileMessage|AnimationMessage)\b')
 
 # dispatch by literal value (`case 0x96:`) is a legitimate branch too
 $Script:HexTokenPattern = [System.Text.RegularExpressions.Regex]::new(
@@ -167,10 +167,10 @@ function Get-AuditSource {
 }
 
 $Script:DispatchSpecs = @(
-    @{ file='EtgMultiplayerModProtocolIngress.cs'; root='HandleWorldPacket'; routes=@(
+    @{ file='EtgMultiplayerModProtocolIngress.cs'; root='HandleWorldPacket'; owner='ProtocolIngressRoutes'; argc=3; routes=@(
         'TryDownProgressAndActors','TryDownProjectilesAndEconomy','TryDownBossEffects','TryDownPlayerPresentation',
         'TryDownSceneAndRoom','TryDownActionsAndCorpses','TryDownEnemyAndChallenge','TryDownRunAndEquipment') }
-    @{ file='EtgMultiplayerWorld.cs'; root='HandleClientWorldPacket'; routes=@(
+    @{ file='EtgMultiplayerWorld.cs'; root='HandleClientWorldPacket'; owner='EtgMultiplayerPlugin'; argc=2; routes=@(
         'TryUpBeforeRecovery','TryUpAudioAndEffects','TryUpPlayerPresentation','TryUpCombatAndStats',
         'TryUpTransactions','TryUpRelaysAndObjects','TryUpMotionAndDescriptors') }
     @{ file='EtgMultiplayerSession.cs'; root=''; routes=@() }
@@ -181,12 +181,12 @@ function Get-OpcodeRouteBodies($Spec, $Tree) {
     $methods = @($Tree.GetRoot().DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
         $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
-        $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and
+        $_.Parent.Identifier.ValueText -ceq $Spec.owner -and
         $_.Parent.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -and
         $_.Parent.Parent.Name.ToString() -ceq 'EtgMultiplayer'
     })
     $root = @($methods | Where-Object { $_.Identifier.ValueText -ceq $Spec.root })
-    if ($root.Count -ne 1 -or !$root[0].Body -or $root[0].ParameterList.Parameters.Count -ne 2) {
+    if ($root.Count -ne 1 -or !$root[0].Body -or $root[0].ParameterList.Parameters.Count -ne $Spec.argc) {
         throw "DISPATCH_ROUTE_ROOT $($Spec.file)::$($Spec.root) matches=$($root.Count)"
     }
 
@@ -204,7 +204,10 @@ function Get-OpcodeRouteBodies($Spec, $Tree) {
             }
             if ($body -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
                 $body.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.PostfixUnaryExpressionSyntax] -and
-                $body.Expression.OperatorToken.ValueText -eq '++') {
+                $body.Expression.OperatorToken.ValueText -eq '++' -or
+                $body -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
+                $body.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+                $body.Expression.Expression.ToString() -cin @('port.CountChunkEntry','port.CountStatsEntry')) {
                 # Entry counters are not dispatch evidence for GoopChunk or RunStats.
                 $ignored.Add($line.Condition.Span)
             }
@@ -288,8 +291,10 @@ function Invoke-OpcodeReachabilityCheck {
                 @($field.Modifiers | Where-Object { $_.ValueText -eq 'const' }).Count -eq 0) { continue }
             foreach ($variable in $field.Declaration.Variables) {
                 $symbol = $variable.Identifier.ValueText
+                $meduziMessage = $field.Parent.Identifier.ValueText -ceq 'MeduziPresentationWire' -and
+                    $symbol -cin @('StateMessage','EventMessage','ProjectileMessage','AnimationMessage')
                 if (-not $symbol.StartsWith('Msg', [StringComparison]::Ordinal) -and
-                    $symbol -cne 'Message' -and $symbol -cne 'AckMessage' -and $symbol -cne 'BonfireMessage') { continue }
+                    $symbol -cne 'Message' -and $symbol -cne 'AckMessage' -and $symbol -cne 'BonfireMessage' -and !$meduziMessage) { continue }
                 $bound = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetDeclaredSymbol(
                     $model, $variable, [Threading.CancellationToken]::None)
                 $value = $null
@@ -350,12 +355,23 @@ function Invoke-OpcodeReachabilityCheck {
     foreach ($domain in $domains) {
         $doc = $docs[$domain.file]
         $text = $doc.clean.Substring($domain.start, $domain.end - $domain.start + 1)
+        $aliases = @{}
+        foreach ($using in $doc.tree.GetRoot().DescendantNodes()) {
+            if ($using -is [Microsoft.CodeAnalysis.CSharp.Syntax.UsingDirectiveSyntax] -and $using.Alias) {
+                $aliases[$using.Alias.Name.Identifier.ValueText] = $using.Name.ToString().Split('.')[-1]
+            }
+        }
         $before = $tokenCount
         foreach ($m in $Script:TokenPattern.Matches($text)) {
             $absolute = $domain.start + $m.Index
             if (@($domain.ignored | Where-Object { $_.Contains($absolute) }).Count) { continue }
             $tokenCount++
-            $reference = if ($m.Groups[1].Value) { $m.Groups[1].Value + '.' + $m.Groups[2].Value } else { $m.Groups[2].Value }
+            $qualifier = $m.Groups[1].Value
+            if ($aliases.ContainsKey($qualifier)) { $qualifier = $aliases[$qualifier] }
+            elseif ($qualifier.Contains('.')) { $qualifier = $qualifier.Split('.')[-1] }
+            if ($m.Groups[2].Value -cin @('StateMessage','EventMessage','ProjectileMessage','AnimationMessage') -and
+                $qualifier -cne 'MeduziPresentationWire') { $tokenCount--; continue }
+            $reference = if ($qualifier) { $qualifier + '.' + $m.Groups[2].Value } else { $m.Groups[2].Value }
             $contextClass = Get-EnclosingClass $doc.ranges $absolute $doc.defaultClass
             $key = Get-OpcodeSymbolKey -Symbols $symbols -ContextClass $contextClass -Reference $reference
             $isAlias = ($null -ne $key) -and ($symbols[$key].kind -ne 'literal')
@@ -1010,12 +1026,12 @@ internal static class OpcodeParserFixture {
 
     $routeSpec = $Script:DispatchSpecs[0]
     $routeSource = Get-AuditSource $srcRoot $routeSpec.file @{}
-    $edge = 'if (TryDownProgressAndActors(type, data, from)) return;'
+    $edge = 'if (TryDownProgressAndActors(port.ProgressAndActors, type, data, from)) return;'
     if (!$routeSource.Contains($edge)) { throw 'self-test: missing known downlink edge' }
     foreach ($mutation in @(
         @{ label='disconnected-helper'; text=$routeSource.Replace($edge, ''); expect='DISPATCH_ROUTE_UNREACHABLE*' },
-        @{ label='missing-helper'; text=$routeSource.Replace('private bool TryDownProgressAndActors(', 'private bool DetachedProgressAndActors('); expect='DISPATCH_ROUTE_TARGET*matches=0' },
-        @{ label='duplicate-helper'; text=$routeSource.Replace('private bool TryDownProgressAndActors(', 'private bool TryDownProgressAndActors() { return false; } private bool TryDownProgressAndActors('); expect='DISPATCH_ROUTE_TARGET*matches=2' }
+        @{ label='missing-helper'; text=$routeSource.Replace('private static bool TryDownProgressAndActors(', 'private static bool DetachedProgressAndActors('); expect='DISPATCH_ROUTE_TARGET*matches=0' },
+        @{ label='duplicate-helper'; text=$routeSource.Replace('private static bool TryDownProgressAndActors(', 'private static bool TryDownProgressAndActors() { return false; } private static bool TryDownProgressAndActors('); expect='DISPATCH_ROUTE_TARGET*matches=2' }
     )) {
         if ($mutation.text -ceq $routeSource) { throw "self-test: missed edit for $($mutation.label)" }
         $caught = $false

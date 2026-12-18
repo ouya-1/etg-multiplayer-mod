@@ -44,7 +44,11 @@ function Project($plugin, $state) {
 # Reassemble the original logical member view from the actual W7 holder and
 # mirror. Exact substitutions only: a change in a guard or operand still fails.
 function Read-PartsProjection($text) {
-    $ingress = Read-Plugin ([IO.File]::ReadAllText((Join-Path $root 'src/Networking/EtgMultiplayerModProtocolIngress.cs')))
+    $ingressFile=[IO.File]::ReadAllText((Join-Path $root 'src/World/EtgMultiplayerNativeEnemyObstacles.cs'))
+    $guard=[regex]::Matches($ingressFile,'(?m)^#if !ETGM_DIFFICULTY_OFFLINE_TEST\s*$')
+    if ($guard.Count -ne 1 -or $ingressFile -cnotmatch '(?m)^#endif\s*\z') { throw 'Missing unique guarded subpart host' }
+    $guarded=$ingressFile.Substring($guard[0].Index+$guard[0].Length) -creplace '(?m)^#endif\s*\z',''
+    $ingress = Read-Plugin ($guarded.Replace('System.Collections.Generic.','').Replace('global::EtgMultiplayer.EnemySubParts.','').Replace('global::EtgMultiplayer.',''))
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text,$options)
     $core = $tree.GetRoot().Members.Members
     if ($core.Identifier.Text -cne 'EnemySubParts' -or $core.Modifiers.ToString() -cne 'internal sealed') { throw 'Wrong mirror type' }
@@ -83,7 +87,7 @@ function Read-PartsProjection($text) {
 # F4 predates the Mine Flayer transport. Remove only its six new declarations
 # and its exact per-instance state reference before comparing the historic visual
 # members. Unexpected fields/methods still go through the original layout/logic checks.
-function Read-VisualsProjection([string]$text) {
+function Read-ArchivedVisuals([string]$text) {
     $plugin = Read-Plugin $text
     $state = @($plugin.Members | Where-Object { $_.Identifier.Text -ceq 'EnemyVisualsState' })
     $field = @($state.Members | Where-Object {
@@ -104,6 +108,187 @@ function Read-VisualsProjection([string]$text) {
         $text = $text.Remove($m.SpanStart, $m.Span.Length)
     }
     Read-Plugin $text
+}
+
+function F4Flat($node) { $node.DescendantTokens().Text -join '' }
+function F4Name($node) {
+    if($node.Identifier.Text){return $node.Identifier.Text}
+    return @($node.Declaration.Variables.Identifier.Text)[0]
+}
+function F4One($nodes,$label) {
+    $items=@($nodes)
+    if($items.Count -ne 1){throw "Expected one $label, got $($items.Count)"}
+    $items[0]
+}
+function F4Equal([string]$want,[string]$got,[string]$name) {
+    if($want -ceq $got){return}
+    $i=0
+    while($i -lt [Math]::Min($want.Length,$got.Length) -and $want[$i] -ceq $got[$i]){$i++}
+    $k=[Math]::Max(0,$i-35)
+    throw "$name logic differs at $i, expected '$($want.Substring($k,[Math]::Min(120,$want.Length-$k)))' got '$($got.Substring($k,[Math]::Min(120,$got.Length-$k)))'"
+}
+function Read-VisualsProjection([string]$text) {
+    $archive = @(git --no-optional-locks --no-lazy-fetch -C $root show '482c1432b:src/Presentation/EtgMultiplayerEnemyVisuals.cs')
+    if($LASTEXITCODE){throw 'Missing frozen pre-W20 visual member ordering'}
+    $reference=Read-ArchivedVisuals ($archive -join [Environment]::NewLine)
+    $hostPlugin=Read-Plugin ([IO.File]::ReadAllText((Join-Path $root 'src/Presentation/EtgMultiplayerWeaponNativeVfx.cs')))
+    $src=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text,$options)
+    if(@($src.GetDiagnostics()|Where-Object Severity -eq Error).Count){throw 'Replica visual source must parse in C#5'}
+    $ns=$src.GetRoot().Members[0]
+    $flow=F4One ($ns.Members|Where-Object Identifier -ne $null) 'replica visual leaf'
+    if($ns.Name.ToString() -cne 'EtgMultiplayer' -or $flow.Identifier.Text -cne 'EnemyReplicaVisualFlow' -or
+       $flow.Modifiers.ToString() -cne 'internal sealed'){throw 'Replica visual ownership'}
+    F4Equal 'privatereadonlyEtgMultiplayerPlugin.EnemyVisualsStatevisualState;' (F4Flat (F4One ($flow.Members|Where-Object {(F4Name $_) -ceq 'visualState'}) 'flow state reference')) 'flow state reference'
+    F4Equal 'internalEnemyReplicaVisualFlow(EtgMultiplayerPlugin.EnemyVisualsStatestate){visualState=state;}' (F4Flat (F4One ($flow.Members|Where-Object {$_.Identifier.Text -ceq 'EnemyReplicaVisualFlow'}) 'flow constructor')) 'flow state binding'
+    $box=F4One ($hostPlugin.Members|Where-Object {$_.Identifier.Text -ceq 'EnemyVisualsState'}) 'replica visual state'
+    $port=F4One ($hostPlugin.Members|Where-Object {$_.Identifier.Text -ceq 'EnemyVisualPort'}) 'replica visual port'
+    if($box.Modifiers.ToString() -cne 'internal sealed' -or $port.Modifiers.ToString() -cne 'internal'){throw 'Replica visual host shape'}
+    $bind=@{
+        Flow='internalreadonlyEtgMultiplayer.EnemyReplicaVisualFlowFlow;'
+        EnemyVisualsState='internalEnemyVisualsState(){Flow=newEtgMultiplayer.EnemyReplicaVisualFlow(this);}'
+        LogSample='internalvoidLogSample(EtgMultiplayerPluginowner,stringmessage,floatnow,boolcanRepeat){owner.LogStatusSample(refreplicaIdleLog,message,now,canRepeat);}'
+    }
+    foreach($n in $bind.Keys){F4Equal $bind[$n] (F4Flat (F4One ($box.Members|Where-Object {(F4Name $_) -ceq $n}) $n)) $n}
+    F4Equal 'internalreadonlyMineFlayerTrailTransport.StatemineFlayerTrails=newMineFlayerTrailTransport.State();' (F4Flat (F4One ($box.Members|Where-Object {(F4Name $_) -ceq 'mineFlayerTrails'}) 'per-instance trail state')) 'per-instance trail state'
+    foreach ($signature in @(
+        'internalstructMineFlayerTrailPort','privatevoidPublishMineFlayerTrailCapture(MineFlayerTrailCapturecapture)',
+        'privatevoidHandleMineFlayerTrail(byte[]data)','privatevoidTickMineFlayerTrailStreams()',
+        'privatevoidRetireMineFlayerTrail(uintid)','privatevoidClearMineFlayerTrailStreams()'
+    )) {
+        $hit=@($hostPlugin.Members|Where-Object {((F4Flat $_) -split '\{',2)[0] -ceq $signature})
+        if($hit.Count -ne 1){throw "Missing relocated trail boundary: $signature"}
+    }
+    $realFields=@(Fields $box|Where-Object {(F4Name $_) -cnotin 'Flow','mineFlayerTrails'})
+    if($realFields.Count + 4 -ne $box.Members.Count){throw 'Replica visual extra state members'}
+    F4Equal 'privatereadonlyEtgMultiplayerPluginowner;' (F4Flat (F4One ($port.Members|Where-Object {(F4Name $_) -ceq 'owner'}) 'visual port owner')) 'visual port owner'
+    F4Equal '{this.owner=owner;}' (F4Flat (F4One ($port.Members|Where-Object {$_.Kind() -eq 'ConstructorDeclaration'}) 'visual port constructor').Body) 'visual port constructor'
+    $fieldBindings=@{
+        IsClient='owner.IsClient'; Verbose='owner.verboseLogs'; EnemyCount='owner.enemyStates.Count'
+        TouchCalls='owner.replicaTouchCalls'; BossReceivedAt='owner.bossReceivedAt'
+    }
+    foreach($n in $fieldBindings.Keys){
+        F4Equal ("{get{return"+$fieldBindings[$n]+";}}") (F4Flat (F4One ($port.Members|Where-Object {$_.Identifier.Text -ceq $n}) $n).AccessorList) $n
+    }
+    $portBindings=@{
+        HasEnemy='{returnowner.enemyStates.ContainsKey(id);}'; IsSpectre='{returnowner.clientSpectreViews.ContainsKey(id);}'
+        HasBossFrame='{returnowner.bossFrames.ContainsKey(id);}'
+        TryBossFlags='{BossFrameframe;if(owner.bossFrames.TryGetValue(id,outframe)){flags=frame.flags;returntrue;}flags=0;returnfalse;}'
+        ChildPresents='{returnowner.enemyChildPresentedSprites.Contains(sprite);}'
+        SyncStatusBodies='{owner.SyncRegisteredEnemyStatusBodies(actor);}'
+        SyncContactGate='{owner.SyncReplicaContactGateForBody(body);}'
+        Log='{owner.LogBoth(text);}'; LogWindow='{owner.LogReplicaVisualWindow();}'
+        IsPositioned='{returnNativeEnemyGuns.ContainsKey(gun);}'; SampleGunPose='{returnSampleEnemyGunPose(actor);}'
+        GetEnumerator='{returnnewEnemy.Cursor(owner);}'
+    }
+    foreach($n in $portBindings.Keys){
+        F4Equal $portBindings[$n] (F4Flat (F4One ($port.Members|Where-Object {$_.Identifier.Text -ceq $n}) $n).Body) $n
+    }
+    if($port.Members.Count -ne ($fieldBindings.Count+$portBindings.Count+3)){throw 'Unexpected visual port members'}
+    $view=F4One ($port.Members|Where-Object {$_.Identifier.Text -ceq 'Enemy' -and $_.Kind() -eq 'StructDeclaration'}) 'borrowed enemy row'
+    $cursor=F4One ($view.Members|Where-Object {$_.Identifier.Text -ceq 'Cursor' -and $_.Kind() -eq 'StructDeclaration'}) 'dictionary cursor'
+    F4Equal 'internalstructCursor:System.IDisposable{privateDictionary<int,EnemyState>.Enumeratorrows;internalCursor(EtgMultiplayerPluginowner){rows=owner.enemyStates.GetEnumerator();}publicEnemyCurrent{get{returnnewEnemy(rows.Current);}}publicboolMoveNext(){returnrows.MoveNext();}publicvoidDispose(){rows.Dispose();}}' (F4Flat $cursor) 'dictionary cursor'
+    foreach($n in 'actor','guid','wireId','visible','hittable','gunHidden','handHidden','sampleSeq','clipIndex','shadowSprite','animator','gunPose'){
+        F4Equal ("{get{returnvalue.$n;}}") (F4Flat (F4One ($view.Members|Where-Object {$_.Identifier.Text -ceq $n}) $n).AccessorList) $n
+    }
+    if ($view.Members.Count -ne 18) {throw 'Unexpected borrowed row members'}
+    F4Equal 'internalreadonlyintId;' (F4Flat (F4One ($view.Members|Where-Object {(F4Name $_) -ceq 'Id'}) 'borrowed key')) 'borrowed key'
+    F4Equal 'privatereadonlyEnemyStatevalue;' (F4Flat (F4One ($view.Members|Where-Object {(F4Name $_) -ceq 'value'}) 'borrowed row')) 'borrowed row'
+    F4Equal '{Id=row.Key;value=row.Value;}' (F4Flat (F4One ($view.Members|Where-Object {$_.Kind() -eq 'ConstructorDeclaration'}) 'row constructor').Body) 'row binding'
+    F4Equal '{host.owner.ApplyReplicaEnemyGunPose(view,value,handVisible);}' (F4Flat (F4One ($view.Members|Where-Object {$_.Identifier.Text -ceq 'ApplyGunPose'}) 'gun call').Body) 'gun call'
+    F4Equal '{host.owner.NeutralizeReplicaTouchDamage(value);}' (F4Flat (F4One ($view.Members|Where-Object {$_.Identifier.Text -ceq 'NeutralizeTouch'}) 'touch call').Body) 'touch call'
+    $hostBodies=@{
+        EnemyVisualHost='{get{returnnewEtgMultiplayer.EtgMultiplayerPlugin.EnemyVisualPort(this);}}'
+        TickReplicaVisualStack='{visualState.Flow.TickReplicaVisualStack(EnemyVisualHost,dt);}'
+        TickReplicaRenderReassert='{visualState.Flow.TickReplicaRenderReassert(EnemyVisualHost);}'
+        ClearReplicaStackViews='{visualState.Flow.ClearReplicaStackViews();}'
+        NeutralizeReplicaTouchDamage='{if(!IsClient){replicaTouchSkipHost++;return;}visualState.Flow.NeutralizeReplicaTouchDamage(EnemyVisualHost,state.actor,refstate.touchDamageNeutralized,refreplicaTouchCalls,refreplicaTouchSkipNoBody);}'
+        AttachedReplicaHands='{returnEtgMultiplayer.EnemyReplicaVisualFlow.AttachedReplicaHands(shooter);}'
+        BuildReplicaHands='{returnvisualState.Flow.BuildReplicaHands(EnemyVisualHost,hands,view);}'
+    }
+    foreach($n in $hostBodies.Keys){
+        $member=F4One ($hostPlugin.Members|Where-Object {$_.Identifier.Text -ceq $n}) $n
+        $b=if($member.Body){$member.Body}else{$member.AccessorList}
+        F4Equal $hostBodies[$n] (F4Flat $b) $n
+    }
+    $sampling=@($hostPlugin.Members|Where-Object {$_.Identifier.Text -ceq 'SampleAuthorityWeaponRenderBits'})
+    if($sampling.Count -ne 2){throw 'Replica authority sample overload count'}
+    F4Equal '{objectunused=null;returnEtgMultiplayer.EnemyReplicaVisualFlow.SampleAuthorityWeaponRenderBits(actor,false,refunused,outgunDrawn,outhandDrawn);}' (F4Flat $sampling[0].Body) 'sample without cache'
+    F4Equal '{if(state==null)returnSampleAuthorityWeaponRenderBits(actor,outgunDrawn,outhandDrawn);returnEtgMultiplayer.EnemyReplicaVisualFlow.SampleAuthorityWeaponRenderBits(actor,true,refstate.hostWeaponCache,outgunDrawn,outhandDrawn);}' (F4Flat $sampling[1].Body) 'sample with cache'
+    $replace=[ordered]@{
+        'EtgMultiplayerPlugin.EnemyVisualPort.IsPositioned('='NativeEnemyGuns.ContainsKey('
+        'EtgMultiplayerPlugin.EnemyVisualPort.SampleGunPose('='SampleEnemyGunPose('
+        'EtgMultiplayerPlugin.EnemyVisualPorthost,'='';'EtgMultiplayerPlugin.EnemyVisualPorthost'=''
+        'EtgMultiplayerPlugin.EnemyVisualPort.Enemy'='EnemyState'
+        'EtgMultiplayerPlugin.'=''
+        '(host,'='(';'(host)'='()'
+        'host.IsClient'='IsClient';'host.EnemyCount'='enemyStates.Count';'host.TouchCalls'='replicaTouchCalls'
+        'host.LogWindow('='LogReplicaVisualWindow(';'host.Verbose'='verboseLogs'
+        'host.IsSpectre('='clientSpectreViews.ContainsKey(';'host.HasBossFrame('='bossFrames.ContainsKey('
+        'host.HasEnemy('='enemyStates.ContainsKey(';'host.Log('='LogBoth('
+        'host.ChildPresents('='enemyChildPresentedSprites.Contains('
+        'host.SyncStatusBodies('='SyncRegisteredEnemyStatusBodies('
+        'host.SyncContactGate('='SyncReplicaContactGateForBody(';'host.BossReceivedAt'='bossReceivedAt'
+        'byteflags;'='BossFrameframe;';'host.TryBossFlags(id,outflags)'='bossFrames.TryGetValue(id,outframe)';'(flags&'='(frame.flags&'
+        'visualState.Flow.ReplicaLastSummary()'='ReplicaLastSummary()'
+        'visualState.LogSample(this,'='LogStatusSample(refvisualState.replicaIdleLog,'
+        'System.Reflection.FieldInfo'='FieldInfo'
+    }
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $pieces=foreach($m in $reference.Members){
+        $n=F4Name $m
+        if($n -ceq 'EnemyVisualsState'){
+            'private sealed class EnemyVisualsState {' + (($realFields | ForEach-Object {$_.ToString().Replace('private StatusLogSample replicaIdleLog','internal StatusLogSample replicaIdleLog')}) -join [Environment]::NewLine) + '}'
+            continue
+        }
+        $expect=F4Flat $m
+        $nodes=@($flow.Members|Where-Object {$n -cne 'visualState' -and (F4Name $_) -ceq $n})
+        $actuallyFlow=$nodes.Count -ne 0
+        if(!$actuallyFlow){$nodes=@($hostPlugin.Members|Where-Object {(F4Name $_) -ceq $n})}
+        $cachedSampling=$n -ceq 'SampleAuthorityWeaponRenderBits' -and $m.ParameterList.Parameters.Count -eq 4
+        if($n -ceq 'SampleAuthorityWeaponRenderBits' -and !$cachedSampling){
+            $live=$sampling[0]
+            $got=(F4Flat $live).Replace((F4Flat $live.Body),'{returnSampleAuthorityWeaponRenderBits(null,actor,outgunDrawn,outhandDrawn);}')
+            $actuallyFlow=$false
+        } else {
+            $live=F4One $nodes $n
+            $got=F4Flat $live
+        }
+        if($actuallyFlow){[void]$seen.Add($n)}
+        if($n -ceq 'TickReplicaStackBody'){
+            $got=$got.Replace('foreach(EtgMultiplayerPlugin.EnemyVisualPort.Enemystinhost){intid=st.Id;',
+                'foreach(KeyValuePair<int,EnemyState>kvinenemyStates){EnemyStatest=kv.Value;')
+            # id here is the borrowed row's key; never rewrite the diagnostic literal "id=".
+            $chunks=[regex]::Split($got,'("(?:\\.|[^"\\])*")')
+            for($i=0;$i -lt $chunks.Length;$i+=2){$chunks[$i]=$chunks[$i] -creplace '(?<![A-Za-z0-9_])id(?![A-Za-z0-9_])','kv.Key'}
+            $got=($chunks -join '').Replace('st.ApplyGunPose(host,view,handVisible)','ApplyReplicaEnemyGunPose(view,st,handVisible)')
+        }
+        if($n -ceq 'ResolveReplicaStackView'){$got=$got.Replace('st.NeutralizeTouch(host)','NeutralizeReplicaTouchDamage(st)')}
+        if($n -ceq 'NeutralizeReplicaTouchDamage'){
+            $got=$got.Replace('AIActoractor,refboolneutralized,reflongreplicaTouchCalls,reflongreplicaTouchSkipNoBody){',
+                'EnemyStatestate){if(!IsClient){replicaTouchSkipHost++;return;}AIActoractor=state.actor;')
+            $got=$got.Replace('!neutralized','!state.touchDamageNeutralized').Replace('neutralized=true','state.touchDamageNeutralized=true')
+        }
+        if($cachedSampling){
+            $got=$got.Replace('AIActoractor,boolcacheable,refobjectstorage,','EnemyStatestate,AIActoractor,').
+                Replace('if(cacheable)','if(state!=null)').
+                Replace('cache=storageas','cache=state.hostWeaponCacheas').Replace('storage=cache;','state.hostWeaponCache=cache;')
+        }
+        foreach($k in $replace.Keys){$got=$got.Replace($k,$replace[$k])}
+        if($expect.StartsWith('private',[StringComparison]::Ordinal) -and $got.StartsWith('internal',[StringComparison]::Ordinal)){
+            $got='private'+$got.Substring(8)
+        }
+        F4Equal $expect $got $n
+        if($n -cin 'visualState','replicaTouchCalls','ClearReplicaStackViews','ReplicaLastSummary','ReplicaDiagSeconds'){
+            $live.ToString() -creplace '^internal ','private '
+        }else{
+            # Only the already-matched lexical view supplies historic trivia.
+            $m.ToString()
+        }
+    }
+    $extra=@($flow.Members|Where-Object {!$seen.Contains((F4Name $_))}|ForEach-Object {F4Name $_})
+    if(($extra -join '|') -cne 'visualState|EnemyReplicaVisualFlow|ReceiveTrail|TickTrails|RetireTrail|ClearTrails'){throw 'Unexpected replica visual members'}
+    $verified=Read-Plugin ("class EtgMultiplayerPlugin {" + ($pieces -join [Environment]::NewLine) + "}")
+    $verified
 }
 function CSharpTokens($text) {
     ([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens($text,0,0,$options) | ForEach-Object Text) -join '|'

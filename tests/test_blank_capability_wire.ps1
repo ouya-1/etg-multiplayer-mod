@@ -68,7 +68,7 @@ try {
             'ResolveBlankBossCapPlayer', 'RecordHostBlankBossCapUse', 'IsCurrentBlankOwner', 'BlankBaselineMarker',
             'BlankAudience', 'blankAudience', 'blankServiceOrder', 'blankHostGapsAbandoned', 'TickHostBlankGaps',
             'ResetBlankRelayGap', 'blankRequestBinding', 'blankRequestSession', 'EnsureBlankRequestNamespace')
-        'EtgMultiplayerIdentity.cs' = @('localOriginBinding')
+        'EtgMultiplayerSessionAuthorityAccess.cs' = @('localOriginBinding')
         'EtgMultiplayerSession.cs' = @('sessionAdmission')
         'EtgMultiplayerModNetworkHeartbeat.cs' = @('IsClient', 'SetManualPeer', 'ClearManualPeer')
         'EtgMultiplayerCombat.cs' = @('effectAttributionState', 'applyingEffectAttributionSlot',

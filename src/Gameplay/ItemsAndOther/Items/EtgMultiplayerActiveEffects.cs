@@ -605,5 +605,316 @@ namespace EtgMultiplayer
         private static MethodInfo lifeOrbDealtHandler;
         private static bool lifeOrbDealtHandlerResolved;
         private static DeliverOrbHit deliverOrbHit;
+
+        // Record identities are shared by the state owner and the authority's admission table.
+        internal sealed class CheeseWheelLease
+        {
+            public uint sessionEpoch;
+            public uint ordinal;
+            public uint endedThrough; // One tombstone per slot, including ends that beat their starts.
+            public float expiresAt;
+        }
+
+        internal sealed class PendingCheeseEatRequest
+        {
+            public int enemyId;
+            public uint txn;
+            public PeerHandle source;
+            public float expiresAt;
+            public uint epoch;
+        }
+        // The authority's own record of the entities it created for a slot.  It is *bookkeeping*, not a
+        // second lifetime: the entity's own controller deploys, fights, undeploys and destroys it (the
+        // portable turret's `maxDuration` and its room-clear hook), and this ledger exists so the
+        // profile's policy is real rather than implied - a floor change drops what belonged to the old
+        // floor, and a late joiner sees the entity only while it is really there (nothing here
+        // re-creates one).
+        internal sealed class SummonedEntity
+        {
+            public GameObject entity;
+            public int slot;
+            public int itemId;
+            public uint ordinal;
+            public string guid;
+            public Vector2 at;
+            public int floor;
+            public float lifetime;
+        }
+
+        // World effects share the active-item ledger. These ports reach only the other
+        // owners involved in an effect; none of them caches an owner, callback or session.
+        internal static class ActiveWorldValues
+        {
+            internal const byte ActiveItemRequestFlagsCheeseEnded = global::EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemRequestFlagsCheeseEnded;
+            internal const float CheeseWheelLeaseSlackSeconds = global::EtgMultiplayer.EtgMultiplayerPlugin.CheeseWheelLeaseSlackSeconds;
+            internal const float PendingCheeseEatGraceSeconds = global::EtgMultiplayer.EtgMultiplayerPlugin.PendingCheeseEatGraceSeconds;
+            internal const int PendingCheeseEatSlotCapacity = global::EtgMultiplayer.EtgMultiplayerPlugin.PendingCheeseEatSlotCapacity;
+            internal const byte MsgCorpseBlastFx = global::EtgMultiplayer.EtgMultiplayerPlugin.MsgCorpseBlastFx;
+            internal const int CorpseBlastFxHeader = global::EtgMultiplayer.EtgMultiplayerPlugin.CorpseBlastFxHeader;
+            internal const int CorpseBlastFxPointSize = global::EtgMultiplayer.EtgMultiplayerPlugin.CorpseBlastFxPointSize;
+            internal const byte CorpseBlastFxFlagBullet = global::EtgMultiplayer.EtgMultiplayerPlugin.CorpseBlastFxFlagBullet;
+            internal const byte CorpseBlastFxFlagShield = global::EtgMultiplayer.EtgMultiplayerPlugin.CorpseBlastFxFlagShield;
+            internal const byte CorpseBlastRequestShoot = global::EtgMultiplayer.EtgMultiplayerPlugin.CorpseBlastRequestShoot;
+            internal const byte CorpseBlastRequestShield = global::EtgMultiplayer.EtgMultiplayerPlugin.CorpseBlastRequestShield;
+            internal const int CorpseBlastFxMaxPoints = global::EtgMultiplayer.EtgMultiplayerPlugin.CorpseBlastFxMaxPoints;
+            internal const float ActiveItemGiveUpSeconds = global::EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemGiveUpSeconds;
+            internal const float ActiveItemShieldBlockRadius = global::EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemShieldBlockRadius;
+            internal const int ActiveItemHealKeyCapacity = global::EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemHealKeyCapacity;
+            internal const float CorpsePositionScale = global::EtgMultiplayer.EtgMultiplayerPlugin.CorpsePositionScale;
+            internal const byte EnvironmentAckUnknown = global::EtgMultiplayer.EtgMultiplayerPlugin.EnvironmentAckUnknown;
+            internal const byte EnvironmentTableSpawn = global::EtgMultiplayer.EtgMultiplayerPlugin.EnvironmentTableSpawn;
+            internal const byte TeleporterEye = global::EtgMultiplayer.EtgMultiplayerPlugin.TeleporterEye;
+            internal const byte TeleporterNone = global::EtgMultiplayer.EtgMultiplayerPlugin.TeleporterNone;
+            internal const byte TeleporterHalfCooldown = global::EtgMultiplayer.EtgMultiplayerPlugin.TeleporterHalfCooldown;
+            internal const byte TeleporterSynergy = global::EtgMultiplayer.EtgMultiplayerPlugin.TeleporterSynergy;
+        }
+
+        internal byte ActiveWorldLocalSlot { get { return mySlot; } }
+        internal int ActiveWorldFloor { get { return hostFloorCounter; } }
+        internal CombatHitScopeCore ActiveWorldHitScope { get { return combatHitScope; } }
+        internal Dictionary<uint, TeleporterUse> ActiveWorldTeleporters { get { return teleporterUses; } }
+        internal TeleporterUse ActiveWorldApplyingTeleporter { set { teleporterApplyingUse = value; } }
+        internal Dictionary<uint, NetworkProjectile> ActiveWorldProjectiles { get { return projectilesState.hostProjectiles; } }
+        internal PendingEnvironmentRequest ActiveWorldResolvingTrap { get { return environmentState.resolvingEnvironmentTrap; } }
+
+        internal void ActiveWorldSendRequest(PendingActiveItemRequest request) { SendActiveItemRequest(request); }
+        internal int ActiveWorldWireId(int id) { return ActiveItemWireId(id); }
+        internal void ActiveWorldBroadcast(byte[] packet) { BroadcastWorldPacket(packet); }
+        internal bool ActiveWorldRevive(Vector2 origin, int slot) { return ExecuteCookieRevival(origin, slot); }
+        internal void ActiveWorldStartDrill(PaydayDrillItem item) { StartRequestedDrill(item, drillRequest.RequestChest); }
+        internal void ActiveWorldShield(int slot, uint ordinal, float until) { ApplyActiveItemShieldWindow(slot, ordinal, until); }
+        internal RoomHandler ActiveWorldCreateEye() { return CreateTeleporterEyeRoom(); }
+        internal IEnumerator ActiveWorldTelefrag(TeleporterPrototypeItem item, RoomHandler room, int slot, uint ordinal, bool all)
+        {
+            return TeleporterRemoteTelefrag(item, room, slot, ordinal, all);
+        }
+        internal FlippableCover ActiveWorldSpawnTable(Vector2 cell, FoldingTableItem item) { return SpawnFoldingTableAuthoritative(cell, item); }
+        internal static int ActiveWorldTableId(FlippableCover cover) { return TableId(cover); }
+        internal void ActiveWorldTeleporterEffect(TeleporterPrototypeItem item, PlayerController player) { PlayRemoteTeleporterEffect(item, player); }
+        internal IEnumerator ActiveWorldEnterEye(PlayerController player, RoomHandler room) { return EnterRemoteTeleporterEye(player, room); }
+        internal bool ActiveWorldTryPose(int slot, out Peer pose) { return remotePlayers.TryGetValue(slot, out pose); }
+        internal bool ActiveWorldIdentityAdmitted(int slot, uint binding, Peer pose) { return RemoteIdentityAdmitted(slot, binding, pose); }
+        internal void ActiveWorldRetireProjectile(uint id) { RetireHostProjectileAfterNativeDeath(id); }
+        internal void ActiveWorldSend(byte[] packet, PeerHandle source) { SendWorldPacket(packet, source); }
+        internal void ActiveWorldEat(int id, int slot, uint txn, PeerHandle source, bool allowGrace) { TryExecuteHostCheeseEat(id, slot, txn, source, allowGrace); }
+        internal void ActiveWorldAck(PeerHandle source, byte status, uint txn, int id, float applied) { SendEnvironmentAck(source, status, txn, id, applied); }
+
+        internal static void ActiveWorldWrite32(byte[] packet, int at, uint value)
+        {
+            global::EtgMultiplayer.EtgMultiplayerPlugin.StatsBytes bits = new global::EtgMultiplayer.EtgMultiplayerPlugin.StatsBytes { U32 = value };
+            bits.Put32(packet, at);
+        }
+
+        internal static void ActiveWorldWritePosition(byte[] packet, int at, float value)
+        {
+            global::EtgMultiplayer.EtgMultiplayerPlugin.StatsBytes bits = new global::EtgMultiplayer.EtgMultiplayerPlugin.StatsBytes { U16 = unchecked((ushort)QuantiseCorpsePosition(value)) };
+            bits.Put16(packet, at);
+        }
+
+        internal static void ActiveWorldWriteDirection(byte[] packet, int at, float value)
+        {
+            global::EtgMultiplayer.EtgMultiplayerPlugin.StatsBytes bits = new global::EtgMultiplayer.EtgMultiplayerPlugin.StatsBytes { U16 = unchecked((ushort)QuantiseCorpseDirection(value)) };
+            bits.Put16(packet, at);
+        }
+
+        private PlayerController LocalOwnerForActiveItem(PlayerItem item)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.LocalOwnerForActiveItem(this, item);
+        }
+
+        private bool IsManagedActiveProfile(PlayerItem item, byte profile)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.IsManagedActiveProfile(item, profile);
+        }
+
+        private static GameObject SummonEntityPrefab(SpawnObjectPlayerItem spawn)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.SummonEntityPrefab(spawn);
+        }
+
+        private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.SubmitActiveProfile(this, item, profile, point);
+        }
+
+        private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.SubmitActiveProfile(this, item, profile, point, replacedLocalEffect);
+        }
+
+        private bool AnyCorpseInUserRoom(PlayerController user)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.AnyCorpseInUserRoom(user);
+        }
+
+        private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect,
+            byte flags, byte lineAimLow = 0, Action<PlayerItem, byte> onExecuted = null)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.SubmitActiveProfile(this, item, profile, point, replacedLocalEffect, flags, lineAimLow, onExecuted);
+        }
+
+        private static ulong ActiveItemHealKey(int slot, uint ordinal)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.ActiveItemHealKey(slot, ordinal);
+        }
+
+        private void MarkActiveItemHealApplied(int slot, uint ordinal)
+        {
+            global::EtgMultiplayer.ActiveItemWorldFlow.MarkActiveItemHealApplied(activeEffectsState, slot, ordinal);
+        }
+
+        private bool ApplyHealOnThisProcess(HealPlayerItem heal, int initiatorSlot, uint ordinal)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.ApplyHealOnThisProcess(this, heal, initiatorSlot, ordinal);
+        }
+
+        private void CollectCorpseBlastTargets(List<GameObject> corpses, RoomHandler room)
+        {
+            global::EtgMultiplayer.ActiveItemWorldFlow.CollectCorpseBlastTargets(activeEffectsState, corpses, room);
+        }
+
+        private int ExplodeCorpsesInRoom(CorpseExplodeActiveItem blast, Vector2 origin, int slot,
+            byte requestFlags)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.ExplodeCorpsesInRoom(this, blast, origin, slot, requestFlags);
+        }
+
+        private bool PresentCorpseSynergyBullet(CorpseExplodeActiveItem blast, Vector2 point,
+            Vector2 direction)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.PresentCorpseSynergyBullet(blast, point, direction);
+        }
+
+        private void FireCorpseSynergyBullet(CorpseExplodeActiveItem blast, Vector2 shootPoint,
+            Vector2 direction, PlayerController owner)
+        {
+            global::EtgMultiplayer.ActiveItemWorldFlow.FireCorpseSynergyBullet(activeEffectsState, blast, shootPoint, direction, owner);
+        }
+
+        private void SendCorpseBlastFx(int itemId)
+        {
+            global::EtgMultiplayer.ActiveItemWorldFlow.SendCorpseBlastFx(this, itemId);
+        }
+
+        private void HandleCorpseBlastFx(byte[] data)
+        {
+            global::EtgMultiplayer.ActiveItemWorldFlow.HandleCorpseBlastFx(this, data);
+        }
+
+        private Vector2 ExecuteAuthoritativeActiveProfile(int slot, int itemId, PlayerItem item, byte profile,
+            Vector2 point, Vector2 origin, uint ordinal, byte requestFlags, Func<byte> roomEffect,
+            ref byte detail, out bool applied)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.ExecuteAuthoritativeActiveProfile(this, slot, itemId, item, profile, point, origin, ordinal, requestFlags, roomEffect, ref detail, out applied);
+        }
+
+        private string RoomName(RoomHandler room)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.RoomName(room);
+        }
+
+        private IEnumerator HostEscapeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal,
+            Action onArrived = null)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.HostEscapeWorldHalf(this, from, to, slot, ordinal, onArrived);
+        }
+
+        private bool ApplyEscapeOnThisProcess(TeleporterPrototypeItem item, Vector2 destinationBase, int initiatorSlot,
+            uint ordinal, byte result)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.ApplyEscapeOnThisProcess(this, item, destinationBase, initiatorSlot, ordinal, result);
+        }
+
+        private string RopeRefusalReason(RoomHandler from)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.RopeRefusalReason(from);
+        }
+
+        private RoomHandler ResolveRopeDestination(GameManager gm, RoomHandler from)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.ResolveRopeDestination(this, gm, from);
+        }
+
+        private IEnumerator HostRopeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.HostRopeWorldHalf(this, from, to, slot, ordinal);
+        }
+
+        private bool RopeOwnerCurrent(int slot, Guid incarnation, uint binding)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.RopeOwnerCurrent(this, slot, incarnation, binding);
+        }
+
+        private IEnumerator AwaitRopeArrival(RoomHandler from, RoomHandler to, int slot, uint ordinal,
+            int generation, uint epoch, Guid incarnation, uint binding)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.AwaitRopeArrival(this, from, to, slot, ordinal, generation, epoch, incarnation, binding);
+        }
+
+        private bool ApplyEscapeRopeOnThisProcess(Vector2 destinationBase, int initiatorSlot, uint ordinal)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.ApplyEscapeRopeOnThisProcess(this, destinationBase, initiatorSlot, ordinal);
+        }
+
+        private void TickSummonedEntities()
+        {
+            global::EtgMultiplayer.ActiveItemWorldFlow.TickSummonedEntities(this);
+        }
+
+        private void TickActiveItemShieldBlock()
+        {
+            global::EtgMultiplayer.ActiveItemWorldFlow.TickActiveItemShieldBlock(this);
+        }
+
+        private void ClearCheeseWheelLeaseState()
+        {
+            global::EtgMultiplayer.ActiveItemWorldFlow.ClearCheeseWheelLeaseState(activeEffectsState);
+        }
+
+        private void RetireCheeseWheelSlot(int slot)
+        {
+            global::EtgMultiplayer.ActiveItemWorldFlow.RetireCheeseWheelSlot(activeEffectsState, slot);
+        }
+
+        private bool HandleActiveItemCheeseEndRequest(int slot, PeerHandle source, PlayerItem item, uint ordinal,
+            byte profile, byte flags, Vector2 point)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.HandleActiveItemCheeseEndRequest(this, slot, source, item, ordinal, profile, flags, point);
+        }
+
+        private bool HandleActiveItemCheeseEndResult(byte[] packet, int itemId, uint ordinal, byte profile)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.HandleActiveItemCheeseEndResult(this, packet, itemId, ordinal, profile);
+        }
+
+        private void SendCheeseWheelLeaseEnd(CheeseWheelItem item)
+        {
+            global::EtgMultiplayer.ActiveItemWorldFlow.SendCheeseWheelLeaseEnd(this, item);
+        }
+
+        private bool HasActiveHostCheeseLease(int slot)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.HasActiveHostCheeseLease(this, slot);
+        }
+
+        private void UpdateHostEnvironmentLedger(int slot, uint txn, byte status)
+        {
+            global::EtgMultiplayer.ActiveItemWorldFlow.UpdateHostEnvironmentLedger(this, slot, txn, status);
+        }
+
+        private bool TryEnqueuePendingCheeseEat(int slot, int enemyId, uint txn, PeerHandle source)
+        {
+            return global::EtgMultiplayer.ActiveItemWorldFlow.TryEnqueuePendingCheeseEat(this, slot, enemyId, txn, source);
+        }
+
+        private void FlushPendingCheeseEatsForSlot(int slot, CheeseWheelLease lease)
+        {
+            global::EtgMultiplayer.ActiveItemWorldFlow.FlushPendingCheeseEatsForSlot(this, slot, lease);
+        }
+
+        private void TickPendingCheeseEats()
+        {
+            global::EtgMultiplayer.ActiveItemWorldFlow.TickPendingCheeseEats(this);
+        }
     }
 }

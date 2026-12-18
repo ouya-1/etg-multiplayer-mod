@@ -115,7 +115,8 @@ foreach ($bad in $badCases) {
 }
 $orderCount = 0
 function Order($file, $method, [string[]]$steps) {
-    $body = [RecoveryProgressAudit]::Body([IO.File]::ReadAllText((Join-Path $src $file)), $method)
+    try { $body = [RecoveryProgressAudit]::Body([IO.File]::ReadAllText((Join-Path $src $file)), $method) }
+    catch { throw "Could not find $method in ${file}: $_" }
     $offset = 0
     foreach ($s in $steps) {
         $i = $body.IndexOf($s, $offset, [StringComparison]::Ordinal)
@@ -139,7 +140,10 @@ Order $r 'ProtectForRecovery' @('ReleaseRecoveryProtection();','clientRecoveryPr
 Order $r 'ReleaseRecoveryProtection' @('clientRecoveryProgress.ReleaseProtection();','if (player == null) return;','ClearInputOverride(RecoveryInput);','bool protect = recoverySavedPreventDamage','PreventAllDamage = protect;')
 Order 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerHostContinuation.cs' 'ReleaseCheckpointRecoveryProtection' @('ReferenceEquals(recoveryProtectedPlayer, player)','bool protect = recoverySavedPreventDamage','ClearInputOverride(RecoveryInput);','PreventAllDamage = protect;','RequireCheckpointNativeRestore(restore, false);','clientRecoveryProgress.ReleaseProtection();')
 Order 'Session/EtgMultiplayerRecoveryCompletion.cs' 'PublishClientRecoveryCompletion' @('clientRecoveryProgress.ReleaseProtection();','ClearClientInventoryPreparation();','ClearRequirement();','clientRecoveryProgress.PublishCompletion(sessionEpoch);','TryConsumePublishedHandshake(')
-Order 'Session/EtgMultiplayerRecoveryCommit.cs' 'TryRebindClientJournal' @('clientRecoveryProgress.DiscardHandshake();','InvalidateHandshake();','clientRecoveryProgress.RequestHandshake();')
+$commitHost='Session/EtgMultiplayerModSessionFloorBridge.cs'
+Order $commitHost 'TryRebindClientJournal' @('clientJournalRestores.TryRebind(new RecoveryCommitPort(this), journal);')
+Order 'Session/EtgMultiplayerRecoveryCommit.cs' 'TryRebind' @('host.RestartHandshake();')
+Order $commitHost 'RestartHandshake' @('plugin.clientRecoveryProgress.DiscardHandshake();','plugin.clientRecoveryGate.InvalidateHandshake();','plugin.clientRecoveryProgress.RequestHandshake();')
 Order $r 'TickClientRecoveryPersistence' @('clientRecoveryProgress.IsPersistenceDue(dt)','clientRecoveryDirty = true;','clientRecoveryProgress.DeferPersistence();','SaveClientRecovery(false);')
 Order $r 'HandleRecoveryHandshake' @('!ClientRecoveryHandshakeMatches(packet, source)','clientRecoveryProgress.StageHandshake(packet);','pendingRecoveryHandshakePeer = source;')
 Order $r 'ProcessPendingRecoveryHandshake' @('!ClientRecoveryHandshakeMatches(packet, pendingRecoveryHandshakePeer)','CompleteClientRecoveryHandshake(packet, pendingRecoveryHandshakePeer);','RepublishLocalDoctorPresentation();')

@@ -25,6 +25,14 @@ function Members($type, [string[]]$names) {
     foreach ($name in $names) { (Member $type $name).ToString() }
 }
 function Flat($node) { $node.DescendantTokens().Text -join '' }
+function Bind-IdentityPort([string]$source) {
+    # Map the real method's value-port references onto the original offline fixture boundary.
+    $source.Replace('EtgMultiplayerPlugin.ParticipantIdentityPort port, ', '').
+        Replace('EtgMultiplayerPlugin.ParticipantIdentityPort port', '').
+        Replace('EtgMultiplayerPlugin.Peer', 'Peer').Replace('port.', '').
+        Replace('(port)', '()').Replace('(port, ', '(').
+        Replace('internal static ', 'private ')
+}
 
 # Reuse the unchanged C# assertions and edge stubs as DATA; do not execute the legacy PS1 projectors.
 function Literal-Fixture([string]$path, [string]$prefix) {
@@ -45,7 +53,14 @@ $coreNamespace = Namespace-Of (Read-Local $coreFile)
 $core = Member $coreNamespace WireSessionAdmissionIdentityCore
 if ($coreNamespace.Name.ToString() -cne 'EtgMultiplayer' -or $coreNamespace.Members.Count -ne 1 -or
     ($core.Modifiers.Text -join ' ') -cne 'internal static') { throw 'Expected standalone namespace core, no plugin partial' }
-$id = Member (Namespace-Of (Read-Local $idFile)) EtgMultiplayerPlugin
+$id = Member (Namespace-Of (Read-Local 'src/Session/EtgMultiplayerSessionAuthorityAccess.cs')) EtgMultiplayerPlugin
+$identityFlow = Member (Namespace-Of (Read-Local $idFile)) ParticipantIdentityFlow
+foreach ($n in 'BeginWireSession','EnsureWireSession','AcceptWireSession','BuildSlotAssignment','TickParticipantHello','HandleParticipantHello') {
+    $route = Member $id $n
+    $call = (Flat $route.Body)
+    if (!$call.Contains("EtgMultiplayer.ParticipantIdentityFlow.$n(newParticipantIdentityPort(this)")) { throw "Detached identity route: $n" }
+    if ((Flat (Member $identityFlow $n).ParameterList.Parameters[0]) -cne 'EtgMultiplayerPlugin.ParticipantIdentityPortport') { throw "Unexpected identity port: $n" }
+}
 $field = Member $id wireAdmission
 if (($field.Modifiers.Text -join ' ') -cne 'private readonly') { throw 'Admission state must belong to one plugin instance' }
 $bridge = Member (Namespace-Of (Read-Local 'src/Session/EtgMultiplayerModSessionFloorBridge.cs')) EtgMultiplayerPlugin
@@ -58,7 +73,8 @@ $lifeCode = @(
     'using System;'
     $coreNamespace.ToString()
     Literal-Fixture 'tests/test_t3_p2_w8_02.ps1' 'namespace EtgMultiplayer {'
-    Members $id @('wireAdmission','wireSessionId','contentManifestRejections','protocolMismatchRejects','BeginWireSession','EnsureWireSession','AcceptWireSession')
+    Members $id @('wireAdmission','wireSessionId','contentManifestRejections','protocolMismatchRejects')
+    foreach ($n in 'BeginWireSession','EnsureWireSession','AcceptWireSession') { Bind-IdentityPort (Member $identityFlow $n).ToString() }
     "void LeaveSlice(){ $($exitSteps[$at[0]]) $($exitSteps[($at[0]+1)]) }"
 @'
     public static int FirstResetAndLeaveFaults(){
@@ -113,7 +129,7 @@ $gateCode = @(
         }
         $protocol = Gate-Type 'src/Networking/EtgMultiplayerProtocol.cs' WireProtocol $rev
         $manifest = Gate-Type 'src/Gameplay/Combat/EtgMultiplayerProjectileDescriptor.cs' ContentManifest $rev
-        $identity = Gate-Type $idFile EtgMultiplayerPlugin $rev
+        $identity = if ($rev -eq 410) { $identityFlow } else { Gate-Type $idFile EtgMultiplayerPlugin $rev }
         $session = Gate-Type 'src/Session/EtgMultiplayerSession.cs' EtgMultiplayerPlugin $rev
         $runtime = Gate-Type 'src/Runtime/EtgMultiplayerMod.cs' EtgMultiplayerPlugin $rev
         $dispatchFile = 'src/Networking/EtgMultiplayerPacketSession.cs'
@@ -141,13 +157,18 @@ $gateCode = @(
             'public long ProtocolRejects {get{return wireAdmission.ProtocolMismatchRejects;}}'
             'public long ContentRejects {get{return wireAdmission.ContentManifestRejections;}}'
         }
-        Members $identity @('MsgHello','HelloRequesterBoundBlankAck','ProtocolRevision','IdentityWireBits','BuildSlotAssignment')
+        Members $identity @('MsgHello','HelloRequesterBoundBlankAck','ProtocolRevision','IdentityWireBits')
+        if ($rev -eq 410) { Bind-IdentityPort (Member $identity BuildSlotAssignment).ToString() }
+        else { (Member $identity BuildSlotAssignment).ToString() }
         Members $runtime @('Magic','PacketSize','MsgSlotAssign','BuildPacket','WritePacketHeader')
         Members $session @('MsgReject','RejectReasonProtocol','RejectReasonContentManifest','HelloBoundVisualPages','BoundSessionLayoutMask','StampSessionOffer','HandleSessionHello','TryAdmitSlotAssignment')
         'void SendHello() { uint content=LocalContentFingerprint();'
-        Slice (Member $identity TickParticipantHello).ToString() 'byte\[\] packet = new byte\[ContentManifest.HelloSize.*?SendTo\(packet, manualPeer\);'
+        $helloBody = (Member $identity TickParticipantHello).ToString()
+        $handleBody = (Member $identity HandleParticipantHello).ToString()
+        if ($rev -eq 410) { $helloBody = Bind-IdentityPort $helloBody; $handleBody = Bind-IdentityPort $handleBody }
+        Slice $helloBody 'byte\[\] packet = new byte\[ContentManifest.HelloSize.*?SendTo\(packet, manualPeer\);'
         '}'
-        Slice (Member $identity HandleParticipantHello).ToString() '^private void HandleParticipantHello\(.*?(?=^            if \(lobbyRemovedIdentities)'
+        Slice $handleBody '^private void HandleParticipantHello\(.*?(?=^            if \(lobbyRemovedIdentities)'
         'passed=true; }'
         $adapter
     }

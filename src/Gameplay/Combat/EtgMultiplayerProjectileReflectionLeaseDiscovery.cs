@@ -1,139 +1,17 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using NetworkProjectile = EtgMultiplayer.EtgMultiplayerPlugin.NetworkProjectile;
+using PendingReflectionLeaseQuery = EtgMultiplayer.EtgMultiplayerPlugin.PendingReflectionLeaseQuery;
+using ReflectionTransportPeer = EtgMultiplayer.ReflectionTransportFlow.PeerState;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    // Per-plugin query index. The partial methods are optional counters for offline fixtures.
+    internal sealed partial class ReflectionLeaseDiscoveryFlow
     {
-        // [BEAM-HOLD-OWNER]
-        internal sealed class EnemyBeamSlot
-        {
-            public bool hasTip;
-            public Vector2 tip;
-            public float angle;
-            public uint tipId;
-            public GameObject go;
-            public BasicBeamController beam;
-            public int createdFrame = -1;
-        }
-
-        internal sealed class EnemyBeamHold
-        {
-            public int enemyId;
-            public AIActor actor;
-            public AIBeamShooter[] shooters = new AIBeamShooter[EnemyBeamHoldController.EnemyBeamHoldMaxViews];
-            public EnemyBeamSlot[] slots = new EnemyBeamSlot[EnemyBeamHoldController.EnemyBeamHoldMaxViews];
-            public Projectile beamPrefab;
-            public float firingTime;
-            public long firingTimeTicks;     // #286 r4 R2/R9: one conversion at arm, ticks everywhere
-            public float tailPadSeconds;
-            public long tailPadTicks;
-            public int defaultTemplate;
-            public List<int> acceptedTemplates = new List<int>();
-            public int epoch;
-            public bool armed;
-            public bool authorityObserved;
-            // #286 r4 W0: every F4 window endpoint lives in the UTC wall-clock domain
-            // (DateTime.UtcNow.Ticks), the same clock as A's holdFirstUtcTicks and the
-            // [beamhold] utc= tokens.  The r3 float fields were BraveTime scaled seconds.
-            public long armUtc;
-            public float scaledAtArm;
-            public float realtimeAtArm;      // #286 r4 R12: monotonic step check cross-reference
-            public long windowStartUtc;
-            public long windowEndUtc;
-            public long hardEndUtc;
-            public bool hasLastTip;
-            public long lastTipUtc;
-            public bool lastTipSeen;
-            public long lastEndUtc;          // #286 r4 R24: set on every End path (0 = never)
-            public int tips;
-            public int assigns;
-            public int created;
-            public int createdSlots;
-            public int ceased;
-            public int forced;
-            public int live;
-            public int maxLive;
-            public int litFrames;
-            public int aimLogs;
-            public int skipLogs;
-            public int rejectLogs;
-            public int slotCoverage;
-            public bool[] slotEverUsed = new bool[EnemyBeamHoldController.EnemyBeamHoldMaxViews];
-            public int rejOwner;
-            public int rejKind;
-            public int rejTemplate;
-            public int rejVelocity;
-            public int rejDistance;
-        }
-
-        private readonly Dictionary<int, EnemyBeamHold> enemyBeamHolds = new Dictionary<int, EnemyBeamHold>();
-
-        internal sealed class EnemyBeamHoldTailState
-        {
-            internal readonly List<int> enemyBeamHoldExpired = new List<int>();
-            internal float enemyBeamHoldEnrollTimer;
-            internal int enemyBeamHoldLogLines;
-            internal bool enemyBeamHoldLogTruncated;
-            internal int enemyBeamHoldInstantiateFail;
-            internal int enemyBeamHoldSkipTotal;
-        }
-
-        private readonly EnemyBeamHoldTailState enemyBeamHoldTailState = new EnemyBeamHoldTailState();
-        // [/BEAM-HOLD-OWNER]
-
-        private static bool SampleEnemyBeamHoldActive(EnemyState state)
-        {
-            return EnemyBeamHoldController.SampleEnemyBeamHoldActive(state.guid, state.actor, ref state.hostBeamHoldShooters);
-        }
-
-        private void TickEnemyBeamHolds(float dt) { EnemyBeamHoldController.TickEnemyBeamHolds(this, dt); }
-        private void NoteRemoteProjectile(NetworkProjectile state, Projectile prefab) { EnemyBeamHoldController.NoteRemoteProjectile(this, state, prefab); }
-        private void ClearEnemyBeamHolds() { EnemyBeamHoldController.ClearEnemyBeamHolds(this); }
-
-        internal bool BeamHoldClient { get { return IsClient; } }
-        internal long BeamHoldUtc { get { return DateTime.UtcNow.Ticks; } }
-        internal Dictionary<int, EnemyBeamHold> BeamHolds { get { return enemyBeamHolds; } }
-        internal EnemyBeamHoldTailState BeamHoldTail { get { return enemyBeamHoldTailState; } }
-        internal bool HasBeamHoldEnemy(int id) { return enemyStates.ContainsKey(id); }
-        internal bool FreshBeamHold(int id)
-        {
-            EnemyState state;
-            return enemyStates.TryGetValue(id, out state) && state.beamHoldActive
-                && Time.unscaledTime - state.lastPacket < EnemySnapshotTimeout;
-        }
-        internal void BeamHoldLog(string line) { LogBoth(line); }
-
-        // [BEAM-HOLD-ENROLL]
-        internal void TryEnrollEnemyBeamHolds()
-        {
-            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
-            {
-                EnemyState state = pair.Value;
-                if (state == null || state.actor == null) continue;
-                if (!string.Equals(state.guid, EnemyBeamHoldController.EnemyBeamHoldGuid, StringComparison.Ordinal)) continue;
-                if (enemyBeamHolds.ContainsKey(pair.Key)) continue;
-                EnemyBeamHoldController.TryEnrollEnemyBeamHold(this, pair.Key, state.actor);
-            }
-        }
-        // [/BEAM-HOLD-ENROLL]
-
-        private const float ReflectionLeaseQueryInterval = 0.05f, ReflectionLeaseQueryTimeout = 2f;
-        private const float ReflectionLeaseDemandSeconds = 2 * ReflectionLeaseQueryTimeout;
-
-        private sealed class PendingReflectionLeaseQuery
-        {
-            internal NetworkProjectile world;
-            internal Projectile projectile;
-            internal ProjectileReflectionMessageDelivery channel;
-            internal ProjectileReflectionLeaseLookup query;
-            internal float queuedAt;
-            internal ulong epoch, birth;
-        }
-
-        private long reflectionLeaseQueries, reflectionLeaseReplies, reflectionLeaseRejected, reflectionLeaseExpired;
-        private bool reflectionLeasePrefetch = true;
+        internal const float ReflectionLeaseQueryInterval = 0.05f, ReflectionLeaseQueryTimeout = 2f;
+        internal const float ReflectionLeaseDemandSeconds = 2 * ReflectionLeaseQueryTimeout;
 
         // The lane bit describes readiness; CurrentOrdinary describes the old scan's
         // cursor movement, including known, pending, disabled and cooling objects.
@@ -374,24 +252,18 @@ namespace EtgMultiplayer
         partial void CountLeaseDiscovery(LeaseMetric metric);
         partial void RecordLeaseAdmission(PendingReflectionLeaseQuery admission);
 
-        private bool ReflectionLeaseObjectCurrent(NetworkProjectile state, Projectile projectile)
+        internal bool ReflectionLeaseObjectCurrent(EtgMultiplayerPlugin host, NetworkProjectile state, Projectile projectile)
         {
             CountLeaseDiscovery(LeaseMetric.Current);
-            NetworkProjectile current;
-            uint id;
-            return IsClient && state != null && !state.reflectionLeaseRetired
-                && projectile != null && !NativeReflectionQuarantined(projectile)
-                && ReferenceEquals(state.projectile, projectile) && !projectilesState.removedProjectileIds.Contains(state.id)
-                && projectilesState.remoteProjectiles.TryGetValue(state.id, out current) && ReferenceEquals(current, state)
-                && projectilesState.remoteProjectileIds.TryGetValue(projectile, out id) && id == state.id;
+            return host.ReadLeaseObjectIdentity(state, projectile);
         }
 
-        private bool TryGetProjectileReflectionLease(ReflectionTransportPeer peer, NetworkProjectile state,
+        internal bool TryGetProjectileReflectionLease(EtgMultiplayerPlugin host, ReflectionTransportPeer peer, NetworkProjectile state,
             out ProjectileReflectionLeaseLookup lookup)
         {
             lookup = null;
-            if (!ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null
-                || peer.delivery.Closed || !ReflectionLeaseObjectCurrent(state, state == null ? null : state.projectile)
+            if (!host.LeasePeerCurrent(peer) || !peer.ready || peer.delivery == null
+                || peer.delivery.Closed || !ReflectionLeaseObjectCurrent(host, state, state == null ? null : state.projectile)
                 || !ReferenceEquals(state.reflectionLeaseChannel, peer.delivery)
                 || !ReferenceEquals(state.reflectionLeaseProjectile, state.projectile)) return false;
             ProjectileReflectionLeaseLookup cached = state.reflectionLease;
@@ -412,24 +284,24 @@ namespace EtgMultiplayer
                 && ReferenceEquals(state.projectile, p);
         }
 
-        private LeaseDiscoveryIndex GetLeaseDiscovery(ReflectionTransportPeer peer)
+        private LeaseDiscoveryIndex GetLeaseDiscovery(EtgMultiplayerPlugin host, ReflectionTransportPeer peer)
         {
             LeaseDiscoveryIndex d = leaseDiscovery;
             if (d != null && ReferenceEquals(d.owner, peer) && ReferenceEquals(d.channel, peer.delivery)
-                && ReferenceEquals(d.lifetime, projectileReflectionLifetime)) return d;
+                && ReferenceEquals(d.lifetime, host.LeaseDiscoveryLifetime)) return d;
             if (d != null) ReleaseLeaseChannel(d.owner, d.channel);
             return leaseDiscovery = new LeaseDiscoveryIndex {
-                owner = peer, channel = peer.delivery, lifetime = projectileReflectionLifetime,
+                owner = peer, channel = peer.delivery, lifetime = host.LeaseDiscoveryLifetime,
                 epoch = ++leaseDiscoveryEpoch
             };
         }
 
-        partial void ReleaseLeaseChannel(ReflectionTransportPeer peer, ProjectileReflectionMessageDelivery channel)
+        internal void ReleaseLeaseChannel(ReflectionTransportPeer peer, ProjectileReflectionMessageDelivery channel)
         {
             LeaseDiscoveryIndex d = leaseDiscovery;
             if (d == null || !ReferenceEquals(d.owner, peer) || !ReferenceEquals(d.channel, channel)) return;
             leaseDiscovery = null;
-            if (ReferenceEquals(peer.delivery, channel)) peer.leaseQueries.Clear();
+            if (ReferenceEquals(peer.delivery, channel)) EtgMultiplayerPlugin.LeaseQueriesFor(peer).Clear();
             while (d.nodes.Count > 0) d.Detach(d.nodes[d.nodes.Count - 1]);
             d.notices.Clear();
             d.owner = null;
@@ -438,7 +310,7 @@ namespace EtgMultiplayer
             d.count = 0;
         }
 
-        partial void ReleaseLeaseLifetime(object lifetime)
+        internal void ReleaseLeaseLifetime(object lifetime)
         {
             LeaseDiscoveryIndex d = leaseDiscovery;
             if (d != null && ReferenceEquals(d.lifetime, lifetime)) ReleaseLeaseChannel(d.owner, d.channel);
@@ -446,7 +318,7 @@ namespace EtgMultiplayer
 
         // The same callback precedes a removal and follows registration. Resolve
         // these IDs only at the stable outer tick, not mid-write to the two maps.
-        partial void MarkLeaseTopologyDirty(uint id, Projectile projectile)
+        internal void MarkLeaseTopologyDirty(uint id, Projectile projectile)
         {
             LeaseDiscoveryIndex d = leaseDiscovery;
             if (d == null) return;
@@ -454,9 +326,9 @@ namespace EtgMultiplayer
             else if (!d.topologyDirty) d.notices.Add(id);
         }
 
-        private bool LeaseTopologyChanged(LeaseDiscoveryIndex d)
+        private bool LeaseTopologyChanged(EtgMultiplayerPlugin host, LeaseDiscoveryIndex d)
         {
-            bool dirty = d.topologyDirty || d.count != projectilesState.remoteProjectiles.Count;
+            bool dirty = d.topologyDirty || d.count != host.LeaseRemoteProjectiles.Count;
             if (!dirty && d.notices.Count != 0)
             {
                 foreach (uint id in d.notices)
@@ -464,9 +336,9 @@ namespace EtgMultiplayer
                     LeaseNode node;
                     NetworkProjectile state;
                     if (!d.byId.TryGetValue(id, out node)
-                        || !projectilesState.remoteProjectiles.TryGetValue(id, out state)
+                        || !host.LeaseRemoteProjectiles.TryGetValue(id, out state)
                         || !SameLeaseBinding(node, state, node.projectile)
-                        || !ReflectionLeaseObjectCurrent(state, node.projectile)
+                        || !ReflectionLeaseObjectCurrent(host, state, node.projectile)
                         || !state.reflectionLeaseNativeSource.HasValue
                         || node.urgent != state.reflectionLeaseNativeSource.Value)
                     { dirty = true; break; }
@@ -483,13 +355,13 @@ namespace EtgMultiplayer
                 && ReferenceEquals(n.world, p.world) && ReferenceEquals(n.projectile, p.projectile);
         }
 
-        private void DetachLeaseBinding(LeaseDiscoveryIndex d, LeaseNode n, bool retirement)
+        private void DetachLeaseBinding(EtgMultiplayerPlugin host, LeaseDiscoveryIndex d, LeaseNode n, bool retirement)
         {
             PendingReflectionLeaseQuery pending;
-            if (d.owner.leaseQueries.TryGetValue(n.id, out pending) && LeasePendingMatches(d, n, pending))
+            if (EtgMultiplayerPlugin.LeaseQueriesFor(d.owner).TryGetValue(n.id, out pending) && LeasePendingMatches(d, n, pending))
             {
-                d.owner.leaseQueries.Remove(n.id);
-                if (!retirement) reflectionLeaseExpired++;
+                EtgMultiplayerPlugin.LeaseQueriesFor(d.owner).Remove(n.id);
+                if (!retirement) host.reflectionLeaseExpired++;
             }
             d.Detach(n);
         }
@@ -516,7 +388,7 @@ namespace EtgMultiplayer
             state.reflectionLeaseDemandUntil = 0f;
         }
 
-        private void RetireProjectileReflectionLease(Projectile projectile)
+        internal void RetireProjectileReflectionLease(EtgMultiplayerPlugin host, Projectile projectile)
         {
             if (ReferenceEquals(projectile, null)) return;
             LeaseDiscoveryIndex d = leaseDiscovery;
@@ -528,83 +400,76 @@ namespace EtgMultiplayer
             {
                 state = node.world;
                 id = node.id;
-                DetachLeaseBinding(d, node, true);
+                DetachLeaseBinding(host, d, node, true);
             }
-            else if (!projectilesState.remoteProjectileIds.TryGetValue(projectile, out id)
-                || !projectilesState.remoteProjectiles.TryGetValue(id, out state)) return;
+            else if (!host.TryGetLeaseProjectileId(projectile, out id)
+                || !host.LeaseRemoteProjectiles.TryGetValue(id, out state)) return;
             if (state != null && state.id == id && ReferenceEquals(state.projectile, projectile))
                 ClearLeaseBindingFields(state, true);
         }
-
-        // Capture before OnSpawned: its body can retire or even replace a projection.
-        // A delayed finalizer must never invalidate the replacement or its snapshot.
-        partial void CaptureLeaseBirth(NativeReflectionSpawn spawn)
+        internal void CaptureLeaseBirth(EtgMultiplayerPlugin host, Projectile projectile, ref object leaseNode, ref uint leaseId,
+            ref NetworkProjectile leaseWorld, ref ProjectileReflectionLeaseLookup previousLease)
         {
-            if (!IsClient || ReferenceEquals(spawn.projectile, null)) return;
-            spawn.remoteReplica = spawningRemoteProjectileReplica > 0;
             LeaseNode node;
-            if (leaseDiscovery != null && leaseDiscovery.byObject.TryGetValue(spawn.projectile, out node))
-                spawn.leaseNode = node;
+            if (leaseDiscovery != null && leaseDiscovery.byObject.TryGetValue(projectile, out node))
+                leaseNode = node;
             NetworkProjectile state;
-            if (projectilesState.remoteProjectileIds.TryGetValue(spawn.projectile, out spawn.leaseId)
-                && projectilesState.remoteProjectiles.TryGetValue(spawn.leaseId, out state) && state != null
-                && ReferenceEquals(state.projectile, spawn.projectile))
+            if (host.TryGetLeaseProjectileId(projectile, out leaseId)
+                && host.LeaseRemoteProjectiles.TryGetValue(leaseId, out state) && state != null
+                && ReferenceEquals(state.projectile, projectile))
             {
-                spawn.leaseWorld = state;
-                spawn.previousLease = state.reflectionLease;
+                leaseWorld = state;
+                previousLease = state.reflectionLease;
             }
         }
 
-        // A completed birth invalidates the exact old binding, not proof of a new
-        // registration. A null witness is a quarantine installation, not a birth.
-        partial void InvalidateLeaseBirth(Projectile projectile, NativeReflectionSpawn birth)
+        internal void InvalidateLeaseBirth(EtgMultiplayerPlugin host, Projectile projectile, bool hasBirth, object capturedNode = null,
+            uint leaseId = 0, NetworkProjectile leaseWorld = null,
+            ProjectileReflectionLeaseLookup previousLease = null, bool remoteReplica = false)
         {
             if (ReferenceEquals(projectile, null)) return;
             LeaseDiscoveryIndex d = leaseDiscovery;
             LeaseNode node;
             if (d != null && d.byObject.TryGetValue(projectile, out node))
             {
-                if (birth != null && !ReferenceEquals(node, birth.leaseNode)) return;
-                if (birth == null && SameLeaseBinding(node, node.world, projectile))
+                if (hasBirth && !ReferenceEquals(node, capturedNode)) return;
+                if (!hasBirth && SameLeaseBinding(node, node.world, projectile))
                     ClearLeaseBindingFields(node.world, true);
-                DetachLeaseBinding(d, node, true);
+                DetachLeaseBinding(host, d, node, true);
             }
-            if (birth == null || !IsClient) return;
+            if (!hasBirth || !host.LeaseDiscoveryClient) return;
             uint id;
             NetworkProjectile state;
-            if (!projectilesState.remoteProjectileIds.TryGetValue(projectile, out id)
-                || !projectilesState.remoteProjectiles.TryGetValue(id, out state) || state == null
+            if (!host.TryGetLeaseProjectileId(projectile, out id)
+                || !host.LeaseRemoteProjectiles.TryGetValue(id, out state) || state == null
                 || state.id != id || !ReferenceEquals(state.projectile, projectile)) return;
-            if (id == birth.leaseId && ReferenceEquals(state, birth.leaseWorld))
+            if (id == leaseId && ReferenceEquals(state, leaseWorld))
             {
-                if (state.reflectionLease != null && !ReferenceEquals(state.reflectionLease, birth.previousLease)
+                if (state.reflectionLease != null && !ReferenceEquals(state.reflectionLease, previousLease)
                     && ReferenceEquals(state.reflectionLeaseProjectile, projectile))
                 {
                     state.reflectionLeaseNativeSource = null;
                     state.reflectionLeaseDemandUntil = 0f;
                 }
-                // NetworkProjectileReused retires both spawn and despawn before
-                // the maps necessarily change. Only a replica birth can rearm
-                // that same retired pair; a local OnSpawned is not registration.
-                else ClearLeaseBindingFields(state, state.reflectionLeaseRetired && !birth.remoteReplica);
+                else ClearLeaseBindingFields(state, state.reflectionLeaseRetired && !remoteReplica);
             }
             MarkLeaseTopologyDirty(id, projectile);
         }
 
-        private void NoteProjectileReflectionLeaseDemand(uint id, Projectile projectile)
+        internal void NoteProjectileReflectionLeaseDemand(EtgMultiplayerPlugin host, uint id, Projectile projectile)
         {
             NetworkProjectile state;
-            if (!projectilesState.remoteProjectiles.TryGetValue(id, out state) || !ReflectionLeaseObjectCurrent(state, projectile)) return;
+            if (!host.LeaseRemoteProjectiles.TryGetValue(id, out state) || !ReflectionLeaseObjectCurrent(host, state, projectile)) return;
             // A failed construction can leave its attempt on the pending world.
             // The replacement already set its own urgency (possibly flag 0x40
             // alone). Discard only the old stamp before recording fresh demand.
             if (LeaseAttemptForOtherObject(state)) ClearLeaseAttempt(state);
             float now = Time.unscaledTime;
             state.reflectionLeaseDemandUntil = now + ReflectionLeaseDemandSeconds;
-            RefreshLeaseBinding(state, now);
+            RefreshLeaseBinding(host, state, now);
         }
 
-        partial void LeaseReplicaMaterialized(NetworkProjectile state)
+        internal void LeaseReplicaMaterialized(NetworkProjectile state)
         {
             LeaseDiscoveryIndex d = leaseDiscovery;
             LeaseNode n;
@@ -612,30 +477,24 @@ namespace EtgMultiplayer
                 MarkLeaseTopologyDirty(state.id, state.projectile);
         }
 
-        partial void LeaseSnapshotChanged(NetworkProjectile state, ProjectileReflectionMessageDelivery channel)
+        internal void LeaseSnapshotChanged(EtgMultiplayerPlugin host, NetworkProjectile state, ProjectileReflectionMessageDelivery channel)
         {
-            RefreshLeaseBinding(state, Time.unscaledTime);
+            RefreshLeaseBinding(host, state, Time.unscaledTime);
         }
 
-        private void RefreshLeaseBinding(NetworkProjectile state, float now)
+        private void RefreshLeaseBinding(EtgMultiplayerPlugin host, NetworkProjectile state, float now)
         {
             LeaseDiscoveryIndex d = leaseDiscovery;
             if (d == null) return;
             LeaseNode n;
             if (d.byId.TryGetValue(state.id, out n) && SameLeaseBinding(n, state, state.projectile))
-                ClassifyLeaseNode(d, n, now);
-            else if (ReflectionLeaseObjectCurrent(state, state.projectile)) MarkLeaseTopologyDirty(state.id, state.projectile);
+                ClassifyLeaseNode(host, d, n, now);
+            else if (ReflectionLeaseObjectCurrent(host, state, state.projectile)) MarkLeaseTopologyDirty(state.id, state.projectile);
         }
 
-        private void SetReflectionLeasePrefetch(bool value)
+        private LeaseNode RegisterOrReconcileLeaseNode(EtgMultiplayerPlugin host, LeaseDiscoveryIndex d, NetworkProjectile state)
         {
-            // Plain lanes and their dormant retry heap stay in place on a toggle.
-            reflectionLeasePrefetch = value;
-        }
-
-        private LeaseNode RegisterOrReconcileLeaseNode(LeaseDiscoveryIndex d, NetworkProjectile state)
-        {
-            if (state == null || !ReflectionLeaseObjectCurrent(state, state.projectile)) return null;
+            if (state == null || !ReflectionLeaseObjectCurrent(host, state, state.projectile)) return null;
             LeaseNode n;
             if (d.byId.TryGetValue(state.id, out n))
             {
@@ -644,9 +503,9 @@ namespace EtgMultiplayer
                     n.urgent = state.reflectionLeaseNativeSource.Value;
                     return n;
                 }
-                DetachLeaseBinding(d, n, false);
+                DetachLeaseBinding(host, d, n, false);
             }
-            if (d.byObject.TryGetValue(state.projectile, out n)) DetachLeaseBinding(d, n, false);
+            if (d.byObject.TryGetValue(state.projectile, out n)) DetachLeaseBinding(host, d, n, false);
             // ResetForPool clears all lease fields. A rematerialization without
             // that reset must not carry an attempt/lease for a different object.
             if (LeaseAttemptForOtherObject(state)) ClearLeaseBindingFields(state, false);
@@ -665,11 +524,11 @@ namespace EtgMultiplayer
             return n;
         }
 
-        private void ClassifyLeaseNode(LeaseDiscoveryIndex d, LeaseNode n, float now)
+        private void ClassifyLeaseNode(EtgMultiplayerPlugin host, LeaseDiscoveryIndex d, LeaseNode n, float now)
         {
-            if (!SameLeaseBinding(n, n.world, n.projectile) || !ReflectionLeaseObjectCurrent(n.world, n.projectile))
+            if (!SameLeaseBinding(n, n.world, n.projectile) || !ReflectionLeaseObjectCurrent(host, n.world, n.projectile))
             {
-                DetachLeaseBinding(d, n, false);
+                DetachLeaseBinding(host, d, n, false);
                 return;
             }
             d.Unschedule(n);
@@ -680,7 +539,7 @@ namespace EtgMultiplayer
             n.demanded = now < n.demandUntil;
             if (n.demanded) d.demand.Add(n);
             ProjectileReflectionLeaseLookup known;
-            if (d.owner.leaseQueries.ContainsKey(n.id) || TryGetProjectileReflectionLease(d.owner, state, out known)) return;
+            if (EtgMultiplayerPlugin.LeaseQueriesFor(d.owner).ContainsKey(n.id) || TryGetProjectileReflectionLease(host, d.owner, state, out known)) return;
             bool retry = ReferenceEquals(state.reflectionLeaseChannel, d.channel);
             if (retry && now >= n.attemptAt && now - n.attemptAt < ProjectileReflectionDeliveryChannel.RetrySeconds)
             {
@@ -693,11 +552,11 @@ namespace EtgMultiplayer
                 : (n.demanded ? LeaseLane.DemandFirst : LeaseLane.OrdinaryFirst));
         }
 
-        private void ReconcileLeaseTopology(LeaseDiscoveryIndex d, float now)
+        private void ReconcileLeaseTopology(EtgMultiplayerPlugin host, LeaseDiscoveryIndex d, float now)
         {
             CountLeaseDiscovery(LeaseMetric.Rebuild);
             for (int i = 0; i < d.nodes.Count; i++) d.Unrank(d.nodes[i]);
-            d.count = projectilesState.remoteProjectiles.Count;
+            d.count = host.LeaseRemoteProjectiles.Count;
             if (d.count > d.byRank.Length)
             {
                 int capacity = d.byRank.Length;
@@ -710,10 +569,10 @@ namespace EtgMultiplayer
             // The old cursor is a numeric rank, not an ID or a registration ordinal.
             int rank = 0, previous = -1;
             CountLeaseDiscovery(LeaseMetric.Roster);
-            foreach (NetworkProjectile state in projectilesState.remoteProjectiles.Values)
+            foreach (NetworkProjectile state in host.LeaseRemoteProjectiles.Values)
             {
                 CountLeaseDiscovery(LeaseMetric.Entry);
-                LeaseNode n = RegisterOrReconcileLeaseNode(d, state);
+                LeaseNode n = RegisterOrReconcileLeaseNode(host, d, state);
                 d.previousOrdinary[rank] = previous;
                 if (n != null)
                 {
@@ -724,22 +583,22 @@ namespace EtgMultiplayer
                         previous = rank;
                         d.SetMask(rank, CurrentOrdinary);
                     }
-                    ClassifyLeaseNode(d, n, now);
+                    ClassifyLeaseNode(host, d, n, now);
                 }
                 rank++;
             }
             for (int i = 0; i < rank && d.previousOrdinary[i] < 0; i++) d.previousOrdinary[i] = previous;
             for (int i = d.nodes.Count - 1; i >= 0; i--)
-                if (d.nodes[i].rank < 0) DetachLeaseBinding(d, d.nodes[i], false);
+                if (d.nodes[i].rank < 0) DetachLeaseBinding(host, d, d.nodes[i], false);
             d.topologyDirty = false;
         }
 
-        private void PromoteLeaseTimers(LeaseDiscoveryIndex d, LeaseHeap heap, float now)
+        private void PromoteLeaseTimers(EtgMultiplayerPlugin host, LeaseDiscoveryIndex d, LeaseHeap heap, float now)
         {
             while (heap.Due(now))
             {
                 CountLeaseDiscovery(LeaseMetric.Pop);
-                ClassifyLeaseNode(d, heap.items[0], now);
+                ClassifyLeaseNode(host, d, heap.items[0], now);
             }
         }
 
@@ -747,23 +606,21 @@ namespace EtgMultiplayer
 
         private static bool LeaseWindowFull(ReflectionTransportPeer peer)
         {
-            return peer.leaseQueries.Count >= ProjectileReflectionDeliveryChannel.Window
+            return EtgMultiplayerPlugin.LeaseQueriesFor(peer).Count >= ProjectileReflectionDeliveryChannel.Window
                 || peer.nextLeaseQuery >= ulong.MaxValue - 1;
         }
 
-        private LeaseCommit TryCommitLeaseQuery(ReflectionTransportPeer peer, NetworkProjectile state,
+        private LeaseCommit TryCommitLeaseQuery(EtgMultiplayerPlugin host, ReflectionTransportPeer peer, NetworkProjectile state,
             float now, LeaseNode candidate)
         {
-            ReflectionTransportPeer current;
-            if (!IsClient || state == null || !reflectionTransportPeers.TryGetValue(manualPeer, out current)
-                || !ReferenceEquals(current, peer) || !ReflectionTransportPeerCurrent(peer)
+            if (!host.LeaseDiscoveryClient || state == null || !host.IsManualLeasePeer(peer) || !host.LeasePeerCurrent(peer)
                 || !peer.ready || peer.delivery == null || peer.delivery.Closed || LeaseWindowFull(peer)
-                || !ReflectionLeaseObjectCurrent(state, state.projectile)) return LeaseCommit.Skipped;
+                || !ReflectionLeaseObjectCurrent(host, state, state.projectile)) return LeaseCommit.Skipped;
             ProjectileReflectionLeaseLookup known;
-            if (peer.leaseQueries.ContainsKey(state.id) || TryGetProjectileReflectionLease(peer, state, out known))
+            if (EtgMultiplayerPlugin.LeaseQueriesFor(peer).ContainsKey(state.id) || TryGetProjectileReflectionLease(host, peer, state, out known))
                 return LeaseCommit.Skipped;
-            LeaseDiscoveryIndex d = GetLeaseDiscovery(peer);
-            LeaseNode node = candidate ?? RegisterOrReconcileLeaseNode(d, state);
+            LeaseDiscoveryIndex d = GetLeaseDiscovery(host, peer);
+            LeaseNode node = candidate ?? RegisterOrReconcileLeaseNode(host, d, state);
             if (node == null || node.epoch != d.epoch || !SameLeaseBinding(node, state, state.projectile))
                 return LeaseCommit.Skipped;
             ProjectileReflectionMessage message = ProjectileReflectionMessageCodec.CreateLeaseQuery(
@@ -779,95 +636,69 @@ namespace EtgMultiplayer
                 world = state, projectile = state.projectile, channel = peer.delivery,
                 birth = node.birth, epoch = node.epoch, query = message.Lookup, queuedAt = now
             };
-            peer.leaseQueries.Add(state.id, pending);
+            EtgMultiplayerPlugin.LeaseQueriesFor(peer).Add(state.id, pending);
             state.reflectionLeaseChannel = peer.delivery;
             state.reflectionLeaseProjectile = state.projectile;
             state.reflectionLease = null;
             state.reflectionLeaseAttemptAt = now;
-            ClassifyLeaseNode(d, node, now);
-            reflectionLeaseQueries++;
+            ClassifyLeaseNode(host, d, node, now);
+            host.reflectionLeaseQueries++;
             CountLeaseDiscovery(LeaseMetric.Success);
             RecordLeaseAdmission(pending);
             return LeaseCommit.Queued;
         }
 
-        private bool deferTier0LeaseFlush;
-        private readonly TierZeroProjectileLeaseFlushCore tier0LeaseFlush = new TierZeroProjectileLeaseFlushCore();
-
-        private sealed class TierZeroProjectileLeaseFlushCore
+        internal bool QueueImmediate(EtgMultiplayerPlugin host, ReflectionTransportPeer peer, NetworkProjectile state, float now)
         {
-            private ReflectionTransportPeer pendingTier0LeaseFlush;
-
-            internal bool TryDeferQueuedPeer(ReflectionTransportPeer peer, bool inBirthBatch)
-            {
-                if (!inBirthBatch) return false;
-                pendingTier0LeaseFlush = peer;
-                return true;
-            }
-
-            internal ReflectionTransportPeer CaptureAfterCommit() { return pendingTier0LeaseFlush; }
-
-            internal void LeaveBirthBatch(bool nested)
-            {
-                if (!nested) pendingTier0LeaseFlush = null;
-            }
+            return TryCommitLeaseQuery(host, peer, state, now, null) == LeaseCommit.Queued;
         }
 
-        private void TryEnqueueImmediateTier0LeaseQuery(NetworkProjectile state)
-        {
-            ReflectionTransportPeer peer;
-            if (!IsClient || !reflectionTransportPeers.TryGetValue(manualPeer, out peer)
-                || TryCommitLeaseQuery(peer, state, Time.unscaledTime, null) != LeaseCommit.Queued) return;
-            if (!tier0LeaseFlush.TryDeferQueuedPeer(peer, deferTier0LeaseFlush))
-                FlushReflectionTransportBatch(peer.handle, 4); // May retire the peer or reenter.
-        }
-
-        private bool LeasePendingCurrent(ReflectionTransportPeer peer, PendingReflectionLeaseQuery pending)
+        private bool LeasePendingCurrent(EtgMultiplayerPlugin host, ReflectionTransportPeer peer, PendingReflectionLeaseQuery pending)
         {
             LeaseDiscoveryIndex d = leaseDiscovery;
             LeaseNode n;
             return d != null && ReferenceEquals(d.owner, peer) && ReferenceEquals(d.channel, peer.delivery)
-                && ReferenceEquals(d.lifetime, projectileReflectionLifetime)
+                && ReferenceEquals(d.lifetime, host.LeaseDiscoveryLifetime)
                 && d.byId.TryGetValue(pending.query.ProjectileId, out n) && LeasePendingMatches(d, n, pending)
                 && SameLeaseBinding(n, pending.world, pending.projectile)
                 && ReferenceEquals(pending.world.reflectionLeaseProjectile, pending.projectile)
                 && pending.world.reflectionLeaseNativeSource.HasValue
-                && ReflectionLeaseObjectCurrent(pending.world, pending.projectile);
+                && ReflectionLeaseObjectCurrent(host, pending.world, pending.projectile);
         }
 
-        private void LeasePendingEnded(ReflectionTransportPeer peer, PendingReflectionLeaseQuery pending, float now)
+        private void LeasePendingEnded(EtgMultiplayerPlugin host, ReflectionTransportPeer peer, PendingReflectionLeaseQuery pending, float now)
         {
             LeaseDiscoveryIndex d = leaseDiscovery;
             LeaseNode n;
             if (d != null && ReferenceEquals(d.owner, peer)
                 && d.byId.TryGetValue(pending.query.ProjectileId, out n))
-                ClassifyLeaseNode(d, n, now); // Re-evaluate the live binding, never stamp a replacement.
+                ClassifyLeaseNode(host, d, n, now); // Re-evaluate the live binding, never stamp a replacement.
         }
 
-        private void SweepLeasePending(ReflectionTransportPeer peer, float now)
+        private void SweepLeasePending(EtgMultiplayerPlugin host, ReflectionTransportPeer peer, float now)
         {
-            if (peer.leaseQueries.Count == 0) return;
+            if (EtgMultiplayerPlugin.LeaseQueriesFor(peer).Count == 0) return;
             reflectionLeaseQueryScratchKeys.Clear();
-            foreach (KeyValuePair<uint, PendingReflectionLeaseQuery> pair in peer.leaseQueries)
+            foreach (KeyValuePair<uint, PendingReflectionLeaseQuery> pair in EtgMultiplayerPlugin.LeaseQueriesFor(peer))
                 reflectionLeaseQueryScratchKeys.Add(pair.Key);
             for (int i = 0; i < reflectionLeaseQueryScratchKeys.Count; i++)
             {
                 uint id = reflectionLeaseQueryScratchKeys[i];
                 PendingReflectionLeaseQuery pending;
-                if (!peer.leaseQueries.TryGetValue(id, out pending)) continue;
+                if (!EtgMultiplayerPlugin.LeaseQueriesFor(peer).TryGetValue(id, out pending)) continue;
                 CountLeaseDiscovery(LeaseMetric.Pending);
-                if (!LeasePendingCurrent(peer, pending)
+                if (!LeasePendingCurrent(host, peer, pending)
                     || now < pending.queuedAt || now - pending.queuedAt >= ReflectionLeaseQueryTimeout)
                 {
-                    peer.leaseQueries.Remove(id);
-                    reflectionLeaseExpired++;
-                    LeasePendingEnded(peer, pending, now);
+                    EtgMultiplayerPlugin.LeaseQueriesFor(peer).Remove(id);
+                    host.reflectionLeaseExpired++;
+                    LeasePendingEnded(host, peer, pending, now);
                 }
             }
         }
 
         // False means the old loop would have returned before completing the pass.
-        private bool RunLeasePass(LeaseDiscoveryIndex d, int mask, int start, float now, bool urgent)
+        private bool RunLeasePass(EtgMultiplayerPlugin host, LeaseDiscoveryIndex d, int mask, int start, float now, bool urgent)
         {
             if ((d.masks[1] & mask) == 0) return true;
             ReflectionTransportPeer peer = d.owner;
@@ -883,53 +714,53 @@ namespace EtgMultiplayer
                     from = rank + 1;
                     CountLeaseDiscovery(LeaseMetric.Candidate);
                     LeaseNode n = d.byRank[rank];
-                    if (!SameLeaseBinding(n, n.world, n.projectile) || !ReflectionLeaseObjectCurrent(n.world, n.projectile))
+                    if (!SameLeaseBinding(n, n.world, n.projectile) || !ReflectionLeaseObjectCurrent(host, n.world, n.projectile))
                     {
-                        DetachLeaseBinding(d, n, false);
+                        DetachLeaseBinding(host, d, n, false);
                         continue;
                     }
                     if (!urgent) peer.leaseQueryCursor = from % d.count;
-                    LeaseCommit result = TryCommitLeaseQuery(peer, n.world, now, n);
+                    LeaseCommit result = TryCommitLeaseQuery(host, peer, n.world, now, n);
                     if (result == LeaseCommit.Refused) return urgent; // Only break this priority.
-                    if (result == LeaseCommit.Skipped) ClassifyLeaseNode(d, n, now);
+                    if (result == LeaseCommit.Skipped) ClassifyLeaseNode(host, d, n, now);
                     else if (LeaseWindowFull(peer) || (!urgent && ++queued == 4)) return false;
                 }
             }
             return true;
         }
 
-        private void QueueProjectileReflectionLeaseQueries(ReflectionTransportPeer peer, float now)
+        internal void QueueProjectileReflectionLeaseQueries(EtgMultiplayerPlugin host, ReflectionTransportPeer peer, float now)
         {
-            if (!IsClient || !ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null
-                || peer.delivery.Closed || !IsFinite(now)) return;
-            SweepLeasePending(peer, now);
-            bool retryDue = ReflectionTransportDue(now, peer.lastLeaseQuery, ReflectionLeaseQueryInterval);
+            if (!host.LeaseDiscoveryClient || !host.LeasePeerCurrent(peer) || !peer.ready || peer.delivery == null
+                || peer.delivery.Closed || float.IsNaN(now) || float.IsInfinity(now)) return;
+            SweepLeasePending(host, peer, now);
+            bool retryDue = ReflectionTransportFlow.Due(now, peer.lastLeaseQuery, ReflectionLeaseQueryInterval);
             if (retryDue) peer.lastLeaseQuery = now;
 
-            LeaseDiscoveryIndex d = GetLeaseDiscovery(peer);
-            if (LeaseTopologyChanged(d)) ReconcileLeaseTopology(d, now);
+            LeaseDiscoveryIndex d = GetLeaseDiscovery(host, peer);
+            if (LeaseTopologyChanged(host, d)) ReconcileLeaseTopology(host, d, now);
             else if (now < d.lastNow)
             {
-                for (int i = d.nodes.Count - 1; i >= 0; i--) ClassifyLeaseNode(d, d.nodes[i], now);
+                for (int i = d.nodes.Count - 1; i >= 0; i--) ClassifyLeaseNode(host, d, d.nodes[i], now);
             }
             d.lastNow = now;
             if (d.count == 0) { peer.leaseQueryCursor = 0; return; }
-            PromoteLeaseTimers(d, d.demand, now);
-            PromoteLeaseTimers(d, d.future, now);
-            PromoteLeaseTimers(d, d.active, now);
-            if (reflectionLeasePrefetch) PromoteLeaseTimers(d, d.dormant, now);
+            PromoteLeaseTimers(host, d, d.demand, now);
+            PromoteLeaseTimers(host, d, d.future, now);
+            PromoteLeaseTimers(host, d, d.active, now);
+            if (host.reflectionLeasePrefetch) PromoteLeaseTimers(host, d, d.dormant, now);
             if (LeaseWindowFull(peer)) return;
 
             int start = peer.leaseQueryCursor % d.count;
-            if (!RunLeasePass(d, LaneBit(LeaseLane.Urgent), start, now, true)) return;
+            if (!RunLeasePass(host, d, LaneBit(LeaseLane.Urgent), start, now, true)) return;
             int mask = LaneBit(LeaseLane.DemandFirst);
-            if (reflectionLeasePrefetch) mask |= LaneBit(LeaseLane.OrdinaryFirst);
+            if (host.reflectionLeasePrefetch) mask |= LaneBit(LeaseLane.OrdinaryFirst);
             if (retryDue)
             {
                 mask |= LaneBit(LeaseLane.DemandRetry);
-                if (reflectionLeasePrefetch) mask |= LaneBit(LeaseLane.OrdinaryRetry);
+                if (host.reflectionLeasePrefetch) mask |= LaneBit(LeaseLane.OrdinaryRetry);
             }
-            if (!RunLeasePass(d, mask, start, now, false)) return;
+            if (!RunLeasePass(host, d, mask, start, now, false)) return;
 
             // A full ordinary pass also advanced over disabled/pending/known entries.
             // Only a candidate invalidated during this tick can stale the O(1) table.
@@ -942,59 +773,23 @@ namespace EtgMultiplayer
             if (previous >= 0) peer.leaseQueryCursor = (previous + 1) % d.count;
         }
 
-        private ProjectileReflectionMessage ReadHostProjectileReflectionLease(ProjectileReflectionLeaseLookup query,
-            ProjectileReflectionDeliveryRoute route)
-        {
-            if (query == null || query.Status != ProjectileReflectionLeaseStatus.Query || route == null
-                || IsClient || !hosting || !sessionStarted || route.Local.Slot != 0
-                || route.WireSession != wireSessionId || route.Branch != CurrentBranchId()
-                || route.AuthorityIncarnation != EnsureLocalIncarnation() || route.Floor != hostFloorCounter
-                || route.Local.ConnectionGeneration != LocalOriginBinding()) return null;
-            ProjectileReflectionLeaseStatus status = ProjectileReflectionLeaseStatus.Unavailable;
-            ProjectileReflectionLease lease = default(ProjectileReflectionLease);
-            ProjectileReflectionParticipant holder = default(ProjectileReflectionParticipant);
-            NetworkProjectile world;
-            if (projectilesState.hostProjectiles.TryGetValue(query.ProjectileId, out world) && world.projectile != null
-                && world.projectile.enabled && world.projectile.specRigidbody != null
-                && world.projectile.specRigidbody.enabled && !NativeReflectionQuarantined(world.projectile))
-            {
-                HostProjectileReflection entry;
-                // A lookup never retires a stale native object or captures a new world projectile.
-                bool existing = hostProjectileReflections.TryGetValue(world.projectile, out entry);
-                if (!existing) entry = EnsureHostProjectileReflection(world.projectile);
-                if (HostReflectionCurrent(entry) && entry.id == query.ProjectileId)
-                {
-                    status = ProjectileReflectionLeaseStatus.Busy;
-                    if (entry.authority.Phase == ProjectileReflectionPhase.Stable
-                        && entry.endpoint.ExecutionState != TxnState.Executing && entry.endpoint.CanSimulate
-                        && entry.pendingCaller == null)
-                    {
-                        status = ProjectileReflectionLeaseStatus.Available;
-                        lease = entry.authority.CurrentLease;
-                        holder = entry.authority.Holder;
-                    }
-                }
-            }
-            return ProjectileReflectionMessageCodec.CreateLeaseReply(query, status, lease, holder);
-        }
-
-        private bool ApplyProjectileReflectionLeaseReply(ReflectionTransportPeer peer,
+        internal bool ApplyProjectileReflectionLeaseReply(EtgMultiplayerPlugin host, ReflectionTransportPeer peer,
             ProjectileReflectionLeaseLookup reply)
         {
-            if (!IsClient || !ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null
+            if (!host.LeaseDiscoveryClient || !host.LeasePeerCurrent(peer) || !peer.ready || peer.delivery == null
                 || peer.delivery.Closed || reply == null || reply.Status == ProjectileReflectionLeaseStatus.Query)
                 return false;
             PendingReflectionLeaseQuery pending;
-            if (!peer.leaseQueries.TryGetValue(reply.ProjectileId, out pending)
+            if (!EtgMultiplayerPlugin.LeaseQueriesFor(peer).TryGetValue(reply.ProjectileId, out pending)
                 || pending.query.Nonce != reply.Nonce || !ReferenceEquals(pending.channel, peer.delivery))
-            { reflectionLeaseRejected++; return true; }
-            peer.leaseQueries.Remove(reply.ProjectileId);
+            { host.reflectionLeaseRejected++; return true; }
+            EtgMultiplayerPlugin.LeaseQueriesFor(peer).Remove(reply.ProjectileId);
             float now = Time.unscaledTime;
-            if (!LeasePendingCurrent(peer, pending) || now < pending.queuedAt
+            if (!LeasePendingCurrent(host, peer, pending) || now < pending.queuedAt
                 || now - pending.queuedAt >= ReflectionLeaseQueryTimeout)
             {
-                reflectionLeaseRejected++;
-                LeasePendingEnded(peer, pending, now);
+                host.reflectionLeaseRejected++;
+                LeasePendingEnded(host, peer, pending, now);
                 return true;
             }
             NetworkProjectile state = pending.world;
@@ -1007,27 +802,27 @@ namespace EtgMultiplayer
                             || (state.reflection.Lease.Version == reply.Lease.Version
                                 && !state.reflection.Holder.Equals(reply.Holder)))))
                 {
-                    reflectionLeaseRejected++;
-                    LeasePendingEnded(peer, pending, now);
+                    host.reflectionLeaseRejected++;
+                    LeasePendingEnded(host, peer, pending, now);
                     return true;
                 }
                 state.reflectionLease = reply;
                 state.reflectionLeaseChannel = peer.delivery;
                 state.reflectionLeaseProjectile = pending.projectile;
             }
-            reflectionLeaseReplies++;
-            LeasePendingEnded(peer, pending, now);
+            host.reflectionLeaseReplies++;
+            LeasePendingEnded(host, peer, pending, now);
             return true;
         }
 
-        private bool HandleProjectileReflectionLeaseLookup(ReflectionTransportPeer peer,
+        internal bool HandleProjectileReflectionLeaseLookup(EtgMultiplayerPlugin host, ReflectionTransportPeer peer,
             ProjectileReflectionMessage message)
         {
             if (message.Kind == ProjectileReflectionMessageKind.LeaseReply)
-                return ApplyProjectileReflectionLeaseReply(peer, message.Lookup);
-            if (message.Kind != ProjectileReflectionMessageKind.LeaseQuery || IsClient
-                || !ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null) return false;
-            ProjectileReflectionMessage reply = ReadHostProjectileReflectionLease(message.Lookup, peer.delivery.Route);
+                return ApplyProjectileReflectionLeaseReply(host, peer, message.Lookup);
+            if (message.Kind != ProjectileReflectionMessageKind.LeaseQuery || host.LeaseDiscoveryClient
+                || !host.LeasePeerCurrent(peer) || !peer.ready || peer.delivery == null) return false;
+            ProjectileReflectionMessage reply = host.ReadHostProjectileReflectionLease(message.Lookup, peer.delivery.Route);
             ulong sequence;
             return reply != null && peer.delivery.TryEnqueue(reply, out sequence);
         }

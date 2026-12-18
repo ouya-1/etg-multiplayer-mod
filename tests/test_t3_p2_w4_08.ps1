@@ -28,7 +28,7 @@ function Audit([string]$source,[string]$path) {
         foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$path : $d" } }
         $parts[$unit] = $tree.GetRoot().Members[0].Members[0]
     }
-    if ($source -cnotmatch 'applyingHitSlot|applyingEffectSlot|applyingEffectCause|currentHitAck|combatHitScope|\\[uU]') { return }
+    if ($source -cnotmatch 'ActiveWorldHitScope|applyingHitSlot|applyingEffectSlot|applyingEffectCause|currentHitAck|combatHitScope|ActiveWorldHitScope|\\[uU]') { return }
     $root = $tree.GetRoot()
     $inside = $null
     if ($path -eq $owner) {
@@ -53,7 +53,7 @@ function Audit([string]$source,[string]$path) {
     }
     foreach ($t in $root.DescendantTokens()) {
         $name = $t.ValueText
-        if ($name -cnotin $keys -and $name -cne 'combatHitScope') { continue }
+        if ($name -cnotin $keys -and $name -cnotin 'combatHitScope','ActiveWorldHitScope') { continue }
         $op = Mutation $t
         if ($inside -and $inside.Span.Contains($t.Span)) {
             if ($op -eq 'write') { $counts[[Array]::IndexOf($keys,$name)]++ }
@@ -61,7 +61,19 @@ function Audit([string]$source,[string]$path) {
             continue
         }
         if ($op) { throw "External mutation: $path $name $op" }
+        if ($name -ceq 'ActiveWorldHitScope') {
+            if ($unit -ceq 'EtgMultiplayerActiveEffects' -and $t.Parent -is [PropertyDeclarationSyntax] -and
+                $t.Parent.ToString() -ceq 'internal CombatHitScopeCore ActiveWorldHitScope { get { return combatHitScope; } }') { continue }
+            $access = $t.Parent.Parent
+            if ($unit -cne 'EtgMultiplayerActiveEffectWorld' -or $access -isnot [MemberAccessExpressionSyntax] -or
+                $access.ToString() -cne 'host.ActiveWorldHitScope' -or $access.Parent -isnot [MemberAccessExpressionSyntax] -or
+                $access.Parent.Expression.Span -ne $access.Span -or $access.Parent.Name.ToString() -cnotin 'CaptureEffect','BeginEffect','DescribeEffect','RestoreEffect' -or
+                $access.Parent.Parent -isnot [InvocationExpressionSyntax] -or $access.Parent.Parent.Expression.Span -ne $access.Parent.Span) { throw "Core alias/escape: $path $name" }
+            continue
+        }
         if ($name -ceq 'combatHitScope') {
+            $bridge = $t.Parent.Ancestors() | Where-Object { $_ -is [PropertyDeclarationSyntax] } | Select-Object -First 1
+            if ($unit -ceq 'EtgMultiplayerActiveEffects' -and $bridge.ToString() -ceq 'internal CombatHitScopeCore ActiveWorldHitScope { get { return combatHitScope; } }') { continue }
             if ($t.Parent -is [VariableDeclaratorSyntax] -and $path -eq $combat -and $t.Parent.Parent.Parent.ToString() -ceq 'private readonly CombatHitScopeCore combatHitScope = new CombatHitScopeCore();') { continue }
             $n = $t.Parent
             if ($n.Parent -is [MemberAccessExpressionSyntax] -and $n.Parent.Name.Span -eq $n.Span) { $n = $n.Parent }
@@ -74,13 +86,13 @@ function Audit([string]$source,[string]$path) {
         } elseif ($t.Parent -isnot [IdentifierNameSyntax]) { throw "Shadow declaration: $path $name" }
     }
     foreach ($trivia in $root.DescendantTrivia()) {
-        if ($trivia.RawKind -eq [int][SyntaxKind]::DisabledTextTrivia -and $trivia.ToString() -cmatch 'applyingHitSlot|applyingEffectSlot|applyingEffectCause|currentHitAck|combatHitScope|\\[uU]') { throw "Unaudited disabled branch: $path" }
+        if ($trivia.RawKind -eq [int][SyntaxKind]::DisabledTextTrivia -and $trivia.ToString() -cmatch 'applyingHitSlot|applyingEffectSlot|applyingEffectCause|currentHitAck|combatHitScope|ActiveWorldHitScope|\\[uU]') { throw "Unaudited disabled branch: $path" }
     }
 }
 $files = @(Get-ChildItem -LiteralPath $src -Recurse -File -Filter '*.cs')
 foreach ($file in $files) { Audit ([IO.File]::ReadAllText($file.FullName)) $file.FullName }
 if (($counts -join '/') -cne '2/3/3/3') { throw "Unexpected Core assignments: $counts" }
-$bad = 'plugin.applyingHitSlot++;','plugin.applyingEffectSlot |= 1;','F(ref plugin.applyingHitSlot);','F(out plugin.applyingEffectSlot);','currentHitAck = t;','plugin.\u0061pplyingEffectCause = "bad";','var escaped = combatHitScope;'
+$bad = 'plugin.applyingHitSlot++;','plugin.applyingEffectSlot |= 1;','F(ref plugin.applyingHitSlot);','F(out plugin.applyingEffectSlot);','currentHitAck = t;','plugin.\u0061pplyingEffectCause = "bad";','var escaped = combatHitScope;','var escaped = plugin.ActiveWorldHitScope;'
 foreach ($b in $bad) {
     try { Audit "class X { void Bad() { $b } }" 'Negative.cs' }
     catch { if ($_.Exception.Message -match '^(External mutation|Core alias/escape):') { continue }; throw }

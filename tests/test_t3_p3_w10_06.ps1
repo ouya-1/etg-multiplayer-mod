@@ -4,6 +4,7 @@ $root = Split-Path -Parent $PSScriptRoot
 function Source($rel) { [IO.File]::ReadAllText((Join-Path $root $rel)) }
 $clock = Source 'src/Gameplay/ItemsAndOther/Runtime/EtgMultiplayerClock.cs'
 $presentation = Source 'src/Presentation/EtgMultiplayerModPresentationUi.cs'
+$clockHost = Source 'src/Presentation/EtgMultiplayerCorpsePresentation.cs'
 $geometry = Source 'src/Presentation/EtgMultiplayerHudCorner.cs'
 $probe = Source 'tests/RealPlayClock.cs'
 $probeTests = Source 'tests/ProbeClockTests.cs'
@@ -19,11 +20,21 @@ if ($ns.Name.ToString() -cne 'EtgMultiplayer' -or $ns.Members.Count -ne 1 -or
     throw 'Expected only the independent sealed clock'
 }
 $ui=(Syntax $presentation).Members[0].Members[0]
-$members = foreach ($id in 'suppressSystemClock','hudClock','DrawSystemClock','DrawSystemClockAboveSeqPast') {
-    $hit=@($ui.Members.Where({$_.Identifier.ValueText -ceq $id -or $_.Declaration.Variables.Identifier.ValueText -ccontains $id}))
+$plugin=@((Syntax $clockHost).DescendantNodes().Where({$_.GetType().Name -ceq 'ClassDeclarationSyntax' -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $_.Members.Identifier.ValueText -ccontains 'DrawSystemClock'}))[0]
+function Member($owner,$id) {
+    $hit=@($owner.Members.Where({$_.Identifier.ValueText -ceq $id -or $_.Declaration.Variables.Identifier.ValueText -ccontains $id}))
     if ($hit.Count -ne 1) { throw "Missing/ambiguous presentation adapter: $id" }
     $hit[0].ToString()
 }
+$members = foreach ($id in 'suppressSystemClock','networkPresentationUi','DrawSystemClock','DrawSystemClockAboveSeqPast') {
+    Member $plugin $id
+}
+$flow = foreach ($id in 'hudClock','DrawSystemClock','DrawSystemClockAboveSeqPast') { Member $ui $id }
+$uiHost=@($plugin.Members.Where({$_.Identifier.ValueText -ceq 'NetworkUiHost'}))[0]
+$port = foreach ($id in 'owner','NetworkUiHost','OverlayVisible','suppressSystemClock','sessionStarted','hosting','versionBadgeTailState') {
+    Member $uiHost $id
+}
+$members += "internal struct NetworkUiHost { " + ($port -join [Environment]::NewLine) + " }"
 $fixture=@'
 namespace EtgMultiplayer {
     internal sealed class VersionBadge { internal float hudCornerShift; }
@@ -42,24 +53,24 @@ namespace EtgMultiplayer {
             var owner = new EtgMultiplayerPlugin();
             var second = new EtgMultiplayerPlugin();
             var at = typeof(HudClock).GetMethod("DrawSystemClockAt", BindingFlags.NonPublic | BindingFlags.Instance);
-            Check(at != null && !Object.ReferenceEquals(owner.hudClock,second.hudClock),"per-owner clock");
+            Check(at != null && !Object.ReferenceEquals(owner.networkPresentationUi.hudClock,second.networkPresentationUi.hudClock),"per-owner clock");
             DateTimeOffset stamp=new DateTimeOffset(2026,12,18,1,23,45,678,TimeSpan.FromHours(8));
             Event.current=new Event {type=EventType.Repaint}; Screen.width=960; Screen.height=540;
             var color = new Color(.2f,.3f,.4f,.5f); var content = new Color(.1f,.3f,.8f,.9f);
             GUI.color=color; GUI.contentColor=content; GUI.matrix=new Matrix4x4 {value=36}; GUI.depth=73;
             Func<bool> restored=delegate {return GUI.color.Equals(color) && GUI.contentColor.Equals(content) && GUI.matrix.value==36 && GUI.depth==73;};
-            at.Invoke(owner.hudClock,new object[]{stamp,true,true,owner.versionBadgeTailState});
+            at.Invoke(owner.networkPresentationUi.hudClock,new object[]{stamp,true,true,owner.versionBadgeTailState});
             Check(GUI.text=="H 01:23:45.678" && restored(),"host/time and GUI restore");
             string cached=GUI.text; GUIStyle style=GUI.style;
-            at.Invoke(owner.hudClock,new object[]{stamp.AddTicks(9999),true,true,owner.versionBadgeTailState});
+            at.Invoke(owner.networkPresentationUi.hudClock,new object[]{stamp.AddTicks(9999),true,true,owner.versionBadgeTailState});
             Check(Object.ReferenceEquals(cached,GUI.text) && Object.ReferenceEquals(style,GUI.style),"same millisecond and role reuse");
-            at.Invoke(owner.hudClock,new object[]{stamp,true,false,owner.versionBadgeTailState});
+            at.Invoke(owner.networkPresentationUi.hudClock,new object[]{stamp,true,false,owner.versionBadgeTailState});
             Check(GUI.text=="C 01:23:45.678" && !Object.ReferenceEquals(cached,GUI.text),"role invalidates cache");
-            at.Invoke(owner.hudClock,new object[]{stamp,false,true,owner.versionBadgeTailState});
+            at.Invoke(owner.networkPresentationUi.hudClock,new object[]{stamp,false,true,owner.versionBadgeTailState});
             Check(GUI.text=="01:23:45.678","offline");
-            at.Invoke(owner.hudClock,new object[]{stamp.AddMilliseconds(1),false,false,owner.versionBadgeTailState});
+            at.Invoke(owner.networkPresentationUi.hudClock,new object[]{stamp.AddMilliseconds(1),false,false,owner.versionBadgeTailState});
             Check(GUI.text=="01:23:45.679","millisecond invalidates cache");
-            at.Invoke(second.hudClock,new object[]{stamp,true,true,second.versionBadgeTailState});
+            at.Invoke(second.networkPresentationUi.hudClock,new object[]{stamp,true,true,second.versionBadgeTailState});
             Check(!Object.ReferenceEquals(cached,GUI.text) && !Object.ReferenceEquals(style,GUI.style),"isolated text/style");
             int labels=GUI.labels, backgrounds=GUI.backgrounds;
             Event.current=null; owner.DrawSystemClock(); Check(GUI.labels==labels && GUI.backgrounds==backgrounds,"null event");
@@ -92,7 +103,8 @@ namespace EtgMultiplayer {
 }
 '@
 $fixture=$fixture.Replace('// ADAPTERS',($members -join [Environment]::NewLine))
-$inputs=@($geometry,$clock,$probe,$probeTests,$fixture)
+$service = "namespace EtgMultiplayer { internal sealed class NetworkPresentationUi { " + ($flow -join [Environment]::NewLine) + " } }"
+$inputs=@($geometry,$clock,$probe,$probeTests,$fixture,$service)
 $usings=@($inputs | ForEach-Object {[regex]::Matches($_,'(?m)^using [^;]+;').Value} | Where-Object {$_} | Select-Object -Unique)
 $bodies=@($inputs | ForEach-Object {$_ -creplace '(?m)^using [^;]+;', ''})
 Add-Type -TypeDefinition (($usings+$bodies) -join [Environment]::NewLine) -CompilerOptions '/langversion:5','/nowarn:0649'

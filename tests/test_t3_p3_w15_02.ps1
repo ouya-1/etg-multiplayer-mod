@@ -38,7 +38,7 @@ $parts = foreach ($unit in $units) {
 }
 $owner = 'EtgMultiplayerPlugin'
 $bridge = @(
-    Pick (Src 'Session/EtgMultiplayerHostCheckpointState.cs') $owner @('CurrentRecoveryPickupMap','RequirePickupReference','RecoveryPickupKind')
+    Pick (Src 'Session/EtgMultiplayerDifficultyScaling.cs') $owner @('CurrentRecoveryPickupMap','RequirePickupReference','RecoveryPickupKind')
     Pick (Src 'Session/EtgMultiplayerRecoveryState.cs') $owner @('RequireRecovery')
     Pick (Src 'Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickupState.cs') $owner @('EquipmentKind')
 ) -join [Environment]::NewLine

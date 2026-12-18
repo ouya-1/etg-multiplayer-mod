@@ -60,12 +60,19 @@ try {
     $sizeFile = if ('HollowPosePresentation' -cin $roots[$hollow].Members.Members.Identifier.ValueText) {
         'EtgMultiplayerPlayerPresentation.cs'
     } else { $hollow }
+    # The presentation exit retains the literal on its service; forward at the
+    # fixture's plugin boundary just as the current production host does.
+    $sizeClass = 'EtgMultiplayerPlugin'
+    if ($sizeFile -ceq 'EtgMultiplayerPlayerPresentation.cs' -and
+        (Read-Source $sizeFile) -cmatch '\binternal sealed class PlayerPresentationRuntime\b') {
+        $sizeClass = 'PlayerPresentationRuntime'
+    }
     $plugin = @(
         Read-Members $mod 'EtgMultiplayerPlugin' @('Magic', 'MsgPlayerState', 'PacketSize',
             'PlayerStatePacketSize', 'WritePacketHeader', 'BuildPacket', 'poseTx')
         Read-Members $poseFile 'EtgMultiplayerPlugin' @('BuildPlayerStatePacket', 'playerStateSendSeq', 'playerStateSourceTick')
         Read-Members 'EtgMultiplayerWeapons.cs' 'EtgMultiplayerPlugin' @('WeaponSecondaryBlockSize', 'WeaponFooterSize')
-        Read-Members $sizeFile 'EtgMultiplayerPlugin' @('DeathPresentationSize')
+        Read-Members $sizeFile $sizeClass @('DeathPresentationSize')
         # The original single-file sender used a BitConverter-based PayloadHash without SessionWireBits.
         Read-Members 'EtgMultiplayerSession.cs' 'EtgMultiplayerPlugin' @('SessionWireBits') -Optional:(!$split)
         Read-Members 'EtgMultiplayerSession.cs' 'EtgMultiplayerPlugin' @('PayloadHash')

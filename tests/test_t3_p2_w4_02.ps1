@@ -26,6 +26,15 @@ public static class SteamBoardAudit2667
         var s = Flat(n); int last = 0;
         foreach (var t in tokens) { int i = s.IndexOf(t,last,StringComparison.Ordinal); Check(i >= 0, "order: "+t); last = i+t.Length; }
     }
+    static string BoardFixture(string body) {
+        return body.Replace("boardPort.","").Replace("LobbyBoardPort.","")
+            .Replace("EnsureMidRunJoinButton(boardPort)","EnsureMidRunJoinButton()")
+            .Replace("EnsureRuleCard(boardPort)","EnsureRuleCard()");
+    }
+    static void OrderedBoard(SyntaxNode n, params string[] tokens) {
+        string body=BoardFixture(Flat(n)); int last=0;
+        foreach(var t in tokens){int i=body.IndexOf(t,last,StringComparison.Ordinal); Check(i>=0,"order: "+t); last=i+t.Length;}
+    }
     static void Scan(SyntaxNode root, ClassDeclarationSyntax core)
     {
         foreach (var t in root.DescendantTokens())
@@ -61,19 +70,19 @@ public static class SteamBoardAudit2667
             var cs=root.DescendantNodes().OfType<ClassDeclarationSyntax>().ToArray();
             var c=cs.SingleOrDefault(x=>x.Identifier.ValueText==Owner);
             if(c!=null) { Check(core==null,"duplicate core"); core=c; }
-            if(Path.GetFileName(f)=="EtgMultiplayerLobbyPanel.cs") panel=cs.Single(x=>x.Identifier.ValueText=="EtgMultiplayerPlugin");
+            if(Path.GetFileName(f)=="EtgMultiplayerLobbyPanel.cs") panel=cs.Single(x=>x.Identifier.ValueText=="LobbyBoardPresentation");
             if(Path.GetFileName(f)=="EtgMultiplayerMenu.cs") menu=cs.Single(x=>x.Identifier.ValueText=="EtgMultiplayerPlugin");
             var steam=cs.SingleOrDefault(x=>x.Identifier.ValueText=="SteamLobbySession"); if(steam!=null) session=steam;
             var j=cs.SingleOrDefault(x=>x.Identifier.ValueText=="NetworkMenuJoinViewCore"); if(j!=null) join=j;
             var nav=cs.SingleOrDefault(x=>x.Identifier.ValueText=="FoyerLobbyNavigationCore"); if(nav!=null) navigation=nav;
             if(c!=null || Path.GetFileName(f)=="EtgMultiplayerLobbyPanel.cs" || Path.GetFileName(f)=="EtgMultiplayerMenu.cs")
                 Check(!root.ContainsDiagnostics,"C#5 parse: "+f);
-            foreach(var field in cs.SelectMany(x=>x.Members.OfType<FieldDeclarationSyntax>()).Where(x=>Flat(x.Declaration.Type)==Owner))
+            foreach(var field in cs.SelectMany(x=>x.Members.OfType<FieldDeclarationSyntax>()).Where(x=>Flat(x.Declaration.Type)==Owner || Flat(x.Declaration.Type)=="EtgMultiplayer."+Owner))
             { copies++; holder=field; }
             Scan(root,c);
         }
-        Check(core!=null && panel!=null && menu!=null && session!=null && copies==1 && holder.Parent==panel,"single owner");
-        Check(Flat(holder)=="privatereadonlySteamBoardControlCacheCoresteamBoardCache=newSteamBoardControlCacheCore();","owner field");
+        Check(core!=null && panel!=null && menu!=null && session!=null && copies==1 && holder.Parent==menu,"single owner");
+        Check(Flat(holder)=="privatereadonlyEtgMultiplayer.SteamBoardControlCacheCoresteamBoardCache=newEtgMultiplayer.SteamBoardControlCacheCore();","owner field");
         var ns=core.Parent as NamespaceDeclarationSyntax;
         Check(ns!=null && ns.Name.ToString()=="EtgMultiplayer" && ns.Parent is CompilationUnitSyntax &&
             core.Modifiers.Any(SyntaxKind.InternalKeyword) && core.Modifiers.Any(SyntaxKind.SealedKeyword),"namespace-level internal sealed core");
@@ -96,15 +105,16 @@ public static class SteamBoardAudit2667
         Check(Flat(alloc.Body)=="{steamBoardSlotBg=newdfTextureSprite[SteamLobbySession.Capacity];steamBoardSlotIcon=newdfTextureSprite[SteamLobbySession.Capacity];steamBoardSlotName=newdfLabel[SteamLobbySession.Capacity];steamBoardSlotRole=newdfLabel[SteamLobbySession.Capacity];}","allocation order");
         Check(Flat(reset.Body)=="{steamBoardControlsBuilt=false;steamBoardSlotBg=null;steamBoardSlotIcon=null;steamBoardSlotName=null;steamBoardSlotRole=null;teamRoomNotice=null;}","clear order");
         var build=M(panel,"EnsureSteamBoardControls"); var clear=M(menu,"ClearNativeNetworkMenu");
-        Ordered(build,"if(!steamBoardCache.TryBeginBuild(networkMenu))return;","steamBoardCache.InstallNotice(CreateNetworkMenuLabel(\"EtgmTeamNotice\"));",
+        Check(Flat(build.ParameterList)=="(LobbyBoardPortboardPort)","production board port");
+        OrderedBoard(build,"if(!steamBoardCache.TryBeginBuild(networkMenu))return;","steamBoardCache.InstallNotice(CreateNetworkMenuLabel(\"EtgmTeamNotice\"));",
             "networkMenuJoinView.InstallCopyButton(CreateNetworkMenuButton(\"EtgmSteamCopy\",delegate","networkLanCopyButton=","networkLanSwitchButton=","EnsureMidRunJoinButton();","EnsureRuleCard();","steamBoardCache.AllocateSlots();",
             "lobbyPanelState.steamBoardCards=new","for(intslot=0;slot<SteamLobbySession.Capacity;slot++)","steamBoardCache.InstallBackground(slot,card.Fill);",
             "steamBoardCache.InstallIcon(slot,icon);","steamBoardCache.InstallName(slot,name);","steamBoardCache.InstallRole(slot,role);");
         Ordered(clear,"CloseNativeNetworkMenu(false);","networkMenu=null;","networkMenuJoinView.ReleaseMainMenu();","steamBoardCache.ClearForRebuild();","networkMenuJoinView.ReleaseCopyButton();","ClearBrowserPresentation();");
-        Ordered(M(panel,"HideSteamBoardControls"),"steamBoardCache.HideNotice();","networkLanSwitchButton.IsVisible=false;","steamBoardCache.HideBackgrounds();","lobbyPanelState.steamBoardChipText","steamBoardCache.HideSlotLabelsAndIcons();","networkSteamMembers.IsVisible=false;");
-        Ordered(M(panel,"UpdateSteamBoardSlots"),"!steamBoardCache.HasSlots","steamBoardCache.SlotCount","steamBoardCache.IconAt(slot)","steamBoardCache.NameAt(slot)","steamBoardCache.RoleAt(slot)");
-        Ordered(M(panel,"TickSteamBoardPage"),"steamBoardCache.Notice.Text=TeamRoomNoticeText();","steamBoardCache.Notice.IsVisible=steamBoardCache.Notice.Text.Length>0;");
-        Ordered(M(panel,"LayoutSteamBoard"),"LobbyPlace(steamBoardCache.Notice,","LobbyLabelStyle(steamBoardCache.Notice,","steamBoardCache.Notice.WordWrap=true;","steamBoardCache.Notice.Color=LobbyCoral;");
+        OrderedBoard(M(panel,"HideSteamBoardControls"),"steamBoardCache.HideNotice();","networkLanSwitchButton.IsVisible=false;","steamBoardCache.HideBackgrounds();","lobbyPanelState.steamBoardChipText","steamBoardCache.HideSlotLabelsAndIcons();","networkSteamMembers.IsVisible=false;");
+        OrderedBoard(M(panel,"UpdateSteamBoardSlots"),"!steamBoardCache.HasSlots","steamBoardCache.SlotCount","steamBoardCache.IconAt(slot)","steamBoardCache.NameAt(slot)","steamBoardCache.RoleAt(slot)");
+        OrderedBoard(M(panel,"TickSteamBoardPage"),"steamBoardCache.Notice.Text=TeamRoomNoticeText();","steamBoardCache.Notice.IsVisible=steamBoardCache.Notice.Text.Length>0;");
+        OrderedBoard(M(panel,"LayoutSteamBoard"),"LobbyPlace(steamBoardCache.Notice,","LobbyLabelStyle(steamBoardCache.Notice,","steamBoardCache.Notice.WordWrap=true;","steamBoardCache.Notice.Color=LobbyCoral;");
         string[] bad={"p.steamBoardControlsBuilt=true;","p.steamBoardSlotBg[0]=x;","F(ref p.steamBoardSlotRole);","F(out p.teamRoomNotice);","var leaked=p.steamBoardSlotIcon;"};
         foreach(var s in bad)
         {
@@ -119,7 +129,7 @@ public static class SteamBoardAudit2667
         // Keep the production cache outside the projection; place the join view where it lives in this checkout.
         bool peerJoin=join.Parent is NamespaceDeclarationSyntax;
         return "namespace EtgMultiplayer {\nclass SteamLobbySession {"+cap+"}\n"+core+"\n"+navigation+"\n"+(peerJoin?join.ToString():"")+
-            "\npublic class SteamBoardProjection2667 {\n"+holder+"\n"+(peerJoin?"":join.ToString())+"\n"+build+"\n"+clear;
+            "\npublic class SteamBoardProjection2667 {\n"+holder+"\n"+(peerJoin?"":join.ToString())+"\n"+BoardFixture(build.ToString().Replace("internal void EnsureSteamBoardControls(LobbyBoardPort boardPort)","private void EnsureSteamBoardControls()"))+"\n"+clear;
     }
 }
 '@

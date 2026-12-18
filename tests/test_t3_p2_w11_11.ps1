@@ -8,10 +8,11 @@ $pres='Presentation/EtgMultiplayerPlayerPresentation.cs'
 $outlines='Gameplay/ItemsAndOther/UI/EtgMultiplayerOutlines.cs'
 $names='Gameplay/ItemsAndOther/UI/EtgMultiplayerNames.cs'
 $adapter='Presentation/EtgMultiplayerShadowPlayer.cs'
+$runtimeHost='Gameplay/ItemsAndOther/Coop/EtgMultiplayerGhostExploration.cs'
 $namesChecked=$false; $adapterChecked=$false
 $type='PlayerOutlineColdFrameMarkerCore'; $owner='playerOutlineColdFrameMarker'; $raw='outlineCreatedThisFrame'
 $opt=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-$parts=@{}; $seen=@{type=0;owner=0;raw=0;local=0;remote=0;sample=0;clear=0;bridge=0}
+$parts=@{}; $seen=@{type=0;owner=0;raw=0;local=0;remote=0;sample=0;clear=0;bridge=0;runtimeHost=0}
 function Tok($n){$n.DescendantTokens().Text -join ''}
 function Up($n,[string]$kind){while($null -ne $n -and $n.GetType().Name -ne $kind){$n=$n.Parent};$n}
 function RequireMembers($cls,[string[]]$expected){
@@ -54,6 +55,13 @@ function Audit($root,[string]$path,$counts){
  foreach($t in $root.DescendantTokens()){
   $name=$t.ValueText; if($name -cnotin $raw,$owner,$type){continue}
   $p=$t.Parent
+  if($path -ceq $runtimeHost -and $name -cin $type,$owner){
+   $prop=Up $p PropertyDeclarationSyntax
+   if(!$prop -or $prop.Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or
+     (Tok $prop) -cne 'privateEtgMultiplayer.PlayerPresentationRuntime.PlayerOutlineColdFrameMarkerCoreplayerOutlineColdFrameMarker{get{returnplayerPresentationRuntime.playerOutlineColdFrameMarker;}}'){throw 'unexpected marker runtime bridge'}
+   if($p -eq $prop){$counts.runtimeHost++}
+   continue
+  }
   if($name -ceq $raw){
    $cls=Up $p ClassDeclarationSyntax
    if($path -cne $pres -or !$cls -or $cls.Identifier.ValueText -cne $type){throw 'raw backing access outside Core (read/write/ref/out)'}
@@ -62,7 +70,7 @@ function Audit($root,[string]$path,$counts){
   if($name -ceq $type){
    if($path -cne $pres){throw 'unexpected Core type use'}
    if($p.GetType().Name -eq 'ClassDeclarationSyntax'){
-    if($p.Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or ($p.Modifiers.Text -join ' ') -cne 'private sealed' -or $p.Members.Count -ne 4){throw 'Core structure'}
+    if($p.Parent.Identifier.ValueText -cne 'PlayerPresentationRuntime' -or ($p.Modifiers.Text -join ' ') -cne 'internal sealed' -or $p.Members.Count -ne 4){throw 'Core structure'}
     $shape=@('privatebooloutlineCreatedThisFrame;','internalboolIsMarked{get{returnoutlineCreatedThisFrame;}}','internalvoidMark(){outlineCreatedThisFrame=true;}','internalvoidClear(){outlineCreatedThisFrame=false;}')
     for($i=0;$i -lt $shape.Count;$i++){if((Tok $p.Members[$i]) -cne $shape[$i]){throw "Core member $i (private instance backing, getter and operations)"}}
     $parts.Core=$p.ToString()
@@ -74,7 +82,7 @@ function Audit($root,[string]$path,$counts){
   }
   if($p.GetType().Name -eq 'VariableDeclaratorSyntax'){
    $f=$p.Parent.Parent
-   if($path -cne $pres -or $f.Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or (Tok $f) -cne 'privatereadonlyPlayerOutlineColdFrameMarkerCoreplayerOutlineColdFrameMarker=newPlayerOutlineColdFrameMarkerCore();'){throw 'not a unique private instance owner'}
+   if($path -cne $pres -or $f.Parent.Identifier.ValueText -cne 'PlayerPresentationRuntime' -or (Tok $f) -cne 'internalreadonlyPlayerOutlineColdFrameMarkerCoreplayerOutlineColdFrameMarker=newPlayerOutlineColdFrameMarkerCore();'){throw 'not a unique private instance owner'}
    $parts.Owner=$f.ToString();$counts.owner++;continue
   }
   $a=$p.Parent
@@ -103,6 +111,14 @@ foreach($f in $files){
  if($r.ContainsDiagnostics){foreach($d in $tree.GetDiagnostics()){if($d.Severity -eq 'Error'){throw "$path : $d"}}}
  if($path -ceq $names){AuditOutlineAdapter $r $path; $namesChecked=$true}
  if($path -ceq $adapter){AuditOutlineAdapter $r $path; $adapterChecked=$true}
+ if($path -ceq $runtimeHost){
+  $ports=@($r.DescendantNodes()|Where-Object {$_.GetType().Name -ceq 'StructDeclarationSyntax' -and $_.Identifier.ValueText -ceq 'PlayerPresentationPort' -and $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'})
+  if($ports.Count -ne 1){throw 'missing unique player presentation port'}
+  RequireMembers $ports[0] @(
+   'internalvoidRecordOutlineCpu(floatms,boolwarm){owner.RecordOutlineCpu(ms,warm);}',
+   'internalvoidTickMeterPresentation(floatdt){owner.TickMeterPresentation(dt);}'
+  )
+ }
  # Escaped identifiers take the Roslyn token path too. Never filter by basename or plugin partial.
  if($s -cmatch 'outlineCreatedThisFrame|playerOutlineColdFrameMarker|PlayerOutlineColdFrameMarkerCore|\\[uU]'){Audit $r $path $seen}
  if($path -cnotin $pres,$outlines){continue}
@@ -126,12 +142,12 @@ foreach($f in $files){
    $parts.Remote=$stmts[$i].ToString()
   }else{
    $i=[Array]::IndexOf($tokens,'playerOutlineColdFrameMarker.Clear();')
-   if($i -lt 1 -or $tokens[$i-1] -cne 'RecordOutlineCpu((float)((Stopwatch.GetTimestamp()-start)*1000.0/Stopwatch.Frequency),!playerOutlineColdFrameMarker.IsMarked);' -or $tokens[$i+1] -cne 'TickMeterPresentation(dt);' -or $tokens[$i+2] -cnotlike 'if(sampleAlloc)*'){throw 'sample -> clear -> meter -> allocation order'}
+   if($i -lt 1 -or $tokens[$i-1] -cne 'port.RecordOutlineCpu((float)((Stopwatch.GetTimestamp()-start)*1000.0/Stopwatch.Frequency),!playerOutlineColdFrameMarker.IsMarked);' -or $tokens[$i+1] -cne 'port.TickMeterPresentation(dt);' -or $tokens[$i+2] -cnotlike 'if(sampleAlloc)*'){throw 'sample -> clear -> meter -> allocation order'}
    $parts.Tail=($stmts[$i-1].ToString(),$stmts[$i].ToString(),$stmts[$i+1].ToString()) -join [Environment]::NewLine
   }
  }
 }
-if(!$adapterChecked -or !$namesChecked -or $seen.bridge -ne 1){throw 'missing or duplicate W18-03 outline forwarding path'}
+if(!$adapterChecked -or !$namesChecked -or $seen.bridge -ne 1 -or $seen.runtimeHost -ne 1){throw 'missing or duplicate W18-03 outline forwarding path'}
 if($parts.Count -ne 6 -or $seen.type -ne 3 -or $seen.raw -ne 4 -or $seen.owner -ne 1 -or $seen.local -ne 1 -or $seen.remote -ne 1 -or $seen.sample -ne 1 -or $seen.clear -ne 1){throw "source audit counts: $($seen|Out-String), parts=$($parts.Keys)"}
 $neg=0
 foreach($stmt in 'outlineCreatedThisFrame=true;','Use(ref outlineCreatedThisFrame);','Use(out \u006futlineCreatedThisFrame);','Use(playerOutlineColdFrameMarker);','playerOutlineColdFrameMarker=null;','playerOutlineColdFrameMarker.Mark();'){
@@ -156,7 +172,7 @@ int attempts;
 void Attempt(bool fail){ $($parts.Remote) attempts++;if(fail)throw new InvalidOperationException(); }
 int meters;bool markInMeter;
 void TickMeterPresentation(float dt){Check(!playerOutlineColdFrameMarker.IsMarked&&outlinesDisplayState.outlineFrames==++meters&&dt==0.5f,"meter sees accounted, cleared sample");if(markInMeter)Bind();}
-void Tick(){long start=10L;float dt=0.5f; $($parts.Tail) }
+void Tick(){Rig port=this;long start=10L;float dt=0.5f; $($parts.Tail) }
 static int checks;static void Check(bool ok,string why){if(!ok)throw new Exception(why);checks++;}
 public static int Run(){
  Rig a=new Rig(), b=new Rig();Check(!a.playerOutlineColdFrameMarker.IsMarked&&!b.playerOutlineColdFrameMarker.IsMarked&&!Object.ReferenceEquals(a.playerOutlineColdFrameMarker,b.playerOutlineColdFrameMarker),"defaults and per-instance owner");

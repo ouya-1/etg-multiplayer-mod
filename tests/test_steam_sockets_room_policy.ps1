@@ -26,14 +26,25 @@ function Get-ProductText([string]$path) {
 }
 # Keep complete production members, including both SDK membership overloads. Unity-specific
 # peers of these methods are supplied by the fixture; selecting a member is not a behavior check.
+$currentDirectory = (Get-ProductText 'EtgMultiplayerSteamDirectory.cs').Contains('class SteamDirectoryCoordinator')
 function Get-PluginMembers([string]$file, [string[]]$names, [string]$type = 'EtgMultiplayerPlugin') {
     $text = Get-ProductText "EtgMultiplayer$file.cs"
+    $projectDirectory = $file -eq 'SteamDirectory' -and $currentDirectory
+    if ($projectDirectory) { $type = 'SteamDirectoryCoordinator' }
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
     $class = $root.DescendantNodes() | Where-Object { $_.Identifier.ValueText -ceq $type -and $_.Members }
     foreach ($name in $names) {
         $found = @($class.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
         if (!$found.Count) { throw "Missing product member: $file.$name" }
-        foreach ($member in $found) { $member.ToString() }
+        foreach ($member in $found) {
+            $code = $member.ToString()
+            if ($projectDirectory) {
+                $ports = @{ Lobby='steamLobby'; LobbyId='steamLobbyId'; HasLobby='SteamHasLobby'; Removed='lobbyRemovedSteamIds.Contains'; IsHostSide='SteamIsHostSide'; Started='sessionStarted'; Returning='lobbyReturning'; Stage='lobbyStage'; AllowMidRunJoin='allowMidRunJoin'; AllowJoinHere='MidRunJoinAllowedInCurrentScene'; OccupiedSeats='OccupiedRunSeats'; EntryCommitted='teamEntryCommitted'; Difficulty='GetAuthoritativeLobbyDifficultyPresetCode'; RecoveryFormat='RecoveryFormat'; Content='LocalContentFingerprint'; OwnId='OwnSteamId'; BridgeRoot='SteamSocketsBridgeRoot'; Disposition='steamRoomDisposition'; RefreshRoster='RefreshSteamRoster'; Notice='SetSteamNotice'; Text='MenuText' }
+                foreach ($key in $ports.Keys) { $code = $code -creplace ('\bport\.' + $key + '\b'), $ports[$key] }
+                $code = $code -creplace '\bRoomVisibility\b(?!\s*\{)', 'steamRoomVisibility'
+            }
+            $code
+        }
     }
 }
 $hasDifficulty = (Get-ProductText 'EtgMultiplayerSteamDirectory.cs').Contains('private void PublishSteamDifficulty(')
@@ -79,9 +90,11 @@ $members = @(
         'steamMetadataPublished','steamCreateResults')
     Get-PluginMembers $transportHost @('steamSocketsTransport','steamTransport')
     Get-PluginMembers SteamDirectory @('ValidateSteamRoomAuthority','ChangeSteamVisibility','SteamVisibilityChangeAvailable','SetSteamRoomJoinable','TrySetSteamRoomJoinable','PublishSteamDiscovery',
-        'IsActualSteamMember','IsExpectedSteamMember','IsSteamControlPeer','steamRoomVisibility','steamRoomName','DiscoveryMod','steamRoomPublicationPending','steamRoomPublicationAt',
+        'IsActualSteamMember','IsExpectedSteamMember','IsSteamControlPeer','steamRoomName','DiscoveryMod','steamRoomPublicationPending','steamRoomPublicationAt',
         'steamParticipantBindings','steamMembershipSnapshot','steamMembershipLobby','steamMembershipSession','steamMembershipOperation')
-    if ((Get-ProductText 'EtgMultiplayerSteamDirectory.cs').Contains('private bool RefreshSteamMembership(')) {
+    if ($currentDirectory) { 'private SteamRoomVisibility steamRoomVisibility { get { return steamDirectoryVisibility.RoomVisibility; } }' }
+    else { Get-PluginMembers SteamDirectory 'steamRoomVisibility' }
+    if ($currentDirectory -or (Get-ProductText 'EtgMultiplayerSteamDirectory.cs').Contains('private bool RefreshSteamMembership(')) {
         Get-PluginMembers SteamDirectory @('RefreshSteamMembership','ExpectedSteamLobbyMember','SteamMembershipRefreshSeconds',
             'steamMembershipOrder','steamMembershipNames','steamMembershipPublishedVersion')
         if (!$hasDirectoryOwner) { Get-PluginMembers SteamDirectory 'steamMembershipRefreshAt' }

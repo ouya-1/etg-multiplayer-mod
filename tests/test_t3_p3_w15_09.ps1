@@ -52,7 +52,7 @@ if (Compare-Object ($baseHooks -replace '\r','') (@(Parts $shell $hooks) -replac
 
 $wires = SourceParts 'src/Networking/EtgMultiplayerProtocol.cs' WireProtocol @('Revision','CompatibilityRevision','Magic')
 $word = SourceParts 'src/Networking/EtgMultiplayerProjectileWire.cs' ProjectileWire @('FloatBits','WriteUInt16','WriteUInt32','WriteSingle')
-$port = SourceParts 'src/Networking/EtgMultiplayerActiveEffectProtocol.cs' EconomyPacketAccess @(
+$port = SourceParts 'src/Gameplay/ItemsAndOther/Items/EtgMultiplayerActiveEffectFeedback.cs' EconomyPacketAccess @(
     'MsgSellControl','SellBeginAck','SellPitStage','SellPitAck','EnvironmentTriggered','EnvironmentSellPit','Finite')
 $members = @(
     Parts $shell @('MsgSellControl','SellBeginAck','EnvironmentSellPit','SellPickupPresentation','sellPickupRemovals',
@@ -61,7 +61,7 @@ $members = @(
         'SendPickupOutcomePacket','SendSellPitSnapshot','TickSellPresentation','PublishSellPitState','HandleSellPitState','ClearSellPresentation')
     SourceParts 'src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickups.cs' EtgMultiplayerPlugin @('PickupRetryInterval','PickupWireBytes','BuildPickupControl')
     SourceParts 'src/Runtime/EtgMultiplayerMod.cs' EtgMultiplayerPlugin @('Magic','PacketSize','BuildPacket','WritePacketHeader')
-    SourceParts 'src/Session/EtgMultiplayerIdentity.cs' EtgMultiplayerPlugin @('ProtocolRevision')
+    SourceParts 'src/Session/EtgMultiplayerIdentity.cs' ParticipantIdentityFlow @('ProtocolRevision')
     SourceParts 'src/Session/EtgMultiplayerSession.cs' EtgMultiplayerPlugin @('PeerTimeout')
     SourceParts 'src/World/EtgMultiplayerEnvironment.cs' EtgMultiplayerPlugin @('EnvironmentTriggered')
     SourceParts 'src/Gameplay/Combat/EtgMultiplayerCombat.cs' EtgMultiplayerPlugin @('IsFinite')

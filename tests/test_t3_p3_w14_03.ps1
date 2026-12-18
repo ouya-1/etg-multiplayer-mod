@@ -53,8 +53,8 @@ if (!$TicketOnly) {
     $dispatcher = 'EtgMultiplayer.PacketValidationDispatcher'
     $leaf = Get-TestMember -Index $index -TypeName $dispatcher -Kind Method -Name TryValidatePacketCore
     if ($core.Node.Body.Statements.Count -ne 1 -or $core.Node.Body.Statements[0].ToString() -cne
-        'return PacketValidationDispatcher.TryValidatePacketCore(data, offset, length, opcode, entry, out valid);') { throw 'Not a transparent host forwarder' }
-    Assert-DispatchTarget $core 'PacketValidationDispatcher.TryValidatePacketCore' $leaf
+        'return global::EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketCore(data, offset, length, opcode, entry, out valid);') { throw 'Not a transparent host forwarder' }
+    Assert-DispatchTarget $core 'global::EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketCore' $leaf
     $core = $leaf
 }
 Assert-DispatchTarget $core 'PacketSession.TryValidate' $validator
@@ -100,6 +100,7 @@ $ids = @($fields | ForEach-Object { "F:$plugin.$_" }) + @(
 $inputNamespace = ''
 if ($index.Compilation.GetTypeByMetadataName('EtgMultiplayer.PacketInput')) {
     $ids += "T:$plugin.PacketInputAccess"
+    if (!$TicketOnly) { $ids += "F:$plugin.ScoreboardRowSize" }
     $inputNamespace = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketInput').Node.Parent.ToString()
 } else {
     $ids += "T:$plugin.PacketInput"
@@ -130,6 +131,26 @@ $code = @(
             "F:$checkpoint.CheckpointHeaderSize",$checkpointReader.Id)).Code
         '} internal static class FoyerRestartCoordinator {'
         (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.FoyerRestartCoordinator.MsgRestartFoyer').Source
+        '}'
+        $identityFlow = 'EtgMultiplayer.ParticipantIdentityFlow'
+        'internal static class ParticipantIdentityFlow {'
+        (New-TestProjection -Index $index -MemberIds @("F:$identityFlow.MsgHello","F:$identityFlow.ProtocolRevision",
+            "M:$identityFlow.ReadParticipantId(System.Byte[],System.Int32)")).Code
+        '}'
+        'internal sealed class SettlementScoreboard {'
+        $scoreboardFields = foreach ($fieldId in $ids | Where-Object { $_ -clike 'F:*' }) {
+            $fieldSource = (Get-TestMember -Index $index -Id $fieldId).Source
+            foreach ($m in [regex]::Matches($fieldSource, 'EtgMultiplayer\.SettlementScoreboard\.(\w+)')) { $m.Groups[1].Value }
+        }
+        (New-TestProjection -Index $index -MemberIds @($scoreboardFields | Sort-Object -Unique | ForEach-Object {
+            "F:EtgMultiplayer.SettlementScoreboard.$_"
+        })).Code
+        '}'
+        'internal sealed class SteamDirectoryCoordinator {'
+        (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.SteamDirectoryCoordinator.RejectReasonRemoved').Source
+        '}'
+        'internal sealed class HostCheckpointCodecAndState {'
+        (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.HostCheckpointCodecAndState.MaxCheckpointPlayerBytes').Source
         '}'
         'internal static class IdentityAnnouncementAdmission {'
         (Get-TestMember -Index $index -Id "F:$admission.Size").Source

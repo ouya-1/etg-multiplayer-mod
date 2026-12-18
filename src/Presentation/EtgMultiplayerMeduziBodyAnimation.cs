@@ -505,5 +505,216 @@ namespace EtgMultiplayer
             meduziPendingBodyKeys.Clear(); meduziPendingBodyCursor = 0;
             meduziBodyBehaviorScope = null;
         }
+
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
+        // Typed ports preserve EnemyState's existing private identity and field ownership.
+        // These ports are values; visiting an actor or candidate does not allocate a delegate.
+        private readonly global::EtgMultiplayer.ReplicaPlaybackFlow replicaPlaybackFlow =
+            new global::EtgMultiplayer.ReplicaPlaybackFlow();
+
+        internal struct ReplicaEnemyPort
+        {
+            private readonly global::EtgMultiplayer.EtgMultiplayerPlugin.EnemyState Value;
+            internal ReplicaEnemyPort(object value) { Value = (global::EtgMultiplayer.EtgMultiplayerPlugin.EnemyState)value; }
+            internal bool IsMissing { get { return Value == null; } }
+            internal object Identity { get { return Value; } }
+            internal global::AIActor actor { get { return Value.actor; } }
+            internal global::tk2dSpriteAnimator animator { get { return Value.animator; } set { Value.animator = value; } }
+            internal bool bodyFrameRewound { get { return Value.bodyFrameRewound; } set { Value.bodyFrameRewound = value; } }
+            internal float bodyHeight { get { return Value.bodyHeight; } }
+            internal global::AIActor childAnimActor { get { return Value.childAnimActor; } set { Value.childAnimActor = value; } }
+            internal global::tk2dSpriteAnimator childAnimAnimator { get { return Value.childAnimAnimator; } set { Value.childAnimAnimator = value; } }
+            internal uint childAnimAppliedUtcMs { get { return Value.childAnimAppliedUtcMs; } set { Value.childAnimAppliedUtcMs = value; } }
+            internal uint childAnimClipHash { get { return Value.childAnimClipHash; } set { Value.childAnimClipHash = value; } }
+            internal byte childAnimClipIndex { get { return Value.childAnimClipIndex; } set { Value.childAnimClipIndex = value; } }
+            internal byte childAnimFrame { get { return Value.childAnimFrame; } set { Value.childAnimFrame = value; } }
+            internal uint childAnimHostUtcMs { get { return Value.childAnimHostUtcMs; } set { Value.childAnimHostUtcMs = value; } }
+            internal global::tk2dSpriteAnimationClip childAnimLastClip { get { return Value.childAnimLastClip; } set { Value.childAnimLastClip = value; } }
+            internal uint childAnimLastClipHash { get { return Value.childAnimLastClipHash; } set { Value.childAnimLastClipHash = value; } }
+            internal byte childAnimLastClipIndex { get { return Value.childAnimLastClipIndex; } set { Value.childAnimLastClipIndex = value; } }
+            internal string childAnimLastClipName { get { return Value.childAnimLastClipName; } set { Value.childAnimLastClipName = value; } }
+            internal global::tk2dSpriteAnimationClip[] childAnimLastClips { get { return Value.childAnimLastClips; } set { Value.childAnimLastClips = value; } }
+            internal uint childAnimPathHash { get { return Value.childAnimPathHash; } set { Value.childAnimPathHash = value; } }
+            internal bool childAnimPrimed { get { return Value.childAnimPrimed; } set { Value.childAnimPrimed = value; } }
+            internal short childAnimRot { get { return Value.childAnimRot; } set { Value.childAnimRot = value; } }
+            internal short childAnimScale { get { return Value.childAnimScale; } set { Value.childAnimScale = value; } }
+            internal int childAnimSentFrame { get { return Value.childAnimSentFrame; } set { Value.childAnimSentFrame = value; } }
+            internal uint childAnimSeq { get { return Value.childAnimSeq; } set { Value.childAnimSeq = value; } }
+            internal global::tk2dBaseSprite childAnimSprite { get { return Value.childAnimSprite; } set { Value.childAnimSprite = value; } }
+            internal global::UnityEngine.Transform childAnimTransform { get { return Value.childAnimTransform; } set { Value.childAnimTransform = value; } }
+            internal bool childAnimVisible { get { return Value.childAnimVisible; } set { Value.childAnimVisible = value; } }
+            internal short childAnimX { get { return Value.childAnimX; } set { Value.childAnimX = value; } }
+            internal short childAnimY { get { return Value.childAnimY; } set { Value.childAnimY = value; } }
+            internal short childAnimZ { get { return Value.childAnimZ; } set { Value.childAnimZ = value; } }
+            internal bool clientTerminal { get { return Value.clientTerminal; } }
+            internal float clipFps { get { return Value.clipFps; } }
+            internal byte clipIndex { get { return Value.clipIndex; } }
+            internal int floor { get { return Value.floor; } }
+            internal byte frameIndex { get { return Value.frameIndex; } }
+            internal string guid { get { return Value.guid; } }
+            internal string hostChildAnimPath { get { return Value.hostChildAnimPath; } set { Value.hostChildAnimPath = value; } }
+            internal bool inactive { get { return Value.inactive; } }
+            internal float lastPacket { get { return Value.lastPacket; } }
+            internal global::EtgMultiplayer.NetworkEnemyReplica replica { get { return Value.replica; } }
+            internal float replicaFrameNudgeAt { get { return Value.replicaFrameNudgeAt; } set { Value.replicaFrameNudgeAt = value; } }
+            internal float rootTimeScale { get { return Value.rootTimeScale; } }
+            internal bool visibilityApplied { get { return Value.visibilityApplied; } set { Value.visibilityApplied = value; } }
+            internal global::UnityEngine.Renderer[] visibilityBodyRenderers { get { return Value.visibilityBodyRenderers; } set { Value.visibilityBodyRenderers = value; } }
+            internal global::System.Collections.Generic.Dictionary<global::UnityEngine.Renderer, bool> visibilityChildren { get { return Value.visibilityChildren; } set { Value.visibilityChildren = value; } }
+            internal float visibilityDepthOffset { get { return Value.visibilityDepthOffset; } set { Value.visibilityDepthOffset = value; } }
+            internal global::UnityEngine.Vector3 visibilityDepthPosition { get { return Value.visibilityDepthPosition; } set { Value.visibilityDepthPosition = value; } }
+            internal bool visibilityHasGunHandController { get { return Value.visibilityHasGunHandController; } set { Value.visibilityHasGunHandController = value; } }
+            internal bool visibilityHasShooter { get { return Value.visibilityHasShooter; } set { Value.visibilityHasShooter = value; } }
+            internal int visibilityHierarchyCount { get { return Value.visibilityHierarchyCount; } set { Value.visibilityHierarchyCount = value; } }
+            internal global::UnityEngine.Renderer visibilityOutline { get { return Value.visibilityOutline; } set { Value.visibilityOutline = value; } }
+            internal bool visibilityPrimed { get { return Value.visibilityPrimed; } set { Value.visibilityPrimed = value; } }
+            internal float visibilityRefreshAt { get { return Value.visibilityRefreshAt; } set { Value.visibilityRefreshAt = value; } }
+            internal global::UnityEngine.Renderer[] visibilityRenderers { get { return Value.visibilityRenderers; } set { Value.visibilityRenderers = value; } }
+            internal global::System.Collections.Generic.List<global::UnityEngine.Renderer> visibilityScratch { get { return Value.visibilityScratch; } }
+            internal global::UnityEngine.Renderer visibilityShadow { get { return Value.visibilityShadow; } set { Value.visibilityShadow = value; } }
+            internal global::UnityEngine.GameObject visibilityShadowObject { get { return Value.visibilityShadowObject; } set { Value.visibilityShadowObject = value; } }
+            internal global::tk2dBaseSprite visibilitySprite { get { return Value.visibilitySprite; } set { Value.visibilitySprite = value; } }
+            internal bool visible { get { return Value.visible; } }
+        }
+
+        internal struct ReplicaCandidateEnumerator
+        {
+            private global::System.Collections.Generic.Dictionary<int, global::EtgMultiplayer.EtgMultiplayerPlugin.EnemyState>.Enumerator iterator;
+            internal ReplicaCandidateEnumerator(object source)
+            {
+                iterator = ((global::System.Collections.Generic.Dictionary<int, global::EtgMultiplayer.EtgMultiplayerPlugin.EnemyState>)source).GetEnumerator();
+            }
+            public ReplicaCandidateEnumerator GetEnumerator() { return this; }
+            public bool MoveNext() { return iterator.MoveNext(); }
+            public global::System.Collections.Generic.KeyValuePair<int, ReplicaEnemyPort> Current
+            {
+                get
+                {
+                    return new global::System.Collections.Generic.KeyValuePair<int, ReplicaEnemyPort>(
+                        iterator.Current.Key, new ReplicaEnemyPort(iterator.Current.Value));
+                }
+            }
+        }
+
+        internal bool ReplicaFindEnemy(int id, out ReplicaEnemyPort result)
+        {
+            global::EtgMultiplayer.EtgMultiplayerPlugin.EnemyState state;
+            bool found = enemyStates.TryGetValue(id, out state);
+            result = new ReplicaEnemyPort(state);
+            return found;
+        }
+
+        internal ReplicaCandidateEnumerator ReplicaCandidates() { return new ReplicaCandidateEnumerator(hostEnemyChildAnimCandidates); }
+        internal int ReplicaCandidateCount { get { return hostEnemyChildAnimCandidates.Count; } }
+        internal void ReplicaClearCandidates() { hostEnemyChildAnimCandidates.Clear(); }
+        internal void ReplicaRegisterCandidate(int id, ReplicaEnemyPort state)
+        { hostEnemyChildAnimCandidates[id] = (global::EtgMultiplayer.EtgMultiplayerPlugin.EnemyState)state.Identity; }
+        internal bool ReplicaIsClient { get { return IsClient; } }
+        internal bool ReplicaHosting { get { return hosting; } }
+        internal bool ReplicaSessionStarted { get { return sessionStarted; } }
+        internal int ReplicaHostFloor { get { return hostFloorCounter; } }
+        internal static byte ReplicaProtocolRevision { get { return ProtocolRevision; } }
+        internal static global::System.Reflection.MethodInfo ReplicaNativeShadowBuilder { get { return GameActorBlobShadowBuilder; } }
+        internal static bool ReplicaSequenceIsNewer(uint incoming, uint previous) { return IsEnemySampleNewer(incoming, previous); }
+        internal void ReplicaLog(string message) { LogBoth(message); }
+        internal void ReplicaTrackBoss(ReplicaEnemyPort state)
+        { TrackClientBossPlayCandidate((global::EtgMultiplayer.EtgMultiplayerPlugin.EnemyState)state.Identity); }
+        internal void ReplicaTrackAlternateChild(ushort id, string guid) { TrackHostEnemyChildAnimator(id, guid); }
+        internal bool ReplicaBroadcast(byte[] packet) { return BroadcastWorldPacket(packet); }
+        internal bool ReplicaApplyMeduzi(int id, ReplicaEnemyPort state, global::tk2dSpriteAnimator root, global::tk2dSpriteAnimationClip clip)
+        { return ApplyMeduziRootFrame(id, (global::EtgMultiplayer.EtgMultiplayerPlugin.EnemyState)state.Identity, root, clip); }
+
+        internal global::System.Collections.Generic.HashSet<int> ReplicaEnemyBodyDiagReported { get { return enemyBodyDiagReported; } }
+        internal global::System.Collections.Generic.List<global::EtgMultiplayer.EnemyChildAnimWire.Record> ReplicaEnemyChildAnimBatch { get { return enemyChildAnimBatch; } }
+        internal global::EtgMultiplayer.EnemyChildAnimWire.Record ReplicaEnemyChildAnimScratchRecord { get { return enemyChildAnimScratchRecord; } }
+        internal global::System.Collections.Generic.Dictionary<int, PendingEnemyChildAnim> ReplicaEnemyChildAnimPending { get { return enemyChildAnimPending; } }
+        internal global::System.Collections.Generic.List<int> ReplicaEnemyChildAnimScratch { get { return enemyChildAnimScratch; } }
+        internal global::System.Collections.Generic.Dictionary<int, float> ReplicaEnemyChildAnimLogAt { get { return enemyChildAnimLogAt; } }
+
+        internal sealed class PendingEnemyChildAnim
+        {
+            public uint pathHash;
+            public uint clipHash;
+            public byte clipIndex;
+            public byte frame;
+            public byte flags;
+            public short x;
+            public short y;
+            public short z;
+            public short rot;
+            public short scale;
+            public uint seq;
+            public uint hostUtcMs;
+            public float until;
+        }
+
+        private static global::System.Reflection.MethodInfo ResolveBlobShadowBuilder()
+        { return global::EtgMultiplayer.ReplicaPlaybackFlow.ResolveBlobShadowBuilder(); }
+
+        private static global::UnityEngine.GameObject BuildReplicaBlobShadow(global::AIActor actor)
+        { return global::EtgMultiplayer.ReplicaPlaybackFlow.BuildReplicaBlobShadow(actor); }
+
+        private void RestoreReplicaNativeVisuals(global::EtgMultiplayer.EtgMultiplayerPlugin.EnemyState state)
+        { replicaPlaybackFlow.RestoreReplicaNativeVisuals(this, new ReplicaEnemyPort(state)); }
+
+        private void ApplyEnemyChildVisibility(int id, global::AIActor actor, global::UnityEngine.Renderer renderer, bool visible)
+        { replicaPlaybackFlow.ApplyEnemyChildVisibility(this, id, actor, renderer, visible); }
+
+        private static void ApplyEnemyVisibility(global::EtgMultiplayer.EtgMultiplayerPlugin.EnemyState state)
+        { global::EtgMultiplayer.ReplicaPlaybackFlow.ApplyEnemyVisibility(new ReplicaEnemyPort(state)); }
+
+        private static global::UnityEngine.Vector3 InterpEntity(global::UnityEngine.Vector3 prev, global::UnityEngine.Vector3 net, float lastPacketTime, float interval)
+        { return global::EtgMultiplayer.ReplicaPlaybackFlow.InterpEntity(prev, net, lastPacketTime, interval); }
+
+        private static global::UnityEngine.Vector3 InterpEntityHistory(global::EtgMultiplayer.PositionSampleHistory history, global::UnityEngine.Vector3 prev, global::UnityEngine.Vector3 net, float lastPacketTime, float interval)
+        { return global::EtgMultiplayer.ReplicaPlaybackFlow.InterpEntityHistory(history, prev, net, lastPacketTime, interval); }
+
+        private void MeasureReplicaPresentation(global::tk2dBaseSprite spr, global::EtgMultiplayer.EtgMultiplayerPlugin.EnemyState st)
+        { replicaPlaybackFlow.MeasureReplicaPresentation(spr, new ReplicaEnemyPort(st)); }
+
+        private string DescribeReplicaPresentation()
+        { return replicaPlaybackFlow.DescribeReplicaPresentation(); }
+
+        private static bool IsReplicaLoopSectionStartValid(global::tk2dSpriteAnimationClip clip)
+        { return global::EtgMultiplayer.ReplicaPlaybackFlow.IsReplicaLoopSectionStartValid(clip); }
+
+        private void ApplyEnemyBodyFrame(int enemyId, global::EtgMultiplayer.EtgMultiplayerPlugin.EnemyState st, global::tk2dBaseSprite spr)
+        { replicaPlaybackFlow.ApplyEnemyBodyFrame(this, enemyId, new ReplicaEnemyPort(st), spr); }
+
+        private void TrackHostEnemyChild(int id, global::EtgMultiplayer.EtgMultiplayerPlugin.EnemyState state)
+        { replicaPlaybackFlow.TrackHostEnemyChild(this, id, new ReplicaEnemyPort(state)); }
+
+        private void TickEnemyChildAnim()
+        { replicaPlaybackFlow.TickEnemyChildAnim(this); }
+
+        private void HandleEnemyChildAnim(byte[] data)
+        { replicaPlaybackFlow.HandleEnemyChildAnim(this, data); }
+
+        private void ApplyPendingEnemyChildAnim(int id, global::AIActor actor)
+        { replicaPlaybackFlow.ApplyPendingEnemyChildAnim(this, id, actor); }
+
+        private void TickPendingEnemyChildAnim(float dt)
+        { replicaPlaybackFlow.TickPendingEnemyChildAnim(this, dt); }
+
+        private void ResetEnemyChildAnimState()
+        { replicaPlaybackFlow.ResetEnemyChildAnimState(this); }
+
+        private string DescribeEnemyChildAnim()
+        { return replicaPlaybackFlow.DescribeEnemyChildAnim(this); }
+
+        private long replicaShadowReflectionOk { get { return replicaPlaybackFlow.replicaShadowReflectionOk; } }
+        private long replicaShadowReflectionMissing { get { return replicaPlaybackFlow.replicaShadowReflectionMissing; } }
+        private long replicaShadowFallbackOk { get { return replicaPlaybackFlow.replicaShadowFallbackOk; } }
+        private long replicaShadowFallbackFailed { get { return replicaPlaybackFlow.replicaShadowFallbackFailed; } }
+        private long replicaShadowSkippedNoHasShadow { get { return replicaPlaybackFlow.replicaShadowSkippedNoHasShadow; } }
+        private long replicaShadowInnateFlight { get { return replicaPlaybackFlow.replicaShadowInnateFlight; } }
+        private long replicaOutlinesRestored { get { return replicaPlaybackFlow.replicaOutlinesRestored; } }
+        private long replicaOutlineFailures { get { return replicaPlaybackFlow.replicaOutlineFailures; } }
+        private long replicaOutlineExceptions { get { return replicaPlaybackFlow.replicaOutlineExceptions; } }
+        private long replicaAnimatorLookups { get { return replicaPlaybackFlow.replicaAnimatorLookups; } }
+        private long replicaReinitializes { get { return replicaPlaybackFlow.replicaReinitializes; } set { replicaPlaybackFlow.replicaReinitializes = value; } }
+        private long replicaFrameNudges { get { return replicaPlaybackFlow.replicaFrameNudges; } }
+        private long replicaAnimatorEnabled { get { return replicaPlaybackFlow.replicaAnimatorEnabled; } }
+#endif
     }
 }

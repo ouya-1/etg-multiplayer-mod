@@ -23,7 +23,10 @@ $ns = Unit $domainPath
 if ($ns.Name.ToString() -cne 'EtgMultiplayer' -or $ns.Members.Count -ne 1 -or
     $ns.Members[0].Identifier.ValueText -cne 'KickableKickAudio' -or
     $ns.Members[0].Modifiers.ToString() -cne 'internal static') { throw 'Expected standalone static kick audio domain' }
-$owner = Member (Unit 'src/Presentation/EtgMultiplayerAuthoredAudioPlayback.cs') EtgMultiplayerPlugin
+$owner = Member (Unit 'src/Presentation/EtgMultiplayerAuthoredAudioCapture.cs') EtgMultiplayerPlugin
+$playback = Member (Unit 'src/Presentation/EtgMultiplayerAuthoredAudioPlayback.cs') AuthoredAudioPlaybackRuntime
+$kickInterface = @($owner.BaseList.Types | Where-Object { $_.Type.ToString() -ceq 'EtgMultiplayer.KickableKickAudio.IHost' })
+if ($kickInterface.Count -ne 1) { throw 'Missing kick-audio host interface' }
 $kick = Member (Unit 'src/World/EtgMultiplayerKickable.cs') EtgMultiplayerPlugin
 $session = Member (Unit 'src/Session/EtgMultiplayerSession.cs') EtgMultiplayerPlugin
 $runtime = Member (Unit 'src/Runtime/EtgMultiplayerMod.cs') EtgMultiplayerPlugin
@@ -33,7 +36,7 @@ $protocol = Member (Unit 'src/Networking/EtgMultiplayerProtocol.cs') WireProtoco
 $transport = Unit 'src/Networking/EtgMultiplayerTransport.cs'
 $role = Unit 'src/Runtime/EtgPluginContext.cs'
 $diag = Member (Unit 'src/Diagnostics/EtgMultiplayerRoomVisibilityDiagnostics.cs') EtgMultiplayerPlugin
-$bridge = foreach ($name in 'kickAudio','kickableAudioDelivery','kickableKickAudioSeen','kickableKickAudioEmitters',
+$bridge = foreach ($name in 'authoredPlayback','kickAudio','kickableAudioDelivery','kickableKickAudioSeen','kickableKickAudioEmitters',
     'CaptureKickableKickAudio','TickKickableKickAudio','HandleKickableKickAudio','CanPublish','Buffering','TryGetReplayEmitter',
     'CountBuildFailure','Buffer','CollectTargets','IsTargetGone','TrySend') { (Member $owner $name).ToString() }
 $constants = foreach ($name in 'Magic','Revision','DatagramBudget','EnvelopeSize','MaxInnerPayload','CompatibilityRevision') {
@@ -109,6 +112,7 @@ namespace EtgMultiplayer {
 __SINK__
 __HANDLE__
 __RESULT__
+    internal sealed class AuthoredAudioPlaybackRuntime { __PLAYBACK_KICK__ }
     internal static class WireProtocol { __CONSTANTS__ }
     public class MinorBreakable { public bool IsBroken; } public class Dungeon {} public class RoomHandler {}
     public class Body { public Vector2 Velocity; }
@@ -309,7 +313,7 @@ __DIAG__
 }
 '@
 $fill = @{
-    BASE=$owner.BaseList.ToString(); ADAPTER=($bridge -join [Environment]::NewLine); BINDING=$binding.ToString()
+    BASE=(": " + $kickInterface[0].ToString()); PLAYBACK_KICK=(Member $playback Kick).ToString(); ADAPTER=($bridge -join [Environment]::NewLine); BINDING=$binding.ToString()
     PREFIX=(Member $kick KickableInteractPrefix).ToString(); APPLY_REQUEST=(Member $kick ApplyKickableRequest).ToString()
     SINK=(Member $role IEtgDiagnosticsSink).ToString(); DIAG=(Member $diag LogBoth).ToString()
     HANDLE=(Member $transport PeerHandle).ToString(); RESULT=(Member $transport SendResult).ToString()

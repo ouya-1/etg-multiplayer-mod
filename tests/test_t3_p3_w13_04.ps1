@@ -20,7 +20,7 @@ function Original([string]$path) {
 function Parse([string]$text) {
     $tree = [CSharpSyntaxTree]::ParseText($text,$language)
     foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$d" } }
-    $tree.GetRoot().Members[0]
+    $tree.GetRoot().Members | Where-Object { $_.Name.ToString() -ceq 'EtgMultiplayer' }
 }
 function One($nodes,[string]$name) {
     $found = @($nodes | Where-Object { $_.Identifier.ValueText -ceq $name })
@@ -38,8 +38,15 @@ $service = One $newNs.Members 'RunFloorDifficultySelection'
 if ($newNs.Name.ToString() -cne 'EtgMultiplayer' -or $service.Modifiers.ToString() -cne 'internal static' -or
     @($newNs.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Count) { throw 'Incorrect domain boundary' }
 if ($wire.ToString() -cne (One $oldNs.Members 'DifficultyContinuationWire').ToString()) { throw 'Public DIF1 codec changed' }
-$checkpoint = One (Parse (Source $hostPath)).Members 'EtgMultiplayerPlugin'
-$ports = 'runFloorDifficulty','lockedRunDifficultyRules','activeFloorDifficultyRules','hasLockedFloorDifficulty',
+$checkpoint = One (Parse (Source 'src/Session/EtgMultiplayerDifficultyScaling.cs')).Members 'EtgMultiplayerPlugin'
+$checkpointCore = One (Parse (Source $hostPath)).Members 'HostCheckpointCodecAndState'
+$coreParts = foreach ($name in 'RunFloorDifficulty','LockRun','ClearPendingFloor','RestoreContinuation','ResetRun','TrySelectFloor','FreezeFloor','ApplyAuthoritativeFloor') {
+    (One $checkpointCore.Members $name).ToString()
+}
+$coreState = @($checkpointCore.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'runFloorDifficulty' })
+if ($coreState.Count -ne 1 -or $coreState[0].Modifiers.ToString() -cne 'private readonly') { throw 'Unexpected run difficulty state owner' }
+$coreParts += $coreState[0].ToString()
+$ports = 'checkpointCodecAndState','runFloorDifficulty','lockedRunDifficultyRules','activeFloorDifficultyRules','hasLockedFloorDifficulty',
     'hasPendingFloorDifficulty','pendingFloorDiffEpoch','pendingFloorDiffGen','GetLockedRunDifficultyRules',
     'GetActiveFloorDifficultyRules','GetActiveFloorPlayerCount','CountAuthoritativeFloorParticipants',
     'LockRunDifficultyOnSessionStart','LockOrGetFloorDifficulty','ClearPendingFloorDifficulty',
@@ -52,7 +59,9 @@ $adapter = @(foreach ($name in $ports) {
     })
     $want = if ($name -ceq 'LockRunDifficultyOnSessionStart') { 2 } else { 1 }
     if ($hits.Count -ne $want) { throw "Missing adapter: $name" }
-    if ($name -ne 'runFloorDifficulty' -and @($hits | Where-Object { $_ -is [FieldDeclarationSyntax] }).Count) {
+    if ($name -ceq 'checkpointCodecAndState') {
+        if ($hits[0] -isnot [FieldDeclarationSyntax] -or $hits[0].Modifiers.ToString() -cne 'private readonly') { throw "Missing per-plugin checkpoint owner" }
+    } elseif (@($hits | Where-Object { $_ -is [FieldDeclarationSyntax] }).Count) {
         throw "Unexpected direct state: $name"
     }
     $hits | ForEach-Object ToString
@@ -68,7 +77,7 @@ $continuation = One (Parse (Source 'src/Gameplay/ItemsAndOther/Coop/EtgMultiplay
 $abort = @((One $continuation.Members 'TickHostCheckpoints').DescendantNodes() | Where-Object {
     $_ -is [IfStatementSyntax] -and $_.Condition.ToString().Contains('pendingFloorDiffEpoch')
 })
-$decoder = One $checkpoint.Members 'DecodeHostCheckpointBody'
+$decoder = One $checkpointCore.Members 'DecodeHostCheckpointBody'
 $legacy = @($decoder.DescendantNodes() | Where-Object {
     $_ -is [IfStatementSyntax] -and $_.Condition.ToString() -ceq 'legacy'
 })
@@ -89,7 +98,7 @@ $common = @(
 $fixture = @'
 namespace EtgMultiplayer {
     public partial class EtgMultiplayerPlugin {
-        private sealed class Floor { public uint epoch; public int generation; }
+        internal sealed class Floor { public uint epoch; public int generation; }
         private sealed class Barrier { public Floor floor; }
         private sealed class Native { public bool rainbow,turbo; }
         private sealed class HostCheckpoint {
@@ -273,7 +282,11 @@ function Exercise([string]$label,[string]$production,[bool]$original,[bool]$code
     if ($codec -and $harness[0]::Verify2367() -ne 0) { throw '#2367 codec fixture failed' }
     $result
 }
-$current = $after + [char]10 + 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + $adapter + '} }'
+$current = $after + [char]10 + "namespace EtgMultiplayer {
+    using FloorDescriptor = EtgMultiplayerPlugin.Floor;
+    internal sealed class HostCheckpointCodecAndState { $($coreParts -join [char]10) }
+    public partial class EtgMultiplayerPlugin { $adapter }
+}"
 $a = @(Exercise Before $before $true $false)
 $b = @(Exercise After $current $false $true)
 if ($a.Count -ne 2 -or $b.Count -ne 2 -or $a[0] -cne $b[0] -or $a[1] -cne $b[1]) { throw 'Baseline/current selection traces differ' }

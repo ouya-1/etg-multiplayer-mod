@@ -57,7 +57,7 @@ $reset = New-TestInputIndex -SourceFiles @(FixtureSource 'EtgMultiplayerGunSoulR
 function ResetMembers($owner,$names) {
     foreach ($n in $names) { (Get-TestMember -Index $reset -TypeName $owner -Kind Method -Name $n).Source }
 }
-$owner = 'EtgMultiplayer.EtgMultiplayerPlugin+GunSoulResetOwnershipCore'
+$owner = 'EtgMultiplayer.GunSoulResetOwnershipService'
 $members = @(
     'class ResetOwner { internal Reset gunSoulReset;'
     ResetMembers $owner @('CapturePoofResetKey','MatchesPoofResetKey','BufferWorldPacket')

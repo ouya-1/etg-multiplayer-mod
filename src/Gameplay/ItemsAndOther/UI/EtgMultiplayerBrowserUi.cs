@@ -12,6 +12,15 @@ namespace EtgMultiplayer
 
         internal sealed class BrowserControlsManager
         {
+            // Both managers follow the lifetime of the same plugin, not a particular menu root.
+            private EtgMultiplayer.LobbyChromePresentation chrome;
+
+            internal EtgMultiplayer.LobbyChromePresentation Chrome(EtgMultiplayer.EtgMultiplayerPlugin.LobbyChromePort host)
+            {
+                if (chrome == null) chrome = new EtgMultiplayer.LobbyChromePresentation(host);
+                return chrome;
+            }
+
             private NetworkAddressTextbox browserSearch;
             private dfButton browserJoin, browserPrevious, browserNext, browserJoinable, browserCompatible, browserDistance;
             private dfLabel browserDetails;

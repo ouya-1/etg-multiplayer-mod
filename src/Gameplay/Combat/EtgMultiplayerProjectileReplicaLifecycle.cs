@@ -3,274 +3,206 @@ using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
+using Port = EtgMultiplayer.EtgMultiplayerPlugin.ProjectileLifecyclePort;
+using NetworkProjectile = EtgMultiplayer.EtgMultiplayerPlugin.NetworkProjectile;
+using ClientReflectionPredictionPhase = EtgMultiplayer.EtgMultiplayerPlugin.ClientReflectionPredictionPhase;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin : IBeholsterProjectilePort
+    internal sealed class ProjectileReplicaLifecycle
     {
-        // Beholster projectile adapter. NetworkProjectile and EnemyState stay private here.
-        private readonly BeholsterProjectileSources beholsterProjectileSources = new BeholsterProjectileSources();
-        private const byte BeholsterOverrideProjectileKind = 3;
+        internal readonly BeholsterProjectileSources BeholsterSources = new BeholsterProjectileSources();
 
-        ushort IBeholsterProjectilePort.WireGun(int localId) { return ToWireGunId(localId); }
-        ushort IBeholsterProjectilePort.LocalGun(ushort wireId) { return FromWireGunId(wireId); }
-
-        private Projectile ResolveBeholsterProjectilePrefab(NetworkProjectile state, EnemyState owner)
+        internal NetworkProjectile RentClientNetworkProjectile(Port port)
         {
-            if (state == null || state.kind != BeholsterOverrideProjectileKind || state.module != 0) return null;
-            AIActor source = owner != null && owner.actor != null ? owner.actor : ResolveEnemyTemplate(state.owner);
-            if (!IsBeholsterChildActor(source)) return null;
-            return beholsterProjectileSources.ResolveOverride(source, state.template, state.variant,
-                BeholsterChildTentacles, NoRemoteGun, this);
+            return port.State.clientProjectileStatePool.Count > 0 ? port.State.clientProjectileStatePool.Pop() : new NetworkProjectile();
         }
 
-        private void AttachBeholsterProjectileSources(AIActor actor)
+        internal void ReturnClientNetworkProjectile(Port port, NetworkProjectile state)
         {
-            if (!sessionStarted || !hosting || IsClient) return;
-            int owner;
-            if (!TryFindEnemyActor(actor, out owner)) return;
-            if (!IsBeholsterChildActor(actor)) return;
-            beholsterProjectileSources.Attach(actor, owner, BeholsterChildTentacles, NoRemoteGun, this);
-        }
-
-        void IBeholsterProjectilePort.Capture(BeholsterTentacleController tentacle, byte index, Projectile shot)
-        {
-            if (!sessionStarted || !hosting || IsClient || shot == null) return;
-            if (shot.GetComponent<BeamController>() != null || localPlayerShots.ContainsKey(shot)
-                || projectilesState.hostProjectileIds.ContainsKey(shot) || projectilesState.remoteProjectileIds.ContainsKey(shot)) return;
-            Gun gun = tentacle != null ? tentacle.Gun : null;
-            int owner;
-            if (!beholsterProjectileSources.TryGetOwner(gun, out owner)) return;
-            if (tentacle.OverrideProjectile != null && ProjectileMatches(tentacle.OverrideProjectile, shot, false))
-            {
-                ushort wireId = ToWireGunId(gun.PickupObjectId);
-                if (wireId == NoRemoteGun) return;
-                RegisterHostProjectile(shot, owner, BeholsterOverrideProjectileKind, wireId, 0, index);
-                NoteBeholsterProjectileCapture(gun, shot);
-                return;
-            }
-            for (int matchMode = 0; matchMode < 2; matchMode++)
-            {
-                NetworkProjectile description = DescribeGunShot(gun, shot, matchMode, false);
-                if (description == null) continue;
-                RegisterHostProjectile(shot, owner, description.kind, description.template,
-                    description.module, description.variant);
-                NoteBeholsterProjectileCapture(gun, shot);
-                return;
-            }
-        }
-
-        private void NoteBeholsterProjectileCapture(Gun gun, Projectile shot)
-        {
-            int number;
-            if (!beholsterProjectileSources.TryCountCapture(out number)) return;
-            uint id;
-            projectilesState.hostProjectileIds.TryGetValue(shot, out id);
-            LogBoth("BEHOLSTER-PROJECTILE captured id=" + id + " gun=" + gun.PickupObjectId
-                + " name=" + shot.name + " logs=" + number);
-        }
-
-        private void ReleaseBeholsterProjectileSources(int actorInstanceId)
-        {
-            beholsterProjectileSources.Release(actorInstanceId);
-        }
-
-        private void ClearBeholsterProjectileSources()
-        {
-            beholsterProjectileSources.Clear();
-        }
-        // End Beholster projectile adapter.
-
-        private NetworkProjectile RentClientNetworkProjectile()
-        {
-            return projectilesState.clientProjectileStatePool.Count > 0 ? projectilesState.clientProjectileStatePool.Pop() : new NetworkProjectile();
-        }
-
-        private void ReturnClientNetworkProjectile(NetworkProjectile state)
-        {
-            if (state == null || !IsClient) return;
+            if (state == null || !port.IsClient) return;
             uint id = state.id;
-            if (projectilesState.remoteProjectiles.ContainsKey(id) || projectilesState.pendingProjectiles.ContainsKey(id)
-                || projectilesState.preparedProjectiles.ContainsKey(id) || projectilesState.hostProjectiles.ContainsKey(id))
+            if (port.State.remoteProjectiles.ContainsKey(id) || port.State.pendingProjectiles.ContainsKey(id)
+                || port.State.preparedProjectiles.ContainsKey(id) || port.State.hostProjectiles.ContainsKey(id))
                 return;
             state.ResetForPool();
-            if (projectilesState.clientProjectileStatePool.Count < MaxPooledNetworkProjectiles)
-                projectilesState.clientProjectileStatePool.Push(state);
+            if (port.State.clientProjectileStatePool.Count < Port.MaxPooledNetworkProjectiles)
+                port.State.clientProjectileStatePool.Push(state);
         }
 
-        private void AdvanceReplicaPresentationClock()
+        internal void AdvanceReplicaPresentationClock(Port port)
         {
-            if (legacyReplicaClock)
+            if (Port.legacyReplicaClock)
             {
-                if (!projectilesState.replicaClockLogged) { projectilesState.replicaClockLogged = true; LogBoth("REPLICA-CLOCK legacy=1"); }
-                projectilesState.replicaPresentationTime = Time.unscaledTime - ProjectileMotionHistory.Delay;
+                if (!port.State.replicaClockLogged) { port.State.replicaClockLogged = true; port.LogBoth("REPLICA-CLOCK legacy=1"); }
+                port.State.replicaPresentationTime = Time.unscaledTime - ProjectileMotionHistory.Delay;
                 return;
             }
             float real = Time.unscaledTime;
-            if (!IsFinite(real)) return;
+            if (!Port.IsFinite(real)) return;
             float goal = real - ProjectileMotionHistory.Delay;
-            if (projectilesState.replicaPresentationTime < 0f || projectilesState.replicaPresentationTime > goal + 1f)
+            if (port.State.replicaPresentationTime < 0f || port.State.replicaPresentationTime > goal + 1f)
             {
-                projectilesState.replicaPresentationTime = goal;
+                port.State.replicaPresentationTime = goal;
                 return;
             }
             if (!(BraveTime.DeltaTime > 0f)) return;
-            if (Math.Abs(projectilesState.replicaPresentationTime - goal) > 1f)
+            if (Math.Abs(port.State.replicaPresentationTime - goal) > 1f)
             {
-                projectilesState.replicaPresentationTime = goal;
+                port.State.replicaPresentationTime = goal;
                 return;
             }
-            float gap = goal - projectilesState.replicaPresentationTime;
-            if (gap <= 0f) { projectilesState.replicaPresentationTime = goal; return; }
+            float gap = goal - port.State.replicaPresentationTime;
+            if (gap <= 0f) { port.State.replicaPresentationTime = goal; return; }
             float delta = BraveTime.DeltaTime > 0f ? Time.unscaledDeltaTime : 0f;
-            if (!IsFinite(delta) || delta < 0f) delta = 0f;
+            if (!Port.IsFinite(delta) || delta < 0f) delta = 0f;
             if (delta > gap) delta = gap;
             float rate = gap > 0.25f ? 2f : 1.15f;
             float step = delta * rate;
-            projectilesState.replicaPresentationTime += step > gap ? gap : step;
+            port.State.replicaPresentationTime += step > gap ? gap : step;
         }
 
-        private void ReplicaStarveObserve(int starved, float maxAge)
+        internal void ReplicaStarveObserve(Port port, int starved, float maxAge)
         {
             float now = Time.unscaledTime;
             if (starved > 0)
             {
-                projectilesState.replicaStarveFrames++;
-                if (maxAge > projectilesState.replicaStarveMaxAge) projectilesState.replicaStarveMaxAge = maxAge;
-                if (projectilesState.replicaStarveActive) return;
-                projectilesState.replicaStarveActive = true; projectilesState.replicaStarveSince = now; projectilesState.replicaStarveEvents++;
-                if (projectilesState.replicaStarveLogs < 300)
+                port.State.replicaStarveFrames++;
+                if (maxAge > port.State.replicaStarveMaxAge) port.State.replicaStarveMaxAge = maxAge;
+                if (port.State.replicaStarveActive) return;
+                port.State.replicaStarveActive = true; port.State.replicaStarveSince = now; port.State.replicaStarveEvents++;
+                if (port.State.replicaStarveLogs < 300)
                 {
-                    projectilesState.replicaStarveLogs++;
-                    LogBoth("REPLICA-STARVE begin t=" + now + " starved=" + starved
+                    port.State.replicaStarveLogs++;
+                    port.LogBoth("REPLICA-STARVE begin t=" + now + " starved=" + starved
                         + " ageMs=" + Mathf.RoundToInt(maxAge * 1000f)
                         + " scale=" + Time.timeScale);
                 }
                 return;
             }
-            if (!projectilesState.replicaStarveActive) return;
-            projectilesState.replicaStarveActive = false;
-            if (projectilesState.replicaStarveLogs < 300)
+            if (!port.State.replicaStarveActive) return;
+            port.State.replicaStarveActive = false;
+            if (port.State.replicaStarveLogs < 300)
             {
-                projectilesState.replicaStarveLogs++;
-                LogBoth("REPLICA-STARVE end t=" + now
-                    + " durMs=" + Mathf.RoundToInt((now - projectilesState.replicaStarveSince) * 1000f)
-                    + " maxAgeMs=" + Mathf.RoundToInt(projectilesState.replicaStarveMaxAge * 1000f)
-                    + " coalesced=" + projectilesState.replicaStarveCoalesced
-                    + " events=" + projectilesState.replicaStarveEvents + " frames=" + projectilesState.replicaStarveFrames);
+                port.State.replicaStarveLogs++;
+                port.LogBoth("REPLICA-STARVE end t=" + now
+                    + " durMs=" + Mathf.RoundToInt((now - port.State.replicaStarveSince) * 1000f)
+                    + " maxAgeMs=" + Mathf.RoundToInt(port.State.replicaStarveMaxAge * 1000f)
+                    + " coalesced=" + port.State.replicaStarveCoalesced
+                    + " events=" + port.State.replicaStarveEvents + " frames=" + port.State.replicaStarveFrames);
             }
-            projectilesState.replicaStarveMaxAge = 0f; projectilesState.replicaStarveCoalesced = 0;
+            port.State.replicaStarveMaxAge = 0f; port.State.replicaStarveCoalesced = 0;
         }
 
-        private int ComparePendingProjectiles(uint left, uint right)
+        internal int ComparePendingProjectiles(Port port, uint left, uint right)
         {
             NetworkProjectile a, b;
-            bool hasA = projectilesState.pendingProjectiles.TryGetValue(left, out a);
-            bool hasB = projectilesState.pendingProjectiles.TryGetValue(right, out b);
+            bool hasA = port.State.pendingProjectiles.TryGetValue(left, out a);
+            bool hasB = port.State.pendingProjectiles.TryGetValue(right, out b);
             if (!hasA || !hasB) return hasA ? -1 : hasB ? 1 : left.CompareTo(right);
             int order = a.receivedAt.CompareTo(b.receivedAt);
             return order != 0 ? order : left.CompareTo(right);
         }
 
-        private void TickRemoteProjectiles()
+        internal void TickRemoteProjectiles(Port port)
         {
-            TickMeduziProjectileVisuals();
-            if (!CanCreateEnemyDummies() || projectilesState.remoteProjectileTickActive) return;
-            projectilesState.remoteProjectileTickActive = true;
+            port.TickMeduziProjectileVisuals();
+            if (!port.CanCreateEnemyDummies() || port.State.remoteProjectileTickActive) return;
+            port.State.remoteProjectileTickActive = true;
             try
             {
                 // #248：先处理组账本（prepare/commit/释放），再走普通 pending。
-                TickBirthGroups();
-                List<uint> queued = projectilesState.scratchPendingProjectileIds;
-                foreach (uint id in projectilesState.pendingProjectiles.Keys) queued.Add(id);
+                port.TickBirthGroups();
+                List<uint> queued = port.State.scratchPendingProjectileIds;
+                foreach (uint id in port.State.pendingProjectiles.Keys) queued.Add(id);
                 if (queued.Count > 1)
                 {
-                    if (projectilesState.pendingProjectileOrder == null) projectilesState.pendingProjectileOrder = ComparePendingProjectiles;
-                    queued.Sort(projectilesState.pendingProjectileOrder);
+                    if (port.State.pendingProjectileOrder == null) port.State.pendingProjectileOrder = port.PendingComparison();
+                    queued.Sort(port.State.pendingProjectileOrder);
                 }
                 // P1 pin：容量/TTL/主循环一律按"非组 pending 数"计；held 成员由组账本处理。
-                int nonGroupPending = projectilesState.pendingProjectiles.Count - projectilesState.birthGroupLedger.HeldInPendingCount;
+                int nonGroupPending = port.State.pendingProjectiles.Count - port.State.birthGroupLedger.HeldInPendingCount;
                 if (nonGroupPending < 0) nonGroupPending = 0;
                 int ordinaryProcessed = 0;
                 for (int i = 0; i < queued.Count && ordinaryProcessed < PendingProjectilePolicy.PendingCapacity; i++)
                 {
                     NetworkProjectile state;
-                    if (!projectilesState.pendingProjectiles.TryGetValue(queued[i], out state)) continue;
-                    if (state.birthGroupKey != 0u || projectilesState.preparedProjectiles.ContainsKey(state.id)) continue;
+                    if (!port.State.pendingProjectiles.TryGetValue(queued[i], out state)) continue;
+                    if (state.birthGroupKey != 0u || port.State.preparedProjectiles.ContainsKey(state.id)) continue;
                     ordinaryProcessed++;
-                    if (state.AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > PendingProjectileExpirySeconds) { projectilesState.pendingProjectiles.Remove(state.id); ReturnClientNetworkProjectile(state); continue; }
+                    if (state.AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > Port.PendingProjectileExpirySeconds) { port.State.pendingProjectiles.Remove(state.id); ReturnClientNetworkProjectile(port, state); continue; }
                     // R5 (plan 8.2.3/8.2.6): a snapshot refresh must not extend
                     // the life of a spawn whose template never arrived.  The
                     // window is measured from the first sighting and ends with
                     // an explicit record, so no invisible dangerous bullet can
                     // stay pending forever.
-                    EnemyState owner;
-                    enemyStates.TryGetValue(state.owner, out owner);
-                    bool templateResolved = ResolveProjectilePrefab(state, owner) != null;
-                    if (!templateResolved && owner != null && owner.actor != null)
-                        templateResolved = ResolveProjectilePrefab(state, null) != null;
+                    object owner;
+                    port.TryEnemy(state.owner, out owner);
+                    bool templateResolved = ResolveProjectilePrefab(port, state, owner) != null;
+                    if (!templateResolved && owner != null && port.EnemyActor(owner) != null)
+                        templateResolved = ResolveProjectilePrefab(port, state, null) != null;
                     // The prefab alone cannot spawn a corpse. Keep missing frames on
                     // the same first-sighting deadline and capacity as missing prefabs.
-                    if (templateResolved && state.kind == CorpseProjectileKind)
-                        templateResolved = ResolveCorpseCollection(state, owner) != null;
+                    if (templateResolved && state.kind == Port.CorpseProjectileKind)
+                        templateResolved = port.ResolveCorpseCollection(state, owner) != null;
                     PendingProjectilePolicy.Decision decision = PendingProjectilePolicy.Decide(templateResolved,
                         Time.unscaledTime - state.receivedAt, nonGroupPending);
                     if (decision == PendingProjectilePolicy.Decision.DropTemplateMissing)
                     {
-                        projectilesState.pendingProjectiles.Remove(state.id);
-                        projectilesState.pendingProjectileTemplateDrops++;
+                        port.State.pendingProjectiles.Remove(state.id);
+                        port.State.pendingProjectileTemplateDrops++;
                         // 陷阱家族的 owner 不是敌人 id：它没有"实体 guid 描述符"可要，
-                        // 别把它塞进 `missingEnemyIds` 让权威端去查一个不存在的敌人。
-                        if (!IsTrapOwner(state.owner)) missingEnemyIds.Add(state.owner);
-                        else projectilesState.trapBulletIndexMisses++;
-                        ReturnClientNetworkProjectile(state);
+                        // 别把它塞进 `port.missingEnemyIds` 让权威端去查一个不存在的敌人。
+                        if (!Port.IsTrapOwner(state.owner)) port.missingEnemyIds.Add(state.owner);
+                        else port.State.trapBulletIndexMisses++;
+                        ReturnClientNetworkProjectile(port, state);
                         continue;
                     }
                     if (decision == PendingProjectilePolicy.Decision.DropOverflow)
                     {
-                        projectilesState.pendingProjectiles.Remove(state.id);
-                        projectilesState.pendingProjectileOverflowDrops++;
-                        ReturnClientNetworkProjectile(state);
+                        port.State.pendingProjectiles.Remove(state.id);
+                        port.State.pendingProjectileOverflowDrops++;
+                        ReturnClientNetworkProjectile(port, state);
                         continue;
                     }
-                    if (!templateResolved) { projectilesState.pendingProjectileTemplateRetries++; continue; }
+                    if (!templateResolved) { port.State.pendingProjectileTemplateRetries++; continue; }
                     // Unresolved templates spend no native creation slot. Refusal
                     // preserves the original arrival time and the latest sample.
-                    if (CreateRemoteProjectile(state))
+                    if (CreateRemoteProjectile(port, state))
                     {
-                        projectilesState.pendingProjectiles.Remove(state.id);
+                        port.State.pendingProjectiles.Remove(state.id);
                         // #70 momus-70b: count the recovery HERE, after the create really materialized,
                         // not at snapshot decode time.
-                        if (projectilesState.lateCreateProjectileIds.Remove(state.id)) projectilesState.RecordLateCreateRecovery();
+                        if (port.State.lateCreateProjectileIds.Remove(state.id)) port.State.RecordLateCreateRecovery();
                     }
                 }
-                List<uint> expired = projectilesState.scratchExpiredProjectileIds;
-                foreach (NetworkProjectile state in projectilesState.remoteProjectiles.Values) projectilesState.scratchRemoteProjectileStates.Add(state);
+                List<uint> expired = port.State.scratchExpiredProjectileIds;
+                foreach (NetworkProjectile state in port.State.remoteProjectiles.Values) port.State.scratchRemoteProjectileStates.Add(state);
                 float nativeDelta = BraveTime.DeltaTime;
                 int starvedNow = 0;
                 float starvedMaxAge = 0f;
-                foreach (NetworkProjectile state in projectilesState.scratchRemoteProjectileStates)
+                foreach (NetworkProjectile state in port.State.scratchRemoteProjectileStates)
                 {
                     NetworkProjectile current;
-                    if (!projectilesState.remoteProjectiles.TryGetValue(state.id, out current) || !ReferenceEquals(current, state)) continue;
+                    if (!port.State.remoteProjectiles.TryGetValue(state.id, out current) || !ReferenceEquals(current, state)) continue;
                     float silence = state.AdvanceSilence(nativeDelta, Time.frameCount);
-                    if (state.projectile == null || (state.motion.Count < 1 && silence > PendingProjectileExpirySeconds)
-                        || silence > RemoteProjectileExpirySeconds)
+                    if (state.projectile == null || (state.motion.Count < 1 && silence > Port.PendingProjectileExpirySeconds)
+                        || silence > Port.RemoteProjectileExpirySeconds)
                     { expired.Add(state.id); continue; }
-                    ApplyProjectileVisual(state, nativeDelta);
+                    ApplyProjectileVisual(port, state, nativeDelta);
                     Projectile projectile = state.projectile;
-                    TickRemoteProjectilePresentation(projectile, nativeDelta);
-                    if (projectile == null || !projectilesState.remoteProjectiles.TryGetValue(state.id, out current)
+                    TickRemoteProjectilePresentation(port, projectile, nativeDelta);
+                    if (projectile == null || !port.State.remoteProjectiles.TryGetValue(state.id, out current)
                         || !ReferenceEquals(current, state)) continue;
                     if (state.committedFrame == Time.frameCount) continue;
                     // #13: Client optimistic reflection prediction (Hitstop / Flying / timeout rollback).
                     if (state.reflectionPrediction.Active
-                        && TickClientReflectionPrediction(state, projectile, Time.unscaledTime, nativeDelta))
+                        && port.TickClientReflectionPrediction(state, projectile, Time.unscaledTime, nativeDelta))
                         continue;
-                    if (replicaStarveDiag)
+                    if (Port.replicaStarveDiag)
                     {
                         float newest = state.motion.NewestTime;
-                        float age = newest < 0f ? 0f : projectilesState.replicaPresentationTime - newest;
+                        float age = newest < 0f ? 0f : port.State.replicaPresentationTime - newest;
                         if (age > 0.002f)
                         {
                             starvedNow++;
@@ -278,7 +210,7 @@ namespace EtgMultiplayer
                         }
                         if (state.motion.coalescedArrivals != 0)
                         {
-                            projectilesState.replicaStarveCoalesced += state.motion.coalescedArrivals;
+                            port.State.replicaStarveCoalesced += state.motion.coalescedArrivals;
                             state.motion.coalescedArrivals = 0;
                         }
                     }
@@ -293,27 +225,27 @@ namespace EtgMultiplayer
                         float sampleDelay = ProjectileMotionHistory.Delay;
                         if ((state.flags & 0x40) != 0
                             || (state.reflectionLeaseNativeSource.HasValue && state.reflectionLeaseNativeSource.Value))
-                            sampleDelay = Tier0ReflectionPresentationDelay();
-                        if (legacyReplicaClock) state.clock.Align(Time.unscaledTime - sampleDelay);
+                            sampleDelay = port.Tier0ReflectionPresentationDelay();
+                        if (Port.legacyReplicaClock) state.clock.Align(Time.unscaledTime - sampleDelay);
                         else state.clock.Advance(Time.unscaledTime - sampleDelay,
                             nativeDelta > 0f ? Time.unscaledDeltaTime : 0f, Time.frameCount);
-                        sampleMode = state.clock.SampleTarget(ref state.motion, RemoteProjectileExtrapolationLimit,
+                        sampleMode = state.clock.SampleTarget(ref state.motion, Port.RemoteProjectileExtrapolationLimit,
                             state.velocity.x, state.velocity.y, out x, out y, out z);
-                        SourceClockCountMode(sampleMode);
-                        SourceClockTraceRecord(0, state.owner, state.id, state.sourceMillis, state.lastPacket,
+                        port.SourceClockCountMode(sampleMode);
+                        port.SourceClockTraceRecord(0, state.owner, state.id, state.sourceMillis, state.lastPacket,
                             state.clock.DisplayTime, sampleMode, state.flags);
                         target = new Vector2(x, y);
                     }
                     else
                     {
-                        target = state.motion.TrySample(projectilesState.replicaPresentationTime, out x, out y, out z)
+                        target = state.motion.TrySample(port.State.replicaPresentationTime, out x, out y, out z)
                             ? new Vector2(x, y) : (Vector2)state.position;
                     }
                     if (state.reflectionPrediction.Phase == ClientReflectionPredictionPhase.Converging)
                     {
                         target += state.reflectionPrediction.VisualOffset;
                     }
-                    if (visualOnlyReplicas)
+                    if (Port.visualOnlyReplicas)
                     {
                         // Visual-only: the same sampled target, written straight into the
                         // transform. No physics step, no swept collision, no native movement.
@@ -334,7 +266,7 @@ namespace EtgMultiplayer
                         // #246：回正同样有界——单帧位移 ≤ max(recentSpeed×dt×2, 0.02px)，余量后续帧追，
                         // 不一次补完；SOURCE_RELOCATED 帧豁免一次。
                         if (state.relocateFrame) state.relocateFrame = false;
-                        else if (replicaJumpCap)
+                        else if (Port.replicaJumpCap)
                         {
                             float tx = target.x, ty = target.y;
                             // #279：#246 回正限速改为表现钟实例内的 distance-ring 长帧拆分预算。
@@ -344,7 +276,7 @@ namespace EtgMultiplayer
                             target = new Vector2(tx, ty);
                         }
                     }
-                    else if (replicaJumpCap && state.motion.Count >= 3)
+                    else if (Port.replicaJumpCap && state.motion.Count >= 3)
                     {
                         Vector2 here = projectile.transform.position;
                         float recent = state.motion.RecentSpeed();
@@ -355,9 +287,9 @@ namespace EtgMultiplayer
                         if (distance > limit) target = here + delta * (limit / distance);
                     }
                     Vector2 hereNow = projectile.transform.position;
-                    if (IsFinite(nativeDelta) && nativeDelta > 0.0001f)
+                    if (Port.IsFinite(nativeDelta) && nativeDelta > 0.0001f)
                     {
-                        float queryTime = !SourceClock.Legacy ? state.clock.DisplayTime : projectilesState.replicaPresentationTime;
+                        float queryTime = !SourceClock.Legacy ? state.clock.DisplayTime : port.State.replicaPresentationTime;
                         Vector2 expected = hereNow + state.clientSmoothVel * nativeDelta;
                         float corrSq = (expected - target).sqrMagnitude;
                         bool sampleReached = state.clientHasPendingSample && queryTime >= state.clientPendingSampleTime;
@@ -378,7 +310,7 @@ namespace EtgMultiplayer
                     }
                     // Use the native step for swept collision, including slow motion
                     // and pause. Do not teleport/reinitialize to repair prediction drift.
-                    if (IsFinite(nativeDelta) && nativeDelta > 0f)
+                    if (Port.IsFinite(nativeDelta) && nativeDelta > 0f)
                     {
                         Vector2 vel = (target - hereNow) / nativeDelta;
                         projectile.specRigidbody.Velocity = vel;
@@ -389,95 +321,84 @@ namespace EtgMultiplayer
                         projectile.specRigidbody.Velocity = Vector2.zero;
                     }
                 }
-                if (replicaStarveDiag) ReplicaStarveObserve(starvedNow, starvedMaxAge);
-                foreach (uint id in expired) DestroyRemoteProjectile(id, false);
+                if (Port.replicaStarveDiag) ReplicaStarveObserve(port, starvedNow, starvedMaxAge);
+                foreach (uint id in expired) DestroyRemoteProjectile(port, id, false);
             }
             finally
             {
-                projectilesState.scratchPendingProjectileIds.Clear();
-                projectilesState.scratchExpiredProjectileIds.Clear();
-                projectilesState.scratchRemoteProjectileStates.Clear();
-                projectilesState.remoteProjectileTickActive = false;
+                port.State.scratchPendingProjectileIds.Clear();
+                port.State.scratchExpiredProjectileIds.Clear();
+                port.State.scratchRemoteProjectileStates.Clear();
+                port.State.remoteProjectileTickActive = false;
             }
         }
 
-        // A shared actor collapses multiple IDs into one index entry. On count mismatch
-        // or an invalid hit, preserve first-match order and Unity null equality.
-        private bool ScanProjectileOwner(AIActor actor, out int id)
-        {
-            foreach (KeyValuePair<int, EnemyState> entry in enemyStates)
-                if (entry.Value.actor == actor && (!sessionStarted || entry.Value.floor == hostFloorCounter))
-                { id = entry.Key; return true; }
-            id = -1;
-            return false;
-        }
-
         // Bank and Beholster override templates are named by the live or terminal enemy GUID.
-        private string ResourceGuidFor(int ownerId)
+        internal string ResourceGuidFor(Port port, int ownerId)
         {
-            EnemyState state;
-            if (enemyStates.TryGetValue(ownerId, out state) && !string.IsNullOrEmpty(state.guid)) return state.guid;
-            string terminal = DeadEnemyGuid(ownerId);
+            object state;
+            if (port.TryEnemy(ownerId, out state) && !string.IsNullOrEmpty(port.EnemyGuid(state))) return port.EnemyGuid(state);
+            string terminal = port.DeadEnemyGuid(ownerId);
             if (!string.IsNullOrEmpty(terminal)) return terminal;
             return null;
         }
 
-        private bool ResolveResourceKey(NetworkProjectile state, out ProjectileResourceKey key)
+        internal bool ResolveResourceKey(Port port, NetworkProjectile state, out ProjectileResourceKey key)
         {
-            if (state.kind == CorpseProjectileKind
-                || (IsTrapOwner(state.owner) && (state.kind == RoomChallengeProjectileKind || state.kind == ForgeHammerProjectileKind)))
+            if (state.kind == Port.CorpseProjectileKind
+                || (Port.IsTrapOwner(state.owner) && (state.kind == Port.RoomChallengeProjectileKind || state.kind == Port.ForgeHammerProjectileKind)))
             { key = default(ProjectileResourceKey); return false; }
-            bool needsGuid = state.kind == 0 || state.kind == BeholsterOverrideProjectileKind;
-            string guid = needsGuid ? ResourceGuidFor(state.owner) : null;
+            bool needsGuid = state.kind == 0 || state.kind == Port.BeholsterOverrideProjectileKind;
+            string guid = needsGuid ? ResourceGuidFor(port, state.owner) : null;
             if (needsGuid && string.IsNullOrEmpty(guid)) { key = default(ProjectileResourceKey); return false; }
             ProjectileResourceKey candidate = new ProjectileResourceKey(guid, state.template, state.kind,
                 state.module, state.variant);
             ProjectileResourceKey indexed;
-            if (projectilesState.ownerResourceKeys.TryGetValue(state.owner, out indexed) && indexed.Equals(candidate))
+            if (port.State.ownerResourceKeys.TryGetValue(state.owner, out indexed) && indexed.Equals(candidate))
             {
                 key = indexed;
                 return true;
             }
-            if (projectilesState.ownerResourceKeys.Count >= OwnerResourceIndexCapacity && !projectilesState.ownerResourceKeys.ContainsKey(state.owner))
+            if (port.State.ownerResourceKeys.Count >= Port.OwnerResourceIndexCapacity && !port.State.ownerResourceKeys.ContainsKey(state.owner))
             {
                 // Bounded: the association index is an optimisation, never the
                 // identity.  Dropping the oldest alias cannot change resolution.
                 int count = 0;
-                foreach (int owner in projectilesState.ownerResourceKeys.Keys)
+                foreach (int owner in port.State.ownerResourceKeys.Keys)
                 {
-                    projectilesState.scratchResourceOwners[count++] = owner;
-                    if (count == projectilesState.scratchResourceOwners.Length) break;
+                    port.State.scratchResourceOwners[count++] = owner;
+                    if (count == port.State.scratchResourceOwners.Length) break;
                 }
-                for (int i = 0; i < count; i++) projectilesState.ownerResourceKeys.Remove(projectilesState.scratchResourceOwners[i]);
+                for (int i = 0; i < count; i++) port.State.ownerResourceKeys.Remove(port.State.scratchResourceOwners[i]);
             }
-            projectilesState.ownerResourceKeys[state.owner] = candidate;
-            projectilesState.SampleOwnerIndex();
+            port.State.ownerResourceKeys[state.owner] = candidate;
+            port.State.SampleOwnerIndex();
             key = candidate;
             return true;
         }
 
-        private Projectile ResolveProjectilePrefab(NetworkProjectile state, EnemyState owner)
+        internal Projectile ResolveProjectilePrefab(Port port, NetworkProjectile state, object owner)
         {
-            if (state.kind == CorpseProjectileKind)
+            if (state.kind == Port.CorpseProjectileKind)
             {
-                KilledEnemiesBecomeProjectileModifier modifier = FullStarModifier();
+                KilledEnemiesBecomeProjectileModifier modifier = Port.FullStarModifier();
                 return modifier != null ? modifier.BaseProjectile : null;
             }
-            if (IsTrapOwner(state.owner) && state.kind == RoomChallengeProjectileKind)
-                return ResolveRoomChallengeProjectile(state);
-            if (IsTrapOwner(state.owner) && state.kind == ForgeHammerProjectileKind)
-                return ResolveForgeHammerProjectilePrefab(state);
+            if (Port.IsTrapOwner(state.owner) && state.kind == Port.RoomChallengeProjectileKind)
+                return port.ResolveRoomChallengeProjectile(state);
+            if (Port.IsTrapOwner(state.owner) && state.kind == Port.ForgeHammerProjectileKind)
+                return port.ResolveForgeHammerProjectilePrefab(state);
             ProjectileResourceKey cacheKey;
-            bool named = ResolveResourceKey(state, out cacheKey);
+            bool named = ResolveResourceKey(port, state, out cacheKey);
             Projectile cached;
-            if (named && projectilesState.enemyBulletTemplates.TryGetValue(cacheKey, out cached) && cached != null) return cached;
+            if (named && port.State.enemyBulletTemplates.TryGetValue(cacheKey, out cached) && cached != null) return cached;
             // 陷阱/建筑类炮塔的弹丸（owner 家族 + 32 位内容指纹）。放在敌人那一路**之后**：
             // 万一真有敌人拿到 `0xFFFF` 这个 id，它自己的 bank 解析先跑，只有解析不出来才落到这里。
-            if (IsTrapOwner(state.owner))
+            if (Port.IsTrapOwner(state.owner))
             {
-                Projectile trapPrefab = LookupTrapBulletPrefab(state);
-                if (trapPrefab == null && EnsureTrapBulletIndex()) trapPrefab = LookupTrapBulletPrefab(state);
-                if (trapPrefab == null) projectilesState.trapBulletIndexMisses++;
+                Projectile trapPrefab = port.LookupTrapBulletPrefab(state);
+                if (trapPrefab == null && port.EnsureTrapBulletIndex()) trapPrefab = port.LookupTrapBulletPrefab(state);
+                if (trapPrefab == null) port.State.trapBulletIndexMisses++;
                 return trapPrefab;
             }
             if (state.kind == 0)
@@ -486,62 +407,62 @@ namespace EtgMultiplayer
                 // bullet bank is reachable from the enemy *prefab* the guid names, so a
                 // late projectile resolves its real template without reviving the owner
                 // or running any AI (plan 8.2 step 3).
-                AIActor bankSource = owner != null && owner.actor != null ? owner.actor : ResolveEnemyTemplate(state.owner);
+                AIActor bankSource = owner != null && port.EnemyActor(owner) != null ? port.EnemyActor(owner) : ResolveEnemyTemplate(port, state.owner);
                 if (bankSource == null) return null;
                 AIBulletBank bank = bankSource.bulletBank;
                 if (bank == null || state.template >= bank.Bullets.Count) return null;
                 GameObject prefab = bank.Bullets[state.template].BulletObject;
-                if (prefab != null) return BankProjectileComponent(prefab);
+                if (prefab != null) return port.BankProjectileComponent(prefab);
                 Gun gun = bankSource.aiShooter != null ? bankSource.aiShooter.EquippedGun : null;
                 return gun != null ? gun.DefaultModule.projectiles[0] : null;
             }
-            if (state.kind == BeholsterOverrideProjectileKind)
+            if (state.kind == Port.BeholsterOverrideProjectileKind)
             {
-                Projectile overridePrefab = ResolveBeholsterProjectilePrefab(state, owner);
+                Projectile overridePrefab = port.ResolveBeholsterProjectilePrefab(state, owner);
                 if (overridePrefab == null) return null;
-                if (owner == null || owner.actor == null)
+                if (owner == null || port.EnemyActor(owner) == null)
                 {
                     // Glitch DoubleBeholster duplicates tentacles. Select the same prefab
                     // the authority selected, not whichever duplicate Unity enumerated first.
                     NetworkProjectile sourceState;
-                    if (projectilesState.hostProjectiles.TryGetValue(state.id, out sourceState))
-                        RememberBulletTemplate(sourceState, overridePrefab);
+                    if (port.State.hostProjectiles.TryGetValue(state.id, out sourceState))
+                        RememberBulletTemplate(port, sourceState, overridePrefab);
                 }
                 return overridePrefab;
             }
-            return ResolvePlayerShotPrefab(state);
+            return port.ResolvePlayerShotPrefab(state);
         }
 
-        private AIActor ResolveEnemyTemplate(int ownerId)
+        internal AIActor ResolveEnemyTemplate(Port port, int ownerId)
         {
             string guid = null;
-            EnemyState state;
-            if (enemyStates.TryGetValue(ownerId, out state) && !string.IsNullOrEmpty(state.guid)) guid = state.guid;
-            if (guid == null) guid = DeadEnemyGuid(ownerId);
+            object state;
+            if (port.TryEnemy(ownerId, out state) && !string.IsNullOrEmpty(port.EnemyGuid(state))) guid = port.EnemyGuid(state);
+            if (guid == null) guid = port.DeadEnemyGuid(ownerId);
             if (guid == null) return null;
             AIActor cached;
-            if (projectilesState.enemyTemplateCache.TryGetValue(guid, out cached)) return cached;
+            if (port.State.enemyTemplateCache.TryGetValue(guid, out cached)) return cached;
             AIActor prefab = null;
-            try { prefab = ResolveEnemyResourcePrefab(guid); } catch { }
+            try { prefab = Port.ResolveEnemyResourcePrefab(guid); } catch { }
             if (prefab == null) return null;
-            projectilesState.enemyTemplateCache[guid] = prefab;
+            port.State.enemyTemplateCache[guid] = prefab;
             return prefab;
         }
 
         // Both the native object and the network state can be reissued inside Start.
         // A pool boundary also removes the watch/range without necessarily firing OnDestruction.
-        private bool ReplicaBorrowCurrent(NetworkProjectile state, uint id, uint generation, Projectile projectile, bool staged)
+        internal bool ReplicaBorrowCurrent(Port port, NetworkProjectile state, uint id, uint generation, Projectile projectile, bool staged)
         {
             if (state.replicaGeneration != generation || state.id != id || !ReferenceEquals(state.projectile, projectile))
                 return false;
-            var states = staged ? projectilesState.preparedProjectiles : projectilesState.remoteProjectiles;
-            var ids = staged ? projectilesState.preparedProjectileIds : projectilesState.remoteProjectileIds;
+            var states = staged ? port.State.preparedProjectiles : port.State.remoteProjectiles;
+            var ids = staged ? port.State.preparedProjectileIds : port.State.remoteProjectileIds;
             NetworkProjectile current;
             uint mapped;
             if (!states.TryGetValue(id, out current) || !ReferenceEquals(current, state)) return false;
             bool paired = ids.TryGetValue(projectile, out mapped) && mapped == id;
-            if (paired && projectile != null && projectilesState.watchedProjectiles.Contains(projectile)
-                && projectilesState.replicaRangeOverrides.ContainsKey(projectile)) return true;
+            if (paired && projectile != null && port.State.watchedProjectiles.Contains(projectile)
+                && port.State.replicaRangeOverrides.ContainsKey(projectile)) return true;
 
             // Unlink only this stale pair. Never destroy, restart or reset the next borrow.
             states.Remove(id);
@@ -550,18 +471,18 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private bool CreateRemoteProjectile(NetworkProjectile state)
+        internal bool CreateRemoteProjectile(Port port, NetworkProjectile state)
         {
-            return CreateRemoteProjectileCore(state, false);
+            return port.CreatePatchedRemoteProjectileCore(state, false);
         }
 
-        private static Vector2 InitialRemoteProjectileVelocity(NetworkProjectile state, Vector3 position)
+        internal static Vector2 InitialRemoteProjectileVelocity(NetworkProjectile state, Vector3 position)
         {
             if (!(BraveTime.DeltaTime > 0f) || !(Time.timeScale > 0f)) return Vector2.zero;
             Vector2 velocity = state.velocity / Time.timeScale;
             float nextX = position.x + velocity.x * BraveTime.DeltaTime;
             float nextY = position.y + velocity.y * BraveTime.DeltaTime;
-            if (!SourceClock.Legacy && replicaJumpCap)
+            if (!SourceClock.Legacy && Port.replicaJumpCap)
                 state.clock.ClampCorrection(ref nextX, ref nextY, position.x, position.y,
                     state.motion.RecentSpeed(), Time.unscaledDeltaTime, state.velocity.magnitude);
             return new Vector2(nextX - position.x, nextY - position.y) / BraveTime.DeltaTime;
@@ -569,12 +490,12 @@ namespace EtgMultiplayer
 
         // #248 F3：创建路径核心；staged=true 时创建后隐藏、写 prepared 表（不进 live），
         // staged=false 逐字保持现行行为。调用方随后按组账本 prepare/commit。
-        private bool CreateRemoteProjectileCore(NetworkProjectile state, bool staged)
+        internal bool CreateRemoteProjectileCore(Port port, NetworkProjectile state, bool staged)
         {
-            if (auditNoReplicaCreation) return true;
-            if (projectilesState.removedProjectileIds.Contains(state.id))
+            if (Port.auditNoReplicaCreation) return true;
+            if (port.State.removedProjectileIds.Contains(state.id))
             {
-                projectilesState.RecordCreateTombstoneSkip();
+                port.State.RecordCreateTombstoneSkip();
                 return true;
             }
             // Alive-set convergence (plan V-6 / user ruling #7) does not change this path,
@@ -590,28 +511,28 @@ namespace EtgMultiplayer
             // instead of expiring it, so ResourceGuidFor keeps naming the template.  The
             // owner-absent branches below are therefore reached for the same reasons they
             // always were (a genuinely removed owner, or an owner this client never
-            // replicated), not because a live enemy went quiet.  missingEnemyIds.Add stays
+            // replicated), not because a live enemy went quiet.  port.missingEnemyIds.Add stays
             // the recovery of last resort: it asks the authority for the definition only
             // when neither the live state, the terminal descriptor nor the resource cache
             // can name a template.
-            EnemyState owner;
-            bool liveOwner = enemyStates.TryGetValue(state.owner, out owner) && owner.actor != null;
-            bool corpse = state.kind == CorpseProjectileKind;
+            object owner;
+            bool liveOwner = port.TryEnemy(state.owner, out owner) && port.EnemyActor(owner) != null;
+            bool corpse = state.kind == Port.CorpseProjectileKind;
             tk2dSpriteCollectionData corpseAtlas = null;
             if (corpse)
             {
                 liveOwner = false;
-                corpseAtlas = ResolveCorpseCollection(state, owner);
+                corpseAtlas = port.ResolveCorpseCollection(state, owner);
                 if (corpseAtlas == null)
                 {
-                    if (!IsTrapOwner(state.owner) && ResourceGuidFor(state.owner) == null) missingEnemyIds.Add(state.owner);
-                    if (staged) ReleaseBirthGroupMember(state, true);
+                    if (!Port.IsTrapOwner(state.owner) && ResourceGuidFor(port, state.owner) == null) port.missingEnemyIds.Add(state.owner);
+                    if (staged) port.ReleaseBirthGroupMember(state, true);
                     return false;
                 }
             }
             Projectile prefab = null;
             bool fromTerminalCache = false;
-            if (liveOwner) prefab = ResolveProjectilePrefab(state, owner);
+            if (liveOwner) prefab = ResolveProjectilePrefab(port, state, owner);
             if (prefab == null)
             {
                 // No live actor: resolve from the owner's guid descriptor (a removed
@@ -619,44 +540,44 @@ namespace EtgMultiplayer
                 // first late bullet of a dead owner is exactly the case the old code
                 // lost, because the cache could only be filled by a *successful*
                 // earlier create (R1 preserved FAIL T03-02).
-                prefab = ResolveProjectilePrefab(state, null);
+                prefab = ResolveProjectilePrefab(port, state, null);
             }
             if (prefab == null)
             {
                 ProjectileResourceKey key;
-                if (!ResolveResourceKey(state, out key) || !projectilesState.enemyBulletTemplates.TryGetValue(key, out prefab)
+                if (!ResolveResourceKey(port, state, out key) || !port.State.enemyBulletTemplates.TryGetValue(key, out prefab)
                     || prefab == null)
                 {
                     // 陷阱家族的 owner 不是敌人 id（见 `TrapOwnerFamily`）：没有实体描述符可要。
-                    if (IsTrapOwner(state.owner)) projectilesState.trapBulletIndexMisses++;
-                    else missingEnemyIds.Add(state.owner);
-                    if (staged) ReleaseBirthGroupMember(state, true);
+                    if (Port.IsTrapOwner(state.owner)) port.State.trapBulletIndexMisses++;
+                    else port.missingEnemyIds.Add(state.owner);
+                    if (staged) port.ReleaseBirthGroupMember(state, true);
                     return false;
                 }
                 fromTerminalCache = true;
             }
             double createStarted = (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
-            if (!workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile, createStarted))
+            if (!port.workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile, createStarted))
             {
-                workGovernor.NoteCreateDeferred(FrameWorkGovernor.CreateClassProjectile);
-                if (staged) projectilesState.captureLedger.DeferCreation();
+                port.workGovernor.NoteCreateDeferred(FrameWorkGovernor.CreateClassProjectile);
+                if (staged) port.State.captureLedger.DeferCreation();
                 return false;
             }
-            if (fromTerminalCache || !liveOwner) projectilesState.deadOwnerBulletSpawns++;
-            workGovernor.Enter(FrameWorkGovernor.PhaseCreate, createStarted);
+            if (fromTerminalCache || !liveOwner) port.State.deadOwnerBulletSpawns++;
+            port.workGovernor.Enter(FrameWorkGovernor.PhaseCreate, createStarted);
             GameObject go = null;
             uint spawnId = state.id, generation = 0;
             Projectile borrowed = null;
             try
             {
-                if (projectilesState.remoteProjectiles.ContainsKey(state.id)) DestroyRemoteProjectile(state.id, false);
+                if (port.State.remoteProjectiles.ContainsKey(state.id)) DestroyRemoteProjectile(port, state.id, false);
                 float spawnX, spawnY, spawnZ;
-                Vector3 spawnPosition = state.motion.TrySample(projectilesState.replicaPresentationTime,
+                Vector3 spawnPosition = state.motion.TrySample(port.State.replicaPresentationTime,
                     out spawnX, out spawnY, out spawnZ) ? new Vector3(spawnX, spawnY, spawnZ) : state.position;
                 if (!SourceClock.Legacy && state.motion.Count > 0)
                 {
-                    state.clock.Align(SourceClock.InitialDisplayTime(projectilesState.replicaPresentationTime, Time.unscaledTime));
-                    state.clock.SampleTarget(ref state.motion, RemoteProjectileExtrapolationLimit,
+                    state.clock.Align(SourceClock.InitialDisplayTime(port.State.replicaPresentationTime, Time.unscaledTime));
+                    state.clock.SampleTarget(ref state.motion, Port.RemoteProjectileExtrapolationLimit,
                         state.velocity.x, state.velocity.y, out spawnX, out spawnY, out spawnZ);
                     spawnPosition = new Vector3(spawnX, spawnY, spawnZ);
                 }
@@ -682,7 +603,7 @@ namespace EtgMultiplayer
                 // set (decompiled/AIBulletBank.cs:327-333,341-352).  Replicas follow the
                 // same contract; plain Projectile keeps the #25 pool borrow unchanged.
                 bool deferredReplicaInit = corpse || PrefabNeedsDeferredReplicaInit(prefab);
-                spawningRemoteProjectileReplica++;
+                port.spawningRemoteProjectileReplica++;
                 try
                 {
                     go = SpawnManager.SpawnProjectile(prefab.gameObject, spawnPosition,
@@ -690,7 +611,7 @@ namespace EtgMultiplayer
                 }
                 finally
                 {
-                    spawningRemoteProjectileReplica--;
+                    port.spawningRemoteProjectileReplica--;
                 }
                 Projectile projectile = go != null ? go.GetComponent<Projectile>() : null;
                 if (projectile == null)
@@ -701,13 +622,13 @@ namespace EtgMultiplayer
                 // A re-issued object may still carry the previous network id's identity
                 // (mapping and reflection projection), so retire that before native
                 // consumers see it and the new shot keeps its own initialization contract.
-                ForgetReusedProjectileIdentity(projectile, state.id);
-                RestoreProjectileRange(projectile);
+                port.ForgetReusedProjectileIdentity(projectile, state.id);
+                port.RestoreProjectileRange(projectile);
                 // Raw instantiation skipped the pool prefix. Retire the old borrow before
                 // installing the new identity and destruction watcher, not inside Start.
-                if (deferredReplicaInit) NetworkProjectileReused(projectile);
-                CapturePooledVisualBaseline(projectile);
-                RememberBulletTemplate(state, prefab);
+                if (deferredReplicaInit) Port.NetworkProjectileReused(projectile);
+                port.CapturePooledVisualBaseline(projectile);
+                RememberBulletTemplate(port, state, prefab);
                 // Register before native initialization, so failure can retire the
                 // exact projection rather than leave an untracked dangerous object.
                 state.createdAt = Time.unscaledTime;
@@ -729,42 +650,42 @@ namespace EtgMultiplayer
                 if (staged)
                 {
                     // 准备期不进 live 映射（§22.1①）；反射投影延后到 commit（§19.3-R3）。
-                    projectilesState.preparedProjectiles[state.id] = state;
-                    projectilesState.preparedProjectileIds[projectile] = state.id;
+                    port.State.preparedProjectiles[state.id] = state;
+                    port.State.preparedProjectileIds[projectile] = state.id;
                 }
                 else
                 {
-                    projectilesState.remoteProjectiles[state.id] = state;
-                    projectilesState.remoteProjectileIds[projectile] = state.id;
-                    RememberClientReflectionProjection(projectile, state.id);
+                    port.State.remoteProjectiles[state.id] = state;
+                    port.State.remoteProjectileIds[projectile] = state.id;
+                    port.RememberClientReflectionProjection(projectile, state.id);
                 }
-                if (!corpse && IsTrapOwner(state.owner) && state.kind != RoomChallengeProjectileKind && state.kind != ForgeHammerProjectileKind)
+                if (!corpse && Port.IsTrapOwner(state.owner) && state.kind != Port.RoomChallengeProjectileKind && state.kind != Port.ForgeHammerProjectileKind)
                 {
                     // 陷阱家族复制体都计入 materialize 计数（[env-vis trap] 的 hostShots/replicaTotal
                     // 关系式保持成立）；但只有 bank 类（炮塔/LotJ/四柱）才更新炮塔 authority 窗口：
                     // 机关模块弹不是炮塔开火，不能把它的 fail-open 抑制门撑开（#73 D6 修订）。
-                    projectilesState.clientTrapReplicas++;
-                    if (TrapBulletKindOf(TrapBulletHash(state)) == TrapBulletKindModule)
-                        projectilesState.clientTrapModuleReplicas++;
+                    port.State.clientTrapReplicas++;
+                    if (port.TrapBulletKindOf(Port.TrapBulletHash(state)) == Port.TrapBulletKindModule)
+                        port.State.clientTrapModuleReplicas++;
                     else
-                        projectilesState.ObserveTrapAuthority();
+                        port.State.ObserveTrapAuthority();
                 }
                 if (!staged)
                 {
                     // 首显计时点在 commit（§19.4-6），prepare 阶段不记。
-                    if (state.receivedAt > 0f) PerfDangerSpawn((state.createdAt - state.receivedAt) * 1000.0);
-                    PerfRemoteProjectileSpawn();
+                    if (state.receivedAt > 0f) port.PerfDangerSpawn((state.createdAt - state.receivedAt) * 1000.0);
+                    port.PerfRemoteProjectileSpawn();
                 }
                 // F1: a dead owner provides neither an actor nor a rigidbody.
-                // The old code still read owner.actor.specRigidbody here and
+                // The old code still read port.EnemyActor(owner).specRigidbody here and
                 // threw after the object already existed.  Owner-independent
                 // initialisation keeps the network damage, collision flags and
                 // the removal path authoritative; only the owner links are
                 // absent, exactly like a natively ownerless projectile.
                 if (liveOwner)
                 {
-                    projectile.Owner = owner.actor;
-                    projectile.Shooter = owner.actor.specRigidbody;
+                    projectile.Owner = port.EnemyActor(owner);
+                    projectile.Shooter = port.EnemyActor(owner).specRigidbody;
                 }
                 else
                 {
@@ -773,7 +694,7 @@ namespace EtgMultiplayer
                 }
                 projectile.baseData.damage = state.damage;
                 projectile.damageTypes = state.damageTypes;
-                if (!deferredReplicaInit) ExtendReplicaRange(projectile, pendingSpawn: false);
+                if (!deferredReplicaInit) port.ExtendReplicaRange(projectile, pendingSpawn: false);
                 projectile.baseData.speed = nativeVelocity.magnitude;
                 projectile.collidesWithPlayer = (state.flags & 2) != 0;
                 if (corpse)
@@ -781,10 +702,10 @@ namespace EtgMultiplayer
                     projectile.sprite.SetSprite(corpseAtlas, state.spriteId);
                     projectile.shouldRotate = true;
                 }
-                else ApplyBelloProjectileOwner(state);
+                else port.ApplyBelloProjectileOwner(state);
                 projectile.collidesWithEnemies = false;
                 projectile.collidesWithProjectiles = false;
-                WatchProjectile(projectile);
+                port.WatchProjectile(projectile);
                 borrowed = projectile;
                 generation = unchecked(++state.replicaGeneration);
                 if (deferredReplicaInit)
@@ -795,54 +716,54 @@ namespace EtgMultiplayer
                     // (decompiled/AIBulletBank.cs:349-352).  Owner/Shooter/damage/collision
                     // were written above, so this is the first and only Start.
                     SeedReplicaSubclassState(state, projectile, spawnPosition, liveOwner);
-                    spawningRemoteProjectileReplica++;
+                    port.spawningRemoteProjectileReplica++;
                     try
                     {
-                        ExtendReplicaRange(projectile);
+                        port.ExtendReplicaRange(projectile);
                         projectile.OnSpawned();
                     }
                     finally
                     {
-                        spawningRemoteProjectileReplica--;
+                        port.spawningRemoteProjectileReplica--;
                     }
                 }
                 else
                 {
                     projectile.Start();
                 }
-                if (!ReplicaBorrowCurrent(state, spawnId, generation, projectile, staged)) return false;
+                if (!ReplicaBorrowCurrent(port, state, spawnId, generation, projectile, staged)) return false;
                 // OnSpawned skips Start for a disabled prefab (Projectile.cs:2869).
                 // A disabled object may instead have retired inside the callback.
                 if (deferredReplicaInit && !projectile.enabled)
                 {
                     projectile.Start();
-                    if (!ReplicaBorrowCurrent(state, spawnId, generation, projectile, staged)) return false;
+                    if (!ReplicaBorrowCurrent(port, state, spawnId, generation, projectile, staged)) return false;
                 }
-                if (auditNoReplicaProjectile) projectile.enabled = false;
-                if (auditNoReplicaRender)
+                if (Port.auditNoReplicaProjectile) projectile.enabled = false;
+                if (Port.auditNoReplicaRender)
                 {
-                    go.GetComponentsInChildren<Renderer>(true, projectilesState.scratchProjectileRenderers);
-                    for (int i = 0; i < projectilesState.scratchProjectileRenderers.Count; i++) projectilesState.scratchProjectileRenderers[i].enabled = false;
-                    projectilesState.scratchProjectileRenderers.Clear();
+                    go.GetComponentsInChildren<Renderer>(true, port.State.scratchProjectileRenderers);
+                    for (int i = 0; i < port.State.scratchProjectileRenderers.Count; i++) port.State.scratchProjectileRenderers[i].enabled = false;
+                    port.State.scratchProjectileRenderers.Clear();
                 }
-                if ((auditNoReplicaProjectile || auditNoReplicaAnimator || auditNoReplicaRender
-                    || auditNoReplicaRigidbody) && !auditLogged)
+                if ((Port.auditNoReplicaProjectile || Port.auditNoReplicaAnimator || Port.auditNoReplicaRender
+                    || Port.auditNoReplicaRigidbody) && !Port.auditLogged)
                 {
-                    auditLogged = true;
-                    LogBoth("REPLICA-AUDIT noProjectile=" + (auditNoReplicaProjectile ? 1 : 0)
-                        + " noAnimator=" + (auditNoReplicaAnimator ? 1 : 0)
-                        + " noRender=" + (auditNoReplicaRender ? 1 : 0)
-                        + " noRigidbody=" + (auditNoReplicaRigidbody ? 1 : 0) + " applied to a client replica");
+                    Port.auditLogged = true;
+                    port.LogBoth("REPLICA-AUDIT noProjectile=" + (Port.auditNoReplicaProjectile ? 1 : 0)
+                        + " noAnimator=" + (Port.auditNoReplicaAnimator ? 1 : 0)
+                        + " noRender=" + (Port.auditNoReplicaRender ? 1 : 0)
+                        + " noRigidbody=" + (Port.auditNoReplicaRigidbody ? 1 : 0) + " applied to a client replica");
                 }
                 // g179: record exactly the components this replica turns off, so the retire
                 // path can restore only those.  A component the prefab ships disabled is
                 // skipped and never listed, so a parked object keeps the shape it was
                 // borrowed in instead of having every disabled component switched on.
-                List<MonoBehaviour> disabled = BeginDisabledComponentTracking(projectile);
-                go.GetComponentsInChildren<MonoBehaviour>(true, projectilesState.scratchProjectileBehaviours);
-                for (int index = 0; index < projectilesState.scratchProjectileBehaviours.Count; index++)
+                List<MonoBehaviour> disabled = port.BeginDisabledComponentTracking(projectile);
+                go.GetComponentsInChildren<MonoBehaviour>(true, port.State.scratchProjectileBehaviours);
+                for (int index = 0; index < port.State.scratchProjectileBehaviours.Count; index++)
                 {
-                    MonoBehaviour behavior = projectilesState.scratchProjectileBehaviours[index];
+                    MonoBehaviour behavior = port.State.scratchProjectileBehaviours[index];
                     if (!(behavior is Projectile) && !(behavior is SpeculativeRigidbody)
                         && !(behavior is tk2dBaseSprite) && behavior.enabled)
                     {
@@ -850,84 +771,84 @@ namespace EtgMultiplayer
                         if (disabled != null) disabled.Add(behavior);
                     }
                 }
-                if (auditNoReplicaAnimator)
-                    for (int index = 0; index < projectilesState.scratchProjectileBehaviours.Count; index++)
-                        if (projectilesState.scratchProjectileBehaviours[index] is tk2dSpriteAnimator) projectilesState.scratchProjectileBehaviours[index].enabled = false;
-                projectilesState.scratchProjectileBehaviours.Clear();
-                if (!ReplicaBorrowCurrent(state, spawnId, generation, projectile, staged)) return false;
-                if (!staged) StartRemoteProjectilePresentation(projectile);
+                if (Port.auditNoReplicaAnimator)
+                    for (int index = 0; index < port.State.scratchProjectileBehaviours.Count; index++)
+                        if (port.State.scratchProjectileBehaviours[index] is tk2dSpriteAnimator) port.State.scratchProjectileBehaviours[index].enabled = false;
+                port.State.scratchProjectileBehaviours.Clear();
+                if (!ReplicaBorrowCurrent(port, state, spawnId, generation, projectile, staged)) return false;
+                if (!staged) StartRemoteProjectilePresentation(port, projectile);
                 if (staged)
                 {
                     // P2 pin：上面的 g179 组件禁用/跟踪块照常执行（tracked 列表留退役恢复）；
                     // 这里只做 F4 额外隐藏（renderer/collider/物理/projectile.enabled），跳过正常启用段。
-                    ApplyPreparedHide(state, projectile, go);
-                    return ReplicaBorrowCurrent(state, spawnId, generation, projectile, true);
+                    port.ApplyPreparedHide(state, projectile, go);
+                    return ReplicaBorrowCurrent(port, state, spawnId, generation, projectile, true);
                 }
                 int replicaIgnoreMask = CollisionMask.LayerToMask(
                     CollisionLayer.HighObstacle, CollisionLayer.LowObstacle, CollisionLayer.EnemyCollider, CollisionLayer.EnemyHitBox);
                 if (!projectile.collidesWithPlayer)
                     replicaIgnoreMask |= CollisionMask.LayerToMask(CollisionLayer.PlayerHitBox);
-                AddTrackedCollisionLayerIgnoreOverride(projectile, replicaIgnoreMask);
+                port.AddTrackedCollisionLayerIgnoreOverride(projectile, replicaIgnoreMask);
                 projectile.UpdateCollisionMask();
-                if (!ReplicaBorrowCurrent(state, spawnId, generation, projectile, false)) return false;
+                if (!ReplicaBorrowCurrent(port, state, spawnId, generation, projectile, false)) return false;
                 projectile.specRigidbody.enabled = true;
                 projectile.specRigidbody.CollideWithTileMap = false;
                 projectile.specRigidbody.Reinitialize();
                 // #13: O(1) reflection projection registration & immediate Tier-0 LeaseQuery prefetch.
-                RememberClientReflectionProjection(projectile, state.id);
-                ApplyProjectileVisual(state);
+                port.RememberClientReflectionProjection(projectile, state.id);
+                ApplyProjectileVisual(port, state);
                 if (projectile.IsReflectedBySword)
                 {
-                    PrefetchTier0Reflection(state, projectile);
-                    if (!ReplicaBorrowCurrent(state, spawnId, generation, projectile, false)) return false;
+                    port.PrefetchTier0Reflection(state, projectile);
+                    if (!ReplicaBorrowCurrent(port, state, spawnId, generation, projectile, false)) return false;
                 }
-                if (auditNoReplicaRigidbody)
+                if (Port.auditNoReplicaRigidbody)
                 {
                     projectile.specRigidbody.enabled = false;
-                    go.GetComponentsInChildren<Collider>(true, projectilesState.scratchProjectileColliders);
-                    for (int i = 0; i < projectilesState.scratchProjectileColliders.Count; i++) projectilesState.scratchProjectileColliders[i].enabled = false;
-                    projectilesState.scratchProjectileColliders.Clear();
+                    go.GetComponentsInChildren<Collider>(true, port.State.scratchProjectileColliders);
+                    for (int i = 0; i < port.State.scratchProjectileColliders.Count; i++) port.State.scratchProjectileColliders[i].enabled = false;
+                    port.State.scratchProjectileColliders.Clear();
                 }
-                projectile.specRigidbody.Velocity = visualOnlyReplicas ? Vector2.zero : initialVelocity;
+                projectile.specRigidbody.Velocity = Port.visualOnlyReplicas ? Vector2.zero : initialVelocity;
                 state.committedFrame = Time.frameCount;
-                if (visualOnlyReplicas)
+                if (Port.visualOnlyReplicas)
                 {
                     projectile.specRigidbody.enabled = false;
-                    projectilesState.scratchProjectileRigidbodies.Clear();
-                    go.GetComponentsInChildren<Rigidbody2D>(true, projectilesState.scratchProjectileRigidbodies);
-                    for (int i = 0; i < projectilesState.scratchProjectileRigidbodies.Count; i++)
-                        if (projectilesState.scratchProjectileRigidbodies[i] != null) projectilesState.scratchProjectileRigidbodies[i].simulated = false;
-                    projectilesState.scratchProjectileRigidbodies.Clear();
+                    port.State.scratchProjectileRigidbodies.Clear();
+                    go.GetComponentsInChildren<Rigidbody2D>(true, port.State.scratchProjectileRigidbodies);
+                    for (int i = 0; i < port.State.scratchProjectileRigidbodies.Count; i++)
+                        if (port.State.scratchProjectileRigidbodies[i] != null) port.State.scratchProjectileRigidbodies[i].simulated = false;
+                    port.State.scratchProjectileRigidbodies.Clear();
                     projectile.enabled = false;
                 }
                 return true;
             }
             catch (Exception e)
             {
-                projectilesState.projectileCreationFailures++;
+                port.State.projectileCreationFailures++;
                 if (!ReferenceEquals(borrowed, null)
-                    && !ReplicaBorrowCurrent(state, spawnId, generation, borrowed, staged)) return false;
-                RestoreProjectileRange(state.projectile);
-                LogBoth("Remote projectile " + state.id + " initialisation failed; destroying the half-created object: "
+                    && !ReplicaBorrowCurrent(port, state, spawnId, generation, borrowed, staged)) return false;
+                port.RestoreProjectileRange(state.projectile);
+                port.LogBoth("Remote projectile " + state.id + " initialisation failed; destroying the half-created object: "
                     + e.GetType().Name + " " + e.Message);
                 if (staged)
                 {
                     // prepare 失败：不写永久墓碑/不 QueueContact/不登记租约（§19.3-F4/F3）；
                     // F4 隐藏项先恢复，半初始化对象按既有"原生状态未知"口径销毁、不归还池。
-                    projectilesState.preparedProjectiles.Remove(state.id);
+                    port.State.preparedProjectiles.Remove(state.id);
                     if (!ReferenceEquals(state.projectile, null))
                     {
-                        projectilesState.preparedProjectileIds.Remove(state.projectile);
-                        ForgetPooledProjectileState(state.projectile);
+                        port.State.preparedProjectileIds.Remove(state.projectile);
+                        port.ForgetPooledProjectileState(state.projectile);
                     }
-                    AbandonPreparedHideState(state.id, state.projectile);
+                    port.AbandonPreparedHideState(state.id, state.projectile);
                     if (go != null) UnityEngine.Object.Destroy(go);
                     state.projectile = null;
-                    projectilesState.captureLedger.RecordPrepareFailure();
+                    port.State.captureLedger.RecordPrepareFailure();
                     return false;
                 }
                 NetworkProjectile current;
-                if (projectilesState.remoteProjectiles.TryGetValue(state.id, out current) && ReferenceEquals(current, state))
+                if (port.State.remoteProjectiles.TryGetValue(state.id, out current) && ReferenceEquals(current, state))
                 {
                     // A half-initialised object must never go back to the pool: its native
                     // state is unknown (Start already threw), so it is destroyed rather
@@ -935,11 +856,11 @@ namespace EtgMultiplayer
                     // deliberately bypasses the pool.
                     if (!ReferenceEquals(state.projectile, null))
                     {
-                        StopRemoteProjectilePresentation(state.projectile, false, 0);
-                        projectilesState.remoteProjectileIds.Remove(state.projectile);
-                        ForgetPooledProjectileState(state.projectile);
+                        StopRemoteProjectilePresentation(port, state.projectile, false, 0);
+                        port.State.remoteProjectileIds.Remove(state.projectile);
+                        port.ForgetPooledProjectileState(state.projectile);
                     }
-                    projectilesState.remoteProjectiles.Remove(state.id);
+                    port.State.remoteProjectiles.Remove(state.id);
                     if (!ReferenceEquals(state.projectile, null))
                         UnityEngine.Object.Destroy(state.projectile.gameObject);
                 }
@@ -949,8 +870,8 @@ namespace EtgMultiplayer
             finally
             {
                 double finished = (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
-                workGovernor.Exit(finished);
-                workGovernor.SettleProjectileCreate(finished - createStarted);
+                port.workGovernor.Exit(finished);
+                port.workGovernor.SettleProjectileCreate(finished - createStarted);
             }
         }
 
@@ -962,22 +883,22 @@ namespace EtgMultiplayer
         // such prefabs is `BulletScriptSettings.preventPooling` + a manual OnSpawned after
         // the owner exists (decompiled/AIBulletBank.cs:327-333,341-352); replicas reuse the
         // same predicate instead of inventing a second rule.
-        private static bool PrefabNeedsDeferredReplicaInit(Projectile prefab)
+        internal static bool PrefabNeedsDeferredReplicaInit(Projectile prefab)
         {
             if (prefab == null) return false;
             if (prefab.BulletScriptSettings != null && prefab.BulletScriptSettings.preventPooling) return true;
             return HasCustomStart(prefab.GetType());
         }
 
-        private static bool HasCustomStart(Type type)
+        internal static bool HasCustomStart(Type type)
         {
             if (type == null || type == typeof(Projectile)) return false;
             bool cached;
-            if (customStartTypes.TryGetValue(type, out cached)) return cached;
+            if (Port.customStartTypes.TryGetValue(type, out cached)) return cached;
             MethodInfo start = type.GetMethod("Start", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            customStartTypeReflections++;
+            Port.customStartTypeReflections++;
             bool custom = start != null && start.DeclaringType != typeof(Projectile);
-            customStartTypes[type] = custom;
+            Port.customStartTypes[type] = custom;
             return custom;
         }
 
@@ -989,7 +910,7 @@ namespace EtgMultiplayer
         // (decompiled/SpawnProjModifier.cs:304-308); the replica uses the same arithmetic so
         // the native Start takes the override branch and never touches a null owner.  Local
         // initial state only: no wire, no host path.
-        private static void SeedReplicaSubclassState(NetworkProjectile state, Projectile projectile,
+        internal static void SeedReplicaSubclassState(NetworkProjectile state, Projectile projectile,
             Vector3 spawnPosition, bool liveOwner)
         {
             if (liveOwner || projectile == null || state == null) return;
@@ -1000,7 +921,7 @@ namespace EtgMultiplayer
                 new Vector2(spawnPosition.x + aim.x * 10f, spawnPosition.y + aim.y * 10f);
         }
 
-        private static bool EqualLoopCollider(tk2dSpriteDefinition a, tk2dSpriteDefinition b)
+        internal static bool EqualLoopCollider(tk2dSpriteDefinition a, tk2dSpriteDefinition b)
         {
             if (a.colliderType != b.colliderType ||
                 a.colliderSmoothSphereCollisions != b.colliderSmoothSphereCollisions) return false;
@@ -1013,63 +934,34 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static LoopFrames ClassifyLoop(tk2dSpriteAnimationClip clip)
+        internal static bool ClassifyLoop(tk2dSpriteAnimationClip clip, Dictionary<int, int> indices, out tk2dSpriteCollectionData collection)
         {
+            collection = null;
             if (clip == null || clip.wrapMode != tk2dSpriteAnimationClip.WrapMode.Loop ||
                 !(clip.fps > 0f) || float.IsInfinity(clip.fps) ||
-                clip.frames == null || clip.frames.Length < 2) return null;
-            LoopFrames result = new LoopFrames();
+                clip.frames == null || clip.frames.Length < 2) return false;
             tk2dSpriteDefinition first = null;
             for (int i = 0; i < clip.frames.Length; ++i)
             {
                 var f = clip.frames[i];
                 if (f == null || f.triggerEvent || !string.IsNullOrEmpty(f.eventAudio) ||
-                    !string.IsNullOrEmpty(f.eventVfx) || f.spriteCollection == null) return null;
-                if (i == 0) result.collection = f.spriteCollection;
-                if (result.collection != f.spriteCollection) return null;
-                var defs = result.collection.spriteDefinitions;
+                    !string.IsNullOrEmpty(f.eventVfx) || f.spriteCollection == null) return false;
+                if (i == 0) collection = f.spriteCollection;
+                if (collection != f.spriteCollection) return false;
+                var defs = collection.spriteDefinitions;
                 if (defs == null || f.spriteId < 0 || f.spriteId >= defs.Length ||
-                    f.spriteId > ushort.MaxValue || defs[f.spriteId] == null) return null;
+                    f.spriteId > ushort.MaxValue || defs[f.spriteId] == null) return false;
                 if (i == 0) first = defs[f.spriteId];
                 // Require invariant colliders even for bodies that rotate their colliders.
-                else if (!EqualLoopCollider(first, defs[f.spriteId])) return null;
+                else if (!EqualLoopCollider(first, defs[f.spriteId])) return false;
                 // Require unique spriteId per frame so every authoritative spriteId maps to an unambiguous phase index.
-                if (result.indices.ContainsKey(f.spriteId)) return null;
-                result.indices.Add(f.spriteId, i);
+                if (indices.ContainsKey(f.spriteId)) return false;
+                indices.Add(f.spriteId, i);
             }
-            return result;
+            return true;
         }
 
-        internal sealed partial class NetworkProjectile
-        {
-            // Lazy once per borrow, reset at both host and replica assignment.
-            internal bool? loopBlocked;
-
-            // ResetForPool clears the active references. Retain only the numeric
-            // storage, initialized lazily and fully overwritten on every reuse.
-            private RemoteProjectileCollision impactScratch;
-            private RemoteProjectileExplosion explosionScratch;
-
-            internal void SetTerminalImpact(Vector2 contact, Vector2 normal)
-            {
-                if (impactScratch == null) impactScratch = new RemoteProjectileCollision();
-                impactScratch.x = contact.x;
-                impactScratch.y = contact.y;
-                impactScratch.normalX = normal.x;
-                impactScratch.normalY = normal.y;
-                terminalCollision = impactScratch;
-            }
-
-            internal void SetTerminalExplosion(Vector2 position, Vector2 sourceNormal)
-            {
-                if (explosionScratch == null) explosionScratch = new RemoteProjectileExplosion();
-                explosionScratch.position = position;
-                explosionScratch.sourceNormal = sourceNormal;
-                terminalExplosion = explosionScratch;
-            }
-        }
-
-        private static tk2dSpriteAnimationClip FindLoop(NetworkProjectile state, int id, bool host, out int index)
+        internal static tk2dSpriteAnimationClip FindLoop(NetworkProjectile state, int id, bool host, out int index)
         {
             index = 0;
             Projectile p = state.projectile;
@@ -1083,62 +975,54 @@ namespace EtgMultiplayer
             if (defaultClip == null) return null;
             if (host && (!animator.enabled || !animator.Playing || animator.CurrentClip != defaultClip || sprite.spriteId != id)) return null;
             var clip = defaultClip;
-            LoopFrames frames;
-            if (!loopCache.TryGetValue(clip, out frames))
-            {
-                if (loopCache.Count >= 512) return null;
-                frames = ClassifyLoop(clip);
-                loopCache.Add(clip, frames);
-            }
-            if (frames == null || frames.collection != sprite.Collection || !frames.indices.TryGetValue(id, out index))
-                return null;
+            if (!Port.TryResolveLoopFrame(clip, sprite.Collection, id, out index)) return null;
             if (!state.loopBlocked.HasValue)
                 state.loopBlocked = p.GetComponent("ChallengeFriendlyFire") != null || p.GetComponent("CoopPastDuel") != null;
             return state.loopBlocked.Value ? null : clip;
         }
 
-        private static tk2dSpriteAnimationClip HostLoop(NetworkProjectile state)
+        internal static tk2dSpriteAnimationClip HostLoop(NetworkProjectile state)
         {
             int index;
             return FindLoop(state, state.spriteId, true, out index);
         }
 
-        private static bool LoopSpriteDirty(NetworkProjectile state, bool drift, float now)
+        internal static bool LoopSpriteDirty(NetworkProjectile state, bool drift, float now)
         {
             var clip = HostLoop(state);
             if (clip != state.hostLoopAnchor) return true;
             if (state.spriteId == state.hostAnchorSpriteId) return false;
-            if (clip == null || drift || !loopCache[clip].indices.ContainsKey(state.hostAnchorSpriteId)) return true;
-            if (!state.hostConfirmSend && now < state.hostKeepaliveAt) ++hostLoopAnimSuppressedResends;
+            if (clip == null || drift || !Port.LoopHasFrame(clip, state.hostAnchorSpriteId)) return true;
+            if (!state.hostConfirmSend && now < state.hostKeepaliveAt) ++Port.hostLoopAnimSuppressedResends;
             return false;
         }
 
-        private static void AcceptLoopSnapshot(NetworkProjectile state, ushort spriteId)
+        internal static void AcceptLoopSnapshot(NetworkProjectile state, ushort spriteId)
         {
             var p = state.projectile;
             // Pending records need the requested frame for atlas resolution. For
             // live replicas validate before changing either the anchor or tk2d.
-            if (state.kind == CorpseProjectileKind && p != null
-                && (p.sprite == null || !MatchesCorpseSprite(p.sprite.Collection, TrapBulletHash(state), spriteId))) return;
+            if (state.kind == Port.CorpseProjectileKind && p != null
+                && (p.sprite == null || !Port.MatchesCorpseSprite(p.sprite.Collection, Port.TrapBulletHash(state), spriteId))) return;
             state.loopAnimElapsed = 0f;
             if (state.spriteId != spriteId) state.clientLoopClip = null;
             state.spriteId = spriteId;
             if (p != null && p.sprite != null && p.sprite.Collection != null)
             {
-                if (state.kind == CorpseProjectileKind)
+                if (state.kind == Port.CorpseProjectileKind)
                     p.sprite.spriteId = spriteId;
                 else if (p.sprite.Collection.spriteDefinitions != null && spriteId < p.sprite.Collection.spriteDefinitions.Length)
                     p.sprite.spriteId = spriteId;
             }
         }
 
-        private static void ApplyLoopSprite(NetworkProjectile state, float dt)
+        internal static void ApplyLoopSprite(NetworkProjectile state, float dt)
         {
             var p = state.projectile;
-            if (state.kind == CorpseProjectileKind)
+            if (state.kind == Port.CorpseProjectileKind)
             {
                 if (p != null && p.sprite != null && p.sprite.spriteId != state.spriteId
-                    && MatchesCorpseSprite(p.sprite.Collection, TrapBulletHash(state), state.spriteId))
+                    && Port.MatchesCorpseSprite(p.sprite.Collection, Port.TrapBulletHash(state), state.spriteId))
                     p.sprite.spriteId = state.spriteId;
                 return;
             }
@@ -1158,7 +1042,7 @@ namespace EtgMultiplayer
         }
         // End loop visuals.
 
-        private void ApplyProjectilePlayerCollision(NetworkProjectile state, Projectile projectile)
+        internal void ApplyProjectilePlayerCollision(Port port, NetworkProjectile state, Projectile projectile)
         {
             bool predicting = state.reflectionPrediction.Predicting;
             bool collides = !predicting && (state.flags & 2) != 0;
@@ -1166,12 +1050,12 @@ namespace EtgMultiplayer
             projectile.collidesWithPlayer = collides;
             // Pool-lifetime ignores must never be installed for a temporary prediction.
             if (!collides && !predicting)
-                AddTrackedCollisionLayerIgnoreOverride(projectile,
+                port.AddTrackedCollisionLayerIgnoreOverride(projectile,
                     CollisionMask.LayerToMask(CollisionLayer.PlayerHitBox));
             projectile.UpdateCollisionMask();
         }
 
-        private void ApplyProjectileVisual(NetworkProjectile state, float loopDelta = 0f)
+        internal void ApplyProjectileVisual(Port port, NetworkProjectile state, float loopDelta = 0f)
         {
             Projectile projectile = state.projectile;
             if (projectile == null) return;
@@ -1189,10 +1073,10 @@ namespace EtgMultiplayer
                 projectile.damageTypes = state.damageTypes;
                 state.appliedDamageTypes = state.damageTypes;
             }
-            ApplyProjectilePlayerCollision(state, projectile);
-            if (state.reflection != null) ApplyProjectileReflectionComponents(state);
-            ApplyMeduziProjectileVisual(state.id, projectile);
-            if (hosting) CaptureMeduziProjectileVisual(state.id, projectile);
+            ApplyProjectilePlayerCollision(port, state, projectile);
+            if (state.reflection != null) port.ApplyProjectileReflectionComponents(state);
+            port.ApplyMeduziProjectileVisual(state.id, projectile);
+            if (port.hosting) port.CaptureMeduziProjectileVisual(state.id, projectile);
             if ((state.flags & 0x10) != 0)
             {
                 ProjectileTrailRendererController trailController = projectile.TrailRendererController;
@@ -1254,15 +1138,15 @@ namespace EtgMultiplayer
             state.visualPrimed = true;
         }
 
-        private void HandleProjectileRemove(byte[] packet)
+        internal void HandleProjectileRemove(Port port, byte[] packet)
         {
             if (packet[6] == 1 && (packet.Length == 28 || packet.Length == 44))
             {
                 uint id = BitConverter.ToUInt32(packet, 8);
                 NetworkProjectile state;
-                if (!projectilesState.remoteProjectiles.TryGetValue(id, out state)
-                    && !projectilesState.pendingProjectiles.TryGetValue(id, out state)
-                    && !projectilesState.preparedProjectiles.TryGetValue(id, out state)) state = null;
+                if (!port.State.remoteProjectiles.TryGetValue(id, out state)
+                    && !port.State.pendingProjectiles.TryGetValue(id, out state)
+                    && !port.State.preparedProjectiles.TryGetValue(id, out state)) state = null;
                 if (state != null && (packet[7] & 56) != 0)
                 {
                     state.SetTerminalImpact(
@@ -1277,46 +1161,46 @@ namespace EtgMultiplayer
                 }
             }
             for (int i = 0; i < packet[6]; i++)
-                DestroyRemoteProjectile(BitConverter.ToUInt32(packet, 8 + i * 4), true, packet[7]);
+                DestroyRemoteProjectile(port, BitConverter.ToUInt32(packet, 8 + i * 4), true, packet[7]);
         }
 
-        private void DestroyRemoteProjectile(uint id, bool tombstone, byte terminalEffects = 0)
+        internal void DestroyRemoteProjectile(Port port, uint id, bool tombstone, byte terminalEffects = 0)
         {
             NetworkProjectile state;
             NetworkProjectile pending = null;
             NetworkProjectile prepared = null;
-            bool known = projectilesState.remoteProjectiles.TryGetValue(id, out state)
-                || projectilesState.pendingProjectiles.TryGetValue(id, out pending)
-                || projectilesState.preparedProjectiles.TryGetValue(id, out prepared);
+            bool known = port.State.remoteProjectiles.TryGetValue(id, out state)
+                || port.State.pendingProjectiles.TryGetValue(id, out pending)
+                || port.State.preparedProjectiles.TryGetValue(id, out prepared);
             if (tombstone)
             {
                 // #920：可靠 remove 是生命周期终点，未知 id 也入墓碑；已结束短命弹不再危险补首显。
                 // 保留已有纯终点效果/投影退休路径，不恢复权威活体；集合沿用楼层/会话清理。
-                projectilesState.removedProjectileIds.Add(id);
-                if (!known) projectilesState.RecordUnknownRemoval();
+                port.State.removedProjectileIds.Add(id);
+                if (!known) port.State.RecordUnknownRemoval();
                 if (pending != null && pending.birthGroupKey != 0u)
-                    projectilesState.birthGroupLedger.NoteReleased(pending.birthGroupKey, id, Time.unscaledTime);
+                    port.State.birthGroupLedger.NoteReleased(pending.birthGroupKey, id, Time.unscaledTime);
                 else if (prepared != null)
                 {
-                    projectilesState.birthGroupLedger.NoteCommitTombstoned(prepared.birthGroupKey, id, Time.unscaledTime);
-                    ReplayPreparedRemoteProjectileTerminal(id, prepared, terminalEffects);
-                    AbandonPreparedProjectile(prepared, false);
+                    port.State.birthGroupLedger.NoteCommitTombstoned(prepared.birthGroupKey, id, Time.unscaledTime);
+                    ReplayPreparedRemoteProjectileTerminal(port, id, prepared, terminalEffects);
+                    port.AbandonPreparedProjectile(prepared, false);
                 }
             }
-            RetireMineFlayerTrail(id);
-            ForgetMeduziProjectileVisual(id);
-            projectilesState.pendingProjectiles.Remove(id);
-            if (!known || !projectilesState.remoteProjectiles.TryGetValue(id, out state))
+            port.RetireMineFlayerTrail(id);
+            port.ForgetMeduziProjectileVisual(id);
+            port.State.pendingProjectiles.Remove(id);
+            if (!known || !port.State.remoteProjectiles.TryGetValue(id, out state))
             {
-                ReturnClientNetworkProjectile(pending);
+                ReturnClientNetworkProjectile(port, pending);
                 return;
             }
-            if (state.createdAt > 0f) PerfDangerTerminal((Time.unscaledTime - state.createdAt) * 1000.0);
+            if (state.createdAt > 0f) port.PerfDangerTerminal((Time.unscaledTime - state.createdAt) * 1000.0);
             // Retire the reflection identity while the mapping is still readable:
             // the host did tell us about this projectile, so it must remain a
             // retired projection instead of becoming locally authoritative.
-            RememberClientReflectionProjection(state.projectile, id);
-            if (!ReferenceEquals(state.projectile, null)) projectilesState.remoteProjectileIds.Remove(state.projectile);
+            port.RememberClientReflectionProjection(state.projectile, id);
+            if (!ReferenceEquals(state.projectile, null)) port.State.remoteProjectileIds.Remove(state.projectile);
             // Issue #25 / g178: hand the object back to the engine pool instead of
             // destroying it.  SpawnManager.Despawn broadcasts OnDespawned (so the native
             // Projectile.OnDespawned -> Cleanup runs and the object is deactivated and
@@ -1326,70 +1210,70 @@ namespace EtgMultiplayer
             // is parked, so the pool only ever holds a clean object and the next borrow
             // starts from the prefab's own state rather than the previous shot's.
             if (state.reflectionPrediction.Active)
-                AbortClientReflectionPrediction(state, "destroyed");
+                port.AbortClientReflectionPrediction(state, "destroyed");
             Projectile retired = state.projectile;
             if (retired != null)
             {
                 retired.LastReflectedSlashId = 0;
                 retired.IsReflectedBySword = false;
-                if (projectilesState.cachedOnNetworkProjectileDestroyed != null)
-                    retired.OnDestruction -= projectilesState.cachedOnNetworkProjectileDestroyed;
-                projectilesState.watchedProjectiles.Remove(retired);
+                if (port.State.cachedOnNetworkProjectileDestroyed != null)
+                    retired.OnDestruction -= port.State.cachedOnNetworkProjectileDestroyed;
+                port.State.watchedProjectiles.Remove(retired);
             }
             DrawSmoothing.Clear(retired);
-            StopRemoteProjectilePresentation(retired, tombstone, terminalEffects);
-            RestoreProjectileRange(retired);
-            RestoreReusedComponentState(retired);
-            if (retired != null && !TryReturnProjectileToPool(retired))
+            StopRemoteProjectilePresentation(port, retired, tombstone, terminalEffects);
+            port.RestoreProjectileRange(retired);
+            port.RestoreReusedComponentState(retired);
+            if (retired != null && !port.TryReturnProjectileToPool(retired))
                 UnityEngine.Object.Destroy(retired.gameObject);
-            projectilesState.remoteProjectiles.Remove(id);
-            ReturnClientNetworkProjectile(state);
+            port.State.remoteProjectiles.Remove(id);
+            ReturnClientNetworkProjectile(port, state);
         }
 
         // #70: bounded "removal before create" markers. The capacity + 2s deadline keep a long
         // session from growing the set; a recovered id is removed immediately, and a stale marker is
         // pruned lazily so it can never suppress an unrelated later create.
-        private void RememberLateCreateProjectile(uint id)
+        internal void RememberLateCreateProjectile(Port port, uint id)
         {
-            projectilesState.RecordUnknownRemoval();
-            PruneLateCreateProjectiles();
+            port.State.RecordUnknownRemoval();
+            PruneLateCreateProjectiles(port);
             float existing;
-            if (projectilesState.lateCreateProjectileIds.TryGetValue(id, out existing))
+            if (port.State.lateCreateProjectileIds.TryGetValue(id, out existing))
             {
                 // #70 momus-70b: a repeated unknown remove for the same id only refreshes the deadline;
                 // re-enqueueing it would break the queue's deadline order and leave duplicate entries.
-                projectilesState.lateCreateProjectileIds[id] = Time.unscaledTime + LateCreateProjectileSeconds;
+                port.State.lateCreateProjectileIds[id] = Time.unscaledTime + Port.LateCreateProjectileSeconds;
                 return;
             }
             // Strict capacity: dequeue until one entry really leaves the map, so stale/duplicate queue
-            // entries can never let the set grow past LateCreateProjectileCapacity.
-            while (projectilesState.lateCreateProjectileIds.Count >= LateCreateProjectileCapacity
-                && projectilesState.lateCreateProjectileOrder.Count > 0)
+            // entries can never let the set grow past Port.LateCreateProjectileCapacity.
+            while (port.State.lateCreateProjectileIds.Count >= Port.LateCreateProjectileCapacity
+                && port.State.lateCreateProjectileOrder.Count > 0)
             {
-                uint oldest = projectilesState.lateCreateProjectileOrder.Dequeue();
-                if (projectilesState.lateCreateProjectileIds.Remove(oldest)) projectilesState.RecordLateCreateExpiry();
+                uint oldest = port.State.lateCreateProjectileOrder.Dequeue();
+                if (port.State.lateCreateProjectileIds.Remove(oldest)) port.State.RecordLateCreateExpiry();
             }
-            projectilesState.lateCreateProjectileIds[id] = Time.unscaledTime + LateCreateProjectileSeconds;
-            projectilesState.lateCreateProjectileOrder.Enqueue(id);
+            port.State.lateCreateProjectileIds[id] = Time.unscaledTime + Port.LateCreateProjectileSeconds;
+            port.State.lateCreateProjectileOrder.Enqueue(id);
         }
 
-        private void PruneLateCreateProjectiles()
+        internal void PruneLateCreateProjectiles(Port port)
         {
-            if (projectilesState.lateCreateProjectileOrder.Count == 0) return;
+            if (port.State.lateCreateProjectileOrder.Count == 0) return;
             float now = Time.unscaledTime;
-            while (projectilesState.lateCreateProjectileOrder.Count > 0)
+            while (port.State.lateCreateProjectileOrder.Count > 0)
             {
-                uint head = projectilesState.lateCreateProjectileOrder.Peek();
+                uint head = port.State.lateCreateProjectileOrder.Peek();
                 float deadline;
-                if (!projectilesState.lateCreateProjectileIds.TryGetValue(head, out deadline))
+                if (!port.State.lateCreateProjectileIds.TryGetValue(head, out deadline))
                 {
-                    projectilesState.lateCreateProjectileOrder.Dequeue();
+                    port.State.lateCreateProjectileOrder.Dequeue();
                     continue;
                 }
                 if (deadline > now) break;
-                projectilesState.lateCreateProjectileOrder.Dequeue();
-                projectilesState.lateCreateProjectileIds.Remove(head);
-                projectilesState.RecordLateCreateExpiry();
+                port.State.lateCreateProjectileOrder.Dequeue();
+                port.State.lateCreateProjectileIds.Remove(head);
+                port.State.RecordLateCreateExpiry();
             }
         }
 
@@ -1397,25 +1281,26 @@ namespace EtgMultiplayer
         // call bridge every other mod-side counter uses (only called when evidence is written).
         internal static string ProjectileTombstoneCounters()
         {
-            EtgMultiplayerPlugin inst = Instance;
+            EtgMultiplayerPlugin inst = EtgMultiplayerPlugin.Instance;
             if (inst == null) return null;
-            return "tombstoneSkips=" + inst.projectilesState.captureLedger.TombstoneSkips
-                + ";createTombstoneSkips=" + inst.projectilesState.projectileCreateTombstoneSkips
-                + ";unknownRemovals=" + inst.projectilesState.projectileUnknownRemovals
-                + ";lateCreateAttempted=" + inst.projectilesState.captureLedger.LateCreateAttempts
-                + ";lateCreateRecovered=" + inst.projectilesState.projectileLateCreateRecovered
-                + ";lateCreateExpired=" + inst.projectilesState.projectileLateCreateExpired
-                + ";lateCreatePending=" + inst.projectilesState.lateCreateProjectileIds.Count;
+            var projectilesState = new Port(inst).State;
+            return "tombstoneSkips=" + projectilesState.captureLedger.TombstoneSkips
+                + ";createTombstoneSkips=" + projectilesState.projectileCreateTombstoneSkips
+                + ";unknownRemovals=" + projectilesState.projectileUnknownRemovals
+                + ";lateCreateAttempted=" + projectilesState.captureLedger.LateCreateAttempts
+                + ";lateCreateRecovered=" + projectilesState.projectileLateCreateRecovered
+                + ";lateCreateExpired=" + projectilesState.projectileLateCreateExpired
+                + ";lateCreatePending=" + projectilesState.lateCreateProjectileIds.Count;
         }
 
-        private void RememberBulletTemplate(NetworkProjectile state, Projectile prefab)
+        internal void RememberBulletTemplate(Port port, NetworkProjectile state, Projectile prefab)
         {
-            NoteRemoteProjectile(state, prefab);
+            port.NoteRemoteProjectile(state, prefab);
             if (prefab == null) return;
             ProjectileResourceKey key;
-            if (!ResolveResourceKey(state, out key)) return;
-            if (projectilesState.enemyBulletTemplates.Count >= EnemyBulletTemplateCapacity
-                && !projectilesState.enemyBulletTemplates.ContainsKey(key))
+            if (!ResolveResourceKey(port, state, out key)) return;
+            if (port.State.enemyBulletTemplates.Count >= Port.EnemyBulletTemplateCapacity
+                && !port.State.enemyBulletTemplates.ContainsKey(key))
             {
                 // Bounded, but never by deleting half the table (plan 8.2 step 5):
                 // templates a live or pending projectile still needs are pinned, and
@@ -1423,39 +1308,39 @@ namespace EtgMultiplayer
                 // derived from the authoritative live/pending maps (R5 8.2.5), so the
                 // reference counts can never drift or go negative.
                 int liveRefs, pendingRefs;
-                HashSet<ProjectileResourceKey> pinned = ReferencedResourceKeys(out liveRefs, out pendingRefs);
-                if (projectilesState.evictionKeys == null)
+                HashSet<ProjectileResourceKey> pinned = ReferencedResourceKeys(port, out liveRefs, out pendingRefs);
+                if (port.State.evictionKeys == null)
                 {
-                    projectilesState.evictionKeys = new ProjectileResourceKey[EnemyBulletTemplateCapacity];
-                    projectilesState.evictionUse = new float[EnemyBulletTemplateCapacity];
-                    projectilesState.evictionRefs = new int[EnemyBulletTemplateCapacity];
+                    port.State.evictionKeys = new ProjectileResourceKey[Port.EnemyBulletTemplateCapacity];
+                    port.State.evictionUse = new float[Port.EnemyBulletTemplateCapacity];
+                    port.State.evictionRefs = new int[Port.EnemyBulletTemplateCapacity];
                 }
                 int index = 0;
-                foreach (KeyValuePair<ProjectileResourceKey, Projectile> entry in projectilesState.enemyBulletTemplates)
+                foreach (KeyValuePair<ProjectileResourceKey, Projectile> entry in port.State.enemyBulletTemplates)
                 {
                     float used;
-                    if (!projectilesState.enemyBulletTemplateUse.TryGetValue(entry.Key, out used)) used = -1f;
-                    projectilesState.evictionKeys[index] = entry.Key;
-                    projectilesState.evictionUse[index] = used;
-                    projectilesState.evictionRefs[index++] = pinned.Contains(entry.Key) ? 1 : 0;
+                    if (!port.State.enemyBulletTemplateUse.TryGetValue(entry.Key, out used)) used = -1f;
+                    port.State.evictionKeys[index] = entry.Key;
+                    port.State.evictionUse[index] = used;
+                    port.State.evictionRefs[index++] = pinned.Contains(entry.Key) ? 1 : 0;
                 }
-                int victim = ProjectileTemplateCachePolicy.SelectVictim(projectilesState.evictionKeys, projectilesState.evictionUse, projectilesState.evictionRefs);
+                int victim = ProjectileTemplateCachePolicy.SelectVictim(port.State.evictionKeys, port.State.evictionUse, port.State.evictionRefs);
                 if (victim < 0)
                 {
                     // The caller already resolved this spawn. Skip caching it, not the spawn.
-                    projectilesState.enemyBulletTemplatePinned++;
+                    port.State.enemyBulletTemplatePinned++;
                     return;
                 }
-                ProjectileResourceKey evicted = projectilesState.evictionKeys[victim];
-                projectilesState.enemyBulletTemplates.Remove(evicted);
-                projectilesState.enemyBulletTemplateUse.Remove(evicted);
-                projectilesState.enemyBulletTemplateEvictions++;
+                ProjectileResourceKey evicted = port.State.evictionKeys[victim];
+                port.State.enemyBulletTemplates.Remove(evicted);
+                port.State.enemyBulletTemplateUse.Remove(evicted);
+                port.State.enemyBulletTemplateEvictions++;
             }
-            projectilesState.enemyBulletTemplates[key] = prefab;
-            projectilesState.enemyBulletTemplateUse[key] = Time.unscaledTime;
+            port.State.enemyBulletTemplates[key] = prefab;
+            port.State.enemyBulletTemplateUse[key] = Time.unscaledTime;
             ProjectileResourceKey indexed;
-            if (projectilesState.ownerResourceKeys.TryGetValue(state.owner, out indexed) && indexed.Equals(key))
-                projectilesState.ownerResourceKeys[state.owner] = key;
+            if (port.State.ownerResourceKeys.TryGetValue(state.owner, out indexed) && indexed.Equals(key))
+                port.State.ownerResourceKeys[state.owner] = key;
             // Telemetry is *not* refreshed here: at this point the state is not yet
             // in remoteProjectiles and the caller has not removed it from
             // pendingProjectiles, so a refresh would publish a half-registered
@@ -1468,36 +1353,36 @@ namespace EtgMultiplayer
         // and pending references that pin them, and how many owners share them.
         // Not called per frame in Update (#1507); observation fixtures invoke it
         // reflectively on demand before asserting these counters.
-        private void RefreshResourceTelemetry()
+        internal void RefreshResourceTelemetry(Port port)
         {
             int liveRefs, pendingRefs;
-            ReferencedResourceKeys(out liveRefs, out pendingRefs);
-            projectilesState.SampleTemplates(liveRefs, pendingRefs);
-            projectilesState.SampleOwnerIndex();
+            ReferencedResourceKeys(port, out liveRefs, out pendingRefs);
+            port.State.SampleTemplates(liveRefs, pendingRefs);
+            port.State.SampleOwnerIndex();
         }
 
         // R5 (8.2.5): pinning comes from the maps that own the objects, keyed by
         // resource, so two identical owners pin the same entry once.
-        private HashSet<ProjectileResourceKey> ReferencedResourceKeys(out int liveRefs, out int pendingRefs)
+        internal HashSet<ProjectileResourceKey> ReferencedResourceKeys(Port port, out int liveRefs, out int pendingRefs)
         {
-            projectilesState.scratchReferencedResources.Clear();
+            port.State.scratchReferencedResources.Clear();
             liveRefs = 0;
             pendingRefs = 0;
-            foreach (KeyValuePair<uint, NetworkProjectile> entry in projectilesState.remoteProjectiles)
+            foreach (KeyValuePair<uint, NetworkProjectile> entry in port.State.remoteProjectiles)
             {
                 ProjectileResourceKey key;
-                if (!ResolveResourceKey(entry.Value, out key) || !projectilesState.enemyBulletTemplates.ContainsKey(key)) continue;
-                projectilesState.scratchReferencedResources.Add(key);
+                if (!ResolveResourceKey(port, entry.Value, out key) || !port.State.enemyBulletTemplates.ContainsKey(key)) continue;
+                port.State.scratchReferencedResources.Add(key);
                 liveRefs++;
             }
-            foreach (KeyValuePair<uint, NetworkProjectile> entry in projectilesState.pendingProjectiles)
+            foreach (KeyValuePair<uint, NetworkProjectile> entry in port.State.pendingProjectiles)
             {
                 ProjectileResourceKey key;
-                if (!ResolveResourceKey(entry.Value, out key) || !projectilesState.enemyBulletTemplates.ContainsKey(key)) continue;
-                projectilesState.scratchReferencedResources.Add(key);
+                if (!ResolveResourceKey(port, entry.Value, out key) || !port.State.enemyBulletTemplates.ContainsKey(key)) continue;
+                port.State.scratchReferencedResources.Add(key);
                 pendingRefs++;
             }
-            return projectilesState.scratchReferencedResources;
+            return port.State.scratchReferencedResources;
         }
 
         private const int RemoteProjectilePresentationPoolCap = 256;
@@ -1509,9 +1394,9 @@ namespace EtgMultiplayer
         private readonly Dictionary<Projectile, uint> remoteProjectilePresentationIds =
             new Dictionary<Projectile, uint>();
 
-        private void StartRemoteProjectilePresentation(Projectile projectile)
+        internal void StartRemoteProjectilePresentation(Port port, Projectile projectile)
         {
-            if (!IsClient || projectile == null || remoteProjectilePresentation.ContainsKey(projectile)) return;
+            if (!port.IsClient || projectile == null || remoteProjectilePresentation.ContainsKey(projectile)) return;
             ReplicaProjectileTrailPresentation.RemoteProjectilePresentation view = remoteProjectilePresentationPool.Count > 0
                 ? remoteProjectilePresentationPool.Pop()
                 : new ReplicaProjectileTrailPresentation.RemoteProjectilePresentation();
@@ -1520,29 +1405,29 @@ namespace EtgMultiplayer
             ReplicaProjectileTrailPresentation.Collect(projectile, view);
             remoteProjectilePresentation.Add(projectile, view);
             uint id;
-            if (projectilesState.remoteProjectileIds.TryGetValue(projectile, out id)) remoteProjectilePresentationIds[projectile] = id;
+            if (port.State.remoteProjectileIds.TryGetValue(projectile, out id)) remoteProjectilePresentationIds[projectile] = id;
             ReplicaProjectileTrailPresentation.StartTrails(projectile, view);
         }
 
-        private void TickRemoteProjectilePresentation(Projectile projectile, float delta)
+        internal void TickRemoteProjectilePresentation(Port port, Projectile projectile, float delta)
         {
             ReplicaProjectileTrailPresentation.RemoteProjectilePresentation view;
             if (projectile == null || !remoteProjectilePresentation.TryGetValue(projectile, out view)) return;
-            if (!IsClient || !sessionStarted || !object.ReferenceEquals(view.projectile, projectile))
+            if (!port.IsClient || !port.sessionStarted || !object.ReferenceEquals(view.projectile, projectile))
             {
-                StopRemoteProjectilePresentation(projectile, false, 0);
+                StopRemoteProjectilePresentation(port, projectile, false, 0);
                 return;
             }
             ReplicaProjectileTrailPresentation.TickTrails(view);
         }
 
-        private void StopRemoteProjectilePresentation(Projectile projectile, bool terminal, byte effects,
+        internal void StopRemoteProjectilePresentation(Port port, Projectile projectile, bool terminal, byte effects,
             bool nativeDestruction = false)
         {
             ReplicaProjectileTrailPresentation.RemoteProjectilePresentation view;
             if (projectile == null || !remoteProjectilePresentation.TryGetValue(projectile, out view)) return;
             // Replay needs the id and terminal geometry before their lifecycle entries retire.
-            if (terminal && IsClient) ReplayRemoteProjectileTerminal(projectile, effects);
+            if (terminal && port.IsClient) ReplayRemoteProjectileTerminal(port, projectile, effects);
             remoteProjectilePresentation.Remove(projectile);
             remoteProjectilePresentationIds.Remove(projectile);
             ReplicaProjectileTrailPresentation.StopTrails(projectile, view, nativeDestruction);
@@ -1551,36 +1436,36 @@ namespace EtgMultiplayer
                 remoteProjectilePresentationPool.Push(view);
         }
 
-        private void ReplayRemoteProjectileTerminal(Projectile projectile, byte effects)
+        internal void ReplayRemoteProjectileTerminal(Port port, Projectile projectile, byte effects)
         {
             if (projectile == null || projectile.specRigidbody == null) return;
             NetworkProjectile state = null;
             uint terminalId;
             if (remoteProjectilePresentationIds.TryGetValue(projectile, out terminalId))
             {
-                if (!projectilesState.remoteProjectiles.TryGetValue(terminalId, out state)
-                    && !projectilesState.preparedProjectiles.TryGetValue(terminalId, out state)) state = null;
+                if (!port.State.remoteProjectiles.TryGetValue(terminalId, out state)
+                    && !port.State.preparedProjectiles.TryGetValue(terminalId, out state)) state = null;
             }
             ReplicaProjectileTrailPresentation.RenderTerminal(projectile, effects, state);
         }
 
-        private void ReplayPreparedRemoteProjectileTerminal(uint id, NetworkProjectile state, byte effects)
+        internal void ReplayPreparedRemoteProjectileTerminal(Port port, uint id, NetworkProjectile state, byte effects)
         {
-            if (state == null || state.projectile == null || effects == 0 || !IsClient) return;
+            if (state == null || state.projectile == null || effects == 0 || !port.IsClient) return;
             // A prepared replica never started its native trail lifecycle. Only the terminal
             // resource is owed; the prepared state itself still takes the normal abandon path.
             remoteProjectilePresentationIds[state.projectile] = id;
-            ReplayRemoteProjectileTerminal(state.projectile, effects);
+            ReplayRemoteProjectileTerminal(port, state.projectile, effects);
             remoteProjectilePresentationIds.Remove(state.projectile);
         }
 
-        private void ClearRemoteProjectilePresentation()
+        internal void ClearRemoteProjectilePresentation(Port port)
         {
             scratchRemotePresentationClear.Clear();
             foreach (Projectile projectile in remoteProjectilePresentation.Keys)
                 scratchRemotePresentationClear.Add(projectile);
             for (int i = 0; i < scratchRemotePresentationClear.Count; i++)
-                StopRemoteProjectilePresentation(scratchRemotePresentationClear[i], false, 0);
+                StopRemoteProjectilePresentation(port, scratchRemotePresentationClear[i], false, 0);
             scratchRemotePresentationClear.Clear();
             remoteProjectilePresentation.Clear();
             remoteProjectilePresentationIds.Clear();

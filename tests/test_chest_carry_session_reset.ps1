@@ -98,13 +98,12 @@ foreach ($name in @(
         '{ throw new NotSupportedException("' + $name + ' is outside the carry fixture."); }'
 }
 $project = [ordered]@{
-    SessionAuthorityAccess = 'sessionAuthority','mySlot','sessionEpoch'
+    SessionAuthorityAccess = 'sessionAuthority','mySlot','sessionEpoch','wireSessionId','wireAdmission','runIdentityHello','runId'
     ModNetworkHeartbeat = 'connectionState','link'
     Mod = 'NextSessionEpoch','peerFloorMismatchSince','sessionFloorFollow','hostSeed'
     ChallengeRoomTransport = 'sendFlow','stateCoalescer'
     PersonalGunSelect = 'personalGunSelectSources'
-    MidRunJoin = 'hostCommittedRecoveryJournals'
-    Identity = 'wireSessionId','wireAdmission','runIdentityHello','runId'
+    GhostEquipment = 'hostCommittedRecoveryJournals'
     Blanks = 'gameplayRunBranchIdentity','runBranchId'
     Floors = 'floorArrival','FloorWindowState'
     WorldLoot = 'pendingRatChests','convertedBossPedestals'
@@ -113,7 +112,7 @@ $project = [ordered]@{
     SharedKeys = 'SharedKeyTarget'
     FoyerLobby = 'lobbyReadiness','lobbyDifficulty','lobbyReadyPending'
     GunslingerRelay = 'gunslingerRelayStarting','gunslingerRelayRules'
-    HostCheckpointState = 'runFloorDifficulty','lockedRunDifficultyRules','activeFloorDifficultyRules',
+    DifficultyScaling = 'checkpointCodecAndState','runFloorDifficulty','lockedRunDifficultyRules','activeFloorDifficultyRules',
         'pendingFloorDiffEpoch','hasPendingFloorDifficulty','hasLockedFloorDifficulty',
         'CountAuthoritativeFloorParticipants','LockOrGetFloorDifficulty','ClearPendingFloorDifficulty'
 }
@@ -127,7 +126,7 @@ $members['SendCoalesceFlow']='private static class SendCoalesceFlow { internal s
     (Read-Member $coalesceState 'stateCoalescer').ToString() +
     (Read-Member $coalesceState 'broadcastSends').ToString() +
     (Read-Member $coalesceState 'State').ToString() + '} }'
-$difficulty = Read-Type 'EtgMultiplayerHostCheckpointState.cs'
+$difficulty = Read-Type 'EtgMultiplayerDifficultyScaling.cs'
 # Only these lifecycle operations are in the carry boundary; keep their actual storage and bodies.
 $branchType = Read-Type 'EtgMultiplayerBlanks.cs' 'GameplayRunBranchIdentityCore'
 $branchBody = foreach ($member in 'runBranchId','Snapshot','Clear') { (Read-Member $branchType $member).ToString() }
@@ -198,6 +197,11 @@ foreach ($name in 'CompatCustomChest','CompatChestReconnect') {
     $types += "internal static class ${name}Wire {" + (Read-Member $wire 'Header').ToString() +
         (Read-Member $wire 'EnvironmentKind').ToString() + '}'
 }
+$checkpointType = Read-Type 'EtgMultiplayerHostCheckpointState.cs' 'HostCheckpointCodecAndState'
+$checkpointMembers = foreach ($member in 'runFloorDifficulty','RunFloorDifficulty','LockRun','ClearPendingFloor','TrySelectFloor','FreezeFloor') {
+    (Read-Member $checkpointType $member).ToString()
+}
+$types += 'internal sealed class HostCheckpointCodecAndState {' + ($checkpointMembers -join "`n") + '}'
 $types += (Read-Type 'EtgMultiplayerDifficultyRun.cs' 'RunFloorDifficultySelectionCore').ToString()
 $types += (Read-Type 'EtgMultiplayerDifficultyRun.cs' 'RunFloorDifficultySelection').ToString()
 $api = Read-Type 'EtgMultiplayerCompatCustomChest.cs' 'CompatApi'

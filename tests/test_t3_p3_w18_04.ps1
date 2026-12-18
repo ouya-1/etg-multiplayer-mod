@@ -58,16 +58,18 @@ if (($newFields -join ',') -cne 'spectreState,clientSpectreViews,spectrePhasesRe
 }
 $glue = ($bindings | ForEach-Object ToString) -join $lf
 $runtime = SelectType 'src/Runtime/EtgMultiplayerMod.cs' EtgMultiplayerPlugin
-$identity = SelectType 'src/Session/EtgMultiplayerIdentity.cs' EtgMultiplayerPlugin
+$identity = SelectType 'src/Session/EtgMultiplayerSessionAuthorityAccess.cs' EtgMultiplayerPlugin
+$identityFlow = SelectType 'src/Session/EtgMultiplayerIdentity.cs' ParticipantIdentityFlow
 $heartbeat = SelectType 'src/Session/EtgMultiplayerModNetworkHeartbeat.cs' EtgMultiplayerPlugin
 $lifecycle = SelectType 'src/Gameplay/Combat/EtgMultiplayerModEnemyLifecycle.cs' EtgMultiplayerPlugin
 $children = SelectType 'src/Gameplay/Combat/EtgMultiplayerEnemyChildAnimator.cs' EtgMultiplayerPlugin
 $combat = SelectType 'src/Gameplay/Combat/EtgMultiplayerCombat.cs' EtgMultiplayerPlugin
 $protocol = SelectType 'src/Networking/EtgMultiplayerProtocol.cs' WireProtocol
-$active = SelectType 'src/Networking/EtgMultiplayerActiveEffectProtocol.cs' EtgMultiplayerPlugin
+$active = SelectType 'src/Gameplay/ItemsAndOther/Items/EtgMultiplayerActiveEffectFeedback.cs' EtgMultiplayerPlugin
 $shape = SelectType 'src/Networking/EtgMultiplayerPacketValidation.cs' PacketValidationDispatcher
 $constants = Pieces $runtime ('Magic','PacketSize')
 $revision = Pieces $identity 'ProtocolRevision'
+$identityRevision = Pieces $identityFlow 'ProtocolRevision'
 $role = Pieces $heartbeat 'IsClient'
 $finite = Pieces $combat 'IsFinite'
 $wire = Pieces $protocol ('Revision','CompatibilityRevision','Magic')
@@ -435,6 +437,7 @@ $production
 namespace $name.EtgMultiplayer {
     using Values = EtgMultiplayerPlugin.PacketValidationValues;
     public static class WireProtocol { $wire }
+    internal sealed class ParticipantIdentityFlow { $identityRevision }
     internal static class PacketValidationDispatcher { $sizeCheck }
     public partial class EtgMultiplayerPlugin {
         $constants

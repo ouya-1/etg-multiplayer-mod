@@ -43,6 +43,28 @@ function LeafProjection($type, $members) {
     $header = $type.ToString().Substring(0, $type.OpenBraceToken.SpanStart - $type.SpanStart)
     $header + '{' + [Environment]::NewLine + (($members | ForEach-Object ToString) -join [Environment]::NewLine) + '}'
 }
+function I6InstanceFields($type) {
+    $type.Members | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+        $_.Modifiers.Text -notcontains 'static' -and $_.Modifiers.Text -notcontains 'const'
+    }
+}
+function I6Named($type, [string]$id) {
+    $hits = @($type.Members | Where-Object {
+        $_.Identifier.Text -ceq $id -or $_.Declaration.Variables.Identifier.Text -ccontains $id
+    })
+    if ($hits.Count -ne 1) { throw "Expected one $id in $($type.Identifier.Text), got $($hits.Count)" }
+    $hits[0]
+}
+function I6FrozenPlugin([string]$name) {
+    $repo = Split-Path -Parent $PSScriptRoot
+    $text = git --no-optional-locks --no-lazy-fetch -C $repo show "482c1432b:src/Gameplay/ItemsAndOther/Enemies/$name"
+    if ($LASTEXITCODE) { throw "Missing I6 corpse census baseline $name" }
+    $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion('CSharp5')
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(($text -join [Environment]::NewLine), $options).GetRoot()
+    I6Named $root.Members[0] 'EtgMultiplayerPlugin'
+}
+function I6Flat($node) { $node.DescendantTokens().Text -join '' }
 $leafParts = [Collections.Generic.List[string]]::new()
 $parts = [Collections.Generic.List[string]]::new()
 $before = $after = $moved = $physicalAfter = 0
@@ -51,6 +73,78 @@ foreach ($row in $cases) {
     $state = $name + 'State'
     $owner = $state.Substring(0,1).ToLowerInvariant() + $state.Substring(1)
     $tree = $index.Compilation.SyntaxTrees | Where-Object { [IO.Path]::GetFileName($_.FilePath) -ieq "EtgMultiplayer$name.cs" }
+    if ($name -ceq 'Corpses') {
+        # W20 moved exactly the legacy census into a neighboring partial and added
+        # one lazy service reference in the existing state. Verify both surfaces.
+        $ns = $tree.GetRoot().Members[0]
+        $flow = I6Named $ns 'CorpseReplication'
+        if ($ns.Name.ToString() -cne 'EtgMultiplayer' -or $ns.Members.Count -ne 1 -or
+            $flow.Modifiers.ToString() -cne 'internal sealed') { throw 'Corpse replication standalone type' }
+        $hostFile = @($sourceFiles | Where-Object Name -ceq 'EtgMultiplayerNativeCorpseCapture.cs')
+        if ($hostFile.Count -ne 1) { throw 'Corpse native census host file' }
+        $hostTree = (New-TestInputIndex -SourceFiles @($hostFile[0].FullName)).Compilation.SyntaxTrees[0]
+        $corpseHost = I6Named $hostTree.GetRoot().Members[0] 'EtgMultiplayerPlugin'
+        $frozenCorpse = I6FrozenPlugin 'EtgMultiplayerCorpses.cs'
+        $frozenNative = I6FrozenPlugin 'EtgMultiplayerNativeCorpseCapture.cs'
+        $box = I6Named $corpseHost $state
+        $oldBox = I6Named $frozenCorpse $state
+        $service = I6Named $box 'flow'
+        if ($oldBox.Modifiers.ToString() -cne 'private sealed' -or $box.Modifiers.ToString() -cne 'internal sealed' -or
+            (I6Flat $service) -cne 'internalEtgMultiplayer.CorpseReplicationflow;' -or
+            ((@($box.Members | Where-Object { $_ -ne $service }) | ForEach-Object { I6Flat $_ }) -join '|') -cne
+            (($oldBox.Members | ForEach-Object { I6Flat $_ }) -join '|') -or
+            @($oldBox.Members.Declaration.Variables).Count -ne $count) { throw 'Corpse state field shape or service lifetime' }
+        $expectedDirect = @(I6InstanceFields $frozenCorpse) + @(I6InstanceFields $frozenNative)
+        $actualDirect = @(I6InstanceFields $corpseHost)
+        if ((($expectedDirect | ForEach-Object { I6Flat $_ } | Sort-Object -CaseSensitive) -join '|') -cne
+            (($actualDirect | ForEach-Object { I6Flat $_ } | Sort-Object -CaseSensitive) -join '|')) { throw 'Corpse host direct census' }
+        $ref = I6Named $corpseHost $owner
+        if ((I6Flat $ref) -cne 'privatereadonlyCorpsesStatecorpsesState=newCorpsesState();') { throw 'Corpse host state binding' }
+        $left = @((I6InstanceFields $frozenCorpse).Declaration.Variables).Count
+        if ($left -ne ($old - $count + 1)) { throw 'Corpse historical direct count' }
+
+        $port = I6Named $corpseHost 'CorpsePort'
+        $ctor = I6Named $port 'CorpsePort'
+        if ($port.Modifiers.ToString() -cne 'internal sealed' -or (I6Flat $ctor.Body) -cne '{this.owner=owner;}') {
+            throw 'Corpse port owner'
+        }
+        $portOwner = @($port.Members | Where-Object { $_.Declaration.Variables.Identifier.Text -ccontains 'owner' })
+        if ($portOwner.Count -ne 1 -or (I6Flat $portOwner[0]) -cne 'privatereadonlyEtgMultiplayerPluginowner;') { throw 'Corpse port storage' }
+        $getter = I6Named $corpseHost 'CorpseFlow'
+        if ((I6Flat $getter) -cne 'privateEtgMultiplayer.CorpseReplicationCorpseFlow{get{returncorpsesState.flow??(corpsesState.flow=newEtgMultiplayer.CorpseReplication(newCorpsePort(this)));}}') {
+            throw 'Corpse lazy service binding'
+        }
+        $names = $extract.Split(' ')
+        $methods = @(foreach ($method in $names) {
+            $forward = I6Named $corpseHost $method
+            $forwardArgs = if ($method -ceq 'ResetCorpseState') {'reason'} else {''}
+            if ((I6Flat $forward.Body) -cne "{CorpseFlow.$method($forwardArgs);}") { throw "Corpse forwarding: $method" }
+            $parts.Add($forward.ToString())
+            I6Named $flow $method
+        })
+        $ports = @($methods.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and $_.Expression.ToString() -ceq 'port'
+        } | ForEach-Object { $_.Name.Identifier.Text } | Sort-Object -Unique)
+        $needed = @('CorpseKickRecordSize','CorpseRecordSize','CorpseMaxRecordsPerPacket',
+            'CorpseRemovalMaxPerPacket','CorpseStateSendLimit','CorpseRemovalSendLimit')
+        $parts.Add($box.ToString()); $parts.Add($ref.ToString()); $parts.Add($getter.ToString())
+        $portParts = @($portOwner[0], $ctor)
+        foreach ($n in $ports) {
+            $binding = I6Named $port $n
+            $portParts += $binding
+            if ($binding -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]) {
+                if ((I6Flat $binding.AccessorList) -cne "{get{returnowner.$n;}}") { throw "Corpse port field binding: $n" }
+                if ($n -cne $owner) { $needed += $n }
+            }
+        }
+        foreach ($n in $needed) { $parts.Add((I6Named $corpseHost $n).ToString()) }
+        $parts.Add((LeafProjection $port $portParts).Replace('EtgMultiplayerPlugin','TrackI6Check'))
+        $flowParts = @((I6Named $flow 'port'), (I6Named $flow 'CorpseReplication')) + $methods
+        $leafParts.Add((LeafProjection $flow $flowParts).Replace('EtgMultiplayerPlugin.','TrackI6Check.'))
+        $physicalAfter += $left; $before += $old; $after += $left; $moved += $count
+        "$name historical direct $old -> $left (moved $count)"
+        continue
+    }
     if ($name -ceq 'DemonWallDeathHost') {
         # W15 routes the private census holder through a standalone binding. Compile
         # both constructors, the live order list, and each step of the actual clear path.
@@ -216,7 +310,7 @@ internal class SpeculativeRigidbody {
 public sealed class TrackI6Check {
     // Engine and adjacent modules are substitutes; the state, initializers and
     // lifecycle paths come from the production owners.
-    struct Vector2 {} struct Vector3 { public static Vector3 zero; }
+    internal struct Vector2 {} struct Vector3 { public static Vector3 zero; }
     class RoomHandler {} class AIActor { public SpeculativeRigidbody OverrideTarget; }
     class AdditionalBraveLight { public GameObject gameObject; }
     void ClientBossArenaMovementRestrictor(SpeculativeRigidbody b, IntVector2 p, IntVector2 n, ref bool valid) {}
@@ -241,9 +335,9 @@ public sealed class TrackI6Check {
         bool authoritative, int start, int end, object keep, bool sweep) { restores++; }
 
     static class WireProtocol { public const int MaxInnerPayload = 512; }
-    class CorpseRemoval {} struct CorpseSample {} struct CorpseFollower {} struct CorpseClaim {}
-    struct CorpseCandidate {} struct CorpseStamp {} struct CorpseRefresh {} struct PendingCorpsePosition {}
-    class CorpseDelivery { public void Reset() {} }
+    internal class CorpseRemoval {} internal struct CorpseSample {} internal struct CorpseFollower {} internal struct CorpseClaim {}
+    internal struct CorpseCandidate {} internal struct CorpseStamp {} internal struct CorpseRefresh {} internal struct PendingCorpsePosition {}
+    internal class CorpseDelivery { public void Reset() {} }
     const int MaxPeers = 3;
     void ResetNativeCorpseCapture() {} void ClearGullOutro() {}
 
@@ -312,6 +406,9 @@ public sealed class TrackI6Check {
             !b.goopBaselineState.goopBaselineWarmupConversionsDone, "warmup once");
 
         var c = a.corpsesState;
+        Check(c.flow == null && b.corpsesState.flow == null, "corpse service starts lazy");
+        Check(ReferenceEquals(a.CorpseFlow, a.CorpseFlow) && !ReferenceEquals(a.CorpseFlow, b.CorpseFlow),
+            "one stable corpse service for each plugin");
         Check(c.corpseOffersLeft == 1 && c.corpseOfferPacket.Length == 8 &&
             c.corpseQueryPacket.Length == 8 + 3 * CorpseKickRecordSize &&
             c.corpseBatch.Length == CorpseStateSendLimit && c.corpseRemovalPacketScratch.Length == CorpseRemovalSendLimit + 1,

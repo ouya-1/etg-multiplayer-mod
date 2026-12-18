@@ -6,10 +6,15 @@ using BepInEx.Configuration;
 using Dungeonator;
 using HutongGames.PlayMaker;
 using UnityEngine;
+using Port = EtgMultiplayer.EtgMultiplayerPlugin.PitSweepPort;
+using FloorDescriptor = EtgMultiplayer.EtgMultiplayerPlugin.FloorDescriptor;
+using WorldCoin = EtgMultiplayer.EtgMultiplayerPlugin.WorldCoin;
+using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
+using RatCollapseDrops = EtgMultiplayer.EtgMultiplayerPlugin.RatCollapseDrops;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class PitSweepFlow
     {
         // #7: Pitfall floor-transition guard + authoritative floor loot sweep + cross-floor carryover.
         private const int PitSweepImmediateQuota = 24;
@@ -20,93 +25,11 @@ namespace EtgMultiplayer
         private const float PitSweepReportDuration = 4.5f;
         private const int PitSweepCarryoverMaxFloors = 2;
 
-        private sealed class PitSweepState
-        {
-            public ConfigEntry<string> cfgPitGuardMode;
-            public int sweepRoundRobinCursor;
-
-            public bool floorLootSummaryDirty = true;
-            public bool cachedHasHighValueLoot;
-            public int cachedHighValueLootCount;
-            public PitGuardState hostPitGuard;
-            public readonly float[] remotePitfallConfirmUntil = new float[MaxPeers + 1];
-            public readonly string[] remotePitfallConfirmScene = new string[MaxPeers + 1];
-
-            // Hover-reset tracking for SecretFloorInteractableController / SellCellController (fixes vanilla m_timeHovering leak).
-            public readonly Dictionary<int, float> pitFlightLastHoverAt = new Dictionary<int, float>();
-            public readonly HashSet<int> localClaimedPickupNetIds = new HashSet<int>();
-            public readonly StringBuilder sweepTextBuilder = new StringBuilder(160);
-            public readonly List<IntVector2> pitBfsQueue = new List<IntVector2>(64);
-            public readonly HashSet<int> pitBfsVisited = new HashSet<int>();
-            public bool clientPitSweepWindowActive;
-            public float clientPitSweepWindowUntil;
-        }
-
-        private readonly PitSweepState pitSweep = new PitSweepState();
-
-        private sealed class PitSweepTransactionState
-        {
-            public uint lastPitSweepEpoch;
-            public int lastPitSweepFloor = -1;
-            public bool pitSweepInProgress;
-            // Reusable sweep scratch buffers (0-GC hot path).
-            public readonly List<NetPickup> scratchSweepPickups = new List<NetPickup>(64);
-            public readonly List<WorldCoin> scratchSweepCoins = new List<WorldCoin>(64);
-            public readonly DeferredRewardLedger pitSweepCarryoverLedger = new DeferredRewardLedger(64);
-            public readonly HashSet<int> ratCollapseRelocatedRooms = new HashSet<int>();
-            public readonly PendingFloorSweepReport pendingFloorSweepReport = new PendingFloorSweepReport();
-            public int pitSweepCarryoverDeliveredThisFrame;
-            public GameManager pitSweepCarryoverGm;
-            public Func<DeferredRewardEntry, bool> cachedPitSweepCarryoverCallback;
-            public Action<string> cachedPitSweepLogBoth;
-        }
-
-        private readonly PitSweepTransactionState pitSweepTransaction = new PitSweepTransactionState();
-
-        private struct PitGuardState
-        {
-            public string confirmTargetKey;
-            public float confirmUntil;
-            public float bounceCooldownUntil;
-            public float noticeUntil;
-            public string cachedNoticeText;
-        }
-
         private sealed class PitSweepCarryoverPayload
         {
-            public PickupState state;
+            public object state;
             public int pickupId;
             public string displayName;
-        }
-
-        private sealed class PendingFloorSweepReport
-        {
-            public bool active;
-            public bool armedForFloor;
-            public float readyAt;
-            public float expiresAt;
-            public int totalItems;
-            public int keys;
-            public int ratKeys;
-            public int blanks;
-            public int armor;
-            public int ammo;
-            public int coins;
-            public int equipment;
-            public string highlight1;
-            public string highlight2;
-            public string cachedTitle;
-            public string cachedDetail;
-
-            public void Clear()
-            {
-                active = false;
-                armedForFloor = false;
-                readyAt = 0f;
-                expiresAt = 0f;
-                totalItems = keys = ratKeys = blanks = armor = ammo = coins = equipment = 0;
-                highlight1 = highlight2 = cachedTitle = cachedDetail = null;
-            }
         }
 
         private static readonly FieldInfo KeyBulletPickedField =
@@ -132,106 +55,106 @@ namespace EtgMultiplayer
         private static readonly Dictionary<Type, ShopPriceAccessor> ShopInteractablePriceCache =
             new Dictionary<Type, ShopPriceAccessor>();
 
-        private void BindPitSweepConfig()
+        internal void BindPitSweepConfig(Port port)
         {
-            pitSweep.cfgPitGuardMode = Config.Bind("Gameplay", "PitGuardMode", "Smart",
+            port.Sweep.cfgPitGuardMode = port.Config.Bind("Gameplay", "PitGuardMode", "Smart",
                 new ConfigDescription(
                     "Pitfall floor-transition guard mode: Smart (bounce once when valuable loot remains), AlwaysConfirm (always bounce once), AutoCollectOnly (no bounce, sweep only).",
                     new AcceptableValueList<string>("Smart", "AlwaysConfirm", "AutoCollectOnly")));
         }
 
-        private string GetPitGuardMode()
+        private string GetPitGuardMode(Port port)
         {
-            return pitSweep.cfgPitGuardMode != null && !string.IsNullOrEmpty(pitSweep.cfgPitGuardMode.Value)
-                ? pitSweep.cfgPitGuardMode.Value : "Smart";
+            return port.Sweep.cfgPitGuardMode != null && !string.IsNullOrEmpty(port.Sweep.cfgPitGuardMode.Value)
+                ? port.Sweep.cfgPitGuardMode.Value : "Smart";
         }
 
-        internal void MarkFloorLootSummaryDirty()
+        internal void MarkFloorLootSummaryDirty(Port port)
         {
-            pitSweep.floorLootSummaryDirty = true;
+            port.Sweep.floorLootSummaryDirty = true;
         }
 
-        private bool IsPitSweepCommitted(uint epoch, int floorGen)
+        private bool IsPitSweepCommitted(Port port, uint epoch, int floorGen)
         {
-            return pitSweepTransaction.lastPitSweepEpoch == epoch && pitSweepTransaction.lastPitSweepFloor == floorGen;
+            return port.lastPitSweepEpoch == epoch && port.lastPitSweepFloor == floorGen;
         }
 
-        private void ResetPitSweepFloorState(bool activateReport)
+        internal void ResetPitSweepFloorState(Port port, bool activateReport)
         {
-            pitSweep.hostPitGuard.confirmTargetKey = null;
-            pitSweep.hostPitGuard.confirmUntil = 0f;
-            pitSweep.hostPitGuard.bounceCooldownUntil = 0f;
-            pitSweep.hostPitGuard.noticeUntil = 0f;
-            for (int i = 0; i < pitSweep.remotePitfallConfirmUntil.Length; i++)
+            port.Sweep.hostPitGuard.confirmTargetKey = null;
+            port.Sweep.hostPitGuard.confirmUntil = 0f;
+            port.Sweep.hostPitGuard.bounceCooldownUntil = 0f;
+            port.Sweep.hostPitGuard.noticeUntil = 0f;
+            for (int i = 0; i < port.Sweep.remotePitfallConfirmUntil.Length; i++)
             {
-                pitSweep.remotePitfallConfirmUntil[i] = 0f;
-                pitSweep.remotePitfallConfirmScene[i] = null;
+                port.Sweep.remotePitfallConfirmUntil[i] = 0f;
+                port.Sweep.remotePitfallConfirmScene[i] = null;
             }
-            pitSweep.pitFlightLastHoverAt.Clear();
-            pitSweep.localClaimedPickupNetIds.Clear();
-            pitSweepTransaction.ratCollapseRelocatedRooms.Clear();
-            pitSweep.floorLootSummaryDirty = true;
-            if (activateReport && pitSweepTransaction.pendingFloorSweepReport.totalItems > 0)
+            port.Sweep.pitFlightLastHoverAt.Clear();
+            port.Sweep.localClaimedPickupNetIds.Clear();
+            port.ratCollapseRelocatedRooms.Clear();
+            port.Sweep.floorLootSummaryDirty = true;
+            if (activateReport && port.pendingFloorSweepReport.totalItems > 0)
             {
-                pitSweepTransaction.pendingFloorSweepReport.armedForFloor = true;
-                pitSweepTransaction.pendingFloorSweepReport.readyAt = 0f;
-                pitSweepTransaction.pendingFloorSweepReport.expiresAt = 0f;
-                BuildSweepReportStrings();
+                port.pendingFloorSweepReport.armedForFloor = true;
+                port.pendingFloorSweepReport.readyAt = 0f;
+                port.pendingFloorSweepReport.expiresAt = 0f;
+                BuildSweepReportStrings(port);
             }
-            if (IsClient)
+            if (port.IsClient)
             {
-                pitSweep.clientPitSweepWindowActive = true;
-                pitSweep.clientPitSweepWindowUntil = Time.unscaledTime + 8.0f;
+                port.Sweep.clientPitSweepWindowActive = true;
+                port.Sweep.clientPitSweepWindowUntil = Time.unscaledTime + 8.0f;
             }
         }
 
-        private void ClearPitSweepSessionState()
+        internal void ClearPitSweepSessionState(Port port)
         {
-            pitSweepTransaction.lastPitSweepEpoch = 0u;
-            pitSweepTransaction.lastPitSweepFloor = -1;
-            pitSweepTransaction.pitSweepInProgress = false;
-            pitSweep.sweepRoundRobinCursor = 0;
-            pitSweepTransaction.pitSweepCarryoverLedger.ClearAll("session-reset", null);
-            pitSweepTransaction.pendingFloorSweepReport.Clear();
-            pitSweep.clientPitSweepWindowActive = false;
-            pitSweep.clientPitSweepWindowUntil = 0f;
-            ResetPitSweepFloorState(false);
+            port.lastPitSweepEpoch = 0u;
+            port.lastPitSweepFloor = -1;
+            port.pitSweepInProgress = false;
+            port.Sweep.sweepRoundRobinCursor = 0;
+            port.pitSweepCarryoverLedger.ClearAll("session-reset", null);
+            port.pendingFloorSweepReport.Clear();
+            port.Sweep.clientPitSweepWindowActive = false;
+            port.Sweep.clientPitSweepWindowUntil = 0f;
+            ResetPitSweepFloorState(port, false);
         }
 
-        private bool IsPitSweepExcludedFloor(FloorDescriptor floor, string targetScene)
+        private bool IsPitSweepExcludedFloor(Port port, FloorDescriptor floor, string targetScene)
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsFoyer) return true;
-            if (clonePreparationPending) return true;
+            if (port.clonePreparationPending) return true;
             if (gm.CurrentGameMode == GameManager.GameMode.BOSSRUSH
                 || gm.CurrentGameMode == GameManager.GameMode.SUPERBOSSRUSH) return true;
             if (floor != null)
             {
                 if (floor.restart) return true;
-                if (IsPastScene(floor.scene)) return true;
+                if (Port.IsPastScene(floor.scene)) return true;
                 if (floor.scene == "tt_foyer" || floor.scene == "tt_tutorial") return true;
             }
             if (!string.IsNullOrEmpty(targetScene))
             {
                 if (targetScene == "midgamesave" || targetScene == "tt_foyer" || targetScene == "tt_tutorial")
                     return true;
-                if (IsPastScene(targetScene)) return true;
+                if (Port.IsPastScene(targetScene)) return true;
             }
             if (gm.Dungeon != null && gm.Dungeon.gameObject != null)
             {
                 string curScene = gm.Dungeon.gameObject.scene.name;
-                if (curScene == "tt_foyer" || curScene == "tt_tutorial" || IsPastScene(curScene)) return true;
+                if (curScene == "tt_foyer" || curScene == "tt_tutorial" || Port.IsPastScene(curScene)) return true;
             }
             return false;
         }
 
-        private bool IsFloorTransitionApplicableForPitSweep(FloorDescriptor floor, string custom)
+        private bool IsFloorTransitionApplicableForPitSweep(Port port, FloorDescriptor floor, string custom)
         {
             if (floor == null || string.IsNullOrEmpty(custom)) return false;
-            return !IsPitSweepExcludedFloor(floor, custom);
+            return !IsPitSweepExcludedFloor(port, floor, custom);
         }
 
-        private string ResolvePitfallFloorDestination(PlayerController player)
+        internal string ResolvePitfallFloorDestination(Port port, PlayerController player)
         {
             if (player == null) return null;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
@@ -264,27 +187,26 @@ namespace EtgMultiplayer
                 dest = "tt_nakatomi";
             }
             if (string.IsNullOrEmpty(dest) || dest == "midgamesave") return null;
-            if (IsPitSweepExcludedFloor(null, dest)) return null;
+            if (IsPitSweepExcludedFloor(port, null, dest)) return null;
             return dest;
         }
 
-        private bool HasUncollectedHighValueFloorLoot()
+        private bool HasUncollectedHighValueFloorLoot(Port port)
         {
-            if (!pitSweep.floorLootSummaryDirty) return pitSweep.cachedHasHighValueLoot;
-            pitSweep.floorLootSummaryDirty = false;
+            if (!port.Sweep.floorLootSummaryDirty) return port.Sweep.cachedHasHighValueLoot;
+            port.Sweep.floorLootSummaryDirty = false;
             int count = 0;
-            if (parallelPunchoutRewardLedger != null && parallelPunchoutRewardLedger.PendingCount > 0)
-                count += parallelPunchoutRewardLedger.PendingCount;
-            foreach (KeyValuePair<int, NetPickup> pair in netPickupsById)
+            if (port.parallelPunchoutRewardLedger != null && port.parallelPunchoutRewardLedger.PendingCount > 0)
+                count += port.parallelPunchoutRewardLedger.PendingCount;
+            foreach (object entry in port.Pickups)
             {
-                NetPickup entry = pair.Value;
-                if (entry == null || entry.claimed || entry.pickup == null) continue;
-                if (IsPickupExcludedFromSweep(entry)) continue;
-                if (IsHighValueLootForPitGuard(entry.pickup)) count++;
+                if (entry == null || port.EntryClaimed(entry) || port.EntryPickup(entry) == null) continue;
+                if (IsPickupExcludedFromSweep(port, entry)) continue;
+                if (IsHighValueLootForPitGuard(port.EntryPickup(entry))) count++;
             }
-            pitSweep.cachedHighValueLootCount = count;
-            pitSweep.cachedHasHighValueLoot = count > 0;
-            return pitSweep.cachedHasHighValueLoot;
+            port.Sweep.cachedHighValueLootCount = count;
+            port.Sweep.cachedHasHighValueLoot = count > 0;
+            return port.Sweep.cachedHasHighValueLoot;
         }
 
         private static bool IsHighValueLootForPitGuard(PickupObject pickup)
@@ -299,42 +221,42 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private bool TryGuardHostPitfallEntry(PlayerController player, string targetScene, Vector2 pitCenter, bool isFlying)
+        internal bool TryGuardHostPitfallEntry(Port port, PlayerController player, string targetScene, Vector2 pitCenter, bool isFlying)
         {
             if (player == null || string.IsNullOrEmpty(targetScene)) return false;
-            string mode = GetPitGuardMode();
+            string mode = GetPitGuardMode(port);
             if (mode == "AutoCollectOnly") return false;
             float now = Time.unscaledTime;
-            if (now < pitSweep.hostPitGuard.bounceCooldownUntil)
+            if (now < port.Sweep.hostPitGuard.bounceCooldownUntil)
             {
-                ApplyAtomicPitReset(player, pitCenter, isFlying);
+                ApplyAtomicPitReset(port, player, pitCenter, isFlying);
                 return true;
             }
-            if (pitSweep.hostPitGuard.confirmTargetKey == targetScene && now < pitSweep.hostPitGuard.confirmUntil)
+            if (port.Sweep.hostPitGuard.confirmTargetKey == targetScene && now < port.Sweep.hostPitGuard.confirmUntil)
             {
                 // Confirmed within 3.5s window: allow native transition.
-                pitSweep.hostPitGuard.confirmTargetKey = null;
-                pitSweep.hostPitGuard.confirmUntil = 0f;
-                pitSweep.hostPitGuard.noticeUntil = 0f;
+                port.Sweep.hostPitGuard.confirmTargetKey = null;
+                port.Sweep.hostPitGuard.confirmUntil = 0f;
+                port.Sweep.hostPitGuard.noticeUntil = 0f;
                 return false;
             }
-            if (mode == "Smart" && !HasUncollectedHighValueFloorLoot()) return false;
+            if (mode == "Smart" && !HasUncollectedHighValueFloorLoot(port)) return false;
 
-            pitSweep.hostPitGuard.confirmTargetKey = targetScene;
-            pitSweep.hostPitGuard.confirmUntil = now + PitSweepConfirmWindow;
-            pitSweep.hostPitGuard.bounceCooldownUntil = now + PitSweepBounceCooldown;
-            pitSweep.hostPitGuard.noticeUntil = pitSweep.hostPitGuard.confirmUntil;
-            int lootCount = pitSweep.cachedHighValueLootCount;
-            pitSweep.hostPitGuard.cachedNoticeText = MenuText(
+            port.Sweep.hostPitGuard.confirmTargetKey = targetScene;
+            port.Sweep.hostPitGuard.confirmUntil = now + PitSweepConfirmWindow;
+            port.Sweep.hostPitGuard.bounceCooldownUntil = now + PitSweepBounceCooldown;
+            port.Sweep.hostPitGuard.noticeUntil = port.Sweep.hostPitGuard.confirmUntil;
+            int lootCount = port.Sweep.cachedHighValueLootCount;
+            port.Sweep.hostPitGuard.cachedNoticeText = Port.MenuText(
                 "Floor still has uncollected loot (" + lootCount + "). Jump in again within 3.5s to auto-collect & descend.",
                 "本层仍有未拾取战利品（" + lootCount + " 件），3.5 秒内再次跳入将自动回收并进入下一层");
-            ApplyAtomicPitReset(player, pitCenter, isFlying);
-            LogBoth("PIT-GUARD-DEFER target=" + targetScene + " loot=" + lootCount
+            ApplyAtomicPitReset(port, player, pitCenter, isFlying);
+            port.LogBoth("PIT-GUARD-DEFER target=" + targetScene + " loot=" + lootCount
                 + " flying=" + isFlying + " pos=" + player.CenterPosition);
             return true;
         }
 
-        private void ApplyAtomicPitReset(PlayerController player, Vector2 pitCenter, bool isFlying)
+        private void ApplyAtomicPitReset(Port port, PlayerController player, Vector2 pitCenter, bool isFlying)
         {
             try { player.ClearDodgeRollState(); } catch (Exception) { }
             if (player.specRigidbody != null) player.specRigidbody.Velocity = Vector2.zero;
@@ -356,7 +278,7 @@ namespace EtgMultiplayer
             {
                 IntVector2 start = player.CenterPosition.ToIntVector2(VectorConversions.Floor);
                 IntVector2 safe;
-                if (TryFindNearestSafeFloorCell(data, start, out safe))
+                if (TryFindNearestSafeFloorCell(port, data, start, out safe))
                 {
                     Vector3 target = new Vector3(safe.x + 0.5f, safe.y + 0.5f, player.transform.position.z);
                     player.transform.position = target;
@@ -365,18 +287,18 @@ namespace EtgMultiplayer
             }
         }
 
-        private bool TryFindNearestSafeFloorCell(DungeonData data, IntVector2 start, out IntVector2 safe)
+        private bool TryFindNearestSafeFloorCell(Port port, DungeonData data, IntVector2 start, out IntVector2 safe)
         {
             safe = start;
-            pitSweep.pitBfsQueue.Clear();
-            pitSweep.pitBfsVisited.Clear();
-            pitSweep.pitBfsQueue.Add(start);
-            pitSweep.pitBfsVisited.Add((start.x & 0xFFFF) | (start.y << 16));
+            port.Sweep.pitBfsQueue.Clear();
+            port.Sweep.pitBfsVisited.Clear();
+            port.Sweep.pitBfsQueue.Add(start);
+            port.Sweep.pitBfsVisited.Add((start.x & 0xFFFF) | (start.y << 16));
             int head = 0;
             int maxVisited = 64;
-            while (head < pitSweep.pitBfsQueue.Count && head < maxVisited)
+            while (head < port.Sweep.pitBfsQueue.Count && head < maxVisited)
             {
-                IntVector2 cur = pitSweep.pitBfsQueue[head++];
+                IntVector2 cur = port.Sweep.pitBfsQueue[head++];
                 if (data.CheckInBoundsAndValid(cur))
                 {
                     CellData cd = data[cur];
@@ -390,159 +312,158 @@ namespace EtgMultiplayer
                 {
                     IntVector2 next = cur + IntVector2.Cardinals[d];
                     int key = (next.x & 0xFFFF) | (next.y << 16);
-                    if (pitSweep.pitBfsVisited.Add(key) && pitSweep.pitBfsQueue.Count < maxVisited)
-                        pitSweep.pitBfsQueue.Add(next);
+                    if (port.Sweep.pitBfsVisited.Add(key) && port.Sweep.pitBfsQueue.Count < maxVisited)
+                        port.Sweep.pitBfsQueue.Add(next);
                 }
             }
             return false;
         }
 
-        private bool ShouldDeferRemotePitfallForUnclaimedLoot(int slot, string targetScene)
+        internal bool ShouldDeferRemotePitfallForUnclaimedLoot(Port port, int slot, string targetScene)
         {
-            if (slot <= 0 || slot > MaxPeers || string.IsNullOrEmpty(targetScene)) return false;
-            if (IsPitSweepExcludedFloor(null, targetScene)) return false;
-            string mode = GetPitGuardMode();
+            if (slot <= 0 || slot > Port.MaxPeers || string.IsNullOrEmpty(targetScene)) return false;
+            if (IsPitSweepExcludedFloor(port, null, targetScene)) return false;
+            string mode = GetPitGuardMode(port);
             if (mode == "AutoCollectOnly") return false;
             float now = Time.unscaledTime;
-            if (pitSweep.remotePitfallConfirmScene[slot] == targetScene && now < pitSweep.remotePitfallConfirmUntil[slot])
+            if (port.Sweep.remotePitfallConfirmScene[slot] == targetScene && now < port.Sweep.remotePitfallConfirmUntil[slot])
             {
-                pitSweep.remotePitfallConfirmScene[slot] = null;
-                pitSweep.remotePitfallConfirmUntil[slot] = 0f;
+                port.Sweep.remotePitfallConfirmScene[slot] = null;
+                port.Sweep.remotePitfallConfirmUntil[slot] = 0f;
                 return false;
             }
-            if (mode == "Smart" && !HasUncollectedHighValueFloorLoot()) return false;
-            pitSweep.remotePitfallConfirmScene[slot] = targetScene;
-            pitSweep.remotePitfallConfirmUntil[slot] = now + PitSweepConfirmWindow;
-            LogBoth("PIT-GUARD-DEFER remote slot=" + slot + " target=" + targetScene + " loot=" + pitSweep.cachedHighValueLootCount);
+            if (mode == "Smart" && !HasUncollectedHighValueFloorLoot(port)) return false;
+            port.Sweep.remotePitfallConfirmScene[slot] = targetScene;
+            port.Sweep.remotePitfallConfirmUntil[slot] = now + PitSweepConfirmWindow;
+            port.LogBoth("PIT-GUARD-DEFER remote slot=" + slot + " target=" + targetScene + " loot=" + port.Sweep.cachedHighValueLootCount);
             return true;
         }
 
-        internal bool ResetHoverIfStale(Component controller, FieldInfo hoverField)
+        internal bool ResetHoverIfStale(Port port, Component controller, FieldInfo hoverField)
         {
             if (controller == null || hoverField == null) return false;
             int id = controller.GetInstanceID();
             float now = Time.unscaledTime;
             float last;
-            if (pitSweep.pitFlightLastHoverAt.TryGetValue(id, out last) && now - last > 0.1f)
+            if (port.Sweep.pitFlightLastHoverAt.TryGetValue(id, out last) && now - last > 0.1f)
             {
                 try { hoverField.SetValue(controller, 0f); } catch (Exception) { }
             }
-            pitSweep.pitFlightLastHoverAt[id] = now;
+            port.Sweep.pitFlightLastHoverAt[id] = now;
             return true;
         }
 
         // ---- Phase 2: Single authoritative pit-sweep transaction on host ----
-        private void TryCommitPitSweepOnce(uint epoch, int floorGen, FloorDescriptor floor, string targetScene)
+        internal void TryCommitPitSweepOnce(Port port, uint epoch, int floorGen, FloorDescriptor floor, string targetScene)
         {
-            if (IsClient || !hosting || !sessionStarted) return;
-            if (pitSweepTransaction.pitSweepInProgress) return;
-            if (IsPitSweepCommitted(epoch, floorGen)) return;
-            if (!IsFloorTransitionApplicableForPitSweep(floor, targetScene)) return;
+            if (port.IsClient || !port.hosting || !port.sessionStarted) return;
+            if (port.pitSweepInProgress) return;
+            if (IsPitSweepCommitted(port, epoch, floorGen)) return;
+            if (!IsFloorTransitionApplicableForPitSweep(port, floor, targetScene)) return;
 
-            pitSweepTransaction.lastPitSweepEpoch = epoch;
-            pitSweepTransaction.lastPitSweepFloor = floorGen;
-            pitSweepTransaction.pitSweepInProgress = true;
-            pitSweepTransaction.pendingFloorSweepReport.Clear();
+            port.lastPitSweepEpoch = epoch;
+            port.lastPitSweepFloor = floorGen;
+            port.pitSweepInProgress = true;
+            port.pendingFloorSweepReport.Clear();
             int sweptHost = 0, sweptRemote = 0, carryover = 0, coinsSwept = 0, punchoutFlushed = 0, skipped = 0;
-            floorSweepSilentDepth++;
+            port.floorSweepSilentDepth++;
             try
             {
                 // 1) A floor change acquires or carries rewards, never redrops them in the old room.
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
                 PlayerController hostPlayer = gm != null ? gm.PrimaryPlayer : null;
-                FlushPendingParallelPunchoutLedgerForPitSweep(floorGen, delegate(int slot, int pickupId)
+                port.FlushPendingParallelPunchoutLedgerForPitSweep(floorGen, delegate(int slot, int pickupId)
                 {
                     PickupObject prefab = null;
-                    PickupState state = null;
+                    object state = null;
                     bool acquired = false;
                     try
                     {
                         prefab = PickupObjectDatabase.GetById(pickupId);
                         string failReason;
                         bool key = slot < MinigameAuthorityWire.MaxParallelKeys;
-                        acquired = IsOrdinarySharedKey(prefab)
-                            ? CreditSharedKeyPickup(pickupGrantAndIdentity.TakePickupNetId(), (KeyBulletPickup)prefab)
+                        acquired = Port.IsOrdinarySharedKey(prefab)
+                            ? port.CreditSharedKeyPickup(port.TakePickupNetId(), (KeyBulletPickup)prefab)
                             : TryCapturePickupStateForSweep(prefab, out state, out failReason)
                             && hostPlayer != null && (key || (sweptHost + sweptRemote < PitSweepImmediateQuota
                             && CanHostAcceptSweptPickup(hostPlayer, prefab, state)))
-                            && TryAcquireSharedPickup(state, null, hostPlayer);
-                        if (acquired) RecordHostSweepReportItem(prefab);
+                            && port.TryAcquireSharedPickup(state, null, hostPlayer);
+                        if (acquired) RecordHostSweepReportItem(port, prefab);
                     }
                     catch (Exception ex)
                     {
-                        LogBoth("PIT-SWEEP-PUNCHOUT item=" + pickupId + " error=" + ex.Message);
+                        port.LogBoth("PIT-SWEEP-PUNCHOUT item=" + pickupId + " error=" + ex.Message);
                     }
                     // This sweep runs once. Transfer even uncaptured slots by ID before floor cleanup.
                     if (acquired) sweptHost++;
-                    else if (EnqueuePitSweepCarryover(floorGen, state, prefab, participantId, pickupId)) carryover++;
+                    else if (EnqueuePitSweepCarryover(port, floorGen, state, prefab, port.participantId, pickupId)) carryover++;
                     else { skipped++; return false; }
                     punchoutFlushed++;
                     return true;
                 });
 
                 // 2) Route grounded floor coins through authoritative currency ledgers.
-                pitSweepTransaction.scratchSweepCoins.Clear();
-                foreach (KeyValuePair<uint, WorldCoin> pair in currencyState.worldCoins)
+                port.scratchSweepCoins.Clear();
+                foreach (KeyValuePair<uint, WorldCoin> pair in port.currencyState.worldCoins)
                 {
                     WorldCoin coin = pair.Value;
-                    if (coin == null || coin.phase != CoinPhaseGrounded || coin.floor != floorGen) continue;
-                    if (currencyState.coinTerminals.IsTerminal(coin.coinId)) continue;
+                    if (coin == null || coin.phase != Port.CoinPhaseGrounded || coin.floor != floorGen) continue;
+                    if (port.currencyState.coinTerminals.IsTerminal(coin.coinId)) continue;
                     if (coin.isMeta) { skipped++; continue; }
-                    pitSweepTransaction.scratchSweepCoins.Add(coin);
+                    port.scratchSweepCoins.Add(coin);
                 }
-                for (int i = 0; i < pitSweepTransaction.scratchSweepCoins.Count; i++)
+                for (int i = 0; i < port.scratchSweepCoins.Count; i++)
                 {
-                    WorldCoin coin = pitSweepTransaction.scratchSweepCoins[i];
+                    WorldCoin coin = port.scratchSweepCoins[i];
                     try
                     {
-                        if (coin.phase != CoinPhaseGrounded || currencyState.coinTerminals.IsTerminal(coin.coinId)) continue;
+                        if (coin.phase != Port.CoinPhaseGrounded || port.currencyState.coinTerminals.IsTerminal(coin.coinId)) continue;
                         if (coin.personalOwnerSlot >= 0)
-                            GrantPersonalCoinReturn(coin, (byte)coin.personalOwnerSlot, 0u, default(PeerHandle));
+                            port.GrantPersonalCoinReturn(coin, (byte)coin.personalOwnerSlot, 0u, default(PeerHandle));
                         else
-                            GrantTeamIncome(coin, 0, 0u, default(PeerHandle));
+                            port.GrantTeamIncome(coin, 0, 0u, default(PeerHandle));
                         coinsSwept += coin.amount > 0 ? coin.amount : 1;
                     }
                     catch (Exception) { skipped++; }
                 }
                 if (coinsSwept > 0)
                 {
-                    pitSweepTransaction.pendingFloorSweepReport.coins += coinsSwept;
-                    pitSweepTransaction.pendingFloorSweepReport.totalItems++;
+                    port.pendingFloorSweepReport.coins += coinsSwept;
+                    port.pendingFloorSweepReport.totalItems++;
                 }
 
                 // 3) Authoritatively sweep tracked ground pickups.
-                pitSweepTransaction.scratchSweepPickups.Clear();
-                foreach (KeyValuePair<int, NetPickup> pair in netPickupsById)
+                port.ClearScratchPickups();
+                foreach (object entry in port.Pickups)
                 {
-                    NetPickup entry = pair.Value;
-                    if (entry != null && !entry.claimed && entry.pickup != null)
-                        pitSweepTransaction.scratchSweepPickups.Add(entry);
+                    if (entry != null && !port.EntryClaimed(entry) && port.EntryPickup(entry) != null)
+                        port.AddScratchPickup(entry);
                 }
-                for (int i = 0; i < pitSweepTransaction.scratchSweepPickups.Count; i++)
+                for (int i = 0; i < port.ScratchPickupCount; i++)
                 {
-                    NetPickup entry = pitSweepTransaction.scratchSweepPickups[i];
-                    if (entry == null || entry.claimed || entry.pickup == null) continue;
+                    object entry = port.ScratchPickupAt(i);
+                    if (entry == null || port.EntryClaimed(entry) || port.EntryPickup(entry) == null) continue;
                     try
                     {
-                        if (IsPickupExcludedFromSweep(entry)) { skipped++; continue; }
-                        PickupObject pickup = entry.pickup;
+                        if (IsPickupExcludedFromSweep(port, entry)) { skipped++; continue; }
+                        PickupObject pickup = port.EntryPickup(entry);
                         // Cancel in-progress rat theft if pickup is still alive.
-                        if (activeHostRatThefts.ContainsKey(entry.netId) || pickup.IsBeingEyedByRat)
-                            NotifyHostPickupClaimedForRatTheft(entry, 0);
+                        if (port.HasActiveRatTheft(port.EntryNetId(entry)) || pickup.IsBeingEyedByRat)
+                            port.NotifyHostPickupClaimedForRatTheft(entry, 0);
 
                         // No recipient, quota, or personal carryover for a shared key. The
                         // normal winner path retires the object and credits its netId once.
-                        if (IsOrdinarySharedKey(pickup))
+                        if (Port.IsOrdinarySharedKey(pickup))
                         {
-                            CommitHostPickup(entry, 0);
-                            if (entry.claimed) { sweptHost++; RecordHostSweepReportItem(pickup); }
+                            port.CommitHostPickup(entry, 0);
+                            if (port.EntryClaimed(entry)) { sweptHost++; RecordHostSweepReportItem(port, pickup); }
                             else skipped++;
                             continue;
                         }
                         byte targetSlot;
                         Guid targetGuid;
-                        bool immediateOk = SelectPitSweepRecipient(entry, hostPlayer,
-                            sweptHost + sweptRemote < PitSweepImmediateQuota && HasHostPickupCapacity(1),
+                        bool immediateOk = SelectPitSweepRecipient(port, entry, hostPlayer,
+                            sweptHost + sweptRemote < PitSweepImmediateQuota && port.HasHostPickupCapacity(1),
                             out targetSlot, out targetGuid);
 
                         if (immediateOk)
@@ -550,19 +471,19 @@ namespace EtgMultiplayer
                             if (targetSlot == 0)
                             {
                                 if (hostPlayer != null && MarkKeyBulletNotDuplicate(pickup)
-                                    && TryAcquireSharedPickup(entry.state, pickup, hostPlayer))
+                                    && port.TryAcquireSharedPickup(port.EntryState(entry), pickup, hostPlayer))
                                 {
-                                    CommitHostPickup(entry, 0);
+                                    port.CommitHostPickup(entry, 0);
                                     sweptHost++;
-                                    RecordHostSweepReportItem(pickup);
+                                    RecordHostSweepReportItem(port, pickup);
                                     continue;
                                 }
                             }
-                            else if (targetSlot <= MaxPeers)
+                            else if (targetSlot <= Port.MaxPeers)
                             {
                                 if (MarkKeyBulletNotDuplicate(pickup))
                                 {
-                                    CommitHostPickup(entry, targetSlot);
+                                    port.CommitHostPickup(entry, targetSlot);
                                     sweptRemote++;
                                     continue;
                                 }
@@ -570,12 +491,12 @@ namespace EtgMultiplayer
                         }
                         if (targetGuid != Guid.Empty)
                         {
-                            PickupState safeState;
+                            object safeState;
                             string failReason;
                             if (TryCapturePickupStateForSweep(pickup, out safeState, out failReason))
                             {
-                                CommitHostPickup(entry, 255);
-                                EnqueuePitSweepCarryover(floorGen, safeState, pickup, targetGuid);
+                                port.CommitHostPickup(entry, 255);
+                                EnqueuePitSweepCarryover(port, floorGen, safeState, pickup, targetGuid);
                                 carryover++;
                                 continue;
                             }
@@ -587,25 +508,18 @@ namespace EtgMultiplayer
             }
             finally
             {
-                if (floorSweepSilentDepth > 0) floorSweepSilentDepth--;
-                pitSweepTransaction.pitSweepInProgress = false;
-                pitSweepTransaction.scratchSweepPickups.Clear();
-                pitSweepTransaction.scratchSweepCoins.Clear();
+                if (port.floorSweepSilentDepth > 0) port.floorSweepSilentDepth--;
+                port.pitSweepInProgress = false;
+                port.ClearScratchPickups();
+                port.scratchSweepCoins.Clear();
             }
-            LogBoth("FLOOR-PIT-SWEEP floor=" + floorGen + " target=" + targetScene
+            port.LogBoth("FLOOR-PIT-SWEEP floor=" + floorGen + " target=" + targetScene
                 + " sweptHost=" + sweptHost + " sweptRemote=" + sweptRemote
                 + " carryover=" + carryover + " coins=" + coinsSwept
                 + " punchoutFlushed=" + punchoutFlushed + " skipped=" + skipped);
         }
 
         // Keep the destination for ledger retries: the original mech room is no longer reachable.
-        private sealed class RatCollapseDrops
-        {
-            public Vector2 center;
-            public int flushed;
-            public int skipped;
-        }
-
         private static Vector2 RatCollapseDropPosition(Vector2 center, int index)
         {
             float angle = index * 0.85f;
@@ -613,36 +527,36 @@ namespace EtgMultiplayer
             return center + new Vector2(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
         }
 
-        private bool TryRedropRatPunchoutEntry(DeferredRewardEntry entry, RatCollapseDrops drops)
+        internal bool TryRedropRatPunchoutEntry(Port port, DeferredRewardEntry entry, RatCollapseDrops drops)
         {
-            floorSweepSilentDepth++;
+            port.floorSweepSilentDepth++;
             try
             {
-                return TryDeliverParallelPunchoutSlots(entry, delegate(int slot, int pickupId)
+                return Port.TryDeliverParallelPunchoutSlots(entry, delegate(int slot, int pickupId)
                 {
                     Vector2 targetPos = RatCollapseDropPosition(drops.center, drops.flushed);
-                    if (!TryRedropRatPunchoutPickup(pickupId, targetPos)) { drops.skipped++; return false; }
+                    if (!TryRedropRatPunchoutPickup(port, pickupId, targetPos)) { drops.skipped++; return false; }
                     drops.flushed++;
                     return true;
                 });
             }
-            finally { floorSweepSilentDepth--; }
+            finally { port.floorSweepSilentDepth--; }
         }
 
-        private bool TryRedropRatPunchoutPickup(int pickupId, Vector2 targetPos)
+        private bool TryRedropRatPunchoutPickup(Port port, int pickupId, Vector2 targetPos)
         {
-            NetPickup spawned = null;
+            object spawned = null;
             try
             {
                 PickupObject prefab = PickupObjectDatabase.GetById(pickupId);
                 if (prefab == null) return false;
-                PickupState state = CapturePickupState(prefab);
+                object state = Port.CapturePickupState(prefab);
                 if (state != null)
-                    spawned = CreateOwnedSharedPickup(pickupGrantAndIdentity.TakePickupNetId(), state.CopyForAcquisition(), targetPos, Guid.Empty);
+                    spawned = port.CreateOwnedSharedPickup(port.TakePickupNetId(), port.CopyState(state), targetPos, Guid.Empty);
                 if (spawned == null)
                     return prefab.gameObject != null
                         && LootEngine.SpawnItem(prefab.gameObject, targetPos, Vector2.zero, 0f, false, true, false) != null;
-                PublishPickupDefinition(spawned);
+                port.PublishPickupDefinition(spawned);
                 return true;
             }
             catch (Exception)
@@ -654,15 +568,15 @@ namespace EtgMultiplayer
 
         // 老鼠 Boss 房同层地面塌陷（1→2 阶段、2→3 阶段）未捡掉落重投到下层房间地面。
         // 不跨楼层清扫，只在地面突然塌陷的非加载跳转时触发。
-        private void RelocateRatPhaseCollapseLoot(RoomHandler srcRoom, RoomHandler dstRoom, string phaseTag)
+        internal void RelocateRatPhaseCollapseLoot(Port port, RoomHandler srcRoom, RoomHandler dstRoom, string phaseTag)
         {
-            if (IsClient || !hosting || !sessionStarted || srcRoom == null || dstRoom == null) return;
+            if (port.IsClient || !port.hosting || !port.sessionStarted || srcRoom == null || dstRoom == null) return;
             if (srcRoom.area == null || dstRoom.area == null) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
 
-            int srcRoomKey = NetworkRoomKey(srcRoom.area.basePosition);
-            if (!pitSweepTransaction.ratCollapseRelocatedRooms.Add(srcRoomKey)) return;
+            int srcRoomKey = Port.NetworkRoomKey(srcRoom.area.basePosition);
+            if (!port.ratCollapseRelocatedRooms.Add(srcRoomKey)) return;
 
             IntVector2 bestCell = dstRoom.GetBestRewardLocation(IntVector2.One);
             Vector2 dropPos = bestCell != IntVector2.Zero ? bestCell.ToCenterVector2() : dstRoom.area.UnitCenter;
@@ -671,48 +585,47 @@ namespace EtgMultiplayer
             int punchoutFlushed = 0;
             int skipped = 0;
 
-            pitSweepTransaction.scratchSweepPickups.Clear();
-            floorSweepSilentDepth++;
+            port.ClearScratchPickups();
+            port.floorSweepSilentDepth++;
             try
             {
-                if (phaseTag == "rat-phase2-to-3" && parallelPunchoutRewardLedger.PendingCount > 0)
+                if (phaseTag == "rat-phase2-to-3" && port.parallelPunchoutRewardLedger.PendingCount > 0)
                 {
                     RatCollapseDrops drops = new RatCollapseDrops { center = dropPos };
-                    parallelPunchoutRewardLedger.ForEachPending(hostFloorCounter, delegate(DeferredRewardEntry entry)
+                    port.parallelPunchoutRewardLedger.ForEachPending(port.hostFloorCounter, delegate(DeferredRewardEntry entry)
                     {
-                        if (TryRedropRatPunchoutEntry(entry, drops)) parallelPunchoutRewardLedger.MarkSpawned(entry);
+                        if (TryRedropRatPunchoutEntry(port, entry, drops)) port.parallelPunchoutRewardLedger.MarkSpawned(entry);
                         else entry.context = drops;
                     });
                     punchoutFlushed = drops.flushed;
                     skipped += drops.skipped;
                 }
 
-                foreach (KeyValuePair<int, NetPickup> kv in netPickupsById)
+                foreach (object entry in port.Pickups)
                 {
-                    NetPickup entry = kv.Value;
-                    if (IsPickupExcludedFromSweep(entry)) continue;
-                    if (entry.pickup == null || entry.pickup.transform == null) continue;
-                    Vector2 pos = entry.pickup.transform.position;
+                    if (IsPickupExcludedFromSweep(port, entry)) continue;
+                    if (port.EntryPickup(entry) == null || port.EntryPickup(entry).transform == null) continue;
+                    Vector2 pos = port.EntryPickup(entry).transform.position;
                     RoomHandler pickupRoom = gm.Dungeon.data.GetAbsoluteRoomFromPosition(
                         pos.ToIntVector2(VectorConversions.Floor));
                     if (!ReferenceEquals(pickupRoom, srcRoom)) continue;
-                    pitSweepTransaction.scratchSweepPickups.Add(entry);
+                    port.AddScratchPickup(entry);
                 }
 
-                for (int i = 0; i < pitSweepTransaction.scratchSweepPickups.Count; i++)
+                for (int i = 0; i < port.ScratchPickupCount; i++)
                 {
-                    NetPickup entry = pitSweepTransaction.scratchSweepPickups[i];
-                    if (entry == null || entry.claimed || entry.pickup == null || entry.state == null) continue;
-                    PickupState redropState = entry.state.CopyForAcquisition();
-                    Guid redropOwner = entry.owner;
+                    object entry = port.ScratchPickupAt(i);
+                    if (entry == null || port.EntryClaimed(entry) || port.EntryPickup(entry) == null || port.EntryState(entry) == null) continue;
+                    object redropState = port.CopyState(port.EntryState(entry));
+                    Guid redropOwner = port.EntryOwner(entry);
                     Vector2 targetPos = RatCollapseDropPosition(dropPos, relocated + punchoutFlushed);
                     try
                     {
-                        CommitHostPickup(entry, 255);
-                        NetPickup spawned = CreateOwnedSharedPickup(pickupGrantAndIdentity.TakePickupNetId(), redropState, targetPos, redropOwner);
+                        port.CommitHostPickup(entry, 255);
+                        object spawned = port.CreateOwnedSharedPickup(port.TakePickupNetId(), redropState, targetPos, redropOwner);
                         if (spawned != null)
                         {
-                            PublishPickupDefinition(spawned);
+                            port.PublishPickupDefinition(spawned);
                             relocated++;
                         }
                         else
@@ -725,53 +638,53 @@ namespace EtgMultiplayer
             }
             finally
             {
-                if (floorSweepSilentDepth > 0) floorSweepSilentDepth--;
-                pitSweepTransaction.scratchSweepPickups.Clear();
+                if (port.floorSweepSilentDepth > 0) port.floorSweepSilentDepth--;
+                port.ClearScratchPickups();
             }
 
             if (relocated > 0 || punchoutFlushed > 0 || skipped > 0)
             {
-                LogBoth("RAT-COLLAPSE-REDROP phase=" + phaseTag + " floor=" + hostFloorCounter
+                port.LogBoth("RAT-COLLAPSE-REDROP phase=" + phaseTag + " floor=" + port.hostFloorCounter
                     + " relocated=" + relocated + " punchout=" + punchoutFlushed + " skipped=" + skipped);
             }
         }
 
-        private bool IsPickupExcludedFromSweep(NetPickup entry)
+        private bool IsPickupExcludedFromSweep(Port port, object entry)
         {
-            if (entry == null || entry.claimed || entry.pickup == null || entry.state == null) return true;
-            PickupObject pickup = entry.pickup;
+            if (entry == null || port.EntryClaimed(entry) || port.EntryPickup(entry) == null || port.EntryState(entry) == null) return true;
+            PickupObject pickup = port.EntryPickup(entry);
             // Exclude rainbow-chest mutually exclusive remaining items.
-            if (entry.rainbowGroup != null) return true;
+            if (port.EntryHasRainbowGroup(entry)) return true;
             // Exclude unpicked or mimic pedestals.
-            if (entry.pedestal != null && (entry.pedestal.pickedUp || entry.pedestal.IsMimic)) return true;
+            if (port.EntryPedestal(entry) != null && (port.EntryPedestal(entry).pickedUp || port.EntryPedestal(entry).IsMimic)) return true;
             // Exclude active gun-soul piles, jail keys, quest/puzzle/note items.
-            if (droppingGunSoulIntoPile || pickup is PileOfDarkSoulsPickup || pickup is NPCCellKeyItem
+            if (port.droppingGunSoulIntoPile || pickup is PileOfDarkSoulsPickup || pickup is NPCCellKeyItem
                 || pickup is RobotArmItem || pickup is RobotArmBalloonsItem || pickup is SimplePuzzleItem
                 || pickup is FragileGunItemPiece || pickup is NotePassiveItem) return true;
             // Exclude falling debris.
-            if (entry.debris != null)
+            if (port.EntryDebris(entry) != null)
             {
                 if (DebrisIsFallingField != null)
                 {
-                    try { if ((bool)DebrisIsFallingField.GetValue(entry.debris)) return true; }
+                    try { if ((bool)DebrisIsFallingField.GetValue(port.EntryDebris(entry))) return true; }
                     catch (Exception) { }
                 }
                 if (DebrisIsPitFallingField != null)
                 {
-                    try { if ((bool)DebrisIsPitFallingField.GetValue(entry.debris)) return true; }
+                    try { if ((bool)DebrisIsPitFallingField.GetValue(port.EntryDebris(entry))) return true; }
                     catch (Exception) { }
                 }
             }
             // Exclude player-dropped guns/items (flags & 1 = HasBeenPickedUp/m_pickedUpThisRun; Gun flags & 8 = HasEverBeenAcquired).
-            if (entry.state.kind >= 1 && entry.state.kind <= 3)
+            if (port.StateKind(port.EntryState(entry)) >= 1 && port.StateKind(port.EntryState(entry)) <= 3)
             {
-                if ((entry.state.flags & 1) != 0) return true;
-                if (entry.state.kind == 1 && (entry.state.flags & 8) != 0) return true;
+                if ((port.StateFlags(port.EntryState(entry)) & 1) != 0) return true;
+                if (port.StateKind(port.EntryState(entry)) == 1 && (port.StateFlags(port.EntryState(entry)) & 8) != 0) return true;
             }
             // Exclude unpaid shop items (vanilla + generic third-party shop controllers).
             if (IsUnpaidShopPickup(pickup)) return true;
             // Exclude non-equipment / unregistered external wire items.
-            if (EquipmentKind(pickup) == 0 && !(pickup is HealthPickup) && !(pickup is AmmoPickup)
+            if (Port.EquipmentKind(pickup) == 0 && !(pickup is HealthPickup) && !(pickup is AmmoPickup)
                 && !(pickup is KeyBulletPickup) && !(pickup is SilencerItem)) return true;
             return false;
         }
@@ -853,7 +766,7 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private bool CanHostAcceptSweptPickup(PlayerController hostPlayer, PickupObject pickup, PickupState state)
+        private bool CanHostAcceptSweptPickup(PlayerController hostPlayer, PickupObject pickup, object state)
         {
             if (hostPlayer == null || hostPlayer.healthHaver == null || hostPlayer.healthHaver.IsDead || hostPlayer.IsGhost)
                 return false;
@@ -900,7 +813,7 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static bool TryCapturePickupStateForSweep(PickupObject pickup, out PickupState state, out string failReason)
+        private static bool TryCapturePickupStateForSweep(PickupObject pickup, out object state, out string failReason)
         {
             state = null;
             failReason = null;
@@ -909,7 +822,7 @@ namespace EtgMultiplayer
                 failReason = "null-pickup";
                 return false;
             }
-            state = CapturePickupState(pickup);
+            state = Port.CapturePickupState(pickup);
             if (state == null)
             {
                 failReason = "capture-failed";
@@ -938,25 +851,21 @@ namespace EtgMultiplayer
             return curse;
         }
 
-        private bool IsRemoteSlotHealthyForImmediateSweep(int slot)
+        private bool IsRemoteSlotHealthyForImmediateSweep(Port port, int slot)
         {
-            if (slot <= 0 || slot > MaxPeers) return false;
+            if (slot <= 0 || slot > Port.MaxPeers) return false;
             Peer peer;
-            if (!TryGetConnectedPeerBySlot(slot, out peer)) return false;
-            PlayerVitals v;
-            if (playerVitals.TryGetValue(slot, out v) && v != null)
-            {
-                if ((v.flags & 1) != 0) return false; // downed/ghost
-            }
+            if (!TryGetConnectedPeerBySlot(port, slot, out peer)) return false;
+            if (port.IsDownedOrGhost(slot)) return false;
             return true;
         }
 
-        private bool TryGetConnectedPeerBySlot(int slot, out Peer found)
+        private bool TryGetConnectedPeerBySlot(Port port, int slot, out Peer found)
         {
             found = null;
-            foreach (Peer peer in peers.Values)
+            foreach (Peer peer in port.peers.Values)
             {
-                if (peer != null && peer.assignedSlot == slot && peer.lastRx < PeerTimeout && peer.participantId != Guid.Empty)
+                if (peer != null && peer.assignedSlot == slot && peer.lastRx < Port.PeerTimeout && peer.participantId != Guid.Empty)
                 {
                     found = peer;
                     return true;
@@ -965,31 +874,31 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private bool SelectPitSweepRecipient(NetPickup entry, PlayerController hostPlayer, bool allowImmediate,
+        private bool SelectPitSweepRecipient(Port port, object entry, PlayerController hostPlayer, bool allowImmediate,
             out byte slot, out Guid targetGuid)
         {
             slot = 255;
             targetGuid = Guid.Empty;
-            PickupObject pickup = entry.pickup;
+            PickupObject pickup = port.EntryPickup(entry);
             // Private ownership strictly honored: never transfer to another player.
-            if (entry.owner != Guid.Empty)
+            if (port.EntryOwner(entry) != Guid.Empty)
             {
-                targetGuid = entry.owner;
-                if (entry.owner == participantId)
+                targetGuid = port.EntryOwner(entry);
+                if (port.EntryOwner(entry) == port.participantId)
                 {
-                    if (allowImmediate && CanHostAcceptSweptPickup(hostPlayer, pickup, entry.state))
+                    if (allowImmediate && CanHostAcceptSweptPickup(hostPlayer, pickup, port.EntryState(entry)))
                     {
                         slot = 0;
                         return true;
                     }
                     return false;
                 }
-                foreach (Peer peer in peers.Values)
+                foreach (Peer peer in port.peers.Values)
                 {
-                    if (peer != null && peer.participantId == entry.owner && peer.assignedSlot > 0 && peer.assignedSlot <= MaxPeers)
+                    if (peer != null && peer.participantId == port.EntryOwner(entry) && peer.assignedSlot > 0 && peer.assignedSlot <= Port.MaxPeers)
                     {
-                        if (allowImmediate && IsRemoteSlotHealthyForImmediateSweep(peer.assignedSlot)
-                            && (pickupWireMap == null || pickupWireMap.ToWirePickupId(entry.state.pickupId) >= 0))
+                        if (allowImmediate && IsRemoteSlotHealthyForImmediateSweep(port, peer.assignedSlot)
+                            && (port.pickupWireMap == null || port.pickupWireMap.ToWirePickupId(port.StatePickupId(port.EntryState(entry))) >= 0))
                         {
                             slot = (byte)peer.assignedSlot;
                             return true;
@@ -1004,9 +913,9 @@ namespace EtgMultiplayer
             bool hostOnly = (pickup is PlayerItem && !(pickup is SilencerItem)) || EstimatePickupCurse(pickup) > 0f;
             if (hostOnly || pickup is HealthPickup || pickup is AmmoPickup || pickup is KeyBulletPickup || pickup is SilencerItem)
             {
-                if (CanHostAcceptSweptPickup(hostPlayer, pickup, entry.state))
+                if (CanHostAcceptSweptPickup(hostPlayer, pickup, port.EntryState(entry)))
                 {
-                    targetGuid = participantId;
+                    targetGuid = port.participantId;
                     if (allowImmediate) { slot = 0; return true; }
                     return false;
                 }
@@ -1014,16 +923,16 @@ namespace EtgMultiplayer
             }
 
             // Round-robin public equipment across healthy online slots.
-            int totalSlots = MaxPeers + 1;
+            int totalSlots = Port.MaxPeers + 1;
             for (int step = 0; step < totalSlots; step++)
             {
-                int candidate = (pitSweep.sweepRoundRobinCursor + step) % totalSlots;
+                int candidate = (port.Sweep.sweepRoundRobinCursor + step) % totalSlots;
                 if (candidate == 0)
                 {
-                    if (CanHostAcceptSweptPickup(hostPlayer, pickup, entry.state))
+                    if (CanHostAcceptSweptPickup(hostPlayer, pickup, port.EntryState(entry)))
                     {
-                        pitSweep.sweepRoundRobinCursor = (candidate + 1) % totalSlots;
-                        targetGuid = participantId;
+                        port.Sweep.sweepRoundRobinCursor = (candidate + 1) % totalSlots;
+                        targetGuid = port.participantId;
                         if (allowImmediate) { slot = 0; return true; }
                         return false;
                     }
@@ -1031,12 +940,12 @@ namespace EtgMultiplayer
                 else
                 {
                     Peer remote;
-                    if (TryGetConnectedPeerBySlot(candidate, out remote)
-                        && (pickupWireMap == null || pickupWireMap.ToWirePickupId(entry.state.pickupId) >= 0))
+                    if (TryGetConnectedPeerBySlot(port, candidate, out remote)
+                        && (port.pickupWireMap == null || port.pickupWireMap.ToWirePickupId(port.StatePickupId(port.EntryState(entry))) >= 0))
                     {
-                        pitSweep.sweepRoundRobinCursor = (candidate + 1) % totalSlots;
+                        port.Sweep.sweepRoundRobinCursor = (candidate + 1) % totalSlots;
                         targetGuid = remote.participantId;
-                        if (allowImmediate && IsRemoteSlotHealthyForImmediateSweep(candidate))
+                        if (allowImmediate && IsRemoteSlotHealthyForImmediateSweep(port, candidate))
                         {
                             slot = (byte)candidate;
                             return true;
@@ -1048,19 +957,19 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private bool EnqueuePitSweepCarryover(int sourceFloor, PickupState state, PickupObject pickup, Guid targetGuid, int pickupId = -1)
+        private bool EnqueuePitSweepCarryover(Port port, int sourceFloor, object state, PickupObject pickup, Guid targetGuid, int pickupId = -1)
         {
-            if (pickupId < 0 && state != null) pickupId = state.pickupId;
+            if (pickupId < 0 && state != null) pickupId = port.StatePickupId(state);
             if (pickupId < 0 || targetGuid == Guid.Empty) return false;
             PitSweepCarryoverPayload payload = new PitSweepCarryoverPayload
             {
-                state = state != null ? state.CopyForAcquisition() : null,
+                state = state != null ? port.CopyState(state) : null,
                 pickupId = pickupId,
                 displayName = pickup != null && state != null ? pickup.EncounterNameOrDisplayName : ("#" + pickupId)
             };
-            DeferredRewardEntry entry = pitSweepTransaction.pitSweepCarryoverLedger.Enqueue(
+            DeferredRewardEntry entry = port.pitSweepCarryoverLedger.Enqueue(
                 sourceFloor, DeferredRewardSourceKind.PitSweepCarryover,
-                pickupId, (uint)pickupGrantAndIdentity.TakePickupNetId(), 0, null, Time.unscaledTime, payload, null);
+                pickupId, (uint)port.TakePickupNetId(), 0, null, Time.unscaledTime, payload, null);
             if (entry != null)
             {
                 entry.allowCrossFloorCarryover = true;
@@ -1070,28 +979,28 @@ namespace EtgMultiplayer
             return entry != null;
         }
 
-        private void TickPitGuard()
+        internal void TickPitGuard(Port port)
         {
             float now = Time.unscaledTime;
-            if (pitSweep.hostPitGuard.confirmUntil > 0f && now >= pitSweep.hostPitGuard.confirmUntil)
+            if (port.Sweep.hostPitGuard.confirmUntil > 0f && now >= port.Sweep.hostPitGuard.confirmUntil)
             {
-                pitSweep.hostPitGuard.confirmTargetKey = null;
-                pitSweep.hostPitGuard.confirmUntil = 0f;
+                port.Sweep.hostPitGuard.confirmTargetKey = null;
+                port.Sweep.hostPitGuard.confirmUntil = 0f;
             }
-            if (pitSweep.clientPitSweepWindowActive && now >= pitSweep.clientPitSweepWindowUntil)
+            if (port.Sweep.clientPitSweepWindowActive && now >= port.Sweep.clientPitSweepWindowUntil)
             {
-                pitSweep.clientPitSweepWindowActive = false;
-                if (pitSweepTransaction.pendingFloorSweepReport.totalItems > 0 && !pitSweepTransaction.pendingFloorSweepReport.armedForFloor)
+                port.Sweep.clientPitSweepWindowActive = false;
+                if (port.pendingFloorSweepReport.totalItems > 0 && !port.pendingFloorSweepReport.armedForFloor)
                 {
-                    pitSweepTransaction.pendingFloorSweepReport.armedForFloor = true;
-                    BuildSweepReportStrings();
+                    port.pendingFloorSweepReport.armedForFloor = true;
+                    BuildSweepReportStrings(port);
                 }
             }
         }
 
-        private bool TryDeliverPitSweepCarryoverEntry(DeferredRewardEntry entry)
+        internal bool TryDeliverPitSweepCarryoverEntry(Port port, DeferredRewardEntry entry)
         {
-            if (pitSweepTransaction.pitSweepCarryoverDeliveredThisFrame >= PitSweepDeferredPerFrame) return false;
+            if (port.pitSweepCarryoverDeliveredThisFrame >= PitSweepDeferredPerFrame) return false;
             PitSweepCarryoverPayload payload = entry.context as PitSweepCarryoverPayload;
             if (payload == null) return false;
             PickupObject prefab = PickupObjectDatabase.GetById(payload.pickupId);
@@ -1101,39 +1010,39 @@ namespace EtgMultiplayer
                 string failReason;
                 if (!TryCapturePickupStateForSweep(prefab, out payload.state, out failReason)) return false;
             }
-            if (IsOrdinarySharedKey(prefab))
+            if (Port.IsOrdinarySharedKey(prefab))
             {
-                if (!CreditSharedKeyPickup(pickupGrantAndIdentity.TakePickupNetId(), (KeyBulletPickup)prefab)) return false;
-                pitSweepTransaction.pitSweepCarryoverDeliveredThisFrame++;
-                RecordHostSweepReportItem(prefab);
+                if (!port.CreditSharedKeyPickup(port.TakePickupNetId(), (KeyBulletPickup)prefab)) return false;
+                port.pitSweepCarryoverDeliveredThisFrame++;
+                RecordHostSweepReportItem(port, prefab);
                 return true;
             }
-            GameManager gm = pitSweepTransaction.pitSweepCarryoverGm;
-            if (entry.targetParticipantId == participantId)
+            GameManager gm = port.pitSweepCarryoverGm;
+            if (entry.targetParticipantId == port.participantId)
             {
                 PlayerController hostPlayer = gm != null ? gm.PrimaryPlayer : null;
                 if (hostPlayer == null || hostPlayer.healthHaver == null || hostPlayer.healthHaver.IsDead || hostPlayer.IsGhost)
                     return false;
-                if (TryAcquireSharedPickup(payload.state, null, hostPlayer))
+                if (port.TryAcquireSharedPickup(payload.state, null, hostPlayer))
                 {
-                    pitSweepTransaction.pitSweepCarryoverDeliveredThisFrame++;
-                    RecordHostSweepReportItem(prefab);
-                    LogBoth("PIT-SWEEP-CARRYOVER-DELIVER slot=0 item=" + payload.pickupId + " floor=" + hostFloorCounter);
+                    port.pitSweepCarryoverDeliveredThisFrame++;
+                    RecordHostSweepReportItem(port, prefab);
+                    port.LogBoth("PIT-SWEEP-CARRYOVER-DELIVER slot=0 item=" + payload.pickupId + " floor=" + port.hostFloorCounter);
                     return true;
                 }
                 return false;
             }
-            foreach (Peer peer in peers.Values)
+            foreach (Peer peer in port.peers.Values)
             {
                 if (peer != null && peer.participantId == entry.targetParticipantId
-                    && peer.assignedSlot > 0 && peer.assignedSlot <= MaxPeers
-                    && IsRemoteSlotHealthyForImmediateSweep(peer.assignedSlot))
+                    && peer.assignedSlot > 0 && peer.assignedSlot <= Port.MaxPeers
+                    && IsRemoteSlotHealthyForImmediateSweep(port, peer.assignedSlot))
                 {
                     Vector2 pos = gm != null && gm.PrimaryPlayer != null ? (Vector2)gm.PrimaryPlayer.CenterPosition : Vector2.zero;
-                    if (CommitDirectHostPickup(prefab, (byte)peer.assignedSlot, pos))
+                    if (port.CommitDirectHostPickup(prefab, (byte)peer.assignedSlot, pos))
                     {
-                        pitSweepTransaction.pitSweepCarryoverDeliveredThisFrame++;
-                        LogBoth("PIT-SWEEP-CARRYOVER-DELIVER slot=" + peer.assignedSlot + " item=" + payload.pickupId + " floor=" + hostFloorCounter);
+                        port.pitSweepCarryoverDeliveredThisFrame++;
+                        port.LogBoth("PIT-SWEEP-CARRYOVER-DELIVER slot=" + peer.assignedSlot + " item=" + payload.pickupId + " floor=" + port.hostFloorCounter);
                         return true;
                     }
                     return false;
@@ -1142,104 +1051,103 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private void TickPitSweepCarryover()
+        internal void TickPitSweepCarryover(Port port)
         {
-            if (IsClient || !hosting || !sessionStarted) return;
-            if (pitSweepTransaction.pitSweepCarryoverLedger.PendingCount == 0) return;
-            if (IsHostOrClientLoading() || !LocalVitalsReady()) return;
+            if (port.IsClient || !port.hosting || !port.sessionStarted) return;
+            if (port.pitSweepCarryoverLedger.PendingCount == 0) return;
+            if (port.IsHostOrClientLoading() || !port.LocalVitalsReady()) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsPaused || gm.IsFoyer) return;
-            if (pitSweepTransaction.cachedPitSweepCarryoverCallback == null) pitSweepTransaction.cachedPitSweepCarryoverCallback = TryDeliverPitSweepCarryoverEntry;
-            if (pitSweepTransaction.cachedPitSweepLogBoth == null) pitSweepTransaction.cachedPitSweepLogBoth = LogBoth;
-            pitSweepTransaction.pitSweepCarryoverDeliveredThisFrame = 0;
-            pitSweepTransaction.pitSweepCarryoverGm = gm;
-            floorSweepSilentDepth++;
+            port.EnsureCarryoverCallbacks();
+            port.pitSweepCarryoverDeliveredThisFrame = 0;
+            port.pitSweepCarryoverGm = gm;
+            port.floorSweepSilentDepth++;
             try
             {
-                pitSweepTransaction.pitSweepCarryoverLedger.Tick(hostFloorCounter, Time.unscaledTime,
-                    pitSweepTransaction.cachedPitSweepCarryoverCallback, pitSweepTransaction.cachedPitSweepLogBoth);
+                port.pitSweepCarryoverLedger.Tick(port.hostFloorCounter, Time.unscaledTime,
+                    port.cachedPitSweepCarryoverCallback, port.cachedPitSweepLogBoth);
             }
             finally
             {
-                pitSweepTransaction.pitSweepCarryoverGm = null;
-                if (floorSweepSilentDepth > 0) floorSweepSilentDepth--;
+                port.pitSweepCarryoverGm = null;
+                if (port.floorSweepSilentDepth > 0) port.floorSweepSilentDepth--;
             }
         }
 
-        private void RecordHostSweepReportItem(PickupObject pickup)
+        private void RecordHostSweepReportItem(Port port, PickupObject pickup)
         {
             if (pickup == null) return;
-            pitSweepTransaction.pendingFloorSweepReport.totalItems++;
+            port.pendingFloorSweepReport.totalItems++;
             KeyBulletPickup key = pickup as KeyBulletPickup;
             if (key != null)
             {
-                if (key.IsRatKey) pitSweepTransaction.pendingFloorSweepReport.ratKeys++;
-                else pitSweepTransaction.pendingFloorSweepReport.keys++;
+                if (key.IsRatKey) port.pendingFloorSweepReport.ratKeys++;
+                else port.pendingFloorSweepReport.keys++;
                 return;
             }
-            if (pickup is SilencerItem) { pitSweepTransaction.pendingFloorSweepReport.blanks++; return; }
+            if (pickup is SilencerItem) { port.pendingFloorSweepReport.blanks++; return; }
             HealthPickup hp = pickup as HealthPickup;
-            if (hp != null && hp.armorAmount > 0) { pitSweepTransaction.pendingFloorSweepReport.armor += hp.armorAmount; return; }
-            if (pickup is AmmoPickup) { pitSweepTransaction.pendingFloorSweepReport.ammo++; return; }
-            pitSweepTransaction.pendingFloorSweepReport.equipment++;
+            if (hp != null && hp.armorAmount > 0) { port.pendingFloorSweepReport.armor += hp.armorAmount; return; }
+            if (pickup is AmmoPickup) { port.pendingFloorSweepReport.ammo++; return; }
+            port.pendingFloorSweepReport.equipment++;
             string name = pickup.EncounterNameOrDisplayName;
             if (!string.IsNullOrEmpty(name))
             {
-                if (pitSweepTransaction.pendingFloorSweepReport.highlight1 == null) pitSweepTransaction.pendingFloorSweepReport.highlight1 = name;
-                else if (pitSweepTransaction.pendingFloorSweepReport.highlight2 == null) pitSweepTransaction.pendingFloorSweepReport.highlight2 = name;
+                if (port.pendingFloorSweepReport.highlight1 == null) port.pendingFloorSweepReport.highlight1 = name;
+                else if (port.pendingFloorSweepReport.highlight2 == null) port.pendingFloorSweepReport.highlight2 = name;
             }
         }
 
-        internal void RecordClientAutoSweptPickup(int pickupId)
+        internal void RecordClientAutoSweptPickup(Port port, int pickupId)
         {
-            if (!IsClient) return;
-            if (!pitSweep.clientPitSweepWindowActive && !IsHostOrClientLoading()) return;
+            if (!port.IsClient) return;
+            if (!port.Sweep.clientPitSweepWindowActive && !port.IsHostOrClientLoading()) return;
             PickupObject prefab = PickupObjectDatabase.GetById(pickupId);
-            if (prefab != null) RecordHostSweepReportItem(prefab);
-            else pitSweepTransaction.pendingFloorSweepReport.totalItems++;
-            pitSweepTransaction.pendingFloorSweepReport.armedForFloor = true;
-            BuildSweepReportStrings();
+            if (prefab != null) RecordHostSweepReportItem(port, prefab);
+            else port.pendingFloorSweepReport.totalItems++;
+            port.pendingFloorSweepReport.armedForFloor = true;
+            BuildSweepReportStrings(port);
         }
 
-        private void BuildSweepReportStrings()
+        private void BuildSweepReportStrings(Port port)
         {
-            pitSweep.sweepTextBuilder.Length = 0;
-            pitSweepTransaction.pendingFloorSweepReport.cachedTitle = MenuText(
+            port.Sweep.sweepTextBuilder.Length = 0;
+            port.pendingFloorSweepReport.cachedTitle = Port.MenuText(
                 "Auto-collected items from previous floor",
                 "已自动回收上一层遗留战利品");
-            if (pitSweepTransaction.pendingFloorSweepReport.equipment > 0)
+            if (port.pendingFloorSweepReport.equipment > 0)
             {
-                pitSweep.sweepTextBuilder.Append(MenuText("Gear x", "装备 x")).Append(pitSweepTransaction.pendingFloorSweepReport.equipment);
-                if (!string.IsNullOrEmpty(pitSweepTransaction.pendingFloorSweepReport.highlight1))
+                port.Sweep.sweepTextBuilder.Append(Port.MenuText("Gear x", "装备 x")).Append(port.pendingFloorSweepReport.equipment);
+                if (!string.IsNullOrEmpty(port.pendingFloorSweepReport.highlight1))
                 {
-                    pitSweep.sweepTextBuilder.Append(" (").Append(pitSweepTransaction.pendingFloorSweepReport.highlight1);
-                    if (!string.IsNullOrEmpty(pitSweepTransaction.pendingFloorSweepReport.highlight2))
-                        pitSweep.sweepTextBuilder.Append(", ").Append(pitSweepTransaction.pendingFloorSweepReport.highlight2);
-                    pitSweep.sweepTextBuilder.Append(')');
+                    port.Sweep.sweepTextBuilder.Append(" (").Append(port.pendingFloorSweepReport.highlight1);
+                    if (!string.IsNullOrEmpty(port.pendingFloorSweepReport.highlight2))
+                        port.Sweep.sweepTextBuilder.Append(", ").Append(port.pendingFloorSweepReport.highlight2);
+                    port.Sweep.sweepTextBuilder.Append(')');
                 }
             }
-            AppendSweepCount(pitSweepTransaction.pendingFloorSweepReport.ratKeys, "Rat Key x", "老鼠钥匙 x");
-            AppendSweepCount(pitSweepTransaction.pendingFloorSweepReport.keys, "Key x", "钥匙 x");
-            AppendSweepCount(pitSweepTransaction.pendingFloorSweepReport.blanks, "Blank x", "空响弹 x");
-            AppendSweepCount(pitSweepTransaction.pendingFloorSweepReport.armor, "Armor x", "护甲 x");
-            AppendSweepCount(pitSweepTransaction.pendingFloorSweepReport.ammo, "Ammo x", "弹药 x");
-            AppendSweepCount(pitSweepTransaction.pendingFloorSweepReport.coins, "Shells x", "弹壳 x");
-            pitSweepTransaction.pendingFloorSweepReport.cachedDetail = pitSweep.sweepTextBuilder.ToString();
+            AppendSweepCount(port, port.pendingFloorSweepReport.ratKeys, "Rat Key x", "老鼠钥匙 x");
+            AppendSweepCount(port, port.pendingFloorSweepReport.keys, "Key x", "钥匙 x");
+            AppendSweepCount(port, port.pendingFloorSweepReport.blanks, "Blank x", "空响弹 x");
+            AppendSweepCount(port, port.pendingFloorSweepReport.armor, "Armor x", "护甲 x");
+            AppendSweepCount(port, port.pendingFloorSweepReport.ammo, "Ammo x", "弹药 x");
+            AppendSweepCount(port, port.pendingFloorSweepReport.coins, "Shells x", "弹壳 x");
+            port.pendingFloorSweepReport.cachedDetail = port.Sweep.sweepTextBuilder.ToString();
         }
 
-        private void AppendSweepCount(int count, string en, string zh)
+        private void AppendSweepCount(Port port, int count, string en, string zh)
         {
             if (count <= 0) return;
-            if (pitSweep.sweepTextBuilder.Length > 0) pitSweep.sweepTextBuilder.Append("  ");
-            pitSweep.sweepTextBuilder.Append(MenuText(en, zh)).Append(count);
+            if (port.Sweep.sweepTextBuilder.Length > 0) port.Sweep.sweepTextBuilder.Append("  ");
+            port.Sweep.sweepTextBuilder.Append(Port.MenuText(en, zh)).Append(count);
         }
 
-        private void DrawPitGuardAndSweepHud()
+        internal void DrawPitGuardAndSweepHud(Port port)
         {
-            if (!sessionStarted) return;
+            if (!port.sessionStarted) return;
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
             float now = Time.unscaledTime;
-            if (now < pitSweep.hostPitGuard.noticeUntil && !string.IsNullOrEmpty(pitSweep.hostPitGuard.cachedNoticeText))
+            if (now < port.Sweep.hostPitGuard.noticeUntil && !string.IsNullOrEmpty(port.Sweep.hostPitGuard.cachedNoticeText))
             {
                 float w = Mathf.Min(Screen.width * 0.65f, 640f);
                 float h = 38f;
@@ -1248,28 +1156,28 @@ namespace EtgMultiplayer
                 GUI.color = new Color(0.08f, 0.08f, 0.12f, 0.88f);
                 GUI.Box(box, GUIContent.none);
                 GUI.color = new Color(1f, 0.86f, 0.35f, 1f);
-                GUI.Label(new Rect(box.x + 12f, box.y + 8f, box.width - 24f, box.height - 16f), pitSweep.hostPitGuard.cachedNoticeText);
+                GUI.Label(new Rect(box.x + 12f, box.y + 8f, box.width - 24f, box.height - 16f), port.Sweep.hostPitGuard.cachedNoticeText);
                 GUI.color = prev;
             }
-            if (pitSweepTransaction.pendingFloorSweepReport.armedForFloor && pitSweepTransaction.pendingFloorSweepReport.totalItems > 0)
+            if (port.pendingFloorSweepReport.armedForFloor && port.pendingFloorSweepReport.totalItems > 0)
             {
-                if (IsHostOrClientLoading()) return;
+                if (port.IsHostOrClientLoading()) return;
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
                 PlayerController player = gm != null ? gm.PrimaryPlayer : null;
                 if (player == null || player.CurrentInputState != PlayerInputState.AllInput) return;
-                if (pitSweepTransaction.pendingFloorSweepReport.readyAt <= 0f)
+                if (port.pendingFloorSweepReport.readyAt <= 0f)
                 {
-                    pitSweepTransaction.pendingFloorSweepReport.readyAt = now + PitSweepReportDelay;
-                    pitSweepTransaction.pendingFloorSweepReport.expiresAt = pitSweepTransaction.pendingFloorSweepReport.readyAt + PitSweepReportDuration;
+                    port.pendingFloorSweepReport.readyAt = now + PitSweepReportDelay;
+                    port.pendingFloorSweepReport.expiresAt = port.pendingFloorSweepReport.readyAt + PitSweepReportDuration;
                     return;
                 }
-                if (now < pitSweepTransaction.pendingFloorSweepReport.readyAt) return;
-                if (now >= pitSweepTransaction.pendingFloorSweepReport.expiresAt)
+                if (now < port.pendingFloorSweepReport.readyAt) return;
+                if (now >= port.pendingFloorSweepReport.expiresAt)
                 {
-                    pitSweepTransaction.pendingFloorSweepReport.Clear();
+                    port.pendingFloorSweepReport.Clear();
                     return;
                 }
-                float alpha = Mathf.Clamp01((pitSweepTransaction.pendingFloorSweepReport.expiresAt - now) / 0.6f);
+                float alpha = Mathf.Clamp01((port.pendingFloorSweepReport.expiresAt - now) / 0.6f);
                 float w = Mathf.Min(Screen.width * 0.62f, 600f);
                 float h = 54f;
                 Rect box = new Rect((Screen.width - w) * 0.5f, Screen.height * 0.21f, w, h);
@@ -1277,9 +1185,9 @@ namespace EtgMultiplayer
                 GUI.color = new Color(0.07f, 0.11f, 0.16f, 0.88f * alpha);
                 GUI.Box(box, GUIContent.none);
                 GUI.color = new Color(0.55f, 0.95f, 0.65f, alpha);
-                GUI.Label(new Rect(box.x + 12f, box.y + 6f, box.width - 24f, 20f), pitSweepTransaction.pendingFloorSweepReport.cachedTitle ?? "");
+                GUI.Label(new Rect(box.x + 12f, box.y + 6f, box.width - 24f, 20f), port.pendingFloorSweepReport.cachedTitle ?? "");
                 GUI.color = new Color(0.95f, 0.95f, 0.95f, alpha);
-                GUI.Label(new Rect(box.x + 12f, box.y + 26f, box.width - 24f, 22f), pitSweepTransaction.pendingFloorSweepReport.cachedDetail ?? "");
+                GUI.Label(new Rect(box.x + 12f, box.y + 26f, box.width - 24f, 22f), port.pendingFloorSweepReport.cachedDetail ?? "");
                 GUI.color = prev;
             }
         }

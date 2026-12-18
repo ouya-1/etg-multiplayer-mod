@@ -17,6 +17,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 public static class Latch2763Audit
 {
     const string Share = "Gameplay/ItemsAndOther/Economy/EtgMultiplayerCurrencyClaims.cs";
+    const string Adapter = "Gameplay/ItemsAndOther/Economy/EtgMultiplayerCoinAttract.cs";
     const string Pickups = "Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickups.cs";
     const string Raw = "shareKeyConsumed", Core = "PickupShareInputLatchCore", Plugin = "EtgMultiplayerPlugin";
     static readonly CSharpParseOptions Options = new CSharpParseOptions(LanguageVersion.CSharp5);
@@ -27,7 +28,7 @@ public static class Latch2763Audit
     {
         var t = node.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
         var parent = t == null ? null : t.Parent as ClassDeclarationSyntax;
-        return file == Share && t != null && t.Identifier.ValueText == Core && parent != null && parent.Identifier.ValueText == Plugin;
+        return file == Share && t != null && t.Identifier.ValueText == Core && parent != null && parent.Identifier.ValueText == "CurrencyClaimCoordinator";
     }
     static SyntaxNode Target(IdentifierNameSyntax id)
     {
@@ -59,9 +60,10 @@ public static class Latch2763Audit
             var property = node as PropertyDeclarationSyntax;
             if (property != null) {
                 var parent = property.Parent as ClassDeclarationSyntax;
-                Need(file == Share && parent != null && parent.Identifier.ValueText == Plugin && property.Type.ToString() == "bool"
+                Need(file == Adapter && parent != null && parent.Identifier.ValueText == Plugin && property.Type.ToString() == "bool"
                     && property.AccessorList != null && property.AccessorList.Accessors.Count == 1
-                    && property.AccessorList.Accessors[0].IsKind(SyntaxKind.GetAccessorDeclaration), "facade is not getter-only: " + file);
+                    && property.AccessorList.Accessors[0].IsKind(SyntaxKind.GetAccessorDeclaration)
+                    && String.Concat(property.AccessorList.Accessors[0].Body.DescendantTokens().Select(t=>t.Text)) == "{returnCurrencyClaims.InputLatch.IsConsumed;}", "facade is not getter-only: " + file);
                 Parts.Add("PROBE", property.ToFullString()); Facades++; continue;
             }
             var id = node as IdentifierNameSyntax;
@@ -79,7 +81,7 @@ public static class Latch2763Audit
         }
         if (file != Share && file != Pickups) return;
         Need(!tree.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error), "C#5 syntax: " + file);
-        var plugin = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(t => t.Identifier.ValueText == Plugin);
+        var plugin = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(t => t.Identifier.ValueText == (file == Share ? "CurrencyClaimCoordinator" : Plugin));
         if (file == Share) {
             var core = plugin.Members.OfType<ClassDeclarationSyntax>().Single(t => t.Identifier.ValueText == Core);
             var owner = plugin.Members.OfType<FieldDeclarationSyntax>().Single(f => f.Declaration.Type.ToString() == Core);
@@ -95,7 +97,7 @@ public static class Latch2763Audit
         var m = root.DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
         var stmts = m.Body.Statements.ToArray();
         int i = Array.FindIndex(stmts, s => s.DescendantNodes().OfType<IdentifierNameSyntax>().Any(n => n.Identifier.ValueText == "ConsumePress"));
-        Need(i >= 0 && i + 1 < stmts.Length && stmts[i + 1].DescendantNodes().OfType<IdentifierNameSyntax>().Any(n => n.Identifier.ValueText == "RequestPickupSharing"),
+        Need(i >= 0 && i + 1 < stmts.Length && stmts[i + 1].DescendantNodes().OfType<GenericNameSyntax>().Any(n => n.Identifier.ValueText == "Request" && n.TypeArgumentList.Arguments.Count == 2),
             "cannot build late-consume control");
         var tmp = stmts[i]; stmts[i] = stmts[i + 1]; stmts[i + 1] = tmp;
         return m.WithBody(m.Body.WithStatements(SyntaxFactory.List(stmts))).ToFullString();
@@ -127,10 +129,30 @@ using System.Reflection;
 
 namespace __NS__ {
 public sealed class EtgMultiplayerPlugin {
-    __CORE__
-    __OWNER__
+    private sealed class CurrencyClaimCoordinator {
+        __CORE__
+        __OWNER__
+        __TickPickupSharingInput__
+        internal interface PickupPort<T> where T : class {
+            bool CanUse(); T Find(); int Id(T entry); void Request(int id);
+        }
+        private static T PrivatePickupToShare<T,P>(P p) where T : class where P : struct, PickupPort<T> { return p.Find(); }
+    }
+    private static class PickupSharingService {
+        internal static void Request<T,P>(P p, int id) where T : class where P : struct, CurrencyClaimCoordinator.PickupPort<T> { p.Request(id); }
+    }
+    private struct SharingPort : CurrencyClaimCoordinator.PickupPort<NetPickup> {
+        private readonly EtgMultiplayerPlugin owner;
+        internal SharingPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+        public bool CanUse() { return owner.CanUsePickupSharing(); }
+        public NetPickup Find() { return owner.PrivatePickupToShare(); }
+        public int Id(NetPickup entry) { return entry.netId; }
+        public void Request(int id) { owner.RequestPickupSharing(id); }
+    }
+    private readonly CurrencyClaimCoordinator CurrencyClaims = new CurrencyClaimCoordinator();
+    private CurrencyClaimCoordinator.PickupShareInputLatchCore pickupShareInputLatch { get { return CurrencyClaims.InputLatch; } }
+    private void TickPickupSharingInput() { CurrencyClaims.TickPickupSharingInput<NetPickup, SharingPort>(new SharingPort(this)); }
     __PROBE__
-    __TickPickupSharingInput__
     __EquipmentDropAllowedPrefix__
     __ClearPickupState__
 
@@ -173,16 +195,16 @@ public sealed class EtgMultiplayerPlugin {
     {
         var a = new EtgMultiplayerPlugin(); var b = new EtgMultiplayerPlugin();
         var flags = BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-        var type = typeof(PickupShareInputLatchCore);
+        var type = typeof(CurrencyClaimCoordinator.PickupShareInputLatchCore);
         var fields = type.GetFields(flags); var methods = type.GetMethods(flags); var props = type.GetProperties(flags);
-        Check(type.IsNestedPrivate && type.IsSealed && fields.Length == 1 && fields[0].IsPrivate && !fields[0].IsStatic
+        Check(type.IsNestedAssembly && type.IsSealed && fields.Length == 1 && fields[0].IsPrivate && !fields[0].IsStatic
             && fields[0].FieldType == typeof(bool), "only instance scalar storage");
         Check(props.Length == 1 && props[0].PropertyType == typeof(bool) && !props[0].CanWrite, "read-only scalar core surface");
         foreach (var m in methods) Check(!m.IsStatic && m.GetParameters().Length == 0
             && (m.IsSpecialName ? m.ReturnType == typeof(bool) : m.ReturnType == typeof(void)), "no raw setters or mutable return: " + m.Name);
-        var owner = typeof(EtgMultiplayerPlugin).GetField("pickupShareInputLatch", flags);
+        var owner = typeof(CurrencyClaimCoordinator).GetField("InputLatch", flags);
         var probe = typeof(EtgMultiplayerPlugin).GetProperty("shareKeyConsumed", flags);
-        Check(owner != null && owner.IsPrivate && owner.IsInitOnly && !owner.IsStatic && !Object.ReferenceEquals(owner.GetValue(a), owner.GetValue(b)), "distinct permanent owners");
+        Check(owner != null && owner.IsAssembly && owner.IsInitOnly && !owner.IsStatic && !Object.ReferenceEquals(owner.GetValue(a.CurrencyClaims), owner.GetValue(b.CurrencyClaims)), "distinct permanent owners");
         Check(typeof(EtgMultiplayerPlugin).GetField("shareKeyConsumed", flags) == null && probe != null && probe.CanRead && !probe.CanWrite, "legacy probe name is a getter, not a field");
         Check(!a.shareKeyConsumed && !b.shareKeyConsumed, "default false for both instances");
 

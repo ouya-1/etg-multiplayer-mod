@@ -14,15 +14,29 @@ function Extract([string]$pattern) {
     $hits[0].Value
 }
 function Method([string]$name) {
-    Extract ('^        private void ' + $name + '\([^\n]*\)\n        \{.*?^        \}')
+    ProjectFlow (Extract ('^        (?:internal|private) (?:static )?void ' + $name + '\([^\n]*\)(?: \{[^\n]*\}|\n        \{.*?^        \})'))
 }
-$rules = Extract '^    public struct MidRunCatchUpPackage\b.*?(?=^    public partial class EtgMultiplayerPlugin)'
+# Bind the moved flow to the same offline engine and host-port doubles.
+function ProjectFlow([string]$body) {
+    $body = $body -creplace '\(Port port, ', '(' -creplace '\(Port port\)', '()' -creplace '\(port, ', '(' -creplace '\(port\)', '()'
+    $ports = @{ CatchUp='midRunCatchUpState'; Run='runId'; IsClient='IsClient'; Hosting='hosting'; SessionStarted='sessionStarted'; SettlementPending='settlementPending'; SettlementFinalized='settlementFinalized'; HostFloor='hostFloorCounter'; Effects='activeEffectsState'; Peers='remotePlayers'; GetLife='GetCoopLife'; RequestBroadcast='coopLifeReplication.RequestBroadcast'; Cleanup='RunMidRunCleanup' }
+    foreach ($name in $ports.Keys) { $body = $body -creplace ('\bport\.' + $name + '\b'), $ports[$name] }
+    $body -creplace '(?m)^        internal void', '        private void' -creplace '\bport\.', '' -creplace '\bEtgMultiplayerPlugin\.MaxPeers\b', 'MaxPeers' -creplace '\bPort\.Finite\b', 'IsFinite' -creplace '\bPort\.', '' -creplace 'life\.SetPhase\(', 'SetLifePhase(life, '
+}
+$rules = Extract '^    public struct MidRunCatchUpPackage\b.*?(?=^    internal sealed class MidRunJoinFlow)'
 $root = Split-Path -Parent $PSScriptRoot
 $state = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerMidRunCatchUpState.cs')
 $lifecycle = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerLifecycle.cs')
 $isolator = [regex]::Matches($lifecycle, '^        private void RunCleanupStepIsolated\([^\n]*\)\r?\n        \{.*?^        \}', 'Multiline, Singleline')
 if ($isolator.Count -ne 1) { throw 'Expected one production cleanup isolator' }
-$fields = Extract '^        private enum ClientGameplayReadiness\b.*?^        private readonly EtgMultiplayerMidRunCatchUpState midRunCatchUpState = [^\n]+;'
+$hostCode = (Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerGhostEquipment.cs')).Replace("`r`n", "`n")
+$fields = @(
+    [regex]::Match($hostCode, '(?ms)^        internal enum ClientGameplayReadiness\b.*?^        \}').Value
+    [regex]::Match($hostCode, '(?ms)^        \[System.Flags\]\n        internal enum ReadinessBlockMask\b.*?^        \}').Value
+    (Extract '^        internal const string MidRunHydrateInput\b.*?^        private readonly Action clearLockedPlayerInput;').Replace('private readonly Action clearLockedPlayerInput;', '')
+    (Extract '^        private static readonly Action clearPrimaryPlayerInput[^\n]+')
+    [regex]::Match($hostCode, '(?m)^        private readonly EtgMultiplayer\.EtgMultiplayerMidRunCatchUpState midRunCatchUpState = [^\n]+;').Value
+) -join [Environment]::NewLine
 # Bind moved members by declaring type; do not reimplement the dirty mask or reset rules.
 . (Join-Path $root 'tools/test_input_index.ps1')
 $index = New-TestInputIndex -SourceFiles @(foreach ($unit in 'MidRunJoinWarpIntentCore','ActiveUseLedgerCore','CoopLifeReplicationCore') {
@@ -43,10 +57,11 @@ $broadcast = New-TestProjection -Index $index -Prefix 'private sealed class Coop
 )
 $methods = @(
     'EnsureMidRunCatchUpRun','PruneVacatedMidRunJoinSlots','NoteMidRunJoinAdmitted','TickMidRunJoiners',
-    'EnterMidRunGhostWait','ReleaseMidRunGhostWait','ResetMidRunJoinState','ReleaseMidRunHydrateInputLock'
+    'EnterMidRunGhostWait','ReleaseMidRunGhostWait','ResetMidRunJoinState','ReleaseMidRunHydrateInputLock',
+    'ResetJoinState','BeginHostDirectedWait','EndWait','ClearLockedPlayerInput','ClearPrimaryPlayerInput'
 ) | ForEach-Object { Method $_ }
 # Execute the actual commit point, substituting only the native pickup creation below it.
-$grant = Extract '^        private void GrantMidRunFloorCatchUp\(.*?^            midRunCatchUpState\.RecordGrant\(winner, floorNumber\);'
+$grant = ProjectFlow (Extract '^        internal void GrantMidRunFloorCatchUp\(.*?^            port\.CatchUp\.RecordGrant\(winner, floorNumber\);')
 $code = @"
 $state
 namespace EtgMultiplayer { $($warpReset.Code) }
@@ -55,6 +70,9 @@ using EtgMultiplayer;
 $rules
 public class Probe {
 $fields
+readonly Action clearLockedPlayerInput;
+public Probe() { clearLockedPlayerInput = ClearLockedPlayerInput; }
+void RunMidRunCleanup(string domain, Action action) { RunCleanupStepIsolated("midrun", domain, action); }
 $($broadcast.Code)
 $($isolator[0].Value)
 $($methods -join "`n")
@@ -224,7 +242,7 @@ $grant
         GameManager.Instance.PrimaryPlayer = primary;
         midRunHydrateLockedPlayer = locked;
         midRunHydrateInputHeld = midRunHydrateSafeRoomReleased = true;
-        midRunGhostWait.BeginHostDirectedWait();
+        BeginHostDirectedWait();
         midRunHydrateLockStartedAt = 9f;
         failLog = true;
         runId = Guid.NewGuid();

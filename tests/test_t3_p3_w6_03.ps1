@@ -47,7 +47,11 @@ $refsBridges = if (!$Baseline -or $topRefs.Count) {
     if ($topRefs.Count -ne 1 -or $topRefs[0].Modifiers.ToString() -cne 'internal sealed') {
         throw 'Expected namespace-level RecoveryPickupRefs'
     }
-    Members (Source 'Session/EtgMultiplayerHostCheckpointState.cs') $plugin @('CurrentRecoveryPickupMap','RequirePickupReference','RecoveryPickupKind')
+    $refsHost = Source 'Session/EtgMultiplayerHostCheckpointState.cs'
+    if ($refsHost -notmatch 'CompatPickupWireMap\s+CurrentRecoveryPickupMap\s*\(') {
+        $refsHost = Source 'Session/EtgMultiplayerDifficultyScaling.cs'
+    }
+    Members $refsHost $plugin @('CurrentRecoveryPickupMap','RequirePickupReference','RecoveryPickupKind')
 }
 $decls = @(
     $adapters

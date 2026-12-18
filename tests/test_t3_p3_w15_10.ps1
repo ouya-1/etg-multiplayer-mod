@@ -74,11 +74,13 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + $membe
 
 $protocol = TypeNode (Tree (Read-Local 'src/Networking/EtgMultiplayerProtocol.cs')) 'WireProtocol'
 $transport = TypeNode (Tree (Read-Local 'src/Networking/EtgMultiplayerTransport.cs')) 'SendResult'
-$identity = TypeNode (Tree (Read-Local 'src/Session/EtgMultiplayerIdentity.cs')) 'EtgMultiplayerPlugin'
+$identity = TypeNode (Tree (Read-Local 'src/Session/EtgMultiplayerIdentity.cs')) 'ParticipantIdentityFlow'
+$identityHost = TypeNode (Tree (Read-Local 'src/Session/EtgMultiplayerSessionAuthorityAccess.cs')) 'EtgMultiplayerPlugin'
 $projectiles = TypeNode (Tree (Read-Local 'src/Gameplay/Combat/EtgMultiplayerProjectiles.cs')) 'EtgMultiplayerPlugin'
 $constants = 'namespace EtgMultiplayer {' + $transport.ToString() + ' public static class WireProtocol {' +
     (One $protocol.Members 'Magic').ToString() + (One $protocol.Members 'Revision').ToString() +
-    '} public partial class EtgMultiplayerPlugin {' + (One $identity.Members 'ProtocolRevision').ToString() +
+    '} internal sealed class ParticipantIdentityFlow {' + (One $identity.Members 'ProtocolRevision').ToString() +
+    '} public partial class EtgMultiplayerPlugin {' + (One $identityHost.Members 'ProtocolRevision').ToString() +
     (One $projectiles.Members 'ProjectileSnapshotInterval').ToString() + '} }'
 $wire = Read-Local 'src/Networking/EtgMultiplayerScarfMeshWire.cs'
 $cadence = Read-Local "$dir/EtgMultiplayerIdleBroadcastCadence.cs"

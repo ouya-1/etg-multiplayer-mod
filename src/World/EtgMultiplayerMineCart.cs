@@ -156,6 +156,147 @@ namespace EtgMultiplayer
 
         private readonly MineCartState mineCartState = new MineCartState();
 
+        // Keep the exact direct fields and declared seat-box fields used by native diagnostics and CacheCensus.
+        private sealed class MineCartSeatsState : IMineCartSeatState
+        {
+            // 冻结的"原生车表"（按房间）：key / 起点节点号 / 起点格，三者同序（升序）。
+            // "起点格"必须与 key 一起冻结：key 就是（房间基准格 + 起点格）算出来的，
+            // 后面排补车位时要避开的正是**格**，用活着的车现算会让"某辆车被炸没了"改掉补车位。
+            public readonly Dictionary<int, List<int>> cartSeatNativeKeys = new Dictionary<int, List<int>>();
+            public readonly Dictionary<int, List<int>> cartSeatNativeStarts = new Dictionary<int, List<int>>();
+            public readonly Dictionary<int, List<IntVector2>> cartSeatNativeCells =
+                new Dictionary<int, List<IntVector2>>();
+            // 已排定的补车位：起点节点号 + 起点格（同序，索引 = 补车位序号）。
+            public readonly Dictionary<int, List<int>> cartSeatSlotStart = new Dictionary<int, List<int>>();
+            public readonly Dictionary<int, List<IntVector2>> cartSeatSlotCells =
+                new Dictionary<int, List<IntVector2>>();
+            // 本房间补出来的车的 key（升序），用于托管集合与四端观察。
+            public readonly Dictionary<int, List<int>> cartSeatRoomExtras = new Dictionary<int, List<int>>();
+            // "两拍一致才冻结"的临时表：房间装配是跨帧的，一拍可能只看到一半的车。
+            public readonly Dictionary<int, List<int>> cartSeatPendingKeys = new Dictionary<int, List<int>>();
+            // 本次扫描的观察结果（房间键 -> 该房间的车 key，升序）。
+            public readonly Dictionary<int, List<int>> cartSeatObserved = new Dictionary<int, List<int>>();
+            // 本层**被骑过**的车：归位规则只碰从没被骑过的（见文件头第 3 条）。
+            public readonly HashSet<int> cartSeatRidden = new HashSet<int>();
+            public readonly List<IntVector2> cartSeatUsedCells = new List<IntVector2>();
+            public readonly List<SpeculativeRigidbody> cartSeatBodies = new List<SpeculativeRigidbody>();
+            public int cartSeatPairsSignature;
+            public float cartSeatNextPassAt;
+            public int cartSeatPlayers;
+            public int cartSeatPlanTarget;
+            // #2005: once a floor's native prototype-path mine carts have settled (2 empty passes or all
+            // observed rooms frozen & spawned), stop running full-heap FindObjectsOfType every 0.5s.
+            public Dungeon cartSeatSettledDungeon;
+            public bool cartSeatFloorSettled;
+            public int cartSeatEmptyPasses;
+            public int cartSeatSettledPlayers;
+            public long cartSeatSpawned, cartSeatFailures, cartSeatPairRegistrations;
+            public string cartSeatLastFailure;
+
+            // 全场景扫一遍"房间原型路径上的车"，按房间归成升序表；顺路把 `mineCartHandles` 索引建起来，
+            // 后面的每帧对账（归位 / 例外）就只看缓存，不再做任何扫描。
+            public readonly HashSet<RoomHandler> infiniteMinecartRooms = new HashSet<RoomHandler>();
+            public bool infiniteMinecartRoomsScanned;
+
+            internal readonly EtgMultiplayer.MineCartSeatCoordinator Coordinator;
+            internal MineCartSeatsState() { Coordinator = new EtgMultiplayer.MineCartSeatCoordinator(this); }
+
+            Dictionary<int, List<int>> IMineCartSeatState.NativeKeys { get { return cartSeatNativeKeys; } }
+            Dictionary<int, List<int>> IMineCartSeatState.NativeStarts { get { return cartSeatNativeStarts; } }
+            Dictionary<int, List<IntVector2>> IMineCartSeatState.NativeCells { get { return cartSeatNativeCells; } }
+            Dictionary<int, List<int>> IMineCartSeatState.SlotStarts { get { return cartSeatSlotStart; } }
+            Dictionary<int, List<IntVector2>> IMineCartSeatState.SlotCells { get { return cartSeatSlotCells; } }
+            Dictionary<int, List<int>> IMineCartSeatState.RoomExtras { get { return cartSeatRoomExtras; } }
+            Dictionary<int, List<int>> IMineCartSeatState.PendingKeys { get { return cartSeatPendingKeys; } }
+            Dictionary<int, List<int>> IMineCartSeatState.Observed { get { return cartSeatObserved; } }
+            HashSet<int> IMineCartSeatState.Ridden { get { return cartSeatRidden; } }
+            List<IntVector2> IMineCartSeatState.UsedCells { get { return cartSeatUsedCells; } }
+            List<SpeculativeRigidbody> IMineCartSeatState.Bodies { get { return cartSeatBodies; } }
+            HashSet<RoomHandler> IMineCartSeatState.InfiniteRooms { get { return infiniteMinecartRooms; } }
+            int IMineCartSeatState.PairsSignature { get { return cartSeatPairsSignature; } set { cartSeatPairsSignature = value; } }
+            float IMineCartSeatState.NextPassAt { get { return cartSeatNextPassAt; } set { cartSeatNextPassAt = value; } }
+            int IMineCartSeatState.Players { get { return cartSeatPlayers; } set { cartSeatPlayers = value; } }
+            int IMineCartSeatState.PlanTarget { get { return cartSeatPlanTarget; } set { cartSeatPlanTarget = value; } }
+            Dungeon IMineCartSeatState.SettledDungeon { get { return cartSeatSettledDungeon; } set { cartSeatSettledDungeon = value; } }
+            bool IMineCartSeatState.FloorSettled { get { return cartSeatFloorSettled; } set { cartSeatFloorSettled = value; } }
+            int IMineCartSeatState.EmptyPasses { get { return cartSeatEmptyPasses; } set { cartSeatEmptyPasses = value; } }
+            int IMineCartSeatState.SettledPlayers { get { return cartSeatSettledPlayers; } set { cartSeatSettledPlayers = value; } }
+            long IMineCartSeatState.Spawned { get { return cartSeatSpawned; } set { cartSeatSpawned = value; } }
+            long IMineCartSeatState.Failures { get { return cartSeatFailures; } set { cartSeatFailures = value; } }
+            long IMineCartSeatState.PairRegistrations { get { return cartSeatPairRegistrations; } set { cartSeatPairRegistrations = value; } }
+            string IMineCartSeatState.LastFailure { get { return cartSeatLastFailure; } set { cartSeatLastFailure = value; } }
+            bool IMineCartSeatState.InfiniteRoomsScanned { get { return infiniteMinecartRoomsScanned; } set { infiniteMinecartRoomsScanned = value; } }
+        }
+
+        private readonly MineCartSeatsState mineCartSeatsState = new MineCartSeatsState();
+
+        // 本层托管的车（升序）。夹具按它做四端比对，所以顺序必须是确定的。
+        private readonly List<int> cartSeatManagedList = new List<int>();
+
+        private MineCartHandle CachedMineCartHandle(int key)
+        {
+            MineCartHandle handle;
+            if (key <= 0 || !mineCartHandles.TryGetValue(key, out handle)) return null;
+            return handle != null && handle.cart != null ? handle : null;
+        }
+
+        // Only the two native components leave the private handle cache. No per-frame delegate
+        // or enumerable adapter is needed to inspect the private player roster.
+        internal struct MineCartSeatPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal MineCartSeatPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal int RemoteCount { get { return owner.remotePlayers.Count; } }
+            internal int CountAssigned() { return owner.CountAssigned(); }
+            internal bool ScanAllowed() { return owner.EnvironmentScanAllowed(); }
+            internal List<int> Managed { get { return owner.cartSeatManagedList; } }
+            internal Dictionary<int, float> DriftSince { get { return owner.cartSeatDriftSince; } }
+            internal void ExpectNativeStart(int id) { owner.cartSeatPendingStaticStart.Add(id); }
+            internal bool HasRiderEntry(int key) { return owner.cartRiders.ContainsKey(key); }
+            internal bool Keyed(MineCartController cart) { return IsMineCartKeyed(cart); }
+            internal int Key(MineCartController cart) { return MineCartKey(cart); }
+            internal void Track(MineCartController cart, int key, SerializedPath path)
+            {
+                FreezeCartIdentity(cart, key, path);
+                owner.RegisterKeyedCart(cart, key);
+            }
+            internal MineCartController CachedCart(int key, out PathMover mover)
+            {
+                MineCartHandle handle = owner.CachedMineCartHandle(key);
+                mover = handle != null ? handle.mover : null;
+                return handle != null ? handle.cart : null;
+            }
+            internal MineCartController CachedCart(int key)
+            {
+                MineCartHandle handle = owner.CachedMineCartHandle(key);
+                return handle != null ? handle.cart : null;
+            }
+            internal bool RemoteNear(Vector2 startPos, float radiusSq)
+            {
+                foreach (KeyValuePair<int, Peer> pair in owner.remotePlayers)
+                {
+                    Peer peer = pair.Value;
+                    if (peer == null || !peer.hasPos) continue;
+                    Vector2 peerPos = peer.netPos;
+                    if ((peerPos - startPos).sqrMagnitude < radiusSq) return true;
+                }
+                return false;
+            }
+            internal void Warp(PathMover mover, MineCartController cart) { owner.StaticWarpCartToStart(mover, cart); }
+            internal void PublishWarp(int key, Vector2 start) { owner.RecordAndBroadcastHostEmptyCartState(key, MineCartEmptyModeWarped, start); }
+            internal bool CanCartLog(string channel) { return owner.CanMineCartLog(channel); }
+            internal void CartLog(string channel, string message) { owner.MineCartLog(channel, message); }
+            internal void LogBoth(string message) { owner.LogBoth(message); }
+            internal static bool Finite(float value) { return EtgMultiplayerPlugin.IsFinite(value); }
+        }
+
+        private const string MineCartCrushSource = EtgMultiplayer.MineCartSeatCoordinator.MineCartCrushSource;
+        private int SessionPlayerCount() { return EtgMultiplayer.MineCartSeatCoordinator.SessionPlayerCount(new EtgMultiplayer.EtgMultiplayerPlugin.MineCartSeatPort(this)); }
+        private bool LocalCartCrushDamage(HealthHaver health) { return EtgMultiplayer.MineCartSeatCoordinator.LocalCartCrushDamage(health); }
+        private void TickMineCartSeats() { mineCartSeatsState.Coordinator.TickMineCartSeats(new EtgMultiplayer.EtgMultiplayerPlugin.MineCartSeatPort(this)); }
+        private void ClearMineCartSeats() { mineCartSeatsState.Coordinator.ClearMineCartSeats(new EtgMultiplayer.EtgMultiplayerPlugin.MineCartSeatPort(this)); }
+
         // 权威位姿的"最近一步"与它那一拍的时刻：镜像端的外观（深度轴向 + 轮速）用它当输入。
         // 四端读到的是**同一串位姿值**（驾驶者上报 → host 原样转播），所以这一步是四端同值的量。
         private readonly Dictionary<int, Vector2> cartPoseStep = new Dictionary<int, Vector2>();
@@ -2178,5 +2319,35 @@ namespace EtgMultiplayer
             // 席位计划（`MineCartSeats.cs`）：冻结的车表、补出来的车、例外指纹都要跟着换层一起清。
             ClearMineCartSeats();
         }
+    }
+
+    // A view of the original reflected seat box; the coordinator never copies its ledgers.
+    internal interface IMineCartSeatState
+    {
+        Dictionary<int, List<int>> NativeKeys { get; }
+        Dictionary<int, List<int>> NativeStarts { get; }
+        Dictionary<int, List<IntVector2>> NativeCells { get; }
+        Dictionary<int, List<int>> SlotStarts { get; }
+        Dictionary<int, List<IntVector2>> SlotCells { get; }
+        Dictionary<int, List<int>> RoomExtras { get; }
+        Dictionary<int, List<int>> PendingKeys { get; }
+        Dictionary<int, List<int>> Observed { get; }
+        HashSet<int> Ridden { get; }
+        List<IntVector2> UsedCells { get; }
+        List<SpeculativeRigidbody> Bodies { get; }
+        HashSet<RoomHandler> InfiniteRooms { get; }
+        int PairsSignature { get; set; }
+        float NextPassAt { get; set; }
+        int Players { get; set; }
+        int PlanTarget { get; set; }
+        Dungeon SettledDungeon { get; set; }
+        bool FloorSettled { get; set; }
+        int EmptyPasses { get; set; }
+        int SettledPlayers { get; set; }
+        long Spawned { get; set; }
+        long Failures { get; set; }
+        long PairRegistrations { get; set; }
+        string LastFailure { get; set; }
+        bool InfiniteRoomsScanned { get; set; }
     }
 }

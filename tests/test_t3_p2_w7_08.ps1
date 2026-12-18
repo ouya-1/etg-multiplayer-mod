@@ -8,7 +8,8 @@ $opt = [CSharpParseOptions]::Default.WithLanguageVersion([LanguageVersion]::CSha
 $src = (Resolve-Path "$PSScriptRoot/../src").Path
 $run = 'Session/EtgMultiplayerDifficultyRun.cs'
 $bridge = 'Session/EtgMultiplayerModSessionFloorBridge.cs'
-$ownerPath = 'Session/EtgMultiplayerHostCheckpointState.cs'
+$ownerPath = 'Session/EtgMultiplayerDifficultyScaling.cs'
+$checkpointPath = 'Session/EtgMultiplayerHostCheckpointState.cs'
 $names = 'activeFloorDifficultyRules','lockedRunDifficultyRules'
 $readers = @{}
 $readerRole = @{}
@@ -26,7 +27,9 @@ function Scan([string]$code,[string]$path) {
         if ($selection.Count -ne 1) { throw 'expected one selection service' }
     }
     if ($path -ceq $ownerPath) {
-        $script:plugin = $root.Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+        $matches = @($root.DescendantNodes() | Where-Object { $_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $_.Members.Identifier.ValueText -ccontains 'activeFloorDifficultyRules' })
+        if ($matches.Count -ne 1) { throw 'expected one difficulty adapter' }
+        $script:plugin = $matches[0]
     }
     if ($path -ceq $bridge) { $script:start = $root.Members[0].Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'StartSession' } }
     foreach ($tr in $root.DescendantTrivia()) {
@@ -117,7 +120,14 @@ BodyIs (Member $coreNode 'RestoreRun') 'lockedRunDifficultyRules = activeFloorDi
 BodyIs (Member $coreNode 'Reset') 'ClearPendingFloor(); RestoreRun(default(RunDifficultyRules)); lockedFloorDiffEpoch = lockedFloorDiffGen = 0; HasLockedFloor = LegacyContinuationMigrated = false;'
 BodyIs (Member $plugin 'GetLockedRunDifficultyRules') 'return lockedRunDifficultyRules;'
 BodyIs (Member $plugin 'GetActiveFloorDifficultyRules') 'return activeFloorDifficultyRules;'
-BodyIs (Member $plugin 'ResetRunDifficultyState') 'runFloorDifficulty.Reset();'
+BodyIs (Member $plugin 'ResetRunDifficultyState') 'checkpointCodecAndState.ResetRun();'
+$checkpointTree = [CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText("$src/$checkpointPath"),$opt)
+$checkpoint = Member $checkpointTree.GetRoot().Members[0] 'HostCheckpointCodecAndState'
+BodyIs (Member $checkpoint 'ResetRun') 'runFloorDifficulty.Reset();'
+$checkpointMembers = @('RunFloorDifficulty','LockRun','ClearPendingFloor','RestoreContinuation','ResetRun','TrySelectFloor','FreezeFloor','ApplyAuthoritativeFloor')
+$checkpointCell = @($checkpoint.Members | Where-Object { $_ -is [FieldDeclarationSyntax] -and $_.Declaration.Variables.Identifier.ValueText -ccontains 'runFloorDifficulty' })
+if ($checkpointCell.Count -ne 1 -or $checkpointCell[0].ToString() -cne 'private readonly RunFloorDifficultySelectionCore runFloorDifficulty = new RunFloorDifficultySelectionCore();') { throw 'checkpoint difficulty owner lifetime' }
+
 # Project the real StartSession slice including both branches, without running the game.
 $statements = @($start.Body.Statements | ForEach-Object { $_.ToString() })
 $lo = [Array]::IndexOf($statements,'RunDifficultyRules startingRules = lockedRunDifficultyRules;')
@@ -132,8 +142,12 @@ $rulesCode
 'namespace EtgMultiplayer {'
 $coreNode.ToString()
 $selection[0].ToString()
+'internal sealed class HostCheckpointCodecAndState {'
+$checkpointCell[0].ToString()
+foreach ($n in $checkpointMembers) { (Member $checkpoint $n).ToString().Replace('FloorDescriptor floor','EtgMultiplayerPlugin.Floor floor') }
+'}'
 'public partial class EtgMultiplayerPlugin {'
-foreach ($n in @('runFloorDifficulty','lockedRunDifficultyRules','activeFloorDifficultyRules','hasLockedFloorDifficulty','hasPendingFloorDifficulty','pendingFloorDiffEpoch','pendingFloorDiffGen','GetLockedRunDifficultyRules','GetActiveFloorDifficultyRules','GetActiveFloorPlayerCount','CountAuthoritativeFloorParticipants','LockRunDifficultyOnSessionStart','LockOrGetFloorDifficulty','ClearPendingFloorDifficulty','ApplyAuthoritativeFloorDifficulty','ApplyContinuationRunDifficulty','ResetRunDifficultyState')) {
+foreach ($n in @('checkpointCodecAndState','runFloorDifficulty','lockedRunDifficultyRules','activeFloorDifficultyRules','hasLockedFloorDifficulty','hasPendingFloorDifficulty','pendingFloorDiffEpoch','pendingFloorDiffGen','GetLockedRunDifficultyRules','GetActiveFloorDifficultyRules','GetActiveFloorPlayerCount','CountAuthoritativeFloorParticipants','LockRunDifficultyOnSessionStart','LockOrGetFloorDifficulty','ClearPendingFloorDifficulty','ApplyAuthoritativeFloorDifficulty','ApplyContinuationRunDifficulty','ResetRunDifficultyState')) {
     $match=@($plugin.Members | Where-Object { $_.Identifier.ValueText -ceq $n -or $_.Declaration.Variables.Identifier.ValueText -ccontains $n })
     if ($match.Count -ne (1+[int]($n -ceq 'LockRunDifficultyOnSessionStart'))) { throw "unexpected adapter count: $n" }
     $match | ForEach-Object ToString
@@ -153,7 +167,7 @@ uint ReadCoreKey(string name) { return (uint)typeof(RunFloorDifficultySelectionC
 uint lockedFloorDiffEpoch { get { return ReadCoreKey("lockedFloorDiffEpoch"); } }
 uint lockedFloorDiffGen { get { return ReadCoreKey("lockedFloorDiffGen"); } }
 const uint sessionEpoch = 7;
-class Floor { public uint epoch = sessionEpoch; public int generation = 1; }
+internal class Floor { public uint epoch = sessionEpoch; public int generation = 1; }
 Floor currentFloorDescriptor = new Floor();
 byte seats = 1; int probes;
 byte LobbySeatReservationMask() { ++probes; return seats; }

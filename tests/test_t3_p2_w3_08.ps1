@@ -109,7 +109,8 @@ Ordered (Part WeaponOperationReplayCore ClearLocalVfx) @('BeginVfxSample();','Cl
 Ordered (Part WeaponOperationReplayCore BeginVfxSample) @('gunVfxOverrideAddress = 0u;')
 Ordered (Part WeaponOperationReplayCore ClearPendingReload) @('reloadScenePendingGun = null;', 'reloadScenePendingBits = 0;')
 Ordered (Part WeaponRemoteVisual ClearLocalGunVfxQueues) @('gunVfxEvents.Clear();','secondaryGunVfxEvents.Clear();',
-    'operationReplay.ClearLocalVfx();','ResetLocalAimDeadzoneState();')
+    'operationReplay.ClearLocalVfx();','port.ResetLocalAim();')
+Ordered ([IO.File]::ReadAllText((Join-Path $src 'Gameplay/ItemsAndOther/Weapons/EtgMultiplayerShooterContactCue.cs'))) @('internal void ResetLocalAim() { owner.ResetLocalAimDeadzoneState(); }')
 Ordered (Part Weapons InstallGunPresentationHooks) @('operationReplay.BindReplay(ReplayRemoteGunVfx);','remoteGunVfxRetire = RetireRemoteGunVfx;')
 Ordered ([IO.File]::ReadAllText((Join-Path $src 'Runtime/EtgMultiplayerMod.cs'))) @('InstallGunPresentationHooks(h);','operationReplay.BindReplay(ReplayRemoteHandGunVfx);')
 Ordered (Part WeaponsState WeaponDescriptorPublicationCore) @('now >= owner.operationReplay.FailureLogAt','weaponDescriptorFailSuppressed = 0;', 'owner.operationReplay.RecordFailureLog(now);','plugin.LogDescriptor("WEAPON: descriptor failed')
@@ -177,6 +178,10 @@ Part WeaponDescriptorWire UpdateOperation
 '} public class EtgMultiplayerPlugin {'
 'internal struct WeaponDescriptorPort {'
 Part PlayerMeshes PhaseIdle WeaponDescriptorPort
+Part PlayerMeshes owner WeaponDescriptorPort
+Part PlayerMeshes WeaponDescriptorPort WeaponDescriptorPort
+'internal EtgMultiplayerWeaponsState State { get { return owner.weaponsState; } }'
+'internal void ResetLocalAim() { owner.ResetLocalAimDeadzoneState(); }'
 '}'
 foreach ($f in 'weaponsState','PhaseIdle','PhaseFire','PhaseThrowPrep','ShadowShotBit','ShadowShotHand','FlagFireCaptured',
     'FlagFinalPool','FlagCriticalPool','FlagEmptyReload','FlagLifeOrbRelease','GunVfxFireNormal','GunVfxFireFinal','GunVfxFireCritical',
@@ -187,6 +192,7 @@ foreach ($m in 'ShadowShotPulse','UpdateOperation','LogWeaponFailure') { Part Pl
 foreach ($m in 'GunVfxEvent','DrainGunVfxEvents','DrainSecondaryGunVfxEvents') { Part WeaponNativeVfx $m }
 Part WeaponReloadScene QueueReloadSceneEvent
 Part WeaponRemoteVisual ClearLocalGunVfxQueues
+'private void ClearLocalGunVfxQueues() { ClearLocalGunVfxQueues(new WeaponDescriptorPort(this)); }'
 @'
     bool sessionStarted = true;
     int logs;

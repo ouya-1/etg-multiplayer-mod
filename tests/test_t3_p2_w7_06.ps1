@@ -23,7 +23,7 @@ public sealed class W706Audit
     readonly Dictionary<string,int> calls = new Dictionary<string,int>();
     public readonly List<string> PluginProjection = new List<string>();
     public string CoreSource, ResetMethod, TradeProjection;
-    bool tradeHostRoute;
+    bool tradeHostRoute, npcRestorePort, npcRestoreRoute;
     public int OwnerReferences, Commands;
     static string Tokens(SyntaxNode node) { return string.Concat(node.DescendantTokens().Select(t => t.Text)); }
     static void Need(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); }
@@ -65,7 +65,7 @@ public sealed class W706Audit
             Need(id.SpanStart < request.SpanStart && request.SpanStart < guard.SpanStart && guard.Span.End <= call.SpanStart,
                 "drop ID consumed before successful request construction");
         }
-        else if (command == "RestoreDropId" && name == "PublishClientJournalInstallation") Need(args == "(restore.snapshot.nextDrop)", key);
+        else if (command == "RestoreDropId" && name == "InstallProgress") Need(args == "(restore.snapshot.nextDrop)", key);
         else if (command == "RestoreDropId" && name == "PublishClientRecoveryCompletion") Need(args == "(completion.nextDrop)", key);
         else if (command == "ObserveTradePickup" && name == "ObservePickup") Need(args == "(id)", key);
         else if (command == "ObserveTradePickup" && (name == "EnsureNpcHostTransactions" || name == "RestoreHostNpcTrades")) Need(args == "(trade.pickupId)", key);
@@ -118,6 +118,48 @@ public sealed class W706Audit
             Need(d == null, file + ": " + d);
         }
         TradeRoute(file, (CompilationUnitSyntax)root);
+        if (file == "EtgMultiplayerPitSweep.cs")
+        {
+            var flow = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="PitSweepFlow");
+            foreach(var call in flow.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(c=>Tokens(c.Expression)=="port.TakePickupNetId"))
+            {
+                var method=call.Ancestors().OfType<MethodDeclarationSyntax>().First();
+                Need(method.Parent==flow && Tokens(method.ParameterList.Parameters[0])=="Portport" &&
+                    Tokens(call.ArgumentList)=="()", "pit sweep pickup allocation port");
+                CheckCall(call,"TakePickupNetId");
+            }
+        }
+        if (file == "EtgMultiplayerHiddenFloorEntry.cs")
+        {
+            var port=root.DescendantNodes().OfType<StructDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="PitSweepPort");
+            var take=port.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="TakePickupNetId");
+            Need(Tokens(take.Body)=="{returnowner.pickupGrantAndIdentity.TakePickupNetId();}","pit sweep must allocate on its owning plugin");
+        }
+        if (file == "EtgMultiplayerNpcTradeDelivery.cs")
+        {
+            var flow=root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="NpcTradeDeliveryCoordinator");
+            var ensure=flow.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="EnsureHost");
+            var observe=ensure.DescendantNodes().OfType<InvocationExpressionSyntax>().Single(i=>Tokens(i)=="port.ObservePickup(trade.pickupId)");
+            var loop=observe.Ancestors().OfType<ForEachStatementSyntax>().First();
+            Need(Tokens(loop.Expression)=="Journal" && loop.Identifier.ValueText=="trade","restored journal pickup observation");
+            npcRestoreRoute=true;
+        }
+        if (file == "EtgMultiplayerNpcGunPayment.cs")
+        {
+            var port=root.DescendantNodes().OfType<StructDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="NpcHostReadPort");
+            var observe=port.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="ObservePickup");
+            var ensure=port.Parent.ChildNodes().OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="EnsureNpcHostTransactions");
+            Need(Tokens(observe.Body)=="{owner.pickupGrantAndIdentity.ObserveTradePickup(id);}" &&
+                Tokens(ensure.Body)=="{returnnpcTradeStorageTail.Delivery.EnsureHost<NpcHostReadPort,NpcHostJournal,RecoveryInventory>(newNpcHostReadPort(this));}",
+                "restored journal pickup port");
+            npcRestorePort=true;
+        }
+        if (file == "EtgMultiplayerRecoveryCommit.cs")
+        {
+            var publish=root.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="Publish");
+            var call=publish.DescendantNodes().OfType<InvocationExpressionSyntax>().Single(i=>Tokens(i)=="host.InstallProgress(restore)");
+            Need(call.Parent is ExpressionStatementSyntax, "journal progress restore forwarding");
+        }
         foreach (var tr in root.DescendantTrivia())
             if (tr.IsKind(SyntaxKind.DisabledTextTrivia))
                 Need(!Aliases.Keys.Concat(new[]{Ref, "ObservePickup"}).Any(x => tr.ToString().Contains(x)), file + ": unreviewed conditional target");
@@ -197,9 +239,10 @@ public sealed class W706Audit
         foreach (string path in new[]{"RegisterOwnedHostPickup","CommitDirectHostPickup","HandlePickupDrop","TryCommitPitSweepOnce",
             "TryRedropRatPunchoutPickup","RelocateRatPhaseCollapseLoot","EnqueuePitSweepCarryover","TryDeliverPitSweepCarryoverEntry","MaterializePersonalLoot"})
             Required(path + "/TakePickupNetId", path == "MaterializePersonalLoot" ? 2 : 1);
-        foreach (string path in new[]{"EnsureNpcHostTransactions","RestoreHostNpcTrades","ObservePickup"}) Required(path + "/ObserveTradePickup", 1);
+        foreach (string path in new[]{"RestoreHostNpcTrades","ObservePickup"}) Required(path + "/ObserveTradePickup", 1);
+        Need(npcRestoreRoute && npcRestorePort, "missing host journal pickup observation route");
         Need(tradeHostRoute && TradeProjection != null, "missing ProcessNpcTradeCommand observation route");
-        Required("PublishClientJournalInstallation/RestoreDropId", 1); Required("PublishClientRecoveryCompletion/RestoreDropId", 1);
+        Required("InstallProgress/RestoreDropId", 1); Required("PublishClientRecoveryCompletion/RestoreDropId", 1);
         Required("GroundedLocalDrop/CommitPreparedDrop", 1); Required("ResetPickupSession/ResetSessionIds", 1);
     }
 }

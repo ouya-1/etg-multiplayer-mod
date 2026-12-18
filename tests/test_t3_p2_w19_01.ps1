@@ -91,6 +91,12 @@ public sealed class W1901Audit : CSharpSyntaxWalker
     }
     public override void VisitPropertyDeclaration(PropertyDeclarationSyntax n) {
         string name = n.Identifier.ValueText;
+        if (name == "panelOpen" && TypeOf(n) == "NetworkUiHost") {
+            Need(n.SyntaxTree.FilePath.Replace((char)92, '/').EndsWith("/Presentation/EtgMultiplayerCorpsePresentation.cs", StringComparison.Ordinal)
+                && Flat(n) == "internalboolpanelOpen{get{returnowner.panelOpen;}}", "Mutable or detached network UI facade");
+            base.VisitPropertyDeclaration(n);
+            return;
+        }
         if (Names.Contains(name)) {
             string view = name == "clientHostResumeRequired" ? Views[0] : Views[1];
             Need(name != "localRescueTarget" && TypeOf(n) == "EtgMultiplayerPlugin"
@@ -137,8 +143,10 @@ public sealed class W1901Audit : CSharpSyntaxWalker
         var qualified = member == null ? null : member.Expression as MemberAccessExpressionSyntax;
         if (member != null && (Flat(member.Expression) == State || (qualified != null && qualified.Name.Identifier.ValueText == State))) {
             var m = Method(n);
-            if (qualified != null) Need(TypeOf(n) == "CheckpointTransferAccess" &&
-                Flat(m.Body) == "{owner.coopRecoveryInteraction.ClearRescueTarget();}", "Unexpected qualified owner call: " + n);
+            if (qualified != null) Need((TypeOf(n) == "CheckpointTransferAccess" &&
+                Flat(m.Body) == "{owner.coopRecoveryInteraction.ClearRescueTarget();}") ||
+                (TypeOf(n) == "NetworkPresentationUi" && m.Identifier.ValueText == "TryConsumeNetworkPanelEscape" &&
+                Flat(n) == "host.coopRecoveryInteraction.CloseNetworkPanel()"), "Unexpected qualified owner call: " + n);
             calls.Add(m.Identifier.ValueText + "/" + member.Name.Identifier.ValueText, n);
         }
         base.VisitInvocationExpression(n);
@@ -201,7 +209,12 @@ public sealed class W1901Audit : CSharpSyntaxWalker
          .AppendLine(lifecycleWord).AppendLine(rescueMessage);
         foreach (var key in new[] { "TickLocalRescueInput/TryBeginRescuePulse", "ResetClientHostContinuation/ClearHostResumeRequirement",
             "OpenNativeNetworkMenu/CloseNetworkPanel", "ApplyReceivedSettlement/CloseNetworkPanel", "ToggleNetworkUi/ToggleNetworkPanel",
-            "TryConsumeNetworkPanelEscape/CloseNetworkPanel" }) b.AppendLine(Method(calls[key]).ToString());
+            "TryConsumeNetworkPanelEscape/CloseNetworkPanel" }) {
+            var m = Method(calls[key]);
+            if (key == "TryConsumeNetworkPanelEscape/CloseNetworkPanel" && TypeOf(m) == "NetworkPresentationUi")
+                b.AppendLine("bool TryConsumeNetworkPanelEscape()" + m.Body.ToString().Replace("host.", ""));
+            else b.AppendLine(m.ToString());
+        }
 
         var slot = Branch(Site("ApplyAdmittedSlot","RequireHostResume"), null);
         b.AppendLine("void Admitted(byte[] data) {").AppendLine(Lines(Range(slot,0,1))).AppendLine("}");

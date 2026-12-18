@@ -78,6 +78,9 @@ $ct = Ast ([IO.File]::ReadAllText((Join-Path $root ($dir + 'EtgMultiplayerGunSou
 $ft = Ast ([IO.File]::ReadAllText((Join-Path $root $wf)))
 $wt = Ast ([IO.File]::ReadAllText((Join-Path $root ($dir + 'EtgMultiplayerGunSoulWorld.cs'))))
 $rt = Ast ([IO.File]::ReadAllText((Join-Path $root $rf)))
+$ht = Ast ([IO.File]::ReadAllText((Join-Path $root ($dir + 'EtgMultiplayerGunSoulReset.cs'))))
+$resetHost = Piece $ht GunSoulResetHost StructDeclarationSyntax
+Check ($resetHost.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $resetHost.Modifiers.ToString() -ceq 'internal') 'host value-type reset port'
 $core = Piece $ct $owner ClassDeclarationSyntax
 $recovery = Piece $wt $recoveryOwner ClassDeclarationSyntax
 Check ($core.Parent.GetType().Name -ceq 'NamespaceDeclarationSyntax' -and $core.Parent.Name.ToString() -ceq 'EtgMultiplayer' -and $core.Modifiers.ToString() -ceq 'internal sealed') 'standalone progress owner'
@@ -124,7 +127,8 @@ $aliases = foreach ($name in 'GunSoulWorldRecoveryPort','GunSoulWorldTransfer') 
     $alias[0].ToString()
 }
 $flowSource=TypeSlice $flow @('GunSoulWorldRecoveryBits','GunSoulWorldRecoveryWrite','Acknowledgement','ReceiveFrame','RequestHistory','AdvanceReplay') @{GunSoulWorldRecoveryWrite=2}
-$portSource=TypeSlice $port @('owner','GunSoulWorldRecoveryPort','State','PacketMagic','Revision','End','RequestAt','Pending','CompletedSequence','AppliedTopology','NeedsClientRecovery','PlanApplied','Send','RoomsReady','StartReplay','StartRoutine','StopRoutine')
+$portSource=TypeSlice $port @('owner','GunSoulWorldRecoveryPort','State','PacketMagic','Revision','End','RequestAt','Pending','CompletedSequence','AppliedTopology','NeedsClientRecovery','PlanApplied','Send','RoomsReady','StartReplay','StartRoutine','StopRoutine','Retire','Results','Objects')
+$resetHostSource=TypeSlice $resetHost @('owner','GunSoulResetHost','World','MarkPlanApplied','RecordAppliedHistory','FinishReplay')
 $routes=foreach ($name in 'ReceiveGunSoulWorldFrame','TickGunSoulWorldRecovery','CompleteGunSoulWorldRecovery','ClearGunSoulWorldRecovery') {
     (Piece $wt $name MethodDeclarationSyntax).ToString()
 }
@@ -149,6 +153,13 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+namespace UnityEngine {
+    internal static class Object { internal static void Destroy(GameObject value) {} }
+    internal sealed class GameObject {
+        internal void SetActive(bool active) {}
+        internal T[] GetInterfacesInChildren<T>() { return new T[0]; }
+    }
+}
 namespace EtgMultiplayer {
 __ALIASES__
 public class GameManager { public static bool HasInstance=true; public static GameManager Instance=new GameManager(); public object Dungeon=new object(); public bool IsLoadingLevel; }
@@ -158,21 +169,31 @@ __FLOW__
 internal static class GunSoulResetWire {
     public const byte Live=0, History=1, Retirements=2, HistoryEnd=3, AckMessage=248;
     public class Frame { public uint sequence,history,topologyCut; public Guid participant; public byte phase,mode,members,parts,part; public int deaths; public List<Step> steps=new List<Step>(); }
-    public class Step { public int kind; public uint objectId; }
+    public class Step { public int kind,spawnKind; public uint objectId; }
 }
 public class EtgMultiplayerPlugin {
 __TRANSFER__
 __RECOVERY__
 __RECEIPT__
 __PORT__
+__RESETHOST__
 __ROUTES__
-private class GunSoulWorldObject { }
+internal class GunSoulWorldObject { internal UnityEngine.GameObject value; internal RoomHandler room; }
+internal interface IPlayerInteractable {}
+internal interface IEventTriggerable {}
+internal class RoomEventTriggerArea { internal readonly List<IEventTriggerable> events = new List<IEventTriggerable>(); }
+internal class RoomHandler {
+    public readonly Dictionary<int,RoomEventTriggerArea> triggers = new Dictionary<int,RoomEventTriggerArea>();
+    internal static readonly List<IPlayerInteractable> unassignedInteractableObjects = new List<IPlayerInteractable>();
+    internal void DeregisterInteractable(IPlayerInteractable interactable) {}
+}
+private static readonly FieldInfo GunSoulTriggerMap = typeof(RoomHandler).GetField("triggers");
 private class GunSoulRecovery { }
 private class ResetOwner {
     private class GunSoulResetPlan { public GunSoulResetWire.Frame frame; public bool running; public List<GunSoulResetWire.Step> steps=new List<GunSoulResetWire.Step>(); }
     private GunSoulResetPlan gunSoulReset; private uint gunSoulCompletedSequence;
     public uint Completed { get { return gunSoulCompletedSequence; } }
-    private void GunSoulResetRooms(object ignored) {}
+    private void GunSoulResetRooms(GunSoulResetHost host,object ignored) {}
     internal void HandleGunSoulResetFrame(EtgMultiplayerPlugin p,GunSoulResetWire.Frame frame) { Verify(p.Pending==null,"consumed before callback");p.handled=frame.sequence; }
 __REPLAY__
 }
@@ -264,7 +285,7 @@ public static int Run(){
 }
 '@
 $h=$h.Replace('__CORE__',$parts[0]).Replace('__TRANSFER__',$parts[1]).Replace('__RECOVERY__',$parts[2]).Replace('__RECEIPT__',$parts[3]).Replace('__REPLAY__',$replay.ToString())
-$h=$h.Replace('__ALIASES__',($aliases -join [Environment]::NewLine)).Replace('__FLOW__',$flowSource).Replace('__PORT__',$portSource)
+$h=$h.Replace('__ALIASES__',($aliases -join [Environment]::NewLine)).Replace('__FLOW__',$flowSource).Replace('__PORT__',$portSource).Replace('__RESETHOST__',$resetHostSource)
 $h=$h.Replace('__ROUTES__',($routes -join [Environment]::NewLine)).Replace('__REPLAY_CALL__',$replayCall)
 $h=$h.Replace('__PROGRESSVIEW__',(Piece $wt gunSoulWorldProgress PropertyDeclarationSyntax).ToString())
 foreach ($field in @(@('gunSoulWorldState','__STATEFIELD__'),@('gunSoulOnlineReceipt','__RECEIPTFIELD__'))) {

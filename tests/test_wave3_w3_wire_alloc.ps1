@@ -66,7 +66,7 @@ function Variant($label) {
                         $hostSource -notmatch 'public void Publish\(byte\[\] packet\)\s*\{\s*owner\.BroadcastWorldPacket\(packet\);\s*\}') {
                         throw 'spectre host encoder dispatch'
                     }
-                    $protocolSource = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerActiveEffectProtocol.cs')
+                    $protocolSource = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerActiveEffectFeedback.cs')
                     $values = Extract $protocolSource 'internal static class PacketValidationValues\b.*?^        \}'
                     $fields = foreach ($field in 'uint Magic','byte ProtocolRevision','int PacketSize') {
                         Extract $values "internal const $field = [^;]+;"

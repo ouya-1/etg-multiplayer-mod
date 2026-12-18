@@ -418,7 +418,11 @@ $fixture = $fixture.Replace('__WIRE_CONSTANTS__', ((Get-FieldSources $protocol @
 $fixture = $fixture.Replace('__ENEMY_FIELDS__', ((Get-FieldSources (Get-TestClass $life EnemyState) @('actor','guid','floor','visible','gunPose')) -join [Environment]::NewLine))
 $fixture = $fixture.Replace('__ENEMY_TABLE__', [string](Get-FieldSources $lifeType @('enemyStates')))
 $fixture = $fixture.Replace('__SEQ_CHECK__', (Get-TestMethod $lifeType IsEnemySampleNewer).ToString())
-$fixture = $fixture.Replace('__CLIP_CHECK__', (Get-TestMethod (Get-TestClass $replica EtgMultiplayerPlugin) IsReplicaLoopSectionStartValid).ToString())
+$clipMethod = Get-TestMethod (Get-TestClass $replica ReplicaPlaybackFlow) IsReplicaLoopSectionStartValid
+$clipHost = Get-TestClass (Read-C5Tree 'src/Presentation/EtgMultiplayerMeduziBodyAnimation.cs') EtgMultiplayerPlugin
+$fixture = $fixture.Replace('__CLIP_CHECK__', (Get-TestMethod $clipHost IsReplicaLoopSectionStartValid).ToString())
+$clipUnit = 'namespace EtgMultiplayer { internal sealed class ReplicaPlaybackFlow {' + $clipMethod.ToString() + '} }'
+$units.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($clipUnit,$opt,'W1712.ReplicaClip.cs'))
 $units.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($fixture, $opt, 'W1712.Fixture.cs'))
 $refs = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
 foreach ($path in [IO.Directory]::GetFiles((Join-Path $PSHOME ref), '*.dll')) {

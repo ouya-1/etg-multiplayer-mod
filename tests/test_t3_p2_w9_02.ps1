@@ -101,7 +101,14 @@ public static class W902Audit {
             }
             if(Path.GetFileName(path)=="EtgMultiplayerGunSoulResetOwnershipCore.cs"){
                 var prep=Flat(r.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="PrepareGunSoulPlayer"));
-                Check(prep.Contains("if(plugin.IsClient){plugin.ClearGunSoulRecoveryRevival();plugin.BeginGunSoulRecoveryRevival(player,GameManager.Instance.Dungeon.data,plan.frame.deaths,plugin.myFloor,plugin.sessionEpoch,plan.frame.sequence);}plugin.ContinueGunSoulNativeReset(player,null,selectedReset:true);player.CurrentInputState="),"reset role/order");
+                Check(prep.Contains("if(host.IsClient){host.ClearRecoveryRevival();host.BeginSelectedRevival(player,plan.frame.deaths,plan.frame.sequence);}host.ContinueSelectedReset(player);player.CurrentInputState="),"reset role/order");
+            }
+            if(Path.GetFileName(path)=="EtgMultiplayerGunSoulReset.cs"){
+                var port=r.DescendantNodes().OfType<StructDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="GunSoulResetHost");
+                Func<string,string> body=name=>Flat(port.Members.OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText==name).Body);
+                Check(body("ClearRecoveryRevival")=="{owner.ClearGunSoulRecoveryRevival();}" &&
+                    body("BeginSelectedRevival")=="{owner.BeginGunSoulRecoveryRevival(player,GameManager.Instance.Dungeon.data,deaths,owner.myFloor,owner.sessionEpoch,sequence);}" &&
+                    body("ContinueSelectedReset")=="{owner.ContinueGunSoulNativeReset(player,null,selectedReset:true);}","reset role/order port forwarding");
             }
         }
         Check(owners==1&&raw==2&&views==1&&gate!=null&&projection!=null&&cookie!=null,"ownership count");

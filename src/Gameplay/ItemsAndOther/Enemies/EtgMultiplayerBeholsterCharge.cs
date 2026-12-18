@@ -5,8 +5,295 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : IBeholsterProjectilePort
     {
+        private readonly global::EtgMultiplayer.ProjectileReplicaLifecycle projectileReplicaLifecycle =
+            new global::EtgMultiplayer.ProjectileReplicaLifecycle();
+
+        // Beholster projectile adapter. NetworkProjectile and EnemyState stay private here.
+        private BeholsterProjectileSources beholsterProjectileSources { get { return projectileReplicaLifecycle.BeholsterSources; } }
+        private const byte BeholsterOverrideProjectileKind = 3;
+
+        ushort IBeholsterProjectilePort.WireGun(int localId) { return ToWireGunId(localId); }
+        ushort IBeholsterProjectilePort.LocalGun(ushort wireId) { return FromWireGunId(wireId); }
+
+        private Projectile ResolveBeholsterProjectilePrefab(NetworkProjectile state, EnemyState owner)
+        {
+            if (state == null || state.kind != BeholsterOverrideProjectileKind || state.module != 0) return null;
+            AIActor source = owner != null && owner.actor != null ? owner.actor : ResolveEnemyTemplate(state.owner);
+            if (!IsBeholsterChildActor(source)) return null;
+            return beholsterProjectileSources.ResolveOverride(source, state.template, state.variant,
+                BeholsterChildTentacles, NoRemoteGun, this);
+        }
+
+        private void AttachBeholsterProjectileSources(AIActor actor)
+        {
+            if (!sessionStarted || !hosting || IsClient) return;
+            int owner;
+            if (!TryFindEnemyActor(actor, out owner)) return;
+            if (!IsBeholsterChildActor(actor)) return;
+            beholsterProjectileSources.Attach(actor, owner, BeholsterChildTentacles, NoRemoteGun, this);
+        }
+
+        void IBeholsterProjectilePort.Capture(BeholsterTentacleController tentacle, byte index, Projectile shot)
+        {
+            if (!sessionStarted || !hosting || IsClient || shot == null) return;
+            if (shot.GetComponent<BeamController>() != null || localPlayerShots.ContainsKey(shot)
+                || projectilesState.hostProjectileIds.ContainsKey(shot) || projectilesState.remoteProjectileIds.ContainsKey(shot)) return;
+            Gun gun = tentacle != null ? tentacle.Gun : null;
+            int owner;
+            if (!beholsterProjectileSources.TryGetOwner(gun, out owner)) return;
+            if (tentacle.OverrideProjectile != null && ProjectileMatches(tentacle.OverrideProjectile, shot, false))
+            {
+                ushort wireId = ToWireGunId(gun.PickupObjectId);
+                if (wireId == NoRemoteGun) return;
+                RegisterHostProjectile(shot, owner, BeholsterOverrideProjectileKind, wireId, 0, index);
+                NoteBeholsterProjectileCapture(gun, shot);
+                return;
+            }
+            for (int matchMode = 0; matchMode < 2; matchMode++)
+            {
+                NetworkProjectile description = DescribeGunShot(gun, shot, matchMode, false);
+                if (description == null) continue;
+                RegisterHostProjectile(shot, owner, description.kind, description.template,
+                    description.module, description.variant);
+                NoteBeholsterProjectileCapture(gun, shot);
+                return;
+            }
+        }
+
+        private void NoteBeholsterProjectileCapture(Gun gun, Projectile shot)
+        {
+            int number;
+            if (!beholsterProjectileSources.TryCountCapture(out number)) return;
+            uint id;
+            projectilesState.hostProjectileIds.TryGetValue(shot, out id);
+            LogBoth("BEHOLSTER-PROJECTILE captured id=" + id + " gun=" + gun.PickupObjectId
+                + " name=" + shot.name + " logs=" + number);
+        }
+
+        private void ReleaseBeholsterProjectileSources(int actorInstanceId)
+        {
+            beholsterProjectileSources.Release(actorInstanceId);
+        }
+
+        private void ClearBeholsterProjectileSources()
+        {
+            beholsterProjectileSources.Clear();
+        }
+        // End Beholster projectile adapter.
+
+        // A shared actor collapses multiple IDs into one index entry. On count mismatch
+        // or an invalid hit, preserve first-match order and Unity null equality.
+        private bool ScanProjectileOwner(AIActor actor, out int id)
+        {
+            foreach (System.Collections.Generic.KeyValuePair<int, EnemyState> entry in enemyStates)
+                if (entry.Value.actor == actor && (!sessionStarted || entry.Value.floor == hostFloorCounter))
+                { id = entry.Key; return true; }
+            id = -1;
+            return false;
+        }
+
+        internal sealed partial class NetworkProjectile
+        {
+            // Lazy once per borrow, reset at both host and replica assignment.
+            internal bool? loopBlocked;
+
+            // ResetForPool clears the active references. Retain only the numeric
+            // storage, initialized lazily and fully overwritten on every reuse.
+            private RemoteProjectileCollision impactScratch;
+            private RemoteProjectileExplosion explosionScratch;
+
+            internal void SetTerminalImpact(UnityEngine.Vector2 contact, UnityEngine.Vector2 normal)
+            {
+                if (impactScratch == null) impactScratch = new RemoteProjectileCollision();
+                impactScratch.x = contact.x;
+                impactScratch.y = contact.y;
+                impactScratch.normalX = normal.x;
+                impactScratch.normalY = normal.y;
+                terminalCollision = impactScratch;
+            }
+
+            internal void SetTerminalExplosion(UnityEngine.Vector2 position, UnityEngine.Vector2 sourceNormal)
+            {
+                if (explosionScratch == null) explosionScratch = new RemoteProjectileExplosion();
+                explosionScratch.position = position;
+                explosionScratch.sourceNormal = sourceNormal;
+                terminalExplosion = explosionScratch;
+            }
+        }
+
+        private NetworkProjectile RentClientNetworkProjectile() { return projectileReplicaLifecycle.RentClientNetworkProjectile(new ProjectileLifecyclePort(this)); }
+        private void ReturnClientNetworkProjectile(NetworkProjectile state) { projectileReplicaLifecycle.ReturnClientNetworkProjectile(new ProjectileLifecyclePort(this), state); }
+        private void AdvanceReplicaPresentationClock() { projectileReplicaLifecycle.AdvanceReplicaPresentationClock(new ProjectileLifecyclePort(this)); }
+        private void ReplicaStarveObserve(int starved, float maxAge) { projectileReplicaLifecycle.ReplicaStarveObserve(new ProjectileLifecyclePort(this), starved, maxAge); }
+        private int ComparePendingProjectiles(uint left, uint right) { return projectileReplicaLifecycle.ComparePendingProjectiles(new ProjectileLifecyclePort(this), left, right); }
+        private void TickRemoteProjectiles() { projectileReplicaLifecycle.TickRemoteProjectiles(new ProjectileLifecyclePort(this)); }
+        private string ResourceGuidFor(int ownerId) { return projectileReplicaLifecycle.ResourceGuidFor(new ProjectileLifecyclePort(this), ownerId); }
+        private bool ResolveResourceKey(NetworkProjectile state, out ProjectileResourceKey key) { return projectileReplicaLifecycle.ResolveResourceKey(new ProjectileLifecyclePort(this), state, out key); }
+        private Projectile ResolveProjectilePrefab(NetworkProjectile state, EnemyState owner) { return projectileReplicaLifecycle.ResolveProjectilePrefab(new ProjectileLifecyclePort(this), state, owner); }
+        private AIActor ResolveEnemyTemplate(int ownerId) { return projectileReplicaLifecycle.ResolveEnemyTemplate(new ProjectileLifecyclePort(this), ownerId); }
+        private bool ReplicaBorrowCurrent(NetworkProjectile state, uint id, uint generation, Projectile projectile, bool staged) { return projectileReplicaLifecycle.ReplicaBorrowCurrent(new ProjectileLifecyclePort(this), state, id, generation, projectile, staged); }
+        private bool CreateRemoteProjectile(NetworkProjectile state) { return projectileReplicaLifecycle.CreateRemoteProjectile(new ProjectileLifecyclePort(this), state); }
+        private static UnityEngine.Vector2 InitialRemoteProjectileVelocity(NetworkProjectile state, UnityEngine.Vector3 position) { return global::EtgMultiplayer.ProjectileReplicaLifecycle.InitialRemoteProjectileVelocity(state, position); }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private bool CreateRemoteProjectileCore(NetworkProjectile state, bool staged) { return projectileReplicaLifecycle.CreateRemoteProjectileCore(new ProjectileLifecyclePort(this), state, staged); }
+        private static bool PrefabNeedsDeferredReplicaInit(Projectile prefab) { return global::EtgMultiplayer.ProjectileReplicaLifecycle.PrefabNeedsDeferredReplicaInit(prefab); }
+        private static bool HasCustomStart(System.Type type) { return global::EtgMultiplayer.ProjectileReplicaLifecycle.HasCustomStart(type); }
+        private static void SeedReplicaSubclassState(NetworkProjectile state, Projectile projectile,
+            UnityEngine.Vector3 spawnPosition, bool liveOwner) { global::EtgMultiplayer.ProjectileReplicaLifecycle.SeedReplicaSubclassState(state, projectile, spawnPosition, liveOwner); }
+        private static bool EqualLoopCollider(tk2dSpriteDefinition a, tk2dSpriteDefinition b) { return global::EtgMultiplayer.ProjectileReplicaLifecycle.EqualLoopCollider(a, b); }
+        private static tk2dSpriteAnimationClip FindLoop(NetworkProjectile state, int id, bool host, out int index) { return global::EtgMultiplayer.ProjectileReplicaLifecycle.FindLoop(state, id, host, out index); }
+        private static tk2dSpriteAnimationClip HostLoop(NetworkProjectile state) { return global::EtgMultiplayer.ProjectileReplicaLifecycle.HostLoop(state); }
+        private static bool LoopSpriteDirty(NetworkProjectile state, bool drift, float now) { return global::EtgMultiplayer.ProjectileReplicaLifecycle.LoopSpriteDirty(state, drift, now); }
+        private static void AcceptLoopSnapshot(NetworkProjectile state, ushort spriteId) { global::EtgMultiplayer.ProjectileReplicaLifecycle.AcceptLoopSnapshot(state, spriteId); }
+        private static void ApplyLoopSprite(NetworkProjectile state, float dt) { global::EtgMultiplayer.ProjectileReplicaLifecycle.ApplyLoopSprite(state, dt); }
+        private void ApplyProjectilePlayerCollision(NetworkProjectile state, Projectile projectile) { projectileReplicaLifecycle.ApplyProjectilePlayerCollision(new ProjectileLifecyclePort(this), state, projectile); }
+        private void ApplyProjectileVisual(NetworkProjectile state, float loopDelta = 0f) { projectileReplicaLifecycle.ApplyProjectileVisual(new ProjectileLifecyclePort(this), state, loopDelta); }
+        private void HandleProjectileRemove(byte[] packet) { projectileReplicaLifecycle.HandleProjectileRemove(new ProjectileLifecyclePort(this), packet); }
+        private void DestroyRemoteProjectile(uint id, bool tombstone, byte terminalEffects = 0) { projectileReplicaLifecycle.DestroyRemoteProjectile(new ProjectileLifecyclePort(this), id, tombstone, terminalEffects); }
+        private void RememberLateCreateProjectile(uint id) { projectileReplicaLifecycle.RememberLateCreateProjectile(new ProjectileLifecyclePort(this), id); }
+        private void PruneLateCreateProjectiles() { projectileReplicaLifecycle.PruneLateCreateProjectiles(new ProjectileLifecyclePort(this)); }
+        internal static string ProjectileTombstoneCounters() { return global::EtgMultiplayer.ProjectileReplicaLifecycle.ProjectileTombstoneCounters(); }
+        private void RememberBulletTemplate(NetworkProjectile state, Projectile prefab) { projectileReplicaLifecycle.RememberBulletTemplate(new ProjectileLifecyclePort(this), state, prefab); }
+        private void RefreshResourceTelemetry() { projectileReplicaLifecycle.RefreshResourceTelemetry(new ProjectileLifecyclePort(this)); }
+        private System.Collections.Generic.HashSet<ProjectileResourceKey> ReferencedResourceKeys(out int liveRefs, out int pendingRefs) { return projectileReplicaLifecycle.ReferencedResourceKeys(new ProjectileLifecyclePort(this), out liveRefs, out pendingRefs); }
+        private void StartRemoteProjectilePresentation(Projectile projectile) { projectileReplicaLifecycle.StartRemoteProjectilePresentation(new ProjectileLifecyclePort(this), projectile); }
+        private void TickRemoteProjectilePresentation(Projectile projectile, float delta) { projectileReplicaLifecycle.TickRemoteProjectilePresentation(new ProjectileLifecyclePort(this), projectile, delta); }
+        private void StopRemoteProjectilePresentation(Projectile projectile, bool terminal, byte effects,
+            bool nativeDestruction = false) { projectileReplicaLifecycle.StopRemoteProjectilePresentation(new ProjectileLifecyclePort(this), projectile, terminal, effects, nativeDestruction); }
+        private void ReplayRemoteProjectileTerminal(Projectile projectile, byte effects) { projectileReplicaLifecycle.ReplayRemoteProjectileTerminal(new ProjectileLifecyclePort(this), projectile, effects); }
+        private void ReplayPreparedRemoteProjectileTerminal(uint id, NetworkProjectile state, byte effects) { projectileReplicaLifecycle.ReplayPreparedRemoteProjectileTerminal(new ProjectileLifecyclePort(this), id, state, effects); }
+        private void ClearRemoteProjectilePresentation() { projectileReplicaLifecycle.ClearRemoteProjectilePresentation(new ProjectileLifecyclePort(this)); }
+
+        private static LoopFrames ClassifyLoop(tk2dSpriteAnimationClip clip)
+        {
+            if (clip == null || clip.wrapMode != tk2dSpriteAnimationClip.WrapMode.Loop ||
+                !(clip.fps > 0f) || float.IsInfinity(clip.fps) ||
+                clip.frames == null || clip.frames.Length < 2) return null;
+            LoopFrames result = new LoopFrames();
+            return global::EtgMultiplayer.ProjectileReplicaLifecycle.ClassifyLoop(clip, result.indices, out result.collection)
+                ? result : null;
+        }
+
+        internal struct ProjectileLifecyclePort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal ProjectileLifecyclePort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal System.Comparison<uint> PendingComparison() { return owner.ComparePendingProjectiles; }
+            internal bool TryEnemy(int id, out object entry)
+            {
+                EnemyState state;
+                bool found = owner.enemyStates.TryGetValue(id, out state);
+                entry = state;
+                return found;
+            }
+            internal AIActor EnemyActor(object entry) { return ((EnemyState)entry).actor; }
+            internal string EnemyGuid(object entry) { return ((EnemyState)entry).guid; }
+            internal Projectile ResolveBeholsterProjectilePrefab(NetworkProjectile state, object entry) { return owner.ResolveBeholsterProjectilePrefab(state, (EnemyState)entry); }
+            // Keep the existing Harmony target on the plug-in for all creations.
+            internal bool CreatePatchedRemoteProjectileCore(NetworkProjectile state, bool staged) { return owner.CreateRemoteProjectileCore(state, staged); }
+            internal static byte BeholsterOverrideProjectileKind { get { return EtgMultiplayerPlugin.BeholsterOverrideProjectileKind; } }
+            internal static bool LoopHasFrame(tk2dSpriteAnimationClip clip, int id) { return loopCache[clip].indices.ContainsKey(id); }
+            internal static bool TryResolveLoopFrame(tk2dSpriteAnimationClip clip, tk2dSpriteCollectionData collection, int id, out int index)
+            {
+                index = 0;
+                LoopFrames frames;
+                if (!loopCache.TryGetValue(clip, out frames))
+                {
+                    if (loopCache.Count >= 512) return false;
+                    frames = EtgMultiplayerPlugin.ClassifyLoop(clip);
+                    loopCache.Add(clip, frames);
+                }
+                return frames != null && frames.collection == collection && frames.indices.TryGetValue(id, out index);
+            }
+            internal static ushort NoRemoteGun { get { return EtgMultiplayerPlugin.NoRemoteGun; } }
+            internal bool sessionStarted { get { return owner.sessionStarted; } }
+            internal bool hosting { get { return owner.hosting; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal EtgMultiplayer.EtgMultiplayerProjectilesState State { get { return owner.projectilesState; } }
+            internal static int MaxPooledNetworkProjectiles { get { return EtgMultiplayerPlugin.MaxPooledNetworkProjectiles; } }
+            internal static bool legacyReplicaClock { get { return EtgMultiplayerPlugin.legacyReplicaClock; } }
+            internal static float PendingProjectileExpirySeconds { get { return EtgMultiplayerPlugin.PendingProjectileExpirySeconds; } }
+            internal static int CorpseProjectileKind { get { return EtgMultiplayerPlugin.CorpseProjectileKind; } }
+            internal System.Collections.Generic.HashSet<int> missingEnemyIds { get { return owner.missingEnemyIds; } }
+            internal static float RemoteProjectileExpirySeconds { get { return EtgMultiplayerPlugin.RemoteProjectileExpirySeconds; } }
+            internal static bool replicaStarveDiag { get { return EtgMultiplayerPlugin.replicaStarveDiag; } }
+            internal static float RemoteProjectileExtrapolationLimit { get { return EtgMultiplayerPlugin.RemoteProjectileExtrapolationLimit; } }
+            internal static bool visualOnlyReplicas { get { return EtgMultiplayerPlugin.visualOnlyReplicas; } }
+            internal static bool replicaJumpCap { get { return EtgMultiplayerPlugin.replicaJumpCap; } }
+            internal int hostFloorCounter { get { return owner.hostFloorCounter; } }
+            internal static byte RoomChallengeProjectileKind { get { return EtgMultiplayerPlugin.RoomChallengeProjectileKind; } }
+            internal static byte ForgeHammerProjectileKind { get { return EtgMultiplayerPlugin.ForgeHammerProjectileKind; } }
+            internal static int OwnerResourceIndexCapacity { get { return EtgMultiplayerPlugin.OwnerResourceIndexCapacity; } }
+            internal static bool auditNoReplicaCreation { get { return EtgMultiplayerPlugin.auditNoReplicaCreation; } }
+            internal EtgMultiplayer.FrameWorkGovernor workGovernor { get { return owner.workGovernor; } }
+            internal int spawningRemoteProjectileReplica { get { return owner.spawningRemoteProjectileReplica; } set { owner.spawningRemoteProjectileReplica = value; } }
+            internal static byte TrapBulletKindModule { get { return EtgMultiplayerPlugin.TrapBulletKindModule; } }
+            internal static bool auditNoReplicaProjectile { get { return EtgMultiplayerPlugin.auditNoReplicaProjectile; } }
+            internal static bool auditNoReplicaRender { get { return EtgMultiplayerPlugin.auditNoReplicaRender; } }
+            internal static bool auditNoReplicaAnimator { get { return EtgMultiplayerPlugin.auditNoReplicaAnimator; } }
+            internal static bool auditNoReplicaRigidbody { get { return EtgMultiplayerPlugin.auditNoReplicaRigidbody; } }
+            internal static bool auditLogged { get { return EtgMultiplayerPlugin.auditLogged; } set { EtgMultiplayerPlugin.auditLogged = value; } }
+            internal static System.Collections.Generic.Dictionary<System.Type, bool> customStartTypes { get { return EtgMultiplayerPlugin.customStartTypes; } }
+            internal static long customStartTypeReflections { get { return EtgMultiplayerPlugin.customStartTypeReflections; } set { EtgMultiplayerPlugin.customStartTypeReflections = value; } }
+            internal static long hostLoopAnimSuppressedResends { get { return EtgMultiplayerPlugin.hostLoopAnimSuppressedResends; } set { EtgMultiplayerPlugin.hostLoopAnimSuppressedResends = value; } }
+            internal static float LateCreateProjectileSeconds { get { return EtgMultiplayerPlugin.LateCreateProjectileSeconds; } }
+            internal static int LateCreateProjectileCapacity { get { return EtgMultiplayerPlugin.LateCreateProjectileCapacity; } }
+            internal static int EnemyBulletTemplateCapacity { get { return EtgMultiplayerPlugin.EnemyBulletTemplateCapacity; } }
+            internal void LogBoth(string a0) { owner.LogBoth(a0); }
+            internal static bool IsFinite(float a0) { return EtgMultiplayerPlugin.IsFinite(a0); }
+            internal void TickMeduziProjectileVisuals() { owner.TickMeduziProjectileVisuals(); }
+            internal bool CanCreateEnemyDummies() { return owner.CanCreateEnemyDummies(); }
+            internal void TickBirthGroups() { owner.TickBirthGroups(); }
+            internal tk2dSpriteCollectionData ResolveCorpseCollection(NetworkProjectile a0, object a1) { return owner.ResolveCorpseCollection(a0, (EnemyState)a1); }
+            internal static bool IsTrapOwner(int a0) { return EtgMultiplayerPlugin.IsTrapOwner(a0); }
+            internal bool TickClientReflectionPrediction(NetworkProjectile a0, Projectile a1, float a2, float a3) { return owner.TickClientReflectionPrediction(a0, a1, a2, a3); }
+            internal float Tier0ReflectionPresentationDelay() { return owner.Tier0ReflectionPresentationDelay(); }
+            internal void SourceClockCountMode(byte a0) { owner.SourceClockCountMode(a0); }
+            internal void SourceClockTraceRecord(byte a0, int a1, uint a2, uint a3, float a4, float a5, byte a6, byte a7) { owner.SourceClockTraceRecord(a0, a1, a2, a3, a4, a5, a6, a7); }
+            internal string DeadEnemyGuid(int a0) { return owner.DeadEnemyGuid(a0); }
+            internal static KilledEnemiesBecomeProjectileModifier FullStarModifier() { return EtgMultiplayerPlugin.FullStarModifier(); }
+            internal Projectile ResolveRoomChallengeProjectile(NetworkProjectile a0) { return owner.ResolveRoomChallengeProjectile(a0); }
+            internal Projectile ResolveForgeHammerProjectilePrefab(NetworkProjectile a0) { return owner.ResolveForgeHammerProjectilePrefab(a0); }
+            internal Projectile LookupTrapBulletPrefab(NetworkProjectile a0) { return owner.LookupTrapBulletPrefab(a0); }
+            internal bool EnsureTrapBulletIndex() { return owner.EnsureTrapBulletIndex(); }
+            internal Projectile BankProjectileComponent(UnityEngine.GameObject a0) { return owner.BankProjectileComponent(a0); }
+            internal Projectile ResolvePlayerShotPrefab(NetworkProjectile a0) { return owner.ResolvePlayerShotPrefab(a0); }
+            internal static AIActor ResolveEnemyResourcePrefab(string a0) { return EtgMultiplayerPlugin.ResolveEnemyResourcePrefab(a0); }
+            internal void ReleaseBirthGroupMember(NetworkProjectile a0, bool a1) { owner.ReleaseBirthGroupMember(a0, a1); }
+            internal void ForgetReusedProjectileIdentity(Projectile a0, uint a1) { owner.ForgetReusedProjectileIdentity(a0, a1); }
+            internal void RestoreProjectileRange(Projectile a0) { owner.RestoreProjectileRange(a0); }
+            internal static void NetworkProjectileReused(Projectile a0) { EtgMultiplayerPlugin.NetworkProjectileReused(a0); }
+            internal void CapturePooledVisualBaseline(Projectile a0) { owner.CapturePooledVisualBaseline(a0); }
+            internal void RememberClientReflectionProjection(Projectile a0, uint a1) { owner.RememberClientReflectionProjection(a0, a1); }
+            internal byte TrapBulletKindOf(uint a0) { return owner.TrapBulletKindOf(a0); }
+            internal static uint TrapBulletHash(NetworkProjectile a0) { return EtgMultiplayerPlugin.TrapBulletHash(a0); }
+            internal void PerfDangerSpawn(double a0) { owner.PerfDangerSpawn(a0); }
+            internal void PerfRemoteProjectileSpawn() { owner.PerfRemoteProjectileSpawn(); }
+            internal void ExtendReplicaRange(Projectile a0, bool pendingSpawn = true) { owner.ExtendReplicaRange(a0, pendingSpawn); }
+            internal void ApplyBelloProjectileOwner(NetworkProjectile a0) { owner.ApplyBelloProjectileOwner(a0); }
+            internal void WatchProjectile(Projectile a0) { owner.WatchProjectile(a0); }
+            internal System.Collections.Generic.List<UnityEngine.MonoBehaviour> BeginDisabledComponentTracking(Projectile a0) { return owner.BeginDisabledComponentTracking(a0); }
+            internal void ApplyPreparedHide(NetworkProjectile a0, Projectile a1, UnityEngine.GameObject a2) { owner.ApplyPreparedHide(a0, a1, a2); }
+            internal void AddTrackedCollisionLayerIgnoreOverride(Projectile a0, int a1) { owner.AddTrackedCollisionLayerIgnoreOverride(a0, a1); }
+            internal void PrefetchTier0Reflection(NetworkProjectile a0, Projectile a1) { owner.PrefetchTier0Reflection(a0, a1); }
+            internal void ForgetPooledProjectileState(Projectile a0) { owner.ForgetPooledProjectileState(a0); }
+            internal void AbandonPreparedHideState(uint a0, Projectile a1, bool a2 = true) { owner.AbandonPreparedHideState(a0, a1, a2); }
+            internal static bool MatchesCorpseSprite(tk2dSpriteCollectionData a0, uint a1, ushort a2) { return EtgMultiplayerPlugin.MatchesCorpseSprite(a0, a1, a2); }
+            internal void ApplyProjectileReflectionComponents(NetworkProjectile a0) { owner.ApplyProjectileReflectionComponents(a0); }
+            internal void ApplyMeduziProjectileVisual(uint a0, Projectile a1) { owner.ApplyMeduziProjectileVisual(a0, a1); }
+            internal void CaptureMeduziProjectileVisual(uint a0, Projectile a1) { owner.CaptureMeduziProjectileVisual(a0, a1); }
+            internal void AbandonPreparedProjectile(NetworkProjectile a0, bool a1) { owner.AbandonPreparedProjectile(a0, a1); }
+            internal void RetireMineFlayerTrail(uint a0) { owner.RetireMineFlayerTrail(a0); }
+            internal void ForgetMeduziProjectileVisual(uint a0) { owner.ForgetMeduziProjectileVisual(a0); }
+            internal void PerfDangerTerminal(double a0) { owner.PerfDangerTerminal(a0); }
+            internal void AbortClientReflectionPrediction(NetworkProjectile a0, string a1) { owner.AbortClientReflectionPrediction(a0, a1); }
+            internal void RestoreReusedComponentState(Projectile a0) { owner.RestoreReusedComponentState(a0); }
+            internal bool TryReturnProjectileToPool(Projectile a0) { return owner.TryReturnProjectileToPool(a0); }
+            internal void NoteRemoteProjectile(NetworkProjectile a0, Projectile a1) { owner.NoteRemoteProjectile(a0, a1); }
+        }
+
         private sealed class ChargeSource
         {
             public uint id;

@@ -38,7 +38,7 @@ public static class W162796Audit {
                 Need(owned,"external write");Writes++;
             }
         }
-        if(!new[]{"EtgMultiplayerTeleporterEye.cs","EtgMultiplayerRecoveryCommit.cs","EtgMultiplayerGunSoulRecovery.cs","EtgMultiplayerReconnect.cs","EtgMultiplayerDrillRooms.cs","EtgMultiplayerRatTrapdoor.cs","EtgMultiplayerRecoveryJournal.cs","EtgMultiplayerRecoveryCompletion.cs"}.Contains(file))return;
+        if(!new[]{"EtgMultiplayerTeleporterEye.cs","EtgMultiplayerRecoveryCommit.cs","EtgMultiplayerModSessionFloorBridge.cs","EtgMultiplayerGunSoulRecovery.cs","EtgMultiplayerReconnect.cs","EtgMultiplayerDrillRooms.cs","EtgMultiplayerRatTrapdoor.cs","EtgMultiplayerRecoveryJournal.cs","EtgMultiplayerRecoveryCompletion.cs"}.Contains(file))return;
         Need(!tree.GetDiagnostics().Any(d=>d.Severity==DiagnosticSeverity.Error),"C#5 syntax "+file);
         if(file=="EtgMultiplayerRecoveryJournal.cs"){
             var policy=root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="ClientJournalCodecPolicy");
@@ -53,18 +53,26 @@ public static class W162796Audit {
                 wire.WithMembers(SyntaxFactory.SingletonList<MemberDeclarationSyntax>(position)))).ToString();
             return;
         }
+        if(file=="EtgMultiplayerRecoveryCommit.cs"){
+            var phases=root.DescendantNodes().OfType<MethodDeclarationSyntax>();
+            Need(Flat(phases.Single(m=>m.Identifier.ValueText=="Publish")).Contains("restore.completed=true;host.NotifyInstalled(restore);"),"must publish only after complete");
+            var trx=phases.Single(m=>m.Identifier.ValueText=="Restore");
+            Need(Flat(trx).Contains("host.CancelPosition();restore=Capture(host,journal,player);") && trx.DescendantNodes().OfType<TryStatementSyntax>().Any(s=>s.Finally!=null && Flat(s.Finally).Contains("Guard.Clear();")),"capture/cancel/finally");Sites+=2;
+            return;
+        }
         var plugin=root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="EtgMultiplayerPlugin");
         var methods=plugin.Members.OfType<MethodDeclarationSyntax>().ToArray();
         if(file=="EtgMultiplayerTeleporterEye.cs"){
             Eye=string.Join("\n",plugin.Members.Where(m=>!(m is MethodDeclarationSyntax) || new[]{"TickTeleporterJournalPosition","RestoreTeleporterJournalPosition"}.Contains(((MethodDeclarationSyntax)m).Identifier.ValueText)).Select(m=>m.ToFullString()));
         }
-        if(file=="EtgMultiplayerRecoveryCommit.cs"){
+        if(file=="EtgMultiplayerModSessionFloorBridge.cs"){
             var c=plugin.Members.OfType<ClassDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="ClientJournalRestore");
             Receipt=string.Join("\n",c.Members.Where(m=>m is ConstructorDeclarationSyntax || m is FieldDeclarationSyntax && ((FieldDeclarationSyntax)m).Declaration.Variables.Any(v=>v.Identifier.ValueText=="teleporterTicket")).Select(m=>m.ToFullString()));
-            var publish=Flat(methods.Single(m=>m.Identifier.ValueText=="PublishClientJournalInstallation"));
-            Need(publish.Contains("restore.completed=true;deferredTeleporterPosition.DeferCompleted(restore);"),"must publish only after complete");Sites++;
-            var trx=methods.Single(m=>m.Identifier.ValueText=="RestoreClientJournalTransaction");
-            Need(Flat(trx).Contains("deferredTeleporterPosition.Cancel();restore=CaptureClientJournalRestore(journal,player);") && trx.DescendantNodes().OfType<TryStatementSyntax>().Any(s=>s.Finally!=null && Flat(s.Finally).Contains("clientJournalRestoreGuard.Clear();")),"capture/cancel/finally");Sites++;
+            var port=plugin.Members.OfType<StructDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="RecoveryCommitPort");
+            var ports=port.Members.OfType<MethodDeclarationSyntax>();
+            Need(Flat(ports.Single(m=>m.Identifier.ValueText=="CancelPosition").Body)=="{plugin.deferredTeleporterPosition.Cancel();}" &&
+                Flat(ports.Single(m=>m.Identifier.ValueText=="NotifyInstalled").Body.Statements.First())=="plugin.deferredTeleporterPosition.DeferCompleted(restore);" &&
+                Flat(methods.Single(m=>m.Identifier.ValueText=="RestoreClientJournalTransaction").Body)=="{clientJournalRestores.Restore(newRecoveryCommitPort(this),journal);}","position commit bridges");
         }
         if(file=="EtgMultiplayerGunSoulRecovery.cs" || file=="EtgMultiplayerReconnect.cs"){
             string next=file=="EtgMultiplayerReconnect.cs"?"player.transform.position=newVector3(":"player.transform.position=revival.position;";

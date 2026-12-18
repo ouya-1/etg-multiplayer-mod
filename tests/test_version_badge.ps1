@@ -47,6 +47,7 @@ $copyInputs = @(
 )
 $inputPaths = $copyInputs + @(
     Resolve-EtgmSrc 'EtgMultiplayerLobbyPresentation.cs'
+    Resolve-EtgmSrc 'EtgMultiplayerLifecycle.cs'
     Resolve-EtgmSrc 'EtgMultiplayerMenu.cs'
     Resolve-EtgmSrc 'EtgMultiplayerFoyerLobby.cs'
 )
@@ -117,7 +118,9 @@ if (-not $badge.Contains('internal int VersionBadgePlacement(IView view)') -or
     throw 'Version badge corner-clearance placement missing'
 }
 $lobbyLayout = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerLobbyPresentation.cs'))
-if (-not $lobbyLayout.Contains('versionBadgeTailState.LobbySlot = LobbyMetrics.LobbyBadgeSlot(w, h, screenScale);')) {
+$lobbyHost = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerLifecycle.cs'))
+if (-not $lobbyLayout.Contains('host.SetBadgeSlot(LobbyMetrics.LobbyBadgeSlot(w, h, screenScale));') -or
+    -not $lobbyHost.Contains('internal void SetBadgeSlot(UnityEngine.Rect slot) { owner.versionBadgeTailState.LobbySlot = slot; }')) {
     throw 'Lobby layout no longer publishes the version badge slot'
 }
 # #365（2026-10-29 实机 960x540）：联机面板是 GUI.Window，总画在角标之上；高度上限必须按角标上沿算。

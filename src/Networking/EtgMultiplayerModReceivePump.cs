@@ -6,39 +6,69 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class DatagramReceiveFlow
     {
-        private long packetsIn;
+        internal interface IPort
+        {
+            ITransport Transport { get; }
+            SteamSocketsTransport Sockets { get; }
+            UdpTransport Udp { get; }
+            bool UsesSteam { get; }
+            bool UsesUdp { get; }
+            bool Ready { get; }
+            bool Client { get; }
+            EtgMultiplayerPlugin.TransportKind Kind { get; }
+            bool Profiling { get; }
+            long Ticks { get; }
+            double Seconds { get; }
+            bool IsSteam(PeerHandle peer);
+            bool Authorized(PeerHandle peer, byte[] data, int offset, int count);
+            void Unexpected();
+            double ProfileSeconds(long ticks);
+            void HandlePacket(byte[] data, int offset, int count, PeerHandle from);
+            void ProfileDatagram(byte[] data, int offset, int count, long start, long received);
+            void ObserveHandler(double ms, byte opcode);
+            void ObserveFrame(double ms);
+            void PerfFrameItem(double ms);
+            void Log(string msg);
+            void ProfileKernelPendingBytes(int depth);
+            void PerfReceiveBytes(int count);
+            void ProfileDeferred();
+            void PerfReceive(double ms);
+            void NoteOverflow(PeerHandle peer, byte opcode);
+        }
+
+        internal long packetsIn;
         // The receive side of the same question, split the way the goop-baseline loss was
         // split: datagrams whose inner type is MsgEnemySnap that were actually read off the
         // socket, versus snapshots that reached their handler.  Equal numbers mean the wire
         // delivered them; a gap means the receive path lost them after the read.
-        private long snapReadFromSocket;
+        internal long snapReadFromSocket;
         // 接收侧同理：`Fatal` = adapter 自己不能继续；`Rejected` = 确实消费掉了一个条目但没交给业务层。
-        private long receiveFatal, receiveRejected;
+        internal long receiveFatal, receiveRejected;
         // §8.3：Sockets 的批量读一次可能读走好几条，物理收包按**读出它们的那一帧**记账；
         // staging 里留到下一帧的条数必须可见，否则"读到了但没处理"会被算成丢包。
-        private long receivePhys, receiveStagedFrames;
-        private int receiveStaged;
+        internal long receivePhys, receiveStagedFrames;
+        internal int receiveStaged;
 
         // Per-frame budget for the receive pump.  Datagrams keep queueing in
         // the 4 MiB UDP receive buffer while this budget is exhausted; the next frame
         // continues where this one stopped.  Without the cap, a combat burst
         // (hundreds of datagrams per second) would monopolize the main
         // thread - measured as 97% of frame time on a real session's host.
-        private const int MaxDatagramsPerFrame = 200;
+        internal const int MaxDatagramsPerFrame = 200;
         // Plan 7.1: a 2ms/帧 target for receive+handle, with a 4ms allowance
         // while critical events are backlogged.  Both are enforced per packet;
         // the old code only looked at the clock every 16 packets, which let a
         // handful of expensive handlers run 20ms+ past the budget.
-        private const float ReceiveSoftSeconds = 0.002f;
+        internal const float ReceiveSoftSeconds = 0.002f;
         // The plan's gate is on the MEASURED cost of the whole receive path,
         // and the deadline is only checked between datagrams, so the handler
         // already in flight when the cap is reached still adds its own time.
         // The headroom covers that in-flight handler: with the cap at 4ms a
         // weak-network run measured 4.25ms, at 3.5ms a busy-machine gameplay run
         // measured 4.50ms, so the cap now leaves a full millisecond.
-        private const float ReceiveHardSeconds = 0.003f;
+        internal const float ReceiveHardSeconds = 0.003f;
 
         // #2363: at 13 fps a fixed 3 ms pump gets only 39 ms per second.
         // After a saturated pump, let a slow UDP client spend at most 15% of
@@ -46,8 +76,8 @@ namespace EtgMultiplayer
         // frames or extend the deadline mid-pump. Keep the 1 ms control tail.
         // Do not discard state by opcode: batches may cover disjoint entities
         // and even projectile snapshots can include births and group seals.
-        private bool udpClientReceiveLimited;
-        private static double UdpCatchUpSeconds(float frameSeconds)
+        internal bool udpClientReceiveLimited;
+        internal static double UdpCatchUpSeconds(float frameSeconds)
         {
             if (!(frameSeconds > 0.020f)) return 0.0;
             return Math.Min(0.009, frameSeconds * 0.15) - ReceiveHardSeconds;
@@ -56,41 +86,40 @@ namespace EtgMultiplayer
         // Bounded backlog for deferred bulk work.  When it is full we stop
         // reading and let the OS socket buffer hold the rest, instead of
         // growing our own queue without limit.
-        private const int DeferredQueueCapacity = 1024;
+        internal const int DeferredQueueCapacity = 1024;
         // Plan 7.1: the raw receive backlog is bounded by both a datagram count
         // and a byte budget ("最多 1024 包或 2MiB，先到者生效").  The review
         // (P2-12) found only the count existed.
-        private const long DeferredQueueByteCapacity = 2 * 1024 * 1024;
-        private long deferredQueueBytes;
-        private long pumpDeferred;
-        private long pumpOverflow;
-        private long pumpHardStop;
+        internal const long DeferredQueueByteCapacity = 2 * 1024 * 1024;
+        internal long deferredQueueBytes;
+        internal long pumpDeferred;
+        internal long pumpOverflow;
+        internal long pumpHardStop;
         // P0-2: application-level dropped BYTES (distinct from the kernel pending
         // reading).  pumpOverflow counts datagrams we chose not to accept; this is
         // their byte volume, so "pending bytes in the kernel" and "bytes we dropped
         // ourselves" can never be read as the same number again.
-        private long pumpOverflowBytes;
+        internal long pumpOverflowBytes;
         // R13.3：读到了包但无法归属到任何对端（Steam 侧 sender 为空/非法）的次数。
         // 这类包不许进业务层，但必须留下读数，否则"收到了却不处理"无法从日志分辨。
-        private long pumpUnattributed;
+        internal long pumpUnattributed;
         // F8: deferred datagrams are physical receives exactly once, when the
         // socket hands them over.  The drain re-runs the handler but must not
         // re-count the packet or its bytes, so the traffic statistics stay
         // equal to what the wire really delivered.
-        private long deferredDrainedPackets;
-        private long deferredDrainedBytes;
-        private float slowPacketLogAt;
+        internal long deferredDrainedPackets;
+        internal long deferredDrainedBytes;
+        internal float slowPacketLogAt;
         // Sampled (never logged) inside the pump: the first few datagram
         // handlers that took over 2ms, so the receive tail can be attributed
         // by type without paying for a log flush in the hot path.
-        private readonly List<string> slowHandlerSamples = new List<string>();
+        internal readonly List<string> slowHandlerSamples = new List<string>();
         // Plan 6.3: the pump records how long a datagram waited in our own
         // backlog, and the handlers that anchor interpolation subtract that
         // wait instead of treating a queued sample as freshly arrived.
-        private readonly PendingDatagramDelayCore pendingDatagramDelay = new PendingDatagramDelayCore();
-        private double currentDatagramQueueDelay;
+        internal readonly PendingDatagramDelayCore pendingDatagramDelay = new PendingDatagramDelayCore();
 
-        private sealed class PendingDatagramDelayCore
+        internal sealed class PendingDatagramDelayCore
         {
             private double pendingDatagramQueueDelay;
 
@@ -111,11 +140,11 @@ namespace EtgMultiplayer
             }
         }
 
-        private float SampleArrivalTime()
+        internal float SampleArrivalTime(double currentDatagramQueueDelay)
         {
             return Time.unscaledTime - (float)currentDatagramQueueDelay;
         }
-        private struct DeferredDatagram
+        internal struct DeferredDatagram
         {
             internal readonly ReceivedPacket Packet;
             internal readonly long ReceivedTicks;
@@ -127,15 +156,15 @@ namespace EtgMultiplayer
             }
         }
 
-        private readonly Queue<DeferredDatagram> deferredDatagrams = new Queue<DeferredDatagram>();
-        private bool receivePreferDeferred;
+        internal readonly Queue<DeferredDatagram> deferredDatagrams = new Queue<DeferredDatagram>();
+        internal bool receivePreferDeferred;
 
-        private bool AuthorizeReceivedDatagram(ReceivedPacket packet)
+        internal bool AuthorizeReceivedDatagram(IPort p, ReceivedPacket packet)
         {
-            return SteamInboundStillAuthorized(packet.peer, packet.buffer, packet.offset, packet.count);
+            return SteamInboundStillAuthorized(p, packet.peer, packet.buffer, packet.offset, packet.count);
         }
 
-        private void ClearDeferredDatagrams()
+        internal void ClearDeferredDatagrams()
         {
             while (deferredDatagrams.Count != 0) deferredDatagrams.Dequeue().Packet.Release();
             deferredQueueBytes = 0;
@@ -145,7 +174,7 @@ namespace EtgMultiplayer
 
         // R05（细则 §6.2）：换绑/摘连接时把**属于旧对端**的暂存包一起丢掉。否则重连之后旧连接
         // 排队的数据会在新连接上被重新处理——来源校验只看 handle，而 handle 会复用。
-        private void DropDeferredPacketsFrom(PeerHandle old)
+        internal void DropDeferredPacketsFrom(PeerHandle old)
         {
             int count = deferredDatagrams.Count;
             for (int i = 0; i < count; i++)
@@ -161,24 +190,24 @@ namespace EtgMultiplayer
             if (deferredQueueBytes < 0) deferredQueueBytes = 0;
         }
 
-        private long goopChunkBacklogDrops;
+        internal long goopChunkBacklogDrops;
         // R6-P12 pump-side attribution for the goop baseline transfer: deferred into
         // the backlog, dropped on backlog overflow, and datagrams still sitting in
         // the kernel buffer when the pump stopped.  Those three cover every way a
         // delivered datagram can fail to reach the dispatcher.
-        private long goopChunkPumpDeferred;
+        internal long goopChunkPumpDeferred;
         // Unwrapped world payloads dropped because the session already started, split
         // by goop family (R6-P12 diagnosis; see HandlePacket).
-        private long goopChunkReadFromSocket;
-        private long goopChunkHandedToPacket;
-        private long goopChunkPumpLeftover;
-        private long pumpFramesWithLeftover;
-        private int pumpLeftoverPeak;
+        internal long goopChunkReadFromSocket;
+        internal long goopChunkHandedToPacket;
+        internal long goopChunkPumpLeftover;
+        internal long pumpFramesWithLeftover;
+        internal int pumpLeftoverPeak;
         // Same measurement as `pumpLeftoverPeak`, scoped to the current goop epoch: a global max cannot
         // be split per epoch, and `:epl` (see `DescribeGoopCounters`) has to be comparable with `:epg`.
-        private readonly ReceivePumpBacklogPeakCore receivePumpBacklogPeakCore = new ReceivePumpBacklogPeakCore();
+        internal readonly ReceivePumpBacklogPeakCore receivePumpBacklogPeakCore = new ReceivePumpBacklogPeakCore();
 
-        private sealed class ReceivePumpBacklogPeakCore
+        internal sealed class ReceivePumpBacklogPeakCore
         {
             private int pumpLeftoverEpochPeak;
 
@@ -194,27 +223,27 @@ namespace EtgMultiplayer
                 pumpLeftoverEpochPeak = 0;
             }
         }
-        private long goopBaselineBacklogDrops;
+        internal long goopBaselineBacklogDrops;
         // Round 3: goop op-family datagrams dropped by the receive backlog overflow (see
         // IsBudgetExemptDatagram - the family is exempt now, so this must stay 0 and any non-zero value
         // is a regression of that fix).  Surfaced in the goop counter string as `:obd`.
-        private long goopOpBacklogDrops;
+        internal long goopOpBacklogDrops;
 
         // The message type of a datagram, unwrapping the world envelope exactly the
         // way IsBudgetExemptDatagram does (R6-P12 uses it for per-type pump counters).
-        private static byte InnerTypeOf(byte[] data)
+        internal static byte InnerTypeOf(byte[] data)
         {
             return data == null ? (byte)0 : InnerTypeOf(data, 0, data.Length);
         }
 
-        private static byte InnerTypeOf(byte[] data, int offset, int count)
+        internal static byte InnerTypeOf(byte[] data, int offset, int count)
         {
             if (count < 8) return 0;
             byte type = data[offset + 4];
-            if (type == MsgWorldEnvelope)
+            if (type == EtgMultiplayerPlugin.ReceiveOpcode.MsgWorldEnvelope)
             {
-                if (count < WorldEnvelopeSize + 8) return 0;
-                return data[offset + WorldEnvelopeSize + 4];
+                if (count < EtgMultiplayerPlugin.ReceiveOpcode.WorldEnvelopeSize + 8) return 0;
+                return data[offset + EtgMultiplayerPlugin.ReceiveOpcode.WorldEnvelopeSize + 4];
             }
             return type;
         }
@@ -229,7 +258,7 @@ namespace EtgMultiplayer
         //     removal leaves a ghost or a permanently stuck entity.
         // Bulk work (mesh frames, run stats, recovery blocks, environment
         // requests) stays inside the shared budget.
-        private static bool IsBudgetExemptDatagram(byte[] data, int offset, int count)
+        internal static bool IsBudgetExemptDatagram(byte[] data, int offset, int count)
         {
             byte type = InnerTypeOf(data, offset, count);
             if (type == 0) return false;
@@ -267,7 +296,7 @@ namespace EtgMultiplayer
             // that ends a transfer) is small (<= 632 B) and delivery-critical, exactly like
             // spawn/remove/death above; the baseline's own three types stay exempt for the same reason
             // they were added in R6-P12.
-            return type == MsgPlayerState || type == MsgEnemySnap || type == MsgProjectileSnapshot
+            return type == EtgMultiplayerPlugin.ReceiveOpcode.MsgPlayerState || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgEnemySnap || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgProjectileSnapshot
                 // A pre-fire warning cannot wait behind deferrable bulk until after
                 // the shot. Per-sight samples are small and rate-bounded at source.
                 || type == EnemyLaserWire.MsgEnemyLaser
@@ -283,10 +312,10 @@ namespace EtgMultiplayer
                 || type == BashelliskDeathWire.Message
                 || type == MimicBeamWire.Message
                 || type == DragunIntroWire.Message
-                || type == MsgEnemySpawn || type == MsgEnemyRemove || type == MsgEnemyDeath
+                || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgEnemySpawn || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgEnemyRemove || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgEnemyDeath
                 // #205：碎片簇事实是低频、一次性、死亡事务的一部分（同 0x1A MsgEnemyDeath），
                 // 丢失无法本地重建，因此与死亡描述符同等豁免有界积压。
-                || type == MsgEnemyShardBurst
+                || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgEnemyShardBurst
                 // #1459：敌人变形一次性事件，丢失无法本地重建。
                 || type == EnemyTransmogrifyWire.Message
                 // #370：死亡附属物事实是死亡事务的一部分（同 0x1A/0x1B），丢失无法本地重建。
@@ -295,11 +324,11 @@ namespace EtgMultiplayer
                 || type == GhostShotWire.MsgGhostShotIntent
                 || type == GhostShotWire.MsgGhostShotState
                 || type == GhostShotWire.MsgGhostShotEnd
-                || type == MsgProjectileRemove
+                || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgProjectileRemove
                 || type == ProjectileDestroyAudioWire.Message
-                || type == MsgRocketEnd || type == MsgPlayerShotEnds || type == MsgPlayerMeshEnds
-                || type == MsgGoopBaselineBegin || type == MsgGoopChunk || type == MsgGoopBaselineEnd
-                || type == MsgGoopOps || type == MsgGoopRequest || type == MsgGoopBaselineApplied
+                || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgRocketEnd || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgPlayerShotEnds || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgPlayerMeshEnds
+                || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgGoopBaselineBegin || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgGoopChunk || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgGoopBaselineEnd
+                || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgGoopOps || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgGoopRequest || type == EtgMultiplayerPlugin.ReceiveOpcode.MsgGoopBaselineApplied
                 || type == EnemyChildPoseWire.Message
                 || type == LichCosmicWire.Message;
         }
@@ -307,13 +336,13 @@ namespace EtgMultiplayer
         // R08（细则 §9.5）：入站授权是**时序**判据——入队时成立不代表排出时仍成立。
         // 主路径与 deferred 排出共用这一个判据；adapter 当前的数值身份记录被释放后不再命中。
         // 返回 false 时把两个既有计数照旧打上：拒收的原因对诊断来说是一样的。
-        private bool SteamInboundStillAuthorized(PeerHandle from, byte[] data, int offset, int count)
+        internal bool SteamInboundStillAuthorized(IPort p, PeerHandle from, byte[] data, int offset, int count)
         {
-            if (!IsSteamPeerHandle(from)) return true;
-            if (!SteamPeerPacketAuthorized(from, data, offset, count))
+            if (!p.IsSteam(from)) return true;
+            if (!p.Authorized(from, data, offset, count))
             {
                 pumpUnattributed++;
-                steamRoomDisposition.NoteUnexpectedPeer();
+                p.Unexpected();
                 return false;
             }
             return true;
@@ -322,36 +351,36 @@ namespace EtgMultiplayer
         // R09（细则 §10.3）：`receivedAt` 是 adapter 用 SDK 时钟对钟后换算出的**本机秒**，
         // 与 `profileClock`（`ProfileSeconds` 用的那口钟）同源，所以能直接换成 ticks。
         // 只用于 Sockets 路径：UDP 的 clock 仍是 Unity 实时钟，未经换算不得混用。
-        private long PacketReceivedTicks(ReceivedPacket packet, long fallback)
+        internal long PacketReceivedTicks(IPort p, ReceivedPacket packet, long fallback)
         {
             if (packet == null) return fallback;
-            if (!IsSteamPeerHandle(packet.peer) || steamSocketsTransport == null)
+            if (!p.IsSteam(packet.peer) || p.Sockets == null)
                 return fallback;
             double value = packet.receivedAt;
             if (double.IsNaN(value) || double.IsInfinity(value)) return fallback;
-            double now = profileClock.Elapsed.TotalSeconds;
+            double now = p.Seconds;
             return (long)(Math.Min(value, now) * System.Diagnostics.Stopwatch.Frequency);
         }
 
-        private void CountReceiveHardStop()
+        internal void CountReceiveHardStop(IPort p)
         {
-            IReceiveBacklogProbe probe = activeTransport as IReceiveBacklogProbe;
+            IReceiveBacklogProbe probe = p.Transport as IReceiveBacklogProbe;
             if (deferredDatagrams.Count != 0 || (probe != null && probe.HasPendingReceive)) pumpHardStop++;
         }
 
-        private void PumpReceive()
+        internal void PumpReceive(IPort p)
         {
-            if (!TransportReady) { ClearDeferredDatagrams(); return; }
-            long pumpStartTicks = profileClock.ElapsedTicks;
+            if (!p.Ready) { ClearDeferredDatagrams(); return; }
+            long pumpStartTicks = p.Ticks;
             // §8.3：Sockets adapter 是批量读的——一次 native 调用可能把好几条拷进 staging，
             // 而本帧只交付其中一部分。物理收包要算在读出它们的那一帧，所以这里按帧快照。
-            SteamSocketsTransport socketsForReceive = UsesSteamTransport
-                ? steamSocketsTransport : null;
+            SteamSocketsTransport socketsForReceive = p.UsesSteam
+                ? p.Sockets : null;
             long socketsReadBefore = socketsForReceive == null ? 0L : socketsForReceive.ReceiveMessagesReceived;
             ILanDrainReceive lanDrainOwner = null;
             bool lanDrained = false;
-            double start = ProfileSeconds(pumpStartTicks);
-            bool udpClient = activeTransportKind == TransportKind.Udp && IsClient;
+            double start = p.ProfileSeconds(pumpStartTicks);
+            bool udpClient = p.Kind == EtgMultiplayerPlugin.TransportKind.Udp && p.Client;
             double catchUp = udpClient && udpClientReceiveLimited
                 ? UdpCatchUpSeconds(Time.unscaledDeltaTime) : 0.0;
             udpClientReceiveLimited = false;
@@ -380,29 +409,29 @@ namespace EtgMultiplayer
                         received.Release();
                         received = null;
                     }
-                    if (profileClock.Elapsed.TotalSeconds > hardDeadline) { CountReceiveHardStop(); break; }
-                    bool nativeReady = !nativeUnavailable && activeTransport != null
-                        && activeTransport.State != TransportState.Closed
-                        && activeTransport.State != TransportState.Failed;
+                    if (p.Seconds > hardDeadline) { CountReceiveHardStop(p); break; }
+                    bool nativeReady = !nativeUnavailable && p.Transport != null
+                        && p.Transport.State != TransportState.Closed
+                        && p.Transport.State != TransportState.Failed;
                     // Receive consumes the packet even if our backlog cannot fit
                     // it. Reserve one worst-case datagram before asking the adapter.
-                    int nativeMaximum = nativeReady ? activeTransport.MaxDatagramBytes : 0;
+                    int nativeMaximum = nativeReady ? p.Transport.MaxDatagramBytes : 0;
                     bool nativeRoom = nativeMaximum > 0 && nativeMaximum <= DeferredQueueByteCapacity
                         && deferredDatagrams.Count < DeferredQueueCapacity
                         && deferredQueueBytes <= DeferredQueueByteCapacity - nativeMaximum;
                     if (deferredDatagrams.Count > 0 && (receivePreferDeferred || !nativeReady || !nativeRoom))
                     {
                         receivePreferDeferred = false;
-                        if (DrainDeferredDatagram(ref received, ref attempts)) processed++;
+                        if (DrainDeferredDatagram(p, ref received, ref attempts)) processed++;
                         continue;
                     }
                     if (!nativeReady || !nativeRoom)
                     {
-                        if (nativeReady) CountReceiveHardStop();
+                        if (nativeReady) CountReceiveHardStop(p);
                         break;
                     }
                     receivePreferDeferred = true;
-                    NativeReadStep step = ReadNativeDatagram(ref received, socketsForReceive,
+                    NativeReadStep step = ReadNativeDatagram(p, ref received, socketsForReceive,
                         softDeadline, hardDeadline, ref attempts, ref nativeRemaining, ref lanDrainOwner, ref lanDrained);
                     if (step == NativeReadStep.Stop) break;
                     if (step == NativeReadStep.Unavailable) { nativeUnavailable = true; continue; }
@@ -410,16 +439,16 @@ namespace EtgMultiplayer
 
                     long receivedTicks;
                     byte innerType;
-                    if (!AccountReceivedDatagram(received, out receivedTicks, out innerType)) continue;
-                    if (!DeferOrDropDatagram(ref received, receivedTicks, innerType,
+                    if (!AccountReceivedDatagram(p, received, out receivedTicks, out innerType)) continue;
+                    if (!DeferOrDropDatagram(p, ref received, receivedTicks, innerType,
                         step == NativeReadStep.PacketPastSoft)) break;
-                    if (received != null) HandleImmediateDatagram(received, receivedTicks, innerType);
+                    if (received != null) HandleImmediateDatagram(p, received, receivedTicks, innerType);
                     // Both dispatch and an accepted handoff to the backlog count as work.
                     processed++;
                 }
                 // Empty disarms catch-up. A time/count stop without reaching
                 // Empty arms only the next pump; PendingBytes stays diagnostic.
-                udpClientReceiveLimited = udpClient && activeTransport == udpTransport
+                udpClientReceiveLimited = udpClient && p.Transport == p.Udp
                     && !nativeUnavailable && processed > 0;
             }
             catch (SocketException) { }
@@ -431,10 +460,10 @@ namespace EtgMultiplayer
                     received.Release();
                 }
             }
-            FinishReceiveFrame(pumpStartTicks, socketsForReceive, socketsReadBefore, lanDrainOwner, lanDrained);
+            FinishReceiveFrame(p, pumpStartTicks, socketsForReceive, socketsReadBefore, lanDrainOwner, lanDrained);
         }
 
-        private bool DrainDeferredDatagram(ref ReceivedPacket received, ref int attempts)
+        internal bool DrainDeferredDatagram(IPort p, ref ReceivedPacket received, ref int attempts)
         {
             attempts++;
             // R12（计划 15.2 第 4 条）：deferred drain **不算物理收包**——
@@ -444,8 +473,8 @@ namespace EtgMultiplayer
             PeerHandle bufferedFrom = received.peer;
             long bufferedReceived = deferred.ReceivedTicks;
             int bufferedCount = received.count;
-            if (udpTransport != null && UsesUdpTransport && bufferedFrom.endpoint != null)
-                udpTransport.DeferredDrains++;
+            if (p.Udp != null && p.UsesUdp && bufferedFrom.endpoint != null)
+                p.Udp.DeferredDrains++;
             deferredQueueBytes -= bufferedCount;
             if (deferredQueueBytes < 0) deferredQueueBytes = 0;
             // F8: this datagram was already counted as one physical
@@ -461,43 +490,43 @@ namespace EtgMultiplayer
             if (received.Owner != null && received.Owner.IsClosed) return false;
             byte[] buffered = received.buffer;
             int bufferedOffset = received.offset;
-            if (!AuthorizeReceivedDatagram(received)) return false;
+            if (!AuthorizeReceivedDatagram(p, received)) return false;
             if (received.connectionToken != 0UL
-                && (steamSocketsTransport == null || !steamSocketsTransport.IsCurrentReceivedPacket(received))) return false;
-            long bufferedStart = profileClock.ElapsedTicks;
-            pendingDatagramDelay.RecordDeferred(ProfileSeconds(bufferedStart - bufferedReceived));
-            HandlePacket(buffered, bufferedOffset, bufferedCount, bufferedFrom);
-            double bufferedMs = ProfileSeconds(profileClock.ElapsedTicks - bufferedStart) * 1000.0;
-            if (profileEnabled) ProfileDatagram(buffered, bufferedOffset, bufferedCount, bufferedStart, bufferedReceived);
+                && (p.Sockets == null || !p.Sockets.IsCurrentReceivedPacket(received))) return false;
+            long bufferedStart = p.Ticks;
+            pendingDatagramDelay.RecordDeferred(p.ProfileSeconds(bufferedStart - bufferedReceived));
+            p.HandlePacket(buffered, bufferedOffset, bufferedCount, bufferedFrom);
+            double bufferedMs = p.ProfileSeconds(p.Ticks - bufferedStart) * 1000.0;
+            if (p.Profiling) p.ProfileDatagram(buffered, bufferedOffset, bufferedCount, bufferedStart, bufferedReceived);
             byte bufferedType = InnerTypeOf(buffered, bufferedOffset, bufferedCount);
-            receiveLatencyCore.ObserveHandler(bufferedMs, bufferedType);
-            PerfFrameItem(bufferedMs);
+            p.ObserveHandler(bufferedMs, bufferedType);
+            p.PerfFrameItem(bufferedMs);
             if (bufferedMs > 20.0)
-                LogBoth("SLOW PACKET (deferred) outer=0x"
+                p.Log("SLOW PACKET (deferred) outer=0x"
                     + (bufferedCount > 4 ? buffered[bufferedOffset + 4].ToString("X2") : "??")
                     + " inner=0x" + bufferedType.ToString("X2")
                     + " len=" + bufferedCount + " ms=" + bufferedMs.ToString("0"));
             return true;
         }
 
-        private enum NativeReadStep { Stop, Unavailable, Rejected, Packet, PacketPastSoft }
+        internal enum NativeReadStep { Stop, Unavailable, Rejected, Packet, PacketPastSoft }
 
-        private NativeReadStep ReadNativeDatagram(ref ReceivedPacket received, SteamSocketsTransport socketsForReceive,
+        internal NativeReadStep ReadNativeDatagram(IPort p, ref ReceivedPacket received, SteamSocketsTransport socketsForReceive,
             double softDeadline, double hardDeadline, ref int attempts, ref int nativeRemaining,
             ref ILanDrainReceive lanDrainOwner, ref bool lanDrained)
         {
             // R14（计划 5.2）：`PendingBytes` 退出控制流契约后，这里只剩 UDP 专有的
             // "内核里还有多少字节可读"这个**诊断**读数（Sockets 侧没有对应概念，用 0 代替）。
-            ILanDrainReceive hybridReceive = activeTransport as ILanDrainReceive;
-            if (hybridReceive == null && UsesUdpTransport && udpTransport != null)
-                ProfileKernelPendingBytes(udpTransport.PendingBytes);
-            double now = profileClock.Elapsed.TotalSeconds;
+            ILanDrainReceive hybridReceive = p.Transport as ILanDrainReceive;
+            if (hybridReceive == null && p.UsesUdp && p.Udp != null)
+                p.ProfileKernelPendingBytes(p.Udp.PendingBytes);
+            double now = p.Seconds;
             if (now > hardDeadline)
             {
                 // Budget spent: leave the rest in the OS socket buffer.
                 // Reading on (even just to defer) would keep spending
                 // main-thread time we have already decided not to.
-                CountReceiveHardStop();
+                CountReceiveHardStop(p);
                 return NativeReadStep.Stop;
             }
             bool pastSoft = now > softDeadline;
@@ -506,7 +535,7 @@ namespace EtgMultiplayer
             // R14（计划 5.2）：四态显式区分"没包"/"有包"/"读掉了但拒收"/"adapter 不能继续"。
             long beforeRead = 0L;
             bool trackSocketsBudget = socketsForReceive != null
-                && (activeTransport == socketsForReceive || UsesUdpTransport);
+                && (p.Transport == socketsForReceive || p.UsesUdp);
             if (trackSocketsBudget)
             {
                 // R08（细则 §9.5）：native 读预算用完、且 staging 里也没货时停泵；
@@ -514,7 +543,7 @@ namespace EtgMultiplayer
                 // 混联模式下仅把 Sockets 拉取额度置 0，保留 UDP 队列正常抽干。
                 if (nativeRemaining <= 0 && socketsForReceive.StagedCount == 0)
                 {
-                    if (activeTransport == socketsForReceive) return NativeReadStep.Unavailable;
+                    if (p.Transport == socketsForReceive) return NativeReadStep.Unavailable;
                     socketsForReceive.SetReceiveBatchLimit(0);
                 }
                 else
@@ -532,7 +561,7 @@ namespace EtgMultiplayer
                 lanDrainOwner = hybridReceive;
                 lanDrained = false;
             }
-            ReceiveResult receivedResult = hybridReceive == null ? activeTransport.Receive(out received)
+            ReceiveResult receivedResult = hybridReceive == null ? p.Transport.Receive(out received)
                 : hybridReceive.Receive(out received, ref lanDrained);
             if (trackSocketsBudget)
             {
@@ -547,7 +576,7 @@ namespace EtgMultiplayer
                 // adapter 自己已经不可继续（UDP：句柄已关/已 Dispose；Steam：adapter 已 Failed）。
                 // 这里明确计数后停泵，**不**把"不能继续"静默当成"这一帧没包"。
                 receiveFatal++;
-                CountReceiveHardStop();
+                CountReceiveHardStop(p);
                 return NativeReadStep.Stop;
             }
             if (receivedResult == ReceiveResult.Rejected)
@@ -565,7 +594,7 @@ namespace EtgMultiplayer
             return pastSoft ? NativeReadStep.PacketPastSoft : NativeReadStep.Packet;
         }
 
-        private bool AccountReceivedDatagram(ReceivedPacket received, out long receivedTicks, out byte innerType)
+        internal bool AccountReceivedDatagram(IPort p, ReceivedPacket received, out long receivedTicks, out byte innerType)
         {
             receivedTicks = 0;
             innerType = 0;
@@ -588,25 +617,25 @@ namespace EtgMultiplayer
             // R13.3（计划 16.2 第 6 条）：Steam 会话里 sender 必须来自 lobby 的预期名册。
             // 主机不接受名册外的 P2P 会话，客户端只认 host——这条闸门在业务层之前。
             // R08（细则 §9.5）：与 deferred 排出共用同一个"现在仍授权吗"判据。
-            if (!AuthorizeReceivedDatagram(received)) return false;
+            if (!AuthorizeReceivedDatagram(p, received)) return false;
             // R09（细则 §10.3）：adapter 交出来的是用 SDK 时钟换算过的本机秒
             // （与 profileClock 同源），这里一次性转成 ticks——deferred 与立即处理
             // 两条路径都用这一个值，不再各自取"现在"。
-            receivedTicks = PacketReceivedTicks(received, profileClock.ElapsedTicks);
+            receivedTicks = PacketReceivedTicks(p, received, p.Ticks);
             packetsIn++;
             // R6-P12: how many baseline chunk datagrams were actually read from
             // the socket, so "delivered by the proxy but never handled" can be
             // split into "never read" (wire/buffer) vs "read then lost in the
             // receive path" without guessing.
             innerType = InnerTypeOf(data, offset, count);
-            if (innerType == MsgGoopChunk) goopChunkReadFromSocket++;
-            if (innerType == MsgEnemySnap) snapReadFromSocket++;
-            PerfReceiveBytes(count);
+            if (innerType == EtgMultiplayerPlugin.ReceiveOpcode.MsgGoopChunk) goopChunkReadFromSocket++;
+            if (innerType == EtgMultiplayerPlugin.ReceiveOpcode.MsgEnemySnap) snapReadFromSocket++;
+            p.PerfReceiveBytes(count);
             return true;
         }
 
         // False stops the pump. Only a successful enqueue transfers the lease out of PumpReceive.
-        private bool DeferOrDropDatagram(ref ReceivedPacket received, long receivedTicks, byte innerType, bool pastSoft)
+        internal bool DeferOrDropDatagram(IPort p, ref ReceivedPacket received, long receivedTicks, byte innerType, bool pastSoft)
         {
             int count = received.count;
             if ((!pastSoft && deferredDatagrams.Count == 0)
@@ -629,37 +658,35 @@ namespace EtgMultiplayer
                 // baseline rides the world envelope, so a data[4] test
                 // never saw it (the counter was blind to exactly the
                 // datagrams it was added for).
-                if (innerType == MsgGoopChunk) goopChunkBacklogDrops++;
-                if (innerType == MsgGoopBaselineBegin) goopBaselineBacklogDrops++;
+                if (innerType == EtgMultiplayerPlugin.ReceiveOpcode.MsgGoopChunk) goopChunkBacklogDrops++;
+                if (innerType == EtgMultiplayerPlugin.ReceiveOpcode.MsgGoopBaselineBegin) goopBaselineBacklogDrops++;
                 // Round 3: the op family is now exempt above, so this can only fire for a
                 // build that predates that change - which is exactly why it is counted:
                 // "the receiver never applied these ids" had no per-type number before.
                 byte droppedType = innerType;
-                if (droppedType == MsgGoopOps || droppedType == MsgGoopRequest
-                    || droppedType == MsgGoopBaselineApplied) goopOpBacklogDrops++;
+                if (droppedType == EtgMultiplayerPlugin.ReceiveOpcode.MsgGoopOps || droppedType == EtgMultiplayerPlugin.ReceiveOpcode.MsgGoopRequest
+                    || droppedType == EtgMultiplayerPlugin.ReceiveOpcode.MsgGoopBaselineApplied) goopOpBacklogDrops++;
                 // P3 §8.4：溢出丢的是**本地排队**，SDK 不会补发 ⇒ 可丢语义（State 快照/
                 // 心跳）按设计丢（下一份快照或周期性重发会覆盖），不可丢语义逐连接计数并在
                 // 超限时升级。`IsBudgetExemptDatagram` 豁免的家庭进不到这里，所以能到这里的
                 // 不可丢家庭说明 backlog 连它们都挤掉了——正是必须可见的那种事故。
                 if (!EtgMultiplayerTransportPolicy.IsLossTolerant(droppedType))
                 {
-                    Peer overflowPeer;
-                    peers.TryGetValue(received.peer, out overflowPeer);
-                    NoteUntoleratedDrop(overflowPeer, droppedType, "receive-backlog-overflow");
+                    p.NoteOverflow(received.peer, droppedType);
                 }
-                CountReceiveHardStop();
+                CountReceiveHardStop(p);
                 return false;
             }
             pumpDeferred++;
-            if (innerType == MsgGoopChunk) goopChunkPumpDeferred++;
-            ProfileDeferred();
+            if (innerType == EtgMultiplayerPlugin.ReceiveOpcode.MsgGoopChunk) goopChunkPumpDeferred++;
+            p.ProfileDeferred();
             deferredDatagrams.Enqueue(new DeferredDatagram(received, receivedTicks));
             deferredQueueBytes += count;
             received = null;
             return true;
         }
 
-        private void HandleImmediateDatagram(ReceivedPacket received, long receivedTicks, byte innerType)
+        internal void HandleImmediateDatagram(IPort p, ReceivedPacket received, long receivedTicks, byte innerType)
         {
             byte[] data = received.buffer;
             int offset = received.offset, count = received.count;
@@ -667,26 +694,26 @@ namespace EtgMultiplayer
             // R09（细则 §10.3）：同帧立即处理**不等于**零排队——这条包可能在本帧的
             // 批量读取里和别的包一起被读进来，排在前面的包先被处理掉。
             // 以前这里恒写 0，等于把原生批次里的排队时间从延迟统计里删掉。
-            pendingDatagramDelay.RecordImmediate(ProfileSeconds(profileClock.ElapsedTicks - receivedTicks));
+            pendingDatagramDelay.RecordImmediate(p.ProfileSeconds(p.Ticks - receivedTicks));
             // R6-P12: a chunk datagram that is handed to HandlePacket here but
             // never reaches the dispatcher can only be lost inside HandlePacket
             // (every gate there is counted), so this number splits the
             // "read 512 / dispatched 128" gap definitively.
-            if (innerType == MsgGoopChunk) goopChunkHandedToPacket++;
+            if (innerType == EtgMultiplayerPlugin.ReceiveOpcode.MsgGoopChunk) goopChunkHandedToPacket++;
             // R09（细则 §10.3）：处理耗时从"处理开始"算，而 receivedTicks 是这条包真正
             // 到达（native 收到）的时刻——两者分开传，ProfileDatagram 才能把
             // 原生批次排队也计入 receivedAt→appliedAt。
-            long handlerStartTicks = profileClock.ElapsedTicks;
-            HandlePacket(data, offset, count, received.peer);
+            long handlerStartTicks = p.Ticks;
+            p.HandlePacket(data, offset, count, received.peer);
             double handleMs = (Time.realtimeSinceStartup - handleStart) * 1000.0;
             // A single datagram handler can be the whole frame's receive
             // cost (a big snapshot or mesh chunk).  It is a measured
             // item for the per-frame budget classification, so it has to
             // be recorded as one instead of showing up as unexplained
             // over-budget work.
-            PerfFrameItem(handleMs);
-            if (profileEnabled) ProfileDatagram(data, offset, count, handlerStartTicks, receivedTicks);
-            receiveLatencyCore.ObserveHandler(handleMs, innerType);
+            p.PerfFrameItem(handleMs);
+            if (p.Profiling) p.ProfileDatagram(data, offset, count, handlerStartTicks, receivedTicks);
+            p.ObserveHandler(handleMs, innerType);
             if (handleMs > 2.0 && slowHandlerSamples.Count < 8)
                 slowHandlerSamples.Add(handleMs.ToString("0.00") + "@0x"
                     + innerType.ToString("X2") + " len=" + count);
@@ -698,13 +725,13 @@ namespace EtgMultiplayer
                 // 1/s measurably inflates the receive p99 it is meant to
                 // explain (a 2ms threshold pushed it to ~5ms).
                 slowPacketLogAt = Time.unscaledTime;
-                LogBoth("SLOW PACKET outer=0x" + (count > 4 ? data[offset + 4].ToString("X2") : "??")
+                p.Log("SLOW PACKET outer=0x" + (count > 4 ? data[offset + 4].ToString("X2") : "??")
                     + " inner=0x" + innerType.ToString("X2")
                     + " len=" + count + " ms=" + handleMs.ToString("0.00"));
             }
         }
 
-        private void FinishReceiveFrame(long pumpStartTicks, SteamSocketsTransport socketsForReceive,
+        internal void FinishReceiveFrame(IPort p, long pumpStartTicks, SteamSocketsTransport socketsForReceive,
             long socketsReadBefore, ILanDrainReceive lanDrainOwner, bool lanDrained)
         {
             if (socketsForReceive != null)
@@ -721,12 +748,12 @@ namespace EtgMultiplayer
             {
                 // R12：可读字节数也走 adapter。`udp.Available` 是唯一还能读到 socket 的地方，
                 // 留着它就等于留了一条绕过边界的路。
-                ILanDrainReceive hybrid = activeTransport as ILanDrainReceive;
-                int left = udpTransport == null || (hybrid != null && lanDrained && lanDrainOwner == hybrid)
-                    ? 0 : udpTransport.PendingBytes;
+                ILanDrainReceive hybrid = p.Transport as ILanDrainReceive;
+                int left = p.Udp == null || (hybrid != null && lanDrained && lanDrainOwner == hybrid)
+                    ? 0 : p.Udp.PendingBytes;
                 if (left > 0)
                 {
-                    if (hybrid != null) ProfileKernelPendingBytes(left);
+                    if (hybrid != null) p.ProfileKernelPendingBytes(left);
                     pumpFramesWithLeftover++;
                     if (left > pumpLeftoverPeak) pumpLeftoverPeak = left;
                     receivePumpBacklogPeakCore.ObserveLeftover(left);
@@ -735,9 +762,9 @@ namespace EtgMultiplayer
             }
             // Whole receive path for this frame (read + validate + handle):
             // this is the plan's "主线程收包处理" gate.
-            double frameReceiveMs = ProfileSeconds(profileClock.ElapsedTicks - pumpStartTicks) * 1000.0;
-            PerfReceive(frameReceiveMs);
-            receiveLatencyCore.ObserveFrame(frameReceiveMs);
+            double frameReceiveMs = p.ProfileSeconds(p.Ticks - pumpStartTicks) * 1000.0;
+            p.PerfReceive(frameReceiveMs);
+            p.ObserveFrame(frameReceiveMs);
         }
     }
 }

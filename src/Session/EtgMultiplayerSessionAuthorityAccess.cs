@@ -54,6 +54,171 @@ namespace EtgMultiplayer
             IdentityAnnouncementAdmission.Handle(new IdentityAnnouncementAccess(this), packet, from);
         }
 
+        // Keep reflection-facing fields and their initialization order on the original owner.
+        private System.Guid participantId;
+        private readonly RunIdentityHelloStateCore runIdentityHello = new RunIdentityHelloStateCore();
+        private readonly System.Collections.Generic.Dictionary<System.Guid, Peer> participants = new System.Collections.Generic.Dictionary<System.Guid, Peer>();
+        private readonly WireSessionAdmissionIdentityCore.State wireAdmission = new WireSessionAdmissionIdentityCore.State();
+        private System.Guid wireSessionId { get { return wireAdmission.WireSessionId; } }
+        private long wireSessionHolders;
+        private readonly OriginBindingTable originBindings = new OriginBindingTable();
+        private System.Guid localIncarnationId;
+        private uint connectionNonce;
+        private uint localOriginBinding;
+        private System.Guid runId { get { return runIdentityHello.RunId; } }
+        private readonly RecoveryReadiness recoveryReadiness = new RecoveryReadiness();
+        private CompatPickupWireMap pickupWireMap;
+        private readonly EtgMultiplayer.ParticipantIdentityFlow.IdentityTailState identityTailState = new EtgMultiplayer.ParticipantIdentityFlow.IdentityTailState();
+        private uint contentFingerprint;
+        private bool contentGateReadyLogged;
+        private long contentManifestRejections { get { return wireAdmission.ContentManifestRejections; } }
+        private long contentManifestMatches, contentManifestDeferred;
+        private long contentManifestHeldBack;
+        private long protocolMismatchRejects { get { return wireAdmission.ProtocolMismatchRejects; } }
+        private const byte MsgHello = EtgMultiplayer.ParticipantIdentityFlow.MsgHello;
+        private const byte HelloRequesterBoundBlankAck = EtgMultiplayer.ParticipantIdentityFlow.HelloRequesterBoundBlankAck;
+        private const byte ProtocolRevision = EtgMultiplayer.ParticipantIdentityFlow.ProtocolRevision;
+        private const float ContentPrewarmRetrySeconds = EtgMultiplayer.ParticipantIdentityFlow.ContentPrewarmRetrySeconds;
+        private static class IdentityWireBits
+        {
+            public static void Write(byte[] data, int at, uint value) { EtgMultiplayer.ParticipantIdentityFlow.IdentityWireBits.Write(data, at, value); }
+            public static void Write(byte[] data, int at, int value) { EtgMultiplayer.ParticipantIdentityFlow.IdentityWireBits.Write(data, at, value); }
+        }
+
+        internal static System.Guid DeriveGuid(string material) { return EtgMultiplayer.ParticipantIdentityFlow.DeriveGuid(material); }
+        private void BeginWireSession() { EtgMultiplayer.ParticipantIdentityFlow.BeginWireSession(new ParticipantIdentityPort(this)); }
+        private void EnsureWireSession() { EtgMultiplayer.ParticipantIdentityFlow.EnsureWireSession(new ParticipantIdentityPort(this)); }
+        private bool AcceptWireSession(System.Guid candidate) { return EtgMultiplayer.ParticipantIdentityFlow.AcceptWireSession(new ParticipantIdentityPort(this), candidate); }
+        private System.Guid EnsureLocalIncarnation() { return EtgMultiplayer.ParticipantIdentityFlow.EnsureLocalIncarnation(new ParticipantIdentityPort(this)); }
+        private void RotateLocalIncarnation(string reason) { EtgMultiplayer.ParticipantIdentityFlow.RotateLocalIncarnation(new ParticipantIdentityPort(this), reason); }
+        private uint LocalOriginBinding() { return EtgMultiplayer.ParticipantIdentityFlow.LocalOriginBinding(new ParticipantIdentityPort(this)); }
+        private uint BindPeerOrigin(Peer peer) { return EtgMultiplayer.ParticipantIdentityFlow.BindPeerOrigin(new ParticipantIdentityPort(this), peer); }
+        private void ReleasePeerOrigin(Peer peer) { EtgMultiplayer.ParticipantIdentityFlow.ReleasePeerOrigin(new ParticipantIdentityPort(this), peer); }
+        private void InitializeParticipantIdentity() { EtgMultiplayer.ParticipantIdentityFlow.InitializeParticipantIdentity(new ParticipantIdentityPort(this)); }
+        private void ApplyPortScopedIdentity() { EtgMultiplayer.ParticipantIdentityFlow.ApplyPortScopedIdentity(new ParticipantIdentityPort(this)); }
+        private static System.Guid ReadParticipantId(byte[] packet, int offset) { return EtgMultiplayer.ParticipantIdentityFlow.ReadParticipantId(packet, offset); }
+        private byte[] BuildIdentityPacket(int slot, byte character, System.Guid identity) { return EtgMultiplayer.ParticipantIdentityFlow.BuildIdentityPacket(new ParticipantIdentityPort(this), slot, character, identity); }
+        private void TickParticipantHello(float dt) { EtgMultiplayer.ParticipantIdentityFlow.TickParticipantHello(new ParticipantIdentityPort(this), dt); }
+        private void NoteContentDeferral(string side) { EtgMultiplayer.ParticipantIdentityFlow.NoteContentDeferral(new ParticipantIdentityPort(this), side); }
+        private uint LocalContentFingerprint() { return EtgMultiplayer.ParticipantIdentityFlow.LocalContentFingerprint(new ParticipantIdentityPort(this)); }
+        private void TickContentPrewarm() { EtgMultiplayer.ParticipantIdentityFlow.TickContentPrewarm(new ParticipantIdentityPort(this)); }
+        private void HandleParticipantHello(byte[] packet, PeerHandle endpoint) { EtgMultiplayer.ParticipantIdentityFlow.HandleParticipantHello(new ParticipantIdentityPort(this), packet, endpoint); }
+        private byte[] BuildSlotAssignment(Peer peer) { return EtgMultiplayer.ParticipantIdentityFlow.BuildSlotAssignment(new ParticipantIdentityPort(this), peer); }
+        private bool ParticipantSlotReserved(int slot) { return EtgMultiplayer.ParticipantIdentityFlow.ParticipantSlotReserved(new ParticipantIdentityPort(this), slot); }
+        private int OccupiedRunSeats() { return EtgMultiplayer.ParticipantIdentityFlow.OccupiedRunSeats(new ParticipantIdentityPort(this)); }
+        private bool RecoveryIdentityMatches(bool client, int slot, System.Guid wire, System.Guid run, System.Guid participant, uint epoch, uint binding) { return EtgMultiplayer.ParticipantIdentityFlow.RecoveryIdentityMatches(new ParticipantIdentityPort(this), client, slot, wire, run, participant, epoch, binding); }
+        private System.Guid ParticipantForSlot(int slot) { return EtgMultiplayer.ParticipantIdentityFlow.ParticipantForSlot(new ParticipantIdentityPort(this), slot); }
+        private string ParticipantSlots() { return EtgMultiplayer.ParticipantIdentityFlow.ParticipantSlots(new ParticipantIdentityPort(this)); }
+        private void ResetParticipantRun() { EtgMultiplayer.ParticipantIdentityFlow.ResetParticipantRun(new ParticipantIdentityPort(this)); }
+
+        // A value port retains no snapshots and allocates no per-tick delegates.
+        internal struct ParticipantIdentityPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal ParticipantIdentityPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal System.Guid participantId { get { return owner.participantId; } set { owner.participantId = value; } }
+            internal System.Guid localIncarnationId { get { return owner.localIncarnationId; } set { owner.localIncarnationId = value; } }
+            internal System.Guid runId { get { return owner.runId; } }
+            internal System.Guid wireSessionId { get { return owner.wireSessionId; } }
+            internal System.Guid admissionAttemptId { get { return owner.admissionAttemptId; } }
+            internal System.Guid connectionProcessId { get { return owner.connectionProcessId; } }
+            internal uint connectionNonce { get { return owner.connectionNonce; } set { owner.connectionNonce = value; } }
+            internal uint localOriginBinding { get { return owner.localOriginBinding; } }
+            internal uint sessionEpoch { get { return owner.sessionEpoch; } }
+            internal uint lastRosterRevision { get { return owner.lastRosterRevision; } }
+            internal uint rosterRevision { get { return owner.rosterRevision; } }
+            internal uint contentFingerprint { get { return owner.contentFingerprint; } set { owner.contentFingerprint = value; } }
+            internal long wireSessionHolders { get { return owner.wireSessionHolders; } set { owner.wireSessionHolders = value; } }
+            internal long contentManifestHeldBack { get { return owner.contentManifestHeldBack; } set { owner.contentManifestHeldBack = value; } }
+            internal long contentManifestDeferred { get { return owner.contentManifestDeferred; } set { owner.contentManifestDeferred = value; } }
+            internal long contentManifestMatches { get { return owner.contentManifestMatches; } set { owner.contentManifestMatches = value; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal bool hosting { get { return owner.hosting; } }
+            internal bool sessionStarted { get { return owner.sessionStarted; } }
+            internal bool TransportReady { get { return owner.TransportReady; } }
+            internal bool contentGateReadyLogged { get { return owner.contentGateReadyLogged; } set { owner.contentGateReadyLogged = value; } }
+            internal bool authoredAudioSackEnabled { get { return owner.authoredAudioSackEnabled; } set { owner.authoredAudioSackEnabled = value; } }
+            internal bool lobbyReturning { get { return owner.lobbyReturning; } }
+            internal bool lobbyGameplayBegun { get { return owner.lobbyGameplayBegun; } }
+            internal bool teamEntryCommitted { get { return owner.teamEntryCommitted; } }
+            internal float sinceLastRx { get { return owner.sinceLastRx; } }
+            internal float connectionRetryTimer { get { return owner.connectionRetryTimer; } set { owner.connectionRetryTimer = value; } }
+            internal float PeerTimeout { get { return EtgMultiplayerPlugin.PeerTimeout; } }
+            internal int boundPort { get { return owner.boundPort; } }
+            internal int connectionRetryCount { get { return owner.connectionRetryCount; } set { owner.connectionRetryCount = value; } }
+            internal int MaxPeers { get { return EtgMultiplayerPlugin.MaxPeers; } }
+            internal int IdentityAnnouncementSize { get { return EtgMultiplayerPlugin.IdentityAnnouncementSize; } }
+            internal int PacketSize { get { return EtgMultiplayerPlugin.PacketSize; } }
+            internal byte mySlot { get { return owner.mySlot; } }
+            internal byte MaxLobbyCharacterIdentity { get { return EtgMultiplayerPlugin.MaxLobbyCharacterIdentity; } }
+            internal byte MsgIdentity { get { return EtgMultiplayerPlugin.MsgIdentity; } }
+            internal byte MsgSlotAssign { get { return EtgMultiplayerPlugin.MsgSlotAssign; } }
+            internal byte MsgReject { get { return EtgMultiplayerPlugin.MsgReject; } }
+            internal byte RejectReasonProtocol { get { return EtgMultiplayerPlugin.RejectReasonProtocol; } }
+            internal byte RejectReasonContentManifest { get { return EtgMultiplayerPlugin.RejectReasonContentManifest; } }
+            internal byte lobbyStage { get { return owner.lobbyStage; } }
+            internal byte lobbyLoadMembers { get { return owner.lobbyLoadMembers; } }
+            internal EtgMultiplayer.PeerHandle manualPeer { get { return owner.manualPeer; } }
+            internal EtgMultiplayer.LinkState link { get { return owner.link; } }
+            internal EtgMultiplayer.WireSessionAdmissionIdentityCore.State wireAdmission { get { return owner.wireAdmission; } }
+            internal EtgMultiplayer.OriginBindingTable originBindings { get { return owner.originBindings; } }
+            internal EtgMultiplayer.RunIdentityHelloStateCore runIdentityHello { get { return owner.runIdentityHello; } }
+            internal EtgMultiplayer.CompatPickupWireMap pickupWireMap { get { return owner.pickupWireMap; } set { owner.pickupWireMap = value; } }
+            internal EtgMultiplayer.ParticipantIdentityFlow.IdentityTailState identityTailState { get { return owner.identityTailState; } }
+            internal EtgMultiplayer.IdentityAnnouncementAdmission.IdentityAnnouncementSequenceCore identityAnnouncementSequenceCore { get { return owner.identityAnnouncementSequenceCore; } }
+            internal Gun[] stockShadowGuns { get { return EtgMultiplayerPlugin.stockShadowGuns; } }
+            internal System.Collections.Generic.HashSet<System.Guid> lobbyRemovedIdentities { get { return owner.lobbyRemovedIdentities; } }
+            internal System.Collections.Generic.HashSet<string> lobbyRemovedSteamIds { get { return owner.lobbyRemovedSteamIds; } }
+            internal System.Collections.Generic.Dictionary<EtgMultiplayer.PeerHandle, Peer> peers { get { return owner.peers; } }
+            internal System.Collections.Generic.Dictionary<System.Guid, Peer> participants { get { return owner.participants; } }
+            internal System.Collections.Generic.Dictionary<int, Peer> remotePlayers { get { return owner.remotePlayers; } }
+            internal EtgMultiplayer.RosterAnnouncementLedgerCore rosterAnnouncements { get { return owner.rosterAnnouncements; } }
+            internal EtgMultiplayer.SteamRoomDispositionCore steamRoomDisposition { get { return owner.steamRoomDisposition; } }
+            internal EtgMultiplayer.CompositeHostTransport hybridHostTransport { get { return owner.hybridHostTransport; } }
+            internal EtgMultiplayer.ITransport activeTransport { get { return owner.activeTransport; } }
+            internal PlayerShotProductionTarget[] playerShotAcceptedRecipients { get { return owner.playerShotAcceptedRecipients; } }
+            internal BepInEx.Configuration.ConfigFile Config { get { return owner.Config; } }
+            internal void ResetGoopWireSession() { owner.ResetGoopWireSession(); }
+            internal void ClearGoopState() { owner.ClearGoopState(); }
+            internal void ClearSlotVitalsEquipment(int slot) { owner.ClearSlotVitalsEquipment(slot); }
+            internal void LogBoth(string msg) { owner.LogBoth(msg); }
+            internal void RetireCoinAnnounceWindow(System.Guid participant, System.Guid incarnation) { owner.RetireCoinAnnounceWindow(participant, incarnation); }
+            internal void RetirePlayerShotPeer(Peer peer) { owner.RetirePlayerShotPeer(peer); }
+            internal bool EnsureIdentityAnnouncementNamespace() { return owner.EnsureIdentityAnnouncementNamespace(); }
+            internal Peer FindPeerBySlot(int slot) { return owner.FindPeerBySlot(slot); }
+            internal byte[] BuildPacket(byte message, byte slot, UnityEngine.Vector3 pos, byte identity) { return EtgMultiplayerPlugin.BuildPacket(message, slot, pos, identity); }
+            internal bool PeerSendable(EtgMultiplayer.PeerHandle peer) { return owner.PeerSendable(peer); }
+            internal void SendTo(byte[] packet, EtgMultiplayer.PeerHandle destination) { owner.SendTo(packet, destination); }
+            internal bool IsSteamPeerHandle(EtgMultiplayer.PeerHandle endpoint) { return owner.IsSteamPeerHandle(endpoint); }
+            internal string SteamIdOfPeer(EtgMultiplayer.PeerHandle endpoint) { return owner.SteamIdOfPeer(endpoint); }
+            internal void QueueLobbyRemoval(System.Guid identity, System.Guid attempt, EtgMultiplayer.PeerHandle endpoint, int slot, bool rejection) { owner.QueueLobbyRemoval(identity, attempt, endpoint, slot, rejection); }
+            internal bool MidRunJoinAllowedInCurrentScene() { return owner.MidRunJoinAllowedInCurrentScene(); }
+            internal int NextFreeSlot() { return owner.NextFreeSlot(); }
+            internal bool BindSteamParticipant(EtgMultiplayer.PeerHandle endpoint, System.Guid identity, int slot) { return owner.BindSteamParticipant(endpoint, identity, slot); }
+            internal void ReleaseSteamParticipant(System.Guid identity) { owner.ReleaseSteamParticipant(identity); }
+            internal void NoteMidRunJoinAdmitted(int slot) { owner.NoteMidRunJoinAdmitted(slot); }
+            internal void CloseHostPeer(EtgMultiplayer.PeerHandle endpoint, string reason) { owner.CloseHostPeer(endpoint, reason); }
+            internal void RemovePeerAndRetire(EtgMultiplayer.PeerHandle endpoint) { owner.RemovePeerAndRetire(endpoint); }
+            internal void DiscardConnectionWork(Peer peer) { owner.DiscardConnectionWork(peer); }
+            internal void CaptureDrillParticipantPosition(Peer peer) { owner.CaptureDrillParticipantPosition(peer); }
+            internal void MarkHostChestCarriesAwaitingRebind(int slot) { owner.MarkHostChestCarriesAwaitingRebind(slot); }
+            internal void RetireActiveItemAnswersForRebind(int slot, System.Guid incarnation) { owner.RetireActiveItemAnswersForRebind(slot, incarnation); }
+            internal void ForceRetirePlayerShotSlot(int slot) { owner.ForceRetirePlayerShotSlot(slot); }
+            internal bool HostAllowsNoJournalFallback(System.Guid identity) { return owner.HostAllowsNoJournalFallback(identity); }
+            internal void RemoveRemotePlayer(int slot) { owner.RemoveRemotePlayer(slot); }
+            internal void ClearLobbyHoldAndResend(int slot) { owner.ClearLobbyHoldAndResend(slot); }
+            internal PlayerShotProductionTarget CapturePlayerShotTarget(Peer peer) { return owner.CapturePlayerShotTarget(peer); }
+            internal bool SamePlayerShotTarget(PlayerShotProductionTarget first, PlayerShotProductionTarget second) { return EtgMultiplayerPlugin.SamePlayerShotTarget(first, second); }
+            internal void BroadcastRoster() { owner.BroadcastRoster(); }
+            internal bool LobbySeatHeld(int slot) { return owner.LobbySeatHeld(slot); }
+            internal void ClearLocalAttempts() { owner.localAdrenalineAttempts.Clear(); }
+            internal void ReleaseAttempts(uint binding)
+            {
+                foreach (AdrenalineRoomState state in owner.adrenalineRooms.Values) state.RemoteAttempts.Remove(binding);
+            }
+            internal void ResetCheckpoint() { owner.checkpointHandoff.ResetParticipantRun(); }
+        }
+
         // A value adapter reads the owner again after calls that can replace a connection or roster.
         internal struct IdentityAnnouncementAccess
         {

@@ -2,27 +2,63 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $service=Get-Content -Raw (Join-Path $root 'src/Session/EtgMultiplayerLobbyRemoval.cs')
 if ($service -match 'partial\s+class\s+EtgMultiplayerPlugin') {throw 'Exit file still a plugin partial'}
-$directory=Get-Content -Raw (Join-Path $root 'src/Networking/EtgMultiplayerSteamDirectory.cs')
-$a=$directory.IndexOf('        // W13-05: lobby-removal transport adapter')
-$b=$directory.IndexOf('        // End lobby-removal adapter.',$a)
-if ($a -lt 0 -or $b -le $a) {throw 'Missing real adapter'}
-$adapter=$directory.Substring($a,$b-$a)
+Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
+$options=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+function Unit([string]$path) {
+    $source=Get-Content -Raw (Join-Path $root $path)
+    $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$options)
+    if (@($tree.GetDiagnostics() | Where-Object Severity -eq Error).Count) { throw "C#5 source: $path" }
+    $tree.GetRoot().Members[0]
+}
+function Node($parent,[string]$name) {
+    $matches=@($parent.Members | Where-Object {
+        $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+    })
+    if ($matches.Count -ne 1) { throw "Expected one $name in $($parent.Identifier), got $($matches.Count)" }
+    $matches[0]
+}
+$directory=Node (Unit 'src/Networking/EtgMultiplayerSteamDirectory.cs') SteamDirectoryCoordinator
+$plugin=Node (Unit 'src/Gameplay/ItemsAndOther/Traversal/EtgMultiplayerFoyerBossRush.cs') EtgMultiplayerPlugin
+$port=Node $plugin SteamDirectoryHost
+$methods='QueueLobbyRemoval','SteamRemovalPending','HasPendingLobbyRemovalForHandle','FinishLobbyRemoval',
+    'ClearLobbyRemovals','TickLobbyRemovals','HandleRemovedPeerPacket','AcceptLobbyRemoval'
+# Compile the current production service and its host-port methods, excluding unrelated Steam discovery.
+$coordinator=@('port','SteamDirectoryCoordinator','LobbyRemovalPort','RejectReasonRemoved',
+    'pendingLobbyRemovals','BuildLobbyRemoval') + $methods | ForEach-Object { (Node $directory $_).ToString() }
+$hostPort='owner','SteamDirectoryHost','Hosting','Client','Kick','Hello','Reject','Protocol','Epoch',
+    'Attempt','ManualPeer','WriteRemovalHeader','IsSteamPeer','PeerSteamId','Send','Forget','ReadId',
+    'ReleaseProtection','ResetSession','Teardown','LinkError','ReopenMenuAfterLeave','Log','Text' |
+    ForEach-Object { (Node $port $_).ToString() }
+$hostParts=@('steamDirectory','admissionAttemptId','pendingLobbyRemovals','PendingLobbyRemoval') + $methods |
+    ForEach-Object { (Node $plugin $_).ToString() }
+$constructor=Node $plugin EtgMultiplayerPlugin
+$init=@($constructor.Body.Statements | Where-Object {
+    $_.Expression.Left.ToString() -cin 'steamDirectory','pendingLobbyRemovals'
+})
+if ($init.Count -ne 2) { throw 'Missing real per-instance removal wiring' }
+$hostParts+= "public EtgMultiplayerPlugin() { $($init -join [Environment]::NewLine) }"
+$hostParts+= "internal struct SteamDirectoryHost { $($hostPort -join [Environment]::NewLine) }"
+$adapter=$hostParts -join [Environment]::NewLine
+$domain="internal sealed class SteamDirectoryCoordinator { $($coordinator -join [Environment]::NewLine) }"
 $session=Get-Content -Raw (Join-Path $root 'src/Session/EtgMultiplayerSession.cs')
 if ($session -notmatch '(?s)void RouteHostSession\([^{}]*\)\s*\{\s*if \(HandleRemovedPeerPacket\(wireData, from, offset\)\) return;\s*if \(type == MsgIdentity\)') {throw 'Removal no longer precedes admission'}
 $probe=@'
+namespace UnityEngine {
+ public struct Vector3 { public static Vector3 zero {get{return new Vector3();}} }
+}
 namespace EtgMultiplayer {
- using System; using System.Collections.Generic;
+ using System; using System.Collections.Generic; using UnityEngine;
+ internal static class Time { public static float unscaledTime; }
+ internal class GameManager {public static bool HasInstance {get{return false;}} public static GameManager Instance{get{return null;}} public bool IsPaused{get{return false;}} public void ForceUnpause(){} public void LoadMainMenu(){}}
  public struct PeerHandle { public int id; public bool IsValid { get{return id!=0;} } public bool Equals(PeerHandle b){ return id==b.id; } }
  public partial class EtgMultiplayerPlugin {
   const byte MsgLobbyKick=0xAB,MsgHello=9,MsgReject=10,ProtocolRevision=61;
-  bool IsClient,hosting=true; int lobbyEpoch=345; PeerHandle manualPeer;
+  bool IsClient,hosting=true; uint lobbyEpoch=345; PeerHandle manualPeer;
   class Admission { public Guid AdmissionAttemptId; public void RequestMenuReopenAfterLeave(){} }
   Admission sessionAdmission=new Admission();
-  static class Time { public static float unscaledTime; }
-  struct Vector3 { public static Vector3 zero {get{return new Vector3();}} }
-  class GameManager {public static bool HasInstance {get{return false;}} public static GameManager Instance{get{return null;}} public bool IsPaused{get{return false;}} public void ForceUnpause(){} public void LoadMainMenu(){}}
   class Connection { public void SetLinkError(string s){} } Connection connectionState=new Connection();
-  string MenuText(string a,string b){return a;} void LogBoth(string s){}
+  static string MenuText(string a,string b){return a;} void LogBoth(string s){}
   void ReleaseRecoveryProtection(){events.Add("release");} void ResetLocalSessionState(){events.Add("reset");} void SteamSessionTeardown(string s){events.Add("teardown");}
   bool IsSteamPeerHandle(PeerHandle p){return p.id>0;} string SteamIdOfPeer(PeerHandle p){return "s"+p.id;}
   readonly List<string> events=new List<string>(); byte[] last;
@@ -53,9 +89,11 @@ namespace EtgMultiplayer {
   }
   ADAPTER_HERE
  }
+ DOMAIN_HERE
 }
 '@
-Add-Type -TypeDefinition ($service+[Environment]::NewLine+$probe.Replace('ADAPTER_HERE',$adapter)) -CompilerOptions '/langversion:5'
+$projection=$probe.Replace('ADAPTER_HERE',$adapter).Replace('DOMAIN_HERE',$domain)
+Add-Type -TypeDefinition ($service+[Environment]::NewLine+$projection) -CompilerOptions '/langversion:5'
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 $mutants=@(
  @('cap','Count >= 4','Count >= 5','four-cap eviction'),
@@ -66,7 +104,7 @@ $mutants=@(
 foreach ($m in $mutants) {
  if (($service.Split([string[]]@($m[1]),[StringSplitOptions]::None).Length-1) -ne 1) {throw "Bad mutant anchor $($m[0])"}
  $ns='W1305'+$m[0]
- $variant=($service.Replace($m[1],$m[2])+[Environment]::NewLine+$probe.Replace('ADAPTER_HERE',$adapter)).Replace('namespace EtgMultiplayer','namespace '+$ns).Replace('EtgMultiplayer.EtgMultiplayerPlugin',$ns+'.EtgMultiplayerPlugin')
+ $variant=($service.Replace($m[1],$m[2])+[Environment]::NewLine+$projection).Replace('namespace EtgMultiplayer','namespace '+$ns).Replace('EtgMultiplayer.',$ns+'.').Replace('UnityEngine',$ns+'UnityEngine')
  Add-Type -TypeDefinition $variant -CompilerOptions '/langversion:5'
  $failed=$false
  try { ([type]($ns+'.EtgMultiplayerPlugin'))::Run() } catch { if ($_.Exception.GetBaseException().Message -cne $m[3]) {throw}; $failed=$true }

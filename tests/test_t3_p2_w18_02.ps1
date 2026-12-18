@@ -24,13 +24,13 @@ public static class W1802Audit
         R="Gameplay/Combat/EtgMultiplayerGunSoulReset.cs", W="Gameplay/Combat/EtgMultiplayerGunSoulWorldRecovery.cs",
         Y="Gameplay/Combat/EtgMultiplayerGunSoulWorld.cs",
         X="Gameplay/Combat/EtgMultiplayerGunSoulResetOwnershipCore.cs", H="Gameplay/ItemsAndOther/Coop/EtgMultiplayerHeroSacrifice.cs",
-        L="Session/EtgMultiplayerLifecycle.cs", M="Session/EtgMultiplayerMidRunJoin.cs", Q="Session/EtgMultiplayerRecoveryCompletion.cs",
+        L="Session/EtgMultiplayerLifecycle.cs", M="Session/EtgMultiplayerMidRunJoin.cs", A="Gameplay/ItemsAndOther/Coop/EtgMultiplayerGhostEquipment.cs", Q="Session/EtgMultiplayerRecoveryCompletion.cs",
         F="Gameplay/Combat/EtgMultiplayerCombat.cs", Readers="Gameplay/Combat/EtgMultiplayerGunSoulRecovery.cs";
     static readonly string[] fields={"vitalsSendTimer","localGhostSpeed","localGunSoulWaiting"};
     static readonly string[] facades={V,G,R};
     static readonly string[] access={"ReportCountdown","GhostSpeed","GunSoulWaiting"};
     static readonly string[] types={"float","float","bool"};
-    static readonly HashSet<string> need=new HashSet<string>(new[]{V,G,R,W,Y,X,H,L,M,Q,F});
+    static readonly HashSet<string> need=new HashSet<string>(new[]{V,G,R,W,Y,X,H,L,M,A,Q,F});
     static readonly CSharpParseOptions opts=new CSharpParseOptions(LanguageVersion.CSharp5);
     static readonly Dictionary<string,SyntaxNode> roots=new Dictionary<string,SyntaxNode>();
     static readonly Dictionary<string,PropertyDeclarationSyntax> props=new Dictionary<string,PropertyDeclarationSyntax>();
@@ -159,15 +159,23 @@ public static class W1802Audit
         Has(revive,"GunSoulRecoverysaved=owner.gunSoulWorldState.gunSoulOnlineRevival;",
             "if(!owner.PrepareGunSoulRecoveryRevival(saved,owner.localVitals.deaths,owner.myFloor,sequence,position,outapplied))returnfalse;owner.gunSoulWorldState.gunSoulOnlineRevival=null;owner."+done,
             "owner.localVitals.sequence++;owner."+quick+"owner.BeginLocalRecovery();owner.ProtectForRecovery();returntrue;}");
-        Has(Method(X,"FinishGunSoulReset"),"if(gunSoulReset.frame.selected==(plugin.IsClient?plugin.mySlot:0)){plugin."+done+"plugin.RestoreCoopPlayer(false);","}elseplugin.ApplyCoopDowningNative(");
-        Has(Method(X,"ClearGunSoulReset"),"gunSoulReset=null;plugin."+done+"plugin.bonfireRecovery.ForgetObservation();");
+        var tryRestore=Method(R,"TryRestorePlayer"); var clearBonfire=Method(R,"ClearPlayerAndBonfire");
+        var resetHost=(StructDeclarationSyntax)tryRestore.Parent;
+        var localSlot=resetHost.Members.OfType<PropertyDeclarationSyntax>().Single(p=>p.Identifier.ValueText=="LocalSlot");
+        Need(Flat(localSlot)=="internalintLocalSlot{get{returnowner.IsClient?owner.mySlot:0;}}","reset host local slot");
+        Has(Method(X,"FinishGunSoulReset"),"if(gunSoulReset.frame.selected==host.LocalSlot){if(!host.TryRestorePlayer())returnfalse;host.CommitPersonalRevival(","}elsehost.DownLocalPlayer();");
+        Has(tryRestore,"owner."+done+"owner.RestoreCoopPlayer(false);return!owner.localDowned;");
+        Has(Method(X,"ClearGunSoulReset"),"gunSoulReset=null;host.ClearPlayerAndBonfire();");
+        Has(clearBonfire,"owner."+done+"owner.bonfireRecovery.ForgetObservation();");
         Has(Method(R,"NetworkGunSoulDeathPrefix"),"GameManager.Instance.PrimaryPlayer!=__instance)returntrue;if(!plugin.localRecoveryVitals.TryBeginGunSoulWait())returnfalse;plugin.bonfireRecovery.RememberCursedMaximum(");
         var ghost=Method(G,"GhostDownSpeedPrefix");
         Has(ghost,"if(plugin==null||!plugin.OwnsCoopPlayerDeath(player)||plugin.localDowned||player.healthHaver!=__instance)return;plugin.localRecoveryVitals.SampleGhostSpeed(player);");
         Has(Method(G,"GhostMovementPrefix"),"if(player==null||!IsNetworkGhost(player))returntrue;floatspeed=Instance.localRecoveryVitals.MovementSpeed(player);","*speed;returnfalse;");
         var join=Method(M,"ApplyHostDirectedGhostWait");
-        var entering=Branch(join,"!localDowned&&life.downed&&life.reason==LifeReasonMidRunWait&&life.anchorFloor==myFloor");
-        Has(join,"gm.MainCameraController.ForceToPlayerPosition(player);localRecoveryVitals.SampleGhostSpeed(player);midRunGhostWait.BeginHostDirectedWait();","SetLocalDowned(true);ApplyCoopDowningNative(");
+        var entering=Branch(join,"!port.LocalDowned&&life.downed&&life.reason==Port.LifeReasonMidRunWait&&life.anchorFloor==port.LocalFloor");
+        var sample=Method(A,"SampleGhostSpeed");
+        Has(join,"gm.MainCameraController.ForceToPlayerPosition(player);port.SampleGhostSpeed(player);BeginHostDirectedWait();","port.SetLocalDowned(true);port.ApplyCoopDowningNative(");
+        Has(sample,"owner.localRecoveryVitals.SampleGhostSpeed(player);");
         var apply=Method(Q,"ApplyClientRecoveryCompletion");var pub=Method(Q,"PublishClientRecoveryCompletion");
         Has(apply,"if(completion.nextDowned){coopLifeReplication.AnchorDownedPlayerAt(life.anchor);localRecoveryVitals.RestoreGhostSpeed(life.ghostSpeed,player);RecoverCoopPitFall(player);");
         Has(pub,"if(completion.journalReceipt!=null)localRecoveryVitals.RestoreJournalWait(completion.after.flags);if(completion.nextDowned){",
@@ -199,12 +207,12 @@ public static class W1802Audit
         foreach(string name in new[]{"Protect","IsOwnResult","RevivePlayer"})
             pm.Add(port.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText==name));
         string portSource=port.AddModifiers(SyntaxFactory.Token(SyntaxKind.PartialKeyword)).WithMembers(SyntaxFactory.List(pm)).NormalizeWhitespace().ToFullString();
-        var chosen=Branch(Method(X,"FinishGunSoulReset"),"gunSoulReset.frame.selected==(plugin.IsClient?plugin.mySlot:0)");
+        var chosen=Branch(Method(X,"FinishGunSoulReset"),"gunSoulReset.frame.selected==host.LocalSlot");
         var hero=(BlockSyntax)Method(H,"RunHeroSacrifice").DescendantNodes().OfType<ExpressionStatementSyntax>().Single(s=>Flat(s)=="heroSacrificeFlow.MarkFinished();").Parent;
         var snapshot=Method(Q,"CaptureClientRecoveryCompletion").DescendantNodes().OfType<AssignmentExpressionSyntax>().Single(s=>Flat(s.Left)=="sendTimer" && Flat(s.Right)=="vitalsSendTimer");
         var same=Method(Q,"RequireClientRecoveryCompletion").DescendantNodes().OfType<InvocationExpressionSyntax>().Single(s=>Flat(s)=="vitalsSendTimer.Equals(completion.sendTimer)");
         return core+"\n"+owner+"\n"+string.Join("\n",fields.Select(f=>props[f].ToString()))+"\n"+multiplier+"\n"+Method(F,"IsFinite")+"\n"+Method(G,"ResolveValidGhostSpeed")+"\n"+ghost+
-            "\nvoid Join(Life life,PlayerController player){if("+entering.Condition+"){"+Pick((BlockSyntax)entering.Statement,"localRecoveryVitals.SampleGhostSpeed(")+"}}"+
+            "\nvoid Join(Life life,PlayerController player){if("+entering.Condition.ToString().Replace("port.LocalDowned","localDowned").Replace("port.LocalFloor","myFloor").Replace("Port.","")+"){"+Pick(sample.Body,"owner.localRecoveryVitals.SampleGhostSpeed(").Replace("owner.","")+"}}"+
             "\nvoid Apply(Completion completion,Life life,PlayerController player){if("+gain.Condition+"){"+Pick((BlockSyntax)gain.Statement,"localRecoveryVitals.RestoreGhostSpeed(")+"}}"+
             "\nvoid Publish(Completion completion){"+Pick(pub.Body,"if(completion.journalReceipt!=null)localRecoveryVitals.RestoreJournalWait(")+
             "if("+down.Condition+"){"+Pick((BlockSyntax)down.Statement,"localRecoveryVitals.RestoreGhostSpeed(")+"}"+Pick(pub.Body,"CompleteGunSoulWorldRecovery(",quick,"completion.completed=")+"}"+
@@ -218,8 +226,10 @@ public static class W1802Audit
             "\nvoid RestoreAfterLookup(PlayerController player){"+Pick(Method(L,"RestoreCoopPlayer").Body,done,"if(player==null)return;","SetLocalDowned(false);","localVitals.sequence++;",quick)+"}"+
             "\nvoid Hero(){"+Pick(hero,"heroSacrificeFlow.MarkFinished();","localVitals.sequence++;",quick)+"}"+
             "\n"+forward+"\n"+portSource+
-            "\nvoid FinishSelected(){var plugin=this;if("+chosen.Condition+"){"+Pick((BlockSyntax)chosen.Statement,"plugin."+done,"plugin.RestoreCoopPlayer(false);")+"}}"+
-            "\nvoid ResetGun(){var plugin=this;"+Pick(Method(X,"ClearGunSoulReset").Body,"gunSoulReset=null;","plugin."+done,"plugin.bonfireRecovery.ForgetObservation();")+"}"+
+            "\nvoid FinishSelected(){if("+chosen.Condition.ToString().Replace("host.LocalSlot","(IsClient ? mySlot : 0)")+"){"+
+            Pick(tryRestore.Body,"owner."+done,"owner.RestoreCoopPlayer(false);").Replace("owner.","")+"}}"+
+            "\nvoid ResetGun(){"+Pick(Method(X,"ClearGunSoulReset").Body,"gunSoulReset=null;")+
+            Pick(clearBonfire.Body,"owner."+done,"owner.bonfireRecovery.ForgetObservation();").Replace("owner.","")+"}"+
             "\nfloat SnapshotTimer(){return "+snapshot.Right+";} bool SnapshotCurrent(Completion completion){return "+same+";}";
     }
 }

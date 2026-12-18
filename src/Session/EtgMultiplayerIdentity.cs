@@ -19,10 +19,10 @@ namespace EtgMultiplayer
         }
     }
 
-    public partial class EtgMultiplayerPlugin
+    internal sealed class ParticipantIdentityFlow
     {
         [StructLayout(LayoutKind.Explicit)]
-        private struct IdentityWireBits
+        internal struct IdentityWireBits
         {
             [FieldOffset(0)] public uint Word;
             [FieldOffset(0)] private byte B0;
@@ -53,8 +53,8 @@ namespace EtgMultiplayer
             }
         }
 
-        private const byte MsgHello = 0x09;
-        private const byte HelloRequesterBoundBlankAck = 1 << 3;
+        internal const byte MsgHello = 0x09;
+        internal const byte HelloRequesterBoundBlankAck = 1 << 3;
         // 15: enemy snapshots carry a per-entity sample sequence (B1, plan 6.1).
         // A 14 client cannot be mixed into a 15 session: the enemy record grew
         // from 12 to 16 bytes, so an old decoder would read the sequence bytes
@@ -67,27 +67,16 @@ namespace EtgMultiplayer
         // adds a 4-byte source tick, and the blank/environment transaction
         // streams are namespaced by (WireSession, incarnation, floor, domain).
         // A 17 peer is refused by the handshake instead of being mis-decoded.
-        private const byte ProtocolRevision = WireProtocol.Revision;
-        private Guid participantId;
-        private readonly RunIdentityHelloStateCore runIdentityHello = new RunIdentityHelloStateCore();
-        private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
+        internal const byte ProtocolRevision = WireProtocol.Revision;
 
         // R2 identity state.  A WireSessionId identifies one host process
         // session; it changes when a new host process takes over (resume or
         // coordinated restart) and is carried in every envelope, so a pose from
         // an older host process can never be applied as if it were current.
-        private readonly WireSessionAdmissionIdentityCore.State wireAdmission = new WireSessionAdmissionIdentityCore.State();
-        private Guid wireSessionId { get { return wireAdmission.WireSessionId; } }
-        private long wireSessionHolders;
-        private readonly OriginBindingTable originBindings = new OriginBindingTable();
-        private Guid localIncarnationId;
-        private uint connectionNonce;
+
         // The binding the host granted this client.  Outgoing datagrams must
         // carry it: the host attributes every gameplay datagram to the binding
         // its own connection table recorded, not to whatever the packet claims.
-        private uint localOriginBinding;
-        private Guid runId { get { return runIdentityHello.RunId; } }
-        private readonly RecoveryReadiness recoveryReadiness = new RecoveryReadiness();
 
         // Deterministic on purpose: both ends derive the same Guid from values
         // they already share, so the identity is checkable without inventing
@@ -108,125 +97,125 @@ namespace EtgMultiplayer
 
         // The host mints a wire session when it opens one; a client adopts the
         // one it is told about.  Either way the value only moves forward.
-        private void BeginWireSession()
+        internal static void BeginWireSession(EtgMultiplayerPlugin.ParticipantIdentityPort port)
         {
-            ResetGoopWireSession();
-            wireAdmission.BeginHost(DeriveGuid("etgm-wire-session|" + participantId.ToString("N") + "|"
-                + boundPort.ToString() + "|" + (++wireSessionHolders).ToString()
+            port.ResetGoopWireSession();
+            port.wireAdmission.BeginHost(DeriveGuid("etgm-wire-session|" + port.participantId.ToString("N") + "|"
+                + port.boundPort.ToString() + "|" + (++port.wireSessionHolders).ToString()
                 + "|" + DateTime.UtcNow.Ticks.ToString()));
-            originBindings.Clear();
-            localIncarnationId = Guid.Empty;
-            connectionNonce = 0;
-            LogBoth("Wire session " + WireSessionKey.ShortId(wireSessionId) + " opened");
+            port.originBindings.Clear();
+            port.localIncarnationId = Guid.Empty;
+            port.connectionNonce = 0;
+            port.LogBoth("Wire session " + WireSessionKey.ShortId(port.wireSessionId) + " opened");
         }
 
         // The session must exist as soon as this process can send or accept
         // gameplay traffic - a host that opens its lobby before starting the
         // run already sends poses, and a bare pose is refused under protocol 18.
-        private void EnsureWireSession()
+        internal static void EnsureWireSession(EtgMultiplayerPlugin.ParticipantIdentityPort port)
         {
-            if (wireSessionId == Guid.Empty) BeginWireSession();
+            if (port.wireSessionId == Guid.Empty) BeginWireSession(port);
         }
 
         // A client accepts the host's wire session; every change of that id is a
         // real incarnation change and resets the pose namespaces.
-        private bool AcceptWireSession(Guid candidate)
+        internal static bool AcceptWireSession(EtgMultiplayerPlugin.ParticipantIdentityPort port, Guid candidate)
         {
-            if (!WireSessionAdmissionIdentityCore.CanAcceptClient(wireSessionId, candidate)) return false;
-            if (wireSessionId != Guid.Empty) ClearGoopState();
-            ResetGoopWireSession();
-            wireAdmission.AcceptClient(candidate);
-            originBindings.Clear();
-            localIncarnationId = Guid.Empty;
-            connectionNonce = 0;
+            if (!WireSessionAdmissionIdentityCore.CanAcceptClient(port.wireSessionId, candidate)) return false;
+            if (port.wireSessionId != Guid.Empty) port.ClearGoopState();
+            port.ResetGoopWireSession();
+            port.wireAdmission.AcceptClient(candidate);
+            port.originBindings.Clear();
+            port.localIncarnationId = Guid.Empty;
+            port.connectionNonce = 0;
             return true;
         }
 
         // The incarnation of this process inside the current wire session.  A
         // reconnect inside the same process mints a new one: the host must not
         // treat a re-attached client as the same origin.
-        private Guid EnsureLocalIncarnation()
+        internal static Guid EnsureLocalIncarnation(EtgMultiplayerPlugin.ParticipantIdentityPort port)
         {
-            if (localIncarnationId != Guid.Empty) return localIncarnationId;
-            string material = "etgm-incarnation|" + (IsClient ? "client|" : "host|")
-                + participantId.ToString("N") + "|" + wireSessionId.ToString("N") + "|" + connectionNonce.ToString();
-            localIncarnationId = DeriveGuid(material);
-            if (localIncarnationId == Guid.Empty) localIncarnationId = Guid.NewGuid();
-            return localIncarnationId;
+            if (port.localIncarnationId != Guid.Empty) return port.localIncarnationId;
+            string material = "etgm-incarnation|" + (port.IsClient ? "client|" : "host|")
+                + port.participantId.ToString("N") + "|" + port.wireSessionId.ToString("N") + "|" + port.connectionNonce.ToString();
+            port.localIncarnationId = DeriveGuid(material);
+            if (port.localIncarnationId == Guid.Empty) port.localIncarnationId = Guid.NewGuid();
+            return port.localIncarnationId;
         }
 
         // A brand new connection for this client (reconnect, reload) gets a new
         // incarnation; the host is told through the binding it hands back.
-        private void RotateLocalIncarnation(string reason)
+        internal static void RotateLocalIncarnation(EtgMultiplayerPlugin.ParticipantIdentityPort port, string reason)
         {
-            localAdrenalineAttempts.Clear();
-            connectionNonce++;
-            localIncarnationId = Guid.Empty;
-            EnsureLocalIncarnation();
-            LogBoth("Local incarnation rotated (" + reason + ") -> "
-                + WireSessionKey.ShortId(localIncarnationId));
+            port.ClearLocalAttempts();
+            port.connectionNonce++;
+            port.localIncarnationId = Guid.Empty;
+            EnsureLocalIncarnation(port);
+            port.LogBoth("Local incarnation rotated (" + reason + ") -> "
+                + WireSessionKey.ShortId(port.localIncarnationId));
         }
 
-        private uint LocalOriginBinding()
+        internal static uint LocalOriginBinding(EtgMultiplayerPlugin.ParticipantIdentityPort port)
         {
-            if (IsClient) return localOriginBinding;
-            return originBindings.Bind(participantId, EnsureLocalIncarnation());
+            if (port.IsClient) return port.localOriginBinding;
+            return port.originBindings.Bind(port.participantId, EnsureLocalIncarnation(port));
         }
 
         // The binding the host uses for a client connection, allocated when the
         // connection is attached and released with it (so a late datagram from
         // the old connection fails to resolve instead of applying).
-        private uint BindPeerOrigin(Peer peer)
+        internal static uint BindPeerOrigin(EtgMultiplayerPlugin.ParticipantIdentityPort port, EtgMultiplayerPlugin.Peer peer)
         {
             if (peer == null || peer.participantId == Guid.Empty) return 0u;
             if (peer.originBinding != 0u) return peer.originBinding;
             if (peer.incarnationId == Guid.Empty) peer.incarnationId = Guid.NewGuid();
-            peer.originBinding = originBindings.Bind(peer.participantId, peer.incarnationId);
-            ClearSlotVitalsEquipment(peer.assignedSlot);
+            peer.originBinding = port.originBindings.Bind(peer.participantId, peer.incarnationId);
+            port.ClearSlotVitalsEquipment(peer.assignedSlot);
             return peer.originBinding;
         }
 
         // Called when a connection is replaced: the old namespace must not be
         // resolvable any more, so a late datagram from it is refused instead of
         // being applied to the new peer.
-        private void ReleasePeerOrigin(Peer peer)
+        internal static void ReleasePeerOrigin(EtgMultiplayerPlugin.ParticipantIdentityPort port, EtgMultiplayerPlugin.Peer peer)
         {
             if (peer == null || peer.originBinding == 0u) return;
-            foreach (AdrenalineRoomState state in adrenalineRooms.Values) state.RemoteAttempts.Remove(peer.originBinding);
-            originBindings.Release(peer.originBinding);
+            port.ReleaseAttempts(peer.originBinding);
+            port.originBindings.Release(peer.originBinding);
             peer.originBinding = 0u;
             peer.spiceStage = 0;
             peer.spiceSequence = 0;
             peer.hasClover = peer.hasChestFriendship = peer.hasBankBag = false;
             peer.cloverSequence = 0;
             if (peer.participantId != Guid.Empty)
-                RetireCoinAnnounceWindow(peer.participantId, peer.incarnationId);
+                port.RetireCoinAnnounceWindow(peer.participantId, peer.incarnationId);
             peer.incarnationId = Guid.Empty;
-            peer.superhot = new SuperhotSample();
+            peer.superhot = new EtgMultiplayerPlugin.SuperhotSample();
             peer.superhotSequence = 0;
             peer.superhotFloor = 0;
-            RetirePlayerShotPeer(peer);
+            port.RetirePlayerShotPeer(peer);
         }
 
-        private void InitializeParticipantIdentity()
+        internal static void InitializeParticipantIdentity(EtgMultiplayerPlugin.ParticipantIdentityPort port)
         {
             // Admission still requires exact compatibility. Audio negotiates separately per Open.
-            authoredAudioSackEnabled = Config.Bind("Network", "AuthoredAudioSack", true,
+            port.authoredAudioSackEnabled = port.Config.Bind("Network", "AuthoredAudioSack", true,
                 "Offer cumulative audio acknowledgments when both ends opt in. Restart to apply.").Value;
             string requested = null;
             string[] args = Environment.GetCommandLineArgs();
             for (int i = 0; i + 1 < args.Length; i++)
                 if (args[i] == "-etgm-client-id") requested = args[i + 1];
             if (requested == null)
-                requested = Config.Bind("Network", "ParticipantId", Guid.NewGuid().ToString("N"),
+                requested = port.Config.Bind("Network", "ParticipantId", Guid.NewGuid().ToString("N"),
                     "Stable participant identity. Each installation must use a different value.").Value;
-            else identityTailState.explicitParticipantId = true;
-            try { participantId = new Guid(requested); }
-            catch (FormatException) { participantId = Guid.Empty; }
-            if (participantId == Guid.Empty)
+            else port.identityTailState.explicitParticipantId = true;
+            try { port.participantId = new Guid(requested); }
+            catch (FormatException) { port.participantId = Guid.Empty; }
+            if (port.participantId == Guid.Empty)
             {
-                participantId = Guid.NewGuid();
-                LogBoth("Invalid ParticipantId; using a temporary identity for this process.");
+                port.participantId = Guid.NewGuid();
+                port.LogBoth("Invalid ParticipantId; using a temporary identity for this process.");
             }
         }
 
@@ -236,123 +225,123 @@ namespace EtgMultiplayer
         // identity instead: simultaneously bound ports are unique, and the
         // auto-avoided port is stable for a fixed launch order, so restarts
         // usually keep the same identity.
-        private void ApplyPortScopedIdentity()
+        internal static void ApplyPortScopedIdentity(EtgMultiplayerPlugin.ParticipantIdentityPort port)
         {
-            if (identityTailState.explicitParticipantId || boundPort <= 0 || participantId == Guid.Empty) return;
+            if (port.identityTailState.explicitParticipantId || port.boundPort <= 0 || port.participantId == Guid.Empty) return;
             try
             {
-                string material = participantId.ToString("N") + "|"
-                    + Environment.MachineName + "|" + boundPort;
+                string material = port.participantId.ToString("N") + "|"
+                    + Environment.MachineName + "|" + port.boundPort;
                 byte[] hash = new System.Security.Cryptography.MD5CryptoServiceProvider()
                     .ComputeHash(System.Text.Encoding.UTF8.GetBytes(material));
-                participantId = new Guid(hash);
-                LogBoth("Participant identity derived for port " + boundPort
-                    + ": " + participantId.ToString("N"));
+                port.participantId = new Guid(hash);
+                port.LogBoth("Participant identity derived for port " + port.boundPort
+                    + ": " + port.participantId.ToString("N"));
             }
             catch (Exception e)
             {
-                LogBoth("Port-scoped identity derivation failed: " + e.Message);
+                port.LogBoth("Port-scoped identity derivation failed: " + e.Message);
             }
         }
 
-        private static Guid ReadParticipantId(byte[] packet, int offset)
+        internal static Guid ReadParticipantId(byte[] packet, int offset)
         {
             return EnvelopeCodec.ReadGuid(packet, offset);
         }
 
         // Identity is control traffic, so it carries its own wire/epoch rather
         // than relying on a gameplay envelope. Only the host names other slots.
-        private byte[] BuildIdentityPacket(int slot, byte character, Guid identity)
+        internal static byte[] BuildIdentityPacket(EtgMultiplayerPlugin.ParticipantIdentityPort port, int slot, byte character, Guid identity)
         {
-            if (slot < 0 || slot > MaxPeers || character > MaxLobbyCharacterIdentity
-                || identity == Guid.Empty || !EnsureIdentityAnnouncementNamespace()) return null;
+            if (slot < 0 || slot > port.MaxPeers || character > port.MaxLobbyCharacterIdentity
+                || identity == Guid.Empty || !port.EnsureIdentityAnnouncementNamespace()) return null;
             uint binding = 0u;
-            if (IsClient ? slot == mySlot && mySlot > 0 : hosting && slot == 0)
+            if (port.IsClient ? slot == port.mySlot && port.mySlot > 0 : port.hosting && slot == 0)
             {
-                if (identity != participantId) return null;
-                binding = LocalOriginBinding();
+                if (identity != port.participantId) return null;
+                binding = LocalOriginBinding(port);
             }
             else
             {
-                if (IsClient || !hosting || slot == 0) return null;
-                Peer peer = FindPeerBySlot(slot);
+                if (port.IsClient || !port.hosting || slot == 0) return null;
+                EtgMultiplayerPlugin.Peer peer = port.FindPeerBySlot(slot);
                 if (peer == null || !peer.contentVerified || peer.participantId != identity) return null;
                 binding = peer.originBinding;
             }
             if (binding == 0u) return null;
-            byte[] packet = new byte[IdentityAnnouncementSize];
-            Array.Copy(BuildPacket(MsgIdentity, (byte)slot, Vector3.zero, character), packet, PacketSize);
+            byte[] packet = new byte[port.IdentityAnnouncementSize];
+            Array.Copy(port.BuildPacket(port.MsgIdentity, (byte)slot, Vector3.zero, character), packet, port.PacketSize);
             packet[7] = ProtocolRevision;
             Array.Copy(identity.ToByteArray(), 0, packet, 8, 16);
             IdentityWireBits.Write(packet, 24, binding);
-            Array.Copy(wireSessionId.ToByteArray(), 0, packet, 28, 16);
-            IdentityWireBits.Write(packet, 44, sessionStarted ? sessionEpoch : 0u);
-            IdentityWireBits.Write(packet, 48, identityAnnouncementSequenceCore.AdvanceForPacket());
-            IdentityWireBits.Write(packet, 52, IsClient ? lastRosterRevision : rosterRevision);
+            Array.Copy(port.wireSessionId.ToByteArray(), 0, packet, 28, 16);
+            IdentityWireBits.Write(packet, 44, port.sessionStarted ? port.sessionEpoch : 0u);
+            IdentityWireBits.Write(packet, 48, port.identityAnnouncementSequenceCore.AdvanceForPacket());
+            IdentityWireBits.Write(packet, 52, port.IsClient ? port.lastRosterRevision : port.rosterRevision);
             return packet;
         }
 
-        private void TickParticipantHello(float dt)
+        internal static void TickParticipantHello(EtgMultiplayerPlugin.ParticipantIdentityPort port, float dt)
         {
-            if (!IsClient || !TransportReady) return;
-            if (link == LinkState.Connecting && sinceLastRx >= PeerTimeout)
+            if (!port.IsClient || !port.TransportReady) return;
+            if (port.link == LinkState.Connecting && port.sinceLastRx >= port.PeerTimeout)
             {
-                connectionRetryTimer -= dt;
-                if (connectionRetryTimer <= 0f)
+                port.connectionRetryTimer -= dt;
+                if (port.connectionRetryTimer <= 0f)
                 {
-                    connectionRetryCount++;
-                    connectionRetryTimer = Mathf.Min(8f, 0.5f * (float)Math.Pow(2, Math.Min(connectionRetryCount, 4)));
-                    runIdentityHello.RequestImmediateHello();
-                    LogBoth("Connection retry " + connectionRetryCount + " to " + manualPeer);
+                    port.connectionRetryCount++;
+                    port.connectionRetryTimer = Mathf.Min(8f, 0.5f * (float)Math.Pow(2, Math.Min(port.connectionRetryCount, 4)));
+                    port.runIdentityHello.RequestImmediateHello();
+                    port.LogBoth("Connection retry " + port.connectionRetryCount + " to " + port.manualPeer);
                 }
             }
             // An unsendable transport must not consume any of the hello interval.
-            if (!runIdentityHello.TryBeginHello(PeerSendable(manualPeer), dt)) return;
+            if (!port.runIdentityHello.TryBeginHello(port.PeerSendable(port.manualPeer), dt)) return;
             // R5 (plan 8.2.6 first half): the hello carries the content manifest
             // fingerprint of this install, so the host can refuse a peer that
             // cannot resolve the session's content at join time instead of
             // dropping unknown entities later.
-            uint content = LocalContentFingerprint();
+            uint content = LocalContentFingerprint(port);
             // A hello without a real manifest is indistinguishable from a peer
             // that cannot resolve the session's content, so wait for the databases
             // instead of sending a claim we cannot back.
             if (content == 0u)
             {
-                runIdentityHello.DeferForMissingFingerprint();
+                port.runIdentityHello.DeferForMissingFingerprint();
                 // Held back, not silently ignored: the deferral is recorded once
                 // per state change and logged with its reason, because a silent
                 // hold looks exactly like a lost datagram in a real run.
-                if (!identityTailState.contentHelloHeld)
+                if (!port.identityTailState.contentHelloHeld)
                 {
-                    identityTailState.contentHelloHeld = true;
-                    contentManifestHeldBack++;
-                    NoteContentDeferral("client");
+                    port.identityTailState.contentHelloHeld = true;
+                    port.contentManifestHeldBack++;
+                    NoteContentDeferral(port, "client");
                 }
                 return;
             }
-            if (identityTailState.contentHelloHeld)
+            if (port.identityTailState.contentHelloHeld)
             {
-                identityTailState.contentHelloHeld = false;
-                LogBoth("Hello released: content manifest 0x" + content.ToString("X8"));
+                port.identityTailState.contentHelloHeld = false;
+                port.LogBoth("Hello released: content manifest 0x" + content.ToString("X8"));
             }
             byte[] packet = new byte[ContentManifest.HelloSize + CompatCatalogHello.TrailerBytes];
-            Array.Copy(BuildPacket(MsgHello, mySlot, Vector3.zero, ProtocolRevision), packet, PacketSize);
+            Array.Copy(port.BuildPacket(MsgHello, port.mySlot, Vector3.zero, ProtocolRevision), packet, port.PacketSize);
             // Bits 0..2: checkpoint deflate, 0x77 visual shells, stable transmogrify VFX tokens.
             packet[7] = 1 | 2 | 4 | HelloRequesterBoundBlankAck;
-            Array.Copy(participantId.ToByteArray(), 0, packet, 8, 16);
-            Array.Copy(connectionProcessId.ToByteArray(), 0, packet, 24, 16);
+            Array.Copy(port.participantId.ToByteArray(), 0, packet, 8, 16);
+            Array.Copy(port.connectionProcessId.ToByteArray(), 0, packet, 24, 16);
             IdentityWireBits.Write(packet, ContentManifest.HelloFingerprintOffset, content);
-            Array.Copy(admissionAttemptId.ToByteArray(), 0, packet, ContentManifest.HelloAttemptOffset, 16);
+            Array.Copy(port.admissionAttemptId.ToByteArray(), 0, packet, ContentManifest.HelloAttemptOffset, 16);
             IdentityWireBits.Write(packet, ContentManifest.HelloCompatibilityOffset, WireProtocol.CompatibilityRevision);
-            CompatCatalogHello.Write(packet, ContentManifest.HelloSize, pickupWireMap.CatalogStamp, pickupWireMap.LayoutStamp);
-            SendTo(packet, manualPeer);
+            CompatCatalogHello.Write(packet, ContentManifest.HelloSize, port.pickupWireMap.CatalogStamp, port.pickupWireMap.LayoutStamp);
+            port.SendTo(packet, port.manualPeer);
         }
 
         // The content this install can serve/resolve: enemy prefabs it can load
         // and guns it can spawn bullets from.  Computed once; both sides of a
         // matching install derive the same value because the order is canonical.
-        private CompatPickupWireMap pickupWireMap;
-        private sealed class IdentityTailState
+
+        internal sealed class IdentityTailState
         {
             internal bool explicitParticipantId;
             internal bool contentFingerprintReady;
@@ -366,29 +355,22 @@ namespace EtgMultiplayer
             internal bool contentPrewarmRan;
             internal bool contentPrewarmFailureLogged;
         }
-        private readonly IdentityTailState identityTailState = new IdentityTailState();
-        private uint contentFingerprint;
-        private bool contentGateReadyLogged;
-        private long contentManifestRejections { get { return wireAdmission.ContentManifestRejections; } }
-        private long contentManifestMatches, contentManifestDeferred;
-        private long contentManifestHeldBack;
-        private long protocolMismatchRejects { get { return wireAdmission.ProtocolMismatchRejects; } }
 
         // A deferred handshake must say why: silently waiting on the content
         // manifest looks identical to a lost hello on the wire.  Throttled to one
         // line per two seconds so a peer retrying every 0.25s cannot flood it.
-        private void NoteContentDeferral(string side)
+        internal static void NoteContentDeferral(EtgMultiplayerPlugin.ParticipantIdentityPort port, string side)
         {
             float now = Time.realtimeSinceStartup;
-            if (now - identityTailState.contentDeferralLogTimer < 2f) return;
-            identityTailState.contentDeferralLogTimer = now;
-            LogBoth("Hello deferred (" + side + "): content manifest not ready, "
-                + identityTailState.contentFingerprintDetail);
+            if (now - port.identityTailState.contentDeferralLogTimer < 2f) return;
+            port.identityTailState.contentDeferralLogTimer = now;
+            port.LogBoth("Hello deferred (" + side + "): content manifest not ready, "
+                + port.identityTailState.contentFingerprintDetail);
         }
 
-        private uint LocalContentFingerprint()
+        internal static uint LocalContentFingerprint(EtgMultiplayerPlugin.ParticipantIdentityPort port)
         {
-            if (identityTailState.contentFingerprintReady) return contentFingerprint;
+            if (port.identityTailState.contentFingerprintReady) return port.contentFingerprint;
             List<string> guids = new List<string>();
             List<int> guns = new List<int>();
             try
@@ -411,44 +393,44 @@ namespace EtgMultiplayer
                     if (guids.Count != 0 && guns.Count != 0)
                     {
                         CompatPickupCatalog catalog = CompatPickupDiscovery.Build(pickupDb.Objects, CompatApi.Pickups);
-                        pickupWireMap = CompatPickupWireMap.Build(pickupDb.Objects, catalog);
-                        if (pickupWireMap != null && !pickupWireMap.HasUnnamedExternal && !pickupWireMap.HasWideLocalIds)
+                        port.pickupWireMap = CompatPickupWireMap.Build(pickupDb.Objects, catalog);
+                        if (port.pickupWireMap != null && !port.pickupWireMap.HasUnnamedExternal && !port.pickupWireMap.HasWideLocalIds)
                         {
-                            for (int i = 0; i < guns.Count; i++) guns[i] = pickupWireMap.ToWirePickupId(guns[i], true);
-                            pickupWireMap.BindShadowGuns(pickupDb.Objects, stockShadowGuns, catalog, CompatApi.ShadowSafeGunIds);
-                            pickupWireMap.BindBlankAckLayout();
+                            for (int i = 0; i < guns.Count; i++) guns[i] = port.pickupWireMap.ToWirePickupId(guns[i], true);
+                            port.pickupWireMap.BindShadowGuns(pickupDb.Objects, port.stockShadowGuns, catalog, CompatApi.ShadowSafeGunIds);
+                            port.pickupWireMap.BindBlankAckLayout();
                             CompatApi.InstalledPickups = catalog;
                         }
                         else
                         {
                             // The installed table cannot be represented. Cache the refusal
                             // (zero), not a partial map, so Hello retries don't rebuild it.
-                            identityTailState.contentFingerprintDetail = pickupWireMap == null ? "pickup table exceeds wire ID range"
-                                : pickupWireMap.HasWideLocalIds ? "local pickup ID exceeds the recovery range or collides with the empty-gun sentinel"
+                            port.identityTailState.contentFingerprintDetail = port.pickupWireMap == null ? "pickup table exceeds wire ID range"
+                                : port.pickupWireMap.HasWideLocalIds ? "local pickup ID exceeds the recovery range or collides with the empty-gun sentinel"
                                 : "external pickup has no unique stable key; register it before content discovery";
                             return 0u;
                         }
                     }
                 }
             }
-            catch (Exception e) { identityTailState.contentFingerprintError = e.Message; }
+            catch (Exception e) { port.identityTailState.contentFingerprintError = e.Message; }
             // Not loaded yet: make no claim at all.  Caching an early partial view
             // would freeze a fingerprint that differs from the peer's - a real run
             // showed exactly that, every hello refused because the host answered
             // before the content databases existed.
-            if (guids.Count == 0 || guns.Count == 0 || pickupWireMap == null)
+            if (guids.Count == 0 || guns.Count == 0 || port.pickupWireMap == null)
             {
-                identityTailState.contentFingerprintDetail = "enemies=" + guids.Count + " guns=" + guns.Count
-                    + (string.IsNullOrEmpty(identityTailState.contentFingerprintError)
-                        ? "" : " error=" + identityTailState.contentFingerprintError);
+                port.identityTailState.contentFingerprintDetail = "enemies=" + guids.Count + " guns=" + guns.Count
+                    + (string.IsNullOrEmpty(port.identityTailState.contentFingerprintError)
+                        ? "" : " error=" + port.identityTailState.contentFingerprintError);
                 return 0u;
             }
-            identityTailState.contentFingerprintDetail = "enemies=" + guids.Count + " guns=" + guns.Count;
-            contentFingerprint = ContentManifest.Fingerprint(guids, guns);
-            identityTailState.contentFingerprintReady = true;
-            LogBoth("Content manifest ready: 0x" + contentFingerprint.ToString("X8")
-                + " (" + identityTailState.contentFingerprintDetail + ")");
-            return contentFingerprint;
+            port.identityTailState.contentFingerprintDetail = "enemies=" + guids.Count + " guns=" + guns.Count;
+            port.contentFingerprint = ContentManifest.Fingerprint(guids, guns);
+            port.identityTailState.contentFingerprintReady = true;
+            port.LogBoth("Content manifest ready: 0x" + port.contentFingerprint.ToString("X8")
+                + " (" + port.identityTailState.contentFingerprintDetail + ")");
+            return port.contentFingerprint;
         }
 
         // #313：LocalContentFingerprint() 的第一次调用要 Touch 两个原生数据库，实测在
@@ -458,39 +440,39 @@ namespace EtgMultiplayer
         // 决定，这里只观察它的返回值和耗时，不改写任何状态、不吞异常、不提前置位。
         // 门控刻意用 GameManager.HasInstance 而不是 !sessionStarted：测试入口直接进层，
         // sessionStarted 在层开始即为真，用它会让预热错过菜单/加载窗口。
-        private const float ContentPrewarmRetrySeconds = 1.75f;
+        internal const float ContentPrewarmRetrySeconds = 1.75f;
 
-        private void TickContentPrewarm()
+        internal static void TickContentPrewarm(EtgMultiplayerPlugin.ParticipantIdentityPort port)
         {
             // 缓存已就绪：预热的活已经干完，之后每帧只有这一次 bool 读。
-            if (identityTailState.contentFingerprintReady) return;
+            if (port.identityTailState.contentFingerprintReady) return;
             // 原生入口可能每帧调到这里；GameManager 未就绪或仍在初始加载时先等待，避免抢跑于第三方模组注册。
             if (!GameManager.HasInstance || GameManager.Instance == null || GameManager.Instance.IsLoadingLevel) return;
             float now = Time.realtimeSinceStartup;
-            if (identityTailState.contentPrewarmRan && now - identityTailState.contentPrewarmTimer < ContentPrewarmRetrySeconds) return;
-            identityTailState.contentPrewarmRan = true;
-            identityTailState.contentPrewarmTimer = now;
+            if (port.identityTailState.contentPrewarmRan && now - port.identityTailState.contentPrewarmTimer < ContentPrewarmRetrySeconds) return;
+            port.identityTailState.contentPrewarmRan = true;
+            port.identityTailState.contentPrewarmTimer = now;
             // 直接读 Stopwatch 时间戳：一次预热不分配（Stopwatch.StartNew 会 new 一个实例）。
             long startTicks = System.Diagnostics.Stopwatch.GetTimestamp();
-            uint value = LocalContentFingerprint();
+            uint value = LocalContentFingerprint(port);
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - startTicks) * 1000.0
                 / System.Diagnostics.Stopwatch.Frequency;
             string elapsed = ms.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
             if (value != 0u)
             {
-                LogBoth("CONTENT-PREWARM ready=1 value=0x" + value.ToString("X8")
-                    + " ms=" + elapsed + " detail=" + identityTailState.contentFingerprintDetail);
+                port.LogBoth("CONTENT-PREWARM ready=1 value=0x" + value.ToString("X8")
+                    + " ms=" + elapsed + " detail=" + port.identityTailState.contentFingerprintDetail);
                 return;
             }
             // 未就绪（返回 0，语义与首次 Hello 时完全一致）：只留第一条，重试不刷日志。
-            if (identityTailState.contentPrewarmFailureLogged) return;
-            identityTailState.contentPrewarmFailureLogged = true;
-            LogBoth("CONTENT-PREWARM ready=0 ms=" + elapsed + " detail=" + identityTailState.contentFingerprintDetail);
+            if (port.identityTailState.contentPrewarmFailureLogged) return;
+            port.identityTailState.contentPrewarmFailureLogged = true;
+            port.LogBoth("CONTENT-PREWARM ready=0 ms=" + elapsed + " detail=" + port.identityTailState.contentFingerprintDetail);
         }
 
-        private void HandleParticipantHello(byte[] packet, PeerHandle endpoint)
+        internal static void HandleParticipantHello(EtgMultiplayerPlugin.ParticipantIdentityPort port, byte[] packet, PeerHandle endpoint)
         {
-            if (IsClient || !hosting) return;
+            if (port.IsClient || !port.hosting) return;
             if (packet.Length != ContentManifest.HelloSize + CompatCatalogHello.TrailerBytes || packet[6] != ProtocolRevision
                 || (packet[7] & HelloRequesterBoundBlankAck) == 0
                 || BitConverter.ToInt32(packet, ContentManifest.HelloCompatibilityOffset)
@@ -498,139 +480,139 @@ namespace EtgMultiplayer
             {
                 // 设计 §8「版本/必要内容不符 → 分配席位前拒绝」：回一条明确的原因，
                 // 而不是让旧协议端只看到连接超时（reject 是独立 opcode，旧端会忽略）。
-                wireAdmission.RejectProtocolMismatch();
-                SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonProtocol), endpoint);
+                port.wireAdmission.RejectProtocolMismatch();
+                port.SendTo(port.BuildPacket(port.MsgReject, 0, Vector3.zero, port.RejectReasonProtocol), endpoint);
                 return;
             }
             // R5 (plan 8.2.6): the capability/content gate runs before any slot
             // assignment.  A peer whose content fingerprint differs (or that
             // cannot report one) is refused with its own reason, never admitted
             // and then silently starved of entities it cannot resolve.
-            uint localContent = LocalContentFingerprint();
+            uint localContent = LocalContentFingerprint(port);
             if (localContent == 0u)
             {
                 // The host's own content is not resolvable yet, so it cannot judge
                 // a peer: defer (no slot, no refusal) instead of guessing.
-                contentManifestDeferred++;
-                NoteContentDeferral("host");
+                port.contentManifestDeferred++;
+                NoteContentDeferral(port, "host");
                 return;
             }
-            if (!contentGateReadyLogged)
+            if (!port.contentGateReadyLogged)
             {
-                contentGateReadyLogged = true;
-                LogBoth("Content gate active: local manifest 0x" + localContent.ToString("X8"));
+                port.contentGateReadyLogged = true;
+                port.LogBoth("Content gate active: local manifest 0x" + localContent.ToString("X8"));
             }
             uint peerContent = BitConverter.ToUInt32(packet, ContentManifest.HelloFingerprintOffset);
             if (peerContent != localContent || !CompatCatalogHello.Matches(packet, ContentManifest.HelloSize,
-                pickupWireMap.CatalogStamp, pickupWireMap.LayoutStamp))
+                port.pickupWireMap.CatalogStamp, port.pickupWireMap.LayoutStamp))
             {
-                wireAdmission.RejectContentManifest();
-                SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonContentManifest), endpoint);
-                LogBoth("Hello refused: content manifest mismatch from " + endpoint + " peer=0x"
-                    + peerContent.ToString("X8") + " local=0x" + LocalContentFingerprint().ToString("X8"));
+                port.wireAdmission.RejectContentManifest();
+                port.SendTo(port.BuildPacket(port.MsgReject, 0, Vector3.zero, port.RejectReasonContentManifest), endpoint);
+                port.LogBoth("Hello refused: content manifest mismatch from " + endpoint + " peer=0x"
+                    + peerContent.ToString("X8") + " local=0x" + LocalContentFingerprint(port).ToString("X8"));
                 return;
             }
-            contentManifestMatches++;
+            port.contentManifestMatches++;
             Guid identity = ReadParticipantId(packet, 8);
             Guid process = ReadParticipantId(packet, 24);
             Guid attempt = ReadParticipantId(packet, ContentManifest.HelloAttemptOffset);
-            if (identity == Guid.Empty || identity == participantId || process == Guid.Empty
+            if (identity == Guid.Empty || identity == port.participantId || process == Guid.Empty
                 || attempt == Guid.Empty) return;
-            if (lobbyRemovedIdentities.Contains(identity) || (IsSteamPeerHandle(endpoint)
-                && lobbyRemovedSteamIds.Contains(SteamIdOfPeer(endpoint))))
+            if (port.lobbyRemovedIdentities.Contains(identity) || (port.IsSteamPeerHandle(endpoint)
+                && port.lobbyRemovedSteamIds.Contains(port.SteamIdOfPeer(endpoint))))
             {
-                QueueLobbyRemoval(identity, attempt, endpoint, 0, true);
+                port.QueueLobbyRemoval(identity, attempt, endpoint, 0, true);
                 return;
             }
-            Peer connected;
-            Peer returning;
-            peers.TryGetValue(endpoint, out connected);
-            participants.TryGetValue(identity, out returning);
+            EtgMultiplayerPlugin.Peer connected;
+            EtgMultiplayerPlugin.Peer returning;
+            port.peers.TryGetValue(endpoint, out connected);
+            port.participants.TryGetValue(identity, out returning);
             bool isGenuinelyNewSeat = (connected == null || connected.assignedSlot == 0)
-                && !(returning != null && returning.assignedSlot > 0 && returning.assignedSlot <= MaxPeers);
-            if ((lobbyStage != 0 || lobbyReturning) && !sessionStarted && isGenuinelyNewSeat)
+                && !(returning != null && returning.assignedSlot > 0 && returning.assignedSlot <= port.MaxPeers);
+            if ((port.lobbyStage != 0 || port.lobbyReturning) && !port.sessionStarted && isGenuinelyNewSeat)
             {
-                SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 3), endpoint);
+                port.SendTo(port.BuildPacket(port.MsgReject, 0, Vector3.zero, 3), endpoint);
                 return;
             }
             // During an active run:
             // 1) Refuse new seats if host disabled mid-run join.
             // 2) Hold new seats until the initial load gate finishes (lobbyGameplayBegun).
-            if (sessionStarted && isGenuinelyNewSeat)
+            if (port.sessionStarted && isGenuinelyNewSeat)
             {
-                if (!MidRunJoinAllowedInCurrentScene() || (lobbyLoadMembers != 0 && !lobbyGameplayBegun))
+                if (!port.MidRunJoinAllowedInCurrentScene() || (port.lobbyLoadMembers != 0 && !port.lobbyGameplayBegun))
                 {
-                    SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 3), endpoint);
+                    port.SendTo(port.BuildPacket(port.MsgReject, 0, Vector3.zero, 3), endpoint);
                     return;
                 }
             }
             bool restarted = returning != null && returning.processIdentity != Guid.Empty && returning.processIdentity != process;
             bool sameSteamReconnect = returning != null && returning.handle.IsValid && !returning.handle.Equals(endpoint)
                 && (attempt != returning.admissionAttempt || restarted)
-                && IsSteamPeerHandle(endpoint) && IsSteamPeerHandle(returning.handle)
-                && !string.IsNullOrEmpty(SteamIdOfPeer(endpoint))
-                && SteamIdOfPeer(endpoint) == SteamIdOfPeer(returning.handle);
-            if (restarted && !sameSteamReconnect && returning.handle.IsValid && peers.ContainsKey(returning.handle) && returning.lastRx < PeerTimeout) return;
+                && port.IsSteamPeerHandle(endpoint) && port.IsSteamPeerHandle(returning.handle)
+                && !string.IsNullOrEmpty(port.SteamIdOfPeer(endpoint))
+                && port.SteamIdOfPeer(endpoint) == port.SteamIdOfPeer(returning.handle);
+            if (restarted && !sameSteamReconnect && returning.handle.IsValid && port.peers.ContainsKey(returning.handle) && returning.lastRx < port.PeerTimeout) return;
             if (connected != null && connected.participantId != Guid.Empty
                 && connected.participantId != identity) return;
             if (returning != null && !sameSteamReconnect && returning.handle.IsValid && !returning.handle.Equals(endpoint))
             {
-                Peer live;
-                if (peers.TryGetValue(returning.handle, out live) && live.lastRx < PeerTimeout) return;
+                EtgMultiplayerPlugin.Peer live;
+                if (port.peers.TryGetValue(returning.handle, out live) && live.lastRx < port.PeerTimeout) return;
             }
-            Peer peer = returning ?? connected ?? new Peer();
+            EtgMultiplayerPlugin.Peer peer = returning ?? connected ?? new EtgMultiplayerPlugin.Peer();
             bool attached = connected != peer;
             int assignedSlot = peer.assignedSlot;
             if (assignedSlot == 0)
             {
-                assignedSlot = NextFreeSlot();
+                assignedSlot = port.NextFreeSlot();
                 if (assignedSlot == 0)
                 {
                     // R12（计划 14.3.2）：座位被原来那个人占着（离局保留），新身份不接手。
-                    rosterAnnouncements.RecordFullRejection();
-                    LogBoth("Hello refused: every seat is held for its participant (new identity "
+                    port.rosterAnnouncements.RecordFullRejection();
+                    port.LogBoth("Hello refused: every seat is held for its participant (new identity "
                         + identity.ToString("N") + " on a full run).");
-                    SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 1), endpoint);
+                    port.SendTo(port.BuildPacket(port.MsgReject, 0, Vector3.zero, 1), endpoint);
                     return;
                 }
                 attached = true;
             }
-            if (IsSteamPeerHandle(endpoint)
-                && !BindSteamParticipant(endpoint, identity, assignedSlot))
+            if (port.IsSteamPeerHandle(endpoint)
+                && !port.BindSteamParticipant(endpoint, identity, assignedSlot))
             {
-                steamRoomDisposition.NoteUnexpectedPeer();
-                SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonContentManifest), endpoint);
-                LogBoth("Steam hello refused: sender is not bound to the lobby roster.");
+                port.steamRoomDisposition.NoteUnexpectedPeer();
+                port.SendTo(port.BuildPacket(port.MsgReject, 0, Vector3.zero, port.RejectReasonContentManifest), endpoint);
+                port.LogBoth("Steam hello refused: sender is not bound to the lobby roster.");
                 return;
             }
-            if (!IsSteamPeerHandle(endpoint) && returning != null)
+            if (!port.IsSteamPeerHandle(endpoint) && returning != null)
             {
-                ReleaseSteamParticipant(identity);
+                port.ReleaseSteamParticipant(identity);
             }
-            if (sessionStarted && isGenuinelyNewSeat)
+            if (port.sessionStarted && isGenuinelyNewSeat)
             {
-                NoteMidRunJoinAdmitted(assignedSlot);
+                port.NoteMidRunJoinAdmitted(assignedSlot);
             }
             if (returning != null && returning.handle.IsValid && !returning.handle.Equals(endpoint))
             {
                 PeerHandle oldHandle = returning.handle;
-                CloseHostPeer(oldHandle, "replaced");
-                if (hybridHostTransport != null && activeTransport == hybridHostTransport)
-                    hybridHostTransport.ForgetPeer(oldHandle);
-                RemovePeerAndRetire(oldHandle);
-                DiscardConnectionWork(returning);
+                port.CloseHostPeer(oldHandle, "replaced");
+                if (port.hybridHostTransport != null && port.activeTransport == port.hybridHostTransport)
+                    port.hybridHostTransport.ForgetPeer(oldHandle);
+                port.RemovePeerAndRetire(oldHandle);
+                port.DiscardConnectionWork(returning);
             }
             else if (returning != null && returning.handle.IsValid && returning.handle.Equals(endpoint)
-                && (returning.lastRx >= PeerTimeout
+                && (returning.lastRx >= port.PeerTimeout
                     || (returning.admissionAttempt != Guid.Empty && returning.admissionAttempt != attempt)))
             {
-                RemovePeerAndRetire(returning.handle);
-                DiscardConnectionWork(returning);
+                port.RemovePeerAndRetire(returning.handle);
+                port.DiscardConnectionWork(returning);
                 attached = true;
             }
             if (peer.admissionAttempt != attempt)
             {
-                CaptureDrillParticipantPosition(peer);
+                port.CaptureDrillParticipantPosition(peer);
                 peer.drillRoomReplayCursor = 0;
                 peer.drillRoomAcknowledgedCursor = 0;
                 peer.drillRoomRetryAt = 0f;
@@ -640,9 +622,9 @@ namespace EtgMultiplayer
                 peer.floorReplayedFloor = 0;
                 if (assignedSlot > 0)
                 {
-                    MarkHostChestCarriesAwaitingRebind(assignedSlot);
-                    RetireActiveItemAnswersForRebind(assignedSlot, Guid.Empty);
-                    ForceRetirePlayerShotSlot(assignedSlot);
+                    port.MarkHostChestCarriesAwaitingRebind(assignedSlot);
+                    port.RetireActiveItemAnswersForRebind(assignedSlot, Guid.Empty);
+                    port.ForceRetirePlayerShotSlot(assignedSlot);
                 }
             }
             peer.assignedSlot = assignedSlot;
@@ -664,50 +646,50 @@ namespace EtgMultiplayer
             peer.handle = endpoint;
             peer.participantId = identity;
             peer.processIdentity = process;
-            if (restarted && sessionStarted && !HostAllowsNoJournalFallback(identity)) peer.recoveryRequired = true;
+            if (restarted && port.sessionStarted && !port.HostAllowsNoJournalFallback(identity)) peer.recoveryRequired = true;
             peer.lastRx = 0f;
-            peers[endpoint] = peer;
-            participants[identity] = peer;
+            port.peers[endpoint] = peer;
+            port.participants[identity] = peer;
             if (endpointMoved)
-                LogBoth("Participant endpoint moved: " + identity.ToString("N") + " slot=" + peer.assignedSlot
+                port.LogBoth("Participant endpoint moved: " + identity.ToString("N") + " slot=" + peer.assignedSlot
                     + " from=" + previousEndpoint + " to=" + endpoint);
             if (attached)
             {
                 peer.loadedFloor = 0;
                 peer.floorReplayedFloor = 0;
-                RemoveRemotePlayer(peer.assignedSlot);
-                rosterAnnouncements.AdvanceMembershipRevision();
-                LogBoth("Participant attached: " + identity.ToString("N") + " slot="
+                port.RemoveRemotePlayer(peer.assignedSlot);
+                port.rosterAnnouncements.AdvanceMembershipRevision();
+                port.LogBoth("Participant attached: " + identity.ToString("N") + " slot="
                     + peer.assignedSlot + " endpoint=" + endpoint);
-                ClearLobbyHoldAndResend(peer.assignedSlot);
+                port.ClearLobbyHoldAndResend(peer.assignedSlot);
             }
             peer.admissionAttempt = attempt;
-            byte[] assignment = BuildSlotAssignment(peer);
-            PlayerShotProductionTarget accepted = CapturePlayerShotTarget(peer);
-            PlayerShotProductionTarget previous = playerShotAcceptedRecipients[assignedSlot - 1];
-            if (previous == null || !SamePlayerShotTarget(previous, accepted))
-                playerShotAcceptedRecipients[assignedSlot - 1] = accepted;
-            SendTo(assignment, endpoint);
-            if (attached) BroadcastRoster();
+            byte[] assignment = BuildSlotAssignment(port, peer);
+            EtgMultiplayerPlugin.PlayerShotProductionTarget accepted = port.CapturePlayerShotTarget(peer);
+            EtgMultiplayerPlugin.PlayerShotProductionTarget previous = port.playerShotAcceptedRecipients[assignedSlot - 1];
+            if (previous == null || !port.SamePlayerShotTarget(previous, accepted))
+                port.playerShotAcceptedRecipients[assignedSlot - 1] = accepted;
+            port.SendTo(assignment, endpoint);
+            if (attached) port.BroadcastRoster();
         }
 
         // protocol 18: the assignment also tells the client which wire session
         // and origin binding it owns, so its pose datagrams can be attributed
         // (and refused) by identity instead of by "some packet from that port".
-        private byte[] BuildSlotAssignment(Peer peer)
+        internal static byte[] BuildSlotAssignment(EtgMultiplayerPlugin.ParticipantIdentityPort port, EtgMultiplayerPlugin.Peer peer)
         {
-            EnsureWireSession();
+            EnsureWireSession(port);
             byte[] packet = new byte[TeamEntryWire.AssignmentSize + CompatCatalogHello.TrailerBytes];
-            CompatCatalogHello.Write(packet, TeamEntryWire.AssignmentSize, pickupWireMap.CatalogStamp, pickupWireMap.LayoutStamp);
-            Array.Copy(BuildPacket(MsgSlotAssign, (byte)peer.assignedSlot, Vector3.zero,
+            CompatCatalogHello.Write(packet, TeamEntryWire.AssignmentSize, port.pickupWireMap.CatalogStamp, port.pickupWireMap.LayoutStamp);
+            Array.Copy(port.BuildPacket(port.MsgSlotAssign, (byte)peer.assignedSlot, Vector3.zero,
                 peer.hostResumeRequired ? (byte)2 : peer.recoveryRequired ? (byte)1 : (byte)0),
-                packet, PacketSize);
+                packet, port.PacketSize);
             Array.Copy(peer.participantId.ToByteArray(), 0, packet, 8, 16);
-            uint binding = BindPeerOrigin(peer);
-            Array.Copy(wireSessionId.ToByteArray(), 0, packet, 24, 16);
+            uint binding = BindPeerOrigin(port, peer);
+            Array.Copy(port.wireSessionId.ToByteArray(), 0, packet, 24, 16);
             IdentityWireBits.Write(packet, 40, binding);
             packet[7] = ProtocolRevision;
-            packet[44] = teamEntryCommitted || !Foyer.DoMainMenu ? (byte)1 : (byte)0;
+            packet[44] = port.teamEntryCommitted || !Foyer.DoMainMenu ? (byte)1 : (byte)0;
             packet[45] = peer.checkpointDeflate ? (byte)1 : (byte)0;
             packet[46] = peer.playerShotShell ? (byte)1 : (byte)0;
             packet[47] = peer.stablePoof ? (byte)1 : (byte)0;
@@ -715,63 +697,63 @@ namespace EtgMultiplayer
             return packet;
         }
 
-        private bool ParticipantSlotReserved(int slot)
+        internal static bool ParticipantSlotReserved(EtgMultiplayerPlugin.ParticipantIdentityPort port, int slot)
         {
-            if (!sessionStarted) return false;
-            foreach (Peer peer in participants.Values)
+            if (!port.sessionStarted) return false;
+            foreach (EtgMultiplayerPlugin.Peer peer in port.participants.Values)
                 if (peer.assignedSlot == slot) return true;
             return false;
         }
 
-        private int OccupiedRunSeats()
+        internal static int OccupiedRunSeats(EtgMultiplayerPlugin.ParticipantIdentityPort port)
         {
             int mask = 1; // slot 0 = host
-            foreach (Peer peer in peers.Values)
-                if (peer != null && peer.assignedSlot > 0 && peer.assignedSlot <= MaxPeers)
+            foreach (EtgMultiplayerPlugin.Peer peer in port.peers.Values)
+                if (peer != null && peer.assignedSlot > 0 && peer.assignedSlot <= port.MaxPeers)
                     mask |= 1 << peer.assignedSlot;
-            for (int slot = 1; slot <= MaxPeers; slot++)
-                if (ParticipantSlotReserved(slot) || LobbySeatHeld(slot))
+            for (int slot = 1; slot <= port.MaxPeers; slot++)
+                if (ParticipantSlotReserved(port, slot) || port.LobbySeatHeld(slot))
                     mask |= 1 << slot;
             int count = 0;
-            for (int bit = 0; bit <= MaxPeers; bit++)
+            for (int bit = 0; bit <= port.MaxPeers; bit++)
                 if ((mask & (1 << bit)) != 0) count++;
             return count;
         }
 
         // Recovery authority belongs to a role and a connection incarnation, not just a seat.
-        private bool RecoveryIdentityMatches(bool client, int slot, Guid wire, Guid run,
+        internal static bool RecoveryIdentityMatches(EtgMultiplayerPlugin.ParticipantIdentityPort port, bool client, int slot, Guid wire, Guid run,
             Guid participant, uint epoch, uint binding)
         {
-            return sessionStarted && (client ? IsClient : hosting && !IsClient)
-                && slot == (client ? mySlot : 0) && wireSessionId == wire && runId == run
-                && participantId == participant && sessionEpoch == epoch && localOriginBinding == binding;
+            return port.sessionStarted && (client ? port.IsClient : port.hosting && !port.IsClient)
+                && slot == (client ? port.mySlot : 0) && port.wireSessionId == wire && port.runId == run
+                && port.participantId == participant && port.sessionEpoch == epoch && port.localOriginBinding == binding;
         }
 
-        private Guid ParticipantForSlot(int slot)
+        internal static Guid ParticipantForSlot(EtgMultiplayerPlugin.ParticipantIdentityPort port, int slot)
         {
-            if (slot == (IsClient ? mySlot : 0)) return participantId;
-            if (!IsClient)
-                foreach (Peer peer in participants.Values)
+            if (slot == (port.IsClient ? port.mySlot : 0)) return port.participantId;
+            if (!port.IsClient)
+                foreach (EtgMultiplayerPlugin.Peer peer in port.participants.Values)
                     if (peer.assignedSlot == slot) return peer.participantId;
-            Peer remote;
-            return remotePlayers.TryGetValue(slot, out remote) ? remote.participantId : Guid.Empty;
+            EtgMultiplayerPlugin.Peer remote;
+            return port.remotePlayers.TryGetValue(slot, out remote) ? remote.participantId : Guid.Empty;
         }
 
         // Diagnostics only: which slots currently resolve to a real identity.
-        private string ParticipantSlots()
+        internal static string ParticipantSlots(EtgMultiplayerPlugin.ParticipantIdentityPort port)
         {
             string result = string.Empty;
-            for (int slot = 0; slot <= MaxPeers; slot++)
-                if (ParticipantForSlot(slot) != Guid.Empty) result += (result.Length == 0 ? "" : ",") + slot;
+            for (int slot = 0; slot <= port.MaxPeers; slot++)
+                if (ParticipantForSlot(port, slot) != Guid.Empty) result += (result.Length == 0 ? "" : ",") + slot;
             return result.Length == 0 ? "none" : result;
         }
 
-        private void ResetParticipantRun()
+        internal static void ResetParticipantRun(EtgMultiplayerPlugin.ParticipantIdentityPort port)
         {
-            if (IsClient) return;
-            checkpointHandoff.ResetParticipantRun();
-            participants.Clear();
-            foreach (Peer peer in peers.Values)
+            if (port.IsClient) return;
+            port.ResetCheckpoint();
+            port.participants.Clear();
+            foreach (EtgMultiplayerPlugin.Peer peer in port.peers.Values)
             {
                 peer.loadedFloor = 0;
                 peer.floorReplayedFloor = 0;
@@ -780,7 +762,7 @@ namespace EtgMultiplayer
                 peer.hostResumeSender = null;
                 peer.lastDropOperation = 0;
                 if (peer.assignedSlot > 0 && peer.participantId != Guid.Empty)
-                    participants[peer.participantId] = peer;
+                    port.participants[peer.participantId] = peer;
             }
         }
     }

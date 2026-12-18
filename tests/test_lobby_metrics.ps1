@@ -40,7 +40,7 @@ $generated = [Collections.Generic.List[string]]::new()
 $retired = [Collections.Generic.List[string]]::new()
 $inputPaths = @((Resolve-EtgmSrc $root 'EtgMultiplayerLobbyMetrics.cs'), (Join-Path $root 'tests/LobbyMetricsTests.cs'), (Join-Path $root 'tests/test_lobby_metrics.ps1'),
     (Resolve-EtgmSrc $root 'EtgMultiplayerLobbyPresentation.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerBrowserUi.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerLobbyPanel.cs'),
-    (Resolve-EtgmSrc $root 'EtgMultiplayerClock.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerHudCorner.cs'),
+    (Resolve-EtgmSrc $root 'EtgMultiplayerLifecycle.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerClock.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerHudCorner.cs'),
     (Resolve-EtgmSrc $root 'EtgMultiplayerHudCornerAvoidance.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerHud.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerFoyerLobby.cs'))
 $result = [ordered]@{
     passed = $false; status = 'blocked'; error = $null; candidateCommit = $null
@@ -76,6 +76,7 @@ try {
     $presentation = Read-Source 'EtgMultiplayerLobbyPresentation.cs'
     $browser = Read-Source 'EtgMultiplayerBrowserUi.cs'
     $panel = Read-Source 'EtgMultiplayerLobbyPanel.cs'
+    $lifecycle = Read-Source 'EtgMultiplayerLifecycle.cs'
     $clock = Read-Source 'EtgMultiplayerClock.cs'
     $corner = Read-Source 'EtgMultiplayerHudCorner.cs'
     $hud = Read-Source 'EtgMultiplayerHud.cs'
@@ -83,13 +84,14 @@ try {
     $wiring = @(
         @($presentation, 'label.TextScale = LobbyMetrics.LobbyTextScale(pixels, ', 'label metrics lift bitmap text to 1:1'),
         @($presentation, 'button.TextScale = LobbyMetrics.LobbyTextScale(18f, ', 'button metrics lift bitmap text to 1:1'),
-        @($presentation, 'versionBadgeTailState.LobbySlot = LobbyMetrics.LobbyBadgeSlot(w, h, screenScale);', 'lobby publishes the badge slot'),
-        @($presentation, 'LobbyPlace(networkBackButton, w - 112, LobbyMetrics.LobbyTopActionY(screenScale), 76, 44, s);', 'back button clears the clock'),
+        @($presentation, 'host.SetBadgeSlot(LobbyMetrics.LobbyBadgeSlot(w, h, screenScale));', 'lobby publishes the badge slot'),
+        @($lifecycle, 'internal void SetBadgeSlot(UnityEngine.Rect slot) { owner.versionBadgeTailState.LobbySlot = slot; }', 'lobby port writes the badge slot'),
+        @($presentation, 'LobbyPlace(host.Back, w - 112, LobbyMetrics.LobbyTopActionY(screenScale), 76, 44, s);', 'back button clears the clock'),
         @((Read-Source 'EtgMultiplayerBackgroundInputGuard.cs'), 'RoomBrowserPresentation.LayoutBrowser(new RoomBrowserHost(this), page, width, screen, s);', 'browser layout forwards the host and dimensions'),
         @($browser, 'BrowserControlsManager controls = host.Controls;', 'browser uses host controls'),
         @($browser, 'controls.Search.TextScale = LobbyMetrics.LobbyTextScale(18f, controls.Search.Font.FontSize, RoomBrowserNative.PixelsPerUnit(controls.Search));', 'browser search text lifted'),
         @($browser, 'LobbyMetrics.LobbyTopActionY(LobbyMetrics.LobbyScreenScale(s, screen.y, Screen.height)), 220, 44, s);', 'create-room button clears the clock'),
-        @($panel, 'LobbyPlace(networkSteamJoinButton, w - 366, LobbyMetrics.LobbyTopActionY(', 'leave-room button clears the clock'),
+        @($panel, 'LobbyBoardPort.LobbyPlace(boardPort.networkSteamJoinButton, w - 366, LobbyMetrics.LobbyTopActionY(', 'leave-room button clears the clock'),
         # #389 keeps the default cell and shifts it only to clear the native corner UI.
         @(($clock -replace '\s+', ' '), 'Rect bounds = new Rect(Screen.width - HudCornerGeometry.HudClockLeftInset, HudCornerGeometry.HudClockTop + versionBadgeTailState.hudCornerShift, HudCornerGeometry.HudClockWidth, HudCornerGeometry.HudClockHeight);', 'system clock uses the shared cell and corner shift'),
         @($clock, 'GUI.DrawTexture(bounds, Texture2D.whiteTexture);', 'clock background uses the shared bounds'),

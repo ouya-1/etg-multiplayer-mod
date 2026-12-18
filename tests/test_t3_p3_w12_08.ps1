@@ -3,8 +3,12 @@ $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $source=[IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerSharing.cs'))
 $adapter=[IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/ItemsAndOther/Economy/EtgMultiplayerCurrencyClaims.cs'))
-foreach($pin in @('MsgPickupShare = 0x58','MsgPickupShareResult = 0x59','BuildPickupControl(MsgPickupShare, entry.netId)','BuildPickupControl(MsgPickupShareResult, id)','BitConverter.ToInt32(packet, 8)','result[12] = accepted ? (byte)1 : (byte)0','PickupSharingService.WithinRadius((position - entry.position).sqrMagnitude)','PickupSharingService.ApplyResult<NetPickup','PickupSharingService.Request<NetPickup','PickupSharingService.Authorize<NetPickup')) {
+foreach($pin in @('MsgPickupShare = 0x58','MsgPickupShareResult = 0x59','BuildPickupControl(MsgPickupShare, p.Id(entry))','BuildPickupControl(MsgPickupShareResult, id)','BitConverter.ToInt32(packet, 8)','result[12] = accepted ? (byte)1 : (byte)0','PickupSharingService.WithinRadius((position - p.Position(entry)).sqrMagnitude)','PickupSharingService.Request<T, P>(p, p.Id(entry))','PickupSharingService.Authorize<T, P>(p, id, peer.participantId, peer.assignedSlot)')) {
  if(!$adapter.Contains($pin)){throw "Missing adapter contract: $pin"}
+}
+$hostAdapter=[IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/ItemsAndOther/Economy/EtgMultiplayerCoinAttract.cs'))
+foreach($pin in @('PickupSharingService.ApplyResult<NetPickup, SharingPort>(new SharingPort(this), packet)', 'public int Id(NetPickup e) { return e.netId; }', 'public Vector2 Position(NetPickup e) { return e.position; }')) {
+ if(!$hostAdapter.Contains($pin)){throw "Missing host adapter contract: $pin"}
 }
 if($source.Contains('partial class EtgMultiplayerPlugin') -or $source.Contains('currencyState')){throw 'unexpected owner/coin dependency'}
 $fixture=@'

@@ -28,7 +28,7 @@ if ($flow.Name.ToString() -cne 'EtgMultiplayer' -or $flow.Members.Count -ne 1 -o
     $flow.Members[0].ToString() -match '\b(EtgMultiplayerPlugin|UnityEngine|GameManager|PlayerController|File|SlotManager)\b') {
     throw 'Storage flow leaks the physical store, game objects or plugin.'
 }
-$plugin = (Unit 'src/World/EtgMultiplayerNpcTradeDelivery.cs').Members[0]
+$plugin = (Unit 'src/World/EtgMultiplayerNpcGunPayment.cs').Members[0]
 if ($plugin.Identifier.ValueText -cne 'EtgMultiplayerPlugin') { throw 'Missing delivery adapter.' }
 $exists = @(Members $plugin 'NpcHostJournalExists')
 if (($exists[0] -replace '\s','') -cne 'privatestaticboolNpcHostJournalExists(stringpath){returnSystem.IO.File.Exists(path);}') {
@@ -39,13 +39,13 @@ $adapter = @(
     Members $plugin 'PersistNpcContributionState NpcHostJournalCurrent NpcHostJournalPath NpcHostJournalWrite PersistNpcHostJournal SameNpcHostPayload ValidateNpcHostJournal ValidateNpcHostSuccessor EncodeNpcHostJournal DecodeNpcHostJournal CaptureNpcHostTransactions TickNpcHostJournal'
     Members $plugin 'npcTradeJournal npcTradeGeneration NpcTradeStorageTailState npcTradeStorageTail npcTradeNativePayments npcTradeRecoveredClaims npcTradeGrantActive npcTradePersistedGeneration'
     Members $plugin 'ValidateNpcTradeEquipment EncodeNpcTradeEquipment DecodeNpcTradeEquipment WriteNpcTradeJournal ReadNpcTradeJournal NpcAuthorityBranch NpcTradeStorageReady AssertNpcTradeInventoryCapture CaptureLocalNpcTrades ValidateNpcTradeAssets'
-    Members $plugin 'RestoreNpcTradeCheckpoint RestoreLocalNpcTrades PreparedNpcTradeRestore PrepareLocalNpcTrades InstallLocalNpcTrades MergeNpcTradeLocalEvidence EnsureNpcHostTransactions PersistLocalNpcTrades CommitNpcHostTransactions CaptureHostNpcTrades RestoreHostNpcTrades ResetNpcTransactions'
+    Members $plugin 'RestoreNpcTradeCheckpoint RestoreLocalNpcTrades PreparedNpcTradeRestore NpcTradeRestorePort PrepareLocalNpcTrades InstallLocalNpcTrades MergeNpcTradeLocalEvidence EnsureNpcHostTransactions NpcHostReadPort PersistLocalNpcTrades NpcLocalPersistencePort CommitNpcHostTransactions NpcTradeCommitPort CaptureHostNpcTrades RestoreHostNpcTrades ResetNpcTransactions'
     Members (Unit 'src/World/EtgMultiplayerNpcContributions.cs').Members[0] 'NpcDebitEvidence NpcContribution MaxNpcContributions WriteNpcRewardEvidence ReadNpcRewardEvidence ValidateNpcRewardGroups NpcReceiptOperation SameNpcEquipment WriteNpcContributions ReadNpcContributions ValidateNpcContributionInventory'
     Members (Unit 'src/Gameplay/ItemsAndOther/Traversal/EtgMultiplayerCrestConversation.cs').Members[0] 'CrestRecoverySnapshot ValidateCrestRecovery WriteCrestRecovery ReadCrestRecovery'
     Members (Unit 'src/Session/EtgMultiplayerRecoveryState.cs').Members[0] 'MaxRecoveryBytes RequireRecovery'
 ) -join [Environment]::NewLine
 $types = foreach ($file in 'World/NpcTradeLedger','World/EtgMultiplayerNpcTradeJournalManager','World/EtgMultiplayerNpcHostJournal',
-    'World/EtgMultiplayerNpcJournalRetryCore','World/EtgMultiplayerNpcCheckpoint','World/EtgMultiplayerNpcRewardReceipt',
+    'World/EtgMultiplayerNpcJournalRetryCore','World/EtgMultiplayerNpcTradeDelivery','World/EtgMultiplayerNpcCheckpoint','World/EtgMultiplayerNpcRewardReceipt',
     'Gameplay/ItemsAndOther/Traversal/EtgMultiplayerCrestOffering','Gameplay/ItemsAndOther/Traversal/EtgMultiplayerCrestRecovery',
     'Networking/EtgMultiplayerCrestOfferingWire') {
     (Unit "src/$file.cs").Members | ForEach-Object ToString
@@ -63,8 +63,11 @@ internal static class PickupObjectDatabase {
     internal static int missing=-1;
     internal static PickupObject GetById(int id){ return id==missing ? null : new Gun{PickupObjectId=id}; }
 }
+internal class PlayerController { public object healthHaver=new object(); }
+internal static class Time { public static float unscaledTime=0f; }
 public partial class EtgMultiplayerPlugin {
-    private class PlayerController { public object healthHaver=new object(); }
+    private sealed class NpcTradeReward { }
+    private sealed class LocalDrop { }
     private class GameManager {
         public static readonly GameManager Instance=new GameManager();
         public static Action onNextWorldCheck;

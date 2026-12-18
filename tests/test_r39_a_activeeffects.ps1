@@ -52,7 +52,15 @@ $d=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Split-Path $PSScriptRoot) 'Et
 if ([regex]::Matches($d,'plugin\.ResolveRemoteDispersalProjectile\(gFrame\)').Count -ne 2 -or
     $m -notmatch 'internal Projectile ResolveRemoteDispersalProjectile\(CompatBeamMeshFrame frame\)\s*\{\s*return ResolveGenericBeamProjectileForDispersal\(frame\);\s*\}') { throw 'Dispersal frame missing' }
 if (!$eviction.Contains('!pair.Value.confirmed || pair.Value.escapeWorldPending')) { throw 'Pending answer evictable' }
-$hostLoop=Part $world 'private IEnumerator HostEscapeWorldHalf(' "// The initiator's own body"
+# Project the extracted world half through the existing synthetic native/game ports.
+$hostLoop=(Part $world 'internal static IEnumerator HostEscapeWorldHalf(' "// The initiator's own body").Replace(
+    'internal static IEnumerator HostEscapeWorldHalf(EtgMultiplayerPlugin host, ', 'private IEnumerator HostEscapeWorldHalf(').Replace(
+    'EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;', '').Replace(
+    'ActiveItemAuthorityFlow.TryPeerBySlot(host, ', 'TryPeerBySlot(').Replace(
+    'host.AuthorityTryCoopPosition(', 'TryCoopPosition(').Replace(
+    'host.AuthorityLogBoth(', 'AuthorityLogBoth(').Replace(
+    'EtgMultiplayerPlugin.EscapeWorldReset(', 'EscapeWorldReset(').Replace(
+    'EtgMultiplayerPlugin.EscapeWorldProjectiles(', 'EscapeWorldProjectiles(')
 $confirm=Part $t 'private IEnumerator ConfirmTeleporterMovement(' 'public static bool TeleporterCooldownPrefix('
 $entry=Part $m 'private struct GenericBeamAtlasEntry' 'private const float PersistentBeamMeshStaleSeconds'
 $extract=Part $m 'private static bool SpriteDefMatchesFrameUv(' 'private void EnsureGlobalBeamAtlasIndex('

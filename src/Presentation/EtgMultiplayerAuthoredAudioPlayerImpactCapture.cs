@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : global::EtgMultiplayer.PlayerImpactAudioRuntime.IPlayback
     {
         // #250 捕获端：自带 AkSoundEngine.PostEvent prefix 安装（不依赖 #220 gun 形状门、
         // 不改 src/EtgMultiplayerAuthoredAudioCapture.cs）。判定顺序=常量名形状→Projectile 组件
@@ -267,6 +267,690 @@ namespace EtgMultiplayer
                 playerImpactSendQueue.Dequeue();
                 playerImpactSendStale++;
             }
+        }
+
+        // The transport service is owned by the existing per-plugin state box.
+        private const int AuthoredAudioPeerLimit = 3, AuthoredAudioLeaseLimit = 2048;
+        // 死亡当帧租约的宽限秒数。与 #368 死亡表同量级（8 s）取 1 s：只需要覆盖
+        // 「同一帧捕获、同一帧或下一帧发出」这一小段，不需要跟着死亡演出走。
+        private const float AuthoredAudioDyingGraceSeconds = 1f;
+        private const float AuthoredAudioLeasePruneInterval = 0.2f;
+        internal struct AuthoredAudioPositionTracker
+        {
+            private float nextPositionAt, nextActivityAt;
+            private bool dormant;
+
+            internal void Observe(float now)
+            {
+                nextActivityAt = now + 1f;
+                dormant = false;
+            }
+
+            internal bool Poll(float now, GameObject emitter)
+            {
+                if (dormant || now < nextPositionAt) return false;
+                nextPositionAt = now + 0.1f;
+                if (now >= nextActivityAt)
+                {
+                    uint count = 0;
+                    if (AkSoundEngine.GetPlayingIDsFromGameObject(emitter, ref count, null) == AKRESULT.AK_Success)
+                        dormant = count == 0;
+                    nextActivityAt = now + 0.5f;
+                }
+                return !dormant;
+            }
+
+            internal static bool Moved(AuthoredAudioDeliveryWire.Frame frame, Vector3 position)
+            {
+                float dx = position.x - frame.X, dy = position.y - frame.Y;
+                return dx * dx + dy * dy >= 0.25f * 0.25f;
+            }
+        }
+        internal sealed class AuthoredAudioPeerDelivery
+        {
+            internal Peer connection;
+            internal uint binding;
+            internal AuthoredAudioDeliverySender sender;
+            internal readonly Dictionary<ulong, AuthoredAudioTrackedEmitter> emitters
+                = new Dictionary<ulong, AuthoredAudioTrackedEmitter>();
+            internal readonly Queue<ulong> lifecycle = new Queue<ulong>();
+        }
+        internal sealed class AuthoredAudioTrackedEmitter
+        {
+            internal AuthoredAudioDeliveryWire.Frame frame;
+            internal AuthoredAudioPositionTracker position;
+            internal TransportObservation.OwnerView owner;
+            internal TransportObservation.EmitterView emitter;
+            // #220: Site 5/6 entries track a gun tenure instead of an enemy roster entry.
+            // Relayed entries belong to another machine's stream and only reserve a receiver
+            // emitter slot; their Position/End frames are forwarded, never generated here.
+            internal byte sourceKind;
+            internal TransportObservation.GunView gun;
+            internal bool relayed;
+            internal byte sourceSlot;
+        }
+        internal struct AuthoredAudioEmitterKey : IEquatable<AuthoredAudioEmitterKey>
+        {
+            internal object owner, emitter;
+            public bool Equals(AuthoredAudioEmitterKey other)
+            { return object.ReferenceEquals(owner, other.owner) && object.ReferenceEquals(emitter, other.emitter); }
+            public override bool Equals(object other)
+            { return other is AuthoredAudioEmitterKey && Equals((AuthoredAudioEmitterKey)other); }
+            public override int GetHashCode()
+            { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(owner)
+                ^ System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(emitter); }
+        }
+        internal sealed class AuthoredAudioLeaseIdentity
+        {
+            internal ulong id;
+            internal TransportObservation.OwnerView owner;
+            internal TransportObservation.EmitterView emitter;
+            internal TransportObservation.GunView gun;
+            // 死亡当帧的租约宽限到什么时候（`unscaledTime`）。0 = 不适用（活体或非敌人）。
+            // 见 `PruneAuthoredAudioLeaseIdentities` 的说明：没有这个界限，一局里死掉的每一个敌人
+            // 都会把租约永久留在表里，直到吃满 `AuthoredAudioLeaseLimit`（2048）而拒绝此后所有音效。
+            internal float dyingUntil;
+        }
+        // Host relay: the source's (slot, binding, ownerLease, emitterLease) identity maps onto
+        // host-namespace wire ids so relayed frames never collide with the host's own leases.
+        internal struct AuthoredAudioRelayKey : IEquatable<AuthoredAudioRelayKey>
+        {
+            internal int slot;
+            internal uint binding;
+            internal ulong owner, emitter;
+            public bool Equals(AuthoredAudioRelayKey other)
+            { return slot == other.slot && binding == other.binding && owner == other.owner && emitter == other.emitter; }
+            public override bool Equals(object other)
+            { return other is AuthoredAudioRelayKey && Equals((AuthoredAudioRelayKey)other); }
+            public override int GetHashCode()
+            { return slot * 397 ^ (int)binding ^ (int)owner ^ ((int)(owner >> 32) << 1) ^ (int)emitter ^ ((int)(emitter >> 32) << 2); }
+        }
+        internal sealed class AuthoredAudioRelayIdentity
+        {
+            internal ulong ownerLease, emitterLease;
+            internal AuthoredAudioDeliveryWire.Frame frame;
+        }
+        internal sealed class AuthoredAudioUplinkEndpoint
+        {
+            internal PeerHandle handle;
+            internal Peer connection;
+            internal int slot;
+            internal uint binding;
+            internal readonly AuthoredAudioDeliveryInbox inbox = new AuthoredAudioDeliveryInbox();
+            internal readonly Dictionary<ulong, bool> relayed = new Dictionary<ulong, bool>();
+            internal readonly AuthoredAudioUplinkLane lane = new AuthoredAudioUplinkLane();
+            internal ulong stalledSequence;
+            internal int stalledCount;
+
+            // A retained seat can be rebound in place, with the same Peer and handle.
+            internal bool Matches(Peer peer)
+            {
+                return object.ReferenceEquals(connection, peer) && slot == peer.assignedSlot && binding == peer.originBinding;
+            }
+        }
+        internal sealed class AuthoredAudioUplinkTracked
+        {
+            internal AuthoredAudioDeliveryWire.Frame frame;
+            internal TransportObservation.GunView gun;
+            internal GameObject emitter;
+            internal AuthoredAudioPositionTracker position;
+        }
+        private readonly Dictionary<PeerHandle, AuthoredAudioPeerDelivery> authoredAudioPeers
+            = new Dictionary<PeerHandle, AuthoredAudioPeerDelivery>();
+        private readonly Dictionary<object, AuthoredAudioLeaseIdentity> authoredAudioOwnerIds
+            = new Dictionary<object, AuthoredAudioLeaseIdentity>();
+        private readonly Dictionary<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity> authoredAudioEmitterIds
+            = new Dictionary<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity>();
+        private readonly Dictionary<object, AuthoredAudioLeaseIdentity> authoredAudioGunOwnerIds
+            = new Dictionary<object, AuthoredAudioLeaseIdentity>();
+        private readonly Dictionary<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity> authoredAudioGunEmitterIds
+            = new Dictionary<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity>();
+        private bool authoredAudioSackEnabled = false;
+        private readonly AuthoredAudioDeliveryInbox authoredAudioInbox = new AuthoredAudioDeliveryInbox();
+        internal sealed class AuthoredAudioBaselineDebtCore
+        {
+            private bool authoredAudioDeliveryNeedsBaseline;
+            internal bool NeedsBaseline { get { return authoredAudioDeliveryNeedsBaseline; } }
+
+            internal void RequireBaseline() { authoredAudioDeliveryNeedsBaseline = true; }
+            internal void ObserveSource(bool needsBaseline)
+            {
+                if (needsBaseline) RequireBaseline();
+            }
+        }
+
+        private readonly AuthoredAudioBaselineDebtCore authoredAudioBaselineDebt = new AuthoredAudioBaselineDebtCore();
+        private bool authoredAudioHostDeliveryBusy;
+        private Guid authoredAudioDeliveryWire;
+        private uint authoredAudioDeliveryEpoch;
+        private object authoredAudioDeliveryCaptureLease;
+        private object authoredAudioDeliveryLease = new object();
+        // #220 host: one bounded uplink inbox per connected client, relayed atomically to the
+        // other peers and then watched by the host's own local playback lane.
+        private readonly Dictionary<PeerHandle, AuthoredAudioUplinkEndpoint> authoredAudioUplinks
+            = new Dictionary<PeerHandle, AuthoredAudioUplinkEndpoint>();
+        private readonly Dictionary<AuthoredAudioRelayKey, AuthoredAudioRelayIdentity> authoredAudioRelayLeases
+            = new Dictionary<AuthoredAudioRelayKey, AuthoredAudioRelayIdentity>();
+        // #220 client: one bounded uplink sender to the host.
+        private AuthoredAudioDeliverySender authoredAudioUplinkSender;
+        private readonly Dictionary<object, AuthoredAudioUplinkTracked> authoredAudioUplinkTracked
+            = new Dictionary<object, AuthoredAudioUplinkTracked>();
+
+        internal sealed class AuthoredAudioTransportState
+        {
+            internal readonly global::EtgMultiplayer.AuthoredAudioTransport Transport = new global::EtgMultiplayer.AuthoredAudioTransport();
+            internal ulong authoredAudioNextStream, authoredAudioNextLease;
+            internal float authoredAudioLeasePruneAt;
+            internal bool authoredAudioDeliveryScopeSet, authoredAudioDeliveryClient;
+            internal int authoredAudioDeliveryFloor;
+            internal PeerHandle authoredAudioDeliveryHost;
+            internal int authoredAudioUplinkRoundRobin;
+            internal bool authoredAudioUplinkScopeSet;
+            internal Guid authoredAudioUplinkWire;
+            internal uint authoredAudioUplinkEpoch;
+            internal int authoredAudioUplinkFloor, authoredAudioUplinkSlot;
+            internal PeerHandle authoredAudioUplinkHost;
+            internal readonly Queue<object> authoredAudioUplinkLifecycle = new Queue<object>();
+            internal readonly List<PeerHandle> authoredAudioExpiredPeers = new List<PeerHandle>(AuthoredAudioPeerLimit);
+            internal readonly List<AuthoredAudioPeerDelivery> authoredAudioDestinations = new List<AuthoredAudioPeerDelivery>(AuthoredAudioPeerLimit);
+            internal readonly List<byte[]> authoredAudioPackets = new List<byte[]>(AuthoredAudioPeerLimit);
+            internal readonly List<AuthoredAudioPeerDelivery> authoredAudioSendPeers = new List<AuthoredAudioPeerDelivery>(AuthoredAudioPeerLimit);
+            internal readonly List<object> authoredAudioExpiredOwners = new List<object>();
+            internal readonly List<AuthoredAudioEmitterKey> authoredAudioExpiredEmitters = new List<AuthoredAudioEmitterKey>();
+            internal readonly List<AuthoredAudioUplinkEndpoint> authoredAudioEndpoints = new List<AuthoredAudioUplinkEndpoint>(AuthoredAudioPeerLimit);
+            internal readonly List<AuthoredAudioRelayKey> authoredAudioRetiredRelays = new List<AuthoredAudioRelayKey>();
+        }
+
+        private readonly AuthoredAudioTransportState authoredAudioTransportState = new AuthoredAudioTransportState();
+
+        internal struct AuthoredAudioTransportPort
+        {
+            internal readonly global::EtgMultiplayer.EtgMultiplayerPlugin Plugin;
+            internal AuthoredAudioTransportPort(global::EtgMultiplayer.EtgMultiplayerPlugin plugin) { Plugin = plugin; }
+            internal bool IsCurrent { get { return object.ReferenceEquals(Instance, Plugin); } }
+            internal bool HasCaptureOrigin() { return Plugin.CaptureAuthoredAudioOrigin().plugin != null; }
+            internal bool HasEnemy(int id) { return Plugin.enemyStates.ContainsKey(id); }
+            internal bool JournalNeedsBaseline { get { return Plugin.authoredAudioJournal.NeedsBaseline; } }
+            internal int JournalCount { get { return Plugin.authoredAudioJournal.Count; } }
+            internal bool TryPeek(out ulong sequence, out TransportObservation observation)
+            { return TransportObservation.TryPeek(Plugin, out sequence, out observation); }
+            internal void Acknowledge(ulong sequence) { Plugin.authoredAudioJournal.Acknowledge(sequence); }
+            internal bool HasPostsInFlight { get { return Plugin.authoredAudioPostScope.HasPostsInFlight; } }
+            internal void ClearUplinkBinding() { Plugin.authoredAudioPostScope.ClearUplinkBinding(); }
+            internal bool MatchesUplinkBinding(uint binding) { return Plugin.authoredAudioPostScope.MatchesUplinkBinding(binding); }
+            internal void BindUplink(uint binding) { Plugin.authoredAudioPostScope.BindUplink(binding); }
+            internal void ClearAuthoredAudioPlayback() { Plugin.ClearAuthoredAudioPlayback(); }
+            internal void DrainAuthoredAudioPlaybackCleanup() { Plugin.DrainAuthoredAudioPlaybackCleanup(); }
+            internal void AuthoredAudioValidateGunTenures() { Plugin.AuthoredAudioValidateGunTenures(); }
+            internal void TickAuthoredAudioPlayback() { Plugin.TickAuthoredAudioPlayback(); }
+            internal bool RemoteIdentityAdmitted(int slot, uint binding, Peer peer) { return Plugin.RemoteIdentityAdmitted(slot, binding, peer); }
+            internal global::EtgMultiplayer.SendResult TrySendWorldPacketToPeer(byte[] packet, global::EtgMultiplayer.PeerHandle peer)
+            { return Plugin.TrySendWorldPacketToPeer(packet, peer); }
+            internal global::UnityEngine.GameObject AuthoredAudioGunObject(global::UnityEngine.Object gun)
+            { return global::EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioGunObject(gun); }
+            internal int AuthoredAudioPluginLocalSlot() { return global::EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioPluginLocalSlot(); }
+            internal void ClearAuthoredAudioUplinkLane(global::EtgMultiplayer.AuthoredAudioUplinkLane lane) { Plugin.ClearAuthoredAudioUplinkLane(lane); }
+            internal bool ApplyAuthoredAudioUplinkHead(AuthoredAudioUplinkEndpoint endpoint,
+                global::EtgMultiplayer.AuthoredAudioDeliveryWire.Frame frame, byte[] packet, out bool consumed, out bool held)
+            { return Plugin.ApplyAuthoredAudioUplinkHead(endpoint, frame, packet, out consumed, out held); }
+
+            internal byte ProtocolRevision { get { return global::EtgMultiplayer.EtgMultiplayerPlugin.ProtocolRevision; } }
+            internal byte AuthoredAudioSourceEnemy { get { return global::EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioSourceEnemy; } }
+            internal byte AuthoredAudioSourceGun { get { return global::EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioSourceGun; } }
+            internal byte AuthoredAudioSourceDuck { get { return global::EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioSourceDuck; } }
+            internal int AuthoredAudioPeerLimit { get { return global::EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioPeerLimit; } }
+            internal int AuthoredAudioLeaseLimit { get { return global::EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioLeaseLimit; } }
+            internal int AuthoredAudioPlaybackBudget { get { return global::EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioPlaybackBudget; } }
+            internal int AuthoredAudioPlaybackEmitterLimit { get { return global::EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioPlaybackEmitterLimit; } }
+            internal int AuthoredAudioPlaybackHoldBudget { get { return global::EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioPlaybackHoldBudget; } }
+            internal int AuthoredAudioPlaybackRetryLimit { get { return global::EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioPlaybackRetryLimit; } }
+            internal float PeerTimeout { get { return global::EtgMultiplayer.EtgMultiplayerPlugin.PeerTimeout; } }
+            internal float AuthoredAudioLeasePruneInterval { get { return global::EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioLeasePruneInterval; } }
+            internal float AuthoredAudioDyingGraceSeconds { get { return global::EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioDyingGraceSeconds; } }
+            internal bool IsClient { get { return Plugin.IsClient; } }
+            internal bool sessionStarted { get { return Plugin.sessionStarted; } }
+            internal bool hosting { get { return Plugin.hosting; } }
+            internal uint sessionEpoch { get { return Plugin.sessionEpoch; } }
+            internal global::System.Guid wireSessionId { get { return Plugin.wireSessionId; } }
+            internal global::EtgMultiplayer.PeerHandle manualPeer { get { return Plugin.manualPeer; } }
+            internal int myFloor { get { return Plugin.myFloor; } }
+            internal int hostFloorCounter { get { return Plugin.hostFloorCounter; } }
+            internal uint localOriginBinding { get { return Plugin.localOriginBinding; } }
+            internal object authoredAudioCaptureLease { get { return Plugin.authoredAudioCaptureLease; } }
+            internal global::System.Collections.Generic.Dictionary<global::EtgMultiplayer.PeerHandle, global::EtgMultiplayer.EtgMultiplayerPlugin.Peer> peers { get { return Plugin.peers; } }
+            internal global::System.Collections.Generic.Dictionary<int, global::EtgMultiplayer.EtgMultiplayerPlugin.Peer> remotePlayers { get { return Plugin.remotePlayers; } }
+            internal global::System.Collections.Generic.Dictionary<global::EtgMultiplayer.PeerHandle, AuthoredAudioPeerDelivery> authoredAudioPeers { get { return Plugin.authoredAudioPeers; } }
+            internal global::System.Collections.Generic.Dictionary<object, AuthoredAudioLeaseIdentity> authoredAudioOwnerIds { get { return Plugin.authoredAudioOwnerIds; } }
+            internal global::System.Collections.Generic.Dictionary<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity> authoredAudioEmitterIds { get { return Plugin.authoredAudioEmitterIds; } }
+            internal global::System.Collections.Generic.Dictionary<object, AuthoredAudioLeaseIdentity> authoredAudioGunOwnerIds { get { return Plugin.authoredAudioGunOwnerIds; } }
+            internal global::System.Collections.Generic.Dictionary<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity> authoredAudioGunEmitterIds { get { return Plugin.authoredAudioGunEmitterIds; } }
+            internal bool authoredAudioSackEnabled { get { return Plugin.authoredAudioSackEnabled; } set { Plugin.authoredAudioSackEnabled = value; } }
+            internal global::EtgMultiplayer.AuthoredAudioDeliveryInbox authoredAudioInbox { get { return Plugin.authoredAudioInbox; } }
+            internal AuthoredAudioBaselineDebtCore authoredAudioBaselineDebt { get { return Plugin.authoredAudioBaselineDebt; } }
+            internal bool authoredAudioHostDeliveryBusy { get { return Plugin.authoredAudioHostDeliveryBusy; } set { Plugin.authoredAudioHostDeliveryBusy = value; } }
+            internal global::System.Guid authoredAudioDeliveryWire { get { return Plugin.authoredAudioDeliveryWire; } set { Plugin.authoredAudioDeliveryWire = value; } }
+            internal uint authoredAudioDeliveryEpoch { get { return Plugin.authoredAudioDeliveryEpoch; } set { Plugin.authoredAudioDeliveryEpoch = value; } }
+            internal object authoredAudioDeliveryCaptureLease { get { return Plugin.authoredAudioDeliveryCaptureLease; } set { Plugin.authoredAudioDeliveryCaptureLease = value; } }
+            internal object authoredAudioDeliveryLease { get { return Plugin.authoredAudioDeliveryLease; } set { Plugin.authoredAudioDeliveryLease = value; } }
+            internal global::System.Collections.Generic.Dictionary<global::EtgMultiplayer.PeerHandle, AuthoredAudioUplinkEndpoint> authoredAudioUplinks { get { return Plugin.authoredAudioUplinks; } }
+            internal global::System.Collections.Generic.Dictionary<AuthoredAudioRelayKey, AuthoredAudioRelayIdentity> authoredAudioRelayLeases { get { return Plugin.authoredAudioRelayLeases; } }
+            internal global::EtgMultiplayer.AuthoredAudioDeliverySender authoredAudioUplinkSender { get { return Plugin.authoredAudioUplinkSender; } set { Plugin.authoredAudioUplinkSender = value; } }
+            internal global::System.Collections.Generic.Dictionary<object, AuthoredAudioUplinkTracked> authoredAudioUplinkTracked { get { return Plugin.authoredAudioUplinkTracked; } }
+            internal AuthoredAudioTransportState authoredAudioTransportState { get { return Plugin.authoredAudioTransportState; } }
+
+        }
+
+        // Typed value views retain capture identity without boxing or per-tick delegates.
+        internal struct TransportObservation
+        {
+            private AuthoredAudioObservation value;
+            internal static bool TryPeek(global::EtgMultiplayer.EtgMultiplayerPlugin plugin, out ulong sequence, out TransportObservation result)
+            {
+                AuthoredAudioObservation observation;
+                bool found = plugin.authoredAudioJournal.TryPeek(out sequence, out observation);
+                result = new TransportObservation { value = observation };
+                return found;
+            }
+            internal bool Current(global::EtgMultiplayer.EtgMultiplayerPlugin plugin) { return plugin.AuthoredAudioObservationCurrent(value); }
+            internal ulong sequence { get { return value.sequence; } }
+            internal byte site { get { return value.site; } }
+            internal byte sourceKind { get { return value.sourceKind; } }
+            internal byte frameKind { get { return value.frameKind; } }
+            internal string eventName { get { return value.eventName; } }
+            internal uint createdMs { get { return value.createdMs; } }
+            internal float x { get { return value.x; } }
+            internal float y { get { return value.y; } }
+            internal float z { get { return value.z; } }
+            internal bool positionKnown { get { return value.positionKnown; } }
+            internal global::UnityEngine.GameObject emitter { get { return value.emitter; } }
+
+            internal OwnerView owner { get { return OwnerView.From(this); } }
+            internal EmitterView emitterOwner { get { return EmitterView.From(this); } }
+            internal GunView gunSource { get { return GunView.From(this); } }
+
+            internal struct OwnerView
+            {
+                private AuthoredAudioEnemyOwner value;
+                internal static OwnerView From(TransportObservation observation) { return new OwnerView { value = observation.value.owner }; }
+                internal global::UnityEngine.Object source { get { return value.source; } }
+                internal global::UnityEngine.Transform sourceParent { get { return value.sourceParent; } }
+                internal string childSlot { get { return value.childSlot; } }
+                internal int id { get { return value.id; } }
+                internal int site { get { return value.site; } }
+                internal int floor { get { return value.floor; } }
+                internal string guid { get { return value.guid; } }
+                internal object lease { get { return value.lease; } }
+                internal global::AIActor actor { get { return value.actor; } }
+                internal bool HasActorState { get { return value.state != null && object.ReferenceEquals(value.state.actor, value.actor); } }
+                internal bool Current(global::EtgMultiplayer.EtgMultiplayerPlugin plugin)
+                { return plugin.AuthoredAudioEnemyOwnerCurrent(value, value.source, value.site); }
+                internal bool HasCurrentLease(global::EtgMultiplayer.EtgMultiplayerPlugin plugin, object key)
+                {
+                    EnemyState current;
+                    return plugin.enemyStates.TryGetValue(value.id, out current) && object.ReferenceEquals(current, value.state)
+                        && object.ReferenceEquals(current.actor, value.actor) && object.ReferenceEquals(current.authoredAudioLease, key);
+                }
+            }
+
+            internal struct EmitterView
+            {
+                private AuthoredAudioEmitterOwner value;
+                internal static EmitterView From(TransportObservation observation) { return new EmitterView { value = observation.value.emitterOwner }; }
+                internal global::UnityEngine.GameObject emitter { get { return value.emitter; } }
+                internal object lease { get { return value.lease; } }
+                internal bool Current() { return AuthoredAudioEmitterOwnerCurrent(value, value.emitter); }
+            }
+
+            internal struct GunView
+            {
+                private AuthoredAudioGunSource value;
+                internal static GunView From(TransportObservation observation) { return new GunView { value = observation.value.gunSource }; }
+                internal global::UnityEngine.Object gun { get { return value.gun; } }
+                internal int slot { get { return value.slot; } }
+                internal ushort gunId { get { return value.gunId; } }
+                internal object ownerLease { get { return value.ownerLease; } }
+                internal object emitterLease { get { return value.emitterLease; } }
+                internal string guid { get { return value.guid; } }
+                internal bool Current(global::EtgMultiplayer.EtgMultiplayerPlugin plugin) { return plugin.AuthoredAudioGunSourceCurrent(value); }
+            }
+        }
+
+        private void ClearAuthoredAudioTransport()
+        { authoredAudioTransportState.Transport.ClearAuthoredAudioTransport(new AuthoredAudioTransportPort(this)); }
+
+        private bool EnsureAuthoredAudioDeliveryScope()
+        { return authoredAudioTransportState.Transport.EnsureAuthoredAudioDeliveryScope(new AuthoredAudioTransportPort(this)); }
+
+        private void TickAuthoredAudioTransport()
+        { authoredAudioTransportState.Transport.TickAuthoredAudioTransport(new AuthoredAudioTransportPort(this)); }
+
+        private bool OutsideAuthoredAudioRange(Peer destination, byte site, byte kind, string name, float x, float y)
+        { return authoredAudioTransportState.Transport.OutsideAuthoredAudioRange(new AuthoredAudioTransportPort(this), destination, site, kind, name, x, y); }
+
+        private void TickAuthoredAudioHostDelivery()
+        { authoredAudioTransportState.Transport.TickAuthoredAudioHostDelivery(new AuthoredAudioTransportPort(this)); }
+
+        private bool TryFlushAuthoredAudioPacket(global::EtgMultiplayer.AuthoredAudioDeliverySender sender, global::EtgMultiplayer.PeerHandle target, float now)
+        { return authoredAudioTransportState.Transport.TryFlushAuthoredAudioPacket(new AuthoredAudioTransportPort(this), sender, target, now); }
+
+        private void TickAuthoredAudioEmitterLifecycle(AuthoredAudioPeerDelivery peer)
+        { authoredAudioTransportState.Transport.TickAuthoredAudioEmitterLifecycle(new AuthoredAudioTransportPort(this), peer); }
+
+        private void PruneAuthoredAudioLeaseIdentities()
+        { authoredAudioTransportState.Transport.PruneAuthoredAudioLeaseIdentities(new AuthoredAudioTransportPort(this)); }
+
+        private void HandleAuthoredAudioDelivery(byte[] packet)
+        { authoredAudioTransportState.Transport.HandleAuthoredAudioDelivery(new AuthoredAudioTransportPort(this), packet); }
+
+        private void FlushAuthoredAudioAck(global::EtgMultiplayer.AuthoredAudioDeliveryInbox inbox, global::EtgMultiplayer.PeerHandle target)
+        { authoredAudioTransportState.Transport.FlushAuthoredAudioAck(new AuthoredAudioTransportPort(this), inbox, target); }
+
+        private void TrySendAuthoredAudioAck(global::EtgMultiplayer.AuthoredAudioDeliveryInbox inbox, ulong sequence, global::EtgMultiplayer.PeerHandle target)
+        { authoredAudioTransportState.Transport.TrySendAuthoredAudioAck(new AuthoredAudioTransportPort(this), inbox, sequence, target); }
+
+        private void HandleAuthoredAudioDeliveryAck(byte[] packet, Peer connection)
+        { authoredAudioTransportState.Transport.HandleAuthoredAudioDeliveryAck(new AuthoredAudioTransportPort(this), packet, connection); }
+
+        private void ClearAuthoredAudioUplinkSend()
+        { authoredAudioTransportState.Transport.ClearAuthoredAudioUplinkSend(new AuthoredAudioTransportPort(this)); }
+
+        private bool EnsureAuthoredAudioUplinkScope()
+        { return authoredAudioTransportState.Transport.EnsureAuthoredAudioUplinkScope(new AuthoredAudioTransportPort(this)); }
+
+        private void TickAuthoredAudioUplinkSend()
+        { authoredAudioTransportState.Transport.TickAuthoredAudioUplinkSend(new AuthoredAudioTransportPort(this)); }
+
+        private void TickAuthoredAudioUplinkLifecycle()
+        { authoredAudioTransportState.Transport.TickAuthoredAudioUplinkLifecycle(new AuthoredAudioTransportPort(this)); }
+
+        private void FlushAuthoredAudioUplinkSender(int budget)
+        { authoredAudioTransportState.Transport.FlushAuthoredAudioUplinkSender(new AuthoredAudioTransportPort(this), budget); }
+
+        private void HandleAuthoredAudioUplinkAck(byte[] packet)
+        { authoredAudioTransportState.Transport.HandleAuthoredAudioUplinkAck(new AuthoredAudioTransportPort(this), packet); }
+
+        private void ClearAuthoredAudioUplinks()
+        { authoredAudioTransportState.Transport.ClearAuthoredAudioUplinks(new AuthoredAudioTransportPort(this)); }
+
+        private void HandleAuthoredAudioUplink(byte[] packet, Peer connection)
+        { authoredAudioTransportState.Transport.HandleAuthoredAudioUplink(new AuthoredAudioTransportPort(this), packet, connection); }
+
+        private void RetireAuthoredAudioUplink(global::EtgMultiplayer.PeerHandle handle)
+        { authoredAudioTransportState.Transport.RetireAuthoredAudioUplink(new AuthoredAudioTransportPort(this), handle); }
+
+        private void RetireAuthoredAudioRelays(AuthoredAudioUplinkEndpoint endpoint)
+        { authoredAudioTransportState.Transport.RetireAuthoredAudioRelays(new AuthoredAudioTransportPort(this), endpoint); }
+
+        private void TickAuthoredAudioUplinkEndpoints()
+        { authoredAudioTransportState.Transport.TickAuthoredAudioUplinkEndpoints(new AuthoredAudioTransportPort(this)); }
+
+        private int TickAuthoredAudioUplinkEndpoint(AuthoredAudioUplinkEndpoint endpoint, int budget)
+        { return authoredAudioTransportState.Transport.TickAuthoredAudioUplinkEndpoint(new AuthoredAudioTransportPort(this), endpoint, budget); }
+
+        private bool TryRelayAuthoredAudioFrame(AuthoredAudioUplinkEndpoint endpoint, global::EtgMultiplayer.AuthoredAudioDeliveryWire.Frame frame, out bool relayed)
+        { return authoredAudioTransportState.Transport.TryRelayAuthoredAudioFrame(new AuthoredAudioTransportPort(this), endpoint, frame, out relayed); }
+
+        private void SendAuthoredAudioRelayEnd(AuthoredAudioRelayKey key)
+        { authoredAudioTransportState.Transport.SendAuthoredAudioRelayEnd(new AuthoredAudioTransportPort(this), key); }
+
+        private const float PlayerImpactDiagnosticSeconds = 10f;
+        private readonly PlayerImpactAudioRuntime.State impactRuntime = new PlayerImpactAudioRuntime.State(MaxPeers);
+
+        private readonly GameObject[] playerImpactEmitters
+            = new GameObject[PlayerImpactAudioRuntime.PlayerImpactPlaybackEmitterLimit];
+        private long playerImpactSent, playerImpactPackets;
+        private long playerImpactSendFailed;
+        private long playerImpactSendTicks;
+        private long playerImpactRecv, playerImpactPlayed;
+        private long playerImpactRecvDup, playerImpactRecvOutOfOrder;
+        private long playerImpactRecvOldBinding, playerImpactRecvOwnSlot, playerImpactRecvStale;
+
+        // W-8 每帧入口：cheap return（无会话/无 hooks/无状态时不遍历任何表）。
+        private void TickPlayerImpactAudio(float dt)
+        {
+            if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty)
+            {
+                if (impactRuntime.playerImpactRuntimeActive) PlayerImpactAudioRuntime.Clear(impactRuntime);
+                if (playerImpactOriginKnown || playerImpactSendQueue.Count > 0)
+                    PlayerImpactClearCaptureState();
+                return;
+            }
+            if (IsClient && mySlot <= 0)
+            {
+                if (impactRuntime.playerImpactRuntimeActive) PlayerImpactAudioRuntime.Clear(impactRuntime);
+                return;
+            }
+            if (!playerImpactHooksReady && !impactRuntime.playerImpactRuntimeActive) return;
+            if (!PlayerImpactRuntimeScopeCurrent())
+            {
+                PlayerImpactAudioRuntime.Clear(impactRuntime);
+            }
+            impactRuntime.playerImpactRuntimeActive = true;
+            PlayerImpactTickCapture();
+            PlayerImpactFlushSends();
+            PlayerImpactAudioRuntime.TickPlayback(impactRuntime, this, ref playerImpactPlayed, ref playerImpactRecvStale);
+            PlayerImpactTickDiagnostics();
+        }
+
+        private bool PlayerImpactRuntimeScopeCurrent()
+        {
+            if (IsClient && mySlot <= 0) return false;
+            int slot = IsClient ? mySlot : 0;
+            int floor = IsClient ? myFloor : hostFloorCounter;
+            return PlayerImpactAudioRuntime.ScopeCurrent(impactRuntime, wireSessionId, sessionEpoch, floor, slot);
+        }
+
+        // client 收 host 广播（W-5 分发）。
+        private void HandlePlayerImpactAudio(byte[] data)
+        {
+            if (!IsClient) return;
+            PlayerImpactAudioPacket packet;
+            if (!PlayerImpactAudioWire.TryRead(data, ProtocolRevision, out packet))
+            {
+                impactRuntime.playerImpactRecvRejected++;
+                return;
+            }
+            if (packet.ownerSlot == mySlot)
+            {
+                playerImpactRecvOwnSlot += packet.records.Length;
+                return;
+            }
+            PlayerImpactAcceptPacket(packet, packet.ownerSlot);
+        }
+
+        // host 收 client 上行（W-3 分支）：本地播放 + 广播给全部 client（保留源 ownerSlot）。
+        private void HandlePlayerImpactAudioUplink(byte[] data, Peer connection)
+        {
+            if (!hosting || IsClient || connection == null) return;
+            int sourceSlot = connection.assignedSlot;
+            if (sourceSlot <= 0)
+            {
+                playerImpactRecvOldBinding++;
+                return;
+            }
+            PlayerImpactAudioPacket packet;
+            if (!PlayerImpactAudioWire.TryRead(data, ProtocolRevision, out packet))
+            {
+                impactRuntime.playerImpactRecvRejected++;
+                return;
+            }
+            // 源槽取连接分配结果，不信包内自称。
+            if (packet.ownerSlot != sourceSlot)
+            {
+                playerImpactRecvOldBinding++;
+                return;
+            }
+            PlayerImpactAcceptPacket(packet, sourceSlot);
+            if (!BroadcastWorldPacket(data)) playerImpactSendFailed++;
+        }
+
+        private void PlayerImpactAcceptPacket(PlayerImpactAudioPacket packet, int slotIndex)
+        {
+            // These per-plugin counters are also read by the existing playback probes.
+            PlayerImpactAudioRuntime.Accept(impactRuntime, packet, slotIndex, this, ref playerImpactRecv,
+                ref playerImpactRecvDup, ref playerImpactRecvOutOfOrder, ref playerImpactRecvOldBinding);
+        }
+
+        // 发送侧：每 tick 每源槽最多 1 包、≤15 记录；无 ACK、不重传，失败/过龄如实计数。
+        private void PlayerImpactFlushSends()
+        {
+            if (playerImpactSendQueue.Count == 0) return;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            int count = playerImpactSendQueue.Count < PlayerImpactAudioWire.MaxRecords
+                ? playerImpactSendQueue.Count : PlayerImpactAudioWire.MaxRecords;
+            PlayerImpactAudioRecord[] records = new PlayerImpactAudioRecord[count];
+            for (int i = 0; i < count; i++)
+            {
+                PlayerImpactPending pending = playerImpactSendQueue.Dequeue();
+                records[i].shotId = pending.shotId;
+                records[i].ordinal = pending.ordinal;
+                records[i].sourceMillis = pending.sourceMillis;
+                records[i].x = pending.x;
+                records[i].y = pending.y;
+                records[i].z = pending.z;
+                records[i].token = pending.token;
+            }
+            byte[] packet = PlayerImpactAudioWire.Encode((byte)playerImpactCaptureSlot,
+                playerImpactGeneration, records, 0, count, ProtocolRevision);
+            if (packet == null)
+            {
+                playerImpactSendFailed += count;
+                return;
+            }
+            bool sent = false;
+            if (IsClient)
+            {
+                if (!HasManualPeer) impactRuntime.playerImpactSendNotConnected += count;
+                else
+                {
+                    SendResult result = TrySendWorldPacketToPeer(packet, manualPeer);
+                    if (result == SendResult.Sent) sent = true;
+                    else if (result == SendResult.NotConnected) impactRuntime.playerImpactSendNotConnected += count;
+                    else if (result == SendResult.WouldBlock || result == SendResult.BufferConsumed)
+                        impactRuntime.playerImpactSendWouldBlock += count;
+                    else playerImpactSendFailed += count;
+                }
+            }
+            else
+            {
+                sent = BroadcastWorldPacket(packet);
+                if (!sent) impactRuntime.playerImpactSendNotConnected += count;
+            }
+            if (sent)
+            {
+                playerImpactSent += count;
+                playerImpactPackets++;
+                impactRuntime.playerImpactBytes += packet.Length;
+            }
+            playerImpactSendTicks += System.Diagnostics.Stopwatch.GetTimestamp() - started;
+        }
+
+        uint PlayerImpactAudioRuntime.IPlayback.NowMillis
+        {
+            get { return (uint)(Time.unscaledTime * 1000f); }
+        }
+
+        bool PlayerImpactAudioRuntime.IPlayback.Play(PlayerImpactAudioRecord entry)
+        {
+            GameObject emitter = PlayerImpactNextEmitter();
+            if (emitter == null)
+            {
+                impactRuntime.playerImpactEmitterPoolExhausted++;
+                return false;
+            }
+            string eventName = PlayerImpactAudioWire.BuildEventName(entry.token);
+            if (string.IsNullOrEmpty(eventName)) return false;
+            emitter.transform.position = new Vector3(entry.x, entry.y, entry.z);
+            try
+            {
+                if (AkSoundEngine.SetObjectPosition(emitter, entry.x, entry.y, entry.y,
+                    0f, 0f, 1f, 0f, 1f, 0f) != AKRESULT.AK_Success) return false;
+                playerImpactNativePlaybackDepth++;
+                try { AkSoundEngine.PostEvent(eventName, emitter); }
+                finally { playerImpactNativePlaybackDepth--; }
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private GameObject PlayerImpactNextEmitter()
+        {
+            if (!impactRuntime.playerImpactEmittersAttempted)
+            {
+                impactRuntime.playerImpactEmittersAttempted = true;
+                for (int i = 0; i < playerImpactEmitters.Length; i++) PlayerImpactEnsureEmitter(i);
+            }
+            int index = impactRuntime.playerImpactEmitterCursor;
+            impactRuntime.playerImpactEmitterCursor = (impactRuntime.playerImpactEmitterCursor + 1) % playerImpactEmitters.Length;
+            if (playerImpactEmitters[index] == null) PlayerImpactEnsureEmitter(index);
+            return playerImpactEmitters[index];
+        }
+
+        private void PlayerImpactEnsureEmitter(int index)
+        {
+            if (playerImpactEmitters[index] != null) return;
+            try
+            {
+                GameObject emitter = new GameObject("EtgmImpactAudio_" + index);
+                if (AkSoundEngine.RegisterGameObj(emitter) != AKRESULT.AK_Success)
+                {
+                    impactRuntime.playerImpactEmitterPoolExhausted++;
+                    UnityEngine.Object.Destroy(emitter);
+                    return;
+                }
+                emitter.AddComponent<OwnedAudioEmitter>();
+                playerImpactEmitters[index] = emitter;
+            }
+            catch (Exception)
+            {
+                impactRuntime.playerImpactEmitterPoolExhausted++;
+            }
+        }
+
+        partial void MarkOwnedAudioEmitterRegistered(GameObject target, bool value)
+        {
+            OwnedAudioEmitter.MarkRegistered(target, value);
+        }
+
+        // 固定周期诊断行（T-6 analyze 按字段名读）。
+        private void PlayerImpactTickDiagnostics()
+        {
+            if (!verboseLogs) return;
+            float now = Time.unscaledTime;
+            if (impactRuntime.playerImpactDiagnosticAt >= 0f && now - impactRuntime.playerImpactDiagnosticAt < PlayerImpactDiagnosticSeconds) return;
+            impactRuntime.playerImpactDiagnosticAt = now;
+            LogBoth("[impact-audio] captured=" + playerImpactCaptured
+                + " sent=" + playerImpactSent
+                + " recv=" + playerImpactRecv
+                + " played=" + playerImpactPlayed
+                + " bytes=" + impactRuntime.playerImpactBytes
+                + " packets=" + playerImpactPackets
+                + " queueFull=" + playerImpactSendQueueFull
+                + " stale=" + (playerImpactSendStale + playerImpactRecvStale)
+                + " capacity=" + impactRuntime.playerImpactRecvCapacity
+                + " dup=" + playerImpactRecvDup
+                + " outOfOrder=" + playerImpactRecvOutOfOrder
+                + " oldBinding=" + playerImpactRecvOldBinding
+                + " ownSlot=" + playerImpactRecvOwnSlot
+                + " nameRejected=" + playerImpactNameRejected
+                + " ownerRejected=" + playerImpactOwnerRejected
+                + " originRejects=" + playerImpactOriginRejects
+                + " streamEvicted=" + playerImpactStreamEvicted
+                + " ordinalExhausted=" + playerImpactOrdinalExhausted
+                + " captureFailures=" + playerImpactCaptureFailures
+                + " captureTicks=" + playerImpactCaptureTicks
+                + " sendTicks=" + playerImpactSendTicks
+                + " playTicks=" + impactRuntime.playerImpactPlayTicks
+                + " frameDrops=" + impactRuntime.playerImpactFrameDrops
+                + " pumpOverflow=" + pumpOverflow
+                + " notConnected=" + impactRuntime.playerImpactSendNotConnected
+                + " wouldBlock=" + impactRuntime.playerImpactSendWouldBlock
+                + " sendFailed=" + playerImpactSendFailed
+                + " emitterPoolExhausted=" + impactRuntime.playerImpactEmitterPoolExhausted
+                + " playFailures=" + impactRuntime.playerImpactPlayFailures);
         }
     }
 }

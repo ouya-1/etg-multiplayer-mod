@@ -8,6 +8,291 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // [BEAM-HOLD-OWNER]
+        internal sealed class EnemyBeamSlot
+        {
+            public bool hasTip;
+            public Vector2 tip;
+            public float angle;
+            public uint tipId;
+            public GameObject go;
+            public BasicBeamController beam;
+            public int createdFrame = -1;
+        }
+
+        internal sealed class EnemyBeamHold
+        {
+            public int enemyId;
+            public AIActor actor;
+            public AIBeamShooter[] shooters = new AIBeamShooter[EtgMultiplayer.EnemyBeamHoldController.EnemyBeamHoldMaxViews];
+            public EnemyBeamSlot[] slots = new EnemyBeamSlot[EtgMultiplayer.EnemyBeamHoldController.EnemyBeamHoldMaxViews];
+            public Projectile beamPrefab;
+            public float firingTime;
+            public long firingTimeTicks;     // #286 r4 R2/R9: one conversion at arm, ticks everywhere
+            public float tailPadSeconds;
+            public long tailPadTicks;
+            public int defaultTemplate;
+            public List<int> acceptedTemplates = new List<int>();
+            public int epoch;
+            public bool armed;
+            public bool authorityObserved;
+            // #286 r4 W0: every F4 window endpoint lives in the UTC wall-clock domain
+            // (DateTime.UtcNow.Ticks), the same clock as A's holdFirstUtcTicks and the
+            // [beamhold] utc= tokens.  The r3 float fields were BraveTime scaled seconds.
+            public long armUtc;
+            public float scaledAtArm;
+            public float realtimeAtArm;      // #286 r4 R12: monotonic step check cross-reference
+            public long windowStartUtc;
+            public long windowEndUtc;
+            public long hardEndUtc;
+            public bool hasLastTip;
+            public long lastTipUtc;
+            public bool lastTipSeen;
+            public long lastEndUtc;          // #286 r4 R24: set on every End path (0 = never)
+            public int tips;
+            public int assigns;
+            public int created;
+            public int createdSlots;
+            public int ceased;
+            public int forced;
+            public int live;
+            public int maxLive;
+            public int litFrames;
+            public int aimLogs;
+            public int skipLogs;
+            public int rejectLogs;
+            public int slotCoverage;
+            public bool[] slotEverUsed = new bool[EtgMultiplayer.EnemyBeamHoldController.EnemyBeamHoldMaxViews];
+            public int rejOwner;
+            public int rejKind;
+            public int rejTemplate;
+            public int rejVelocity;
+            public int rejDistance;
+        }
+
+        private readonly Dictionary<int, EnemyBeamHold> enemyBeamHolds = new Dictionary<int, EnemyBeamHold>();
+
+        internal sealed class EnemyBeamHoldTailState
+        {
+            internal readonly List<int> enemyBeamHoldExpired = new List<int>();
+            internal float enemyBeamHoldEnrollTimer;
+            internal int enemyBeamHoldLogLines;
+            internal bool enemyBeamHoldLogTruncated;
+            internal int enemyBeamHoldInstantiateFail;
+            internal int enemyBeamHoldSkipTotal;
+        }
+
+        private readonly EnemyBeamHoldTailState enemyBeamHoldTailState = new EnemyBeamHoldTailState();
+        // [/BEAM-HOLD-OWNER]
+
+        private static bool SampleEnemyBeamHoldActive(EnemyState state)
+        {
+            return EtgMultiplayer.EnemyBeamHoldController.SampleEnemyBeamHoldActive(state.guid, state.actor, ref state.hostBeamHoldShooters);
+        }
+
+        private void TickEnemyBeamHolds(float dt) { EtgMultiplayer.EnemyBeamHoldController.TickEnemyBeamHolds(this, dt); }
+        private void NoteRemoteProjectile(NetworkProjectile state, Projectile prefab) { EtgMultiplayer.EnemyBeamHoldController.NoteRemoteProjectile(this, state, prefab); }
+        private void ClearEnemyBeamHolds() { EtgMultiplayer.EnemyBeamHoldController.ClearEnemyBeamHolds(this); }
+
+        internal bool BeamHoldClient { get { return IsClient; } }
+        internal long BeamHoldUtc { get { return DateTime.UtcNow.Ticks; } }
+        internal Dictionary<int, EnemyBeamHold> BeamHolds { get { return enemyBeamHolds; } }
+        internal EnemyBeamHoldTailState BeamHoldTail { get { return enemyBeamHoldTailState; } }
+        internal bool HasBeamHoldEnemy(int id) { return enemyStates.ContainsKey(id); }
+        internal bool FreshBeamHold(int id)
+        {
+            EnemyState state;
+            return enemyStates.TryGetValue(id, out state) && state.beamHoldActive
+                && Time.unscaledTime - state.lastPacket < EnemySnapshotTimeout;
+        }
+        internal void BeamHoldLog(string line) { LogBoth(line); }
+
+        // [BEAM-HOLD-ENROLL]
+        internal void TryEnrollEnemyBeamHolds()
+        {
+            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+            {
+                EnemyState state = pair.Value;
+                if (state == null || state.actor == null) continue;
+                if (!string.Equals(state.guid, EtgMultiplayer.EnemyBeamHoldController.EnemyBeamHoldGuid, StringComparison.Ordinal)) continue;
+                if (enemyBeamHolds.ContainsKey(pair.Key)) continue;
+                EtgMultiplayer.EnemyBeamHoldController.TryEnrollEnemyBeamHold(this, pair.Key, state.actor);
+            }
+        }
+        // [/BEAM-HOLD-ENROLL]
+
+        // The transport keeps the concrete pending type; the flow owns its identity and queue order.
+        internal sealed class PendingReflectionLeaseQuery
+        {
+            internal NetworkProjectile world;
+            internal Projectile projectile;
+            internal ProjectileReflectionMessageDelivery channel;
+            internal ProjectileReflectionLeaseLookup query;
+            internal float queuedAt;
+            internal ulong epoch, birth;
+        }
+
+        internal long reflectionLeaseQueries, reflectionLeaseReplies, reflectionLeaseRejected, reflectionLeaseExpired;
+        internal bool reflectionLeasePrefetch = true;
+
+        private const float ReflectionLeaseQueryInterval = EtgMultiplayer.ReflectionLeaseDiscoveryFlow.ReflectionLeaseQueryInterval;
+        private const float ReflectionLeaseQueryTimeout = EtgMultiplayer.ReflectionLeaseDiscoveryFlow.ReflectionLeaseQueryTimeout;
+        private const float ReflectionLeaseDemandSeconds = EtgMultiplayer.ReflectionLeaseDiscoveryFlow.ReflectionLeaseDemandSeconds;
+
+        private bool deferTier0LeaseFlush;
+        private readonly TierZeroProjectileLeaseFlushCore tier0LeaseFlush = new TierZeroProjectileLeaseFlushCore();
+
+        private sealed class TierZeroProjectileLeaseFlushCore
+        {
+            internal readonly EtgMultiplayer.ReflectionLeaseDiscoveryFlow discovery = new EtgMultiplayer.ReflectionLeaseDiscoveryFlow();
+            private ReflectionTransportPeer pendingTier0LeaseFlush;
+
+            internal bool TryDeferQueuedPeer(ReflectionTransportPeer peer, bool inBirthBatch)
+            {
+                if (!inBirthBatch) return false;
+                pendingTier0LeaseFlush = peer;
+                return true;
+            }
+
+            internal ReflectionTransportPeer CaptureAfterCommit() { return pendingTier0LeaseFlush; }
+
+            internal void LeaveBirthBatch(bool nested)
+            {
+                if (!nested) pendingTier0LeaseFlush = null;
+            }
+        }
+
+        private EtgMultiplayer.ReflectionLeaseDiscoveryFlow ReflectionLeases { get { return tier0LeaseFlush.discovery; } }
+        internal bool LeaseDiscoveryClient { get { return IsClient; } }
+        internal object LeaseDiscoveryLifetime { get { return projectileReflectionLifetime; } }
+        internal System.Collections.Generic.Dictionary<uint, NetworkProjectile> LeaseRemoteProjectiles
+        { get { return projectilesState.remoteProjectiles; } }
+
+        internal bool TryGetLeaseProjectileId(Projectile projectile, out uint id)
+        { return projectilesState.remoteProjectileIds.TryGetValue(projectile, out id); }
+
+        internal bool LeasePeerCurrent(EtgMultiplayer.ReflectionTransportFlow.PeerState peer)
+        { return ReflectionTransportPeerCurrent((ReflectionTransportPeer)peer); }
+
+        internal bool IsManualLeasePeer(EtgMultiplayer.ReflectionTransportFlow.PeerState peer)
+        {
+            ReflectionTransportPeer current;
+            return reflectionTransportPeers.TryGetValue(manualPeer, out current) && ReferenceEquals(peer, current);
+        }
+
+        internal static System.Collections.Generic.Dictionary<uint, PendingReflectionLeaseQuery> LeaseQueriesFor(
+            EtgMultiplayer.ReflectionTransportFlow.PeerState peer)
+        { return ((ReflectionTransportPeer)peer).leaseQueries; }
+
+        internal bool ReadLeaseObjectIdentity(NetworkProjectile state, Projectile projectile)
+        {
+            NetworkProjectile current;
+            uint id;
+            return IsClient && state != null && !state.reflectionLeaseRetired
+                && projectile != null && !NativeReflectionQuarantined(projectile)
+                && ReferenceEquals(state.projectile, projectile) && !projectilesState.removedProjectileIds.Contains(state.id)
+                && projectilesState.remoteProjectiles.TryGetValue(state.id, out current) && ReferenceEquals(current, state)
+                && projectilesState.remoteProjectileIds.TryGetValue(projectile, out id) && id == state.id;
+        }
+
+        internal ProjectileReflectionMessage ReadHostProjectileReflectionLease(ProjectileReflectionLeaseLookup query,
+            ProjectileReflectionDeliveryRoute route)
+        {
+            if (query == null || query.Status != ProjectileReflectionLeaseStatus.Query || route == null
+                || IsClient || !hosting || !sessionStarted || route.Local.Slot != 0
+                || route.WireSession != wireSessionId || route.Branch != CurrentBranchId()
+                || route.AuthorityIncarnation != EnsureLocalIncarnation() || route.Floor != hostFloorCounter
+                || route.Local.ConnectionGeneration != LocalOriginBinding()) return null;
+            ProjectileReflectionLeaseStatus status = ProjectileReflectionLeaseStatus.Unavailable;
+            ProjectileReflectionLease lease = default(ProjectileReflectionLease);
+            ProjectileReflectionParticipant holder = default(ProjectileReflectionParticipant);
+            NetworkProjectile world;
+            if (projectilesState.hostProjectiles.TryGetValue(query.ProjectileId, out world) && world.projectile != null
+                && world.projectile.enabled && world.projectile.specRigidbody != null
+                && world.projectile.specRigidbody.enabled && !NativeReflectionQuarantined(world.projectile))
+            {
+                HostProjectileReflection entry;
+                // A lookup never retires a stale native object or captures a new world projectile.
+                bool existing = hostProjectileReflections.TryGetValue(world.projectile, out entry);
+                if (!existing) entry = EnsureHostProjectileReflection(world.projectile);
+                if (HostReflectionCurrent(entry) && entry.id == query.ProjectileId)
+                {
+                    status = ProjectileReflectionLeaseStatus.Busy;
+                    if (entry.authority.Phase == ProjectileReflectionPhase.Stable
+                        && entry.endpoint.ExecutionState != TxnState.Executing && entry.endpoint.CanSimulate
+                        && entry.pendingCaller == null)
+                    {
+                        status = ProjectileReflectionLeaseStatus.Available;
+                        lease = entry.authority.CurrentLease;
+                        holder = entry.authority.Holder;
+                    }
+                }
+            }
+            return ProjectileReflectionMessageCodec.CreateLeaseReply(query, status, lease, holder);
+        }
+
+        private void TryEnqueueImmediateTier0LeaseQuery(NetworkProjectile state)
+        {
+            ReflectionTransportPeer peer;
+            if (!IsClient || !reflectionTransportPeers.TryGetValue(manualPeer, out peer)
+                || !ReflectionLeases.QueueImmediate(this, peer, state, UnityEngine.Time.unscaledTime)) return;
+            if (!tier0LeaseFlush.TryDeferQueuedPeer(peer, deferTier0LeaseFlush))
+                FlushReflectionTransportBatch(peer.handle, 4); // May retire the peer or reenter.
+        }
+        private bool ReflectionLeaseObjectCurrent(NetworkProjectile state, Projectile projectile)
+        { return ReflectionLeases.ReflectionLeaseObjectCurrent(this, state, projectile); }
+
+        private bool TryGetProjectileReflectionLease(ReflectionTransportPeer peer, NetworkProjectile state,
+            out ProjectileReflectionLeaseLookup lookup)
+        { return ReflectionLeases.TryGetProjectileReflectionLease(this, peer, state, out lookup); }
+
+        partial void ReleaseLeaseChannel(ReflectionTransportPeer peer, ProjectileReflectionMessageDelivery channel)
+        { ReflectionLeases.ReleaseLeaseChannel(peer, channel); }
+
+        partial void ReleaseLeaseLifetime(object lifetime)
+        { ReflectionLeases.ReleaseLeaseLifetime(lifetime); }
+
+        partial void MarkLeaseTopologyDirty(uint id, Projectile projectile)
+        { ReflectionLeases.MarkLeaseTopologyDirty(id, projectile); }
+
+        private void RetireProjectileReflectionLease(Projectile projectile)
+        { ReflectionLeases.RetireProjectileReflectionLease(this, projectile); }
+
+        partial void CaptureLeaseBirth(NativeReflectionSpawn spawn)
+        {
+            if (!IsClient || ReferenceEquals(spawn.projectile, null)) return;
+            spawn.remoteReplica = spawningRemoteProjectileReplica > 0;
+            ReflectionLeases.CaptureLeaseBirth(this, spawn.projectile, ref spawn.leaseNode, ref spawn.leaseId,
+                ref spawn.leaseWorld, ref spawn.previousLease);
+        }
+
+        partial void InvalidateLeaseBirth(Projectile projectile, NativeReflectionSpawn birth)
+        {
+            if (birth == null) ReflectionLeases.InvalidateLeaseBirth(this, projectile, false);
+            else ReflectionLeases.InvalidateLeaseBirth(this, projectile, true, birth.leaseNode, birth.leaseId,
+                birth.leaseWorld, birth.previousLease, birth.remoteReplica);
+        }
+
+        private void NoteProjectileReflectionLeaseDemand(uint id, Projectile projectile)
+        { ReflectionLeases.NoteProjectileReflectionLeaseDemand(this, id, projectile); }
+
+        partial void LeaseReplicaMaterialized(NetworkProjectile state)
+        { ReflectionLeases.LeaseReplicaMaterialized(state); }
+
+        partial void LeaseSnapshotChanged(NetworkProjectile state, ProjectileReflectionMessageDelivery channel)
+        { ReflectionLeases.LeaseSnapshotChanged(this, state, channel); }
+
+        private void SetReflectionLeasePrefetch(bool value) { reflectionLeasePrefetch = value; }
+
+        private void QueueProjectileReflectionLeaseQueries(ReflectionTransportPeer peer, float now)
+        { ReflectionLeases.QueueProjectileReflectionLeaseQueries(this, peer, now); }
+
+        private bool ApplyProjectileReflectionLeaseReply(ReflectionTransportPeer peer, ProjectileReflectionLeaseLookup reply)
+        { return ReflectionLeases.ApplyProjectileReflectionLeaseReply(this, peer, reply); }
+
+        private bool HandleProjectileReflectionLeaseLookup(ReflectionTransportPeer peer, ProjectileReflectionMessage message)
+        { return ReflectionLeases.HandleProjectileReflectionLeaseLookup(this, peer, message); }
+
         // 无主 bank（陷阱/建筑类炮塔）的那一支：主机登记并广播，客户端按上面的 fail-open 规则
         // 抑制本端那一份。两条路都不引入新消息，也不改 `Revision`。
         // `lotjBank=true` ⇒ 调用方（`EnemyBankProjectileCreated` 的短路）已用 `IsLotJBank` 判过

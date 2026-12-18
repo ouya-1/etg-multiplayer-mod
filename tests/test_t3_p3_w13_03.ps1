@@ -23,19 +23,32 @@ $domain = (Read-Root $domainPath).Members[0]
 $only = One $domain.Members 'impact domain type'
 if ($domain.Name.ToString() -cne 'EtgMultiplayer' -or $only.Identifier.ValueText -cne 'PlayerImpactAudioRuntime' -or
     $only.Modifiers.ToString() -cne 'internal static') { throw 'Impact runtime must be a standalone internal static type' }
-$t = Plugin 'src/Networking/EtgMultiplayerAuthoredAudioTransport.cs'
-$port = One ($t.BaseList.Types.Where({$_.Type.ToString() -ceq 'PlayerImpactAudioRuntime.IPlayback'})) 'production playback port'
+$t = Plugin 'src/Presentation/EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs'
+$port = One ($t.BaseList.Types.Where({$_.Type.ToString() -ceq 'global::EtgMultiplayer.PlayerImpactAudioRuntime.IPlayback'})) 'production playback port'
+$split = One ($t.Members.Where({
+    $_.Kind().ToString() -ceq 'FieldDeclaration' -and
+    $_.Declaration.Variables[0].Identifier.ValueText -ceq 'PlayerImpactDiagnosticSeconds'
+})) 'relocated impact adapter boundary'
 $adapter = ($t.Members.Where({
+    if ($_.SpanStart -lt $split.SpanStart) { return $false }
     if ($_.Kind().ToString() -ceq 'FieldDeclaration') {
         $_.Declaration.Variables[0].Identifier.ValueText -cmatch '^(impactRuntime|[pP]layerImpact)'
-    } else { $_.Identifier.ValueText -cmatch '^(TickPlayerImpact|HandlePlayerImpact|PlayerImpact|MarkOwnedAudioEmitterRegistered$)' -or
+    } else { $_.Identifier.ValueText -cmatch '^(TickPlayerImpact|HandlePlayerImpact|PlayerImpact)' -or
         ($_.ExplicitInterfaceSpecifier -and $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'PlayerImpactAudioRuntime.IPlayback') }
 } ) | ForEach-Object { $_.ToFullString() }) -join [Environment]::NewLine
-$c = Plugin 'src/Presentation/EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs'
-$capture = ($c.Members.Where({ $_.Kind().ToString() -cin 'ClassDeclaration','StructDeclaration','FieldDeclaration' -or
-    $_.Identifier.ValueText -cin 'PlayerImpactTickCapture','PlayerImpactClearCaptureState','PlayerImpactRefreshOrigin' } ) | ForEach-Object { $_.ToFullString() }) -join [Environment]::NewLine
-$mark = One ((Plugin 'src/Presentation/EtgMultiplayerAuthoredAudioPlayback.cs').Members.Where({
+$captureEnd = One ($t.Members.Where({
+    $_.Kind().ToString() -ceq 'FieldDeclaration' -and
+    $_.Declaration.Variables[0].Identifier.ValueText -ceq 'AuthoredAudioPeerLimit'
+})) 'capture-only section boundary'
+$capture = ($t.Members.Where({
+    $_.SpanStart -lt $captureEnd.SpanStart -and
+    ($_.Kind().ToString() -cin 'ClassDeclaration','StructDeclaration','FieldDeclaration' -or
+    $_.Identifier.ValueText -cin 'PlayerImpactTickCapture','PlayerImpactClearCaptureState','PlayerImpactRefreshOrigin')
+}) | ForEach-Object { $_.ToFullString() }) -join [Environment]::NewLine
+$mark = One ($t.Members.Where({
     $_.Identifier.ValueText -ceq 'MarkOwnedAudioEmitterRegistered' })) 'marker declaration'
+$markDecl = One ((Plugin 'src/Presentation/EtgMultiplayerAuthoredAudioCapture.cs').Members.Where({
+    $_.Identifier.ValueText -ceq 'MarkOwnedAudioEmitterRegistered' -and !$_.Body })) 'marker partial declaration'
 $oldFixture = Read-Root 'tests/PlayerImpactAudioTests.cs'
 $unity = One ($oldFixture.Members.Where({$_.Name -and $_.Name.ToString() -ceq 'UnityEngine'})) 'Unity stubs'
 $akResult = One ($oldFixture.Members.Where({$_.Identifier.ValueText -ceq 'AKRESULT'})) 'AKResult stub'
@@ -55,6 +68,7 @@ namespace EtgMultiplayer {
     static class WireProtocol { $revision }
     public partial class EtgMultiplayerPlugin : $port {
         $maxPeers
+        $markDecl
         $mark
         $capture
         $adapter

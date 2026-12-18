@@ -60,11 +60,13 @@ if ($Baseline) {
         $type[0].Modifiers.ToString() -cne 'internal static') { throw 'Expected standalone SendCoalesceFlow' }
     $live = $send.Members[0].ToString()
     $livePlugin = One $nowBridge.Members[0] EtgMultiplayerPlugin
-    if ($livePlugin.BaseList.ToString() -cne ': SendCoalesceFlow.IPort') { throw 'Unbound send port' }
-    $stubBase = $livePlugin.BaseList.ToString()
-    # Include every adapter and forwarding member, exactly as compiled, not a substitute IPort.
+    $sendBinding = @($livePlugin.BaseList.Types | Where-Object { $_.Type.ToString() -ceq 'SendCoalesceFlow.IPort' })
+    if ($sendBinding.Count -ne 1) { throw 'Unbound send port' }
+    $stubBase = ': ' + $sendBinding[0].ToString()
+    # Project the full send adapter block; the same partial now also hosts receive adapters.
+    $sendState = One $livePlugin sendFlow
     $old = @((One $oldBridge.Members[0] EtgMultiplayerPlugin).Members | ForEach-Object ToString)
-    $projection = @($livePlugin.Members | Where-Object { $_.ToString() -cnotin $old } | ForEach-Object ToString)
+    $projection = @($livePlugin.Members | Where-Object { $_.SpanStart -ge $sendState.SpanStart -and $_.ToString() -cnotin $old } | ForEach-Object ToString)
     $prefix = 'sendFlow.'
 }
 $transport = (Unit 'Networking/EtgMultiplayerTransport.cs').Members[0]
@@ -72,9 +74,14 @@ $steam = (Unit 'Networking/EtgMultiplayerSteamLobby.cs').Members[0]
 $wire = (Unit 'Networking/EtgMultiplayerProtocol.cs').Members[0]
 $heartbeat = One (Unit 'Session/EtgMultiplayerModNetworkHeartbeat.cs').Members[0] EtgMultiplayerPlugin
 $peer = One $heartbeat Peer
-$pump = One (Unit 'Networking/EtgMultiplayerModReceivePump.cs').Members[0] EtgMultiplayerPlugin
+$pumpUnit = (Unit 'Networking/EtgMultiplayerModReceivePump.cs').Members[0]
+$pump = if ($Baseline) { One $pumpUnit EtgMultiplayerPlugin } else { One $pumpUnit DatagramReceiveFlow }
 $op = @($pump.Members | Where-Object { $_.Identifier.ValueText -ceq 'InnerTypeOf' })
 if ($op.Count -ne 2) { throw 'Expected both InnerTypeOf overloads' }
+$receiveProjection = if (!$Baseline) {
+    $receiveOpcode = One $livePlugin ReceiveOpcode
+    'internal sealed class DatagramReceiveFlow {' + (($op | ForEach-Object ToString) -join [char]10) + '}'
+}
 $code = @(
     'using System; using System.Net; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices; using UnityEngine;'
     'using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;'
@@ -90,12 +97,23 @@ $code = @(
     foreach ($n in 'SteamTransportPolicy','SteamReliability') { (One $steam $n).ToString() }
     foreach ($n in 'WireProtocol','WireEnvelope','EnvelopeCodec') { (One $wire $n).ToString() }
     'public sealed class ReceivedPacket {}'
+    $receiveProjection
     "public partial class EtgMultiplayerPlugin $stubBase {"
     $projection
     (One $heartbeat PeerSendable).ToString()
     (One $heartbeat TransportReady).ToString()
     (One $heartbeat IsClient).ToString()
-    ($op | ForEach-Object ToString)
+    if ($Baseline) {
+        $op | ForEach-Object ToString
+    } else {
+        $forwarders = @($livePlugin.Members | Where-Object { $_.Identifier.ValueText -ceq 'InnerTypeOf' })
+        if ($forwarders.Count -ne 2) { throw 'Expected both InnerTypeOf forwarding overloads' }
+        $forwarders | ForEach-Object ToString
+        'internal static class ReceiveOpcode {'
+        (One $receiveOpcode MsgWorldEnvelope).ToString()
+        (One $receiveOpcode WorldEnvelopeSize).ToString()
+        '}'
+    }
     'internal sealed class Peer {'
     foreach ($n in 'handle','assignedSlot','lastRx','lastTxAt','datagramsSentTo','stablePoof','untoleratedDrops','transportRecoveryPending') {
         (One $peer $n).ToString()

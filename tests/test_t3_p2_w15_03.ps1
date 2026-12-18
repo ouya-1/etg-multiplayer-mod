@@ -3,6 +3,7 @@ Set-StrictMode -Version Latest
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
 $src = Join-Path $root 'src'
 $pump = Join-Path $src 'Networking/EtgMultiplayerModReceivePump.cs'
+$hostPath = Join-Path $src 'Networking/EtgMultiplayerChallengeRoomTransport.cs'
 $session = Join-Path $src 'Session/EtgMultiplayerSession.cs'
 $profiler = Join-Path $src 'Diagnostics/EtgMultiplayerProfiler.cs'
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
@@ -25,7 +26,7 @@ function Audit([string]$code, [bool]$canOwn) {
             }
             $n = $n.Parent
         }
-        if (!$canOwn -or !$n -or $n.Identifier.ValueText -cne 'PendingDatagramDelayCore' -or $n.Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin') {
+        if (!$canOwn -or !$n -or $n.Identifier.ValueText -cne 'PendingDatagramDelayCore' -or $n.Parent.Identifier.ValueText -cne 'DatagramReceiveFlow') {
             throw 'external field reference'
         }
         if ($token.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax]) {
@@ -69,12 +70,13 @@ function Slot($method, [string]$pattern) {
     $found[0]
 }
 $p = Tree ([IO.File]::ReadAllText($pump))
+$adapter = Tree ([IO.File]::ReadAllText($hostPath))
 $s = Tree ([IO.File]::ReadAllText($session))
 $prof = Tree ([IO.File]::ReadAllText($profiler))
 $core = @($p.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'PendingDatagramDelayCore' })
 if ($core.Count -ne 1) { throw 'missing core' }
 $core = $core[0].ToString()
-$fieldDecls = @($p.DescendantNodes() | Where-Object {
+$fieldDecls = @((@($p.DescendantNodes()) + @($adapter.DescendantNodes())) | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
     $_.Declaration.Variables[0].Identifier.ValueText -cin @('pendingDatagramDelay','currentDatagramQueueDelay')
 })
@@ -82,8 +84,8 @@ if ($fieldDecls.Count -ne 2) { throw 'wrong owner fields' }
 $owner = ($fieldDecls | ForEach-Object ToString) -join [Environment]::NewLine
 $im = Method $p 'HandleImmediateDatagram'
 $di = Slot $im '^pendingDatagramDelay\.RecordImmediate\('
-if ($di -ge (Slot $im '^HandlePacket\(')) { throw 'immediate measurement after dispatch' }
-$immediate = $im.Body.Statements[$di].ToString()
+if ($di -ge (Slot $im '^p\.HandlePacket\(')) { throw 'immediate measurement after dispatch' }
+$immediate = $im.Body.Statements[$di].ToString().Replace('p.ProfileSeconds','ProfileSeconds').Replace('p.Ticks','profileClock.ElapsedTicks')
 $d = Method $p 'DrainDeferredDatagram'
 $order = @(
     Slot $d '^if \(received\.Owner'
@@ -91,16 +93,20 @@ $order = @(
     Slot $d '^if \(received\.connectionToken'
     Slot $d '^long bufferedStart'
     Slot $d '^pendingDatagramDelay\.RecordDeferred\('
-    Slot $d '^HandlePacket\('
+    Slot $d '^p\.HandlePacket\('
 )
 for ($i=1; $i -lt $order.Count; $i++) { if ($order[$i-1] -ge $order[$i]) { throw 'deferred gate/clock/record/dispatch order' } }
-$deferred = ($order[0..4] | ForEach-Object { $d.Body.Statements[$_].ToString() }) -join [Environment]::NewLine
+$deferred = (($order[0..4] | ForEach-Object { $d.Body.Statements[$_].ToString() }) -join [Environment]::NewLine).
+    Replace('AuthorizeReceivedDatagram(p, received)','AuthorizeReceivedDatagram(received)').
+    Replace('p.Sockets','steamSocketsTransport').Replace('p.Ticks','profileClock.ElapsedTicks').Replace('p.ProfileSeconds','ProfileSeconds')
 $r = Method $s 'HandlePacketRange'
 if ((Slot $r '^pendingDatagramDelay\.BeginPacket\(out currentDatagramQueueDelay\);$') -ne 0) { throw 'must consume before every early return' }
 $invalid = Slot $r '^if \(wireData == null'
 $range = (0..$invalid | ForEach-Object { $r.Body.Statements[$_].ToString() }) -join [Environment]::NewLine
 $seconds = (Method $prof 'ProfileSeconds').ToString()
-$arrival = (Method $p 'SampleArrivalTime').ToString()
+$arrivalAdapter = (Method $adapter 'SampleArrivalTime').ToString()
+if ($arrivalAdapter -notmatch 'return receiveFlow\.SampleArrivalTime\(currentDatagramQueueDelay\);') { throw 'arrival adapter changed' }
+$arrival = (Method $p 'SampleArrivalTime').ToString().Replace('(double currentDatagramQueueDelay)','()')
 
 # Only project the reviewed, side-effect-free timing/guard statements. All inputs are in memory.
 $projection = @"

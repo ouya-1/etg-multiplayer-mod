@@ -17,18 +17,19 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class W1702Audit {
     const string F="localMidRunGhostWaiting", O="midRunGhostWait", C="MidRunGhostWaitFlagCore", P="EtgMultiplayerPlugin";
-    const string Mid="Session/EtgMultiplayerMidRunJoin.cs", Life="Session/EtgMultiplayerLifecycle.cs", Rec="Session/EtgMultiplayerRecoveryCompletion.cs";
+    const string Mid="Session/EtgMultiplayerMidRunJoin.cs", Host="Gameplay/ItemsAndOther/Coop/EtgMultiplayerGhostEquipment.cs", Flow="MidRunJoinFlow", Life="Session/EtgMultiplayerLifecycle.cs", Rec="Session/EtgMultiplayerRecoveryCompletion.cs";
     static readonly CSharpParseOptions Options=new CSharpParseOptions(LanguageVersion.CSharp5);
     static readonly Dictionary<string,MethodDeclarationSyntax> methods=new Dictionary<string,MethodDeclarationSyntax>();
     static readonly List<FieldDeclarationSyntax> constants=new List<FieldDeclarationSyntax>();
-    static ClassDeclarationSyntax core;
+    static ClassDeclarationSyntax core, adapter;
+    static StructDeclarationSyntax port;
     static FieldDeclarationSyntax owner;
     static PropertyDeclarationSyntax facade;
     static int slots, uses;
     static string Flat(SyntaxNode n){return string.Concat(n.DescendantTokens().Select(t=>t.Text));}
     static void Check(bool ok,string why){if(!ok) throw new Exception(why);}
     static bool InCore(TypeDeclarationSyntax t,string file) {
-        return file==Mid && t!=null && t.Identifier.ValueText==C && t.Parent is ClassDeclarationSyntax && ((ClassDeclarationSyntax)t.Parent).Identifier.ValueText==P;
+        return file==Mid && t!=null && t.Identifier.ValueText==Flow && t.Parent is NamespaceDeclarationSyntax && ((NamespaceDeclarationSyntax)t.Parent).Name.ToString()=="EtgMultiplayer";
     }
     // Only the storage itself is a write target, not a read inside an index/receiver.
     static bool Slot(ExpressionSyntax e,SyntaxToken tok) {
@@ -47,12 +48,14 @@ public static class W1702Audit {
             if(tok.ValueText==O) {
                 if(n is VariableDeclaratorSyntax) {
                     var f=n.Ancestors().OfType<FieldDeclarationSyntax>().Single();
-                    Check(file==Mid && t.Identifier.ValueText==P && owner==null && Flat(f)=="privatereadonly"+C+O+"=new"+C+"();","owner binding "+loc);
+                    Check(file==Host && t.Identifier.ValueText==P && owner==null && Flat(f)=="privatereadonly"+C+O+"=new"+C+"();","owner binding "+loc);
                     owner=f;
                 } else {
                     var mem=n.Parent as MemberAccessExpressionSyntax;
                     Check(mem!=null && mem.Expression==n,"owner escapes "+loc);
-                    Check(file==Mid || file==Life || file==Rec,"unexpected owner caller "+loc);
+                    Check(file==Life || file==Rec || (file==Host && (Flat(mem)=="midRunGhostWait.Waiting" || Flat(mem)=="midRunGhostWait.Flow")),"unexpected owner caller "+loc);
+                    if(file==Host && Flat(mem)=="midRunGhostWait.Flow")
+                        Check(Flat(mem.Ancestors().OfType<PropertyDeclarationSyntax>().Single())=="privateEtgMultiplayer.MidRunJoinFlowMidRunJoin{get{returnmidRunGhostWait.Flow;}}","wrong flow bridge "+loc);
                     uses++;
                 }
                 continue;
@@ -71,7 +74,7 @@ public static class W1702Audit {
             }
             if(n is PropertyDeclarationSyntax) {
                 var prop=(PropertyDeclarationSyntax)n;
-                Check(file==Mid && t.Identifier.ValueText==P && facade==null && Flat(prop)=="privatebool"+F+"{get{return"+O+".Waiting;}}","facade "+loc);
+                Check(file==Host && t.Identifier.ValueText==P && facade==null && Flat(prop)=="privatebool"+F+"{get{return"+O+".Waiting;}}","facade "+loc);
                 facade=prop; continue;
             }
             if(!InCore(t,file)) {
@@ -83,9 +86,13 @@ public static class W1702Audit {
                 }
             }
         }
-        if(file!=Mid && file!=Life && file!=Rec) return;
+        if(file!=Mid && file!=Host && file!=Life && file!=Rec) return;
         var problem=tree.GetDiagnostics().FirstOrDefault(d=>d.Severity==DiagnosticSeverity.Error); Check(problem==null,"product parse "+problem);
         if(file==Mid) core=root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c=>InCore(c,file));
+        if(file==Host) {
+            adapter=root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText==C && ((ClassDeclarationSyntax)c.Parent).Identifier.ValueText==P);
+            port=adapter.Parent.ChildNodes().OfType<StructDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="MidRunJoinPort");
+        }
         if(file==Life) constants.AddRange(root.DescendantNodes().OfType<FieldDeclarationSyntax>()
             .Where(f=>f.Modifiers.Any(SyntaxKind.ConstKeyword) && f.Declaration.Variables.Any(v=>new[]{"LifeReasonMidRunWait","LifePhaseReviveCommitted","LifePhaseRecovering","LifePhaseAlive"}.Contains(v.Identifier.ValueText))));
         foreach(var m in root.DescendantNodes().OfType<MethodDeclarationSyntax>()) {
@@ -105,11 +112,26 @@ public static class W1702Audit {
         return string.Join("\n",selected.Select(s=>s.ToString()));
     }
     public static string Project() {
-        Check(core!=null && core.Modifiers.ToString()=="private sealed" && slots==1 && owner!=null && facade!=null && uses==8,"ownership surface/call count");
-        Check(core.Members.OfType<FieldDeclarationSyntax>().Count()==1 && core.Members.OfType<PropertyDeclarationSyntax>().Single().Type.ToString()=="bool"
-          && core.Members.OfType<MethodDeclarationSyntax>().All(m=>m.ReturnType.ToString()=="void"&&!m.Modifiers.Any(SyntaxKind.StaticKeyword)&&m.ParameterList.Parameters.All(p=>p.Modifiers.Count==0)),"mutable return/storage");
-        var enter=Branch("ApplyHostDirectedGhostWait","!localDowned&&life.downed&&life.reason==LifeReasonMidRunWait&&life.anchorFloor==myFloor");
-        var leave=Branch("ApplyHostDirectedGhostWait","localDowned&&(localMidRunGhostWaiting||life.reason==LifeReasonMidRunWait)&&!life.downed&&life.reviveFloor==myFloor&&(life.phase==LifePhaseReviveCommitted||life.phase==LifePhaseRecovering||life.phase==LifePhaseAlive)");
+        Check(core!=null && core.Modifiers.ToString()=="internal sealed" && slots==1 && owner!=null && facade!=null && uses==6,"ownership surface/call count");
+        Check(adapter!=null && adapter.Modifiers.ToString()=="private sealed"
+          && Flat(adapter.Members.OfType<FieldDeclarationSyntax>().Single())=="internalreadonlyEtgMultiplayer.MidRunJoinFlowFlow=newEtgMultiplayer.MidRunJoinFlow();"
+          && Flat(adapter.Members.OfType<PropertyDeclarationSyntax>().Single())=="internalboolWaiting{get{returnFlow.Waiting;}}"
+          && adapter.Members.OfType<MethodDeclarationSyntax>().Count()==4
+          && adapter.Members.OfType<MethodDeclarationSyntax>().All(m=>m.ReturnType.ToString()=="void"&&!m.Modifiers.Any(SyntaxKind.StaticKeyword)&&m.ParameterList.Parameters.All(p=>p.Modifiers.Count==0)),"mutable return/storage");
+        var bridges=port.Members.Select(Flat).ToArray();
+        Check(bridges.Contains("internalboolLocalDowned{get{returnowner.localDowned;}}")
+          && bridges.Contains("internalintLocalFloor{get{returnowner.myFloor;}}")
+          && bridges.Contains("internalvoidSampleGhostSpeed(PlayerControllerplayer){owner.localRecoveryVitals.SampleGhostSpeed(player);}")
+          && bridges.Contains("internalvoidRestoreCoopPlayer(boolheal){owner.RestoreCoopPlayer(heal);}")
+          && bridges.Contains("internalvoidSetLocalAliveAndClearRecoveryStart(){owner.SetLocalAliveAndClearRecoveryStart();}")
+          && new[]{"LifeReasonMidRunWait","LifePhaseReviveCommitted","LifePhaseRecovering","LifePhaseAlive"}.All(n=>bridges.Contains("internalconstbyte"+n+"=EtgMultiplayerPlugin."+n+";")),"wrong host port bindings");
+        var wait=core.Members.OfType<PropertyDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="Waiting");
+        Check(Flat(wait)=="internalboolWaiting{get{returnlocalMidRunGhostWaiting;}}","wrong flow read");
+        var state=core.Members.OfType<FieldDeclarationSyntax>().Single(f=>f.Declaration.Variables.Any(v=>v.Identifier.ValueText==F));
+        var transitions=core.Members.OfType<MethodDeclarationSyntax>().Where(m=>new[]{"BeginHostDirectedWait","EndWait","PublishDownedRecovery","ResetJoinState"}.Contains(m.Identifier.ValueText)).ToArray();
+        Check(transitions.Length==4 && transitions.All(m=>m.ReturnType.ToString()=="void"&&!m.Modifiers.Any(SyntaxKind.StaticKeyword)&&m.ParameterList.Parameters.All(p=>p.Modifiers.Count==0)),"mutable flow return/storage");
+        var enter=Branch("ApplyHostDirectedGhostWait","!port.LocalDowned&&life.downed&&life.reason==Port.LifeReasonMidRunWait&&life.anchorFloor==port.LocalFloor");
+        var leave=Branch("ApplyHostDirectedGhostWait","port.LocalDowned&&(localMidRunGhostWaiting||life.reason==Port.LifeReasonMidRunWait)&&!life.downed&&life.reviveFloor==port.LocalFloor&&(life.phase==Port.LifePhaseReviveCommitted||life.phase==Port.LifePhaseRecovering||life.phase==Port.LifePhaseAlive)");
         var floor=Branch("PrepareCoopFloorLoad",F);
         var cleanup=floor.Ancestors().OfType<InvocationExpressionSyntax>().First();
         Check(Flat(cleanup.Expression)=="RunCleanupStepIsolated" && cleanup.ArgumentList.Arguments[1].ToString()=="\"RestoreFloorPlayer\"","floor cleanup scope");
@@ -117,14 +139,19 @@ public static class W1702Audit {
         Check(skipFloor.SpanStart<floor.SpanStart && Flat(skipFloor.Statement)=="return;","absent floor must not clear wait");
         var recovery=Branch("PublishClientRecoveryCompletion","completion.nextDowned");
         var reset=methods["ResetMidRunJoinState"];
-        Check(reset.ParameterList.Parameters.Single().Default.Value.ToString()=="false","reset default");
+        var preserve=reset.ParameterList.Parameters.Last();
+        Check(preserve.Default.Value.ToString()=="false","reset default");
         Check(constants.Count==4,"production phase and reason constants");
-        return string.Join("\n",constants.Select(f=>f.ToString()))+"\n"+core+"\n"+owner+"\n"+facade+"\nvoid Enter(CoopLife life){if("+enter.Condition+"){"+
-            Pick((BlockSyntax)enter.Statement,"localRecoveryVitals.SampleGhostSpeed(","midRunGhostWait.BeginHostDirectedWait(","midRunJoinWarpIntent.RetirePending(")+"}}\n"+
-            "void Exit(CoopLife life){if("+leave.Condition+"){"+Pick((BlockSyntax)leave.Statement,"RestoreCoopPlayer(","if(!localDowned)")+"}}\n"+
+        var flow="internal sealed class MidRunJoinFlow{"+state+"\n"+wait+"\n"+string.Join("\n",transitions.Select(m=>m.ToString())).Replace("Port.","")+"}";
+        Func<string,string> bind=s=>s.Replace("port.LocalDowned","localDowned").Replace("port.LocalFloor","myFloor").Replace("Port.","")
+            .Replace("port.SampleGhostSpeed(","localRecoveryVitals.SampleGhostSpeed(").Replace("port.","")
+            .Replace("BeginHostDirectedWait();","midRunGhostWait.BeginHostDirectedWait();").Replace("EndWait();","midRunGhostWait.EndWait();");
+        return string.Join("\n",constants.Select(f=>f.ToString()))+"\n"+flow+"\n"+adapter.ToString().Replace("EtgMultiplayer.","")+"\n"+owner+"\n"+facade+"\nvoid Enter(CoopLife life){if("+bind(enter.Condition.ToString())+"){"+
+            bind(Pick((BlockSyntax)enter.Statement,"port.SampleGhostSpeed(","BeginHostDirectedWait(","midRunJoinWarpIntent.RetirePending("))+"}}\n"+
+            "void Exit(CoopLife life){if("+bind(leave.Condition.ToString())+"){"+bind(Pick((BlockSyntax)leave.Statement,"port.RestoreCoopPlayer(","if(!port.LocalDowned)")).Replace("LocalSlot","mySlot").Replace("Deaths","localVitals.deaths").Replace("LocalFloor","myFloor")+"}}\n"+
             "void Floor(int? nextFloor){"+skipFloor+"\n"+floor+"}\n"+
             "void ResetSession(){"+Pick(methods["ResetCoopSession"].Body,"SetLocalDowned(","SetLocalAliveAndClearRecoveryStart(","midRunGhostWait.EndWait(")+"}\n"+
-            "void ResetJoin"+reset.ParameterList+"{"+Pick(reset.Body,"midRunGhostWait.ResetJoinState(")+"}\n"+
+            "void ResetJoin("+preserve+"){midRunGhostWait."+Pick(reset.Body,"ResetJoinState(")+"}\n"+
             "void Publish(Completion completion){if("+recovery.Condition+"){"+Pick((BlockSyntax)recovery.Statement,"localRecoveryVitals.RestoreGhostSpeed(","midRunGhostWait.PublishDownedRecovery(","coopProtection.PublishDownedRecovery(")+"}else{"+
             Pick((BlockSyntax)recovery.Else.Statement,"midRunGhostWait.EndWait(","coopProtection.ClearIdentity(")+"}}\n";
     }
@@ -147,13 +174,13 @@ if($neg -ne 4){throw "negative controls $neg/4"}
 $fixture=@'
 using System;
 public class W1702Spec {
-    class CoopLife { public bool downed; public int reason,anchorFloor,reviveFloor,phase; public float ghostSpeed; }
+    class CoopLife { public bool downed; public byte reason; public int anchorFloor,reviveFloor,phase; public float ghostSpeed; }
     class Completion { public bool nextDowned; public CoopLife lifeBefore; public Handshake handshake=new Handshake(); public object player; public int playerId; public bool nextCoopDamage,nextCoopCollisions; public Color nextCoopColor; }
     struct Color {}
     class Handshake { public int floor; }
     class Vitals { public int deaths; }
     readonly Vitals localVitals=new Vitals(); int mySlot=1, myFloor=3;
-    bool localDowned, remainDown, throwRestore; float localGhostSpeed; object player;
+    bool localDowned, remainDown, throwRestore; float localGhostSpeed; class Player { public int CenterPosition; } Player player=new Player();
     string events=""; readonly Spy midRunJoinWarpIntent,coopProtection,localRecoveryVitals;
     class Spy {
         readonly W1702Spec p; public Spy(W1702Spec p){this.p=p;}
@@ -180,7 +207,7 @@ public class W1702Spec {
         var life=new CoopLife{downed=true,reason=9,anchorFloor=3,reviveFloor=3};
         for(int mask=0;mask<16;mask++) {
             var p=new W1702Spec(); p.localDowned=(mask&1)!=0; life.downed=(mask&2)==0;
-            life.reason=(mask&4)==0?9:1; life.anchorFloor=(mask&8)==0?3:4;
+            life.reason=(byte)((mask&4)==0?9:1); life.anchorFloor=(mask&8)==0?3:4;
             p.Enter(life); p.Expect(mask==0,mask==0?"speed0;warp1;":"");
         }
         life.downed=true;life.reason=9;life.anchorFloor=3;
@@ -191,7 +218,7 @@ public class W1702Spec {
             var p=new W1702Spec();bool waiting=(variant&1)!=0;
             if(waiting)p.midRunGhostWait.BeginHostDirectedWait();
             p.localDowned=(variant&2)!=0; p.remainDown=(variant&4)!=0;
-            var l=new CoopLife{downed=(variant&8)!=0,reason=(variant&32)!=0?LifeReasonMidRunWait:1,reviveFloor=(variant&16)!=0?4:3,phase=phase};
+            var l=new CoopLife{downed=(variant&8)!=0,reason=(byte)((variant&32)!=0?LifeReasonMidRunWait:1),reviveFloor=(variant&16)!=0?4:3,phase=phase};
             bool eligible=p.localDowned&&(waiting||l.reason==LifeReasonMidRunWait)&&!l.downed&&l.reviveFloor==3&&(phase==LifePhaseAlive||phase==LifePhaseReviveCommitted||phase==LifePhaseRecovering);
             p.Exit(l);string trace=eligible?(waiting?"noheal1;":"noheal0;")+(p.remainDown?"":"alive0;"):"";
             p.Expect(waiting&&(!eligible||p.remainDown),trace);
@@ -205,7 +232,7 @@ public class W1702Spec {
         e.midRunGhostWait.BeginHostDirectedWait();e.ResetSession();e.Expect(false,"down1;alive1;");
         for(int mask=0;mask<32;mask++){
             var p=new W1702Spec(); bool prior=(mask&16)!=0;if(prior)p.midRunGhostWait.BeginHostDirectedWait();
-            var c=new Completion{nextDowned=(mask&1)!=0,lifeBefore=new CoopLife{downed=(mask&2)!=0,reason=(mask&4)!=0?9:1,anchorFloor=(mask&8)!=0?3:4}};
+            var c=new Completion{nextDowned=(mask&1)!=0,lifeBefore=new CoopLife{downed=(mask&2)!=0,reason=(byte)((mask&4)!=0?9:1),anchorFloor=(mask&8)!=0?3:4}};
             c.handshake.floor=3;if(!c.nextDowned)c.lifeBefore=null;
             bool take=(mask&15)==15;p.Publish(c);p.Expect(take,c.nextDowned?("recoverySpeed"+(prior?"1;":"0;")+"publish"+(take?"1;":"0;")):"identity0;");
         }

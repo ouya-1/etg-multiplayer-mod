@@ -1016,5 +1016,327 @@ namespace EtgMultiplayer
         [ThreadStatic] private static GunVfxSpawnScope gunVfxSpawnScope;
         private const byte LifeOrbSoulStateBit = 0x40;
         private const ushort LifeOrbGunId = 595;
+
+        // Existing native callbacks retain their plugin signatures and typed PlayerShot handles.
+        // Preserve allocation order: pool, live index, then this plugin's production buffers and capture gate.
+        private const int PlayerShotProductionCapacity = EtgMultiplayer.PlayerShotProductionFlow.PlayerShotProductionCapacity;
+        private const int PlayerShotLocalCapacity = EtgMultiplayer.PlayerShotProductionFlow.PlayerShotLocalCapacity;
+        private const int PlayerShotCaptureBudget = EtgMultiplayer.PlayerShotProductionFlow.PlayerShotCaptureBudget;
+        private const int PlayerShotProductionScanBudget = EtgMultiplayer.PlayerShotProductionFlow.PlayerShotProductionScanBudget;
+        private const int PlayerShotSendBudget = EtgMultiplayer.PlayerShotProductionFlow.PlayerShotSendBudget;
+        private const int PlayerShotProductionBatchCapacity = EtgMultiplayer.PlayerShotProductionFlow.PlayerShotProductionBatchCapacity;
+        private const float PlayerShotQueuedPoseLifetime = EtgMultiplayer.PlayerShotProductionFlow.PlayerShotQueuedPoseLifetime;
+        private const float PlayerShotRenewAge = EtgMultiplayer.PlayerShotProductionFlow.PlayerShotRenewAge;
+        private const float PlayerShotEndRepeatWindow = EtgMultiplayer.PlayerShotProductionFlow.PlayerShotEndRepeatWindow;
+        private const int PlayerShotEndBatchLimit = EtgMultiplayer.PlayerShotProductionFlow.PlayerShotEndBatchLimit;
+        private readonly PlayerShotProductionEntry.Pool productionPool = new PlayerShotProductionEntry.Pool();
+        private int[] playerShotRelayCounts { get { return ShotProduction.playerShotRelayCounts; } }
+        private EtgMultiplayer.PlayerShotProductionFlow.Entry playerShotProductionHead { get { return ShotProduction.playerShotProductionHead; } }
+        private PlayerShotProductionContext playerShotProductionContext { get { return ShotProduction.playerShotProductionContext; } }
+        private PlayerShotProductionTarget[] playerShotAcceptedRecipients { get { return ShotProduction.playerShotAcceptedRecipients; } }
+        // These two original fields are observed by name as an IDictionary and an Int64.
+        // They remain the single live index and expiry counter, not diagnostic copies.
+        private readonly System.Collections.Generic.Dictionary<ulong, PlayerShotProductionEntry> playerShotProduction =
+            new System.Collections.Generic.Dictionary<ulong, PlayerShotProductionEntry>(PlayerShotProductionCapacity);
+        private readonly EtgMultiplayer.PlayerShotProductionFlow shotCapture = new EtgMultiplayer.PlayerShotProductionFlow();
+        private EtgMultiplayer.PlayerShotProductionFlow ShotProduction { get { return shotCapture; } }
+        private long playerShotProductionExpired;
+        private long playerShotIdExhausted { get { return ShotProduction.playerShotIdExhausted; } }
+        private long playerShotProductionCapacityDrops { get { return ShotProduction.playerShotProductionCapacityDrops; } }
+        private long playerShotProductionInvalidFrames { get { return ShotProduction.playerShotProductionInvalidFrames; } }
+        private bool playerShotCaptureActive { get { return ShotProduction.playerShotCaptureActive; } }
+        private long playerShotProductionDeferred { get { return ShotProduction.playerShotProductionDeferred; } }
+        private long playerShotProductionRetired { get { return ShotProduction.playerShotProductionRetired; } }
+        private long playerShotProductionWouldBlock { get { return ShotProduction.playerShotProductionWouldBlock; } }
+        private long playerShotProductionSendFailures { get { return ShotProduction.playerShotProductionSendFailures; } }
+
+        internal sealed class PlayerShotProductionContext : EtgMultiplayer.PlayerShotProductionFlow.Context { }
+        internal sealed class PlayerShotRoute : EtgMultiplayer.PlayerShotProductionFlow.Route
+        {
+            internal PlayerShotRoute(Peer peer, Peer identity) : base(peer, identity) { }
+        }
+        internal sealed class PlayerShotProductionTarget : EtgMultiplayer.PlayerShotProductionFlow.Target
+        {
+            internal PlayerShotProductionTarget(PlayerShotRoute route) : base(route) { }
+        }
+        private sealed class PlayerShotProductionEntry : EtgMultiplayer.PlayerShotProductionFlow.Entry
+        {
+            internal new PlayerShot local { get { return (PlayerShot)Local.Identity; } }
+            internal new sealed class Pool : EtgMultiplayer.PlayerShotProductionFlow.Entry.Pool
+            {
+                internal new PlayerShotProductionEntry Reserve(ulong key, bool local)
+                {
+                    return (PlayerShotProductionEntry)base.Reserve(key, local);
+                }
+            }
+        }
+
+        internal struct PlayerShotProductionPort
+        {
+            private readonly EtgMultiplayerPlugin host;
+            internal PlayerShotProductionPort(EtgMultiplayerPlugin host) { this.host = host; }
+            internal static EtgMultiplayer.PlayerShotProductionFlow.Entry CreateEntry() { return new PlayerShotProductionEntry(); }
+
+            // One reference, no shadow shot or boxed fields. Native capture still receives that exact object.
+            internal struct LocalShot
+            {
+                private readonly PlayerShot value;
+                internal LocalShot(object shot) { value = (PlayerShot)shot; }
+                internal static LocalShot Create() { return new LocalShot(new PlayerShot { frame = new NetworkProjectile() }); }
+                internal void Reset() { ResetTeammateShot(value, null, 0, true); }
+                internal void Read() { ReadLocalPlayerShot(value); }
+                internal bool HasValue { get { return value != null; } }
+                internal object Identity { get { return value; } }
+                internal bool Same(LocalShot other) { return ReferenceEquals(value, other.value); }
+                internal NetworkProjectile frame { get { return value.frame; } }
+                internal PlayerShotOwnerLease ownerLease { get { return value.ownerLease; } }
+                internal ulong productionLease { get { return value.productionLease; } set { this.value.productionLease = value; } }
+                internal float replayUntil { set { this.value.replayUntil = value; } }
+                internal float height { get { return value.height; } }
+                internal Color32 color { get { return value.color; } }
+            }
+
+            internal struct LocalBatch
+            {
+                private readonly System.Collections.Generic.List<PlayerShot> shots;
+                internal LocalBatch(int capacity) { shots = new System.Collections.Generic.List<PlayerShot>(capacity); }
+                internal void Clear() { shots.Clear(); }
+                internal void Add(LocalShot shot) { shots.Add((PlayerShot)shot.Identity); }
+                internal byte[] Build(PlayerShotProductionPort port, uint millis, bool acceptsShell, byte[] packet)
+                {
+                    return port.host.BuildPlayerShotPacket(shots, 0, shots.Count, millis, acceptsShell, packet);
+                }
+            }
+
+            internal struct ModelAnchor
+            {
+                private LinearShotModel model;
+                internal void Seed(float at, float x, float y, float z, float vx, float vy) { model.Seed(at, x, y, z, vx, vy); }
+                internal float Deviation(float x, float y, float at) { return model.Deviation(x, y, at); }
+            }
+            internal static byte Decide(bool ended, bool sent, bool warmup, bool visual, bool angle, bool position, bool keepalive)
+            {
+                return (byte)DecidePlayerShotSend(new PlayerShotSendState {
+                    modelLive = true, ended = ended, birthSent = sent, warmupPending = warmup,
+                    appearanceChanged = visual, angleChanged = angle, deviationOverThreshold = position,
+                    keepaliveDue = keepalive, velocityChanged = false
+                });
+            }
+            internal const byte None = (byte)PlayerShotSendDecision.None, Warmup = (byte)PlayerShotSendDecision.Warmup,
+                Correction = (byte)PlayerShotSendDecision.Correction, Keepalive = (byte)PlayerShotSendDecision.Keepalive,
+                Full = (byte)PlayerShotSendDecision.Full;
+            internal const int MaxPeers = EtgMultiplayerPlugin.MaxPeers;
+            internal const int PlayerShotRecordSize = EtgMultiplayerPlugin.PlayerShotRecordSize;
+            internal const int PlayerShotHeaderSize = EtgMultiplayerPlugin.PlayerShotHeaderSize;
+            internal const int PlayerShotSourceOffset = EtgMultiplayerPlugin.PlayerShotSourceOffset;
+            internal const byte PlayerShotTerminalReplay = EtgMultiplayerPlugin.PlayerShotTerminalReplay;
+            internal const float PlayerShotReplayWindow = EtgMultiplayerPlugin.PlayerShotReplayWindow;
+            internal const float ProjectileSnapshotInterval = EtgMultiplayerPlugin.ProjectileSnapshotInterval;
+            internal const byte MsgPlayerShots = EtgMultiplayerPlugin.MsgPlayerShots;
+            internal const byte MsgPlayerShotEnds = EtgMultiplayerPlugin.MsgPlayerShotEnds;
+            internal const float PlayerShotModelKeepaliveSeconds = EtgMultiplayerPlugin.PlayerShotModelKeepaliveSeconds;
+            internal const float PlayerShotModelWarmupSeconds = EtgMultiplayerPlugin.PlayerShotModelWarmupSeconds;
+            internal const int PlayerShotModelWarmupCount = EtgMultiplayerPlugin.PlayerShotModelWarmupCount;
+            internal const float PlayerShotModelAngleThreshold = EtgMultiplayerPlugin.PlayerShotModelAngleThreshold;
+            internal const int PlayerShotModelMaxBounceReanchors = EtgMultiplayerPlugin.PlayerShotModelMaxBounceReanchors;
+            internal const float PlayerShotModelMinBounceReanchorInterval = EtgMultiplayerPlugin.PlayerShotModelMinBounceReanchorInterval;
+
+            internal bool Started { get { return host.sessionStarted; } }
+            internal bool GameOver { get { return host.gameOverRequested; } }
+            internal bool Settled { get { return host.settlementFinalized; } }
+            internal Guid Session { get { return host.wireSessionId; } }
+            internal Guid Participant { get { return host.participantId; } }
+            internal uint Epoch { get { return host.sessionEpoch; } }
+            internal object Lifetime { get { return host.playerShotLifetime; } }
+            internal bool IsClient { get { return host.IsClient; } }
+            internal bool Hosting { get { return host.hosting; } }
+            internal bool Blocked { get { return host.ClientRecoveryBlocked; } }
+            internal bool TransportReady { get { return host.TransportReady; } }
+            internal int MySlot { get { return host.mySlot; } }
+            internal int MyFloor { get { return host.myFloor; } }
+            internal int HostFloor { get { return host.hostFloorCounter; } }
+            internal PeerHandle ManualPeer { get { return host.manualPeer; } }
+            internal bool Verbose { get { return host.verboseLogs; } }
+            internal PlayerShotOwnerLease LocalOwner { get { return host.localPlayerShotOwner; } }
+            internal EtgMultiplayer.PlayerShotLifecycleCountersCore Lifecycle { get { return host.playerShotLifecycleCounters; } }
+            internal System.Collections.Generic.Dictionary<uint, float> PendingEnds { get { return host.pendingPlayerShotEnds; } }
+            internal int LocalCount { get { return host.localPlayerShots.Count; } }
+            internal int ReplayCount { get { return host.pendingPlayerShotReplays.Count; } }
+            internal EtgMultiplayer.PlayerShotProductionFlow.Entry.Pool Pool { get { return host.productionPool; } }
+            internal int EntryCount { get { return host.playerShotProduction.Count; } }
+            internal bool ContainsEntry(ulong key) { return host.playerShotProduction.ContainsKey(key); }
+            internal void AddEntry(ulong key, EtgMultiplayer.PlayerShotProductionFlow.Entry entry)
+            { host.playerShotProduction.Add(key, (PlayerShotProductionEntry)entry); }
+            internal void RemoveEntry(ulong key) { host.playerShotProduction.Remove(key); }
+            internal bool TryEntry(ulong key, out EtgMultiplayer.PlayerShotProductionFlow.Entry entry)
+            {
+                PlayerShotProductionEntry current;
+                bool found = host.playerShotProduction.TryGetValue(key, out current);
+                entry = current;
+                return found;
+            }
+            internal void NoteExpired() { ++host.playerShotProductionExpired; }
+            internal bool ContainsLocal(Projectile src) { return host.localPlayerShots.ContainsKey(src); }
+            internal void ClearLocal() { host.localPlayerShots.Clear(); }
+            internal void AddLocal(Projectile src, LocalShot shot) { host.localPlayerShots.Add(src, (PlayerShot)shot.Identity); }
+            internal void RemoveLocal(Projectile src) { host.localPlayerShots.Remove(src); }
+            internal bool TryLocal(Projectile src, out LocalShot shot)
+            {
+                PlayerShot current;
+                bool found = host.localPlayerShots.TryGetValue(src, out current);
+                shot = new LocalShot(current);
+                return found;
+            }
+            internal void ClearReplays() { host.pendingPlayerShotReplays.Clear(); }
+            internal void RemoveReplay(int at) { host.pendingPlayerShotReplays.RemoveAt(at); }
+            internal void AddReplay(LocalShot shot) { host.pendingPlayerShotReplays.Add((PlayerShot)shot.Identity); }
+            internal void SetReplay(int at, LocalShot shot) { host.pendingPlayerShotReplays[at] = (PlayerShot)shot.Identity; }
+
+            internal bool FindPeer(PeerHandle key, out Peer peer) { return host.peers.TryGetValue(key, out peer); }
+            internal bool FindRemote(int slot, out Peer peer) { return host.remotePlayers.TryGetValue(slot, out peer); }
+            internal uint LocalOriginBinding() { return host.LocalOriginBinding(); }
+            internal bool RemoteIdentityAdmitted(int slot, uint binding, Peer peer) { return host.RemoteIdentityAdmitted(slot, binding, peer); }
+            internal Peer PeerBySlot(int slot) { return host.FindPeerBySlot(slot); }
+            internal bool PrepareOwner() { return host.PrepareLocalPlayerShotOwner(); }
+            internal bool OwnerCurrent(PlayerShotOwnerLease owner) { return host.PlayerShotOwnerCurrent(owner); }
+            internal bool VitalsReady() { return host.LocalVitalsReady(); }
+            internal void Log(string msg) { host.LogBoth(msg); }
+            internal void Drop(string channel, string message) { host.ShotDropLog(channel, message); }
+            internal void Capture(Projectile src) { host.CaptureLocalPlayerShot(src); }
+            internal void Forget(Projectile src) { host.ForgetLocalPlayerShot(src); }
+            internal bool IsEnded(int slot, uint id) { return host.IsTeammateShotEnded(slot, id); }
+            internal bool WorldTracks(Projectile src)
+            {
+                return host.projectilesState.hostProjectileIds.ContainsKey(src) || host.projectilesState.remoteProjectileIds.ContainsKey(src);
+            }
+            internal void MarkRecovery(PeerHandle handle, Peer peer) { host.pendingTransportRecovery[handle] = peer; }
+            internal SendResult Send(byte[] bytes, PeerHandle peer) { return host.TrySendTo(bytes, peer); }
+            internal byte[] BuildHeader(byte type, int count, int size, uint millis, byte[] bytes)
+            { return host.BuildPlayerShotHeader(type, count, size, millis, bytes); }
+            internal byte[] BuildEnds(System.Collections.Generic.List<uint> ids, PlayerShotOwnerLease owner, byte[] bytes)
+            { return host.BuildPlayerShotEndsPacket(ids, owner, bytes); }
+            internal static void WriteHeader(byte[] bytes, byte type, int count, PlayerShotOwnerLease owner, uint sequence, uint millis)
+            { WritePlayerShotHeader(bytes, type, count, owner, sequence, millis); }
+            internal static tk2dBaseSprite Sprite(Projectile src) { return PlayerShotSprite(src); }
+            internal static uint SourceMillisNow() { return EtgMultiplayerPlugin.SourceMillisNow(); }
+            internal static ulong Key(int slot, uint id) { return PlayerShotKey(slot, id); }
+            internal static bool Finite(float value) { return IsFinite(value); }
+            internal static bool ModelLegacy { get { return PlayerShotModel.Legacy; } }
+            internal static bool ModelDiag { get { return PlayerShotModel.Diag; } }
+            internal Projectile ResolvePrefab(NetworkProjectile frame) { return host.ResolvePlayerShotPrefab(frame); }
+            internal bool ModelEligible(NetworkProjectile frame, Projectile prefab, Projectile src) { return host.PlayerShotModelEligible(frame, prefab, src); }
+            internal static bool HasBounce(Projectile src) { return PlayerShotHasBounceModifier(src); }
+            internal static float NonModelInterval(int count) { return PlayerShotNonModelInterval(count); }
+            internal static bool VelocityChanged(float vx, float vy, float ax, float ay) { return PlayerShotVelocityChanged(vx, vy, ax, ay); }
+            internal static float CorrectionThreshold(float speed) { return PlayerShotCorrectionThreshold(speed); }
+            internal static int ModelColorKey(Color32 color) { return PlayerShotModelColorKey(color); }
+            internal static float AngleDelta(float a, float b) { return PlayerShotAngleDelta(a, b); }
+            internal static bool AppearanceChanged(ushort id, byte flags, float x, float y, float height, int color,
+                ushort oldId, byte oldFlags, float oldX, float oldY, float oldHeight, int oldColor)
+            { return PlayerShotAppearanceChanged(id, flags, x, y, height, color, oldId, oldFlags, oldX, oldY, oldHeight, oldColor); }
+
+            internal void NoteEndsSent(long amount) { host.playerShotEndsSent += amount; }
+            internal void NoteModelEncodeTicks(long amount) { host.playerShotModelEncodeTicks += amount; }
+            internal void NoteFramesSent(long amount) { host.playerShotFramesSent += amount; }
+            internal void NoteReplayFramesSent(long amount) { host.playerShotReplayFramesSent += amount; }
+            internal void NoteModelIneligible(long amount) { host.playerShotModelIneligible += amount; }
+            internal void NoteModelBounceReanchors(long amount) { host.playerShotModelBounceReanchors += amount; }
+            internal void NoteModelBytesSent(long amount) { host.playerShotModelBytesSent += amount; }
+            internal void NoteModelFramesSent(long amount) { host.playerShotModelFramesSent += amount; }
+            internal void NoteModelCorrectionsVisual(long amount) { host.playerShotModelCorrectionsVisual += amount; }
+            internal void NoteModelCorrectionsAngle(long amount) { host.playerShotModelCorrectionsAngle += amount; }
+            internal void NoteModelCorrectionsPosition(long amount) { host.playerShotModelCorrectionsPosition += amount; }
+            internal void NoteModelScanTicks(long amount) { host.playerShotModelScanTicks += amount; }
+            internal void NoteModelDemotions(long amount) { host.playerShotModelDemotions += amount; }
+            internal void NoteModelCreated(long amount) { host.playerShotModelCreated += amount; }
+            internal void NoteModelWarmups(long amount) { host.playerShotModelWarmups += amount; }
+            internal void NoteModelKeepalives(long amount) { host.playerShotModelKeepalives += amount; }
+        }
+
+        private bool PlayerShotProductionContextCurrent(PlayerShotProductionContext context)
+        {
+            return ShotProduction.PlayerShotProductionContextCurrent(new PlayerShotProductionPort(this), context);
+        }
+
+        private void ClearPlayerShotProduction()
+        {
+            ShotProduction.ClearPlayerShotProduction(new PlayerShotProductionPort(this));
+        }
+
+        private bool PlayerShotTrackedByWorld(Projectile projectile)
+        {
+            return ShotProduction.PlayerShotTrackedByWorld(new PlayerShotProductionPort(this), projectile);
+        }
+
+        private bool BeginPlayerShotCapture(Projectile projectile, out PlayerShotProductionContext context)
+        {
+            return ShotProduction.BeginPlayerShotCapture(new PlayerShotProductionPort(this), projectile, out context);
+        }
+
+        private PlayerShotProductionTarget CapturePlayerShotTarget(Peer peer)
+        {
+            return ShotProduction.CapturePlayerShotTarget(new PlayerShotProductionPort(this), peer);
+        }
+
+        private PlayerShotProductionTarget AcceptedPlayerShotTarget(Peer peer)
+        {
+            return ShotProduction.AcceptedPlayerShotTarget(new PlayerShotProductionPort(this), peer);
+        }
+
+        private bool PlayerShotTargetIdentityCurrent(PlayerShotProductionTarget target)
+        {
+            return ShotProduction.PlayerShotTargetIdentityCurrent(new PlayerShotProductionPort(this), target);
+        }
+
+        private bool RegisterPlayerShotProduction(PlayerShotProductionEntry entry, PlayerShotProductionContext context)
+        {
+            return ShotProduction.RegisterPlayerShotProduction(new PlayerShotProductionPort(this), entry, context);
+        }
+
+        private bool PlayerShotProductionEntryCurrent(PlayerShotProductionEntry entry)
+        {
+            return ShotProduction.PlayerShotProductionEntryCurrent(new PlayerShotProductionPort(this), entry);
+        }
+
+        private void RemovePlayerShotProduction(PlayerShotProductionEntry.EntryTicket ticket)
+        {
+            ShotProduction.RemovePlayerShotProduction(new PlayerShotProductionPort(this), ticket);
+        }
+
+        private void EndPlayerShotProduction(PlayerShotProductionEntry.EntryTicket ticket, bool captureFinalPosition = false)
+        {
+            ShotProduction.EndPlayerShotProduction(new PlayerShotProductionPort(this), ticket, captureFinalPosition);
+        }
+
+        private void EnqueuePlayerShotRelay(byte[] packet, PlayerShotOwnerLease owner,
+            PlayerShotProductionTarget sourceIdentity, bool ending, PlayerShotProductionEntry.AdmittedRows acceptedRows)
+        {
+            ShotProduction.EnqueuePlayerShotRelay(new PlayerShotProductionPort(this), packet, owner, sourceIdentity, ending, acceptedRows);
+        }
+
+        private void RemoveLocalPlayerShotMapping(PlayerShotProductionEntry.EntryTicket ticket)
+        {
+            ShotProduction.RemoveLocalPlayerShotMapping(new PlayerShotProductionPort(this), ticket);
+        }
+
+        private void RetireLocalPlayerShotWithoutReplay(PlayerShotProductionEntry.EntryTicket ticket, float now)
+        {
+            ShotProduction.RetireLocalPlayerShotWithoutReplay(new PlayerShotProductionPort(this), ticket, now);
+        }
+
+        private static bool PlayerShotLocalFrameValid(PlayerShot shot)
+        {
+            return EtgMultiplayer.PlayerShotProductionFlow.PlayerShotLocalFrameValid(new PlayerShotProductionPort.LocalShot(shot));
+        }
+
+        private static bool SamePlayerShotTarget(PlayerShotProductionTarget first, PlayerShotProductionTarget second)
+        {
+            return EtgMultiplayer.PlayerShotProductionFlow.SamePlayerShotTarget(first, second);
+        }
+
+        private void TickPlayerShotProduction(float dt)
+        {
+            ShotProduction.TickPlayerShotProduction(new PlayerShotProductionPort(this), dt);
+        }
     }
 }

@@ -47,15 +47,20 @@ function Assert-Code($plugin, $method, [string[]]$expected) {
     }
 }
 
-$score = Read-SourceType Scoreboard
-Assert-Code $score '' @('MsgSettlement=0x54;', 'SettlementHeaderSize=92;',
+$score = Read-SourceType DeathSummaryRegistry
+$wire = Read-SourceType Scoreboard SettlementScoreboard
+Assert-Code $wire '' @('MsgSettlement=0x54;', 'SettlementHeaderSize=92;',
     'SettlementDifficultyPresetOffset=88;', 'SettlementDifficultyModesOffset=89;')
 Assert-Code $score FreezeSettlement @('GetLockedRunDifficultyRules()', 'FrozenDifficultyPresetId=rules.PresetId;',
     'FrozenDifficultyModesMask=DifficultySettlementFormat.PackModesMask(rules);')
-Assert-Code $score BuildSettlementPacket @('newbyte[SettlementHeaderSize+4*SettlementRecordSize]',
-    'packet[SettlementDifficultyPresetOffset]=FrozenDifficultyPresetId;',
-    'packet[SettlementDifficultyModesOffset]=FrozenDifficultyModesMask;',
-    'SettlementHeaderSize+slot*SettlementRecordSize')
+Assert-Code $score BuildSettlementPacket 'returnsettlementDisplay.BuildSettlementPacket(newSettlementWirePort(this));'
+$wirePort = $score.Members | Where-Object { $_.Identifier.ValueText -ceq 'SettlementWirePort' }
+Assert-Code $wirePort FrozenDifficultyPresetId 'returnowner.FrozenDifficultyPresetId;'
+Assert-Code $wirePort FrozenDifficultyModesMask 'returnowner.FrozenDifficultyModesMask;'
+Assert-Code $wire BuildSettlementPacket @('newbyte[SettlementHeaderSize+4*SettlementRecordSize]',
+    'packet[SettlementDifficultyPresetOffset]=host.FrozenDifficultyPresetId;',
+    'packet[SettlementDifficultyModesOffset]=host.FrozenDifficultyModesMask;',
+    'SettlementHeaderSize+slot*SettlementRecordSize', 'host.WriteSettlementRow(packet,offset,slot);')
 Assert-Code $score HandleSettlement @('preset=packet[SettlementDifficultyPresetOffset];',
     'modes=packet[SettlementDifficultyModesOffset];', 'packet[90]!=0', 'packet[91]!=0',
     'SettlementHeaderSize+i*SettlementRecordSize', 'FrozenDifficultyPresetId=preset;', 'FrozenDifficultyModesMask=modes;')
@@ -63,7 +68,8 @@ Assert-Code $score ResetSettlement @('FrozenDifficultyPresetId=0;', 'FrozenDiffi
 $badge = 'DifficultySettlementFormat.FormatSettlementBadge(FrozenDifficultyPresetId,FrozenDifficultyModesMask,UiLanguageIsChinese())'
 $teamType = Read-SourceType TeamSettlement TeamSettlementRenderer
 $port = $score.Members | Where-Object { $_.Identifier.ValueText -ceq 'TeamPage' }
-Assert-Code $score DrawTeamSettlement 'scoreboardState.teamRenderer.DrawTeamSettlement(newTeamPage(this,view));'
+Assert-Code $score DrawTeamSettlement 'settlementDisplay.DrawTeam(scoreboardState.teamRenderer,newTeamPage(this,view));'
+Assert-Code $wire DrawTeam 'renderer.DrawTeamSettlement(page);'
 Assert-Code $teamType DrawTeamSettlement 'view.DifficultyBadge()'
 Assert-Code $port DifficultyBadge 'DifficultySettlementFormat.FormatSettlementBadge(game.FrozenDifficultyPresetId,game.FrozenDifficultyModesMask,UiLanguageIsChinese())'
 Assert-Code (Read-SourceType DeathSummary) DrawDeathSummaryDifficulty $badge

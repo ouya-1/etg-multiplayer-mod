@@ -9,7 +9,7 @@ $entry = 'World/EtgMultiplayerRoomEntryScope.cs'
 $npc = 'World/EtgMultiplayerNpcCoopFixes.cs'
 $sites = @($rooms, $life, $entry, $npc, $owner, 'World/EtgMultiplayerMapTeleport.cs', 'World/EtgMultiplayerRoomAdmission.cs',
     'Session/EtgMultiplayerModSessionFloorBridge.cs', 'Gameplay/Combat/EtgMultiplayerGunSoulWorld.cs',
-    'Gameplay/Combat/EtgMultiplayerGunSoulResetOwnershipCore.cs',
+    'Gameplay/Combat/EtgMultiplayerGunSoulResetOwnershipCore.cs', 'Gameplay/Combat/EtgMultiplayerGunSoulReset.cs',
     'Gameplay/ItemsAndOther/Enemies/EtgMultiplayerGripMasterBanish.cs',
     'Gameplay/ItemsAndOther/Environment/EtgMultiplayerPressureDoorState.cs')
 $refs = @([Microsoft.CodeAnalysis.SyntaxTree].Assembly.Location, [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree].Assembly.Location,
@@ -154,7 +154,10 @@ function ApplyScope($file, $method, $receiver, $saved) {
 ApplyScope $rooms 'ClientRoomEnteredPostfix' 'plugin.networkRoomLedger' 'wasApplying'
 ApplyScope 'World/EtgMultiplayerRoomAdmission.cs' 'SealClientEnteredRoom' 'networkRoomLedger' 'wasApplying'
 Order 'Gameplay/Combat/EtgMultiplayerGunSoulWorld.cs' 'GunSoulResetRooms' @('GunSoulResetOwnershipCore.GunSoulResetRooms(room);')
-ApplyScope 'Gameplay/Combat/EtgMultiplayerGunSoulResetOwnershipCore.cs' 'GunSoulResetRooms' 'plugin.networkRoomLedger' 'previous'
+Order 'Gameplay/Combat/EtgMultiplayerGunSoulResetOwnershipCore.cs' 'GunSoulResetRooms' @(
+    'boolprevious=host.BeginRoomApply();try{', 'finally{host.RestoreRoomApply(previous);}')
+Order 'Gameplay/Combat/EtgMultiplayerGunSoulReset.cs' 'BeginRoomApply' @('{returnowner.networkRoomLedger.BeginApply();}')
+Order 'Gameplay/Combat/EtgMultiplayerGunSoulReset.cs' 'RestoreRoomApply' @('{owner.networkRoomLedger.RestoreApply(previous);}')
 ApplyScope 'Gameplay/ItemsAndOther/Enemies/EtgMultiplayerGripMasterBanish.cs' 'ObserveGripMasterRespawn' 'networkRoomLedger' 'wasApplying'
 ApplyScope $rooms 'TickNetworkRooms' 'networkRoomLedger' 'false'
 ApplyScope 'Session/EtgMultiplayerModSessionFloorBridge.cs' 'HandleRoomSeal' 'networkRoomLedger' 'false'

@@ -55,7 +55,7 @@ public static class W912LeaseAudit
         return root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "EtgMultiplayerPlugin");
     }
     public static int CoreWriteSites;
-    public static string[] Project(SyntaxNode discovery, SyntaxNode birth, SyntaxNode binding) {
+    public static string[] Project(SyntaxNode discovery, SyntaxNode birth, SyntaxNode binding, SyntaxNode transport) {
         var plugin = Plugin(discovery);
         var core = plugin.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == Core);
         var holder = FindField(plugin,"tier0LeaseFlush");
@@ -66,7 +66,9 @@ public static class W912LeaseAudit
             !field.Modifiers.Any(SyntaxKind.PrivateKeyword) || field.Modifiers.Any(SyntaxKind.StaticKeyword) ||
             field.Declaration.Type.ToString() != "ReflectionTransportPeer") throw new Exception("not a private per-plugin peer slot");
         // The returned peer identity is needed for post-batch revalidation. No collection or writable storage is exposed.
-        if (core.Members.Any(n => n != field && !(n is MethodDeclarationSyntax)) ||
+        var service = FindField(core,"discovery");
+        if (Flat(service) != "internalreadonlyEtgMultiplayer.ReflectionLeaseDiscoveryFlowdiscovery=newEtgMultiplayer.ReflectionLeaseDiscoveryFlow();" ||
+            core.Members.Any(n => n != field && n != service && !(n is MethodDeclarationSyntax)) ||
             core.Members.OfType<MethodDeclarationSyntax>().Any(m => m.Modifiers.Any(SyntaxKind.StaticKeyword) ||
                 m.ParameterList.Parameters.Any(p => p.Modifiers.Count != 0) ||
                 !new[]{"void","bool","ReflectionTransportPeer"}.Contains(m.ReturnType.ToString())))
@@ -88,31 +90,36 @@ public static class W912LeaseAudit
         if (cleanup == null || !cleanup.Block.Statements.Select(Flat).SequenceEqual(
             new[]{"owner.deferTier0LeaseFlush=nested;","owner.tier0LeaseFlush.LeaveBirthBatch(nested);"}))
             throw new Exception("finally must restore the nesting marker before ending the pending-peer scope");
-        var result = plugin.Members.OfType<EnumDeclarationSyntax>().Single(e => e.Identifier.ValueText == "LeaseCommit");
+        var result = transport.DescendantNodes().OfType<EnumDeclarationSyntax>().Single(e => e.Identifier.ValueText == "LeaseCommit");
         var hostProjection = host.WithMembers(SyntaxFactory.List(new MemberDeclarationSyntax[] {
             FindField(host,"owner"), host.Members.OfType<ConstructorDeclarationSyntax>().Single(),
             host.Members.OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == "State"), deferral }));
-        return new[]{String.Join("\n",new SyntaxNode[]{core,holder,FindField(plugin,"deferTier0LeaseFlush"),result,enqueue,hostProjection}.Select(n => n.ToString())),
+        var bridge=plugin.Members.OfType<PropertyDeclarationSyntax>().Single(p=>p.Identifier.ValueText=="ReflectionLeases");
+        return new[]{String.Join("\n",new SyntaxNode[]{core,holder,FindField(plugin,"deferTier0LeaseFlush"),result,enqueue,hostProjection,bridge}.Select(n => n.ToString()))
+            .Replace("EtgMultiplayer.ReflectionLeaseDiscoveryFlow","ReflectionLeaseDiscoveryFlow")
+            .Replace("UnityEngine.Time.unscaledTime","Time.unscaledTime"),
             alias.ToString(), commit.ToString()};
     }
 }
 '@
 
-$discoveryPath = Join-Path $src 'Gameplay/Combat/EtgMultiplayerProjectileReflectionLeaseDiscovery.cs'
+$discoveryPath = Join-Path $src 'Gameplay/Combat/EtgMultiplayerProjectileTrapBridge.cs'
+$transportPath = Join-Path $src 'Gameplay/Combat/EtgMultiplayerProjectileReflectionLeaseDiscovery.cs'
 $birthPath = Join-Path $src 'Gameplay/Combat/EtgMultiplayerProjectileBirthRuntime.cs'
 $bindingPath = Join-Path $src 'Gameplay/Combat/EtgMultiplayerEnemyProjectileSpeed.cs'
-$discovery = $birth = $binding = $null
+$discovery = $birth = $binding = $transport = $null
 foreach ($file in $files) {
     $tree = [W912LeaseAudit]::Parse([IO.File]::ReadAllText($file.FullName),$file.FullName)
     $isDiscovery = $file.FullName -eq [IO.Path]::GetFullPath($discoveryPath)
     $violation = [W912LeaseAudit]::Violation($tree,$isDiscovery)
     if ($violation) { throw $violation }
     if ($isDiscovery) { $discovery = $tree }
+    if ($file.FullName -eq [IO.Path]::GetFullPath($transportPath)) { $transport = $tree }
     if ($file.FullName -eq [IO.Path]::GetFullPath($birthPath)) { $birth = $tree }
     if ($file.FullName -eq [IO.Path]::GetFullPath($bindingPath)) { $binding = $tree }
 }
-if (!$discovery -or !$birth -or !$binding) { throw 'Missing lease, birth flow or host production input' }
-$members,$hostAlias,$flowCommit = [W912LeaseAudit]::Project($discovery,$birth,$binding)
+if (!$discovery -or !$birth -or !$binding -or !$transport) { throw 'Missing lease, birth flow or host production input' }
+$members,$hostAlias,$flowCommit = [W912LeaseAudit]::Project($discovery,$birth,$binding,$transport)
 
 $negative = 0
 function Reject([string]$code,[bool]$inOwnerFile,[string]$reason) {
@@ -162,6 +169,11 @@ internal static class ProjectileBirthGroupFlow {
 }
 public sealed class EtgMultiplayerPlugin {
 $members
+    sealed class ReflectionLeaseDiscoveryFlow {
+        internal bool QueueImmediate(EtgMultiplayerPlugin plugin,ReflectionTransportPeer peer,NetworkProjectile state,float now){
+            return plugin.TryCommitLeaseQuery(peer,state,now,null)==LeaseCommit.Queued;
+        }
+    }
     sealed class ReflectionTransportPeer { internal readonly int handle; internal ReflectionTransportPeer(int h){ handle=h; } }
     sealed class NetworkProjectile { internal LeaseCommit result; }
     static class Time { internal const float unscaledTime=23.5f; }

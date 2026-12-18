@@ -5,6 +5,13 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    using Port = EtgMultiplayerPlugin.MidRunJoinPort;
+    using CoopLife = EtgMultiplayerPlugin.MidRunLife;
+    using Peer = EtgMultiplayerPlugin.Peer;
+    using NetworkRoom = EtgMultiplayerPlugin.NetworkRoom;
+    using ClientGameplayReadiness = EtgMultiplayerPlugin.ClientGameplayReadiness;
+    using ReadinessBlockMask = EtgMultiplayerPlugin.ReadinessBlockMask;
+
     public struct MidRunCatchUpPackage
     {
         public int Guns;
@@ -65,109 +72,16 @@ namespace EtgMultiplayer
         }
     }
 
-    public partial class EtgMultiplayerPlugin
+    // Per-session readiness, ghost presentation and catch-up orchestration. The port borrows
+    // native/plugin-owned records only for the duration of the call.
+    internal sealed class MidRunJoinFlow
     {
-        // Supply the session domain with host-owned wire definitions and exact-array readers.
-        internal static class SessionPacketAccess
-        {
-            internal const byte MsgHeartbeat = EtgMultiplayerPlugin.MsgHeartbeat;
-            internal const byte MsgLeaveSession = EtgMultiplayerPlugin.MsgLeaveSession;
-            internal const byte MsgRestartFoyer = EtgMultiplayerPlugin.MsgRestartFoyer;
-            internal const byte MsgSlotAssign = EtgMultiplayerPlugin.MsgSlotAssign;
-            internal const byte MsgSessionStart = EtgMultiplayerPlugin.MsgSessionStart;
-            internal const byte MsgFloorSync = EtgMultiplayerPlugin.MsgFloorSync;
-            internal const byte MsgIdentity = EtgMultiplayerPlugin.MsgIdentity;
-            internal const byte MsgRoster = EtgMultiplayerPlugin.MsgRoster;
-            internal const byte MsgReject = EtgMultiplayerPlugin.MsgReject;
-            internal const byte MsgHello = EtgMultiplayerPlugin.MsgHello;
-            internal const byte MsgRecoveryHandshake = EtgMultiplayerPlugin.MsgRecoveryHandshake;
-            internal const byte MsgCheckpoint = EtgMultiplayerPlugin.MsgCheckpoint;
-            internal const byte MsgLobbyReady = EtgMultiplayerPlugin.MsgLobbyReady;
-            internal const byte MsgLobbyState = EtgMultiplayerPlugin.MsgLobbyState;
-            internal const byte MsgLobbyAck = EtgMultiplayerPlugin.MsgLobbyAck;
-            internal const byte MsgLobbyName = EtgMultiplayerPlugin.MsgLobbyName;
-            internal const byte MsgLobbyFoyerReady = EtgMultiplayerPlugin.MsgLobbyFoyerReady;
-            internal const byte MsgLobbyGameplayBegin = EtgMultiplayerPlugin.MsgLobbyGameplayBegin;
-            internal const byte MsgLobbyKick = EtgMultiplayerPlugin.MsgLobbyKick;
-            internal const byte MsgSettlement = EtgMultiplayerPlugin.MsgSettlement;
-            internal const byte MsgSettlementAck = EtgMultiplayerPlugin.MsgSettlementAck;
-            internal const byte MsgFinalStatsReady = EtgMultiplayerPlugin.MsgFinalStatsReady;
-            internal const byte MsgFoyerShortcutSync = EtgMultiplayerPlugin.MsgFoyerShortcutSync;
-            internal const byte RejectReasonRemoved = EtgMultiplayerPlugin.RejectReasonRemoved;
-            internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
-            internal const int RecoveryHandshakeSize = EtgMultiplayerPlugin.RecoveryHandshakeSize;
-            internal const int SettlementHeaderSize = EtgMultiplayerPlugin.SettlementHeaderSize;
-            internal const int SettlementRecordSize = EtgMultiplayerPlugin.SettlementRecordSize;
-            internal const int SettlementProtocolOffset = EtgMultiplayerPlugin.SettlementProtocolOffset;
-            internal const int SettlementAckSize = EtgMultiplayerPlugin.SettlementAckSize;
-
-            internal static byte[] Exact(byte[] data, int offset, int length)
-            {
-                return PacketInput.Exact(data, offset, length);
-            }
-
-            internal static bool Identity(byte[] packet)
-            {
-                return IsCompleteIdentityPacket(packet);
-            }
-
-            internal static bool Checkpoint(byte[] packet)
-            {
-                return IsCompleteCheckpointPacket(packet);
-            }
-
-            internal static Guid ReadParticipantId(byte[] data, int offset)
-            {
-                return EtgMultiplayerPlugin.ReadParticipantId(data, offset);
-            }
-        }
-
-        private enum ClientGameplayReadiness
-        {
-            Handshaking = 0,
-            LoadingFloor = 1,
-            RestoringState = 2,
-            GhostWait = 3,
-            Ready = 4
-        }
-
-        [Flags]
-        private enum ReadinessBlockMask
-        {
-            None = 0,
-            FloorMismatch = 1,
-            RecoveryPending = 2,
-            ExplicitFloorPending = 4,
-            WarpPending = 8
-        }
-
-        private const string MidRunHydrateInput = "etgm-midrun-hydrate";
-        // User-requested default: mid-run join enabled by default in host lobby.
+        internal const string MidRunHydrateInput = "etgm-midrun-hydrate";
+        // Mid-run join is enabled by default in the host lobby.
         private bool allowMidRunJoin = true;
         private int lastPublishedInRunPeerCount = -1;
         private bool lastPublishedMidRunJoinAllowed;
-        private sealed class MidRunGhostWaitFlagCore
-        {
-            private bool localMidRunGhostWaiting;
-            internal bool Waiting { get { return localMidRunGhostWaiting; } }
-
-            internal void BeginHostDirectedWait() { localMidRunGhostWaiting = true; }
-            internal void EndWait() { localMidRunGhostWaiting = false; }
-
-            internal void PublishDownedRecovery(CoopLife original, int floor)
-            {
-                localMidRunGhostWaiting = original.downed && original.reason == LifeReasonMidRunWait
-                    && original.anchorFloor == floor;
-            }
-
-            internal void ResetJoinState(bool preserveLocalGhostWait)
-            {
-                if (!preserveLocalGhostWait) EndWait();
-            }
-        }
-
-        private readonly MidRunGhostWaitFlagCore midRunGhostWait = new MidRunGhostWaitFlagCore();
-        private bool localMidRunGhostWaiting { get { return midRunGhostWait.Waiting; } }
+        private bool localMidRunGhostWaiting;
         private readonly MidRunJoinWarpIntentCore midRunJoinWarpIntent = new MidRunJoinWarpIntentCore();
         private ClientGameplayReadiness clientGameplayReadiness = ClientGameplayReadiness.Handshaking;
         private ReadinessBlockMask clientReadinessBlockMask = ReadinessBlockMask.None;
@@ -175,104 +89,123 @@ namespace EtgMultiplayer
         private PlayerController midRunHydrateLockedPlayer;
         private bool midRunHydrateInputHeld;
         private bool midRunHydrateSafeRoomReleased;
-        private readonly HashSet<Guid> hostCommittedRecoveryJournals = new HashSet<Guid>();
-        private readonly EtgMultiplayerMidRunCatchUpState midRunCatchUpState = new EtgMultiplayerMidRunCatchUpState();
+
+        private readonly Action clearLockedPlayerInput;
+        private static readonly Action clearPrimaryPlayerInput = ClearPrimaryPlayerInput;
+
+        internal MidRunJoinFlow() { clearLockedPlayerInput = ClearLockedPlayerInput; }
+        internal bool Waiting { get { return localMidRunGhostWaiting; } }
+        internal MidRunJoinWarpIntentCore WarpIntent { get { return midRunJoinWarpIntent; } }
+        internal ClientGameplayReadiness Readiness { get { return clientGameplayReadiness; } }
+        internal ReadinessBlockMask BlockMask { get { return clientReadinessBlockMask; } }
+        internal PlayerController LockedPlayer { get { return midRunHydrateLockedPlayer; } }
+        internal void BeginHostDirectedWait() { localMidRunGhostWaiting = true; }
+        internal void EndWait() { localMidRunGhostWaiting = false; }
+        internal void PublishDownedRecovery(bool downed, byte reason, int anchorFloor, int floor)
+        {
+            localMidRunGhostWaiting = downed && reason == Port.LifeReasonMidRunWait && anchorFloor == floor;
+        }
+        internal void ResetJoinState(bool preserveLocalGhostWait)
+        {
+            if (!preserveLocalGhostWait) EndWait();
+        }
+
+        private void ClearLockedPlayerInput()
+        {
+            if (midRunHydrateLockedPlayer != null)
+                midRunHydrateLockedPlayer.ClearInputOverride(MidRunHydrateInput);
+        }
+
+        private static void ClearPrimaryPlayerInput()
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm != null && gm.PrimaryPlayer != null)
+                gm.PrimaryPlayer.ClearInputOverride(MidRunHydrateInput);
+        }
 
         internal bool AllowMidRunJoin
         {
             get { return allowMidRunJoin; }
         }
 
-        internal bool MidRunJoinAllowedInCurrentScene()
+        internal bool MidRunJoinAllowedInCurrentScene(Port port)
         {
-            if (!allowMidRunJoin || !sessionStarted) return false;
-            if (hostCheckpointBarrier != null || hostContinuationPending) return false;
-            string scene = currentFloorDescriptor != null ? currentFloorDescriptor.scene : "";
-            bool isPast = !string.IsNullOrEmpty(scene) && IsPastScene(scene);
-            bool inArk = pastSceneArk != null;
-            bool punchoutActive = IsParallelPunchoutActive()
-                || (minigameAuthority != null && minigameAuthority.IsActive);
+            if (!allowMidRunJoin || !port.SessionStarted) return false;
+            if (port.CheckpointPending) return false;
+            string scene = port.CurrentFloor != null ? port.CurrentFloor.scene : "";
+            bool isPast = !string.IsNullOrEmpty(scene) && EtgMultiplayerPlugin.IsPastScene(scene);
+            bool inArk = port.InArk;
+            bool punchoutActive = port.PunchoutActive;
             return !MidRunJoinRules.IsForbiddenMidRunScene(scene, isPast, inArk,
-                hostEndingWatchdogActive, TimeTubeCreditsController.IsTimeTubing,
-                punchoutActive, hostFloorLoading, settlementPending, settlementFinalized);
+                port.Ending, TimeTubeCreditsController.IsTimeTubing,
+                punchoutActive, port.FloorLoading, port.SettlementPending, port.SettlementFinalized);
         }
 
-        private void ToggleAllowMidRunJoin()
+        internal void ToggleAllowMidRunJoin(Port port)
         {
-            bool preHostMenu = networkMenuView == NetworkMenuView.SteamCreate
-                || networkMenuView == NetworkMenuView.Choose;
-            if (IsClient || (!hosting && !SteamIsHostSide() && !preHostMenu)) return;
+            bool preHostMenu = port.PreHostMenu;
+            if (port.IsClient || (!port.Hosting && !port.SteamIsHostSide() && !preHostMenu)) return;
             allowMidRunJoin = !allowMidRunJoin;
-            LogBoth("MIDRUN-TOGGLE: allowMidRunJoin=" + (allowMidRunJoin ? "1" : "0"));
-            if (SteamHasLobby && SteamIsHostSide())
+            port.LogBoth("MIDRUN-TOGGLE: allowMidRunJoin=" + (allowMidRunJoin ? "1" : "0"));
+            if (port.SteamHasLobby && port.SteamIsHostSide())
             {
-                string phase = sessionStarted ? "in_run" : "lobby";
-                SetSteamRoomJoinable(!sessionStarted, phase);
+                string phase = port.SessionStarted ? "in_run" : "lobby";
+                port.SetSteamRoomJoinable(!port.SessionStarted, phase);
             }
-            if (networkMenu != null && networkMenu.IsVisible) LayoutMenuPresentation();
+            if (port.MenuVisible) port.LayoutMenuPresentation();
         }
 
-        private void ResetMidRunJoinState(bool preserveLocalGhostWait = false)
+        internal void ResetMidRunJoinState(Port port, bool preserveLocalGhostWait = false)
         {
             lastPublishedInRunPeerCount = -1;
             lastPublishedMidRunJoinAllowed = false;
-            midRunGhostWait.ResetJoinState(preserveLocalGhostWait);
+            ResetJoinState(preserveLocalGhostWait);
             midRunJoinWarpIntent.Reset();
             clientGameplayReadiness = ClientGameplayReadiness.Handshaking;
             clientReadinessBlockMask = ReadinessBlockMask.None;
-            ReleaseMidRunHydrateInputLock();
-            midRunCatchUpState.Reset(runId);
+            ReleaseMidRunHydrateInputLock(port);
+            port.CatchUp.Reset(port.Run);
         }
 
-        internal bool HostAllowsNoJournalFallback(Guid participant)
+        internal bool HostAllowsNoJournalFallback(Port port, Guid participant)
         {
-            return participant != Guid.Empty && !hostCommittedRecoveryJournals.Contains(participant);
+            return participant != Guid.Empty && !port.Journals.Contains(participant);
         }
 
-        internal void MarkHostCommittedRecoveryJournal(Guid participant)
+        internal void MarkHostCommittedRecoveryJournal(Port port, Guid participant)
         {
-            if (participant != Guid.Empty) hostCommittedRecoveryJournals.Add(participant);
+            if (participant != Guid.Empty) port.Journals.Add(participant);
         }
 
-        private void ReleaseMidRunHydrateInputLock()
+        internal void ReleaseMidRunHydrateInputLock(Port port)
         {
-            RunCleanupStepIsolated("midrun", "locked-player", delegate
-            {
-                if (midRunHydrateLockedPlayer != null)
-                    midRunHydrateLockedPlayer.ClearInputOverride(MidRunHydrateInput);
-            });
+            port.Cleanup("locked-player", clearLockedPlayerInput);
             midRunHydrateLockedPlayer = null;
-            RunCleanupStepIsolated("midrun", "primary-player", delegate
-            {
-                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-                if (gm != null && gm.PrimaryPlayer != null)
-                    gm.PrimaryPlayer.ClearInputOverride(MidRunHydrateInput);
-            });
+            port.Cleanup("primary-player", clearPrimaryPlayerInput);
             midRunHydrateInputHeld = false;
             midRunHydrateLockStartedAt = 0f;
             midRunHydrateSafeRoomReleased = false;
         }
 
-        private ClientGameplayReadiness ComputeClientGameplayReadiness(out ReadinessBlockMask mask)
+        internal ClientGameplayReadiness ComputeClientGameplayReadiness(Port port, out ReadinessBlockMask mask)
         {
             mask = ReadinessBlockMask.None;
-            if (!IsClient || !sessionStarted || !TransportReady || !HasManualPeer
-                || link != LinkState.Connected || mySlot == 0)
+            if (!port.IsClient || !port.SessionStarted || !port.Connected || port.LocalSlot == 0)
             {
                 return ClientGameplayReadiness.Handshaking;
             }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            if (gm == null || gm.IsLoadingLevel || clientLoadingFloor != null
-                || currentFloorDescriptor == null || lastFollowedFloor != myFloor)
+            if (gm == null || gm.IsLoadingLevel || port.LoadingClientFloor
+                || port.CurrentFloor == null || port.FollowedFloor != port.LocalFloor)
             {
                 mask |= ReadinessBlockMask.FloorMismatch;
                 return ClientGameplayReadiness.LoadingFloor;
             }
-            if (clientRecoveryRequired || clientHostResumeRequired)
+            if (port.RecoveryPending)
                 mask |= ReadinessBlockMask.RecoveryPending;
             // #2293: 本层已确立（ClientFloorEstablished）后，不再因瞬时掉坑/小地图/NPC 输入锁退回 RestoringState，
             // 避免给客机套上 etgm-midrun-hydrate 硬锁并阻断 CanBeginLocalEquipmentDrop。
-            if (!ExplicitFloorRecoveryReady() && !ClientFloorEstablished())
+            if (port.ExplicitFloorPending)
                 mask |= ReadinessBlockMask.ExplicitFloorPending;
             if (midRunJoinWarpIntent.Pending)
                 mask |= ReadinessBlockMask.WarpPending;
@@ -283,20 +216,20 @@ namespace EtgMultiplayer
             return ClientGameplayReadiness.Ready;
         }
 
-        private void TickClientGameplayReadiness()
+        internal void TickClientGameplayReadiness(Port port)
         {
-            if (!IsClient)
+            if (!port.IsClient)
             {
-                if (midRunHydrateInputHeld) ReleaseMidRunHydrateInputLock();
-                clientGameplayReadiness = sessionStarted ? ClientGameplayReadiness.Ready : ClientGameplayReadiness.Handshaking;
+                if (midRunHydrateInputHeld) ReleaseMidRunHydrateInputLock(port);
+                clientGameplayReadiness = port.SessionStarted ? ClientGameplayReadiness.Ready : ClientGameplayReadiness.Handshaking;
                 clientReadinessBlockMask = ReadinessBlockMask.None;
                 return;
             }
             ReadinessBlockMask nextMask;
-            ClientGameplayReadiness next = ComputeClientGameplayReadiness(out nextMask);
+            ClientGameplayReadiness next = ComputeClientGameplayReadiness(port, out nextMask);
             if (next != clientGameplayReadiness || nextMask != clientReadinessBlockMask)
             {
-                LogBoth("CLIENT-READINESS: " + clientGameplayReadiness + " -> " + next + " mask=" + (int)nextMask);
+                port.LogBoth("CLIENT-READINESS: " + clientGameplayReadiness + " -> " + next + " mask=" + (int)nextMask);
                 clientGameplayReadiness = next;
                 clientReadinessBlockMask = nextMask;
             }
@@ -336,43 +269,43 @@ namespace EtgMultiplayer
             }
             else if (midRunHydrateInputHeld || midRunHydrateSafeRoomReleased)
             {
-                ReleaseMidRunHydrateInputLock();
+                ReleaseMidRunHydrateInputLock(port);
             }
         }
 
-        private void EnsureMidRunCatchUpRun()
+        internal void EnsureMidRunCatchUpRun(Port port)
         {
-            midRunCatchUpState.EnsureRun(runId);
+            port.CatchUp.EnsureRun(port.Run);
         }
 
-        private void PruneVacatedMidRunJoinSlots()
+        internal void PruneVacatedMidRunJoinSlots(Port port)
         {
-            for (int slot = 1; slot <= MaxPeers; slot++)
+            for (int slot = 1; slot <= EtgMultiplayerPlugin.MaxPeers; slot++)
             {
-                if (!midRunCatchUpState.IsPending(slot) && !midRunCatchUpState.IsWaiting(slot)) continue;
-                midRunCatchUpState.BindOrPrune(slot, ParticipantForSlot(slot));
+                if (!port.CatchUp.IsPending(slot) && !port.CatchUp.IsWaiting(slot)) continue;
+                port.CatchUp.BindOrPrune(slot, port.ParticipantForSlot(slot));
             }
         }
 
-        private void NoteMidRunJoinAdmitted(int slot)
+        internal void NoteMidRunJoinAdmitted(Port port, int slot)
         {
-            if (slot <= 0 || slot > MaxPeers) return;
-            EnsureMidRunCatchUpRun();
+            if (slot <= 0 || slot > EtgMultiplayerPlugin.MaxPeers) return;
+            EnsureMidRunCatchUpRun(port);
             // Admission precedes participant registration. Bind the new owner on the next host tick.
-            midRunCatchUpState.Admit(slot);
+            port.CatchUp.Admit(slot);
             // Only genuine admissions pass here. A reconnect keeps its original cut.
-            if (activeEffectsState.damageCreditJoinWorld != activeEffectsState.activeItemAnswerGeneration)
+            if (port.Effects.damageCreditJoinWorld != port.Effects.activeItemAnswerGeneration)
             {
-                Array.Clear(activeEffectsState.damageCreditJoinTotals, 0, activeEffectsState.damageCreditJoinTotals.Length);
-                activeEffectsState.damageCreditJoinWorld = activeEffectsState.activeItemAnswerGeneration;
+                Array.Clear(port.Effects.damageCreditJoinTotals, 0, port.Effects.damageCreditJoinTotals.Length);
+                port.Effects.damageCreditJoinWorld = port.Effects.activeItemAnswerGeneration;
             }
-            activeEffectsState.damageCreditJoinTotals[slot] = activeEffectsState.damageCreditLedgerTotal;
-            activeEffectsState.activeUseLedger.RetireCredit(1 << slot);
-            RetireActiveItemAnswersForRebind(slot, Guid.Empty);
-            LogBoth("MIDRUN-ADMIT: slot=" + slot + " floor=" + hostFloorCounter);
+            port.Effects.damageCreditJoinTotals[slot] = port.Effects.damageCreditLedgerTotal;
+            port.Effects.activeUseLedger.RetireCredit(1 << slot);
+            port.RetireActiveItemAnswersForRebind(slot, Guid.Empty);
+            port.LogBoth("MIDRUN-ADMIT: slot=" + slot + " floor=" + port.HostFloor);
         }
 
-        private bool AnyTeamCombatOrBossRoomActive(PlayerController host, out RoomHandler activeRoom)
+        internal bool AnyTeamCombatOrBossRoomActive(Port port, PlayerController host, out RoomHandler activeRoom)
         {
             activeRoom = host != null ? host.CurrentRoom : null;
             if (activeRoom != null)
@@ -385,12 +318,12 @@ namespace EtgMultiplayer
                 if (MidRunJoinRules.ShouldEnterGhostWait(sealedRoom, activeEnemies, bossActive))
                     return true;
             }
-            foreach (KeyValuePair<int, Peer> pair in remotePlayers)
+            foreach (KeyValuePair<int, Peer> pair in port.Peers)
             {
                 Peer remote = pair.Value;
-                if (remote == null || !remote.hasPos || remote.floor != hostFloorCounter) continue;
+                if (remote == null || !remote.hasPos || remote.floor != port.HostFloor) continue;
                 CoopLife remoteLife;
-                if (coopLives.TryGetValue(pair.Key, out remoteLife) && remoteLife.downed) continue;
+                if (port.TryGetLife(pair.Key, out remoteLife) && remoteLife.downed) continue;
                 RoomHandler room = remote.netPos.GetAbsoluteRoom();
                 if (room == null) continue;
                 bool sealedRoom = room.IsSealed;
@@ -407,24 +340,24 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private void TickMidRunJoiners()
+        internal void TickMidRunJoiners(Port port)
         {
-            EnsureMidRunCatchUpRun();
-            if (IsClient || !hosting || !sessionStarted || !LocalVitalsReady()
-                || settlementPending || settlementFinalized) return;
+            EnsureMidRunCatchUpRun(port);
+            if (port.IsClient || !port.Hosting || !port.SessionStarted || !port.LocalVitalsReady()
+                || port.SettlementPending || port.SettlementFinalized) return;
             // Keep Steam SDK joinable flag in sync with combined (Steam + LAN) seats & scene rules during in_run.
-            int currentSeats = OccupiedRunSeats();
-            bool currentMidRunAllowed = MidRunJoinAllowedInCurrentScene();
-            if (SteamHasLobby && SteamIsHostSide()
+            int currentSeats = port.OccupiedRunSeats();
+            bool currentMidRunAllowed = MidRunJoinAllowedInCurrentScene(port);
+            if (port.SteamHasLobby && port.SteamIsHostSide()
                 && (lastPublishedInRunPeerCount != currentSeats || lastPublishedMidRunJoinAllowed != currentMidRunAllowed))
             {
                 lastPublishedInRunPeerCount = currentSeats;
                 lastPublishedMidRunJoinAllowed = currentMidRunAllowed;
-                SetSteamRoomJoinable(false, "in_run");
+                port.SetSteamRoomJoinable(false, "in_run");
             }
-            if (!midRunCatchUpState.HasWork) return;
-            PruneVacatedMidRunJoinSlots();
-            if (!midRunCatchUpState.HasWork) return;
+            if (!port.CatchUp.HasWork) return;
+            PruneVacatedMidRunJoinSlots(port);
+            if (!port.CatchUp.HasWork) return;
 
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController host = gm != null ? gm.PrimaryPlayer : null;
@@ -433,20 +366,20 @@ namespace EtgMultiplayer
             if (hostRoom == null) return;
 
             RoomHandler activeCombatRoom;
-            bool teamCombatActive = AnyTeamCombatOrBossRoomActive(host, out activeCombatRoom);
+            bool teamCombatActive = AnyTeamCombatOrBossRoomActive(port, host, out activeCombatRoom);
 
             // 1. Newly arrived mid-run joiners: ghost-wait if any active team room is in combat/boss, else catch-up immediately.
-            if (midRunCatchUpState.HasPending)
+            if (port.CatchUp.HasPending)
             {
                 List<int> arrived = null;
-                HashSet<int>.Enumerator pending = midRunCatchUpState.PendingSlots();
+                HashSet<int>.Enumerator pending = port.CatchUp.PendingSlots();
                 while (pending.MoveNext())
                 {
                     int slot = pending.Current;
-                    if (!CoopSlotConnected(slot)) continue;
+                    if (!port.CoopSlotConnected(slot)) continue;
                     Peer remote;
-                    if (!remotePlayers.TryGetValue(slot, out remote) || remote == null) continue;
-                    if (!remote.hasPos || remote.floor != hostFloorCounter) continue;
+                    if (!port.Peers.TryGetValue(slot, out remote) || remote == null) continue;
+                    if (!remote.hasPos || remote.floor != port.HostFloor) continue;
                     if (arrived == null) arrived = new List<int>();
                     arrived.Add(slot);
                 }
@@ -455,29 +388,29 @@ namespace EtgMultiplayer
                     for (int i = 0; i < arrived.Count; i++)
                     {
                         int slot = arrived[i];
-                        midRunCatchUpState.Arrive(slot);
+                        port.CatchUp.Arrive(slot);
                         if (teamCombatActive)
                         {
-                            EnterMidRunGhostWait(slot, activeCombatRoom ?? hostRoom, host);
+                            EnterMidRunGhostWait(port, slot, activeCombatRoom ?? hostRoom, host);
                         }
                         else
                         {
-                            GrantMidRunFloorCatchUp(slot, hostRoom, host.CenterPosition);
+                            GrantMidRunFloorCatchUp(port, slot, hostRoom, host.CenterPosition);
                         }
                     }
                 }
             }
 
             // 2. Ghost-waiting mid-run joiners: auto-revive as soon as all active team combat/boss rooms are clear.
-            if (midRunCatchUpState.HasWaiting)
+            if (port.CatchUp.HasWaiting)
             {
                 List<int> readyToRevive = null;
-                HashSet<int>.Enumerator waiting = midRunCatchUpState.WaitingSlots();
+                HashSet<int>.Enumerator waiting = port.CatchUp.WaitingSlots();
                 while (waiting.MoveNext())
                 {
                     int slot = waiting.Current;
-                    CoopLife life = GetCoopLife(slot);
-                    RoomHandler watchRoom = life.anchorFloor == hostFloorCounter
+                    CoopLife life = port.GetLife(slot);
+                    RoomHandler watchRoom = life.anchorFloor == port.HostFloor
                         ? (life.anchor.GetAbsoluteRoom() ?? hostRoom) : hostRoom;
                     bool watchSealed = watchRoom.IsSealed;
                     bool watchEnemies = watchRoom.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
@@ -492,29 +425,29 @@ namespace EtgMultiplayer
                     for (int i = 0; i < readyToRevive.Count; i++)
                     {
                         int slot = readyToRevive[i];
-                        midRunCatchUpState.EndWait(slot);
-                        ReleaseMidRunGhostWait(slot, hostFloorCounter);
-                        if (!CoopSlotConnected(slot))
+                        port.CatchUp.EndWait(slot);
+                        ReleaseMidRunGhostWait(port, slot, port.HostFloor);
+                        if (!port.CoopSlotConnected(slot))
                         {
-                            Guid participant = ParticipantForSlot(slot);
-                            if (hostFloorCounter >= 2 && participant != Guid.Empty)
+                            Guid participant = port.ParticipantForSlot(slot);
+                            if (port.HostFloor >= 2 && participant != Guid.Empty)
                             {
-                                midRunCatchUpState.Defer(slot, participant);
+                                port.CatchUp.Defer(slot, participant);
                             }
-                            else midRunCatchUpState.ClearSlot(slot);
+                            else port.CatchUp.ClearSlot(slot);
                             continue;
                         }
-                        CoopLife life = GetCoopLife(slot);
-                        RoomHandler dropRoom = life.anchorFloor == hostFloorCounter
+                        CoopLife life = port.GetLife(slot);
+                        RoomHandler dropRoom = life.anchorFloor == port.HostFloor
                             ? (life.anchor.GetAbsoluteRoom() ?? hostRoom) : hostRoom;
                         Vector2 dropPos = life.anchor != Vector2.zero ? life.anchor : host.CenterPosition;
-                        GrantMidRunFloorCatchUp(slot, dropRoom, dropPos);
+                        GrantMidRunFloorCatchUp(port, slot, dropRoom, dropPos);
                     }
                 }
             }
         }
 
-        private static bool IsSafeBossAnchorCell(Dungeon dungeon, DungeonData data, RoomHandler watchRoom, IntVector2 cell)
+        internal static bool IsSafeBossAnchorCell(Dungeon dungeon, DungeonData data, RoomHandler watchRoom, IntVector2 cell)
         {
             if (!IsWalkableHotJoinCell(data, cell)) return false;
             Vector2 center = cell.ToCenterVector2();
@@ -522,7 +455,7 @@ namespace EtgMultiplayer
             return center.GetAbsoluteRoom() == watchRoom;
         }
 
-        private static Vector2 SelectMidRunGhostWaitAnchor(RoomHandler watchRoom, PlayerController host)
+        internal static Vector2 SelectMidRunGhostWaitAnchor(RoomHandler watchRoom, PlayerController host)
         {
             if (watchRoom == null)
                 return host != null ? SafeHotJoinWarpPosition(host.CenterPosition) : Vector2.zero;
@@ -616,127 +549,127 @@ namespace EtgMultiplayer
             return SafeHotJoinWarpPosition(roomCenter);
         }
 
-        private void EnterMidRunGhostWait(int slot, RoomHandler watchRoom, PlayerController host = null)
+        internal void EnterMidRunGhostWait(Port port, int slot, RoomHandler watchRoom, PlayerController host = null)
         {
-            CoopLife life = GetCoopLife(slot);
+            CoopLife life = port.GetLife(slot);
             if (!life.downed)
             {
                 life.downed = true;
                 life.anchor = SelectMidRunGhostWaitAnchor(watchRoom, host);
-                life.anchorFloor = hostFloorCounter;
-                if (!IsFinite(life.ghostSpeed) || life.ghostSpeed <= 0.01f)
-                    life.ghostSpeed = 7f * GhostMovementMultiplier;
-                SetLifePhase(life, LifePhaseDowned, LifeReasonMidRunWait);
-                coopLifeReplication.RequestBroadcast();
+                life.anchorFloor = port.HostFloor;
+                if (!Port.Finite(life.ghostSpeed) || life.ghostSpeed <= 0.01f)
+                    life.ghostSpeed = 7f * Port.GhostMovementMultiplier;
+                life.SetPhase(Port.LifePhaseDowned, Port.LifeReasonMidRunWait);
+                port.RequestBroadcast();
             }
-            midRunCatchUpState.BeginWait(slot);
-            LogBoth("MIDRUN-GHOST-WAIT: slot=" + slot + " floor=" + hostFloorCounter + " anchor=" + life.anchor);
+            port.CatchUp.BeginWait(slot);
+            port.LogBoth("MIDRUN-GHOST-WAIT: slot=" + slot + " floor=" + port.HostFloor + " anchor=" + life.anchor);
         }
 
-        private void ReleaseMidRunGhostWait(int slot, int floor)
+        internal void ReleaseMidRunGhostWait(Port port, int slot, int floor)
         {
-            CoopLife life = GetCoopLife(slot);
-            if (!life.downed || settlementPending || settlementFinalized) return;
-            if (life.reason == LifeReasonMidRunWait)
+            CoopLife life = port.GetLife(slot);
+            if (!life.downed || port.SettlementPending || port.SettlementFinalized) return;
+            if (life.reason == Port.LifeReasonMidRunWait)
             {
                 life.downed = false;
                 life.reviveFloor = floor;
                 life.revival = CoopRevivalKind.Boss;
                 life.progress = 0f;
                 life.rescuer = -1;
-                SetLifePhase(life, LifePhaseReviveCommitted, LifeReasonMidRunWait);
+                life.SetPhase(Port.LifePhaseReviveCommitted, Port.LifeReasonMidRunWait);
                 life.committedPublished = false;
-                BroadcastCoopLife();
-                LogBoth("MIDRUN-AUTO-REVIVE: slot=" + slot + " floor=" + floor + " deaths=" + life.deaths);
+                port.BroadcastCoopLife();
+                port.LogBoth("MIDRUN-AUTO-REVIVE: slot=" + slot + " floor=" + floor + " deaths=" + life.deaths);
                 return;
             }
-            if (CommitCoopRevival(slot, life.deaths, -1, floor, CoopRevivalKind.Boss))
-                LogBoth("MIDRUN-AUTO-REVIVE: slot=" + slot + " floor=" + floor);
+            if (port.CommitCoopRevival(slot, life.deaths, -1, floor, CoopRevivalKind.Boss))
+                port.LogBoth("MIDRUN-AUTO-REVIVE: slot=" + slot + " floor=" + floor);
         }
 
         // Client-side: when the host authoritatively places a mid-run joiner into ghost spectating
         // mode (because the host/team is currently in a sealed combat/boss room), enter and exit
         // native ghost presentation locally without recording an extra death.
-        private void ApplyHostDirectedGhostWait()
+        internal void ApplyHostDirectedGhostWait(Port port)
         {
-            if (!IsClient || !sessionStarted || settlementFinalized || mySlot <= 0) return;
+            if (!port.IsClient || !port.SessionStarted || port.SettlementFinalized || port.LocalSlot <= 0) return;
             CoopLife life;
-            if (!coopLives.TryGetValue(mySlot, out life) || life == null || life.identity != participantId) return;
+            if (!port.TryGetLife(port.LocalSlot, out life) || life.Missing || life.identity != port.LocalId) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController player = gm != null ? gm.PrimaryPlayer : null;
             if (player == null || gm.IsFoyer || gm.IsLoadingLevel
-                || clientLoadingFloor != null || lastFollowedFloor != myFloor) return;
+                || port.LoadingClientFloor || port.FollowedFloor != port.LocalFloor) return;
 
-            if (!localDowned && life.downed && life.reason == LifeReasonMidRunWait && life.anchorFloor == myFloor)
+            if (!port.LocalDowned && life.downed && life.reason == Port.LifeReasonMidRunWait && life.anchorFloor == port.LocalFloor)
             {
-                RecoverCoopPitFall(player);
-                coopLifeReplication.AnchorDownedPlayerAt(life.anchor);
+                port.RecoverCoopPitFall(player);
+                port.AnchorDownedPlayerAt(life.anchor);
                 Vector2 spawnPos = SafeHotJoinWarpPosition(life.anchor);
                 if (spawnPos != Vector2.zero && (spawnPos - player.CenterPosition).sqrMagnitude > 1f)
                     player.WarpToPoint(spawnPos, false, true);
                 RoomHandler targetRoom = spawnPos != Vector2.zero ? spawnPos.GetAbsoluteRoom() : null;
                 if (targetRoom != null)
                 {
-                    ghostExploredRooms.Add(targetRoom);
+                    port.Explore(targetRoom);
                     if (player.CurrentRoom != targetRoom) player.ForceChangeRoom(targetRoom);
                 }
                 if (gm.MainCameraController != null)
                     gm.MainCameraController.ForceToPlayerPosition(player);
-                localRecoveryVitals.SampleGhostSpeed(player);
-                midRunGhostWait.BeginHostDirectedWait();
+                port.SampleGhostSpeed(player);
+                BeginHostDirectedWait();
                 midRunJoinWarpIntent.RetirePending();
-                ProtectCoopPlayer(player);
-                SetLocalDowned(true);
-                ApplyCoopDowningNative(player, null);
+                port.ProtectCoopPlayer(player);
+                port.SetLocalDowned(true);
+                port.ApplyCoopDowningNative(player);
                 if (targetRoom != null)
                 {
-                    ghostExploredRooms.Add(targetRoom);
-                    ShowGhostRoom(targetRoom, player, true);
+                    port.Explore(targetRoom);
+                    port.ShowGhostRoom(targetRoom, player, true);
                 }
-                SetLocalLifePhase(LifePhaseDowned);
-                LogBoth("MIDRUN-CLIENT-GHOST-WAIT: slot=" + mySlot + " death=" + localVitals.deaths + " floor=" + myFloor + " pos=" + player.CenterPosition);
+                port.SetLocalLifePhase(Port.LifePhaseDowned);
+                port.LogBoth("MIDRUN-CLIENT-GHOST-WAIT: slot=" + port.LocalSlot + " death=" + port.Deaths + " floor=" + port.LocalFloor + " pos=" + player.CenterPosition);
                 return;
             }
 
-            if (localDowned && (localMidRunGhostWaiting || life.reason == LifeReasonMidRunWait) && !life.downed && life.reviveFloor == myFloor
-                && (life.phase == LifePhaseReviveCommitted || life.phase == LifePhaseRecovering || life.phase == LifePhaseAlive))
+            if (port.LocalDowned && (localMidRunGhostWaiting || life.reason == Port.LifeReasonMidRunWait) && !life.downed && life.reviveFloor == port.LocalFloor
+                && (life.phase == Port.LifePhaseReviveCommitted || life.phase == Port.LifePhaseRecovering || life.phase == Port.LifePhaseAlive))
             {
                 Vector2 targetPos = SafeHotJoinWarpPosition(life.anchor);
                 if (targetPos != Vector2.zero && (targetPos - player.CenterPosition).sqrMagnitude > 4f)
                     player.WarpToPoint(targetPos, false, true);
-                RestoreCoopPlayer(false);
-                if (!localDowned)
+                port.RestoreCoopPlayer(false);
+                if (!port.LocalDowned)
                 {
-                    midRunGhostWait.EndWait();
-                    SetLocalAliveAndClearRecoveryStart();
-                    LogBoth("MIDRUN-CLIENT-GHOST-EXIT: slot=" + mySlot + " death=" + localVitals.deaths + " floor=" + myFloor);
+                    EndWait();
+                    port.SetLocalAliveAndClearRecoveryStart();
+                    port.LogBoth("MIDRUN-CLIENT-GHOST-EXIT: slot=" + port.LocalSlot + " death=" + port.Deaths + " floor=" + port.LocalFloor);
                 }
             }
         }
 
-        private void TickClientHotJoinAutoWarp()
+        internal void TickClientHotJoinAutoWarp(Port port)
         {
-            if (!IsClient || !sessionStarted || !midRunJoinWarpIntent.Pending || localDowned || localMidRunGhostWaiting)
+            if (!port.IsClient || !port.SessionStarted || !midRunJoinWarpIntent.Pending || port.LocalDowned || localMidRunGhostWaiting)
                 return;
-            if (clientLoadingFloor != null || lastFollowedFloor != myFloor || myFloor != midRunJoinWarpIntent.Floor)
+            if (port.LoadingClientFloor || port.FollowedFloor != port.LocalFloor || port.LocalFloor != midRunJoinWarpIntent.Floor)
                 return;
-            if (currentFloorDescriptor != null && currentFloorDescriptor.generation == 1
-                && mySlot > 0 && (currentFloorDescriptor.lobbyMembers & (1 << mySlot)) != 0)
+            if (port.CurrentFloor != null && port.CurrentFloor.generation == 1
+                && port.LocalSlot > 0 && (port.CurrentFloor.lobbyMembers & (1 << port.LocalSlot)) != 0)
             {
                 midRunJoinWarpIntent.RetirePending();
                 return;
             }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController player = gm != null ? gm.PrimaryPlayer : null;
-            if (player == null || gm.IsFoyer || gm.IsLoadingLevel || !LocalVitalsReady()) return;
+            if (player == null || gm.IsFoyer || gm.IsLoadingLevel || !port.LocalVitalsReady()) return;
             Peer hostRemote;
-            if (!remotePlayers.TryGetValue(0, out hostRemote) || hostRemote == null
-                || !hostRemote.hasPos || hostRemote.floor != myFloor) return;
+            if (!port.Peers.TryGetValue(0, out hostRemote) || hostRemote == null
+                || !hostRemote.hasPos || hostRemote.floor != port.LocalFloor) return;
             RoomHandler hostRoom = hostRemote.netPos.GetAbsoluteRoom();
             if (hostRoom == null) return;
-            if (networkRooms.Count == 0) return;
+            if (port.Rooms.Count == 0) return;
             NetworkRoom netRoomState;
-            if (networkRooms.TryGetValue(NetworkRoomKey(hostRoom.area.basePosition), out netRoomState))
+            if (port.Rooms.TryGetValue(Port.RoomKey(hostRoom.area.basePosition), out netRoomState))
             {
                 if ((netRoomState.flags & 1) != 0 || netRoomState.enemies > 0) return;
             }
@@ -749,11 +682,11 @@ namespace EtgMultiplayer
             if (player.CurrentRoom != hostRoom) player.ForceChangeRoom(hostRoom);
             if (gm.MainCameraController != null) gm.MainCameraController.ForceToPlayerPosition(player);
             midRunJoinWarpIntent.RetirePending();
-            enemyReplicaAdmission.InvalidateDummyRoomFrame();
-            LogBoth("MIDRUN-CLIENT-WARP: slot=" + mySlot + " floor=" + myFloor + " to=" + targetPos);
+            port.InvalidateDummyRoomFrame();
+            port.LogBoth("MIDRUN-CLIENT-WARP: slot=" + port.LocalSlot + " floor=" + port.LocalFloor + " to=" + targetPos);
         }
 
-        private static Vector2 SafeHotJoinWarpPosition(Vector2 desired)
+        internal static Vector2 SafeHotJoinWarpPosition(Vector2 desired)
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             Dungeon dungeon = gm != null ? gm.Dungeon : null;
@@ -782,12 +715,12 @@ namespace EtgMultiplayer
             return desired;
         }
 
-        private static bool IsWalkableHotJoinCell(DungeonData data, IntVector2 cell)
+        internal static bool IsWalkableHotJoinCell(DungeonData data, IntVector2 cell)
         {
             return IsWalkableHotJoinCell(data, cell, null);
         }
 
-        private static bool IsWalkableHotJoinCell(DungeonData data, IntVector2 cell, RoomHandler desiredRoom)
+        internal static bool IsWalkableHotJoinCell(DungeonData data, IntVector2 cell, RoomHandler desiredRoom)
         {
             if (data == null || !data.CheckInBoundsAndValid(cell)) return false;
             CellData cd = data[cell];
@@ -795,7 +728,7 @@ namespace EtgMultiplayer
             return desiredRoom == null || cell.ToCenterVector2().GetAbsoluteRoom() == desiredRoom;
         }
 
-        private static PickupObject.ItemQuality QualityFromIndex(int index)
+        internal static PickupObject.ItemQuality QualityFromIndex(int index)
         {
             if (index <= 0) return PickupObject.ItemQuality.D;
             if (index == 1) return PickupObject.ItemQuality.C;
@@ -803,17 +736,17 @@ namespace EtgMultiplayer
             return PickupObject.ItemQuality.A;
         }
 
-        private void GrantMidRunFloorCatchUp(int slot, RoomHandler room, Vector2 anchorPos)
+        internal void GrantMidRunFloorCatchUp(Port port, int slot, RoomHandler room, Vector2 anchorPos)
         {
-            EnsureMidRunCatchUpRun();
-            midRunCatchUpState.ReleaseOwner(slot);
-            int floorNumber = hostFloorCounter > 0 ? hostFloorCounter : 1;
+            EnsureMidRunCatchUpRun(port);
+            port.CatchUp.ReleaseOwner(slot);
+            int floorNumber = port.HostFloor > 0 ? port.HostFloor : 1;
             MidRunCatchUpPackage pkg = MidRunJoinRules.GetFloorCatchUp(floorNumber);
             if (!pkg.HasRewards) return;
 
-            Guid winner = ParticipantForSlot(slot);
+            Guid winner = port.ParticipantForSlot(slot);
             if (winner == Guid.Empty) return;
-            if (midRunCatchUpState.HasGranted(winner, floorNumber))
+            if (port.CatchUp.HasGranted(winner, floorNumber))
                 return;
 
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
@@ -822,12 +755,12 @@ namespace EtgMultiplayer
             if (host == null || rewards == null) return;
 
             int totalDirect = pkg.Guns + pkg.Passives;
-            if (totalDirect > 0 && !HasHostPickupCapacity(totalDirect))
+            if (totalDirect > 0 && !port.HasHostPickupCapacity(totalDirect))
             {
-                midRunCatchUpState.Defer(slot, winner);
+                port.CatchUp.Defer(slot, winner);
                 return;
             }
-            midRunCatchUpState.RecordGrant(winner, floorNumber);
+            port.CatchUp.RecordGrant(winner, floorNumber);
 
             try
             {
@@ -837,7 +770,7 @@ namespace EtgMultiplayer
                 {
                     GameObject gunObj = rewards.GetItemForPlayer(host, rewards.GunsLootTable, gunQuality, null);
                     Gun gunPrefab = gunObj != null ? gunObj.GetComponent<Gun>() : null;
-                    if (gunPrefab != null && CommitDirectHostPickup(gunPrefab, (byte)slot, anchorPos))
+                    if (gunPrefab != null && port.CommitDirectHostPickup(gunPrefab, (byte)slot, anchorPos))
                         gunsGranted++;
                 }
 
@@ -858,19 +791,19 @@ namespace EtgMultiplayer
                         }
                         if (passivePrefab == null) passivePrefab = itemObj.GetComponent<PickupObject>();
                     }
-                    if (passivePrefab != null && CommitDirectHostPickup(passivePrefab, (byte)slot, anchorPos))
+                    if (passivePrefab != null && port.CommitDirectHostPickup(passivePrefab, (byte)slot, anchorPos))
                         passivesGranted++;
                 }
 
 
-                LogBoth("MIDRUN-CATCHUP: slot=" + slot + " floor=" + floorNumber
+                port.LogBoth("MIDRUN-CATCHUP: slot=" + slot + " floor=" + floorNumber
                     + " guns=" + gunsGranted + "/" + pkg.Guns + " (direct)"
                     + " passives=" + passivesGranted + "/" + pkg.Passives + " (direct)"
                     + " keys=0 (shared)");
             }
             catch (Exception error)
             {
-                LogBoth("MIDRUN-CATCHUP-ERROR: slot=" + slot + " " + error.GetType().Name + ": " + error.Message);
+                port.LogBoth("MIDRUN-CATCHUP-ERROR: slot=" + slot + " " + error.GetType().Name + ": " + error.Message);
             }
         }
     }

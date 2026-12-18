@@ -53,7 +53,7 @@ function Scan([string]$code, [string]$path) {
 }
 $files = @(Get-ChildItem -LiteralPath $src -File -Recurse -Filter '*.cs')
 foreach ($f in $files) { Scan ([IO.File]::ReadAllText($f.FullName)) ([IO.Path]::GetRelativePath($src,$f.FullName).Replace('\','/')) }
-$expectedReaders = 'EtgMultiplayerHostContinuation','EtgMultiplayerPickups','EtgMultiplayerScoreboard','EtgMultiplayerMidRunJoin','EtgMultiplayerHiddenFloorEntries'
+$expectedReaders = 'EtgMultiplayerHostContinuation','EtgMultiplayerPickups','EtgMultiplayerDeathSummaryRegistry','EtgMultiplayerGhostEquipment','EtgMultiplayerHiddenFloorEntries'
 $observedReaders = @($readers.Keys | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
 if (Compare-Object $expectedReaders $observedReaders -CaseSensitive) { throw "external reader set: $observedReaders" }
 $negative = 'hostCheckpointBarrier=null;', 'this.hostCheckpointBarrier+=null;', 'M(ref this.hostCheckpointBarrier);', 'M(out lastClientCheckpoint);', '++\u006castClientCheckpoint;'

@@ -147,6 +147,13 @@ try {
         $specifications['EtgMultiplayerVitals.cs'] = @('ClearSlotVitalsEquipment')
         $specifications['EtgMultiplayerPersonalLootDedup.cs'] = @('recordedSlotEquipment')
     }
+    $standaloneIdentity = (Read-Product 'EtgMultiplayerIdentity.cs').Contains('internal sealed class ParticipantIdentityFlow')
+    if ($standaloneIdentity) {
+        $identityMembers = @($specifications['EtgMultiplayerIdentity.cs'] | Where-Object { $_ -cne 'runIdentityHello' })
+        $specifications.Remove('EtgMultiplayerIdentity.cs')
+        if ($specifications.Contains('EtgMultiplayerSteamDirectory.cs')) { $specifications.Remove('EtgMultiplayerSteamDirectory.cs'); $specifications['EtgMultiplayerFoyerBossRush.cs'] = @('admissionAttemptId') }
+        if ($currentOwners) { $specifications['EtgMultiplayerSessionAuthorityAccess.cs'] += 'runIdentityHello' }
+    }
     $generated = [Text.StringBuilder]::new()
     $null = $generated.AppendLine('using System; using System.Collections.Generic; using System.Net; using System.Runtime.InteropServices; using UnityEngine;')
     foreach ($unit in $units) {
@@ -181,6 +188,16 @@ try {
     void CleanupSlotFromAllMineCarts(int slot) {}
     void ClearPendingEnemyHits() { pendingEnemyHits.Clear(); }
 '@)
+    if ($standaloneIdentity) {
+        $flow = Read-Type 'EtgMultiplayerIdentity.cs' 'ParticipantIdentityFlow'
+        foreach ($name in $identityMembers) {
+            # Project the value adapter onto the same fixture fields and endpoints.
+            $member = (Read-Member $flow $name).Replace('EtgMultiplayerPlugin.ParticipantIdentityPort port, ', '').Replace('LocalOriginBinding(port)', 'LocalOriginBinding()').Replace('port.', '')
+            if ($name -cin 'BuildIdentityPacket','ParticipantForSlot') { $member = $member.Replace('internal static ', 'private ') }
+            $null = $generated.AppendLine($member)
+            $result.members += "EtgMultiplayerIdentity.cs::ParticipantIdentityFlow.$name"
+        }
+    }
     foreach ($file in $specifications.Keys) {
         $declaration = Read-Type $file 'EtgMultiplayerPlugin'
         foreach ($name in $specifications[$file]) {
