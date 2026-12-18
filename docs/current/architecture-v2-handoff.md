@@ -2,16 +2,21 @@
 
 ## 当前工作区
 
-- 主仓 `main` / `origin/main` 接手基线 `34fe8d50f`。主工作区有本次规则和交接文档，注意未提交内容；旧工作树的 `AGENTS.md` 不含全部新规则。原会话暂停。只用 PowerShell 7 `-NoProfile`，不启动游戏、不部署、不改网关或 `~/.codex`。
-- 继续原树 `C:\workbase\etg-wt-test-migration`，分支 `refactor/unify-test-lab`。先查 `git status -sb -uall`、`git diff --cached --stat`、`git diff HEAD -- src`。接手时 `tests/` 的 1,611 个删除已暂存，实验室 1,284 个新增未跟踪，构建、工具等 30 个修改未暂存。**不要只提交当前索引、不要整库暂存、重置或删除工作树。** 旧输入从基线 Git 树读取，不能依赖另一份工作树通过测试。
+- 主仓接手基线 `34fe8d50f`，规则与交接入口已同步到 main；旧工作树的 `AGENTS.md` 不含全部新规则，先读主仓版本。原会话暂停，接手后两批各两项只读 Dot 均已返回。只用 PowerShell 7 `-NoProfile`，不启动游戏、不部署、不改网关或 `~/.codex`。
+- 继续原树 `C:\workbase\etg-wt-test-migration`，分支 `refactor/unify-test-lab`，仍基于 `34fe8d50f`。先查 `git status -sb -uall`、`git diff --cached --stat`、`git diff HEAD -- src`。截至 03:21，`tests/` 的 1,611 个删除已暂存，实验室 1,307 个新增未跟踪，构建、工具等 30 个修改未暂存。**迁移候选只在原机此工作树；main 不包含这些改动。不要只提交当前索引、不要整库暂存、重置或删除工作树。** 旧输入从基线 Git 树读取，不能依赖另一份工作树通过测试。
 - `C:\workbase\etg-refactor-plan-v10\audit_v2` 和同级 `test_migration_logs` 有分类及前人抽测记录，非验收。不要直接重跑旧派发脚本。W23–25 旧候选 `582792cfd` 仅存档，不整批合入；#3109 已单独合入。
 
-## #3158 下一步（以现场和票面为准）
+## #3158 当前断点：部分完成，不可合入
 
-1. 核对保留项和消费者。前人报告有缺失的 GC pacer 契约、四窗手动采集等；核对 `audit_v2/class_d_resolved.json`、未交付的探针与四域引用修复。实机入口只静核。不能把旧失败、缺夹具、漏测变成 PASS。
-2. 核查 `etg-test-lab/run_offline.ps1`：接手时按内容哈希准入且仅见少量注册，不能直接把 Full 当可执行全集。改用明确的离线用例选择，不执行未知脚本、原生或部署入口。检查外部在用调度器是否调用统一入口。
-3. 在迁移树指定独立输出，重验 `pwsh -NoProfile -File etg-test-lab/run_offline.ps1 -Suite Core`，再核 Affected、Full 和与基线的差异。`build_and_run.ps1 -BuildOnly -BuildGameRoot <游戏安装目录>` 后对该候选 DLL 运行 `tools/check_harmony_contracts.ps1`，显式传游戏 Managed 与 BepInEx core；另核 Stage1.6/6.16。只报实测，分开记录原有失败、阻塞和新回归。
-4. 覆盖及消费者核实前不合入。审阅显式路径、核安全检查及同步状态；接力时更新本页当前断点和 #3158，不新开并行迁移。
+- `src` 未改。已补回 GC pacer、Boss 门、四窗手动采集、Steam、重连、Goop 等输入并修复路径，消除版本角标重复副本。离线入口移除按内容哈希准入，保留显式离线登记和未知项 BLOCKED；指定 `-Domain` 时不再把整个脏树自动纳入。784 个实验室 PS1 解析无错；543 处 `Join-Path $PSScriptRoot '字面路径'`（ps1/cs/json/py）目标存在，不代表动态引用或覆盖完整。
+- 无旧根的迁移树实测：BuildOnly 成功（有编译警告），Harmony 契约退出 0（保留已审例外），Core 10/10（含 Stage1.6、6.16）。Session 路径 Affected 初测 16 PASS / 2 FAIL / 301 BLOCKED；扩充登记后最新 Full **47 PASS / 5 FAIL / 624 BLOCKED**，退出 1。旧树同一产品源码逐项复跑，5 项均同故障：`test_heartbeat_pose` MaxPeers、`test_plan_w2_g6_hot_alloc_c` stream、`test_t3_p2_w5_04` HandleRoomChallengePacket、`test_foyer_lobby` lobbyRemovedSteamIds、`test_goop_cell_capture` GoopDefinitionsSync。不要以此推论未执行部分。未用 WINDOW，未实机。
+- 报告在迁移树 `etg-test-lab/runs/offline/3158-{core,affected,full,full2}.json`，以 full2 为准；独占 `3158-*-temp` 和主树 `build/heartbeat-pose-20261219-032108-479` 清理被策略拒绝，不绕过。构建输出留迁移树 `build/` 供契约复核。
+
+## 下一步
+
+1. 从 `3158-full2.json` 取 BLOCKED，优先检查 `tools/build_and_verify.ps1` 所需离线套件。按域分批审查并接入 `support/offline_manifest.json`，将误置 `offline/` 的实机/操作员入口归还 probes 并同步调用方；不批量放行未审脚本。当前 460 个无同名旧文件含合并、改名、漏迁，按 `audit_v2/tests_strict_*.json` 和 `class_d_resolved.json` 核实；继续查动态/拼接路径、重复探针、外部调度器和缺失的协议域夹具。保留原始故障，迁移修复另记。
+2. 在迁移树选未用过的输出名，`pwsh -NoProfile -File etg-test-lab/run_offline.ps1 -Suite Core -JsonOut <新名>.json`；Affected 传 `-ChangedPaths src/Session/EtgMultiplayerSessionAuthorityCore.cs`，再查 Full。`build_and_run.ps1 -BuildOnly -BuildGameRoot <游戏安装目录>` 后对该候选 DLL 运行 `tools/check_harmony_contracts.ps1`，显式传游戏 Managed 与 BepInEx core。缺失必测、未知和超时不算通过。
+3. 覆盖及消费者核实前不合入。审阅显式路径，受控集成最新 main 后复验，核安全检查和同步；接力时更新本页当前断点和 #3158，不新开并行迁移。
 
 ## 产品队列（迁移后，单独验证）
 
