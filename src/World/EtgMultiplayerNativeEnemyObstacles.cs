@@ -36,6 +36,15 @@ namespace EtgMultiplayer
         internal static void ReleaseNativeQuarantineObstacles(NativeEnemyQuarantine quarantine)
         {
             if (quarantine == null) return;
+            NativeQuarantineObstacleRelease.Release(quarantine, quarantineBlockers, quarantineBlockerCells, quarantineCellRoom);
+        }
+    }
+
+    internal static class NativeQuarantineObstacleRelease
+    {
+        internal static void Release(NativeEnemyQuarantine quarantine, List<PlacedBlockerConfigurable> quarantineBlockers,
+            FieldInfo quarantineBlockerCells, FieldInfo quarantineCellRoom)
+        {
             quarantine.GetComponentsInChildren<PlacedBlockerConfigurable>(true, quarantineBlockers);
             for (int i = 0; i < quarantineBlockers.Count; i++)
             {

@@ -60,14 +60,36 @@ namespace EtgMultiplayer
     }
 
 #if !ETGM_DIFFICULTY_OFFLINE_TEST
+    // No global role snapshot. Each decision uses the live view of the plugin
+    // whose Harmony shell was entered.
+    internal static class ChallengeSessionPolicy
+    {
+        internal enum TurboSource { Original, Mirror, LockedFloor }
+
+        internal static TurboSource SelectTurbo(IEtgSessionRoleView role, uint mirrorEpoch, bool floorLocked)
+        {
+            if (!role.IsClient || !role.SessionStarted) return TurboSource.Original;
+            if (mirrorEpoch != 0 && mirrorEpoch == role.SessionEpoch) return TurboSource.Mirror;
+            return floorLocked ? TurboSource.LockedFloor : TurboSource.Original;
+        }
+
+        internal static bool AllowsOfflineSave(IEtgSessionRoleView role)
+        {
+            return !role.SessionStarted && !role.Hosting && !role.IsClient;
+        }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private readonly HashSet<ChallengeManager> challengeRootsWithoutAttempt = new HashSet<ChallengeManager>();
         private uint challengeTurboEpoch;
         private bool challengeTurboMirror;
+        private IEtgSessionRoleView difficultyModeRole;
 
         internal void RegisterDifficultyModesPatches(Harmony h)
         {
+            // Bind before installing any callback, not on the Turbo getter path.
+            if (difficultyModeRole == null) difficultyModeRole = CreateSessionRoleView();
             MethodInfo moveNext = AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ChallengeManager), "Start"));
             if (moveNext == null || moveNext.DeclaringType.Name != "<Start>c__Iterator0")
                 throw new MissingMethodException("ChallengeManager/<Start>c__Iterator0.MoveNext");
@@ -83,11 +105,16 @@ namespace EtgMultiplayer
         private static void ChallengeClientTurboPostfix(ref bool __result)
         {
             EtgMultiplayerPlugin p = Instance;
-            if (p == null || !p.IsClient || !p.sessionStarted) return;
-            if (p.challengeTurboEpoch != 0 && p.challengeTurboEpoch == p.sessionEpoch)
-                __result = p.challengeTurboMirror;
-            else if (p.hasLockedFloorDifficulty)
-                __result = p.activeFloorDifficultyRules.HasFlag(RunDifficultyRules.FlagTurbo);
+            if (p == null) return;
+            switch (ChallengeSessionPolicy.SelectTurbo(p.difficultyModeRole, p.challengeTurboEpoch, p.hasLockedFloorDifficulty))
+            {
+                case ChallengeSessionPolicy.TurboSource.Mirror:
+                    __result = p.challengeTurboMirror;
+                    break;
+                case ChallengeSessionPolicy.TurboSource.LockedFloor:
+                    __result = p.activeFloorDifficultyRules.HasFlag(RunDifficultyRules.FlagTurbo);
+                    break;
+            }
         }
 
         internal void MarkChallengeRootSkipAttemptIncrement(ChallengeManager root)
@@ -135,7 +162,7 @@ namespace EtgMultiplayer
 
         private static void ApplyOfflinePlayerChallenge(ChallengeModeType mode)
         {
-            if (Instance == null || (!Instance.sessionStarted && !Instance.hosting && !Instance.IsClient))
+            if (Instance == null || ChallengeSessionPolicy.AllowsOfflineSave(Instance.difficultyModeRole))
                 ChallengeManager.ChallengeModeType = mode;
         }
     }

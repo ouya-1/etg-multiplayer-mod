@@ -34,18 +34,32 @@ namespace EtgMultiplayer
             }
         }
 
-        private static void RegisterPersonalChallengeRevealTimeScale(float multiplier, GameObject source)
+        // Read the live session bit at each native entry. Keep Unity's null check
+        // here; the policy needs neither a plugin nor an allocated role view.
+        private static bool? ReadPersonalChallengeRevealSessionStarted()
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted)
+            return plugin == null ? (bool?)null : plugin.sessionStarted;
+        }
+
+        private static void RegisterPersonalChallengeRevealTimeScale(float multiplier, GameObject source)
+        {
+            if (PersonalChallengeRevealPolicy.UseNativeTimeScale(ReadPersonalChallengeRevealSessionStarted()))
                 BraveTime.RegisterTimeScaleMultiplier(multiplier, source);
         }
 
         private static void ClearPersonalChallengeRevealTimeScale(GameObject source)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted)
+            if (PersonalChallengeRevealPolicy.UseNativeTimeScale(ReadPersonalChallengeRevealSessionStarted()))
                 BraveTime.ClearMultiplier(source);
+        }
+    }
+
+    internal static class PersonalChallengeRevealPolicy
+    {
+        internal static bool UseNativeTimeScale(bool? sessionStarted)
+        {
+            return sessionStarted != true;
         }
     }
 }

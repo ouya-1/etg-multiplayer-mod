@@ -20,8 +20,11 @@ namespace EtgMultiplayer
     ///    不构成"直接调用者是谁"的证明。
     ///  - 诊断自身的任何失败都必须止步于诊断边界，不得改变游戏原返回值或异常语义。
     /// </summary>
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : IEtgDiagnosticsSink
     {
+        // Bind the existing per-instance logger without allocating a proxy or a delegate.
+        void IEtgDiagnosticsSink.LogBoth(string message) { LogBoth(message); }
+
         // 惰性解析：静态字段初始化器会在任何静态成员被触碰时运行，而 Harmony handler
         // 全是静态方法——写在那里等于让关闭态也背上一次 Unity 元数据访问。
         private static FieldInfo nativeCurrentlyVisible;
@@ -453,20 +456,8 @@ namespace EtgMultiplayer
                 PlayerController local = gm == null ? null : gm.PrimaryPlayer;
                 RoomHandler own = local == null ? null : local.CurrentRoom;
 
-                string ring;
-                if (roomVisTail.roomVisDiagRing.Count == 0) ring = "-";
-                else
-                {
-                    System.Text.StringBuilder sb = new System.Text.StringBuilder();
-                    for (int i = 0; i < roomVisTail.roomVisDiagRing.Count; i++)
-                    {
-                        if (i > 0) sb.Append(" | ");
-                        sb.Append(roomVisTail.roomVisDiagRing[i]);
-                    }
-                    ring = sb.ToString();
-                }
-
-                LogBoth("[room-vis-diag] role=" + (IsClient ? "client" : "host")
+                string ring = RoomVisibilityDiagnosticReport.FormatRing(roomVisTail.roomVisDiagRing);
+                RoomVisibilityDiagnosticReport.Write(this, "[room-vis-diag] role=" + (IsClient ? "client" : "host")
                     + " session=" + sessionStarted
                     + " hosting=" + hosting
                     + " " + DescribeLocalFootprint()
@@ -480,8 +471,7 @@ namespace EtgMultiplayer
                     + " transitions[inScope=" + roomVisTail.roomVisTransitionsInScope
                     + " outOfScope=" + roomVisTail.roomVisTransitionsOutOfScope + "]"
                     + " ring=" + roomVisTail.roomVisDiagRing.Count
-                    + " dropped=" + roomVisTail.roomVisDiagDropped
-                    + " last=[" + ring + "]");
+                    + " dropped=" + roomVisTail.roomVisDiagDropped, ring);
 
                 roomVisTail.roomVisDiagRing.Clear();
                 roomVisTail.roomVisDiagDropped = 0;
@@ -499,6 +489,26 @@ namespace EtgMultiplayer
             if (room == null) return "-";
             try { return room.GetRoomName(); }
             catch (Exception) { return "(err)"; }
+        }
+    }
+
+    internal static class RoomVisibilityDiagnosticReport
+    {
+        internal static string FormatRing(List<string> entries)
+        {
+            if (entries.Count == 0) return "-";
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (i > 0) sb.Append(" | ");
+                sb.Append(entries[i]);
+            }
+            return sb.ToString();
+        }
+
+        internal static void Write(IEtgDiagnosticsSink sink, string window, string ring)
+        {
+            sink.LogBoth(window + " last=[" + ring + "]");
         }
     }
 }

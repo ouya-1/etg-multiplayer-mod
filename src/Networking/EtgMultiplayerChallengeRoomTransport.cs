@@ -7,31 +7,50 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    internal static class ChallengeRoomSnapshotPublisher
+    {
+        internal static void Broadcast<T>(IEtgWorldPacketRoute world, Dictionary<int, T>.ValueCollection groups,
+            Func<T, ChallengeRoomWire.GroupRecord> capture, ChallengeSnapshotClockCore clock, Func<int> readMode)
+        {
+            List<ChallengeRoomWire.GroupRecord> records = new List<ChallengeRoomWire.GroupRecord>();
+            foreach (T group in groups)
+            {
+                ChallengeRoomWire.GroupRecord record = capture(group);
+                if (record != null) records.Add(record);
+            }
+            world.BroadcastWorldPacket(ChallengeRoomWire.WriteSnapshot(clock.NextSnapshot(), (byte)readMode(), records));
+        }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private readonly ChallengeRoomEventSequenceCore challengeRoomEventSequence = new ChallengeRoomEventSequenceCore();
         private readonly Dictionary<int, uint> challengeWaveSequences = new Dictionary<int, uint>();
 
+        // Cache the two stateless projections; snapshots do not allocate callbacks or box the group enumerator.
+        private static readonly Func<ChallengeRoomGroup, ChallengeRoomWire.GroupRecord> captureChallengeGroup = CaptureChallengeGroup;
+        private static readonly Func<int> readChallengeMode = CaptureRecoveryChallengeMode;
+
         private void BroadcastRoomChallengeSnapshot()
         {
-            List<ChallengeRoomWire.GroupRecord> records = new List<ChallengeRoomWire.GroupRecord>();
-            foreach (ChallengeRoomGroup group in challengeRoomGroups.Values)
+            ChallengeRoomSnapshotPublisher.Broadcast(this, challengeRoomGroups.Values, captureChallengeGroup,
+                challengeClock, readChallengeMode);
+        }
+
+        private static ChallengeRoomWire.GroupRecord CaptureChallengeGroup(ChallengeRoomGroup group)
+        {
+            if (group.ForceStopped) return null;
+            ushort[] modifiers = new ushort[group.Bindings.Count];
+            for (int index = 0; index < modifiers.Length; index++) modifiers[index] = group.Bindings[index].CatalogId;
+            ChallengeRoomWire.Vector2Record[] boxes = new ChallengeRoomWire.Vector2Record[group.ZonePositions.Length];
+            for (int index = 0; index < boxes.Length; index++)
+                boxes[index] = new ChallengeRoomWire.Vector2Record(group.ZonePositions[index].x, group.ZonePositions[index].y);
+            return new ChallengeRoomWire.GroupRecord
             {
-                if (group.ForceStopped) continue;
-                ushort[] modifiers = new ushort[group.Bindings.Count];
-                for (int index = 0; index < modifiers.Length; index++) modifiers[index] = group.Bindings[index].CatalogId;
-                ChallengeRoomWire.Vector2Record[] boxes = new ChallengeRoomWire.Vector2Record[group.ZonePositions.Length];
-                for (int index = 0; index < boxes.Length; index++)
-                    boxes[index] = new ChallengeRoomWire.Vector2Record(group.ZonePositions[index].x, group.ZonePositions[index].y);
-                records.Add(new ChallengeRoomWire.GroupRecord
-                {
-                    Room = NetworkRoomKey(group.Room.area.basePosition), Generation = group.Generation,
-                    Mode = (byte)group.Manager.ChallengeMode, Modifiers = modifiers,
-                    ZoneProgress = group.ZoneProgress, ZonePositions = boxes, ZoneOccupied = group.ZoneOccupied
-                });
-            }
-            BroadcastWorldPacket(ChallengeRoomWire.WriteSnapshot(challengeClock.NextSnapshot(),
-                (byte)CaptureRecoveryChallengeMode(), records));
+                Room = NetworkRoomKey(group.Room.area.basePosition), Generation = group.Generation,
+                Mode = (byte)group.Manager.ChallengeMode, Modifiers = modifiers,
+                ZoneProgress = group.ZoneProgress, ZonePositions = boxes, ZoneOccupied = group.ZoneOccupied
+            };
         }
 
         private void HandleRoomChallengePacket(byte[] packet)
