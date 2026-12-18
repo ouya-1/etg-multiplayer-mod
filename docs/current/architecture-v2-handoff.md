@@ -1,15 +1,19 @@
 # 架构 V2 接手断点（2026-12-19，#3158）
 
-## 07:44 当前断点：#3158 已保存分支，尚未合入
+## 07:50 当前断点：#3158 仍 2/4，未合入
+
+- 更新本页前 `main=origin/main=4d9ee9479`，迁移树 `refactor/unify-test-lab=origin/refactor/unify-test-lab=3f54a4a16`（已逐提交安全检查）。**当前可恢复点为 3f54a4a16**，无旧根、产品冻结。唯一未提交修改 `etg-test-lab/support/game-dll/Session/test_recovery_save_slot.ps1`：已改为递归查找真实源并找到 RoomAdmission 入口，但下一处缺 HostCheckpointCodecAndState 的 MaxCheckpointPlayerBytes，不能算通过。先核真实所有权再接续。
+- Batch13 已全部返回，任务与结果 `C:\workbase\etg-refactor-plan-v10\v2-3158\batch13\{tasks.json,<id>.txt}`。四棵 detached `C:\workbase\etg-wt-3158-<id>` 基线 191869e4d：13a 收包、13b 命中、13d Q7 的单脚本差异已审、集成并另修；**不要再覆盖集成版本**。13c 仅 `etg-test-lab/offline/Session/test_reconnect_{broadcast_streams,wait}.ps1` 的两份未提交中间成果未集成，仍失败于 DeathStreamReplication 和 SettlementScoreboard；保留该树。无在途 Dot。下一步恢复 Gitea 路径负控、切换现役文档、核实余下夹具和副本。
+- 集成后单项实测（迁移树 `etg-test-lab/runs/offline/`）：`3158-pump01` 中 B07 的 68f9f7f9 和 Q7 的 e1154440 两条差分各 55 帧 0 败；Q7 负控与 10 万次零分配通过。`3158-ack03` 的嵌套异常、借用缓冲归还、等待/终态、重复与错误绑定通过，800 ACK 零分配；只模拟伤害与传输，不代表完整 World 路由或原生。manifest 611 项无重复/悬空。`3158-bind03` 光束、过去关 burst 分别退出 0（14、71），没有重跑 15 项总门禁或 Full；旧结果不改写。
 
 - `main=origin/main=7913eaeea`（更新本页前）。迁移树已从首次 WIP 续至 **`191869e4d`**，同远端分支，干净；仅改 9 个构建与测试脚本。显式 BuildGameRoot 改用本树从安装生成的 publicized 引用，拒绝外部 override；去掉 5 项门禁用 HEAD 代替被测源码的分支。增援包分配脚本默认独占 TEMP 子目录，迁移树单测退出 0（294 语义、34 检查，0 失败，输出 `runs/offline/3158-v2-bind01`）。不代表整套通过。
 - 本轮独立验证树 `C:\workbase\etg-wt-3158-verify`（detached 191869e4d，创建时无 build 和 tests），输出 `build/`、`etg-test-lab/runs/offline/3158-bind/`；外部覆盖负控被拒，BuildOnly、Harmony（保留已审例外）、Core 11/11（含 Stage1.6/6.16）均退出 0。`pwsh -NoProfile -NonInteractive -File etg-test-lab/support/game-dll/run_game_dll_contracts.ps1 -GameRoot $game` 退出 1，8 PASS（含全部 7 个 RSP）、3 FAIL（过去关 Mesh 夹具、光束 TEMP 前缀、#539 投影）、4 BLOCKED（存档槽平铺路径、LifeOrb 外部源、Cannonbalrog 外部输入、Raiden 原生包装器）。不要复用其他树 DLL。尚非完整 build_and_verify。
-- Batch12 静核 6/6 回报，不能据此准入；查到 138 组同名探针/离线文件、8 个 P3B 只解析未执行、6 个被名称过滤的 test 脚本、旧 Gitea 安全负控漏迁。Batch13 已发 4 个独立编辑树 `C:\workbase\etg-wt-3158-<id>`（detached 191869e4d），仅可写 `etg-test-lab/offline/` 下所列脚本和专属 `runs/offline/<id>/`：13a Networking/test_receive_pump_trace，13b Networking/test_plan_w3_g1_enemy_hit_batch，13c Session/test_reconnect_broadcast_streams、test_reconnect_wait，13d Diagnostics/test_track_q7_sites。任务与结果同调度根 `v2-3158\batch13\tasks.json`、`<id>.txt`。不动 src、manifest；先查实际状态、独立核差异和单测，再由主会话集成。主会话下一步在迁移树修程序集夹具、恢复 Gitea 路径负控并切换现役文档。
+- Batch12 静核 6/6 回报，不能据此准入；查到 138 组同名探针/离线文件、8 个 P3B 只解析未执行、6 个被名称过滤的 test 脚本、旧 Gitea 安全负控漏迁。
 
 - 主仓 `C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod`，接手 `main=origin/main=31a2e8b9a`；此后 main 仅同步交接文档，实时值用 `git fetch origin; git worktree list; git rev-parse main origin/main`。迁移树 `C:\workbase\etg-wt-test-migration`，`refactor/unify-test-lab` 首次 WIP **`1d9bafde0`**，基于 `34fe8d50f`，无 `tests/`。核过原 1611 删除仅属旧根，补齐显式 1510 新路径及 31 修改；索引和提交安全检查过，未改 `src/`。不能据此合入 main 或重复迁移。原树 `etg-wt-refactor`、`etg-wt-t3-p3-w23_24_25`、`etgm-lobby-difficulty-2367` 均未动；不复启 W23–27 或 Stage 3C。
 - **用户已授权**：先完成测试迁移或形成能可靠保护产品的独立验收基线，然后另提交、另验证 V2（先 CacheCensus 真实所有权，再 Networking 纯协议去反向依赖）；不再等待方案审阅。仅离线，不启动游戏/Steam、部署或改网关。#3158 仍 2/4，本次未实机、未用 WINDOW。07:20 及更早均为历史，旧“下一步”不再执行。
 - 历史报告保留迁移树 `etg-test-lab/runs/offline/3158-{core-final2,affected-final2,full8}.json`，Full8 529/92/87，无超时或缺失，不代表提交后通过。未解：RSP 引用根外 publicized DLL 与 15 项独立门禁冲突、92 FAIL、87 未准入、56 个 contracts-pending、21 个 restored-companions、同名探针/离线副本与名称过滤、历史缺失的 R1 输入、16 个有调用方脚本。旧失败与清理拒绝不覆盖。
-- 旧 Dot 11 批均已返回。准备 Batch12，只读 `1d9bafde0`，工作者无写集、不执行测试，调度结果 `C:\workbase\etg-refactor-plan-v10\v2-3158\batch12\<id>.txt`：12a/12b 按路径排序前后各 28 个 pending 追溯独立契约；12c 查 restored-companions/被名称过滤脚本；12d 查同名探针和消费者；12e 查工具、在用调度与文档旧路径；12f 查 Full8 BLOCKED 中 enemy_hit_batch 及同族依赖。以目录中派单记录、返回文件和 Magpie routing 为准，勿重复派发。共享入口、manifest、构建由主会话串行改。
+- 旧 Dot 11 批均已返回。Batch12 只读 `1d9bafde0`，调度结果 `C:\workbase\etg-refactor-plan-v10\v2-3158\batch12\<id>.txt`：12a/12b 按路径排序前后各 28 个 pending 追溯独立契约；12c 查 restored-companions/被名称过滤脚本；12d 查同名探针和消费者；12e 查工具、在用调度与文档旧路径；12f 查 Full8 BLOCKED 中 enemy_hit_batch 及同族依赖。以目录中派单记录、返回文件和 Magpie routing 为准，勿重复派发。共享入口、manifest、构建由主会话串行改。
 - 下一步在迁移树处理 RSP/安装门禁、必填输出和投影，再核查各族；验证输出使用独占新名。`$game='C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon'; pwsh -NoProfile -NonInteractive -File ./build_and_run.ps1 -BuildOnly -BuildGameRoot $game`；`pwsh -NoProfile -NonInteractive -File etg-test-lab/run_offline.ps1 -Suite Core -JsonOut "3158-core-$([guid]::NewGuid()).json"`。冻结后独立树复验 Harmony、Stage1.6/6.16、Core、Affected、Full 和程序集，不借其他树产物。长任务前先保存本页。
 
 ## 07:20 历史断点（#3158 至 Full8）
