@@ -1,73 +1,79 @@
 #if !ETGM_DIFFICULTY_OFFLINE_TEST
+using TransportKind = EtgMultiplayer.EtgMultiplayerPlugin.TransportKind;
+
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal interface IHostTransportBinding
     {
-        private sealed class HostTransportSelectionCore
+        ITransport Udp { get; }
+        bool ListenFailed { get; }
+        ITransport Active { get; set; }
+    }
+
+    internal sealed class HostTransportSelectionCore
+    {
+        private CompositeHostTransport hybridHostTransport;
+        private TransportKind activeTransportKind = TransportKind.None;
+
+        internal CompositeHostTransport Hybrid { get { return hybridHostTransport; } }
+        internal TransportKind Kind { get { return activeTransportKind; } }
+
+        internal void SelectUdp(IHostTransportBinding binding)
         {
-            private CompositeHostTransport hybridHostTransport;
-            private TransportKind activeTransportKind = TransportKind.None;
+            binding.Active = binding.Udp;
+            activeTransportKind = TransportKind.Udp;
+        }
 
-            internal CompositeHostTransport Hybrid { get { return hybridHostTransport; } }
-            internal TransportKind Kind { get { return activeTransportKind; } }
+        internal void SelectSteam(IHostTransportBinding binding, ITransport steam)
+        {
+            binding.Active = steam;
+            activeTransportKind = TransportKind.Steam;
+        }
 
-            internal void SelectUdp(EtgMultiplayerPlugin owner)
+        internal bool TrySelectHost(IHostTransportBinding binding, ITransport steam)
+        {
+            bool udpReady = binding.Udp != null && !binding.ListenFailed
+                && binding.Udp.State != TransportState.Closed
+                && binding.Udp.State != TransportState.Failed;
+            if (steam != null && udpReady)
             {
-                owner.activeTransport = owner.udpTransport;
-                activeTransportKind = TransportKind.Udp;
+                if (activeTransportKind == TransportKind.Hybrid && hybridHostTransport != null
+                    && hybridHostTransport.HasSteam && hybridHostTransport.HasUdp)
+                    return true;
+                hybridHostTransport = new CompositeHostTransport(binding.Udp, steam);
+                binding.Active = hybridHostTransport;
+                activeTransportKind = TransportKind.Hybrid;
             }
+            else if (steam != null) SelectSteam(binding, steam);
+            else if (udpReady) SelectUdp(binding);
+            else return false;
+            return true;
+        }
 
-            internal void SelectSteam(EtgMultiplayerPlugin owner, ITransport steam)
-            {
-                owner.activeTransport = steam;
-                activeTransportKind = TransportKind.Steam;
-            }
+        internal void UnbindSteam(IHostTransportBinding binding)
+        {
+            binding.Active = null;
+            activeTransportKind = TransportKind.None;
+        }
 
-            internal bool TrySelectHost(EtgMultiplayerPlugin owner, ITransport steam)
+        internal void DetachSockets(IHostTransportBinding binding, ITransport sockets)
+        {
+            if (activeTransportKind == TransportKind.Steam && binding.Active == sockets)
+                UnbindSteam(binding);
+            else if (activeTransportKind == TransportKind.Hybrid)
             {
-                bool udpReady = owner.udpTransport != null && !owner.listenFailed
-                    && owner.udpTransport.State != TransportState.Closed
-                    && owner.udpTransport.State != TransportState.Failed;
-                if (steam != null && udpReady)
-                {
-                    if (activeTransportKind == TransportKind.Hybrid && hybridHostTransport != null
-                        && hybridHostTransport.HasSteam && hybridHostTransport.HasUdp)
-                        return true;
-                    hybridHostTransport = new CompositeHostTransport(owner.udpTransport, steam);
-                    owner.activeTransport = hybridHostTransport;
-                    activeTransportKind = TransportKind.Hybrid;
-                }
-                else if (steam != null) SelectSteam(owner, steam);
-                else if (udpReady) SelectUdp(owner);
-                else return false;
-                return true;
-            }
-
-            internal void UnbindSteam(EtgMultiplayerPlugin owner)
-            {
-                owner.activeTransport = null;
-                activeTransportKind = TransportKind.None;
-            }
-
-            internal void DetachSockets(EtgMultiplayerPlugin owner, ITransport sockets)
-            {
-                if (activeTransportKind == TransportKind.Steam && owner.activeTransport == sockets)
-                    UnbindSteam(owner);
-                else if (activeTransportKind == TransportKind.Hybrid)
-                {
-                    // Uninstall retires the composite before the receive queue is rebound.
-                    hybridHostTransport = null;
-                    if (owner.udpTransport != null && !owner.listenFailed) SelectUdp(owner);
-                    else UnbindSteam(owner);
-                }
-            }
-
-            internal void ReturnToUdpAfterSteam(EtgMultiplayerPlugin owner)
-            {
-                // Leave/fault uses the opposite order: rebind, publish Udp, then retire the composite.
-                SelectUdp(owner);
+                // Uninstall retires the composite before the receive queue is rebound.
                 hybridHostTransport = null;
+                if (binding.Udp != null && !binding.ListenFailed) SelectUdp(binding);
+                else UnbindSteam(binding);
             }
+        }
+
+        internal void ReturnToUdpAfterSteam(IHostTransportBinding binding)
+        {
+            // Leave/fault uses the opposite order: rebind, publish Udp, then retire the composite.
+            SelectUdp(binding);
+            hybridHostTransport = null;
         }
     }
 }

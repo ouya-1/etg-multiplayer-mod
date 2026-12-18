@@ -69,7 +69,8 @@ function Dependencies {
         'StatueEyeWire','GullOutroWire','ReinforcementVfxWire','ProjectileReflectionTransportWire','HelicopterDeathWire',
         'RoomLightingWire','BashelliskDeathWire','MimicBeamWire','DragunIntroWire','EnemyTransmogrifyWire',
         'EnemyDeathDropWire','EnemyFormWire','ProjectileDestroyAudioWire','EnemyChildPoseWire') { Wire $wire }
-    'public partial class EtgMultiplayerPlugin {'
+    if ($standaloneSelection) { 'public partial class EtgMultiplayerPlugin : IHostTransportBinding {' }
+    else { 'public partial class EtgMultiplayerPlugin {' }
     Members Mod 'MsgPlayerState MsgEnemySnap MsgEnemySpawn MsgEnemyRemove'
     Members Goop $goop
     Members World 'MsgWorldEnvelope MsgEnemyDeath WorldEnvelopeSize'
@@ -88,7 +89,8 @@ function Dependencies {
         'udpTransport hybridHostTransport UsesSteamTransport UsesUdpTransport IsSteamPeerHandle TransportReady')
     if ($ownedTransport) {
         Members ModNetworkHeartbeat 'sessionUdp hostTransportSelection'
-        Members HostTransportSelectionCore HostTransportSelectionCore
+        if ($standaloneSelection) { Members ModNetworkHeartbeat 'Udp ListenFailed Active' }
+        else { Members HostTransportSelectionCore HostTransportSelectionCore }
         Members SteamBridge 'steamRoomDisposition steamUnexpectedPeers'
         '}'
         $disposition = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Unit SteamRoomDispositionCore),$options).GetRoot()
@@ -153,7 +155,7 @@ public partial class EtgMultiplayerPlugin {
     int handlerUs, pendingUs;
     Exception handlerFault, deferFault;
     SteamSocketsTransport steamSocketsTransport;
-    enum PeerTransportOrigin { Lan, Steam }
+    internal enum PeerTransportOrigin { Lan, Steam }
 
     class Read {
         public ReceiveResult result;
@@ -203,11 +205,11 @@ public partial class EtgMultiplayerPlugin {
             return p.connectionToken == 1;
         }
     }
-    class CompositeHostTransport : Adapter, ILanDrainReceive {
+    internal class CompositeHostTransport : Adapter, ILanDrainReceive {
         public string drainInputs = "";
 #if P2_TRANSPORT_OWNER
         public bool HasUdp, HasSteam;
-        public CompositeHostTransport(UdpTransport lan,ITransport steam) { HasUdp=lan!=null; HasSteam=steam!=null; }
+        public CompositeHostTransport(ITransport lan,ITransport steam) { HasUdp=lan!=null; HasSteam=steam!=null; }
 #endif
         public PeerTransportOrigin GetPeerOrigin(PeerHandle h) {
             return h.endpoint == null ? PeerTransportOrigin.Steam : PeerTransportOrigin.Lan;
@@ -563,6 +565,7 @@ public partial class EtgMultiplayerPlugin {
 function Run-Projection($revision) {
     $ownedTransport = if ($revision) { [bool]($oldPaths -clike '*/EtgMultiplayerHostTransportSelectionCore.cs') }
         else { [bool]$newFiles.Where({ $_.Name -ceq 'EtgMultiplayerHostTransportSelectionCore.cs' }) }
+    $standaloneSelection = $ownedTransport -and (Unit HostTransportSelectionCore) -cmatch 'internal sealed class HostTransportSelectionCore'
     $probe = 'RecordBudget(attempts, nativeRemaining, processed);'
     $pump = Observe (Unit ModReceivePump) 'while \(processed < MaxDatagramsPerFrame && attempts < MaxDatagramsPerFrame\)\s*\{' $probe
     $pump = Observe $pump '(?=udpClientReceiveLimited = udpClient &&)' $probe
@@ -590,6 +593,10 @@ function Run-Projection($revision) {
     }
     # Compile the complete owner unit so historical nesting and current namespace ownership are both real.
     if ($ownedTransport) { $sources['UdpOwner.cs'] = Unit SessionUdpTransportOwnerCore }
+    if ($standaloneSelection) {
+        $sources['Selector.cs'] = 'using CompositeHostTransport = EtgMultiplayer.EtgMultiplayerPlugin.CompositeHostTransport;' +
+            [Environment]::NewLine + (Unit HostTransportSelectionCore)
+    }
     $paths = foreach ($key in $sources.Keys) {
         $file = Join-Path $scratch $key
         [IO.File]::WriteAllText($file, $sources[$key], [Text.Encoding]::UTF8)
@@ -617,7 +624,7 @@ try {
     "B07 PASS baseline=$Baseline $($after[-1]) failures=0 C#5 .NET Framework; in-memory transport, virtual time"
 } finally {
     $env:TEMP, $env:TMP = $oldTemp, $oldTmp
-    foreach ($name in 'Pump.cs','Transport.cs','Policy.cs','Dependencies.cs','UdpOwner.cs','Trace.cs','Trace.exe') {
+    foreach ($name in 'Pump.cs','Transport.cs','Policy.cs','Dependencies.cs','UdpOwner.cs','Selector.cs','Trace.cs','Trace.exe') {
         [IO.File]::Delete((Join-Path $scratch $name))
     }
     [IO.Directory]::Delete($scratch)

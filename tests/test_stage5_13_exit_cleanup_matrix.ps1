@@ -22,7 +22,7 @@ $lifePlan = & {
 }
 $product,$authority = $lifePlan.Product,$lifePlan.Authority
 # Project only exercised owner members; retain their real field state and method bodies.
-function CoreSlice($part, $type, $spec) {
+function CoreSlice($part, $type, $spec, [switch]$NamespaceLevel) {
     $path = Get-LifePath $part
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path)).GetRoot()
     $decl = @($root.DescendantNodes() | Where-Object {
@@ -37,14 +37,14 @@ function CoreSlice($part, $type, $spec) {
         if ($matched.Count) { $seen += $matched; $member.ToString() }
     }
     foreach ($id in $wanted) { if ($id -cnotin $seen) { throw "Missing $type.$id" } }
-    "private sealed class $type {" + [Environment]::NewLine + ($parts -join [Environment]::NewLine) + [Environment]::NewLine + '}'
+    $modifiers = if ($NamespaceLevel) { $decl[0].Modifiers.ToString() } else { 'private sealed' }
+    "$modifiers class $type {" + [Environment]::NewLine + ($parts -join [Environment]::NewLine) + [Environment]::NewLine + '}'
 }
 $cores = @(
     CoreSlice BossFlagProgress CoopPastRewardExitWaitCore 'coopPastExitWaitRoutine DeferIfPending FinishWait'
     CoreSlice HostCheckpointHandoffCore HostCheckpointHandoffCore 'availableHostCheckpoint activeCheckpointNativeRestore hostContinuationPending ClientHostCheckpoint ContinuingHostCheckpoint DiscardClientCheckpoint RetireSession RetireNativeRestores'
     CoreSlice FloorArrivalHandoffCore FloorArrivalHandoffCore 'hasPendingRoomSeal QueueRoomSeal DiscardRoomSeal TakeRoomSeal'
     CoreSlice GunslingerRelay GunslingerRelayPendingCore
-    CoreSlice HostTransportSelectionCore HostTransportSelectionCore 'activeTransportKind Kind SelectUdp'
     CoreSlice LobbyPanelInputSessionCore LobbyPanelInputSessionCore
     CoreSlice LobbyRules FoyerLobbyRules 'RuleSameCharacter RuleFriendlyGoopDamage DefaultRules'
     CoreSlice FoyerLobby LobbyRuleSnapshotCore 'lobbyRules Rules ApplySnapshot'
@@ -59,6 +59,14 @@ $cores = @(
     CoreSlice ClientRecoveryProgressCore ClientRecoveryProgressCore 'clientRecoveryApplied clientRecoveryCompletedEpoch Retire'
 ) -join [Environment]::NewLine
 
+$hostSelector = CoreSlice HostTransportSelectionCore HostTransportSelectionCore 'activeTransportKind Kind SelectUdp' -NamespaceLevel
+$bindingRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Get-LifePath HostTransportSelectionCore))).GetRoot()
+$bindingPort = @($bindingRoot.Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'IHostTransportBinding' })
+if ($bindingPort.Count -ne 1) { throw 'Missing selector binding port' }
+$heart = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Get-LifePath ModNetworkHeartbeat))).GetRoot()
+$bindingMembers = @($heart.Members[0].Members[0].Members | Where-Object { $_.ExplicitInterfaceSpecifier -and $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'IHostTransportBinding' } | ForEach-Object ToString)
+if ($bindingMembers.Count -ne 3) { throw 'Missing selector binding implementation' }
+
 $fixture = @'
 using System;
 using System.Collections;
@@ -69,12 +77,18 @@ using System.Runtime.InteropServices;
 using EtgMultiplayer;
 using EtgMultiplayerPlugin = Stage513;
 using Coroutine = System.Collections.IEnumerator;
+using TransportKind = Stage513.TransportKind;
+
+internal interface ITransport { }
+/* BINDING_PORT */
+/* HOST_SELECTOR */
 
 internal sealed class MainMenuFoyerController {}
 internal sealed class dfButton {}
 
-public sealed class Stage513
+public sealed class Stage513 : IHostTransportBinding
 {
+    /* BINDING_MEMBERS */
     /* PRODUCT */
 
     static Stage513 current;
@@ -332,8 +346,8 @@ public sealed class Stage513
         bool reset = !sessionStarted && !hosting && !HasManualPeer && wireSessionId == Guid.Empty;
         Mark((reset ? "steam:" : "early-steam:") + reason);
     }
-    class Adapter { public PeerHandle HandleFor(IPEndPoint ep) { return new PeerHandle { id = ep.Port == 999 ? 0 : ep.Port }; } }
-    Adapter udpTransport = new Adapter(), activeTransport;
+    class Adapter : ITransport { public PeerHandle HandleFor(IPEndPoint ep) { return new PeerHandle { id = ep.Port == 999 ? 0 : ep.Port }; } }
+    Adapter udpTransport = new Adapter(); ITransport activeTransport;
     class Port { public int Value = 7; }
     Port cfgRemotePort = new Port();
     int boundPort;
@@ -596,7 +610,8 @@ public sealed class Stage513
 '@
 $projected = $cores + [Environment]::NewLine + $product.Code + [Environment]::NewLine + $authority.Members
 $projected = (Get-LifeRecoveryGate) + [Environment]::NewLine + $projected
-$code = $fixture.Replace('/* PRODUCT */', $projected) + [Environment]::NewLine + $authority.Core + [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath SteamNoticeCore))
+$code = $fixture.Replace('/* BINDING_PORT */', $bindingPort[0].ToString()).Replace('/* HOST_SELECTOR */', $hostSelector).
+    Replace('/* BINDING_MEMBERS */', ($bindingMembers -join [Environment]::NewLine)).Replace('/* PRODUCT */', $projected) + [Environment]::NewLine + $authority.Core + [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath SteamNoticeCore))
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath ConnectionStateCore))
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath NetworkMenuJoinViewCore))
 Add-Type -TypeDefinition $code -CompilerOptions ($product.CompilerOptions + '/nowarn:0649,0414,0169')

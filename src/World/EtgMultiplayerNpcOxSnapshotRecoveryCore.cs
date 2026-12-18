@@ -81,8 +81,8 @@ namespace EtgMultiplayer
 
             internal void RestoreHeldItems(byte held)
             {
-                byte taken = (byte)(npcOxLocal.Taken | ((held & NpcOxArmHeld) != 0 ? 1 : 0)
-                    | ((held & NpcOxBalloonsHeld) != 0 ? 2 : 0));
+                byte taken = (byte)(npcOxLocal.Taken | ((held & NpcOxHeldItemRecovery.ArmHeld) != 0 ? 1 : 0)
+                    | ((held & NpcOxHeldItemRecovery.BalloonsHeld) != 0 ? 2 : 0));
                 if (taken != npcOxLocal.Taken)
                 {
                     npcOxLocal.Taken = taken;

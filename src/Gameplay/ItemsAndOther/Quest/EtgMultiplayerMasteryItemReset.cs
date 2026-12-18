@@ -1,10 +1,29 @@
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    using System.Collections.Generic;
+
+    internal sealed class MasteryItemCreditLedger
     {
-        private void ClearMasteryItemCredits()
+        private readonly HashSet<int> localMasteryCreditedFloors = new HashSet<int>();
+        private readonly HashSet<int> localForgeClearCreditedFloors = new HashSet<int>();
+
+        internal bool TryCreditMastery(int floor)
         {
-            ClearMasteryTemplates();
+            return localMasteryCreditedFloors.Add(floor);
+        }
+
+        internal bool HasForgeCredit(int floor)
+        {
+            return localForgeClearCreditedFloors.Contains(floor);
+        }
+
+        internal void RecordForgeCredit(int floor)
+        {
+            localForgeClearCreditedFloors.Add(floor);
+        }
+
+        internal void Reset()
+        {
             localMasteryCreditedFloors.Clear();
             localForgeClearCreditedFloors.Clear();
         }

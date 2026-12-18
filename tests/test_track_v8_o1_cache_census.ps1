@@ -38,6 +38,7 @@ function Get-BaselineIndex($base) {
     New-TestInputIndex -VirtualSource $sources -ReferencePath $refs
 }
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$reporter = 'EtgMultiplayer.CacheCensusReporter'
 $members = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers', [type[]]@())
 function Fields($type) {
     foreach ($m in $members.Invoke($type,@())) {
@@ -80,6 +81,12 @@ function Inventory($idx, $path) {
 
 function Invoke-Projection($source, $fixture, $mode) {
     $units = @(@{Path=$src; Text=$source}, @{Path='O1Fixture.cs'; Text=$fixture})
+    $adapter = if ($mode -ceq 'old') {
+        'public partial class EtgMultiplayerPlugin { private void Report() { LogCacheCensus(); } }'
+    } else {
+        "$sink public partial class EtgMultiplayerPlugin : CacheCensusReporter.IHost { $roleAdapter void IEtgDiagnosticsSink.LogBoth(string message) { LogBoth(message); } private void Report() { CacheCensusReporter.LogCacheCensus(this); } }"
+    }
+    $units += @{Path='O1Adapter.cs'; Text="namespace EtgMultiplayer { $adapter }"}
     $index = New-TestInputIndex -VirtualSource $units -ReferencePath $refs
     $options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new('DynamicallyLinkedLibrary').WithOptimizationLevel('Release')
     $program = $index.Compilation.WithAssemblyName("Census_$mode").WithOptions($options)
@@ -117,21 +124,31 @@ foreach ($pair in (@{environmentState=63; projectilesState=53; activeEffectsStat
 # Scope the direct-field delta to O1, independently of parallel edits in the working tree.
 $live = New-TestInputIndex -SourceFiles @($byLeaf.Values) -ReferencePath $refs
 $after = Inventory $live $path
-Check ($after.Own.Count -eq 2 -and !$after.Own.Where({!$_.IsStatic}).Count -and
-    ($after.Own.Name -join ',') -ceq 'cacheCensusEnabled,cacheCensusPlan') 'O1 direct delta 0, explicit statics 3 -> 2'
+$owner = $live.Compilation.GetTypeByMetadataName($reporter)
+Check ($owner.IsStatic -and $owner.DeclaredAccessibility -eq 'Internal' -and !$owner.ContainingType -and $after.Own.Count -eq 0 -and $source -cnotmatch 'partial\s+class\s+EtgMultiplayerPlugin') 'standalone reporter; zero plugin fields'
+$own = @(Fields $owner)
+Check ($own.Count -eq 2 -and !$own.Where({!$_.IsStatic}).Count -and ($own.Name -join ',') -ceq 'cacheCensusEnabled,cacheCensusPlan') 'two reporter statics'
+$sink = (Get-TestMember -Index $live -Id 'T:EtgMultiplayer.IEtgDiagnosticsSink').Source
+$caller = [IO.File]::ReadAllText($byLeaf['EtgMultiplayerAllocAttribution.cs'])
+$roleAdapter = 'bool CacheCensusReporter.IHost.IsClient { get { return IsClient; } }'
+Check ($caller.Contains($roleAdapter) -and $caller.Contains('try { CacheCensusReporter.LogCacheCensus(this); } catch (Exception e) { LogBoth("cache census failed: " + e.Message); }')) 'original receiver, lazy role and caller exception boundary'
 foreach ($idx in $fixed,$live) {
     $used = Get-TestMember -Index $idx -Id 'F:EtgMultiplayer.BlankBossEncounterState.used'
     Check ($used.Node.Modifiers.Text -ccontains 'private') 'private Blank leaf'
     $pending = Get-TestMember -Index $idx -Id "F:$plugin.EnemyExplosionVisualsState.pendingExplosionVisuals"
     Check ($pending.Node.Declaration.Type.ToString() -cmatch '^PendingCreationQueue<') 'explosion exception'
 }
-# Preserve ec20eb53 as the independent inventory. Only this declared holder
-# moved; its field name, exact leaves, kinds and count remain frozen.
+# Preserve ec20eb53 independently. Only the named holder types moved;
+# their field names, exact leaves, kinds and counts remain frozen.
 $chestName = 'chestMimicFloor'
 $chestType = 'EtgMultiplayer.ChestMimicFloorCore'
 Check ($before.Roots[$chestName] -ceq "$plugin+ChestMimicFloorCore") 'historical nested chest metadata'
+Check ($before.Roots['keyConflictDisplay'] -ceq "$plugin+KeyConflictDisplayState") 'historical nested key-conflict metadata'
 function ExpectedHolderType($name) {
     if ($name -ceq $chestName) { return $chestType }
+    if ($name -ceq 'meduziReplayCore') { return 'EtgMultiplayer.MeduziReplayCore' }
+    if ($name -ceq 'ratMazeInputCore') { return 'EtgMultiplayer.RatMazeInputCore' }
+    if ($name -ceq 'keyConflictDisplay') { return 'EtgMultiplayer.KeyConflictDisplayState' }
     $before.Roots[$name]
 }
 [string[]]$keys = @($before.Roots.Keys)
@@ -145,11 +162,11 @@ for ($i=0; $i -lt $keys.Count; $i++) {
     Check ($after.Roots[$name] -ceq $expectedType -and $after.ByRoot[$name] -eq $before.ByRoot[$name]) "live holder $name"
 }
 foreach ($key in $before.Leaves.Keys) { Check ($after.Leaves[$key] -ceq $before.Leaves[$key]) "live path $key" }
-$log = Get-TestMember -Index $live -Id "M:$plugin.LogCacheCensus"
+$log = Get-TestMember -Index $live -Id "M:$reporter.LogCacheCensus(EtgMultiplayer.CacheCensusReporter.IHost)"
 Check (($log.Node.Body.Statements[0].DescendantTokens().Text -join '') -ceq 'if(!cacheCensusEnabled)return;') 'guard first'
 Check ($source -cnotmatch '\.(GetType|SetValue|GetEnumerator|GetAllocatedBytesForCurrentThread)\s*\(') 'no dynamic reflection, writes, enumeration or runtime allocation API'
 
-# Every field write in this partial must be initialization of plan metadata or its publication.
+# Every field write in the reporter must be initialization of plan metadata or its publication.
 $tree = $live.Compilation.SyntaxTrees | Where-Object FilePath -CEQ $path
 $model = $live.Compilation.GetSemanticModel($tree)
 $writes = @()
@@ -205,9 +222,11 @@ namespace EtgMultiplayer
     }
     public partial class EtgMultiplayerPlugin : PluginBase
     {
-        private static bool IsClient;
+        private bool clientMode;
+        private bool IsClient { get { roleReads++; return clientMode; } }
+        private static int roleReads;
         private static EtgMultiplayerPlugin current;
-        private static EtgMultiplayerPlugin Instance { get { reads++; return current; } }
+        internal static EtgMultiplayerPlugin Instance { get { reads++; return current; } }
         private static int logs, reads, checks, traps;
         private static string last;
         private static void LogBoth(string value) { logs++; last = value; }
@@ -219,11 +238,11 @@ namespace EtgMultiplayer
         private void Sample(int n, long total, string detail)
         {
             int calls = logs;
-            LogCacheCensus();
-            string head = "CACHE-CENSUS role=" + (IsClient ? "client" : "host") + " heapMB=";
+            Report();
+            string head = "CACHE-CENSUS role=" + (clientMode ? "client" : "host") + " heapMB=";
             string tail = " collections=" + n + " entries=" + total + detail;
             long heap;
-            Expect(logs == calls + 1 && reads == logs, "one log and Instance read");
+            Expect(logs == calls + 1 && reads == logs && roleReads == logs, "one log and Instance read");
             Expect(last.StartsWith(head, StringComparison.Ordinal) && last.EndsWith(tail, StringComparison.Ordinal)
                 && long.TryParse(last.Substring(head.Length, last.Length - head.Length - tail.Length), out heap)
                 && heap >= 0, "expected" + tail);
@@ -294,22 +313,22 @@ namespace EtgMultiplayer
             p.blankBossCap = new BlankBossEncounterState(3);
             if (mode == "old")
             {
-                p.LogCacheCensus();
+                p.Report();
                 Expect(last.Contains(" collections=2 entries=4 ") && last.Contains("EtgMultiplayerPlugin.aStatic=2")
                     && last.Contains("instance.direct=2") && !last.Contains("blankBossCap."), "expected old double count and omission");
                 return "old ec20eb53: alias counted twice, nested omitted";
             }
-            FieldInfo field = typeof(EtgMultiplayerPlugin).GetField("cacheCensusPlan", BindingFlags.Static | BindingFlags.NonPublic);
+            FieldInfo field = typeof(EtgMultiplayerPlugin).Assembly.GetType("EtgMultiplayer.CacheCensusReporter", true).GetField("cacheCensusPlan", BindingFlags.Static | BindingFlags.NonPublic);
             Expect(field != null && field.GetValue(null) == null, "lazy plan");
             if (mode == "off")
             {
                 p.a = new EqualBag();
                 p.pending = new PendingCreationQueue<int,int>();
-                for (int i = 0; i < 10000; i++) p.LogCacheCensus();
+                for (int i = 0; i < 10000; i++) p.Report();
                 long start = GC.GetAllocatedBytesForCurrentThread();
-                for (int i = 0; i < 100000; i++) p.LogCacheCensus();
+                for (int i = 0; i < 100000; i++) p.Report();
                 long bytes = GC.GetAllocatedBytesForCurrentThread() - start;
-                Expect(bytes == 0 && logs == 0 && reads == 0 && p.a.reads == 0 && p.pending.reads == 0 &&
+                Expect(bytes == 0 && logs == 0 && reads == 0 && roleReads == 0 && p.a.reads == 0 && p.pending.reads == 0 &&
                     field.GetValue(null) == null, "disabled work");
                 return "off calls=100000 allocatedBytes=0 logs=0 plans=0 reads=0";
             }
@@ -323,7 +342,7 @@ namespace EtgMultiplayer
             current = null;
             p.Sample(1, 3, " EtgMultiplayerPlugin.aStatic=3");
             aStatic = zStatic = null;
-            IsClient = true;
+            p.clientMode = true;
             EtgMultiplayerPlugin q = current = new EtgMultiplayerPlugin();
             q.blankBossCap = new DerivedBlank(2);
             q.pendingBlankBossCap = new BlankBossEncounterState(4);
@@ -404,16 +423,19 @@ namespace EtgMultiplayer
     {
         $($nested -join [Environment]::NewLine)
         $($roots -join [Environment]::NewLine)
-        private static EtgMultiplayerPlugin Instance;
+        internal static EtgMultiplayerPlugin Instance;
         private static bool IsClient;
         private static void LogBoth(string line) {}
         public static string[] Verify(string mode)
         {
             Instance = new EtgMultiplayerPlugin();
-            Instance.LogCacheCensus();
+            Instance.Report();
             var result = new List<string>();
-            foreach (CacheCensusGroup group in cacheCensusPlan.Holders)
-                foreach (CacheCensusLeaf leaf in group.Leaves) result.Add(leaf.Label);
+            const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            object plan = typeof(CacheCensusReporter).GetField("cacheCensusPlan", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null);
+            foreach (object group in (System.Array)plan.GetType().GetField("Holders", fields).GetValue(plan))
+                foreach (object leaf in (System.Array)group.GetType().GetField("Leaves", fields).GetValue(group))
+                    result.Add((string)leaf.GetType().GetField("Label", fields).GetValue(leaf));
             return result.ToArray();
         }
     }
@@ -430,4 +452,4 @@ try {
     $actual = @(Invoke-Projection $source $catalog 'catalog')
     Check ($actual.Count -eq 756 -and ($actual -join '|') -ceq ($expected -join '|')) 'runtime plan vs all 756 expected paths'
 } finally { $env:ETGM_CACHE_CENSUS = $saved }
-"PASS V8-O1 C#5 checks=$checks failures=0 roots=168 types=167 standard=755 declarations=754 custom=1 directDelta=0 static=3->2 externalWrites=0 liveSources=$($live.Sources.Count) nativeUnityExecution=false"
+"PASS V8-O1 C#5 checks=$checks failures=0 roots=168 types=167 standard=755 declarations=754 custom=1 directDelta=0 pluginStatics=3->0 reporterStatics=2 externalWrites=0 liveSources=$($live.Sources.Count) nativeUnityExecution=false"

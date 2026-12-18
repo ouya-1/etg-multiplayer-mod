@@ -41,7 +41,7 @@ $retired = [Collections.Generic.List[string]]::new()
 $inputPaths = @((Resolve-EtgmSrc $root 'EtgMultiplayerLobbyMetrics.cs'), (Join-Path $root 'tests/LobbyMetricsTests.cs'), (Join-Path $root 'tests/test_lobby_metrics.ps1'),
     (Resolve-EtgmSrc $root 'EtgMultiplayerLobbyPresentation.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerBrowserUi.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerLobbyPanel.cs'),
     (Resolve-EtgmSrc $root 'EtgMultiplayerClock.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerHudCorner.cs'),
-    (Resolve-EtgmSrc $root 'EtgMultiplayerHudCornerAvoidance.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerFoyerLobby.cs'))
+    (Resolve-EtgmSrc $root 'EtgMultiplayerHudCornerAvoidance.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerHud.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerFoyerLobby.cs'))
 $result = [ordered]@{
     passed = $false; status = 'blocked'; error = $null; candidateCommit = $null
     sourceRoot = $root; output = $out; inputPaths = $inputPaths
@@ -78,6 +78,7 @@ try {
     $panel = Read-Source 'EtgMultiplayerLobbyPanel.cs'
     $clock = Read-Source 'EtgMultiplayerClock.cs'
     $corner = Read-Source 'EtgMultiplayerHudCorner.cs'
+    $hud = Read-Source 'EtgMultiplayerHud.cs'
     $avoidance = Read-Source 'EtgMultiplayerHudCornerAvoidance.cs'
     $wiring = @(
         @($presentation, 'label.TextScale = LobbyMetrics.LobbyTextScale(pixels, ', 'label metrics lift bitmap text to 1:1'),
@@ -88,17 +89,20 @@ try {
         @($browser, 'LobbyMetrics.LobbyTopActionY(LobbyMetrics.LobbyScreenScale(s, screen.y, Screen.height)), 220, 44, s);', 'create-room button clears the clock'),
         @($panel, 'LobbyPlace(networkSteamJoinButton, w - 366, LobbyMetrics.LobbyTopActionY(', 'leave-room button clears the clock'),
         # #389 keeps the default cell and shifts it only to clear the native corner UI.
-        @(($clock -replace '\s+', ' '), 'Rect bounds = new Rect(Screen.width - HudClockLeftInset, HudClockTop + hudCornerShift, HudClockWidth, HudClockHeight);', 'system clock uses the shared cell and corner shift'),
+        @(($clock -replace '\s+', ' '), 'Rect bounds = new Rect(Screen.width - HudCornerGeometry.HudClockLeftInset, HudCornerGeometry.HudClockTop + versionBadgeTailState.hudCornerShift, HudCornerGeometry.HudClockWidth, HudCornerGeometry.HudClockHeight);', 'system clock uses the shared cell and corner shift'),
         @($clock, 'GUI.DrawTexture(bounds, Texture2D.whiteTexture);', 'clock background uses the shared bounds'),
         @($clock, 'GUI.Label(bounds, clockTailState.systemClockText, systemClockStyle);', 'clock text uses the shared bounds'),
         @($corner, 'internal const float HudClockLeftInset = 126f;', 'clock left inset unchanged'),
         @($corner, 'internal const float HudClockWidth = 120f;', 'clock width unchanged'),
         @($corner, 'internal const float HudClockHeight = 20f;', 'clock height unchanged'),
         @($corner, 'internal const float HudClockTop = 6f;', 'clock default top unchanged'),
+        @($avoidance, 'HudCornerGeometry.HudCornerCrowded(', 'leaf overlap uses shared geometry'),
+        @($avoidance, 'HudCornerGeometry.HudCornerShiftFor(', 'native shift uses shared geometry'),
         @($corner, 'if (!crowded) return 0f;', 'uncrowded corner keeps zero shift')
     )
     foreach ($name in @('HudClockLeftInset', 'HudClockWidth', 'HudClockHeight', 'HudClockTop', 'HudBadgeGap', 'HudBadgeHeight', 'HudCornerGap')) {
-        $wiring += ,@($avoidance, ("internal const float {0} = HudCornerGeometry.{0};" -f $name), "$name forwards to the shared geometry")
+        $consumer = if ($name -like 'HudClock*') { $clock } else { $hud }
+        $wiring += ,@($consumer, ("HudCornerGeometry.{0}" -f $name), "$name comes directly from shared geometry")
     }
     foreach ($item in $wiring) {
         if (-not $item[0].Contains($item[1])) { throw ('Lobby metrics wiring missing: ' + $item[2]) }

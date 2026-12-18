@@ -25,7 +25,7 @@ $kill=Member $status TryCreditClientBloodthirstKill
 $null=One $kill '(?s)clientBloodthirstHitAt\.Remove\(enemyId\);.*?BloodthirstKillsField\.SetValue'
 $null=One (Member $bullet ClientSharkExplosiveCapturePrefix) '(?s)__instance.Owner == primary.*?EXPLOSIVE_SHARKS.*?state\.previous = pendingPlayerExplosionSource;'
 $template=Member $ach ClearMasteryTemplates
-if($template -match 'ClearClientBleed|clientBleed\.Clear|ClearMasteryStatus|ClearMasteryOrbital|localMasteryCreditedFloors'){throw 'Template cleanup absorbed session state'}
+if($template -match 'ClearClientBleed|clientBleed\.Clear|ClearMasteryStatus|ClearMasteryOrbital|localMasteryCreditedFloors|localForgeClearCreditedFloors|masteryItemCredits'){throw 'Template cleanup absorbed session state'}
 # Expand only direct calls in the real entry point. Reject dead branches, omitted
 # delegates, duplicate clears and reordering across the World/Combat/Item boundary.
 . (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
@@ -47,7 +47,7 @@ $period = (ResetBody EndLivingRemotePeriod EtgMultiplayer.HiddenFloorTransitionW
 if ($period -cne 'if (!hiddenFloorHadLivingRemote) return false;|hiddenFloorHadLivingRemote = false;|return true;') {
     throw 'Ending a living period must clear the witness and report exactly one transition'
 }
-$delegates = 'ClearMasteryGunslingCaches','ClearMasteryBlinkIterators','ClearMasteryItemCredits',
+$delegates = 'ClearMasteryGunslingCaches','ClearMasteryBlinkIterators',
     'ClearMasteryWorldRequestsAndMimics','ClearMasteryMagazineRacks','ClearMasteryWorldReplicas',
     'ClearMasteryGunDepletionChests','ClearMasteryEmergencyCrate'
 $expanded = @(foreach ($stmt in ResetBody ClearMasteryAndHiddenFloorState) {
@@ -62,6 +62,8 @@ $expanded = @(foreach ($stmt in ResetBody ClearMasteryAndHiddenFloorState) {
                 ResetBody $method "EtgMultiplayer.$type" | ForEach-Object ToString
             } else { $line }
         }
+    } elseif ($call -ceq 'masteryItemCredits.Reset();') {
+        ResetBody Reset 'EtgMultiplayer.MasteryItemCreditLedger' | ForEach-Object ToString
     } else { $call }
 })
 $expected = @"

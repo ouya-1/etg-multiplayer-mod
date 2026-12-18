@@ -8,9 +8,15 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private readonly List<AIActor> companionTargets = new List<AIActor>();
-
         public static IEnumerable<CodeInstruction> CompanionTargetsTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            return CompanionTargetQuery.Rewrite(instructions);
+        }
+    }
+
+    internal static class CompanionTargetQuery
+    {
+        internal static IEnumerable<CodeInstruction> Rewrite(IEnumerable<CodeInstruction> instructions)
         {
             MethodInfo query = AccessTools.Method(typeof(RoomHandler), "GetActiveEnemies", new[] { typeof(RoomHandler.ActiveEnemyType) });
             foreach (CodeInstruction instruction in instructions)
@@ -26,17 +32,17 @@ namespace EtgMultiplayer
                 yield return source;
                 yield return new CodeInstruction(OpCodes.Ldfld, AccessTools.Field(typeof(BehaviorBase), "m_aiActor"));
                 yield return new CodeInstruction(OpCodes.Call,
-                    AccessTools.Method(typeof(EtgMultiplayerPlugin), "CompanionRoomTargets"));
+                    AccessTools.Method(typeof(CompanionTargetQuery), "CompanionRoomTargets"));
             }
         }
 
         private static List<AIActor> CompanionRoomTargets(RoomHandler room, RoomHandler.ActiveEnemyType type, AIActor companion)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || companion == null
+            EtgMultiplayerPlugin plugin = EtgMultiplayerPlugin.Instance;
+            if (plugin == null || !plugin.CanQueryCompanionReplicas || companion == null
                 || companion.CompanionOwner == null || companion.CompanionOwner != GameManager.Instance.PrimaryPlayer)
                 return room.GetActiveEnemies(type);
-            return plugin.PlayerReplicaRoomTargets(room, plugin.companionTargets);
+            return plugin.GetCompanionReplicaTargets(room);
         }
     }
 }

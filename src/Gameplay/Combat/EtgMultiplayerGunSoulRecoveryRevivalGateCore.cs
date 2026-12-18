@@ -1,80 +1,33 @@
-using System.Collections;
-using Dungeonator;
-using HarmonyLib;
-using UnityEngine;
-
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class GunSoulRecoveryRevivalGateCore<TRevival> where TRevival : class
     {
-        private sealed class GunSoulRecoveryRevivalGateCore
+        private TRevival gunSoulRecoveryRevival, startingGunSoulRecoveryRevival;
+
+        internal TRevival Persistent { get { return gunSoulRecoveryRevival; } }
+        internal TRevival Starting { get { return startingGunSoulRecoveryRevival; } }
+
+        internal TRevival Publish(TRevival revival)
         {
-            private GunSoulRecoveryRevival gunSoulRecoveryRevival, startingGunSoulRecoveryRevival;
+            gunSoulRecoveryRevival = revival;
+            return revival;
+        }
 
-            internal GunSoulRecoveryRevival Persistent { get { return gunSoulRecoveryRevival; } }
+        internal TRevival BeginReset(TRevival journal, bool selectedReset, bool isClient)
+        {
+            TRevival previous = startingGunSoulRecoveryRevival;
+            // Only a selected client captures the persistent revival. Journal replay keeps its original record.
+            startingGunSoulRecoveryRevival = selectedReset ? (isClient ? gunSoulRecoveryRevival : null) : journal;
+            return previous;
+        }
 
-            internal GunSoulRecoveryRevival BeginJournalRevival(PlayerController player, DungeonData data,
-                GunSoulRecovery saved, int deaths, int floor, uint epoch, uint sequence, Vector3 position)
-            {
-                gunSoulRecoveryRevival = new GunSoulRecoveryRevival {
-                    player = player, data = data, saved = saved, deaths = deaths, floor = floor,
-                    epoch = epoch, sequence = sequence, position = position };
-                return gunSoulRecoveryRevival;
-            }
+        internal void RestoreStarting(TRevival previous) { startingGunSoulRecoveryRevival = previous; }
 
-            internal void BeginSelectedClientRevival(PlayerController player, DungeonData data,
-                int deaths, int floor, uint epoch, uint sequence)
-            {
-                gunSoulRecoveryRevival = new GunSoulRecoveryRevival {
-                    player = player, data = data, deaths = deaths, floor = floor, epoch = epoch, sequence = sequence };
-            }
-
-            internal void ObserveResurrection(EtgMultiplayerPlugin plugin, PlayerController player, ref IEnumerator result)
-            {
-                GunSoulRecoveryRevival revival = startingGunSoulRecoveryRevival;
-                if (revival == null || revival.player != player) return;
-                revival.resurrection = new GunSoulRecoveryNativeIterator(plugin, revival, result);
-                result = revival.resurrection;
-            }
-
-            internal void ContinueJournalReset(EtgMultiplayerPlugin plugin, PlayerController player, GunSoulRecoveryRevival revival)
-            {
-                ContinueNativeReset(plugin, player, revival, false);
-            }
-
-            internal void ContinueSelectedReset(EtgMultiplayerPlugin plugin, PlayerController player)
-            {
-                ContinueNativeReset(plugin, player, null, true);
-            }
-
-            private void ContinueNativeReset(EtgMultiplayerPlugin plugin, PlayerController player,
-                GunSoulRecoveryRevival journal, bool selectedReset)
-            {
-                GunSoulRecoveryRevival previousRevival = startingGunSoulRecoveryRevival;
-                PlayerController previousPlayer = plugin.cookieRevivalLease.BorrowForGunSoulReset(player);
-                // A host selected reset does not capture a resurrection. Journal replay uses its own
-                // record even if a callback replaced the persistent revival during player preparation.
-                startingGunSoulRecoveryRevival = selectedReset ? (plugin.IsClient ? gunSoulRecoveryRevival : null) : journal;
-                try { AccessTools.Method(typeof(PlayerController), "ContinueDarkSoulResetCoop").Invoke(player, null); }
-                finally
-                {
-                    plugin.cookieRevivalLease.RestoreAfterGunSoulReset(previousPlayer);
-                    startingGunSoulRecoveryRevival = previousRevival;
-                }
-            }
-
-            internal void ClearRevival()
-            {
-                GunSoulRecoveryRevival revival = gunSoulRecoveryRevival;
-                gunSoulRecoveryRevival = null;
-                if (revival == null) return;
-                foreach (GunSoulRecoveryNativeIterator routine in new[] { revival.resurrection, revival.landing })
-                {
-                    if (routine == null) continue;
-                    if (revival.player != null) revival.player.StopCoroutine(routine);
-                    routine.Dispose();
-                }
-            }
+        internal TRevival TakeForRetirement()
+        {
+            TRevival revival = gunSoulRecoveryRevival;
+            gunSoulRecoveryRevival = null;
+            return revival;
         }
     }
 }

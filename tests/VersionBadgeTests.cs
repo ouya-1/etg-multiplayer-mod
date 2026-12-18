@@ -175,6 +175,9 @@ namespace EtgMultiplayer
 
         private static void CheckHudCorner()
         {
+            Type view = typeof(HudCornerAvoidanceView);
+            Check(view.DeclaringType == null && view.IsNotPublic && view.IsAbstract && view.IsSealed,
+                "namespace-level internal static native HUD measurement");
             Type geometry = typeof(HudCornerGeometry);
             Check(geometry.DeclaringType == null && geometry.IsNotPublic && geometry.IsAbstract && geometry.IsSealed,
                 "namespace-level internal static HUD geometry");
@@ -197,7 +200,7 @@ namespace EtgMultiplayer
             } };
             EtgMultiplayerPlugin first = new EtgMultiplayerPlugin(), second = new EtgMultiplayerPlugin();
             first.TickHudCorner();
-            Check(first.hudCornerShift == 88f && second.hudCornerShift == 0f, "tick shifts only its own instance");
+            Check(first.versionBadgeTailState.hudCornerShift == 88f && second.versionBadgeTailState.hudCornerShift == 0f, "tick shifts only its own instance");
             first.DrawVersionBadge();
             Check(GUI.bounds.y == 116f, "badge follows the measured shift");
             second.DrawVersionBadge();
@@ -205,8 +208,22 @@ namespace EtgMultiplayer
             second.TickHudCorner();
             GameUIRoot.Instance.Manager.RenderCamera.enabled = false;
             first.TickHudCorner();
-            Check(first.hudCornerShift == 0f && second.hudCornerShift == 88f, "camera off clears only the ticking instance");
+            Check(first.versionBadgeTailState.hudCornerShift == 0f && second.versionBadgeTailState.hudCornerShift == 88f, "camera off clears only the ticking instance");
+            GameUIRoot.Instance.Manager.RenderCamera.enabled = true;
+            panel.IsVisible = false;
+            Check(HudCornerAvoidanceView.MeasureShift() == 0f, "hidden panel is ignored");
+            panel.IsVisible = true;
+            GameUIRoot.Instance.Manager.RenderCamera.gameObject.activeInHierarchy = false;
+            Check(HudCornerAvoidanceView.MeasureShift() == 0f, "inactive camera is ignored");
+            GameUIRoot.Instance.Manager.RenderCamera.gameObject.activeInHierarchy = true;
+            panel.Controls[0].throwOnMeasure = true;
+            second.TickHudCorner();
+            Check(second.versionBadgeTailState.hudCornerShift == 0f, "measurement exception clears the prior shift");
+            panel.Controls[0].throwOnMeasure = false;
+            GameUIRoot.Instance.Manager.RenderCamera = null;
+            Check(HudCornerAvoidanceView.MeasureShift() == 0f, "missing camera is ignored");
             GameUIRoot.Instance = null;
+            Check(HudCornerAvoidanceView.MeasureShift() == 0f, "no native root is ignored");
         }
     }
 }
@@ -227,7 +244,12 @@ internal class dfControl
     internal bool IsVisible = true;
     internal Rect bounds;
     internal dfList<dfControl> Controls;
-    internal Rect GetScreenRect() { return bounds; }
+    internal bool throwOnMeasure;
+    internal Rect GetScreenRect()
+    {
+        if (throwOnMeasure) throw new InvalidOperationException("leaf measurement failed");
+        return bounds;
+    }
 }
 internal sealed class dfPanel : dfControl
 {

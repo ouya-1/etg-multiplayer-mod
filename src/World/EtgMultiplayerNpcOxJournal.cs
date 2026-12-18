@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         {
             if (restore.snapshot.ox != null) PrepareNpcOxRecovery(restore.snapshot);
             else RefreshNpcOxProgress();
-            npcOxRecovery.RestoreHeldItems(CaptureNpcOxItems(restore.player));
+            npcOxRecovery.RestoreHeldItems(NpcOxHeldItemRecovery.Capture(restore.player));
             RetireNpcOxTakenSources();
             npcOxRecovery.ScheduleReport();
         }

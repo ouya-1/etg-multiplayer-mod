@@ -66,8 +66,10 @@ public static class Cookie2749Audit {
                 }
             }
             if(file=="Gameplay/ItemsAndOther/Runtime/EtgMultiplayerScopedNativeIterator.cs" && t.Identifier.ValueText=="ScopedNativeIterator")Parts.Add("SCOPE",t.ToString());
+            if(file=="Gameplay/Combat/EtgMultiplayerGunSoulRecoveryRevivalGateCore.cs" && t.Identifier.ValueText=="GunSoulRecoveryRevivalGateCore")Parts.Add("GATE",t.ToString());
             foreach(var f in t.Members.OfType<FieldDeclarationSyntax>()) foreach(var v in f.Declaration.Variables){
                 Check(!Target(v.Identifier.ValueText)||own,"external storage: "+file);
+                if(file=="Gameplay/Combat/EtgMultiplayerGunSoulRecovery.cs" && t.Identifier.ValueText==Plugin && v.Identifier.ValueText=="gunSoulRevivalGate")Parts.Add("GATEOWNER",f.ToString());
                 if(v.Identifier.ValueText=="cookieRevivalLease"){
                     Check(file==Cookie && t.Identifier.ValueText==Plugin && Flat(f)=="privatereadonly"+Owner+"cookieRevivalLease=new"+Owner+"();","owner instance");
                     Parts.Add("OWNER",f.ToString());
@@ -82,7 +84,7 @@ public static class Cookie2749Audit {
             foreach(var m in t.Members.OfType<MethodDeclarationSyntax>()){
                 string n=m.Identifier.ValueText;
                 if(file==Cookie && t.Identifier.ValueText==Plugin && (n=="RunCookieRevival"||n=="ClearCookieRevival"))Parts.Add(n,m.ToString());
-                if(file=="Gameplay/Combat/EtgMultiplayerGunSoulRecoveryRevivalGateCore.cs" && t.Identifier.ValueText=="GunSoulRecoveryRevivalGateCore" && n=="ContinueNativeReset")Parts.Add("GATE",m.ToString());
+                if(file=="Gameplay/Combat/EtgMultiplayerGunSoulRecovery.cs" && t.Identifier.ValueText==Plugin && n=="ContinueGunSoulNativeReset")Parts.Add("RESET",m.ToString());
                 if(file=="Session/EtgMultiplayerLifecycle.cs" && n=="ApplyLocalCoopRevival"){
                     var branch=m.DescendantNodes().OfType<IfStatementSyntax>().Single(i=>Flat(i.Condition)=="life.revival==CoopRevivalKind.FriendshipCookie");
                     Parts.Add("ENTRY",branch.Statement.ToString());
@@ -106,7 +108,7 @@ public static class Cookie2749Audit {
         }
     }
     public static void Finish(){
-        Check(Parts.Count==10 && InternalWrites>0,"missing production projections");
+        Check(Parts.Count==12 && InternalWrites>0,"missing production projections");
         Check(Readers.ContainsKey("World/EtgMultiplayerEnvironment.cs") && Readers.ContainsKey("Gameplay/Combat/EtgMultiplayerGunSoulReset.cs"),"missing external readers");
     }
 }
@@ -136,7 +138,10 @@ using System.Reflection;
 
 namespace Cookie2749 {
 __SCOPE__
+__GATE__
 public class EtgMultiplayerPlugin {
+    __GATEOWNER__
+    __RESET__
     __CORE__
     __OWNER__
     __cookieRevivingPlayer__
@@ -167,11 +172,7 @@ public class EtgMultiplayerPlugin {
     }
     sealed class GameManager {internal static readonly GameManager Instance=new GameManager();internal PlayerController PrimaryPlayer;}
     sealed class GunSoulRecoveryRevival {}
-    sealed class Gate {
-        internal GunSoulRecoveryRevival gunSoulRecoveryRevival, startingGunSoulRecoveryRevival;
-        __GATE__
-        internal void Run(EtgMultiplayerPlugin p,PlayerController player,GunSoulRecoveryRevival record,bool selected){ContinueNativeReset(p,player,record,selected);}
-    }
+
     sealed class Native : IEnumerator,IDisposable {
         internal Action step,drop;internal int waits;
         public bool MoveNext(){if(step!=null)step();return waits-->0;}
@@ -214,16 +215,16 @@ public class EtgMultiplayerPlugin {
 
         a.Entry(pa); b.Entry(pb);ar=a.cookieRevival;br=b.cookieRevival;
         var outer=new PlayerController();var inner=new PlayerController();var journal=new GunSoulRecoveryRevival();
-        var persistent=new GunSoulRecoveryRevival();var g=new Gate{gunSoulRecoveryRevival=persistent};
+        var persistent=new GunSoulRecoveryRevival();var g=a.gunSoulRevivalGate;g.Publish(persistent);
         a.IsClient=true;
-        inner.reset=delegate{Check(a.cookieRevivingPlayer==inner && g.startingGunSoulRecoveryRevival==persistent,"nested client reset");throw new InvalidOperationException();};
+        inner.reset=delegate{Check(a.cookieRevivingPlayer==inner && g.Starting==persistent,"nested client reset");throw new InvalidOperationException();};
         outer.reset=delegate{
-            Check(a.cookieRevivingPlayer==outer && g.startingGunSoulRecoveryRevival==journal,"journal borrow");
-            bool caught=false;try{g.Run(a,inner,null,true);}catch(TargetInvocationException e){caught=e.InnerException is InvalidOperationException;}
-            Check(caught && a.cookieRevivingPlayer==outer && g.startingGunSoulRecoveryRevival==journal,"unwind nested reset");
+            Check(a.cookieRevivingPlayer==outer && g.Starting==journal,"journal borrow");
+            bool caught=false;try{a.ContinueGunSoulNativeReset(inner,null,true);}catch(TargetInvocationException e){caught=e.InnerException is InvalidOperationException;}
+            Check(caught && a.cookieRevivingPlayer==outer && g.Starting==journal,"unwind nested reset");
         };
-        g.Run(a,outer,journal,false);Check(a.cookieRevivingPlayer==pa && g.startingGunSoulRecoveryRevival==null,"restore journal");
-        a.IsClient=false;inner.reset=delegate{Check(a.cookieRevivingPlayer==inner && g.startingGunSoulRecoveryRevival==null,"host selected reset");};g.Run(a,inner,null,true);
+        a.ContinueGunSoulNativeReset(outer,journal,false);Check(a.cookieRevivingPlayer==pa && g.Starting==null,"restore journal");
+        a.IsClient=false;inner.reset=delegate{Check(a.cookieRevivingPlayer==inner && g.Starting==null,"host selected reset");};a.ContinueGunSoulNativeReset(inner,null,true);
         Check(a.cookieRevivingPlayer==pa && a.cookieRevival==ar && b.cookieRevival==br && b.cookieRevivingPlayer==pb,"borrow leaves leases intact");
         var n1=new Native{waits=1};var n2=new Native();
         var s1=a.cookieRevivalLease.ScopeGunSoulIterator(n1,outer);var s2=a.cookieRevivalLease.ScopeGunSoulIterator(n2,inner);

@@ -122,7 +122,11 @@ Method 'HiddenFloorEntries' 'TickHiddenFloorForLivingRemotes'
 Method 'HiddenFloorEntries' 'TickRemoteHiddenFloorEntries'
 Method 'HiddenFloorEntries' 'TryLivingRemotePos'
 Method 'MasteryAchievements' 'ClearMasteryTemplates'
-Method 'MasteryItemReset' 'ClearMasteryItemCredits'
+$creditOwner = @($units.MasteryAchievements.DescendantNodes() | Where-Object {
+    $_ -is [FieldDeclarationSyntax] -and $_.Declaration.Type.ToString() -ceq 'MasteryItemCreditLedger'
+})
+if ($creditOwner.Count -ne 1 -or $creditOwner[0].Modifiers.ToString() -cne 'private readonly') { throw 'Missing per-instance credit ledger' }
+$creditOwner[0].ToString()
 Method 'MasteryHiddenFloor' 'ClearMasteryAndHiddenFloorState'
 'private static class MasteryHiddenFloorRules {'
 foreach ($name in 'CanHostTriggerHiddenFloorTransition','ShouldTriggerRemoteStairsEntry','ShouldTriggerRemotePitEntry','ShouldTriggerRemoteHellEntry') {
@@ -241,7 +245,6 @@ foreach ($name in 'CanHostTriggerHiddenFloorTransition','ShouldTriggerRemoteStai
     void LogBoth(string msg) { }
     readonly HashSet<int> bossFlawlessRooms=new HashSet<int>(), bossFlawlessEligibilityByRoom=new HashSet<int>(),
         masteryTemplateEligibility=new HashSet<int>(), masteryTemplateTokens=new HashSet<int>(),
-        localMasteryCreditedFloors=new HashSet<int>(), localForgeClearCreditedFloors=new HashSet<int>(),
         hostRelodestoneTokens=new HashSet<int>(), hostFortuneFavorTokens=new HashSet<int>();
     void ClearMasteryWorldRequestsAndMimics() { Note("after-cache"); }
     void ClearMasteryGunslingCaches() { } void ClearMasteryBlinkIterators() { } void ClearMasteryMagazineRacks() { }
@@ -382,6 +385,7 @@ foreach ($name in 'CanHostTriggerHiddenFloorTransition','ShouldTriggerRemoteStai
 '@
 $units[$coreName].ToString()
 $units.HiddenFloorEntryDwell.ToString()
+$units.MasteryItemReset.ToString()
 ) -join [Environment]::NewLine
 $probe = Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649' -PassThru |
     Where-Object FullName -ceq 'EtgMultiplayer.W710Probe'

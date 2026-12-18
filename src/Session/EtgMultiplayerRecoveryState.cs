@@ -173,7 +173,7 @@ namespace EtgMultiplayer
                 | (player.CharacterUsesRandomGuns ? 2 : 0) | (player.HasTakenDamageThisRun ? 4 : 0)
                 | (player.HasFiredNonStartingGun ? 8 : 0) | (player.GetComponent<Bloodthirst>() != null ? 16 : 0)
                 | (player.IsTemporaryEeveeForUnlock ? 32 : 0));
-            result.flags |= CaptureNpcOxItems(player);
+            result.flags |= NpcOxHeldItemRecovery.Capture(player);
             result.mastery = player.MasteryTokensCollectedThisRun;
             result.challenge = CaptureRecoveryChallengeMode();
             result.health = player.healthHaver.GetCurrentHealth();

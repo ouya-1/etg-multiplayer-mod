@@ -620,7 +620,7 @@ namespace EtgMultiplayer
                     if (actor == null || !actor.IsNormalEnemy || actor.healthHaver == null
                         || actor.healthHaver.IsDead || actor.IsGone
                         || (actor.CenterPosition - origin).sqrMagnitude > radius * radius) continue;
-                    StartCoroutine(ComposeRadialSlow(actor, RadialSlowProgram(actor, control.InTime,
+                    StartCoroutine(RadialSlowCompositionHelper.ComposeRadialSlow(actor, RadialSlowProgram(actor, control.InTime,
                         control.HoldTime, control.OutTime, control.MaxTimeModifier)));
                     gated++;
                 }
@@ -1996,7 +1996,7 @@ namespace EtgMultiplayer
                 {
                     return;
                 }
-                StartCoroutine(ComposeRadialSlow(actor, RadialSlowZoneProgram(actor, center, radius,
+                StartCoroutine(RadialSlowCompositionHelper.ComposeRadialSlow(actor, RadialSlowZoneProgram(actor, center, radius,
                     inTime, holdTime, outTime, timeModifier, elapsed)));
             };
             targetRoom.OnEnemyRegistered = (Action<AIActor>)Delegate.Combine(targetRoom.OnEnemyRegistered, enemyAdded);
@@ -2061,7 +2061,7 @@ namespace EtgMultiplayer
                         {
                             continue;
                         }
-                        __instance.StartCoroutine(__instance.ComposeRadialSlow(actor,
+                        __instance.StartCoroutine(RadialSlowCompositionHelper.ComposeRadialSlow(actor,
                             __instance.RadialSlowZoneProgram(actor, position, radius,
                                 inTime, holdTime, outTime, timeModifier, 0f)));
                     }

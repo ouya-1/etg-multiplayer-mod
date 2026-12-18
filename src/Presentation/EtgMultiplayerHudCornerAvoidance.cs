@@ -18,47 +18,31 @@ namespace EtgMultiplayer
     // 原生面板的进出由它自己的 `PauseMenuController` 与 motion group 协程管，Mod 抢过来改位置会
     // 在暂停页开关、进出前厅时与原生动画互相打架。这里只做一件最小的事——**读**它的屏幕矩形，
     // 决定把时钟与角标整体下移多少；不写原生控件、不动可见性、不改任何联机语义。
-    public partial class EtgMultiplayerPlugin
+    internal static class HudCornerAvoidanceView
     {
-        // 时钟和队伍 HUD 等调用方沿用这些编译期常量，几何值只在 HudCornerGeometry 定义。
-        internal const float HudClockLeftInset = HudCornerGeometry.HudClockLeftInset;
-        internal const float HudClockWidth = HudCornerGeometry.HudClockWidth;
-        internal const float HudClockHeight = HudCornerGeometry.HudClockHeight;
-        internal const float HudClockTop = HudCornerGeometry.HudClockTop;
-        internal const float HudBadgeGap = HudCornerGeometry.HudBadgeGap;
-        internal const float HudBadgeHeight = HudCornerGeometry.HudBadgeHeight;
-        internal const float HudCornerGap = HudCornerGeometry.HudCornerGap;
-
-        // 每个插件实例每帧只写一次；0 保持原位，正数为整体下移的屏幕像素数。
-        internal float hudCornerShift;
-
-        internal void TickHudCorner()
+        internal static float MeasureShift()
         {
-            float shift = 0f;
-            try { shift = MeasureHudCornerShift(); }
-            catch (System.Exception) { shift = 0f; }
-            hudCornerShift = shift;
-        }
-
-        private float MeasureHudCornerShift()
-        {
-            if (!GameUIRoot.HasInstance) return 0f;
-            GameUIRoot ui = GameUIRoot.Instance;
-            if (ui == null || ui.Manager == null) return 0f;
-            // 主菜单/大厅这类「前厅的菜单态」，原生自己把 UI 相机整个关掉
-            // （`decompiled/GameUIRoot.cs:680-684`：`Foyer.DoMainMenu` 时 `Manager.RenderCamera.enabled = false`）。
-            // 那时控件的 `GetScreenRect()` 照样算得出来，但**一个像素都不会画**；不排除掉就会在主菜单
-            // 和五个大厅页上凭空把时钟推下去（native-389g 实测：这些页面的时钟从 y 12..19 跑到了 100..107，
-            // 而票面写得很清楚——「主菜单和大厅各页的同一角落只有时钟文字，没有碎块」）。
-            Camera camera = ui.Manager.RenderCamera;
-            if (camera == null || !camera.enabled || !camera.gameObject.activeInHierarchy) return 0f;
-            // 只看原生「非核心」面板：它才是前厅/暂停页右上角那一组。
-            dfPanel panel = PauseMenuMetaPanel(ui);
-            if (panel == null || !panel.IsVisible) return 0f;
-            float bottom = 0f;
-            bool crowded = false;
-            CollectHudCornerCrowding(panel, ref crowded, ref bottom);
-            return HudCornerGeometry.HudCornerShiftFor(crowded, bottom);
+            try
+            {
+                if (!GameUIRoot.HasInstance) return 0f;
+                GameUIRoot ui = GameUIRoot.Instance;
+                if (ui == null || ui.Manager == null) return 0f;
+                // 主菜单/大厅这类「前厅的菜单态」，原生自己把 UI 相机整个关掉
+                // （`decompiled/GameUIRoot.cs:680-684`：`Foyer.DoMainMenu` 时 `Manager.RenderCamera.enabled = false`）。
+                // 那时控件的 `GetScreenRect()` 照样算得出来，但**一个像素都不会画**；不排除掉就会在主菜单
+                // 和五个大厅页上凭空把时钟推下去（native-389g 实测：这些页面的时钟从 y 12..19 跑到了 100..107，
+                // 而票面写得很清楚——「主菜单和大厅各页的同一角落只有时钟文字，没有碎块」）。
+                Camera camera = ui.Manager.RenderCamera;
+                if (camera == null || !camera.enabled || !camera.gameObject.activeInHierarchy) return 0f;
+                // 只看原生「非核心」面板：它才是前厅/暂停页右上角那一组。
+                dfPanel panel = PauseMenuMetaPanel(ui);
+                if (panel == null || !panel.IsVisible) return 0f;
+                float bottom = 0f;
+                bool crowded = false;
+                CollectHudCornerCrowding(panel, ref crowded, ref bottom);
+                return HudCornerGeometry.HudCornerShiftFor(crowded, bottom);
+            }
+            catch (System.Exception) { return 0f; }
         }
 
         private static dfPanel PauseMenuMetaPanel(GameUIRoot ui)

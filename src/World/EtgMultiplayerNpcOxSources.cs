@@ -137,7 +137,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
             if (player != GameManager.Instance.PrimaryPlayer || plugin.ClientRecoveryBlocked) return false;
-            __state = !(bool)(__instance is RobotArmItem ? NpcOxArmPicked : NpcOxBalloonsPicked).GetValue(__instance);
+            __state = !NpcOxHeldItemRecovery.IsPickedUp(__instance);
             return true;
         }
 
@@ -147,7 +147,7 @@ namespace EtgMultiplayer
             if (!__state || plugin == null || !plugin.sessionStarted) return;
             plugin.RefreshNpcOxProgress();
             byte bit = __instance is RobotArmItem ? (byte)1 : (byte)2;
-            if ((CaptureNpcOxItems(GameManager.Instance.PrimaryPlayer) & (bit == 1 ? NpcOxArmHeld : NpcOxBalloonsHeld)) == 0
+            if ((NpcOxHeldItemRecovery.Capture(GameManager.Instance.PrimaryPlayer) & (bit == 1 ? NpcOxHeldItemRecovery.ArmHeld : NpcOxHeldItemRecovery.BalloonsHeld)) == 0
                 && (plugin.npcOxRecovery.Flags & NpcOxSourceWire.Completed) == 0) return;
             plugin.npcOxRecovery.RecordPickup(bit, plugin.npcOxSourcesTail);
             plugin.PersistClientRecovery();

@@ -4,6 +4,7 @@
 param([switch]$BeforeR12C) # Optional negative control on 2f293803.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'test_v8_r4_goop_baseline_request.ps1')
+. (Join-Path $PSScriptRoot 'test_goop_cell_capture.ps1')
 $byLeaf = Get-H2UnitIndex (Join-Path $PSScriptRoot '../src')
 $repo = Split-Path -Parent $PSScriptRoot
 function Plain([string]$path) {
@@ -35,6 +36,7 @@ Plain $PSCommandPath
 $r8 = Literals 'test_r8_a_goopbaseline.ps1'
 $r9 = Literals 'test_r9_a_mod.ps1'
 $members = ($r8[0] + ' ' + $r9[0] + ' GoopBaselineCutCollectStep FinishGoopCutManagerRead SendGoopBaseline DriveGoopBaselineCutToCompletion') -split '\s+'
+if (!$BeforeR12C) { $members = @($members | Where-Object { $_ -cnotin 'GoopCellCreation','GoopHasNewerCellCreation' }) }
 $fixture = $r8[1].Substring(0,$r8[1].IndexOf('    static void Sweeps()')).
     Replace('void ClearGoopBaselineSender() {}','').
     Replace('class GameManager {','class GameManager { public const bool HasInstance=true;').
@@ -289,7 +291,7 @@ $selected = [Collections.Generic.List[string]]::new()
 $fields = [Collections.Generic.List[object]]::new()
 $found = @{}
 foreach ($part in 'Goop','GoopBaseline','GoopFriendly','GoopNativeAdapter','GoopCausality','Identity','Mod') {
-    $code = if ($BeforeR12C -and $part -in 'Goop','GoopBaseline','GoopNativeAdapter') { Before $part }
+    $code = if ($BeforeR12C -and $part -in 'Goop','GoopBaseline','GoopNativeAdapter','GoopCausality') { Before $part }
         elseif ($part -eq 'Goop') { & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Goop }
         else { [IO.File]::ReadAllText((Source $part)) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code,$cs5)
@@ -304,6 +306,7 @@ foreach ($part in 'Goop','GoopBaseline','GoopFriendly','GoopNativeAdapter','Goop
         }
     }
 }
+if (!$BeforeR12C) { $selected.Add((Get-GoopCausalityProjection (Join-Path $repo 'src'))) }
 foreach ($name in $members) { if ($name -and !$found[$name]) { throw "Missing product member: $name" } }
 $refs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($token in [regex]::Matches(($fixture + ($selected -join ' ')),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }

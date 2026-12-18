@@ -407,9 +407,9 @@ namespace EtgMultiplayer
         // slow cadence: retrying it every frame turned one unresolvable pot into
         // ~120 lookups and ~120 log lines per second on that client.
         private const float EnvironmentReplayRetrySeconds = 0.25f;
+        // HangingInteractionPolicy reads the native flags. Host application and client
+        // replay both use the cached TriggerFallInteracted method in CallHangingFall.
         private static MethodInfo hangingFallInteracted;
-        // Retained for sibling partial files (EtgMultiplayerHangingInteraction / EtgMultiplayerMasteryHiddenFloor).
-        private static readonly FieldInfo NativeHangingHasFallen = AccessTools.Field(typeof(HangingObjectController), "m_hasFallen");
         private static readonly FieldInfo ChestExtantFuseField = AccessTools.Field(typeof(Chest), "extantFuse");
         private static readonly FieldInfo ChestBreakOverride = AccessTools.Field(typeof(Chest), "overrideBreakAnimName");
         private static readonly FieldInfo ChestSpawnPending = AccessTools.Field(typeof(Chest), "m_temporarilyUnopenable");

@@ -212,7 +212,7 @@ namespace EtgMultiplayer {
         float activeItemHealAmountLast;string activeItemUseLast,activeItemUseLastAccepted;
         // Native doubles. Keep the real damage-cooldown capture/restore expressions.
         class PickupState {public float damageCooldown;public int kind,pickupId,flags;}
-        class RecoveryInventory {public int currency; public PickupState item=new PickupState();}
+        class RecoveryInventory {public int currency; public byte flags; public PickupState item=new PickupState();}
         class PickupObject{}
         static class PickupObjectDatabase {public static PickupObject GetById(int id){throw new Exception();}}
         static int EquipmentKind(PickupObject p){throw new Exception();}
@@ -350,7 +350,12 @@ namespace EtgMultiplayer {
         void StageClientRecoveryDrops(ClientJournalRestore r){if(r.snapshot.drops.Count!=0)throw new Exception();}
         void RestoreGunSoulRecoveryAppearance(PlayerController p,GunSoulRecovery g){}
         void RestoreNpcShopRecovery(ClientJournalRestore r){}
-        void RestoreNpcOxItems(ClientJournalRestore r){}void RestoreNpcJailRecovery(ClientJournalRestore r){}
+        static System.Reflection.FieldInfo NpcGiverPicked, NpcGiverRoom;
+        static class NpcOxHeldItemRecovery {
+            internal static void Restore(PlayerController p, byte flags, List<GameObject> created,
+                System.Reflection.FieldInfo picked, System.Reflection.FieldInfo room) {}
+        }
+        void RestoreNpcJailRecovery(ClientJournalRestore r){}
         void RestoreNpcOxSources(ClientJournalRestore r){}void RestoreGunSoulPersonalSequence(uint n){}
         void QueueGunSoulRecoveryWorld(GunSoulRecovery g,int f,PlayerController p){}
         void InstallNpcContributionRecords(List<NpcContribution> c){}void InstallLocalNpcTrades(PreparedNpcTradeRestore t){}

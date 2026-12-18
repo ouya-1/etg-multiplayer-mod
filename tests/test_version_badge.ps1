@@ -81,6 +81,11 @@ if ($result.testExitCode -ne 0) { throw 'Version badge tests failed' }
 
 # Wiring and version-rule checks run against the real product sources.
 $mod = [IO.File]::ReadAllText((Join-Path $out 'EtgMultiplayerMod.cs'))
+# The actual Update prelude publishes the measurement exactly once, at the original frame position.
+if (([regex]::Matches($mod, 'TickHudCorner\(\);')).Count -ne 1 -or
+    $mod -notmatch '(?s)TickCrestConversation\(\);\s*(?://[^\n]*\n\s*)?TickHudCorner\(\);\s*TickNpcResponses\(false\);') {
+    throw 'HUD corner is not sampled once at its original frame position'
+}
 $protocol = [IO.File]::ReadAllText((Join-Path $out 'EtgMultiplayerProtocol.cs'))
 # The badge must be the LAST draw of OnGUI: IMGUI stacks draws in call order inside one OnGUI, so a
 # full-screen surface drawn later (the settlement page) would cover it.
@@ -132,7 +137,7 @@ if ($version.Groups[1].Value -ne $revision.Groups[1].Value) {
 }
 # Lightweight result and raw logs remain; only this run's copied sources and exe are regenerable.
 if ($revision.Groups[1].Value -ne '410' -or $version.Groups[2].Value -ne '0') { throw 'Expected M6 badge 0.410.0' }
-$result.wiringChecks = 6
+$result.wiringChecks = 7
 $result.versionRule = ('0.' + $revision.Groups[1].Value + '.' + $version.Groups[2].Value)
 $result.status = 'passed'
 } catch {

@@ -28,8 +28,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<string, bool[]> masteryTemplateEligibility =
             new Dictionary<string, bool[]>();
         private readonly HashSet<string> masteryTemplateTokens = new HashSet<string>();
-        private readonly HashSet<int> localMasteryCreditedFloors = new HashSet<int>();
-        private readonly HashSet<int> localForgeClearCreditedFloors = new HashSet<int>();
+        private readonly MasteryItemCreditLedger masteryItemCredits = new MasteryItemCreditLedger();
 
         private static readonly GungeonFlags[] SecretBulletManFlags = new GungeonFlags[]
         {
@@ -63,7 +62,7 @@ namespace EtgMultiplayer
             if (!sessionStarted || !IsClient || player == null) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.PrimaryPlayer != player || gm.Dungeon == null || gm.Dungeon.tileIndices == null) return;
-            if (!localMasteryCreditedFloors.Add(myFloor)) return;
+            if (!masteryItemCredits.TryCreditMastery(myFloor)) return;
 
             player.MasteryTokensCollectedThisRun++;
             if (GameStatsManager.HasInstance)
@@ -566,7 +565,7 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.PrimaryPlayer == null || !GameStatsManager.HasInstance) return;
 
-            bool alreadyCredited = __instance.localForgeClearCreditedFloors.Contains(__instance.myFloor);
+            bool alreadyCredited = __instance.masteryItemCredits.HasForgeCredit(__instance.myFloor);
             bool creditedAny = false;
             if (MasteryHiddenFloorRules.ShouldAwardClientStartingGunFlag(
                 true, true, isDragunKill, gm.PrimaryPlayer.HasFiredNonStartingGun, alreadyCredited))
@@ -619,7 +618,7 @@ namespace EtgMultiplayer
             }
             if (creditedAny)
             {
-                __instance.localForgeClearCreditedFloors.Add(__instance.myFloor);
+                __instance.masteryItemCredits.RecordForgeCredit(__instance.myFloor);
             }
         }
 

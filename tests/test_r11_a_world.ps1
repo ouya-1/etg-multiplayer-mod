@@ -45,6 +45,8 @@ namespace EtgMultiplayer {
 $cs += $r11Handle
 $cs += 'class FlippableCover {}' + [Environment]::NewLine
 $cs += Get-T3Members EnvironmentState EnvironmentReplayQueueCore ''
+$cs += 'internal static class HangingInteractionPolicy {' + [Environment]::NewLine +
+    (Get-T3Members HangingInteraction RequestStatus HangingInteractionPolicy) + '}' + [Environment]::NewLine
 $cs += @'
 internal static class BlankEffectProfiles {
     internal static int[] CollectBlankCapabilityIds(object who,out uint r){r=0;return null;}
@@ -165,7 +167,7 @@ $cs += @'
     }
 
     // Unrelated environment kinds cannot succeed in this fixture.
-    const byte EnvironmentTruthChestUnsealed=8,EnvironmentHangingRequest=9,EnvironmentCursePot=13,EnvironmentAppliedReceipt=254;
+    const byte EnvironmentTruthChestUnsealed=8,EnvironmentCursePot=13,EnvironmentAppliedReceipt=254;
     const float EnvironmentRequestTotalTimeout=5,FireplacePositionWaitSeconds=1;
     internal class CrestOfferingFrame {public int operation;}
     class CrestOfferingTransaction {}

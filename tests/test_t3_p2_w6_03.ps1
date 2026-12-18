@@ -10,6 +10,7 @@ $paths = @{
     Core = 'Session/EtgMultiplayerHostTransportSelectionCore.cs'
     Heart = 'Session/EtgMultiplayerModNetworkHeartbeat.cs'
     Bridge = 'Networking/EtgMultiplayerSteamBridge.cs'
+    Slots = 'Networking/EtgMultiplayerSteamBackendTransportSlotsCore.cs'
     Composite = 'Networking/EtgMultiplayerHybridTransport.cs'
     Protocol = 'Networking/EtgMultiplayerTransport.cs'
 }
@@ -35,8 +36,8 @@ function Audit($tree) {
     }
     foreach ($n in $root.DescendantNodes()) {
         if ($n -is [ClassDeclarationSyntax] -and $n.Identifier.ValueText -ceq 'HostTransportSelectionCore') {
-            if ($area -ne 'Core' -or $n.Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or
-                $n.Modifiers.ToString() -cne 'private sealed') { throw "Unexpected core: $path" }
+            if ($area -ne 'Core' -or $n.Parent -isnot [NamespaceDeclarationSyntax] -or $n.Parent.Name.ToString() -cne 'EtgMultiplayer' -or
+                $n.Modifiers.ToString() -cne 'internal sealed') { throw "Unexpected core: $path" }
             $counts.Core++
         } elseif ($n -is [FieldDeclarationSyntax]) {
             foreach ($v in $n.Declaration.Variables) {
@@ -97,7 +98,7 @@ foreach ($f in $files) {
     if ($byPath.ContainsKey($f.FullName)) { $roots[$byPath[$f.FullName]]=$root }
     if ($code -cmatch $needle) { Audit $tree }
 }
-if ($roots.Count -ne 5 -or $counts.Core -ne 1 -or $counts.Owner -ne 1 -or $fields.Count -ne 2 -or $facades.Count -ne 2) {
+if ($roots.Count -ne 6 -or $counts.Core -ne 1 -or $counts.Owner -ne 1 -or $fields.Count -ne 2 -or $facades.Count -ne 2) {
     throw 'Missing/duplicate product core, owner, fields, facades or projection inputs'
 }
 $controls = 'p.activeTransportKind = k;', 'p.hybridHostTransport = null;', '++p.activeTransportKind;',
@@ -146,7 +147,7 @@ foreach ($m in $core.Members) {
     } elseif ($m -is [MethodDeclarationSyntax]) {
         if ($m.ReturnType.ToString() -cnotin 'void','bool') { throw "Unexpected return/escape: $m" }
         foreach ($p in $m.ParameterList.Parameters) {
-            if ($p.Modifiers.Count -or $p.Type.ToString() -cnotin 'EtgMultiplayerPlugin','ITransport') { throw "Unsafe command argument: $p" }
+            if ($p.Modifiers.Count -or $p.Type.ToString() -cnotin 'IHostTransportBinding','ITransport') { throw "Unsafe command argument: $p" }
         }
     } else { throw "Unexpected core member: $m" }
 }
@@ -159,8 +160,14 @@ $idle = Guard $leave '!sessionStarted&&!hosting&&!HasManualPeer&&udpTransport!=n
 if ($hostLeave.SpanStart -ge $idle.SpanStart) { throw 'Leave branch order' }
 $sockets = (Member $bridge 'UninstallSteamSocketsBackend').Body.Statements
 if ((Tight $sockets[0]) -cne 'hostTransportSelection.DetachSockets(this,steamSocketsTransport);' -or
-    (Tight $sockets[1]) -cne 'stateCoalescer.Clear();' -or (Tight $sockets[2].Condition) -cne 'steamSocketsTransport!=null') { throw 'Sockets unbind/coalescer/disposal order' }
-$legacyOwner = Guard (Member $bridge 'UninstallSteamBridge') 'steamTransport!=null'
+    (Tight $sockets[1]) -cne 'stateCoalescer.Clear();' -or (Tight $sockets[2]) -cne 'steamBackendTransportSlots.RetireSockets(steamRoomDisposition);') { throw 'Sockets unbind/coalescer/disposal order' }
+$retireSlots = TypeNode 'Slots' 'SteamBackendTransportSlotsCore'
+$retireSockets = Guard (Member $retireSlots 'RetireSockets') 'steamSocketsTransport!=null'
+if ((Tight $retireSockets.Statement) -cnotlike '*steamSocketsTransport.Dispose();*steamSocketsTransport=null;*') { throw 'Sockets disposal must remain guarded' }
+$legacyOwner = Member $bridge 'UninstallSteamLegacyBackend'
+if ((Tight $legacyOwner.Body.Statements[0]) -cne 'if(steamTransport==null)return;' -or
+    (Tight $legacyOwner.Body.Statements[2]) -cne 'steamBackendTransportSlots.RetireLegacy(steamRoomDisposition);' -or
+    (Tight (Member $bridge 'UninstallSteamBridge').Body) -cnotlike '*UninstallSteamLegacyBackend();*') { throw 'Legacy unbind/disposal order' }
 $legacy = Guard $legacyOwner 'ReferenceEquals(activeTransport,steamTransport)'
 $faultOuter = Guard (Member $bridge 'TickSteamSocketsFlow') '!hadLobby'
 $faultActive = Guard $faultOuter 'activeTransportKind==TransportKind.Steam&&(IsClient||hosting||sessionStarted)'
@@ -168,21 +175,27 @@ $fault = Guard $faultActive 'udpTransport!=null&&!listenFailed'
 
 $fixture = @(
 'using System; using System.Collections.Generic; namespace EtgMultiplayer {'
+'using TransportKind = EtgMultiplayer.EtgMultiplayerPlugin.TransportKind;'
+(TypeNode 'Core' 'IHostTransportBinding').ToString()
 $state.ToString()
 'public interface ITransport { TransportState State { get; } }'
 'public sealed class CompositeHostTransport : ITransport {'
 (MembersText $comp @('udpBackend','steamBackend','CompositeHostTransport','HasUdp','HasSteam','IsBackendAlive','State'))
-'} public partial class EtgMultiplayerPlugin {'
+'}'
 $core.ToString()
+'public partial class EtgMultiplayerPlugin : IHostTransportBinding {'
+(MembersText $heart @('Udp','ListenFailed','Active'))
 (MembersText $heart @('TransportKind','udpTransport','hostTransportSelection','hybridHostTransport','boundReceiveTransport','activeTransport','activeTransportKind','UsesSteamTransport','UsesUdpTransport','TransportReady','UseUdpTransport','UseSteamTransport','UseHybridHostTransport'))
 "void AfterListen() { $start }"
 "void AfterLeave() { $hostLeave $idle }"
 "void DetachSockets() { $($sockets[0]) $($sockets[1]) }"
-"void DetachLegacy() { if ($($legacyOwner.Condition)) { $legacy } }"
+"void DetachLegacy() { $($legacyOwner.Body.Statements[0]) $legacy }"
 "void AfterNoLobbyFault() { $fault }"
 @'
     private class Stub : ITransport { public TransportState State { get; set; } }
     private sealed class UdpTransport : Stub { }
+    private sealed class UdpSlot { public UdpTransport Current; }
+    private readonly UdpSlot sessionUdp = new UdpSlot();
     private enum SteamLobbyPhase { Idle, Unavailable, Busy }
     private sealed class Lobby { public SteamLobbyPhase Phase; }
     private Lobby steamLobby;
@@ -213,7 +226,7 @@ $core.ToString()
     }
     private static EtgMultiplayerPlugin HybridScene() {
         var p=new EtgMultiplayerPlugin();
-        p.udpTransport=new UdpTransport { State=TransportState.Listening };
+        p.sessionUdp.Current=new UdpTransport { State=TransportState.Listening };
         p.chosenSteam=new Stub { State=TransportState.Connected }; p.steamSocketsTransport=p.chosenSteam;
         Check(p.UseHybridHostTransport(),"both backends select hybrid");
         Check(p.hybridHostTransport!=null && p.hybridHostTransport.HasUdp && p.hybridHostTransport.HasSteam,"composite has both");
@@ -228,7 +241,7 @@ $core.ToString()
         Check(!ReferenceEquals(a.hostTransportSelection,b.hostTransportSelection),"per-instance owner");
         a.HasManualPeer=true; Check(!a.UseHybridHostTransport() && a.installs==0,"manual peer prevents install");
         a.HasManualPeer=false; Check(!a.UseHybridHostTransport() && !a.UseUdpTransport() && !a.UseSteamTransport() && a.seen.Count==0,"no backend");
-        a.udpTransport=new UdpTransport { State=TransportState.Listening };
+        a.sessionUdp.Current=new UdpTransport { State=TransportState.Listening };
         Check(a.UseHybridHostTransport(),"only UDP"); a.StateIs(TransportKind.Udp,a.udpTransport,null,"single UDP");
         a.At(0,"receive",TransportKind.None,null,null);
         a.seen.Clear(); a.steamLobby=new Lobby { Phase=SteamLobbyPhase.Busy };
@@ -244,11 +257,11 @@ $core.ToString()
         a.sessionStarted=false; a.AfterLeave(); a.StateIs(TransportKind.Udp,a.udpTransport,null,"idle leave restores UDP");
         a.At(0,"coalesce",TransportKind.Steam,a.chosenSteam,null); a.At(1,"receive",TransportKind.Steam,a.chosenSteam,null);
         b.StateIs(TransportKind.None,null,null,"B unchanged through A switch/leave");
-        b.udpTransport=new UdpTransport { State=TransportState.Connected }; b.AfterListen();
+        b.sessionUdp.Current=new UdpTransport { State=TransportState.Connected }; b.AfterListen();
         b.StateIs(TransportKind.Udp,b.udpTransport,null,"initial listen selects UDP");
 
         foreach (TransportState state in new TransportState[] { TransportState.Closed,TransportState.Failed,TransportState.Listening }) {
-            var p=new EtgMultiplayerPlugin(); p.udpTransport=new UdpTransport { State=state }; p.listenFailed=state==TransportState.Listening;
+            var p=new EtgMultiplayerPlugin(); p.sessionUdp.Current=new UdpTransport { State=state }; p.listenFailed=state==TransportState.Listening;
             Check(!p.UseHybridHostTransport() && p.seen.Count==0,"unavailable UDP cannot bind alone "+state);
             p.chosenSteam=new Stub { State=TransportState.Connected };
             Check(p.UseHybridHostTransport(),"Steam with unusable UDP "+state); p.StateIs(TransportKind.Steam,p.chosenSteam,null,"no composite");
@@ -276,7 +289,7 @@ $core.ToString()
 
         for (int mode=0; mode<3; mode++) {
             var p=HybridScene(); var old=p.hybridHostTransport;
-            if (mode==1) p.listenFailed=true; if (mode==2) p.udpTransport=null;
+            if (mode==1) p.listenFailed=true; if (mode==2) p.sessionUdp.Current=null;
             p.DetachSockets(); var kind=mode==0 ? TransportKind.Udp : TransportKind.None;
             ITransport active=mode==0 ? p.udpTransport : null;
             p.At(0,"receive",TransportKind.Hybrid,old,null); p.At(1,"coalesce",kind,active,null);

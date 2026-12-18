@@ -12,8 +12,13 @@ namespace EtgMultiplayer
     // 所以只剩一条路：把模组自己的常驻集合压下去。
     // 启用后按原采样周期统计插件直接集合和指定持有者的一级集合，只读 Count，不枚举元素，
     // 用来回答“1 GB 堆里有多少是本模组自己留着的”。ETGM_CACHE_CENSUS=1 时才输出。
-    public partial class EtgMultiplayerPlugin
+    internal static class CacheCensusReporter
     {
+        internal interface IHost : IEtgDiagnosticsSink
+        {
+            bool IsClient { get; }
+        }
+
         private static readonly bool cacheCensusEnabled =
             Environment.GetEnvironmentVariable("ETGM_CACHE_CENSUS") == "1";
         private static CacheCensusPlan cacheCensusPlan;
@@ -71,7 +76,7 @@ namespace EtgMultiplayer
             }
         }
 
-        internal void LogCacheCensus()
+        internal static void LogCacheCensus(IHost host)
         {
             if (!cacheCensusEnabled) return;
             CacheCensusPlan plan = cacheCensusPlan;
@@ -82,7 +87,7 @@ namespace EtgMultiplayer
             }
 
             // 只缓存元数据。每轮重新取单例、根和集合；别名按静态、直接、一级的顺序归属。
-            EtgMultiplayerPlugin self = Instance;
+            EtgMultiplayerPlugin self = EtgMultiplayerPlugin.Instance;
             var seen = new HashSet<object>(new CacheCensusIdentity());
             var rows = new List<KeyValuePair<string, int>>(plan.Statics.Length + plan.Direct.Length);
             long total = 0L;
@@ -105,13 +110,13 @@ namespace EtgMultiplayer
                 return order != 0 ? order : StringComparer.Ordinal.Compare(a.Key, b.Key);
             });
             System.Text.StringBuilder sb = new System.Text.StringBuilder(320);
-            sb.Append("CACHE-CENSUS role=").Append(IsClient ? "client" : "host")
+            sb.Append("CACHE-CENSUS role=").Append(host.IsClient ? "client" : "host")
               .Append(" heapMB=").Append((GC.GetTotalMemory(false) / 1048576L).ToString())
               .Append(" collections=").Append(rows.Count)
               .Append(" entries=").Append(total);
             for (int i = 0; i < rows.Count && i < 12 && rows[i].Value > 0; i++)
                 sb.Append(" ").Append(rows[i].Key).Append('=').Append(rows[i].Value);
-            LogBoth(sb.ToString());
+            host.LogBoth(sb.ToString());
         }
 
         private static void ReadCacheCensusLeaves(CacheCensusLeaf[] leaves, object owner,
@@ -255,7 +260,7 @@ namespace EtgMultiplayer
                 { "instantSingleVisualState", "EtgMultiplayer.EtgMultiplayerPlugin+InstantSingleVisualState" },
                 { "instantSlowTailState", "EtgMultiplayer.EtgMultiplayerPlugin+InstantSlowTailState" },
                 { "jammedState", "EtgMultiplayer.EtgMultiplayerPlugin+JammedState" },
-                { "keyConflictDisplay", "EtgMultiplayer.EtgMultiplayerPlugin+KeyConflictDisplayState" },
+                { "keyConflictDisplay", "EtgMultiplayer.KeyConflictDisplayState" },
                 { "kickableState", "EtgMultiplayer.EtgMultiplayerPlugin+KickableState" },
                 { "laserState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyLaserSightsState" },
                 { "lichCosmicsState", "EtgMultiplayer.EtgMultiplayerPlugin+LichCosmicsState" },
@@ -303,7 +308,7 @@ namespace EtgMultiplayer
                 { "projectileReflectionReplicasState", "EtgMultiplayer.EtgMultiplayerPlugin+ProjectileReflectionReplicasState" },
                 { "projectilesState", "EtgMultiplayer.EtgMultiplayerProjectilesState" },
                 { "ratBossRoomsState", "EtgMultiplayer.EtgMultiplayerPlugin+RatBossRoomsState" },
-                { "ratMazeInputCore", "EtgMultiplayer.EtgMultiplayerPlugin+RatMazeInputCore" },
+                { "ratMazeInputCore", "EtgMultiplayer.RatMazeInputCore" },
                 { "ratMazeTailState", "EtgMultiplayer.EtgMultiplayerPlugin+RatMazeTailState" },
                 { "ratRoomCacheState", "EtgMultiplayer.EtgMultiplayerPlugin+RatRoomCacheState" },
                 { "ratTheftTailState", "EtgMultiplayer.EtgMultiplayerPlugin+RatTheftTailState" },

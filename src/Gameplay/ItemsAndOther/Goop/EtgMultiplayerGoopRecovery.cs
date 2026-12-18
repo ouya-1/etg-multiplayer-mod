@@ -168,7 +168,7 @@ namespace EtgMultiplayer
             }
             goopState.goopRestoredBurns.Clear();
             goopState.goopTransformOwners.Clear();
-            goopCellCreations.Clear();
+            goopState.Causality.Clear();
             for (int remaining = goopState.pendingGoopOps.Count; remaining > 0; remaining--)
             {
                 PendingGoopOp pending = goopState.pendingGoopOps.Dequeue();

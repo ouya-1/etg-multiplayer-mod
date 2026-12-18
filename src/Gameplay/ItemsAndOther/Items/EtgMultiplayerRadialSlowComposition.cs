@@ -11,7 +11,17 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
-        private IEnumerator ComposeRadialSlow(AIActor target, IEnumerator routine)
+        public static void NativeRadialSlowPostfix(AIActor target, ref IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.hosting || plugin.IsClient) return;
+            __result = RadialSlowCompositionHelper.ComposeRadialSlow(target, __result);
+        }
+    }
+
+    internal static class RadialSlowCompositionHelper
+    {
+        internal static IEnumerator ComposeRadialSlow(AIActor target, IEnumerator routine)
         {
             EtgmRadialSlowSources state = target.gameObject.GetOrAddComponent<EtgmRadialSlowSources>();
             try
@@ -39,13 +49,6 @@ namespace EtgMultiplayer
                     target.LocalTimeScale = multiplier;
                 }
             }
-        }
-
-        public static void NativeRadialSlowPostfix(AIActor target, ref IEnumerator __result)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.hosting || plugin.IsClient) return;
-            __result = plugin.ComposeRadialSlow(target, __result);
         }
     }
 }

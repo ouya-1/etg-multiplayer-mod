@@ -575,7 +575,7 @@ namespace EtgMultiplayer
             goopState.Capture.ClearRestoredBurns();
             goopState.goopTransformOwners.Clear();
             ClearGoopCaptureScopes();
-            goopCellCreations.Clear();
+            goopState.Causality.Clear();
             goopState.goopCellRefreshSentAt.Clear();
             goopState.goopCellRefreshExpiry.Clear();
             // S8 (#253): a floor that ends with holes is *pending*, not failed - the switch happens

@@ -106,6 +106,8 @@ $core
 namespace EtgMultiplayer {
 internal sealed class EtgMultiplayerGoopState {
     $($views -join [Environment]::NewLine)
+    internal sealed class CausalityStub { internal bool Creating = false; }
+    internal readonly CausalityStub Causality = new CausalityStub();
     internal readonly List<int> goopPrimitiveBurnEvidence = new List<int>();
     internal long goopDefinitionTablesBuilt;
 }
@@ -128,7 +130,6 @@ public partial class EtgMultiplayerPlugin {
     }
     internal sealed class Peer { public int handle = 1; }
     readonly EtgMultiplayerGoopState goopState = new EtgMultiplayerGoopState();
-    bool goopApplyingCreation = false;
     static bool GoopCellCaptureGate(EtgMultiplayerPlugin p) { return true; }
     static bool GoopCellAuthorityHost(EtgMultiplayerPlugin p) { return true; }
     static bool GoopReadAddRefresh(DeadlyDeadlyGoopManager.GoopPositionData c, out GoopNativeAddRefresh value)

@@ -340,6 +340,9 @@ try {
     $stateCores = @($ledgerSource, $byLeaf['EtgMultiplayerActiveItemResendTraceCore.cs'] | Where-Object { $_ })
     $combatScopeSource = $byLeaf['EtgMultiplayerCombatHitScopeCore.cs']
     $drillRequestSource = $byLeaf['EtgMultiplayerDrillRequestCore.cs']
+    $radialSource = $byLeaf.get_Item('EtgMultiplayerRadialSlowComposition.cs')
+    $hasRadialHelper = [IO.File]::ReadAllText($radialSource) -cmatch '(?m)^    internal static class RadialSlowCompositionHelper\s*$'
+    $inputPaths += $radialSource
     $loggingSource = @($byLeaf['EtgMultiplayerModLoggingShutdown.cs'] | Where-Object { $_ })
     $inputPaths += @(& $extractor -Source $sourceRoot -Domain ActiveEffects -PathsOnly | Where-Object { $_ -ne $product })
     if ($retirementSource) { $inputPaths += $retirementSource }
@@ -830,6 +833,8 @@ try {
             $selection['EtgMultiplayerMod.cs'] = @('Magic', 'MaxPeers')
             $selection['EtgMultiplayerModLoggingShutdown.cs'] = @('verboseLogs')
         }
+        # Pre-extraction controls must use their own member; current sources compile the complete helper file.
+        if ($hasRadialHelper) { $selection.Remove('EtgMultiplayerRadialSlowComposition.cs') }
         $extract = & $extractor -Source $sourceRoot -Out $members -Usings @('System.Collections', 'System.Runtime.InteropServices') -Members $selection
         $extractIdentity = Identity $members
         if (-not $extractIdentity.readable) { throw "EXTRACTION: the member tree was not written: $members" }
@@ -1011,6 +1016,7 @@ try {
                 $memberText.Contains($receiver + 'activeItemPresentationFailed++'))
         }
         $defines = 'ACTIVE_ITEM_AUTHORITY_BOUNDARY'
+        if ($hasRadialHelper) { $defines += ';RADIAL_SLOW_COMPOSITION_HELPER' }
         if ($hasRetiredBits) { $defines += ';ACTIVE_ITEM_RETIREMENT_WINDOW' }
         if ($memberText.Contains('private int ActiveItemWireId(')) { $defines += ';INSTALLED_PICKUP_FIXTURE' }
         # ---- #260 ProtocolRevision single source: inject the real revision into a derived fixture -------
@@ -1190,6 +1196,7 @@ byte[] wire = TestSentRequestPacket(TestSentRequests - 1);
             $arguments += $stateCores
             if ($combatScopeSource) { $arguments += $combatScopeSource }
             if ($drillRequestSource) { $arguments += $drillRequestSource }
+            if ($hasRadialHelper) { $arguments += $radialSource }
             if ($memberText.Contains('private int ActiveItemWireId(')) {
                 $arguments += Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
                 foreach ($dependency in 'CompatWireMap','CompatCatalogHello','CompatPickups') { $arguments += $byLeaf.get_Item("EtgMultiplayer$dependency.cs") }
@@ -1558,7 +1565,7 @@ finally {
                 '应答、重传、ExecuteAuthoritativeActiveProfile、PickTeleporterDestination 和 heal/escape/rope 本地应用 helper 列入真实源码抽取清单。旧套件RNG固定普通分支；Shuffle/原生EscapeRoom/新特殊动作是边界桩。真实原生投影与Harmony另见test_teleporter_prototype，不以本套代验。'
                 'ConfirmTeleporterMovement 与 iterator身份关联成员真实抽取；EscapeRoom以0.6秒异步移动端点建模，不执行Harmony位置挂钩。TestReceive在接收后推进独立夹具协程钟1.51秒，重试钟仍由TestTickRequests控制；专用时序用例显式分开接收/推进/移动暂停。HostEscapeWorldHalf只建模回执后的事务释放，不执行到房/伤害/房间清理；真实telefrag仍由Prototype套覆盖。'
                 'ClearActiveItemState 与其所需字段从产品抽取；TestClearAnswerRecord 直接调用真实 reset，身份绑定仍经真实 ActiveItemAnswerTable。完整换层与会话入口未运行。'
-                'ComposeRadialSlow 列入真实源码抽取清单以满足权威入口依赖，组件存储与 Mathf.Min 为边界桩；RadialSlowProgram为显式抛错的范围外端点，本套件不覆盖 radial composition，也不声称逐 profile 覆盖全部 applied 语义。'
+                '当前版本使用完整产品 helper 和逐 actor 组件；历史版仍直接抽取 ComposeRadialSlow；Unity 与 Mathf.Min 为边界桩；RadialSlowProgram为显式抛错的范围外端点，本套件不覆盖 radial composition，也不声称逐 profile 覆盖全部 applied 语义。'
                 '丢包由测试侧不投递消息模拟，不注入真实 UDP 丢包；恰一次、失败前不确认、重播与拒绝回执的结果以实际运行用例日志为准。'
                 '#914 443 使用显式 damage200/goopRadius8/doesStrike/doesGoop 桩；爆炸与Goop只记录调用，不称资源实测或游戏伤害/地面验收。IsManagedActiveProfile 仍是家族边界桩，未运行原生 DoActiveEffect 或 Harmony prefix。'
                 '#914 首发拒收由既有 SendWorldPacket 夹具端口记录 WouldBlock 并不交付；不是产品传输/Steam SDK 拥塞实测。64是ordinal退休范围，不是双端WINDOW配对；未用WINDOW。'

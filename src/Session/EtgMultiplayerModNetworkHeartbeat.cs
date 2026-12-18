@@ -12,7 +12,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : IHostTransportBinding
     {
         // 第 16 轮（会话丢失定性，纯读数，不改行为）：每条连接最近 N 条收/发记录。
         // 只有这几个字节的开销（每条连接 8 × 12B，稳态零分配），换来的是"对端突然收不到东西"这类
@@ -259,6 +259,13 @@ namespace EtgMultiplayer
                 ClearDeferredDatagrams();
                 boundReceiveTransport = value;
             }
+        }
+        ITransport IHostTransportBinding.Udp { get { return udpTransport; } }
+        bool IHostTransportBinding.ListenFailed { get { return listenFailed; } }
+        ITransport IHostTransportBinding.Active
+        {
+            get { return activeTransport; }
+            set { activeTransport = value; }
         }
         private TransportKind activeTransportKind { get { return hostTransportSelection.Kind; } }
 

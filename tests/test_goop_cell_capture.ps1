@@ -1,5 +1,5 @@
 param([switch]$ExpectCurrentFailure, [string]$SourceDirectory = '', [string]$OutputDirectory = '',
-    [switch]$CaptureOnly, [string]$NativeTransformSource = '')
+    [switch]$CaptureOnly, [string]$NativeTransformSource = '', [switch]$CausalityOnly)
 # #254 per-cell goop capture suite: wire kinds 11-14, the four native capture hooks and their
 # suppression matrix, the lifetime/journal invariant, the receiver's replay entries and the
 # definition-free force-clear apply path.
@@ -21,9 +21,146 @@ function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName, [switch]$Optional)
     return $found[0].FullName
 }
 
+# Historical harnesses flatten the plugin and its Goop state into one test type.
+# Embed the real state, its owner field and the native cell lookup, not copies of their behavior.
+function Get-GoopCausalityTypes([string]$source, [string]$leaf) {
+    foreach ($lib in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') { Add-Type -Path (Join-Path $PSHOME "$lib.dll") }
+    $path = Resolve-EtgmSrc $source $leaf
+    $opt = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion('CSharp5')
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path), $opt)
+    if ($tree.GetRoot().ContainsDiagnostics) { throw "Invalid C#5 fixture input: $path" }
+    $tree.GetRoot().Members[0].Members
+}
+function Get-GoopCausalityProjection([string]$source) {
+    $types = @(Get-GoopCausalityTypes $source 'EtgMultiplayerGoopCausality.cs')
+    $state = @($types | Where-Object { $_.Identifier.ValueText -ceq 'GoopCellCausalityState' })
+    $box = @($types | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerGoopState' })
+    $owner = @($box.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'Causality' })
+    $native = Get-GoopCausalityTypes $source 'EtgMultiplayerGoopNativeAdapter.cs'
+    $read = @($native.Members | Where-Object { $_.Identifier.ValueText -ceq 'GoopNativeCellData' })
+    if ($state.Count -ne 1 -or $owner.Count -ne 1 -or $read.Count -ne 1) { throw 'Incomplete cell causality projection' }
+    ($state[0].ToString(), $owner[0].ToString(), $read[0].ToString()) -join [Environment]::NewLine
+}
+if ($MyInvocation.InvocationName -eq '.') { return }
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path $PSScriptRoot -Parent
+# Standalone memory-only entry for cell provenance, including both emitted Harmony write witnesses.
+if ($CausalityOnly) {
+    $source = if ($SourceDirectory) { (Resolve-Path -LiteralPath $SourceDirectory).Path } else { Join-Path $project 'src' }
+    $unit = [IO.File]::ReadAllText((Resolve-EtgmSrc $source 'EtgMultiplayerGoopCausality.cs'))
+    $adapter = Get-GoopCausalityTypes $source 'EtgMultiplayerGoopNativeAdapter.cs'
+    $hooks = Get-GoopCausalityTypes $source 'EtgMultiplayerGoopCaptureHooks.cs'
+    $parts = @($adapter.Members | Where-Object { $_.Identifier.ValueText -cin 'GoopNativeCells','GoopNativeCellData' -or
+        $_.Declaration.Variables.Identifier.ValueText -ccontains 'goopNativeAdapterReady' -or
+        $_.Declaration.Variables.Identifier.ValueText -ccontains 'GoopCellComparer' })
+    $parts += @($hooks.Members | Where-Object { $_.Identifier.ValueText -ceq 'AddGoopCausalWriteWitnesses' })
+    if ($parts.Count -ne 5) { throw 'Missing or ambiguous native/IL projection' }
+    $fixture = @'
+namespace HarmonyLib {
+    public sealed class CodeInstruction {
+        public OpCode opcode; public object operand;
+        public CodeInstruction(OpCode opcode, object operand=null) { this.opcode=opcode; this.operand=operand; }
+        public bool Calls(MethodInfo method) { return (opcode==OpCodes.Call || opcode==OpCodes.Callvirt) && Equals(operand,method); }
+    }
+    public static class AccessTools {
+        public static MethodInfo Method(Type t,string name) { return t.GetMethod(name); }
+        public static MethodInfo Method(Type t,string name,Type[] args) { return t.GetMethod(name,args); }
+        public static FieldInfo Field(Type t,string name) { return t.GetField(name); }
+    }
+}
+namespace EtgMultiplayer {
+    public struct IntVector2 { public int x,y,tag; }
+    public sealed class IntVector2EqualityComparer : IEqualityComparer<IntVector2> {
+        public bool Equals(IntVector2 a,IntVector2 b) { return a.x==b.x && a.y==b.y; }
+        public int GetHashCode(IntVector2 c) { return c.x*397^c.y; }
+    }
+    public class DeadlyDeadlyGoopManager {
+        public sealed class GoopPositionData {
+            public int lastSourceID, other;
+            public override bool Equals(object o) { return o is GoopPositionData; }
+            public override int GetHashCode() { return 0; }
+        }
+        public Dictionary<IntVector2,GoopPositionData> m_goopedCells =
+            new Dictionary<IntVector2,GoopPositionData>(EtgMultiplayerPlugin.GoopCellComparer);
+        public void SetDirty(IntVector2 cell) {} public void Other(IntVector2 cell) {}
+        public override bool Equals(object o) { return o is DeadlyDeadlyGoopManager; }
+        public override int GetHashCode() { return 0; }
+    }
+    public partial class EtgMultiplayerPlugin {
+        static EtgMultiplayerPlugin Instance;
+        readonly EtgMultiplayerGoopState goopState = new EtgMultiplayerGoopState();
+        bool goopNativeInstalling;
+        /*NATIVE_AND_IL*/
+        static int checks;
+        static void Check(bool ok,string test) { if (!ok) throw new Exception(test); checks++; }
+        public static int ProbeCausality() {
+            var a=new EtgMultiplayerPlugin(); var b=new EtgMultiplayerPlugin();
+            var s=a.goopState.Causality; var m=new DeadlyDeadlyGoopManager(); var other=new DeadlyDeadlyGoopManager();
+            var cell=new IntVector2{x=3,y=4}; var equal=new IntVector2{x=3,y=4,tag=17}; bool state;
+            var resident=new DeadlyDeadlyGoopManager.GoopPositionData();
+            m.m_goopedCells[cell]=resident; other.m_goopedCells[cell]=resident;
+            Check(s.OpId==0 && !s.Creating && !ReferenceEquals(s,b.goopState.Causality),"fresh instance state");
+            Check(GoopCausalAddPrefix(cell) && GoopCausalRemovePrefix(cell,out state) && state,"absent plugin allows native");
+            GoopCausalAddWritten(m,cell); GoopCausalRemovePostfix(m,cell,true); GoopCausalClearPostfix();
+            Instance=a; s.OpId=9; s.Creating=true;
+            GoopCausalAddWritten(m,cell); goopNativeAdapterReady=true;
+            Check(!s.HasNewerCreation(cell,8),"unready adapter cannot attribute");
+            s.Creating=false; GoopCausalAddWritten(m,cell);
+            Check(!s.HasNewerCreation(cell,8),"noncreation cannot attribute");
+            s.Creating=true; a.goopNativeInstalling=true; GoopCausalAddWritten(m,cell);
+            Check(!s.HasNewerCreation(cell,8),"installer cannot attribute");
+            a.goopNativeInstalling=false; m.m_goopedCells.Remove(cell); GoopCausalAddWritten(m,cell);
+            m.m_goopedCells[cell]=null; GoopCausalAddWritten(m,cell); m.m_goopedCells[cell]=resident;
+            Check(!s.HasNewerCreation(cell,8),"missing and null cells cannot attribute");
+            GoopCausalAddWritten(m,cell);
+            Check(s.HasNewerCreation(equal,8) && !s.HasNewerCreation(equal,9) && !s.HasNewerCreation(equal,10),"shared comparer and strict ID");
+            Check(!b.goopState.Causality.HasNewerCreation(cell,0),"per-instance provenance");
+            s.OpId=8;
+            Check(!GoopCausalAddPrefix(equal) && !GoopCausalRemovePrefix(equal,out state) && !state,"older add/remove suppressed");
+            GoopCausalRemovePrefix(equal,out state); GoopCausalRemovePostfix(m,equal,state);
+            Check(s.HasNewerCreation(equal,8),"skipped removal retains record");
+            GoopCausalRemovePostfix(other,equal,true);
+            Check(s.HasNewerCreation(equal,8),"equal-looking but different manager cannot retire");
+            s.Creating=false; Check(GoopCausalAddPrefix(equal) && !GoopCausalRemovePrefix(equal,out state),"ordinary add is independent");
+            s.OpId=0; Check(GoopCausalRemovePrefix(equal,out state) && state,"zero-ID native remove allowed");
+            GoopCausalRemovePostfix(m,equal,state);
+            Check(!s.HasNewerCreation(cell,0),"real removal retired entry even with same native data");
+            s.OpId=9; s.Creating=true; GoopCausalAddWritten(m,cell);
+            m.m_goopedCells[cell]=new DeadlyDeadlyGoopManager.GoopPositionData();
+            Check(!s.HasNewerCreation(equal,8),"replacement data is not the original object");
+            m.m_goopedCells[cell]=resident;
+            Check(!s.HasNewerCreation(equal,8),"stale record evicted on replacement");
+            GoopCausalAddWritten(m,cell); m.m_goopedCells.Remove(cell);
+            Check(!s.HasNewerCreation(equal,8),"absent native cell evicts record");
+            m.m_goopedCells[cell]=resident; GoopCausalAddWritten(m,cell);
+            GoopCausalClearPostfix(); Check(!s.HasNewerCreation(cell,0) && s.Creating && s.OpId==9,"clear cells, not replay scope");
+
+            var manager=typeof(DeadlyDeadlyGoopManager); var data=typeof(DeadlyDeadlyGoopManager.GoopPositionData);
+            var written=typeof(EtgMultiplayerPlugin).GetMethod("GoopCausalAddWritten");
+            var input=new[]{new CodeInstruction(OpCodes.Nop),new CodeInstruction(OpCodes.Stfld,data.GetField("other")),
+                new CodeInstruction(OpCodes.Stfld,data.GetField("lastSourceID")),new CodeInstruction(OpCodes.Call,manager.GetMethod("Other")),
+                new CodeInstruction(OpCodes.Callvirt,manager.GetMethod("SetDirty")),new CodeInstruction(OpCodes.Ret)};
+            var output=new List<CodeInstruction>(GoopCausalAddTranspiler(input));
+            Check(output.Count==input.Length+6,"exactly two IL witnesses");
+            int j=0;
+            for (int i=0;i<input.Length;i++) {
+                Check(ReferenceEquals(output[j++],input[i]),"original IL instruction identity and order");
+                if (i==2 || i==4) Check(output[j++].opcode==OpCodes.Ldarg_0 && output[j++].opcode==OpCodes.Ldarg_1 &&
+                    output[j].opcode==OpCodes.Call && Equals(output[j++].operand,written),"manager and cell sent after actual write");
+            }
+            return checks;
+        }
+    }
+}
+'@
+    $fixture = $fixture.Replace('/*NATIVE_AND_IL*/', ($parts -join [Environment]::NewLine))
+    Add-Type -CompilerOptions '/langversion:5' -TypeDefinition ($unit + [Environment]::NewLine + $fixture)
+    $count = [EtgMultiplayer.EtgMultiplayerPlugin]::ProbeCausality()
+    Write-Output "GOOP_CAUSALITY PASS C#5 checks=$count nativeUnityExecution=false memoryOnly=true"
+    return
+}
 $out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
     Join-Path ([IO.Path]::GetTempPath()) ('goop-cell-capture-' + [guid]::NewGuid().ToString('N')) }
 if (Test-Path -LiteralPath $out) { throw 'Output directory already exists' }
@@ -78,7 +215,11 @@ if (!$NativeTransformSource) {
     $memberSelection['EtgMultiplayerGoopBaseline.cs'] += 'clientGoopBaselinePhase', 'GoopBaselinePhaseIdle',
         'GoopBaselinePhaseCommitting', 'GoopBaselinePhaseInstalling'
 }
-if (Test-Path -LiteralPath (Resolve-EtgmSrc $source 'EtgMultiplayerGoopCausality.cs' -Optional)) {
+$causality = Resolve-EtgmSrc $source 'EtgMultiplayerGoopCausality.cs' -Optional
+$standalone = (Test-Path -LiteralPath $causality) -and [IO.File]::ReadAllText($causality).Contains('internal sealed class GoopCellCausalityState')
+if ($standalone) {
+    $memberSelection['EtgMultiplayerGoopCausality.cs'] = @('GoopCausalAddPrefix')
+} elseif (Test-Path -LiteralPath $causality) {
     $memberSelection['EtgMultiplayerGoopCausality.cs'] = @('goopApplyingOpId', 'goopApplyingCreation',
         'GoopCellCreation', 'goopCellCreations', 'GoopHasNewerCellCreation', 'GoopCausalAddPrefix')
 }
@@ -100,6 +241,10 @@ if ($NativeTransformSource) {
         'goopNativeInstalls', 'goopNativeInstallMsPeak', 'goopNativeInstallMsTotal'
 }
 & $extractor -Source $source -Out $members -Usings @('System.Reflection', 'System.Collections') -Members $memberSelection
+if ($standalone) {
+    $extra = Get-GoopCausalityProjection $source
+    [IO.File]::AppendAllText($members, "`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private EtgMultiplayerPlugin goopState { get { return this; } } `n$extra`n} }`n")
+}
 if ($typed) {
     $projection = [IO.File]::ReadAllText($members).Replace('private static bool GoopReadAddRefresh(', 'private static bool ReadFixtureGoopRefresh(')
     [IO.File]::WriteAllText($members, $projection)

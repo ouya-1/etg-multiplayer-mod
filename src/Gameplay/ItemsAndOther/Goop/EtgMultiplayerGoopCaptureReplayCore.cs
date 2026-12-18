@@ -192,7 +192,7 @@ namespace EtgMultiplayer
                 GoopAddObservation prior = goopAddObservation;
                 prior.entered = true;
                 goopAddObservation = new GoopAddObservation {
-                    active = plugin.goopApplyingCreation || GoopCellAuthorityHost(plugin) };
+                    active = plugin.goopState.Causality.Creating || GoopCellAuthorityHost(plugin) };
                 return prior;
             }
 

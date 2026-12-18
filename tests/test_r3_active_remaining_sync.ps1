@@ -1,4 +1,5 @@
 #requires -Version 7.0
+param([switch]$RadialOnly)
 # Compile real product members in memory; no Unity, game assembly, disk build, transport or deployment.
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path $PSScriptRoot) 'src'
@@ -6,6 +7,94 @@ Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $cs5 = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+
+# Exercise the current composition independently of the older whole-domain compatibility snapshot.
+# This path emits no files or processes: compile verbatim product C#5 against actor/role boundaries only.
+$radialPath = Join-Path $src 'Gameplay/ItemsAndOther/Items/EtgMultiplayerRadialSlowComposition.cs'
+$activePath = Join-Path $src 'Gameplay/ItemsAndOther/Items/EtgMultiplayerActiveEffects.cs'
+$radialText = [IO.File]::ReadAllText($radialPath)
+$activeTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($activePath),$cs5)
+$postfix = @($activeTree.GetRoot().DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+        $_.Identifier.ValueText -ceq 'NativeRadialSlowPostfix' -and $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
+})
+if ($postfix.Count -ne 1) { throw 'Expected one real Plugin postfix' }
+$radialBoundary = @'
+namespace UnityEngine {
+    public class MonoBehaviour {}
+    public static class Mathf { public static float Min(float x,float y){ return System.Math.Min(x,y); } }
+}
+public sealed class AIActor {
+    public readonly Store gameObject=new Store();
+    public float LocalTimeScale=1f;
+    public sealed class Store {
+        private readonly Dictionary<System.Type,object> components=new Dictionary<System.Type,object>();
+        public T GetOrAddComponent<T>() where T:new() {
+            object item;
+            if(!components.TryGetValue(typeof(T),out item)) components[typeof(T)]=item=new T();
+            return (T)item;
+        }
+    }
+}
+namespace EtgMultiplayer {
+public sealed class EtgMultiplayerPlugin {
+    public static EtgMultiplayerPlugin Instance;
+    public bool sessionStarted, hosting, IsClient;
+'@
+$radialChecks = @'
+}
+public static class RadialCompositionCheck {
+    private static int n;
+    private static void Check(bool ok,string label) {if(!ok) throw new System.Exception(label); n++;}
+    private sealed class Native : IEnumerator {
+        internal readonly AIActor actor; internal readonly float scale; internal readonly object token=new object();
+        internal bool running=true, failMove, failCurrent; internal int moves, reads; internal float scaleAtCurrent;
+        internal Native(AIActor a,float s){actor=a; scale=s;}
+        public bool MoveNext(){moves++; if(failMove)throw new System.InvalidOperationException("move"); actor.LocalTimeScale=scale; return running;}
+        public object Current {get{reads++;scaleAtCurrent=actor.LocalTimeScale;if(failCurrent)throw new System.InvalidOperationException("current");return token;}}
+        public void Reset(){throw new System.NotSupportedException();}
+    }
+    public static int Run() {
+        var a=new AIActor(); var b=new AIActor(); var x=new Native(a,.2f); var y=new Native(a,.6f); var z=new Native(b,.8f);
+        IEnumerator wrapped=x;
+        EtgMultiplayerPlugin.NativeRadialSlowPostfix(a,ref wrapped); Check(object.ReferenceEquals(wrapped,x),"no instance");
+        var host=new EtgMultiplayerPlugin(); EtgMultiplayerPlugin.Instance=host;
+        for(int mask=0;mask<8;mask++){
+            host.sessionStarted=(mask&1)!=0;host.hosting=(mask&2)!=0;host.IsClient=(mask&4)!=0;
+            IEnumerator r=x;EtgMultiplayerPlugin.NativeRadialSlowPostfix(a,ref r);
+            Check(object.ReferenceEquals(r,x)==(mask!=3),"host gate "+mask);
+            if(mask==3)wrapped=r;
+        }
+        var state=a.gameObject.GetOrAddComponent<EtgmRadialSlowSources>();
+        Check(x.moves==0 && state.sources.Count==0,"lazy wrapping");
+        Check(wrapped.MoveNext() && object.ReferenceEquals(wrapped.Current,x.token) && x.moves==1 && x.reads==1,"forward exactly once");
+        var wy=RadialSlowCompositionHelper.ComposeRadialSlow(a,y);var wz=RadialSlowCompositionHelper.ComposeRadialSlow(b,z);
+        Check(wy.MoveNext() && y.scaleAtCurrent==.2f && object.ReferenceEquals(wy.Current,y.token) && state.sources.Count==2,"min before Current on overlap");
+        Check(wz.MoveNext() && b.LocalTimeScale==.8f && a.LocalTimeScale==.2f,"actor isolation");
+        ((System.IDisposable)wrapped).Dispose();
+        Check(state.sources.Count==1 && state.sources.ContainsKey(y) && a.LocalTimeScale==.6f,"dispose only exiting source");
+        y.running=false;
+        Check(!wy.MoveNext() && y.reads==1 && y.moves==2 && a.LocalTimeScale==1f && state.sources.Count==0,"natural exit skips Current and restores 1");
+        var keep=new Native(a,.4f);var wk=RadialSlowCompositionHelper.ComposeRadialSlow(a,keep);Check(wk.MoveNext(),"remaining source");
+        for(int i=0;i<2;i++){
+            var bad=new Native(a,.1f);var wb=RadialSlowCompositionHelper.ComposeRadialSlow(a,bad);
+            Check(wb.MoveNext() && state.sources.Count==2,"exception setup");
+            bad.failMove=i==0;bad.failCurrent=i==1;bool threw=false;
+            try{wb.MoveNext();}catch(System.InvalidOperationException e){threw=e.Message==(i==0?"move":"current");}
+            Check(threw && state.sources.Count==1 && state.sources.ContainsKey(keep) && a.LocalTimeScale==.4f,"fault removes only its iterator");
+        }
+        ((System.IDisposable)wk).Dispose();((System.IDisposable)wz).Dispose();
+        Check(a.LocalTimeScale==1f && b.LocalTimeScale==1f && state.sources.Count==0,"empty actor cleanup");
+        return n;
+    }
+}}
+'@
+if ($RadialOnly) {
+    Add-Type -TypeDefinition ($radialText + [Environment]::NewLine + $radialBoundary + [Environment]::NewLine +
+        $postfix[0].ToString() + [Environment]::NewLine + $radialChecks) -CompilerOptions @('/langversion:5')
+    Write-Output ("PASS real actor/helper/postfix: {0} C#5 checks; native Unity/Harmony not executed" -f [EtgMultiplayer.RadialCompositionCheck]::Run())
+    return
+}
 
 # Reuse the authority suite's member manifest, not a copy of its implementation. Read only
 # string literals from its AST; do not execute that script, its build or its mutation controls.
@@ -30,7 +119,7 @@ $members['EtgMultiplayerActiveEffects.cs'] += @(
     'ActiveItemGoopLinePrefix','ActiveItemRadialControlPrefix','ActiveItemStrikePrefix','ActiveItemGoopCirclePrefix',
     'LocalOwnerForActiveItem','IsAnyManagedActiveItem','IsManagedActiveProfile',
     'ActiveItemUsePrefix','activeItemBlockedLogAt','HostHealHasRoom')
-$members['EtgMultiplayerMasteryHiddenFloor.cs'] = @(
+$members['EtgMultiplayerRoomDamageControlSummons.cs'] = @(
     'hostRadialSlowShopSeq','PlayerItemActiveElapsedField','RadialTrapProgram','RadialHammerProgram',
     'RadialBehaviorProgram','RadialActiveProgram','StartRadialOwnerClock','ApplyManagedRadialSlow',
     'HostProcessShopSlow','EligibleRoomItemTarget','HasRoomItemReplica','ClientWandCanBeUsedPostfix',
@@ -40,13 +129,20 @@ $members['EtgMultiplayerMasteryHiddenFloor.cs'] = @(
 $members['EtgMultiplayerInstantSlow.cs'] = @('RadialSlowProgram','SlowTargetAlive')
 $members['EtgMultiplayerMasteryHiddenFloorRules.cs'] = @('ShouldAllowClientEmptyBottleSoulUse','ShouldSendClientEmptyBottleSoulDamage')
 
-$protocol = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerProtocol.cs')
+# The authority manifest retains this entry for historical controls. Here the whole real namespace is appended below.
+$members.Remove('EtgMultiplayerRadialSlowComposition.cs')
+$byLeaf = @{}
+foreach ($file in Get-ChildItem -LiteralPath $src -Recurse -File -Filter '*.cs') {
+    if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint -or $byLeaf.ContainsKey($file.Name)) { throw "Ambiguous or linked input: $file" }
+    $byLeaf[$file.Name]=$file.FullName
+}
+$protocol = Get-Content -Raw -LiteralPath $byLeaf['EtgMultiplayerProtocol.cs']
 if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 403;') {
     throw 'wire pin'
 }
 $spans = foreach ($name in $members.Keys) {
     if ($name -notmatch '^EtgMultiplayer\w+\.cs$') { throw "Unexpected source $name" }
-    $raw = Get-Content -Raw -LiteralPath (Join-Path $src $name)
+    $raw = Get-Content -Raw -LiteralPath $byLeaf[$name]
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($raw, $cs5)
     $type = if ($name -eq 'EtgMultiplayerMasteryHiddenFloorRules.cs') {'MasteryHiddenFloorRules'} else {'EtgMultiplayerPlugin'}
     $decl = @($tree.GetRoot().DescendantNodes() | Where-Object {
@@ -65,9 +161,9 @@ $spans = foreach ($name in $members.Keys) {
         }
     }
     if ($type -eq 'MasteryHiddenFloorRules') { '}' }
-    if ($name -eq 'EtgMultiplayerMasteryHiddenFloor.cs') {
+    if ($name -eq 'EtgMultiplayerRoomDamageControlSummons.cs') {
         $zone = ($decl.Members | Where-Object { $_.Identifier.ValueText -eq 'ApplyRadialSlowInterfaceTrapPrefix' }).ToString()
-        if ($zone -notmatch 'ComposeRadialSlow\(actor,\s*__instance.RadialSlowZoneProgram' -or $zone -match 'actor.CenterPosition') {
+        if ($zone -notmatch 'RadialSlowCompositionHelper\.ComposeRadialSlow\(actor,\s*__instance\.RadialSlowZoneProgram' -or $zone -match 'actor.CenterPosition') {
             throw 'Initial room actors must subscribe without a one-time distance filter'
         }
     }
@@ -359,7 +455,7 @@ $checks = @'
         Console.WriteLine("PASS room items: replica eligibility, host-only capture/roll, legacy refusal, refund and receipt");
 
         var moving=new AIActor {CenterPosition=new Vector2(6,0)};
-        var zone=h.ComposeRadialSlow(moving,h.RadialSlowZoneProgram(moving,Vector2.zero,5,.5f,.5f,.5f,.2f,0));
+        var zone=RadialSlowCompositionHelper.ComposeRadialSlow(moving,h.RadialSlowZoneProgram(moving,Vector2.zero,5,.5f,.5f,.5f,.2f,0));
         Assert(zone.MoveNext() && moving.LocalTimeScale==1,"starts outside");
         moving.CenterPosition=new Vector2(3,4);
         Assert(zone.MoveNext() && Math.Abs(moving.LocalTimeScale-.2f)<.001f,"enters at radius");
@@ -388,5 +484,7 @@ $checks = @'
 $code = 'using System.Reflection;using System.Runtime.InteropServices;' + [Environment]::NewLine +
     $stub + [Environment]::NewLine + $native + [Environment]::NewLine +
     ($spans -join [Environment]::NewLine) + [Environment]::NewLine + $checks
-Add-Type -TypeDefinition $code -CompilerOptions @('/langversion:5','/define:ACTIVE_ITEM_AUTHORITY_BOUNDARY;ACTIVE_ITEM_RETIREMENT_WINDOW','/nowarn:0649,0169,0414')
+$radialTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($radialText,$cs5)
+$code += [Environment]::NewLine + $radialTree.GetRoot().Members[0].ToString()
+Add-Type -TypeDefinition $code -CompilerOptions @('/langversion:5','/define:ACTIVE_ITEM_AUTHORITY_BOUNDARY;ACTIVE_ITEM_RETIREMENT_WINDOW;RADIAL_SLOW_COMPOSITION_HELPER','/nowarn:0649,0169,0414')
 [EtgMultiplayer.EtgMultiplayerPlugin]::RunR3()

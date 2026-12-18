@@ -390,12 +390,15 @@ public class SpawnObjectPlayerItem : PlayerItem
     public string enemyGuidToSpawn = "enemy-guid";
     public float tossForce = 1f;
 }
-// Native component storage boundary for the extracted ComposeRadialSlow member. This authority
-// suite does not drive radial composition; it keeps the real judgment in the extracted source.
+// Current sources supply the real actor-owned component and composition helper.
+namespace UnityEngine { public class MonoBehaviour : Object { } }
+#if !RADIAL_SLOW_COMPOSITION_HELPER
+// The pre-extraction historical fixture compiled just the Plugin member, not the component.
 public sealed class EtgmRadialSlowSources
 {
     internal readonly Dictionary<IEnumerator, float> sources = new Dictionary<IEnumerator, float>();
 }
+#endif
 public class AIActor
 {
     public GameObject gameObject = new GameObject();

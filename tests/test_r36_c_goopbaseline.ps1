@@ -179,7 +179,7 @@ class EtgMultiplayerPlugin {
     static void RestoreEnemyFlash(AIActor a,EnemyFlashState f){shown=null;}
     const byte ProtocolRevision=WireProtocol.Revision;
     static class BaselineTransferTracker {public const int MaxEndProbes=5;}
-    readonly Dictionary<IntVector2,int> goopCellCreations=new Dictionary<IntVector2,int>();
+    readonly Dictionary<IntVector2,int> Causality=new Dictionary<IntVector2,int>(); // This fixture exercises only Clear().
     struct GoopTransformWrite {public struct Owners {}}
     struct Flood {public int active;}
     Flood goopFloodPool;

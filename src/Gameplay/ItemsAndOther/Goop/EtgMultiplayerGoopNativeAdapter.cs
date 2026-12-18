@@ -122,6 +122,13 @@ namespace EtgMultiplayer
             return goopNativeAdapterReady && manager != null ? manager.m_goopedCells : null;
         }
 
+        internal static DeadlyDeadlyGoopManager.GoopPositionData GoopNativeCellData(DeadlyDeadlyGoopManager manager, IntVector2 cell)
+        {
+            var map = GoopNativeCells(manager);
+            DeadlyDeadlyGoopManager.GoopPositionData data;
+            return map != null && map.TryGetValue(cell, out data) ? data : null;
+        }
+
         private bool GoopNativeTryRead(DeadlyDeadlyGoopManager manager, IntVector2 cell, out GoopNativeCell record)
         {
             record = new GoopNativeCell();
@@ -749,7 +756,7 @@ namespace EtgMultiplayer
                     IntVector2 cell = new IntVector2(x, y);
                     DeadlyDeadlyGoopManager.GoopPositionData data;
                     if (!map.TryGetValue(cell, out data) || data == null) continue;
-                    if (GoopHasNewerCellCreation(cell, op.opId)) continue;
+                    if (goopState.Causality.HasNewerCreation(cell, op.opId)) continue;
                     if (data.frameGooped != frame) continue;
                     if (!GoopOpCoversCell(op, cell, grid)) continue;
                     if (!IsFiniteGoopCell(data)) continue;          // eternal/non-finite: nothing to age
@@ -878,7 +885,7 @@ namespace EtgMultiplayer
                     if (!flood.semaphore.HasValue) flood.semaphore = data.elecTriggerSemaphore;
                     else if (flood.semaphore.Value != data.elecTriggerSemaphore) return false;
                 }
-                if (plugin.GoopHasNewerCellCreation(cell, timing.opId)) return false;
+                if (plugin.goopState.Causality.HasNewerCreation(cell, timing.opId)) return false;
                 // Mirror native rejection: an already charged but frozen/fading neighbor
                 // must not have its timer changed by a call that wrote nothing.
                 if (kind == GoopWire.OpElectrifyCircle && (!manager.goopDefinition.CanBeElectrified

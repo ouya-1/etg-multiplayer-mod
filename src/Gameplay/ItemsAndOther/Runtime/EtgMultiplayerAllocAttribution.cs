@@ -13,8 +13,10 @@ namespace EtgMultiplayer
     //   other = A(本帧) − D(上一帧)（其余 MonoBehaviour 与本帧间隙）
     //   pre   = B − A、mid = C − B、tail = D − C（插件内部三段）
     // 记录路径零字符串、零装箱、零容器分配。
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : CacheCensusReporter.IHost
     {
+        bool CacheCensusReporter.IHost.IsClient { get { return IsClient; } }
+
         private sealed class AllocAttributionState
         {
             internal long allocMarkB, allocMarkC;
@@ -252,7 +254,7 @@ namespace EtgMultiplayer
             if (now - allocAttributionState.allocReportAt >= allocReportIntervalSeconds)
             {
                 AllocReport(now);
-                try { LogCacheCensus(); } catch (Exception e) { LogBoth("cache census failed: " + e.Message); }
+                try { CacheCensusReporter.LogCacheCensus(this); } catch (Exception e) { LogBoth("cache census failed: " + e.Message); }
             }
         }
 

@@ -217,13 +217,14 @@ public sealed class Stage5912 {
     class WalletApplication {public Guid PendingBaselineId; public int balance;}
     class GunSoul {public uint personalSequence=8;}
     class Shop {public object personal;}
+    class RecoveryInventory {public byte flags;}
     class ClientRecoveryJournal {
         public Guid identity, host, damageWire, incomeBranch=Guid.NewGuid();
         public byte slot, damageGeneration=1;
         public uint epoch, hitSequence=55, activeItemUseOrdinal=39, damageSequence=12;
         public float damageApplied=20;
         public int floor, nextDrop=43;
-        public Vector2 position; public Shop shop; public object inventory,crest;
+        public Vector2 position; public Shop shop; public RecoveryInventory inventory=new RecoveryInventory(); public object crest;
         public GunSoul gunSoul=new GunSoul(); public uint? gunSoulWorldSequence=30;
         public PlayerVitals vitals=new PlayerVitals{deaths=4};
         public List<int> grants=new List<int>{20}, drops=new List<int>{42};
@@ -298,7 +299,12 @@ public sealed class Stage5912 {
         r.stagedEscrows.Add(42,new RecoveryEscrowSnapshot());
     }
     void RestoreGunSoulRecoveryAppearance(PlayerController p,GunSoul g){}
-    void RestoreNpcShopRecovery(ClientJournalRestore r){} void RestoreNpcOxItems(ClientJournalRestore r){}
+    void RestoreNpcShopRecovery(ClientJournalRestore r){}
+    static System.Reflection.FieldInfo NpcGiverPicked, NpcGiverRoom;
+    static class NpcOxHeldItemRecovery {
+        internal static void Restore(PlayerController p, byte flags, List<GameObject> created,
+            System.Reflection.FieldInfo picked, System.Reflection.FieldInfo room) {}
+    }
     void RestoreNpcJailRecovery(ClientJournalRestore r){} void RestoreNpcOxSources(ClientJournalRestore r){}
     void RestoreGunSoulPersonalSequence(uint n){personalSequence=n;}
     void QueueGunSoulRecoveryWorld(GunSoul g,int f,PlayerController p){}

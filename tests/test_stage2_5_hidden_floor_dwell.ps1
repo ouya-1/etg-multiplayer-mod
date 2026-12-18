@@ -27,7 +27,7 @@ $edges = @(
     Member $achievements ClearMasteryTemplates
     Member (Read-Unit MasteryWorldReset) ClearMasteryGunslingCaches
     Member (Read-Unit MasteryCombatReset) ClearMasteryBlinkIterators
-    Member (Read-Unit MasteryItemReset) ClearMasteryItemCredits
+    Extract $achievements '(?m)^        private readonly MasteryItemCreditLedger masteryItemCredits = new MasteryItemCreditLedger\(\);'
     Member $entries TickHiddenFloorForLivingRemotes
     (Extract $entries '(?ms)^        private void TickRemoteHiddenFloorEntries\(.*?(?=^            for \(int i = 0; i < hiddenFloorCache\.HellDragZones\.Length)') + '        }'
     (Extract $mastery '(?ms)^        private void ClearMasteryAndHiddenFloorState\(.*?(?=^            ClearMasteryWorldRequestsAndMimics\(\);)') + '        }'
@@ -59,8 +59,11 @@ $edges
     bool sessionStarted=true;
     readonly HashSet<int> bossFlawlessRooms=new HashSet<int>(), bossFlawlessEligibilityByRoom=new HashSet<int>(),
         masteryTemplateEligibility=new HashSet<int>(), masteryTemplateTokens=new HashSet<int>(),
-        ownedClientBlinkIterators=new HashSet<int>(), localMasteryCreditedFloors=new HashSet<int>(),
-        localForgeClearCreditedFloors=new HashSet<int>();
+        ownedClientBlinkIterators=new HashSet<int>();
+    int CreditCount(string field) {
+        return ((HashSet<int>)typeof(MasteryItemCreditLedger).GetField(field,
+            System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(masteryItemCredits)).Count;
+    }
     object sleepingGunslingCacheDungeon=new object(), sleepingGunslingCache=new object();
     float sleepingGunslingNextEmptyScanAt=1f;
     int gunCacheClears;
@@ -213,13 +216,16 @@ $edges
                 && f.hiddenFloorWitness.TransitionTriggered==(i==1),"barrier clears timers only: "+i);
         }
         Stage25Dwell reset=Setup(0,false);reset.Prime();reset.hiddenFloorWitness.MarkTransitionTriggered();
+        Check(reset.masteryItemCredits.TryCreditMastery(2),"seed mastery credit");
+        reset.masteryItemCredits.RecordForgeCredit(3);reset.ownedClientBlinkIterators.Add(1);
         reset.hiddenFloorWitness.ObserveLivingRemote();reset.hiddenFloorCache.trace=12;reset.ClearMasteryTemplates();
         Check(reset.Empty()&&!reset.hiddenFloorWitness.TransitionTriggered&&reset.HadLivingRemote
             &&reset.hiddenFloorCache.trace==12,"template reset clears timers and latch only");
-        reset.ownedClientBlinkIterators.Add(1);reset.localMasteryCreditedFloors.Add(2);reset.localForgeClearCreditedFloors.Add(3);
+        Check(!reset.masteryItemCredits.TryCreditMastery(2)&&reset.masteryItemCredits.HasForgeCredit(3),
+            "template cleanup leaves both floor ledgers intact");
         reset.Prime();reset.hiddenFloorWitness.MarkTransitionTriggered();reset.ClearMasteryAndHiddenFloorState();
-        Check(reset.ownedClientBlinkIterators.Count==0&&reset.localMasteryCreditedFloors.Count==0
-            &&reset.localForgeClearCreditedFloors.Count==0,"full reset clears blink and both credit sets");
+        Check(reset.ownedClientBlinkIterators.Count==0&&reset.CreditCount("localMasteryCreditedFloors")==0
+            &&reset.CreditCount("localForgeClearCreditedFloors")==0,"full reset clears blink and both credit sets");
         Check(reset.Empty()&&!reset.hiddenFloorWitness.TransitionTriggered&&!reset.HadLivingRemote
             &&reset.hiddenFloorCache.trace==0&&reset.sleepingGunslingCache==null&&reset.sleepingGunslingCacheDungeon==null
             &&reset.sleepingGunslingNextEmptyScanAt==0f&&reset.gunCacheClears==1,"full reset also clears discovery caches");
@@ -242,6 +248,7 @@ $edges
 }
 $helper
 $(Read-Unit HiddenFloorTransitionWitnessCore)
+$(Read-Unit MasteryItemReset)
 "@
 $type = Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+' -PassThru |
     Where-Object Name -eq 'Stage25Dwell'

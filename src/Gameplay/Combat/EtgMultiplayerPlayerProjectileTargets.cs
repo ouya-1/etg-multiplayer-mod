@@ -347,6 +347,15 @@ namespace EtgMultiplayer
             return freeReplicaTargetLists.Count == 0 ? new List<AIActor>() : freeReplicaTargetLists.Pop();
         }
 
+        private readonly List<AIActor> companionTargets = new List<AIActor>();
+
+        internal bool CanQueryCompanionReplicas { get { return sessionStarted && IsClient; } }
+
+        internal List<AIActor> GetCompanionReplicaTargets(RoomHandler room)
+        {
+            return PlayerReplicaRoomTargets(room, companionTargets);
+        }
+
         private List<AIActor> PlayerReplicaRoomTargets(RoomHandler room, List<AIActor> targets)
         {
             return CopyPlayerReplicaRoomBucket(room, targets, true);

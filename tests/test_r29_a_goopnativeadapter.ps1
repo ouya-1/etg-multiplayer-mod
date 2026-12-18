@@ -3,6 +3,7 @@
 # The native cell map and render callbacks are local stand-ins, not a Unity run.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'test_v8_r4_goop_baseline_request.ps1')
+. (Join-Path $PSScriptRoot 'test_goop_cell_capture.ps1')
 $byLeaf = Get-H2UnitIndex (Join-Path $PSScriptRoot '../src')
 $root = Split-Path $PSScriptRoot -Parent
 function Plain([string]$p) {
@@ -58,7 +59,8 @@ GoopTransformTiming GoopAgeTransformOp ApplyGoopOp IsGoopOpApplied MarkGoopOpApp
 PublishGoopBaselineCut PendingGoopOp GoopRepairSettled RequestGoopReplay RequestGoopBaseline SettleGoopOp
 IsGoopIgniteKind IsGoopTransformKind GoopTransformLifespanSeconds SanitizeGoopFadePeriod IsFiniteGoopCell
 '@
-    Pick $units.GoopCausality 'GoopCellCreation GoopHasNewerCellCreation GoopCausalAddPrefix GoopCausalAddWritten GoopCausalRemovePostfix'
+    Pick $units.GoopCausality 'GoopCausalAddPrefix GoopCausalAddWritten GoopCausalRemovePostfix'
+    Get-GoopCausalityProjection (Join-Path $root 'src')
     Pick $units.Projectiles 'CommitBirthGroupMembers CommitBirthGroupBatch CommitPreparedGroupMember PrefetchTier0Reflection BirthGroupNowMs ReleaseBirthGroupMember'
     Pick $units.ProjectileReflectionTransport @'
 ReflectionTransportScope ReflectionTransportPeer ReflectionTransportInbound ReflectionTransportTickBudget ReflectionTransportTick
@@ -345,7 +347,7 @@ public partial class EtgMultiplayerPlugin {
         b.m_goopedCells[origin].frameGooped=13;
         var denied=Creation(34,0,GoopWire.OpAddCell);
         Check(!ApplyGoopOp(denied,false,out repair) && repair && !IsGoopOpApplied(34) && goopUnresolvedAsks.ContainsKey(34)
-            && b.m_goopedCells.ContainsKey(origin) && !goopApplyingCreation,"native no-op remains repairable");
+            && b.m_goopedCells.ContainsKey(origin) && !Causality.Creating,"native no-op remains repairable");
         Time.frameCount++;
         Check(ApplyGoopOp(denied,true,out repair) && !repair && a.m_goopedCells.ContainsKey(origin)
             && appliedGoopOpPrefix==34 && !goopUnresolvedAsks.ContainsKey(34),"successful repair closes gap");

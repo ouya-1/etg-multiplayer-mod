@@ -296,7 +296,7 @@ namespace EtgMultiplayer
             }
             instantSlowTailState.instantSlowHighest[key] = frame.Sequence;
             AIActor target = enemyStates[frame.EnemyId].actor;
-            StartCoroutine(ComposeRadialSlow(target, RadialSlowProgram(target,
+            StartCoroutine(RadialSlowCompositionHelper.ComposeRadialSlow(target, RadialSlowProgram(target,
                 frame.InTime, frame.HoldTime, frame.OutTime, frame.Modifier)));
             if (frame.Slot == 0) instantSlowHostApplied++;
             else instantSlowClientApplied++;

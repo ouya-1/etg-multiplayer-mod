@@ -24,6 +24,7 @@ namespace EtgMultiplayer
         private static volatile string versionBadgeDllTag;
         private sealed class VersionBadgeTailState
         {
+            internal float hudCornerShift;
             internal GUIStyle versionBadgeStyle;
             // 左下角那一份：同样的字号，但左对齐（右侧那道黄铜边是它的收口）。
             internal GUIStyle versionBadgeLeftStyle;
@@ -33,7 +34,13 @@ namespace EtgMultiplayer
         private readonly VersionBadgeTailState versionBadgeTailState = new VersionBadgeTailState();
         private float versionBadgeWidth;
 
-        internal const float VersionBadgeTop = 28f, VersionBadgeHeight = 18f, VersionBadgeRightMargin = 6f;
+        internal const float VersionBadgeTop = HudCornerGeometry.HudClockTop + HudCornerGeometry.HudClockHeight + HudCornerGeometry.HudBadgeGap;
+        internal const float VersionBadgeHeight = HudCornerGeometry.HudBadgeHeight, VersionBadgeRightMargin = 6f;
+
+        internal void TickHudCorner()
+        {
+            versionBadgeTailState.hudCornerShift = HudCornerAvoidanceView.MeasureShift();
+        }
 
         internal static string VersionBadgeText(string pluginVersion, int protocol, string dllTag)
         {
@@ -147,7 +154,7 @@ namespace EtgMultiplayer
             }
             float width = Mathf.Min(versionBadgeWidth, Screen.width - 2f * VersionBadgeRightMargin);
             Rect bounds = placement == VersionBadgeTopRight
-                ? VersionBadgeBoundsBelow(Screen.width, width, hudCornerShift)
+                ? VersionBadgeBoundsBelow(Screen.width, width, versionBadgeTailState.hudCornerShift)
                 : VersionBadgeBounds(Screen.width, Screen.height, width, placement, lobbyBadgeSlot);
             Matrix4x4 matrix = GUI.matrix;
             Color color = GUI.color, content = GUI.contentColor;

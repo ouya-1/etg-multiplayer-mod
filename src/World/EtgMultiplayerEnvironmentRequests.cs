@@ -188,7 +188,7 @@ namespace EtgMultiplayer
                     SendEnvironmentAck(request.source, EnvironmentAckUnknown, request.txn,
                         BitConverter.ToInt32(request.packet, 8), 0f);
                 }
-                else if (request.packet[24] == EnvironmentHangingRequest)
+                else if (request.packet[24] == HangingInteractionPolicy.RequestStatus)
                 {
                     byte answer = ApplyHangingInteractionRequest(request.packet, request.slot);
                     queue.connection.environmentLedger.Update(request.txn, answer);
@@ -623,7 +623,7 @@ namespace EtgMultiplayer
             if (kickable && (!KickableWire.TryRead(packet, Magic, ProtocolRevision, true, out kickableValue)
                 || kickableValue.Slot != connection.assignedSlot)) return;
             byte status = packet[24];
-            bool hanging = status == EnvironmentHangingRequest;
+            bool hanging = status == HangingInteractionPolicy.RequestStatus;
             if (hanging && (packet[25] != EnvironmentTrap || packet[5] != connection.assignedSlot)) return;
             bool truthChest = packet[25] == EnvironmentChest && status == EnvironmentTruthChestUnsealed;
             if (!torch && !demonFace && !crest && !ratTrapdoor && !hanging && status != EnvironmentDamaged && status != EnvironmentFlipRequest
@@ -1261,6 +1261,35 @@ namespace EtgMultiplayer
             byte[] packet = BuildEnvironmentRequestPacket(id, kind, damage, position, txn, sourceDirection,
                 isSourceEnemy, isExplosion, forceDamageOverride);
             DispatchEnvironmentRequest(packet, id, txn);
+        }
+
+        internal bool HangingRequestReady
+        {
+            get { return EnvironmentSceneReady() && TransportReady && HasManualPeer; }
+        }
+
+        internal void SendHangingInteractionRequest(HangingObjectController hanging)
+        {
+            int id = EnvironmentId(EnvironmentTrap, hanging);
+            uint transaction = ResolveEnvironmentTransaction();
+            byte[] packet = BuildEnvironmentTrapRequestPacket(id, hanging.transform.position, transaction);
+            packet[24] = HangingInteractionPolicy.RequestStatus;
+            DispatchEnvironmentRequest(packet, id, transaction);
+        }
+
+        private byte ApplyHangingInteractionRequest(byte[] packet, int slot)
+        {
+            int id = BitConverter.ToInt32(packet, 8);
+            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            EnvironmentState state;
+            if (environmentState.environmentStates.TryGetValue(id, out state) && state.terminalTrigger)
+                return EnvironmentAckApplied;
+            HangingObjectController hanging = FindHanging(id, position);
+            if (hanging == null) return EnvironmentAckUnknown;
+            Vector2 playerPosition;
+            bool hasPlayerPosition = TryCoopPosition(slot, out playerPosition);
+            return HangingInteractionPolicy.CanFall(hanging, hasPlayerPosition, playerPosition) && CallHangingFall(hanging)
+                ? EnvironmentAckApplied : EnvironmentAckUnknown;
         }
 
         // The flip transaction: the same packet shape, the same retry/ACK machinery and the same

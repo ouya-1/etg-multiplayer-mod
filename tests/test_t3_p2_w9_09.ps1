@@ -142,10 +142,10 @@ public static class W909Audit {
                     var guard = body.OfType<TryStatementSyntax>().Single(t => t.Finally != null && t.Finally.DescendantTokens().Any(x => Named(x, Guard)));
                     int end = body.IndexOf(guard); Need(begin < end && body.IndexOf(creation) < begin, "missing replay setup");
                     InOrder(body.Skip(begin).Take(end - begin), "replay entry order",
-                        "boolpreviousFriendly="+Guard+".ApplyingFriendly;", "goopState.Capture.EnterReplay();", "goopApplyingOpId=op.opId;",
-                        "goopApplyingCreation=creation;", "if(creation)goopState.Capture.BeginCreationReplay();", Guard+".EnterOp(op.friendlySource);");
+                        "boolpreviousFriendly="+Guard+".ApplyingFriendly;", "goopState.Capture.EnterReplay();", "goopState.Causality.OpId=op.opId;",
+                        "goopState.Causality.Creating=creation;", "if(creation)goopState.Capture.BeginCreationReplay();", Guard+".EnterOp(op.friendlySource);");
                     InOrder(guard.Finally.Block.Statements, "replay restore order", "goopState.Capture.RestoreReplay(previousAdd,previousTiming,previous);",
-                        "goopApplyingOpId=previousOp;", "goopApplyingCreation=previousCreation;", Guard+".RestoreAfterOp(previousFriendly);");
+                        "goopState.Causality.OpId=previousOp;", "goopState.Causality.Creating=previousCreation;", Guard+".RestoreAfterOp(previousFriendly);");
                     // Keep the WHOLE protected product block including its actual native calls,
                     // early returns and finally. Only the surrounding admission and native services are stubs.
                     var kept = new[]{(StatementSyntax)creation}.Concat(body.Skip(begin).Take(end - begin + 1)).ToList();
@@ -210,14 +210,16 @@ public class EtgMultiplayerPlugin {
         public void RestoreReplay(GoopAddObservation add, GoopTransformTiming timing, bool previous) { AddObservation=add; TransformTiming=timing; replay=previous; }
         public void TrackOwnership(EtgMultiplayerPlugin p,DeadlyDeadlyGoopManager m,IntVector2 c,bool friendly) { lastFriendly=friendly; observations++; }
     }
+    sealed class CausalityStub { public ulong OpId; public bool Creating; }
     sealed class StateStub {
+        public readonly CausalityStub Causality=new CausalityStub();
         public readonly CaptureStub Capture=new CaptureStub();
         public bool applyingNetworkGoop { get { return Capture.replay; } }
         public int goopCauseFormUnknowns, goopSourceCauseReplays, goopCellFaults, goopUnknownOpKindRejects;
     }
     readonly StateStub goopState=new StateStub();
-    bool hosting, sessionStarted=true, goopNativeInstalling, goopApplyingCreation, goopHostHadActiveCells;
-    int goopFriendlyAuthorDepth; ulong goopApplyingOpId; float goopZeroCheckAt; long goopLastZeroCheckProactiveOffers;
+    bool hosting, sessionStarted=true, goopNativeInstalling, goopHostHadActiveCells;
+    int goopFriendlyAuthorDepth; float goopZeroCheckAt; long goopLastZeroCheckProactiveOffers;
     sealed class ClearProbe {
         public int count; public Action onClear;
         public void Clear() { if (onClear != null) onClear(); count=0; }
@@ -250,7 +252,7 @@ public class EtgMultiplayerPlugin {
     static void Check(bool ok,string name) { if (!ok) throw new InvalidOperationException(name); checks++; }
     bool At(bool friendly,bool replay,ulong id,bool creation) {
         return friendlyGoopReplayGuard.ApplyingFriendly==friendly && goopState.applyingNetworkGoop==replay &&
-            goopApplyingOpId==id && goopApplyingCreation==creation;
+            goopState.Causality.OpId==id && goopState.Causality.Creating==creation;
     }
     public static int Run() {
         var a=new EtgMultiplayerPlugin(); var b=new EtgMultiplayerPlugin();
@@ -258,7 +260,7 @@ public class EtgMultiplayerPlugin {
         a.goopFriendlyAuthorDepth=2; Check(!a.Observe(),"client ignores author depth");
         a.hosting=true; Check(a.Observe(),"host follows author depth"); a.hosting=false; a.goopFriendlyAuthorDepth=0;
 
-        a.goopApplyingOpId=17; a.goopState.Capture.AddObservation.tag=31; a.goopState.Capture.TransformTiming.tag=47;
+        a.goopState.Causality.OpId=17; a.goopState.Capture.AddObservation.tag=31; a.goopState.Capture.TransformTiming.tag=47;
         bool repair;
         var sentinel=new Exception("native sentinel");
         bool result=a.RunOp(80,true,GoopWire.OpAddCell,delegate {

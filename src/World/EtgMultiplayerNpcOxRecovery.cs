@@ -5,9 +5,9 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class NpcOxHeldItemRecovery
     {
-        private const byte NpcOxArmHeld = 0x40, NpcOxBalloonsHeld = 0x80;
+        internal const byte ArmHeld = 0x40, BalloonsHeld = 0x80;
         private static readonly FieldInfo NpcOxArmPicked = typeof(RobotArmItem).GetField(
             "m_pickedUp", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo NpcOxBalloonsPicked = typeof(RobotArmBalloonsItem).GetField(
@@ -16,40 +16,45 @@ namespace EtgMultiplayer
         private static byte NpcOxItemFlag(PickupObject item)
         {
             if (item == null) return 0;
-            return item is RobotArmItem ? NpcOxArmHeld : item is RobotArmBalloonsItem ? NpcOxBalloonsHeld : (byte)0;
+            return item is RobotArmItem ? ArmHeld : item is RobotArmBalloonsItem ? BalloonsHeld : (byte)0;
         }
 
-        private static byte CaptureNpcOxItems(PlayerController player)
+        internal static bool IsPickedUp(PickupObject item)
+        {
+            return (bool)(item is RobotArmItem ? NpcOxArmPicked : NpcOxBalloonsPicked).GetValue(item);
+        }
+
+        internal static byte Capture(PlayerController player)
         {
             byte flags = 0;
             foreach (PickupObject item in player.additionalItems) flags |= NpcOxItemFlag(item);
             return flags;
         }
 
-        private static void RestoreNpcOxItems(ClientJournalRestore restore)
+        internal static void Restore(PlayerController player, byte savedFlags, List<GameObject> createdObjects,
+            FieldInfo giverPicked, FieldInfo giverRoom)
         {
-            byte flags = (byte)(restore.snapshot.inventory.flags & (NpcOxArmHeld | NpcOxBalloonsHeld));
+            byte flags = (byte)(savedFlags & (ArmHeld | BalloonsHeld));
             if (flags == 0) return;
-            PlayerController player = restore.player;
-            byte held = CaptureNpcOxItems(player);
+            byte held = Capture(player);
             foreach (int pickupId in new[] { GlobalItemIds.RobotArm, GlobalItemIds.RobotBalloons })
             {
-                byte bit = pickupId == GlobalItemIds.RobotArm ? NpcOxArmHeld : NpcOxBalloonsHeld;
+                byte bit = pickupId == GlobalItemIds.RobotArm ? ArmHeld : BalloonsHeld;
                 if ((flags & bit) == 0 || (held & bit) != 0) continue;
                 PickupObject prefab = PickupObjectDatabase.GetById(pickupId);
-                RequireRecovery(NpcOxItemFlag(prefab) == bit, "The saved Ox item asset is unavailable.");
+                if (NpcOxItemFlag(prefab) != bit) throw new System.IO.InvalidDataException("The saved Ox item asset is unavailable.");
                 GameObject created = UnityEngine.Object.Instantiate(prefab.gameObject);
-                restore.created.Add(created);
+                createdObjects.Add(created);
                 PickupObject item = created.GetComponent<PickupObject>();
                 item.enabled = false;
-                (bit == NpcOxArmHeld ? NpcOxArmPicked : NpcOxBalloonsPicked).SetValue(item, true);
+                (bit == ArmHeld ? NpcOxArmPicked : NpcOxBalloonsPicked).SetValue(item, true);
                 item.specRigidbody.enabled = false;
                 item.renderer.enabled = false;
-                if (bit == NpcOxArmHeld) ((RobotArmItem)item).GetRidOfMinimapIcon();
+                if (bit == ArmHeld) ((RobotArmItem)item).GetRidOfMinimapIcon();
                 else ((RobotArmBalloonsItem)item).GetRidOfMinimapIcon();
                 player.AcquirePuzzleItem(item);
             }
-            if ((flags & NpcOxBalloonsHeld) != 0)
+            if ((flags & BalloonsHeld) != 0)
             {
                 bool attached = false;
                 foreach (BalloonAttachmentDoer attachment in Resources.FindObjectsOfTypeAll<BalloonAttachmentDoer>())
@@ -59,7 +64,7 @@ namespace EtgMultiplayer
                     RobotArmBalloonsItem balloons = (RobotArmBalloonsItem)player.additionalItems.Find(
                         item => item != null && item is RobotArmBalloonsItem);
                     GameObject created = UnityEngine.Object.Instantiate(balloons.BalloonAttachPrefab.gameObject);
-                    restore.created.Add(created);
+                    createdObjects.Add(created);
                     created.GetComponent<BalloonAttachmentDoer>().Initialize(player);
                 }
             }
@@ -81,12 +86,12 @@ namespace EtgMultiplayer
             }
             foreach (BasicInteractItemGiver giver in Resources.FindObjectsOfTypeAll<BasicInteractItemGiver>())
             {
-                byte bit = giver.pickupIdToGive == GlobalItemIds.RobotArm ? NpcOxArmHeld
-                    : giver.pickupIdToGive == GlobalItemIds.RobotBalloons ? NpcOxBalloonsHeld : (byte)0;
+                byte bit = giver.pickupIdToGive == GlobalItemIds.RobotArm ? ArmHeld
+                    : giver.pickupIdToGive == GlobalItemIds.RobotBalloons ? BalloonsHeld : (byte)0;
                 if ((bit & flags) == 0 || !giver.gameObject.scene.IsValid() || !scenes.Contains(giver.gameObject)) continue;
-                NpcGiverPicked.SetValue(giver, true);
+                giverPicked.SetValue(giver, true);
                 giver.enabled = false;
-                RoomHandler room = NpcGiverRoom.GetValue(giver) as RoomHandler;
+                RoomHandler room = giverRoom.GetValue(giver) as RoomHandler;
                 if (room != null) room.DeregisterInteractable(giver);
                 RoomHandler.unassignedInteractableObjects.Remove(giver);
                 SpriteOutlineManager.RemoveOutlineFromSprite(giver.sprite);
@@ -105,7 +110,7 @@ namespace EtgMultiplayer
                     byte bit = NpcOxItemFlag(actor.AdditionalSimpleItemDrops[index]);
                     if ((bit & flags) == 0) continue;
                     actor.AdditionalSimpleItemDrops.RemoveAt(index);
-                    if (bit == NpcOxBalloonsHeld) balloonCarriers.Add(actor);
+                    if (bit == BalloonsHeld) balloonCarriers.Add(actor);
                 }
             }
             foreach (BalloonAttachmentDoer attachment in Resources.FindObjectsOfTypeAll<BalloonAttachmentDoer>())

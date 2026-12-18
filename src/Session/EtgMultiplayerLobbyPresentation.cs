@@ -441,7 +441,7 @@ namespace EtgMultiplayer
         {
             if (placement == VersionBadgeLobbySlot)
             {
-                if (hudCornerShift == 0f && width + 12f <= screenWidth * LobbyMetrics.LobbyMaxRailShare)
+                if (versionBadgeTailState.hudCornerShift == 0f && width + 12f <= screenWidth * LobbyMetrics.LobbyMaxRailShare)
                     return VersionBadgeBoundsBelow(screenWidth, width, 0f);
                 width = Mathf.Min(width, slot.width);
             }

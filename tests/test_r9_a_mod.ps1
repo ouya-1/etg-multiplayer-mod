@@ -3,6 +3,7 @@
 # R8 fixture strings as data (not script); execute its regressions as well.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'test_v8_r4_goop_baseline_request.ps1')
+. (Join-Path $PSScriptRoot 'test_goop_cell_capture.ps1')
 $byLeaf = Get-H2UnitIndex (Join-Path $PSScriptRoot '../src')
 $repo = Split-Path $PSScriptRoot -Parent
 $src = Join-Path $repo 'src'
@@ -23,7 +24,7 @@ $parseErrors = $tokens = $null
 [void][Management.Automation.Language.Parser]::ParseFile($prior,[ref]$tokens,[ref]$parseErrors)
 $strings = @($tokens | Where-Object Kind -eq HereStringLiteral)
 if ($parseErrors.Count -or $strings.Count -ne 2) { throw 'R8 fixture changed' }
-$members = $strings[0].Value -split '\s+'
+$members = $strings[0].Value -split '\s+' | Where-Object { $_ -cnotin 'GoopCellCreation','GoopHasNewerCellCreation' }
 $members += @'
 BeginWireSession AcceptWireSession ResetGoopWireSession ClearGoopState ClearGoopCaptureScopes
 HandleGoopChunk TickGoopBaselineDrain ProcessGoopChunkNow GoopBaselineAllChunksReady
@@ -43,6 +44,7 @@ GoopBaselineCutFinalizeStep GoopBaselineCutJournalCovers BuildGoopCutBegin Aband
 ClearGoopCutJobState OpenBaselineTransfers
 '@ -split '\s+'
 $fixture = $strings[1].Value.Replace('public static int Main()', 'static int R8()').
+    Replace('c.goopApplyingCreation=c.applyingNetworkGoop=true;', 'c.Causality.Creating=true; c.Capture.EnterReplay();').
     Replace('void ClearGoopBaselineSender() {}','').
     Replace('class GameManager {','class GameManager { public const bool HasInstance=true;').
     Replace('get { return unscaledTime; }','get { return unscaledTime += EtgMultiplayerPlugin.timerStep; }').
@@ -136,20 +138,24 @@ $fixture += @'
     }
     static void StaleRemoval() {
         var c=New(false); var m=new DeadlyDeadlyGoopManager();
-        m.m_goopedCells[cell]=new DeadlyDeadlyGoopManager.GoopPositionData();
-        c.goopApplyingCreation=true; c.goopApplyingOpId=12;
+        var resident=new DeadlyDeadlyGoopManager.GoopPositionData();
+        m.m_goopedCells[cell]=resident;
+        c.Causality.Creating=true; c.Causality.OpId=12;
         GoopCausalAddWritten(m,cell);
         c.SetFriendlyGoopCell(m,cell,true);
-        c.goopApplyingOpId=11; bool state;
+        c.Causality.OpId=11; bool state;
         Check(!GoopCausalRemovePrefix(cell,out state),"skip old removal");
         GoopCausalRemovePostfix(m,cell,state); c.TrackFriendlyGoopCellRemove(m,cell);
-        Check(c.ShouldSuppressFriendlyGoopDamage(m,new PlayerController()) && c.goopCellCreations.ContainsKey(cell),
+        Check(c.ShouldSuppressFriendlyGoopDamage(m,new PlayerController()) && c.Causality.HasNewerCreation(cell,11),
             "postfix preserves resident friendly cell");
-        c.goopApplyingOpId=13;
+        c.Causality.OpId=13;
         Check(GoopCausalRemovePrefix(cell,out state),"allow newer delete");
         m.m_goopedCells.Remove(cell); GoopCausalRemovePostfix(m,cell,state); c.TrackFriendlyGoopCellRemove(m,cell);
-        Check(!c.ShouldSuppressFriendlyGoopDamage(m,new PlayerController()) && !c.goopCellCreations.ContainsKey(cell),
-            "real removal retires owner");
+        bool friendly=c.ShouldSuppressFriendlyGoopDamage(m,new PlayerController());
+        // Reinsert the SAME data, so the check cannot pass by lazily evicting a missing/mismatched cell.
+        m.m_goopedCells[cell]=resident;
+        Check(!friendly && !c.Causality.HasNewerCreation(cell,11),"real removal retires owner");
+        m.m_goopedCells.Remove(cell);
     }
 
     static void LateOrMissing() {
@@ -451,6 +457,7 @@ foreach ($part in 'Goop','GoopBaseline','GoopFriendly','GoopNativeAdapter','Goop
     }
 }
 if (!$found.exitHook -or !$found.dispatch) { throw 'missing Mod exit or reverse dispatch hook' }
+$selected.Add((Get-GoopCausalityProjection $src))
 foreach ($name in $members) { if ($name -and !$found[$name]) { throw "Missing product member: $name" } }
 $refs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($token in [regex]::Matches(($fixture + ($selected -join ' ')),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }

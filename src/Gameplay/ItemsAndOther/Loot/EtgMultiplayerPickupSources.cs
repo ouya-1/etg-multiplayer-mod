@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Reflection;
 using Dungeonator;
+using HarmonyLib;
 using UnityEngine;
+using PickupHighlightCandidate = EtgMultiplayer.EtgMultiplayerPlugin.PickupHighlightCandidate;
 
 namespace EtgMultiplayer
 {
@@ -31,21 +33,31 @@ namespace EtgMultiplayer
     // （`decompiled/Dungeonator/RoomHandler.cs:1871-1880`），20Hz 跑不起。
     //
     // 三处都**只读**：不写可见性、不改价格、不触发交互、不改拾取归属；本文件零协议、零广播。
-    public partial class EtgMultiplayerPlugin
+    internal sealed class NativePickupSourceScanner
     {
+        // Borrow the caller's list and readings for this scan only. Only the ID scratch is retained.
+        internal void Collect(Vector2 position, RoomHandler room, float reach,
+            List<PickupHighlightCandidate> candidates, PickupHighlightScanCore counters)
+        {
+            int hits = 0;
+            CollectGroundPickupCandidates(position, room, reach, ref hits, candidates, counters);
+            CollectRoomPickupCandidates(position, room, reach, ref hits, candidates, counters);
+            DedupePickupHighlightCandidates(candidates);
+        }
+
         private static readonly FieldInfo PedestalDisplaySprite =
             AccessTools.Field(typeof(RewardPedestal), "m_itemDisplaySprite");
 
         // 地面：从 `DebrisObject` 取真实拾取物。#294 的补法是——取不到时看**子物体**上的
         // `PickupObject`（丢枪就是这种形态），并按"子物体自身是否被画出来"复用同一套可见性。
-        private void CollectGroundPickupCandidates(Vector2 position, RoomHandler room, float reach,
-            ref int hits)
+        private static void CollectGroundPickupCandidates(Vector2 position, RoomHandler room, float reach,
+            ref int hits, List<PickupHighlightCandidate> candidates, PickupHighlightScanCore counters)
         {
             List<DebrisObject> debris;
             try { debris = StaticReferenceManager.AllDebris; }
             catch (Exception) { return; }
             if (debris == null) return;
-            pickupHighlightScanCore.SetDebrisCount(debris.Count);
+            counters.SetDebrisCount(debris.Count);
             for (int i = 0; i < debris.Count; i++)
             {
                 DebrisObject d = debris[i];
@@ -80,9 +92,9 @@ namespace EtgMultiplayer
                     // 才去看子物体，避免把纯残渣的子物体也算成候选。
                     pickup = ChildPickupOf(d);
                     if (pickup == null) continue;
-                    pickupHighlightScanCore.NoteChildGun();
+                    counters.NoteChildGun();
                 }
-                if (!PickupHighlightIncludeCurrency && pickup is CurrencyPickup) continue;
+                if (!EtgMultiplayerPlugin.PickupHighlightIncludeCurrency && pickup is CurrencyPickup) continue;
                 if (!pickup.gameObject.activeInHierarchy) continue;
                 // #20261129-12: HealPlayerItem (e.g. Orange) hides its 2D sprite renderer while rendering
                 // a child 3D mesh; keep pickup.sprite as the panel icon when a child renderer is active.
@@ -100,11 +112,11 @@ namespace EtgMultiplayer
                 }
                 if (itemSprite == null) continue;
                 if (!PickupHighlightSameRoom(where, room)) continue;
-                AddPickupHighlightCandidate(pickup, itemSprite, pickup as IPlayerInteractable,
+                AddPickupHighlightCandidate(candidates, pickup, itemSprite, pickup as IPlayerInteractable,
                     d.GetInstanceID(), squared);
                 hits++;
             }
-            pickupHighlightScanCore.AddGroundHits(hits);
+            counters.AddGroundHits(hits);
         }
 
         private static tk2dBaseSprite ChildDrawnSpriteOf(Transform root)
@@ -116,7 +128,7 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private static bool HasDrawnChildRenderer(Transform root, Renderer exclude)
+        internal static bool HasDrawnChildRenderer(Transform root, Renderer exclude)
         {
             if (root == null) return false;
             Renderer[] renderers = root.GetComponentsInChildren<Renderer>(false);
@@ -154,8 +166,8 @@ namespace EtgMultiplayer
 
         // #295 + #296：奖励台与商店货架共用**一趟**房间可交互表遍历（都是 `room.RegisterInteractable` 登记过的）。
         // 一趟而不是两趟，是因为这张表里绝大多数是别的东西（拾取物、NPC、传送门），遍历一次就分完类最省。
-        private void CollectRoomPickupCandidates(Vector2 position, RoomHandler room, float reach,
-            ref int hits)
+        private static void CollectRoomPickupCandidates(Vector2 position, RoomHandler room, float reach,
+            ref int hits, List<PickupHighlightCandidate> candidates, PickupHighlightScanCore counters)
         {
             ReadOnlyCollection<IPlayerInteractable> items;
             try { items = room.GetRoomInteractables(); }
@@ -163,16 +175,16 @@ namespace EtgMultiplayer
             if (items == null) return;
             for (int i = 0; i < items.Count; i++)
             {
-                CollectPedestalPickup(items[i] as RewardPedestal, position, room, reach, ref hits);
-                CollectShopPickup(items[i] as ShopItemController, position, room, reach, ref hits);
+                CollectPedestalPickup(items[i] as RewardPedestal, position, room, reach, ref hits, candidates, counters);
+                CollectShopPickup(items[i] as ShopItemController, position, room, reach, ref hits, candidates, counters);
             }
         }
 
         // #295：奖励台上真的摆着的那件。显示 sprite 是私有字段 `m_itemDisplaySprite`；`contents` 是
         // 数据源。两者都在、且显示 sprite 真的画出来才算候选——`contents` 有而画面没摆出来（还没配置、
         // 已被拿走）时不显示，免得面板提示一件玩家根本看不到的东西。
-        private void CollectPedestalPickup(RewardPedestal pedestal, Vector2 position, RoomHandler room,
-            float reach, ref int hits)
+        private static void CollectPedestalPickup(RewardPedestal pedestal, Vector2 position, RoomHandler room,
+            float reach, ref int hits, List<PickupHighlightCandidate> candidates, PickupHighlightScanCore counters)
         {
             if (pedestal == null) return;
             if (pedestal.gameObject == null || !pedestal.gameObject.activeInHierarchy) return;
@@ -183,22 +195,22 @@ namespace EtgMultiplayer
                 ? PedestalDisplaySprite.GetValue(pedestal) as tk2dBaseSprite : null;
             // 显示 sprite 还没建出来 = 这一帧画面上没有那件东西；兜底支持 3D 子渲染器道具（如 Orange）。
             if (shown == null || (!PickupHighlightDrawn(shown) && !HasDrawnChildRenderer(shown.transform, shown.renderer))) return;
-            pickupHighlightScanCore.SeePedestal();
+            counters.SeePedestal();
             Vector2 where = shown.WorldCenter;
             float squared = (position - where).sqrMagnitude;
             if (squared > reach) return;
-            if (!PickupHighlightIncludeCurrency && contents is CurrencyPickup) return;
+            if (!EtgMultiplayerPlugin.PickupHighlightIncludeCurrency && contents is CurrencyPickup) return;
             if (!PickupHighlightSameRoom(where, room)) return;
             // 内容来自 `contents`，可见性与位置来自台上的展示 sprite；候选身份是台子（两座台子同款时不会并成一件）。
-            AddPickupHighlightCandidate(contents, shown, pedestal, pedestal.GetInstanceID(), squared);
+            AddPickupHighlightCandidate(candidates, contents, shown, pedestal, pedestal.GetInstanceID(), squared);
             hits++;
-            pickupHighlightScanCore.HitPedestal();
+            counters.HitPedestal();
         }
 
         // #296：商店货架。`ShopItemController.item` 是货，`sprite` 是摆出来的样子；
         // `Acquired`（`pickedUp`）为真表示这格已经卖出/拿走，不再提示。
-        private void CollectShopPickup(ShopItemController shopItem, Vector2 position, RoomHandler room,
-            float reach, ref int hits)
+        private static void CollectShopPickup(ShopItemController shopItem, Vector2 position, RoomHandler room,
+            float reach, ref int hits, List<PickupHighlightCandidate> candidates, PickupHighlightScanCore counters)
         {
             if (shopItem == null) return;
             if (shopItem.gameObject == null || !shopItem.gameObject.activeInHierarchy) return;
@@ -207,23 +219,23 @@ namespace EtgMultiplayer
             if (item == null || item.sprite == null) return;
             tk2dBaseSprite shown = shopItem.sprite;
             if (shown == null || (!PickupHighlightDrawn(shown) && !HasDrawnChildRenderer(shown.transform, shown.renderer))) return;
-            pickupHighlightScanCore.SeeShop();
+            counters.SeeShop();
             Vector2 where = shown.WorldCenter;
             float squared = (position - where).sqrMagnitude;
             if (squared > reach) return;
-            if (!PickupHighlightIncludeCurrency && item is CurrencyPickup) return;
+            if (!EtgMultiplayerPlugin.PickupHighlightIncludeCurrency && item is CurrencyPickup) return;
             if (!PickupHighlightSameRoom(where, room)) return;
             // 内容来自 `item`，可见性与位置来自货位自己的 sprite；候选身份是货位（同款在两格卖是两件）。
-            AddPickupHighlightCandidate(item, shown, shopItem, shopItem.GetInstanceID(), squared);
+            AddPickupHighlightCandidate(candidates, item, shown, shopItem, shopItem.GetInstanceID(), squared);
             hits++;
-            pickupHighlightScanCore.HitShop();
+            counters.HitShop();
         }
 
         // 可见性判据与地面路径**逐条相同**（见文件头"可见"的口径）：renderer 在、alpha 不透明。
-        private static bool PickupHighlightDrawn(tk2dBaseSprite sprite)
+        internal static bool PickupHighlightDrawn(tk2dBaseSprite sprite)
         {
             return sprite != null && sprite.renderer != null && sprite.renderer.enabled
-                && sprite.color.a > PickupHighlightMinAlpha;
+                && sprite.color.a > EtgMultiplayerPlugin.PickupHighlightMinAlpha;
         }
 
         // 同房间这条与既有"靠近"语义一致（`src/EtgMultiplayerSharing.cs:39/85-95`）：隔壁房间里隔着墙的
@@ -233,11 +245,11 @@ namespace EtgMultiplayer
             if (room == null) return false;
             RoomHandler pickupRoom = where.GetAbsoluteRoom();
             if (pickupRoom == null) return false;
-            return PickupShareRoomMatch(room, pickupRoom);
+            return EtgMultiplayerPlugin.NativePickupRoomsMatch(room, pickupRoom);
         }
 
         // 唯一的入列口：内容 / 实际展示 / 原生可交互对象 / 候选身份 / 平方距离，五件一起填。
-        private void AddPickupHighlightCandidate(PickupObject pickup, tk2dBaseSprite sprite,
+        private static void AddPickupHighlightCandidate(List<PickupHighlightCandidate> candidates, PickupObject pickup, tk2dBaseSprite sprite,
             IPlayerInteractable native, int instanceId, float squared)
         {
             PickupHighlightCandidate entry;
@@ -246,25 +258,25 @@ namespace EtgMultiplayer
             entry.native = native;
             entry.distanceSquared = squared;
             entry.instanceId = instanceId;
-            pickupHighlightCandidates.Add(entry);
+            candidates.Add(entry);
         }
 
         // 每次只按本轮展示来源的 ID 去重；复用容量，不保留拾取物或房间引用。
         private readonly HashSet<int> pickupHighlightSeenIds = new HashSet<int>();
 
-        private void DedupePickupHighlightCandidates()
+        private void DedupePickupHighlightCandidates(List<PickupHighlightCandidate> candidates)
         {
-            int count = pickupHighlightCandidates.Count;
+            int count = candidates.Count;
             if (count < 2) return;
             pickupHighlightSeenIds.Clear();
             int write = 0;
             for (int read = 0; read < count; read++)
             {
-                PickupHighlightCandidate candidate = pickupHighlightCandidates[read];
+                PickupHighlightCandidate candidate = candidates[read];
                 if (!pickupHighlightSeenIds.Add(candidate.instanceId)) continue;
-                pickupHighlightCandidates[write++] = candidate;
+                candidates[write++] = candidate;
             }
-            if (write < count) pickupHighlightCandidates.RemoveRange(write, count - write);
+            if (write < count) candidates.RemoveRange(write, count - write);
         }
     }
 }

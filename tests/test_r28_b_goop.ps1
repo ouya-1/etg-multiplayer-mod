@@ -12,6 +12,7 @@ function Plain([string]$path) {
 Plain $PSCommandPath
 $src = Join-Path $root 'src'
 . (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+. (Join-Path $PSScriptRoot 'test_goop_cell_capture.ps1')
 $byLeaf = Get-H2UnitIndex $src
 $goop = $byLeaf.get_Item('EtgMultiplayerGoop.cs')
 Plain $goop
@@ -363,6 +364,12 @@ foreach ($node in $plugin.Members) {
 }
 foreach ($name in $members) { if ($name -and !$found[$name]) { throw "Missing product member: $name" } }
 if (!$BeforeR28B) {
+    # Keep the historical control untouched. The current force-clear uses the real causality owner.
+    $selected.Add((Get-GoopCausalityProjection $src))
+    $fixture = $fixture.Replace('readonly List<int> goopCellCreations = new List<int>();','').
+        Replace('ulong goopApplyingOpId;','').Replace('bool goopApplyingCreation, goopApplyingFriendly;', 'bool goopApplyingFriendly;').
+        Replace('|| goopApplyingOpId==0', '|| Causality.OpId==0').
+        Replace('    Dictionary<IntVector2,DeadlyDeadlyGoopManager.GoopPositionData> GoopNativeCells(', '    static Dictionary<IntVector2,DeadlyDeadlyGoopManager.GoopPositionData> GoopNativeCells(')
     # Translate only test-side observations. The pinned control keeps its own fields.
     $fixture = $fixture.Replace('.goopDefinitionResendPending','.Capture.DefinitionResendPending').
         Replace('.goopInvalidDrops','.Capture.InvalidDrops').Replace('.goopLiveDebtPending','.Capture.LiveDebtPending').

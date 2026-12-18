@@ -268,9 +268,9 @@ namespace EtgMultiplayer
                     return false;
                 }
                 bool previousForceClear = goopState.applyingNetworkGoop;
-                ulong previousForceClearOp = goopApplyingOpId;
+                ulong previousForceClearOp = goopState.Causality.OpId;
                 goopState.Capture.EnterReplay();
-                goopApplyingOpId = op.opId;
+                goopState.Causality.OpId = op.opId;
                 try
                 {
                     if (!GoopReplayCellForceClear((int)op.ax, (int)op.ay))
@@ -288,7 +288,7 @@ namespace EtgMultiplayer
                     repairable = true;
                     return false;
                 }
-                finally { goopState.Capture.ExitReplay(previousForceClear); goopApplyingOpId = previousForceClearOp; }
+                finally { goopState.Capture.ExitReplay(previousForceClear); goopState.Causality.OpId = previousForceClearOp; }
                 goopState.goopCellAppliedForceClear++;
                 goopState.goopCellInjectedForceClearApplied++;
                 MarkGoopOpApplied(op.opId);
@@ -357,13 +357,13 @@ namespace EtgMultiplayer
             }
             GoopTransformTiming previousTiming = goopState.Capture.TransformTiming;
             bool previous = goopState.applyingNetworkGoop;
-            ulong previousOp = goopApplyingOpId;
-            bool previousCreation = goopApplyingCreation;
+            ulong previousOp = goopState.Causality.OpId;
+            bool previousCreation = goopState.Causality.Creating;
             bool previousFriendly = friendlyGoopReplayGuard.ApplyingFriendly;
             goopState.Capture.EnterReplay();
-            goopApplyingOpId = op.opId;
+            goopState.Causality.OpId = op.opId;
             GoopAddObservation previousAdd = goopState.Capture.AddObservation;
-            goopApplyingCreation = creation;
+            goopState.Causality.Creating = creation;
             if (creation) goopState.Capture.BeginCreationReplay();
             friendlyGoopReplayGuard.EnterOp(op.friendlySource);
             try
@@ -434,8 +434,8 @@ namespace EtgMultiplayer
             finally
             {
                 goopState.Capture.RestoreReplay(previousAdd, previousTiming, previous);
-                goopApplyingOpId = previousOp;
-                goopApplyingCreation = previousCreation;
+                goopState.Causality.OpId = previousOp;
+                goopState.Causality.Creating = previousCreation;
                 friendlyGoopReplayGuard.RestoreAfterOp(previousFriendly);
             }
             MarkGoopOpApplied(op.opId);
@@ -576,8 +576,8 @@ namespace EtgMultiplayer
                 IntVector2 cell)
             {
                 Burn burn;
-                if (plugin.goopState.goopCellBurns.TryGetValue(cell, out burn) && burn.burnOpId < plugin.goopApplyingOpId
-                    && (ReferenceEquals(burn.manager, owner) || plugin.goopApplyingCreation))
+                if (plugin.goopState.goopCellBurns.TryGetValue(cell, out burn) && burn.burnOpId < plugin.goopState.Causality.OpId
+                    && (ReferenceEquals(burn.manager, owner) || plugin.goopState.Causality.Creating))
                     plugin.goopState.goopCellBurns.Remove(cell);
             }
 
@@ -604,7 +604,7 @@ namespace EtgMultiplayer
             public void FinishBurnRefresh(EtgMultiplayerPlugin plugin, DeadlyDeadlyGoopManager owner,
                 IntVector2 cell, GoopAddObservation add)
             {
-                if (!ReferenceEquals(manager, owner) || plugin.GoopHasNewerCellCreation(cell, opId)) return;
+                if (!ReferenceEquals(manager, owner) || plugin.goopState.Causality.HasNewerCreation(cell, opId)) return;
                 var data = add.refreshed;
                 if (!add.created && data == null) return;
                 Burn burn;

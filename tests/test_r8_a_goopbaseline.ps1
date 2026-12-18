@@ -4,6 +4,7 @@ param([switch]$BeforeR8A) # Optional negative control: expect failures on 5c9a31
 # transfer tracker. No game assemblies, live sockets, Unity or Harmony runtime.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'test_v8_r4_goop_baseline_request.ps1')
+. (Join-Path $PSScriptRoot 'test_goop_cell_capture.ps1')
 $byLeaf = Get-H2UnitIndex (Join-Path $PSScriptRoot '../src')
 $repo = Split-Path $PSScriptRoot -Parent
 $src = Join-Path $repo 'src'
@@ -59,7 +60,8 @@ GoopCellAuthorityHost GoopCellCaptureGate GoopRecord GoopRecordCell GoopPublishA
 GoopTickClock goopHostTick SanitizeGoopFadePeriod IsGoopIgniteKind IsGoopTransformKind GoopTransformLifespanSeconds
 NoteGoopUnjournaledMutation NoteGoopCutManagerMutation BuildGoopOps RemainingTicks
 '@ -split '\s+'
-if ($BeforeR8A) { $members = $members -cne 'GoopLiveCoverage' } else { $members += 'FriendlyGoopReplayGuardCore' }
+if ($BeforeR8A) { $members = $members -cne 'GoopLiveCoverage' }
+else { $members = @($members | Where-Object { $_ -cnotin 'GoopCellCreation','GoopHasNewerCellCreation' }) + 'FriendlyGoopReplayGuardCore' }
 $fixture = @'
 using System;
 using System.Collections.Generic;
@@ -517,7 +519,7 @@ if (!$BeforeR8A) {
     # Update only fixture setup and observations; the historical negative still gets its original fields.
     $fixture = $fixture.Replace('using System;', 'using System; using EtgMultiplayerGoopState = EtgMultiplayer.EtgMultiplayerPlugin;').
         Replace('q.applyingNetworkGoop=true;', 'q.Capture.EnterReplay();').
-        Replace('c.goopApplyingCreation=c.applyingNetworkGoop=true;', 'c.goopApplyingCreation=true; c.Capture.EnterReplay();').
+        Replace('c.goopApplyingCreation=c.applyingNetworkGoop=true;', 'c.Causality.Creating=true; c.Capture.EnterReplay();').
         Replace('p.goopRestoredBurnId=1;', 'p.Capture.RestoreBurns(1);').
         Replace('c.goopApplyingFriendly=ops[i].friendlySource;', 'c.friendlyGoopReplayGuard.EnterOp(ops[i].friendlySource);').
         Replace('c.goopApplyingFriendly=false;', 'c.friendlyGoopReplayGuard.EnterOp(false);').
@@ -579,6 +581,7 @@ foreach ($part in 'Goop','GoopBaseline','GoopFriendly','GoopNativeAdapter','Goop
         }
     }
 }
+if (!$BeforeR8A) { $selected.Add((Get-GoopCausalityProjection $src)) }
 foreach ($name in $members) { if (!$found[$name]) { throw "Missing product member: $name" } }
 $refs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($token in [regex]::Matches(($fixture + ($selected -join ' ')),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }

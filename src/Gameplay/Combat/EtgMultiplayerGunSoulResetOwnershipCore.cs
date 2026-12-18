@@ -146,10 +146,10 @@ namespace EtgMultiplayer
                     if (plugin.IsClient)
                     {
                         plugin.ClearGunSoulRecoveryRevival();
-                        plugin.gunSoulRevivalGate.BeginSelectedClientRevival(player, GameManager.Instance.Dungeon.data,
+                        plugin.BeginGunSoulRecoveryRevival(player, GameManager.Instance.Dungeon.data,
                             plan.frame.deaths, plugin.myFloor, plugin.sessionEpoch, plan.frame.sequence);
                     }
-                    plugin.gunSoulRevivalGate.ContinueSelectedReset(plugin, player);
+                    plugin.ContinueGunSoulNativeReset(player, null, selectedReset: true);
                     player.CurrentInputState = PlayerInputState.NoInput;
                 }
                 plan.localReady = !plugin.bonfireRecovery.HasPending;

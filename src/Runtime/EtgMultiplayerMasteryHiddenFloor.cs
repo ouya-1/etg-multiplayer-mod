@@ -118,7 +118,8 @@ namespace EtgMultiplayer
         {
             ClearMasteryGunslingCaches();
             ClearMasteryBlinkIterators();
-            ClearMasteryItemCredits();
+            ClearMasteryTemplates();
+            masteryItemCredits.Reset();
             hiddenFloorCache.Clear();
             hiddenFloorWitness.EndLivingRemotePeriod();
             ClearMasteryWorldRequestsAndMimics();

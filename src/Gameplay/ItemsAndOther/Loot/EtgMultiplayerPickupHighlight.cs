@@ -81,10 +81,10 @@ namespace EtgMultiplayer
         private const float PickupHighlightZOffset = 0.1f;
         private static readonly Color PickupHighlightColor = Color.white;
         private static readonly Color PickupHighlightRestColor = Color.black;
-        private const bool PickupHighlightIncludeCurrency = false;
+        internal const bool PickupHighlightIncludeCurrency = false;
 
         // "可见"判据的透明度下限（见文件头"可见"的口径）。
-        private const float PickupHighlightMinAlpha = 0.01f;
+        internal const float PickupHighlightMinAlpha = 0.01f;
 
         // Rebindable in the native keyboard-options tab; V remains the default.
         private KeyCode PickupCycleKey { get { return cfgPickupCycleKey != null ? cfgPickupCycleKey.Value : KeyCode.V; } }
@@ -120,7 +120,7 @@ namespace EtgMultiplayer
         // 退出时判"原生此刻还想点亮"必须问它，否则会把原生刚写的白盖回黑。
         // `instanceId` 是**候选身份**（地面=物件、奖励台=台子、商店=货位）：模板被两处共用时也不会被误并，
         // 同时给"同距稳定序"（`List.Sort` 不稳定，不带它同距两件会在扫描间抖序，描边与面板就会闪）。
-        private struct PickupHighlightCandidate
+        internal struct PickupHighlightCandidate
         {
             public PickupObject pickup;
             public tk2dBaseSprite sprite;
@@ -148,6 +148,7 @@ namespace EtgMultiplayer
 
         private sealed class PickupHighlightLocalState
         {
+            public readonly NativePickupSourceScanner Sources = new NativePickupSourceScanner();
             public long pickupHighlightRestored, pickupHighlightCreated, pickupHighlightForeign,
                 pickupHighlightMissing, pickupHighlightDisabled, pickupHighlightLeftNative, pickupHighlightReasserted;
             public long pickupHighlightHitPeak;
@@ -224,17 +225,20 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // The sharing policy remains authoritative, including its opened-secret-room rule.
+        internal static bool NativePickupRoomsMatch(RoomHandler playerRoom, RoomHandler pickupRoom)
+        {
+            return PickupShareRoomMatch(playerRoom, pickupRoom);
+        }
+
         private void CollectPickupHighlightCandidates(Vector2 position, RoomHandler room)
         {
             pickupHighlightCandidates.Clear();
             pickupHighlightScanCore.BeginScan();
             float reach = PickupHighlightRadius * PickupHighlightRadius;
-            int hits = 0;
             // #375：三条来源共用下面这一套半径/可见性/同房间/排序，不再各写一遍。
             // 地面（含 #294 的"碎片父级 + 子级 Gun"）、奖励台（#295）、商店（#296）。
-            CollectGroundPickupCandidates(position, room, reach, ref hits);
-            CollectRoomPickupCandidates(position, room, reach, ref hits);
-            DedupePickupHighlightCandidates();
+            pickupHighlightLocalState.Sources.Collect(position, room, reach, pickupHighlightCandidates, pickupHighlightScanCore);
             // 最近优先 + 同距按 InstanceID：自动模式取 [0]，切换键按这个顺序轮换。
             pickupHighlightCandidates.Sort(PickupHighlightCandidateOrder);
             int count = pickupHighlightCandidates.Count;
@@ -321,7 +325,7 @@ namespace EtgMultiplayer
             if (!haveSelection) { pickupHighlightLocalState.pickupHighlightLastMissingId = 0; return; }
             if (pickupHighlight == null)
             {
-                if (!PickupHighlightDrawn(selected.sprite))
+                if (!NativePickupSourceScanner.PickupHighlightDrawn(selected.sprite))
                 {
                     if (pickupHighlightLocalState.pickupHighlightLastMissingId != selected.instanceId)
                     {
@@ -334,7 +338,7 @@ namespace EtgMultiplayer
                 BeginPickupHighlight(selected, Mathf.Sqrt(selected.distanceSquared));
             }
             // 奖励台/商店的展示 sprite 还没画出来时**不描边也不补边**，别在一件看不见的东西上建材质。
-            else if (PickupHighlightDrawn(selected.sprite)) ReassertPickupOutline(pickupHighlight);
+            else if (NativePickupSourceScanner.PickupHighlightDrawn(selected.sprite)) ReassertPickupOutline(pickupHighlight);
         }
 
         // 描边挂在 `candidate.sprite`（这一处真正画出来的那一个），不是内容模板的 sprite。
@@ -342,7 +346,7 @@ namespace EtgMultiplayer
         {
             PickupObject pickup = candidate.pickup;
             tk2dBaseSprite sprite = candidate.sprite;
-            if (!PickupHighlightDrawn(sprite))
+            if (!NativePickupSourceScanner.PickupHighlightDrawn(sprite))
             {
                 pickupHighlightLocalState.pickupHighlightMissing++;
                 return;

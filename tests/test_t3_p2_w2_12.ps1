@@ -125,8 +125,8 @@ $members = @(
     OxMembers Sources 'RefreshNpcOxProgress DistributeNpcOxSources NpcOxPickupPostfix NpcOxCombinedPostfix'
     OxMembers Sources 'AcceptNpcOxReport NpcOxTileset HandleClientNpcOxSource ProcessReceivedNpcOxSource ShowNpcOxSources TickNpcOxSources ClearNpcOxSources'
     OxMembers Journal 'CaptureNpcOxProgress WriteNpcOxProgress ReadNpcOxProgress PrepareNpcOxRecovery ApplyNpcOxPersonalProgress RestoreNpcOxSources RetireNpcOxTakenSources'
-    OxMembers Recovery 'NpcOxArmHeld NpcOxItemFlag CaptureNpcOxItems'
 )
+$held = [OxAudit12]::Select((Join-Path $src 'World/EtgMultiplayerNpcOxRecovery.cs'), 'NpcOxHeldItemRecovery', 'ArmHeld NpcOxArmPicked NpcOxBalloonsPicked NpcOxItemFlag Capture IsPickedUp Restore')
 $protocol = [OxAudit12]::Select((Join-Path $src 'Networking/EtgMultiplayerProtocol.cs'), 'WireProtocol', 'Magic Revision')
 $wire = [IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerNpcOxSourceWire.cs'))
 $core = [IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerNpcOxSnapshotRecoveryCore.cs'))
@@ -149,10 +149,26 @@ namespace UnityEngine.SceneManagement {
 }
 namespace EtgMultiplayer
 {
+    using PickupObject = EtgMultiplayerPlugin.PickupObject;
+    using PlayerController = EtgMultiplayerPlugin.PlayerController;
+    using RobotArmItem = EtgMultiplayerPlugin.RobotArmItem;
+    using RobotArmBalloonsItem = EtgMultiplayerPlugin.RobotArmBalloonsItem;
+    using UnityEngine = EtgMultiplayerPlugin.UnityEngine;
+    using GameObject = EtgMultiplayerPlugin.GameObject;
+    using GameActor = EtgMultiplayerPlugin.GameActor;
+    using AIActor = EtgMultiplayerPlugin.AIActor;
+    using BalloonAttachmentDoer = EtgMultiplayerPlugin.BalloonAttachmentDoer;
+    using BasicInteractItemGiver = EtgMultiplayerPlugin.BasicInteractItemGiver;
+    using RoomHandler = EtgMultiplayerPlugin.RoomHandler;
+    using GlobalItemIds = EtgMultiplayerPlugin.GlobalItemIds;
+    using PickupObjectDatabase = EtgMultiplayerPlugin.PickupObjectDatabase;
+    using SpriteOutlineManager = EtgMultiplayerPlugin.SpriteOutlineManager;
+    using Resources = EtgMultiplayerPlugin.Resources;
+    internal static class NpcOxHeldItemRecovery { $held }
     internal struct FloorScenes {
         internal static int builds;
         internal FloorScenes(Dungeonator.Dungeon dungeon) { builds++; }
-        internal bool Contains(EtgMultiplayerPlugin.GameObject obj) { return true; }
+        internal bool Contains(EtgMultiplayerPlugin.GameObject obj) { return obj.inFloor; }
     }
     internal class GameManager : Dungeonator.Dungeon {
             public static GameManager Instance = new GameManager();
@@ -212,31 +228,44 @@ namespace EtgMultiplayer
             public static List<object> unassignedInteractableObjects = new List<object>();
             public void DeregisterInteractable(object o) {}
         }
-        private class BasicInteractItemGiver { public int pickupIdToGive; public bool enabled; public GameObject gameObject; }
+        internal class BasicInteractItemGiver { public int pickupIdToGive; public bool enabled, destroyThisOnAcquisition; public object sprite; public GameObject gameObject; }
         private static FieldInfo NpcGiverRoom, NpcGiverPicked;
-        private class AIActor {}
+        internal class GameActor {}
+        internal class AIActor : GameActor { public GameObject gameObject; public List<PickupObject> AdditionalSimpleItemDrops = new List<PickupObject>(); }
         private class EnemyState { public AIActor actor; }
         private struct Vector2 { public static Vector2 zero; }
         private struct Vector3 { public Vector3(float x, float y, float z) {} }
-        internal class PlayerController {
+        internal class PlayerController : GameActor {
+            public void AcquirePuzzleItem(PickupObject item) {
+                if (!HeldCreated.Contains(item.gameObject)) throw new Exception("acquired before rollback registration");
+                additionalItems.Add(item);
+            }
             public List<PickupObject> additionalItems = new List<PickupObject>();
             public void UsePuzzleItem(PickupObject item) { additionalItems.Remove(item); }
         }
         public class GameObject {
-            public bool destroyed, active = true;
+            public bool destroyed, active = true, inFloor = true;
+            public object component;
             public GameObject scene { get { return this; } }
             public bool IsValid() { return true; }
             public void SetActive(bool value) { active = value; }
-            public T GetComponent<T>() where T : new() { return new T(); }
+            public T GetComponent<T>() where T : new() { return component is T ? (T)component : new T(); }
         }
-        private static class UnityEngine {
+        internal static class UnityEngine {
             public static class Object {
                 public static void Destroy(GameObject obj) { obj.destroyed = true; }
-                public static GameObject Instantiate(GameObject obj) { return new GameObject(); }
+                public static GameObject Instantiate(GameObject obj) {
+                    if (obj.component is RobotArmItem) return new RobotArmItem().gameObject;
+                    if (obj.component is RobotArmBalloonsItem) return new RobotArmBalloonsItem().gameObject;
+                    return new GameObject();
+                }
             }
         }
+        public class Toggle { public bool enabled = true; }
         public class PickupObject {
+            public bool enabled = true; public object sprite; public Toggle specRigidbody = new Toggle(), renderer = new Toggle();
             public GameObject gameObject = new GameObject();
+            public PickupObject() {gameObject.component = this;}
             public void GetRidOfMinimapIcon() {}
             public static bool operator ==(PickupObject a, PickupObject b) {
                 return ReferenceEquals(a,b) || (ReferenceEquals(b,null) && a.gameObject.destroyed);
@@ -245,23 +274,28 @@ namespace EtgMultiplayer
             public override bool Equals(object o) { return ReferenceEquals(this,o); }
             public override int GetHashCode() { return base.GetHashCode(); }
         }
-        private class RobotArmItem : PickupObject {}
-        private class RobotArmBalloonsItem : PickupObject { public PickupObject BalloonAttachPrefab = new PickupObject(); }
-        private class BalloonAttachmentDoer {
+        internal class RobotArmItem : PickupObject { private bool m_pickedUp; public bool Picked { get { return m_pickedUp; } } }
+        internal class RobotArmBalloonsItem : PickupObject { private bool m_pickedUp; public bool Picked { get { return m_pickedUp; } } public PickupObject BalloonAttachPrefab = new PickupObject(); }
+        internal static class SpriteOutlineManager { internal static void RemoveOutlineFromSprite(object sprite) {} }
+        internal class BalloonAttachmentDoer {
             public GameObject gameObject = new GameObject();
-            public PlayerController AttachTarget;
-            public void Initialize(AIActor a) {}
+            public GameActor AttachTarget;
+            public void Initialize(GameActor a) {AttachTarget = a; if (a is PlayerController) Resources.attachments.Add(this);}
         }
-        private static class Resources {
+        internal static class Resources {
+            internal static readonly List<BalloonAttachmentDoer> attachments = new List<BalloonAttachmentDoer>();
+            internal static PlayerController[] holders = new PlayerController[0];
             public static PickupObject[] drops = new PickupObject[0];
             public static T[] FindObjectsOfTypeAll<T>() {
                 if (typeof(T) == typeof(PlayerController)) {
                     Instance.retired++; Instance.timerAtRetire = Instance.Timer; Instance.revisionAtRetire = Instance.Local.Revision;
+                    return (T[])(object)holders;
                 }
+                if (typeof(T) == typeof(BalloonAttachmentDoer)) return (T[])(object)attachments.ToArray();
                 return typeof(T) == typeof(PickupObject) ? (T[])(object)drops : new T[0]; }
         }
-        private static class GlobalItemIds { public const int RobotArm = 1, RobotBalloons = 2; }
-        private static class PickupObjectDatabase {
+        internal static class GlobalItemIds { public const int RobotArm = 1, RobotBalloons = 2; }
+        internal static class PickupObjectDatabase {
             public static PickupObject GetById(int id) { return id == GlobalItemIds.RobotArm ? (PickupObject)new RobotArmItem() : new RobotArmBalloonsItem(); }
         }
         private class DebrisObject : GameObject {}
@@ -291,6 +325,31 @@ namespace EtgMultiplayer
             return NpcOxSourceWire.Write(progress, NpcOxSourceWire.Snapshot, ProtocolRevision);
         }
 
+        static readonly List<GameObject> HeldCreated = new List<GameObject>();
+        static void HeldRestoreCases() {
+            var p = GameManager.Instance.PrimaryPlayer;
+            var heldArm = new RobotArmItem();
+            var loose = new RobotArmBalloonsItem();
+            var elsewhere = new RobotArmBalloonsItem(); elsewhere.gameObject.inFloor = false;
+            var other = new PlayerController();
+            var theirs = new RobotArmBalloonsItem(); other.additionalItems.Add(theirs);
+            p.additionalItems.Add(heldArm);
+            Resources.holders = new[] {p, other};
+            Resources.drops = new PickupObject[] {heldArm, loose, elsewhere, theirs};
+            NpcOxHeldItemRecovery.Restore(p, 0x3F, HeldCreated, null, null);
+            Check(HeldCreated.Count == 0 && !loose.gameObject.destroyed, "unrelated bits leave scene untouched");
+            NpcOxHeldItemRecovery.Restore(p, 0xC0, HeldCreated, null, null);
+            Check(NpcOxHeldItemRecovery.Capture(p) == 0xC0 && p.additionalItems.Count == 2
+                && HeldCreated.Count == 2 && Resources.attachments.Count == 1, "only missing item and one attachment");
+            var restored = p.additionalItems[1];
+            Check(NpcOxHeldItemRecovery.IsPickedUp(restored) && !restored.enabled && !restored.renderer.enabled
+                && !restored.specRigidbody.enabled && ((RobotArmBalloonsItem)restored).Picked
+                && !heldArm.Picked && !NpcOxHeldItemRecovery.IsPickedUp(heldArm), "native pickup flags");
+            Check(loose.gameObject.destroyed && !elsewhere.gameObject.destroyed && !theirs.gameObject.destroyed
+                && !heldArm.gameObject.destroyed, "floor and ownership exclusion");
+            NpcOxHeldItemRecovery.Restore(p, 0xC0, HeldCreated, null, null);
+            Check(HeldCreated.Count == 2 && Resources.attachments.Count == 1 && p.additionalItems.Count == 2, "restore replay");
+        }
         public static int Run() {
             var a = Fresh();
             RecoveryScenes.Current(); RecoveryScenes.Current();
@@ -439,6 +498,7 @@ namespace EtgMultiplayer
             a.TickNpcOxSources(0f);
             Check(a.sent.Count == 1 && a.sent[0].Length == 40 && a.sent[0][4] == 0x6A && a.sent[0][5] == 2
                 && NpcOxSourceWire.IsValid(a.sent[0],255), "host snapshot");
+            a = Fresh(); a.RefreshNpcOxProgress(); HeldRestoreCases();
             return checks;
         }
     }

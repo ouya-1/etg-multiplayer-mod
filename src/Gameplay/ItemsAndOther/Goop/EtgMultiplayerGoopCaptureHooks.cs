@@ -936,6 +936,27 @@ namespace EtgMultiplayer
 
         private static class GoopAddObservationHook { internal static bool installed; }
 
+        private static IEnumerable<CodeInstruction> AddGoopCausalWriteWitnesses(IEnumerable<CodeInstruction> original)
+        {
+            MethodInfo dirty = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "SetDirty",
+                new Type[] { typeof(IntVector2) });
+            Type data = typeof(DeadlyDeadlyGoopManager).GetNestedType("GoopPositionData",
+                BindingFlags.Public | BindingFlags.NonPublic);
+            FieldInfo source = AccessTools.Field(data, "lastSourceID");
+            MethodInfo written = AccessTools.Method(typeof(EtgMultiplayerPlugin), "GoopCausalAddWritten");
+            foreach (CodeInstruction instruction in original)
+            {
+                yield return instruction;
+                if ((instruction.opcode == OpCodes.Stfld && Equals(instruction.operand, source))
+                    || instruction.Calls(dirty))
+                {
+                    yield return new CodeInstruction(OpCodes.Ldarg_0);
+                    yield return new CodeInstruction(OpCodes.Ldarg_1);
+                    yield return new CodeInstruction(OpCodes.Call, written);
+                }
+            }
+        }
+
         public static IEnumerable<CodeInstruction> GoopObserveAddTranspiler(IEnumerable<CodeInstruction> original)
         {
             List<CodeInstruction> body = new List<CodeInstruction>(original);
@@ -981,8 +1002,8 @@ namespace EtgMultiplayer
             if (plugin == null) return true;
             // Run both ordering gates here: a superseded write is terminal,
             // unlike a native refusal. Independent Harmony prefixes can skip one another.
-            if (plugin.goopApplyingCreation && (!GoopCausalAddPrefix(__0)
-                || GoopTransformTiming.HasBurnAtOrAfter(plugin, __0, plugin.goopApplyingOpId)))
+            if (plugin.goopState.Causality.Creating && (!GoopCausalAddPrefix(__0)
+                || GoopTransformTiming.HasBurnAtOrAfter(plugin, __0, plugin.goopState.Causality.OpId)))
             {
                 plugin.goopState.Capture.NoteReplayHandled();
                 return false;
@@ -1044,7 +1065,7 @@ namespace EtgMultiplayer
             if (plugin.goopState.Capture.AddObservation.created || plugin.goopState.Capture.AddObservation.refreshed != null)
                 plugin.TrackFriendlyGoopCellAdd(__instance, __0);
             GoopAddObservation observation = plugin.goopState.Capture.RestoreObservation(__state);
-            if (plugin.goopApplyingCreation)
+            if (plugin.goopState.Causality.Creating)
             {
                 if (observation.created || observation.refreshed != null)
                     plugin.goopState.Capture.NoteReplayHandled();
@@ -1059,12 +1080,12 @@ namespace EtgMultiplayer
                         plugin.goopState.Capture.NoteReplayBlocked();
                 }
             }
-            bool observedAdd = plugin.goopApplyingCreation && plugin.goopState.Capture.TransformTiming.manager != null;
+            bool observedAdd = plugin.goopState.Causality.Creating && plugin.goopState.Capture.TransformTiming.manager != null;
             if (!plugin.hosting && !observedAdd)
             {
                 // A plain creation supersedes a locally expired burn, even if the
                 // new terrain belongs to another manager at this coordinate.
-                if (plugin.goopApplyingCreation && plugin.goopState.goopCellBurns.ContainsKey(__0)
+                if (plugin.goopState.Causality.Creating && plugin.goopState.goopCellBurns.ContainsKey(__0)
                     && plugin.GoopNativeCellExists(__instance, __0))
                     GoopTransformTiming.RetireBurn(plugin, __instance, __0);
                 plugin.goopState.Capture.ExitPosition();

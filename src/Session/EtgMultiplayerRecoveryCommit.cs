@@ -553,7 +553,8 @@ namespace EtgMultiplayer
                     restore.positionPending = true;
                     restore.positionBeforeRoomReplay = player.transform.position;
                 }
-                RestoreNpcOxItems(restore);
+                NpcOxHeldItemRecovery.Restore(restore.player, restore.snapshot.inventory.flags, restore.created,
+                    NpcGiverPicked, NpcGiverRoom);
                 RestoreNpcJailRecovery(restore);
                 RestoreNpcOxSources(restore);
             }

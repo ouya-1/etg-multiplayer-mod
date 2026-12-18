@@ -5,41 +5,38 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class HangingInteractionPolicy
     {
-        private const byte EnvironmentHangingRequest = 9;
+        internal const byte RequestStatus = 9;
+        private static readonly FieldInfo NativeHangingHasFallen =
+            AccessTools.Field(typeof(HangingObjectController), "m_hasFallen");
         private static readonly FieldInfo NativeHangingSubsidiary =
             AccessTools.Field(typeof(HangingObjectController), "m_subsidiary");
 
-        public static bool HangingObjectInteractPrefix(HangingObjectController __instance, PlayerController __0)
+        internal static bool Interact(EtgMultiplayerPlugin plugin, bool clientSession,
+            HangingObjectController hanging, PlayerController player)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return true;
-            if ((bool)NativeHangingHasFallen.GetValue(__instance)
-                || (bool)NativeHangingSubsidiary.GetValue(__instance)) return true;
-            if (__0 != GameManager.Instance.PrimaryPlayer || !plugin.EnvironmentSceneReady()
-                || !plugin.TransportReady || !plugin.HasManualPeer) return false;
-            int id = EnvironmentId(EnvironmentTrap, __instance);
-            uint transaction = plugin.ResolveEnvironmentTransaction();
-            byte[] packet = plugin.BuildEnvironmentTrapRequestPacket(id, __instance.transform.position, transaction);
-            packet[24] = EnvironmentHangingRequest;
-            plugin.DispatchEnvironmentRequest(packet, id, transaction);
+            if (!clientSession || (bool)NativeHangingHasFallen.GetValue(hanging)
+                || (bool)NativeHangingSubsidiary.GetValue(hanging)) return true;
+            if (player != GameManager.Instance.PrimaryPlayer || !plugin.HangingRequestReady) return false;
+            plugin.SendHangingInteractionRequest(hanging);
             return false;
         }
 
-        private byte ApplyHangingInteractionRequest(byte[] packet, int slot)
+        internal static bool CanFall(HangingObjectController hanging, bool hasPlayerPosition, Vector2 playerPosition)
         {
-            int id = BitConverter.ToInt32(packet, 8);
-            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
-            EnvironmentState state;
-            if (environmentState.environmentStates.TryGetValue(id, out state) && state.terminalTrigger)
-                return EnvironmentAckApplied;
-            HangingObjectController hanging = FindHanging(id, position);
-            if (hanging == null) return EnvironmentAckUnknown;
-            Vector2 playerPosition;
-            if (!TryCoopPosition(slot, out playerPosition)
-                || hanging.GetDistanceToPoint(playerPosition) >= 1f) return EnvironmentAckUnknown;
-            return CallHangingFall(hanging) ? EnvironmentAckApplied : EnvironmentAckUnknown;
+            // Match the native rejection exactly, including an unordered distance.
+            return hasPlayerPosition && !(hanging.GetDistanceToPoint(playerPosition) >= 1f);
+        }
+    }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        public static bool HangingObjectInteractPrefix(HangingObjectController __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || HangingInteractionPolicy.Interact(plugin, plugin.sessionStarted && plugin.IsClient,
+                __instance, __0);
         }
     }
 }

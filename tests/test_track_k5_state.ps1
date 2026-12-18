@@ -89,6 +89,16 @@ foreach ($unit in $plan.Keys) {
     $prior = Parse-Plugin ($pinned -join [char]10)
     $text = [IO.File]::ReadAllText((Join-Path $repo $path))
     $live = $units[$unit] = Parse-Plugin $text
+    if ($unit -ceq 'NpcOxSources') {
+        # Undo only W8-12's two exact call-site substitutions in the historical view.
+        foreach ($pair in @(
+            ,@('__state = !NpcOxHeldItemRecovery.IsPickedUp(__instance);', '__state = !(bool)(__instance is RobotArmItem ? NpcOxArmPicked : NpcOxBalloonsPicked).GetValue(__instance);')
+            ,@('if ((NpcOxHeldItemRecovery.Capture(GameManager.Instance.PrimaryPlayer) & (bit == 1 ? NpcOxHeldItemRecovery.ArmHeld : NpcOxHeldItemRecovery.BalloonsHeld)) == 0', 'if ((CaptureNpcOxItems(GameManager.Instance.PrimaryPlayer) & (bit == 1 ? NpcOxArmHeld : NpcOxBalloonsHeld)) == 0')
+        )) {
+            if ([regex]::Matches($text, [regex]::Escape($pair[0])).Count -ne 1) { throw 'W8-12 Ox handoff drift' }
+            $text = $text.Replace($pair[0], $pair[1])
+        }
+    }
     $physicalAfter += @(Instance-Fields $live).Count
     $current = if ($unit -cin 'MapTeleport','NpcOxSources','NpcTradeStorage','ShrineTransactions','WorldLoot') {
         Parse-Plugin (Get-PreP2View $repo $path $text)

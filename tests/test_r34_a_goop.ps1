@@ -200,6 +200,7 @@ $scenario=@(
     readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     readonly FrameWorkGovernor workGovernor=new FrameWorkGovernor();
     readonly Dictionary<IntVector2,int> goopCellCreations=new Dictionary<IntVector2,int>();
+    Dictionary<IntVector2,int> Causality { get { return goopCellCreations; } } // One clear-only stand-in for the current and pinned layouts.
     struct GoopTransformWrite {public struct Owners {}}
     struct Flood {public int active;}
     Flood goopFloodPool;

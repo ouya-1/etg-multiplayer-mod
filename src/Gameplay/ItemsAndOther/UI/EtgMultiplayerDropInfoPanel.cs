@@ -1097,7 +1097,7 @@ namespace EtgMultiplayer
                 && shown.renderer.enabled && shown.color.a > PickupHighlightMinAlpha;
             bool isGroundCandidate = candidate.native == null || candidate.native is PickupObject;
             bool childMeshVisible = pickup != null && shown != null
-                && HasDrawnChildRenderer(isGroundCandidate ? pickup.transform : shown.transform, shown.renderer);
+                && NativePickupSourceScanner.HasDrawnChildRenderer(isGroundCandidate ? pickup.transform : shown.transform, shown.renderer);
             bool drawn = pickup != null && shown != null
                 && (spriteVisible || childMeshVisible)
                 && shown.gameObject.activeInHierarchy;
