@@ -11,6 +11,22 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // The probe supplies its own frame-log-aligned clock in isolated runs.
+        internal bool suppressSystemClock;
+        private readonly HudClock hudClock = new HudClock();
+
+        private void DrawSystemClock()
+        {
+            hudClock.Draw(seqPastOverlayPhase != SeqPastOverlayPhase.Hidden, suppressSystemClock,
+                sessionStarted, hosting, versionBadgeTailState);
+        }
+
+        private void DrawSystemClockAboveSeqPast()
+        {
+            hudClock.DrawAboveSeqPast(seqPastOverlayPhase != SeqPastOverlayPhase.Hidden, suppressSystemClock,
+                sessionStarted, hosting, versionBadgeTailState);
+        }
+
         private bool loggedPlayerStructure;
         private bool? lastLocalFlip;
 

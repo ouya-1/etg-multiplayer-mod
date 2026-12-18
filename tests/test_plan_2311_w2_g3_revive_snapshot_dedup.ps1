@@ -21,7 +21,6 @@ $ids = @(
     "T:$type.LifecycleWord"
     "P:$type.RescueDuration"
     "P:$type.activeFloorDifficultyRules"
-    "T:$type.CombatReplicationProgressCore"
     'T:EtgMultiplayer.CoopLifeReplicationCore'
     "M:$type.GetActiveFloorPlayerCount"
     "M:$type.GetActiveFloorDifficultyRules"
@@ -36,6 +35,7 @@ $ids = @(
 )
 $members = New-TestProjection -Index $index -MemberIds $ids
 $shared = New-TestProjection -Index $index -MemberIds @(
+    'T:EtgMultiplayer.CombatReplicationProgressCore'
     'T:EtgMultiplayer.CoopRevivalKind'
     'T:EtgMultiplayer.RunFloorDifficultySelectionCore'
     'T:EtgMultiplayer.DifficultyPresetId'
@@ -49,6 +49,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Mathf = System.Math;
+using EtgMultiplayerPlugin = ReviveSnapshot2311;
 #pragma warning disable 0649, 0414
 /* shared */
 public sealed class ReviveSnapshot2311
@@ -85,7 +86,7 @@ public sealed class ReviveSnapshot2311
     bool hosting = true, sessionStarted = true, IsClient, localDowned, localHeroFinished;
     bool settlementPending, settlementFinalized, coopChestMode;
     int hostFloorCounter;
-    class PendingEnemyHit {}
+    internal sealed class PendingEnemyHit {}
     // Inspect and align the real owner's timer, including the 60 Hz float boundary.
     static readonly System.Reflection.FieldInfo sendTimer = typeof(CoopLifeReplicationCore).GetField("coopLifeSendTimer",
         System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);

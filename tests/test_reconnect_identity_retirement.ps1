@@ -55,7 +55,8 @@ try {
             } else { $_.Identifier.ValueText -ceq $Name }
         })
         if ($members.Count -ne 1) { throw "Expected one member: $Name" }
-        return $members[0].ToFullString()
+        # Leading trivia can close a preceding sibling's #if; project only this declaration.
+        return $members[0].ToString()
     }
     $specifications = [ordered]@{
         'EtgMultiplayerMod.cs' = @('Magic', 'MaxPeers', 'MsgIdentity', 'PacketSize', 'BuildPacket', 'WritePacketHeader')
@@ -75,7 +76,7 @@ try {
         $specifications['EtgMultiplayerSession.cs'] = @($specifications['EtgMultiplayerSession.cs'] | Where-Object { $_ -cne 'hasRosterRevision' }) + @('rosterAnnouncements','sessionAdmission','ClearRetiredSlotVisuals')
         $specifications['EtgMultiplayerModNetworkHeartbeat.cs'] = @('connectionState')
         $specifications['EtgMultiplayerIdentity.cs'] += 'runIdentityHello'
-        $specifications['EtgMultiplayerRunIdentityHelloStateCore.cs'] = @('RunIdentityHelloStateCore')
+        $units += 'EtgMultiplayerRunIdentityHelloStateCore.cs'
         $specifications['EtgMultiplayerClientRecoveryGateCore.cs'] = @('ClientRecoveryGateCore','clientRecoveryGate')
         $specifications['EtgMultiplayerLobbyRemoval.cs'] = @('admissionAttemptId')
         $specifications['EtgMultiplayerCoinAttract.cs'] = @('coinAttractSnapshot','CoinAttractSnapshotFrameCore')
@@ -127,7 +128,7 @@ try {
     $null = $generated.AppendLine('namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     if ($authority) { $null = $generated.AppendLine($authority.Members) }
     if ($currentOwners) {
-        $null = $generated.AppendLine('class ClientRecoveryJournal {} class ClientRecoveryHandshake {} Guid GameplayRunId() { throw new InvalidOperationException(); }')
+        $null = $generated.AppendLine('class ClientRecoveryJournal {} class ClientRecoveryHandshake {} internal Guid GameplayRunId() { throw new InvalidOperationException(); }')
     }
     # Only native cleanup endpoints; retirement and roster logic remain product.
     $null = $generated.AppendLine(@'

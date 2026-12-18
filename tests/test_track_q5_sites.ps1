@@ -63,14 +63,17 @@ foreach ($mutation in @(
     throw 'Negative control accepted'
 }
 "PASS Q5 private state: 7 -> 1, external writes=0 ($($files.Count) sources), negative controls=$bad/4"
+$portMembers = foreach ($port in [regex]::Matches((Source MasteryHiddenFloor), '(?ms)^        void IMasteryWorldResetPort\.(\w+)\(\)\s*\{.*?^        \}')) {
+    if ($port.Groups[1].Value -cin @('ClearPendingWorldRequests','ResetMimicPassives','ResetLocalGunChests')) { $port.Value }
+    else { "void IMasteryWorldResetPort.$($port.Groups[1].Value)() { throw new System.NotSupportedException(); }" }
+}
 $members=@(
     $field
     $broken
     foreach($name in 'ReconcileRemoteMimicPassivesOnHost','ClientLocalGunDepletionChestOpenPrefix','ClientLocalGunDepletionChestOpenFinalizer') {
         Member $owner $name
     }
-    Member $reset ClearMasteryWorldRequestsAndMimics
-    Member $reset ClearMasteryGunDepletionChests
+    $portMembers
 ) -join [Environment]::NewLine
 $gates=@(
     foreach($name in 'ShouldReevaluateChestsForRemoteMimicPassive','ShouldTriggerClientMimicOnChestBroken','ShouldBypassHostChestOpenForClientLocalChest') {
@@ -80,9 +83,10 @@ $gates=@(
 $code=@"
 using System;
 using System.Collections.Generic;
+$reset
 namespace EtgMultiplayer {
 $coreType
-public sealed class EtgMultiplayerPlugin {
+public sealed class EtgMultiplayerPlugin : IMasteryWorldResetPort {
     static class MasteryHiddenFloorRules {
 $gates
     }
@@ -187,16 +191,16 @@ $members
         ClientLocalGunDepletionChestOpenPrefix(chest,out entered);
         ClientLocalGunDepletionChestOpenFinalizer(null,entered);
         Check(!p.environmentState.replayingEnvironment&&c.IsLocal(42),"null chest does not retire");
-        p.ClearMasteryWorldRequestsAndMimics();
+        MasteryWorldReset.ClearMasteryWorldRequestsAndMimics(p);
         Check(!c.RingHeld&&!c.ToothHeld&&!c.HasBroken(42)&&c.IsLocal(42),"mimic-only reset");
-        p.ClearMasteryGunDepletionChests();
+        MasteryWorldReset.ClearMasteryGunDepletionChests(p);
         Check(!c.IsLocal(42),"second reset");
         c.EnsureHostFloor(int.MinValue);c.RecordHeld(true,true);
         c.EnsureBrokenFloor(int.MinValue);c.MarkBroken(42);
         c.EnsureLocalFloor(int.MinValue);c.TrackLocal(42);
-        p.ClearMasteryGunDepletionChests();
+        MasteryWorldReset.ClearMasteryGunDepletionChests(p);
         Check(!c.IsLocal(42)&&c.HasBroken(42)&&c.RingHeld&&c.ToothHeld,"local-only reset first");
-        p.ClearMasteryWorldRequestsAndMimics();
+        MasteryWorldReset.ClearMasteryWorldRequestsAndMimics(p);
         Check(!c.HasBroken(42)&&!c.RingHeld&&!c.ToothHeld,"reset at sentinel");
         Console.WriteLine("PASS Q5: {0} C#5 checks, 3 domains, reentry, exceptional Open, both reset orders",checks);
     }

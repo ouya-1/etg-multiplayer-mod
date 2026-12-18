@@ -27,7 +27,8 @@ $r26Members = @(
     Get-T3Members TeamEntry clientTeamEntryGranted
     Get-T3Members Pickups 'pickupGrantAndIdentity nextDropId'
     Get-T3Members Combat 'combatProgress nextHitSequence'
-    Get-T3Members CombatReplicationProgressCore CombatReplicationProgressCore
+    # Embed the actual namespace-level declaration in the fixture with its private hit double.
+    (Get-T3Members CombatReplicationProgressCore CombatReplicationProgressCore '').Replace('internal sealed class CombatReplicationProgressCore','private sealed class CombatReplicationProgressCore')
     Get-T3Members Vitals 'LocalVitalsCheckpointCore localVitalsCheckpoint localVitals'
     Get-T3Members GunSoulWorldRecovery 'GunSoulOnlineWorldReceiptCore gunSoulOnlineReceipt'
     'internal sealed class IncomeBaselinePersistenceCore {'

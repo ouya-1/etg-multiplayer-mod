@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin : CannonbalrogSmokeTransport.IHost
+    public partial class EtgMultiplayerPlugin : CannonbalrogSmokeTransport.IHost, CannonbalrogSmokeCaptureService.IHost
     {
         // CacheCensus enumerates this exact nested holder and its real dictionary.
         private sealed class CannonbalrogSmokeTransportState
@@ -42,8 +42,49 @@ namespace EtgMultiplayer
         private void TickCannonbalrogSmokeStreams() { cannonbalrogSmokeTransport.TickCannonbalrogSmokeStreams(this); }
         private void ClearCannonbalrogSmokeStreams() { cannonbalrogSmokeTransport.ClearCannonbalrogSmokeStreams(); }
 
+        private bool CanCaptureCannonbalrogSmoke()
+        {
+            return !IsClient && hosting && sessionStarted && CanCreateEnemyDummies();
+        }
+
+        private CannonbalrogSmokeCaptureService SmokeCaptureService { get { return cannonbalrogSmokeHostState.Capture; } }
+        private void TickCannonbalrogSmokeCaptures() { SmokeCaptureService.TickCannonbalrogSmokeCaptures(this); }
+        private void ClearCannonbalrogSmokeCaptures() { SmokeCaptureService.ClearCannonbalrogSmokeCaptures(this); }
+
+        bool CannonbalrogSmokeCaptureService.IHost.CanCapture() { return CanCaptureCannonbalrogSmoke(); }
+        bool CannonbalrogSmokeCaptureService.IHost.HasLiveBosses { get { return HasLiveBosses; } }
+        int CannonbalrogSmokeCaptureService.IHost.Floor { get { return hostFloorCounter; } }
+        bool CannonbalrogSmokeCaptureService.IHost.IsTombstoned(int id) { return IsEnemyTombstoned(id); }
+        Coroutine CannonbalrogSmokeCaptureService.IHost.Start(System.Collections.IEnumerator routine) { return StartCoroutine(routine); }
+        void CannonbalrogSmokeCaptureService.IHost.Stop(Coroutine routine) { StopCoroutine(routine); }
+        void CannonbalrogSmokeCaptureService.IHost.Log(string message) { LogBoth(message); }
+        private static CannonbalrogSmokeCaptureService.Owner SmokeCaptureOwner(EnemyState state)
+        {
+            return state == null ? new CannonbalrogSmokeCaptureService.Owner()
+                : new CannonbalrogSmokeCaptureService.Owner(state.floor, state.actor);
+        }
+        bool CannonbalrogSmokeCaptureService.IHost.TryGetOwner(int id, out CannonbalrogSmokeCaptureService.Owner owner)
+        {
+            EnemyState state;
+            bool found = enemyStates.TryGetValue(id, out state);
+            owner = SmokeCaptureOwner(state);
+            return found;
+        }
+        void CannonbalrogSmokeCaptureService.IHost.SampleOwners(CannonbalrogSmokeCaptureService service)
+        {
+            foreach (var pair in enemyStates) service.SampleOwner(this, pair.Key, SmokeCaptureOwner(pair.Value));
+        }
+
         private sealed class CannonbalrogSmokeHostState
         {
+            // Keep the live map visible to the one-level CacheCensus holder walk.
+            private readonly Dictionary<int, CannonbalrogSmokeCaptureService.CannonbalrogSmokeCapture> cannonbalrogSmokeCaptures =
+                new Dictionary<int, CannonbalrogSmokeCaptureService.CannonbalrogSmokeCapture>();
+            internal readonly CannonbalrogSmokeCaptureService Capture;
+            internal CannonbalrogSmokeHostState()
+            {
+                Capture = new CannonbalrogSmokeCaptureService(cannonbalrogSmokeCaptures);
+            }
             public readonly CannonbalrogSmokeSender cannonbalrogSmokeSender = new CannonbalrogSmokeSender();
             public readonly List<PeerHandle> cannonbalrogSmokePeers = new List<PeerHandle>();
             public object cannonbalrogSmokeWorld;
@@ -84,7 +125,7 @@ namespace EtgMultiplayer
             cannonbalrogSmokeHostState.cannonbalrogSmokeEpoch = sessionEpoch;
             cannonbalrogSmokeHostState.cannonbalrogSmokeSession = wireSessionId;
             cannonbalrogSmokeHostState.cannonbalrogSmokeHostClock = now;
-            if (cannonbalrogSmokeCaptures.Count == 0 && cannonbalrogSmokeHostState.cannonbalrogSmokeSender.Count == 0) return;
+            if (SmokeCaptureService.Count == 0 && cannonbalrogSmokeHostState.cannonbalrogSmokeSender.Count == 0) return;
             if (cannonbalrogSmokeHostState.cannonbalrogSmokePumped && cannonbalrogSmokeHostState.cannonbalrogSmokePumpFrame == workGovernor.FrameId) return;
             cannonbalrogSmokeHostState.cannonbalrogSmokePumped = true;
             cannonbalrogSmokeHostState.cannonbalrogSmokePumpFrame = workGovernor.FrameId;
@@ -114,7 +155,7 @@ namespace EtgMultiplayer
                         PumpCannonbalrogSmokeSender(now);
                         pumped = true;
                     }
-                    foreach (var capture in cannonbalrogSmokeCaptures.Values)
+                    foreach (var capture in SmokeCaptureService.Values)
                     {
                         if (capture.frame == null || capture.frame.Ended != (pass == 0)) continue;
                         if (capture.floor != hostFloorCounter || capture.frame == null
@@ -152,7 +193,7 @@ namespace EtgMultiplayer
 
         private void LogCannonbalrogSmokeHost(float now)
         {
-            if (cannonbalrogSmokeCaptures.Count == 0 || now - cannonbalrogSmokeHostState.cannonbalrogSmokeHostDiagAt < 10f) return;
+            if (SmokeCaptureService.Count == 0 || now - cannonbalrogSmokeHostState.cannonbalrogSmokeHostDiagAt < 10f) return;
             cannonbalrogSmokeHostState.cannonbalrogSmokeHostDiagAt = now;
             try
             {
@@ -168,7 +209,7 @@ namespace EtgMultiplayer
                     + " aborted=" + cannonbalrogSmokeHostState.cannonbalrogSmokeSender.AbortedFlights
                     + " retainedBytes=" + cannonbalrogSmokeHostState.cannonbalrogSmokeSender.RetainedBytes);
                 int reported = 0;
-                foreach (var capture in cannonbalrogSmokeCaptures.Values)
+                foreach (var capture in SmokeCaptureService.Values)
                 {
                     if (reported++ == 8) break;
                     LogBoth("Cannonbalrog smoke sample id=" + capture.id + " samples=" + capture.samples
@@ -213,7 +254,7 @@ namespace EtgMultiplayer
             cannonbalrogSmokeHostState.cannonbalrogSmokePumped = false;
             cannonbalrogSmokeHostState.cannonbalrogSmokeHostClock = 0;
             cannonbalrogSmokeHostState.cannonbalrogSmokeHostDiagAt = 0;
-            foreach (var capture in cannonbalrogSmokeCaptures.Values) capture.queuedSequence = 0;
+            foreach (var capture in SmokeCaptureService.Values) capture.queuedSequence = 0;
             cannonbalrogSmokeHostState.cannonbalrogSmokeHostErrors = 0;
         }
     }

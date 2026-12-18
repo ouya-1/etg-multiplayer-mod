@@ -7,6 +7,81 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin : IKeyConflictHost
     {
+        // W10-09: drop information binding and host ports.
+        private DropInfoToggleBinding dropInfoBinding;
+        private DropInfoToggleBinding DropInfoBinding
+        {
+            get { return dropInfoBinding ?? (dropInfoBinding = new DropInfoToggleBinding(this)); }
+        }
+        internal KeyCode DropInfoCycleKey { get { return PickupCycleKey; } }
+        internal bool DropInfoConfigEnabled { get { return cfgDropInfoEnabled == null || cfgDropInfoEnabled.Value; } }
+        internal KeyCode DropInfoConfigKey { get { return cfgDropInfoToggleKey != null ? cfgDropInfoToggleKey.Value : KeyCode.F8; } }
+        internal void DropInfoSetConfig(bool enabled) { if (cfgDropInfoEnabled != null) cfgDropInfoEnabled.Value = enabled; }
+        internal void DropInfoSave() { Config.Save(); }
+        internal void DropInfoLog(string message) { LogBoth(message); }
+        internal float DropInfoScale() { return HudScale(); }
+        private DropInfoToggleBinding.OwnerText DropInfoTextCurrent() { return DropInfoBinding.CurrentOwnerText(); }
+        private static DropInfoToggleBinding.OwnerText DropInfoTextBuiltin() { return DropInfoToggleBinding.BuiltinOwnerText(); }
+        private static bool DropInfoIsEnglish() { return DropInfoToggleBinding.DropInfoIsEnglish(); }
+        private void TickDropInfoText() { DropInfoBinding.TickDropInfoText(); }
+        private static string DropInfoTextOr(string custom, string fallback) { return DropInfoToggleBinding.DropInfoTextOr(custom, fallback); }
+        internal string DropInfoTextTitle() { return DropInfoBinding.DropInfoTextTitle(); }
+        internal string DropInfoTextQualityLabel() { return DropInfoBinding.DropInfoTextQualityLabel(); }
+        internal string DropInfoTextEllipsis() { return DropInfoBinding.DropInfoTextEllipsis(); }
+        internal string DropInfoTextCycleHint() { return DropInfoBinding.DropInfoTextCycleHint(); }
+        internal string DropInfoTextQuality(PickupObject.ItemQuality quality) { return DropInfoBinding.DropInfoTextQuality(quality); }
+        internal string DropInfoTextStyleOverride(ProjectileModule.ShootStyle style) { return DropInfoBinding.DropInfoTextStyleOverride(style); }
+        internal string DropInfoTextStyleFallback(ProjectileModule.ShootStyle style) { return DropInfoBinding.DropInfoTextStyleFallback(style); }
+        internal string DropInfoTextOwnerNote(int bucket, string shareKey) { return DropInfoBinding.DropInfoTextOwnerNote(bucket, shareKey); }
+        internal string DropInfoTextSource() { return DropInfoBinding.DropInfoTextSource(); }
+        internal long DropInfoTextFailures { get { return DropInfoBinding.DropInfoTextFailures; } }
+        internal int DropInfoTextGeneration { get { return DropInfoBinding.DropInfoTextGeneration; } }
+        private string DropInfoTextLabel(DropInfoLabel label) { return DropInfoBinding.DropInfoTextLabel(label); }
+        internal string DropInfoTextTypeLabel() { return DropInfoBinding.DropInfoTextTypeLabel(); }
+        internal string DropInfoTextTypeGun() { return DropInfoBinding.DropInfoTextTypeGun(); }
+        internal string DropInfoTextTypeActive() { return DropInfoBinding.DropInfoTextTypeActive(); }
+        internal string DropInfoTextTypePassive() { return DropInfoBinding.DropInfoTextTypePassive(); }
+        internal string DropInfoTextTypePickup() { return DropInfoBinding.DropInfoTextTypePickup(); }
+        internal string DropInfoTextEstimated() { return DropInfoBinding.DropInfoTextEstimated(); }
+        internal string DropInfoTextDamage() { return DropInfoBinding.DropInfoTextDamage(); }
+        internal string DropInfoTextExplosion() { return DropInfoBinding.DropInfoTextExplosion(); }
+        internal string DropInfoTextPerSecond() { return DropInfoBinding.DropInfoTextPerSecond(); }
+        internal string DropInfoTextMagazine() { return DropInfoBinding.DropInfoTextMagazine(); }
+        internal string DropInfoTextReserveAmmo() { return DropInfoBinding.DropInfoTextReserveAmmo(); }
+        internal string DropInfoTextReload() { return DropInfoBinding.DropInfoTextReload(); }
+        internal string DropInfoTextFireInterval() { return DropInfoBinding.DropInfoTextFireInterval(); }
+        internal string DropInfoTextBurst() { return DropInfoBinding.DropInfoTextBurst(); }
+        internal string DropInfoTextBurstInterval() { return DropInfoBinding.DropInfoTextBurstInterval(); }
+        internal string DropInfoTextCharge() { return DropInfoBinding.DropInfoTextCharge(); }
+        internal string DropInfoTextProjectileSpeed() { return DropInfoBinding.DropInfoTextProjectileSpeed(); }
+        internal string DropInfoTextRange() { return DropInfoBinding.DropInfoTextRange(); }
+        internal string DropInfoTextKnockback() { return DropInfoBinding.DropInfoTextKnockback(); }
+        internal string DropInfoTextSpread() { return DropInfoBinding.DropInfoTextSpread(); }
+        internal string DropInfoTextModules() { return DropInfoBinding.DropInfoTextModules(); }
+        internal string DropInfoTextInfinite() { return DropInfoBinding.DropInfoTextInfinite(); }
+        internal string DropInfoTextPrice() { return DropInfoBinding.DropInfoTextPrice(); }
+        internal string DropInfoTextSale() { return DropInfoBinding.DropInfoTextSale(); }
+        internal string DropInfoTextUnsellable() { return DropInfoBinding.DropInfoTextUnsellable(); }
+        internal string DropInfoTextUses() { return DropInfoBinding.DropInfoTextUses(); }
+        internal string DropInfoTextRoomCooldown() { return DropInfoBinding.DropInfoTextRoomCooldown(); }
+        internal string DropInfoTextTimeCooldown() { return DropInfoBinding.DropInfoTextTimeCooldown(); }
+        internal string DropInfoTextDamageCooldown() { return DropInfoBinding.DropInfoTextDamageCooldown(); }
+        internal string DropInfoTextGunSummary() { return DropInfoBinding.DropInfoTextGunSummary(); }
+        internal string DropInfoTextSynergy() { return DropInfoBinding.DropInfoTextSynergy(); }
+        internal string DropInfoTextSynergyAny() { return DropInfoBinding.DropInfoTextSynergyAny(); }
+        internal string DropInfoTextSynergyMore() { return DropInfoBinding.DropInfoTextSynergyMore(); }
+        internal string DropInfoTextSynergyActive() { return DropInfoBinding.DropInfoTextSynergyActive(); }
+        internal string DropInfoTextItemNote(int pickupId) { return DropInfoBinding.DropInfoTextItemNote(pickupId); }
+        internal string DropInfoTextGunClass(GunClass gunClass) { return DropInfoBinding.DropInfoTextGunClass(gunClass); }
+        internal string DropInfoTextCurrency(ShopItemController.ShopCurrencyType currency) { return DropInfoBinding.DropInfoTextCurrency(currency); }
+        private bool DropInfoEnabled { get { return DropInfoBinding.DropInfoEnabled; } }
+        private KeyCode DropInfoToggleKey { get { return DropInfoBinding.DropInfoToggleKey; } }
+        private string DropInfoHideHintText() { return DropInfoBinding.DropInfoHideHintText(); }
+        private void ToggleDropInfoPanelEnabled() { DropInfoBinding.ToggleDropInfoPanelEnabled(); }
+        private void SetDropInfoPanelEnabled(bool enabled) { DropInfoBinding.SetDropInfoPanelEnabled(enabled); }
+        private void DrawDropInfoToggleNotice() { DropInfoBinding.DrawDropInfoToggleNotice(); }
+        // End W10-09.
+
         // The language hook in Menu uses the old clock name. Both paths reach this one owner.
         private readonly KeyConflictDisplayState keyConflictDisplay = new KeyConflictDisplayState();
         private KeyConflictDisplayState keyConflictRescanClock { get { return keyConflictDisplay; } }

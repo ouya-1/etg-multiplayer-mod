@@ -9,7 +9,7 @@ $ErrorActionPreference='Stop'
 function Get-W706LegacyProjection([string]$Name,[string]$Source) {
     $s=$Source.Replace("`r`n","`n")
     if ($Name -ceq 'CannonbalrogSmokeHost') {
-        $header='public partial class EtgMultiplayerPlugin : CannonbalrogSmokeTransport.IHost'
+        $header='public partial class EtgMultiplayerPlugin : CannonbalrogSmokeTransport.IHost, CannonbalrogSmokeCaptureService.IHost'
         if (!$s.Contains($header)) { throw 'Missing receiver contract on host' }
         $s=$s.Replace($header,'public partial class EtgMultiplayerPlugin')
         $a=$s.IndexOf('        // CacheCensus enumerates')
@@ -52,8 +52,55 @@ function Get-W706LegacyProjection([string]$Name,[string]$Source) {
         private void HandleCannonbalrogSmoke(byte[] data) { cannonbalrogSmokeTransport.HandleCannonbalrogSmoke(this, ProtocolRevision, data); }
         private void TickCannonbalrogSmokeStreams() { cannonbalrogSmokeTransport.TickCannonbalrogSmokeStreams(this); }
         private void ClearCannonbalrogSmokeStreams() { cannonbalrogSmokeTransport.ClearCannonbalrogSmokeStreams(); }
+
+        private bool CanCaptureCannonbalrogSmoke()
+        {
+            return !IsClient && hosting && sessionStarted && CanCreateEnemyDummies();
+        }
+
+        private CannonbalrogSmokeCaptureService SmokeCaptureService { get { return cannonbalrogSmokeHostState.Capture; } }
+        private void TickCannonbalrogSmokeCaptures() { SmokeCaptureService.TickCannonbalrogSmokeCaptures(this); }
+        private void ClearCannonbalrogSmokeCaptures() { SmokeCaptureService.ClearCannonbalrogSmokeCaptures(this); }
+
+        bool CannonbalrogSmokeCaptureService.IHost.CanCapture() { return CanCaptureCannonbalrogSmoke(); }
+        bool CannonbalrogSmokeCaptureService.IHost.HasLiveBosses { get { return HasLiveBosses; } }
+        int CannonbalrogSmokeCaptureService.IHost.Floor { get { return hostFloorCounter; } }
+        bool CannonbalrogSmokeCaptureService.IHost.IsTombstoned(int id) { return IsEnemyTombstoned(id); }
+        Coroutine CannonbalrogSmokeCaptureService.IHost.Start(System.Collections.IEnumerator routine) { return StartCoroutine(routine); }
+        void CannonbalrogSmokeCaptureService.IHost.Stop(Coroutine routine) { StopCoroutine(routine); }
+        void CannonbalrogSmokeCaptureService.IHost.Log(string message) { LogBoth(message); }
+        private static CannonbalrogSmokeCaptureService.Owner SmokeCaptureOwner(EnemyState state)
+        {
+            return state == null ? new CannonbalrogSmokeCaptureService.Owner()
+                : new CannonbalrogSmokeCaptureService.Owner(state.floor, state.actor);
+        }
+        bool CannonbalrogSmokeCaptureService.IHost.TryGetOwner(int id, out CannonbalrogSmokeCaptureService.Owner owner)
+        {
+            EnemyState state;
+            bool found = enemyStates.TryGetValue(id, out state);
+            owner = SmokeCaptureOwner(state);
+            return found;
+        }
+        void CannonbalrogSmokeCaptureService.IHost.SampleOwners(CannonbalrogSmokeCaptureService service)
+        {
+            foreach (var pair in enemyStates) service.SampleOwner(this, pair.Key, SmokeCaptureOwner(pair.Value));
+        }
 '@ -replace '\s','')) { throw 'Smoke host binding changed' }
         $s=$s.Remove($a,$b-$a)
+        $capHolder=@'
+            // Keep the live map visible to the one-level CacheCensus holder walk.
+            private readonly Dictionary<int, CannonbalrogSmokeCaptureService.CannonbalrogSmokeCapture> cannonbalrogSmokeCaptures =
+                new Dictionary<int, CannonbalrogSmokeCaptureService.CannonbalrogSmokeCapture>();
+            internal readonly CannonbalrogSmokeCaptureService Capture;
+            internal CannonbalrogSmokeHostState()
+            {
+                Capture = new CannonbalrogSmokeCaptureService(cannonbalrogSmokeCaptures);
+            }
+'@.Replace("`r`n","`n") + "`n"
+        if (!$s.Contains($capHolder)) { throw 'Missing capture holder on host' }
+        $s=$s.Replace($capHolder,'')
+        $s=$s.Replace('SmokeCaptureService.Count','cannonbalrogSmokeCaptures.Count')
+        $s=$s.Replace('SmokeCaptureService.Values','cannonbalrogSmokeCaptures.Values')
     } elseif ($Name -ceq 'CannonbalrogSmokeTransport') {
         if ($s -match 'partial\s+class|EtgMultiplayerPlugin|Harmony') { throw 'Transport still depends on plugin/patch point' }
         $a=$s.IndexOf('        // The shell projects')

@@ -363,7 +363,13 @@ namespace EtgMultiplayer
         private void Ground() { Ground(origin.pickup, origin.debris); }
         private void ReturnReward() { CompleteNpcContributionReward(origin, origin.debris, null); }
         private NpcTrade Trade { get { return npcTrades[0]; } }
-        private NpcRewardDelivery Delivery { get { return npcRewardDeliveries[origin.pickup]; } }
+        private NpcRewardDelivery DeliveryFor(PickupObject pickup)
+        {
+            NpcRewardDelivery delivery;
+            if (!npcRewardDeliveries.TryGetValue(pickup, out delivery)) throw new KeyNotFoundException();
+            return delivery;
+        }
+        private NpcRewardDelivery Delivery { get { return DeliveryFor(origin.pickup); } }
         private NpcTradeReward Runtime { get { return npcTradeRewards[Trade.id]; } }
         private bool Blocked(PickupObject pickup) { bool blocked = false; NpcRewardPickupGate(pickup, ref blocked); return blocked; }
         private void TickRoute() { Time.unscaledTime += 0.6f; TickNpcRewardDelivery(); }
@@ -410,7 +416,7 @@ namespace EtgMultiplayer
             plugin.TickTransactions(); plugin.TickTransactions(); plugin.TickTransactions();
             Check(plugin.Trade.localClaim == NpcTradeLocalClaim.Applied && plugin.Trade.claim == NpcTradeClaim.Acknowledged
                 && plugin.grants == 1 && plugin.player.guns.Contains(plugin.origin.pickup as Gun), "actual claim consumer grants once");
-            Check(plugin.npcRewardDeliveries.Count == 0 && plugin.npcRewardOrigins.Count == 0, "claim cleanup releases native provenance");
+            Check(plugin.npcRewardDeliveries.Values.Count == 0 && plugin.npcRewardOrigins.Count == 0, "claim cleanup releases native provenance");
             plugin.Ground(plugin.origin.pickup, new DebrisObject { pickup = plugin.origin.pickup });
             Check(client ? plugin.sends == 1 : plugin.owned == 1, "post-claim drop follows ordinary owned path");
             Check(plugin.grants == 1, "post-claim drop does not grant again");
@@ -543,6 +549,83 @@ namespace EtgMultiplayer
                 "foreign native return cannot publish");
         }
 
+        private static void NativePickupGate(bool client)
+        {
+            EtgMultiplayerPlugin plugin = Fresh(client, 3);
+            PickupObject pickup = plugin.origin.pickup;
+            bool handled = true;
+            plugin.HandleNpcRewardGrounded(pickup, plugin.origin.debris, ref handled);
+            Check(handled && plugin.npcRewardDeliveries.Values.Count == 0, "already-handled landing does not enter provenance route");
+            bool blocked = true;
+            plugin.NpcRewardPickupGate(new Gun(), ref blocked);
+            Check(blocked, "unrelated pickup gate preserves incoming blocked flag");
+            plugin.QueueNpcRewardDelivery(new NpcRewardOrigin { pickup = pickup });
+            Check(plugin.npcRewardDeliveries.Values.Count == 0, "another origin carrying the same pickup cannot queue it");
+
+            plugin.Ground();
+            NpcRewardDelivery delivery = plugin.Delivery;
+            plugin.Ground(pickup, new DebrisObject { pickup = pickup });
+            Check(ReferenceEquals(plugin.Delivery, delivery) && ReferenceEquals(delivery.grounded, plugin.origin.debris),
+                "an unrelated debris with the same pickup cannot replace its landing");
+            plugin.CommitNpcRewardPickup(pickup);
+            Check(plugin.Blocked(pickup) && ReferenceEquals(plugin.Delivery, delivery)
+                && ReferenceEquals(plugin.npcRewardOrigins[pickup], plugin.origin), "unpublished commit cannot retire the record or its origin");
+
+            // Exercise the fallback gate on its own: no trade object overrides its answer.
+            NetPickup entry = new NetPickup { pickup = pickup, netId = 101 };
+            delivery.entry = entry; delivery.published = true;
+            int key = pickup.GetInstanceID();
+            Check(plugin.Blocked(pickup), "publication without a registered entry is not permission");
+            plugin.netPickupsByObject[key] = new NetPickup { pickup = pickup, netId = entry.netId };
+            Check(plugin.Blocked(pickup), "equal pickup and network IDs do not replace the exact registered entry");
+            plugin.netPickupsByObject[key] = entry;
+            Check(plugin.Blocked(pickup) == client, "only the authoritative endpoint admits the exact registered entry");
+            plugin.origin.generation++;
+            Check(plugin.Blocked(pickup), "the exact registered entry cannot revive a stale origin");
+            plugin.origin.generation--;
+
+            plugin.CommitNpcRewardPickup(pickup);
+            Check(plugin.npcRewardDeliveries.Values.Count == 0 && !plugin.npcRewardOrigins.ContainsKey(pickup),
+                "commit retires the published delivery and its origin together");
+            pickup.flags |= 1;
+            plugin.Ground(pickup, new DebrisObject { pickup = pickup });
+            Check((client ? plugin.sends == 1 : plugin.owned == 1) && plugin.grants == 0,
+                "dropping the committed object uses the ordinary owned path exactly once");
+        }
+
+        private static void ResetInsideTick(bool client)
+        {
+            EtgMultiplayerPlugin plugin = Fresh(client, 3);
+            plugin.Ground(); plugin.ReturnReward();
+            NpcRewardDelivery old = plugin.Delivery;
+            NpcRewardOrigin next = new NpcRewardOrigin { plugin = plugin, epoch = plugin.sessionEpoch,
+                floor = 1, owner = plugin.origin.owner, player = plugin.player, operation = Guid.NewGuid(), pickup = new Gun() };
+            int callbacks = 0;
+            NpcRewardDelivery replacement = null;
+            plugin.captureCallback = delegate {
+                callbacks++;
+                plugin.captureCallback = null;
+                plugin.ResetNpcRewardDelivery();
+                plugin.npcRewardOrigins.Clear();
+                next.generation = ++plugin.npcRewardOriginGeneration;
+                plugin.npcRewardOrigins.Add(next.pickup, next);
+                plugin.QueueNpcRewardDelivery(next);
+                replacement = plugin.DeliveryFor(next.pickup);
+                replacement.retryAt = -1f;
+            };
+            plugin.TickRoute();
+            Check(callbacks == 1 && !old.published && plugin.npcTradeRewards.Count == 0,
+                "reset during traversal cannot publish the stale native return");
+            Check(plugin.npcRewardDeliveries.Values.Count == 1 && ReferenceEquals(plugin.DeliveryFor(next.pickup), replacement)
+                && replacement.retryAt == -1f, "current pass does not visit a replacement queued inside its callback");
+            plugin.TickRoute();
+            Check(replacement.retryAt > Time.unscaledTime && !replacement.published && plugin.Blocked(next.pickup),
+                "next pass visits the replacement but cannot grant the unpublished object");
+            plugin.ResetNpcRewardDelivery();
+            Check(plugin.npcRewardDeliveries.Values.Count == 0 && ReferenceEquals(plugin.npcRewardOrigins[next.pickup], next)
+                && plugin.Blocked(next.pickup), "delivery reset clears only its ledger and cannot admit a surviving origin");
+        }
+
         private static void RecoveryAndDeferredDrop(bool client)
         {
             EtgMultiplayerPlugin plugin = Fresh(client, 3); plugin.Publish();
@@ -566,7 +649,7 @@ namespace EtgMultiplayer
             Check(recovered != null && !ReferenceEquals(recovered, plugin.origin.pickup) && plugin.Runtime.native == null
                 && plugin.recoveryCreations == 1, "actual retry materializes fixed result without native delivery");
             plugin.Ground(recovered, plugin.Runtime.debris);
-            Check(plugin.npcRewardDeliveries.Count == 0 && plugin.Runtime.native == null,
+            Check(plugin.npcRewardDeliveries.Values.Count == 0 && plugin.Runtime.native == null,
                 "recovery landing does not invent native provenance");
             Check(plugin.RequestClaim(recovered), "recovery item still requests claim");
             plugin.TickTransactions(); plugin.TickTransactions(); plugin.TickTransactions();
@@ -584,7 +667,7 @@ namespace EtgMultiplayer
                 && ReferenceEquals(plugin.Delivery.grounded, plugin.origin.debris) && plugin.owned == 0 && plugin.sends == 0,
                 "post-claim pending export does not overwrite original native landing");
             plugin.writeOk = true; plugin.acquiredCallback = null; plugin.TickTransactions();
-            Check(plugin.grants == 1 && plugin.npcTradeDeferredExports.Count == 0 && plugin.npcRewardDeliveries.Count == 0
+            Check(plugin.grants == 1 && plugin.npcTradeDeferredExports.Count == 0 && plugin.npcRewardDeliveries.Values.Count == 0
                 && (client ? plugin.sends == 1 : plugin.owned == 1), "durable claim retry releases one ordinary export");
         }
 
@@ -604,6 +687,8 @@ namespace EtgMultiplayer
                 bool endpoint = client;
                 Run("invalid-evidence", delegate { InvalidEvidence(endpoint); });
                 Run("legitimate-retries", delegate { LegitimateRetries(endpoint); });
+                Run("native-pickup-gate", delegate { NativePickupGate(endpoint); });
+                Run("reset-inside-tick", delegate { ResetInsideTick(endpoint); });
                 Run("recovery-and-export", delegate { RecoveryAndDeferredDrop(endpoint); });
             }
             Console.WriteLine("NPC-DELIVERY checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");

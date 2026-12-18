@@ -2,43 +2,40 @@ using System;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class RunIdentityHelloStateCore
     {
-        private sealed class RunIdentityHelloStateCore
+        private float remainingHelloSeconds;
+        private Guid activeGameplayRun;
+
+        internal Guid RunId { get { return activeGameplayRun; } }
+
+        internal void RequestImmediateHello()
         {
-            private float remainingHelloSeconds;
-            private Guid activeGameplayRun;
+            remainingHelloSeconds = 0f;
+        }
 
-            internal Guid RunId { get { return activeGameplayRun; } }
+        internal bool TryBeginHello(bool peerSendable, float dt)
+        {
+            if (!peerSendable) return false;
+            remainingHelloSeconds -= dt;
+            if (remainingHelloSeconds > 0f) return false;
+            remainingHelloSeconds = 0.5f;
+            return true;
+        }
 
-            internal void RequestImmediateHello()
-            {
-                remainingHelloSeconds = 0f;
-            }
+        internal void DeferForMissingFingerprint()
+        {
+            remainingHelloSeconds = 0.25f;
+        }
 
-            internal bool TryBeginHello(bool peerSendable, float dt)
-            {
-                if (!peerSendable) return false;
-                remainingHelloSeconds -= dt;
-                if (remainingHelloSeconds > 0f) return false;
-                remainingHelloSeconds = 0.5f;
-                return true;
-            }
+        internal void BindGameplayRun(EtgMultiplayerPlugin session)
+        {
+            activeGameplayRun = session.GameplayRunId();
+        }
 
-            internal void DeferForMissingFingerprint()
-            {
-                remainingHelloSeconds = 0.25f;
-            }
-
-            internal void BindGameplayRun(EtgMultiplayerPlugin session)
-            {
-                activeGameplayRun = session.GameplayRunId();
-            }
-
-            internal void LeaveRun()
-            {
-                activeGameplayRun = Guid.Empty;
-            }
+        internal void LeaveRun()
+        {
+            activeGameplayRun = Guid.Empty;
         }
     }
 }

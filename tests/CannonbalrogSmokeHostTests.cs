@@ -33,8 +33,8 @@ namespace EtgMultiplayer
         public long SmokeCompleted { get { return SmokeField<long>(SmokeState, "cannonbalrogSmokeCompleted"); } }
         public long SmokeApplied { get { return SmokeField<long>(SmokeState, "cannonbalrogSmokeApplied"); } }
         public void HostLog(float now) { LogCannonbalrogSmokeHost(now); }
-        public void CaptureFloor(int id, int floor) { cannonbalrogSmokeCaptures[id].floor = floor; }
-        public void CaptureSequence(int id, uint sequence) { cannonbalrogSmokeCaptures[id].frame.Sequence = sequence; }
+        public void CaptureFloor(int id, int floor) { FixtureCaptures[id].floor = floor; }
+        public void CaptureSequence(int id, uint sequence) { FixtureCaptures[id].frame.Sequence = sequence; }
         public bool HostReserve() { double estimate, start; return ReserveCannonbalrogSmokeWork(out estimate, out start); }
         public void HostFrame(float now, bool spent, bool finish = true)
         {

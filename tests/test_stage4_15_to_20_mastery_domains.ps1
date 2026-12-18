@@ -54,12 +54,24 @@ $combatCalls = @{
 $delegates = 'ClearMasteryGunslingCaches',
     'ClearMasteryWorldRequestsAndMimics','ClearMasteryWorldReplicas',
     'ClearMasteryGunDepletionChests','ClearMasteryEmergencyCrate'
+$worldAdapters = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($main).GetRoot().DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.ExplicitInterfaceSpecifier -and
+        $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'IMasteryWorldResetPort'
+})
 $expanded = @(foreach ($stmt in ResetBody ClearMasteryAndHiddenFloorState) {
     $call = $stmt.ToString()
     if ($call -cin $combatCalls.Keys) {
         $innerStatements = ResetBody $combatCalls[$call] 'EtgMultiplayer.MasteryCombatReset'
-    } elseif ($call -cmatch '^(\w+)\(\);$' -and $Matches[1] -cin $delegates) {
-        $innerStatements = ResetBody $Matches[1]
+    } elseif ($call -cmatch '^MasteryWorldReset\.(\w+)\(this\);$' -and $Matches[1] -cin $delegates) {
+        $name = $Matches[1]
+        $worldBody = (Get-TestMember -Index $index -TypeName 'EtgMultiplayer.MasteryWorldReset' -Kind Method -Name $name).Node.Body.Statements
+        $innerStatements = @(foreach ($command in $worldBody) {
+            if ($command.ToString() -cnotmatch '^world\.(\w+)\(\);$') { throw "Expected direct world command: $command" }
+            $operation = $Matches[1]
+            $adapter = @($worldAdapters | Where-Object { $_.Identifier.ValueText -ceq $operation })
+            if ($adapter.Count -ne 1) { throw "Expected one world adapter: $operation" }
+            $adapter[0].Body.Statements
+        })
     } elseif ($call -ceq 'masteryItemCredits.Reset();') {
         ResetBody Reset 'EtgMultiplayer.MasteryItemCreditLedger' | ForEach-Object ToString
         continue

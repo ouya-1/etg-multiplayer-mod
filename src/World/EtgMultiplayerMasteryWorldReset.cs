@@ -1,42 +1,47 @@
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal interface IMasteryWorldResetPort
     {
-        private void ClearMasteryGunslingCaches()
+        void ClearSleepingGunslingCache();
+        void ClearNpcGunslingCache();
+        void ClearPendingWorldRequests();
+        void ResetMimicPassives();
+        void ResetYellowChamberReplicas();
+        void ResetClientAura();
+        void ClearItemReplicaTargets();
+        void ResetLocalGunChests();
+        void ResetEmergencyCrateGate();
+    }
+
+    internal static class MasteryWorldReset
+    {
+        internal static void ClearMasteryGunslingCaches(IMasteryWorldResetPort world)
         {
-            sleepingGunslingCacheDungeon = null;
-            sleepingGunslingCache = null;
-            sleepingGunslingNextEmptyScanAt = 0f;
-            ClearGunslingNpcCache();
+            world.ClearSleepingGunslingCache();
+            world.ClearNpcGunslingCache();
         }
 
-        private void ClearMasteryWorldRequestsAndMimics()
+        internal static void ClearMasteryWorldRequestsAndMimics(IMasteryWorldResetPort world)
         {
-            fireplaceExtinguishRequestAt.Clear();
-            clientChestFuseTimedOut.Clear();
-            gungeonEggRequestAt.Clear();
-            chestMimicFloor.ResetMimics();
+            world.ClearPendingWorldRequests();
+            world.ResetMimicPassives();
         }
 
-        private void ClearMasteryWorldReplicas()
+        internal static void ClearMasteryWorldReplicas(IMasteryWorldResetPort world)
         {
-            roomItemFloors.ResetYellowChamberFloor();
-            remoteYellowChamberCharmed.Clear();
-            remoteYellowChamberSlotsScratch.Clear();
-            roomItemFloors.ResetClientAuraFloor();
-            clientAuraPendingDamage.Clear();
-            clientAuraLastFlushAt.Clear();
-            clientItemReplicaTargets.Clear();
+            world.ResetYellowChamberReplicas();
+            world.ResetClientAura();
+            world.ClearItemReplicaTargets();
         }
 
-        private void ClearMasteryGunDepletionChests()
+        internal static void ClearMasteryGunDepletionChests(IMasteryWorldResetPort world)
         {
-            chestMimicFloor.ResetLocalChests();
+            world.ResetLocalGunChests();
         }
 
-        private void ClearMasteryEmergencyCrate()
+        internal static void ClearMasteryEmergencyCrate(IMasteryWorldResetPort world)
         {
-            emergencyCrateSendGate.Reset();
+            world.ResetEmergencyCrateGate();
         }
     }
 }

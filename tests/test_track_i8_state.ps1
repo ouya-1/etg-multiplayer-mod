@@ -32,6 +32,34 @@ for ($i = 0; $i -lt $paths.Count; $i++) {
     $expected = $specs[$i].Split(' ')
     $tree = $index.Compilation.SyntaxTrees[$i]
     $node = $tree.GetCompilationUnitRoot($ct)
+    if ($name -ceq 'InteractableInfo') {
+        # W10-04 promoted the state box itself. Follow the actual readonly panel
+        # holder and resolve every old field reference to its private domain field.
+        $types = @($node.Members[0].Members)
+        if ($types.Count -ne 1 -or $types[0].Identifier.ValueText -cne $name -or
+            $types[0].Modifiers.ToString() -cne 'internal sealed') { throw "$name domain ownership" }
+        $storage = @($types[0].Members.Where({$_.Kind().ToString() -ceq 'FieldDeclaration' -and $_.Modifiers.ToString() -notmatch '\b(static|const)\b'}))
+        $actual = @($storage.Declaration.Variables.Identifier.ValueText)
+        if (($actual -join ' ') -cne $specs[$i] -or @($storage.Where({$_.Modifiers.ToString() -cne 'private'})).Count) { throw "$name storage or order" }
+        $model = $index.Compilation.GetSemanticModel($tree)
+        foreach ($id in $node.DescendantNodes().Where({$_.Kind().ToString() -ceq 'IdentifierName' -and $_.Identifier.ValueText -cin $expected})) {
+            $symbol = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetSymbolInfo($model,$id,$ct).Symbol
+            if (!$symbol -or $symbol.Kind.ToString() -cne 'Field' -or $symbol.IsStatic -or $symbol.ContainingType.Name -cne $name -or
+                ($id.Parent.Kind().ToString() -ceq 'SimpleMemberAccessExpression' -and $id.Parent.Expression.ToString() -cne 'this')) {
+                throw "$name non-owner reference: $id"
+            }
+        }
+        $panelFile = Join-Path $root 'src/Gameplay/ItemsAndOther/UI/EtgMultiplayerDropInfoPanel.cs'
+        $panel = (New-TestInputIndex -SourceFiles @($panelFile)).Compilation.SyntaxTrees[0].GetRoot().Members[0].Members.Where({$_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'})
+        $holders = @($panel.Members.Where({$_.ToString() -ceq "private readonly $name $owner = new $name();"}))
+        if ($panel.Count -ne 1 -or $holders.Count -ne ($before[$i] - $expected.Count + 1) -or
+            @($panel[0].DescendantTokens().Where({$_.ValueText -cin $expected})).Count) { throw "$name panel holder / leaked state" }
+        $physicalAfter += $holders.Count
+        $after += $holders.Count
+        $moved += $actual.Count
+        "$name $($before[$i]) -> $($holders.Count), moved $($actual.Count)"
+        continue
+    }
     # The W7 and W9 audio/visual owners keep their actual CLR boxes on the plugin.
     # Also audit the extracted domain's references; it cannot carry a plugin partial.
     $domain = $null
@@ -61,7 +89,22 @@ for ($i = 0; $i -lt $paths.Count; $i++) {
     $direct = @($fields.Declaration.Variables | ForEach-Object { $_.Identifier.ValueText })
     if ($hostFile) {
         # Validate all co-located fields before attributing this track's share.
-        $others = if ($name -ceq 'ProjectileDestroyAudio') { @('projectilesState') } else {
+        $others = if ($name -ceq 'ProjectileDestroyAudio') {
+            'projectilesState'
+            # This partial also hosts W10's independently transferred pooling owner.
+            # Exclude it from I8 only when the sealed domain and its real holder agree.
+            $poolFile = Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerProjectilePooling.cs'
+            $pool = @((New-TestInputIndex -SourceFiles @($poolFile)).Compilation.SyntaxTrees[0].GetRoot().Members[0].Members)
+            if ($pool.Count -ne 1) { throw 'Projectile pooling domain count' }
+            if ($pool[0].Identifier.ValueText -ceq 'ProjectilePooling' -and $pool[0].Modifiers.ToString() -ceq 'internal sealed') {
+                if (@($fields.Where({$_.ToString() -ceq 'private readonly ProjectilePooling projectilePooling = new ProjectilePooling();'})).Count -ne 1) {
+                    throw 'Projectile pooling transferred holder'
+                }
+                'projectilePooling'
+            } elseif ($pool[0].Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or $pool[0].Modifiers.ToString() -cne 'public partial') {
+                throw 'Unexpected projectile pooling domain'
+            }
+        } else {
             'nativeExplosionLifetime explosionSequence explosionObserved explosionWarningsObserved explosionObservationErrors explosionTriggers explosionChains'.Split(' ')
         }
         $here = if ($name -ceq 'ProjectileDestroyAudio') { @('destroyAudio') } else {

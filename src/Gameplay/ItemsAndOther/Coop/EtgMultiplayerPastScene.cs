@@ -10,6 +10,44 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        internal bool ClientPilotPlayActive
+        {
+            get { return sessionStarted && IsClient && pastSceneActive && pastSceneIsPilot; }
+        }
+
+        internal bool ClientPilotLocked { get { return pastSceneLocked; } }
+        internal bool ClientPilotCheckBeams { get { return reconnectWait.Slot == 0; } }
+        internal Dictionary<uint, PastSceneVisual>.ValueCollection ClientPilotVisuals
+        {
+            get { return pastSceneViews.Values; }
+        }
+
+        internal static bool IsClientPilotGhost(PlayerController player) { return IsNetworkGhost(player); }
+        private void TickClientPilotPastPlay() { pastState.Pilot.TickClientPilotPastPlay(this); }
+        private void ClearClientPilotPastPlay() { pastState.Pilot.ClearClientPilotPastPlay(); }
+
+        private static bool BeamMeshOverlapsWorldBox(Mesh mesh, Transform tf,
+            Vector3 c0, Vector3 c1, Vector3 c2, Vector3 c3)
+        {
+            return PilotPastPlay.BeamMeshOverlapsWorldBox(mesh, tf, c0, c1, c2, c3);
+        }
+
+        internal static bool RogueBeamMeshOverlapsLocalQuad(Vector3[] verts, int[] tris,
+            Vector2 q0, Vector2 q1, Vector2 q2, Vector2 q3)
+        {
+            return PilotPastPlay.RogueBeamMeshOverlapsLocalQuad(verts, tris, q0, q1, q2, q3);
+        }
+
+        internal static float ComputeShipRotatePointZ(float aimDegrees)
+        {
+            return PilotPastPlay.ComputeShipRotatePointZ(aimDegrees);
+        }
+
+        private static void ApplyGhostShipRotation(Peer p, tk2dBaseSprite shipSpr, bool isDodgeRolling)
+        {
+            PilotPastPlay.ApplyGhostShipRotation(p, shipSpr, isDodgeRolling);
+        }
+
         private const string PastSceneInput = "etgm-host-past-scene";
         private static readonly Dictionary<Type, Dictionary<string, FieldInfo>> PastSceneFields = new Dictionary<Type, Dictionary<string, FieldInfo>>();
         private static readonly Dictionary<Type, FieldInfo[]> PastSceneControllerFields = new Dictionary<Type, FieldInfo[]>();
@@ -230,6 +268,7 @@ namespace EtgMultiplayer
 
         private sealed class PastSceneState
         {
+            internal readonly PilotPastPlay Pilot = new PilotPastPlay();
             public readonly Dictionary<Component, string> pastSceneControllers = new Dictionary<Component, string>();
             public readonly Dictionary<PlayerController, bool> localArkScenePlayers = new Dictionary<PlayerController, bool>();
             public readonly Dictionary<PlayerController, bool> localArkFollowerVisibility = new Dictionary<PlayerController, bool>();
@@ -1415,7 +1454,7 @@ namespace EtgMultiplayer
                 if (source.CanFastSkipInvisible(visibleNow, now)) continue;
                 if (!source.IsRogueBeam && source.HasSent && visibleNow == source.LastVisible && now < source.NextSampleAt) continue;
                 PastSceneWire.Frame frame = ReadPastSceneRenderer(source);
-                if (frame != null) StampRogueBeamDamageFlag(source.Renderer, source.Identity, frame);
+                if (frame != null) PilotPastPlay.StampRogueBeamDamageFlag(source.Renderer, source.Identity, frame);
                 if (frame == null) pastBodyNullFrames++;
                 else if (source.Identity.StartsWith("body/", StringComparison.Ordinal))
                 {

@@ -47,7 +47,8 @@ public static class SentinelsAudit {
         ClassDeclarationSyntax core=null, main=null, reset=null;
         var world=Path.Combine(src,"World");
         string mainPath=Path.Combine(world,"EtgMultiplayerRoomDamageControlSummons.cs"),
-               resetPath=Path.Combine(world,"EtgMultiplayerMasteryWorldReset.cs"),
+               resetPath=Path.Combine(src,"Runtime","EtgMultiplayerMasteryHiddenFloor.cs"),
+               worldResetPath=Path.Combine(world,"EtgMultiplayerMasteryWorldReset.cs"),
                corePath=Path.Combine(world,"EtgMultiplayerRoomItemFloorSentinelsCore.cs");
         int seen=0, ownerUses=0;
         foreach(string path in Directory.EnumerateFiles(src,"*.cs",SearchOption.AllDirectories)) {
@@ -86,7 +87,11 @@ public static class SentinelsAudit {
         Need(Tokens(app.Body.Statements[app.Body.Statements.IndexOf(requestIf)-1]).Contains("__instance.SendEnvironmentAck(source,EnvironmentAckUnknown,txn,id,0f);returnfalse;"),"request admission order");
         Need(Tokens(aura.Body.Statements[aura.Body.Statements.IndexOf(auraIf)-1]).Contains("owner.CurrentRoom==null)returnfalse;"),"aura admission order");
         Console.WriteLine("Roslyn src={0}; outside reads/writes/ref/out=0; owner declaration+calls=6; negative illegal references detected=4",seen);
-        return "namespace EtgMultiplayer {"+core.ToString()+"}"+template.Replace("@owner@",own.ToString()).Replace("@request@",requestIf.ToString()).Replace("@tick@",tick.Body.Statements[0].ToString()+tickIf.ToString()).Replace("@aura@",auraIf.ToString()).Replace("@reset@",Method(reset,"ClearMasteryWorldReplicas").ToString());
+        var adapters=reset.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Where(m=>m.ExplicitInterfaceSpecifier!=null && m.ExplicitInterfaceSpecifier.Name.ToString()=="IMasteryWorldResetPort")
+            .Select(m=>new[]{"ResetYellowChamberReplicas","ResetClientAura","ClearItemReplicaTargets"}.Contains(m.Identifier.ValueText) ? m.ToString() : "void IMasteryWorldResetPort."+m.Identifier.Text+"() { throw new System.NotSupportedException(); }");
+        Need(Method(reset,"ClearMasteryAndHiddenFloorState").Body.Statements.Count(s=>Tokens(s)=="MasteryWorldReset.ClearMasteryWorldReplicas(this);")==1,"missing/duplicate replica reset");
+        return File.ReadAllText(worldResetPath)+"namespace EtgMultiplayer {"+core.ToString()+"}"+template.Replace("@owner@",own.ToString()).Replace("@request@",requestIf.ToString()).Replace("@tick@",tick.Body.Statements[0].ToString()+tickIf.ToString()).Replace("@aura@",auraIf.ToString()).Replace("@reset@",String.Join("\n",adapters));
     }
     static MethodDeclarationSyntax Method(ClassDeclarationSyntax c,string name){return c.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText==name);}
     static IfStatementSyntax FloorIf(MethodDeclarationSyntax m){return m.Body.Statements.OfType<IfStatementSyntax>().Single(s=>Tokens(s.Condition).Contains("roomItemFloors."));}
@@ -97,7 +102,7 @@ namespace EtgMultiplayer {
     using System;
     using System.Collections.Generic;
     using System.Reflection;
-    public sealed class FloorProbe {
+    public sealed class FloorProbe : IMasteryWorldResetPort {
         @owner@
         int hostFloorCounter, myFloor, completedTicks;
         readonly List<string> trace = new List<string>();
@@ -137,10 +142,10 @@ namespace EtgMultiplayer {
             q.Trace("charm:9:"+none+",damage:9:3,refresh:9:3"); Eq(p.Y==-2 && p.A==0,"inter-instance writes");
             // Observe actual sentinel values at each Clear in the extracted reset method.
             p.stop="slots"; bool threw=false;
-            try {p.ClearMasteryWorldReplicas();} catch(InvalidOperationException e){threw=e.Message=="slots";}
+            try {MasteryWorldReset.ClearMasteryWorldReplicas(p);} catch(InvalidOperationException e){threw=e.Message=="slots";}
             Eq(threw && p.Y==none && p.A==0,"partial reset must not reset later state");
             p.Trace("charm:"+none+":0,slots:"+none+":0"); p.stop=null;
-            Request(p); p.Trace("charm:-2:0"); p.ClearMasteryWorldReplicas();
+            Request(p); p.Trace("charm:-2:0"); MasteryWorldReset.ClearMasteryWorldReplicas(p);
             p.Trace("charm:"+none+":0,slots:"+none+":0,damage:"+none+":"+none+",refresh:"+none+":"+none+",targets:"+none+":"+none);
             Eq(p.Y==none && p.A==none && q.Y==9 && q.A==3,"one-instance reset");
             // Re-enter the same pair as before reset; both cleanup paths must re-arm.

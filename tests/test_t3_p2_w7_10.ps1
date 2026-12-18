@@ -46,7 +46,7 @@ function Test-Ownership($root, [string]$path, $owner) {
 
 $src = (Resolve-Path (Join-Path $PSScriptRoot '../src')).Path
 $files = @(Get-EtgmSourceFile $src)
-$want = $coreName,'MasteryHiddenFloor','MasteryAchievements','MasteryHiddenFloorRules','HiddenFloorEntries','HiddenFloorEntryDwell','MasteryItemReset','MasteryCombatReset','MagazineRackReplayFloorCore'
+$want = $coreName,'MasteryHiddenFloor','MasteryAchievements','MasteryHiddenFloorRules','HiddenFloorEntries','HiddenFloorEntryDwell','MasteryItemReset','MasteryCombatReset','MasteryWorldReset','MagazineRackReplayFloorCore'
 $units = @{}
 foreach ($f in $files) {
     $unit = $f.BaseName -creplace '^EtgMultiplayer',''
@@ -108,6 +108,7 @@ function Method([string]$unit,[string]$name) {
 $fixture = @(
 $units.MagazineRackReplayFloorCore.ToString()
 $units.MasteryCombatReset.ToString()
+$units.MasteryWorldReset.ToString()
 @'
 namespace EtgMultiplayer {
 using System;
@@ -117,7 +118,7 @@ using CrestDoorController = EtgMultiplayer.W710Probe.Entry;
 using SecretFloorInteractableController = EtgMultiplayer.W710Probe.Entry;
 using SellCellController = EtgMultiplayer.W710Probe.Entry;
 using HellDragZoneController = EtgMultiplayer.W710Probe.Entry;
-public sealed class W710Probe {
+public sealed class W710Probe : IMasteryWorldResetPort {
 '@
 $owners[0].ToString()
 Method 'HiddenFloorEntries' 'TickHiddenFloorForLivingRemotes'
@@ -248,13 +249,20 @@ foreach ($name in 'CanHostTriggerHiddenFloorTransition','ShouldTriggerRemoteStai
     readonly HashSet<int> bossFlawlessRooms=new HashSet<int>(), bossFlawlessEligibilityByRoom=new HashSet<int>(),
         masteryTemplateEligibility=new HashSet<int>(), masteryTemplateTokens=new HashSet<int>(),
         hostRelodestoneTokens=new HashSet<int>(), hostFortuneFavorTokens=new HashSet<int>();
-    void ClearMasteryWorldRequestsAndMimics() { Note("after-cache"); }
+    void IMasteryWorldResetPort.ClearSleepingGunslingCache() {}
+    void IMasteryWorldResetPort.ClearNpcGunslingCache() {}
+    void IMasteryWorldResetPort.ClearPendingWorldRequests() { Note("after-cache"); }
+    void IMasteryWorldResetPort.ResetMimicPassives() {}
+    void IMasteryWorldResetPort.ResetYellowChamberReplicas() {}
+    void IMasteryWorldResetPort.ResetClientAura() {}
+    void IMasteryWorldResetPort.ClearItemReplicaTargets() {}
+    void IMasteryWorldResetPort.ResetLocalGunChests() {}
+    void IMasteryWorldResetPort.ResetEmergencyCrateGate() {}
     static readonly HashSet<object> ownedClientBlinkIterators = new HashSet<object>();
     readonly MagazineRackReplayFloorCore magazineRackReplay = new MagazineRackReplayFloorCore();
-    void ClearMasteryGunslingCaches() { }
-    void ClearMasteryWorldReplicas() { } void ClearMasteryGunDepletionChests() { } void ClearMasteryOrbitalDotState() { }
+    void ClearMasteryOrbitalDotState() { }
     void ClearMasteryBloodthirstState() { } void ClearMasteryDirectStunState() { } void ClearMasteryTrailGoopState() { }
-    void ClearMasteryStatusState() { } void ClearMasteryEmergencyCrate() { } void ClearMasteryStatusEnemyState() { }
+    void ClearMasteryStatusState() { } void ClearMasteryStatusEnemyState() { }
     W710Probe() { hiddenFloorCache=new Cache(this); hiddenFloorEntryDwell=new DwellSpy(this); }
     void Put(int slot,bool falling=false) {
         remotePlayers[slot]=new Peer{netPos=new Vector2{x=1f}};

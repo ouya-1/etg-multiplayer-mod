@@ -3,10 +3,8 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class HudClock
     {
-        // The probe supplies its own frame-log-aligned clock in isolated runs.
-        internal bool suppressSystemClock;
         private GUIStyle systemClockStyle;
         private sealed class ClockTailState
         {
@@ -18,22 +16,22 @@ namespace EtgMultiplayer
         }
         private readonly ClockTailState clockTailState = new ClockTailState();
 
-        private void DrawSystemClock()
+        internal void Draw(bool overlayVisible, bool suppressSystemClock, bool sessionStarted, bool hosting, VersionBadge versionBadgeTailState)
         {
-            if (seqPastOverlayPhase != SeqPastOverlayPhase.Hidden && !clockTailState.drawingClockAboveSeqPast) return;
+            if (overlayVisible && !clockTailState.drawingClockAboveSeqPast) return;
             if (suppressSystemClock || Event.current == null || Event.current.type != EventType.Repaint
                 || Screen.width < 132 || Screen.height < 32) return;
-            DrawSystemClockAt(DateTimeOffset.Now);
+            DrawSystemClockAt(DateTimeOffset.Now, sessionStarted, hosting, versionBadgeTailState);
         }
 
-        private void DrawSystemClockAboveSeqPast()
+        internal void DrawAboveSeqPast(bool overlayVisible, bool suppressSystemClock, bool sessionStarted, bool hosting, VersionBadge versionBadgeTailState)
         {
             clockTailState.drawingClockAboveSeqPast = true;
-            try { DrawSystemClock(); }
+            try { Draw(overlayVisible, suppressSystemClock, sessionStarted, hosting, versionBadgeTailState); }
             finally { clockTailState.drawingClockAboveSeqPast = false; }
         }
 
-        private void DrawSystemClockAt(DateTimeOffset now)
+        private void DrawSystemClockAt(DateTimeOffset now, bool sessionStarted, bool hosting, VersionBadge versionBadgeTailState)
         {
             if (systemClockStyle == null)
             {

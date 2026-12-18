@@ -13,7 +13,9 @@ function Before($name) {
     return ($lines -join [char]10)
 }
 $copy=Read-Source Text
-$bind=Read-Source Toggle
+. (Join-Path $PSScriptRoot 'test_t3_p3_w10_09.ps1') -HelpersOnly
+$w1009=Get-W1009Parts $repo
+$bind=$w1009.Live
 if ($copy -notmatch '(?s)namespace EtgMultiplayer\s*\{\s*(?://[^\n]*\n\s*)*internal static class DropInfoText\b' -or $copy -match 'partial class|EtgMultiplayerPlugin|UnityEngine|BepInEx|JsonUtility') { throw 'W7-05: standalone copy' }
 if ($bind -notmatch '\[Serializable\]\s+private sealed class DropInfoTextDocument' -or $bind -notmatch 'private readonly DropInfoTextLocalState dropInfoTextLocalState = new DropInfoTextLocalState\(\)') { throw 'W7-05: private binding' }
 $stub=@'
@@ -125,19 +127,31 @@ function Unit($source,$ns) {
 $beforeNs='W705Before'
 $oldText=Before Text
 $oldToggle=Before Toggle
-$all=$stub + [char]10 + (Unit $copy 'EtgMultiplayer') + [char]10 + (Unit $bind 'EtgMultiplayer') + [char]10 + $fixture +
-    [char]10 + (Unit $oldText $beforeNs) + [char]10 + (Unit $oldToggle $beforeNs) + [char]10 + $fixture.Replace('namespace EtgMultiplayer {','namespace W705Before {')
-# Both controls compile against the same stubs and run the same production paths.
+function New-W1009Pair([string]$ns,[string]$copySrc,[string]$portSrc) {
+    $start=$fixture.IndexOf('    public static string[] W705Run')
+    $hostStub=$fixture.Substring(0,$start).Replace('namespace EtgMultiplayer {',"namespace $ns {")
+    $hostStub=[regex]::Replace($hostStub,'(?m)^    (?=class Opt|class ConfigStub|Opt<|ConfigStub Config|KeyCode PickupCycleKey|string log)','    internal ')
+    $hostStub=$hostStub.Replace('    static class UiTheme{public const int BrassBright=5;}','')
+    $hostStub+=$portSrc+[char]10+'internal DropInfoToggleBinding TestBinding {get{return DropInfoBinding;}} public static string[] W705Run(bool en){return DropInfoToggleBinding.W705Run(en);} public static int Check(){var a=new EtgMultiplayerPlugin();var b=new EtgMultiplayerPlugin();if(object.ReferenceEquals(a.DropInfoBinding,b.DropInfoBinding)||!object.ReferenceEquals(a.DropInfoBinding,a.DropInfoBinding))throw new Exception("binding ownership");if(a.DropInfoToggleKey!=KeyCode.F8||!a.DropInfoEnabled)throw new Exception("defaults");a.cfgDropInfoEnabled=new Opt<bool>();a.SetDropInfoPanelEnabled(true);if(!a.DropInfoEnabled||a.Config.saves!=1||b.Config.saves!=0)throw new Exception("save isolation");return 3;}} internal static class UiTheme {public const int BrassBright=5;} }'
+    $probe=$fixture.Substring($start).TrimEnd()
+    $probe=$probe.Substring(0,$probe.LastIndexOf('}')).TrimEnd()
+    $probe=$probe.Substring(0,$probe.LastIndexOf('}')).TrimEnd()
+    $probe=$probe.Replace('new EtgMultiplayerPlugin();','new EtgMultiplayerPlugin().TestBinding;').Replace('new Opt<','new EtgMultiplayerPlugin.Opt<')
+    foreach($dep in 'PickupCycleKey','log','cfgDropInfoToggleKey','cfgDropInfoEnabled','Config'){
+        $probe=$probe.Replace("p.$dep","p.owner.$dep").Replace("q.$dep","q.owner.$dep")
+    }
+    $liveBind=$w1009.Live.TrimEnd();$at=$liveBind.LastIndexOf('}');$at=$liveBind.LastIndexOf('}',$at-1)
+    $liveBind=$liveBind.Insert($at,$probe+[char]10)
+    return (Unit $copySrc $ns)+[char]10+(Unit $liveBind $ns)+[char]10+$hostStub
+}
+$all=$stub+[char]10+(New-W1009Pair 'EtgMultiplayer' $copy $w1009.Ports)+[char]10+(Unit $oldText $beforeNs)+[char]10+(Unit $oldToggle $beforeNs)+[char]10+$fixture.Replace('namespace EtgMultiplayer {','namespace W705Before {')
 $copySite='return english ? "Drop" : "掉落物";'
 $keySite='cfgDropInfoToggleKey.Value : KeyCode.F8;'
-if ([regex]::Matches($copy,[regex]::Escape($copySite)).Count -ne 1 -or [regex]::Matches($bind,[regex]::Escape($keySite)).Count -ne 1) {throw 'Negative control injection site changed'}
-$mutantCopy=$copy.Replace($copySite,'return english ? "NEG-W705-EN" : "掉落物";')
-$mutantKey=$bind.Replace($keySite,'cfgDropInfoToggleKey.Value : KeyCode.None;')
-foreach($candidate in @(@('W705CopyMutant',$mutantCopy,$bind),@('W705KeyMutant',$copy,$mutantKey))){
-    $ns=$candidate[0]
-    $all += [char]10+(Unit $candidate[1] $ns)+[char]10+(Unit $candidate[2] $ns)+[char]10+$fixture.Replace('namespace EtgMultiplayer {',"namespace $ns {")
-}
+if ([regex]::Matches($copy,[regex]::Escape($copySite)).Count -ne 1 -or [regex]::Matches($w1009.Ports,[regex]::Escape($keySite)).Count -ne 1){throw 'Negative control injection site changed'}
+$all+=[char]10+(New-W1009Pair 'W705CopyMutant' $copy.Replace($copySite,'return english ? "NEG-W705-EN" : "掉落物";') $w1009.Ports)
+$all+=[char]10+(New-W1009Pair 'W705KeyMutant' $copy $w1009.Ports.Replace($keySite,'cfgDropInfoToggleKey.Value : KeyCode.None;'))
 Add-Type -TypeDefinition $all -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
+[void][EtgMultiplayer.EtgMultiplayerPlugin]::Check()
 $observations=0
 foreach($en in $false,$true) {
     $expected=[W705Before.EtgMultiplayerPlugin]::W705Run($en)

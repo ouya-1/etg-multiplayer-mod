@@ -33,7 +33,10 @@ $n=Source NpcGunslingChallenge
 $clock=Source ChallengeSnapshotClockCore
 $template = (Get-TestMember -Index $index -Id "M:$owner.ResolveEnemyTemplate(System.Int32)").Source
 $templateCache = (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.EtgMultiplayerProjectilesState.enemyTemplateCache').Source
-$gunslingReset = (Get-TestMember -Index $index -Id "M:$owner.ClearMasteryGunslingCaches").Source
+$portMembers = foreach ($port in [regex]::Matches((Source MasteryHiddenFloor), '(?ms)^        void IMasteryWorldResetPort\.(\w+)\(\)\s*\{.*?^        \}')) {
+    if ($port.Groups[1].Value -cin @('ClearSleepingGunslingCache','ClearNpcGunslingCache')) { $port.Value }
+    else { "void IMasteryWorldResetPort.$($port.Groups[1].Value)() { throw new System.NotSupportedException(); }" }
+}
 $r=Source EnemyResources
 # Only accept direct statements in the actual reset path, not strings, comments or nested dead branches.
 function Body($name) {
@@ -58,7 +61,7 @@ foreach ($guard in 'newSession','!newSession && floor > myFloor') {
 }
 $hidden = @(Body ClearMasteryAndHiddenFloorState)
 $shots = @(Body ClearProjectileState)
-$hiddenReset = Direct $hidden 'ClearMasteryGunslingCaches();'
+$hiddenReset = Direct $hidden 'MasteryWorldReset.ClearMasteryGunslingCaches(this);'
 if ($hidden[0].ToString() -cne $hiddenReset) { throw 'Gunsling reset must run first' }
 $shotReset = (Direct $shots 'projectilesState.enemyTemplateCache.Clear();') + (Direct $shots 'ClearEnemyResourcePrefabCache();')
 $rescan = (Get-TestMember -Index $index -TypeName EtgMultiplayer.TrapAndNpcLookupRules -Kind Method -Name NeedsGunslingNpcRescan).Source
@@ -67,7 +70,9 @@ $code=@"
 using System;
 using System.Collections.Generic;
 using EtgMultiplayerPlugin = G5Fixture;
-public class G5Fixture {
+using EtgMultiplayer;
+$(Source MasteryWorldReset)
+public class G5Fixture : IMasteryWorldResetPort {
     bool sessionStarted=true;
     readonly EtgMultiplayer.ChallengeSnapshotClockCore challengeClock = new EtgMultiplayer.ChallengeSnapshotClockCore();
     float challengeSnapshotTimer { get { return (float)challengeClock.GetType().GetField("challengeSnapshotTimer", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(challengeClock); } }
@@ -154,7 +159,7 @@ public class G5Fixture {
     $(Method $r 'private static void ClearEnemyResourcePrefabCache()')
     $(Method $r 'private static AIActor ResolveEnemyResourcePrefab(string identity)')
     $(Method $r 'private static AIActor ResolveAdvancedDragunPrefab()')
-    $gunslingReset
+    $($portMembers -join [Environment]::NewLine)
     sealed class ProjectilesState { $templateCache }
     readonly ProjectilesState projectilesState=new ProjectilesState();
     $template

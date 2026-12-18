@@ -59,6 +59,9 @@ namespace EtgMultiplayer
 
         partial void CaptureAuthorizedNpcResult(NpcRewardOrigin origin, RecoveryEquipment equipment);
         partial void QueueNpcRewardDelivery(NpcRewardOrigin origin);
+        partial void HandleAuthorizedNpcGrounded(PickupObject pickup, DebrisObject debris, ref bool handled);
+        partial void RouteAuthorizedNpcReward(NpcRewardDelivery delivery, ref bool handled);
+        partial void AuthorizedNpcRewardGate(PickupObject pickup, ref bool handled, ref bool blocked);
 
         private void MarkNpcRewardUncertain(Guid operation)
         {

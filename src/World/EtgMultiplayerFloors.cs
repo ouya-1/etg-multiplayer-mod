@@ -1048,7 +1048,7 @@ namespace EtgMultiplayer
 
         // BBC1 is checked against runId on both ends. Use the admitted wire session and
         // epoch, never a client-local random id; a seat rebind must not reset spent blanks.
-        private Guid GameplayRunId()
+        internal Guid GameplayRunId()
         {
             byte[] bytes = wireSessionId.ToByteArray();
             WriteFloorsWire(bytes, 0, sessionEpoch);

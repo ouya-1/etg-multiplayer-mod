@@ -4,8 +4,31 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class DemonWallDeathTransport
     {
+        internal struct Replica
+        {
+            internal object Identity;
+            internal AIActor Actor;
+            internal int Floor;
+            internal Vector3 Net;
+        }
+
+        internal interface IHost
+        {
+            bool IsClient { get; }
+            bool SessionStarted { get; }
+            uint SessionEpoch { get; }
+            Guid WireSessionId { get; }
+            int Floor { get; }
+            byte Revision { get; }
+            bool CanCreateEnemyDummies();
+            bool IsEnemyTombstoned(int id);
+            bool TryGetReplica(int id, out Replica state);
+            AIActor ResolveEnemyResourcePrefab(string identity);
+            void LogBoth(string message);
+        }
+
         private sealed class DemonWallDeathStream
         {
             public bool Terminal, Closed;
@@ -30,24 +53,24 @@ namespace EtgMultiplayer
         private readonly DemonWallDeathTransportTailState demonWallDeathTransportTailState = new DemonWallDeathTransportTailState();
         private int demonWallDeathErrors;
 
-        private bool EnsureDemonWallDeathScope()
+        private bool EnsureDemonWallDeathScope(IHost host)
         {
             var gm = GameManager.Instance;
-            if (!IsClient || !sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty
+            if (!host.IsClient || !host.SessionStarted || host.SessionEpoch == 0 || host.WireSessionId == Guid.Empty
                 || gm == null || gm.IsLoadingLevel || gm.Dungeon == null)
             {
                 if (!object.ReferenceEquals(demonWallDeathTransportTailState.demonWallDeathWorld, null) || demonWallDeathStreams.Count != 0)
                     ClearDemonWallDeathStreams();
                 return false;
             }
-            if (!object.ReferenceEquals(demonWallDeathTransportTailState.demonWallDeathWorld, gm.Dungeon) || demonWallDeathTransportTailState.demonWallDeathFloor != myFloor
-                || demonWallDeathTransportTailState.demonWallDeathEpoch != sessionEpoch || demonWallDeathTransportTailState.demonWallDeathSession != wireSessionId)
+            if (!object.ReferenceEquals(demonWallDeathTransportTailState.demonWallDeathWorld, gm.Dungeon) || demonWallDeathTransportTailState.demonWallDeathFloor != host.Floor
+                || demonWallDeathTransportTailState.demonWallDeathEpoch != host.SessionEpoch || demonWallDeathTransportTailState.demonWallDeathSession != host.WireSessionId)
             {
                 ClearDemonWallDeathStreams();
                 demonWallDeathTransportTailState.demonWallDeathWorld = gm.Dungeon;
-                demonWallDeathTransportTailState.demonWallDeathFloor = myFloor;
-                demonWallDeathTransportTailState.demonWallDeathEpoch = sessionEpoch;
-                demonWallDeathTransportTailState.demonWallDeathSession = wireSessionId;
+                demonWallDeathTransportTailState.demonWallDeathFloor = host.Floor;
+                demonWallDeathTransportTailState.demonWallDeathEpoch = host.SessionEpoch;
+                demonWallDeathTransportTailState.demonWallDeathSession = host.WireSessionId;
             }
             return true;
         }
@@ -71,40 +94,40 @@ namespace EtgMultiplayer
         }
 
         // The common world envelope authenticates source/session/floor before this entry.
-        private void HandleDemonWallDeath(byte[] data)
+        internal void HandleDemonWallDeath(IHost host, byte[] data)
         {
-            if (!CanCreateEnemyDummies() || !DemonWallDeathWire.Validate(data, ProtocolRevision)
-                || !EnsureDemonWallDeathScope() || !AdvanceDemonWallDeathClock()) return;
+            if (!host.CanCreateEnemyDummies() || !DemonWallDeathWire.Validate(data, host.Revision)
+                || !EnsureDemonWallDeathScope(host) || !AdvanceDemonWallDeathClock()) return;
             ushort id = DemonWallDeathWire.EnemyOf(data);
             var stream = FindDemonWallDeathStream(id);
             if (stream == null || stream.Closed) return;
-            EnemyState state;
-            if ((!stream.Terminal && IsEnemyTombstoned(id))
-                || (enemyStates.TryGetValue(id, out state) && state != null
-                    && (state.floor != myFloor || (state.actor != null
-                        && (state.actor.EnemyGuid != DemonWallDeathSampler.Guid
-                            || (stream.Terminal && !object.ReferenceEquals(state.actor, stream.Actor)))))))
+            Replica state;
+            if ((!stream.Terminal && host.IsEnemyTombstoned(id))
+                || (host.TryGetReplica(id, out state) && state.Identity != null
+                    && (state.Floor != host.Floor || (state.Actor != null
+                        && (state.Actor.EnemyGuid != DemonWallDeathSampler.Guid
+                            || (stream.Terminal && !object.ReferenceEquals(state.Actor, stream.Actor)))))))
             {
                 CloseDemonWallDeathStream(id, stream);
                 return;
             }
             DemonWallDeathWire.Frame frame;
-            if (demonWallDeathTransportTailState.demonWallDeathReplay.Receive(data, ProtocolRevision, Time.unscaledTime, out frame)
+            if (demonWallDeathTransportTailState.demonWallDeathReplay.Receive(data, host.Revision, Time.unscaledTime, out frame)
                 && frame.Ended) CloseDemonWallDeathStream(id, stream);
         }
 
         // A gameplay terminal is the provenance for a retained visual. It always
         // consumes this exact boss, even on admission failure: never run its native
         // occupancy/reward/death controller as a fallback on the client.
-        private bool TryRetainDemonWallDeath(int id, EnemyState state)
+        internal bool TryRetainDemonWallDeath(IHost host, int id, Replica state)
         {
-            if (!IsClient || state == null || state.actor == null
-                || state.actor.EnemyGuid != DemonWallDeathSampler.Guid) return false;
-            AIActor actor = state.actor;
+            if (!host.IsClient || state.Identity == null || state.Actor == null
+                || state.Actor.EnemyGuid != DemonWallDeathSampler.Guid) return false;
+            AIActor actor = state.Actor;
             DemonWallDeathStream stream = null;
             try
             {
-                if (id < 0 || id > ushort.MaxValue || !EnsureDemonWallDeathScope()
+                if (id < 0 || id > ushort.MaxValue || !EnsureDemonWallDeathScope(host)
                     || !AdvanceDemonWallDeathClock()) return true;
                 stream = FindDemonWallDeathStream((ushort)id);
                 if (stream == null || stream.Closed || stream.Terminal) return true;
@@ -112,15 +135,15 @@ namespace EtgMultiplayer
                 stream.Actor = actor;
                 var gm = GameManager.Instance;
                 var data = gm.Dungeon.data;
-                EnemyState current;
-                if (state.floor != myFloor || !enemyStates.TryGetValue(id, out current)
-                    || !object.ReferenceEquals(current, state) || data == null
-                    || !DemonWallDeathWire.Finite(state.net.x) || !DemonWallDeathWire.Finite(state.net.y))
+                Replica current;
+                if (state.Floor != host.Floor || !host.TryGetReplica(id, out current)
+                    || !object.ReferenceEquals(current.Identity, state.Identity) || data == null
+                    || !DemonWallDeathWire.Finite(state.Net.x) || !DemonWallDeathWire.Finite(state.Net.y))
                 {
                     CloseDemonWallDeathStream((ushort)id, stream);
                     return true;
                 }
-                var cell = new IntVector2(Mathf.FloorToInt(state.net.x), Mathf.FloorToInt(state.net.y));
+                var cell = new IntVector2(Mathf.FloorToInt(state.Net.x), Mathf.FloorToInt(state.Net.y));
                 if (data.CheckInBoundsAndValid(cell)) stream.Room = data.GetAbsoluteRoomFromPosition(cell);
                 if (stream.Room == null || gm.PrimaryPlayer == null
                     || !object.ReferenceEquals(gm.PrimaryPlayer.CurrentRoom, stream.Room))
@@ -129,13 +152,13 @@ namespace EtgMultiplayer
             catch (Exception error)
             {
                 if (stream != null) CloseDemonWallDeathStream((ushort)id, stream);
-                DemonWallDeathStreamFailed(error);
+                DemonWallDeathStreamFailed(host, error);
             }
-            finally { DisposeDemonWallDeathReplica(actor); }
+            finally { DisposeDemonWallDeathReplica(host, actor); }
             return true;
         }
 
-        private void DisposeDemonWallDeathReplica(AIActor actor)
+        private void DisposeDemonWallDeathReplica(IHost host, AIActor actor)
         {
             try
             {
@@ -148,34 +171,34 @@ namespace EtgMultiplayer
                 }
                 foreach (var renderer in actor.GetComponentsInChildren<Renderer>(true)) renderer.enabled = false;
             }
-            catch (Exception error) { DemonWallDeathStreamFailed(error); }
+            catch (Exception error) { DemonWallDeathStreamFailed(host, error); }
             finally
             {
                 if (actor != null && actor.gameObject != null) UnityEngine.Object.Destroy(actor.gameObject);
             }
         }
 
-        private void TickDemonWallDeathStreams()
+        internal void TickDemonWallDeathStreams(IHost host)
         {
-            if (!EnsureDemonWallDeathScope() || !AdvanceDemonWallDeathClock()) return;
+            if (!EnsureDemonWallDeathScope(host) || !AdvanceDemonWallDeathClock()) return;
             demonWallDeathTransportTailState.demonWallDeathReplay.Expire(Time.unscaledTime);
             var gm = GameManager.Instance;
             foreach (var pair in demonWallDeathStreams)
             {
                 var stream = pair.Value;
                 if (stream.Closed || !stream.Terminal) continue;
-                EnemyState state;
+                Replica state;
                 if (gm.PrimaryPlayer == null || !object.ReferenceEquals(gm.PrimaryPlayer.CurrentRoom, stream.Room)
-                    || (enemyStates.TryGetValue(pair.Key, out state) && state != null
-                        && (state.floor != myFloor || (state.actor != null
-                            && !object.ReferenceEquals(state.actor, stream.Actor)))))
+                    || (host.TryGetReplica(pair.Key, out state) && state.Identity != null
+                        && (state.Floor != host.Floor || (state.Actor != null
+                            && !object.ReferenceEquals(state.Actor, stream.Actor)))))
                 {
                     CloseDemonWallDeathStream(pair.Key, stream);
                     continue;
                 }
                 DemonWallDeathWire.Frame frame;
                 float received;
-                if (!CanCreateEnemyDummies() || !demonWallDeathTransportTailState.demonWallDeathReplay.TryGet(pair.Key, out frame, out received))
+                if (!host.CanCreateEnemyDummies() || !demonWallDeathTransportTailState.demonWallDeathReplay.TryGet(pair.Key, out frame, out received))
                 {
                     DisposeDemonWallDeathView(stream);
                     continue;
@@ -185,7 +208,7 @@ namespace EtgMultiplayer
                 {
                     if (stream.Resources == null)
                     {
-                        AIActor prefab = ResolveEnemyResourcePrefab(DemonWallDeathSampler.Guid);
+                        AIActor prefab = host.ResolveEnemyResourcePrefab(DemonWallDeathSampler.Guid);
                         if (prefab == null) continue;
                         stream.Resources = new DemonWallDeathResources(prefab);
                     }
@@ -196,7 +219,7 @@ namespace EtgMultiplayer
                 catch (Exception error)
                 {
                     CloseDemonWallDeathStream(pair.Key, stream);
-                    DemonWallDeathStreamFailed(error);
+                    DemonWallDeathStreamFailed(host, error);
                 }
             }
         }
@@ -218,13 +241,13 @@ namespace EtgMultiplayer
             demonWallDeathTransportTailState.demonWallDeathReplay.Retire(id);
         }
 
-        private void DemonWallDeathStreamFailed(Exception error)
+        private void DemonWallDeathStreamFailed(IHost host, Exception error)
         {
             if (++demonWallDeathErrors <= 8)
-                try { LogBoth("DemonWall death stream failed: " + error); } catch { }
+                try { host.LogBoth("DemonWall death stream failed: " + error); } catch { }
         }
 
-        private void ClearDemonWallDeathStreams()
+        internal void ClearDemonWallDeathStreams()
         {
             foreach (var pair in demonWallDeathStreams) CloseDemonWallDeathStream(pair.Key, pair.Value);
             demonWallDeathStreams.Clear();

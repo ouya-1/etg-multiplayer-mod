@@ -54,11 +54,16 @@ $members += @($root.DescendantNodes() | Where-Object {
 } | ForEach-Object ToFullString)
 $pilotText = [IO.File]::ReadAllText((Resolve-EtgmSrc $project 'EtgMultiplayerPilotPast.cs'))
 $pilot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($pilotText).GetRoot()
-$members += @($pilot.DescendantNodes() | Where-Object {
+$stampMembers = @($pilot.DescendantNodes() | Where-Object {
     ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -eq 'StampRogueBeamDamageFlag') -or
     ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
         $_.Declaration.Variables.Identifier.ValueText -ccontains 'RogueBeamFiringTag')
 } | ForEach-Object ToFullString)
+if ($text.Contains('PilotPastPlay.StampRogueBeamDamageFlag(')) {
+    $members += 'internal static class PilotPastPlay {' + ($stampMembers -join "`n") + '}'
+} else {
+    $members += $stampMembers
+}
 $install = $methods | Where-Object { $_.Identifier.ValueText -eq 'InstallPastSceneHooks' }
 $hooks = @($install.Body.Statements | Where-Object { $_.ToString().Contains('typeof(SpawnManager), "SpawnVFX"') })
 if ($hooks.Count -eq 0) { throw 'Spawn hooks absent' }

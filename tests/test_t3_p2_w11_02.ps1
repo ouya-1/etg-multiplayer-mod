@@ -40,8 +40,11 @@ public static class W1102Audit {
     Check(!Writing(i),"external runId write/ref/out: "+i.GetLocation().GetLineSpan());readers.Add(file);
    }
    if(n!=Owner)continue;
-   var m=i.Parent as MemberAccessExpressionSyntax;
-   Check(m!=null&&m.Expression==i,"owner escaped/passed/replaced");
+   ExpressionSyntax receiver=i;
+   var qualifiedOwner=i.Parent as MemberAccessExpressionSyntax;
+   if(qualifiedOwner!=null&&qualifiedOwner.Name==i)receiver=qualifiedOwner;
+   var m=receiver.Parent as MemberAccessExpressionSyntax;
+   Check(m!=null&&m.Expression==receiver,"owner escaped/passed/replaced");
    if(m.Name.Identifier.ValueText=="RunId"){
     var p=i.Ancestors().OfType<PropertyDeclarationSyntax>().FirstOrDefault();
     Check(p!=null&&Flat(p)=="privateGuidrunId{get{returnrunIdentityHello.RunId;}}","getter only");continue;
@@ -52,23 +55,25 @@ public static class W1102Audit {
   }
  }
  static void Ordered(string body,params string[] parts){int at=0;foreach(var s in parts){int n=body.IndexOf(s,at,StringComparison.Ordinal);Check(n>=0,"missing/out of order: "+s);at=n+s.Length;}}
- public static string Run(string[] files){
+ public static string[] Run(string[] files){
   var ops=new List<string>();var readers=new List<string>();var body=new Dictionary<string,string>();
-  var pieces=new List<string>();int raw=0,owners=0,cores=0,aliases=0;
+  var pieces=new List<string>();string coreCode=null;int raw=0,owners=0,cores=0,aliases=0;
   var opts=new CSharpParseOptions(LanguageVersion.CSharp5);
   foreach(string f in files){
    var r=CSharpSyntaxTree.ParseText(File.ReadAllText(f),opts,f).GetRoot();var file=Path.GetFileName(f);
    Scan(r,file,ops,readers);
    foreach(var c in r.DescendantNodes().OfType<ClassDeclarationSyntax>().Where(c=>c.Identifier.ValueText==Core)){
-    Check(Type(c)=="EtgMultiplayerPlugin"&&c.Modifiers.Any(SyntaxKind.PrivateKeyword)&&c.Modifiers.Any(SyntaxKind.SealedKeyword),"private nested sealed");
+    var ns=c.Parent as NamespaceDeclarationSyntax;
+    Check(ns!=null&&ns.Parent is CompilationUnitSyntax&&ns.Name.ToString()=="EtgMultiplayer"&&c.Modifiers.ToString()=="internal sealed","namespace-level internal sealed core");
+    Check(file=="EtgMultiplayerRunIdentityHelloStateCore.cs"&&!r.DescendantNodes().OfType<TypeDeclarationSyntax>().Any(t=>t.Identifier.ValueText=="EtgMultiplayerPlugin"),"no plugin partial in core file");
     Check(c.Members.Count==8&&c.Members.OfType<PropertyDeclarationSyntax>().All(p=>Flat(p)=="internalGuidRunId{get{returnactiveGameplayRun;}}"),"only immutable getter");
-    Check(c.Members.OfType<MethodDeclarationSyntax>().All(m=>(m.ReturnType.ToString()=="void"||m.ReturnType.ToString()=="bool")&&m.ParameterList.Parameters.All(p=>p.Modifiers.Count==0)),"raw escape/ref/out");cores++;pieces.Add(c.ToFullString());
+    Check(c.Members.OfType<MethodDeclarationSyntax>().All(m=>(m.ReturnType.ToString()=="void"||m.ReturnType.ToString()=="bool")&&m.ParameterList.Parameters.All(p=>p.Modifiers.Count==0)),"raw escape/ref/out");cores++;coreCode=c.ToFullString();
    }
    foreach(var field in r.DescendantNodes().OfType<FieldDeclarationSyntax>())foreach(var v in field.Declaration.Variables){
     string n=v.Identifier.ValueText;if(n=="remainingHelloSeconds"||n=="activeGameplayRun"){
      Check(Type(field)==Core&&Flat(field)==("private"+(n=="remainingHelloSeconds"?"float":"Guid")+n+";"),"private raw storage");raw++;
     }
-    if(n==Owner){Check(Flat(field)=="privatereadonly"+Core+Owner+"=new"+Core+"();"&&Type(field)=="EtgMultiplayerPlugin","owner lifetime");owners++;pieces.Add(field.ToFullString());}
+    if(n==Owner){Check(Flat(field)=="privatereadonly"+Core+Owner+"=new"+Core+"();"&&Type(field)=="EtgMultiplayerPlugin"&&file=="EtgMultiplayerIdentity.cs","owner lifetime and identity location");owners++;pieces.Add(field.ToFullString());}
     Check(n!="helloTimer"&&!(n=="runId"&&Type(field)=="EtgMultiplayerPlugin"),"old plugin storage");
    }
    foreach(var p in r.DescendantNodes().OfType<PropertyDeclarationSyntax>().Where(p=>p.Identifier.ValueText=="runId"&&Type(p)=="EtgMultiplayerPlugin")){
@@ -76,12 +81,15 @@ public static class W1102Audit {
    }
    foreach(var m in r.DescendantNodes().OfType<MethodDeclarationSyntax>()){
     string n=m.Identifier.ValueText;if(n=="TickParticipantHello"||n=="GameplayRunId"){pieces.Add(m.ToFullString());}
+    if(n=="GameplayRunId")Check(file=="EtgMultiplayerFloors.cs"&&Flat(m.ReturnType)=="Guid"&&m.Modifiers.ToString()=="internal"&&m.ParameterList.Parameters.Count==0,"narrow floors read");
+    if(n=="Clear"&&Type(m)=="GameplayRunBranchIdentityCore")body["branchClear"]=Flat(m.Body);
     if(new[]{"StartSession","BeginHostContinuation","ApplyRecoveryFloor","ResetLocalSessionState","TickParticipantHello"}.Contains(n)&&Type(m)=="EtgMultiplayerPlugin")body[n]=Flat(m);
    }
   }
-  Check(owners==1&&cores==1&&raw==2&&aliases==1&&pieces.Count==5,"core/owner/getter/projection");
+  Check(owners==1&&cores==1&&raw==2&&aliases==1&&pieces.Count==4&&coreCode!=null,"core/owner/getter/projection");
   var expected=new List<string>();
-  foreach(string m in new[]{"TickParticipantHello","ResetCurrentClientForReconnect","ResetUnstartedClientForRebind","BeginClientConnection","CompleteSteamClientBinding","BeginSteamClientSession","TickSteamReconnect","Restored"})expected.Add(m+":runIdentityHello.RequestImmediateHello()");
+  foreach(string m in new[]{"TickParticipantHello","ResetCurrentClientForReconnect","ResetUnstartedClientForRebind","BeginClientConnection","CompleteSteamClientBinding","BeginSteamClientSession","TickSteamReconnect"})expected.Add(m+":runIdentityHello.RequestImmediateHello()");
+  expected.Add("Restored:plugin.runIdentityHello.RequestImmediateHello()");
   foreach(string m in new[]{"StartSession","BeginHostContinuation","ApplyRecoveryFloor"})expected.Add(m+":runIdentityHello.BindGameplayRun(this)");
   expected.Add("ResetLocalSessionState:runIdentityHello.LeaveRun()");
   expected.Add("TickParticipantHello:runIdentityHello.TryBeginHello(PeerSendable(manualPeer),dt)");
@@ -90,26 +98,30 @@ public static class W1102Audit {
   var counts=readers.GroupBy(x=>x).OrderBy(g=>g.Key).Select(g=>g.Key.Replace("EtgMultiplayer","").Replace(".cs","")+":"+g.Count()).ToArray();
   string observed=String.Join(",",counts);
   Check(observed=="BlankBossCap:11,HostContinuation:2,Identity:1,MidRunJoin:2,ModSessionFloorBridge:4,Reconnect:4,RecoveryCommit:1,RecoveryJournal:2,RecoveryState:2,SharedKeys:2","getter reader inventory: "+observed);
-  Ordered(body["StartSession"],"sessionAuthority.InstallEpoch(","EnsureWireSession();","runIdentityHello.BindGameplayRun(this);","runBranchId=Guid.Empty;","ResetSharedKeysForNewRun();","ResetBlankBossCapForNewRun();");
+  Check(body["branchClear"]=="{runBranchId=Guid.Empty;}","branch clear must still reset the stored Guid");
+  Ordered(body["StartSession"],"sessionAuthority.InstallEpoch(","EnsureWireSession();","runIdentityHello.BindGameplayRun(this);","gameplayRunBranchIdentity.Clear();","ResetSharedKeysForNewRun();","ResetBlankBossCapForNewRun();");
   Ordered(body["BeginHostContinuation"],"sessionAuthority.InstallEpoch(epoch);","EnsureWireSession();","runIdentityHello.BindGameplayRun(this);","ResetBlankBossCapForNewRun();","migrated.ResetForNewRun(runId,","ImportSharedKeyCheckpoint(");
   Ordered(body["ApplyRecoveryFloor"],"sessionAuthority.AcceptClientEpoch(floor.epoch);","runIdentityHello.BindGameplayRun(this);","ResetSharedKeysForNewRun();","ResetBlankBossCapForNewRun();");
   Ordered(body["ResetLocalSessionState"],"sessionAuthority.LeaveSessionFlags();","runIdentityHello.LeaveRun();","ResetSharedKeysForNewRun();","ResetBlankBossCapForNewRun();");
   Ordered(body["TickParticipantHello"],"runIdentityHello.RequestImmediateHello();","runIdentityHello.TryBeginHello(PeerSendable(manualPeer),dt)","LocalContentFingerprint();","if(content==0u){runIdentityHello.DeferForMissingFingerprint();","SendTo(packet,manualPeer);");
   int negatives=0;
-  foreach(string bad in new[]{"runId=Guid.Empty;","p.runId++;","M(ref p.runId);","M(out runId);","p.activeGameplayRun=id;","M(ref remainingHelloSeconds);","var x=runIdentityHello;","runIdentityHello=null;"}){
+  foreach(string bad in new[]{"runId=Guid.Empty;","p.runId++;","M(ref p.runId);","M(out runId);","p.activeGameplayRun=id;","M(ref remainingHelloSeconds);","var x=runIdentityHello;","runIdentityHello=null;","var x=p.runIdentityHello;","M(ref p.runIdentityHello);"}){
    bool rejected=false;try{Scan(CSharpSyntaxTree.ParseText("class EtgMultiplayerPlugin{void X(){"+bad+"}}",opts).GetRoot(),"mutation",new List<string>(),new List<string>());}catch(Exception){rejected=true;}Check(rejected,"negative escaped "+bad);negatives++;
   }
   Console.WriteLine("Roslyn all src: "+files.Length+" files; 2 raw fields / 1 private readonly owner; 14 outside commands; "+readers.Count+" getter reads: "+observed+"; outside writes/ref/out/escapes=0; negatives="+negatives);
-  return String.Join("\n",pieces);
+  return new[]{coreCode,String.Join("\n",pieces)};
  }
 }
 '@
-$members=[W1102Audit]::Run($files)
-$proj=@'
+$core,$members=[W1102Audit]::Run($files)
+$proj=@"
 using System;
 using System.Collections.Generic;
+namespace EtgMultiplayer {
+$core
 public sealed class EtgMultiplayerPlugin {
-'@ + [Environment]::NewLine + $members + [Environment]::NewLine + @'
+$members
+"@ + [Environment]::NewLine + @'
  enum LinkState{Connecting,Connected}
  static class Mathf{internal static float Min(float a,float b){return Math.Min(a,b);}}
  static class Vector3{internal static object zero;}
@@ -159,7 +171,8 @@ public sealed class EtgMultiplayerPlugin {
   return checks;
  }
 }
+}
 '@
 Add-Type -CompilerOptions $opt -TypeDefinition $proj
-$n=[EtgMultiplayerPlugin]::Exercise()
+$n=[EtgMultiplayer.EtgMultiplayerPlugin]::Exercise()
 Write-Output "PASS W11-02: strict C#5 production Core + TickParticipantHello + GameplayRunId in memory; $n runtime assertions."

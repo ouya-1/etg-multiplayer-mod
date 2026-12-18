@@ -30,7 +30,12 @@ Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"
 using System;
 using System.Collections.Generic;
 using System.Text;
+using EtgMultiplayerPlugin = QuietWindowsProbe;
+using CombatReplicationProgressCore = QuietWindowsProjection.CombatReplicationProgressCore;
 
+namespace QuietWindowsProjection {
+$($progressCore[0].ToString())
+}
 public sealed class QuietWindowsProbe
 {
     private bool verboseLogs, perfReportAlways, IsClient;
@@ -121,8 +126,7 @@ $stats
     private const int MaxPeers = 3;
     private readonly bool hosting = true, sessionStarted = true, settlementFinalized = false;
     private readonly int hostFloorCounter = 1;
-    private sealed class PendingEnemyHit {}
-    $($progressCore[0].ToString())
+    internal sealed class PendingEnemyHit {}
     private readonly CombatReplicationProgressCore combatProgress = new CombatReplicationProgressCore();
     private uint statsRevision { get { return combatProgress.StatsRevision; } }
     private int roomLedgerEvents, dirtyStats;

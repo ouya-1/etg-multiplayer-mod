@@ -12,7 +12,7 @@ namespace EtgMultiplayer
         internal bool Burst;
     }
 
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : IMasteryWorldResetPort
     {
         private static readonly FieldInfo MasteryCrestOpenField =
             AccessTools.Field(typeof(CrestDoorController), "m_isOpen");
@@ -114,26 +114,79 @@ namespace EtgMultiplayer
             return true;
         }
 
+        void IMasteryWorldResetPort.ClearSleepingGunslingCache()
+        {
+            sleepingGunslingCacheDungeon = null;
+            sleepingGunslingCache = null;
+            sleepingGunslingNextEmptyScanAt = 0f;
+        }
+
+        void IMasteryWorldResetPort.ClearNpcGunslingCache()
+        {
+            ClearGunslingNpcCache();
+        }
+
+        void IMasteryWorldResetPort.ClearPendingWorldRequests()
+        {
+            fireplaceExtinguishRequestAt.Clear();
+            clientChestFuseTimedOut.Clear();
+            gungeonEggRequestAt.Clear();
+        }
+
+        void IMasteryWorldResetPort.ResetMimicPassives()
+        {
+            chestMimicFloor.ResetMimics();
+        }
+
+        void IMasteryWorldResetPort.ResetYellowChamberReplicas()
+        {
+            roomItemFloors.ResetYellowChamberFloor();
+            remoteYellowChamberCharmed.Clear();
+            remoteYellowChamberSlotsScratch.Clear();
+        }
+
+        void IMasteryWorldResetPort.ResetClientAura()
+        {
+            roomItemFloors.ResetClientAuraFloor();
+            clientAuraPendingDamage.Clear();
+            clientAuraLastFlushAt.Clear();
+        }
+
+        void IMasteryWorldResetPort.ClearItemReplicaTargets()
+        {
+            clientItemReplicaTargets.Clear();
+        }
+
+        void IMasteryWorldResetPort.ResetLocalGunChests()
+        {
+            chestMimicFloor.ResetLocalChests();
+        }
+
+        void IMasteryWorldResetPort.ResetEmergencyCrateGate()
+        {
+            emergencyCrateSendGate.Reset();
+        }
+
         private void ClearMasteryAndHiddenFloorState()
         {
-            ClearMasteryGunslingCaches();
+            MasteryWorldReset.ClearMasteryGunslingCaches(this);
             MasteryCombatReset.ClearBlinkIterators(ownedClientBlinkIterators);
             ClearMasteryTemplates();
             masteryItemCredits.Reset();
             hiddenFloorCache.Clear();
             hiddenFloorWitness.EndLivingRemotePeriod();
-            ClearMasteryWorldRequestsAndMimics();
+            MasteryWorldReset.ClearMasteryWorldRequestsAndMimics(this);
             MasteryCombatReset.ClearMagazineRacks(magazineRackReplay);
-            ClearMasteryWorldReplicas();
+            MasteryWorldReset.ClearMasteryWorldReplicas(this);
             hostRelodestoneTokens.Clear();
             hostFortuneFavorTokens.Clear();
-            ClearMasteryGunDepletionChests();
+            MasteryWorldReset.ClearMasteryGunDepletionChests(this);
             ClearMasteryOrbitalDotState();
             ClearMasteryBloodthirstState();
             ClearMasteryDirectStunState();
             ClearMasteryTrailGoopState();
             ClearMasteryStatusState();
-            ClearMasteryEmergencyCrate();
+            MasteryWorldReset.ClearMasteryEmergencyCrate(this);
             ClearMasteryStatusEnemyState();
         }
     }

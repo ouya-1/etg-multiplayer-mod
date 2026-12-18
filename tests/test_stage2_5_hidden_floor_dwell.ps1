@@ -22,15 +22,19 @@ function Extract($source, $pattern) {
 function Member($source, $name) {
     Extract $source "(?ms)^        (?:public|private) [^;{}\r\n]* $name\([^;{}]*\)\s*\{.*?^        \}"
 }
+$portMembers = foreach ($port in [regex]::Matches($mastery, '(?ms)^        void IMasteryWorldResetPort\.(\w+)\(\)\s*\{.*?^        \}')) {
+    if ($port.Groups[1].Value -cin @('ClearSleepingGunslingCache','ClearNpcGunslingCache')) { $port.Value }
+    else { "void IMasteryWorldResetPort.$($port.Groups[1].Value)() { throw new System.NotSupportedException(); }" }
+}
 $edges = @(
     Extract $mastery '(?m)^        private readonly HiddenFloorEntryDwell hiddenFloorEntryDwell = [^;]+;'
     Member $achievements ClearMasteryTemplates
-    Member (Read-Unit MasteryWorldReset) ClearMasteryGunslingCaches
+    $portMembers
     Extract (Read-Unit BulletClearTargetScopes) '(?m)^        private static readonly HashSet<object> ownedClientBlinkIterators = [^;]+;'
     Extract $achievements '(?m)^        private readonly MasteryItemCreditLedger masteryItemCredits = new MasteryItemCreditLedger\(\);'
     Member $entries TickHiddenFloorForLivingRemotes
     (Extract $entries '(?ms)^        private void TickRemoteHiddenFloorEntries\(.*?(?=^            for \(int i = 0; i < hiddenFloorCache\.HellDragZones\.Length)') + '        }'
-    (Extract $mastery '(?ms)^        private void ClearMasteryAndHiddenFloorState\(.*?(?=^            ClearMasteryWorldRequestsAndMimics\(\);)') + '        }'
+    (Extract $mastery '(?ms)^        private void ClearMasteryAndHiddenFloorState\(.*?(?=^            MasteryWorldReset\.ClearMasteryWorldRequestsAndMimics\(this\);)') + '        }'
 ) -join [Environment]::NewLine
 $gates = @(
     Member $rules CanHostTriggerHiddenFloorTransition
@@ -40,13 +44,14 @@ $gates = @(
 $code = @"
 $(Read-Unit MagazineRackReplayFloorCore)
 $(Read-Unit MasteryCombatReset)
+$(Read-Unit MasteryWorldReset)
 namespace EtgMultiplayer {
 using System;
 using System.Collections.Generic;
 using CrestDoorController = EtgMultiplayer.Stage25Dwell.Entry;
 using SecretFloorInteractableController = EtgMultiplayer.Stage25Dwell.Entry;
 using SellCellController = EtgMultiplayer.Stage25Dwell.Entry;
-public sealed class Stage25Dwell {
+public sealed class Stage25Dwell : IMasteryWorldResetPort {
     static class MasteryHiddenFloorRules {
 $gates
     }

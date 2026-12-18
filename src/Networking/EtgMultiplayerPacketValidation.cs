@@ -136,6 +136,57 @@ namespace EtgMultiplayer
             }
         }
 
+        // Only the actor domain needs this view of private host definitions.
+        internal static class ActorPacketAccess
+        {
+            internal const byte MsgEnemySnap = EtgMultiplayerPlugin.MsgEnemySnap;
+            internal const byte MsgEnemyRemove = EtgMultiplayerPlugin.MsgEnemyRemove;
+            internal const byte MsgEnemySpawn = EtgMultiplayerPlugin.MsgEnemySpawn;
+            internal const byte MsgEnemyRequest = EtgMultiplayerPlugin.MsgEnemyRequest;
+            internal const byte MsgEnemyDeath = EtgMultiplayerPlugin.MsgEnemyDeath;
+            internal const byte MsgEnemyShardBurst = EtgMultiplayerPlugin.MsgEnemyShardBurst;
+            internal const byte MsgBossState = EtgMultiplayerPlugin.MsgBossState;
+            internal const byte MsgBossAssembly = EtgMultiplayerPlugin.MsgBossAssembly;
+            internal const byte MsgBossAssemblyAck = EtgMultiplayerPlugin.MsgBossAssemblyAck;
+            internal const byte MsgEnemyStatus = EtgMultiplayerPlugin.MsgEnemyStatus;
+            internal const byte MsgJammedAssign = EtgMultiplayerPlugin.MsgJammedAssign;
+            internal const byte MsgJammedState = EtgMultiplayerPlugin.MsgJammedState;
+            internal const byte MsgLotJPulse = EtgMultiplayerPlugin.MsgLotJPulse;
+            internal const byte MsgLotJState = EtgMultiplayerPlugin.MsgLotJState;
+            internal const int BossAssemblyPacketSize = EtgMultiplayerPlugin.BossAssemblyPacketSize;
+            internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
+
+            internal static byte[] Exact(byte[] data, int offset, int length)
+            {
+                return PacketInput.Exact(data, offset, length);
+            }
+
+            internal static PacketSlice Slice(byte[] data, int offset, int length)
+            {
+                return PacketInput.Slice(data, offset, length);
+            }
+
+            internal static bool EnemySpawn(byte[] data, int offset, int length)
+            {
+                return IsCompleteEnemySpawn(data, offset, length);
+            }
+
+            internal static bool BossState(int length, int count, byte revision)
+            {
+                return IsCompleteBossState(length, count, revision);
+            }
+
+            internal static bool ShardBurst(byte[] data, byte revision, int offset, int length)
+            {
+                return ValidateEnemyShardBurst(data, revision, offset, length);
+            }
+
+            internal static bool EnemyStatus(PacketSlice slice)
+            {
+                return ValidEnemyStatusPacketSlice(slice);
+            }
+        }
+
         private static class CompletePacketScratch
         {
             [ThreadStatic] private static byte[][] buffers;

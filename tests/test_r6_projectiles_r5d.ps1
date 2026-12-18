@@ -1,7 +1,116 @@
 #requires -Version 7.0
+param([switch]$PoolingOnly)
 # Offline lifecycle probe. Extract actual map registration, native dispatch through physics,
 # destruction, range, and prepared-hide code. Only unrelated presentation/engine calls are stubs.
 $ErrorActionPreference = 'Stop'
+# Exercise the actual pooling service plus the plugin's production call adapters.
+$poolDir = Join-Path $PSScriptRoot '../src/Gameplay/Combat'
+$poolSource = [IO.File]::ReadAllText((Join-Path $poolDir 'EtgMultiplayerProjectilePooling.cs'))
+$projectiles = [IO.File]::ReadAllText((Join-Path $poolDir 'EtgMultiplayerProjectiles.cs'))
+$start = $projectiles.IndexOf('        private readonly ProjectilePooling projectilePooling', [StringComparison]::Ordinal)
+$end = $projectiles.IndexOf('        // End projectile pooling adapter.', [StringComparison]::Ordinal)
+if ($start -lt 0 -or $end -le $start) { throw 'Missing projectile pooling adapter' }
+$adapter = $projectiles.Substring($start, $end-$start)
+$life = [IO.File]::ReadAllText((Join-Path $poolDir 'EtgMultiplayerProjectileReplicaLifecycle.cs'))
+if ($life -notmatch 'if\s*\(retired != null && !TryReturnProjectileToPool\(retired\)\)\s*UnityEngine\.Object\.Destroy\(retired\.gameObject\);') { throw 'Lost refused-pool fallback' }
+$poolProbe = @'
+namespace UnityEngine { internal class MonoBehaviour { public bool enabled; } internal class Rigidbody2D { public bool simulated; } internal struct Vector3 { public float x; } }
+namespace EtgMultiplayer {
+    internal enum CoreDamageTypes { None, Fire }
+    internal class PixelCollider { internal int CollisionLayerIgnoreOverride; }
+    internal class SpeculativeRigidbody : MonoBehaviour { internal readonly List<PixelCollider> PixelColliders = new List<PixelCollider>(); }
+    internal class Sprite { internal Vector3 scale; internal bool FlipX, FlipY; }
+    internal class Projectile : MonoBehaviour {
+        internal CoreDamageTypes damageTypes; internal float AdditionalScaleMultiplier;
+        internal Sprite sprite = new Sprite(); internal bool IsReflectedBySword; internal int LastReflectedSlashId;
+        internal object gameObject = new object(); internal SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+        internal readonly Rigidbody2D child = new Rigidbody2D();
+        internal void GetComponentsInChildren<T>(bool all, List<T> output) where T : class { output.Add(child as T); }
+    }
+    internal static class SpawnManager {
+        internal static int mode; internal static bool Despawn(object value) { if(mode < 0) throw new InvalidOperationException(); return mode > 0; }
+    }
+    internal sealed class EtgMultiplayerProjectilesState {
+        internal readonly Dictionary<Projectile,uint> remoteProjectileIds = new Dictionary<Projectile,uint>();
+        internal readonly Dictionary<uint,EtgMultiplayerPlugin.NetworkProjectile> remoteProjectiles = new Dictionary<uint,EtgMultiplayerPlugin.NetworkProjectile>();
+        internal readonly List<Rigidbody2D> scratchProjectileRigidbodies = new List<Rigidbody2D>();
+    }
+    internal sealed class EtgMultiplayerPlugin {
+        internal class NetworkProjectile { internal Projectile projectile; }
+        class Endpoint { internal int closed; internal void Close() { closed++; } }
+        class ClientReflectionPending { internal Endpoint endpoint; }
+        readonly List<ClientReflectionPending> clientReflectionPending = new List<ClientReflectionPending>();
+        readonly EtgMultiplayerProjectilesState projectilesState = new EtgMultiplayerProjectilesState();
+        bool visualOnlyReplicas = true;
+        string trace = "";
+        void StopRemoteProjectilePresentation(Projectile p,bool terminal,byte bits) { if(terminal || bits != 0) throw new Exception("stop"); trace+="S"; }
+        void RetireClientReflectionExecution(Projectile p) { trace+="R"; }
+        void RetireMineFlayerTrail(uint id) { trace+="T"; }
+        void ForgetMeduziProjectileVisual(uint id) { trace+="V"; }
+        void RememberClientReflectionProjection(Projectile p,uint id) { trace+="P"; }
+        // PRODUCT_ADAPTER
+        static int n;
+        static void Check(bool ok,string why) { if(!ok) throw new Exception(why); n++; }
+        internal static int Exercise() {
+            n=0;var a=new EtgMultiplayerPlugin();var b=new EtgMultiplayerPlugin();
+            var p=new Projectile(); var old=new NetworkProjectile{projectile=p};
+            a.projectilesState.remoteProjectileIds[p]=10; a.projectilesState.remoteProjectiles[10]=old;
+            a.ForgetReusedProjectileIdentity(p,10);
+            Check(a.trace=="S" && a.projectilesState.remoteProjectiles[10]==old, "same id");
+            a.trace="";a.ForgetReusedProjectileIdentity(p,11);
+            Check(a.trace=="SRTVP" && !a.projectilesState.remoteProjectileIds.ContainsKey(p) && !a.projectilesState.remoteProjectiles.ContainsKey(10),"same object/new id");
+            var replacement=new Projectile();old.projectile=replacement;a.projectilesState.remoteProjectiles[11]=old;a.projectilesState.remoteProjectileIds[p]=11;
+            a.trace="";a.ForgetReusedProjectileIdentity(p,12);
+            Check(a.trace=="SR" && a.projectilesState.remoteProjectiles[11].projectile==replacement,"replacement belongs to another object");
+            p.damageTypes=CoreDamageTypes.Fire;p.AdditionalScaleMultiplier=3;p.sprite.scale=new Vector3{x=2};p.sprite.FlipX=true;
+            a.CapturePooledVisualBaseline(p);p.damageTypes=CoreDamageTypes.None;p.AdditionalScaleMultiplier=9;
+            p.sprite.FlipX=false;p.sprite.FlipY=true;p.sprite.scale=new Vector3{x=6};a.CapturePooledVisualBaseline(p);
+            var left=new PixelCollider{CollisionLayerIgnoreOverride=1}; var right=new PixelCollider{CollisionLayerIgnoreOverride=4};
+            p.specRigidbody.PixelColliders.Add(left);p.specRigidbody.PixelColliders.Add(right);
+            a.AddTrackedCollisionLayerIgnoreOverride(p,3);a.AddTrackedCollisionLayerIgnoreOverride(p,4);
+            left.CollisionLayerIgnoreOverride|=8;right.CollisionLayerIgnoreOverride|=16;
+            var disabled=new MonoBehaviour();var prefabDisabled=new MonoBehaviour();a.BeginDisabledComponentTracking(p).Add(disabled);
+            b.RestoreReusedComponentState(p);
+            Check(!disabled.enabled && left.CollisionLayerIgnoreOverride==15 && p.AdditionalScaleMultiplier==9,"isolated pool state");
+            p.enabled=false;p.specRigidbody.enabled=false;p.child.simulated=false;p.IsReflectedBySword=true;p.LastReflectedSlashId=77;
+            a.RestoreReusedComponentState(p);
+            Check(left.CollisionLayerIgnoreOverride==9 && right.CollisionLayerIgnoreOverride==20,"remove only our accumulated collision delta");
+            Check(disabled.enabled && !prefabDisabled.enabled && p.enabled && p.specRigidbody.enabled && p.child.simulated && a.projectilesState.scratchProjectileRigidbodies.Count==0,"restore components");
+            Check(p.damageTypes==CoreDamageTypes.Fire && p.AdditionalScaleMultiplier==3 && p.sprite.scale.x==2 && p.sprite.FlipX && !p.sprite.FlipY && !p.IsReflectedBySword && p.LastReflectedSlashId==0,"restore visuals");
+            p.AdditionalScaleMultiplier=7;a.RestoreReusedComponentState(p);Check(p.AdditionalScaleMultiplier==7,"baseline consumed once");
+            SpawnManager.mode=0;Check(!a.TryReturnProjectileToPool(p),"refusal");
+            SpawnManager.mode=-1;Check(!a.TryReturnProjectileToPool(p),"exception");
+            SpawnManager.mode=1;Check(a.TryReturnProjectileToPool(p) && !a.TryReturnProjectileToPool(null),"accept / null");
+            a.CapturePooledVisualBaseline(p);a.ForgetPooledProjectileState(p);p.AdditionalScaleMultiplier=11;a.RestorePooledVisualBaseline(p);Check(p.AdditionalScaleMultiplier==11,"forget state");
+            var end=new Endpoint();a.clientReflectionPending.Add(new ClientReflectionPending{endpoint=end});
+            a.clientReflectionPending.Add(new ClientReflectionPending());a.ClearPooledProjectileState();a.ClearPooledProjectileState();
+            Check(end.closed==1 && a.clientReflectionPending.Count==0,"pending close once");
+            return n;
+        }
+    }
+    public static class W10PoolingProbe { public static int Main(){ Console.WriteLine("W10-11 C#5 pooling: {0} checks passed; destroy fallback verified in production source, native pool not run.", EtgMultiplayerPlugin.Exercise()); return 0; } }
+}
+'@
+$probeDir = Join-Path (Split-Path $PSScriptRoot -Parent) ('.w10-pool-' + [guid]::NewGuid().ToString('N'))
+$probeCs = Join-Path $probeDir 'Pooling.cs'
+$probeExe = Join-Path $probeDir 'Pooling.exe'
+$framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
+$previousTmp,$previousTemp = $env:TMP,$env:TEMP
+$null = New-Item -ItemType Directory -Path $probeDir
+try {
+    $env:TMP=$env:TEMP=$probeDir
+    [IO.File]::WriteAllText($probeCs, $poolSource + [Environment]::NewLine + $poolProbe.Replace('// PRODUCT_ADAPTER', $adapter))
+    & "$framework/csc.exe" /nologo /noconfig /langversion:5 /optimize+ /codepage:65001 "/out:$probeExe" $probeCs
+    if ($LASTEXITCODE) { throw "W10-11 C#5 compile failed: $LASTEXITCODE" }
+    & $probeExe
+    if ($LASTEXITCODE) { throw "W10-11 pooling failed: $LASTEXITCODE" }
+} finally {
+    $env:TMP,$env:TEMP=$previousTmp,$previousTemp
+    [IO.File]::Delete($probeCs)
+    [IO.File]::Delete($probeExe)
+    [IO.Directory]::Delete($probeDir,$false)
+}
+if ($PoolingOnly) { return }
 foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') {
     Add-Type -Path (Join-Path $PSHOME "$dll.dll")
 }

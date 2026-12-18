@@ -1,231 +1,229 @@
-using System;
-
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    using PacketEntry = EtgMultiplayerPlugin.PacketEntry;
+    using Port = EtgMultiplayerPlugin.ActorPacketAccess;
+
+    // Called after the entry's minimum header and range checks.
+    internal static class PacketActors
     {
-        // Called after the entry's minimum header and range checks.
-        internal static class PacketActors
+        internal static bool TryValidate(byte[] data, int offset, int length, byte opcode,
+            PacketEntry entry, out bool valid)
         {
-            internal static bool TryValidate(byte[] data, int offset, int length, byte opcode,
-                PacketEntry entry, out bool valid)
+            switch (opcode)
             {
-                switch (opcode)
-                {
-                case MsgEnemySnap:
-                    valid = EnemySnapWire.IsCompleteRange(data, offset, length, ProtocolRevision);
+                case Port.MsgEnemySnap:
+                    valid = EnemySnapWire.IsCompleteRange(data, offset, length, WireProtocol.Revision);
                     return true;
-                case MsgEnemyRemove:
+                case Port.MsgEnemyRemove:
                     valid = ValidEnemyRemove(data, offset, length, data[offset + 6]);
                     return true;
-                case MsgEnemySpawn:
-                    valid = IsCompleteEnemySpawn(data, offset, length);
+                case Port.MsgEnemySpawn:
+                    valid = Port.EnemySpawn(data, offset, length);
                     return true;
-                case MsgEnemyRequest:
+                case Port.MsgEnemyRequest:
                     valid = length >= 8 + 2 * data[offset + 6];
                     return true;
-                case MsgEnemyDeath:
+                case Port.MsgEnemyDeath:
                     valid = length == DeathStreamWire.DeathHeaderSize + DeathStreamWire.DeathRecordSize * data[offset + 6]
                         + DeathStreamWire.StreamSeqSize;
                     return true;
-                case MsgEnemyShardBurst:
-                    valid = ValidateEnemyShardBurst(data, ProtocolRevision, offset, length);
+                case Port.MsgEnemyShardBurst:
+                    valid = Port.ShardBurst(data, WireProtocol.Revision, offset, length);
                     return true;
                 case EnemyChildAnimationWire.Message:
-                    valid = EnemyChildAnimationWire.ValidateRange(data, offset, length, ProtocolRevision);
+                    valid = EnemyChildAnimationWire.ValidateRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case EnemyTransmogrifyWire.Message:
-                    valid = EnemyTransmogrifyWire.ValidateRange(data, offset, length, ProtocolRevision);
+                    valid = EnemyTransmogrifyWire.ValidateRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case BabyDragunWire.MsgBabyDragunPose:
-                    valid = BabyDragunWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = BabyDragunWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
-                case MsgBossState:
-                    valid = IsCompleteBossState(length, data[offset + 6], data[offset + 7]);
+                case Port.MsgBossState:
+                    valid = Port.BossState(length, data[offset + 6], data[offset + 7]);
                     return true;
-                case MsgBossAssembly:
-                    valid = length == BossAssemblyPacketSize && data[offset + 7] == ProtocolRevision;
+                case Port.MsgBossAssembly:
+                    valid = length == Port.BossAssemblyPacketSize && data[offset + 7] == WireProtocol.Revision;
                     return true;
-                case MsgBossAssemblyAck:
-                    valid = length == PacketSize;
+                case Port.MsgBossAssemblyAck:
+                    valid = length == Port.PacketSize;
                     return true;
-                case MsgEnemyStatus:
-                    valid = ValidEnemyStatusPacketSlice(PacketInput.Slice(data, offset, length));
+                case Port.MsgEnemyStatus:
+                    valid = Port.EnemyStatus(Port.Slice(data, offset, length));
                     return true;
-                case MsgJammedAssign:
-                    valid = JammedRules.IsAssignShapeSlice(PacketInput.Slice(data, offset, length), ProtocolRevision);
+                case Port.MsgJammedAssign:
+                    valid = JammedRules.IsAssignShapeSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
-                case MsgJammedState:
-                    valid = JammedRules.IsStateShapeSlice(PacketInput.Slice(data, offset, length), ProtocolRevision);
+                case Port.MsgJammedState:
+                    valid = JammedRules.IsStateShapeSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
-                case MsgLotJPulse:
-                    valid = LordOfTheJammedRules.IsPulseShapeSlice(PacketInput.Slice(data, offset, length), ProtocolRevision);
+                case Port.MsgLotJPulse:
+                    valid = LordOfTheJammedRules.IsPulseShapeSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
-                case MsgLotJState:
-                    valid = LordOfTheJammedRules.IsStateShapeSlice(PacketInput.Slice(data, offset, length), ProtocolRevision);
+                case Port.MsgLotJState:
+                    valid = LordOfTheJammedRules.IsStateShapeSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
                 case DeathStreamWire.MsgDeathAck:
-                    valid = length == DeathStreamWire.AckSize && data[offset + 7] == ProtocolRevision;
+                    valid = length == DeathStreamWire.AckSize && data[offset + 7] == WireProtocol.Revision;
                     return true;
                 case BossPartsWire.MsgBossParts:
-                    valid = BossPartsWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = BossPartsWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case BossChildrenWire.MsgBossChildren:
-                    valid = BossChildrenWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = BossChildrenWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case BossDeathViewWire.MsgBossDeathView:
-                    valid = BossDeathViewWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = BossDeathViewWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case BeholsterChargeWire.Message:
-                    valid = BeholsterChargeWire.ValidRange(data, offset, length, ProtocolRevision, opcode);
+                    valid = BeholsterChargeWire.ValidRange(data, offset, length, WireProtocol.Revision, opcode);
                     return true;
                 case EnemyExplosionWire.Message:
-                    valid = EnemyExplosionWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = EnemyExplosionWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case StatueEyeWire.Message:
                     // Whole includes the authored variant check; Slice/Shape retain their own variant route.
                     if (entry == PacketEntry.Whole)
                     {
-                        valid = StatueEyeWire.Valid(PacketInput.Exact(data, offset, length), ProtocolRevision);
+                        valid = StatueEyeWire.Valid(Port.Exact(data, offset, length), WireProtocol.Revision);
                         return true;
                     }
                     var slice = new PacketSlice(data, offset, length);
                     valid = slice.Length > 5 && (slice[5] == StatueTrailWire.Variant
-                        ? StatueTrailWire.ValidChunkRange(data, offset, length, ProtocolRevision)
-                        : BeholsterChargeWire.ValidRange(data, offset, length, ProtocolRevision, opcode, true));
+                        ? StatueTrailWire.ValidChunkRange(data, offset, length, WireProtocol.Revision)
+                        : BeholsterChargeWire.ValidRange(data, offset, length, WireProtocol.Revision, opcode, true));
                     return true;
                 case GullOutroWire.Message:
-                    valid = GullOutroWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = GullOutroWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case BashelliskDeathWire.Message:
                     // Only Whole updates the legacy rejection diagnostic.
                     if (entry == PacketEntry.Whole)
                     {
-                        valid = BashelliskDeathWire.Valid(PacketInput.Exact(data, offset, length), ProtocolRevision);
+                        valid = BashelliskDeathWire.Valid(Port.Exact(data, offset, length), WireProtocol.Revision);
                         return true;
                     }
-                    valid = BashelliskDeathWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = BashelliskDeathWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case DragunIntroWire.Message:
-                    valid = DragunIntroWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = DragunIntroWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case MineFlayerTrailWire.Message:
                     // Preserve the original whole-frame validator and borrowed-range entry.
                     if (entry == PacketEntry.Whole)
                     {
-                        valid = MineFlayerTrailWire.Validate(PacketInput.Exact(data, offset, length), ProtocolRevision);
+                        valid = MineFlayerTrailWire.Validate(Port.Exact(data, offset, length), WireProtocol.Revision);
                         return true;
                     }
-                    valid = MineFlayerTrailWire.ValidateRange(data, offset, length, ProtocolRevision);
+                    valid = MineFlayerTrailWire.ValidateRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case CannonbalrogSmokeWire.Message:
                     // Preserve the original whole-frame validator and borrowed-range entry.
                     if (entry == PacketEntry.Whole)
                     {
-                        valid = CannonbalrogSmokeWire.Validate(PacketInput.Exact(data, offset, length), ProtocolRevision);
+                        valid = CannonbalrogSmokeWire.Validate(Port.Exact(data, offset, length), WireProtocol.Revision);
                         return true;
                     }
-                    valid = CannonbalrogSmokeWire.ValidateRange(data, offset, length, ProtocolRevision);
+                    valid = CannonbalrogSmokeWire.ValidateRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case DemonWallDeathWire.Message:
-                    valid = DemonWallDeathWire.ValidateRange(data, offset, length, ProtocolRevision);
+                    valid = DemonWallDeathWire.ValidateRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case EnemyHealthWire.Message:
-                    valid = EnemyHealthWire.ValidateRange(data, offset, length, ProtocolRevision);
+                    valid = EnemyHealthWire.ValidateRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case EnemySubPartsWire.Message:
-                    valid = EnemySubPartsWire.ValidateRange(data, offset, length, ProtocolRevision);
+                    valid = EnemySubPartsWire.ValidateRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case EnemyChildAnimWire.Message:
-                    valid = EnemyChildAnimWire.ValidateRange(data, offset, length, ProtocolRevision);
+                    valid = EnemyChildAnimWire.ValidateRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case EnemyChildPoseWire.Message:
-                    valid = EnemyChildPoseWire.ValidateRange(data, offset, length, ProtocolRevision);
+                    valid = EnemyChildPoseWire.ValidateRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case MeduziCorpseWire.Message:
-                    valid = MeduziCorpseWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = MeduziCorpseWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case MeduziPresentationWire.StateMessage:
-                    valid = MeduziPresentationWire.ValidStateRange(data, offset, length, ProtocolRevision);
+                    valid = MeduziPresentationWire.ValidStateRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case MeduziPresentationWire.EventMessage:
-                    valid = MeduziPresentationWire.ValidEventRange(data, offset, length, ProtocolRevision);
+                    valid = MeduziPresentationWire.ValidEventRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case MeduziPresentationWire.ProjectileMessage:
-                    valid = MeduziPresentationWire.ValidProjectileRange(data, offset, length, ProtocolRevision);
+                    valid = MeduziPresentationWire.ValidProjectileRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case MeduziPresentationWire.AnimationMessage:
-                    valid = MeduziPresentationWire.ValidAnimationRange(data, offset, length, ProtocolRevision);
+                    valid = MeduziPresentationWire.ValidAnimationRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case BulletKingToadieWire.Message:
-                    valid = BulletKingToadieWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = BulletKingToadieWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case BossMusicWire.Message:
-                    valid = BossMusicWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = BossMusicWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case BossActorVisualWire.Message:
-                    valid = BossActorVisualWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = BossActorVisualWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case EnemyVfxWire.Message:
-                    valid = EnemyVfxWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = EnemyVfxWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case EnemyChildAnimatorWire.Message:
-                    valid = EnemyChildAnimatorWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = EnemyChildAnimatorWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case EnemyDeathDropWire.Message:
-                    valid = EnemyDeathDropWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = EnemyDeathDropWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case EnemyFormWire.Message:
-                    valid = EnemyFormWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = EnemyFormWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case TreadnaughtPresentationWire.Message:
-                    valid = TreadnaughtPresentationWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = TreadnaughtPresentationWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case BossDialogueWire.Message:
-                    valid = BossDialogueWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = BossDialogueWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case StatusCrystalsWire.Message:
-                    valid = StatusCrystalsWire.ValidateRange(data, offset, length, ProtocolRevision);
+                    valid = StatusCrystalsWire.ValidateRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case GripMasterBanishWire.Message:
                     valid = length == GripMasterBanishWire.Size;
                     return true;
                 case FuselierTrapWire.Message:
-                    valid = FuselierTrapWire.ValidSlice(PacketInput.Slice(data, offset, length), ProtocolRevision);
+                    valid = FuselierTrapWire.ValidSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
                 case BabyDragunWire.Message:
-                    valid = BabyDragunWire.ValidRange(data, offset, length, ProtocolRevision);
+                    valid = BabyDragunWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case DoorLordSceneWire.Message:
                     DoorLordSceneWire.Frame frame;
-                    valid = DoorLordSceneWire.TryReadSlice(PacketInput.Slice(data, offset, length), ProtocolRevision, out frame);
+                    valid = DoorLordSceneWire.TryReadSlice(Port.Slice(data, offset, length), WireProtocol.Revision, out frame);
                     return true;
                 case HelicopterDeathWire.Message:
-                    valid = HelicopterDeathWire.ValidSlice(PacketInput.Slice(data, offset, length), ProtocolRevision);
+                    valid = HelicopterDeathWire.ValidSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
                 case LichCosmicWire.Message:
-                    valid = LichCosmicWire.ValidSlice(PacketInput.Slice(data, offset, length), ProtocolRevision);
+                    valid = LichCosmicWire.ValidSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
                 case ReinforcementVfxWire.Message:
-                    valid = ReinforcementVfxWire.ValidSlice(PacketInput.Slice(data, offset, length), ProtocolRevision);
+                    valid = ReinforcementVfxWire.ValidSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
                 default:
                     valid = false;
                     return false;
-                }
             }
+        }
 
-            private static bool ValidEnemyRemove(byte[] data, int offset, int length, int count)
+        private static bool ValidEnemyRemove(byte[] data, int offset, int length, int count)
+        {
+            if (length != 8 + 3 * count) return false;
+            for (int record = 0; record < count; record++)
             {
-                if (length != 8 + 3 * count) return false;
-                for (int record = 0; record < count; record++)
-                {
-                    byte flags = data[offset + 10 + 3 * record];
-                    if (flags != CompanionAdmission.DeathFlagsSilentRetire
-                        && (flags & ~(byte)(3 | CompanionAdmission.DeathFlagsDisplacerImage)) != 0) return false;
-                }
-                return true;
+                byte flags = data[offset + 10 + 3 * record];
+                if (flags != CompanionAdmission.DeathFlagsSilentRetire
+                    && (flags & ~(byte)(3 | CompanionAdmission.DeathFlagsDisplacerImage)) != 0) return false;
             }
+            return true;
         }
     }
 }

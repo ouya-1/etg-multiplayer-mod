@@ -6,6 +6,70 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcRewardDelivery : NpcRewardDeliveryState<NpcRewardOrigin>
+        {
+            public NetPickup entry;
+            internal override PickupObject Pickup { get { return origin.pickup; } }
+            internal override bool OriginCurrent(EtgMultiplayerPlugin plugin) { return plugin.NpcRewardOriginCurrent(origin); }
+
+            internal override bool CanClaim(EtgMultiplayerPlugin plugin, PickupObject pickup)
+            {
+                NetPickup registered;
+                return !plugin.IsClient && plugin.NpcRewardOriginCurrent(origin) && origin.owner != null
+                    && origin.pickup != null && origin.debris != null && grounded != null
+                    && ReferenceEquals(grounded, origin.debris)
+                    && origin.operation != Guid.Empty && plugin.participantId != Guid.Empty
+                    && plugin.CanUseLocalNpc(origin.player)
+                    && plugin.netPickupsByObject.TryGetValue(pickup.GetInstanceID(), out registered)
+                    && ReferenceEquals(registered, entry);
+            }
+
+            internal override void Route(EtgMultiplayerPlugin plugin)
+            {
+                bool handled = false;
+                plugin.RouteAuthorizedNpcReward(this, ref handled);
+            }
+        }
+
+        private static readonly System.Reflection.FieldInfo NpcMuncherGunsTossed =
+            HarmonyLib.AccessTools.Field(typeof(GunberMuncherController), "m_gunsTossed");
+        private readonly NpcRewardDeliveryCore<NpcRewardOrigin, NpcRewardDelivery> npcRewardDeliveries =
+            new NpcRewardDeliveryCore<NpcRewardOrigin, NpcRewardDelivery>();
+
+        private bool TryGetNpcDeliveryOrigin(PickupObject pickup, out NpcRewardOrigin origin)
+        {
+            return npcRewardOrigins.TryGetValue(pickup, out origin) && ReferenceEquals(origin.pickup, pickup);
+        }
+
+        partial void HandleNpcRewardGrounded(PickupObject pickup, DebrisObject debris, ref bool handled)
+        {
+            HandleAuthorizedNpcGrounded(pickup, debris, ref handled);
+            if (handled) return;
+            NpcRewardOrigin origin;
+            if (!TryGetNpcDeliveryOrigin(pickup, out origin)) return;
+            // Provenance intercepts classification, never supplies permission by itself.
+            handled = true;
+            npcRewardDeliveries.Ground(this, pickup, origin, debris);
+        }
+
+        partial void QueueNpcRewardDelivery(NpcRewardOrigin origin)
+        {
+            npcRewardDeliveries.Queue(this, origin.pickup, origin, npcRewardOrigins);
+        }
+
+        partial void NpcRewardPickupGate(PickupObject pickup, ref bool blocked)
+        {
+            bool handled = false;
+            AuthorizedNpcRewardGate(pickup, ref handled, ref blocked);
+            if (handled) return;
+            NpcRewardOrigin origin;
+            if (TryGetNpcDeliveryOrigin(pickup, out origin)) blocked = npcRewardDeliveries.BlocksClaim(this, pickup);
+        }
+
+        partial void TickNpcRewardDelivery() { npcRewardDeliveries.Tick(this); }
+        partial void CommitNpcRewardPickup(PickupObject pickup) { npcRewardDeliveries.Commit(pickup, npcRewardOrigins); }
+        partial void ResetNpcRewardDelivery() { npcRewardDeliveries.Reset(); }
+
         private sealed class NpcTradeReward
         {
             public Guid operation;

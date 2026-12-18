@@ -80,7 +80,7 @@ function Get-PacketDomainMap {
 function Get-PacketDomainValidator($Index, [string]$Domain) {
     $type = @(Get-PacketDomainMap -Domain $Domain)[0].TypeName
     # The historical map is intentionally unchanged. Resolve a migrated domain at its actual owner.
-    $standalone = @{ B02='EtgMultiplayer.PacketPlayer'; B06='EtgMultiplayer.PacketEconomy' }[$Domain]
+    $standalone = @{ B02='EtgMultiplayer.PacketPlayer'; B04='EtgMultiplayer.PacketActors'; B06='EtgMultiplayer.PacketEconomy' }[$Domain]
     if ($standalone -and $Index.Compilation.GetTypeByMetadataName($standalone)) {
         $type = $standalone
     }

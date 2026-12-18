@@ -15,11 +15,21 @@ $by=@{}
 foreach ($c in $cases) {
     $op=$c.Opcode
     $by[$op]=$c
-    $want=$legacy.Shape[$op].Section.Statements.ToString() -replace '\bcount\b','data[offset + 6]' -replace '\brevision\b','data[offset + 7]' -replace 'data\[header \+ 1\]','data[offset + 7]' -replace '\bpacket\b','PacketInput.Slice(data, offset, length)' -replace 'IsCompleteSimpleEnemyRemove','ValidEnemyRemove' -replace 'IsCompleteSimpleEnemyHealth','ValidEnemyHealth'
+    if ($c.Name.Replace('Port.','') -cne $legacy.Shape[$op].Name) { throw ('B04 label drift 0x{0:X2}' -f $op) }
+    $want=$legacy.Shape[$op].Section.Statements.ToString() -replace '\bcount\b','data[offset + 6]' -replace '\brevision\b','data[offset + 7]' -replace 'data\[header \+ 1\]','data[offset + 7]' -replace '\bpacket\b','PacketInput.Slice(data, offset, length)' -replace 'IsCompleteSimpleEnemyRemove','ValidEnemyRemove'
     $actual=$c.Section.Statements.ToString()
     if ($op -in 0xB6,0xB9,0xBC,0xBD) {
         $whole=$legacy.Whole[$op].Section.Statements[0].Expression.ToString().Replace('data,','PacketInput.Exact(data, offset, length),')
         $want="if (entry==PacketEntry.Whole) { valid=$whole; return true; }"+$want
+    }
+    # Match the same private host operations through the actor port, keeping arguments and branch order.
+    $want = $want.Replace('ProtocolRevision','WireProtocol.Revision').Replace('PacketInput.','Port.')
+    $want = $want.Replace('IsCompleteBossState(','Port.BossState(').Replace('IsCompleteEnemySpawn(','Port.EnemySpawn(')
+    $want = $want.Replace('ValidateEnemyShardBurst(','Port.ShardBurst(').Replace('ValidEnemyStatusPacketSlice(','Port.EnemyStatus(')
+    $want = $want -creplace '\b(BossAssemblyPacketSize|PacketSize)\b','Port.$1'
+    if ($op -eq 0xC2) {
+        # The frozen router had a private C2 helper; the current shared wire validator is its successor.
+        $want=$want.Replace('IsCompleteSimpleEnemyHealth(data, offset, length, data[offset + 6], data[offset + 7])','EnemyHealthWire.ValidateRange(data, offset, length, WireProtocol.Revision)')
     }
     if ((Canon $actual) -cne (Canon $want)) { throw ('B04 route drift 0x{0:X2}' -f $op) }
 }
@@ -27,18 +37,24 @@ function Member($i,[string]$id) { (Get-TestMember -Index $i -Id $id).Source }
 $owner='EtgMultiplayer.EtgMultiplayerPlugin'
 $types='EtgMultiplayer.'
 $focus=0x11,0x13,0x14,0x1A,0x70,0xA4,0xB6,0xB9,0xC2
-$nested=Member $cur "T:$owner.PacketActors"
+$actor=Get-TestMember -Index $cur -Id 'T:EtgMultiplayer.PacketActors'
+if ($cur.Compilation.GetTypeByMetadataName("$owner+PacketActors")) { throw 'Nested actor validator remains' }
+$aliases=$actor.Node.Parent.Usings.ToString()
+$candidate=$actor.Source
 $switch=@($v.Node.Body.Statements)[0]
 $focusCases=@(foreach($op in $focus){$by[$op].Section.ToString()})
-$projected=$nested.Replace($switch.ToString(),"switch(opcode) { $($focusCases -join [char]10) default: valid=false; return false; }")
-if ($nested -ceq $projected) { throw 'Did not project candidate case table' }
-$wholeRows=foreach ($op in $focus) { $legacy.Whole[$op].Section.ToString() }
-$sliceRows=foreach ($op in $focus) { ($legacy.Shape[$op].Section.ToString() -replace 'return true;','return valid;') }
+$projected=$candidate.Replace($switch.ToString(),"switch(opcode) { $($focusCases -join [char]10) default: valid=false; return false; }")
+if ($candidate -ceq $projected) { throw 'Did not project candidate case table' }
+$wholeRows=foreach ($op in $focus) { $legacy.Whole[$op].Section.ToString().Replace('EnemyHealthWire.','LegacyEnemyHealthWire.') }
+$sliceRows=foreach ($op in $focus) { ($legacy.Shape[$op].Section.ToString().Replace('EnemyHealthWire.','LegacyEnemyHealthWire.') -replace 'return true;','return valid;') }
 $shared=foreach($name in 'PacketSlice','CompanionAdmission','DeathStreamWire','EnemyHealthWire','ProjectileWire','BeholsterChargeWire','StatueTrailWire','StatueEyeWire','BashelliskDeathWire','BossChildrenWire') {
     if ($name -eq 'CompanionAdmission') {
         $admission=Get-TestMember -Index $old -Id "T:$types$name"
         $only=@($admission.Node.Members | Where-Object {$_.ToString().Contains('DeathFlags') -and $_.ToString() -notmatch '\b(AIActor|PlayerController)\b'} | ForEach-Object {$_.ToString()})
         "internal static class CompanionAdmission { $($only -join [char]10) }"
+    } elseif ($name -eq 'EnemyHealthWire') {
+        (Member $old "T:$types$name").Replace('class EnemyHealthWire','class LegacyEnemyHealthWire')
+        Member $cur "T:$types$name"
     } else { Member $old "T:$types$name" }
 }
 function Const($index,[string]$type,[string]$kind,[string]$name,[string]$suffix='') {
@@ -57,7 +73,40 @@ $plugin=foreach($n in 'ProtocolRevision','MsgEnemyRemove','MsgEnemySpawn','MsgEn
     Const $old $owner $(if($n -eq 'BossRecordSize'){'int'}else{'byte'}) $n
 }
 $methods=foreach($sig in 'IsCompleteBossState(System.Int32,System.Int32,System.Byte)','IsCompleteEnemySpawn(System.Byte[],System.Int32,System.Int32)','IsCompleteSimpleEnemyRemove(System.Byte[],System.Int32,System.Int32,System.Int32)','IsCompleteSimpleEnemyHealth(System.Byte[],System.Int32,System.Int32,System.Int32,System.Byte)','CopyPacket(System.Byte[],System.Int32,System.Int32)') {
-    Member $old "M:$owner.$sig"
+    (Member $old "M:$owner.$sig").Replace('EnemyHealthWire.','LegacyEnemyHealthWire.')
+}
+# Compile the focused candidate inside its real namespace with the matching current port members.
+$portType="$owner.ActorPacketAccess"
+# All private operations must still call their original implementation, with the original arguments.
+$bridge=Get-TestMember -Index $cur -Id "T:$portType"
+$expectedCalls=@{
+    Exact='PacketInput.Exact(data,offset,length)'; Slice='PacketInput.Slice(data,offset,length)'
+    EnemySpawn='IsCompleteEnemySpawn(data,offset,length)'; BossState='IsCompleteBossState(length,count,revision)'
+    ShardBurst='ValidateEnemyShardBurst(data,revision,offset,length)'; EnemyStatus='ValidEnemyStatusPacketSlice(slice)'
+}
+$fields=0
+foreach($member in $bridge.Node.Members) {
+    if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+        $field=$member.Declaration.Variables[0]
+        if ('const' -notin $member.Modifiers.ValueText -or $member.Declaration.Variables.Count -ne 1 -or
+            $field.Initializer.Value.ToString() -cne ('EtgMultiplayerPlugin.'+$field.Identifier.ValueText)) {
+            throw "ActorPacketAccess must alias the original constant: $field"
+        }
+        $fields++
+    } else {
+        $n=$member.Identifier.ValueText
+        if (!$expectedCalls.ContainsKey($n) -or (Canon $member.Body.ToString()) -cne ('{return'+$expectedCalls[$n]+';}')) {
+            throw "ActorPacketAccess forwarding drift: $n"
+        }
+        $expectedCalls.Remove($n)
+    }
+}
+if ($fields -ne 16 -or $expectedCalls.Count) {throw 'Incomplete actor port'}
+$portMembers=foreach($n in 'MsgEnemyRemove','MsgEnemySpawn','MsgEnemyRequest','MsgEnemyDeath','MsgBossState') {
+    Member $cur "F:$portType.$n"
+}
+$portMembers+=foreach($sig in 'Exact(System.Byte[],System.Int32,System.Int32)','EnemySpawn(System.Byte[],System.Int32,System.Int32)','BossState(System.Int32,System.Int32,System.Byte)') {
+    Member $cur "M:$portType.$sig"
 }
 $program=@"
 using System;
@@ -65,6 +114,8 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 namespace EtgMultiplayer {
+$aliases
+$projected
 $($shared -join [char]10)
 public static class WireProtocol { $($wire -join ' ') }
 public partial class EtgMultiplayerPlugin {
@@ -73,7 +124,7 @@ $($methods -join [char]10)
 $(Member $cur "T:$owner.PacketEntry")
 $(Member $cur "T:$owner.PacketInput")
 $(Member $cur "T:$owner.CompletePacketScratch")
-$projected
+internal static class ActorPacketAccess { $($portMembers -join [char]10) }
 static bool IsFinite(float n) { return !float.IsNaN(n) && !float.IsInfinity(n); }
 static bool OldWhole(byte[] data) { switch(data[4]) { $($wholeRows -join [char]10) default:throw new Exception(); } }
 static bool OldSlice(byte[] data,int offset,int length) {

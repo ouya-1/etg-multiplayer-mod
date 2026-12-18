@@ -3,8 +3,43 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : DemonWallDeathTransport.IHost
     {
+        private readonly DemonWallDeathTransport demonWallDeathReceiver = new DemonWallDeathTransport();
+
+        bool DemonWallDeathTransport.IHost.IsClient { get { return IsClient; } }
+        bool DemonWallDeathTransport.IHost.SessionStarted { get { return sessionStarted; } }
+        uint DemonWallDeathTransport.IHost.SessionEpoch { get { return sessionEpoch; } }
+        System.Guid DemonWallDeathTransport.IHost.WireSessionId { get { return wireSessionId; } }
+        int DemonWallDeathTransport.IHost.Floor { get { return myFloor; } }
+        byte DemonWallDeathTransport.IHost.Revision { get { return ProtocolRevision; } }
+        bool DemonWallDeathTransport.IHost.CanCreateEnemyDummies() { return CanCreateEnemyDummies(); }
+        bool DemonWallDeathTransport.IHost.IsEnemyTombstoned(int id) { return IsEnemyTombstoned(id); }
+        AIActor DemonWallDeathTransport.IHost.ResolveEnemyResourcePrefab(string identity) { return ResolveEnemyResourcePrefab(identity); }
+        void DemonWallDeathTransport.IHost.LogBoth(string message) { LogBoth(message); }
+
+        private static DemonWallDeathTransport.Replica ReadDemonWallReplica(EnemyState state)
+        {
+            return state == null ? new DemonWallDeathTransport.Replica()
+                : new DemonWallDeathTransport.Replica { Identity = state, Floor = state.floor, Actor = state.actor, Net = state.net };
+        }
+
+        bool DemonWallDeathTransport.IHost.TryGetReplica(int id, out DemonWallDeathTransport.Replica replica)
+        {
+            EnemyState state;
+            bool found = enemyStates.TryGetValue(id, out state);
+            replica = ReadDemonWallReplica(state);
+            return found;
+        }
+
+        private void HandleDemonWallDeath(byte[] data) { demonWallDeathReceiver.HandleDemonWallDeath(this, data); }
+        private bool TryRetainDemonWallDeath(int id, EnemyState state)
+        {
+            return demonWallDeathReceiver.TryRetainDemonWallDeath(this, id, ReadDemonWallReplica(state));
+        }
+        private void TickDemonWallDeathStreams() { demonWallDeathReceiver.TickDemonWallDeathStreams(this); }
+        private void ClearDemonWallDeathStreams() { demonWallDeathReceiver.ClearDemonWallDeathStreams(); }
+
         // Cache census looks up this exact holder and its actual scratch list by name.
         private sealed class DemonWallDeathHostState
         {

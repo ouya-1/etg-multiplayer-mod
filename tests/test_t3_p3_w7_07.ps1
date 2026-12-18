@@ -28,7 +28,9 @@ function Get-W707Projection([string]$Root) {
     $historic=$lines -join [char]10
     $before=(Parse707 $historic).Members[0].Members[0]
     $now=(Parse707 ([IO.File]::ReadAllText((Join-Path $Root $file)))).Members[0]
-    $ui=(Parse707 ([IO.File]::ReadAllText((Join-Path $Root $optfile)))).Members[0].Members[0]
+    . (Join-Path $PSScriptRoot 'test_t3_p3_w10_09.ps1') -HelpersOnly
+    $w1009=Get-W1009Parts $Root
+    $ui=(Parse707 $w1009.Key.Replace($w1009.Ports,"")).Members[0].Members[0]
     $ifc=$now.Members[0]; $live=$now.Members[1]
     if($now.Name.ToString() -cne 'EtgMultiplayer' -or $now.Members.Count -ne 2 -or
         $ifc.Identifier.Text -cne 'IKeyConflictHost' -or $ifc.Modifiers.ToString() -cne 'internal' -or

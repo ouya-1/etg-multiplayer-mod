@@ -32,7 +32,7 @@ namespace EtgMultiplayer
     // projectile-motion.tsv (objectId + network id); no observer is built here and no
     // allocation sampling is added.
 
-    public partial class EtgMultiplayerPlugin
+    internal sealed class ProjectilePooling
     {
         // The exact components this mod disabled on each live replica.  Tracking exists
         // only while a replica is live: the retire path restores the list and drops the
@@ -189,25 +189,23 @@ namespace EtgMultiplayer
         // is what makes the reuse correct: without it the new id would resolve to the old
         // state.  (This reads the authoritative live map, so it needs no side record of
         // "which id was this object's last one".)
-        internal void ForgetReusedProjectileIdentity(Projectile projectile, uint newId)
+        internal void ForgetReusedProjectileIdentity(EtgMultiplayerPlugin owner, EtgMultiplayerProjectilesState projectilesState, Projectile projectile, uint newId)
         {
             if (projectile == null) return;
-            StopRemoteProjectilePresentation(projectile, false, 0);
+            owner.StopPooledProjectilePresentation(projectile);
             uint previous;
             if (projectilesState.remoteProjectileIds.TryGetValue(projectile, out previous) && previous != newId)
             {
-                RetireClientReflectionExecution(projectile);
+                owner.RetirePooledReflection(projectile);
                 projectilesState.remoteProjectileIds.Remove(projectile);
-                NetworkProjectile stale;
+                EtgMultiplayerPlugin.NetworkProjectile stale;
                 if (projectilesState.remoteProjectiles.TryGetValue(previous, out stale)
                     && ReferenceEquals(stale.projectile, projectile))
                 {
                     // The object is being re-issued, not deleted: drop the live entry
                     // without tombstoning the id, and retire its trail/reflection
                     // identity the same way an explicit removal would.
-                    RetireMineFlayerTrail(previous);
-                    ForgetMeduziProjectileVisual(previous);
-                    RememberClientReflectionProjection(projectile, previous);
+                    owner.RetirePooledPresentationIdentity(projectile, previous);
                     projectilesState.remoteProjectiles.Remove(previous);
                 }
             }
@@ -217,9 +215,8 @@ namespace EtgMultiplayer
         // prefab ships disabled was never listed, so it stays disabled: the object is
         // parked with every prefab-shipped state untouched and only the mod's own change
         // undone.
-        internal void RestoreReusedComponentState(Projectile projectile)
+        internal void RestoreReusedComponentState(EtgMultiplayerProjectilesState projectilesState, bool visualOnlyReplicas, Projectile projectile)
         {
-            RetireClientReflectionExecution(projectile);
             if (projectile == null) return;
             // Visual-only replicas switched the native movement and the physics body off; the
             // object goes back to the engine pool, so every part of that has to be undone before
@@ -265,7 +262,6 @@ namespace EtgMultiplayer
         // entirely (destroyed, half-created, or swept at a clear face).
         internal void ForgetPooledProjectileState(Projectile projectile)
         {
-            RetireClientReflectionExecution(projectile);
             if (projectile == null) return;
             pooledDisabledComponents.Remove(projectile);
             pooledCollisionIgnoreDeltas.Remove(projectile);
@@ -274,9 +270,6 @@ namespace EtgMultiplayer
 
         internal void ClearPooledProjectileState()
         {
-            foreach (ClientReflectionPending pending in clientReflectionPending)
-                if (pending.endpoint != null) pending.endpoint.Close();
-            clientReflectionPending.Clear();
             pooledDisabledComponents.Clear();
             pooledCollisionIgnoreDeltas.Clear();
             pooledVisualBaselines.Clear();

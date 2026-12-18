@@ -5,8 +5,29 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class InteractableInfo
     {
+        internal interface IView
+        {
+            bool IsChinese { get; }
+            string Text(string english, string chinese);
+            ShrineKind ShrineKindOf(Component component);
+            void Bounds(float scale, out float pad, out float x, out float top, out float available, out float width);
+            float LineHeight(GUIStyle style);
+            float TextWidth(GUIStyle style, string text);
+            float TextHeight(GUIStyle style, string text, float width);
+            string FitTitle(string text, float width, float height);
+            string HideHint();
+            void Record(Rect panel, float scale);
+        }
+
+        // The pickup and interactable cards share these two body styles; the header styles also serve the minimap.
+        internal struct BodyStyles
+        {
+            internal GUIStyle Summary;
+            internal GUIStyle Hint;
+        }
+
         private sealed class InteractableInfoEntry
         {
             public string key;
@@ -44,56 +65,45 @@ namespace EtgMultiplayer
             new InteractableInfoEntry { key = "shrine_simple", title = "通用祭坛", titleEn = "Shrine", category = "祭坛", categoryEn = "Shrine", summary = "祈祷可触发该祭坛的一次性效果（如回复、属性加成或净化等）。", summaryEn = "Praying triggers this shrine's one-time effect (such as healing, stat bonuses, or cleansing)." }
         };
 
-        private sealed class InteractableInfoState
-        {
-            public int interactableInfoLastId;
-            public int interactableInfoLastState;
-            public bool interactableInfoLastEnglish;
-            public string interactableInfoTitle = "";
-            public string interactableInfoCategory = "";
-            public string interactableInfoSummary = "";
-            public float interactableInfoScanAt;
-        }
-
-        private readonly InteractableInfoState interactableInfo = new InteractableInfoState();
+        private int interactableInfoLastId;
+        private int interactableInfoLastState;
+        private bool interactableInfoLastEnglish;
+        private string interactableInfoTitle = "";
+        private string interactableInfoCategory = "";
+        private string interactableInfoSummary = "";
+        private float interactableInfoScanAt;
 
         private const float InteractableInfoRadius = 2.8f;
 
-        private bool DrawInteractableInfoPanel(float scale)
+        internal bool Draw(IView view, float scale, GUIStyle nameStyle, GUIStyle badgeStyle, BodyStyles body)
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController player = gm != null ? gm.PrimaryPlayer : null;
             if (player == null || player.CurrentRoom == null || player.IsGhost) return false;
 
             float now = Time.unscaledTime;
-            if (now >= interactableInfo.interactableInfoScanAt)
+            if (now >= interactableInfoScanAt)
             {
-                interactableInfo.interactableInfoScanAt = now + 0.1f;
-                RefreshNearestInteractableInfo(player);
+                interactableInfoScanAt = now + 0.1f;
+                RefreshNearestInteractableInfo(view, player);
             }
-            if (string.IsNullOrEmpty(interactableInfo.interactableInfoTitle)) return false;
+            if (string.IsNullOrEmpty(interactableInfoTitle)) return false;
 
-            float pad = DropInfoPanelPad * scale;
+            float pad, x, top, available, width;
+            view.Bounds(scale, out pad, out x, out top, out available, out width);
             float unit = Mathf.Max(1f, Mathf.Round(scale));
-            Vector2 origin = HudOrigin();
-            float x = origin.x + pad;
-            float top = origin.y + DropInfoPanelTopOffset * scale;
-            float teamBottom = TeamVitalsBottom();
-            if (teamBottom > 0f) top = origin.y + teamBottom + DropInfoPanelGap * scale;
-            float available = Mathf.Max(0f, Screen.height - pad - top);
-            float width = Mathf.Min(DropInfoPanelMaxWidth * scale, Mathf.Max(0f, Screen.width - x - pad));
             if (width < 180f * scale || available < 72f * scale) return false;
 
             float textWidth = Mathf.Max(40f, width - pad * 2f);
-            float titleH = DropInfoLineHeight(dropInfoNameStyle);
-            float badgeW = !string.IsNullOrEmpty(interactableInfo.interactableInfoCategory)
-                ? MeasureDropInfoWidth(dropInfoBadgeStyle, interactableInfo.interactableInfoCategory) + 12f * scale : 0f;
+            float titleH = view.LineHeight(nameStyle);
+            float badgeW = !string.IsNullOrEmpty(interactableInfoCategory)
+                ? view.TextWidth(badgeStyle, interactableInfoCategory) + 12f * scale : 0f;
             float titleW = Mathf.Max(40f, textWidth - badgeW - 6f * scale);
-            string displayTitle = FitDropInfoMultiline(interactableInfo.interactableInfoTitle, titleW, titleH);
-            float summaryH = DropInfoTextHeight(dropInfoSummaryStyle, interactableInfo.interactableInfoSummary, textWidth);
+            string displayTitle = view.FitTitle(interactableInfoTitle, titleW, titleH);
+            float summaryH = view.TextHeight(body.Summary, interactableInfoSummary, textWidth);
             float headerH = pad + titleH + 6f * scale;
-            string hideHint = DropInfoHideHintText();
-            float hintH = !string.IsNullOrEmpty(hideHint) ? DropInfoLineHeight(dropInfoHintStyle) : 0f;
+            string hideHint = view.HideHint();
+            float hintH = !string.IsNullOrEmpty(hideHint) ? view.LineHeight(body.Hint) : 0f;
             float footerH = hintH > 0f ? hintH + 8f * scale : 0f;
             float totalH = Mathf.Min(available, headerH + 6f * scale + summaryH + footerH + pad);
 
@@ -104,36 +114,35 @@ namespace EtgMultiplayer
             UiTheme.Fill(new Rect(panel.x + unit, panel.y + headerH, panel.width - unit * 2f, unit),
                 UiTheme.WithAlpha(UiTheme.Brass, 0.72f));
 
-            Color prevNameColor = dropInfoNameStyle.normal.textColor;
-            dropInfoNameStyle.normal.textColor = UiTheme.BrassBright;
+            Color prevNameColor = nameStyle.normal.textColor;
+            nameStyle.normal.textColor = UiTheme.BrassBright;
             UiSkin.ShadowLabel(new Rect(panel.x + pad, panel.y + pad * 0.85f, titleW, titleH),
-                displayTitle, dropInfoNameStyle);
-            dropInfoNameStyle.normal.textColor = prevNameColor;
+                displayTitle, nameStyle);
+            nameStyle.normal.textColor = prevNameColor;
             if (badgeW > 0f)
             {
                 Rect chip = new Rect(panel.xMax - pad - badgeW, panel.y + pad * 0.85f,
-                    badgeW, DropInfoLineHeight(dropInfoBadgeStyle) + 2f * scale);
+                    badgeW, view.LineHeight(badgeStyle) + 2f * scale);
                 UiTheme.Fill(chip, UiTheme.WithAlpha(UiTheme.Brass, 0.25f));
                 UiSkin.ShadowLabel(new Rect(chip.x + 6f * scale, chip.y + 1f * scale, badgeW - 12f * scale, chip.height),
-                    interactableInfo.interactableInfoCategory, dropInfoBadgeStyle);
+                    interactableInfoCategory, badgeStyle);
             }
             float bodyH = Mathf.Max(0f, totalH - headerH - 6f * scale - footerH - pad * 0.5f);
             UiSkin.ShadowLabel(new Rect(panel.x + pad, panel.y + headerH + 6f * scale, textWidth, bodyH),
-                interactableInfo.interactableInfoSummary, dropInfoSummaryStyle);
+                interactableInfoSummary, body.Summary);
             if (footerH > 0f)
             {
                 float footerY = panel.yMax - footerH;
                 UiTheme.Fill(new Rect(panel.x + pad, footerY, textWidth, unit), UiTheme.Line);
-                dropInfoHintStyle.normal.textColor = UiTheme.Muted;
+                body.Hint.normal.textColor = UiTheme.Muted;
                 UiSkin.ShadowLabel(new Rect(panel.x + pad, footerY + 4f * scale, textWidth, hintH),
-                    hideHint, dropInfoHintStyle);
+                    hideHint, body.Hint);
             }
-            RecordDropInfoRect(Mathf.RoundToInt(panel.x), Mathf.RoundToInt(panel.y),
-                Mathf.RoundToInt(panel.width), Mathf.RoundToInt(panel.height), scale);
+            view.Record(panel, scale);
             return true;
         }
 
-        private void ConsiderInteractableCandidate(IPlayerInteractable item, Vector2 pos,
+        private void ConsiderInteractableCandidate(IView view, IPlayerInteractable item, Vector2 pos,
             ref float bestDist, ref MonoBehaviour bestMb, ref int bestState,
             ref string bestTitle, ref string bestCategory, ref string bestSummary)
         {
@@ -150,7 +159,7 @@ namespace EtgMultiplayer
             if (d < 0f || d >= bestDist) return;
             string title, category, summary;
             int stateHash;
-            ResolveInteractableInfo(mb, out title, out category, out summary, out stateHash);
+            ResolveInteractableInfo(view, mb, out title, out category, out summary, out stateHash);
             if (string.IsNullOrEmpty(title)) return;
             bestDist = d;
             bestMb = mb;
@@ -160,7 +169,7 @@ namespace EtgMultiplayer
             bestSummary = summary;
         }
 
-        private void RefreshNearestInteractableInfo(PlayerController player)
+        private void RefreshNearestInteractableInfo(IView view, PlayerController player)
         {
             MonoBehaviour bestMb = null;
             float bestDist = InteractableInfoRadius;
@@ -175,37 +184,37 @@ namespace EtgMultiplayer
                     System.Collections.ObjectModel.ReadOnlyCollection<IPlayerInteractable> list = room.GetRoomInteractables();
                     if (list != null)
                         for (int i = 0; i < list.Count; i++)
-                            ConsiderInteractableCandidate(list[i], pos, ref bestDist, ref bestMb,
+                            ConsiderInteractableCandidate(view, list[i], pos, ref bestDist, ref bestMb,
                                 ref bestState, ref bestTitle, ref bestCategory, ref bestSummary);
                 }
                 List<IPlayerInteractable> unassigned = RoomHandler.unassignedInteractableObjects;
                 if (unassigned != null)
                     for (int i = 0; i < unassigned.Count; i++)
-                        ConsiderInteractableCandidate(unassigned[i], pos, ref bestDist, ref bestMb,
+                        ConsiderInteractableCandidate(view, unassigned[i], pos, ref bestDist, ref bestMb,
                             ref bestState, ref bestTitle, ref bestCategory, ref bestSummary);
             }
             catch (Exception) { bestMb = null; }
 
             if (bestMb == null)
             {
-                interactableInfo.interactableInfoLastId = 0;
-                interactableInfo.interactableInfoLastState = 0;
-                interactableInfo.interactableInfoTitle = "";
-                interactableInfo.interactableInfoCategory = "";
-                interactableInfo.interactableInfoSummary = "";
+                interactableInfoLastId = 0;
+                interactableInfoLastState = 0;
+                interactableInfoTitle = "";
+                interactableInfoCategory = "";
+                interactableInfoSummary = "";
                 return;
             }
             int id = bestMb.GetInstanceID();
-            bool english = !UiLanguageIsChinese();
-            if (id == interactableInfo.interactableInfoLastId && bestState == interactableInfo.interactableInfoLastState
-                && english == interactableInfo.interactableInfoLastEnglish
-                && !string.IsNullOrEmpty(interactableInfo.interactableInfoTitle)) return;
-            interactableInfo.interactableInfoLastId = id;
-            interactableInfo.interactableInfoLastState = bestState;
-            interactableInfo.interactableInfoLastEnglish = english;
-            interactableInfo.interactableInfoTitle = bestTitle;
-            interactableInfo.interactableInfoCategory = bestCategory;
-            interactableInfo.interactableInfoSummary = bestSummary;
+            bool english = !view.IsChinese;
+            if (id == interactableInfoLastId && bestState == interactableInfoLastState
+                && english == interactableInfoLastEnglish
+                && !string.IsNullOrEmpty(interactableInfoTitle)) return;
+            interactableInfoLastId = id;
+            interactableInfoLastState = bestState;
+            interactableInfoLastEnglish = english;
+            interactableInfoTitle = bestTitle;
+            interactableInfoCategory = bestCategory;
+            interactableInfoSummary = bestSummary;
         }
 
         private static string ShrineKeyForKind(ShrineKind kind)
@@ -232,7 +241,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private void ResolveInteractableInfo(MonoBehaviour mb, out string title, out string category,
+        private void ResolveInteractableInfo(IView view, MonoBehaviour mb, out string title, out string category,
             out string summary, out int stateHash)
         {
             title = "";
@@ -245,50 +254,50 @@ namespace EtgMultiplayer
             string normalized = rawName.Replace("_", "").Replace(" ", "").ToLowerInvariant();
             if (mb is HeartDispenser || mb.GetComponent<HeartDispenser>() != null)
             {
-                FillKnownInteractable("heartdispenser", out title, out category, out summary);
+                FillKnownInteractable(view, "heartdispenser", out title, out category, out summary);
                 return;
             }
             GunberMuncherController muncher = mb.GetComponent<GunberMuncherController>()
                 ?? mb.GetComponentInParent<GunberMuncherController>();
             if (muncher != null)
             {
-                FillNpcWikiById(muncher.RequiredNumberOfGuns > 2 ? "evilmuncher" : "muncher",
+                FillNpcWikiById(view, muncher.RequiredNumberOfGuns > 2 ? "evilmuncher" : "muncher",
                     out title, out category, out summary);
                 return;
             }
             if (mb.GetComponentInParent<WitchCauldronController>() != null)
             {
-                FillNpcWikiById("witches", out title, out category, out summary);
+                FillNpcWikiById(view, "witches", out title, out category, out summary);
                 return;
             }
             if (mb.GetComponentInParent<SellCellController>() != null)
             {
-                FillNpcWikiById("sellcreep", out title, out category, out summary);
+                FillNpcWikiById(view, "sellcreep", out title, out category, out summary);
                 return;
             }
             if (mb is MirrorController || mb.GetComponentInParent<MirrorController>() != null)
             {
-                FillKnownInteractable("mirror", out title, out category, out summary);
+                FillKnownInteractable(view, "mirror", out title, out category, out summary);
                 return;
             }
             if (mb is CrestDoorController || mb.GetComponentInParent<CrestDoorController>() != null)
             {
-                FillKnownInteractable("crestdoor", out title, out category, out summary);
+                FillKnownInteractable(view, "crestdoor", out title, out category, out summary);
                 return;
             }
             if (mb is FireplaceController || mb.GetComponentInParent<FireplaceController>() != null)
             {
-                FillKnownInteractable("fireplace", out title, out category, out summary);
+                FillKnownInteractable(view, "fireplace", out title, out category, out summary);
                 return;
             }
             if (mb is BabyDragunJailController || mb.GetComponentInParent<BabyDragunJailController>() != null)
             {
-                FillKnownInteractable("babydragunjail", out title, out category, out summary);
+                FillKnownInteractable(view, "babydragunjail", out title, out category, out summary);
                 return;
             }
             if (mb is SecretFloorInteractableController || mb.GetComponentInParent<SecretFloorInteractableController>() != null)
             {
-                FillKnownInteractable("secretfloor", out title, out category, out summary);
+                FillKnownInteractable(view, "secretfloor", out title, out category, out summary);
                 return;
             }
             Chest chest = mb as Chest;
@@ -298,51 +307,51 @@ namespace EtgMultiplayer
                 stateHash = (chest.IsLocked ? 1 : 0) | (chest.IsLockBroken ? 2 : 0)
                     | (chest.IsRainbowChest ? 4 : 0) | (chest.IsGlitched ? 8 : 0)
                     | (((int)chest.ChestIdentifier) << 4);
-                category = MenuText("Chest", "宝箱");
+                category = view.Text("Chest", "宝箱");
                 if (chest.IsRainbowChest || chest.ChestIdentifier == Chest.SpecialChestIdentifier.SECRET_RAINBOW)
                 {
-                    title = MenuText("Rainbow Chest", "彩虹宝箱");
-                    summary = MenuText("Drops 8 items across tiers (all pickable unless Rainbow Mode is active).", "开启后喷出 8 件多品质道具（非彩虹模式下全部可拾取）。");
+                    title = view.Text("Rainbow Chest", "彩虹宝箱");
+                    summary = view.Text("Drops 8 items across tiers (all pickable unless Rainbow Mode is active).", "开启后喷出 8 件多品质道具（非彩虹模式下全部可拾取）。");
                     return;
                 }
                 if (chest.IsGlitched)
                 {
-                    title = MenuText("Glitch Chest", "故障宝箱");
-                    summary = MenuText("Warps directly to a glitched chamber with a double Beholster boss fight.", "开启后直接传送至隐藏故障层，同时面对双倍眼魔 Boss。");
+                    title = view.Text("Glitch Chest", "故障宝箱");
+                    summary = view.Text("Warps directly to a glitched chamber with a double Beholster boss fight.", "开启后直接传送至隐藏故障层，同时面对双倍眼魔 Boss。");
                     return;
                 }
                 if (normalized.Contains("synergy"))
                 {
-                    title = MenuText("Synergy Chest", "协同宝箱");
-                    summary = MenuText("High chance to drop an item that synergizes with your current gear.", "有较高概率开出与当前持有装备触发协同的道具。");
+                    title = view.Text("Synergy Chest", "协同宝箱");
+                    summary = view.Text("High chance to drop an item that synergizes with your current gear.", "有较高概率开出与当前持有装备触发协同的道具。");
                     return;
                 }
                 if (chest.ChestIdentifier == Chest.SpecialChestIdentifier.RAT)
                 {
-                    title = MenuText("Rat Chest", "老鼠宝箱");
-                    summary = MenuText("Requires 1 Rat Key and guarantees an item from the Resourceful Rat set.", "需要花费 1 把老鼠钥匙开启，固定掉落老鼠专属套装装备。");
+                    title = view.Text("Rat Chest", "老鼠宝箱");
+                    summary = view.Text("Requires 1 Rat Key and guarantees an item from the Resourceful Rat set.", "需要花费 1 把老鼠钥匙开启，固定掉落老鼠专属套装装备。");
                     return;
                 }
                 if (chest.IsLockBroken)
                 {
-                    title = MenuText("Damaged-Lock Chest", "锁已损坏的宝箱");
-                    summary = MenuText("The lock is broken and keys cannot open it; destroy it for Junk or minor drops.", "锁芯已被破坏，无法再使用钥匙开启；只能破坏获取垃圾或低保掉落。");
+                    title = view.Text("Damaged-Lock Chest", "锁已损坏的宝箱");
+                    summary = view.Text("The lock is broken and keys cannot open it; destroy it for Junk or minor drops.", "锁芯已被破坏，无法再使用钥匙开启；只能破坏获取垃圾或低保掉落。");
                     return;
                 }
-                title = chest.IsLocked ? MenuText("Locked Chest", "上锁的宝箱") : MenuText("Chest", "宝箱");
+                title = chest.IsLocked ? view.Text("Locked Chest", "上锁的宝箱") : view.Text("Chest", "宝箱");
                 summary = chest.IsLocked
-                    ? MenuText("Costs 1 Key to open, or destroy it for Junk (watch out for Mimics).", "需要消耗 1 把钥匙开启；也可破坏宝箱获取垃圾/低保掉落（注意辨别宝箱怪）。")
-                    : MenuText("Unlocked — interact to open for a gun or item.", "已解锁，直接交互即可开启获取装备或武器。");
+                    ? view.Text("Costs 1 Key to open, or destroy it for Junk (watch out for Mimics).", "需要消耗 1 把钥匙开启；也可破坏宝箱获取垃圾/低保掉落（注意辨别宝箱怪）。")
+                    : view.Text("Unlocked — interact to open for a gun or item.", "已解锁，直接交互即可开启获取装备或武器。");
                 return;
             }
             if (mb is AdvancedShrineController || mb is ShrineController
                 || mb is BeholsterShrineController || mb is ChallengeShrineController
                 || mb is FoyerAlternateGunShrineController)
             {
-                string shrineKey = ShrineKeyForKind(ShrineRules.Classify(ShrineMarkersOf(mb)));
+                string shrineKey = ShrineKeyForKind(view.ShrineKindOf(mb));
                 if (!string.IsNullOrEmpty(shrineKey))
                 {
-                    FillKnownInteractable(shrineKey, out title, out category, out summary);
+                    FillKnownInteractable(view, shrineKey, out title, out category, out summary);
                     if (!string.IsNullOrEmpty(title)) return;
                 }
             }
@@ -352,7 +361,7 @@ namespace EtgMultiplayer
                 if (key == "shrine_simple") continue;
                 if (normalized.Contains(key.Replace("_", "")))
                 {
-                    FillKnownInteractableEntry(KnownInteractableInfos[i], out title, out category, out summary);
+                    FillKnownInteractableEntry(view, KnownInteractableInfos[i], out title, out category, out summary);
                     return;
                 }
             }
@@ -361,21 +370,21 @@ namespace EtgMultiplayer
             if (shop != null && (mb is TalkDoerLite || mb is TalkDoer || mb is BaseShopController))
             {
                 string shopNpcId = ResolveShopNpcWikiId(shop);
-                if (!string.IsNullOrEmpty(shopNpcId) && FillNpcWikiById(shopNpcId, out title, out category, out summary))
+                if (!string.IsNullOrEmpty(shopNpcId) && FillNpcWikiById(view, shopNpcId, out title, out category, out summary))
                     return;
             }
             NpcWikiEntry wikiByName = NpcWikiCatalog.FindByRawName(rawName);
             if (wikiByName != null)
             {
-                FillNpcWikiEntry(wikiByName, out title, out category, out summary);
+                FillNpcWikiEntry(view, wikiByName, out title, out category, out summary);
                 return;
             }
             if (mb is AdvancedShrineController || mb is ShrineController
                 || mb is BeholsterShrineController || mb is ChallengeShrineController)
             {
-                title = CleanInteractableName(rawName, MenuText("Mysterious Shrine", "神秘祭坛"));
-                category = MenuText("Shrine", "祭坛");
-                summary = MenuText("Interact to pray for this shrine's blessing, sacrifice, or curse effect.", "交互可向祭坛祈祷，触发对应的增益、献祭或诅咒效果。");
+                title = CleanInteractableName(rawName, view.Text("Mysterious Shrine", "神秘祭坛"));
+                category = view.Text("Shrine", "祭坛");
+                summary = view.Text("Interact to pray for this shrine's blessing, sacrifice, or curse effect.", "交互可向祭坛祈祷，触发对应的增益、献祭或诅咒效果。");
                 return;
             }
             if (mb is TalkDoerLite || mb is TalkDoer)
@@ -386,13 +395,13 @@ namespace EtgMultiplayer
                     NpcWikiEntry parentWiki = NpcWikiCatalog.FindByRawName(mb.transform.parent.name);
                     if (parentWiki != null)
                     {
-                        FillNpcWikiEntry(parentWiki, out title, out category, out summary);
+                        FillNpcWikiEntry(view, parentWiki, out title, out category, out summary);
                         return;
                     }
                 }
-                title = CleanInteractableName(rawName, MenuText("Dungeon NPC", "地牢 NPC"));
+                title = CleanInteractableName(rawName, view.Text("Dungeon NPC", "地牢 NPC"));
                 category = "NPC";
-                summary = MenuText("Interact to speak, trade, or start a quest or special event.", "靠近按交互键与其对话，可触发交易、任务或特殊事件。");
+                summary = view.Text("Interact to speak, trade, or start a quest or special event.", "靠近按交互键与其对话，可触发交易、任务或特殊事件。");
             }
         }
 
@@ -415,7 +424,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private static bool FillNpcWikiById(string id, out string title, out string category, out string summary)
+        private static bool FillNpcWikiById(IView view, string id, out string title, out string category, out string summary)
         {
             NpcWikiEntry entry = NpcWikiCatalog.FindById(id);
             if (entry == null)
@@ -425,35 +434,35 @@ namespace EtgMultiplayer
                 summary = "";
                 return false;
             }
-            FillNpcWikiEntry(entry, out title, out category, out summary);
+            FillNpcWikiEntry(view, entry, out title, out category, out summary);
             return true;
         }
 
-        private static void FillNpcWikiEntry(NpcWikiEntry entry,
+        private static void FillNpcWikiEntry(IView view, NpcWikiEntry entry,
             out string title, out string category, out string summary)
         {
-            bool english = !UiLanguageIsChinese();
+            bool english = !view.IsChinese;
             title = english && !string.IsNullOrEmpty(entry.titleEn) ? entry.titleEn : entry.title;
             category = english && !string.IsNullOrEmpty(entry.categoryEn) ? entry.categoryEn : entry.category;
             summary = english && !string.IsNullOrEmpty(entry.summaryEn) ? entry.summaryEn : entry.summary;
         }
 
-        private static void FillKnownInteractableEntry(InteractableInfoEntry entry,
+        private static void FillKnownInteractableEntry(IView view, InteractableInfoEntry entry,
             out string title, out string category, out string summary)
         {
-            bool english = !UiLanguageIsChinese();
+            bool english = !view.IsChinese;
             title = english && !string.IsNullOrEmpty(entry.titleEn) ? entry.titleEn : entry.title;
             category = english && !string.IsNullOrEmpty(entry.categoryEn) ? entry.categoryEn : entry.category;
             summary = english && !string.IsNullOrEmpty(entry.summaryEn) ? entry.summaryEn : entry.summary;
         }
 
-        private static void FillKnownInteractable(string key, out string title, out string category, out string summary)
+        private static void FillKnownInteractable(IView view, string key, out string title, out string category, out string summary)
         {
             for (int i = 0; i < KnownInteractableInfos.Length; i++)
             {
                 if (KnownInteractableInfos[i].key == key)
                 {
-                    FillKnownInteractableEntry(KnownInteractableInfos[i], out title, out category, out summary);
+                    FillKnownInteractableEntry(view, KnownInteractableInfos[i], out title, out category, out summary);
                     return;
                 }
             }

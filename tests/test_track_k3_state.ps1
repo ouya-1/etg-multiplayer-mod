@@ -88,6 +88,42 @@ function Get-PreP2View([string]$rootDir, [string]$path, [string]$live) {
     }
     $lines -join "`n"
 }
+# W10-06: undo only the clock's reviewed presentation boundary for the historical
+# K3 comparison. The runtime projection still uses the live cache declarations.
+function Get-K3ClockProjection([string]$source) {
+    $hostView = Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerModPresentationUi.cs')))
+    $ports = @(Fields $hostView)
+    $flag = @($ports.Where({$_.Name -ceq 'suppressSystemClock'}))
+    $clock = @($ports.Where({$_.Name -ceq 'hudClock'}))
+    if ($flag.Count -ne 1 -or $flag[0].Field.ToString() -cne 'internal bool suppressSystemClock;' -or
+        $clock.Count -ne 1 -or $clock[0].Field.ToString() -cne 'private readonly HudClock hudClock = new HudClock();') { throw 'W10-06 clock ownership' }
+    foreach ($entry in 'DrawSystemClock','DrawSystemClockAboveSeqPast') {
+        $target = if ($entry -ceq 'DrawSystemClock') { 'Draw' } else { 'DrawAboveSeqPast' }
+        $expected = "privatevoid$entry(){hudClock.$target(seqPastOverlayPhase!=SeqPastOverlayPhase.Hidden,suppressSystemClock,sessionStarted,hosting,versionBadgeTailState);}"
+        if (((Member $hostView $entry) -replace '\s+','') -cne $expected) { throw "W10-06 adapter $entry" }
+    }
+    $changes=[ordered]@{
+        'internal sealed class HudClock'='public partial class EtgMultiplayerPlugin'
+        'private GUIStyle systemClockStyle;'=($flag[0].Field.ToString()+[char]10+'        private GUIStyle systemClockStyle;')
+        'internal void Draw(bool overlayVisible, bool suppressSystemClock, bool sessionStarted, bool hosting, VersionBadge versionBadgeTailState)'='private void DrawSystemClock()'
+        'if (overlayVisible &&'='if (seqPastOverlayPhase != SeqPastOverlayPhase.Hidden &&'
+        'DrawSystemClockAt(DateTimeOffset.Now, sessionStarted, hosting, versionBadgeTailState);'='DrawSystemClockAt(DateTimeOffset.Now);'
+        'internal void DrawAboveSeqPast(bool overlayVisible, bool suppressSystemClock, bool sessionStarted, bool hosting, VersionBadge versionBadgeTailState)'='private void DrawSystemClockAboveSeqPast()'
+        'try { Draw(overlayVisible, suppressSystemClock, sessionStarted, hosting, versionBadgeTailState); }'='try { DrawSystemClock(); }'
+        'private void DrawSystemClockAt(DateTimeOffset now, bool sessionStarted, bool hosting, VersionBadge versionBadgeTailState)'='private void DrawSystemClockAt(DateTimeOffset now)'
+        # K3 predates the shared #389 geometry and per-plugin VersionBadge.
+        ('Rect bounds = new Rect(Screen.width - HudCornerGeometry.HudClockLeftInset,'+[char]10+
+            '                    HudCornerGeometry.HudClockTop + versionBadgeTailState.hudCornerShift,'+[char]10+
+            '                    HudCornerGeometry.HudClockWidth, HudCornerGeometry.HudClockHeight);')=
+            ('Rect bounds = new Rect(Screen.width - HudClockLeftInset, HudClockTop + hudCornerShift,'+[char]10+'                    HudClockWidth, HudClockHeight);')
+    }
+    foreach ($site in $changes.Keys) {
+        $at=$source.IndexOf($site,[StringComparison]::Ordinal)
+        if ($at -lt 0 -or $at -ne $source.LastIndexOf($site,[StringComparison]::Ordinal)) { throw "W10-06 clock site: $site" }
+        $source=$source.Replace($site,$changes[$site])
+    }
+    return $source
+}
 $parts = @()
 $checks = @()
 $before = $after = $current = $moved = $owners = 0
@@ -96,6 +132,7 @@ foreach ($name in $spec.Keys) {
     $oldText = (git --no-pager -C $root show "${base}:$file") -join [char]10
     if ($LASTEXITCODE) { throw "Missing baseline $file" }
     $text = [IO.File]::ReadAllText((Resolve-CurrentSource "EtgMultiplayer$name.cs")).ReplaceLineEndings([string][char]10)
+    if ($name -ceq 'Clock') { $text = Get-K3ClockProjection $text }
     $old = Plugin $oldText
     $live = Plugin $text
     $liveFields = @(Fields $live)
@@ -227,7 +264,9 @@ foreach ($name in $spec.Keys) {
         }
     }
     $before += $a.Count; $after += $b.Count; $moved += $items.Count; $owners++
-    Write-Host "$name $($a.Count) -> $($b.Count) (live physical $($liveFields.Count))"
+    if ($name -ceq 'Clock') {
+        Write-Host "Clock $($a.Count) -> $($b.Count) (historical K3 projection; live clock file: no plugin, presentation: flag + holder)"
+    } else { Write-Host "$name $($a.Count) -> $($b.Count) (live physical $($liveFields.Count))" }
 }
 if ($before -ne 191 -or $after -ne 140 -or $moved -ne 62 -or $owners -ne 11) { throw 'K3 totals' }
 if ($current -ne 139) { throw 'K3 + C2 totals' }

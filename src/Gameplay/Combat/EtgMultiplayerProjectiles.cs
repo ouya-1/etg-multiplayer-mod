@@ -682,5 +682,46 @@ namespace EtgMultiplayer
             // 2026-10-27（长局卡顿）：客机弹丸反射身份记忆只摘已销毁的实例（见 PruneClientReflectionSeenProjects）。
             PruneClientReflectionSeenProjects();
         }
+
+        // The engine's pool is shared; replica bookkeeping belongs to this plugin instance.
+        private readonly ProjectilePooling projectilePooling = new ProjectilePooling();
+
+        internal void CapturePooledVisualBaseline(Projectile projectile) { projectilePooling.CapturePooledVisualBaseline(projectile); }
+        internal void RestorePooledVisualBaseline(Projectile projectile) { projectilePooling.RestorePooledVisualBaseline(projectile); }
+        internal void AddTrackedCollisionLayerIgnoreOverride(Projectile projectile, int mask) { projectilePooling.AddTrackedCollisionLayerIgnoreOverride(projectile, mask); }
+        internal void RestorePooledCollisionIgnoreDeltas(Projectile projectile) { projectilePooling.RestorePooledCollisionIgnoreDeltas(projectile); }
+        internal List<MonoBehaviour> BeginDisabledComponentTracking(Projectile projectile) { return projectilePooling.BeginDisabledComponentTracking(projectile); }
+        internal void ForgetReusedProjectileIdentity(Projectile projectile, uint newId) { projectilePooling.ForgetReusedProjectileIdentity(this, projectilesState, projectile, newId); }
+        internal bool TryReturnProjectileToPool(Projectile projectile) { return projectilePooling.TryReturnProjectileToPool(projectile); }
+
+        internal void RestoreReusedComponentState(Projectile projectile)
+        {
+            RetireClientReflectionExecution(projectile);
+            projectilePooling.RestoreReusedComponentState(projectilesState, visualOnlyReplicas, projectile);
+        }
+
+        internal void ForgetPooledProjectileState(Projectile projectile)
+        {
+            RetireClientReflectionExecution(projectile);
+            projectilePooling.ForgetPooledProjectileState(projectile);
+        }
+
+        internal void ClearPooledProjectileState()
+        {
+            foreach (ClientReflectionPending pending in clientReflectionPending)
+                if (pending.endpoint != null) pending.endpoint.Close();
+            clientReflectionPending.Clear();
+            projectilePooling.ClearPooledProjectileState();
+        }
+
+        internal void StopPooledProjectilePresentation(Projectile projectile) { StopRemoteProjectilePresentation(projectile, false, 0); }
+        internal void RetirePooledReflection(Projectile projectile) { RetireClientReflectionExecution(projectile); }
+        internal void RetirePooledPresentationIdentity(Projectile projectile, uint previous)
+        {
+            RetireMineFlayerTrail(previous);
+            ForgetMeduziProjectileVisual(previous);
+            RememberClientReflectionProjection(projectile, previous);
+        }
+        // End projectile pooling adapter.
     }
 }

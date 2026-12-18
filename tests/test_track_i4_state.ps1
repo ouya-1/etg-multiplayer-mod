@@ -131,7 +131,8 @@ for($i=0;$i -lt $names.Count;$i++){
         $current=[IO.File]::ReadAllText((Get-TestInputPlainItem $found[0].FullName).FullName)
     }
     if(!$Historical -and $name -ceq 'DropInfoText'){
-        $current=ConvertFrom-W705DropInfo $current
+        . (Join-Path $PSScriptRoot 'test_t3_p3_w10_09.ps1') -HelpersOnly
+        $current=ConvertFrom-W705DropInfo ((Get-W1009Parts $repo).Old)
     }
     if(!$Historical -and $name -ceq 'PickupHighlight'){
         'Q2: reverse-projecting PickupHighlight for historical I4+P1 totals'

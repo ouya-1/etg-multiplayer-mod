@@ -76,14 +76,17 @@ public static class CrateW1107Audit {
         var slot=Slot(env,"emergencyCrateSendGate");
         Check(Flat(slot)=="privatereadonly"+Core+"emergencyCrateSendGate=new"+Core+"();","gate must belong to one plugin instance");
         var stmts=Method(mastery,"ClearMasteryAndHiddenFloorState").Body.Statements;
-        var mid=stmts.Single(s=>Flat(s)=="ClearMasteryEmergencyCrate();");
+        var mid=stmts.Single(s=>Flat(s)=="MasteryWorldReset.ClearMasteryEmergencyCrate(this);");
         int idx=stmts.IndexOf(mid);
         Check(idx>0 && idx+1<stmts.Count && Flat(stmts[idx-1])=="ClearMasteryStatusState();" &&
             Flat(stmts[idx+1])=="ClearMasteryStatusEnemyState();","mastery reset order changed");
+        var adapters=mastery.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Where(m=>m.ExplicitInterfaceSpecifier!=null && m.ExplicitInterfaceSpecifier.Name.ToString()=="IMasteryWorldResetPort")
+            .Select(m=>m.Identifier.ValueText=="ResetEmergencyCrateGate" ? m.ToString() : "void IMasteryWorldResetPort."+m.Identifier.Text+"() { throw new System.NotSupportedException(); }");
         var members=new SyntaxNode[]{core,slot,Slot(env,"EmergencyCrateTrapSentinelId"),Slot(env,"SupplyDropTrapAction"),
-            Method(combat,"IsFinite"),Method(env,"ClientSpawnEmergencyCratePrefix"),Method(reset,"ClearMasteryEmergencyCrate")};
+            Method(combat,"IsFinite"),Method(env,"ClientSpawnEmergencyCratePrefix")};
         Console.WriteLine("Roslyn: src={0}, external refs/direct writes/ref-out=0/0/0, mutable escapes=0; negative controls=4/4",files);
-        return fixture.Replace("/*PRODUCT*/",string.Join("\n",members.Select(m=>m.ToString())))
+        return fixture.Replace("/*WORLD*/",reset.ToString()).Replace("/*PRODUCT*/",string.Join("\n",members.Select(m=>m.ToString()).Concat(adapters)))
             .Replace("/*RESET TRIPLET*/",string.Join("\n",stmts.Skip(idx-1).Take(3).Select(s=>s.ToString())));
     }
 }
@@ -92,7 +95,9 @@ public static class CrateW1107Audit {
 $fixture = @'
 using System;
 using System.Reflection;
-public class EtgMultiplayerPlugin {
+using EtgMultiplayer;
+/*WORLD*/
+public class EtgMultiplayerPlugin : IMasteryWorldResetPort {
     /*PRODUCT*/
     struct IntVector2 { public int x,y; }
     enum VectorConversions { Floor }

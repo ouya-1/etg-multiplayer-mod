@@ -189,6 +189,22 @@ try {
         $body.Add((Member $journalFile 'internal sealed class NpcTradeJournalManager'))
     }
     $body.Add('public partial class EtgMultiplayerPlugin {')
+    # The historical delivery source was a plugin partial. Its replacement compiles whole;
+    # take the private-type adapters and optional-hook declarations from the same revision.
+    if ((Read-Product 'EtgMultiplayerNpcRewardDelivery.cs').Contains('internal sealed class NpcRewardDeliveryCore<')) {
+        $tradeDelivery = 'EtgMultiplayerNpcTradeDelivery.cs'
+        foreach ($signature in 'private sealed class NpcRewardDelivery :', 'private bool TryGetNpcDeliveryOrigin(',
+            'partial void HandleNpcRewardGrounded(', 'partial void QueueNpcRewardDelivery(', 'partial void NpcRewardPickupGate(',
+            'partial void TickNpcRewardDelivery(', 'partial void CommitNpcRewardPickup(', 'partial void ResetNpcRewardDelivery(') {
+            $body.Add((Member $tradeDelivery $signature))
+        }
+        foreach ($signature in 'private readonly NpcRewardDeliveryCore<', 'private static readonly System.Reflection.FieldInfo NpcMuncherGunsTossed') {
+            $body.Add((Member $tradeDelivery $signature -Field))
+        }
+        foreach ($signature in 'partial void HandleAuthorizedNpcGrounded(', 'partial void RouteAuthorizedNpcReward(', 'partial void AuthorizedNpcRewardGate(') {
+            $body.Add((Member 'EtgMultiplayerNpcRewardReceipt.cs' $signature -Field))
+        }
+    }
     if ($managedJournal -and !$topJournal) { $body.Add((Member $journalFile 'private sealed class NpcTradeJournalManager')) }
     if ($mapReceipts) {
         $body.Add('private CompatPickupWireMap pickupWireMap = CompatPickupWireMap.Build(PickupObjectDatabase.RewardSlots(), new CompatPickupCatalog());')

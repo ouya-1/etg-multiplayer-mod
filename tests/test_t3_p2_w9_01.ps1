@@ -20,6 +20,7 @@ public static class W901Audit {
     static readonly Dictionary<string,MethodDeclarationSyntax> methods=new Dictionary<string,MethodDeclarationSyntax>();
     static readonly HashSet<string> fields=new HashSet<string>(), facades=new HashSet<string>();
     public static readonly List<string> Parts=new List<string>();
+    public static string CoreText;
     static int owners,cores;
     static string Flat(SyntaxNode n){return string.Concat(n.DescendantTokens().Select(t=>t.Text));}
     static void Need(bool ok,string message){if(!ok)throw new Exception(message);}
@@ -30,8 +31,9 @@ public static class W901Audit {
         foreach(var c in root.DescendantNodes().OfType<TypeDeclarationSyntax>()) {
             string type=c.Identifier.ValueText; bool own=type==Core && f==CoreFile;
             if(type==Core){
-                Need(own && c.Parent is ClassDeclarationSyntax && ((ClassDeclarationSyntax)c.Parent).Identifier.ValueText==Plugin,"wrong owner");
-                cores++;Parts.Add(c.ToString());
+                var ns=c.Parent as NamespaceDeclarationSyntax;
+                Need(own && ns!=null && ns.Name.ToString()=="EtgMultiplayer" && ns.Parent is CompilationUnitSyntax && c is ClassDeclarationSyntax && c.Modifiers.ToString()=="internal sealed","wrong owner");
+                cores++;CoreText=c.ToString();
                 foreach(var m in c.Members.OfType<MethodDeclarationSyntax>()) {
                     Need(new[]{"void","bool","uint"}.Contains(m.ReturnType.ToString()) && !m.ParameterList.Parameters.Any(p=>p.Modifiers.Any()),"mutable/byref command");
                     if(m.Identifier.ValueText=="RecordRevival" || m.Identifier.ValueText=="ResetSessionCounters")methods.Add(m.Identifier.ValueText,m);
@@ -108,12 +110,17 @@ $model = @'
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using EtgMultiplayerPlugin = W901Model;
+using CombatReplicationProgressCore = W901Projection.CombatReplicationProgressCore;
+namespace W901Projection {
+__CORE__
+}
 public class W901Model {
 __PARTS__
 __GET__
 __TICK__
 void ResetSlice(){__RESET__}
-class PendingEnemyHit {}
+internal sealed class PendingEnemyHit {}
 class PlayerRunStats {public Guid participantId;public int slot;public bool departed;public byte character=255;}
 class Peer {public bool hasIdentity; public byte charIdentity;}
 class Player {public int characterIdentity;}
@@ -167,7 +174,7 @@ public static int Run(){
 }
 }
 '@
-$model=$model.Replace('__PARTS__',$parts).Replace('__GET__',$get).Replace('__TICK__',$tick).Replace('__RESET__',$reset)
+$model=$model.Replace('__CORE__',[W901Audit]::CoreText).Replace('__PARTS__',$parts).Replace('__GET__',$get).Replace('__TICK__',$tick).Replace('__RESET__',$reset)
 Add-Type -TypeDefinition $model -CompilerOptions '/langversion:5','/checked+','/nowarn:0649'
 $checks=[W901Model]::Run()
 Write-Host "PASS T3-P2-W9-01 srcFiles=$($files.Count) privateFields=3 ownerInstancesPerPlugin=1 getterFacades=2 externalWrites=0 refOut=0 mutableReturns=0 negatives=$negative/5 runtimeChecks=$checks CSharp=5 inMemory=true"

@@ -362,7 +362,7 @@ namespace EtgMultiplayer {
     readonly Dictionary<int,CoopLife> coopLives=new Dictionary<int,CoopLife>();
     class PlayerRunStats {public int revives,revision;}
     readonly PlayerRunStats[] stats={new PlayerRunStats(),new PlayerRunStats(),new PlayerRunStats(),new PlayerRunStats()};
-    internal struct HitTicket {} class PendingEnemyHit {}
+    internal struct HitTicket {} internal sealed class PendingEnemyHit {}
     readonly CombatHitScopeCore combatHitScope=new CombatHitScopeCore();
     readonly CombatReplicationProgressCore combatProgress=new CombatReplicationProgressCore();
     int broadcasts;

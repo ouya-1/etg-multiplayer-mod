@@ -29,23 +29,30 @@ namespace EtgMultiplayer
         public void Remove(int id) { enemyStates.Remove(id); }
         public void Queue() { TickCannonbalrogSmokeCaptures(); }
         public void Clear() { ClearCannonbalrogSmokeCaptures(); }
-        public Coroutine Routine { get { return cannonbalrogSmokeRoutine; } }
-        public int Captures { get { return cannonbalrogSmokeCaptures.Count; } }
-        public int Errors { get { return cannonbalrogSmokeCaptureErrors; } }
+        // Test-only fault injection; the sender never receives the writable map.
+        private Dictionary<int, CannonbalrogSmokeCaptureService.CannonbalrogSmokeCapture> FixtureCaptures
+        {
+            get { return SmokeField<Dictionary<int, CannonbalrogSmokeCaptureService.CannonbalrogSmokeCapture>>(SmokeCaptureService, "cannonbalrogSmokeCaptures"); }
+        }
+        public Coroutine Routine { get { return SmokeField<Coroutine>(SmokeCaptureService, "cannonbalrogSmokeRoutine"); } }
+        public int Captures { get { return SmokeCaptureService.Count; } }
+        public int Errors { get { return SmokeField<int>(SmokeCaptureService, "cannonbalrogSmokeCaptureErrors"); } }
         public CannonbalrogSmokeCodec.Frame Latest(int id)
         {
-            CannonbalrogSmokeCapture capture;
-            return cannonbalrogSmokeCaptures.TryGetValue(id, out capture) ? capture.frame : null;
+            CannonbalrogSmokeCaptureService.CannonbalrogSmokeCapture capture;
+            return FixtureCaptures.TryGetValue(id, out capture) ? capture.frame : null;
         }
         public bool Released(int id)
         {
-            CannonbalrogSmokeCapture capture;
-            return cannonbalrogSmokeCaptures.TryGetValue(id, out capture)
+            CannonbalrogSmokeCaptureService.CannonbalrogSmokeCapture capture;
+            return FixtureCaptures.TryGetValue(id, out capture)
                 && capture.closed && capture.sampler == null && ReferenceEquals(capture.actor, null);
         }
         public void Sequence(int id, uint value)
-        { if (cannonbalrogSmokeCaptures.ContainsKey(id)) cannonbalrogSmokeCaptures[id].sequence = value; }
-        public IEnumerator OldContinuation() { return ObserveCannonbalrogSmoke(cannonbalrogSmokeGeneration); }
+        { if (FixtureCaptures.ContainsKey(id)) FixtureCaptures[id].sequence = value; }
+        public IEnumerator OldContinuation() { return (IEnumerator)typeof(CannonbalrogSmokeCaptureService)
+            .GetMethod("ObserveCannonbalrogSmoke", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+            .Invoke(SmokeCaptureService, new object[] { this, SmokeField<object>(SmokeCaptureService, "cannonbalrogSmokeGeneration") }); }
     }
 }
 

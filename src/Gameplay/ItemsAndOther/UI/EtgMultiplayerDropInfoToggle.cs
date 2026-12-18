@@ -61,8 +61,27 @@ using UnityEngine;
 //     已经够用且行为可预测。
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal enum DropInfoLabel
     {
+        TypeLabel, TypeGun, TypeActive, TypePassive, TypePickup, Summary, Description,
+        Estimated, Damage, Explosion, PerSecond, Magazine, ReserveAmmo, Reload, FireInterval,
+        Burst, BurstInterval, Charge, ProjectileSpeed, Range, Knockback, Spread, Modules,
+        Infinite, Price, Sale, Unsellable, Uses, RoomCooldown, TimeCooldown, DamageCooldown, Scroll,
+        GunSummary, Synergy, SynergyAny, SynergyMore, SynergyActive,
+    }
+
+    internal sealed class DropInfoToggleBinding
+    {
+        private readonly EtgMultiplayerPlugin owner;
+        internal DropInfoToggleBinding(EtgMultiplayerPlugin owner) { this.owner = owner; }
+        internal struct OwnerText
+        {
+            internal readonly string ownerMine;
+            internal OwnerText(string value) { ownerMine = value; }
+        }
+        internal OwnerText CurrentOwnerText() { return new OwnerText(DropInfoTextCurrent().ownerMine); }
+        internal static OwnerText BuiltinOwnerText() { return new OwnerText(DropInfoTextBuiltin().ownerMine); }
+
         private const string DropInfoTextDirectoryName = "EtgMultiplayerDropInfo";
         private const string DropInfoTextFileName = "dropinfo.json";
         private const int DropInfoTextMaxBytes = 64 * 1024;
@@ -123,7 +142,7 @@ namespace EtgMultiplayer
         private static DropInfoTextDocument dropInfoTextBuiltin;
         private static DropInfoTextDocument dropInfoTextBuiltinEn;
 
-        private static bool DropInfoIsEnglish()
+        internal static bool DropInfoIsEnglish()
         {
             return AppDomain.CurrentDomain.GetData("ETGM_UI_EN") != null;
         }
@@ -204,7 +223,7 @@ namespace EtgMultiplayer
         }
 
         // 主 tick 每帧一次，内部 1Hz 节流；**只有戳变了才付 IO**。
-        private void TickDropInfoText()
+        internal void TickDropInfoText()
         {
             float now = Time.unscaledTime;
             bool english = DropInfoIsEnglish();
@@ -386,7 +405,7 @@ namespace EtgMultiplayer
         {
             if (dropInfoTextLocalState.dropInfoTextLogs >= DropInfoTextLogCap) return;
             dropInfoTextLocalState.dropInfoTextLogs++;
-            LogBoth("DROP-INFO-TEXT " + message);
+            owner.DropInfoLog("DROP-INFO-TEXT " + message);
         }
 
         // ============================ 取值 ============================
@@ -396,7 +415,7 @@ namespace EtgMultiplayer
             return dropInfoTextActive != null ? dropInfoTextActive : DropInfoTextBuiltin();
         }
 
-        private static string DropInfoTextOr(string custom, string fallback)
+        internal static string DropInfoTextOr(string custom, string fallback)
         {
             return DropInfoText.TextOr(custom, fallback);
         }
@@ -425,7 +444,7 @@ namespace EtgMultiplayer
 
         internal string DropInfoTextCycleHint()
         {
-            KeyCode key = PickupCycleKey;
+            KeyCode key = owner.DropInfoCycleKey;
             if (dropInfoTextLocalState.dropInfoTextCycleHintText == null || key != dropInfoTextLocalState.dropInfoTextCycleHintKey)
             {
                 string hint = DropInfoTextOr(DropInfoTextCurrent().cycleHint, DropInfoTextBuiltin().cycleHint);
@@ -526,16 +545,9 @@ namespace EtgMultiplayer
         internal long DropInfoTextFailures { get { return dropInfoTextFailures; } }
         internal int DropInfoTextGeneration { get { return dropInfoTextLocalState.dropInfoTextGeneration; } }
 
-        private enum DropInfoLabel
-        {
-            TypeLabel, TypeGun, TypeActive, TypePassive, TypePickup, Summary, Description,
-            Estimated, Damage, Explosion, PerSecond, Magazine, ReserveAmmo, Reload, FireInterval,
-            Burst, BurstInterval, Charge, ProjectileSpeed, Range, Knockback, Spread, Modules,
-            Infinite, Price, Sale, Unsellable, Uses, RoomCooldown, TimeCooldown, DamageCooldown, Scroll,
-            GunSummary, Synergy, SynergyAny, SynergyMore, SynergyActive,
-        }
 
-        private string DropInfoTextLabel(DropInfoLabel label)
+
+        internal string DropInfoTextLabel(DropInfoLabel label)
         {
             return DropInfoText.Label(DropInfoTextCurrent().labels, (int)label, DropInfoTextBuiltin().labels);
         }
@@ -598,7 +610,7 @@ namespace EtgMultiplayer
             return DropInfoTextTableValue(dropInfoTextLocalState.dropInfoTextCurrencyText, currency.ToString(), currency.ToString());
         }
 
-        // Toggle binding and drawing stay on the plugin.
+        // Toggle state and drawing belong to this instance.
         private sealed class DropInfoToggleState
         {
             internal float dropInfoToggleNoticeUntil;
@@ -608,40 +620,40 @@ namespace EtgMultiplayer
 
         private readonly DropInfoToggleState dropInfoToggleState = new DropInfoToggleState();
 
-        private bool DropInfoEnabled
+        internal bool DropInfoEnabled
         {
-            get { return cfgDropInfoEnabled == null || cfgDropInfoEnabled.Value; }
+            get { return owner.DropInfoConfigEnabled; }
         }
 
-        private KeyCode DropInfoToggleKey
+        internal KeyCode DropInfoToggleKey
         {
-            get { return cfgDropInfoToggleKey != null ? cfgDropInfoToggleKey.Value : KeyCode.F8; }
+            get { return owner.DropInfoConfigKey; }
         }
 
-        private string DropInfoHideHintText()
+        internal string DropInfoHideHintText()
         {
             KeyCode key = DropInfoToggleKey;
             if (key == KeyCode.None) return "";
             return DropInfoText.HideHint(DropInfoIsEnglish(), key.ToString());
         }
 
-        private void ToggleDropInfoPanelEnabled()
+        internal void ToggleDropInfoPanelEnabled()
         {
             SetDropInfoPanelEnabled(!DropInfoEnabled);
         }
 
-        private void SetDropInfoPanelEnabled(bool enabled)
+        internal void SetDropInfoPanelEnabled(bool enabled)
         {
-            if (cfgDropInfoEnabled != null) cfgDropInfoEnabled.Value = enabled;
-            try { Config.Save(); }
-            catch (Exception e) { LogBoth("保存左侧图鉴开关失败: " + e.Message); }
+            owner.DropInfoSetConfig(enabled);
+            try { owner.DropInfoSave(); }
+            catch (Exception e) { owner.DropInfoLog("保存左侧图鉴开关失败: " + e.Message); }
             KeyCode key = DropInfoToggleKey;
             dropInfoToggleState.dropInfoToggleNoticeText = DropInfoText.ToggleNotice(DropInfoIsEnglish(), enabled, key.ToString());
             dropInfoToggleState.dropInfoToggleNoticeUntil = Time.unscaledTime + 1.8f;
-            LogBoth("DROP-INFO toggle enabled=" + enabled);
+            owner.DropInfoLog("DROP-INFO toggle enabled=" + enabled);
         }
 
-        private void DrawDropInfoToggleNotice()
+        internal void DrawDropInfoToggleNotice()
         {
             if (string.IsNullOrEmpty(dropInfoToggleState.dropInfoToggleNoticeText) || Time.unscaledTime >= dropInfoToggleState.dropInfoToggleNoticeUntil) return;
             if (dropInfoToggleState.dropInfoToggleNoticeStyle == null)
@@ -651,7 +663,7 @@ namespace EtgMultiplayer
                 dropInfoToggleState.dropInfoToggleNoticeStyle.wordWrap = true;
                 dropInfoToggleState.dropInfoToggleNoticeStyle.normal.textColor = UiTheme.BrassBright;
             }
-            float scale = HudScale();
+            float scale = owner.DropInfoScale();
             dropInfoToggleState.dropInfoToggleNoticeStyle.fontSize = Mathf.Max(13, Mathf.RoundToInt(14f * scale));
             float width = Mathf.Min(420f * scale, Screen.width - 24f);
             float height = Mathf.Max(34f * scale, dropInfoToggleState.dropInfoToggleNoticeStyle.CalcHeight(new GUIContent(dropInfoToggleState.dropInfoToggleNoticeText), width) + 12f);

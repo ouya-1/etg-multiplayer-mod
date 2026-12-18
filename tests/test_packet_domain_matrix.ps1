@@ -217,7 +217,7 @@ $($members.Code)
 }
 "@
     $csc = Get-TestInputPlainItem (Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe')
-    $parent = Get-TestInputPlainItem (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+    $parent = Get-TestInputPlainItem (Split-Path -Parent $PSScriptRoot)
     $temp = Join-Path $parent.FullName ("etgm-b00-$PID-" + [Guid]::NewGuid().ToString('N'))
     $src = Join-Path $temp 'Adapter.cs'; $exe = Join-Path $temp 'Adapter.exe'
     $previous = $env:TEMP,$env:TMP
@@ -304,7 +304,7 @@ Write-Host "PASS PacketValidation Whole/Slice/Range/Shape -> $order; unique labe
 $section = $seen[0xC2].Section
 $wrapper = Get-TestMember -Index $current -Id 'M:EtgMultiplayer.EnemyHealthWire.Validate(System.Byte[],System.Byte)'
 $handler = PluginMethod HandleEnemyHealth
-if ((Tokens $section) -cne 'caseEnemyHealthWire.Message:valid=EnemyHealthWire.ValidateRange(data,offset,length,ProtocolRevision);returntrue;' -or
+if ((Tokens $section) -cne 'caseEnemyHealthWire.Message:valid=EnemyHealthWire.ValidateRange(data,offset,length,WireProtocol.Revision);returntrue;' -or
     (Tokens $wrapper.Node.Body) -cne '{returnValidateRange(data,0,data==null?0:data.Length,revision);}' -or
     (Tokens $handler.Node.Body.Statements[1]) -cne 'if(!EnemyHealthWire.Validate(data,ProtocolRevision))return;' -or
     !(Tokens $handler.Node.Body).Contains('EnemyHealthWire.ReadRecord(data,i,outrawId,outcurrent,outmax,outseq)')) {

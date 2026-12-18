@@ -55,10 +55,10 @@ $cores = @(
     CoreSlice FoyerTeamEntryStateCore FoyerTeamEntryStateCore
     CoreSlice SessionFloorFollowStateCore SessionFloorFollowStateCore 'localSessionLeftNatively startLoadTimer LeftNatively StartPending StartDelay FollowDelay SilenceNativeLeave ReleaseNativeLeave WaitForStart ScheduleHostStart TickStartDelay ScheduleFollowRetry TickLegacyFollowDelay CancelPendingLoads'
     CoreSlice WireSessionAdmissionIdentityCore WireSessionAdmissionIdentityCore 'wireSessionId WireSessionId BeginHost Leave'
-    CoreSlice RunIdentityHelloStateCore RunIdentityHelloStateCore 'activeGameplayRun remainingHelloSeconds RunId RequestImmediateHello BindGameplayRun LeaveRun'
     CoreSlice ClientRecoveryProgressCore ClientRecoveryProgressCore 'clientRecoveryApplied clientRecoveryCompletedEpoch Retire'
 ) -join [Environment]::NewLine
 
+$helloCore = CoreSlice RunIdentityHelloStateCore RunIdentityHelloStateCore
 $hostSelector = CoreSlice HostTransportSelectionCore HostTransportSelectionCore 'activeTransportKind Kind SelectUdp' -NamespaceLevel
 $bindingRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Get-LifePath HostTransportSelectionCore))).GetRoot()
 $bindingPort = @($bindingRoot.Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'IHostTransportBinding' })
@@ -82,6 +82,7 @@ using TransportKind = Stage513.TransportKind;
 internal interface ITransport { }
 /* BINDING_PORT */
 /* HOST_SELECTOR */
+/* HELLO_CORE */
 
 internal sealed class MainMenuFoyerController {}
 internal sealed class dfButton {}
@@ -126,7 +127,7 @@ public sealed class Stage513 : IHostTransportBinding
     Guid wireSessionId { get { return wireAdmission.WireSessionId; } }
     Guid runId { get { return runIdentityHello.RunId; } }
     readonly Guid fixtureRunId = Guid.NewGuid();
-    Guid GameplayRunId() { return fixtureRunId; }
+    internal Guid GameplayRunId() { return fixtureRunId; }
     Guid participantId = Guid.NewGuid();
     static class UnityEngine { public static class Mathf { public static float Max(float a, float b) { return Math.Max(a,b); } } }
     bool connectionFromBrowser { get { return networkMenuJoinView.FromBrowser; } }
@@ -610,7 +611,7 @@ public sealed class Stage513 : IHostTransportBinding
 '@
 $projected = $cores + [Environment]::NewLine + $product.Code + [Environment]::NewLine + $authority.Members
 $projected = (Get-LifeRecoveryGate) + [Environment]::NewLine + $projected
-$code = $fixture.Replace('/* BINDING_PORT */', $bindingPort[0].ToString()).Replace('/* HOST_SELECTOR */', $hostSelector).
+$code = $fixture.Replace('/* BINDING_PORT */', $bindingPort[0].ToString()).Replace('/* HOST_SELECTOR */', $hostSelector).Replace('/* HELLO_CORE */', $helloCore).
     Replace('/* BINDING_MEMBERS */', ($bindingMembers -join [Environment]::NewLine)).Replace('/* PRODUCT */', $projected) + [Environment]::NewLine + $authority.Core + [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath SteamNoticeCore))
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath ConnectionStateCore))
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath NetworkMenuJoinViewCore))

@@ -3,14 +3,14 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class PilotPastPlay
     {
         private const string RogueBeamFiringTag = "rogue-beam-firing";
         private SpeculativeRigidbody clientPilotBoundsBody;
         private IntVector2 clientPilotBoundsLowerLeft;
         private IntVector2 clientPilotBoundsUpperRight;
 
-        private static void StampRogueBeamDamageFlag(Renderer renderer, string identity, PastSceneWire.Frame frame)
+        internal static void StampRogueBeamDamageFlag(Renderer renderer, string identity, PastSceneWire.Frame frame)
         {
             if (renderer == null || frame == null || identity == null
                 || !identity.StartsWith("rogue-beam/", StringComparison.Ordinal)) return;
@@ -19,9 +19,9 @@ namespace EtgMultiplayer
                 frame.Text = RogueBeamFiringTag;
         }
 
-        private void TickClientPilotPastPlay()
+        internal void TickClientPilotPastPlay(EtgMultiplayerPlugin owner)
         {
-            if (!sessionStarted || !IsClient || !pastSceneActive || !pastSceneIsPilot || !GameManager.HasInstance)
+            if (!owner.ClientPilotPlayActive || !GameManager.HasInstance)
             {
                 ClearClientPilotPastPlay();
                 return;
@@ -29,9 +29,9 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             PlayerController player = gm.PrimaryPlayer;
             CameraController cam = gm.MainCameraController;
-            bool activeCombat = !gm.IsLoadingLevel && !pastSceneLocked && cam != null && cam.ManualControl
+            bool activeCombat = !gm.IsLoadingLevel && !owner.ClientPilotLocked && cam != null && cam.ManualControl
                 && player is PlayerSpaceshipController && player.specRigidbody != null
-                && player.healthHaver != null && player.healthHaver.IsAlive && !IsNetworkGhost(player);
+                && player.healthHaver != null && player.healthHaver.IsAlive && !EtgMultiplayerPlugin.IsClientPilotGhost(player);
             if (!activeCombat)
             {
                 ClearClientPilotPastPlay();
@@ -49,10 +49,10 @@ namespace EtgMultiplayer
                     clientPilotBoundsBody.MovementRestrictor,
                     new SpeculativeRigidbody.MovementRestrictorDelegate(ClientPilotCameraBoundsRestrictor));
             }
-            if (reconnectWait.Slot == 0) TickClientRogueBeamDamage(player);
+            if (owner.ClientPilotCheckBeams) TickClientRogueBeamDamage(owner, player);
         }
 
-        private void ClearClientPilotPastPlay()
+        internal void ClearClientPilotPastPlay()
         {
             if (clientPilotBoundsBody == null) return;
             clientPilotBoundsBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Remove(
@@ -78,9 +78,9 @@ namespace EtgMultiplayer
                 validLocation = false;
         }
 
-        private void TickClientRogueBeamDamage(PlayerController player)
+        private void TickClientRogueBeamDamage(EtgMultiplayerPlugin owner, PlayerController player)
         {
-            if (!CanClientBeHitByBeam(player)
+            if (!EtgMultiplayerPlugin.CanClientBeHitByBeam(player)
                 || player.specRigidbody == null || player.specRigidbody.HitboxPixelCollider == null) return;
             PixelCollider hitbox = player.specRigidbody.HitboxPixelCollider;
             Vector2 boxMin = hitbox.UnitBottomLeft;
@@ -91,7 +91,7 @@ namespace EtgMultiplayer
             Vector3 c2 = new Vector3(boxMax.x, boxMax.y, 0f);
             Vector3 c3 = new Vector3(boxMin.x, boxMax.y, 0f);
 
-            foreach (PastSceneVisual visual in pastSceneViews.Values)
+            foreach (PastSceneVisual visual in owner.ClientPilotVisuals)
             {
                 if (visual == null || !visual.IsAlive() || !visual.RogueBeamDamaging
                     || !visual.RendererEnabled || !BeamMeshOverlapsWorldBox(visual.CurrentMesh, visual.RootTransform, c0, c1, c2, c3))
@@ -100,12 +100,12 @@ namespace EtgMultiplayer
                 Vector2 dir = boxCenter - new Vector2(tf.position.x, tf.position.y);
                 if (dir.sqrMagnitude < 0.0001f) dir = Vector2.down;
                 else dir.Normalize();
-                ApplyClientBeamDamage(player, hitbox, dir, "H.M. Absolution", null);
+                EtgMultiplayerPlugin.ApplyClientBeamDamage(player, hitbox, dir, "H.M. Absolution", null);
                 return;
             }
         }
 
-        private static bool BeamMeshOverlapsWorldBox(Mesh mesh, Transform tf,
+        internal static bool BeamMeshOverlapsWorldBox(Mesh mesh, Transform tf,
             Vector3 c0, Vector3 c1, Vector3 c2, Vector3 c3)
         {
             if (mesh == null || tf == null || mesh.subMeshCount <= 0) return false;
@@ -227,7 +227,7 @@ namespace EtgMultiplayer
             return -90f + quantized;
         }
 
-        private static void ApplyGhostShipRotation(Peer p, tk2dBaseSprite shipSpr, bool isDodgeRolling)
+        internal static void ApplyGhostShipRotation(EtgMultiplayerPlugin.Peer p, tk2dBaseSprite shipSpr, bool isDodgeRolling)
         {
             if (isDodgeRolling || p == null || shipSpr == null || shipSpr.transform.parent == null
                 || shipSpr.transform.parent.name != "PlayerRotatePoint") return;

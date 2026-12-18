@@ -138,7 +138,7 @@ $cs+=@'
         readonly WireSessionAdmissionIdentityCore wireAdmission=new WireSessionAdmissionIdentityCore();
 
         readonly RunIdentityHelloStateCore runIdentityHello=new RunIdentityHelloStateCore();
-        Guid GameplayRunId(){throw new NotSupportedException();}
+        internal Guid GameplayRunId(){throw new NotSupportedException();}
         EtgMultiplayerPlugin(){wireAdmission.BeginHost(Guid.NewGuid());}
         long oldProtocolMismatchRejects, oldContentManifestRejections, oldWorldPacketsDroppedNoSession;
         const byte MsgSlotAssign=3;
