@@ -398,6 +398,7 @@ namespace EtgMultiplayer
         private float followLoadTimer { get { return sessionFloorFollow.FollowDelay; } }
 
         private static readonly IntPtr HWND_BOTTOM = (IntPtr)1;
+        private EtgDomainRouteBinding domainRoutes;
 
         private bool TryInstallStartupHook(string name, Action install)
         {
@@ -407,6 +408,8 @@ namespace EtgMultiplayer
 
         private void Awake()
         {
+            // Publish this instance's routes before any hook can reenter the plugin.
+            EtgDomainRouteBinding.BindOnce(ref domainRoutes, CreateSessionCleanupRoute(), this, this);
             Log = Logger;
             Instance = this;
             OpenFileLog();
@@ -1351,7 +1354,7 @@ namespace EtgMultiplayer
             ghostMark = ProfileGhostBegin(); TickCompanions(dt); ProfileGhostPart(GhostProfileCompanions, ghostMark);
             TickCompanionPetting();
             TickBabyDragun();
-            ghostMark = ProfileGhostBegin(); TickEnemySync(dt); ProfileGhostPart(GhostProfileEnemies, ghostMark);
+            ghostMark = ProfileGhostBegin(); domainRoutes.TickEnemy(dt); ProfileGhostPart(GhostProfileEnemies, ghostMark);
             ghostMark = ProfileGhostBegin(); TickEnemyStatus(dt); ProfileGhostPart(GhostProfileEnemyStatus, ghostMark);
             ghostMark = ProfileGhostBegin();
             TickStatusCrystals(dt);

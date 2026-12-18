@@ -152,7 +152,13 @@ namespace EtgMultiplayer
             }
             else if (type == MsgEnemySpawn)
             {
-                if (IsClient) HandleEnemySpawn(data);
+                if (IsClient)
+                {
+                    // Calls before Awake binds the domains still belong to this instance.
+                    EtgDomainRouteBinding routes = domainRoutes;
+                    if (routes == null) ((IEtgEnemyLifecycleRoute)this).SpawnEnemy(data);
+                    else routes.SpawnEnemy(data);
+                }
                 return true;
             }
             else if (type == ProjectileDescriptorWire.MsgEnemyTerminalDefinition)
