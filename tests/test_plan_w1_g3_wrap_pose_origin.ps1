@@ -1,23 +1,23 @@
 # PowerShell 7: compile the shipped codec and relay methods, without Unity or network access.
 $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot '../src'
-$protocol = Get-Content -Raw (Join-Path $src 'EtgMultiplayerProtocol.cs')
-$world = Get-Content -Raw (Join-Path $src 'EtgMultiplayerWorld.cs')
-$coop = Get-Content -Raw (Join-Path $src 'EtgMultiplayerCoopSignals.cs')
-$rage = Get-Content -Raw (Join-Path $src 'EtgMultiplayerPlayerRageFace.cs')
+$protocol = Get-Content -Raw (Join-Path $src 'Networking/EtgMultiplayerProtocol.cs')
+$world = Get-Content -Raw (Join-Path $src 'World/EtgMultiplayerWorld.cs')
+$coop = Get-Content -Raw (Join-Path $src 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerCoopSignals.cs')
+$rage = Get-Content -Raw (Join-Path $src 'Gameplay/ItemsAndOther/Items/EtgMultiplayerPlayerRageFace.cs')
 if (!$rage.Contains('pending.Packet = WrapPoseForOrigin(packet, (ushort)hostFloorCounter, origin.originBinding);')) {
     throw 'Retained RageFace must keep its owned envelope'
 }
 function MethodText($source, $name) {
-    $match = [regex]::Match($source, "(?ms)^        private [^`r`n]+ $name\(.*?^        \}")
+    $match = [regex]::Match($source, "(?ms)^        (?:private|internal static) [^`r`n]+ $name\(.*?^        \}")
     if (!$match.Success) { throw "Missing method: $name" }
-    $match.Value
+    $match.Value.Replace('internal static void Relay(', 'private static void Relay(')
 }
 $methods = @(
     MethodText $world WrapPoseForOrigin
     MethodText $world SendWrappedPoseForOrigin
     MethodText $world RelayWrappedPoseForOrigin
-    MethodText $coop RelayCoopSignal
+    MethodText $coop Relay
 ) -join [Environment]::NewLine
 $fixture = @'
     public sealed class PoseOriginTest
@@ -51,6 +51,17 @@ $fixture = @'
             return SendResult.Blocked;
         }
         private static void Check(bool ok) { if (!ok) throw new Exception("pose ownership check failed"); }
+        private struct Port
+        {
+            internal PoseOriginTest T;
+            internal int HostFloor { get { return T.hostFloorCounter; } }
+            internal uint Epoch { get { return T.sessionEpoch; } }
+            internal Guid SessionId { get { return T.wireSessionId; } }
+            internal Dictionary<PeerHandle,Peer>.ValueCollection Recipients { get { return T.peers.Values; } }
+            internal void Send(byte[] bytes,Peer recipient) { T.SendTo(bytes,recipient.handle); }
+        }
+        private static bool OnFloor(Port p,Peer peer) { return p.T.CoopSignalPeerOnFloor(peer); }
+        private void RelayCoopSignal(byte[] packet,uint binding) { Relay(new Port { T=this }, packet,binding); }
         METHODS
         public string Run()
         {
@@ -109,4 +120,3 @@ $fixture = @'
 $code = $protocol.Substring(0, $protocol.IndexOf('    public sealed class RemotePoseGate')) + $fixture.Replace('METHODS', $methods)
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5'
 [EtgMultiplayer.PoseOriginTest]::new().Run()
-

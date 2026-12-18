@@ -131,7 +131,7 @@ $before = $cases = $legacy = $null
 
 # Index only this projection's current inputs, not other in-flight domain files.
 $parts = 'Mod','Identity','Protocol','Combat','Clover','Spice','Currency','Pickups','PickupState',
-    'SellDelivery','SellPresentation','Environment','Sharing','ActiveEffects','NpcTradeNetwork',
+    'SellDelivery','SellPresentation','Environment','CurrencyClaims','ActiveEffects','NpcTradeNetwork',
     'Magnificence','PacketInput','PacketEconomy','PacketValidation'
 $inputs = $wireFiles + @('NpcTradeWire.cs','NpcTradeLedger.cs') + @($parts | ForEach-Object { "EtgMultiplayer$_.cs" })
 $paths = @{}

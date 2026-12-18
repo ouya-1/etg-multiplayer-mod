@@ -19,7 +19,8 @@ function Member($cls,$name) {
 }
 function Tokens($node) { ($node.DescendantTokens() | ForEach-Object Text) -join ' ' }
 $old = (Unit $before).Members[0].Members[0]
-$form = (Unit ([IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerEnemyForm.cs')))).Members[0].Members[0]
+$ownerNamespace = (Unit ([IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerEnemyReplicaLifecycle.cs')))).Members[0]
+$form = Member $ownerNamespace EtgMultiplayerPlugin
 $new = (Unit ([IO.File]::ReadAllText((Join-Path $root $path)))).Members[0]
 if ($new.Name.ToString() -cne 'EtgMultiplayer' -or $new.Members.Count -ne 1 -or $new.Members[0].Identifier.Text -cne 'KeybulletFadePresentation' -or $new.Members[0].Modifiers.ToString() -cne 'internal sealed') { throw 'Expected exactly one namespace presentation helper, no plugin partial' }
 $oldApply = Member $old ApplyKeybulletFade

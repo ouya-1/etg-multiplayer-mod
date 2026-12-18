@@ -44,9 +44,50 @@ namespace EtgMultiplayer
             public float bossDeathSavedZoom, bossDeathSavedCurrentZoom, bossDeathSavedFade;
             public float bossDeathAppliedZoom, bossDeathAppliedCurrentZoom, bossDeathAppliedFade;
             public Color bossDeathSavedColor, bossDeathAppliedColor;
+            public int ReplacedDragunBodiesSilenced { get; set; }
         }
 
         private readonly BossDeathViewState bossDeathViewState = new BossDeathViewState();
+
+        private static bool IsAdvancedDragunActor(AIActor actor) { return EnemyResourceResolver.IsAdvancedDragunActor(actor); }
+        internal static string OrbitalItemResourceIdentity(int itemId) { return EnemyResourceResolver.OrbitalItemResourceIdentity(itemId); }
+        private static string EnemyResourceIdentity(AIActor actor) { return EnemyResourceResolver.EnemyResourceIdentity(actor); }
+        private static void ClearEnemyResourcePrefabCache() { EnemyResourceResolver.Clear(); }
+        private static AIActor ResolveEnemyResourcePrefab(string identity) { return EnemyResourceResolver.Resolve(identity); }
+        private static AIActor FindLoadedEnemyRoomClearPrefab(string identity) { return EnemyResourceResolver.FindLoadedEnemyRoomClearPrefab(identity); }
+        private static AIActor FindEnemyDummyRealBody(AIActorDummy dummy) { return EnemyResourceResolver.FindEnemyDummyRealBody(dummy); }
+
+        internal static int MapEnemyOrbitalItemId(int id, bool toWire)
+        {
+            CompatPickupWireMap map = Instance == null ? null : Instance.pickupWireMap;
+            if (map == null) return -1;
+            return toWire ? map.ToWirePickupId(id) : map.FromWirePickupId(id);
+        }
+
+        // #93：原生 `ConvertToGold` 先 Spawn 高级体、再 `Object.Destroy` 旧体
+        // （`decompiled/DraGunController.cs:506,510`）；旧体不是战死。被替换掉的普通枪龙 id 必须走
+        // 既有的静默退役通道（`CompanionAdmission.DeathFlagsSilentRetire`，`EtgMultiplayerWorld.cs`
+        // 的移除 flags 构建），否则客机会把这条"无 descriptor 的移除"当成尸体去演一次死亡。
+        // 只在主机注册高级体的同一拍执行；判据只认 `DraGunController.isAdvanced == false`。
+        private void MarkReplacedDragunBodiesSilentRetired(AIActor advanced)
+        {
+            if (advanced == null || IsClient) return;
+            int marked = 0;
+            foreach (var entry in enemyStates)
+            {
+                AIActor other = entry.Value.actor;
+                if (other == null || other == advanced) continue;
+                DraGunController controller = other.GetComponent<DraGunController>();
+                if (controller == null || controller.isAdvanced) continue;
+                if (silentRetiredEnemyIds.Contains(entry.Key)) continue;
+                silentRetiredEnemyIds.Add(entry.Key);
+                bossDeathViewState.ReplacedDragunBodiesSilenced++;
+                marked++;
+            }
+            if (marked > 0)
+                LogBoth("BP93-GOLD: replaced dragun body marked silent retire ids=" + marked
+                    + " (total " + bossDeathViewState.ReplacedDragunBodiesSilenced + ")");
+        }
 
         private void BeginBossDeathView(int id, AIActor actor)
         {

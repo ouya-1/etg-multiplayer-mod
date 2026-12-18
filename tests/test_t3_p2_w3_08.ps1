@@ -116,6 +116,15 @@ Ordered $projection.EtgMultiplayerWeapons.ToString() @('operationReplay.UpdatePh
     'WeaponPhaseOffset + 1, weaponsState.operationReplay.PrimaryId',
     'WeaponSecondaryOffset + 11, weaponsState.operationReplay.SecondaryId')
 Ordered $projection.EtgMultiplayerWeaponRemoteVisual.ToString() @('operationReplay.Replay(slot);','operationReplay.Replay(~slot);')
+# W12-06 moved the phase and casing routines, not their per-instance diagnostic sites.
+$playback = $projection.EtgMultiplayerWeaponRemoteOperation
+if ($playback.Identifier.ValueText -cne 'RemoteGunOperationPlayback' -or
+    $playback.Modifiers.ToString() -cne 'internal static') { throw 'Wrong remote operation owner' }
+foreach ($site in @(@('RecordOperationReset',4),@('RecordReloadCancelSkip',3))) {
+    if ([regex]::Matches($playback.ToString(), ('operationReplay\.' + $site[0] + '\(\)')).Count -ne $site[1]) {
+        throw "Changed playback $($site[0]) sites"
+    }
+}
 $sites = $projection.Values -join ' '
 foreach ($method in 'RecordOperationReset','RecordReloadCancelSkip') {
     if ([regex]::Matches($sites,"operationReplay\.$method\(\)").Count -ne 5) { throw "Changed $method sites" }

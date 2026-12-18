@@ -28,6 +28,131 @@ function Fields($node) {
 function Same($a,$b,$label) {
     if ((($a -join '|') -replace '\s+',' ') -cne (($b -join '|') -replace '\s+',' ')) { throw "$label mismatch" }
 }
+# Reassemble the K2 view of Gull declarations from their real W12 owners. Prove
+# every projected member against the final pre-W12 source, not just its name.
+# The original K2 field/init/cleanup checks below then still compare to 2a55d21a.
+function Gull-K2View([string]$source) {
+    $ns = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$options).GetRoot().Members[0]
+    if ($ns.Members.Count -ne 1 -or $ns.Members[0].Identifier.Text -cne 'GullOutroPlayback' -or
+        $ns.Members[0].Modifiers.ToString() -cne 'internal static') { throw 'Gull standalone' }
+    $core = $ns.Members[0]
+    $bridge = Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerBossDeath.cs')))
+    $reference = git --no-optional-locks -C $repo show '53747c4af228bde4b0094274b124a6658ddeb8fd:src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerGullOutro.cs'
+    if ($LASTEXITCODE) { throw 'Missing Gull extraction boundary' }
+    $former = Plugin ($reference -join [Environment]::NewLine)
+    function Key($member) {
+        if ($member.Kind() -eq 'FieldDeclaration') { $member.Declaration.Variables[0].Identifier.ValueText }
+        else { $member.Identifier.ValueText }
+    }
+    function Lookup($type,[string]$key) {
+        $found = @($type.Members.Where({ (Key $_) -ceq $key }))
+        if ($found.Count -ne 1) { throw "$($type.Identifier) expected one $key, found $($found.Count)" }
+        $found[0]
+    }
+    $port = Lookup $bridge GullOutroPort
+    # Derive the actual storage behind each getter. A misrouted access changes
+    # the reconstructed body and cannot satisfy the historical comparison.
+    $route = [ordered]@{}
+    foreach ($p in $port.Members.Where({$_.Kind() -eq 'PropertyDeclaration'})) {
+        $getter = $p.AccessorList.Accessors[0]
+        if ($getter.Keyword.Text -cne 'get' -or $getter.Body.Statements.Count -ne 1) { throw "Gull getter: $($p.Identifier)" }
+        $expr = $getter.Body.Statements[0].Expression.ToString()
+        if ($expr -cnotmatch '^owner\.(\w+(\.\w+)?)$') { throw "Gull storage: $expr" }
+        $route['port.'+$p.Identifier.Text] = $expr.Substring(6)
+        if ($p.AccessorList.Accessors.Count -gt 1) {
+            if ($p.Identifier.Text -cne 'SampleAt' -or $p.AccessorList.Accessors.Count -ne 2 -or
+                $p.AccessorList.Accessors[1].Body.Statements.ToString() -cne "$expr = value;") { throw 'Gull sample clock setter' }
+        }
+    }
+    foreach ($name in 'TryGetCorpse','CopyParts','BroadcastWorldPacket','LogBoth','RecordError','RecordDraw') {
+        $m = Lookup $port $name
+        if ($m.Body.Statements.Count -ne 1) { throw "Gull port: $name" }
+        $expr = $m.Body.Statements[0].Expression
+        if ($name -cin 'RecordError','RecordDraw') {
+            $route["port.$name()"] = $expr.ToString().Replace('owner.','')
+        } else {
+            $argsUsed = @($expr.ArgumentList.Arguments | ForEach-Object { $_.ToString() })
+            $argsExpected = @($m.ParameterList.Parameters | ForEach-Object { ($_.Modifiers.ToString()+' '+$_.Identifier.Text).Trim() })
+            Same $argsUsed $argsExpected "Gull $name forwards unchanged arguments"
+            if (!$expr.Expression.ToString().StartsWith('owner.')) { throw "Gull $name owner" }
+            $route["port.$name("] = $expr.Expression.ToString().Substring(6)+'('
+        }
+    }
+    $advance = Lookup $port NextSequence
+    Same ($advance.Body.Statements | ForEach-Object ToString) @('if (++owner.gullOutroSequence == 0) ++owner.gullOutroSequence;', 'return owner.gullOutroSequence;') 'Gull sequence wrap'
+    $entries = 'RegisterGullOutroSource','RegisterGullOutroReplica','TickGullOutro','HandleGullOutro','ClearGullOutro','SnapshotGullOutroCrowForActor'
+    foreach ($name in $entries) {
+        $facade = Lookup $bridge $name
+        $originalEntry = Lookup $former $name
+        Same @($facade.Modifiers,$facade.ReturnType,$facade.ParameterList) @($originalEntry.Modifiers,$originalEntry.ReturnType,$originalEntry.ParameterList) "Gull $name signature"
+        $argsUsed = @('new GullOutroPort(this)') + @($facade.ParameterList.Parameters | ForEach-Object { $_.Identifier.Text })
+        if ($name -ceq 'SnapshotGullOutroCrowForActor') { $argsUsed[1] = 'SnapshotBossIntroIdForActor(actor)' }
+        $dispatch = 'GullOutroPlayback.'+$name+'('+($argsUsed -join ', ')+');'
+        if ($facade.ReturnType.ToString() -cne 'void') { $dispatch = 'return '+$dispatch }
+        if ($facade.Body.Statements.Count -ne 1 -or $facade.Body.Statements[0].ToString() -cne $dispatch) { throw "Gull entry: $name" }
+    }
+    $portCtor = $port.Members.Where({$_.Kind() -eq 'ConstructorDeclaration'})
+    if ($port.Kind() -ne 'StructDeclaration' -or $portCtor.Count -ne 1 -or $portCtor[0].Body.Statements.ToString() -cne 'this.owner = owner;') { throw 'Gull value port binding' }
+    $view = Lookup $bridge GullSpriteTemplate
+    Same @($port.Members.Where({$_.Kind() -eq 'FieldDeclaration'}) | ForEach-Object ToString) 'private readonly EtgMultiplayerPlugin owner;' 'Gull port cannot duplicate storage'
+    Same @($view.Members.Where({$_.Kind() -eq 'FieldDeclaration'}) | ForEach-Object ToString) 'private readonly ChargeTemplate template;' 'Gull template cannot duplicate storage'
+    $viewCtor = $view.Members.Where({$_.Kind() -eq 'ConstructorDeclaration'})
+    if ($view.Kind() -ne 'StructDeclaration' -or $viewCtor.Count -ne 1 -or $viewCtor[0].Body.Statements.ToString() -cne
+        'template = new ChargeTemplate { source = sprite, valid = sprite != null && sprite.renderer != null };') { throw 'Gull template binding' }
+    foreach ($kv in ([ordered]@{valid='template != null && template.valid';source='template.source';collections='template.collections'}).GetEnumerator()) {
+        $access=(Lookup $view $kv.Key).AccessorList.Accessors
+        if ($access.Count -ne 1 -or $access[0].Body.Statements.ToString() -cne ('return '+$kv.Value+';')) { throw "Gull template: $($kv.Key)" }
+    }
+    foreach ($kv in ([ordered]@{AddCollection='AddChargeCollection(template, collection);';CreatesCollider='return ChargeCreatesCollider(definition);';DestroySprite='DestroyChargeSprite(sprite);'}).GetEnumerator()) {
+        if ((Lookup $view $kv.Key).Body.Statements.ToString() -cne $kv.Value) { throw "Gull shared template service: $($kv.Key)" }
+    }
+    $merged = @()
+    $coreOrder = @(); $bridgeOrder = @()
+    $used = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($m in $former.Members) {
+        $name = Key $m
+        $via = @($core.Members.Where({ (Key $_) -ceq $name }))
+        if ($via.Count) {
+            if ($via.Count -ne 1 -or !$used.Add($name)) { throw "Gull duplicate core member: $name" }
+            $n = $via[0]; $coreOrder += $name
+        } else { $n = Lookup $bridge $name; $bridgeOrder += $name }
+        $body = $n.ToString().Replace("`r",'')
+        if ($n.Kind() -eq 'ClassDeclaration' -or $n.Kind() -eq 'FieldDeclaration') {
+            $body = $body.Replace('GullOutroPlayback.','').Replace('GullSpriteTemplate','ChargeTemplate')
+            if ($name -cin 'GullOutroSource','GullOutroReplica','GullOutroPending') {
+                if ($n.Modifiers.ToString() -cne 'internal sealed') { throw "Gull type: $name" }
+                $body = $body.Replace('internal sealed class','private sealed class')
+            }
+        } elseif ($n.Kind() -eq 'MethodDeclaration') {
+            if ($n.ParameterList.Parameters.Count -and $n.ParameterList.Parameters[0].Type.ToString() -ceq 'GullOutroPort') {
+                $expected = if ($name -cin $entries) {'internal static'} else {'private static'}
+                if ($n.Modifiers.ToString() -cne $expected) { throw "Gull core entry: $name" }
+                $body = $m.Modifiers.ToString()+$body.Substring($expected.Length)
+                $body = $body.Replace('(GullOutroPort port)','()').Replace('(GullOutroPort port, ','(').Replace('(port, ','(').Replace('(port)','()')
+            }
+            foreach ($entry in $route.GetEnumerator()) { $body = $body.Replace([string]$entry.Key,[string]$entry.Value) }
+            $body = $body.Replace('uint sequence = port.NextSequence();','if (++gullOutroSequence == 0) ++gullOutroSequence;').Replace('Sequence = sequence, Parts','Sequence = gullOutroSequence, Parts')
+            $body = $body.Replace('GullSpriteTemplate.CreatesCollider','ChargeCreatesCollider').Replace('GullSpriteTemplate.DestroySprite','DestroyChargeSprite').Replace('GullSpriteTemplate','ChargeTemplate')
+            $body = $body.Replace('new ChargeTemplate(sprite)','new ChargeTemplate { source = sprite, valid = sprite != null && sprite.renderer != null }').Replace('template.AddCollection(','AddChargeCollection(template, ')
+            $body = $body.Replace('if (!template.valid || !template.collections','if (template == null || !template.valid || !template.collections').Replace('WireProtocol.Revision','ProtocolRevision')
+            if ($name -ceq 'SnapshotGullOutroCrowForActor') {
+                $body = $body.Replace('SnapshotGullOutroCrowForActor(int id)','SnapshotGullOutroCrowForActor(AIActor actor)').Replace('snapshot.firstSprite = -1;', "snapshot.firstSprite = -1;`n            int id = SnapshotBossIntroIdForActor(actor);")
+            }
+        }
+        if ($body -cne $m.ToString().Replace("`r",'')) { throw "Gull W12 member changed: $name" }
+        $merged += $body
+    }
+    if ($used.Count -ne $core.Members.Count) { throw 'Unprojected Gull playback member' }
+    # Reassembling in historical order must not hide a reordered initializer or
+    # method within either real destination, or an unexpected direct state field.
+    Same @($core.Members | ForEach-Object { Key $_ }) $coreOrder 'Gull playback order'
+    Same @($bridge.Members | ForEach-Object { Key $_ } | Where-Object { $_ -cin $bridgeOrder }) $bridgeOrder 'Gull original state order'
+    $otherBoss = git --no-optional-locks -C $repo show '53747c4af228bde4b0094274b124a6658ddeb8fd:src/Gameplay/Combat/EtgMultiplayerBossDeath.cs'
+    if ($LASTEXITCODE) { throw 'Missing pre-extraction BossDeath source' }
+    $extra = @((Fields $bridge) | Where-Object { $_.Name -cnotin @((Fields $former).Name) })
+    Same $extra.Sig @((Fields (Plugin ($otherBoss -join [Environment]::NewLine))).Sig) 'BossDeath has no extra direct state'
+    Plugin ('namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($merged -join [Environment]::NewLine) + '} }')
+}
 $keep = [ordered]@{
     GuideDeathReplay='guideEndingReplay guideEndingMoveNextDepth guideEndingCompleted'
     ConvictDeathReplay='convictEndingReplay convictEndingMoveNextDepth convictEndingCompleted'
@@ -51,7 +176,7 @@ foreach ($name in $keep.Keys) {
     if ($LASTEXITCODE) { throw "Missing 2a55d21a $rel" }
     $old = Plugin ($prior -join [Environment]::NewLine)
     $source = [IO.File]::ReadAllText((Resolve-CurrentSource "EtgMultiplayer$name.cs"))
-    $new = Plugin $source
+    $new = if ($name -ceq 'GullOutro') { Gull-K2View $source } else { Plugin $source }
     $class = $name+'TailState'
     $owner = $class.Substring(0,1).ToLowerInvariant()+$class.Substring(1)
     $tail = $new.Members | Where-Object { $_.Identifier.ValueText -ceq $class }
@@ -90,6 +215,13 @@ foreach ($name in $keep.Keys) {
     $original = $old.Members | Where-Object { $_ -notin $a.Node } | ForEach-Object { $_.ToString() }
     $restored = $new.Members | Where-Object { $_ -notin $physical.Node -and $_ -ne $tail -and $_ -notin $extra } | ForEach-Object {
         $body = $_.ToString().Replace("$owner.",'').Replace("`r",'')
+        # W4 #2867-2878 renamed the anchor service. Pin the exact current call; only
+        # its spelling changes in the historical K2 projection (no argument or branch changes).
+        if ($name -ceq 'TalkingGun' -and $_.Identifier.ValueText -ceq 'TickTalkingGun') {
+            $call = 'bool ready = TryResolveRemoteGunEffectAnchor(slot, hand != 0, TalkingGunWire.GunId,'
+            if (!$body.Contains($call)) { throw 'TalkingGun W4 anchor call' }
+            $body = $body.Replace($call, $call.Replace('TryResolveRemoteGunEffectAnchor','TryGetRemoteGunEffectAnchor'))
+        }
         if ($name -cin 'GuideDeathReplay','ConvictDeathReplay') {
             $body = $body.Replace("$ref.AbortIfCurrent(lease);","if ($key == lease) $key = null;").Replace(
                 "$ref.ReleaseCurrent();", "$key = null;").Replace('terminalReplaySettlement.AbortReplay();',

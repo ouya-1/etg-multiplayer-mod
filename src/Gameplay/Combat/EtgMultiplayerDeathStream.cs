@@ -337,5 +337,81 @@ namespace EtgMultiplayer
               .Append('/').Append(deathStreamState.deathStreamAckRegressions);
             return sb.ToString();
         }
+
+        // CacheCensus uses this exact nested type and its declared collections.
+        internal sealed class EnemyHealthState
+        {
+            public readonly Dictionary<int, EnemyHealthReplication.EnemyHealthLast> enemyHealthSent =
+                new Dictionary<int, EnemyHealthReplication.EnemyHealthLast>();
+            public readonly EnemyHealthReplication.EnemyHealthBatch enemyHealthSpawnBatch = new EnemyHealthReplication.EnemyHealthBatch();
+            public readonly EnemyHealthReplication.EnemyHealthBatch enemyHealthDeltaBatch = new EnemyHealthReplication.EnemyHealthBatch();
+            public readonly EnemyHealthReplication.EnemyHealthBatch enemyHealthSnapshotBatch = new EnemyHealthReplication.EnemyHealthBatch();
+            // 接收端：这一具最后一次被主机读数覆盖到的值（Jam 重放改过上限之后按它写回去）。
+            public readonly Dictionary<int, EnemyHealthReplication.EnemyHealthLast> enemyHealthMirrored =
+                new Dictionary<int, EnemyHealthReplication.EnemyHealthLast>();
+            public readonly Dictionary<int, uint> enemyHealthSeqSeen = new Dictionary<int, uint>();
+            public readonly Dictionary<int, EnemyHealthReplication.PendingEnemyHealth> enemyHealthPending =
+                new Dictionary<int, EnemyHealthReplication.PendingEnemyHealth>();
+            public readonly List<int> enemyHealthScratchIds = new List<int>();
+            public readonly List<int> enemyHealthPendingScratch = new List<int>();
+            public readonly Dictionary<int, float> enemyHealthLogAt = new Dictionary<int, float>();
+            public readonly HashSet<int> enemyHealthLoggedOnce = new HashSet<int>();
+            public float enemyHealthTimer;
+            public float enemyHealthSnapshotTimer;
+            public float enemyHealthPendingTimer;
+            public long enemyHealthSentRecords, enemyHealthSpawnRecords, enemyHealthDeltaRecords,
+                enemyHealthSnapshotRecords;
+            public long enemyHealthReceived, enemyHealthApplied, enemyHealthStale, enemyHealthMissing,
+                enemyHealthFailed;
+            public long enemyHealthDeferred, enemyHealthDeferredApplied, enemyHealthDeferredExpired;
+            public long enemyHealthLogLines, enemyHealthHostLogs, enemyHealthReapplied;
+            public bool enemyHealthLogCapLogged;
+        }
+
+        private readonly EnemyHealthState enemyHealthState = new EnemyHealthState();
+
+        // The registry entry is private to the plugin. Project it without copying the
+        // dictionary, boxing its enumerator or capturing a delegate on each frame.
+        internal struct EnemyHealthPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal EnemyHealthPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal const byte Revision = ProtocolRevision;
+            internal EnemyHealthState State { get { return owner.enemyHealthState; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal bool Verbose { get { return owner.verboseLogs; } }
+            internal int EnemyCount { get { return owner.enemyStates.Count; } }
+            internal bool ContainsEnemy(int id) { return owner.enemyStates.ContainsKey(id); }
+            internal bool Broadcast(byte[] packet) { return owner.BroadcastWorldPacket(packet); }
+            internal void Log(string line) { owner.LogBoth(line); }
+            internal static bool IsNewer(uint seq, uint previous) { return IsEnemySampleNewer(seq, previous); }
+
+            internal AIActor FindActor(int id)
+            {
+                EnemyState state;
+                return owner.enemyStates.TryGetValue(id, out state) && state != null ? state.actor : null;
+            }
+
+            internal void SampleEnemies(bool snapshot)
+            {
+                foreach (KeyValuePair<int, EnemyState> kv in owner.enemyStates)
+                {
+                    EnemyState state = kv.Value;
+                    if (state == null) continue;
+                    AIActor actor = state.actor;
+                    if (actor == null) continue;
+                    if (owner.sessionStarted && state.floor != owner.hostFloorCounter) continue;
+                    EnemyHealthReplication.SampleEnemy(owner.enemyHealthState, kv.Key, actor, snapshot);
+                }
+            }
+        }
+
+        private void TickEnemyHealth(float dt) { EnemyHealthReplication.Tick(new EnemyHealthPort(this), dt); }
+        private void HandleEnemyHealth(byte[] data) { EnemyHealthReplication.Receive(new EnemyHealthPort(this), data); }
+        private void ApplyPendingEnemyHealth(int id, AIActor actor) { EnemyHealthReplication.ApplyPending(new EnemyHealthPort(this), id, actor); }
+        private void TickPendingEnemyHealth(float dt) { EnemyHealthReplication.TickPending(new EnemyHealthPort(this), dt); }
+        private void ReapplyEnemyHealthMirror(int id, AIActor actor) { EnemyHealthReplication.Reapply(new EnemyHealthPort(this), id, actor); }
+        private void ResetEnemyHealthState() { EnemyHealthReplication.Reset(enemyHealthState); }
+        private string DescribeEnemyHealth() { return EnemyHealthReplication.Describe(enemyHealthState); }
     }
 }

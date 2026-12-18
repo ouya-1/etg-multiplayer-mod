@@ -1,92 +1,77 @@
 using System;
-using UnityEngine;
+using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
+using Port = EtgMultiplayer.EtgMultiplayerPlugin.CoopSignalPort;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class CoopSignalRouting
     {
-        private readonly CoopSignalState coopSignals = new CoopSignalState();
-
-        internal void SendCoopPing(float x, float y)
+        internal static void Ping(Port p, float x, float y)
         {
             if (CoopSignalWire.Finite(x) && CoopSignalWire.Finite(y))
-                SendCoopSignal(new CoopSignal { Kind = CoopSignalKind.Ping, X = x, Y = y });
+                Send(p, new CoopSignal { Kind = CoopSignalKind.Ping, X = x, Y = y });
         }
 
-        internal void SendCoopPhrase(byte id)
+        internal static void Phrase(Port p, byte id)
         {
             if (id < CoopSignalWire.PhraseCount)
-                SendCoopSignal(new CoopSignal { Kind = CoopSignalKind.Phrase, PhraseId = id });
+                Send(p, new CoopSignal { Kind = CoopSignalKind.Phrase, PhraseId = id });
         }
 
-        // During teardown/reconnect there is no displayable floor, even before the
-        // delayed native cleanup runs or a replacement host grants this client a seat.
-        private int CoopSignalFloor
+        internal static int Floor(Port p)
         {
-            get { return !sessionStarted || localSessionLeftNatively ? -1
-                : IsClient ? (mySlot > 0 && link == LinkState.Connected ? myFloor : -1)
-                : hosting ? hostFloorCounter : -1; }
+            if (!p.SessionActive) return -1;
+            return p.IsClient ? (p.Slot > 0 && p.Connected ? p.ClientFloor : -1)
+                : p.Hosting ? p.HostFloor : -1;
         }
 
-        internal bool TryGetCoopPing(int slot, out float x, out float y)
+        private static void Send(Port p, CoopSignal signal)
         {
-            return coopSignals.TryGetPing(slot, CoopSignalFloor, Time.unscaledTime, out x, out y);
-        }
-
-        internal bool TryGetCoopPhrase(int slot, out byte id)
-        {
-            return coopSignals.TryGetPhrase(slot, CoopSignalFloor, Time.unscaledTime, out id);
-        }
-
-        private void SendCoopSignal(CoopSignal signal)
-        {
-            int floor = CoopSignalFloor;
-            if (floor <= 0 || sessionEpoch == 0 || wireSessionId == Guid.Empty) return;
-            if (IsClient ? localOriginBinding == 0 || ClientRecoveryBlocked || !ClientFloorEstablished()
-                : hostFloorLoading || !FloorAlreadyStandsHere(currentFloorDescriptor)) return;
-            signal.Slot = IsClient ? mySlot : (byte)0;
-            signal.Sequence = coopSignals.NextSequence();
-            if (!coopSignals.Store(signal, floor, Time.unscaledTime, true)) return;
+            int floor = Floor(p);
+            if (floor <= 0 || p.Epoch == 0 || p.SessionId == Guid.Empty) return;
+            if (p.IsClient ? p.LocalBinding == 0 || !p.ClientReady : !p.HostReady) return;
+            signal.Slot = p.IsClient ? p.Slot : (byte)0;
+            signal.Sequence = p.State.NextSequence();
+            if (!p.State.Store(signal, floor, p.Now, true)) return;
             byte[] packet = CoopSignalWire.Build(signal);
-            if (IsClient) SendWorldPacket(packet, manualPeer);
-            else RelayCoopSignal(packet, LocalOriginBinding());
+            if (p.IsClient) p.SendUp(packet);
+            else Relay(p, packet, p.Origin());
         }
 
-        private void HandleCoopSignal(byte[] packet)
+        internal static void Downlink(Port p, byte[] packet)
         {
             Peer author;
             byte slot = packet[5];
-            if (slot == mySlot || ClientRecoveryBlocked || !ClientFloorEstablished()
-                || !remotePlayers.TryGetValue(slot, out author) || !RemoteIdentityAdmitted(slot, currentEnvelopeBinding, author)) return;
-            coopSignals.Store(CoopSignalWire.ReadValidated(packet), myFloor, Time.unscaledTime, false);
+            if (slot == p.Slot || !p.ClientReady || !p.TryAdmit(slot, p.Binding, out author)) return;
+            p.State.Store(CoopSignalWire.ReadValidated(packet), p.ClientFloor, p.Now, false);
         }
 
-        private bool CoopSignalPeerOnFloor(Peer peer)
+        private static bool OnFloor(Port p, Peer peer)
         {
-            // Use the admitted floor-stamped pose, not native input readiness: opening
-            // the fullscreen map can lock input without changing the player's floor.
+            // A fullscreen map may suppress input without changing the admitted pose.
             Peer player;
-            return peer.assignedSlot > 0 && peer.lastRx < PeerTimeout && remotePlayers.TryGetValue(peer.assignedSlot, out player)
-                && RemoteIdentityAdmitted(peer.assignedSlot, peer.originBinding, player) && player.hasPos && player.floor == hostFloorCounter;
+            return peer.assignedSlot > 0 && peer.lastRx < p.Timeout
+                && p.TryAdmit(peer.assignedSlot, peer.originBinding, out player)
+                && player.hasPos && player.floor == p.HostFloor;
         }
 
-        private void HandleCoopSignalUplink(byte[] packet, Peer connection)
+        internal static void Uplink(Port p, byte[] packet, Peer connection)
         {
-            if (packet[5] != connection.assignedSlot || currentEnvelopeBinding != connection.originBinding
-                || hostFloorLoading || !CoopSignalPeerOnFloor(connection)) return;
-            if (coopSignals.Store(CoopSignalWire.ReadValidated(packet), hostFloorCounter, Time.unscaledTime, true))
-                RelayCoopSignal(packet, connection.originBinding);
+            if (packet[5] != connection.assignedSlot || p.Binding != connection.originBinding
+                || p.Loading || !OnFloor(p, connection)) return;
+            if (p.State.Store(CoopSignalWire.ReadValidated(packet), p.HostFloor, p.Now, true))
+                Relay(p, packet, connection.originBinding);
         }
 
-        private void RelayCoopSignal(byte[] packet, uint authorBinding)
+        internal static void Relay(Port p, byte[] packet, uint authorBinding)
         {
-            byte[] wrapped = EnvelopeCodec.RentForSend(packet, WireProtocol.ScopeFloor, (ushort)hostFloorCounter,
-                sessionEpoch, wireSessionId, authorBinding);
+            byte[] wrapped = EnvelopeCodec.RentForSend(packet, WireProtocol.ScopeFloor, (ushort)p.HostFloor,
+                p.Epoch, p.SessionId, authorBinding);
             try
             {
-                foreach (Peer recipient in peers.Values)
-                    if (recipient.assignedSlot != packet[5] && CoopSignalPeerOnFloor(recipient))
-                        SendTo(wrapped, recipient.handle);
+                foreach (Peer recipient in p.Recipients)
+                    if (recipient.assignedSlot != packet[5] && OnFloor(p, recipient))
+                        p.Send(wrapped, recipient);
             }
             finally { EnvelopeCodec.ReturnAfterSend(wrapped); }
         }

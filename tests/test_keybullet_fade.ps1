@@ -31,7 +31,7 @@ $sources = @($source, $test)
 # members from the same source directory, never from a different revision.
 if ([IO.File]::ReadAllText($source) -match 'internal sealed class KeybulletFadePresentation') {
     foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') { Add-Type -Path (Join-Path $PSHOME "$dll.dll") }
-    $owner = Join-Path (Split-Path -Parent $source) 'EtgMultiplayerEnemyForm.cs'
+    $owner = Join-Path (Split-Path -Parent $source) 'EtgMultiplayerEnemyReplicaLifecycle.cs'
     $opts = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($owner),$opts)
     if (@($tree.GetDiagnostics() | Where-Object Severity -eq Error).Count) { throw 'EnemyForm owner C#5 parse failure' }

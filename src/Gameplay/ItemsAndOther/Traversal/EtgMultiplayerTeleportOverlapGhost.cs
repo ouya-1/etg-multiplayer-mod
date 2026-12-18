@@ -3,68 +3,8 @@ using System.Collections.Generic;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class TeleportOverlapGhost
     {
-        static partial void OnTeleportedObstacleReinitialized(SpeculativeRigidbody obstacle)
-        {
-            RegisterTeleportedObstaclePlayerGhost(obstacle);
-        }
-
-        static partial void OnDrillObstacleReinitialized(SpeculativeRigidbody obstacle)
-        {
-            RegisterTeleportedObstaclePlayerGhost(obstacle);
-        }
-
-        static partial void OnChallengeObstacleReinitialized(SpeculativeRigidbody obstacle)
-        {
-            RegisterTeleportedObstaclePlayerGhost(obstacle);
-        }
-
-        static partial void OnNpcBlocknerObstacleReinitialized(object obstacle)
-        {
-            RegisterTeleportedObstaclePlayerGhost(obstacle as SpeculativeRigidbody);
-        }
-
-        static partial void OnForgeHammerObstacleReinitialized(SpeculativeRigidbody obstacle)
-        {
-            RegisterTeleportedObstaclePlayerGhost(obstacle);
-        }
-
-        static partial void OnChallengeZoneBoxReinitialized(object obstacle)
-        {
-            RegisterTeleportedObstaclePlayerGhost(obstacle as SpeculativeRigidbody);
-        }
-
-        static partial void OnGunSoulWorldObstacleReinitialized(object obstacle)
-        {
-            RegisterTeleportedObstaclePlayerGhost(obstacle as SpeculativeRigidbody);
-        }
-
-        static partial void OnPastSceneObstacleReinitialized(object obstacle)
-        {
-            RegisterTeleportedObstaclePlayerGhost(obstacle as SpeculativeRigidbody);
-        }
-
-        static partial void OnNpcShopKeeperReenabled(object obstacle)
-        {
-            RegisterTeleportedObstaclePlayerGhost(obstacle as SpeculativeRigidbody);
-        }
-
-        static partial void OnHeroSacrificePlayerRestored(object playerBody)
-        {
-            RegisterTeleportedPlayerObstacleGhost(playerBody as SpeculativeRigidbody);
-        }
-
-        static partial void OnCoopPastDuelPlayerRestored(object playerBody)
-        {
-            RegisterTeleportedPlayerObstacleGhost(playerBody as SpeculativeRigidbody);
-        }
-
-        static partial void OnTeleportedPlayerReinitialized(SpeculativeRigidbody playerBody)
-        {
-            RegisterTeleportedPlayerObstacleGhost(playerBody);
-        }
-
         private static bool HasSolidColliderOverlap(
             SpeculativeRigidbody obstacle, SpeculativeRigidbody playerBody, bool requireObstacleLayer)
         {
@@ -93,7 +33,7 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private static void RegisterTeleportedObstaclePlayerGhost(SpeculativeRigidbody obstacle)
+        internal static void RegisterTeleportedObstaclePlayerGhost(SpeculativeRigidbody obstacle)
         {
             try
             {

@@ -6,6 +6,57 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // Signal state is owned by this session, never by the static routing policy.
+        private readonly CoopSignalState coopSignals = new CoopSignalState();
+
+        internal struct CoopSignalPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal CoopSignalPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal CoopSignalState State { get { return owner.coopSignals; } }
+            internal bool SessionActive { get { return owner.sessionStarted && !owner.localSessionLeftNatively; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal bool Connected { get { return owner.link == LinkState.Connected; } }
+            internal bool Hosting { get { return owner.hosting; } }
+            internal byte Slot { get { return owner.mySlot; } }
+            internal int ClientFloor { get { return owner.myFloor; } }
+            internal int HostFloor { get { return owner.hostFloorCounter; } }
+            internal uint Epoch { get { return owner.sessionEpoch; } }
+            internal Guid SessionId { get { return owner.wireSessionId; } }
+            internal uint LocalBinding { get { return owner.localOriginBinding; } }
+            internal uint Binding { get { return owner.currentEnvelopeBinding; } }
+            internal bool ClientReady { get { return !owner.ClientRecoveryBlocked && owner.ClientFloorEstablished(); } }
+            internal bool HostReady { get { return !owner.hostFloorLoading && FloorAlreadyStandsHere(owner.currentFloorDescriptor); } }
+            internal bool Loading { get { return owner.hostFloorLoading; } }
+            internal float Now { get { return Time.unscaledTime; } }
+            internal float Timeout { get { return PeerTimeout; } }
+            internal Dictionary<PeerHandle, Peer>.ValueCollection Recipients { get { return owner.peers.Values; } }
+            internal uint Origin() { return owner.LocalOriginBinding(); }
+            internal bool TryAdmit(int slot, uint binding, out Peer player)
+            {
+                return owner.remotePlayers.TryGetValue(slot, out player) && owner.RemoteIdentityAdmitted(slot, binding, player);
+            }
+            internal void SendUp(byte[] packet) { owner.SendWorldPacket(packet, owner.manualPeer); }
+            internal void Send(byte[] packet, Peer peer) { owner.SendTo(packet, peer.handle); }
+        }
+
+        internal void SendCoopPing(float x, float y) { CoopSignalRouting.Ping(new CoopSignalPort(this), x, y); }
+        internal void SendCoopPhrase(byte id) { CoopSignalRouting.Phrase(new CoopSignalPort(this), id); }
+        private int CoopSignalFloor { get { return CoopSignalRouting.Floor(new CoopSignalPort(this)); } }
+        internal bool TryGetCoopPing(int slot, out float x, out float y)
+        {
+            return coopSignals.TryGetPing(slot, CoopSignalFloor, Time.unscaledTime, out x, out y);
+        }
+        internal bool TryGetCoopPhrase(int slot, out byte id)
+        {
+            return coopSignals.TryGetPhrase(slot, CoopSignalFloor, Time.unscaledTime, out id);
+        }
+        private void HandleCoopSignal(byte[] packet) { CoopSignalRouting.Downlink(new CoopSignalPort(this), packet); }
+        private void HandleCoopSignalUplink(byte[] packet, Peer connection)
+        {
+            CoopSignalRouting.Uplink(new CoopSignalPort(this), packet, connection);
+        }
+
         private readonly FoyerTeamEntryStateCore teamEntry = new FoyerTeamEntryStateCore();
         private bool teamEntryCommitted { get { return teamEntry.Committed; } }
         private float teamLeaveConfirmUntil { get { return teamEntry.LeaveConfirmUntil; } }

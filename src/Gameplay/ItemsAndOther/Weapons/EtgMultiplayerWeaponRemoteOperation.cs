@@ -7,77 +7,20 @@ using System.Text;
 using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
+using Host = EtgMultiplayer.EtgMultiplayerPlugin.RemoteGunPlaybackHost;
+using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
+using PlayerShotOwnerLease = EtgMultiplayer.EtgMultiplayerPlugin.PlayerShotOwnerLease;
+using NetworkProjectile = EtgMultiplayer.EtgMultiplayerPlugin.NetworkProjectile;
+using RemoteGunOperation = EtgMultiplayer.EtgMultiplayerPlugin.RemoteGunOperation;
+using RemoteReloadOrigin = EtgMultiplayer.EtgMultiplayerPlugin.RemoteReloadOrigin;
+using RemoteSecondarySample = EtgMultiplayer.EtgMultiplayerPlugin.RemoteSecondarySample;
+using RemoteWeaponDescriptor = EtgMultiplayer.EtgMultiplayerPlugin.RemoteWeaponDescriptor;
+using GunVisualResource = EtgMultiplayer.EtgMultiplayerPlugin.GunVisualResource;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class RemoteGunOperationPlayback
     {
-
-        // Plan #215 C2.1: the bounded per-slot operation record.  It is rebuilt only from the
-        // footer's existing phase / operationId / flags bytes (C1): no wire field, byte or opcode
-        // is added and the protocol revision is untouched.  The record exists before a gun can be
-        // drawn (the descriptor gate is a drawing gate) and is retired with the slot lease.
-        internal sealed class RemoteGunOperation
-        {
-            public Peer owner;
-            public Guid wireSession;
-            public uint epoch, originBinding;
-            public int slot;
-            public byte phase;
-            public ushort operationId;
-            public byte flags;
-            public float ingestedAt;
-            public float reloadStartedAt, reloadDuration, reloadEndedAt;
-            public float fireStartedAt, fireDeadline, fireCheckAt;
-            public bool firePending, fireShotSeen;
-            public ushort fireGunId;
-            public int emptyGuarded, staleDrops, segments, reloads;
-
-            // At most one timestamp per recent gun, scoped to this slot's owner.
-            // Never retain a mutable PlayerShot or its pooled frame.
-            internal struct Arrival
-            {
-                internal PlayerShotOwnerLease lease;
-                internal ushort gun;
-                internal float at;
-                internal bool counted;
-            }
-
-            internal readonly Arrival[] arrivals = new Arrival[8];
-            internal PlayerShotOwnerLease fireLease;
-            private int nextArrival;
-
-            internal bool MatchesFire(Arrival arrival)
-            {
-                PlayerShotOwnerLease lease = arrival.lease;
-                return lease != null && phase == PhaseFire && arrival.gun == fireGunId
-                    && fireGunId != NoRemoteGun && slot == lease.slot && owner.originBinding == originBinding
-                    && wireSession == lease.session && epoch == lease.epoch && originBinding == lease.binding
-                    && owner.remoteGunId == fireGunId && owner.remoteOperationId == operationId
-                    && arrival.at >= fireStartedAt - RemoteGunFireSampleWindow && arrival.at <= fireDeadline;
-            }
-
-            internal bool AlreadyCounted(Arrival arrival)
-            {
-                for (int i = 0; i < arrivals.Length; i++)
-                    if (arrivals[i].gun == arrival.gun && ReferenceEquals(arrivals[i].lease, arrival.lease)
-                        && arrivals[i].counted && arrivals[i].at >= arrival.at) return true;
-                return false;
-            }
-
-            internal void Remember(Arrival arrival)
-            {
-                for (int i = 0; i < arrivals.Length; i++)
-                {
-                    if (arrivals[i].lease == null || arrivals[i].gun != arrival.gun) continue;
-                    arrivals[i] = arrival;
-                    return;
-                }
-                arrivals[nextArrival] = arrival;
-                nextArrival = (nextArrival + 1) % arrivals.Length;
-            }
-        }
-
         // ---- plan #215: receiver-side operation phases ------------------------------------
 
         // The footer already carries the shooter's phase, its operation segment id and the two
@@ -85,31 +28,31 @@ namespace EtgMultiplayer
         // adding a byte: this is a local reconstruction gated by the same origin rules as the
         // descriptor.  A footer from a replaced connection, another epoch, another binding or
         // another slot record can never move the record the current body is drawn from.
-        private void IngestRemoteGunOperation(Peer peer)
+        internal static void IngestRemoteGunOperation(Host host, Peer peer)
         {
             if (peer == null) return;
             int slot = peer.assignedSlot;
-            if (slot < 0 || slot > MaxPeers) return;
-            if (!sessionStarted || wireSessionId == Guid.Empty || sessionEpoch == 0) return;
-            if (peer.originBinding == 0 || !ReferenceEquals(WeaponOwnerForSlot(slot), peer)) return;
+            if (slot < 0 || slot > EtgMultiplayerPlugin.MaxPeers) return;
+            if (!host.Started || host.Session == Guid.Empty || host.Epoch == 0) return;
+            if (peer.originBinding == 0 || !ReferenceEquals(host.Owner(slot), peer)) return;
             RemoteGunOperation operation;
-            bool current = weaponsState.remoteGunOperations.TryGetValue(slot, out operation) && operation != null
-                && ReferenceEquals(operation.owner, peer) && operation.wireSession == wireSessionId
-                && operation.epoch == sessionEpoch && operation.originBinding == peer.originBinding;
+            bool current = host.State.remoteGunOperations.TryGetValue(slot, out operation) && operation != null
+                && ReferenceEquals(operation.owner, peer) && operation.wireSession == host.Session
+                && operation.epoch == host.Epoch && operation.originBinding == peer.originBinding;
             if (!current)
             {
                 operation = new RemoteGunOperation {
-                    owner = peer, wireSession = wireSessionId, epoch = sessionEpoch,
+                    owner = peer, wireSession = host.Session, epoch = host.Epoch,
                     originBinding = peer.originBinding, slot = slot
                 };
-                weaponsState.remoteGunOperations[slot] = operation;
-                weaponsState.operationReplay.RecordOperationReset();
-                BeginRemoteGunOperation(peer, operation);
+                host.State.remoteGunOperations[slot] = operation;
+                host.State.operationReplay.RecordOperationReset();
+                BeginRemoteGunOperation(host, peer, operation);
                 return;
             }
             if (operation.segments == 0)
             {
-                BeginRemoteGunOperation(peer, operation);
+                BeginRemoteGunOperation(host, peer, operation);
                 return;
             }
             if (peer.remoteOperationId != operation.operationId)
@@ -120,10 +63,10 @@ namespace EtgMultiplayer
                 if (unchecked((short)(peer.remoteOperationId - operation.operationId)) <= 0)
                 {
                     operation.staleDrops++;
-                    weaponsState.remoteGunOperationStale++;
+                    host.State.remoteGunOperationStale++;
                     return;
                 }
-                BeginRemoteGunOperation(peer, operation);
+                BeginRemoteGunOperation(host, peer, operation);
                 return;
             }
             // Same segment: only the phase edge and the "previous operation ended" flag can move
@@ -131,37 +74,37 @@ namespace EtgMultiplayer
             if (peer.remotePhase != operation.phase || (peer.remoteOperationFlags & 2) != 0)
             {
                 CloseRemoteGunReload(operation);
-                if (operation.phase == PhaseFire) ResolveRemoteGunFire(operation);
+                if (operation.phase == Host.Fire) ResolveRemoteGunFire(host, operation);
                 operation.phase = peer.remotePhase;
                 operation.flags = peer.remoteOperationFlags;
                 operation.ingestedAt = Time.unscaledTime;
             }
         }
 
-        private void BeginRemoteGunOperation(Peer peer, RemoteGunOperation operation)
+        private static void BeginRemoteGunOperation(Host host, Peer peer, RemoteGunOperation operation)
         {
             // A new operation id means the previous segment is over even when its own end edge
             // was lost with a pose sample.
             CloseRemoteGunReload(operation);
-            if (operation.phase == PhaseFire) ResolveRemoteGunFire(operation);
+            if (operation.phase == Host.Fire) ResolveRemoteGunFire(host, operation);
             operation.phase = peer.remotePhase;
             operation.operationId = peer.remoteOperationId;
             operation.flags = peer.remoteOperationFlags;
             operation.ingestedAt = Time.unscaledTime;
             operation.segments++;
-            weaponsState.remoteGunOperationSegments++;
-            if (operation.phase == PhaseReload)
+            host.State.remoteGunOperationSegments++;
+            if (operation.phase == Host.Reload)
             {
                 // Edges come from the wire; the duration is the same gun's local reload time
                 // because the owner's reload bonuses are not on the wire.  Presentation only:
                 // progress is never a judgement input (plan §I).
                 operation.reloadStartedAt = Time.unscaledTime;
-                operation.reloadDuration = RemoteGunReloadDuration(peer.remoteGunId);
+                operation.reloadDuration = RemoteGunReloadDuration(host, peer.remoteGunId);
                 operation.reloadEndedAt = 0f;
                 operation.reloads++;
-                weaponsState.remoteGunReloadWindows++;
+                host.State.remoteGunReloadWindows++;
             }
-            else if (operation.phase == PhaseFire)
+            else if (operation.phase == Host.Fire)
             {
                 // An empty click never produces a Fire segment: Gun.Attack returns Empty from
                 // HandleOutOfAmmo before m_isCurrentlyFiring is set (decompiled Gun.cs:2868-2878),
@@ -169,14 +112,14 @@ namespace EtgMultiplayer
                 operation.fireGunId = peer.remoteGunId;
                 operation.fireShotSeen = false;
                 operation.fireStartedAt = Time.unscaledTime;
-                operation.fireDeadline = operation.fireStartedAt + RemoteGunFireSampleWindow;
+                operation.fireDeadline = operation.fireStartedAt + Host.FireWindow;
                 operation.fireCheckAt = operation.fireStartedAt;
                 operation.firePending = true;
                 operation.fireLease = null;
                 for (int i = 0; i < operation.arrivals.Length; i++)
                 {
                     RemoteGunOperation.Arrival arrival = operation.arrivals[i];
-                    if (arrival.counted || !operation.MatchesFire(arrival) || !PlayerShotOwnerCurrent(arrival.lease)) continue;
+                    if (arrival.counted || !operation.MatchesFire(arrival) || !host.LeaseCurrent(arrival.lease)) continue;
                     operation.arrivals[i].counted = true;
                     operation.fireLease = arrival.lease;
                     operation.fireShotSeen = true;
@@ -185,7 +128,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private void CloseRemoteGunReload(RemoteGunOperation operation)
+        private static void CloseRemoteGunReload(RemoteGunOperation operation)
         {
             if (operation.reloadStartedAt <= 0f || operation.reloadEndedAt >= operation.reloadStartedAt)
                 return;
@@ -195,41 +138,40 @@ namespace EtgMultiplayer
         // Diagnostic only (momus 口径): a Fire phase that arrived without a matching 0x77 shot
         // inside its window is counted and nothing else happens - the product never synthesizes a
         // shot or a muzzle event from a phase; the 0x77 channel is the only fire surface here.
-        private void ResolveRemoteGunFire(RemoteGunOperation operation)
+        private static void ResolveRemoteGunFire(Host host, RemoteGunOperation operation)
         {
             if (!operation.firePending) return;
             operation.firePending = false;
-            if (RemoteGunShotSeen(operation)) return;
+            if (RemoteGunShotSeen(host, operation)) return;
             operation.emptyGuarded++;
-            weaponsState.remoteGunEmptyGuardedSamples++;
+            host.State.remoteGunEmptyGuardedSamples++;
         }
 
         // A first 0x77 may precede its Fire footer and may already be pooled by
         // the first render probe. Both ingestion and the live fallback use the
         // same lease, shell, wire-to-local gun and segment checks.
-        private bool LatchRemoteGunShot(PlayerShot shot, RemoteGunOperation probe = null)
+        internal static bool LatchRemoteGunShot(Host host, PlayerShotOwnerLease lease, NetworkProjectile frame,
+            float firstSeen, RemoteGunOperation probe)
         {
-            if (shot == null || shot.frame == null || shot.shell || shot.derivedVisual) return false;
-            PlayerShotOwnerLease lease = shot.ownerLease;
-            int slot = shot.frame.owner;
+            int slot = frame.owner;
             // Filter unrelated and old live frames before resolving the owner
             // or mapping a wire id, even with a full teammate shot table.
-            if (probe != null && (slot != probe.slot || shot.firstSeen > probe.fireDeadline
-                || shot.firstSeen < probe.fireStartedAt - RemoteGunFireSampleWindow)) return false;
-            if (lease == null || slot != lease.slot || slot < 0 || slot > MaxPeers
-                || lease.owner == null || !PlayerShotOwnerCurrent(lease)
-                || lease.session != wireSessionId || lease.epoch != sessionEpoch
+            if (probe != null && (slot != probe.slot || firstSeen > probe.fireDeadline
+                || firstSeen < probe.fireStartedAt - Host.FireWindow)) return false;
+            if (lease == null || slot != lease.slot || slot < 0 || slot > EtgMultiplayerPlugin.MaxPeers
+                || lease.owner == null || !host.LeaseCurrent(lease)
+                || lease.session != host.Session || lease.epoch != host.Epoch
                 || lease.binding == 0 || lease.binding != lease.owner.originBinding) return false;
             // The host leases 0x77 to peers[handle], but receives the footer on
-            // remotePlayers[slot]. PlayerShotOwnerCurrent authenticates the former;
+            // remotePlayers[slot]. host.LeaseCurrent authenticates the former;
             // join the latter by the same slot and live binding, not object identity.
-            Peer body = WeaponOwnerForSlot(slot);
+            Peer body = host.Owner(slot);
             if (body == null || body.originBinding != lease.binding
                 || (probe != null && !ReferenceEquals(probe.owner, body))) return false;
-            ushort gun = FromWireGunId(shot.frame.template);
-            if (gun == NoRemoteGun) return false;
+            ushort gun = host.LocalGun(frame.template);
+            if (gun == EtgMultiplayerPlugin.NoRemoteGun) return false;
             RemoteGunOperation operation = probe;
-            if (operation == null && (!weaponsState.remoteGunOperations.TryGetValue(slot, out operation)
+            if (operation == null && (!host.State.remoteGunOperations.TryGetValue(slot, out operation)
                 || operation == null || !ReferenceEquals(operation.owner, body)
                 || operation.wireSession != lease.session || operation.epoch != lease.epoch
                 || operation.originBinding != lease.binding))
@@ -239,12 +181,12 @@ namespace EtgMultiplayer
                     slot = slot, owner = body, wireSession = lease.session,
                     epoch = lease.epoch, originBinding = lease.binding
                 };
-                weaponsState.remoteGunOperations[slot] = operation;
-                weaponsState.operationReplay.RecordOperationReset();
+                host.State.remoteGunOperations[slot] = operation;
+                host.State.operationReplay.RecordOperationReset();
             }
             if (operation.segments != 0 && body.remoteOperationId != operation.operationId) return false;
             RemoteGunOperation.Arrival arrival = new RemoteGunOperation.Arrival {
-                lease = lease, gun = gun, at = shot.firstSeen
+                lease = lease, gun = gun, at = firstSeen
             };
             if (probe != null)
             {
@@ -261,7 +203,7 @@ namespace EtgMultiplayer
             return arrival.counted;
         }
 
-        private bool RemoteGunShotSeen(RemoteGunOperation operation)
+        internal static bool RemoteGunShotSeen(Host host, RemoteGunOperation operation)
         {
             if (operation.fireShotSeen)
             {
@@ -270,53 +212,34 @@ namespace EtgMultiplayer
                 operation.fireLease = null;
                 // The next footer can already have changed the peer's operation
                 // when resolving this segment. Validate the lease, not the new id.
-                if (PlayerShotOwnerCurrent(lease)) return true;
+                if (host.LeaseCurrent(lease)) return true;
             }
             try
             {
-                foreach (KeyValuePair<ulong, PlayerShot> pair in teammateShots)
-                    if (LatchRemoteGunShot(pair.Value, operation)) return true;
+                return host.ProbeShots(operation);
             }
-            catch (Exception) { }
-            return false;
+            catch (Exception) { return false; }
         }
 
-        private float RemoteGunReloadDuration(ushort gunId)
+        private static float RemoteGunReloadDuration(Host host, ushort gunId)
         {
             try
             {
-                GunVisualResource resource = ResolveGunVisual(gunId);
+                GunVisualResource resource = host.Visual(gunId);
                 Gun gun = resource != null ? resource.nativeGun : null;
                 return gun != null && gun.AdjustedReloadTime > 0f ? gun.AdjustedReloadTime : 0f;
             }
             catch (Exception) { return 0f; }
         }
 
-        // ---- #218 reload casings/clips ---------------------------------------------------
-        // The footer only reports "a reload operation started" (phase + operation id); the
-        // native reload coroutine (decompiled/Gun.cs:5069-5132) then waits until the reload
-        // animation reaches reloadShellLaunchFrame / reloadClipLaunchFrame to eject
-        // shellsToLaunchOnReload shells / clipsToLaunchOnReload clips from the prefab's
-        // Casing / Clip attach points.  These rebuild that from the gun resource the footer
-        // names. Bind both hands to the actual slot incarnation. Rebuilding a
-        // visual is not a new reload; a new floor or binding can reuse the id.
-        internal sealed class RemoteReloadOrigin
-        {
-            public Peer owner;
-            public uint binding, epoch;
-            public Guid wire;
-            public int floor;
-            public ushort primaryOp, secondaryOp, primaryGun, secondaryGun, secondaryRevision;
-        }
-
         // Reserve before concatenating any fields, including the coroutine's context.
-        private bool TakeRemoteReloadLog()
+        internal static bool TakeRemoteReloadLog(Host host)
         {
-            if (!verboseLogs || weaponsState.remoteReloadLogs >= RemoteReloadLogLimit) return false;
+            if (!host.Verbose || host.State.remoteReloadLogs >= Host.LogLimit) return false;
             float now = Time.unscaledTime;
-            if (now - weaponsState.remoteReloadLogAt < RemoteReloadLogSeconds) return false;
-            weaponsState.remoteReloadLogAt = now;
-            weaponsState.remoteReloadLogs++;
+            if (now - host.State.remoteReloadLogAt < Host.LogSeconds) return false;
+            host.State.remoteReloadLogAt = now;
+            host.State.remoteReloadLogs++;
             return true;
         }
 
@@ -331,50 +254,50 @@ namespace EtgMultiplayer
         // Momus #4: the same reload phase can carry a second operation (an interrupt that
         // starts a new reload without an idle sample in between), so a routine locked to the
         // previous operation id has to retire instead of racing the new one.
-        private bool RemoteReloadRoutineCurrent(int slot, RemoteReloadOrigin origin,
+        private static bool RemoteReloadRoutineCurrent(Host host, int slot, RemoteReloadOrigin origin,
             ushort gunId, ushort operation, bool secondary, ushort revision)
         {
             Peer peer = origin.owner;
-            if (!ReferenceEquals(weaponsState.remoteReloadOrigins[slot], origin)
-                || !ReferenceEquals(WeaponOwnerForSlot(slot), peer)
-                || !ReloadSceneRoutineCurrent(origin.epoch, origin.wire, origin.floor, slot, origin.binding))
+            if (!ReferenceEquals(host.State.remoteReloadOrigins[slot], origin)
+                || !ReferenceEquals(host.Owner(slot), peer)
+                || !host.ReloadSceneCurrent(slot, origin))
                 return false;
             if (secondary)
             {
                 RemoteSecondarySample sample;
-                RemoteWeaponDescriptor descriptor = DescriptorFor(slot);
+                RemoteWeaponDescriptor descriptor = host.Descriptor(slot);
                 return descriptor != null && descriptor.secondaryGunId == gunId && descriptor.equipmentRevision == revision
                     && origin.secondaryOp == operation && origin.secondaryGun == gunId
-                    && weaponsState.remoteSecondarySamples.TryGetValue(slot, out sample) && sample.Matches(descriptor)
-                    && sample.phase == PhaseReload && sample.operationId == operation;
+                    && host.State.remoteSecondarySamples.TryGetValue(slot, out sample) && sample.Matches(descriptor)
+                    && sample.phase == Host.Reload && sample.operationId == operation;
             }
             return origin.primaryOp == operation && origin.primaryGun == gunId
-                && peer.remotePhase == PhaseReload && peer.remoteGunId == gunId
+                && peer.remotePhase == Host.Reload && peer.remoteGunId == gunId
                 && peer.remoteOperationId == operation;
         }
 
-        private void StartRemoteReloadCasings(int slot, Peer peer, bool secondary = false,
-            ushort overrideGunId = NoRemoteGun, ushort overrideOperation = 0)
+        internal static void StartRemoteReloadCasings(Host host, int slot, Peer peer, bool secondary,
+            ushort overrideGunId, ushort overrideOperation)
         {
-            if (!sessionStarted || peer == null || peer.originBinding == 0
-                || !ReferenceEquals(WeaponOwnerForSlot(slot), peer)) return;
+            if (!host.Started || peer == null || peer.originBinding == 0
+                || !ReferenceEquals(host.Owner(slot), peer)) return;
             ushort gunId = secondary ? overrideGunId : peer.remoteGunId;
             ushort operation = secondary ? overrideOperation : peer.remoteOperationId;
             if (operation == 0) return;
-            RemoteReloadOrigin origin = weaponsState.remoteReloadOrigins[slot];
-            int floor = IsClient ? myFloor : hostFloorCounter;
+            RemoteReloadOrigin origin = host.State.remoteReloadOrigins[slot];
+            int floor = host.Floor;
             if (origin == null || !ReferenceEquals(origin.owner, peer) || origin.binding != peer.originBinding
-                || origin.epoch != sessionEpoch || origin.wire != wireSessionId || origin.floor != floor)
+                || origin.epoch != host.Epoch || origin.wire != host.Session || origin.floor != floor)
             {
-                weaponsState.remoteReloadOrigins[slot] = origin = new RemoteReloadOrigin {
-                    owner = peer, binding = peer.originBinding, epoch = sessionEpoch, wire = wireSessionId, floor = floor
+                host.State.remoteReloadOrigins[slot] = origin = new RemoteReloadOrigin {
+                    owner = peer, binding = peer.originBinding, epoch = host.Epoch, wire = host.Session, floor = floor
                 };
             }
             if (secondary)
             {
-                RemoteWeaponDescriptor descriptor = DescriptorFor(slot);
+                RemoteWeaponDescriptor descriptor = host.Descriptor(slot);
                 RemoteSecondarySample sample;
-                if (!weaponsState.remoteSecondarySamples.TryGetValue(slot, out sample) || !sample.Matches(descriptor)
+                if (!host.State.remoteSecondarySamples.TryGetValue(slot, out sample) || !sample.Matches(descriptor)
                     || descriptor.secondaryGunId != gunId || sample.operationId != operation) return;
                 if (origin.secondaryOp == operation && origin.secondaryGun == gunId
                     && origin.secondaryRevision == descriptor.equipmentRevision) return;
@@ -388,7 +311,7 @@ namespace EtgMultiplayer
                 origin.primaryOp = operation;
                 origin.primaryGun = gunId;
             }
-            Gun gun = pickupWireMap != null ? pickupWireMap.ShadowGun(gunId) : null;
+            Gun gun = host.ShadowGun(gunId);
             GameObject shellPrefab = gun != null ? gun.shellCasing : null;
             GameObject clipPrefab = gun != null ? gun.clipObject : null;
             int shellCount = gun != null ? gun.shellsToLaunchOnReload : 0;
@@ -402,9 +325,9 @@ namespace EtgMultiplayer
                 // Gun 2 (clipsToLaunchOnReload = 1 but clipObject is null) and gun 51 (all
                 // zero) land here: their configured reload ejects nothing, and that is N/A
                 // with config, not a missing effect.
-                weaponsState.remoteReloadNoConfig++;
-                if (TakeRemoteReloadLog())
-                    LogBoth("[casing] reload slot=" + slot + " op=" + operation + " gun=" + gunId
+                host.State.remoteReloadNoConfig++;
+                if (TakeRemoteReloadLog(host))
+                    host.Log("[casing] reload slot=" + slot + " op=" + operation + " gun=" + gunId
                         + " nS=" + shellCount + " frameS=" + shellFrame
                         + " nC=" + clipCount + " frameC=" + clipFrame
                         + " wantS=0 wantC=0 cause=no-config");
@@ -416,26 +339,26 @@ namespace EtgMultiplayer
             // (momus note: 2/38/51 have no emptyReloadAnimation, so T1 has no difference).
             string clipName = gun != null && !string.IsNullOrEmpty(gun.reloadAnimation)
                 ? gun.reloadAnimation : gun != null ? gun.emptyReloadAnimation : null;
-            float fps = RemoteGunClipFps(gun, clipName, out fpsFallback);
+            float fps = Host.ClipFps(gun, clipName, out fpsFallback);
             // The footer is sampled at the pose rate (20Hz by default) and the reload started
             // somewhere inside the last sampling interval: half an interval is subtracted so
             // the debris leaves roughly when the native one did, bounded below by zero.
-            float sampleHalf = 0.5f / Mathf.Max(cfgSendRateHz.Value, 1f);
+            float sampleHalf = 0.5f / Mathf.Max(host.SendRate, 1f);
             float shellDelay = wantShell ? Mathf.Max(0f, shellFrame / fps - sampleHalf) : 0f;
             float clipDelay = wantClip ? Mathf.Max(0f, clipFrame / fps - sampleHalf) : 0f;
-            if (TakeRemoteReloadLog())
-                LogBoth("[casing] reload slot=" + slot + " op=" + operation + " gun=" + gunId
+            if (TakeRemoteReloadLog(host))
+                host.Log("[casing] reload slot=" + slot + " op=" + operation + " gun=" + gunId
                     + " nS=" + shellCount + " frameS=" + shellFrame
                     + " nC=" + clipCount + " frameC=" + clipFrame
                     + " wantS=" + (wantShell ? "1" : "0") + " wantC=" + (wantClip ? "1" : "0")
                     + " fps=" + fps + " delayS=" + shellDelay + " delayC=" + clipDelay
                     + " fpsFallback=" + (fpsFallback ? "true" : "false"));
-            StartCoroutine(RemoteReloadCasingRoutine(slot, origin, gunId, operation,
+            host.Start(RemoteReloadCasingRoutine(host, slot, origin, gunId, operation,
                 shellPrefab, wantShell ? shellCount : 0, shellFrame, shellDelay,
                 clipPrefab, wantClip ? clipCount : 0, clipFrame, clipDelay, secondary, origin.secondaryRevision));
         }
 
-        private IEnumerator RemoteReloadCasingRoutine(int slot, RemoteReloadOrigin origin, ushort gunId, ushort operation,
+        private static IEnumerator RemoteReloadCasingRoutine(Host host, int slot, RemoteReloadOrigin origin, ushort gunId, ushort operation,
             GameObject shellPrefab, int shellCount, int shellFrame, float shellDelay,
             GameObject clipPrefab, int clipCount, int clipFrame, float clipDelay, bool secondary, ushort revision)
         {
@@ -450,14 +373,14 @@ namespace EtgMultiplayer
                 yield return null;
                 elapsed += BraveTime.DeltaTime;
                 RemoteSecondarySample secSample = default(RemoteSecondarySample);
-                if (secondary) weaponsState.remoteSecondarySamples.TryGetValue(slot, out secSample);
-                if (!RemoteReloadRoutineCurrent(slot, origin, gunId, operation, secondary, revision))
+                if (secondary) host.State.remoteSecondarySamples.TryGetValue(slot, out secSample);
+                if (!RemoteReloadRoutineCurrent(host, slot, origin, gunId, operation, secondary, revision))
                 {
-                    weaponsState.operationReplay.RecordReloadCancelSkip();
-                    if (TakeRemoteReloadLog())
-                        LogBoth("[casing] reload cancel"
+                    host.State.operationReplay.RecordReloadCancelSkip();
+                    if (TakeRemoteReloadLog(host))
+                        host.Log("[casing] reload cancel"
                             + RemoteReloadContext(slot, operation, gunId, shellCount, shellFrame, clipCount, clipFrame)
-                            + " cancel=" + weaponsState.operationReplay.CancelSkips
+                            + " cancel=" + host.State.operationReplay.CancelSkips
                             + " phase=" + (secondary ? secSample.phase : peer.remotePhase));
                     yield break;
                 }
@@ -465,52 +388,52 @@ namespace EtgMultiplayer
                 if (!shellDone && elapsed >= shellDelay)
                 {
                     Vector3 position;
-                    if (!RemoteCasingWorldPosition(slot, gunId, "Casing", aimAngle,
+                    if (!host.Mount(slot, gunId, "Casing", aimAngle,
                             out position, out shellMount, out shellFallback, secondary))
                     {
-                        weaponsState.operationReplay.RecordReloadCancelSkip();
-                        if (TakeRemoteReloadLog())
-                            LogBoth("[casing] reload cancel"
+                        host.State.operationReplay.RecordReloadCancelSkip();
+                        if (TakeRemoteReloadLog(host))
+                            host.Log("[casing] reload cancel"
                                 + RemoteReloadContext(slot, operation, gunId, shellCount, shellFrame, clipCount, clipFrame)
-                                + " cancel=" + weaponsState.operationReplay.CancelSkips
+                                + " cancel=" + host.State.operationReplay.CancelSkips
                                 + " cause=no-mount");
                         yield break;
                     }
-                    for (int i = 0; i < shellCount; i++) SpawnRemoteShellCasing(shellPrefab, position, aimAngle);
-                    weaponsState.remoteReloadShells += shellCount;
+                    for (int i = 0; i < shellCount; i++) host.SpawnShell(shellPrefab, position, aimAngle);
+                    host.State.remoteReloadShells += shellCount;
                     shellDone = true;
                 }
                 if (!clipDone && elapsed >= clipDelay)
                 {
                     Vector3 position;
-                    if (!RemoteCasingWorldPosition(slot, gunId, "Clip", aimAngle,
+                    if (!host.Mount(slot, gunId, "Clip", aimAngle,
                             out position, out clipMount, out clipFallback, secondary))
                     {
-                        weaponsState.operationReplay.RecordReloadCancelSkip();
-                        if (TakeRemoteReloadLog())
-                            LogBoth("[casing] reload cancel"
+                        host.State.operationReplay.RecordReloadCancelSkip();
+                        if (TakeRemoteReloadLog(host))
+                            host.Log("[casing] reload cancel"
                                 + RemoteReloadContext(slot, operation, gunId, shellCount, shellFrame, clipCount, clipFrame)
-                                + " cancel=" + weaponsState.operationReplay.CancelSkips
+                                + " cancel=" + host.State.operationReplay.CancelSkips
                                 + " cause=no-mount");
                         yield break;
                     }
                     for (int i = 0; i < clipCount; i++) SpawnRemoteReloadClip(clipPrefab, position, aimAngle);
-                    weaponsState.remoteReloadClips += clipCount;
+                    host.State.remoteReloadClips += clipCount;
                     clipDone = true;
                 }
             }
-            if (TakeRemoteReloadLog())
-                LogBoth("[casing] reload spawn"
+            if (TakeRemoteReloadLog(host))
+                host.Log("[casing] reload spawn"
                     + RemoteReloadContext(slot, operation, gunId, shellCount, shellFrame, clipCount, clipFrame)
-                    + " shells=" + weaponsState.remoteReloadShells
-                    + " clips=" + weaponsState.remoteReloadClips + " mountS=" + shellMount
+                    + " shells=" + host.State.remoteReloadShells
+                    + " clips=" + host.State.remoteReloadClips + " mountS=" + shellMount
                     + " fallbackS=" + (shellFallback ? "true" : "false")
                     + " mountC=" + clipMount + " fallbackC=" + (clipFallback ? "true" : "false"));
         }
 
         // Native SpawnClipAtPosition: position.WithZ(-0.05f), then DebrisObject.Trigger
         // ((0,-1,0), 0.25f) (decompiled/Gun.cs:3513-3538).
-        private void SpawnRemoteReloadClip(GameObject prefab, Vector3 position, float angle)
+        private static void SpawnRemoteReloadClip(GameObject prefab, Vector3 position, float angle)
         {
             if (prefab == null) return;
             GameObject go = SpawnManager.SpawnDebris(prefab, position.WithZ(-0.05f),
@@ -525,14 +448,14 @@ namespace EtgMultiplayer
         // mirrored form once the quantised aim passes 105 degrees and back below 75.  Reproducing
         // the rule (instead of a single threshold) is what keeps a gun aimed straight up or down
         // from flickering between its two forms.
-        private static bool MirrorGun(bool mirrored, float angle)
+        internal static bool MirrorGun(bool mirrored, float angle)
         {
             if (!mirrored && Mathf.Abs(BrakeAngle180(angle)) > 105f) return true;
             if (mirrored && Mathf.Abs(BrakeAngle180(angle)) < 75f) return false;
             return mirrored;
         }
 
-        private static float BrakeAngle180(float angle)
+        internal static float BrakeAngle180(float angle)
         {
             angle = angle % 360f;
             if (angle > 180f) angle -= 360f;
@@ -544,55 +467,54 @@ namespace EtgMultiplayer
         // so read the operation record the same sample describes.  Reload progress and the
         // fire-phase check stay presentation-side bookkeeping - no sprite sample is changed, no
         // shot is synthesized, and the gun keeps drawing exactly what the shooter's game drew.
-        private void ConsumeRemoteGunOperation(Peer peer)
+        internal static void ConsumeRemoteGunOperation(Host host, Peer peer)
         {
             if (peer == null) return;
             int slot = peer.assignedSlot;
             RemoteGunOperation operation;
-            if (!weaponsState.remoteGunOperations.TryGetValue(slot, out operation) || operation == null) return;
-            if (!ReferenceEquals(operation.owner, peer) || operation.wireSession != wireSessionId
-                || operation.epoch != sessionEpoch || operation.originBinding != peer.originBinding)
+            if (!host.State.remoteGunOperations.TryGetValue(slot, out operation) || operation == null) return;
+            if (!ReferenceEquals(operation.owner, peer) || operation.wireSession != host.Session
+                || operation.epoch != host.Epoch || operation.originBinding != peer.originBinding)
             {
                 // The same identity gate that keeps a descriptor current retires an operation
                 // record: a replaced owner never inherits the previous segment.
-                weaponsState.remoteGunOperations.Remove(slot);
-                weaponsState.operationReplay.RecordOperationReset();
+                host.State.remoteGunOperations.Remove(slot);
+                host.State.operationReplay.RecordOperationReset();
                 return;
             }
             if (!operation.firePending) return;
             // Diagnostic only: probe immediately, then at most twice more before the
             // mandatory final scan on deadline/phase change, regardless of render rate.
             float now = Time.unscaledTime;
-            if (now >= operation.fireDeadline) ResolveRemoteGunFire(operation);
+            if (now >= operation.fireDeadline) ResolveRemoteGunFire(host, operation);
             else if (now >= operation.fireCheckAt)
             {
                 operation.fireCheckAt = now + 0.1f;
-                if (RemoteGunShotSeen(operation)) operation.firePending = false;
+                if (RemoteGunShotSeen(host, operation)) operation.firePending = false;
             }
         }
 
         // The same lease rule the visual prune applies, for records that never got an object:
         // an operation without a live body (or with a replaced owner/session/binding) is an
         // orphan and must not survive its slot.
-        private void PruneRemoteGunOperations()
+        internal static void PruneRemoteGunOperations(Host host)
         {
-            weaponsState.scratchGunSlots.Clear();
-            foreach (KeyValuePair<int, RemoteGunOperation> kv in weaponsState.remoteGunOperations)
+            host.State.scratchGunSlots.Clear();
+            foreach (KeyValuePair<int, RemoteGunOperation> kv in host.State.remoteGunOperations)
             {
-                Peer owner = WeaponOwnerForSlot(kv.Key);
-                GameObject ghost;
-                if (owner == null || !ghosts.TryGetValue(kv.Key, out ghost) || ghost == null
+                Peer owner = host.Owner(kv.Key);
+                if (owner == null || !host.HasGhost(kv.Key)
                     || !ReferenceEquals(kv.Value.owner, owner)
-                    || kv.Value.wireSession != wireSessionId || kv.Value.epoch != sessionEpoch
-                    || kv.Value.originBinding != owner.originBinding) weaponsState.scratchGunSlots.Add(kv.Key);
+                    || kv.Value.wireSession != host.Session || kv.Value.epoch != host.Epoch
+                    || kv.Value.originBinding != owner.originBinding) host.State.scratchGunSlots.Add(kv.Key);
             }
-            for (int i = 0; i < weaponsState.scratchGunSlots.Count; i++)
-                if (weaponsState.remoteGunOperations.Remove(weaponsState.scratchGunSlots[i])) weaponsState.operationReplay.RecordOperationReset();
+            for (int i = 0; i < host.State.scratchGunSlots.Count; i++)
+                if (host.State.remoteGunOperations.Remove(host.State.scratchGunSlots[i])) host.State.operationReplay.RecordOperationReset();
         }
 
         // Plan 11.3 phase witness: what the receiver believes the held weapon is doing, and the
         // operation id that belief belongs to.  Read by the fixture as independent evidence.
-        internal string DescribeRemotePhase(int slot)
+        internal static string DescribeRemotePhase(EtgMultiplayerWeaponsState weaponsState, Dictionary<int, Peer> remotePlayers, int slot)
         {
             Peer peer;
             int id = -1;
@@ -602,7 +524,7 @@ namespace EtgMultiplayer
                 peer = kv.Value;
                 id = kv.Key;
                 return "phase=" + peer.remotePhase + " op=" + peer.remoteOperationId + " flags="
-                    + peer.remoteOperationFlags + DescribeRemoteGunOperation(slot);
+                    + peer.remoteOperationFlags + DescribeRemoteGunOperation(weaponsState, slot);
             }
             return "phase=none peer=" + id;
         }
@@ -610,7 +532,7 @@ namespace EtgMultiplayer
         // Plan #215 C2.3 observer surface: the operation segment this end rebuilt from the
         // footer's phase/opId/flags, plus the locally derived reload window and the diagnostic
         // counters.  Read by the fixture as independent evidence; no product gate reads it.
-        private string DescribeRemoteGunOperation(int slot)
+        private static string DescribeRemoteGunOperation(EtgMultiplayerWeaponsState weaponsState, int slot)
         {
             RemoteGunOperation operation;
             if (!weaponsState.remoteGunOperations.TryGetValue(slot, out operation) || operation == null)

@@ -3,6 +3,10 @@ using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
 
+using EnemyBeamHold = EtgMultiplayer.EtgMultiplayerPlugin.EnemyBeamHold;
+using EnemyBeamSlot = EtgMultiplayer.EtgMultiplayerPlugin.EnemyBeamSlot;
+using NetworkProjectile = EtgMultiplayer.EtgMultiplayerPlugin.NetworkProjectile;
+
 namespace EtgMultiplayer
 {
     // #281: client-side local rebuild of the MetalGearRat multi-beam hold.
@@ -18,10 +22,10 @@ namespace EtgMultiplayer
     // exactly like AIBeamShooter.FireBeam does, then drives the four clones locally with
     // the native equivalent of FireBeam + LateUpdate. Damage/collision stay host
     // authoritative: Owner=null and HitsPlayers/HitsEnemies=false on every clone.
-    public partial class EtgMultiplayerPlugin
+    internal static class EnemyBeamHoldController
     {
-        private const string EnemyBeamHoldGuid = "4d164ba3f62648809a4a82c90fc22cae";
-        private const int EnemyBeamHoldMaxViews = 4;
+        internal const string EnemyBeamHoldGuid = "4d164ba3f62648809a4a82c90fc22cae";
+        internal const int EnemyBeamHoldMaxViews = 4;
         private const int EnemyBeamHoldAimLogsPerRound = 8;
         private const int EnemyBeamHoldSkipLogsPerRound = 8;
         private const int EnemyBeamHoldRejectLogsPerRound = 8;
@@ -53,161 +57,88 @@ namespace EtgMultiplayer
         private static readonly bool EnemyBeamHoldDisabled =
             Environment.GetEnvironmentVariable("ETGM_ENEMY_BEAM_HOLD_OFF") == "1";
 
-        private sealed class EnemyBeamSlot
-        {
-            public bool hasTip;
-            public Vector2 tip;
-            public float angle;
-            public uint tipId;
-            public GameObject go;
-            public BasicBeamController beam;
-            public int createdFrame = -1;
-        }
-
-        private sealed class EnemyBeamHold
-        {
-            public int enemyId;
-            public AIActor actor;
-            public AIBeamShooter[] shooters = new AIBeamShooter[EnemyBeamHoldMaxViews];
-            public EnemyBeamSlot[] slots = new EnemyBeamSlot[EnemyBeamHoldMaxViews];
-            public Projectile beamPrefab;
-            public float firingTime;
-            public long firingTimeTicks;     // #286 r4 R2/R9: one conversion at arm, ticks everywhere
-            public float tailPadSeconds;
-            public long tailPadTicks;
-            public int defaultTemplate;
-            public List<int> acceptedTemplates = new List<int>();
-            public int epoch;
-            public bool armed;
-            public bool authorityObserved;
-            // #286 r4 W0: every F4 window endpoint lives in the UTC wall-clock domain
-            // (DateTime.UtcNow.Ticks), the same clock as A's holdFirstUtcTicks and the
-            // [beamhold] utc= tokens.  The r3 float fields were BraveTime scaled seconds.
-            public long armUtc;
-            public float scaledAtArm;
-            public float realtimeAtArm;      // #286 r4 R12: monotonic step check cross-reference
-            public long windowStartUtc;
-            public long windowEndUtc;
-            public long hardEndUtc;
-            public bool hasLastTip;
-            public long lastTipUtc;
-            public bool lastTipSeen;
-            public long lastEndUtc;          // #286 r4 R24: set on every End path (0 = never)
-            public int tips;
-            public int assigns;
-            public int created;
-            public int createdSlots;
-            public int ceased;
-            public int forced;
-            public int live;
-            public int maxLive;
-            public int litFrames;
-            public int aimLogs;
-            public int skipLogs;
-            public int rejectLogs;
-            public int slotCoverage;
-            public bool[] slotEverUsed = new bool[EnemyBeamHoldMaxViews];
-            public int rejOwner;
-            public int rejKind;
-            public int rejTemplate;
-            public int rejVelocity;
-            public int rejDistance;
-        }
-
-        private readonly Dictionary<int, EnemyBeamHold> enemyBeamHolds = new Dictionary<int, EnemyBeamHold>();
-
-        private sealed class EnemyBeamHoldTailState
-        {
-            internal readonly List<int> enemyBeamHoldExpired = new List<int>();
-            internal float enemyBeamHoldEnrollTimer;
-            internal int enemyBeamHoldLogLines;
-            internal bool enemyBeamHoldLogTruncated;
-            internal int enemyBeamHoldInstantiateFail;
-            internal int enemyBeamHoldSkipTotal;
-        }
-
-        private readonly EnemyBeamHoldTailState enemyBeamHoldTailState = new EnemyBeamHoldTailState();
+        // [BEAM-HOLD-OWNER]
 
         // ---------------------------------------------------------------- entry points
 
-        private static bool SampleEnemyBeamHoldActive(EnemyState state)
+        internal static bool SampleEnemyBeamHoldActive(string guid, AIActor actor, ref AIBeamShooter[] hostBeamHoldShooters)
         {
-            if (!string.Equals(state.guid, EnemyBeamHoldGuid, StringComparison.Ordinal)) return false;
-            if (state.hostBeamHoldShooters == null)
+            if (!string.Equals(guid, EnemyBeamHoldGuid, StringComparison.Ordinal)) return false;
+            if (hostBeamHoldShooters == null)
             {
-                MetalGearRatBeamsBehavior behavior = FindEnemyBeamHoldBehavior(state.actor);
+                MetalGearRatBeamsBehavior behavior = FindEnemyBeamHoldBehavior(actor);
                 if (behavior == null) return false;
-                state.hostBeamHoldShooters = behavior.specificBeamShooters.ToArray();
+                hostBeamHoldShooters = behavior.specificBeamShooters.ToArray();
             }
-            for (int slotIndex = 0; slotIndex < state.hostBeamHoldShooters.Length; slotIndex++)
+            for (int slotIndex = 0; slotIndex < hostBeamHoldShooters.Length; slotIndex++)
             {
-                AIBeamShooter shooter = state.hostBeamHoldShooters[slotIndex];
+                AIBeamShooter shooter = hostBeamHoldShooters[slotIndex];
                 if (shooter != null && shooter.IsFiringLaser) return true;
             }
             return false;
         }
 
-        private void TickEnemyBeamHolds(float dt)
+        internal static void TickEnemyBeamHolds(EtgMultiplayerPlugin ctx, float dt)
         {
-            if (!IsClient) return;
+            if (!ctx.BeamHoldClient) return;
             if (EnemyBeamHoldDisabled) return;
 
-            if (enemyBeamHolds.Count > 0)
+            if (ctx.BeamHolds.Count > 0)
             {
-                enemyBeamHoldTailState.enemyBeamHoldExpired.Clear();
-                foreach (KeyValuePair<int, EnemyBeamHold> pair in enemyBeamHolds)
+                ctx.BeamHoldTail.enemyBeamHoldExpired.Clear();
+                foreach (KeyValuePair<int, EnemyBeamHold> pair in ctx.BeamHolds)
                 {
                     EnemyBeamHold hold = pair.Value;
                     AIActor actor = hold.actor;
-                    bool gone = !enemyStates.ContainsKey(pair.Key) || actor == null
+                    bool gone = !ctx.HasBeamHoldEnemy(pair.Key) || actor == null
                         || actor.healthHaver == null || actor.healthHaver.IsDead;
-                    if (gone) enemyBeamHoldTailState.enemyBeamHoldExpired.Add(pair.Key);
+                    if (gone) ctx.BeamHoldTail.enemyBeamHoldExpired.Add(pair.Key);
                 }
-                for (int i = 0; i < enemyBeamHoldTailState.enemyBeamHoldExpired.Count; i++)
+                for (int i = 0; i < ctx.BeamHoldTail.enemyBeamHoldExpired.Count; i++)
                 {
-                    int id = enemyBeamHoldTailState.enemyBeamHoldExpired[i];
+                    int id = ctx.BeamHoldTail.enemyBeamHoldExpired[i];
                     EnemyBeamHold expired;
-                    if (!enemyBeamHolds.TryGetValue(id, out expired)) continue;
-                    EndEnemyBeamHold(expired, "gone", false);
-                    enemyBeamHolds.Remove(id);
+                    if (!ctx.BeamHolds.TryGetValue(id, out expired)) continue;
+                    EndEnemyBeamHold(ctx, expired, "gone", false);
+                    ctx.BeamHolds.Remove(id);
                 }
 
-                foreach (KeyValuePair<int, EnemyBeamHold> pair in enemyBeamHolds)
-                    AdvanceEnemyBeamHold(pair.Value);
+                foreach (KeyValuePair<int, EnemyBeamHold> pair in ctx.BeamHolds)
+                    AdvanceEnemyBeamHold(ctx, pair.Value);
             }
 
-            enemyBeamHoldTailState.enemyBeamHoldEnrollTimer += dt;
-            if (enemyBeamHoldTailState.enemyBeamHoldEnrollTimer < EnemyBeamHoldEnrollSeconds) return;
-            enemyBeamHoldTailState.enemyBeamHoldEnrollTimer = 0f;
-            TryEnrollEnemyBeamHolds();
+            ctx.BeamHoldTail.enemyBeamHoldEnrollTimer += dt;
+            if (ctx.BeamHoldTail.enemyBeamHoldEnrollTimer < EnemyBeamHoldEnrollSeconds) return;
+            ctx.BeamHoldTail.enemyBeamHoldEnrollTimer = 0f;
+            ctx.TryEnrollEnemyBeamHolds();
         }
 
         // Called from RememberBulletTemplate (create path) once per successfully created
         // remote projectile on this client. Only the MetalGearRat endpoint bullets pass
         // the owner/template/velocity checks; everything else returns immediately.
-        private void NoteRemoteProjectile(NetworkProjectile state, Projectile prefab)
+        internal static void NoteRemoteProjectile(EtgMultiplayerPlugin ctx, NetworkProjectile state, Projectile prefab)
         {
-            if (!IsClient) return;
+            if (!ctx.BeamHoldClient) return;
             if (EnemyBeamHoldDisabled) return;
-            if (enemyBeamHolds.Count == 0) return;
+            if (ctx.BeamHolds.Count == 0) return;
             if (prefab == null || state == null) return;
 
             float velocity = state.velocity.magnitude;
             float recent = state.motion.RecentSpeed();
 
             EnemyBeamHold hold;
-            if (!enemyBeamHolds.TryGetValue(state.owner, out hold))
+            if (!ctx.BeamHolds.TryGetValue(state.owner, out hold))
             {
                 // A tip-shaped bullet owned by someone else: bounded owner diagnostic.  Ordinary
                 // bullets from other enemies return without consuming the eight reject lines.
-                if (enemyBeamHolds.Count == 1 && state.kind == 0)
+                if (ctx.BeamHolds.Count == 1 && state.kind == 0)
                 {
-                    foreach (KeyValuePair<int, EnemyBeamHold> pair in enemyBeamHolds)
+                    foreach (KeyValuePair<int, EnemyBeamHold> pair in ctx.BeamHolds)
                     {
                         EnemyBeamHold candidate = pair.Value;
                         if (!candidate.acceptedTemplates.Contains(state.template)) continue;
                         if (velocity < 1f && recent < 2f)
-                            RejectEnemyBeamHold(candidate, "owner", state, velocity, recent, 0f);
+                            RejectEnemyBeamHold(ctx, candidate, "owner", state, velocity, recent, 0f);
                         break;
                     }
                 }
@@ -215,12 +146,12 @@ namespace EtgMultiplayer
             }
             if (state.kind != 0)
             {
-                RejectEnemyBeamHold(hold, "kind", state, velocity, recent, 0f);
+                RejectEnemyBeamHold(ctx, hold, "kind", state, velocity, recent, 0f);
                 return;
             }
             if (!hold.acceptedTemplates.Contains(state.template))
             {
-                RejectEnemyBeamHold(hold, "template", state, velocity, recent, 0f);
+                RejectEnemyBeamHold(ctx, hold, "template", state, velocity, recent, 0f);
                 return;
             }
             // F3' (#281b): the 0x30 create capture reads the projectile's rigidbody in the same
@@ -237,11 +168,11 @@ namespace EtgMultiplayer
             string tipReject = EnemyBeamHoldTipSignature(velocity, recent, distance, state.velocity.x, state.velocity.y);
             if (tipReject != null)
             {
-                RejectEnemyBeamHold(hold, tipReject, state, velocity, recent, distance);
+                RejectEnemyBeamHold(ctx, hold, tipReject, state, velocity, recent, distance);
                 return;
             }
 
-            long utcTicks = DateTime.UtcNow.Ticks;
+            long utcTicks = ctx.BeamHoldUtc;
             if (!hold.armed)
             {
                 // #286 r4 W4b: a tip arriving shortly after End must not re-arm a second epoch
@@ -250,13 +181,13 @@ namespace EtgMultiplayer
                 if (hold.lastEndUtc != 0L && utcTicks >= hold.lastEndUtc
                     && utcTicks - hold.lastEndUtc <= EnemyBeamHoldHardCapTicks)
                 {
-                    LogEnemyBeamHoldSkip("late", hold.enemyId);
+                    LogEnemyBeamHoldSkip(ctx, "late", hold.enemyId);
                     return;
                 }
-                ArmEnemyBeamHold(hold, utcTicks);
+                ArmEnemyBeamHold(ctx, hold, utcTicks);
                 if (!hold.armed) return;
             }
-            AssignEnemyBeamTip(hold, tip, utcTicks, state.id);
+            AssignEnemyBeamTip(ctx, hold, tip, utcTicks, state.id);
         }
 
         // [BEAMHOLD-WINDOW-BEGIN]
@@ -319,61 +250,50 @@ namespace EtgMultiplayer
         }
                 // [BEAMHOLD-TIP-SIGNATURE-END]
 
-        private void ClearEnemyBeamHolds()
+        internal static void ClearEnemyBeamHolds(EtgMultiplayerPlugin ctx)
         {
-            if (enemyBeamHolds.Count == 0) return;
+            if (ctx.BeamHolds.Count == 0) return;
             int liveBefore = 0;
             int forcedBefore = 0;
-            foreach (KeyValuePair<int, EnemyBeamHold> pair in enemyBeamHolds)
+            foreach (KeyValuePair<int, EnemyBeamHold> pair in ctx.BeamHolds)
             {
                 liveBefore += CountEnemyBeamHoldLive(pair.Value);
                 forcedBefore += pair.Value.forced;
             }
 
-            enemyBeamHoldTailState.enemyBeamHoldExpired.Clear();
-            foreach (KeyValuePair<int, EnemyBeamHold> pair in enemyBeamHolds)
-                enemyBeamHoldTailState.enemyBeamHoldExpired.Add(pair.Key);
-            for (int i = 0; i < enemyBeamHoldTailState.enemyBeamHoldExpired.Count; i++)
+            ctx.BeamHoldTail.enemyBeamHoldExpired.Clear();
+            foreach (KeyValuePair<int, EnemyBeamHold> pair in ctx.BeamHolds)
+                ctx.BeamHoldTail.enemyBeamHoldExpired.Add(pair.Key);
+            for (int i = 0; i < ctx.BeamHoldTail.enemyBeamHoldExpired.Count; i++)
             {
                 EnemyBeamHold hold;
-                if (!enemyBeamHolds.TryGetValue(enemyBeamHoldTailState.enemyBeamHoldExpired[i], out hold)) continue;
-                EndEnemyBeamHold(hold, "clear", false);
+                if (!ctx.BeamHolds.TryGetValue(ctx.BeamHoldTail.enemyBeamHoldExpired[i], out hold)) continue;
+                EndEnemyBeamHold(ctx, hold, "clear", false);
             }
-            enemyBeamHolds.Clear();
-            enemyBeamHoldTailState.enemyBeamHoldExpired.Clear();
-            enemyBeamHoldTailState.enemyBeamHoldEnrollTimer = 0f;
+            ctx.BeamHolds.Clear();
+            ctx.BeamHoldTail.enemyBeamHoldExpired.Clear();
+            ctx.BeamHoldTail.enemyBeamHoldEnrollTimer = 0f;
 
             if (liveBefore > 0)
-                LogEnemyBeamHold("clear frame=" + Time.frameCount + " utc=" + DateTime.UtcNow.Ticks
+                LogEnemyBeamHold(ctx, "clear frame=" + Time.frameCount + " utc=" + ctx.BeamHoldUtc
                     + " live=" + liveBefore + " forced=" + forcedBefore);
         }
 
         // --------------------------------------------------------------- enrollment
 
-        private void TryEnrollEnemyBeamHolds()
-        {
-            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
-            {
-                EnemyState state = pair.Value;
-                if (state == null || state.actor == null) continue;
-                if (!string.Equals(state.guid, EnemyBeamHoldGuid, StringComparison.Ordinal)) continue;
-                if (enemyBeamHolds.ContainsKey(pair.Key)) continue;
-                TryEnrollEnemyBeamHold(pair.Key, state);
-            }
-        }
+        // [BEAM-HOLD-ENROLL]
 
-        private void TryEnrollEnemyBeamHold(int id, EnemyState state)
+        internal static void TryEnrollEnemyBeamHold(EtgMultiplayerPlugin ctx, int id, AIActor actor)
         {
-            AIActor actor = state.actor;
             if (actor == null || actor.bulletBank == null)
             {
-                LogEnemyBeamHoldSkip("map", id);
+                LogEnemyBeamHoldSkip(ctx, "map", id);
                 return;
             }
             AIBeamShooter[] shooters = actor.bulletBank.GetComponents<AIBeamShooter>();
             if (shooters == null || shooters.Length < EnemyBeamHoldMaxViews + 1)
             {
-                LogEnemyBeamHoldSkip("shape", id);
+                LogEnemyBeamHoldSkip(ctx, "shape", id);
                 return;
             }
 
@@ -397,7 +317,7 @@ namespace EtgMultiplayer
             }
             if (clusterPrefab == null || clusterCount != EnemyBeamHoldMaxViews)
             {
-                LogEnemyBeamHoldSkip("shape", id);
+                LogEnemyBeamHoldSkip(ctx, "shape", id);
                 return;
             }
 
@@ -413,7 +333,7 @@ namespace EtgMultiplayer
             if (found != EnemyBeamHoldMaxViews
                 || indices[0] != 1 || indices[1] != 2 || indices[2] != 3 || indices[3] != 4)
             {
-                LogEnemyBeamHoldSkip("shape", id);
+                LogEnemyBeamHoldSkip(ctx, "shape", id);
                 return;
             }
 
@@ -424,20 +344,20 @@ namespace EtgMultiplayer
             // entry gate too (TailPad clamps them to 0 as a second line of defence).
             if (behavior == null || !(behavior.firingTime > 0f) || float.IsInfinity(behavior.firingTime))
             {
-                LogEnemyBeamHoldSkip("prefab", id);
+                LogEnemyBeamHoldSkip(ctx, "prefab", id);
                 return;
             }
 
             int defaultTemplate = EnemyBeamHoldDefaultBulletIndex(actor.bulletBank);
             if (defaultTemplate < 0)
             {
-                LogEnemyBeamHoldSkip("prefab", id);
+                LogEnemyBeamHoldSkip(ctx, "prefab", id);
                 return;
             }
             List<int> acceptedTemplates = EnemyBeamHoldAcceptedTemplates(actor.bulletBank, defaultTemplate);
             if (acceptedTemplates.Count == 0)
             {
-                LogEnemyBeamHoldSkip("prefab", id);
+                LogEnemyBeamHoldSkip(ctx, "prefab", id);
                 return;
             }
 
@@ -453,7 +373,7 @@ namespace EtgMultiplayer
                 hold.shooters[i] = shooters[indices[i]];
                 hold.slots[i] = new EnemyBeamSlot();
             }
-            enemyBeamHolds[id] = hold;
+            ctx.BeamHolds[id] = hold;
         }
 
         private static Projectile EnemyBeamHoldShooterPrefab(AIBeamShooter shooter)
@@ -518,7 +438,7 @@ namespace EtgMultiplayer
 
         // ------------------------------------------------------------- round lifecycle
 
-        private void ArmEnemyBeamHold(EnemyBeamHold hold, long utcTicks)
+        private static void ArmEnemyBeamHold(EtgMultiplayerPlugin ctx, EnemyBeamHold hold, long utcTicks)
         {
             hold.epoch++;
             hold.armed = true;
@@ -542,7 +462,7 @@ namespace EtgMultiplayer
             hold.rejVelocity = 0;
             hold.rejDistance = 0;
             // #286 r4 W2: window endpoints are UTC ticks.  utcTicks is already
-            // DateTime.UtcNow.Ticks from NoteRemoteProjectile (:191) - do not take a second clock
+            // ctx.BeamHoldUtc from NoteRemoteProjectile (:191) - do not take a second clock
             // reading here, the arm line logs this exact value as utc=.
             hold.armUtc = utcTicks;
             hold.scaledAtArm = BraveTime.ScaledTimeSinceStartup;     // diagnostic only (W6)
@@ -572,14 +492,14 @@ namespace EtgMultiplayer
 
             bool allCreated = true;
             for (int i = 0; i < EnemyBeamHoldMaxViews; i++)
-                if (!CreateEnemyBeamView(hold, i)) { allCreated = false; break; }
+                if (!CreateEnemyBeamView(ctx, hold, i)) { allCreated = false; break; }
             if (!allCreated)
             {
-                EndEnemyBeamHold(hold, "deadline", true);
+                EndEnemyBeamHold(ctx, hold, "deadline", true);
                 return;
             }
 
-            LogEnemyBeamHold("arm epoch=" + hold.epoch + " enemy=" + hold.enemyId
+            LogEnemyBeamHold(ctx, "arm epoch=" + hold.epoch + " enemy=" + hold.enemyId
                 + " frame=" + Time.frameCount + " utc=" + utcTicks
                 + " shooters=" + EnemyBeamHoldMaxViews + " created=" + hold.created
                 + " slots=0,1,2,3 renderers=" + CountEnemyBeamHoldRenderers(hold)
@@ -589,7 +509,7 @@ namespace EtgMultiplayer
                 + " tailPad=" + FormatEnemyBeamHoldFloat(hold.tailPadSeconds));
         }
 
-        private bool CreateEnemyBeamView(EnemyBeamHold hold, int slotIndex)
+        private static bool CreateEnemyBeamView(EtgMultiplayerPlugin ctx, EnemyBeamHold hold, int slotIndex)
         {
             GameObject go = null;
             try
@@ -603,16 +523,16 @@ namespace EtgMultiplayer
             }
             if (go == null)
             {
-                enemyBeamHoldTailState.enemyBeamHoldInstantiateFail++;
-                LogEnemyBeamHoldSkip("instantiate", hold.enemyId);
+                ctx.BeamHoldTail.enemyBeamHoldInstantiateFail++;
+                LogEnemyBeamHoldSkip(ctx, "instantiate", hold.enemyId);
                 return false;
             }
             BasicBeamController beam = go.GetComponent<BasicBeamController>();
             if (beam == null)
             {
                 UnityEngine.Object.Destroy(go);
-                enemyBeamHoldTailState.enemyBeamHoldInstantiateFail++;
-                LogEnemyBeamHoldSkip("instantiate", hold.enemyId);
+                ctx.BeamHoldTail.enemyBeamHoldInstantiateFail++;
+                LogEnemyBeamHoldSkip(ctx, "instantiate", hold.enemyId);
                 return false;
             }
 
@@ -666,34 +586,32 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private void AdvanceEnemyBeamHold(EnemyBeamHold hold)
+        private static void AdvanceEnemyBeamHold(EtgMultiplayerPlugin ctx, EnemyBeamHold hold)
         {
             if (!hold.armed) return;
-            EnemyState state;
-            if (enemyStates.TryGetValue(hold.enemyId, out state) && state.beamHoldActive
-                && Time.unscaledTime - state.lastPacket < EnemySnapshotTimeout)
+            if (ctx.FreshBeamHold(hold.enemyId))
             {
                 hold.authorityObserved = true;
-                DriveEnemyBeamHold(hold);
+                DriveEnemyBeamHold(ctx, hold);
                 return;
             }
             // F4 (#286 r4 W3): absolute UTC wall clock.  The r3 form compared BraveTime
             // .ScaledTimeSinceStartup against a scaled window; the client's local scaled clock runs
             // at its own frame rate/timeScale (r3: rate 0.90-0.97), so a 6.0 s window lasted
             // 5.95-6.19 s of wall time and the beam outlived the host hold by 0.38-0.50 s.
-            long now = DateTime.UtcNow.Ticks;
+            long now = ctx.BeamHoldUtc;
             bool hard = now >= hold.hardEndUtc;
             if (now >= hold.windowEndUtc || hard)
             {
                 // R5: the decision clock is handed to End so the end line's utc= is exactly the
                 // value C3 compares against A's holdLast (no second reading inside End).
-                EndEnemyBeamHold(hold, "deadline", hard, now);
+                EndEnemyBeamHold(ctx, hold, "deadline", hard, now);
                 return;
             }
-            DriveEnemyBeamHold(hold);
+            DriveEnemyBeamHold(ctx, hold);
         }
 
-        private void DriveEnemyBeamHold(EnemyBeamHold hold)
+        private static void DriveEnemyBeamHold(EtgMultiplayerPlugin ctx, EnemyBeamHold hold)
         {
             int live = 0;
             bool lit = false;
@@ -729,7 +647,7 @@ namespace EtgMultiplayer
             if (lit) hold.litFrames++;
         }
 
-        private void AssignEnemyBeamTip(EnemyBeamHold hold, Vector2 tip, long utcTicks, uint tipId)
+        private static void AssignEnemyBeamTip(EtgMultiplayerPlugin ctx, EnemyBeamHold hold, Vector2 tip, long utcTicks, uint tipId)
         {
             int slotIndex = -1;
             for (int i = 0; i < EnemyBeamHoldMaxViews; i++)
@@ -797,20 +715,20 @@ namespace EtgMultiplayer
             {
                 hold.aimLogs++;
                 Vector2 dir = deltaVec.sqrMagnitude > 0.0001f ? deltaVec.normalized : Vector2.zero;
-                LogEnemyBeamHold("aim epoch=" + hold.epoch + " tip=" + tipId + " slot=" + slotIndex
+                LogEnemyBeamHold(ctx, "aim epoch=" + hold.epoch + " tip=" + tipId + " slot=" + slotIndex
                     + " frame=" + Time.frameCount + " new=" + (isNew ? "1" : "0")
                     + " range=" + FormatEnemyBeamHoldFloat(deltaVec.magnitude)
                     + " dir=" + FormatEnemyBeamHoldFloat(dir.x) + "," + FormatEnemyBeamHoldFloat(dir.y));
             }
         }
 
-        private void EndEnemyBeamHold(EnemyBeamHold hold, string reason, bool force, long nowUtcTicks = 0L)
+        private static void EndEnemyBeamHold(EtgMultiplayerPlugin ctx, EnemyBeamHold hold, string reason, bool force, long nowUtcTicks = 0L)
         {
             if (hold == null) return;
             if (!hold.armed && hold.created == 0) return;
             // R6: the deadline path hands in the decision clock (R5); every other path (gone /
             // clear / arm failure) samples exactly once here so the end line never mixes clocks.
-            long endUtc = nowUtcTicks != 0L ? nowUtcTicks : DateTime.UtcNow.Ticks;
+            long endUtc = nowUtcTicks != 0L ? nowUtcTicks : ctx.BeamHoldUtc;
 
             int ceased = 0;
             int forced = 0;
@@ -857,7 +775,7 @@ namespace EtgMultiplayer
                 // is true from arm time and extended=0 is unreachable.
                 long nominalEndUtc = hold.windowStartUtc + hold.firingTimeTicks;
                 long floorEndUtc = nominalEndUtc + hold.tailPadTicks;
-                LogEnemyBeamHold("end epoch=" + hold.epoch + " frame=" + Time.frameCount
+                LogEnemyBeamHold(ctx, "end epoch=" + hold.epoch + " frame=" + Time.frameCount
                     + " utc=" + endUtc + " created=" + hold.created
                     + " slots=" + hold.createdSlots + " ceased=" + ceased + " forced=" + forced
                     + " live=0 maxLive=" + hold.maxLive + " litFrames=" + hold.litFrames
@@ -906,16 +824,16 @@ namespace EtgMultiplayer
 
         // -------------------------------------------------------------------- logging
 
-        private void LogEnemyBeamHoldSkip(string reason, int enemyId)
+        private static void LogEnemyBeamHoldSkip(EtgMultiplayerPlugin ctx, string reason, int enemyId)
         {
-            if (!IsClient) return;
+            if (!ctx.BeamHoldClient) return;
             // Bounded: at most 8 skip lines per module lifetime plus the per-round cap below.
-            if (enemyBeamHoldTailState.enemyBeamHoldSkipTotal >= EnemyBeamHoldSkipLogsPerRound) return;
-            enemyBeamHoldTailState.enemyBeamHoldSkipTotal++;
-            LogEnemyBeamHold("skip reason=" + reason + " enemy=" + enemyId);
+            if (ctx.BeamHoldTail.enemyBeamHoldSkipTotal >= EnemyBeamHoldSkipLogsPerRound) return;
+            ctx.BeamHoldTail.enemyBeamHoldSkipTotal++;
+            LogEnemyBeamHold(ctx, "skip reason=" + reason + " enemy=" + enemyId);
         }
 
-        private void RejectEnemyBeamHold(EnemyBeamHold hold, string reason, NetworkProjectile state,
+        private static void RejectEnemyBeamHold(EtgMultiplayerPlugin ctx, EnemyBeamHold hold, string reason, NetworkProjectile state,
             float velocity, float recent, float distance)
         {
             if (hold == null || state == null) return;
@@ -930,7 +848,7 @@ namespace EtgMultiplayer
             // 120-line cap as every other [beamhold] record.
             if (hold.rejectLogs >= EnemyBeamHoldRejectLogsPerRound) return;
             hold.rejectLogs++;
-            LogEnemyBeamHold("reject reason=" + reason + " kind=" + state.kind
+            LogEnemyBeamHold(ctx, "reject reason=" + reason + " kind=" + state.kind
                 + " template=" + state.template
                 + " velocity=" + FormatEnemyBeamHoldFloat(velocity)
                 + " recent=" + FormatEnemyBeamHoldFloat(recent)
@@ -938,18 +856,18 @@ namespace EtgMultiplayer
                 + " owner=" + state.owner);
         }
 
-        private void LogEnemyBeamHold(string line)
+        private static void LogEnemyBeamHold(EtgMultiplayerPlugin ctx, string line)
         {
-            if (!IsClient) return;
-            if (enemyBeamHoldTailState.enemyBeamHoldLogTruncated) return;
-            if (enemyBeamHoldTailState.enemyBeamHoldLogLines >= EnemyBeamHoldLogLineCap)
+            if (!ctx.BeamHoldClient) return;
+            if (ctx.BeamHoldTail.enemyBeamHoldLogTruncated) return;
+            if (ctx.BeamHoldTail.enemyBeamHoldLogLines >= EnemyBeamHoldLogLineCap)
             {
-                enemyBeamHoldTailState.enemyBeamHoldLogTruncated = true;
-                LogBoth("[beamhold] truncated=1");
+                ctx.BeamHoldTail.enemyBeamHoldLogTruncated = true;
+                ctx.BeamHoldLog("[beamhold] truncated=1");
                 return;
             }
-            enemyBeamHoldTailState.enemyBeamHoldLogLines++;
-            LogBoth("[beamhold] " + line);
+            ctx.BeamHoldTail.enemyBeamHoldLogLines++;
+            ctx.BeamHoldLog("[beamhold] " + line);
         }
 
         private static string FormatEnemyBeamHoldFloat(float value)

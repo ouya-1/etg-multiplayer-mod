@@ -77,7 +77,7 @@ $projection=''
 $files=@(Get-ChildItem -LiteralPath $src -Recurse -Force -File -Filter '*.cs')
 foreach($f in $files){
     $p=[IO.Path]::GetRelativePath($src,$f.FullName).Replace('\','/')
-    $u=if($p -ceq 'Gameplay/Combat/EtgMultiplayerEnemyForm.cs'){1}elseif($p -ceq 'Gameplay/Combat/EtgMultiplayerEnemyFormKeybullet.cs'){2}else{0}
+    $u=if($p -ceq 'Gameplay/Combat/EtgMultiplayerEnemyReplicaLifecycle.cs'){1}elseif($p -ceq 'Gameplay/Combat/EtgMultiplayerEnemyFormKeybullet.cs'){2}else{0}
     $projection += [W811Audit]::Scan([IO.File]::ReadAllText($f.FullName),$p,$u)
 }
 if([W811Audit]::Storage -ne 1 -or [W811Audit]::Holders -ne 1 -or [W811Audit]::CoreParts -ne 1 -or [W811Audit]::GateCalls -ne 3 -or [W811Audit]::CounterUses -ne 4){throw 'inventory drift'}
@@ -137,4 +137,4 @@ public class EtgMultiplayerPlugin {
 "@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0219'
 $n=[EtgMultiplayerPlugin]::Verify()
-"PASS #2723: Roslyn C#5 src=$($files.Count); private counter=1; readonly owner=1; external reads/writes/ref/out/escape=0; gate calls=3; negatives=$($negative.Count); runtime checks=$n; direct fields EnemyForm=$([W811Audit]::MainFields) Keybullet=$([W811Audit]::KeyFields)"
+"PASS #2723: Roslyn C#5 src=$($files.Count); private counter=1; readonly owner=1; external reads/writes/ref/out/escape=0; gate calls=3; negatives=$($negative.Count); runtime checks=$n; direct fields EnemyReplicaLifecycle=$([W811Audit]::MainFields) Keybullet=$([W811Audit]::KeyFields)"

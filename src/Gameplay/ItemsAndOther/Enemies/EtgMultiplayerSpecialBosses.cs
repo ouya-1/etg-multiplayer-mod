@@ -652,7 +652,7 @@ namespace EtgMultiplayer
                     if (actor == null || st.floor != myFloor || !actor.gameObject.activeInHierarchy
                         || actor.healthHaver == null || actor.healthHaver.IsDead || actor.IsGone)
                         continue;
-                    WizardSpinShootBehavior wiz = FindBehavior<WizardSpinShootBehavior>(actor.behaviorSpeculator);
+                    WizardSpinShootBehavior wiz = EnemyFormReplication.FindBehavior<WizardSpinShootBehavior>(actor.behaviorSpeculator);
                     if (wiz == null) continue;
                     Vector2 center = wiz.ShootPoint != null
                         ? (Vector2)wiz.ShootPoint.position

@@ -62,6 +62,84 @@ foreach ($name in $cases.Keys) {
     $original = (git --no-optional-locks -C $root show "$($baseline):$file") -join [char]10
     if ($LASTEXITCODE) { throw "Cannot read $baseline $file" }
     $source = [IO.File]::ReadAllText((Resolve-CurrentSource "EtgMultiplayer$name.cs")).Replace("`r", '')
+    if ($name -ceq 'EnemyBeamHold') {
+        $binding = [IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerProjectileReflectionLeaseDiscovery.cs')).Replace("`r",'')
+        $source = $source.Replace('internal static void TickEnemyBeamHolds(EtgMultiplayerPlugin ctx, ','private void TickEnemyBeamHolds(')
+        $source = $source.Replace('internal static void NoteRemoteProjectile(EtgMultiplayerPlugin ctx, ','private void NoteRemoteProjectile(')
+        $source = $source.Replace('internal static void ClearEnemyBeamHolds(EtgMultiplayerPlugin ctx, ','private void ClearEnemyBeamHolds(')
+        $source = $source.Replace('internal static void ClearEnemyBeamHolds(EtgMultiplayerPlugin ctx)','private void ClearEnemyBeamHolds()')
+        $source = $source.Replace('internal static void TryEnrollEnemyBeamHold(EtgMultiplayerPlugin ctx, ','private void TryEnrollEnemyBeamHold(')
+        $source = $source.Replace('private static void ArmEnemyBeamHold(EtgMultiplayerPlugin ctx, ','private void ArmEnemyBeamHold(')
+        $source = $source.Replace('ArmEnemyBeamHold(ctx, ','ArmEnemyBeamHold(')
+        $source = $source.Replace('private static bool CreateEnemyBeamView(EtgMultiplayerPlugin ctx, ','private bool CreateEnemyBeamView(')
+        $source = $source.Replace('CreateEnemyBeamView(ctx, ','CreateEnemyBeamView(')
+        $source = $source.Replace('private static void AdvanceEnemyBeamHold(EtgMultiplayerPlugin ctx, ','private void AdvanceEnemyBeamHold(')
+        $source = $source.Replace('AdvanceEnemyBeamHold(ctx, ','AdvanceEnemyBeamHold(')
+        $source = $source.Replace('private static void DriveEnemyBeamHold(EtgMultiplayerPlugin ctx, ','private void DriveEnemyBeamHold(')
+        $source = $source.Replace('DriveEnemyBeamHold(ctx, ','DriveEnemyBeamHold(')
+        $source = $source.Replace('private static void AssignEnemyBeamTip(EtgMultiplayerPlugin ctx, ','private void AssignEnemyBeamTip(')
+        $source = $source.Replace('AssignEnemyBeamTip(ctx, ','AssignEnemyBeamTip(')
+        $source = $source.Replace('private static void EndEnemyBeamHold(EtgMultiplayerPlugin ctx, ','private void EndEnemyBeamHold(')
+        $source = $source.Replace('EndEnemyBeamHold(ctx, ','EndEnemyBeamHold(')
+        $source = $source.Replace('private static void LogEnemyBeamHoldSkip(EtgMultiplayerPlugin ctx, ','private void LogEnemyBeamHoldSkip(')
+        $source = $source.Replace('LogEnemyBeamHoldSkip(ctx, ','LogEnemyBeamHoldSkip(')
+        $source = $source.Replace('private static void RejectEnemyBeamHold(EtgMultiplayerPlugin ctx, ','private void RejectEnemyBeamHold(')
+        $source = $source.Replace('RejectEnemyBeamHold(ctx, ','RejectEnemyBeamHold(')
+        $source = $source.Replace('private static void LogEnemyBeamHold(EtgMultiplayerPlugin ctx, ','private void LogEnemyBeamHold(')
+        $source = $source.Replace('LogEnemyBeamHold(ctx, ','LogEnemyBeamHold(')
+        $source = $source.Replace('internal static class EnemyBeamHoldController','public partial class EtgMultiplayerPlugin')
+        $source = $source.Replace('internal const string EnemyBeamHoldGuid','private const string EnemyBeamHoldGuid')
+        $source = $source.Replace('internal const int EnemyBeamHoldMaxViews','private const int EnemyBeamHoldMaxViews')
+        $source = $source.Replace('internal static bool SampleEnemyBeamHoldActive(string guid, AIActor actor, ref AIBeamShooter[] hostBeamHoldShooters)','private static bool SampleEnemyBeamHoldActive(EnemyState state)')
+        $source = $source.Replace('Equals(guid,','Equals(state.guid,')
+        $source = $source.Replace('hostBeamHoldShooters','state.hostBeamHoldShooters')
+        $start = $source.IndexOf('private static bool SampleEnemyBeamHoldActive'); $end = $source.IndexOf('private void TickEnemyBeamHolds'); Assert-K1 ($start -ge 0 -and $end -gt $start) 'beam sample span'
+        $source = $source.Substring(0,$start) + $source.Substring($start,$end-$start).Replace('behavior = FindEnemyBeamHoldBehavior(actor);','behavior = FindEnemyBeamHoldBehavior(state.actor);') + $source.Substring($end)
+        $source = $source.Replace('int id, AIActor actor)
+        {','int id, EnemyState state)
+        {
+            AIActor actor = state.actor;')
+        $source = $source.Replace('if (ctx.FreshBeamHold(hold.enemyId))','EnemyState state;
+            if (enemyStates.TryGetValue(hold.enemyId, out state) && state.beamHoldActive
+                && Time.unscaledTime - state.lastPacket < EnemySnapshotTimeout)')
+        $source = $source.Replace('ctx.HasBeamHoldEnemy(','enemyStates.ContainsKey(')
+        $source = $source.Replace('ctx.BeamHolds','enemyBeamHolds')
+        $source = $source.Replace('ctx.BeamHoldTail','enemyBeamHoldTailState')
+        $source = $source.Replace('!ctx.BeamHoldClient','!IsClient')
+        $source = $source.Replace('ctx.BeamHoldUtc','DateTime.UtcNow.Ticks')
+        $source = $source.Replace('ctx.BeamHoldLog(','LogBoth(')
+        $source = $source.Replace('ctx.TryEnrollEnemyBeamHolds();','TryEnrollEnemyBeamHolds();')
+        Assert-K1 ($binding.Contains('private static bool SampleEnemyBeamHoldActive(EnemyState state)
+        {
+            return EnemyBeamHoldController.SampleEnemyBeamHoldActive(state.guid, state.actor, ref state.hostBeamHoldShooters);
+        }
+
+        private void TickEnemyBeamHolds(float dt) { EnemyBeamHoldController.TickEnemyBeamHolds(this, dt); }
+        private void NoteRemoteProjectile(NetworkProjectile state, Projectile prefab) { EnemyBeamHoldController.NoteRemoteProjectile(this, state, prefab); }
+        private void ClearEnemyBeamHolds() { EnemyBeamHoldController.ClearEnemyBeamHolds(this); }
+
+        internal bool BeamHoldClient { get { return IsClient; } }
+        internal long BeamHoldUtc { get { return DateTime.UtcNow.Ticks; } }
+        internal Dictionary<int, EnemyBeamHold> BeamHolds { get { return enemyBeamHolds; } }
+        internal EnemyBeamHoldTailState BeamHoldTail { get { return enemyBeamHoldTailState; } }
+        internal bool HasBeamHoldEnemy(int id) { return enemyStates.ContainsKey(id); }
+        internal bool FreshBeamHold(int id)
+        {
+            EnemyState state;
+            return enemyStates.TryGetValue(id, out state) && state.beamHoldActive
+                && Time.unscaledTime - state.lastPacket < EnemySnapshotTimeout;
+        }
+        internal void BeamHoldLog(string line) { LogBoth(line); }')) 'Beam forwarding, enemy identity, clock and freshness binding changed'
+        $m = [regex]::Match($binding,'(?ms)^        // \[BEAM-HOLD-OWNER\]\n(.*?)\n        // \[/BEAM-HOLD-OWNER\]'); Assert-K1 $m.Success 'BEAM-HOLD-OWNER binding'; $body = $m.Groups[1].Value
+        $body = $body.Replace('internal sealed class','private sealed class')
+        $body = $body.Replace('EnemyBeamHoldController.EnemyBeamHoldMaxViews','EnemyBeamHoldMaxViews')
+        $source = $source.Replace('        // [BEAM-HOLD-OWNER]',$body)
+        $m = [regex]::Match($binding,'(?ms)^        // \[BEAM-HOLD-ENROLL\]\n(.*?)\n        // \[/BEAM-HOLD-ENROLL\]'); Assert-K1 $m.Success 'BEAM-HOLD-ENROLL binding'; $body = $m.Groups[1].Value
+        $body = $body.Replace('internal void','private void')
+        $body = $body.Replace('EnemyBeamHoldController.EnemyBeamHoldGuid','EnemyBeamHoldGuid')
+        $body = $body.Replace('EnemyBeamHoldController.TryEnrollEnemyBeamHold(this, pair.Key, state.actor);','TryEnrollEnemyBeamHold(pair.Key, state);')
+        $source = $source.Replace('        // [BEAM-HOLD-ENROLL]',$body)
+    }
     # L3 already replaced three retained fields before M4's baseline.
     # Check the entire current partial verbatim before undoing just its L3 delta.
     if ($name -ceq 'StatusMorphKillSynergies') {

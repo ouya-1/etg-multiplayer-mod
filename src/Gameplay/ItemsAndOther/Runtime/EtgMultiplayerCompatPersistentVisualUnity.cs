@@ -32,11 +32,13 @@ namespace EtgMultiplayer
         }
     }
 
-    public partial class EtgMultiplayerPlugin
+    internal interface ICompatUnityVisualContext : ICompatPersistentVisualOrigins
     {
-        // 最终消息号别名（指向 CompatPersistentVisualWire.Message = 0x3E）。
-        private const byte MsgCompatPersistentVisual = CompatPersistentVisualWire.Message;
+        Transform ResolveAttachParent(byte slot, bool attachToBody);
+    }
 
+    internal sealed class CompatPersistentVisualUnity
+    {
         // 对接 PR12（EtgMultiplayerCompatVisualAssets.cs）的统一本地表现资源表，
         // 未命中时回退到 PR16 内部轻量默认表（DefaultVisualAssets）。
         private sealed class Pr12VisualAssetResolverAdapter : ICompatVisualAssetResolver
@@ -65,51 +67,24 @@ namespace EtgMultiplayer
 
         private sealed class UnityCompatPersistentVisualHost : ICompatPersistentVisualHost, ICompatPersistentVisualOrigins
         {
-            private readonly EtgMultiplayerPlugin plugin;
+            private readonly ICompatUnityVisualContext context;
             private readonly Dictionary<ulong, GameObject> spawned = new Dictionary<ulong, GameObject>();
             private readonly Dictionary<ulong, string> spawnedKey = new Dictionary<ulong, string>();
             private readonly List<ulong> removeScratch = new List<ulong>();
 
-            internal UnityCompatPersistentVisualHost(EtgMultiplayerPlugin plugin)
-            {
-                this.plugin = plugin;
-            }
+            internal UnityCompatPersistentVisualHost(ICompatUnityVisualContext context) { this.context = context; }
 
-            public uint[] Bindings { get { return plugin.compatVisualBindings; } }
-
-            public bool Current(int slot, uint binding)
-            {
-                if (!plugin.IsClient)
-                {
-                    Peer sender = plugin.FindPeerBySlot(slot);
-                    return sender != null && sender.originBinding == binding;
-                }
-                if (slot == plugin.mySlot) return binding == plugin.localOriginBinding;
-                Peer player;
-                return plugin.remotePlayers.TryGetValue(slot, out player)
-                    && plugin.RemoteIdentityAdmitted(slot, binding, player);
-            }
-
-            public uint LegacyBinding(int slot)
-            {
-                Peer player;
-                if ((plugin.retiredVisualSlots & (1 << slot)) != 0
-                    || !plugin.remotePlayers.TryGetValue(slot, out player)
-                    || !plugin.RemoteIdentityAdmitted(slot, player.originBinding, player)) return 0;
-                return player.originBinding;
-            }
-
-            public void Adopt(int slot, uint binding)
-            {
-                plugin.SetCompatVisualOrigin(slot, binding, false);
-            }
+            public uint[] Bindings { get { return context.Bindings; } }
+            public bool Current(int slot, uint binding) { return context.Current(slot, binding); }
+            public uint LegacyBinding(int slot) { return context.LegacyBinding(slot); }
+            public void Adopt(int slot, uint binding) { context.Adopt(slot, binding); }
 
             public bool AttachOrUpdateVisual(byte slot, uint instanceId, object localAsset, ref CompatPersistentVisualRecord record)
             {
                 GameObject prefab = localAsset as GameObject;
                 if (prefab == null) return false;
 
-                Transform parent = ResolveAttachParent(slot, (record.Flags & CompatPersistentVisualWire.FlagAttachToBody) != 0);
+                Transform parent = context.ResolveAttachParent(slot, (record.Flags & CompatPersistentVisualWire.FlagAttachToBody) != 0);
                 ulong key = ((ulong)slot << 32) | instanceId;
 
                 GameObject instance;
@@ -198,18 +173,6 @@ namespace EtgMultiplayer
                 removeScratch.Clear();
             }
 
-            private Transform ResolveAttachParent(byte slot, bool attachToBody)
-            {
-                GameObject ghost;
-                if (!plugin.ghosts.TryGetValue(slot, out ghost) || ghost == null) return null;
-                if (attachToBody)
-                {
-                    tk2dBaseSprite body = plugin.BodySpriteFor(slot, ghost);
-                    if (body != null) return body.transform;
-                }
-                return ghost.transform;
-            }
-
             // Receiver-side safety: strip/disable any gameplay components so a remote persistent
             // visual can never apply buffs, stat modifiers, collision, or item callbacks.
             private static void NeutralizeGameplayComponents(GameObject root)
@@ -225,31 +188,30 @@ namespace EtgMultiplayer
             }
         }
 
-        private UnityCompatPersistentVisualHost compatPersistentVisualHost;
-        private CompatPersistentVisualController compatPersistentVisualController;
-        private readonly List<CompatPersistentVisualRecord> compatPersistentVisualTickScratch = new List<CompatPersistentVisualRecord>();
+        private readonly UnityCompatPersistentVisualHost host;
+        private readonly CompatPersistentVisualController controller;
+        private readonly List<CompatPersistentVisualRecord> tickScratch = new List<CompatPersistentVisualRecord>();
 
-        private CompatPersistentVisualController EnsureCompatPersistentVisualController()
+        internal CompatPersistentVisualUnity(ICompatUnityVisualContext context)
+        {
+            host = new UnityCompatPersistentVisualHost(context);
+            controller = new CompatPersistentVisualController(null, host);
+        }
+
+        internal static void EnsureResolver()
         {
             if (object.ReferenceEquals(CompatApi.ActiveVisualAssetResolver, CompatApi.DefaultVisualAssets))
                 CompatApi.SetVisualAssetResolver(Pr12VisualAssetResolverAdapter.Instance);
-            if (compatPersistentVisualController == null)
-            {
-                compatPersistentVisualHost = new UnityCompatPersistentVisualHost(this);
-                compatPersistentVisualController = new CompatPersistentVisualController(null, compatPersistentVisualHost);
-            }
-            return compatPersistentVisualController;
         }
 
-        internal bool PublishCompatPersistentVisualAttach(
-            uint instanceId, string assetKey,
+        internal CompatPersistentVisualController Controller { get { return controller; } }
+
+        internal bool TryLocalAttach(byte slot, byte revision, uint instanceId, string assetKey,
             Vector3 localOffset, Vector3 localScale, Color32 tint,
-            bool visible, bool flipX, bool flipY, bool attachToBody, short sortingOrder)
+            bool visible, bool flipX, bool flipY, bool attachToBody, short sortingOrder, out byte[] packet)
         {
-            if (!sessionStarted || !LocalVitalsReady()) return false;
-            CompatPersistentVisualController ctrl = EnsureCompatPersistentVisualController();
             CompatPersistentVisualRecord rec = new CompatPersistentVisualRecord();
-            rec.Slot = IsClient ? mySlot : (byte)0;
+            rec.Slot = slot;
             rec.Flags = (byte)((visible ? CompatPersistentVisualWire.FlagVisible : 0)
                 | (flipX ? CompatPersistentVisualWire.FlagFlipX : 0)
                 | (flipY ? CompatPersistentVisualWire.FlagFlipY : 0)
@@ -268,91 +230,27 @@ namespace EtgMultiplayer
             rec.SortingOrder = sortingOrder;
             rec.AssetKey = assetKey;
 
-            byte[] packet;
-            if (!ctrl.TryLocalAttach(ref rec, ProtocolRevision, out packet)) return false;
-            if (IsClient) SendWorldPacket(packet, manualPeer);
-            else BroadcastWorldPacket(packet);
-            return true;
+            return controller.TryLocalAttach(ref rec, revision, out packet);
         }
 
-        internal bool PublishCompatPersistentVisualDetach(uint instanceId)
+        internal void Tick(byte localSlot)
         {
-            if (!sessionStarted || !LocalVitalsReady()) return false;
-            if (compatPersistentVisualController == null) return false;
-            byte slot = IsClient ? mySlot : (byte)0;
-            byte[] packet;
-            if (!compatPersistentVisualController.TryLocalDetach(slot, instanceId, ProtocolRevision, out packet)) return false;
-            if (IsClient) SendWorldPacket(packet, manualPeer);
-            else BroadcastWorldPacket(packet);
-            return true;
-        }
-
-        private void HandleCompatPersistentVisualUplink(byte[] packet, Peer connection)
-        {
-            if (IsClient || CompatPersistentVisualWire.HostSnapshot(packet[7])
-                || !AcceptCompatVisualOrigin(packet[5], connection)) return;
-            uint binding = currentEnvelopeBinding;
-            CompatPersistentVisualController ctrl = EnsureCompatPersistentVisualController();
-            bool shouldRelay;
-            if (!ctrl.HandleHostUplink(packet, (byte)connection.assignedSlot, ProtocolRevision, out shouldRelay)) return;
-            if (!shouldRelay) return;
-            RelayCompatVisual(packet, connection, binding);
-        }
-
-        private void ReceiveCompatPersistentVisual(byte[] packet)
-        {
-            if (!IsClient) return;
-            // Only a host snapshot may contain records for multiple slots. Deltas
-            // must instead match their own slot, including slot zero for host deltas.
-            bool snapshot = CompatPersistentVisualWire.HostSnapshot(packet[7]);
-            if ((snapshot && packet[5] != 0) || !AcceptCompatVisualOrigin(snapshot ? 0 : packet[5], null)) return;
-            CompatPersistentVisualController ctrl = EnsureCompatPersistentVisualController();
-            ctrl.ApplyFromHost(packet, mySlot, ProtocolRevision);
-        }
-
-        private void ReplayCompatPersistentVisualsTo(PeerHandle target)
-        {
-            if (IsClient || !sessionStarted || compatPersistentVisualController == null) return;
-            byte[] snapshot = compatPersistentVisualController.BuildSnapshotPacket(ProtocolRevision);
-            if (snapshot != null) SendWorldPacket(snapshot, target);
-        }
-
-        private void TickCompatPersistentVisuals()
-        {
-            if (compatPersistentVisualController == null || compatPersistentVisualController.ActiveCount == 0) return;
-            if (!sessionStarted || GameManager.Instance.IsLoadingLevel)
+            controller.CopyActiveRecords(tickScratch);
+            for (int i = 0; i < tickScratch.Count; ++i)
             {
-                ClearCompatPersistentVisuals();
-                return;
-            }
-            if (ClientRecoveryBlocked) return;
-            byte localSlot = IsClient ? mySlot : (byte)0;
-            compatPersistentVisualController.CopyActiveRecords(compatPersistentVisualTickScratch);
-            for (int i = 0; i < compatPersistentVisualTickScratch.Count; ++i)
-            {
-                CompatPersistentVisualRecord rec = compatPersistentVisualTickScratch[i];
+                CompatPersistentVisualRecord rec = tickScratch[i];
                 if (rec.Slot == localSlot) continue;
                 object asset;
                 if (CompatApi.TryResolvePersistentVisualAsset(rec.AssetKey, out asset) && asset != null)
-                    compatPersistentVisualHost.AttachOrUpdateVisual(rec.Slot, rec.InstanceId, asset, ref rec);
+                    host.AttachOrUpdateVisual(rec.Slot, rec.InstanceId, asset, ref rec);
             }
-            compatPersistentVisualTickScratch.Clear();
+            tickScratch.Clear();
         }
 
-        private void ClearCompatPersistentVisualSlot(int slot, bool retired = true)
+        internal void Clear()
         {
-            if (slot < 0 || slot > CompatPersistentVisualWire.MaxSlot) return;
-            // Record roster removal even if no visual has arrived yet.
-            if (retired && IsClient && slot != 0) retiredVisualSlots |= 1 << slot;
-            if (compatPersistentVisualController != null) compatPersistentVisualController.ClearSlot((byte)slot);
-        }
-
-        private void ClearCompatPersistentVisuals()
-        {
-            retiredVisualSlots = 0;
-            if (compatPersistentVisualController == null) return;
-            compatPersistentVisualController.ClearAll();
-            compatPersistentVisualTickScratch.Clear();
+            controller.ClearAll();
+            tickScratch.Clear();
         }
     }
 }

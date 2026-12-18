@@ -36,7 +36,7 @@ using UnityEngine;
 namespace EtgMultiplayer
 {
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
-    public partial class EtgMultiplayerPlugin : BaseUnityPlugin, CoopCommsHud.IContext, VersionBadge.IView
+    public sealed partial class EtgMultiplayerPlugin : BaseUnityPlugin, CoopCommsHud.IContext, VersionBadge.IView
     {
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";

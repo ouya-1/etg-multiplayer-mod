@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public sealed partial class EtgMultiplayerPlugin
+    internal static class EnemyResourceResolver
     {
         private const string StatueResourcePrefix = "etgm-statue:";
         private const string StatueDatabaseGuid = "3f11bbbc439c4086a180eb0fb9990cb4";
@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         }
 
         // #93：高级体判据只读原生自己的字段（`DraGunController.isAdvanced`），不看名字/坐标。
-        private static bool IsAdvancedDragunActor(AIActor actor)
+        internal static bool IsAdvancedDragunActor(AIActor actor)
         {
             if (actor == null) return false;
             DraGunController controller = actor.GetComponent<DraGunController>();
@@ -64,11 +64,11 @@ namespace EtgMultiplayer
 
         internal static string OrbitalItemResourceIdentity(int itemId)
         {
-            int wire = Instance != null && Instance.pickupWireMap != null ? Instance.pickupWireMap.ToWirePickupId(itemId) : -1;
+            int wire = EtgMultiplayerPlugin.MapEnemyOrbitalItemId(itemId, true);
             return wire < 0 ? null : OrbitalItemResourcePrefix + wire;
         }
 
-        private static string EnemyResourceIdentity(AIActor actor)
+        internal static string EnemyResourceIdentity(AIActor actor)
         {
             if (actor == null) return null;
             // #93：高级体先于 EnemyGuid 判定。高级体的 EnemyGuid 不可依赖（原生只用公开预制体字段
@@ -81,6 +81,9 @@ namespace EtgMultiplayer
             if (parent == null || FindStatueResourcePart(parent.gameObject, actor.name) != actor) return null;
             return StatueResourcePrefix + actor.name;
         }
+
+        internal static void Clear() { ClearEnemyResourcePrefabCache(); }
+        internal static AIActor Resolve(string identity) { return ResolveEnemyResourcePrefab(identity); }
 
         private static void ClearEnemyResourcePrefabCache()
         {
@@ -112,7 +115,7 @@ namespace EtgMultiplayer
             return dummy == null ? null : FindStatueResourcePart(dummy.realPrefab, partName);
         }
 
-        private static AIActor FindLoadedEnemyRoomClearPrefab(string identity)
+        internal static AIActor FindLoadedEnemyRoomClearPrefab(string identity)
         {
             if (identity == AdvancedDragunResourcePrefix) return advancedDragunPrefabResolved;
             if (identity.StartsWith(OrbitalItemResourcePrefix, StringComparison.Ordinal)) return null;
@@ -129,7 +132,7 @@ namespace EtgMultiplayer
             return prefab;
         }
 
-        private static AIActor FindEnemyDummyRealBody(AIActorDummy dummy)
+        internal static AIActor FindEnemyDummyRealBody(AIActorDummy dummy)
         {
             GameObject body = dummy.realPrefab;
             if (body == null) return null;
@@ -186,41 +189,12 @@ namespace EtgMultiplayer
             return null;
         }
 
-        // #93：静态解析路径不能直接调实例方法 LogBoth。Instance 是同一个 partial class 的公开静态字段
-        // （EtgMultiplayerMod.cs:916），拿到它再走原有日志出口；实例还没建就静默，不新增日志通道、
-        // 不放宽原有刷屏策略（失败日志仍有 <=3 次上限）。
+        // #93：沿用插件日志出口；实例还没建就静默。
         private static void LogAdvancedDragunResolve(string message)
         {
             EtgMultiplayerPlugin plugin = EtgMultiplayerPlugin.Instance;
             if (plugin == null) return;
-            plugin.LogBoth(message);
-        }
-
-        // #93：原生 `ConvertToGold` 先 Spawn 高级体、再 `Object.Destroy` 旧体
-        // （`decompiled/DraGunController.cs:506,510`）；旧体不是战死。被替换掉的普通枪龙 id 必须走
-        // 既有的静默退役通道（`CompanionAdmission.DeathFlagsSilentRetire`，`EtgMultiplayerWorld.cs`
-        // 的移除 flags 构建），否则客机会把这条"无 descriptor 的移除"当成尸体去演一次死亡。
-        // 只在主机注册高级体的同一拍执行；判据只认 `DraGunController.isAdvanced == false`。
-        private int replacedDragunBodiesSilenced;
-
-        private void MarkReplacedDragunBodiesSilentRetired(AIActor advanced)
-        {
-            if (advanced == null || IsClient) return;
-            int marked = 0;
-            foreach (KeyValuePair<int, EnemyState> entry in enemyStates)
-            {
-                AIActor other = entry.Value.actor;
-                if (other == null || other == advanced) continue;
-                DraGunController controller = other.GetComponent<DraGunController>();
-                if (controller == null || controller.isAdvanced) continue;
-                if (silentRetiredEnemyIds.Contains(entry.Key)) continue;
-                silentRetiredEnemyIds.Add(entry.Key);
-                replacedDragunBodiesSilenced++;
-                marked++;
-            }
-            if (marked > 0)
-                LogBoth("BP93-GOLD: replaced dragun body marked silent retire ids=" + marked
-                    + " (total " + replacedDragunBodiesSilenced + ")");
+            ((IEtgDiagnosticsSink)plugin).LogBoth(message);
         }
 
         // #93：按 wire itemId 解析环绕体预制体（幼龙）。`PlayerOrbitalItem.OrbitalPrefab` 是
@@ -228,8 +202,8 @@ namespace EtgMultiplayer
         private static AIActor ResolveOrbitalItemPrefab(string itemText)
         {
             int wire;
-            if (!int.TryParse(itemText, out wire) || Instance == null || Instance.pickupWireMap == null) return null;
-            int itemId = Instance.pickupWireMap.FromWirePickupId(wire);
+            if (!int.TryParse(itemText, out wire)) return null;
+            int itemId = EtgMultiplayerPlugin.MapEnemyOrbitalItemId(wire, false);
             if (itemId < 0) return null;
             PlayerOrbitalItem item = PickupObjectDatabase.GetById(itemId) as PlayerOrbitalItem;
             if (item == null || item.OrbitalPrefab == null) return null;

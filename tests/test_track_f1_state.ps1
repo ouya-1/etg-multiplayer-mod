@@ -16,16 +16,29 @@ $cases = @(
 $methods = 'ResetJammedState','ClearJammedSessionEpochs','ClearJammedMirrors','NextJammedRunId',
     'ResetLordOfTheJammedState','NextLordOfTheJammedEpoch','ResetEnemyStatusState','ClearEnemyForm',
     'EnemyFormSent','EnemyFormReceived','EnemyFormApplied','EnemyFormUnknown','EnemyFormInvalid'
-$members = foreach ($case in $cases) {
-    $unit = $case[0]
+function Get-F1Types([string]$unit) {
     $found = @($sourceFiles | Where-Object Name -ieq "EtgMultiplayer$unit.cs")
     if ($found.Count -ne 1) { throw "Expected one EtgMultiplayer$unit.cs in src, found $($found.Count)" }
     $source = Get-Content -LiteralPath $found[0].FullName -Raw
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$opt)
     foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$unit syntax: $d" } }
-    $plugin = $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+    $tree.GetRoot().Members[0].Members
+}
+$members = foreach ($case in $cases) {
+    $unit = $case[0]
+    $types = @(Get-F1Types $unit)
+    if ($unit -ceq 'EnemyForm') {
+        # W12-11 kept the helpers here but moved the mutable state and its accessors.
+        $core = @($types | Where-Object { $_.Identifier.ValueText -ceq 'EnemyFormReplication' })
+        if ($core.Count -ne 1 -or $core[0].Modifiers.ToString() -cne 'internal static' -or
+            @($types | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Count -ne 0) {
+            throw 'EnemyFormReplication must be separate from the plugin state owner'
+        }
+        $types = @(Get-F1Types 'EnemyReplicaLifecycle')
+    }
+    $plugin = $types | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
     $state = $plugin.Members | Where-Object { $_.Identifier.ValueText -ceq $case[1] }
-    if ($state.Modifiers.ToString() -cne 'private sealed' -or $state.Members.Declaration.Variables.Length -ne $case[2]) {
+    if ($null -eq $state -or $state.Modifiers.ToString() -cne 'private sealed' -or $state.Members.Declaration.Variables.Length -ne $case[2]) {
         throw "$unit state shape"
     }
     $state.ToString()
@@ -33,6 +46,8 @@ $members = foreach ($case in $cases) {
     foreach ($member in $plugin.Members) {
         if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
             $member.Modifiers.ToString() -match '^private( readonly)?$') {
+            # The lifecycle partial already owned this field; count every other direct field as before.
+            if ($unit -ceq 'EnemyForm' -and $member.ToString() -ceq 'private int replicaMovementDepth;') { continue }
             $direct += $member.Declaration.Variables.Count
             if ($member.Declaration.Type.ToString() -ceq $case[1] -and $member.Modifiers.ToString() -cne 'private readonly') {
                 throw "$unit state reference must be readonly"

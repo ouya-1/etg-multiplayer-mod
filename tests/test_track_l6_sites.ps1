@@ -148,6 +148,7 @@ using PeerHandle = System.Int32;
 namespace EtgMultiplayer {
     $($core.Source)
     $($wire -join [Environment]::NewLine)
+    $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CrestRecoveryJournal').Source)
     class PassiveItem { public int PickupObjectId = 305; }
     sealed class CathedralCrestItem : PassiveItem {}
     sealed class PlayerController {

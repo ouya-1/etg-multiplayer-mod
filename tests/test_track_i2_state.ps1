@@ -10,6 +10,7 @@ $expected = [ordered]@{
 $paths = foreach ($name in $expected.Keys) { "$PSScriptRoot/../src/Gameplay/Combat/EtgMultiplayer$name.cs" }
 $paths += "$PSScriptRoot/../src/Gameplay/Combat/EtgMultiplayerPlayerShotLifecycleCountersCore.cs"
 $paths += "$PSScriptRoot/../src/Diagnostics/EtgMultiplayerProfiler.cs"
+$paths += "$PSScriptRoot/../src/Gameplay/Combat/EtgMultiplayerDeathStream.cs"
 $index = New-TestInputIndex -SourceFiles $paths
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 function Member($kind, $name) {
@@ -44,16 +45,20 @@ $parts = foreach ($name in $expected.Keys) {
         if ($m -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { throw "$type must only store fields" }
         $count += $m.Declaration.Variables.Count
     }
-    if ($count -ne $expected[$name] -or $box.Source -cnotmatch "^private sealed class $type\b" -or
+    $visibility = if ($name -ceq 'EnemyHealth') { 'internal' } else { 'private' }
+    $file = if ($name -ceq 'EnemyHealth') { 'EtgMultiplayerDeathStream.cs' } else { "EtgMultiplayer$name.cs" }
+    if ($count -ne $expected[$name] -or $box.Source -cnotmatch "^$visibility sealed class $type\b" -or
         $holder.Source -cne "private readonly $type $field = new $type();" -or
-        $box.Path -ne $holder.Path -or [IO.Path]::GetFileName($box.Path) -ne "EtgMultiplayer$name.cs") {
+        $box.Path -ne $holder.Path -or [IO.Path]::GetFileName($box.Path) -cne $file) {
         throw "Invalid $type ($count)"
     }
     if ($name -in 'EnemyHealth','PlayerShots','EnemyDeathDrop','EnemyShardFx') { $box.Source; $holder.Source }
 }
-$parts += foreach ($name in 'EnemyHealthLast','PendingEnemyHealth','EnemyHealthBatch','EnemyShardBurstRecord') {
-    (Member T $name).Source
-}
+$parts += (Member T 'EnemyShardBurstRecord').Source
+$healthParts = @(foreach ($name in 'EnemyHealthLast','PendingEnemyHealth','EnemyHealthBatch') {
+    (Get-TestMember -Index $index -Id ("T:EtgMultiplayer.EnemyHealthReplication." + $name)).Source
+})
+$healthParts += (Get-TestMember -Index $index -Id ("M:EtgMultiplayer.EnemyHealthReplication.Reset($owner.EnemyHealthState)")).Source
 $parts += foreach ($name in 'deathDropBeforeIds','deathDropCaptureDepth','deathDropDeathIds','deathDropDeathIdAt',
     'shardComponentScratch','shardPrefabFlatClusters','shardDeathWireIds','shardCaptureBeforeIds','shardBurstBatch',
     'shardCaptureOwner','shardCaptureActive','teammateShotPool','TeammateShotPoolCapacity') {
@@ -66,7 +71,9 @@ $parts += foreach ($name in 'ResetEnemyHealthState','ClearEnemyDeathDrop','Clear
 $fixture = @'
 using System;
 using System.Collections.Generic;
-public class TrackI2 {
+namespace TrackI2Verification {
+using HealthState = TrackI2Verification.EtgMultiplayerPlugin.EnemyHealthState;
+public class EtgMultiplayerPlugin {
     // Stand-ins for Unity and collaborators outside the reset paths.
     class EnemyDeathDropWire { public class Record {} }
     class SpawnShardsOnDeath {}
@@ -101,10 +108,10 @@ public class TrackI2 {
 
     public void Run() {
         var h = enemyHealthState;
-        h.enemyHealthSent.Add(1, new EnemyHealthLast());
-        h.enemyHealthMirrored.Add(1, new EnemyHealthLast());
+        h.enemyHealthSent.Add(1, new EnemyHealthReplication.EnemyHealthLast());
+        h.enemyHealthMirrored.Add(1, new EnemyHealthReplication.EnemyHealthLast());
         h.enemyHealthSeqSeen.Add(1, 5);
-        h.enemyHealthPending.Add(1, new PendingEnemyHealth());
+        h.enemyHealthPending.Add(1, new EnemyHealthReplication.PendingEnemyHealth());
         h.enemyHealthLogAt.Add(1, 2);
         h.enemyHealthLoggedOnce.Add(1);
         h.enemyHealthPendingScratch.Add(1);
@@ -169,7 +176,7 @@ public class TrackI2 {
     }
 '@
 $counter = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PlayerShotLifecycleCountersCore'
-$source = (@($fixture) + $parts + @('}', $counter.Source)) -join [Environment]::NewLine
+$source = (@($fixture) + $parts + @('}', $counter.Source, 'internal static class EnemyHealthReplication {') + $healthParts + @('}', '}')) -join [Environment]::NewLine
 Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
-[TrackI2]::new().Run()
+[TrackI2Verification.EtgMultiplayerPlugin]::new().Run()
 'PASS Track I2: 10 states; health, drop, shards, pool retained/released (C# 5, in memory)'

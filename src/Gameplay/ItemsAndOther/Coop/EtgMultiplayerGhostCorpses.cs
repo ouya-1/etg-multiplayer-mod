@@ -227,5 +227,71 @@ namespace EtgMultiplayer
             for (int index = 0; index < ghostCorpseState.scratchGhostCorpseStale.Count; index++)
                 ReleaseGhostCorpse(ghostCorpseState.scratchGhostCorpseStale[index]);
         }
+
+        static partial void OnTeleportedObstacleReinitialized(SpeculativeRigidbody obstacle)
+        {
+            TeleportOverlapGhost.RegisterTeleportedObstaclePlayerGhost(obstacle);
+        }
+
+        static partial void OnDrillObstacleReinitialized(SpeculativeRigidbody obstacle)
+        {
+            TeleportOverlapGhost.RegisterTeleportedObstaclePlayerGhost(obstacle);
+        }
+
+        static partial void OnChallengeObstacleReinitialized(SpeculativeRigidbody obstacle)
+        {
+            TeleportOverlapGhost.RegisterTeleportedObstaclePlayerGhost(obstacle);
+        }
+
+        static partial void OnNpcBlocknerObstacleReinitialized(object obstacle)
+        {
+            TeleportOverlapGhost.RegisterTeleportedObstaclePlayerGhost(obstacle as SpeculativeRigidbody);
+        }
+
+        static partial void OnForgeHammerObstacleReinitialized(SpeculativeRigidbody obstacle)
+        {
+            TeleportOverlapGhost.RegisterTeleportedObstaclePlayerGhost(obstacle);
+        }
+
+        static partial void OnChallengeZoneBoxReinitialized(object obstacle)
+        {
+            TeleportOverlapGhost.RegisterTeleportedObstaclePlayerGhost(obstacle as SpeculativeRigidbody);
+        }
+
+        static partial void OnGunSoulWorldObstacleReinitialized(object obstacle)
+        {
+            TeleportOverlapGhost.RegisterTeleportedObstaclePlayerGhost(obstacle as SpeculativeRigidbody);
+        }
+
+        static partial void OnPastSceneObstacleReinitialized(object obstacle)
+        {
+            TeleportOverlapGhost.RegisterTeleportedObstaclePlayerGhost(obstacle as SpeculativeRigidbody);
+        }
+
+        static partial void OnNpcShopKeeperReenabled(object obstacle)
+        {
+            TeleportOverlapGhost.RegisterTeleportedObstaclePlayerGhost(obstacle as SpeculativeRigidbody);
+        }
+
+        static partial void OnHeroSacrificePlayerRestored(object playerBody)
+        {
+            TeleportOverlapGhost.RegisterTeleportedPlayerObstacleGhost(playerBody as SpeculativeRigidbody);
+        }
+
+        static partial void OnCoopPastDuelPlayerRestored(object playerBody)
+        {
+            TeleportOverlapGhost.RegisterTeleportedPlayerObstacleGhost(playerBody as SpeculativeRigidbody);
+        }
+
+        static partial void OnTeleportedPlayerReinitialized(SpeculativeRigidbody playerBody)
+        {
+            TeleportOverlapGhost.RegisterTeleportedPlayerObstacleGhost(playerBody);
+        }
+
+        // The existing WarpToPoint and Reinitialize Harmony postfixes call this entry directly.
+        internal static void RegisterTeleportedPlayerObstacleGhost(SpeculativeRigidbody playerBody)
+        {
+            TeleportOverlapGhost.RegisterTeleportedPlayerObstacleGhost(playerBody);
+        }
     }
 }

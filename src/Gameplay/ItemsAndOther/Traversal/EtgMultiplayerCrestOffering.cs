@@ -415,5 +415,116 @@ namespace EtgMultiplayer
                 }
             }
         }
+
+        private sealed class CrestRecoverySnapshot
+        {
+            public readonly Dictionary<Guid, int> items = new Dictionary<Guid, int>();
+            public readonly List<CrestOfferingFrame> transactions = new List<CrestOfferingFrame>();
+        }
+
+        private RecoveryInventory CaptureCrestRecoveryInventory(PlayerController player, out CrestRecoverySnapshot snapshot)
+        {
+            snapshot = CaptureCrestRecovery(player);
+            var passives = new List<PassiveItem>(player.passiveItems);
+            RecoveryInventory inventory = CaptureRecoveryInventory(player);
+            foreach (var item in snapshot.items)
+                RequireRecovery(item.Value < player.passiveItems.Count
+                    && ReferenceEquals(passives[item.Value], player.passiveItems[item.Value]),
+                    "Crest inventory changed during snapshot capture.");
+            return inventory;
+        }
+
+        private CrestRecoverySnapshot CaptureCrestRecovery(PlayerController player)
+        {
+            var snapshot = new CrestRecoverySnapshot();
+            for (int index = 0; index < player.passiveItems.Count; index++)
+            {
+                PassiveItem item = player.passiveItems[index];
+                if (item is CathedralCrestItem) snapshot.items.Add(CrestItemToken(item), index);
+            }
+            foreach (var transaction in crestOfferings.Values)
+                if (!transaction.cancelled && (transaction.committed
+                    || transaction.frame.offerings.ContainsKey(participantId)))
+                    snapshot.transactions.Add(CrestOfferingWire.Copy(transaction.frame,
+                        transaction.committed ? CrestOfferingCommand.Commit : CrestOfferingCommand.Prepare));
+            return snapshot;
+        }
+
+        private static void ValidateCrestRecovery(CrestRecoverySnapshot snapshot, RecoveryInventory inventory,
+            Guid owner, uint epoch, int floor)
+        {
+            if (snapshot == null) return;
+            CrestRecoveryJournal.Validate(snapshot.items, snapshot.transactions, inventory == null ? null : inventory.passives,
+                delegate(RecoveryEquipment item) { return item.state.pickupId; }, owner, epoch, floor);
+        }
+
+        private static void WriteCrestRecovery(System.IO.BinaryWriter writer, CrestRecoverySnapshot snapshot)
+        {
+            writer.Write(snapshot != null);
+            if (snapshot != null) CrestRecoveryJournal.WriteEntries(writer, snapshot.items, snapshot.transactions);
+        }
+
+        private static CrestRecoverySnapshot ReadCrestRecovery(System.IO.BinaryReader reader)
+        {
+            if (!CrestRecoveryJournal.ReadPresence(reader)) return null;
+            var snapshot = new CrestRecoverySnapshot();
+            CrestRecoveryJournal.ReadEntries(reader, snapshot.items, snapshot.transactions);
+            return snapshot;
+        }
+
+        private void RestoreCrestTransactions(CrestRecoverySnapshot snapshot)
+        {
+            if (snapshot == null) return;
+            if (crestBindings.HasEpochChanged(sessionEpoch)) crestOfferings.Clear();
+            crestBindings.SetEpoch(sessionEpoch);
+            foreach (CrestOfferingFrame saved in snapshot.transactions)
+            {
+                CrestOfferingTransaction transaction;
+                crestOfferings.TryGetValue(saved.operation, out transaction);
+                if (transaction != null && transaction.committed) continue;
+                var frame = CrestOfferingWire.Copy(saved, saved.command);
+                frame.epoch = sessionEpoch;
+                if (transaction == null)
+                {
+                    transaction = new CrestOfferingTransaction();
+                    crestOfferings.Add(frame.operation, transaction);
+                }
+                transaction.frame = frame;
+                transaction.committed = frame.command == CrestOfferingCommand.Commit;
+                transaction.cancelled = false;
+                transaction.pendingRequest = false;
+                transaction.prepared = frame.offerings.ContainsKey(participantId);
+                transaction.expiresAt = 0f;
+                transaction.retryAt = 0f;
+                if (!IsClient && !transaction.committed) transaction.cancelled = true;
+            }
+        }
+
+        private void RestoreCrestRecovery(CrestRecoverySnapshot snapshot, PlayerController player)
+        {
+            var bindings = new Dictionary<Guid, PassiveItem>();
+            if (snapshot != null)
+                foreach (var item in snapshot.items)
+                {
+                    if (item.Value >= player.passiveItems.Count || !(player.passiveItems[item.Value] is CathedralCrestItem))
+                        throw new System.IO.InvalidDataException("Crest token does not belong to the restored inventory.");
+                    bindings.Add(item.Key, player.passiveItems[item.Value]);
+                }
+            if (crestBindings.HasEpochChanged(sessionEpoch)) crestOfferings.Clear();
+            crestBindings.SetEpoch(sessionEpoch);
+            crestBindings.ReplaceItems(bindings);
+            RestoreCrestTransactions(snapshot);
+            foreach (var transaction in crestOfferings.Values)
+            {
+                transaction.localApplied = false;
+                transaction.localPersisted = false;
+                transaction.retryAt = 0f;
+            }
+        }
+
+        private void RetainMountedCrestBindings(PlayerController player)
+        {
+            crestBindings.RetainMounted(player);
+        }
     }
 }

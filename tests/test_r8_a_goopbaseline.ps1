@@ -563,11 +563,31 @@ $cs5 = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageV
 $selected = [Collections.Generic.List[string]]::new()
 $fields = [Collections.Generic.List[object]]::new()
 $found = @{}
-foreach ($part in 'Goop','GoopBaseline','GoopFriendly','GoopNativeAdapter','GoopCausality') {
+$parts = @('Goop','GoopBaseline','GoopFriendly','GoopNativeAdapter','GoopCausality')
+if (!$BeforeR8A) {
+    # W12: enumerate the five surviving Goop partials; the definition catalog
+    # below is an actual namespace type, not a sixth plugin fragment.
+    $parts += 'GoopCaptureHooks','GoopLiveJournal','GoopReplayApply','GoopRecovery'
+    $catalogNames = 'Fingerprint','IndexFor','ByIndex','BuildTable','AcceptTable','MixBits','ActiveCustomGoops','MixGoopString','MixGoopDefinition','MixGoopEffect','GoopFingerprintMixer','GoopFloatBits'
+    $catalogType = @(Get-H2GoopUnitMembers $byLeaf GoopDefinitionsSync -NamespaceTypes | Where-Object { $_.Identifier.ValueText -ceq 'GoopDefinitionCatalog' })
+    if ($catalogType.Count -ne 1) { throw 'Expected the current standalone GoopDefinitionCatalog' }
+    $catalogBody = foreach ($name in $catalogNames) {
+        $node = @($catalogType[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name })
+        if ($node.Count -ne 1) { throw "Missing or ambiguous GoopDefinitionCatalog.$name" }
+        $node[0].ToString() -creplace '^private static CompatCustomGoopRegistry ActiveCustomGoops','internal static CompatCustomGoopRegistry ActiveCustomGoops'
+    }
+    # Nest the unmodified algorithm in the flattened state fixture; only lift
+    # the private registry selector so the existing test setup uses it too.
+    $selected.Add('internal static class GoopDefinitionCatalog {' + ($catalogBody -join [char]10) + '}')
+    $selected.Add('CompatCustomGoopRegistry ActiveCustomGoops() { return GoopDefinitionCatalog.ActiveCustomGoops(goopState); }')
+    $fixture = $fixture.Replace('GoopDefinition ResolveGoopDefinition(', 'static GoopDefinition ResolveGoopDefinition(').Replace('GoopDefinitionKey VerifyGoopDefinitionForFrame(', 'static GoopDefinitionKey VerifyGoopDefinitionForFrame(')
+    $members = @($members | Where-Object { $_ -cnotin 'ActiveCustomGoops','MixGoopString','MixGoopDefinition','MixGoopEffect','GoopFingerprintMixer','GoopFloatBits' }) + 'NoteCatalogDefinitionNeed','LogGoopCatalog'
+}
+foreach ($part in $parts) {
     $path = $byLeaf.get_Item("EtgMultiplayer$part.cs")
     CheckPath $path
     $text = if ($BeforeR8A) { Before $part }
-        elseif ($part -eq 'Goop') { & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Goop }
+        # Current Goop source segments are read independently.
         else { [IO.File]::ReadAllText($path) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text,$cs5)
     foreach ($err in $tree.GetDiagnostics()) { if ($err.Severity -eq 'Error') { throw "$part $err" } }

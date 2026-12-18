@@ -30,6 +30,20 @@ function Read-Class([string]$body, [string]$label, [string]$expected) {
     $type
 }
 
+# Project the actual W12 owners. Keep the historical ordered-field and exact-member
+# checks below: a later move does not by itself certify any other split-era drift.
+$opPath = $byLeaf.get_Item('EtgMultiplayerWeaponRemoteOperation.cs')
+$opType = Read-Class ([IO.File]::ReadAllText($opPath)) $opPath 'RemoteGunOperationPlayback'
+$leasePath = $byLeaf.get_Item('EtgMultiplayerPlayerShotLease.cs')
+$leaseType = Read-Class ([IO.File]::ReadAllText($leasePath)) $leasePath 'EtgMultiplayerPlugin'
+if ($opType.Modifiers.ToString() -cne 'internal static') { throw 'Incorrect playback owner modifiers' }
+$relocatedRecords = @(foreach ($name in 'RemoteGunOperation','RemoteReloadOrigin') {
+    $hits = @($leaseType.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name })
+    if ($hits.Count -ne 1 -or $hits[0].Modifiers.ToString() -cne 'internal sealed') { throw "Missing original nested record $name" }
+    $hits[0]
+})
+"Current W12 C#5 playback owner: $($opType.Identifier), original plugin record types=$($relocatedRecords.Count)"
+
 $baselineText = @(git -C $root -c core.fsmonitor=false --no-pager show "68f9f7f9:$basePath")
 if ($LASTEXITCODE -ne 0 -or $baselineText.Count -ne 6087) { throw 'Baseline 68f9f7f9 not available' }
 $baseline = Read-Class ($baselineText -join $nl) $basePath 'EtgMultiplayerPlugin'
@@ -68,11 +82,12 @@ for ($i = 0; $i -lt $names.Count; $i++) {
     $paths += [IO.Path]::GetRelativePath($root, $path).Replace('\', '/')
     $lineCount = [IO.File]::ReadAllLines($path).Length
     if ($lineCount -gt 2000) { throw "$leaf exceeds 2000 lines: $lineCount" }
-    $typeName = if ($i -eq 7) { 'WeaponRefactorRules' } else { 'EtgMultiplayerPlugin' }
+    $typeName = if ($i -eq 7) { 'WeaponRefactorRules' } elseif ($i -eq 2) { 'RemoteGunOperationPlayback' } else { 'EtgMultiplayerPlugin' }
     $type = Read-Class ([IO.File]::ReadAllText($path).Replace([string][char]13, '')) $leaf $typeName
     "C#5 $leaf lines=$lineCount"
     if ($i -eq 7) { continue }
-    if ($type.Modifiers.ToString() -cne 'public partial') { throw "$leaf changed plugin modifiers" }
+    $expectedModifiers = if ($i -eq 2) { 'internal static' } else { 'public partial' }
+    if ($type.Modifiers.ToString() -cne $expectedModifiers) { throw "$leaf changed owner modifiers" }
     $present = @($type.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] } |
         ForEach-Object { $_.Identifier.ValueText })
     if ($present -cnotcontains $anchors[$i]) { throw "$leaf missing native anchor $($anchors[$i])" }
@@ -85,7 +100,9 @@ for ($i = 0; $i -lt $names.Count; $i++) {
             if ($present -cnotcontains $anchor) { throw "Root missing $anchor" }
         }
     } elseif ($currentFields.Count) { throw "$leaf moved plugin fields out of root" }
-    foreach ($m in $type.Members) {
+    $members = @($type.Members)
+    if ($i -eq 2) { $members += $relocatedRecords }
+    foreach ($m in $members) {
         $body = $m.ToString()
         if (!$expectedMembers.ContainsKey($body) -or $expectedMembers[$body] -le 0) {
             throw "Unexpected member in $leaf at $($m.GetLocation().GetLineSpan().StartLinePosition.Line + 1)"

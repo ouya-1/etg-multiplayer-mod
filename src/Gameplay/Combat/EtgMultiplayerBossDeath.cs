@@ -9,6 +9,124 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // CacheCensus reads these exact per-plugin fields and the declared fields of its tail.
+        private sealed class GullOutroTailState
+        {
+            internal readonly Dictionary<int, GatlingGullOutroDoer> gullOutroWaiting = new Dictionary<int, GatlingGullOutroDoer>();
+            internal readonly Dictionary<int, GullOutroPlayback.GullOutroPending> gullOutroPending = new Dictionary<int, GullOutroPlayback.GullOutroPending>();
+            internal readonly VisualWireScratch<GullOutroWire.Part> gullPartBuffer =
+                new VisualWireScratch<GullOutroWire.Part>(GullOutroWire.MaxParts);
+            internal readonly List<GullOutroWire.Part> gullSampleParts = new List<GullOutroWire.Part>();
+            internal readonly List<byte> gullBirdKeys = new List<byte>();
+            internal readonly HashSet<byte> gullUsedBirds = new HashSet<byte>();
+            internal readonly List<int> gullOutroIds = new List<int>();
+            internal float gullOutroAt;
+        }
+
+        private readonly GullOutroTailState gullOutroTailState = new GullOutroTailState();
+        private readonly Dictionary<int, GullOutroPlayback.GullOutroSource> gullOutroSources = new Dictionary<int, GullOutroPlayback.GullOutroSource>();
+        private readonly Dictionary<int, GullOutroPlayback.GullOutroReplica> gullOutroReplicas = new Dictionary<int, GullOutroPlayback.GullOutroReplica>();
+        private readonly HashSet<int> gullOutroFinished = new HashSet<int>();
+        // Only borrowed by synchronous encoders. The packets they return own their
+        // bytes; never put these input buffers into pending or replay state.
+        private sealed class VisualWireScratch<T>
+        {
+            private readonly T[][] byCount;
+
+            internal VisualWireScratch(int maximum)
+            {
+                byCount = new T[maximum + 1][];
+            }
+
+            internal T[] Get(int count)
+            {
+                // Preserve encoder behavior for oversized inputs without caching them.
+                if (count >= byCount.Length) return new T[count];
+                return byCount[count] ?? (byCount[count] = new T[count]);
+            }
+
+            internal T[] Copy(List<T> source)
+            {
+                T[] result = Get(source.Count);
+                source.CopyTo(result);
+                return result;
+            }
+        }
+
+        private uint gullOutroSequence;
+        private int gullOutroErrors, gullOutroFrames;
+
+        internal struct GullOutroCrowSnapshot
+        {
+            public int id;
+            public int crows;
+            public int visible;
+            public int firstSprite;
+            public uint sequence;
+            public bool found;
+        }
+
+        // A stack-only view of this plugin's existing storage and private services.
+        internal struct GullOutroPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal GullOutroPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal Dictionary<int, GatlingGullOutroDoer> Waiting { get { return owner.gullOutroTailState.gullOutroWaiting; } }
+            internal Dictionary<int, GullOutroPlayback.GullOutroPending> Pending { get { return owner.gullOutroTailState.gullOutroPending; } }
+            internal List<GullOutroWire.Part> SampleParts { get { return owner.gullOutroTailState.gullSampleParts; } }
+            internal List<byte> BirdKeys { get { return owner.gullOutroTailState.gullBirdKeys; } }
+            internal HashSet<byte> UsedBirds { get { return owner.gullOutroTailState.gullUsedBirds; } }
+            internal List<int> Ids { get { return owner.gullOutroTailState.gullOutroIds; } }
+            internal float SampleAt
+            {
+                get { return owner.gullOutroTailState.gullOutroAt; }
+                set { owner.gullOutroTailState.gullOutroAt = value; }
+            }
+            internal GullOutroWire.Part[] CopyParts(List<GullOutroWire.Part> parts) { return owner.gullOutroTailState.gullPartBuffer.Copy(parts); }
+            internal Dictionary<int, GullOutroPlayback.GullOutroSource> Sources { get { return owner.gullOutroSources; } }
+            internal Dictionary<int, GullOutroPlayback.GullOutroReplica> Replicas { get { return owner.gullOutroReplicas; } }
+            internal HashSet<int> Finished { get { return owner.gullOutroFinished; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal bool SessionStarted { get { return owner.sessionStarted; } }
+            internal bool Hosting { get { return owner.hosting; } }
+            internal bool TryGetCorpse(int id, out GameObject corpse) { return owner.corpseObjectByEntity.TryGetValue(id, out corpse); }
+            internal void BroadcastWorldPacket(byte[] packet) { owner.BroadcastWorldPacket(packet); }
+            internal void LogBoth(string message) { owner.LogBoth(message); }
+            internal uint NextSequence()
+            {
+                if (++owner.gullOutroSequence == 0) ++owner.gullOutroSequence;
+                return owner.gullOutroSequence;
+            }
+            internal int RecordError() { return ++owner.gullOutroErrors; }
+            internal int RecordDraw() { return ++owner.gullOutroFrames; }
+        }
+
+        // Share the Beholster resource checks without copying its collection table.
+        internal struct GullSpriteTemplate
+        {
+            private readonly ChargeTemplate template;
+            internal GullSpriteTemplate(tk2dSprite sprite)
+            {
+                template = new ChargeTemplate { source = sprite, valid = sprite != null && sprite.renderer != null };
+            }
+            internal bool valid { get { return template != null && template.valid; } }
+            internal tk2dSprite source { get { return template.source; } }
+            internal Dictionary<uint, tk2dSpriteCollectionData> collections { get { return template.collections; } }
+            internal void AddCollection(tk2dSpriteCollectionData collection) { AddChargeCollection(template, collection); }
+            internal static bool CreatesCollider(tk2dSpriteDefinition definition) { return ChargeCreatesCollider(definition); }
+            internal static void DestroySprite(tk2dSprite sprite) { DestroyChargeSprite(sprite); }
+        }
+
+        private bool RegisterGullOutroSource(int id, GameObject corpse)
+        { return GullOutroPlayback.RegisterGullOutroSource(new GullOutroPort(this), id, corpse); }
+        private void RegisterGullOutroReplica(int id, GameObject corpse)
+        { GullOutroPlayback.RegisterGullOutroReplica(new GullOutroPort(this), id, corpse); }
+        private void TickGullOutro() { GullOutroPlayback.TickGullOutro(new GullOutroPort(this)); }
+        private void HandleGullOutro(byte[] packet) { GullOutroPlayback.HandleGullOutro(new GullOutroPort(this), packet); }
+        private void ClearGullOutro() { GullOutroPlayback.ClearGullOutro(new GullOutroPort(this)); }
+        internal GullOutroCrowSnapshot SnapshotGullOutroCrowForActor(AIActor actor)
+        { return GullOutroPlayback.SnapshotGullOutroCrowForActor(new GullOutroPort(this), SnapshotBossIntroIdForActor(actor)); }
+
         // Boss death sequences (BulletKing/Blobulord/Helicopter/TankTreader/…)
         // use ManualDeathHandling: the generic death chain never runs and a
         // dedicated death controller stages a multi-phase show (death clip ->

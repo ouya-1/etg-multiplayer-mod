@@ -423,7 +423,10 @@ function Visual($ns,$rev) {
     $m = Source Mod $rev
     $impl = $visual.Replace('__REV__',$ns)
     $impl = $impl.Replace('__TICK__',(Slice $f 'byte[] ready = BuildVisualFloorReady();' 'if (mySlot != 0 && !clientRecoveryRequired'))
-    if ($u.Contains('public uint[] Bindings')) {
+    if (!$rev) {
+        # Current native host forwards its origin API to this real World context.
+        $impl = $impl.Replace('__ORIGINS__',',ICompatPersistentVisualOrigins').Replace('__BIND__',(Slice $w 'public uint[] Bindings' 'public Transform ResolveAttachParent('))
+    } elseif ($u.Contains('public uint[] Bindings')) {
         $impl = $impl.Replace('__ORIGINS__',',ICompatPersistentVisualOrigins').Replace('__BIND__',(Slice $u 'public uint[] Bindings' 'public bool AttachOrUpdateVisual('))
     } else {
         $impl = $impl.Replace('__ORIGINS__','').Replace('__BIND__','')
@@ -432,9 +435,15 @@ function Visual($ns,$rev) {
     $impl += Slice $f 'private const uint VisualReadyTag' '// #12-D3：席位保留掩码'
     $impl += Member $f 'private bool LobbySeatReadyBindingMatches('
     $impl += Member $m 'private static void WritePacketHeader('
-    $impl += Slice $w 'private readonly uint[] compatVisualBindings' 'private void HandleClientWorldPacket('
-    $impl += Slice $u 'private void HandleCompatPersistentVisualUplink(' 'private void TickCompatPersistentVisuals('
-    $impl += Member $u 'private void ClearCompatPersistentVisualSlot('
+    if ($rev) {
+        $impl += Slice $w 'private readonly uint[] compatVisualBindings' 'private void HandleClientWorldPacket('
+    } else {
+        $impl += Slice $w 'private readonly uint[] compatVisualBindings' 'private const byte MsgCompatPersistentVisual'
+        $impl += Slice $w 'private bool AcceptCompatVisualOrigin(' 'private void HandleClientWorldPacket('
+    }
+    $visualPorts = if ($rev) { $u } else { $w }
+    $impl += Slice $visualPorts 'private void HandleCompatPersistentVisualUplink(' 'private void TickCompatPersistentVisuals('
+    $impl += Member $visualPorts 'private void ClearCompatPersistentVisualSlot('
     if ($rev) {
         # Only immutable pre-domain Git peers use their own original validators.
         $range = Source SimplePacketRange $rev

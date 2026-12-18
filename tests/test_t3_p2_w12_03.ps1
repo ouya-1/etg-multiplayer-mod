@@ -16,7 +16,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class Latch2763Audit
 {
-    const string Share = "Gameplay/ItemsAndOther/Loot/EtgMultiplayerSharing.cs";
+    const string Share = "Gameplay/ItemsAndOther/Economy/EtgMultiplayerCurrencyClaims.cs";
     const string Pickups = "Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickups.cs";
     const string Raw = "shareKeyConsumed", Core = "PickupShareInputLatchCore", Plugin = "EtgMultiplayerPlugin";
     static readonly CSharpParseOptions Options = new CSharpParseOptions(LanguageVersion.CSharp5);

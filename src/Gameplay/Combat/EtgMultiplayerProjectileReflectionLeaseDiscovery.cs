@@ -6,6 +6,119 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // [BEAM-HOLD-OWNER]
+        internal sealed class EnemyBeamSlot
+        {
+            public bool hasTip;
+            public Vector2 tip;
+            public float angle;
+            public uint tipId;
+            public GameObject go;
+            public BasicBeamController beam;
+            public int createdFrame = -1;
+        }
+
+        internal sealed class EnemyBeamHold
+        {
+            public int enemyId;
+            public AIActor actor;
+            public AIBeamShooter[] shooters = new AIBeamShooter[EnemyBeamHoldController.EnemyBeamHoldMaxViews];
+            public EnemyBeamSlot[] slots = new EnemyBeamSlot[EnemyBeamHoldController.EnemyBeamHoldMaxViews];
+            public Projectile beamPrefab;
+            public float firingTime;
+            public long firingTimeTicks;     // #286 r4 R2/R9: one conversion at arm, ticks everywhere
+            public float tailPadSeconds;
+            public long tailPadTicks;
+            public int defaultTemplate;
+            public List<int> acceptedTemplates = new List<int>();
+            public int epoch;
+            public bool armed;
+            public bool authorityObserved;
+            // #286 r4 W0: every F4 window endpoint lives in the UTC wall-clock domain
+            // (DateTime.UtcNow.Ticks), the same clock as A's holdFirstUtcTicks and the
+            // [beamhold] utc= tokens.  The r3 float fields were BraveTime scaled seconds.
+            public long armUtc;
+            public float scaledAtArm;
+            public float realtimeAtArm;      // #286 r4 R12: monotonic step check cross-reference
+            public long windowStartUtc;
+            public long windowEndUtc;
+            public long hardEndUtc;
+            public bool hasLastTip;
+            public long lastTipUtc;
+            public bool lastTipSeen;
+            public long lastEndUtc;          // #286 r4 R24: set on every End path (0 = never)
+            public int tips;
+            public int assigns;
+            public int created;
+            public int createdSlots;
+            public int ceased;
+            public int forced;
+            public int live;
+            public int maxLive;
+            public int litFrames;
+            public int aimLogs;
+            public int skipLogs;
+            public int rejectLogs;
+            public int slotCoverage;
+            public bool[] slotEverUsed = new bool[EnemyBeamHoldController.EnemyBeamHoldMaxViews];
+            public int rejOwner;
+            public int rejKind;
+            public int rejTemplate;
+            public int rejVelocity;
+            public int rejDistance;
+        }
+
+        private readonly Dictionary<int, EnemyBeamHold> enemyBeamHolds = new Dictionary<int, EnemyBeamHold>();
+
+        internal sealed class EnemyBeamHoldTailState
+        {
+            internal readonly List<int> enemyBeamHoldExpired = new List<int>();
+            internal float enemyBeamHoldEnrollTimer;
+            internal int enemyBeamHoldLogLines;
+            internal bool enemyBeamHoldLogTruncated;
+            internal int enemyBeamHoldInstantiateFail;
+            internal int enemyBeamHoldSkipTotal;
+        }
+
+        private readonly EnemyBeamHoldTailState enemyBeamHoldTailState = new EnemyBeamHoldTailState();
+        // [/BEAM-HOLD-OWNER]
+
+        private static bool SampleEnemyBeamHoldActive(EnemyState state)
+        {
+            return EnemyBeamHoldController.SampleEnemyBeamHoldActive(state.guid, state.actor, ref state.hostBeamHoldShooters);
+        }
+
+        private void TickEnemyBeamHolds(float dt) { EnemyBeamHoldController.TickEnemyBeamHolds(this, dt); }
+        private void NoteRemoteProjectile(NetworkProjectile state, Projectile prefab) { EnemyBeamHoldController.NoteRemoteProjectile(this, state, prefab); }
+        private void ClearEnemyBeamHolds() { EnemyBeamHoldController.ClearEnemyBeamHolds(this); }
+
+        internal bool BeamHoldClient { get { return IsClient; } }
+        internal long BeamHoldUtc { get { return DateTime.UtcNow.Ticks; } }
+        internal Dictionary<int, EnemyBeamHold> BeamHolds { get { return enemyBeamHolds; } }
+        internal EnemyBeamHoldTailState BeamHoldTail { get { return enemyBeamHoldTailState; } }
+        internal bool HasBeamHoldEnemy(int id) { return enemyStates.ContainsKey(id); }
+        internal bool FreshBeamHold(int id)
+        {
+            EnemyState state;
+            return enemyStates.TryGetValue(id, out state) && state.beamHoldActive
+                && Time.unscaledTime - state.lastPacket < EnemySnapshotTimeout;
+        }
+        internal void BeamHoldLog(string line) { LogBoth(line); }
+
+        // [BEAM-HOLD-ENROLL]
+        internal void TryEnrollEnemyBeamHolds()
+        {
+            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+            {
+                EnemyState state = pair.Value;
+                if (state == null || state.actor == null) continue;
+                if (!string.Equals(state.guid, EnemyBeamHoldController.EnemyBeamHoldGuid, StringComparison.Ordinal)) continue;
+                if (enemyBeamHolds.ContainsKey(pair.Key)) continue;
+                EnemyBeamHoldController.TryEnrollEnemyBeamHold(this, pair.Key, state.actor);
+            }
+        }
+        // [/BEAM-HOLD-ENROLL]
+
         private const float ReflectionLeaseQueryInterval = 0.05f, ReflectionLeaseQueryTimeout = 2f;
         private const float ReflectionLeaseDemandSeconds = 2 * ReflectionLeaseQueryTimeout;
 

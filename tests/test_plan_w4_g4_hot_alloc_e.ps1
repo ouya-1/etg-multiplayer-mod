@@ -1,10 +1,16 @@
 # PowerShell 7: compile the actual scratch helper and encoder paths, without Unity.
 $ErrorActionPreference = 'Stop'
-function ReadSrc($name) { Get-Content -Raw -LiteralPath "$PSScriptRoot/../src/$name.cs" }
+$src = Join-Path (Split-Path $PSScriptRoot -Parent) src
+function ReadSrc($name) {
+    $file = @(Get-ChildItem -LiteralPath $src -File -Recurse -Filter "$name.cs")
+    if ($file.Count -ne 1) { throw "Expected one production source for $name, found $($file.Count)" }
+    [IO.File]::ReadAllText($file[0].FullName)
+}
 foreach ($name in 'GullOutro','HelicopterDeath','InstantSingleVisual','ChallengeCircle') {
     if ((ReadSrc "EtgMultiplayer$name") -match '\.ToArray\(') { throw "ToArray in $name" }
 }
-$helper = [regex]::Match((ReadSrc EtgMultiplayerGullOutro),'(?ms)^        private sealed class VisualWireScratch<T>.*?^        }').Value
+$helper = [regex]::Match((ReadSrc EtgMultiplayerBossDeath),'(?ms)^        private sealed class VisualWireScratch<T>.*?^        }').Value
+if (!$helper) { throw 'Missing shared production VisualWireScratch<T>' }
 $g = (ReadSrc EtgMultiplayerGullOutroWire) -replace '(?s)public sealed class Assembler.*','} }'
 $h = (ReadSrc EtgMultiplayerHelicopterDeathWire) -replace '(?s)public static bool TryRead\(.*?(?=private static bool ValidFrame\()', ''
 $v = (ReadSrc InstantSingleVisualWire) -replace '(?s)internal static bool Valid\(.*','} }'
@@ -89,5 +95,5 @@ $code += @'
 }
 '@
 foreach ($source in $g,$h,$v,$c) { $code += $source.Substring($source.IndexOf('namespace EtgMultiplayer')) }
-Add-Type -TypeDefinition $code -IgnoreWarnings -WarningAction SilentlyContinue
+Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5' -IgnoreWarnings -WarningAction SilentlyContinue
 [EtgMultiplayer.AllocationCheck]::Run()

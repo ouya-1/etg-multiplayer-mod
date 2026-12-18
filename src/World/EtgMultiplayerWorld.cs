@@ -1224,6 +1224,156 @@ namespace EtgMultiplayer
         private readonly uint[] compatVisualBindings = new uint[MaxPeers + 1];
         private int retiredVisualSlots;
 
+        // 最终消息号别名（指向 CompatPersistentVisualWire.Message = 0x3E）。
+        private const byte MsgCompatPersistentVisual = CompatPersistentVisualWire.Message;
+
+        private sealed class PersistentVisualUnityContext : ICompatUnityVisualContext
+        {
+            private readonly EtgMultiplayerPlugin plugin;
+            internal PersistentVisualUnityContext(EtgMultiplayerPlugin plugin) { this.plugin = plugin; }
+
+            public uint[] Bindings { get { return plugin.compatVisualBindings; } }
+
+            public bool Current(int slot, uint binding)
+            {
+                if (!plugin.IsClient)
+                {
+                    Peer sender = plugin.FindPeerBySlot(slot);
+                    return sender != null && sender.originBinding == binding;
+                }
+                if (slot == plugin.mySlot) return binding == plugin.localOriginBinding;
+                Peer player;
+                return plugin.remotePlayers.TryGetValue(slot, out player)
+                    && plugin.RemoteIdentityAdmitted(slot, binding, player);
+            }
+
+            public uint LegacyBinding(int slot)
+            {
+                Peer player;
+                if ((plugin.retiredVisualSlots & (1 << slot)) != 0
+                    || !plugin.remotePlayers.TryGetValue(slot, out player)
+                    || !plugin.RemoteIdentityAdmitted(slot, player.originBinding, player)) return 0;
+                return player.originBinding;
+            }
+
+            public void Adopt(int slot, uint binding)
+            {
+                plugin.SetCompatVisualOrigin(slot, binding, false);
+            }
+
+            public Transform ResolveAttachParent(byte slot, bool attachToBody)
+            {
+                GameObject ghost;
+                if (!plugin.ghosts.TryGetValue(slot, out ghost) || ghost == null) return null;
+                if (attachToBody)
+                {
+                    tk2dBaseSprite body = plugin.BodySpriteFor(slot, ghost);
+                    if (body != null) return body.transform;
+                }
+                return ghost.transform;
+            }
+        }
+
+        private CompatPersistentVisualUnity compatPersistentVisualUnity;
+        private CompatPersistentVisualController compatPersistentVisualController;
+
+        private CompatPersistentVisualController EnsureCompatPersistentVisualController()
+        {
+            CompatPersistentVisualUnity.EnsureResolver();
+            if (compatPersistentVisualController == null)
+            {
+                compatPersistentVisualUnity = new CompatPersistentVisualUnity(new PersistentVisualUnityContext(this));
+                compatPersistentVisualController = compatPersistentVisualUnity.Controller;
+            }
+            return compatPersistentVisualController;
+        }
+
+        internal bool PublishCompatPersistentVisualAttach(
+            uint instanceId, string assetKey,
+            Vector3 localOffset, Vector3 localScale, Color32 tint,
+            bool visible, bool flipX, bool flipY, bool attachToBody, short sortingOrder)
+        {
+            if (!sessionStarted || !LocalVitalsReady()) return false;
+            EnsureCompatPersistentVisualController();
+            byte[] packet;
+            if (!compatPersistentVisualUnity.TryLocalAttach(IsClient ? mySlot : (byte)0, ProtocolRevision,
+                instanceId, assetKey, localOffset, localScale, tint, visible, flipX, flipY, attachToBody,
+                sortingOrder, out packet)) return false;
+            if (IsClient) SendWorldPacket(packet, manualPeer);
+            else BroadcastWorldPacket(packet);
+            return true;
+        }
+
+        internal bool PublishCompatPersistentVisualDetach(uint instanceId)
+        {
+            if (!sessionStarted || !LocalVitalsReady()) return false;
+            if (compatPersistentVisualController == null) return false;
+            byte slot = IsClient ? mySlot : (byte)0;
+            byte[] packet;
+            if (!compatPersistentVisualController.TryLocalDetach(slot, instanceId, ProtocolRevision, out packet)) return false;
+            if (IsClient) SendWorldPacket(packet, manualPeer);
+            else BroadcastWorldPacket(packet);
+            return true;
+        }
+
+        private void HandleCompatPersistentVisualUplink(byte[] packet, Peer connection)
+        {
+            if (IsClient || CompatPersistentVisualWire.HostSnapshot(packet[7])
+                || !AcceptCompatVisualOrigin(packet[5], connection)) return;
+            uint binding = currentEnvelopeBinding;
+            CompatPersistentVisualController ctrl = EnsureCompatPersistentVisualController();
+            bool shouldRelay;
+            if (!ctrl.HandleHostUplink(packet, (byte)connection.assignedSlot, ProtocolRevision, out shouldRelay)) return;
+            if (!shouldRelay) return;
+            RelayCompatVisual(packet, connection, binding);
+        }
+
+        private void ReceiveCompatPersistentVisual(byte[] packet)
+        {
+            if (!IsClient) return;
+            // Only a host snapshot may contain records for multiple slots. Deltas
+            // must instead match their own slot, including slot zero for host deltas.
+            bool snapshot = CompatPersistentVisualWire.HostSnapshot(packet[7]);
+            if ((snapshot && packet[5] != 0) || !AcceptCompatVisualOrigin(snapshot ? 0 : packet[5], null)) return;
+            CompatPersistentVisualController ctrl = EnsureCompatPersistentVisualController();
+            ctrl.ApplyFromHost(packet, mySlot, ProtocolRevision);
+        }
+
+        private void ReplayCompatPersistentVisualsTo(PeerHandle target)
+        {
+            if (IsClient || !sessionStarted || compatPersistentVisualController == null) return;
+            byte[] snapshot = compatPersistentVisualController.BuildSnapshotPacket(ProtocolRevision);
+            if (snapshot != null) SendWorldPacket(snapshot, target);
+        }
+
+        private void TickCompatPersistentVisuals()
+        {
+            if (compatPersistentVisualController == null || compatPersistentVisualController.ActiveCount == 0) return;
+            if (!sessionStarted || GameManager.Instance.IsLoadingLevel)
+            {
+                ClearCompatPersistentVisuals();
+                return;
+            }
+            if (ClientRecoveryBlocked) return;
+            byte localSlot = IsClient ? mySlot : (byte)0;
+            compatPersistentVisualUnity.Tick(localSlot);
+        }
+
+        private void ClearCompatPersistentVisualSlot(int slot, bool retired = true)
+        {
+            if (slot < 0 || slot > CompatPersistentVisualWire.MaxSlot) return;
+            // Record roster removal even if no visual has arrived yet.
+            if (retired && IsClient && slot != 0) retiredVisualSlots |= 1 << slot;
+            if (compatPersistentVisualController != null) compatPersistentVisualController.ClearSlot((byte)slot);
+        }
+
+        private void ClearCompatPersistentVisuals()
+        {
+            retiredVisualSlots = 0;
+            if (compatPersistentVisualController == null) return;
+            compatPersistentVisualUnity.Clear();
+        }
+
         private bool AcceptCompatVisualOrigin(int slot, Peer sender)
         {
             uint binding = currentEnvelopeBinding;
