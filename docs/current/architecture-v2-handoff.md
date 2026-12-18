@@ -1,6 +1,18 @@
 # 架构 V2 接手断点（2026-12-19，#3158）
 
-## 05:43 续接断点（以本节为准）
+## 06:42 断点（Architecture V2 已按用户指令暂停待审阅）
+
+- **Architecture V2 产品重构已暂停**：主仓与迁移树 `src/` 均零改动，未派发任何 A1–A4 / B0–B3 源码实现任务；仅产出三份只读勘察/方案供审阅（对话内已汇报要点：`#3048/#3054` 错位、`A1` `CacheCensus`、`A2` 暂空不盲缩、`A3` 暂空不盲删、`A4` 3 组跨域寄存迁出 14 文件、`B0–B3` 与 `Phase C` 排序）。
+- **#3158 测试迁移树（`C:\workbase\etg-wt-test-migration`，`refactor/unify-test-lab`，HEAD `34fe8d50f`，无根 `tests/`）验证结果**：
+  - 累计完成 7 批并发 Magpie Dot（52/52 全部 `ok`，`dots4/dot` + `dots5/dot`）：`offline_manifest.json` 扩至 **588 条**（0 重复/0 违规/0 悬空）；删除精确重复副本 `offline/Session/test_input_index_self.ps1`；迁出 `9` 个 `probes/`、`14` 个 `support/game-dll/`（配显式 `-GameRoot` 门禁 `run_game_dll_contracts.ps1`）、`12` 个已过契约至 `offline/Networking/contracts/`、`14+1` 个待续契约至 `support/contracts-pending/`（仅余 `test_steam_packet_membership.ps1` 因 `test_t3_fast_self.ps1` 独立扫描暂留 `contracts/`）；升级 `tools/build_and_verify.ps1` 为校验 12 项精确 ID 真实 `PASS`（18 干跑正反例过）。
+  - 迁移树实测（仅离线、无实机、无部署、未用 WINDOW）：`BuildOnly` 通过、`check_harmony_contracts.ps1` 退出 `0`、`packet_range_2096` 退出 `0`（123/0）、`sewer_perf_latency_fix` 退出 `0`（27/0）、`boss_assembly_behavior` 退出 `0`（406/0 + 11 个变异负控拒接）；`boss_intro_native_il` 输出 `PASS checks=18` 后挂起约 13 分钟已取消父任务（未获干净退出码，需复核退出挂起原因）。
+  - `3158-core-final.json`：**`Core 11/11 PASS`（`exit=0`）**。
+  - `3158-affected-final.json`（Session）：`269 PASS / 53 FAIL / 79 BLOCKED`。
+  - `3158-full7.json`：**`491 PASS / 108 FAIL / 0 TIMEOUT / 0 MISSING / 157 BLOCKED`**（自接手 `76 PASS / 598 BLOCKED` 净增 `+415 PASS`；`build_and_verify` 所需 **`12/12` 历史离线门禁全部 `PASS`**）。
+- 已知历史缺项（非本轮迁移引入）：`R1` 的 31/77 源输入及 `test-dungeon` 资产在 `HEAD:tests/` 亦缺失；`tools/` 4 个活跃依赖已在旧提交 `84b71e622`（Dec 8）删除；108 FAIL 与 157 BLOCKED 主要为旧波次布局断言、缺失伴随夹具或未迁/复杂投影，未删用例造绿。
+- 下一步：等待用户审阅 V2 草案，并确认 `#3158` 是否按当前状态受控集成合入 `main`（以及是否继续收口剩余 108 FAIL / 157 BLOCKED / `boss_intro_native_il` 退出挂起）。**勿直接提交当前索引或强删迁移树。**
+
+## 05:43 历史续接断点（参考）
 
 - 主仓起点 `61d11fa4e`，迁移仍在 `C:\workbase\etg-wt-test-migration`（`refactor/unify-test-lab`，HEAD `34fe8d50f`），**`src/` 仍零改动**，未暂存修改 31 个、暂存区 1,611 删除未动。**勿直接提交索引或删树。** 全程仅离线、不部署、未用 WINDOW。
 - 已完成 3 批 8 并发 Magpie Dot（`dots4/dot` × 4 + `dots5/dot` × 4，全部 24/24 返回 `ok`）：
