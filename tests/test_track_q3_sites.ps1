@@ -126,7 +126,7 @@ $contracts = @{
         'internal void RecordUnknown(byte profile, int itemId, uint ordinal, int slot, string detail) { activeItemUseLastUnknown = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal + " slot=" + slot + " " + detail; }',
         'internal void RecordReject(byte profile, int itemId, uint ordinal, byte reason, string detail) { activeItemUseLastReject = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal + " reason=" + reason + " [" + detail + "]"; }'
     )
-    "$type.CombatHitScopeCore" = @(
+    "EtgMultiplayer.CombatHitScopeCore" = @(
         'public struct EffectFrame { public readonly int Slot; public readonly string Cause; public EffectFrame(int slot, string cause) { Slot = slot; Cause = cause; } }',
         'public EffectFrame CaptureEffect() { return new EffectFrame(applyingEffectSlot, applyingEffectCause); }',
         'public void BeginEffect(int slot) { applyingEffectSlot = slot; }',

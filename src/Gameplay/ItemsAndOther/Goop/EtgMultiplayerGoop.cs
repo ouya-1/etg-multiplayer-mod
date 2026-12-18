@@ -25,7 +25,7 @@ namespace EtgMultiplayer
     //     because a definition name alone is not an identity;
     //   * a replayed op is applied only once: the client remembers the op ids it
     //     already applied and never refreshes a lifespan by re-adding terrain.
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : GoopRepairWatermarkCore.IPublisher
     {
         // The ids live in the shared contract; these aliases keep the rest of the
         // plugin (whitelist, completeness, dispatch) reading the same names.
@@ -44,14 +44,8 @@ namespace EtgMultiplayer
         private const int GoopLiveLimit = 2 * GoopJournalCapacity;
         // The journal prunes in runs when it exceeds the capacity by this many ops (GoopRecord).
         private const int GoopJournalPruneSlack = 64;
-        private const float GoopReplayRequestSeconds = 0.5f;
-        // D1 (#253): no-progress escalation gate - the 32-attempt give-up is gone; a repair
-        // that stops moving escalates to the baseline channel instead of counting to 32.
-        private const int GoopRepairNoProgressLimit = 2;
-        // At the episode cap pause one poll and reset the counters, not the
-        // outstanding request: an unconfirmed transfer can last several episodes.
+        private const float GoopReplayRequestSeconds = GoopRepairWatermarkCore.ReplayRequestSeconds;
         private const float GoopRepairSnapshotWaitMaxSeconds = 10f;
-        private const int GoopRepairSnapshotWaitCap = 7;
         // D1: one unresolved id may be asked for at most this many times.
         private const int GoopRepairAskPerIdCap = 2;
         // The unresolved window is bounded; the cut only needs its lowest member,
@@ -59,6 +53,19 @@ namespace EtgMultiplayer
         private const int GoopUnresolvedCapacity = 512;
 
         private readonly EtgMultiplayerGoopState goopState = new EtgMultiplayerGoopState();
+
+        byte[] GoopRepairWatermarkCore.IPublisher.CreateWatermarkPacket()
+        {
+            return GoopWire.BuildRequest((ushort)hostFloorCounter, 0, GoopWire.RequestWantReplay, ProtocolRevision);
+        }
+
+        void GoopRepairWatermarkCore.IPublisher.PublishWatermark(byte[] packet)
+        {
+            // Operation ids span floors; an empty journal means no published ops here.
+            ulong head = goopState.goopJournal.Count == 0 ? 0UL : goopState.nextGoopOpId - 1UL;
+            GoopWire.WriteUInt32(packet, 8, (uint)Math.Min(head, uint.MaxValue));
+            BroadcastWorldPacket(packet);
+        }
 
         // A replayed op younger than this is one frame or two behind, which is what the live path is
         // anyway; correcting it would cost a scan per op for no visible difference.
@@ -209,7 +216,7 @@ namespace EtgMultiplayer
 
         internal const int GoopHostRequestSlots = MaxPeers + 1;
         private const int GoopPendingLogCapacity = 64;
-        private const float GoopBaselineRepeatSeconds = 1.5f;
+        private const float GoopBaselineRepeatSeconds = GoopRepairWatermarkCore.BaselineRepeatSeconds;
         // R9.3 follow-up: a replay that stops moving the cut is escalated to the baseline channel.
         private const int GoopRepairStallLimit = 3;
 

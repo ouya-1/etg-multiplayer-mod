@@ -18,6 +18,7 @@ public sealed class W1103DoorAudit
     const string Raw = "applyingDoorState", Owner = "doorStateApplyScope", Core = "DoorStateApplyScopeCore";
     const string Doors = "World/EtgMultiplayerDoorLock.cs", Keys = "Gameplay/ItemsAndOther/Loot/EtgMultiplayerSharedKeys.cs";
     const string Hook = "World/EtgMultiplayerDoorKeyBulletHooks.cs", Rules = "Gameplay/ItemsAndOther/Traversal/EtgMultiplayerMasteryHiddenFloorRules.cs";
+    const string Registration = "World/EtgMultiplayerMasteryTrapAndReplayHooks.cs";
     const string Enter = Owner + ".BeginApply();", Leave = Owner + ".EndApply();";
     public readonly Dictionary<string,string> Parts = new Dictionary<string,string>();
     public int InsideWrites, Begins, Ends, HookReads;
@@ -94,16 +95,26 @@ public sealed class W1103DoorAudit
             } else if (n is IdentifierNameSyntax && WriteOrAlias(n)) {
                 Need(RealCore(type,path), "external write/ref/out: " + at);
                 InsideWrites++;
-            } else if (n is IdentifierNameSyntax && path == Hook) {
+            } else if (n is IdentifierNameSyntax && path == Hook &&
+                n.Ancestors().OfType<MethodDeclarationSyntax>().Any(m => m.Identifier.ValueText == "DoorKeyBulletCollisionPostfix")) {
                 var arg = n.Ancestors().OfType<ArgumentSyntax>().FirstOrDefault();
-                Need(arg != null && Flat(arg) == "plugin."+Raw, "key-bullet view no longer a value read: " + at);
+                Need(Plugin(type) && arg != null && Flat(arg) == "plugin."+Raw, "key-bullet view no longer a value read: " + at);
                 HookReads++;
             }
+        }
+        if (path == Hook) {
+            var helper = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "DoorKeyBulletCollision");
+            Need(helper.Modifiers.ToString() == "internal static"
+                && helper.Parent is NamespaceDeclarationSyntax, "key-bullet decisions not standalone");
+            Parts.Add("collision", helper.ToString());
         }
         if (path != Doors && path != Keys && path != Hook && path != Rules) return;
         foreach (var m in root.DescendantNodes().OfType<MethodDeclarationSyntax>()) {
             var name = m.Identifier.ValueText;
-            if (path == Hook && name == "DoorKeyBulletCollisionPostfix") Parts.Add("hook",m.ToString());
+            if (path == Hook && Plugin(m.Parent as TypeDeclarationSyntax)) {
+                if (name == "DoorKeyBulletCollisionPrefix") Parts.Add("prefix",m.ToString());
+                if (name == "DoorKeyBulletCollisionPostfix") Parts.Add("hook",m.ToString());
+            }
             if (path == Rules && name == "ShouldSyncKeyBulletDoorUnlock") Parts.Add("rule",m.ToString());
             if (path == Doors && name == "ClearDoorLockState") {
                 var ss = m.Body.Statements; var reset = ss.Single(s => Flat(s) == Leave); int i = ss.IndexOf(reset);
@@ -138,7 +149,7 @@ foreach ($file in $cs) {
     $audit.Scan([IO.Path]::GetRelativePath($src,$file.FullName).Replace('\','/'), [IO.File]::ReadAllText($file.FullName))
 }
 $p = $audit.Parts
-if ($p.Count -ne 11 -or $audit.InsideWrites -ne 2 -or $audit.Begins -ne 5 -or $audit.Ends -ne 6 -or $audit.HookReads -ne 1) {
+if ($p.Count -ne 13 -or $audit.InsideWrites -ne 2 -or $audit.Begins -ne 5 -or $audit.Ends -ne 6 -or $audit.HookReads -ne 1) {
     throw "Incomplete projection/audit: parts=$($p.Keys -join ',') writes=$($audit.InsideWrites) begin/end=$($audit.Begins)/$($audit.Ends) hook=$($audit.HookReads)"
 }
 $neg = 0
@@ -159,7 +170,7 @@ $model = @"
 using System;
 using System.Collections.Generic;
 class Door { public bool IsLocked = true, IsBusted; }
-class DungeonDoorController : Door { public object LockAnimator = new object(), ChainsAnimator = new object(); public bool isLocked { get { return IsLocked; } } }
+class DungeonDoorController : Door { public object LockAnimator = new object(), ChainsAnimator = new object(); public bool isLocked { get { return IsLocked; } } public bool lockIsBusted { get { return IsBusted; } } public bool IsSealed; }
 class InteractableLock : Door {}
 class Entrance { public List<InteractableLock> WorldLocks = new List<InteractableLock>(); }
 class KeyState { public Entrance sharedKeyEntrance = new Entrance(); }
@@ -173,10 +184,12 @@ class CollisionData {
 }
 static class DoorLockWire { public const byte StateLocked = 0, StateUnlocked = 1, StateBusted = 2; }
 static class MasteryHiddenFloorRules { $($p['rule']) }
+$($p['collision'])
 public class EtgMultiplayerPlugin {
     $($p['core'])
     $($p['owner'])
     $($p['view'])
+    $($p['prefix'])
     $($p['hook'])
     static EtgMultiplayerPlugin Instance;
     bool sessionStarted = true;
@@ -236,6 +249,13 @@ public class EtgMultiplayerPlugin {
         a.fail="spend"; bool surfaced=false; try {a.Shared(lockA,true);} catch(InvalidOperationException){surfaced=true;}
         a.Expect("unlock+,spend-"); Check(surfaced && !a.applyingDoorState,"settlement exception outside guard");
         a.fail=null; lockA.IsLocked=true; a.Shared(lockA,false); a.Expect("unlock+,unlock+,peer+"); Check(!lockA.IsLocked && !lockB.IsLocked && !a.applyingDoorState,"waived locks, no settlement");
+        bool wasLocked;
+        DoorKeyBulletCollisionPrefix(null,out wasLocked); Check(!wasLocked,"null door");
+        d.IsLocked=true; d.IsBusted=false;
+        DoorKeyBulletCollisionPrefix(d,out wasLocked); Check(wasLocked,"unlockable door");
+        d.IsBusted=true; DoorKeyBulletCollisionPrefix(d,out wasLocked); Check(!wasLocked,"busted door");
+        d.IsBusted=false; d.IsSealed=true; DoorKeyBulletCollisionPrefix(d,out wasLocked); Check(!wasLocked,"sealed door");
+        d.IsSealed=false; d.IsLocked=false; DoorKeyBulletCollisionPrefix(d,out wasLocked); Check(!wasLocked,"already unlocked");
         Instance=a; var c=new CollisionData(); d.IsLocked=false;
         DoorKeyBulletCollisionPostfix(d,c,true); a.Expect("publish-");
         a.doorStateApplyScope.BeginApply(); DoorKeyBulletCollisionPostfix(d,c,true); a.Expect(""); Check(a.applyingDoorState,"hook read-only");

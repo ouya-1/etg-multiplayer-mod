@@ -48,11 +48,10 @@ function Select-R4Members($members,[string]$names) {
 }
 $storage=@{}
 foreach ($type in 'GoopCaptureReplayCore','GoopRepairWatermarkCore','RepairSignatureCore') {
-    $path=$index.get_Item("EtgMultiplayer$type.cs")
-    $unit=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path),$opt).GetRoot()
-    $nested=@($unit.Members[0].Members[0].Members | Where-Object {$_.Identifier.ValueText -ceq $type})
-    if ($unit.ContainsDiagnostics -or $nested.Count -ne 1) {throw "Invalid C#5 owner $type"}
-    $storage[$type]=$nested[0].Members
+    $owner=@(Get-H2GoopUnitMembers $index $type -NamespaceTypes:($type -ceq 'GoopRepairWatermarkCore') |
+        Where-Object {$_.Identifier.ValueText -ceq $type})
+    if ($owner.Count -ne 1) {throw "Invalid C#5 owner $type"}
+    $storage[$type]=$owner[0].Members
 }
 # Reassemble the historical 255 storage identities under their actual owners, excluding
 # the two new owner references. A lost, duplicate or renamed field still fails this gate.
@@ -92,8 +91,6 @@ $table=$body -cmatch '(?s)if \(clientGoopBaselineId == 0 && clientGoopBaselinePa
 if (!$table) { throw 'missing definition gate' }
 $onTable=$Matches[0]
 $captureMembers=(Select-R4Members $storage.GoopCaptureReplayCore 'goopSnapshotRequired goopDefinitionTableNeed appliedGoopOpPrefix goopNextExpectedOpId SnapshotRequired DefinitionTableNeed AppliedGoopOpPrefix NextExpectedOpId RequireSnapshot RequireDefinitions') -join [char]10
-$repairMembers=(Select-R4Members $storage.GoopRepairWatermarkCore 'goopRepairPending goopBaselineTailPending goopRepairNoProgress goopRepairSnapshotWait goopRepairReason goopRepairNextAt goopWatermarkThrough Pending TailPending Through Reason NextAt RestartAttempts GapSettled ReplaySent AwaitNextHead FinishReplay AwaitBaselineTail') -join [char]10
-$period=Select-R4Members $files[''] 'GoopBaselineRepeatSeconds'
 $stateOwners=(Select-R4Members $files.State 'Capture Repair goopNextExpectedOpId') -join [char]10
 $receiptOwner=Select-R4Members $files.Baseline 'baselineReceipts'
 if ($repair -cnotmatch 'var repair = goopState\.Repair;') {throw 'Goop repair tail alias'}
@@ -103,7 +100,7 @@ using System;
 using System.Collections.Generic;
 namespace EtgMultiplayer {
 '@
-    "class EtgMultiplayerPlugin { $period internal sealed class GoopCaptureReplayCore { $captureMembers } internal sealed class GoopRepairWatermarkCore { $repairMembers } }"
+    "class EtgMultiplayerPlugin { internal sealed class GoopCaptureReplayCore { $captureMembers } }"
     "internal sealed partial class EtgMultiplayerGoopState { $stateOwners"
 @'
     internal long goopRepairBaselineAckWhileBusy,goopBaselineRequestsSuppressed,goopDefinitionAsks,goopReplayRequests,goopGapDetected;
@@ -212,4 +209,5 @@ class Probe {
 } }
 '@
 ) -join [Environment]::NewLine
-Invoke-H2Fixture V8R4 $code @($index.get_Item('EtgMultiplayerGoopBaselineRequestCore.cs'),$index.get_Item('EtgMultiplayerGoopBaselineReceiptCore.cs'))
+Invoke-H2Fixture V8R4 $code @($index.get_Item('EtgMultiplayerGoopBaselineRequestCore.cs'),$index.get_Item('EtgMultiplayerGoopBaselineReceiptCore.cs'),
+    $index.get_Item('EtgMultiplayerGoopRepairWatermarkCore.cs'))

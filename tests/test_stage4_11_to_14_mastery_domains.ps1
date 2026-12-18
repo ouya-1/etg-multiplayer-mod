@@ -184,10 +184,16 @@ if (!$body.Contains('Extract $session sessionEpoch -field')) { throw 'Unexpected
 $body=$body.Replace('Extract $session sessionEpoch -field',"'private uint sessionEpoch;'")
 $body=$body.Replace('private|public','private|public|internal')
 $scopeText=Get-Content -Raw -LiteralPath (Join-Path '__SOURCE__' 'EtgMultiplayerCombatHitScopeCore.cs')
-$scope=[regex]::Match($scopeText,'(?ms)^        private sealed class CombatHitScopeCore\s*\{.*?^        \}').Value
-if(!$scope){ throw 'Missing CombatHitScopeCore' }
+$scope=[regex]::Matches($scopeText,'(?ms)^    internal sealed class CombatHitScopeCore\s*\{.*?^    \}')
+if($scope.Count -ne 1){ throw 'Expected one standalone CombatHitScopeCore' }
+$body=$body.Replace('private sealed class PendingEnemyHit','internal sealed class PendingEnemyHit')
+# Keep the ACK owner and its native boundary types at assembly visibility in this fixture.
+foreach($native in 'PunchoutGunController','Projectile','SpeculativeRigidbody'){
+    $body=$body.Replace("    class $native {","    internal class $native {")
+}
+$body=$body.Replace('public sealed class EtgMultiplayerPlugin',($scope[0].Value+[char]10+'public sealed class EtgMultiplayerPlugin'))
 $body=$body.Replace('currentHitAck.owner', 'combatHitScope.Ack.owner')
-$body=$body.Replace('    const byte ProtocolRevision',($scope+[char]10+'    readonly CombatHitScopeCore combatHitScope=new CombatHitScopeCore();'+[char]10+'    const byte ProtocolRevision'))
+$body=$body.Replace('    const byte ProtocolRevision',('    readonly CombatHitScopeCore combatHitScope=new CombatHitScopeCore();'+[char]10+'    const byte ProtocolRevision'))
 # Include the actual moved state declarations in the projection, not stale copies.
 $state=Get-Content -Raw -LiteralPath (Join-Path '__SOURCE__' 'EtgMultiplayerActiveEffectsState.cs')
 $state=[regex]::Matches($state,'(?m)^        internal [^;\r\n]+ (?:lifeOrbAckRing|lifeOrbAckCursor|lifeOrbAckEpoch|lifeOrbConfirmDelivered|lifeOrbA2aUnavailable|lifeOrbHookLogs)\b[^;\r\n]*;').Value

@@ -145,6 +145,23 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private bool TryResolveRemoteGunEffectAnchor(int slot, bool secondary, ushort gunId,
+            ushort equipmentRevision, out Transform anchor, out bool visible)
+        {
+            anchor = null;
+            visible = false;
+            RemoteGunVisual visual;
+            var visuals = secondary ? weaponsState.remoteSecondaryGunVisuals : weaponsState.remoteGunVisuals;
+            if (!visuals.TryGetValue(slot, out visual)
+                || !GunEffectAnchor.TrySelectVisual(visual.go, visual.sprite, visual.drawReady,
+                    visual.gunId, gunId, out anchor)) return false;
+            // TalkingGun can keep an existing box at this anchor even when the descriptor is stale.
+            RemoteWeaponDescriptor descriptor = DescriptorFor(slot);
+            return descriptor != null && GunEffectAnchor.TryResolveVisibility(secondary, gunId, equipmentRevision,
+                descriptor.equipmentRevision, descriptor.gunId, descriptor.secondaryFlags, descriptor.secondaryGunId,
+                visual.go, visual.sprite, out visible);
+        }
+
         private void TickGunLight()
         {
             if (!sessionStarted || ClientRecoveryBlocked || GameManager.Instance.IsLoadingLevel)
@@ -167,7 +184,7 @@ namespace EtgMultiplayer
                     if ((view.Frame.Flags & GunLightWire.Present) == 0) continue;
                     Transform anchor;
                     bool visible;
-                    if (!TryGetRemoteGunEffectAnchor(slot, hand != 0, view.Frame.GunId, view.Frame.EquipmentRevision, out anchor, out visible))
+                    if (!TryResolveRemoteGunEffectAnchor(slot, hand != 0, view.Frame.GunId, view.Frame.EquipmentRevision, out anchor, out visible))
                     {
                         view.Visual.Clear();
                         continue;

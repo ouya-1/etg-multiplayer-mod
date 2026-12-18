@@ -72,6 +72,7 @@ namespace EtgMultiplayer
             internal float allocLoadingClearAt;
             internal float allocTBeforeRender = -1f, allocTCanvasTail = -1f;
             internal bool allocRecorderProbesHooked;
+            internal int hookCount;
             internal long allocAnimTicks, allocAnimCalls, allocProjTicks, allocProjCalls;
             internal long allocSpriteTicks, allocSpriteCalls, allocBaseSpriteTicks, allocBaseSpriteCalls;
         }
@@ -144,10 +145,10 @@ namespace EtgMultiplayer
                 LogBoth("BOUNDS late=EtgMultiplayerPlugin.Update-end->Application.onBeforeRender"
                     + " preRender=Application.onBeforeRender->Camera.onPreRender"
                     + " beforeRender=yes");
-                try { counts.HookTimersAvailable = InstallHookTimers(); }
+                try { counts.HookTimersAvailable = EtgMultiplayerGapHooks.InstallHookTimers(this, ref allocRecorderState.hookCount); }
                 catch (Exception ex) { LogBoth("HOOKS-FAIL ex=" + ex.GetType().Name + " msg=" + ex.Message); }
                 allocRecHookTimersReady = counts.HookTimersAvailable;
-                counts.HookTimers = hookCount;
+                counts.HookTimers = allocRecorderState.hookCount;
                 try { InstallAllocMethodTimers(); }
                 catch (Exception ex) { LogBoth("PATCH-FAIL ex=" + ex.GetType().Name + " msg=" + ex.Message); }
                 counts.MethodTimersAvailable = allocTimedIndex != null;
@@ -210,8 +211,8 @@ namespace EtgMultiplayer
         private void AllocBeforeRenderProbe()
         {
             allocRecorderState.allocTBeforeRender = Time.realtimeSinceStartup;
-            GapMark(1, null);
-            GapMark(2, null);
+            EtgMultiplayerGapHooks.GapMark(1, null);
+            EtgMultiplayerGapHooks.GapMark(2, null);
         }
 
         private static void AnimTimerPrefix(ref long __state) { __state = System.Diagnostics.Stopwatch.GetTimestamp(); }
@@ -366,9 +367,9 @@ namespace EtgMultiplayer
                         else rec.cameraSummary = "";
                         if (allocRecHookTimersReady)
                         {
-                            rec.gapSummary = GapSummary();
+                            rec.gapSummary = EtgMultiplayerGapHooks.GapSummary();
                             double hookTotal;
-                            rec.hookSummary = HookSummary(out hookTotal);
+                            rec.hookSummary = EtgMultiplayerGapHooks.HookSummary(out hookTotal);
                             rec.hookTotalMs = hookTotal;
                         }
                         else
@@ -403,8 +404,8 @@ namespace EtgMultiplayer
             if (AllocRecHeavy)
             {
                 AllocResetMethodCounters();
-                GapReset();
-                HookReset();
+                EtgMultiplayerGapHooks.GapReset();
+                EtgMultiplayerGapHooks.HookReset();
             }
             allocCameraFrameId++;
             allocRecorderState.allocRecPrevCpuTicks = cpuTicksNow;

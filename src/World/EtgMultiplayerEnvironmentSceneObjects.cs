@@ -265,10 +265,19 @@ namespace EtgMultiplayer
                 mushroom.DestroyMushroom();
         }
 
+        private static readonly Func<Component, int> extraTrapNetworkId =
+            delegate(Component item) { return EnvironmentId(EnvironmentTrap, item); };
+
+        private static bool EnsureExtraTrapLookupCache()
+        {
+            Dungeon dungeon = GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
+            return EnsureHiddenFloorSceneCache(dungeon);
+        }
+
         private static BabyDragunJailController FindBabyDragunJail(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            return FindExtraTrapInCache(cachedBabyDragunJails, id, position, 4f, false);
+            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.BabyDragunJails, id, position, 4f, false, extraTrapNetworkId);
         }
 
         private static bool ApplyBabyDragunJailState(BabyDragunJailController jail, int itemsEaten, bool released)
@@ -293,7 +302,7 @@ namespace EtgMultiplayer
         private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            return FindExtraTrapInCache(cachedSimpleSecretSwitches, id, position, 4f, false);
+            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.SimpleSecretSwitches, id, position, 4f, false, extraTrapNetworkId);
         }
 
         private static bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger sw)
@@ -332,7 +341,7 @@ namespace EtgMultiplayer
         private static InteractableDoorController FindInteractableDoor(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            return FindExtraTrapInCache(cachedInteractableDoors, id, position, 4f, true);
+            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.InteractableDoors, id, position, 4f, true, extraTrapNetworkId);
         }
 
         private bool ApplyInteractableDoor(InteractableDoorController door)
@@ -379,9 +388,9 @@ namespace EtgMultiplayer
         private static ComplexSecretRoomTrigger FindComplexSecretTriggerForRoom(SecretRoomManager room)
         {
             if (room == null || !EnsureExtraTrapLookupCache()) return null;
-            for (int i = 0; i < cachedComplexSecretTriggers.Count; i++)
+            for (int i = 0; i < ExtraTrapLookupCache.ComplexSecretTriggers.Count; i++)
             {
-                ComplexSecretRoomTrigger trigger = cachedComplexSecretTriggers[i];
+                ComplexSecretRoomTrigger trigger = ExtraTrapLookupCache.ComplexSecretTriggers[i];
                 if (trigger == null || !trigger.gameObject.scene.IsValid()) continue;
                 if (trigger.referencedSecretRoom == room) return trigger;
             }
@@ -391,7 +400,7 @@ namespace EtgMultiplayer
         private static ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            return FindExtraTrapInCache(cachedComplexSecretTriggers, id, position, 4f, true);
+            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.ComplexSecretTriggers, id, position, 4f, true, extraTrapNetworkId);
         }
 
         private bool ApplyComplexSecretTrigger(ComplexSecretRoomTrigger trigger)
@@ -459,7 +468,7 @@ namespace EtgMultiplayer
         private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            return FindExtraTrapInCache(cachedInvisibleBridges, id, position, 4f, false);
+            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.InvisibleBridges, id, position, 4f, false, extraTrapNetworkId);
         }
 
         private bool ApplyClientInvisibleBridge(InvisibleBridgeMaker bridge, int id, int gen)
@@ -477,9 +486,9 @@ namespace EtgMultiplayer
             if (!EnsureExtraTrapLookupCache()) return null;
             GungeonEggItem nearest = null;
             float best = 9f;
-            for (int i = 0; i < cachedGungeonEggs.Count; i++)
+            for (int i = 0; i < ExtraTrapLookupCache.GungeonEggs.Count; i++)
             {
-                GungeonEggItem egg = cachedGungeonEggs[i];
+                GungeonEggItem egg = ExtraTrapLookupCache.GungeonEggs[i];
                 if (egg == null || egg.transform == null || !egg.gameObject.activeInHierarchy) continue;
                 if (EnvironmentId(EnvironmentTrap, egg) == id) return egg;
                 if (egg.m_isBroken) continue;

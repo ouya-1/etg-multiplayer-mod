@@ -817,7 +817,7 @@ try {
             $receiver = 'activeEffectsState.'
         }
         if ($combatScopeSource) {
-            $selection['EtgMultiplayerCombatHitScopeCore.cs'] = @('CombatHitScopeCore')
+            # Compile the scope as its original source unit, not as a plugin member.
             $selection['EtgMultiplayerCombat.cs'] += @('combatHitScope', 'HitTicket', 'PendingEnemyHit')
         }
         if ($drillRequestSource) {
@@ -1188,6 +1188,7 @@ byte[] wire = TestSentRequestPacket(TestSentRequests - 1);
             if ($splitRetirement) { $arguments += $retirementSource }
             if ($stateSource) { $arguments += $stateSource }
             $arguments += $stateCores
+            if ($combatScopeSource) { $arguments += $combatScopeSource }
             if ($drillRequestSource) { $arguments += $drillRequestSource }
             if ($memberText.Contains('private int ActiveItemWireId(')) {
                 $arguments += Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'

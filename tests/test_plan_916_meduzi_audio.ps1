@@ -89,6 +89,14 @@ public class tk2dSpriteAnimator : Component {
 }
 $(Source MeduziIntroCore)
 
+namespace EtgMultiplayer {
+    using MeduziAnimationSample = global::Plan916Plugin.MeduziAnimationSample;
+    // Use the real standalone storage and teardown; the count is fixture-only.
+    $(Part (Source MeduziReplayCore) 'internal sealed class MeduziReplayCore' 'internal void TickUnderwater')
+        internal int SampleCount { get { return meduziUnderwaterSamples.Count + meduziUnitySamples.Count; } }
+    }
+}
+
 public static class Plan916 {
     static Plan916Plugin fixture = new Plan916Plugin();
     public static void Run(){ fixture.Check(); }
@@ -111,11 +119,7 @@ public class Plan916Plugin {
     bool IsClient { get {return !hosting;} }
     $(Part $boss 'private readonly MeduziIntroCore' '// #236 C4')
     Dictionary<int,EnemyState> enemyStates = new Dictionary<int,EnemyState>();
-    // Project the real replay storage and teardown; the count is fixture-only.
-    $(Part (Source MeduziAnimation) 'private sealed class MeduziAnimationSample' 'private readonly Dictionary<int, uint> meduziAnimationSequences')
-    $(Part (Source MeduziReplayCore) 'private sealed class MeduziReplayCore' 'internal void TickUnderwater')
-        internal int SampleCount { get { return meduziUnderwaterSamples.Count + meduziUnitySamples.Count; } }
-    }
+    $(Part (Source MeduziAnimation) 'internal sealed class MeduziAnimationSample' 'private readonly Dictionary<int, uint> meduziAnimationSequences')
     object meduziBodyBehaviorScope;
     void LogBoth(string message){}
     $(Part $body 'private sealed class MeduziBodyReplay' 'private void InstallMeduziBodyAnimationHooks')

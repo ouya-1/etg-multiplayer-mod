@@ -136,7 +136,7 @@ namespace EtgMultiplayer
                         view.Visual.Clear();
                         continue;
                     }
-                    bool ready = TryGetRemoteGunEffectAnchor(slot, hand != 0, TalkingGunWire.GunId,
+                    bool ready = TryResolveRemoteGunEffectAnchor(slot, hand != 0, TalkingGunWire.GunId,
                         view.Frame.EquipmentRevision, out anchor, out visible);
                     view.Visual.Apply(view.Frame, anchor, ready);
                 }

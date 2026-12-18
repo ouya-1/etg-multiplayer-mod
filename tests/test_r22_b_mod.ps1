@@ -105,10 +105,10 @@ $members = @(
     Pick (Nested (Source Vitals) LocalRecoveryVitalsCore) @('localGunSoulWaiting','GunSoulWaiting','TryBeginGunSoulWait')
     '}'
     Pick (Source Vitals) localRecoveryVitals
-    'private sealed class GunSoulWorldReplayProgressCore {'
-    Pick (Nested (Source GunSoulWorldReplayProgressCore) GunSoulWorldReplayProgressCore) @('gunSoulWorldPendingLive','gunSoulWorldRecovering','gunSoulWorldHistoryApplied','HistoryApplied','ResumePendingLive')
+    'private sealed class GunSoulWorldRecoveryState {'
+    Pick (Nested $recovery GunSoulWorldRecoveryState) @('progress','gunSoulWorldPendingLive','HistoryApplied','ResumePendingLive')
     '}'
-    Pick $recovery @('gunSoulWorldProgress','gunSoulOnlineReceipt','GunSoulOnlineWorldReceiptCore')
+    Pick $recovery @('gunSoulWorldState','gunSoulWorldProgress','gunSoulOnlineReceipt','GunSoulOnlineWorldReceiptCore')
     'private sealed class ClientRecoveryProgressCore {'
     Pick (Nested (Source ClientRecoveryProgressCore) ClientRecoveryProgressCore) @('clientRecoveryTimer','RequestPersistence')
     '}'
@@ -134,6 +134,7 @@ $members = @(
     'TickNetworkRooms(dt); }'
 )
 $types = @(
+    (Source GunSoulWorldReplayProgressCore GunSoulWorldReplayProgressCore).ToString()
     Get-B09Wire403
     (Source RosterAnnouncementLedgerCore RosterAnnouncementLedgerCore).ToString()
     (Source CoordinatedRestartFlagsCore CoordinatedRestartFlagsCore).ToString()

@@ -1,40 +1,33 @@
+using System;
+using System.Collections.Generic;
 using System.IO;
+using RecoveryPickupRefs = EtgMultiplayer.EtgMultiplayerPlugin.RecoveryPickupRefs;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class RecoveryRecordRefs
     {
-        private static PlayerVitals ReadRecoveryVitalsRecord(byte[] bytes, int offset, RecoveryPickupRefs refs)
-        {
-            PlayerVitals row = ReadVitalsRecord(bytes, offset);
-            if (row != null) row.equipText = refs.ReadText(row.equipText);
-            return row;
-        }
-
-        private static string ReadRecoveryEquipmentText(BinaryReader reader, RecoveryInventory inventory, RecoveryPickupRefs refs)
+        // Null means a legacy record has no suffix; an explicit empty suffix is valid.
+        internal static string ReadEquipmentSuffix(BinaryReader reader, RecoveryPickupRefs refs)
         {
             if (refs.Stamped || reader.BaseStream.Position < reader.BaseStream.Length)
                 return refs.ReadText(reader.ReadString());
-            // The inventory has already been localized; old files predating this suffix use it directly.
-            return CardItemsText(RecoveryInventoryItems(inventory));
+            return null;
         }
 
-        private string WriteRecoveryStatsRecord(byte[] bytes, int offset, int slot, PlayerRunStats stats, RecoveryPickupRefs refs)
+        // Vitals carry only the text; a stats record also carries its ordered card IDs.
+        internal static void ReadEquipment(ref string text, RecoveryPickupRefs refs, List<int> cardItems = null)
         {
-            string equipment = refs.WriteText(stats.cardItemsText);
-            WriteRunStatsRecord(bytes, offset, slot, stats, false, equipment, refs.StoreCardId);
+            if (cardItems != null)
+                for (int i = 0; i < cardItems.Count; ++i) cardItems[i] = refs.ReadCardId(cardItems[i]);
+            text = refs.ReadText(text);
+        }
+
+        internal static string ProjectStatsEquipment(string text, RecoveryPickupRefs refs, out Func<int, int> storeCardId)
+        {
+            string equipment = refs.WriteText(text);
+            storeCardId = refs.StoreCardId;
             return equipment;
-        }
-
-        private static PlayerRunStats ReadRecoveryStatsRecord(byte[] bytes, int offset, RecoveryPickupRefs refs)
-        {
-            PlayerRunStats row = ReadRunStatsRecord(bytes, offset);
-            if (row != null)
-            {
-                for (int i = 0; i < row.cardItems.Count; ++i) row.cardItems[i] = refs.ReadCardId(row.cardItems[i]);
-                row.cardItemsText = refs.ReadText(row.cardItemsText);
-            }
-            return row;
         }
     }
 }

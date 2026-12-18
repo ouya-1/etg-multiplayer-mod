@@ -192,6 +192,21 @@ namespace EtgMultiplayer
             return result;
         }
 
+        private string WriteRecoveryStatsRecord(byte[] bytes, int offset, int slot, PlayerRunStats stats, RecoveryPickupRefs refs)
+        {
+            Func<int, int> storeCardId;
+            string equipment = RecoveryRecordRefs.ProjectStatsEquipment(stats.cardItemsText, refs, out storeCardId);
+            WriteRunStatsRecord(bytes, offset, slot, stats, false, equipment, storeCardId);
+            return equipment;
+        }
+
+        private static PlayerRunStats ReadRecoveryStatsRecord(byte[] bytes, int offset, RecoveryPickupRefs refs)
+        {
+            PlayerRunStats row = ReadRunStatsRecord(bytes, offset);
+            if (row != null) RecoveryRecordRefs.ReadEquipment(ref row.cardItemsText, refs, row.cardItems);
+            return row;
+        }
+
         private static byte[] EncodeCheckpointPlayer(CheckpointPlayer player, RecoveryPickupRefs refs = null)
         {
             RequireRecovery(player != null && player.identity != Guid.Empty && player.slot <= MaxPeers
@@ -208,7 +223,7 @@ namespace EtgMultiplayer
                 byte[] vitals = new byte[VitalsRecordSize];
                 string equipment = refs.WriteText(player.vitals.equipText);
                 WriteVitalsRecord(vitals, 0, player.slot, player.vitals, equipment);
-                RequireRecovery(ReadRecoveryVitalsRecord(vitals, 0, refs) != null, "Invalid checkpoint life counters.");
+                RequireRecovery(ReadRecoveryVitals(vitals, 0, refs) != null, "Invalid checkpoint life counters.");
                 writer.Write(player.identity.ToByteArray()); writer.Write(player.slot); writer.Write((byte)player.nativeSaveSlot);
                 writer.Write(inventory.Length); writer.Write(inventory); writer.Write(vitals);
                 WriteGunSoulRecovery(writer, player.gunSoul, refs);
@@ -248,7 +263,7 @@ namespace EtgMultiplayer
                     RequireRecovery(player.inventory != null, "Invalid checkpoint player inventory.");
                     byte[] vitals = ReadCheckpointBytes(reader, VitalsRecordSize);
                     RequireRecovery(vitals[0] == player.slot, "Checkpoint life record has the wrong owner.");
-                    player.vitals = ReadRecoveryVitalsRecord(vitals, 0, refs);
+                    player.vitals = ReadRecoveryVitals(vitals, 0, refs);
                     RequireRecovery(player.vitals != null, "Invalid checkpoint life counters.");
                     player.gunSoul = ReadGunSoulRecovery(reader, refs);
                     player.sessionStats = ReadCheckpointStats(reader); player.savedStats = ReadCheckpointStats(reader);

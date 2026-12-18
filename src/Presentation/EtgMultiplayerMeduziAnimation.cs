@@ -6,12 +6,12 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : IMeduziReplayHost
     {
         private const byte MsgMeduziAnimation = MeduziPresentationWire.AnimationMessage;
         private static readonly bool MeduziAnimationTraceEnabled =
             Environment.GetEnvironmentVariable("ETGM_MEDUZI_ANIMATION_TRACE") == "1";
-        private sealed class MeduziAnimationSample
+        internal sealed class MeduziAnimationSample
         {
             public int kind, direction;
             public float time, receivedAt;
@@ -285,6 +285,28 @@ namespace EtgMultiplayer
             TickMeduziBodyAnimations();
         }
 
+        bool IMeduziReplayHost.AdvanceReplaySample(int id, MeduziAnimationSample sample)
+        {
+            AIActor actor;
+            if (!TryGetBossChildrenActor(id, out actor) || actor == null) return false;
+            // This is only a bounded pending-application retry. Once applied, the native
+            // AIAnimator advances on its own; no PlayUntil* call occurs in this loop.
+            if (!sample.applied) TryApplyMeduziAnimation(id, actor, sample);
+            if (sample.kind != MeduziPresentationWire.UnityAnimation)
+            {
+                tk2dSpriteAnimator animator = actor.spriteAnimator;
+                string clip = animator == null || animator.CurrentClip == null ? null : animator.CurrentClip.name;
+                bool playing = animator != null && animator.IsPlaying(sample.name);
+                if (sample.applied && clip == sample.name) sample.observedClip = true;
+                if (sample.applied && sample.observedClip && !playing) sample.completed = true;
+                if (MeduziAnimationTraceEnabled && Time.unscaledTime - sample.lastTraceAt >= 0.05f)
+                {
+                    sample.lastTraceAt = Time.unscaledTime;
+                    LogMeduziBodyFrame(id, actor, sample, playing);
+                }
+            }
+            return sample.completed || Time.unscaledTime - sample.receivedAt > 5f;
+        }
 
         private void LogMeduziBodyFrame(int id, AIActor actor, MeduziAnimationSample sample)
         {

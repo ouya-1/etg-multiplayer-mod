@@ -18,6 +18,25 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        // These three authored-shot lookups are shared with capture; keep their implementation there.
+        internal static class FreezeResourceShots
+        {
+            internal static bool TryModule(Gun gun, int index, out ProjectileModule module)
+            {
+                return TryGunShotModule(gun, index, out module);
+            }
+
+            internal static Projectile ProjectileAt(ProjectileModule module, int kind, int variant)
+            {
+                return GunShotProjectileAt(module, kind, variant);
+            }
+
+            internal static bool Matches(Projectile prefab, Projectile shot)
+            {
+                return ProjectileMatches(prefab, shot, true);
+            }
+        }
+
         private const byte EnemyHitFreeze = 0x2C;
         private const byte DirectGunStatus = 9; // Ordinary projectile's authored charm or cheese.
         private readonly FreezeHitAttributionSlotCore freezeHitAttribution = new FreezeHitAttributionSlotCore();
@@ -28,7 +47,7 @@ namespace EtgMultiplayer
         {
             public byte kind;
             public Guid target;
-            public FreezeEffectSource source;
+            public FreezeResources.FreezeEffectSource source;
             public float amount, partial;
             public byte stunFlags;
             public float stunDuration;
@@ -117,13 +136,13 @@ namespace EtgMultiplayer
             int id;
             EnemyState enemy;
             if (!plugin.TryFindEnemy(actor.healthHaver, out id, out enemy) || enemy.floor != plugin.myFloor) return true;
-            FreezeEffectSource source;
+            FreezeResources.FreezeEffectSource source;
             if (directShot != null)
             {
-                if (!TryDescribeDirectGunStatus(directShot, effect, out source)) return true;
+                if (!FreezeResources.TryDescribeDirectGunStatus(directShot, effect, out source)) return true;
             }
-            else if (!(freeze != null ? TryDescribeFreezeEffect(freeze, out source)
-                : TryDescribeHealthEffect(health, out source)))
+            else if (!(freeze != null ? FreezeResources.TryDescribeFreezeEffect(freeze, out source)
+                : FreezeResources.TryDescribeHealthEffect(health, out source)))
             {
                 plugin.LogBoth("Status hit source unresolved: " + effect.effectIdentifier);
                 return false;
@@ -243,7 +262,7 @@ namespace EtgMultiplayer
                 else
                 {
                     int wire = BitConverter.ToUInt16(packet, offset + 1);
-                    action.source = new FreezeEffectSource { pickup = Instance.pickupWireMap != null ? Instance.pickupWireMap.FromWirePickupId(wire) : -1,
+                    action.source = new FreezeResources.FreezeEffectSource { pickup = Instance.pickupWireMap != null ? Instance.pickupWireMap.FromWirePickupId(wire) : -1,
                         kind = packet[offset + 3], projectileKind = packet[offset + 4], module = packet[offset + 5],
                         variant = packet[offset + 6], component = packet[offset + 7] };
                     action.amount = BitConverter.ToSingle(packet, offset + 8);
@@ -281,15 +300,15 @@ namespace EtgMultiplayer
                 else if (action.kind == DirectGunStatus)
                 {
                     if (!survivedDirectHit) continue;
-                    GameActorEffect effect = ResolveDirectGunStatus(action.source);
+                    GameActorEffect effect = FreezeResources.ResolveDirectGunStatus(action.source);
                     if (effect != null) actor.ApplyEffect(effect, action.partial);
                     else LogBoth("Direct gun status unresolved: " + action.source.pickup + "/" + action.source.variant);
                 }
                 else if (action.kind == 2 || action.kind >= 6 || survivedDirectHit)
                 {
                     GameActorEffect effect = action.kind <= 2
-                        ? (GameActorEffect)ResolveFreezeEffect(action.source, action.amount)
-                        : ResolveHealthEffect(action.source, action.kind == 5 || action.kind == 7);
+                        ? (GameActorEffect)FreezeResources.ResolveFreezeEffect(action.source, action.amount)
+                        : FreezeResources.ResolveHealthEffect(action.source, action.kind == 5 || action.kind == 7);
                     if (effect != null)
                     {
                         int previousFreeze = freezeHitAttribution.Current;

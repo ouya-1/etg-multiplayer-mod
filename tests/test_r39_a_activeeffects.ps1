@@ -19,7 +19,8 @@ $a = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source 
 $t=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Split-Path $PSScriptRoot) 'EtgMultiplayerTeleporterPrototype.cs')
 $m=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Split-Path $PSScriptRoot) 'EtgMultiplayerPlayerMeshes.cs')
 $d=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Split-Path $PSScriptRoot) 'EtgMultiplayerRemoteDispersal.cs')
-if ([regex]::Matches($d,'ResolveGenericBeamProjectileForDispersal\(gFrame\)').Count -ne 2) { throw 'Dispersal frame missing' }
+if ([regex]::Matches($d,'plugin\.ResolveRemoteDispersalProjectile\(gFrame\)').Count -ne 2 -or
+    $m -notmatch 'internal Projectile ResolveRemoteDispersalProjectile\(CompatBeamMeshFrame frame\)\s*\{\s*return ResolveGenericBeamProjectileForDispersal\(frame\);\s*\}') { throw 'Dispersal frame missing' }
 if (!$a.Contains('!pair.Value.confirmed || pair.Value.escapeWorldPending')) { throw 'Pending answer evictable' }
 $hostLoop=Part $a 'private IEnumerator HostEscapeWorldHalf(' "// The initiator's own body"
 $confirm=Part $t 'private IEnumerator ConfirmTeleporterMovement(' 'public static bool TeleporterCooldownPrefix('
@@ -59,8 +60,13 @@ public class R39A {
  }
  Manager GameManager=new Manager();
  class ActiveItemAnswer {public bool escapeWorldPending=true,ownerAcked;}
- Dictionary<Guid,Dictionary<uint,ActiveItemAnswer>> activeItemAnswers=new Dictionary<Guid,Dictionary<uint,ActiveItemAnswer>>();
- int activeItemAnswerGeneration,resets,activeItemEscapeWorldHalves,activeItemEscapeProjectilesCleared,callbacks;
+ sealed class ActiveEffectsState {
+  public readonly Dictionary<Guid,Dictionary<uint,ActiveItemAnswer>> activeItemAnswers=new Dictionary<Guid,Dictionary<uint,ActiveItemAnswer>>();
+  public int activeItemAnswerGeneration;
+  public long activeItemEscapeWorldHalves,activeItemEscapeProjectilesCleared;
+ }
+ readonly ActiveEffectsState activeEffectsState=new ActiveEffectsState();
+ int resets,callbacks;
  class PlayerController {public enum EscapeSealedRoomStyle{TELEPORTER}}
  void EscapeWorldReset(RoomHandler r,PlayerController.EscapeSealedRoomStyle s){resets++;}
  class Projectile {
@@ -111,7 +117,7 @@ public class R39A {
   RoomHandler from=new RoomHandler(),to=new RoomHandler();
   var answer=new ActiveItemAnswer();
   var table=new Dictionary<uint,ActiveItemAnswer>();
-  activeItemAnswers[peer.incarnationId]=table;
+  activeEffectsState.activeItemAnswers[peer.incarnationId]=table;
   var host=HostEscapeWorldHalf(from,to,1,1,Arrive);
   var duplicate=HostEscapeWorldHalf(from,to,1,1,Arrive);
   Check(host.MoveNext() && duplicate.MoveNext(),"start");
@@ -153,10 +159,10 @@ public class R39A {
   Check(!confirm.MoveNext() && sent==1 && !teleporterUses.ContainsKey(1),"immediate movement receipt");
   answer.ownerAcked=true;
   Check(!host.MoveNext() && !duplicate.MoveNext() && !answer.escapeWorldPending,"late proof");
-  Check(callbacks==1 && resets==1 && activeItemEscapeProjectilesCleared==1 && activeItemEscapeWorldHalves==1,"once");
+  Check(callbacks==1 && resets==1 && activeEffectsState.activeItemEscapeProjectilesCleared==1 && activeEffectsState.activeItemEscapeWorldHalves==1,"once");
   var stale=HostEscapeWorldHalf(from,to,1,1,Arrive);
   Check(stale.MoveNext(),"start stale");
-  answer.escapeWorldPending=true;GameManager.room=to;activeItemAnswerGeneration++;
+  answer.escapeWorldPending=true;GameManager.room=to;activeEffectsState.activeItemAnswerGeneration++;
   Check(!stale.MoveNext() && resets==1,"generation");
   Console.WriteLine("PASS movement, late receipt, once-only cleanup, generation; dispersal/draw UV collisions; 10000 warm iterations: "+bytes+" B");
  }
@@ -164,3 +170,93 @@ public class R39A {
 }
 "@
 [R39A]::Run()
+
+# Execute the actual emitter and its four PlayerMeshes adapter members, not the relay fixture's no-op emitter.
+$adapter=Part $m 'internal int RemoteDispersalMeshCount' 'private const byte MsgPlayerMesh'
+Add-Type -CompilerOptions '/langversion:5','/nowarn:0649,0414' -TypeDefinition @"
+$d
+namespace UnityEngine {
+ public struct Vector3 {
+  public float x,y,z; public Vector3(float a,float b,float c){x=a;y=b;z=c;}
+  public static Vector3 operator +(Vector3 a,Vector3 b){return new Vector3(a.x+b.x,a.y+b.y,a.z+b.z);}
+  public static Vector3 operator *(Vector3 a,float s){return new Vector3(a.x*s,a.y*s,a.z*s);}
+  public static Vector3 Lerp(Vector3 a,Vector3 b,float t){return a*(1f-t)+b*t;}
+ }
+ public struct Color {public float r,g,b,a;}
+ public struct Color32 { public Color32(byte r,byte g,byte b,byte a){} }
+ public static class Mathf {
+  public const float PI=(float)System.Math.PI;
+  public static int Clamp(int i,int a,int b){return System.Math.Min(b,System.Math.Max(i,a));}
+  public static int RoundToInt(float f){return (int)System.Math.Round(f);}
+  public static float PerlinNoise(float x,float y){return 0f;}
+  public static float Cos(float x){return (float)System.Math.Cos(x);}
+  public static float Sin(float x){return (float)System.Math.Sin(x);}
+ }
+ public static class Random {public static float Range(float x,float y){return x;} public static Vector3 insideUnitSphere;}
+ public class GameObject {}
+ public class ParticleSystem {
+  public struct Value {public float constant;public Color color;} public struct MainModule {public Value startSpeed,startSize,startLifetime,startColor;}
+  public struct EmitParams {public Vector3 position,velocity;public float startSize,startLifetime;public Color32 startColor;}
+  public MainModule main; public int count; public Vector3 last; public void Emit(EmitParams e,int n){count+=n;last=e.position;}
+ }
+}
+namespace EtgMultiplayer {
+ class GameOptions {public enum GenericHighMedLowOption{VERY_LOW,LOW,MEDIUM,HIGH} public GenericHighMedLowOption ShaderQuality;}
+ static class GameManager {public static bool HasInstance=true;public static GameOptions Options=new GameOptions();}
+ class BasicBeamController {public bool UsesDispersalParticles;public GameObject DispersalParticleSystemPrefab;public float DispersalDensity,DispersalMinCoherency,DispersalMaxCoherency;}
+ class ReverseBeamController : BasicBeamController {public bool OnlyParticlesOnDestruction;}
+ class Projectile { public BasicBeamController basic;public ReverseBeamController reverse;
+  public T GetComponent<T>() where T:class {return typeof(T)==typeof(BasicBeamController) ? basic as T : reverse as T;} }
+ static class GlobalDispersalParticleManager {
+  public static Dictionary<GameObject,ParticleSystem> PrefabToSystemMap=new Dictionary<GameObject,ParticleSystem>();
+  public static GameObject fail; public static int errors;
+  public static ParticleSystem GetSystemForPrefab(GameObject k){if(k==fail){errors++;throw new Exception("injected");}ParticleSystem s;
+   if(!PrefabToSystemMap.TryGetValue(k,out s))PrefabToSystemMap[k]=s=new ParticleSystem();return s;}
+ }
+ struct CompatBeamVertex {public float X,Y,Z;}
+ struct Header {public byte Flags; public float PosX,PosY,PosZ;}
+ class CompatBeamMeshFrame {public CompatBeamVertex[] Vertices=new CompatBeamVertex[4];public int VertexCount=4;public Header Header;}
+ static class CompatBeamMeshWire {public const byte FlagVisible=1;}
+ class CompatBeamMeshReceiver {public CompatBeamMeshFrame current;public int collects;
+  public void CollectActiveFrames(List<CompatBeamMeshFrame> frames){collects++;if(current!=null)frames.Add(current);} }
+ class EtgMultiplayerPlugin {
+  class Shot {public Vector3 position;public Projectile prefab;} class Renderer {public bool enabled;}
+  private sealed class PlayerMeshFrame {public Shot shot;public byte part;public Vector3[] vertices=new Vector3[4];public int vertexCount=4;}
+  private sealed class RemotePlayerMesh {public PlayerMeshFrame frame;public Renderer renderer;}
+  readonly List<KeyValuePair<ulong,RemotePlayerMesh>> scratchTeammateMeshSnapshot=new List<KeyValuePair<ulong,RemotePlayerMesh>>();
+  readonly RemoteDispersalParticleEmitter emitter=new RemoteDispersalParticleEmitter(); readonly GameObject electric=new GameObject();
+  Projectile generic;CompatBeamMeshFrame lastGeneric; bool allowed=true;
+  bool CanCreateEnemyDummies(){return allowed;} GameObject ResolveDefaultElectricDispersalPrefab(){return electric;}
+  Projectile ResolveProjectilePrefab(Shot s,object owner){return s.prefab;}
+  Projectile ResolveGenericBeamProjectileForDispersal(CompatBeamMeshFrame frame){lastGeneric=frame;return generic;}
+  $adapter
+  void Add(byte part,Projectile p,bool visible){var f=new PlayerMeshFrame{shot=new Shot{position=new Vector3(11,3,0),prefab=p},part=part};
+   scratchTeammateMeshSnapshot.Add(new KeyValuePair<ulong,RemotePlayerMesh>(0,new RemotePlayerMesh{frame=f,renderer=new Renderer{enabled=visible}}));}
+  static void Check(bool ok,string name){if(!ok)throw new Exception(name);}
+  internal void Test(){
+   var standard=new GameObject();var gp=new GameObject();var end=new GameObject();
+   var s=new Projectile{basic=new BasicBeamController{UsesDispersalParticles=true,DispersalParticleSystemPrefab=standard}};
+   generic=new Projectile{basic=new BasicBeamController{UsesDispersalParticles=true,DispersalParticleSystemPrefab=gp}};
+   var rev=new Projectile{reverse=new ReverseBeamController{UsesDispersalParticles=true,DispersalParticleSystemPrefab=end,OnlyParticlesOnDestruction=true}};
+   Add(1,s,true);Add(33,null,true);Add(1,s,false);Add(1,rev,true);
+   var g=new CompatBeamMeshFrame{Header=new Header{Flags=1,PosX=19,PosY=5}};var receiver=new CompatBeamMeshReceiver{current=g};
+   var systems=GlobalDispersalParticleManager.PrefabToSystemMap;
+   GameManager.Options.ShaderQuality=GameOptions.GenericHighMedLowOption.LOW;emitter.Tick(this,receiver);
+   GameManager.Options.ShaderQuality=GameOptions.GenericHighMedLowOption.HIGH;allowed=false;emitter.Tick(this,receiver);allowed=true;
+   Check(receiver.collects==0 && systems.Count==0,"dispersal admission");
+   emitter.Tick(this,receiver);Check(systems[standard].count==8 && systems[electric].count==8 && systems[gp].count==8
+    && !systems.ContainsKey(end) && lastGeneric==g && systems[standard].last.x==11 && systems[gp].last.x==19,"mixed budget, visibility, origins");
+   generic=rev;emitter.TryEmitGenericDestructionBurst(this,g,.36f);emitter.TryEmitDestructionBurst(this,rev,new Vector3(),new Vector3[4],4,-.1f);
+   Check(!systems.ContainsKey(end),"burst age");emitter.TryEmitGenericDestructionBurst(this,g,.35f);emitter.TryEmitDestructionBurst(this,rev,new Vector3(),new Vector3[4],4,0f);
+   Check(systems[end].count==4,"inclusive burst boundaries");
+   var bad=new EtgMultiplayerPlugin();var trap=new GameObject();bad.Add(1,new Projectile{basic=new BasicBeamController{UsesDispersalParticles=true,DispersalParticleSystemPrefab=trap}},true);
+   GlobalDispersalParticleManager.fail=trap;for(int i=0;i<6;i++)bad.emitter.Tick(bad,null);
+   Check(GlobalDispersalParticleManager.errors==5,"breaker threshold");emitter.Tick(this,receiver);Check(systems[standard].count==16,"independent emitter");
+   GlobalDispersalParticleManager.fail=null;bad.emitter.Clear();bad.emitter.Tick(bad,null);Check(systems[trap].count==8,"clear reopens breaker");
+  }
+ }
+ public static class DispersalW4Probe {public static void Run(){new EtgMultiplayerPlugin().Test();}}
+}
+"@
+[EtgMultiplayer.DispersalW4Probe]::Run()
+'PASS W4-05: actual emitter + adapter, standard/chain/generic visibility and origins, burst age bounds, per-instance breaker and reset'

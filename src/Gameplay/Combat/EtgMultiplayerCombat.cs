@@ -756,7 +756,7 @@ namespace EtgMultiplayer
 
         // Main-thread ownership. A slot owns both sizes permanently; its selected
         // packet is never lent to transport or an effect serializer.
-        private sealed class PendingEnemyHit
+        internal sealed class PendingEnemyHit
         {
             public readonly int poolIndex;
             public readonly byte[] payload32, payload36, envelope68, envelope72;
@@ -807,7 +807,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private struct HitTicket
+        internal struct HitTicket
         {
             public readonly uint sequence;
             public readonly ulong generation, lease;

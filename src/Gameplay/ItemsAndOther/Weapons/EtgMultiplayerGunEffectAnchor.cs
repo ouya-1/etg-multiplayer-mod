@@ -2,23 +2,26 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class GunEffectAnchor
     {
-        private bool TryGetRemoteGunEffectAnchor(int slot, bool secondary, ushort gunId,
-            ushort equipmentRevision, out Transform anchor, out bool visible)
+        internal static bool TrySelectVisual(GameObject root, tk2dBaseSprite sprite, bool drawReady,
+            ushort visualGunId, ushort gunId, out Transform anchor)
         {
             anchor = null;
+            if (root == null || sprite == null || !drawReady || visualGunId != gunId) return false;
+            anchor = root.transform;
+            return true;
+        }
+
+        internal static bool TryResolveVisibility(bool secondary, ushort gunId, ushort equipmentRevision,
+            ushort descriptorRevision, ushort primaryGunId, byte secondaryFlags, ushort secondaryGunId,
+            GameObject root, tk2dBaseSprite sprite, out bool visible)
+        {
             visible = false;
-            RemoteGunVisual visual;
-            var visuals = secondary ? weaponsState.remoteSecondaryGunVisuals : weaponsState.remoteGunVisuals;
-            if (!visuals.TryGetValue(slot, out visual) || visual.go == null || visual.sprite == null
-                || !visual.drawReady || visual.gunId != gunId) return false;
-            anchor = visual.go.transform;
-            RemoteWeaponDescriptor descriptor = DescriptorFor(slot);
-            if (descriptor == null || descriptor.equipmentRevision != equipmentRevision
-                || (secondary ? (descriptor.secondaryFlags & 1) == 0 || descriptor.secondaryGunId != gunId
-                    : descriptor.gunId != gunId)) return false;
-            visible = visual.go.activeInHierarchy && visual.sprite.renderer.enabled;
+            if (descriptorRevision != equipmentRevision
+                || (secondary ? (secondaryFlags & 1) == 0 || secondaryGunId != gunId
+                    : primaryGunId != gunId)) return false;
+            visible = root.activeInHierarchy && sprite.renderer.enabled;
             return true;
         }
     }

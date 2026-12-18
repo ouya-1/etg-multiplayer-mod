@@ -53,13 +53,16 @@ foreach($side in 'Before','After'){
     if ($side -eq 'After') {
         $progress = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerGunSoulWorldReplayProgressCore.cs')
         if ($progress.Contains('BitConverter.GetBytes(')) { throw 'GunSoulWorldReplayProgressCore.GetBytes' }
-        # Phase 1/2 moved together into TickRecovery. Phase 3 still uses the same history via its owner.
-        $moved = @([regex]::Matches($progress,'byte\[\] (request|receipt) = new byte\[12\];.*?(?=plugin\.SendWorldPacket\(\1, plugin\.manualPeer\);)','Singleline'))
+        # Phases 1/2 are sent by the private recovery owner; phase 3 by the plugin.
+        $online = $g.IndexOf('private void TickGunSoulOnlineRecovery()',[StringComparison]::Ordinal)
+        if ($online -lt 0 -or [regex]::Matches($g,'byte\[\] (request|receipt) = new byte\[12\];').Count -ne 3) {throw 'world packet constructors'}
+        $moved = @([regex]::Matches($g.Substring(0,$online),'byte\[\] (request|receipt) = new byte\[12\];.*?(?=plugin\.SendWorldPacket\(\1, plugin\.manualPeer\);)','Singleline'))
+        $parts = [regex]::Matches($g.Substring($online),'byte\[\] (request|receipt) = new byte\[12\];.*?(?=SendWorldPacket\(\1, manualPeer\);)','Singleline')
         if ($moved.Count -ne 2 -or $parts.Count -ne 1) {throw 'world writer owners'}
         $parts = $moved + @($parts)
         $get = Extract $progress 'internal uint HistoryApplied \{ get \{ return gunSoulWorldHistoryApplied; \} \}'
         $set = Extract $progress 'internal void RecordAppliedHistory\(uint history\) \{ gunSoulWorldHistoryApplied = history; \}'
-        $progressFixture = "class History { uint gunSoulWorldHistoryApplied; $get $set } static readonly History gunSoulWorldProgress = new History();"
+        $progressFixture = "class History { uint gunSoulWorldHistoryApplied; $get $set } static readonly History gunSoulWorldProgress = new History(); static readonly History progress = gunSoulWorldProgress;"
         $seed = 'gunSoulWorldProgress.RecordAppliedHistory(next);'
     }
     if($parts.Count -ne 3){throw 'world writes'}

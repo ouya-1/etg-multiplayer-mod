@@ -3,6 +3,19 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
 using EtgMultiplayerPlugin = EnemyHitPoolTests;
+using EtgMultiplayer;
+
+namespace EtgMultiplayer
+{
+    internal static class FreezeResources
+    {
+        internal struct FreezeEffectSource
+        {
+            public int pickup;
+            public byte kind, projectileKind, module, variant, component;
+        }
+    }
+}
 
 // test_wf6_enemy_hit_pool.ps1 injects the actual production paths at these markers.
 // The clock, Unity objects and synchronous transport below are the test doubles.
@@ -67,10 +80,6 @@ public sealed class EnemyHitPoolTests
         public readonly List<DevolverHit> hits = new List<DevolverHit>();
     }
     class PlayerExplosionSource { public bool capturesFreeze; public List<DevolverHit> hits; }
-    class FreezeEffectSource {
-        public int pickup = 1;
-        public byte kind = 2, projectileKind = 1, module = 2, variant = 0, component = 1;
-    }
     class PickupWireMap { public int ToWirePickupId(int i) { return i; } }
     readonly PickupWireMap pickupWireMap = new PickupWireMap();
     static PlayerExplosionSource activePlayerExplosionSource;
@@ -757,7 +766,9 @@ public sealed class EnemyHitPoolTests
                 activePlayerExplosionSource = new PlayerExplosionSource { capturesFreeze = true };
                 Queue(4);
                 activePlayerExplosionSource.hits[0].effects = new List<FreezeHitAction> {
-                    new FreezeHitAction { kind = 1, source = new FreezeEffectSource(), amount = 2, partial = .25f } };
+                    new FreezeHitAction { kind = 1, source = new FreezeResources.FreezeEffectSource {
+                        pickup = 1, kind = 2, projectileKind = 1, module = 2, variant = 0, component = 1
+                    }, amount = 2, partial = .25f } };
                 PlayerExplosionMoveNextFinalizer(null);
                 activePlayerExplosionSource = null;
             }

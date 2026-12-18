@@ -260,7 +260,7 @@ namespace EtgMultiplayer
                 { "laserState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyLaserSightsState" },
                 { "lichCosmicsState", "EtgMultiplayer.EtgMultiplayerPlugin+LichCosmicsState" },
                 { "lotjState", "EtgMultiplayer.EtgMultiplayerPlugin+LordOfTheJammedState" },
-                { "meduziReplayCore", "EtgMultiplayer.EtgMultiplayerPlugin+MeduziReplayCore" },
+                { "meduziReplayCore", "EtgMultiplayer.MeduziReplayCore" },
                 { "meduziVisualState", "EtgMultiplayer.EtgMultiplayerPlugin+MeduziVisualState" },
                 { "meduziVisualsState", "EtgMultiplayer.EtgMultiplayerPlugin+MeduziProjectileVisualsState" },
                 { "metersTailState", "EtgMultiplayer.EtgMultiplayerPlugin+MetersTailState" },

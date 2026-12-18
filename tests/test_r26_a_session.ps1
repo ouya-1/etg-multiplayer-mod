@@ -13,6 +13,7 @@ function Plain($p) {
 Plain $PSCommandPath
 . (Join-Path $PSScriptRoot 't3/Session/HighLockSources.ps1') (Join-Path $repo 'src')
 . (Join-Path $PSScriptRoot 't3/Session/R26A.ps1')
+$r26Inputs += Get-T3Path RecoveryRecordRefs
 if ((Source Identity) -notmatch 'if \(sessionStarted && isGenuinelyNewSeat\)\s*\{\s*NoteMidRunJoinAdmitted\(assignedSlot\);') {
     throw 'A rebind must not rebase the seat'
 }
@@ -101,6 +102,8 @@ namespace EtgMultiplayer {
     public partial class EtgMultiplayerPlugin {
 '@
     $r26Members
+    Get-T3Members Vitals 'ReadRecoveryVitals ReadRecoveryEquipmentText/3'
+    Get-T3Members HostCheckpointState 'ReadRecoveryStatsRecord WriteRecoveryStatsRecord'
 @'
         const byte ProtocolRevision=Revision,MsgIdentity=6,MsgWorldEnvelope=0x7F,MsgPickupDrop=7;
         const int WorldEnvelopeSize=32,PickupSpawnLength=20,VitalsRecordSize=60,PickupGrantJournalCapacity=10000,PickupDropJournalCapacity=256;
@@ -230,11 +233,15 @@ namespace EtgMultiplayer {
             public Guid BranchId=Guid.NewGuid(),PendingBaselineId=Guid.NewGuid();public ulong InMemoryAppliedCommit;
             public long InMemoryAppliedEarned;public uint WalletRevision;
         }
-        class RecoveryPickupRefs {
+        internal class RecoveryPickupRefs {
+            public bool Stamped { get { return catalog; } }
+            public int ReadCardId(int id){return id-10;}
+            public readonly Func<int,int> StoreCardId = delegate(int id){return id+10;};
+            public string ReadText(string s){return s=="stored"?"local":s;}
             public static bool catalog;
             public static RecoveryPickupRefs WriteHeader(BinaryWriter w){if(catalog)w.Write(new byte[16]);return new RecoveryPickupRefs();}
             public static RecoveryPickupRefs ReadHeader(BinaryReader r){if(catalog)r.ReadBytes(16);return new RecoveryPickupRefs();}
-            public string WriteText(string s){return s;}
+            public string WriteText(string s){return s=="local"?"stored":s;}
         }
         static byte[] EncodeRecoveryInventory(RecoveryInventory i,RecoveryPickupRefs refs){
             var b=new byte[8];ReconnectWrite(b,0,i.currency);
@@ -268,9 +275,18 @@ namespace EtgMultiplayer {
         static void ValidateCrestRecovery(CrestRecoverySnapshot s,RecoveryInventory i,Guid id,uint epoch,int f){}
         class NpcOxSourceWire {public static bool Valid(NpcOxProgress p){return false;}}
         static void WriteVitalsRecord(byte[] b,int n,int slot,PlayerVitals v,string text=""){ReconnectWrite(b,n+4,v.sequence);}
-        static PlayerVitals ReadVitalsRecord(byte[] b,int n){return new PlayerVitals{sequence=BitConverter.ToUInt32(b,n+4)};}
-        static PlayerVitals ReadRecoveryVitalsRecord(byte[] b,int n,RecoveryPickupRefs r){return ReadVitalsRecord(b,n);}
-        static string ReadRecoveryEquipmentText(BinaryReader r,RecoveryInventory i,RecoveryPickupRefs m){return r.ReadString();}
+        static PlayerVitals ReadVitalsRecord(byte[] b,int n){return b==null?null:new PlayerVitals{sequence=BitConverter.ToUInt32(b,n+4),equipText=b[n]==1?"stored":""};}
+        static List<int> RecoveryInventoryItems(RecoveryInventory i){return new List<int>{i.item.pickupId};}
+        static string CardItemsText(List<int> ids){return ids[0].ToString();}
+        class PlayerRunStats {public string cardItemsText;public readonly List<int> cardItems=new List<int>();}
+        static PlayerRunStats ReadRunStatsRecord(byte[] b,int n){
+            if(b==null)return null;
+            var stats=new PlayerRunStats{cardItemsText="stored"};stats.cardItems.Add(b[n]);stats.cardItems.Add(b[n+1]);return stats;
+        }
+        void WriteRunStatsRecord(byte[] b,int n,int slot,PlayerRunStats stats,bool network,string text,Func<int,int> map){
+            Check(!network&&slot==2&&text=="stored","checkpoint write uses recovery mapping");
+            b[n]=(byte)map(stats.cardItems[0]);b[n+1]=(byte)map(stats.cardItems[1]);
+        }
         static void WriteNpcContributions(BinaryWriter w,List<NpcContribution> l,RecoveryPickupRefs m){}
         static void WriteNpcTradeJournal(BinaryWriter w,byte[] b,RecoveryPickupRefs m){}
         static void WriteNpcJailRecovery(BinaryWriter w,NpcJailRecovery n){}
@@ -634,10 +650,34 @@ namespace EtgMultiplayer {
             c.RestoreClientJournal(c.pendingClientJournal);
             Check(c.ClientJournalRestoreCommitted(c.pendingClientJournal)&&c.nativeInstalls==1,"normal forward renewal");
         }
+        static void RecordReferences(){
+            var refs=new RecoveryPickupRefs();
+            var b=new byte[9];b[1]=1;
+            Check(ReadRecoveryVitals(null,0,refs)==null&&ReadRecoveryVitals(b,1,refs).equipText=="local","vitals null or local equipment");
+            Check(ReadRecoveryStatsRecord(null,0,refs)==null,"invalid statistics remain null");
+            b[1]=13;b[2]=15;
+            var stats=ReadRecoveryStatsRecord(b,1,refs);
+            Check(stats.cardItems.Count==2&&stats.cardItems[0]==3&&stats.cardItems[1]==5&&stats.cardItemsText=="local","local card IDs in order and text");
+            Array.Clear(b,0,b.Length);
+            Check(new Mod().WriteRecoveryStatsRecord(b,1,2,stats,refs)=="stored"&&b[0]==0&&b[1]==13&&b[2]==15,"write card IDs and full equipment text");
+            using(var ms=new MemoryStream())
+            using(var reader=new BinaryReader(ms)){
+                var inv=new RecoveryInventory();inv.item.pickupId=42;
+                Check(ReadRecoveryEquipmentText(reader,inv,refs)=="42","legacy absent suffix uses local inventory");
+                RecoveryPickupRefs.catalog=true;
+                bool rejected=false;
+                try{ReadRecoveryEquipmentText(reader,inv,refs);}catch(EndOfStreamException){rejected=true;}
+                finally{RecoveryPickupRefs.catalog=false;}
+                Check(rejected,"stamped absent suffix rejected");
+                var writer=new BinaryWriter(ms);writer.Write("");writer.Write("stored");writer.Flush();ms.Position=0;
+                Check(ReadRecoveryEquipmentText(reader,null,refs)=="","empty suffix is not absent");
+                Check(ReadRecoveryEquipmentText(reader,null,refs)=="local"&&ms.Position==ms.Length,"present suffix translated once");
+            }
+        }
         public static int Main(){
             try{
                 Check(Revision==255&&CompatibilityRevision==410,"protocol");
-                Ordinals();Admission();var file=Snapshot();Damage(file);Reconnect(file);
+                RecordReferences();Ordinals();Admission();var file=Snapshot();Damage(file);Reconnect(file);
                 Console.WriteLine("R26A PASS checks={0} failures=0 warm={1} allocatedBytes=0 wire={2} compat={3} nativeUnityExecution=false network=false",
                     checks,N,Revision,CompatibilityRevision);
                 return 0;

@@ -99,6 +99,14 @@ namespace UnityEngine {
     public static class Mathf {public static float Max(float x,float y){return Math.Max(x,y);}}
 }
 namespace EtgMultiplayer {
+internal static class FreezeResources {
+'@
+Member (Source FreezeResources) 'internal struct FreezeEffectSource'
+@'
+    internal static bool TryDescribeFreezeEffect(GameActorFreezeEffect f,out FreezeEffectSource s){
+        s=new FreezeEffectSource{pickup=7,kind=6};return true;
+    }
+}
 static class WireProtocol {
 '@
 Consts $protocol 'Revision|CompatibilityRevision|Magic|MaxInnerPayload|EnvelopeSize|DatagramBudget'
@@ -205,7 +213,6 @@ Member $d 'private sealed class DevolverHit'
 Member $d 'private void FinishHeldHits('
 Member $f 'private sealed class FreezeHitAction'
 Member $f 'private static byte[] BuildFreezeHitPacket('
-Member (Source FreezeResources) 'internal struct FreezeEffectSource'
 Member (Source World) 'private bool IsWorldSessionEnvelopeReady('
 foreach ($prefix in 'private static bool IsFinite(', 'private bool ActiveHit(', 'private static uint EncodeEnemyHitEffects(',
     'private void QueueEnemyHit(', 'private sealed class DamageObservation', 'private sealed class NativeCombatOwner',
@@ -272,9 +279,6 @@ Span $c '            private static void Wrap(ref IEnumerator __result)' '      
     static class ProjectileWire {
         public static void WriteUInt16(byte[] p,int i,ushort n){WriteCombatUInt16(p,i,n);}
         public static void WriteSingle(byte[] p,int i,float v){WriteCombatSingle(p,i,v);}
-    }
-    static bool TryDescribeFreezeEffect(GameActorFreezeEffect f,out FreezeEffectSource s){
-        s=new FreezeEffectSource{pickup=7,kind=6};return true;
     }
     // Transport ends at publication. Preserve the inner payload for inspection.
     bool HitBatchEnabled(){return false;}

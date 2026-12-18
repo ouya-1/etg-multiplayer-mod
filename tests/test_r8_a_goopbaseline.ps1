@@ -19,7 +19,10 @@ $csc = Join-Path $framework 'csc.exe'
 $units = 'Protocol','Transport','TransportPolicy','ReliableStream','WorkScheduler','GoopWire','BaselineTransfer','CompatCustomGoop' |
     ForEach-Object { $p = $byLeaf.get_Item("EtgMultiplayer$_.cs"); CheckPath $p; $p }
 
-if (!$BeforeR8A) { $units += $byLeaf.get_Item('EtgMultiplayerGoopReplayTimingRules.cs'), $byLeaf.get_Item('EtgMultiplayerGoopBaselineReceiptCore.cs') }
+if (!$BeforeR8A) {
+    $units += $byLeaf.get_Item('EtgMultiplayerGoopReplayTimingRules.cs'), $byLeaf.get_Item('EtgMultiplayerGoopBaselineReceiptCore.cs'),
+        $byLeaf.get_Item('EtgMultiplayerGoopRepairWatermarkCore.cs')
+}
 function Before([string]$part) {
     $lines = git --no-optional-locks -C $repo show "5c9a31a7:src/EtgMultiplayer$part.cs"
     if ($LASTEXITCODE) { throw "Missing 5c9a31a7 $part" }
@@ -588,7 +591,6 @@ if (!$BeforeR8A) {
     $signature = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($byLeaf.get_Item('EtgMultiplayerRepairSignatureCore.cs')),$cs5)
     foreach ($node in $signature.GetRoot().Members[0].Members[0].Members) { $selected.Add($node.ToString()) }
     $selected.Add((Add-R8Owner CaptureReplayCore GoopCaptureReplayCore Capture))
-    $selected.Add((Add-R8Owner RepairWatermarkCore GoopRepairWatermarkCore Repair))
     foreach ($token in [regex]::Matches(($selected -join ' '),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }
     [void]$refs.Remove('goopState')
 }

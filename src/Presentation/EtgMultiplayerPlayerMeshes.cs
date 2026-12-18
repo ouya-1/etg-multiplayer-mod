@@ -10,6 +10,39 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // Keep the renderer and pooled mesh records private. The emitter chooses a snapshot
+        // index; the adapter borrows that frame synchronously and never retains its arrays.
+        internal int RemoteDispersalMeshCount { get { return scratchTeammateMeshSnapshot.Count; } }
+
+        internal bool CanEmitRemoteDispersal()
+        {
+            return CanCreateEnemyDummies();
+        }
+
+        internal Projectile ResolveRemoteDispersalProjectile(CompatBeamMeshFrame frame)
+        {
+            return ResolveGenericBeamProjectileForDispersal(frame);
+        }
+
+        internal bool TryEmitStandardDispersal(RemoteDispersalParticleEmitter emitter, int index, int count)
+        {
+            RemotePlayerMesh remote = scratchTeammateMeshSnapshot[index].Value;
+            if (remote == null || remote.frame == null || remote.renderer == null || !remote.renderer.enabled)
+                return false;
+            PlayerMeshFrame frame = remote.frame;
+            if (frame.vertices == null || frame.vertexCount < 4) return false;
+            bool electric = frame.part == 33;
+            GameObject electricPrefab = electric ? ResolveDefaultElectricDispersalPrefab() : null;
+            Projectile prefab = electric ? null : ResolveProjectilePrefab(frame.shot, null);
+            RemoteDispersalParticleEmitter.CachedSystemInfo info;
+            float minCoh, maxCoh;
+            if (!emitter.TryPrepareStandard(prefab, electricPrefab, electric, out info, out minCoh, out maxCoh))
+                return false;
+            emitter.EmitAlongVector3Quads(info, frame.shot.position, frame.vertices, frame.vertexCount,
+                minCoh, maxCoh, count);
+            return true;
+        }
+
         private const byte MsgPlayerMesh = 0x79;
         private const byte MsgPlayerMeshEnds = 0x7A;
         private const int PlayerMeshHeaderSize = 64;
@@ -3143,7 +3176,7 @@ namespace EtgMultiplayer
                 scratchTeammateMeshSnapshot.Clear();
                 foreach (KeyValuePair<ulong, RemotePlayerMesh> entry in teammateMeshes)
                     scratchTeammateMeshSnapshot.Add(entry);
-                remoteDispersalEmitter.Tick(this, scratchTeammateMeshSnapshot, genericBeamReceiver);
+                remoteDispersalEmitter.Tick(this, genericBeamReceiver);
             }
         }
 

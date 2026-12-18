@@ -287,8 +287,8 @@ namespace EtgMultiplayer
                 return;
             }
             if (!plugin.PlayerExplosionSourceCurrent(source)) return;
-            FreezeEffectSource effectSource;
-            if (!TryDescribeFreezeEffect(freeze, out effectSource))
+            FreezeResources.FreezeEffectSource effectSource;
+            if (!FreezeResources.TryDescribeFreezeEffect(freeze, out effectSource))
             {
                 plugin.LogBoth("Explosion freeze source unresolved: " + freeze.effectIdentifier);
                 return;

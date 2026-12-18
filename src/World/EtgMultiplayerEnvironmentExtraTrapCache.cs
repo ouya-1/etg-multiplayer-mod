@@ -25,34 +25,28 @@ namespace EtgMultiplayer
         }
     }
 
-    public partial class EtgMultiplayerPlugin
+    internal static class ExtraTrapLookupCache
     {
-        private static IList<SimpleSecretRoomTrigger> cachedSimpleSecretSwitches
+        internal static IList<SimpleSecretRoomTrigger> SimpleSecretSwitches
         { get { return HiddenFloorSceneCache.Shared.SimpleSecretSwitches; } }
-        private static IList<InteractableDoorController> cachedInteractableDoors
+        internal static IList<InteractableDoorController> InteractableDoors
         { get { return HiddenFloorSceneCache.Shared.Candidates<InteractableDoorController>(); } }
-        private static IList<ComplexSecretRoomTrigger> cachedComplexSecretTriggers
+        internal static IList<ComplexSecretRoomTrigger> ComplexSecretTriggers
         { get { return HiddenFloorSceneCache.Shared.Candidates<ComplexSecretRoomTrigger>(); } }
-        private static IList<BabyDragunJailController> cachedBabyDragunJails
+        internal static IList<BabyDragunJailController> BabyDragunJails
         { get { return HiddenFloorSceneCache.Shared.BabyDragunJails; } }
-        private static IList<InvisibleBridgeMaker> cachedInvisibleBridges
+        internal static IList<InvisibleBridgeMaker> InvisibleBridges
         { get { return HiddenFloorSceneCache.Shared.Candidates<InvisibleBridgeMaker>(); } }
-        private static IList<GungeonEggItem> cachedGungeonEggs
+        internal static IList<GungeonEggItem> GungeonEggs
         { get { return HiddenFloorSceneCache.Shared.Candidates<GungeonEggItem>(); } }
 
-        private static void ClearExtraTrapLookupCaches()
+        internal static void Clear()
         {
             HiddenFloorSceneCache.Shared.Clear();
         }
 
-        private static bool EnsureExtraTrapLookupCache()
-        {
-            Dungeon dungeon = GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
-            return EnsureHiddenFloorSceneCache(dungeon);
-        }
-
-        private static T FindExtraTrapInCache<T>(IList<T> cache, int id, Vector2 position, float maxSq,
-            bool includeInactiveValidScene)
+        internal static T Find<T>(IList<T> cache, int id, Vector2 position, float maxSq,
+            bool includeInactiveValidScene, Func<Component, int> networkId)
             where T : Component
         {
             T nearest = null;
@@ -61,7 +55,7 @@ namespace EtgMultiplayer
             {
                 T item = cache[i];
                 if (item == null || item.transform == null || !item.gameObject.activeInHierarchy) continue;
-                if (EnvironmentId(EnvironmentTrap, item) == id) return item;
+                if (networkId(item) == id) return item;
                 float sq = ((Vector2)item.transform.position - position).sqrMagnitude;
                 if (sq <= best) { best = sq; nearest = item; }
             }
@@ -71,7 +65,7 @@ namespace EtgMultiplayer
                 T item = cache[i];
                 if (item == null || item.transform == null || item.gameObject.activeInHierarchy
                     || !item.gameObject.scene.IsValid()) continue;
-                if (EnvironmentId(EnvironmentTrap, item) == id) return item;
+                if (networkId(item) == id) return item;
                 float sq = ((Vector2)item.transform.position - position).sqrMagnitude;
                 if (sq <= best) { best = sq; nearest = item; }
             }

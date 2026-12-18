@@ -11,43 +11,51 @@ function Get-H2UnitIndex([string]$SourceDirectory) {
     $files
 }
 
-# The Goop fixtures inline the plugin/state but keep the real nested owners.
+# The historical Goop fixtures inline the plugin/state and project the actual owner members.
 # Pull only called commands/views and their transitive, same-owner declarations;
 # unrelated native hooks have no implementation in these memory-only fixtures.
-function Get-H2GoopUnitMembers($Index, [string]$Unit) {
+function Get-H2GoopUnitMembers($Index, [string]$Unit, [switch]$NamespaceTypes) {
     $path = $Index.get_Item("EtgMultiplayer$Unit.cs")
     $opt = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion('CSharp5')
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path), $opt).GetRoot()
     if ($root.ContainsDiagnostics -or $root.Members[0].Members.Count -ne 1) { throw "Invalid fixture input: $path" }
+    if ($NamespaceTypes) { return $root.Members[0].Members }
     $root.Members[0].Members[0].Members
+}
+function Get-H2GoopCoreMembers($Index, [string]$Name, [string]$Receiver, [string]$Uses) {
+    $owner = @(Get-H2GoopUnitMembers $Index $Name -NamespaceTypes:($Name -ceq 'GoopRepairWatermarkCore') |
+        Where-Object { $_.Identifier.ValueText -ceq $Name })
+    if ($owner.Count -ne 1) { throw "Missing or ambiguous $Name" }
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($hit in [regex]::Matches($Uses, "\b$Receiver\s*\.\s*(\w+)")) {
+        [void]$names.Add($hit.Groups[1].Value)
+    }
+    $keep = [Collections.Generic.HashSet[int]]::new()
+    do {
+        $before = $keep.Count
+        foreach ($member in $owner[0].Members) {
+            $ids = if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                $member.Declaration.Variables.Identifier.ValueText
+            } else { $member.Identifier.ValueText }
+            foreach ($id in $ids) {
+                if ($names.Contains($id) -and $keep.Add($member.SpanStart)) {
+                    foreach ($token in $member.DescendantTokens()) { [void]$names.Add($token.ValueText) }
+                }
+            }
+        }
+    } while ($keep.Count -ne $before)
+    if (!$keep.Count) { throw "No uses of $Name" }
+    foreach ($member in $owner[0].Members) {
+        # Caller-side aliases can also depend on the owner's shared timing constants.
+        if ($keep.Contains($member.SpanStart) -or
+            ($member.Modifiers.Text -ccontains 'const' -and $member.Modifiers.Text -ccontains 'internal')) { $member.ToString() }
+    }
 }
 function Get-H2GoopCores($Index, [string]$Uses) {
     $receivers = [ordered]@{ GoopCaptureReplayCore='Capture'; GoopRepairWatermarkCore='(?:Repair|repair)' }
     foreach ($entry in $receivers.GetEnumerator()) {
-        $name = $entry.Key
-        $owner = @(Get-H2GoopUnitMembers $Index $name | Where-Object { $_.Identifier.ValueText -ceq $name })
-        if ($owner.Count -ne 1) { throw "Missing or ambiguous $name" }
-        $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-        foreach ($hit in [regex]::Matches($Uses, "\b$($entry.Value)\s*\.\s*(\w+)")) {
-            [void]$names.Add($hit.Groups[1].Value)
-        }
-        $keep = [Collections.Generic.HashSet[int]]::new()
-        do {
-            $before = $keep.Count
-            foreach ($member in $owner[0].Members) {
-                $ids = if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
-                    $member.Declaration.Variables.Identifier.ValueText
-                } else { $member.Identifier.ValueText }
-                foreach ($id in $ids) {
-                    if ($names.Contains($id) -and $keep.Add($member.SpanStart)) {
-                        foreach ($token in $member.DescendantTokens()) { [void]$names.Add($token.ValueText) }
-                    }
-                }
-            }
-        } while ($keep.Count -ne $before)
-        if (!$keep.Count) { throw "No uses of $name" }
-        "private sealed class $name {"
-        foreach ($member in $owner[0].Members) { if ($keep.Contains($member.SpanStart)) { $member.ToString() } }
+        "private sealed class $($entry.Key) {"
+        Get-H2GoopCoreMembers $Index $entry.Key $entry.Value $Uses
         '}'
     }
 }

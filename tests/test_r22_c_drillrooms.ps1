@@ -780,9 +780,16 @@ if (!$Baseline) {
         'IEnumerator lastScheduled; void StartCoroutine(IEnumerator task){lastScheduled=task;task.MoveNext();}').
         Replace('p.gunSoulWorldRecoveryRoutine','p.lastScheduled').Replace('p.gunSoulWorldHistoryApplied','p.GunSoulWorldRecoveryRevision').
         Replace('gunSoulWorldRecovering=CheckpointLocalBlocked=true;','gunSoulWorldProgress.BeginClientRecovery(IsClient);CheckpointLocalBlocked=true;')
-    $progress = Source GunSoulWorldReplayProgressCore
-    $code += ((Slice $progress 'private sealed class GunSoulWorldReplayProgressCore' 'internal void ResumePendingLive(') +
-        (Slice $progress 'internal void ReceiveFrame(' 'internal void CompleteRecovery(') + '}').Replace('EtgMultiplayerPlugin plugin','Client plugin')
+    # The drill fixture drives receive and tick only. Keep their production recovery owner and
+    # the standalone progress type; exclude unrelated live-resume and teardown operations.
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($gun)
+    $owner = @($tree.GetRoot().DescendantNodes() | Where-Object { $_.GetType().Name -ceq 'ClassDeclarationSyntax' -and $_.Identifier.ValueText -ceq 'GunSoulWorldRecoveryState' })
+    if ($owner.Count -ne 1) { throw 'GunSoulWorldRecoveryState projection' }
+    $skip = 'ResumePendingLive','CompleteRecovery','ClearRecovery'
+    $kept = @($owner[0].Members | Where-Object { $_.Identifier.ValueText -cnotin $skip } | ForEach-Object { $_.ToString() })
+    if ($kept.Count -ne $owner[0].Members.Count - $skip.Count) { throw 'unexpected recovery member set' }
+    $body = 'private sealed class GunSoulWorldRecoveryState {' + ($kept -join [char]10) + '}'
+    $gun = $gun.Replace($owner[0].ToString(),$body.Replace('EtgMultiplayerPlugin plugin','Client plugin'))
     $reset = Source GunSoulResetOwnershipCore
     $code = $code.Replace('uint ack,gunSoulCompletedSequence;', 'uint ack; uint gunSoulCompletedSequence {get{return gunSoulResetOwnership.gunSoulCompletedSequence;}}').
         Replace('GunSoulResetPlan gunSoulReset;', 'GunSoulResetPlan gunSoulReset {get{return gunSoulResetOwnership.gunSoulReset;}}').
@@ -804,6 +811,7 @@ $code += Slice $gun 'private IEnumerator ReplayGunSoulWorldHistory(' 'private vo
 $code += '}}' + [char]10 + (Slice (Source GunSoulResetWire) 'namespace EtgMultiplayer' '// Overlay each scalar') + '}}'
 . (Join-Path $PSScriptRoot 'test_track_q3_sites.ps1') -ProjectionOnly
 $units = @($code,(Source DrillRoomWire),(Source ProjectileWire),(Source PacketSlice))
+if (!$Baseline) { $units += Source GunSoulWorldReplayProgressCore }
 if (!$Baseline) { $units += 'using Chest = Drill.Chest; using PaydayDrillItem = Drill.PaydayDrillItem;' + [char]10 + (Source DrillRequestCore) }
 $assembly = New-DrillAssembly $units
 $type = $assembly.GetType('Test',$true)

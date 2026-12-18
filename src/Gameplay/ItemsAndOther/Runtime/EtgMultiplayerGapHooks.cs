@@ -2,12 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
-using HarmonyLib;
 using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class EtgMultiplayerGapHooks
     {
         // ---------- 1) 回调间隙环（预分配 8 槽，热路径只写时间戳和 id） ----------
         private const int GapSlots = 8;
@@ -79,14 +78,14 @@ namespace EtgMultiplayer
             gapLastTick = now; gapLastId = markId; gapLastCam = cam; gapLastGc = gcNow;
         }
 
-        internal void GapReset()
+        internal static void GapReset()
         {
             for (int i = 0; i < GapSlots; i++) { gapMs[i] = 0L; gapFrom[i] = -1; gapTo[i] = -1; gapCam[i] = -1; gapGc[i] = -1; }
             gapLastTick = Stopwatch.GetTimestamp(); gapLastId = -1; gapLastCam = -1;
             gapLastGc = GC.CollectionCount(0);
         }
 
-        internal string GapSummary()
+        internal static string GapSummary()
         {
             System.Text.StringBuilder sb = new System.Text.StringBuilder(400);
             for (int n = 0; n < 3; n++)
@@ -108,9 +107,8 @@ namespace EtgMultiplayer
         // ---------- 2) 订阅者计时 ----------
         private sealed class HookTiming { public MethodInfo method; public long ticks; public long calls; public string cam; }
         private static readonly List<HookTiming> hookTimings = new List<HookTiming>();
-        private int hookCount;
 
-        internal bool InstallHookTimers()
+        internal static bool InstallHookTimers(IEtgDiagnosticsSink sink, ref int hookCount)
         {
             string list = "HOOKS-LIST";
             try
@@ -123,15 +121,15 @@ namespace EtgMultiplayer
                     + "," + HookNames(typeof(Camera), "onPreCull")
                     + "," + HookNames(typeof(Camera), "onPreRender")
                     + "," + HookNames(typeof(Camera), "onPostRender");
-                LogBoth(list);
-                WrapCameraEvent("onPreCull", 3);
-                WrapCameraEvent("onPreRender", 4);
-                WrapCameraEvent("onPostRender", 5);
+                sink.LogBoth(list);
+                WrapCameraEvent("onPreCull", 3, sink, ref hookCount);
+                WrapCameraEvent("onPreRender", 4, sink, ref hookCount);
+                WrapCameraEvent("onPostRender", 5, sink, ref hookCount);
                 return true;
             }
             catch (Exception ex)
             {
-                LogBoth("HOOKS-FAIL ex=" + ex.GetType().Name + " msg=" + ex.Message);
+                sink.LogBoth("HOOKS-FAIL ex=" + ex.GetType().Name + " msg=" + ex.Message);
                 return false;
             }
         }
@@ -161,10 +159,10 @@ namespace EtgMultiplayer
             return sb.ToString();
         }
 
-        private void WrapCameraEvent(string fieldName, int markId)
+        private static void WrapCameraEvent(string fieldName, int markId, IEtgDiagnosticsSink sink, ref int hookCount)
         {
             FieldInfo field = EventField(typeof(Camera), fieldName);
-            if (field == null) { LogBoth("HOOKS-FAIL field=" + fieldName); return; }
+            if (field == null) { sink.LogBoth("HOOKS-FAIL field=" + fieldName); return; }
             Delegate existing = field.GetValue(null) as Delegate;
             if (existing == null) return;
             Delegate[] list = existing.GetInvocationList();
@@ -180,7 +178,7 @@ namespace EtgMultiplayer
             if (combined != null) field.SetValue(null, combined);
         }
 
-        private Camera.CameraCallback WrapCameraHandler(Camera.CameraCallback handler, int markId)
+        private static Camera.CameraCallback WrapCameraHandler(Camera.CameraCallback handler, int markId)
         {
             return delegate(Camera camera)
             {
@@ -192,7 +190,7 @@ namespace EtgMultiplayer
             };
         }
 
-        private void RecordHook(MethodInfo method, long delta, Camera camera)
+        private static void RecordHook(MethodInfo method, long delta, Camera camera)
         {
             for (int i = 0; i < hookTimings.Count; i++)
             {
@@ -205,12 +203,12 @@ namespace EtgMultiplayer
             hookTimings.Add(fresh);
         }
 
-        internal void HookReset()
+        internal static void HookReset()
         {
             for (int i = 0; i < hookTimings.Count; i++) { hookTimings[i].ticks = 0; hookTimings[i].calls = 0; }
         }
 
-        internal string HookSummary(out double totalMs)
+        internal static string HookSummary(out double totalMs)
         {
             System.Text.StringBuilder sb = new System.Text.StringBuilder(400);
             long sum = 0;

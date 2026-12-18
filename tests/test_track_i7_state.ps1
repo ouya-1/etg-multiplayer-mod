@@ -40,6 +40,142 @@ function Slice($text, $start, $stop) {
     $text.Substring($a, $b - $a)
 }
 
+# I7 keeps its original field and method comparisons. Inline only these reviewed
+# downstream extractions in memory; changed call shapes or native effects fail closed.
+function Replace-I7Exact([string]$s, [string]$before, [string]$after) {
+    $pos = $s.IndexOf($before, [StringComparison]::Ordinal)
+    if ($pos -lt 0 -or $pos -ne $s.LastIndexOf($before, [StringComparison]::Ordinal)) {
+        throw "Missing or repeated I7 lighting projection anchor: $before"
+    }
+    $s.Replace($before, $after)
+}
+function Convert-I7RoomLighting([string]$s, [string]$observation) {
+    # The role gate is still live and short-circuited; frame selection still uses
+    # the client's room stream/clock or the host's current observed packet.
+    $port = @'
+        private readonly RoomLightingVisual roomLightingVisual = new RoomLightingVisual();
+
+        // Keep role reads live across native visual setters; both frame maps remain private.
+        internal bool RoomLightingVisualEnabled { get { return (IsClient || hosting) && sessionStarted; } }
+        internal bool RoomLightingVisualIsClient { get { return IsClient; } }
+
+        internal bool TryGetVisualLightingFrame(RoomHandler room, out byte[] frame)
+        {
+            if (IsClient)
+            {
+                RoomLightingStream stream;
+                if (roomLightingStreams.TryGetValue(NetworkRoomKey(room.area.basePosition), out stream))
+                    return stream.TryGet(Time.unscaledTime, out frame);
+            }
+            else
+            {
+                RoomLightingObservation observation;
+                if (observedRoomLighting.TryGetValue(room, out observation) && observation.Packet != null)
+                {
+                    frame = observation.Packet;
+                    return true;
+                }
+            }
+            frame = null;
+            return false;
+        }
+
+        private void TickRoomLightingVisual()
+        {
+            roomLightingVisual.TickRoomLightingVisual(this);
+        }
+
+        private void TickRoomLighting()
+        {
+            TickRoomLightingVisual();
+'@
+    $null = Replace-I7Exact $observation $port ''
+    $null = Replace-I7Exact $observation 'RoomLightingVisual.ReadLighting(dungeon, visiblePixelator, visibleLighting);' ''
+    $reset = @'
+            roomLightingVisual.ClearRoomLightingVisual(this);
+            roomLightingVisual.ClearSuppression();
+            roomLightingSequence = 0;
+            observedRoomLighting.Clear();
+            roomLightingFinished.Clear();
+            roomLightingSendAt = 0f;
+            roomLightingStreams.Clear();
+'@
+    $null = Replace-I7Exact $observation $reset ''
+    $s = Replace-I7Exact $s 'internal sealed class RoomLightingVisual' 'public partial class EtgMultiplayerPlugin'
+    $s = Replace-I7Exact $s 'internal static void ReadLighting(' 'private static void ReadLighting('
+    $s = Replace-I7Exact $s 'internal void TickRoomLightingVisual(EtgMultiplayerPlugin owner)' 'private void TickRoomLightingVisual()'
+    $s = Replace-I7Exact $s 'internal void ClearRoomLightingVisual(EtgMultiplayerPlugin owner)' 'private void ClearRoomLightingVisual()'
+    $s = Replace-I7Exact $s '!owner.RoomLightingVisualEnabled' '(!IsClient && !hosting) || !sessionStarted'
+    $frameCall = @'
+            byte[] frame;
+            if (!owner.TryGetVisualLightingFrame(room, out frame))
+            { ClearRoomLightingVisual(owner); return; }
+'@
+    $inlineFrame = @'
+            byte[] frame;
+            if (IsClient)
+            {
+                RoomLightingStream stream;
+                if (!roomLightingStreams.TryGetValue(NetworkRoomKey(room.area.basePosition), out stream)
+                    || !stream.TryGet(Time.unscaledTime, out frame))
+                { ClearRoomLightingVisual(); return; }
+            }
+            else
+            {
+                RoomLightingObservation observation;
+                if (!observedRoomLighting.TryGetValue(room, out observation) || observation.Packet == null)
+                { ClearRoomLightingVisual(); return; }
+                frame = observation.Packet;
+            }
+'@
+    $s = Replace-I7Exact $s $frameCall $inlineFrame
+    $s = $s.Replace('ClearRoomLightingVisual(owner);','ClearRoomLightingVisual();').Replace('owner.RoomLightingVisualIsClient','IsClient')
+    $clear = @'
+        internal void ClearSuppression()
+        {
+            lightingSuppressionAnchor.Clear();
+        }
+
+'@
+    $s = Replace-I7Exact $s ($clear + [char]10) ''
+    # W11-09 itself replaced a RoomHandler field with this private per-instance
+    # anchor. Inline only the exact four original operations; its 5 byref/escape
+    # negatives and 42 host/client checks still run in test_t3_p2_w11_09.ps1.
+    $anchor = @'
+        private sealed class RoomLightingSuppressionAnchorCore
+        {
+            private RoomHandler lightingSuppressedRoom;
+
+            internal void ObserveRoom(RoomHandler room)
+            {
+                if (lightingSuppressedRoom != room) lightingSuppressedRoom = null;
+            }
+
+            internal bool IsSuppressed(RoomHandler room)
+            {
+                return lightingSuppressedRoom == room;
+            }
+
+            internal void SuppressAfterVisualConflict(RoomHandler room)
+            {
+                lightingSuppressedRoom = room;
+            }
+
+            internal void Clear()
+            {
+                lightingSuppressedRoom = null;
+            }
+        }
+
+        private readonly RoomLightingSuppressionAnchorCore lightingSuppressionAnchor = new RoomLightingSuppressionAnchorCore();
+'@
+    $s = Replace-I7Exact $s $anchor '        private RoomHandler lightingSuppressedRoom;'
+    $s = Replace-I7Exact $s 'lightingSuppressionAnchor.ObserveRoom(room);' 'if (lightingSuppressedRoom != room) lightingSuppressedRoom = null;'
+    $s = Replace-I7Exact $s 'lightingSuppressionAnchor.IsSuppressed(room)' 'lightingSuppressedRoom == room'
+    $s = Replace-I7Exact $s 'lightingSuppressionAnchor.SuppressAfterVisualConflict(room);' 'lightingSuppressedRoom = room;'
+    Replace-I7Exact $s 'lightingSuppressionAnchor.Clear();' 'lightingSuppressedRoom = null;'
+}
+
 $probeMembers = 'TimedOutFloorGate','ArmTimedOutFloorGate','ClearTimedOutFloorGate','ShouldSuppressTimedOutFloor',
     'DeferredFloorRequest','DeferredFloorPending','ClearDeferredFloorRequests','FloorPacketTraceGate',
     'BeginFloorTransitionTrace','TraceFloorTransitionPacket','FloorTransitionTrafficSummary','FloorTransitionAge',
@@ -52,6 +188,10 @@ foreach ($name in $plan.Keys) {
     if ($LASTEXITCODE) { throw "Missing I7 baseline: $path" }
     $original = $lines -join [char]10
     $current = [IO.File]::ReadAllText((Join-Path $repo $path)).Replace([string][char]13, '')
+    if ($name -ceq 'RoomLightingVisual') {
+        $observation = [IO.File]::ReadAllText((Join-Path $repo 'src/World/EtgMultiplayerRoomLighting.cs')).Replace([string][char]13, '')
+        $current = Convert-I7RoomLighting $current $observation
+    }
     $index = New-TestInputIndex -VirtualSource @(
         @{Path='before.cs'; Text=$original}, @{Path='after.cs'; Text=$current}
     )

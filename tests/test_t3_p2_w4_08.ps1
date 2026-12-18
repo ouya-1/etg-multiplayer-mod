@@ -32,14 +32,17 @@ function Audit([string]$source,[string]$path) {
     $root = $tree.GetRoot()
     $inside = $null
     if ($path -eq $owner) {
-        $inside = @($parts[$unit].Members | Where-Object {$_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'CombatHitScopeCore'})[0]
-        if (!$inside -or $inside.Modifiers.ToString() -cne 'private sealed') { throw 'missing private sealed Core' }
+        $inside = $parts[$unit]
+        if ($inside -isnot [ClassDeclarationSyntax] -or $inside.Identifier.ValueText -cne 'CombatHitScopeCore' -or
+            $inside.Modifiers.ToString() -cne 'internal sealed' -or $inside.Parent -isnot [NamespaceDeclarationSyntax] -or
+            $inside.Parent.Name.ToString() -cne 'EtgMultiplayer' -or $inside.Parent.Members.Count -ne 1 -or
+            $inside.Parent.Parent -isnot [CompilationUnitSyntax] -or $root.Members.Count -ne 1) { throw 'missing standalone internal sealed Core' }
         $fields = @(foreach ($m in $inside.Members) {
             if ($m -is [FieldDeclarationSyntax]) {
-                if ($m.Modifiers.ToString() -cne 'private' -or $m.Declaration.Type.ToString() -cnotin 'int','string','HitTicket') { throw "mutable or shared field: $m" }
+                if ($m.Modifiers.ToString() -cne 'private' -or $m.Declaration.Type.ToString() -cnotin 'int','string','EtgMultiplayerPlugin.HitTicket') { throw "mutable or shared field: $m" }
                 foreach ($v in $m.Declaration.Variables) { $v.Identifier.ValueText }
             } elseif ($m -is [PropertyDeclarationSyntax]) {
-                if ($m.Type.ToString() -cnotin 'int','HitTicket' -or $m.AccessorList.Accessors.Count -ne 1 -or $m.AccessorList.Accessors[0].Keyword.Text -cne 'get') { throw "mutable surface: $m" }
+                if ($m.Type.ToString() -cnotin 'int','EtgMultiplayerPlugin.HitTicket' -or $m.AccessorList.Accessors.Count -ne 1 -or $m.AccessorList.Accessors[0].Keyword.Text -cne 'get') { throw "mutable surface: $m" }
             } elseif ($m -is [MethodDeclarationSyntax]) {
                 if ($m.ReturnType.ToString() -cnotin 'void','EffectFrame' -or $m.ParameterList.ToString() -match '\b(ref|out)\b') { throw "mutable return/ref: $m" }
             } elseif ($m -is [StructDeclarationSyntax] -and $m.Identifier.ValueText -ceq 'EffectFrame') {
@@ -102,10 +105,11 @@ Ordered (Member 'World' 'DispatchClientWorldPacket') @('previous = combatHitScop
 Ordered (Member 'Combat' 'ResetCombatSession') @('ResetEffectAttributionScope();','combatHitScope.ResetEffect();','effectAttributedDamage = 0d;','worldUnknownDamage = 0d;')
 Ordered (Member 'HealthEffects' 'CaptureStatusParticipant') @('applyingHitSlot >= 0 ? applyingHitSlot','applyingEffectAttributionSlot >= 0 ? applyingEffectAttributionSlot','applyingEffectSlot >= 0 ? applyingEffectSlot','devolverScope != null')
 $fixture = @(
-'using System; public class HitScopeProbe {'
-'private class PendingEnemyHit { public uint sequence; public ulong generation,lease; }'
+'using System; class PunchoutGunController {} namespace EtgMultiplayer { public struct PeerHandle {} public class EtgMultiplayerPlugin {'
+'#pragma warning disable 0649 // Other hit lifecycle writers are outside this scope fixture.'
+(Member 'Combat' 'PendingEnemyHit')
+'#pragma warning restore 0649'
 (Member 'Combat' 'HitTicket')
-(Member 'CombatHitScopeCore' 'CombatHitScopeCore')
 @'
 private static int checks;
 private static void Check(bool ok,string s) { if (!ok) throw new Exception(s); ++checks; }
@@ -117,7 +121,7 @@ private static void Defaults(CombatHitScopeCore c) {
 public static int Run() {
     var a=new CombatHitScopeCore(); var b=new CombatHitScopeCore(); Defaults(a); Defaults(b);
     int h0=a.HitSlot; var e0=a.CaptureEffect(); var q0=a.Ack;
-    var owner=new PendingEnemyHit { sequence=19, generation=27, lease=54 };
+    var owner=new PendingEnemyHit(-1) { sequence=19, generation=27, lease=54 };
     a.BeginHit(2); a.BeginEffect(3); a.DescribeEffect("outer"); a.BeginAck(new HitTicket(owner));
     int h1=a.HitSlot; var e1=a.CaptureEffect(); var q1=a.Ack;
     try {
@@ -138,9 +142,10 @@ public static int Run() {
     a.RestoreEffect(e1); Check(a.CaptureEffect().Cause=="outer","saved frame survives reset");
     a.RestoreHit(h0); a.RestoreEffect(e0); a.RestoreAck(q0); Defaults(a); Defaults(b);
     return checks;
-} }
+} } }
 '@
+[IO.File]::ReadAllText($owner)
 ) -join [Environment]::NewLine
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5'
-$checks=[HitScopeProbe]::Run()
+$checks=[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 "PASS T3-P2-W4-08: Roslyn files=$($files.Count), target fields=4->1 owner, private Core fields=4, external writes/ref/out=0/0, Core writes=$($counts -join '/'), negatives=$($bad.Count), integration order=9, C#5 runtime checks=$checks"

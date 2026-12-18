@@ -117,7 +117,7 @@ class EtgMultiplayerPlugin {
     void ApplyLocalMeshTopologyLod(LocalPlayerMesh m,int count) { throw new Exception("unexpected local send"); }
     void ApplyPlayerMeshVisual(RemotePlayerMesh mesh) { uploads++; }
     class RemoteDispersalParticleEmitter {
-        public void Tick(EtgMultiplayerPlugin p,List<KeyValuePair<ulong,RemotePlayerMesh>> meshes,CompatBeamMeshReceiver r) {}
+        public void Tick(EtgMultiplayerPlugin p,CompatBeamMeshReceiver r) {}
         public void TryEmitDestructionBurst(EtgMultiplayerPlugin p,Projectile prefab,Vector3 origin,Vector3[] v,int n,float age) {}
         public void TryEmitGenericDestructionBurst(EtgMultiplayerPlugin p,CompatBeamMeshFrame f,float age) {}
         public void Clear() {}

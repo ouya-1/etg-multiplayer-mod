@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class FreezeResources
     {
         internal const byte FreezeSourceGunBase = 0;
         internal const byte FreezeSourceProjectileSynergy = 1;
@@ -66,14 +66,14 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private static bool TryDescribeDirectGunStatus(Projectile shot, GameActorEffect effect, out FreezeEffectSource source)
+        internal static bool TryDescribeDirectGunStatus(Projectile shot, GameActorEffect effect, out FreezeEffectSource source)
         {
             source = default(FreezeEffectSource);
             Gun gun = shot.PossibleSourceGun;
             if (gun == null || effect == null) return false;
             foreach (FreezeEffectSourceEntry entry in FreezeEffectSources())
                 if (entry.directProjectile != null && entry.source.pickup == gun.PickupObjectId
-                    && effect.GetType() == entry.effect.GetType() && ProjectileMatches(entry.directProjectile, shot, true)
+                    && effect.GetType() == entry.effect.GetType() && EtgMultiplayerPlugin.FreezeResourceShots.Matches(entry.directProjectile, shot)
                     && SameEffectConfiguration(effect, entry.effect))
                 {
                     GameActorCheeseEffect cheese = effect as GameActorCheeseEffect;
@@ -94,7 +94,7 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private static GameActorEffect ResolveDirectGunStatus(FreezeEffectSource source)
+        internal static GameActorEffect ResolveDirectGunStatus(FreezeEffectSource source)
         {
             foreach (FreezeEffectSourceEntry entry in FreezeEffectSources())
                 if (entry.directProjectile != null && SameFreezeEffectSource(source, entry.source)) return entry.effect;
@@ -142,16 +142,16 @@ namespace EtgMultiplayer
                     for (int moduleIndex = 0; moduleIndex <= byte.MaxValue; moduleIndex++)
                     {
                         ProjectileModule module;
-                        if (!TryGunShotModule(gun, moduleIndex, out module)) break;
+                        if (!EtgMultiplayerPlugin.FreezeResourceShots.TryModule(gun, moduleIndex, out module)) break;
                         if (module == null) continue;
                         int normalCount = module.projectiles.Count + (module.finalProjectile != null ? 1 : 0);
                         for (int variant = 0; variant < normalCount && variant <= byte.MaxValue; variant++)
                             AddProjectileEffectSources(gun, moduleIndex, 1, variant,
-                                GunShotProjectileAt(module, 1, variant));
+                                EtgMultiplayerPlugin.FreezeResourceShots.ProjectileAt(module, 1, variant));
                         int chargeCount = module.chargeProjectiles != null ? module.chargeProjectiles.Count : 0;
                         for (int variant = 0; variant < chargeCount && variant <= byte.MaxValue; variant++)
                             AddProjectileEffectSources(gun, moduleIndex, 2, variant,
-                                GunShotProjectileAt(module, 2, variant));
+                                EtgMultiplayerPlugin.FreezeResourceShots.ProjectileAt(module, 2, variant));
                     }
                 }
                 BulletStatusEffectItem bulletStatus = pickup as BulletStatusEffectItem;

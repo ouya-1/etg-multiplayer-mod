@@ -19,6 +19,8 @@ public static class Receipt2737Audit {
     static readonly string[] names = {"gunSoulWorldOnlineResultApplied","gunSoulWorldOnlineStartSequence"};
     static readonly string[] needed = {"GunSoulResetOwnershipCore.BeginGunSoulWorldRecovery",
         "GunSoulWorldReplayProgressCore.CompleteRecovery","GunSoulWorldReplayProgressCore.BeginClientRecovery",
+        "GunSoulWorldRecoveryState.CompleteRecovery","GunSoulWorldRecoveryState.BeginClientRecovery",
+        "DeferredTeleporterJournalPositionCore.Cancel",
         "EtgMultiplayerPlugin.PublishClientJournalInstallation","EtgMultiplayerPlugin.TickGunSoulOnlineRecovery",
         "EtgMultiplayerPlugin.TickClientRecovery","GunSoulResetOwnershipCore.HandleGunSoulAck"};
     static readonly Dictionary<string,MethodDeclarationSyntax> methods = new Dictionary<string,MethodDeclarationSyntax>();
@@ -79,7 +81,9 @@ public static class Receipt2737Audit {
     public static void Finish() {
         Need(Core!=null && Owner!=null && methods.Count==needed.Length,"missing production input");
         string complete=Flat(methods["GunSoulWorldReplayProgressCore.CompleteRecovery"]);
-        Need(complete.Contains("gunSoulWorldRecovering=false;gunSoulWorldRecoveryReady=false;plugin.gunSoulOnlineReceipt.CompleteRecovery();plugin.gunSoulWorldState.gunSoulOnlineRevivalFailed=false;"),"completion order");
+        Need(complete.Contains("gunSoulWorldRecovering=false;gunSoulWorldRecoveryReady=false;"),"progress completion order");
+        string finish=Flat(methods["GunSoulWorldRecoveryState.CompleteRecovery"]);
+        Need(finish.Contains("progress.CompleteRecovery();plugin.gunSoulOnlineReceipt.CompleteRecovery();gunSoulOnlineRevivalFailed=false;"),"completion order");
         string ack=Flat(methods["GunSoulResetOwnershipCore.HandleGunSoulAck"]);
         Need(ack.Contains("packet[5]==3&&plugin.gunSoulOnlineReceipt.ResultApplied&&plugin.gunSoulWorldRecoveryReady"),"applied ack gate");
         string online=Flat(methods["EtgMultiplayerPlugin.TickGunSoulOnlineRecovery"]);
@@ -112,7 +116,10 @@ $parts=@{
     SEND=[Receipt2737Audit]::Span($online,'if(latest!=null)','SendWorldPacket(receipt,manualPeer);')
     RECONNECT=[Receipt2737Audit]::Span('EtgMultiplayerPlugin.TickClientRecovery','GunSoulRecoverysavedGunSoul=','if(latestWorldResult!=null)')
     PROGRESSBEGIN=[Receipt2737Audit]::Method('GunSoulWorldReplayProgressCore.BeginClientRecovery')
-    COMPLETE=[Receipt2737Audit]::Method('GunSoulWorldReplayProgressCore.CompleteRecovery')
+    TELEPORTCANCEL=[Receipt2737Audit]::Method('DeferredTeleporterJournalPositionCore.Cancel')
+    PROGRESSCOMPLETE=[Receipt2737Audit]::Method('GunSoulWorldReplayProgressCore.CompleteRecovery')
+    OWNERBEGIN=[Receipt2737Audit]::Method('GunSoulWorldRecoveryState.BeginClientRecovery')
+    COMPLETE=[Receipt2737Audit]::Method('GunSoulWorldRecoveryState.CompleteRecovery')
 }
 $model=@'
 using System;
@@ -132,12 +139,16 @@ __OWNER__
         public bool gunSoulWorldRecovering { get{return recovering;} set{recovering=value;if(trace!=null)trace("recovering");} }
         public bool gunSoulWorldRecoveryReady { get{return ready;} set{ready=value;if(trace!=null)trace("ready");} }
         public uint PersonalSequence,HistoryApplied=24;
-        public object gunSoulWorldPendingLive;
         __PROGRESSBEGIN__
-        __COMPLETE__
+        __PROGRESSCOMPLETE__
     }
     class WorldState {
-        public object gunSoulWorldEnd,gunSoulOnlineRevival;
+        public readonly Progress progress=new Progress();
+        public uint HistoryApplied {get{return progress.HistoryApplied;}}
+        public uint PersonalSequence {get{return progress.PersonalSequence;}}
+        __OWNERBEGIN__
+        __COMPLETE__
+        public object gunSoulWorldPendingLive,gunSoulWorldEnd,gunSoulOnlineRevival;
         public float gunSoulWorldRequestAt;
         public Action afterReceiptClear;
         public bool gunSoulOnlineRevivalFailed {set {if(afterReceiptClear!=null)afterReceiptClear();} }
@@ -162,7 +173,7 @@ __OWNER__
     uint clientGunSoulRecoverySequence,expectedWatermarkDuringPersonalRestore;
     readonly Guid participantId=Guid.NewGuid();
     readonly Vitals localVitals=new Vitals();
-    readonly Progress gunSoulWorldProgress=new Progress();
+    WorldState gunSoulWorldProgress {get{return gunSoulWorldState;}}
     readonly WorldState gunSoulWorldState=new WorldState();
     readonly Journal pendingClientJournal=new Journal();
     readonly List<GunSoulResetWire.Frame> gunSoulRecoveryResults=new List<GunSoulResetWire.Frame>();
@@ -174,7 +185,7 @@ __OWNER__
         Check(Applied && bytes.Length==12 && BitConverter.ToUInt32(bytes,0)==Magic && bytes[4]==GunSoulResetWire.AckMessage && bytes[5]==3 && bytes[6]==128 && bytes[7]==ProtocolRevision && BitConverter.ToUInt32(bytes,8)==24,"receipt after application");sends++;
     }
     void Begin(uint gunSoulCompletedSequence){var plugin=this;__BEGIN__}
-    void RestoreGunSoulPersonalSequence(uint s){Check(Watermark==expectedWatermarkDuringPersonalRestore,"personal restored before world");gunSoulWorldProgress.PersonalSequence=s;}
+    void RestoreGunSoulPersonalSequence(uint s){Check(Watermark==expectedWatermarkDuringPersonalRestore,"personal restored before world");gunSoulWorldState.progress.PersonalSequence=s;}
     void QueueGunSoulRecoveryWorld(GunSoulRecovery g,int floor,object player){
         Check(gunSoulWorldProgress.PersonalSequence==(g==null?0u:g.personalSequence) && Watermark==(pendingClientJournal.gunSoulWorldSequence??0u),"queue sees both restored sequences");queues++;
     }
@@ -189,7 +200,12 @@ __OWNER__
         __SEND__
     }
     bool PrepareGunSoulRecoveryRevival(GunSoulRecovery saved,int deaths,int floor,uint requested,Vector3 position,out uint chosen){chosen=requested;return canPrepare;}
-    object pendingTeleporterJournalPosition;
+    class DeferredTeleporterJournalPositionCore {
+        object pendingTeleporterJournalPosition=new object();
+        public bool Pending {get{return pendingTeleporterJournalPosition!=null;}}
+        __TELEPORTCANCEL__
+    }
+    readonly DeferredTeleporterJournalPositionCore deferredTeleporterPosition=new DeferredTeleporterJournalPositionCore();
     void Reconnect(){__RECONNECT__}
     void Add(uint seq,byte members){gunSoulRecoveryResults.Add(new GunSoulResetWire.Frame{sequence=seq,members=members});}
     static int checks;
@@ -197,7 +213,7 @@ __OWNER__
     public static int Run(){
         var a=new EtgMultiplayerPlugin();var b=new EtgMultiplayerPlugin();
         Check(!a.Applied && a.Watermark==0 && !b.Applied && b.Watermark==0,"initial owners");
-        a.Begin(12);Check(a.Watermark==12 && !a.Applied && a.gunSoulWorldProgress.gunSoulWorldRecovering,"start at completed");
+        a.Begin(12);Check(a.Watermark==12 && !a.Applied && a.gunSoulWorldState.progress.gunSoulWorldRecovering,"start at completed");
         a.Begin(99);Check(a.Watermark==12,"repeat begin ignored");
         a.gunSoulWorldState.gunSoulWorldRequestAt=2f;Time.unscaledTime=1.99f;
         a.Add(11,4);a.Add(12,4);a.Add(99,2);a.Online();
@@ -205,22 +221,24 @@ __OWNER__
         a.Add(16,4);a.Add(14,4);a.Add(18,6);a.Add(17,4);a.Online();
         Check(a.Watermark==18 && a.Applied && a.sends==0,"newest eligible including multiseat only");
         Time.unscaledTime=2f;a.Online();Check(a.sends==1 && a.Watermark==18,"due exactly/no new result");
-        a.gunSoulWorldProgress.gunSoulWorldRecoveryReady=true;
+        a.gunSoulWorldState.progress.gunSoulWorldRecoveryReady=true;
         var order=new List<string>();
-        a.gunSoulWorldProgress.trace=delegate(string field){
+        a.gunSoulWorldState.progress.trace=delegate(string field){
             order.Add(field);Check(a.Applied && a.Watermark==18,"still applied during progress clears");
         };
         a.gunSoulWorldState.afterReceiptClear=delegate{
-            Check(string.Join(",",order)=="recovering,ready" && !a.gunSoulWorldProgress.gunSoulWorldRecovering && !a.gunSoulWorldProgress.gunSoulWorldRecoveryReady && !a.Applied && a.Watermark==18,"first cleanup after receipt clear");
+            Check(string.Join(",",order)=="recovering,ready" && !a.gunSoulWorldState.progress.gunSoulWorldRecovering && !a.gunSoulWorldState.progress.gunSoulWorldRecoveryReady && !a.Applied && a.Watermark==18,"first cleanup after receipt clear");
         };
         a.gunSoulWorldProgress.CompleteRecovery(a);
-        Check(!a.Applied && !a.gunSoulWorldProgress.gunSoulWorldRecovering && !a.gunSoulWorldProgress.gunSoulWorldRecoveryReady && a.Watermark==18,"finish preserves watermark");
+        Check(!a.Applied && !a.gunSoulWorldState.progress.gunSoulWorldRecovering && !a.gunSoulWorldState.progress.gunSoulWorldRecoveryReady && a.Watermark==18,"finish preserves watermark");
         a.JournalLoad(5,3);Check(a.Watermark==5 && !a.Applied && a.queues==1,"snapshot can restore earlier watermark");
         a.pendingClientJournal.floor=2;a.Reconnect();Check(a.Watermark==5,"foreign floor");
         a.pendingClientJournal.floor=1;a.JournalLoad(null,null);a.Reconnect();Check(a.Watermark==0 && a.queues==2,"no snapshot means zero; do not select world result");
         a.JournalLoad(18,6);a.Reconnect();Check(a.Watermark==18 && !a.Applied,"reconnect stale/equal and wrong slot");
         a.Add(22,4);a.Add(23,2);a.Add(21,4);a.canPrepare=false;a.Reconnect();Check(a.Watermark==18,"prepare rejected before commit");
+        Check(a.deferredTeleporterPosition.Pending,"rejected restore keeps deferred position");
         a.canPrepare=true;a.Reconnect();Check(a.Watermark==22 && !a.Applied && a.sends==1,"reconnect commits latest only, never sets online flag or sends online receipt");
+        Check(!a.deferredTeleporterPosition.Pending,"relocating to world result cancels deferred position");
         Check(!b.Applied && b.Watermark==0,"other instance untouched");
         b.Begin(uint.MaxValue);b.Add(0,4);b.Add(uint.MaxValue,4);b.Online();
         Check(b.Watermark==uint.MaxValue && b.Applied && !a.Applied && a.Watermark==22,"unsigned strict comparison and independent flags");

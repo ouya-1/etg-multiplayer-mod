@@ -212,8 +212,7 @@ namespace EtgMultiplayer
         internal long goopReplayJobs, goopReplayBuilt;
         internal long goopUncoverableReroutes;
 
-        internal readonly EtgMultiplayerPlugin.GoopRepairWatermarkCore Repair =
-            new EtgMultiplayerPlugin.GoopRepairWatermarkCore();
+        internal readonly GoopRepairWatermarkCore Repair = new GoopRepairWatermarkCore();
 
         // The next op id this client expects and the ids it knows are still
         // missing or unappliable.  A gap in a received datagram and a refusal the

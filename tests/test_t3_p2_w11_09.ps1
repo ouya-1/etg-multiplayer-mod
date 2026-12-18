@@ -79,9 +79,13 @@ public static class Lighting09Audit {
             ClassDeclarationSyntax core = null; FieldDeclarationSyntax owner = null;
             foreach (var candidate in root.DescendantNodes().OfType<ClassDeclarationSyntax>().Where(c => c.Identifier.ValueText == Core)) {
                 Need(rel == Visual && ++cores == 1, "unexpected owner type in " + rel);
-                var plugin = Class(root, "EtgMultiplayerPlugin");
-                core = candidate; owner = Field(plugin, Anchor); owners++;
-                Need(core.Parent == plugin && core.Modifiers.Any(SyntaxKind.PrivateKeyword) && core.Modifiers.Any(SyntaxKind.SealedKeyword), "private nested core");
+                var visualOwner = Class(root, "RoomLightingVisual");
+                var ns = visualOwner.Parent as NamespaceDeclarationSyntax;
+                Need(ns != null && ns.Name.ToString() == "EtgMultiplayer" &&
+                    visualOwner.Modifiers.Any(SyntaxKind.InternalKeyword) && visualOwner.Modifiers.Any(SyntaxKind.SealedKeyword) &&
+                    !root.DescendantNodes().OfType<ClassDeclarationSyntax>().Any(c => c.Identifier.ValueText == "EtgMultiplayerPlugin"), "namespace visual owner");
+                core = candidate; owner = Field(visualOwner, Anchor); owners++;
+                Need(core.Parent == visualOwner && core.Modifiers.Any(SyntaxKind.PrivateKeyword) && core.Modifiers.Any(SyntaxKind.SealedKeyword), "private nested core");
                 var init = owner.Declaration.Variables.Single().Initializer;
                 Need(owner.Modifiers.Any(SyntaxKind.PrivateKeyword) && owner.Modifiers.Any(SyntaxKind.ReadOnlyKeyword) && !owner.Modifiers.Any(SyntaxKind.StaticKeyword)
                     && owner.Declaration.Type.ToString() == Core && init != null && init.Value is ObjectCreationExpressionSyntax
@@ -101,10 +105,14 @@ public static class Lighting09Audit {
             if (rel == Visual) visual = text;
             if (rel == Observation) {
                 var p = Class(root, "EtgMultiplayerPlugin");
-                var fields = new[]{"roomLightingSequence","observedRoomLighting","roomLightingFinished","roomLightingSendAt","roomLightingStreams"};
-                var clear = p.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "ClearRoomLightingObservation");
-                observation = "using Dungeonator; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {\n" +
-                    Class(p,"RoomLightingObservation") + "\n" + String.Join("\n",fields.Select(s => Field(p,s).ToString())) + "\n" + clear + "\n} }";
+                var fields = new[]{"roomLightingVisual","roomLightingSequence","observedRoomLighting","roomLightingFinished","roomLightingSendAt","roomLightingStreams"};
+                var vo = Field(p,"roomLightingVisual");
+                Need(vo.ToString() == "private readonly RoomLightingVisual roomLightingVisual = new RoomLightingVisual();", "per-plugin visual owner");
+                var names = new[]{"RoomLightingVisualEnabled","RoomLightingVisualIsClient","TryGetVisualLightingFrame","TickRoomLightingVisual","ClearRoomLightingObservation"};
+                var methods = names.Select(n => p.Members.Single(m => (m is MethodDeclarationSyntax && ((MethodDeclarationSyntax)m).Identifier.ValueText == n) ||
+                    (m is PropertyDeclarationSyntax && ((PropertyDeclarationSyntax)m).Identifier.ValueText == n)));
+                observation = "using Dungeonator; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {\n" +
+                    Class(p,"RoomLightingObservation") + "\n" + String.Join("\n",fields.Select(s => Field(p,s).ToString())) + "\n" + String.Join("\n",methods) + "\n} }";
             }
             if (rel == "Networking/EtgMultiplayerRoomLightingWire.cs") wire = text;
             if (rel == "Networking/EtgMultiplayerProtocol.cs") {
@@ -171,9 +179,16 @@ namespace EtgMultiplayer {
         static int NetworkRoomKey(IntVector2 pos) { return pos.x; }
         static int checks; static uint sample;
         static void Check(bool ok,string name) { if (!ok) throw new InvalidOperationException(name); checks++; }
-        RoomHandler AnchorRoom() {
-            var f = typeof(RoomLightingSuppressionAnchorCore).GetField("lightingSuppressedRoom",BindingFlags.NonPublic | BindingFlags.Instance);
-            return (RoomHandler)f.GetValue(lightingSuppressionAnchor);
+        const BindingFlags PrivateInstance = BindingFlags.NonPublic | BindingFlags.Instance;
+        static object PrivateField(object owner, string name) {
+            return owner.GetType().GetField(name,PrivateInstance).GetValue(owner);
+        }
+        object Anchor() { return PrivateField(roomLightingVisual,"lightingSuppressionAnchor"); }
+        RoomHandler AnchorRoom() { return (RoomHandler)PrivateField(Anchor(),"lightingSuppressedRoom"); }
+        RoomHandler VisualRoom() { return (RoomHandler)PrivateField(PrivateField(roomLightingVisual,"lightingState"),"lightingRoom"); }
+        void SeedSuppression(RoomHandler room) {
+            object anchor = Anchor();
+            anchor.GetType().GetMethod("SuppressAfterVisualConflict",PrivateInstance).Invoke(anchor,new object[]{room});
         }
         void Frame(RoomHandler room,bool active) {
             int x = room.area.basePosition.x;
@@ -197,48 +212,48 @@ namespace EtgMultiplayer {
             Pixelator.Instance = new Pixelator { pointLightMultiplier=1 };
             RenderSettings.ambientIntensity=1; Time.unscaledTime=5;
             Check(p.AnchorRoom()==null && peer.AnchorRoom()==null, "initial null");
-            Check(!Object.ReferenceEquals(p.lightingSuppressionAnchor,peer.lightingSuppressionAnchor), "independent owners");
-            peer.lightingSuppressionAnchor.SuppressAfterVisualConflict(b);
+            Check(!Object.ReferenceEquals(p.Anchor(),peer.Anchor()), "independent owners");
+            peer.SeedSuppression(b);
             Check(p.AnchorRoom()==null && peer.AnchorRoom()==b, "independent writes");
 
             p.Frame(a,true); p.TickRoomLightingVisual();
-            Check(p.lightingState.lightingRoom==a && d.PlayerLightRadius==10 && RenderSettings.ambientIntensity==2, "active frame applies");
+            Check(p.VisualRoom()==a && d.PlayerLightRadius==10 && RenderSettings.ambientIntensity==2, "active frame applies");
             d.PlayerLightRadius=42; // another local effect owns this value now
             int restores=0;
             RenderSettings.BeforeWrite=delegate { Check(p.AnchorRoom()==null, "visual conflict must clear visuals before marking room"); restores++; };
             try { p.TickRoomLightingVisual(); } finally { RenderSettings.BeforeWrite=null; }
-            Check(restores==1 && RenderSettings.ambientIntensity==1 && p.lightingState.lightingRoom==null, "visuals cleared on conflict");
+            Check(restores==1 && RenderSettings.ambientIntensity==1 && p.VisualRoom()==null, "visuals cleared on conflict");
             Check(p.AnchorRoom()==a && d.PlayerLightRadius==42, "mark conflicting room without clobbering native change");
             int writes=RenderSettings.Writes;
             p.Frame(a,true); p.TickRoomLightingVisual(); p.TickRoomLightingVisual();
-            Check(p.AnchorRoom()==a && p.lightingState.lightingRoom==null && d.PlayerLightRadius==42 && RenderSettings.Writes==writes, "active same-room suppression");
+            Check(p.AnchorRoom()==a && p.VisualRoom()==null && d.PlayerLightRadius==42 && RenderSettings.Writes==writes, "active same-room suppression");
             if (client) p.roomLightingStreams.Remove(a.area.basePosition.x); else p.observedRoomLighting.Remove(a);
             p.TickRoomLightingVisual();
             Check(p.AnchorRoom()==a && d.PlayerLightRadius==42, "no frame is not an inactive frame");
 
             a.IsDarkAndTerrifying=true;
             p.Frame(a,false); p.TickRoomLightingVisual();
-            Check(p.AnchorRoom()==null && p.lightingState.lightingRoom==null && d.PlayerLightRadius==42, "inactive clears suppression only");
+            Check(p.AnchorRoom()==null && p.VisualRoom()==null && d.PlayerLightRadius==42, "inactive clears suppression only");
             Check(a.IsDarkAndTerrifying==!client, "inactive client fallback; host keeps native darkness");
             p.Frame(a,true); p.TickRoomLightingVisual();
-            Check(p.lightingState.lightingRoom==a && d.PlayerLightRadius==10, "active after inactive reapplies");
+            Check(p.VisualRoom()==a && d.PlayerLightRadius==10, "active after inactive reapplies");
             d.PlayerLightRadius=37; p.TickRoomLightingVisual();
             Check(p.AnchorRoom()==a && d.PlayerLightRadius==37, "second conflict");
             player.CurrentRoom=b; p.TickRoomLightingVisual();
-            Check(p.AnchorRoom()==null && p.lightingState.lightingRoom==null, "new room clears anchor even without a frame");
+            Check(p.AnchorRoom()==null && p.VisualRoom()==null, "new room clears anchor even without a frame");
             player.CurrentRoom=a; p.TickRoomLightingVisual();
-            Check(p.lightingState.lightingRoom==a && d.PlayerLightRadius==10, "re-entry not sticky");
+            Check(p.VisualRoom()==a && d.PlayerLightRadius==10, "re-entry not sticky");
 
             // An active visual and a seeded marker make the order observable at a real
             // restore setter; checking only the final null would miss reversed calls.
-            p.lightingSuppressionAnchor.SuppressAfterVisualConflict(a); p.Frame(a,false);
+            p.SeedSuppression(a); p.Frame(a,false);
             restores=0;
             RenderSettings.BeforeWrite=delegate { Check(p.AnchorRoom()==null, "inactive clears anchor before visual restoration"); restores++; };
             try { p.TickRoomLightingVisual(); } finally { RenderSettings.BeforeWrite=null; }
             Check(restores==1 && p.AnchorRoom()==null && d.PlayerLightRadius==37, "inactive cleanup restored saved radius");
 
             p.Frame(a,true); p.TickRoomLightingVisual();
-            p.lightingSuppressionAnchor.SuppressAfterVisualConflict(a);
+            p.SeedSuppression(a);
             p.roomLightingSequence=19; p.roomLightingFinished.Add(a); p.roomLightingSendAt=9;
             restores=0;
             RenderSettings.BeforeWrite=delegate {
@@ -247,7 +262,7 @@ namespace EtgMultiplayer {
                 restores++;
             };
             try { p.ClearRoomLightingObservation(); } finally { RenderSettings.BeforeWrite=null; }
-            Check(restores==1 && p.AnchorRoom()==null && p.lightingState.lightingRoom==null && d.PlayerLightRadius==37, "observation reset final state");
+            Check(restores==1 && p.AnchorRoom()==null && p.VisualRoom()==null && d.PlayerLightRadius==37, "observation reset final state");
             Check(p.roomLightingSequence==0 && p.roomLightingSendAt==0 && p.observedRoomLighting.Count==0 &&
                 p.roomLightingFinished.Count==0 && p.roomLightingStreams.Count==0, "remaining observation state reset");
             Check(peer.AnchorRoom()==b, "reset isolated to calling instance");

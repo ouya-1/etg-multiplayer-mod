@@ -1220,7 +1220,7 @@ namespace EtgMultiplayer
             environmentState.environmentStates.Clear();
             environmentState.pendingEnvironmentStates.Clear();
             ClearTrapLookupCaches();
-            ClearExtraTrapLookupCaches();
+            ExtraTrapLookupCache.Clear();
             environmentState.pendingTableFlips.Clear();
             environmentState.replayQueue.ClearFloorReplay();
             environmentState.mineCartSwitchRequestAt.Clear();

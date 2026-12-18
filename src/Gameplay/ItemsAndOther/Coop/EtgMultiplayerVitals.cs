@@ -682,6 +682,18 @@ namespace EtgMultiplayer
             return ReadVitalsCore(packet, offset, Encoding.UTF8.GetString(packet, offset + VitalsCoreSize, length));
         }
 
+        private static PlayerVitals ReadRecoveryVitals(byte[] bytes, int offset, RecoveryPickupRefs refs)
+        {
+            PlayerVitals row = ReadVitalsRecord(bytes, offset);
+            if (row != null) RecoveryRecordRefs.ReadEquipment(ref row.equipText, refs);
+            return row;
+        }
+
+        private static string ReadRecoveryEquipmentText(BinaryReader reader, RecoveryInventory inventory, RecoveryPickupRefs refs)
+        {
+            return RecoveryRecordRefs.ReadEquipmentSuffix(reader, refs) ?? CardItemsText(RecoveryInventoryItems(inventory));
+        }
+
         private static string ReadRecoveryEquipmentText(BinaryReader reader, RecoveryInventory inventory)
         {
             return reader.BaseStream.Position < reader.BaseStream.Length ? reader.ReadString()

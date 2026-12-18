@@ -97,7 +97,7 @@ class EtgMultiplayerPlugin {
     void SubmitReadySends(IReadySendBatch b,SteamSocketSend[] sends,int n,bool retry) { throw new Exception(); }
     void BroadcastWorldPacket(byte[] p) { throw new Exception("unexpected broadcast"); }
     class RemoteDispersalParticleEmitter {
-        public void Tick(EtgMultiplayerPlugin p,List<KeyValuePair<ulong,RemotePlayerMesh>> meshes,CompatBeamMeshReceiver r) {}
+        public void Tick(EtgMultiplayerPlugin p,CompatBeamMeshReceiver r) {}
         public void TryEmitDestructionBurst(EtgMultiplayerPlugin p,Projectile prefab,Vector3 origin,Vector3[] v,int n,float age) {}
         public void TryEmitGenericDestructionBurst(EtgMultiplayerPlugin p,CompatBeamMeshFrame f,float age) {}
     }

@@ -45,6 +45,38 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, RoomLightingStream> roomLightingStreams =
             new Dictionary<int, RoomLightingStream>();
 
+        private readonly RoomLightingVisual roomLightingVisual = new RoomLightingVisual();
+
+        // Keep role reads live across native visual setters; both frame maps remain private.
+        internal bool RoomLightingVisualEnabled { get { return (IsClient || hosting) && sessionStarted; } }
+        internal bool RoomLightingVisualIsClient { get { return IsClient; } }
+
+        internal bool TryGetVisualLightingFrame(RoomHandler room, out byte[] frame)
+        {
+            if (IsClient)
+            {
+                RoomLightingStream stream;
+                if (roomLightingStreams.TryGetValue(NetworkRoomKey(room.area.basePosition), out stream))
+                    return stream.TryGet(Time.unscaledTime, out frame);
+            }
+            else
+            {
+                RoomLightingObservation observation;
+                if (observedRoomLighting.TryGetValue(room, out observation) && observation.Packet != null)
+                {
+                    frame = observation.Packet;
+                    return true;
+                }
+            }
+            frame = null;
+            return false;
+        }
+
+        private void TickRoomLightingVisual()
+        {
+            roomLightingVisual.TickRoomLightingVisual(this);
+        }
+
         private void TickRoomLighting()
         {
             TickRoomLightingVisual();
@@ -174,7 +206,7 @@ namespace EtgMultiplayer
             {
                 visiblePixelator = Pixelator.HasInstance ? Pixelator.Instance : null;
                 if (visiblePixelator == null) return;
-                ReadLighting(dungeon, visiblePixelator, visibleLighting);
+                RoomLightingVisual.ReadLighting(dungeon, visiblePixelator, visibleLighting);
                 visiblePlayerLight = dungeon.PlayerIsLight;
             }, delegate
             {
@@ -196,8 +228,8 @@ namespace EtgMultiplayer
 
         private void ClearRoomLightingObservation()
         {
-            ClearRoomLightingVisual();
-            lightingSuppressionAnchor.Clear();
+            roomLightingVisual.ClearRoomLightingVisual(this);
+            roomLightingVisual.ClearSuppression();
             roomLightingSequence = 0;
             observedRoomLighting.Clear();
             roomLightingFinished.Clear();

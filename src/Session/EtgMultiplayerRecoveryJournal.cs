@@ -218,7 +218,7 @@ namespace EtgMultiplayer
                     RequireRecovery(journal.inventory != null, "Invalid recovery inventory payload.");
                     byte[] vitals = reader.ReadBytes(VitalsRecordSize);
                     RequireRecovery(vitals.Length == VitalsRecordSize, "Truncated recovery life counters.");
-                    journal.vitals = ReadRecoveryVitalsRecord(vitals, 0, refs);
+                    journal.vitals = ReadRecoveryVitals(vitals, 0, refs);
                     RequireRecovery(journal.vitals != null, "Invalid recovery life counters.");
                     int count = reader.ReadInt32();
                     RequireRecovery(count >= 0 && count <= 100000 && count <= (stream.Length - stream.Position) / 4,

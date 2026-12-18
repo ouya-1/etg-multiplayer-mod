@@ -1,6 +1,7 @@
 #requires -Version 7.0
 # #2642: Roslyn ownership audit + in-memory C#5 product projection, no game or sockets.
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
 $src = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../src'))
 $dir = Join-Path $src 'Gameplay/ItemsAndOther/Goop'
 $owner = Join-Path $dir 'EtgMultiplayerGoopRepairWatermarkCore.cs'
@@ -28,9 +29,18 @@ public static class WatermarkAudit
         int errors = 0;
         if (local)
         {
-            var vars = core.Members.OfType<FieldDeclarationSyntax>().SelectMany(f => f.Declaration.Variables)
+            var ns = core.Parent as NamespaceDeclarationSyntax;
+            if (ns == null || ns.Name.ToString() != "EtgMultiplayer" || !core.Modifiers.Any(SyntaxKind.InternalKeyword)
+                || !core.Modifiers.Any(SyntaxKind.SealedKeyword) || core.Modifiers.Any(SyntaxKind.PartialKeyword)
+                || root.DescendantNodes().OfType<ClassDeclarationSyntax>().Any(c => c.Identifier.ValueText == "EtgMultiplayerPlugin")) errors++;
+            var fields = core.Members.OfType<FieldDeclarationSyntax>();
+            var vars = fields.Where(f => !f.Modifiers.Any(SyntaxKind.ConstKeyword)).SelectMany(f => f.Declaration.Variables)
                 .Select(v => v.Identifier.ValueText).ToArray();
             if (vars.Length != 19 || Names.Except(vars).Any()) errors++;
+            var constants = fields.Where(f => f.Modifiers.Any(SyntaxKind.ConstKeyword)).SelectMany(f => f.Declaration.Variables)
+                .Select(v => v.Identifier.ValueText).ToArray();
+            if (constants.Length != 4 || new[] { "ReplayRequestSeconds", "BaselineRepeatSeconds", "GoopRepairNoProgressLimit",
+                "GoopRepairSnapshotWaitCap" }.Except(constants).Any()) errors++;
             if (core.Members.OfType<MethodDeclarationSyntax>().Any(m => m.ReturnType is ArrayTypeSyntax)
                 || core.Members.OfType<PropertyDeclarationSyntax>().Any(p => p.Type is ArrayTypeSyntax)) errors++;
         }
@@ -77,19 +87,19 @@ foreach ($file in $files) {
     if ([WatermarkAudit]::Violations($root, $file.FullName -eq $owner)) { throw "Ownership violation: $file" }
     if ($file.DirectoryName -eq $dir -and $file.BaseName -in 'EtgMultiplayerGoop','EtgMultiplayerGoopRecovery','EtgMultiplayerGoopState','EtgMultiplayerGoopRepairWatermarkCore') {
         if ($root.ContainsDiagnostics) { throw "Invalid C#5: $file" }
-        $units[$file.BaseName] = $root.Members[0].Members[0].Members
+        $units[$file.BaseName] = $root.Members[0].Members[0]
     }
 }
-$main = $units.EtgMultiplayerGoop
-$state = $units.EtgMultiplayerGoopState
-$recovery = $units.EtgMultiplayerGoopRecovery
+$main = $units.EtgMultiplayerGoop.Members
+$state = $units.EtgMultiplayerGoopState.Members
+$recovery = $units.EtgMultiplayerGoopRecovery.Members
 $clear = $main.Where({ $_.Identifier.ValueText -ceq 'ClearGoopState' })[0].Body
 $wireReset = $main.Where({ $_.Identifier.ValueText -ceq 'ResetGoopWireSession' })[0].Body
 $pos = -1
 foreach ($step in 'ResetGoopFloods();','Repair.ClearTransformCut();','goopCellBurns.Clear();','goopUnresolvedOpIds.Count;',
     'Repair.PreserveResidual();','goopRepairResidualUnresolved =','goopRepairResidualCut = GoopCut();','goopRepairResidualWire =',
     'Repair.ResetWatermark();','goopUnresolvedOpIds.Clear();','goopUnresolvedAsks.Clear();','Repair.ResetFloorRepair();',
-    'goopRepairStalls = 0;','Repair.ResetStallHistory();','goopState.ResetForFloor();','goopDefinitionTableNeed = false;',
+    'Capture.ResetRepairStalls();','Repair.ResetStallHistory();','goopState.ResetForFloor();','Capture.ClearDefinitionNeed();',
     'Repair.ResetDefinitions(goopBaselineShapeRejects);','goopDefinitions.Clear();','Repair.ResetFloorRequest();','ClearGoopBaselineFloorState();') {
     $i = $clear.ToString().IndexOf($step,[StringComparison]::Ordinal)
     if ($i -le $pos) { throw "Floor order: $step" }
@@ -98,13 +108,15 @@ foreach ($step in 'ResetGoopFloods();','Repair.ClearTransformCut();','goopCellBu
 if ($wireReset.Statements[-1].ToString() -cne 'goopState.Repair.DiscardResidual();') { throw 'Session reset' }
 $floor = $clear.Statements.Where({ $_.ToString() -match '^goopState\.Repair\.' })
 $fields = foreach ($node in $state) {
-    if ($node.Identifier.ValueText -ceq 'goopTransformBaselineCut' -or $node.ToString().StartsWith('internal readonly EtgMultiplayerPlugin.GoopRepairWatermarkCore Repair') -or
+    if ($node.Identifier.ValueText -ceq 'goopTransformBaselineCut' -or $node.ToString().StartsWith('internal readonly GoopRepairWatermarkCore Repair') -or
+        $node.ToString().StartsWith('internal readonly EtgMultiplayerPlugin.GoopCaptureReplayCore Capture') -or
         $node.ToString() -match '^internal (bool|uint|ulong|int|long|float) ' -or
         $node.ToString() -match '^internal readonly (List<ulong>|Dictionary<ulong, byte>) ') { $node.ToString() }
 }
 $methods = $recovery.Where({ $_.Identifier.ValueText -in 'TickGoopWatermark','HandleGoopWatermark','NoteGoopDefinitionNeed','GoopDefinitionWant',
     'GoopBaselineWantAllowed','RequestGoopBaseline','NoteGoopUnresolved','MinGoopUnresolved','RequestGoopReplay','TickGoopRepair','GoopCut' })
-$constants = $main.Where({ $_.ToString() -match '^private const (float|int) Goop(ReplayRequestSeconds|RepairNoProgressLimit|RepairSnapshotWaitCap|RepairAskPerIdCap|UnresolvedCapacity|BaselineRepeatSeconds|RepairStallLimit) =' })
+$constants = $main.Where({ $_.ToString() -match '^private const (float|int) Goop(ReplayRequestSeconds|RepairAskPerIdCap|UnresolvedCapacity|BaselineRepeatSeconds|RepairStallLimit) =' })
+$publisher = $main.Where({ $_.Identifier.ValueText -cin 'CreateWatermarkPacket','PublishWatermark' })
 $send = [WatermarkAudit]::Parse([IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerTransport.cs'))).Members[0].Members.Where({ $_.Identifier.ValueText -ceq 'SendResult' })
 $wire = [IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerGoopWire.cs'))
 $code = @"
@@ -113,13 +125,14 @@ $wire
 $([IO.File]::ReadAllText((Join-Path $dir 'EtgMultiplayerRepairSignatureCore.cs')))
 $([IO.File]::ReadAllText((Join-Path $dir 'EtgMultiplayerGoopBaselineRequestCore.cs')))
 namespace EtgMultiplayer {
+$($units.EtgMultiplayerGoopRepairWatermarkCore)
 $($send -join " ")
 internal sealed partial class EtgMultiplayerGoopState {
     $($fields -join [Environment]::NewLine)
     internal readonly List<int> goopJournal = new List<int>();
 }
-public partial class EtgMultiplayerPlugin {
-    $($units.EtgMultiplayerGoopRepairWatermarkCore -join [Environment]::NewLine)
+public partial class EtgMultiplayerPlugin $($units.EtgMultiplayerGoop.BaseList) {
+    $($publisher -join [Environment]::NewLine)
     $($constants -join [Environment]::NewLine)
     $($methods -join [Environment]::NewLine)
     void Floor() { $($floor -join [Environment]::NewLine) }
@@ -138,9 +151,9 @@ $code += @'
     void TickGoopBaselineWatchdog() {}
     void LogBoth(string s) {}
     int sent;
-    byte[] last;
+    byte[] last, lastInput;
     SendResult result;
-    bool BroadcastWorldPacket(byte[] p) { sent++; last = (byte[])p.Clone(); return true; }
+    bool BroadcastWorldPacket(byte[] p) { sent++; lastInput = p; last = (byte[])p.Clone(); return true; }
     void SendWorldPacket(byte[] p, object peer) { BroadcastWorldPacket(p); }
     SendResult TrySendWorldPacketToPeer(byte[] p, object peer) { BroadcastWorldPacket(p); return result; }
 
@@ -174,13 +187,17 @@ $code += @'
         Time.unscaledTime = 1;
         a.TickGoopWatermark();
         Check(a.sent == 1 && a.last.Length == 14 && a.last[4] == 0x49 && a.last[12] == 1 && GoopWire.ReadUInt32(a.last,8) == 0,"empty host head");
+        byte[] firstPacket = a.lastInput;
+        Check(BitConverter.ToString(a.last) == BitConverter.ToString(GoopWire.BuildRequest(3,0,1,255)),"exact empty 0x49");
         a.goopState.goopJournal.Add(1);
-        a.goopState.nextGoopOpId = 11;
+        for (int i=0; i<10; i++) a.goopState.Capture.AllocateOpId();
         a.TickGoopWatermark();
         Check(a.sent == 1,"cooldown");
         Time.unscaledTime = 2;
         a.TickGoopWatermark();
         Check(a.sent == 2 && GoopWire.ReadUInt32(a.last,8) == 10,"host update");
+        Check(object.ReferenceEquals(firstPacket,a.lastInput) &&
+            BitConverter.ToString(a.last) == BitConverter.ToString(GoopWire.BuildRequest(3,10,1,255)),"reused exact 0x49");
         a.HandleGoopWatermark(a.last);
         Check(r.Through == 10 && r.TailPending && r.NextAt == 2.25f,"tail grace");
         Time.unscaledTime = 2.125f;
@@ -198,7 +215,7 @@ $code += @'
         a.result = SendResult.BufferConsumed;
         a.TickGoopRepair();
         Check(!r.Pending && r.TailPending && a.sent == 4,"not coverage");
-        a.goopState.goopCutApplied = 12;
+        a.goopState.Capture.ObserveApplied(12);
         a.TickGoopRepair();
         Check(!r.TailPending && a.sent == 4,"local catch-up");
         r.PublishTransformCut(0);
@@ -225,7 +242,12 @@ $code += @'
         r.PreserveResidual();
         a.ResetWire();
         Defaults(r,42,false);
-        b.goopState.goopSnapshotRequired = true;
+        a.hostFloorCounter = 4;
+        a.goopState.goopJournal.Clear();
+        a.TickGoopWatermark();
+        Check(!object.ReferenceEquals(firstPacket,a.lastInput) &&
+            BitConverter.ToString(a.last) == BitConverter.ToString(GoopWire.BuildRequest(4,0,1,255)),"fresh floor packet, empty journal");
+        b.goopState.Capture.RequireSnapshot();
         b.RequestGoopBaseline("snapshot");
         for (int i=0;i<8;i++) { Time.unscaledTime = 10 + i*0.5f; b.TickGoopRepair(); }
         Check(b.sent == 3 && b.last[12] == 2 && b.goopState.Repair.Pending && b.goopState.goopBaselineRequested,"bounded snapshot retry");
@@ -238,7 +260,7 @@ $code += @'
         Check(c.sent == 3 && c.last[12] == 2 && c.goopState.Repair.NextAt == 21,"same-tick escalation");
         var d = new EtgMultiplayerPlugin();
         d.goopState.Repair.ScheduleReplay(21);
-        d.goopState.goopDeferredPrompt = true;
+        d.goopState.Capture.RequestDeferredPrompt();
         d.TickGoopRepair();
         Check(d.sent == 1 && d.last[12] == 1,"same-frame deferred repair");
         return checks;
@@ -246,6 +268,10 @@ $code += @'
 }
 }
 '@
+# Include the actual capture commands and state views used by this projection.
+$capture = Get-H2GoopCoreMembers (Get-H2UnitIndex $src) GoopCaptureReplayCore Capture $code
+$code += ' namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { internal sealed class GoopCaptureReplayCore { ' +
+    ($capture -join [Environment]::NewLine) + ' } } }'
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 $count = [EtgMultiplayer.EtgMultiplayerPlugin]::Verify()
 "PASS T3-P2-W2-01 src=$($files.Count) private=19 externalWrites=0 refOut=0 mutableEscapes=0 negatives=5 C#5 checks=$count"

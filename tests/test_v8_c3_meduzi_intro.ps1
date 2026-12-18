@@ -51,6 +51,19 @@ foreach ($path in $boss,$body) {
         $expected=$expected -creplace 'clientMeduziIntroActor = actor;\n                clientMeduziIntroId = frame.id;\n                clientMeduziIntroStarted = true;', 'meduziIntroCore.Begin(actor, frame.id);'
     } else {
         if ($before -ne 6 -or $after -ne 6) { throw 'Body count' }
+        # The later MeduziMuzzle promotion changed only the owner of these two symbols.
+        # Verify both declarations before expanding their exact sites in the full consumer.
+        $oldMuzzle=git --no-lazy-fetch -C $root show 'ec20eb532c76b54964375701193ee3deae2860b6:src/Gameplay/ItemsAndOther/EtgMultiplayerMeduziMuzzle.cs'
+        if ($LASTEXITCODE) { throw 'Missing C3 muzzle baseline' }
+        $oldMembers=(Plugin (Parse ($oldMuzzle -join [char]10))).Members
+        $muzzle=(Parse (Get-Content -Raw -LiteralPath "$root/src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerMeduziMuzzle.cs")).Members.Members
+        if ($muzzle.Identifier.ValueText -cne 'MeduziMuzzle' -or $muzzle.Modifiers.ToString() -cne 'internal static' -or
+            $oldMembers.Count -ne 2 -or $muzzle.Members.Count -ne 2) { throw 'Muzzle owner changed' }
+        for ($i=0;$i -lt 2;$i++) {
+            $tokens=($oldMembers[$i].DescendantTokens().Text -join ' ').Replace('private ','internal ').Replace('MeduziMuzzleGuid','Guid').Replace('MeduziVfxLiveCount','LiveVfxCount')
+            if (($muzzle.Members[$i].DescendantTokens().Text -join ' ') -cne $tokens) { throw 'Muzzle helper changed' }
+        }
+        $expected=$expected.Replace('MeduziMuzzleGuid','MeduziMuzzle.Guid').Replace('MeduziVfxLiveCount(animator.OtherVFX[i].vfxPool)','MeduziMuzzle.LiveVfxCount(animator.OtherVFX[i].vfxPool)')
         $take=@(
             'AIActor actor;'
             '            int id;'
