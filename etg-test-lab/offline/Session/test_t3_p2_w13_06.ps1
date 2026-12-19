@@ -33,7 +33,8 @@ public sealed class LobbyRuleAudit2778
             var root = tree.GetRoot();
             foreach (var t in root.DescendantTrivia().Where(x => x.IsKind(SyntaxKind.DisabledTextTrivia)))
                 Need(!SyntaxFactory.ParseTokens(t.ToString()).Any(Target), "Review inactive target in " + file);
-            if (!root.DescendantTokens().Any(Target) && Path.GetFileName(file) != "EtgMultiplayerLobbyRules.cs") continue;
+            if (!root.DescendantTokens().Any(Target) && !new[]{"EtgMultiplayerLobbyRules.cs","EtgMultiplayerSession.cs",
+                "EtgMultiplayerCultistSelection.cs","EtgMultiplayerSessionAdmissionTransitionsCore.cs"}.Contains(Path.GetFileName(file))) continue;
             Need(!tree.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error), "Invalid syntax in " + file);
             relevant.Add(tree);
         }
@@ -66,6 +67,10 @@ public sealed class LobbyRuleAudit2778
         var bytes = core.GetMembers().OfType<IFieldSymbol>().Single();
         var view = plugin.GetMembers(Flag).OfType<IPropertySymbol>().Single();
         var holder = plugin.GetMembers(Handle).OfType<IFieldSymbol>().Single();
+        var boardPort = plugin.GetTypeMembers("LobbyBoardPort").SingleOrDefault();
+        var boardView = boardPort == null ? null : boardPort.GetMembers(Flag).OfType<IPropertySymbol>().SingleOrDefault();
+        if (count) Need(boardView != null && !boardView.IsStatic && boardView.SetMethod == null && !boardView.ReturnsByRef &&
+            boardView.Type.SpecialType == SpecialType.System_Byte, "Missing read-only board rule adapter");
         var dto = plugin.GetTypeMembers("HostCheckpoint").Single().GetMembers(Flag).OfType<IFieldSymbol>().Single();
         Need(bytes.Name == Flag && bytes.DeclaredAccessibility == Accessibility.Private && !bytes.IsStatic &&
             bytes.Type.SpecialType == SpecialType.System_Byte, "Core must own one private instance byte");
@@ -119,6 +124,18 @@ public sealed class LobbyRuleAudit2778
                 }
                 continue;
             }
+            if (boardView != null && Same(symbol,boardView))
+            {
+                var argUse = n.Parent as ArgumentSyntax;
+                var invocation = argUse == null ? null : argUse.Parent.Parent as InvocationExpressionSyntax;
+                var consumer = model.GetEnclosingSymbol(id.SpanStart).ContainingType;
+                Need(!write && !escape && consumer != null && consumer.Name == "LobbyBoardPresentation" &&
+                    Path.GetFileName(tree.FilePath) == "EtgMultiplayerLobbyPanel.cs" &&
+                    invocation != null && invocation.ArgumentList.Arguments.Count == 1 &&
+                    invocation.Expression.ToString() == "FoyerLobbyRules.FriendlyGoopDamageAllowed", "Unreviewed board rule access at " + at);
+                if (count) PanelReads++;
+                continue;
+            }
             if (!Same(symbol,view) && !Same(symbol,bytes)) continue; // A distinct, bound symbol.
             Need(!escape, "ref/out/address escape at " + at);
             var owner = model.GetEnclosingSymbol(id.SpanStart).ContainingType;
@@ -132,7 +149,14 @@ public sealed class LobbyRuleAudit2778
             else if (count && Same(symbol,view))
             {
                 if (Path.GetFileName(tree.FilePath) == "EtgMultiplayerGoopFriendly.cs") GoopReads++;
-                if (Path.GetFileName(tree.FilePath) == "EtgMultiplayerLobbyPanel.cs") PanelReads++;
+                if (boardPort != null && Same(owner,boardPort))
+                {
+                    var property = id.Ancestors().OfType<PropertyDeclarationSyntax>().SingleOrDefault();
+                    Need(property != null && Same(model.GetDeclaredSymbol(property),boardView) &&
+                        Path.GetFileName(tree.FilePath) == "EtgMultiplayerMenu.cs" &&
+                        String.Concat(property.AccessorList.DescendantTokens().Select(t=>t.Text)) == "{get{returnowner.lobbyRules;}}",
+                        "Board getter must forward the owning plugin rule byte at " + at);
+                }
             }
         }
     }
@@ -167,6 +191,19 @@ public sealed class LobbyRuleAudit2778
         return TypeNode(file,"EtgMultiplayerPlugin").Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == name);
     }
     public string MethodText(string file, string name) { return Method(file,name).ToString(); }
+    public string RevokeMutation(string file,bool wrongOwner)
+    {
+        var m=Method(file,"ResetFoyerLobby");
+        var call=m.Body.Statements.OfType<ExpressionStatementSyntax>().Single(s=>
+            String.Concat(s.DescendantTokens().Select(t=>t.Text))=="sessionAdmission.RevokeTeamEntry();");
+        if(!wrongOwner) return m.WithIdentifier(SyntaxFactory.Identifier("ResetWithoutRevoke"))
+            .WithBody(m.Body.WithStatements(m.Body.Statements.Remove(call))).ToString();
+        var receiver=((MemberAccessExpressionSyntax)((InvocationExpressionSyntax)call.Expression).Expression).Expression;
+        return m.ReplaceNode(receiver,SyntaxFactory.ParseExpression("other.sessionAdmission"))
+            .WithIdentifier(SyntaxFactory.Identifier("ResetWithWrongOwner"))
+            .AddParameterListParameters(SyntaxFactory.Parameter(SyntaxFactory.Identifier("other"))
+                .WithType(SyntaxFactory.ParseTypeName("EtgMultiplayerPlugin").WithTrailingTrivia(SyntaxFactory.Space))).ToString();
+    }
     public string Local(string file, string method, string name)
     {
         return Method(file,method).DescendantNodes().OfType<LocalDeclarationStatementSyntax>().Single(s => s.Declaration.Variables.Any(v => v.Identifier.ValueText == name)).ToString();
@@ -200,15 +237,20 @@ using System.Collections.Generic;
 namespace EtgMultiplayer {
 $($audit.TypeText('EtgMultiplayerLobbyRules.cs','FoyerLobbyRules'))
 $($audit.TypeText($lobby,'LobbyRuleSnapshotCore'))
+$($audit.TypeText('EtgMultiplayerSessionAdmissionTransitionsCore.cs','SessionAdmissionTransitionsCore'))
 public partial class EtgMultiplayerPlugin {
     $($audit.Field($lobby,'EtgMultiplayerPlugin','lobbyRuleSnapshot'))
     $($audit.Property($lobby,'lobbyRules'))
+    $($audit.Field('EtgMultiplayerSession.cs','EtgMultiplayerPlugin','sessionAdmission'))
+    $($audit.Property('EtgMultiplayerCultistSelection.cs','clientTeamEntryGranted'))
     $($audit.MethodText($lobby,'ResetFoyerLobby'))
+    $($audit.RevokeMutation($lobby,$false))
+    $($audit.RevokeMutation($lobby,$true))
     $($audit.MethodText($lobby,'RetireFoyerLobby'))
     $($audit.MethodText($lobby,'ToggleFriendlyGoopDamageRule'))
     $($audit.MethodText($lobby,'ToggleLobbyRules'))
 
-    sealed class HostCheckpoint { $($audit.Field('EtgMultiplayerHostCheckpointState.cs','HostCheckpoint','lobbyRules')) }
+    sealed class HostCheckpoint { $($audit.Field('EtgMultiplayerDifficultyScaling.cs','HostCheckpoint','lobbyRules')) }
     sealed class Floor { public bool noFriendlyGoopDamage; }
     HostCheckpoint Capture() { var checkpoint=new HostCheckpoint(); $($audit.Expression($continuation,'AssembleHostCheckpoint','lobbyRules')) return checkpoint; }
     void Resume(HostCheckpoint checkpoint) { $($audit.Expression($continuation,'BeginHostContinuation','lobbyRuleSnapshot')) }
@@ -236,7 +278,8 @@ public partial class EtgMultiplayerPlugin {
         public void ClearVersion() {} public void ClearFoyerSeats() {} public void ClearMembers() {}
         public void ForgetDifficulty() {} public void RetireReadyRequest() {} public void ResetForLobby() {}
         public void ClearPublishedHolds() {} public void ClearHostLoss() {} public void Collapse() {}
-        public void ResetForLobbyReturn() {} public void ResetLanSelection() {} public void ApplyHostEdit(RunDifficultyRules r) {}
+        public Action OnResetForLobbyReturn;
+        public void ResetForLobbyReturn() { if(OnResetForLobbyReturn!=null) OnResetForLobbyReturn(); } public void ResetLanSelection() {} public void ApplyHostEdit(RunDifficultyRules r) {}
         public void ConfirmRestoredRules() {}
     }
     readonly Other lobbyMembership=new Other(), lobbyReadiness=new Other(), foyerGateDiagnostics=new Other(), foyerLobbySelection=new Other(), teamEntry=new Other();
@@ -245,7 +288,7 @@ public partial class EtgMultiplayerPlugin {
     readonly Dictionary<int,Peer> participants=new Dictionary<int,Peer>(); readonly Dictionary<Handle,Peer> peers=new Dictionary<Handle,Peer>();
     readonly byte[] lobbyHoldSeconds=new byte[4]; readonly uint[] lobbyAcknowledgedRequests=new uint[4];
     const int MaxPeers=3; const float PeerTimeout=8f,LobbyReconnectHoldSeconds=30f;
-    bool hosting,IsClient,sessionStarted,SteamHasLobby,lobbyStartSuppressed,lobbyReturning,pendingRuleEditMenu,clientTeamEntryGranted,foyerLanScanned,canEditGoop;
+    bool hosting,IsClient,sessionStarted,SteamHasLobby,lobbyStartSuppressed,lobbyReturning,pendingRuleEditMenu,foyerLanScanned,canEditGoop;
     uint lobbyStartId,lobbySeenRevision,lobbyConfigRevision,lobbyRetiredEpoch,lobbyEpoch=17,challengeCommitEpoch,challengeCommitStartId;
     byte lobbyConflictMask,lobbyHoldMask,lobbySteamOriginMask,lobbyLocalCharacter,lobbyStage;
     float lobbyBroadcastAt,lobbyStartDiagnosticAt,lobbyReadyEpochDiagnosticAt,foyerReadyEpochDiagnosticAt,lobbyStateEpochDiagnosticAt;
@@ -257,6 +300,40 @@ public partial class EtgMultiplayerPlugin {
     bool CanLocalHostEditLobbyDifficulty(){return canEditGoop;} void LogBoth(string s){} void NoteLobbyEvent(string s){}
     static string MenuText(string en,string zh){return en;}
 
+    bool grantAtTeamReset; int teamResets;
+    EtgMultiplayerPlugin() { teamEntry.OnResetForLobbyReturn=delegate { grantAtTeamReset=clientTeamEntryGranted;teamResets++; }; }
+    void SeedAdmission() {
+        sessionAdmission.BeginAdmissionAttempt();
+        sessionAdmission.ObserveTeamEntryGrant(1);
+        lobbyHoldSeconds[2]=7;
+        lobbyAcknowledgedRequests[2]=19;
+    }
+    bool AdmissionClean(Guid stamp) {
+        return !clientTeamEntryGranted && !grantAtTeamReset && teamResets==1 &&
+            lobbyHoldSeconds[2]==0 && lobbyAcknowledgedRequests[2]==0 && stamp!=Guid.Empty && sessionAdmission.AdmissionAttemptId==stamp;
+    }
+    static void ExerciseAdmission() {
+        var a=new EtgMultiplayerPlugin();var b=new EtgMultiplayerPlugin();
+        a.sessionAdmission.ObserveTeamEntryGrant(0);a.sessionAdmission.ObserveTeamEntryGrant(2);
+        Check(!a.clientTeamEntryGranted && !b.clientTeamEntryGranted,"only real grant code one grants entry");
+        a.SeedAdmission();b.SeedAdmission();Guid aId=a.sessionAdmission.AdmissionAttemptId, bId=b.sessionAdmission.AdmissionAttemptId;
+        Check(aId!=bId && a.clientTeamEntryGranted && b.clientTeamEntryGranted,"distinct admissions start granted");
+        a.ResetFoyerLobby();
+        Check(a.AdmissionClean(aId) && b.clientTeamEntryGranted && b.lobbyHoldSeconds[2]==7 &&
+            b.lobbyAcknowledgedRequests[2]==19 && b.sessionAdmission.AdmissionAttemptId==bId,"reset revokes before team cleanup, clears roster markers, no cross-owner change");
+        var missing=new EtgMultiplayerPlugin();missing.SeedAdmission();Guid mId=missing.sessionAdmission.AdmissionAttemptId;
+        missing.ResetWithoutRevoke();
+        Check(!missing.AdmissionClean(mId) && missing.clientTeamEntryGranted && missing.grantAtTeamReset &&
+            missing.lobbyHoldSeconds[2]==0 && missing.lobbyAcknowledgedRequests[2]==0,"remove revoke leaves grant through otherwise real cleanup");
+        var wrong=new EtgMultiplayerPlugin();wrong.SeedAdmission();Guid wId=wrong.sessionAdmission.AdmissionAttemptId;
+        wrong.ResetWithWrongOwner(b);
+        Check(!wrong.AdmissionClean(wId) && wrong.clientTeamEntryGranted && wrong.grantAtTeamReset &&
+            !b.clientTeamEntryGranted && b.sessionAdmission.AdmissionAttemptId==bId,"wrong owner revokes other admission, not the resetting owner");
+        var retire=new EtgMultiplayerPlugin();retire.SeedAdmission();Guid rId=retire.sessionAdmission.AdmissionAttemptId;
+        retire.hosting=true;retire.sessionStarted=true;retire.SteamHasLobby=true;
+        retire.RetireFoyerLobby();
+        Check(retire.AdmissionClean(rId) && retire.lobbyRetiredEpoch==retire.lobbyEpoch,"retirement keeps real revocation and epoch stamp");
+    }
     static int checks;
     static void Check(bool ok,string why) { if(!ok)throw new Exception("W13-06: "+why);checks++; }
     public static int Run2778()
@@ -297,6 +374,7 @@ public partial class EtgMultiplayerPlugin {
             Check(a.lobbyRules==(r|2),"floor enables exactly bit 1");a.ApplyFloor(true);
             Check(a.lobbyRules==(r&~2),"floor crossings preserve other bits");
         }
+        ExerciseAdmission();
         return checks;
     }
 }
@@ -304,4 +382,4 @@ public partial class EtgMultiplayerPlugin {
 "@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649,0169,0414'
 $checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run2778()
-Write-Output ("PASS W13-06: src={0}; directPluginFields=0; coreFields=1; coreWrites={1}; externalWrites=0; ref/out=0; mutableEscapes=0; DTOwrites={2}; GoopFriendly/LobbyPanel reads={3}/{4}; negative={5}/{5}; C#5 in-memory={6}/{6}; A6=184 B offset 144." -f $audit.Sources,$audit.CoreWrites,$audit.CheckpointWrites,$audit.GoopReads,$audit.PanelReads,$audit.Negatives,$checks)
+Write-Output ("PASS W13-06: src={0}; directPluginFields=0; coreFields=1; coreWrites={1}; externalWrites=0; ref/out=0; mutableEscapes=0; DTOwrites={2}; GoopFriendly/LobbyPanel reads={3}/{4}; negative={5}/{5}; C#5 in-memory={6}/{6}; A6=184 B offset 144; admission=6 (2 runtime negatives)." -f $audit.Sources,$audit.CoreWrites,$audit.CheckpointWrites,$audit.GoopReads,$audit.PanelReads,$audit.Negatives,$checks)

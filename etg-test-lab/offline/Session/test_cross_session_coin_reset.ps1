@@ -26,9 +26,11 @@ function Read-Product([string]$name) {
 function Coin-Members($file) {
     $inputs = @($file)
     if ($file -eq 'EtgMultiplayerMod') { $inputs += 'EtgMultiplayerModSessionFloorBridge' }
+    if ($file -eq 'EtgMultiplayerCoinNamespace' -and $nestedWireAdmission) { $inputs += 'EtgMultiplayerPersonalLootDedup' }
+    if ($file -eq 'EtgMultiplayerCoinBaselineTransfer' -and $nestedWireAdmission) { $inputs += 'EtgMultiplayerNpcCoopFixes' }
     if ($file -eq 'EtgMultiplayerCurrency') {
         $inputs += @('CurrencyClaims','CurrencyWorldView','CurrencyAnnounceRuntime','CurrencyBaseline',
-            'CurrencyDurability','CurrencyPacketAdapters','CurrencyState','CoinAnnounceRingRules') | ForEach-Object { 'EtgMultiplayer'+$_ }
+            'CurrencyDurability','CurrencyPacketAdapters','CurrencyState','CoinAnnounceRingRules','RecoveryCompletion','ShopStealable','PersonalLootDedup','NpcPersonalRewards','PickupState','CoinAttract') | ForEach-Object { 'EtgMultiplayer'+$_ }
     }
     foreach ($unit in $inputs) {
         if (!$files.ContainsKey($unit)) { continue }
@@ -86,6 +88,8 @@ if ($files.ContainsKey('EtgMultiplayerCurrencyPacketAdapters')) {
     }
 }
 $defines = @()
+$nestedWireAdmission = $files.ContainsKey('EtgMultiplayerWireSessionAdmissionIdentityCore') -and
+    (Read-Product EtgMultiplayerWireSessionAdmissionIdentityCore).Contains('internal sealed class State')
 if ((Read-Product 'EtgMultiplayerCurrency').Contains('new StatsBytes') -or
     ($files.ContainsKey('EtgMultiplayerCurrencyBaseline') -and (Read-Product EtgMultiplayerCurrencyBaseline).Contains('new StatsBytes'))) {
     $members['EtgMultiplayerCombat'] = @('StatsBytes')
@@ -94,13 +98,16 @@ if ((Read-Product 'EtgMultiplayerCurrency').Contains('new StatsBytes') -or
 if ($files.ContainsKey('EtgMultiplayerCoinAnnounceRingRules')) {
     $projectionUnits += Read-Product EtgMultiplayerCoinAnnounceRingRules
 }
-if ((Read-Product EtgMultiplayerCoinNamespace).Contains('CoinNamespaceWrite64')) {
+$externalCoinNamespace = (Read-Product EtgMultiplayerCoinNamespace) -match '(?m)^    internal sealed class CoinNamespaceInstallCore\b'
+if ($externalCoinNamespace) {
+    $projectionUnits += Read-Product EtgMultiplayerCoinNamespace
+} elseif ((Read-Product EtgMultiplayerCoinNamespace).Contains('CoinNamespaceWrite64')) {
     $members.EtgMultiplayerCoinNamespace += 'CoinNamespaceBytes','CoinNamespaceWrite64'
 }
 if ($files.ContainsKey('EtgMultiplayerSessionAuthorityCore')) {
     $defines += '#define COIN_AUTHORITY'
     $projectionUnits += Read-Product EtgMultiplayerSessionAuthorityCore
-    $projectionUnits += Read-Product EtgMultiplayerSessionAuthorityAccess
+    if (!$nestedWireAdmission) { $projectionUnits += Read-Product EtgMultiplayerSessionAuthorityAccess }
 }
 if ($files.ContainsKey('EtgMultiplayerConnectionStateCore')) {
     $defines += '#define COIN_CONNECTION'
@@ -116,11 +123,17 @@ if ($files.ContainsKey('EtgMultiplayerCompatCustomFloor')) {
     $projectionUnits += Read-Product EtgMultiplayerCompatCustomFloor
 }
 $floors = Read-Product EtgMultiplayerFloors
+$splitCheckpoint = $files.ContainsKey('EtgMultiplayerDifficultyScaling') -and
+    (Read-Product EtgMultiplayerDifficultyScaling).Contains('HostCheckpointCodecAndState checkpointCodecAndState')
 if ($floors.Contains('pendingDifficultyPacket')) {
     $defines += '#define COIN_DIFFICULTY'
+    if ($splitCheckpoint) {
+        $members['EtgMultiplayerDifficultyScaling'] = @('checkpointCodecAndState','runFloorDifficulty','ClearPendingFloorDifficulty','ApplyAuthoritativeFloorDifficulty')
+    } else {
     $members['EtgMultiplayerDifficultyRun'] = @('lockedRunDifficultyRules','activeFloorDifficultyRules',
         'pendingFloorDifficultyRules','pendingFloorDiffEpoch','hasPendingFloorDifficulty','lockedFloorDiffEpoch',
         'hasLockedFloorDifficulty','ClearPendingFloorDifficulty','ApplyAuthoritativeFloorDifficulty')
+    }
 }
 if ($floors.Contains('GameplayRunId()')) {
     $members.EtgMultiplayerFloors += 'GameplayRunId'
@@ -150,7 +163,8 @@ if ($phase2) {
     }) + 'coinIncomeProgress','coinAnnounceCursor','coinRegistration','incomeBaselinePersistence','HostRecentTeamMintCapacity'
     $members.EtgMultiplayerCoinNamespace = @($members.EtgMultiplayerCoinNamespace | Where-Object {
         $_ -cnotin 'coinNamespace','installingCoinNamespace','replacingCoinNamespace'
-    }) + 'CoinNamespaceInstallCore','coinNamespaceInstall'
+    }) + 'coinNamespaceInstall'
+    if (!$externalCoinNamespace) { $members.EtgMultiplayerCoinNamespace += 'CoinNamespaceInstallCore' }
     $members.EtgMultiplayerCoinBaselineTransfer = @($members.EtgMultiplayerCoinBaselineTransfer | Where-Object {
         $_ -cne 'coinBaselineSequence' }) + 'ApplyPendingCoinSnapshot'
     # In older revisions the holder came with the nested core's full source.
@@ -159,13 +173,31 @@ if ($phase2) {
     }
     $members.EtgMultiplayerFloors += 'FloorWindowState','floorArrival'
     $members.EtgMultiplayerMod += 'sessionFloorFollow','hostSeed','sessionSeedCache','followLoadTimer','lastFollowedFloor','pendingStartSeen'
-    $members.EtgMultiplayerDifficultyRun += 'runFloorDifficulty'
-    $members['EtgMultiplayerMidRunJoin'] = @('midRunJoinWarpIntent')
+    if ($splitCheckpoint) {
+        $checkpoint = (Coin-Core HostCheckpointState HostCheckpointCodecAndState @('runFloorDifficulty','RunFloorDifficulty',
+            'ClearPendingFloor','ApplyAuthoritativeFloor')) -creplace '^private ', 'internal '
+        $projectionUnits += 'namespace EtgMultiplayer { using FloorDescriptor = EtgMultiplayerPlugin.FloorDescriptor; ' + $checkpoint + '}'
+    } else { $members.EtgMultiplayerDifficultyRun += 'runFloorDifficulty' }
+    $externalWarp = (Read-Product EtgMultiplayerMidRunJoin) -match '(?m)^    internal sealed class MidRunJoinFlow\b'
+    if ($externalWarp) {
+        $members['EtgMultiplayerGhostEquipment'] = @('midRunGhostWait','MidRunJoin','midRunJoinWarpIntent')
+        $projectionUnits += 'namespace EtgMultiplayer {' +
+            ((Coin-Core MidRunJoin MidRunJoinFlow @('midRunJoinWarpIntent','WarpIntent')) -creplace '^private ', 'internal ') +
+            'public partial class EtgMultiplayerPlugin {' + (Coin-Core GhostEquipment MidRunGhostWaitFlagCore @('Flow')) + '}}'
+    } else { $members['EtgMultiplayerMidRunJoin'] = @('midRunJoinWarpIntent') }
     $members['EtgMultiplayerCoinAttract'] = @('CoinAttractSnapshotFrameCore','coinAttractSnapshot')
     $members['EtgMultiplayerFoyerLobby'] = @('lobbyRuleSnapshot')
-    $members['EtgMultiplayerIdentity'] = @('wireAdmission','runIdentityHello','runId')
+    if ($nestedWireAdmission) {
+        # Current selected revision owns the admission and the real getter in AuthorityAccess.
+        $members['EtgMultiplayerSessionAuthorityAccess'] = @('sessionAuthority','sessionStarted','hosting','hostFloorCounter','mySlot','myFloor','sessionEpoch',
+            'wireAdmission','wireSessionId','runIdentityHello','runId')
+        $projectionUnits += Read-Product EtgMultiplayerWireSessionAdmissionIdentityCore
+    } else { $members['EtgMultiplayerIdentity'] = @('wireAdmission','runIdentityHello','runId') }
     $members['EtgMultiplayerBlanks'] = @('gameplayRunBranchIdentity')
-    $members['EtgMultiplayerClientRecoveryProgressCore'] = @('clientRecoveryProgress','clientRecoveryApplied','clientRecoveryCompletedEpoch')
+    $externalProgress = (Read-Product EtgMultiplayerClientRecoveryProgressCore) -match '(?m)^    internal sealed class ClientRecoveryProgressCore\b'
+    if ($externalProgress) { $projectionUnits += Read-Product EtgMultiplayerClientRecoveryProgressCore }
+    $progressHost = if ($externalProgress) { 'EtgMultiplayerRecoveryState' } else { 'EtgMultiplayerClientRecoveryProgressCore' }
+    $members[$progressHost] = @('clientRecoveryProgress','clientRecoveryApplied','clientRecoveryCompletedEpoch')
     foreach ($part in 'CoinIncomeProgressCore','CoinAnnounceCursorCore','CoinRegistrationCore','IncomeBaselinePersistenceCore',
         'CoinBaselineSnapshotStateCore','SessionFloorFollowStateCore','RunIdentityHelloStateCore','CoopRecoveryInteractionCore',
         'MidRunJoinWarpIntentCore','FloorArrivalHandoffCore','LobbyRules') {
@@ -174,13 +206,19 @@ if ($phase2) {
     $projectionUnits += 'namespace EtgMultiplayer {' + (Coin-Core FoyerLobby LobbyRuleSnapshotCore) +
         (Coin-Core DifficultyRun RunFloorDifficultySelectionCore) + '}'
     $coreSlices = @(
-        Coin-Core WireSessionAdmissionIdentityCore WireSessionAdmissionIdentityCore @('wireSessionId','WireSessionId','BeginHost','Leave')
+        if (!$nestedWireAdmission) { Coin-Core WireSessionAdmissionIdentityCore WireSessionAdmissionIdentityCore @('wireSessionId','WireSessionId','BeginHost','Leave') }
         Coin-Core Blanks GameplayRunBranchIdentityCore @('runBranchId','Snapshot','Clear')
-        Coin-Core ClientRecoveryProgressCore ClientRecoveryProgressCore @('clientRecoveryApplied','clientRecoveryCompletedEpoch','Applied','CompletedEpoch','Retire')
+        if (!$externalProgress) { Coin-Core ClientRecoveryProgressCore ClientRecoveryProgressCore @('clientRecoveryApplied','clientRecoveryCompletedEpoch','Applied','CompletedEpoch','Retire') }
     )
     $projectionUnits += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($coreSlices -join [Environment]::NewLine) + '}}'
 }
+if ($externalCoinNamespace) { $members.EtgMultiplayerCoinNamespace += 'CoinNamespacePort' }
 if ($IndexOnly) { $members.Remove('EtgMultiplayerCoinBaselineTransfer') }
+$adoptions = @('TryCompleteAllAdoptedCoins','TryCompleteAdoptedCoinsForId','TryCompleteAdoptedCoin','RecomputeMinUnadoptedCoinToken')
+$announceFlow = if ($files.ContainsKey('EtgMultiplayerCurrencyAnnounceRuntime')) {
+    $announceTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Product EtgMultiplayerCurrencyAnnounceRuntime))
+    @($announceTree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'CurrencyAnnounceCoordinator' })
+}
 $extracted = foreach ($file in $members.Keys) {
     $plugin = @(Coin-Members $file)
     foreach ($name in $members[$file]) {
@@ -193,7 +231,19 @@ $extracted = foreach ($file in $members.Keys) {
         }
         if (!$IndexOnly -and $name -eq 'rejectedCoinObjects' -and $node.Count -eq 0) { continue }
         if ($node.Count -ne 1) { throw "Expected one $file.$name, found $($node.Count)" }
-        $node[0].ToString()
+        $text = $node[0].ToString()
+        if ($file -eq 'EtgMultiplayerCurrency' -and $name -cin $adoptions -and $text.Contains("CurrencyAnnounceCoordinator.$name(new CurrencyAnnouncePort(this)")) {
+            $method = @($announceFlow.Members | Where-Object { $_.Identifier.ValueText -ceq $name -and $_.ParameterList.Parameters[0].Type.ToString() -ceq 'Port' })
+            if ($method.Count -ne 1) { throw "Missing unique production CurrencyAnnounceCoordinator.$name" }
+            # The inherited fixture flattens CurrencyState only. Keep the real method's
+            # algorithm, collection writes and terminal checks, removing the typed adapter seam.
+            $text = $method[0].ToString() -creplace '^internal static ', 'private '
+            $text = $text.Replace('(Port port, ', '(').Replace('(Port port)', '()').
+                Replace('port.currencyState.', 'currencyState.').Replace('port.myFloor','myFloor').
+                Replace('port.ResetCoinPickupLatch(', 'ResetCoinPickupLatch(').Replace('TryCompleteAdoptedCoin(port, ', 'TryCompleteAdoptedCoin(')
+            if ($text -cmatch '\bport\b') { throw "Unbound production currency port in $name" }
+        }
+        $text
     }
 }
 
@@ -241,6 +291,12 @@ private Guid wireSessionId { get { return wireAdmission.WireSessionId; } set { w
         'resumed.lastFollowedFloor = 2;' = 'resumed.sessionFloorFollow.RecordFollowedFloor(2);'
         'resumed.followLoadTimer = -1f;' = 'resumed.sessionFloorFollow.CloseFollowWindow();'
         'resumed.pendingStartSeen = false;' = 'resumed.sessionFloorFollow.ConsumeStart();'
+    }
+    if ($nestedWireAdmission) {
+        # Use the production getter; fixture staging below still seeds via State.BeginHost.
+        $wireDeclaration = 'private Guid wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid(), runBranchId = Guid.Empty;'
+        $oldAlias = 'private Guid wireSessionId { get { return wireAdmission.WireSessionId; } set { wireAdmission.BeginHost(value); } }'
+        $edits[$wireDeclaration] = $edits[$wireDeclaration].Replace($oldAlias, '')
     }
     foreach ($from in $edits.Keys) {
         if ([regex]::Matches($coinFixture,[regex]::Escape($from)).Count -ne 1) { throw "Ambiguous or missing fixture setup: $from" }
