@@ -4943,16 +4943,6 @@
       "review": "Restored high-priority P1 gameplay/world test verified passing offline."
     },
     {
-      "path": "offline/Gameplay/restored/test_t3_p3_w6_06.ps1",
-      "capabilities": [
-        "offline",
-        "source",
-        "compiler",
-        "scratch"
-      ],
-      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
-    },
-    {
       "path": "offline/Gameplay/restored/test_t3_p3_w7_06.ps1",
       "capabilities": [
         "offline",
