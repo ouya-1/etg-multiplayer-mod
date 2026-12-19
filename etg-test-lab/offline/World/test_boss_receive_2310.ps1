@@ -18,6 +18,7 @@ $code = @'
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using EtgMultiplayer;
 namespace UnityEngine {
     struct Vector2 { public Vector2(float x, float y) {} }
     struct Vector3 { public Vector3(float x, float y, float z) {} }
@@ -117,7 +118,10 @@ foreach ($variant in 'Before','After') {
         'bossHostManualCamera','bossHostLockToRoom','bossHostPitTilesBlocked','bossHostSpotlight','bossHostBlankLimited',
         'bossRxAccepted','bossRxInvalidLogged','bossRxIntroInvalid','bossRxIntroInvalidLogged','bossIntroFlagsSeen',
         'HandleBossState','BossIntroFieldsValid','RecordBossIntroFlags')
-    if ($variant -eq 'After') { $names += 'incomingBossFrames' }
+    if ($variant -eq 'After') {
+        $names += 'incomingBossFrames'
+        $code += [IO.File]::ReadAllText((Resolve-EtgmSrc $root 'EtgMultiplayerActorPacketWire.cs'))
+    }
     $code += "`nclass $variant {`n"
     foreach ($name in $names) {
         $pool = $plugin.Members

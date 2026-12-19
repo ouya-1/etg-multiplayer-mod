@@ -130,6 +130,9 @@ function Get-R26Nested($unit, $type, [string]$names) {
     foreach ($id in $names.Trim() -split '\s+') { (Get-T3Node $node $id).ToString() }
 }
 $r26Namespace = @(
+    'internal static class WireProtocol {'
+    Get-T3Members Protocol BasePacketSize WireProtocol
+    '}'
     Get-T3Members Transport PeerHandle ''
     'internal sealed partial class CompatPickupWireMap {'
     Get-T3Members CompatWireMap FirstExternal CompatPickupWireMap

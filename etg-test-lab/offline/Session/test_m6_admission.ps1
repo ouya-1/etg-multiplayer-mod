@@ -52,6 +52,7 @@ foreach ($generation in 409,410) {
         }
         'static class WireProtocol {'
         Constants $protocol 'Revision CompatibilityRevision'
+        if ($generation -eq 410) { Constants $protocol 'BasePacketSize' }
         '} static class ContentManifest {'
         Constants $manifest 'HelloFingerprintOffset HelloAttemptOffset HelloCompatibilityOffset HelloSize'
         '}'

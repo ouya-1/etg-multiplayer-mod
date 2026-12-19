@@ -147,6 +147,57 @@ function Fields($type) {
     }
     $map
 }
+# Compare the two removed operations against the live wire, not a copy of its validator.
+function Test-P3StatusWire($legacy,$candidate) {
+    $movedNames='ValidEnemyStatusPacket','ValidEnemyStatusPacketSlice'
+    $removed=@($legacy.Members | Where-Object {$_.Identifier.ValueText -cin $movedNames})
+    if($removed.Count -ne 2 -or $removed[0].Identifier.ValueText -cne $movedNames[0] -or
+       $removed[1].Identifier.ValueText -cne $movedNames[1] -or
+       @($candidate.Members | Where-Object {$_.Identifier.ValueText -cin $movedNames}).Count) { throw 'P3 status validator ownership' }
+    $constants=@($legacy.Members | Where-Object {$_.Declaration.Variables.Identifier.ValueText -cin 'MsgEnemyStatus','EnemyStatusRecordSize'})
+    $units=foreach($name in 'PacketSlice','Protocol','ReliableStream','EnemyStatusWire') {
+        $source=[IO.File]::ReadAllText((Join-Path $root "src/Networking/EtgMultiplayer$name.cs"))
+        $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$opt)
+        if ($tree.GetRoot().ContainsDiagnostics) {throw "P3 wire fixture syntax: $name"}
+        $tree.GetRoot().Members[0].ToString()
+    }
+    $probe=@"
+using System; using System.Collections.Generic; using System.Text;
+$($units -join [Environment]::NewLine)
+namespace EtgMultiplayer {
+public static class P3WireProbe {
+    const byte ProtocolRevision=WireProtocol.Revision;
+    $($constants -join [Environment]::NewLine)
+    $($removed -join [Environment]::NewLine)
+    static int checks;
+    static void Compare(byte[] b) {
+        byte[] padded=new byte[b.Length+8]; Array.Copy(b,0,padded,3,b.Length);
+        var s=new PacketSlice(padded,3,b.Length);
+        bool old=ValidEnemyStatusPacket(b);
+        if(old!=ValidEnemyStatusPacketSlice(s) || old!=EnemyStatusWire.Validate(new PacketSlice(b)) ||
+            old!=EnemyStatusWire.Validate(s))throw new Exception("P3 status differential "+b.Length);
+        checks++;
+    }
+    public static int Run() {
+        for(int n=0;n<8;n++)Compare(new byte[n]);
+        foreach(int count in new int[]{0,1,59,60,61,68}){
+            byte[] b=new byte[8+count*17]; Array.Copy(BitConverter.GetBytes(WireProtocol.Magic),b,4);
+            b[4]=0x8b;b[5]=239;b[6]=(byte)count;b[7]=ProtocolRevision;Compare(b);
+            foreach(int k in new int[]{0,4,6,7}){b[k]^=1;Compare(b);b[k]^=1;}
+            if(count>0){
+                b[b.Length-1]=2;Compare(b);b[b.Length-1]=3;Compare(b);b[b.Length-1]=0;
+                Array.Copy(BitConverter.GetBytes(-2),0,b,b.Length-5,4);Compare(b);
+                Array.Copy(BitConverter.GetBytes(-1),0,b,b.Length-5,4);Compare(b);
+            }
+            Array.Resize(ref b,b.Length-1);Compare(b);Array.Resize(ref b,b.Length+2);Compare(b);
+        }
+        return checks;
+    }
+}}
+"@
+    Add-Type -TypeDefinition $probe -CompilerOptions '/langversion:5','/warn:0'
+    "P3 0x8B frozen whole/slice vs current wire: $([EtgMultiplayer.P3WireProbe]::Run()) differential cases"
+}
 $members = @()
 foreach ($case in @(@('EnemyStatus',19,7,35,'ResetEnemyStatusState'),@('MimicBeam',25,9,49,'ClearMimicBeams'),@('Bosses',79,52,69,'ClearBossState'))) {
     $unit,$before,$after,$size,$reset = $case
@@ -159,6 +210,7 @@ foreach ($case in @(@('EnemyStatus',19,7,35,'ResetEnemyStatusState'),@('MimicBea
     $liveSource = (Get-Content -LiteralPath "$root/$path") -join "`n"
     if ($unit -ceq 'Bosses') { $liveSource = Get-PrePhase2BossSource $liveSource $root $opt }
     $b = Plugin $liveSource
+    if ($unit -ceq 'EnemyStatus') {Test-P3StatusWire $a $b}
     $left = Fields $a
     $right = Fields $b
     if ($unit -ceq 'Bosses') {
@@ -190,9 +242,18 @@ foreach ($case in @(@('EnemyStatus',19,7,35,'ResetEnemyStatusState'),@('MimicBea
     $pattern = '\b' + $field + '\.(?=(' + ($moved -join '|') + ')\b)'
     $methods = @($a.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] })
     $current = @($b.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] })
+    if ($unit -ceq 'EnemyStatus') {
+        $methods=@($methods | Where-Object {$_.Identifier.ValueText -cnotin 'ValidEnemyStatusPacket','ValidEnemyStatusPacketSlice'})
+    }
     if ($methods.Count -ne $current.Count -or $methods.Identifier.ValueText -cnotcontains $reset) { throw "$unit reset missing" }
     for ($i=0;$i -lt $methods.Count;$i++) {
+        $name=$current[$i].Identifier.ValueText
+        if ($name -cne $methods[$i].Identifier.ValueText -or
+            $current[$i].ParameterList.ToString() -cne $methods[$i].ParameterList.ToString()) {throw "$unit method identity/order $i"}
         $body = $current[$i].ToString()
+        if ($unit -ceq 'EnemyStatus' -and $name -cin 'TickEnemyStatus','SendEnemyStatusPacket','HandleEnemyStatus') {
+            $body=$body.Replace('EnemyStatusWire.HeaderSize','8').Replace('EnemyStatusWire.FlashColliderOffset','12').Replace('EnemyStatusWire.EliteKindOffset','16')
+        }
         if ($unit -ceq 'Bosses' -and $current[$i].Identifier.ValueText -ceq 'TryStartClientMeduziIntro') {
             $body = $body.Replace('meduziIntroCore.Matches(frame.id)','clientMeduziIntroStarted && clientMeduziIntroId == frame.id')
             $body = $body.Replace('meduziIntroCore.Actor != actor','clientMeduziIntroActor != actor')
@@ -205,10 +266,15 @@ foreach ($case in @(@('EnemyStatus',19,7,35,'ResetEnemyStatusState'),@('MimicBea
     $members += $box.ToString(),$owner.ToString()
     "$unit $before -> $after, reset and $($methods.Count) method bodies preserved"
 }
+# The holder is compiled intact; supply the real constant declarations it consumes.
+$wireSource=[IO.File]::ReadAllText((Join-Path $root 'src/Networking/EtgMultiplayerEnemyStatusWire.cs'))
+$wireClass=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($wireSource,$opt).GetRoot().Members[0].Members[0]
+$wireConstants=@($wireClass.Members | Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]})
 $code = @"
 using System.Collections.Generic;
 public class P3 {
-    const int EnemyStatusSendLimit=60, EnemyStatusRecordSize=17, MaxPeers=4;
+    static class EnemyStatusWire { $($wireConstants -join [Environment]::NewLine) }
+    const int EnemyStatusSendLimit=60, EnemyStatusRecordSize=EnemyStatusWire.RecordSize, MaxPeers=4;
     class EnemyStatusSample {} class Sprite {} class SpriteRenderer {} class GameActorEffect {}
     class MimicBeamTemplate {} struct StatusLogSample {} class ParticleSystem {} class HealthHaver {}
     $($members -join "`n")

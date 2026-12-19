@@ -6,7 +6,7 @@ $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $rules = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.WeaponRefactorRules').Source
-$revision = (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.WireProtocol.Revision').Source
+$wire = New-TestProjection -Index $index -MemberIds 'F:EtgMultiplayer.WireProtocol.Revision','F:EtgMultiplayer.WireProtocol.BasePacketSize'
 $identityRevision = (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.ParticipantIdentityFlow.ProtocolRevision').Source
 $live = New-TestProjection -Index $index -MemberIds @(
     "F:$owner.PacketSize", "F:$owner.ProtocolRevision",
@@ -21,7 +21,7 @@ using System;
 namespace EtgMultiplayer
 {
     /* RULES */
-    internal static class WireProtocol { /* REVISION */ }
+    internal static class WireProtocol { /* WIRE FIELDS */ }
     internal static class ParticipantIdentityFlow { /* IDENTITY REVISION */ }
 
     public sealed class C2WeaponFixture
@@ -71,6 +71,6 @@ namespace EtgMultiplayer
     }
 }
 '@
-$code = $fixture.Replace('/* RULES */', $rules).Replace('/* REVISION */', $revision).Replace('/* IDENTITY REVISION */', $identityRevision).Replace('/* LIVE */', $live.Code)
+$code = $fixture.Replace('/* RULES */', $rules).Replace('/* WIRE FIELDS */', $wire.Code).Replace('/* IDENTITY REVISION */', $identityRevision).Replace('/* LIVE */', $live.Code)
 Add-Type -TypeDefinition $code -CompilerOptions $live.CompilerOptions
 [EtgMultiplayer.C2WeaponFixture]::new().Run()

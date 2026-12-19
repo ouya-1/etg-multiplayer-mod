@@ -13,7 +13,7 @@ $project=(Join-Path $PSScriptRoot '../../..')
 $out=Join-Path $env:TEMP ('boss-boarding-ownership-'+[guid]::NewGuid().ToString('N'))
 $inputs=Join-Path $out 'inputs'
 $null=New-Item -ItemType Directory -Path $inputs -Force
-$paths=@((Resolve-EtgmSrc $project 'EtgMultiplayerBossAssembly.cs'),
+$paths=@((Resolve-EtgmSrc $project 'EtgMultiplayerBossAssembly.cs'),(Resolve-EtgmSrc $project 'EtgMultiplayerActorPacketWire.cs'),
     (Resolve-EtgmSrc $project 'EtgMultiplayerLifecycle.cs'),(Resolve-EtgmSrc $project 'EtgMultiplayerRooms.cs'),
     (Resolve-EtgmSrc $project 'EtgMultiplayerNetworkRoomApplyLedgerCore.cs'),
     (Join-Path $PSScriptRoot 'BossBoardingOwnershipTests.cs'),(Join-Path $PSScriptRoot '../../contracts/BossAssemblySoftlockTests.cs'),
@@ -26,7 +26,7 @@ $manifest=@(foreach($path in $paths){
 . (Join-Path $project 'tools/test_input_index.ps1')
 $roomIndex = New-TestInputIndex -SourceFiles @(Get-ChildItem $inputs -Filter 'EtgMultiplayer*.cs' | ForEach-Object FullName)
 function Extract([string]$text) {
-    $parts=@('using System; public partial class EtgMultiplayerPlugin {')
+    $parts=@('using System; using EtgMultiplayer; public partial class EtgMultiplayerPlugin {')
     $names=@('ApplyBossBoarding','BossArrivalMatches')
     if($text.Contains('private void TickBossBoardingCommit(')) {
         if ($text.Contains('WriteBossAssemblyWire(')) {
@@ -91,7 +91,7 @@ function Run([string]$name,[string]$text,[string]$failure='') {
         $extra=@('-define:BOARDING_DEADLINE',(Join-Path $inputs 'BossAssemblySoftlockTests.cs'),
             (Join-Path $inputs 'H1BossTests.cs'))
     }
-    $compile=@(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 "-out:$exe" $source (Join-Path $inputs 'BossBoardingOwnershipTests.cs') @extra 2>&1)
+    $compile=@(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 "-out:$exe" $source (Join-Path $inputs 'EtgMultiplayerActorPacketWire.cs') (Join-Path $inputs 'BossBoardingOwnershipTests.cs') @extra 2>&1)
     $compile | Set-Content -LiteralPath (Join-Path $out "$name-compile.log")
     if($LASTEXITCODE -ne 0){throw "Compile $name failed: $compile"}
     $log=@(& $exe 2>&1)

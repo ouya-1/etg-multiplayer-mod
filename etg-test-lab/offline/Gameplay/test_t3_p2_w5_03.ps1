@@ -16,7 +16,7 @@ $lifePath = [IO.Path]::GetFullPath("$src/Session/$life.cs")
 $names = 'coopLifeRevision','coopLifeSendTimer','localDownAnchor','localRescueSequence','suppressWipeDeathAnimation'
 $needle = '\b(' + (($names + 'coopLifeReplication') -join '|') + ')\b|\\[uU]'
 $parts = @{}
-$units = $life,$coreFile,$rec,$join,$ghost,'EtgMultiplayerHostContinuation','EtgMultiplayerDeathSummary','EtgMultiplayerVitals','EtgMultiplayerChestRevival','EtgMultiplayerMod','EtgMultiplayerProjectileWire','EtgMultiplayerHeroSacrifice'
+$units = $life,$coreFile,$rec,$join,$ghost,'EtgMultiplayerHostContinuation','EtgMultiplayerDeathSummary','EtgMultiplayerVitals','EtgMultiplayerChestRevival','EtgMultiplayerMod','EtgMultiplayerProtocol','EtgMultiplayerProjectileWire','EtgMultiplayerHeroSacrifice'
 $fields = @{}; $ownerCount = 0; $facades = @{}
 
 function Target($expr) {
@@ -233,6 +233,9 @@ $parts['EtgMultiplayerProjectileWire'].ToString()
 [IO.File]::ReadAllText((Join-Path $src 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerCoopRecoveryInteractionCore.cs'))
 'namespace EtgMultiplayer {'
 ($parts['EtgMultiplayerHeroSacrifice'].Members | Where-Object { $_ -is [EnumDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'CoopRevivalKind' }).ToString()
+'internal static class WireProtocol {'
+(MethodText 'EtgMultiplayerProtocol' 'BasePacketSize')
+'}'
 'public sealed class CoopLifeProbe {'
 (MethodText $rec 'coopRecoveryInteraction')
 (MethodText 'EtgMultiplayerVitals' 'localRecoveryVitals')

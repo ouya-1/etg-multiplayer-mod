@@ -44,16 +44,18 @@ foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') {
     Add-Type -Path (Join-Path $PSHOME "$dll.dll")
 }
 $opt=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+# These four control units predate EnemyStatusWire. Keep them independent of HEAD and the candidate.
+$r36BeforeRevision='f7635034cbe9bf74cade512ebcd88f7ddbe3059a'
 function Unit($name) {
     $relative="EtgMultiplayer$name.cs"
-    $src = if ($name -eq 'Goop') { & (Join-Path $PSScriptRoot '../../../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../../../src') -Domain Goop }
-           else { Read (Resolve-EtgmSrc $root $relative) }
-    if ($Before -and $name -cin 'GoopBaseline','GoopNativeAdapter','ShooterContactCue','EnemyStatus') {
+    $src = if ($Before -and $name -cin 'GoopBaseline','GoopNativeAdapter','ShooterContactCue','EnemyStatus') {
         $env:GIT_NO_LAZY_FETCH='1'
-        $lines=git --no-optional-locks -c core.fsmonitor=false --no-pager -C $root show --no-textconv --no-ext-diff (Resolve-EtgmGitSrc $root 'HEAD' $relative)
-        if ($LASTEXITCODE) {throw "git show: $relative"}
-        $src=$lines -join [Environment]::NewLine
-    }
+        $lines=git --no-optional-locks -c core.fsmonitor=false --no-pager -C $root show --no-textconv --no-ext-diff (Resolve-EtgmGitSrc $root $r36BeforeRevision $relative)
+        if ($LASTEXITCODE) {throw "git show: $r36BeforeRevision / $relative"}
+        $lines -join [Environment]::NewLine
+    } elseif ($name -eq 'Goop') {
+        & (Join-Path $PSScriptRoot '../../../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../../../src') -Domain Goop
+    } else { Read (Resolve-EtgmSrc $root $relative) }
     $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($src,$opt)
     foreach ($d in $tree.GetDiagnostics()) {if ($d.Severity -eq 'Error') {throw "$name syntax: $d"}}
     $tree.GetRoot().Members[0].Members
@@ -134,6 +136,7 @@ $ids=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($tok in [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens(($members -join [Environment]::NewLine))) {
     $null=$ids.Add($tok.ValueText)
 }
+$null=$ids.Add('MsgEnemyStatus')
 $fields=foreach ($n in @($nodes) + @($stateTypes.Members)) {
     if ($n -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {continue}
     foreach ($v in $n.Declaration.Variables) {
@@ -156,6 +159,7 @@ $code=@(
         if ($f.Declaration.Variables.Identifier.ValueText -cin 'Revision','CompatibilityRevision','DatagramBudget','EnvelopeSize','Magic') {$f.ToString()}
     }
     '}'
+    if (!$Before) { (Unit EnemyStatusWire | Where-Object {$_.Identifier.ValueText -ceq 'EnemyStatusWire'}).ToString() }
     (Unit PacketSlice | Where-Object {$_.Identifier.ValueText -ceq 'PacketSlice'}).ToString()
     Span $r29 'static class Time {' 'class GameManager {'
     Span $r29 'public struct Vector2 {' '    public void RemoveGoopedPosition('
@@ -378,7 +382,7 @@ class EtgMultiplayerPlugin {
     void Status(int seq,byte flash,int part){
         frame[15]=flash;
         for(int i=0;i<4;i++){frame[16+i]=(byte)(seq>>(8*i));frame[20+i]=(byte)(part>>(8*i));}
-        if(!ValidEnemyStatusPacket(frame))throw new InvalidOperationException("status packet");
+        if(!STATUS_FRAME_VALIDATION)throw new InvalidOperationException("status packet");
         HandleEnemyStatus(frame);
     }
     void Visuals(){
@@ -492,4 +496,6 @@ class EtgMultiplayerPlugin {
 }
 '@
 ) -join [Environment]::NewLine
+$validation=if($Before){'ValidEnemyStatusPacket(frame)'}else{'EnemyStatusWire.Validate(new PacketSlice(frame))'}
+$code=$code.Replace('STATUS_FRAME_VALIDATION',$validation)
 Invoke-H2Fixture R36C $code @($wire,$byLeaf.get_Item('EtgMultiplayerGoopReplayTimingRules.cs'),$byLeaf.get_Item('EtgMultiplayerGoopBaselineReceiptCore.cs'))

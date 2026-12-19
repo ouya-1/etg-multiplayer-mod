@@ -206,8 +206,8 @@ namespace EtgMultiplayer
     // `DeregisterOverrideColor`）在自己那份镜像上登记/注销——不跑 effect，因此不产生任何伤害或抗性结算。
     public partial class EtgMultiplayerPlugin
     {
-        private const byte MsgEnemyStatus = 0x8B;
-        private const int EnemyStatusRecordSize = 17; // [0..15] 原状态；[16] EliteKind
+        private const byte MsgEnemyStatus = EnemyStatusWire.Message;
+        private const int EnemyStatusRecordSize = EnemyStatusWire.RecordSize; // [0..15] 原状态；[16] EliteKind
         private const float EnemyStatusSendInterval = 0.1f;
         // 有状态在身时的采样间隔：受击闪光只有 0.04 秒宽（见 `TickEnemyStatus` 的说明）。
         private const float EnemyStatusFastInterval = 0.033f;
@@ -303,7 +303,7 @@ namespace EtgMultiplayer
                 new Dictionary<int, EnemyStatusSample>();
             public readonly List<int> PendingScratch = new List<int>();
             public readonly byte[][] PacketScratch = new byte[EnemyStatusSendLimit + 1][];
-            public readonly byte[] RecordScratch = new byte[8 + EnemyStatusSendLimit * EnemyStatusRecordSize];
+            public readonly byte[] RecordScratch = new byte[EnemyStatusWire.HeaderSize + EnemyStatusSendLimit * EnemyStatusRecordSize];
             public float PendingTimer;
             public float RefreshTimer;
             public readonly uint[] BaselineBindings = new uint[MaxPeers + 1];
@@ -336,7 +336,7 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, PendingEnemyStatus> enemyStatusPending =
             new Dictionary<int, PendingEnemyStatus>();
-        private static readonly int EnemyStatusSendLimit = Math.Min(60, Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / EnemyStatusRecordSize));
+        private static readonly int EnemyStatusSendLimit = Math.Min(EnemyStatusWire.MaxReceiveRecords, Math.Max(1, (WireProtocol.MaxInnerPayload - EnemyStatusWire.HeaderSize) / EnemyStatusRecordSize));
         private readonly List<int> enemyStatusFlashScratch = new List<int>();
 
         // 权威端只采原生颜色源终值；材质 _OverrideColor 还会被 FlashOnHit 临时改白。
@@ -628,7 +628,7 @@ namespace EtgMultiplayer
                     sample.flashSeq = flashSeq;
                     sample.flashCollider = flashCollider;
                     enemyStatusState.LastSent[kv.Key] = sample;
-                    int off = 8 + count * EnemyStatusRecordSize;
+                    int off = EnemyStatusWire.HeaderSize + count * EnemyStatusRecordSize;
                     ProjectileWire.WriteUInt16(packet, off, (ushort)kv.Key);
                     packet[off + 2] = flags;
                     packet[off + 3] = (byte)Mathf.Clamp(Mathf.RoundToInt(tint.r * 255f), 0, 255);
@@ -641,8 +641,8 @@ namespace EtgMultiplayer
                     packet[off + 7] = flashSeq;
                     if (++enemyStatusState.Sequence == 0) enemyStatusState.Sequence++;
                     ProjectileWire.WriteUInt32(packet, off + 8, enemyStatusState.Sequence);
-                    ProjectileWire.WriteUInt32(packet, off + 12, unchecked((uint)flashCollider));
-                    packet[off + 16] = eliteKind;
+                    ProjectileWire.WriteUInt32(packet, off + EnemyStatusWire.FlashColliderOffset, unchecked((uint)flashCollider));
+                    packet[off + EnemyStatusWire.EliteKindOffset] = eliteKind;
                     count++;
                 }
                 catch (Exception error)
@@ -675,31 +675,12 @@ namespace EtgMultiplayer
             if (count != EnemyStatusSendLimit)
             {
                 byte[] exact = enemyStatusState.PacketScratch[count];
-                if (exact == null) exact = enemyStatusState.PacketScratch[count] = new byte[8 + count * EnemyStatusRecordSize];
+                if (exact == null) exact = enemyStatusState.PacketScratch[count] = new byte[EnemyStatusWire.HeaderSize + count * EnemyStatusRecordSize];
                 Buffer.BlockCopy(packet, 0, exact, 0, exact.Length);
                 packet = exact;
             }
             BroadcastWorldPacket(packet);
             enemyStatusState.Sent += count;
-        }
-
-        private static bool ValidEnemyStatusPacket(byte[] data)
-        {
-            return ValidEnemyStatusPacketSlice(new PacketSlice(data));
-        }
-
-        private static bool ValidEnemyStatusPacketSlice(PacketSlice data)
-        {
-            bool valid = data.Length >= 8 && data.ReadUInt32(0) == WireProtocol.Magic
-                && data[4] == MsgEnemyStatus && data[6] <= 60 && data[7] == ProtocolRevision
-                && data.Length == 8 + data[6] * EnemyStatusRecordSize;
-            if (!valid) return false;
-            for (int index = 0; index < data[6]; index++)
-            {
-                int off = 8 + index * EnemyStatusRecordSize;
-                if (data.ReadInt32(off + 12) < -1 || data[off + 16] > 2) return false;
-            }
-            return true;
         }
 
         // 接收端：按**同一个原生入口**登记/注销覆盖色——原生 `ApplyEffect` 做的就是
@@ -710,7 +691,7 @@ namespace EtgMultiplayer
             int count = data[6];
             for (int i = 0; i < count; i++)
             {
-                int off = 8 + i * EnemyStatusRecordSize;
+                int off = EnemyStatusWire.HeaderSize + i * EnemyStatusRecordSize;
                 if (off + EnemyStatusRecordSize > data.Length) break;
                 int id = BitConverter.ToUInt16(data, off);
                 byte flags = data[off + 2];
@@ -718,8 +699,8 @@ namespace EtgMultiplayer
                     data[off + 5] / 255f, data[off + 6] / 255f);
                 byte flashSeq = data[off + 7];
                 uint sequence = BitConverter.ToUInt32(data, off + 8);
-                int flashCollider = BitConverter.ToInt32(data, off + 12);
-                byte eliteKind = data[off + 16];
+                int flashCollider = BitConverter.ToInt32(data, off + EnemyStatusWire.FlashColliderOffset);
+                byte eliteKind = data[off + EnemyStatusWire.EliteKindOffset];
                 enemyStatusState.enemyStatusReceived++;
                 uint seen;
                 if (enemyStatusSequenceSeen.TryGetValue(id, out seen)

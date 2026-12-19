@@ -1,7 +1,5 @@
 namespace EtgMultiplayer
 {
-    using Port = EtgMultiplayerPlugin.ActorPacketAccess;
-
     // Called after the entry's minimum header and range checks.
     internal static class PacketActors
     {
@@ -10,24 +8,24 @@ namespace EtgMultiplayer
         {
             switch (opcode)
             {
-                case Port.MsgEnemySnap:
+                case EnemySnapWire.Message:
                     valid = EnemySnapWire.IsCompleteRange(data, offset, length, WireProtocol.Revision);
                     return true;
-                case Port.MsgEnemyRemove:
+                case ActorPacketWire.MsgEnemyRemove:
                     valid = ValidEnemyRemove(data, offset, length, data[offset + 6]);
                     return true;
-                case Port.MsgEnemySpawn:
+                case ActorPacketWire.MsgEnemySpawn:
                     valid = length >= 9 && data[offset + 8] > 0 && length >= 9 + data[offset + 8];
                     return true;
-                case Port.MsgEnemyRequest:
+                case ActorPacketWire.MsgEnemyRequest:
                     valid = length >= 8 + 2 * data[offset + 6];
                     return true;
-                case Port.MsgEnemyDeath:
+                case DeathStreamWire.MsgEnemyDeath:
                     valid = length == DeathStreamWire.DeathHeaderSize + DeathStreamWire.DeathRecordSize * data[offset + 6]
                         + DeathStreamWire.StreamSeqSize;
                     return true;
-                case Port.MsgEnemyShardBurst:
-                    valid = Port.ShardBurst(data, WireProtocol.Revision, offset, length);
+                case EnemyShardFxWire.Message:
+                    valid = EnemyShardFxWire.ValidateRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case EnemyChildAnimationWire.Message:
                     valid = EnemyChildAnimationWire.ValidateRange(data, offset, length, WireProtocol.Revision);
@@ -38,28 +36,28 @@ namespace EtgMultiplayer
                 case BabyDragunWire.MsgBabyDragunPose:
                     valid = BabyDragunWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
-                case Port.MsgBossState:
+                case ActorPacketWire.MsgBossState:
                     valid = IsCompleteBossState(length, data[offset + 6], data[offset + 7]);
                     return true;
-                case Port.MsgBossAssembly:
-                    valid = length == Port.BossAssemblyPacketSize && data[offset + 7] == WireProtocol.Revision;
+                case ActorPacketWire.MsgBossAssembly:
+                    valid = length == ActorPacketWire.BossAssemblyPacketSize && data[offset + 7] == WireProtocol.Revision;
                     return true;
-                case Port.MsgBossAssemblyAck:
-                    valid = length == Port.PacketSize;
+                case ActorPacketWire.MsgBossAssemblyAck:
+                    valid = length == WireProtocol.BasePacketSize;
                     return true;
-                case Port.MsgEnemyStatus:
-                    valid = Port.EnemyStatus(PacketInput.Slice(data, offset, length));
+                case EnemyStatusWire.Message:
+                    valid = EnemyStatusWire.Validate(PacketInput.Slice(data, offset, length));
                     return true;
-                case Port.MsgJammedAssign:
+                case JammedRules.MsgAssign:
                     valid = JammedRules.IsAssignShapeSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
-                case Port.MsgJammedState:
+                case JammedRules.MsgState:
                     valid = JammedRules.IsStateShapeSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
-                case Port.MsgLotJPulse:
+                case LordOfTheJammedRules.MsgPulse:
                     valid = LordOfTheJammedRules.IsPulseShapeSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
-                case Port.MsgLotJState:
+                case LordOfTheJammedRules.MsgState:
                     valid = LordOfTheJammedRules.IsStateShapeSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
                 case DeathStreamWire.MsgDeathAck:
@@ -216,7 +214,7 @@ namespace EtgMultiplayer
         private static bool IsCompleteBossState(int length, int count, byte revision)
         {
             return length >= 12 && count <= 12 && revision == WireProtocol.Revision
-                && length == 12 + count * Port.BossRecordSize;
+                && length == 12 + count * ActorPacketWire.BossRecordSize;
         }
 
         private static bool ValidEnemyRemove(byte[] data, int offset, int length, int count)
@@ -225,8 +223,8 @@ namespace EtgMultiplayer
             for (int record = 0; record < count; record++)
             {
                 byte flags = data[offset + 10 + 3 * record];
-                if (flags != CompanionAdmission.DeathFlagsSilentRetire
-                    && (flags & ~(byte)(3 | CompanionAdmission.DeathFlagsDisplacerImage)) != 0) return false;
+                if (flags != ActorPacketWire.DeathFlagsSilentRetire
+                    && (flags & ~(byte)(3 | ActorPacketWire.DeathFlagsDisplacerImage)) != 0) return false;
             }
             return true;
         }

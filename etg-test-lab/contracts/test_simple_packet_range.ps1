@@ -249,7 +249,7 @@ function Get-SimpleUnit($Index, [string]$code, [switch]$Historical) {
 # bodies; only erase out-of-cohort opcode branches and isolate Unity-free inputs.
 function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$StagePredicates) {
     $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
-    $portTypes = @{B01='SessionPacketAccess';B02='PlayerPacketAccess';B03='CombatPacketAccess';B04='ActorPacketAccess';B05='WorldPacketAccess';B06='EconomyPacketAccess'}
+    $portTypes = @{B01='SessionPacketAccess';B02='PlayerPacketAccess';B03='CombatPacketAccess';B05='WorldPacketAccess';B06='EconomyPacketAccess'}
     $hostMembers = [Collections.Generic.List[string]]::new()
     $scopes = [Collections.Generic.List[string]]::new()
     function Get-B08Nodes($Owner, [string[]]$Names) {
@@ -324,9 +324,11 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
             $code += [Environment]::NewLine + $const[0].ToString()
         }
         foreach ($predicate in $StagePredicates) { if ($code -match ('\b' + [regex]::Escape($predicate) + '\s*\(')) { $stageSeen[$predicate]=$true } }
-        $port = Get-TestMember -Index $Index -Id ("T:$plugin." + $portTypes[$short])
         $portNames = @([regex]::Matches($code,'\bPort\.(\w+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
-        $hostMembers.AddRange([string[]]@(New-B08Type $port $portNames))
+        if ($portTypes.ContainsKey($short)) {
+            $port = Get-TestMember -Index $Index -Id ("T:$plugin." + $portTypes[$short])
+            $hostMembers.AddRange([string[]]@(New-B08Type $port $portNames))
+        }
         $scopes.Add((Join-B08Scope $owner.Parent.Usings.ToString() @("internal static class $class { $code }")))
         switch ($short) {
             B03 { 'CombatPacketRules.TryValidate(data, offset, length, opcode, entry == PacketEntry.Whole, entry == PacketEntry.Shape, out valid)' }
@@ -347,13 +349,17 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
         ParticipantIdentityFlow=@('ProtocolRevision')
         ProjectileWire=@('FloatBits','WriteUInt16','WriteUInt32','WriteSingle')
         DeathStreamWire=@('MsgEnemyDeath','DeathHeaderSize','DeathRecordSize','StreamSeqSize','MsgDeathAck','AckSize')
-        CompanionAdmission=@('DeathFlagsSilentRetire','DeathFlagsDisplacerImage')
+        EnemySnapWire=@('Message')
+    }
+    if (0x10 -in $Codes) {
+        $confined.EnemySnapWire += 'IsCompleteRange','OptionalTailSize','HeaderSize','BaseRecordSize','OptDefinedMask',
+            'OptShadowSprite','OptHeight','OptGunPose','OptBeamHold','OptClipFps','OptTimeScale'
     }
     foreach ($key in $confined.Keys) {
         $owner = Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$key"
         $scopes.Add((Join-B08Scope 'using System.Runtime.InteropServices;' @(New-B08Type $owner $confined[$key])))
     }
-    foreach ($name in 'WireProtocol','EnemyHealthWire','PacketSlice','ReliableTransactionReceiver') {
+    foreach ($name in 'WireProtocol','ActorPacketWire','EnemyHealthWire','PacketSlice','ReliableTransactionReceiver') {
         $owner = Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$name"
         $scopes.Add((Join-B08Scope '' @($owner.Node.Parent.Members | ForEach-Object ToString)))
     }

@@ -3,27 +3,46 @@
 $ErrorActionPreference = 'Stop'
 $src = Join-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))) 'src'
 $past = [IO.File]::ReadAllText((Join-Path $src 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerPastScene.cs'))
-$mod = [IO.File]::ReadAllText((Join-Path $src 'Runtime/EtgMultiplayerMod.cs'))
+$mod = [IO.File]::ReadAllText((Join-Path $src 'Gameplay/Combat/EtgMultiplayerModEnemyLifecycle.cs'))
 $boss = [IO.File]::ReadAllText((Join-Path $src 'Gameplay/Combat/EtgMultiplayerBossDeath.cs'))
+$hostBoss = [IO.File]::ReadAllText((Join-Path $src 'Gameplay/ItemsAndOther/Enemies/EtgMultiplayerMeduziCorpse.cs'))
+$effects = [IO.File]::ReadAllText((Join-Path $src 'Presentation/EtgMultiplayerCompatProjectileImpactVfx.cs'))
 $admission = [IO.File]::ReadAllText((Join-Path $src 'Gameplay/Combat/EtgMultiplayerCompanionAdmission.cs'))
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $names = 'PastSceneDeathTypes','PastSceneDeathFields','PastSceneBody','pastSceneBodies','pastSceneEndedBodies',
     'pastSceneVfxPrefabs','pastSceneActive','CanStreamPastSceneDeath','PastSceneDeathPrefix',
     'PastSceneAgunimDeathPostfix','PastSceneAgunimDirectorPrefix','PastSceneClientDirectorPrefix',
-    'TryRetainPastSceneTerminal','ReleasePastSceneBody','DeathFlagsBoss','HasManualDeathShow',
-    'bossDeathShows','BossShowDeadlineSeconds','ReplayBossDeathShow','DeathDirectorUnsafeOnReplica',
-    'WatchBossDeathShow','RetireBossBody'
-$members = foreach ($source in $past,$boss) {
+    'TryRetainPastSceneTerminal','ReleasePastSceneBody'
+function Get-SliceMembers($source, $owner, [string[]]$names, [string[]]$unexpected = @()) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
-    $tree.GetRoot().DescendantNodes() | Where-Object {
-        ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Declaration.Variables.Identifier.ValueText -cin $names) -or
-        (($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or
-          $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) -and $_.Identifier.ValueText -cin $names)
-    } | ForEach-Object ToFullString
+    $type = @($tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $owner
+    })
+    if ($type.Count -ne 1) { throw "Expected one owner: $owner" }
+    foreach ($name in $names) {
+        $matches = @($type[0].Members | Where-Object {
+            if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                $name -cin @($_.Declaration.Variables.Identifier.ValueText)
+            } else { $_.Identifier.ValueText -ceq $name }
+        })
+        if ($matches.Count -ne 1) { throw "Expected one member: $owner.$name" }
+        $node = $matches[0]
+        # Unrelated specialized cutscenes had throwing stand-ins in the original fixture, too.
+        if ($name -cin $unexpected) {
+            $node.ToString().Substring(0, $node.Body.SpanStart - $node.SpanStart) + '{ throw new InvalidOperationException("Unexpected cutscene"); }'
+        } else { $node.ToFullString() }
+    }
 }
+$members = @(Get-SliceMembers $past 'EtgMultiplayerPlugin' $names)
+$members += @(Get-SliceMembers $hostBoss 'EtgMultiplayerPlugin' @('DeathFlagsBoss','HasManualDeathShow',
+    'bossDeathShows','ReplayBossDeathShow','RetireBossBody','BossDeathNative','BossDeathState','bossDeathState','meduziCorpseTerminals'))
+$unexpected = 'ReplayMeduziDeathShowRoutine','ReplayRatBurrowDeathShowRoutine','ReplayMechDeathShowRoutine'
+$flowMembers = Get-SliceMembers $boss 'BossDeathPresentationFlow' (@('INative','HasManualDeathShow','Replay',
+    'ReplayMeduziDeathShow','RefuseBossDeathDirector','DeathDirectorUnsafeOnReplica','BossShowDeadlineSeconds','WatchBossDeathShow') + $unexpected) $unexpected
+$fxMembers = Get-SliceMembers $effects 'DeathFxPort' @('owner','DeathFxPort','BeginPlayback')
 $dispatch = [regex]::Match($mod, '(?ms)^ +if \(\(flags & CompanionAdmission\.DeathFlagsSilentRetire\) != 0\)\s*\{.*?^ +bool streamedDeath = .*?;').Value
-$silent = [regex]::Match($admission, 'public const byte DeathFlagsSilentRetire = [^;]+;').Value
+$silent = [regex]::Match($admission, 'public const byte DeathFlagsSilentRetire = ActorPacketWire\.DeathFlagsSilentRetire;').Value
 $presentation = [regex]::Match($mod, '(?ms)^ +if \(!streamedDeath && \(flags & DeathFlagsBoss\).*?^ +else if \(!streamedDeath\) QueueEnemyDeathVisuals\(st, descriptor\);').Value
 if (!$dispatch -or !$silent -or !$presentation) { throw 'Enemy removal dispatch missing' }
 if ($past -notmatch '(?s)"OnBossDeath"\),\s*prefix: [^;]+"PastSceneDeathPrefix"\),\s*postfix: name == "AgunimDeathController"[^;]+"PastSceneAgunimDeathPostfix"' -or
@@ -103,7 +122,9 @@ namespace UnityEngine {
 }
 namespace EtgMultiplayer {
     static class CompanionAdmission { $silent }
+    static class BossDeathPresentationFlow { $($flowMembers -join [Environment]::NewLine) }
     class EtgMultiplayerPlugin {
+        struct DeathFxPort { $($fxMembers -join [Environment]::NewLine) }
         $($members -join [Environment]::NewLine)
         class FloorDescriptor { public string scene; }
         class Replica { public Replica rootPlayback { get { return null; } } public void Restore() {} }
@@ -137,13 +158,9 @@ namespace EtgMultiplayer {
         void LogBulletKingNativeShow(int token, RetiringVisualReason reason) {}
         void PrepareBulletKingNativeDeathShow(AIActor a, Component c, EnemyState st) {}
         void ReplayGunonDeathShow(AIActor a, Component c, int t) { throw new InvalidOperationException(); }
-        void ReplayMeduziDeathShow(AIActor a, int t, ushort id) { throw new InvalidOperationException(); }
-        IEnumerator ReplayRatBurrowDeathShowRoutine(AIActor a, int t) { throw new InvalidOperationException(); }
-        IEnumerator ReplayMechDeathShowRoutine(AIActor a, int t) { throw new InvalidOperationException(); }
         void ReplayGuideDeathShow(AIActor a, Component c, int t) { throw new InvalidOperationException(); }
         void ReplayConvictDeathShow(AIActor a, Component c, int t) { throw new InvalidOperationException(); }
         void ReplayHelicopterDeathShow(AIActor a, Component c, int t) { throw new InvalidOperationException(); }
-        void RefuseBossDeathDirector(AIActor a, Component c, int t) { throw new InvalidOperationException(); }
 
         bool Streamed(AIActor actor, byte flags, bool haveDescriptor = true) {
             int id = 53, descriptor = 0;
@@ -258,7 +275,7 @@ try {
     $slice = Join-Path $temp 'AgunimPast.cs'
     $exe = Join-Path $temp 'AgunimPast.exe'
     [IO.File]::WriteAllText($slice, $code)
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -codepage:65001 -langversion:5 "-out:$exe" $slice (Join-Path $src 'Gameplay/ItemsAndOther/Runtime/EtgMultiplayerRetiring.cs')
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -codepage:65001 -langversion:5 "-out:$exe" $slice (Join-Path $src 'Gameplay/ItemsAndOther/Runtime/EtgMultiplayerRetiring.cs') (Join-Path $src 'Networking/EtgMultiplayerActorPacketWire.cs')
     if ($LASTEXITCODE) { throw 'Agunim Past slice compilation failed' }
     & $exe
     if ($LASTEXITCODE) { throw 'Agunim Past regression' }

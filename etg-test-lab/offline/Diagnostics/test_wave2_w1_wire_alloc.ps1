@@ -63,7 +63,10 @@ function BuildSource($ns) {
             $hits = [regex]::Matches($raw, 'BitConverter\.GetBytes\(').Count
             Write-Host "${name}: $hits -> 0"
         } else {
-            $raw = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $file)
+            $sourcePath = if ($name -eq 'LordOfTheJammed') {
+                Join-Path $PSScriptRoot '../../../src/Networking/EtgMultiplayerLordOfTheJammedRules.cs'
+            } else { Resolve-EtgmSrc $file }
+            $raw = Get-Content -Raw -LiteralPath $sourcePath
             if ($raw.Contains('BitConverter.GetBytes(')) { throw $file }
         }
         $raw

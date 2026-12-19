@@ -35,7 +35,7 @@ namespace EtgMultiplayer
         // 清单裁定：这里原先是与 `WireProtocol.MsgWorldEnvelope` 并列的第二个 `0x0F` 字面量（双声明）。
         // 值不变、线格式不变，改成**别名**指向协议层那一份，避免两处各自漂移。
         private const byte MsgWorldEnvelope = WireProtocol.MsgWorldEnvelope;
-        private const byte MsgEnemyRequest = 0x14;
+        private const byte MsgEnemyRequest = ActorPacketWire.MsgEnemyRequest;
         // R10.3 (plan 13.4): host->client, [6]=count then 6B/entity (2B id, 1B quantised damage
         // direction, 1B killing damage types, 1B damage category, 1B flags), [7]=revision.  It carries the
         // *inputs* of the clip decision the authority's native chain already made, never a clip name, a

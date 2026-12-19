@@ -44,7 +44,7 @@ if (-not [IO.Path]::IsPathFullyQualified($Root)) { throw 'ROOT_MUST_BE_ABSOLUTE'
 $project = (Resolve-Path -LiteralPath $Root).Path
 # Resolve every unique source before taking ownership of any scratch directory.
 $fixtures = [ordered]@{}
-foreach ($name in 'EtgMultiplayerMod.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerHud.cs',
+foreach ($name in 'EtgMultiplayerMod.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerHud.cs',
     'EtgMultiplayerModNetworkHeartbeat.cs','EtgMultiplayerMinimapDockDrop.cs','EtgMultiplayerSession.cs','EtgMultiplayerLifecycle.cs') {
     $fixtures[$name] = Resolve-EtgmSrc $project $name
 }
@@ -115,7 +115,9 @@ function Get-Line([string]$Text, [string]$Marker) {
 }
 
 $pieces = [Collections.Generic.List[string]]::new()
-$pieces.Add('using System; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+$pieces.Add('using System; using System.Collections.Generic; namespace EtgMultiplayer { internal static class WireProtocol {')
+$pieces.Add((Get-Line ([IO.File]::ReadAllText($fixtures['EtgMultiplayerProtocol.cs'])) 'internal const int BasePacketSize ='))
+$pieces.Add('} public partial class EtgMultiplayerPlugin {')
 foreach ($header in @('private void SendHeartbeatBatch(Vector3 pos, byte flags, byte clipIdx, byte frameIdx, byte sprX)',
         'private void SendHeartbeatTo(PeerHandle to, byte slot, Vector3 pos, byte flags, byte anim,',
         'private void NoteHeartbeatPing(Peer peer, uint stamp, uint echo, uint now)', 'private void BuildPingTable()',
@@ -127,7 +129,7 @@ foreach ($header in @('private void SendHeartbeatBatch(Vector3 pos, byte flags, 
     $pieces.Add((Get-Block $heartbeat $header))
 }
 foreach ($marker in @('private const float PingReportInterval =', 'private const float PingReportStaleSeconds =',
-        'private const ushort PingUnknown =', 'private const byte PingTableFlag =', 'private const int PacketSize = 24',
+        'private const ushort PingUnknown =', 'private const byte PingTableFlag =', 'private const int PacketSize =',
         'private const int HeartbeatDatagramCountSize =', 'private const int HeartbeatPingSize =', 'private const int HeartbeatPingTableSize =',
         'private const byte MsgHeartbeat =', 'private const float GameplayHeartbeatInterval =', 'private float gameplayHeartbeatTimer;',
         'private long heartbeatAttempts;', 'private readonly List<PeerHandle> sendTargets', 'private byte[] heartbeatFallbackPacket;',

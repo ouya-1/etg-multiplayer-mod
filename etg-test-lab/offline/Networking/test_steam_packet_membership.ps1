@@ -119,7 +119,7 @@ try {
         $pieces = [Collections.Generic.List[string]]::new()
         $pieces.Add('using System; using System.Collections.Generic; using System.Globalization; using Steamworks; using UnityEngine; namespace EtgMultiplayer {')
         $pieces.Add((Get-Node $trees.SteamDirectory 'EnumDeclarationSyntax' 'SteamRoomVisibility').ToString())
-        $budget = if ($label -eq 'candidate') { (Get-Field $trees.Protocol 'DatagramBudget') + (Get-Field $trees.Protocol 'MsgWorldEnvelope') }
+        $budget = if ($label -eq 'candidate') { (Get-Field $trees.Protocol 'BasePacketSize') + (Get-Field $trees.Protocol 'DatagramBudget') + (Get-Field $trees.Protocol 'MsgWorldEnvelope') }
         $pieces.Add('public static class WireProtocol { ' + (Get-Field $trees.Protocol 'Revision') + $budget + ' }')
         $pieces.Add('public static class ContentManifest { ' + (Get-Field $trees.ProjectileDescriptor 'HelloSize') + ' }')
         if ($projectCurrent) {
