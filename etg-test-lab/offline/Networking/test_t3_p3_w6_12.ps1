@@ -16,7 +16,21 @@ $expected = @(Get-PacketDomainMap -Domain B02)
 if ($expected.Count -ne 47 -or @($expected | Where-Object TypeName -cne 'EtgMultiplayer.EtgMultiplayerPlugin+PacketPlayer').Count) {
     throw 'Legacy B02 map contract changed'
 }
-foreach ($caseIndex in $index, (New-PacketDomainIndex -Baseline '1158ae39')) {
+# New-PacketDomainIndex starts read-only Git children with --no-lazy-fetch.
+# Also deny all transports for that historical lookup, then restore caller state.
+$cfg = [int]$env:GIT_CONFIG_COUNT
+$offline = @{GIT_CONFIG_COUNT=[string]($cfg+1); "GIT_CONFIG_KEY_$cfg"='protocol.allow'; "GIT_CONFIG_VALUE_$cfg"='never'}
+$saved = @{}
+try {
+    foreach ($name in $offline.Keys) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name,$offline[$name])
+    }
+    $historical = New-PacketDomainIndex -Baseline '1158ae39'
+} finally {
+    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name,$saved[$name]) }
+}
+foreach ($caseIndex in $index, $historical) {
     $actual = @(Get-PacketOuterCases $caseIndex (Get-PacketDomainValidator $caseIndex B02))
     if ($actual.Count -ne 47 -or (Compare-Object $expected.Opcode $actual.Opcode)) {
         throw 'Missing, extra or duplicate player opcode in a real validator'
@@ -51,7 +65,14 @@ $r7 = & {
     Set-Alias -Name Get-TestMember -Value Resolve-R7Member -Scope Local
     & (Join-Path $PSScriptRoot '../../offline/Networking/test_r7_blanks_sync.ps1') -ProjectPacketGates -IncludeEnvironmentAck
 }
-if ($r7.Layout -cne 'six-domain' -or !$r7.Guard -or !$r7.Members -or
-    ([regex]::Matches($r7.Whole, '\bcase\s+')).Count -ne 3 -or
-    ([regex]::Matches($r7.Range, '\bcase\s+')).Count -ne 3) { throw 'R7 projection contract changed' }
-Write-Host 'W6-12 PASS: namespace-level internal static; current + old layouts 47/47 each; R7 Whole/Range 3/3 each (projection only).'
+if ($r7.Layout -cne 'six-domain' -or !$r7.Guard -or !$r7.Members) { throw 'R7 projection contract changed' }
+$names = @('MsgBlankUsed','MsgBlankAck','MsgEnvironmentAck')
+foreach ($route in $r7.Whole, $r7.Range) {
+    $labels = @([regex]::Matches($route, '\bcase\s+(\w+)\s*:') | ForEach-Object { $_.Groups[1].Value })
+    if ($labels.Count -ne 3 -or (Compare-Object $names $labels -CaseSensitive)) { throw 'R7 Whole/Range label mismatch' }
+}
+if (($r7.Members -creplace '\s+','') -cnotmatch
+    'caseMsgEnvironmentAck:valid=length==40&&revision==WireProtocol\.Revision&&count<=EnvironmentAckBusy;returntrue;') {
+    throw 'R7 projection lost the EnvironmentAck length/revision/status contract'
+}
+Write-Host 'W6-12 PASS: namespace-level internal static; current + old B02 47/47 each; R7 Whole/Range 3/3 each including EnvironmentAck (projection only).'

@@ -6185,6 +6185,23 @@
         "scratch"
       ],
       "review": "Checks R11-B RocketSync/SceneAssetCache/PacketSlice/ProjectileWire across 607 checks, 1024 missing-asset settlements, and 8192 warm ticks at 0 B in private TEMP (wire=255, compat=410). Promoted from contracts-pending."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w15_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks W15-06 B03 dispatcher/PacketInput/Identity/LeasePolicy contracts (42/42, 214x3 non-owner, 119 samples/6,221 checks, 3x32768 0 B) against pinned local baseline (--no-lazy-fetch, protocol.allow=never). Promoted from contracts-pending."
+    },
+    {
+      "path": "offline/Networking/test_t3_p3_w6_12.ps1",
+      "capabilities": [
+        "offline",
+        "source"
+      ],
+      "review": "Checks W6-12 B02 (47/47 current vs pinned 1158ae39, --no-lazy-fetch, protocol.allow=never), R7 Whole/Range (3+3), and EnvironmentAck 40B/Revision/Busy bounds via Roslyn index. Promoted from contracts-pending."
     }
   ]
 }
