@@ -39,11 +39,13 @@ namespace EtgMultiplayer
 
         private sealed class CacheCensusGroup
         {
+            internal readonly FieldInfo Service;
             internal readonly FieldInfo Root;
             internal readonly CacheCensusLeaf[] Leaves;
 
-            internal CacheCensusGroup(FieldInfo root, CacheCensusLeaf[] leaves)
+            internal CacheCensusGroup(FieldInfo service, FieldInfo root, CacheCensusLeaf[] leaves)
             {
+                Service = service;
                 Root = root;
                 Leaves = leaves;
             }
@@ -51,12 +53,14 @@ namespace EtgMultiplayer
 
         private sealed class CacheCensusLeaf
         {
+            internal readonly FieldInfo Container;
             internal readonly FieldInfo Field;
             internal readonly string Label;
             internal readonly PropertyInfo Count;
 
-            internal CacheCensusLeaf(FieldInfo field, string label, PropertyInfo count)
+            internal CacheCensusLeaf(FieldInfo field, string label, PropertyInfo count, FieldInfo container = null)
             {
+                Container = container;
                 Field = field;
                 Label = label;
                 Count = count;
@@ -98,7 +102,12 @@ namespace EtgMultiplayer
                 foreach (CacheCensusGroup group in plan.Holders)
                 {
                     object holder;
-                    try { holder = group.Root.GetValue(self); }
+                    try
+                    {
+                        object owner = group.Service == null ? self : group.Service.GetValue(self);
+                        if (owner == null) continue;
+                        holder = group.Root.GetValue(owner);
+                    }
                     catch (Exception) { continue; }
                     if (holder != null)
                         ReadCacheCensusLeaves(group.Leaves, holder, seen, rows, ref total);
@@ -127,7 +136,13 @@ namespace EtgMultiplayer
                 int count;
                 try
                 {
-                    object value = leaf.Field.GetValue(owner);
+                    object target = owner;
+                    if (leaf.Container != null)
+                    {
+                        target = leaf.Container.GetValue(owner);
+                        if (target == null) continue;
+                    }
+                    object value = leaf.Field.GetValue(target);
                     // object / 接口字段也可能挂数组或 Unity 实例，不能把缓冲区长度记成条目数。
                     if (value == null || value is Array || value is UnityEngine.Object) continue;
                     ICollection plain = value as ICollection;
@@ -177,7 +192,7 @@ namespace EtgMultiplayer
                 { "activeEffectsState", "EtgMultiplayer.EtgMultiplayerActiveEffectsState" },
                 { "adrenalineTailState", "EtgMultiplayer.EtgMultiplayerPlugin+AdrenalineTailState" },
                 { "audioCaptureTail", "EtgMultiplayer.EtgMultiplayerPlugin+AuthoredAudioCaptureTailState" },
-                { "audioPlaybackTail", "EtgMultiplayer.EtgMultiplayerPlugin+AuthoredAudioPlaybackTailState" },
+                { "audioPlaybackTail", "EtgMultiplayer.AuthoredAudioPlaybackRuntime+AuthoredAudioPlaybackTailState" },
                 { "authoredAudioTransportState", "EtgMultiplayer.EtgMultiplayerPlugin+AuthoredAudioTransportState" },
                 { "babyDragunState", "EtgMultiplayer.EtgMultiplayerPlugin+BabyDragunState" },
                 { "bashelliskDeathCaptureState", "EtgMultiplayer.EtgMultiplayerPlugin+BashelliskDeathCaptureState" },
@@ -227,7 +242,7 @@ namespace EtgMultiplayer
                 { "dragunIntroCaptureState", "EtgMultiplayer.EtgMultiplayerPlugin+DragunIntroCaptureState" },
                 { "dragunIntroTransportState", "EtgMultiplayer.EtgMultiplayerPlugin+DragunIntroTransportState" },
                 { "dropInfoState", "EtgMultiplayer.EtgMultiplayerPlugin+DropInfoPanelState" },
-                { "dropInfoTextLocalState", "EtgMultiplayer.EtgMultiplayerPlugin+DropInfoTextLocalState" },
+                { "dropInfoTextLocalState", "EtgMultiplayer.DropInfoToggleBinding+DropInfoTextLocalState" },
                 { "duelState", "EtgMultiplayer.EtgMultiplayerPlugin+CoopPastDuelState" },
                 { "enemyBeamHoldTailState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyBeamHoldTailState" },
                 { "enemyDeathDropState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyDeathDropState" },
@@ -301,7 +316,7 @@ namespace EtgMultiplayer
                 { "playerCigaretteTailState", "EtgMultiplayer.EtgMultiplayerPlugin+PlayerCigaretteTailState" },
                 { "playerCosmicTailState", "EtgMultiplayer.EtgMultiplayerPlugin+PlayerCosmicTailState" },
                 { "playerDownwellAfterImageDisplayState", "EtgMultiplayer.EtgMultiplayerPlugin+PlayerDownwellAfterImageDisplayState" },
-                { "playerPresentationState", "EtgMultiplayer.EtgMultiplayerPlugin+PlayerPresentationState" },
+                { "playerPresentationState", "EtgMultiplayer.PlayerPresentationRuntime+PlayerPresentationState" },
                 { "playerRageFaceDisplayState", "EtgMultiplayer.EtgMultiplayerPlugin+PlayerRageFaceDisplayState" },
                 { "playerShotsState", "EtgMultiplayer.EtgMultiplayerPlugin+PlayerShotsState" },
                 { "profilerState", "EtgMultiplayer.EtgMultiplayerPlugin+ProfilerState" },
@@ -356,13 +371,27 @@ namespace EtgMultiplayer
                 Type type = field.FieldType;
                 if (type.IsArray || type == typeof(string) || type.IsPrimitive || type.IsEnum ||
                     typeof(Delegate).IsAssignableFrom(type) || typeof(UnityEngine.Object).IsAssignableFrom(type)) continue;
-                string expected;
-                if (field.IsStatic || !allowed.TryGetValue(field.Name, out expected))
+                if (field.IsStatic)
                 {
-                    if (field.IsStatic) AddCacheCensusLeaf(statics, field, field.DeclaringType.Name);
-                    else AddCacheCensusLeaf(direct, field, "instance");
+                    AddCacheCensusLeaf(statics, field, field.DeclaringType.Name);
                     continue;
                 }
+                string nested = null;
+                switch (field.Name)
+                {
+                    case "authoredPlayback": nested = "audioPlaybackTail"; break;
+                    case "dropInfoBinding": nested = "dropInfoTextLocalState"; break;
+                    case "playerPresentationRuntime": nested = "playerPresentationState"; break;
+                }
+                FieldInfo root = nested == null ? field : type.GetField(nested, declared | BindingFlags.Instance);
+                if (root == null || (nested != null && root.FieldType.DeclaringType != type)) continue;
+                string expected;
+                if (!allowed.TryGetValue(root.Name, out expected))
+                {
+                    AddCacheCensusLeaf(direct, field, "instance");
+                    continue;
+                }
+                type = root.FieldType;
                 if (type.Assembly != plugin.Assembly || type.FullName != expected) continue;
 
                 var leaves = new List<CacheCensusLeaf>();
@@ -374,13 +403,27 @@ namespace EtgMultiplayer
                     Type definition = child.FieldType.GetGenericTypeDefinition();
                     if (definition != typeof(Dictionary<,>) && definition != typeof(List<>) &&
                         definition != typeof(HashSet<>) && definition != typeof(Queue<>) && definition != typeof(Stack<>) &&
-                        !(field.Name == "explosionState" && child.Name == "pendingExplosionVisuals" &&
+                        !(root.Name == "explosionState" && child.Name == "pendingExplosionVisuals" &&
                           definition.Assembly == plugin.Assembly && definition.FullName == "EtgMultiplayer.PendingCreationQueue`2"))
                         continue;
-                    AddCacheCensusLeaf(leaves, child, field.Name);
+                    AddCacheCensusLeaf(leaves, child, root.Name);
                 }
-                holders.Add(new CacheCensusGroup(field, leaves.ToArray()));
+                if (root.Name == "weaponsState")
+                {
+                    FieldInfo display = type.GetField("lifeOrb", declared | BindingFlags.Instance);
+                    if (display != null && display.FieldType.Assembly == plugin.Assembly && display.FieldType.FullName == "EtgMultiplayer.RemoteLifeOrbDisplay")
+                    {
+                        FieldInfo orbs = display.FieldType.GetField("remoteLifeOrbStates", declared | BindingFlags.Instance);
+                        if (orbs != null && orbs.FieldType.IsGenericType && orbs.FieldType.GetGenericTypeDefinition() == typeof(Dictionary<,>))
+                        {
+                            leaves.Add(new CacheCensusLeaf(orbs, root.Name + "." + orbs.Name, null, display));
+                            leaves.Sort((left, right) => StringComparer.Ordinal.Compare(left.Label, right.Label));
+                        }
+                    }
+                }
+                holders.Add(new CacheCensusGroup(nested == null ? null : field, root, leaves.ToArray()));
             }
+            holders.Sort((left, right) => CompareCacheCensusFields(left.Root, right.Root));
             return new CacheCensusPlan(statics.ToArray(), direct.ToArray(), holders.ToArray());
         }
     }
