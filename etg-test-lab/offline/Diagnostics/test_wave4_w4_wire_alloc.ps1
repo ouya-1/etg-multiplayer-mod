@@ -97,7 +97,13 @@ $code += @'
                 Type old=Try(Before,k,a,v,3), now=Try(After,k,b,v,3);
                 if(old!=now || (n>=length && now!=null)) throw new Exception("bounds");
                 Equal(a,b);
-                After(k,new byte[length],~v,3);
+                byte[] original=(byte[])a.Clone(), nextA=new byte[length], nextB=new byte[length];
+                old=Try(Before,k,nextA,~v,3); now=Try(After,k,nextB,~v,3);
+                if(old!=now || now!=null) throw new Exception("second buffer");
+                Equal(nextA,nextB);
+                Equal(original,a); Equal(original,b);
+                old=Try(Before,k,a,~v,3); now=Try(After,k,b,~v,3);
+                if(old!=now || (n>=length && now!=null)) throw new Exception("rewrite bounds");
                 Equal(a,b);
             }
         }
@@ -118,9 +124,58 @@ $code += @'
     }
 }
 '@
-Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5'
-foreach ($i in 0..3) {
-    Write-Host $files[$i]
-    [WaveFourW4]::Run($i,@(71,14,8,40)[$i])
+# Keep compilation out of the process that measures allocations.
+$primaryExit = 0
+$primaryError = $null
+$cleanupFailed = $false
+$scratch = $cs = $dll = $entry = $null
+try {
+    $scratch = [IO.Directory]::CreateTempSubdirectory('etgm-w4-').FullName
+    $cs = Join-Path $scratch 'fixture.cs'
+    $dll = Join-Path $scratch 'fixture.dll'
+    $entry = Join-Path $scratch 'run.ps1'
+    [IO.File]::WriteAllText($cs,$code)
+    $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    # Handle native exit codes explicitly, even if the caller opted into native exceptions.
+    $PSNativeCommandUseErrorActionPreference = $false
+    & $csc /nologo /noconfig /langversion:5 /codepage:65001 /target:library "/out:$dll" $cs
+    $primaryExit = $LASTEXITCODE
+    if ($primaryExit -eq 0) {
+        [IO.File]::WriteAllText($entry,@'
+$ErrorActionPreference = 'Stop'
+try {
+    Add-Type -Path (Join-Path $PSScriptRoot 'fixture.dll')
+    foreach ($i in 0..3) {
+        Write-Host $args[$i]
+        [WaveFourW4]::Run($i,@(71,14,8,40)[$i])
+    }
+} catch {
+    [Console]::Error.WriteLine($_.Exception.ToString())
+    exit 1
 }
+'@)
+        & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -NonInteractive -File $entry @files
+        $primaryExit = $LASTEXITCODE
+    }
+} catch {
+    $primaryError = $_
+    if ($primaryExit -eq 0) { $primaryExit = 1 }
+} finally {
+    foreach ($file in $entry,$dll,$cs) {
+        if ($null -eq $file) { continue }
+        try { [IO.File]::Delete($file) } catch {
+            $cleanupFailed = $true
+            [Console]::Error.WriteLine("W4 cleanup failed for '$file': $($_.Exception.Message)")
+        }
+    }
+    if ($null -ne $scratch) {
+        try { [IO.Directory]::Delete($scratch,$false) } catch {
+            $cleanupFailed = $true
+            [Console]::Error.WriteLine("W4 cleanup failed for '$scratch': $($_.Exception.Message)")
+        }
+    }
+}
+if ($null -ne $primaryError) { throw $primaryError }
+if ($primaryExit -ne 0) { exit $primaryExit }
+if ($cleanupFailed) { exit 1 }
 } finally { Pop-Location }
