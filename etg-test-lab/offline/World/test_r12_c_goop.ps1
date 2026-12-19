@@ -18,7 +18,7 @@ function Source($part) {
     $path
 }
 function Before($part) {
-    $lines = git --no-optional-locks -C $repo show "2f293803:src/EtgMultiplayer$part.cs"
+    $lines = git --no-lazy-fetch --no-optional-locks -C $repo show "2f293803:src/EtgMultiplayer$part.cs"
     if ($LASTEXITCODE) { throw "Missing 2f293803 $part" }
     $lines -join [Environment]::NewLine
 }
@@ -27,7 +27,14 @@ function Literals($file) {
     $path = Join-Path $PSScriptRoot $file
     Plain $path
     $tokens = $errors = $null
-    [void][Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
+    if ($BeforeR12C) {
+        $leaf = [IO.Path]::GetFileName($path)
+        $lines = git --no-lazy-fetch --no-optional-locks -C $repo show "2f293803:tests/$leaf"
+        if ($LASTEXITCODE) { throw "Missing 2f293803 fixture: $leaf" }
+        [void][Management.Automation.Language.Parser]::ParseInput(($lines -join [Environment]::NewLine),[ref]$tokens,[ref]$errors)
+    } else {
+        [void][Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
+    }
     $data = @($tokens | Where-Object Kind -eq HereStringLiteral)
     if ($errors.Count -or $data.Count -ne 2) { throw "Changed fixture $file" }
     $data.Value
@@ -160,8 +167,11 @@ $fixture += @'
         c.sessionEpoch++; c.HandleGoopBaselineEnd(end); c.sessionEpoch--;
         var old=c.manualPeer; c.manualPeer=new PeerHandle{id=42}; c.HandleGoopBaselineEnd(end); c.manualPeer=old;
         Check(c.sent.Count==1,"stale End identity");
+        byte[] expectedReceipt=(byte[])c.sent[0].Clone();
+        c.sent[0][6]^=1;
         c.HandleGoopBaselineEnd(h.sent[0]); c.HandleGoopBaselineEnd(end);
-        Check(c.sent.Count==2 && Object.ReferenceEquals(c.sent[0],c.sent[1]) && c.goopBaselineApplied==1
+        Check(c.sent.Count==2 && !Object.ReferenceEquals(c.sent[0],c.sent[1])
+            && System.Linq.Enumerable.SequenceEqual(expectedReceipt,c.sent[1]) && c.goopBaselineApplied==1
             && c.GoopCut()==1628 && c.clientGoopBaselineId==0,"repeat exact receipt, no reinstall/rewind");
         Check(t.PrepareCurrent(2,tr.nextProbeSeconds) && gov.BulkPendingBytes==end.Length+WorldEnvelopeSize,
             "late Applied while next probe is staged");
@@ -246,7 +256,7 @@ $fixture += @'
         var h=Burst(); var c=h.late; var t=h.baselineTransfers;
         BaselineTransferTracker.Transfer tr; t.TryGet(2,out tr);
         var end=tr.datagrams[1];
-        bool ok=true; long start=0;
+        bool ok=true; long start=0, replyBytes=0;
         for(int i=-1024;i<N;i++) {
             if(i==0)start=GC.GetAllocatedBytesForCurrentThread();
             Time.unscaledTime+=1f/60f;
@@ -255,7 +265,10 @@ $fixture += @'
             h.Frame();
             if(h.sent.Count!=0) {
                 ok &= h.sent.Count==1 && Object.ReferenceEquals(h.sent[0],end);
-                c.HandleGoopBaselineEnd(end); h.sent.Clear(); c.sent.Clear();
+                long beforeReply=GC.GetAllocatedBytesForCurrentThread();
+                c.HandleGoopBaselineEnd(end);
+                if(i>=0)replyBytes+=GC.GetAllocatedBytesForCurrentThread()-beforeReply;
+                h.sent.Clear(); c.sent.Clear();
             }
             ok &= h.goopBatch.Count==0 && h.goopJournal.Count<=576 && h.goopLiveCoverage[2].debtThrough==1040
                 && h.good.GoopCut()==h.live && h.late.GoopCut()==h.live && t.IsUnconfirmed(2);
@@ -263,17 +276,19 @@ $fixture += @'
         long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
         Check(ok && tr.endProbes==5 && c.goopBaselineAppliedReports==6 && h.ordered && h.live==1628UL+(N+1024UL)*28UL,
             "active debt, live send/receive, five End probes and cached replies");
+        Console.WriteLine("End retries={0} clientReplyBytes={1} otherBytes={2}",tr.endProbes,replyBytes,bytes-replyBytes);
         Check(bytes==0,"warm allocations");
         return bytes;
     }
 #endif
     public static int Main() {
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"wire unchanged");
 #if CONTROL
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==402,"pinned 2f293803 wire");
         var h=Burst();
         Console.WriteLine("2f293803 dropped Applied: lastLive={0} cursor={1} coveredClient={2}",h.live,h.goopDeferredLiveFrom,h.good.GoopCut());
         return failures==2 && h.live==1024 && h.goopDeferredLiveFrom==1025 && h.good.GoopCut()==1600 ? 0:1;
 #else
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"current wire");
         LostApplied(); QuietFloor(); CutAndRefusal(); Barriers();
         long bytes=Warm();
         Console.WriteLine("R12C checks={0} failures={1} warm=8192 allocatedBytes={2} wire={3} compat={4} nativeUnityExecution=false network=false",
@@ -283,6 +298,60 @@ $fixture += @'
     }
 '@
 
+$src=Join-Path $repo 'src'
+if (!$BeforeR12C) {
+    # Update only fixture setup and observations; the historical negative still gets its original fields.
+    $fixture = $fixture.Replace('c.goopBaselineAppliedReceipt==null','!c.baselineReceipts.LastApplied.HasValue').Replace('using System;', 'using System; using EtgMultiplayerGoopState = EtgMultiplayer.EtgMultiplayerPlugin; using GoopDefinitionCatalog = EtgMultiplayer.EtgMultiplayerPlugin.GoopDefinitionCatalog;').
+        Replace('struct GoopTransformTiming {','internal struct GoopTransformTiming {').
+        Replace('struct GoopTransformWrite {','internal struct GoopTransformWrite {').
+        Replace('hostFloorCounter=1,sessionEpoch=1;', 'hostFloorCounter=1; uint sessionEpoch=1;').
+        Replace('q.applyingNetworkGoop=true;', 'q.Capture.EnterReplay();').
+        Replace('c.goopApplyingCreation=c.applyingNetworkGoop=true;', 'c.Causality.Creating=true; c.Capture.EnterReplay();').
+        Replace('p.goopRestoredBurnId=1;', 'p.Capture.RestoreBurns(1);').
+        Replace('c.goopApplyingFriendly=ops[i].friendlySource;', 'c.friendlyGoopReplayGuard.EnterOp(ops[i].friendlySource);').
+        Replace('c.goopApplyingFriendly=false;', 'c.friendlyGoopReplayGuard.EnterOp(false);').
+        Replace('c.goopRepairNextAt=0;', 'c.Repair.ScheduleReplay(-GoopReplayRequestSeconds);').
+        Replace('.appliedGoopOpPrefix', '.Capture.AppliedGoopOpPrefix').
+        Replace('.goopDefinitionTableNeed', '.Capture.DefinitionTableNeed').
+        Replace('.goopPrimitiveChanged', '.Capture.PrimitiveChanged').
+        Replace('.goopRepairPending', '.Repair.Pending')
+}
+# Compile only the real members reached by this replay fixture. The state projection
+# aliases goopState to this instance, so commands and observed properties share storage.
+function Add-R8Owner($part,$owner,$field,[string]$uses = '',[switch]$Nested,$HostPart) {
+    $candidates = if ($PSBoundParameters.ContainsKey('HostPart')) {
+        # This file holds multiple namespace types. Use the same plugin partial as the forwarders.
+        if (!$Nested -or @($HostPart).Count -ne 1 -or $HostPart.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or
+            $HostPart.Parent.Name.ToString() -cne 'EtgMultiplayer') { throw "Missing or ambiguous plugin partial: $part" }
+        $HostPart.Members
+    } else { Get-H2GoopUnitMembers $byLeaf "Goop$part" -NamespaceTypes:(!$Nested) }
+    $nodes = @($candidates | Where-Object { $_.Identifier.ValueText -ceq $owner })
+    if ($nodes.Count -ne 1) { throw "Missing or ambiguous owner $owner" }
+    $seed = $fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + [Environment]::NewLine + $uses
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if ($Nested) { [void]$names.Add($owner) } # Keep the port constructor and its owner field.
+    foreach ($m in [regex]::Matches($seed,('(?i:\b'+$field+')\.(\w+)'))) { [void]$names.Add($m.Groups[1].Value) }
+    $kept = [Collections.Generic.HashSet[int]]::new()
+    do {
+        $changed = $false
+        foreach ($node in $nodes[0].Members) {
+            $ids = if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                $node.Declaration.Variables.Identifier.ValueText
+            } else { $node.Identifier.ValueText }
+            if (@($ids | Where-Object { $names.Contains($_) }).Count -and $kept.Add($node.SpanStart)) {
+                foreach ($token in $node.DescendantTokens()) { [void]$names.Add($token.ValueText) }
+                $changed = $true
+            }
+        }
+    } while ($changed)
+    if (!$kept.Count) { throw "Empty $owner projection" }
+    $projection = $nodes[0].WithMembers([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::List[Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax](
+        [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax[]]@($nodes[0].Members | Where-Object { $kept.Contains($_.SpanStart) })))
+    if ($Nested) { return $projection.ToString() }
+    $imports = ($nodes[0].Parent.Parent.Usings | ForEach-Object ToString) -join [Environment]::NewLine
+    "namespace EtgMultiplayer {`n$imports`n$($projection.ToString())`n}"
+}
+
 foreach ($name in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') {
     Add-Type -Path (Join-Path $PSHOME "$name.dll")
 }
@@ -290,77 +359,117 @@ $cs5 = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageV
 $selected = [Collections.Generic.List[string]]::new()
 $fields = [Collections.Generic.List[object]]::new()
 $found = @{}
-foreach ($part in 'Goop','GoopBaseline','GoopFriendly','GoopNativeAdapter','GoopCausality','Identity','Mod') {
-    $code = if ($BeforeR12C -and $part -in 'Goop','GoopBaseline','GoopNativeAdapter','GoopCausality') { Before $part }
-        elseif ($part -eq 'Goop') { & (Join-Path $PSScriptRoot '../../../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../../../src') -Domain Goop }
-        else { [IO.File]::ReadAllText((Source $part)) }
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code,$cs5)
+$parts = @('Goop','GoopBaseline','GoopFriendly','GoopNativeAdapter','GoopCausality')
+if ($BeforeR12C) { $parts += 'Identity','Mod' }
+if (!$BeforeR12C) {
+    # Begin/AcceptWireSession belong to the wider R9 fixture, not an R12C entry point.
+    # ResetGoopWireSession remains under test in Barriers().
+    $members = @($members | Where-Object { $_ -cnotin 'BeginWireSession','AcceptWireSession' }) + 'FriendlyGoopReplayGuardCore'
+    # Only plugin fragments here; the catalog and recovery flow have their own namespace types.
+    $parts += 'GoopCaptureHooks','GoopReplayApply','GunGoopIntent'
+    $members += 'GunGoopWindow','CreateWatermarkPacket','PublishWatermark'
+    $pump = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Source 'ModReceivePump')),$cs5).GetRoot()
+    $peak = @($pump.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ReceivePumpBacklogPeakCore' })
+    $peakOwner = @($pump.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Declaration.Variables.Identifier.ValueText -ccontains 'receivePumpBacklogPeakCore' })
+    if ($peak.Count -ne 1 -or $peakOwner.Count -ne 1) { throw 'Missing receive peak state/owner' }
+    $selected.Add($peak[0].ToString())
+    $selected.Add($peakOwner[0].ToString())
+    $fixture = $fixture.Replace('public partial class EtgMultiplayerPlugin {','public partial class EtgMultiplayerPlugin : GoopRepairWatermarkCore.IPublisher {').
+        Replace('goopDeferredLiveFrom','Capture.DeferredLiveFrom').Replace('goopLiveDebtPending','Capture.LiveDebtPending')
+    $catalogNames = 'Fingerprint','IndexFor','ByIndex','BuildTable','AcceptTable','MixBits','ActiveCustomGoops','MixGoopString','MixGoopDefinition','MixGoopEffect','GoopFingerprintMixer','GoopFloatBits'
+    $catalogType = @(Get-H2GoopUnitMembers $byLeaf GoopDefinitionsSync -NamespaceTypes | Where-Object { $_.Identifier.ValueText -ceq 'GoopDefinitionCatalog' })
+    if ($catalogType.Count -ne 1) { throw 'Expected the current standalone GoopDefinitionCatalog' }
+    $catalogBody = foreach ($name in $catalogNames) {
+        $node = @($catalogType[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name })
+        if ($node.Count -ne 1) { throw "Missing or ambiguous GoopDefinitionCatalog.$name" }
+        $node[0].ToString() -creplace '^private static CompatCustomGoopRegistry ActiveCustomGoops','internal static CompatCustomGoopRegistry ActiveCustomGoops'
+    }
+    # Nest the unmodified algorithm in the flattened state fixture; only lift
+    # the private registry selector so the existing test setup uses it too.
+    $selected.Add('internal static class GoopDefinitionCatalog {' + ($catalogBody -join [char]10) + '}')
+    $selected.Add('CompatCustomGoopRegistry ActiveCustomGoops() { return GoopDefinitionCatalog.ActiveCustomGoops(goopState); }')
+    $fixture = $fixture.Replace('GoopDefinition ResolveGoopDefinition(', 'static GoopDefinition ResolveGoopDefinition(').Replace('GoopDefinitionKey VerifyGoopDefinitionForFrame(', 'static GoopDefinitionKey VerifyGoopDefinitionForFrame(')
+    $members = @($members | Where-Object { $_ -cnotin 'ActiveCustomGoops','MixGoopString','MixGoopDefinition','MixGoopEffect','GoopFingerprintMixer','GoopFloatBits' }) +
+        'NoteCatalogDefinitionNeed','LogGoopCatalog','CanCaptureGoopCell','ShouldObserveGoopPosition','TryReadGoopCaptureRefresh','SetGoopCaptureCellOwner'
+}
+foreach ($part in $parts) {
+    $path = $byLeaf.get_Item("EtgMultiplayer$part.cs")
+    Plain $path
+    $text = if ($BeforeR12C) { Before $part }
+        # Current Goop source segments are read independently.
+        else { [IO.File]::ReadAllText($path) }
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text,$cs5)
     foreach ($err in $tree.GetDiagnostics()) { if ($err.Severity -eq 'Error') { throw "$part $err" } }
     $plugin = $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+    if (!$BeforeR12C -and $part -ceq 'GoopCausality') { $journalHost = @($plugin) }
     foreach ($node in $plugin.Members) {
         if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
-            if ($part -notin 'Mod','Identity') { $fields.Add($node) }
+            if ($part -notin 'Identity','Mod') { $fields.Add($node) }
         } elseif ($node.Identifier.ValueText -cin $members) {
             $found[$node.Identifier.ValueText]=$true
             $selected.Add($node.ToString())
         }
     }
 }
+$recovery = ''
 if (!$BeforeR12C) {
-    $defs = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Source 'GoopDefinitionsSync')),$cs5).GetRoot()
-    $leaf = @($defs.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'GoopDefinitionCatalog' })
-    if ($leaf.Count -ne 1 -or $defs.ContainsDiagnostics) { throw 'Missing definition helper owner' }
-    foreach ($node in $leaf[0].Members) {
-        if ($node.Identifier.ValueText -cin $members -and !$found[$node.Identifier.ValueText]) {
-            $found[$node.Identifier.ValueText]=$true
-            $selected.Add($node.ToString())
-        }
-    }
-    $selected.Add((Get-GoopCausalityProjection (Join-Path $repo 'src')))
+    $selected.Add((Get-GoopCausalityProjection $src))
+    # W17: execute the journal methods reached by the real forwarders with their actual per-instance port.
+    $journal = Add-R8Owner LiveJournal GoopLiveJournalPolicy GoopLiveJournalPolicy
+    $selected.Add((Add-R8Owner Causality GoopLiveJournalPort Port $journal -Nested -HostPart $journalHost))
+    # W16: real host forwarders call the namespace-level flow through the nested per-instance port.
+    $recovery = Add-R8Owner Recovery GoopRecoveryFlow GoopRecoveryFlow
+    $selected.Add((Add-R8Owner ReplayApply GoopRecoveryPort Port $recovery -Nested))
+    $stateReads = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    [void]$stateReads.Add('goopPrimitiveBurnEvidence') # also accessed by the standalone capture core
+    foreach ($m in [regex]::Matches($recovery,'\bport\.State\.(\w+)')) { [void]$stateReads.Add($m.Groups[1].Value) }
+    foreach ($m in [regex]::Matches($journal,'\bgoopState\.(\w+)')) { [void]$stateReads.Add($m.Groups[1].Value) }
 }
-foreach ($name in $members) { if ($name -and !$found[$name]) { throw "Missing product member: $name" } }
+foreach ($name in $members) { if (!$found[$name]) { throw "Missing product member: $name" } }
 $refs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($token in [regex]::Matches(($fixture + ($selected -join ' ')),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }
 [void]$refs.Add('GoopHostRequestSlots')
-if (!$BeforeR12C) { Add-V8GoopProjection $byLeaf $selected $fields $refs }
+if (!$BeforeR12C) {
+    Add-V8GoopProjection $byLeaf $selected $fields $refs
+    foreach ($node in Get-V8GoopMembers $byLeaf State) {
+        if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]) { $selected.Add($node.ToString()) }
+    }
+    $signature = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($byLeaf.get_Item('EtgMultiplayerRepairSignatureCore.cs')),$cs5)
+    foreach ($node in $signature.GetRoot().Members[0].Members[0].Members) { $selected.Add($node.ToString()) }
+    $capture = Add-R8Owner CaptureReplayCore GoopCaptureReplayCore Capture ($recovery + [Environment]::NewLine + $journal)
+    foreach ($token in [regex]::Matches((($selected -join ' ') + ' ' + $capture + ' ' + $recovery + ' ' + $journal),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }
+    [void]$refs.Remove('goopState')
+}
 foreach ($field in $fields) {
     foreach ($name in $field.Declaration.Variables.Identifier.ValueText) {
-        if ($refs.Contains($name)) { $selected.Add(($field.ToString() -creplace '^internal ', 'private ')); break }
+        if ($refs.Contains($name)) {
+            # Keep production accessibility for state members consumed by a standalone owner.
+            $decl = $field.ToString()
+            if ($BeforeR12C -or !$stateReads.Overlaps([string[]]$field.Declaration.Variables.Identifier.ValueText)) { $decl = $decl -creplace '^internal ', 'private ' }
+            $selected.Add($decl)
+            break
+        }
     }
 }
-$units = @('Protocol','Transport','TransportPolicy','ReliableStream','WorkScheduler','GoopWire','CompatCustomGoop' |
-    ForEach-Object { Source $_ })
-if (!$BeforeR12C) { $units += Source GoopReplayTimingRules }
-$fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 if (!$BeforeR12C) {
-    $units += Source BaselineTransfer
-    Invoke-H2Fixture R12C ($fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + ' } }') $units
+    $units = @('Protocol','Transport','TransportPolicy','ReliableStream','WorkScheduler','GoopWire','CompatCustomGoop','BaselineTransfer','GoopReplayTimingRules','GoopBaselineReceiptCore','GoopRepairWatermarkCore' | ForEach-Object { Source $_ })
+    Invoke-H2Fixture R12C ($fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + " } }`n" + $capture + [Environment]::NewLine + $recovery + [Environment]::NewLine + $journal) $units
     return
 }
+# Use a single pinned product for the negative; do not mix modern transfer, wire or scheduler units into it.
 $dir = Join-Path ([IO.Path]::GetTempPath()) ('.r12c-' + [Guid]::NewGuid().ToString('N'))
-$inputFile = Join-Path $dir 'Fixture.cs'
-$exe = Join-Path $dir 'Fixture.exe'
-$old = Join-Path $dir 'BeforeTracker.cs'
-$prevTemp,$prevTmp = $env:TEMP,$env:TMP
 $null = New-Item -ItemType Directory -Path $dir -ErrorAction Stop
+$oldUnits = [Collections.Generic.List[string]]::new()
 try {
     Plain $dir
-    $env:TEMP=$env:TMP=$dir
-    if ($BeforeR12C) {
-        [IO.File]::WriteAllText($old,(Before BaselineTransfer))
-        $units += $old,'/define:CONTROL'
-    } else { $units += Source BaselineTransfer }
-    [IO.File]::WriteAllText($inputFile,($fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + ' } }'))
-    & "$fw\csc.exe" /nologo /noconfig /codepage:65001 /utf8output /langversion:5 /target:exe /optimize+ /nowarn:649,169,414 "/out:$exe" "/r:$fw\System.dll" "/r:$fw\System.Core.dll" $inputFile @units
-    if ($LASTEXITCODE) { throw "R12C compilation exit $LASTEXITCODE" }
-    Plain $exe
-    & $exe
-    if ($LASTEXITCODE) { throw "R12C regression exit $LASTEXITCODE" }
-} finally {
-    $env:TEMP,$env:TMP=$prevTemp,$prevTmp
-    Plain $dir
-    foreach ($p in $inputFile,$exe,$old) {
-        if ([IO.File]::Exists($p)) { Plain $p; [IO.File]::Delete($p) }
+    foreach ($part in 'Protocol','Transport','TransportPolicy','ReliableStream','WorkScheduler','GoopWire','CompatCustomGoop','BaselineTransfer') {
+        $unit = Join-Path $dir "EtgMultiplayer$part.cs"
+        $oldUnits.Add($unit)
+        [IO.File]::WriteAllText($unit,(Before $part))
     }
+    Invoke-H2Fixture R12CControl ("#define CONTROL" + [Environment]::NewLine + $fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + ' } }') $oldUnits.ToArray()
+} finally {
+    Plain $dir
+    foreach ($unit in $oldUnits) { if ([IO.File]::Exists($unit)) { Plain $unit; [IO.File]::Delete($unit) } }
     [IO.Directory]::Delete($dir,$false)
 }

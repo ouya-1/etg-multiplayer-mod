@@ -1,6 +1,11 @@
-# #3158 测试治理接力（2026-12-19 15:18，2/4）
+# #3158 测试治理接力（2026-12-19 15:27，2/4）
 
 ## 当前现场
+
+- 最新：103a/b 于 15:26 退出超时，routing 499，两树 15:26 干净，远端未确认停止，勿重派；dots2、dots3 已实返。104c 十项和 105a Q2 已在主集成树默认单测通过并准入，清单 686。105b 旧 Live 28/33，105c 两个 Stage6 仍编译失败，均保留原工作树，未覆盖分支。105d 查 `codex105/results`。此前已推 `34b79ac8e`，本次提交接续其上。
+- `etg-test-lab/runs/offline/c105`：Q2 控制器及真实两读者已修，16 变异+2 缺成员、双 8192 轮 0 B、会话反射均通过。103c R12C 接回真生产链，W4-10 现役要求旧发送缓冲写坏不污染重发，替换旧同一可写引用假设；W4-10 和 `-BeforeR12C` 命中预期。`R12-2.log` 131 项剩暖测 **FAIL** 240 B，5 次 End 重试全在客户端回执路径，保留零分配门限，已单列 #3160；`R12old-2.log` 两个历史负控。97b 的 R32C 只接仓外临时路径并对齐版本，仍缺旧 activeItemUseSent 投影，非通过。
+
+- 15:20 `34b79ac8e` 已同步。104 全返回，104c 建议的十项在迁移树 `c104/test_*.log` 各自默认入口均退出 0，登记中。105 基线 `34b79ac8e`，调度 `codex105`，每人独立 `C:\workbase\etg-wt-testgov-105<字母>`。105a 仅 Gameplay Q2；105b 仅 Gameplay test_live_20260929 和 Live20260929Tests.cs；105c 仅 Networking Stage6_7_8_15 和 6_9_to_12；105d 仅 Gameplay Stage5_5_6。未动涉及 103a 的 Gameplay Stage6_13_14。先查状态再续。
 
 - **只续开发分支** `C:\workbase\etg-wt-test-migration`，`refactor/unify-test-lab`。先 `git fetch origin; git status -sb -uall; git log -4 --oneline; git worktree list; git rev-parse HEAD origin/refactor/unify-test-lab main origin/main`。接手主仓 `main=origin/main=547049867` 只写到 08:25，不要用主仓旧交接覆盖开发树。产品冻结 `34fe8d50f`，无根 `tests/`，仅离线，禁实机、部署、改网关、改产品、合入 main 和关票。未用 WINDOW。
 - 代码 `870df26a1`、`d5a16fd4a` 已逐提交检查同步。本次在后者上串行集成 104a/b 四个 Gameplay 脚本、烟雾真实消费路径和 Q2 两个读者，去掉与现役探针重复的 PickupSweep；当前提交用 `git log -1 --oneline -- docs/current/architecture-v2-handoff.md` 核实。无产品修改。此前迁移记录 `git show d5a16fd4a:docs/current/architecture-v2-handoff.md` 和 `git show 547049867:docs/current/architecture-v2-handoff.md`，旧下一步无效。

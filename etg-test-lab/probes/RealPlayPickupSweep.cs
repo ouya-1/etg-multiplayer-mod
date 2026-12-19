@@ -910,7 +910,7 @@ public sealed partial class RealPlayProbe
     {
         try
         {
-            object scan = Field<object>("pickupHighlightScanCore");
+            object scan = StateField<object>("pickupHighlightController", "pickupHighlightScanCore");
             long ground = PickupScanReading(scan, "GroundSeen");
             long pedestal = PickupScanReading(scan, "PedestalSeen");
             long shop = PickupScanReading(scan, "ShopSeen");

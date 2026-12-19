@@ -293,7 +293,7 @@ public class EtgMultiplayerPlugin {
     }
     static int Main(){
         try{
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"protocol");
             var sim=Host();
             sim.Freeze();
             Blast(1,1,0,false); Blast(3,2,2,false); Blast(3,5,1,false); Blast(3,7,0,false);
@@ -309,7 +309,12 @@ public class EtgMultiplayerPlugin {
 '@
 ) -join [Environment]::NewLine
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$dir = Join-Path $root ('.r32-c-'+[guid]::NewGuid().ToString('N'))
+$tempRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
+Plain $tempRoot
+$repoRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($root))
+if ($tempRoot -notmatch '^[A-Za-z]:\\' -or $tempRoot.Equals($repoRoot,[StringComparison]::OrdinalIgnoreCase) -or
+    $tempRoot.StartsWith($repoRoot+'\',[StringComparison]::OrdinalIgnoreCase)) { throw 'R32C needs local TEMP outside the repo' }
+$dir = Join-Path $tempRoot ('etgm-r32c-'+[guid]::NewGuid().ToString('N'))
 $cs = Join-Path $dir 'R32C.cs'
 $exe = Join-Path $dir 'R32C.exe'
 $oldTmp,$oldTemp = $env:TMP,$env:TEMP

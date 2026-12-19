@@ -30,10 +30,10 @@ foreach($file in $all.Values){
     }
     Check-Sites $t $key
 }
-function Plugin($text){
+function Plugin($text,$type='EtgMultiplayerPlugin'){
     $idx=New-TestInputIndex -VirtualSource @(@{Path='check.cs'; Text=$text})
     $types=@($idx.Compilation.SyntaxTrees[0].GetRoot().DescendantNodes().Where({
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type
     }))
     if($types.Count -ne 1){throw 'Q2 plugin declaration'}
     $types[0]
@@ -60,9 +60,13 @@ function Direct($node){
     }
 }
 function Member($node,$name){
-    $m=$node.Members.Where({$_.Identifier.ValueText -ceq $name})
+    (Named $node $name).ToString()
+}
+function Named($node,$name){
+    $m=@($node.Members.Where({$_.Identifier.ValueText -ceq $name -or
+        ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Declaration.Variables.Identifier.ValueText -ccontains $name)}))
     if($m.Count -ne 1){throw "Q2 missing or ambiguous $name"}
-    $m[0].ToString()
+    $m[0]
 }
 function Check-Core($text){
     $idx=New-TestInputIndex -VirtualSource @(@{Path='core.cs'; Text=$text})
@@ -169,7 +173,9 @@ function Expected-W8($a,$key) {
     }
     ($a -replace ' +',' ').Trim()
 }
-function Check-Migration($old,$now,$key){
+$acqText=[IO.File]::ReadAllText($all.get_Item('EtgMultiplayerPickupAcquisition.cs'))
+$acq=Plugin $acqText
+function Check-Migration($old,$now,$key,$hostNode=$acq){
     $a=Tokens $old
     if($key -eq 'Highlight'){
         $a=$a.Replace('private long pickupHighlightScans , pickupHighlightDebrisSeen ;','private readonly PickupHighlightScanCore pickupHighlightScanCore = new PickupHighlightScanCore ( ) ;')
@@ -184,17 +190,34 @@ function Check-Migration($old,$now,$key){
         foreach($q in $calls.Keys){$a=$a.Replace("pickupHighlight$q ++","pickupHighlightScanCore . $($calls[$q]) ( )")}
     }
     $a=Expected-W8 $a $key
-    if($a -cne (Tokens $now)){throw "Q2 scan/filter/dedupe/log drift: $key"}
+    if($key -cne 'Highlight'){
+        if($a -cne (Tokens $now)){throw "Q2 scan/filter/dedupe/log drift: $key"}
+        return
+    }
+    # Compare each historical member on its actual owner, independent of source order.
+    $expected=[Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($a)
+    if($expected.ContainsDiagnostics){throw 'Invalid historical Q2 projection'}
+    foreach($member in $expected.Members){
+        $name=$member.Identifier.ValueText
+        if(!$name){$name=$member.Declaration.Variables[0].Identifier.ValueText}
+        $actual=if($name -cin 'PickupHighlightCandidate','PickupHighlightIncludeCurrency','PickupHighlightMinAlpha','PickupCycleKey','pickupHighlightCandidates','NativePickupRoomsMatch'){
+            Named $hostNode $name
+        }elseif($name -ceq 'TickPickupHighlight'){Named $now 'Tick'}else{Named $now $name}
+        $v=Tokens $actual
+        $v=$v.Replace('internal void Tick (','private void TickPickupHighlight (').Replace('internal bool TryGetSelectedPickupHighlight (','private bool TryGetSelectedPickupHighlight (')
+        $v=$v.Replace('Dungeonator . RoomHandler','RoomHandler').Replace('owner . CycleBlocked','panelOpen || settlementPending || settlementFinalized').Replace('owner . CycleKey','PickupCycleKey').Replace('owner . Verbose','verboseLogs').Replace('owner . SessionStarted','sessionStarted').Replace('owner . LogBoth','LogBoth')
+        if($v -cne (Tokens $member)){throw "Q2 scan/filter/dedupe/log drift: $key.$name"}
+    }
 }
 $nodes=@{}; $before=@{}
 foreach($k in 'Highlight','Sources'){
-    $nodes[$k]=if($k -ceq 'Sources'){Scanner $src[$k]}else{Plugin $src[$k]}
+    $nodes[$k]=if($k -ceq 'Sources'){Scanner $src[$k]}else{Plugin $src[$k] 'PickupHighlightController'}
     foreach($rev in 'ac2ac2143113a650751ae152c129841ad94aa7e5','e115444077693bc4af056f5dc2097820b7dfb90d'){
         $old=git --no-optional-locks -C $repo show "$($rev):$path$k.cs"
         if($LASTEXITCODE){throw "Missing $rev $k"}
         $before[$k]=Plugin ($old -join [char]10)
-        $counts=@{Highlight=@(10,9); Sources=@(7,1)}[$k]
-        if(@(Direct $before[$k]).Count -ne $counts[0] -or @(Direct $nodes[$k]).Count -ne $counts[1]){throw "Q2 counts $k"}
+        $baselineCount=@{Highlight=10; Sources=7}[$k]
+        if(@(Direct $before[$k]).Count -ne $baselineCount){throw "Q2 historical counts $k"}
         Check-Migration $before[$k] $nodes[$k] $k
     }
 }
@@ -215,13 +238,14 @@ Reject {Check-Core $src.HighlightScanCore.Replace('internal sealed','public seal
 Reject {Check-Core $src.HighlightScanCore.Replace('private long scans','public long scans')} 'Q2 private long'
 Reject {Check-Core $src.HighlightScanCore.Replace('return scans; }','return scans; } set { scans = value; }')} 'Q2 read-only'
 Reject {Check-Migration $before.Sources (Scanner $src.Sources.Replace('SeeShop()','HitShop()')) 'Sources'} 'Q2 scan'
-Reject {Check-Migration $before.Highlight (Plugin $src.Highlight.Replace('srcGround=','srcShop=')) 'Highlight'} 'Q2 scan'
-Reject {Check-Migration $before.Highlight (Plugin $src.Highlight.Replace('pickupHighlightScanCore.BeginScan();','')) 'Highlight'} 'Q2 scan'
+Reject {Check-Migration $before.Highlight (Plugin $src.Highlight.Replace('srcGround=','srcShop=') 'PickupHighlightController') 'Highlight'} 'Q2 scan'
+Reject {Check-Migration $before.Highlight (Plugin $src.Highlight.Replace('pickupHighlightScanCore.BeginScan();','') 'PickupHighlightController') 'Highlight'} 'Q2 scan'
 Reject {Scanner $src.Sources.Replace('private readonly HashSet<int> pickupHighlightSeenIds','private static readonly HashSet<int> pickupHighlightSeenIds')} 'W8 scanner shape'
 Reject {Check-Migration $before.Sources (Scanner $src.Sources.Replace('pedestal.GetInstanceID()', 'contents.GetInstanceID()')) 'Sources'} 'Q2 scan'
 Reject {Check-Migration $before.Sources (Scanner $src.Sources.Replace('if (!pickupHighlightSeenIds.Add(candidate.instanceId)) continue;', 'pickupHighlightSeenIds.Add(candidate.instanceId);')) 'Sources'} 'Q2 scan'
-Reject {Check-Migration $before.Highlight (Plugin $src.Highlight.Replace('return PickupShareRoomMatch(playerRoom, pickupRoom);','return true;')) 'Highlight'} 'Q2 scan'
+Reject {Check-Migration $before.Highlight $h 'Highlight' (Plugin $acqText.Replace('return PickupShareRoomMatch(playerRoom, pickupRoom);','return true;'))} 'Q2 scan'
 # Project the real scan driver, dedupe, sort, log and harness reflection reader.
+$readerFixtures=@()
 $readers=foreach($reader in '../../support/restored-companions/DropInfoVisualHarness.cs','../../probes/RealPlayPickupSweep.cs'){
     $file=[IO.Path]::GetFileNameWithoutExtension($reader)
     $idx=New-TestInputIndex -SourceFiles @((Join-Path $PSScriptRoot $reader))
@@ -229,11 +253,29 @@ $readers=foreach($reader in '../../support/restored-companions/DropInfoVisualHar
     $t=$root.ToString()
     $n=if($file -eq 'DropInfoVisualHarness'){6}else{7}
     if($t -cmatch $oldPattern -or [regex]::Matches($t,'PickupScanReading\(scan, "(' + ($queries -join '|') + ')"\)').Count -ne $n){throw "Q2 harness $file"}
-    Member $root.Members[0] 'PickupScanReading'
+    # Exercise the caller's real owner lookup; injecting a counter into PickupScanReading
+    # alone cannot detect a reader that still reflects over the wrong object.
+    $class=$root.Members[0]
+    $scan=@($class.DescendantNodes().Where({$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.LocalDeclarationStatementSyntax] -and
+        $_.Declaration.Variables.Identifier.ValueText -ccontains 'scan'}))
+    if($scan.Count -ne 1){throw "Q2 reader scan acquisition: $file"}
+    $impl=$class
+    if($file -ceq 'RealPlayPickupSweep'){
+        $common=New-TestInputIndex -SourceFiles @((Join-Path $PSScriptRoot '../../probes/RealPlayProbe.cs'))
+        $impl=$common.Compilation.SyntaxTrees[0].GetRoot().Members[0]
+        $helpers='Hidden','StateOwner','StateField','Field'
+    }else{$helpers='Hidden','AnyMember','Field','FieldObject','Value'}
+    $query=Member $class 'PickupScanReading'
+    $readerFixtures+=("internal sealed class ${file}Reader { EtgMultiplayerPlugin mod; "+
+        "internal ${file}Reader(EtgMultiplayerPlugin p){mod=p;} " +
+        (($helpers | ForEach-Object {Member $impl $_}) -join [char]10)+[char]10+$query+
+        ' internal long Ground(){'+$scan[0].ToString()+' return PickupScanReading(scan,"GroundSeen");} }')
+    $query
 }
 if($readers[0] -cne $readers[1]){throw 'Q2 reader mismatch'}
 # Compile the real scanner, candidate, counters, driver and room policy; only native scene objects are stubbed.
-$sharing=Plugin ([IO.File]::ReadAllText($all.get_Item('EtgMultiplayerSharing.cs')))
+$sharing=Plugin ([IO.File]::ReadAllText($all.get_Item('EtgMultiplayerSharing.cs'))) 'PickupSharingService'
+$roomHost=Plugin ([IO.File]::ReadAllText($all.get_Item('EtgMultiplayerCoinAttract.cs')))
 $code=$src.Sources+[char]10+@'
 namespace HarmonyLib {
     static class AccessTools {
@@ -303,22 +345,27 @@ class ShopItemController:IPlayerInteractable {
     public tk2dBaseSprite sprite; public int id; public int GetInstanceID(){return id;}
 }
 namespace EtgMultiplayer {
-public class EtgMultiplayerPlugin {
-    readonly List<PickupHighlightCandidate> pickupHighlightCandidates=new List<PickupHighlightCandidate>();
-    static readonly Comparison<PickupHighlightCandidate> PickupHighlightCandidateOrder=ComparePickupHighlightCandidates;
-    readonly PickupHighlightLocalState pickupHighlightLocalState=new PickupHighlightLocalState();
-    const float PickupHighlightRadius=2.5f, PickupHighlightLogInterval=10f;
-    internal const bool PickupHighlightIncludeCurrency=false;
-    internal const float PickupHighlightMinAlpha=0.01f;
-    bool verboseLogs=true, sessionStarted=true, pickupHighlightManual;
-    long pickupHighlightApplied, pickupHighlightCycles;
-    object pickupHighlight; int pickupHighlightSelection=-1; string line;
-    void LogBoth(string text) { line=text; }
+enum KeyCode { V }
+interface IEtgDiagnosticsSink { void LogBoth(string text); }
+public class EtgMultiplayerPlugin : PickupHighlightController.IHost {
+    bool verboseLogs=true, sessionStarted=true,panelOpen,settlementPending,settlementFinalized;
+    class Option {public KeyCode Value;} Option cfgPickupCycleKey;
+    internal string line;
+    void IEtgDiagnosticsSink.LogBoth(string text){line=text;}
+    internal PickupHighlightController Probe(){return PickupHighlights;}
+    public static void Run(){PickupHighlightController.Run();}
+    public static void VerifyReaders(){PickupHighlightController.VerifyReaders();}
 '@
-$code+=@($realOwner[0].ToString(),$readers[0],(Member $h 'PickupHighlightCandidate'),(Member $h 'PickupHighlightLocalState'),
-    (Member $h 'NativePickupRoomsMatch'),(Member $sharing 'PickupShareRoomMatch'),(Member $sharing 'IsOpenedSecretRoom'),
-    (Member $h 'ComparePickupHighlightCandidates'),(Member $h 'CollectPickupHighlightCandidates'),
-    (Member $h 'EmitPickupHighlightLine')) -join [char]10
+$code+=('PickupHighlightCandidate','PickupHighlightIncludeCurrency','PickupHighlightMinAlpha','PickupCycleKey','pickupHighlightCandidates',
+    'pickupHighlightController','PickupHighlights','Verbose','SessionStarted','CycleBlocked','CycleKey','NativePickupRoomsMatch' |
+    ForEach-Object {Member $acq $_}) -join [char]10
+$code+=[char]10+(Member $roomHost 'PickupShareRoomMatch')+"} internal static class PickupSharingService {"
+$code+=(Member $sharing 'PickupShareRoomMatch')+[char]10+(Member $sharing 'IsOpenedSecretRoom')+"} internal sealed class PickupHighlightController {"
+$code+=('IHost','owner','pickupHighlightCandidates','PickupHighlightController','PickupHighlightRadius','PickupHighlightLogInterval',
+    'PickupHighlightCandidateOrder','pickupHighlightLocalState','pickupHighlightSelection','pickupHighlightManual','pickupHighlightApplied',
+    'PickupHighlightLocalState','ComparePickupHighlightCandidates','CollectPickupHighlightCandidates','EmitPickupHighlightLine' |
+    ForEach-Object {Member $h $_}) -join [char]10
+$code+=[char]10+$realOwner[0].ToString()+[char]10+$readers[0]+[char]10+'object pickupHighlight; string line {get{return ((EtgMultiplayerPlugin)owner).line;}}'
 $code+=@'
     static tk2dBaseSprite Sprite(RoomHandler room,float x){return new tk2dBaseSprite{WorldCenter=new Vector2{x=x,room=room}};}
     static DebrisObject Ground(int id,RoomHandler room,float x,bool child,PickupObject item) {
@@ -346,7 +393,7 @@ $code+=@'
         room.Items.Add(Shop(5,root.pickup,Sprite(room,0))); room.Items.Add(Shop(6,root.pickup,Sprite(room,0)));
         room.Items.Add(Shop(21,root.pickup,Sprite(room,3)));
     }
-    static void Filters(EtgMultiplayerPlugin p,RoomHandler room) {
+    static void Filters(PickupHighlightController p,RoomHandler room) {
         var debris=StaticReferenceManager.AllDebris; debris.Clear(); room.Items.Clear();
         var root=Ground(30,room,2.5f,false,new PickupObject()); debris.Add(root);
         // Three visible sources share one pickup template, never the presentation's ID or sprite.
@@ -386,7 +433,8 @@ $code+=@'
             throw new Exception("scanner hot-loop bytes="+used);
     }
     public static void Run() {
-        var p=new EtgMultiplayerPlugin(); var b=new EtgMultiplayerPlugin(); var room=new RoomHandler();
+        var host=new EtgMultiplayerPlugin(); var p=host.Probe(); var b=new EtgMultiplayerPlugin().Probe(); var room=new RoomHandler();
+        if(!Object.ReferenceEquals(p,host.Probe()) || Object.ReferenceEquals(p,b))throw new Exception("controller ownership");
         var c=p.pickupHighlightScanCore;
         if(Object.ReferenceEquals(p.pickupHighlightLocalState.Sources,b.pickupHighlightLocalState.Sources))
             throw new Exception("shared scanner");
@@ -424,6 +472,12 @@ $code+=@'
         bytes=GC.GetAllocatedBytesForCurrentThread()-bytes;
         if(bytes!=0 || sum!=8192*(start+7)+8192L*8193/2) throw new Exception("core hot-loop bytes="+bytes+" sum="+sum);
     }
+    public static void VerifyReaders() {
+        var host=new EtgMultiplayerPlugin(); var p=host.Probe(); var room=new RoomHandler();
+        Populate(room);p.CollectPickupHighlightCandidates(new Vector2(),room);
+        if(new DropInfoVisualHarnessReader(host).Ground()!=3)throw new Exception("DropInfoVisualHarness: wrong reading");
+        if(new RealPlayPickupSweepReader(host).Ground()!=3)throw new Exception("RealPlayPickupSweep: wrong reading");
+    }
     static long TickCore(PickupHighlightScanCore c) {
         c.BeginScan(); c.SetDebrisCount(1); c.AddGroundHits(1); c.NoteChildGun();
         c.SeePedestal(); c.HitPedestal(); c.SeeShop(); c.HitShop();
@@ -433,9 +487,11 @@ $code+=@'
 }
 '@
 # Compile the actual namespace-level source alongside the plugin fixture; do not re-nest it.
-$code+=[char]10+$src.HighlightScanCore
+$code+=[char]10+$src.HighlightScanCore+[char]10+'namespace EtgMultiplayer {'+($readerFixtures -join [char]10)+'}'
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 'PASS Q2/W8: real namespace scanner/driver/room policy + native stubs, 8192 warmed ground/dedupe scans allocatedBytes=0; 8192 warmed core ticks allocatedBytes=0'
-"PASS Q2/W8: direct Plugin Highlight 10->9; Sources 7->1->0; one private readonly scanner ID set; existing list/core reused; 8 private long/8 writers/8 queries; $($all.Count) sources"
-"PASS Q2/W8: native source/ID/currency/alpha/room/mesh/child/first-hit/tie, log/reset/isolation; 6+7 visual harness reads (not launched); $negative mutations + 2 missing-member controls"
+"PASS Q2/W8: two independent historical scan/driver projections; one private readonly scanner ID set; existing list/core reused; 8 private long/8 writers/8 queries; $($all.Count) sources"
+"PASS Q2/W8: native source/ID/currency/alpha/room/mesh/child/first-hit/tie, log/reset/isolation; 6+7 visual harness query sites (not launched); $negative mutations + 2 missing-member controls"
+[EtgMultiplayer.EtgMultiplayerPlugin]::VerifyReaders()
+'PASS Q2: both actual harness lookups returned the live scan count.'

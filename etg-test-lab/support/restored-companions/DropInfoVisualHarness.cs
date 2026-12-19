@@ -421,7 +421,7 @@ public sealed class DropInfoVisualHarness : BaseUnityPlugin
 
     private string SourceReadings()
     {
-        object scan = FieldObject("pickupHighlightScanCore");
+        object scan = Value<object>(FieldObject("pickupHighlightController"), "pickupHighlightScanCore");
         return "srcGround=" + PickupScanReading(scan, "GroundSeen")
             + " srcPedestal=" + PickupScanReading(scan, "PedestalSeen")
             + " srcShop=" + PickupScanReading(scan, "ShopSeen")

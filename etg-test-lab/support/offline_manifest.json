@@ -6276,6 +6276,61 @@
       "path": "offline/Session/test_recovery_save_slot_framing.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Managed framing and checkpoint release only: production codec, slot binding, wrong-kind rejection and release barriers. No installed DLL, detour or save I/O."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_248_birth_group_commit.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Real receive and ledger boundaries, eviction, atomic split, late groups, frozen deadlines and guard mutations in memory."
+    },
+    {
+      "path": "offline/Gameplay/test_r33_c_projectilereflecti.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Default C# 5 reflection fixture in private TEMP, including current wire and identity checks; no simulation switch."
+    },
+    {
+      "path": "offline/Gameplay/test_r36_a_combat.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Current production combat projection over memory transport, lost ACK, ownership and hot path."
+    },
+    {
+      "path": "offline/Gameplay/test_r39_c_projectiles.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Windows C# 5 scratch fixture: capture and scan budget, floor invalidation, mutation controls and allocations."
+    },
+    {
+      "path": "offline/Gameplay/test_r6_projectiles_r5d.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Run both TEMP fixtures, not pooling-only: rejection, exception, ownership, reuse, retirement and allocation."
+    },
+    {
+      "path": "offline/Gameplay/test_wd_g2_birth_batch_reuse.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "In-memory sender, ledger and port: batch boundaries, rejection, reuse and floor reset."
+    },
+    {
+      "path": "offline/Gameplay/test_we_g1_g2_combat_batch_ack.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Production combat batch ACK and slot attribution with modeled boundaries and warm allocation checks."
+    },
+    {
+      "path": "offline/Gameplay/test_wf6_enemy_hit_pool.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Run EnemyHitPoolTests, not projection-only; packet Whole and Shape routes plus mutations."
+    },
+    {
+      "path": "offline/World/test_wf2_room_snapshot_alloc.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "In-memory room page batch, callback exception, stale and duplicate pages, music, doors and warm allocations."
+    },
+    {
+      "path": "offline/Session/test_track_q3_sites.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Local pinned history and in-memory drill cleanup, including exception paths and nine negative controls. Missing history is not a pass."
+    },
+    {
+      "path": "offline/Gameplay/test_track_q2_sites.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "In-memory pickup scanner and controller with two local historical baselines, real reflection readers, mutation controls and warm allocation assertions."
     }
   ]
 }
