@@ -16,35 +16,32 @@ function Source($file, $before) {
     if ($LASTEXITCODE) { throw "Missing baseline $path" }
     $lines -join "`n"
 }
-function Slice([string]$text, $start, $end) {
-    $a = $text.IndexOf($start, [StringComparison]::Ordinal)
-    if ($a -lt 0) { throw "Missing $start" }
-    $b = $text.IndexOf($end, $a, [StringComparison]::Ordinal)
-    if ($b -lt 0) { throw "Missing $end" }
-    $text.Substring($a, $b - $a)
-}
+. (Join-Path $repo 'tools/test_input_index.ps1')
 function Sender($name) {
     $before = $name -eq 'Before'
-    $fx = Source ActiveEffects $before
-    $corpse = Source Corpses $before
+    $units = if ($before) { 'ActiveEffects','Corpses' } else { 'ActiveEffects','Corpses','NativeCorpseCapture','Combat','ActiveEffectWorld' }
+    $inputs = @(foreach ($unit in $units) { @{Path="$name/$unit.cs";Text=(Source $unit $before)} })
+    $idx = New-TestInputIndex -VirtualSource $inputs
+    function Member($kind, $member, $owner='EtgMultiplayerPlugin') {
+        (Get-TestMember -Index $idx -TypeName "EtgMultiplayer.$owner" -Kind $kind -Name $member).Source
+    }
     "class $name : Fixture {"
-    Slice $fx 'private const byte MsgCorpseBlastFx =' 'private const byte ActiveItemResultRejected'
-    if($before){
-        Slice $corpse 'private const float CorpsePositionScale =' ';'
-        ';'
-        Slice $corpse 'private static short QuantiseCorpseDirection(' 'private void HandleCorpseState('
-        Slice $fx 'private void SendCorpseBlastFx(' 'private void HandleCorpseBlastFx('
+    foreach ($field in 'MsgCorpseBlastFx','CorpseBlastFxHeader','CorpseBlastFxPointSize','CorpseBlastFxMaxPoints') { Member Field $field }
+    Member Field CorpsePositionScale
+    if ($before) {
+        Member Method QuantiseCorpseDirection
+        Member Method QuantiseCorpsePosition
+        Member Method SendCorpseBlastFx
         'public override void Send(int id) { SendCorpseBlastFx(id); } }'
         return
     }
-    # Project the actual relocated scale, quantizers, primitive writers and live
-    # send loop; normalize only the known fixture owner/transport boundaries.
-    Slice (Source NativeCorpseCapture $false) 'internal const float CorpsePositionScale =' ';'
-    ';'
-    (Slice $corpse 'internal static short QuantiseCorpseDirection(' 'internal void HandleCorpseState(').Replace('EtgMultiplayerPlugin.CorpsePositionScale','CorpsePositionScale')
-    Slice (Source Combat $false) '// Native byte order, like BitConverter' '// Sequential Guid matches'
-    (Slice $fx 'internal static void ActiveWorldWrite32(' 'private PlayerController LocalOwnerForActiveItem(').Replace('global::EtgMultiplayer.EtgMultiplayerPlugin.StatsBytes','StatsBytes')
-    $body = Slice (Source ActiveEffectWorld $false) 'internal static void SendCorpseBlastFx(' 'internal static void HandleCorpseBlastFx('
+    (Member Method QuantiseCorpseDirection CorpseReplication)
+    (Member Method QuantiseCorpsePosition CorpseReplication).Replace('EtgMultiplayerPlugin.CorpsePositionScale','CorpsePositionScale')
+    Member NestedType StatsBytes
+    foreach ($writer in 'ActiveWorldWrite32','ActiveWorldWritePosition','ActiveWorldWriteDirection') {
+        (Member Method $writer).Replace('global::EtgMultiplayer.EtgMultiplayerPlugin.StatsBytes','StatsBytes')
+    }
+    $body = Member Method SendCorpseBlastFx ActiveItemWorldFlow
     $body.Replace('EtgMultiplayerPlugin host','After host').
         Replace('EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;', 'After activeEffectsState = host;').
         Replace('host.ActiveWorldWireId(itemId)', 'ActiveItemWireId(itemId)').

@@ -13,30 +13,21 @@ $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
 $run = Join-Path ([IO.Path]::GetTempPath()) ('enemy-shard-fx-wire-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $run
 $source = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerEnemyShardFx.cs'
-$body = [IO.File]::ReadAllText($source)
-$pieces = [Collections.Generic.List[string]]::new()
-$pieces.Add('using System; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
-foreach ($name in @('BuildEnemyShardBurstPacket', 'ReadEnemyShardBurstRecord', 'ValidateEnemyShardBurst',
-    'QuantizeShardForce', 'QuantizeShardSpawn')) {
-    $m = [regex]::Matches($body, '(?ms)^        private static [^\r\n]*\b' + $name + '\(.*?^        \}')
-    if ($m.Count -ne 1) { throw "Method extraction mismatch: $name" }
-    $pieces.Add($m[0].Value)
-}
-foreach ($name in @('MsgEnemyShardBurst', 'EnemyShardBurstHeaderSize', 'EnemyShardBurstRecordSize',
-    'EnemyShardBurstPerDeathMax', 'EnemyShardBurstChunkMax', 'EnemyShardBurstPendingMax',
-    'EnemyShardBurstForceUnits', 'EnemyShardBurstSpawnUnits')) {
-    $m = [regex]::Matches($body, '(?m)^        private const [^\r\n]*\b' + $name + ' = [^;]+;')
-    if ($m.Count -ne 1) { throw "Constant extraction mismatch: $name" }
-    $pieces.Add($m[0].Value)
-}
-$m = [regex]::Matches($body, '(?ms)^        private const int EnemyShardBurstMaxRecords\b.*?;')
-if ($m.Count -ne 1) { throw 'MaxRecords extraction mismatch' }
-$pieces.Add($m[0].Value)
-$m = [regex]::Matches($body, '(?ms)^        private sealed class EnemyShardBurstRecord\b.*?^        \}')
-if ($m.Count -ne 1) { throw 'Record class extraction mismatch' }
-$pieces.Add($m[0].Value)
-$pieces.Add('} }')
-$baseline = $pieces -join "`r`n"
+. (Join-Path $project 'tools/test_input_index.ps1')
+$index = New-TestInputIndex -SourceFiles $source
+$owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$members = @(
+    foreach ($name in 'BuildEnemyShardBurstPacket','ReadEnemyShardBurstRecord','ValidateEnemyShardBurst','QuantizeShardForce','QuantizeShardSpawn') {
+        (Get-TestMember -Index $index -TypeName $owner -Kind Method -Name $name).Source
+    }
+    foreach ($name in 'MsgEnemyShardBurst','EnemyShardBurstHeaderSize','EnemyShardBurstRecordSize','EnemyShardBurstMaxRecords',
+        'EnemyShardBurstPerDeathMax','EnemyShardBurstChunkMax','EnemyShardBurstPendingMax','EnemyShardBurstForceUnits','EnemyShardBurstSpawnUnits') {
+        (Get-TestMember -Index $index -TypeName $owner -Kind Field -Name $name).Source
+    }
+    (Get-TestMember -Index $index -TypeName $owner -Kind NestedType -Name EnemyShardBurstRecord).Source
+)
+$baseline = "using System; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {" +
+    [Environment]::NewLine + ($members -join [Environment]::NewLine) + [Environment]::NewLine + '} }'
 $extracted = Join-Path $run 'EnemyShardFxWireMethods.cs'
 [IO.File]::WriteAllText($extracted, $baseline)
 $fixture = Join-Path $PSScriptRoot '../../../support/restored-companions/EnemyShardFxWireTests.cs'
@@ -60,17 +51,28 @@ $mutations = @(
     @{ Name='max-records-derivation-wrong'; Old='(WireProtocol.MaxInnerPayload - EnemyShardBurstHeaderSize) / EnemyShardBurstRecordSize'; New='(WireProtocol.MaxInnerPayload - EnemyShardBurstHeaderSize) / (EnemyShardBurstRecordSize - 1)'; Failure='MaxRecords=(1164-8)/28=41' },
     @{ Name='record-offset-wrong'; Old='record.forceY = BitConverter.ToInt16(data, off + 6);'; New='record.forceY = BitConverter.ToInt16(data, off + 7);'; Failure='round-trip forceY' }
 )
+# Match C# tokens, not indentation, comments, or line endings. Every control must
+# still compile, run, and trip the designated behavioral assertion.
+$tokens = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($baseline).GetRoot().DescendantTokens())
 foreach ($mutation in $mutations) {
-    if ([regex]::Matches($baseline, [regex]::Escape($mutation.Old)).Count -ne 1) { throw "Mutation not unique: $($mutation.Name)" }
+    $needle = @([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens($mutation.Old) | Where-Object Text)
+    $sites = @(for ($i = 0; $i -le $tokens.Count - $needle.Count; $i++) {
+        if ($tokens[$i].Text -cne $needle[0].Text) { continue }
+        for ($j = 1; $j -lt $needle.Count -and $tokens[$i+$j].Text -ceq $needle[$j].Text; $j++) {}
+        if ($j -eq $needle.Count) { $i }
+    })
+    if ($sites.Count -ne 1) { throw "Expected one mutation site: $($mutation.Name); found $($sites.Count)" }
+    $from = $tokens[$sites[0]].Span.Start
+    $to = $tokens[($sites[0]+$needle.Count-1)].Span.End
     $mutated = Join-Path $run ($mutation.Name + '.cs')
-    [IO.File]::WriteAllText($mutated, $baseline.Replace($mutation.Old, $mutation.New))
+    [IO.File]::WriteAllText($mutated, $baseline.Remove($from,$to-$from).Insert($from,$mutation.New))
     $mutantExe = Join-Path $run ($mutation.Name + '.exe')
     & $csc -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutated $fixture $writer *> (Join-Path $run ($mutation.Name + '-compile.log'))
     if ($LASTEXITCODE -ne 0) { throw "Mutation must compile: $($mutation.Name)" }
     $mutantOutput = & $mutantExe
     $mutantCode = $LASTEXITCODE
     $mutantOutput | Set-Content (Join-Path $run ($mutation.Name + '-result.log')) -Encoding utf8
-    if ($mutantCode -eq 0 -or ($mutantOutput -join "`n") -notmatch [regex]::Escape('FAIL ' + $mutation.Failure)) {
+    if ($mutantCode -ne 1 -or $mutantOutput -cnotcontains ('FAIL ' + $mutation.Failure)) {
         throw "Expected wire mutation not detected: $($mutation.Name)"
     }
     Write-Output "MUTATION-CAUGHT $($mutation.Name)"
