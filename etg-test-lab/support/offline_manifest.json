@@ -6166,6 +6166,25 @@
         "compiler"
       ],
       "review": "Checks #2311 G2 and WF-4 typed shot namespaces, un-admitted rejection negative control, literal per-recipient kind=3/0x20 and kind=2 assertions, fanout/pin/blocking-retry/independent-termination, and 8,192 warm pool cycles at 0 B (845 checks, in-memory Roslyn)."
+    },
+    {
+      "path": "offline/Gameplay/test_shot_lifetime_gate.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "scratch"
+      ],
+      "review": "Checks shot lifetime gate summarizer via WinPS5.1 on synthetic TSV in private TEMP (short life/distance red controls, missing-sample accounting, missing-table NOT-RUN; 11 checks, no 4P run). Promoted from contracts-pending."
+    },
+    {
+      "path": "offline/Networking/test_r11_b_rocketsync.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks R11-B RocketSync/SceneAssetCache/PacketSlice/ProjectileWire across 607 checks, 1024 missing-asset settlements, and 8192 warm ticks at 0 B in private TEMP (wire=255, compat=410). Promoted from contracts-pending."
     }
   ]
 }

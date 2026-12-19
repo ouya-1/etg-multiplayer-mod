@@ -1,6 +1,6 @@
 ﻿# Offline counterexample suite for etg-test-lab/offline/Gameplay/summarize_shot_lifetime.ps1 (the projectile life / travel gate).
 #
-# Eleven cases, each on a FRESH synthetic run directory under build/next-round/shot-lifetime-test-<stamp>/:
+# Eleven cases, each on a FRESH synthetic run directory under a fresh TEMP/shot-lifetime-test-<guid>/:
 # one healthy four-end run (no false red) plus one counterexample per rule the gate owns - a client
 # replica whose life is 40% of the host's, one whose travel is 32%, an under-sampled cell, an instance
 # the host authored itself (so no host replica reading exists), a design spawn-and-die entry, a mesh
@@ -10,7 +10,7 @@
 # Nothing here builds, deploys or launches the game: every input is a synthetic per-end TSV written by
 # this script using the fixture's own 52-column header (etg-test-lab/offline/Gameplay/FourPlayerShotsWeapons.cs ShotClassHeader,
 # which carries `travelUnits` between `moveTarget` and `litPixels`), and the only process it starts is
-# Windows PowerShell 5.1 running the gate.
+# Windows PowerShell 5.1 running these synthetic cases and their gate.
 #
 # The layout is the fixture's: each end owns one slot (A=0 B=1 C=2 D=3) and writes four stage files
 # shot-class-<1..5>.tsv, one weapon class per stage (1 charge / 2 secondary / 3 beam / 4 summon / 5 tiled), with
@@ -18,21 +18,57 @@
 # for it, and the gate can only ever compare the three ends that drew it.  The beam stage carries
 # `carrier=mesh` by design, which is why the gate's default -ExcludeCarriers accounts the whole class.
 #
-# Run:  powershell -NoProfile -ExecutionPolicy Bypass -File etg-test-lab/support/contracts-pending/test_shot_lifetime_gate.ps1
+# Run:  pwsh -NoProfile -NonInteractive -File etg-test-lab/support/contracts-pending/test_shot_lifetime_gate.ps1
 # Exit: 0 when all 11 cases behave as declared, 1 otherwise.
 $ErrorActionPreference = 'Stop'
-if ($PSVersionTable.PSEdition -eq 'Core') { throw 'Use Windows PowerShell 5.1 for the shot-lifetime gate suite.' }
-$project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-$stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-$out = [IO.Path]::GetFullPath((Join-Path $project ('build\next-round\shot-lifetime-test-' + $stamp)))
-$allowed = [IO.Path]::GetFullPath((Join-Path $project 'build\next-round')) + [IO.Path]::DirectorySeparatorChar
-if (-not $out.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) { throw ('Output must be under build/next-round: ' + $out) }
-if (Test-Path -LiteralPath $out) { throw ('Attempt exists, preserved: ' + $out) }
-$null = New-Item -ItemType Directory -Path $out
-
-$gate = Join-Path $PSScriptRoot '../../offline/Gameplay/summarize_shot_lifetime.ps1'
-if (-not (Test-Path -LiteralPath $gate -PathType Leaf)) { throw 'summarize_shot_lifetime.ps1 is missing next to this suite.' }
-$shell = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
+$shell = [IO.Path]::GetFullPath((Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'))
+if (!(Test-Path -LiteralPath $shell -PathType Leaf) -or
+    ((Get-Item -LiteralPath $shell).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Windows PowerShell 5.1 is required for the synthetic gate.'
+}
+if ($PSVersionTable.PSEdition -eq 'Core') {
+    # The lab starts PS7; the compatibility coverage must still run under WinPS 5.1.
+    & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath
+    exit $LASTEXITCODE
+}
+if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -lt 1) {
+    throw 'Use Windows PowerShell 5.1 for the shot-lifetime gate suite.'
+}
+$gate = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../offline/Gameplay/summarize_shot_lifetime.ps1'))
+if (!(Test-Path -LiteralPath $gate -PathType Leaf) -or
+    ((Get-Item -LiteralPath $gate).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'The plain offline summarize_shot_lifetime.ps1 is required.'
+}
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([char]92)
+if ($tempRoot.StartsWith('\\')) { throw 'Local TEMP required.' }
+for ($ancestor = Get-Item -LiteralPath $tempRoot; $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+    if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected TEMP ancestor link.' }
+}
+$out = Join-Path $tempRoot ('shot-lifetime-test-' + [guid]::NewGuid().ToString('N'))
+$owned = New-Item -ItemType Directory -Path $out
+$created = $owned.CreationTimeUtc
+function Remove-LifetimeOutput {
+    $current = Get-Item -LiteralPath $out -Force
+    if ($current.FullName -ine $out -or $current.CreationTimeUtc -ne $created -or
+        [IO.Path]::GetDirectoryName($out) -ine $tempRoot -or
+        $current.Name -notmatch '^shot-lifetime-test-[0-9a-f]{32}$') { throw 'Synthetic output identity changed.' }
+    for ($ancestor = $current; $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Synthetic output or ancestor became a link.' }
+    }
+    # Never recursively remove through an unknown reparse point, even inside the owned output.
+    $dirs = New-Object 'System.Collections.Generic.List[string]'
+    $files = New-Object 'System.Collections.Generic.List[string]'
+    $dirs.Add($out)
+    for ($i=0; $i -lt $dirs.Count; $i++) {
+        foreach ($leaf in Get-ChildItem -LiteralPath $dirs[$i] -Force) {
+            if ($leaf.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Link in synthetic output.' }
+            if ($leaf.PSIsContainer) { $dirs.Add($leaf.FullName) } else { $files.Add($leaf.FullName) }
+        }
+    }
+    foreach ($leaf in $files) { [IO.File]::Delete($leaf) }
+    for ($i=$dirs.Count-1; $i -ge 0; $i--) { [IO.Directory]::Delete($dirs[$i],$false) }
+}
+try {
 $tab = [string][char]9
 $bomUtf8 = New-Object System.Text.UTF8Encoding($true)
 $script:Passed = 0
@@ -492,3 +528,5 @@ Write-Output ('SHOT-LIFE-TEST-DIR ' + $out)
 Write-Output ("SHOT_LIFE_TEST {0} cases OK, {1} mismatched" -f $script:Passed, $script:Failed)
 if ($script:Failed -ne 0) { exit 1 }
 exit 0
+}
+finally { Remove-LifetimeOutput }

@@ -4,18 +4,23 @@
 $ErrorActionPreference = 'Stop'
 $root = ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))
 $src = Join-Path $root 'src'
+function Get-RocketInput([string]$leaf) {
+    $matches = @(Get-ChildItem -LiteralPath $src -Recurse -File -Filter $leaf |
+        Where-Object { $_.Name -ceq $leaf })
+    if ($matches.Count -ne 1) { throw "Expected one production source $leaf; found $($matches.Count)" }
+    $file = $matches[0]
+    if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected source link: $file" }
+    for ($dir = $file.Directory; $null -ne $dir; $dir = $dir.Parent) {
+        if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected source ancestor link: $dir" }
+    }
+    $file.FullName
+}
 $inputs = @('EtgMultiplayerRocketSync.cs', 'EtgMultiplayerSceneAssetCache.cs',
-    'EtgMultiplayerPacketSlice.cs', 'EtgMultiplayerProjectileWire.cs') | ForEach-Object { Join-Path $src $_ }
-$protocol = Join-Path $src 'EtgMultiplayerProtocol.cs'
-for ($dir = [IO.DirectoryInfo]$root; $null -ne $dir; $dir = $dir.Parent) {
-    if ($dir.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw 'Unexpected worktree link' }
-}
-foreach ($p in @($src, $protocol) + $inputs) {
-    if ((Get-Item -Force -LiteralPath $p).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw "Unexpected link: $p" }
-}
+    'EtgMultiplayerPacketSlice.cs', 'EtgMultiplayerProjectileWire.cs') | ForEach-Object { Get-RocketInput $_ }
+$protocol = Get-RocketInput 'EtgMultiplayerProtocol.cs'
 $wire = [IO.File]::ReadAllText($protocol)
-if ($wire -notmatch 'const byte Revision = 255;' -or $wire -notmatch 'const int CompatibilityRevision = 403;') {
-    throw 'Protocol changed'
+if ($wire -notmatch 'const byte Revision = 255;' -or $wire -notmatch 'const int CompatibilityRevision = 410;') {
+    throw 'Expected actual wire revision 255 and current compatibility revision 410'
 }
 $fixture = @'
 using System;
@@ -647,14 +652,20 @@ namespace EtgMultiplayer
             Codec(); Host(); Client(); Missing();
             long bytes=Warm();
             return "R11B PASS checks="+checks+" failures=0 warmIterations=8192 allocatedBytes="+bytes+
-                " missingSettled=1024 wire=255 compat=403 nativeUnityExecution=false";
+                " missingSettled=1024 wire=255 compat=410 nativeUnityExecution=false";
         }
     }
 }
 '@
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$scratch = Join-Path $root ('.r11b-' + [Guid]::NewGuid().ToString('N'))
-$null = New-Item -ItemType Directory -Path $scratch
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([char]92)
+if ($tempRoot.StartsWith('\\')) { throw 'Local TEMP required.' }
+for ($dir = Get-Item -LiteralPath $tempRoot; $null -ne $dir; $dir = $dir.Parent) {
+    if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected TEMP ancestor link: $dir" }
+}
+$scratch = Join-Path $tempRoot ('etgm-r11b-' + [Guid]::NewGuid().ToString('N'))
+$owned = New-Item -ItemType Directory -Path $scratch
+$created = $owned.CreationTimeUtc
 $oldTemp, $oldTmp = $env:TEMP, $env:TMP
 $cs = Join-Path $scratch 'RocketFixture.cs'
 $dll = Join-Path $scratch 'RocketFixture.dll'
@@ -668,9 +679,22 @@ try {
 }
 finally {
     $env:TEMP, $env:TMP = $oldTemp, $oldTmp
-    if ((Get-Item -LiteralPath $scratch -Force).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw 'Unexpected scratch link' }
+    $current = Get-Item -LiteralPath $scratch -Force
+    if ($current.FullName -ine $scratch -or $current.CreationTimeUtc -ne $created -or
+        [IO.Path]::GetDirectoryName($scratch) -ine $tempRoot -or $current.Name -notmatch '^etgm-r11b-[0-9a-f]{32}$') {
+        throw 'Rocket fixture output identity changed.'
+    }
+    for ($dir = $current; $null -ne $dir; $dir = $dir.Parent) {
+        if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected scratch ancestor link.' }
+    }
     foreach ($p in $cs, $dll) {
-        if (Test-Path -LiteralPath $p) { [IO.File]::Delete($p) }
+        if (Test-Path -LiteralPath $p) {
+            $item = Get-Item -LiteralPath $p -Force
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Unexpected Rocket fixture output: $p"
+            }
+            [IO.File]::Delete($p)
+        }
     }
     [IO.Directory]::Delete($scratch, $false)
 }
