@@ -54,7 +54,9 @@ function Violations($tree,$path) {
         if (!$inside -and (($p -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax] -and $p.Left -eq $e) -or $p.OperatorToken.Text -cin '++','--')) { "external write $tok" }
     }
 }
-$files = @(Get-ChildItem $src -Recurse -File -Filter '*.cs')
+$tools = Join-Path $PSScriptRoot '../../../tools'
+. (Join-Path $tools 'test_input_index.ps1')
+$files = @(Get-EtgmSourceFile $src)
 $pattern = '\b(' + ($names -join '|') + ')\b|\\[uU]'
 foreach ($file in $files) {
     $text = [IO.File]::ReadAllText($file.FullName)
@@ -69,7 +71,19 @@ foreach ($s in $neg) {
 }
 $shots = Plugin (Join-Path $combat 'EtgMultiplayerPlayerShots.cs')
 $projectiles = Plugin (Join-Path $combat 'EtgMultiplayerProjectiles.cs')
-$route = Plugin (Join-Path $combat 'EtgMultiplayerProjectileSnapshotRoute.cs')
+$selector = @{ Source=$src; Domain='Projectiles'; TypeName='EtgMultiplayer.ProjectileSnapshotRouter'; TypeFile='EtgMultiplayerProjectileSnapshotRoute.cs' }
+$route = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration(
+    (& (Join-Path $tools 'extract_product_members.ps1') @selector))
+$routerNames = 'RecordAnomaly','RecordGap','RecordRelocation'
+$interface = Named $route 'IRuntime'
+$targets = Plugin (Join-Path $combat 'EtgMultiplayerPlayerProjectileTargets.cs')
+$routerContract = $(foreach ($n in $routerNames) { (Named $interface $n).ToString() }) -join [Environment]::NewLine
+$routerAdapter = $(foreach ($n in $routerNames) {
+    $m = Named $targets $n
+    Need ($m.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'ProjectileSnapshotRouter.IRuntime' -and
+        $m.Body.Statements.Count -eq 1 -and $m.Body.Statements[0].ToString() -cmatch "^playerShotSourceClock\.$n\(") "wrong router adapter $n"
+    $m.ToString()
+}) -join [Environment]::NewLine
 function ResetStep($method,$call,$prev,$next) {
     $stmts = @($method.Body.Statements | ForEach-Object { $_.ToString() })
     $steps = @($stmts | Where-Object { $_.Contains('playerShotSourceClock.') })
@@ -81,8 +95,23 @@ function ResetStep($method,$call,$prev,$next) {
 $drop = ResetStep (Named $shots 'ClearPlayerShotState') 'playerShotSourceClock.RevokeLocalLease();' 'playerShotSourceOffset[i].Reset();' 'localPlayerShots.Clear();'
 $zero = ResetStep (Named $projectiles 'ClearProjectileState') 'playerShotSourceClock.ResetCounters();' 'captureLedger.ResetShapeRejections();' 'sourceClockDiagnostics.Reset();'
 $prepare = Named $plugin 'PrepareLocalPlayerShotOwner'
+$port = Named $plugin 'PlayerShotLeasePort'
+$portMembers = @(
+    (One @($port.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'p' }) 'lease port owner').ToString()
+    foreach ($n in 'PlayerShotLeasePort','Started','Session','Epoch','Lifetime','Client','Host','Floor','Slot','Blocked','Local','LocalBinding','Bind') {
+        (Named $port $n).ToString()
+    }
+) -join [Environment]::NewLine
+$portMembers = $portMembers.Replace('EtgMultiplayerPlugin','ShotClock04')
+$leasePolicyFile = One @($files | Where-Object Name -ceq 'EtgMultiplayerPlayerShotLease.cs') 'lease policy'
+$counterFile = One @($files | Where-Object Name -ceq 'EtgMultiplayerPlayerShotLifecycleCountersCore.cs') 'lease timer'
+$leaseIndex = New-TestInputIndex -SourceFiles @($leaseFile,$leasePolicyFile.FullName,$counterFile.FullName)
+$preparePolicy = (Get-TestMember -Index $leaseIndex -TypeName 'EtgMultiplayer.PlayerShotLeasePolicy' -Kind Method -Name PrepareLocalPlayerShotOwner).Source
+$preparePolicy = $preparePolicy.Replace('Port p','PlayerShotLeasePort p').Replace('Lease lease','PlayerShotOwnerLease lease')
+$timer = (Get-TestMember -Index $leaseIndex -Id 'T:EtgMultiplayer.PlayerShotLifecycleCountersCore').Source
+$portAccessor = Named $plugin 'ShotLeasePort'
 $ps = One @($shots.Members | Where-Object { $_.Identifier.ValueText -ceq 'HandlePlayerShots' -and $_.ParameterList.Parameters.Count -eq 2 }) 'player snapshot'
-$pr = Named $route 'HandleProjectileSnapshot'
+$pr = Named $route 'Receive'
 function Branch($method,$condition) {
     $ifs = @($method.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq $condition })
     Need ($ifs.Count -ge 1) "missing branch: $condition"
@@ -92,15 +121,22 @@ $pb = Branch $ps '!SourceClock.Legacy'
 $rb = Branch $pr '!SourceClock.Legacy'
 $prow = Branch $ps '!firstSample && SourceClock.IsFutureSampleAnomaly(mappedSource, shot.clock.DisplayTime, receivedAt)'
 $rrow = Branch $pr 'relocated'
-foreach ($pair in @(@($ps,$pb,$prow),@($pr,$rb,$rrow))) {
-    $all = [regex]::Matches($pair[0].ToString(),'playerShotSourceClock\.\w+\(').Value -join ','
-    $used = [regex]::Matches(($pair[1]+$pair[2]),'playerShotSourceClock\.\w+\(').Value -join ','
+foreach ($pair in @(@($ps,$pb,$prow,'playerShotSourceClock\.\w+\('),@($pr,$rb,$rrow,'runtime\.Record(?:Anomaly|Gap|Relocation)\('))) {
+    $all = [regex]::Matches($pair[0].ToString(),$pair[3]).Value -join ','
+    $used = [regex]::Matches(($pair[1]+$pair[2]),$pair[3]).Value -join ','
     Need ($all -and $all -ceq $used) 'projection skipped a clock accounting site'
 }
 $code = @"
 using System;
 using System.Collections.Generic;
-public class ShotClock04 {
+static class ProjectileSnapshotRouter { internal interface IRuntime { $routerContract } }
+public class ShotClock04 : ProjectileSnapshotRouter.IRuntime {
+    $routerAdapter
+    internal struct PlayerShotLeasePort { $portMembers }
+    static class PlayerShotLeasePolicy { $preparePolicy }
+    $portAccessor
+    $timer
+    readonly PlayerShotLifecycleCountersCore playerShotLifecycleCounters=new PlayerShotLifecycleCountersCore();
     internal class Peer {}
     internal struct PeerHandle { public int id; }
     $lease
@@ -111,7 +147,7 @@ public class ShotClock04 {
     Guid wireSessionId = Guid.NewGuid(); uint sessionEpoch = 1, binding = 9;
     int myFloor=2,hostFloorCounter=3,mySlot=1;
     object playerShotLifetime = new object(); PeerHandle manualPeer;
-    float playerShotTimer;
+    float playerShotTimer { get { return playerShotLifecycleCounters.SnapshotDelay; } set { playerShotLifecycleCounters.ArmSnapshots(value); } }
     List<int> localPlayerShots=new List<int>(),pendingPlayerShotReplays=new List<int>(),pendingPlayerShotEnds=new List<int>();
     uint LocalOriginBinding() { return binding; }
     $prepare
@@ -136,10 +172,10 @@ public class ShotClock04 {
     class Sample {public Clock clock=new Clock();public bool relocateFrame;}
     int projectileAccepted;
     bool PlayerBatch(){uint sourceMillis=0,sequence=1;float receivedAt=0,mappedSource=0;int slot=0; $pb return true;}
-    void ProjectileBatch(){uint sourceMillis=0,sequence=1;float arrivedAt=0,mappedTime=0; $rb projectileAccepted++;}
+    void ProjectileBatch(){ProjectileSnapshotRouter.IRuntime runtime=this;uint sourceMillis=0,sequence=1;float arrivedAt=0,mappedTime=0; $rb projectileAccepted++;}
     bool PlayerRow(bool firstSample,bool future){var shot=new Sample();float mappedSource=future?20:0,receivedAt=0;
         for(int i=0;i<1;i++){ $prow return true; } return false;}
-    bool ProjectileRow(bool relocated,bool firstSample,bool future){var state=new Sample();float mappedTime=future?20:0,arrivedAt=0;
+    bool ProjectileRow(bool relocated,bool firstSample,bool future){ProjectileSnapshotRouter.IRuntime runtime=this;var state=new Sample();float mappedTime=future?20:0,arrivedAt=0;
         for(int i=0;i<1;i++){ $rrow return true; } return false;}
     static int checks;
     static void Check(bool b,string reason){checks++;if(!b)throw new Exception(reason);}
