@@ -81,7 +81,7 @@ function Assert-Inventory($Index, $Label, $Map, $Reference) {
 
 # Metadata self-test only. No synthetic validator is counted as production coverage.
 function Test-ValidatorLookup($Index) {
-    $entry = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry'
+    $entry = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketEntry'
     $parameters = 'byte[] data, int offset, int length, byte opcode, PacketEntry entry'
     $fixture = @"
 namespace EtgMultiplayer {
@@ -108,25 +108,43 @@ namespace EtgMultiplayer {
 function Test-InputAdapters($Index, $section) {
     # Use the production adapter, scratch, copy, slice and budget, with no game references.
     $type = 'EtgMultiplayer.EtgMultiplayerPlugin'
-    $entry = Get-TestMember -Index $Index -Id "T:$type.PacketEntry"
+    $dispatcher = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketValidationDispatcher'
+    $declines = foreach ($name in 'PacketPlayer','PacketActors','WorldPacketShapePolicy','PacketEconomy','PacketSession') {
+        "internal static class $name { internal static bool TryValidate(byte[] data,int offset,int length,byte opcode,PacketEntry entry,out bool valid) { valid=false; return false; } }"
+    }
     $playerRules = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PlayerPacketRules'
     $slice = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketSlice'
     $packetInput = Get-PacketInputProjection $Index
     $wire = New-TestProjection -Index $Index -MemberIds @(
         'F:EtgMultiplayer.WireProtocol.DatagramBudget', 'F:EtgMultiplayer.WireProtocol.EnvelopeSize',
         'F:EtgMultiplayer.WireProtocol.MaxInnerPayload', 'F:EtgMultiplayer.WireProtocol.Revision',
-        'F:EtgMultiplayer.WireProtocol.Magic'
+        'F:EtgMultiplayer.WireProtocol.Magic', 'F:EtgMultiplayer.WireProtocol.MsgEnemyHitBatch'
     )
     $health = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.EnemyHealthWire'
     $projectile = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.ProjectileWire'
     $identityRevision = Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.ParticipantIdentityFlow.ProtocolRevision'
     $revision = Get-TestMember -Index $Index -Id "F:$type.ProtocolRevision"
+    $entry = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketEntry'
     $program = @"
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+#if DISPATCH
+$($dispatcher.Node.Parent.ToString())
+#else
+namespace EtgMultiplayer { $($entry.Source) }
+#endif
 namespace EtgMultiplayer {
 $($packetInput.Usings)
+#if DISPATCH
+$($declines -join [Environment]::NewLine)
+internal static class CombatPacketRules {
+    internal static bool TryValidate(byte[] data,int offset,int length,byte opcode,bool whole,bool shape,out bool valid) {
+        valid = whole && !shape;
+        return opcode == WireProtocol.MsgEnemyHitBatch && !shape;
+    }
+}
+#endif
 $($packetInput.Source)
 $($playerRules.Source)
 internal static class ParticipantIdentityFlow { $($identityRevision.Source) }
@@ -135,7 +153,6 @@ $($health.Source)
 $($projectile.Source)
 public static class WireProtocol { $($wire.Code) }
 public static class PacketAdapterChecks {
-$($entry.Source)
     $($revision.Source)
     private static bool ActorsC2(byte[] data, int offset, int length, byte opcode, out bool valid) {
         switch (opcode) {
@@ -197,6 +214,18 @@ $($entry.Source)
     }
     public static void Main() {
         Check(string.Join(",", Enum.GetNames(typeof(PacketEntry))) == "Whole,Slice,Shape", "entry kinds");
+#if DISPATCH
+        byte[] hit = new byte[8];
+        BitConverter.GetBytes(WireProtocol.Magic).CopyTo(hit, 0);
+        hit[4] = WireProtocol.MsgEnemyHitBatch;
+        bool valid;
+        Check(PacketValidationDispatcher.IsCompletePacketCore(hit, 0, 8, PacketEntry.Whole), "Whole routed to probe");
+        Check(!PacketValidationDispatcher.IsCompletePacket(hit, 0, 8), "exact Slice keeps caller mode");
+        Check(!PacketValidationDispatcher.TryValidatePacketRange(hit, 0, 8, out valid) && !valid, "batch deferred");
+        Check(!PacketValidationDispatcher.TryValidatePacketShape(hit, 0, 8, hit[4], out valid) && !valid, "Shape declines");
+        hit[0] ^= 1;
+        Check(PacketValidationDispatcher.TryValidatePacketRange(hit, 0, 8, out valid) && !valid, "bad header rejected");
+#endif
         int n = WireProtocol.DatagramBudget;
         byte[] b = new byte[n + 19];
         for (int i = 0; i < b.Length; i++) b[i] = (byte)(i % 251);
@@ -251,6 +280,11 @@ $($entry.Source)
         $count = & $exe
         if ($LASTEXITCODE -or $count -ne '76') { throw "Adapter exit $LASTEXITCODE checks=$count" }
         Write-Host "PASS input, player rules and C2 without plugin or dispatcher: $count; C2 warm=8192 allocated=0B (.NET Framework csc /langversion:5)"
+        & $csc.FullName /nologo /noconfig /langversion:5 /define:DISPATCH /target:exe "/out:$exe" $src
+        if ($LASTEXITCODE) { throw "C# 5 dispatcher compilation exit $LASTEXITCODE" }
+        $count = & $exe
+        if ($LASTEXITCODE -or $count -ne '81') { throw "Dispatcher exit $LASTEXITCODE checks=$count" }
+        Write-Host 'PASS dispatcher without plugin: production header and entry modes, six domain probes'
     } finally {
         $env:TEMP,$env:TMP = $previous
         foreach ($path in $src,$exe) { if (Test-Path -LiteralPath $path) { (Get-TestInputPlainItem $path).Delete() } }
@@ -296,6 +330,7 @@ $core = DispatchMethod TryValidatePacketCore
 $order = 'Player','Actors','Combat','World','Economy','Session'
 $calls = foreach ($d in $order) {
     if ($d -ceq 'Combat') { 'CombatPacketRules.TryValidate(data,offset,length,opcode,entry==PacketEntry.Whole,entry==PacketEntry.Shape,outvalid)' }
+    elseif ($d -ceq 'World') { 'WorldPacketShapePolicy.TryValidate(data,offset,length,opcode,entry,outvalid)' }
     else { "Packet$d.TryValidate(data,offset,length,opcode,entry,outvalid)" }
 }
 if ((Tokens $core.Node.Body) -cne ('{return' + ($calls -join '||') + ';}')) {
@@ -327,7 +362,6 @@ $seen = @{}
 foreach ($domain in $sets.All.Split(' ')) {
     $validator = switch ($domain) {
         B03 { Get-TestMember -Index $current -TypeName EtgMultiplayer.CombatPacketRules -Kind Method -Name TryValidate }
-        B05 { Get-TestMember -Index $current -TypeName EtgMultiplayer.WorldPacketShapePolicy -Kind Method -Name TryValidate }
         default { Get-PacketDomainValidator $current $domain }
     }
     foreach ($case in Get-PacketOuterCases $current $validator) {

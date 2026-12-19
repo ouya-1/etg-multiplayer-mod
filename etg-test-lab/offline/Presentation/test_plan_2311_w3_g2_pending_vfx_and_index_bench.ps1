@@ -40,7 +40,6 @@ $state=Owner ProjectilesState EtgMultiplayerProjectilesState
 $projectiles=Owner Projectiles EtgMultiplayerPlugin
 $wireProtocol=Owner Protocol WireProtocol
 $layout=Owner Protocol ShotRecordLayout
-$finiteValues=Owner ActiveEffectFeedback PacketValidationValues
 $payload=Owner BeholsterCharge NetworkProjectile
 $base=@(Pieces $native @('RemoveHostProjectile','UnlinkHostProjectile','ClearHostReflectionFlags','FlushPlainProjectileRemoves')) -join [Environment]::NewLine
 $receive=@(Pieces $routes @('Receive','IsNewer')) -join [Environment]::NewLine
@@ -75,10 +74,7 @@ $members=@(
     Pieces (Owner ProjectileTrapBridge EtgMultiplayerPlugin) @('IsTrapOwner')
     (Pieces (Owner PlayerProjectileTargets EtgMultiplayerPlugin) @('IsChallengeTrap')).Replace('bool ProjectileSnapshotRouter.IRuntime.IsChallengeTrap','private bool IsChallengeTrap')
     Pieces (Owner ChallengeRoomEffects EtgMultiplayerPlugin) @('RoomChallengeProjectileKind')
-    'private static class Values {'
-    (Pieces $finiteValues @('IsFinite')).Replace('EtgMultiplayerPlugin.IsFinite','PendingVfxIndex2311.IsFinite')
-    '}'
-    Pieces (Owner PacketValidation PacketValidationDispatcher) @('IsCompleteProjectileRemoveRange')
+    Pieces (Owner PacketCombat CombatPacketRules) @('IsCompleteProjectileRemoveRange')
     Pieces (Owner Combat EtgMultiplayerPlugin) @('IsFinite')
     'private static class WireProtocol {'
     Pieces $wireProtocol @('Magic','Revision')

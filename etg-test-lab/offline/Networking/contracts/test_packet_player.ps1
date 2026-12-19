@@ -73,6 +73,7 @@ function Project-Player($index, [string]$space) {
         foreach ($using in $names.Node.Parent.Usings) { $using.ToString() }
         $domain = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketPlayer'
         foreach ($using in $domain.Node.Parent.Usings) { $using.ToString() }
+        (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketEntry').Source
         # Project the packet-only members, not the Unity presentation flows.
         'internal static class SpectrePhaseFlow {'
         (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.SpectrePhaseFlow.MsgSpectrePhase').Source
@@ -122,7 +123,6 @@ function Project-Player($index, [string]$space) {
         'VitalsRecordSize','VitalsEquipBytes','PlayerViewportSize','PlayerNameMaxBytes','BossFlagRelayRetry','CharacterRelaySize',
         'NormalLichParadoxProgress','CoopPastCultistRewardProgress','sharedKillProgressStats','sharedBossFlags')
     if (!$legacy) {
-        $fields += 'BossRecordSize','RoomRecordSize' # Declarations referenced by PacketValidationValues.
         'internal struct PlayerNamePort {'
         foreach ($name in 'Revision','MaxGuestSlots') {
             (Get-TestMember -Index $index -Id "F:$owner.PlayerNamePort.$name").Source
@@ -156,9 +156,7 @@ function Project-Player($index, [string]$space) {
     }
     if ($legacy) { Project-Legacy }
     else {
-        foreach ($id in "T:$owner.PacketEntry","T:$owner.PlayerPacketAccess") {
-            (Get-TestMember -Index $index -Id $id).Source
-        }
+        (Get-TestMember -Index $index -Id "T:$owner.PlayerPacketAccess").Source
     }
     @'
     // Return handled/valid separately and observe the real thread-local 0A

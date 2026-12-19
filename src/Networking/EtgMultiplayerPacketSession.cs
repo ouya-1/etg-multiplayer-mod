@@ -3,7 +3,6 @@ using System;
 namespace EtgMultiplayer
 {
     using FoyerShortcutWire = EtgMultiplayerPlugin.FoyerShortcutWire;
-    using PacketEntry = EtgMultiplayerPlugin.PacketEntry;
     using Port = EtgMultiplayerPlugin.SessionPacketAccess;
 
     internal static class PacketSession

@@ -60,6 +60,7 @@ function Get-CombatProjection($Index, [bool]$Legacy) {
         $packetInput = Get-PacketInputProjection $Index
         'namespace After {'
         $packetInput.Usings
+        (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketEntry').Source
         $packetInput.Source
         '}'
         # Both files use the alias Port for different bridges. Preserve its lexical scope.
@@ -119,16 +120,16 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
     }
     if ($Legacy) { $members += "T:$plugin.CompletePacketScratch" }
     $methods = @(
-        'IsFinite','FreezeHitPacketValid','IsCompleteProjectileRemoveRange','IsCompletePlayerShotPacket',
+        'IsFinite','FreezeHitPacketValid','IsCompletePlayerShotPacket',
         'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice','ReadBatchHit','ValidHitHeader',
         'ValidateEnemyHitBatchPacket','ValidateEnemyHitBatchAckRange','TryReadWorldPayload',
         'IsCompleteWorldEnvelopeRange','TryPrepareWorldEnvelope','TryValidatePacketRange'
     )
     if ($Legacy) {
         $methods += 'CopyPacket','DevolverHitPacketValid','IsCompleteLowEnemyHit','ValidateEnemyHitBatchAckPacket',
-            'IsCompleteRocketPacket','IsCompletePlayerMesh'
+            'IsCompleteRocketPacket','IsCompletePlayerMesh','IsCompleteProjectileRemoveRange'
     } else {
-        $members += "T:$plugin.PacketEntry","T:$plugin.CombatPacketAccess"
+        $members += "T:$plugin.CombatPacketAccess"
         # Include the actual C#5 shot predicate and its wire constants, but not Unity lease services.
         'private static class PlayerShotLeasePolicy {'
         $leaseType = 'EtgMultiplayer.PlayerShotLeasePolicy'
@@ -140,7 +141,7 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         }
         '}}'
         $members += (Get-PacketEntryMembers $Index).Whole.Id
-        $methods += 'IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketCore','TryValidatePacketShape'
+        $methods += 'IsCompletePacketCore','TryValidatePacketShape'
     }
     foreach ($name in $methods) { $members += (Get-TestMember @query -Name $name).Id }
     (New-TestProjection -Index $Index -MemberIds $members).Code
@@ -172,15 +173,7 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         # Nest its selected real members beside the domain projections, so their
         # names resolve without exposing test-only entry points to production.
         'private static class PacketValidationDispatcher {'
-        'private static class Values {'
-        foreach ($name in 'Magic','IsFinite') {
-            $bridge = Get-TestMember -Index $Index -Id "T:$plugin.PacketValidationValues"
-            $m = @($bridge.Node.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ceq $name })
-            if ($m.Count -ne 1) { throw "Missing packet validation bridge $name" }
-            $m[0].ToString()
-        }
-        '}'
-        foreach ($name in 'IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore','IsCompleteProjectileRemoveRange') {
+        foreach ($name in 'IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore') {
             (Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.PacketValidationDispatcher' -Kind Method -Name $name).Source
         }
         '}'
@@ -188,13 +181,6 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         # aggregate (0x2C) is in scope; preserve each switch's real default.
         foreach ($domain in 'B01','B02','B04','B05','B06') {
             $method = Get-PacketDomainValidator $Index $domain
-            if ($domain -eq 'B05' -and $Index.Compilation.GetTypeByMetadataName('EtgMultiplayer.WorldPacketShapePolicy')) {
-                # Keep the actual nested entry and apply selection to the switch at its real owner.
-                'private static class PacketWorld {'
-                $method.Source
-                '}'
-                $method = Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.WorldPacketShapePolicy' -Kind Method -Name TryValidate
-            }
             $table = @{}
             foreach ($case in Get-PacketOuterCases $Index $method) { $table.Add($case.Opcode, $case) }
             if ($domain -eq 'B01' -and !$table.ContainsKey(0x2C)) { throw 'Missing B01 aggregate' }
@@ -244,7 +230,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Old = Before.EtgMultiplayerPlugin;
 using New = After.EtgMultiplayerPlugin;
-using Entry = After.EtgMultiplayerPlugin.PacketEntry;
+using Entry = After.PacketEntry;
 '@
 $candidate = (Get-CombatProjection $now $false) -join [Environment]::NewLine
 $code = @($prefix; Get-CombatProjection $old $true; $candidate.Replace('global::EtgMultiplayer.PacketValidationDispatcher.', 'PacketValidationDispatcher.'))

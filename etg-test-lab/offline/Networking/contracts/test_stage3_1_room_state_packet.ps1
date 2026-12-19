@@ -16,7 +16,6 @@ function Get-Method($members, [string]$name) {
 }
 
 $mod = (Get-Types Mod | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Members
-$packet = (Get-Types ActiveEffectFeedback | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Members
 $world = (Get-Types World | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Members
 $rooms = (Get-Types Rooms | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Members
 $coalesce = (Get-Types StateCoalesce | Where-Object { $_.Identifier.ValueText -ceq 'StateFrameCoalesceWire' }).Members
@@ -46,8 +45,6 @@ $code = @(
     'public static class Stage31RoomState {'
     @($mod; $rooms; $world) | Where-Object { $_.Declaration.Variables.Identifier.ValueText -cin 'Magic','MsgRoomState','RoomRecordSize','MsgWorldEnvelope','MsgPlayerState' } |
         ForEach-Object { $_.ToString() }
-    # Complete-B08StageUnit links the current production validator and its ports.
-    Get-Method $packet IsCompleteRoomStatePacket
     Get-Method $world IsCompleteWorldEnvelope
     Get-Method $world IsCompleteWorldEnvelopeRange
     Get-Method $world TryReadWorldPayload

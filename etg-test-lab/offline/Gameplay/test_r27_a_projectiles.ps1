@@ -128,10 +128,10 @@ $members = @(
     }
     FlatState (Decl $state 'bankProjectileComponents')
     Decl (TypeNode (Read-Source PlayerProjectileTargets) EtgMultiplayerPlugin) BroadcastProjectilePacket
-    $gate=@([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Source PacketValidation)).GetRoot().DescendantNodes() |
+    $gate=@([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Source PacketCombat)).GetRoot().DescendantNodes() |
         Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'IsCompleteProjectileRemoveRange' })
     if($gate.Count -ne 1){throw 'Missing real projectile remove range gate'}
-    $gate[0].ToString().Replace('Values.IsFinite(', 'IsFinite(')
+    $gate[0].ToString()
     Decl (TypeNode (Read-Source ProjectileTrapBridge) EtgMultiplayerPlugin) IsTrapOwner
     foreach($name in 'ResourceGuidFor','ResolveResourceKey','ResolveProjectilePrefab','RememberBulletTemplate','RefreshResourceTelemetry','ReferencedResourceKeys','ReplicaBorrowCurrent'){
         Replica ((Decl $replicaType $name) -creplace '^internal ', 'private ')

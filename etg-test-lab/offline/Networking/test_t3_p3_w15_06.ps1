@@ -16,6 +16,9 @@ if ($LASTEXITCODE) { throw 'Missing the W15 pre-move combat switch' }
 $oldTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(($old -join [char]10))
 $oldCombat = $oldTree.GetRoot().Members[0].Members[0].Members[0]
 if ($oldCombat.Identifier.ValueText -cne 'PacketCombat') { throw 'Unexpected W15 baseline' }
+$oldRules = git --no-lazy-fetch -C $root show 'bab2465414daf27c99142ac1583d73d9fa8e1a92:src/Networking/EtgMultiplayerPacketValidation.cs'
+if ($LASTEXITCODE) { throw 'Missing W15 projectile predicate' }
+$oldIndex = New-TestInputIndex -VirtualSource @(@{ Path='before.cs'; Text=($oldRules -join [Environment]::NewLine) })
 
 $domain = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CombatPacketRules'
 $method = Get-TestMember -Index $index -TypeName EtgMultiplayer.CombatPacketRules -Kind Method -Name TryValidate
@@ -61,12 +64,6 @@ EnemyHitFreeze EnemyHitDevolver EnemyHitNativePlayerSword
 $inputView = Get-PacketInputProjection $index
 $entry = Get-PacketEntryMembers $index
 $dispatcher = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketValidationDispatcher'
-$dispatchMethods = 'IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode',
-    'TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore','IsCompleteProjectileRemoveRange'
-$values = Get-TestMember -Index $index -Id "T:$hostType.PacketValidationValues"
-$namespaceEntry = $index.Compilation.GetTypeByMetadataName('EtgMultiplayer.PacketEntry')
-$entryName = if ($namespaceEntry) { 'EtgMultiplayer.PacketEntry' } else { "$hostType.PacketEntry" }
-$entryDecl = (Get-TestMember -Index $index -Id "T:$entryName").Source
 $beam = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.MimicBeamWire'
 $beamSource = $beam.Source
 $visits = @{
@@ -85,23 +82,18 @@ $code = @(
     ('namespace EtgMultiplayer { ' + (Get-PacketRevisionOwner $index) + ' }')
     # Reuse the production dispatcher methods, including routing order and packet guards.
     # Only untested domains are replaced; never infer behavior for their owned opcodes.
-    "namespace EtgMultiplayer { $($dispatcher.Node.Parent.Usings) internal static class PacketValidationDispatcher {"
-    foreach ($m in $dispatchMethods) {
-        (Get-TestMember -Index $index -TypeName EtgMultiplayer.PacketValidationDispatcher -Kind Method -Name $m).Source
-    }
-    '} }'
+    $dispatcher.Node.Parent.ToString()
     "namespace EtgMultiplayer { $($inputView.Usings) $($inputView.Source) }"
     "namespace EtgMultiplayer { using Port = $hostType.PlayerShotLeasePort; internal static class PlayerShotLeasePolicy {"
     (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.PlayerShotLeasePolicy.PlayerShotHeaderSize').Source
     (Get-TestMember -Index $index -TypeName EtgMultiplayer.PlayerShotLeasePolicy -Kind Method -Name IsCompletePlayerShotPacket).Source
     '} }'
     'namespace EtgMultiplayer {'
-    "using W15Entry = $entryName;"
-    foreach ($other in 'PacketPlayer','PacketActors','PacketEconomy','PacketSession') {
+    'using W15Entry = EtgMultiplayer.PacketEntry;'
+    foreach ($other in 'PacketPlayer','PacketActors','WorldPacketShapePolicy','PacketEconomy','PacketSession') {
         $boundary = if ($other -in 'PacketPlayer','PacketActors') { 'W15Early' } else { 'W15Late' }
         "static class $other { internal static bool TryValidate(byte[] d,int o,int n,byte op,W15Entry e,out bool v) { return $boundary.TryValidate(d,o,n,op,e,out v); } }"
     }
-    if ($namespaceEntry) { $entryDecl }
     'enum DamageCategory { Unstoppable = 4 }'
     foreach ($type in ($types.Trim() -split '\s+')) { TypeSource $type }
     # These three files also contain scene types; retain their real constants and wire computations.
@@ -137,22 +129,14 @@ $code = @(
     }
     $shotValues | Sort-Object Start -Unique | ForEach-Object Source
     '}'
-    # Keep the two value leaves required by the projected dispatcher.
-    'internal static class PacketValidationValues {'
-    foreach ($m in $values.Node.Members) {
-        if ($m.Identifier.ValueText -ceq 'IsFinite' -or
-            ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
-            $m.Declaration.Variables[0].Identifier.ValueText -ceq 'Magic')) { $m.ToString() }
-    }
-    '}'
-    'internal static class PacketWorld { internal static bool TryValidate(byte[] d,int o,int n,byte op,W15Entry e,out bool v) { return W15Late.TryValidate(d,o,n,op,e,out v); } }'
+    (Get-TestMember -Index $oldIndex -TypeName $hostType -Kind Method -Name IsCompleteProjectileRemoveRange).Source
     (Get-TestMember -Index $index -Id "T:$hostType.CombatPacketAccess").Source
     # Never let the pre-move comparison type satisfy a broken production call to PacketCombat.
     $oldCombat.WithIdentifier([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::Identifier('W15PriorCombat')).ToString()
     foreach ($f in ($fields.Trim() -split '\s+')) { (Get-TestMember -Index $index -Id "F:$hostType.$f").Source }
-    foreach ($m in 'IsFinite','FreezeHitPacketValid','IsCompleteProjectileRemoveRange','IsCompletePlayerShotPacket',
+    foreach ($m in 'IsFinite','FreezeHitPacketValid','IsCompletePlayerShotPacket',
         'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice','ReadBatchHit','ValidHitHeader',
-        'TryValidatePacketCore','TryReadPacketOpcode','IsCompletePacketCore','TryValidatePacketRange','TryValidatePacketShape') {
+        'IsCompletePacketCore','TryValidatePacketRange','TryValidatePacketShape') {
         (HostMethod $m).Source
     }
     Observe (HostMethod ValidateEnemyHitBatchPacket) 'W15Visits.Batch=data;'
@@ -194,7 +178,7 @@ $code = @(
                 bool domainHandled=CombatPacketRules.TryValidate(d,o,n,op,e==PacketEntry.Whole,e==PacketEntry.Shape,out domainValid);
                 Check(domainHandled==oldHandled && domainValid==oldValid,"direct domain result "+e,op);
                 W15Visits.Clear();
-                handled=TryValidatePacketCore(d,o,n,op,e,out valid);
+                handled=PacketValidationDispatcher.TryValidatePacketCore(d,o,n,op,e,out valid);
                 bool takes=owned && (e!=PacketEntry.Shape || (!batch && !ack));
                 Check(handled==oldHandled && valid==oldValid,"different from W15 baseline "+e,op);
                 Check(handled==takes && valid==(expect && takes),"admission "+e,op);
@@ -226,7 +210,7 @@ $code = @(
         bool valid; long start=0;
         for(int i=-8192;i<32768;i++) {
             if(i==0) start=GC.GetAllocatedBytesForCurrentThread();
-            if(!TryValidatePacketCore(b,7,batch.Length,0x39,PacketEntry.Slice,out valid) || !valid ||
+            if(!PacketValidationDispatcher.TryValidatePacketCore(b,7,batch.Length,0x39,PacketEntry.Slice,out valid) || !valid ||
                !TryValidatePacketRange(a,7,22,out valid) || !valid ||
                !TryValidatePacketShape(m,7,104,0xBA,out valid) || !valid)
                 throw new Exception("borrowed hot path changed outcome");

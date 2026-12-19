@@ -41,7 +41,7 @@ $tele=Owner EtgMultiplayerTeleporterPrototype.cs
 $vs=FindMember $tx AuthorityValues
 $ports='PlayerPacketAccess EconomyPacketAccess ActorPacketAccess CombatPacketAccess PacketValidationValues'.Split(' ')
 foreach($p in $ports){[void](FindMember $f $p)}
-$entries='IsCompletePacket','TryValidatePacketRange','TryReadPacketOpcode','TryValidatePacketShape'
+$entries='IsCompletePacket','TryValidatePacketRange','TryValidatePacketShape'
 foreach($name in $entries){
     $m=FindMember $f $name
     $callee=$m.Body.Statements[0].Expression.Expression.ToString()
@@ -117,7 +117,6 @@ namespace EtgMultiplayer {
     Members (Owner EtgMultiplayerCombat.cs) 'StatsRecordSize StatsMaxRecordsPerPacket StatsCardSize StatsSharesSize StatsMaxShares StatsShareSize StatsCardItemsSize StatsMaxCardItems StatsCardItemsTextBytes StatsCardResourceBytes IsFinite'
     Members (Owner EtgMultiplayerVitals.cs) 'VitalsRecordSize VitalsEquipBytes'
     Members (Owner EtgMultiplayerSuperhot.cs) 'MsgSuperhotReport'
-    Members (Owner EtgMultiplayerEnvironmentRequests.cs) 'PacketEntry'
     'internal sealed class Peer {'
     Members (FindMember (Owner EtgMultiplayerModNetworkHeartbeat.cs) Peer) 'assignedSlot incarnationId'
     '}'
@@ -178,7 +177,7 @@ namespace EtgMultiplayer {
             for(int off=0;off<=8;off++){
                 byte[] arena=new byte[28+off+4];Buffer.BlockCopy(msg,0,arena,off,28);bool valid;byte op;
                 Check(IsCompletePacket(arena,off,28) && TryValidatePacketRange(arena,off,28,out valid) && valid,"valid slice");
-                Check(TryReadPacketOpcode(arena,off,28,out op) && op==msg[4] && TryValidatePacketShape(arena,off,28,op,out valid) && valid,"shape and opcode");
+                Check(PacketValidationDispatcher.TryReadPacketOpcode(arena,off,28,out op) && op==msg[4] && TryValidatePacketShape(arena,off,28,op,out valid) && valid,"shape and opcode");
                 Check(!IsCompletePacket(arena,off,27) && !IsCompletePacket(arena,off,29),"wrong length");
                 arena[off+7]^=1;Check(!IsCompletePacket(arena,off,28),"wrong revision");arena[off+7]^=1;
                 arena[off]^=1;Check(!IsCompletePacket(arena,off,28),"wrong magic");
@@ -223,13 +222,12 @@ namespace EtgMultiplayer {
         return checks;
     }
 '@
-    'internal static class PacketWorld { internal static bool TryValidate(byte[] d,int o,int n,byte k,PacketEntry e,out bool valid){valid=false;return false;} }'
     '}'
-    foreach($n in 'PacketPlayer','PacketActors','PacketSession'){
-        "internal static class $n { internal static bool TryValidate(byte[] d,int o,int n,byte k,EtgMultiplayerPlugin.PacketEntry e,out bool valid){valid=false;return false;} }"
+    foreach($n in 'PacketPlayer','PacketActors','WorldPacketShapePolicy','PacketSession'){
+        "internal static class $n { internal static bool TryValidate(byte[] d,int o,int n,byte k,PacketEntry e,out bool valid){valid=false;return false;} }"
     }
     'internal static class CombatPacketRules {internal static bool TryValidate(byte[] d,int o,int n,byte k,bool w,bool s,out bool valid){valid=false;return false;}} }'
-    'namespace EtgMultiplayer {using Port=EtgMultiplayerPlugin.EconomyPacketAccess;internal static class PacketEconomy {internal static bool TryValidate(byte[] data,int offset,int length,byte opcode,EtgMultiplayerPlugin.PacketEntry entry,out bool valid){switch(opcode){'
+    'namespace EtgMultiplayer {using Port=EtgMultiplayerPlugin.EconomyPacketAccess;internal static class PacketEconomy {internal static bool TryValidate(byte[] data,int offset,int length,byte opcode,PacketEntry entry,out bool valid){switch(opcode){'
     $case[0].ToString()
     'default:valid=false;return false;}return true;}}}'
 ) -join [Environment]::NewLine

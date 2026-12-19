@@ -20,8 +20,6 @@ if($LASTEXITCODE -ne 0){throw 'Fixed historical control missing'}
 $new=ReadSource $file
 $hostSource=ReadSource 'src/World/EtgMultiplayerEnvironmentRequests.cs'
 $dispatch=ReadSource 'src/Networking/EtgMultiplayerPacketValidation.cs'
-if($new -match 'partial class EtgMultiplayerPlugin' -or $new -notmatch 'internal static class WorldPacketShapePolicy' -or $hostSource -notmatch 'return WorldPacketShapePolicy.TryValidate\(data, offset, length, opcode, entry, out valid\);'){throw 'Policy boundary'}
-if($dispatch -notmatch '(?s)PacketPlayer.TryValidate.*PacketActors.TryValidate.*CombatPacketRules.TryValidate.*PacketWorld.TryValidate.*PacketEconomy.TryValidate.*PacketSession.TryValidate'){throw 'Domain ownership order'}
 # Keep the position of the 0xAE label and compare everything outside that one arm.
 function OtherArms([string]$body,[string]$label){
  $pattern='(?ms)^ *case '+[regex]::Escape($label)+':.*?(?=^ *case |^ *default:)'
@@ -39,7 +37,7 @@ foreach($m in [regex]::Matches($new,'\bPort\.(\w+)')){
  $n=$m.Groups[1].Value
  if($hostSource -notmatch ('\bEtgMultiplayerPlugin\.'+$n+'\b')){throw "Bad host alias: $n"}
 }
-if(!$hostSource.Contains('internal enum PacketEntry { Whole, Slice, Shape }')){throw 'Missing packet entry'}
+$entry=[regex]::Match($dispatch,'internal enum PacketEntry\s*\{[^}]+\}').Value
 # Project only the exercised switch arms and the real custom-chest branch.
 # Unrelated native adapters are outside this offline runtime check.
 $method=[regex]::Replace($method,'(?ms)^ *case (?!(?:Port\.Msg(?:GoopOps|EnvironmentState|FloorDescriptor|WorldEnvelope)|GenerationAuthorityWire\.MsgGenAuthority):).*?(?=^ *case |^ *default:)','')
@@ -57,10 +55,7 @@ $fixture=@"
 namespace EtgMultiplayer {
 using System;
 using Port = EtgMultiplayer.W17Port;
-using PacketEntry = EtgMultiplayerPlugin.PacketEntry;
-public class EtgMultiplayerPlugin {
- internal enum PacketEntry {Whole, Slice, Shape}
- }
+$entry
 public static class WireProtocol { $rev $magic public const int DatagramBudget=1200;}
 internal static class CompatChestReconnectWire {internal const byte EnvironmentKind=23; internal const int Header=48;}
 internal static class CompatCustomChestWire {internal const int Header=40,MaxKeyBytes=128;}

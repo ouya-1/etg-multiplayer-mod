@@ -67,11 +67,11 @@ function Project([string[]]$memberIds) {
 $ackRule = Get-TestMember -Index $index -TypeName 'EtgMultiplayer.CombatPacketRules' -Kind Method -Name TryValidate
 $ack = @(Get-PacketOuterCases $index $ackRule | Where-Object Opcode -eq 0x21)
 $whole = Project 'M:EtgMultiplayer.EtgMultiplayerPlugin.IsCompletePacket(System.Byte[])'
-$wholeBridge = Project 'M:EtgMultiplayer.EtgMultiplayerPlugin.IsCompletePacketCore(System.Byte[],System.Int32,System.Int32,EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry)'
-$wholeRoute = Project 'M:EtgMultiplayer.PacketValidationDispatcher.IsCompletePacketCore(System.Byte[],System.Int32,System.Int32,EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry)'
+$wholeBridge = Project 'M:EtgMultiplayer.EtgMultiplayerPlugin.IsCompletePacketCore(System.Byte[],System.Int32,System.Int32,EtgMultiplayer.PacketEntry)'
+$wholeRoute = Project 'M:EtgMultiplayer.PacketValidationDispatcher.IsCompletePacketCore(System.Byte[],System.Int32,System.Int32,EtgMultiplayer.PacketEntry)'
 $shapeBridge = Project 'M:EtgMultiplayer.EtgMultiplayerPlugin.TryValidatePacketShape(System.Byte[],System.Int32,System.Int32,System.Byte,System.Boolean@)'
 $shapeRoute = Project 'M:EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketShape(System.Byte[],System.Int32,System.Int32,System.Byte,System.Boolean@)'
-$dispatch = Project 'M:EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketCore(System.Byte[],System.Int32,System.Int32,System.Byte,EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry,System.Boolean@)'
+$dispatch = Project 'M:EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketCore(System.Byte[],System.Int32,System.Int32,System.Byte,EtgMultiplayer.PacketEntry,System.Boolean@)'
 if ($ack.Count -ne 1 -or !$ack[0].Section.ToString().Contains('valid = length >= Port.PacketSize;') -or
     !$whole.Contains('PacketEntry.Whole') -or !$wholeBridge.Contains('PacketValidationDispatcher.IsCompletePacketCore(') -or
     !$wholeRoute.Contains('TryValidatePacketCore(') -or !$shapeBridge.Contains('PacketValidationDispatcher.TryValidatePacketShape(') -or

@@ -46,15 +46,14 @@ function Get-B09PacketProjection($Index, [hashtable]$Targets, [switch]$WholeOnly
     $ops = @()
     $domains = @()
     $pieces = @(
-        (Get-TestMember -Index $Index -Id "T:$type.PacketEntry").Source
+        (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketEntry').Source
         foreach ($id in $Targets.Keys) {
             $validator = Get-PacketDomainValidator $Index $id
             $cases = @(Get-PacketOuterCases $Index $validator)
             $mapped = @(Get-PacketDomainMap -Domain $id).Opcode
-            $sessionPort = $id -ceq 'B01' -and
-                $validator.Node.Parent.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax]
+            $access = @{ B01='SessionPacketAccess'; B05='WorldPacketAccess' }[$id]
             $selected = foreach ($name in $Targets[$id]) {
-                $row = @($cases | Where-Object { $_.Name -ceq $name -or ($sessionPort -and $_.Name -ceq "Port.$name") })
+                $row = @($cases | Where-Object { $_.Name -ceq $name -or ($access -and $_.Name -ceq "Port.$name") })
                 if ($row.Count -ne 1 -or $row[0].Opcode -notin $mapped) { throw "Missing or misplaced $id $name" }
                 $names += $name
                 $ops += $row[0].Opcode
@@ -64,13 +63,15 @@ function Get-B09PacketProjection($Index, [hashtable]$Targets, [switch]$WholeOnly
             $domains += $domain
             $node = Select-B09Cases $validator $selected
             "private static class $domain {"
-            if ($sessionPort) {
+            if ($access) {
                 # This helper emits members of the projected plugin. Recreate the namespace alias
                 # inside this one domain from exactly the production port members it still calls.
-                $revision = (Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.WireProtocol.Revision').Source
-                "private static class WireProtocol { $revision }"
-                (Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.PacketSession.ProtocolRevision').Source
-                $port = (Get-TestMember -Index $Index -Id "T:$type.SessionPacketAccess").Node
+                if ($id -ceq 'B01') {
+                    $revision = (Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.WireProtocol.Revision').Source
+                    "private static class WireProtocol { $revision }"
+                    (Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.PacketSession.ProtocolRevision').Source
+                }
+                $port = (Get-TestMember -Index $Index -Id "T:$type.$access").Node
                 'private static class Port {'
                 $calls = @($node.DescendantNodes() | Where-Object {
                     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and $_.Expression.ToString() -ceq 'Port'
@@ -79,7 +80,7 @@ function Get-B09PacketProjection($Index, [hashtable]$Targets, [switch]$WholeOnly
                     $found = @($port.Members | Where-Object {
                         $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
                     })
-                    if ($found.Count -ne 1) { throw "Missing or ambiguous session port member: $name" }
+                    if ($found.Count -ne 1) { throw "Missing or ambiguous $access member: $name" }
                     $found[0].ToString().Replace('global::EtgMultiplayer.PacketInput.','PacketInput.')
                 }
                 '}'
@@ -203,12 +204,8 @@ private static bool TryValidatePacketShape(byte[] data,int offset,int length,byt
         if ($dispatchMethods.Count) {
             # Preserve both the plugin forwarding call and its actual dispatcher body.
             $pieces += 'private static class PacketValidationDispatcher {'
-            $magic = (Get-TestMember -Index $Index -Id "F:$type.PacketValidationValues.Magic").Source
-            $pieces += "private static class Values { $magic }"
-            if (!$WholeOnly) {
-                $batch = (Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.WireProtocol.MsgEnemyHitBatch').Source
-                $pieces += "private static class WireProtocol { $batch }"
-            }
+            $wire = New-TestProjection -Index $Index -MemberIds 'F:EtgMultiplayer.WireProtocol.Magic','F:EtgMultiplayer.WireProtocol.MsgEnemyHitBatch'
+            $pieces += "private static class WireProtocol { $($wire.Code) }"
             $pieces += $dispatchMethods
             $pieces += '}'
         }

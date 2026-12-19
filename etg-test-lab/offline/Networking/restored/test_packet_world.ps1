@@ -13,9 +13,8 @@ function Resolve-CurrentSource([string]$leaf) {
 $base=New-PacketDomainIndex -Baseline $Baseline
 $now=New-PacketDomainIndex
 $legacy=Get-PacketLegacyCases $base
-$forward=Get-PacketDomainValidator $now B05
+$validator=Get-PacketDomainValidator $now B05
 $policyType='EtgMultiplayer.WorldPacketShapePolicy'
-$validator=Get-TestMember -Index $now -Id ($forward.Id.Replace('EtgMultiplayer.EtgMultiplayerPlugin.PacketWorld.',"$policyType."))
 if ($validator.Node.ReturnType.ToString() -cne 'bool' -or 'internal' -cnotin $validator.Node.Modifiers.ValueText -or
     'static' -cnotin $validator.Node.Modifiers.ValueText) { throw "Expected internal static bool $policyType.TryValidate" }
 $from=@(Get-PacketOuterCases $now $validator)
@@ -73,28 +72,23 @@ $projected = @(
     $validator.Source.Substring($switch.CloseBraceToken.Span.Start - $validator.Start)
 ) -join [Environment]::NewLine
 $flip = (Get-TestMember -Index $now -TypeName $policyType -Kind Method -Name IsCompleteTableFlipSlice).Source
-$portMethods = 'IsCompleteRoomStatePacket','LogGoopOpsAreaOutOfRange'
-$fields = @([regex]::Matches($projected + $flip,'\bPort\.(\w+)') | ForEach-Object { $_.Groups[1].Value } |
+$roomRule = (Get-TestMember -Index $now -TypeName $policyType -Kind Method -Name IsCompleteRoomStatePacket).Source
+$portMethods = 'LogGoopOpsAreaOutOfRange'
+$fields = @([regex]::Matches($projected + $flip + $roomRule,'\bPort\.(\w+)') | ForEach-Object { $_.Groups[1].Value } |
     Where-Object { $_ -cnotin $portMethods } | Sort-Object -Unique)
 $candidate = @(
     'namespace EtgMultiplayer {'
     $validator.Node.Parent.Parent.Usings.ToString()
-    'using Values = EtgMultiplayerPlugin.PacketValidationValues;'
+    (Get-TestMember -Index $now -Id 'T:EtgMultiplayer.PacketEntry').Source
     'internal static class WorldPacketShapePolicy {'
     $projected
     $flip
+    $roomRule
     '} internal static class PacketInput {'
     (Get-TestMember -Index $now -Id 'M:EtgMultiplayer.PacketInput.Slice(System.Byte[],System.Int32,System.Int32)').Source
-    '} internal static class PacketValidationDispatcher {'
-    (Get-TestMember -Index $now -Id 'M:EtgMultiplayer.PacketValidationDispatcher.IsCompleteRoomStatePacket(System.Int32,System.Byte,System.Byte)').Source
     '} public partial class EtgMultiplayerPlugin {'
-    (Get-TestMember -Index $now -Id "T:$owner.PacketEntry").Source
-    (Get-TestMember -Index $now -Id "T:$owner.PacketWorld").Source
-    (New-TestProjection -Index $now -MemberIds @(($fields + 'RoomRecordSize') | ForEach-Object { "F:$owner.$_" })).Code
-    (Get-TestMember -Index $now -TypeName $owner -Kind Method -Name IsCompleteRoomStatePacket).Source
-    'internal static class PacketValidationValues {'
-    (Get-TestMember -Index $now -Id "F:$owner.PacketValidationValues.RoomRecordSize").Source
-    '} internal static class WorldPacketAccess {'
+    (New-TestProjection -Index $now -MemberIds @($fields | ForEach-Object { "F:$owner.$_" })).Code
+    'internal static class WorldPacketAccess {'
     (New-TestProjection -Index $now -MemberIds @($fields | ForEach-Object { "F:$owner.WorldPacketAccess.$_" })).Code
     foreach ($name in $portMethods) {
         (Get-TestMember -Index $now -TypeName "$owner+WorldPacketAccess" -Kind Method -Name $name).Source
@@ -107,8 +101,7 @@ $candidate = @(
 $prefix=@'
 using System;
 namespace EtgMultiplayer {
-using Current = EtgMultiplayerPlugin.PacketWorld;
-using PacketEntry = EtgMultiplayerPlugin.PacketEntry;
+using Current = EtgMultiplayer.WorldPacketShapePolicy;
 public sealed class WorldDifferential {
  private static int diagnostics;
  internal static void LogGoopOpsAreaOutOfRange(string source, byte kind, ulong opId, float x, float y, int n) {

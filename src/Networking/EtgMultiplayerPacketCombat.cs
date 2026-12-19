@@ -45,7 +45,7 @@ namespace EtgMultiplayer
                     valid = ShotRecordLayout.IsCompleteProjectileAt(data, offset, length);
                     return true;
                 case Port.MsgProjectileRemove:
-                    valid = Port.ProjectileRemove(data, offset, length);
+                    valid = IsCompleteProjectileRemoveRange(data, offset, length);
                     return true;
                 case InstantSingleVisualWire.Message:
                     valid = InstantSingleVisualWire.ValidRange(data, offset, length, WireProtocol.Revision);
@@ -143,6 +143,29 @@ namespace EtgMultiplayer
             }
             valid = false;
             return false;
+        }
+
+        private static bool IsCompleteProjectileRemoveRange(byte[] data, int offset, int length)
+        {
+            int count = data[offset + 6], flags = data[offset + 7];
+            if (count != 1) return flags == 0 && length == 8 + count * 4;
+            if (length == 12) return (flags & 1) == 0;
+            if (length != 28 && length != 44) return false;
+            if (length == 44 && (flags & 1) == 0) return false;
+            if (length == 28 && ((flags & 1) != 0 || (flags & 56) == 0)) return false;
+            for (int field = 12; field < length; field += 4)
+            {
+                if (field < 28 && (flags & 56) == 0)
+                {
+                    if (BitConverter.ToUInt32(data, offset + field) != 0) return false;
+                }
+                else
+                {
+                    float value = BitConverter.ToSingle(data, offset + field);
+                    if (float.IsNaN(value) || float.IsInfinity(value)) return false;
+                }
+            }
+            return true;
         }
 
         private static bool IsCompleteEnemyHit(byte[] data, int offset, int length)

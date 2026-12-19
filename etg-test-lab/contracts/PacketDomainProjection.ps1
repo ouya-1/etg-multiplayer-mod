@@ -80,13 +80,14 @@ function Get-PacketDomainMap {
 function Get-PacketDomainValidator($Index, [string]$Domain) {
     $type = @(Get-PacketDomainMap -Domain $Domain)[0].TypeName
     # The historical map is intentionally unchanged. Resolve a migrated domain at its actual owner.
-    $standalone = @{ B01='EtgMultiplayer.PacketSession'; B02='EtgMultiplayer.PacketPlayer'; B04='EtgMultiplayer.PacketActors'; B06='EtgMultiplayer.PacketEconomy' }[$Domain]
+    $standalone = @{ B01='EtgMultiplayer.PacketSession'; B02='EtgMultiplayer.PacketPlayer'; B04='EtgMultiplayer.PacketActors'; B05='EtgMultiplayer.WorldPacketShapePolicy'; B06='EtgMultiplayer.PacketEconomy' }[$Domain]
     if ($standalone -and $Index.Compilation.GetTypeByMetadataName($standalone)) {
         $type = $standalone
     }
+    $entry = if ($Index.Compilation.GetTypeByMetadataName('EtgMultiplayer.PacketEntry')) { 'EtgMultiplayer.PacketEntry' } else { 'EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry' }
     $argsForMethod = @{
         Index = $Index; TypeName = $type; Kind = 'Method'; Name = 'TryValidate'
-        ParameterTypes = 'System.Byte[]','System.Int32','System.Int32','System.Byte','EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry','System.Boolean'
+        ParameterTypes = 'System.Byte[]','System.Int32','System.Int32','System.Byte',$entry,'System.Boolean'
         RefKinds = 'None','None','None','None','None','Out'
     }
     $member = Get-TestMember @argsForMethod

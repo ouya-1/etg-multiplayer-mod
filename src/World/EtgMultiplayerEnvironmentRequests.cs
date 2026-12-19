@@ -12,21 +12,10 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        // Entry is a caller decision: even an exact array can arrive through Slice.
-        internal enum PacketEntry { Whole, Slice, Shape }
-
-        internal static class PacketWorld
-        {
-            internal static bool TryValidate(byte[] data, int offset, int length, byte opcode, PacketEntry entry,
-                out bool valid)
-            {
-                return WorldPacketShapePolicy.TryValidate(data, offset, length, opcode, entry, out valid);
-            }
-        }
-
         internal static class WorldPacketAccess
         {
             internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
+            internal const int RoomRecordSize = EtgMultiplayerPlugin.RoomRecordSize;
             internal const int MaxPeers = EtgMultiplayerPlugin.MaxPeers;
             internal const int CorpseMaxRecordsPerPacket = EtgMultiplayerPlugin.CorpseMaxRecordsPerPacket;
             internal const int CorpseRecordSize = EtgMultiplayerPlugin.CorpseRecordSize;
@@ -97,11 +86,6 @@ namespace EtgMultiplayer
             internal static bool ValidBigShotgunRequestSlice(PacketSlice packet, byte revision)
             {
                 return EtgMultiplayerPlugin.ValidBigShotgunRequestSlice(packet, revision);
-            }
-
-            internal static bool IsCompleteRoomStatePacket(int length, byte roomCount, byte revision)
-            {
-                return EtgMultiplayerPlugin.IsCompleteRoomStatePacket(length, roomCount, revision);
             }
         }
 

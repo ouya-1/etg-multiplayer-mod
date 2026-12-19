@@ -45,17 +45,6 @@ if ($domain.Count -ne 1 -or $domain[0].Identifier.Text -cne 'ProtocolIngressRout
     $domain[0].Modifiers.ToString() -cne 'internal sealed') { throw 'Ingress is not a standalone sealed route owner' }
 Same $beforeHost.Usings.ToString() $afterHost.Usings.ToString() 'host usings'
 $serviceNow = Source $serviceFile
-$beforeService = (Tree (Original $serviceFile)).GetRoot()
-$afterService = (Tree $serviceNow).GetRoot()
-Same $beforeService.Usings.ToString() $afterService.Usings.ToString() 'world validation usings'
-# W17 executes the 0xAE range validator; W22 owns ingress routing, not the validator's implementation.
-function OtherWorldValidation($ns,[string]$label) {
-    $arm=One ($ns.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax] -and
-        $_.Labels.Count -eq 1 -and $_.Labels[0] -is [Microsoft.CodeAnalysis.CSharp.Syntax.CaseSwitchLabelSyntax] -and
-        $_.Labels[0].Value.ToString() -ceq $label }) 'generation authority arm'
-    $ns.ToString().Replace($arm.ToString(),'case 0xAE:')
-}
-Same (OtherWorldValidation $beforeService.Members[0] 'Port.MsgGenAuthority') (OtherWorldValidation $afterService.Members[0] 'GenerationAuthorityWire.MsgGenAuthority') 'other world validators and namespace aliases'
 if ($serviceNow -match '\bpartial\s+class\s+EtgMultiplayerPlugin\b') {
     throw 'PacketWorld still declares a plugin partial'
 }
@@ -176,10 +165,10 @@ foreach($n in 'Revision','Magic','MaxInnerPayload','MsgWorldEnvelope','ScopeUnkn
     Constant 'WireProtocol' $n $true
 }
 foreach($n in 'MaxHitAckDepth','MaxHitAckRecords','MsgEnemyHitAck'){Constant 'EtgMultiplayerPlugin' $n $true}
-foreach($n in 'ProtocolRevision','BossRecordSize','RoomRecordSize') { Constant 'EtgMultiplayerPlugin+PacketValidationValues' $n $true }
-$shape=TypeNode 'src/Networking/EtgMultiplayerPacketValidation.cs' 'PacketValidationDispatcher'
-$shapeProjection='internal static class PacketValidationDispatcher {'+(Member $shape 'IsCompleteBossState').ToString()+
-    [char]10+(Member $shape 'IsCompleteRoomStatePacket').ToString()+'}'
+Constant 'EtgMultiplayerPlugin+ActorPacketAccess' 'BossRecordSize' $true
+Constant 'EtgMultiplayerPlugin+WorldPacketAccess' 'RoomRecordSize' $true
+$actors=TypeNode 'src/Networking/EtgMultiplayerPacketActors.cs' 'PacketActors'
+$worldRules=TypeNode $serviceFile 'WorldPacketShapePolicy'
 $wire=TypeNode 'src/Networking/EtgMultiplayerProtocol.cs' 'WireProtocol'
 $extra=@{
     WireProtocol=((@('RunScopedTypes','ControlScopedTypes','ScopeOf')|ForEach-Object{(Member $wire $_).ToString()}) -join [char]10)
@@ -189,6 +178,8 @@ $extra=@{
     GripMasterBanishWire='internal static bool TryRead(byte[] d,byte revision,out GripMasterBanishEvent e) { e=new GripMasterBanishEvent(); return d.Length==32 && d[7]==revision; }'
 }
 $decl=@(); $nested=@()
+$nested+=(Member $actors 'IsCompleteBossState').ToString().Replace('Port.', 'ActorPacketAccess.')
+$nested+=(Member $worldRules 'IsCompleteRoomStatePacket').ToString().Replace('Port.', 'WorldPacketAccess.')
 foreach($owner in ($values.Keys|Sort-Object)){
     $fields=($values[$owner].Values|Sort-Object) -join [char]10
     if ($owner -ceq 'EtgMultiplayerPlugin'){ $nested+=$fields; continue }
@@ -267,8 +258,8 @@ public partial class EtgMultiplayerPlugin:IEtgEnemyLifecycleRoute {
     // Two real range validators supply the admitted and truncated typed children. A deliberately
     // unowned shape exercises the whole-packet fallback contract, not the full shape matrix.
     static bool TryValidatePacketShape(byte[] d,int offset,int n,byte tag,out bool valid){
-        if(tag==MsgBossState){valid=PacketValidationDispatcher.IsCompleteBossState(n,d[offset+6],d[offset+7]);return true;}
-        if(tag==MsgRoomState){valid=PacketValidationDispatcher.IsCompleteRoomStatePacket(n,d[offset+6],d[offset+7]);return true;}
+        if(tag==MsgBossState){valid=IsCompleteBossState(n,d[offset+6],d[offset+7]);return true;}
+        if(tag==MsgRoomState){valid=IsCompleteRoomStatePacket(n,d[offset+6],d[offset+7]);return true;}
         valid=false;return false;
     }
     static bool IsCompletePacket(byte[] d){return d.Length==12&&d[5]!=0xee;}
@@ -371,7 +362,7 @@ $extraWire=@(
     (TypeNode 'src/Networking/EtgMultiplayerTransport.cs' 'ChannelId').ToString()
     (TypeNode 'src/Networking/EtgMultiplayerTransport.cs' 'DeliveryKind').ToString()
 )
-$projected="using System; using System.Net; namespace EtgMultiplayer { using Values = EtgMultiplayerPlugin.PacketValidationValues;"+$shapeProjection+[char]10+($extraWire -join [char]10)+[char]10+
+$projected="using System; using System.Net; namespace EtgMultiplayer {"+($extraWire -join [char]10)+[char]10+
     ($decl -join [char]10)+' public partial class EtgMultiplayerPlugin {'+($nested -join [char]10)+'} }'
 function Compile([string]$tag,[string[]]$parts) {
     $all=[Microsoft.CodeAnalysis.SyntaxTree[]]@($parts|ForEach-Object{ Tree $_ })

@@ -110,7 +110,7 @@ function Get-B10CombatProjection($index, [int]$opcode) {
     }
     $dispatcher = @{Index=$index; TypeName='EtgMultiplayer.PacketValidationDispatcher'; Kind='Method'}
     $range = 'System.Byte[]','System.Int32','System.Int32'
-    $entryKind = 'EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry'
+    $entryKind = 'EtgMultiplayer.PacketEntry'
     $wholeArgs = $range + $entryKind
     $shapeArgs = $range + 'System.Byte' + 'System.Boolean'
     $coreArgs = $range + 'System.Byte' + $entryKind + 'System.Boolean'

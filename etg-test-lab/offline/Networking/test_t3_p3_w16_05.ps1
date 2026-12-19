@@ -24,7 +24,7 @@ function Source($file,$type,$names) {
 }
 $ns=Unit EtgMultiplayerPacketValidation.cs
 $service=Member $ns PacketValidationDispatcher
-if($ns.Members.Count -ne 1 -or ($service.Modifiers.Text -join ' ') -cne 'internal static'){throw 'Dispatcher must be standalone'}
+if(($service.Modifiers.Text -join ' ') -cne 'internal static'){throw 'Dispatcher must be standalone'}
 $hostSrc=Member (Unit EtgMultiplayerActiveEffectFeedback.cs) EtgMultiplayerPlugin
 foreach($shim in 'PlayerPacketAccess','ActorPacketAccess','CombatPacketAccess','EconomyPacketAccess'){[void](Member $hostSrc $shim)}
 # For a concrete integration path use the actual player-domain superhot cases.
@@ -69,7 +69,6 @@ $code=@(
     '} internal sealed class ParticipantIdentityFlow {'
     Source EtgMultiplayerIdentity.cs ParticipantIdentityFlow ProtocolRevision
     '} public partial class EtgMultiplayerPlugin {'
-    Source EtgMultiplayerEnvironmentRequests.cs EtgMultiplayerPlugin @('PacketEntry','PacketWorld')
     Source EtgMultiplayerMod.cs EtgMultiplayerPlugin @('Magic','PacketSize','IsCompletePacket','MsgRoomSeal')
     Source EtgMultiplayerFloors.cs EtgMultiplayerPlugin MsgFloorReady
     'internal static class WorldPacketAccess {'
@@ -77,16 +76,14 @@ $code=@(
     foreach($cn in 'PacketSize','MsgRoomSeal','MsgFloorReady'){(Member $worldPort $cn).ToString()}
     '}'
     Source EtgMultiplayerSessionAuthorityAccess.cs EtgMultiplayerPlugin ProtocolRevision
-    Source EtgMultiplayerBosses.cs EtgMultiplayerPlugin BossRecordSize
-    Source EtgMultiplayerRooms.cs EtgMultiplayerPlugin RoomRecordSize
     Source EtgMultiplayerCombat.cs EtgMultiplayerPlugin @('StatsRecordSize','StatsMaxRecordsPerPacket','StatsCardSize','StatsSharesSize','StatsMaxShares','StatsShareSize','StatsCardItemsSize','StatsMaxCardItems','StatsCardItemsTextBytes','StatsCardResourceBytes','IsFinite')
     Source EtgMultiplayerVitals.cs EtgMultiplayerPlugin @('VitalsRecordSize','VitalsEquipBytes')
     Source EtgMultiplayerSuperhot.cs EtgMultiplayerPlugin @('MsgSuperhotReport','MsgSuperhotState')
     'internal static class PlayerPacketAccess {'
     foreach($cn in 'MsgSuperhotReport','MsgSuperhotState','PacketSize'){(Member (Member $hostSrc PlayerPacketAccess) $cn).ToString()}
     '}'
-    (Member $hostSrc PacketValidationValues).ToString()
-    foreach($name in 'IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','IsCompleteProjectileRemoveRange'){
+    Source EtgMultiplayerPacketCombat.cs CombatPacketRules IsCompleteProjectileRemoveRange
+    foreach($name in 'IsCompletePacket','IsCompletePacketCore','TryValidatePacketRange','TryValidatePacketShape'){
         (Member $hostSrc $name).ToString()
     }
 @'
@@ -117,8 +114,8 @@ $code=@(
         Check(!TryValidatePacketRange(a,0,24,out valid)&&!valid&&seen==123456,"unowned zero");
         a[4]=WireProtocol.MsgEnemyHitBatch;seen=calls=0;
         Check(!TryValidatePacketRange(a,0,24,out valid)&&!valid&&calls==0,"batch deferred before dispatch");
-        Check(!TryReadPacketOpcode(null,0,8,out op)&&op==0,"null");
-        Check(!TryReadPacketOpcode(pad,off,7,out op)&&!TryReadPacketOpcode(pad,-1,8,out op)&&!TryReadPacketOpcode(pad,off,100,out op),"bounds");
+        Check(!PacketValidationDispatcher.TryReadPacketOpcode(null,0,8,out op)&&op==0,"null");
+        Check(!PacketValidationDispatcher.TryReadPacketOpcode(pad,off,7,out op)&&!PacketValidationDispatcher.TryReadPacketOpcode(pad,-1,8,out op)&&!PacketValidationDispatcher.TryReadPacketOpcode(pad,off,100,out op),"bounds");
         a[0]^=1;Check(TryValidatePacketRange(a,0,24,out valid)&&!valid&&calls==0,"magic rejected before ownership");
         Put(pad,off+8,BitConverter.GetBytes((uint)1));pad[off+6]=1;pad[off+7]=ProtocolRevision;Put(pad,off+12,BitConverter.GetBytes(0.5f));
         Check(PlayerPacketRules.IsCompleteSuperhotPacket(pad,off,24,true,PacketSize),"finite");
@@ -144,12 +141,12 @@ $code=@(
         return checks+" checks, 8192 warmed dispatches "+delta+" B";
     }
 '@
-    $domains='PacketPlayer','PacketActors','CombatPacketRules','PacketWorld','PacketEconomy','PacketSession'
+    $domains='PacketPlayer','PacketActors','CombatPacketRules','WorldPacketShapePolicy','PacketEconomy','PacketSession'
     '}'
     for($i=0;$i -lt 6;$i++){
         if($i -eq 3){continue}
-        $sig='EtgMultiplayerPlugin.PacketEntry e';$mode='e'
-        if($i -eq 2){$sig='bool whole,bool shape';$mode='whole?EtgMultiplayerPlugin.PacketEntry.Whole:shape?EtgMultiplayerPlugin.PacketEntry.Shape:EtgMultiplayerPlugin.PacketEntry.Slice'}
+        $sig='PacketEntry e';$mode='e'
+        if($i -eq 2){$sig='bool whole,bool shape';$mode='whole?PacketEntry.Whole:shape?PacketEntry.Shape:PacketEntry.Slice'}
         if($i -eq 0){
             $cases=$actualCases.Replace('Port.', 'EtgMultiplayerPlugin.PlayerPacketAccess.')
             "internal static class PacketPlayer {internal static bool TryValidate(byte[] data,int offset,int length,byte opcode,$sig,out bool valid){switch(opcode){$cases}return EtgMultiplayerPlugin.Route(1,data,offset,length,opcode,e,out valid);} }"
