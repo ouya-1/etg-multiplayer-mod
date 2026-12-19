@@ -10,6 +10,44 @@ if ($shopCore.Count -ne 1 -or $shopHooks.Count -ne 2) { throw 'Expected the shop
 $shop = ($shopTree.Usings -join [char]10) + [char]10 + 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($shopHooks -join [char]10) + '}' + $shopCore[0].ToString() + '}'
 $environment = Get-Content -Raw -LiteralPath (Join-Path $src 'World/EtgMultiplayerEnvironment.cs')
 $hooks = Get-Content -Raw -LiteralPath (Join-Path $src 'Gameplay/ItemsAndOther/Quest/EtgMultiplayerMasteryActiveItemHooks.cs')
+$trapHooks = Get-Content -Raw -LiteralPath (Join-Path $src 'World/EtgMultiplayerMasteryTrapAndReplayHooks.cs')
+
+# Follow each real HarmonyMethod to its Patch role and the lookup supplying its original.
+# Compare syntax without trivia; the original's local variable name is not a contract.
+$hookRegistrations = foreach ($source in $hooks, $trapHooks) {
+    [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source).GetRoot().DescendantNodes() |
+        Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ObjectCreationExpressionSyntax] -and $_.Type.ToString() -ceq 'HarmonyMethod' }
+}
+function Assert-ShopRegistration($name, $role, $expectedOriginal) {
+    $sites = @($hookRegistrations | Where-Object {
+        $_.ArgumentList.Arguments.Count -eq 2 -and $_.ArgumentList.Arguments[1].Expression.Token.ValueText -ceq $name
+    })
+    if ($sites.Count -ne 1) { throw "Harmony registration count for ${name}: $($sites.Count) (expected 1)" }
+    $site = $sites[0]
+    $roleArg = $site.Parent
+    $call = $roleArg.Parent.Parent
+    $install = $site.Ancestors() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] } | Select-Object -First 1
+    $ownerArg = @($install.ParameterList.Parameters | Where-Object { $_.Type.ToString() -ceq 'Type' })
+    $harmonyArg = @($install.ParameterList.Parameters | Where-Object { $_.Type.ToString() -ceq 'Harmony' })
+    if ($roleArg.NameColon.Name.Identifier.ValueText -cne $role -or $call.Expression.Name.Identifier.ValueText -cne 'Patch' -or
+        $harmonyArg.Count -ne 1 -or $call.Expression.Expression.Identifier.ValueText -cne $harmonyArg[0].Identifier.ValueText -or
+        $ownerArg.Count -ne 1 -or $site.ArgumentList.Arguments[0].Expression.Identifier.ValueText -cne $ownerArg[0].Identifier.ValueText) {
+        throw "Incorrect Harmony role or receiver for $name"
+    }
+    $target = $call.ArgumentList.Arguments[0].Expression.Identifier.ValueText
+    $decl = @($install.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax] -and $_.Identifier.ValueText -ceq $target })
+    $expected = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseExpression($expectedOriginal.Replace('HOOK_TYPE', $ownerArg[0].Identifier.ValueText))
+    if ($decl.Count -ne 1 -or ![Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::AreEquivalent($decl[0].Initializer.Value, $expected)) {
+        throw "Incorrect Harmony original for $name"
+    }
+}
+Assert-ShopRegistration 'HostShopStealableSyncPostfix' 'postfix' 'AccessTools.Method(typeof(BaseShopController), "Update", Type.EmptyTypes)'
+Assert-ShopRegistration 'TryReplayShopStealableTrapPrefix' 'prefix' 'AccessTools.Method(HOOK_TYPE, "TryReplayEnvironmentState", new Type[] { typeof(byte[]), typeof(Component), typeof(bool) })'
+foreach ($hook in $shopHooks) {
+    if ($hook.Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or $hook.Parent.Parent.Name.ToString() -cne 'EtgMultiplayer') {
+        throw "Incorrect declaring type for $($hook.Identifier.ValueText)"
+    }
+}
 $adapterParts = foreach ($pattern in @(
     '(?m)^        private const byte ShopStealableOnTrapAction = [^;]+;',
     '(?m)^        private const byte ShopStealableOffTrapAction = [^;]+;',
@@ -94,6 +132,17 @@ $adapters
         static int checks;
         static void Check(bool ok,string label){if(!ok)throw new Exception(label);checks++;}
         public static void RunShopStealableTests(){
+            // Harmony uses method identity and parameter names; inspect those, not the implementation's fields.
+            var flags=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.DeclaredOnly;
+            var post=typeof(EtgMultiplayerPlugin).GetMethod("HostShopStealableSyncPostfix",flags);
+            var pre=typeof(EtgMultiplayerPlugin).GetMethod("TryReplayShopStealableTrapPrefix",flags);
+            Check(post!=null&&post.ReturnType==typeof(void)&&post.GetParameters().Length==1
+                &&post.GetParameters()[0].ParameterType==typeof(BaseShopController)&&post.GetParameters()[0].Name=="__instance","host Harmony ABI");
+            Check(pre!=null&&pre.ReturnType==typeof(bool)&&pre.GetParameters().Length==3,"replay Harmony ABI");
+            var args=pre.GetParameters();
+            Check(args[0].ParameterType==typeof(EtgMultiplayerPlugin)&&args[0].Name=="__instance"
+                &&args[1].ParameterType==typeof(byte[])&&args[1].Name=="packet"
+                &&args[2].ParameterType==typeof(bool).MakeByRefType()&&!args[2].IsOut&&!args[2].IsIn&&args[2].Name=="__result","replay Harmony parameters");
             var host=Instance=new EtgMultiplayerPlugin();
             StaticReferenceManager.AllShops=new List<BaseShopController>();
             var shop=Add(7,3,4);
@@ -111,7 +160,9 @@ $adapters
             Check(host.publishes==2&&state.switchDirection==0xB4&&state.revision==2&&host.lastAction==0xB4,"off transition");
             shop.IsCapableOfBeingStolenFrom=true;HostShopStealableSyncPostfix(shop);
             host.hostFloorCounter++;HostShopStealableSyncPostfix(shop);
-            Check(host.publishes==4&&(int)typeof(ShopStealableCore).GetField("hostShopStealableFloor",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).GetValue(host.shopStealable)==2&&state.revision==4,"first on in a new floor republishes");
+            Check(host.publishes==4&&state.revision==4&&state.switchDirection==0xB5&&host.lastAction==0xB5,"first on in a new floor republishes");
+            HostShopStealableSyncPostfix(shop);
+            Check(host.publishes==4&&state.revision==4,"same state on the new floor is published only once");
             state.revision=uint.MaxValue;shop.IsCapableOfBeingStolenFrom=false;HostShopStealableSyncPostfix(shop);
             Check(host.publishes==5&&state.revision==1,"revision skips zero");
             var zero=Add(0,5,5);zero.IsCapableOfBeingStolenFrom=true;
