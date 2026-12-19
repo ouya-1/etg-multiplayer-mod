@@ -72,13 +72,15 @@ Latest version: **`v0.409.2`** (`compat=409` / `wire=255` / native bridge `ABI 5
 
 ---
 
+**Ready up in the Breach.** For a regular run, pick your characters and gather at the Gungeon entrance. Stepping away clears your ready status.
+
 ## Default Keybindings
 
 | Key | Action |
 | :---: | :--- |
 | `F9` | Toggle Multiplayer Panel |
 | `F10` | Invite Steam Friends |
-| `F7` / `F8` | Breach Lobby Quick Actions / Ready |
+| `F8` | Toggle the pickup and NPC info panel (`UI.DropInfoToggleKey`) |
 | `F` | Share Pickup / Item Info |
 | `V` | Cycle Overlapping Pickups |
 | `T` | Open Quick-Signal Wheel |
