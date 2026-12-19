@@ -6367,6 +6367,72 @@
         "compiler"
       ],
       "review": "In-memory pickup scanner and controller with two local historical baselines, real reflection readers, mutation controls and warm allocation assertions."
+    },
+    {
+      "path": "offline/Presentation/test_r19_c_compatpersistentvi.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "持续效果的归属/重绑、迟到或畸形输入、回收；隔离 TEMP 编译。"
+    },
+    {
+      "path": "offline/Presentation/test_plan_2311_w3_g2_pending_vfx_and_index_bench.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "内存编译，预备弹终态重放、墓碑拒收、出生组索引/重置。"
+    },
+    {
+      "path": "offline/Networking/test_plan_2363_udp_recv_backlog.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "虚拟收包积压/时延与固定预算对照，无套接字。"
+    },
+    {
+      "path": "offline/Gameplay/test_active_item_authority.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "权威请求、重试与退役负控，专属 TEMP 回收。"
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2365_beam_stutter.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "255/410、直射和通用光束对应、组装/槽复用/过期/热分配。"
+    },
+    {
+      "path": "offline/Gameplay/test_track_c2_weapons_split.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "footer 版本、截断和新增尾部、换弹去重/回绕/乱序。"
+    },
+    {
+      "path": "offline/Gameplay/test_track_c5_projectile_partition.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "回收及代际借用、未知/重复移除、0x30封口及两真实Harmony绑定，代际变异可选入口。"
     }
   ]
 }
