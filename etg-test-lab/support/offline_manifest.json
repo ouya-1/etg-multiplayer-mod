@@ -5965,6 +5965,16 @@
         "scratch"
       ],
       "review": "Checks H2 transport reconnect cleanup, admission transitions, HandleSessionHello catalog gate, and 12 negative controls (BUG-11/30/31/32; does not replace TrackH2)."
+    },
+    {
+      "path": "offline/Diagnostics/test_ping_display.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks published ping table snapshot display, TeamHudPort Label forwarding, Lifecycle disconnect callback, slot immutability, 8 AST checks, 27 runtime checks, and 14 mutation controls with owned default temp cleanup."
     }
   ]
 }
