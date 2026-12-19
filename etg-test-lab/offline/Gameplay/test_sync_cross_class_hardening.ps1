@@ -58,7 +58,7 @@ $currency = $coinModel + $coinClaims + $worldView
 $pickups = Source Pedestal
 $keyPickup = Source Pickups
 $targetScopes = Source BulletClearTargetScopes
-$rootApply = Method $root ApplyEnemyBodyFrame
+$rootApply = Method $root ApplyEnemyBodyFrame ReplicaPlaybackFlow
 Contract $rootApply '(?s)clip\.wrapMode\s*==\s*tk2dSpriteAnimationClip\.WrapMode\.LoopSection.*?clip\.loopStart\s*<\s*0\s*\|\|\s*clip\.loopStart\s*>=\s*clip\.frames\.Length' 'root rejects negative/equal/past LoopSection starts'
 Contract $companion '\bIsReplicaLoopSectionStartValid\(' 'companion validates LoopSection'
 if ([regex]::Matches($childAnim, '\bShouldCorrectShortChildLoop\(').Count -lt 2) {
@@ -90,8 +90,8 @@ Contract $rejectPickup '(?s)entry\.pendingClaim\s*=\s*false;.*?entry\.chimeClaim
 if ($rejectPickup -match '\bpedestalChimeClaim\b') { throw 'Rejection erased pedestal retry provenance' }
 Contract (Method $keyPickup HandlePickupRemove) '(?s)pedestalVariant.*?pedestalChimeClaim' 'matching pedestal winner preserves independent token'
 Contract (Method $keyPickup FinishClientPickupOutcome) '(?s)firstCompletion\s*&&\s*granted\s*&&\s*playGroundKeyChime\s*&&\s*IsCurrentSharedKeyChimeClaim' 'shared key still requires current token and first success'
-Contract (Method $coinClaims GrantPersonalCoinReturn) '(?s)ownerSlot\s*==\s*0.*?Currency\s*\+=\s*amount.*?TryPlayCoinAudio\(\s*CoinPickupEventName\([^\r\n]*(?:PickupObjectId|pickupObjectId)[^\r\n]*\)' 'host personal return sound follows credit'
-Contract (Method $coinClaims HandleCoinPersonalCredit) '(?s)TryClaimCredit\(.*?TryPlayCoinAudio\(PersonalCoinPickupEventName\(' 'dedup credit owns personal sound on client'
+Contract (Method $coinClaims GrantPersonalCoinReturn CurrencyClaimCoordinator) '(?s)ownerSlot\s*==\s*0.*?Currency\s*\+=\s*amount.*?TryPlayCoinAudio\(\s*Port\.CoinPickupEventName\([^\r\n]*(?:PickupObjectId|pickupObjectId)[^\r\n]*\)' 'host personal return sound follows credit'
+Contract (Method $coinClaims HandleCoinPersonalCredit CurrencyClaimCoordinator) '(?s)TryClaimCredit\(.*?TryPlayCoinAudio\(port\.PersonalCoinPickupEventName\(' 'dedup credit owns personal sound on client'
 Contract $currency '(?s)if\s*\(\s*flight\.coin\.personalOwnerSlot\s*<\s*0\s*\)\s*\{?\s*TryPlayCoinAudio\(CoinPickupEventName' 'personal collection flight never plays wallet chime'
 $code = @(
 @'
@@ -191,7 +191,7 @@ public partial class EtgMultiplayerPlugin {
         return states.TryGetValue(actor,out state);
     }
 '@
-    Method $root IsReplicaLoopSectionStartValid
+    Method $root IsReplicaLoopSectionStartValid ReplicaPlaybackFlow
     Method $gunPose ChildAnimationLoopValid
     OwnerSlice $coinModel EtgMultiplayerPlugin.WorldCoin @('floor','pickupObjectId','personalOwnerSlot','amount','revision','isMeta','pickup') -AsType
     OwnerSlice $coinHost EtgMultiplayerPlugin.WorldCoinViewPort @('owner','WorldCoinViewPort','State','LocalFloor','HasPickupDatabase','StockCoin','PickupFromWire') -AsType

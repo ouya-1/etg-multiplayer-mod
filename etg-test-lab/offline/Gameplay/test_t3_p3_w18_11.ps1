@@ -58,9 +58,9 @@ $hostSource = $hostFile.Substring(0, $plugin.OpenBraceToken.Span.End) + [Environ
 
 $weapons = Type-Of 'src/Gameplay/ItemsAndOther/Weapons/EtgMultiplayerWeapons.cs' 'EtgMultiplayerPlugin'
 $state = Type-Of 'src/Gameplay/ItemsAndOther/Weapons/EtgMultiplayerWeaponsState.cs' 'EtgMultiplayerWeaponsState'
-$lookup = Type-Of 'src/Networking/EtgMultiplayerWeaponDescriptorWire.cs' 'EtgMultiplayerPlugin'
+$lookup = Type-Of 'src/Presentation/EtgMultiplayerPlayerMeshes.cs' 'EtgMultiplayerPlugin'
 $fx = Type-Of 'src/Presentation/EtgMultiplayerWeaponNativeVfx.cs' 'EtgMultiplayerPlugin'
-$visual = Type-Of 'src/Presentation/EtgMultiplayerWeaponRemoteVisual.cs' 'RemoteGunVisual'
+$visual = Type-Of 'src/Gameplay/ItemsAndOther/Weapons/EtgMultiplayerShooterContactCue.cs' 'RemoteGunVisual'
 $peer = Type-Of 'src/Session/EtgMultiplayerModNetworkHeartbeat.cs' 'Peer'
 $caps = Type-Of 'src/Runtime/EtgMultiplayerMod.cs' 'EtgMultiplayerPlugin' 'MaxPeers'
 $binding = @"

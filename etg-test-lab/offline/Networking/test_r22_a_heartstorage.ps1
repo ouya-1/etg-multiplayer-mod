@@ -19,7 +19,7 @@ function Source([string]$name) {
 }
 $files = foreach ($name in 'HeartStorage','HeartStorageWire','CompatCatalogHello','TeamEntryWire',
     'WireSessionAdmissionIdentityCore','SteamRoomDispositionCore','RosterAnnouncementLedgerCore','EnemyReplicaRecoveryCore','PickupGrantAndIdentityCore') { Source $name }
-foreach ($name in 'Protocol','World','HeartStorageDrops','PickupState','Pickups','Identity','ProjectileDescriptor','GunSoulResetOwnershipCore') { $null = Source $name }
+foreach ($name in 'Protocol','World','HeartStorageDrops','PickupState','Pickups','Identity','SessionAuthorityAccess','ProjectileDescriptor','GunSoulResetOwnershipCore') { $null = Source $name }
 function Part($name,$first,$next) {
     $s = $src[$name]
     $i = $s.IndexOf($first,[StringComparison]::Ordinal)
@@ -44,6 +44,7 @@ using System.Text;
 using UnityEngine;
 using HarmonyLib;
 using W = EtgMultiplayer.EtgMultiplayerHeartStorageWire;
+using IdentityWireBits = EtgMultiplayer.ParticipantIdentityFlow.IdentityWireBits;
 namespace Dungeonator { public enum CellType { FLOOR, PIT } }
 namespace UnityEngine {
     public static class Time { public static float unscaledTime=10f; }
@@ -65,22 +66,77 @@ namespace HarmonyLib {
 }
 namespace EtgMultiplayer {
     using Dungeonator;
+    internal struct PeerHandle { public int id; public bool IsValid { get { return id>0; } } }
 '@
 $cs += [Environment]::NewLine
 foreach ($type in 'public static class WireProtocol','public sealed class OriginBindingTable','public struct WireEnvelope','public static class EnvelopeCodec') {
     $cs += Member Protocol $type 4
 }
 $cs += Part ProjectileDescriptor 'public static class ContentManifest' '// The pre-R5 hello'
-$cs += @'
-    }
-    public partial class EtgMultiplayerPlugin {
-'@
-$cs += [Environment]::NewLine
-$cs += Part Identity '[StructLayout(LayoutKind.Explicit)]' '// 15: enemy snapshots'
-foreach ($sig in 'private static Guid ReadParticipantId(', 'private uint BindPeerOrigin(', 'private void ReleasePeerOrigin(',
-                  'private void HandleParticipantHello(', 'private byte[] BuildSlotAssignment(', 'private Guid ParticipantForSlot(') {
-    $cs += Member Identity $sig
+$identityIndex = New-TestInputIndex -SourceDirectory (Join-Path $root src)
+$flowType = 'EtgMultiplayer.ParticipantIdentityFlow'
+$pluginType = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$portType = Get-TestMember -Index $identityIndex -Id 'T:EtgMultiplayer.EtgMultiplayerPlugin.ParticipantIdentityPort'
+if ($portType.Path -ine $byLeaf.get_Item('EtgMultiplayerSessionAuthorityAccess.cs')) {
+    throw 'ParticipantIdentityPort must be the SessionAuthorityAccess production port'
 }
+$portHeader = $portType.Source.Substring(0,$portType.Node.OpenBraceToken.Span.End-$portType.Node.SpanStart)
+$portOwner = (Get-TestMember -Index $identityIndex -TypeName ($pluginType+'+ParticipantIdentityPort') -Kind Field -Name owner).Source
+$portCtors = @($portType.Node.Members | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax] -and
+    $_.ParameterList.Parameters.Count -eq 1 -and $_.ParameterList.Parameters[0].Type.ToString() -ceq 'EtgMultiplayerPlugin'
+})
+if ($portCtors.Count -ne 1) { throw 'Expected the actual ParticipantIdentityPort constructor' }
+$flowMembers = foreach ($method in 'BeginWireSession','EnsureWireSession','ReadParticipantId','BindPeerOrigin',
+    'ReleasePeerOrigin','HandleParticipantHello','BuildSlotAssignment','ParticipantForSlot') {
+    (Get-TestMember -Index $identityIndex -TypeName $flowType -Kind Method -Name $method).Source
+}
+$portNames = @([regex]::Matches(($flowMembers -join '
+'), '\bport\.(\w+)') |
+    ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+$identityFlow = $flowMembers -join [Environment]::NewLine
+# Game-content discovery is intentionally a ready-catalog test boundary, as in the original fixture.
+$identityFlow = $identityFlow.Replace('LocalContentFingerprint(port)', 'port.LocalContentFingerprint()').
+    Replace('NoteContentDeferral(port, "host")', 'port.NoteContentDeferral("host")').
+    Replace('Foyer.DoMainMenu', 'EtgMultiplayerPlugin.Foyer.DoMainMenu')
+$cs += @(
+    '}' # Close ContentManifest after its projected constants.
+    (Get-TestMember -Index $identityIndex -Id 'T:EtgMultiplayer.WireSessionKey').Source
+    'internal sealed class ParticipantIdentityFlow {'
+    (Get-TestMember -Index $identityIndex -Id 'T:EtgMultiplayer.ParticipantIdentityFlow.IdentityWireBits').Source
+    (Get-TestMember -Index $identityIndex -TypeName $flowType -Kind Field -Name ProtocolRevision).Source
+    (Get-TestMember -Index $identityIndex -TypeName $flowType -Kind Field -Name HelloRequesterBoundBlankAck).Source
+    (Get-TestMember -Index $identityIndex -TypeName $flowType -Kind Field -Name MsgHello).Source
+    (Get-TestMember -Index $identityIndex -TypeName $flowType -Kind Method -Name DeriveGuid).Source
+    $identityFlow
+    '} public partial class EtgMultiplayerPlugin {'
+    $portHeader
+    $portOwner
+    $portCtors[0].ToString()
+    'internal uint LocalContentFingerprint(){return owner.LocalContentFingerprint();}'
+    'internal void NoteContentDeferral(string side){owner.NoteContentDeferral(side);}'
+    foreach ($portName in $portNames) {
+        $portKind = if ($identityFlow -cmatch ('\bport\.'+$portName+'\s*\(')) { 'Method' } else { 'Property' }
+        $portSource = if ($portName -ceq 'BuildPacket') {
+            # No game DLL is loaded: select this C# signature syntactically; the fixture supplies Vector3.
+            $build = @($portType.Node.Members | Where-Object {
+                $_.Identifier.ValueText -ceq 'BuildPacket' -and
+                (@($_.ParameterList.Parameters | ForEach-Object { $_.Type.ToString() }) -join ',') -ceq 'byte,byte,UnityEngine.Vector3,byte'
+            })
+            if ($build.Count -ne 1) { throw 'Missing actual ParticipantIdentityPort.BuildPacket' }
+            $build[0].ToString()
+        } else {
+            (Get-TestMember -Index $identityIndex -TypeName ($pluginType+'+ParticipantIdentityPort') -Kind $portKind -Name $portName).Source
+        }
+        $portSource.Replace('EtgMultiplayer.CompositeHostTransport', 'Hybrid').Replace('EtgMultiplayer.ITransport', 'Hybrid').
+            Replace('EtgMultiplayer.CompatPickupWireMap', 'CompatPickupWireMap')
+    }
+    '}'
+    foreach ($method in 'ReadParticipantId','BindPeerOrigin','ReleasePeerOrigin','HandleParticipantHello','BuildSlotAssignment','ParticipantForSlot') {
+        (Get-TestMember -Index $identityIndex -TypeName $pluginType -Kind Method -Name $method).Source
+    }
+) -join [Environment]::NewLine
+$cs += [Environment]::NewLine
 $cs += Part HeartStorageDrops 'private const int HeartStorageDropSource' 'private void InstallHeartStorageDropHooks('
 $cs += 'class ResetOwner { internal Reset gunSoulReset;' + (Part GunSoulResetOwnershipCore 'internal void BufferWorldPacket(' 'private sealed class GunSoulResetPlan') + '}'
 $cs += Member HeartStorageDrops 'private static bool IsHeartStorageDrop('
@@ -111,26 +167,29 @@ $cs += @'
         const uint Magic=WireProtocol.Magic;
         static EtgMultiplayerPlugin Instance;
         bool IsClient, hosting, sessionStarted=true, TransportReady=true, HasManualPeer=true, verboseLogs;
-        readonly WireSessionAdmissionIdentityCore wireAdmission=new WireSessionAdmissionIdentityCore();
+        readonly WireSessionAdmissionIdentityCore.State wireAdmission=new WireSessionAdmissionIdentityCore.State();
         readonly SteamRoomDispositionCore steamRoomDisposition=new SteamRoomDispositionCore();
         readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore();
         readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore();
         readonly PickupGrantAndIdentityCore pickupGrantAndIdentity=new PickupGrantAndIdentityCore();
         int nextDropId {get{return pickupGrantAndIdentity.NextDropId;}}
         int nextPickupNetId {get{return pickupGrantAndIdentity.NextPickupNetId;}}
-        EtgMultiplayerPlugin(){pickupGrantAndIdentity.ObserveTradePickup(99);}
+        EtgMultiplayerPlugin(){wireAdmission.BeginHost(Guid.NewGuid()); pickupGrantAndIdentity.ObserveTradePickup(99);}
         void ClearGoopState(){throw new NotSupportedException();} void ResetGoopWireSession(){throw new NotSupportedException();}
         int hostFloorCounter=3, myFloor=3;
         byte mySlot;
         uint localOriginBinding, currentEnvelopeBinding, sessionEpoch=77, rosterRevision;
-        Guid wireSessionId=Guid.NewGuid(), participantId=Guid.NewGuid();
+        Guid participantId=Guid.NewGuid(), localIncarnationId;
+        Guid wireSessionId { get { return wireAdmission.WireSessionId; } set { wireAdmission.AcceptClient(value); } }
+        uint connectionNonce;
+        long wireSessionHolders;
+        int boundPort=7777;
         OriginBindingTable originBindings = new OriginBindingTable();
         PeerHandle manualPeer = new PeerHandle { id=41 };
         Dictionary<PeerHandle,Peer> peers = new Dictionary<PeerHandle,Peer>();
         Dictionary<int,Peer> remotePlayers = new Dictionary<int,Peer>();
         Dictionary<Guid,Peer> participants = new Dictionary<Guid,Peer>();
-        struct PeerHandle { public int id; public bool IsValid { get { return id>0; } } }
-        class Peer {
+        internal class Peer {
             public PeerHandle handle;
             public int assignedSlot,lastDropOperation,loadedFloor,floorReplayedFloor,
                 drillRoomReplayCursor,drillRoomAcknowledgedCursor,drillRoomReplayCut,spiceStage,superhotFloor;
@@ -169,7 +228,7 @@ $cs += @'
             static HealthPickup item=new HealthPickup();
             public static PickupObject GetById(int id){return id==73?item:null;}
         }
-        class CompatPickupWireMap {
+        internal class CompatPickupWireMap {
             public const int FirstExternal=32768;
             public const byte GroundExternalIdFlag=128,GroundExternalGunLinkFlag=64;
             public ulong CatalogStamp=443,LayoutStamp=991;
@@ -216,20 +275,20 @@ $cs += @'
         void SendPickupRetract(int n,int o){}
         bool RemoteIdentityAdmitted(int slot,uint binding,Peer p){return slot==0 && p.originBinding==binding;}
 
-        class SuperhotSample {} class AdrenalineRoomState { public HashSet<uint> RemoteAttempts = new HashSet<uint>(); }
+        internal class SuperhotSample {} class AdrenalineRoomState { public HashSet<uint> RemoteAttempts = new HashSet<uint>(); }
         Dictionary<int,AdrenalineRoomState> adrenalineRooms=new Dictionary<int,AdrenalineRoomState>();
-        class PlayerShotProductionTarget {}
+        internal class PlayerShotProductionTarget {}
         PlayerShotProductionTarget[] playerShotAcceptedRecipients=new PlayerShotProductionTarget[3];
         PlayerShotProductionTarget CapturePlayerShotTarget(Peer p){return null;}
-        bool SamePlayerShotTarget(PlayerShotProductionTarget a,PlayerShotProductionTarget b){return false;}
+        static bool SamePlayerShotTarget(PlayerShotProductionTarget a,PlayerShotProductionTarget b){return false;}
         void ClearSlotVitalsEquipment(int s){} void RetirePlayerShotPeer(Peer p){} void RetireCoinAnnounceWindow(Guid g, Guid h){}
-        int protocolMismatchRejects,contentManifestDeferred,contentManifestRejections,contentManifestMatches,
-            lobbyStage,lobbyLoadMembers,sessionFullRejections,steamUnexpectedPeers;
+        long contentManifestDeferred,contentManifestMatches;
+        byte lobbyStage,lobbyLoadMembers;
         bool contentGateReadyLogged,lobbyReturning,lobbyGameplayBegun,teamEntryCommitted;
-        static class Foyer { public static bool DoMainMenu; }
+        internal static class Foyer { public static bool DoMainMenu; }
         HashSet<Guid> lobbyRemovedIdentities=new HashSet<Guid>();
         HashSet<string> lobbyRemovedSteamIds=new HashSet<string>();
-        class Hybrid { public void ForgetPeer(PeerHandle h){} }
+        internal class Hybrid { public void ForgetPeer(PeerHandle h){} }
         Hybrid hybridHostTransport,activeTransport;
         uint LocalContentFingerprint(){return 35u;} void NoteContentDeferral(string s){}
         bool IsSteamPeerHandle(PeerHandle h){return false;} string SteamIdOfPeer(PeerHandle h){return "";}
@@ -288,7 +347,7 @@ $cs += @'
         }
         static Peer Attach(EtgMultiplayerPlugin h,EtgMultiplayerPlugin c,Guid process) {
             byte[] hello=new byte[ContentManifest.HelloSize+CompatCatalogHello.TrailerBytes];
-            hello[4]=MsgHello; hello[6]=ProtocolRevision; hello[7]=15;
+            hello[4]=ParticipantIdentityFlow.MsgHello; hello[6]=ProtocolRevision; hello[7]=15;
             c.participantId.ToByteArray().CopyTo(hello,8);
             process.ToByteArray().CopyTo(hello,24);
             Guid.NewGuid().ToByteArray().CopyTo(hello,ContentManifest.HelloAttemptOffset);

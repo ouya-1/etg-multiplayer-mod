@@ -183,13 +183,31 @@ public class EtgMultiplayerPlugin {
     $count[0].Value
     $state[0].Value.Replace('PlayerPresentationRuntime.PresReasonCount','PresReasonCount')
     Method $session FeedPlayout
+    $ghostParts = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source GhostExploration)).
+        GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+    if ($ghostParts.Count -ne 1) { throw 'Expected GhostExploration adapter owner' }
+    foreach ($name in 'WriteDeathPresentation','IngestDeathPresentation','ResolveOverrideAnimationLibrary','PlayablePoseClip','PoseClipIndexByName','ClassifyOverrideAnimationLibrary') {
+        $attachment = @($ghostParts[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name })
+        if ($attachment.Count -ne 1) { throw "Missing/ambiguous ghost footer adapter: $name" }
+        $attachment[0].ToString()
+    }
     $costume = [regex]::Matches((Source CorpsePresentation),'(?ms)^        internal sealed class GhostCostume\s*\{.*?^        \}')
     if ($costume.Count -ne 1) { throw 'Expected current ghost costume state' }
     $costume[0].Value
-    Slice $ui 'private const float GhostFrameNudgeSeconds' '// R10.3 (protocol 46): put the two colours'
-    Method $ui NamedPoseClip
-    Method $ui ApplyRemoteCostume
-    Method $ui DriveGhostAnimation
+    # Keep the real NetworkPresentationUi bodies and nudge/costume fields.
+    # The projected host references the same local engine doubles used by this fixture.
+    $uiType = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($ui).GetRoot().Members[0].Members |
+        Where-Object { $_.Identifier.ValueText -ceq 'NetworkPresentationUi' })
+    if ($uiType.Count -ne 1) { throw 'Expected NetworkPresentationUi owner' }
+    foreach ($name in 'GhostFrameNudgeSeconds','ghostFrameNudges','costumeSwaps','NamedPoseClip','ApplyRemoteCostume','InstallCostume','DriveGhostAnimation') {
+        $member = @($uiType[0].Members | Where-Object {
+            $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+        })
+        if ($member.Count -ne 1) { throw "Missing/ambiguous NetworkPresentationUi.$name" }
+        $member[0].ToString().Replace('EtgMultiplayerPlugin.NetworkUiHost host, ', '').
+            Replace('EtgMultiplayerPlugin.NetworkUiHost.', '').Replace('host.', '').
+            Replace('(host, p,', '(p,').Replace('NetworkPresentationUi.InstallCostume(', 'InstallCostume(')
+    }
     'byte[] Send(PlayerController pc,byte slot,int character,byte[] buffer=null) {'
     'byte clipIdx=0,frameIdx=0,flags=0;tk2dBaseSprite ps=pc.sprite;'
     Slice $heart 'localPoseOverrideKind = OverrideAnimNone;' '                    try'
