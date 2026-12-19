@@ -35,32 +35,155 @@ function Get-T3Owner([string]$Unit, [string]$Owner) {
     }
     $spaces = $t3Trees[$Unit].Members
     if (!$Owner) { return $spaces }
-    $spaces.Members | Where-Object { $_.Identifier.ValueText -ceq $Owner }
+    foreach ($space in $spaces) {
+        if (!$space.PSObject.Properties['Members']) { continue }
+        foreach ($type in $space.Members) {
+            if ($type.PSObject.Properties['Identifier'] -and $type.Identifier.ValueText -ceq $Owner) { $type }
+        }
+    }
+}
+
+# These shared manifests predate the service extraction, and ask explicitly for
+# the old plugin slots. Search only the exact relocated declarations/bridges in
+# the supplied source tree; an old plus a new match remains ambiguous.
+function Get-T3MigrationRoute([string]$Unit, [string]$Name, [string]$Owner) {
+    if ($Owner -cne 'EtgMultiplayerPlugin') { return }
+    if (($Unit -ceq 'ClientRecoveryGateCore' -and $Name -ceq 'ClientRecoveryGateCore') -or
+        ($Unit -ceq 'ClientRecoveryProgressCore' -and $Name -ceq 'ClientRecoveryProgressCore') -or
+        ($Unit -ceq 'WireSessionAdmissionIdentityCore' -and $Name -ceq 'WireSessionAdmissionIdentityCore') -or
+        ($Unit -ceq 'CoopRecoveryInteractionCore' -and $Name -ceq 'CoopRecoveryInteractionCore') -or
+        ($Unit -ceq 'IdentityAnnouncements' -and $Name -ceq 'IdentityAnnouncementCursor')) {
+        return @{ Unit=$Unit; Owner=''; MemberKind='Class' }
+    }
+    if ($Unit -ceq 'IdentityAnnouncements' -and $Name -ceq 'IdentityAnnouncementSequenceCore') {
+        return @{ Unit=$Unit; Owner='IdentityAnnouncementAdmission'; MemberKind='Class' }
+    }
+    if ($Unit -ceq 'MidRunJoin' -and $Name -ceq 'midRunJoinWarpIntent') {
+        return @{ Unit=$Unit; Owner='MidRunJoinFlow' }
+    }
+    $bridge = if ($Unit -ceq 'ClientRecoveryGateCore' -and
+                  $Name -cin 'clientRecoveryGate','clientRecoveryRequired','pendingClientJournal','clientRecoveryHandshake') {
+        'RecoveryCompletion'
+    } elseif ($Unit -ceq 'ClientRecoveryProgressCore' -and
+              $Name -cin 'clientRecoveryProgress','clientRecoveryApplied','clientRecoveryCompletedEpoch') {
+        'RecoveryState'
+    } elseif ($Unit -ceq 'Identity' -and
+              $Name -cin 'IdentityWireBits','MsgHello','HelloRequesterBoundBlankAck','ReadParticipantId',
+                      'AcceptWireSession','BindPeerOrigin','BuildSlotAssignment','ReleasePeerOrigin','HandleParticipantHello',
+                      'ParticipantForSlot','RecoveryIdentityMatches','wireAdmission','wireSessionId') {
+        'SessionAuthorityAccess'
+    } elseif ($Unit -ceq 'IdentityAnnouncements' -and
+              $Name -cin 'IdentityAnnouncementSize','identityAnnouncements','retiredIdentityBindings',
+                      'identityAnnouncementWire','identityAnnouncementSequenceCore','identityRosterCore',
+                      'ResetIdentityAnnouncements','EnsureIdentityAnnouncementNamespace','IsCompleteIdentityPacket',
+                      'RemoteIdentityAdmitted','RetireRemoteIdentity') {
+        'SessionAuthorityAccess'
+    } elseif ($Unit -ceq 'LobbyRemoval' -and $Name -ceq 'admissionAttemptId') {
+        'FoyerBossRush'
+    } elseif ($Unit -ceq 'CoopRecoveryInteractionCore' -and $Name -ceq 'coopRecoveryInteraction') {
+        'RecoveryCompletion'
+    } elseif ($Unit -ceq 'TeamEntry' -and $Name -ceq 'clientTeamEntryGranted') {
+        'CultistSelection'
+    } elseif ($Unit -ceq 'GunSoulWorldRecovery' -and $Name -cin 'GunSoulOnlineWorldReceiptCore','gunSoulOnlineReceipt') {
+        'GunSoulWorld'
+    } elseif ($Unit -ceq 'MidRunJoin' -and $Name -ceq 'midRunCatchUpState') {
+        'GhostEquipment'
+    } elseif ($Unit -ceq 'CurrencyBaseline' -and $Name -ceq 'OnIncomeRecoveryCancelled') {
+        'ShopStealable'
+    } elseif ($Unit -ceq 'HostCheckpointState' -and $Name -cin 'ReadRecoveryStatsRecord','WriteRecoveryStatsRecord') {
+        'DifficultyScaling'
+    }
+    if ($bridge) {
+        if ($Unit -ceq 'Identity' -and $Name -ceq 'BuildSlotAssignment') {
+            return @{ Unit=$bridge; Owner=$Owner; MemberKind='Method'; Arity=1 }
+        }
+        return @{ Unit=$bridge; Owner=$Owner }
+    }
+}
+
+# Opt-in routes consider only direct, nongeneric EtgMultiplayer classes, even
+# for the legacy side. The unlisted and explicitly owner-qualified lookup stays unchanged.
+function Get-T3MigrationOwners([string]$Unit, [string]$Owner) {
+    foreach ($node in (Get-T3Owner $Unit $Owner)) {
+        $space = $node
+        if ($Owner) {
+            if ($node -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or
+                $null -ne $node.TypeParameterList) { continue }
+            $space = $node.Parent
+        }
+        if ($space -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -and
+            $space.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax] -and
+            $space.Name.ToString() -ceq 'EtgMultiplayer') { $node }
+    }
+}
+
+function Get-T3SelectorOwners([string]$Unit, [string]$Owner, $Route) {
+    if (!$Route) { Get-T3Owner $Unit $Owner; return }
+    Get-T3MigrationOwners $Unit $Owner
+    if ($Route.Unit -ceq $Unit -and $Route.Owner -ceq $Owner) { return }
+    if ($Route.Unit -ceq $Unit -or $t3Leaves.ContainsKey("EtgMultiplayer$($Route.Unit).cs")) {
+        Get-T3MigrationOwners $Route.Unit $Route.Owner
+    }
 }
 
 # Select complete syntax nodes, including attributes and grouped fields. An
 # optional /arity distinguishes overloads (e.g. SubmitActiveProfile/7).
-function Get-T3Node($Owners, [string]$Id) {
-    $name, $arity = $Id.Split('/')
+function ConvertTo-T3Selector([string]$Id) {
+    $parts = [regex]::Match($Id, '\A(?<name>[\p{L}\p{Nl}_][\p{L}\p{Nl}\p{Nd}\p{Pc}\p{Mn}\p{Mc}_]*)(?:/(?<arity>[0-9]+))?\z')
+    $arity = 0
+    if (!$parts.Success -or ($parts.Groups['arity'].Success -and
+        ![int]::TryParse($parts.Groups['arity'].Value, [Globalization.NumberStyles]::None,
+                         [Globalization.CultureInfo]::InvariantCulture, [ref]$arity))) {
+        throw "Invalid member selector '$Id': expected name or name/arity (nonnegative Int32)"
+    }
+    [pscustomobject]@{ Id=$Id; Name=$parts.Groups['name'].Value; HasArity=$parts.Groups['arity'].Success; Arity=$arity }
+}
+function Select-T3Node($Owners, $Selector, [string]$Selection, [string]$MemberKind) {
+    $name = $Selector.Name
     $nodes = @(foreach ($type in $Owners) {
         foreach ($member in $type.Members) {
-            if ($member.Identifier.ValueText -cne $name -and
-                $member.Declaration.Variables.Identifier.ValueText -cnotcontains $name) { continue }
-            if (!$arity -or $member.ParameterList.Parameters.Count -eq [int]$arity) { $member }
+            $named = $member.PSObject.Properties['Identifier'] -and $member.Identifier.ValueText -ceq $name
+            $grouped = $member -is [Microsoft.CodeAnalysis.CSharp.Syntax.BaseFieldDeclarationSyntax] -and
+                @($member.Declaration.Variables | ForEach-Object { $_.Identifier.ValueText }) -ccontains $name
+            if (!$named -and !$grouped) { continue }
+            if ($MemberKind -ceq 'Class' -and
+                ($member -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or
+                 $null -ne $member.TypeParameterList)) { continue }
+            if ($MemberKind -ceq 'Method' -and
+                ($member -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or
+                 $null -ne $member.TypeParameterList)) { continue }
+            if (!$Selector.HasArity -or ($member.PSObject.Properties['ParameterList'] -and
+                $null -ne $member.ParameterList -and $member.ParameterList.Parameters.Count -eq $Selector.Arity)) { $member }
         }
     })
-    if ($nodes.Count -ne 1) { throw "Missing or ambiguous $($Owners.Identifier.ValueText).$Id (matches=$($nodes.Count))" }
+    if ($nodes.Count -ne 1) {
+        $label = if ($Selection) { "$Selection/$($Selector.Id)" } else { $Selector.Id }
+        throw "Missing or ambiguous $label (matches=$($nodes.Count))"
+    }
     $nodes[0]
 }
+function Get-T3Node($Owners, [string]$Id, [string]$Selection) {
+    Select-T3Node $Owners (ConvertTo-T3Selector $Id) $Selection
+}
 function Get-T3Member([string]$Unit, [string]$Id, [string]$Owner='EtgMultiplayerPlugin') {
-    Get-T3Node (Get-T3Owner $Unit $Owner) $Id
+    $selector = ConvertTo-T3Selector $Id
+    $route = Get-T3MigrationRoute $Unit $selector.Name $Owner
+    if ($route -and $route.ContainsKey('Arity')) {
+        if (!$selector.HasArity) {
+            $selector.HasArity = $true
+            $selector.Arity = $route.Arity
+        } elseif ($selector.Arity -ne $route.Arity) {
+            # Other explicit overloads stay in the original unit.
+            $route.Unit = $Unit
+        }
+    }
+    $memberKind = if ($route -and $route.ContainsKey('MemberKind')) { $route.MemberKind }
+    Select-T3Node (Get-T3SelectorOwners $Unit $Owner $route) $selector "$Unit/$Owner" $memberKind
 }
 function Get-T3Members([string]$Unit, [string]$Ids, [string]$Owner='EtgMultiplayerPlugin') {
-    $types = Get-T3Owner $Unit $Owner
-    $members = foreach ($id in $Ids.Trim() -split '\s+') { (Get-T3Node $types $id).ToString() }
+    $members = foreach ($id in $Ids.Trim() -split '\s+') { (Get-T3Member $Unit $id $Owner).ToString() }
     ($members -join [Environment]::NewLine) + [Environment]::NewLine
 }
-
 # The few intentional partial-method projections use a named method and unique
 # statement nodes, never comments, indentation or the next closing brace.
 function Get-T3Statement($Method, [string]$Anchor) {
