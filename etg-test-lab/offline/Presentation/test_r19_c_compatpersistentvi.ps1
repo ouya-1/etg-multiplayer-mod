@@ -20,22 +20,35 @@ function Unit($suffix) {
     Plain $path
     $path
 }
-function Slice($s, $a, $b) {
-    $i = $s.IndexOf($a, [StringComparison]::Ordinal)
-    if ($i -lt 0) { throw $a }
-    $j = $s.IndexOf($b, $i+$a.Length, [StringComparison]::Ordinal)
-    if ($j -lt 0) { throw $b }
-    $s.Substring($i, $j-$i)
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+function Project([string]$file,[string]$type,[string[]]$names) {
+    $syntax=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Unit $file))).GetRoot()
+    $owners=@($syntax.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and
+        $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -and
+        $_.Parent.Name.ToString() -ceq 'EtgMultiplayer' -and $_.Identifier.ValueText -ceq $type
+    })
+    if($owners.Count -ne 1 -or $owners[0].ContainsDiagnostics){throw "Invalid $file/$type"}
+    if(!$names){return $owners[0].ToString()}
+    $seen=@{}
+    $pieces=foreach($name in $names){
+        $hits=@($owners[0].Members|Where-Object {
+            ($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $name) -or
+            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Declaration.Variables.Identifier.ValueText -ccontains $name)
+        })
+        if($hits.Count -ne 1){throw "Ambiguous or missing $type.$name"}
+        if(!$seen.ContainsKey($hits[0].SpanStart)){$seen[$hits[0].SpanStart]=$true;$hits[0].ToString()}
+    }
+    $pieces -join [Environment]::NewLine
 }
-$protocol = [IO.File]::ReadAllText((Unit Protocol))
-$world = [IO.File]::ReadAllText((Unit World))
-$key = [IO.File]::ReadAllText((Unit BossChildrenWire))
-$units = foreach ($name in 'CompatPersistentVisual','CompatPersistentVisualUnity','BeholsterCharge','MimicIntro','CannonbalrogEyes','BeholsterChargeWire','ReplaySpriteMesh') { Unit $name }
+$units = foreach ($name in 'CompatPersistentVisual','CompatPersistentVisualUnity','MimicIntro','BeholsterChargeWire','ReplaySpriteMesh') { Unit $name }
 $code = @'
 using System;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
+using HarmonyLib;
 using W = EtgMultiplayer.CompatPersistentVisualWire;
 using C = EtgMultiplayer.BeholsterChargeWire;
 namespace HarmonyLib {
@@ -178,6 +191,7 @@ public partial class EtgMultiplayerPlugin {
     void RelayWrappedPoseForOrigin(byte[] data,ushort floor,Peer p){relays++;}
     void SendWorldPacket(byte[] data,PeerHandle target){last=data;sends++;}
 __WORLD__
+__CHARGE__
     EtgMultiplayerPlugin sink;
     byte[] last;
     bool nested,fail;
@@ -586,10 +600,23 @@ __WORLD__
     }
 }}
 '@
-$code = $code.Replace('__WORLD__',(Slice $world 'private readonly uint[] compatVisualBindings' 'private void HandleClientWorldPacket('))
-$code = $code.Replace('__KEY__',(Slice $key 'public static uint Key(' 'public static bool IsNewer('))
-$code += [char]10 + (Slice $protocol 'namespace EtgMultiplayer' 'public struct WireSessionKey')
-$code += (Slice $protocol 'public struct WireEnvelope' 'public sealed class RemotePoseGate') + '}'
+# Project explicit declarations, not everything up to the next unrelated method/comment.
+$charge = Project BeholsterCharge EtgMultiplayerPlugin @(
+    'ChargeSource','ChargeOwner','ChargeTemplate','ChargeView','chargeOwners','chargeViews','chargeCandidates','chargeIds',
+    'chargeReplay','ChargeSamples','chargeSamples','chargeFrame','chargeSendBuffers','chargeSendDepth','chargeSequence','chargeTimer',
+    'chargeErrors','chargeResourceErrors','InstallBeholsterChargeHooks','BeholsterChargePostfix','ChargeObservationFailed','NextChargeSourceId',
+    'SampleBeholsterCharge','HandleBeholsterCharge','AddChargeCollection','TrackMimicIntroOwner','ObserveMimicIntro','RegisterChargeCandidate',
+    'ChargeCandidateOwner','TrackChargeCandidates','GetChargeTemplate','ChargeCreatesCollider','DrawBeholsterCharge','DestroyChargeSprite',
+    'HideChargeView','DestroyChargeView','TickBeholsterCharge','DropBeholsterCharge','ClearBeholsterCharge')
+$eyes=Project CannonbalrogEyes EtgMultiplayerPlugin @('CannonbalrogEyeGuid','CannonbalrogEyePool','TrackCannonbalrogEyeOwner','InstallCannonbalrogEyeHooks','CannonbalrogEyePostfix')
+$world=Project World EtgMultiplayerPlugin @(
+    'compatVisualBindings','retiredVisualSlots','MsgCompatPersistentVisual','PersistentVisualUnityContext','compatPersistentVisualUnity',
+    'compatPersistentVisualController','EnsureCompatPersistentVisualController','PublishCompatPersistentVisualAttach','PublishCompatPersistentVisualDetach',
+    'HandleCompatPersistentVisualUplink','ReceiveCompatPersistentVisual','ReplayCompatPersistentVisualsTo','TickCompatPersistentVisuals',
+    'ClearCompatPersistentVisualSlot','ClearCompatPersistentVisuals','AcceptCompatVisualOrigin','SetCompatVisualOrigin','RelayCompatVisual')
+$code=$code.Replace('__CHARGE__',($charge+[char]10+$eyes)).Replace('__WORLD__',$world).Replace('__KEY__',(Project BossChildrenWire BossChildrenWire @('Key')))
+$code += [Environment]::NewLine + 'namespace EtgMultiplayer {' +
+    ((@('WireProtocol','WireEnvelope','ShotRecordLayout','EnvelopeCodec') | ForEach-Object { Project Protocol $_ }) -join [Environment]::NewLine) + '}'
 $dir = Join-Path $env:TEMP ('.r19c-'+[guid]::NewGuid().ToString('N'))
 $cs = Join-Path $dir 'Fixture.cs'
 $dll = Join-Path $dir 'Fixture.dll'
