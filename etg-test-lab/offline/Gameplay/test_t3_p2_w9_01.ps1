@@ -53,9 +53,15 @@ public static class W901Audit {
                 Need(type==Plugin && f==Combat && n!="statsTimer" && Flat(p)=="privateuint"+n+"{get{returncombatProgress."+(n=="nextHitSequence"?"HitSequence":"StatsRevision")+";}}" && facades.Add(n),"writable/unbound facade: "+f+":"+n);
                 Parts.Add(p.ToString());
             }
+            if(type=="RecoveryCommitPort" && c.Parent is TypeDeclarationSyntax && ((TypeDeclarationSyntax)c.Parent).Identifier.ValueText==Plugin)
+                foreach(var m in c.Members.OfType<MethodDeclarationSyntax>().Where(m=>m.Identifier.ValueText=="InstallProgress"))
+                    methods.Add("journal.InstallProgress",m);
+            if(type=="RecoveryCommitCoordinator" && c.Parent is NamespaceDeclarationSyntax && ((NamespaceDeclarationSyntax)c.Parent).Name.ToString()=="EtgMultiplayer")
+                foreach(var m in c.Members.OfType<MethodDeclarationSyntax>().Where(m=>m.Identifier.ValueText=="Restore" || m.Identifier.ValueText=="Publish"))
+                    methods.Add("journal."+m.Identifier.ValueText,m);
             if(type==Plugin)foreach(var m in c.Members.OfType<MethodDeclarationSyntax>()){
                 var n=m.Identifier.ValueText;
-                if(new[]{"GetRunStats","TickCombat","ResetCombatSession","PublishClientJournalInstallation","PublishClientRecoveryCompletion","BeginHostContinuation","QueueEnemyHit","AcceptPlayerVitals","CommitCoopRevival"}.Contains(n))methods.Add(n,m);
+                if(new[]{"GetRunStats","TickCombat","ResetCombatSession","PublishClientRecoveryCompletion","BeginHostContinuation","QueueEnemyHit","AcceptPlayerVitals","CommitCoopRevival"}.Contains(n))methods.Add(n,m);
             }
         }
         foreach(var id in root.DescendantNodes().OfType<IdentifierNameSyntax>()){
@@ -80,6 +86,52 @@ public static class W901Audit {
             }
         throw new Exception("production block/order: "+n);
     }
+    static readonly string[] progressCalls={
+        "plugin.pickupGrantAndIdentity.RestoreDropId(restore.snapshot.nextDrop);",
+        "plugin.combatProgress.RestorePublishedHitSequence(restore.snapshot.hitSequence);",
+        "plugin.localVitalsCheckpoint.InstallCheckpointSnapshot(restore.vitals);"};
+    const string publishEdge="Restore must publish the installed receipt";
+    const string sharedProgress="same/cross-floor progress and order: drop, hit, vitals";
+    static int DirectIndex(BlockSyntax block,params string[] seq){
+        if(block!=null)for(int i=0;i+seq.Length<=block.Statements.Count;i++)
+            if(block.Statements.Skip(i).Take(seq.Length).Select(Flat).SequenceEqual(seq))return i;
+        return -1;
+    }
+    // Statements nested under a floor condition are not on the shared path. An
+    // early return/goto above an otherwise top-level group can bypass it too.
+    static void SharedSequence(BlockSyntax body,string label,params string[] calls){
+        int i=DirectIndex(body,calls);
+        Need(i>=0 && !body.Statements.Take(i).SelectMany(s=>s.DescendantNodesAndSelf())
+            .Any(s=>s is ReturnStatementSyntax || s is GotoStatementSyntax || s is ThrowStatementSyntax),label);
+    }
+    static void JournalRoute(MethodDeclarationSyntax restore,MethodDeclarationSyntax publish,MethodDeclarationSyntax progress){
+        Need(restore.Body.Statements.OfType<TryStatementSyntax>().Any(t=>DirectIndex(t.Block,
+            "InstallNative(host,restore,appliedInventory);","Publish(host,restore);")>=0),publishEdge);
+        SharedSequence(publish.Body,"Publish must install journal progress on both floors",
+            "host.InstallRecords(restore);","InstallRecoveryWallet(restore.wallet,restore.walletAfter);","host.InstallProgress(restore);");
+        SharedSequence(progress.Body,sharedProgress,progressCalls);
+    }
+    static void Reject(Action test,string expected){
+        try{test();}catch(Exception ex){if(ex.Message!=expected)throw;return;}
+        throw new Exception("undetected journal mutant: "+expected);
+    }
+    public static int JournalNegatives(){
+        var r=methods["journal.Restore"];var p=methods["journal.Publish"];var g=methods["journal.InstallProgress"];
+        // Mutate the scanned production syntax in memory; each mutant runs the same positive gate.
+        var call=r.Body.Statements.OfType<TryStatementSyntax>().SelectMany(t=>t.Block.Statements).Single(s=>Flat(s)=="Publish(host,restore);");
+        var cut=r.RemoveNode(call,SyntaxRemoveOptions.KeepNoTrivia);
+        Reject(delegate{JournalRoute(cut,p,g);},publishEdge);
+        var seq=g.Body.Statements.ToList();int at=DirectIndex(g.Body,progressCalls);
+        var steps=seq.GetRange(at,progressCalls.Length);
+        seq.RemoveRange(at,steps.Count);
+        seq.Insert(at,SyntaxFactory.IfStatement(SyntaxFactory.ParseExpression("restore.snapshot.floor != restore.floor"),SyntaxFactory.Block(steps)));
+        var crossOnly=g.WithBody(g.Body.WithStatements(SyntaxFactory.List(seq)));
+        Reject(delegate{JournalRoute(r,p,crossOnly);},sharedProgress);
+        seq.RemoveAt(at);seq.InsertRange(at,new[]{steps[1],steps[0],steps[2]});
+        var swapped=g.WithBody(g.Body.WithStatements(SyntaxFactory.List(seq)));
+        Reject(delegate{JournalRoute(r,p,swapped);},sharedProgress);
+        return 3;
+    }
     public static void Finish(){
         Need(fields.Count==3 && facades.Count==2 && cores==1 && owners==1,"missing storage/facade");
         Block("CommitCoopRevival","reviveRecord.revives++;","reviveRecord.revision++;","combatProgress.RecordRevival();");
@@ -88,7 +140,7 @@ public static class W901Audit {
         Block("RecordRevival","RecordStatsChange();","ScheduleImmediateSnapshot();");
         Block("ResetSessionCounters","nextHitSequence=0;","statsRevision=0;");
         Block("QueueEnemyHit","uintsequence=combatProgress.AllocateHit(pendingEnemyHits);","PendingEnemyHitpending=ReserveHit(sequence,held);");
-        Block("PublishClientJournalInstallation","pickupGrantAndIdentity.RestoreDropId(restore.snapshot.nextDrop);","combatProgress.RestorePublishedHitSequence(restore.snapshot.hitSequence);","localVitalsCheckpoint.InstallCheckpointSnapshot(restore.vitals);");
+        JournalRoute(methods["journal.Restore"],methods["journal.Publish"],methods["journal.InstallProgress"]);
         Block("PublishClientRecoveryCompletion","RequireClientRecoveryCompletion(completion);","combatProgress.RestorePublishedHitSequence(completion.nextHit);","pickupGrantAndIdentity.RestoreDropId(completion.nextDrop);");
         Block("BeginHostContinuation","localVitalsCheckpoint.BeginHostContinuation();","combatProgress.BeginHostContinuation();");
     }
@@ -96,6 +148,7 @@ public static class W901Audit {
 '@
 foreach($f in $files){ [W901Audit]::Scan([IO.Path]::GetRelativePath($src,$f.FullName).Replace('\','/'),[IO.File]::ReadAllText($f.FullName)) }
 [W901Audit]::Finish()
+$journalNegative=[W901Audit]::JournalNegatives()
 $negative=0
 foreach($case in @(@('x.nextHitSequence=7;','external write:'),@('++(x.statsRevision);','external write:'),@('x.statsTimer-=1f;','external write:'),@('F(out x.statsTimer);','ref/out:'),@('F(ref (x.statsRevision));','ref/out:'))){
     try {[W901Audit]::Scan('negative.cs',('class Rogue {void M(){'+$case[0]+'}}'))}
@@ -177,4 +230,4 @@ public static int Run(){
 $model=$model.Replace('__CORE__',[W901Audit]::CoreText).Replace('__PARTS__',$parts).Replace('__GET__',$get).Replace('__TICK__',$tick).Replace('__RESET__',$reset)
 Add-Type -TypeDefinition $model -CompilerOptions '/langversion:5','/checked+','/nowarn:0649'
 $checks=[W901Model]::Run()
-Write-Host "PASS T3-P2-W9-01 srcFiles=$($files.Count) privateFields=3 ownerInstancesPerPlugin=1 getterFacades=2 externalWrites=0 refOut=0 mutableReturns=0 negatives=$negative/5 runtimeChecks=$checks CSharp=5 inMemory=true"
+Write-Host "PASS T3-P2-W9-01 srcFiles=$($files.Count) privateFields=3 ownerInstancesPerPlugin=1 getterFacades=2 externalWrites=0 refOut=0 mutableReturns=0 negatives=$negative/5 journalNegatives=$journalNegative/3(deletedPublish,crossFloorOnly,swappedDropHit) runtimeChecks=$checks CSharp=5 inMemory=true"
