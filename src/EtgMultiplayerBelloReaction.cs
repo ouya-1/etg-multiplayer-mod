@@ -432,8 +432,12 @@ namespace EtgMultiplayer
                     animator.SetFrame(animationFrame, false);
                 }
             }
-            foreach (PlayerController player in GameManager.Instance.AllPlayers)
-                if (player != null) player.ForceRefreshInteractable = true;
+            // 同一状态下的动画同步不应反复触发 OnExitRange / OnEnteredRange，重播价签动画。
+            if (state != frame.State)
+            {
+                foreach (PlayerController player in GameManager.Instance.AllPlayers)
+                    if (player != null) player.ForceRefreshInteractable = true;
+            }
         }
 
         private static bool BelloTargetRigidbodyPrefix(BehaviorSpeculator __instance, ref SpeculativeRigidbody __result)
