@@ -69,13 +69,14 @@ public static class AudioPostAudit2677
                 "originless native posts cannot change the scope");
     }
 
-    public static string Project(string src, out string report)
+    public static string Project(string src, out string report, out string transport)
     {
         var files = Directory.GetFiles(src, "*.cs", SearchOption.AllDirectories);
         var names = new HashSet<string>(Producers);
-        names.UnionWith(new[] { "ClearAuthoredAudioUplinkSend", "EnsureAuthoredAudioUplinkScope", "AuthoredAudioValidateGunTenures" });
+        names.UnionWith(new[] { "ClearAuthoredAudioUplinkSend", "EnsureAuthoredAudioUplinkScope", "AuthoredAudioValidateGunTenures", "TryFlushAuthoredAudioPacket" });
         var methods = new Dictionary<string, MethodDeclarationSyntax>();
         var gates = new List<string>();
+        StructDeclarationSyntax port = null;
         ClassDeclarationSyntax core = null;
         FieldDeclarationSyntax holder = null;
         foreach (string file in files)
@@ -84,6 +85,8 @@ public static class AudioPostAudit2677
             var error = root.GetDiagnostics().FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error);
             if (error != null) throw new InvalidOperationException(error.ToString());
             var local = root.DescendantNodes().OfType<ClassDeclarationSyntax>().SingleOrDefault(c => c.Identifier.ValueText == Core);
+            var portHere = root.DescendantNodes().OfType<StructDeclarationSyntax>().SingleOrDefault(s => s.Identifier.ValueText == "AuthoredAudioTransportPort");
+            if (portHere != null) { Check(port == null, "one transport port"); port = portHere; }
             string bad = Violation(root, local);
             if (bad != null) throw new InvalidOperationException(bad);
             if (local != null)
@@ -102,10 +105,13 @@ public static class AudioPostAudit2677
             {
                 // A port forwards this call to the real plugin; inspect the implementation, not the forwarding method.
                 if (m.Identifier.ValueText == "AuthoredAudioValidateGunTenures" && ((TypeDeclarationSyntax)m.Parent).Identifier.ValueText != "EtgMultiplayerPlugin") continue;
-                methods.Add(m.Identifier.ValueText, m);
+                string owner = ((TypeDeclarationSyntax)m.Parent).Identifier.ValueText;
+                methods.Add((owner == "AuthoredAudioTransport" ? "transport:" : "") + m.Identifier.ValueText, m);
             }
             foreach (var a in root.DescendantNodes().OfType<MemberAccessExpressionSyntax>().Where(a =>
-                a.Name.Identifier.ValueText == "HasPostsInFlight" && a.Expression.GetLastToken().ValueText == Holder))
+                a.Name.Identifier.ValueText == "HasPostsInFlight"
+                && a.Ancestors().OfType<MethodDeclarationSyntax>().Any()
+                && (a.Expression.GetLastToken().ValueText == Holder || Flat(a.Expression) == "port")))
                 gates.Add((a.Parent.IsKind(SyntaxKind.LogicalNotExpression) ? "!" : "") + a.Ancestors().OfType<MethodDeclarationSyntax>().First().Identifier.ValueText);
         }
         Check(core != null && holder != null && holder.Parent == core.Parent, "missing core/holder on plugin");
@@ -125,30 +131,57 @@ public static class AudioPostAudit2677
         }
         report = "src=" + files.Length + " fields=3 externalWrites=0 ref/out=0 mutableEscapes=0 producers=" + Producers.Length
             + " finallyPairs=4 depthGates=" + gates.Count + " negatives=" + badStatements.Length;
-        return string.Join("\n", new SyntaxNode[] { core, holder, methods["ClearAuthoredAudioUplinkSend"], methods["EnsureAuthoredAudioUplinkScope"] }.Select(n => n.ToString()));
+        string[] properties = { "HasPostsInFlight", "IsCurrent", "IsClient", "sessionStarted", "sessionEpoch", "myFloor",
+            "wireSessionId", "localOriginBinding", "manualPeer", "authoredAudioTransportState", "authoredAudioUplinkSender",
+            "authoredAudioUplinkTracked", "ProtocolRevision", "authoredAudioSackEnabled" };
+        string[] forwarding = { "BindUplink", "ClearUplinkBinding", "MatchesUplinkBinding", "AuthoredAudioPluginLocalSlot", "TrySendWorldPacketToPeer" };
+        var portMembers = port.Members.Where(n => n is ConstructorDeclarationSyntax || n is FieldDeclarationSyntax
+            || (n is PropertyDeclarationSyntax && properties.Contains(((PropertyDeclarationSyntax)n).Identifier.ValueText))
+            || (n is MethodDeclarationSyntax && forwarding.Contains(((MethodDeclarationSyntax)n).Identifier.ValueText)));
+        transport = string.Join("\n", new[] { "ClearAuthoredAudioUplinkSend", "EnsureAuthoredAudioUplinkScope", "TryFlushAuthoredAudioPacket" }
+            .Select(k => methods["transport:" + k].ToString()));
+        return string.Join("\n", new SyntaxNode[] { core, holder, methods["ClearAuthoredAudioUplinkSend"], methods["EnsureAuthoredAudioUplinkScope"] }.Select(n => n.ToString()))
+            + "\ninternal struct AuthoredAudioTransportPort {\n" + string.Join("\n", portMembers.Select(n => n.ToString())) + "\n}";
     }
 }
 '@
 $report = ''
-$members = [AudioPostAudit2677]::Project($src, [ref]$report)
+$transport = ''
+$members = [AudioPostAudit2677]::Project($src, [ref]$report, [ref]$transport)
 $fixture = @'
 using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.Reflection;
 
-public class AudioPostFixture2677
+using TransportPort = EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioTransportPort;
+
+namespace EtgMultiplayer {
+internal struct PeerHandle { }
+internal enum SendResult { Sent, Failed, BufferConsumed }
+internal class AuthoredAudioDeliverySender {
+    public AuthoredAudioDeliverySender(ulong stream, byte revision, bool sack) {}
+    internal bool accepted;
+    internal int completions;
+    internal bool TryBeginSend(float now, out ulong sequence, out byte[] packet) { sequence = 1; packet = new byte[1]; return true; }
+    internal void Sent(ulong sequence, float now, bool sent) { accepted = sent; completions++; }
+}
+internal class AuthoredAudioTransport { /* transport members */ }
+
+public class EtgMultiplayerPlugin
 {
     /* real members */
 
     // Transport dependencies only. Epoch/floor setters observe the real binding at either
     // side of the real scope write, so a reordered clear/rebind is visible even when its final values match.
-    class Transport
+    internal class AuthoredAudioTransportState
     {
+        internal readonly AuthoredAudioTransport Transport = new AuthoredAudioTransport();
         public bool authoredAudioUplinkScopeSet;
         public ulong authoredAudioNextStream;
         public Guid authoredAudioUplinkWire;
-        public int authoredAudioUplinkHost, authoredAudioUplinkSlot;
+        public PeerHandle authoredAudioUplinkHost;
+        public int authoredAudioUplinkSlot;
         public readonly Queue<object> authoredAudioUplinkLifecycle = new Queue<object>();
         uint epoch;
         int floor;
@@ -156,14 +189,21 @@ public class AudioPostFixture2677
         public uint authoredAudioUplinkEpoch { get { return epoch; } set { OnWrite("epoch"); epoch = value; } }
         public int authoredAudioUplinkFloor { get { return floor; } set { OnWrite("floor"); floor = value; } }
     }
-    class AuthoredAudioDeliverySender { public AuthoredAudioDeliverySender(ulong stream, byte revision, bool sack) {} }
+    internal class AuthoredAudioUplinkTracked {}
+    SendResult sendResult = SendResult.Sent;
+    bool throwOnSend;
+    SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle peer) {
+        if (throwOnSend) throw new ApplicationException("transport");
+        return sendResult;
+    }
     AuthoredAudioDeliverySender authoredAudioUplinkSender;
-    readonly Transport authoredAudioTransportState = new Transport();
-    readonly Dictionary<object, object> authoredAudioUplinkTracked = new Dictionary<object, object>();
-    static AudioPostFixture2677 Instance;
+    readonly AuthoredAudioTransportState authoredAudioTransportState = new AuthoredAudioTransportState();
+    readonly Dictionary<object, AuthoredAudioUplinkTracked> authoredAudioUplinkTracked = new Dictionary<object, AuthoredAudioUplinkTracked>();
+    static EtgMultiplayerPlugin Instance;
     static int AuthoredAudioPluginLocalSlot() { return 1; }
     bool IsClient = true, sessionStarted = true, authoredAudioSackEnabled = true;
-    int myFloor = 3, manualPeer = 7;
+    int myFloor = 3;
+    PeerHandle manualPeer = new PeerHandle();
     uint sessionEpoch = 5, localOriginBinding = 17;
     Guid wireSessionId = Guid.NewGuid();
     const byte ProtocolRevision = 255;
@@ -190,8 +230,8 @@ public class AudioPostFixture2677
         Check(type.GetProperties(All).All(p => !p.CanWrite) && type.GetMethods(All).All(m => !m.IsStatic
             && scalars.Contains(m.ReturnType) && m.GetParameters().All(p => scalars.Contains(p.ParameterType))), "no setter, mutable result or ref/out escape");
 
-        var a = new AudioPostFixture2677();
-        var b = new AudioPostFixture2677();
+        var a = new EtgMultiplayerPlugin();
+        var b = new EtgMultiplayerPlugin();
         var c = a.authoredAudioPostScope;
         var other = b.authoredAudioPostScope;
         Empty(c); Empty(other);
@@ -224,7 +264,18 @@ public class AudioPostFixture2677
         {
             Check(a.EnsureAuthoredAudioUplinkScope() && c.MatchesUplinkBinding(17) && string.Join(",", writes) == "epoch:0,floor:17", "open binds current origin in order");
             var sender = a.authoredAudioUplinkSender;
-            a.authoredAudioUplinkTracked.Add(1, 2); a.authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(3);
+            var port = new AuthoredAudioTransportPort(a);
+            Check(port.HasPostsInFlight && !new AuthoredAudioTransportPort(b).HasPostsInFlight, "port reads its owner's depth");
+            foreach (SendResult r in new[] { SendResult.Sent, SendResult.Failed, SendResult.BufferConsumed }) {
+                a.sendResult = r;
+                Check(a.authoredAudioTransportState.Transport.TryFlushAuthoredAudioPacket(port, sender, a.manualPeer, 1)
+                    && sender.accepted == (r == SendResult.Sent), "flush reports only an accepted send");
+            }
+            a.throwOnSend = true;
+            try { a.authoredAudioTransportState.Transport.TryFlushAuthoredAudioPacket(port, sender, a.manualPeer, 1); throw new Exception("missing send exception"); }
+            catch (ApplicationException) { Check(sender.completions == 4 && !sender.accepted, "send exception finalizes as unsuccessful"); }
+            a.throwOnSend = false;
+            a.authoredAudioUplinkTracked.Add(1, new AuthoredAudioUplinkTracked()); a.authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(3);
             writes.Clear();
             Check(a.EnsureAuthoredAudioUplinkScope() && object.ReferenceEquals(sender, a.authoredAudioUplinkSender)
                 && a.authoredAudioUplinkTracked.Count == 1 && string.Join(",", writes) == "epoch:17,floor:17", "stable origin preserves retries");
@@ -254,7 +305,8 @@ public class AudioPostFixture2677
         return checks;
     }
 }
+}
 '@
-Add-Type -CompilerOptions '/langversion:5' -TypeDefinition ($fixture.Replace('/* real members */', $members))
-$checks = [AudioPostFixture2677]::Run()
+Add-Type -CompilerOptions '/langversion:5' -TypeDefinition ($fixture.Replace('/* real members */', $members).Replace('/* transport members */', $transport))
+$checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 "PASS #2677 $report C#5_runtime_checks=$checks"

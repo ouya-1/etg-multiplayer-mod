@@ -222,8 +222,9 @@ Reject {Check-Migration $before.Sources (Scanner $src.Sources.Replace('pedestal.
 Reject {Check-Migration $before.Sources (Scanner $src.Sources.Replace('if (!pickupHighlightSeenIds.Add(candidate.instanceId)) continue;', 'pickupHighlightSeenIds.Add(candidate.instanceId);')) 'Sources'} 'Q2 scan'
 Reject {Check-Migration $before.Highlight (Plugin $src.Highlight.Replace('return PickupShareRoomMatch(playerRoom, pickupRoom);','return true;')) 'Highlight'} 'Q2 scan'
 # Project the real scan driver, dedupe, sort, log and harness reflection reader.
-$readers=foreach($file in 'DropInfoVisualHarness','RealPlayPickupSweep'){
-    $idx=New-TestInputIndex -SourceFiles @((Join-Path $PSScriptRoot $(switch -Exact ($file) { 'DropInfoVisualHarness' {'../Infrastructure/DropInfoVisualHarness.cs';break} 'RealPlayPickupSweep' {'../World/RealPlayPickupSweep.cs';break} default {"$file.cs"} })))
+$readers=foreach($reader in '../../support/restored-companions/DropInfoVisualHarness.cs','../../probes/RealPlayPickupSweep.cs'){
+    $file=[IO.Path]::GetFileNameWithoutExtension($reader)
+    $idx=New-TestInputIndex -SourceFiles @((Join-Path $PSScriptRoot $reader))
     $root=$idx.Compilation.SyntaxTrees[0].GetRoot()
     $t=$root.ToString()
     $n=if($file -eq 'DropInfoVisualHarness'){6}else{7}

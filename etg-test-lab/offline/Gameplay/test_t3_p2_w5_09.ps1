@@ -79,13 +79,15 @@ $poof = 'EtgMultiplayerPlayerItemPoof.cs'
 $tele = 'EtgMultiplayerTeleporterPrototype.cs'
 $wire = 'EtgMultiplayerPlayerItemPoofWire.cs'
 $session = 'EtgMultiplayerSession.cs'
+$protocol = 'EtgMultiplayerProtocol.cs'
+$transport = 'EtgMultiplayerTransport.cs'
 $units = @{}
 foreach ($f in $files) {
     $role = if ($f.Name -ceq $poof) { 1 } elseif ($f.Name -ceq $tele) { 2 } else { 0 }
     $tree = [W509Audit]::Scan([IO.File]::ReadAllText($f.FullName), $f.FullName, $role)
-    if ($f.Name -cin @($poof,$tele,$wire,$session)) { $units[$f.Name] = $tree }
+    if ($f.Name -cin @($poof,$tele,$wire,$session,$protocol,$transport)) { $units[$f.Name] = $tree }
 }
-if ($units.Count -ne 4) { throw 'Missing product inputs' }
+if ($units.Count -ne 6) { throw 'Missing product inputs' }
 $bad = [ordered]@{
     'void F(){playerItemPoofCaptured = 0;}' = 'External storage:'
     'void F(){p.playerItemPoofCaptured += 2;}' = 'External storage:'
@@ -123,27 +125,36 @@ function Member($owner, $name) {
 function QueueResetSlice($owner, $name) {
     # Run the real queue accounting and clear in their real order; the other subsystems are not projected.
     $parts = @((Member $owner $name).Body.Statements | Where-Object {
-        @($_.DescendantTokens() | Where-Object ValueText -ceq 'playerItemPoofQueue').Count -gt 0
+        $_.ToString() -ceq 'DiscardDisconnectedPlayerItemPoofs();'
     })
-    if ($parts.Count -ne 2) { throw "Missing queue reset statements: $name" }
+    if ($parts.Count -ne 1) { throw "Missing queue reset statements: $name" }
     $parts -join $nl
 }
 $p = OwnedType $poof EtgMultiplayerPlugin
 $x = OwnedType $tele EtgMultiplayerPlugin
 $w = OwnedType $wire PlayerItemPoofWire
 $s = OwnedType $session EtgMultiplayerPlugin
-$production = @('ItemPoofCaptureCounterCore','itemPoofCaptureCounter','PlayerItemPoofQueueLimit','playerItemPoofQueue','playerItemPoofDisplayState','playerItemPoofSendNotConnected','CapturePlayerItemPoof' | ForEach-Object { (Member $p $_).ToString() }) -join $nl
-$display = (Member (Member $p 'PlayerItemPoofDisplayState') 'playerItemPoofUnidentified').ToString()
+$production = @('ItemPoofCaptureCounterCore','itemPoofCaptureCounter','PlayerItemPoofQueueLimit','playerItemPoofQueue','playerItemPoofDisplayState','PlayerItemPoofDisconnectedCountCore','playerItemPoofDisconnects','DiscardDisconnectedPlayerItemPoofs','CapturePlayerItemPoof','LocalPlayerItemPoofSlot' | ForEach-Object { (Member $p $_).ToString() }) -join $nl
+$display = @('playerItemPoofUnidentified','playerItemPoofSendFailed' | ForEach-Object { (Member (Member $p 'PlayerItemPoofDisplayState') $_).ToString() }) -join $nl
 $teleporter = (Member $x 'TeleporterInstantiateTelefrag').ToString()
-$validation = @('NameMax','Record','Finite','IsNameChar','ValidRecord' | ForEach-Object { (Member $w $_).ToString() }) -join $nl
+$wireClass = $w.ToString()
+$proto = OwnedType $protocol WireProtocol
+$constants = @('Revision','DatagramBudget','EnvelopeSize','MaxInnerPayload','Magic' | ForEach-Object { (Member $proto $_).ToString() }) -join $nl
+$sendEnum = @($units[$transport].DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.EnumDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'SendResult' })
+if ($sendEnum.Count -ne 1) { throw 'Missing or ambiguous send results' }
+# The held remote relay is a different queue. Run every statement of the local send path unchanged.
+$statements = @((Member $p 'TickPlayerItemPoof').Body.Statements)
+if ($statements[0] -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.WhileStatementSyntax] -or $statements[0].Condition.ToString() -cne 'heldPlayerItemPoofs.Count > 0') { throw 'Unknown local send boundary' }
+$sendBody = ($statements | Select-Object -Skip 1) -join $nl
 $poseReset = QueueResetSlice $s ResetRemotePoseState
 $peerClear = QueueResetSlice $s ClearRemotePlayers
 
-# Only Unity, item identification, logging and a faultable Queue stand-in are substituted.
-# The actual capture bodies, original queue field, record validation, counter and reset slices are compiled verbatim.
+# Substitute Unity, identification, mapping and transport boundaries; inject enqueue failures in the queue.
+# Capture, wire, local send, counters and both session cleanup call sites use production statements.
 $fixture = @"
 using System;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using UnityEngine;
 namespace UnityEngine {
     public struct Vector3 { public float x,y,z; public Vector3(float a,float b,float c){x=a;y=b;z=c;} }
@@ -160,7 +171,9 @@ namespace EtgMultiplayer {
     public class GameActor {}
     public class PlayerController : GameActor { public int id = 640; public string field = "BlinkpoofVfx"; }
     public class TeleporterPrototypeItem { public int PickupObjectId = 573; }
-    public static class PlayerItemPoofWire { $validation }
+    $wireClass
+    public static class WireProtocol { $constants }
+    $($sendEnum[0].ToString())
     sealed class EnqueueFault : Exception {}
     sealed class Queue<T> : System.Collections.Generic.Queue<T> {
         internal bool FailNext;
@@ -176,6 +189,16 @@ namespace EtgMultiplayer {
             id = p.id; field = p.field; return id > 0;
         }
         void PlayerItemPoofLog(string text) {}
+        sealed class PickupMap { internal int ToWirePickupId(int id) { return id; } }
+        readonly PickupMap pickupWireMap = new PickupMap();
+        byte ProtocolRevision { get { return WireProtocol.Revision; } }
+        int mySlot = 1, manualPeer = 1, sendCalls; uint sessionEpoch = 1;
+        Guid wireSessionId = Guid.NewGuid();
+        bool HasManualPeer = true;
+        SendResult sendResult;
+        SendResult TrySendWorldPacketToPeer(byte[] packet, int peer) { sendCalls++; return sendResult; }
+        bool BroadcastWorldPacket(byte[] packet) { return false; }
+        void SendLocalPoofs() { $sendBody }
         private sealed class PlayerItemPoofDisplayState { $display }
         $production
         $teleporter
@@ -186,6 +209,7 @@ namespace EtgMultiplayer {
         const BindingFlags members = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
         static readonly FieldInfo seq = typeof(ItemPoofCaptureCounterCore).GetField("playerItemPoofNextSeq", members);
         static readonly FieldInfo total = typeof(ItemPoofCaptureCounterCore).GetField("playerItemPoofCaptured", members);
+        static readonly FieldInfo disconnected = typeof(PlayerItemPoofDisconnectedCountCore).GetField("playerItemPoofSendNotConnected", members);
         static int checks;
         static void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }
         void State(uint n, long captures, int queued, string label) {
@@ -243,15 +267,33 @@ namespace EtgMultiplayer {
             Check(a.playerItemPoofQueue.ToArray()[2].eventSeq == 6, "neither rejected sequence reused");
 
             a.PoseResetPoofs(); a.State(6,3,0,"epoch queue clear preserves both values");
-            Check(a.playerItemPoofSendNotConnected == 3, "epoch accounts before clear");
+            Check((long)disconnected.GetValue(a.playerItemPoofDisconnects) == 3, "epoch accounts before clear");
             a.sessionStarted = false; TeleporterInstantiateTelefrag(prefab,pos,rot,item); a.State(6,3,0,"between sessions");
             a.sessionStarted = true; TeleporterInstantiateTelefrag(prefab,pos,rot,item); a.State(7,4,1,"next session continues");
             a.PeerClearPoofs(); a.State(7,4,0,"peer clear preserves both values");
-            Check(a.playerItemPoofSendNotConnected == 4, "peer clear accounts before clear");
+            Check((long)disconnected.GetValue(a.playerItemPoofDisconnects) == 4, "peer clear accounts before clear");
             b.State(0,0,0,"other instance untouched"); Instance = b; b.sessionStarted = b.hosting = true;
             TeleporterInstantiateTelefrag(prefab,pos,rot,item); b.CapturePlayerItemPoof(actor,prefab,pos); b.State(2,2,2,"other instance uses own sequence");
             Check(b.playerItemPoofQueue.Peek().eventSeq == 1 && b.playerItemPoofQueue.ToArray()[1].eventSeq == 2,"reverse producer order");
             a.State(7,4,0,"A remains unchanged");
+
+            var tx = new EtgMultiplayerPlugin(); tx.IsClient = tx.sessionStarted = true;
+            long sent = 0, failed = 0; int calls = 0;
+            foreach (SendResult outcome in Enum.GetValues(typeof(SendResult))) {
+                tx.CapturePlayerItemPoof(actor,prefab,pos); tx.CapturePlayerItemPoof(actor,prefab,pos);
+                tx.sendResult = outcome; tx.SendLocalPoofs(); tx.SendLocalPoofs();
+                if (outcome == SendResult.Sent || outcome == SendResult.BufferConsumed) sent += 2; else failed += 2;
+                Check(tx.playerItemPoofDisplayState.playerItemPoofSent == sent && tx.playerItemPoofDisplayState.playerItemPoofSendFailed == failed
+                    && tx.playerItemPoofQueue.Count == 0 && tx.sendCalls == ++calls, "two records, one attempt, no retry: " + outcome);
+            }
+            tx.mySlot = PlayerItemPoofWire.MaxOwnerSlot + 1;
+            tx.CapturePlayerItemPoof(actor,prefab,pos); tx.SendLocalPoofs();
+            Check(tx.playerItemPoofDisplayState.playerItemPoofSendFailed == failed + 1 && tx.sendCalls == calls
+                && tx.playerItemPoofQueue.Count == 0, "rejected packet stays discarded before transport");
+            tx.IsClient = false;
+            tx.CapturePlayerItemPoof(actor,prefab,pos); tx.SendLocalPoofs();
+            Check((long)disconnected.GetValue(tx.playerItemPoofDisconnects) == 1 && tx.playerItemPoofDisplayState.playerItemPoofSent == sent
+                && tx.playerItemPoofQueue.Count == 0, "failed host broadcast records a disconnect");
 
             var full = new EtgMultiplayerPlugin(); const int limit = PlayerItemPoofQueueLimit;
             for (int i=0;i<limit;i++) full.CapturePlayerItemPoof(actor,prefab,pos);

@@ -66,8 +66,17 @@ foreach ($file in $files) {
     $owner = $file.Name -ceq 'EtgMultiplayerActiveItemResendTraceCore.cs'
     try { $tree = [TraceAudit]::Scan([IO.File]::ReadAllText($file.FullName), $owner) }
     catch { throw "$file : $_" }
-    if ($owner -or $file.Name -cin 'EtgMultiplayerActiveEffectAuthority.cs','EtgMultiplayerActiveEffects.cs','EtgMultiplayerActiveEffectsState.cs') {
-        $units[$file.Name] = $tree.Members[0].Members[0]
+    if ($owner -or $file.Name -cin 'EtgMultiplayerActiveEffectAuthority.cs','EtgMultiplayerActiveEffects.cs','EtgMultiplayerActiveEffectsState.cs','EtgMultiplayerActiveUseLedgerCore.cs','EtgMultiplayerItemSustainedTxns.cs') {
+        $name = switch ($file.Name) {
+            'EtgMultiplayerActiveEffectAuthority.cs' { 'ActiveItemAuthorityFlow' }
+            'EtgMultiplayerActiveItemResendTraceCore.cs' { 'ActiveItemResendTraceCore' }
+            'EtgMultiplayerActiveEffectsState.cs' { 'EtgMultiplayerActiveEffectsState' }
+            'EtgMultiplayerActiveUseLedgerCore.cs' { 'ActiveUseLedgerCore' }
+            default { 'EtgMultiplayerPlugin' }
+        }
+        $unit = @($tree.Members.Members | Where-Object {$_.Identifier.ValueText -ceq $name})
+        if ($unit.Count -ne 1) { throw "Expected one $name in $file" }
+        $units[$file.Name] = $unit[0]
     }
 }
 $bad = 's.activeItemUseLastReject = "x"', 's.activeItemUseLastReplay += "x"', '++(s.activeItemResendCursor)',
@@ -83,6 +92,8 @@ $core = $units['EtgMultiplayerActiveItemResendTraceCore.cs']
 $state = $units['EtgMultiplayerActiveEffectsState.cs']
 $authority = $units['EtgMultiplayerActiveEffectAuthority.cs']
 $effects = $units['EtgMultiplayerActiveEffects.cs']
+$hostPart = $units['EtgMultiplayerItemSustainedTxns.cs']
+$ledger = $units['EtgMultiplayerActiveUseLedgerCore.cs']
 function Member($type, $name) {
     $match = @($type.Members | Where-Object {
         if ($_.Kind() -eq 'FieldDeclaration') { $_.Declaration.Variables.Identifier.ValueText -ccontains $name }
@@ -120,15 +131,21 @@ if ($holder.Modifiers.ToString() -cne 'internal readonly' -or
 # Project real statements, not a reimplementation of the reset or of the resend loop.
 $clear = (Member $effects 'ClearActiveItemState').Body.Statements
 $steps = @($clear | ForEach-Object { $_.ToString() } | Where-Object {
-    $_ -cmatch '^activeEffectsState\.activeItem(ResendTrace|RetryCursor|FairyGrants|ResendScratch|Answers|AnswerGeneration|NextAllowed|UseLast(?:Accepted)?)\b'
+    $_ -cmatch '^activeEffectsState\.(activeItem(ResendTrace|ResendScratch|Answers|AnswerGeneration|NextAllowed)\b|activeUseLedger\.(ResetRetries|ClearFairies|ClearUse|ClearAcceptance)\b)'
 })
-$expected = 'ResendTrace.ResetCursor();','RetryCursor = 0;','FairyGrants = 0;','ResendScratch.Clear();',
-    'Answers.Clear();','AnswerGeneration++;','ResendTrace.ClearReplayAndUnknown();','NextAllowed.Clear();',
-    'UseLast = "none";','ResendTrace.ClearReject();','UseLastAccepted = "none";'
-if (($steps -join '|') -cne (($expected | ForEach-Object { "activeEffectsState.activeItem$_" }) -join '|')) { throw "Reset order: $steps" }
+$expected = 'activeItemResendTrace.ResetCursor();','activeUseLedger.ResetRetries();','activeUseLedger.ClearFairies();','activeItemResendScratch.Clear();',
+    'activeItemAnswers.Clear();','activeItemAnswerGeneration++;','activeItemResendTrace.ClearReplayAndUnknown();','activeItemNextAllowed.Clear();',
+    'activeUseLedger.ClearUse();','activeItemResendTrace.ClearReject();','activeUseLedger.ClearAcceptance();'
+if (($steps -join '|') -cne (($expected | ForEach-Object { "activeEffectsState.$_" }) -join '|')) { throw "Reset order: $steps" }
 if (((Member $core 'ClearReplayAndUnknown').Body.Statements.ToString() -replace '\s','') -cne
     'activeItemUseLastReplay="none";activeItemUseLastUnknown="none";') { throw 'Replay/unknown order' }
-$storage = ($targets + @('activeItemResendTrace','activeItemRetryCursor','activeItemResendsLeft','activeItemResendScratch',
+$ledgerMembers = ('activeItemRetryCursor','activeItemFairyGrants','activeItemUseLast','activeItemUseLastAccepted',
+    'RetryCursor','FairyGrants','UseLast','UseLastAccepted','DeferRetry','ResetRetries','GrantFairy','ClearFairies',
+    'RecordUse','RecordAcceptance','ClearUse','ClearAcceptance' | ForEach-Object { (Member $ledger $_).ToString() }) -join [Environment]::NewLine
+$hostMembers = ('ActiveItemAnswer','AuthorityState','AuthorityPeers','AuthorityPeerView','AuthorityVerboseLogs',
+    'AuthorityLogBoth','AuthorityTrySendWorldPacketToPeer','ResendUnconfirmedActiveItemAnswers','SendActiveItemAnswerToConsumers' |
+    ForEach-Object { (Member $hostPart $_).ToString() }) -join [Environment]::NewLine
+$storage = ($targets + @('activeUseLedger','activeItemResendTrace','activeItemRetryCursor','activeItemResendsLeft','activeItemResendScratch',
     'activeItemAnswers','activeItemAnswerGeneration','activeItemNextAllowed','activeItemFairyGrants','activeItemUseLast',
     'activeItemUseLastAccepted','activeItemAnswerResends','activeItemAnswerStaleIdentity','activeItemAnswerWouldBlock',
     'activeItemUseUnprovenReplay','activeItemUseIndeterminate','activeItemUseDuplicates') |
@@ -137,7 +154,7 @@ $constants = ('ActiveItemResendQuota','ActiveItemAnswerResendInterval','ActiveIt
     ForEach-Object { (Member $effects $_).ToString() }) -join [Environment]::NewLine
 function Command($method, $command) {
     $sites = @((Member $authority $method).DescendantNodes() | Where-Object {
-        $_.Kind() -eq 'ExpressionStatement' -and $_.ToString().StartsWith("activeEffectsState.activeItemResendTrace.$command(")
+        $_.Kind() -eq 'ExpressionStatement' -and $_.ToString().StartsWith("host.AuthorityState.activeItemResendTrace.$command(")
     })
     if ($sites.Count -ne 1) { throw "Command site: $command" }
     $sites[0].ToString()
@@ -147,22 +164,29 @@ using System;
 using System.Collections.Generic;
 using PeerHandle = System.Int32;
 namespace EtgMultiplayer {
+using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
+using ActiveItemAnswer = EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemAnswer;
+using V = EtgMultiplayer.EtgMultiplayerPlugin.AuthorityValues;
+internal enum SendResult { Sent, BufferConsumed, WouldBlock }
 $core
+internal sealed class ActiveUseLedgerCore { $ledgerMembers }
 internal sealed class EtgMultiplayerActiveEffectsState {
     $storage
 }
-public class EtgMultiplayerPlugin {
-    $constants
-    $((Member $authority 'ActiveItemAnswer').ToString())
+internal static class ActiveItemAuthorityFlow {
     $((Member $authority 'ResendUnconfirmedActiveItemAnswers').ToString())
     $((Member $authority 'SendActiveItemAnswerToConsumers').ToString())
+}
+public class EtgMultiplayerPlugin {
+    $constants
+    internal static class AuthorityValues { $((Member (Member $hostPart 'AuthorityValues') 'ActiveItemAnswerResendInterval').ToString()) }
+    $hostMembers
 
     // Only the clock, peers, transport and native types are stand-ins.
     internal class PlayerItem {}
     internal struct Vector2 {}
     static class Time { public static int frameCount; public static float unscaledTime; }
-    class Peer { public int assignedSlot; public Guid incarnationId; }
-    enum SendResult { Sent, BufferConsumed, WouldBlock }
+    internal class Peer { public int assignedSlot; public Guid incarnationId; }
     readonly Dictionary<int,Peer> peers = new Dictionary<int,Peer>();
     readonly EtgMultiplayerActiveEffectsState activeEffectsState = new EtgMultiplayerActiveEffectsState();
     readonly List<int> sent = new List<int>();
@@ -245,6 +269,7 @@ public class EtgMultiplayerPlugin {
     }
     void Diagnostics() {
         var s = activeEffectsState;
+        var host = this;
         Peer connection = peers[2];
         uint ordinal = 17; int itemId = 443; byte profile = 2, reason = 4; string detail = "fixture";
         $(Command 'HandleActiveItemUse' 'RecordConflict')
@@ -260,13 +285,15 @@ public class EtgMultiplayerPlugin {
     }
     void ResetProjection() {
         var s = activeEffectsState;
-        s.activeItemRetryCursor = 7; s.activeItemNextAllowed[1] = 9; s.activeItemUseLast = "last";
+        for (int i = 0; i < 7; i++) s.activeUseLedger.DeferRetry();
+        s.activeUseLedger.GrantFairy(); s.activeItemNextAllowed[1] = 9;
+        s.activeUseLedger.RecordUse("last"); s.activeUseLedger.RecordAcceptance("accepted");
         string replay = s.activeItemUseLastReplay, unknown = s.activeItemUseLastUnknown, reject = s.activeItemUseLastReject;
         $($steps[0])
         Check(s.activeItemResendCursor == 0 && s.activeItemRetryCursor == 7 && s.activeItemUseLastReplay == replay,
             "resend before retry");
         $($steps[1..5] -join [Environment]::NewLine)
-        Check(s.activeItemRetryCursor == 0 && s.activeItemAnswerGeneration == 1 && s.activeItemAnswers.Count == 0 &&
+        Check(s.activeItemRetryCursor == 0 && s.activeItemFairyGrants == 0 && s.activeItemAnswerGeneration == 1 && s.activeItemAnswers.Count == 0 &&
             s.activeItemUseLastReplay == replay && s.activeItemUseLastUnknown == unknown && s.activeItemUseLastReject == reject,
             "generation before trace");
         $($steps[6])
@@ -276,6 +303,7 @@ public class EtgMultiplayerPlugin {
         Check(s.activeItemNextAllowed.Count == 0 && s.activeItemUseLast == "none" && s.activeItemUseLastReject == reject,
             "last before reject");
         $($steps[9..10] -join [Environment]::NewLine)
+        Check(s.activeItemUseLastAccepted == "none", "acceptance cleared");
         Empty(s);
     }
     public static int Run() {

@@ -290,17 +290,8 @@ $project = $root
 foreach ($pattern in '^function Resolve-EtgmSrc','^\$paths =','^\$caseIndices =','^\$clockMsCanon =','^\$clockMsText =','^\$clockSecCanon =','^\$mutants =') {
     . SmokeNode $pattern
 }
-# The smoke source list is data here; resolve relocated fixtures without invoking its game-DLL wrapper.
-$fixtureOwners = @{
-    'etg-test-lab/offline/Infrastructure/CannonbalrogSmokeCaptureRealApi.cs' = 'etg-test-lab/support/restored-companions/CannonbalrogSmokeCaptureRealApi.cs'
-    'etg-test-lab/contracts/CannonbalrogSmokeCodecTests.cs' = 'etg-test-lab/support/CannonbalrogSmokeCodecTests.cs'
-    'etg-test-lab/contracts/CannonbalrogSmokeWireTests.cs' = 'etg-test-lab/support/CannonbalrogSmokeWireTests.cs'
-    'etg-test-lab/contracts/CannonbalrogSmokeTransportTests.cs' = 'etg-test-lab/support/CannonbalrogSmokeTransportTests.cs'
-    'etg-test-lab/offline/Infrastructure/CannonbalrogSmokeCaptureTests.cs' = 'etg-test-lab/support/CannonbalrogSmokeCaptureTests.cs'
-}
 $sources = foreach ($p in $paths) {
-    $live = if ($fixtureOwners.ContainsKey($p)) { $fixtureOwners[$p] } else { $p }
-    $inputFile = Get-TestInputPlainItem (Join-Path $root $live)
+    $inputFile = Get-TestInputPlainItem (Join-Path $root $p)
     [IO.File]::ReadAllText($inputFile.FullName)
 }
 if($n2ProjectedHost){
