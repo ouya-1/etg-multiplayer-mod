@@ -99,6 +99,7 @@ function Get-EconomySource($Index, [string]$Side, $Methods) {
         '}'
     }
     'public static class WireProtocol {'
+    if ($Side -ceq 'Candidate') { (Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.WireProtocol.BasePacketSize').Source }
     $wireIds = 'Revision','Magic','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgWorldEnvelope' |
         ForEach-Object { "F:EtgMultiplayer.WireProtocol.$_" }
     (New-TestProjection -Index $Index -MemberIds $wireIds).Code

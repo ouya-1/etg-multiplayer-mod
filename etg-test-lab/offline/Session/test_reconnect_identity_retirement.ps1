@@ -212,6 +212,7 @@ try {
     $null = $generated.AppendLine('internal enum SteamBackendKind { Sockets }')
     $null = $generated.AppendLine('public static class WireProtocol {')
     $null = $generated.AppendLine((Read-Member (Read-Type 'EtgMultiplayerProtocol.cs' 'WireProtocol') 'Revision'))
+    if (!$SourceRevision) { $null = $generated.AppendLine((Read-Member (Read-Type 'EtgMultiplayerProtocol.cs' 'WireProtocol') 'BasePacketSize')) }
     $null = $generated.AppendLine('} }')
     $generatedPath = Join-Path $outputRoot 'ProductMembers.cs'
     [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))

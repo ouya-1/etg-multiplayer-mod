@@ -316,7 +316,7 @@ $parts = @(
     Members539 'EtgMultiplayerProjectileTrapBridge.cs' $pluginType @('IsTrapOwner')
     (MemberNode539 'EtgMultiplayerProjectileTrapBridge.cs' $pluginType TrapBulletHash 'NetworkProjectile').ToString()
     'static class WireProtocol {'
-    Members539 'EtgMultiplayerProtocol.cs' 'WireProtocol' @('Magic','Revision','EnvelopeSize','DatagramBudget','MaxInnerPayload',
+    Members539 'EtgMultiplayerProtocol.cs' 'WireProtocol' @('BasePacketSize','Magic','Revision','EnvelopeSize','DatagramBudget','MaxInnerPayload',
         'MsgEnemyHitBatch','MsgEnemyHitBatchAck')
     '} static class BirthGroupPolicy {'
     Members539 'EtgMultiplayerBirthGroupPolicy.cs' 'BirthGroupPolicy' @('MessageTypeProjectile')

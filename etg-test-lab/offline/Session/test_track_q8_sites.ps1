@@ -182,6 +182,7 @@ $body = @(
     '} static class WireProtocol {'
     (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.WireProtocol.Revision').Source
     (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.WireProtocol.CompatibilityRevision').Source
+    (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.WireProtocol.BasePacketSize').Source
     '} public partial class EtgMultiplayerPlugin {'
     $projection.Code
 @'

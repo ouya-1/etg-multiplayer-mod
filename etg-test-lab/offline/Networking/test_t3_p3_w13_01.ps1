@@ -147,6 +147,7 @@ $gateCode = @(
         if ($slot.Count -ne 1 -or !(Flat $slot[0]).Contains('TeamEntryWire.Valid(PacketInput.Exact(data,offset,length),ProtocolRevision)')) { throw "C$rev SlotAssign gate not wired" }
         'static class WireProtocol {'
         Members $protocol @('Revision','CompatibilityRevision')
+        if ($rev -eq 410) { Members $protocol @('BasePacketSize') }
         '} static class ContentManifest {'
         Members $manifest @('HelloFingerprintOffset','HelloAttemptOffset','HelloCompatibilityOffset','HelloSize')
         '}'

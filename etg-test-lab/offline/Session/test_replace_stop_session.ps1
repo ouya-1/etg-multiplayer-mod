@@ -316,7 +316,8 @@ $revival = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CoopRevivalKind'
 $generated += 'namespace EtgMultiplayer {' + $revival.Source + '}'
 $protocol = Read-Type (Source-File 'EtgMultiplayerProtocol.cs') 'WireProtocol'
 $generated += 'namespace EtgMultiplayer { public static class WireProtocol {' +
-    (Read-Member $protocol 'Revision').ToString() + (Read-Member $protocol 'CompatibilityRevision').ToString() + '}}'
+    (Read-Member $protocol 'Revision').ToString() + (Read-Member $protocol 'CompatibilityRevision').ToString() +
+    (Read-Member $protocol 'BasePacketSize').ToString() + '}}'
 Assert-NoReparseAncestors $output
 $null = New-Item -ItemType Directory -Path $output
 $owner = (Get-Acl -LiteralPath $output).Owner

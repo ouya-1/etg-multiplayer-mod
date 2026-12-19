@@ -65,7 +65,7 @@ $code=@(
     Source EtgMultiplayerPacketInput.cs PacketInput Slice
     '}'
     'internal static class WireProtocol {'
-    Source EtgMultiplayerProtocol.cs WireProtocol @('Magic','Revision','MaxInnerPayload','DatagramBudget','EnvelopeSize','MsgEnemyHitBatch')
+    Source EtgMultiplayerProtocol.cs WireProtocol @('BasePacketSize','Magic','Revision','MaxInnerPayload','DatagramBudget','EnvelopeSize','MsgEnemyHitBatch')
     '} internal sealed class ParticipantIdentityFlow {'
     Source EtgMultiplayerIdentity.cs ParticipantIdentityFlow ProtocolRevision
     '} public partial class EtgMultiplayerPlugin {'

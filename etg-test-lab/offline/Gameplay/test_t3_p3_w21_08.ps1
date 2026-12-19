@@ -72,7 +72,7 @@ $code = @(
     'namespace EtgMultiplayer { internal sealed partial class EtgMultiplayerCurrencyState {'
     Members $state $stateNames
     '} internal static class WireProtocol {'
-    Members $protocol 'CompatibilityRevision Revision'
+    Members $protocol 'CompatibilityRevision Revision BasePacketSize'
     '} internal static class WireSessionKey {'
     Members (Owner EtgMultiplayerProtocol.cs WireSessionKey) ShortId
     '} internal static class EnvelopeCodec {'

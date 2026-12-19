@@ -67,6 +67,7 @@ function CoreSlice($part, $type, $spec) {
     $decl[0].WithMembers([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::List[Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax]($members)).ToString()
 }
 $cores = @(
+    CoreSlice Protocol WireProtocol BasePacketSize
     CoreSlice BossFlagProgress CoopPastRewardExitWaitCore 'coopPastExitWaitRoutine DeferIfPending FinishWait'
     CoreSlice HostCheckpointHandoffCore HostCheckpointHandoffCore 'HostCheckpointHandoffCore finishCapture availableHostCheckpoint activeCheckpointNativeRestore hostContinuationPending ClientHostCheckpoint ContinuingHostCheckpoint DiscardClientCheckpoint RetireSession RetireNativeRestores'
     CoreSlice FloorArrivalHandoffCore FloorArrivalHandoffCore 'hasPendingRoomSeal QueueRoomSeal DiscardRoomSeal TakeRoomSeal'

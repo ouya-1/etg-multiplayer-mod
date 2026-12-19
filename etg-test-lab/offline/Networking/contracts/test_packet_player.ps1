@@ -88,6 +88,7 @@ function Project-Player($index, [string]$space) {
         (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PlayerPacketRules').Source
     }
     'public static class WireProtocol {'
+    if (!$legacy) { (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.WireProtocol.BasePacketSize').Source }
     foreach ($field in 'Magic','Revision','DatagramBudget','EnvelopeSize','MaxInnerPayload','MsgPlayerPoseBatch','MsgWorldEnvelope') {
         (Get-TestMember -Index $index -TypeName EtgMultiplayer.WireProtocol -Kind Field -Name $field).Source
     }

@@ -89,7 +89,7 @@ namespace EtgMultiplayer {
     Members (Owner EtgMultiplayerCompatWireMap.cs CompatPickupWireMap) 'toWire fromWire localGuns ToWirePickupId FromWirePickupId'
     'internal void Map(int local,int wire){toWire[local]=wire;fromWire[wire]=local;} }'
     'internal static class WireProtocol {'
-    Members (Owner EtgMultiplayerProtocol.cs WireProtocol) 'Magic Revision MaxInnerPayload DatagramBudget EnvelopeSize MsgEnemyHitBatch'
+    Members (Owner EtgMultiplayerProtocol.cs WireProtocol) 'BasePacketSize Magic Revision MaxInnerPayload DatagramBudget EnvelopeSize MsgEnemyHitBatch'
     '} internal sealed class ParticipantIdentityFlow {'
     Members (Owner EtgMultiplayerIdentity.cs ParticipantIdentityFlow) 'ProtocolRevision'
     '} internal struct PeerHandle { internal int key; } internal enum SendResult { Sent }'

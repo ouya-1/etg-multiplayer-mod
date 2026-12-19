@@ -51,7 +51,7 @@ $birth = @($handler.DescendantNodes() | Where-Object {
 if ($birth.Count -ne 1) { throw 'Missing accepted first-arrival block' }
 $members = @(
     'static class WireProtocol {'
-    Pick (TypeOf Protocol WireProtocol) @('Revision','CompatibilityRevision')
+    Pick (TypeOf Protocol WireProtocol) @('Revision','CompatibilityRevision','BasePacketSize')
     '}'
     Pick (TypeOf Identity) 'ProtocolRevision'
     Pick (TypeOf Mod) @('Magic','PacketSize','MsgWeaponDescriptor','MsgWeaponDescriptorRequest','MaxPeers')

@@ -550,7 +550,8 @@ $identityPort = New-TestProjection -Index $index -Prefix 'internal struct Partic
     "P:$type.ParticipantIdentityPort.remotePlayers"
     "P:$type.ParticipantIdentityPort.sessionStarted"
 )
-$shared = New-TestProjection -Index $index -Prefix 'using System.Globalization; using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer; using PlayerController = EtgMultiplayer.EtgMultiplayerPlugin.PlayerController; using GameManager = EtgMultiplayer.EtgMultiplayerPlugin.GameManager; using Port = EtgMultiplayer.EtgMultiplayerPlugin.MidRunJoinPort;' -Suffix ((@($terminalPhase.Code, $admission.Code, $nameView.Code, $midRun.Code, $checkpointDifficulty.Code, $scoreboard.Code, $identityFlow.Code)) -join [Environment]::NewLine) -MemberIds @(
+$wireProtocol = New-TestProjection -Index $index -Prefix 'internal static class WireProtocol {' -Suffix '}' -MemberIds 'F:EtgMultiplayer.WireProtocol.BasePacketSize'
+$shared = New-TestProjection -Index $index -Prefix 'using System.Globalization; using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer; using PlayerController = EtgMultiplayer.EtgMultiplayerPlugin.PlayerController; using GameManager = EtgMultiplayer.EtgMultiplayerPlugin.GameManager; using Port = EtgMultiplayer.EtgMultiplayerPlugin.MidRunJoinPort;' -Suffix ((@($wireProtocol.Code, $terminalPhase.Code, $admission.Code, $nameView.Code, $midRun.Code, $checkpointDifficulty.Code, $scoreboard.Code, $identityFlow.Code)) -join [Environment]::NewLine) -MemberIds @(
     'T:EtgMultiplayer.IdentityAnnouncementCursor'
     'T:EtgMultiplayer.ReconnectWait'
     'T:EtgMultiplayer.CoopRecoveryInteractionCore'

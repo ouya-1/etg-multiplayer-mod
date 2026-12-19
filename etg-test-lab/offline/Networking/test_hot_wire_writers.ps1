@@ -104,6 +104,7 @@ long sentBefore = fixture.companionStatesSent;
         (Product NestedType PlayerVitals).Source
         (Product NestedType LocalCompanion).Source
         (Product Field Revision WireProtocol).Source
+        if (!$SourceRevision) { "private static class WireProtocol { $((Product Field BasePacketSize WireProtocol).Source) }" }
     )
     # Isolate the wire-writing statements from Unity sampling by data operands,
     # not adjacent comments, layout, indentation or the writer implementation.

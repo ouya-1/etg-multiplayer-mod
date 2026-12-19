@@ -195,7 +195,7 @@ namespace EtgMultiplayer
         // 所以协议号不动（`Revision` 保持原值），新旧混跑时矿车契约在新端之间成立、旧端不参与。
         private const byte MsgMineCartRequest = 0x8C;
         private const byte MsgMineCartState = 0x8D;
-        private const int PacketSize = 24; // [20] anim frame index, [21] sprX, [22..23] floor
+        private const int PacketSize = WireProtocol.BasePacketSize; // [20] anim frame index, [21] sprX, [22..23] floor
         // Shared header and tail checks stay here for test_heartbeat_pose; sending lives in ModNetworkHeartbeat.
         // V-1②（`Revision` 不动，同版追加）：心跳 `MsgHeartbeat = 0x02`（`ControlScopedTypes` 成员、
         // 控制域裸包、双向）的**完整字节表**。尾部字段一律"够长才读"，旧端照收不误：
