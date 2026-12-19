@@ -13,7 +13,6 @@ function Plain($p) {
 Plain $PSCommandPath
 . (Join-Path $PSScriptRoot '../../support/t3/Session/HighLockSources.ps1') (Join-Path $repo 'src')
 . (Join-Path $PSScriptRoot '../../support/t3/Session/R26A.ps1') -VerifyWalletCut
-$r26Inputs += Get-T3Path RecoveryRecordRefs
 if ((Source Identity) -notmatch 'if \(port\.sessionStarted && isGenuinelyNewSeat\)\s*\{\s*port\.NoteMidRunJoinAdmitted\(assignedSlot\);') {
     throw 'A rebind must not rebase the seat'
 }
@@ -30,9 +29,21 @@ using System.Text;
 using UnityEngine;
 using Mod=EtgMultiplayer.EtgMultiplayerPlugin;
 using Access=EtgMultiplayer.EtgMultiplayerPlugin.IdentityAnnouncementAccess;
+using Port=EtgMultiplayer.EtgMultiplayerPlugin.MidRunJoinPort;
+using ClientGameplayReadiness=EtgMultiplayer.EtgMultiplayerPlugin.ClientGameplayReadiness;
+using ReadinessBlockMask=EtgMultiplayer.EtgMultiplayerPlugin.ReadinessBlockMask;
+using V=EtgMultiplayer.EtgMultiplayerPlugin.AuthorityValues;
+using Peer=EtgMultiplayer.EtgMultiplayerPlugin.Peer;
+using ActiveItemAnswer=EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemAnswer;
+using PendingActiveItemRequest=EtgMultiplayer.EtgMultiplayerPlugin.PendingActiveItemRequest;
+using PendingActiveUseBatch=EtgMultiplayer.EtgMultiplayerPlugin.PendingActiveUseBatch;
+using Limits=EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemProtocolLimits;
+using ValidationValues=EtgMultiplayer.EtgMultiplayerPlugin.PacketValidationValues;
+using EtgMultiplayerActiveEffectsState=EtgMultiplayer.EtgMultiplayerPlugin;
 namespace UnityEngine {
     public static class Time {public static float unscaledTime; public static int frameCount;}
     public struct Vector2 {
+        public static Vector2 zero {get{return new Vector2();}}
         public float x,y; public Vector2 XY(){return this;} public Vector2(float a,float b){x=a;y=b;}
         public float sqrMagnitude{get{return x*x+y*y;}} public float magnitude{get{return (float)Math.Sqrt(sqrMagnitude);}}
         public static Vector2 operator -(Vector2 a,Vector2 b){return new Vector2(a.x-b.x,a.y-b.y);}
@@ -43,8 +54,11 @@ namespace UnityEngine {
     public struct Vector3 {public Vector3(float a,float b,float c){}}
     public class Quaternion{public static Quaternion identity;}
     public class Color{public static Color white;}
-    public class GameObject{}
-    public class Object{public static void Instantiate(GameObject o,Vector3 p,Quaternion q){throw new Exception();}}
+    public class GameObject{
+        public bool activeSelf; public void SetActive(bool active){activeSelf=active;}
+        public T GetComponent<T>() where T:class{throw new NotSupportedException("native component lookup");}
+    }
+    public class Object{public static void Destroy(GameObject o){} public static void Instantiate(GameObject o,Vector3 p,Quaternion q){throw new Exception();}}
     public static class Mathf{public static int FloorToInt(float v){return (int)v;} public static float Max(float a,float b){return Math.Max(a,b);}}
 }
 namespace Dungeonator {
@@ -73,13 +87,39 @@ namespace EtgMultiplayer {
         public void ApplyHealing(float n){healed+=n;}
         public float GetCurrentHealth(){return 2;} public float GetMaxHealth(){return 3;}
     }
-    class Gun {
+    class Gun : PickupObject {
         public bool UsesRechargeLikeActiveItem=true;
         public float applied; public void ApplyActiveCooldownDamage(PlayerController player,float amount){applied+=amount;}
     }
     class Inventory {public List<Gun> AllGuns=new List<Gun>{new Gun()};}
     class Consumables { public int Currency=12; }
+    class PickupObject { public GameObject gameObject; }
+    class DebrisObject {
+        public GameObject gameObject; public T GetComponentInChildren<T>() where T:class{throw new NotSupportedException("native debris");}
+    }
+    static class LootEngine {
+        public static DebrisObject SpawnItem(GameObject source,Vector2 position,Vector2 direction,float force,bool invalidUntilGrounded,bool doDefaultItemPoof,bool disableHeightBoost){
+            throw new NotSupportedException("native pickup spawn");
+        }
+    }
+    class PassiveItem : PickupObject {}
+    // Only the installed catalog and native objects are doubles. Codec, header and ID/text mapping are product code.
+    internal sealed partial class CompatPickupWireMap {
+        internal bool HasExternal,HasUnnamedExternal,HasWideLocalIds;
+        internal ulong CatalogStamp=37;
+        internal int ToWirePickupId(int id){return HasExternal&&(id==1003||id==1005)?id+10:id;}
+        internal int FromWirePickupId(int id){return HasExternal&&(id==1013||id==1015)?id-10:id;}
+    }
+    static class PickupObjectDatabase {
+        internal static readonly HealPlayerItem Heal=new HealPlayerItem{PickupObjectId=81};
+        public static PickupObject GetById(int id){
+            if(id==1003||id==1005)return new PlayerItem{PickupObjectId=id};
+            return id==81?Heal:null;
+        }
+    }
     class PlayerController {
+        public Vector2 CenterPosition {get{return transform.position;}}
+        public List<PickupObject> additionalItems=new List<PickupObject>();
         public Inventory inventory=new Inventory();public Health healthHaver=new Health();
         public Consumables carriedConsumables=new Consumables(); public int DeathsThisRun,warps;
         public class Position {public Vector2 position;} public Position transform=new Position();
@@ -89,7 +129,7 @@ namespace EtgMultiplayer {
         public void WarpToPoint(Vector2 v,bool a,bool b){warps++;}
     }
     class CheeseWheelItem : PlayerItem {}
-    class PlayerItem {
+    class PlayerItem : PickupObject {
         public int PickupObjectId;public float CurrentDamageCooldown;
         public void DidDamage(PlayerController p,float n){CurrentDamageCooldown=Math.Max(0,CurrentDamageCooldown-n);}
     }
@@ -100,11 +140,10 @@ namespace EtgMultiplayer {
     class PlayerStats {public class StatType{public const int Health=1;}}
     class Pixelator {public static Pixelator Instance;public void FadeToColor(float n,Color c,bool b){throw new Exception();}}
     class SaveManager {public enum SaveSlot{A,B,C,D} public static SaveSlot CurrentSaveSlot=SaveSlot.A;}
-    public partial class EtgMultiplayerPlugin {
 '@
+    $r26Namespace
+    'public partial class EtgMultiplayerPlugin {'
     $r26Members
-    Get-T3Members Vitals 'ReadRecoveryVitals ReadRecoveryEquipmentText/3'
-    Get-T3Members HostCheckpointState 'ReadRecoveryStatsRecord WriteRecoveryStatsRecord'
 @'
         const byte ProtocolRevision=Revision,MsgIdentity=6,MsgWorldEnvelope=0x7F,MsgPickupDrop=7;
         const int WorldEnvelopeSize=32,PickupSpawnLength=20,VitalsRecordSize=60,PickupGrantJournalCapacity=10000,PickupDropJournalCapacity=256;
@@ -114,23 +153,19 @@ namespace EtgMultiplayer {
         class PendingEnemyHit {}
         class GunSoulResetWire { public class Frame { public uint sequence; public byte members; } }
         bool recoveryRuntimeEnabled=true,clientRecoveryCompletionActive,clientHostResumeApplied,clientHostResumePrepared;
-        bool clientRecoveryInventoryPrepared,settlementFinalized,localDowned,localCloneWaiting,localMidRunGhostWaiting;
+        bool clientRecoveryInventoryPrepared,settlementFinalized,localDowned,localCloneWaiting;
         uint clientHostResumeCompletedEpoch,localOriginBinding=10,sessionEpoch=5,lastRosterEpoch=5,lastRosterRevision=1;
         int myFloor=4,lastFollowedFloor=4,hostFloorCounter=4;byte mySlot=1;
-        byte[] PendingHandshake { get { return (byte[])typeof(ClientRecoveryProgressCore).GetField("pendingRecoveryHandshakePacket", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(clientRecoveryProgress); } }
-        byte[] lastActiveItemRequestPacket { get { return (byte[])typeof(ActiveUseLedgerCore).GetField("lastActiveItemRequestPacket", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(activeUseLedger); } }
+        byte[] sentActiveRequest; int deliveredHandshakeCount;
+        bool NoPendingAck(){int before=deliveredHandshakeCount;TickPendingRecoveryHandshake();return deliveredHandshakeCount==before;}
         Guid participantId=Guid.NewGuid(),runId=Guid.NewGuid(),wireSessionId=Guid.NewGuid(),connectionProcessId=Guid.NewGuid(),clientHostTransfer;
         Guid host=Guid.NewGuid();
-        internal struct PeerHandle:IEquatable<PeerHandle>{
-            public int id;public PeerHandle(int i){id=i;}public bool Equals(PeerHandle o){return id==o.id;}
-            public override int GetHashCode(){return id;}
-        }
         internal class Peer {
             public Guid participantId,incarnationId=Guid.NewGuid(); public uint originBinding,connectionGeneration;
             public PeerHandle handle; public int assignedSlot;public float lastRx;
             public bool hasIdentity,transportRecoveryPending,contentVerified,recoveryRequired;public byte charIdentity,claimedSlot;
         }
-        PeerHandle manualPeer=new PeerHandle(1);
+        PeerHandle manualPeer=new PeerHandle{id=1};
         Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
         Dictionary<Guid,Peer> participants=new Dictionary<Guid,Peer>();
         Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
@@ -159,14 +194,12 @@ namespace EtgMultiplayer {
                 "identity admission");
         }
         void Connect(int handle,uint binding,bool recovering,byte slot=1){
-            peers.Clear();remotePlayers.Clear();mySlot=0;manualPeer=new PeerHandle(handle);
+            peers.Clear();remotePlayers.Clear();mySlot=0;manualPeer=new PeerHandle{id=handle};
             peers[manualPeer]=new Peer{handle=manualPeer,connectionGeneration=binding};
             var p=new byte[64];p[5]=slot;p[6]=recovering?(byte)1:(byte)0;wireSessionId.ToByteArray().CopyTo(p,24);ReconnectWrite(p,40,binding);
             Assign(p);Identity(0,host,9);
         }
         class Reset {public bool worldStarted; public Reset frame{get{return this;}} public int phase;} Reset gunSoulReset;
-        HashSet<int> midRunCatchUpPendingSlots=new HashSet<int>();
-        void EnsureMidRunCatchUpRun(){}void ClearMidRunJoinSlot(int slot){}
         bool PeerSendable(PeerHandle h){return !peers[h].transportRecoveryPending;}
         int refused;
         void NoteUntoleratedDrop(Peer p,byte op,string where){refused++;}
@@ -183,7 +216,7 @@ namespace EtgMultiplayer {
         }
         bool BroadcastWorldPacket(byte[] p){foreach(var kv in peers)SendWorldPacket(p,kv.Key);return true;}
         void SendTo(byte[] p,PeerHandle h){handshake=p;}
-        readonly List<PendingActiveItemRequest> activeItemPending=new List<PendingActiveItemRequest>(),activeItemLate=new List<PendingActiveItemRequest>();
+        internal readonly List<PendingActiveItemRequest> activeItemPending=new List<PendingActiveItemRequest>(),activeItemLate=new List<PendingActiveItemRequest>();
         internal class PendingActiveUseBatch {
             public static List<int> armed=new List<int>();
             public PlayerItem itemRef;public int remainingPending;public bool superseded;
@@ -191,18 +224,19 @@ namespace EtgMultiplayer {
             public static void Supersede(List<PendingActiveItemRequest> a,PlayerItem p,PendingActiveUseBatch b){}
             public bool Settle(bool f){throw new Exception();}
         }
-        PendingActiveUseBatch activeItemUseInFlightBatch;
+        internal PendingActiveUseBatch activeItemUseInFlightBatch {get{return activeUseLedger.UseInFlightBatch;}}
         const byte ActiveItemRequestFlagsShieldEnded=64,TeleporterFlash=2,TeleporterDestinationMask=3,TeleporterRoom=1;
         internal class TeleporterUse {public PlayerItem Item;public bool ReceiptPending;}
         Dictionary<uint,TeleporterUse> teleporterUses=new Dictionary<uint,TeleporterUse>();
-        List<ulong> teleporterFlashApplied=new List<ulong>(),activeItemRopeAppliedKeys=new List<ulong>(),
+        internal List<ulong> teleporterFlashApplied=new List<ulong>(),activeItemRopeAppliedKeys=new List<ulong>(),
             activeItemEscapeAppliedKeys=new List<ulong>(),activeItemHealAppliedKeys=new List<ulong>();
-        Dictionary<int,int> activeItemShieldUntil=new Dictionary<int,int>();
+        internal Dictionary<int,int> activeItemShieldUntil=new Dictionary<int,int>();
         class DrillTransitionContext{public bool LocalEntered;public Vector2 OriginalChestPosition;}
         Dictionary<int,DrillTransitionContext> drillClientRooms=new Dictionary<int,DrillTransitionContext>();
-        readonly HealPlayerItem heal=new HealPlayerItem{PickupObjectId=81};
-        int ActiveItemWireId(int id){return id;}PlayerItem ReadActiveItem(int id){return id==81?heal:null;}
-        void SendActiveItemRequest(PendingActiveItemRequest p){activeUseLedger.RecordRequest(BuildActiveItemRequest(p));}
+        readonly HealPlayerItem heal=PickupObjectDatabase.Heal;
+        static CompatPickupWireMap fixtureCatalog=new CompatPickupWireMap();
+        CompatPickupWireMap pickupWireMap {get{return fixtureCatalog;}}
+        void SendActiveItemRequest(PendingActiveItemRequest p){sentActiveRequest=BuildActiveItemRequest(p);activeUseLedger.RecordRequest(sentActiveRequest);}
         void RetireCheeseWheelSlot(int s){}void ClearActiveItemNextAllowedForSlot(int s){}
         bool ParticipantStillHoldsSlot(int s){return false;}Guid EnsureLocalIncarnation(){return participantId;}
         bool HandleActiveItemShieldEndResult(byte[] p,int i,uint n,byte f){return false;}
@@ -211,44 +245,34 @@ namespace EtgMultiplayer {
         bool ApplyEscapeRopeOnThisProcess(Vector2 p,int s,uint o){throw new Exception();}
         void StartCoroutine(object o){throw new Exception();}object ConfirmTeleporterMovement(PendingActiveItemRequest p,TeleporterUse t){throw new Exception();}
         void RollbackRejectedActiveItem(PendingActiveUseBatch b){throw new Exception();}
-        int activeItemRetryCursor,activeItemStrikeSuppressed,activeItemUseInvalid,activeItemHealApplied,activeItemAckReclaims,activeItemAckRejected,
+        internal int activeItemRetryCursor,activeItemStrikeSuppressed,activeItemUseInvalid,activeItemHealApplied,activeItemAckReclaims,activeItemAckRejected,
             activeItemAnswerSlotRebinds,activeItemAnswerConfirmationsSent,activeItemAnswerAcknowledgements,activeItemAnswerConfirmed,
             activeItemUseIndeterminateAnswers,activeItemUseDeferredAnswers,activeItemAnswerReacks,activeItemPresentationFailed,
             activeItemSummonAnnounced,activeItemRoomObjectAnnounced,activeItemPresentationPlayed;
-        float activeItemHealAmountLast;string activeItemUseLast,activeItemUseLastAccepted;
+        internal float activeItemHealAmountLast;internal string activeItemUseLast {get{return activeUseLedger.UseLast;}}
         // Native doubles. Keep the real damage-cooldown capture/restore expressions.
         class PickupState {public float damageCooldown;public int kind,pickupId,flags;}
         class RecoveryInventory {public int currency; public byte flags; public PickupState item=new PickupState();}
-        class PickupObject{}
-        static class PickupObjectDatabase {public static PickupObject GetById(int id){throw new Exception();}}
-        static int EquipmentKind(PickupObject p){throw new Exception();}
+        static byte EquipmentKind(PickupObject p){throw new Exception();}
         static PickupState ReadPickupMessage(byte[] p,out int id,out Vector2 v){throw new Exception();}
         static bool IsCompletePacket(byte[] p){return false;}
-        class PendingDrop {public PickupState state; public byte[] packet; public bool rejected;}
+        class LocalDrop {public PickupObject pickup;public DebrisObject debris;public uint epoch;public int floor;}
+        class PendingDrop {public PickupState state;public byte[] packet;public bool rejected,durable;public LocalDrop escrow;public float sentAt,retractAt;public int retractNetId,retractAttempts;}
         bool IsHeartStorageDrop(PickupState s){return false;}
-        class RecoveryEscrowSnapshot{}
-        static RecoveryEscrowSnapshot CaptureRecoveryEscrow(PendingDrop p){throw new Exception();}
-        static bool RecoveryEscrowSame(PendingDrop p,RecoveryEscrowSnapshot s){return false;}
+        // The ports run unchanged. This fixture has no native drops or callbacks to spawn them.
+        class SpawnState {public void Enter(){throw new NotSupportedException("native pickup spawn");} public void Restore(bool previous){throw new NotSupportedException();}}
+        class PickupLocalState {public readonly SpawnState spawn=new SpawnState();}
+        readonly PickupLocalState pickupsLocalState=new PickupLocalState();bool spawningSharedPickup;
+        static byte[] EncodePickupState(PickupState state){throw new NotSupportedException("native escrow");}
+        void ApplyPickupState(PickupObject item,PickupState state,bool remote){throw new NotSupportedException("native escrow");}
+        static void DetachPickupInteraction(PickupObject item){throw new NotSupportedException("native escrow");}
         class CrestRecoverySnapshot{}class NpcJailRecovery{}class NpcGunslingTask{}class NpcContribution{}class NpcWinchesterGame{}
         class NpcOxProgress{}class NpcShopRecovery{public object personal;}class PreparedNpcTradeRestore{}
         class GunSoulRecovery {public bool waiting; public uint personalSequence;}
         class HostCheckpoint {public Guid id; public uint epoch,layout;}
         class CoopLife {public Guid identity;}
-        class PlayerVitals {public uint sequence;public string equipText="";public float health,maximum,armor;public int deaths;public byte flags;}
-        internal class WalletApplication {
-            public Guid BranchId=Guid.NewGuid(),PendingBaselineId=Guid.NewGuid();public ulong InMemoryAppliedCommit;
-            public long InMemoryAppliedEarned;public uint WalletRevision;
-        }
-        internal class RecoveryPickupRefs {
-            public bool Stamped { get { return catalog; } }
-            public int ReadCardId(int id){return id-10;}
-            public readonly Func<int,int> StoreCardId = delegate(int id){return id+10;};
-            public string ReadText(string s){return s=="stored"?"local":s;}
-            public static bool catalog;
-            public static RecoveryPickupRefs WriteHeader(BinaryWriter w){if(catalog)w.Write(new byte[16]);return new RecoveryPickupRefs();}
-            public static RecoveryPickupRefs ReadHeader(BinaryReader r){if(catalog)r.ReadBytes(16);return new RecoveryPickupRefs();}
-            public string WriteText(string s){return s=="local"?"stored":s;}
-        }
+        class VitalsEquipmentWire { public class Page { public uint revision; public int length,index,width; public string text; } }
+        class PlayerVitals {public uint sequence,equipmentRevision,statusBits;public string equipText="";public float health,maximum,armor,damageTaken,armorLost,curse,lastPacket;public int deaths;public byte flags;public Vector2 hitboxOffset,hitboxSize;public bool equipmentComplete;public VitalsEquipmentWire.Page equipmentPage;}
         static byte[] EncodeRecoveryInventory(RecoveryInventory i,RecoveryPickupRefs refs){
             var b=new byte[8];ReconnectWrite(b,0,i.currency);
             new ActiveEffectWord{F32=i.item.damageCooldown}.Put(b,4);return b;
@@ -281,17 +305,17 @@ namespace EtgMultiplayer {
         static void ValidateCrestRecovery(CrestRecoverySnapshot s,RecoveryInventory i,Guid id,uint epoch,int f){}
         class NpcOxSourceWire {public static bool Valid(NpcOxProgress p){return false;}}
         static void WriteVitalsRecord(byte[] b,int n,int slot,PlayerVitals v,string text=""){ReconnectWrite(b,n+4,v.sequence);}
-        static PlayerVitals ReadVitalsRecord(byte[] b,int n){return b==null?null:new PlayerVitals{sequence=BitConverter.ToUInt32(b,n+4),equipText=b[n]==1?"stored":""};}
+        static PlayerVitals ReadVitalsRecord(byte[] b,int n){return b==null?null:new PlayerVitals{sequence=BitConverter.ToUInt32(b,n+4),equipText=b[n]==1?"1013,1015":""};}
         static List<int> RecoveryInventoryItems(RecoveryInventory i){return new List<int>{i.item.pickupId};}
         static string CardItemsText(List<int> ids){return ids[0].ToString();}
         class PlayerRunStats {public string cardItemsText;public readonly List<int> cardItems=new List<int>();}
         static PlayerRunStats ReadRunStatsRecord(byte[] b,int n){
             if(b==null)return null;
-            var stats=new PlayerRunStats{cardItemsText="stored"};stats.cardItems.Add(b[n]);stats.cardItems.Add(b[n+1]);return stats;
+            var stats=new PlayerRunStats{cardItemsText="1013,1015"};stats.cardItems.Add(BitConverter.ToUInt16(b,n));stats.cardItems.Add(BitConverter.ToUInt16(b,n+2));return stats;
         }
         void WriteRunStatsRecord(byte[] b,int n,int slot,PlayerRunStats stats,bool network,string text,Func<int,int> map){
-            Check(!network&&slot==2&&text=="stored","checkpoint write uses recovery mapping");
-            b[n]=(byte)map(stats.cardItems[0]);b[n+1]=(byte)map(stats.cardItems[1]);
+            Check(!network&&slot==2&&text=="1013,1015","checkpoint write uses recovery mapping");
+            BitConverter.GetBytes((ushort)map(stats.cardItems[0])).CopyTo(b,n);BitConverter.GetBytes((ushort)map(stats.cardItems[1])).CopyTo(b,n+2);
         }
         static void WriteNpcContributions(BinaryWriter w,List<NpcContribution> l,RecoveryPickupRefs m){}
         static void WriteNpcTradeJournal(BinaryWriter w,byte[] b,RecoveryPickupRefs m){}
@@ -314,7 +338,7 @@ namespace EtgMultiplayer {
         static void ValidateRecoveryAssets(RecoveryInventory i){}
         ClientRecoveryJournal availableClientJournal;
 
-        WalletApplication wallet=new WalletApplication();
+        WalletApplication wallet=new WalletApplication{BranchId=Guid.NewGuid(),PendingBaselineId=Guid.NewGuid()};
         WalletApplication LocalWallet(){return wallet;}
         void TickTeleporterJournalPosition(){}
         string ConnectionText(PeerHandle h){return "offline";}
@@ -334,26 +358,19 @@ namespace EtgMultiplayer {
         Dictionary<int,PendingDrop> pendingDrops=new Dictionary<int,PendingDrop>();
         Dictionary<PlayerController,object> clientRecoveryCompletions=new Dictionary<PlayerController,object>();
 
-        class FloorDescriptor {public uint epoch; public int generation,lobbyMembers;public bool restart,resume;}
+        internal class FloorDescriptor {public uint epoch; public int generation,lobbyMembers;public bool restart,resume;}
         FloorDescriptor currentFloorDescriptor=new FloorDescriptor{epoch=5,generation=4};
         object clientLoadingFloor,clientInventoryPreparation;
         void WaitForIncomeRecoveryWrite(){}
-        PlayerVitals CopyRecoveryVitals(PlayerVitals v){return v;}
-        bool RecoveryVitalsSame(PlayerVitals a,PlayerVitals b){return a==b;}
-        WalletApplication CopyRecoveryWallet(WalletApplication w){return w;}
-        bool RecoveryWalletSame(WalletApplication a,WalletApplication b){return a==b;}
-        void InstallRecoveryWallet(WalletApplication a,WalletApplication b){a.BranchId=b.BranchId;}
-        bool NativeFloorReady(object f){return f!=null&&clientLoadingFloor==null;}
+        static bool NativeFloorReady(object f){return f!=null&&!GameManager.Instance.IsLoadingLevel;}
         bool ExplicitFloorRecoveryReady(){return true;}bool ClientFloorEstablished(){return true;}
-        void PrepareClientJournalCommit(ClientJournalRestore r){
-            r.vitals=r.snapshot.vitals;
-            r.walletAfter=new WalletApplication{BranchId=r.snapshot.incomeBranch};
-            RequireRecoveryManagedInputs(r);
-        }
+        static List<NpcContribution> PrepareNpcContributionRecords(List<NpcContribution> rows){if(rows.Count!=0)throw new Exception();return rows;}
+        PreparedNpcTradeRestore PrepareLocalNpcTrades(byte[] bytes){if(bytes.Length!=0)throw new Exception();return new PreparedNpcTradeRestore();}
+        void ReconcileIncomeJournal(WalletApplication prepared){}
+        void CancelNpcShopRecovery(ClientJournalRestore r){}
         void RequireClientInventoryPreparation(ClientRecoveryJournal j,PlayerController p){throw new Exception();}
         void RestoreCrestRecovery(CrestRecoverySnapshot s,PlayerController p){}
-        void RestoreNpcShopPersonal(PlayerController p,object o){}
-        void StageClientRecoveryDrops(ClientJournalRestore r){if(r.snapshot.drops.Count!=0)throw new Exception();}
+        static void RestoreNpcShopPersonal(PlayerController p,object o){throw new Exception();}
         void RestoreGunSoulRecoveryAppearance(PlayerController p,GunSoulRecovery g){}
         void RestoreNpcShopRecovery(ClientJournalRestore r){}
         static System.Reflection.FieldInfo NpcGiverPicked, NpcGiverRoom;
@@ -367,7 +384,7 @@ namespace EtgMultiplayer {
         void InstallNpcContributionRecords(List<NpcContribution> c){}void InstallLocalNpcTrades(PreparedNpcTradeRestore t){}
         void RestoreNpcGunslingTasks(ClientJournalRestore r){}void RestoreNpcWinchesterGames(ClientJournalRestore r){}
         void RetainMountedCrestBindings(PlayerController p){}void CleanupNpcWinchesterRestore(ClientJournalRestore r){}
-        void CleanupNpcGunslingRestore(ClientJournalRestore r){}void CleanupClientRecoveryStage(ClientJournalRestore r){}
+        void CleanupNpcGunslingRestore(ClientJournalRestore r){}
         Dictionary<int,CoopLife> coopLives=new Dictionary<int,CoopLife>();
         HostCheckpoint clientHostCheckpoint;
         string lastError;int clientRecoveryRestores;
@@ -402,7 +419,7 @@ namespace EtgMultiplayer {
         }
         static Mod Host(){
             var h=new Mod{hosting=true,IsClient=false,mySlot=0};
-            for(int s=1;s<=3;s++)h.peers[new PeerHandle(s)]=new Peer{handle=new PeerHandle(s),assignedSlot=s};
+            for(int s=1;s<=3;s++)h.peers[new PeerHandle{id=s}]=new Peer{handle=new PeerHandle{id=s},assignedSlot=s};
             return h;
         }
         static void Ordinals(){
@@ -410,7 +427,7 @@ namespace EtgMultiplayer {
             var owner=new Mod();owner.Connect(1,10,false);
             var b=new Mod();b.Connect(1,10,false,2);b.Identity(1,owner.participantId,10);
             var c=new Mod();c.Connect(1,10,false,3);c.Identity(1,owner.participantId,10);
-            var h=Host();var sender=h.peers[new PeerHandle(1)];
+            var h=Host();var sender=h.peers[new PeerHandle{id=1}];
             byte[] first=null;
             for(uint n=1;n<=3;n++){
                 if(n>1){
@@ -421,14 +438,14 @@ namespace EtgMultiplayer {
                 }
                 Vector2 point=new Vector2(n==3?28:4,9);
                 uint ordinal=owner.SubmitActiveProfile(owner.heal,ActiveProfileHeal,point,false,0);
-                Check(ordinal==n&&BitConverter.ToUInt32(owner.lastActiveItemRequestPacket,12)==n,"monotonic wire ordinal");
+                Check(ordinal==n&&BitConverter.ToUInt32(owner.sentActiveRequest,12)==n,"monotonic wire ordinal");
                 byte[] result=h.BuildActiveItemUsedPacket(1,81,n,ActiveProfileHeal,point,ActiveItemResultExecuted,0);
                 var answer=new ActiveItemAnswer{result=1,ownerSlot=1,ownerAcked=true,profile=ActiveProfileHeal,
                     itemId=81,requestPoint=point,appliedPoint=point,generation=h.activeItemAnswerGeneration};
                 h.ActiveItemAnswerTable(1,sender.incarnationId)[n]=answer;
                 answer.consumers.Add(2);answer.consumers.Add(3);
                 foreach(var observer in new[]{b,c}){
-                    var seat=h.peers[new PeerHandle(observer.mySlot)];
+                    var seat=h.peers[new PeerHandle{id=observer.mySlot}];
                     answer.consumerIncarnations[observer.mySlot]=seat.incarnationId;
                     if(first!=null){
                         observer.HandleActiveItemUsed(first);
@@ -484,13 +501,13 @@ namespace EtgMultiplayer {
             var late=new Mod{mySlot=2};GameManager.Instance=new GameManager();
             late.HandleDamageCredit(h.outbox[2]);late.HandleDamageCredit(h.outbox[2]);
             Check(GameManager.Instance.PrimaryPlayer.activeItems[0].CurrentDamageCooldown==388,"no pre-admission credit");
-            h.peers[new PeerHandle(2)]=new Peer{assignedSlot=2};
+            h.peers[new PeerHandle{id=2}]=new Peer{assignedSlot=2};
             h.RecordDamageCredit(2,false);Time.unscaledTime++;h.TickDamageCreditLedger();
             Check(BitConverter.ToSingle(h.outbox[2],12)==14,"rebind retains cut");
-            h.peers[new PeerHandle(3)].transportRecoveryPending=true;
+            h.peers[new PeerHandle{id=3}].transportRecoveryPending=true;
             h.RecordDamageCredit(1,false);Time.unscaledTime++;h.TickDamageCreditLedger();
             Check(h.refused==1&&BitConverter.ToSingle(h.outbox[3],12)==9,"transport-gated target");
-            h.peers[new PeerHandle(3)].transportRecoveryPending=false;
+            h.peers[new PeerHandle{id=3}].transportRecoveryPending=false;
             h.blockedSlot=3;Time.unscaledTime++;h.TickDamageCreditLedger();
             Check(h.damageCreditDirtySlots==(1<<3)&&BitConverter.ToSingle(h.outbox[3],12)==9,"blocked retry stays dirty");
             h.blockedSlot=0;Time.unscaledTime++;h.TickDamageCreditLedger();
@@ -524,7 +541,7 @@ namespace EtgMultiplayer {
             Reject(delegate{p.CaptureClientJournal();},"reentrant damage capture");p.applyingDamageCredit=false;
             byte[] encoded=null;
             foreach(bool catalog in new[]{false,true}){
-                RecoveryPickupRefs.catalog=catalog;
+                fixtureCatalog=new CompatPickupWireMap{HasExternal=catalog};
                 byte[] b=EncodeClientJournal(j);encoded=PackRecoveryFile(2,b);
                 Check(BitConverter.ToUInt16(encoded,4)==(catalog?21:20),"new disk version");
                 var decoded=DecodeClientJournal(UnpackRecoveryFile(2,encoded));
@@ -592,7 +609,7 @@ namespace EtgMultiplayer {
         }
         static void Reconnect(byte[] file){
             var c=Fresh(file);c.TickReady();var player=GameManager.Instance.PrimaryPlayer;
-            var receipt=c.clientJournalRestores[player];var journal=c.pendingClientJournal;
+            ClientJournalRestore receipt; Check(c.clientJournalRestores.TryGetValue(player,out receipt),"receipt for installed player");var journal=c.pendingClientJournal;
             Check(receipt.completed&&c.clientRecoveryApplied&&c.handshake.Length==124,"initial native completion");
             var old=c.AckFor(c.handshake);var nonce=c.clientRecoveryHandshake.nonce;
             Check(c.ClientRecoveryHandshakeMatches(old,c.manualPeer),"first nonce");
@@ -631,7 +648,7 @@ namespace EtgMultiplayer {
             c.clientRecoveryGate.StageJournal(DecodeClientJournal(EncodeClientJournal(journal)));deny("replaced journal");c.clientRecoveryGate.StageJournal(journal);
             GameManager.Instance.PrimaryPlayer=new PlayerController();deny("player");GameManager.Instance.PrimaryPlayer=player;
             c.clientRecoveryProgress.StageHandshake(old);c.TickReady();
-            Check(c.ClientJournalRestoreCommitted(journal)&&c.clientRecoveryHandshake.nonce!=nonce&&c.PendingHandshake==null,
+            Check(c.ClientJournalRestoreCommitted(journal)&&c.clientRecoveryHandshake.nonce!=nonce&&c.NoPendingAck()&&!c.ClientRecoveryHandshakeMatches(old,c.manualPeer),
                 "current replacement, fresh nonce");
             Check(!c.incomeBaselineInstalled&&!c.liveCoinsInstalled,"reauthentication cannot install network state");
             Check(c.nativeInstalls==1&&player.warps==1&&c.clientRecoveryRestores==1&&c.damageCreditAppliedTotal==305,
@@ -644,45 +661,47 @@ namespace EtgMultiplayer {
             Check(c.ClientJournalRestoreCommitted(journal)&&c.nativeInstalls==1&&player.warps==1
                 &&!c.ClientRecoveryHandshakeMatches(second,c.manualPeer),"same handle, transaction retry without replay");
             Warm("installed owner/world + redundant rebind rejection",delegate{
-                if(!c.ClientJournalOwnerCurrent(receipt)||!c.ClientJournalWorldCurrent(receipt)
-                    ||!c.ClientJournalInstallCurrent(receipt)||c.TryRebindClientJournal(journal))throw new Exception("owner");
+                var port=new RecoveryCommitPort(c);
+                if(!port.OwnerCurrent(receipt)||!port.Identified(receipt)||!c.ClientJournalRestoreCommitted(journal,false)
+                    ||!port.InstallCurrent(receipt)||c.TryRebindClientJournal(journal))throw new Exception("owner");
             });
             c.clientRecoveryProgress.StageHandshake(c.AckFor(c.handshake));c.pendingRecoveryHandshakePeer=c.manualPeer;
             c.TickPendingRecoveryHandshake();
             Check(c.published==1&&c.ComputeClientGameplayReadiness(out mask)==ClientGameplayReadiness.Ready,"fresh ACK ready");
             c=Fresh(file);c.TickReady();player=GameManager.Instance.PrimaryPlayer;
             c.myFloor++;c.lastFollowedFloor++;GameManager.Instance.Dungeon=new GameManager.World();
-            var previous=c.clientJournalRestores[player];
             c.currentFloorDescriptor=new FloorDescriptor{epoch=c.sessionEpoch-1,generation=c.myFloor};
-            Check(!c.ClientJournalFloorAdvanced(previous),"wrong descriptor epoch");
+            Reject(delegate{c.RestoreClientJournal(c.pendingClientJournal);},"wrong descriptor epoch");
             c.currentFloorDescriptor.epoch=c.sessionEpoch;c.currentFloorDescriptor.generation--;
-            Check(!c.ClientJournalFloorAdvanced(previous),"wrong descriptor generation");
+            Reject(delegate{c.RestoreClientJournal(c.pendingClientJournal);},"wrong descriptor generation");
             c.currentFloorDescriptor.generation=c.myFloor;
             c.RestoreClientJournal(c.pendingClientJournal);
             Check(c.ClientJournalRestoreCommitted(c.pendingClientJournal)&&c.nativeInstalls==1,"normal forward renewal");
         }
         static void RecordReferences(){
-            var refs=new RecoveryPickupRefs();
+            Instance=new Mod();
+            fixtureCatalog=new CompatPickupWireMap();
+            var stock=RecoveryPickupRefs.WriteHeader(new BinaryWriter(Stream.Null));
+            fixtureCatalog=new CompatPickupWireMap{HasExternal=true};
+            var refs=RecoveryPickupRefs.WriteHeader(new BinaryWriter(Stream.Null));
             var b=new byte[9];b[1]=1;
-            Check(ReadRecoveryVitals(null,0,refs)==null&&ReadRecoveryVitals(b,1,refs).equipText=="local","vitals null or local equipment");
+            Check(ReadRecoveryVitals(null,0,refs)==null&&ReadRecoveryVitals(b,1,refs).equipText=="1003,1005","vitals null or local equipment");
             Check(ReadRecoveryStatsRecord(null,0,refs)==null,"invalid statistics remain null");
-            b[1]=13;b[2]=15;
+            BitConverter.GetBytes((ushort)1013).CopyTo(b,1);BitConverter.GetBytes((ushort)1015).CopyTo(b,3);
             var stats=ReadRecoveryStatsRecord(b,1,refs);
-            Check(stats.cardItems.Count==2&&stats.cardItems[0]==3&&stats.cardItems[1]==5&&stats.cardItemsText=="local","local card IDs in order and text");
+            Check(stats.cardItems.Count==2&&stats.cardItems[0]==1003&&stats.cardItems[1]==1005&&stats.cardItemsText=="1003,1005","local card IDs in order and text");
             Array.Clear(b,0,b.Length);
-            Check(new Mod().WriteRecoveryStatsRecord(b,1,2,stats,refs)=="stored"&&b[0]==0&&b[1]==13&&b[2]==15,"write card IDs and full equipment text");
+            Check(Instance.WriteRecoveryStatsRecord(b,1,2,stats,refs)=="1013,1015"&&b[0]==0&&BitConverter.ToUInt16(b,1)==1013&&BitConverter.ToUInt16(b,3)==1015,"write card IDs and full equipment text");
             using(var ms=new MemoryStream())
             using(var reader=new BinaryReader(ms)){
                 var inv=new RecoveryInventory();inv.item.pickupId=42;
-                Check(ReadRecoveryEquipmentText(reader,inv,refs)=="42","legacy absent suffix uses local inventory");
-                RecoveryPickupRefs.catalog=true;
+                Check(ReadRecoveryEquipmentText(reader,inv,stock)=="42","legacy absent suffix uses local inventory");
                 bool rejected=false;
                 try{ReadRecoveryEquipmentText(reader,inv,refs);}catch(EndOfStreamException){rejected=true;}
-                finally{RecoveryPickupRefs.catalog=false;}
                 Check(rejected,"stamped absent suffix rejected");
-                var writer=new BinaryWriter(ms);writer.Write("");writer.Write("stored");writer.Flush();ms.Position=0;
+                var writer=new BinaryWriter(ms);writer.Write("");writer.Write("1013,1015");writer.Flush();ms.Position=0;
                 Check(ReadRecoveryEquipmentText(reader,null,refs)=="","empty suffix is not absent");
-                Check(ReadRecoveryEquipmentText(reader,null,refs)=="local"&&ms.Position==ms.Length,"present suffix translated once");
+                Check(ReadRecoveryEquipmentText(reader,null,refs)=="1003,1005"&&ms.Position==ms.Length,"present suffix translated once");
             }
         }
         public static int Main(){

@@ -100,6 +100,8 @@ function Session-Probe {
         $f[0]
         $r26Guid
         $f[1]
+        $r26Namespace
+        'public partial class EtgMultiplayerPlugin {'
         $r26Members
         $f[2]
         $r26Assignment
@@ -107,8 +109,7 @@ function Session-Probe {
         Slice PickupState 'state.damageCooldown = Mathf.Max(0f, active.CurrentDamageCooldown);' 'state.roomCooldown = Math.Max(0, active.CurrentRoomCooldown);'
         $f[4]
         Slice PickupState 'active.CurrentDamageCooldown = state.damageCooldown;' 'active.CurrentRoomCooldown = state.roomCooldown;'
-        $f[5].Replace('object currentFloorDescriptor=new object(),clientLoadingFloor,clientInventoryPreparation;',
-            'class FloorDescriptor{public int generation=4;public uint epoch=5;} FloorDescriptor currentFloorDescriptor=new FloorDescriptor(); object clientLoadingFloor,clientInventoryPreparation;')
+        $f[5]
         $r26Restore
         $r26Timer
         $f[6].Replace('R26A','R28A')
@@ -116,9 +117,7 @@ function Session-Probe {
         $r26Damage
         '}'
         Part $f[7] 'static Mod Fresh(' 'static void Damage('
-        (Part $f[7] 'byte[] AckFor(' 'public static int Main(').Replace('c.currentFloorDescriptor=new object();',
-            'c.currentFloorDescriptor=new FloorDescriptor{generation=c.myFloor};').Replace('c.currentFloorDescriptor=receipt.descriptor;',
-            'c.currentFloorDescriptor=(FloorDescriptor)receipt.descriptor;')
+        Part $f[7] 'byte[] AckFor(' 'public static int Main('
 @'
         static int encodes;
         int blocked,consumed;
@@ -136,7 +135,7 @@ function Session-Probe {
         static void Combined(byte[] file,bool retry){
             var c=Fresh(file);c.TickReady();
             var player=GameManager.Instance.PrimaryPlayer;
-            var receipt=c.clientJournalRestores[player];var j=c.pendingClientJournal;
+            ClientJournalRestore receipt;Check(c.clientJournalRestores.TryGetValue(player,out receipt),"installed receipt");var j=c.pendingClientJournal;
             var old=c.AckFor(c.handshake);var nonce=c.clientRecoveryHandshake.nonce;
             c.Connect(2,12,true);
             int floor=receipt.floor;c.myFloor++;
@@ -161,9 +160,10 @@ function Session-Probe {
             c.clientRecoveryProgress.StageHandshake(old);
             if(retry)c.clientRecoveryProgress.RejectJournalReceipt();
             c.TickReady();
+            ClientJournalRestore current;
             Check(c.clientRecoveryApplied&&c.ClientJournalRestoreCommitted(j)&&receipt.binding==12
-                &&receipt.floor==floor+1&&receipt==c.clientJournalRestores[player],"joint lease");
-            Check(c.PendingHandshake==null&&c.clientRecoveryHandshake.nonce!=nonce
+                &&receipt.floor==floor+1&&c.clientJournalRestores.TryGetValue(player,out current)&&receipt==current,"joint lease");
+            Check(c.NoPendingAck()&&c.clientRecoveryHandshake.nonce!=nonce
                 &&!c.ClientRecoveryHandshakeMatches(old,c.manualPeer)&&!c.TryRebindClientJournal(j),"one nonce");
             Check(!c.incomeBaselineInstalled&&!c.liveCoinsInstalled&&c.nativeInstalls==1&&player.warps==1,"no replay or synthetic baseline");
             int before=encodes;
@@ -180,7 +180,7 @@ function Session-Probe {
         }
         static void LastCredit(){
             var h=Host();Time.unscaledTime=1;
-            var key=new PeerHandle(2);var link=h.peers[key];
+            var key=new PeerHandle{id=2};var link=h.peers[key];
             h.RecordDamageCredit(100,false);h.NoteMidRunJoinAdmitted(2);
             link.transportRecoveryPending=true;h.RecordDamageCredit(7,false);h.TickDamageCreditLedger();
             Check(h.sent[1]==1&&h.sent[2]==0&&h.sent[3]==1&&h.damageCreditDirtySlots==4,"dirty slot");
