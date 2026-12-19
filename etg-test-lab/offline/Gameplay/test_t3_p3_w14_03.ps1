@@ -1,44 +1,15 @@
 #requires -Version 7.0
 # Offline, in memory. Compare the frozen classifier and its C5 reader with the current production codec.
-param([switch]$TicketOnly)
+if ($args.Count -gt 0) {
+    throw 'Current worktree mode accepts no arguments; the historical -TicketOnly overlay was removed.'
+}
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . (Join-Path $PSScriptRoot '../../contracts/PacketDomainProjection.ps1')
 $base = 'af12e68697c68fd1a7972e2fa01c7e9df9ecf9db'
-$layout = 'worktree'
-if ($TicketOnly) {
-    # No checkout or scratch files: overlay the ticket files and their C5 codec on the pre-wave sources.
-    $layout = 'ticket-only'
-    $index = New-PacketDomainIndex -Baseline $base
-    $ticket = 'bab2465414daf27c99142ac1583d73d9fa8e1a92'
-    $hostSource = 'src/Session/EtgMultiplayerMidRunJoin.cs'
-    foreach ($relative in 'src/Networking/EtgMultiplayerPacketSession.cs',$hostSource) {
-        if ($relative -ceq $hostSource) {
-            # W14 added only SessionPacketAccess here. Its unqualified Exact binds to the pre-wave nested PacketInput.
-            $blob = $ticket + ':' + $relative
-            $lines = git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -C $repo show --no-textconv --no-ext-diff $blob
-            if ($LASTEXITCODE) { throw "Missing local W14 host port: $blob" }
-            $patch = New-TestInputIndex -VirtualSource @(@{Path=$blob; Text=($lines -join [Environment]::NewLine)})
-        } else {
-            $patch = New-TestInputIndex -SourceFiles @(Join-Path $repo $relative)
-        }
-        $old = @($index.Compilation.SyntaxTrees | Where-Object FilePath -CEQ ($base + ':' + $relative))
-        if ($old.Count -ne 1) { throw "Missing pre-wave source: $relative" }
-        $new = $patch.Compilation.SyntaxTrees[0]
-        $index.Compilation = $index.Compilation.ReplaceSyntaxTree($old[0], $new)
-        $index.Sources.Add($new.FilePath, $patch.Sources[$new.FilePath])
-    }
-    $wirePatch = New-TestInputIndex -SourceFiles @(Join-Path $repo 'src/Networking/FoyerShortcutWire.cs')
-    $wireTree = $wirePatch.Compilation.SyntaxTrees[0]
-    $index.Compilation = $index.Compilation.AddSyntaxTrees([Microsoft.CodeAnalysis.SyntaxTree[]]@($wireTree))
-    $index.Sources.Add($wireTree.FilePath, $wirePatch.Sources[$wireTree.FilePath])
-} else {
-    $index = New-PacketDomainIndex
-}
+$index = New-PacketDomainIndex
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
-$validator = Get-TestMember -Index $index -TypeName 'EtgMultiplayer.PacketSession' -Kind Method -Name TryValidate -ParameterTypes @(
-    'System.Byte[]','System.Int32','System.Int32','System.Byte',"$plugin.PacketEntry",'System.Boolean'
-) -RefKinds None,None,None,None,None,Out
+$validator = Get-PacketDomainValidator $index B01
 $domain = $validator.Node.Parent
 if ($domain.Modifiers.ToString() -cne 'internal static' -or $domain.Parent.Name.ToString() -cne 'EtgMultiplayer' -or
     $domain.Parent.Members.Count -ne 1 -or $validator.Node.ReturnType.ToString() -cne 'bool' -or
@@ -47,7 +18,6 @@ $map = @(Get-PacketDomainMap -Domain B01)
 $cases = @(Get-PacketOuterCases $index $validator)
 if ($cases.Count -ne 25 -or (Compare-Object $map.Opcode $cases.Opcode)) { throw 'B01 opcode ownership changed' }
 
-# Follow the actual production route. The W14 ticket-only overlay predates the W16 host forwarder.
 function Assert-DispatchTarget($caller, [string]$expression, $expected) {
     $call = @($caller.Node.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.ToString() -ceq $expression
@@ -61,15 +31,7 @@ function Assert-DispatchTarget($caller, [string]$expression, $expected) {
         throw "$($caller.Id) resolved the wrong $expression target"
     }
 }
-$core = Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name TryValidatePacketCore
-if (!$TicketOnly) {
-    $dispatcher = 'EtgMultiplayer.PacketValidationDispatcher'
-    $leaf = Get-TestMember -Index $index -TypeName $dispatcher -Kind Method -Name TryValidatePacketCore
-    if ($core.Node.Body.Statements.Count -ne 1 -or $core.Node.Body.Statements[0].ToString() -cne
-        'return global::EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketCore(data, offset, length, opcode, entry, out valid);') { throw 'Not a transparent host forwarder' }
-    Assert-DispatchTarget $core 'global::EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketCore' $leaf
-    $core = $leaf
-}
+$core = Get-TestMember -Index $index -TypeName EtgMultiplayer.PacketValidationDispatcher -Kind Method -Name TryValidatePacketCore
 Assert-DispatchTarget $core 'PacketSession.TryValidate' $validator
 $handler = Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name HandlePacketRange
 $statements = @($handler.Node.Body.Statements)
@@ -115,20 +77,12 @@ $fields = @($constants) + @(
     'FoyerShortcutRequestKind','FoyerShortcutAnimateFlag','FoyerShortcutDirRightFlag','FoyerShortcutBossRushPaidFlag','FoyerShortcutHasTargetFlag'
 )
 $ids = @($fields | ForEach-Object { "F:$plugin.$_" }) + @(
-    "T:$plugin.PacketEntry",$port.Id,
+    $port.Id,"F:$plugin.ScoreboardRowSize",
     "M:$plugin.ReadParticipantId(System.Byte[],System.Int32)",
     "M:$plugin.IsCompleteIdentityPacket(System.Byte[])","M:$plugin.IsCompleteCheckpointPacket(System.Byte[])",
     "T:$plugin.FoyerShortcutWire"
 )
-# W14 also moves PacketInput. Compile the real adapter at its actual location, never a stub.
-$inputNamespace = ''
-if ($index.Compilation.GetTypeByMetadataName('EtgMultiplayer.PacketInput')) {
-    # The standalone adapter owns its full bounded-borrow path.
-    if (!$TicketOnly) { $ids += "F:$plugin.ScoreboardRowSize" }
-    $inputNamespace = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketInput').Node.Parent.ToString()
-} else {
-    $ids += "T:$plugin.PacketInput","T:$plugin.CompletePacketScratch"
-}
+$inputNamespace = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketInput').Node.Parent.ToString()
 $wire = 'Revision','CompatibilityRevision','Magic','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgWorldEnvelope',
     'ScopeControl','ScopeRun','ScopeFloor','ScopeUnknown','RunScopedTypes','ControlScopedTypes'
 # Resolve the real private header writer with only Unity's value type substituted.
@@ -144,7 +98,7 @@ $code = @(
     $inputNamespace
     $vector3
     'namespace EtgMultiplayer {'
-    if (!$TicketOnly) {
+    $(
         # The host now delegates identity validation and owned copies. Project the exact readers it calls.
         $admission = 'EtgMultiplayer.IdentityAnnouncementAdmission'
         $reader = Get-TestMember -Index $index -Id "M:$admission.IsCompletePacket(System.Byte[])"
@@ -186,7 +140,8 @@ $code = @(
         (Get-TestMember -Index $index -Id "F:$admission.Size").Source
         $reader.Source
         '}'
-    }
+    )
+    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketEntry').Source
     'public static class WireProtocol {'
     (New-TestProjection -Index $index -MemberIds (@($wire | ForEach-Object { "F:EtgMultiplayer.WireProtocol.$_" }) +
         'M:EtgMultiplayer.WireProtocol.ScopeOf(System.Byte)')).Code
@@ -200,17 +155,15 @@ $code = @(
         (Get-TestMember -Index $index -Id "T:EtgMultiplayer.$name").Source
     }
     'public partial class EtgMultiplayerPlugin {'
-    if (!$TicketOnly) {
-        'internal struct CheckpointTransferAccess {'
-        (New-TestProjection -Index $index -MemberIds @("F:$plugin.CheckpointTransferAccess.PlayerLimit",
-            "F:$plugin.CheckpointTransferAccess.RestoreLimit")).Code
-        '}'
-        $access = "$plugin.IdentityAnnouncementAccess"
-        'internal struct IdentityAnnouncementAccess {'
-        (New-TestProjection -Index $index -MemberIds @("F:$access.PacketMagic","F:$access.IdentityMessage",
-            "F:$access.MaxCharacter","F:$access.Revision","M:$access.ReadId(System.Byte[],System.Int32)")).Code
-        '}'
-    }
+    'internal struct CheckpointTransferAccess {'
+    (New-TestProjection -Index $index -MemberIds @("F:$plugin.CheckpointTransferAccess.PlayerLimit",
+        "F:$plugin.CheckpointTransferAccess.RestoreLimit")).Code
+    '}'
+    $access = "$plugin.IdentityAnnouncementAccess"
+    'internal struct IdentityAnnouncementAccess {'
+    (New-TestProjection -Index $index -MemberIds @("F:$access.PacketMagic","F:$access.IdentityMessage",
+        "F:$access.MaxCharacter","F:$access.Revision","M:$access.ReadId(System.Byte[],System.Int32)")).Code
+    '}'
     $beforeFoyer.Code
     (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name WritePacketHeader).Source
     (New-TestProjection -Index $index -MemberIds $ids).Code
@@ -218,7 +171,7 @@ $code = @(
     '} }'
 @'
 namespace EtgMultiplayer {
-    using Entry = EtgMultiplayerPlugin.PacketEntry;
+    using Entry = EtgMultiplayer.PacketEntry;
     using Foyer = EtgMultiplayerPlugin.FoyerShortcutWire;
     public static class W1403SessionChecks {
         static int vectors, unknown, wireChecks;
@@ -395,4 +348,4 @@ namespace EtgMultiplayer {
 ) -join [Environment]::NewLine
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+'
 $report = [EtgMultiplayer.W1403SessionChecks]::Run()
-"PASS W14-03 ($layout): B01 25/25; $report; bare-0x2C rejected at ingress (source); offline in-memory C# 5."
+"PASS W14-03: B01 25/25; $report; bare-0x2C rejected at ingress (source); offline in-memory C# 5."

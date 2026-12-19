@@ -128,10 +128,9 @@ $members = @(
     }
     FlatState (Decl $state 'bankProjectileComponents')
     Decl (TypeNode (Read-Source PlayerProjectileTargets) EtgMultiplayerPlugin) BroadcastProjectilePacket
-    $gate=@([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Source PacketValidation)).GetRoot().DescendantNodes() |
-        Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'IsCompleteProjectileRemoveRange' })
-    if($gate.Count -ne 1){throw 'Missing real projectile remove range gate'}
-    $gate[0].ToString().Replace('Values.IsFinite(', 'IsFinite(')
+    $combatRules=TypeNode (Read-Source PacketCombat) CombatPacketRules
+    Decl $combatRules IsCompleteProjectileRemoveRange
+    Decl $combatRules IsFinite
     Decl (TypeNode (Read-Source ProjectileTrapBridge) EtgMultiplayerPlugin) IsTrapOwner
     foreach($name in 'ResourceGuidFor','ResolveResourceKey','ResolveProjectilePrefab','RememberBulletTemplate','RefreshResourceTelemetry','ReferencedResourceKeys','ReplicaBorrowCurrent'){
         Replica ((Decl $replicaType $name) -creplace '^internal ', 'private ')
@@ -309,7 +308,6 @@ class Probe {
         for(int i=0;i<Iterations;i++) step();
         return GC.GetAllocatedBytesForCurrentThread()-start;
     }
-    static bool IsFinite(float x){return !float.IsInfinity(x) && !float.IsNaN(x);}
     List<int> loopCache=new List<int>();
     long hostLoopAnimSuppressedResends;
     void FloorReset() { $floor }

@@ -80,13 +80,14 @@ function Get-PacketDomainMap {
 function Get-PacketDomainValidator($Index, [string]$Domain) {
     $type = @(Get-PacketDomainMap -Domain $Domain)[0].TypeName
     # The historical map is intentionally unchanged. Resolve a migrated domain at its actual owner.
-    $standalone = @{ B01='EtgMultiplayer.PacketSession'; B02='EtgMultiplayer.PacketPlayer'; B04='EtgMultiplayer.PacketActors'; B06='EtgMultiplayer.PacketEconomy' }[$Domain]
+    $standalone = @{ B01='EtgMultiplayer.PacketSession'; B02='EtgMultiplayer.PacketPlayer'; B04='EtgMultiplayer.PacketActors'; B05='EtgMultiplayer.WorldPacketShapePolicy'; B06='EtgMultiplayer.PacketEconomy' }[$Domain]
     if ($standalone -and $Index.Compilation.GetTypeByMetadataName($standalone)) {
         $type = $standalone
     }
+    $entry = if ($Index.Compilation.GetTypeByMetadataName('EtgMultiplayer.PacketEntry')) { 'EtgMultiplayer.PacketEntry' } else { 'EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry' }
     $argsForMethod = @{
         Index = $Index; TypeName = $type; Kind = 'Method'; Name = 'TryValidate'
-        ParameterTypes = 'System.Byte[]','System.Int32','System.Int32','System.Byte','EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry','System.Boolean'
+        ParameterTypes = 'System.Byte[]','System.Int32','System.Int32','System.Byte',$entry,'System.Boolean'
         RefKinds = 'None','None','None','None','None','Out'
     }
     $member = Get-TestMember @argsForMethod
@@ -104,6 +105,36 @@ function Get-PacketInputProjection($Index) {
         Usings = $inputType.Node.Parent.Usings.ToString()
         Source = $inputType.Source
     }
+}
+
+function Get-HitBatchProjection($Index) {
+    $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+    $rules = 'EtgMultiplayer.CombatPacketRules'
+    $constants = 'MsgEnemyHit','MaxPeers','EnemyHitInstantSingle','EnemyHitBlackHoleNova','EnemyHitNativeBlueGuon',
+        'EnemyHitWolf','EnemyHitNativePlayerExplosion','EnemyHitFreeze','EnemyHitDevolver','EnemyHitNativePlayerSword'
+    $parts = @(
+        'private static class CombatPacketRules {'
+        foreach ($name in 'ValidateEnemyHitBatchPacket','IsCompleteEnemyHit','IsFinite') {
+            (Get-TestMember -Index $Index -TypeName $rules -Kind Method -Name $name).Source
+        }
+        (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketSlice').Source
+        'private static class PacketInput {'
+        (Get-TestMember -Index $Index -TypeName EtgMultiplayer.PacketInput -Kind Method -Name Slice).Source
+        '} private static class WireProtocol {'
+        foreach ($name in 'Magic','Revision','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgEnemyHitBatch') {
+            (Get-TestMember -Index $Index -Id "F:EtgMultiplayer.WireProtocol.$name").Source
+        }
+        '} private static class Port {'
+        foreach ($name in $constants) {
+            (Get-TestMember -Index $Index -Id "F:$plugin.$name").Source.Replace('private const','internal const')
+        }
+        (Get-TestMember -Index $Index -Id "F:$plugin.CombatPacketAccess.MaxDamageCategory").Source
+        (Get-TestMember -Index $Index -Id "F:$plugin.DirectGunStatus").Source
+        (Get-TestMember -Index $Index -TypeName "$plugin+CombatPacketAccess" -Kind Method -Name FreezeHit).Source
+        (Get-TestMember -Index $Index -TypeName $plugin -Kind Method -Name FreezeHitPacketValid).Source
+        '} }'
+    )
+    $parts -join [Environment]::NewLine
 }
 
 function Get-PacketRevisionOwner($Index) {

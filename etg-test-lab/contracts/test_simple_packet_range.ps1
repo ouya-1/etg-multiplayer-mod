@@ -277,22 +277,21 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
     $entryCode += (Get-TestMember -Index $Index -TypeName $plugin -Kind Method -Name IsCompletePacketCore).Source
     $entryCode += 'private static class CompletePacketScratch { public static byte[] Copy(byte[] d, int o, int n) { throw new InvalidOperationException("Scratch touched"); } }'
     $hostMembers.AddRange([string[]]$entryCode)
-    foreach ($name in 'PacketEntry','PacketWorld') { $hostMembers.Add((Get-TestMember -Index $Index -Id "T:$plugin.$name").Source) }
+    $scopes.Add((Join-B08Scope '' @((Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketEntry').Source)))
     # PacketSession aliases the nested wire type; keep its real validator and lexical constants.
     $foyerWire = Get-TestMember -Index $Index -Id "T:$plugin.FoyerShortcutWire"
     $hostMembers.AddRange([string[]]@(New-B08Type $foyerWire @('KindState','MaxTargetBytes','IsComplete')))
     $hostMembers.Add((Get-TestMember -Index $Index -TypeName $plugin -Kind Method -Name IsFinite).Source)
-    if ($StagePredicates) { $hostMembers.Add((Get-TestMember -Index $Index -Id "T:$plugin.PacketValidationValues").Source) } else { $hostMembers.AddRange([string[]]@(New-B08Type (Get-TestMember -Index $Index -Id "T:$plugin.PacketValidationValues") @('Magic'))) }
+    if ($StagePredicates) { $hostMembers.Add((Get-TestMember -Index $Index -Id "T:$plugin.PacketValidationValues").Source) }
 
     $dispatcher = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketValidationDispatcher'
     $dispatchMethods = @('IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore')
     $playerRules = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PlayerPacketRules'
     $playerPredicates = @($StagePredicates | Where-Object { $_ -and $_ -cin $playerRules.Node.Members.Identifier.ValueText })
-    $dispatchMethods += @($StagePredicates | Where-Object { $_ -and $_ -cnotin $playerPredicates })
     if ($playerPredicates) { $scopes.Add((Join-B08Scope '' @(New-B08Type $playerRules $playerPredicates))) }
     $dispatcherBody = @(New-B08Type $dispatcher $dispatchMethods)
     $map = @(Get-PacketDomainMap)
-    $expected = @($map.TypeName | Sort-Object -Unique | ForEach-Object { ($_.Split('+')[-1] -replace '^PacketCombat$','CombatPacketRules') + '.TryValidate' })
+    $expected = @($map.TypeName | Sort-Object -Unique | ForEach-Object { ($_.Split('+')[-1] -replace '^PacketCombat$','CombatPacketRules' -replace '^PacketWorld$','WorldPacketShapePolicy') + '.TryValidate' })
     Assert-B08Calls ($dispatcherBody -join [Environment]::NewLine) $expected
     $scopes.Add((Join-B08Scope $dispatcher.Node.Parent.Usings.ToString() $dispatcherBody))
 
@@ -301,7 +300,6 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
         $short = $domain.Name
         $validator = switch ($short) {
             B03 { Get-TestMember -Index $Index -TypeName EtgMultiplayer.CombatPacketRules -Kind Method -Name TryValidate }
-            B05 { Get-TestMember -Index $Index -TypeName EtgMultiplayer.WorldPacketShapePolicy -Kind Method -Name TryValidate }
             default { Get-PacketDomainValidator $Index $short }
         }
         $code = Select-B08Cases $Index $validator $Codes -AllowSubset
@@ -332,7 +330,6 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
         $scopes.Add((Join-B08Scope $owner.Parent.Usings.ToString() @("internal static class $class { $code }")))
         switch ($short) {
             B03 { 'CombatPacketRules.TryValidate(data, offset, length, opcode, entry == PacketEntry.Whole, entry == PacketEntry.Shape, out valid)' }
-            B05 { 'PacketWorld.TryValidate(data, offset, length, opcode, entry, out valid)' }
             default { "$class.TryValidate(data, offset, length, opcode, entry, out valid)" }
         }
     }

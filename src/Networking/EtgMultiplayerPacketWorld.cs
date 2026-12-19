@@ -2,7 +2,6 @@ using System;
 
 namespace EtgMultiplayer
 {
-    using PacketEntry = EtgMultiplayerPlugin.PacketEntry;
     using Port = EtgMultiplayerPlugin.WorldPacketAccess;
 
     internal static class WorldPacketShapePolicy
@@ -73,7 +72,7 @@ namespace EtgMultiplayer
                     valid = length >= CrestOfferingWire.Header && length <= CrestOfferingWire.Header + 128;
                     return true;
                 case Port.MsgRoomState:
-                    valid = Port.IsCompleteRoomStatePacket(length, count, revision);
+                    valid = IsCompleteRoomStatePacket(length, count, revision);
                     return true;
                 case Port.MsgTableFlip:
                     valid = IsCompleteTableFlipSlice(packet);
@@ -173,6 +172,12 @@ namespace EtgMultiplayer
                 default:
                     return false;
             }
+        }
+
+        private static bool IsCompleteRoomStatePacket(int length, byte roomCount, byte revision)
+        {
+            return revision == WireProtocol.Revision && roomCount <= 128
+                && length == 12 + roomCount * Port.RoomRecordSize;
         }
 
         private static bool IsCompleteTableFlipSlice(PacketSlice data)

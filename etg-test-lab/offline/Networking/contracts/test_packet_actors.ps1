@@ -23,7 +23,7 @@ foreach ($c in $cases) {
     }
     # Match the same private host operations through the actor port, keeping arguments and branch order.
     $want = $want.Replace('ProtocolRevision','WireProtocol.Revision')
-    $want = $want.Replace('IsCompleteBossState(','Port.BossState(').Replace('IsCompleteEnemySpawn(','Port.EnemySpawn(')
+    if ($op -eq 0x13) { continue }
     $want = $want.Replace('ValidateEnemyShardBurst(','Port.ShardBurst(').Replace('ValidEnemyStatusPacketSlice(','Port.EnemyStatus(')
     $want = $want -creplace '\b(BossAssemblyPacketSize|PacketSize)\b','Port.$1'
     if ($op -eq 0xC2) {
@@ -79,10 +79,8 @@ $portType="$owner.ActorPacketAccess"
 # All private operations must still call their original implementation, with the original arguments.
 $bridge=Get-TestMember -Index $cur -Id "T:$portType"
 $expectedCalls=@{
-    EnemySpawn='IsCompleteEnemySpawn(data,offset,length)'; BossState='IsCompleteBossState(length,count,revision)'
     ShardBurst='ValidateEnemyShardBurst(data,revision,offset,length)'; EnemyStatus='ValidEnemyStatusPacketSlice(slice)'
 }
-$fields=0
 foreach($member in $bridge.Node.Members) {
     if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
         $field=$member.Declaration.Variables[0]
@@ -90,7 +88,6 @@ foreach($member in $bridge.Node.Members) {
             $field.Initializer.Value.ToString() -cne ('EtgMultiplayerPlugin.'+$field.Identifier.ValueText)) {
             throw "ActorPacketAccess must alias the original constant: $field"
         }
-        $fields++
     } else {
         $n=$member.Identifier.ValueText
         if (!$expectedCalls.ContainsKey($n) -or (Canon $member.Body.ToString()) -cne ('{return'+$expectedCalls[$n]+';}')) {
@@ -99,12 +96,9 @@ foreach($member in $bridge.Node.Members) {
         $expectedCalls.Remove($n)
     }
 }
-if ($fields -ne 16 -or $expectedCalls.Count) {throw 'Incomplete actor port'}
-$portMembers=foreach($n in 'MsgEnemyRemove','MsgEnemySpawn','MsgEnemyRequest','MsgEnemyDeath','MsgBossState') {
+if ($expectedCalls.Count) {throw 'Incomplete actor port'}
+$portMembers=foreach($n in 'MsgEnemyRemove','MsgEnemySpawn','MsgEnemyRequest','MsgEnemyDeath','MsgBossState','BossRecordSize') {
     Member $cur "F:$portType.$n"
-}
-$portMembers+=foreach($sig in 'EnemySpawn(System.Byte[],System.Int32,System.Int32)','BossState(System.Int32,System.Int32,System.Byte)') {
-    Member $cur "M:$portType.$sig"
 }
 $packetInput=Get-PacketInputProjection $cur
 $program=@"
@@ -118,13 +112,13 @@ $($packetInput.Source)
 }
 namespace EtgMultiplayer {
 $aliases
+$(Member $cur 'T:EtgMultiplayer.PacketEntry')
 $projected
 $($shared -join [char]10)
 public static class WireProtocol { $($wire -join ' ') }
 public partial class EtgMultiplayerPlugin {
 $($plugin -join ' ')
 $($methods -join [char]10)
-$(Member $cur "T:$owner.PacketEntry")
 internal static class ActorPacketAccess { $($portMembers -join [char]10) }
 static bool IsFinite(float n) { return !float.IsNaN(n) && !float.IsInfinity(n); }
 static bool OldWhole(byte[] data) { switch(data[4]) { $($wholeRows -join [char]10) default:throw new Exception(); } }
@@ -142,6 +136,7 @@ static void Compare(byte[] b) {
     byte[] range=new byte[b.Length+43]; Buffer.BlockCopy(b,0,range,23,b.Length);
     bool valid; byte op=b[4];
     Check(PacketActors.TryValidate(b,0,b.Length,op,PacketEntry.Whole,out valid) && valid==OldWhole(b),"Whole "+op);
+    Check(PacketActors.TryValidate(b,0,b.Length,op,PacketEntry.Slice,out valid) && valid==OldSlice(b,0,b.Length),"exact Slice "+op);
     bool want=OldSlice(range,23,b.Length);
     accepted+=want ? 1 : 0;
     Check(PacketActors.TryValidate(range,23,b.Length,op,PacketEntry.Slice,out valid) && valid==want,"Slice "+op);
@@ -154,6 +149,15 @@ public static void Main() {
     byte[] boss=Make(12+12*BossRecordSize,0x70); boss[6]=12;
     Check(boss.Length>WireProtocol.MaxInnerPayload && OldWhole(boss),"12-record naked BossState");
     Compare(boss);
+    boss[7]--; Compare(boss);
+    boss=Make(12+13*BossRecordSize,0x70); boss[6]=13; Compare(boss);
+    foreach(byte size in new byte[]{0,1,7,255}) {
+        for(int tail=-1;tail<=1;tail++) {
+            byte[] spawn=Make(9+size+tail,0x13);
+            if(spawn.Length>8) spawn[8]=size;
+            Compare(spawn);
+        }
+    }
     foreach(byte f in new byte[] {0,1,2,3,CompanionAdmission.DeathFlagsSilentRetire,CompanionAdmission.DeathFlagsDisplacerImage,255}) {
         byte[] r=Make(11,0x11);r[6]=1;r[10]=f;Compare(r); }
     byte[] hp=Make(EnemyHealthWire.HeaderSize+EnemyHealthWire.RecordSize,0xC2);hp[6]=1;Compare(hp);

@@ -110,7 +110,7 @@ function Get-B10CombatProjection($index, [int]$opcode) {
     }
     $dispatcher = @{Index=$index; TypeName='EtgMultiplayer.PacketValidationDispatcher'; Kind='Method'}
     $range = 'System.Byte[]','System.Int32','System.Int32'
-    $entryKind = 'EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry'
+    $entryKind = 'EtgMultiplayer.PacketEntry'
     $wholeArgs = $range + $entryKind
     $shapeArgs = $range + 'System.Byte' + 'System.Boolean'
     $coreArgs = $range + 'System.Byte' + $entryKind + 'System.Boolean'
@@ -141,7 +141,7 @@ function Get-B10CombatProjection($index, [int]$opcode) {
         $handler = Get-TestMember -Index $index -TypeName $rules -Kind Method -Name IsCompleteEnemyHit -ParameterTypes 'System.Byte[]','System.Int32','System.Int32'
         ($handler.Source.Replace('IsCompleteEnemyHit(', 'IsCompleteLowEnemyHit(').
             Replace('PacketInput.Slice(data, offset, length)', 'new PacketSlice(data, offset, length)').
-            Replace('Port.Finite(', 'IsFinite(').Replace('Port.FreezeHit(', 'FreezeHitPacketValid(').Replace('Port.EnemyHit','EnemyHit'))
+            Replace('Port.FreezeHit(', 'FreezeHitPacketValid(').Replace('Port.EnemyHit','EnemyHit'))
     }
     [pscustomobject]@{Whole=$selected[0].Section; Shape=$selected[0].Section; Hit=$hit; Domain=$true; RouteNegatives=$routeNegatives}
 }
@@ -253,6 +253,7 @@ if ($projection.Domain) {
     if ($shape -notmatch 'valid = IsCompleteEnemyHit\(data, offset, length\);') { throw 'Domain single-hit validator changed' }
     $shape = 'case MsgEnemyHit: return IsCompleteLowEnemyHit(data, 0, data.Length);'
     $members += [Environment]::NewLine + $projection.Hit
+    $members += [Environment]::NewLine + (Get-HitBatchProjection $packetIndex)
 }
 $code = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../Networking/EnemyHitPoolTests.cs')
 $code = $code.Replace('// PRODUCTION_WIRE', $wire).Replace('// PRODUCTION_MEMBERS', $members).Replace('// PRODUCTION_SHAPE', $shape)

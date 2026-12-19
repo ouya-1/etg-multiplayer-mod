@@ -267,6 +267,34 @@ public static class PacketRangeValidation2096Tests
 
         Func<byte[], bool> pure = (Func<byte[], bool>)plugin.GetMethod("IsCompleteWorldEnvelope", StaticMembers)
             .CreateDelegate(typeof(Func<byte[], bool>));
+        byte[] hits = Packet(0x39, 8 + 2 * 33, revision);
+        hits[5] = 1;
+        hits[6] = 2;
+        for (int index = 0; index < 2; index++)
+        {
+            byte[] hit = Packet(0x20, 32, 0);
+            hit[5] = 1;
+            hit[12] = (byte)(index + 1);
+            BitConverter.GetBytes(1f).CopyTo(hit, 16);
+            hits[8 + 33 * index] = 32;
+            hit.CopyTo(hits, 9 + 33 * index);
+        }
+        const int secondRecord = 9 + 32 + 1;
+        hits[secondRecord + 7] = 5;
+        Check(whole(hits) && ranged(Embed(hits), Start, hits.Length), "Unstoppable is legal in a later hit");
+        Check(!whole(Changed(hits, secondRecord + 7, 6)), "damage category above Unstoppable");
+        byte[] hitEnvelope = wrap(hits);
+        Check(!pure(hitEnvelope), "hit batch is deferred to preparation");
+        byte[] backing = Embed(hitEnvelope);
+        byte[] ownedHits = (byte[])Prepare(prepare, backing, hitEnvelope.Length, slices, true)[5];
+        backing[Start + EnvelopeSize + secondRecord] = 0;
+        Check(ownedHits != null && whole(ownedHits), "prepared hits survive changes to the borrowed frame");
+        Prepare(prepare, backing, hitEnvelope.Length, slices, false);
+        byte[] hitAck = Packet(0x3A, 22, revision);
+        hitAck[6] = hitAck[8] = 1;
+        byte[] ackEnvelope = wrap(hitAck);
+        Check(pure(ackEnvelope) && Prepare(prepare, Embed(ackEnvelope), ackEnvelope.Length, slices, true)[5] == null,
+            "batch ACK keeps the borrowed range");
         byte[] corpse1 = Packet(0x87, 14, revision), corpse2 = Packet(0x87, 20, revision);
         corpse1[6] = 1; corpse2[6] = 2;
         byte[] health1 = Packet(0xC2, 22, revision), health2 = Packet(0xC2, 36, revision);

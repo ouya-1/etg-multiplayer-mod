@@ -1,6 +1,5 @@
 namespace EtgMultiplayer
 {
-    using PacketEntry = EtgMultiplayerPlugin.PacketEntry;
     using Port = EtgMultiplayerPlugin.ActorPacketAccess;
 
     // Called after the entry's minimum header and range checks.
@@ -18,7 +17,7 @@ namespace EtgMultiplayer
                     valid = ValidEnemyRemove(data, offset, length, data[offset + 6]);
                     return true;
                 case Port.MsgEnemySpawn:
-                    valid = Port.EnemySpawn(data, offset, length);
+                    valid = length >= 9 && data[offset + 8] > 0 && length >= 9 + data[offset + 8];
                     return true;
                 case Port.MsgEnemyRequest:
                     valid = length >= 8 + 2 * data[offset + 6];
@@ -40,7 +39,7 @@ namespace EtgMultiplayer
                     valid = BabyDragunWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case Port.MsgBossState:
-                    valid = Port.BossState(length, data[offset + 6], data[offset + 7]);
+                    valid = IsCompleteBossState(length, data[offset + 6], data[offset + 7]);
                     return true;
                 case Port.MsgBossAssembly:
                     valid = length == Port.BossAssemblyPacketSize && data[offset + 7] == WireProtocol.Revision;
@@ -212,6 +211,12 @@ namespace EtgMultiplayer
                     valid = false;
                     return false;
             }
+        }
+
+        private static bool IsCompleteBossState(int length, int count, byte revision)
+        {
+            return length >= 12 && count <= 12 && revision == WireProtocol.Revision
+                && length == 12 + count * Port.BossRecordSize;
         }
 
         private static bool ValidEnemyRemove(byte[] data, int offset, int length, int count)

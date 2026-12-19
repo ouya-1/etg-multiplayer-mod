@@ -1442,7 +1442,6 @@ namespace EtgMultiplayer
             if (!held) DispatchInitialHit(ticket, HitBatchEnabled());
         }
 
-        // IsCompletePacket is static. Keep record scratch local to each validation thread.
         [System.ThreadStatic] private static byte[] hit32, hit36, hit52;
         private static byte[] ReadBatchHit(byte[] data, int offset, int size)
         {
@@ -1452,42 +1451,6 @@ namespace EtgMultiplayer
             else hit = hit52 ?? (hit52 = new byte[52]);
             Buffer.BlockCopy(data, offset, hit, 0, size);
             return hit;
-        }
-
-        private static bool ValidHitHeader(byte[] data, byte type, int limit)
-        {
-            return data != null && data.Length >= 8 && data.Length <= WireProtocol.MaxInnerPayload
-                && BitConverter.ToUInt32(data, 0) == Magic && data[4] == type
-                && data[6] > 0 && data[6] <= limit && data[7] == ProtocolRevision;
-        }
-
-        private static bool ValidateEnemyHitBatchPacket(byte[] data)
-        {
-            if (!ValidHitHeader(data, WireProtocol.MsgEnemyHitBatch, 32)
-                || data[5] == 0 || data[5] > MaxPeers) return false;
-            int p = 8;
-            for (int i = 0; i < data[6]; i++)
-            {
-                if (p >= data.Length) return false;
-                int n = data[p++];
-                if ((n != 32 && n != 36 && n != 52) || p + n > data.Length) return false;
-                byte[] hit = ReadBatchHit(data, p, n);
-                if (hit[4] != MsgEnemyHit || hit[5] != data[5] || !IsCompletePacket(hit)
-                    || hit[7] > (int)DamageCategory.Unstoppable || BitConverter.ToUInt32(hit, 12) == 0
-                    || !IsFinite(BitConverter.ToSingle(hit, 20)) || !IsFinite(BitConverter.ToSingle(hit, 24))) return false;
-                int flags = hit[6] & 0xFC;
-                bool force = (flags & EnemyHitNativePlayerSword) != 0 || flags == EnemyHitInstantSingle;
-                bool extended = flags == EnemyHitDevolver || flags == EnemyHitFreeze
-                    || flags == EnemyHitWolf || flags == EnemyHitNativePlayerExplosion;
-                if (force ? n != 36 || !IsFinite(BitConverter.ToSingle(hit, 32)) : !extended && n != 32) return false;
-                float damage = BitConverter.ToSingle(hit, 16);
-                if (!IsFinite(damage) || damage < 0f || damage > 1000000f
-                    || (damage == 0f && flags != EnemyHitDevolver && flags != EnemyHitFreeze
-                        && flags != EnemyHitWolf && flags != EnemyHitNativeBlueGuon && flags != EnemyHitInstantSingle
-                        && !(flags == EnemyHitNativePlayerExplosion && n == 52))) return false;
-                p += n;
-            }
-            return p == data.Length;
         }
 
         private static bool ValidateEnemyHitBatchAckPacket(byte[] data)
@@ -1656,7 +1619,7 @@ namespace EtgMultiplayer
                         Buffer.BlockCopy(wrapped, WorldEnvelopeSize, data, p, n);
                         p += n;
                     }
-                    if (ValidateEnemyHitBatchPacket(data)) SendWorldPacket(data, manualPeer);
+                    if (CombatPacketRules.ValidateEnemyHitBatchPacket(data)) SendWorldPacket(data, manualPeer);
                     else for (int i = start; i < end; i++) SendHitSingle(queuedHitTickets[i]);
                 }
                 finally { hitBatchBuffers[length] = data; }
@@ -1736,7 +1699,7 @@ namespace EtgMultiplayer
 
         private void HandleEnemyHitBatch(byte[] packet, PeerHandle source, Peer connection)
         {
-            if (connection == null || !ValidateEnemyHitBatchPacket(packet) || packet[5] != connection.assignedSlot) return;
+            if (connection == null || !CombatPacketRules.ValidateEnemyHitBatchPacket(packet) || packet[5] != connection.assignedSlot) return;
             collectingHitReplies = true;
             try
             {

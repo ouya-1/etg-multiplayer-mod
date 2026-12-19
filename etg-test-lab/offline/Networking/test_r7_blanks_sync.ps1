@@ -83,7 +83,8 @@ function Get-BlankGateProjection([string]$directory, [bool]$includeEnvironment) 
         # Project the real cases inside the host, where these immutable port forwards
         # resolve directly. Keep the unqualified shape used by the mutation fixtures.
         foreach ($name in @([regex]::Matches($sections,'\bPort\.(\w+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)) {
-            $bridge = Get-TestMember -Index $index -TypeName 'EtgMultiplayer.EtgMultiplayerPlugin+CombatPacketAccess' -Kind Field -Name $name
+            $port = if ($name -cin 'MsgEnvironmentAck','EnvironmentAckBusy') { 'WorldPacketAccess' } else { 'CombatPacketAccess' }
+            $bridge = Get-TestMember -Index $index -TypeName "EtgMultiplayer.EtgMultiplayerPlugin+$port" -Kind Field -Name $name
             $variable = @($bridge.Node.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq $name })
             if ('const' -cnotin $bridge.Node.Modifiers.Text -or $variable.Count -ne 1 -or
                 $variable[0].Initializer.Value.ToString() -cne "EtgMultiplayerPlugin.$name") { throw "Unrecognized blank port: $name" }

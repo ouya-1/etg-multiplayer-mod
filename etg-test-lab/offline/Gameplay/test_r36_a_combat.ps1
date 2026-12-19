@@ -67,11 +67,11 @@ function Project([string[]]$memberIds) {
 $ackRule = Get-TestMember -Index $index -TypeName 'EtgMultiplayer.CombatPacketRules' -Kind Method -Name TryValidate
 $ack = @(Get-PacketOuterCases $index $ackRule | Where-Object Opcode -eq 0x21)
 $whole = Project 'M:EtgMultiplayer.EtgMultiplayerPlugin.IsCompletePacket(System.Byte[])'
-$wholeBridge = Project 'M:EtgMultiplayer.EtgMultiplayerPlugin.IsCompletePacketCore(System.Byte[],System.Int32,System.Int32,EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry)'
-$wholeRoute = Project 'M:EtgMultiplayer.PacketValidationDispatcher.IsCompletePacketCore(System.Byte[],System.Int32,System.Int32,EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry)'
+$wholeBridge = Project 'M:EtgMultiplayer.EtgMultiplayerPlugin.IsCompletePacketCore(System.Byte[],System.Int32,System.Int32,EtgMultiplayer.PacketEntry)'
+$wholeRoute = Project 'M:EtgMultiplayer.PacketValidationDispatcher.IsCompletePacketCore(System.Byte[],System.Int32,System.Int32,EtgMultiplayer.PacketEntry)'
 $shapeBridge = Project 'M:EtgMultiplayer.EtgMultiplayerPlugin.TryValidatePacketShape(System.Byte[],System.Int32,System.Int32,System.Byte,System.Boolean@)'
 $shapeRoute = Project 'M:EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketShape(System.Byte[],System.Int32,System.Int32,System.Byte,System.Boolean@)'
-$dispatch = Project 'M:EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketCore(System.Byte[],System.Int32,System.Int32,System.Byte,EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry,System.Boolean@)'
+$dispatch = Project 'M:EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketCore(System.Byte[],System.Int32,System.Int32,System.Byte,EtgMultiplayer.PacketEntry,System.Boolean@)'
 if ($ack.Count -ne 1 -or !$ack[0].Section.ToString().Contains('valid = length >= Port.PacketSize;') -or
     !$whole.Contains('PacketEntry.Whole') -or !$wholeBridge.Contains('PacketValidationDispatcher.IsCompletePacketCore(') -or
     !$wholeRoute.Contains('TryValidatePacketCore(') -or !$shapeBridge.Contains('PacketValidationDispatcher.TryValidatePacketShape(') -or
@@ -112,6 +112,7 @@ public sealed class EtgMultiplayerPlugin {
     foreach ($name in 'DispatchClientWorldPacket','BorrowEnvelopeInnerBuffer','IsWorldSessionEnvelopeReady',
           'TryWrapWorldPacketInto','CurrentWorldFloor','WrapWorldPacket','WrapWithScope','SendWorldPacket') {Member $world $name}
     Part $c 'private const byte MsgEnemyHit =' 'private const byte MsgRunStats'
+    if (!$oldClient) { Get-HitBatchProjection $index }
     Part $h 'private readonly Dictionary<uint, PendingEnemyHit> pendingEnemyHits =' 'private readonly HashSet<PlayerController>'
     if($oldHost){Part $h 'private uint nextHitSequence;' '[ThreadStatic] private static NativeCombatOwner'}
     else{Part $h 'private readonly CombatReplicationProgressCore combatProgress' '[ThreadStatic] private static NativeCombatOwner'}
@@ -201,7 +202,7 @@ public sealed class EtgMultiplayerPlugin {
     }
     class GameActorHealthEffect: GameActorEffect {}
     class GameActorFireEffect: GameActorHealthEffect {}
-    enum DamageCategory {Normal,BlackBullet,Unstoppable=4}
+    enum DamageCategory {Normal,BlackBullet=4,Unstoppable=5}
     enum CoreDamageTypes {None}
     public struct Vector2 {public float x,y; public static Vector2 zero; public Vector2(float a,float b){x=a;y=b;}}
     struct Vector3 {public float x,y,z;public static Vector3 zero;}

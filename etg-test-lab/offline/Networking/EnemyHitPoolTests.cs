@@ -28,7 +28,7 @@ public sealed class EnemyHitPoolTests
     const int MaxPeers = 3, WorldEnvelopeSize = WireProtocol.EnvelopeSize, PacketSize = 24;
     const byte ProtocolRevision = WireProtocol.Revision, EnemyHitNativePlayerSword = 128,
         EnemyHitInstantSingle = 60, EnemyHitBlackHoleNova = 56, EnemyHitNativeBlueGuon = 52;
-    enum DamageCategory { Normal, BlackBullet, Unstoppable = 4 }
+    enum DamageCategory { Normal, BlackBullet = 4, Unstoppable = 5 }
     enum CoreDamageTypes { None }
     enum SendResult { Sent, WouldBlock, NotConnected, BufferConsumed, Dropped, Failed }
     public struct PeerHandle {
@@ -344,14 +344,14 @@ public sealed class EnemyHitPoolTests
             Buffer.BlockCopy(expected[i], 36, batch, p, n);
             p += n;
         }
-        Check(p == firstLength && Same(sent[0], WrapWorldPacket(batch)) && ValidateEnemyHitBatchPacket(batch),
+        Check(p == firstLength && Same(sent[0], WrapWorldPacket(batch)) && CombatPacketRules.ValidateEnemyHitBatchPacket(batch),
             "batch byte equivalence");
         WireEnvelope envelope; string error;
         Check(EnvelopeCodec.TryRead(sent[0], sent[0].Length, out envelope, out error)
             && envelope.Scope == 2 && envelope.Floor == myFloor, "batch scope");
         if (firstCount != count) Check(Same(sent[1], expected[firstCount]), "batch tail");
         batch[5] = 3;
-        Check(!ValidateEnemyHitBatchPacket(batch), "slot mismatch accepted");
+        Check(!CombatPacketRules.ValidateEnemyHitBatchPacket(batch), "slot mismatch accepted");
     }
 
     void RetryFifoCycles(int count) {
@@ -386,7 +386,7 @@ public sealed class EnemyHitPoolTests
             Buffer.BlockCopy(record, WorldEnvelopeSize, group, pos, len);
             pos += len;
         }
-        Check(pos == group.Length && ValidateEnemyHitBatchPacket(group), "B/C/D reference shape");
+        Check(pos == group.Length && CombatPacketRules.ValidateEnemyHitBatchPacket(group), "B/C/D reference shape");
         byte[] expected = WrapWorldPacket(group);
         int retries = 0;
         capture = false;

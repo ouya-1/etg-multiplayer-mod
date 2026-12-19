@@ -2,9 +2,8 @@ using System;
 
 namespace EtgMultiplayer
 {
-    using PacketEntry = EtgMultiplayerPlugin.PacketEntry;
-    using PacketWorld = EtgMultiplayerPlugin.PacketWorld;
-    using Values = EtgMultiplayerPlugin.PacketValidationValues;
+    // Entry is a caller decision: even an exact array can arrive through Slice.
+    internal enum PacketEntry { Whole, Slice, Shape }
 
     internal static class PacketValidationDispatcher
     {
@@ -25,7 +24,7 @@ namespace EtgMultiplayer
         {
             opcode = 0;
             if (data == null || length < 8 || offset < 0 || offset > data.Length - length
-                || BitConverter.ToUInt32(data, offset) != Values.Magic) return false;
+                || BitConverter.ToUInt32(data, offset) != WireProtocol.Magic) return false;
             opcode = data[offset + 4];
             return true;
         }
@@ -55,45 +54,9 @@ namespace EtgMultiplayer
                 || PacketActors.TryValidate(data, offset, length, opcode, entry, out valid)
                 || CombatPacketRules.TryValidate(data, offset, length, opcode,
                     entry == PacketEntry.Whole, entry == PacketEntry.Shape, out valid)
-                || PacketWorld.TryValidate(data, offset, length, opcode, entry, out valid)
+                || WorldPacketShapePolicy.TryValidate(data, offset, length, opcode, entry, out valid)
                 || PacketEconomy.TryValidate(data, offset, length, opcode, entry, out valid)
                 || PacketSession.TryValidate(data, offset, length, opcode, entry, out valid);
-        }
-
-        internal static bool IsCompleteBossState(int length, int count, byte revision)
-        {
-            return length >= 12 && count <= 12 && revision == Values.ProtocolRevision
-                && length == 12 + count * Values.BossRecordSize;
-        }
-
-        internal static bool IsCompleteRoomStatePacket(int length, byte roomCount, byte revision)
-        {
-            return revision == WireProtocol.Revision && roomCount <= 128
-                && length == 12 + roomCount * Values.RoomRecordSize;
-        }
-
-        internal static bool IsCompleteEnemySpawn(byte[] data, int offset, int length)
-        {
-            return length >= 9 && data[offset + 8] > 0 && length >= 9 + data[offset + 8];
-        }
-
-        internal static bool IsCompleteProjectileRemoveRange(byte[] data, int offset, int length)
-        {
-            int count = data[offset + 6], flags = data[offset + 7];
-            if (count != 1) return flags == 0 && length == 8 + count * 4;
-            if (length == 12) return (flags & 1) == 0;
-            if (length != 28 && length != 44) return false;
-            if (length == 44 && (flags & 1) == 0) return false;
-            if (length == 28 && ((flags & 1) != 0 || (flags & 56) == 0)) return false;
-            for (int field = 12; field < length; field += 4)
-            {
-                if (field < 28 && (flags & 56) == 0)
-                {
-                    if (BitConverter.ToUInt32(data, offset + field) != 0) return false;
-                }
-                else if (!Values.IsFinite(BitConverter.ToSingle(data, offset + field))) return false;
-            }
-            return true;
         }
     }
 }

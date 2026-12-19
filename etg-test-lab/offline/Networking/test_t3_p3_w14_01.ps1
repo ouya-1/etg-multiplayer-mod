@@ -57,7 +57,7 @@ function Text-Members($owner, [string[]]$names) {
 
 $inputNs = Read-Namespace 'Networking/EtgMultiplayerPacketInput.cs'
 $inputType = Member $inputNs PacketInput
-$world = Member (Read-Namespace 'World/EtgMultiplayerEnvironmentRequests.cs') EtgMultiplayerPlugin
+$dispatch = Read-Namespace 'Networking/EtgMultiplayerPacketValidation.cs'
 if ($inputNs.Name.ToString() -cne 'EtgMultiplayer' -or $inputNs.Members.Count -ne 1 -or
     ($inputType.Modifiers.Text -join ' ') -cne 'internal static') { throw 'Expected standalone PacketInput' }
 
@@ -81,26 +81,19 @@ $code = @(
     $method.ToString().Replace($switch.ToString(), "switch (opcode) { $($pose[0]) $($otherwise[0]) }")
     '} }'
     'namespace EtgMultiplayer {'
-    foreach ($other in 'PacketActors','PacketCombat','PacketWorld','PacketEconomy','PacketSession') {
+    foreach ($other in 'PacketActors','WorldPacketShapePolicy','PacketEconomy','PacketSession') {
         "using $other = EtgMultiplayer.UnusedDomain;"
     }
-    'using PacketEntry = EtgMultiplayerPlugin.PacketEntry; using Values = EtgMultiplayerPlugin.PacketValidationValues;'
-    'internal static class UnusedDomain { internal static bool TryValidate(byte[] d,int o,int n,byte op,EtgMultiplayerPlugin.PacketEntry e,out bool v){ throw new Exception("Not a pose entry"); } }'
+    (Member $dispatch PacketEntry).ToString()
+    'internal static class UnusedDomain { internal static bool TryValidate(byte[] d,int o,int n,byte op,PacketEntry e,out bool v){ throw new Exception("Not a pose entry"); } }'
     'internal static class CombatPacketRules { internal static bool TryValidate(byte[] d,int o,int n,byte op,bool whole,bool shape,out bool v){ throw new Exception("Not a pose entry"); } }'
-    'internal static class PacketValidationDispatcher {'
-    Text-Members (Member (Read-Namespace 'Networking/EtgMultiplayerPacketValidation.cs') PacketValidationDispatcher) @(
-        'IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore')
-    '}'
+    (Member $dispatch PacketValidationDispatcher).ToString()
     'internal static class WireProtocol {'
-    Text-Members $wire @('DatagramBudget','EnvelopeSize','MaxInnerPayload','MsgPlayerPoseBatch','MsgEnemyHitBatch')
+    Text-Members $wire @('Magic','DatagramBudget','EnvelopeSize','MaxInnerPayload','MsgPlayerPoseBatch','MsgEnemyHitBatch')
     '} public partial class EtgMultiplayerPlugin {'
-    (Member $world PacketEntry).ToString()
-    'internal static class PacketValidationValues {'
-    Text-Members (Member $validation PacketValidationValues) @('Magic')
-    '}'
     Text-Members $runtime @('Magic','IsCompletePacket')
     Text-Members $validation @('IsCompletePacket','IsCompletePacketCore',
-        'TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore')
+        'TryValidatePacketRange','TryValidatePacketShape')
     'internal static class PlayerPacketAccess {'
     Text-Members (Member $validation PlayerPacketAccess) @('PoseBatch','PoseBatchSlice')
     '}'

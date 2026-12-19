@@ -2,7 +2,7 @@
 
 ## 当前阶段：Architecture V2 进行中（仅离线）
 
-Wave1–3+D10 是阶段收口。#3175/#3176（PR #3177，`46f2e78d7`）：玩家包五项规则与输入复制脱离分派器，角色/经济取包不绕玩法宿主；原五类型环解除。七个校验模块仍依赖插件，Phase B 未完成。BuildOnly、Harmony、Core 11/11、包范围 123 项通过。Affected 707 过、0 败、52 未准入，与旧 Full 同。见[交接](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
+Wave1–3+D10 后，PR #3177 解除输入和玩家校验环。PR #3180（#3178/#3179，`5748bdbac`）分派直达 World、四项规则归所属域、命中批次按区间校验，补 W14/W15 测试微修；六域仍依赖插件。BuildOnly、Harmony、Core 11/11、包范围 132 项过。Affected `605a2fde5` 707/0/52，`5748bdbac` 706/1/52（仅 W4 4112 B，同 #3171 的 `Add-Type` 污染，另立 #3181）。见[交接](architecture-v2-handoff.md)。未实机或用 WINDOW。
 
 ## 发行与现场记录
 

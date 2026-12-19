@@ -848,17 +848,8 @@ namespace EtgMultiplayer
             internal const byte MsgLotJPulse = EtgMultiplayerPlugin.MsgLotJPulse;
             internal const byte MsgLotJState = EtgMultiplayerPlugin.MsgLotJState;
             internal const int BossAssemblyPacketSize = EtgMultiplayerPlugin.BossAssemblyPacketSize;
+            internal const int BossRecordSize = EtgMultiplayerPlugin.BossRecordSize;
             internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
-
-            internal static bool EnemySpawn(byte[] data, int offset, int length)
-            {
-                return IsCompleteEnemySpawn(data, offset, length);
-            }
-
-            internal static bool BossState(int length, int count, byte revision)
-            {
-                return IsCompleteBossState(length, count, revision);
-            }
 
             internal static bool ShardBurst(byte[] data, byte revision, int offset, int length)
             {
@@ -897,21 +888,13 @@ namespace EtgMultiplayer
             internal const byte EnemyHitFreeze = EtgMultiplayerPlugin.EnemyHitFreeze;
             internal const byte EnemyHitDevolver = EtgMultiplayerPlugin.EnemyHitDevolver;
             internal const byte EnemyHitNativePlayerSword = EtgMultiplayerPlugin.EnemyHitNativePlayerSword;
+            internal const int MaxPeers = EtgMultiplayerPlugin.MaxPeers;
+            internal const int MaxDamageCategory = (int)DamageCategory.Unstoppable;
             internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
             internal const int BlankDatagramSize = EtgMultiplayerPlugin.BlankDatagramSize;
             internal const int BlankCapabilityCountOffset = EtgMultiplayerPlugin.BlankCapabilityCountOffset;
             internal const int BlankCapabilityIdsOffset = EtgMultiplayerPlugin.BlankCapabilityIdsOffset;
             internal const uint Magic = EtgMultiplayerPlugin.Magic;
-
-            internal static bool ProjectileRemove(byte[] data, int offset, int length)
-            {
-                return IsCompleteProjectileRemoveRange(data, offset, length);
-            }
-
-            internal static bool HitBatch(byte[] data)
-            {
-                return ValidateEnemyHitBatchPacket(data);
-            }
 
             internal static bool HitBatchAck(byte[] data, int offset, int length)
             {
@@ -933,11 +916,6 @@ namespace EtgMultiplayer
                 return IsCompletePlayerMeshSlice(packet);
             }
 
-            internal static bool Finite(float value)
-            {
-                return IsFinite(value);
-            }
-
             internal static bool FreezeHit(byte[] data, int offset, int length)
             {
                 return FreezeHitPacketValid(data, offset, length);
@@ -948,8 +926,6 @@ namespace EtgMultiplayer
         {
             internal const uint Magic = EtgMultiplayerPlugin.Magic;
             internal const byte ProtocolRevision = EtgMultiplayerPlugin.ProtocolRevision;
-            internal const int BossRecordSize = EtgMultiplayerPlugin.BossRecordSize;
-            internal const int RoomRecordSize = EtgMultiplayerPlugin.RoomRecordSize;
             internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
 
             internal static bool IsFinite(float value)
@@ -968,11 +944,6 @@ namespace EtgMultiplayer
             return global::EtgMultiplayer.PacketValidationDispatcher.IsCompletePacketCore(data, offset, length, entry);
         }
 
-        private static bool TryReadPacketOpcode(byte[] data, int offset, int length, out byte opcode)
-        {
-            return global::EtgMultiplayer.PacketValidationDispatcher.TryReadPacketOpcode(data, offset, length, out opcode);
-        }
-
         private static bool TryValidatePacketRange(byte[] data, int offset, int length, out bool valid)
         {
             return global::EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketRange(data, offset, length, out valid);
@@ -981,32 +952,6 @@ namespace EtgMultiplayer
         private static bool TryValidatePacketShape(byte[] data, int offset, int length, byte opcode, out bool valid)
         {
             return global::EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketShape(data, offset, length, opcode, out valid);
-        }
-
-        private static bool TryValidatePacketCore(byte[] data, int offset, int length, byte opcode,
-            PacketEntry entry, out bool valid)
-        {
-            return global::EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketCore(data, offset, length, opcode, entry, out valid);
-        }
-
-        private static bool IsCompleteBossState(int length, int count, byte revision)
-        {
-            return global::EtgMultiplayer.PacketValidationDispatcher.IsCompleteBossState(length, count, revision);
-        }
-
-        private static bool IsCompleteRoomStatePacket(int length, byte roomCount, byte revision)
-        {
-            return global::EtgMultiplayer.PacketValidationDispatcher.IsCompleteRoomStatePacket(length, roomCount, revision);
-        }
-
-        private static bool IsCompleteEnemySpawn(byte[] data, int offset, int length)
-        {
-            return global::EtgMultiplayer.PacketValidationDispatcher.IsCompleteEnemySpawn(data, offset, length);
-        }
-
-        private static bool IsCompleteProjectileRemoveRange(byte[] data, int offset, int length)
-        {
-            return global::EtgMultiplayer.PacketValidationDispatcher.IsCompleteProjectileRemoveRange(data, offset, length);
         }
     }
 }

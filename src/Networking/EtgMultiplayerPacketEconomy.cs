@@ -2,7 +2,6 @@ using System;
 
 namespace EtgMultiplayer
 {
-    using PacketEntry = EtgMultiplayerPlugin.PacketEntry;
     using Port = EtgMultiplayerPlugin.EconomyPacketAccess;
 
     internal static class PacketEconomy

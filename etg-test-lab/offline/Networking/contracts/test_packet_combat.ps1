@@ -60,6 +60,7 @@ function Get-CombatProjection($Index, [bool]$Legacy) {
         $packetInput = Get-PacketInputProjection $Index
         'namespace After {'
         $packetInput.Usings
+        (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketEntry').Source
         $packetInput.Source
         '}'
         # Both files use the alias Port for different bridges. Preserve its lexical scope.
@@ -69,7 +70,7 @@ function Get-CombatProjection($Index, [bool]$Legacy) {
         '}'
         'namespace After {'
     }
-    'enum DamageCategory { Unstoppable = 4 }'
+    'enum DamageCategory { Unstoppable = 5 }'
     $types = @'
 WireProtocol PacketSlice ShotRecordLayout EnvelopeCodec WireEnvelope ProjectileWire
 StateFrameCoalesceWire ChannelId DeliveryKind TransportLane TransportPolicySource TransportOpcodePolicy EtgMultiplayerTransportPolicy
@@ -110,25 +111,25 @@ GhostShotWire ChallengeFriendlyFireWire
     $fields = @'
 Magic PacketSize MaxPeers ProtocolRevision MsgPlayerState MsgWorldEnvelope
 EnemyHitInstantSingle EnemyHitBlackHoleNova EnemyHitNativeBlueGuon EnemyHitWolf EnemyHitNativePlayerExplosion
-EnemyHitFreeze EnemyHitDevolver EnemyHitNativePlayerSword DirectGunStatus hit32 MaxHitAckRecords
+EnemyHitFreeze EnemyHitDevolver EnemyHitNativePlayerSword DirectGunStatus MaxHitAckRecords
 PlayerShotHeaderSize PlayerShotRecordSize PlayerMeshHeaderSize PlayerMeshChunkVertices MaxPlayerMeshVertices
 PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffset BlankCapabilityIdsOffset
 '@
     $members = foreach ($field in (($fields.Trim() -split '\s+') + @($labels | Where-Object { $_ -notmatch '\.' }))) {
         "F:$plugin.$field"
     }
-    if ($Legacy) { $members += "T:$plugin.CompletePacketScratch" }
+    if ($Legacy) { $members += "T:$plugin.CompletePacketScratch","F:$plugin.hit32" }
     $methods = @(
-        'IsFinite','FreezeHitPacketValid','IsCompleteProjectileRemoveRange','IsCompletePlayerShotPacket',
-        'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice','ReadBatchHit','ValidHitHeader',
-        'ValidateEnemyHitBatchPacket','ValidateEnemyHitBatchAckRange','TryReadWorldPayload',
+        'IsFinite','FreezeHitPacketValid','IsCompletePlayerShotPacket',
+        'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice','ValidateEnemyHitBatchAckRange','TryReadWorldPayload',
         'IsCompleteWorldEnvelopeRange','TryPrepareWorldEnvelope','TryValidatePacketRange'
     )
     if ($Legacy) {
         $methods += 'CopyPacket','DevolverHitPacketValid','IsCompleteLowEnemyHit','ValidateEnemyHitBatchAckPacket',
-            'IsCompleteRocketPacket','IsCompletePlayerMesh'
+            'IsCompleteRocketPacket','IsCompletePlayerMesh','IsCompleteProjectileRemoveRange',
+            'ReadBatchHit','ValidHitHeader','ValidateEnemyHitBatchPacket'
     } else {
-        $members += "T:$plugin.PacketEntry","T:$plugin.CombatPacketAccess"
+        $members += "T:$plugin.CombatPacketAccess"
         # Include the actual C#5 shot predicate and its wire constants, but not Unity lease services.
         'private static class PlayerShotLeasePolicy {'
         $leaseType = 'EtgMultiplayer.PlayerShotLeasePolicy'
@@ -140,7 +141,7 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         }
         '}}'
         $members += (Get-PacketEntryMembers $Index).Whole.Id
-        $methods += 'IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketCore','TryValidatePacketShape'
+        $methods += 'IsCompletePacketCore','TryValidatePacketShape'
     }
     foreach ($name in $methods) { $members += (Get-TestMember @query -Name $name).Id }
     (New-TestProjection -Index $Index -MemberIds $members).Code
@@ -172,15 +173,7 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         # Nest its selected real members beside the domain projections, so their
         # names resolve without exposing test-only entry points to production.
         'private static class PacketValidationDispatcher {'
-        'private static class Values {'
-        foreach ($name in 'Magic','IsFinite') {
-            $bridge = Get-TestMember -Index $Index -Id "T:$plugin.PacketValidationValues"
-            $m = @($bridge.Node.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ceq $name })
-            if ($m.Count -ne 1) { throw "Missing packet validation bridge $name" }
-            $m[0].ToString()
-        }
-        '}'
-        foreach ($name in 'IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore','IsCompleteProjectileRemoveRange') {
+        foreach ($name in 'IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore') {
             (Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.PacketValidationDispatcher' -Kind Method -Name $name).Source
         }
         '}'
@@ -188,13 +181,6 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         # aggregate (0x2C) is in scope; preserve each switch's real default.
         foreach ($domain in 'B01','B02','B04','B05','B06') {
             $method = Get-PacketDomainValidator $Index $domain
-            if ($domain -eq 'B05' -and $Index.Compilation.GetTypeByMetadataName('EtgMultiplayer.WorldPacketShapePolicy')) {
-                # Keep the actual nested entry and apply selection to the switch at its real owner.
-                'private static class PacketWorld {'
-                $method.Source
-                '}'
-                $method = Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.WorldPacketShapePolicy' -Kind Method -Name TryValidate
-            }
             $table = @{}
             foreach ($case in Get-PacketOuterCases $Index $method) { $table.Add($case.Opcode, $case) }
             if ($domain -eq 'B01' -and !$table.ContainsKey(0x2C)) { throw 'Missing B01 aggregate' }
@@ -244,7 +230,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Old = Before.EtgMultiplayerPlugin;
 using New = After.EtgMultiplayerPlugin;
-using Entry = After.EtgMultiplayerPlugin.PacketEntry;
+using Entry = After.PacketEntry;
 '@
 $candidate = (Get-CombatProjection $now $false) -join [Environment]::NewLine
 $code = @($prefix; Get-CombatProjection $old $true; $candidate.Replace('global::EtgMultiplayer.PacketValidationDispatcher.', 'PacketValidationDispatcher.'))
@@ -433,7 +419,18 @@ $code += @'
         Compare(Batch(Edit(hit, 0, 0)), false, 4);
         Compare(Batch(Edit(hit, 5, 2)), false, 4);
         Compare(Batch(Edit(hit, 12, 0)), false, 4);
-        Compare(Batch(Edit(hit, 7, 5)), false, 4);
+        Compare(Batch(Edit(hit, 7, 5)), true, 6);
+        Compare(Batch(Edit(hit, 7, 6)), false, 4);
+        Compare(Batch(hit, Edit(hit, 0, 0)), false, 4);
+        Compare(Batch(hit, Edit(hit, 4, 0x39)), false, 4);
+        Compare(Batch(hit, Edit(hit, 5, 2)), false, 4);
+        Compare(Batch(hit, Edit(hit, 6, 0x2C)), false, 4);
+        Compare(Batch(hit, Scalar((byte[])hit.Clone(), 16, 1000001f)), false, 4);
+        byte[] pair = Batch(hit, hit);
+        Compare(Edit(pair, 6, 1), false, 4);
+        Compare(Edit(pair, 6, 3), false, 4);
+        Array.Resize(ref pair, pair.Length - 1);
+        Compare(pair, false, 4);
         Compare(P(0x39, 1201, 5,1, 6,1), false);
         foreach (int count in new int[] { 0, 1, 64, 65 })
         {
@@ -446,6 +443,7 @@ $code += @'
             Compare(Scalar(P(0x20, 36, 6,0x3C), 32, f), false);
             Compare(Scalar(P(0x20, 52, 6,0x2C, 32,3), 40, f), false);
             Compare(Scalar(Batch(hit), 25, f), false, 4);
+            Compare(Batch(hit, Scalar((byte[])hit.Clone(), 20, f)), false, 4);
             Compare(Scalar((byte[])ack.Clone(), 12, f), false, 0);
         }
     }

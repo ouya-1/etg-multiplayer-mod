@@ -421,18 +421,17 @@ function Get-R22VisualPacketProjection($Index) {
     $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
     $pieces = Get-B09PacketProjection $Index @{}
     $combat = Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.CombatPacketRules' -Kind Method -Name TryValidate -ParameterTypes 'System.Byte[]','System.Int32','System.Int32','System.Byte','System.Boolean','System.Boolean','System.Boolean' -RefKinds None,None,None,None,None,None,Out
-    $world = Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.WorldPacketShapePolicy' -Kind Method -Name TryValidate -ParameterTypes 'System.Byte[]','System.Int32','System.Int32','System.Byte',"$plugin.PacketEntry",'System.Boolean' -RefKinds None,None,None,None,None,Out
+    $world = Get-PacketDomainValidator $Index B05
     $visual = @(Get-PacketOuterCases $Index $combat | Where-Object { $_.Name -ceq 'CompatPersistentVisualWire.Message' -and $_.Opcode -eq 0x3E })
     $ready = @(Get-PacketOuterCases $Index $world | Where-Object { $_.Name -ceq 'Port.MsgFloorReady' -and $_.Opcode -eq 0x0C })
     if ($visual.Count -ne 1 -or $ready.Count -ne 1) { throw 'Expected exact production visual and floor-ready arms' }
     $oldCombat = "private static class CombatPacketRules { internal static bool TryValidate$($combat.Node.ParameterList){valid=false;return false;} }"
-    $oldWorld = 'private static class PacketWorld { internal static bool TryValidate(byte[] data,int offset,int length,byte opcode,PacketEntry entry,out bool valid){valid=false;return false;} }'
+    $oldWorld = 'private static class WorldPacketShapePolicy { internal static bool TryValidate(byte[] data,int offset,int length,byte opcode,PacketEntry entry,out bool valid){valid=false;return false;} }'
     foreach ($stub in $oldCombat,$oldWorld) {
         if ([regex]::Matches($pieces,[regex]::Escape($stub)).Count -ne 1) { throw 'Expected one B09 excluded-domain stub' }
     }
     $visualNode = Select-B09Cases $combat @($visual[0].Name)
     $readyNode = Select-B09Cases $world @($ready[0].Name)
-    $worldBridge = (Get-TestMember -Index $Index -Id "T:$plugin.PacketWorld").Source
     $access = (Get-TestMember -Index $Index -Id "T:$plugin.WorldPacketAccess").Node
     $port = foreach ($name in 'MsgFloorReady','PacketSize') {
         $field = @($access.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
@@ -441,7 +440,7 @@ function Get-R22VisualPacketProjection($Index) {
     }
     $slice = (Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.PacketInput' -Kind Method -Name Slice).Source
     $pieces.Replace($oldCombat,"private static class CombatPacketRules { $visualNode }").
-        Replace($oldWorld,"$worldBridge private static class WorldPacketShapePolicy { private static class Port { $($port -join [char]10) } $readyNode } private static class PacketInput { $slice }")
+        Replace($oldWorld,"private static class WorldPacketShapePolicy { private static class Port { $($port -join [char]10) } $readyNode } private static class PacketInput { $slice }")
 }
 function Visual($ns,$rev) {
     $v = Source CompatPersistentVisual $rev

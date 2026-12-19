@@ -2,14 +2,32 @@
 
 ## 当前：Phase B 进行中，非整体收口
 
-基线 `main@3a76ea6b8`，PR #3177。此前两份 `CONDITIONAL_GO` 仅作 Wave1–3+D10 的阶段评估，不替代原始 V2 单向依赖和业务局部化目标。仅离线，未实机、部署或用 WINDOW。
+此前两份 `CONDITIONAL_GO` 仅作 Wave1–3+D10 的阶段评估，不替代原始 V2 单向依赖和业务局部化目标。以下协议改动均仅离线，未实机、部署或用 WINDOW；wire255、compat410 不变。
+
+### 分派与命中批次（基线 `main@61732052f`，PR #3180）
+
+- #3178 `5e7d09ade`：Networking 持有 `PacketEntry`，分派器直接调用 World 校验，移除 `PacketWorld` 和无消费者的转发。Boss、EnemySpawn、RoomState、ProjectileRemove 不再通过玩法端口回调分派器。保留六域顺序、按归属短路、Goop 诊断和仍有消费者的协议值。C# 5 无插件编译分别验证输入与玩家规则等 76 项、真实分派器配六域探针；后者不代表六个生产域已能独立运行。
+- `46f2e78d7` 与 `5e7d09ade` 实际 DLL 的 9 操作码、139,140 组归属和有效性无差异。其中 0x39/0x3A 只有拒绝或不归属样本。另测 ACK 104 项过；两版合法 0x39 因 `ReadBatchHit` 访问插件线程缓存触发静态初始化而受阻（CoreCLR Harmony；Framework 补齐托管模块后仍遇 Unity ECall）。不据此推断游戏内故障。
+- #3179 `605a2fde5`：`CombatPacketRules` 直接读内包区间并复用单击规则，取消校验时逐条复制及递归分派。保留外层 Exact、纯信封推迟、准备阶段独占、ACK 借用和交付时按序读取记录。实际 DLL 混合六种命中，拒绝 53 组损坏；Whole 与偏移 17 的 Slice 预热后共 20 万次分配 0B。
+- `30d6202a2` 仅修正测试：实际游戏 `BlackBullet=4`、`Unstoppable=5`，夹具此前误拒类别 5。新增真实 DLL 门禁核 5 接受、6 拒绝。此前投影漏 `IsFinite`、独立夹具误用旧计数及类别错误的调试结果不作通过。退役 W14 仅迁移叠加及 W22 无关源码全文对照，保留行为、归属与分配负控。
+- `5748bdbac` 仅微修两份测试（`w14_03` 拒绝已移除的 `-TicketOnly` 等参数防误读 PASS；`w15_06` 删残留未绑定变量死行），产品源码与 `605a2fde5` 逐字节一致。独立 Dot 静审：`pr3180_packet_review` 未发现产品行为回归；`pr3180_microfix_review` 结论 `GO`。
+- 独立验证与证据（`C:\workbase\etg-v2-packet-entry`）：`30d6202a2`（`etg-wt-verify-packet-3179-final`）BuildOnly、Harmony（30 项既有例外）、Core 11/11、程序集包范围 132 项及 Framework 真实 DLL 224 项（104 ACK、120 批次）通过；`5748bdbac`（`etg-wt-verify-packet-3180-final`）BuildOnly、Harmony、Core 11/11 通过。
+- `Affected`（42 变更路径，`MaxParallel 4`、`TimeoutSeconds 180`）：
+  - `605a2fde5` `batch-affected.json`：**707 PASS / 0 FAIL / 0 TIMEOUT / 0 MISSING / 52 BLOCKED**（exit 1），与基线 `packet-affected.json` 逐 ID 0 差异（变更路径 27 PASS / 2 BLOCKED）。
+  - `30d6202a2` `final\affected.log` 原中断日志已保留（676 行无 JSON，第 82–92 行 `test_wave4_w4_wire_alloc.ps1` `ConsumablePickupVfxWire` 报 `9600000 -> 4040 B`）。
+  - `5748bdbac` `final-r2\affected-run.log` / `final-r2-affected.json`：**706 PASS / 1 FAIL / 0 TIMEOUT / 0 MISSING / 52 BLOCKED**（exit 1，变更路径 27 PASS / 2 BLOCKED），相对基线唯一差异仍为未改动的 `test_wave4_w4_wire_alloc.ps1`（`9600000 -> 4112 B`）。
+- **W4 根因对照（`alloc-diag-20261220\round2`，240 个全新进程固定矩阵）**：四版脚本 Git 对象相同，`ConsumablePickupVfxWire` 与 `WriteRunStatsNetworkRecord` 文本未改。同进程 `Add-Type` + 真实三写：`A1` 4/40 失败（`5816/2176/5272/4920 B`）、`A5`（`DOTNET_TieredCompilation=0`）4/40 失败（`5080/1088/4512/5496 B`），`Before` 偏移 `126/160`；`A2/A6`（空委托/空循环）0/40 但 `Before` 仍偏移 `31/40`、`34/40`。**`A3` 预编译 DLL + 干净子 `pwsh` 与 `A4` 独立控制台 EXE 均 0/40，`Before` 80/80 精确 `9600000 B`（A3 加载 ΔGC 全 0）**。属 `#3171` 同类测量隔离问题，已另立 **#3181** 独立修复（含 `W4:100-101` 第二缓冲断言缺口），不混入本 PR、不放宽阈值。
+
+Roslyn 对基线产品、#3178、#3179 的 954 个源文件编译均无错误。分析性排除插件后，七个校验模块的直接插件类型解析错误 22→14，分派器 3→0。Cecil 对插件及其嵌套端口的直接调用位置 37→31→29（不含常量）；分派器为 0，Actors、Player、Economy、Session、World、Combat 分别为 2、7、3、5、6、6。这些数字不代表完成率。
+
+**下一步**：优先核 `PacketActors` 的 `ShardBurst`、`EnemyStatus` 和 17 个端口常量，区分已有 Wire 规则与真实玩法依赖。以生产域无插件编译和行为对照判定独立，不为减少引用数复制常量。保留玩家名称实例语义、Goop 诊断等业务边界。再按收益处理世界消息、会话生命周期、大厅 UI 和复杂业务，不按 partial 开新波次。
+
+### 输入与玩家规则（基线 `main@3a76ea6b8`，PR #3177）
 
 - #3175 `cf009cb94`：`PacketInput` 统一按需借用与独占复制。Session 的非自有输入、World 的命中批次准备和普通内包交付按原条件取得独占副本。`PlayerPacketRules` 接管 RunStats、Spectre、Vitals 两种格式与 Superhot，长度参数由现有所有者提供，不复制协议常量。快照允许尾字节；报告有符号计数与状态节拍不同。
 - #3176 `46f2e78d7`：角色与经济包的 14+6 处取包改为直达 `PacketInput`，移除玩法端口中无消费者的 `Slice/Exact` 及历史 Session 别名。Cecil 对照前一笔，三个 `TryValidate` 只有这 20 处调用目标改变，Session 本来已直达。wire255、compat410 不变。
 - 集成树 `C:\workbase\etg-wt-verify-packet-3176`，日志 `C:\workbase\etg-v2-packet-core`。BuildOnly、Harmony（30 项既有例外）、Core 11/11、程序集包范围 123 项通过。C# 5 独立夹具无插件、无分派器运行两个生产单元；玩家 47 操作码 86,464 次历史对照无差异。额外两版实际 DLL 对照 26 操作码、87,048 组，归属与有效性无差异；经济随机组没有合法样本，另用六种合法构造与截短、超长对照两版 108 项通过。独立代理静审服务 503，未取得意见，不把本地静核算独审。
 - Roslyn 复算 954 个产品文件，0 错误。对 `3a76ea6b8`，指向插件及其嵌套类型的跨顶层调用位置 2,934→2,913，最大类型调用环 119→118；分析性排除插件后由 5 降至 2，剩余兼容注册与难度目录两对。静态调用图不涵盖全部反射、委托与虚派发，不作完成率。
-
-**下一步**：从实际 `origin/main` 接续。七个校验模块在内存排除插件后仍有 22 条直接插件类型解析错误；Cecil 还有 37 处直接调用插件或嵌套端口（不含常量引用）。先区分真实业务依赖和纯格式规则：分派器仍经 `EnvironmentRequests.PacketWorld` 到 `WorldPacketShapePolicy`，`PacketEntry` 仍嵌套；Boss、Room、EnemySpawn、ProjectileRemove 经玩法端口回到分派器。处理入口和规则时一并切换测试到真实持有者，保留包归属、0x39 推迟、ACK、错误/偏移、借用身份与热路负控。以无插件编译和真实行为判定完整协议层独立；不能因两个单元通过就宣称全层完成。再按真实收益处理世界消息、会话生命周期、大厅 UI 和复杂业务，不按 partial 开新波次。
 
 两次独立 `Affected` 分别传入 32、36 条实际修改路径，均扩大至全部 759 项，均为 **707 PASS / 0 FAIL / 52 BLOCKED**（exit 1），无超时、缺项或提前跳过；与 `01686bb18` 的 Full 逐 ID 状态相同，未另跑 Full。修改的 25 个测试中 23 通过，R13A、R18A 仅适配新入口，仍未准入。开发树首轮 R23A 与五个 Stage3 投影遗漏 `CopyOwned` 的编译失败保留在日志，修正后专项及集成通过。
 

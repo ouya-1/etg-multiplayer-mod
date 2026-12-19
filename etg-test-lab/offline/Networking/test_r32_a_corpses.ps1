@@ -63,8 +63,7 @@ if ($whole -cmatch 'case MsgCorpseRemove:') {
     $fullCases=Span $whole '                case MsgCorpseRemove:' '                case MsgEnemyStatus:'
     $rangeCases=Span (Source (Unit SimplePacketRange)) '                case MsgCorpseRemove:' '                case MsgCorpseBlastFx:'
 } elseif ($idx.Compilation.GetTypeByMetadataName('EtgMultiplayer.WorldPacketShapePolicy')) {
-    # PacketWorld is now the real forwarding entry, not the switch owner.
-    $method=Get-TestMember -Index $idx -TypeName 'EtgMultiplayer.WorldPacketShapePolicy' -Kind Method -Name TryValidate
+    $method=Get-PacketDomainValidator $idx B05
     $cases=@(Get-PacketOuterCases $idx $method | Where-Object Opcode -in 0x87,0x88,0x89)
     if (($cases.Opcode | Sort-Object -Unique) -join ',' -cne '135,136,137' -or $cases.Count -ne 3) {throw 'Expected each corpse opcode exactly once'}
     $switch=$cases[0].Section.Parent
@@ -76,8 +75,6 @@ if ($whole -cmatch 'case MsgCorpseRemove:') {
     $policy=$method.Source.Substring(0,$first)+[Environment]::NewLine+$sections+[Environment]::NewLine+$method.Source.Substring($last)
     $p='EtgMultiplayer.EtgMultiplayerPlugin'
     $worldBridge=@(
-        (Get-TestMember -Index $idx -Id ('T:'+$p+'.PacketEntry')).Source
-        (Get-TestMember -Index $idx -Id ('T:'+$p+'.PacketWorld')).Source
         'internal static class WorldPacketAccess {'
         foreach ($name in 'MsgCorpseState','MsgCorpseRemove','MsgCorpseKick','CorpseMaxRecordsPerPacket','CorpseRecordSize','CorpseRemovalMaxPerPacket','CorpseKickRecordSize') {
             (Get-TestMember -Index $idx -TypeName ($p+'+WorldPacketAccess') -Kind Field -Name $name).Source
@@ -87,6 +84,7 @@ if ($whole -cmatch 'case MsgCorpseRemove:') {
     $policyProjection=@(
         'namespace EtgMultiplayer {'
         $method.Node.Parent.Parent.Usings.ToString()
+        (Get-TestMember -Index $idx -Id 'T:EtgMultiplayer.PacketEntry').Source
         'internal static class WorldPacketShapePolicy {'
         $policy
         '} internal static class PacketInput {'
@@ -95,8 +93,8 @@ if ($whole -cmatch 'case MsgCorpseRemove:') {
     ) -join [Environment]::NewLine
     $units+=Unit PacketSlice
     $labels='case MsgCorpseState: case MsgCorpseRemove: case MsgCorpseKick:'
-    $fullCases=$labels+'bool ok; return PacketWorld.TryValidate(data,0,data.Length,data[4],PacketEntry.Whole,out ok) && ok;'
-    $rangeCases=$labels+'return PacketWorld.TryValidate(data,offset,length,data[offset+4],PacketEntry.Slice,out valid);'
+    $fullCases=$labels+'bool ok; return WorldPacketShapePolicy.TryValidate(data,0,data.Length,data[4],PacketEntry.Whole,out ok) && ok;'
+    $rangeCases=$labels+'return WorldPacketShapePolicy.TryValidate(data,offset,length,data[offset+4],PacketEntry.Slice,out valid);'
 } else {
     $cases=@(Get-PacketOuterCases $idx (Get-PacketDomainValidator $idx B05) | Where-Object Opcode -in 0x87,0x88,0x89)
     if ($cases.Count -ne 3) {throw 'Expected actual World corpse branches'}

@@ -1,6 +1,5 @@
 namespace EtgMultiplayer
 {
-    using PacketEntry = EtgMultiplayerPlugin.PacketEntry;
     using Port = EtgMultiplayerPlugin.PlayerPacketAccess;
 
     internal static class PacketPlayer

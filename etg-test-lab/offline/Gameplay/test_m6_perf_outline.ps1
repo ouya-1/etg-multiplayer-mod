@@ -228,15 +228,7 @@ public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
     One $protocol '^        internal const byte BirthMemberPacket = [^;]+;'
     Methods $protocol 'ValidProjectileHeader IsCompleteProjectileAt'
     '}'
-    $dispatch = Unit 'EtgMultiplayerPacketValidation.cs'
-    $bridge = Unit 'EtgMultiplayerActiveEffectFeedback.cs'
-    $null = One $dispatch '^\s*using Values = EtgMultiplayerPlugin\.PacketValidationValues;'
-    $null = One $bridge '^        internal static class PacketValidationValues\b.*?^        \}'
-    'static class Values {'
-    One $bridge '^            internal static bool IsFinite\(float value\)\s*\{\s*return EtgMultiplayerPlugin\.IsFinite\(value\);\s*\}'
-    '}'
-    Methods $dispatch IsCompleteProjectileRemoveRange
-    Methods (Unit 'EtgMultiplayerCombat.cs') IsFinite
+    Methods (Unit 'EtgMultiplayerPacketCombat.cs') 'IsCompleteProjectileRemoveRange IsFinite'
     foreach ($name in 'Magic','MaxPeers') { One $mod ("^        (?:private|internal) const \w+ $name = [^;]*;") }
     foreach ($name in 'ProjectileHeaderSize','ProjectileRecordSize','MaxProjectileSnapshotRecords',
         'ProjectileSourceOffset','BirthGroupTraceCapacity','MsgProjectileSnapshot','MsgProjectileRemove') {

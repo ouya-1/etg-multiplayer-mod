@@ -85,6 +85,7 @@ function Get-EconomySource($Index, [string]$Side, $Methods) {
     if ($Side -ceq 'Candidate') {
         $domain = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketEconomy'
         foreach ($using in $domain.Node.Parent.Usings) { $using.ToString() }
+        (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketEntry').Source
         Get-PacketRevisionOwner $Index
         'internal sealed class CurrencyClaimCoordinator {'
         (New-TestProjection -Index $Index -MemberIds @(
@@ -143,7 +144,6 @@ $validator = Get-PacketDomainValidator $after B06
 $actual = @(Get-PacketOuterCases $after $validator | ForEach-Object Opcode | Sort-Object)
 if (($actual -join ',') -ne ($ops -join ',')) { throw 'PacketEconomy owner set mismatch' }
 $current = @(
-    (Get-TestMember -Index $after -Id "T:$plugin.PacketEntry").Source
     (Get-TestMember -Index $after -Id "T:$plugin.EconomyPacketAccess").Source
 )
 $newCode = ((Get-EconomySource $after Candidate $current) -join $nl).Replace('global::EtgMultiplayer.', 'global::Candidate.EtgMultiplayer.')
@@ -154,7 +154,7 @@ namespace Offline
 {
     using System;
     using Old = Legacy.EtgMultiplayer.EtgMultiplayerPlugin;
-    using Entry = Candidate.EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry;
+    using Entry = Candidate.EtgMultiplayer.PacketEntry;
     using Domain = Candidate.EtgMultiplayer.PacketEconomy;
 
     internal static class EconomyTests

@@ -1,4 +1,6 @@
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '../../contracts/PacketDomainProjection.ps1')
+$packetIndex=New-PacketDomainIndex
 
 function Resolve-EtgmSrc([string]$fileName) {
     $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../../../src') -Recurse -File -Force -Filter $fileName)
@@ -84,16 +86,16 @@ $hitScope
  readonly CombatHitScopeCore combatHitScope=new CombatHitScopeCore();
  $ownership
  $flush
- enum DamageCategory { Unstoppable=4 }
+ enum DamageCategory { Unstoppable=5 }
  const int MaxPeers=3, WorldEnvelopeSize=36;
  const byte mySlot=1, ProtocolRevision=255, MsgEnemyHit=32, MsgEnemyHitAck=33, EnemyHitNativePlayerSword=128,
  EnemyHitInstantSingle=60, EnemyHitDevolver=40, EnemyHitFreeze=44, EnemyHitWolf=48, EnemyHitNativePlayerExplosion=4, EnemyHitNativeBlueGuon=52;
- const uint Magic=123;
+ $((Get-TestMember -Index $packetIndex -Id 'F:EtgMultiplayer.EtgMultiplayerPlugin.Magic').Source)
  PeerHandle manualPeer=new PeerHandle {id=1};
  static bool IsWorldPayload(byte type){return true;}
  static void WriteCombatUInt32(byte[] a,int i,uint n){for(int k=0;k<4;k++)a[i+k]=(byte)(n>>(8*k));}
  static bool IsFinite(float x){return !float.IsNaN(x)&&!float.IsInfinity(x);}
- static bool IsCompletePacket(byte[] h){return BitConverter.ToUInt32(h,0)==Magic;}
+ $(Get-HitBatchProjection $packetIndex)
  void HandleEnemyHitAck(byte[] a){throw new Exception();}
  void SendTo(byte[] d,PeerHandle h){throw new Exception();}
 $codec
