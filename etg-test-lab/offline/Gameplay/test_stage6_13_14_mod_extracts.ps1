@@ -332,7 +332,7 @@ $code = @(
     'internal bool BodyAlive(EtgMultiplayerPlugin.NetworkUiHost host, EtgMultiplayerPlugin.Peer p) {'
     Gate $ui TickGhosts 'fresh','sameFloor','mismatch','alive'
     'return alive; } internal sealed class NativeWindow : IWindow {'
-    Pick $native 'EnumWindowsProc windowLookupProc windowLookupClassBuf windowLookupUnity windowLookupResult windowLookupHiddenFallback Find WindowLookup Visible'
+    Pick $native 'EnumWindowsProc windowLookupProc windowLookupClassBuf windowLookupUnity windowLookupResult windowLookupHiddenFallback Find WindowLookup Visible Place'
 @'
     class Process {
         public int Id=7;
@@ -348,9 +348,15 @@ $code = @(
     int GetWindowTextLength(IntPtr h) { return (int)h==5 ? 0 : 1; }
     bool IsWindowVisible(IntPtr h) { return (int)h!=2; }
     public void EnsureResolution(int width, int height) { throw new Exception("unexpected fake lookup resolution"); }
-    public void Place(IntPtr handle, IntPtr after, int x, int y, uint flags) { throw new Exception("unexpected fake lookup placement"); }
+    bool placed;
+    bool SetWindowPos(IntPtr handle, IntPtr after, int x, int y, int width, int height, uint flags) {
+        placed=handle==(IntPtr)4 && after==(IntPtr)1 && x==9 && y==7 && width==0 && height==0 && flags==0x11;
+        return placed;
+    }
     internal void Selection() {
         handles=new[]{1,2,3,4}; EtgMultiplayerPlugin.Check((int)Find()==4,"prefer Unity");
+        new NetworkPresentationUi(this).TryPlace((IntPtr)1,9,7);
+        EtgMultiplayerPlugin.Check(placed,"selected handle and placement arguments reach SetWindowPos");
         var callback=windowLookupProc; var buffer=windowLookupClassBuf;
         handles=new[]{1,5,2,3}; EtgMultiplayerPlugin.Check((int)Find()==3,"visible, same owner, titled");
         handles=new[]{1,2}; EtgMultiplayerPlugin.Check((int)Find()==2,"hidden fallback");
@@ -435,8 +441,8 @@ $code = @(
         public uint flags;
         public void EnsureResolution(int w,int h) { events+="R"; width=w; height=h; }
         public IntPtr Find() { events+="F"; return handle; }
-        public bool Visible(IntPtr h) { events+="V"; return visible; }
-        public void Place(IntPtr h,IntPtr a,int px,int py,uint f) { events+="P"; after=a; x=px; y=py; flags=f; }
+        public bool Visible(IntPtr h) { Check(h==handle,"visibility uses selected window"); events+="V"; return visible; }
+        public void Place(IntPtr h,IntPtr a,int px,int py,uint f) { Check(h==handle,"placement uses selected window"); events+="P"; after=a; x=px; y=py; flags=f; }
     }
     void WindowPlacement() {
         var fake=new FakeWindow();

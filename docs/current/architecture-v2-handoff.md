@@ -1,4 +1,10 @@
-# #3158 测试治理接力断点（2026-12-19 19:55，Codex 冻结复验）
+# #3158 测试治理接力断点（2026-12-19 20:06，PR #3166）
+
+## 最新断点
+
+- Codex 接管，`refactor/unify-test-lab`，主线 `547049867`，产品仍冻结。`dbc50ab0a` PR #3166 开放，`codex106/rc` 为前一候选，切勿沿用；其复核 `audit/109a–c` 已返回，Dot 在途 0。109b 已确认三项补救，109a 指出的句柄传递已补，Stage6 回放 18、UI 33 过。Steam 证据 Python 187 项过（不加 `-I`），缺工厂负控与固定修订模式均通过。#3167 跟踪 R26A 投影，#3165 跟踪存档完整执行；前者联测继续明确失败。未实机、未用 WINDOW。
+- 最终候选 `C:\workbase\etg-wt-3158-rc108`，日志 `C:\workbase\etg-refactor-plan-v10\v2-3158\codex106\rc108`，独占 TEMP `C:\workbase\etg-tmp-3158-rc108`。先核 `git rev-parse HEAD`、`Get-Content C:\workbase\etg-refactor-plan-v10\v2-3158\codex106\rc108\exit.log`、候选 `etg-test-lab/runs/offline/*.json` 和进程。仅在逐项与前次核对无新增回归且必测全过后按该头合并 #3166、同步 main、回写 #3158；不得掩盖整体失败。
+- 独立 V2 树 `C:\workbase\etg-wt-v2-3159` detached `dbc50ab0a`，仅 `etg-test-lab/offline/Diagnostics/test_track_v8_o1_cache_census.ps1` 未提交，初次负控 `C:\workbase\etg-tmp-v2-3159\red.log` 真实 0/0 对预期集合 3/条目 4；109c 后扩充错类型、别名顺序、调用者与当前实例分离。先核新基线，`git merge --ff-only origin/main` 仅限该树无重叠差异，再修 #3159、独立验证。未启动 V2 产品写入。
 
 ## 目标与验收口径
 
