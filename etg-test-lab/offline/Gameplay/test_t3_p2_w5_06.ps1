@@ -89,31 +89,97 @@ Check ($reset.Node.Body.Statements[0].ToString() -ceq 'WaitForIncomeRecoveryWrit
 $resetPhase = @(Slice $reset 'currencyState.ClearIncome();' 'currencyState.coinIncomeProgress.ResetBaselineRequest();')
 $clear = @(Statements (Member 'M:EtgMultiplayer.IncomeBaselinePersistenceCore.ClearIncomeIdentity'))
 Check (($clear -join ' ') -ceq 'incomeBaselineId = Guid.Empty; incomeBranchAuthority = Guid.Empty;') 'clear the baseline, then the branch'
-$journalPhase = @(Slice (Method 'PublishClientJournalInstallation') 'InstallRecoveryWallet(restore.wallet, restore.walletAfter);' 'nextDropId = restore.snapshot.nextDrop;')
-$journalPhase = @($journalPhase | Select-Object -SkipLast 1)
+function Actual-RecoveryType([string]$leaf, [string]$owner) {
+    $path=Join-Path $root "src/Session/$leaf"
+    $unit=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path)).GetRoot()
+    $nodes=@($unit.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $owner
+    })
+    Check ($nodes.Count -eq 1) "current recovery owner: $owner"
+    $nodes[0]
+}
+function Actual-RecoveryMethod($owner,[string]$name) {
+    $nodes=@($owner.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name })
+    Check ($nodes.Count -eq 1) "current recovery method: $name"
+    $nodes[0]
+}
+$coordinator=Actual-RecoveryType 'EtgMultiplayerRecoveryCommit.cs' 'RecoveryCommitCoordinator'
+$recoveryPort=Actual-RecoveryType 'EtgMultiplayerModSessionFloorBridge.cs' 'RecoveryCommitPort'
+$publish=Actual-RecoveryMethod $coordinator 'Publish'
+$walletInstall=Actual-RecoveryMethod $coordinator 'InstallRecoveryWallet'
+$progress=Actual-RecoveryMethod $recoveryPort 'InstallProgress'
+$published=Slice ([pscustomobject]@{Node=$publish;Name='Publish'}) 'host.InstallRecords(restore);' 'host.NotifyInstalled(restore);'
+Check ($published.Count -eq 6 -and $published[1] -ceq 'InstallRecoveryWallet(restore.wallet, restore.walletAfter);' -and
+    $published[2] -ceq 'host.InstallProgress(restore);' -and
+    ($published[3] -creplace '\s','') -ceq 'if(restore.snapshot.floor==restore.floor&&restore.snapshot.damageWire==restore.wire)host.RestoreCredit(restore.snapshot.damageGeneration,restore.snapshot.damageApplied,restore.snapshot.damageSequence);' -and
+    $published[4] -ceq 'restore.completed = true;') 'recovery publish/order or conditional damage changed'
+$progressPhase=Slice ([pscustomobject]@{Node=$progress;Name='InstallProgress'}) 'plugin.currencyState.InstallIncome();' 'plugin.currencyState.incomeBaselinePersistence.AdoptAuthoritativeBranch(restore.snapshot.incomeBranch);'
+$journalPhase=@($published[1]; foreach($step in $progressPhase){$step.Substring('plugin.'.Length)})
 $tick = @(Statements (Method 'TickCurrency'))
 Check ([Array]::IndexOf($tick,'float now = Time.unscaledTime;') -ge 0 -and
        [Array]::IndexOf($tick,'TickIncomePersist(now);') -gt [Array]::IndexOf($tick,'float now = Time.unscaledTime;')) 'per-frame persistence clock'
-$cont = @(Statements (Method 'AdoptIncomeContinuation'))
-Check (($cont[0..4] -join ' ') -ceq ('WaitForIncomeRecoveryWrite(); currencyState.coinIncomeProgress.ResetPersistWork(); ' +
-    'currencyState.incomeBaselinePersistence.MakePersistDue(); currencyState.coinIncomeProgress.ClearContinuationWatermark(); currencyState.incomeLedger.Reset(branch);')) 'continuation order'
+$flow = (Member 'T:EtgMultiplayer.CurrencyBaselineFlow').Node
+$flowNames = 'InstallIncomeBaseline','TryPrepareBaselineCoinState','baselineIdFrom','InstallLocalIncomeBaseline','AdoptIncomeContinuation'
+$flowMethods = @($flowNames | ForEach-Object { (Actual-RecoveryMethod $flow $_).ToString() })
+$forward = @(Statements (Method 'AdoptIncomeContinuation'))
+Check ($forward.Count -eq 1 -and $forward[0] -ceq 'CurrencyBaselineFlow.AdoptIncomeContinuation(new CurrencyBaselinePort(this), branch, commitSeq, cumulative);') 'continuation forward'
+Check (((Actual-RecoveryMethod $flow 'AdoptIncomeContinuation').Body.Statements.ForEach({$_.ToString()})) -join ' ' -ceq
+    'port.WaitRecoveryWrite(); port.Progress.ResetPersistWork(); port.Persistence.MakePersistDue(); port.Progress.ClearContinuationWatermark(); port.ResetLedger(branch, commitSeq, cumulative); port.ClearContinuationCaches(); port.Wallet(); InstallLocalIncomeBaseline(port, commitSeq, cumulative); port.CountInstall();') 'continuation order'
+function Project-PortNodes($owner, [string[]]$names) {
+    foreach ($name in $names) {
+        $matches = @($owner.Members | Where-Object {
+            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or
+             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]) -and $_.Identifier.ValueText -ceq $name
+        })
+        Check ($matches.Count -eq 1) "unique port member: $name"
+        $matches[0].ToString()
+    }
+}
+function Project-Port($entry, [string[]]$names) {
+    $port = $entry.Node
+    $lines = @($port.Members | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -or $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax]
+    })
+    Check ($lines.Count -eq 2) "one real port field and constructor: $($port.Identifier.ValueText)"
+    ($port.ToString().Substring(0,$port.OpenBraceToken.SpanStart-$port.SpanStart) + '{' +
+        ((@($lines.ForEach({$_.ToString()})) + @(Project-PortNodes $port $names)) -join [char]10) + '}')
+}
+$ports = 'Floor','Participant','Authority','Restored','Namespace','Progress','Persistence','Ledger','Frontier','CoinSize','TerminalSize',
+    'AckDurableCode','AckInMemoryCode','AckRecoverRequiredCode','AckNeedBaselineCode','Wallet','Ack','Log','Request','Template',
+    'RejectLedger','BeginBarrier','Ready','InstallIncome','Relabel','CountInstall','Persist','PublishCoins','Commit','Credit',
+    'InstallLocal','WaitRecoveryWrite','ResetLedger','ClearContinuationCaches'
+$flowInterface = $flow.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InterfaceDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'IPort' }
+$flowInterfaceProjection = (Project-PortNodes $flowInterface $ports) -join [char]10
+$baselinePort = Project-Port (Member "T:$plugin.CurrencyBaselinePort") $ports
+$durability = (Member 'T:EtgMultiplayer.IncomeJournalDurability').Node
+$durableMethodNames = 'CommitContentHash','SyntheticCommit','RequestIncomePersist','TickIncomePersist','WaitForIncomeRecoveryWrite','CompleteIncomeRecoveryWrite','WriteIncomeJournal'
+$durableMethods = @($durableMethodNames | ForEach-Object { (Actual-RecoveryMethod $durability $_).ToString() })
+$durablePorts = 'Now','PersistSeconds','RetrySeconds','MaxAttempts','Client','Participant','LocalWallet','JournalPath','Enqueue','Done','Wait','Log','Ack'
+$durableInterface = $durability.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InterfaceDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'IPort' }
+$durableInterfaceProjection = (Project-PortNodes $durableInterface $durablePorts) -join [char]10
+$journalPort = Project-Port (Member "T:$plugin.IncomeJournalPort") $durablePorts
 
 # The full baseline installer, continuation, durability and flush methods are real; only non-income/native effects,
 # clock, writer and unrelated session domains below are stand-ins. The two long reset/journal methods use contiguous AST phases.
 $nl = [Environment]::NewLine
 $types = foreach ($type in 'WireSessionKey','PersistState','WalletApplication','CoinIncomeProgressCore','CoinAnnounceRingRules','CoinOrigin',
-    'IncomeOutcome','IncomeApplyResult','IncomeCommit','IncomeApplicator','IncomeLedger','IncomeBaselinePersistenceCore') { (Member "T:EtgMultiplayer.$type").Source }
+    'IncomeOutcome','IncomeApplyResult','IncomeCommit','IncomeApplicator','IncomeLedger','IncomeBaselinePersistenceCore','CoinTerminalLedger','CoinTerminalState') { (Member "T:EtgMultiplayer.$type").Source }
 $gate = (Member "T:$state.IncomeBaselineGateCore").Path
 $gateSource = [IO.File]::ReadAllText($gate)
+$ns = (Member 'T:EtgMultiplayer.CoinNamespaceInstallCore').Node
+$nsFields = @($ns.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+    $_.Declaration.Variables.Count -eq 1 -and $_.Declaration.Variables[0].Identifier.ValueText -cin 'coinNamespace','installingCoinNamespace' })
+Check ($nsFields.Count -eq 2) 'coin namespace fields'
+$nsProjection = 'internal sealed class CoinNamespaceInstallCore {' + ((@($nsFields.ForEach({$_.ToString()})) + @(Project-PortNodes $ns @('NeedsReplacement'))) -join [char]10) + '}'
 $sf = foreach ($name in 'incomeBaselinePersistence','coinIncomeProgress','incomeWallets','incomeLedger','incomeRecoveryWrite','writingIncomePayload',
     'failedIncomeJournalPath','failedIncomeJournalBranch','writingIncomeWallet','writingIncomeBranch','writingIncomeCommit','writingIncomeCumulative',
-    'incomePersistWrites','incomePersistFailures','incomeBaselineInstalls','incomeBaselineRelabels') { (Member "F:$state.$name").Source }
+    'incomePersistWrites','incomePersistFailures','incomeBaselineInstalls','incomeBaselineRelabels','coinTerminals') { (Member "F:$state.$name").Source }
 $sp = foreach ($name in $targets + @('incomePersistPending','incomePersistAttempts')) { (Member "P:$state.$name").Source }
 $pm = foreach ($name in 'LocalWallet','WalletFor','IncomeBranch','NpcAuthorityBranch','baselineIdFrom','CommitContentHash','SyntheticCommit',
-    'InstallIncomeBaseline','InstallLocalIncomeBaseline','AdoptIncomeContinuation','InstallRecoveryWallet','RequestIncomePersist','TickIncomePersist',
-    'WaitForIncomeRecoveryWrite','CompleteIncomeRecoveryWrite','WriteIncomeJournal','FlushRecoveryWrites') { (Method $name).Source }
+    'InstallIncomeBaseline','InstallLocalIncomeBaseline','AdoptIncomeContinuation','RequestIncomePersist','TickIncomePersist',
+    'WaitForIncomeRecoveryWrite','CompleteIncomeRecoveryWrite','WriteIncomeJournal','FlushRecoveryWrites','PutIncomeWord64','PutIncomeWord32') { (Method $name).Source }
 $pc = foreach ($name in 'RecoveryPersistSeconds','IncomePersistRetrySeconds','IncomePersistMaxAttempts','AckInMemory','AckDurable','AckRecoverRequired','AckNeedBaseline',
-    'RecoveryKindIncome','CoinBaselineCoinSize') { (Member "F:$plugin.$name").Source }
+    'RecoveryKindIncome','CoinBaselineCoinSize','CoinBaselineTerminalSize') { (Member "F:$plugin.$name").Source }
 $pc += (Member "T:$plugin.StatsBytes").Source
 $pc += (Member "T:$plugin.ClientRecoverySaveResult").Source
 $mask = (Member 'F:EtgMultiplayer.PersonalCoinRules.SequenceMask').Source
@@ -122,6 +188,8 @@ using System;
 using System.Collections.Generic;
 $gateSource
 namespace EtgMultiplayer {
+internal sealed class CurrencyPickup { }
+$nsProjection
 $($types -join $nl)
 static class PersonalCoinRules { $mask }
 internal sealed partial class EtgMultiplayerCurrencyState {
@@ -129,9 +197,24 @@ $($sf -join $nl)
 $($sp -join $nl)
     internal readonly List<int> coinClaims = new List<int>(), pendingIncomeCommits = new List<int>(), announceWindows = new List<int>();
 }
-public sealed class IncomeW506Probe {
+internal static class CurrencyBaselineFlow {
+    internal interface IPort {
+$flowInterfaceProjection
+    }
+$($flowMethods -join $nl)
+}
+internal static class IncomeJournalDurability {
+    internal interface IPort {
+$durableInterfaceProjection
+    }
+$($durableMethods -join $nl)
+}
+public sealed class EtgMultiplayerPlugin {
+$baselinePort
+$journalPort
 $($pc -join $nl)
 $($pm -join $nl)
+$walletInstall
     void ResetPhase() {
 $($resetPhase.ForEach({ $_ + ' resetTrace.Add(ResetMask());' }) -join $nl)
     }
@@ -141,12 +224,13 @@ $($journalPhase.ForEach({ $_ + ' RecordJournal(restore);' }) -join $nl)
 "@ + @'
     // Readiness, game actors and the other recovery domains are not being tested here.
     readonly EtgMultiplayerCurrencyState currencyState = new EtgMultiplayerCurrencyState();
-    readonly RecoveryFileWriter recoveryFileWriter = new RecoveryFileWriter();
+    static readonly RecoveryFileWriter recoveryFileWriter = new RecoveryFileWriter();
     static class Time { internal static float unscaledTime; internal static float time = 7000f; }
     sealed class PlayerController { internal sealed class Consumables { internal int Currency = 0; } internal Consumables carriedConsumables = new Consumables(); }
     sealed class GameManager { internal static GameManager Instance = new GameManager(); internal PlayerController PrimaryPlayer = new PlayerController(); }
-    sealed class CurrencyPickup { }
-    sealed class CoinTerminalLedger { }
+
+    readonly CoinNamespaceInstallCore coinNamespaceInstall = new CoinNamespaceInstallCore();
+    bool coinSnapshotApplying; uint coinSnapshotRevisionBoundary;
     sealed class Readiness { internal bool GameplayAllowed = false; internal void CancelInstall(string reason) { } }
     readonly Readiness recoveryReadiness = new Readiness();
     static Guid Id(int key) { return new Guid(key, 2, 3, new byte[8]); }
@@ -160,12 +244,13 @@ $($journalPhase.ForEach({ $_ + ' RecordJournal(restore);' }) -join $nl)
     string IncomeJournalPath() { return "memory-income"; }
     void BeginRecoveryBarrier(string label, ushort floor) { branchAtBarrier = currencyState.incomeBranchAuthority; }
     bool IncomeApplicationReady(bool installing) { return ready; }
-    void SendIncomeAck(ulong commit, byte code) { if (code == AckDurable) durableAcks++; }
+    ulong lastAckCommit;
+    byte lastAckCode;
+    void SendIncomeAck(ulong commit, byte code) { lastAckCommit = commit; lastAckCode = code; if (code == AckDurable) durableAcks++; }
     void LogBoth(string message) { }
-    static CurrencyPickup CoinPickupFromWire(ushort value) { throw new Exception("unexpected native coin"); }
+    CurrencyPickup CoinPickupFromWire(ushort value) { throw new Exception("unexpected native coin"); }
     void RequestIncomeBaseline(string reason) { throw new Exception("unexpected missing coin template"); }
-    bool TryPrepareBaselineCoinState(byte[] bytes, int ta, int tc, int ca, int cc, uint cut, out CoinTerminalLedger next, bool replace)
-    { next = new CoinTerminalLedger(); return prepare; }
+
     void InstallBaselineCoinState(byte[] bytes, int ta, int tc, int ca, int cc, uint cut, CoinTerminalLedger next, CurrencyPickup[] views, bool replace)
     { if (tc != 0 || cc != 0) throw new Exception("only the income part of an empty live set is tested"); }
     void TickRecoveryReceive() { }
@@ -191,7 +276,7 @@ $($journalPhase.ForEach({ $_ + ' RecordJournal(restore);' }) -join $nl)
     static int checks;
     static void C(bool ok, string name) { if (!ok) throw new Exception(name); checks++; }
     void Install(ulong commit, long earned, Guid branch) {
-        InstallIncomeBaseline(commit, earned, 0u, new byte[0], 0, 0, 0, 0, branch);
+        InstallIncomeBaseline(commit, earned, 0u, new byte[prepare ? 0 : CoinBaselineTerminalSize], 0, prepare ? 0 : 1, 0, 0, branch);
     }
     void ExerciseIdentity() {
         var s = currencyState;
@@ -215,6 +300,13 @@ $($journalPhase.ForEach({ $_ + ' RecordJournal(restore);' }) -join $nl)
         C(s.incomeBaselineId == computed && wallet.PendingBaselineId == computed && s.incomeBranchAuthority == host, "full baseline source");
         C(wallet.BranchId == host && wallet.InMemoryAppliedEarned == 70 && wallet.DurableAppliedEarned == 0 &&
             s.incomeBaselineInstalled && GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency == 70, "pending baseline is not durable");
+        Install(9, 69, host);
+        C(lastAckCommit == 9 && lastAckCode == AckInMemory && wallet.InMemoryAppliedCommit == 10
+            && wallet.InMemoryAppliedEarned == 70 && GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency == 70,
+            "late baseline ACK must not roll back wallet or claim durability");
+        Install(10, 71, host);
+        C(lastAckCommit == 10 && lastAckCode == AckRecoverRequired && wallet.InMemoryAppliedEarned == 70
+            && GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency == 70, "same watermark with changed income rejects");
         s.ClearIncome();
         var after = new WalletApplication(); after.Reset(participantId, Id(12)); after.AdoptBaseline(14, 91, Id(13));
         var restore = new Restore { wallet = wallet, walletAfter = after }; restore.snapshot.incomeBranch = Id(14);
@@ -289,7 +381,7 @@ $($journalPhase.ForEach({ $_ + ' RecordJournal(restore);' }) -join $nl)
     }
     public static int Run() {
         checks = 0; Time.unscaledTime = 4f; GameManager.Instance = new GameManager();
-        var a = new IncomeW506Probe(); var b = new IncomeW506Probe();
+        var a = new EtgMultiplayerPlugin(); var b = new EtgMultiplayerPlugin();
         C(!Object.ReferenceEquals(a.currencyState.incomeBaselinePersistence, b.currencyState.incomeBaselinePersistence), "distinct owners");
         a.ExerciseIdentity();
         C(b.ResetMask() == 0, "second instance remains at defaults");
@@ -317,8 +409,8 @@ internal sealed class RecoveryFileWriter {
 }
 }
 '@
-Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5'
-$count = [EtgMultiplayer.IncomeW506Probe]::Run()
+Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0414,0649'
+$count = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 
 # Swap two real reset-phase statements in a second, in-memory projection.
 $wrong = [string[]]$resetPhase.Clone()
@@ -328,8 +420,8 @@ $original = $resetPhase.ForEach($format) -join $nl
 $reordered = $wrong.ForEach($format) -join $nl
 $mutant = $fixture.Replace($original,$reordered).Replace('namespace EtgMultiplayer','namespace ReorderedW506')
 Check ($original -cne $reordered -and $fixture.Contains($original)) 'could not construct reset negative control'
-Add-Type -TypeDefinition $mutant -CompilerOptions '/langversion:5'
+Add-Type -TypeDefinition $mutant -CompilerOptions '/langversion:5','/nowarn:0414,0649'
 $reason = ''
-try { $null = [ReorderedW506.IncomeW506Probe]::Run() } catch { $reason = $_.Exception.GetBaseException().Message }
+try { $null = [ReorderedW506.EtgMultiplayerPlugin]::Run() } catch { $reason = $_.Exception.GetBaseException().Message }
 Check ($reason -ceq 'reset phase transitions') "reset negative must fail the intended invariant: $reason"
 "PASS T3-P2-W5-06 sources=$($index.Sources.Count) storage=3 private externalWrites=0 refOut=0 mutableEscapes=0 negative=$($negative.Count + 1) C#5=$count resetOrder=PASS retry=1..41 flush=PASS"

@@ -12,7 +12,7 @@ $end = $projectiles.IndexOf('        // End projectile pooling adapter.', [Strin
 if ($start -lt 0 -or $end -le $start) { throw 'Missing projectile pooling adapter' }
 $adapter = $projectiles.Substring($start, $end-$start)
 $life = [IO.File]::ReadAllText((Join-Path $poolDir 'EtgMultiplayerProjectileReplicaLifecycle.cs'))
-if ($life -notmatch 'if\s*\(retired != null && !TryReturnProjectileToPool\(retired\)\)\s*UnityEngine\.Object\.Destroy\(retired\.gameObject\);') { throw 'Lost refused-pool fallback' }
+if ($life -notmatch 'if\s*\(retired != null && !port\.TryReturnProjectileToPool\(retired\)\)\s*UnityEngine\.Object\.Destroy\(retired\.gameObject\);') { throw 'Lost refused-pool fallback' }
 $poolProbe = @'
 namespace UnityEngine { internal class MonoBehaviour { public bool enabled; } internal class Rigidbody2D { public bool simulated; } internal struct Vector3 { public float x; } }
 namespace EtgMultiplayer {
@@ -114,58 +114,100 @@ if ($PoolingOnly) { return }
 foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') {
     Add-Type -Path (Join-Path $PSHOME "$dll.dll")
 }
-$source = & (Join-Path $PSScriptRoot '../../../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../../../src') -Domain Projectiles
-$tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
-$plugin = $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
-function Member([string]$name) {
-    $match = @($plugin.Members | Where-Object {
+# Select exact methods/fields from their current owners; keep the service-port
+# and plug-in-state receivers in all exercised production code.
+function Owner($source, [string]$type) {
+    $syntax = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source).GetRoot()
+    $nodes = @($syntax.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type
+    })
+    if ($nodes.Count -ne 1) { throw "Expected one owner $type; found $($nodes.Count)" }
+    $nodes[0]
+}
+function CombatOwner([string]$file, [string]$name) {
+    Owner ([IO.File]::ReadAllText((Join-Path $poolDir "EtgMultiplayer$file.cs"))) $name
+}
+function Member($type, [string]$name) {
+    $match = @($type.Members | Where-Object {
         $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
     })
-    if ($match.Count -ne 1) { throw "Missing or ambiguous member $name" }
+    if ($match.Count -ne 1) { throw "Expected one $($type.Identifier.ValueText).$name; found $($match.Count)" }
     $match[0]
 }
-$members = @(
-    foreach ($name in @('ReplicaRangeOverride','replicaRangeOverrides','RestoreProjectileRange','ExtendReplicaRange',
-        'NetworkProjectilePoolBoundary','NetworkProjectileReused','watchedProjectiles','WatchProjectile',
-        'NetworkProjectileDestroyedHandler','cachedOnNetworkProjectileDestroyed','OnNetworkProjectileDestroyed',
-        'ReplicaBorrowCurrent','remoteProjectiles','remoteProjectileIds','preparedProjectiles','preparedProjectileIds',
-        'removedProjectileIds','PreparedHideState','preparedHideStates','preparedHidePool','ApplyPreparedHide',
-        'RestorePreparedDestroyedState','AbandonPreparedHideState','RestorePreparedHideColliders',
-        'RestorePreparedHideRenderers','ReturnPreparedHideState','scratchProjectileBehaviours',
-        'scratchProjectileRenderers','scratchProjectileColliders','scratchProjectileRigidbodies')) {
-        (Member $name).ToString()
-    }
-) -join [Environment]::NewLine
-$core = (Member 'CreateRemoteProjectileCore').Body.ToString()
+function Project([string]$text) {
+    # Substitute only namespaces and fixture type aliases, never member receivers.
+    $text.Replace('EtgMultiplayerPlugin.', 'Probe.').Replace('EtgMultiplayerPlugin owner', 'Probe owner').Replace(
+        'UnityEngine.', '').Replace('EtgMultiplayer.', '').Replace('BirthHost host', 'ProjectileBirthHost host')
+}
+function Members($type, [string[]]$names) {
+    ($names | ForEach-Object { Project ((Member $type $_).ToString()) }) -join [Environment]::NewLine
+}
+$native = CombatOwner ProjectileNativeCapture EtgMultiplayerPlugin
+$root = Owner $projectiles EtgMultiplayerPlugin
+$state = CombatOwner ProjectilesState EtgMultiplayerProjectilesState
+$birth = CombatOwner ProjectileBirthRuntime ProjectileBirthGroupFlow
+$birthHost = CombatOwner EnemyProjectileSpeed ProjectileBirthHost
+$birthForward = CombatOwner EnemyProjectileSpeed EtgMultiplayerPlugin
+$adapterSource = [IO.File]::ReadAllText((Join-Path $poolDir '../ItemsAndOther/Enemies/EtgMultiplayerBeholsterCharge.cs'))
+$portOwner = Owner $adapterSource ProjectileLifecyclePort
+$lifecycle = Owner $life ProjectileReplicaLifecycle
+$members = (Members $root @('ReplicaRangeOverride','PreparedHideState','projectilesState')) + [Environment]::NewLine +
+    (Members $native @('RestoreProjectileRange','ExtendReplicaRange','NetworkProjectilePoolBoundary','NetworkProjectileReused',
+        'WatchProjectile','NetworkProjectileDestroyedHandler','OnNetworkProjectileDestroyed')) + [Environment]::NewLine +
+    (Members $birthForward @('ApplyPreparedHide','RestorePreparedDestroyedState'))
+$stateMembers = Members $state @('replicaRangeOverrides','watchedProjectiles','cachedOnNetworkProjectileDestroyed',
+    'remoteProjectiles','remoteProjectileIds','preparedProjectiles','preparedProjectileIds','removedProjectileIds',
+    'preparedHideStates','preparedHidePool','scratchProjectileBehaviours','scratchProjectileRenderers',
+    'scratchProjectileColliders','scratchProjectileRigidbodies','hostProjectileIds','unresolvedEnemyProjectiles','projectileCreationFailures')
+$birthMembers = Members $birth @('ApplyPreparedHide','RestorePreparedDestroyedState','AbandonPreparedHideState',
+    'RestorePreparedHideColliders','RestorePreparedHideRenderers','ReturnPreparedHideState')
+$birthPortMembers = Members $birthHost @('owner','ProjectileBirthHost','State','StopPresentation','RestoreReused')
+$portMembers = Members $portOwner @('owner','ProjectileLifecyclePort','State','WatchProjectile','ExtendReplicaRange',
+    'BeginDisabledComponentTracking','ApplyPreparedHide','AddTrackedCollisionLayerIgnoreOverride',
+    'RememberClientReflectionProjection','RestoreProjectileRange','LogBoth','spawningRemoteProjectileReplica',
+    'auditNoReplicaProjectile','auditNoReplicaRender','auditNoReplicaAnimator','auditNoReplicaRigidbody','auditLogged')
+$portMembers = $portMembers.Replace('ProjectileLifecyclePort(', 'Port(')
+$borrowCurrent = Members $lifecycle @('ReplicaBorrowCurrent')
+$core = (Member $lifecycle 'CreateRemoteProjectileCore').Body.ToString()
 function Span([string]$start,[string]$end) {
     $a = $core.IndexOf($start,[StringComparison]::Ordinal)
-    $b = $core.IndexOf($end,$a,[StringComparison]::Ordinal)
-    if ($a -lt 0 -or $b -le $a) { throw "Missing spawn span $start ... $end" }
-    $core.Substring($a,$b-$a)
+    if ($a -lt 0) { throw "Missing spawn anchor $start" }
+    $b = $core.IndexOf($end,$a + $start.Length,[StringComparison]::Ordinal)
+    if ($b -lt 0) { throw "Missing spawn terminator $end" }
+    Project ($core.Substring($a,$b-$a))
 }
 $locals = Span 'uint spawnId' 'try'
-$register = Span 'state.projectile = projectile;' 'if (!corpse && IsTrapOwner'
-$dispatch = Span 'WatchProjectile(projectile);' '// #13:'
-$failure = Span 'projectileCreationFailures++;' 'RestoreProjectileRange(state.projectile);'
+$register = Span 'state.projectile = projectile;' 'if (!corpse && Port.IsTrapOwner'
+$dispatch = Span 'port.WatchProjectile(projectile);' '// #13:'
+$failure = Span 'port.State.projectileCreationFailures++;' 'port.RestoreProjectileRange(state.projectile);'
 $fixture = @"
 using System;
 using System.Collections.Generic;
 using System.Reflection;
 class Probe {
+    internal sealed class EtgMultiplayerProjectilesState {
+        $stateMembers
+        public readonly Ledger birthGroupLedger = new Ledger();
+        public readonly CaptureLedger captureLedger = new CaptureLedger();
+    }
+    struct ProjectileBirthHost { $birthPortMembers }
+    static class ProjectileBirthGroupFlow { $birthMembers }
+    internal struct Port { $portMembers }
+    $borrowCurrent
     $members
     static Probe Instance;
     static int checks;
     static void Check(bool ok, string name) { if (!ok) throw new Exception(name); checks++; }
     static class Time { public static float unscaledTime; }
     static class DrawSmoothing { public static void Clear(Projectile p) {} }
-    class Ledger { public void NotePrepareFailed(uint key, uint id, float t) {} }
-    Ledger birthGroupLedger = new Ledger();
-    int birthGroupPrepareFailures, spawningRemoteProjectileReplica, projectileCreationFailures;
-    bool auditNoReplicaProjectile, auditNoReplicaRender, auditNoReplicaAnimator, auditNoReplicaRigidbody, auditLogged;
+    internal class Ledger { public void NotePrepareFailed(uint key, uint id, float t) {} }
+    internal class CaptureLedger { public void RecordPrepareFailure() {} }
+    int spawningRemoteProjectileReplica;
+    static bool auditNoReplicaProjectile, auditNoReplicaRender, auditNoReplicaAnimator, auditNoReplicaRigidbody, auditLogged;
     HashSet<Projectile> playerShotRangeOverrides = new HashSet<Projectile>();
-    HashSet<Projectile> firedShotSources = new HashSet<Projectile>(), unresolvedEnemyProjectiles = new HashSet<Projectile>();
+    HashSet<Projectile> firedShotSources = new HashSet<Projectile>();
     HashSet<uint> localProjectileContacts = new HashSet<uint>();
-    Dictionary<Projectile,uint> hostProjectileIds = new Dictionary<Projectile,uint>();
+    void StopRemoteProjectilePresentation(uint id, Projectile p, bool native) {}
     static void ForgetShadowProjectile(Projectile p) {}
     void RetireProjectileReflectionLease(Projectile p) {}
     void RetireHostProjectileReflection(Projectile p, bool flag) {}
@@ -180,7 +222,7 @@ class Probe {
     void RememberClientReflectionProjection(Projectile p, uint id) {}
     void StopRemoteProjectilePresentation(Projectile p, bool end, int fx, bool destroying = false) {}
     void RestoreReusedComponentState(Projectile p) {}
-    void StartRemoteProjectilePresentation(Projectile p) { p.presentations++; }
+    void StartRemoteProjectilePresentation(Port port, Projectile p) { p.presentations++; }
     List<MonoBehaviour> BeginDisabledComponentTracking(Projectile p) { p.tracking++; return null; }
     void AddTrackedCollisionLayerIgnoreOverride(Projectile p, int mask) {}
     void LogBoth(string s) {}
@@ -189,13 +231,13 @@ class Probe {
         public static int LayerToMask(CollisionLayer a) { return 0; }
         public static int LayerToMask(CollisionLayer a, CollisionLayer b, CollisionLayer c, CollisionLayer d) { return 0; }
     }
-    class NetworkProjectile { public uint id=7, birthGroupKey, replicaGeneration; public Projectile projectile; public byte terminalEffects; }
+    internal class NetworkProjectile { public uint id=7, birthGroupKey, replicaGeneration; public Projectile projectile; public object loopBlocked; public byte terminalEffects; }
     public class MonoBehaviour { public bool enabled; }
-    class Renderer : MonoBehaviour {}
-    class Collider : MonoBehaviour {}
+    internal class Renderer : MonoBehaviour {}
+    internal class Collider : MonoBehaviour {}
     class tk2dBaseSprite : MonoBehaviour {}
     class tk2dSpriteAnimator : MonoBehaviour {}
-    class Rigidbody2D { public bool simulated; }
+    internal class Rigidbody2D { public bool simulated; }
     public struct Vector2 { public static Vector2 zero; }
     public class SpeculativeRigidbody : MonoBehaviour {
         public bool CollideWithTileMap;
@@ -203,7 +245,7 @@ class Probe {
         public int resets;
         public void Reinitialize() { resets++; }
     }
-    class GameObject { public void GetComponentsInChildren<T>(bool all, List<T> output) { output.Clear(); } }
+    internal class GameObject { public void GetComponentsInChildren<T>(bool all, List<T> output) { output.Clear(); } }
     public class ProjectileData { public float range = 17; }
     public enum Event { Normal, Destroy, DestroyAtStart, Despawn, Reborrow, ReborrowThrow, Mask }
     static readonly MethodInfo spawn = typeof(Projectile).GetMethod("OnSpawned");
@@ -225,7 +267,7 @@ class Probe {
             if (mode == Event.Reborrow || mode == Event.ReborrowThrow) {
                 bool fail = mode == Event.ReborrowThrow;
                 Retire();
-                Instance.removedProjectileIds.Clear();
+                Instance.projectilesState.removedProjectileIds.Clear();
                 mode = Event.Normal;
                 Check(Instance.Borrow(Instance.staged), "recursive borrow");
                 if (fail) throw new InvalidOperationException("retired callback");
@@ -241,10 +283,12 @@ class Probe {
     readonly GameObject go = new GameObject();
     bool staged;
     bool Borrow(bool prepare) {
-        staged = prepare;
+        this.staged = prepare;
         Projectile projectile = p;
         bool deferredReplicaInit = true, liveOwner = false;
         int spawnPosition = 0;
+        Port port = new Port(this);
+        bool staged = prepare;
         $locals
         RestoreProjectileRange(projectile);
         NetworkProjectileReused(projectile);
@@ -258,12 +302,12 @@ class Probe {
         }
     }
     void Clean() {
-        Check(remoteProjectiles.Count == 0 && remoteProjectileIds.Count == 0 &&
-              preparedProjectiles.Count == 0 && preparedProjectileIds.Count == 0, "leaked mapping");
-        Check(preparedHideStates.Count == 0 && watchedProjectiles.Count == 0 &&
+        Check(projectilesState.remoteProjectiles.Count == 0 && projectilesState.remoteProjectileIds.Count == 0 &&
+              projectilesState.preparedProjectiles.Count == 0 && projectilesState.preparedProjectileIds.Count == 0, "leaked mapping");
+        Check(projectilesState.preparedHideStates.Count == 0 && projectilesState.watchedProjectiles.Count == 0 &&
               p.OnDestruction == null && spawningRemoteProjectileReplica == 0, "hide/watch leak");
-        Check(replicaRangeOverrides.Count == 0 && p.baseData.range == 17, "range leaked");
-        removedProjectileIds.Clear();
+        Check(projectilesState.replicaRangeOverrides.Count == 0 && p.baseData.range == 17, "range leaked");
+        projectilesState.removedProjectileIds.Clear();
     }
     void Cycle(bool prepare, Event mode) {
         p.starts = p.tracking = p.presentations = p.specRigidbody.resets = 0;
@@ -277,7 +321,7 @@ class Probe {
         if (!replaced) {
             Check(!p.specRigidbody.enabled && p.specRigidbody.resets == 0, "retired physics");
             if (mode != Event.Mask) Check(p.tracking == 0 && p.presentations == 0, "retired presentation");
-            if (mode != Event.Despawn) Check(removedProjectileIds.Contains(state.id) != prepare, "tombstone policy");
+            if (mode != Event.Despawn) Check(projectilesState.removedProjectileIds.Contains(state.id) != prepare, "tombstone policy");
             Clean();
             p.mode = Event.Normal;
             p.enabled = false;
@@ -285,9 +329,9 @@ class Probe {
             Check(Borrow(prepare), "clean reuse");
         }
         Check(p.starts == 1 && p.tracking == 1 && p.baseData.range == 10000, "fresh initialization");
-        Check(prepare ? preparedProjectiles[state.id] == state && preparedProjectileIds[p] == state.id &&
-              preparedHideStates[state.id].projectile == p && !p.specRigidbody.enabled && p.presentations == 0 :
-              remoteProjectiles[state.id] == state && remoteProjectileIds[p] == state.id &&
+        Check(prepare ? projectilesState.preparedProjectiles[state.id] == state && projectilesState.preparedProjectileIds[p] == state.id &&
+              projectilesState.preparedHideStates[state.id].projectile == p && !p.specRigidbody.enabled && p.presentations == 0 :
+              projectilesState.remoteProjectiles[state.id] == state && projectilesState.remoteProjectileIds[p] == state.id &&
               p.specRigidbody.enabled && p.specRigidbody.resets == 1 && p.presentations == 1, "fresh ownership");
         p.Retire();
         Clean();
