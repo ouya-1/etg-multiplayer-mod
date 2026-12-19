@@ -118,7 +118,7 @@ function Emit-Narrow($type,[string[]]$members){
 }
 $hosts = @(
  'internal struct GunSoulResetHost {'
- Emit-Narrow $hostType @('owner','GunSoulResetHost','Service','World','IsClient','BonfireRoom','ClearWorldRecovery','ClearPlayerAndBonfire')
+ Emit-Narrow $hostType @('owner','GunSoulResetHost','ResetView','World','IsClient','BonfireRoom','ClearWorldRecovery','ClearPlayerAndBonfire')
  '} internal struct GunSoulWorldRecoveryPort {'
  Emit-Narrow $worldPort @('owner','GunSoulWorldRecoveryPort','StopRoutine')
  '} private static class GunSoulResetOwnershipCore {'
@@ -128,11 +128,12 @@ $hosts = @(
  '}'
  (Named $vitals 'VariableDeclaratorSyntax' 'localRecoveryVitals').Parent.Parent.ToString()
  (Named $R 'VariableDeclaratorSyntax' 'gunSoulResetOwnership').Parent.Parent.ToString()
+ (Named $R 'PropertyDeclarationSyntax' 'gunSoulReset').ToString()
  (Named $R $meth 'ClearGunSoulReset').ToString()
 ) -join [Environment]::NewLine
-$planFields=@(foreach($name in 'running','target'){ (Named $plan 'VariableDeclaratorSyntax' $name).Parent.Parent.ToString() }) -join [Environment]::NewLine
+$views=(Named $O 'InterfaceDeclarationSyntax' 'GunSoulResetReadView').ToString()+[Environment]::NewLine+(Named $O 'StructDeclarationSyntax' 'GunSoulResetFrameView').ToString()
 $wireFields=(Emit-Narrow (Named $wire $cls 'GunSoulResetWire') @('BonfireMessage','AckMessage')) -join [Environment]::NewLine
-$serviceFields=(Emit-Narrow $service @('gunSoulSequence','gunSoulCompletedSequence','gunSoulReset','gunSoulRoutine')) -join [Environment]::NewLine
+$serviceFields=(Emit-Narrow $service @('gunSoulSequence','gunSoulCompletedSequence','gunSoulReset','gunSoulRoutine','View')) -join [Environment]::NewLine
 $running=Named $service $meth 'RunningPlan'
 $h=@'
 using System; using System.Collections; using System.Collections.Generic; using System.Runtime.InteropServices;
@@ -158,7 +159,8 @@ public class Pixelator {public static Pixelator Instance=new Pixelator();public 
 public static class Time {public static float unscaledTime;}
 public static class ExtraLifeItem {public static GameObject LastActivatedBonfire;}
 public class PeerHandle {}
-public static class GunSoulResetWire { @WIRE@ }
+@VIEWS@
+public static class GunSoulResetWire { @WIRE@ public class Frame { public byte phase,selected; public uint topologyCut; } public class Step {} }
 public partial class EtgMultiplayerPlugin {
  const uint Magic=0x1af1358e; const byte ProtocolRevision=17;
  static EtgMultiplayerPlugin Instance; bool IsClient,sessionStarted=true;
@@ -224,7 +226,7 @@ public partial class EtgMultiplayerPlugin {
  }
  internal sealed class GunSoulResetOwnershipService {
  @SERVICE@
- private sealed class GunSoulResetPlan { @PLAN@ }
+ @PLAN@
  internal void FixturePlan(bool running, RoomHandler target) { gunSoulReset = new GunSoulResetPlan { running=running,target=target }; }
  internal RoomHandler FixtureTarget { get { return gunSoulReset.target; } }
  @RUNNING@
@@ -233,7 +235,7 @@ public partial class EtgMultiplayerPlugin {
  }
  }
 '@
-foreach ($entry in @{BYTES=$bytes;FIELD=$field.Parent.Parent;CORE=$core;RECOVERY=$recovery;POST=$post;HANDLE=$handle;CLEAR=$clear;TARGET=$target;HOSTS=$hosts;WIRE=$wireFields;SERVICE=$serviceFields;PLAN=$planFields;RUNNING=$running}.GetEnumerator()) {
+foreach ($entry in @{BYTES=$bytes;FIELD=$field.Parent.Parent;CORE=$core;RECOVERY=$recovery;POST=$post;HANDLE=$handle;CLEAR=$clear;TARGET=$target;HOSTS=$hosts;WIRE=$wireFields;SERVICE=$serviceFields;PLAN=$plan;VIEWS=$views;RUNNING=$running}.GetEnumerator()) {
     $h=$h.Replace("@$($entry.Key)@",$entry.Value.ToString())
 }
 Add-Type -TypeDefinition $h -CompilerOptions '/langversion:5','/nowarn:0414,0649' -ErrorAction Stop
