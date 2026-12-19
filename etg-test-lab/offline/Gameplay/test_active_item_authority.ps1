@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$ExpectRed,
     [switch]$ExpectRetirementRed,
     [switch]$NoMutation,
@@ -62,6 +62,17 @@ $identitySource = $byLeaf.get_Item('EtgMultiplayerIdentity.cs')
 $protocolSource = $byLeaf.get_Item('EtgMultiplayerProtocol.cs')
 $fixture = Join-Path $PSScriptRoot 'ActiveItemAuthorityTests.cs'
 $extractor = if ($ExtractorPath) { $ExtractorPath } else { Join-Path $project 'tools/extract_product_members.ps1' }
+# For the installed split use the shared fixture's real host ports and read-only pin
+# projection. Historical source controls continue to resolve only their supplied tree.
+$splitUnits = [ordered]@{}
+$projection = Join-Path $PSScriptRoot 'test_r2_active_items_sync_stress.ps1'
+if (!$ExtractorPath -and $byLeaf['EtgMultiplayerActiveEffectAuthority.cs'] -and
+    [IO.File]::ReadAllText($byLeaf['EtgMultiplayerActiveEffectAuthority.cs']).Contains('class ActiveItemAuthorityFlow')) {
+    foreach ($unit in 'Authority','Protocol','World') {
+        $splitUnits[$unit] = $byLeaf.get_Item("EtgMultiplayerActiveEffect$unit.cs")
+    }
+    $extractor = $projection
+}
 $compiler = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 $systemDll = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/System.dll"
 $coreDll = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/System.Core.dll"
@@ -351,6 +362,14 @@ try {
     if ($combatScopeSource) { $inputPaths += $combatScopeSource }
     if ($drillRequestSource) { $inputPaths += $drillRequestSource }
     if ($SyncStress) { $inputPaths += Join-Path $PSScriptRoot 'test_r2_active_items_sync_stress.ps1' }
+        if ($splitUnits.Count) {
+        foreach ($leaf in 'EtgMultiplayerItemSustainedTxns.cs','EtgMultiplayerEnvironment.cs','EtgMultiplayerPerfSwitches.cs',
+            'EtgMultiplayerNativeCorpseCapture.cs','EtgMultiplayerCorpses.cs','EtgMultiplayerCompatWireMap.cs',
+            'EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerCompatPickups.cs','EtgMultiplayerActiveShield.cs',
+            'EtgMultiplayerDrillParticipants.cs') { $inputPaths += $byLeaf.get_Item($leaf) }
+        $inputPaths += @((Join-Path $project 'tools/extract_product_members.ps1'),(Join-Path $project 'tools/test_input_index.ps1'),
+            (Join-Path $PSScriptRoot '../../support/CompatConsumableTypes.cs'))
+    }
     $inputPaths += $loggingSource
     $identityBefore = @($inputPaths | ForEach-Object { Identity $_ })
     $unreadableInputs = @($identityBefore | Where-Object { -not $_.readable } | ForEach-Object { $_.path })
@@ -843,8 +862,12 @@ try {
             ForEach-Object { Identity $_.Location })
 
         # ---- pins: the fixture's stubs must describe the same wire the product uses -------------
-        $productText = & (Join-Path $PSScriptRoot '../../../tools/extract_product_members.ps1') -Source $sourceRoot -Domain ActiveEffects
+        $productText = & $extractor -Source $sourceRoot -Domain ActiveEffects
         $memberText = [IO.File]::ReadAllText($members)
+        if ($splitUnits.Count) {
+            # A view for the old textual pins only. Never mutate, compile or execute the view.
+            $memberText += [Environment]::NewLine + (& $projection -Source $sourceRoot -PinView)
+        }
         $fixtureText = [IO.File]::ReadAllText($fixture)
         $protocolText = [IO.File]::ReadAllText($protocolSource)
         $identityText = [IO.File]::ReadAllText($identitySource)
@@ -1059,6 +1082,63 @@ try {
             Edit-Fixture 'i911-deferred fast=' 'i911-deferred slow=' 2
             Edit-Fixture 'retry + "-waits-before-150ms"' 'retry + "-waits-before-1s"'
             Edit-Fixture 'client.TestTickRequests(0.16f, 17.16f);' 'client.TestTickRequests(1.0625f, 18.0625f);'
+            if ($splitUnits.Count) {
+                # Share only the native fixtures; none of the gameplay scenarios is replaced.
+                Edit-Fixture 'private sealed class Peer' 'internal sealed class Peer'
+                Edit-Fixture 'private const string EnvironmentTableSpawn = "env-table";' ''
+                Edit-Fixture 'private string TableId(FlippableCover cover) { return "table-" + cover.name; }' 'private static int TableId(FlippableCover cover) { return 1; }'
+                Edit-Fixture 'private void RunWithFriendlyGoopAuthor(' 'internal void RunWithFriendlyGoopAuthor('
+                Edit-Fixture 'private void StartCoroutine(' 'internal void StartCoroutine('
+                Edit-Fixture 'public bool consumable;' 'public PlayerController LastOwner; public bool consumable;'
+                Edit-Fixture 'public bool IsOrange;' 'public bool IsOrange, HealsBothPlayers, HasHealingSynergy, DoesRevive, ProvidesTemporaryDamageBuff;'
+                Edit-Fixture 'public float EffectRadius = 5f' 'public float EffectTime; public float EffectRadius = 5f'
+                Edit-Fixture 'public class SpawnObjectPlayerItem : PlayerItem' 'public class SpawnObjectPlayerItem : FixtureSummon'
+                Edit-Fixture 'public class CorpseExplodeActiveItem : PlayerItem {' 'public class CorpseExplodeActiveItem : PlayerItem { public GameObject ShieldForCrisisStoneSynergy; public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }'
+                Edit-Fixture 'public enum EscapeSealedRoomStyle { TELEPORTER }' 'public enum EscapeSealedRoomStyle { TELEPORTER, ESCAPE_SPIN }'
+                Edit-Fixture 'HELLGEON, CATHEDRALGEON' 'HELLGEON, CATHEDRALGEON, RATGEON'
+                Edit-Fixture 'RoomCategory { NORMAL, REWARD }' 'RoomCategory { NORMAL, REWARD, BOSS }'
+                Edit-Fixture 'public bool IsShop;' 'public bool IsShop, IsWildWestEntrance; public Transform hierarchyParent; public AIActor GetNearestEnemy(Vector2 at, out float distance) { distance = -1f; return null; }'
+                Edit-Fixture 'public class DungeonData' 'public class DungeonData : FixtureDungeonEntrance'
+                Edit-Fixture 'public class PlayerController' 'public class PlayerController : FixturePlayerWorld'
+                Edit-Fixture 'public Transform parent;' 'public Transform parent; public T[] GetComponentsInChildren<T>(bool includeInactive) { return new T[0]; }'
+                Edit-Fixture 'public static int RoundToInt(float value)' 'public static int Clamp(int value, int minimum, int maximum) { return Math.Max(minimum, Math.Min(maximum, value)); } public static int RoundToInt(float value)'
+                Edit-Fixture 'public int assignedSlot;' 'public int assignedSlot; public uint originBinding; public FixtureEnvironmentLedger environmentLedger;'
+                Edit-Fixture 'Vector2 ignore)' 'Vector2 ignore, Action onComplete = null, bool ignoreQueues = false)'
+                # The live world transaction needs two independent observations: the owner ACK
+                # and a replicated pose in the destination room. Publish only a movement actually
+                # performed by the native test double, never derive a pose from an answer/receipt.
+                Edit-Fixture 'lastTeleport = target;' 'lastTeleport = target; EtgMultiplayer.EtgMultiplayerPlugin.Instance.TestPublishPose(target);'
+                $posePort = @"
+        private static readonly Queue<KeyValuePair<int,Vector2>> fixturePoseFrames = new Queue<KeyValuePair<int,Vector2>>();
+        internal void TestPublishPose(Vector2 pose) { fixturePoseFrames.Enqueue(new KeyValuePair<int,Vector2>(mySlot, pose)); }
+        private void TestDeliverPoseFrames()
+        {
+            // A movement sample is a separate host world tick, not the pose of the
+            // next scripted activation. The latter has its own explicitly set origin.
+            while (fixturePoseFrames.Count > 0)
+            {
+                KeyValuePair<int,Vector2> frame = fixturePoseFrames.Dequeue();
+                Vector2 scripted;
+                bool had = coopPositions.TryGetValue(frame.Key, out scripted);
+                coopPositions[frame.Key] = frame.Value;
+                TestAdvanceCoroutines(0f);
+                if (had) coopPositions[frame.Key] = scripted; else coopPositions.Remove(frame.Key);
+            }
+        }
+        public int TestHostRequestFrom(int handle, byte[] packet)
+"@
+                Edit-Fixture 'public int TestHostRequestFrom(int handle, byte[] packet)' $posePort
+
+                Edit-Fixture '            hosting = true;' '            fixturePoseFrames.Clear(); hosting = true;'
+                Edit-Fixture 'HandleActiveItemUse(packet, new PeerHandle(handle));' 'TestDeliverPoseFrames(); HandleActiveItemUse(packet, new PeerHandle(handle));'
+                Edit-Fixture 'throw new NotSupportedException("Telefrag outside legacy authority fixture");' 'yield break; // Native damage is not executed by the authority fixture.'
+                if (!$SyncStress) {
+                    $support = & $projection -EmitFixture
+                    $cut = $support.IndexOf('        private static readonly HealPlayerItem Heal =', [StringComparison]::Ordinal)
+                    if ($cut -le 0) { throw 'Missing end of shared native fixture support' }
+                    $rewrittenFixtureText += [Environment]::NewLine + $support.Substring(0,$cut) + "} }"
+                }
+            }
             if ($SyncStress) {
                 Edit-Fixture 'public bool consumable;' 'public bool consumable, IsCurrentlyActive, IsOnCooldown; public bool CanBeUsed(PlayerController user) { return true; }'
                 Edit-Fixture 'private readonly List<int> wouldBlockSlots' 'private readonly List<int> triedPeers = new List<int>(); private readonly List<int> wouldBlockSlots'
@@ -1185,7 +1265,7 @@ byte[] wire = TestSentRequestPacket(TestSentRequests - 1);
         }
 
         # ---- one build of one member tree -----------------------------------------------------
-        function Build-And-Run([string]$name, [string]$memberFile) {
+        function Build-And-Run([string]$name, [string]$memberFile, [string]$unit = "", [string]$changedUnit = "") {
             # 双保险：注入失败时绝不拿 live fixture（占位值）兜底编译。
             if ($null -eq $fixtureToCompile) { throw 'REVISION_FIXTURE: no injected fixture copy to compile' }
             $exe = Join-Path $buildRoot ($name + '.exe')
@@ -1194,6 +1274,9 @@ byte[] wire = TestSentRequestPacket(TestSentRequests - 1);
             if ($splitRetirement) { $arguments += $retirementSource }
             if ($stateSource) { $arguments += $stateSource }
             $arguments += $stateCores
+            foreach ($key in $splitUnits.Keys) {
+                if ($key -ceq $unit) { $arguments += $changedUnit } else { $arguments += $splitUnits[$key] }
+            }
             if ($combatScopeSource) { $arguments += $combatScopeSource }
             if ($drillRequestSource) { $arguments += $drillRequestSource }
             if ($hasRadialHelper) { $arguments += $radialSource }
@@ -1390,16 +1473,64 @@ byte[] wire = TestSentRequestPacket(TestSentRequests - 1);
                 }
             )
         }
+        if ($splitUnits.Count) {
+            if (!$windowRetirement -or $mutationDefs.Count -ne 19) { throw 'Missing current retirement-window controls' }
+            # Mutate the compiler input, not the normalization used only for historical pins.
+            $auth = 'host.AuthorityState.'
+            foreach ($d in $mutationDefs) {
+                $d.unit = 'Authority'
+                switch -exact ($d.name) {
+                    'prototype-receipt-fixed-delay' { $d.unit = '' }
+                    'prototype-receipt-before-movement' { $d.unit = '' }
+                    'prototype-unrelated-movement' { $d.unit = '' }
+                    'reverted-ownership-check' { $d.unit='Protocol'; $d.from=[regex]::Escape('packet[25] != (byte)host.ProtocolSlot') }
+                    'reverted-recorded-replay' {
+                        $d.from=[regex]::Escape('SendActiveItemAnswerToConsumers(host, recorded, ordinal, true, true);')
+                        $d.to='host.AuthoritySendActiveItemUsed(connection, itemId, ordinal, profile, point, V.ActiveItemResultExecuted, V.ActiveItemReasonNone);'
+                    }
+                    'reverted-unproven-silence' {
+                        $d.to='answered as executed"); AnswerActiveItemUse(host, connection.assignedSlot, connection.incarnationId, itemId, ordinal, profile, requestFlags, point, point, V.ActiveItemResultExecuted, V.ActiveItemReasonNone); return;'
+                    }
+                    'reverted-indeterminate-claim' {
+                        $d.from='unknown \? V\.ActiveItemResultRejected : result,\s*unknown \? V\.ActiveItemReasonIndeterminate : reason\)'
+                        $d.to='V.ActiveItemResultExecuted, V.ActiveItemReasonNone)'
+                    }
+                    'reverted-unconfirmed-reclaim' { }
+                    'reverted-shared-half-consumer' { $d.to='profile != V.ActiveProfileHeal' }
+                    'reverted-stale-identity-delivery' { }
+                    'reverted-unresolved-drop' {
+                        $d.unit='Protocol'; $d.from=[regex]::Escape('state.activeItemUseUnresolved++;'); $d.to='state.activeItemPending.RemoveAt(i);'
+                    }
+                    'reverted-application-gate' {
+                        $d.unit='Protocol'; $d.from='(if \(!host\.ProtocolApplyEscape\(teleporter, new Vector2\(x, y\), initiatorSlot, ordinal, packet\[27\]\))\)'
+                    }
+                    'reverted-refusal-is-announced' { $d.unit='World' }
+                    'reverted-retirement-window' {
+                        $d.from=$windowRetirementGuard.Replace([regex]::Escape($receiver),[regex]::Escape($auth))
+                        $d.to=$watermarkTest.Replace($receiver,$auth) + ')'
+                    }
+                    'reverted-retired-bit-check' { $d.from=[regex]::Escape($bitCheck.Replace($receiver,$auth)) }
+                    'reverted-retirement-age63' { }
+                    'reverted-retirement-floor-clear' { $d.unit='' }
+                    'reverted-retirement-rebind-clear' { $d.from=[regex]::Escape($auth+'activeItemRetiredBits.Remove(slot);') }
+                    'reverted-retirement-age-limit' { }
+                    default { throw "Unassigned mutation owner: $($d.name)" }
+                }
+            }
+        }
         $mutations = @()
         if (-not $NoMutation -and -not $expectAnyRed -and $current.compileExit -eq 0) {
             foreach ($definition in $mutationDefs) {
                 $mutant = Join-Path $buildRoot ('active-item.ProductMembers.' + $definition.name + '.cs')
-                $reverted = $memberText -replace $definition.from, $definition.to
-                if ($reverted -ceq $memberText) {
+                $unit = [string]$definition.unit
+                $original = if ($unit) { [IO.File]::ReadAllText($splitUnits[$unit]) } else { [IO.File]::ReadAllText($members) }
+                $reverted = $original -creplace $definition.from, $definition.to
+                if ($reverted -ceq $original) {
                     throw ('MUTATION: the ' + $definition.name + ' pattern was not found in the extracted members; nothing to revert.')
                 }
                 [IO.File]::WriteAllText($mutant, $reverted, [Text.UTF8Encoding]::new($false))
-                $built = Build-And-Run $definition.name $mutant
+                $built = if ($unit) { Build-And-Run $definition.name $members $unit $mutant }
+                         else { Build-And-Run $definition.name $mutant }
                 $killed = ($built.compileExit -eq 0) -and $built.completed -and ($built.runExit -ne 0) -and
                     (@($definition.targets | Where-Object { $built.failedCases -contains $_ }).Count -eq $definition.targets.Count)
                 if (-not $killed) {
@@ -1563,7 +1694,7 @@ finally {
                 '以下只说明夹具范围，不声明本轮编译或执行成功；实际执行以 compile/run 日志、cases、mutation 和 failure 为准。编译失败不表示任何用例已执行。'
                 'SubmitActiveProfile 全部同名重载列入真实源码抽取清单；#911/#914 经 TestSubmit 调真实三参数入口。#914 三种空洞覆盖真实提交、重试、host、结果、pending与回执；旧用例仍保留手工 pending/ordinal seam。'
                 '应答、重传、ExecuteAuthoritativeActiveProfile、PickTeleporterDestination 和 heal/escape/rope 本地应用 helper 列入真实源码抽取清单。旧套件RNG固定普通分支；Shuffle/原生EscapeRoom/新特殊动作是边界桩。真实原生投影与Harmony另见test_teleporter_prototype，不以本套代验。'
-                'ConfirmTeleporterMovement 与 iterator身份关联成员真实抽取；EscapeRoom以0.6秒异步移动端点建模，不执行Harmony位置挂钩。TestReceive在接收后推进独立夹具协程钟1.51秒，重试钟仍由TestTickRequests控制；专用时序用例显式分开接收/推进/移动暂停。HostEscapeWorldHalf只建模回执后的事务释放，不执行到房/伤害/房间清理；真实telefrag仍由Prototype套覆盖。'
+                'ConfirmTeleporterMovement 与 iterator身份关联成员真实抽取；EscapeRoom以0.6秒异步移动端点建模，不执行Harmony位置挂钩。TestReceive在接收后推进独立夹具协程钟1.51秒，重试钟仍由TestTickRequests控制；专用时序用例显式分开接收/推进/移动暂停。分离版运行真实 HostEscapeWorldHalf，独立投递夹具实际移动后的姿态和确认；历史版保留原事务释放桩。原生伤害、房间清理副作用和真实姿态传输未验。'
                 'ClearActiveItemState 与其所需字段从产品抽取；TestClearAnswerRecord 直接调用真实 reset，身份绑定仍经真实 ActiveItemAnswerTable。完整换层与会话入口未运行。'
                 '当前版本使用完整产品 helper 和逐 actor 组件；历史版仍直接抽取 ComposeRadialSlow；Unity 与 Mathf.Min 为边界桩；RadialSlowProgram为显式抛错的范围外端点，本套件不覆盖 radial composition，也不声称逐 profile 覆盖全部 applied 语义。'
                 '丢包由测试侧不投递消息模拟，不注入真实 UDP 丢包；恰一次、失败前不确认、重播与拒绝回执的结果以实际运行用例日志为准。'
