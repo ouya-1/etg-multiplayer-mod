@@ -6148,6 +6148,15 @@
         "compiler"
       ],
       "review": "Checks #2311 W3-G1 birth-member flag routing across 100 behaviors, 4 receiver/route mutations, and 6 B10 mutations via in-memory Roslyn/WF6 ProjectionOnly. Promoted from contracts-pending."
+    },
+    {
+      "path": "offline/World/test_coin_baseline_pose.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks 19 coin baseline pose/display/reinit/invalid-value contracts via in-memory Roslyn projection of real CurrencyBaselinePort/Flow/WorldCoinPresentation/MoveRestingReplica (explicit -Evidence/-Mutations opt into private TEMP scratch with 7 compile-and-assert mutations). Promoted from contracts-pending."
     }
   ]
 }
