@@ -1,6 +1,8 @@
 #requires -Version 7
 # Compile the production HUD, its actual adapter members, row cache and overlay/corner rules.
 # Game/IMGUI, config, vitals and ping endpoints are in-memory fixtures, not Unity or network calls.
+[CmdletBinding()]
+param([ValidateSet('P1AsP2')][string]$Mutation)
 $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot '../../../src'
 $parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
@@ -13,6 +15,11 @@ function Tree([string]$body, [string]$name) {
 }
 
 $hud = Read-Source 'Presentation/EtgMultiplayerHud.cs'
+if ($Mutation) {
+    $green = 'new Color(0.50f, 0.95f, 0.45f)'
+    if ($hud.Split([string[]]@($green),[StringSplitOptions]::None).Count -ne 2) { throw "Ambiguous mutation target: $Mutation" }
+    $hud = $hud.Replace($green,'new Color(0.40f, 0.90f, 1.00f)')
+}
 $native = Read-Source 'Gameplay/ItemsAndOther/UI/EtgMultiplayerMinimapDockDrop.cs'
 $hostTree = Tree $native 'MinimapDockDrop.cs'
 if ($hostTree.GetRoot().ContainsDiagnostics) { throw 'Host source is not C# 5' }
@@ -261,7 +268,7 @@ namespace EtgMultiplayer
             RectIs(GUI.paints[5].rect,92,204,4,4,"first armor"); RectIs(GUI.paints[7].rect,104,204,4,4,"last armor");
             RectIs(GUI.paints[8].rect,92,218,100,19,"second row");
             Check(GUI.paints[0].text=="P1" && GUI.paints[8].text=="P3 abcdefgh…" && GUI.paints[9].text=="303ms","labels and authoritative pings");
-            Check(GUI.paints[1].text=="--" && GUI.paints[0].ink.Equals(SlotColor(0)) && GUI.paints[9].ink.Equals(new Color(1,.45f,.4f)) && GUI.color.Equals(before),"slot/latency inks and GUI restore");
+            Check(GUI.paints[1].text=="--" && GUI.paints[0].ink.Equals(new Color(.50f,.95f,.45f)) && GUI.paints[9].ink.Equals(new Color(1,.45f,.4f)) && GUI.color.Equals(before),"P1 green, latency inks and GUI restore");
             Check(a.logs.Count==1 && a.logs[0].Contains("s0=-- s1=-- s2=303ms s3=-- visible=5 own=0"),"visible ping snapshot after last row");
             Check(GUI.paints[0].style.fontSize==12 && GUI.paints[1].style.fontSize==11 && GUI.paints[4].style.fontSize==11,"style sizes");
             string cached=GUI.paints[8].text; GUI.paints.Clear(); Time.unscaledTime=5.99f; a.DrawTeamVitals();
@@ -278,6 +285,20 @@ namespace EtgMultiplayer
             Check(a.teamVitalsLayout.VisiblePingMask==1 && a.logs.Count==2 && a.logs[1].Contains("s2=-- s3=-- visible=1"),"departed row not in mask or visible ping log");
             GUIStyle oldStyle=b.hudState.teamNameStyle; Screen.height=3000;
             Check(a.HudScale()==2.25f && a.hudState.teamNameStyle==null && a.hudState.teamLatencyStyle==null && object.ReferenceEquals(b.hudState.teamNameStyle,oldStyle),"scale cap and per-instance invalidation");
+        }
+        private static void FourSeatInks()
+        {
+            Ready(); var p=Host();
+            p.playerVitals.Add(1,new PlayerVitals {health=4,maximum=4}); p.remotePlayers.Add(3,new object());
+            p.DrawTeamVitals();
+            string[] labels={"P1","P2","P3 abcdefgh…","P4"};
+            Color[] expected={new Color(.50f,.95f,.45f),new Color(.40f,.90f,1f),
+                              new Color(1f,.85f,.30f),new Color(1f,.45f,.70f)};
+            for(int i=0;i<labels.Length;i++) {
+                int hits=0;
+                foreach(var paint in GUI.paints) if(paint.text==labels[i] && paint.ink.Equals(expected[i])) hits++;
+                Check(hits==1,"painted slot color for P"+(i+1));
+            }
         }
         private static void DocksAndGuards()
         {
@@ -315,7 +336,7 @@ namespace EtgMultiplayer
         }
         public static int RunHudW1708()
         {
-            checks=0; ProjectionAndNames(); NativeAndRows(); DocksAndGuards();
+            checks=0; ProjectionAndNames(); NativeAndRows(); FourSeatInks(); DocksAndGuards();
             const BindingFlags instance=BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
             var plugin=typeof(EtgMultiplayerPlugin); var layout=typeof(TeamHudPresentation.TeamVitalsLayoutCore);
             Check(plugin.GetField("hudState",instance).IsInitOnly && plugin.GetField("teamVitalsLayout",instance).IsInitOnly &&

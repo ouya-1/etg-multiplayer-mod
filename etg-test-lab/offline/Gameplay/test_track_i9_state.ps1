@@ -33,6 +33,61 @@ function Fields($type) {
     }
 }
 
+# For later service extractions, check the actual candidate slots against the
+# last I9-shaped owner, then run the real service/host contract in a fresh
+# process (the fixtures define different EtgMultiplayerPlugin types).
+$extractions = @{
+    CameraZoom = '83eccf3c3','CameraZoom','test_t3_p3_w13_12.ps1'
+    Hud = '0dc1003d6','TeamHudPresentation','../Presentation/test_t3_p3_w17_08.ps1'
+    PlayerPresentation = 'ab4eec5e3','PlayerPresentationRuntime','test_t3_p3_w21_01.ps1'
+}
+function Find-I9Class($node,$id) {
+    $hits = @($node.Members.Where({$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $id}))
+    if ($hits.Count -ne 1) { throw "Missing or duplicate I9 owner: $id" }
+    $hits[0]
+}
+function Check-ServiceSlots($name,$prior,$live) {
+    $previous = @(Fields $prior)
+    $box = @(Fields (Find-I9Class $prior ($name + 'State')))
+    $boxId = if ($name -ceq 'CameraZoom') { 'Service' } else { $name + 'State' }
+    $liveBox = Find-I9Class $live $boxId
+    $visibility = if ($name -ceq 'PlayerPresentation') { 'private sealed' } else { 'internal sealed' }
+    if ($liveBox.Modifiers.ToString() -cne $visibility) { throw "$name live holder" }
+    switch ($name) {
+        CameraZoom {
+            $want = @($previous.Where({$_.Name -ceq 'activeZoomLeases'})) + $box
+            $got = @(Fields $liveBox)
+        }
+        Hud {
+            $want = @(foreach ($n in 'hudScale','teamNameStyle','teamValueStyle') { $previous.Where({$_.Name -ceq $n}) }) + $box
+            $got = @(Fields $liveBox)
+        }
+        PlayerPresentation {
+            if (@(Fields $live).Count -ne $previous.Count) { throw "$name live slot owner" }
+            $want = $previous + $box
+            $got = @(Fields $live) + @(Fields $liveBox)
+        }
+    }
+    if ($got.Count -ne $want.Count) { throw "$name live slot count $($got.Count) != $($want.Count)" }
+    for ($i=0; $i -lt $want.Count; $i++) {
+        $f=$want[$i]; $g=$got[$i]; $mods=$f.Mods; $tokens=$f.Tokens
+        if ($name -ceq 'CameraZoom') { $mods='private' }
+        if ($name -ceq 'Hud') {
+            $mods=$mods.Replace('private','internal')
+            if ($f.Name -ceq 'teamRowText') { $tokens=$tokens.Replace('MaxPeers','EtgMultiplayerPlugin . MaxPeers') }
+        }
+        if ($name -ceq 'PlayerPresentation' -and $f.Name -cin 'remotePresentations','playerOutlineColdFrameMarker','lastFlashDamage','metalSkinOriginalShader','metalSkinLast','ghostBodies') {
+            $mods='internal readonly'
+        }
+        if ($g.Type -cne $f.Type -or $g.Tokens -cne $tokens -or $g.Mods -cne $mods) { throw "$name live slot: $($f.Name)" }
+    }
+    if ($name -cne 'CameraZoom') {
+        $id = if ($name -ceq 'Hud') {'TeamVitalsLayoutCore'} else {'PlayerOutlineColdFrameMarkerCore'}
+        $oldCore = Find-I9Class $prior $id; $newCore = Find-I9Class $live $id
+        if ($newCore.Modifiers.ToString() -cne 'internal sealed' -or
+            ($newCore.Members.DescendantTokens().Text -join ' ') -cne ($oldCore.Members.DescendantTokens().Text -join ' ')) { throw "$name live $id storage/commands" }
+    }
+}
 $total = $direct = $moved = $refs = $physicalAfter = 0
 foreach ($name in $plan.Keys) {
     $path = "src/Presentation/EtgMultiplayer$name.cs"
@@ -46,6 +101,21 @@ foreach ($name in $plan.Keys) {
     if ($name -cin 'EnemyChildAnimation','EnemyChildPose') {
         $lines = git --no-optional-locks -C $repo show "6ff46b50b82e:$path"
         if ($LASTEXITCODE) { throw "Missing pre-split I9 input $path" }
+    }
+    if ($extractions.ContainsKey($name)) {
+        $rev,$id,$gate = $extractions[$name]
+        $prior = @(git --no-optional-locks -C $repo show ("${rev}:$path"))
+        if ($LASTEXITCODE) { throw "Missing pre-service I9 input $path at $rev" }
+        $pair = (New-TestInputIndex -VirtualSource @(
+            @{Path='prior.cs';Text=($prior -join [char]10)}
+            @{Path='live.cs';Text=($lines -join [char]10)}
+        )).Compilation.SyntaxTrees
+        Check-ServiceSlots $name (Find-I9Class $pair[0].GetRoot().Members[0] 'EtgMultiplayerPlugin') (Find-I9Class $pair[1].GetRoot().Members[0] $id)
+        & (Get-Process -Id $PID).Path -NoLogo -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot $gate)
+        if ($LASTEXITCODE -ne 0) { throw "$name live service gate exit $LASTEXITCODE" }
+        # The comparison below is historical for this split. Never claim its
+        # direct-field or reference counts describe the extracted service today.
+        $lines = $prior
     }
     $idx = New-TestInputIndex -VirtualSource @(
         @{Path='before.cs'; Text=($base -join [char]10)}
@@ -154,4 +224,4 @@ foreach ($name in $plan.Keys) {
         ($lines[36..77] -join [char]10) -cne ($base[36..77] -join [char]10))) { throw 'W1/G1 anchor drift' }
     $total += $before.Count; $direct += $after.Count; $moved += $inside.Count
 }
-"PASS I9: $($plan.Count) holders; historical direct $total -> $direct (net $($direct-$total)); physical after P2=$physicalAfter; moved $moved; method references $refs; ReinforcementVfx:42-43 intact"
+"PASS I9: $($plan.Count) holders; historical direct $total -> $direct (net $($direct-$total)); physical after P2 (pre-service)=$physicalAfter; moved $moved; historical method references $refs; 3 live service projections; ReinforcementVfx:42-43 intact"

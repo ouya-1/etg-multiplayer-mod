@@ -1,7 +1,8 @@
 #requires -Version 7.0
 # Service, real host forwarding members and death codec compiled in memory. Unity drawing is simulated.
 [CmdletBinding()]
-param([ValidatePattern('^[0-9a-fA-F]{7,40}$')][string]$ReferenceCommit)
+param([ValidatePattern('^[0-9a-fA-F]{7,40}$')][string]$ReferenceCommit,
+      [ValidateSet('EveryFrameGC','SkipCosmicRelease')][string]$Mutation)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . (Join-Path $root 'tools/test_input_index.ps1')
@@ -72,6 +73,16 @@ if ($ReferenceCommit) {
     $bridges = ''
     $subject = "reference plugin at $ReferenceCommit"
 }
+# Optional negative controls mutate only the production text compiled in memory.
+if ($Mutation) {
+    if ($ReferenceCommit) { throw 'Choose reference or candidate mutation, not both' }
+    $from,$to = if ($Mutation -eq 'EveryFrameGC') {
+        '(playerPresentationState.presentationTicks & 15) == 0','true'
+    } else { 'port.ReleasePlayerCosmicBody(slot);','/* release omitted */' }
+    $source = $exitNs.ToString()
+    if ($source.Split([string[]]@($from),[StringSplitOptions]::None).Count -ne 2) { throw "Ambiguous mutation target: $Mutation" }
+    $exitNs = $source.Replace($from,$to)
+}
 $fixture = @"
 using System;
 using System.Collections.Generic;
@@ -79,10 +90,18 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using UnityEngine;
 using Plugin = EtgMultiplayer.EtgMultiplayerPlugin;
+using GC = EtgMultiplayer.PresentationHeapProbe;
 $exitNs
 $hollow
 $footprint
 namespace EtgMultiplayer {
+    internal static class PresentationHeapProbe {
+        internal static int reads;
+        internal static long GetTotalMemory(bool forceCollection) {
+            if(forceCollection) throw new Exception("unexpected forced collection");
+            return 8L * ++reads;
+        }
+    }
     public static class PastSceneWire { $flags }
     public static class PlayoutFrame { $unknown }
     internal static class ProjectileWire {
@@ -116,7 +135,8 @@ namespace EtgMultiplayer {
         private int outlineFrames,meterFrames,lastTimingOrder;
         private float lastDt;
         private bool lastWarm;
-        private void TickLocalOutline() { lastTimingOrder=1; }
+        private int readsAtOutline,readsAtMeter;
+        private void TickLocalOutline() { readsAtOutline=GC.reads; lastTimingOrder=1; }
         private void EnsureRemoteOutline(int slot,tk2dBaseSprite body,byte character) {}
         private void SetRemoteOutlineVisible(int slot,bool value) { outlines[slot]=value; }
         private void ApplyScarfVisibility(int slot,bool value) { scarves[slot]=value; }
@@ -129,10 +149,11 @@ namespace EtgMultiplayer {
         }
         private void TickMeterPresentation(float dt) {
             if(lastTimingOrder!=2) throw new Exception("meter before CPU sample");
-            lastDt=dt; meterFrames++;
+            readsAtMeter=GC.reads; lastDt=dt; meterFrames++;
         }
         private string DescribeOutlines() { return "draw-probe"; }
-        private void ReleasePlayerCosmicBody(int slot) {}
+        private readonly List<int> cosmicReleases = new List<int>();
+        private void ReleasePlayerCosmicBody(int slot) { cosmicReleases.Add(slot); }
         private void ReleaseScarfMesh(int slot) { scarves[slot]=false; }
         private void ReleaseRemoteOutline(int slot,string reason,bool count) {
             if(reason!="peer-gone"||!count) throw new Exception("outline release arguments");
@@ -167,6 +188,22 @@ namespace EtgMultiplayer {
             Check(packet[91]==0&&packet[92]==0xfe&&packet[93]==0xff&&packet[94]==0xff&&packet[95]==0xff,"independent sender and signed deaths");
             host.WriteDeathPresentation(packet,null);
             Check(packet[91]==0&&packet[92]==0x12&&packet[95]==0x78,"absent local player suppresses all flag bits, not deaths");
+        }
+        private static void HeapSampling() {
+            var owner=new EtgMultiplayerPlugin();
+            GC.reads=0;
+            for(int tick=1;tick<=17;tick++) {
+                bool sampled=tick==1 || tick==17;
+                int before=GC.reads, boundary=before+(sampled?1:0);
+                owner.TickPresentation(0);
+                Check(owner.readsAtOutline==boundary && owner.readsAtMeter==boundary &&
+                      GC.reads==before+(sampled?2:0),"GC sampling cadence at tick "+tick);
+                if(tick==16 || tick==17) {
+                    int samples=tick==16?1:2;
+                    Check(owner.DescribePresentation().Contains(":ticks"+tick+":alloc"+(8*samples)+"/"+samples+" "),
+                          "GC sample count and delta at tick "+tick);
+                }
+            }
         }
         private static void Visibility() {
             Time.unscaledTime=20;GameManager.Instance=new GameManager();
@@ -235,7 +272,9 @@ namespace EtgMultiplayer {
             p.remoteMetalSkin=true;a.TickPresentation(0);
             s.ghostMaterial=mat;s.ghostShaderFlag=mat.flags.x;mat.flags.x=1;
             var retained=mat;var removed=trail.gameObject;int destroyed=UnityEngine.Object.destroyCalls;
-            a.ReleasePresentation(1);a.ReleasePresentation(1);
+            a.ReleasePresentation(-1);a.ReleasePresentation(1);a.ReleasePresentation(1);
+            Check(a.cosmicReleases.Count==2 && a.cosmicReleases[0]==1 && a.cosmicReleases[1]==1 &&
+                  b.cosmicReleases.Count==0,"cosmic release forwarded to the owning instance and slot");
             Check(!a.remotePresentations.ContainsKey(1)&&!a.lastFlashDamage.ContainsKey(1)&&!a.metalSkinLast.ContainsKey(1)&&!a.metalSkinOriginalShader.ContainsKey(1),"release removes slot state twice safely");
             Check(s.ghostMaterial==null&&s.hollowMaterial==null&&s.hollowTrail==null&&mat.flags.x==.2f&&mat.flags.z==.4f&&mat.flags.y==.3f&&mat.flags.w==.5f,"release restores only owned ghost and hollow channels");
             Check(UnityEngine.Object.destroyCalls==destroyed+1&&UnityEngine.Object.lastDestroyed==removed,"double release destroys owned trail once");
@@ -248,7 +287,7 @@ namespace EtgMultiplayer {
             Check(retained.shader==original,"release while metal is active must restore the retained old material");
         }
         public static string Probe() {
-            Wire(); Visibility(); HurtAndRelease();
+            Wire(); HeapSampling(); Visibility(); HurtAndRelease();
             return "checks="+checks+" passed="+(checks-failures.Count)+" failed="+failures.Count+(failures.Count==0?"":" :: "+String.Join(" | ",failures.ToArray()));
         }
     }
