@@ -11,42 +11,87 @@ function Resolve-ProductFile([string]$leaf) {
 function Read-Source([string]$name) {
     [IO.File]::ReadAllText((Resolve-ProductFile "EtgMultiplayer$name.cs"))
 }
-function Get-One([string]$source, [string]$pattern) {
-    $found = [regex]::Matches($source, $pattern)
-    if ($found.Count -ne 1) { throw "Expected one match for $pattern, found $($found.Count)" }
-    $found[0].Value
+
+Add-Type -Path (Join-Path $PSHOME Microsoft.CodeAnalysis.dll)
+Add-Type -Path (Join-Path $PSHOME Microsoft.CodeAnalysis.CSharp.dll)
+function Owner([string]$file,[string]$name) {
+    $root=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Source $file)).GetRoot()
+    $nodes=@($root.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
+    })
+    if($nodes.Count -ne 1){throw "Missing/ambiguous type $file/$name"}
+    $nodes[0]
 }
-# Preserve the shared extractor's normal collection adaptation; the test itself remains strict.
-$p = & { Set-StrictMode -Off; & (Join-Path $PSScriptRoot '../../../tools/extract_product_members.ps1') -Source $src -Domain Projectiles }
-# Extract complete members, not a second implementation of the routing decisions.
-$members = @(
-    foreach ($name in @('RemoveHostProjectile','HandleProjectileRemove','DestroyRemoteProjectile',
-            'HandleProjectileSnapshot','IsProjectileSampleNewer','IsTrapOwner','PruneLateCreateProjectiles')) {
-        Get-One $p "(?ms)^        private (?:static )?(?:void|bool) $name\(.*?^        \}\r?$"
+function Pieces($type,[string[]]$names) {
+    $seen=@{}
+    foreach($name in $names) {
+        $nodes=@($type.Members|Where-Object {
+            ($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $name) -or
+            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Declaration.Variables.Identifier.ValueText -ccontains $name)
+        })
+        if($nodes.Count -ne 1 -or $nodes[0].ContainsDiagnostics){throw "Missing/ambiguous real $($type.Identifier).$name"}
+        if(!$seen.ContainsKey($nodes[0].SpanStart)){$seen[$nodes[0].SpanStart]=$true;$nodes[0].ToString()}
     }
-    foreach ($name in @('RemoteProjectileExplosion','RemoteProjectileCollision')) {
-        Get-One $p "(?ms)^        private sealed class $name\r?\n.*?^        \}\r?$"
-    }
-    foreach ($name in @('MsgProjectileRemove','MsgProjectileSnapshot','ProjectileHeaderSize','ProjectileRecordSize',
-            'MaxProjectileSnapshotRecords','ProjectileSourceOffset','TrapOwnerFamily','projectileRemovePacket',
-            'projectileImpactPacket','projectileExplosionPacket','hostProjectiles','hostProjectileIds','remoteProjectiles',
-            'remoteProjectileIds','pendingProjectiles','removedProjectileIds','lateCreateProjectileIds',
-            'lateCreateProjectileOrder','watchedProjectiles')) {
-        Get-One $p "(?m)^        private [^;=\r\n]+ $name = [^;\r\n]+;"
-    }
-    Get-One (Read-Source 'PacketValidation') '(?ms)^        private static bool IsCompleteProjectileRemoveRange\(.*?^        \}\r?$'
-    Get-One (Read-Source 'Combat') '(?ms)^        private static bool IsFinite\(float value\).*?^        \}\r?$'
-    $protocol = Read-Source 'Protocol'
+}
+$native=Owner ProjectileNativeCapture EtgMultiplayerPlugin
+$replica=Owner ProjectileReplicaLifecycle ProjectileReplicaLifecycle
+$routes=Owner ProjectileSnapshotRoute ProjectileSnapshotRouter
+$state=Owner ProjectilesState EtgMultiplayerProjectilesState
+$projectiles=Owner Projectiles EtgMultiplayerPlugin
+$wireProtocol=Owner Protocol WireProtocol
+$layout=Owner Protocol ShotRecordLayout
+$finiteValues=Owner ActiveEffectFeedback PacketValidationValues
+$payload=Owner BeholsterCharge NetworkProjectile
+$base=@(Pieces $native @('RemoveHostProjectile','UnlinkHostProjectile','ClearHostReflectionFlags','FlushPlainProjectileRemoves')) -join [Environment]::NewLine
+$receive=@(Pieces $routes @('Receive','IsNewer')) -join [Environment]::NewLine
+# The adapter substitutes only native boundary calls. It retains every branch of the real receive method.
+$receive=$receive.Replace('internal static void Receive(IRuntime runtime, EtgMultiplayerProjectilesState projectilesState, byte[] packet,','private void HandleProjectileSnapshot(byte[] packet)').
+    Replace('int sourceOffset, int corpseKind)','')
+foreach($pair in @(
+    @('sourceOffset','ProjectileSourceOffset'),@('corpseKind','CorpseProjectileKind'),
+    @('runtime.Seal','HandleBirthGroupSeal'),@('runtime.ProfileRecords','ProfileEntityRecords'),
+    @('runtime.ArrivalTime','SampleArrivalTime'),@('runtime.RecordAnomaly','ObserveAnomaly'),
+    @('runtime.RecordGap','ObserveGap'),@('runtime.PruneLateCreates','PruneLateCreateProjectiles'),
+    @('runtime.IsChallengeTrap','IsChallengeTrap'),@('runtime.NewRecord','RentClientNetworkProjectile'),
+    @('runtime.RecordRelocation','ObserveRelocation'),@('runtime.AcceptSprite','AcceptLoopSnapshot'),
+    @('runtime.TraceBirth','ObserveBirth')
+)){ $receive=$receive.Replace($pair[0],$pair[1]) }
+if($receive.Contains('runtime.')){throw 'Unmapped actual projectile receive boundary'}
+$life=@(Pieces $replica @('HandleProjectileRemove','DestroyRemoteProjectile','PruneLateCreateProjectiles')) -join [Environment]::NewLine
+$life=$life.Replace('Port port, ','').Replace('Port port','').Replace('port.State.','').
+    Replace('DestroyRemoteProjectile(port, ','DestroyRemoteProjectile(').Replace('ReplayPreparedRemoteProjectileTerminal(port, ','ReplayPreparedRemoteProjectileTerminal(').
+    Replace('ReturnClientNetworkProjectile(port, ','ReturnClientNetworkProjectile(').Replace('StopRemoteProjectilePresentation(port, ','StopRemoteProjectilePresentation(').
+    Replace('port.','')
+$members=@(
+    $base.Replace('projectilesState.','')
+    $receive.Replace('projectilesState.','')
+    $life
+    Pieces $projectiles @('RemoteProjectileExplosion','RemoteProjectileCollision','MsgProjectileRemove','MsgProjectileSnapshot',
+        'ProjectileHeaderSize','ProjectileRecordSize','MaxProjectileSnapshotRecords','ProjectileSourceOffset','TrapOwnerFamily','LateCreateProjectileSeconds','LateCreateProjectileCapacity')
+    (Pieces $state @('hostProjectiles','hostProjectileIds','remoteProjectiles','remoteProjectileIds','pendingProjectiles','removedProjectileIds',
+        'lateCreateProjectileIds','lateCreateProjectileOrder','watchedProjectiles','projectileRemovePacket','projectileImpactPacket',
+        'projectileExplosionPacket','scratchPlainRemoveIds','plainProjectileRemovePackets','captureLedger','projectileSnapshotsReceived') |
+        ForEach-Object { $_.Replace('EtgMultiplayerPlugin.','') })
+    Pieces (Owner ProjectileTrapBridge EtgMultiplayerPlugin) @('IsTrapOwner')
+    (Pieces (Owner PlayerProjectileTargets EtgMultiplayerPlugin) @('IsChallengeTrap')).Replace('bool ProjectileSnapshotRouter.IRuntime.IsChallengeTrap','private bool IsChallengeTrap')
+    Pieces (Owner ChallengeRoomEffects EtgMultiplayerPlugin) @('RoomChallengeProjectileKind')
+    'private static class Values {'
+    (Pieces $finiteValues @('IsFinite')).Replace('EtgMultiplayerPlugin.IsFinite','PendingVfxIndex2311.IsFinite')
+    '}'
+    Pieces (Owner PacketValidation PacketValidationDispatcher) @('IsCompleteProjectileRemoveRange')
+    Pieces (Owner Combat EtgMultiplayerPlugin) @('IsFinite')
     'private static class WireProtocol {'
-    Get-One $protocol 'public const byte Revision = \d+;'
-    Get-One $protocol 'public const uint Magic = 0x[0-9A-Fa-f]+;'
+    Pieces $wireProtocol @('Magic','Revision')
     '}'
     'private static class ShotRecordLayout {'
-    Get-One $protocol 'internal const byte BirthMemberPacket = 0x[0-9A-Fa-f]+;'
-    Get-One $protocol '(?ms)^        private static bool ValidProjectileHeader\(.*?^        \}\r?$'
-    Get-One $protocol '(?ms)^        internal static bool IsCompleteProjectileAt\(.*?^        \}\r?$'
+    Pieces $layout @('BirthMemberPacket','ValidProjectileHeader','IsCompleteProjectileAt')
     '}'
 ) -join [Environment]::NewLine
+$stone=Pieces (Owner ProjectileCaptureLedgerCore ProjectileCaptureLedgerCore) @(
+    'plainRemoveFrame','projectileSnapshotShapeRejected','NeedsRemoveFlush','QueuePlainRemove','TombstoneSkips',
+    'RejectSnapshotShape','RecordTombstoneSkip','RecordLateCreateAttempt')
+$terminalMembers=(@(Pieces $payload @('impactScratch','explosionScratch','SetTerminalImpact','SetTerminalExplosion')) -join [Environment]::NewLine).
+    Replace('UnityEngine.Vector2','Vector2')
 
 # Keep the original namespace bodies intact, hoisting their imports for one Add-Type compilation.
 $code = @'
@@ -68,21 +113,21 @@ namespace EtgMultiplayer
 __MEMBERS__
         // Only native objects, unrelated services and the final presentation calls are fixtures.
         private const uint Magic = BirthGroupPolicy.SealMagic;
-        private const byte ProtocolRevision = WireProtocol.Revision, RoomChallengeProjectileKind = 4;
-        private static class Time { internal static float unscaledTime; }
-        private struct Vector2
+        private const byte ProtocolRevision = WireProtocol.Revision;
+        private static class Time { internal static float unscaledTime; internal static int frameCount; }
+        internal struct Vector2
         {
             public float x, y;
             public Vector2(float x, float y) { this.x = x; this.y = y; }
         }
-        private struct Vector3
+        internal struct Vector3
         {
             public float x, y, z;
             public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         }
-        private enum CoreDamageTypes { None }
-        private struct Prediction { public bool Active; }
-        private sealed class Projectile
+        internal enum CoreDamageTypes { None }
+        internal struct Prediction { public bool Active; }
+        internal sealed class Projectile
         {
             public bool IsReflectedBySword;
             public int LastReflectedSlashId;
@@ -94,7 +139,7 @@ __MEMBERS__
             internal static class Object { internal static void Destroy(object value) { } }
         }
         private static class DrawSmoothing { internal static void Clear(Projectile value) { } }
-        private sealed class NetworkProjectile
+        internal sealed class NetworkProjectile
         {
             public uint id, sequence, birthGroupKey, sourceMillis;
             public int owner, clockCalibration;
@@ -111,6 +156,7 @@ __MEMBERS__
             public Projectile projectile;
             public RemoteProjectileCollision terminalCollision;
             public RemoteProjectileExplosion terminalExplosion;
+__TERMINALS__
         }
         private readonly BirthGroupLedger birthGroupLedger = new BirthGroupLedger();
         private readonly Dictionary<uint, NetworkProjectile> preparedProjectiles = new Dictionary<uint, NetworkProjectile>();
@@ -118,7 +164,7 @@ __MEMBERS__
         private Action cachedOnNetworkProjectileDestroyed;
         private SourceOffsetEstimator projectileSourceOffset;
         private float replicaPresentationTime;
-        private int projectileSnapshotShapeRejected, projectileSnapshotsReceived, projectileTombstoneSkips;
+        private long projectileTombstoneSkips { get { return captureLedger.TombstoneSkips; } }
         private int projectileUnknownRemovals, projectileLateCreateExpired, projectileLateCreateAttempted;
         private int sourceClockAnomalies, sourceClockNetGaps, sourceClockSourceStalls, sourceClockRelocations;
         private byte[] sent;
@@ -128,6 +174,13 @@ __MEMBERS__
         private void RemoveMineFlayerTrailCapture(uint id) { }
         private void ReturnHostNetworkProjectile(NetworkProjectile state) { }
         private bool BroadcastProjectilePacket(byte[] packet) { sent = (byte[])packet.Clone(); return true; }
+        private void ObserveAnomaly() { sourceClockAnomalies++; }
+        private void ObserveGap(byte kind) { if(kind==1)sourceClockNetGaps++;else if(kind==2)sourceClockSourceStalls++; }
+        private void ObserveRelocation() { sourceClockRelocations++; }
+        private void ObserveBirth(uint id,uint key) { }
+        private void RestoreProjectileRange(Projectile value) { }
+        private void RecordUnknownRemoval() { projectileUnknownRemovals++; }
+        private void RecordLateCreateExpiry() { projectileLateCreateExpired++; }
         private void HandleBirthGroupSeal(byte[] packet) { throw new Exception("Unexpected seal"); }
         private void ProfileEntityRecords(int count) { }
         private float SampleArrivalTime() { return Time.unscaledTime; }
@@ -174,16 +227,16 @@ __MEMBERS__
                 && IsCompleteProjectileRemoveRange(sent, 0, sent.Length), "invalid host remove");
             return sent;
         }
-        private static byte[] Birth()
+        private static byte[] Birth(uint id = Id, uint key = Key, uint sequence = 7)
         {
             byte[] packet = new byte[ProjectileHeaderSize + ProjectileRecordSize];
             ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgProjectileSnapshot; packet[5] = ProtocolRevision; packet[6] = 1;
             packet[7] = ShotRecordLayout.BirthMemberPacket;
-            ProjectileWire.WriteUInt32(packet, 8, 7);
-            ProjectileWire.WriteUInt32(packet, ProjectileSourceOffset, Key);
+            ProjectileWire.WriteUInt32(packet, 8, sequence);
+            ProjectileWire.WriteUInt32(packet, ProjectileSourceOffset, key);
             int at = ProjectileHeaderSize;
-            ProjectileWire.WriteUInt32(packet, at, Id);
+            ProjectileWire.WriteUInt32(packet, at, id);
             packet[at + 6] = 1; packet[at + 7] = 2;
             ProjectileWire.WriteSingle(packet, at + 12, 3);
             ProjectileWire.WriteSingle(packet, at + 20, 20);
@@ -269,9 +322,46 @@ __MEMBERS__
             FieldInfo field = typeof(BirthGroupLedger).GetField("memberGroup", BindingFlags.NonPublic | BindingFlags.Instance);
             return ((Dictionary<uint, uint>)field.GetValue(ledger)).Count;
         }
+        // A finished ID is guarded by the receiver's live record or terminal tombstone,
+        // not permanent membership in a finished group's transient index.
+        private void CheckReceiveGuards(int groups)
+        {
+            uint key = (uint)groups + 1, freshId = (uint)(groups * Width + 1);
+            Time.unscaledTime = groups * .05f + 1f;
+            NetworkProjectile survivor = new NetworkProjectile { id = 1, sequence = 5,
+                birthGroupKey = 1, projectile = new Projectile() };
+            remoteProjectiles.Add(1, survivor);
+            remoteProjectileIds.Add(survivor.projectile, 1);
+            HandleProjectileSnapshot(Birth(1, key, 7));
+            Check(rents == 0 && Object.ReferenceEquals(remoteProjectiles[1], survivor)
+                && survivor.sequence == 7 && survivor.sourceMillis == key && survivor.birthGroupKey == 1
+                && birthGroupLedger.OpenGroupCount == 0 && birthGroupLedger.HeldInPendingCount == 0
+                && Entries(birthGroupLedger) == 0 && pendingProjectiles.Count == 0, "existing ID reborn under fresh key");
+            HandleProjectileSnapshot(Birth(1, key + 1, 6));
+            Check(survivor.sequence == 7 && survivor.sourceMillis == key && rents == 0
+                && birthGroupLedger.OpenGroupCount == 0, "stale sample updated the survivor");
+
+            // #24 drives real removes; here start from their terminal state for a different old ID.
+            removedProjectileIds.Add(2);
+            byte[] duplicate = Birth(2, key, 8);
+            HandleProjectileSnapshot(duplicate);
+            HandleProjectileSnapshot(duplicate);
+            Check(projectileTombstoneSkips == 2 && removedProjectileIds.Contains(2) && rents == 0
+                && remoteProjectiles.Count == 1 && preparedProjectiles.Count == 0 && pendingProjectiles.Count == 0
+                && birthGroupLedger.GroupReceivedCount(key) == 1 && !birthGroupLedger.IsPending(key, 2)
+                && birthGroupLedger.HeldInPendingCount == 0, "tombstone replayed or double-counted a birth");
+
+            HandleProjectileSnapshot(Birth(freshId, key, 9));
+            Check(rents == 1 && pendingProjectiles.Count == 1 && pendingProjectiles[freshId].birthGroupKey == key
+                && birthGroupLedger.IsPending(key, freshId) && birthGroupLedger.GroupReceivedCount(key) == 2
+                && birthGroupLedger.HeldInPendingCount == 1 && Entries(birthGroupLedger) == 2,
+                "fresh ID on same route must be admitted");
+            Console.WriteLine("ROUTE #25 groups={0} existing=updated stale=ignored tombstoneSkips={1} fresh=admitted", groups, projectileTombstoneSkips);
+        }
         private static void Bench(int groups)
         {
-            BirthGroupLedger ledger = new BirthGroupLedger();
+            PendingVfxIndex2311 receiver = new PendingVfxIndex2311();
+            BirthGroupLedger ledger = receiver.birthGroupLedger;
             Stopwatch timer = new Stopwatch();
             // Heap delta includes transient group allocations and natural collections, not retained size.
             long baseline = GC.GetTotalMemory(false);
@@ -280,18 +370,23 @@ __MEMBERS__
             timer.Stop();
             long delta = GC.GetTotalMemory(false) - baseline;
             int count = Entries(ledger);
-            Check(count == groups * Width && ledger.CommittedGroups == groups && ledger.CommittedMembers == count
-                && ledger.OpenGroupCount == 0 && ledger.HeldInPendingCount == 0, "completion " + groups);
-            if (groups > 16)
-            {
-                FieldInfo field = typeof(BirthGroupLedger).GetField("recentFinishedKeys", BindingFlags.NonPublic | BindingFlags.Instance);
-                List<uint> recent = (List<uint>)field.GetValue(ledger);
-                Check(recent.Count == 16 && !recent.Contains(1u), "first key still recent");
-                Check(ledger.NoteMember((uint)groups + 1, 1, groups * .05f + 1) == BirthGroupLedger.MemberAction.Late
-                    && ledger.OpenGroupCount == 0 && ledger.HeldInPendingCount == 0 && Entries(ledger) == count, "old id under fresh key");
-            }
+            Console.WriteLine("BENCH #25 groups={0} memberGroup={1} committed={2} open={3} held={4} elapsedMs={5:F3} managedDeltaBytes={6}",
+                groups, count, ledger.CommittedMembers, ledger.OpenGroupCount, ledger.HeldInPendingCount, timer.Elapsed.TotalMilliseconds, delta);
+            Check(count == 0 && ledger.CommittedGroups == groups && ledger.CommittedMembers == groups * Width
+                && ledger.OpenGroupCount == 0 && ledger.HeldInPendingCount == 0, "finished members retained or lost: " + groups);
+            FieldInfo field = typeof(BirthGroupLedger).GetField("recentFinishedKeys", BindingFlags.NonPublic | BindingFlags.Instance);
+            List<uint> recent = (List<uint>)field.GetValue(ledger);
+            Check(recent.Count == Math.Min(16, groups), "recent finished window size");
+            for (int i = 0; i < recent.Count; i++)
+                Check(recent[i] == (uint)(groups - recent.Count + i + 1), "wrong recent finished key");
+            uint lastKey = (uint)groups;
+            Check(ledger.NoteMember(lastKey, (uint)(groups * Width + 1), groups * .05f + 1, true) == BirthGroupLedger.MemberAction.Late
+                && ledger.NoteSeal(lastKey, Width, groups * .05f + 1) == BirthGroupLedger.SealAction.DuplicateIgnored
+                && ledger.OpenGroupCount == 0 && ledger.HeldInPendingCount == 0 && Entries(ledger) == 0, "recent key reopened");
+            Console.WriteLine("INDEX #25 groups={0} recent={1} firstPresent={2} member=late seal=duplicate", groups, recent.Count, recent.Contains(1u));
+            receiver.CheckReceiveGuards(groups);
             ledger.Reset();
-            Check(Entries(ledger) == 0 && ledger.OpenGroupCount == 0 && ledger.HeldInPendingCount == 0, "reset");
+            Check(Entries(ledger) == 0 && ledger.OpenGroupCount == 0 && ledger.HeldInPendingCount == 0 && recent.Count == 0, "reset");
             Console.WriteLine("PASS #25 groups={0} memberGroup={1} open=0 held=0 elapsedMs={2:F3} managedDeltaBytes={3} reset=0",
                 groups, count, timer.Elapsed.TotalMilliseconds, delta);
         }
@@ -303,11 +398,36 @@ __MEMBERS__
             Finish(new BirthGroupLedger(), 2); // Warm up JIT with a separate ledger.
             // Discard Add-Type compilation garbage once, never force a GC in or between timed runs.
             GC.GetTotalMemory(true);
-            Bench(1); Bench(64); Bench(1024);
+            var failures = new List<string>();
+            foreach (int groups in new int[] { 1, 64, 1024 })
+            {
+                try { Bench(groups); }
+                catch (InvalidOperationException e) { failures.Add(e.Message); }
+            }
+            if (failures.Count != 0) throw new InvalidOperationException(String.Join("; ", failures.ToArray()));
         }
     }
 }
 '@
-$code += [Environment]::NewLine + $fixture.Replace('__MEMBERS__', $members)
-Add-Type -TypeDefinition $code -Language CSharp -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649,0414'
-[EtgMultiplayer.PendingVfxIndex2311]::Run()
+$code += [Environment]::NewLine + 'namespace EtgMultiplayer { internal sealed class ProjectileCaptureLedgerCore {'+
+    ($stone -join [Environment]::NewLine)+'} }'
+$code += [Environment]::NewLine + $fixture.Replace('__MEMBERS__', $members).Replace('__TERMINALS__',$terminalMembers)
+$opts=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+$tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code,$opts,'PendingVfxProjection.cs')
+$refs=[Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
+foreach($path in ([AppContext]::GetData('TRUSTED_PLATFORM_ASSEMBLIES') -split [IO.Path]::PathSeparator)){
+    if($path){$refs.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($path))}
+}
+$co=[Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary).
+    WithOptimizationLevel([Microsoft.CodeAnalysis.OptimizationLevel]::Release)
+$c=[Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('PendingVfxIndex2311',[Microsoft.CodeAnalysis.SyntaxTree[]]@($tree),$refs,$co)
+$stream=[IO.MemoryStream]::new()
+try{
+    $result=$c.Emit($stream)
+    if(!$result.Success){
+        $errors=@($result.Diagnostics|Where-Object Severity -eq Error)
+        throw ("G2 compile errors="+$errors.Count+": "+(($errors|ForEach-Object {$_.Id+' '+$_.GetMessage([Globalization.CultureInfo]::InvariantCulture)}) -join [Environment]::NewLine))
+    }
+    $asm=[Reflection.Assembly]::Load($stream.ToArray())
+    $asm.GetType('EtgMultiplayer.PendingVfxIndex2311',$true).GetMethod('Run').Invoke($null,@())
+}finally{$stream.Dispose()}
