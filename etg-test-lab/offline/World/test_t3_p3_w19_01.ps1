@@ -29,11 +29,13 @@ function Members($type,[string[]]$names) {
 $world = 'src/World/'
 $net = 'src/Networking/'
 $flow = (Read-Source ($world + 'EtgMultiplayerChestCarrySource.cs')).Replace([string][char]13,'')
-$ns = (Tree $flow).GetRoot().Members[0]
-if ($ns.Name.ToString() -cne 'EtgMultiplayer' -or $ns.Members.Count -ne 1 -or
-    $ns.Members[0].Identifier.ValueText -cne 'ChestCarrySourceFlow' -or
-    $ns.Members[0].Modifiers.ToString() -cne 'internal static') { throw 'ChestCarrySourceFlow must stand alone' }
-$owner = NamedType ($world + 'EtgMultiplayerNpcWinchesterChestRecovery.cs') EtgMultiplayerPlugin
+$fields = @((Tree $flow).GetRoot().DescendantNodes() | Where-Object { $_.Kind() -eq 'FieldDeclaration' })
+$ledgers = @($fields | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'chestCarryLedgers' })
+$counter = @($fields | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'chestCarryRequestCounter' })
+if ($ledgers.Count -ne 1 -or 'readonly' -notin $ledgers[0].Modifiers.ValueText -or
+    $counter.Count -ne 1 -or 'static' -in $ledgers[0].Modifiers.ValueText -or 'static' -in $counter[0].Modifiers.ValueText) {
+    throw 'Expected per-plugin chest carry ledger and request counter'
+}
 $carry = NamedType ($world + 'EtgMultiplayerChestCarry.cs') EtgMultiplayerPlugin
 $envType = NamedType ($world + 'EtgMultiplayerEnvironment.cs') EtgMultiplayerPlugin
 $scene = NamedType ($world + 'EtgMultiplayerEnvironmentSceneObjects.cs') EtgMultiplayerPlugin
@@ -42,10 +44,6 @@ $wire = NamedType ($net + 'EtgMultiplayerProtocol.cs') WireProtocol
 # Compile the actual owner binding, private storage, ledger indexer and both request/ack paths.
 # Doubles stop at the game, chest-ID, environment publish and transport boundaries.
 $projection = @(
-    Members $owner @('ChestCarrySourcePort','EnvironmentChestCarried','chestCarryRequestCounter','chestCarryLedgers',
-        'SubmitChestCarrySource','IsChestCarrySourceTerminal','FindChestCarrySource','RetireChestCarrySource',
-        'PublishChestCarrySource','AcceptChestCarrySource','TryReplayChestCarrySource','RepeatChestCarrySources',
-        'ClearHostChestCarries','ClearChestCarrySources')
     Members $carry @('PendingChestCarry','HostChestCarry','ChestCarryState','chestCarryState','chestCarryScratch',
         'pendingChestCarries','pendingChestCarryOrder','hostChestCarries','hostChestCarryOrder','hostCarryResolvedTokens',
         'hostCarryResolvedOrder','hostCarryResolvePackets','hostCarryResolvePacketOrder','chestCarryResolvedKeys',
@@ -485,17 +483,17 @@ Run current $flow ''
 # Each mutation must compile and fail the named behavioral check. No product or legacy fixture is rewritten.
 $mutations = @(
     ,@('tolerance','1f / 32f','1f / 16f','outside 1/32 and wrong ID rejected')
-    ,@('pending',' || host.HasPending(id, id, false)','','duplicate unaccepted submission suppressed')
-    ,@('synergy','bool doubleTeleporters = host.DoubleTeleporters(player);','bool doubleTeleporters = false;','client double teleporters bit')
+    ,@('pending','if (pending.sourceId == sourceId && !pending.sourceAccepted) return;','if (pending.sourceId == sourceId && pending.sourceAccepted) return;','duplicate unaccepted submission suppressed')
+    ,@('synergy','bool doubleTeleporters = LocalHasDoubleTeleporters(player);','bool doubleTeleporters = false;','client double teleporters bit')
     ,@('tie','!ReferenceEquals(candidate, closest)','true','same instance not ambiguous')
-    ,@('state_order',"host.Store(state);__NL__            Host.Retire(source, item);","Host.Retire(source, item);__NL__            host.Store(state);",'admission and state before native retirement')
-    ,@('accept_order',"accepted = true;__NL__            cached.Add(chests[0]);__NL__            if (source != null) Host.Retire(source, item);",
-        "cached.Add(chests[0]);__NL__            if (source != null) Host.Retire(source, item);__NL__            accepted = true;",'accept and cache before retirement')
-    ,@('seat','state.chestCarrySlot == host.Slot && ','','foreign seat uses native replica, not pending cache')
-    ,@('floor',' || record.sourceFloor != host.Floor','','repeat uses current-floor carried states only')
-    ,@('ledgers','ledgers.Clear();',';','source clear empties only source history')
-    ,@('detach','if (sourceId == 0 || !accepted) return;','if (sourceId == 0 || accepted) return;','accepted record detached and rebuilt')
-    ,@('host_packets','packets.Clear();',';','host clear empties six collections and plan')
+    ,@('state_order',"environmentState.environmentStates[state.id] = state;__NL__            RetireChestCarrySource(source, item);","RetireChestCarrySource(source, item);__NL__            environmentState.environmentStates[state.id] = state;",'admission and state before native retirement')
+    ,@('accept_order',"pending.sourceAccepted = true;__NL__            cached.Add(pending.chests[0]);__NL__            if (pending.source != null)__NL__                RetireChestCarrySource(pending.source, pending.item);",
+        "cached.Add(pending.chests[0]);__NL__            if (pending.source != null)__NL__                RetireChestCarrySource(pending.source, pending.item);__NL__            pending.sourceAccepted = true;",'accept and cache before retirement')
+    ,@('seat','state.chestCarrySlot == mySlot && ','','foreign seat uses native replica, not pending cache')
+    ,@('floor',' || record.sourceFloor != hostFloorCounter','','repeat uses current-floor carried states only')
+    ,@('ledgers','chestCarryLedgers.Clear();',';','source clear empties only source history')
+    ,@('detach','if (pending.sourceId != 0 && pending.sourceAccepted)','if (pending.sourceId != 0 && !pending.sourceAccepted)','accepted record detached and rebuilt')
+    ,@('host_packets','hostCarryResolvePackets.Clear();',';','host clear empties six collections and plan')
 )
 foreach ($m in $mutations) {
     $from = $m[1].Replace('__NL__',[string][char]10); $to = $m[2].Replace('__NL__',[string][char]10)
