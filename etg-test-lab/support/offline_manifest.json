@@ -5936,6 +5936,15 @@
         "scratch"
       ],
       "review": "Checks big shotgun wire GUID, non-finite, length and revision negative controls with creation-identity verified temp cleanup."
+    },
+    {
+      "path": "offline/Networking/test_scoreboard_wire_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks SettlementScoreboard wire encoding, ACK/Ready exact parity against pinned local baseline, bounds, and 8192-iteration zero-allocation writer path in memory."
     }
   ]
 }

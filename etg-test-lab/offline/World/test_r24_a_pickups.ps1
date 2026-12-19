@@ -33,6 +33,14 @@ using System.Runtime.InteropServices;
 using System.Text;
 using UnityEngine;
 using A = EtgMultiplayer.AuthoredAudioDeliveryWire;
+class Health {public bool IsDead;}
+class AIActor {public object CompanionOwner;public Health healthHaver;public string EnemySwitchState;}
+static class Foyer {public static bool DoMainMenu;}
+// Transport is only an inert boundary; no framework transport is created.
+namespace EtgMultiplayer {
+    interface ITransport {}
+    class CompositeHostTransport : ITransport {public void ForgetPeer(PeerHandle h){}}
+}
 namespace Dungeonator {static class Dungeon {public static bool IsGenerating;}}
 namespace UnityEngine {
     public class Object { public static void Destroy(Object value){} }
@@ -101,19 +109,104 @@ namespace EtgMultiplayer {
         public int ToWirePickupId(int id,bool gun=false){return id;}
         public int FromWirePickupId(int id,bool gun=false){return id;}
     }
-    class Health {public bool IsDead;}
-    class AIActor {public object CompanionOwner;public Health healthHaver;public string EnemySwitchState;}
+
     class EnemyDatabase {public static AIActor GetOrLoadByGuid(string guid){return null;}}
     class AuthoredAudioEmitterLease {}
 '@
 $cs += [Environment]::NewLine
 $cs += $r24Wire
-$cs += "    }`n    public partial class EtgMultiplayerPlugin {`n"
+# AuthoredAudioPlaybackRuntime owns this real kick playback substate even when
+# this fixture's cases exercise other emitters. Do not replace it with null state.
+$cs += '}' # close the projected ContentManifest before adding namespace types
+$cs += Get-T3Members Transport SendResult ''
+$cs += Get-T3Members RoomFootprintWire RoomFootprint ''
+$cs += Get-T3Members Protocol WireSessionKey ''
+$cs += 'internal sealed class EtgMultiplayerCurrencyState {' +
+    (Get-T3Members CurrencyState announceWindows EtgMultiplayerCurrencyState) + '}'
+$cs += 'internal static class CurrencyAnnounceCoordinator {' +
+    ((Get-T3Members CurrencyAnnounceRuntime RetireCoinAnnounceWindow/3 CurrencyAnnounceCoordinator).
+    Replace('Port port','EtgMultiplayerPlugin.CurrencyAnnouncePort port').
+    Replace('AnnounceWindow window','EtgMultiplayerPlugin.AnnounceWindow window')) + '}'
+$cs += 'internal static class KickableKickAudio {' +
+    ((Get-T3Members KickableKickAudio 'KickableKickAudioEmitterCount KickAudioState' KickableKickAudio) -join [Environment]::NewLine) + '}'
+$cs += 'internal static class ParticipantIdentityFlow {' +
+    ((Get-T3Members Identity 'IdentityWireBits MsgHello HelloRequesterBoundBlankAck ProtocolRevision
+        ReadParticipantId/2 EnsureWireSession/1 BeginWireSession/1 DeriveGuid/1
+        BindPeerOrigin/2 ReleasePeerOrigin/2 BuildSlotAssignment/2 HandleParticipantHello/3' ParticipantIdentityFlow) -join [Environment]::NewLine) + @'
+        // Unrelated Unity content database remains the same fixture boundary.
+        static uint LocalContentFingerprint(EtgMultiplayerPlugin.ParticipantIdentityPort port) { return port.FixtureFingerprint(); }
+        static void NoteContentDeferral(EtgMultiplayerPlugin.ParticipantIdentityPort port,string side) { port.FixtureDeferral(side); }
+    }
+'@
+$files += @('KickableAudioPendingDeliveryCore','KickableKickAudioWire') | ForEach-Object { Get-T3Path $_ }
+# Projection visibility alone gives the unchanged assertions access to the actual playback owner.
+$playbackPath = Get-T3Path AuthoredAudioPlayback
+$files = @($files | Where-Object { $_ -ine $playbackPath })
+$cs += Get-T3Members AuthoredAudioPlayback 'AuthoredAudioUplinkEmitter AuthoredAudioUplinkLane' ''
+$r24Playback = Get-T3Members AuthoredAudioPlayback AuthoredAudioPlaybackRuntime ''
+foreach($pair in @(
+    @('private sealed class AuthoredAudioPlaybackEmitter','internal sealed class AuthoredAudioPlaybackEmitter'),
+    @('private readonly Dictionary<ulong, AuthoredAudioPlaybackEmitter> authoredAudioPlaybackEmitters','internal readonly Dictionary<ulong, AuthoredAudioPlaybackEmitter> authoredAudioPlaybackEmitters'),
+    @('private bool authoredAudioPlaybackBusy','internal bool authoredAudioPlaybackBusy'),
+    @('private static int authoredAudioTraceMode','internal static int authoredAudioTraceMode'),
+    @('private const string AuthoredAudioPlaybackLower','internal const string AuthoredAudioPlaybackLower'))) {
+    if ([regex]::Matches($r24Playback,[regex]::Escape($pair[0])).Count -ne 1) { throw "Unexpected playback test observation point: $($pair[0])" }
+    $r24Playback = $r24Playback.Replace($pair[0],$pair[1])
+}
+$cs += $r24Playback
+$cs += "    public partial class EtgMultiplayerPlugin : AuthoredAudioPlaybackRuntime.IHost {" + [Environment]::NewLine
 $files += @('WireSessionAdmissionIdentityCore','RosterAnnouncementLedgerCore','SteamRoomDispositionCore',
     'PickupOutcomeCapacityGateCore','PickupGrantAndIdentityCore' | ForEach-Object { Get-T3Path $_ })
 $cs += Get-T3Members Mod 'MsgPlayerState'
 $cs += Get-T3Members ModNetworkHeartbeat 'HeartbeatIdentityAnnouncementCore heartbeatIdentity'
+# Include the moved transport's real state, nested wire identities, owner port
+# and dispatcher forwards; leave the existing game/audio seams in the fixture.
+$r24TransportFirst=Get-T3Member AuthoredAudioPlayerImpactCapture AuthoredAudioPeerLimit
+$r24TransportLast=Get-T3Member AuthoredAudioPlayerImpactCapture SendAuthoredAudioRelayEnd
+$r24TransportPort=Get-T3Member AuthoredAudioPlayerImpactCapture AuthoredAudioTransportPort
+if($r24TransportFirst.Parent.SpanStart -ne $r24TransportLast.Parent.SpanStart -or
+   $r24TransportPort.SpanStart -le $r24TransportFirst.SpanStart -or
+   $r24TransportPort.SpanStart -ge $r24TransportLast.SpanStart){throw 'Unexpected authored-audio transport declaration interval'}
+$r24Transport = @(foreach($member in $r24TransportFirst.Parent.Members){
+    if($member.SpanStart -ge $r24TransportFirst.SpanStart -and $member.SpanStart -le $r24TransportLast.SpanStart){$member.ToString()}
+}) -join [Environment]::NewLine
 $cs += $r24Receipts
+$cs += $r24Transport
+$r24AudioHost = Get-T3Member AuthoredAudioCapture authoredPlayback
+$cs += (@($r24AudioHost.Parent.Members | Where-Object {
+    "$($_.ExplicitInterfaceSpecifier.Name)" -ceq 'EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost'
+} | ForEach-Object ToString) -join [Environment]::NewLine)
+$cs += Get-T3Members AuthoredAudioCapture 'authoredPlayback MarkOwnedAudioEmitterRegistered/2 StopClientAuthoredAudioForEnemy/3
+    ClearAuthoredAudioPlayback/0 DrainAuthoredAudioPlaybackCleanup/0 TickAuthoredAudioPlayback/0
+    ClearAuthoredAudioUplinkLane/1 ApplyAuthoredAudioUplinkHead/5 AuthoredAudioPlaybackEmitterLimit AuthoredAudioPlaybackBudget
+    AuthoredAudioPlaybackHoldBudget AuthoredAudioPlaybackRetryLimit'
+$r24CoinPort = Get-T3Member NpcPersonalRewards CurrencyAnnouncePort
+$cs += 'internal struct CurrencyAnnouncePort {' + (@(foreach($id in 'owner','CurrencyAnnouncePort/1','currencyState') {
+    (Get-T3Node @($r24CoinPort) $id 'EtgMultiplayerPlugin.CurrencyAnnouncePort').ToString()
+}) -join [Environment]::NewLine) + '}'
+$cs += Get-T3Members Currency 'currencyState AnnounceReceipt AnnounceWindow'
+$cs += Get-T3Members NpcPersonalRewards RetireCoinAnnounceWindow/2
+$r24IdentityPort=Get-T3Member SessionAuthorityAccess ParticipantIdentityPort
+$cs += 'internal struct ParticipantIdentityPort {' + (@(foreach($id in
+    'owner','ParticipantIdentityPort/1','BuildPacket/4','pickupWireMap','originBindings','wireAdmission',
+    'wireSessionId','ResetGoopWireSession/0','ClearSlotVitalsEquipment/1','teamEntryCommitted','PacketSize',
+    'MsgSlotAssign','participantId','boundPort','wireSessionHolders','localIncarnationId','connectionNonce','LogBoth/1',
+    'ReleaseAttempts/1','RetireCoinAnnounceWindow/2','RetirePlayerShotPeer/1',
+    'IsClient','hosting','sessionStarted','contentManifestDeferred','contentGateReadyLogged','contentManifestMatches','SendTo/2',
+    'MsgReject','RejectReasonProtocol','RejectReasonContentManifest','lobbyRemovedIdentities','lobbyRemovedSteamIds',
+    'IsSteamPeerHandle/1','SteamIdOfPeer/1','QueueLobbyRemoval/5','peers','participants','MaxPeers','lobbyStage',
+    'lobbyReturning','MidRunJoinAllowedInCurrentScene/0','lobbyLoadMembers','lobbyGameplayBegun','PeerTimeout','NextFreeSlot/0',
+    'rosterAnnouncements','steamRoomDisposition','BindSteamParticipant/3','ReleaseSteamParticipant/1','NoteMidRunJoinAdmitted/1',
+    'CloseHostPeer/2','hybridHostTransport','activeTransport','RemovePeerAndRetire/1','DiscardConnectionWork/1',
+    'CaptureDrillParticipantPosition/1','MarkHostChestCarriesAwaitingRebind/1','RetireActiveItemAnswersForRebind/2',
+    'ForceRetirePlayerShotSlot/1','HostAllowsNoJournalFallback/1','RemoveRemotePlayer/1','ClearLobbyHoldAndResend/1',
+    'CapturePlayerShotTarget/1','playerShotAcceptedRecipients','SamePlayerShotTarget/2','BroadcastRoster/0') {
+    (Get-T3Node @($r24IdentityPort) $id 'EtgMultiplayerPlugin.ParticipantIdentityPort').ToString()
+}) -join [Environment]::NewLine) +
+    'internal uint FixtureFingerprint() { return owner.LocalContentFingerprint(); }
+    internal void FixtureDeferral(string side) { owner.NoteContentDeferral(side); }}'
+$cs += Get-T3Members SessionAuthorityAccess 'wireAdmission wireSessionId wireSessionHolders localIncarnationId connectionNonce'
+$cs += Get-T3Members ModNetworkHeartbeat boundPort
 $cs += @'
         const int MaxPeers=3,PacketSize=24,NpcJailKeyId=392;
         const uint Magic=WireProtocol.Magic;
@@ -123,7 +216,7 @@ $cs += @'
         bool hostFloorLoading,pendingStartSeen,leavingSession;
         object clientLoadingFloor;
         float followLoadTimer=-1;
-        readonly WireSessionAdmissionIdentityCore wireAdmission=new WireSessionAdmissionIdentityCore();
+
         readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore();
         readonly SteamRoomDispositionCore steamRoomDisposition=new SteamRoomDispositionCore();
         readonly PickupGrantAndIdentityCore pickupGrantAndIdentity=new PickupGrantAndIdentityCore();
@@ -137,15 +230,20 @@ $cs += @'
         int hostFloorCounter=2,myFloor=2,freeSlot=1;
         byte mySlot;
         uint sessionEpoch=7,currentEnvelopeBinding,localOriginBinding,rosterRevision;
-        Guid wireSessionId=Guid.NewGuid(),participantId=Guid.NewGuid();
+        Guid participantId=Guid.NewGuid();
+        const string AuthoredAudioPlaybackLower=AuthoredAudioPlaybackRuntime.AuthoredAudioPlaybackLower;
+        static int authoredAudioTraceMode { set { AuthoredAudioPlaybackRuntime.authoredAudioTraceMode=value; } }
+        Dictionary<ulong,AuthoredAudioPlaybackRuntime.AuthoredAudioPlaybackEmitter> authoredAudioPlaybackEmitters
+            { get { return authoredPlayback.authoredAudioPlaybackEmitters; } }
+        bool authoredAudioPlaybackBusy { get { return authoredPlayback.authoredAudioPlaybackBusy; } }
         OriginBindingTable originBindings=new OriginBindingTable();
         PeerHandle manualPeer=new PeerHandle{id=9};
         CompatPickupWireMap pickupWireMap=new CompatPickupWireMap();
         Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
         Dictionary<Guid,Peer> participants=new Dictionary<Guid,Peer>();
         Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
-        struct RoomFootprint {public bool Present;public int MinX,MaxX,MinY,MaxY;}
-        class Peer {
+
+        internal class Peer {
             public PeerHandle handle;
             public bool hasIdentity; public byte charIdentity;
             public int assignedSlot,lastDropOperation,loadedFloor,floorReplayedFloor,drillRoomReplayCursor,drillRoomAcknowledgedCursor,
@@ -158,20 +256,20 @@ $cs += @'
             public RoomFootprint roomFootprint;
             public object hostResumeSender,superhot;
         }
-        class SuperhotSample {} class AdrenalineRoomState {public HashSet<uint> RemoteAttempts=new HashSet<uint>();}
+        internal class SuperhotSample {} class AdrenalineRoomState {public HashSet<uint> RemoteAttempts=new HashSet<uint>();}
         Dictionary<int,AdrenalineRoomState> adrenalineRooms=new Dictionary<int,AdrenalineRoomState>();
-        class PlayerShotProductionTarget {}
+        internal class PlayerShotProductionTarget {}
         PlayerShotProductionTarget[] playerShotAcceptedRecipients=new PlayerShotProductionTarget[MaxPeers];
         PlayerShotProductionTarget CapturePlayerShotTarget(Peer p){return null;}
-        bool SamePlayerShotTarget(PlayerShotProductionTarget a,PlayerShotProductionTarget b){return false;}
-        int protocolMismatchRejects,contentManifestDeferred,contentManifestRejections,contentManifestMatches,lobbyStage,
-            lobbyLoadMembers,sessionFullRejections,steamUnexpectedPeers,peerLeaveRequests,peerSeatsReleased;
+        static bool SamePlayerShotTarget(PlayerShotProductionTarget a,PlayerShotProductionTarget b){return false;}
+        int protocolMismatchRejects,contentManifestRejections,sessionFullRejections,steamUnexpectedPeers,peerLeaveRequests,peerSeatsReleased;
+        long contentManifestDeferred,contentManifestMatches;
+        byte lobbyStage,lobbyLoadMembers;
         bool contentGateReadyLogged,lobbyReturning,lobbyGameplayBegun,teamEntryCommitted;
-        static class Foyer {public static bool DoMainMenu;}
         HashSet<Guid> lobbyRemovedIdentities=new HashSet<Guid>();
         HashSet<string> lobbyRemovedSteamIds=new HashSet<string>();
-        class Hybrid {public void ForgetPeer(PeerHandle h){}}
-        Hybrid hybridHostTransport,activeTransport;
+        CompositeHostTransport hybridHostTransport;
+        ITransport activeTransport;
         uint LocalContentFingerprint(){return 35u;} void NoteContentDeferral(string s){}
         bool IsSteamPeerHandle(PeerHandle h){return false;} string SteamIdOfPeer(PeerHandle h){return "";}
         void QueueLobbyRemoval(Guid g,Guid a,PeerHandle h,int s,bool b){}
@@ -182,7 +280,7 @@ $cs += @'
         void DropConnection(PeerHandle h,Peer p,string reason){DiscardConnectionWork(p);}
         void CaptureDrillParticipantPosition(Peer p){} void MarkHostChestCarriesAwaitingRebind(int s){}
         void RetireActiveItemAnswersForRebind(int s,Guid id){} void ForceRetirePlayerShotSlot(int s){}
-        void RetirePlayerShotPeer(Peer p){} void RetireCoinAnnounceWindow(Guid g,Guid h){}
+        void RetirePlayerShotPeer(Peer p){}
         bool HostAllowsNoJournalFallback(Guid g){return false;} void RemoveRemotePlayer(int s){}
         void ClearLobbyHoldAndResend(int s){} void BroadcastRoster(){} void EnsureWireSession(){}
         void ClearSlotVitalsEquipment(int s){} void ReleaseGhostMinimapForSlot(int s){} void InvalidatePingSlot(int s){}
@@ -229,7 +327,6 @@ $cs += @'
         int ReinforcementAudioDisposition(A.Frame frame){return 0;}
         bool AuthoredAudioEnemyOwnerCurrent(AuthoredAudioEnemyOwner owner,UnityEngine.Object source,int site){return false;}
         static bool AuthoredAudioEmitterOwnerCurrent(AuthoredAudioEmitterOwner owner,GameObject go){return false;}
-        enum SendResult { Sent }
         List<byte[]> audio=new List<byte[]>();
         SendResult TrySendWorldPacketToPeer(byte[] packet,PeerHandle target){audio.Add(packet);return SendResult.Sent;}
         int dispatched;
@@ -262,6 +359,7 @@ $cs += @'
         }
         EtgMultiplayerPlugin(bool client=false){
             Instance=this;IsClient=client;hosting=!client;
+            wireAdmission.BeginHost(Guid.NewGuid());
             pickupGrantAndIdentity.ObserveTradePickup(99);
             typeof(RosterAnnouncementLedgerCore).GetField("peerAnnounceTimer",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).SetValue(rosterAnnouncements,100f);
             authoredAudioCaptureReady=authoredAudioGunHooksReady=authoredAudioGunEventReady=true;
@@ -279,7 +377,7 @@ $cs += @'
             c.StampSessionOffer(p);
             assignment=null;HandleSessionHello(p,c.manualPeer);
             Check(TeamEntryWire.Valid(assignment,ProtocolRevision) && c.TryAdmitSlotAssignment(assignment),"admitted hello");
-            c.mySlot=assignment[5];c.wireSessionId=ReadParticipantId(assignment,24);
+            c.mySlot=assignment[5];c.wireAdmission.AcceptClient(ReadParticipantId(assignment,24));
             c.localOriginBinding=BitConverter.ToUInt32(assignment,40);
             return peers[c.manualPeer];
         }
@@ -319,13 +417,24 @@ $cs += @'
             Drop(first);Check(published==1 && BitConverter.ToInt32(sent,12)==heart,"heart retry");
             first.Receipt(heartAck,oldBinding);
             Guid other=Guid.NewGuid();dropReceiptWindows.Add(other,new DropReceiptWindow());
+            var room=new AdrenalineRoomState();room.RemoteAttempts.Add(oldBinding);room.RemoteAttempts.Add(uint.MaxValue);
+            adrenalineRooms.Add(5,room);
+            var unrelatedWindow=new AnnounceWindow{Incarnation=old.incarnationId};
+            currencyState.announceWindows.Add(first.participantId,new AnnounceWindow{Incarnation=old.incarnationId});
+            currencyState.announceWindows.Add(other,unrelatedWindow);
             HandlePeerLeaveRequest(old.handle);
+            Check(!room.RemoteAttempts.Contains(oldBinding) && room.RemoteAttempts.Contains(uint.MaxValue)
+                && !currencyState.announceWindows.ContainsKey(first.participantId)
+                && currencyState.announceWindows[other]==unrelatedWindow,"real release removes only the retired origin and matching coin window");
             Check(!participants.ContainsKey(first.participantId) && !dropReceiptWindows.ContainsKey(first.participantId)
                 && old.lastDropOperation==0 && dropReceiptWindows.ContainsKey(other),"release only departing window");
             var fresh=new EtgMultiplayerPlugin(true){participantId=first.participantId};
             Guid process=Guid.NewGuid();freeSlot=slot;
             Peer current=Attach(fresh,process);
             Check(current!=old && !current.recoveryRequired && current.assignedSlot==slot && current.originBinding!=oldBinding,"new seat");
+            var key=new WireSessionKey(wireSessionId,sessionEpoch);
+            Check(key.IsValid && key.Equals(new WireSessionKey(fresh.wireSessionId,fresh.sessionEpoch))
+                && !key.Equals(new WireSessionKey(fresh.wireSessionId,fresh.sessionEpoch+1)),"assignment binds the same live wire key, not a stale epoch");
             PendingDrop pending=fresh.Escrow(false);
             fresh.Receipt(heartAck,oldBinding);
             Check(fresh.pendingDrops.Count==1 && fresh.destroyed==0,"retired heart receipt ignored");
@@ -339,7 +448,12 @@ $cs += @'
             CheckWrongSource(fresh,oldBinding);
             var window=dropReceiptWindows[fresh.participantId];
             current.loadedFloor=hostFloorCounter;current.lastRx=PeerTimeout-1;
+            var newerWindow=new AnnounceWindow{Incarnation=Guid.NewGuid()};
+            currencyState.announceWindows.Add(current.participantId,newerWindow);
+            room.RemoteAttempts.Add(binding);
             TickPeerMaintenance(1f);
+            Check(!room.RemoteAttempts.Contains(binding) && currencyState.announceWindows[current.participantId]==newerWindow,
+                "timeout prunes retired binding but not another incarnation's coin window");
             Check(!peers.ContainsKey(current.handle) && participants.ContainsKey(current.participantId),"timeout kept participant");
             Peer again=Attach(fresh,process);
             Check(current==again && current.originBinding!=binding && current.lastDropOperation==1
