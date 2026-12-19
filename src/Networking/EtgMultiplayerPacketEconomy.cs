@@ -52,7 +52,7 @@ namespace EtgMultiplayer
                     valid = IsCoin(data, offset, length, Port.CoinResultPacketSize);
                     break;
                 case Port.MsgCoinBaseline:
-                    valid = CoinBaselineWire.ValidateSlice(Port.Slice(data, offset, length));
+                    valid = CoinBaselineWire.ValidateSlice(PacketInput.Slice(data, offset, length));
                     break;
 
                 case Port.MsgPickupDrop:
@@ -107,10 +107,10 @@ namespace EtgMultiplayer
                         && data[offset + 5] != 0;
                     break;
                 case ShrineRules.MsgUse:
-                    valid = ShrineRules.IsUseShapeSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
+                    valid = ShrineRules.IsUseShapeSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     break;
                 case ShrineRules.MsgState:
-                    valid = ShrineRules.IsStateShapeSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
+                    valid = ShrineRules.IsStateShapeSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     break;
                 case EtgMultiplayerHeartStorageWire.MsgStorage:
                 case EtgMultiplayerHeartStorageWire.MsgDeposit:
@@ -118,13 +118,13 @@ namespace EtgMultiplayer
                     valid = EtgMultiplayerHeartStorageWire.IsCompleteRange(data, offset, length, WireProtocol.Revision);
                     break;
                 case ChestCarryWire.MsgChestCarry:
-                    valid = ChestCarryWire.ValidateCarrySlice(Port.Slice(data, offset, length));
+                    valid = ChestCarryWire.ValidateCarrySlice(PacketInput.Slice(data, offset, length));
                     break;
                 case ChestCarryWire.MsgChestCarryAck:
-                    valid = ChestCarryWire.ValidateCarryAckSlice(Port.Slice(data, offset, length));
+                    valid = ChestCarryWire.ValidateCarryAckSlice(PacketInput.Slice(data, offset, length));
                     break;
                 case ChestCarryWire.MsgChestCarryRemove:
-                    valid = ChestCarryWire.ValidateCarryRemoveSlice(Port.Slice(data, offset, length));
+                    valid = ChestCarryWire.ValidateCarryRemoveSlice(PacketInput.Slice(data, offset, length));
                     break;
                 case Port.MsgNpcTradeRequest:
                 case Port.MsgNpcTradeReply:

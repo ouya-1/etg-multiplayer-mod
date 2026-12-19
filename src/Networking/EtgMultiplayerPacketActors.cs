@@ -49,19 +49,19 @@ namespace EtgMultiplayer
                     valid = length == Port.PacketSize;
                     return true;
                 case Port.MsgEnemyStatus:
-                    valid = Port.EnemyStatus(Port.Slice(data, offset, length));
+                    valid = Port.EnemyStatus(PacketInput.Slice(data, offset, length));
                     return true;
                 case Port.MsgJammedAssign:
-                    valid = JammedRules.IsAssignShapeSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
+                    valid = JammedRules.IsAssignShapeSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
                 case Port.MsgJammedState:
-                    valid = JammedRules.IsStateShapeSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
+                    valid = JammedRules.IsStateShapeSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
                 case Port.MsgLotJPulse:
-                    valid = LordOfTheJammedRules.IsPulseShapeSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
+                    valid = LordOfTheJammedRules.IsPulseShapeSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
                 case Port.MsgLotJState:
-                    valid = LordOfTheJammedRules.IsStateShapeSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
+                    valid = LordOfTheJammedRules.IsStateShapeSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
                 case DeathStreamWire.MsgDeathAck:
                     valid = length == DeathStreamWire.AckSize && data[offset + 7] == WireProtocol.Revision;
@@ -85,7 +85,7 @@ namespace EtgMultiplayer
                     // Whole includes the authored variant check; Slice/Shape retain their own variant route.
                     if (entry == PacketEntry.Whole)
                     {
-                        valid = StatueEyeWire.Valid(Port.Exact(data, offset, length), WireProtocol.Revision);
+                        valid = StatueEyeWire.Valid(PacketInput.Exact(data, offset, length), WireProtocol.Revision);
                         return true;
                     }
                     var slice = new PacketSlice(data, offset, length);
@@ -100,7 +100,7 @@ namespace EtgMultiplayer
                     // Only Whole updates the legacy rejection diagnostic.
                     if (entry == PacketEntry.Whole)
                     {
-                        valid = BashelliskDeathWire.Valid(Port.Exact(data, offset, length), WireProtocol.Revision);
+                        valid = BashelliskDeathWire.Valid(PacketInput.Exact(data, offset, length), WireProtocol.Revision);
                         return true;
                     }
                     valid = BashelliskDeathWire.ValidRange(data, offset, length, WireProtocol.Revision);
@@ -112,7 +112,7 @@ namespace EtgMultiplayer
                     // Preserve the original whole-frame validator and borrowed-range entry.
                     if (entry == PacketEntry.Whole)
                     {
-                        valid = MineFlayerTrailWire.Validate(Port.Exact(data, offset, length), WireProtocol.Revision);
+                        valid = MineFlayerTrailWire.Validate(PacketInput.Exact(data, offset, length), WireProtocol.Revision);
                         return true;
                     }
                     valid = MineFlayerTrailWire.ValidateRange(data, offset, length, WireProtocol.Revision);
@@ -121,7 +121,7 @@ namespace EtgMultiplayer
                     // Preserve the original whole-frame validator and borrowed-range entry.
                     if (entry == PacketEntry.Whole)
                     {
-                        valid = CannonbalrogSmokeWire.Validate(Port.Exact(data, offset, length), WireProtocol.Revision);
+                        valid = CannonbalrogSmokeWire.Validate(PacketInput.Exact(data, offset, length), WireProtocol.Revision);
                         return true;
                     }
                     valid = CannonbalrogSmokeWire.ValidateRange(data, offset, length, WireProtocol.Revision);
@@ -190,23 +190,23 @@ namespace EtgMultiplayer
                     valid = length == GripMasterBanishWire.Size;
                     return true;
                 case FuselierTrapWire.Message:
-                    valid = FuselierTrapWire.ValidSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
+                    valid = FuselierTrapWire.ValidSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
                 case BabyDragunWire.Message:
                     valid = BabyDragunWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case DoorLordSceneWire.Message:
                     DoorLordSceneWire.Frame frame;
-                    valid = DoorLordSceneWire.TryReadSlice(Port.Slice(data, offset, length), WireProtocol.Revision, out frame);
+                    valid = DoorLordSceneWire.TryReadSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision, out frame);
                     return true;
                 case HelicopterDeathWire.Message:
-                    valid = HelicopterDeathWire.ValidSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
+                    valid = HelicopterDeathWire.ValidSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
                 case LichCosmicWire.Message:
-                    valid = LichCosmicWire.ValidSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
+                    valid = LichCosmicWire.ValidSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
                 case ReinforcementVfxWire.Message:
-                    valid = ReinforcementVfxWire.ValidSlice(Port.Slice(data, offset, length), WireProtocol.Revision);
+                    valid = ReinforcementVfxWire.ValidSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
                 default:
                     valid = false;

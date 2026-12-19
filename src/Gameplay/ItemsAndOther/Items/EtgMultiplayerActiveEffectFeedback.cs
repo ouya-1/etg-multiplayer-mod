@@ -824,11 +824,6 @@ namespace EtgMultiplayer
             internal const int MagnificenceStateSize = EtgMultiplayerPlugin.MagnificenceStateSize;
             internal const int MagnificencePickupSize = EtgMultiplayerPlugin.MagnificencePickupSize;
 
-            internal static PacketSlice Slice(byte[] data, int offset, int length)
-            {
-                return global::EtgMultiplayer.PacketInput.Slice(data, offset, length);
-            }
-
             internal static bool Finite(float value)
             {
                 return IsFinite(value);
@@ -854,16 +849,6 @@ namespace EtgMultiplayer
             internal const byte MsgLotJState = EtgMultiplayerPlugin.MsgLotJState;
             internal const int BossAssemblyPacketSize = EtgMultiplayerPlugin.BossAssemblyPacketSize;
             internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
-
-            internal static byte[] Exact(byte[] data, int offset, int length)
-            {
-                return global::EtgMultiplayer.PacketInput.Exact(data, offset, length);
-            }
-
-            internal static PacketSlice Slice(byte[] data, int offset, int length)
-            {
-                return global::EtgMultiplayer.PacketInput.Slice(data, offset, length);
-            }
 
             internal static bool EnemySpawn(byte[] data, int offset, int length)
             {
