@@ -128,7 +128,6 @@ $code = @(
     }
     public partial class EtgMultiplayerPlugin {
 '@
-    if (!$namespaceEntry) { $entryDecl }
     'internal struct PlayerShotLeasePort {'
     $shotValues = foreach ($name in 'WireMagic','Ends','Shots','Peers','Revision','Records') {
         Get-TestMember -Index $index -Id "F:$hostType.PlayerShotLeasePort.$name"

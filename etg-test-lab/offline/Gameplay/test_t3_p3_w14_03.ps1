@@ -1,5 +1,8 @@
 #requires -Version 7.0
 # Offline, in memory. Compare the frozen classifier and its C5 reader with the current production codec.
+if ($args.Count -gt 0) {
+    throw 'Current worktree mode accepts no arguments; the historical -TicketOnly overlay was removed.'
+}
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . (Join-Path $PSScriptRoot '../../contracts/PacketDomainProjection.ps1')
