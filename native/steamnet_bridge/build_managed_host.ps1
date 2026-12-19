@@ -20,14 +20,14 @@ $package = Join-Path $run 'package'
 $inputs = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $package, $inputs
 $sources = @(
-    'src\EtgMultiplayerTransport.cs',
-    'src\EtgMultiplayerProtocol.cs',
-    'src\EtgMultiplayerReliableStream.cs',
-    'src\EtgMultiplayerTransportPolicy.cs',
-    'src\EtgMultiplayerWorkScheduler.cs',
-    'src\EtgMultiplayerBaselineTransfer.cs',
-    'src\EtgMultiplayerSteamSocketsNative.cs',
-    'src\EtgMultiplayerSteamSocketsTransport.cs',
+    'src\Networking\EtgMultiplayerTransport.cs',
+    'src\Networking\EtgMultiplayerProtocol.cs',
+    'src\Networking\EtgMultiplayerReliableStream.cs',
+    'src\Networking\EtgMultiplayerTransportPolicy.cs',
+    'src\Runtime\EtgMultiplayerWorkScheduler.cs',
+    'src\Gameplay\ItemsAndOther\Runtime\EtgMultiplayerBaselineTransfer.cs',
+    'src\Networking\EtgMultiplayerSteamSocketsNative.cs',
+    'src\Networking\EtgMultiplayerSteamSocketsTransport.cs',
     'native\steamnet_bridge\managed\SteamPairSession.cs',
     'native\steamnet_bridge\managed\SteamPairHost.cs'
 )
@@ -70,8 +70,8 @@ foreach ($name in @('SteamPairHost.exe', 'steam_api64.dll', 'steam_appid.txt',
 $hashes | ConvertTo-Json | Out-File -LiteralPath (Join-Path $package 'package.json') -Encoding UTF8
 if ($Test) {
     $testSources = @()
-    foreach ($relative in @('etg-test-lab\support\steam-sockets\FakeBridgeExports.cs', 'tests\steam-pair\SteamPairTests.cs',
-        'tests\steam-pair\QueueStatsFreshnessTests.cs')) {
+    foreach ($relative in @('etg-test-lab\support\steam-sockets\FakeBridgeExports.cs', 'etg-test-lab\support\steam-pair\SteamPairTests.cs',
+        'etg-test-lab\support\steam-pair\QueueStatsFreshnessTests.cs')) {
         $dest = Join-Path $inputs ([IO.Path]::GetFileName($relative))
         Snapshot (Join-Path $project $relative) $dest
         $testSources += $dest
