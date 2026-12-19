@@ -285,7 +285,7 @@ def run(root, sandbox_id, package, live=False, game=False, combat=False, preserv
         if game:
             game_stdout = (out / 'game-runner.txt').open('xb')
             streams.append(game_stdout)
-            game_proc = subprocess.Popen([str(HOST_PWSH), '-NoProfile', '-File', str(PROJECT / 'tests' / 'run_real_play_probe.ps1'),
+            game_proc = subprocess.Popen([str(HOST_PWSH), '-NoProfile', '-File', str(PROJECT / 'etg-test-lab' / 'probes' / 'run_real_play_probe.ps1'),
                 '-LaunchGame', '-RoleCount', '2', '-FloorCount', '5' if full_run else '2', '-DifferentCharacters',
                 '-FullRun' if full_run else '-Combat' if combat else '-Round2',
                 '-TimeoutSeconds', '1500' if full_run else '1200' if combat else '360', '-RelayRoot', str(out)] + comparison, stdout=game_stdout, stderr=subprocess.STDOUT)
