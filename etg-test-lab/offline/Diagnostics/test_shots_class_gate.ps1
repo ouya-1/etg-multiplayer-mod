@@ -15,11 +15,10 @@
 # The replay criterion (`observedMs>=1000 && (lit>=2 || changed>=2)`) is evidence in the artefact
 # and is checked here to be *printed*, not to gate a weapon class.
 #
-# Run:  powershell -NoProfile -ExecutionPolicy Bypass -File etg-test-lab/support/contracts-pending/test_shots_class_gate.ps1
+#requires -Version 7.0
 # Exit: 0 when every case behaves as declared, 1 otherwise.
 $ErrorActionPreference = 'Stop'
-$here = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../offline/Gameplay'))
-$runner = Join-Path $here 'run_four_player.ps1'
+$runner = Join-Path $PSScriptRoot '../../probes/run_four_player.ps1'
 $text = [System.IO.File]::ReadAllText($runner)
 $startMarker = '        $classEntries = New-Object System.Collections.Generic.List[string]'
 $endMarker = '        if ($script:gateFailures.Count -eq $shotsFailuresBefore) {'
@@ -30,7 +29,8 @@ $gate = $text.Substring($start, $end - $start)
 # The class-entry lines stream out of the gate (round 11: a failing entry used to throw before the
 # summary was printed at all), so this test reads them from the gate's own output.
 if ($gate -notmatch 'function Emit-ClassEntry') { throw 'the shots-class gate no longer streams its summary lines' }
-$gatePath = Join-Path $env:TEMP 'etgm-shots-class-gate.ps1'
+$scratch = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('shot-gate-' + [guid]::NewGuid().ToString('N')))
+$gatePath = Join-Path $scratch.FullName 'etgm-shots-class-gate.ps1'
 [System.IO.File]::WriteAllText($gatePath, $gate, (New-Object System.Text.UTF8Encoding($true)))
 
 $Header = 'role	slot	class	entry	gun	gunName	route	fire	expect	allowed	carrier	targetType	collection	spriteId	tiled	selfOwned	spawnChild	chargeMode	chargeFull	captured	frameKind	frameVariant	nrdy	unr	tiledCaptured	frames	nospr	ownSkip	beamSkip	rxpf	rxsv	rply	fired	spriteReady	templateResolved	chargeRequired	shared	moving	moveTarget	litPixels	changedPixels	pixelSource	meshVertices	scanned	foreignOwners	samples	observedMs	onScreen	rendererEnabled	presented	verdict	reason	shotEndedLatchDrops	shotCapacityDrops	shotFrameRejected	shotReplayCapDrops	classSpanMs	made	vis'.Split("`t")
@@ -155,8 +155,7 @@ function New-Run([string]$dir, [hashtable]$over) {
 }
 
 function Invoke-Case([string]$name, [hashtable]$over, [string]$expect, [string]$skipFile) {
-    $dir = Join-Path $env:TEMP ("etgm-shots-gate-" + $name)
-    if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+    $dir = Join-Path $scratch.FullName $name
     New-Item -ItemType Directory -Path $dir | Out-Null
     New-Run $dir $over
     if ($skipFile) { Remove-Item -LiteralPath (Join-Path $dir $skipFile) -Force }
@@ -168,7 +167,7 @@ function Invoke-Case([string]$name, [hashtable]$over, [string]$expect, [string]$
     $script:RecordedFailures = New-Object System.Collections.Generic.List[string]
     # 第 12 轮：shots 支现在还会调用"寿命/位移"判据脚本。本套件只判 shots 类门，所以把 `$ScriptsRoot`
     # 指向一个只放**桩**的临时目录（真脚本的行为由 etg-test-lab/support/contracts-pending/test_shot_lifetime_gate.ps1 单独钉住）。
-    $ScriptsRoot = Join-Path $env:TEMP 'etgm-shots-gate-scripts'
+    $ScriptsRoot = Join-Path $scratch.FullName 'scripts'
     if (-not (Test-Path -LiteralPath $ScriptsRoot)) { New-Item -ItemType Directory -Path $ScriptsRoot | Out-Null }
     [System.IO.File]::WriteAllText((Join-Path $ScriptsRoot 'summarize_shot_lifetime.ps1'),
         "param([string]`$Run, [string[]]`$Roles)`nWrite-Output 'SHOT-LIFE-OK (harness stub)'`nexit 0`n",
@@ -328,7 +327,6 @@ Invoke-Case 'replay-evidence-printed' @{} 'SHOTS-CLASS-REPLAY stage=1 slot=0'
 Invoke-Case 'replay-not-sustained-is-evidence-only' @{ 's1.0.recv.C' = @{ 'observedMs' = 200 } } 'sustained=2/3'
 
 # ---- contract（第 12 轮）：顺序契约现在由 four_player_verdict.ps1 拥有，runner 必须**委托**给它 ----
-# 这里只做两项结构性断言（顺序本身由 etg-test-lab/offline/Infrastructure/test_four_player_verdict.ps1 的合成 run 用例逐条钉住）：
 #   ① runner 的 shots/门链失败走 `Add-GateFailure`，不再在门里 `throw` 出去（`Add-GateFailure` 必须已定义）；
 #   ② runner 必须调用 `four_player_verdict.ps1`（汇总 + 判红都在那里，且顺序 = 汇总在前）。
 $hasRecorder = $text.Contains('function Add-GateFailure([string]$message)')

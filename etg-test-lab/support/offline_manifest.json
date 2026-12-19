@@ -1045,6 +1045,16 @@
       "review": "Compares repeated profiler reporting, empty/reset behavior and output equivalence."
     },
     {
+      "path": "offline/Diagnostics/test_four_player_verdict.ps1",
+      "capabilities": ["offline", "source", "scratch"],
+      "review": "Synthetic per-role logs exercise the report and verdict script only, including failure ordering."
+    },
+    {
+      "path": "offline/Diagnostics/test_shots_class_gate.ps1",
+      "capabilities": ["offline", "source", "scratch"],
+      "review": "Projects the shots classification block from the probe, with synthetic evidence and a local lifetime stand-in."
+    },
+    {
       "path": "offline/Diagnostics/test_gitea_sync.ps1",
       "capabilities": [
         "offline",

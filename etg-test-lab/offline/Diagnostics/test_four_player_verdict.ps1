@@ -1,4 +1,4 @@
-# 离线反例（第 12 轮）：`tests/four_player_verdict.ps1` —— 四端 run 的"汇总 + 最终裁决"。
+#requires -Version 7.0
 #
 # 为什么需要它：用户实测红跑时 `SHOTS-CLASS-REPLAY` / `FOUR-PLAYER-PRODUCT-SUMMARY` / `FOUR-PLAYER-FAIL`
 # 三行都没出现（某个档位门抛错直接中断了脚本）。裁定是"失败只记录，跑到逐端产品汇总之后再判红"，所以
@@ -9,7 +9,7 @@
 $ErrorActionPreference = 'Stop'
 $pass = 0
 $fail = 0
-$dir = Join-Path $env:TEMP ('next-round\verdict-test-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$dir = Join-Path $env:TEMP ('next-round\verdict-test-' + [guid]::NewGuid().ToString('N'))
 $root = [IO.Path]::GetFullPath($dir)
 $allowed = [IO.Path]::GetFullPath((Join-Path $env:TEMP 'next-round')) + [IO.Path]::DirectorySeparatorChar
 if (-not $root.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) { throw 'test output must be under TEMP/next-round' }
@@ -32,8 +32,8 @@ function Set-GateFailure([string]$run, [string]$kind, [string]$message) {
     [IO.File]::WriteAllText((Join-Path $run 'gate-failures.tsv'), $body, (New-Object Text.UTF8Encoding($false)))
 }
 function Invoke-Verdict([string]$run, [string[]]$extra = @()) {
-    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Run', $run) + $extra
-    $output = & powershell @arguments 2>&1 | ForEach-Object { [string]$_ }
+    $arguments = @('-NoProfile', '-NonInteractive', '-File', $script, '-Run', $run) + $extra
+    $output = & pwsh @arguments 2>&1 | ForEach-Object { [string]$_ }
     return [pscustomobject]@{ exit = $LASTEXITCODE; lines = $output }
 }
 function Check([string]$name, [bool]$ok, [string]$detail) {
