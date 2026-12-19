@@ -155,7 +155,7 @@ foreach($pair in @(
 }
 $cs += $r24Playback
 $cs += "    public partial class EtgMultiplayerPlugin : AuthoredAudioPlaybackRuntime.IHost {" + [Environment]::NewLine
-$files += @('WireSessionAdmissionIdentityCore','RosterAnnouncementLedgerCore','SteamRoomDispositionCore',
+$files += @('WireSessionAdmissionIdentityCore','RosterAnnouncementLedgerCore',
     'PickupOutcomeCapacityGateCore','PickupGrantAndIdentityCore' | ForEach-Object { Get-T3Path $_ })
 $cs += Get-T3Members Mod 'MsgPlayerState'
 $cs += Get-T3Members ModNetworkHeartbeat 'HeartbeatIdentityAnnouncementCore heartbeatIdentity'
@@ -196,7 +196,7 @@ $cs += 'internal struct ParticipantIdentityPort {' + (@(foreach($id in
     'MsgReject','RejectReasonProtocol','RejectReasonContentManifest','lobbyRemovedIdentities','lobbyRemovedSteamIds',
     'IsSteamPeerHandle/1','SteamIdOfPeer/1','QueueLobbyRemoval/5','peers','participants','MaxPeers','lobbyStage',
     'lobbyReturning','MidRunJoinAllowedInCurrentScene/0','lobbyLoadMembers','lobbyGameplayBegun','PeerTimeout','NextFreeSlot/0',
-    'rosterAnnouncements','steamRoomDisposition','BindSteamParticipant/3','ReleaseSteamParticipant/1','NoteMidRunJoinAdmitted/1',
+    'rosterAnnouncements','NoteUnexpectedSteamPeer/0','BindSteamParticipant/3','ReleaseSteamParticipant/1','NoteMidRunJoinAdmitted/1',
     'CloseHostPeer/2','hybridHostTransport','activeTransport','RemovePeerAndRetire/1','DiscardConnectionWork/1',
     'CaptureDrillParticipantPosition/1','MarkHostChestCarriesAwaitingRebind/1','RetireActiveItemAnswersForRebind/2',
     'ForceRetirePlayerShotSlot/1','HostAllowsNoJournalFallback/1','RemoveRemotePlayer/1','ClearLobbyHoldAndResend/1',
@@ -207,6 +207,7 @@ $cs += 'internal struct ParticipantIdentityPort {' + (@(foreach($id in
     internal void FixtureDeferral(string side) { owner.NoteContentDeferral(side); }}'
 $cs += Get-T3Members SessionAuthorityAccess 'wireAdmission wireSessionId wireSessionHolders localIncarnationId connectionNonce'
 $cs += Get-T3Members ModNetworkHeartbeat boundPort
+$cs += Get-T3Members SteamBridge 'steamUnexpectedPeers NoteUnexpectedSteamPeer/0'
 $cs += @'
         const int MaxPeers=3,PacketSize=24,NpcJailKeyId=392;
         const uint Magic=WireProtocol.Magic;
@@ -218,7 +219,6 @@ $cs += @'
         float followLoadTimer=-1;
 
         readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore();
-        readonly SteamRoomDispositionCore steamRoomDisposition=new SteamRoomDispositionCore();
         readonly PickupGrantAndIdentityCore pickupGrantAndIdentity=new PickupGrantAndIdentityCore();
         void ClearGoopState(){throw new NotSupportedException();} void ResetGoopWireSession(){throw new NotSupportedException();}
         bool TickRemoteLeave(){return false;} void TickLobbyRemovals(){} void FlushRelayedPlayerPoseBatches(){}
@@ -262,7 +262,7 @@ $cs += @'
         PlayerShotProductionTarget[] playerShotAcceptedRecipients=new PlayerShotProductionTarget[MaxPeers];
         PlayerShotProductionTarget CapturePlayerShotTarget(Peer p){return null;}
         static bool SamePlayerShotTarget(PlayerShotProductionTarget a,PlayerShotProductionTarget b){return false;}
-        int protocolMismatchRejects,contentManifestRejections,sessionFullRejections,steamUnexpectedPeers,peerLeaveRequests,peerSeatsReleased;
+        int protocolMismatchRejects,contentManifestRejections,sessionFullRejections,peerLeaveRequests,peerSeatsReleased;
         long contentManifestDeferred,contentManifestMatches;
         byte lobbyStage,lobbyLoadMembers;
         bool contentGateReadyLogged,lobbyReturning,lobbyGameplayBegun,teamEntryCommitted;

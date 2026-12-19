@@ -81,7 +81,6 @@ $code = @(
         $node[0].ToString()
     }
     '} }'
-    Read-Unit SteamRoomDispositionCore
     'namespace EtgMultiplayer {'
     'using TransportKind = EtgMultiplayer.EtgMultiplayerPlugin.TransportKind;'
     'using CompositeHostTransport = EtgMultiplayer.EtgMultiplayerPlugin.CompositeHostTransport;'
@@ -113,7 +112,7 @@ $code = @(
         if ([string]$m.ExplicitInterfaceSpecifier.Name -ceq 'EtgMultiplayer.DatagramReceiveFlow.IPort') { $m.ToString() }
     }
     Select-Code ChallengeRoomTransport 'pendingDatagramDelay currentDatagramQueueDelay SampleArrivalTime receiveFlow packetsIn pumpDeferred pumpOverflow deferredDrainedPackets deferredDatagrams deferredQueueBytes udpClientReceiveLimited receiveRejected receivePhys MaxDatagramsPerFrame DeferredQueueCapacity DeferredQueueByteCapacity ReceiveSoftSeconds ReceiveHardSeconds ClearDeferredDatagrams DropDeferredPacketsFrom PumpReceive'
-    Select-Code SteamBridge 'steamRoomDisposition steamUnexpectedPeers'
+    Select-Code SteamBridge 'steamUnexpectedPeers NoteUnexpectedSteamPeer'
     Select-Code ModNetworkHeartbeat '*' 'StartListen ApplyPendingConnectTarget ConnectionText ConnectionMatches'
     Select-Code PerfSwitches $logging
     Select-Code Session 'sessionAdmission ApplyRemotePlayerPacket PeerTimeout MaxLobbyCharacterIdentity'
