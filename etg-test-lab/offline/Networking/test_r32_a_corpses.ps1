@@ -40,7 +40,19 @@ $units=@(foreach($name in 'Corpses','EnemyReplicaRecoveryCore','ProjectileWire',
 $world=Source (Unit World)
 $vfx=Source (Unit EnemyVfx)
 $fixture=Source (Join-Path $PSScriptRoot 'test_r29_c_corpses.ps1')
-$stubs=Span $fixture 'using System;' '    const string DeathFxDisplacerGuid'
+$stubs=(Span $fixture 'using System;' '    const string DeathFxDisplacerGuid').
+    Replace('const int MaxPeers=', 'internal const int MaxPeers=').
+    Replace('class Peer {', 'internal sealed class Peer {')
+# Reuse the genuine per-plugin state, port and entry forwarding. The old R29
+# boundary doubles above stand in only for native death hooks, not delivery.
+$native=Source (Unit NativeCorpseCapture)
+$ownerStart=$native.IndexOf('        internal const byte MsgCorpseState =',[StringComparison]::Ordinal)
+$ownerEnd=$native.LastIndexOf('    }',[StringComparison]::Ordinal)
+if ($ownerStart -lt 0 -or $ownerEnd -le $ownerStart) {throw 'Missing native corpse delivery host'}
+$deliveryHost=$native.Substring($ownerStart,$ownerEnd-$ownerStart)
+if ($deliveryHost -cnotmatch 'internal sealed class CorpsePort' -or $deliveryHost -cnotmatch 'internal sealed class CorpseDelivery') {
+    throw 'Expected distinct production corpse port and delivery types'
+}
 . (Join-Path $PSScriptRoot '../../contracts/PacketDomainProjection.ps1')
 $idx=New-PacketDomainIndex
 $entry=Get-PacketEntryMembers $idx
@@ -93,6 +105,7 @@ if ($whole -cmatch 'case MsgCorpseRemove:') {
 }
 $code=@(
     $stubs.Replace('public static float unscaledTime;', 'public static float unscaledTime,realtimeSinceStartup;')
+    $deliveryHost
     $worldBridge
     Member $world 'private byte[] WrapWithScope('
     Member $world 'private byte[] WrapWorldPacket('

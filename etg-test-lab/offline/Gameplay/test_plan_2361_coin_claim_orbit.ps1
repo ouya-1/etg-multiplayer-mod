@@ -34,7 +34,7 @@ function Project-Type($owner, [string[]]$names, [string]$extra) {
         [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax[]]$nodes)).ToString()
 }
 $currency = Owner Currency EtgMultiplayerPlugin
-$claims = Owner CurrencyClaims EtgMultiplayerPlugin
+$claims = Owner CurrencyClaims CurrencyClaimCoordinator
 $attract = Owner CoinAttract EtgMultiplayerPlugin
 $viewBridge = Owner PickupState EtgMultiplayerPlugin
 $view = Owner CurrencyWorldView WorldCoinPresentation
@@ -51,6 +51,7 @@ using System;
 using System.Collections.Generic;
 using Dungeonator;
 using WorldCoin = EtgMultiplayer.EtgMultiplayerPlugin.WorldCoin;
+using CoinWords = EtgMultiplayer.EtgMultiplayerPlugin.CoinNativeWords;
 using Port = EtgMultiplayer.EtgMultiplayerPlugin.WorldCoinViewPort;
 namespace Dungeonator { class RoomHandler {} }
 namespace EtgMultiplayer {
@@ -103,7 +104,7 @@ class Peer {
     public Vector2 lastPos,netPos; public RoomHandler remoteOccupiedRoom;
 }
 static class BankBagItem { public static float cachedCoinLifespan; }
-class Recovery { public bool GameplayAllowed; public void CancelInstall(string s) {} }
+class RecoveryReadiness { public bool GameplayAllowed; public void CancelInstall(string s) {} }
 public partial class EtgMultiplayerPlugin {
     const uint Magic=1; const byte ProtocolRevision=255;
     static EtgMultiplayerPlugin Instance;
@@ -119,11 +120,11 @@ public partial class EtgMultiplayerPlugin {
     }
     bool IsClient { get { return !hosting; } }
     bool IsCoopDown(int slot) { return down && slot!=0; }
-    int myFloor=8,hostFloorCounter=8,mySlot=3,currentEnvelopeBinding;
-    uint coinSnapshotRevisionBoundary;
+    int myFloor=8,hostFloorCounter=8,mySlot=3;
+    uint coinSnapshotRevisionBoundary,currentEnvelopeBinding;
     bool coinSnapshotApplying;
     PeerHandle manualPeer;
-    Recovery recoveryReadiness=new Recovery();
+    RecoveryReadiness recoveryReadiness=new RecoveryReadiness();
     Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
     bool ShouldLogCoinClaim() { return false; }
     void LogBoth(string message) {}
@@ -134,7 +135,7 @@ public partial class EtgMultiplayerPlugin {
     void StartCoinFlight(uint c,byte s) {}
     void RegisterPendingIncomeCommit(IncomeCommit c,byte[] b) {}
     Guid IncomeBranch() { return currencyState.incomeLedger.BranchId; }
-    bool AcceptCoinPacket(ref byte[] p, Peer c=null) { return true; }
+    bool AcceptCoinPacket(ref byte[] p, Peer c=null, bool acknowledgement=false) { return true; }
     byte[] StampCoinPacket(byte[] p) { return p; }
     List<byte[]> sent=new List<byte[]>();
     void SendWorldPacket(byte[] p, PeerHandle target) { sent.Add(p); }
@@ -161,12 +162,44 @@ $viewPortMembers = 'owner','WorldCoinViewPort','State','IsClient','Hosting','Hos
     'PersonalLifespan','Finite','PickupFromWire','AcceptPacket','RequestBaseline','CompleteAdopted','PublishSpawn',
     'CoinSpawnPacketSize','CoinPhaseGrounded','CoinWirePoseDeadZoneSq','CoinSpawnResendSeconds',
     'CoinSpawnResendWindowSeconds','CoinSpawnResendBudget','MoveRestingReplica'
+$claimNames = @('BeginLocalCoinClaim','HandleCoinClaim','HandleCoinResult','ReleaseRejectedCoinClaim',
+    'RecordAndSendClaimAnswer','GrantTeamIncome','FinishCoin','BuildCoinResult','BuildClaimAnswer')
+$claimBody = Project-Type $claims $claimNames
+$claimPortMembers = @(
+    'owner','CurrencyClaimPort'
+    foreach ($node in $claimNames | ForEach-Object { OwnedMember $claims $_ -Node }) {
+        $node.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and
+            $_.Expression.ToString() -cin 'port','Port'
+        } | ForEach-Object { $_.Name.Identifier.ValueText }
+    }
+) | Select-Object -Unique
+$claimPort = Project-Type (OwnedMember $attract CurrencyClaimPort -Node) $claimPortMembers
+# The old fixture seams are still outside claim admission/retirement: transport,
+# native wallet delivery, pending-delivery registration, and diagnostic logging.
+$claimPort = $claimPort.Insert($claimPort.LastIndexOf('}'), @'
+    internal bool ShouldLogForFixture() { return owner.ShouldLogCoinClaim(); }
+    internal void LogAcceptedForFixture(uint a,uint b,Vector2 c,Vector2 d,float e,int f) { owner.RecordCoinClaimAccepted(a,b,c,d,e,f); }
+    internal void PersonalForFixture(WorldCoin c,byte s,uint id,PeerHandle h) { owner.GrantPersonalCoinReturn(c,s,id,h); }
+    internal void ApplyForFixture(IncomeCommit c,bool h) { owner.ApplyIncomeCommit(c,h); }
+    internal void RegisterForFixture(IncomeCommit c,byte[] b) { owner.RegisterPendingIncomeCommit(c,b); }
+'@)
+$claimBody = ($claimBody -creplace '\bPort\b','EtgMultiplayerPlugin.CurrencyClaimPort')
+$claimBody = $claimBody.Insert($claimBody.LastIndexOf('}'), @'
+    bool ShouldLogCoinClaim(EtgMultiplayerPlugin.CurrencyClaimPort p) { return p.ShouldLogForFixture(); }
+    void RecordCoinClaimAccepted(EtgMultiplayerPlugin.CurrencyClaimPort p, uint a,uint b,Vector2 c,Vector2 d,float e,int f) { p.LogAcceptedForFixture(a,b,c,d,e,f); }
+    void GrantPersonalCoinReturn(EtgMultiplayerPlugin.CurrencyClaimPort p, WorldCoin c,byte s,uint id,PeerHandle h) { p.PersonalForFixture(c,s,id,h); }
+    void ApplyIncomeCommit(EtgMultiplayerPlugin.CurrencyClaimPort p, IncomeCommit c,bool h) { p.ApplyForFixture(c,h); }
+    void RegisterPendingIncomeCommit(EtgMultiplayerPlugin.CurrencyClaimPort p, IncomeCommit c,byte[] b) { p.RegisterForFixture(c,b); }
+'@)
 $parts = @(
     $source
     foreach ($name in 'currencyState','WorldCoin','CoinFlight','CoinNativeWords','NextCoinClaimId','OnNativeMetaPickup',
             'CoinWirePose','BuildCoinClaim','BuildCoinSpawn','BuildCoinGrant') { OwnedMember $currency $name }
-    foreach ($name in 'BeginLocalCoinClaim','HandleCoinClaim','HandleCoinResult','ReleaseRejectedCoinClaim',
-            'RecordAndSendClaimAnswer','GrantTeamIncome','FinishCoin','BuildCoinResult') { OwnedMember $claims $name }
+    foreach ($name in 'CurrencyClaims','BeginLocalCoinClaim','HandleCoinClaim','HandleCoinResult','GrantTeamIncome') {
+        OwnedMember $attract $name
+    }
+    $claimPort
     OwnedMember (Owner PersonalLootDedup EtgMultiplayerPlugin) coinNamespaceInstall
     # Keep production constants, including cutoffs, budget, packet lengths and the pose dead zone.
     [regex]::Matches($currency.ToFullString(), '(?m)^        private const (?:byte|float|int) (?:MsgCoin|Coin)(?:Phase|Claim|Result|Grant|Spawn|RejectedTouch|Magnet|WirePose|Baseline)\w*\s*=[^;]+;') | ForEach-Object { $_.Value }
@@ -467,6 +500,7 @@ $fixture = @'
 # Behavior stays on its namespace owner. The two throwing Unity-only branches remain
 # negative controls: none of these cases may fabricate a personal coin or a new replica.
 $standalone = @(
+    $claimBody
     Project-Type $durability @('CommitContentHash')
     Project-Type (Owner CurrencyPacketAdapters CoinPacketBodyCodec) @('SelectPose','Spawn','Claim','Grant')
     Project-Type $view $viewRoutes 'private static void CreateCoinReplica(Port port, WorldCoin coin, CurrencyPickup template) { throw new Exception("unexpected new replica"); }'

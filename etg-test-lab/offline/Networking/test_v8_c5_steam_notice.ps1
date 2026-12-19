@@ -7,54 +7,112 @@ function Parse([string]$s) {
     if ($tree.GetRoot().ContainsDiagnostics) { throw ($tree.GetDiagnostics() -join ';') }
     $tree.GetRoot()
 }
-function Audit([string]$s) {
-    $tree = Parse $s
-    foreach ($t in $tree.DescendantTokens()) {
+$portNoticeMembers = [ordered]@{
+    NoticeUntil = 'internal float NoticeUntil { get { return owner.steamNoticeCore.Until; } }'
+    NoticeText = 'internal string NoticeText { get { return owner.steamNoticeCore.Text; } }'
+    ClearNotice = 'internal void ClearNotice() { owner.steamNoticeCore.Clear(); }'
+}
+function Audit($tree,$noticeTokens,[switch]$TeamRoomPort) {
+    $portNode = $null
+    if ($TeamRoomPort) {
+        $plugins = @($tree.Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -and
+            $_.Name.ToString() -ceq 'EtgMultiplayer'
+        } | ForEach-Object Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+            $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and
+            $_.Arity -eq 0 -and $null -eq $_.TypeParameterList
+        })
+        $ports = @($plugins | ForEach-Object Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.StructDeclarationSyntax] -and
+            $_.Identifier.ValueText -ceq 'TeamRoomPort' -and
+            $_.Arity -eq 0 -and $null -eq $_.TypeParameterList
+        })
+        if ($plugins.Count -ne 1 -or $ports.Count -ne 1) { throw 'TeamRoomPort declaration' }
+        $portNode = $ports[0]
+        # Record tokens only from the three verified members of this exact struct node.
+        $allowed = [Collections.Generic.HashSet[int]]::new()
+        foreach ($spec in $portNoticeMembers.GetEnumerator()) {
+            $member = @($portNode.Members | Where-Object { $_.Identifier.ValueText -ceq $spec.Key })
+            $expected = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($spec.Value)
+            if ($member.Count -ne 1 -or !$member[0].IsEquivalentTo($expected,$false)) {
+                throw "TeamRoomPort member: $($spec.Key)"
+            }
+            foreach ($token in $member[0].DescendantTokens()) {
+                if ($token.ValueText -ceq 'steamNoticeCore') { $null = $allowed.Add($token.SpanStart) }
+            }
+        }
+    }
+    foreach ($t in $noticeTokens) {
         if ($t.ValueText -cin 'steamNotice','steamNoticeUntil') { throw 'legacy storage' }
+        if ($TeamRoomPort) {
+            if ($t.ValueText -ceq 'SteamNoticeCore' -or
+                ($t.ValueText -ceq 'steamNoticeCore' -and !$allowed.Contains($t.SpanStart))) { throw 'escape/write' }
+            continue
+        }
         if ($t.ValueText -ceq 'steamNoticeCore') {
             $p = $t.Parent
             if ($p -is [Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax]) {
                 if ($p.Parent.Parent.ToString() -cne 'private readonly SteamNoticeCore steamNoticeCore = new SteamNoticeCore();') { throw 'owner' }
-            } elseif ($p.Parent.ToString() -cnotin 'steamNoticeCore.Show','steamNoticeCore.Clear','steamNoticeCore.Text','steamNoticeCore.Until' -or
-                $p.Parent.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax] -or
-                ($p.Parent.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ArgumentSyntax] -and $p.Parent.Parent.RefKindKeyword.Text)) { throw 'escape/write' }
+            } else {
+                $access = $p.Parent
+                $outer = $access.Parent
+                if ($access.ToString() -cnotin 'steamNoticeCore.Show','steamNoticeCore.Clear','steamNoticeCore.Text','steamNoticeCore.Until' -or
+                    $outer -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax] -or
+                    ($outer -is [Microsoft.CodeAnalysis.CSharp.Syntax.ArgumentSyntax] -and $outer.RefKindKeyword.Text)) { throw 'escape/write' }
+            }
         }
     }
-    return $tree
+    [pscustomobject]@{ Tree=$tree; Port=$portNode }
 }
-$src = Join-Path (([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))) src
-$files = @(Get-ChildItem $src -File -Recurse -Filter '*.cs')
+$noticeNeedle = '\b(?:steamNotice(?:Until|Core)?|SteamNoticeCore)\b'
+$bridgeLeaf = 'EtgMultiplayerSteamBridge.cs'
+$portLeaf = 'EtgMultiplayerCultistSelection.cs'
+$coreLeaf = 'EtgMultiplayerSteamNoticeCore.cs'
+function Read-NoticeAudit([string]$s,[string]$leaf) {
+    # Escaped C# identifiers can contain no raw notice needle. Let Roslyn decode them.
+    if ($s -cnotmatch $noticeNeedle -and $s -cnotmatch '\\[uU]') { return }
+    $tree = Parse $s
+    $tokens = @($tree.DescendantTokens() | Where-Object {
+        $_.ValueText -cin 'steamNotice','steamNoticeUntil','steamNoticeCore','SteamNoticeCore'
+    })
+    if (!$tokens.Count) { return }
+    if ($leaf -cnotin $portLeaf,$bridgeLeaf,$coreLeaf) { throw "foreign use $leaf" }
+    Audit $tree $tokens -TeamRoomPort:($leaf -ceq $portLeaf)
+}
+$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+. (Join-Path $root 'tools/test_input_index.ps1')
+$files = @(Get-EtgmSourceFile (Join-Path $root 'src'))
 $members = @{}
 foreach ($file in $files) {
     $s = [IO.File]::ReadAllText($file.FullName)
-    if ($s -cnotmatch '\b(?:steamNotice(?:Until|Core)?|SteamNoticeCore)\b') { continue }
-    $tree = Audit $s
-    if ($file.Name -ceq 'EtgMultiplayerSteamNoticeCore.cs') {
+    $audit = Read-NoticeAudit $s $file.Name
+    if (!$audit) { continue }
+    $isPort = $file.Name -ceq $portLeaf
+    $tree = $audit.Tree
+    if ($file.Name -ceq $coreLeaf) {
         $core = $s
         $c = $tree.Members[0].Members[0]
         if ($c.Modifiers.ToString() -cne 'internal sealed' -or $s -match '\b(set|static|ref|out)\b') { throw 'core modifiers' }
         if (@($c.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Modifiers.ToString() -ceq 'private' }).Count -ne 2) { throw 'storage' }
         continue
     }
-    if ($file.Name -cnotin 'EtgMultiplayerSteamBridge.cs','EtgMultiplayerTeamEntry.cs') { throw "foreign use $file" }
-    $plugin = $tree.Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }
+    $plugin = if ($isPort) { $audit.Port.Parent } else {
+        $tree.Members[0].Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+            $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and
+            $_.Arity -eq 0 -and $null -eq $_.TypeParameterList
+        }
+    }
+    if (@($plugin).Count -ne 1) { throw "notice plugin declaration: $file" }
     $fields = @($plugin.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Modifiers.ToString() -notmatch 'const|static' })
-    $expected = if ($file.Name -like '*SteamBridge.cs') { 51 } else { 5 }
-    $rel = [IO.Path]::GetRelativePath((([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))),$file.FullName).Replace('\','/')
-    $before = git --no-optional-locks -C (([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))) show ("380f8a1a:"+$rel)
-    if($LASTEXITCODE){throw "Historical notice layout: $rel"}
-    $oldPlugin = (Parse ($before -join [char]10)).Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }
-    $oldFields = @($oldPlugin.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Modifiers.ToString() -notmatch 'const|static' })
-    $oldNames=@($oldFields.Declaration.Variables.Identifier.Text); $newNames=@($fields.Declaration.Variables.Identifier.Text)
-    $bridge=$expected -eq 51
-    $lost=if ($bridge){'pendingSteamRemovedReturnToMenu,steamError,steamLastEnterDetail,steamSocketsBoundPeer,steamUnexpectedPeers'}else{'clientTeamEntryGranted,teamEntryCommitted,teamLeaveConfirmUntil,teamOwnSlot,teamRoomJoined'}
-    $added=if($bridge){'steamBoundPeerHandle,steamRoomDisposition'}else{'teamEntry'}
-    if ($oldNames.Count -ne $expected -or $newNames.Count -ne $(if($bridge){48}else{1}) -or
-        (($oldNames|Where-Object {$_ -cnotin $newNames}|Sort-Object) -join ',') -cne $lost -or
-        (($newNames|Where-Object {$_ -cnotin $oldNames}|Sort-Object) -join ',') -cne $added) {throw "direct count/field owners: $file"}
+    if ($isPort) {
+        if ($port) { throw 'duplicate TeamRoomPort projection' }
+        $port = $audit.Port
+    }
     foreach ($f in $fields) {
         if ($f.Declaration.Type.ToString() -ceq 'SteamNoticeCore') {
-            if ($expected -ne 51 -or $owner) { throw 'duplicate owner' }
+            if ($isPort -or $owner) { throw 'duplicate owner' }
             $owner = $f.ToString()
         }
     }
@@ -64,11 +122,41 @@ foreach ($file in $files) {
         }
     }
 }
-if (!$owner -or !$core -or $members.Count -ne 6) { throw 'projection' }
-foreach ($bad in 'string steamNotice;', 'float steamNoticeUntil;', 'SteamNoticeCore steamNoticeCore;', 'void X(){steamNoticeCore.Text="";}', 'void X(){F(ref steamNoticeCore.Until);}') {
-    $caught = $false
-    try { $null = Audit "class X1 { $bad }" } catch { if ($_.Exception.Message -notin 'legacy storage','owner','escape/write') { throw }; $caught = $true }
-    if (!$caught) { throw "missed $bad" }
+if (!$owner -or !$core -or !$port -or $members.Count -ne 6) { throw 'projection' }
+$fixturePort = $portNoticeMembers.Values -join ' '
+$fixtureOwner = "public partial class EtgMultiplayerPlugin { internal struct TeamRoomPort { $fixturePort }"
+$foreignLeaf = 'EtgMultiplayerForeignNoticeProbe.cs'
+$bad = [ordered]@{
+    'legacy-text' = @('class X1 { string steamNotice; }', $bridgeLeaf, 'legacy storage')
+    'legacy-until' = @('class X1 { float steamNoticeUntil; }', $bridgeLeaf, 'legacy storage')
+    'holder-declaration' = @('class X1 { SteamNoticeCore steamNoticeCore; }', $bridgeLeaf, 'owner')
+    'text-assignment' = @('class X1 { void X(){steamNoticeCore.Text="";} }', $bridgeLeaf, 'escape/write')
+    'until-by-ref' = @('class X1 { void X(){F(ref steamNoticeCore.Until);} }', $bridgeLeaf, 'escape/write')
+    'cultist-qualified-escape' = @("namespace EtgMultiplayer { $fixtureOwner void X(){owner.steamNoticeCore.Clear();} } }", $portLeaf, 'escape/write')
+    'cultist-unqualified-clear' = @("namespace EtgMultiplayer { $fixtureOwner void X(){steamNoticeCore.Clear();} } }", $portLeaf, 'escape/write')
+    'impostor-team-room-port' = @("namespace EtgMultiplayer { $fixtureOwner } class X1 { internal struct TeamRoomPort { $($portNoticeMembers.ClearNotice) } } }", $portLeaf, 'escape/write')
+    'port-unapproved-member' = @("namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { internal struct TeamRoomPort { $fixturePort void X(){owner.steamNoticeCore.Clear();} } } }", $portLeaf, 'escape/write')
+    'cultist-second-holder' = @("namespace EtgMultiplayer { $fixtureOwner private readonly SteamNoticeCore steamNoticeCore = new SteamNoticeCore(); } }", $portLeaf, 'escape/write')
+    'generic-homonym' = @( @(
+        "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin<T> { internal struct TeamRoomPort { $fixturePort } } }",
+        "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { internal struct TeamRoomPort<T> { $fixturePort } } }"
+    ), $portLeaf, 'TeamRoomPort declaration')
+    'escaped-foreign-identifier' = @( @(
+        'class X1 { void X(){st\u0065amNoticeCore.Clear();} }',
+        'class X1 { void X(){st\U00000065amNoticeCore.Clear();} }'
+    ), $foreignLeaf, "foreign use $foreignLeaf")
+}
+foreach ($name in $bad.Keys) {
+    $inputs,$leaf,$expectedError = $bad[$name]
+    foreach ($inputCode in @($inputs)) {
+        if ($name -ceq 'escaped-foreign-identifier' -and $inputCode -cmatch $noticeNeedle) {
+            throw 'escaped fixture must have no raw notice needle'
+        }
+        $caught = $false
+        try { $null = Read-NoticeAudit $inputCode $leaf } catch { if ($_.Exception.Message -cne $expectedError) { throw }; $caught = $true }
+        if (!$caught) { throw "missed $name : $inputCode" }
+    }
+    Write-Output "C5 negative PASS $name"
 }
 function ReadNoticeUnit($leaf) {
     $hit=@($files|Where-Object Name -ceq $leaf)
@@ -77,12 +165,32 @@ function ReadNoticeUnit($leaf) {
 }
 $teamCore=ReadNoticeUnit 'EtgMultiplayerFoyerTeamEntryStateCore.cs'
 $view=ReadNoticeUnit 'EtgMultiplayerNetworkMenuJoinViewCore.cs'
+function ProjectNoticeMembers($type,[string[]]$names) {
+    foreach ($name in $names) {
+        $hit = @($type.Members | Where-Object { $_.Identifier.Text -ceq $name -or
+            $_.Declaration.Variables.Identifier.Text -ccontains $name })
+        if ($hit.Count -ne 1) { throw "Missing or ambiguous notice projection: $name" }
+        $hit[0].ToString()
+    }
+}
+$portParts = (ProjectNoticeMembers $port @('owner','TeamRoomPort','MaxGuestSlots','ReconnectHold',
+    'Joined','BeginLeave','LeaveConfirmUntil','HostLostAt','NoticeUntil','NoticeText','ClearNotice',
+    'InMainMenu','Started','Hosting','IsClient','Slot','Connected','HasSteamLobby','SteamConnectionLost','Now',
+    'SteamError','HasManualPeer','GetEnumerator','Text','LeavePacket','SendLeave','NotifyManual','ResetSession',
+    'TeardownSteam','ClearSteamJoin','ShowClosed')) -join [Environment]::NewLine
+$entry = (Parse (ReadNoticeUnit 'EtgMultiplayerTeamEntry.cs')).Members[0].Members |
+    Where-Object { $_.Identifier.Text -ceq 'TeamRoomEntryFlow' }
+$flow = (ProjectNoticeMembers $entry @('Open','HostDisconnected','NoticeText','Leave','LeaveSession','Close')) -join [Environment]::NewLine
 $code = @"
 using System;
 using System.Collections.Generic;
 using EtgMultiplayer;
+using Room = EtgMultiplayer.EtgMultiplayerPlugin.TeamRoomPort;
 class MainMenuFoyerController {} class dfButton {}
-public sealed class NoticeFixture {
+namespace EtgMultiplayer {
+public sealed class EtgMultiplayerPlugin {
+    internal struct TeamRoomPort { $portParts }
+    static class TeamRoomEntryFlow { $flow }
     $owner
     $($members.Values -join [Environment]::NewLine)
     class Time { internal static float unscaledTime; }
@@ -100,28 +208,39 @@ public sealed class NoticeFixture {
         internal static Rect BannerRect(float a,float b,float c,float d){return new Rect();}
         internal static void DrawBanner(Rect r,string s,int i){banner=s;}
     }
-    bool board, lost, SteamHasLobby, hosting, IsClient, HasManualPeer;
+    bool board, SteamHasLobby, hosting, IsClient=true, HasManualPeer, sessionStarted;
+    byte mySlot=1;
+    enum LinkState { Connected, Lost }
+    LinkState link=LinkState.Connected;
+    enum TransportKind { Udp, Steam }
+    TransportKind activeTransportKind;
+    enum SteamLobbyPhase { Suspended, Reconnecting }
+    class Lobby { internal SteamLobbyPhase Phase; }
+    Lobby steamLobby;
+    static class Foyer { internal static bool DoMainMenu=true; }
+    enum NetworkMenuView { Choose }
+    class MenuStatus { internal string Text; internal void SetLinkError(string s){} }
+    MenuStatus connectionState=new MenuStatus(),networkMenuStatus=new MenuStatus();
+    void SetNetworkMenuView(NetworkMenuView v){}
     string steamError, order="";
     float lobbyHostLostAt;
     readonly FoyerTeamEntryStateCore teamEntry=new FoyerTeamEntryStateCore();
     readonly NetworkMenuJoinViewCore networkMenuJoinView=new NetworkMenuJoinViewCore();
     float teamLeaveConfirmUntil { get { return teamEntry.LeaveConfirmUntil; } }
+    bool teamRoomJoined { get { return teamEntry.RoomJoined; } }
     bool steamJoining { get { return networkMenuJoinView.Joining; } }
     string steamJoinLobbyTarget { get { return (string)typeof(NetworkMenuJoinViewCore).GetField("steamJoinLobbyTarget",
         System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(networkMenuJoinView); } }
     const float LobbyReconnectHoldSeconds=30f;
     bool SteamBoardActive(){return board;}
     float HudScale(){return 1;}
-    bool TeamHostDisconnected(){return lost;}
-    string MenuText(string en,string zh){return en;}
-    bool TeamRoomOpen(){return true;}
-    void CloseTeamRoom(string s,bool notify){LeaveNetworkSession("team-leave",notify);}
+    static string MenuText(string en,string zh){return en;}
     struct Vector3 { internal static Vector3 zero; }
-    struct PeerHandle {}
-    class Peer { internal int assignedSlot; }
+    internal struct PeerHandle {}
+    internal class Peer { internal int assignedSlot; }
     Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
-    const int NativeLeaveSendCount=3, MsgLeaveSession=1;
-    byte[] BuildPacket(int n,int b,Vector3 v){return new byte[1];}
+    const int NativeLeaveSendCount=3, MaxPeers=3, MsgLeaveSession=1;
+    static byte[] BuildPacket(int n,int b,Vector3 v){return new byte[1];}
     void SendTo(byte[] b,PeerHandle p){}
     void NotifyManualPeerOfLeave(byte[] b){}
     void ResetLocalSessionState(){order+="R";}
@@ -129,7 +248,7 @@ public sealed class NoticeFixture {
     static int n;
     static void Check(bool ok){n++;if(!ok)throw new Exception("check "+n);}
     public static void Run(){
-        NoticeFixture a=new NoticeFixture(), b=new NoticeFixture();
+        EtgMultiplayerPlugin a=new EtgMultiplayerPlugin(), b=new EtgMultiplayerPlugin();
         SteamNoticeCore x=a.steamNoticeCore;
         Check(x.Text=="" && x.Until==0f && !ReferenceEquals(x,b.steamNoticeCore));
         Time.unscaledTime=10;
@@ -138,9 +257,9 @@ public sealed class NoticeFixture {
         Check(x.Text=="first" && x.Until==15);
         a.SetSteamNotice("new",2);
         Check(x.Text=="new" && x.Until==12 && b.steamNoticeCore.Text=="");
-        a.SteamHasLobby=true;a.steamError="err";a.lost=true;a.lobbyHostLostAt=8;
+        a.SteamHasLobby=true;a.steamError="err";a.link=LinkState.Lost;a.lobbyHostLostAt=8;
         Check(a.TeamRoomNoticeText()=="Host connection lost. Reconnecting: 28s");
-        a.lost=false;Check(a.TeamRoomNoticeText()=="err");
+        a.link=LinkState.Connected;Check(a.TeamRoomNoticeText()=="err");
         a.SteamHasLobby=false;Time.unscaledTime=11.999f;
         Check(a.TeamRoomNoticeText()=="new");
         a.board=true;a.DrawSteamNotice();Check(UiSkin.banner==null);
@@ -154,12 +273,13 @@ public sealed class NoticeFixture {
         a.LeaveTeamRoom();Check(a.order=="RT" && !a.steamJoining && a.steamJoinLobbyTarget=="");
         Check(x.Text=="" && x.Until==0);
         UiSkin.banner=null;Time.unscaledTime=-1;a.DrawSteamNotice();Check(UiSkin.banner==null);
-        Console.WriteLine("C5 checks="+n+" negatives=5 outsideWrites=0 direct=51+5->48+1 sources=$($files.Count)");
+        Console.WriteLine("C5 checks="+n+" negatives=$($bad.Count) outsideWrites=0 sources=$($files.Count)");
     }
+}
 }
 $core
 $teamCore
 $view
 "@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649,0414'
-[NoticeFixture]::Run()
+[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
