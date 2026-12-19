@@ -16,6 +16,26 @@ $revivalProjection = $revivalProjection.Replace($oldLookup,$newLookup)
 $oldGhostOwner = "Take GhostShots 'ghostShotReceiveSequence'"
 if ([regex]::Matches($revivalProjection,[regex]::Escape($oldGhostOwner)).Count -ne 1) { throw 'Ambiguous ghost sequence owner projection' }
 $revivalProjection = $revivalProjection.Replace($oldGhostOwner,"Take GhostDamage 'ghostShotReceiveSequence'")
+$oldScoreboard = "Take Scoreboard 'SettlementDisplayStateCore settlementDisplay settlementPending settlementFinalized'"
+$newScoreboard = @'
+'private sealed class SettlementScoreboard {'
+    Take Scoreboard 'pending packet' SettlementScoreboard
+    Take Scoreboard 'Pending Finalized HasPacket BeginDisplay RefreshPageVisibility' SettlementScoreboard
+    '}'
+    (Take DeathSummaryRegistry 'settlementDisplay').Replace('EtgMultiplayer.SettlementScoreboard', 'SettlementScoreboard')
+    Take DeathSummaryRegistry 'settlementPending settlementFinalized'
+'@
+if ([regex]::Matches($revivalProjection,[regex]::Escape($oldScoreboard)).Count -ne 1) { throw 'Ambiguous settlement display projection' }
+$revivalProjection = $revivalProjection.Replace($oldScoreboard,$newScoreboard)
+$oldIdentity = "Take Identity 'ReadParticipantId'"
+$newIdentity = @'
+(Take SessionAuthorityAccess 'ReadParticipantId').Replace('EtgMultiplayer.ParticipantIdentityFlow', 'ParticipantIdentityFlow')
+    'static class ParticipantIdentityFlow {'
+    Take Identity 'ReadParticipantId' ParticipantIdentityFlow
+    '}'
+'@
+if ([regex]::Matches($revivalProjection,[regex]::Escape($oldIdentity)).Count -ne 1) { throw 'Ambiguous participant identity projection' }
+$revivalProjection = $revivalProjection.Replace($oldIdentity,$newIdentity)
 $oldInteraction = "Take CoopRecoveryInteractionCore 'CoopRecoveryInteractionCore coopRecoveryInteraction'"
 $newInteraction = @'
 Take CoopRecoveryInteractionCore $null CoopRecoveryInteractionCore
@@ -23,7 +43,14 @@ Take CoopRecoveryInteractionCore $null CoopRecoveryInteractionCore
 '@
 if ([regex]::Matches($revivalProjection,[regex]::Escape($oldInteraction)).Count -ne 1) { throw 'Ambiguous interaction core projection' }
 $oldGhostWait = "Take MidRunJoin 'MidRunGhostWaitFlagCore midRunGhostWait localMidRunGhostWaiting'"
-$newGhostWait = "Take GhostEquipment 'MidRunGhostWaitFlagCore midRunGhostWait localMidRunGhostWaiting'"
+$newGhostWait = @'
+'struct Port {'
+    Take GhostEquipment 'LifeReasonMidRunWait' MidRunJoinPort
+    '}'
+    Take-CoreSlice MidRunJoin MidRunJoinFlow 'localMidRunGhostWaiting Waiting BeginHostDirectedWait EndWait PublishDownedRecovery ResetJoinState'
+    (Take GhostEquipment 'MidRunGhostWaitFlagCore').Replace('EtgMultiplayer.MidRunJoinFlow', 'MidRunJoinFlow')
+    Take GhostEquipment 'midRunGhostWait localMidRunGhostWaiting'
+'@
 if ([regex]::Matches($revivalProjection,[regex]::Escape($oldGhostWait)).Count -ne 1) { throw 'Ambiguous ghost wait owner projection' }
 . ([scriptblock]::Create($revivalProjection.Replace($oldGhostWait,$newGhostWait).Replace($oldInteraction,$newInteraction)))
 

@@ -52,12 +52,40 @@ function Other-Code($type) {
     }
 }
 
+# Look outside the projected members: a new plugin partial or another holder must
+# not reintroduce a moved state field, even if its caller isn't in this fixture.
+. (Join-Path $repo 'tools/test_input_index.ps1')
+$liveOwners = @{}
+foreach ($domainName in 'NpcTradeStorage','ShrineTransactions','ModLoggingShutdown') {
+    $owner = if ($domainName -ceq 'ModLoggingShutdown') { 'ShutdownLogFlow.State' } else { 'EtgMultiplayerPlugin.'+$domainName+'TailState' }
+    foreach ($id in $plan[$domainName][1].Split(' ')) { $liveOwners[$id]=$owner }
+}
+$seenOwners = @{}
+$filter = '\b(' + ($liveOwners.Keys -join '|') + ')\b'
+foreach ($file in Get-EtgmSourceFile (Join-Path $repo 'src')) {
+    $code = [IO.File]::ReadAllText($file.FullName)
+    if ($code -cnotmatch $filter) { continue }
+    $root=[CSharpSyntaxTree]::ParseText($code,$options).GetRoot()
+    foreach ($n in $root.DescendantNodes()) {
+        if ($n -is [VariableDeclaratorSyntax] -and $n.Parent.Parent -is [FieldDeclarationSyntax]) { $parent=$n.Parent.Parent.Parent }
+        elseif ($n -is [PropertyDeclarationSyntax]) { $parent=$n.Parent }
+        else { continue }
+        $id=$n.Identifier.ValueText
+        if (!$liveOwners.ContainsKey($id)) { continue }
+        $type=$parent.Identifier.ValueText
+        while ($parent.Parent -is [TypeDeclarationSyntax]) { $parent=$parent.Parent; $type=$parent.Identifier.ValueText+'.'+$type }
+        if ($type -cne $liveOwners[$id] -or $seenOwners.ContainsKey($id)) { throw "duplicate or displaced live K5 storage: $type.$id" }
+        $seenOwners[$id]=$type
+    }
+}
+if ($seenOwners.Count -ne $liveOwners.Count) { throw 'missing live K5 storage' }
+
 # The legacy census compares entire members, including unrelated P2 call sites.
 # Reverse only the *pinned* migration hunks in memory after matching every new
 # line and its context exactly. Never derive a delta from the working tree.
 # This projection is for historical comparisons only; compile the live members.
 function Get-BeforeMove([string]$rootDir, [string]$path, [string]$live, [string]$beforeMove, [string]$afterMove) {
-    $patch = @(git --no-optional-locks -C $rootDir -c color.ui=false diff --no-ext-diff --no-textconv --unified=3 $beforeMove $afterMove -- $path)
+    $patch = @(git --no-optional-locks --no-lazy-fetch --no-replace-objects -c protocol.allow=never -C $rootDir -c color.ui=false diff --no-ext-diff --no-textconv --unified=3 $beforeMove $afterMove -- $path)
     if ($LASTEXITCODE -or !$patch.Count) { throw "Missing pinned migration $afterMove for $path" }
     $lines = [Collections.Generic.List[string]]::new([string[]]($live.Replace("`r",'') -split "`n"))
     for ($i = $patch.Count - 1; $i -ge 0; --$i) {
@@ -89,11 +117,23 @@ $before = $after = $moved = $physicalAfter = 0
 foreach ($unit in $plan.Keys) {
     $domain = if ($unit -eq 'ModLoggingShutdown') { 'Runtime' } else { 'World' }
     $path = "src/$domain/EtgMultiplayer$unit.cs"
-    $pinned = git --no-optional-locks -C $repo --no-pager show "$($base):$path"
+    $pinned = git --no-optional-locks --no-lazy-fetch --no-replace-objects -c protocol.allow=never -C $repo --no-pager show "$($base):$path"
     if ($LASTEXITCODE -ne 0) { throw "missing K5 baseline: $path" }
     $prior = Parse-Plugin ($pinned -join [char]10)
     $text = [IO.File]::ReadAllText((Join-Path $repo $path))
-    if ($unit -ceq 'NpcTutorial') {
+    if ($unit -cin 'NpcTradeStorage','ShrineTransactions','ModLoggingShutdown') {
+        # Compare full historical members from the reviewed tree, but source each
+        # migrated holder and its executable methods from the current owner.
+        $ownerPath = switch ($unit) {
+            'NpcTradeStorage' { 'src/World/EtgMultiplayerNpcGunPayment.cs' }
+            'ShrineTransactions' { 'src/World/EtgMultiplayerShrines.cs' }
+            'ModLoggingShutdown' { 'src/Diagnostics/EtgMultiplayerPerfSwitches.cs' }
+        }
+        $live = $units[$unit] = Parse-Plugin ([IO.File]::ReadAllText((Join-Path $repo $ownerPath)))
+        $historical = @(git --no-optional-locks --no-lazy-fetch --no-replace-objects -c protocol.allow=never -C $repo --no-pager show ("380f8a1a:" + $path))
+        if ($LASTEXITCODE -or !$historical.Count) { throw "Missing historical K5 accounting: $unit" }
+        $historicalHolder = Parse-Plugin ($historical -join [char]10)
+    } elseif ($unit -ceq 'NpcTutorial') {
         $envText = [IO.File]::ReadAllText((Join-Path $repo 'src/World/EtgMultiplayerEnvironment.cs')).Replace([string][char]13,'')
         $first = $envText.IndexOf('        internal sealed class NpcTutorialBinding')
         $last = $envText.IndexOf('        private const byte MsgTableFlip', $first)
@@ -348,10 +388,17 @@ foreach ($unit in $plan.Keys) {
         # W5 moved the rainbow registration/selection boundary; undo its two pinned hunks first.
         $text = Get-BeforeMove $repo $path $text 'd6d4b3aa9^' 'd6d4b3aa9'
     }
-    $physicalAfter += @(Instance-Fields $live).Count
-    $current = if ($unit -cin 'MapTeleport','NpcOxSources','NpcTradeStorage','ShrineTransactions','WorldLoot') {
+    if ($unit -cin 'NpcTradeStorage','ShrineTransactions','ModLoggingShutdown') {
+        $oldNames = @(Instance-Fields $prior).Name
+        $physicalAfter += @(Instance-Fields $live | Where-Object {
+            $_.Name -cin $oldNames -or $_.Name -ceq ([char]::ToLowerInvariant($unit[0]) + $unit.Substring(1) + 'Tail')
+        }).Count
+    } else { $physicalAfter += @(Instance-Fields $live).Count }
+    $current = if ($unit -cin 'NpcTradeStorage','ShrineTransactions','ModLoggingShutdown') { $historicalHolder }
+    elseif ($unit -cin 'MapTeleport','NpcOxSources','WorldLoot') {
         Parse-Plugin (Get-BeforeMove $repo $path $text '380f8a1a' '57ca09e67')
-    } elseif ($unit -ceq 'NpcTutorial') { $tutorialHistorical } else { $live }
+    } elseif ($unit -ceq 'NpcTutorial') { $tutorialHistorical }
+    else { $live }
     $count, $names = $plan[$unit]
     $names = $names.Split(' ')
     $holder = $unit + 'TailState'
@@ -404,8 +451,31 @@ foreach ($unit in $plan.Keys) {
         (Parse-Plugin ("namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { " + $box + ' } }')).Members[0]
     } elseif ($unit -ceq 'NpcOxSources') { $withoutOxBridge.Members.Where({$_.Identifier.ValueText -ceq $holder})[0] } else { $liveBox[0] }
     if ($liveBox.Count -ne 1 -or $liveRef.Count -ne 1 -or
-        ($checkedBox.DescendantTokens().Text -join ' ') -cne ($nested[0].DescendantTokens().Text -join ' ') -or
         $liveRef[0].Field.ToString() -cne $state[0].Field.ToString()) { throw "$unit live K5 holder or storage" }
+    if ($unit -cin 'NpcTradeStorage','ShrineTransactions') {
+        $liveOriginal = @(Instance-Fields $liveBox[0] | Where-Object Name -CIn $names)
+        if (($liveOriginal.Signature -join ';') -cne ($inner.Signature -join ';')) { throw "$unit moved fields changed on the live holder" }
+        $ownerField = if ($unit -ceq 'NpcTradeStorage') { 'Delivery' } else { 'Coordinator' }
+        $ownerNode = @(Instance-Fields $liveBox[0] | Where-Object Name -CEQ $ownerField)
+        if ($ownerNode.Count -ne 1 -or !$ownerNode[0].Init -or $ownerNode[0].Field.Modifiers.Text -cnotcontains 'readonly') {
+            throw "$unit missing real per-instance coordinator: $ownerField"
+        }
+        $isolated.Add("Check(!ReferenceEquals($refName.$ownerField, other.$refName.$ownerField), ""$unit coordinator isolation"");")
+    } elseif ($unit -ceq 'ModLoggingShutdown') {
+        $file = Join-Path $repo 'src/Runtime/EtgMultiplayerModLoggingShutdown.cs'
+        $flow = @([CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($file),$options).GetRoot().Members.Members |
+            Where-Object { $_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ShutdownLogFlow' })
+        if ($flow.Count -ne 1 -or "$($liveBox[0].BaseList)" -cne ': EtgMultiplayer.ShutdownLogFlow.State') { throw 'Logging flow owner' }
+        $stateNode = @($flow[0].Members | Where-Object { $_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'State' })
+        if ($stateNode.Count -ne 1 -or ((@(Instance-Fields $stateNode[0])).Signature -join ';') -cne ($inner.Signature -join ';')) {
+            throw 'Logging flow state changed'
+        }
+        $flowField = @(Instance-Fields $liveBox[0] | Where-Object Name -CEQ 'flow')
+        if ($flowField.Count -ne 1 -or !$flowField[0].Init -or $flowField[0].Field.Modifiers.Text -cnotcontains 'readonly') { throw 'Logging flow initialization' }
+        $isolated.Add("Check(!ReferenceEquals($refName.flow, other.$refName.flow), ""logging flow isolation"");")
+    } elseif (($checkedBox.DescendantTokens().Text -join ' ') -cne ($nested[0].DescendantTokens().Text -join ' ')) {
+        throw "$unit live K5 holder or storage"
+    }
     $projection.Add($liveBox[0].ToString())
     $projection.Add($liveRef[0].Field.ToString())
     $isolated.Add("Check($refName != null && !ReferenceEquals($refName, other.$refName), ""$unit instance"");")
@@ -418,6 +488,7 @@ foreach ($unit in $plan.Keys) {
     $before += $old.Count; $after += $new.Count; $moved += $inner.Count
     Write-Host "$unit $($old.Count) -> $($new.Count); $($inner.Count) moved"
 }
+if ($physicalAfter -gt 47) { throw "K5 comparable live direct fields grew: $physicalAfter > 47" }
 if ($before -ne 131 -or $after -ne 72 -or $moved -ne 71 -or $units.Count -ne 12) { throw 'K5 totals' }
 
 $projection.Add((& (Join-Path $PSScriptRoot 'test_v8_r1_shared_pickup_spawn_scope.ps1') -ProjectionOnly))
@@ -444,14 +515,14 @@ function Include-CoreSlice([string]$file,[string]$class,[string]$members) {
         $access = 'internal sealed'; $destination = $namespaceProjection
     } else {
         $parent = Parse-Plugin $code
-        $access = 'private sealed'; $destination = $projection
+        $access = if ($class -ceq 'ShrineDispatchManager') { 'internal sealed' } else { 'private sealed' }; $destination = $projection
     }
     $core = @($parent.Members.Where({$_.Kind().ToString() -eq 'ClassDeclaration' -and $_.Identifier.ValueText -ceq $class}))
     if ($core.Count -ne 1 -or $core[0].Modifiers.ToString() -cne $access) { throw "$file.$class owner" }
     if ($class -ceq 'NpcOxSnapshotRecoveryCore') {
         # Three methods now access K5's arm/balloon slots outside NpcOxSources.
         # Compare the exact transferred work (including early-outs and revision).
-        $raw = git --no-optional-locks -C $repo show '380f8a1a:src/World/EtgMultiplayerNpcOxSources.cs'
+        $raw = git --no-optional-locks --no-lazy-fetch --no-replace-objects -c protocol.allow=never -C $repo show '380f8a1a:src/World/EtgMultiplayerNpcOxSources.cs'
         if ($LASTEXITCODE) { throw 'Missing Ox transition baseline' }
         $priorOx = Parse-Plugin ($raw -join [char]10)
         $prev = $priorOx.DescendantTokens().Text -join ''
@@ -479,7 +550,7 @@ function Include-CoreSlice([string]$file,[string]$class,[string]$members) {
     $units.Remove($class)
 }
 Include-CoreSlice NpcOxSnapshotRecoveryCore NpcOxSnapshotRecoveryCore 'npcOxLocal npcOxSendTimer npcOxAwaitingSnapshot IDropSlots AwaitingSnapshot Clear'
-Include-CoreSlice NpcTradeJournalManager NpcTradeJournalManager 'trades generation Generation Count At ValidateSuccessor BeginRestore ClearTransactions RecordChange TryPublish'
+Include-CoreSlice NpcTradeJournalManager NpcTradeJournalManager 'trades generation Generation Count At GetEnumerator ValidateSuccessor BeginRestore ClearTransactions RecordChange TryPublish'
 Include-CoreSlice Shrines ShrineDispatchManager 'beholsterRecipeSendAt shrineSpentRepeatCursor shrineRelaysSent BeginTick BeginFlush EndFlush RecordRelay ResetScan ResetRecipe ResetSpentRotation'
 $units['Shrines'] = Parse-Plugin ([IO.File]::ReadAllText((Join-Path $repo 'src/World/EtgMultiplayerShrines.cs')))
 Include-Members Shrines 'shrineDispatch'
@@ -487,6 +558,41 @@ $units.Remove('Shrines')
 $lootCore = [CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $repo 'src/World/EtgMultiplayerPersonalLootTemplateCountersCore.cs')),$options).GetRoot().Members[0].Members
 if ($lootCore.Count -ne 1 -or $lootCore[0].Identifier.ValueText -cne 'PersonalLootTemplateCountersCore') { throw 'loot sequence owner' }
 $projection.Add($lootCore[0].ToString())
+# The standalone fixture nests game types; move whole live members into the
+# same fixture scope, resolving only their original namespace/type aliases.
+function Include-LiveSlice($node, $name, $header, $members) {
+    $projection.Add($header + ' {')
+    foreach ($id in $members.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
+        $rows = @($node.Members | Where-Object {
+            if ($_ -is [FieldDeclarationSyntax]) { $_.Declaration.Variables.Identifier.ValueText -ccontains $id }
+            else { $_.Identifier.ValueText -ceq $id }
+        })
+        if (!$rows.Count -or ($rows.Count -ne 1 -and $id -cne $name)) { throw "$name.$id uniqueness" }
+        foreach ($row in $rows) {
+            $projection.Add($row.ToString())
+        }
+    }
+    $projection.Add('}')
+}
+function Domain-Type($relative,$name) {
+    $tree = [CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $repo $relative)), $options)
+    $ns = $tree.GetRoot().Members[0]
+    $found = @($ns.Members.Where({ $_.Identifier.ValueText -ceq $name }))
+    if ($ns.Name.ToString() -cne 'EtgMultiplayer' -or $tree.GetRoot().ContainsDiagnostics -or $found.Count -ne 1) { throw "missing live $name" }
+    $found[0]
+}
+$shrineCore = Domain-Type 'src/World/EtgMultiplayerShrineTransactions.cs' ShrineTransactionCoordinator
+$shrinePort = @($units.ShrineTransactions.Members.Where({ $_.Identifier.ValueText -ceq 'ShrineTransactionPort' }))
+if ($shrinePort.Count -ne 1) { throw 'missing shrine port' }
+Include-LiveSlice $shrineCore ShrineTransactionCoordinator 'internal sealed class ShrineTransactionCoordinator' 'shrineLifetime shrineTickActive acceptedShrineStates repeatedShrineStates shrineDeliveries shrineDeliveryOrder retiredShrineSettlements CaptureShrineLease ShrineNativeContextCurrent ShrineLeaseCurrent ShrineSettlementIdentityCurrent CaptureShrineAudience ShrineDeliveryTargetCurrent ShrineDeliveryCurrent FlushShrineDeliveries RetireShrineWork RefillShrineReplays QueueShrineReplay ShrineReplayDue RenewShrineReplay ReleaseShrineConversationLock ShrineHeldStateCurrent ShrineTotalUses'
+Include-LiveSlice $shrinePort[0] ShrineTransactionPort 'internal struct ShrineTransactionPort' 'owner ShrineTransactionPort IsClient peers manualPeer remotePlayers sessionStarted hosting TransportReady ClientRecoveryBlocked myFloor hostFloorCounter mySlot sessionEpoch participantId wireSessionId checkpointGenerationContext pendingShrineUses pendingShrineReplays shrineDispatch shrineTransactions shrineLedger shrineTransactionsTail shrineFloorResets shrineStateBroadcasts shrineReplaysDeferred ShrineAuthorityEnabled ShrineRequestRetryInterval ShrineStateRepeatSeconds ShrineReplayCapacity ShrineReplayLifetime ShrineDeliverySendsPerTick ShrineDeliveryScanBudget ClearPendingHostShrineUses ClearShrineIndex ClearSpentShrineRepeatAt ClearBeholsterCompletionMasks ClearReplayedShrineOutcomes LocalOriginBinding ShrineAuthorityOn RemoteIdentityAdmitted RollbackLocalShrine LogBoth TrySendWorldPacketToPeer ShrineParentRoomField ChallengeParentRoomField AdvancedTotalUseCountField ShrineUseCountOf SetShrineUseCount'
+$tradeCore = Domain-Type 'src/World/EtgMultiplayerNpcTradeDelivery.cs' NpcTradeDeliveryCoordinator
+Include-LiveSlice $tradeCore NpcTradeDeliveryCoordinator 'internal sealed class NpcTradeDeliveryCoordinator' 'Journal RecoveredClaims PersistedGeneration ICommitPort Commit IHostReadPort EnsureHost RewardBook rewardBook NpcTradeDeliveryCoordinator WithRewards hostJournalGeneration HostJournalGeneration InvalidateHostJournalSnapshot'
+$projection.Add((Domain-Type 'src/World/EtgMultiplayerNpcJournalRetryCore.cs' EtgMultiplayerNpcJournalRetryCore).ToString())
+Include-Members NpcTradeStorage 'HostNpcJournalGenerationCore NpcTradeCommitPort EnsureNpcHostTransactions NpcHostReadPort NpcHostJournalCurrent NpcHostJournalPath'
+$logCore = Domain-Type 'src/Runtime/EtgMultiplayerModLoggingShutdown.cs' ShutdownLogFlow
+Include-LiveSlice $logCore ShutdownLogFlow 'internal sealed class ShutdownLogFlow' 'State ShouldReport DatagramLossOf AppendPeerLink DescribePeerLinks DescribeDatagramLoss'
+
 Include-Members MapTeleport 'DescribeMapTeleport'
 Include-Members NpcDoctorPresentation 'ReleaseDoctorMask RemoveDoctorShow ClearDoctorPresentation'
 Include-Members NpcGunActions 'NpcGunAction CloseNpcGunAction ResetNpcGunActions NpcGunActionRetired PruneNpcGunActions'
@@ -499,12 +605,28 @@ Include-Members NpcTutorial 'NpcTutorialBinding TutorialRoomKey TutorialIsClient
 # The K5 multi-domain fixture models its game dependencies as nested plugin types.
 # Compile the complete live replay core here; W11's own entry compiles it at namespace scope.
 $projection.Add($tutorialCore.ToString())
-Include-Members ShrineTransactions 'shrineLifetime shrineTickActive ShrineDeliverySendsPerTick ShrineDeliveryScanBudget acceptedShrineStates repeatedShrineStates shrineDeliveries shrineDeliveryOrder retiredShrineSettlements'
+Include-Members ShrineTransactions 'shrineTickActive ShrineDeliverySendsPerTick ShrineDeliveryScanBudget acceptedShrineStates repeatedShrineStates shrineDeliveries retiredShrineSettlements'
 Include-Members ShrineTransactions 'ShrineLease CaptureShrineLease ShrineNativeContextCurrent ShrineLeaseCurrent ShrineSettlementIdentityCurrent ShrineDeliveryTarget ShrineDelivery CaptureShrineAudience ShrineDeliveryTargetCurrent ShrineDeliveryCurrent FlushShrineDeliveries'
+Include-Members ShrineTransactions 'ShrineReplayEntry PendingShrineInteraction RollbackLocalShrine ReleaseShrineConversationLock ShrineHeldStateCurrent'
 Include-Members ShrineTransactions 'RetireShrineWork RefillShrineReplays QueueShrineReplay ShrineReplayDue'
 Include-Members WorldLoot 'bossRewardRooms adoptedSecretRooms SecretRoomSpawnRecord clientSecretRoomSpawns clientSweptSecretRooms convertedBossPedestals personalRewardRolls pendingRatChests ratChestDrops personalLootCounters personalLootTemplates'
 Include-Members WorldLoot 'groundLootSweeps groundLootTracePath groundLootTraceLines groundLootTracePickups DebrisTriggerPostfix NoteCoinSource TickGroundLootSweep ClearWorldLootState'
 Include-Members ModLoggingShutdown 'TickLog DescribeDatagramLoss DescribePeerLinks'
+
+# Rebind only known namespace-qualified type names, never string/comment contents or other members.
+function Convert-ProjectedTypes([string]$members) {
+    $prefix = 'class Projection {'
+    $tokens = @([CSharpSyntaxTree]::ParseText(($prefix+$members+'}'),$options).GetRoot().DescendantTokens())
+    $output = [Text.StringBuilder]::new($members)
+    $types = 'ShrineTransactionCoordinator','NpcTradeDeliveryCoordinator','ShutdownLogFlow','NpcTrade','NpcTradeJournalManager','EtgMultiplayerNpcJournalRetryCore'
+    for ($i=$tokens.Count-3; $i -ge 0; --$i) {
+        if ($tokens[$i].ValueText -cne 'EtgMultiplayer' -or $tokens[$i+1].Text -cne '.' -or $tokens[$i+2].ValueText -cnotin $types) { continue }
+        $start = $tokens[$i].SpanStart
+        if ($i -ge 2 -and $tokens[$i-1].Text -ceq '::' -and $tokens[$i-2].Text -ceq 'global') { $start=$tokens[$i-2].SpanStart }
+        $null=$output.Remove($start-$prefix.Length,$tokens[$i+2].SpanStart-$start)
+    }
+    $output.ToString()
+}
 
 # Model only the surrounding game types, I/O, clocks and transport. No game references,
 # file writes, assembly outputs or production plugin startup.
@@ -513,7 +635,10 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Text;
+using UnityEngine;
+using Port = TrackK5.EtgMultiplayerPlugin.ShrineTransactionPort;
 namespace UnityEngine {
+    public class Component { public int uses; }
     public class Object {
         internal static readonly List<object> destroyed = new List<object>();
         public static void Destroy(object o) { destroyed.Add(o); }
@@ -523,8 +648,11 @@ namespace UnityEngine {
 }
 namespace TrackK5 {
     class NpcOxProgress {}
-    class NpcTrade {}
-    static class NpcTradeCodec { public static void ValidateSuccessor(List<NpcTrade> old, List<NpcTrade> next) {} }
+    class NpcTrade { public int pickupId; public Guid participant; }
+    static class NpcTradeCodec {
+        public static List<NpcTrade> DecodeOptional(byte[] bytes) { if (bytes != null && bytes.Length != 0) throw new Exception("unexpected journal trades"); return new List<NpcTrade>(); }
+        $((Domain-Type 'src/World/NpcTradeLedger.cs' NpcTradeCodec).Members.Where({$_.Identifier.ValueText -ceq 'Same'})[0].ToString())
+        public static void ValidateSuccessor(List<NpcTrade> old, List<NpcTrade> next) {} }
 $($namespaceProjection -join [char]10)
     public class GameObject {
         public bool activeInHierarchy;
@@ -532,7 +660,7 @@ $($namespaceProjection -join [char]10)
         public T GetComponent<T>() { throw new NotSupportedException(); }
     }
     public partial class EtgMultiplayerPlugin {
-$($projection -join [char]10)
+$(Convert-ProjectedTypes ($projection -join [char]10))
         static int checks;
         static void Check(bool ok, string what) { if (!ok) throw new Exception(what); checks++; }
         void Isolated(EtgMultiplayerPlugin other) {
@@ -545,7 +673,8 @@ $fixture += @'
         internal class RoomHandler {
             public RoomHandler area { get { return this; } }
             public IntVector2 basePosition;
-            public int deregistrations;
+            public int deregistrations, registrations;
+            public void RegisterInteractable(object shrine) { registrations++; }
             public void DeregisterInteractable(object giver) { deregistrations++; }
         }
         class GameManager {
@@ -555,43 +684,46 @@ $fixture += @'
             public Dungeon Dungeon = new Dungeon();
             public bool InTutorial, IsFoyer, IsLoadingLevel;
         }
-        class PlayerController {
+        internal class PlayerController {
             public RoomHandler CurrentRoom;
             public TalkDoerLite TalkPartner;
             public Inventory inventory = new Inventory();
             public List<PlayerItem> activeItems = new List<PlayerItem>();
             public List<PassiveItem> passiveItems = new List<PassiveItem>();
+            public object healthHaver = new object();
             public bool IsTalking;
             public int clears;
             public void ClearInputOverride(string key) { clears++; }
         }
         static EtgMultiplayerPlugin Instance;
         bool IsClient, sessionStarted = true, hosting = true, TransportReady = true;
-        int myFloor = 2, hostFloorCounter = 2, mySlot = 1;
+        int myFloor = 2, hostFloorCounter = 2; byte mySlot = 1;
         Guid participantId = Guid.NewGuid(), wireSessionId = Guid.NewGuid();
         uint sessionEpoch = 7;
         readonly List<string> logs = new List<string>();
         void LogBoth(string s) { logs.Add(s); }
 
-        enum LinkState { Offline, Online }
-        class Interval { public float Value = 3; }
-        Interval cfgLogInterval = new Interval();
+        internal enum LinkState { Offline, Online }
+        internal class ConfigEntry<T> { public T Value; }
+        ConfigEntry<float> cfgLogInterval = new ConfigEntry<float> { Value = 3 };
         bool verboseLogs, perfReportAlways;
         string tag = "";
         LinkState link;
-        struct PeerHandle { public int id; }
-        class Peer {
+        internal struct PeerHandle { public int id; }
+        internal class Peer {
             public int assignedSlot;
             public Guid participantId = Guid.NewGuid();
             public PeerHandle handle;
             public uint originBinding = 2, connectionGeneration = 7;
             public bool hasDatagramBaseline, recoveryRequired, transportRecoveryPending;
+            public uint peerDatagramsSent = 3, datagramSentBase, peerDatagramsDecoded, datagramDecodedBase, datagramsSentTo;
+            public float lastRx, rttMs = -1f, lastTxAt = -1f;
         }
         Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
-        int DatagramLossOf(Peer p) { return 3; }
+
         void LogDiagnosticSnapshot() { logs.Add("snapshot"); }
-        void AppendPeerLink(StringBuilder b, PeerHandle h, Peer p, float now) { b.Append(p.assignedSlot); }
+
         void Diagnostics() {
             MapTeleportTailState map = mapTeleportTail;
             Check(map.mapTeleportDiagScratch.Capacity == 80 && !map.mapTeleportHooksInstalled, "map defaults");
@@ -609,13 +741,13 @@ $fixture += @'
             peers.Add(p.handle, p);
             TickLog(0); link = LinkState.Online; TickLog(0);
             Check(logs.Count == 3 && log.lastLoggedLink == link && log.lastLoggedPeerCount == 1, "link/count changes");
-            Check(DescribeDatagramLoss() == "1:3" && DescribePeerLinks() == "1" &&
+            Check(DescribeDatagramLoss() == "1:3" && DescribePeerLinks() == "peer=" + p.handle + " slot=1 rxMs=0 rtt=- txMs=never sent=0 dec=0 self=3" &&
                 log.datagramLossText.ToString() == "1:3", "independent builders");
             verboseLogs = true; TickLog(30); TickLog(1);
             Check(logs.Count == 5 && log.logAccumulator == 2, "detailed interval");
         }
 
-        class Renderer { public bool enabled; }
+        internal class Renderer { public bool enabled; }
         class tk2dSprite { public GameObject gameObject = new GameObject(); }
         class DoctorTent {
             public bool Masked;
@@ -666,7 +798,7 @@ $fixture += @'
                 oxLocal.GetValue(npcOxRecovery) == null && (float)oxTimer.GetValue(npcOxRecovery) == 0, "ox cleared");
         }
 
-        class FsmStateAction {} class NpcGunPayment {} class FsmEvent {}
+        internal class FsmStateAction {} internal class NpcGunPayment {} class FsmEvent {}
         internal class FsmState { public string Name; }
         internal class Fsm {
             public bool Started, Active;
@@ -726,7 +858,7 @@ $fixture += @'
                 s.npcGunslingLastWakeRoom == player.CurrentRoom, "wake only when room changes");
         }
 
-        class BasicInteractItemGiver {
+        internal class BasicInteractItemGiver {
             public bool picked, destroyThisOnAcquisition;
             public int pickupIdToGive, flagToSetOnAcquisition;
             public object sprite, gameObject;
@@ -734,7 +866,7 @@ $fixture += @'
         }
         static readonly System.Reflection.FieldInfo NpcGiverPicked = typeof(BasicInteractItemGiver).GetField("picked");
         static readonly System.Reflection.FieldInfo NpcGiverRoom = typeof(BasicInteractItemGiver).GetField("room");
-        class Inventory {
+        internal class Inventory {
             public List<Gun> AllGuns = new List<Gun>();
             public int attempts;
             public Action onGrant;
@@ -744,9 +876,9 @@ $fixture += @'
             }
         }
         static class PickupObjectDatabase { public static PickupObject GetById(int id) { return new Gun(); } }
-        class Gun : PickupObject { public T GetComponent<T>() where T:class { return null; } }
-        class PassiveItem : PickupObject {}
-        class PlayerItem : PickupObject { public bool ForceAsExtant; }
+        internal class Gun : PickupObject { public T GetComponent<T>() where T:class { return null; } }
+        internal class PassiveItem : PickupObject {}
+        internal class PlayerItem : PickupObject { public bool ForceAsExtant; }
         class EncounterTrackable { public void HandleEncounter() {} }
         static class Vector3 { public const int zero = 0; }
         static class Quaternion { public const int identity = 0; }
@@ -806,8 +938,32 @@ $fixture += @'
 
         Guid branch = Guid.NewGuid();
         Guid CurrentBranchId() { return branch; }
-        bool EnsureNpcHostTransactions() { return true; }
-        bool NpcHostJournalCurrent(PlayerController p, Guid host, Guid b, uint epoch, int floor) { return sessionEpoch == epoch; }
+        // The adapter, journal admission, inventory comparison and commit are live.
+        // Only the durable store / game inventory are in memory.
+        bool recoveryRuntimeEnabled = true, settlementPending, settlementFinalized, CheckpointLocalBlocked;
+        object currentFloorDescriptor = new object();
+        string recoveryDirectory = "memory";
+        class RecoveryInventory { public byte count; }
+        class NpcHostJournal { public Guid host, branch; public uint epoch; public int floor;
+            public RecoveryInventory inventory; public byte[] records, crest, transactions; }
+        static NpcHostJournal durableJournal;
+        static bool NpcHostJournalExists(string path) { return durableJournal != null; }
+        const int RecoveryKindNpcHost = 1;
+        static byte[] ReadRecoveryFile(string path, int kind) { return new byte[0]; }
+        static NpcHostJournal DecodeNpcHostJournal(byte[] bytes) { return durableJournal; }
+        static void RequireRecovery(bool ok, string message) { if (!ok) throw new Exception(message); }
+        static RecoveryInventory CaptureRecoveryInventory(PlayerController player) { return new RecoveryInventory { count = (byte)player.inventory.AllGuns.Count }; }
+        static byte[] EncodeRecoveryInventory(RecoveryInventory inv) { return new byte[] {inv.count}; }
+        readonly List<object> npcContributions = new List<object>();
+        static bool SameNpcHostPayload(byte[] a, byte[] b) { throw new Exception("unexpected nonempty contributions"); }
+        static byte[] EncodeNpcHostJournal(NpcHostJournal journal) { throw new Exception("unexpected contribution encode"); }
+        byte[] CaptureNpcContributions(RecoveryInventory inv) { throw new Exception("unexpected contribution capture"); }
+        void RestoreNpcContributionRecords(byte[] records) { if(records != null) throw new Exception("unexpected contribution records"); }
+        void RestoreCrestTransactions(byte[] crest) { if(crest != null) throw new Exception("unexpected crest"); }
+        void ValidateNpcTradeAssets(NpcTrade t) { throw new Exception("unexpected durable trade"); }
+        class PickupIdentity { public void ObserveTradePickup(int id) { throw new Exception("unexpected pickup"); } }
+        readonly PickupIdentity pickupGrantAndIdentity = new PickupIdentity();
+        static class NpcTradeStorageFlow { public static void RecoverLocalEvidence(NpcTrade t, HashSet<Guid> s) { throw new Exception("unexpected recovery evidence"); } }
         Func<bool> persist;
         bool PersistNpcContributionState() { return persist(); }
         partial void ResetNpcTransactions();
@@ -816,6 +972,17 @@ $fixture += @'
             NpcTradeStorageTailState state = npcTradeStorageTail;
             List<NpcTrade> candidate = new List<NpcTrade> { new NpcTrade() };
             Check(npcTradePersistedGeneration == -1 && !state.npcTradeLoading && !state.npcTradeWriting, "trade defaults");
+            // A durable journal with the right identity but different inventory is query-only.
+            durableJournal = new NpcHostJournal { host=participantId, branch=branch, epoch=sessionEpoch, floor=hostFloorCounter,
+                inventory=new RecoveryInventory { count=(byte)(GameManager.Instance.PrimaryPlayer.inventory.AllGuns.Count+1) } };
+            int writes=0; persist=delegate { writes++; return true; };
+            Check(!CommitNpcHostTransactions(candidate) && npcTradeHostInventoryMismatch && writes==0 &&
+                state.npcTradeLoadedBranch==branch && npcTradeJournal.Count==0 && npcTradeGeneration==1 &&
+                !state.npcTradeWriting && state.npcTradeHostCandidate==null && npcTradePersistedGeneration==-1, "inventory mismatch rejects commit");
+            durableJournal.inventory.count=(byte)GameManager.Instance.PrimaryPlayer.inventory.AllGuns.Count;
+            state.npcTradeLoadedBranch=Guid.Empty;
+            Check(EnsureNpcHostTransactions() && !npcTradeHostInventoryMismatch && npcTradeGeneration==2, "matching durable inventory admits");
+            durableJournal=null;
             // Commit catches exceptions: assert callback observations outside it.
             bool sawCandidate = false, nestedRejected = false;
             persist = delegate {
@@ -825,21 +992,26 @@ $fixture += @'
                 return false;
             };
             Check(!CommitNpcHostTransactions(candidate) && state.npcTradeHostCandidate == null && !state.npcTradeWriting &&
-                npcTradeJournal.Count == 0 && npcTradeGeneration == 0, "rejected write is retryable");
+                npcTradeJournal.Count == 0 && npcTradeGeneration == 2, "rejected write is retryable");
             Check(sawCandidate, "candidate only during persistence");
             Check(nestedRejected, "no nested commit");
             persist = delegate { return true; };
-            Check(CommitNpcHostTransactions(candidate) && npcTradeJournal.Count == 1 && ReferenceEquals(npcTradeJournal.At(0),candidate[0]) && npcTradeGeneration == 1 &&
-                npcTradePersistedGeneration == 1, "commit once");
+            Check(CommitNpcHostTransactions(candidate) && npcTradeJournal.Count == 1 && ReferenceEquals(npcTradeJournal.At(0),candidate[0]) && npcTradeGeneration == 3 &&
+                npcTradePersistedGeneration == 3, "commit once");
             NpcTrade committed = candidate[0];
             candidate.Clear();
             Check(npcTradeJournal.Count == 1 && ReferenceEquals(npcTradeJournal.At(0),committed), "owned list preserves native reward identity");
+            var originalPlayer=GameManager.Instance.PrimaryPlayer;
+            persist=delegate { GameManager.Instance.PrimaryPlayer=new PlayerController(); return true; };
+            Check(!CommitNpcHostTransactions(new List<NpcTrade>()) && state.npcTradeLoadedBranch==Guid.Empty &&
+                npcTradeJournal.Count==1 && npcTradeGeneration==3, "current player changed without epoch change");
+            GameManager.Instance.PrimaryPlayer=originalPlayer;
             state.npcTradeLoadedBranch = branch; state.npcTradeLoadedEpoch = sessionEpoch;
             persist = delegate { sessionEpoch++; return true; };
             Check(!CommitNpcHostTransactions(new List<NpcTrade>()) && state.npcTradeLoadedBranch == Guid.Empty &&
                 state.npcTradeLoadedEpoch == 0 && npcTradeJournal.Count == 1 && ReferenceEquals(npcTradeJournal.At(0),committed), "epoch race invalidates loaded journal");
             npcTradeRecoveredClaims.Add(branch); ResetNpcTransactions(); ResetNpcTransactions();
-            Check(npcTradeGeneration == 3 && npcTradePersistedGeneration == 1 && npcTradeRecoveredClaims.Count == 0 &&
+            Check(npcTradeGeneration == 5 && npcTradePersistedGeneration == 3 && npcTradeRecoveredClaims.Count == 0 &&
                 npcTradeJournal.Count == 0 && !state.npcTradeWriting && state.npcTradeHostCandidate == null, "trade reset generation");
         }
 
@@ -889,39 +1061,45 @@ $fixture += @'
                 s.npcTutorialScanAt == 0 && s.npcTutorialSequence == 0, "tutorial clear");
         }
 
-        class ShrineConversationStep {} class CheckpointNativeContext {}
-        class ShrineAcceptedState { public ShrineReplayEntry stateReplay, outcomeReplay; }
-        class ShrineReplayEntry {
-            public bool queued, attempted, done, failed;
-            public float nextAttemptAt, queuedAt;
-            public ShrineLease lease;
-        }
-        class PendingShrineInteraction { public uint txn; public bool effectStarted, effectDone, failed, cancelled; public ShrineLease lease; }
-        class ShrineTransactionKey { public int id; }
+        internal class ShrineConversationStep {} internal class CheckpointNativeContext {}
+        internal class NpcTradeReward {} internal class LocalDrop {} internal class ShrineAuthorityTransaction {}
+        internal class ShrineAcceptedState { public ShrineReplayEntry stateReplay, outcomeReplay; }
+        internal enum ShrineKind {} internal enum ShrineOutcome {} internal class ShrineChestResult {}
+        internal class ShrineTransactionKey { public int id; }
         static class ShrineRules { public const int MaxSlots = 4; }
-        enum SendResult { Failed, Sent }
-        class Ledger {
+        internal enum SendResult { Failed, Sent }
+        internal class ShrineUseLedger {
             public int floors, runs;
             public void ClearFloor() { floors++; }
             public void ResetRun() { runs++; }
         }
-        readonly Ledger shrineLedger = new Ledger();
+        readonly ShrineUseLedger shrineLedger = new ShrineUseLedger();
         readonly Dictionary<uint,PendingShrineInteraction> pendingShrineUses = new Dictionary<uint,PendingShrineInteraction>();
         readonly List<ShrineReplayEntry> pendingShrineReplays = new List<ShrineReplayEntry>();
         readonly List<object> pendingHostShrineUses = new List<object>(), shrineIndex = new List<object>(),
             spentShrineRepeatAt = new List<object>(), beholsterCompletionMasks = new List<object>(),
-            replayedShrineOutcomes = new List<object>(), shrineTransactions = new List<object>();
-        int shrineStateBroadcasts, shrineReplaysDeferred, shrineFloorResets;
+            replayedShrineOutcomes = new List<object>();
+        readonly Dictionary<ShrineTransactionKey,ShrineAuthorityTransaction> shrineTransactions = new Dictionary<ShrineTransactionKey,ShrineAuthorityTransaction>();
+        long shrineStateBroadcasts, shrineReplaysDeferred, shrineFloorResets;
         const float ShrineRequestRetryInterval = 1, ShrineStateRepeatSeconds = 4, ShrineReplayLifetime = 10;
         const int ShrineReplayCapacity = 12;
-        bool ShrineAuthorityEnabled = true, ClientRecoveryBlocked;
+        static bool ShrineAuthorityEnabled = true;
+        bool ClientRecoveryBlocked;
         PeerHandle manualPeer;
         CheckpointNativeContext checkpointGenerationContext;
         bool ShrineAuthorityOn() { return ShrineAuthorityEnabled && sessionStarted; }
         uint LocalOriginBinding() { return 1; }
         bool RemoteIdentityAdmitted(int slot, uint binding, Peer p) { return p.assignedSlot == slot && p.originBinding == binding; }
-        void RollbackLocalShrine(PendingShrineInteraction p) {}
-        ShrineReplayEntry RenewShrineReplay(ShrineReplayEntry entry) { return entry; }
+        internal class ShrineController : Component { public RoomHandler room = new RoomHandler(); }
+        internal class ChallengeShrineController : Component { public RoomHandler room; }
+        internal class AdvancedShrineController : Component { public bool CanBeReused; public int total; }
+        class ShrineCounters { public int shrineRollbacks; }
+        readonly ShrineCounters shrinesState=new ShrineCounters();
+        static readonly System.Reflection.FieldInfo ShrineParentRoomField=typeof(ShrineController).GetField("room"),
+            ChallengeParentRoomField=typeof(ChallengeShrineController).GetField("room"), AdvancedTotalUseCountField=typeof(AdvancedShrineController).GetField("total");
+        static int ShrineUseCountOf(Component shrine) { return shrine.uses; }
+        static void SetShrineUseCount(Component shrine,int uses) { shrine.uses=uses; }
+
         int sends;
         SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle handle) {
             sends++;
@@ -934,6 +1112,9 @@ $fixture += @'
         void Shrines() {
             Time.unscaledTime = 0;
             ShrineTransactionsTailState s = shrineTransactionsTail;
+            // Seed and inspect the real owner's private order; do not expose it in production.
+            var field = typeof(ShrineTransactionCoordinator).GetField("shrineDeliveryOrder", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var shrineDeliveryOrder = (List<ShrineDelivery>)field.GetValue(s.Coordinator);
             Peer peer = new Peer { assignedSlot = 1 };
             peers.Add(peer.handle, peer); remotePlayers.Add(1, peer);
             ShrineLease lease = CaptureShrineLease(null);
@@ -964,17 +1145,33 @@ $fixture += @'
             s.retainedShrineReplayStates.Add(accepted); s.appliedSpentShrineStates.Add(2, accepted);
             RefillShrineReplays(); RefillShrineReplays();
             Check(entry.queued && pendingShrineReplays.Count == 1 && shrineReplaysDeferred == 1, "replay queued once");
+            entry.accepted=accepted;
+            var simple=new ShrineController { uses=1 };
+            var started=new PendingShrineInteraction { txn=11, lease=lease, effectStarted=true };
+            var waiting=new PendingShrineInteraction { txn=12, lease=lease, shrine=simple, heldUses=1, conversationHeld=true };
+            pendingShrineUses.Add(started.txn,started); pendingShrineUses.Add(waiting.txn,waiting);
             RetireShrineWork(false, false);
+            Check(started.failed && !started.cancelled && waiting.cancelled && !waiting.failed && pendingShrineUses.Count==0 &&
+                retiredShrineSettlements.Count==2 && ReferenceEquals(retiredShrineSettlements[11],started) &&
+                ReferenceEquals(retiredShrineSettlements[12],waiting), "inflight settlement preserved");
+            Check(waiting.lockReleased && !started.lockReleased && simple.uses==0 && simple.room.registrations==1 &&
+                shrinesState.shrineRollbacks==1, "unstarted shrine rollback");
             Check(!ShrineLeaseCurrent(lease) && !entry.queued && pendingShrineReplays.Count == 0 &&
                 s.retainedShrineReplayStates.Count == 1 && s.appliedSpentShrineStates.Count == 1, "admission loss retains ledger");
+            accepted.outcomeReplay=null;
+            RefillShrineReplays();
+            var renewed=accepted.stateReplay;
+            Check(renewed!=entry && renewed.accepted==accepted && renewed.lease!=lease && ShrineLeaseCurrent(renewed.lease)
+                && renewed.queued && !entry.queued && entry.lease==lease && pendingShrineReplays.Count==1 &&
+                ReferenceEquals(pendingShrineReplays[0],renewed), "stale replay renewed");
             RetireShrineWork(false); RetireShrineWork(true);
             Check(s.retainedShrineReplayStates.Count == 0 && s.appliedSpentShrineStates.Count == 0 &&
                 shrineDeliveryOrder.Count == 0 && shrineDeliveries.Count == 0 && s.shrineDeliveryCursor == 0 &&
-                s.shrineReplayRefillCursor == 0 && shrineLedger.floors == 1 && shrineLedger.runs == 1, "floor and run clear");
+                s.shrineReplayRefillCursor == 0 && shrineLedger.floors == 1 && shrineLedger.runs == 1 && retiredShrineSettlements.Count==0, "floor and run clear");
         }
 
         struct Vector2 {} class Chest {} class PersonalLootTemplate {}
-        class PickupObject {
+        internal class PickupObject {
             public int PickupObjectId;
             public string name;
             public Renderer sprite;
@@ -1041,4 +1238,24 @@ $fixture += @'
 '@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/warn:0'
 $checks = [TrackK5.EtgMultiplayerPlugin]::Run()
-Write-Host "K5 PASS: 12 holders, $moved moved, historical $before -> $after (-59 including P4), physical after P2=$physicalAfter, $checks runtime checks; C# 5 in-memory; native=false"
+# Each single deletion is compiled independently; a compiler error or an
+# unrelated assertion is not a detected mutant.
+function Assert-Deletion([string]$id,[string]$old,[string]$new,[string]$expected) {
+    if ($fixture.IndexOf($old,[StringComparison]::Ordinal) -lt 0 -or
+        $fixture.IndexOf($old,[StringComparison]::Ordinal) -ne $fixture.LastIndexOf($old,[StringComparison]::Ordinal)) { throw "mutation anchor: $id" }
+    $ns="TrackK5$id"
+    $mutant=$fixture.Replace($old,$new).Replace('namespace TrackK5 {',"namespace $ns {").Replace('TrackK5.',"$ns.")
+    $mutant=$mutant.Replace('namespace UnityEngine {',"namespace UnityEngine$id {").Replace('using UnityEngine;',"using UnityEngine$id;").Replace('UnityEngine.',"UnityEngine$id.")
+    $types=Add-Type -TypeDefinition $mutant -CompilerOptions '/langversion:5','/warn:0' -PassThru
+    $type=$types.Where({$_.FullName -ceq "$ns.EtgMultiplayerPlugin"})[0]
+    try { $null=$type::Run() } catch {
+        if ($_.Exception.GetBaseException().Message -cne $expected) { throw }
+        Write-Host "negative $id rejected: $expected"; return
+    }
+    throw "survived deletion: $id"
+}
+Assert-Deletion Retirement 'retiredShrineSettlements[pending.txn] = pending;' '' 'inflight settlement preserved'
+Assert-Deletion Rollback 'if (!pending.effectStarted && !pending.failed) port.RollbackLocalShrine(pending);' '{}' 'unstarted shrine rollback'
+Assert-Deletion Renewal 'ShrineReplayEntry copy = (ShrineReplayEntry)MemberwiseClone();' 'ShrineReplayEntry copy = this;' 'stale replay renewed'
+Assert-Deletion Inventory ' || port.InventoryMismatch) return false;' ') return false;' 'inventory mismatch rejects commit'
+Write-Host "K5 PASS: 12 holders, $moved moved, historical $before -> $after (-59 including P4), comparable physical live=$physicalAfter, $checks runtime checks; C# 5 in-memory; native=false"
