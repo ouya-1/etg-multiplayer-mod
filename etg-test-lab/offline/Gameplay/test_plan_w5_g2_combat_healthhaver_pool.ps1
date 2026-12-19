@@ -86,7 +86,7 @@ $hitScope
  readonly CombatHitScopeCore combatHitScope=new CombatHitScopeCore();
  $ownership
  $flush
- enum DamageCategory { Unstoppable=4 }
+ enum DamageCategory { Unstoppable=5 }
  const int MaxPeers=3, WorldEnvelopeSize=36;
  const byte mySlot=1, ProtocolRevision=255, MsgEnemyHit=32, MsgEnemyHitAck=33, EnemyHitNativePlayerSword=128,
  EnemyHitInstantSingle=60, EnemyHitDevolver=40, EnemyHitFreeze=44, EnemyHitWolf=48, EnemyHitNativePlayerExplosion=4, EnemyHitNativeBlueGuon=52;

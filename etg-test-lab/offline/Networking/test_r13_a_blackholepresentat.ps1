@@ -181,7 +181,7 @@ public class PlayerController {}
 public class Projectile {public PlayerController Owner;}
 public class PixelCollider {}
 public enum CoreDamageTypes {}
-public enum DamageCategory {Normal,BlackBullet,Unstoppable}
+public enum DamageCategory {Normal,BlackBullet=4,Unstoppable=5}
 public class HealthHaver {
     public bool IsDead; public float hp=100; public int calls; public AIActor aiActor;
     public string overrideDeathAnimation;

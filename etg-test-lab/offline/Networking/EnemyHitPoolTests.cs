@@ -28,7 +28,7 @@ public sealed class EnemyHitPoolTests
     const int MaxPeers = 3, WorldEnvelopeSize = WireProtocol.EnvelopeSize, PacketSize = 24;
     const byte ProtocolRevision = WireProtocol.Revision, EnemyHitNativePlayerSword = 128,
         EnemyHitInstantSingle = 60, EnemyHitBlackHoleNova = 56, EnemyHitNativeBlueGuon = 52;
-    enum DamageCategory { Normal, BlackBullet, Unstoppable = 4 }
+    enum DamageCategory { Normal, BlackBullet = 4, Unstoppable = 5 }
     enum CoreDamageTypes { None }
     enum SendResult { Sent, WouldBlock, NotConnected, BufferConsumed, Dropped, Failed }
     public struct PeerHandle {

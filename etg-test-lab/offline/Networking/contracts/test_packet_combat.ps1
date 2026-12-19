@@ -70,7 +70,7 @@ function Get-CombatProjection($Index, [bool]$Legacy) {
         '}'
         'namespace After {'
     }
-    'enum DamageCategory { Unstoppable = 4 }'
+    'enum DamageCategory { Unstoppable = 5 }'
     $types = @'
 WireProtocol PacketSlice ShotRecordLayout EnvelopeCodec WireEnvelope ProjectileWire
 StateFrameCoalesceWire ChannelId DeliveryKind TransportLane TransportPolicySource TransportOpcodePolicy EtgMultiplayerTransportPolicy
@@ -419,7 +419,8 @@ $code += @'
         Compare(Batch(Edit(hit, 0, 0)), false, 4);
         Compare(Batch(Edit(hit, 5, 2)), false, 4);
         Compare(Batch(Edit(hit, 12, 0)), false, 4);
-        Compare(Batch(Edit(hit, 7, 5)), false, 4);
+        Compare(Batch(Edit(hit, 7, 5)), true, 6);
+        Compare(Batch(Edit(hit, 7, 6)), false, 4);
         Compare(Batch(hit, Edit(hit, 0, 0)), false, 4);
         Compare(Batch(hit, Edit(hit, 4, 0x39)), false, 4);
         Compare(Batch(hit, Edit(hit, 5, 2)), false, 4);

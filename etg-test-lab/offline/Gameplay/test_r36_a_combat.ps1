@@ -202,7 +202,7 @@ public sealed class EtgMultiplayerPlugin {
     }
     class GameActorHealthEffect: GameActorEffect {}
     class GameActorFireEffect: GameActorHealthEffect {}
-    enum DamageCategory {Normal,BlackBullet,Unstoppable=4}
+    enum DamageCategory {Normal,BlackBullet=4,Unstoppable=5}
     enum CoreDamageTypes {None}
     public struct Vector2 {public float x,y; public static Vector2 zero; public Vector2(float a,float b){x=a;y=b;}}
     struct Vector3 {public float x,y,z;public static Vector3 zero;}

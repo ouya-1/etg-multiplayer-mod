@@ -279,12 +279,15 @@ public static class PacketRangeValidation2096Tests
             hits[8 + 33 * index] = 32;
             hit.CopyTo(hits, 9 + 33 * index);
         }
-        Check(whole(hits) && ranged(Embed(hits), Start, hits.Length), "complete hit records without a game session");
+        const int secondRecord = 9 + 32 + 1;
+        hits[secondRecord + 7] = 5;
+        Check(whole(hits) && ranged(Embed(hits), Start, hits.Length), "Unstoppable is legal in a later hit");
+        Check(!whole(Changed(hits, secondRecord + 7, 6)), "damage category above Unstoppable");
         byte[] hitEnvelope = wrap(hits);
         Check(!pure(hitEnvelope), "hit batch is deferred to preparation");
         byte[] backing = Embed(hitEnvelope);
         byte[] ownedHits = (byte[])Prepare(prepare, backing, hitEnvelope.Length, slices, true)[5];
-        backing[Start + EnvelopeSize + 42] = 0;
+        backing[Start + EnvelopeSize + secondRecord] = 0;
         Check(ownedHits != null && whole(ownedHits), "prepared hits survive changes to the borrowed frame");
         Prepare(prepare, backing, hitEnvelope.Length, slices, false);
         byte[] hitAck = Packet(0x3A, 22, revision);
