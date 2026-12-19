@@ -415,6 +415,34 @@ __TICK__
 __BIND__
     }
 '@
+# Keep B09's actual header and dispatcher. Replace only the two excluded-domain
+# stubs with selected current production arms and their real namespace bridge.
+function Get-R22VisualPacketProjection($Index) {
+    $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+    $pieces = Get-B09PacketProjection $Index @{}
+    $combat = Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.CombatPacketRules' -Kind Method -Name TryValidate -ParameterTypes 'System.Byte[]','System.Int32','System.Int32','System.Byte','System.Boolean','System.Boolean','System.Boolean' -RefKinds None,None,None,None,None,None,Out
+    $world = Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.WorldPacketShapePolicy' -Kind Method -Name TryValidate -ParameterTypes 'System.Byte[]','System.Int32','System.Int32','System.Byte',"$plugin.PacketEntry",'System.Boolean' -RefKinds None,None,None,None,None,Out
+    $visual = @(Get-PacketOuterCases $Index $combat | Where-Object { $_.Name -ceq 'CompatPersistentVisualWire.Message' -and $_.Opcode -eq 0x3E })
+    $ready = @(Get-PacketOuterCases $Index $world | Where-Object { $_.Name -ceq 'Port.MsgFloorReady' -and $_.Opcode -eq 0x0C })
+    if ($visual.Count -ne 1 -or $ready.Count -ne 1) { throw 'Expected exact production visual and floor-ready arms' }
+    $oldCombat = "private static class CombatPacketRules { internal static bool TryValidate$($combat.Node.ParameterList){valid=false;return false;} }"
+    $oldWorld = 'private static class PacketWorld { internal static bool TryValidate(byte[] data,int offset,int length,byte opcode,PacketEntry entry,out bool valid){valid=false;return false;} }'
+    foreach ($stub in $oldCombat,$oldWorld) {
+        if ([regex]::Matches($pieces,[regex]::Escape($stub)).Count -ne 1) { throw 'Expected one B09 excluded-domain stub' }
+    }
+    $visualNode = Select-B09Cases $combat @($visual[0].Name)
+    $readyNode = Select-B09Cases $world @($ready[0].Name)
+    $worldBridge = (Get-TestMember -Index $Index -Id "T:$plugin.PacketWorld").Source
+    $access = (Get-TestMember -Index $Index -Id "T:$plugin.WorldPacketAccess").Node
+    $port = foreach ($name in 'MsgFloorReady','PacketSize') {
+        $field = @($access.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+        if ($field.Count -ne 1) { throw "Expected one real WorldPacketAccess.$name" }
+        $field[0].ToString()
+    }
+    $slice = (Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.PacketInput' -Kind Method -Name Slice).Source
+    $pieces.Replace($oldCombat,"private static class CombatPacketRules { $visualNode }").
+        Replace($oldWorld,"$worldBridge private static class WorldPacketShapePolicy { private static class Port { $($port -join [char]10) } $readyNode } private static class PacketInput { $slice }")
+}
 function Visual($ns,$rev) {
     $v = Source CompatPersistentVisual $rev
     $u = Source CompatPersistentVisualUnity $rev
@@ -459,7 +487,7 @@ function Visual($ns,$rev) {
         $impl += (Slice $low 'private static bool TryValidateLowWorldRange(' 'case ProjectileDescriptorWire.MsgEnemyTerminalDefinition:') +
             (Slice $low 'case MsgCompatPersistentVisual:' 'case CompatWorldPointVfxWire.Message:') + 'default:valid=false;return false;}}'
     } else {
-        $impl += Get-B09PacketProjection $index @{ B05='MsgFloorReady'; B03='MsgCompatPersistentVisual' }
+        $impl += Get-R22VisualPacketProjection $index
     }
     $impl + '}}' + [char]10 + $v.Substring($v.IndexOf('namespace EtgMultiplayer')).Replace('namespace EtgMultiplayer',"namespace $ns") + [char]10
 }
@@ -789,22 +817,65 @@ if (!$Baseline) {
         'IEnumerator lastScheduled; void StartCoroutine(IEnumerator task){lastScheduled=task;task.MoveNext();}').
         Replace('p.gunSoulWorldRecoveryRoutine','p.lastScheduled').Replace('p.gunSoulWorldHistoryApplied','p.GunSoulWorldRecoveryRevision').
         Replace('gunSoulWorldRecovering=CheckpointLocalBlocked=true;','gunSoulWorldProgress.BeginClientRecovery(IsClient);CheckpointLocalBlocked=true;')
-    # The drill fixture drives receive and tick only. Keep their production recovery owner and
-    # the standalone progress type; exclude unrelated live-resume and teardown operations.
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($gun)
-    $owner = @($tree.GetRoot().DescendantNodes() | Where-Object { $_.GetType().Name -ceq 'ClassDeclarationSyntax' -and $_.Identifier.ValueText -ceq 'GunSoulWorldRecoveryState' })
-    if ($owner.Count -ne 1) { throw 'GunSoulWorldRecoveryState projection' }
-    $skip = 'ResumePendingLive','CompleteRecovery','ClearRecovery'
-    $kept = @($owner[0].Members | Where-Object { $_.Identifier.ValueText -cnotin $skip } | ForEach-Object { $_.ToString() })
-    if ($kept.Count -ne $owner[0].Members.Count - $skip.Count) { throw 'unexpected recovery member set' }
-    $body = 'private sealed class GunSoulWorldRecoveryState {' + ($kept -join [char]10) + '}'
-    $gun = $gun.Replace($owner[0].ToString(),$body.Replace('EtgMultiplayerPlugin plugin','Client plugin'))
-    $reset = Source GunSoulResetOwnershipCore
-    $code = $code.Replace('uint ack,gunSoulCompletedSequence;', 'uint ack; uint gunSoulCompletedSequence {get{return gunSoulResetOwnership.gunSoulCompletedSequence;}}').
-        Replace('GunSoulResetPlan gunSoulReset;', 'GunSoulResetPlan gunSoulReset {get{return gunSoulResetOwnership.gunSoulReset;}}').
-        Replace('Client() {','Client() {gunSoulResetOwnership=new ResetOwner(this);')
-    $code += 'readonly ResetOwner gunSoulResetOwnership; class ResetOwner { internal GunSoulResetPlan gunSoulReset; internal uint gunSoulCompletedSequence; readonly Client owner; internal ResetOwner(Client owner){this.owner=owner;} void GunSoulResetRooms(object ignored){owner.GunSoulResetRooms(ignored);}'
-    $code += (Slice $reset 'internal IEnumerator ReplayGunSoulWorldHistory(' 'internal static bool GunSoulRoomShouldReset(').Replace('EtgMultiplayerPlugin plugin','Client plugin') + '}'
+    # Only the real receive/request/replay and readiness path is in this fixture.
+    # Preserve its owner, narrowed port, and adjunct methods from their live units.
+    function RecoveryMembers($TypeName, [string[]]$Names, [string[]]$Overloads = @()) {
+        $type = if ($TypeName -ceq 'EtgMultiplayer.EtgMultiplayerPlugin') {
+            $rootNode = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source GunSoulWorld)).GetRoot()
+            $matches = @($rootNode.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+            if ($matches.Count -ne 1) { throw 'Expected one GunSoulWorld plug-in declaration' }
+            $matches[0]
+        } else { (Get-TestMember -Index $index -Id "T:$TypeName").Node }
+        foreach ($name in $Names) {
+            $found = @($type.Members | Where-Object {
+                $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+            })
+            $expected = if ($name -cin $Overloads) { 2 } else { 1 }
+            if ($found.Count -ne $expected) { throw "Expected $expected members $TypeName.$name; found $($found.Count)" }
+            foreach ($m in $found) {
+                $m.ToString().Replace('EtgMultiplayerPlugin plugin','Client plugin').
+                    Replace('EtgMultiplayerPlugin owner','Client owner').Replace('global::EtgMultiplayer.EtgMultiplayerPlugin.', 'Client.').Replace('EtgMultiplayer.EtgMultiplayerPlugin.', 'Client.').Replace('EtgMultiplayerPlugin.', 'Client.')
+            }
+        }
+    }
+    $product = 'EtgMultiplayer.EtgMultiplayerPlugin'
+    $recovery = @(
+        RecoveryMembers $product @('GunSoulWorldObject','GunSoulWorldTransfer','gunSoulWorldState','gunSoulWorldAppliedPlans','gunSoulRecoveryResults',
+            'gunSoulWorldProgress','gunSoulWorldRecovering','gunSoulWorldRecoveryReady','GunSoulWorldRecoveryReady',
+            'GunSoulWorldRecoveryRevision','GunSoulWorldRecoveryTopologyCut','ReceiveGunSoulWorldFrame','GunSoulWorldRoomsReady',
+            'ReplayGunSoulWorldHistory','TickGunSoulWorldRecovery')
+        'private sealed class GunSoulWorldRecoveryState {'
+        RecoveryMembers "$product.GunSoulWorldRecoveryState" @('gunSoulWorldPending','gunSoulWorldEnd','gunSoulWorldRequestAt','progress',
+            'gunSoulWorldPendingLive','gunSoulWorldRecoveryRoutine','HistoryApplied','Recovering','Ready','PersonalSequence',
+            'RestorePersonalSequence','CommitPersonalRevival','RecordAppliedHistory','BeginClientRecovery','FinishReplay',
+            'ReceiveFrame','TickRecovery','StartReplay')
+        '}'
+        'private struct GunSoulWorldRecoveryPort {'
+        RecoveryMembers "$product.GunSoulWorldRecoveryPort" @('owner','GunSoulWorldRecoveryPort','State','PacketMagic','Revision',
+            'End','RequestAt','Pending','CompletedSequence','AppliedTopology','NeedsClientRecovery','Results','PlanApplied','Send',
+            'RoomsReady','StartReplay','StartRoutine')
+        # Native object retirement is outside this topology fixture. Keep its
+        # existing throwing spy so a newly reached retirement cannot pass.
+        'internal void Retire(GunSoulResetWire.Step step) { owner.ApplyGunSoulWorldRetirement(step); }'
+        '}'
+        'private static class GunSoulWorldRecoveryFlow {'
+        RecoveryMembers 'EtgMultiplayer.GunSoulWorldRecoveryFlow' @('GunSoulWorldRecoveryBits','GunSoulWorldRecoveryWrite',
+            'Acknowledgement','ReceiveFrame','RequestHistory','AdvanceReplay','RoomsReady') @('GunSoulWorldRecoveryWrite')
+        '}'
+    )
+    $code += $recovery -join [char]10
+    $service = 'EtgMultiplayer.GunSoulResetOwnershipService'
+    $code = $code.Replace('uint ack,gunSoulCompletedSequence;', 'uint ack; uint gunSoulCompletedSequence {get{return gunSoulResetOwnership.CompletedSequence;}}').
+        Replace('GunSoulResetPlan gunSoulReset;', 'GunSoulResetPlan gunSoulReset {get{return gunSoulResetOwnership.View;}}').
+        Replace('Client() {','Client() {gunSoulResetOwnership=new ResetOwner();')
+    $code += 'private struct GunSoulResetHost {' + ((RecoveryMembers "$product.GunSoulResetHost" @('owner','GunSoulResetHost','World',
+        'MarkPlanApplied','RecordAppliedHistory','FinishReplay')) -join [char]10) + ' internal void ResetNative(RoomHandler room) { owner.GunSoulResetRooms(room); } }'
+    $code += 'readonly ResetOwner gunSoulResetOwnership; class ResetOwner {'
+    # Retain the production iterator and bookkeeping; the room-construction
+    # boundary is the pre-existing fixture witness that checks the indexed room.
+    $code += ((RecoveryMembers $service @('gunSoulCompletedSequence','gunSoulReset','CompletedSequence','View',
+        'ReplayGunSoulWorldHistory')) -join [char]10).Replace('GunSoulResetReadView View','GunSoulResetPlan View').
+        Replace('GunSoulResetRooms(host, null);','host.ResetNative(null);') + '}'
 }
 $code = $code.Replace('__DRILL_REQUEST__',$request)
 $code = $code.Replace('__GATE__',(Slice $reconnect 'uint? topologyCut = GunSoulWorldRecoveryTopologyCut;' 'bool worldReady = floorReady'))
@@ -814,9 +885,11 @@ $code += Slice $drill 'private void HandleDrillRoomEvent(' 'partial void Release
 $code += Member $drill 'private void ClearDrillRooms('
 $code += Member (Source Rooms) 'private static int NetworkRoomKey('
 $code += Slice $floor '[System.Runtime.InteropServices.StructLayout(' 'partial void CheckClientPlayerReadyForFloorLoad('
-$code += Slice $gun '[System.Runtime.InteropServices.StructLayout(' 'private bool GunSoulLivePlayerReady('
-$code += Slice $gun 'private void ReceiveGunSoulWorldFrame(' 'private void ApplyGunSoulWorldRetirement('
-$code += Slice $gun 'private IEnumerator ReplayGunSoulWorldHistory(' 'private void TickGunSoulOnlineRecovery('
+if ($Baseline) {
+    $code += Slice $gun '[System.Runtime.InteropServices.StructLayout(' 'private bool GunSoulLivePlayerReady('
+    $code += Slice $gun 'private void ReceiveGunSoulWorldFrame(' 'private void ApplyGunSoulWorldRetirement('
+    $code += Slice $gun 'private IEnumerator ReplayGunSoulWorldHistory(' 'private void TickGunSoulOnlineRecovery('
+}
 $code += '}}' + [char]10 + (Slice (Source GunSoulResetWire) 'namespace EtgMultiplayer' '// Overlay each scalar') + '}}'
 . (Join-Path $PSScriptRoot '../Session/test_track_q3_sites.ps1') -ProjectionOnly
 $units = @($code,(Source DrillRoomWire),(Source ProjectileWire),(Source PacketSlice))

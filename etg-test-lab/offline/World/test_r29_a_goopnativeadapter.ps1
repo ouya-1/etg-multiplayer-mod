@@ -31,16 +31,31 @@ function Unit($name) {
 }
 function Pick($scope, [string]$names) {
     foreach ($n in ($names.Trim() -split '\s+')) {
-        $items = @($scope.Members | Where-Object { $_.Identifier.ValueText -ceq $n })
+        $items = @($scope.Members | Where-Object { $_.Identifier.ValueText -ceq $n -or $_.Declaration.Variables.Identifier.ValueText -ccontains $n })
         if (!$items.Count) { throw "Missing member $n" }
         foreach ($i in $items) { $i.ToString() }
     }
 }
 $units = @{}
-foreach ($s in 'GoopNativeAdapter','Goop','GoopBaseline','GoopCausality','Projectiles',
-    'ProjectileReflectionLeaseDiscovery','ProjectileReflectionTransport') {
+foreach ($s in 'GoopNativeAdapter','Goop','GoopBaseline','GoopCausality','Projectiles','GoopFriendly','GoopReplayApply',
+    'ProjectileTrapBridge','PlayerChainLightningDamage') {
     $units[$s]=(Unit $s).Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
 }
+# Keep the actual birth commit and its host-mediated lease deferral together.
+$birthRuntime = (Unit ProjectileBirthRuntime).Members | Where-Object { $_.Identifier.ValueText -ceq 'ProjectileBirthGroupFlow' }
+$birthHostOwner = (Unit EnemyProjectileSpeed).Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+$birthHost = @($birthHostOwner.Members | Where-Object { $_.Identifier.ValueText -ceq 'ProjectileBirthHost' })
+if (@($birthRuntime).Count -ne 1 -or $birthHost.Count -ne 1) { throw 'Missing birth runtime/port owner' }
+$birthFlow = @(Pick $birthRuntime 'CommitBirthGroupMembers CommitBirthGroupBatch CommitPreparedGroupMember PrefetchTier0Reflection ReleaseBirthGroupMember BirthGroupTraceRecord RestorePreparedHideColliders RestorePreparedHideRenderers ReturnPreparedHideState AbandonPreparedHideState AbandonPreparedProjectile')
+$birthBody = ($birthFlow -join [Environment]::NewLine).
+    Replace('private static void CommitBirthGroupMembers(', 'internal static void CommitBirthGroupMembers(').
+    Replace('EtgMultiplayerProjectilesState','EtgMultiplayerPlugin').
+    Replace('SpeculativeRigidbody rigidbody','Body rigidbody').Replace('BirthHost','ProjectileBirthHost')
+$birthPort = @(
+    ($birthHost[0].Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ceq 'owner' }).ToString()
+    Pick $birthHost[0] 'ProjectileBirthHost State ExtrapolationLimit TraceEnabled Frame Now UnpausedDelta NowMs CommitWithLeaseDeferral InitialVelocity IgnoreCollisionLayers ApplyVisual StartPresentation RecordSpawn QueueTier0 StopPresentation RestoreRange RestoreReused RecycleOrDestroy ReturnState'
+) -join [Environment]::NewLine
+$birthPort = $birthPort.Replace('EtgMultiplayerProjectilesState','EtgMultiplayerPlugin').Replace('UnityEngine.','')
 $plugin = @(
     Pick $units.GoopNativeAdapter @'
 GoopNativeCell GoopNativeLightCell GoopNativeTryReadLight GoopNativeLightToWire GoopNativeToWire QuantizeSeconds
@@ -61,31 +76,120 @@ IsGoopIgniteKind IsGoopTransformKind GoopTransformLifespanSeconds SanitizeGoopFa
 '@
     Pick $units.GoopCausality 'GoopCausalAddPrefix GoopCausalAddWritten GoopCausalRemovePostfix'
     Get-GoopCausalityProjection (Join-Path $root 'src')
-    Pick $units.Projectiles 'CommitBirthGroupMembers CommitBirthGroupBatch CommitPreparedGroupMember PrefetchTier0Reflection BirthGroupNowMs ReleaseBirthGroupMember'
-    Pick $units.ProjectileReflectionTransport @'
+    Pick $units.Projectiles 'PreparedHideState'
+    Pick $units.GoopFriendly 'FriendlyGoopReplayGuardCore'
+    Pick $units.GoopReplayApply 'ShouldObserveGoopPosition TryReadGoopCaptureRefresh'
+    "internal struct ProjectileBirthHost { $birthPort }"
+    "private static class ProjectileBirthGroupFlow { $birthBody }"
+    'private EtgMultiplayerPlugin projectilesState { get { return this; } }'
+    Pick $units.PlayerChainLightningDamage @'
 ReflectionTransportScope ReflectionTransportPeer ReflectionTransportInbound ReflectionTransportTickBudget ReflectionTransportTick
 FlushReflectionTransportBatch TickProjectileReflectionTransport SendReflectionTransportPacket ReflectionTransportDue
 CloseReflectionTransportPeer ReleaseLeaseChannel PeekProjectileReflectionMessage ConsumeProjectileReflectionMessage
+EnsureProjectileReflectionTransport ReflectionTransportPeerCurrent GetReflectionTransportPeer SendReflectionTransportOffer
 '@
-    $units.ProjectileReflectionLeaseDiscovery.Members | Where-Object {
-        $_.Identifier.ValueText -and $_.Identifier.ValueText -cnotin @('ReleaseLeaseLifetime','CaptureLeaseBirth',
-            'InvalidateLeaseBirth','LeaseReplicaMaterialized','LeaseSnapshotChanged','RetireProjectileReflectionLease',
-            'ReadHostProjectileReflectionLease','ApplyProjectileReflectionLeaseReply','HandleProjectileReflectionLeaseLookup')
+    $units.PlayerChainLightningDamage.Members | Where-Object {
+        $_.ExplicitInterfaceSpecifier -and $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'ReflectionTransportFlow.IPort<ReflectionTransportPeer>' -and
+        $_.Identifier.ValueText -cnotin 'CaptureScope','CapturePeer','IdentityCurrent','RetryAndPublish'
     } | ForEach-Object { $_.ToString() }
+    (Pick $units.ProjectileTrapBridge @'
+PendingReflectionLeaseQuery TierZeroProjectileLeaseFlushCore ReflectionLeases
+LeaseDiscoveryClient LeaseDiscoveryLifetime LeaseRemoteProjectiles TryGetLeaseProjectileId LeasePeerCurrent IsManualLeasePeer LeaseQueriesFor
+ReadLeaseObjectIdentity TryEnqueueImmediateTier0LeaseQuery ReflectionLeaseObjectCurrent ReleaseLeaseChannel TryGetProjectileReflectionLease NoteProjectileReflectionLeaseDemand
+'@) | ForEach-Object { $_.Replace('EtgMultiplayer.ReflectionLeaseDiscoveryFlow','ReflectionLeaseDiscoveryFlow').Replace('UnityEngine.','') }
+    $lease = @((Unit ProjectileReflectionLeaseDiscovery).Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ReflectionLeaseDiscoveryFlow' })
+    if ($lease.Count -ne 1) { throw 'Missing or ambiguous reflection discovery owner' }
+    'internal sealed partial class ReflectionLeaseDiscoveryFlow {'
+    $lease[0].Members | Where-Object {
+        $_.Identifier.ValueText -cnotin @('ReleaseLeaseLifetime','CaptureLeaseBirth',
+            'InvalidateLeaseBirth','LeaseReplicaMaterialized','LeaseSnapshotChanged','RetireProjectileReflectionLease',
+            'ApplyProjectileReflectionLeaseReply','HandleProjectileReflectionLeaseLookup')
+    } | ForEach-Object { $_.ToString().Replace('ReflectionTransportPeer','ReflectionTransportFlow.PeerState').Replace('UnityEngine.','') }
+    '}'
 )
 # Include fields actually referenced by the selected members, also across partial class files.
 $units['GoopState']=(Unit GoopState).Members[0]
 $units['ProjectilesState']=(Unit ProjectilesState).Members[0]
-$plugin = @($plugin -creplace '\b(goopState|projectilesState)\.','')
+$recovery = @((Unit GoopRecovery).Members | Where-Object { $_.Identifier.ValueText -ceq 'GoopRecoveryFlow' })
+$recoveryPort = @($units.GoopReplayApply.Members | Where-Object { $_.Identifier.ValueText -ceq 'GoopRecoveryPort' })
+if ($recovery.Count -ne 1 -or $recoveryPort.Count -ne 1) { throw 'Expected real GoopRecoveryFlow and GoopRecoveryPort' }
+$recoveryNames=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+foreach ($hit in [regex]::Matches(($plugin -join [char]10),'\bGoopRecoveryFlow\.(\w+)')) { $null=$recoveryNames.Add($hit.Groups[1].Value) }
+$recoveryNodes=[Collections.Generic.HashSet[int]]::new()
+do {
+    $old=$recoveryNodes.Count
+    foreach ($node in $recovery[0].Members) {
+        if ($node.Identifier.ValueText -and $recoveryNames.Contains($node.Identifier.ValueText) -and $recoveryNodes.Add($node.SpanStart)) {
+            foreach ($tok in $node.DescendantTokens()) { $null=$recoveryNames.Add($tok.ValueText) }
+        }
+    }
+} while ($recoveryNodes.Count -ne $old)
+if (!$recoveryNodes.Count) { throw 'No live GoopRecoveryFlow use' }
+$recoveryText = ($recovery[0].Members.Where({$recoveryNodes.Contains($_.SpanStart)}).ForEach({$_.ToString()})) -join [char]10
+$portCalls = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+foreach ($hit in [regex]::Matches($recoveryText,'\b(?:Port|port)\.(\w+)')) { $null=$portCalls.Add($hit.Groups[1].Value) }
+$portText = @($recoveryPort[0].Members | Where-Object {
+    ($_.Identifier.ValueText -and ($_.Identifier.ValueText -ceq 'GoopRecoveryPort' -or $portCalls.Contains($_.Identifier.ValueText))) -or
+    ($_.Declaration -and ($_.Declaration.Type.ToString() -ceq 'EtgMultiplayerPlugin' -or
+        @($_.Declaration.Variables | Where-Object {$portCalls.Contains($_.Identifier.ValueText)}).Count))
+} | ForEach-Object {$_.ToString()}) -join [char]10
+$plugin += "private struct GoopRecoveryPort { $($portText.Replace('EtgMultiplayerGoopState','EtgMultiplayerPlugin')) }"
+$plugin += "private static class GoopRecoveryFlow { $($recoveryText.Replace('EtgMultiplayerGoopState','EtgMultiplayerPlugin').Replace('Port port','GoopRecoveryPort port').Replace('Port.','GoopRecoveryPort.')) }"
+# Flatten only the fixture's state holder reference, not real birth methods' local state variables.
+$plugin = @($plugin -creplace '\bgoopState\.','') + 'private EtgMultiplayerPlugin goopState { get { return this; } }'
+$allGoopOwners = @(Unit GoopState | ForEach-Object Members | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerGoopState'
+})
+if ($allGoopOwners.Count -ne 1) { throw 'Expected one Goop state holder' }
+$liveTokens = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+foreach ($tok in [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens(($plugin -join [char]10))) { $null=$liveTokens.Add($tok.ValueText) }
+$plugin += @($allGoopOwners[0].Members | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax] -and $liveTokens.Contains($_.Identifier.ValueText)
+} | ForEach-Object { $_.ToString() })
+# Bind legacy observations to the real read-only state, not mirrored test fields.
+$plugin += 'private ulong appliedGoopOpPrefix { get { return Capture.AppliedGoopOpPrefix; } }'
+foreach ($item in @(@('GoopCaptureReplayCore','Capture'),@('GoopRepairWatermarkCore','Repair'))) {
+    $type,$access=$item
+    $core = @((Unit $type).Members | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type
+    })
+    if ($core.Count -ne 1) { throw "Expected one declared $type" }
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($hit in [regex]::Matches(($plugin -join [char]10), "\b(?:$access|$type)\.(\w+)")) { $null=$names.Add($hit.Groups[1].Value) }
+    $keep=[Collections.Generic.HashSet[int]]::new()
+    do {
+        $old=$keep.Count
+        foreach ($node in $core[0].Members) {
+            $keys = if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                @($node.Declaration.Variables.Identifier.ValueText)
+            } else { @($node.Identifier.ValueText) }
+            if (@($keys | Where-Object { $_ -and $names.Contains($_) }).Count -and $keep.Add($node.SpanStart)) {
+                foreach ($token in $node.DescendantTokens()) { $null=$names.Add($token.ValueText) }
+            }
+        }
+    } while ($keep.Count -ne $old)
+    if (!$keep.Count) { throw "No real members selected for $type" }
+    $plugin += "private sealed class $type {"
+    $plugin += @($core[0].Members | Where-Object {$keep.Contains($_.SpanStart)} | ForEach-Object { $_.ToString().Replace('UnityEngine.','') })
+    $plugin += '}'
+}
 $plugin += @(Get-V8GoopMembers $byLeaf BaselineRequestCore | ForEach-Object { $_.ToString() })
 $ids = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($tok in [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens(($plugin -join [Environment]::NewLine))) { $null=$ids.Add($tok.ValueText) }
 $null=$ids.Add('GoopCellComparer')
+$null=$ids.Add('RemoteProjectileExtrapolationLimit')
+$projectedFields = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$null = $projectedFields.Add('projectilesState')
+$null = $projectedFields.Add('goopState')
+$null = $projectedFields.Add('birthGroupTrace')
 $fields = foreach ($unit in $units.Values) {
     foreach ($m in $unit.Members) {
         if ($m -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { continue }
         foreach ($v in $m.Declaration.Variables) {
-            if ($ids.Contains($v.Identifier.ValueText)) { ($m.ToString() -creplace '^internal ', 'private '); break }
+            if ($ids.Contains($v.Identifier.ValueText) -and $projectedFields.Add($v.Identifier.ValueText)) {
+                foreach ($fv in $m.Declaration.Variables) { $null = $projectedFields.Add($fv.Identifier.ValueText) }
+                ($m.ToString() -creplace '^internal ', 'private ').Replace('EtgMultiplayer.ReflectionLeaseDiscoveryFlow','ReflectionLeaseDiscoveryFlow').Replace('EtgMultiplayerPlugin.',''); break
+            }
         }
     }
 }
@@ -107,6 +211,12 @@ static class WireProtocol {
     '} static class EnvelopeCodec {'
     Pick ($proto.Members | Where-Object { $_.Identifier.ValueText -ceq 'EnvelopeCodec' }) 'ReadGuid'
     '}'
+    $transport = @((Unit ProjectileReflectionTransport).Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ReflectionTransportFlow' })
+    if ($transport.Count -ne 1) { throw 'Missing or ambiguous reflection transport owner' }
+    'internal static class ReflectionTransportFlow {'
+    $transport[0].Members | Where-Object { $_.Identifier.ValueText -cne 'Arbitrate' } | ForEach-Object { $_.ToString() }
+    '}'
+    Pick (Unit ProjectileMotion) 'ProjectileMotionHistory'
     Pick (Unit ProjectileReflectionHandoff) 'ProjectileReflectionParticipant ProjectileReflectionLease ProjectileReflectionRequest ProjectileReflectionGrant'
     foreach ($s in 'GoopWire','GoopReplayTimingRules','BirthGroupPolicy','ProjectileReflectionDelivery','ProjectileReflectionTransportWire',
         'ProjectileReflectionMessages','ProjectileReflectionObservation','ProjectileReflectionState','ProjectileReflectionReplicaState') {
@@ -117,7 +227,7 @@ static class Time { public static int frameCount; public static float unscaledTi
 static class BraveTime { public static float ScaledTimeSinceStartup, DeltaTime=.02f; }
 class GameManager { public static GameManager Instance=new GameManager(); public bool IsLoadingLevel; }
 public struct Vector2 { public float x,y; public Vector2(float a,float b){x=a;y=b;} }
-struct Vector3 { public Vector3(float x,float y,float z){} }
+public struct Vector3 { public Vector3(float x,float y,float z){} }
 public struct IntVector2 : IEquatable<IntVector2> {
     public int x,y;
     public IntVector2(int a,int b){x=a;y=b;}
@@ -191,14 +301,14 @@ public class DeadlyDeadlyGoopManager {
     public void IgniteGoopLine(Vector2 p,Vector2 q,float r){throw new NotSupportedException();}
     public void ElectrifyGoopLine(Vector2 p,Vector2 q,float r){throw new NotSupportedException();}
 }
-public partial class EtgMultiplayerPlugin {
+public partial class EtgMultiplayerPlugin : ReflectionTransportFlow.IPort<EtgMultiplayerPlugin.ReflectionTransportPeer> {
 '@
     $fields
     $plugin
 @'
     static EtgMultiplayerPlugin Instance;
     bool hosting,sessionStarted=true,IsClient=true,goopApplyingFriendly;
-    int sessionEpoch=1;
+    uint sessionEpoch=1;
     struct GoopTransformWrite {public struct Owners {}}
     void ResetGoopFloods(){}
     void LogBoth(string msg){throw new Exception(msg);}
@@ -218,15 +328,18 @@ public partial class EtgMultiplayerPlugin {
     bool ShouldThrottleGoopCellRefresh(DeadlyDeadlyGoopManager m,IntVector2 cell){throw new NotSupportedException();}
     void NoteGoopUnjournaledMutation(DeadlyDeadlyGoopManager m){throw new NotSupportedException();}
 
-    class Transform {public Vector3 position;}
-    class Body {public Vector2 Velocity;public bool CollideWithTileMap;public void Reinitialize(){}}
-    class Projectile {
+    internal class Transform {public Vector3 position;}
+    internal class Body {public Vector2 Velocity;public bool CollideWithTileMap,enabled;public void Reinitialize(){}}
+    internal class Projectile {
         public bool IsReflectedBySword=true,enabled,collidesWithPlayer;
+        public object gameObject;
+        public Action<Projectile> OnDestruction;
+        public void OnDespawned(){throw new NotSupportedException("native despawn");}
         public Transform transform=new Transform();
         public Body specRigidbody=new Body();
         public void UpdateCollisionMask(){}
     }
-    class NetworkProjectile {
+    internal class NetworkProjectile {
         public uint id,birthGroupKey;
         public Projectile projectile=new Projectile(),reflectionLeaseProjectile;
         public ProjectileReflectionMessageDelivery reflectionLeaseChannel;
@@ -241,49 +354,63 @@ public partial class EtgMultiplayerPlugin {
         public ProjectileMotionHistory motion;
         public Clock clock;
     }
-    struct ProjectileMotionHistory { public const float Delay=.1f;public int Count;public float NewestTime; }
-    struct Clock {
+    internal struct Clock {
         public bool Seeded;
         public void Align(float time){}
         public void Advance(float t,float delta,int frame){}
         public void SampleTarget(ref ProjectileMotionHistory motion,float limit,float a,float b,out float x,out float y,out float z){x=y=z=0;}
     }
-    class PreparedHideState {public bool projectileEnabled;}
-    static class BirthGroupTraceRow {public const byte StageCommit=2;}
+    internal class Collider {public bool enabled;}
+    internal class Renderer {public bool enabled;}
+    internal class Rigidbody2D {public bool simulated;}
+    internal class ArcProjectile : Projectile {}
+    static class Object {public static void Destroy(object go){throw new NotSupportedException("native destroy");}}
+
     static class ProjectileReflectionAgunimNative {public static bool IsReflectable(Projectile p){return p.IsReflectedBySword;}}
     static class CollisionLayer {public const int HighObstacle=1,LowObstacle=2,EnemyCollider=4,EnemyHitBox=8,PlayerHitBox=16;}
     static class CollisionMask {public static int LayerToMask(int a,int b=0,int c=0,int d=0){return a|b|c|d;}}
     const bool birthGroupOff=false;
+    const bool birthGroupTrace=false;
     int manualPeer=7;
     object projectileReflectionLifetime=new object();
     class Peer {}
     partial void MarkLeaseTopologyDirty(uint id,Projectile projectile);
     bool NativeReflectionQuarantined(Projectile p){return false;}
-    void AbandonPreparedProjectile(NetworkProjectile s,bool destroyed){preparedProjectiles.Remove(s.id);preparedProjectileIds.Remove(s.projectile);}
-    void RestorePreparedHideColliders(PreparedHideState h){}
-    void RestorePreparedHideRenderers(PreparedHideState h){}
-    void ReturnPreparedHideState(PreparedHideState h){}
+    // The group is seeded with complete managed members. No abort of a native object is a successful fixture action.
+    void RetireMeduziArc(uint id,Projectile p){throw new NotSupportedException("native retire");}
+    void StopRemoteProjectilePresentation(Projectile p,bool retire,int slot,bool native){throw new NotSupportedException("native stop");}
+    void RestoreProjectileRange(Projectile p){throw new NotSupportedException("native range");}
+    void RestoreReusedComponentState(Projectile p){throw new NotSupportedException("native reuse");}
+    bool TryReturnProjectileToPool(Projectile p){throw new NotSupportedException("native return");}
+    void ReturnClientNetworkProjectile(NetworkProjectile p){throw new NotSupportedException("native state return");}
     void ApplyProjectileVisual(NetworkProjectile s){}
     void AddTrackedCollisionLayerIgnoreOverride(Projectile p,int mask){}
-    Vector2 InitialRemoteProjectileVelocity(NetworkProjectile s,Vector3 pos){return s.velocity;}
+    static Vector2 InitialRemoteProjectileVelocity(NetworkProjectile s,Vector3 pos){return s.velocity;}
     void PerfDangerSpawn(double ms){}
     void PerfRemoteProjectileSpawn(){}
     void BirthGroupTraceRecord(byte a,uint id,uint key,int b,int c,int d){}
     void StartRemoteProjectilePresentation(Projectile p){}
     void RememberClientReflectionProjection(Projectile p,uint id){}
     bool IsFinite(float x){return !float.IsNaN(x)&&!float.IsInfinity(x);}
-    bool ReflectionTransportScopeCurrent(ReflectionTransportScope s){return true;}
-    bool EnsureProjectileReflectionTransport(){return true;}
-    bool ReflectionTransportPeerCurrent(ReflectionTransportPeer p){
-        ReflectionTransportPeer live;
-        return !p.closed && reflectionTransportPeers.TryGetValue(p.handle,out live) && ReferenceEquals(live,p);
+    // The test seeds peers, not the game admission/native identity machinery.
+    uint currentEnvelopeBinding;
+    bool ReflectionTransportScopeCurrent(ReflectionTransportScope s){return s!=null && ReferenceEquals(s.lifetime,projectileReflectionLifetime);}
+    ReflectionTransportFlow.ScopeState ReflectionTransportFlow.IPort<ReflectionTransportPeer>.CaptureScope(){
+        return new ReflectionTransportScope {lifetime=projectileReflectionLifetime,client=IsClient,epoch=(uint)sessionEpoch};
     }
-    ReflectionTransportPeer GetReflectionTransportPeer(int h){return reflectionTransportPeers[h];}
+    ReflectionTransportPeer ReflectionTransportFlow.IPort<ReflectionTransportPeer>.CapturePeer(int h){return null;}
+    bool ReflectionTransportFlow.IPort<ReflectionTransportPeer>.IdentityCurrent(ReflectionTransportPeer p){
+        ReflectionTransportPeer live;
+        return reflectionTransportPeers.TryGetValue(p.handle,out live) && ReferenceEquals(live,p);
+    }
+    void ReflectionTransportFlow.IPort<ReflectionTransportPeer>.RetryAndPublish(ReflectionTransportPeer p,float now,ProjectileReflectionMessageDelivery c){
+        ReflectionLeases.QueueProjectileReflectionLeaseQueries(this,p,now);
+    }
     void ApplyPendingProjectileReflectionSnapshots(ReflectionTransportPeer p){}
     bool HandleProjectileReflectionSnapshot(ReflectionTransportPeer p,ProjectileReflectionReplicaState s){throw new NotSupportedException();}
     bool HandleInboundProjectileReflection(ReflectionTransportPeer p,ProjectileReflectionMessage m){throw new NotSupportedException();}
     void PublishProjectileReflectionSnapshots(ProjectileReflectionMessageDelivery d,Dictionary<uint,ulong> seen){}
-    void SendReflectionTransportOffer(ReflectionTransportPeer p){throw new NotSupportedException();}
+
     enum SendResult {Sent,WouldBlock}
     static int checks,failures;
     const int N=6000;
@@ -418,7 +545,8 @@ public partial class EtgMultiplayerPlugin {
         return new ProjectileReflectionDeliveryRoute(Guid.NewGuid(),Guid.NewGuid(),host.Incarnation,1,Guid.NewGuid(),local,host);
     }
     ReflectionTransportPeer PreparePeer(int handle){
-        var p=new ReflectionTransportPeer{handle=handle,ready=true,lastHello=Time.unscaledTime,
+        if(!EnsureProjectileReflectionTransport()) throw new Exception("fixture scope");
+        var p=new ReflectionTransportPeer{scope=reflectionTransportScope,handle=handle,ready=true,lastHello=Time.unscaledTime,
             delivery=new ProjectileReflectionMessageDelivery(Route())};
         reflectionTransportPeers.Add(handle,p);
         return p;
@@ -459,7 +587,7 @@ public partial class EtgMultiplayerPlugin {
         }
         birthGroupLedger.NoteSeal(key,count,Time.unscaledTime);
         expectCommitted+=count;
-        CommitBirthGroupMembers(key,Time.unscaledTime,false,ref committed);
+        ProjectileBirthGroupFlow.CommitBirthGroupMembers(new ProjectileBirthHost(this),key,Time.unscaledTime,false,ref committed);
         Check(committed==count && preparedProjectiles.Count==0 && birthGroupLedger.GroupPreparedOutstanding(key)==0,
             "group ledger complete");
     }
@@ -555,7 +683,8 @@ public partial class EtgMultiplayerPlugin {
         catch(Exception e){Console.WriteLine("FAIL "+e);return 1;}
     }
     static int Run(){
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
+        // Retain strict equality with the explicitly upgraded compatibility of this baseline.
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410,"protocol");
         var sim=new EtgMultiplayerPlugin();
         sim.Terrain();sim.Freeze();
         long cells=Measure(sim.WarmCell);
@@ -564,8 +693,8 @@ public partial class EtgMultiplayerPlugin {
         long blocked=new EtgMultiplayerPlugin().Blocked();
         new EtgMultiplayerPlugin().Budget();
         Check(cells==0 && replay==0 && blocked==0,"warm bytes");
-        Console.WriteLine("R29A checks={0} failures={1} iterations={2} cellBytes={3} replayBytes={4} blockedBytes={5} allocatedBytes={6} wire=255 compat=403 native=false",
-            checks,failures,N,cells,replay,blocked,cells+replay+blocked);
+        Console.WriteLine("R29A checks={0} failures={1} iterations={2} cellBytes={3} replayBytes={4} blockedBytes={5} allocatedBytes={6} wire={7} compat={8} native=false",
+            checks,failures,N,cells,replay,blocked,cells+replay+blocked,WireProtocol.Revision,WireProtocol.CompatibilityRevision);
         return failures==0?0:1;
     }
 }
