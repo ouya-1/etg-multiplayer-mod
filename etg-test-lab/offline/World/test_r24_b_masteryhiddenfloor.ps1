@@ -85,7 +85,7 @@ Require Floors 'networkRestartLockedPlayer = gm.PrimaryPlayer;'
 Require Floors 'if (newSession) RefreshBossFlagProgressRun();'
 $units = 'Protocol','ReliableStream','PacketSlice','ProjectileWire','CompatCatalogHello','TeamEntryWire',
     'PoseBufferSlot','DifficultyRules','DoorLockWire','SharedKeysCore','IdentityRosterCore',
-    'CoordinatedRestartFlagsCore','EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','WireSessionAdmissionIdentityCore','RosterAnnouncementLedgerCore' |
+    'CoordinatedRestartFlagsCore','EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','WireSessionAdmissionIdentityCore','RosterAnnouncementLedgerCore','TransportPolicy' |
     ForEach-Object { Unit $_ }
 $flags = [regex]::Matches((Source BossFlagProgress),'\bGungeonFlags\.(\w+)') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
@@ -94,17 +94,23 @@ $code = @(
 using System;
 using System.Collections.Generic;
 using System.Net;
+using System.Text;
 using System.Runtime.InteropServices;
 using UnityEngine;
 namespace UnityEngine {
     public class Coroutine {}
-    public static class Time {public static float unscaledTime;}
+    public static class Time {public static float unscaledTime;public static float realtimeSinceStartup {get{return unscaledTime;}}}
     public struct Vector3 {public float x,y,z; public static Vector3 zero;}
 }
 namespace EtgMultiplayer {
 '@
     Member Transport 'public struct PeerHandle' 4
     Member Transport 'public enum SendResult' 4
+    Member Transport 'public enum ChannelId' 4
+    Member Transport 'public enum DeliveryKind' 4
+    Member Transport 'public struct TransportSendPolicy' 4
+    Member Transport 'internal struct SteamSocketSend' 4
+    Member Transport 'internal interface IPeerCongestionProbe' 4
     Member ProjectileDescriptor 'public static class ContentManifest' 4
     'public enum GungeonFlags {' + ($flags -join ',') + '}'
     'static class MasteryHiddenFloorRules {'
@@ -155,7 +161,7 @@ namespace EtgMultiplayer {
         public struct CoalescedSubPacket {}
         public static bool TryUnpackSlices(byte[] d,int i,int n,CoalescedSubPacket[] s,out int count){throw new Exception();}
     }
-    public partial class EtgMultiplayerPlugin {
+    public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
         static EtgMultiplayerPlugin Instance;
         static readonly Guid wire=Guid.NewGuid();
         const int MaxPeers=3,PeerTimeout=8,PacketSize=24,H=WireProtocol.EnvelopeSize;
@@ -169,18 +175,22 @@ namespace EtgMultiplayer {
         bool hosting=true,IsClient,sessionStarted=true;
         readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore();
         bool hasRosterRevision {get{return rosterAnnouncements.HasReceivedRoster;}}
-        EtgMultiplayerPlugin(){rosterAnnouncements.AcceptRoster();}
+        EtgMultiplayerPlugin(){rosterAnnouncements.AcceptRoster();wireAdmission.BeginHost(wire);}
         int hostFloorCounter=1,myFloor=1;
         byte mySlot;
         uint sessionEpoch=51,lastRosterEpoch=51,localOriginBinding=4000;
-        Guid wireSessionId=wire,participantId=Guid.NewGuid(),admissionAttemptId=Guid.NewGuid(),connectionProcessId=Guid.NewGuid();
+        Guid participantId=Guid.NewGuid(),admissionAttemptId=Guid.NewGuid(),connectionProcessId=Guid.NewGuid();
+        Guid wireSessionId {get{return wireAdmission.WireSessionId;}set{if(value==Guid.Empty)wireAdmission.Leave();else wireAdmission.AcceptClient(value);}}
+        Guid localIncarnationId; uint connectionNonce; long wireSessionHolders; int boundPort;
+        readonly OriginBindingTable originBindings=new OriginBindingTable();
         PeerHandle manualPeer=new PeerHandle{id=4};
-        class Peer {
+        internal class Peer {
             public PeerHandle handle=new PeerHandle{id=1};
             public int assignedSlot=1;
             public uint originBinding=4001;
-            public Guid participantId=Guid.NewGuid();
-            public float lastRx;
+            public Guid participantId=Guid.NewGuid(),incarnationId;
+            public float lastRx,lastTxAt;
+            public uint datagramsSentTo;
             public bool hasIdentity=true,contentVerified=true,transportRecoveryPending,recoveryRequired,hostResumeRequired;
             public bool checkpointDeflate,playerShotShell,stablePoof;
             public byte charIdentity=(byte)PlayableCharacters.Robot;
@@ -213,18 +223,17 @@ namespace EtgMultiplayer {
             sessionEpoch=h.sessionEpoch;currentFloorDescriptor=new Floor{epoch=sessionEpoch,restart=restart};
             RefreshBossFlagProgressRun();
         }
-        class PickupLayout {public ulong CatalogStamp=0x12345678UL,LayoutStamp=0x490253UL;}
-        readonly PickupLayout pickupWireMap=new PickupLayout();
-        int admitted,contentManifestDeferred,contentManifestMatches;
+        internal class PickupLayout {public ulong CatalogStamp=0x12345678UL,LayoutStamp=0x490253UL;}
+        PickupLayout pickupWireMap=new PickupLayout();
+        uint contentFingerprint=0x1234u;
+        readonly ParticipantIdentityFlow.IdentityTailState identityTailState=new ParticipantIdentityFlow.IdentityTailState{contentFingerprintReady=true};
+        void ClearSlotVitalsEquipment(int slot){throw new NotSupportedException("scene equipment reset outside this pre-bound admission slice");}
+        int admitted;
+        long contentManifestDeferred,contentManifestMatches;
         bool contentGateReadyLogged,teamEntryCommitted;
         static class Foyer { public static bool DoMainMenu=true; }
-        uint LocalContentFingerprint(){return 0x1234u;}
-        uint BindPeerOrigin(Peer p){return p.originBinding;}
-        void NoteContentDeferral(string s){}
-        void EnsureWireSession(){}
         void RetireBigShotgunRequests(){}
         void ClearPendingGoopBaselineRefusal(){}
-        struct TransportSendPolicy {}
         class Sink {
             public int calls;
             public byte[] packet;
@@ -235,8 +244,12 @@ namespace EtgMultiplayer {
         }
         readonly Sink activeTransport=new Sink();
         byte[] Sent {get {return activeTransport.packet;}}
-        SendResult? RejectSendTo(byte[] d,PeerHandle h,out TransportSendPolicy p){p=new TransportSendPolicy();return null;}
-        SendResult CompleteSendTo(byte[] d,PeerHandle h,TransportSendPolicy p,SendResult result){return result;}
+        bool localSessionLeftNatively;
+        long nativeLeaveSendsBlocked,packetsOut;
+        void NotePeerTrace(Peer p,byte opcode,byte channel,bool send){}
+        void ProfileSend(int count){}
+        // These are boundary effects outside E9/EA; an unexpected failure path must not count as a send.
+        void SendCoalesceFlow.IPort.RecordStateBackpressure(){throw new InvalidOperationException("unexpected state backpressure");}
         bool TryCoalesceWorldSend(byte[] d,PeerHandle h){return false;}
         void SendWrappedPoseForOrigin(byte[] d,ushort floor,uint id,PeerHandle h){throw new Exception();}
         enum FloorPacketTraceGate {Epoch,Wire,Floor,PoseRoute,Source,Dispatch}
@@ -284,9 +297,24 @@ namespace EtgMultiplayer {
     # Keep each prefix intact, including the prior guards and return statements.
     Part World 'private void DispatchClientWorldPacket(' 'if (hitReceiveDepth >= MaxHitAckDepth'
     'throw new Exception("E9 reached hit ACK");}'
-    Part ModProtocolIngress 'private void HandleWorldPacket(' 'if (TryDownProjectilesAndEconomy('
+    # Project the live ProtocolIngressRoutes prefix, adapting only its port calls
+    # to this fixture's established counters and unrelated-handler failure sinks.
+    $ingress = (Get-TestMember -Index $index -Id ('T:EtgMultiplayer.ProtocolIngressRoutes')).Node
+    $ingressHost = Source NativeEnemyObstacles
+    foreach ($pin in 'ingressRoutes.HandleWorldPacket(', 'owner.DispatchBossFlagProgress(data);',
+        'owner.hwpChunkEntered++','owner.hwpStatsEntered++') {
+        if (!$ingressHost.Contains($pin)) { throw "Missing protocol ingress port: $pin" }
+    }
+    if (@($ingress.Members | Where-Object { $_.Identifier.ValueText -ceq 'HandleWorldPacket' }).Count -ne 1) { throw 'Expected current ingress owner' }
+    (Part ModProtocolIngress 'internal void HandleWorldPacket(Port port, ' 'if (TryDownProjectilesAndEconomy(').
+        Replace('Port port, ', '').Replace('WorldKeys.','').Replace('PlayerKeys.','').Replace('SessionKeys.','').
+        Replace('port.CountChunkEntry();','hwpChunkEntered++;').Replace('port.CountStatsEntry();','hwpStatsEntered++;').
+        Replace('HandleStateCoalescedBatch(port, ', 'HandleStateCoalescedBatch(').
+        Replace('TryDownProgressAndActors(port.ProgressAndActors, ', 'TryDownProgressAndActors(').Replace('port.','')
     'throw new Exception("E9 missed progress dispatch");}'
-    Part ModProtocolIngress 'private bool TryDownProgressAndActors(' 'else if (type == MsgEnemySnap)'
+    (Part ModProtocolIngress 'private static bool TryDownProgressAndActors(' 'else if (type == ActorKeys.MsgEnemySnap)').
+        Replace('private static bool','private bool').Replace('Port.ProgressAndActorsPort port, ', '').
+        Replace('PlayerKeys.','').Replace('port.','')
     'throw new Exception("E9 missed boss flag branch");}'
     Part World 'private void HandleClientWorldPacket(' 'if (connection.recoveryRequired'
     'throw new Exception("ACK reached gameplay dispatch");}'
@@ -298,33 +326,168 @@ namespace EtgMultiplayer {
         'private static bool TryReadWorldPayload(','private static bool TryPrepareWorldEnvelope(',
         'private void DispatchWorldEnvelope(','private bool AdmitWorldEnvelope(',
         'private void DeliverWorldInner(') { Member World $signature }
-    Member PacketValidation 'private static byte[] CopyPacket('
-    Get-B09PacketProjection $index @{ B02='MsgBossFlagProgress','MsgBossFlagProgressAck' } -RangeOnly
+    Member PacketValidation 'internal static byte[] CopyPacket('
+    # B02 is namespace-level now; the two labels and validation call still go through the real bridge.
+    $b02 = Get-PacketDomainValidator $index 'B02'
+    if ($b02.Node.Parent.Identifier.ValueText -cne 'PacketPlayer' -or
+        $b02.Node.Parent.Parent.Name.ToString() -cne 'EtgMultiplayer') { throw 'Expected current B02 owner' }
+    $b02Cases = @(Get-PacketOuterCases $index $b02 | Where-Object { $_.Name -cin 'Port.MsgBossFlagProgress','Port.MsgBossFlagProgressAck' })
+    if ($b02Cases.Count -ne 2 -or
+        @($b02Cases | Where-Object { $_.Name -ceq 'Port.MsgBossFlagProgress' -and $_.Opcode -eq 0xE9 }).Count -ne 1 -or
+        @($b02Cases | Where-Object { $_.Name -ceq 'Port.MsgBossFlagProgressAck' -and $_.Opcode -eq 0xEA }).Count -ne 1) { throw 'Expected exact E9/EA B02 cases' }
+    'private static class Port {'
+    foreach ($n in 'MsgBossFlagProgress','MsgBossFlagProgressAck') {
+        (Get-TestMember -Index $index -Id "F:$owner.PlayerPacketAccess.$n").Source
+    }
+    (Get-TestMember -Index $index -Id "M:$owner.PlayerPacketAccess.BossFlagProgress(EtgMultiplayer.PacketSlice)").Source
+    '}'
+    Get-B09PacketProjection $index @{ B02='Port.MsgBossFlagProgress','Port.MsgBossFlagProgressAck' } -RangeOnly
     Member Mod 'private static byte[] BuildPacket('
     Member Mod 'private static void WritePacketHeader('
-    Member ModSendCoalesce 'private SendResult SendTo('
-    Member ModSendCoalesce 'private SendResult TrySendTo('
-    Part Identity '[StructLayout(LayoutKind.Explicit)]' 'private const byte MsgHello ='
-    Member Identity 'private static Guid ReadParticipantId('
+    # This fixture keeps the actual host forwarding and the complete direct-send branch.
+    $coalesce = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.SendCoalesceFlow').Node
+    $transportHost = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source ChallengeRoomTransport)).GetRoot()
+    $sendHost = @($transportHost.Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+    if ($sendHost.Count -ne 1) { throw 'Expected the SendCoalesceFlow plugin host' }
+    function Exact-SendNode($type,[string]$name) {
+        $hits = @($type.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+        if ($hits.Count -ne 1) { throw "Expected one direct-send member: $name" }
+        $hits[0]
+    }
+    $names='SendState','LeftNatively','HasTransport','TryGetPeer','IsCongested','Send','StampOfferIfNeeded','InnerType',
+        'CountLeaveBlock','CountPacketOut','TraceSend','ProfileSend','RecordStateBackpressure','Log'
+    '}'
+    'internal static class SendCoalesceFlow {'
+    'internal interface IPort {'
+    $port = Exact-SendNode $coalesce 'IPort'
+    foreach ($n in $names) { (Exact-SendNode $port $n).ToString() -creplace '\bPeer\b','EtgMultiplayerPlugin.Peer' }
+    '}'
+    'internal sealed class State {'
+    $stateType = Exact-SendNode $coalesce 'State'
+    foreach ($n in 'sendAttempts','sendInvalidPackets','broadcastSends','State'){(Exact-SendNode $stateType $n).ToString()}
+    '}'
+    foreach ($n in 'TrySendTo','BeginAttempt','HasDestination','RejectSendTo','RecordAccepted','CompleteSendTo'){
+        (Exact-SendNode $coalesce $n).ToString() -creplace '\bPeer\b','EtgMultiplayerPlugin.Peer'
+    }
+    '}'
+    'public partial class EtgMultiplayerPlugin {'
+    foreach ($n in $names | Where-Object {$_ -cne 'RecordStateBackpressure'}) {
+        $part = @($sendHost[0].Members | Where-Object { $_.ExplicitInterfaceSpecifier -and $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'SendCoalesceFlow.IPort' -and $_.Identifier.ValueText -ceq $n })
+        if ($part.Count -ne 1) { throw "Expected live direct-send port: $n" }
+        $part[0].ToString()
+    }
+    foreach ($n in 'sendFlow','SendTo','TrySendTo'){(Exact-SendNode $sendHost[0] $n).ToString()}
+    $inner = @($sendHost[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'InnerTypeOf' -and $_.ParameterList.Parameters.Count -eq 1 })
+    if ($inner.Count -ne 1) { throw 'Expected exact inner opcode adapter' }
+    $inner[0].ToString().Replace('EtgMultiplayer.DatagramReceiveFlow.','DatagramReceiveFlow.')
+    (Get-TestMember -Index $index -Id "F:$owner.MsgWorldEnvelope").Source
+    'private static class ReceiveOpcode {'
+    foreach ($n in 'MsgWorldEnvelope','WorldEnvelopeSize') {
+        (Get-TestMember -Index $index -Id "F:$owner.ReceiveOpcode.$n").Source
+    }
+    '}'
+    'private static class DatagramReceiveFlow {'
+    foreach ($signature in 'System.Byte[]','System.Byte[],System.Int32,System.Int32') {
+        $types = $signature.Split(',')
+        (Get-TestMember -Index $index -TypeName EtgMultiplayer.DatagramReceiveFlow -Kind Method -Name InnerTypeOf -ParameterTypes $types).Source
+    }
+    '}'
+    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.ParticipantIdentityFlow.IdentityWireBits').Source
+    (Get-TestMember -Index $index -Id 'M:EtgMultiplayer.ParticipantIdentityFlow.ReadParticipantId(System.Byte[],System.Int32)').Source
     Part Blanks 'private readonly WorldReplayOriginContextCore' '// ---- diagnostics'
     'class FlippableCover {}'
     'uint currentEnvelopeBinding {get{return worldReplayOrigin.EnvelopeBinding;}set{worldReplayOrigin.AdmitWorldEnvelope(value);}}'
     'readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore();'
     'readonly SessionAdmissionTransitionsCore sessionAdmission=new SessionAdmissionTransitionsCore();'
-    'readonly WireSessionAdmissionIdentityCore wireAdmission=new WireSessionAdmissionIdentityCore();'
+    (Get-TestMember -Index $index -Id "F:$owner.wireAdmission").Source
     'long protocolMismatchRejects {get{return wireAdmission.ProtocolMismatchRejects;}} long contentManifestRejections {get{return wireAdmission.ContentManifestRejections;}}'
     'void ClearGoopState(){throw new NotSupportedException();} void ResetGoopWireSession(){throw new NotSupportedException();}'
-    Member Identity 'private byte[] BuildSlotAssignment('
-    Part Session 'private void StampSessionOffer(' 'private void HandlePacket(byte[] data, PeerHandle from)'
-    Part Identity 'private void HandleParticipantHello(' 'if (lobbyRemovedIdentities.Contains(identity)'
-    'admitted++;}'
-    'byte[] Hello(){uint content=LocalContentFingerprint();'
-    Part Identity 'byte[] packet = new byte[ContentManifest.HelloSize +' 'SendTo(packet, manualPeer);'
+    # Preserve the live plugin forwards and value port. Seed only the native catalog
+    # cache and existing wire in the fixture; the packet/admission code still executes.
+    $flow = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.ParticipantIdentityFlow').Node
+    $adapter = (Get-TestMember -Index $index -Id "T:$owner.ParticipantIdentityPort").Node
+    $pluginIdentity = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source SessionAuthorityAccess)).GetRoot().Members[0].Members |
+        Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+    if ($pluginIdentity.Count -ne 1) { throw 'Expected actual identity plugin owner' }
+    foreach ($n in 'BuildSlotAssignment','HandleParticipantHello','LocalContentFingerprint','EnsureWireSession') {
+        (Exact-SendNode $pluginIdentity[0] $n).ToString().Replace('EtgMultiplayer.ParticipantIdentityFlow.','ParticipantIdentityFlow.')
+    }
+    'internal struct ParticipantIdentityPort {'
+    foreach ($n in 'owner','ParticipantIdentityPort','wireSessionId','boundPort','wireSessionHolders','originBindings','localIncarnationId',
+        'connectionNonce','IsClient','hosting','mySlot','admissionAttemptId','connectionProcessId','participantId','MsgSlotAssign','MsgReject',
+        'PacketSize','teamEntryCommitted','pickupWireMap','BuildPacket','SendTo','ClearSlotVitalsEquipment','ResetGoopWireSession','LogBoth',
+        'wireAdmission','contentManifestDeferred','contentManifestMatches','contentGateReadyLogged','identityTailState','contentFingerprint',
+        'RejectReasonProtocol','RejectReasonContentManifest') {
+        (Exact-SendNode $adapter $n).ToString().Replace('EtgMultiplayer.CompatPickupWireMap','PickupLayout').Replace('EtgMultiplayer.ParticipantIdentityFlow.','ParticipantIdentityFlow.')
+    }
+    'internal void ObservePreSeatAdmission(){owner.admitted++;}'
+    '}'
+    'internal static class ParticipantIdentityFlow {'
+    foreach ($n in 'IdentityTailState','IdentityWireBits','BuildSlotAssignment','EnsureWireSession','BeginWireSession','BindPeerOrigin',
+        'DeriveGuid','NoteContentDeferral','ReadParticipantId','MsgHello','ProtocolRevision','HelloRequesterBoundBlankAck') {
+        (Exact-SendNode $flow $n).ToString()
+    }
+    $readCached = Exact-SendNode $flow 'LocalContentFingerprint'
+    if ($readCached.Body.Statements[0].ToString() -cne 'if (port.identityTailState.contentFingerprintReady) return port.contentFingerprint;') {
+        throw 'Expected actual cached content gate'
+    }
+    'internal static uint LocalContentFingerprint(ParticipantIdentityPort port){'
+    $readCached.Body.Statements[0].ToString()
+    'throw new NotSupportedException("native content discovery is outside this fixture");}'
+    $helloGate = Exact-SendNode $flow 'HandleParticipantHello'
+    $stop = @($helloGate.Body.Statements | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString().StartsWith('port.lobbyRemovedIdentities.Contains(identity)')
+    })
+    if ($stop.Count -ne 1) { throw 'Missing real pre-seat Hello boundary' }
+    $helloGate.ToString().Substring(0,$helloGate.Body.OpenBraceToken.SpanStart-$helloGate.SpanStart+1)
+    foreach ($st in $helloGate.Body.Statements) { if ($st.SpanStart -ge $stop[0].SpanStart) { break }; $st.ToString() }
+    'port.ObservePreSeatAdmission();}'
+    $helloTick = Exact-SendNode $flow 'TickParticipantHello'
+    $makeHello = @($helloTick.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.LocalDeclarationStatementSyntax] -and $_.Declaration.Variables[0].Identifier.ValueText -ceq 'packet' })
+    $sendHello = @($helloTick.Body.Statements | Where-Object { $_.ToString() -ceq 'port.SendTo(packet, port.manualPeer);' })
+    if ($makeHello.Count -ne 1 -or $sendHello.Count -ne 1 -or $makeHello[0].SpanStart -ge $sendHello[0].SpanStart) { throw 'Missing actual Hello packet statements' }
+    'internal static byte[] MakeUnstampedHello(ParticipantIdentityPort port){uint content=LocalContentFingerprint(port);'
+    foreach ($st in $helloTick.Body.Statements) {
+        if ($st.SpanStart -ge $makeHello[0].SpanStart -and $st.SpanStart -lt $sendHello[0].SpanStart){$st.ToString()}
+    }
     'return packet;}'
-    Part IdentityAnnouncements 'private sealed class IdentityAnnouncementCursor' 'private void ResetIdentityAnnouncements('
-    Member IdentityAnnouncements 'private bool IdentityAnnouncementContextCurrent('
-    Member IdentityAnnouncements 'private bool IdentityAnnouncementCurrent('
-    Member IdentityAnnouncements 'private bool RemoteIdentityAdmitted('
+    '}'
+    'byte[] Hello(){return ParticipantIdentityFlow.MakeUnstampedHello(new ParticipantIdentityPort(this));}'
+    Part Session 'private void StampSessionOffer(' 'private void HandlePacket(byte[] data, PeerHandle from)'
+    # Rebind to the actual announcement cursor, state and authority port.
+    $types = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source IdentityAnnouncements)).GetRoot().Members[0].Members
+    $cursor = @($types | Where-Object { $_.Identifier.ValueText -ceq 'IdentityAnnouncementCursor' })
+    $admission = @($types | Where-Object { $_.Identifier.ValueText -ceq 'IdentityAnnouncementAdmission' })
+    if ($cursor.Count -ne 1 -or $admission.Count -ne 1) { throw 'Identity announcement type missing or ambiguous' }
+    $cursor[0].ToString()
+    'internal static class IdentityAnnouncementAdmission {'
+    foreach ($n in 'State','IdentityAnnouncementSequenceCore','ContextCurrent','Current','Admitted') {
+        $member = @($admission[0].Members | Where-Object { $_.Identifier.ValueText -ceq $n })
+        if ($member.Count -ne 1) { throw "Missing announcement admission member: $n" }
+        $member[0].ToString().Replace('Access live', 'IdentityAnnouncementAccess live')
+    }
+    '}'
+    $hostType = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source SessionAuthorityAccess)).
+        GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+    $access = @($hostType[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'IdentityAnnouncementAccess' })
+    if ($hostType.Count -ne 1 -or $access.Count -ne 1) { throw 'Missing actual announcement host/port' }
+    'internal struct IdentityAnnouncementAccess {'
+    foreach ($n in 'owner','IdentityAnnouncementAccess','State','Wire','Epoch','Client','Hosting','LocalSlot',
+        'LocalBinding','Host','Peers','Players','Announcements','RosterEpoch') {
+        $member = @($access[0].Members | Where-Object {
+            $_.Identifier.ValueText -ceq $n -or $_.Declaration.Variables.Identifier.ValueText -ccontains $n
+        })
+        if ($member.Count -ne 1) { throw "Missing announcement port member: $n" }
+        $member[0].ToString()
+    }
+    '}'
+    foreach ($n in 'identityAdmission','identityAnnouncements','identityRosterCore','RemoteIdentityAdmitted') {
+        $member = @($hostType[0].Members | Where-Object {
+            $_.Identifier.ValueText -ceq $n -or $_.Declaration.Variables.Identifier.ValueText -ccontains $n
+        })
+        if ($member.Count -ne 1) { throw "Missing announcement host member: $n" }
+        $member[0].ToString()
+    }
     Part GunslingerRelay 'private const float GunslingerRelayAckSeconds' 'private void InstallGunslingerRelayHooks('
     Member GunslingerRelay 'public static void QueueGunslingerRelay('
     Member GunslingerRelay 'private void TickGunslingerRelay('

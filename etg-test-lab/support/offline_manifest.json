@@ -5984,6 +5984,15 @@
         "compiler"
       ],
       "review": "Checks active-effects wire encoding across three senders, AST ordering with reachable ACK cache store and alias-write controls (11 mutations), 528 byte cases, 90 bounds, and relative allocation savings in memory."
+    },
+    {
+      "path": "offline/World/test_plan_710_currency_baseline_floor.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks #710 currency baseline floor pacing, multi-chunk reassembly, native floor gating, duplicate/stale namespace refusal, and single-credit behavior in memory using Coin -IndexOnly."
     }
   ]
 }
