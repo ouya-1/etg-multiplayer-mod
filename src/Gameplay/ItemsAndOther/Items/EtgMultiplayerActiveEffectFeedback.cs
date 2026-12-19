@@ -1027,31 +1027,6 @@ namespace EtgMultiplayer
             return global::EtgMultiplayer.PacketValidationDispatcher.IsCompleteRoomStatePacket(length, roomCount, revision);
         }
 
-        internal static bool IsCompleteRunStatsPacket(int length, byte count, byte revision)
-        {
-            return global::EtgMultiplayer.PacketValidationDispatcher.IsCompleteRunStatsPacket(length, count, revision);
-        }
-
-        internal static bool IsCompleteSpectrePhasePacket(int length, byte revision)
-        {
-            return global::EtgMultiplayer.PacketValidationDispatcher.IsCompleteSpectrePhasePacket(length, revision);
-        }
-
-        internal static bool IsCompleteVitals0x34Packet(int length)
-        {
-            return global::EtgMultiplayer.PacketValidationDispatcher.IsCompleteVitals0x34Packet(length);
-        }
-
-        internal static bool IsCompleteVitals0x35Packet(int length, byte count)
-        {
-            return global::EtgMultiplayer.PacketValidationDispatcher.IsCompleteVitals0x35Packet(length, count);
-        }
-
-        internal static bool IsCompleteSuperhotPacket(byte[] data, int offset, int length, byte opcode)
-        {
-            return global::EtgMultiplayer.PacketValidationDispatcher.IsCompleteSuperhotPacket(data, offset, length, opcode);
-        }
-
         private static bool IsCompleteEnemySpawn(byte[] data, int offset, int length)
         {
             return global::EtgMultiplayer.PacketValidationDispatcher.IsCompleteEnemySpawn(data, offset, length);

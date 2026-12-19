@@ -30,7 +30,7 @@ namespace EtgMultiplayer
                     valid = length == 12 && data[offset + 6] == WireProtocol.Revision && data[offset + 7] == 1;
                     return true;
                 case Port.MsgRunStats:
-                    valid = EtgMultiplayerPlugin.IsCompleteRunStatsPacket(length, data[offset + 6], data[offset + 7]);
+                    valid = PacketValidationDispatcher.IsCompleteRunStatsPacket(length, data[offset + 6], data[offset + 7]);
                     return true;
                 case PlayerDownwellAfterImageWire.EventMessage:
                 case PlayerDownwellAfterImageWire.StateMessage:
@@ -59,10 +59,10 @@ namespace EtgMultiplayer
                     valid = TalkingGunWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case Port.MsgVitalsReport:
-                    valid = EtgMultiplayerPlugin.IsCompleteVitals0x34Packet(length);
+                    valid = PacketValidationDispatcher.IsCompleteVitals0x34Packet(length);
                     return true;
                 case Port.MsgVitalsSnapshot:
-                    valid = EtgMultiplayerPlugin.IsCompleteVitals0x35Packet(length, data[offset + 6]);
+                    valid = PacketValidationDispatcher.IsCompleteVitals0x35Packet(length, data[offset + 6]);
                     return true;
                 case Port.MsgCoopLife:
                     valid = data[offset + 6] == 4 && length == 16 + 4 * Port.CoopLifeRecordSize;
@@ -84,7 +84,7 @@ namespace EtgMultiplayer
                     valid = Port.Viewport(new PacketSlice(data, offset, length));
                     return true;
                 case Port.MsgSpectrePhase:
-                    valid = EtgMultiplayerPlugin.IsCompleteSpectrePhasePacket(length, data[offset + 7]);
+                    valid = PacketValidationDispatcher.IsCompleteSpectrePhasePacket(length, data[offset + 7]);
                     return true;
                 case Port.MsgPlayerName:
                     valid = Port.Name(data, offset, length);
@@ -110,7 +110,7 @@ namespace EtgMultiplayer
                     return true;
                 case Port.MsgSuperhotState:
                 case Port.MsgSuperhotReport:
-                    valid = EtgMultiplayerPlugin.IsCompleteSuperhotPacket(data, offset, length, opcode);
+                    valid = PacketValidationDispatcher.IsCompleteSuperhotPacket(data, offset, length, opcode);
                     return true;
                 case ScarfMeshWire.Message:
                     valid = ScarfMeshWire.ValidateRange(data, offset, length, WireProtocol.Revision);

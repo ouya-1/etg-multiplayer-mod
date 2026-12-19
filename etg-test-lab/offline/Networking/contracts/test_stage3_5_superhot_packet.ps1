@@ -19,7 +19,6 @@ function Get-Method($members, [string]$name) {
 }
 
 $mod = Get-Plugin Mod
-$packet = Get-Plugin ActiveEffectFeedback
 $world = Get-Plugin World
 $coalesce = (Get-Types StateCoalesce | Where-Object { $_.Identifier.ValueText -ceq 'StateFrameCoalesceWire' }).Members
 $superhot = Get-Plugin Superhot
@@ -50,8 +49,6 @@ $code = @(
         ForEach-Object { $_.ToString() }
     'public sealed class Stage35Superhot {'
     @($mod; $world; $superhot) | Where-Object { $_.Declaration.Variables.Identifier.ValueText -cin $fields } | ForEach-Object { $_.ToString() }
-    # Complete-B08StageUnit links the current production validator and its ports.
-    foreach ($helper in $helpers) { Get-Method $packet $helper }
     Get-Method $world IsCompleteWorldEnvelope
     Get-Method $world IsCompleteWorldEnvelopeRange
     Get-Method $world TryReadWorldPayload
