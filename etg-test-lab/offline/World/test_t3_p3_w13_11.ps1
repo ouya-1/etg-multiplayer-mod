@@ -28,22 +28,11 @@ $hostType = TypeNode (Parse (ReadLocal 'src/World/EtgMultiplayerNpcGunPayment.cs
 $delivery = TypeNode (Parse (ReadLocal 'src/World/EtgMultiplayerNpcTradeDelivery.cs')) 'NpcTradeDeliveryCoordinator'
 $generation = 'hostJournalGeneration','HostJournalGeneration','InvalidateHostJournalSnapshot' | ForEach-Object { Member $delivery $_ }
 $parts = @('RecoveryKindNpcHost','NpcHostJournalFormat','npcHostJournalWriting','npcJournalRetry','npcHostJournalClock','npcHostJournalGeneration','HostNpcJournalGenerationCore','NpcHostJournal','NpcTradeStorageTailState','npcTradeStorageTail','PersistNpcContributionState','PersistNpcHostJournal','SameNpcHostPayload','TickNpcHostJournal','NpcHostJournalCurrent') | ForEach-Object { Member $hostType $_ }
-# Keep every writer statement intact. Its physical codec/store calls are static in the mod;
-# M5's memory endpoints keep counters per plugin, so bind those calls to this writer's owner.
-$endpoints = Parse @'
-class MemoryEndpoints {
-    byte[] EncodeNpcHostJournal(NpcHostJournal j) { return owner.EncodeNpcHostJournal(j); }
-    byte[] ReadRecoveryFile(string path, byte kind) { return owner.ReadRecoveryFile(path, kind); }
-    NpcHostJournal DecodeNpcHostJournal(byte[] bytes) { return owner.DecodeNpcHostJournal(bytes); }
-    void ValidateNpcHostSuccessor(NpcHostJournal a, NpcHostJournal b) { owner.ValidateNpcHostSuccessor(a, b); }
-    void WriteRecoveryFile(string path, byte kind, byte[] bytes) { owner.WriteRecoveryFile(path, kind, bytes); }
-}
-'@
-$writer = MemberNode $hostType 'NpcHostJournalWrite'
-$parts += $writer.AddMembers([Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax[]]$endpoints.Members[0].Members).ToString()
+# M5 supplies static memory endpoints. Compile the unchanged writer and its actual journal path.
+$parts += Member $hostType 'NpcHostJournalWrite'
+$parts += Member $hostType 'NpcHostJournalPath'
 $exists = Member $hostType 'NpcHostJournalExists'
 if (($exists -replace '\s','') -cne 'privatestaticboolNpcHostJournalExists(stringpath){returnSystem.IO.File.Exists(path);}') { throw 'Unexpected physical journal existence endpoint' }
-$parts += 'private static bool NpcHostJournalExists(string path) { return File.Exists(path); }' # M5 memory endpoint
 $contrib = TypeNode (Parse (ReadLocal 'src/World/EtgMultiplayerNpcContributions.cs')) 'EtgMultiplayerPlugin'
 $parts += Member $contrib 'ResetNpcContributions'
 $retry = (TypeNode (Parse (ReadLocal 'src/World/EtgMultiplayerNpcJournalRetryCore.cs')) 'EtgMultiplayerNpcJournalRetryCore').ToString()
@@ -82,11 +71,13 @@ class LocalDrop {}
 public static int W13StaleAuthority() {
     var p = new EtgMultiplayerPlugin();
     p.duringEncode = delegate { p.participantId=Guid.NewGuid(); };
-    Check(!p.PersistNpcContributionState() && p.reads==0 && p.writes==0 && p.npcJournalRetry.IsDirty,"stale host");
+    Check(!p.PersistNpcContributionState() && p.encodes==1 && p.errors==0 && p.reads==0 && p.writes==0 && p.npcJournalRetry.IsDirty,"stale host");
+    p = new EtgMultiplayerPlugin();
     p.duringEncode = delegate { p.branchId=Guid.NewGuid(); };
-    Check(!p.PersistNpcContributionState() && p.reads==0 && p.writes==0,"stale branch");
+    Check(!p.PersistNpcContributionState() && p.encodes==1 && p.errors==0 && p.reads==0 && p.writes==0,"stale branch");
+    p = new EtgMultiplayerPlugin();
     p.duringEncode = delegate { p.sessionEpoch++; };
-    Check(!p.PersistNpcContributionState() && p.reads==0 && p.writes==0,"stale epoch");
+    Check(!p.PersistNpcContributionState() && p.encodes==1 && p.errors==0 && p.reads==0 && p.writes==0,"stale epoch");
     return 3;
 }
 $($parts -join [Environment]::NewLine)

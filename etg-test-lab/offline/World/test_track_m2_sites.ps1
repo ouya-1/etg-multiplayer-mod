@@ -171,7 +171,7 @@ $phase2=@{
 +            tableReplay.ResetPushClocks();
 '@
 }
-$audit=New-TestInputIndex -SourceFiles @('EtgMultiplayerEnvironmentState.cs','EtgMultiplayerEnvironmentTableReplayCore.cs','EtgMultiplayerTableRage.cs','EtgMultiplayerChestRevival.cs' | ForEach-Object { $byLeaf.get_Item($_) })
+$audit=New-TestInputIndex -SourceFiles @('EtgMultiplayerEnvironmentState.cs','EtgMultiplayerEnvironmentTableReplayCore.cs','EtgMultiplayerTableRage.cs','EtgMultiplayerChestRevival.cs','EtgMultiplayerHangingInteraction.cs','EtgMultiplayerEnvironmentExtraTrapCache.cs' | ForEach-Object { $byLeaf.get_Item($_) })
 Assert-TrackCoreBodies $audit 'EtgMultiplayer.EnvironmentReplayQueueCore' @{
     BeginTableReplay='replayingTableFlip=true;'; EndTableReplay='replayingTableFlip=previous;'; BeginEnvironmentTick='environmentReplaysThisFrame=1;'
     ClearHostQueue='pendingHostEnvironmentCount=0;pendingHostEnvironmentCursor=0;'; ClearTerminalAudience='terminalAudience=0;'
@@ -189,6 +189,10 @@ Assert-TrackCoreBodies $audit 'EtgMultiplayer.EtgMultiplayerPlugin+TableEffectSo
 }
 Assert-TrackCoreBodies $audit 'EtgMultiplayer.EnvironmentWarmupCore' @{ResetForFloor='environmentIdsDumped=false;environmentKindsRebuiltMask=0;idsDumpScratch.Clear();environmentIdsWarmPending=true;environmentIdsWarmDeadline=0f;environmentProbeDumped=false;'}
 Assert-TrackCoreBodies $audit 'EtgMultiplayer.EtgMultiplayerPlugin+CoopChestRevivalContextCore' @{ChangeMode='if(coopChestMode==enabled)return false;coopChestMode=enabled;return true;'}
+# The same native field and floor-cache reset now live on their dedicated owners.
+$fallen = Get-TestMember -Index $audit -TypeName 'EtgMultiplayer.HangingInteractionPolicy' -Kind Field -Name 'NativeHangingHasFallen'
+if (($fallen.Node.DescendantTokens().Text -join '') -cne 'privatestaticreadonlyFieldInfoNativeHangingHasFallen=AccessTools.Field(typeof(HangingObjectController),"m_hasFallen");') { throw 'Changed hanging field binding' }
+Assert-TrackCoreBodies $audit 'EtgMultiplayer.ExtraTrapLookupCache' @{Clear='HiddenFloorSceneCache.Shared.Clear();'}
 $before = $after = $sites = 0
 $hooks = foreach ($path in $paths) {
     $old = (git --no-optional-locks -C $root show "$($baseline):$path") -join [char]10
@@ -199,6 +203,15 @@ $hooks = foreach ($path in $paths) {
     $before += Count-Fields (Read-Class $old 'EtgMultiplayerPlugin')
     $after += Count-Fields $plugin
     $leaf=[IO.Path]::GetFileName($path)
+    if ($leaf -ceq 'EtgMultiplayerEnvironment.cs') {
+        # Exactly three unrelated caller moves: the tutorial owner, hanging field, and extra trap reset.
+        # Both sides are fixed historical blobs, never HEAD; require each entire live hunk exactly once.
+        $pinned = git --no-optional-locks -C $root diff --no-ext-diff --no-textconv --no-color -U1 "236ddfded70d3a7d16c8f041347d8d9d39b925ad:$path" "53747c4af228bde4b0094274b124a6658ddeb8fd:$path"
+        if ($LASTEXITCODE) { throw "Missing historical environment moves: $path" }
+        $hunks = ($pinned -join [char]10) -csplit '(?m)^@@ -[0-9,]+ \+[0-9,]+ @@[^\n]*\n'
+        if ($hunks.Count -ne 4) { throw 'Expected exactly three pinned environment moves' }
+        foreach ($move in $hunks[1..3]) { $s = ConvertFrom-TrackCallerMoves $s $move }
+    }
     if ($phase2.ContainsKey($leaf)) { $s=ConvertFrom-TrackCallerMoves $s $phase2[$leaf] }
     foreach ($key in $restore.Keys) {
         if ($s.Contains($key)) { $sites++; $s = $s.Replace($key, $restore[$key]) }
@@ -209,7 +222,7 @@ $hooks = foreach ($path in $paths) {
         if ($m.Identifier.Text -cin 'MirrorShatterFactoryPrefix','MirrorShatterBreakPostfix','ClientMirrorInteractPrefix','ApplyMirrorInteractTrapPrefix') { $m.ToString() }
     }
 }
-if ($before -ne 8 -or $after -ne 7 -or $sites -ne 9 -or $hooks.Count -ne 4) { throw "M2 inventory: $before -> $after sites=$sites hooks=$($hooks.Count)" }
+if ($before -ne 8 -or $after -ne 8 -or $sites -ne 9 -or $hooks.Count -ne 4) { throw "M2 inventory: $before -> $after sites=$sites hooks=$($hooks.Count)" }
 
 # Fake native callbacks are synchronous so the interaction can re-enter the real factory.
 $fixture = @'
@@ -366,4 +379,4 @@ class EtgMultiplayerPlugin {
 '@
 $types = Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5' -PassThru
 $checks = ($types | Where-Object Name -eq EtgMultiplayerPlugin).GetMethod('Run').Invoke($null,$null)
-"PASS M2 C#5: checks=$checks hooks=4 externalStorageRefs=0 directFields=$before->$after (M2 -2, table replay owner +1)"
+"PASS M2 C#5: checks=$checks hooks=4 externalStorageRefs=0 directFields=$before->$after (M2 -2, table replay owner +1, tutorial owner +1)"

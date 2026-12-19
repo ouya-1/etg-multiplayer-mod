@@ -1,50 +1,43 @@
-# #3158 测试治理接力（2026-12-19 15:58，2/4）
+# #3158 测试治理接力（2026-12-19 16:20，2/4）
 
 ## 当前现场
 
-- **由 Antigravity 当前会话接管调度，Codex 已停新派单**。开发分支 `refactor/unify-test-lab` 在 `cdffd4874` 基础上已集成经独立复核批准的 `offline/Presentation/test_r19_c_compatpersistentvi.ps1`（`w3_rev_d3c_r19_g2`：`APPROVE_INTEGRATE_AND_ADMIT`，exit 0、10,382 过/0 败、双 5,000 轮 0 B；**尚未登记 `offline_manifest.json`**，待专用串行 Dot 清单任务准入）。`C:\workbase\etg-wt-3158-verify-fb121de5a` 仍为干净未跑门禁树；基线已变，最终候选须另建独立 detached 树。
+- **开发分支 `refactor/unify-test-lab` 本次在 `4b8816eec` 之上继续集成 `W13-11`、`M2`、`cross_session_coin_reset`**（相对 `cdffd4874` 累计串行集成 9 项经独立交叉复核/裁决的结果，均过 `gitea_sync.py check`；最新 SHA 以 `git rev-parse HEAD` 为准）：
+  - 本次合入：`offline/World/test_t3_p3_w13_11.ps1`（37/37、3 负控）、`offline/World/test_track_m2_sites.ps1`（26/0、4 hooks、9 位点）、`offline/Session/test_cross_session_coin_reset.ps1`（11/11、222 条终态清理、2 负控）。
+  - `f02211760`：`offline/Presentation/test_r19_c_compatpersistentvi.ps1`（`APPROVE_INTEGRATE_AND_ADMIT`，10,382/0、双 5,000 轮 0 B；**尚未登记 `offline_manifest.json`**）。
+  - `eb9a7f413`：`offline/World/test_track_k7_state.ps1`（64/0、双 10,000 轮 0 B）、`offline/World/test_stage4_11_to_14_mastery_domains.ps1`（13/0 + WE-G1/G2 0 B + Stage2.7 951 文件 0 外写）。
+  - `fac03796a`：`offline/World/test_r32_c_goopbaseline.ps1`（726/0、双 8,192 轮 0 B，不覆盖 `#3160`）、`offline/Gameplay/test_stage5_5_6_cleanup_and_leave.ps1`（`INTEGRATE_KEEP_FAIL` 102/107：4 项为 `53503ea4d` 演进契约待单列对齐；1 项真实空槽清理闭包分配回归 8,192 次 9.4 MB 已新开 **`#3161`**）。
+  - `4b8816eec`：`offline/World/test_r38_a_world.ps1`（25/0、6,000×48 暖循环 0 B）。
 - **Dot 路由实况（未重启网关、未改路由、未用 dots4/5）**：
-  - `dots/dot`：今日 `0×200`、`3×503`（未启用/订阅失效）、`4×499`（含本会话 `w1_d1a/b` 降载 480s 超时取消；`etg-wt-test-migration` 干净、`105b` 原改动未动）。**已暂停**，`w1_d1a/b/c` 转入滚动队列。
-  - `dots2/dot`：已返回 `12/12` HTTP 200（每批 3–5 分钟）；当前运行 W5（`task-183`）。
-  - `dots3/dot`：W1 返回 `3/3` HTTP 200；当前运行 W2 交叉审查（`task-142`）。
-- **独立调度目录**：`C:\workbase\etg-refactor-plan-v10\v2-3158\ag3158-common\dispatch_account.py` 与 `ag3158-w1..w5\`（未修改旧 `dispatch_dot.py` 或 `codex103/104/105`）。
-- **工作量边界（非新 Full）**：对照 `3e68fe048` Full（638/46/77），`fb121de5a` 已修通 6 项旧 FAIL 并准入 12 项旧 BLOCKED（686 登记/65 未准入/5 名称过滤/14 pending/13 伴随夹具）。本轮**仅 R19C 已独立复核并集成**（尚待 manifest 登记）；其余多份已完成编辑仍待交叉审查，未新跑 Full。
+  - `dots/dot`：按用户纠偏已恢复 **3 路并发、统一 1500s 超时**（此前 480s 过早截断不计失败），运行 `w5_dots1`（`task-206`：`w5_d1a/b/c` 三项只读）。
+  - `dots2/dot`：累计 `24/24` HTTP 200（每批约 4–6 分钟）；当前运行 `w9_dots2`（`task-329`：`w19_05`/`c6`/`i8`）。
+  - `dots3/dot`：累计 `12/12` HTTP 200；当前运行 `w7_dots3`（`task-330`：`w5_rev_i7`/`w6_rev_ssites`/`w6_rev_s513`）。
+- **独立调度目录**：`C:\workbase\etg-refactor-plan-v10\v2-3158\ag3158-common\dispatch_account.py` 与 `ag3158-w1..w10\`。
+- **验证边界**：`C:\workbase\etg-wt-3158-verify-fb121de5a` 仍干净未跑门禁；基线已变，最终候选须另建独立 detached 树。未新跑 Full（最后完整 Full 仍为 `3e68fe048` 638/46/77）。
 
-## 本轮已返回与在途（均基线 `cdffd4874` 独立树）
+## 已完成待独立交叉审查（自报 PASS 不可当已验收）
 
-- **已交叉复核批准并集成（待 manifest 准入）**：`etg-wt-ag3158-w1-d3c` 中 `test_r19_c_compatpersistentvi.ps1`（`w3_rev_d3c_r19_g2` 复跑 10,382/0、0 B）。
-- **自报 exit 0，待 `dots3/dot` 交叉复核（不可当已验收）**：
-  - 在审 `w2_dots3`：`w1-d2b`（`offline/World/test_track_k5_state.ps1`）、`w1-d2c`（`offline/World/test_track_k7_state.ps1`）、`w2-d2c`（`offline/World/test_stage4_11_to_14_mastery_domains.ps1`）。
-  - 待审（`w3/w4/w5` 队列）：`w2-d2a`（`offline/World/test_r32_c_goopbaseline.ps1`，726/0、双 8192 轮 0 B，不含 #3160 重试分配）、`w3-r38a`（`offline/World/test_r38_a_world.ps1`）、`w3-w1311`（`offline/World/test_t3_p3_w13_11.ps1`）、`w3-m2`（`offline/World/test_track_m2_sites.ps1`）、`w4-coin`（`offline/Session/test_cross_session_coin_reset.ps1`）。
-- **待裁决/续作（保留原 FAIL 与未准入）**：
-  - `w2-d2b`（`offline/Gameplay/test_stage5_5_6_cleanup_and_leave.ps1`）：102/107，5 败（`StopCoroutine/Dispose` 异常吞吐差异及空席位清理 8,192 次分配 9.4 MB 闭包）；待 `w3_rev_s556` 裁决是否开产品票。
-  - `w3-i7`（`offline/World/test_track_i7_state.ps1`）：停 `:317`（`EtgMultiplayerFloors.cs:89`、`1426–1427`），且报告 `28+8+5=41` 与 `39` 待 `w5_rev_i7` 核实。
-  - `w1-d3c` G2 #25（`test_plan_2311_w3_g2_pending_vfx_and_index_bench.ps1`）：交叉裁决确认 `aaa2f2f0b` 有界契约导致旧断言过期（非产品缺陷），待 `w4_fix_g2_25`（树 `w4-g2`）修夹具。
-  - `w1-d3c` Owned（`test_owned_presentation.ps1`）：`KEEP_PARTIAL`（R13 91/0，主套 81 编译错）。
-  - `w1-d3a`（`contracts-pending/test_player_shot_relay.ps1`）：本地禁协议下历史 40/105 过，候选 66 编译错，留 pending。
-  - `w1-d3b`（`contracts-pending/test_environment_alive_pending_temp.ps1`）：历史 3 负控命中，候选诊断 97→68，留 pending。
-- **当前在途（`dots2/dot` W5，`task-183`）**：`w4-glitch`（`offline/Session/test_glitchbeholster_offline.ps1`）、`w4-ssites`（`offline/Session/test_session_state_sites.ps1`）、`w4-s513`（`offline/Session/test_stage5_13_exit_cleanup_matrix.ps1`）。
-- **已预建干净树**：`w5-lc`、`w5-rat`、`w5-muzzle`（Gameplay 下一批）。
-- **暂避/保留旧树**：`103a/b`（15:26 499 超时，勿重派 `replica_root_playback_recovery`、`t3_p2_w18_01`、`session_authority_connection`、`stage6_13_14`）；`105b/c/d`、`97b`、`100b`、`101b`、`102b`、`103c/d`、`104a/b`、`105a` 均原位保留未改。
+- **`w7_dots3` 在审（`task-330`）**：`w3-i7`（`i7_state` 停 `:317` 待核 28+8+5 vs 39）、`w4-ssites`（`session_state_sites` 精确命中 `EtgMultiplayerCorpsePresentation.cs:457`）、`w4-s513`（`stage5_13_exit_cleanup_matrix` 155/155）。
+- **`w8` 队列**：`w5-k5fix`（K5 按 `w2_rev_k5` 返修，99 断言+4 变异）、`w4-g2`（G2 #25 按 `aaa2f2f0b` 契约修复，三档+4 反例）、`w5-lc`（`lifecycle_local_baseline` 70/70）。
+- **`w9` 队列**：`w5-rat`（`rat_pit_sweep` 57/0+4 负控）、`w5-muzzle`（`continuous_muzzle` 105/0+10 万 0 B）、`w7-w1201`（`w12_01` 876/0+6 负控）。
+- **`w10` 队列**：`w7-w605`（`w6_05` 39/0+4 负控）、`w7-w704`（`w7_04` 52/0+4 负控）、`w7-w901`（`w9_01` 30/0+5 负控）。
+- **其他留存发现**：
+  - `glitchbeholster_offline`：原样双跑 exit 0（23/23、30/30、6 突变拒绝；另发现 `:148–149` 标签偏差 `single 1→2` 误标 `pair`）。
+  - `Owned`（`w1-d3c`）：`KEEP_PARTIAL`（R13 91/0，主套 81 编译错）。
+  - `player_shot_relay`（`w1-d3a`）：历史 40/105 过，候选 66 编译错，留 pending。
+  - `environment_alive_pending_temp`（`w1-d3b`）：历史 3 负控命中，候选诊断 97→68，留 pending。
+  - `#3159`（CacheCensus）、`#3160`（Goop End 重发 240 B）、`#3161`（空席位清理 9.4 MB 闭包）均保持产品冻结 `34fe8d50f`。
+- **暂避/保留旧树**：`103a/b` 涉及的 `replica_root_playback_recovery`、`t3_p2_w18_01`、`session_authority_connection`、`stage6_13_14` 暂未重派；所有历史 `codex103..105` 与旧 WIP 树原位保留。
 
-## 验证边界与历史证据
+## 历史证据与约束
 
-- `C:\workbase\etg-wt-3158-verify-3e68fe048\etg-test-lab\runs\offline\verify-3e68fe048` 留存 BuildOnly、Harmony、`core.json` 11/11、`full.json` 638 PASS/46 FAIL/77 BLOCKED、`gamedll.log` 10/1/4。R12B 仓内 TEMP 干扰，待外置 TEMP 复验。
-- 迁移树 `etg-test-lab/runs/offline/c103..c105` 保留日志。`#3159`（CacheCensus 漏报）与 `#3160`（Goop End 重发 240 B 分配）均保留产品缺陷 FAIL，产品冻结 `34fe8d50f`。`main=origin/main=547049867`。未实机、未用 WINDOW。
-- 此前 `%TEMP%\etg3158-c103/c104/c105-*` 清理被策略拒绝，保留原位勿绕过；本轮各 Dot 自建专属 TEMP 均正常清理。
+- `3e68fe048` 验证树：`BuildOnly`、`Harmony`、`Core` 11/11、`Full` 638/46/77、`gamedll.log` 10/1/4。R12B 仓内 TEMP 干扰待外置复验。
+- `%TEMP%\etg3158-c103/c104/c105-*` 清理被策略拒绝，保留勿绕过；本会话各 Dot 自建 TEMP 均已正常清理。
+- `main=origin/main=547049867`。未实机、未用 WINDOW、禁改产品、禁合入 `main`、禁关 `#3158`。
 
 ## 下一步
 
-1. 收 `w2_dots3`（K5/K7/Stage4 审查）与 `w5_dots2`（Session 三项）。
-2. 续派 `dots3/dot`（`w3` 队列：`w3_rev_r32c`、`w3_rev_s556`、`w1_d1c_ro`；随后 `w4`：`w4_rev_r38a`、`w4_rev_w1311`、`w4_fix_g2_25`；再 `w5`：`w5_rev_m2`、`w5_rev_coin`、`w5_rev_i7`）。
-3. 安排 `dots2/dot` 清 Gameplay（`w5-lc`、`w5-rat`、`w5-muzzle` 等）及 `w1_d1a/b` 只读复核。
-4. 每批批准后串行集成并用独立 Dot 独占更新 `offline_manifest.json`。冻结后从最新 HEAD 新建独立 detached 树，外置独占 TEMP/TMP 执行完整组合门禁：
-
-```powershell
-$game='C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon'
-pwsh -NoProfile -NonInteractive -File ./build_and_run.ps1 -BuildOnly -BuildGameRoot $game
-pwsh -NoProfile -NonInteractive -File etg-test-lab/run_offline.ps1 -Suite Core -JsonOut "core-$([guid]::NewGuid()).json"
-pwsh -NoProfile -NonInteractive -File etg-test-lab/support/game-dll/run_game_dll_contracts.ps1 -GameRoot $game
-```
-
-另核 Harmony DLL、Stage1.6/6.16、Affected 与 Full（`build_and_verify.ps1` 含 Full 勿重复两轮）。禁改产品、禁合入 `main`、禁关 `#3158`。
+1. 推进 `dots2/dot` 消化剩余 Gameplay FAIL（`w19_05`/`c6`/`i8`/`i9`/`k4`/`n1`/`n3`/`meduzi`/`income`）及 Networking/未准入/pending 清理。
+2. 推进 `dots3/dot` 消化 `w6..w10` 交叉审查队列并持续串行集成。
+3. 收 `dots/dot` `w5_d1a/b/c`（1500s）报告并续作 `105b`/`105c`。
+4. 独立串行 Dot 独占更新 `offline_manifest.json`（含 `R19C` 等准入），冻结后新建干净 detached 树外置 TEMP 执行完整门禁（BuildOnly、publicized、Harmony、Stage1.6/6.16、Core、Affected、Full、4 安装检查、17 程序集门禁）。

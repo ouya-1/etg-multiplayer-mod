@@ -98,6 +98,8 @@ if ((Read-Product 'EtgMultiplayerCurrency').Contains('new StatsBytes') -or
 if ($files.ContainsKey('EtgMultiplayerCoinAnnounceRingRules')) {
     $projectionUnits += Read-Product EtgMultiplayerCoinAnnounceRingRules
 }
+$currentCoinFlow = !$IndexOnly -and $files.ContainsKey('EtgMultiplayerCurrencyBaseline') -and
+    (Read-Product EtgMultiplayerCurrencyBaseline).Contains('internal static class CurrencyBaselineFlow')
 $externalCoinNamespace = (Read-Product EtgMultiplayerCoinNamespace) -match '(?m)^    internal sealed class CoinNamespaceInstallCore\b'
 if ($externalCoinNamespace) {
     $projectionUnits += Read-Product EtgMultiplayerCoinNamespace
@@ -195,7 +197,13 @@ if ($phase2) {
     } else { $members['EtgMultiplayerIdentity'] = @('wireAdmission','runIdentityHello','runId') }
     $members['EtgMultiplayerBlanks'] = @('gameplayRunBranchIdentity')
     $externalProgress = (Read-Product EtgMultiplayerClientRecoveryProgressCore) -match '(?m)^    internal sealed class ClientRecoveryProgressCore\b'
-    if ($externalProgress) { $projectionUnits += Read-Product EtgMultiplayerClientRecoveryProgressCore }
+    if ($externalProgress) {
+        if ($currentCoinFlow) {
+            # ResetClientRecoveryForEpoch uses Retire, not the native protection or persistence paths.
+            $retire = (Coin-Core ClientRecoveryProgressCore ClientRecoveryProgressCore @('clientRecoveryApplied','clientRecoveryCompletedEpoch','Applied','CompletedEpoch','Retire')) -creplace '^private ', 'internal '
+            $projectionUnits += 'namespace EtgMultiplayer {' + $retire + '}'
+        } else { $projectionUnits += Read-Product EtgMultiplayerClientRecoveryProgressCore }
+    }
     $progressHost = if ($externalProgress) { 'EtgMultiplayerRecoveryState' } else { 'EtgMultiplayerClientRecoveryProgressCore' }
     $members[$progressHost] = @('clientRecoveryProgress','clientRecoveryApplied','clientRecoveryCompletedEpoch')
     foreach ($part in 'CoinIncomeProgressCore','CoinAnnounceCursorCore','CoinRegistrationCore','IncomeBaselinePersistenceCore',
@@ -232,6 +240,10 @@ $extracted = foreach ($file in $members.Keys) {
         if (!$IndexOnly -and $name -eq 'rejectedCoinObjects' -and $node.Count -eq 0) { continue }
         if ($node.Count -ne 1) { throw "Expected one $file.$name, found $($node.Count)" }
         $text = $node[0].ToString()
+        if ($currentCoinFlow -and $node[0].Parent.Identifier.ValueText -ceq 'EtgMultiplayerCurrencyState' -and $node[0].Declaration) {
+            # Legacy harness names must address the same per-instance storage as the production ports.
+            $text = 'private ' + $node[0].Declaration.Type + ' ' + $name + ' { get { return currencyState.' + $name + '; } }'
+        }
         if ($file -eq 'EtgMultiplayerCurrency' -and $name -cin $adoptions -and $text.Contains("CurrencyAnnounceCoordinator.$name(new CurrencyAnnouncePort(this)")) {
             $method = @($announceFlow.Members | Where-Object { $_.Identifier.ValueText -ceq $name -and $_.ParameterList.Parameters[0].Type.ToString() -ceq 'Port' })
             if ($method.Count -ne 1) { throw "Missing unique production CurrencyAnnounceCoordinator.$name" }
@@ -310,6 +322,109 @@ $units = @('EtgMultiplayerCoinBaselineWire','EtgMultiplayerIncome','EtgMultiplay
 if ($files.ContainsKey('EtgMultiplayerDifficultyRules')) { $units += Read-Product EtgMultiplayerDifficultyRules; $units += Read-Product EtgMultiplayerDifficultyWire }
 if ($units[0].Contains('PacketSlice')) { $units += Read-Product 'EtgMultiplayerPacketSlice' }
 $units += $projectionUnits
+if ($currentCoinFlow) {
+    function Product([string]$name) { Read-Product ('EtgMultiplayer' + $name) }
+    $fixture = $coinFixture.Replace('private sealed class Peer {', 'internal sealed class Peer {').
+        Replace('private Dungeonator.RoomHandler CoinAttractRoomAt(Vector2 point)', 'private static Dungeonator.RoomHandler CoinAttractRoomAt(Vector2 point)').
+        Replace('client.coinTerminalStaleRejects', 'client.currencyState.coinTerminalStaleRejects')
+    # Direct legacy observations and setup use the same real baseline gate as the product.
+    $gate = @'
+private bool incomeBaselineInstalled { get { return currencyState.incomeBaselineInstalled; } }
+private bool liveCoinsInstalled { get { return currencyState.liveCoinsInstalled; } }
+private bool incomeWalletRestored { get { return currencyState.incomeWalletRestored; } }
+private void SetWalletRestored(bool value) { currencyState.SetWalletRestored(value); }
+'@
+    function Coin-MembersOf([string]$File, [string]$Type, [string[]]$Names) {
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Product $File)).GetRoot()
+        $nodes = @($tree.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $Type })
+        if ($nodes.Count -ne 1) { throw "Expected one $Type in $File" }
+        foreach ($name in $Names) {
+            $selected = @($nodes[0].Members | Where-Object {
+                $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+            if ($selected.Count -ne 1) { throw "Expected one $Type.$name in $File" }
+            $selected[0].ToString()
+        }
+    }
+    # No parallel ledgers: the older fixture's unqualified reads forward to the
+    # same actual state that the transport and the baseline port will mutate.
+    $currencyField = (Coin-MembersOf Currency EtgMultiplayerPlugin @('currencyState'))
+    $fixture = $fixture.Replace('private EtgMultiplayerPlugin currencyState { get { return this; } }', $currencyField).
+        Replace('private readonly IncomeLedger incomeLedger = new IncomeLedger();','private IncomeLedger incomeLedger { get { return currencyState.incomeLedger; } }').
+        Replace('private readonly CoinTerminalLedger coinTerminals = new CoinTerminalLedger();','private CoinTerminalLedger coinTerminals { get { return currencyState.coinTerminals; } }')
+    $baselinePort = Coin-MembersOf ShopStealable EtgMultiplayerPlugin @('CurrencyBaselinePort')
+    $recoveryFields = Coin-MembersOf RecoveryCompletion EtgMultiplayerPlugin @('clientRecoveryGate','clientRecoveryRequired','pendingClientJournal','coopRecoveryInteraction')
+    # Project the real state and its record types, not the unrelated file-writer
+    # handle. The fixture's existing persistence seam stays detached from disk.
+    $stateSource = Product CurrencyState
+    $stateRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($stateSource).GetRoot()
+    $stateType = @($stateRoot.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerCurrencyState' })
+    if ($stateType.Count -ne 1) { throw 'Expected one real currency state owner' }
+    $fileWrite = @($stateType[0].Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'incomeRecoveryWrite' })
+    if ($fileWrite.Count -ne 1 -or $fileWrite[0].Declaration.Type.ToString() -cne 'RecoveryFileWriter.Write') { throw 'Unexpected income file-write handle' }
+    $units += $stateSource.Remove($fileWrite[0].SpanStart,$fileWrite[0].Span.Length)
+    $records = Coin-MembersOf Currency EtgMultiplayerPlugin @('MetaClaimResend','HostRecentTeamMint','PendingPersonalCoinCredit')
+    $units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($records -join [char]10) + '}}'
+    $fixture = $fixture.Replace('private static void LogBoth(string message) { }','private void LogBoth(string message) { }')
+    $units += Product CurrencyBaseline
+    $units += Product IncomeBaselineGateCore
+    $units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + (@($baselinePort) + $recoveryFields -join [char]10) + '}}'
+    # The durability helper here is only the existing packet identity/serialization
+    # math, never its file writer, ACK completion or enqueue path.
+    $commitMath = Coin-MembersOf CurrencyDurability IncomeJournalDurability @('CommitContentHash','SyntheticCommit')
+    $units += 'namespace EtgMultiplayer { internal static class IncomeJournalDurability {' + ($commitMath -join [char]10) + '}}'
+    $words = Coin-MembersOf RecoveryCompletion EtgMultiplayerPlugin @('PutIncomeWord32','PutIncomeWord64')
+    $wireConstants = Coin-MembersOf Currency EtgMultiplayerPlugin @('CoinPhaseExpired','CoinGrantAckPacketSize','MsgCoinGrantAck')
+    $claims = @(Coin-MembersOf CurrencyClaims CurrencyClaimCoordinator @('ApplyIncomeCommit','HoldCoinGrant','HandleCoinGrant','WalletAckState','SendIncomeAck'))
+    $view = @(Coin-MembersOf CurrencyWorldView WorldCoinPresentation @('HandleCoinSpawn','FollowCoinWirePose','CreateCoinReplica','DestroyCoinReplica',
+        'StartCoinFlight','RetireCoinView'))
+    # Narrow each real struct to the members directly referenced by the selected
+    # flow, preserving its constructor and the production receiver.
+    function Coin-Port([string]$File,[string]$Type,[string[]]$Bodies) {
+        $text = $Bodies -join [char]10
+        $methods = @([regex]::Matches($text,'\b(?:port|Port)\.(?<member>\w+)') | ForEach-Object {$_.Groups['member'].Value} | Sort-Object -CaseSensitive -Unique)
+        "internal struct $Type {" + ((Coin-MembersOf $File $Type (@('owner',$Type) + $methods)) -join [char]10) + '}'
+    }
+    function Coin-Flow([string]$File,[string]$Type,[string]$Declaration,[string[]]$Bodies) {
+        # Lexical aliases are per unit, not part of the common imports.
+        $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Product $File)).GetRoot()
+        $typeNode = @($root.Members.Members | Where-Object {$_.Identifier.ValueText -ceq $Type})
+        if ($typeNode.Count -ne 1) { throw "Expected one namespace-level $Type" }
+        $unitAliases = @($root.Usings | Where-Object Alias | ForEach-Object ToString)
+        $localAliases = @($typeNode[0].Parent.Usings | Where-Object Alias | ForEach-Object ToString)
+        ($unitAliases -join [char]10) + [char]10 + 'namespace EtgMultiplayer {' + ($localAliases -join [char]10) + [char]10 + $Declaration + ' {' + ($Bodies -join [char]10) + '}}'
+    }
+    $units += Coin-Flow CurrencyClaims CurrencyClaimCoordinator 'internal sealed class CurrencyClaimCoordinator' $claims
+    $units += Coin-Flow CurrencyWorldView WorldCoinPresentation 'internal static class WorldCoinPresentation' $view
+    $claimPort = Coin-Port CoinAttract CurrencyClaimPort $claims
+    $viewPort = Coin-Port PickupState WorldCoinViewPort $view
+    $claimState = 'private sealed class CoinAttractLocalState {' + (Coin-MembersOf CoinAttract CoinAttractLocalState @('Claims')) + '}'
+    $claimOwner = Coin-MembersOf CoinAttract EtgMultiplayerPlugin @('coinAttractLocalState','CurrencyClaims')
+    $extra = @($words) + $wireConstants + @($claimPort,$viewPort,$claimState) + $claimOwner + @('private void SendRunPacket(byte[] packet, PeerHandle target) { TrySendTo(packet, target); }')
+    $units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($extra -join [char]10) + '}}'
+    $units += $fixture
+    $units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + (@($guard) + @($gate) + $extracted -join [Environment]::NewLine) + '}}'
+    # Keep lexical aliases in their original units and compile exclusively to memory.
+    $units = $units.TrimStart([char]0xFEFF)
+    $usings = [regex]::Matches(($units -join [char]10), '(?m)^using [\w.]+;') | ForEach-Object Value | Where-Object { $_ -cne 'using BepInEx;' } | Sort-Object -Unique
+    $imports = ($usings -join [char]10) + [char]10
+    $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+        [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5).WithPreprocessorSymbols([string[]]@($defines -replace '^#define ', ''))
+    $trees = [Microsoft.CodeAnalysis.SyntaxTree[]]@(foreach ($unit in $units) {
+        [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($imports + ($unit -replace '(?m)^using [\w.]+;', ''), $options)
+    })
+    $refs = [Microsoft.CodeAnalysis.MetadataReference[]]@(foreach ($path in [AppContext]::GetData('TRUSTED_PLATFORM_ASSEMBLIES').Split([IO.Path]::PathSeparator)) {
+        [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($path)
+    })
+    $program = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('CrossSessionCoinReset', $trees, $refs,
+        [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary))
+    $image = [IO.MemoryStream]::new()
+    try {
+        $result = $program.Emit($image)
+        if (!$result.Success) { throw (($result.Diagnostics | Where-Object Severity -eq Error | Select-Object -First 24) -join [Environment]::NewLine) }
+        $assembly = [Reflection.Assembly]::Load($image.ToArray())
+    } finally { $image.Dispose() }
+    exit $assembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true)::Main()
+}
 $units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + (@($guard) + @($gate) + $extracted -join "`n") + '}}'
 $units += $coinFixture
 $units = $units.TrimStart([char]0xFEFF)
