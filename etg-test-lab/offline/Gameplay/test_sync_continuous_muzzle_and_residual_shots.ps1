@@ -13,7 +13,7 @@ function Source([string]$unit) {
     [IO.File]::ReadAllText($hits[0].FullName)
 }
 
-function Source-Nodes($file, $Top) {
+function Source-Nodes($file, $Top, $Owner = 'EtgMultiplayerPlugin') {
     $text = Source $file
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text,$options)
     foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$file $d" } }
@@ -24,30 +24,33 @@ function Source-Nodes($file, $Top) {
         throw 'Split shot capture missed the shared range rule'
     }
     $nodes = $tree.GetRoot().Members[0].Members
-    if (!$Top) { $nodes = ($nodes | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Members }
+    if (!$Top) { $nodes = ($tree.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $Owner }).Members }
     $nodes
 }
-function Members($file, [string[]]$names, [switch]$Top) {
+function Members($file, [string[]]$names, [switch]$Top, [string]$Owner = 'EtgMultiplayerPlugin') {
     $nodes = @(
-        Source-Nodes $file $Top
+        Source-Nodes $file $Top $Owner
         if ($file -eq 'Weapons') {
-            Source-Nodes WeaponDescriptorWire
+            Source-Nodes ShooterContactCue
             Source-Nodes WeaponNativeVfx
-            Source-Nodes WeaponRemoteVisual
             Source-Nodes PlayerMeshes
         }
         if ($file -eq 'Projectiles') { Source-Nodes ProjectileNativeCapture }
     )
     $found = [Collections.Generic.Dictionary[string,bool]]::new([StringComparer]::Ordinal)
     foreach ($node in ($nodes | Where-Object { $null -ne $_ })) {
-        $id = if ($node.Kind() -eq 'FieldDeclaration') { $node.Declaration.Variables[0].Identifier.ValueText }
-              else { $node.Identifier.ValueText }
-        if ($file -eq 'Weapons' -and $id -in 'GunPhase','GunStateFlags' -and $node.ParameterList.Parameters.Count -ne 3) { continue }
-        if ($id -and $names -ccontains $id) {
-            if ($found[$id]) { throw "Ambiguous $file.$id" }
-            $found[$id] = $true
-            $node.ToString()
+        $ids = if ($node.Kind() -eq 'FieldDeclaration') { $node.Declaration.Variables.Identifier.ValueText }
+               else { $node.Identifier.ValueText }
+        $emit = $false
+        foreach ($id in $ids) {
+            if ($file -eq 'Weapons' -and $id -in 'GunPhase','GunStateFlags' -and $node.ParameterList.Parameters.Count -ne 3) { continue }
+            if ($id -and $names -ccontains $id) {
+                if ($found[$id]) { throw "Ambiguous $file.$id" }
+                $found[$id] = $true
+                $emit = $true
+            }
         }
+        if ($emit) { $node.ToString() }
     }
     foreach ($id in $names) { if (!$found[$id]) { throw "Missing $file.$id" } }
 }
@@ -55,29 +58,43 @@ function Members($file, [string[]]$names, [switch]$Top) {
 $code = @(
 'using System; using System.Collections.Generic; using System.Reflection;'
 'namespace UnityEngine { static class Object { public static void Destroy(object value) {} } }'
-'namespace EtgMultiplayer {'
+'namespace EtgMultiplayer { using Port = EtgMultiplayerPlugin.WeaponDescriptorPort;'
 Members WeaponRefactorRules @('WeaponRefactorRules') -Top
 Members Protocol @('WireSessionKey','SourceTickCodec','RemotePoseGate','PoseAcceptResult','PoseReject','RemotePoseWatermark') -Top
 'public sealed class EtgMultiplayerPlugin {'
-Members GunPresentation @()
+Members WeaponOperationReplayCore @('WeaponOperationReplayCore') -Top
+'internal static class WeaponDescriptorFlow {'
+Members WeaponDescriptorWire @('GunPhase','GunStateFlags','UpdateOperation','ReadQuantised') -Owner WeaponDescriptorFlow
+'} internal struct WeaponDescriptorPort {'
+Members PlayerMeshes @('InHand','FireActive','PhaseIdle','HandOffsetScale') -Owner WeaponDescriptorPort
+'} internal sealed class EtgMultiplayerWeaponsState {'
+Members WeaponsState @('remoteGunVisuals','remoteSecondaryGunVisuals','remoteGunDescriptors','remoteSecondarySamples',
+    'gunVisualResources','remoteGunVfxLeases','remoteGunVfxOwners','gunVfxEvents','secondaryGunVfxEvents',
+    'gunVfxCaptured','gunVfxSpawned','gunVfxRetired','gunVfxDropped','gunVfxOverCap','gunVfxFinalSpawned',
+    'gunVfxCriticalSpawned','gunVfxReloadSpawned','gunVfxEmptySpawned','remoteGunFooterMisses','secondaryFooterMisses',
+    'remoteSecondarySamplesReceived','remoteGunOperations','reloadSceneDeferred','operationReplay','lastLocalPhase',
+    'lastSecondaryPhase','localPhaseStartedAt','primaryShot','lifeOrb') -Owner EtgMultiplayerWeaponsState
+'} sealed class EtgMultiplayerProjectilesState {'
+Members ProjectilesState @('replicaRangeOverrides','hostProjectileIds') -Owner EtgMultiplayerProjectilesState
+'}'
+Members CompatShadowGuns @('ConfirmDirectShadowShot','ForgetFiredShot','DecodeShotSourceId')
 Members Weapons @(
     'NoRemoteGun','WeaponFooterOffset','WeaponFooterSize','WeaponSecondaryOffset','WeaponSecondaryBlockSize',
     'WeaponPhaseOffset','WeaponMuzzleOverrideOffset','OverrideColorOffset','FlatColorOffset','HandOffsetScale',
-    'PhaseIdle','PhaseThrowPrep','WeaponDescriptorKindGun','RemoteWeaponDescriptor','RemoteGunVisual','RemoteSecondarySample',
+    'weaponsState','PhaseIdle','PhaseFire','PhaseThrowPrep','SlashLatchSeconds','WeaponDescriptorKindGun','RemoteWeaponDescriptor','RemoteGunVisual','RemoteSecondarySample',
     'WeaponOwnerForSlot','WeaponDescriptorOriginCurrent','DescriptorFor','ReadQuantised','WeaponFooterValid','IngestWeaponFooter',
-    'remoteGunVisuals','remoteSecondaryGunVisuals','remoteGunDescriptors','remoteSecondarySamples','GunVisualCacheCapacity',
-    'gunVisualResources',
+    'GunVisualCacheCapacity',
     'FlagFireCaptured','FlagFinalPool','FlagCriticalPool','FlagShotCountMask','FlagEmptyReload',
     'GunVfxFireNormal','GunVfxFireFinal','GunVfxFireCritical','GunVfxFireOverride','GunVfxReloadNormal','GunVfxReloadEmpty',
     'ClassifyGunVfxPool','GunVfxEventsPerSample','GunVfxLeaseCapacity','RemoteGunVfxRoot','RemoteGunVfxLease',
-    'GunVfxSpawnScope','gunVfxSpawnScope','remoteGunVfxLeases','remoteGunVfxOwners','GunVfxRootSpawn','SpawnGunVfxRoot',
+    'GunVfxSpawnScope','gunVfxSpawnScope','GunVfxRootSpawn','SpawnGunVfxRoot',
     'EndGunVfxLease','GunVfxPooledDespawned','GunVfxPoolUsable','RemoveGunVfxRoot',
     'PruneGunVfxRoots','StopContinuousMuzzle','UpdateMuzzlePhase','ObserveRemoteMuzzlePhases',
     'BuildContinuousMuzzleReader','ContinuousMuzzleOut','GunFireActive','GunPhase','GunStateFlags','GunInHand','UpdateOperation',
     'CaptureGunPoolCall','QueueGunVfxEvent','QueueSecondaryGunVfxEvent','DrainGunVfxEvents','DrainSecondaryGunVfxEvents',
-    'GunVfxEvent','gunVfxEvents','secondaryGunVfxEvents','gunVfxCaptured','GunVfxEventQueueCapacity','gunVfxOverrideAddress',
-    'GunVfxLifeOrbRelease','FlagLifeOrbRelease','reloadScenePendingGun','reloadScenePendingBits','reloadSceneDeferred',
-    'localOperationId','localSecondaryOperationId','ShadowShotBit','ShadowShotPulse',
+    'GunVfxEvent','GunVfxEventQueueCapacity',
+    'GunVfxLifeOrbRelease','FlagLifeOrbRelease',
+    'ShadowShotBit','ShadowShotPulse','ShadowShotHand',
     'ReplayRemoteGunVfx','ReplayRemoteSecondaryGunVfx','ReplayRemoteHandGunVfx','ReplayRemoteGunFire','ReplayRemoteGunReload',
     'RemoteGunVfxMuzzleAnchor','RemoteGunVfxReloadAnchor','RemoteGunVfxLeaseFor','RetireGunVfxLease',
     'RetireRemoteGunVfx','DespawnGunVfx'
@@ -88,8 +105,8 @@ Members ShadowPlayer @(
     'ShouldDiscardShadowProjectile','NeutralizeShadowProjectile','RetireSpentShadowProjectile','ForgetShadowProjectile'
 )
 Members PlayerShots @('playerShotRangeOverrides','UncapPlayerShotRange','ShortPlayerShotRange','ApplyPlayerShotRange',
-                     'PlayerShotCreated','playerShotRangeUncapped')
-Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaRangeOverride','NetworkProjectilePoolBoundary')
+                     'PlayerShotCreated','playerShotRangeUncapped','CloneShotSource820')
+Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeOverride','NetworkProjectilePoolBoundary')
 @'
     const int MaxPeers=3, PacketSize=24;
     const byte ProtocolRevision=255;
@@ -106,9 +123,7 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
     Guid wireSessionId=Guid.NewGuid();
     uint sessionEpoch=4;
     int myFloor=1, hostFloorCounter=1;
-    long remoteGunFooterMisses,secondaryFooterMisses,remoteSecondarySamplesReceived,remoteReloadCancelSkips;
-    long gunVfxSpawned,gunVfxRetired,gunVfxDropped,gunVfxOverCap,gunVfxFinalSpawned,gunVfxCriticalSpawned;
-    long gunVfxReloadSpawned,gunVfxEmptySpawned;
+    class PlayerSpaceshipController : PlayerController {}
     public struct Vector2 {public Vector2(float x,float y){} public static Vector2 zero;}
     public struct Vector3 {
         public float y,z;
@@ -116,7 +131,7 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         public static Vector3 one;
         public static Vector3 operator -(Vector3 a,Vector3 b){return a;}
     }
-    struct Color {public Color(float a,float b,float c,float d){}}
+    internal struct Color {public Color(float a,float b,float c,float d){}}
     static class AccessTools {
         public static FieldInfo Field(Type type,string name){return type.GetField(name,BindingFlags.Instance|BindingFlags.NonPublic);}
     }
@@ -137,7 +152,7 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         public void SetActive(bool active){activeSelf=active;}
         public GameObject(string name="") {transform=new Transform{gameObject=this};}
     }
-    sealed class tk2dBaseSprite {}
+    internal sealed class tk2dBaseSprite {}
     internal enum VFXPoolType {None,All}
     internal class VFXObject { public GameObject effect=new GameObject(); }
     internal struct Quaternion {}
@@ -192,7 +207,7 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
                 Pool(p);root.activeSelf=false;root.returns++;return true;
             }
             if(!root.activeSelf || root.transform.parent!=Instance.VFX
-                || EtgMultiplayerPlugin.Instance.remoteGunVfxOwners.ContainsKey(root)) violations++;
+                || EtgMultiplayerPlugin.Instance.weaponsState.remoteGunVfxOwners.ContainsKey(root)) violations++;
             EndGunVfxLease(root); GunVfxPooledDespawned(root.transform);
             if(sibling!=null){EndGunVfxLease(sibling);sibling.activeSelf=false;sibling=null;}
             root.activeSelf=false; root.returns++; return true;
@@ -227,7 +242,7 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         internal VFXPool reloadEffects=new VFXPool(), emptyReloadEffects=new VFXPool();
         internal ProjectileModule DefaultModule=new ProjectileModule();
     }
-    class GunVisualResource {public Gun nativeGun;}
+    internal class GunVisualResource {public Gun nativeGun;}
     class Map {
         public Gun ShadowGun(ushort id) {return Instance.loop.nativeGun;}
     }
@@ -239,7 +254,7 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
     bool TryGunShotModule(Gun g,int i,out ProjectileModule module){module=g.DefaultModule;return i==0;}
     static bool GunVfxChargeMuzzlePool(Gun g,VFXPool p){return false;}
     bool TryGunVfxOverrideAddress(Gun g,VFXPool pool,out uint address){address=0;return false;}
-    class Peer {
+    internal class Peer {
         public int assignedSlot;
         public uint originBinding,remoteMuzzleOverrideAddress;
         public ushort remoteGunId,remoteOperationId,remoteGunAngle,remoteGunSprite;
@@ -250,9 +265,9 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         public RemotePoseGate poseGate=new RemotePoseGate();
         public Guid incarnation=Guid.NewGuid();
     }
-    class RemoteGunOperation {public ushort operationId;}
+    internal class RemoteGunOperation {public ushort operationId;}
     Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
-    Dictionary<int,RemoteGunOperation> remoteGunOperations=new Dictionary<int,RemoteGunOperation>();
+
     ushort FromWireGunId(ushort id){return id;}
     bool TakeRemoteReloadLog(){return false;}
     void StartRemoteReloadCasings(int s,Peer p,bool off=false,ushort id=0,ushort op=0){}
@@ -262,7 +277,7 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
     void DisposeRemoteSecondaryGunVisual(int s,string reason){RetireRemoteGunVfx(~s);}
     void RetireRemoteGunChildPresentation(int s){}
     void RetireRemoteReloadSceneTransient(int s){}
-    void RetireRemoteLifeOrb(int s){}
+    internal class RemoteLifeOrbDisplay { public void RetireRemoteLifeOrb(int s){} }
     void TickRemoteGunChildPresentation(int s){}
     void ReplayRemoteReloadScene(Peer p,RemoteGunVfxLease l,int s,RemoteGunVisual v,byte flags){}
     void ReplayRemoteLifeOrb(int s,Peer p,RemoteGunVisual v){}
@@ -273,10 +288,10 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         remotePlayers[s]=p;
         var d=new RemoteWeaponDescriptor{owner=p,present=true,originBinding=binding,gunId=id,secondaryGunId=Loop,
             wireSession=wireSessionId,epoch=sessionEpoch,floor=1,secondaryFlags=1,equipmentRevision=3};
-        remoteGunDescriptors[s]=d;
-        gunVisualResources[id]=ResolveGunVisual(id);
-        remoteGunVisuals[s]=new RemoteGunVisual{go=new GameObject(),body=new GameObject(),origin=d,gunId=id};
-        remoteSecondaryGunVisuals[s]=new RemoteGunVisual{go=new GameObject(),body=new GameObject(),origin=d,gunId=Loop};
+        weaponsState.remoteGunDescriptors[s]=d;
+        weaponsState.gunVisualResources[id]=ResolveGunVisual(id);
+        weaponsState.remoteGunVisuals[s]=new RemoteGunVisual{go=new GameObject(),body=new GameObject(),origin=d,gunId=id};
+        weaponsState.remoteSecondaryGunVisuals[s]=new RemoteGunVisual{go=new GameObject(),body=new GameObject(),origin=d,gunId=Loop};
         return p;
     }
     static void Put(byte[] b,int n,ushort id){b[n]=(byte)id;b[n+1]=(byte)(id>>8);}
@@ -300,34 +315,36 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         if(draw){ReplayRemoteHandGunVfx(s);if(offOp!=0) ReplayRemoteHandGunVfx(~s);}
         return true;
     }
-    RemoteGunVfxLease Lease(int s){return remoteGunVfxLeases[s];}
+    RemoteGunVfxLease Lease(int s){return weaponsState.remoteGunVfxLeases[s];}
     void Teardown(int s){RetireRemoteGunVfx(s);RetireRemoteGunVfx(~s);}
     readonly PlayerController heldPlayer=new PlayerController();
-    byte rightPhase,leftPhase;
-    float rightTime,leftTime;
     void PrepareHeld() {
         var player=GameManager.Instance.PrimaryPlayer=heldPlayer;
         player.CurrentGun=new Gun{PickupObjectId=177,CurrentOwner=player,IsFiring=true,usesContinuousMuzzleFlash=true,muzzleFlashEffects=new VFXPool()};
         player.CurrentSecondaryGun=new Gun{PickupObjectId=177,CurrentOwner=player,IsFiring=true,usesContinuousMuzzleFlash=true,muzzleFlashEffects=new VFXPool()};
         player.CurrentGun.transform.parent=player.CurrentSecondaryGun.transform.parent=player.transform;
-        localOperationId=localSecondaryOperationId=0;rightPhase=leftPhase=PhaseIdle;
+        if(weaponsState.operationReplay.PrimaryId!=0 || weaponsState.operationReplay.SecondaryId!=0) throw new Exception("held scenario requires a fresh sender");
     }
-    ShadowShotPulse pulse;
+
     void HeldSample(Peer p,uint seq,bool right,bool left,bool draw=true,bool shoot=false) {
-        ushort before=localOperationId;
+        ushort before=weaponsState.operationReplay.PrimaryId;
         var pc=heldPlayer;
         var a=pc.CurrentGun;var b=pc.CurrentSecondaryGun;
         a.SetLoop(right);b.SetLoop(left); // IsFiring deliberately stays true, even at the wall.
         byte phase=GunPhase(a,pc,false),offPhase=GunPhase(b,pc,true);
-        byte flags=UpdateOperation(phase,a,ref localOperationId,ref rightPhase,ref rightTime);
-        byte offFlags=UpdateOperation(offPhase,b,ref localSecondaryOperationId,ref leftPhase,ref leftTime);
+        byte flags=weaponsState.operationReplay.UpdatePhase(weaponsState,false,phase,a);
+        byte offFlags=weaponsState.operationReplay.UpdatePhase(weaponsState,true,offPhase,b);
         flags|=DrainGunVfxEvents(a,phase);
         offFlags|=DrainSecondaryGunVfxEvents(b,offPhase);
         Time.frameCount++;
-        if(shoot)pulse.Note(a);
+        if(shoot) {
+            var candidate=new Projectile{Owner=pc};
+            weaponsState.primaryShot.Begin(a,candidate);
+            if(!weaponsState.primaryShot.Confirm(a,candidate))throw new Exception("direct shot not confirmed");
+        }
         byte state=GunStateFlags(a,pc,false);
-        state|=pulse.Sample(a,phase,ref localOperationId,before);
-        if(!Pose(p,seq,localOperationId,phase,flags,localSecondaryOperationId,offPhase,offFlags,draw,Loop,0,
+        state|=weaponsState.operationReplay.SampleShot(weaponsState,false,a,phase,before);
+        if(!Pose(p,seq,weaponsState.operationReplay.PrimaryId,phase,flags,weaponsState.operationReplay.SecondaryId,offPhase,offFlags,draw,Loop,0,
             state,GunStateFlags(b,pc,true)))throw new Exception("held pose rejected");
     }
     void BlockedLoop() {
@@ -347,19 +364,39 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         HeldSample(p,3,false,true);
         Check(shared.calls==before+3 && main.returns==m+1,"blocked hold does not respawn");
         HeldSample(p,4,true,true);
-        Check(p.remotePhase==PhaseFire && (p.remoteGunState&1)!=0 && localOperationId==4 && Lease(1).continuousRoots==2,"leave wall while held restarts main");
+        Check(p.remotePhase==PhaseFire && (p.remoteGunState&1)!=0 && weaponsState.operationReplay.PrimaryId==4 && Lease(1).continuousRoots==2,"leave wall while held restarts main");
         HeldSample(p,5,true,false);
-        Check((remoteSecondarySamples[1].state&1)==0 && Lease(~1).continuousRoots==0 && off.returns==l+1,"held offhand stops independently");
+        Check((weaponsState.remoteSecondarySamples[1].state&1)==0 && Lease(~1).continuousRoots==0 && off.returns==l+1,"held offhand stops independently");
         HeldSample(p,6,true,true);
-        Check(localSecondaryOperationId==4 && Lease(~1).continuousRoots==2 && Lease(1).continuousRoots==2 && shared.calls==before+5,"offhand restarts once");
-        Check(gunVfxCaptured==4 && gunVfxEvents.Count==0 && secondaryGunVfxEvents.Count==0,"only actual loop starts captured and drained");
+        bool restarted=weaponsState.operationReplay.SecondaryId==4 && Lease(~1).continuousRoots==2 && Lease(1).continuousRoots==2 && shared.calls==before+5;
+        Check(weaponsState.gunVfxCaptured==4 && weaponsState.gunVfxEvents.Count==0 && weaponsState.secondaryGunVfxEvents.Count==0,"only actual loop starts captured and drained");
         Check(other.returns==n && other.activeSelf && shared.kept==0,"same gun other peer and shared pool untouched");
         var a=heldPlayer.CurrentGun;a.SetLoop(false);
         a.DefaultModule.shootStyle=ProjectileModule.ShootStyle.Beam;
         Check(GunPhase(a,heldPlayer,false)==PhaseFire && (GunStateFlags(a,heldPlayer,false)&1)!=0,"beam hold unaffected");
         a.DefaultModule.shootStyle=ProjectileModule.ShootStyle.Automatic;a.usesContinuousMuzzleFlash=false;
         Check(GunPhase(a,heldPlayer,false)==PhaseFire,"ordinary fire unaffected");
+
+        // Observe the outgoing receiver, not the empty tables of the next scenario.
+        var hands=new[]{Lease(1),Lease(~1),Lease(0)};
+        var leases=weaponsState.remoteGunVfxLeases;
+        var owners=weaponsState.remoteGunVfxOwners;
+        var returns=new Dictionary<GameObject,int>();
+        bool clean=owners.Count==6;
+        foreach(var hand in hands) {
+            clean &= hand.spawned.Count==2 && hand.continuousRoots==2;
+            foreach(var item in hand.spawned) {
+                var root=item.instance;
+                clean &= root.activeSelf && owners.ContainsKey(root) && owners[root]==hand;
+                returns.Add(root,root.returns);
+            }
+        }
         Teardown(1);Teardown(0);
+        clean &= returns.Count==6 && leases.Count==0 && owners.Count==0 && SpawnManager.violations==0;
+        foreach(var hand in hands) clean &= hand.spawned.Count==0 && hand.continuousRoots==0;
+        foreach(var pair in returns)
+            clean &= !pair.Key.activeSelf && pair.Key.returns==pair.Value+1 && pair.Key.transform.parent==SpawnManager.Instance.VFX;
+        Check(restarted && clean,"offhand restarts once; both slots return their active roots at teardown");
     }
     void MissedLoopStart() {
         PrepareHeld();
@@ -367,7 +404,7 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         var gun=loop.nativeGun;
         var pool=gun.muzzleFlashEffects;
         int before=pool.calls;
-        long captured=gunVfxCaptured;
+        long captured=weaponsState.gunVfxCaptured;
         // Same native rising edge as #177, then two accepted poses before the first draw.
         HeldSample(p,1,true,false,false,true);
         Check(p.remoteOperationId==2 && (p.remoteOperationFlags&FlagFireCaptured)!=0 && pool.calls==before,
@@ -376,18 +413,18 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         Check(p.remoteOperationId==3 && p.remoteOperationFlags==0 && (p.remoteGunState&(1|ShadowShotBit))==(1|ShadowShotBit),
             "next automatic shot advances op without another pool event");
         var lease=Lease(0);
-        Check(lease.continuousRoots==2 && pool.calls==before+1 && remoteGunVfxOwners.Count==2,
+        Check(lease.continuousRoots==2 && pool.calls==before+1 && weaponsState.remoteGunVfxOwners.Count==2,
             "held primary recovers the missed start at op 3");
         var root=lease.spawned[0].instance;
-        Check(root.activeSelf && root.transform.parent==lease.muzzleAnchor && remoteGunVfxOwners[root]==lease,
+        Check(root.activeSelf && root.transform.parent==lease.muzzleAnchor && weaponsState.remoteGunVfxOwners[root]==lease,
             "real root belongs to the drawn hand");
         ReplayRemoteGunVfx(0);
         for(uint i=3;i<=24;i++)HeldSample(p,i,true,false,true,true);
-        Check(p.remoteOperationId==25 && pool.calls==before+1 && gunVfxCaptured==captured+1 &&
+        Check(p.remoteOperationId==25 && pool.calls==before+1 && weaponsState.gunVfxCaptured==captured+1 &&
             lease.continuousRoots==2 && lease.spawned[0].instance==root,"24 shots, one captured edge, one remote loop");
         heldPlayer.CurrentGun.IsFiring=false;
         HeldSample(p,25,false,false,false);
-        Check(!root.activeSelf && lease.continuousRoots==0 && remoteGunVfxOwners.Count==0,
+        Check(!root.activeSelf && lease.continuousRoots==0 && weaponsState.remoteGunVfxOwners.Count==0,
             "first stop retires both roots at ingest without waiting for draw");
         Pose(p,26,25,PhaseFire,state:1);
         Pose(p,27,26,PhaseFire,state:ShadowShotBit);
@@ -424,7 +461,7 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         var first=Lease(1).spawned[0].instance;
         var other=Lease(0).spawned[0].instance;
         var left=Lease(~1).spawned[0].instance;
-        Check(remoteGunVfxOwners.Count==6 && pool.calls==3 && pool.kept==0,"two owners and offhand, no shared references");
+        Check(weaponsState.remoteGunVfxOwners.Count==6 && pool.calls==3 && pool.kept==0,"two owners and offhand, no shared references");
         Check(!Pose(p,1,65534,PhaseFire,fire,10,PhaseFire,fire),"duplicate rejected");
         ReplayRemoteGunVfx(1);ReplayRemoteSecondaryGunVfx(1);
         Pose(p,2,65535,PhaseFire,0,11,PhaseFire,0);
@@ -460,13 +497,13 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         Pose(p,13,8,PhaseReload);
         Check(Lease(1).continuousRoots==0 && Lease(1).spawned.Count==4,"normal reload");
         Teardown(1);
-        Check(remoteGunVfxOwners.Count==2 && other.activeSelf,"teardown isolated");
+        Check(weaponsState.remoteGunVfxOwners.Count==2 && other.activeSelf,"teardown isolated");
         GunVfxPooledDespawned(other.transform); other.activeSelf=false; SpawnManager.next=other;
-        Check(Lease(0).continuousRoots==1 && !remoteGunVfxOwners.ContainsKey(other),"natural pool boundary");
+        Check(Lease(0).continuousRoots==1 && !weaponsState.remoteGunVfxOwners.ContainsKey(other),"natural pool boundary");
         p=Equip(1,21,Flash);
         Pose(p,1,2,PhaseIdle,fire|FlagShotCountMask,gun:Flash);
         Check(Lease(1).spawned.Count==4 && Lease(1).continuousRoots==0,"ordinary same-frame flash count");
-        Check(remoteGunVfxOwners[other]==Lease(1),"reused root changes owner");
+        Check(weaponsState.remoteGunVfxOwners[other]==Lease(1),"reused root changes owner");
         Pose(q,2,2,PhaseIdle);
         Check(other.activeSelf && Lease(1).spawned.Count==4,"previous owner cannot retire reused root");
         Teardown(0); Teardown(1);
@@ -474,7 +511,7 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         p=Equip(1,31);
         Pose(p,1,1,PhaseFire,fire,1,PhaseFire,fire);
         Pose(p,2,2,PhaseFire,fire,draw:false,gun:Flash);
-        Check(remoteGunVfxOwners.Count==0,"gun change and empty offhand before draw");
+        Check(weaponsState.remoteGunVfxOwners.Count==0,"gun change and empty offhand before draw");
         Teardown(1);
         p=Equip(1,32); Pose(p,1,1,PhaseFire,fire);
         var old=Lease(1);
@@ -485,9 +522,9 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         ReplayRemoteGunFire(q,Lease(1),1,0f,false,fire|FlagCriticalPool|FlagFinalPool,true);
         Check(Lease(1).continuousRoots==2 && Lease(1).spawned.Count==3,"charge override not a loop");
         for(ushort i=2;i<=70;i++) Pose(q,i,i,PhaseFire,fire|FlagCriticalPool);
-        Check(Lease(1).spawned.Count==64 && Lease(1).continuousRoots==2 && gunVfxOverCap==8,"bounded mixed lease");
+        Check(Lease(1).spawned.Count==64 && Lease(1).continuousRoots==2 && weaponsState.gunVfxOverCap==8,"bounded mixed lease");
         Pose(q,71,70,PhaseIdle);
-        Check(Lease(1).spawned.Count==62 && remoteGunVfxOwners.Count==62,"only tagged roots retired");
+        Check(Lease(1).spawned.Count==62 && weaponsState.remoteGunVfxOwners.Count==62,"only tagged roots retired");
         Teardown(1);
         p=Equip(1,34);
         Pose(p,1,1,PhaseFire,fire|FlagFinalPool,1,PhaseFire,fire);
@@ -495,11 +532,11 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         SpawnManager.sibling=Lease(1).spawned[0].instance;
         Pose(p,3,2,PhaseIdle,0,2,PhaseFire,0);
         Check(Lease(1).spawned.Count==0 && Lease(~1).continuousRoots==2,"sibling returns during pool callback");
-        var untagged=remoteSecondarySamples[1];
+        var untagged=weaponsState.remoteSecondarySamples[1];
         untagged.versioned=false;untagged.sourceTick=12;
         var fresh=new RemoteWeaponDescriptor{owner=p,present=true,originBinding=p.originBinding,gunId=Loop,secondaryGunId=Loop,
             wireSession=wireSessionId,epoch=sessionEpoch,floor=1,secondaryFlags=1,equipmentRevision=3,sourceTick=12};
-        remoteGunDescriptors[1]=fresh;
+        weaponsState.remoteGunDescriptors[1]=fresh;
         ObserveRemoteMuzzlePhases(p,untagged);
         Check(Lease(~1).continuousRoots==2,"primary override uses refreshed descriptor tick for held offhand");
         untagged.phase=PhaseIdle;ObserveRemoteMuzzlePhases(p,untagged);
@@ -509,8 +546,8 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         Check(Lease(1).continuousRoots==2 && Lease(~1).spawned.Count==0,"actual fallback pool and same-frame offhand stop");
         gun.finalMuzzleFlashEffects.type=VFXPoolType.All;
         Teardown(1);
-        Check(remoteGunVfxOwners.Count==0 && SpawnManager.violations==0 && gunVfxSpawnScope.pool==null,"all roots unlinked before despawn");
-        Check(gunVfxDropped==0,"all selected fixture pools usable");
+        Check(weaponsState.remoteGunVfxOwners.Count==0 && SpawnManager.violations==0 && gunVfxSpawnScope.pool==null,"all roots unlinked before despawn");
+        Check(weaponsState.gunVfxDropped==0,"all selected fixture pools usable");
     }
 
     // The game runs HandleRange before Move. This fixture models just straight-line displacement,
@@ -610,7 +647,7 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
     static int shadowActionDepth,shadowProjectilesCreated,shadowBeamsCreated;
     static bool shadowDiscardActiveShot;
     int spawningRemoteProjectileReplica;
-    Dictionary<Projectile,int> hostProjectileIds=new Dictionary<Projectile,int>(),firedShotSources=new Dictionary<Projectile,int>();
+    Dictionary<Projectile,int> firedShotSources=new Dictionary<Projectile,int>();
     static bool ShadowShotRequiresAuthoritativeRelay(Projectile p){return false;}
     static void RestoreShadowPrimaryBeam(BeamController b){}
     static void DisarmShadowCerebralBore(CerebralBoreProjectile b,bool d){}
@@ -732,26 +769,51 @@ Members Projectiles @('RestoreProjectileRange','replicaRangeOverrides','ReplicaR
         var b=Spawn(40f);Pool(b);
         a.ElapsedTime=10f; a.distance=2f; a.Speed=0f; a.LocalDeltaTime=.016f;
         for(uint n=0;n<20000;n++)Cycle(p,n,a,b);
-        long beforeSpawn=gunVfxSpawned,beforeStop=gunVfxRetired;
+        long beforeSpawn=weaponsState.gunVfxSpawned,beforeStop=weaponsState.gunVfxRetired;
         long start=GC.GetAllocatedBytesForCurrentThread();
         for(uint n=20000;n<120000;n++)Cycle(p,n,a,b);
         long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
-        Check(gunVfxSpawned-beforeSpawn==200000 && gunVfxRetired-beforeStop==400000,"both hands cycled");
+        Check(weaponsState.gunVfxSpawned-beforeSpawn==200000 && weaponsState.gunVfxRetired-beforeStop==400000,"both hands cycled");
         Check(a.deaths==1 && !b.SkipDistanceElapsedCheck && playerShotRangeOverrides.Count==0,"shot cycle");
-        Check(remoteGunVfxOwners.Count==0 && SpawnManager.violations==0,"no residual roots");
+        Check(weaponsState.remoteGunVfxOwners.Count==0 && SpawnManager.violations==0,"no residual roots");
         Console.WriteLine("warmup=20000 cycles=100000 pooledRoots=400000 allocated={0} B (CoreCLR, native stubs)",bytes);
         Check(bytes==0,"steady allocations");
     }
+    public static void RunBlockedLoop() {
+        Instance=new EtgMultiplayerPlugin();Instance.BlockedLoop();
+    }
     public static void Run() {
         Instance=new EtgMultiplayerPlugin();
-        Instance.Muzzles();Instance.BlockedLoop();Instance.MissedLoopStart();int vfx=checks;
+        Instance.Muzzles();
+        RunBlockedLoop();
+        Instance=new EtgMultiplayerPlugin();Instance.MissedLoopStart();int vfx=checks;
         Instance.SilentRetirement();Instance.Shots();int shots=checks-vfx;
-        Instance.Warm();
+        Instance=new EtgMultiplayerPlugin();Instance.Warm();
         Console.WriteLine("PASS assertions={0} muzzle={1} shots={2} steady={3} failed=0 C#5 offline",checks,vfx,shots,checks-vfx-shots);
     }
 }
 }
 '@
 ) -join [Environment]::NewLine
-Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/warn:0'
+$compilerOptions = '/langversion:5','/optimize+','/warn:0'
+Add-Type -TypeDefinition $code -CompilerOptions $compilerOptions
+
+# Skip the restarted offhand's retirement only in an isolated in-memory product projection.
+# A compilation failure or any other failing assertion is not evidence that the control worked.
+$tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code,$options)
+$retire = @($tree.GetRoot().DescendantNodes().Where({
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'RetireRemoteGunVfx'
+}))
+if ($retire.Count -ne 1) { throw 'Expected one product retirement method for the negative control' }
+$mutant = $code.Insert($retire[0].Body.OpenBraceToken.Span.End,' if (slot == ~1) return; ')
+$mutant = $mutant -creplace '\b(EtgMultiplayer|UnityEngine)\b','MuzzleMutation$1'
+Add-Type -TypeDefinition $mutant -CompilerOptions $compilerOptions
+$caught = $false
+try { [MuzzleMutationEtgMultiplayer.EtgMultiplayerPlugin]::RunBlockedLoop() }
+catch {
+    if ($_.Exception.GetBaseException().Message -cne 'FAIL: offhand restarts once; both slots return their active roots at teardown') { throw }
+    $caught = $true
+}
+if (!$caught) { throw 'Missed offhand cleanup escaped the teardown assertion' }
+Write-Output 'NEGATIVE missed old offhand cleanup rejected by outgoing-receiver teardown assertion'
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
