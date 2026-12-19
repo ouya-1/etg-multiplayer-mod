@@ -5926,6 +5926,16 @@
         "compiler"
       ],
       "review": "Checks room-entry seal and magnificence reset offline projections extracted from Round2 (does not execute Round2Audit.Main)."
+    },
+    {
+      "path": "offline/Networking/test_big_shotgun_wire_temp.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks big shotgun wire GUID, non-finite, length and revision negative controls with creation-identity verified temp cleanup."
     }
   ]
 }
