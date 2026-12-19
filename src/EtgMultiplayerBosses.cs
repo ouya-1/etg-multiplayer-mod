@@ -1023,6 +1023,7 @@ namespace EtgMultiplayer
             List<HealthHaver> visible = bossScratchVisible; visible.Clear();
             List<long> signature = bossScratchSignature; signature.Clear();
             BossFrame running = null;
+            BossIntroMotion runningMotion = null;
             PortraitSlideSettings runningPortrait = null;
             // #317 E8：肖像相位不能再用 bit3 判 Gull（bit3 语义改后非 Gull 入场期也会置位）；
             // 用组件判定保持 Gull=12、其它=3 的既有行为。
@@ -1039,6 +1040,7 @@ namespace EtgMultiplayer
                         continue;
                     }
                     AIActor actor = state.actor;
+                    BossIntroMotion motion = SampleBossIntroMotion(frame);
                     // #242：boss prefab 带 invisibleUntilAwaken，而副本没有原生 Awaken 流程 ⇒ 它的
                     // AIActor.State 永远是 ActorState.Inactive ⇒ AIActor.OnEnable 把 IsGone 置 true
                     // （decompiled/AIActor.cs:2062-2065）、renderer 关掉、刚体不碰人。
@@ -1101,14 +1103,15 @@ namespace EtgMultiplayer
                         if (!ReferenceEquals(actor.sprite.transform, actor.transform))
                         {
                             Vector3 local = actor.sprite.transform.localPosition;
-                            local.x = frame.spriteOffset.x; local.y = frame.spriteOffset.y;
+                            Vector2 offset = motion != null ? motion.offset : frame.spriteOffset;
+                            local.x = offset.x; local.y = offset.y;
                             actor.sprite.transform.localPosition = local;
                         }
                         else bossRootPinsSkipped++;
                         actor.sprite.UpdateZDepth();
                     }
                     actor.transform.localScale = new Vector3(frame.scale, frame.scale, 1f);
-                    DrawBossIntroActors(frame, actor);
+                    DrawBossIntroActors(frame, actor, motion);
                     ApplyMeduziVisual(frame.id, actor);
                     TrackGullFeatherPhase(frame, actor);
                     TrackGullIntroPresentation(frame, actor);
@@ -1127,6 +1130,7 @@ namespace EtgMultiplayer
                     if ((frame.flags & 1) != 0)
                     {
                         running = frame;
+                        runningMotion = motion;
                         runningPortrait = BossPortraitSettings(actor, player.CurrentRoom);
                         runningGull = actor.GetComponent<GatlingGullIntroDoer>() != null;
                     }
@@ -1162,14 +1166,14 @@ namespace EtgMultiplayer
             if (running != null)
             {
                 BeginClientBossIntro();
-                gm.MainCameraController.OverridePosition = running.camera.ToVector3ZUp(-10f);
+                gm.MainCameraController.OverridePosition = runningMotion.camera.ToVector3ZUp(-10f);
                 // 镜头缩放：按客机自身外部缩放基准叠乘相对倍率，通过中心化租约管理还原。
                 ApplyZoomLeaseRelative(ZoomLeaseBossIntro, gm.MainCameraController,
-                    running.zoomTarget, running.zoomCurrent, true, false);
+                    running.zoomTarget, runningMotion.zoom, true, false);
                 // #95 N3：`BOSS-LOOP` 是 1 秒节流，覆盖不了入场那几百毫秒的窗口，于是
                 // 「客机 zoomMax=1 而主机 zoomAtCallback=0.66」分不清是采样粒度还是写回缺口。
                 // 这里只在**写进去的值变化**时记一条（有界 32 条），把实际写回的读数固定下来。
-                ReportBossZoomWrite(running.id, running.zoomTarget, running.zoomCurrent);
+                ReportBossZoomWrite(running.id, running.zoomTarget, runningMotion.zoom);
                 int portraitPhase = runningGull ? 12 : 3;
                 if (running.phase == portraitPhase && (!runningGull || running.gullExecutedPhase == portraitPhase)
                     && runningPortrait != null
@@ -1210,7 +1214,7 @@ namespace EtgMultiplayer
         private float bossZoomWritten = -1f, bossZoomWrittenCurrent = -1f;
         private int bossZoomWrites;
 
-        private void DrawBossIntroActors(BossFrame frame, AIActor actor)
+        private void DrawBossIntroActors(BossFrame frame, AIActor actor, BossIntroMotion motion)
         {
             // 影子**对所有 Boss** 都要逐帧跟（用户 2026-09-22 实测："主机 Boss 有影子，非主机没有"）。
             // 原生 `AIActor.Awake` 建影子、`Update` 里按 `ShadowObject` 摆位；复制体不跑原生逻辑 ⇒
@@ -1272,8 +1276,8 @@ namespace EtgMultiplayer
             }
             if (frame.introSprite < sprite.Collection.spriteDefinitions.Length) sprite.SetSprite(frame.introSprite);
             sprite.renderer.enabled = (frame.flags & 16) != 0;
-            sprite.transform.position = frame.introPosition;
-            sprite.HeightOffGround = frame.introHeight;
+            sprite.transform.position = motion != null ? motion.sprite : frame.introPosition;
+            sprite.HeightOffGround = motion != null ? motion.height : frame.introHeight;
             sprite.UpdateZDepth();
             tk2dSprite gun;
             if ((frame.flags & 32) != 0 && (!bossIntroGuns.TryGetValue(frame.id, out gun) || gun == null))
@@ -1997,6 +2001,7 @@ namespace EtgMultiplayer
 
         private void EndClientBossIntro()
         {
+            if (bossIntroMotions.Count != 0) bossIntroMotions.Clear();
             if (!clientBossIntro) return;
             clientBossIntro = false;
             if (clientOldKingIntroStarted)
@@ -2096,10 +2101,8 @@ namespace EtgMultiplayer
             // 入场接管期间不还锁。
             //
             // `want` 里有 `!clientBossIntro`，但那是「我该不该持有」的判据，不是「这把锁现在归谁」。
-            // `BeginClientBossIntro` 会自己 `SetManualControl(true)`，并把机位写成
-            // `running.camera.ToVector3ZUp(-10f)` —— 与本函数 `want` 分支里写的是**同一个表达式、
-            // 同一份主机读数**。所以入场拿到锁的下一帧，`want` 因 `!clientBossIntro` 变假走到这里，
-            // 而位置恰好相等 ⇒ 旧代码会把入场刚拿到的锁还回去
+            // 入场首帧直接对齐主机机位，随后在客机逐帧插值。下一帧 `want` 变假时，
+            // 即使位置仍相等，也不能把入场刚拿到的锁还回去
             // （`SetManualControl(false)` + `StartTrackingPlayer()`）；`BeginClientBossIntro` 开头的
             // `if (clientBossIntro) return;` 让它无法重取，整段入场演出镜头都在跟玩家。
             //
