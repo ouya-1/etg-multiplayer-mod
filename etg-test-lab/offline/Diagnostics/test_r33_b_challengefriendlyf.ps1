@@ -399,16 +399,8 @@ function Reflection {
             $_.Declaration.Variables.Identifier.ValueText -ccontains 'nativeReflectionCaller'
     })
     if ($callerMembers.Count -ne 4) { throw 'Missing reflection caller replay projection' }
-    $peerProjection = @'
-internal sealed class ReflectionTransportPeer : ReflectionTransportFlow.PeerState {
-    internal ReflectionTransportFlow.ScopeState scope;
-    internal override ReflectionTransportFlow.ScopeState Scope { get { return scope; } }
-    internal override void ClearLeaseQueries() { leaseQueries.Clear(); }
-    internal ReflectionTransportPeer(){handle=1;ready=true;}
-'@
-    $head = $head.Replace('class ReflectionTransportPeer {',$peerProjection)
-    $head = $head -replace '(?m)^ +public (?:int handle=1, leaseQueryCursor;|bool ready=true;|ulong nextLeaseQuery;|float lastLeaseQuery=float.NaN;|ProjectileReflectionMessageDelivery delivery;)\n',''
-    $head = $head -replace '(?m)^ +public Dictionary<uint,ProjectileReflectionReplicaState> pendingReflections =\n +new Dictionary<uint,ProjectileReflectionReplicaState>\(\);\n',''
+    # The shared literal owns only fixture boundaries. The peer and scope are
+    # declarations of the product host, not a rewritten fixture peer.
     $head = $head.Replace('public partial class EtgMultiplayerPlugin {','public partial class EtgMultiplayerPlugin : ReflectionTransportFlow.IPort<EtgMultiplayerPlugin.ReflectionTransportPeer> {')
     $transport = @((Unit ProjectileReflectionTransport).Members | Where-Object { $_.Identifier.ValueText -ceq 'ReflectionTransportFlow' })
     if ($transport.Count -ne 1) { throw 'Expected the actual reflection transport flow' }
@@ -460,7 +452,7 @@ internal sealed class ReflectionTransportPeer : ReflectionTransportFlow.PeerStat
     if ($gate.Count -ne 1) { throw 'Missing exact real snapshot decision' }
     $hotDecision = 'internal void Decision(NetworkProjectile state, ProjectileReflectionReplicaState snapshot) {' + $gate[0].ToString() + '}'
     $code = @(
-        'using PeerHandle = System.Int32; using NetworkProjectile = EtgMultiplayer.EtgMultiplayerPlugin.NetworkProjectile; using ReflectionTransportPeer = EtgMultiplayer.EtgMultiplayerPlugin.ReflectionTransportPeer; using PendingReflectionLeaseQuery = EtgMultiplayer.EtgMultiplayerPlugin.PendingReflectionLeaseQuery;'
+        'using NetworkProjectile = EtgMultiplayer.EtgMultiplayerPlugin.NetworkProjectile; using PendingReflectionLeaseQuery = EtgMultiplayer.EtgMultiplayerPlugin.PendingReflectionLeaseQuery;'
         $head.Replace('/*MOTION*/',$motion.ToString())
         $callerClass.ToString()
         Pick ProjectileReflectionCallers @('NativeReflectionCallerScope','NativeReflectionDeferredCall',
@@ -501,7 +493,7 @@ internal sealed class ReflectionTransportPeer : ReflectionTransportFlow.PeerStat
         $collision = @($visualOwner[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'ApplyProjectilePlayerCollision' })
         if ($collision.Count -ne 1) { throw 'Expected the real projectile collision projection' }
         $collision[0].ToString().Replace('Port port, ','').Replace('port.','')
-        Pick PlayerChainLightningDamage @('ReflectionTransportDue','ReflectionTransportTickBudget','reflectionTransportClock',
+        Pick PlayerChainLightningDamage @('ReflectionTransportPeer','ReflectionTransportScope','ReflectionTransportDue','ReflectionTransportTickBudget','reflectionTransportClock',
             'ArbitrateProjectileReflectionRequest','QueueProjectileReflectionMessage')
         Pick ProjectileTrapBridge @('PendingReflectionLeaseQuery','reflectionLeaseQueries','reflectionLeasePrefetch',
             'tier0LeaseFlush','TierZeroProjectileLeaseFlushCore','ReflectionLeases','LeaseDiscoveryClient','LeaseDiscoveryLifetime',
@@ -511,9 +503,9 @@ internal sealed class ReflectionTransportPeer : ReflectionTransportFlow.PeerStat
             'ReflectionLeaseObjectCurrent','TryGetProjectileReflectionLease','HandleProjectileReflectionLeaseLookup')
         Pick PlayerChainLightningDamage ReleaseLeaseChannel
 @'
-    ReflectionTransportFlow.ScopeState fixtureReflectionScope=new ReflectionTransportFlow.ScopeState();
+    ReflectionTransportScope fixtureReflectionScope=new ReflectionTransportScope();
     Dictionary<int,ReflectionTransportPeer> ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Peers { get { return reflectionTransportPeers; } }
-    ReflectionTransportFlow.ScopeState ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Scope { get { return fixtureReflectionScope; } set { fixtureReflectionScope=value; } }
+    ReflectionTransportFlow.ScopeState ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Scope { get { return fixtureReflectionScope; } set { fixtureReflectionScope=(ReflectionTransportScope)value; } }
     ulong ReflectionTransportFlow.IPort<ReflectionTransportPeer>.NextClient { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
     ulong ReflectionTransportFlow.IPort<ReflectionTransportPeer>.NextHost { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
     bool ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Client { get { return IsClient; } }
@@ -531,7 +523,42 @@ internal sealed class ReflectionTransportPeer : ReflectionTransportFlow.PeerStat
             && peer.delivery!=null && peer.delivery.Route.WireSession==wireSessionId && peer.delivery.Route.Floor==myFloor;
     }
     ReflectionTransportPeer ReflectionTransportFlow.IPort<ReflectionTransportPeer>.CapturePeer(int handle) { throw new NotSupportedException(); }
-    bool ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Send(ReflectionTransportPeer peer,byte[] packet){ throw new NotSupportedException(); }
+    byte[] offlineAccept;
+    bool receivingOfflineOffer;
+    bool ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Send(ReflectionTransportPeer peer,byte[] packet){
+        if(!receivingOfflineOffer || offlineAccept!=null) throw new NotSupportedException();
+        offlineAccept=packet;
+        return true;
+    }
+    void EstablishFixtureLink(EtgMultiplayerPlugin client, ReflectionTransportPeer hostPeer,
+        ReflectionTransportPeer clientPeer, ProjectileReflectionDeliveryRoute route) {
+        hostPeer.handle=clientPeer.handle=1;
+        hostPeer.scope=fixtureReflectionScope;
+        clientPeer.scope=client.fixtureReflectionScope;
+        clientPeer.scope.session=route.WireSession;
+        clientPeer.scope.floor=route.Floor;
+        clientPeer.scope.slot=route.Remote.Slot;
+        clientPeer.scope.binding=route.Remote.ConnectionGeneration;
+        clientPeer.identityBinding=route.Local.ConnectionGeneration;
+        hostPeer.binding=route.Remote.ConnectionGeneration;
+        hostPeer.slot=route.Remote.Slot;
+        clientPeer.slot=route.Local.Slot;
+        hostPeer.clientGeneration=clientPeer.clientGeneration=1;
+        hostPeer.hostGeneration=clientPeer.hostGeneration=1;
+        hostPeer.challenge=clientPeer.challenge=route.Stream;
+        if(hostPeer.ready || clientPeer.ready) throw new Exception("unaccepted link started ready");
+        client.receivingOfflineOffer=true;
+        try {
+            ReflectionTransportFlow.Receive(client,ProjectileReflectionTransportWire.EncodeOffer(
+                ProjectileReflectionTransportWire.Offer,1,route.Stream,1,route),1);
+        } finally { client.receivingOfflineOffer=false; }
+        if(!clientPeer.ready || hostPeer.ready || client.offlineAccept==null)
+            throw new Exception("real Offer must admit only the client and produce Accept");
+        ReflectionTransportFlow.Receive(this,client.offlineAccept,1);
+        client.offlineAccept=null;
+        if(!hostPeer.ready || !hostPeer.delivery.Route.Same(clientPeer.delivery.Route.Reverse()))
+            throw new Exception("real Accept must admit the host on the same route");
+    }
     void ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Release(ReflectionTransportPeer peer,ProjectileReflectionMessageDelivery channel){ ReleaseLeaseChannel(peer,channel); }
     void ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Retired(){throw new NotSupportedException();}
     void ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Rejected(){throw new NotSupportedException();}
@@ -596,7 +623,7 @@ internal sealed class ReflectionTransportPeer : ReflectionTransportFlow.PeerStat
 '@
         (Part $r28 '    void Run(){' '        var gone=Create(8);').Replace(
             'var cp=c.reflectionTransportPeers[1]=new ReflectionTransportPeer { delivery=new ProjectileReflectionMessageDelivery(route.Reverse()) };',
-            'var cp=c.reflectionTransportPeers[1]=new ReflectionTransportPeer { delivery=new ProjectileReflectionMessageDelivery(route.Reverse()) }; hp.scope=fixtureReflectionScope; cp.scope=c.fixtureReflectionScope;')
+            'var cp=c.reflectionTransportPeers[1]=new ReflectionTransportPeer { delivery=new ProjectileReflectionMessageDelivery(route.Reverse()) }; EstablishFixtureLink(c,hp,cp,route);')
 @'
         var e=Create(9);
         var s=c.Ask(e);
@@ -656,17 +683,25 @@ internal sealed class ReflectionTransportPeer : ReflectionTransportFlow.PeerStat
         'namespace EtgMultiplayer { internal static class ProjectileSnapshotRouter {'
         $newer[0].ToString()
         '} internal static class ReflectionTransportFlow {'
-        $transportNames = @('ScopeState','TickBudget','IPort','PeerState','Inbound','Current','Due','Queue','Peek','Consume','Arbitrate')
+        $transportNames = @('ScopeState','TickBudget','IPort','PeerState','Inbound','Current','Due','Queue','Peek','Consume','Arbitrate',
+            'DropChannel','ClosePeer','Clear','EnsureScope','GetPeer','SendOffer','Receive')
         foreach ($name in $transportNames) {
             $part = @($transport[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name })
             if ($part.Count -ne 1) { throw "Expected real ReflectionTransportFlow.$name" }
             $part[0].ToString()
         }
         '} }'
-        foreach ($u in 'Protocol','ReliableStream','ProjectileReflectionHandoff','ProjectileReflectionDelivery',
+        foreach ($u in 'Protocol','ReliableStream','ProjectileReflectionTransportWire','ProjectileReflectionHandoff','ProjectileReflectionDelivery',
             'ProjectileReflectionMessages','ProjectileReflectionObservation','ProjectileReflectionState',
             'ProjectileReflectionReplicaState','ProjectileReflectionReplicas','ProjectileReflectionAgunim',
-            'ProjectileReflectionLeaseDiscovery') { (Unit $u).ToString() }
+            'ProjectileReflectionLeaseDiscovery') {
+                $unit = Unit $u
+                if ($u -ceq 'ProjectileReflectionLeaseDiscovery') {
+                    $aliases = @($unit.Parent.Usings | Where-Object Alias | ForEach-Object ToString)
+                    $unit.ToString().Insert($unit.OpenBraceToken.Span.End - $unit.Span.Start,
+                        [Environment]::NewLine + ($aliases -join [Environment]::NewLine))
+                } else { $unit.ToString() }
+            }
     )
     Compile Reflection $code
 }

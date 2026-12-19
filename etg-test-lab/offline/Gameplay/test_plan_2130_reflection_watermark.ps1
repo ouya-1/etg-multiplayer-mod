@@ -32,12 +32,19 @@ function Pick($unit, [string[]]$names) {
 $units = foreach ($name in 'Protocol','ReliableStream','ProjectileReflectionHandoff',
     'ProjectileReflectionDelivery','ProjectileReflectionMessages','ProjectileReflectionObservation',
     'ProjectileReflectionState','ProjectileReflectionReplicaState','ProjectileReflectionReplicas',
-    'ProjectileReflectionAgunim','ProjectileReflectionLeaseDiscovery') {
+    'ProjectileReflectionAgunim') {
     (Read-Unit $name).ToString()
 }
 $native = (Read-Unit ProjectileReflectionNative).Members[0]
 $world = (Read-Unit Projectiles).Members[0]
-$transport = (Read-Unit ProjectileReflectionTransport).Members[0]
+$transport = (Read-Unit PlayerChainLightningDamage).Members[0]
+$transportFlow = (Read-Unit ProjectileReflectionTransport).Members[0]
+$trapBridge = (Read-Unit ProjectileTrapBridge).Members[0]
+$snapshotRoute = (Read-Unit ProjectileSnapshotRoute).Members[0]
+$leaseUnit = Read-Unit ProjectileReflectionLeaseDiscovery
+$leaseAliases = @($leaseUnit.Parent.Usings | Where-Object Alias | ForEach-Object { $_.ToString() })
+$leaseText = $leaseUnit.ToString().Insert($leaseUnit.OpenBraceToken.Span.End - $leaseUnit.Span.Start,
+    [Environment]::NewLine + ($leaseAliases -join [Environment]::NewLine))
 $callers = (Read-Unit ProjectileReflectionCallers).Members[0]
 $stack = $callers.Members | Where-Object { $_.Identifier.ValueText -ceq 'ReflectionCallerStackCore' }
 $members = @(
@@ -53,12 +60,25 @@ $members = @(
     Pick $world @('ClientReflectionPredictionPhase','ClientReflectionPredictionState',
         'NetworkProjectile','RemoteProjectileCollision','RemoteProjectileExplosion')
     Pick (Read-Unit PlayerProjectileTargets).Members[0] @('IsProjectileSampleNewer')
-    Pick $transport @('ReleaseLeaseChannel','ReflectionTransportDue')
+    Pick $transport @('ReleaseLeaseChannel','ReflectionTransportDue','ReflectionTransportScope','ReflectionTransportPeer')
+    Pick $callers @('LeaseSnapshotChanged','LeaseReplicaMaterialized','ApplyProjectileReflectionSnapshot',
+        'ApplyProjectileReflectionComponents','ReflectionReplicaAdapter','ProjectileReflectionReplicasState',
+        'projectileReflectionReplicasState','NoteReflectionSnapshot','RetireReflectionSnapshot',
+        'PublishProjectileReflectionSnapshots','reflectionSnapshotSources','reflectionPublications','reflectionSnapshotsRejected','reflectionReplicaComponentsRestored')
+    Pick $trapBridge @('LeaseSnapshotChanged','LeaseReplicaMaterialized','RetireProjectileReflectionLease',
+        'QueueProjectileReflectionLeaseQueries','ApplyProjectileReflectionLeaseReply','reflectionLeaseQueries',
+        'reflectionLeasePrefetch')
+    Pick $trapBridge @('ReleaseLeaseChannel','ReleaseLeaseLifetime','CaptureLeaseBirth',
+        'InvalidateLeaseBirth','MarkLeaseTopologyDirty','PendingReflectionLeaseQuery',
+        'TierZeroProjectileLeaseFlushCore','tier0LeaseFlush','ReflectionLeases','LeaseDiscoveryClient',
+        'LeaseDiscoveryLifetime','LeaseRemoteProjectiles','TryGetLeaseProjectileId','LeasePeerCurrent',
+        'IsManualLeasePeer','LeaseQueriesFor','ReadLeaseObjectIdentity','ReadHostProjectileReflectionLease')
     Pick $callers @('reflectionCallerStack')
     'private sealed class ReflectionCallerStackCore {'
     Pick $stack @('nativeReflectionCaller','Clear')
     '}'
-    Pick $native @('ReleaseLeaseLifetime','CaptureLeaseBirth','InvalidateLeaseBirth','MarkLeaseTopologyDirty',
+    Pick $native @(
+        'ReleaseLeaseLifetime','CaptureLeaseBirth','InvalidateLeaseBirth','MarkLeaseTopologyDirty',
         'RememberClientReflectionProjection','RememberedClientReflectionProjection','ForgetClientReflectionBirth',
         'NativeReflectionSpawn','ProjectileReflectionSpawnPrefix','ProjectileReflectionSpawnObserveFinalizer',
         'ProjectileReflectionSpawnFinalizer')
@@ -66,14 +86,20 @@ $members = @(
 $motion = Pick (Read-Unit ProjectileMotion) @('ProjectileMotionHistory')
 # Test the actual per-entity world gate and commit statements, not a rewritten comparison.
 # The packet reader, unrelated clock calibration and rendering are outside this slice.
-$reader = (Read-Unit PlayerProjectileTargets).Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'HandleProjectileSnapshot' }
+$reader = @($snapshotRoute.Members | Where-Object { $_.Identifier.ValueText -ceq 'Receive' -and $_.ParameterList.Parameters.Count -eq 5 })
+if ($reader.Count -ne 1) { throw 'Expected one ProjectileSnapshotRouter.Receive/5' }
+$reader = $reader[0]
+$router = 'namespace EtgMultiplayer { internal static class ProjectileSnapshotRouter { ' +
+    (Pick $snapshotRoute @('IsNewer')) + ' } }'
+$transportBoundary = 'namespace EtgMultiplayer { internal static class ReflectionTransportFlow { ' +
+    ((Pick $transportFlow @('ScopeState','PeerState','Due')) -join [Environment]::NewLine) + ' } }'
 $statements = $reader.DescendantNodes() | Where-Object { $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax] }
 function Statement($pattern) {
     $match = @($statements | Where-Object { $_.ToString() -cmatch $pattern })
     if ($match.Count -ne 1) { throw "Expected one world statement: $pattern" }
     $match[0].ToString()
 }
-$gate = Statement '^if \(existed && !IsProjectileSampleNewer\('
+$gate = (Statement '^if \(existed && !IsNewer\(').Replace('!IsNewer(', '!ProjectileSnapshotRouter.IsNewer(')
 $commit = @(
     Statement '^state\.position = position;'
     Statement '^state\.sequence = sequence;'
@@ -90,6 +116,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using UnityEngine;
 using HarmonyLib;
+using PeerHandle = System.Int32;
 namespace HarmonyLib {
     static class AccessTools {
         public static FieldInfo Field(Type t, string n) {
@@ -172,16 +199,7 @@ namespace EtgMultiplayer {
         Dictionary<Projectile,uint> clientReflectionSeenProjects=new Dictionary<Projectile,uint>();
         static bool IsFinite(float value){return !float.IsNaN(value) && !float.IsInfinity(value);}
         void FlushReflectionTransportBatch(int target,int limit){}
-        class ReflectionTransportPeer {
-            public int handle=1, leaseQueryCursor;
-            public bool ready=true;
-            public ulong nextLeaseQuery;
-            public float lastLeaseQuery=float.NaN;
-            public Dictionary<uint,PendingReflectionLeaseQuery> leaseQueries=new Dictionary<uint,PendingReflectionLeaseQuery>();
-            public ProjectileReflectionMessageDelivery delivery;
-            public Dictionary<uint,ProjectileReflectionReplicaState> pendingReflections =
-                new Dictionary<uint,ProjectileReflectionReplicaState>();
-        }
+        private sealed class Peer { }
         Guid wireSessionId=Guid.NewGuid(), incarnation=Guid.NewGuid(), branch=Guid.NewGuid();
         bool hosting=true, IsClient, sessionStarted=true;
         uint sessionEpoch=1, projectileSequence;
@@ -256,11 +274,6 @@ namespace EtgMultiplayer {
             return ProjectileReflectionReplicaState.Create(lease,holder,previous.WorldSequence,
                 ProjectileReflectionStateCodec.Encode(lease,observation,agunim));
         }
-        void CheckDetached(LeaseNode old) {
-            Check(old.rank==-1 && old.slot==-1 && old.projectile==null && old.world==null && old.lane==LeaseLane.None
-                && old.next==null && old.prev==null && old.demandIndex==-1 && old.retryIndex==-1 && old.futureIndex==-1
-                && old.birth==0 && old.epoch==0 && old.attemptAt==0 && old.demandUntil==0,"detached binding");
-        }
         void RunCase(float now,int frame) {
             Instance=this;
             Time.unscaledTime=now;
@@ -305,7 +318,7 @@ namespace EtgMultiplayer {
             FinishProjectileReflection(call,true);
             Check(e.appliedWorldSequence==max-1,"idempotent finish");
 
-            ReflectionTransportPeer peer=new ReflectionTransportPeer {delivery=new ProjectileReflectionMessageDelivery(route)};
+            ReflectionTransportPeer peer=new ReflectionTransportPeer {handle=1, ready=true, delivery=new ProjectileReflectionMessageDelivery(route)};
             ProjectileReflectionMessage oldest=null,last=null;
             for(ulong i=1;i<=(ulong)ProjectileReflectionDeliveryChannel.Window+1;i++) {
                 ProjectileReflectionGrant grant=Release(e,remote,i);
@@ -384,7 +397,7 @@ namespace EtgMultiplayer {
             Check(ApplyProjectileReflectionSnapshot(snap,receiver.Route) && state.sequence==2
                 && reflectionSnapshotsApplied==1,"duplicate snapshot cannot rewind");
 
-            ReflectionTransportPeer link=new ReflectionTransportPeer {delivery=receiver};
+            ReflectionTransportPeer link=new ReflectionTransportPeer {handle=1, ready=true, delivery=receiver};
             reflectionTransportPeers.Add(manualPeer,link);
             RememberClientReflectionProjection(p,9);
             ProjectileReflectionReplicaState away=NextSnapshot(snap,receiver.Route.Local);
@@ -402,7 +415,7 @@ namespace EtgMultiplayer {
             Check(ApplyProjectileReflectionLeaseReply(link,busy),"busy after snapshot");
             Time.unscaledTime+=0.5f;
             QueueProjectileReflectionLeaseQueries(link,Time.unscaledTime);
-            Check(link.leaseQueries.Count==0 && leaseDiscovery.byId[9].lane==LeaseLane.None,
+            Check(link.leaseQueries.Count==0 && ReflectionLeases.FixtureIdle(9),
                 "known snapshot leaked ready work");
             long applied=reflectionSnapshotsApplied;
             Check(ApplyProjectileReflectionSnapshot(home,receiver.Route,receiver)
@@ -412,9 +425,9 @@ namespace EtgMultiplayer {
                 "new holder");
             QueueProjectileReflectionLeaseQueries(link,Time.unscaledTime);
             Check(link.leaseQueries.Count==1,"non-host supersession must invalidate known lease");
-            LeaseNode oldNode=leaseDiscovery.byId[9];
+            object oldNode=ReflectionLeases.FixtureBinding(9);
             RetireProjectileReflectionLease(p);
-            CheckDetached(oldNode);
+            ReflectionLeases.FixtureCheckDetached(oldNode, Check);
             Check(state.reflectionLeaseRetired && link.leaseQueries.Count==0 && reflectionLeaseExpired==0,
                 "retire before pool reset");
 
@@ -429,14 +442,14 @@ namespace EtgMultiplayer {
             pendingProjectiles.Add(9,state);
             Check(ApplyProjectileReflectionSnapshot(snap,receiver.Route) && Sample(state,1,35),"advance while pending");
             QueueProjectileReflectionLeaseQueries(link,Time.unscaledTime);
-            Check(!leaseDiscovery.byId.ContainsKey(9),"pending-only registration");
+            Check(!ReflectionLeases.FixtureContains(9),"pending-only registration");
             pendingProjectiles.Clear();
             p=new Projectile { Speed=81 };
             state.projectile=p;
             remoteProjectiles.Add(9,state);
             ApplyProjectileReflectionComponents(state);
             QueueProjectileReflectionLeaseQueries(link,Time.unscaledTime);
-            Check(state.reflectionAppliedTo==null && p.component.Count==0 && !leaseDiscovery.byId.ContainsKey(9),
+            Check(state.reflectionAppliedTo==null && p.component.Count==0 && !ReflectionLeases.FixtureContains(9),
                 "unregistered object isolated");
             remoteProjectileIds.Add(p,9);
             RememberClientReflectionProjection(p,9);
@@ -444,39 +457,39 @@ namespace EtgMultiplayer {
             ApplyProjectileReflectionComponents(state);
             Check(state.reflectionComponentsRestored && !state.reflectionMotionRestored && p.component.Count==2
                 && p.Speed==81 && state.position.x==35 && state.sequence==1,"materialization rechecks stamp");
-            oldNode=leaseDiscovery.byId[9];
-            ulong priorBirth=oldNode.birth;
+            oldNode=ReflectionLeases.FixtureBinding(9);
+            ulong priorBirth=ReflectionLeases.FixtureBirth(oldNode);
             object witness=null;
             ProjectileReflectionSpawnPrefix(p,true,ref witness);
             ProjectileReflectionSpawnObserveFinalizer(new Exception("spawn failed"),witness,true);
             ProjectileReflectionSpawnFinalizer(p,null,witness,true);
-            Check(leaseDiscovery.byId[9]==oldNode,"failed birth cleared identity");
+            Check(ReflectionLeases.FixtureBinding(9)==oldNode,"failed birth cleared identity");
             ProjectileReflectionSpawnPrefix(p,true,ref witness);
             ProjectileReflectionSpawnFinalizer(p,null,witness,true);
-            CheckDetached(oldNode);
+            ReflectionLeases.FixtureCheckDetached(oldNode, Check);
             RememberClientReflectionProjection(p,9);
             QueueProjectileReflectionLeaseQueries(link,Time.unscaledTime);
-            Check(leaseDiscovery.byId[9].birth!=priorBirth,"same triple reused birth");
-            oldNode=leaseDiscovery.byId[9];
+            Check(ReflectionLeases.FixtureBirth(ReflectionLeases.FixtureBinding(9))!=priorBirth,"same triple reused birth");
+            oldNode=ReflectionLeases.FixtureBinding(9);
             remoteProjectileIds.Remove(p);
             RetireProjectileReflectionLease(p);
-            CheckDetached(oldNode);
+            ReflectionLeases.FixtureCheckDetached(oldNode, Check);
             remoteProjectiles.Remove(9);
             state.ResetForPool();
             state.id=10; state.projectile=p;
             remoteProjectiles[10]=state; remoteProjectileIds[p]=10;
             RememberClientReflectionProjection(p,10);
             QueueProjectileReflectionLeaseQueries(link,Time.unscaledTime);
-            Check(leaseDiscovery.byId.ContainsKey(10) && !leaseDiscovery.byId.ContainsKey(9),"same object new ID");
-            oldNode=leaseDiscovery.byId[10];
+            Check(ReflectionLeases.FixtureContains(10) && !ReflectionLeases.FixtureContains(9),"same object new ID");
+            oldNode=ReflectionLeases.FixtureBinding(10);
             nativeReflectionQuarantines.Add(new NativeReflectionQuarantine { projectile=new WeakReference(p), projectileEnabled=true });
             InvalidateLeaseBirth(p,null);
-            CheckDetached(oldNode);
+            ReflectionLeases.FixtureCheckDetached(oldNode, Check);
             ProjectileReflectionSpawnPrefix(p,true,ref witness);
             ProjectileReflectionSpawnObserveFinalizer(null,witness,false);
             ProjectileReflectionSpawnFinalizer(p,null,witness,false);
             QueueProjectileReflectionLeaseQueries(link,Time.unscaledTime);
-            Check(!leaseDiscovery.byId.ContainsKey(10) && NativeReflectionQuarantined(p),"skipped birth escaped quarantine");
+            Check(!ReflectionLeases.FixtureContains(10) && NativeReflectionQuarantined(p),"skipped birth escaped quarantine");
             ProjectileReflectionSpawnPrefix(p,true,ref witness);
             ProjectileReflectionSpawnFinalizer(p,null,witness,true);
             RetireProjectileReflectionLease(p);
@@ -509,6 +522,22 @@ namespace EtgMultiplayer {
 '@
 $source = $source.Replace('/*MOTION*/',$motion).Replace('/*MEMBERS*/',($members -join [Environment]::NewLine))
 $source = $source.Replace('/*GATE*/',$gate).Replace('/*COMMIT*/',($commit -join [Environment]::NewLine))
-$source += [Environment]::NewLine + ($units -join [Environment]::NewLine)
+$leaseProbe = @"
+namespace EtgMultiplayer { internal sealed partial class ReflectionLeaseDiscoveryFlow {
+    // The offline witness reads the same private node, never a parallel lease table.
+    internal object FixtureBinding(uint id) { return leaseDiscovery.byId[id]; }
+    internal bool FixtureIdle(uint id) { return leaseDiscovery.byId[id].lane == LeaseLane.None; }
+    internal bool FixtureContains(uint id) { return leaseDiscovery.byId.ContainsKey(id); }
+    internal ulong FixtureBirth(object node) { return ((LeaseNode)node).birth; }
+    internal void FixtureCheckDetached(object node, Action<bool,string> Check) {
+        LeaseNode old = (LeaseNode)node;
+
+            Check(old.rank==-1 && old.slot==-1 && old.projectile==null && old.world==null && old.lane==LeaseLane.None
+                && old.next==null && old.prev==null && old.demandIndex==-1 && old.retryIndex==-1 && old.futureIndex==-1
+                && old.birth==0 && old.epoch==0 && old.attemptAt==0 && old.demandUntil==0,"detached binding");
+    }
+} }
+"@
+$source += [Environment]::NewLine + (($units + $router + $transportBoundary + $leaseText + $leaseProbe) -join [Environment]::NewLine)
 Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/warn:0'
 [EtgMultiplayer.EtgMultiplayerPlugin]::RunWatermark2130()
