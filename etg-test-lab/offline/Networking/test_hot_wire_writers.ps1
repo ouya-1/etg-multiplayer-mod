@@ -2,13 +2,30 @@
 param([string]$OutputDirectory, [string]$SourceRevision, [switch]$ExpectLegacyAllocations)
 $ErrorActionPreference = 'Stop'
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-. (Join-Path $PSScriptRoot '../steam-evidence/OfflineFixture.ps1')
+. (Join-Path $project 'etg-test-lab/support/steam-evidence/OfflineFixture.ps1')
 $run = New-OfflineFixture $OutputDirectory 'etgm-hot-wire-'
 $result = [ordered]@{ status = 'incomplete'; sourceRevision = $SourceRevision; native = $false; runs = $run.Runs }
 
 function Read-Product([string]$Name) {
-    if (!$SourceRevision) { return [IO.File]::ReadAllText((Join-Path $project (@{'EtgMultiplayerWeapons.cs'='src/Gameplay/ItemsAndOther/Weapons/EtgMultiplayerWeapons.cs'; 'EtgMultiplayerWeaponDescriptorWire.cs'='src/Networking/EtgMultiplayerWeaponDescriptorWire.cs'; 'EtgMultiplayerCompanions.cs'='src/Gameplay/Combat/EtgMultiplayerCompanions.cs'; 'EtgMultiplayerVitals.cs'='src/Gameplay/ItemsAndOther/Coop/EtgMultiplayerVitals.cs'; 'EtgMultiplayerMod.cs'='src/Runtime/EtgMultiplayerMod.cs'; 'EtgMultiplayerProtocol.cs'='src/Networking/EtgMultiplayerProtocol.cs'}[$Name]))) }
-    $lines = & git -C $project show "${SourceRevision}:src/$Name"
+    if (!$SourceRevision) {
+        $domain = switch -CaseSensitive ($Name) {
+            'EtgMultiplayerWeapons.cs' { 'Gameplay/ItemsAndOther/Weapons' }
+            'EtgMultiplayerWeaponOperationReplayCore.cs' { 'Gameplay/ItemsAndOther/Weapons' }
+            'EtgMultiplayerCompanions.cs' { 'Gameplay/Combat' }
+            'EtgMultiplayerVitals.cs' { 'Gameplay/ItemsAndOther/Coop' }
+            'EtgMultiplayerMod.cs' { 'Runtime' }
+            'EtgMultiplayerPlayerMeshes.cs' { 'Presentation' }
+            {$_ -cin 'EtgMultiplayerWeaponDescriptorWire.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerProjectileWire.cs',
+                'EtgMultiplayerRoomFootprintWire.cs','EtgMultiplayerCompanionsWire.cs','EtgMultiplayerMeterWire.cs',
+                'EtgMultiplayerPacketSlice.cs'} { 'Networking' }
+            default { throw "Unexpected current product source: $Name" }
+        }
+        $file = Get-Item -LiteralPath (Join-Path $project "src/$domain/$Name") -Force
+        if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Not an ordinary source: $Name" }
+        return [IO.File]::ReadAllText($file.FullName)
+    }
+    if ($SourceRevision -cnotmatch '^[0-9a-fA-F]{7,40}$') { throw 'SourceRevision must be a local Git revision ID.' }
+    $lines = @(git --no-optional-locks --no-lazy-fetch --no-replace-objects -c protocol.allow=never -C $project show --no-ext-diff --no-textconv "$($SourceRevision):src/$Name")
     if ($LASTEXITCODE) { throw "Cannot read product source: $Name" }
     return $lines -join "`n"
 }
@@ -21,10 +38,18 @@ function Read-Part([string]$Text, [string]$Pattern) {
 
 try {
     $weapons = Read-Product 'EtgMultiplayerWeapons.cs'
-    if (!$SourceRevision) { $weapons += [Environment]::NewLine + (Read-Product 'EtgMultiplayerWeaponDescriptorWire.cs') }
+    $quantised = if ($SourceRevision) {
+        Read-Part $weapons '(?ms)^        private static void WriteQuantised\([^)]*\).*?^        \}'
+    } else {
+        $descriptor = Read-Product 'EtgMultiplayerWeaponDescriptorWire.cs'
+        $meshPort = Read-Product 'EtgMultiplayerPlayerMeshes.cs'
+        $null = Read-Part $meshPort '(?m)^ *internal const float HandOffsetScale = EtgMultiplayerPlugin\.HandOffsetScale,'
+        (Read-Part $descriptor '(?ms)^        internal static void WriteQuantised\([^)]*\).*?^        \}').
+            Replace('Port.HandOffsetScale','HandOffsetScale')
+    }
     $companions = Read-Product 'EtgMultiplayerCompanions.cs'
     $vitals = Read-Product 'EtgMultiplayerVitals.cs'
-    $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../HotWireWriterTests.cs'))
+    $fixture = [IO.File]::ReadAllText((Join-Path $project 'etg-test-lab/offline/Networking/restored/HotWireWriterTests.cs'))
     # A pooled writer still owes the same packet-only cost on a cache miss.
     # Drain one returned page per call to measure that path, then require the
     # regular writer to send all measured samples at 0 B once the pool is warm.
@@ -56,8 +81,9 @@ long sentBefore = fixture.companionStatesSent;
         if ($companions.Contains('CanSkipCompanionState(')) {
             Read-Part $companions '(?ms)^        private const float CompanionStationaryIntervalSeconds\b.*?(?=^        private void SendCompanionState\()'
         }
-        foreach ($name in 'WriteQuantised','WriteVitalsCore','SendCompanionState','SendCompanionEnds') {
-            $text = switch -Wildcard ($name) { 'WriteQuantised' { $weapons }; 'WriteVitals*' { $vitals }; default { $companions } }
+        $quantised
+        foreach ($name in 'WriteVitalsCore','SendCompanionState','SendCompanionEnds') {
+            $text = switch -Wildcard ($name) { 'WriteVitals*' { $vitals }; default { $companions } }
             Read-Part $text "(?ms)^        private (?:static )?void $name\([^)]*\).*?^        \}"
         }
         Read-Part $vitals '(?ms)^        private sealed class PlayerVitals\b.*?^        \}'
@@ -65,6 +91,16 @@ long sentBefore = fixture.companionStatesSent;
         Read-Part (Read-Product 'EtgMultiplayerProtocol.cs') '(?m)^        public const byte Revision[^;]+;'
     )
     $footer = Read-Part $weapons '(?ms)^            ProjectileWire.WriteUInt16\(pkt, WeaponFooterOffset \+ 1, gunId\);.*?(?=^            // A descriptor rides)'
+    if (!$SourceRevision) {
+        # Move only actual state reads onto the same input scalars seeded by the
+        # existing fixture; the production footer write and all byte checks stay.
+        $ops = Read-Product 'EtgMultiplayerWeaponOperationReplayCore.cs'
+        $null = Read-Part $ops '(?m)^ *internal ushort PrimaryId \{ get \{ return localOperationId; \} \}'
+        $null = Read-Part $ops '(?m)^ *internal ushort SecondaryId \{ get \{ return localSecondaryOperationId; \} \}'
+        $footer = $footer.Replace('weaponsState.lifeOrbStateBits','lifeOrbStateBits').
+            Replace('weaponsState.operationReplay.PrimaryId','localOperationId').
+            Replace('weaponsState.operationReplay.SecondaryId','localSecondaryOperationId')
+    }
     $generated = Join-Path $run.Scratch 'ProductFixture.cs'
     [IO.File]::WriteAllText($generated, $fixture.Replace('__PRODUCT_MEMBERS__', ($members -join "`n")).Replace('__WEAPON_FOOTER__', $footer))
     $sources = @($generated)

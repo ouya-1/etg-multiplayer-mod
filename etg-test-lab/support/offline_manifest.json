@@ -6119,6 +6119,35 @@
         "scratch"
       ],
       "review": "Checks Steam packet membership authorization consistency (119 cases, sameNormalEventAuthorizationResults=True), 6 vs 7,800 mock SDK calls, partial-prefix fault denial vs historical allow, and teardown reset against pinned local baseline (--no-lazy-fetch, protocol.allow=never) in private scratch. Promoted from contracts-pending; t3_fast and test_t3_fast_self switched to canonical-first."
+    },
+    {
+      "path": "offline/Networking/test_companion_hover_pose_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks companion hover pose wire contracts across 186 historical/current cases (GetBytes 5->0), HOVERWIRE 49/51 shapes, and AST-extracted literal only against pinned local baseline (--no-lazy-fetch, protocol.allow=never). Promoted from contracts-pending; runner reclaims result.json."
+    },
+    {
+      "path": "offline/Networking/test_hot_wire_writers.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks 19 hot-wire writer allocation bounds (0 B extra on warm/cold paths), pinned 2d5713907 (16/16), and historical 9f42ac440 cold-writer red control (--no-lazy-fetch, protocol.allow=never). Promoted from contracts-pending; runner reclaims temp output."
+    },
+    {
+      "path": "offline/Networking/test_plan_2311_w3_g1_birth_member_flag.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks #2311 W3-G1 birth-member flag routing across 100 behaviors, 4 receiver/route mutations, and 6 B10 mutations via in-memory Roslyn/WF6 ProjectionOnly. Promoted from contracts-pending."
     }
   ]
 }

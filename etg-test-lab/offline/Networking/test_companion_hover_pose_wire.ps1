@@ -7,15 +7,22 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $CandidateRoot = (Resolve-Path -LiteralPath $CandidateRoot).Path
-$tempRoot = (Resolve-Path -LiteralPath $env:TEMP).Path
-$OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
-if (-not $OutputDirectory.StartsWith($tempRoot.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'OutputDirectory must be a fresh directory under TEMP.'
+if ($BaselineRevision -cnotmatch '^[0-9a-fA-F]{7,40}$') { throw 'Baseline must be a local Git revision ID.' }
+$tempRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($env:TEMP))
+if ($tempRoot -cnotmatch '^[A-Za-z]:\\' -or -not [IO.Path]::IsPathFullyQualified($OutputDirectory)) {
+    throw 'Expected local absolute TEMP and output paths.'
 }
-if (Test-Path -LiteralPath $OutputDirectory) { throw 'OutputDirectory already exists.' }
-$null = Get-ChildItem -LiteralPath (Split-Path -Parent $OutputDirectory) -Force
+$OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
+if ([IO.Path]::GetDirectoryName($OutputDirectory) -ine $tempRoot -or (Test-Path -LiteralPath $OutputDirectory)) {
+    throw 'OutputDirectory must be a fresh direct child of TEMP.'
+}
+for ($item = Get-Item -LiteralPath $tempRoot -Force; $item; $item = $item.Parent) {
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked TEMP ancestry.' }
+}
 Write-Output "OUTPUT_DIRECTORY=$OutputDirectory"
-$null = New-Item -ItemType Directory -Path $OutputDirectory
+$output = New-Item -ItemType Directory -Path $OutputDirectory
+$created = (Get-Item -LiteralPath $OutputDirectory -Force).CreationTimeUtc
+$expectedOwner = (Get-Acl -LiteralPath $OutputDirectory).GetOwner([Security.Principal.SecurityIdentifier]).Value
 $generated = Join-Path $OutputDirectory 'generated'
 $null = New-Item -ItemType Directory -Path $generated
 $utf8 = [Text.UTF8Encoding]::new($false)
@@ -28,7 +35,7 @@ $framework = Split-Path -Parent $compiler
 function Invoke-Child([string]$Name, [string]$Program, [string[]]$Arguments) {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $Program
-    $start.WorkingDirectory = $CandidateRoot
+    $start.WorkingDirectory = $generated
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
@@ -93,13 +100,16 @@ try {
         foreach ($source in $sideSources) {
             $destination = Join-Path $sideDirectory $source
             if ($side -ceq 'baseline') {
-                $gitResult = Invoke-Child "$side-source-$source" 'git' @('-C', $CandidateRoot, 'show', "${BaselineRevision}:src/$source")
+                $gitResult = Invoke-Child "$side-source-$source" 'git' @('--no-optional-locks','--no-lazy-fetch','--no-replace-objects','-c','protocol.allow=never','-C', $CandidateRoot, 'show','--no-ext-diff','--no-textconv', "${BaselineRevision}:src/$source")
                 if ($gitResult.exitCode -ne 0) { throw "Cannot read baseline source $source." }
                 [IO.File]::WriteAllText($destination, $gitResult.output, $utf8)
                 # Source material is disposable, not a raw execution log to retain after cleanup.
                 [IO.File]::WriteAllText((Join-Path $OutputDirectory "$side-source-$source.stdout.log"), "Baseline source extracted from Git.\n", $utf8)
             } else {
-                Copy-Item -LiteralPath (Join-Path $CandidateRoot "src\$source") -Destination $destination
+                $currentPath = Join-Path $CandidateRoot "src/Networking/$source"
+                $inputFile = Get-Item -LiteralPath $currentPath -Force
+                if ($inputFile.PSIsContainer -or ($inputFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Expected ordinary live Networking source: $source" }
+                Copy-Item -LiteralPath $inputFile.FullName -Destination $destination
             }
             $sourcePaths += $destination
         }
@@ -143,8 +153,12 @@ try {
         foreach ($process in $active.Values) {
             if (-not $process.HasExited) { throw 'Owned child is still running; generated files retained.' }
         }
-        $owner = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-        if ((Get-Acl -LiteralPath $OutputDirectory).Owner -ine $owner) { throw 'Unexpected output owner.' }
+        $outputItem = Get-Item -LiteralPath $OutputDirectory -Force
+        if ($outputItem.CreationTimeUtc -ne $created -or
+            (Get-Acl -LiteralPath $OutputDirectory).GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $expectedOwner) {
+            throw 'Output ownership changed.'
+        }
+
         $ancestor = Get-Item -LiteralPath $generated -Force
         while ($null -ne $ancestor) {
             if (($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse ancestor; cleanup blocked.' }
@@ -162,7 +176,7 @@ try {
     }
     $result = [ordered]@{
         status = $status; candidateRoot = $CandidateRoot; baselineCommit = $BaselineRevision
-        sourceInputs = $sources; fixtureInputs = @('tests\CompanionHoverPoseWireTests.cs', 'tests\test_gun_sync_fixture.ps1 literal probeSource')
+        sourceInputs = $sources; fixtureInputs = @('etg-test-lab/offline/Networking/restored/CompanionHoverPoseWireTests.cs', 'etg-test-lab/probes/test_gun_sync_fixture.ps1 literal probeSource')
         compiler = $compiler; childTimeoutMs = 30000; commands = @($commands.ToArray())
         observations = @($observations.ToArray()); error = $problem; cleanup = $cleanup
         retained = 'raw compiler/test stdout/stderr and result.json; baseline source-output logs retired'
