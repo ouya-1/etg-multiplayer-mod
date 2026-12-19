@@ -1,143 +1,129 @@
-# C5 / #2502. No game assemblies or shared build outputs.
+#requires -Version 7
+# C5 / #2502. Run live C#5 projectile lifecycle code against inert engine ports.
 using namespace Microsoft.CodeAnalysis.CSharp
 using namespace Microsoft.CodeAnalysis.CSharp.Syntax
+param([switch]$CheckBorrowMutation)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . (Join-Path $repo 'tools/test_input_index.ps1')
-$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
-foreach ($item in Get-EtgmSourceFile (Join-Path $repo 'src')) { $byLeaf.Add($item.Name, $item.FullName) }
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $options = [CSharpParseOptions]::Default.WithLanguageVersion([LanguageVersion]::CSharp5)
 
-function Read-Class([string]$source, [string]$role) {
-    $unit = [CSharpSyntaxTree]::ParseText($source, $options, $role).GetRoot()
-    if ($unit.ContainsDiagnostics) { throw ($unit.GetDiagnostics() -join '; ') }
-    if ($unit.Members.Count -ne 1 -or $unit.Members[0].Name.ToString() -cne 'EtgMultiplayer' -or
-        $unit.Members[0].Members.Count -ne 1) { throw "Unexpected namespace or extra type: $role" }
-    $type = $unit.Members[0].Members[0]
-    $rules = $role -ceq 'ProjectileCorrectionRules'
-    $name = if ($rules) { $role } else { 'EtgMultiplayerPlugin' }
-    $modifiers = if ($rules) { 'internal static' } else { 'public partial' }
-    if ($type -isnot [ClassDeclarationSyntax] -or $type.Identifier.ValueText -cne $name -or
-        $type.Modifiers.ToString() -cne $modifiers -or $type.BaseList -or $type.AttributeLists.Count) {
-        throw "Unexpected declaration: $role"
-    }
-    return $type
-}
-
-# Pin the old source, not HEAD (the split may already have been committed).
-# The one intentional edit inside a method is qualification of the pure rule.
-$old = git -C $repo --no-pager show '68f9f7f9:src/EtgMultiplayerProjectiles.cs'
-if ($LASTEXITCODE) { throw 'Missing C5 baseline 68f9f7f9' }
-$old = ($old -join [Environment]::NewLine).Replace(
-    'float minInterval = HostProjectileMinCorrectionInterval(activeHostProjectileCount);',
-    'float minInterval = ProjectileCorrectionRules.HostProjectileMinCorrectionInterval(activeHostProjectileCount);')
-$before = Read-Class $old 'baseline'
-$roles = [ordered]@{
-    Projectiles                = 'InstallProjectileHooks','TickProjectileSync','ClearProjectileState'
-    ProjectileCorrectionRules  = 'HostProjectileMinCorrectionInterval'
-    ProjectileNativeCapture    = 'EnemyBankProjectileCreated','HostProjectileNeedsSend','NetworkProjectilePoolBoundary'
-    ProjectileTrapBridge       = 'HandleTrapBankProjectile','ProjectileTrapFirePrefix','CartTurretUpdatePostfix'
-    ProjectileSnapshotRoute    = 'BroadcastProjectileChunk','WriteProjectileRecord','HandleProjectileSnapshot'
-    ProjectileReplicaLifecycle = 'TickRemoteProjectiles','CreateRemoteProjectileCore','DestroyRemoteProjectile'
-    ProjectileBirthRuntime     = 'CaptureBirthGroupMember','HandleBirthGroupSeal','TickBirthGroups'
-}
+# Select current production declarations by owner and member, not the migration's file layout.
+$owners = 'EtgMultiplayerPlugin','EtgMultiplayerProjectilesState','ProjectileLifecyclePort',
+    'ProjectileBirthHost','ProjectileReplicaLifecycle','ProjectileBirthGroupFlow','ProjectileSnapshotRouter','ProjectileCorrectionRules'
 $types = @{}
-$members = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxNode]]::new()
-foreach ($role in $roles.Keys) {
-    $path = $byLeaf.get_Item("EtgMultiplayer$role.cs")
-    $lines = [IO.File]::ReadAllLines($path)
-    $limit = if ($role -ceq 'Projectiles') { 899 } else { 1500 }
-    if ($lines.Count -gt $limit) { throw "$role exceeds $limit lines" }
-    $type = Read-Class ($lines -join [Environment]::NewLine) $role
-    $types[$role] = $type
-    $methods = @($type.Members | Where-Object { $_ -is [MethodDeclarationSyntax] })
-    foreach ($anchor in $roles[$role]) {
-        if ($methods.Identifier.ValueText -cnotcontains $anchor) { throw "$role missing $anchor" }
-    }
-    if ($role -eq 'ProjectileCorrectionRules') {
-        if ($type.Members.Count -ne 6 -or $methods.Count -ne 1) { throw 'Expected five constants and one pure method' }
-        $rulesPath = $path
-    } elseif ($role -ne 'Projectiles' -and $type.Members.Count -ne $methods.Count) {
-        throw "Keep all shared declarations and field initializers in the root: $role"
-    }
-    foreach ($member in $type.Members) { $members.Add($member) }
-    Write-Host "$role lines=$($lines.Count) members=$($type.Members.Count)"
-}
-
-# One-to-one full syntax matches, including overloaded methods, both nested
-# NetworkProjectile declarations and the entire ordered Harmony installation.
-foreach ($expected in $before.Members) {
-    for ($i = 0; $i -lt $members.Count; $i++) {
-        if ([SyntaxFactory]::AreEquivalent($expected, $members[$i], $false)) { break }
-    }
-    if ($i -eq $members.Count) { throw "Changed/missing member: $($expected.GetLocation().GetLineSpan())" }
-    $members.RemoveAt($i)
-}
-if ($members.Count) { throw "Unexpected member: $($members[0].GetLocation().GetLineSpan())" }
-
-function Runtime-Fields($class) {
-    foreach ($m in $class.Members) {
-        if ($m -is [FieldDeclarationSyntax] -and $m.Modifiers.ValueText -cnotcontains 'const') { $m }
-    }
-}
-$prior = @(Runtime-Fields $before)
-$now = @(Runtime-Fields $types.Projectiles)
-if ($prior.Count -ne $now.Count) { throw 'Field count changed' }
-for ($i = 0; $i -lt $prior.Count; $i++) {
-    if (-not [SyntaxFactory]::AreEquivalent($prior[$i], $now[$i], $false)) {
-        throw "Runtime field order changed at $($prior[$i])"
+$rulesPath = $null
+foreach ($item in Get-EtgmSourceFile (Join-Path $repo 'src')) {
+    $source = [IO.File]::ReadAllText($item.FullName)
+    if ($source -cnotmatch ('\b(?:class|struct)\s+(?:' + ($owners -join '|') + ')\b')) { continue }
+    $root = [CSharpSyntaxTree]::ParseText($source, $options, $item.FullName).GetRoot()
+    foreach ($node in $root.DescendantNodes()) {
+        if ($node -is [TypeDeclarationSyntax] -and $owners -ccontains $node.Identifier.ValueText) {
+            $name = $node.Identifier.ValueText
+            if ($name -ceq 'ProjectileCorrectionRules') { $rulesPath = $item.FullName }
+            if (!$types.ContainsKey($name)) { $types[$name] = [Collections.Generic.List[object]]::new() }
+            $types[$name].Add($node)
+        }
     }
 }
 
-# Count-zero 0x30 must terminate before profiling or source-clock sampling.
-$route = $types.ProjectileSnapshotRoute.Members | Where-Object { $_.Identifier.ValueText -ceq 'HandleProjectileSnapshot' }
-$seal = $route.Body.Statements[1]
-if ($seal.Condition.ToString() -cne 'packet[6] == 0' -or
-    $seal.Statement.Statements[0].ToString() -cne 'HandleBirthGroupSeal(packet);' -or
-    $seal.Statement.Statements[1] -isnot [ReturnStatementSyntax]) { throw 'Seal must return after the shape gate' }
-Write-Host "Roslyn C#5 PASS: $($before.Members.Count) members, $($prior.Count) ordered non-const fields, hooks, seal, 7 line limits"
+function Get-ProductionNode([string]$owner, [string]$name) {
+    $found = @(foreach ($type in $types[$owner]) {
+        foreach ($node in $type.Members) {
+            if ($node -is [FieldDeclarationSyntax]) {
+                if ($node.Declaration.Variables.Identifier.ValueText -ccontains $name) { $node }
+            } elseif ($node -is [MethodDeclarationSyntax] -or $node -is [ConstructorDeclarationSyntax] -or
+                      $node -is [PropertyDeclarationSyntax] -or $node -is [BaseTypeDeclarationSyntax]) {
+                if ($node.Identifier.ValueText -ceq $name) { $node }
+            }
+        }
+    })
+    if (!$found.Count -or ($name -ne 'NetworkProjectile' -and $found.Count -ne 1)) {
+        throw "Missing or ambiguous C5 product member $owner.$name"
+    }
+    $found
+}
+function Get-ProductionText([string]$owner, [string[]]$members) {
+    (@(foreach ($name in $members) { Get-ProductionNode $owner $name | ForEach-Object ToString }) -join [Environment]::NewLine)
+}
 
-# Compile whole product declarations, not test copies of the decision logic.
-$select = @(
+# Assert the actual count-zero wire branch precedes profiling and clock sampling.
+$receive = Get-ProductionNode 'ProjectileSnapshotRouter' 'Receive'
+$early = @($receive.Body.Statements | Where-Object { $_ -is [IfStatementSyntax] -and
+    ($_.Condition.DescendantTokens().Text -join '') -ceq 'packet[6]==0' })
+$gate = @($receive.Body.Statements | Where-Object { $_ -is [IfStatementSyntax] -and
+    $_.Condition.ToString().Contains('IsCompleteProjectileAt') })
+$clockAndProfile = @($receive.Body.DescendantNodes() | Where-Object { $_ -is [InvocationExpressionSyntax] -and
+    $_.Expression -is [MemberAccessExpressionSyntax] -and $_.Expression.Name.Identifier.ValueText -cin 'ProfileRecords','ArrivalTime' })
+if ($gate.Count -ne 1 -or $early.Count -ne 1 -or $gate[0].SpanStart -ge $early[0].SpanStart -or
+    $early[0].Statement -isnot [BlockSyntax] -or ($early[0].Statement.DescendantTokens().Text -join '') -cne '{runtime.Seal(packet);return;}' -or
+    @($clockAndProfile | Where-Object {$_.SpanStart -gt $early[0].Span.End}).Count -ne 2 -or $clockAndProfile.Count -ne 2) {
+    throw 'A complete count-zero projectile seal must return before profiling or sampling time'
+}
+
+# The pool ABI is native OnSpawned/OnDespawned with the same Harmony prefix.
+$install = Get-ProductionNode 'EtgMultiplayerPlugin' 'InstallProjectileHooks'
+$hook = @($install.Body.DescendantNodes() | Where-Object { $_ -is [VariableDeclaratorSyntax] -and
+    $_.Initializer -and $_.Initializer.Value.ToString().Contains('"NetworkProjectilePoolBoundary"') })
+if ($hook.Count -ne 1) { throw 'Missing projectile pool Harmony prefix' }
+foreach ($callback in 'OnSpawned','OnDespawned') {
+    $patch = 'harmony.Patch(typeof(Projectile).GetMethod("' + $callback + '"),prefix:' + $hook[0].Identifier.ValueText + ')'
+    $bound = @($install.Body.DescendantNodes() | Where-Object { $_ -is [InvocationExpressionSyntax] -and
+        ($_.DescendantTokens().Text -join '') -ceq $patch })
+    if ($bound.Count -ne 1) { throw "Missing or ambiguous projectile pool Harmony binding for $callback" }
+}
+
+$plugin = Get-ProductionText 'EtgMultiplayerPlugin' @(
     'ClientReflectionPredictionPhase','ClientReflectionPredictionState','NetworkProjectile',
-    'RemoteProjectileCollision','RemoteProjectileExplosion','ReplicaRangeOverride',
-    'hostProjectiles','remoteProjectiles','pendingProjectiles','preparedProjectiles','removedProjectileIds',
-    'remoteProjectileIds','preparedProjectileIds','watchedProjectiles','replicaRangeOverrides',
-    'cachedOnNetworkProjectileDestroyed','projectileUnknownRemovals','MaxPooledNetworkProjectiles',
-    'clientProjectileStatePool','hostProjectileStatePool','retiredHostProjectileStates','hostProjectileRetirementFrame',
+    'RemoteProjectileCollision','RemoteProjectileExplosion','ReplicaRangeOverride','MaxPooledNetworkProjectiles',
+    'projectilesState','projectileReplicaLifecycle','playerShotRangeOverrides','spawningRemoteProjectileReplica',
     'RentHostNetworkProjectile','ReturnHostNetworkProjectile','RecycleHostProjectileStates',
     'RentClientNetworkProjectile','ReturnClientNetworkProjectile','ResetFloorProjectileList',
     'ExtendReplicaRange','RestoreProjectileRange','NetworkProjectilePoolBoundary','ReplicaBorrowCurrent',
     'DestroyRemoteProjectile','AbandonPreparedProjectile','IsProjectileSampleNewer'
 )
-$extract = foreach ($type in $types.Values) {
-    foreach ($m in $type.Members) {
-        $name = if ($m -is [FieldDeclarationSyntax]) { $m.Declaration.Variables[0].Identifier.ValueText }
-                else { $m.Identifier.ValueText }
-        if ($select -ccontains $name) { $m.ToString() }
-    }
-}
-if ($extract.Count -ne ($select.Count + 1)) { throw 'Incomplete fixture (NetworkProjectile has two parts)' }
+$state = Get-ProductionText 'EtgMultiplayerProjectilesState' @(
+    'hostProjectiles','remoteProjectiles','pendingProjectiles','preparedProjectiles','removedProjectileIds',
+    'remoteProjectileIds','preparedProjectileIds','watchedProjectiles','replicaRangeOverrides',
+    'cachedOnNetworkProjectileDestroyed','birthGroupLedger','clientProjectileStatePool',
+    'hostProjectileStatePool','retiredHostProjectileStates','hostProjectileRetirementFrame',
+    'replicaMetrics','ProjectileReplicaMetricsCore','projectileUnknownRemovals','RecordUnknownRemoval')
+$lifecycle = Get-ProductionText 'ProjectileReplicaLifecycle' @(
+    'RentClientNetworkProjectile','ReturnClientNetworkProjectile','ReplicaBorrowCurrent','DestroyRemoteProjectile',
+    'remoteProjectilePresentationIds','ReplayRemoteProjectileTerminal','ReplayPreparedRemoteProjectileTerminal')
+$port = Get-ProductionText 'ProjectileLifecyclePort' @(
+    'owner','ProjectileLifecyclePort','State','IsClient','MaxPooledNetworkProjectiles','AbandonPreparedProjectile',
+    'RetireMineFlayerTrail','ForgetMeduziProjectileVisual','PerfDangerTerminal','RememberClientReflectionProjection',
+    'AbortClientReflectionPrediction','RestoreProjectileRange','RestoreReusedComponentState','TryReturnProjectileToPool')
+$birth = Get-ProductionText 'ProjectileBirthGroupFlow' 'AbandonPreparedProjectile'
+$birthHost = Get-ProductionText 'ProjectileBirthHost' @(
+    'owner','ProjectileBirthHost','State','StopPresentation','RestoreRange','RestoreReused','RecycleOrDestroy','ReturnState')
+$sequence = Get-ProductionText 'ProjectileSnapshotRouter' 'IsNewer'
+
 $fixture = @'
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using UnityEngine;
 namespace UnityEngine {
-    static class Object { public static int Destroyed; public static void Destroy(object value) { Destroyed++; } }
-}
-namespace EtgMultiplayer {
-    // Inert engine types. The native boundary, presentation and ledger below
-    // only record calls; no game code, network traffic or wall-clock timing.
     struct Vector2 {
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
         public static Vector2 one = new Vector2(1, 1), zero = new Vector2();
     }
     struct Vector3 {}
+    static class Object { public static int Destroyed; public static void Destroy(object value) { Destroyed++; } }
+}
+namespace EtgMultiplayer {
+    using Port = EtgMultiplayer.EtgMultiplayerPlugin.ProjectileLifecyclePort;
+    using BirthHost = EtgMultiplayer.EtgMultiplayerPlugin.ProjectileBirthHost;
+    using NetworkProjectile = EtgMultiplayer.EtgMultiplayerPlugin.NetworkProjectile;
+    // Inert engine types. The native boundary, presentation and ledger below
+    // only record calls; no game code, network traffic or wall-clock timing.
     enum CoreDamageTypes {}
     struct SourceSampleClock {}
     struct ProjectileMotionHistory {}
@@ -152,7 +138,7 @@ namespace EtgMultiplayer {
         public int LastReflectedSlashId;
         public bool IsReflectedBySword, SkipDistanceElapsedCheck, restored;
         public Action<Projectile> OnDestruction;
-        public object gameObject = new object();
+        public object gameObject = new object(), specRigidbody = new object();
         public ProjectileData baseData = new ProjectileData();
         public void OnSpawned() {}
         public void OnDespawned() {}
@@ -160,36 +146,54 @@ namespace EtgMultiplayer {
     class ArcProjectile : Projectile {}
     static class Time { public static int frameCount; public static float unscaledTime = 1f; }
     static class DrawSmoothing { public static void Clear(Projectile p) {} }
-    class Ledger {
+    class BirthGroupLedger {
+        public BirthGroupLedger(bool enabled) {}
         public uint released, committed;
         public void NoteReleased(uint group, uint id, float now) { released = id; }
         public void NoteCommitTombstoned(uint group, uint id, float now) { committed = id; }
     }
 
+    internal sealed class EtgMultiplayerProjectilesState { // STATE
+    }
+    internal sealed class ProjectileReplicaLifecycle {
+        // LIFECYCLE
+        void StopRemoteProjectilePresentation(Port port, Projectile projectile, bool terminal, byte effects) {}
+    }
+    internal static class ProjectileBirthGroupFlow {
+        // BIRTH
+        static void AbandonPreparedHideState(EtgMultiplayerProjectilesState state, uint id, Projectile projectile) {}
+    }
+    internal static class ProjectileSnapshotRouter { // SEQUENCE
+    }
+    static class ReplicaProjectileTrailPresentation {
+        public static uint replayed;
+        public static void RenderTerminal(Projectile shot, byte effects, NetworkProjectile state) { replayed = state.id; }
+    }
+
     public partial class EtgMultiplayerPlugin {
-        // PRODUCT_MEMBERS
+        // PLUGIN
+        internal struct ProjectileLifecyclePort { // PORT
+        }
+        internal struct ProjectileBirthHost { // BIRTHHOST
+        }
+        internal const bool birthGroupOff = false;
 
         static EtgMultiplayerPlugin Instance;
         bool IsClient = true;
-        int spawningRemoteProjectileReplica, reused, poolCalls;
-        uint replayed;
-        Ledger birthGroupLedger = new Ledger();
-        HashSet<Projectile> playerShotRangeOverrides = new HashSet<Projectile>();
+        int reused, poolCalls;
         static void NetworkProjectileReused(Projectile p) { Instance.reused++; }
-        void ReplayPreparedRemoteProjectileTerminal(uint id, NetworkProjectile s, byte fx) { replayed = id; }
         void RetireMineFlayerTrail(uint id) {}
         void ForgetMeduziProjectileVisual(uint id) {}
         void PerfDangerTerminal(double duration) {}
         void RememberClientReflectionProjection(Projectile p, uint id) {}
         void AbortClientReflectionPrediction(NetworkProjectile s, string why) {}
-        void AbandonPreparedHideState(uint id, Projectile p) {}
         void RetireMeduziArc(uint id, Projectile p) {}
-        void StopRemoteProjectilePresentation(Projectile p, bool terminal, byte fx) {}
+        void StopRemoteProjectilePresentation(Projectile p, bool terminal, byte fx, bool nativeDestruction) {}
         void RestoreReusedComponentState(Projectile p) { p.restored = true; }
         bool TryReturnProjectileToPool(Projectile p) {
             poolCalls++;
-            Check(p.restored && p.baseData.range == 3f && !watchedProjectiles.Contains(p)
-                && !remoteProjectileIds.ContainsKey(p) && !preparedProjectileIds.ContainsKey(p), "clean before pool");
+            Check(p.restored && p.baseData.range == 3f && !projectilesState.watchedProjectiles.Contains(p)
+                && !projectilesState.remoteProjectileIds.ContainsKey(p) && !projectilesState.preparedProjectileIds.ContainsKey(p), "clean before pool");
             return true;
         }
 
@@ -214,32 +218,32 @@ namespace EtgMultiplayer {
             NetworkProjectile s = RentHostNetworkProjectile();
             s.id = 7; s.birthGroupKey = 42; s.projectile = new Projectile(); s.replicaGeneration = 99;
             ReturnHostNetworkProjectile(s);
-            Check(s.id == 7 && retiredHostProjectileStates.Count == 1, "retirement deferred");
+            Check(s.id == 7 && projectilesState.retiredHostProjectileStates.Count == 1, "retirement deferred");
             Check(!ReferenceEquals(s, RentHostNetworkProjectile()), "no same-frame reissue");
             Time.frameCount++;
             Check(ReferenceEquals(s, RentHostNetworkProjectile()), "recycle next frame");
             Check(s.id == 0 && s.birthGroupKey == 0 && s.projectile == null && s.replicaGeneration == 99, "pool reset");
             for (int i = 0; i < 513; i++) ReturnHostNetworkProjectile(new NetworkProjectile());
-            Check(retiredHostProjectileStates.Count == 512, "bounded host retirement");
+            Check(projectilesState.retiredHostProjectileStates.Count == 512, "bounded host retirement");
             Time.frameCount++;
             RecycleHostProjectileStates();
-            Check(hostProjectileStatePool.Count == 512 && retiredHostProjectileStates.Count == 0, "bounded host pool");
+            Check(projectilesState.hostProjectileStatePool.Count == 512 && projectilesState.retiredHostProjectileStates.Count == 0, "bounded host pool");
 
             s.id = 8;
             IsClient = false;
             ReturnClientNetworkProjectile(s);
-            Check(s.id == 8 && clientProjectileStatePool.Count == 0, "not a client");
+            Check(s.id == 8 && projectilesState.clientProjectileStatePool.Count == 0, "not a client");
             IsClient = true;
-            foreach (var map in new [] { remoteProjectiles, pendingProjectiles, preparedProjectiles, hostProjectiles }) {
+            foreach (var map in new [] { projectilesState.remoteProjectiles, projectilesState.pendingProjectiles, projectilesState.preparedProjectiles, projectilesState.hostProjectiles }) {
                 map.Add(8, s);
                 ReturnClientNetworkProjectile(s);
-                Check(s.id == 8 && clientProjectileStatePool.Count == 0, "still bound");
+                Check(s.id == 8 && projectilesState.clientProjectileStatePool.Count == 0, "still bound");
                 map.Clear();
             }
             ReturnClientNetworkProjectile(s);
             Check(ReferenceEquals(s, RentClientNetworkProjectile()) && s.id == 0, "client recycle");
             for (int i = 0; i < 513; i++) ReturnClientNetworkProjectile(new NetworkProjectile());
-            Check(clientProjectileStatePool.Count == 512, "bounded client pool");
+            Check(projectilesState.clientProjectileStatePool.Count == 512, "bounded client pool");
             var list = new List<uint>(256) { 1 };
             ResetFloorProjectileList(list);
             Check(list.Count == 0 && list.Capacity == 256, "warm floor");
@@ -250,9 +254,9 @@ namespace EtgMultiplayer {
         NetworkProjectile Pair(uint id, bool staged) {
             var p = new Projectile();
             var state = new NetworkProjectile { id = id, projectile = p, replicaGeneration = 2 };
-            (staged ? preparedProjectiles : remoteProjectiles).Add(id, state);
-            (staged ? preparedProjectileIds : remoteProjectileIds).Add(p, id);
-            watchedProjectiles.Add(p);
+            (staged ? projectilesState.preparedProjectiles : projectilesState.remoteProjectiles).Add(id, state);
+            (staged ? projectilesState.preparedProjectileIds : projectilesState.remoteProjectileIds).Add(p, id);
+            projectilesState.watchedProjectiles.Add(p);
             ExtendReplicaRange(p);
             return state;
         }
@@ -264,7 +268,7 @@ namespace EtgMultiplayer {
             ExtendReplicaRange(shot);
             MethodInfo spawn = typeof(Projectile).GetMethod("OnSpawned");
             NetworkProjectilePoolBoundary(shot, spawn);
-            Check(reused == 0 && data.range == 10000f && !replicaRangeOverrides[shot].PendingSpawn, "manual spawn once");
+            Check(reused == 0 && data.range == 10000f && !projectilesState.replicaRangeOverrides[shot].PendingSpawn, "manual spawn once");
             shot.baseData = new ProjectileData { range = 9f };
             NetworkProjectilePoolBoundary(shot, spawn);
             Check(reused == 1 && data.range == 3f && shot.baseData.range == 9f, "restore original data");
@@ -276,69 +280,78 @@ namespace EtgMultiplayer {
                 var p = s.projectile;
                 Check(ReplicaBorrowCurrent(s, 9, 2, p, staged), "current borrow");
                 Check(!ReplicaBorrowCurrent(s, 9, 1, p, staged) && s.projectile == p, "generation changed");
-                watchedProjectiles.Remove(p);
+                projectilesState.watchedProjectiles.Remove(p);
                 Check(!ReplicaBorrowCurrent(s, 9, 2, p, staged) && s.projectile == null
-                    && !(staged ? preparedProjectiles : remoteProjectiles).ContainsKey(9)
-                    && !(staged ? preparedProjectileIds : remoteProjectileIds).ContainsKey(p), "unlinked stale pair");
+                    && !(staged ? projectilesState.preparedProjectiles : projectilesState.remoteProjectiles).ContainsKey(9)
+                    && !(staged ? projectilesState.preparedProjectileIds : projectilesState.remoteProjectileIds).ContainsKey(p), "unlinked stale pair");
             }
         }
         void Tombstones() {
             DestroyRemoteProjectile(1, false);
-            Check(removedProjectileIds.Count == 0 && projectileUnknownRemovals == 0, "local expiry");
+            Check(projectilesState.removedProjectileIds.Count == 0 && projectilesState.projectileUnknownRemovals == 0, "local expiry");
             DestroyRemoteProjectile(1, true);
-            Check(removedProjectileIds.Contains(1) && projectileUnknownRemovals == 1, "#920 unknown remove");
+            Check(projectilesState.removedProjectileIds.Contains(1) && projectilesState.projectileUnknownRemovals == 1, "#920 unknown remove");
             DestroyRemoteProjectile(1, true);
-            Check(removedProjectileIds.Count == 1 && poolCalls == 0, "duplicate does not re-pool");
-            pendingProjectiles[2] = new NetworkProjectile { id = 2, birthGroupKey = 70 };
+            Check(projectilesState.removedProjectileIds.Count == 1 && poolCalls == 0, "duplicate does not re-pool");
+            projectilesState.pendingProjectiles[2] = new NetworkProjectile { id = 2, birthGroupKey = 70 };
             DestroyRemoteProjectile(2, true);
-            Check(removedProjectileIds.Contains(2) && !pendingProjectiles.ContainsKey(2)
-                && birthGroupLedger.released == 2 && clientProjectileStatePool.Count == 1, "pending release");
+            Check(projectilesState.removedProjectileIds.Contains(2) && !projectilesState.pendingProjectiles.ContainsKey(2)
+                && projectilesState.birthGroupLedger.released == 2 && projectilesState.clientProjectileStatePool.Count == 1, "pending release");
             Pair(3, true).birthGroupKey = 71;
-            DestroyRemoteProjectile(3, true);
-            Check(removedProjectileIds.Contains(3) && !preparedProjectiles.ContainsKey(3)
-                && birthGroupLedger.committed == 3 && replayed == 3 && poolCalls == 1, "prepared terminal");
+            DestroyRemoteProjectile(3, true, 1);
+            Check(projectilesState.removedProjectileIds.Contains(3) && !projectilesState.preparedProjectiles.ContainsKey(3)
+                && projectilesState.birthGroupLedger.committed == 3 && ReplicaProjectileTrailPresentation.replayed == 3 && poolCalls == 1, "prepared terminal");
             Pair(4, false);
             DestroyRemoteProjectile(4, true);
-            Check(removedProjectileIds.Contains(4) && !remoteProjectiles.ContainsKey(4) && poolCalls == 2, "live terminal");
+            Check(projectilesState.removedProjectileIds.Contains(4) && !projectilesState.remoteProjectiles.ContainsKey(4) && poolCalls == 2, "live terminal");
+            var returns = projectilesState.clientProjectileStatePool.Count;
+            DestroyRemoteProjectile(4, true);
+            Check(poolCalls == 2 && projectilesState.clientProjectileStatePool.Count == returns, "duplicate live terminal does not return twice");
             Pair(5, false);
             DestroyRemoteProjectile(5, false);
-            Check(!removedProjectileIds.Contains(5) && !remoteProjectiles.ContainsKey(5) && poolCalls == 3, "live expiry");
-            Check(UnityEngine.Object.Destroyed == 0 && clientProjectileStatePool.Count == 4, "no double return or destroy");
+            Check(!projectilesState.removedProjectileIds.Contains(5) && !projectilesState.remoteProjectiles.ContainsKey(5) && poolCalls == 3, "live expiry");
+            Check(UnityEngine.Object.Destroyed == 0 && projectilesState.clientProjectileStatePool.Count == 4, "no double return or destroy");
         }
         public static int Main() {
-            try {
-                Rules();
-                new EtgMultiplayerPlugin().Pools();
-                new EtgMultiplayerPlugin().Borrows();
-                new EtgMultiplayerPlugin().Tombstones();
-                Console.WriteLine("C5 /langversion:5 offline PASS: {0} checks, 0 failures", checks);
-                return 0;
-            } catch (Exception e) {
-                Console.Error.WriteLine(e);
-                return 1;
-            }
+            Rules();
+            new EtgMultiplayerPlugin().Pools();
+            new EtgMultiplayerPlugin().Borrows();
+            new EtgMultiplayerPlugin().Tombstones();
+            Console.WriteLine("C5 /langversion:5 offline PASS: {0} checks, 0 failures", checks);
+            return 0;
         }
     }
 }
 '@
-$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
-if (-not (Test-Path $csc)) { throw 'Missing .NET Framework 4.x csc.exe' }
-$dir = Join-Path ([IO.Path]::GetTempPath()) ('etgm-c5-491f2544-{0}-{1:N}' -f $PID, [guid]::NewGuid())
-$source = Join-Path $dir 'Fixture.cs'
-$exe = Join-Path $dir 'C5.exe'
-$previousTmp, $previousTemp = $env:TMP, $env:TEMP
-$null = New-Item -Path $dir -ItemType Directory
-try {
-    $env:TMP = $env:TEMP = $dir
-    [IO.File]::WriteAllText($source, $fixture.Replace('// PRODUCT_MEMBERS', ($extract -join [Environment]::NewLine)))
-    & $csc /nologo /langversion:5 /codepage:65001 /target:exe /nowarn:0649,0169 "/out:$exe" $rulesPath $source
-    if ($LASTEXITCODE) { throw "Framework C#5 compile failed: $LASTEXITCODE" }
-    & $exe
-    if ($LASTEXITCODE) { throw "Offline fixture failed: $LASTEXITCODE" }
-} finally {
-    $env:TMP, $env:TEMP = $previousTmp, $previousTemp
-    [IO.File]::Delete($source)
-    [IO.File]::Delete($exe)
-    [IO.Directory]::Delete($dir)
+
+. (Join-Path $PSScriptRoot 'helpers/TrackFixtureHarness.ps1')
+if ($types.ProjectileCorrectionRules.Count -ne 1) { throw 'Missing or ambiguous correction rule owner' }
+function Invoke-C5([string]$replica) {
+    $source = $fixture.Replace('// PLUGIN',$plugin).Replace('// STATE',$state).
+        Replace('// LIFECYCLE',$replica).Replace('// PORT',$port).Replace('// BIRTHHOST',$birthHost).
+        Replace('// BIRTH',$birth).Replace('// SEQUENCE',$sequence)
+    Invoke-P2Fixture $source @($rulesPath) 'EtgMultiplayer.EtgMultiplayerPlugin'
+}
+Invoke-C5 $lifecycle
+Write-Host 'C5 contracts PASS: early 0x30 seal and two Harmony pool bindings'
+
+if ($CheckBorrowMutation) {
+    $borrow = Get-ProductionNode 'ProjectileReplicaLifecycle' 'ReplicaBorrowCurrent'
+    $condition = $borrow.Body.Statements[0].Condition
+    $guard = 'state.replicaGeneration != generation || '
+    $text = $condition.ToString()
+    if (!$text.StartsWith($guard,[StringComparison]::Ordinal)) { throw 'Missing generation guard for C5 negative control' }
+    $original = $borrow.ToString()
+    $offset = $condition.SpanStart - $borrow.SpanStart
+    $mutant = $lifecycle.Replace($original, $original.Remove($offset, $guard.Length))
+    if ($mutant -ceq $lifecycle) { throw 'C5 negative control did not change the projected method' }
+    try {
+        Invoke-C5 $mutant
+    } catch {
+        $cause = $_.Exception.GetBaseException()
+        if ($cause.Message -cne 'Failed: generation changed') { throw }
+        Write-Host 'C5 negative PASS: removing real borrow generation guard failed the generation changed assertion'
+        return
+    }
+    throw 'C5 negative control unexpectedly passed'
 }
