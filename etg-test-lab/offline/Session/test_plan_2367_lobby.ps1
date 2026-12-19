@@ -7,17 +7,25 @@ function Resolve-EtgmSrc([string]$fileName) {
     $files[0].FullName
 }
 
-$project = (Join-Path $PSScriptRoot '../../..')
+$project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $out = Join-Path ([IO.Path]::GetTempPath()) ('etgm-difficulty-lobby-' + [Guid]::NewGuid().ToString('N'))
+if ($out.StartsWith($project + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Use a TEMP directory outside the repository.'
+}
 $null = New-Item -ItemType Directory -Path $out
-$exe = Join-Path $out 'DifficultyLobbyTests.exe'
-$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$sources = @(
-    (Resolve-EtgmSrc 'EtgMultiplayerDifficultyRules.cs')
-    (Resolve-EtgmSrc 'EtgMultiplayerDifficultyWire.cs')
-    (Join-Path $PSScriptRoot 'DifficultyLobbyTests.cs')
-)
-& $csc /nologo /codepage:65001 /langversion:5 /target:exe "/out:$exe" @sources
-if ($LASTEXITCODE -ne 0) { throw 'DIFFICULTY_LOBBY compilation failed.' }
-& $exe
-if ($LASTEXITCODE -ne 0) { throw 'DIFFICULTY_LOBBY tests failed.' }
+try {
+    $exe = Join-Path $out 'DifficultyLobbyTests.exe'
+    $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    $sources = @(
+        (Resolve-EtgmSrc 'EtgMultiplayerDifficultyRules.cs')
+        (Resolve-EtgmSrc 'EtgMultiplayerDifficultyWire.cs')
+        (Join-Path $PSScriptRoot 'DifficultyLobbyTests.cs')
+    )
+    & $csc /nologo /codepage:65001 /langversion:5 /target:exe "/out:$exe" @sources
+    if ($LASTEXITCODE -ne 0) { throw 'DIFFICULTY_LOBBY compilation failed.' }
+    & $exe
+    if ($LASTEXITCODE -ne 0) { throw 'DIFFICULTY_LOBBY tests failed.' }
+}
+finally {
+    Remove-Item -LiteralPath $out -Recurse -Force
+}
