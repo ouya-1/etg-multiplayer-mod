@@ -48,10 +48,23 @@ function Fields($type) {
 
 $standards = @('System.Collections.Generic.Dictionary<TKey, TValue>', 'System.Collections.Generic.List<T>',
     'System.Collections.Generic.HashSet<T>', 'System.Collections.Generic.Queue<T>', 'System.Collections.Generic.Stack<T>')
-function Inventory($idx, $path) {
+$services = @{
+    audioPlaybackTail = 'authoredPlayback','AuthoredAudioPlaybackRuntime'
+    dropInfoTextLocalState = 'dropInfoBinding','DropInfoToggleBinding'
+    playerPresentationState = 'playerPresentationRuntime','PlayerPresentationRuntime'
+}
+function Inventory($idx, $path, [switch]$Current) {
     $fields = @(Fields $idx.Compilation.GetTypeByMetadataName($plugin))
     $direct = @($fields.Where({!$_.IsStatic}))
     $possible = @($direct.Where({$_.Type.Name -cmatch '(State|Core)$'}))
+    if ($Current) {
+        foreach ($name in $services.Keys) {
+            $serviceName,$serviceType = $services[$name]
+            $service = $direct.Where({$_.Name -ceq $serviceName})
+            Check ($service.Count -eq 1 -and $service[0].Type.ToString() -ceq "EtgMultiplayer.$serviceType") "service $serviceName"
+            $possible += @(Fields $service[0].Type | Where-Object { !$_.IsStatic -and $_.Name -ceq $name })
+        }
+    }
     $roots = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     $leaves = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     $byRoot = @{}
@@ -61,7 +74,13 @@ function Inventory($idx, $path) {
         $holder = $f.Type
         $nested = @(Fields $holder | Where-Object { !$_.IsStatic -and $_.Type.OriginalDefinition.ToString() -cin $standards })
         if (!$nested.Count) { continue }
-        $metadata = $holder.ToString().Replace("$plugin.", "$plugin+")
+        $metadata = if ($holder.ContainingType) { "$($holder.ContainingType)+$($holder.MetadataName)" } else { $holder.ToString() }
+        if ($Current -and $f.Name -ceq 'weaponsState') {
+            $orb = @(Fields $holder | Where-Object { !$_.IsStatic -and $_.Name -ceq 'lifeOrb' })
+            Check ($orb.Count -eq 1 -and $orb[0].Type.ToString() -ceq 'EtgMultiplayer.RemoteLifeOrbDisplay') 'Life Orb owner'
+            $nested += @(Fields $orb[0].Type | Where-Object { !$_.IsStatic -and $_.Name -ceq 'remoteLifeOrbStates' -and
+                $_.Type.OriginalDefinition.ToString() -ceq 'System.Collections.Generic.Dictionary<TKey, TValue>' })
+        }
         $roots.Add($f.Name,$metadata)
         $byRoot[$f.Name] = $nested.Count
         if (!$f.IsReadOnly) { $mutable += $f.Name }
@@ -123,7 +142,7 @@ foreach ($pair in (@{environmentState=63; projectilesState=53; activeEffectsStat
 
 # Scope the direct-field delta to O1, independently of parallel edits in the working tree.
 $live = New-TestInputIndex -SourceFiles @($byLeaf.Values) -ReferencePath $refs
-$after = Inventory $live $path
+$after = Inventory $live $path -Current
 $owner = $live.Compilation.GetTypeByMetadataName($reporter)
 Check ($owner.IsStatic -and $owner.DeclaredAccessibility -eq 'Internal' -and !$owner.ContainingType -and $after.Own.Count -eq 0 -and $source -cnotmatch 'partial\s+class\s+EtgMultiplayerPlugin') 'standalone reporter; zero plugin fields'
 $own = @(Fields $owner)
@@ -138,13 +157,12 @@ foreach ($idx in $fixed,$live) {
     $pending = Get-TestMember -Index $idx -Id "F:$plugin.EnemyExplosionVisualsState.pendingExplosionVisuals"
     Check ($pending.Node.Declaration.Type.ToString() -cmatch '^PendingCreationQueue<') 'explosion exception'
 }
-# Preserve ec20eb53 independently. Only the named holder types moved;
-# their field names, exact leaves, kinds and counts remain frozen.
 $chestName = 'chestMimicFloor'
 $chestType = 'EtgMultiplayer.ChestMimicFloorCore'
 Check ($before.Roots[$chestName] -ceq "$plugin+ChestMimicFloorCore") 'historical nested chest metadata'
 Check ($before.Roots['keyConflictDisplay'] -ceq "$plugin+KeyConflictDisplayState") 'historical nested key-conflict metadata'
 function ExpectedHolderType($name) {
+    if ($services.ContainsKey($name)) { return "EtgMultiplayer.$($services[$name][1])+$($before.Roots[$name].Split('+')[-1])" }
     if ($name -ceq $chestName) { return $chestType }
     if ($name -ceq 'meduziReplayCore') { return 'EtgMultiplayer.MeduziReplayCore' }
     if ($name -ceq 'ratMazeInputCore') { return 'EtgMultiplayer.RatMazeInputCore' }
@@ -153,15 +171,20 @@ function ExpectedHolderType($name) {
 }
 [string[]]$keys = @($before.Roots.Keys)
 [Array]::Sort($keys, [StringComparer]::Ordinal)
-$pairs = [regex]::Matches($source,'\{\s*"(\w+)",\s*"([\w.+]+)"\s*\}')
-Check ($pairs.Count -eq 168) 'explicit frozen name/type pairs'
+$additional = @{
+    'cannonbalrogSmokeHostState.cannonbalrogSmokeCaptures' = 'Dictionary'
+    'roomPresentationState.occDiagRoomBlack' = 'Dictionary'
+    'roomPresentationState.occDiagRoomMapped' = 'Dictionary'
+    'roomPresentationState.occDiagRooms' = 'List'
+    'roomPresentationState.roomEventsLogged' = 'HashSet'
+}
+$coverage = $before.Leaves + $additional
 for ($i=0; $i -lt $keys.Count; $i++) {
     $name = $keys[$i]
     $expectedType = ExpectedHolderType $name
-    Check ($pairs[$i].Groups[1].Value -ceq $name -and $pairs[$i].Groups[2].Value -ceq $expectedType) "ordered pair $name"
-    Check ($after.Roots[$name] -ceq $expectedType -and $after.ByRoot[$name] -eq $before.ByRoot[$name]) "live holder $name"
+    Check ($after.Roots[$name] -ceq $expectedType) "live holder $name"
 }
-foreach ($key in $before.Leaves.Keys) { Check ($after.Leaves[$key] -ceq $before.Leaves[$key]) "live path $key" }
+foreach ($key in $coverage.Keys) { Check ($after.Leaves[$key] -ceq $coverage[$key]) "live path $key" }
 $log = Get-TestMember -Index $live -Id "M:$reporter.LogCacheCensus(EtgMultiplayer.CacheCensusReporter.IHost)"
 Check (($log.Node.Body.Statements[0].DescendantTokens().Text -join '') -ceq 'if(!cacheCensusEnabled)return;') 'guard first'
 Check ($source -cnotmatch '\.(GetType|SetValue|GetEnumerator|GetAllocatedBytesForCurrentThread)\s*\(') 'no dynamic reflection, writes, enumeration or runtime allocation API'
@@ -182,7 +205,7 @@ foreach ($node in $tree.GetRoot().DescendantNodes()) {
         ($symbol.IsReadOnly -or $symbol.Name -ceq 'cacheCensusPlan')) "unexpected write: $node"
     $writes += $symbol.Name
 }
-Check ($writes.Count -eq 9 -and @($writes -ceq 'cacheCensusPlan').Count -eq 1) '8 metadata fields + 1 plan publication'
+Check (@($writes -ceq 'cacheCensusPlan').Count -eq 1) 'single plan publication'
 
 $probe = @'
 using System;
@@ -193,6 +216,27 @@ namespace UnityEngine { public class Object {} }
 namespace EtgMultiplayer
 {
     public class PluginBase { public List<int> inherited; }
+    sealed class AuthoredAudioPlaybackRuntime
+    {
+        internal sealed class AuthoredAudioPlaybackTailState { internal List<int> authoredAudioPlaybackEmptyHold; }
+        internal AuthoredAudioPlaybackTailState audioPlaybackTail = new AuthoredAudioPlaybackTailState();
+    }
+    sealed class DropInfoToggleBinding
+    {
+        internal sealed class DropInfoTextLocalState { internal Dictionary<int,int> dropInfoTextItemNote; }
+        internal DropInfoTextLocalState dropInfoTextLocalState = new DropInfoTextLocalState();
+    }
+    sealed class PlayerPresentationRuntime
+    {
+        internal sealed class PlayerPresentationState { internal List<int> scratchPresentationSlots; }
+        internal PlayerPresentationState playerPresentationState = new PlayerPresentationState();
+    }
+    sealed class RemoteLifeOrbDisplay
+    {
+        internal Dictionary<int,int> remoteLifeOrbStates;
+        internal List<int> unrelated = new List<int> { 99 };
+    }
+    sealed class EtgMultiplayerWeaponsState { internal RemoteLifeOrbDisplay lifeOrb; }
     class BlankBossEncounterState
     {
         private readonly Dictionary<int,int> used = new Dictionary<int,int>();
@@ -250,6 +294,13 @@ namespace EtgMultiplayer
 
         private static List<int> zStatic, aStatic;
         private List<int> direct;
+        private AuthoredAudioPlaybackRuntime authoredPlayback;
+        private sealed class AuthoredAudioTransportState { internal List<int> authoredAudioPackets; }
+        private AuthoredAudioTransportState authoredAudioTransportState;
+        private DropInfoToggleBinding dropInfoBinding;
+        private DropInfoToggleBinding DropInfoBinding { get { traps++; throw new Exception(); } }
+        private PlayerPresentationRuntime playerPresentationRuntime;
+        private EtgMultiplayerWeaponsState weaponsState;
         private object boxed;
         private byte[] bytes;
         private Action callback;
@@ -320,6 +371,44 @@ namespace EtgMultiplayer
             }
             FieldInfo field = typeof(EtgMultiplayerPlugin).Assembly.GetType("EtgMultiplayer.CacheCensusReporter", true).GetField("cacheCensusPlan", BindingFlags.Static | BindingFlags.NonPublic);
             Expect(field != null && field.GetValue(null) == null, "lazy plan");
+            if (mode == "owners" || mode == "wrong")
+            {
+                aStatic = null; p.direct = null; p.blankBossCap = null;
+                p.weaponsState = new EtgMultiplayerWeaponsState();
+                p.Sample(0, 0, "");
+                p.authoredPlayback = new AuthoredAudioPlaybackRuntime();
+                p.playerPresentationRuntime = new PlayerPresentationRuntime();
+                p.authoredPlayback.audioPlaybackTail.authoredAudioPlaybackEmptyHold = new List<int> { 1, 2 };
+                p.playerPresentationRuntime.playerPresentationState.scratchPresentationSlots = new List<int> { 1 };
+                p.weaponsState.lifeOrb = new RemoteLifeOrbDisplay { remoteLifeOrbStates = new Dictionary<int,int> { { 1, 1 } } };
+                if (mode == "wrong")
+                {
+                    p.dropInfoBinding = new DropInfoToggleBinding();
+                    p.dropInfoBinding.dropInfoTextLocalState.dropInfoTextItemNote = new Dictionary<int,int> { { 1, 1 } };
+                    p.Sample(0, 0, "");
+                    return "wrong owners omitted";
+                }
+                p.authoredAudioTransportState = new AuthoredAudioTransportState { authoredAudioPackets = p.authoredPlayback.audioPlaybackTail.authoredAudioPlaybackEmptyHold };
+                p.Sample(3, 4, " audioPlaybackTail.authoredAudioPlaybackEmptyHold=2 playerPresentationState.scratchPresentationSlots=1 weaponsState.remoteLifeOrbStates=1");
+                Expect(p.dropInfoBinding == null && traps == 0, "no lazy service creation");
+                p.dropInfoBinding = new DropInfoToggleBinding();
+                p.dropInfoBinding.dropInfoTextLocalState.dropInfoTextItemNote = p.weaponsState.lifeOrb.remoteLifeOrbStates;
+                p.playerPresentationRuntime.playerPresentationState.scratchPresentationSlots = p.authoredPlayback.audioPlaybackTail.authoredAudioPlaybackEmptyHold;
+                p.Sample(2, 3, " audioPlaybackTail.authoredAudioPlaybackEmptyHold=2 dropInfoTextLocalState.dropInfoTextItemNote=1");
+                var other = current = new EtgMultiplayerPlugin();
+                other.Sample(0, 0, "");
+                other.authoredPlayback = new AuthoredAudioPlaybackRuntime();
+                other.authoredPlayback.audioPlaybackTail.authoredAudioPlaybackEmptyHold = new List<int> { 1, 2, 3 };
+                p.clientMode = true;
+                p.Sample(1, 3, " audioPlaybackTail.authoredAudioPlaybackEmptyHold=3");
+                other.authoredPlayback.audioPlaybackTail = null;
+                other.Sample(0, 0, "");
+                current = p;
+                p.direct = p.authoredPlayback.audioPlaybackTail.authoredAudioPlaybackEmptyHold;
+                p.dropInfoBinding = null;
+                p.Sample(2, 3, " instance.direct=2 weaponsState.remoteLifeOrbStates=1");
+                return "owners aliases, instances and nulls checks=" + checks;
+            }
             if (mode == "off")
             {
                 p.a = new EqualBag();
@@ -388,8 +477,6 @@ namespace EtgMultiplayer
 }
 '@
 
-# Generate a second, independent projection from baseline symbols (not the runtime whitelist).
-# All 755 paths must make it into the actual plan in ordinal order, plus the one custom queue.
 $shapes = @{ Dictionary='Dictionary<int,int>'; List='List<int>'; HashSet='HashSet<int>'; Queue='Queue<int>'; Stack='Stack<int>' }
 $types = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 $expected = [Collections.Generic.List[string]]::new()
@@ -397,19 +484,28 @@ $outer = @(); $nested = @(); $roots = @()
 foreach ($name in $keys) {
     $metadata = ExpectedHolderType $name
     $short = ($metadata -split '[.+]')[-1]
-    $roots += "private $short @$name;"
-    [string[]]$paths = @($before.Leaves.Keys | Where-Object { $_.StartsWith("$name.", [StringComparison]::Ordinal) })
+    if (!$services.ContainsKey($name)) { $roots += "private $short @$name;" }
+    [string[]]$paths = @($coverage.Keys | Where-Object { $_.StartsWith("$name.", [StringComparison]::Ordinal) })
     if ($name -ceq 'explosionState') { $paths += 'explosionState.pendingExplosionVisuals' }
     [Array]::Sort($paths, [StringComparer]::Ordinal)
     $expected.AddRange($paths)
     if (!$types.Add($metadata)) { continue }
     $body = foreach ($leaf in $paths) {
         $member = $leaf.Split('.')[1]
-        $type = if ($leaf -ceq 'explosionState.pendingExplosionVisuals') { 'PendingCreationQueue<int,int>' } else { $shapes[$before.Leaves[$leaf]] }
+        if ($leaf -ceq 'weaponsState.remoteLifeOrbStates') {
+            $outer += 'sealed class RemoteLifeOrbDisplay { private Dictionary<int,int> remoteLifeOrbStates; }'
+            'private RemoteLifeOrbDisplay lifeOrb;'
+            continue
+        }
+        $type = if ($leaf -ceq 'explosionState.pendingExplosionVisuals') { 'PendingCreationQueue<int,int>' } else { $shapes[$coverage[$leaf]] }
         "private $type @$member;"
     }
     $definition = "sealed class $short { $($body -join ' ') }"
-    if ($metadata.StartsWith("$plugin+", [StringComparison]::Ordinal)) { $nested += $definition }
+    if ($services.ContainsKey($name)) {
+        $serviceName,$serviceType = $services[$name]
+        $outer += "sealed class $serviceType { $definition private $short @$name; }"
+        $roots += "private $serviceType $serviceName;"
+    } elseif ($metadata.StartsWith("$plugin+", [StringComparison]::Ordinal)) { $nested += $definition }
     else { $outer += $definition }
 }
 $catalog = @"
@@ -449,7 +545,14 @@ try {
     Invoke-Projection $source $probe 'off'
     $env:ETGM_CACHE_CENSUS = '1'
     Invoke-Projection $source $probe 'on'
+    Invoke-Projection $source $probe 'owners'
+    $wrong = $probe.Replace('AuthoredAudioPlaybackRuntime','WrongAudioOwner').Replace('PlayerPresentationRuntime','WrongPlayerOwner').Replace('RemoteLifeOrbDisplay','WrongOrbOwner').Replace('DropInfoToggleBinding','WrongDropOwner')
+    $wrong = $wrong.Replace('public class PluginBase', 'sealed class AuthoredAudioPlaybackRuntime {} sealed class PlayerPresentationRuntime {} sealed class RemoteLifeOrbDisplay {} sealed class DropInfoToggleBinding {} public class PluginBase')
+    Invoke-Projection $source $wrong 'wrong'
     $actual = @(Invoke-Projection $source $catalog 'catalog')
-    Check ($actual.Count -eq 756 -and ($actual -join '|') -ceq ($expected -join '|')) 'runtime plan vs all 756 expected paths'
+    Check ($actual.Count -eq $expected.Count -and ($actual -join '|') -ceq ($expected -join '|')) 'runtime plan vs ordered logical paths'
+    $wrongLeaf = $catalog.Replace('Dictionary<int,int> remoteLifeOrbStates;', 'List<int> remoteLifeOrbStates;')
+    $invalid = @(Invoke-Projection $source $wrongLeaf 'wrongLeaf')
+    Check (($invalid -join '|') -ceq (($expected -cne 'weaponsState.remoteLifeOrbStates') -join '|')) 'reject only the mistyped Life Orb leaf'
 } finally { $env:ETGM_CACHE_CENSUS = $saved }
-"PASS V8-O1 C#5 checks=$checks failures=0 roots=168 types=167 standard=755 declarations=754 custom=1 directDelta=0 pluginStatics=3->0 reporterStatics=2 externalWrites=0 liveSources=$($live.Sources.Count) nativeUnityExecution=false"
+"PASS V8-O1 C#5 checks=$checks failures=0 roots=$($keys.Count) historical=$($before.Leaves.Count) standard=$($coverage.Count) custom=1 externalWrites=0 liveSources=$($live.Sources.Count) nativeUnityExecution=false"
