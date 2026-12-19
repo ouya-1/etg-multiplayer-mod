@@ -16,11 +16,11 @@ $owners=[ordered]@{
     'src/Presentation/EtgMultiplayerInstantSingleVisual.cs' = @('InstantSingleVisualState', 'instantVisualFree instantSingleVisualSequence instantSingleVisualSeen')
 }
 
-function Parse($text) {
+function Parse($text,$class='EtgMultiplayerPlugin') {
     $opts=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
     $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text,$opts)
     if (@($tree.GetDiagnostics()).Count) {throw ($tree.GetDiagnostics() -join ';')}
-    ($tree.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' })
+    ($tree.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.Text -ceq $class })
 }
 function Fields($node) {
     foreach ($member in $node.Members) {
@@ -130,7 +130,21 @@ foreach($file in $owners.Keys){
     $old=Parse ($raw -join [char]10)
     $currentPath=$byLeaf.get_Item([IO.Path]::GetFileName($file))
     $new=Parse ([IO.File]::ReadAllText($currentPath))
-    $state=$new.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.Text -ceq $type }
+    # These extractions have live before/after execution fixtures. Bind their actual state
+    # and retain the N1 method comparison against the input to each differential.
+    $split = switch ($type) {
+        'SpectreState' { @{Host='EtgMultiplayerNativeEnemyPlacement.cs'; Scope='EtgMultiplayerPlugin'; Domain='SpectrePhaseFlow'; Pin='214feb739b29827f3142f7563c1ae54fa8b07e12'; Gates=@('test_t3_p3_w18_04')} }
+        'GunLightState' { @{Host='EtgMultiplayerPersonalGunSelect.cs'; Scope='GunLightReplication'; Domain='GunLightReplication'; Pin='214feb739b29827f3142f7563c1ae54fa8b07e12'; Gates=@('test_t3_p3_w4_07','test_t3_p3_w18_01')} }
+        'DropInfoToggleState' { @{Scope='DropInfoToggleBinding'; Domain='DropInfoToggleBinding'; Pin='6ff46b50b82ef087f1e2825ac5c23fb5f4532dbd'; Gates=@('test_t3_p3_w7_05')} }
+    }
+    $stateScope=$new
+    if ($split) {
+        $domain=Parse ([IO.File]::ReadAllText($currentPath)) $split.Domain
+        if (@($domain).Count -ne 1) { throw "Missing actual $($split.Domain)" }
+        $new=if ($split.Host) {Parse ([IO.File]::ReadAllText($byLeaf[$split.Host]))} else {$domain}
+        $stateScope=if ($split.Scope -ceq 'EtgMultiplayerPlugin') {$new} else {$domain}
+    }
+    $state=$stateScope.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.Text -ceq $type }
     if($type -ceq 'GhostInputState') {
         if($state -or $new.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
             $new.Parent.Name.ToString() -cne 'EtgMultiplayer' -or $new.Parent.Members.Count -ne 2){throw 'ghost namespace ownership'}
@@ -138,8 +152,21 @@ foreach($file in $owners.Keys){
         if(!$state -or $state.Modifiers.ToString() -cne 'internal sealed'){throw $type}
         Assert-GhostExtraction $old $new $state
         Test-GhostRuntime ([IO.File]::ReadAllText($currentPath))
-    } elseif($state.Modifiers.ToString() -cne 'private sealed'){throw $type}
+    } else {
+        $visibility=if ($type -ceq 'GunLightState') {'internal sealed'} else {'private sealed'}
+        if (@($state).Count -ne 1 -or $state.Modifiers.ToString() -cne $visibility) {throw "state ownership: $type"}
+    }
     $prior=@(Fields $old);$now=@(Fields $new);$inside=@(Fields $state)
+    if ($split) {
+        if ($type -ceq 'GunLightState') {$now=@($now|Where-Object Name -cne 'personalGunSelectSources')}
+        if ($type -ceq 'DropInfoToggleState') {
+            # The binding also owns the separate text-document domain and the host reference.
+            $now=@($now|Where-Object {$_.Name -notin 'owner','dropInfoTextActive','dropInfoTextLocalState','dropInfoTextStamp','dropInfoTextLoads','dropInfoTextFailures','dropInfoTextReloads'})
+        }
+        foreach ($v in @($now)+@($inside)) {
+            $v.Shape=$v.Shape.Replace('System.Collections.Generic.','').Replace('SpectrePhaseFlow.','').Replace('GunLightReplication.','').Replace('EtgMultiplayerPlugin.MaxPeers','MaxPeers')
+        }
+    }
     if(($inside.Name -join ' ') -cne $names -or $now.Shape -cnotcontains "private readonly $type $ref = new $type()"){throw $file}
     $retained=@($now | Where-Object Name -cne $ref)
     $seqCore=$seqView=$null
@@ -153,7 +180,26 @@ foreach($file in $owners.Keys){
     }
     if(Compare-Object $prior.Shape ($inside.Shape+@($retained | ForEach-Object Shape)) -CaseSensitive){throw "field mismatch $file"}
     $a=@($old.Members|Where-Object {$_ -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]}|ForEach-Object ToString)
-    $b=@($new.Members|Where-Object {$_ -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_ -ne $state -and $_ -ne $seqCore -and $_ -ne $seqView}|ForEach-Object ToString)
+    $methodOwner=$new
+    if ($split) {
+        $rel=[IO.Path]::GetRelativePath($root,$currentPath).Replace('\','/')
+        $baseline=git --no-optional-locks -C $root show ($split.Pin+':'+$rel)
+        if ($LASTEXITCODE) {throw "Missing differential baseline $rel"}
+        $methodOwner=Parse ($baseline -join [char]10)
+        $state=$methodOwner.Members | Where-Object { $_.Identifier.Text -ceq $type }
+        foreach ($gate in $split.Gates) {
+            & pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot "$gate.ps1")
+            if ($LASTEXITCODE) {throw "Current $type differential: $gate"}
+        }
+    }
+    $b=@($methodOwner.Members|Where-Object {$_ -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_ -ne $state -and $_ -ne $seqCore -and $_ -ne $seqView}|ForEach-Object ToString)
+    if ($type -ceq 'GunLightState') {
+        # The W18 adapter check preserves the complete shared anchor method, and W4
+        # executes both real consumers and its rejection/visibility mutants.
+        $extra=@($methodOwner.Members | Where-Object {$_.Identifier.Text -ceq 'TryResolveRemoteGunEffectAnchor'})
+        if ($extra.Count -ne 1) {throw 'Missing shared gun effect adapter'}
+        $b=@($b|Where-Object {$_ -cne $extra[0].ToString()}|ForEach-Object {$_.Replace('TryResolveRemoteGunEffectAnchor(', 'TryGetRemoteGunEffectAnchor(')})
+    }
     $afterSurface=($b -join '|').Replace("$ref.",'')
     if($type -ceq 'MeduziVisualState'){$afterSurface=$afterSurface.Replace('meduziEventSequenceCore.Next()','++meduziSequence')}
     # The ghost case compares signatures, forwarding and historical helper bodies above.

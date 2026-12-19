@@ -61,6 +61,19 @@ public partial class EtgMultiplayerPlugin {
     static class UiTheme{public const int BrassBright=5;}
     static string MenuText(string en,string zh){return AppDomain.CurrentDomain.GetData("ETGM_UI_EN")!=null?en:zh;}
 
+    // This part stays on the host in both the pinned and current assemblies.
+    public static void CheckHostToggle() {
+        var p=new EtgMultiplayerPlugin();
+        p.cfgDropInfoEnabled=new Opt<bool> { Value=true };
+        bool start=p.DropInfoEnabled;
+        p.ToggleDropInfoPanelEnabled();
+        bool first=p.DropInfoEnabled;
+        p.ToggleDropInfoPanelEnabled();
+        bool second=p.DropInfoEnabled;
+        if (!start || first || !second)
+            throw new Exception("host toggle: "+start+"->"+first+"->"+second);
+    }
+
     public static string[] W705Run(bool en) {
         var outp=new List<string>();
         var p=new EtgMultiplayerPlugin(); var q=new EtgMultiplayerPlugin();
@@ -150,7 +163,16 @@ $keySite='cfgDropInfoToggleKey.Value : KeyCode.F8;'
 if ([regex]::Matches($copy,[regex]::Escape($copySite)).Count -ne 1 -or [regex]::Matches($w1009.Ports,[regex]::Escape($keySite)).Count -ne 1){throw 'Negative control injection site changed'}
 $all+=[char]10+(New-W1009Pair 'W705CopyMutant' $copy.Replace($copySite,'return english ? "NEG-W705-EN" : "掉落物";') $w1009.Ports)
 $all+=[char]10+(New-W1009Pair 'W705KeyMutant' $copy $w1009.Ports.Replace($keySite,'cfgDropInfoToggleKey.Value : KeyCode.None;'))
+$toggleSite='DropInfoBinding.ToggleDropInfoPanelEnabled();'
+if ([regex]::Matches($w1009.Ports,[regex]::Escape($toggleSite)).Count -ne 1){throw 'Host toggle control injection site changed'}
+$guarded=$w1009.Ports.Replace($toggleSite,'if (DropInfoEnabled) '+$toggleSite)
+$all+=[char]10+(New-W1009Pair 'W705HostGuardMutant' $copy $guarded)
 Add-Type -TypeDefinition $all -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
+[W705Before.EtgMultiplayerPlugin]::CheckHostToggle()
+[EtgMultiplayer.EtgMultiplayerPlugin]::CheckHostToggle()
+try { [W705HostGuardMutant.EtgMultiplayerPlugin]::CheckHostToggle(); throw 'Host guard control escaped' }
+catch { if($_.Exception.GetBaseException().Message -cne 'host toggle: True->False->False'){throw} }
+'PASS W7-05 host toggle: pinned and current True->False->True; in-memory guarded host rejected at True->False->False'
 [void][EtgMultiplayer.EtgMultiplayerPlugin]::Check()
 $observations=0
 foreach($en in $false,$true) {
