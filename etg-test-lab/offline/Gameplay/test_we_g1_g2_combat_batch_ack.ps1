@@ -24,9 +24,9 @@ $punch = Get-Content -Raw -LiteralPath (Join-Path $src 'Gameplay/ItemsAndOther/Q
 function Extract($text, $name, [switch]$field) {
     # Class members start at eight spaces. Fail on a missing or ambiguous extraction.
     $pattern = if ($field) {
-        "(?m)^        (?:private|public) [^=;{}\r\n]* $name(?:\s*=[^;{}\r\n]*)?;"
+        "(?m)^        (?:private|public|internal) [^=;{}\r\n]* $name(?:\s*=[^;{}\r\n]*)?;"
     } else {
-        "(?ms)^        (?:private|public) [^;{}\r\n]* $name\([^;{}]*\)\s*\{.*?^        \}"
+        "(?ms)^        (?:private|public|internal) [^;{}\r\n]* $name\([^;{}]*\)\s*\{.*?^        \}"
     }
     $parts = [regex]::Matches($text, $pattern)
     if ($parts.Count -ne 1) { throw "Expected one production member: $name" }
@@ -34,14 +34,21 @@ function Extract($text, $name, [switch]$field) {
 }
 
 $members = @(
-    foreach ($name in 'Magic','MaxPeers') { Extract $mod $name -field }
+    Extract $mod 'Magic' -field
+    Extract $mod MaxPeers -field
+    foreach ($leaf in 'EtgMultiplayerCombatHitScopeCore.cs','EtgMultiplayerSessionAuthorityCore.cs') {
+        $core = [regex]::Match((Read-UniqueCallbackSource $leaf),'(?ms)^namespace EtgMultiplayer\s*\{(.*)\}\s*$')
+        if (!$core.Success) { throw "Expected namespace-level scope/core: $leaf" }
+        $core.Groups[1].Value
+    }
+    Extract $combat 'combatHitScope' -field
     foreach ($name in 'MsgEnemyHitAck','pendingEnemyHits','hitAckScratch','nestedHitAckScratch',
                       'hitAckScratchDepth','hitAckOwners','currentHitAckBatch','hitSourceBySlot') {
         Extract $combat $name -field
     }
     # Host-native Shark collision binding is outside this client ACK fixture.
     foreach ($name in 'HitCapacity','MaxHitAckRecords','MaxHitAckDepth') { Extract $combat $name -field }
-    $a = $combat.IndexOf('        private sealed class PendingEnemyHit')
+    $a = $combat.IndexOf('        internal sealed class PendingEnemyHit')
     if ($a -lt 0) { throw 'Missing pending hit implementation' }
     $b = $combat.IndexOf('        [System.Runtime.InteropServices.StructLayout', $a)
     if ($b -le $a) { throw 'Missing hit ownership implementation' }
@@ -49,9 +56,21 @@ $members = @(
     foreach ($name in 'nestedHitReceive','hitReceiveDepth','envelopeBorrowBuffers') { Extract $world $name -field }
     foreach ($name in 'DispatchClientWorldPacket','BorrowEnvelopeInnerBuffer','IsWorldSessionEnvelopeReady') { Extract $world $name }
     Extract $burst EnemyHitNativePlayerLifeOrbBurst -field
-    Extract $session sessionEpoch -field
-    foreach ($name in 'lifeOrbAckRing','lifeOrbAckCursor','lifeOrbAckEpoch',
-                      'lifeOrbDealtHandler','lifeOrbDealtHandlerResolved','deliverOrbHit') {
+    'private readonly SessionAuthorityCore sessionAuthority = new SessionAuthorityCore();'
+    $epochOwner = Read-UniqueCallbackSource 'EtgMultiplayerSessionAuthorityAccess.cs'
+    $epoch = [regex]::Match($epochOwner,'(?m)^        private uint sessionEpoch \{ get \{ return sessionAuthority\.SessionEpoch; \} \}')
+    if (!$epoch.Success) { throw 'Expected actual session epoch facade' }
+    $epoch.Value
+    $state = Read-UniqueCallbackSource 'EtgMultiplayerActiveEffectsState.cs'
+    'internal sealed class EtgMultiplayerActiveEffectsState {'
+    foreach ($name in 'lifeOrbAckRing','lifeOrbAckCursor','lifeOrbAckEpoch','lifeOrbConfirmDedup','lifeOrbA2aUnavailable','lifeOrbHookLogs') {
+        $field = [regex]::Matches($state,"(?m)^\s+internal [^;\r\n]*\b$name\b[^;\r\n]*;")
+        if ($field.Count -ne 1) { throw "Expected actual ActiveEffectsState field: $name" }
+        $field[0].Value
+    }
+    '}'
+    Extract $effects activeEffectsState -field
+    foreach ($name in 'lifeOrbDealtHandler','lifeOrbDealtHandlerResolved','deliverOrbHit') {
         Extract $effects $name -field
     }
     $orbDelegate = [regex]::Matches($effects, '(?m)^        private delegate void DeliverOrbHit\([^;{}]+\);')
@@ -111,11 +130,11 @@ $constants
     static EtgMultiplayerPlugin Instance;
     bool sessionStarted = true, IsClient = true;
     public struct PeerHandle { }
-    class SpeculativeRigidbody { }
+    internal class SpeculativeRigidbody { }
     static class GameUIRoot { public static bool HasInstance = true; }
-    class Projectile { }
+    internal class Projectile { }
     static class Time { public const float unscaledTime = 0; }
-    class PunchoutGunController {
+    internal class PunchoutGunController {
         public Action onStar;
         public int stars;
         public void HandleEnemyHit(Projectile projectile, SpeculativeRigidbody body, bool fatal) {
@@ -167,8 +186,6 @@ $callbackRules
     }
     class EnemyState { public Actor actor = new Actor(); }
     Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
-    int lifeOrbConfirmDedup, lifeOrbConfirmDelivered, lifeOrbConfirmMissed;
-    int lifeOrbHookLogs, lifeOrbA2aUnavailable;
     void LogBoth(string text) { }
     static class AccessTools {
         public static MethodInfo Method(Type type, string name, Type[] args) {
@@ -205,7 +222,7 @@ $members
         HandleEnemyHitAckBody(data);
     }
     void Pend(uint seq, byte flags = 1) {
-        if (sessionEpoch == 0) sessionEpoch = 1;
+        if (sessionEpoch == 0) sessionAuthority.InstallEpoch(1);
         PendingEnemyHit hit = ReserveHit(seq, false);
         hit.packet = hit.envelope68;
         hit.packet[WorldEnvelopeSize + 6] = flags;
@@ -293,7 +310,7 @@ $members
                 && hitAckOwners[0][0].owner == pendingEnemyHits[1]
                 && hitAckOwners[0][1].owner == pendingEnemyHits[2]
                 && hitAckOwners[0][2].sequence == 3 && hitAckOwners[0][2].owner == null;
-            ClearPendingEnemyHits(); ++sessionEpoch;
+            ClearPendingEnemyHits(); sessionAuthority.InstallEpoch(unchecked(sessionEpoch + 1u));
             Pend(1); Pend(2); Pend(3);
             foreach (PendingEnemyHit hit in pendingEnemyHits.Values) hit.punchoutController = fresh;
         };
@@ -323,7 +340,7 @@ $members
         try { Dispatch(true, Ack(1, 1, 0), Ack(2, 2, 0)); }
         catch (InvalidOperationException ex) { threw = ex == fault; }
         Check(threw && hitReceiveDepth == 0 && hitAckScratchDepth == 0 && currentHitAckBatch == null
-            && currentHitAck.owner == null && BorrowEnvelopeInnerBuffer(36) == outer
+            && combatHitScope.Ack.owner == null && BorrowEnvelopeInnerBuffer(36) == outer
             && pendingEnemyHits.Count == 2 && pendingEnemyHits.ContainsKey(1) && pendingEnemyHits.ContainsKey(2),
             "world prefix fault leaked ownership");
         foreach (HitTicket[] frame in hitAckOwners) foreach (HitTicket t in frame)
@@ -338,7 +355,7 @@ $members
         Pend(1); pendingEnemyHits[1].punchoutController = original;
         bool entered = false;
         Action replace = delegate {
-            ClearPendingEnemyHits(); ++sessionEpoch;
+            ClearPendingEnemyHits(); sessionAuthority.InstallEpoch(unchecked(sessionEpoch + 1u));
             Pend(1); pendingEnemyHits[1].punchoutController = replacement;
             entered = true;
         };
@@ -386,7 +403,7 @@ $members
         Action<float> replace = delegate(float damage) {
             if (reset) return;
             ClearPendingEnemyHits();
-            ++sessionEpoch;
+            sessionAuthority.InstallEpoch(unchecked(sessionEpoch + 1u));
             Pend(1); Pend(2); Pend(3);
             reset = true;
         };
@@ -414,7 +431,7 @@ $members
             records[i] = Ack(seq, i + 0.5f, (i % 2 == 0) ? 4 : 0);
         }
         Dispatch(batched, records);
-        Check(deliveries.Count == count && lifeOrbConfirmDelivered == count, "lost or doubled ACK");
+        Check(deliveries.Count == count && activeEffectsState.lifeOrbConfirmDelivered == count, "lost or doubled ACK");
         for (int i = 0; i < count; ++i) {
             Delivery d = deliveries[i];
             bool fatal = i % 2 == 1;
@@ -424,12 +441,12 @@ $members
         Check(!batched || scratchOverwrites == count, "callback did not run");
         Check(pendingEnemyHits.Count == 1 && pendingEnemyHits.ContainsKey(Sentinel), "removed wrong seq");
         Dispatch(batched, records);
-        Check(deliveries.Count == count && lifeOrbConfirmDedup == 0, "replay reached confirmation");
+        Check(deliveries.Count == count && activeEffectsState.lifeOrbConfirmDedup == 0, "replay reached confirmation");
     }
     // Damage identifies each sequence. Re-enter separately from both production callback paths:
     // the general prefix for outer 2 has not run yet when the Life Orb handler re-enters.
     void OverlappingReplay(bool fromOrb) {
-        sessionEpoch = 7;
+        sessionAuthority.InstallEpoch(7);
         Pend(1); Pend(2); Pend(3);
         bool nested = false, inFlight = false;
         Action<float> replay = delegate(float damage) {
@@ -444,7 +461,7 @@ $members
         // Both production callbacks catch exceptions, so assert only after dispatch returns.
         Check(nested && inFlight && pendingEnemyHits.Count == 0 && hitAckScratchDepth == 0,
             "overlap failed to re-enter or stranded a hit");
-        Check(deliveries.Count == 3 && lifeOrbConfirmDelivered == 3 && lifeOrbConfirmDedup == 1
+        Check(deliveries.Count == 3 && activeEffectsState.lifeOrbConfirmDelivered == 3 && activeEffectsState.lifeOrbConfirmDedup == 1
             && deliveries[0].damage == 2 && deliveries[1].damage == 1 && deliveries[2].damage == 3,
             "overlap lost or doubled Life Orb 2");
         Check(generalHits.Count == 3 && generalHits[0] == (fromOrb ? 1 : 2)
@@ -452,7 +469,7 @@ $members
             "overlap lost or doubled general callback 2");
     }
     void EvictedInFlightReplay() {
-        sessionEpoch = 7;
+        sessionAuthority.InstallEpoch(7);
         for (uint seq = 1; seq <= 67; ++seq) Pend(seq);
         byte[][] fill = new byte[64][];
         for (uint seq = 4; seq <= 67; ++seq) fill[seq - 4] = Ack(seq, seq, 4);
@@ -462,10 +479,10 @@ $members
         onGeneralDamage = delegate(float damage) {
             if (damage != 2 || nested) return;
             nested = true;
-            bool inBoth = Array.IndexOf(lifeOrbAckRing, 2u) >= 0 && clientHitCallbackAckHistory.Contains(2u);
+            bool inBoth = Array.IndexOf(activeEffectsState.lifeOrbAckRing, 2u) >= 0 && clientHitCallbackAckHistory.Contains(2u);
             Dispatch(true, fill);
             evicted = inBoth && hitAckScratchDepth == 1 && pendingEnemyHits.ContainsKey(2)
-                && Array.IndexOf(lifeOrbAckRing, 2u) < 0 && !clientHitCallbackAckHistory.Contains(2u);
+                && Array.IndexOf(activeEffectsState.lifeOrbAckRing, 2u) < 0 && !clientHitCallbackAckHistory.Contains(2u);
             Dispatch(true, Ack(1, 1, 4), Ack(2, 2, 4));
         };
         Dispatch(true, Ack(2, 2, 4), Ack(3, 3, 4));
@@ -479,8 +496,8 @@ $members
         for (int seq = 1; seq <= 67; ++seq)
             Check(orb[seq] == 1 && general[seq] == 1,
                 "ring eviction ACK " + seq + ": Life Orb=" + orb[seq] + ", general=" + general[seq]);
-        Check(deliveries.Count == 67 && generalHits.Count == 67 && lifeOrbConfirmDelivered == 67
-            && lifeOrbConfirmDedup == 1, "unexpected ring eviction totals");
+        Check(deliveries.Count == 67 && generalHits.Count == 67 && activeEffectsState.lifeOrbConfirmDelivered == 67
+            && activeEffectsState.lifeOrbConfirmDedup == 1, "unexpected ring eviction totals");
     }
     void NestedBatch() {
         enemyStates[257] = new EnemyState();
@@ -508,7 +525,7 @@ $members
         Dispatch(true, Ack(31, 1, 4), Ack(36, 6, 0));
         Check(prefixes == 6 && pendingEnemyHits.Count == 1 && pendingEnemyHits.ContainsKey(Sentinel)
             && hitAckScratchDepth == 0, "outer batch removed wrong sequences or leaked depth");
-        Check(deliveries.Count == 6 && lifeOrbConfirmDelivered == 6 && lifeOrbConfirmDedup == 0,
+        Check(deliveries.Count == 6 && activeEffectsState.lifeOrbConfirmDelivered == 6 && activeEffectsState.lifeOrbConfirmDedup == 0,
             "lost or doubled nested delivery");
         for (int i = 0; i < 6; ++i) {
             Delivery d = deliveries[i];
@@ -535,24 +552,24 @@ $members
         };
         Dispatch(true, first, last);
         Check(retries == 2 && hitAckScratchDepth == 0 && pendingEnemyHits.Count == 0
-            && deliveries.Count == 2 && lifeOrbConfirmDedup == 1 && generalHits.Count == 2,
+            && deliveries.Count == 2 && activeEffectsState.lifeOrbConfirmDedup == 1 && generalHits.Count == 2,
             "retry after prefix failure lost or doubled a hit");
     }
     void EpochChange(bool batched) {
-        sessionEpoch = uint.MaxValue;
+        sessionAuthority.InstallEpoch(uint.MaxValue);
         Pend(2); Pend(1);
         Dispatch(batched, Ack(2, 2, 4), Ack(1, 1, 4));
         Pend(1);
         Dispatch(batched, Ack(1, 1, 4));
-        Check(deliveries.Count == 2 && generalHits.Count == 2 && lifeOrbConfirmDedup == 1,
+        Check(deliveries.Count == 2 && generalHits.Count == 2 && activeEffectsState.lifeOrbConfirmDedup == 1,
             "same-epoch replay escaped dedup");
         // Last ACK in the old session and first ACK in the new session are both 1.
-        sessionEpoch = 1;
+        sessionAuthority.InstallEpoch(1);
         Pend(1); Pend(2);
         Dispatch(batched, Ack(1, 11, 4), Ack(2, 12, 4));
         Check(deliveries.Count == 4 && deliveries[2].damage == 11 && deliveries[3].damage == 12
             && generalHits.Count == 4 && generalHits[2] == 11 && generalHits[3] == 12
-            && lifeOrbAckCursor == 2 && clientHitCallbackAckHistory.Cursor == 2 && pendingEnemyHits.Count == 0,
+            && activeEffectsState.lifeOrbAckCursor == 2 && clientHitCallbackAckHistory.Cursor == 2 && pendingEnemyHits.Count == 0,
             "new session did not reset both ACK rings");
     }
     void HitKinds(bool batched) {
@@ -562,7 +579,7 @@ $members
         Pend(44, 0x12);
         Pend(45, 0x13);
         Dispatch(batched, Ack(41, 4, 5), Ack(42, 5, 0), Ack(43, 6, 0), Ack(44, 7, 4), Ack(45, 8, 0));
-        Check(pendingEnemyHits.Count == 0 && deliveries.Count == 2 && lifeOrbConfirmDelivered == 2
+        Check(pendingEnemyHits.Count == 0 && deliveries.Count == 2 && activeEffectsState.lifeOrbConfirmDelivered == 2
             && deliveries[0].damage == 4 && !deliveries[0].fatal
             && deliveries[1].damage == 6 && deliveries[1].fatal,
             "expected 0x38 and 0x3C but not Life Orb bursts 0x10/0x12/0x13");
@@ -580,13 +597,13 @@ $members
         Pend(15);
         pendingEnemyHits[15].packet = null; // An observation failure must not strand a pending hit.
         Dispatch(batched, ordinary, Ack(15, 1, 4));
-        Check(deliveries.Count == 1 && lifeOrbConfirmDedup == 1 && pendingEnemyHits.Count == 0,
+        Check(deliveries.Count == 1 && activeEffectsState.lifeOrbConfirmDedup == 1 && pendingEnemyHits.Count == 0,
             "dedup or guarded removal failed");
     }
     void Reject(byte[] bad) {
         Check(!ValidateEnemyHitBatchAckPacket(bad), "bad batch passed validation");
         DispatchClientWorldPacket(bad, manualPeer);
-        Check(deliveries.Count == 0 && lifeOrbAckCursor == 0 && pendingEnemyHits.Count == 2,
+        Check(deliveries.Count == 0 && activeEffectsState.lifeOrbAckCursor == 0 && pendingEnemyHits.Count == 2,
             "partial observation/removal on bad batch");
     }
     void Invalid() {
@@ -675,6 +692,8 @@ $members
 }
 $callbackHistory
 "@
-$type = Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+' -PassThru |
+$compileErrors = @()
+$type = Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649,0414,0169' -ErrorAction Continue -ErrorVariable compileErrors -PassThru |
     Where-Object Name -eq 'EtgMultiplayerPlugin'
+if ($compileErrors.Count -or !$type) { throw 'WE C#5 projection failed' }
 $type::Run()

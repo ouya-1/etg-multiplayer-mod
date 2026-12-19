@@ -37,8 +37,8 @@ public sealed class EnemyHitPoolTests
     }
     struct Vector2 { public float x, y; }
     struct Vector3 { public float x, y, z; public static Vector3 zero { get { return new Vector3 { x = 0, y = 0, z = 0 }; } } }
-    class Projectile { }
-    class SpeculativeRigidbody { }
+    internal class Projectile { }
+    internal class SpeculativeRigidbody { }
     class PlayerController { public object inventory = new object(); }
     class GameManager {
         public static GameManager Instance = new GameManager();
@@ -47,7 +47,7 @@ public sealed class EnemyHitPoolTests
     static class GameUIRoot { public static bool HasInstance = true; }
     void LogBoth(string message) { }
     uint expectedPunchout;
-    class PunchoutGunController {
+    internal class PunchoutGunController {
         public int stars;
         public void HandleEnemyHit(Projectile projectile, SpeculativeRigidbody body, bool fatal) {
             PendingEnemyHit hit;
@@ -128,6 +128,12 @@ public sealed class EnemyHitPoolTests
     void EnsureWireSession() { Check(IsWorldSessionEnvelopeReady(), "unexpected session start"); }
     static bool IsWorldPayload(byte type) { return batching; }
     bool TryCoalesceWorldSend(byte[] p, PeerHandle peer) { return false; }
+    // Blank ACKs are outside this hit fixture. A routed hit must never take that send branch.
+    sealed class Peer { public byte assignedSlot; public uint originBinding; }
+    readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+    void SendWrappedPoseForOrigin(byte[] bytes, ushort floor, uint originBinding, PeerHandle to) {
+        throw new InvalidOperationException("Hit traffic reached blank ACK transport");
+    }
     SendResult SendTo(byte[] bytes, PeerHandle peer) {
         Check(peer.id == manualPeer.id, "send target");
         sends++;
@@ -201,7 +207,10 @@ public sealed class EnemyHitPoolTests
         Check(total == 512 && pendingEnemyHits.Count <= 512 && initialHitOrder.Count <= 512, "pool accounting");
     }
 
-    // Original allocating serializer, frozen before converting QueueEnemyHit.
+    // Compatibility 402 is the provenance of the frozen allocating serializer,
+    // not a fake current handshake. The inner gameplay revision remains 255.
+    const int HistoricalOracleCompatibility = 402;
+    const byte HistoricalHitRevision = 255;
     byte[] Baseline(uint sequence, int id, float damage, Vector2 direction, CoreDamageTypes damageTypes,
         DamageCategory category, bool ignoreFrames, PixelCollider collider, bool ignoreCaps,
         byte nativePlayerDamageFlags, float swordForce, bool glitter) {
@@ -232,11 +241,14 @@ public sealed class EnemyHitPoolTests
 
     void Wire() {
         Reset();
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 402, "revision");
+        Check(WireProtocol.Revision == HistoricalHitRevision, "historical hit wire revision");
+        Check(WireProtocol.CompatibilityRevision == 410, "current admission compatibility");
+        Console.WriteLine("WF-6 historical allocating oracle compatibility {0}; current admission {1}; hit wire {2}",
+            HistoricalOracleCompatibility, WireProtocol.CompatibilityRevision, WireProtocol.Revision);
         PixelCollider collider = new PixelCollider();
         enemy.actor.specRigidbody.PixelColliders.Add(new PixelCollider());
         enemy.actor.specRigidbody.PixelColliders.Add(collider);
-        nextHitSequence = 0xf0000000;
+        combatProgress.RestorePublishedHitSequence(0xf0000000);
         foreach (byte kind in new byte[] { 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 48, 52, 56, 60, 64, 128, 192 }) {
             for (int f = 0; f < 4; ++f) {
                 bool ignore = (f & 1) != 0, caps = (f & 2) != 0;
@@ -344,7 +356,7 @@ public sealed class EnemyHitPoolTests
 
     void RetryFifoCycles(int count) {
         for (int i = 0; i < count; ++i) {
-            Reset(); nextHitSequence = 0;
+            Reset(); combatProgress.RestorePublishedHitSequence(0);
             Queue(0, 1); Queue(0, 2); Queue(128, 3); // A, B, C
             TickPendingEnemyHits();
             HitTicket a = CaptureHitAck(1);
@@ -449,7 +461,7 @@ public sealed class EnemyHitPoolTests
                 "retry frame cap");
         }
         Reset();
-        nextHitSequence = 0; Queue(0); nextHitSequence = UInt32.MaxValue - 1; Queue(128); Queue(0);
+        combatProgress.RestorePublishedHitSequence(0); Queue(0); combatProgress.RestorePublishedHitSequence(UInt32.MaxValue - 1); Queue(128); Queue(0);
         Check(nextHitSequence == 2 && pendingEnemyHits.Count == 3, "sequence collision");
         Ack(2); Ack(2); Ack(999);
         Check(pendingEnemyHits.Count == 2 && hitPool.count == 510, "duplicate or unknown ACK");
@@ -460,7 +472,7 @@ public sealed class EnemyHitPoolTests
         Reset();
         for (int i = 0; i < 2048; i++) { Queue(0); Ack(nextHitSequence); }
         Check(initialHitOrder.Count == 0 && initialHitOrder.Capacity == 512, "unbounded initial list");
-        nextHitSequence = 0;
+        combatProgress.RestorePublishedHitSequence(0);
         byte[][] expected = new byte[513][];
         for (uint i = 1; i <= 512; i++) {
             Queue((byte)((i & 1) == 0 ? 128 : 0));
@@ -490,7 +502,7 @@ public sealed class EnemyHitPoolTests
             byte[] snapshot = (byte[])bytes.Clone();
             Check(bytes != first && bytes != second, "transport borrowed owner");
             for (int i = 0; i < 5; i++) ClearPendingEnemyHits();
-            nextHitSequence = 513;
+            combatProgress.RestorePublishedHitSequence(513);
             for (int i = 0; i < 512; i++) Queue(0);
             FlushInitialHits(); TickPendingEnemyHits();
             Check(sends == 1 && Same(snapshot, bytes) && initialHitOrder.Count == 512, "recursive send or overwrite");
@@ -601,7 +613,7 @@ public sealed class EnemyHitPoolTests
         duringReceive = delegate(byte[] data) {
             duringReceive = null;
             Check(owned == data, "owned input copied");
-            nextHitSequence = 98;
+            combatProgress.RestorePublishedHitSequence(98);
             Queue(0);
         };
         DispatchClientWorldPacket(owned, manualPeer);
@@ -612,7 +624,7 @@ public sealed class EnemyHitPoolTests
         Queue(0);
         duringReceive = delegate(byte[] data) {
             duringReceive = null;
-            Ack(100); nextHitSequence = 99; Queue(128);
+            Ack(100); combatProgress.RestorePublishedHitSequence(99); Queue(128);
         };
         DispatchClientWorldPacket(group, manualPeer);
         Check(pendingEnemyHits.Count == 1 && pendingEnemyHits[100].packet.Length == 72, "later ACK crossed lease");
@@ -629,7 +641,7 @@ public sealed class EnemyHitPoolTests
         WriteCombatUInt32(inner, 22, UInt32.MaxValue - 1);
         DispatchClientWorldPacket(inner, manualPeer);
         Ack(UInt32.MaxValue);
-        Check(currentHitAckBatch == outer && currentHitAck.sequence == expectedPunchout
+        Check(currentHitAckBatch == outer && combatHitScope.Ack.sequence == expectedPunchout
             && BitConverter.ToUInt32(scratch, 8) == expectedPunchout, "mixed nested ACKs lost outer ticket");
     }
 
@@ -660,7 +672,7 @@ public sealed class EnemyHitPoolTests
     }
 
     void FatalBatchOwnership() {
-        Reset(); nextHitSequence = 0;
+        Reset(); combatProgress.RestorePublishedHitSequence(0);
         enemyStates[42] = enemy;
         punchoutHandleEnemyHit = typeof(PunchoutGunController).GetMethod("HandleEnemyHit");
         BindPunchoutHandler();

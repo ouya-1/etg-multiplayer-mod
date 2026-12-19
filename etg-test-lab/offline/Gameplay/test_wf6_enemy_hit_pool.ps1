@@ -14,6 +14,84 @@ function Resolve-GameplaySourceLeaf([string]$directory,[string]$leaf) {
 # Shared by the four B10 combat fixtures. Select live entry rules before B12,
 # then the actually linked domain rule once B12 replaces the entry switches.
 . (Join-Path $PSScriptRoot '../../contracts/PacketDomainProjection.ps1')
+function Get-B10RouteTokens($node) {
+    ($node.DescendantTokens() | ForEach-Object Text) -join [char]31
+}
+function Get-B10DispatchArms($expr) {
+    if ($expr -is [Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax] -and $expr.OperatorToken.Text -ceq '||') {
+        Get-B10DispatchArms $expr.Left
+        Get-B10DispatchArms $expr.Right
+    } else { $expr }
+}
+function Test-B10CombatRoute([hashtable]$nodes) {
+    # Verify both plugin entries against executable syntax, never comments or
+    # an unreachable forwarding call that happens to contain the right text.
+    $bodies = [ordered]@{
+        Whole = '{ return IsCompletePacketCore(data, 0, data == null ? 0 : data.Length, PacketEntry.Whole); }'
+        WholeBridge = '{ return global::EtgMultiplayer.PacketValidationDispatcher.IsCompletePacketCore(data, offset, length, entry); }'
+        ShapeBridge = '{ return global::EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketShape(data, offset, length, opcode, out valid); }'
+        WholeDispatch = '{ byte opcode; bool valid; return TryReadPacketOpcode(data, offset, length, out opcode) && TryValidatePacketCore(data, offset, length, opcode, entry, out valid) && valid; }'
+        ShapeDispatch = '{ return TryValidatePacketCore(data, offset, length, opcode, PacketEntry.Shape, out valid); }'
+    }
+    foreach ($role in $nodes.Keys) {
+        $flags = @($nodes[$role].Modifiers | ForEach-Object Text)
+        $visibility = if ($role -cin 'Whole','WholeBridge','ShapeBridge') { 'private' } else { 'internal' }
+        if ($null -eq $nodes[$role].Body -or $nodes[$role].ReturnType.ToString() -cne 'bool' -or
+            $visibility -cnotin $flags -or 'static' -cnotin $flags) { throw "B10 route: wrong ABI at $role" }
+    }
+    foreach ($role in $bodies.Keys) {
+        $expected = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseStatement($bodies[$role])
+        if ((Get-B10RouteTokens $nodes[$role].Body) -cne (Get-B10RouteTokens $expected)) {
+            throw "B10 route: disconnected or altered $role"
+        }
+    }
+    $stmts = @($nodes.Core.Body.Statements)
+    if ($stmts.Count -ne 1 -or $stmts[0] -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax]) {
+        throw 'B10 route: dispatcher must return the actual ownership chain'
+    }
+    $arms = @(Get-B10DispatchArms $stmts[0].Expression)
+    $combat = @($arms | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+        $_.Expression.ToString() -ceq 'CombatPacketRules.TryValidate'
+    })
+    $expectedCombat = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseExpression(
+        'CombatPacketRules.TryValidate(data, offset, length, opcode, entry == PacketEntry.Whole, entry == PacketEntry.Shape, out valid)')
+    if (@($arms | Where-Object { $_ -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] }).Count -or
+        $combat.Count -ne 1 -or (Get-B10RouteTokens $combat[0]) -cne (Get-B10RouteTokens $expectedCombat)) {
+        throw 'B10 route: combat must be an active ownership arm with exact Whole/Shape flags'
+    }
+}
+function Test-B10CombatRouteNegatives([hashtable]$nodes) {
+    $changes = @(
+        @('Whole', 'PacketEntry.Whole', 'PacketEntry.Slice'),
+        @('WholeBridge', 'return global::EtgMultiplayer.PacketValidationDispatcher.IsCompletePacketCore(data, offset, length, entry);',
+          'return false; /* global::EtgMultiplayer.PacketValidationDispatcher.IsCompletePacketCore(data, offset, length, entry); */'),
+        @('ShapeBridge', 'global::EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketShape', 'TryValidatePacketShape'),
+        @('ShapeDispatch', 'PacketEntry.Shape', 'PacketEntry.Whole'),
+        @('Core', 'entry == PacketEntry.Shape', 'entry == PacketEntry.Slice'),
+        @('Core', 'return PacketPlayer.TryValidate', 'return true || PacketPlayer.TryValidate')
+    )
+    foreach ($change in $changes) {
+        $role,$old,$new = $change
+        $text = $nodes[$role].ToString()
+        $at = $text.IndexOf($old, [StringComparison]::Ordinal)
+        if ($at -lt 0 -or $at -ne $text.LastIndexOf($old, [StringComparison]::Ordinal)) {
+            throw "B10 negative control no longer binds: $role / $old"
+        }
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText('class B10Mutant {' + $text.Replace($old,$new) + '}')
+        if ($tree.GetRoot().ContainsDiagnostics) { throw "B10 negative control is not valid syntax: $role" }
+        $mutant = $nodes.Clone()
+        $mutant[$role] = $tree.GetRoot().Members[0].Members[0]
+        $rejected = $false
+        try { Test-B10CombatRoute $mutant }
+        catch {
+            if ($_.Exception.Message -notlike 'B10 route:*') { throw }
+            $rejected = $true
+        }
+        if (!$rejected) { throw "B10 route negative control accepted: $role / $old" }
+    }
+    $changes.Count
+}
 function Get-B10CombatProjection($index, [int]$opcode) {
     $method = @{Index=$index; TypeName='EtgMultiplayer.EtgMultiplayerPlugin'; Kind='Method'}
     $whole = Get-TestMember @method -Name IsCompletePacket -ParameterTypes 'System.Byte[]'
@@ -22,7 +100,6 @@ function Get-B10CombatProjection($index, [int]$opcode) {
     })
     if ($wholeSwitch.Count -gt 1) { throw 'Ambiguous Whole switch' }
     $shapeName = switch ($opcode) { 0x20 {'TryValidateLowWorldRange'} 0x21 {'TryValidateSimplePacketRange'} 0x30 {'TryValidatePacketShape'} default {throw "Unsupported B10 opcode $opcode"} }
-    $shape = Get-TestMember @method -Name TryValidatePacketShape -ParameterTypes 'System.Byte[]','System.Int32','System.Int32','System.Byte','System.Boolean' -RefKinds None,None,None,None,Out
     if ($wholeSwitch.Count -eq 1) {
         $legacy = Get-TestMember @method -Name $shapeName -ParameterTypes 'System.Byte[]','System.Int32','System.Int32','System.Byte','System.Boolean' -RefKinds None,None,None,None,Out
         $a = @(Get-PacketOuterCases $index $whole 'data[4]' | Where-Object Opcode -eq $opcode)
@@ -31,39 +108,42 @@ function Get-B10CombatProjection($index, [int]$opcode) {
         $hit = if($opcode -eq 0x20) {(Get-TestMember @method -Name IsCompleteLowEnemyHit -ParameterTypes 'System.Byte[]','System.Int32','System.Int32').Source}
         return [pscustomobject]@{Whole=$a[0].Section; Shape=$b[0].Section; Hit=$hit; Domain=$false}
     }
-    $routeMethods = @($index.Compilation.SyntaxTrees | Where-Object {
-        [IO.Path]::GetFileName($_.FilePath) -in 'EtgMultiplayerMod.cs','EtgMultiplayerPacketValidation.cs'
-    } | ForEach-Object {$_.GetRoot().DescendantNodes()} | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]
-    })
-    function HasCombatRoute($start, [string]$entry) {
-        $seen = [Collections.Generic.HashSet[string]]::new()
-        $todo = [Collections.Generic.Queue[object]]::new()
-        $todo.Enqueue($start)
-        $found = $false; $entrySeen = $false
-        while($todo.Count) {
-            $node = $todo.Dequeue()
-            if(!$seen.Add($node.Identifier.ValueText+'/'+$node.ParameterList.Parameters.Count)){continue}
-            $entrySeen = $entrySeen -or $node.ToString().Contains("PacketEntry.$entry")
-            foreach($call in $node.DescendantNodes() | Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]}) {
-                $callee = $call.Expression.ToString()
-                if($callee -ceq 'PacketCombat.TryValidate'){$found=$true;continue}
-                if($callee -cnotmatch '^[A-Za-z_]\w*$'){continue}
-                $next=@($routeMethods | Where-Object {$_.Identifier.ValueText -ceq $callee -and $_.ParameterList.Parameters.Count -eq $call.ArgumentList.Arguments.Count})
-                if($next.Count -eq 1){$todo.Enqueue($next[0])}
-            }
-        }
-        $found -and $entrySeen
+    $dispatcher = @{Index=$index; TypeName='EtgMultiplayer.PacketValidationDispatcher'; Kind='Method'}
+    $range = 'System.Byte[]','System.Int32','System.Int32'
+    $entryKind = 'EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry'
+    $wholeArgs = $range + $entryKind
+    $shapeArgs = $range + 'System.Byte' + 'System.Boolean'
+    $coreArgs = $range + 'System.Byte' + $entryKind + 'System.Boolean'
+    $nodes = @{
+        Whole = $whole.Node
+        WholeBridge = (Get-TestMember @method -Name IsCompletePacketCore -ParameterTypes $wholeArgs -RefKinds None,None,None,None).Node
+        ShapeBridge = (Get-TestMember @method -Name TryValidatePacketShape -ParameterTypes $shapeArgs -RefKinds None,None,None,None,Out).Node
+        WholeDispatch = (Get-TestMember @dispatcher -Name IsCompletePacketCore -ParameterTypes $wholeArgs -RefKinds None,None,None,None).Node
+        ShapeDispatch = (Get-TestMember @dispatcher -Name TryValidatePacketShape -ParameterTypes $shapeArgs -RefKinds None,None,None,None,Out).Node
+        Core = (Get-TestMember @dispatcher -Name TryValidatePacketCore -ParameterTypes $coreArgs -RefKinds None,None,None,None,None,Out).Node
     }
-    if (!(HasCombatRoute $whole.Node Whole) -or !(HasCombatRoute $shape.Node Shape)) { throw 'Six-domain combat dispatch is not connected to both entries' }
-    $domain = Get-PacketDomainValidator $index B03
+    Test-B10CombatRoute $nodes
+    $routeNegatives = Test-B10CombatRouteNegatives $nodes
+    $rules = 'EtgMultiplayer.CombatPacketRules'
+    $ruleQuery = @{
+        Index=$index; TypeName=$rules; Kind='Method'; Name='TryValidate'
+        ParameterTypes=($range + 'System.Byte' + 'System.Boolean' + 'System.Boolean' + 'System.Boolean')
+        RefKinds='None','None','None','None','None','None','Out'
+    }
+    $domain = Get-TestMember @ruleQuery
+    $ruleFlags = @($domain.Node.Modifiers | ForEach-Object Text)
+    if ($domain.Node.ReturnType.ToString() -cne 'bool' -or 'internal' -cnotin $ruleFlags -or 'static' -cnotin $ruleFlags) {
+        throw 'B10 route: wrong ABI at CombatPacketRules.TryValidate'
+    }
     $selected = @(Get-PacketOuterCases $index $domain | Where-Object Opcode -eq $opcode)
     if ($selected.Count -ne 1) { throw "Missing or ambiguous domain combat opcode $opcode" }
     $hit = if ($opcode -eq 0x20) {
-        (Get-TestMember -Index $index -TypeName 'EtgMultiplayer.EtgMultiplayerPlugin+PacketCombat' -Kind Method -Name IsCompleteEnemyHit -ParameterTypes 'System.Byte[]','System.Int32','System.Int32').Source.
-            Replace('IsCompleteEnemyHit(', 'IsCompleteLowEnemyHit(').Replace('PacketInput.Slice(data, offset, length)', 'new PacketSlice(data, offset, length)')
+        $handler = Get-TestMember -Index $index -TypeName $rules -Kind Method -Name IsCompleteEnemyHit -ParameterTypes 'System.Byte[]','System.Int32','System.Int32'
+        ($handler.Source.Replace('IsCompleteEnemyHit(', 'IsCompleteLowEnemyHit(').
+            Replace('PacketInput.Slice(data, offset, length)', 'new PacketSlice(data, offset, length)').
+            Replace('Port.Finite(', 'IsFinite(').Replace('Port.FreezeHit(', 'FreezeHitPacketValid(').Replace('Port.EnemyHit','EnemyHit'))
     }
-    [pscustomobject]@{Whole=$selected[0].Section; Shape=$selected[0].Section; Hit=$hit; Domain=$true}
+    [pscustomobject]@{Whole=$selected[0].Section; Shape=$selected[0].Section; Hit=$hit; Domain=$true; RouteNegatives=$routeNegatives}
 }
 if ($ProjectionOnly) { return }
 $src = Join-Path $PSScriptRoot '../../../src'
@@ -99,10 +179,14 @@ $explosion = Source PlayerExplosionDamage
 $freeze = Source FreezeHits
 $session = Source Session
 $reconnect = Source Reconnect
-foreach ($source in @($combat,(Source ModEnemyLifecycle),$session,$reconnect)) {
-    $count = if ($source -ceq $session) { 2 } else { 1 }
-    if ($source.Contains('pendingEnemyHits.Clear(') -or
-        [regex]::Matches($source,'\bClearPendingEnemyHits\(\);').Count -ne $count) { throw 'Unsafe reset site' }
+$resetSources = @($combat,(Source ModEnemyLifecycle),$session,$reconnect)
+$resetSteps = @('ClearPendingEnemyHits();','RunCleanupStepIsolated(cleanupPhase, "ClearPendingEnemyHits", ClearPendingEnemyHits);')
+foreach ($i in 0..3) {
+    $source = $resetSources[$i]
+    $direct = [regex]::Matches($source,[regex]::Escape($resetSteps[0])).Count
+    $guarded = [regex]::Matches($source,[regex]::Escape($resetSteps[1])).Count
+    if ($source.Contains('pendingEnemyHits.Clear(') -or $direct -ne @(1,1,1,0)[$i] -or
+        $guarded -ne @(0,0,1,1)[$i]) { throw "Unsafe reset site: $i" }
 }
 if (!$session.Contains('DispatchClientWorldPacket(data, from)') -or
     !$world.Contains('DispatchClientWorldPacket(inner, source)') -or
@@ -116,12 +200,19 @@ $wire = @(
 ) -join [Environment]::NewLine
 $members = @(
     foreach ($name in 'MsgEnemyHit','MsgEnemyHitAck','pendingEnemyHits','pendingEnemyHitsDroppedNoSession',
-             'nextHitSequence','EnemyHitGlitter','EnemyHitCorpse') { Field $combat $name }
+             'EnemyHitGlitter','EnemyHitCorpse') { Field $combat $name }
     Section $combat '        private const int HitCapacity =' '        // Allowance for this frame'
     Section $combat '        private void QueueEnemyHit(' '        private struct CollectedHitAck'
     Section $combat '        private void FlushInitialHits(' '        private string RemoteHitSource('
     foreach ($name in 'BuildHitAck','HandleEnemyHitAck','EncodeEnemyHitEffects','TryReadEnemyHitEffects') { Method $combat $name }
-    foreach ($name in 'envelopeBorrowBuffers','hitReceiveDepth','nestedHitReceive','worldPacketsDroppedNoSession') {
+    foreach ($coreName in 'CombatHitScopeCore','CombatReplicationProgressCore','EnemyReplicaRecoveryCore') {
+        $coreSource = Source $coreName
+        (One $coreSource '(?ms)^namespace EtgMultiplayer\s*\{(.*)\}\s*$') -replace '(?ms)^namespace EtgMultiplayer\s*\{(.*)\}\s*$','$1'
+    }
+    Field $combat 'combatHitScope'
+    Field $combat 'combatProgress'
+    One $combat '(?m)^        private uint nextHitSequence \{ get \{ return combatProgress\.HitSequence; \} \}'
+    foreach ($name in 'envelopeBorrowBuffers','hitReceiveDepth','nestedHitReceive','enemyReplicaRecovery') {
         Field $world $name
     }
     foreach ($name in 'WrapWithScope','TryWrapWorldPacketInto','WrapWorldPacket','CurrentWorldFloor',
@@ -165,5 +256,10 @@ if ($projection.Domain) {
 }
 $code = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../Networking/EnemyHitPoolTests.cs')
 $code = $code.Replace('// PRODUCTION_WIRE', $wire).Replace('// PRODUCTION_MEMBERS', $members).Replace('// PRODUCTION_SHAPE', $shape)
-Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+'
+$sliceSource = Source PacketSlice
+$code += [Environment]::NewLine + (One $sliceSource '(?ms)^namespace EtgMultiplayer\s*\{.*\}\s*$')
+$compileErrors = @()
+Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649,0414,0169' -ErrorAction Continue -ErrorVariable compileErrors
+if ($compileErrors.Count) { throw 'WF6 C#5 projection failed' }
 [EnemyHitPoolTests]::Run()
+if ($projection.Domain) { "WF6 packet route: Whole + Shape; rejected $($projection.RouteNegatives) mutations" }

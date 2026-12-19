@@ -31,15 +31,50 @@ function Slice($src, $first, $last) {
 }
 $world = Source World
 $ghost = Source GhostShots
+$ghostHost = Source GhostDamage
+# Project the real ghost flow, stopping at the existing Unity object creation seam.
+$ghostCode = @('using System; using System.Collections.Generic; using System.Reflection; using HarmonyLib; using UnityEngine;',
+    'namespace EtgMultiplayer { internal static class GhostShotReplication {',
+    (Slice $ghost 'private const int GhostShotGunId' 'internal static void CreateGhostShotView('),
+    'internal static void CreateGhostShotView(EtgMultiplayerPlugin host,GhostShot shot,bool physical) { host.CreateGhostShotView(shot,physical); }',
+    $ghost.Substring($ghost.IndexOf('internal static void BroadcastGhostShotState('))) -join [Environment]::NewLine
 $mod = (Source Mod) + [Environment]::NewLine + (Source ModEnemyLifecycle) + [Environment]::NewLine + (Source ModSendCoalesce)
 $session = Source Session
+. (Join-Path $repo 'tools/test_input_index.ps1')
+$coalesceIndex = New-TestInputIndex -SourceFiles @(
+    foreach ($name in 'ModSendCoalesce','ChallengeRoomTransport','ModNetworkHeartbeat','Transport','Mod') {
+        Resolve-N3Source "$repo/src" "EtgMultiplayer$name.cs"
+    }
+)
+$sendFlow = 'EtgMultiplayer.SendCoalesceFlow'
+$flowMembers = @(
+    foreach ($name in 'State','IPort') {
+        (Get-TestMember -Index $coalesceIndex -Id "T:$sendFlow.$name").Source
+    }
+    foreach ($name in 'TryCoalesceWorldBroadcast','IsLiveSeat','TrySendTo','BeginAttempt',
+        'HasDestination','RejectSendTo','RecordAccepted','CompleteSendTo') {
+        (Get-TestMember -Index $coalesceIndex -TypeName $sendFlow -Kind Method -Name $name).Source
+    }
+)
+$coalesceCode = (@('using System; using System.Collections.Generic; using UnityEngine;',
+    'using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;',
+    'namespace EtgMultiplayer { internal static class SendCoalesceFlow {') +
+    $flowMembers + '} }') -join [Environment]::NewLine
+$targets = Source PlayerProjectileTargets
+$targetStart = $targets.IndexOf('private readonly List<AIActor> playerProjectileTargets', [StringComparison]::Ordinal)
+$targetEnd = $targets.LastIndexOf('    }', [StringComparison]::Ordinal)
+if ($targetStart -lt 0 -or $targetEnd -le $targetStart) { throw 'Player projectile target projection bounds' }
 $inputs = foreach ($name in 'Protocol','ReliableStream','Transport','TransportPolicy','StateCoalesce',
-        'PacketSlice','ProjectileWire','GhostShotWire','PlayerProjectileTargets','EnemyReplicaLifecycle',
+        'PacketSlice','ProjectileWire','GhostShotWire',
         'EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','BossRoomViewLeaseCore') {
     $path = Resolve-N3Source "$repo/src" "EtgMultiplayer$name.cs"
     Plain $path
     $path
 }
+$replica = Source EnemyReplicaLifecycle
+$replicaEnd = $replica.IndexOf('private const float EnemyFormSendInterval', [StringComparison]::Ordinal)
+if ($replicaEnd -lt 0) { throw 'Enemy replica lifecycle projection bounds' }
+$replicaCode = $replica.Substring(0,$replicaEnd) + '} }'
 $slotSource = Resolve-N3Source "$repo/src" "PoseBufferSlot.cs"
 Plain $slotSource
 $inputs += $slotSource
@@ -75,14 +110,15 @@ $members = @(
     Block $world 'private bool IsWorldSessionEnvelopeReady('
     Block $world 'private byte[] WrapWithScope('
     Block $world 'private byte[] WrapWorldPacket('
+    Block $world 'private ushort CurrentWorldFloor('
     Block $world 'private bool BroadcastWorldPacket('
-    Block $mod 'private bool TryCoalesceWorldBroadcast('
-    Slice $ghost 'private sealed class GhostShot' 'private void CreateGhostShotView('
-    Block $ghost 'private void BroadcastGhostShotState('
-    Block $ghost 'private void HandleGhostShotState('
-    Block $ghost 'private void HandleGhostShotEnd('
-    Block $ghost 'private void EndGhostShot('
-    Block $ghost 'private void ClearGhostShots('
+    (Get-TestMember -Index $coalesceIndex -TypeName 'EtgMultiplayer.EtgMultiplayerPlugin' -Kind Method -Name TryCoalesceWorldBroadcast).Source
+    (Get-TestMember -Index $coalesceIndex -TypeName 'EtgMultiplayer.EtgMultiplayerPlugin' -Kind Field -Name MaxPeers).Source
+    Slice $ghostHost 'internal sealed class GhostShotState' 'internal Color GhostShotColor'
+    Slice $ghostHost 'internal bool GhostShotVitalsReady(' 'internal void BindGhostShotCollision('
+    Slice $ghostHost 'private void TickGhostShots(' 'private void CreateGhostShotView('
+    Slice $ghostHost 'private void BroadcastGhostShotState(' 'private bool IsGhostDamage('
+    $targets.Substring($targetStart,$targetEnd-$targetStart)
 )
 $fixture = @'
 using System;
@@ -93,6 +129,9 @@ using Dungeonator;
 using UnityEngine;
 using HarmonyLib;
 using EtgMultiplayer;
+using GhostShot = EtgMultiplayer.GhostShotReplication.GhostShot;
+using GhostShotEmitter = EtgMultiplayer.GhostShotReplication.GhostShotEmitter;
+using GhostShotReceiveSequenceCore = EtgMultiplayer.GhostShotReplication.GhostShotReceiveSequenceCore;
 
 namespace HarmonyLib {
     public sealed class HarmonyMethod {
@@ -168,7 +207,7 @@ namespace UnityEngine {
         public float ToAngle(){return 25;}
         public RoomHandler GetAbsoluteRoom(){return GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(new IntVector2((int)x,(int)y));}
     }
-    public static class Time {public static int frameCount;public static float timeScale=1;}
+    public static class Time {public static int frameCount;public static float timeScale=1,unscaledTime;}
     public static class Mathf {public static int FloorToInt(float f){return (int)Math.Floor(f);}}
     public static class Random {public static int Range(int min,int max){return min;}}
 }
@@ -235,6 +274,7 @@ public class SpeculativeRigidbody { public bool CollideWithOthers; public object
 public class PlayerController {
     public bool IsGhost=true,AcceptingNonMotionInput=true,SuppressThisClick;
     public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody();
+    private Vector3 DetermineAimPointInWorld(){return new Vector3(1,2,0);}
 }
 public static class GungeonActions {public enum GungeonActionType {Shoot}}
 public class BraveInput {
@@ -247,7 +287,6 @@ public class BraveInput {
     public bool GetButton(GungeonActions.GungeonActionType t){return true;}
 }
 public static class BraveTime {public static float DeltaTime;}
-public static class GhostShotAimMethod {public static Vector3 Invoke(PlayerController p,object obj){return new Vector3(1,2,0);}}
 
 namespace EtgMultiplayer {
 static class DoorLockWire {public const byte MsgDoorLockRequest=0xA0;}
@@ -257,7 +296,7 @@ internal class ReplicaRootPlayback {
     public void Restore(){restored=true;}
     public static bool TryGetDeltaTime(tk2dSpriteAnimator a,out float dt){dt=0;return false;}
 }
-public partial class EtgMultiplayerPlugin {
+public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
     public static EtgMultiplayerPlugin Instance;
     const byte ProtocolRevision=WireProtocol.Revision, MsgWorldEnvelope=WireProtocol.MsgWorldEnvelope;
     const float GhostShotLifetime=GhostShotWire.MaxAge,GhostShotInterval=.2f;
@@ -272,7 +311,8 @@ public partial class EtgMultiplayerPlugin {
     void HandleEnemyRemove(byte[] p){}
     class EnemyState {public bool hasSampleSeq,clientTerminal,deathObserved,inactive,gone,hittable;public ushort wireId;public AIActor actor;public int floor;}
     readonly Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
-    class Peer { public int assignedSlot=1; public uint originBinding=11;public float lastRx;public bool recoveryRequired; }
+    internal class Peer { public int assignedSlot=1; public uint originBinding=11,datagramsSentTo;
+        public float lastRx,lastTxAt; public bool recoveryRequired,transportRecoveryPending; }
     readonly Peer remote=new Peer();
     static readonly PeerHandle sender=new PeerHandle{id=7};
     readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
@@ -292,7 +332,7 @@ public partial class EtgMultiplayerPlugin {
     bool LocalVitalsReady(){return true;}
     bool BackgroundInputGuardActive(){return false;}
     bool TryGetBraveInput(PlayerController p,out BraveInput b){b=input;return true;}
-    void CreateGhostShotView(GhostShot shot,bool host){
+    internal void CreateGhostShotView(GhostShot shot,bool host){
         shot.view=new GameObject();
         shot.view.transform.position=new Vector3(shot.frame.X,shot.frame.Y,0);
         shot.sprite=new tk2dBaseSprite();shot.material=new Material();
@@ -315,7 +355,7 @@ public partial class EtgMultiplayerPlugin {
         envDeathEpochRejectsEver,envRemoveEpochRejectsEver,envSessionGoopOpRejects,wireSessionRejects,envChunkWireRejectsEver,
         envBeginWireRejectsEver,envEndWireRejectsEver,envelopeFloorRejects,envFloorRejectsChunk,envChunkFloorRejectsEver,
         envBeginFloorRejectsEver,envEndFloorRejectsEver,envFloorGoopOpRejects,envSrcMismatch,envSrcMismatchChunk,envChunkToDispatch,
-        worldPacketsDroppedNoSession,broadcastPeerSends,broadcastPeerSkips;
+        worldPacketsDroppedNoSession;
     void ViewportGateRejected(string a,string b){}
     void TraceFloorTransitionPacket(byte op,FloorPacketTraceGate stage){}
     void ProfileInvalidPacket(byte type){}
@@ -345,10 +385,45 @@ public partial class EtgMultiplayerPlugin {
     bool localSessionLeftNatively,TransportReady=true,HasManualPeer=true;
     const float PeerTimeout=30;
     readonly PeerHandle manualPeer=sender;
-    readonly StateFrameCoalescer stateCoalescer=new StateFrameCoalescer();
-    StateFrameCoalescer.SliceSendCallback cachedCoalesceSingleSend;
-    void EnsureCoalesceDelegates(){if(cachedCoalesceSingleSend==null)cachedCoalesceSingleSend=Capture;}
+    readonly SendCoalesceFlow.State sendFlow=new SendCoalesceFlow.State(MaxPeers);
+    StateFrameCoalescer stateCoalescer { get { return sendFlow.stateCoalescer; } }
+    void EnsureCoalesceDelegates(){if(sendFlow.cachedCoalesceSingleSend==null)sendFlow.cachedCoalesceSingleSend=Capture;}
     bool PeerSendable(PeerHandle h){return h.IsValid;}
+    SendCoalesceFlow.State SendCoalesceFlow.IPort.SendState { get { return sendFlow; } }
+    bool SendCoalesceFlow.IPort.LeftNatively { get { return localSessionLeftNatively; } }
+    bool SendCoalesceFlow.IPort.Ready { get { return TransportReady; } }
+    bool SendCoalesceFlow.IPort.HasTransport { get { return true; } }
+    bool SendCoalesceFlow.IPort.IsClient { get { return IsClient; } }
+    bool SendCoalesceFlow.IPort.HasManualPeer { get { return HasManualPeer; } }
+    PeerHandle SendCoalesceFlow.IPort.ManualPeer { get { return manualPeer; } }
+    int SendCoalesceFlow.IPort.PeerCount { get { return peers.Count; } }
+    float SendCoalesceFlow.IPort.PeerTimeout { get { return PeerTimeout; } }
+    Dictionary<PeerHandle,Peer>.Enumerator SendCoalesceFlow.IPort.GetPeers(){return peers.GetEnumerator();}
+    bool SendCoalesceFlow.IPort.TryGetPeer(PeerHandle h,out Peer p){return peers.TryGetValue(h,out p);}
+    bool SendCoalesceFlow.IPort.PeerSendable(PeerHandle h){return PeerSendable(h);}
+    IReadySendBatch SendCoalesceFlow.IPort.Batch { get { throw new NotSupportedException(); } }
+    bool SendCoalesceFlow.IPort.IsCongested(PeerHandle h){throw new NotSupportedException();}
+    SendResult SendCoalesceFlow.IPort.Send(PeerHandle h,TransportSendPolicy p,byte[] data,int at,int n){
+        throw new Exception("unexpected fallback send");
+    }
+    void SendCoalesceFlow.IPort.StampOfferIfNeeded(byte[] data){throw new Exception("unexpected fallback offer");}
+    byte SendCoalesceFlow.IPort.InnerType(byte[] data){return data[WireProtocol.EnvelopeSize+4];}
+    bool SendCoalesceFlow.IPort.IsEnemySnapshot(byte opcode){throw new NotSupportedException();}
+    ushort SendCoalesceFlow.IPort.Floor { get { return CurrentWorldFloor(); } }
+    uint SendCoalesceFlow.IPort.Epoch { get { return sessionEpoch; } }
+    Guid SendCoalesceFlow.IPort.SessionId { get { return wireSessionId; } }
+    uint SendCoalesceFlow.IPort.OriginBinding(){return LocalOriginBinding();}
+    byte[] SendCoalesceFlow.IPort.WrapWorld(byte[] packet){return WrapWorldPacket(packet);}
+    void SendCoalesceFlow.IPort.EnsureCallbacks(){EnsureCoalesceDelegates();}
+    void SendCoalesceFlow.IPort.CountLeaveBlock(){throw new NotSupportedException();}
+    void SendCoalesceFlow.IPort.CountPacketOut(){throw new NotSupportedException();}
+    void SendCoalesceFlow.IPort.TraceSend(Peer p,byte opcode,byte channel){throw new NotSupportedException();}
+    void SendCoalesceFlow.IPort.ProfileSend(int n){throw new NotSupportedException();}
+    void SendCoalesceFlow.IPort.RecordStateBackpressure(){throw new NotSupportedException();}
+    void SendCoalesceFlow.IPort.Log(string text){throw new Exception(text);}
+    void SendCoalesceFlow.IPort.RetireTransportPeer(PeerHandle h){throw new NotSupportedException();}
+    void SendCoalesceFlow.IPort.RecoverClient(PeerHandle h,Peer p){throw new NotSupportedException();}
+    void SendCoalesceFlow.IPort.HoldOrDropHostSeat(PeerHandle h,Peer p){throw new NotSupportedException();}
     bool counting;
     Action onCapture;
     int datagrams,records;
@@ -363,7 +438,7 @@ public partial class EtgMultiplayerPlugin {
         if(onCapture!=null){Action callback=onCapture;onCapture=null;callback();}
         return SendResult.Sent;
     }
-    void Flush(){stateCoalescer.FlushFrame(cachedCoalesceSingleSend,null,null);}
+    void Flush(){stateCoalescer.FlushFrame(sendFlow.cachedCoalesceSingleSend,null,null);}
     void Tick(float dt){Time.frameCount++;TickGhostShots(dt);Flush();}
     EtgMultiplayerPlugin(){
         Instance=this;coopLives.Add(0,localVitals);coopLives.Add(1,new CoopLife());
@@ -764,7 +839,7 @@ public partial class EtgMultiplayerPlugin {
     }
 }}
 '@
-$code = @($fixture.Replace('__MEMBERS__',($members -join [Environment]::NewLine)))
+$code = @($fixture.Replace('__MEMBERS__',($members -join [Environment]::NewLine)), $coalesceCode, $ghostCode, $replicaCode)
 foreach ($file in $inputs) { $code += [IO.File]::ReadAllText($file) }
 $run = Invoke-N3Fixture $code 'EtgMultiplayer.EtgMultiplayerPlugin'
 $run.Lines
