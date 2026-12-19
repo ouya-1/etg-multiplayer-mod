@@ -5993,6 +5993,16 @@
         "compiler"
       ],
       "review": "Checks #710 currency baseline floor pacing, multi-chunk reassembly, native floor gating, duplicate/stale namespace refusal, and single-credit behavior in memory using Coin -IndexOnly."
+    },
+    {
+      "path": "offline/World/test_r4_contract_core.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks R4 ContentManifest 64/80 B shape contracts, current 79 B trailer truncation rejection, and pinned local pre-#790 40 B positive baseline with --no-lazy-fetch (51 cases)."
     }
   ]
 }
