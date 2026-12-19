@@ -128,6 +128,7 @@ static class GoopWire {
     internal static uint ReadUInt32(byte[] p,int at){return 0;}
     internal static byte[] BuildRequest(ushort f,uint cut,byte want,int rev){return null;}
     internal static byte[] BuildBaselineApplied(uint id,ushort floor,int cells,uint hash,byte rev){throw new NotSupportedException();}
+    internal static byte[] WriteBaselineApplied(byte[] packet, uint id, ushort floor, int cells, uint hash, byte rev){throw new NotSupportedException();}
 }
 class Probe {
     readonly EtgMultiplayerGoopState goopState=new EtgMultiplayerGoopState();

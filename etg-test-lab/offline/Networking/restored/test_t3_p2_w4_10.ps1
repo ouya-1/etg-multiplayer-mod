@@ -184,13 +184,40 @@ public class W410Probe {
         Check(a.HostCutId==0 && !a.LastApplied.HasValue && a.NewestClientId==32 && a.OpenHostCut()==1,"wire session only");
         Check(b.HostCutId==0 && b.NewestClientId==0 && !b.LastApplied.HasValue,"isolated");
         byte[] previous=sentPacket;
+        var oldSpares=new HashSet<byte[]>(goopBaselineReplyBuffers);
+        Check(goopBaselineReplyBuffers.Count==3 && oldSpares.Count==3 && !oldSpares.Contains(previous),"old round has three unsent slots");
+        int beforeNew=sent;
         clientGoopBaselineId=33; clientGoopBaselineHash=71; clientGoopBaselineInstallExpected=27;
         Report(true);
         var next=GoopWire.BuildBaselineApplied(33,2,27,71,255);
         Check(goopBaselineReplyBuffers.Count==4 && !Object.ReferenceEquals(previous,sentPacket) &&
             System.Linq.Enumerable.SequenceEqual(expected,previous) && System.Linq.Enumerable.SequenceEqual(next,sentPacket),"new install replenishes only unused capacity");
-        clientGoopBaselineId=0; Time.unscaledTime+=1; HandleGoopBaselineEnd(GoopWire.BuildBaselineEnd(33,71,255));
+        Check(sent==beforeNew+1 && published==2 && !oldSpares.Contains(sentPacket),"new installation sends the first fresh slot");
+        var newPackets=new HashSet<byte[]>{sentPacket};
+        clientGoopBaselineId=0; Time.unscaledTime+=1;
+        float retryAt=goopBaselineReplyAt;
+        HandleGoopBaselineEnd(end);
+        Check(sent==beforeNew+1 && goopBaselineReplyBuffers.Count==4 && goopBaselineReplyAt==retryAt,
+            "old End sends nothing and spends neither a slot nor the retry deadline");
+        var newEnd=GoopWire.BuildBaselineEnd(33,71,255);
+        HandleGoopBaselineEnd(newEnd);
         Check(goopBaselineReplyBuffers.Count==3 && System.Linq.Enumerable.SequenceEqual(next,sentPacket),"spare buffer uses new snapshot");
+        Check(sent==beforeNew+2 && !Object.ReferenceEquals(previous,sentPacket) && newPackets.Add(sentPacket)
+            && !oldSpares.Contains(sentPacket) && oldSpares.SetEquals(goopBaselineReplyBuffers),"first retry uses the second fresh slot and keeps old unsent slots");
+        for(int remaining=3; remaining>0; remaining--){
+            Time.unscaledTime+=1;
+            HandleGoopBaselineEnd(newEnd);
+            Check(sent==beforeNew+6-remaining && goopBaselineReplyBuffers.Count==remaining-1 &&
+                oldSpares.Contains(sentPacket) && newPackets.Add(sentPacket) &&
+                System.Linq.Enumerable.SequenceEqual(next,sentPacket),"each remaining retry sends the new snapshot from a distinct unsent slot");
+        }
+        Time.unscaledTime+=1;
+        HandleGoopBaselineEnd(newEnd);
+        Check(sent==beforeNew+5 && published==2 && goopBaselineReplyBuffers.Count==0,"extra valid End cannot send after exhaustion");
+        Check(newPackets.Count==5 && !newPackets.Contains(previous) &&
+            System.Linq.Enumerable.SequenceEqual(expected,previous) &&
+            System.Linq.Enumerable.All(newPackets,p=>System.Linq.Enumerable.SequenceEqual(next,p)),
+            "all new packets retain the new snapshot and the old sent packet is untouched");
         typeof(GoopBaselineReceiptCore).GetField("hostGoopBaselineId",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).SetValue(a,uint.MaxValue);
         Check(a.OpenHostCut()==0 && a.OpenHostCut()==1,"original uint wrap");
     }
