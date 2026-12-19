@@ -16,6 +16,26 @@ function Assert-PlainPath([string]$p){
     if ($p.StartsWith('\\')) { throw "Network paths are not offline inputs: $p" }
     for($v=$p;$v;$v=Split-Path -Parent $v){if((Test-Path -LiteralPath $v) -and ((Get-Item -Force -LiteralPath $v).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Reparse point not admitted: $v"}}
 }
+Assert-PlainPath $repo
+if ($IsWindows -and [IO.DriveInfo]::new([IO.Path]::GetPathRoot($repo)).DriveType -eq [IO.DriveType]::Network) {
+    throw 'The offline worktree must be on a local drive.'
+}
+function Set-OfflineGitEnvironment([Diagnostics.ProcessStartInfo]$si) {
+    # Never let inherited paths silently select a different repository, index
+    # or object store. Git may still use this checkout's own linked metadata.
+    foreach($v in 'GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_INDEX_FILE','GIT_OBJECT_DIRECTORY',
+        'GIT_ALTERNATE_OBJECT_DIRECTORIES','GIT_CONFIG_PARAMETERS') { [void]$si.Environment.Remove($v) }
+    $si.Environment['GIT_NO_LAZY_FETCH']='1'
+    $si.Environment['GIT_ALLOW_PROTOCOL']=''
+    $si.Environment['GIT_OPTIONAL_LOCKS']='0'
+    $si.Environment['GIT_TERMINAL_PROMPT']='0'
+    # Also applies to read-only Git commands called by admitted child tests.
+    $si.Environment['GIT_CONFIG_COUNT']='2'
+    $si.Environment['GIT_CONFIG_KEY_0']='core.fsmonitor'
+    $si.Environment['GIT_CONFIG_VALUE_0']='false'
+    $si.Environment['GIT_CONFIG_KEY_1']='protocol.allow'
+    $si.Environment['GIT_CONFIG_VALUE_1']='never'
+}
 $select=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $reasons=[Collections.Generic.List[string]]::new()
 $normalized=@()
@@ -26,12 +46,43 @@ if($Suite -eq 'Affected'){
     if(!$ChangedPaths.Count -and !$Domain.Count){
         try{
             function Read-LocalGitPaths([string[]]$arguments){
-                $si=[Diagnostics.ProcessStartInfo]::new();$si.FileName='git';$si.WorkingDirectory=$repo;$si.UseShellExecute=$false;$si.RedirectStandardOutput=$true;$si.RedirectStandardError=$true;$si.StandardOutputEncoding=[Text.UTF8Encoding]::new($false,$true)
-                foreach($v in $arguments){$si.ArgumentList.Add($v)}
-                $gp=[Diagnostics.Process]::Start($si);try{$err=$gp.StandardError.ReadToEndAsync();$raw=$gp.StandardOutput.ReadToEnd();$gp.WaitForExit();if($gp.ExitCode -ne 0){throw $err.GetAwaiter().GetResult()};$raw.Split([char]0,[StringSplitOptions]::RemoveEmptyEntries)}finally{$gp.Dispose()}
+                $marker=Join-Path $repo '.git'
+                if (!(Test-Path -LiteralPath $marker)) { throw 'The offline worktree has no local Git entry.' }
+                Assert-PlainPath $marker
+                $si=[Diagnostics.ProcessStartInfo]::new();$si.FileName='git';$si.WorkingDirectory=$repo;$si.UseShellExecute=$false
+                $si.RedirectStandardOutput=$true;$si.RedirectStandardError=$true;$si.StandardOutputEncoding=[Text.UTF8Encoding]::new($false,$true)
+                Set-OfflineGitEnvironment $si
+                # Git global options have to precede both diff and ls-files.
+                foreach($v in (@('--no-pager','--no-optional-locks','--no-lazy-fetch','-c','core.fsmonitor=false','-c','protocol.allow=never',"--work-tree=$repo") + $arguments)){
+                    $si.ArgumentList.Add($v)
+                }
+                $gp=[Diagnostics.Process]::Start($si)
+                $cancel=[Threading.CancellationTokenSource]::new()
+                $stdout=$stderr=$null
+                try{
+                    $stdout=$gp.StandardOutput;$stderr=$gp.StandardError
+                    $outTask=$stdout.ReadToEndAsync();$errTask=$stderr.ReadToEndAsync()
+                    $ready=[Threading.Tasks.Task]::WhenAll([Threading.Tasks.Task[]]@($gp.WaitForExitAsync(),$outTask,$errTask))
+                    $limit=[Threading.Tasks.Task]::Delay(10000,$cancel.Token)
+                    $winner=[Threading.Tasks.Task]::WhenAny([Threading.Tasks.Task[]]@($ready,$limit)).GetAwaiter().GetResult()
+                    if (![object]::ReferenceEquals($winner,$ready)) {
+                        if (!$gp.HasExited) { try { $gp.Kill($true) } catch { if (!$gp.HasExited) { throw } } }
+                        throw 'Offline Git path discovery timed out.'
+                    }
+                    $ready.GetAwaiter().GetResult()
+                    if ($gp.ExitCode -ne 0) { throw "Offline Git failed ($($gp.ExitCode)): $($errTask.GetAwaiter().GetResult())" }
+                    $raw=$outTask.GetAwaiter().GetResult()
+                    if ($raw.Length -and $raw[$raw.Length-1] -ne [char]0) { throw 'Git path discovery output was incomplete.' }
+                    $raw.Split([char]0,[StringSplitOptions]::RemoveEmptyEntries)
+                }finally{
+                    $cancel.Cancel();$cancel.Dispose()
+                    try { if ($stdout) { $stdout.Dispose() } } finally {
+                        try { if ($stderr) { $stderr.Dispose() } } finally { $gp.Dispose() }
+                    }
+                }
             }
             # --no-renames reports both sides of a move; ls-files supplies untracked paths.
-            $ChangedPaths=@((Read-LocalGitPaths @('diff','--no-renames','--name-only','-z','HEAD','--'));(Read-LocalGitPaths @('ls-files','--others','--exclude-standard','-z','--')))|Sort-Object -Unique
+            $ChangedPaths=@((Read-LocalGitPaths @('diff','--no-renames','--no-ext-diff','--no-textconv','--name-only','-z','HEAD','--'));(Read-LocalGitPaths @('ls-files','--others','--exclude-standard','-z','--')))|Sort-Object -Unique
             if(!$ChangedPaths){$reasons.Add('Local tracked/untracked discovery verified clean: run Core')}
         }catch{$select.UnionWith([string[]]$domains);$reasons.Add('Local discovery unavailable: widened to all domains')}
     }
@@ -312,6 +363,7 @@ while($q.Count -or $active.Count){
             $si=[Diagnostics.ProcessStartInfo]::new();$si.FileName=$bin;$si.WorkingDirectory=$repo;$si.UseShellExecute=$false;$si.RedirectStandardOutput=$true;$si.RedirectStandardError=$true
             foreach($v in '-NoProfile','-NonInteractive','-File',$f){$si.ArgumentList.Add($v)}
             $si.Environment['TEMP']=$scratch;$si.Environment['TMP']=$scratch;$si.Environment['ETGM_TEST_TEMP_OUTPUT']='1'
+            Set-OfflineGitEnvironment $si
             $pr=[Diagnostics.Process]::new();$case.process=$pr;$pr.StartInfo=$si
             $clock=[Diagnostics.Stopwatch]::StartNew()
             $case.started=$pr.Start()
