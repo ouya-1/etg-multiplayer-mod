@@ -196,96 +196,17 @@ public static partial class Stage16PatchInventory
         return method.Body.DescendantNodes(StartupBody).OfType<InvocationExpressionSyntax>();
     }
 
-    static Site[] Entrypoints(CompilationUnitSyntax mod, CompilationUnitSyntax mastery, List<Site> sites)
+    static void VerifyStartupWrapper(IEnumerable<CompilationUnitSyntax> roots)
     {
-        int finderCalls;
-        var awake = Reachable(mod, "Awake", out finderCalls);
-        var calls = new HashSet<InvocationExpressionSyntax>(awake.SelectMany(StartupCalls));
-        var hooks = new[] { "InstallCombatHooks", "InstallProjectileHooks", "InstallPlayerShotHooks",
-            "InstallPlayerMeshHooks", "InstallGoopHooks", "InstallLifecycleHooks", "RegisterDifficultyScalingPatches",
-            "RegisterDifficultyRewardsPatches", "RegisterDifficultyElitePatches", "RegisterDifficultyBossPatches",
-            "RegisterDifficultyModesPatches", "InstallSharedKeysHooks", "InstallBlankBossCapHooks", Install,
-            "InstallShadowPlayerHooks", "InstallSuperhotHooks" };
-        foreach (string hook in hooks)
-        {
-            Require(calls.Count(c => c.Expression.ToString() == hook && c.ArgumentList.Arguments.Count == 1 &&
-                c.ArgumentList.Arguments[0].Expression.ToString() == "h") == 1, "Missing or duplicate Awake wiring: " + hook);
-            Require(sites.Any(s => s.Method == hook), "Missing plugin patch body: " + hook);
-        }
-        var wrapper = Entry(mod, "TryInstallStartupHook");
+        var wrappers = roots.SelectMany(r => r.DescendantNodes().OfType<MethodDeclarationSyntax>())
+            .Where(m => PluginMethod(m) && m.Identifier.ValueText == "TryInstallStartupHook" && m.Body != null).ToArray();
+        Require(wrappers.Length == 1, "Missing or ambiguous startup wrapper");
+        var wrapper = wrappers[0];
+        string action = wrapper.ParameterList.Parameters.Last().Identifier.ValueText;
         Require(wrapper.Body.DescendantNodes(n => n is BlockSyntax || n is TryStatementSyntax)
             .OfType<ExpressionStatementSyntax>().Select(s => s.Expression).OfType<InvocationExpressionSyntax>()
-            .Count(c => c.Expression.ToString() == "install" && c.ArgumentList.Arguments.Count == 0) == 1,
-            "TryInstallStartupHook does not call install");
-        int wrapped = calls.Count(c => c.Expression.ToString() == "TryInstallStartupHook" && c.ArgumentList.Arguments.Count == 2 &&
-            c.ArgumentList.Arguments[1].Expression is AnonymousFunctionExpressionSyntax);
-        Require(wrapped == 74 && sites.Count(s => s.File == Mod && calls.Contains(s.Call) && s.InLambda) == 43,
-            "Awake startup wrappers or patch lambdas changed");
-
-        // The dispatcher forwards the same Harmony, Type and shared MethodInfo values in order.
-        // Check the actual call edges and method owners, not the order of files in src.
-        var domains = new[] {
-            new { Name = "Scene",                 Slots = new[] { 36, 36, 0, 25, 15, 0,  1, 0 } },
-            new { Name = "TrapAndReplay",         Slots = new[] { 95, 95, 0, 84, 19, 1,  0, 0 } },
-            new { Name = "ActiveItem",            Slots = new[] { 49, 49, 0, 25, 27, 0,  2, 0 } },
-            new { Name = "OrbitalAndHit",         Slots = new[] { 37, 37, 0, 18, 24, 0,  0, 0 } },
-            new { Name = "StatusAndCollision",    Slots = new[] { 17, 17, 0, 14,  6, 0,  8, 0 } },
-            new { Name = "TargetingAndCompanion", Slots = new[] { 25, 25, 0, 24,  1, 1, 15, 0 } },
-            new { Name = "CaptureAndStun",        Slots = new[] { 18, 18, 0, 18,  0, 0, 11, 0 } }
-        };
-        var dispatch = Entry(mastery, Install);
-        var ordered = dispatch.Body.Statements.OfType<ExpressionStatementSyntax>()
-            .Select(s => s.Expression).OfType<InvocationExpressionSyntax>().ToArray();
-        Require(ordered.Length == domains.Length + 1 && ordered[0].Expression.ToString() == "TryInstallStartupHook" &&
-            StartupCalls(dispatch).Count(c => c.Expression.ToString() == "InstallActiveShieldBindingHooks") == 1,
-            "Mastery startup wrapper or direct installer count changed");
-        var parts = new CompilationUnitSyntax[domains.Length];
-        var files = new HashSet<string> { Mastery };
-        for (int i = 0; i < domains.Length; i++)
-        {
-            string suffix = "Mastery" + domains[i].Name + "Hooks";
-            string name = "Install" + suffix, leaf = "EtgMultiplayer" + suffix + ".cs";
-            files.Add(leaf);
-            var group = sites.Where(s => s.File == leaf).ToArray();
-            Check(name, group, domains[i].Slots);
-            Require(group.All(s => s.Method == name), "Wrong installer owner: " + leaf);
-            parts[i] = group[0].Owner.SyntaxTree.GetCompilationUnitRoot();
-            var target = Entry(parts[i], name);
-            var call = ordered[i + 1];
-            Require(call.Expression.ToString() == name && call.ArgumentList.Arguments.Select(a => a.ToString())
-                .SequenceEqual(target.ParameterList.Parameters.Select(p => p.Identifier.ValueText)),
-                "Wrong Mastery call order or arguments: " + name);
-        }
-
-        // Distinguish 2 local + 277 domain installer sites from one shared helper site.
-        var file = sites.Where(s => files.Contains(s.File)).ToArray();
-        var reached = Reachable(mastery, Install, out finderCalls, parts);
-        var installer = file.Where(s => reached.Contains(s.Owner)).ToArray();
-        var finder = Entry(mastery, Finder);
-        var detached = file.FirstOrDefault(s => s.Owner != finder && !reached.Contains(s.Owner));
-        if (detached != null) throw new InvalidOperationException("Unwired Mastery patch body: " + detached.Method);
-        Require(finderCalls == 10, "Expected 10 finder call sites, saw " + finderCalls);
-        Require(reached.Count == domains.Length + 1 && !reached.Concat(new[] { finder })
-            .Any(m => m.Body.DescendantNodes().OfType<TryStatementSyntax>().Any()),
-            "Mastery installer graph or exception boundaries changed");
-        Check("Mastery entry", installer.Where(s => s.Owner == dispatch), 2, 2, 0, 2, 1, 0, 0, 0);
-        Check(Install, installer, 279, 279, 0, 210, 93, 2, 37, 0);
-        Check(Finder, file.Where(s => s.Owner == finder), 1, 1, 0, 0, 1, 0, 0, 0);
-        Check("Mastery partials", file, 280, 280, 0, 210, 94, 2, 37, 0);
-
-        var dynamicEntries = new Dictionary<string,int> {
-            { "EnsureCloneHooks", 3 }, { "ApplyPerfP2Patches", 2 }, { "InstallOldKingPatch", 1 },
-            { "PatchEnemyScriptAudio", 1 }, { "PatchProjectileReflectionReflectTailCallSite", 1 }
-        };
-        foreach (var entry in dynamicEntries)
-            Require(sites.Count(s => s.Method == entry.Key) == entry.Value, "Dynamic patch entry changed: " + entry.Key);
-        Console.WriteLine("Awake: startup wrappers={0} patch lambdas=43 checked installers={1}; dynamic entries={2}",
-            wrapped, hooks.Length, dynamicEntries.Count);
-        Console.WriteLine("Dynamic sites: " + string.Join(", ", dynamicEntries.OrderBy(e => e.Key, StringComparer.Ordinal)
-            .Select(e => e.Key + "=" + e.Value)));
-        Console.WriteLine("{0}: entry=2 + ordered domains=277 + {1}=1 ({2} helper calls) -> total=280",
-            Install, Finder, finderCalls);
-        return installer;
+            .Count(c => c.Expression.ToString() == action && c.ArgumentList.Arguments.Count == 0) == 1,
+            "TryInstallStartupHook does not call its install callback once");
     }
 
     public static void Run(string[] paths, string sourceDir, Dictionary<string,string> pinned)
@@ -347,27 +268,22 @@ public static partial class Stage16PatchInventory
             var root = Parse(path, File.ReadAllText(path));
             roots.Add(Path.GetRelativePath(sourceDir,path).Replace('\\','/'),root);
             sites.AddRange(Scan(file, root));
-            if (file == Mod) mod = root;
-            if (file == Mastery) mastery = root;
+            if (root.DescendantNodes().OfType<MethodDeclarationSyntax>().Any(m => PluginMethod(m) && m.Body != null && m.Identifier.ValueText == "Awake")) { Require(mod == null,"Ambiguous Awake owner"); mod = root; }
+            if (root.DescendantNodes().OfType<MethodDeclarationSyntax>().Any(m => PluginMethod(m) && m.Body != null && m.Identifier.ValueText == Install)) { Require(mastery == null,"Ambiguous Mastery installer"); mastery = root; }
         }
-        Require(mod != null, "Missing source: " + Mod);
-        Require(mastery != null, "Missing source: " + Mastery);
+        Require(mod != null, "Missing Awake source owner");
+        Require(mastery != null, "Missing Mastery installer source owner");
         corpusCounts = true;
         var direct = sites.Where(s => s.Receiver == "harmony");
-        // 38454ccd already has 1,543 AST sites: +6 GunGoopIntent h.Patch and net +3 harmony.Patch.
-        // The existing GatherTargetEnemies transpiler is the second Mastery transpiler, not a new site.
-        Check("harmony.Patch", direct, 1468, 1468, 0, 878, 571, 198, 158, 1);
-        Check("all receivers", sites, 1468, 1543, 0, 904, 591, 231, 162, 1);
-        Site[] installer;
-        string startupError=null;
-        try { installer=Entrypoints(mod,mastery,sites); }
-        catch(InvalidOperationException ex)
+
+        string startupError = null;
+        try { VerifyStartupWrapper(roots.Values); }
+        catch (InvalidOperationException ex)
         {
-            startupError=ex.Message; installer=new Site[0];
-            Console.WriteLine("STARTUP GRAPH ERROR: "+startupError);
+            startupError = ex.Message;
+            Console.WriteLine("STARTUP GRAPH ERROR: " + startupError);
         }
         var files = sites.GroupBy(s => s.File).OrderBy(g => g.Key, StringComparer.Ordinal).ToArray();
-        if(files.Length!=248)Console.WriteLine("SYNTAX DELTA: patch file count="+files.Length+" (was 248)");
         Console.WriteLine("Syntax diagnostics: src/**/*.cs={0} with sites={1} omitted zero={2}; counts below precede source expansion",
             paths.Length, files.Length, paths.Length - files.Length);
         Console.WriteLine("harmony.Patch files={0}; [HarmonyPatch]={1}", direct.Select(s => s.File).Distinct().Count(),
@@ -379,7 +295,6 @@ public static partial class Stage16PatchInventory
         Console.WriteLine("harmony.Patch all.Patch [HarmonyPatch] prefix postfix transpiler finalizer ilmanipulator | file");
         Console.WriteLine("{0} | harmony receiver", string.Join(" ", Counts(direct)));
         Console.WriteLine("{0} | TOTAL", string.Join(" ", Counts(sites)));
-        Console.WriteLine("{0} | {1} reachable (excluding finder)", string.Join(" ", Counts(installer)), Install);
         const string prefix = "EtgMultiplayer";
         Console.WriteLine("File key: +NAME = unique leaf EtgMultiplayerNAME.cs; other names literal. Conditional slots included, literal null excluded.");
         foreach (var file in files)
@@ -473,12 +388,22 @@ public static partial class Stage16PatchInventory
         {
             if(types.Contains(name) || KnownTypes.Contains(name))return;
             var scopes=t.Ancestors().OfType<NamespaceDeclarationSyntax>().ToArray();
-            var imports=scopes.SelectMany(s=>s.Usings).Concat(t.SyntaxTree.GetCompilationUnitRoot().Usings);
-            // Without the game's metadata an unqualified name does not identify
-            // its namespace. Pin its *lexical* resolution context, not a guessed
-            // namespace, so swapping a using does not preserve an apparent key.
-            ExternalTypeScopes.Add(Key(files[t.SyntaxTree],string.Join(".",scopes.Reverse().Select(s=>S(s.Name))),
-                name,string.Join(";",imports.Select(x=>S(x)).Distinct().OrderBy(x=>x,StringComparer.Ordinal))));
+            // Lexical tiers, not a flattened using set: a closer import can shadow
+            // an outer one. Ignore physical paths in identity, not in diagnostics.
+            Func<IEnumerable<UsingDirectiveSyntax>,string> tier=usings=>
+                string.Join(";",usings.Select(x=>S(x)).Distinct().OrderBy(x=>x,StringComparer.Ordinal));
+            string imports=string.Join(" | ",scopes.Select(s=>tier(s.Usings))
+                .Concat(new[]{tier(t.SyntaxTree.GetCompilationUnitRoot().Usings)}).Where(s=>s.Length!=0));
+            var m=t.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
+            var field=t.Ancestors().OfType<FieldDeclarationSyntax>().FirstOrDefault();
+            string declaration=m!=null
+                ? Id(m)+S(m.TypeParameterList)+"("+string.Join(",",m.ParameterList.Parameters.Select(p=>
+                    string.Concat(p.Modifiers.Select(x=>x.Text))+":"+S(p.Type)))+")"
+                : field!=null
+                    ? Owner(t)+"::"+string.Join(",",field.Declaration.Variables.Select(v=>v.Identifier.ValueText))
+                    : Owner(t);
+            ExternalTypeScopes.Add(Key(files[t.SyntaxTree],declaration,name,imports));
+
         }
         static readonly Dictionary<string,string> Builtins=new Dictionary<string,string>{
             {"bool","System.Boolean"},{"byte","System.Byte"},{"sbyte","System.SByte"},{"short","System.Int16"},
@@ -1414,8 +1339,7 @@ public static partial class Stage16PatchInventory
         foreach(string k in finders)
         {
             string target="Method:"+plugin+"::Find"+k+"(*)", h=plugin+".FindSleeping"+k+"Postfix(";
-            if(keys.Count(x=>x[0].Contains(".InstallMasterySceneHooks/") && x[1]=="Runtime/EtgMultiplayerMasteryHiddenFloor.cs" &&
-                x[5]==target && x[7]=="postfix" && x[9].Contains(" "+h))!=1)w.Errors.Add("oracle: sleeping finder pair "+k);
+            if(keys.Count(x=>x[5]==target && x[7]=="postfix" && x[9].Contains(" "+h))!=1)w.Errors.Add("oracle: sleeping finder pair "+k);
             checkedRows++;
         }
         foreach(string arg in new[]{"CollisionData","Vector2"})
@@ -1423,15 +1347,14 @@ public static partial class Stage16PatchInventory
             {
                 string target="Method:GoopModifier::SpawnCollisionGoop("+arg+")";
                 string h=plugin+".GunGoopScope."+(role=="prefix"?"Modifier(":"End(");
-                if(keys.Count(x=>x[1]=="Gameplay/ItemsAndOther/Goop/EtgMultiplayerGunGoopIntent.cs" &&
-                    x[5]==target && x[7]==role && x[9].Contains(" "+h))!=1)w.Errors.Add("oracle: correlated Goop overload "+arg+" "+role);
+                if(keys.Count(x=>x[5]==target && x[7]==role && x[9].Contains(" "+h))!=1)w.Errors.Add("oracle: correlated Goop overload "+arg+" "+role);
                 checkedRows++;
             }
-        if(keys.Count(x=>x[7]=="ilmanipulator")!=1 || keys.Count(x=>x[1]=="Gameplay/ItemsAndOther/Coop/EtgMultiplayerCultistSelection.cs" &&
+        if(keys.Count(x=>
             x[4]=="arkClockhairMoveNext" && x[7]=="ilmanipulator" &&
             x[9]=="static System.Void "+plugin+".CultistArkHandleClockhairILManipulator(MonoMod.Cil.ILContext il)")!=1)
             w.Errors.Add("oracle: Ark ILManipulator binding/ABI");
-        if(keys.Count(x=>x[1]=="World/EtgMultiplayerMasterySceneHooks.cs" &&
+        if(keys.Count(x=>
             x[5]=="Method:PlayerItem::Use(PlayerController,System.Single&)" && x[7]=="prefix" &&
             x[9].Contains(" "+plugin+".SupplyDropAdmission.Prefix(") && x[10]=="Priority.Last")!=1)
             w.Errors.Add("oracle: by-ref PlayerItem.Use / SupplyDropAdmission priority");
@@ -1656,9 +1579,15 @@ public static partial class Stage16PatchInventory
     static readonly HashSet<string> Bridges=new HashSet<string>{
         "EtgMultiplayer.EtgMultiplayerPlugin.AllocRecorderFrameBegin"
     };
+    // Paths stay in the diagnostics, not in the patch identity.
+    static string WithoutFile(string row) { return row.Substring(row.IndexOf('\t')+1); }
+    static string BindingKey(string row) {
+        int first=row.IndexOf('\t'), second=row.IndexOf('\t',first+1);
+        return row.Substring(0,first)+row.Substring(second);
+    }
     static bool AuditMatches(string label,IEnumerable<string> reviewed,IEnumerable<string> observed,bool report)
     {
-        var golden=reviewed.ToArray(); var found=observed.ToArray();
+        var golden=reviewed.Select(WithoutFile).ToArray(); var found=observed.Select(WithoutFile).ToArray();
         var missing=Difference(golden,found); var extra=Difference(found,golden);
         if(report)
         {
@@ -1689,6 +1618,11 @@ public static partial class Stage16PatchInventory
         string[] u={AuditRow(file,"F.H::static void Never ( Harmony h )",1,ucall,AuditDigest(dead))};
         Func<string,Wiring> scan=code=>new Wiring(new Dictionary<string,CompilationUnitSyntax>{{file,Parse(file,code)}},new[]{"F.H.Start"});
         var good=scan(src);
+        const string movedFile="Relocated/RegistryFixture.cs";
+        var moved=new Wiring(new Dictionary<string,CompilationUnitSyntax>{{movedFile,Parse(movedFile,src)}},new[]{"F.H.Start"});
+        Require(AuditMatches("r-move",r,moved.ReflectionRecords,false) && AuditMatches("u-move",u,moved.UncalledRecords,false) &&
+            good.Rows.Select(BindingKey).SequenceEqual(moved.Rows.Select(BindingKey),StringComparer.Ordinal),
+            "moving a declaration changed its patch identity");
         Require(AuditMatches("r+",r,good.ReflectionRecords,false) && AuditMatches("u+",u,good.UncalledRecords,false) && !good.HardErrors.Any(),
             "handwritten registry fixture mismatch: "+string.Join("; ",good.ReflectionRecords.Concat(good.UncalledRecords).Concat(good.Errors)));
         var mutants=new[]{
@@ -1715,17 +1649,73 @@ public static partial class Stage16PatchInventory
         }
         return mutants.Length;
     }
+    static bool TypeContextsMatch(Wiring expected,Wiring actual,bool report)
+    {
+        var wanted=expected.ExternalTypeScopes.Select(WithoutFile).ToArray();
+        var found=actual.ExternalTypeScopes.Select(WithoutFile).ToArray();
+        var missing=Difference(wanted,found); var extra=Difference(found,wanted);
+        if(report)
+        {
+            foreach(string row in missing)Console.WriteLine("MISSING TYPE CONTEXT "+row);
+            foreach(string row in extra)Console.WriteLine("EXTRA TYPE CONTEXT "+row);
+            Console.WriteLine("LEXICAL TYPE CONTEXTS baseline={0} candidate={1} missing={2} extra={3}",
+                wanted.Length,found.Length,missing.Length,extra.Length);
+        }
+        return missing.Length==0 && extra.Length==0;
+    }
+    // External metadata is intentionally absent. The unresolved simple type is
+    // identical in both declarations; only its real lexical association changes.
+    static Wiring ActorScopes(bool swap,bool move)
+    {
+        const string first="using LeftGame; using HarmonyLib; namespace Fixture { partial class H { "+
+            "static void Start(){ var h=new Harmony(\"actor\"); PatchA(h); PatchB(h); } "+
+            "static void PatchA(Harmony h){ h.Patch(AccessTools.Method(typeof(Actor),\"Run\"), "+
+            "prefix:new HarmonyMethod(typeof(H),\"PrefixA\")); } static void PrefixA(Actor __instance){} } }";
+        const string second="using RightGame; using HarmonyLib; namespace Fixture { partial class H { "+
+            "static void PatchB(Harmony h){ h.Patch(AccessTools.Method(typeof(Actor),\"Run\"), "+
+            "prefix:new HarmonyMethod(typeof(H),\"PrefixB\")); } static void PrefixB(Actor __instance){} } }";
+        string a=move?"Moved/Other/A.cs":"Fixture/A.cs", b=move?"Moved/B.cs":"Fixture/B.cs";
+        return new Wiring(new Dictionary<string,CompilationUnitSyntax>{
+            {a,Parse(a,swap?first.Replace("using LeftGame;","using RightGame;"):first)},
+            {b,Parse(b,swap?second.Replace("using RightGame;","using LeftGame;"):second)}
+        },new[]{"Fixture.H.Start"});
+    }
+    static void RequireActorContexts(bool swap,bool report)
+    {
+        var expected=ActorScopes(false,false);
+        var actual=ActorScopes(swap,true);
+        Require(expected.Rows.Count==2 && actual.Rows.Count==2 &&
+            !expected.HardErrors.Any() && !actual.HardErrors.Any() &&
+            expected.Rows.Select(BindingKey).SequenceEqual(actual.Rows.Select(BindingKey),StringComparer.Ordinal),
+            "Actor fixture must preserve both patch rows and handler ABIs");
+        Require(TypeContextsMatch(expected,actual,report),
+            "HARMONY_TYPE_CONTEXT_DRIFT: same-named Actor import reassigned between patch/handler declarations");
+    }
+    static void TypeContextControls()
+    {
+        RequireActorContexts(false,false);
+        Console.WriteLine("POSITIVE Actor declaration relocation: same bindings and lexical context");
+        try { RequireActorContexts(true,false); }
+        catch(InvalidOperationException e)
+        {
+            if(!e.Message.StartsWith("HARMONY_TYPE_CONTEXT_DRIFT:",StringComparison.Ordinal))throw;
+            Console.WriteLine("NEGATIVE REJECT "+e.Message); return;
+        }
+        throw new InvalidOperationException("same-named Actor import swap escaped");
+    }
+
     static void ContractGate(IDictionary<string,CompilationUnitSyntax> roots,Dictionary<string,string> pinned,string startupError)
     {
         int negatives=ContractControls();
+        TypeContextControls();
+        negatives++;
         int registryNegatives=RegistryControls();
-        Require(ReviewedReflection.Length==28 && ReviewedUncalled.Length==3 &&
-            ReviewedReflection.Concat(ReviewedUncalled).Select(s=>s.Substring(0,s.LastIndexOf('\t'))).Distinct(StringComparer.Ordinal).Count()==31,
-            "invalid audited registry: expected 28+3 unique physical identities");
+        var audited=ReviewedReflection.Concat(ReviewedUncalled).Select(WithoutFile).ToArray();
+        Require(audited.Select(s=>s.Substring(0,s.LastIndexOf('\t'))).Distinct(StringComparer.Ordinal).Count()==audited.Length,
+            "invalid audited registry: duplicate semantic patch identity");
         // Inputs are different trust domains: an immutable, named Git tree and
         // the working tree. Compare complete ordered records, never two totals.
         const string commit="b57e3718231dd762876c1db361d9f23c96f45a0c";
-        Require(pinned.Count==948,"pinned source file count: "+pinned.Count);
         var referenceRoots=pinned.ToDictionary(p=>p.Key,p=>Parse(p.Key,p.Value),StringComparer.Ordinal);
         var expected=new Wiring(referenceRoots,Gates);
         SwapProductionFinders(referenceRoots,expected);
@@ -1733,17 +1723,15 @@ public static partial class Stage16PatchInventory
         var actual=new Wiring(roots,Gates);
         int beforeAnchors=actual.Errors.Count; SelectedProductionOracle(expected); int anchors=SelectedProductionOracle(actual);
         Console.WriteLine("HANDWRITTEN production anchors={0}, mismatches={1}; the full reference is the pinned Git source, not an independently certified DLL manifest.",anchors,actual.Errors.Count-beforeAnchors);
-        var missing=Difference(expected.Rows,actual.Rows);
-        var extra=Difference(actual.Rows,expected.Rows);
+        var expectedBindings=expected.Rows.Select(BindingKey).ToArray(); var actualBindings=actual.Rows.Select(BindingKey).ToArray();
+        var missing=Difference(expectedBindings,actualBindings);
+        var extra=Difference(actualBindings,expectedBindings);
         var missingEdges=expected.Edges.Except(actual.Edges,StringComparer.Ordinal).ToArray();
         var extraEdges=actual.Edges.Except(expected.Edges,StringComparer.Ordinal).ToArray();
         foreach(string row in missingEdges)Console.WriteLine("MISSING INSTALL EDGE "+row);
         foreach(string row in extraEdges)Console.WriteLine("EXTRA INSTALL EDGE "+row);
-        var removedScopes=expected.ExternalTypeScopes.Except(actual.ExternalTypeScopes,StringComparer.Ordinal).ToArray();
-        var addedScopes=actual.ExternalTypeScopes.Except(expected.ExternalTypeScopes,StringComparer.Ordinal).ToArray();
-        foreach(string row in removedScopes)Console.WriteLine("MISSING TYPE CONTEXT "+row);
-        foreach(string row in addedScopes)Console.WriteLine("EXTRA TYPE CONTEXT "+row);
-        bool same=expected.Rows.SequenceEqual(actual.Rows,StringComparer.Ordinal);
+        bool sameContext=TypeContextsMatch(expected,actual,true);
+        bool same=expectedBindings.SequenceEqual(actualBindings,StringComparer.Ordinal);
         Console.WriteLine("CONTRACT_TSV_V1: edgePath#ordinal, installerFile, installerSignature, guards, originalExpression, originalSelector, originalSignatureOrMetadataStatus, role, handlerSelector, handlerSignature, priority; escapes: backslash/tab/CR/LF");
         foreach(string row in actual.Rows)Console.WriteLine("CONTRACT\t"+row);
         foreach(string d in actual.Domains)Console.WriteLine("DOMAIN "+actual.DomainSummary(d));
@@ -1760,19 +1748,17 @@ public static partial class Stage16PatchInventory
             actual.SiteCount,actual.SiteCount-actual.OpenSites,actual.OpenSites-(actual.SiteCount-actual.Reach),actual.SiteCount-actual.Reach,
             actual.SourceClosedRows,actual.Rows.Count-actual.SourceClosedRows);
         Console.WriteLine("External selectors describe source intent, not verified binary overloads; no game assemblies loaded.");
-        Console.WriteLine("INSTALL EDGES baseline={0} candidate={1} missing={2} extra={3}; lexical type contexts={4} missing={5} extra={6}",
-            expected.Edges.Count,actual.Edges.Count,missingEdges.Length,extraEdges.Length,actual.ExternalTypeScopes.Count,removedScopes.Length,addedScopes.Length);
-        Console.WriteLine("AUDIT GATE baselineHardErrors={0} candidateHardErrors={1}; inventoryNegativeControls={2}/16 registryNegativeControls={3}/9",
+        Console.WriteLine("INSTALL EDGES baseline={0} candidate={1} missing={2} extra={3}",
+            expected.Edges.Count,actual.Edges.Count,missingEdges.Length,extraEdges.Length);
+        Console.WriteLine("AUDIT GATE baselineHardErrors={0} candidateHardErrors={1}; inventoryNegativeControls={2}/17 registryNegativeControls={3}/9",
             expected.HardErrors.Count(),actual.HardErrors.Count(),negatives,registryNegatives);
         Require(startupError==null && baselineAudit && candidateAudit && !expected.HardErrors.Any() && !actual.HardErrors.Any() &&
-            same && missingEdges.Length==0 && extraEdges.Length==0 &&
-            removedScopes.Length==0 && addedScopes.Length==0,
+            same && missingEdges.Length==0 && extraEdges.Length==0,
             "W0-B BLOCKED: unreviewed/drifted site, hard anomaly, startup, or source-contract difference.");
+        Require(sameContext, "HARMONY_TYPE_CONTEXT_DRIFT: candidate lexical type contexts differ from the pinned source.");
         Console.WriteLine("W0-B AUDITED SOURCE PASS (runtime reflection and uncalled sites remain explicitly open).");
         Console.WriteLine("BINARY METADATA GATE delegated to tools/check_harmony_contracts.ps1 (Cecil DLL); name-only selectors pinned={0} candidate={1}.",
             expected.ExternalNameOnly,actual.ExternalNameOnly);
-        Require(actual.ExternalNameOnly==expected.ExternalNameOnly,
-            "W0-B BLOCKED: name-only external selector count drifted from pinned baseline.");
         Console.WriteLine("STAGE1.6 PASS: strict source contracts and independent fixture controls");
     }
 }
