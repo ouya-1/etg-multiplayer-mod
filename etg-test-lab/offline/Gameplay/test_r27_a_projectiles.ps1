@@ -21,13 +21,15 @@ function Part([string]$source, [string]$start, [string]$end) {
 }
 # Native types are stubbed; the lifecycle service, private-record adapter, gun
 # description/resolution and wire map translation methods are production source.
-$life = Read-Source ProjectileReplicaLifecycle
+$beholster = Read-Source BeholsterCharge
 $shots = Read-Source PlayerShots
-$adapterDecl = (Part $life 'public partial class EtgMultiplayerPlugin' '        // Beholster projectile adapter.').TrimEnd()
-$adapter = Part $life '        // Beholster projectile adapter.' '        // End Beholster projectile adapter.'
+$adapterDecl = (Part $beholster 'public partial class EtgMultiplayerPlugin' '        // Beholster projectile adapter.').TrimEnd()
+$adapter = Part $beholster '        // Beholster projectile adapter.' '        // End Beholster projectile adapter.'
 $methods = Part $shots '        private static tk2dBaseSprite PlayerShotSprite(' '        private NetworkProjectile DescribePlayerShot('
-$mapping = Part (Read-Source WeaponDescriptorWire) '        private ushort ToWireGunId(' '        internal sealed class RemoteWeaponDescriptor'
-$projection = "using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer {`n$adapterDecl`n$adapter`n$methods`n$mapping`n} }`n"
+$mapping = Part (Read-Source PlayerMeshes) '        private ushort ToWireGunId(' '        internal sealed class RemoteWeaponDescriptor'
+$owner = Part (Read-Source ProjectileReplicaLifecycle) 'internal readonly BeholsterProjectileSources BeholsterSources' 'internal NetworkProjectile RentClientNetworkProjectile('
+$projection = @('using System; using System.Collections.Generic; using UnityEngine;','namespace EtgMultiplayer {',
+    "internal sealed class ProjectileReplicaLifecycle { $owner }",$adapterDecl,$adapter,$methods,$mapping,'} }') -join [Environment]::NewLine
 $probeDir = Join-Path ([IO.Path]::GetTempPath()) ('.r27-a-beholster-' + [guid]::NewGuid().ToString('N'))
 $probeCs = Join-Path $probeDir 'Adapter.cs'
 $probeExe = Join-Path $probeDir 'Beholster.exe'
@@ -54,33 +56,206 @@ if ($BeholsterOnly) { return }
 $p = Read-Source Projectiles
 $wire = Read-Source Protocol
 if (!$wire.Contains('public const byte Revision = 255;') -or
-    !$wire.Contains('public const int CompatibilityRevision = 403;')) { throw 'Unexpected protocol' }
+    !$wire.Contains('public const int CompatibilityRevision = 410;')) { throw 'Unexpected protocol' }
+# The capture owner index is now per-projectile-state, rather than a plug-in field.
+# Bind the declaration and all three capture/cleanup edges before projecting the wire constants.
+$stateOwner = Read-Source ProjectilesState
+$captureOwner = Read-Source ProjectileNativeCapture
+if ($stateOwner -cnotmatch 'internal readonly Dictionary<AIBulletBank, int> enemyScriptOwners\s*=\s*new Dictionary<AIBulletBank, int>\(\);' -or
+    $captureOwner -cnotmatch 'plugin\.projectilesState\.enemyScriptOwners\[bank\]\s*=\s*owner;' -or
+    $captureOwner -cnotmatch 'projectilesState\.enemyScriptOwners\.TryGetValue\(bank,\s*out owner\)' -or
+    $captureOwner -cnotmatch 'plugin\.projectilesState\.enemyScriptOwners\.Remove\(__instance\.BulletManager\)' -or
+    $p -cnotmatch 'projectilesState\.enemyScriptOwners\.Clear\(\);') { throw 'Enemy script owner capture/cleanup is not bound to the projectile state' }
+# The probe projects the real declarations into its isolated host. Keep named
+# AST owners so a moved field cannot capture an unrelated neighboring service.
+function TypeNode($source,$type) {
+    $nodes=@([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source).GetRoot().DescendantNodes() |
+        Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type })
+    if($nodes.Count -ne 1){throw "Expected one type $type"}
+    $nodes[0]
+}
+function Decl($type,[string]$name) {
+    $hits=@($type.Members|Where-Object {$_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name})
+    if($hits.Count -ne 1){throw "Expected one real $($type.Identifier.ValueText).$name"}
+    $hits[0].ToString()
+}
+function FlatState([string]$text) { $text.Replace('projectilesState.','').Replace('EtgMultiplayerPlugin.','') -creplace '^internal ', 'private ' }
+function Replica([string]$text) {
+    $text.Replace('Port port, ','').Replace('Port port','').Replace('(port, ','(').
+        Replace('port.State.','').Replace('Port.','').Replace('port.','').
+        Replace('ResolveBeholsterProjectilePrefab(state, owner)','ResolveBeholsterProjectilePrefab(state, (EnemyState)owner)')
+}
+function Birth([string]$text) {
+    $text.Replace('EtgMultiplayerProjectilesState projectilesState = host.State;','').
+        Replace('BirthHost host, ','').Replace('BirthHost.NowMs()','BirthGroupNowMs()').
+        Replace('BirthHost.Now','Time.unscaledTime').Replace('BirthHost.UnpausedDelta','(BraveTime.DeltaTime > 0f ? Time.unscaledDeltaTime : 0f)').
+        Replace('BirthHost.Frame','Time.frameCount').Replace('BirthHost.ExtrapolationLimit','RemoteProjectileExtrapolationLimit').
+        Replace('BirthHost.InitialVelocity','InitialRemoteProjectileVelocity').Replace('host.IgnoreCollisionLayers','AddTrackedCollisionLayerIgnoreOverride').
+        Replace('host.ApplyVisual','ApplyProjectileVisual').Replace('host.StartPresentation','StartPresentation').
+        Replace('host.RecordSpawn','RecordSpawn').Replace('host.QueueTier0','QueueTier0').
+        Replace('(projectilesState, ','(').Replace('(host, ','(').Replace('SpeculativeRigidbody rigidbody','Body rigidbody').
+        Replace('private static bool CommitPreparedGroupMember','private bool CommitPreparedGroupMember').
+        Replace('internal static void PrefetchTier0Reflection','private void PrefetchTier0Reflection').
+        Replace('projectilesState.','')
+}
+$null=Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
+$null=Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+$state=TypeNode $stateOwner EtgMultiplayerProjectilesState
+$hostType=TypeNode $p EtgMultiplayerPlugin
+$nativeType=TypeNode $captureOwner EtgMultiplayerPlugin
+$runtime=Read-Source ProjectileReplicaLifecycle
+$replicaType=TypeNode $runtime ProjectileReplicaLifecycle
+$birthType=TypeNode (Read-Source ProjectileBirthRuntime) ProjectileBirthGroupFlow
+$birthPort=TypeNode (Read-Source EnemyProjectileSpeed) ProjectileBirthHost
+$captureLedgerSource=Read-Source ProjectileCaptureLedgerCore
+$captureLedger=TypeNode $captureLedgerSource ProjectileCaptureLedgerCore
 $members = @(
-    Part $p 'private const byte MsgProjectileSnapshot =' 'private readonly Dictionary<AIBulletBank, int> enemyScriptOwners'
-    Part $p 'private const int TrapOwnerFamily =' '//'
-    Part $p 'private readonly Dictionary<uint, NetworkProjectile> hostProjectiles =' '// #70'
-    Part $p 'private readonly byte[] projectileRemovePacket =' 'private bool remoteProjectileTickActive;'
-    Part $p 'private readonly Dictionary<uint, NetworkProjectile> preparedProjectiles =' 'private readonly BirthGroupLedger birthGroupLedger'
-    Part $p 'private sealed class RemoteProjectileExplosion' 'private void InstallProjectileHooks('
-    Part $p 'private void RemoveHostProjectile(uint id)' 'internal const int HostProjectileDensityMidThreshold'
-    Part $p 'private bool BroadcastProjectilePacket(' 'private byte[] ProjectileChunkScratch('
-    (Part (Read-Source PacketValidation) 'private static bool IsCompleteProjectileRemoveRange(' ([string][char]10 + '        }')) + '}'
-    Part $p 'private static bool IsTrapOwner(' 'private static uint TrapBulletHash('
-    Part $p 'private readonly Dictionary<ProjectileResourceKey, Projectile> enemyBulletTemplates =' 'private long projectileCreationFailures;'
-    Part $p 'private string ResourceGuidFor(' '// The enemy prefab named by the guid'
-    Part $p 'private readonly Dictionary<ProjectileResourceKey, float> enemyBulletTemplateUse =' 'private static void ResetFloorProjectileList'
-    Part $p 'private bool ReplicaBorrowCurrent(' 'private bool CreateRemoteProjectile('
-    Part $p 'private static double BirthGroupNowMs()' 'private void BirthGroupTraceRecord('
-    Part $p 'private bool CommitPreparedGroupMember(' 'private void ApplyPreparedHide('
-    # First-visual tier marker only; unrelated animation and damage writes are not run.
-    (Part $p 'private void ApplyProjectileVisual(' 'if (!primed || state.appliedDamage') + '}'
+    foreach($name in 'MsgProjectileRemove','TrapOwnerFamily','EnemyBulletTemplateCapacity','OwnerResourceIndexCapacity','RemoteProjectileExtrapolationLimit',
+        'RemoteProjectileExplosion','RemoteProjectileCollision'){ (Decl $hostType $name) -creplace '^internal ', 'private ' }
+    foreach($name in 'hostProjectiles','hostProjectileIds','remoteProjectiles','remoteProjectileIds','pendingProjectiles',
+        'projectileRemovePacket','projectileImpactPacket','projectileExplosionPacket','scratchPlainRemoveIds','plainProjectileRemovePackets',
+        'removedProjectileIds','preparedProjectiles','preparedProjectileIds','preparedHideStates','captureLedger',
+        'enemyBulletTemplates','enemyBulletTemplateUse','enemyBulletTemplateEvictions','enemyBulletTemplateLiveRefs','enemyBulletTemplatePendingRefs',
+        'ownerResourceKeys','scratchResourceOwners','scratchReferencedResources','evictionKeys','evictionUse','evictionRefs','replicaMetrics',
+        'SampleOwnerIndex','SampleTemplates','ResetOwnerIndex','ProjectileReplicaMetricsCore'){
+        FlatState (Decl $state $name)
+    }
+    'sealed class ProjectileCaptureLedgerCore {'
+    foreach($name in 'plainRemoveFrame','NeedsRemoveFlush','QueuePlainRemove'){ Decl $captureLedger $name }
+    '}'
+    foreach($name in 'RemoveHostProjectile','UnlinkHostProjectile','ClearHostReflectionFlags','RemoveHostProjectilesBatched','FlushPlainProjectileRemoves','BankProjectileComponent'){
+        FlatState (Decl $nativeType $name)
+    }
+    FlatState (Decl $state 'bankProjectileComponents')
+    Decl (TypeNode (Read-Source PlayerProjectileTargets) EtgMultiplayerPlugin) BroadcastProjectilePacket
+    $gate=@([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Source PacketValidation)).GetRoot().DescendantNodes() |
+        Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'IsCompleteProjectileRemoveRange' })
+    if($gate.Count -ne 1){throw 'Missing real projectile remove range gate'}
+    $gate[0].ToString().Replace('Values.IsFinite(', 'IsFinite(')
+    Decl (TypeNode (Read-Source ProjectileTrapBridge) EtgMultiplayerPlugin) IsTrapOwner
+    foreach($name in 'ResourceGuidFor','ResolveResourceKey','ResolveProjectilePrefab','RememberBulletTemplate','RefreshResourceTelemetry','ReferencedResourceKeys','ReplicaBorrowCurrent'){
+        Replica ((Decl $replicaType $name) -creplace '^internal ', 'private ')
+    }
+    (Decl $birthPort 'NowMs').Replace('NowMs()', 'BirthGroupNowMs()')
+    foreach($name in 'StartPresentation','RecordSpawn','QueueTier0'){
+        ((Decl $birthPort $name) -creplace '^internal ', 'private ').Replace('owner.','')
+    }
+    foreach($name in 'CommitPreparedGroupMember','PrefetchTier0Reflection'){ Birth (Decl $birthType $name) }
+    ((Replica ((Part $runtime 'internal void ApplyProjectileVisual(' 'if (!primed || state.appliedDamage') + '}')) -creplace '^internal ', 'private ')
 ) -join [Environment]::NewLine
-$ordinary = Part $p '// #13: O(1) reflection projection' 'if (auditNoReplicaRigidbody)'
-$floor = @(
-    Part $p 'loopCache.Clear(); hostLoopAnimSuppressedResends = 0;' 'retiredHostProjectileStates.Clear();'
-    Part $p 'enemyBulletTemplates.Clear();' '// R5 (plan 8.2.1)'
-    Part $p 'ownerResourceKeys.Clear();' 'trapBulletTemplates.Clear();'
-) -join [Environment]::NewLine
+$ordinary = Replica (Part $runtime '// #13: O(1) reflection projection' 'if (Port.auditNoReplicaRigidbody)')
+$floor = FlatState (@(
+    Part $p 'loopCache.Clear(); hostLoopAnimSuppressedResends = 0;' 'projectilesState.retiredHostProjectileStates.Clear();'
+    Part $p 'projectilesState.enemyBulletTemplates.Clear();' '// R5 (plan 8.2.1)'
+    Part $p 'projectilesState.ownerResourceKeys.Clear();' 'projectilesState.trapBulletTemplates.Clear();'
+) -join [Environment]::NewLine)
+# Bind the actual Unity frame-entry method, not a same-named call elsewhere in Mod.
+function LateKey($node) { ($node.DescendantTokens() | ForEach-Object { $_.Text }) -join '' }
+function Assert-LateProjectileFlush([string]$source) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source, $null, '', $null, [Threading.CancellationToken]::None)
+    $owners = @($tree.GetRoot().Members | Where-Object { $_.Name.ToString() -ceq 'EtgMultiplayer' } |
+        ForEach-Object { $_.Members } | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
+        })
+    $methods = @($owners.Members | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'LateUpdate'
+    })
+    if ($methods.Count -ne 1 -or !$methods[0].Body -or $methods[0].ContainsDiagnostics -or $methods[0].ContainsDirectives -or
+        $methods[0].Modifiers.ToString() -cne 'private' -or $methods[0].ReturnType.ToString() -cne 'void' -or
+        $methods[0].ParameterList.Parameters.Count) { throw 'Expected one real EtgMultiplayerPlugin.LateUpdate()' }
+    $method = $methods[0]
+    $flushes = @($method.Body.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+        ($_.Expression.Identifier.ValueText -ceq 'FlushPlainProjectileRemoves' -or
+         $_.Expression.Name.Identifier.ValueText -ceq 'FlushPlainProjectileRemoves')
+    })
+    if ($flushes.Count -ne 1) { throw 'LateUpdate: expected one remove flush' }
+
+    $stages = @('TickLateGameplay();','DrawSmoothing.Tick();','FlushPlainProjectileRemoves();','FlushBirthGroupBatch(false);',
+        'FlushStateCoalescer();','if(steamSocketsTransport!=null)steamSocketsTransport.FlushFrame();')
+    $selected = @{}
+    $compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('LateFrameReachability').AddSyntaxTrees([Microsoft.CodeAnalysis.SyntaxTree[]] @($tree))
+    $model = $compilation.GetSemanticModel($tree)
+    $previous = -1
+    foreach ($stage in $stages) {
+        $matches = @($method.Body.Statements | Where-Object { (LateKey $_) -ceq $stage })
+        if ($matches.Count -ne 1) { throw "LateUpdate: missing or nested stage $stage" }
+        $statement = $matches[0]
+        $flow = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::AnalyzeControlFlow($model,$statement)
+        if (!$flow.Succeeded -or !$flow.StartPointIsReachable) { throw "LateUpdate: unreachable stage $stage" }
+        if ($statement.SpanStart -le $previous) { throw "LateUpdate: frame flush order changed at $stage" }
+        $selected[$stage] = $statement
+        $previous = $statement.SpanStart
+    }
+    # Reachability alone accepts "if (ready) return;" before an otherwise live
+    # flush. Treat that CFG block as a cut: any normal exit reachable without
+    # visiting it means at least one frame can quietly retain remove packets.
+    $flushStatement = $selected[$stages[2]]
+    $cfg = [Microsoft.CodeAnalysis.FlowAnalysis.ControlFlowGraph]::Create($method,$model,[Threading.CancellationToken]::None)
+    $flushBlocks = @($cfg.Blocks | Where-Object {
+        $_.IsReachable -and @($_.Operations | Where-Object { $_.Syntax.Span.Equals($flushStatement.Span) }).Count -eq 1
+    })
+    if ($flushBlocks.Count -ne 1) { throw 'LateUpdate: expected one executable remove-flush block' }
+    $todo = [Collections.Generic.Queue[int]]::new()
+    $seen = [Collections.Generic.HashSet[int]]::new()
+    $todo.Enqueue($cfg.Blocks[0].Ordinal)
+    while ($todo.Count -gt 0) {
+        $ordinal = $todo.Dequeue()
+        if ($ordinal -eq $flushBlocks[0].Ordinal -or !$seen.Add($ordinal)) { continue }
+        $block = $cfg.Blocks[$ordinal]
+        if ($block.Kind -eq 'Exit') { throw 'LateUpdate: normal exit bypasses remove flush' }
+        # Roslyn provides no ordinary predecessor edge for some exception
+        # handlers. A new protected region before the cut needs its own proof.
+        for ($region=$block.EnclosingRegion; $region; $region=$region.EnclosingRegion) {
+            if ($region.Kind -in 'Try','Catch','Filter','Finally') { throw 'LateUpdate: unreviewed protected flow before remove flush' }
+        }
+        $edges = @($block.FallThroughSuccessor,$block.ConditionalSuccessor)
+        $value = $block.BranchValue
+        if ($null -ne $value -and $value.ConstantValue.HasValue -and $value.ConstantValue.Value -is [bool]) {
+            if ($block.ConditionKind -eq 'WhenTrue') { $edges = @($edges[[int]$value.ConstantValue.Value]) }
+            if ($block.ConditionKind -eq 'WhenFalse') { $edges = @($edges[[int](!$value.ConstantValue.Value)]) }
+        }
+        foreach ($edge in $edges) {
+            if ($null -eq $edge -or $null -eq $edge.Destination -or !$edge.Destination.IsReachable) { continue }
+            if ($edge.FinallyRegions.Length -gt 0) { throw 'LateUpdate: unreviewed finally edge before remove flush' }
+            if ($edge.Semantics -in 'Regular','Return') { $todo.Enqueue($edge.Destination.Ordinal) }
+        }
+    }
+
+    $gameplay = @($method.Parent.Members | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TickLateGameplay' -and $_.Body
+    })
+    if ($gameplay.Count -ne 1) { throw 'Expected one TickLateGameplay in the frame owner' }
+    [pscustomobject]@{ Method=$method; Remove=$selected[$stages[2]]; Birth=$selected[$stages[3]]; Gameplay=$gameplay[0] }
+}
+$mod = Read-Source Mod
+$frame = Assert-LateProjectileFlush $mod
+$remove = $frame.Remove
+$birth = $frame.Birth
+$deleted = $mod.Remove($remove.SpanStart,$remove.Span.Length)
+$moveAt = $frame.Gameplay.Body.OpenBraceToken.Span.End
+if ($moveAt -le $remove.Span.End) { throw 'Unable to relocate remove flush for negative control' }
+$moved = $deleted.Insert($moveAt - $remove.Span.Length, [Environment]::NewLine + $remove.ToString() + [Environment]::NewLine)
+$swapped = $mod.Remove($birth.SpanStart,$birth.Span.Length).Insert($birth.SpanStart,$remove.ToString()).
+    Remove($remove.SpanStart,$remove.Span.Length).Insert($remove.SpanStart,$birth.ToString())
+$variants = @(
+    @('deleted', $deleted, 'expected one remove flush'),
+    @('moved to TickLateGameplay', $moved, 'expected one remove flush'),
+    @('swapped with birth', $swapped, 'frame flush order changed'),
+    @('unreachable', $mod.Insert($remove.SpanStart,'return; '), 'unreachable stage FlushPlainProjectileRemoves'),
+    @('conditional early return', $mod.Insert($remove.SpanStart,'if (profileEnabled) return; '), 'normal exit bypasses remove flush')
+)
+foreach ($variant in $variants) {
+    if ($variant[1] -ceq $mod) { throw "Ineffective LateUpdate variant: $($variant[0])" }
+    try { $null = Assert-LateProjectileFlush $variant[1] }
+    catch {
+        if (!$_.Exception.Message.Contains($variant[2])) { throw }
+        continue
+    }
+    throw "LateUpdate variant escaped: $($variant[0])"
+}
+Write-Output "R27A_LATEUPDATE mutationsRejected=$($variants.Count)"
+$lateUpdate = $frame.Method.ToString()
 $fixture = @"
 using System;
 using System.Collections.Generic;
@@ -139,6 +314,38 @@ class Probe {
     long hostLoopAnimSuppressedResends;
     void FloorReset() { $floor }
 
+    // The whole real frame-entry body runs. Only the unrelated gameplay, profiling,
+    // presentation and transport boundaries below are inert or record their call phase.
+    $lateUpdate
+    bool profileEnabled, auditFrame;
+    System.Diagnostics.Stopwatch profileClock;
+    OfflineSteamFrame steamSocketsTransport;
+    int latePhase;
+    static int frameChecks;
+    static void CheckFrame(bool ok,string label) {
+        frameChecks++;
+        if(!ok) throw new Exception(label);
+    }
+    void TickLateGameplay(){
+        if(auditFrame) { CheckFrame(latePhase==0 && sent==0,"no remove before late gameplay"); latePhase=1; }
+    }
+    void AllocLateProbe(){}
+    static class DrawSmoothing { internal static void Tick(){} }
+    void FlushBirthGroupBatch(bool force){
+        if(auditFrame) { CheckFrame(!force && latePhase==1 && sent==1,"send before birth flush"); latePhase=2; }
+    }
+    void FlushStateCoalescer(){
+        if(auditFrame) { CheckFrame(latePhase==2,"state flush after birth"); latePhase=3; }
+    }
+    void ProfileLateUpdate(long start){}
+    sealed class OfflineSteamFrame {
+        readonly Probe owner;
+        internal OfflineSteamFrame(Probe owner){this.owner=owner;}
+        internal void FlushFrame(){
+            if(owner.auditFrame) { CheckFrame(owner.latePhase==3,"transport flush after state"); owner.latePhase=4; }
+        }
+    }
+
     // Capture at the synchronous world-send boundary. Exercise the real 0x31 shape gate.
     int sent, plainCount, specialCount, returned, retired;
     bool rebind,nestSend;
@@ -155,6 +362,7 @@ class Probe {
     void ForgetMeduziProjectileVisual(uint id){}
     void ReturnHostNetworkProjectile(NetworkProjectile s){returned++;}
     bool BroadcastWorldPacket(byte[] packet) {
+        if(auditFrame) CheckFrame(latePhase==1 && sent==0,"one remove in frame-end send phase");
         Check(BitConverter.ToUInt32(packet,0)==Magic && packet[4]==0x31 && packet[5]==0 &&
             IsCompleteProjectileRemoveRange(packet,0,packet.Length),"remove shape");
         sent++;
@@ -193,7 +401,7 @@ class Probe {
     void Batch(int count) {
         Bind(count);
         ids.Add(1); ids.Add(999);
-        RemoveHostProjectilesBatched(ids);
+        RemoveHostProjectilesBatched(ids); LateUpdate();
         Check(sent==(count+63)/64 && plainCount==count && retired==count && returned==count &&
             hostProjectiles.Count==0 && hostProjectileIds.Count==0,"dedup/split");
     }
@@ -211,16 +419,31 @@ class Probe {
             ids.Insert(2,id);
             hostProjectiles.Add(id,s); hostProjectileIds.Add(s.projectile,id);
         }
-        RemoveHostProjectilesBatched(ids);
+        RemoveHostProjectilesBatched(ids); LateUpdate();
         Check(plainCount==65 && specialCount==2 && sent==4 && returned==67 && retired==67,"terminal separation");
     }
     void NestedSend(){
-        Bind(2); nestSend=true; RemoveHostProjectilesBatched(ids);
+        Bind(2); nestSend=true; RemoveHostProjectilesBatched(ids); LateUpdate();
         Check(plainCount==4 && sent==2,"nested count");
     }
     void Rebind() {
         Bind(1); rebind=true;
+        int frame=Time.frameCount;
         RemoveHostProjectilesBatched(ids);
+        CheckFrame(sent==0 && scratchPlainRemoveIds.Count==1 && returned==1,"sub-capacity remove remains queued");
+        auditFrame=true;
+        steamSocketsTransport=new OfflineSteamFrame(this);
+        LateUpdate();
+        CheckFrame(latePhase==4 && Time.frameCount==frame && sent==1 && plainCount==1 &&
+            scratchPlainRemoveIds.Count==0,"sub-capacity remove sent in the same LateUpdate");
+        auditFrame=false;
+        try {
+            ++Time.frameCount;
+            LateUpdate();
+            CheckFrame(Time.frameCount==frame+1 && sent==1 && plainCount==1 &&
+                scratchPlainRemoveIds.Count==0 && captureLedger.NeedsRemoveFlush(Time.frameCount),
+                "empty next frame must not resend the retired ID");
+        } finally { Time.frameCount=frame; }
         Projectile p=host[0].projectile;
         Check(hostProjectileIds.ContainsKey(p) && hostProjectileIds[p]==900 && p.IsReflectedBySword &&
             p.LastReflectedSlashId==900 && hostProjectiles.Count==1,"replacement bind erased");
@@ -246,6 +469,9 @@ class Probe {
     readonly Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
     readonly Dictionary<int,string> dead=new Dictionary<int,string>();
     int trapBulletIndexMisses,notes;
+    bool TryEnemy(int id,out object state) {EnemyState value;bool found=enemyStates.TryGetValue(id,out value);state=value;return found;}
+    string EnemyGuid(object state){return ((EnemyState)state).guid;}
+    AIActor EnemyActor(object state){return ((EnemyState)state).actor;}
     string DeadEnemyGuid(int id){string guid; return dead.TryGetValue(id,out guid)?guid:null;}
     void NoteRemoteProjectile(NetworkProjectile s,Projectile p){notes++;}
     Projectile ResolveBeholsterProjectilePrefab(NetworkProjectile s,EnemyState owner){
@@ -430,7 +656,8 @@ class Probe {
         long leaseBytes=failures==0 ? Measure(new Probe().LeaseStep) : -1;
         long allocated=hostBytes+cacheBytes+Math.Max(0L,leaseBytes);
         if(allocated!=0) failures++;
-        Console.WriteLine("R27A checks={0} failures={1} iterations={2} batchBytes={3} cacheBytes={4} leaseHookBytes={5} allocatedBytes={6} wire=255 compat=403 native=false",
+        Console.WriteLine("R27A_FRAME_END checks={0}",frameChecks);
+        Console.WriteLine("R27A checks={0} failures={1} iterations={2} batchBytes={3} cacheBytes={4} leaseHookBytes={5} allocatedBytes={6} wire=255 compat=410 native=false",
             checks,failures,Iterations,hostBytes,cacheBytes,leaseBytes,allocated);
         return failures==0 ? 0 : 1;
     }

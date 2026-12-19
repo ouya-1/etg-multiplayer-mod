@@ -1046,12 +1046,20 @@
     },
     {
       "path": "offline/Diagnostics/test_four_player_verdict.ps1",
-      "capabilities": ["offline", "source", "scratch"],
+      "capabilities": [
+        "offline",
+        "source",
+        "scratch"
+      ],
       "review": "Synthetic per-role logs exercise the report and verdict script only, including failure ordering."
     },
     {
       "path": "offline/Diagnostics/test_shots_class_gate.ps1",
-      "capabilities": ["offline", "source", "scratch"],
+      "capabilities": [
+        "offline",
+        "source",
+        "scratch"
+      ],
       "review": "Projects the shots classification block from the probe, with synthetic evidence and a local lifetime stand-in."
     },
     {
@@ -5125,22 +5133,42 @@
     },
     {
       "path": "offline/Networking/contracts/test_packet_player.ps1",
-      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
       "review": "B02 player Whole/Slice/Shape parity against the local Git baseline, including invalid ranges."
     },
     {
       "path": "offline/Networking/contracts/test_packet_combat.ps1",
-      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
       "review": "B03 combat ownership, payload and envelope differential with an in-memory packet corpus."
     },
     {
       "path": "offline/Networking/contracts/test_packet_actors.ps1",
-      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
       "review": "B04 actor opcode ownership and runtime validation of nine packet kinds, no transport."
     },
     {
       "path": "offline/Networking/contracts/test_packet_economy.ps1",
-      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
       "review": "B06 economy Whole/Slice/Shape differential and non-owner cases with local compiler only."
     },
     {
@@ -6041,6 +6069,36 @@
         "scratch"
       ],
       "review": "Checks #2404 EnvironmentReplayQueueCore column regressions, Broken->Cracked seal retention, velocity/NaN bounds, and instance isolation in private TEMP (35 checks)."
+    },
+    {
+      "path": "offline/Diagnostics/test_r33_b_challengefriendlyf.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks PlayerShotLease/Production, Replica/SupersedesPrediction, TrapBridge, Transport consume loop, Friendly 10 cases, Reflection 21 checks, and 2x8192 zero-allocation paths in private scratch (wire=255, compat=410)."
+    },
+    {
+      "path": "offline/Networking/test_r13_contracts.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks R13 contracts across 91 managed assertions and 24 static transport/roster negatives including DatagramReceiveFlow.SteamInboundStillAuthorized denial return (promoted from contracts-pending; revision-inputs retained)."
+    },
+    {
+      "path": "offline/Gameplay/test_r27_a_projectiles.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks Beholster (61), Mod.LateUpdate CFG flush dominance across normal exits, 5 negative mutations including conditional early return, real Time.frameCount++ next-frame non-resend (8), 411,582 main checks, and 3x6000 zero-allocation warm rounds (wire=255, compat=410)."
     }
   ]
 }

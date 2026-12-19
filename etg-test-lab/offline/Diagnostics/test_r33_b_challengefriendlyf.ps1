@@ -25,7 +25,7 @@ function Source($name) {
         $file = [IO.Path]::GetRelativePath($root,(UnitPath $name)).Replace("\","/")
         if ($Baseline -and $name -in 'ChallengeFriendlyFire','ProjectileReflectionReplicas') {
             $env:GIT_NO_LAZY_FETCH = '1'
-            $before = git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv "HEAD:$file"
+            $before = git --no-pager --no-optional-locks --no-lazy-fetch -c protocol.allow=never -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv "HEAD:$file"
             if ($LASTEXITCODE) { throw "HEAD: $file" }
             $cache[$name] = $before -join [char]10
         } else { $cache[$name] = Read $file }
@@ -82,7 +82,7 @@ function Friendly {
     # Real shot receiver/lease, timeout, pool, Arm, contact and claim paths.
     $head = (Part $stub 'using System;' 'internal static class CompatShotShell') +
         (Part $stub 'public enum ChannelId' 'private static bool ProjectileMatches(')
-    $head = $head.Replace('private sealed class Peer','internal sealed class Peer')
+    $head = $head.Replace('private sealed class Peer','internal sealed class Peer').Replace('private sealed class NetworkProjectile','internal sealed class NetworkProjectile')
     $head = $head -replace '(?m)^ +private void (ChallengeFriendlyFireVisualEnded|TickChallengeFriendlyFire|ClearChallengeFriendlyFire)\(.*$',''
     $head = $head.Replace('public class Collection {','public class Collection { public int GetInstanceID() { return GetHashCode(); }')
     $head = $head.Replace('public struct Vector2' + [char]10 + '    {',@'
@@ -148,6 +148,22 @@ public class Projectile : Component
         Part $stub 'private static tk2dSprite CreateRocketSprite(' 'private SendResult TrySendTo('
         Part $stub 'private void LogBoth(' 'private static EtgMultiplayerPlugin SeparateClient('
         (Part (Source ModSendCoalesce) 'internal readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery' ';') + ';'
+        # Current receive/production declarations live on their separate plugin hosts.
+        Pick BigShotgun @('PlayerShotLeasePort','ShotLeasePort','PlayerShotHeaderSize','PlayerShotSourceOffset',
+            'PlayerShotOwnerLease','playerShotOwners','playerShotLifetime','playerShotSourceClock','localPlayerShotOwner','PlayerShotSourceClockCore',
+            'IsCompletePlayerShotPacket','PlayerShotPeer','PlayerShotOwnerContextCurrent','PlayerShotOwnerCurrent','TryPlayerShotOwner',
+            'RetirePlayerShotOwner','WritePlayerShotHeader','BuildPlayerShotEndsPacket','PlayerShotRenderCurrent',
+            'PrepareLocalPlayerShotOwner','SourceMillisNow','BuildPlayerShotHeader','SourceClockTraceCapacity',
+            'sourceClockDiagnostics','SourceClockTraceRecord','SourceClockCountMode','DestroyPlayerShotVisual')
+        $productionHost = @((Unit Weapons).Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+        if ($productionHost.Count -ne 1) { throw 'Expected actual player-shot production host' }
+        $begin = @($productionHost[0].Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'PlayerShotProductionCapacity' })
+        $finish = @($productionHost[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'TickPlayerShotProduction' })
+        if ($begin.Count -ne 1 -or $finish.Count -ne 1 -or $begin[0].SpanStart -ge $finish[0].SpanStart) {
+            throw 'Missing actual production adapter range'
+        }
+        $productionHost[0].Members | Where-Object { $_.SpanStart -ge $begin[0].SpanStart -and $_.Span.End -le $finish[0].Span.End } |
+            ForEach-Object { $_.ToString() }
         Part $shots 'private const byte MsgPlayerShots' 'private void InstallPlayerShotHooks('
         Part $shots 'private static ulong PlayerShotKey(' 'private struct RemoteCasingTrigger'
         $shots.Substring($shots.IndexOf('private void RelayPlayerShotPacket('))
@@ -383,7 +399,23 @@ function Reflection {
             $_.Declaration.Variables.Identifier.ValueText -ccontains 'nativeReflectionCaller'
     })
     if ($callerMembers.Count -ne 4) { throw 'Missing reflection caller replay projection' }
-    $head = $head.Replace('class ReflectionTransportPeer {','class ReflectionTransportPeer { public Queue<ProjectileReflectionLease> grantRetries=new Queue<ProjectileReflectionLease>();')
+    $peerProjection = @'
+internal sealed class ReflectionTransportPeer : ReflectionTransportFlow.PeerState {
+    internal ReflectionTransportFlow.ScopeState scope;
+    internal override ReflectionTransportFlow.ScopeState Scope { get { return scope; } }
+    internal override void ClearLeaseQueries() { leaseQueries.Clear(); }
+    internal ReflectionTransportPeer(){handle=1;ready=true;}
+'@
+    $head = $head.Replace('class ReflectionTransportPeer {',$peerProjection)
+    $head = $head -replace '(?m)^ +public (?:int handle=1, leaseQueryCursor;|bool ready=true;|ulong nextLeaseQuery;|float lastLeaseQuery=float.NaN;|ProjectileReflectionMessageDelivery delivery;)\n',''
+    $head = $head -replace '(?m)^ +public Dictionary<uint,ProjectileReflectionReplicaState> pendingReflections =\n +new Dictionary<uint,ProjectileReflectionReplicaState>\(\);\n',''
+    $head = $head.Replace('public partial class EtgMultiplayerPlugin {','public partial class EtgMultiplayerPlugin : ReflectionTransportFlow.IPort<EtgMultiplayerPlugin.ReflectionTransportPeer> {')
+    $transport = @((Unit ProjectileReflectionTransport).Members | Where-Object { $_.Identifier.ValueText -ceq 'ReflectionTransportFlow' })
+    if ($transport.Count -ne 1) { throw 'Expected the actual reflection transport flow' }
+    $dispatchLoop = @(($transport[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'Tick' }).DescendantNodes() |
+        Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.WhileStatementSyntax] -and $_.Condition.ToString().Contains('Peek(port, peer.handle, out inbound)') })
+    if ($dispatchLoop.Count -ne 1) { throw 'Expected the actual reflection dispatch loop' }
+
     $head = $head.Replace('public void UpdateCollisionMask(){}','public bool IsReflectedBySword; public void UpdateCollisionMask(){}')
     $head = $head.Replace('public bool enabled=true;', 'public bool enabled=true; public void Reinitialize(){}')
     $head = $head.Replace('public static float unscaledTime;', 'public static float unscaledTime,unscaledDeltaTime=0.016f;')
@@ -411,15 +443,34 @@ function Reflection {
     $engine = $engine.Replace('public bool IsDead;', 'public bool IsDead,IsVulnerable=true; public int calls; public void TriggerInvulnerabilityPeriod(float dt){calls++;}')
     $motion = (Unit ProjectileMotion).Members | Where-Object { $_.Identifier.ValueText -ceq 'ProjectileMotionHistory' }
     # The full new-lease codec creates DTOs. Also isolate the exact changed decision for warm GC.
-    $apply = (Unit ProjectileReflectionReplicas).Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'ApplyProjectileReflectionSnapshot' }
-    $gate = @($apply.Body.Statements | Where-Object { $_.ToString().Contains('"snapshot-superseded"') })
-    if ($gate.Count -ne 1) { throw 'Missing snapshot decision' }
+    $flow = @((Unit ProjectileReflectionReplicas).Members | Where-Object { $_.Identifier.ValueText -ceq 'ProjectileReflectionReplicaFlow' })
+    $apply = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration((Pick ProjectileReflectionCallers ApplyProjectileReflectionSnapshot))
+    $adapter = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration((Pick ProjectileReflectionCallers ReflectionReplicaAdapter))
+    $adopt = @($adapter.Members | Where-Object { $_.Identifier.ValueText -ceq 'Adopt' })
+    if ($flow.Count -ne 1 -or $adapter.Identifier.ValueText -cne 'ReflectionReplicaAdapter' -or $adopt.Count -ne 1 -or
+        !$apply.Body.ToString().Contains('ProjectileReflectionReplicaFlow.Apply(new ReflectionReplicaAdapter(this)')) {
+        throw 'Expected the actual reflection replica flow and its plugin adapter'
+    }
+    $gate = @($adopt[0].Body.Statements | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+        $_.Condition.ToString() -ceq 'ProjectileReflectionReplicaFlow.SupersedesPrediction(this, state, snapshot)' -and
+        $_.Statement.ToString().Contains('owner.AbortClientReflectionPrediction(state, "snapshot-superseded");') -and
+        $_.Statement.ToString().Contains('owner.TriggerClientReflectionRejectGrace();')
+    })
+    if ($gate.Count -ne 1) { throw 'Missing exact real snapshot decision' }
+    $hotDecision = 'internal void Decision(NetworkProjectile state, ProjectileReflectionReplicaState snapshot) {' + $gate[0].ToString() + '}'
     $code = @(
-        'using PeerHandle = System.Int32;'
+        'using PeerHandle = System.Int32; using NetworkProjectile = EtgMultiplayer.EtgMultiplayerPlugin.NetworkProjectile; using ReflectionTransportPeer = EtgMultiplayer.EtgMultiplayerPlugin.ReflectionTransportPeer; using PendingReflectionLeaseQuery = EtgMultiplayer.EtgMultiplayerPlugin.PendingReflectionLeaseQuery;'
         $head.Replace('/*MOTION*/',$motion.ToString())
         $callerClass.ToString()
         Pick ProjectileReflectionCallers @('NativeReflectionCallerScope','NativeReflectionDeferredCall',
-            'reflectionCallerStack','nativeReflectionCaller','NativeReflectionCallerCurrent')
+            'reflectionCallerStack','nativeReflectionCaller','NativeReflectionCallerCurrent',
+            'reflectionSnapshotsApplied','reflectionReplicaComponentsRestored','ProjectileReflectionReplicasState','projectileReflectionReplicasState',
+            'reflectionPublications','reflectionSnapshotSources','NoteReflectionSnapshot','RetireReflectionSnapshot',
+            'PublishProjectileReflectionSnapshots','ApplyPendingProjectileReflectionSnapshots','HandleProjectileReflectionSnapshot',
+            'ApplyProjectileReflectionComponents','LeaseSnapshotChanged','LeaseReplicaMaterialized')
+        $apply.ToString()
+        $adapter.ToString().Insert($adapter.CloseBraceToken.SpanStart-$adapter.SpanStart,$hotDecision)
         Pick ProjectileReflectionNative @('NativeReflectionInvocation','NativeReflectionMetrics','nativeReflectionMetrics','NativeReflectionSnapshot','NativeReflectionCall','NativeReflectionQuarantine',
             'HostProjectileReflection','AdoptedReflectionResult','HostReflectionCurrent','HostReflectionObjectCurrent',
             'EnsureHostProjectileReflection','RetireHostProjectileReflection','ClearHostProjectileReflections',
@@ -442,19 +493,67 @@ function Reflection {
             'HandleInboundProjectileReflectionClient','HandleInboundProjectileReflectionAuthority','HandleProjectileReflectionReleased',
             'BeginClientReflectionConvergence','TriggerClientReflectionRejectGrace')
         Pick Projectiles @('RemoteProjectileCollision','RemoteProjectileExplosion','ClientReflectionPredictionPhase','ClientReflectionPredictionState','NetworkProjectile',
-            'IsProjectileSampleNewer','ApplyProjectilePlayerCollision','RemoteProjectileExpirySeconds')
-        Pick ProjectileReflectionTransport @('ReleaseLeaseChannel','ReflectionTransportDue','ReflectionTransportInbound',
-            'ReflectionTransportTickBudget','PeekProjectileReflectionMessage','ConsumeProjectileReflectionMessage',
+            'RemoteProjectileExpirySeconds')
+        (Pick BeholsterCharge NetworkProjectile).Replace('UnityEngine.Vector2','Vector2')
+        Pick PlayerProjectileTargets IsProjectileSampleNewer
+        $visualOwner = @((Unit ProjectileReplicaLifecycle).Members | Where-Object { $_.Identifier.ValueText -ceq 'ProjectileReplicaLifecycle' })
+        if ($visualOwner.Count -ne 1) { throw 'Expected the real projectile visual owner' }
+        $collision = @($visualOwner[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'ApplyProjectilePlayerCollision' })
+        if ($collision.Count -ne 1) { throw 'Expected the real projectile collision projection' }
+        $collision[0].ToString().Replace('Port port, ','').Replace('port.','')
+        Pick PlayerChainLightningDamage @('ReflectionTransportDue','ReflectionTransportTickBudget','reflectionTransportClock',
             'ArbitrateProjectileReflectionRequest','QueueProjectileReflectionMessage')
-        Part (Source ProjectileReplicaLifecycle) 'private void ApplyProjectileVisual(' 'ApplyMeduziProjectileVisual(state.id, projectile);'
+        Pick ProjectileTrapBridge @('PendingReflectionLeaseQuery','reflectionLeaseQueries','reflectionLeasePrefetch',
+            'tier0LeaseFlush','TierZeroProjectileLeaseFlushCore','ReflectionLeases','LeaseDiscoveryClient','LeaseDiscoveryLifetime',
+            'LeaseRemoteProjectiles','TryGetLeaseProjectileId','LeasePeerCurrent','IsManualLeasePeer','LeaseQueriesFor',
+            'ReadLeaseObjectIdentity','ReadHostProjectileReflectionLease','ReleaseLeaseChannel','ReleaseLeaseLifetime',
+            'MarkLeaseTopologyDirty','CaptureLeaseBirth','InvalidateLeaseBirth','LeaseReplicaMaterialized','LeaseSnapshotChanged',
+            'ReflectionLeaseObjectCurrent','TryGetProjectileReflectionLease','HandleProjectileReflectionLeaseLookup')
+        Pick PlayerChainLightningDamage ReleaseLeaseChannel
+@'
+    ReflectionTransportFlow.ScopeState fixtureReflectionScope=new ReflectionTransportFlow.ScopeState();
+    Dictionary<int,ReflectionTransportPeer> ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Peers { get { return reflectionTransportPeers; } }
+    ReflectionTransportFlow.ScopeState ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Scope { get { return fixtureReflectionScope; } set { fixtureReflectionScope=value; } }
+    ulong ReflectionTransportFlow.IPort<ReflectionTransportPeer>.NextClient { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+    ulong ReflectionTransportFlow.IPort<ReflectionTransportPeer>.NextHost { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+    bool ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Client { get { return IsClient; } }
+    int ReflectionTransportFlow.IPort<ReflectionTransportPeer>.ManualPeer { get { return manualPeer; } }
+    uint ReflectionTransportFlow.IPort<ReflectionTransportPeer>.EnvelopeBinding { get { return LocalOriginBinding(); } }
+    float ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Now { get { return Time.unscaledTime; } }
+    int ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Frame { get { throw new NotSupportedException(); } }
+    bool ReflectionTransportFlow.IPort<ReflectionTransportPeer>.ScopeCurrent(ReflectionTransportFlow.ScopeState scope) {
+        return scope!=null && ReferenceEquals(scope,fixtureReflectionScope);
+    }
+    ReflectionTransportFlow.ScopeState ReflectionTransportFlow.IPort<ReflectionTransportPeer>.CaptureScope() { throw new NotSupportedException(); }
+    bool ReflectionTransportFlow.IPort<ReflectionTransportPeer>.IdentityCurrent(ReflectionTransportPeer peer) {
+        ReflectionTransportPeer current;
+        return reflectionTransportPeers.TryGetValue(peer.handle,out current) && ReferenceEquals(current,peer)
+            && peer.delivery!=null && peer.delivery.Route.WireSession==wireSessionId && peer.delivery.Route.Floor==myFloor;
+    }
+    ReflectionTransportPeer ReflectionTransportFlow.IPort<ReflectionTransportPeer>.CapturePeer(int handle) { throw new NotSupportedException(); }
+    bool ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Send(ReflectionTransportPeer peer,byte[] packet){ throw new NotSupportedException(); }
+    void ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Release(ReflectionTransportPeer peer,ProjectileReflectionMessageDelivery channel){ ReleaseLeaseChannel(peer,channel); }
+    void ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Retired(){throw new NotSupportedException();}
+    void ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Rejected(){throw new NotSupportedException();}
+    bool ReflectionTransportFlow.IPort<ReflectionTransportPeer>.HasConsumer { get { return true; } }
+    void ReflectionTransportFlow.IPort<ReflectionTransportPeer>.ApplyPending(ReflectionTransportPeer peer){ApplyPendingProjectileReflectionSnapshots(peer);}
+    bool ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Dispatch(ReflectionTransportPeer peer,ProjectileReflectionMessage m){
+        return m.Kind==ProjectileReflectionMessageKind.Snapshot
+            ? HandleProjectileReflectionSnapshot(peer,m.Snapshot) : HandleInboundProjectileReflection(peer,m);
+    }
+    void ReflectionTransportFlow.IPort<ReflectionTransportPeer>.RetryAndPublish(ReflectionTransportPeer peer,float now,ProjectileReflectionMessageDelivery channel){throw new NotSupportedException();}
+'@
+        (Part (Source ProjectileReplicaLifecycle) 'internal void ApplyProjectileVisual(' 'port.ApplyMeduziProjectileVisual(state.id, projectile);').
+            Replace('internal void ApplyProjectileVisual(Port port,','private void ApplyProjectileVisual(').
+            Replace('ApplyProjectilePlayerCollision(port, ','ApplyProjectilePlayerCollision(').Replace('port.','')
         '}'
         $engine
-        Part (Source ProjectileReflectionTransport) 'ReflectionTransportInbound inbound;' 'now = Time.unscaledTime;'
+        'var port = (ReflectionTransportFlow.IPort<ReflectionTransportPeer>)this; ReflectionTransportFlow.Inbound<ReflectionTransportPeer> inbound;'
+        $dispatchLoop[0].ToString().Replace('Peek(port', 'ReflectionTransportFlow.Peek(port').
+            Replace('Consume(port','ReflectionTransportFlow.Consume(port').Replace('grantDispatch','reflectionTransportGrantDispatch')
         'return budget.consumed; }'
         Part $r28 '    static int checks,failures;' '    void Run(){'
-        'void Decision(NetworkProjectile state,ProjectileReflectionReplicaState snapshot){'
-        $gate[0].ToString()
-        '}'
+        'void Decision(NetworkProjectile state,ProjectileReflectionReplicaState snapshot){new ReflectionReplicaAdapter(this).Decision(state,snapshot);}'
 @'
     void Warm(NetworkProjectile state,ReflectionTransportPeer peer) {
         var snapshot=state.reflection;
@@ -495,7 +594,9 @@ function Reflection {
             "no matching pending +1 abort");
     }
 '@
-        Part $r28 '    void Run(){' '        var gone=Create(8);'
+        (Part $r28 '    void Run(){' '        var gone=Create(8);').Replace(
+            'var cp=c.reflectionTransportPeers[1]=new ReflectionTransportPeer { delivery=new ProjectileReflectionMessageDelivery(route.Reverse()) };',
+            'var cp=c.reflectionTransportPeers[1]=new ReflectionTransportPeer { delivery=new ProjectileReflectionMessageDelivery(route.Reverse()) }; hp.scope=fixtureReflectionScope; cp.scope=c.fixtureReflectionScope;')
 @'
         var e=Create(9);
         var s=c.Ask(e);
@@ -549,6 +650,19 @@ function Reflection {
     }
 } }
 '@
+        $router = @((Unit ProjectileSnapshotRoute).Members | Where-Object { $_.Identifier.ValueText -ceq 'ProjectileSnapshotRouter' })
+        $newer = @($router.Members | Where-Object { $_.Identifier.ValueText -ceq 'IsNewer' })
+        if ($router.Count -ne 1 -or $newer.Count -ne 1) { throw 'Expected exact projectile sequence order owner' }
+        'namespace EtgMultiplayer { internal static class ProjectileSnapshotRouter {'
+        $newer[0].ToString()
+        '} internal static class ReflectionTransportFlow {'
+        $transportNames = @('ScopeState','TickBudget','IPort','PeerState','Inbound','Current','Due','Queue','Peek','Consume','Arbitrate')
+        foreach ($name in $transportNames) {
+            $part = @($transport[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name })
+            if ($part.Count -ne 1) { throw "Expected real ReflectionTransportFlow.$name" }
+            $part[0].ToString()
+        }
+        '} }'
         foreach ($u in 'Protocol','ReliableStream','ProjectileReflectionHandoff','ProjectileReflectionDelivery',
             'ProjectileReflectionMessages','ProjectileReflectionObservation','ProjectileReflectionState',
             'ProjectileReflectionReplicaState','ProjectileReflectionReplicas','ProjectileReflectionAgunim',

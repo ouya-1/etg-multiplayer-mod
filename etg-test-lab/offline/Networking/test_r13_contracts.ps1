@@ -75,8 +75,9 @@ $runLog | Out-File -LiteralPath (Join-Path $out 'run.log') -Encoding UTF8
 $failures = 0
 if ($LASTEXITCODE -ne 0) { $failures = 1 }
 foreach ($line in $runLog) {
-    if ($line -match '^R13_CONTRACT_FAILURES (\d+)$') { $failures = [int]$Matches[1] }
+    if ($line -match '^R13_CONTRACT_FAILURES (\d+)$') { $failures = [Math]::Max($failures, [int]$Matches[1]) }
 }
+Write-Host "R13_MANAGED checks=$(@($runLog | Where-Object { $_ -match '^PASS ' }).Count) failures=$failures"
 if ($boundary.Count -gt 0) { $failures++ }
 
 # ---- R13 Steam wiring guard (plan 16.1/16.2) -------------------------------
@@ -111,10 +112,24 @@ function Get-SteamWiringReasons([hashtable]$text) {
     }
     # 16.2: every callback family the plan names must actually be registered.
     foreach ($pattern in @(('Callback<' + 'GameLobbyJoinRequested_t>'), ('Callback<' + 'LobbyChatUpdate_t>'),
-                           ('Callback<' + 'P2PSessionRequest_t>'), ('Callback<' + 'P2PSessionConnectFail_t>'),
-                           ('CallResult<' + 'LobbyCreated_t>'), ('CallResult<' + 'LobbyEnter_t>'))) {
+                           ('Callback<' + 'P2PSessionRequest_t>'), ('Callback<' + 'P2PSessionConnectFail_t>'))) {
         if ($text['bridge'] -notmatch [Text.RegularExpressions.Regex]::Escape($pattern)) {
             $reasons.Add('missing-callback-registration:' + $pattern)
+        }
+    }
+    # Create/join use typed slots on the same bridge; require registration and real dispatch.
+    $bridge = $text['bridge']
+    $slotRegisters = $bridge -cmatch 'CallResult<T>\.Create\s*\(\s*Complete\s*\)' -and
+        $bridge -cmatch '\bresult\.Set\s*\(\s*call\s*\)\s*;' -and
+        $bridge -cmatch '\bhandler\s*\(\s*value\s*,\s*io\s*\)'
+    foreach ($route in @(
+        @('LobbyCreated_t','steamPendingCreates','HandleSteamLobbyCreated','CreateLobby'),
+        @('LobbyEnter_t','steamPendingJoins','HandleSteamLobbyEnter','JoinLobby')
+    )) {
+        $kind,$slot,$handler,$native = $route
+        if (!$slotRegisters -or $bridge -cnotmatch "SteamLobbyCalls<$kind>\s+$slot\s*=\s*new SteamLobbyCalls<$kind>\(" -or
+            $bridge -cnotmatch "(?s)\bresult\s*=\s*$slot\.Reserve\s*\(\s*delegate\s*\($kind\b[^}]*\b$handler\([^}]*\}\s*\);\s*SteamAPICall_t\s+call\s*=\s*SteamMatchmaking\.$native\([^;]*;\s*result\.Set\(\s*call\s*\)") {
+            $reasons.Add('missing-callback-registration:CallResult<' + $kind + '>')
         }
     }
     # 16.3: the Steam transport must not fall back to IP silently, and it must use the tested policy.
@@ -205,9 +220,123 @@ $r133Files = @{
     bridge = (Resolve-EtgmSrc $project 'EtgMultiplayerSteamBridge.cs')
     menu = (Resolve-EtgmSrc $project 'EtgMultiplayerMenu.cs')
     directory = (Resolve-EtgmSrc $project 'EtgMultiplayerSteamDirectory.cs')
+    heartbeat = (Resolve-EtgmSrc $project 'EtgMultiplayerModNetworkHeartbeat.cs')
+    ports = (Resolve-EtgmSrc $project 'EtgMultiplayerChallengeRoomTransport.cs')
+    pump = (Resolve-EtgmSrc $project 'EtgMultiplayerModReceivePump.cs')
+    send = (Resolve-EtgmSrc $project 'EtgMultiplayerModSendCoalesce.cs')
+    access = (Resolve-EtgmSrc $project 'EtgMultiplayerFoyerBossRush.cs')
 }
 $r133 = @{}
-foreach ($name in $r133Files.Keys) { $r133[$name] = Get-CodeOnly $r133Files[$name] }
+foreach ($name in $r133Files.Keys) {
+    $r133[$name] = if ($name -in 'ports','send','pump') { [IO.File]::ReadAllText($r133Files[$name]) } else { Get-CodeOnly $r133Files[$name] }
+}
+foreach ($assembly in 'Microsoft.CodeAnalysis.dll','Microsoft.CodeAnalysis.CSharp.dll') {
+    Add-Type -Path (Join-Path $PSHOME $assembly)
+}
+function New-R13Syntax([string]$code) {
+    [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code,$null,'',$null,[Threading.CancellationToken]::None)
+}
+function Get-R13Tokens($node) {
+    if ($null -eq $node) { return '' }
+    ($node.DescendantTokens() | ForEach-Object Text) -join ''
+}
+function Get-R13Method($tree,[string]$owner,[string]$name,[string]$params,[string]$interface='') {
+    $matches = @($tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name -and
+        $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Parent.Identifier.ValueText -ceq $owner -and
+        $_.Parent.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -and
+        (Get-R13Tokens $_.Parent.Parent.Name) -ceq 'EtgMultiplayer' -and
+        (Get-R13Tokens $_.ParameterList) -ceq $params -and (Get-R13Tokens $_.ExplicitInterfaceSpecifier) -ceq $interface
+    })
+    if ($matches.Count -eq 1 -and $matches[0].Body -and !$matches[0].ContainsDiagnostics) { $matches[0] }
+}
+function Test-R13Forward($method,[string]$statement) {
+    return $null -ne $method -and $method.Body.Statements.Count -eq 1 -and (Get-R13Tokens $method.Body.Statements[0]) -ceq $statement
+}
+function Test-R13Order($model,$block,[string[]]$calls) {
+    if ($null -eq $block -or $block -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax]) { return $false }
+    $start = -1
+    foreach ($expected in $calls) {
+        $found = @($block.Statements | Where-Object { (Get-R13Tokens $_) -ceq $expected })
+        if ($found.Count -ne 1 -or $found[0].SpanStart -le $start) { return $false }
+        $flow = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::AnalyzeControlFlow($model,$found[0])
+        if (!$flow.Succeeded -or !$flow.StartPointIsReachable) { return $false }
+        $start = $found[0].SpanStart
+    }
+    return $true
+}
+function Get-R13CallCount($method,[string]$target) {
+    if ($null -eq $method) { return 0 }
+    return @($method.Body.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and (Get-R13Tokens $_.Expression) -ceq $target
+    }).Count
+}
+$receiveGuard = 'if(!AuthorizeReceivedDatagram(p,received))returnfalse;'
+$accountParams = '(IPortp,ReceivedPacketreceived,outlongreceivedTicks,outbyteinnerType)'
+$deferredParams = '(IPortp,refReceivedPacketreceived,refintattempts)'
+$steamGateParams = '(IPortp,PeerHandlefrom,byte[]data,intoffset,intcount)'
+$steamDenialReason = 'steam-roster-denial-does-not-reject-before-dispatch'
+function Get-R13SteamDeniedBranch($method) {
+    if ($null -eq $method) { return }
+    $branches = @($method.Body.Statements | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+        (Get-R13Tokens $_.Condition) -ceq '!p.Authorized(from,data,offset,count)'
+    })
+    if ($branches.Count -eq 1 -and !$branches[0].Else -and
+        $branches[0].Statement -is [Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax]) { $branches[0] }
+}
+function Get-R13ReceiveReasons([string]$source) {
+    $tree = New-R13Syntax $source
+    $compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('R13ReceiveReachability').AddSyntaxTrees([Microsoft.CodeAnalysis.SyntaxTree[]]@($tree))
+    $model = $compilation.GetSemanticModel($tree)
+    $account = Get-R13Method $tree DatagramReceiveFlow AccountReceivedDatagram $accountParams
+    $drain = Get-R13Method $tree DatagramReceiveFlow DrainDeferredDatagram $deferredParams
+    $pump = Get-R13Method $tree DatagramReceiveFlow PumpReceive '(IPortp)'
+    $immediate = Get-R13Method $tree DatagramReceiveFlow HandleImmediateDatagram '(IPortp,ReceivedPacketreceived,longreceivedTicks,byteinnerType)'
+    $steamGate = Get-R13Method $tree DatagramReceiveFlow SteamInboundStillAuthorized $steamGateParams
+    $authorize = Get-R13Method $tree DatagramReceiveFlow AuthorizeReceivedDatagram '(IPortp,ReceivedPacketpacket)'
+    $denied = Get-R13SteamDeniedBranch $steamGate
+    # Reject an unauthorized Steam datagram, not just count it. The receive
+    # paths both reach this exact helper through the unmodified packet port.
+    if ($null -eq $denied -or $steamGate.Body.Statements.Count -ne 3 -or
+        (Get-R13CallCount $steamGate 'p.Authorized') -ne 1 -or
+        !(Test-R13Forward $authorize 'returnSteamInboundStillAuthorized(p,packet.peer,packet.buffer,packet.offset,packet.count);') -or
+        !(Test-R13Order $model $steamGate.Body @('if(!p.IsSteam(from))returntrue;',(Get-R13Tokens $denied),'returntrue;')) -or
+        $denied.Statement.Statements.Count -ne 3 -or
+        !(Test-R13Order $model $denied.Statement @('pumpUnattributed++;','p.Unexpected();','returnfalse;'))) {
+        $steamDenialReason
+    }
+    $loops = if ($pump) { @($pump.Body.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.WhileStatementSyntax] -and
+        (Get-R13Tokens $_.Condition) -ceq 'processed<MaxDatagramsPerFrame&&attempts<MaxDatagramsPerFrame'
+    }) } else { @() }
+    # A reachable authorization statement isn't enough: there must be no
+    # affirmative Account return (or jump to it) before that statement.
+    $accountSuccess = @(if ($account) { $account.Body.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax] -and (Get-R13Tokens $_) -cne 'returnfalse;'
+    } })
+    $jumps = @(@($account,$drain,$pump) | Where-Object { $null -ne $_ } | ForEach-Object { $_.Body.DescendantNodes() } |
+        Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.GotoStatementSyntax] })
+    if ($accountSuccess.Count -ne 1 -or $accountSuccess[0].Parent -ne $account.Body -or $jumps.Count -ne 0 -or
+        !(Test-R13Order $model $account.Body @($receiveGuard,'receivedTicks=PacketReceivedTicks(p,received,p.Ticks);','returntrue;')) -or
+        (Get-R13CallCount $account 'AuthorizeReceivedDatagram') -ne 1 -or (Get-R13CallCount $account 'p.HandlePacket') -ne 0 -or
+        @($loops).Count -ne 1 -or
+        !(Test-R13Order $model @($loops)[0].Statement @(
+            'if(!AccountReceivedDatagram(p,received,outreceivedTicks,outinnerType))continue;',
+            'if(!DeferOrDropDatagram(p,refreceived,receivedTicks,innerType,step==NativeReadStep.PacketPastSoft))break;',
+            'if(received!=null)HandleImmediateDatagram(p,received,receivedTicks,innerType);'
+        )) -or
+        (Get-R13CallCount $pump 'AccountReceivedDatagram') -ne 1 -or (Get-R13CallCount $pump 'HandleImmediateDatagram') -ne 1 -or
+        (Get-R13CallCount $pump 'p.HandlePacket') -ne 0 -or (Get-R13CallCount $immediate 'p.HandlePacket') -ne 1 -or
+        !(Test-R13Order $model $immediate.Body @('p.HandlePacket(data,offset,count,received.peer);'))) {
+        'native-datagram-dispatched-without-roster-authorization'
+    }
+    if (!(Test-R13Order $model $drain.Body @($receiveGuard,'p.HandlePacket(buffered,bufferedOffset,bufferedCount,bufferedFrom);')) -or
+        (Get-R13CallCount $drain 'AuthorizeReceivedDatagram') -ne 1 -or (Get-R13CallCount $drain 'p.HandlePacket') -ne 1 -or
+        (Get-R13CallCount $pump 'DrainDeferredDatagram') -ne 1) {
+        'deferred-datagram-dispatched-without-roster-authorization'
+    }
+}
 function Get-TransportWiringReasons([hashtable]$text) {
     $reasons = New-Object System.Collections.Generic.List[string]
     # 16.3: a received datagram carries the connection handle, not an address.
@@ -230,37 +359,52 @@ function Get-TransportWiringReasons([hashtable]$text) {
         $reasons.Add('udp-adapter-does-not-publish-the-handle')
     }
     # the Steam adapter must publish the sender ReadP2PPacket returned, never a synthesized one
-    if ($text['steam'] -notmatch 'out sender, channel' -or $text['steam'] -notmatch 'packet\.peer = HandleFor\(sender\)') {
+    if ($text['steam'] -cnotmatch 'ReadP2PPacket\(probe, \(uint\)MaxDatagramBytes, out read, out sender, channel\)' -or
+        $text['steam'] -cnotmatch 'TryReadSteamPacket\(out steam, out sender\)' -or
+        $text['steam'] -cnotmatch 'packet\.peer = HandleFor\(sender,\s*steam\.senderSteamId\);') {
         $reasons.Add('steam-adapter-does-not-publish-the-real-sender')
     }
     if ($text['steam'] -match 'synthetic = true') {
         $reasons.Add('steam-adapter-synthesizes-a-sender')
     }
     # the business layer keys on the handle, and every send goes through the selected transport
-    if ($text['plugin'] -notmatch 'Dictionary<PeerHandle, Peer> peers') {
+    if ($text['heartbeat'] -cnotmatch 'Dictionary<PeerHandle, Peer> peers\s*=\s*new Dictionary<PeerHandle, Peer>\(\)' -or
+        $text['ports'] -cnotmatch 'SendCoalesceFlow\.IPort\.TryGetPeer\(PeerHandle handle, out Peer peer\)\s*\{\s*return peers\.TryGetValue\(handle, out peer\);') {
         $reasons.Add('business-peer-table-still-keys-on-an-endpoint')
     }
-    if ($text['plugin'] -notmatch 'activeTransport\.TrySend\(') {
+    $ports = New-R13Syntax $text['ports']
+    $sendTo = Get-R13Method $ports EtgMultiplayerPlugin SendTo '(byte[]pkt,PeerHandleto)'
+    $trySendTo = Get-R13Method $ports EtgMultiplayerPlugin TrySendTo '(byte[]pkt,PeerHandleto)'
+    $sendPort = Get-R13Method $ports EtgMultiplayerPlugin Send '(PeerHandlehandle,TransportSendPolicypolicy,byte[]buffer,intoffset,intcount)' 'SendCoalesceFlow.IPort.'
+    $sendTree = New-R13Syntax $text['send']
+    $sendFlow = Get-R13Method $sendTree SendCoalesceFlow TrySendTo '(IPortport,byte[]pkt,PeerHandleto)'
+    $sendModel = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('R13SendReachability').AddSyntaxTrees([Microsoft.CodeAnalysis.SyntaxTree[]]@($sendTree)).GetSemanticModel($sendTree)
+    if (!(Test-R13Forward $sendTo 'returnTrySendTo(pkt,to);') -or
+        !(Test-R13Forward $trySendTo 'returnSendCoalesceFlow.TrySendTo(this,pkt,to);') -or
+        !(Test-R13Forward $sendPort 'returnactiveTransport.TrySend(handle,policy,buffer,offset,count);') -or
+        (Get-R13CallCount $sendFlow 'port.Send') -ne 1 -or
+        !(Test-R13Order $sendModel $sendFlow.Body @('returnCompleteSendTo(port,pkt,to,policy,port.Send(to,policy,pkt,0,pkt.Length));'))) {
         $reasons.Add('send-path-does-not-use-the-selected-transport')
     }
-    if ($text['plugin'] -match 'udpTransport\.TrySend\(') {
+    if (($text['plugin'] + $text['ports'] + $text['send'] + $text['heartbeat']) -match 'udpTransport\.TrySend\(') {
         $reasons.Add('send-path-still-sends-through-udp-directly')
     }
     # one transport per session: the Steam session selects Steam, and a bound session refuses a switch
-    if ($text['plugin'] -notmatch 'UseSteamTransport\(\)' -or $text['plugin'] -notmatch 'Transport switch to steam refused') {
+    if ($text['bridge'] -cnotmatch 'if \(!UseSteamTransport\(\)\)' -or
+        $text['heartbeat'] -cnotmatch '(?s)bool UseSteamTransport\(\).*?if \(sessionStarted \|\| hosting \|\| HasManualPeer\)\s*\{\s*LogBoth\("Transport switch to steam refused:[^;]+;\s*return false;') {
         $reasons.Add('session-does-not-bind-one-transport')
     }
-    # the Steam roster gate runs before the business layer.  The gate is a chain:
-    # the pump calls SteamPacketAuthorized(...) in the plugin partial, and that helper
-    # (defined in EtgMultiplayerSteamDirectory.cs) reaches the roster through
-    # IsExpectedSteamMember(...) -> steamLobby.ExpectedPeer(...).  Guarding only the
-    # plugin partial pinned a helper name that the 2026-09-27 work moved one level down.
-    if ($text['plugin'] -notmatch 'SteamPacketAuthorized\(') {
+    # Prove the live and deferred receive gates independently, before they can
+    # dispatch to business code. The common port then reaches the Steam roster.
+    foreach ($issue in Get-R13ReceiveReasons $text['pump']) { $reasons.Add($issue) }
+    if ($text['ports'] -cnotmatch 'DatagramReceiveFlow\.IPort\.Authorized\(PeerHandle peer, byte\[\] data, int offset, int count\)\s*\{\s*return SteamPeerPacketAuthorized\(peer, data, offset, count\);' -or
+        $text['bridge'] -cnotmatch 'TryGetSteamId\(peer, out id\)\s*&& SteamPacketAuthorized\(id, packet, offset, count\)' -or
+        $text['bridge'] -cnotmatch 'TryPeerId\(peer, out legacyId\)\s*&& SteamPacketAuthorized\(legacyId\.m_SteamID, packet, offset, count\)') {
         $reasons.Add('steam-datagrams-are-not-gated-by-the-lobby-roster')
     }
-    if ($text['directory'] -notmatch 'SteamPacketAuthorized\(' -or
-        $text['directory'] -notmatch 'IsExpectedSteamMember\(' -or
-        $text['directory'] -notmatch 'steamLobby\.ExpectedPeer\(') {
+    if ($text['access'] -cnotmatch 'return steamDirectory\.SteamPacketAuthorized\(member, packet, offset, count\);' -or
+        $text['directory'] -cnotmatch '(?s)bool SteamPacketAuthorized\([^)]*\)\s*\{.*?if \(!RefreshSteamMembership\(\) \|\| !steamMembershipSnapshot\.TryGetValue\(member, out id\)\).*?if \(!port\.Removed\(id\)\) return ExpectedSteamLobbyMember\(member, id\);' -or
+        $text['directory'] -cnotmatch 'return port\.Lobby\.ExpectedLobbyMember\(id, member == host\);') {
         $reasons.Add('the-steam-packet-gate-does-not-reach-the-lobby-roster')
     }
     # the Steam room opens a Steam gameplay session, not the IP host path
@@ -293,16 +437,72 @@ foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
 $mutated['udp'] = $r133['udp'] -replace 'packet\.peer = HandleFor\(sender\)', 'packet.peer = default(PeerHandle)'
 if (@(Get-TransportWiringReasons $mutated) -notcontains 'udp-adapter-does-not-publish-the-handle') { $transportControl++ }
 foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
-$mutated['steam'] = $r133['steam'] -replace 'packet\.peer = HandleFor\(sender\)', 'packet.peer = HandleFor(SteamUser.GetSteamID())'
+$mutated['steam'] = $r133['steam'] -replace 'packet\.peer = HandleFor\(sender,\s*steam\.senderSteamId\)', 'packet.peer = HandleFor(SteamUser.GetSteamID(), steam.senderSteamId)'
 if (@(Get-TransportWiringReasons $mutated).Count -eq 0) { $transportControl++ }
 foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
-$mutated['plugin'] = $r133['plugin'] -replace 'activeTransport\.TrySend\(', 'udpTransport.TrySend('
+$mutated['ports'] = $r133['ports'] -replace 'activeTransport\.TrySend\(', 'udpTransport.TrySend('
 if (@(Get-TransportWiringReasons $mutated).Count -eq 0) { $transportControl++ }
     foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
-    $mutated['plugin'] = $r133['plugin'] -replace 'SteamPacketAuthorized\(', 'AlwaysAuthorized('
+    $mutated['pump'] = $r133['pump'] -replace 'p\.Authorized\(from, data, offset, count\)', 'AlwaysAuthorized(from, data, offset, count)'
     if (@(Get-TransportWiringReasons $mutated).Count -eq 0) { $transportControl++ }
     foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
-    $mutated['directory'] = $r133['directory'] -replace 'steamLobby\.ExpectedPeer\(', 'AlwaysExpected('
+    $originalPump = New-R13Syntax $r133['pump']
+    $nativeOwner = Get-R13Method $originalPump DatagramReceiveFlow AccountReceivedDatagram $accountParams
+    $deferredOwner = Get-R13Method $originalPump DatagramReceiveFlow DrainDeferredDatagram $deferredParams
+    $gateOwner = Get-R13Method $originalPump DatagramReceiveFlow SteamInboundStillAuthorized $steamGateParams
+    $denyBranch = Get-R13SteamDeniedBranch $gateOwner
+    if ($null -eq $denyBranch -or !$denyBranch.Statement.Statements.Count) { throw 'Missing Steam denial mutation anchor' }
+    $denyReturn = $denyBranch.Statement.Statements[-1]
+    if ($denyReturn -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax] -or
+        (Get-R13Tokens $denyReturn) -cne 'returnfalse;') { throw 'Missing terminal Steam denial return' }
+    # Change only the boolean result in memory. The roster query, counters,
+    # deferred/native gates and other source files must remain untouched.
+    foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
+    $denyValue = $denyReturn.Expression.Span
+    $mutated['pump'] = $r133['pump'].Remove($denyValue.Start,$denyValue.Length).Insert($denyValue.Start,'true')
+    $denyReasons = @(Get-TransportWiringReasons $mutated)
+    if ($denyReasons.Count -ne 1 -or $denyReasons[0] -cne $steamDenialReason) { $transportControl++ }
+    else { Write-Host 'R13_TRANSPORT_CONTROL steam-roster-denial-return rejected' }
+    $nativeReason = 'native-datagram-dispatched-without-roster-authorization'
+    $deferredReason = 'deferred-datagram-dispatched-without-roster-authorization'
+    foreach ($case in @(
+        @{ label='remove-native-roster-gate'; method=$nativeOwner; expected=$nativeReason; absent=$deferredReason },
+        @{ label='remove-deferred-roster-gate'; method=$deferredOwner; expected=$deferredReason; absent=$nativeReason }
+    )) {
+        $method = $case.method
+        $guard = @($method.Body.Statements | Where-Object { (Get-R13Tokens $_) -ceq $receiveGuard })
+        if ($guard.Count -ne 1) { throw "Missing unique control anchor: $($case.label)" }
+        foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
+        $mutated['pump'] = $r133['pump'].Remove($guard[0].SpanStart,$guard[0].Span.Length)
+        $mutantReasons = @(Get-TransportWiringReasons $mutated)
+        if ($mutantReasons -cnotcontains $case.expected -or $mutantReasons -ccontains $case.absent) { $transportControl++ }
+        else { Write-Host "R13_TRANSPORT_CONTROL $($case.label) rejected" }
+    }
+    $nativeGuard = @($nativeOwner.Body.Statements | Where-Object { (Get-R13Tokens $_) -ceq $receiveGuard })[0]
+    foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
+    $mutated['pump'] = $r133['pump'].Insert($nativeGuard.SpanStart,'if (p.Ready) return true; ')
+    $earlyReasons = @(Get-TransportWiringReasons $mutated)
+    if ($earlyReasons -cnotcontains $nativeReason -or $earlyReasons -ccontains $deferredReason) { $transportControl++ }
+    else { Write-Host 'R13_TRANSPORT_CONTROL early-native-admission-bypasses-roster rejected' }
+
+    # Preserve the original both-gates deletion control as well.
+    foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
+    $mutated['pump'] = $r133['pump'] -replace 'if \(!AuthorizeReceivedDatagram\(p, received\)\) return false;', 'if (false) return false;'
+    $bothReasons = @(Get-TransportWiringReasons $mutated)
+    if ($bothReasons -cnotcontains $nativeReason -or $bothReasons -cnotcontains $deferredReason) { $transportControl++ }
+
+    foreach ($entry in @(
+        @{ label='send-to-bypasses-try-send'; from='return TrySendTo(pkt, to);'; to='return default(SendResult);' },
+        @{ label='try-send-bypasses-coalesce-flow'; from='return SendCoalesceFlow.TrySendTo(this, pkt, to);'; to='return default(SendResult);' }
+    )) {
+        foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
+        if ([regex]::Matches($r133['ports'],[regex]::Escape($entry.from)).Count -ne 1) { throw "Missing unique send control anchor: $($entry.label)" }
+        $mutated['ports'] = $r133['ports'].Replace($entry.from,$entry.to)
+        if (@(Get-TransportWiringReasons $mutated) -cnotcontains 'send-path-does-not-use-the-selected-transport') { $transportControl++ }
+        else { Write-Host "R13_TRANSPORT_CONTROL $($entry.label) rejected" }
+    }
+    foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
+    $mutated['directory'] = $r133['directory'] -replace 'port\.Lobby\.ExpectedLobbyMember\(', 'AlwaysExpected('
     if (@(Get-TransportWiringReasons $mutated).Count -eq 0) { $transportControl++ }
 foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
 $mutated['bridge'] = $r133['bridge'] -replace 'BeginSteamHostSession\(', 'StartHostSession("steam-lobby")'
