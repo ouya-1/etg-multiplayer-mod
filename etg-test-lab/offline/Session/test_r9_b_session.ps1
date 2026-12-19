@@ -62,9 +62,28 @@ if ($fixture.Contains('__REPLAY_CORE__')) {
     $fixture += $replay + $freeze + 'private readonly FreezeHitAttributionSlotCore freezeHitAttribution = new FreezeHitAttributionSlotCore();'
 }
 $fixture = $fixture.Replace('private Guid participantId = Guid.NewGuid(), wireSessionId = Guid.NewGuid();',
-    'private Guid participantId = Guid.NewGuid(); private readonly WireSessionAdmissionIdentityCore wireAdmission = new WireSessionAdmissionIdentityCore(); private Guid wireSessionId { get { return wireAdmission.WireSessionId; } } private EtgMultiplayerPlugin() { wireAdmission.BeginHost(Guid.NewGuid()); }')
+    'private Guid participantId = Guid.NewGuid(); private readonly WireSessionAdmissionIdentityCore.State wireAdmission = new WireSessionAdmissionIdentityCore.State(); private Guid wireSessionId { get { return wireAdmission.WireSessionId; } } private EtgMultiplayerPlugin() { wireAdmission.BeginHost(Guid.NewGuid()); }')
 $fixture += Part R7 'private static int checks;' 'private byte[] Packet('
-$fixture += Part Identity 'private bool AcceptWireSession(' '// The incarnation of this process'
+# Keep slot admission on the production forwarding method and its real value port.
+$identityIndex = New-TestInputIndex -SourceFiles @((Source Identity),(Source SessionAuthorityAccess),(Source WireSessionAdmissionIdentityCore))
+$pluginType = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$identityPort = Get-TestMember -Index $identityIndex -Id 'T:EtgMultiplayer.EtgMultiplayerPlugin.ParticipantIdentityPort'
+$portCtor = @($identityPort.Node.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax] })
+if ($portCtor.Count -ne 1 -or $identityPort.Path -ine (Source SessionAuthorityAccess)) { throw 'Expected the actual participant identity port' }
+$accept = (Get-TestMember -Index $identityIndex -TypeName 'EtgMultiplayer.ParticipantIdentityFlow' -Kind Method -Name AcceptWireSession).Source
+$fixture += @(
+    (Get-TestMember -Index $identityIndex -TypeName $pluginType -Kind Method -Name AcceptWireSession).Source
+    'internal struct ParticipantIdentityPort {'
+    (Get-TestMember -Index $identityIndex -TypeName ($pluginType+'+ParticipantIdentityPort') -Kind Field -Name owner).Source
+    $portCtor[0].ToString()
+    foreach ($name in 'wireSessionId','wireAdmission','originBindings','localIncarnationId','connectionNonce') {
+        (Get-TestMember -Index $identityIndex -TypeName ($pluginType+'+ParticipantIdentityPort') -Kind Property -Name $name).Source
+    }
+    foreach ($name in 'ClearGoopState','ResetGoopWireSession') {
+        (Get-TestMember -Index $identityIndex -TypeName ($pluginType+'+ParticipantIdentityPort') -Kind Method -Name $name).Source
+    }
+    '}'
+) -join [Environment]::NewLine
 $fixture += Part World 'private readonly byte[][] envelopeBorrowBuffers' '// Lifecycle bounds for the enemy caches'
 $fixture += Part BossFlagProgress 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
 $fixture += Part World 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
@@ -324,7 +343,7 @@ $null = New-Item -ItemType Directory -Path $work
 try {
     Plain $work
     $env:TEMP = $env:TMP = $work
-    [IO.File]::WriteAllText($cs,$fixture)
+    [IO.File]::WriteAllText($cs,($fixture + [Environment]::NewLine + "namespace EtgMultiplayer { internal static class ParticipantIdentityFlow { $accept } }"))
     & "$fw\csc.exe" /nologo /noconfig /langversion:5 /optimize+ /codepage:65001 '/nowarn:0649,0414,0169' "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs @inputs
     if ($LASTEXITCODE) { throw "R9B compile failed: $LASTEXITCODE" }
     & $exe

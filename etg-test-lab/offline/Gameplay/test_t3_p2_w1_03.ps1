@@ -41,15 +41,70 @@ foreach ($member in $core.Members) {
 }
 if ($core.DescendantTokens().Text -ccontains 'ref' -or $core.DescendantTokens().Text -ccontains 'out') { throw 'Cursor by-reference escape' }
 $methods = @{}
+$announce = 'EtgMultiplayer.CurrencyAnnounceCoordinator'
+$announceNames = 'TryWakeHeadOfLineAnnounce','RecomputeMinUnadoptedCoinToken','TickClientAnnounces','RecordHostRecentTeamMint'
+$bridges = @{}
+$port = "$plugin.CurrencyAnnouncePort"
+$portOwner = (Get-TestMember -Index $index -Id "F:$port.owner").Node
+$portCtor = (Get-TestMember -Index $index -Id "M:$port.#ctor(EtgMultiplayer.EtgMultiplayerPlugin)").Node
+$portState = (Get-TestMember -Index $index -Id "P:$port.currencyState").Node
+function Test-PortOwner($property) {
+    $get = $property.AccessorList.Accessors
+    (Tokens $portOwner) -ceq 'privatereadonlyEtgMultiplayerPluginowner;' -and
+        $portCtor.Body.Statements.Count -eq 1 -and (Tokens $portCtor.Body.Statements[0]) -ceq 'this.owner=owner;' -and
+        $get.Count -eq 1 -and $get[0].Keyword.ValueText -ceq 'get' -and $get[0].Body.Statements.Count -eq 1 -and
+        $get[0].Body.Statements[0] -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax] -and
+        (Tokens $get[0].Body.Statements[0].Expression) -ceq 'owner.currencyState'
+}
+function Test-AnnounceBridge($bridge,[string]$name) {
+    if ($bridge.Body.Statements.Count -ne 1 -or
+        $bridge.Body.Statements[0] -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax]) { return $false }
+    $call = $bridge.Body.Statements[0].Expression
+    if ($call -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -or
+        (Tokens $call.Expression) -cne "CurrencyAnnounceCoordinator.$name") { return $false }
+    $arguments = $call.ArgumentList.Arguments
+    $parameters = $bridge.ParameterList.Parameters
+    if ($arguments.Count -ne $parameters.Count+1 -or (Tokens $arguments[0]) -cne 'newCurrencyAnnouncePort(this)') { return $false }
+    for($i=0; $i -lt $parameters.Count; $i++) {
+        if ((Tokens $arguments[$i+1]) -cne $parameters[$i].Identifier.Text) { return $false }
+    }
+    return $true
+}
+if (!(Test-PortOwner $portState)) { throw 'Announce port does not expose its owning instance state' }
+$receivers = @{}
 foreach ($name in 'TryWakeHeadOfLineAnnounce','RecomputeMinUnadoptedCoinToken','TickClientAnnounces',
     'RecordHostRecentTeamMint','WorldCoinReset','ResetIncomeState','ClearWorldCoins') {
-    $methods[$name] = (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name $name).Node
+    $ownerType = if($name -cin $announceNames){$announce}else{$plugin}
+    $methods[$name] = (Get-TestMember -Index $index -TypeName $ownerType -Kind Method -Name $name).Node
+    $receivers[$name] = if($ownerType -ceq $announce){'port.currencyState.coinAnnounceCursor'}else{'currencyState.coinAnnounceCursor'}
+    if($ownerType -ceq $announce){
+        $bridges[$name] = (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name $name).Node
+        if (!(Test-AnnounceBridge $bridges[$name] $name)) { throw "Invalid executable announce bridge $name" }
+    }
+}
+$commands = @{
+    TryWakeHeadOfLineAnnounce = 'IsWakeThrottled','RecordHeadWake'
+    TickClientAnnounces = 'RetryStart','CompleteRetryPass'
+    RecordHostRecentTeamMint = 'AdvanceTeamMint'
+    ResetIncomeState = 'ResetTeamMints','ResetAnnounces'
+    WorldCoinReset = 'ResetTeamMints'
+    ClearWorldCoins = 'ResetAnnounces'
 }
 
 # Reject even a read of an old field outside the exact core, including escaped identifiers.
 # The owner may only occur at the known call sites, never as an alias or replacement.
-function Find-Escapes($idx) {
-    foreach ($tree in $idx.Compilation.SyntaxTrees) {
+function Test-MintRingIndex($access) {
+    $arg = $access.Parent
+    $element = $arg.Parent.Parent
+    $store = $element.Parent
+    $arg -is [Microsoft.CodeAnalysis.CSharp.Syntax.ArgumentSyntax] -and $arg.Expression -eq $access -and
+        $element -is [Microsoft.CodeAnalysis.CSharp.Syntax.ElementAccessExpressionSyntax] -and
+        $element.ArgumentList.Arguments.Count -eq 1 -and (Tokens $element.Expression) -ceq 'port.currencyState.hostRecentTeamMints' -and
+        $store -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax] -and
+        $store.Kind().ToString() -ceq 'SimpleAssignmentExpression' -and $store.Left -eq $element
+}
+function Find-Escapes($trees,$callers) {
+    foreach ($tree in $trees) {
         if ($tree.ToString() -cnotmatch 'coinAnnounce|hostRecentTeamMint|CoinAnnounceCursorCore|\\[uU]|\p{Cf}') { continue }
         foreach ($t in $tree.GetRoot().DescendantTokens()) {
             if ($t.RawKind -ne [int][Microsoft.CodeAnalysis.CSharp.SyntaxKind]::IdentifierToken) { continue }
@@ -58,16 +113,16 @@ function Find-Escapes($idx) {
             if ($t.ValueText -cnotin 'CoinAnnounceCursorCore','coinAnnounceCursor') { continue }
             if ($tree.FilePath -eq $ownerDecl.Path -and $owner.Span.Contains($t.Span)) { continue }
             $access = $t.Parent.Parent.Parent
-            if ($access.Kind().ToString() -ceq 'SimpleMemberAccessExpression' -and
-                (Tokens $access.Expression) -ceq 'currencyState.coinAnnounceCursor') {
+            if ($access -and $access.Kind().ToString() -ceq 'SimpleMemberAccessExpression') {
                 $method = $access.Parent
                 while ($method -and $method.Kind().ToString() -ne 'MethodDeclaration') { $method = $method.Parent }
-                if ($method -and $methods[$method.Identifier.ValueText] -eq $method) {
-                    if ($access.Name.Identifier.ValueText -ceq 'TeamMintIndex' -and
-                        $access.Parent.Parent.Kind().ToString() -ceq 'BracketedArgumentList') { continue }
+                if ($method -and $callers[$method.Identifier.ValueText] -eq $method -and
+                    (Tokens $access.Expression) -ceq $receivers[$method.Identifier.ValueText]) {
+                    if ($method.Identifier.ValueText -ceq 'RecordHostRecentTeamMint' -and
+                        $access.Name.Identifier.ValueText -ceq 'TeamMintIndex' -and
+                        (Test-MintRingIndex $access)) { continue }
                     if ($access.Parent.Kind().ToString() -ceq 'InvocationExpression' -and
-                        $access.Name.Identifier.ValueText -cin 'IsWakeThrottled','RecordHeadWake','RetryStart',
-                            'CompleteRetryPass','AdvanceTeamMint','ResetTeamMints','ResetAnnounces') { continue }
+                        $access.Name.Identifier.ValueText -cin $commands[$method.Identifier.ValueText]) { continue }
                 }
             }
             $t.ValueText
@@ -84,12 +139,34 @@ class Control {
     }
 }
 '@ })
-$controls = @(Find-Escapes $bad)
+$controls = @(Find-Escapes $bad.Compilation.SyntaxTrees $methods)
 if (($controls -join ',') -cne 'coinAnnounceRetryCursor,hostRecentTeamMintCursor,coinAnnounceLastWakeAt,coinAnnounceRetryCursor,coinAnnounceCursor') {
     throw "Cursor negative controls: $controls"
 }
-$escapes = @(Find-Escapes $index)
+$escapes = @(Find-Escapes $index.Compilation.SyntaxTrees $methods)
 if ($escapes.Count) { throw "External cursor access: $escapes" }
+$wrongRoute = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration(
+    'void TickClientAnnounces(float now) { CurrencyAnnounceCoordinator.TickClientAnnounces(new CurrencyAnnouncePort(null), now); }')
+$deadRoute = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration(
+    'void TickClientAnnounces(float now) { /* CurrencyAnnounceCoordinator.TickClientAnnounces(new CurrencyAnnouncePort(this), now); */ }')
+$wrongState = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration(
+    'internal EtgMultiplayerCurrencyState currencyState { get { return new EtgMultiplayerCurrencyState(); } }')
+if ((Test-AnnounceBridge $wrongRoute 'TickClientAnnounces') -or (Test-AnnounceBridge $deadRoute 'TickClientAnnounces') -or
+    (Test-PortOwner $wrongState)) { throw 'Wrong-owner or non-executable forwarding negative accepted' }
+$mint = $methods.RecordHostRecentTeamMint
+$mintTree = $mint.GetLocation().SourceTree
+$mutation = 'var unrelated = new HostRecentTeamMint[64]; unrelated[port.currencyState.coinAnnounceCursor.TeamMintIndex] = entry;'
+$mutant = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+    $mintTree.GetText([Threading.CancellationToken]::None).ToString().Insert($mint.Body.CloseBraceToken.Span.Start,$mutation), $mintTree.Options)
+$mutantCallers = @{}
+foreach ($node in $mutant.GetRoot().DescendantNodes()) {
+    if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+        $node.Parent.Identifier.ValueText -ceq 'CurrencyAnnounceCoordinator' -and $node.Identifier.ValueText -cin $announceNames) {
+        $mutantCallers[$node.Identifier.ValueText] = $node
+    }
+}
+if ($mutantCallers.Count -ne $announceNames.Count -or
+    (@(Find-Escapes @($mutant) $mutantCallers) -join ',') -cne 'coinAnnounceCursor') { throw 'Unrelated subscript negative not isolated' }
 
 # Check relative ordering that cannot be distinguished from post-reset values alone.
 function Require-Sequence($node, $text) {
@@ -97,28 +174,82 @@ function Require-Sequence($node, $text) {
 }
 Require-Sequence $core 'coinAnnounceRetryCursor = 0; coinAnnounceLastWakeAt = -10f;'
 $ring = 'Array.Clear(currencyState.hostRecentTeamMints,0,currencyState.hostRecentTeamMints.Length); currencyState.coinAnnounceCursor.ResetTeamMints();'
-$announces = 'currencyState.minUnadoptedCoinToken = 0u; currencyState.coinAnnounceCursor.ResetAnnounces();'
+$announces = 'currencyState.coinIncomeProgress.ClearUnadopted(); currencyState.coinAnnounceCursor.ResetAnnounces();'
 Require-Sequence $methods.ResetIncomeState "$ring currencyState.clientClaims.Clear(); currencyState.announcedCoins.Clear(); currencyState.pendingAnnounceSendQueue.Clear(); $announces currencyState.rejectedCoinRefs.Clear();"
 Require-Sequence $methods.ResetIncomeState 'ResetCoinBaselineTransfers(); WorldCoinReset();'
-Require-Sequence $methods.WorldCoinReset "$ring coinAttractSnapshotFrame = -1;"
-Require-Sequence $methods.ClearWorldCoins "currencyState.nextCoinAnnounceToken = 1u; $announces currencyState.localCollectedMetaCoins.Clear();"
-Require-Sequence $methods.TryWakeHeadOfLineAnnounce 'head.nextAttemptAt = now; currencyState.coinAnnounceCursor.RecordHeadWake(now);'
-Require-Sequence $methods.TickClientAnnounces 'sentThisFrame++; } currencyState.coinAnnounceCursor.CompleteRetryPass(start,keyCount); } currencyState.coinAnnounceScratchKeys.Clear();'
-Require-Sequence $methods.RecordHostRecentTeamMint 'currencyState.hostRecentTeamMints[currencyState.coinAnnounceCursor.TeamMintIndex] = entry; currencyState.coinAnnounceCursor.AdvanceTeamMint();'
+Require-Sequence $methods.WorldCoinReset "$ring coinAttractSnapshot.Invalidate();"
+Require-Sequence $methods.ClearWorldCoins 'currencyState.coinIncomeProgress.ResetFloorAnnounces(); currencyState.coinAnnounceCursor.ResetAnnounces(); currencyState.localCollectedMetaCoins.Clear();'
+Require-Sequence $methods.TryWakeHeadOfLineAnnounce 'head.nextAttemptAt = now; port.currencyState.coinAnnounceCursor.RecordHeadWake(now);'
+Require-Sequence $methods.TickClientAnnounces 'sentThisFrame++; } port.currencyState.coinAnnounceCursor.CompleteRetryPass(start,keyCount); } port.currencyState.coinAnnounceScratchKeys.Clear();'
+Require-Sequence $methods.RecordHostRecentTeamMint 'port.currencyState.hostRecentTeamMints[port.currencyState.coinAnnounceCursor.TeamMintIndex] = entry; port.currencyState.coinAnnounceCursor.AdvanceTeamMint();'
 
 function Fields($parent, $names) {
     foreach ($name in $names -split '\s+') { (Get-TestMember -Index $index -Id "F:$parent.$name").Source }
 }
 $stateFields = Fields $state 'coinAnnounceCursor hostRecentTeamMints announcedCoins pendingAnnounceSendQueue
-    coinAnnounceScratchKeys coinAnnounceDeadKeys minUnadoptedCoinToken nextCoinAnnounceToken worldCoins coinFlights
-    coinIdByObject personalSpawnedCoinIds localCollectedMetaCoins pendingCoinExpirations rejectedCoinObjects'
+    coinAnnounceScratchKeys coinAnnounceDeadKeys coinIncomeProgress incomeBaselinePersistence worldCoins coinFlights
+    coinIdByObject personalSpawnedCoinIds localCollectedMetaCoins pendingCoinExpirations rejectedCoinObjects rejectedCoinRefs rejectedCoinPruneAt'
 $pluginFields = Fields $plugin 'currencyState HostRecentTeamMintCapacity CoinAnnounceWakeThrottleSeconds
     CoinAnnounceRetryBudgetPerFrame CoinAnnounceTotalBudgetPerFrame CoinAnnounceNewBudgetPerFrame CoinAnnounceRetrySeconds
-    CoinAnnounceInactiveGraceSeconds CoinClaimAttemptBudget CoinClaimSlowRetrySeconds'
-$types = foreach ($name in 'WorldCoin','CoinFlight','AnnouncedCoin','HostRecentTeamMint') {
+    CoinAnnounceInactiveGraceSeconds CoinClaimAttemptBudget CoinClaimSlowRetrySeconds CoinAnnouncePacketSize MsgCoinAnnounce Magic RejectedCoinPruneSeconds'
+$types = foreach ($name in 'WorldCoin','CoinFlight','AnnouncedCoin','HostRecentTeamMint','RejectedCoinRef','StatsBytes') {
     (Get-TestMember -Index $index -Id "T:$plugin.$name").Source
 }
 $rules = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CoinAnnounceRingRules').Source
+function Projection([string[]]$ids) { (New-TestProjection -Index $index -MemberIds $ids).Code }
+$cores = @(
+    Projection 'T:EtgMultiplayer.CoinIncomeProgressCore'
+    'internal static class PersonalCoinRules {'
+    Projection 'F:EtgMultiplayer.PersonalCoinRules.SequenceMask'
+    '}'
+    'internal sealed class CoinNamespaceInstallCore {'
+    Projection @('F:EtgMultiplayer.CoinNamespaceInstallCore.coinNamespace',
+        'F:EtgMultiplayer.CoinNamespaceInstallCore.installingCoinNamespace',
+        'F:EtgMultiplayer.CoinNamespaceInstallCore.replacingCoinNamespace',
+        'M:EtgMultiplayer.CoinNamespaceInstallCore.ResetIncome')
+    '}'
+    'internal sealed class IncomeBaselinePersistenceCore {'
+    Projection @('F:EtgMultiplayer.IncomeBaselinePersistenceCore.incomeBaselineId',
+        'F:EtgMultiplayer.IncomeBaselinePersistenceCore.incomeBranchAuthority',
+        'F:EtgMultiplayer.IncomeBaselinePersistenceCore.incomePersistAt',
+        'M:EtgMultiplayer.IncomeBaselinePersistenceCore.ClearIncomeIdentity',
+        'M:EtgMultiplayer.IncomeBaselinePersistenceCore.MakePersistDue')
+    '}'
+) -join [char]10
+$attract = (New-TestProjection -Index $index -MemberIds @(
+    "T:$plugin.CoinAttractSnapshotFrameCore"
+    "F:$plugin.coinAttractSnapshot"
+    "F:$plugin.coinNamespaceInstall"
+)).Code
+$resets = foreach($name in 'WorldCoinReset','ResetIncomeState','ClearWorldCoins'){ $methods[$name].ToString() }
+$portCode = @(
+    'internal struct CurrencyAnnouncePort {'
+    $portOwner.ToString(); $portCtor.ToString(); $portState.ToString()
+    foreach ($name in 'IsClient','manualPeer','Now') { Projection "P:$port.$name" }
+    foreach ($name in 'CoinAnnounceWakeThrottleSeconds','CoinAnnounceRetryBudgetPerFrame','CoinAnnounceTotalBudgetPerFrame',
+        'CoinAnnounceNewBudgetPerFrame','CoinAnnounceRetrySeconds','CoinAnnounceInactiveGraceSeconds',
+        'CoinClaimAttemptBudget','CoinClaimSlowRetrySeconds','CoinAnnouncePacketSize','MsgCoinAnnounce',
+        'Magic','ProtocolRevision','RejectedCoinPruneSeconds') { Projection "F:$port.$name" }
+    foreach ($name in 'LogBoth','SendWorldPacket','RequestIncomeBaseline','StampCoinPacket','PutU32','PutU64','PutU16','PutSingle') {
+        (Get-TestMember -Index $index -TypeName "$plugin+CurrencyAnnouncePort" -Kind Method -Name $name).Source
+    }
+    '}'
+) -join [char]10
+$coordinator = @(
+    'internal static class CurrencyAnnounceCoordinator {'
+    foreach ($name in $announceNames) { $methods[$name].ToString() }
+    foreach ($name in 'BuildCoinAnnounce','PruneRejectedCoinObjects') {
+        # The indexed owner is real; Unity's CurrencyPickup is supplied by the in-memory fixture.
+        $members = @($methods.TickClientAnnounces.Parent.Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
+        })
+        if ($members.Count -ne 1) { throw "Expected one coordinator method $name" }
+        $members[0].ToString()
+    }
+    'static bool TryCompleteAdoptedCoin(Port port,uint token,AnnouncedCoin coin) { throw new Exception("unexpected native adoption"); }'
+    '}'
+) -join [char]10
+$revision = (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.WireProtocol.Revision').Source
 
 # Whole product methods; substitute only game objects, transport and unrelated ledger dependencies.
 $probe = @"
@@ -126,13 +257,23 @@ using System;
 using System.Collections.Generic;
 #pragma warning disable 0649, 0414, 0169
 namespace EtgMultiplayer {
+using AnnouncedCoin = EtgMultiplayerPlugin.AnnouncedCoin;
+using HostRecentTeamMint = EtgMultiplayerPlugin.HostRecentTeamMint;
+using RejectedCoinRef = EtgMultiplayerPlugin.RejectedCoinRef;
+using WorldCoin = EtgMultiplayerPlugin.WorldCoin;
+using Port = EtgMultiplayerPlugin.CurrencyAnnouncePort;
 $core
 $rules
-struct Vector2 {}
+$cores
+$coordinator
+struct Vector2 { public float x, y; }
+struct PeerHandle {}
 class PickupMover {} class DebrisObject {} class Renderer {} class tk2dBaseSprite {}
 class CurrencyPickup {
     public bool activeInHierarchy = true, PreventPickup;
     public CurrencyPickup gameObject { get { return this; } }
+    public CurrencyPickup transform { get { return this; } }
+    public Vector2 position;
 }
 static class Time { public static float unscaledTime = 3f; }
 class Ledger {
@@ -147,7 +288,7 @@ internal sealed class EtgMultiplayerCurrencyState {
     internal Ledger incomeLedger = new Ledger(), coinTerminals = new Ledger(), personalCoinCreditDedup = new Ledger();
     internal List<int> incomeWallets = new List<int>(), coinClaims = new List<int>(), pendingIncomeCommits = new List<int>(),
         pendingPersonalCoinCredits = new List<int>(), clientClaims = new List<int>(), announceWindows = new List<int>(),
-        rejectedCoinRefs = new List<int>(), coinRemoveResends = new List<int>();
+        coinRemoveResends = new List<int>();
     internal int hostDeferredPersonalCurrency, incomePersistAttempts;
     internal Guid incomeBaselineId, incomeBranchAuthority;
     internal bool incomePersistPending, incomePersistInFlight;
@@ -160,11 +301,17 @@ internal sealed class EtgMultiplayerCurrencyState {
 public class EtgMultiplayerPlugin {
     $($pluginFields -join [char]10)
     $($types -join [char]10)
-    $($methods.Values -join [char]10)
+    $($resets -join [char]10)
+    $($bridges.Values -join [char]10)
+    $portCode
+    static class WireProtocol { $revision }
+    const byte ProtocolRevision = WireProtocol.Revision;
+    $attract
     bool hosting, replacingCoinNamespace;
     bool IsClient { get { return !hosting; } }
-    int coinAttractSnapshotFrame, coinNamespace, installingCoinNamespace;
-    object pendingCoinSnapshot, manualPeer;
+    sealed class BaselineSnapshots { public void ReleasePending() {} }
+    readonly BaselineSnapshots coinBaselineSnapshots = new BaselineSnapshots();
+    PeerHandle manualPeer;
     List<int> coinBaselineDeliveries = new List<int>();
     List<uint> sent = new List<uint>();
     void WaitForIncomeRecoveryWrite() {}
@@ -172,12 +319,14 @@ public class EtgMultiplayerPlugin {
     void ResetCoinBaselineTransfers() { ExpectReset(true); }
     void RetireCoinView(WorldCoin coin) {}
     void TryExpireWorldCoin(WorldCoin coin, bool notify) {}
-    void PruneRejectedCoinObjects(float now) {}
-    bool TryCompleteAdoptedCoin(uint token, AnnouncedCoin coin) { return false; }
     void LogBoth(string line) {}
     void RequestIncomeBaseline(string reason) { throw new Exception(reason); }
-    uint BuildCoinAnnounce(AnnouncedCoin coin, CurrencyPickup pickup) { return coin.token; }
-    void SendWorldPacket(uint token, object peer) { sent.Add(token); }
+    byte[] StampCoinPacket(byte[] packet) { return packet; }
+    void SendWorldPacket(byte[] packet, PeerHandle peer) {
+        Check(packet.Length == CoinAnnouncePacketSize && packet[4] == MsgCoinAnnounce && packet[5] == ProtocolRevision,
+            "actual announce header reaches in-memory sink");
+        sent.Add(BitConverter.ToUInt32(packet, 6));
+    }
 
     static int checks;
     static void Check(bool ok, string name) {
@@ -195,9 +344,9 @@ public class EtgMultiplayerPlugin {
         var c = s.coinAnnounceCursor;
         var head = new AnnouncedCoin { token = 1, nextAttemptAt = 9f };
         s.announcedCoins.Add(1, head);
-        s.minUnadoptedCoinToken = 2;
+        s.coinIncomeProgress.FinishUnadoptedScan(2);
         TryWakeHeadOfLineAnnounce(3, 1f);
-        Check(s.minUnadoptedCoinToken == 1 && !c.IsWakeThrottled(1f, 0.5f), "missing head recomputes only");
+        Check(s.coinIncomeProgress.MinUnadoptedCoinToken == 1 && !c.IsWakeThrottled(1f, 0.5f), "missing head recomputes only");
         TryWakeHeadOfLineAnnounce(1, 1f);
         Check(head.nextAttemptAt == 9f, "same token cannot wake");
         head.nextAttemptAt = 1f;
@@ -241,6 +390,9 @@ public class EtgMultiplayerPlugin {
         var other = new EtgMultiplayerPlugin();
         var s = currencyState;
         var c = s.coinAnnounceCursor;
+        Check(Object.ReferenceEquals(new CurrencyAnnouncePort(this).currencyState, s) &&
+            Object.ReferenceEquals(new CurrencyAnnouncePort(other).currencyState, other.currencyState) &&
+            !Object.ReferenceEquals(s, other.currencyState), "port binds its specific owner");
         Check(!Object.ReferenceEquals(c, other.currencyState.coinAnnounceCursor), "distinct owners");
         ExpectReset(true);
         Wake();
@@ -252,29 +404,60 @@ public class EtgMultiplayerPlugin {
             Check(entry.coinId == i && entry.revision == i + 1 && c.TeamMintIndex == i % 64, "store before rotation");
         }
         other.ExpectReset(true);
+        const int attractFrame = 37;
+        Check(coinAttractSnapshot.TryBeginSnapshot(attractFrame, false) &&
+            !coinAttractSnapshot.TryBeginSnapshot(attractFrame, false), "warm same-frame attraction cache");
+        Check(other.coinAttractSnapshot.TryBeginSnapshot(attractFrame, false), "warm other instance attraction cache");
         WorldCoinReset();
+        Check(coinAttractSnapshot.TryBeginSnapshot(attractFrame, false) &&
+            !coinAttractSnapshot.TryBeginSnapshot(attractFrame, false), "world reset allows one same-frame resample");
+        Check(!other.coinAttractSnapshot.TryBeginSnapshot(attractFrame, false), "world reset preserves other instance cache");
         Check(c.TeamMintIndex == 0 && s.hostRecentTeamMints[0].coinId == 0 && s.hostRecentTeamMints[63].coinId == 0, "world reset clears ring");
         Check(c.RetryStart(2) == 1 && c.IsWakeThrottled(1.6f, 0.5f), "world reset preserves announces");
         RecordHostRecentTeamMint(new WorldCoin { coinId = 77 });
         hosting = true;
+        var progress = s.coinIncomeProgress;
+        uint hostToken = progress.TakeAnnounceToken();
+        progress.FinishUnadoptedScan(hostToken);
+        Check(hostToken == 1u && progress.NextCoinAnnounceToken == 2u &&
+            progress.MinUnadoptedCoinToken == hostToken, "host floor reset has non-default tokens");
         ClearWorldCoins();
+        Check(progress.MinUnadoptedCoinToken == 0u && progress.NextCoinAnnounceToken == 1u,
+            "host floor reset clears minimum and restarts token issuance");
         ExpectReset(false);
         Check(c.TeamMintIndex == 1 && s.hostRecentTeamMints[0].coinId == 77, "hosting floor keeps ring");
         hosting = false;
         c.RecordHeadWake(8f);
         c.CompleteRetryPass(0, 2);
+        uint clientToken = progress.TakeAnnounceToken();
+        progress.FinishUnadoptedScan(clientToken);
+        Check(clientToken == 1u && progress.NextCoinAnnounceToken == 2u &&
+            progress.MinUnadoptedCoinToken == clientToken, "client floor reset has non-default tokens");
         ClearWorldCoins();
+        Check(progress.MinUnadoptedCoinToken == 0u && progress.NextCoinAnnounceToken == 1u,
+            "client floor reset clears minimum and restarts token issuance");
         ExpectReset(true);
         RecordHostRecentTeamMint(new WorldCoin { coinId = 88 });
         c.RecordHeadWake(10f);
         c.CompleteRetryPass(0, 2);
+        uint runToken = progress.TakeAnnounceToken();
+        progress.FinishUnadoptedScan(runToken);
+        Check(runToken != 0u && progress.MinUnadoptedCoinToken == runToken, "income reset has pending minimum");
+        Check(coinAttractSnapshot.TryBeginSnapshot(attractFrame, false) &&
+            !coinAttractSnapshot.TryBeginSnapshot(attractFrame, false), "warm attraction cache before income reset");
         ResetIncomeState();
+        Check(progress.MinUnadoptedCoinToken == 0u, "income reset clears pending minimum");
+        Check(coinAttractSnapshot.TryBeginSnapshot(attractFrame, false),
+            "income reset invalidates the current-frame attraction snapshot");
         ExpectReset(true);
     }
     public static int Run() { new EtgMultiplayerPlugin().Exercise(); return checks; }
 }
 }
 "@
-Add-Type -TypeDefinition $probe -CompilerOptions '/langversion:5'
-$checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-"PASS T3-P2-W1-03 C#5 in-memory checks=$checks sources=$($index.Sources.Count) private=3 externalWrites=0 ref/out=0 collectionEscapes=0 negatives=$($controls.Count) wake=0.5s retry=16/24 mint=64 reset=-10f isolation=OK"
+$compiled = @(Add-Type -TypeDefinition $probe -CompilerOptions '/langversion:5' -ErrorAction Stop -PassThru |
+    Where-Object FullName -ceq $plugin)
+if ($compiled.Count -ne 1) { throw 'Expected one compiled plugin fixture' }
+$fixture = $compiled[0]
+$checks = $fixture::Run()
+"PASS T3-P2-W1-03 C#5 in-memory checks=$checks sources=$($index.Sources.Count) private=3 externalWrites=0 ref/out=0 collectionEscapes=0 negatives=$($controls.Count+4) wake=0.5s retry=16/24 mint=64 reset=-10f isolation=OK realPort=OK resetTokens=OK sameFrameResample=OK"
