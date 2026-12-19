@@ -1,19 +1,10 @@
 // #205 offline wire fixture for the additive 0x1B MsgEnemyShardBurst contract.
-// Compiled together with the extracted Unity-free Wire segment of src/EtgMultiplayerEnemyShardFx.cs
-// (see tests/test_enemy_shard_fx_wire.ps1). It checks the byte layout, strict validation,
-// bounded count, clamping and record round-trip; it never touches Unity or the game.
+// Standalone shape checks exercise the production wire; full mode also projects the host builder and reader.
 using System;
 using System.Collections;
 using System.Collections.Generic;
 
-namespace EtgMultiplayer
-{
-    public static class WireProtocol
-    {
-        public const uint Magic = 0x4D475445;
-        public const int MaxInnerPayload = 1164;
-    }
-}
+using EtgMultiplayer;
 
 public static class EnemyShardFxWireTests
 {
@@ -63,11 +54,55 @@ public static class EnemyShardFxWireTests
         return (byte[])method.Invoke(null, new object[] { revision, list, start, count });
     }
 
-    private static bool Validate(byte[] packet, byte revision)
+    // Independent little-endian samples. Do not use the host builder or production offsets.
+    private static byte[] Sample(int count, byte revision)
     {
-        System.Reflection.MethodInfo method = PluginType().GetMethod("ValidateEnemyShardBurst",
-            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
-        return (bool)method.Invoke(null, new object[] { packet, revision, 0, -1 });
+        byte[] b = new byte[8 + count * 28];
+        b[0] = 0x45; b[1] = 0x54; b[2] = 0x47; b[3] = 0x4d;
+        b[4] = 0x1b; b[6] = (byte)count; b[7] = revision;
+        for (int i = 0; i < count; i++)
+            for (int j = 20; j < 26; j++) b[8 + 28 * i + j] = (byte)(j + 1);
+        return b;
+    }
+
+    private static void Shape(byte revision)
+    {
+        Check(EnemyShardFxWire.Message == 0x1b, "opcode must be 0x1B");
+        Check(EnemyShardFxWire.HeaderSize == 8 && EnemyShardFxWire.RecordSize == 28, "wire sizes");
+        Check(EnemyShardFxWire.MaxRecords == 41, "MaxRecords=(1164-8)/28=41");
+        Check(!EnemyShardFxWire.Validate(null, revision), "null");
+        Check(!EnemyShardFxWire.Validate(new byte[7], revision), "short header");
+        foreach (int n in new int[] {0, 1, 2, 41, 42})
+        {
+            byte[] b = Sample(n, revision);
+            bool expected = n > 0 && n <= 41;
+            Check(EnemyShardFxWire.Validate(b, revision) == expected, "independent count " + n);
+            byte[] wrapped = new byte[b.Length + 7];
+            wrapped[0] = wrapped[wrapped.Length - 1] = 0xee;
+            Array.Copy(b, 0, wrapped, 3, b.Length);
+            Check(EnemyShardFxWire.ValidateRange(wrapped, 3, b.Length, revision) == expected, "slice count " + n);
+            Check(!EnemyShardFxWire.Validate(wrapped, revision), "whole includes sentinels");
+            if (!expected) continue;
+            for (int i = 0; i < n; i++)
+                for (int j = 26; j < 28; j++)
+                {
+                    int k = 3 + 8 + i * 28 + j; wrapped[k] = 1;
+                    Check(!EnemyShardFxWire.ValidateRange(wrapped, 3, b.Length, revision), "record tail " + i + ":" + j);
+                    wrapped[k] = 0;
+                }
+            Check(!EnemyShardFxWire.ValidateRange(wrapped, 3, b.Length - 1, revision), "short range");
+            Check(!EnemyShardFxWire.ValidateRange(wrapped, 3, b.Length + 1, revision), "long range");
+        }
+        byte[] single = Sample(1, revision);
+        foreach (int k in new int[] {0, 4, 5, 6, 7})
+        {
+            single[k] ^= 1;
+            Check(!EnemyShardFxWire.Validate(single, revision), "invalid independent header " + k);
+            single[k] ^= 1;
+        }
+        Check(!EnemyShardFxWire.ValidateRange(single, -1, 36, revision), "negative offset");
+        Check(!EnemyShardFxWire.ValidateRange(single, 0, -1, revision), "negative range");
+        Check(!EnemyShardFxWire.ValidateRange(single, Int32.MaxValue, 36, revision), "out of range");
     }
 
     private static object Read(byte[] packet, int index)
@@ -116,6 +151,12 @@ public static class EnemyShardFxWireTests
     public static int Main(string[] args)
     {
         byte revision = 133;
+        Shape(revision);
+        if (args.Length == 1 && args[0] == "--shape-only")
+        {
+            Console.WriteLine("ENEMY-SHARD-FX-SHAPE " + (failures == 0 ? "PASS" : "FAIL"));
+            return failures == 0 ? 0 : 1;
+        }
         Check(ConstByte("MsgEnemyShardBurst") == 0x1B, "opcode must be 0x1B");
         Check(ConstInt("EnemyShardBurstHeaderSize") == 8, "header is 8 bytes");
         Check(ConstInt("EnemyShardBurstRecordSize") == 28, "record is 28 bytes");
@@ -156,14 +197,14 @@ public static class EnemyShardFxWireTests
         Check((ushort)FieldValue(read, "id") == 0x1234, "round-trip id");
         Check((short)FieldValue(read, "forceY") == -2345, "round-trip forceY");
         Check((uint)FieldValue(read, "hostFrame") == 77u, "round-trip hostFrame");
-        Check(Validate(packet, revision), "built packet validates");
+        Check(EnemyShardFxWire.Validate(packet, revision), "built packet validates");
 
         object two = NewRecord(7, 0, 0, 0, 0, 0, 0, 1u, 2u);
         object three = NewRecord(9, 255, 255, -32000, 32000, -32000, 32000, 4294967295u, 4294967295u);
         byte[] multiPacket = Build(revision, new object[] { one, two, three }, 0, 3);
         Check(multiPacket != null && multiPacket.Length == 8 + 3 * 28, "multi-record packet length");
         Check(multiPacket[6] == 3, "multi-record count");
-        Check(Validate(multiPacket, revision), "multi-record packet validates");
+        Check(EnemyShardFxWire.Validate(multiPacket, revision), "multi-record packet validates");
         object readTwo = Read(multiPacket, 2);
         Check((ushort)FieldValue(readTwo, "id") == 9, "third record id");
         Check((byte)FieldValue(readTwo, "cluster") == 255, "third record cluster");
@@ -174,27 +215,35 @@ public static class EnemyShardFxWireTests
             maxRecords[i] = NewRecord((ushort)(i + 1), 0, 0, 1, 2, 3, 4, (uint)i, (uint)i);
         byte[] maxPacket = Build(revision, maxRecords, 0, 41);
         Check(maxPacket != null && maxPacket.Length == 8 + 41 * 28, "41-record packet fits the inner payload");
-        Check(Validate(maxPacket, revision), "41-record packet validates");
-        Check(Build(revision, maxRecords, 0, 42) == null, "42 records are refused by the builder");
+        Check(EnemyShardFxWire.Validate(maxPacket, revision), "41-record packet validates");
+        Check(Build(revision, maxRecords, 0, 0) == null, "empty builder batch is refused");
+        object[] tooMany = new object[42];
+        Array.Copy(maxRecords, tooMany, 41); tooMany[41] = one;
+        Check(Build(revision, tooMany, 0, 42) == null, "42 records are refused by the builder");
+        byte[] framed = new byte[maxPacket.Length + 2];
+        framed[0] = framed[framed.Length - 1] = 0xff;
+        Array.Copy(maxPacket, 0, framed, 1, maxPacket.Length);
+        Check(EnemyShardFxWire.ValidateRange(framed, 1, maxPacket.Length, revision), "borrowed builder result validates");
+        Check(!EnemyShardFxWire.Validate(framed, revision), "framed builder result is not a bare packet");
 
         byte[] truncated = new byte[packet.Length - 1];
         Array.Copy(packet, truncated, truncated.Length);
-        Check(!Validate(truncated, revision), "truncated packet is refused");
+        Check(!EnemyShardFxWire.Validate(truncated, revision), "truncated packet is refused");
         byte[] extended = new byte[packet.Length + 1];
         Array.Copy(packet, extended, packet.Length);
-        Check(!Validate(extended, revision), "trailing byte is refused");
+        Check(!EnemyShardFxWire.Validate(extended, revision), "trailing byte is refused");
         byte[] wrongMagic = (byte[])packet.Clone(); wrongMagic[0] = 0;
-        Check(!Validate(wrongMagic, revision), "wrong magic is refused");
+        Check(!EnemyShardFxWire.Validate(wrongMagic, revision), "wrong magic is refused");
         byte[] wrongType = (byte[])packet.Clone(); wrongType[4] = 0x10;
-        Check(!Validate(wrongType, revision), "wrong type is refused");
+        Check(!EnemyShardFxWire.Validate(wrongType, revision), "wrong type is refused");
         byte[] headerReserved = (byte[])packet.Clone(); headerReserved[5] = 1;
-        Check(!Validate(headerReserved, revision), "non-zero header reserved byte is refused");
+        Check(!EnemyShardFxWire.Validate(headerReserved, revision), "non-zero header reserved byte is refused");
         byte[] recordReserved = (byte[])packet.Clone(); recordReserved[34] = 1;
-        Check(!Validate(recordReserved, revision), "non-zero record reserved word is refused");
+        Check(!EnemyShardFxWire.Validate(recordReserved, revision), "non-zero record reserved word is refused");
         byte[] wrongRevision = (byte[])packet.Clone(); wrongRevision[7] = 132;
-        Check(!Validate(wrongRevision, revision), "wrong revision is refused");
+        Check(!EnemyShardFxWire.Validate(wrongRevision, revision), "wrong revision is refused");
         byte[] zeroCount = (byte[])packet.Clone(); zeroCount[6] = 0;
-        Check(!Validate(zeroCount, revision), "zero count is refused");
+        Check(!EnemyShardFxWire.Validate(zeroCount, revision), "zero count is refused");
 
         Check(QuantizeForce(12.345f) == 1235 || QuantizeForce(12.345f) == 1234, "force quantisation x100");
         Check(QuantizeForce(1000f) == 32000, "force quantisation clamps high");

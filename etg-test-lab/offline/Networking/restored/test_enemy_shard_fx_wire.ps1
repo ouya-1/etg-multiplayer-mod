@@ -17,7 +17,7 @@ $source = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerEnemyShardFx
 $index = New-TestInputIndex -SourceFiles $source
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $members = @(
-    foreach ($name in 'BuildEnemyShardBurstPacket','ReadEnemyShardBurstRecord','ValidateEnemyShardBurst','QuantizeShardForce','QuantizeShardSpawn') {
+    foreach ($name in 'BuildEnemyShardBurstPacket','ReadEnemyShardBurstRecord','QuantizeShardForce','QuantizeShardSpawn') {
         (Get-TestMember -Index $index -TypeName $owner -Kind Method -Name $name).Source
     }
     foreach ($name in 'MsgEnemyShardBurst','EnemyShardBurstHeaderSize','EnemyShardBurstRecordSize','EnemyShardBurstMaxRecords',
@@ -31,30 +31,35 @@ $baseline = "using System; using System.Collections.Generic; namespace EtgMultip
 $extracted = Join-Path $run 'EnemyShardFxWireMethods.cs'
 [IO.File]::WriteAllText($extracted, $baseline)
 $fixture = Join-Path $PSScriptRoot '../../../support/restored-companions/EnemyShardFxWireTests.cs'
-Copy-Item $source,$fixture,$PSCommandPath -Destination $run
+$wire = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerEnemyShardFxWire.cs'
+$protocol = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProtocol.cs'
+$stream = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerReliableStream.cs'
+$wireText = [IO.File]::ReadAllText($wire)
+Copy-Item $source,$wire,$protocol,$stream,$fixture,$PSCommandPath -Destination $run
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $exe = Join-Path $run 'EnemyShardFxWireTests.exe'
 $writer = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProjectileWire.cs'
-& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture $writer
+& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture $writer $wire $protocol $stream
 if ($LASTEXITCODE -ne 0) { throw "Wire compilation failed: $run" }
 $output = & $exe
 $code = $LASTEXITCODE
 $output | Tee-Object -FilePath (Join-Path $run 'result.log')
 if ($code -ne 0) { throw "Wire regression failed: $run" }
 $mutations = @(
-    @{ Name='opcode-wrong'; Old='private const byte MsgEnemyShardBurst = 0x1B;'; New='private const byte MsgEnemyShardBurst = 0x1C;'; Failure='opcode must be 0x1B' },
-    @{ Name='magic-not-checked'; Old='if (BitConverter.ToUInt32(data, start) != WireProtocol.Magic) return false;'; New='if (false) return false;'; Failure='wrong magic is refused' },
-    @{ Name='header-reserved-not-checked'; Old='if (data[start + 5] != 0) return false;'; New='if (false) return false;'; Failure='non-zero header reserved byte is refused' },
-    @{ Name='revision-not-checked'; Old='if (data[start + 7] != revision) return false;'; New='if (false) return false;'; Failure='wrong revision is refused' },
-    @{ Name='record-reserved-not-checked'; Old='if (BitConverter.ToUInt16(data, start + off + 26) != 0u) return false;'; New='if (false) return false;'; Failure='non-zero record reserved word is refused' },
-    @{ Name='force-quantisation-not-clamped'; Old='value * EnemyShardBurstForceUnits'; New='value * (EnemyShardBurstForceUnits + 1f)'; Failure='force quantisation x100' },
-    @{ Name='max-records-derivation-wrong'; Old='(WireProtocol.MaxInnerPayload - EnemyShardBurstHeaderSize) / EnemyShardBurstRecordSize'; New='(WireProtocol.MaxInnerPayload - EnemyShardBurstHeaderSize) / (EnemyShardBurstRecordSize - 1)'; Failure='MaxRecords=(1164-8)/28=41' },
-    @{ Name='record-offset-wrong'; Old='record.forceY = BitConverter.ToInt16(data, off + 6);'; New='record.forceY = BitConverter.ToInt16(data, off + 7);'; Failure='round-trip forceY' }
+    @{ Target='Wire'; Name='opcode-wrong'; Old='internal const byte Message = 0x1B;'; New='internal const byte Message = 0x1C;'; Failure='opcode must be 0x1B' },
+    @{ Target='Wire'; Name='magic-not-checked'; Old='if (BitConverter.ToUInt32(data, offset) != WireProtocol.Magic) return false;'; New='if (false) return false;'; Failure='wrong magic is refused' },
+    @{ Target='Wire'; Name='header-reserved-not-checked'; Old='if (data[offset + 5] != 0) return false;'; New='if (false) return false;'; Failure='non-zero header reserved byte is refused' },
+    @{ Target='Wire'; Name='revision-not-checked'; Old='if (data[offset + 7] != revision) return false;'; New='if (false) return false;'; Failure='wrong revision is refused' },
+    @{ Target='Wire'; Name='record-reserved-not-checked'; Old='if (BitConverter.ToUInt16(data, offset + off + 26) != 0u) return false;'; New='if (false) return false;'; Failure='non-zero record reserved word is refused' },
+    @{ Target='Host'; Name='force-quantisation-not-clamped'; Old='value * EnemyShardBurstForceUnits'; New='value * (EnemyShardBurstForceUnits + 1f)'; Failure='force quantisation x100' },
+    @{ Target='Wire'; Name='max-records-derivation-wrong'; Old='(WireProtocol.MaxInnerPayload - HeaderSize) / RecordSize'; New='(WireProtocol.MaxInnerPayload - HeaderSize) / (RecordSize - 1)'; Failure='MaxRecords=(1164-8)/28=41' },
+    @{ Target='Host'; Name='record-offset-wrong'; Old='record.forceY = BitConverter.ToInt16(data, off + 6);'; New='record.forceY = BitConverter.ToInt16(data, off + 7);'; Failure='round-trip forceY' }
 )
 # Match C# tokens, not indentation, comments, or line endings. Every control must
 # still compile, run, and trip the designated behavioral assertion.
-$tokens = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($baseline).GetRoot().DescendantTokens())
 foreach ($mutation in $mutations) {
+    $basis = if ($mutation.Target -eq 'Wire') { $wireText } else { $baseline }
+    $tokens = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($basis).GetRoot().DescendantTokens())
     $needle = @([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens($mutation.Old) | Where-Object Text)
     $sites = @(for ($i = 0; $i -le $tokens.Count - $needle.Count; $i++) {
         if ($tokens[$i].Text -cne $needle[0].Text) { continue }
@@ -65,9 +70,10 @@ foreach ($mutation in $mutations) {
     $from = $tokens[$sites[0]].Span.Start
     $to = $tokens[($sites[0]+$needle.Count-1)].Span.End
     $mutated = Join-Path $run ($mutation.Name + '.cs')
-    [IO.File]::WriteAllText($mutated, $baseline.Remove($from,$to-$from).Insert($from,$mutation.New))
+    [IO.File]::WriteAllText($mutated, $basis.Remove($from,$to-$from).Insert($from,$mutation.New))
     $mutantExe = Join-Path $run ($mutation.Name + '.exe')
-    & $csc -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutated $fixture $writer *> (Join-Path $run ($mutation.Name + '-compile.log'))
+    $units = if ($mutation.Target -eq 'Wire') { $extracted,$mutated } else { $mutated,$wire }
+    & $csc -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" @units $fixture $writer $protocol $stream *> (Join-Path $run ($mutation.Name + '-compile.log'))
     if ($LASTEXITCODE -ne 0) { throw "Mutation must compile: $($mutation.Name)" }
     $mutantOutput = & $mutantExe
     $mutantCode = $LASTEXITCODE

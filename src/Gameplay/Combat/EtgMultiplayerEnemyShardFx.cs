@@ -15,7 +15,7 @@ namespace EtgMultiplayer
     // 实际产生的**事实**：enemy wireId + clusterIndex + objectIndex + 触发力（×100 量化）+
     // 触发位置（×16 量化）+ 主机帧/UTC；不携带对象引用，不收/不放伤害、物理或死亡权威。
     //
-    // 布局（真源就是本文件，tests/EnemyShardFxWireTests.cs 离线复算）：
+    // 布局（线规见 EnemyShardFxWire；组包及读回在本宿主）：
     //   [0..3] magic | [4] 0x1B | [5] 保留(=0) | [6] count | [7] ProtocolRevision
     //   记录 28B：id u16@0 | cluster u8@2 | object u8@3
     //            | forceX/Y/Z i16@4/6/20 | spawnX/Y i16@8/10 | hostFrame u32@12 | hostUtcMs u32@16
@@ -28,11 +28,10 @@ namespace EtgMultiplayer
     // （rotationMultiplier/inertialMass）还原，簇/对象索引必须命中本端资源卡。
     public partial class EtgMultiplayerPlugin
     {
-        private const byte MsgEnemyShardBurst = 0x1B;
-        private const int EnemyShardBurstHeaderSize = 8;
-        private const int EnemyShardBurstRecordSize = 28;
-        private const int EnemyShardBurstMaxRecords =
-            (WireProtocol.MaxInnerPayload - EnemyShardBurstHeaderSize) / EnemyShardBurstRecordSize;
+        private const byte MsgEnemyShardBurst = EnemyShardFxWire.Message;
+        private const int EnemyShardBurstHeaderSize = EnemyShardFxWire.HeaderSize;
+        private const int EnemyShardBurstRecordSize = EnemyShardFxWire.RecordSize;
+        private const int EnemyShardBurstMaxRecords = EnemyShardFxWire.MaxRecords;
         private const int EnemyShardBurstPerDeathMax = 64;
         private const int EnemyShardBurstChunkMax = 16;
         private const int EnemyShardBurstPendingMax = 256;
@@ -177,26 +176,6 @@ namespace EtgMultiplayer
             record.spawnY = BitConverter.ToInt16(data, off + 10);
             record.hostFrame = BitConverter.ToUInt32(data, off + 12);
             record.hostUtcMs = BitConverter.ToUInt32(data, off + 16);
-            return true;
-        }
-
-        private static bool ValidateEnemyShardBurst(byte[] data, byte revision, int start = 0, int packetLength = -1)
-        {
-            if (packetLength < 0) packetLength = data == null ? 0 : data.Length;
-            if (data == null || packetLength < EnemyShardBurstHeaderSize) return false;
-            if (BitConverter.ToUInt32(data, start) != WireProtocol.Magic) return false;
-            if (data[start + 4] != MsgEnemyShardBurst) return false;
-            if (data[start + 5] != 0) return false;
-            int count = data[start + 6];
-            if (count <= 0 || count > EnemyShardBurstMaxRecords) return false;
-            if (data[start + 7] != revision) return false;
-            if (packetLength != EnemyShardBurstHeaderSize + EnemyShardBurstRecordSize * count) return false;
-            for (int i = 0; i < count; i++)
-            {
-                int off = EnemyShardBurstHeaderSize + i * EnemyShardBurstRecordSize;
-                // 新尾部是有效数据；仅最后两字节继续保留为零。
-                if (BitConverter.ToUInt16(data, start + off + 26) != 0u) return false;
-            }
             return true;
         }
 
@@ -503,7 +482,7 @@ namespace EtgMultiplayer
         private void HandleEnemyShardBurst(byte[] data)
         {
             if (!IsClient) return;
-            if (!ValidateEnemyShardBurst(data, ProtocolRevision))
+            if (!EnemyShardFxWire.Validate(data, ProtocolRevision))
             {
                 shardInvalid++;
                 return;

@@ -851,11 +851,6 @@ namespace EtgMultiplayer
             internal const int BossRecordSize = EtgMultiplayerPlugin.BossRecordSize;
             internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
 
-            internal static bool ShardBurst(byte[] data, byte revision, int offset, int length)
-            {
-                return ValidateEnemyShardBurst(data, revision, offset, length);
-            }
-
             internal static bool EnemyStatus(PacketSlice slice)
             {
                 return ValidEnemyStatusPacketSlice(slice);

@@ -26,8 +26,8 @@ namespace EtgMultiplayer
                     valid = length == DeathStreamWire.DeathHeaderSize + DeathStreamWire.DeathRecordSize * data[offset + 6]
                         + DeathStreamWire.StreamSeqSize;
                     return true;
-                case Port.MsgEnemyShardBurst:
-                    valid = Port.ShardBurst(data, WireProtocol.Revision, offset, length);
+                case EnemyShardFxWire.Message:
+                    valid = EnemyShardFxWire.ValidateRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case EnemyChildAnimationWire.Message:
                     valid = EnemyChildAnimationWire.ValidateRange(data, offset, length, WireProtocol.Revision);
