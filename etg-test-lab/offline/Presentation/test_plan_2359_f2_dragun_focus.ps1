@@ -28,6 +28,7 @@ function Get-Members([string]$source, [string[]]$names) {
 $boss = (Read-Source 'EtgMultiplayerBosses.cs').Replace('bossesState.','') # Project to flat fixture fields
 $child = Read-Source 'EtgMultiplayerBossChildren.cs'
 $wire = Read-Source 'EtgMultiplayerBossChildrenWire.cs'
+$lifetime = Read-Source 'EtgMultiplayerBossPresentationLifetime.cs'
 $lease = Read-Source 'EtgMultiplayerBossRoomViewLeaseCore.cs'
 $crawlType = [regex]::Matches((Read-Source 'EtgMultiplayerMeduziCrawl.cs'), '(?ms)^    internal static class MeduziCrawl\b.*?^    \}')
 if ($crawlType.Count -ne 1) { throw 'Missing or ambiguous MeduziCrawl helper' }
@@ -50,7 +51,8 @@ static class WireProtocol {
     public const int MaxInnerPayload = 1200;
 }
 public sealed class DragunFocusRegression {
-    static void Check(bool ok, string label) { if (!ok) throw new Exception(label); }
+    static int checks;
+    static void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }
     struct Vector3 {
         public float x,y,z;
         public Vector3(float x, float y, float z) { this.x=x; this.y=y; this.z=z; }
@@ -68,6 +70,7 @@ public sealed class DragunFocusRegression {
     }
     class GameObject {
         public bool activeInHierarchy=true, attached, destroyed;
+        public Action beforeDestroy;
         public Transform transform = new Transform();
         public GameObject(string name) {}
         public int GetInstanceID() { return 42; }
@@ -76,8 +79,13 @@ public sealed class DragunFocusRegression {
         public static class Object {
             public static void Destroy(object obj) {
                 GameObject go=obj as GameObject;
-                if (go==null) return;
+                if (go==null) {
+                    Material m=obj as Material;
+                    if (m!=null) m.destroyCalls++;
+                    return;
+                }
                 Check(!go.attached && !go.destroyed, "destroyed while attached or destroyed twice");
+                if (go.beforeDestroy!=null) go.beforeDestroy();
                 go.destroyed=true;
             }
         }
@@ -141,17 +149,14 @@ public sealed class DragunFocusRegression {
     class EnemyState { public AIActor actor; public bool clientTerminal; }
     struct Vector2 { public static Vector2 zero; }
     class SpeculativeRigidbody { public Vector2 Velocity; public bool CollideWithOthers, CollideWithTileMap, enabled; }
-    class BossPresentationLifetime {
-        public bool IsReplica, Ended;
-        public BossPresentationLifetime(bool replica, float now, float scaled) { IsReplica=replica; }
-        public bool Finished(float now, float scaled) { return false; }
-        public void ObserveSource(float now, float scaled, bool alive) {}
-        public bool AcceptFrame(float now, float scaled, bool alive) { return true; }
-    }
     enum RetiringVisualReason { ClipDone, Timeout }
     class Visuals {
-        public bool Begin(int token, float now) { return true; }
-        public void Dispose(int token, RetiringVisualReason why, float now) {}
+        public int begins, disposals, token;
+        public RetiringVisualReason reason;
+        public bool Begin(int token, float now) { begins++; return true; }
+        public void Dispose(int token, RetiringVisualReason why, float now) {
+            disposals++; this.token=token; reason=why;
+        }
     }
     Visuals retiringVisuals = new Visuals();
 
@@ -166,6 +171,7 @@ public sealed class DragunFocusRegression {
     class Texture {}
     class Material {
         public bool hasReflection, failSetFloat;
+        public int destroyCalls;
         public float reflection;
         public static int copies;
         public Material() {}
@@ -368,7 +374,120 @@ public sealed class DragunFocusRegression {
         Tick(); Off(camera,label);
         Check(before.destroyed,label+": proxy leak");
     }
-    public static void Run() { TestMeduziCrawl(); new DragunFocusRegression().Test(); }
+    static void Clocks(float wall, float game) { Time.unscaledTime=wall; BraveTime.ScaledTimeSinceStartup=game; }
+    static byte[][] RetirementFrame(int id, uint sequence, int count) {
+        byte[] packet = new byte[BossChildrenWire.HeaderSize + count * BossChildrenWire.RecordSize];
+        BitConverter.GetBytes(WireProtocol.Magic).CopyTo(packet,0);
+        packet[4]=BossChildrenWire.MsgBossChildren; packet[5]=packet[6]=(byte)count; packet[7]=ProtocolRevision;
+        BitConverter.GetBytes(sequence).CopyTo(packet,8); BitConverter.GetBytes((ushort)id).CopyTo(packet,12);
+        packet[15]=(byte)Math.Max(1,(count+BossChildrenWire.PartsPerPacket-1)/BossChildrenWire.PartsPerPacket);
+        for (int i=0; i<count; i++)
+            BitConverter.GetBytes((uint)i+1).CopyTo(packet,BossChildrenWire.HeaderSize+i*BossChildrenWire.RecordSize);
+        return BossChildrenWire.Split(packet,packet.Length);
+    }
+
+    void TestRetirement() {
+        Clocks(20,100);
+        AIActor host=Spawn(101,false);
+        Check(RetainBossChildrenForDeath(101,host,false),"host retained");
+        var life=bossChildrenRetirements[101].lifetime;
+        Clocks(90,144.99f); PruneBossChildren();
+        Check(!life.Ended && !host.gameObject.destroyed,"host cap uses game clock");
+        Clocks(91,145); PruneBossChildren();
+        Check(life.Ended && life.Advance(91,145,true)==BossPresentationLifetime.Phase.RepeatEnd,"host starts end at cap");
+        Clocks(92.99f,145); PruneBossChildren();
+        Check(bossChildrenRetirements.ContainsKey(101),"host repeats end before two wall seconds");
+        Clocks(93,145); PruneBossChildren();
+        Check(!bossChildrenRetirements.ContainsKey(101) && !host.gameObject.destroyed && retiringVisuals.disposals==0,
+            "host end releases only display at exact deadline");
+        var sourceLost=new BossPresentationLifetime(false,94,145);
+        Check(sourceLost.Advance(94,145,false)==BossPresentationLifetime.Phase.RepeatEnd
+            && sourceLost.Advance(95.99f,145,true)==BossPresentationLifetime.Phase.RepeatEnd
+            && sourceLost.Advance(96,145,true)==BossPresentationLifetime.Phase.Released,
+            "host source loss starts irreversible end repeat even with frozen game time");
+        var scaledCap=new BossPresentationLifetime(true,94,145);
+        Check(scaledCap.Advance(95,189.99f,true)==BossPresentationLifetime.Phase.Live
+            && scaledCap.Advance(95,190,true)==BossPresentationLifetime.Phase.Released
+            && !scaledCap.AcceptFrame(95,190,true),"replica game-time cap cannot be bypassed by a timely frame");
+
+        Clocks(100,200);
+        AIActor replica=Spawn(102,true);
+        Check(RetainBossChildrenForDeath(102,replica,true) && RetainBossChildrenForDeath(102,replica,true)
+            && bossChildrenRetirements.Count==1 && retiringVisuals.begins==1,"duplicate does not reacquire");
+        Clocks(102,201); Send(102,true,1,2,3);
+        BossChildrenFrame frame=bossChildrenFrames[102];
+        byte[] complete=frame.packet;
+        Clocks(104,201);
+        HandleBossChildren(RetirementFrame(102,frame.sequence,0)[0]);
+        HandleBossChildren(RetirementFrame(102,frame.sequence+1,29)[0]);
+        Check(ReferenceEquals(complete,frame.packet) && frame.receivedAt==102,
+            "duplicate terminal and incomplete newer frame keep previous complete frame");
+        Clocks(104.99f,201); PruneBossChildren();
+        Check(!replica.gameObject.destroyed,"complete frame extends real-time stale deadline");
+        seq = frame.sequence + 1; // Advance past the pending partial sequence before Send increments it.
+        Clocks(105,201); Send(102,true,5,6,7); PruneBossChildren();
+        Check(replica.gameObject.destroyed && retiringVisuals.disposals==1
+            && retiringVisuals.reason==RetiringVisualReason.Timeout,"late full frame cannot revive stale replica");
+
+        Clocks(110,210);
+        AIActor overtaken=Spawn(103,true);
+        HandleBossChildren(RetirementFrame(103,20,0)[0]);
+        Check(RetainBossChildrenForDeath(103,overtaken,true),"early empty end retained through gameplay terminal");
+        BossChildView part=bossChildren[103].dragunHead;
+        part.sprite=new tk2dSprite();
+        var owned=new Material(); var baseline=new Material();
+        part.overrideColorMaterial=owned; part.overrideColorBaseline=baseline;
+        part.statusMaterial=new Material(); part.material=new Material(); part.phantomMaterial=new Material();
+        part.sprite.renderer.sharedMaterial=owned;
+        part.sprite.gameObject.beforeDestroy=() => Check(
+            ReferenceEquals(part.sprite.renderer.sharedMaterial,baseline) && owned.destroyCalls==0,
+            "restore still-owned material before destroying the mirror and its copy");
+        IsClient=false; // Cleanup must honor original visual ownership after a role change.
+        PruneBossChildren(); DropBossChildren(103,true);
+        Check(overtaken.gameObject.destroyed && part.sprite.gameObject.destroyed && owned.destroyCalls==1
+            && baseline.destroyCalls==0 && part.statusMaterial.destroyCalls==1 && part.material.destroyCalls==1
+            && part.phantomMaterial.destroyCalls==1 && retiringVisuals.disposals==2
+            && retiringVisuals.token==overtaken.gameObject.GetInstanceID()
+            && retiringVisuals.reason==RetiringVisualReason.ClipDone && !bossChildrenFrames.ContainsKey(103),
+            "early end releases replica and owned objects only once");
+        IsClient=true;
+        tombstone=true;
+        HandleBossChildren(RetirementFrame(103,21,0)[0]);
+        Check(!bossChildrenFrames.ContainsKey(103),"late terminal cannot recreate a retired display");
+        tombstone=false;
+
+        Clocks(120,300);
+        for (int id=150; id<182; id++)
+            Check(RetainBossChildrenForDeath(id,Spawn(id,false),false),"retirement capacity below cap");
+        Check(!RetainBossChildrenForDeath(182,Spawn(182,false),false) && bossChildrenRetirements.Count==32,
+            "retirement cap is 32");
+        ClearBossChildren();
+
+        Clocks(130,300);
+        HandleBossChildren(RetirementFrame(200,1,0)[0]);
+        Clocks(140,300); PruneBossChildren();
+        Check(bossChildrenFrames.ContainsKey(200),"orphan frame retained at exactly ten seconds");
+        Clocks(140.01f,300); PruneBossChildren();
+        Check(!bossChildrenFrames.ContainsKey(200),"orphan frame released strictly after ten seconds");
+
+        var warmHost=new BossPresentationLifetime(false,0,0);
+        var warmReplica=new BossPresentationLifetime(true,0,0);
+        int sum=0;
+        for (int i=0; i<10000; i++) sum+=(int)warmHost.Advance(1,1,true)+(int)warmReplica.Advance(1,1,false);
+        long before=GC.GetAllocatedBytesForCurrentThread();
+        for (int i=0; i<10000; i++) sum+=(int)warmHost.Advance(1,1,true)+(int)warmReplica.Advance(1,1,false);
+        long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
+        Check(sum==0 && bytes==0,"warm phase decisions must be live and allocate 0 B (got "+bytes+")");
+        Console.WriteLine("PASS retirement phase: 10000 host + 10000 replica decisions, allocated={0} B",bytes);
+    }
+
+    public static void Run() {
+        TestMeduziCrawl();
+        new DragunFocusRegression().TestRetirement();
+        Clocks(10,0);
+        new DragunFocusRegression().Test();
+        Console.WriteLine("F2 all checks={0}",checks);
+    }
     void Test() {
         CameraController first=gm.MainCameraController;
         AIActor decoy=Spawn(8,true); decoy.controller.head=null;
@@ -424,7 +543,12 @@ public sealed class DragunFocusRegression {
         On(22,expected); Send(22,false,0,0,0,true); Yield(second,"missing sample");
         Send(22,true,5,6,7); On(22,expected); Send(22,true,1,2,3,false,true); Yield(second,"invalid sibling");
         Send(22,true,5,6,7); On(22,expected); bossChildrenFrames.Remove(22); Yield(second,"dropped frame");
-        Send(22,true,5,6,7); On(22,expected); gold=Spawn(22,true); Yield(second,"same-id replacement");
+        Send(22,true,5,6,7); On(22,expected);
+        var lastFrame=bossChildrenFrames[22].packet;
+        var oldMirror=bossChildren[22].dragunHead.sprite.gameObject;
+        gold=Spawn(22,true); Yield(second,"same-id replacement");
+        Check(oldMirror.destroyed && ReferenceEquals(lastFrame,bossChildrenFrames[22].packet),
+            "view rebuild destroys the old mirror but retains the last complete packet");
         Send(22,true,5,6,7); On(22,expected); gold.healthHaver.IsDead=true; Yield(second,"death");
         gold.healthHaver.IsDead=false;
         On(22,expected); enemyStates[22].clientTerminal=true; Yield(second,"terminal"); enemyStates[22].clientTerminal=false;
@@ -444,6 +568,6 @@ public sealed class DragunFocusRegression {
 $fields = [regex]::Matches($boss, '(?m)^        private \w+ dragunClientHead(?:Focus|Camera|Id)[^;]*;')
 if ($fields.Count -ne 3) { throw 'Missing production focus fields' }
 $leaseDoubles = 'struct IntVector2 { public static IntVector2 Zero; } class Minimap { public bool TemporarilyPreventMinimap; public void ToggleMinimap(bool on) {} }'
-$source = @($wire, $leaseDoubles, $lease.Substring($lease.IndexOf('namespace EtgMultiplayer')), $fixture, ($fields.Value -join "`n"), ($members -join "`n"), '}}') -join "`n"
+$source = @($wire, $lifetime, $leaseDoubles, $lease.Substring($lease.IndexOf('namespace EtgMultiplayer')), $fixture, ($fields.Value -join "`n"), ($members -join "`n"), '}}') -join "`n"
 Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 [EtgMultiplayer.DragunFocusRegression]::Run()

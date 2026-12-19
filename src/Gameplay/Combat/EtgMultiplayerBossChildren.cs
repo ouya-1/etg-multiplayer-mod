@@ -665,10 +665,11 @@ namespace EtgMultiplayer
             }
             foreach (KeyValuePair<int, BossChildrenRetirement> entry in bossChildrenRetirements)
             {
-                entry.Value.lifetime.ObserveSource(Time.unscaledTime, BraveTime.ScaledTimeSinceStartup, entry.Value.actor != null);
-                if (!entry.Value.lifetime.Finished(Time.unscaledTime, BraveTime.ScaledTimeSinceStartup))
+                BossPresentationLifetime.Phase phase = entry.Value.lifetime.Advance(
+                    Time.unscaledTime, BraveTime.ScaledTimeSinceStartup, entry.Value.actor != null);
+                if (phase != BossPresentationLifetime.Phase.Released)
                 {
-                    BroadcastBossChildrenFrame(entry.Key, entry.Value.actor, entry.Value.lifetime.Ended);
+                    BroadcastBossChildrenFrame(entry.Key, entry.Value.actor, phase == BossPresentationLifetime.Phase.RepeatEnd);
                     BroadcastBossDeathView(entry.Key, entry.Value);
                 }
             }
@@ -973,8 +974,8 @@ namespace EtgMultiplayer
             bossChildrenExpired.Clear();
             foreach (KeyValuePair<int, BossChildrenRetirement> entry in bossChildrenRetirements)
             {
-                entry.Value.lifetime.ObserveSource(Time.unscaledTime, BraveTime.ScaledTimeSinceStartup, entry.Value.actor != null);
-                if (entry.Value.lifetime.Finished(Time.unscaledTime, BraveTime.ScaledTimeSinceStartup)) bossChildrenExpired.Add(entry.Key);
+                if (entry.Value.lifetime.Advance(Time.unscaledTime, BraveTime.ScaledTimeSinceStartup, entry.Value.actor != null)
+                    == BossPresentationLifetime.Phase.Released) bossChildrenExpired.Add(entry.Key);
             }
             foreach (int id in bossChildrenExpired) DropBossChildren(id, true);
             bossChildrenExpired.Clear();
