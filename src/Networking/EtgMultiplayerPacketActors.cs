@@ -10,19 +10,19 @@ namespace EtgMultiplayer
         {
             switch (opcode)
             {
-                case Port.MsgEnemySnap:
+                case EnemySnapWire.Message:
                     valid = EnemySnapWire.IsCompleteRange(data, offset, length, WireProtocol.Revision);
                     return true;
-                case Port.MsgEnemyRemove:
+                case ActorPacketWire.MsgEnemyRemove:
                     valid = ValidEnemyRemove(data, offset, length, data[offset + 6]);
                     return true;
-                case Port.MsgEnemySpawn:
+                case ActorPacketWire.MsgEnemySpawn:
                     valid = length >= 9 && data[offset + 8] > 0 && length >= 9 + data[offset + 8];
                     return true;
-                case Port.MsgEnemyRequest:
+                case ActorPacketWire.MsgEnemyRequest:
                     valid = length >= 8 + 2 * data[offset + 6];
                     return true;
-                case Port.MsgEnemyDeath:
+                case DeathStreamWire.MsgEnemyDeath:
                     valid = length == DeathStreamWire.DeathHeaderSize + DeathStreamWire.DeathRecordSize * data[offset + 6]
                         + DeathStreamWire.StreamSeqSize;
                     return true;
@@ -225,8 +225,8 @@ namespace EtgMultiplayer
             for (int record = 0; record < count; record++)
             {
                 byte flags = data[offset + 10 + 3 * record];
-                if (flags != CompanionAdmission.DeathFlagsSilentRetire
-                    && (flags & ~(byte)(3 | CompanionAdmission.DeathFlagsDisplacerImage)) != 0) return false;
+                if (flags != ActorPacketWire.DeathFlagsSilentRetire
+                    && (flags & ~(byte)(3 | ActorPacketWire.DeathFlagsDisplacerImage)) != 0) return false;
             }
             return true;
         }

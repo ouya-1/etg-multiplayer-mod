@@ -17,7 +17,7 @@ $groups = [ordered]@{
     Runtime = 'EtgPluginContext EtgDomainRoutes Mod'
     Session = 'Session Lifecycle ModNetworkHeartbeat Reconnect ConnectionStateCore SessionAuthorityAccess SessionAuthorityCore DifficultyModes'
     World = 'World Floors Rooms ChallengeSnapshotClockCore NativeEnemyObstacles'
-    Networking = 'Transport ModProtocolIngress StateCoalesce Protocol ChallengeRoomTransport ChallengeRoomWire PacketSlice StatsWire'
+    Networking = 'Transport ModProtocolIngress StateCoalesce Protocol ChallengeRoomTransport ChallengeRoomWire PacketSlice StatsWire ActorPacketWire'
     'Gameplay/Combat' = 'ModEnemyLifecycle Combat CombatHitScopeCore EnemyProjectileSpeed'
     'Gameplay/ItemsAndOther/Quest' = 'ChallengeReveal'
     Diagnostics = 'RoomVisibilityCountersCore RoomVisibilityDiagnostics'
@@ -383,6 +383,7 @@ internal sealed class EtgMultiplayerPlugin : IEtgWorldPacketRoute, IEtgEnemyLife
 $projection = [ordered]@{
     Context = $trees.EtgPluginContext; Routes = $trees.EtgDomainRoutes
     Wire = $trees.ChallengeRoomWire; Slice = $trees.PacketSlice; Clock = $trees.ChallengeSnapshotClockCore
+    ActorWire = $trees.ActorPacketWire
     Probe = [CSharpSyntaxTree]::ParseText($fixture,$parse,'E15-projection.cs')
 }
 function Exercise($units) {

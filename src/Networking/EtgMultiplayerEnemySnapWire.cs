@@ -30,6 +30,7 @@ namespace EtgMultiplayer
     /// </summary>
     public static class EnemySnapWire
     {
+        internal const byte Message = 0x10;
         public const int HeaderSize = 12;
         public const int BaseRecordSize = 10;
         public const int MaxRecordSize = 26;

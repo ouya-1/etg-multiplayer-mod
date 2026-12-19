@@ -347,13 +347,17 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
         ParticipantIdentityFlow=@('ProtocolRevision')
         ProjectileWire=@('FloatBits','WriteUInt16','WriteUInt32','WriteSingle')
         DeathStreamWire=@('MsgEnemyDeath','DeathHeaderSize','DeathRecordSize','StreamSeqSize','MsgDeathAck','AckSize')
-        CompanionAdmission=@('DeathFlagsSilentRetire','DeathFlagsDisplacerImage')
+        EnemySnapWire=@('Message')
+    }
+    if (0x10 -in $Codes) {
+        $confined.EnemySnapWire += 'IsCompleteRange','OptionalTailSize','HeaderSize','BaseRecordSize','OptDefinedMask',
+            'OptShadowSprite','OptHeight','OptGunPose','OptBeamHold','OptClipFps','OptTimeScale'
     }
     foreach ($key in $confined.Keys) {
         $owner = Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$key"
         $scopes.Add((Join-B08Scope 'using System.Runtime.InteropServices;' @(New-B08Type $owner $confined[$key])))
     }
-    foreach ($name in 'WireProtocol','EnemyHealthWire','PacketSlice','ReliableTransactionReceiver') {
+    foreach ($name in 'WireProtocol','ActorPacketWire','EnemyHealthWire','PacketSlice','ReliableTransactionReceiver') {
         $owner = Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$name"
         $scopes.Add((Join-B08Scope '' @($owner.Node.Parent.Members | ForEach-Object ToString)))
     }

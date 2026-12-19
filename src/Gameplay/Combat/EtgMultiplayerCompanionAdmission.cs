@@ -9,8 +9,8 @@ namespace EtgMultiplayer
 {
     internal static class CompanionAdmission
     {
-        public const byte DeathFlagsSilentRetire = 0x04;
-        public const byte DeathFlagsDisplacerImage = 0x08;
+        public const byte DeathFlagsSilentRetire = ActorPacketWire.DeathFlagsSilentRetire;
+        public const byte DeathFlagsDisplacerImage = ActorPacketWire.DeathFlagsDisplacerImage;
 
         internal static bool ActorIsCompanion(AIActor actor)
         {

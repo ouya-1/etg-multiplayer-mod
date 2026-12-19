@@ -156,7 +156,7 @@ namespace EtgMultiplayer
         private const byte MsgFloorSync = 0x05;    // [8..11] int seed, [12..15] int floor number
         private const byte MsgIdentity = 0x06;     // [6] PlayableCharacters byte
         private const byte MsgLeaveSession = 0x7E;  // explicit cooperative leave
-        private const byte MsgEnemySnap = 0x10;    // host->client: 12B hdr (with batchSeq), then variable 10..26B/enemy
+        private const byte MsgEnemySnap = EnemySnapWire.Message;    // host->client: 12B hdr (with batchSeq), then variable 10..26B/enemy
         //   记录：id u16 | x i16(1/16) | y i16(1/16) | flags u8 | clip u8 | frame u8 |
         //   shadowSprite u8 | seq u32 | height f32 | gunRotation i16(1/16 degree) |
         //   gunFlags u8 (present/input/attachSide/FlipY/handsHigh) | gunHeightTier u8 | reserved u16 | clipFps f32 | rootTimeScale f32
@@ -180,11 +180,11 @@ namespace EtgMultiplayer
         private const byte EnemySnapDefinedFlags = EnemySnapFlagFlip | EnemySnapFlagHittable
             | EnemySnapFlagVisible | EnemySnapFlagGunHidden | EnemySnapFlagHandHidden | EnemySnapFlagGone
             | EnemySnapFlagInactive | EnemySnapFlagEngaged;
-        private const byte MsgEnemyRemove = 0x11;  // host->client: [6]=count, then 2B/enemy id
+        private const byte MsgEnemyRemove = ActorPacketWire.MsgEnemyRemove;  // host->client: [6]=count, then 2B/enemy id
         private const byte MsgRoomSeal = 0x12;     // host->client: [6]=1 sealed / 0 unsealed
         // [6..7]=id, [8]=guidLen, [9..9+guidLen)=guid, then protocol 48 adds the entity's own
         // position (three floats) so a replica is born where the authority has the body.
-        private const byte MsgEnemySpawn = 0x13;
+        private const byte MsgEnemySpawn = ActorPacketWire.MsgEnemySpawn;
         // R8.3 / plan 11.3: the low-frequency weapon descriptor and the request that asks for one.
         // The ids are chosen from the free high range: 0x14/0x15 were already taken by the goop and
         // enemy-terminal families (the compiler caught the collision as a duplicate case label).

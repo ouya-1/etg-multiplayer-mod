@@ -37,12 +37,23 @@ $cases=@(Get-PacketOuterCases $cur $v)
 $expected=@((Get-PacketDomainMap -Domain B04).Opcode)
 if ($cases.Count -ne 56 -or (Compare-Object ($cases.Opcode | Sort-Object) ($expected | Sort-Object))) { throw 'B04 ownership differs' }
 function Canon([string]$x) { $x -replace '\s','' }
+$actorFields=@{
+    0x10='EnemySnapWire.Message'; 0x11='ActorPacketWire.MsgEnemyRemove'; 0x13='ActorPacketWire.MsgEnemySpawn'
+    0x14='ActorPacketWire.MsgEnemyRequest'; 0x1A='DeathStreamWire.MsgEnemyDeath'
+}
+$getModel=[Microsoft.CodeAnalysis.Compilation].GetMethod('GetSemanticModel',[type[]]@([Microsoft.CodeAnalysis.SyntaxTree],[bool]))
+$model=$getModel.Invoke($cur.Compilation,[object[]]@($v.Node.GetLocation().SourceTree,$false))
 $by=@{}
 foreach ($c in $cases) {
     $op=$c.Opcode
     $by[$op]=$c
     # Compare numeric ownership across the two independently bound indexes.
-    if ($op -in 0x1B,0x8B) {
+    if ($actorFields.ContainsKey($op)) {
+        $label=@($c.Section.Labels | Where-Object { $_.Value.ToString() -ceq $c.Name })[0]
+        $field=[Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetSymbolInfo($model,$label.Value,[Threading.CancellationToken]::None).Symbol
+        if (!$field -or [Microsoft.CodeAnalysis.DocumentationCommentId]::CreateDeclarationId($field) -cne ('F:EtgMultiplayer.'+$actorFields[$op]) -or
+            $legacy.Shape[$op].Opcode -ne $op -or $legacy.Whole[$op].Opcode -ne $op) { throw ('B04 wire binding drift 0x{0:X2}' -f $op) }
+    } elseif ($op -in 0x1B,0x8B) {
         if ($legacy.Shape[$op].Opcode -ne $op -or $legacy.Whole[$op].Opcode -ne $op) { throw ('wire opcode drift 0x{0:X2}' -f $op) }
     } elseif ($c.Name.Replace('Port.','') -cne $legacy.Shape[$op].Name) { throw ('B04 label drift 0x{0:X2}' -f $op) }
     $want=$legacy.Shape[$op].Section.Statements.ToString() -replace '\bcount\b','data[offset + 6]' -replace '\brevision\b','data[offset + 7]' -replace 'data\[header \+ 1\]','data[offset + 7]' -replace '\bpacket\b','PacketInput.Slice(data, offset, length)' -replace 'IsCompleteSimpleEnemyRemove','ValidEnemyRemove'
@@ -68,7 +79,7 @@ foreach ($c in $cases) {
 function Member($i,[string]$id) { (Get-TestMember -Index $i -Id $id).Source }
 $owner='EtgMultiplayer.EtgMultiplayerPlugin'
 $types='EtgMultiplayer.'
-$focus=0x11,0x13,0x14,0x1A,0x1B,0x70,0x8B,0xA4,0xB6,0xB9,0xC2
+$focus=0x10,0x11,0x13,0x14,0x1A,0x1B,0x70,0x8B,0xA4,0xB6,0xB9,0xC2
 $actor=Get-TestMember -Index $cur -Id 'T:EtgMultiplayer.PacketActors'
 if ($cur.Compilation.GetTypeByMetadataName("$owner+PacketActors")) { throw 'Nested actor validator remains' }
 $aliases=$actor.Node.Parent.Usings.ToString()
@@ -79,7 +90,7 @@ $projected=$candidate.Replace($switch.ToString(),"switch(opcode) { $($focusCases
 if ($candidate -ceq $projected) { throw 'Did not project candidate case table' }
 $wholeRows=foreach ($op in $focus) { $legacy.Whole[$op].Section.ToString().Replace('EnemyHealthWire.','LegacyEnemyHealthWire.') }
 $sliceRows=foreach ($op in $focus) { ($legacy.Shape[$op].Section.ToString().Replace('EnemyHealthWire.','LegacyEnemyHealthWire.') -replace 'return true;','return valid;') }
-$shared=foreach($name in 'PacketSlice','CompanionAdmission','DeathStreamWire','EnemyHealthWire','ProjectileWire','BeholsterChargeWire','StatueTrailWire','StatueEyeWire','BashelliskDeathWire','BossChildrenWire') {
+$shared=foreach($name in 'PacketSlice','CompanionAdmission','EnemyHealthWire','ProjectileWire','BeholsterChargeWire','StatueTrailWire','StatueEyeWire','BashelliskDeathWire','BossChildrenWire') {
     if ($name -eq 'CompanionAdmission') {
         $admission=Get-TestMember -Index $old -Id "T:$types$name"
         $only=@($admission.Node.Members | Where-Object {$_.ToString().Contains('DeathFlags') -and $_.ToString() -notmatch '\b(AIActor|PlayerController)\b'} | ForEach-Object {$_.ToString()})
@@ -101,7 +112,7 @@ $wire=foreach($n in 'DatagramBudget','MaxInnerPayload','Magic','Revision') {
     $kind = if($n -eq 'Magic'){'uint'}elseif($n -eq 'Revision'){'byte'}else{'int'}
     'public '+(Const $old "$($types)WireProtocol" $kind $n $(if($kind -eq 'uint'){'u'}else{''}))
 }
-$plugin=foreach($n in 'ProtocolRevision','MsgEnemyRemove','MsgEnemySpawn','MsgEnemyRequest','MsgEnemyDeath','MsgBossState','BossRecordSize') {
+$plugin=foreach($n in 'ProtocolRevision','MsgEnemySnap','MsgEnemyRemove','MsgEnemySpawn','MsgEnemyRequest','MsgEnemyDeath','MsgBossState','BossRecordSize') {
     Const $old $owner $(if($n -eq 'BossRecordSize'){'int'}else{'byte'}) $n
 }
 $methods=foreach($sig in 'IsCompleteBossState(System.Int32,System.Int32,System.Byte)','IsCompleteEnemySpawn(System.Byte[],System.Int32,System.Int32)','IsCompleteSimpleEnemyRemove(System.Byte[],System.Int32,System.Int32,System.Int32)','IsCompleteSimpleEnemyHealth(System.Byte[],System.Int32,System.Int32,System.Int32,System.Byte)','ValidateEnemyShardBurst(System.Byte[],System.Byte,System.Int32,System.Int32)','CopyPacket(System.Byte[],System.Int32,System.Int32)') {
@@ -128,7 +139,7 @@ foreach($member in $bridge.Node.Members) {
     }
 }
 if ($expectedCalls.Count) {throw 'Incomplete actor port'}
-$portMembers=foreach($n in 'MsgEnemyRemove','MsgEnemySpawn','MsgEnemyRequest','MsgEnemyDeath','MsgEnemyShardBurst','MsgBossState','BossRecordSize') {
+$portMembers=foreach($n in 'MsgEnemyShardBurst','MsgBossState','BossRecordSize') {
     Member $cur "F:$portType.$n"
 }
 $packetInput=Get-PacketInputProjection $cur
@@ -146,10 +157,18 @@ $aliases
 $(Member $cur 'T:EtgMultiplayer.PacketEntry')
 $projected
 $($shared -join [char]10)
+$(Member $cur 'T:EtgMultiplayer.ActorPacketWire')
+$(Member $cur 'T:EtgMultiplayer.EnemySnapWire')
+$(Member $cur 'T:EtgMultiplayer.EnemyGunPose')
+$(Member $cur 'T:EtgMultiplayer.DeathStreamWire')
 $(Member $cur 'T:EtgMultiplayer.EnemyShardFxWire')
 $(Member $cur 'T:EtgMultiplayer.EnemyStatusWire')
 public static class WireProtocol { $($wire -join ' ') }
 public partial class EtgMultiplayerPlugin {
+// Frozen methods below bind their original wire types; PacketActors binds the current namespace types.
+$(Member $old 'T:EtgMultiplayer.EnemySnapWire')
+$(Member $old 'T:EtgMultiplayer.EnemyGunPose')
+$(Member $old 'T:EtgMultiplayer.DeathStreamWire')
 $($plugin -join ' ')
 $(Member $old "F:$owner.MsgEnemyStatus")
 $(Member $old "F:$owner.EnemyStatusRecordSize")
@@ -182,7 +201,7 @@ static void Compare(byte[] b) {
     Check(PacketActors.TryValidate(range,23,b.Length,op,PacketEntry.Shape,out valid) && valid==want,"Shape "+op);
 }
 public static void Main() {
-    foreach(byte op in new byte[] {0x11,0x13,0x14,0x1A,0x1B,0x70,0x8B,0xA4,0xB6,0xB9,0xC2}) {
+    foreach(byte op in new byte[] {0x10,0x11,0x13,0x14,0x1A,0x1B,0x70,0x8B,0xA4,0xB6,0xB9,0xC2}) {
         for(int n=8;n<170;n++) { byte[] b=Make(n,op); for(int mode=0;mode<4;mode++){b[5]=(byte)mode;b[6]=(byte)mode; Compare(b);} }
     }
     foreach(byte count in new byte[]{0,1,2,41,42}) {
@@ -216,6 +235,12 @@ public static void Main() {
             Compare(spawn);
         }
     }
+    byte[] snap=Make(26,0x10); snap[6]=1; snap[21]=0x10; Compare(snap); // 10-byte record + optional clip FPS.
+    snap[21]=0x80; Compare(snap); snap[21]=0x10; snap[5]=1; Compare(snap); snap[5]=0; snap[7]--; Compare(snap);
+    for(int f=0;f<=255;f++) {
+        byte[] batch=Make(14,0x11);batch[6]=2;batch[10]=3;batch[13]=(byte)f;
+        Check(OldWhole(batch)==(f<=4 || (f>=8 && f<=11)),"frozen final remove flags "+f); Compare(batch);
+    }
     foreach(byte f in new byte[] {0,1,2,3,CompanionAdmission.DeathFlagsSilentRetire,CompanionAdmission.DeathFlagsDisplacerImage,255}) {
         byte[] r=Make(11,0x11);r[6]=1;r[10]=f;Compare(r); }
     byte[] hp=Make(EnemyHealthWire.HeaderSize+EnemyHealthWire.RecordSize,0xC2);hp[6]=1;Compare(hp);
@@ -243,7 +268,7 @@ try {
     if($LASTEXITCODE){throw "Framework compile exit $LASTEXITCODE"}
     & $exe
     if($LASTEXITCODE){throw "Runtime differential exit $LASTEXITCODE"}
-    "B04 PASS 56 semantic owners and Slice/Shape routes; Framework C#5 runtime projection 11 opcodes ($Baseline)"
+    "B04 PASS 56 semantic owners and Slice/Shape routes; Framework C#5 runtime projection 12 opcodes ($Baseline)"
 } finally {
     $env:TEMP,$env:TMP=$previous
     foreach($path in $ps,$exe){if([IO.File]::Exists($path)){[IO.File]::Delete($path)}}

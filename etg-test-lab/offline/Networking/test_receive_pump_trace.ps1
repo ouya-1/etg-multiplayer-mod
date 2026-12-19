@@ -58,6 +58,10 @@ function Dependencies {
     Wire WireProtocol 'MsgWorldEnvelope MsgEnemyTransmogrify DatagramBudget EnvelopeSize' Protocol
     Wire ProjectileReflectionDeliveryWire PacketKind ProjectileReflectionDelivery
     Wire DeathStreamWire MsgEnemyDeath
+    if (!$revision -or ($oldPaths -clike '*/EtgMultiplayerActorPacketWire.cs')) {
+        Wire EnemySnapWire
+        Wire ActorPacketWire 'MsgEnemySpawn MsgEnemyRemove'
+    }
     if (!$revision -or ($oldPaths -clike '*/EtgMultiplayerEnemyShardFxWire.cs')) { Wire EnemyShardFxWire }
     $goop = 'MsgGoopOps MsgGoopRequest MsgGoopBaselineBegin MsgGoopChunk MsgGoopBaselineEnd MsgGoopBaselineApplied'
     Wire GoopWire $goop
