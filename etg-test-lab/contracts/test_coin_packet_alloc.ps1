@@ -13,7 +13,7 @@ function Resolve-CurrentSource([string]$leaf) {
 function Source($file, $before) {
     if (!$before) { return Get-Content -Raw -LiteralPath (Resolve-CurrentSource "EtgMultiplayer$file.cs") }
     $path = "src/EtgMultiplayer$file.cs"
-    $lines = git -C $repo show "d9e128c5:$path"
+    $lines = git --no-optional-locks --no-replace-objects --no-lazy-fetch -c protocol.allow=never -C $repo show --no-ext-diff --no-textconv "d9e128c5:$path"
     if ($LASTEXITCODE) { throw "Missing baseline $path" }
     $lines -join "`n"
 }
@@ -40,17 +40,31 @@ if($CurrencyDomain) {
     $paths=& (Join-Path $repo 'tools/extract_product_members.ps1') -Source $sourceDir -Domain Currency -PathsOnly
     # This mode returns plugin bodies for the pose span readers, not namespace-level services.
     $standalone = @{
-        'EtgMultiplayerCurrencyPacketAdapters.cs' = 'CoinPacketBodyCodec'
+        'EtgMultiplayerCurrencyClaims.cs' = 'CurrencyClaimCoordinator'
+        'EtgMultiplayerCurrencyWorldView.cs' = 'WorldCoinPresentation'
+        'EtgMultiplayerCurrencyAnnounceRuntime.cs' = 'CurrencyAnnounceCoordinator'
+        'EtgMultiplayerCurrencyBaseline.cs' = 'CurrencyBaselineFlow'
         'EtgMultiplayerCurrencyDurability.cs' = 'IncomeJournalDurability'
+        'EtgMultiplayerCurrencyPacketAdapters.cs' = 'CoinPacketBodyCodec'
     }
     $text=foreach($path in $paths){
         $raw=[IO.File]::ReadAllText($path)
         $t=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($raw)
-        $cl=$t.GetRoot().Members.Members
-        if($cl.Count -ne 1 -or $t.GetRoot().ContainsDiagnostics){throw "Invalid currency input: $path"}
-        $owner = $standalone[[IO.Path]::GetFileName($path)]
-        if (!$owner) { $owner = 'EtgMultiplayerPlugin' }
-        if ($cl.Identifier.ValueText -cne $owner) { throw "Expected $owner in $path" }
+        $root = $t.GetRoot()
+        $ns = @($root.Members)
+        if ($root.ContainsDiagnostics -or $ns.Count -ne 1 -or
+            $ns[0] -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
+            $ns[0].Name.ToString() -cne 'EtgMultiplayer') { throw "Invalid currency namespace: $path" }
+        $types = @($ns[0].Members)
+        $leaf = [IO.Path]::GetFileName($path)
+        $owner = if ($leaf -ceq 'EtgMultiplayerCurrency.cs') { 'EtgMultiplayerPlugin' } else { $standalone[$leaf] }
+        if (!$owner -or $types.Count -ne 1 -or
+            $types[0] -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or
+            $types[0].Identifier.ValueText -cne $owner -or $types[0].TypeParameterList) { throw "Expected currency owner $owner in $path" }
+        $cl = $types[0]
+        if ((@($cl.Modifiers | ForEach-Object ValueText) -ccontains 'partial') -ne ($owner -ceq 'EtgMultiplayerPlugin')) {
+            throw "Unexpected currency owner declaration: $path"
+        }
         if ($owner -cne 'EtgMultiplayerPlugin') { continue }
         $raw.Substring($cl.OpenBraceToken.Span.End,$cl.CloseBraceToken.Span.Start-$cl.OpenBraceToken.Span.End)
     }
