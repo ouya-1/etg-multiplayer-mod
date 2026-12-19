@@ -5,16 +5,42 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../../support/t3/Life/Sources.ps1')
 # The shared plan owns the source/method inventory. Resolve its legacy field
 # requests to the current owner without editing the shared test helper.
+$originalIndex = (Get-Command New-TestInputIndex).ScriptBlock
+$originalMember = (Get-Command Get-TestMember).ScriptBlock
 $originalProjection = (Get-Command New-TestProjection).ScriptBlock
+$authorityProjection = Get-LifeAuthority
 $lifePlan = & {
+    function Get-LifeAuthority { $authorityProjection }
+    function New-TestInputIndex($ReferencePath, $VirtualSource) {
+        $extra = foreach ($part in 'FoyerGate','CultistSelection','RecoveryCompletion') {
+            $path = Get-LifePath $part
+            @{ Path=$path; Text=[IO.File]::ReadAllText($path) }
+        }
+        & $originalIndex -ReferencePath $ReferencePath -VirtualSource ($VirtualSource + $extra)
+    }
+    function Get-TestMember {
+        param($Index,$TypeName,$Kind,$Name,$Id)
+        if ($TypeName -ceq $owner -and $Name -ceq 'RestartWrite32') {
+            $PSBoundParameters.TypeName = 'EtgMultiplayer.FoyerRestartCoordinator'
+        }
+        & $originalMember @PSBoundParameters
+    }
     function New-TestProjection($Index, $MemberIds) {
         $moved = 'reopenNetworkMenuAfterLeave localSessionLeftNatively coordinatedRestart pendingFoyerRestart pendingStartSeen startLoadTimer followLoadTimer steamJoining teamRoomJoined teamLeaveConfirmUntil clientTeamEntryGranted'.Split(' ')
         $resolved = foreach ($id in $MemberIds) {
-            if ($id -ceq "F:$owner.steamJoinLobbyTarget") { "F:$owner.networkMenuJoinView" }
+            # These fields, the packet union and writer now travel together in the real coordinator below.
+            if ($id -cmatch '^F:EtgMultiplayer\.EtgMultiplayerPlugin\.(enteringFoyerRestart|foyerRestartSequence|appliedFoyerRestartSequence|foyerRestartPacket|foyerRestartRemaining|foyerRestartRetryAt|recoveringIntoFoyer|foyerRecoveryCharacter|foyerRecoverySlot|foyerRecoveryHost)$') {
+                $null = & $originalMember -Index $Index -Id "F:EtgMultiplayer.FoyerRestartCoordinator.State.$($Matches[1])"
+            } elseif ($id -ceq "T:$owner.RestartBytes") {
+                $null = & $originalMember -Index $Index -Id 'T:EtgMultiplayer.FoyerRestartCoordinator.RestartBytes'
+            } elseif ($id.StartsWith('M:EtgMultiplayer.FoyerRestartCoordinator.RestartWrite32(')) {
+                continue
+            } elseif ($id -ceq "F:$owner.steamJoinLobbyTarget") { "F:$owner.networkMenuJoinView" }
             elseif ($id.StartsWith("F:$owner.") -and $id.Substring(3+$owner.Length) -cin $moved) {
                 'P:' + $id.Substring(2)
             } else { $id }
         }
+        $resolved += "P:$owner.foyerRestartState","P:$owner.restartFlags","F:$owner.foyerGateDiagnostics","F:$owner.clientRecoveryGate","P:$owner.pendingClientJournal"
         & $originalProjection -Index $Index -MemberIds $resolved
     }
     . (Join-Path $PSScriptRoot '../../support/t3/Life/ExitCleanup.ps1')
@@ -22,27 +48,27 @@ $lifePlan = & {
 }
 $product,$authority = $lifePlan.Product,$lifePlan.Authority
 # Project only exercised owner members; retain their real field state and method bodies.
-function CoreSlice($part, $type, $spec, [switch]$NamespaceLevel) {
+function CoreSlice($part, $type, $spec) {
     $path = Get-LifePath $part
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path)).GetRoot()
     $decl = @($root.DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type })
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type })
     if ($decl.Count -ne 1) { throw "Expected exactly one $part.$type" }
     if (!$spec) { return $decl[0].ToString() }
     $wanted = $spec.Split(' ')
     $seen = @()
-    $parts = foreach ($member in $decl[0].Members) {
+    $members = [Collections.Generic.List[Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax]]::new()
+    foreach ($member in $decl[0].Members) {
         $ids = @($member.Identifier.ValueText) + @($member.Declaration.Variables.Identifier.ValueText)
         $matched = @($wanted | Where-Object { $_ -cin $ids })
-        if ($matched.Count) { $seen += $matched; $member.ToString() }
+        if ($matched.Count) { $seen += $matched; $members.Add($member) }
     }
     foreach ($id in $wanted) { if ($id -cnotin $seen) { throw "Missing $type.$id" } }
-    $modifiers = if ($NamespaceLevel) { $decl[0].Modifiers.ToString() } else { 'private sealed' }
-    "$modifiers class $type {" + [Environment]::NewLine + ($parts -join [Environment]::NewLine) + [Environment]::NewLine + '}'
+    $decl[0].WithMembers([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::List[Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax]($members)).ToString()
 }
 $cores = @(
     CoreSlice BossFlagProgress CoopPastRewardExitWaitCore 'coopPastExitWaitRoutine DeferIfPending FinishWait'
-    CoreSlice HostCheckpointHandoffCore HostCheckpointHandoffCore 'availableHostCheckpoint activeCheckpointNativeRestore hostContinuationPending ClientHostCheckpoint ContinuingHostCheckpoint DiscardClientCheckpoint RetireSession RetireNativeRestores'
+    CoreSlice HostCheckpointHandoffCore HostCheckpointHandoffCore 'HostCheckpointHandoffCore finishCapture availableHostCheckpoint activeCheckpointNativeRestore hostContinuationPending ClientHostCheckpoint ContinuingHostCheckpoint DiscardClientCheckpoint RetireSession RetireNativeRestores'
     CoreSlice FloorArrivalHandoffCore FloorArrivalHandoffCore 'hasPendingRoomSeal QueueRoomSeal DiscardRoomSeal TakeRoomSeal'
     CoreSlice GunslingerRelay GunslingerRelayPendingCore
     CoreSlice LobbyPanelInputSessionCore LobbyPanelInputSessionCore
@@ -51,15 +77,15 @@ $cores = @(
     CoreSlice LobbyReadinessCore LobbyReadinessCore 'lobbyDifficultyKnown lobbyDifficulty Difficulty DifficultyKnown ApplyHostEdit ConfirmRestoredRules'
     CoreSlice IncomeBaselinePersistenceCore IncomeBaselinePersistenceCore 'incomePersistAt PersistAt MakePersistDue'
     CoreSlice SessionAdmissionTransitionsCore SessionAdmissionTransitionsCore
-    CoreSlice CoordinatedRestartFlagsCore CoordinatedRestartFlagsCore
+    CoreSlice CultistSelection TeamRoomPort 'owner TeamRoomPort LeaveCopies Joined LeaveConfirmUntil BeginLeave InMainMenu Started Hosting IsClient Slot HasSteamLobby HasManualPeer Now GetEnumerator LeavePacket SendLeave NotifyManual ResetSession TeardownSteam ClearSteamJoin ClearNotice ShowClosed'
     CoreSlice FoyerTeamEntryStateCore FoyerTeamEntryStateCore
     CoreSlice SessionFloorFollowStateCore SessionFloorFollowStateCore 'localSessionLeftNatively startLoadTimer LeftNatively StartPending StartDelay FollowDelay SilenceNativeLeave ReleaseNativeLeave WaitForStart ScheduleHostStart TickStartDelay ScheduleFollowRetry TickLegacyFollowDelay CancelPendingLoads'
-    CoreSlice WireSessionAdmissionIdentityCore WireSessionAdmissionIdentityCore 'wireSessionId WireSessionId BeginHost Leave'
+    CoreSlice WireSessionAdmissionIdentityCore WireSessionAdmissionIdentityCore
     CoreSlice ClientRecoveryProgressCore ClientRecoveryProgressCore 'clientRecoveryApplied clientRecoveryCompletedEpoch Retire'
 ) -join [Environment]::NewLine
 
 $helloCore = CoreSlice RunIdentityHelloStateCore RunIdentityHelloStateCore
-$hostSelector = CoreSlice HostTransportSelectionCore HostTransportSelectionCore 'activeTransportKind Kind SelectUdp' -NamespaceLevel
+$hostSelector = CoreSlice HostTransportSelectionCore HostTransportSelectionCore 'activeTransportKind Kind SelectUdp'
 $bindingRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Get-LifePath HostTransportSelectionCore))).GetRoot()
 $bindingPort = @($bindingRoot.Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'IHostTransportBinding' })
 if ($bindingPort.Count -ne 1) { throw 'Missing selector binding port' }
@@ -79,6 +105,8 @@ using EtgMultiplayerPlugin = Stage513;
 using PeerHandle = Stage513.PeerHandle;
 using Coroutine = System.Collections.IEnumerator;
 using TransportKind = Stage513.TransportKind;
+using Room = Stage513.TeamRoomPort;
+using Peer = Stage513.Peer;
 
 internal interface ITransport { }
 /* BINDING_PORT */
@@ -89,7 +117,7 @@ internal interface ITransport { }
 internal sealed class MainMenuFoyerController {}
 internal sealed class dfButton {}
 
-public sealed class Stage513 : IHostTransportBinding
+public sealed class Stage513 : IHostTransportBinding, FoyerRestartCoordinator.IPort
 {
     /* BINDING_MEMBERS */
     /* PRODUCT */
@@ -121,9 +149,8 @@ public sealed class Stage513 : IHostTransportBinding
 
     readonly SessionAdmissionTransitionsCore sessionAdmission = new SessionAdmissionTransitionsCore();
     readonly SessionFloorFollowStateCore sessionFloorFollow = new SessionFloorFollowStateCore();
-    readonly CoordinatedRestartFlagsCore restartFlags = new CoordinatedRestartFlagsCore();
     readonly FoyerTeamEntryStateCore teamEntry = new FoyerTeamEntryStateCore();
-    readonly WireSessionAdmissionIdentityCore wireAdmission = new WireSessionAdmissionIdentityCore();
+    readonly WireSessionAdmissionIdentityCore.State wireAdmission = new WireSessionAdmissionIdentityCore.State();
     readonly RunIdentityHelloStateCore runIdentityHello = new RunIdentityHelloStateCore();
     readonly ClientRecoveryProgressCore clientRecoveryProgress = new ClientRecoveryProgressCore();
     Guid wireSessionId { get { return wireAdmission.WireSessionId; } }
@@ -274,7 +301,7 @@ public sealed class Stage513 : IHostTransportBinding
     class CheckpointPlayer { public Guid identity, host; public byte slot; public Inventory inventory = new Inventory(); }
     class HostCheckpoint { public Guid host; public Dictionary<int,CheckpointPlayer> players = new Dictionary<int,CheckpointPlayer>(); }
     class CheckpointNativeRestore {}
-    readonly HostCheckpointHandoffCore checkpointHandoff=new HostCheckpointHandoffCore();
+    readonly HostCheckpointHandoffCore<HostCheckpoint, CheckpointNativeRestore> checkpointHandoff = new HostCheckpointHandoffCore<HostCheckpoint, CheckpointNativeRestore>(null, null);
     HostCheckpoint clientHostCheckpoint {get{return checkpointHandoff.ClientHostCheckpoint;}}
     HostCheckpoint continuingHostCheckpoint {get{return checkpointHandoff.ContinuingHostCheckpoint;}}
     Stage513 currencyState { get { return this; } } class ClientRecoveryJournal : CheckpointPlayer {} class ClientRecoveryHandshake {}
@@ -315,7 +342,7 @@ public sealed class Stage513 : IHostTransportBinding
     void SetRecoveryError(string error) { Mark("recovery-error"); }
 
     const int MaxPeers = 3, PeerTimeout = 8, LobbyReconnectHoldSeconds = 30;
-    struct RunDifficultyRules { public int value; public static RunDifficultyRules CreateNormal(){return new RunDifficultyRules();} }
+    internal struct RunDifficultyRules { public int value; public static RunDifficultyRules CreateNormal(){return new RunDifficultyRules();} }
     readonly LobbyReadinessCore lobbyReadiness = new LobbyReadinessCore();
     readonly LobbyRuleSnapshotCore lobbyRuleSnapshot = new LobbyRuleSnapshotCore();
     RunDifficultyRules lobbyDifficulty {get{return lobbyReadiness.Difficulty;}}
@@ -535,7 +562,7 @@ public sealed class Stage513 : IHostTransportBinding
         var p = new Stage513(true);
         Guid wire = p.wireSessionId;
         var seat = p.peers[new PeerHandle { id=7 }];
-        p.foyerRestartSequence = 255; p.NormalLichParadoxReached = p.SteamHasLobby = true;
+        p.foyerRestartState.foyerRestartSequence = 255; p.NormalLichParadoxReached = p.SteamHasLobby = true;
         p.SeedSessionAuthority(floor:4, hostFloor:4); p.pendingAcks = true;
         p.RestartToFoyer(); p.RestartToFoyer();
         Check(p.scheduled == 1 && p.sessionStarted && p.events.Count == 0, "one reward wait before broadcast");
@@ -543,10 +570,10 @@ public sealed class Stage513 : IHostTransportBinding
         Check(!p.routine.MoveNext(), "restart resumed after ACK");
         p.Expect("host connected restart", "broadcast " + FoyerReset + "returning lobby heart unpause quick0");
         Check(p.broadcast.Length == 24 && p.broadcast[4] == 0x83 && p.broadcast[6] == 1 &&
-            BitConverter.ToUInt32(p.broadcast,8) == 12 && p.foyerRestartRemaining == 4, "restart control packet and sequence wrap");
+            BitConverter.ToUInt32(p.broadcast,8) == 12 && p.foyerRestartState.foyerRestartRemaining == 4, "restart control packet and sequence wrap");
         Check(!p.sessionStarted && p.sessionEpoch == 0 && p.hostFloorCounter == 0 && p.myFloor == 0 &&
             !p.pendingStartSeen && p.followLoadTimer == -1 && p.startLoadTimer == -1 && !p.floorArrival.TakeRoomSeal() &&
-            !p.coordinatedRestart && !p.enteringFoyerRestart && GameManager.Instance.TargetQuickRestartLevel == 8, "run retired");
+            !p.coordinatedRestart && !p.foyerRestartState.enteringFoyerRestart && GameManager.Instance.TargetQuickRestartLevel == 8, "run retired");
         Check(p.hosting && p.wireSessionId == wire && p.peers.Count == 1 && p.participants.Count == 1 &&
             !seat.recoveryRequired && !seat.hostResumeRequired && seat.hostResumeSender == null &&
             p.lobbyReturning && p.lobbyRetiredEpoch == 2 && p.lobbyDifficultyKnown && p.lobbyDifficulty.value == 4 &&
@@ -572,7 +599,7 @@ public sealed class Stage513 : IHostTransportBinding
         c.pendingClientJournal.identity = c.participantId; c.pendingClientJournal.slot = c.mySlot;
         c.HandleRestartFoyerPacket(p.broadcast,c.manualPeer);
         c.Expect("existing foyer: retire only recovery", "gate " + Recovery);
-        Check(c.recoveringIntoFoyer && c.foyerRecoveryCharacter == 3 && c.foyerRecoverySlot == 1 &&
+        Check(c.foyerRestartState.recoveringIntoFoyer && c.foyerRestartState.foyerRecoveryCharacter == 3 && c.foyerRestartState.foyerRecoverySlot == 1 &&
             c.pendingClientJournal == null && !c.pendingFoyerRestart, "capture character before clearing journal");
 
         p = new Stage513(true); p.failCombat = true;
@@ -612,10 +639,19 @@ public sealed class Stage513 : IHostTransportBinding
 }
 '@
 $projected = $cores + [Environment]::NewLine + $product.Code + [Environment]::NewLine + $authority.Members
-$projected = (Get-LifeRecoveryGate) + [Environment]::NewLine + $projected
+$restartHost = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Get-LifePath FoyerGate))).GetRoot()
+$restartPort = @($restartHost.Members[0].Members.Members | Where-Object { $_.ExplicitInterfaceSpecifier -and $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'FoyerRestartCoordinator.IPort' })
+$projected += [Environment]::NewLine + (($restartPort | ForEach-Object ToString) -join [Environment]::NewLine)
 $code = $fixture.Replace('/* BINDING_PORT */', $bindingPort[0].ToString()).Replace('/* HOST_SELECTOR */', $hostSelector).Replace('/* HELLO_CORE */', $helloCore).
     Replace('/* BINDING_MEMBERS */', ($bindingMembers -join [Environment]::NewLine)).Replace('/* PRODUCT */', $projected) + [Environment]::NewLine + $authority.Core + [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath SteamNoticeCore))
-$code = $code.Replace('/* PENDING_LEAVE */', (CoreSlice SessionLeave PendingRemoteLeave))
+$code = $code.Replace('/* PENDING_LEAVE */', (@(
+    CoreSlice SessionLeave PendingRemoteLeave
+    CoreSlice Restart FoyerRestartCoordinator
+    CoreSlice FoyerGate FoyerGateDiagnosticCadenceCore
+    CoreSlice CoordinatedRestartFlagsCore CoordinatedRestartFlagsCore
+    CoreSlice ClientRecoveryGateCore ClientRecoveryGateCore
+    CoreSlice TeamEntry TeamRoomEntryFlow 'Open Leave LeaveSession Close'
+) -join [Environment]::NewLine))
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath ConnectionStateCore))
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath NetworkMenuJoinViewCore))
 Add-Type -TypeDefinition $code -CompilerOptions ($product.CompilerOptions + '/nowarn:0649,0414,0169')

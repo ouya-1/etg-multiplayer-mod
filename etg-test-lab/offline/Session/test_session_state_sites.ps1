@@ -9,7 +9,7 @@ $names = @($types.Keys)
 
 # A6: pin the storage, the two getter layers and the complete command surface.
 # Compare C# tokens, not whitespace, comments, line numbers or command bodies.
-function Assert-SessionSurface($index) {
+function Assert-SessionSurface($index, $trusted) {
     $plugin = $index.Compilation.GetTypeByMetadataName('EtgMultiplayer.EtgMultiplayerPlugin')
     $core = $index.Compilation.GetTypeByMetadataName('EtgMultiplayer.SessionAuthorityCore')
     if (!$plugin -or !$core.IsSealed -or $core.DeclaredAccessibility -ne 'Internal' -or $core.DeclaringSyntaxReferences.Length -ne 1) {
@@ -23,6 +23,8 @@ function Assert-SessionSurface($index) {
         throw 'SESSION_OWNER expected exactly one authority field'
     }
     $access = @('private readonly SessionAuthorityCore sessionAuthority = new SessionAuthorityCore();')
+    $ct = [Threading.CancellationToken]::None
+    $accessNodes = @($field[0].DeclaringSyntaxReferences[0].GetSyntax($ct).Parent.Parent)
     $storage = foreach ($name in $names) {
         $type = $types[$name]
         $property = $name.Substring(0,1).ToUpperInvariant() + $name.Substring(1)
@@ -36,6 +38,7 @@ function Assert-SessionSurface($index) {
         if ($members.Count -ne 1 -or $members[0].Kind -ne 'Property' -or !$members[0].GetMethod -or $members[0].SetMethod) {
             throw "SESSION_ALIAS expected exactly one getter-only property and no field: $name"
         }
+        $accessNodes += $members[0].DeclaringSyntaxReferences[0].GetSyntax($ct)
         $access += "private $type $name { get { return sessionAuthority.$property; } }"
     }
     $commands = 'EnableAutoHost()', 'OpenHostLobby()', 'PrepareJoin()', 'AssignSlot(byte slot)', 'ReleaseSlot()',
@@ -44,11 +47,16 @@ function Assert-SessionSurface($index) {
         'PublishHostFloor(int generation)', 'PublishClientFloor(int generation)', 'RetireRunFlags()', 'LeaveSessionFlags()', 'ClearFloors()'
     $expected = @{ Access=$access; Core=$storage + @($commands | ForEach-Object { "internal void $_" }) }
     foreach ($unit in 'Core','Access') {
-        $tree = @($index.Compilation.SyntaxTrees | Where-Object { [IO.Path]::GetFileName($_.FilePath) -ceq "EtgMultiplayerSessionAuthority$unit.cs" })
-        if ($tree.Count -ne 1) { throw "SESSION_$unit missing or duplicate source" }
-        $classes = @([Linq.Enumerable]::OfType[Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax]($tree[0].GetRoot().DescendantNodes()))
-        if ($classes.Count -ne 1) { throw "SESSION_$unit expected one class" }
-        $actual = foreach ($member in $classes[0].Members) {
+        # Bind by symbol: other plugin responsibilities may share the same partial.
+        $nodes = if ($unit -ceq 'Core') { $core.DeclaringSyntaxReferences[0].GetSyntax($ct).Members } else { $accessNodes }
+        $actual = foreach ($member in $nodes) {
+            if ($unit -ceq 'Access') {
+                foreach ($id in [Linq.Enumerable]::OfType[Microsoft.CodeAnalysis.CSharp.Syntax.SimpleNameSyntax]($member.DescendantNodes())) {
+                    if ($id.Identifier.ValueText -cin 'sessionAuthority','SessionAuthorityCore') {
+                        [void]$trusted.Add("$($id.GetLocation().GetLineSpan().Path):$($id.SpanStart)")
+                    }
+                }
+            }
             $tokens = $member.DescendantTokens().Text -join ''
             if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { $tokens.Split('{')[0] }
             else { $tokens }
@@ -60,7 +68,7 @@ function Assert-SessionSurface($index) {
 
 # Every production use of the instance outside the six getters must be a direct
 # business command. No copied references, replacements, helpers or reflection targets.
-function Find-SessionWrites($index, $calls) {
+function Find-SessionWrites($index, $calls, $trusted, $violations) {
     $c = $index.Compilation
     $owner = $c.GetTypeByMetadataName('EtgMultiplayer.EtgMultiplayerPlugin')
     if (!$owner) { throw 'Missing EtgMultiplayerPlugin' }
@@ -68,24 +76,40 @@ function Find-SessionWrites($index, $calls) {
     $reflectionKeys = $names + @('SessionAuthorityCore','sessionAuthority') + @($names | ForEach-Object { "set_$_" })
     foreach ($tree in $c.SyntaxTrees) {
         $file = [IO.Path]::GetFileName($tree.FilePath)
-        $access = $file -ceq 'EtgMultiplayerSessionAuthorityAccess.cs'
         $model = $null
         foreach ($id in [Linq.Enumerable]::OfType[Microsoft.CodeAnalysis.CSharp.Syntax.SimpleNameSyntax]($tree.GetRoot().DescendantNodes())) {
             $name = $id.Identifier.ValueText
-            if ($name -ceq 'sessionAuthority' -and !$access) {
-                $member = $id.Parent
+            if ($name -cin 'sessionAuthority','SessionAuthorityCore' -and $null -ne $trusted -and
+                $trusted.Contains("$($tree.FilePath):$($id.SpanStart)")) { continue }
+            if ($name -ceq 'sessionAuthority') {
+                $receiver = $id
+                if ($id.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and $id.Parent.Name -eq $id) {
+                    $receiver = $id.Parent
+                }
+                $member = $receiver.Parent
                 $invoke = $member.Parent
-                if ($member.Expression -ne $id -or $invoke -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -or
+                if ($member.Expression -ne $receiver -or $invoke -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -or
                     $invoke.Expression -ne $member -or $invoke.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax]) {
-                    throw "SESSION_ESCAPE $file $($id.GetLocation().GetLineSpan())"
+                    $violations.Add("SESSION_ESCAPE $($id.GetLocation().GetLineSpan()): $($id.Parent)")
+                    continue
                 }
                 if (!$model) { $model = $c.GetSemanticModel($tree) }
+                # A qualified receiver still has to bind to this plugin's field, not a port exposing the core.
+                if ($receiver -ne $id) {
+                    $symbol = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetSymbolInfo($model, $id).Symbol
+                    if ($symbol.Kind -ne 'Field' -or ![Microsoft.CodeAnalysis.SymbolEqualityComparer]::Default.Equals($symbol.ContainingType, $owner)) {
+                        $violations.Add("SESSION_ESCAPE $($id.GetLocation().GetLineSpan()): $receiver")
+                    }
+                }
                 $caller = $model.GetEnclosingSymbol($id.SpanStart, [Threading.CancellationToken]::None).Name
                 $key = ([IO.Path]::GetFileNameWithoutExtension($file) -creplace '^EtgMultiplayer','') + '.' + $caller
                 $calls[$key] = ("$($calls[$key]) " + $member.Name.Identifier.ValueText).Trim()
                 continue
             }
-            if ($name -ceq 'SessionAuthorityCore' -and !$access) { throw "SESSION_ESCAPE core type in $file" }
+            if ($name -ceq 'SessionAuthorityCore') {
+                $violations.Add("SESSION_ESCAPE core type $($id.GetLocation().GetLineSpan())")
+                continue
+            }
             # Fold const identifiers, escaped literals and concatenations at reflection call sites.
             if ($name -match 'Field|Property|Member|Method|SetValue|GetType|TypeByName') {
                 $callee = $id
@@ -155,7 +179,7 @@ $expectedCalls = @{
     'HostContinuation.BeginHostContinuation' = 'InstallEpoch RestoreHost RestoreHostFloors'
     'ModSessionFloorBridge.StartSession' = 'InstallEpoch ResetHostFloorCounter PublishSessionStart ResetLocalFloor'
     'ModSessionFloorBridge.ResetLocalSessionState' = 'LeaveSessionFlags ClearFloors ReleaseSlot'
-    'Restart.RetireRunForFoyer' = 'RetireRunFlags ClearFloors'
+    'FoyerGate.RetireRunForFoyer' = 'RetireRunFlags ClearFloors'
     'Menu.BeginClientConnection' = 'PrepareJoin'
     'Menu.StartHostSession' = 'OpenHostLobby'
     'ModPresentationUi.DrawPanel' = 'ReleaseSlot'
@@ -170,19 +194,23 @@ $expectedCalls = @{
     'SteamBridge.BeginSteamHostSession' = 'OpenHostLobby'
 }
 
-function Assert-SessionSites($index, $expected) {
-    Assert-SessionSurface $index
+function Assert-SessionSites($index, $expected, $violations) {
+    $trusted = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    Assert-SessionSurface $index $trusted
     $actual = @{}
-    $rows = @(Find-SessionWrites $index $actual)
+    $rows = @(Find-SessionWrites $index $actual $trusted $violations)
     if ($rows.Count -ne $ExpectWrites) { throw "SESSION_WRITE found $($rows.Count): $($rows[0])" }
     foreach ($key in @($expected.Keys) + @($actual.Keys.Where({ !$expected.ContainsKey($_) }))) {
         if ($actual[$key] -cne $expected[$key]) { throw "SESSION_COMMAND $key expected '$($expected[$key])', found '$($actual[$key])'" }
     }
+    Write-Host "Session sites checked: defines=[$($index.Defines -join ',')] writes=$($rows.Count) commands=$(($actual.Values -split ' ').Count) callers=$($actual.Count) control=$($probe.Count)"
 }
 
-Assert-SessionSites (New-TestInputIndex -SourceDirectory $src) $expectedCalls
+$violations = [Collections.Generic.List[string]]::new()
+Assert-SessionSites (New-TestInputIndex -SourceDirectory $src) $expectedCalls $violations
 $offlineCalls = $expectedCalls.Clone()
 foreach ($key in $expectedCalls.Keys) { if ($key -clike 'Mod*') { $offlineCalls.Remove($key) } }
-Assert-SessionSites (New-TestInputIndex -SourceDirectory $src -Defines ETGM_DIFFICULTY_OFFLINE_TEST) $offlineCalls
+Assert-SessionSites (New-TestInputIndex -SourceDirectory $src -Defines ETGM_DIFFICULTY_OFFLINE_TEST) $offlineCalls $violations
+if ($violations.Count) { throw ($violations -join [Environment]::NewLine) }
 $count = ($expectedCalls.Values -split ' ').Count
 "PASS session sites: fields=0 readOnlyAliases=$($names.Count) offlineAliases=1 writes=0 bridges=0 commands=$count callers=$($expectedCalls.Count) control=$($probe.Count)"
