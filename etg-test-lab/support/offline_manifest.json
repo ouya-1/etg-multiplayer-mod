@@ -5869,6 +5869,15 @@
         "scratch"
       ],
       "review": "Checks SteamSocketsTransport ownership, close and teardown contracts using a synthetic DTO bridge with self-cleaned temp output (nativeSdkVerified=false)."
+    },
+    {
+      "path": "offline/Presentation/test_track_h3_pose_regressions.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Runs pose batch, packet allocation and clown-mask regression sub-checks in memory with strict zero-excess and zero-allocation checks."
     }
   ]
 }

@@ -11,13 +11,44 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $policy = [IO.File]::ReadAllText((Resolve-EtgmSrc $root 'EtgMultiplayerBirthGroupPolicy.cs'))
-$projectiles = & (Join-Path $PSScriptRoot '../../../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../../../src') -Domain Projectiles
-$first = $projectiles.IndexOf('        private void TickBirthGroups()', [StringComparison]::Ordinal)
-$last = $projectiles.IndexOf('        private bool CommitPreparedGroupMember(', [StringComparison]::Ordinal)
-if ($first -lt 0 -or $last -le $first) { throw 'Birth group tick methods not found' }
-$tick = $projectiles.Substring($first, $last - $first)
-$miss = [regex]::Match($projectiles, 'else missingEnemyIds\.Add\(state\.owner\);\s*(if \(staged\) ReleaseBirthGroupMember\(state, true\);)\s*return false;')
-if (!$miss.Success) { throw 'Missing template does not release the staged member' }
+$src = Join-Path $root 'src'
+# Rebind the same receiver loops to their standalone production owner.
+# Normalize only the fixture's existing native prepare/commit and lease-send seams.
+$live = [IO.File]::ReadAllText((Join-Path $src 'Gameplay/Combat/EtgMultiplayerProjectileBirthRuntime.cs'))
+$hostSource = [IO.File]::ReadAllText((Join-Path $src 'Gameplay/Combat/EtgMultiplayerEnemyProjectileSpeed.cs'))
+if ($live -cnotmatch 'internal static class ProjectileBirthGroupFlow\b' -or
+    $hostSource -cnotmatch 'ProjectileBirthGroupFlow\.CommitBirthGroupBatch\(this, key, now, releaseUnprepared, ref frameCommitted\)' -or
+    $hostSource -cnotmatch 'internal bool CreatePrepared\(NetworkProjectile state\) \{ return owner\.CreateRemoteProjectileCore\(state, true\); \}') {
+    throw 'Birth receive service or native boundary changed'
+}
+$a = $live.IndexOf('internal static void TickBirthGroups(BirthHost host)',[StringComparison]::Ordinal)
+$b = $live.IndexOf('private static bool CommitPreparedGroupMember(BirthHost host, NetworkProjectile state, float now)',[StringComparison]::Ordinal)
+if ($a -lt 0 -or $b -le $a) { throw 'Expected birth receiver operation span' }
+$tick = $live.Substring($a,$b-$a)
+$tick = $tick.Replace('EtgMultiplayerProjectilesState projectilesState = host.State;', '').Replace('projectilesState.', '').
+    Replace('BirthHost.NowMs()', 'Time.unscaledTime * 1000.0').Replace('BirthHost.Now', 'Time.unscaledTime').
+    Replace('host.CommitWithLeaseDeferral(', 'CommitBirthGroupBatch(').Replace('host.CreatePrepared(state)', 'CreateRemoteProjectileCore(state, true)').
+    Replace('host.ReturnState(', 'ReturnClientNetworkProjectile(').Replace('AbandonPreparedProjectile(host, ', 'AbandonPreparedProjectile(').
+    Replace('CommitPreparedGroupMember(host, ', 'CommitPreparedGroupMember(').
+    Replace('CommitBirthGroupMembers(host, ', 'CommitBirthGroupMembers(').Replace('PrepareBirthGroupMembers(host, ', 'PrepareBirthGroupMembers(').
+    Replace('PrepareRemoteProjectile(host, ', 'PrepareRemoteProjectile(').
+    Replace('BirthGroupTraceRecord(projectilesState, ', 'BirthGroupTraceRecord(').
+    Replace('ReleaseBirthGroupMember(projectilesState, ', 'ReleaseBirthGroupMember(').
+    Replace('EtgMultiplayerProjectilesState projectilesState, ', '').
+    Replace('(BirthHost host, ', '(').Replace('(BirthHost host)', '()').
+    Replace('private static ', 'private ').Replace('internal static ', 'private ')
+$ledgerSource=[IO.File]::ReadAllText((Join-Path $src 'Gameplay/Combat/EtgMultiplayerProjectileCaptureLedgerCore.cs'))
+$ledgerParts = foreach($name in @('birthGroupLastCreateDeferred','birthGroupPrepareFailures','CreationDeferred','BeginPrepare','DeferCreation','RecordPrepareFailure')){
+    $hit=@([regex]::Matches($ledgerSource,'(?m)^        (?:private|internal)\s+[^\r\n]*?\b'+$name+'\b[^\r\n]*').Value |
+        Where-Object {$_ -cmatch ('^\s*(private|internal)\s+\w+\s+(?:[\w,\s]+,\s+)?'+$name+'\b')})
+    if($hit.Count -ne 1){throw "Expected one real capture ledger member: $name"}
+    $hit[0]
+}
+$tick += "private sealed class ProjectileCaptureLedgerCore { $($ledgerParts -join [Environment]::NewLine) }"
+$replica = [IO.File]::ReadAllText((Join-Path $src 'Gameplay/Combat/EtgMultiplayerProjectileReplicaLifecycle.cs'))
+$miss = [regex]::Matches($replica, 'else port\.missingEnemyIds\.Add\(state\.owner\);\s*(if \(staged\) port\.ReleaseBirthGroupMember\(state, true\);)\s*return false;')
+if ($miss.Count -ne 1) { throw 'Missing template does not release the staged member at the expected branch' }
+$missStatement=$miss[0].Groups[1].Value.Replace('port.', '')
 
 # Compile the actual ledger, Tick, prepare/release and commit loops. Stub only engine boundaries.
 $fixture = @'
@@ -44,11 +75,15 @@ namespace EtgMultiplayer
         private readonly List<uint> scratchBirthGroupMemberIds = new List<uint>();
         private int birthGroupOrphanPreparedNullStates, birthGroupOrphanPreparedMissingProjectiles;
         private int birthGroupPrepareSpreadFrames, birthGroupPrepareFailures;
-        private bool birthGroupLastCreateDeferred;
+        private readonly ProjectileCaptureLedgerCore captureLedger=new ProjectileCaptureLedgerCore();
+        private uint birthGroupCommitBatchKey;
+        private int birthGroupCommitBatchMembers;
+        private double birthGroupCommitBatchLastMs,birthGroupCommitBatchMaxMs;
         private int quota = 1000;
         private uint missing = 0;
         private int attempts;
-        private static void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
+        private static int checks;
+        private static void Check(bool ok, string what) { if (!ok) throw new Exception(what); checks++; }
         private void ReturnClientNetworkProjectile(NetworkProjectile s) { s.birthGroupKey = 0u; }
         private void BirthGroupTraceRecord(byte stage, uint id, uint key, int a, int b, int c) { }
         private bool CreateRemoteProjectileCore(NetworkProjectile state, bool staged)
@@ -59,7 +94,7 @@ namespace EtgMultiplayer
                 __MISS__
                 return false;
             }
-            if (quota == 0) { birthGroupLastCreateDeferred = true; return false; }
+            if (quota == 0) { captureLedger.DeferCreation(); return false; }
             quota--;
             Check(staged && state.birthGroupKey != 0u, "re-prepared detached member");
             state.projectile = new object();
@@ -98,7 +133,7 @@ __TICK__
             int before = visible.Count;
             TickBirthGroups();
             int delta = visible.Count - before;
-            Check(delta <= 128 && delta == expected, "frame commits: " + delta + ", expected " + expected);
+            Check(delta == expected, "frame commits: " + delta + ", expected " + expected);
         }
         private void Clean(int live, int ordinary)
         {
@@ -200,11 +235,12 @@ __TICK__
             Group(3u, 401u, 60);
             for (uint k = 4u; k <= BirthGroupPolicy.MaxGroups + 1u; k++) birthGroupLedger.NoteSeal(k, 1, 0f);
             Check(birthGroupLedger.OverflowEvictedGroups == 1, "no eviction");
-            Frame(0.3f, 128);
-            int rest = evicted + 120 - 128;
-            Check(hidden.Count == rest, "lost overflow");
-            Frame(0.32f, Math.Min(rest, 128));
-            if (rest > 128) Frame(0.34f, rest - 128);
+            int whole = evicted == 60 ? 120 : 140;
+            Frame(0.3f, whole);
+            int rest = evicted + 120 - whole;
+            Check(hidden.Count == rest, "deferred groups stay hidden intact");
+            Frame(0.32f, rest);
+            Check(birthGroupLedger.SplitMembers == 0 && birthGroupLedger.SplitFrames == 0, "no partial visibility across frames");
             Clean(evicted + 120, 0);
         }
         public static void Run()
@@ -218,18 +254,25 @@ __TICK__
             Duplicates();
             new BirthAccounting2311().Mixed(60);
             new BirthAccounting2311().Mixed(140);
-            BirthAccounting2311 control = new BirthAccounting2311();
-            control.Group(1u, 1u, 129);
-            control.Frame(0f, 128);
-            control.Frame(0.016f, 1);
-            control.Clean(129, 0);
-            Check(control.birthGroupLedger.SplitFrames == 1 && control.birthGroupLedger.SplitMembers == 1, "split");
+            foreach (int size in new int[] {128,129,512})
+            {
+                BirthAccounting2311 control = new BirthAccounting2311();
+                control.Group(1u, 1u, size);
+                control.Group(2u, 1001u, 1);
+                control.Frame(0f, size);
+                control.Frame(0.016f, 1);
+                control.Clean(size+1, 0);
+                Check(control.birthGroupLedger.SplitFrames == 0 && control.birthGroupLedger.SplitMembers == 0, "ready group remains atomic");
+            }
+            Check(!BirthGroupPolicy.CanCommitWholeGroup(0,513) && !BirthGroupPolicy.CanCommitWholeGroup(1,129)
+                && BirthGroupPolicy.CanCommitWholeGroup(1,127) && !BirthGroupPolicy.CanCommitWholeGroup(1,128), "empty vs nonempty frame limit");
+            Console.WriteLine("G6 checks={0}",checks);
         }
     }
 }
 '@
-$fixture = $fixture.Replace('__TICK__', $tick).Replace('__MISS__', $miss.Groups[1].Value)
+$fixture = $fixture.Replace('__TICK__', $tick).Replace('__MISS__', $missStatement)
 $code = $policy + [Environment]::NewLine + $fixture
-Add-Type -TypeDefinition $code -Language CSharp -CompilerOptions '/langversion:5','/nowarn:0649,0414' -ErrorAction Stop
+Add-Type -TypeDefinition $code -Language CSharp -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169' -ErrorAction Stop
 [EtgMultiplayer.BirthAccounting2311]::Run()
 Write-Output 'PASS #2311 G6: terminal accounting, template recovery, deadline release, shared commit budget'

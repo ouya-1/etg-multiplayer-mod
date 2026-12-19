@@ -7,7 +7,7 @@ function Invoke-H3Suite([string]$File, [string[]]$Expected, [switch]$SupplementO
     $path = (Get-TestInputPlainItem (Join-Path $PSScriptRoot $File)).FullName
     $flags = @()
     if ($SupplementOnly) { $flags += '-SupplementOnly' }
-    $output = @(& pwsh -NoProfile -File $path @flags 2>&1)
+    $output = @(& pwsh -NoProfile -NonInteractive -File $path @flags 2>&1)
     $status = $LASTEXITCODE
     $lines = @($output | ForEach-Object { "$_" })
     $lines
@@ -45,6 +45,6 @@ foreach ($supplement in $false, $true) {
 
 Invoke-H3Suite '../Gameplay/test_sync_clown_mask_divzero.ps1' @(
     'Plain library with missing mask, 100000 reused sends: 0 B, additional DB reads=0'
-    'CLOWN_MASK PASS checks=192 failures=0 unsafeCalls=0 C#5 in-memory, native=false'
+    'CLOWN_MASK PASS checks=203 failures=0 unsafeCalls=0 C#5 in-memory, native=false'
 )
 'Track H3 PASS 3/3 allocationCases=5+2 iterations=20000 excess=0 unsafeCalls=0 C#5/CoreCLR native=false'

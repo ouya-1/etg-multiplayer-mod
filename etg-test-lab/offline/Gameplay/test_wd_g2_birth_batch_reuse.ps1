@@ -29,8 +29,42 @@ function Block([string]$source, [string]$signature, [int]$indent = 8) {
     One $source ('^' + $pad + [regex]::Escape($signature) + '\b.*?^' + $pad + '\}')
 }
 
-$sender = (Read-Source Projectiles) + [Environment]::NewLine +
-    (Read-Source ProjectileSnapshotRoute) + [Environment]::NewLine + (Read-Source ProjectileBirthRuntime)
+$sender = Read-Source Projectiles
+$state = Read-Source ProjectilesState
+$router = Read-Source ProjectileSnapshotRoute
+$runtime = Read-Source ProjectileBirthRuntime
+$ledger = Read-Source ProjectileCaptureLedgerCore
+$port = Read-Source EnemyProjectileSpeed
+if ($router -cnotmatch 'class ProjectileSnapshotRouter\b' -or $runtime -cnotmatch 'class ProjectileBirthGroupFlow\b' -or
+    $port -cnotmatch 'owner\.WriteProjectileRecord\(record, 0, state\)' -or $port -cnotmatch 'return owner\.ProjectileChunkScratch\(count\)' -or
+    $port -cnotmatch 'return owner\.BroadcastProjectilePacket\(packet\)') {
+    throw 'Unexpected snapshot/birth port'
+}
+function StateField([string]$source,[string]$name) {
+    $candidate = @([regex]::Matches($source,'(?m)^        (?:internal|private) [^\r\n]+;[ \t]*$').Value |
+        Where-Object {($_ -split '=',2)[0] -cmatch ('\b'+[regex]::Escape($name)+'\b')})
+    if ($candidate.Count -ne 1) { throw "Expected one actual field for $name, got $($candidate.Count)" }
+    $candidate[0].Replace('EtgMultiplayerPlugin.','')
+}
+function SenderSlice([string]$name) {
+    if($name -ceq 'BirthGroupTraceRecord'){$signature="internal static void $name"}
+    elseif($name -ceq 'FlushBirthGroupBatch'){$signature="internal static bool $name"}
+    else{$signature="internal static void $name"}
+    (Block $runtime $signature).Replace('EtgMultiplayerProjectilesState projectilesState = host.State;', '').
+        Replace('projectilesState.', '').Replace('EtgMultiplayerPlugin.', '').
+        Replace('BirthHost.NowMs()', 'BirthGroupNowMs()').Replace('BirthHost.Frame','Time.frameCount').
+        Replace('BirthHost.TraceEnabled','birthGroupTrace').Replace('BirthHost.Now','Time.unscaledTime').
+        Replace('BirthHost.Magic','Magic').Replace('BirthHost.SnapshotType','MsgProjectileSnapshot').
+        Replace('BirthHost.Revision','ProtocolRevision').Replace('BirthHost.SourceOffset','ProjectileSourceOffset').
+        Replace('host.WriteRecord(member.record, state)','WriteRecord(member.record, 0, state)').
+        Replace('host.ChunkScratch(', 'ChunkScratch(').Replace('host.Broadcast(', 'BroadcastProjectilePacket(').
+        Replace('BirthGroupTraceRecord(projectilesState, ', 'BirthGroupTraceRecord(').
+        Replace('FlushBirthGroupBatch(host, ', 'FlushBirthGroupBatch(').
+        Replace('AbandonPreparedProjectile(host, ', 'AbandonPreparedProjectile(').
+        Replace('EtgMultiplayerProjectilesState projectilesState, ', '').
+        Replace('(BirthHost host, ', '(').Replace('(BirthHost host)', '()').
+        Replace('internal static ', 'private ')
+}
 $policy = Read-Source BirthGroupPolicy
 $protocol = Read-Source Protocol
 $production = @(
@@ -41,22 +75,30 @@ $production = @(
     One $protocol 'public const uint Magic = [^;]+;'
     (One $protocol 'public const byte Revision = [^;]+;').Replace('Revision', 'ProtocolRevision')
     'static class ShotRecordLayout { ' + (One $protocol 'internal const byte BirthMemberPacket = [^;]+;') + ' }'
-    One $sender '^        private const byte MsgProjectileSnapshot = .*?^        private const int MaxProjectileSnapshotRecords = \d+;'
-    One $sender '^        private readonly byte\[\]\[\] projectileChunks = [^;]+;'
-    One $sender '^        private uint projectileSequence;'
-    One $sender '^        private readonly Dictionary<uint, NetworkProjectile> hostProjectiles = [^;]+;'
-    One $sender '^        private readonly Dictionary<uint, NetworkProjectile> pendingProjectiles = [^;]+;'
-    One $sender '^        private const int BirthGroupTraceCapacity = .*?^        private long birthGroupPrepareFailures[^;]+;'
-    One $sender '^        private long birthGroupCommitTombstoned;.*?^        private long birthGroupCommitFrames;'
-    One $sender '^        private bool birthGroupLastCreateDeferred;'
-    Block $sender 'private sealed class BirthBatchMember'
-    Block $sender 'private byte[] ProjectileChunkScratch'
-    Block $sender 'private void WriteProjectileRecord'
-    Block $sender 'private static double BirthGroupNowMs'
-    Block $sender 'private void BirthGroupTraceRecord'
-    Block $sender 'private void CaptureBirthGroupMember'
-    Block $sender 'private bool FlushBirthGroupBatch'
-    Block $sender 'private void ClearBirthGroupState'
+    foreach ($name in 'MsgProjectileSnapshot','ProjectileSourceOffset','ProjectileHeaderSize','ProjectileRecordSize',
+        'MaxProjectileSnapshotRecords','BirthGroupTraceCapacity') { StateField $sender $name }
+    foreach ($name in 'hostProjectiles','pendingProjectiles','projectileChunks','preparedProjectiles','preparedProjectileIds',
+        'preparedHideStates','scratchBirthGroupStates','scratchPlainRemoveIds','bankProjectileComponents','birthBatchPlan',
+        'birthSlots','birthBatchMembers','scratchBirthBatchMembers','birthGroupLedger','birthGroupSealScratch',
+        'birthGroupTraceRows','birthGroupTraceHead','birthGroupDiagAt','birthGroupBatchesSent','birthGroupSealsSent',
+        'birthGroupFlushFailures','birthGroupOversizeSplits','birthGroupLastBatchMillis','birthGroupSealsReceived',
+        'birthGroupPrepareSpreadFrames','birthGroupCommitTombstoned','birthGroupCommitEnableTotalMs','birthGroupCommitFrames',
+        'birthGroupCommitBatchLastMs','birthGroupCommitBatchKey','birthGroupCommitBatchMembers','captureLedger') { StateField $state $name }
+    'internal sealed class ProjectileCaptureLedgerCore {'
+    foreach ($name in 'plainRemoveFrame','birthGroupScanCapture','birthGroupLateCaptures','projectileSequence',
+        'inspectedBank','bankHammer','bankStatue') { StateField $ledger $name }
+    Block $ledger 'internal void ClearBank'
+    Block $ledger 'internal void ResetBirthFlags'
+    foreach ($name in 'ResetRemoveBatch','ResetPrepareFailures','ResetLateCaptures','NextSequence') {
+        One $ledger ('^        internal [^\r\n]+\b' + $name + '\([^\r\n]+')
+    }
+    One $ledger '^        internal uint Sequence [^\r\n]+'
+    '}'
+    Block $sender 'internal sealed class BirthBatchMember'
+    (Block $router 'internal static byte[] ChunkScratch').Replace('EtgMultiplayerProjectilesState projectilesState, ', '').Replace('projectilesState.', '').Replace('internal static ', 'private ')
+    (Block $router 'internal static void WriteRecord').Replace('internal static ', 'private static ')
+    (Block $port 'internal static double NowMs' 12).Replace('internal static double NowMs', 'private static double BirthGroupNowMs')
+    foreach ($name in 'BirthGroupTraceRecord','CaptureBirthGroupMember','FlushBirthGroupBatch','ClearBirthGroupState') { SenderSlice $name }
 ) -join [Environment]::NewLine
 
 $fixture = @"
@@ -72,19 +114,24 @@ $production
     // Stub only dependencies outside the host batch path.
     static readonly bool birthGroupOff = false, birthGroupTrace = true;
     static class Time { public static int frameCount; public static float unscaledTime; }
-    sealed class PreparedHideState {}
-    sealed class BirthGroupLedger {
+    internal sealed class PreparedHideState {}
+    internal sealed class AIBulletBank {}
+    internal sealed class ForgeHammerController {}
+    internal sealed class BossStatuesController {}
+    internal sealed class GameObject {}
+    uint projectileSequence { get { return captureLedger.Sequence; } }
+    internal sealed class BirthGroupLedger {
         public BirthGroupLedger(bool enabled) {}
         public void Reset() {}
         public void SetEnabled(bool enabled) {}
     }
     void AbandonPreparedProjectile(NetworkProjectile state, bool retry) { throw new Exception("Unexpected receiver state"); }
-    sealed class Projectile {}
-    struct Vec {
+    internal sealed class Projectile {}
+    public struct Vec {
         public float x, y;
         public Vec(float x, float y) { this.x = x; this.y = y; }
     }
-    sealed class NetworkProjectile {
+    internal sealed class NetworkProjectile {
         public uint id, birthGroupKey;
         public Projectile projectile = new Projectile();
         public bool birthBatchPending;
@@ -101,8 +148,9 @@ $production
         attempts.Add((byte[])packet.Clone()); // production reuses both chunk and seal buffers
         return attempts.Count - 1 != failAt;
     }
+    static int checks;
     static void Check(bool ok, string reason) {
-        if (!ok) throw new Exception(reason);
+        if (!ok) throw new Exception(reason); checks++;
     }
     static void Equal(byte[] actual, byte[] expected, string label) {
         Check(actual.Length == expected.Length, label + " length");
@@ -161,7 +209,8 @@ $production
         hostProjectiles.Clear();
         attempts.Clear();
         failAt = failure;
-        projectileSequence = 10;
+        typeof(ProjectileCaptureLedgerCore).GetField("projectileSequence",BindingFlags.NonPublic|BindingFlags.Instance)
+            .SetValue(captureLedger,10u);
         Time.frameCount++;
     }
 
@@ -261,10 +310,10 @@ $production
             Check(birthSlots[i] == members[i] && birthSlots[i].record == records[i], "replaced slot " + i);
     }
 
-    public static void Run() { new WdG2BirthReuse().Test(); }
+    public static void Run() { new WdG2BirthReuse().Test(); Console.WriteLine("WD-G2 checks={0}",checks); }
 }
 "@
 
-Add-Type -TypeDefinition $fixture -Language CSharp -CompilerOptions '/langversion:5','/nowarn:0649,0414'
+Add-Type -TypeDefinition $fixture -Language CSharp -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 [WdG2BirthReuse]::Run()
 Write-Host 'PASS WD-G2: byte parity 1/22/23/512/513, filtering, ordinals, mutation, failures, fallback, floor reset, 512 warm captures = 0 B'

@@ -21,7 +21,7 @@ function Section([string]$text, [string]$first, [string]$after) {
 Check-Path $PSCommandPath
 . (Join-Path $PSScriptRoot '../Gameplay/helpers/GameplayOfflineCompilation.ps1')
 $byLeaf = Get-H2UnitIndex $src
-$inputs = foreach ($name in 'Capture','Journal','EmitterLease','Delivery','Transport') {
+$inputs = foreach ($name in 'Journal','EmitterLease','Delivery','Transport') {
     $path = $byLeaf.get_Item("EtgMultiplayerAuthoredAudio$name.cs")
     Check-Path $path
     $path
@@ -33,6 +33,24 @@ $inputs += $byLeaf.get_Item('EtgMultiplayerEnemyReplicaRecoveryCore.cs')
 $profile = New-TestInputIndex -SourceFiles @($alloc)
 $sample = (Get-TestMember -Index $profile -Id 'T:EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioHookSampleCore').Source
 $sample += (Get-TestMember -Index $profile -Id 'F:EtgMultiplayer.EtgMultiplayerPlugin.authoredAudioHookSample').Source
+$captureText = [IO.File]::ReadAllText((Get-TestInputPlainItem ($byLeaf.get_Item('EtgMultiplayerAuthoredAudioCapture.cs'))).FullName)
+# The existing fixture owns the final playback endpoint, not the product capture/transport state.
+$captureTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($captureText).GetRoot()
+$captureOwner = @($captureTree.Members[0].Members | Where-Object {$_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'})
+if ($captureOwner.Count -ne 1) { throw 'Expected actual authored audio capture owner' }
+$firstCapture = @($captureOwner[0].Members | Where-Object {$_.Declaration.Variables.Identifier.ValueText -ccontains 'AuthoredAudioObservationCapacity'})
+if ($firstCapture.Count -ne 1) { throw 'Expected exact start of capture-only members' }
+$captureMembers = ($captureOwner[0].Members | Where-Object {$_.SpanStart -ge $firstCapture[0].SpanStart} | ForEach-Object ToFullString) -join [Environment]::NewLine
+$transportText = [IO.File]::ReadAllText((Get-TestInputPlainItem ($byLeaf.get_Item('EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs'))).FullName)
+$transportMembers = Section $transportText 'private const int AuthoredAudioPeerLimit' 'private const float PlayerImpactDiagnosticSeconds'
+$transportIndex = New-TestInputIndex -SourceFiles @((Get-TestInputPlainItem ($byLeaf.get_Item('EtgMultiplayerTransport.cs'))).FullName)
+$transportTypes = @('PeerHandle','SendResult' | ForEach-Object {(Get-TestMember -Index $transportIndex -Id "T:EtgMultiplayer.$_").Source}) -join [Environment]::NewLine
+$footprintIndex = New-TestInputIndex -SourceFiles @((Get-TestInputPlainItem ($byLeaf.get_Item('EtgMultiplayerRoomFootprintWire.cs'))).FullName)
+$transportTypes += [Environment]::NewLine + (Get-TestMember -Index $footprintIndex -Id 'T:EtgMultiplayer.RoomFootprint').Source
+$playbackIndex = New-TestInputIndex -SourceFiles @((Get-TestInputPlainItem ($byLeaf.get_Item('EtgMultiplayerAuthoredAudioPlayback.cs'))).FullName)
+$transportTypes += [Environment]::NewLine + (@('AuthoredAudioUplinkEmitter','AuthoredAudioUplinkLane' | ForEach-Object {
+    (Get-TestMember -Index $playbackIndex -Id "T:EtgMultiplayer.$_").Source
+}) -join [Environment]::NewLine)
 Check-Path $world
 Check-Path $protocol
 $world = [IO.File]::ReadAllText($world)
@@ -45,8 +63,10 @@ if ($constants.Count -ne 6) { throw 'Expected six WireProtocol fields' }
 $fixture = @'
 using System;
 using System.Collections.Generic;
+using System.Net;
 using System.Reflection;
 using System.Reflection.Emit;
+using HarmonyLib;
 using UnityEngine;
 using Audio = EtgMultiplayer.AuthoredAudioDeliveryWire;
 
@@ -87,14 +107,15 @@ namespace UnityEngine {
     }
     static class Time { public static float realtimeSinceStartup,unscaledTime; public static int frameCount; }
 }
+class AIActor : Component {
+    public object CompanionOwner; public string EnemyGuid="enemy"; public Health healthHaver=new Health();
+}
+class Health { public bool HasHealthBar,IsDead; }
 namespace EtgMultiplayer {
+__TRANSPORT_TYPES__
     static class WireProtocol {
 __CONSTANTS__
     }
-    class AIActor : Component {
-        public object CompanionOwner; public string EnemyGuid="enemy"; public Health healthHaver=new Health();
-    }
-    class Health { public bool HasHealthBar,IsDead; }
     class tk2dSpriteAnimationClip {}
     class tk2dSpriteAnimator : Component { public AIActor aiActor; }
     class AudioAnimatorListener : tk2dSpriteAnimator {}
@@ -142,22 +163,20 @@ __INDEX__
         const byte ProtocolRevision=WireProtocol.Revision;
         const int AuthoredAudioPlaybackEmitterLimit=128,AuthoredAudioPlaybackBudget=32,
             AuthoredAudioPlaybackHoldBudget=8,AuthoredAudioPlaybackRetryLimit=16,PeerTimeout=10;
-        class PeerHandle {}
-        struct RoomFootprint { public bool Present; public int MinX,MaxX,MinY,MaxY; }
-        class Peer {
-            public PeerHandle handle=new PeerHandle(); public byte assignedSlot=1; public uint originBinding;
+        internal class Peer {
+            public PeerHandle handle=new PeerHandle{id=2}; public byte assignedSlot=1; public uint originBinding;
             public bool hasPos; public RoomFootprint roomFootprint; public float lastRx,poseUpdatedAt; public int floor;
         }
-        readonly PeerHandle manualPeer=new PeerHandle();
+        readonly PeerHandle manualPeer=new PeerHandle{id=1};
         readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
         readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
         bool RemoteIdentityAdmitted(int slot,uint binding,Peer p){return false;}
-        class AuthoredAudioUplinkLane {}
         void ClearAuthoredAudioUplinkLane(AuthoredAudioUplinkLane lane){}
         void ClearAuthoredAudioPlayback(){}
         void DrainAuthoredAudioPlaybackCleanup(){}
         void TickAuthoredAudioPlayback(){}
-        enum SendResult { Sent }
+        __CAPTURE__
+        __TRANSPORT__
         readonly List<Audio.Frame> sent=new List<Audio.Frame>(), applied=new List<Audio.Frame>();
         SendResult TrySendWorldPacketToPeer(byte[] bytes,PeerHandle peer) {
             Audio.Frame frame;
@@ -370,5 +389,6 @@ __INDEX__
     }
 }
 '@
-$fixture = $fixture.Replace('__CONSTANTS__',($constants -join [Environment]::NewLine)).Replace('__INDEX__',$index).Replace('__SAMPLE__',$sample)
+$fixture = $fixture.Replace('__CONSTANTS__',($constants -join [Environment]::NewLine)).Replace('__INDEX__',$index).Replace('__SAMPLE__',$sample).
+    Replace('__CAPTURE__',$captureMembers).Replace('__TRANSPORT__',$transportMembers).Replace('__TRANSPORT_TYPES__',$transportTypes)
 Invoke-H2Fixture R23B $fixture $inputs
