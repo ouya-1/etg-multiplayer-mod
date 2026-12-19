@@ -48,8 +48,9 @@ foreach ($check in $checks) {
     $child = Join-Path $run $check.name
     $arguments = @('-NoProfile', '-NonInteractive', '-File', $script,
         '-Mode', $check.mode, '-OutputDirectory', $child)
+    if ($check.mode -eq 'Candidate') { $arguments += @('-CandidateSources', $controls) }
     if ($check.factory) {
-        $arguments += @('-CandidateSources', $controls, '-CandidateFactory',
+        $arguments += @('-CandidateFactory',
             ('EtgMultiplayer.SteamSocketsTests.Controls.' + $check.factory), '-Case', 'C01')
     }
     if ($check.name -eq 'timeout') { $arguments += @('-TimeoutSeconds', '1') }

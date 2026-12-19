@@ -89,6 +89,9 @@ if($Suite -eq 'Affected'){
     foreach($p in $ChangedPaths){$p=$p.Replace('\','/').Trim();if(!$p -or [IO.Path]::IsPathRooted($p) -or ($p.Split('/') -contains '..')){throw "Invalid changed path: $p"};$p=$p -replace '^\./','';$normalized+=@($p)
         if($p -match '^(?:src|etg-test-lab/offline)/([^/]+)/' -and $deps.ContainsKey($Matches[1])){$ds=$deps[$Matches[1]];$select.UnionWith([string[]]$ds);$reasons.Add("$p => $($ds -join ',') + Core")}
         else{$select.UnionWith([string[]]$domains);$reasons.Add("$p is shared or unmapped: widened to all domains")}
+        if($p -match '^src/.*/EtgMultiplayer(CacheCensus|AllocAttribution|AllocHooks)\.cs$'){
+            [void]$select.Add('Diagnostics');$reasons.Add("$p => Diagnostics (allocation and cache reports)")
+        }
     }
 }
 $report=$null
