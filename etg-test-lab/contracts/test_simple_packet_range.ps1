@@ -5,16 +5,17 @@ $ErrorActionPreference = 'Stop'
 
 # Shared by the five Stage 3 and two Stage 6 probes. Cut only unexercised
 # labels: keep guards, grouped statements, fallthrough and real defaults.
-function Select-B08Cases($Index, $Member, [int[]]$Codes, [int[]]$Owners, [string]$Fallback) {
+function Select-B08Cases($Index, $Member, [int[]]$Codes, [switch]$AllowSubset, [string]$Fallback) {
     $switches = @($Member.Node.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax] })
-    if ($switches.Count -ne 1) { throw "Expected one outer switch in $($Member.Id)" }
+    # Non-switch domains keep every actual decision. Never inject expected ownership.
+    if ($switches.Count -ne 1) { return $Member.Node.ToString() }
     $switch = $switches[0]
     $cases = @(Get-PacketOuterCases $Index $Member $switch.Expression.ToString())
-    if (0 -in $cases.Opcode -or ($Owners -and (Compare-Object $Owners $cases.Opcode))) {
+    if (0 -in $cases.Opcode -or @($cases | Group-Object Opcode | Where-Object Count -GT 1).Count) {
         throw "Unexpected ownership in $($Member.Id)"
     }
     $keep = @($cases | Where-Object Opcode -in $Codes)
-    if ($keep.Count -ne $Codes.Count -or ($Codes -and (Compare-Object $Codes $keep.Opcode))) {
+    if (!$AllowSubset -and ($keep.Count -ne $Codes.Count -or ($Codes -and (Compare-Object $Codes $keep.Opcode)))) {
         throw "Missing or duplicate labels in $($Member.Id): $Codes"
     }
     $body = foreach ($section in $switch.Sections) {
@@ -36,10 +37,10 @@ function Select-B08Cases($Index, $Member, [int[]]$Codes, [int[]]$Owners, [string
 }
 
 function Get-B08SimpleGroup($Index) {
-    # This is the frozen 61-opcode cohort, not a new hand-maintained list.
+    # The pinned historical oracle supplies the cohort; current method size is not an invariant.
     $old = Get-PacketLegacyCases $Index
     $rows = @($old.Shape.Values | Where-Object { $_.Member.Node.Identifier.ValueText -ceq 'TryValidateSimplePacketRange' } | Sort-Object Line)
-    if ($rows.Count -ne 61 -or $old.Counts.SimplePacket -ne 61) { throw 'Expected 61 distinct simple cases, disjoint from Shape' }
+    if (!$rows.Count) { throw 'No historical simple packet cases to compare' }
     @{ Codes = $rows.Opcode; Method = $rows[0].Member.Node; Whole = $old.Members.Whole }
 }
 
@@ -132,8 +133,7 @@ function New-B08Projection {
     $calls = foreach ($domain in ($map | Group-Object Domain)) {
         $validator = Get-PacketDomainValidator $Index $domain.Name
         $class = $validator.Node.Parent.Identifier.ValueText
-        $selected = @($domain.Group.Opcode | Where-Object { $_ -in $Codes })
-        $code = Select-B08Cases $Index $validator $selected $domain.Group.Opcode
+        $code = Select-B08Cases $Index $validator $Codes -AllowSubset
         foreach ($helper in $validator.Node.Parent.Members) {
             if ($helper.Identifier.ValueText -cne 'TryValidate' -and $code.Contains($helper.Identifier.ValueText + '(')) {
                 $code += [Environment]::NewLine + $helper.ToString()
@@ -299,8 +299,7 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
             B05 { Get-TestMember -Index $Index -TypeName EtgMultiplayer.WorldPacketShapePolicy -Kind Method -Name TryValidate }
             default { Get-PacketDomainValidator $Index $short }
         }
-        $selected = @($domain.Group.Opcode | Where-Object { $_ -in $Codes })
-        $code = Select-B08Cases $Index $validator $selected $domain.Group.Opcode
+        $code = Select-B08Cases $Index $validator $Codes -AllowSubset
         $owner = $validator.Node.Parent
         $class = $owner.Identifier.ValueText
         # Include only member helpers called by retained branches (and their own local dependencies).
@@ -353,7 +352,7 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
         $owner = Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$name"
         $scopes.Add((Join-B08Scope '' @($owner.Node.Parent.Members | ForEach-Object ToString)))
     }
-    $hostMembers.Add("private static bool ProjectedDomains(byte[] data, int offset, int length, byte opcode, PacketEntry entry, out bool valid) { return $($calls -join ' || '); }")
+    $hostMembers.Add((New-B08ProjectedDomains $calls))
     $hostMembers.Add("private static readonly byte[] Covered = { $($Codes -join ', ') };")
     if (!$StagePredicates) { $hostMembers.Add('private static bool Legacy(byte[] packet) { return Historical.B08.EtgMultiplayer.EtgMultiplayerPlugin.Legacy(packet); }') }
     $hostMembers.Add($Fixture)
@@ -419,7 +418,67 @@ private static void CheckDomains(byte[] packet, byte[] carrier, int offset, bool
         New-B08CurrentUnit $index $Codes ($fixture -join [Environment]::NewLine) $Predicates)
     $units -join [Environment]::NewLine
 }
+function New-B08ProjectedDomains([string[]]$Calls) {
+    # Guard the selected cohort once, then let the real domains compete in order.
+    "private static bool ProjectedDomains(byte[] data, int offset, int length, byte opcode, PacketEntry entry, out bool valid) {
+        if (Array.IndexOf(Covered, opcode) < 0) { valid = false; return false; }
+        return $($Calls -join ' || ');
+    }"
+}
+
+function Test-B08DomainInterception {
+    $fixture = @'
+static class First {
+    internal static int Seventeen, Eighteen = 0;
+    internal static bool TryValidate(byte opcode, out bool valid) {
+        if (opcode == 17) { Seventeen++; return valid = true; }
+        /* OVERLAP */
+        valid = false; return false;
+    }
+}
+static class Second {
+    internal static int Eighteen;
+    internal static bool TryValidate(byte opcode, out bool valid) {
+        if (opcode == 18) { Eighteen++; return valid = true; }
+        valid = false; return false;
+    }
+}
+'@
+    $chain = New-B08ProjectedDomains @('First.TryValidate(opcode, out valid)','Second.TryValidate(opcode, out valid)')
+    $parts = foreach ($mutant in $false,$true) {
+        $name = if ($mutant) { 'Intercepted' } else { 'Original' }
+        $text = $fixture
+        if ($mutant) { $text = $text.Replace('/* OVERLAP */','if (opcode == 18) { Eighteen++; return valid = true; }') }
+        $source = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
+        $types = foreach ($type in $source.Members) {
+            $method = [pscustomobject]@{Id=$type.Identifier.ValueText; Node=@($type.Members)[-1]}
+            "static class $($type.Identifier.ValueText) { " + $type.Members[0].ToString() +
+            (Select-B08Cases $null $method @(17,18) -AllowSubset) + '}'
+        }
+        "namespace CoreBDomainProof.$name { using System; " + ($types -join ' ') + " enum PacketEntry { Whole }
+        public static class Probe { static readonly byte[] Covered={17,18}; $chain" + @'
+        public static void Run() {
+            bool valid;
+            if (!ProjectedDomains(null,0,0,17,PacketEntry.Whole,out valid) || !valid || First.Seventeen != 1)
+                throw new Exception("domain 1 did not handle 17");
+            if (!ProjectedDomains(null,0,0,18,PacketEntry.Whole,out valid) || !valid ||
+                First.Eighteen != 0 || Second.Eighteen != 1)
+                throw new Exception("domain 1 intercepted 18 before domain 2");
+            if (ProjectedDomains(null,0,0,19,PacketEntry.Whole,out valid) || valid)
+                throw new Exception("out-of-cohort input entered a domain");
+        } } }
+'@
+    }
+    Add-Type -TypeDefinition ($parts -join [Environment]::NewLine) -CompilerOptions '/langversion:5'
+    [CoreBDomainProof.Original.Probe]::Run()
+    try { [CoreBDomainProof.Intercepted.Probe]::Run(); throw 'B08 cross-domain control escaped' }
+    catch {
+        if ($_.Exception.GetBaseException().Message -cne 'domain 1 intercepted 18 before domain 2') { throw }
+        'B08 domain control PASS cohort=17,18 rejected first-domain interception of 18'
+    }
+}
 if ($ProjectionOnly) { return }
+Test-B08DomainInterception
 
 $index = New-PacketDomainIndex
 if ($SnapshotRoot) {

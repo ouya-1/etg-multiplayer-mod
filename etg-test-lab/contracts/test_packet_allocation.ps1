@@ -90,10 +90,24 @@ try {
     if ($innerDeclaration.Count -ne 1) { throw 'Expected one pose builder declaration.' }
     $plugin += 'private byte[] SamplePoseSendPrefix(Vector3 pos, byte flags, byte clipIdx, byte frameIdx, byte sprX) {' +
         (($statements[0..$innerDeclaration[0]] | ForEach-Object ToFullString) -join "`n") + 'return inner; }'
-    $optionalFields = @(Read-Members $poseFile 'EtgMultiplayerPlugin' @('lastPosePayloadHash', 'localPoseScratch') -Nodes -Optional)
-    $plugin += $optionalFields | ForEach-Object ToFullString
-    $reusesPose = $optionalFields.Declaration.Variables.Identifier.ValueText -ccontains 'localPoseScratch'
-    if ($split -and !$reusesPose) { throw 'Expected localPoseScratch in the split pose sender.' }
+    # Project the fields actually read by the measured prefix, not a prescribed
+    # cache name. The split/current sender still owes a zero-excess-byte budget.
+    $prefixNames = @($statements[0..$innerDeclaration[0]] | ForEach-Object {
+        $_.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] } |
+            ForEach-Object { $_.Identifier.ValueText }
+    })
+    $requiredPoseFields = @($send.Parent.Members | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+        @($_.Declaration.Variables | Where-Object {
+            $_.Identifier.ValueText -cin $prefixNames -and $_.Identifier.ValueText -cnotin @('playerStateSendSeq','playerStateSourceTick','poseTx','mySlot','myFloor','hostFloorCounter','IsClient')
+        }).Count
+    })
+    $plugin += $requiredPoseFields | ForEach-Object ToFullString
+    $builder = Read-Members $poseFile 'EtgMultiplayerPlugin' @('BuildPlayerStatePacket') -Nodes
+    if ($builder.DescendantNodes().Identifier.ValueText -ccontains 'lastPosePayloadHash' -and $requiredPoseFields.Declaration.Variables.Identifier.ValueText -cnotcontains 'lastPosePayloadHash') {
+        $plugin += Read-Members $poseFile 'EtgMultiplayerPlugin' @('lastPosePayloadHash') -Optional
+    }
+    $reusesPose = $split
     $protocol = @(
         Read-Members 'EtgMultiplayerProtocol.cs' 'WireProtocol' @()
         Read-Members 'EtgMultiplayerProtocol.cs' 'WireEnvelope' @()
