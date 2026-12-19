@@ -28,6 +28,8 @@ $inputs += 'GoopBaselineReceiptCore','WireSessionAdmissionIdentityCore','Session
 $r11Admission += @(
     Get-T3Members Identity 'wireAdmission wireSessionId'
     Get-T3Members Session sessionAdmission
+    Get-T3Members ClientRecoveryGateCore 'clientRecoveryGate clientRecoveryRequired'
+    Get-T3Members CoopRecoveryInteractionCore coopRecoveryInteraction
     Get-T3Members LobbyRemoval admissionAttemptId
     Get-T3Members ModNetworkHeartbeat 'HeartbeatIdentityAnnouncementCore heartbeatIdentity'
     Get-T3Members Floors 'floorArrival floorReadyCore'
@@ -35,14 +37,33 @@ $r11Admission += @(
     Get-T3Members Blanks 'WorldReplayOriginContextCore worldReplayOrigin'
     Get-T3Members Environment EnvironmentReplaysPerFrame
 ) -join [Environment]::NewLine
+# Keep the actual bridge and moved encoder/identity state machine. Only the
+# already-recorded Unity vector, main-menu flag and catalog stamps are inputs.
+$r11Port = Get-T3Member SessionAuthorityAccess ParticipantIdentityPort
+$r11PortParts = @(foreach ($member in @(
+    'owner','ParticipantIdentityPort/1','BuildPacket/4','pickupWireMap','originBindings','wireAdmission',
+    'wireSessionId','ResetGoopWireSession/0','ClearGoopState/0','ClearSlotVitalsEquipment/1',
+    'teamEntryCommitted','PacketSize','MsgSlotAssign','participantId','boundPort','wireSessionHolders',
+    'localIncarnationId','connectionNonce','LogBoth/1')) {
+    (Get-T3Node @($r11Port) $member 'EtgMultiplayerPlugin.ParticipantIdentityPort').ToString()
+}) -join [Environment]::NewLine
+$r11Flow = (Get-T3Members Identity 'IdentityWireBits MsgHello HelloRequesterBoundBlankAck ProtocolRevision
+    ReadParticipantId/2 BeginWireSession/1 EnsureWireSession/1 AcceptWireSession/2 BindPeerOrigin/2
+    DeriveGuid/1 BuildSlotAssignment/2' ParticipantIdentityFlow) -join [Environment]::NewLine
 $cs = @'
 using System;
 using System.Net;
+using System.Text;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using UnityEngine;
+namespace UnityEngine { internal struct Vector3 { public float x,y,z; public static Vector3 zero; } }
 namespace EtgMultiplayer {
+internal sealed class CompatPickupWireMap { public ulong CatalogStamp=97,LayoutStamp=55; }
+internal static class Foyer { public static bool DoMainMenu=true; }
 '@
 $cs += $r11Handle
+$cs += "internal static class ParticipantIdentityFlow { $r11Flow }" + [Environment]::NewLine
 $cs += 'class FlippableCover {}' + [Environment]::NewLine
 $cs += Get-T3Members EnvironmentState EnvironmentReplayQueueCore ''
 $cs += 'internal static class HangingInteractionPolicy {' + [Environment]::NewLine +
@@ -87,7 +108,6 @@ public partial class EtgMultiplayerPlugin {
     }
     static class Time { public static float unscaledTime; }
     static class BraveTime { public static float ScaledTimeSinceStartup; }
-    struct Vector3 { public float x,y,z; public static Vector3 zero; }
     struct Vector2 {
         public float x,y;
         public Vector2(float a,float b){ x=a;y=b; }
@@ -95,19 +115,18 @@ public partial class EtgMultiplayerPlugin {
         public float sqrMagnitude {get{return x*x+y*y;}}
     }
     static bool IsFinite(float x) { return !float.IsNaN(x) && !float.IsInfinity(x); }
-    static void LogBoth(string s) {}
+    void LogBoth(string s) {}
     static void ViewportGateRejected(string a,string b) {}
     static int checks;
     static void Check(bool ok,string s){checks++; if(!ok) throw new Exception(s);}
     static Exception Other(){return new Exception("unrelated dispatch");}
 
     // SlotAssign. Preserve the actual builder, shape, admission and complete mutation branch.
-    class Catalog { public ulong CatalogStamp=97,LayoutStamp=55; }
-    Catalog pickupWireMap=new Catalog();
+    CompatPickupWireMap pickupWireMap=new CompatPickupWireMap();
+    int boundPort=1;
+    long wireSessionHolders;
     uint LocalContentFingerprint(){return 1;}
     bool teamEntryCommitted;
-    static class Foyer {public static bool DoMainMenu=true;}
-    void EnsureWireSession(){if(wireSessionId==Guid.Empty) throw Other();}
     void ClearSlotVitalsEquipment(int slot){}
     int cleared,reset,barriers,rotated,activeResets;
     void ClearGoopState(){cleared++;}
@@ -147,6 +166,7 @@ public partial class EtgMultiplayerPlugin {
     byte[] lastSend;
     void SendWorldPacket(byte[] packet,PeerHandle dest){sends++;lastSend=packet;}
 '@
+$cs += "internal struct ParticipantIdentityPort { $r11PortParts }" + [Environment]::NewLine
 $cs += $r11Admission
 $cs += @'
     // TrySendTo stamps the online layout after the ordinary builder runs.

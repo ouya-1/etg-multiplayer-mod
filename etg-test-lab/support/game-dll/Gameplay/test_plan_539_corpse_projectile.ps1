@@ -6,10 +6,33 @@ $ErrorActionPreference = 'Stop'
 trap { [Console]::Error.WriteLine($_.Exception.Message); [Console]::Error.WriteLine($_.ScriptStackTrace); exit 1 }
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
 
+function Require-PlainInput539([string]$path,[switch]$Directory) {
+    $absolute = [IO.Path]::GetFullPath($path)
+    if ($absolute.StartsWith('\\') -or $absolute.StartsWith('//') -or
+        ($IsWindows -and [IO.DriveInfo]::new([IO.Path]::GetPathRoot($absolute)).DriveType -eq [IO.DriveType]::Network)) {
+        throw "Network input is not admitted: $absolute"
+    }
+    $ancestors = [Collections.Generic.List[string]]::new()
+    for ($p = $absolute; $p; $p = Split-Path -Parent $p) { $ancestors.Add($p) }
+    for ($i = $ancestors.Count-1; $i -ge 0; $i--) {
+        try { $inputItem = Get-Item -LiteralPath $ancestors[$i] -Force -ErrorAction Stop }
+        catch [Management.Automation.ItemNotFoundException] { throw "Missing input: $absolute" }
+        if ($inputItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Linked input is not admitted: $($ancestors[$i])"
+        }
+        if ([bool]$inputItem.PSIsContainer -ne [bool]($Directory -or $i -ne 0)) {
+            throw "Missing input: $absolute"
+        }
+    }
+    $absolute
+}
+
 function Resolve-EtgmSrc([string]$fileName) {
-    $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../../../../src') -Recurse -File -Force -Filter $fileName)
+    $src = Require-PlainInput539 (Join-Path $root 'src') -Directory
+    $files = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter $fileName)
+    if (!$files.Count) { throw "Missing input: $(Join-Path $src $fileName)" }
     if ($files.Count -ne 1) { throw "Expected one $fileName in src, found $($files.Count)" }
-    $files[0].FullName
+    Require-PlainInput539 $files[0].FullName
 }
 
 function Read-Repo($name) { [IO.File]::ReadAllText((Resolve-EtgmSrc $name)) }
@@ -98,8 +121,7 @@ function Require([string]$source,$items) {
 if (!$NormalSourceCompileOnly) {
     # The historical full gate needs its original native reference. No checkout
     # discovery, child Git or fallback to a different tree.
-    $native = Join-Path $root 'decompiled/KilledEnemiesBecomeProjectileModifier.cs'
-    if (!(Test-Path -LiteralPath $native -PathType Leaf)) { throw 'Missing local native reference; full gate not run.' }
+    $native = Require-PlainInput539 (Join-Path $root 'decompiled/KilledEnemiesBecomeProjectileModifier.cs')
     $n = [IO.File]::ReadAllText($native)
     Require $n @('if (CompletelyBecomeProjectile && (bool)hitRigidbody.sprite)', 'Instantiate(BaseProjectile.gameObject',
         'SetSprite(hitRigidbody.sprite.Collection, hitRigidbody.sprite.spriteId)', 'component.shouldRotate = true;',
