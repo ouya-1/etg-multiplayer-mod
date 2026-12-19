@@ -5,6 +5,15 @@ $src = Join-Path ((Join-Path $PSScriptRoot '../../..')) 'src'
 $rooms = [IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerRooms.cs'))
 $doors = [IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerRoomAdmission.cs'))
 $music = [IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerRoomMusic.cs'))
+$ledger = [IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerNetworkRoomApplyLedgerCore.cs'))
+$doorCore = [IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerClientRoomEntryDoorStateCore.cs'))
+$seal = [IO.File]::ReadAllText((Join-Path $src 'Session/EtgMultiplayerModSessionFloorBridge.cs'))
+function StateOwner([string]$text,[string]$name,[int]$indent) {
+    $pad = ' ' * $indent
+    $nodes = [regex]::Matches($text,'(?ms)^'+$pad+'(?:internal|private) sealed class '+$name+'\s*\{.*?^'+$pad+'\}\r?$')
+    if ($nodes.Count -ne 1) { throw "Missing/ambiguous room state owner $name" }
+    $nodes[0].Value
+}
 
 function Section([string]$source, [string]$from, [string]$to) {
     $i = $source.IndexOf($from, [StringComparison]::Ordinal)
@@ -29,12 +38,16 @@ $cs = @(
     (Member $rooms 'private sealed class ClientRoomClearWitness')
     (Member $rooms 'internal sealed class NetworkRoom')
     (Field $rooms 'private readonly Dictionary<int, ClientRoomClearWitness> clientRoomClearWitnesses')
-    (Field $rooms 'private uint latestClientRoomSequence')
+    (Field $rooms 'private readonly NetworkRoomApplyLedgerCore networkRoomLedger')
+    (StateOwner $ledger NetworkRoomApplyLedgerCore 4)
+    (StateOwner $doorCore ClientRoomEntryDoorStateCore 4)
+    (StateOwner $seal CurrentRoomSealSnapshotCore 8)
+    (Field $seal 'private readonly CurrentRoomSealSnapshotCore currentRoomSealSnapshot')
     (Member $rooms 'private static int NetworkRoomKey(')
     (Member $rooms 'private void HandleRoomState(')
     (Member $rooms 'private ClientRoomClearWitness GetClientRoomClearWitness(')
     (Member $rooms 'private bool ConsumeClientRoomClear(')
-    (Section $doors 'private RoomHandler pendingClientRoomEntry;' 'private void SealClientEnteredRoom(')
+    (Field $doors 'private readonly ClientRoomEntryDoorStateCore clientRoomEntryDoors')
     (Member $doors 'private void SealClientEnteredRoom(')
     (Section $music 'private bool clientRoomMusicHooksReady;' 'private void InstallRoomMusicHooks(')
     (Member $music 'private bool TryGetClientMusicState(')
@@ -46,12 +59,12 @@ $cs = @(
     @'
     // Simulate the game boundary only. The host callback records every map
     // write without allocating; Unity reveal/teleporter work is not measured.
-    struct IntVector2 {
+    internal struct IntVector2 {
         public int x, y;
         public IntVector2(int x, int y) { this.x = x; this.y = y; }
     }
-    class Area { public IntVector2 basePosition; }
-    class RoomHandler {
+    internal class Area { public IntVector2 basePosition; }
+    internal class RoomHandler {
         public Area area = new Area();
         public byte flags;
         public bool IsSealed;
@@ -78,7 +91,15 @@ $cs = @(
     static class RoomEntrySealRules {
         public static bool WillSealOnEntry(RoomHandler room, bool live, bool onEntry) { return live; }
     }
-    bool IsClient, applyingNetworkRoom, currentRoomSealed, sessionStarted = true;
+    bool IsClient, sessionStarted = true;
+    static class Time { internal const float unscaledTime = 1f; }
+    // Inspect private retained snapshots outside the allocation loop; don't mirror product state.
+    static readonly System.Reflection.FieldInfo doorBaseline = typeof(ClientRoomEntryDoorStateCore).GetField(
+        "lastClientDoorState", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+    static readonly System.Reflection.FieldInfo nativeSeal = typeof(CurrentRoomSealSnapshotCore).GetField(
+        "currentRoomSealed", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+    NetworkRoom LastDoorState() { return (NetworkRoom)doorBaseline.GetValue(clientRoomEntryDoors); }
+    bool CurrentRoomSealed() { return (bool)nativeSeal.GetValue(currentRoomSealSnapshot); }
     bool CanCreateEnemyDummies() { return true; }
     bool IsLivingLocalRoomOccupant(PlayerController player) { return player != null; }
     bool BossAssemblyHolding(RoomHandler room) { return false; }
@@ -138,7 +159,7 @@ $cs = @(
     void Pages() {
         HandleRoomState(Page(10, 0, 128, 63, 255, 65535));
         HandleRoomState(Page(10, 128, 1, 2));
-        Check(networkRooms.Count == 129 && latestClientRoomSequence == 10, "128 + 1 same sequence");
+        Check(networkRooms.Count == 129 && networkRoomLedger.LatestClientSequence == 10, "128 + 1 same sequence");
         for (int i = 0; i < 129; i++) {
             NetworkRoom s = networkRooms[Key(i)];
             Check(s.sequence == 10 && s.origin.x == Origin(i).x && s.origin.y == Origin(i).y
@@ -180,7 +201,7 @@ $cs = @(
                 Page(8, 0, 129), Page(0, 0, 2, 1, 1, 1) }) {
             HandleRoomState(p);
             Check(mapWrites == 0 && clientRoomClearWitnesses.Count == 0, "invalid partial side effect");
-            Check(networkRooms.Count == (IsClient ? 1 : 0) && latestClientRoomSequence == (IsClient ? 7u : 0u),
+            Check(networkRooms.Count == (IsClient ? 1 : 0) && networkRoomLedger.LatestClientSequence == (IsClient ? 7u : 0u),
                 "invalid partial commit");
             if (IsClient) Check(ReferenceEquals(original, networkRooms[Key(0)]) && original.sequence == 7
                 && original.enemies == 0 && original.flags == 0, "invalid mutation");
@@ -195,16 +216,16 @@ $cs = @(
         HandleRoomState(Page(1, 0, 1, 32));
         NetworkRoom wrapped = networkRooms[Key(0)];
         Check(!ReferenceEquals(prior, wrapped) && prior.flags == 2 && wrapped.flags == 32
-            && latestClientRoomSequence == 1 && wrapped.sequence == 1, "fresh after wrap");
+            && networkRoomLedger.LatestClientSequence == 1 && wrapped.sequence == 1, "fresh after wrap");
         foreach (uint seq in new uint[] { 1, uint.MaxValue, 0x80000001u }) {
             HandleRoomState(Page(seq, 0, 1, 1, 1, 3));
             Check(ReferenceEquals(wrapped, networkRooms[Key(0)]) && wrapped.enemies == 0
-                && wrapped.flags == 32 && latestClientRoomSequence == 1 && clientRoomClearWitnesses.Count == 0,
+                && wrapped.flags == 32 && networkRoomLedger.LatestClientSequence == 1 && clientRoomClearWitnesses.Count == 0,
                 "equal, wrapped stale or half-range");
         }
         HandleRoomState(Page(uint.MaxValue, 0, 2, 2));
         Check(networkRooms[Key(1)].sequence == uint.MaxValue && ReferenceEquals(wrapped, networkRooms[Key(0)])
-            && latestClientRoomSequence == 1, "freshness is per key, not global");
+            && networkRoomLedger.LatestClientSequence == 1, "freshness is per key, not global");
         CheckEmpty();
     }
 
@@ -215,24 +236,24 @@ $cs = @(
         return ConsumeClientRoomClear(Key(0), state);
     }
     void Edges() {
-        RoomHandler room = pendingClientRoomEntry = floor[0];
+        RoomHandler room = floor[0]; clientRoomEntryDoors.BeginEntry(room);
         DungeonFloorMusicController music = gm.DungeonMusicController;
         HandleRoomState(Page(1, 0, 1, 1, 1, 2));
-        Check(!Observe() && room.seals == 1 && currentRoomSealed && music.entries == 1, "initial battle");
-        NetworkRoom first = lastClientDoorState;
+        Check(!Observe() && room.seals == 1 && CurrentRoomSealed() && music.entries == 1, "initial battle");
+        NetworkRoom first = LastDoorState();
         room.IsSealed = false;
         HandleRoomState(Page(1, 0, 1));
         Check(!Observe() && ReferenceEquals(first, networkRooms[Key(0)]) && room.seals == 1
             && music.clears == 0, "same snapshot is not a door edge");
         HandleRoomState(Page(2, 0, 1, 1, 1, 2));
-        Check(!Observe() && room.seals == 2 && !ReferenceEquals(first, lastClientDoorState)
+        Check(!Observe() && room.seals == 2 && !ReferenceEquals(first, LastDoorState())
             && first.sequence == 1 && music.entries == 1, "fresh repair, not repeated battle");
         HandleRoomState(Page(3, 0, 1, 1));
         Check(!Observe() && room.opens == 0 && music.clears == 0, "sealed zero is not clear");
-        NetworkRoom sealedEmpty = lastClientDoorState;
+        NetworkRoom sealedEmpty = LastDoorState();
         HandleRoomState(Page(4, 0, 1));
         Check(sealedEmpty.flags == 1 && sealedEmpty.sequence == 3, "previous door baseline untouched");
-        Check(Observe() && !Observe() && room.opens == 1 && !currentRoomSealed
+        Check(Observe() && !Observe() && room.opens == 1 && !CurrentRoomSealed()
             && music.clears == 1, "unseal and clear exactly once");
         TickClientRoomMusic(room, first);
         Check(music.entries == 1, "superseded battle reference rejected");
@@ -241,9 +262,9 @@ $cs = @(
         HandleRoomState(Page(6, 0, 1, 0, 2, 3));
         Check(!Observe() && room.opens == 2 && music.clears == 1, "mirrored release still live");
         HandleRoomState(Page(7, 0, 1, 0, 2));
-        Check(Observe() && !Observe() && music.clears == 2 && clientRoomClearCycle == 2, "second clear");
+        Check(Observe() && !Observe() && music.clears == 2 && networkRoomLedger.ClientClearCycle == 2, "second clear");
         ResetReceiver();
-        Check(lastClientDoorState == null && clientMusicRoom == null && networkRooms.Count == 0, "reset baseline");
+        Check(LastDoorState() == null && clientMusicRoom == null && networkRooms.Count == 0, "reset baseline");
         CheckEmpty();
     }
     void Reentry() {

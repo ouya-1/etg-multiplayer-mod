@@ -124,7 +124,7 @@ $id = Source IdentityAnnouncements
 $context = Slice $a 'const int PacketSize=' 'class AdrenalineRoomState'
 $context = $context.Replace('sessionEpoch=4,currentEnvelopeBinding;', 'sessionEpoch=4;').Replace('applyingEffectAttributionSlot,','')
 $context = $context.Replace('static Mod Instance;', 'internal static Mod Instance;')
-$context = $context.Replace('class Peer {','class Peer { public bool transportRecoveryPending,contentVerified,hasIdentity;')
+$context = $context.Replace('class Peer {','internal class Peer { public bool transportRecoveryPending,contentVerified,hasIdentity;').Replace('class SuperhotSample', 'internal class SuperhotSample')
 $code = @(
     $stubs
     Get-B09Wire403
@@ -194,7 +194,9 @@ public partial class EtgMultiplayerPlugin {
 '@
     $context
     Slice (Source Combat) 'private readonly EtgMultiplayerEffectAttributionState effectAttributionState' 'private void ResetEffectAttributionScope('
-    Slice (Source Projectiles) 'private readonly EtgMultiplayerProjectilesState projectilesState' '// ---'
+    $projectileOwner = [regex]::Matches((Source Projectiles),'(?m)^        private readonly EtgMultiplayerProjectilesState projectilesState = new EtgMultiplayerProjectilesState\(\);')
+    if ($projectileOwner.Count -ne 1) { throw 'Expected one projectile state owner' }
+    $projectileOwner[0].Value
     'internal sealed class EtgMultiplayerProjectilesState {'
     Slice (Source ProjectilesState) 'internal readonly Dictionary<Projectile, uint> remoteProjectileIds' 'internal readonly Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile> pendingProjectiles'
     '}'
@@ -209,10 +211,40 @@ public partial class EtgMultiplayerPlugin {
     Member BigShotgun 'private Peer PlayerShotPeer('
     Member Blanks 'private Peer FindPeerBySlot('
     Member PlayerShots 'private static ulong PlayerShotKey('
-    Slice $id 'private sealed class IdentityAnnouncementCursor' 'private void ResetIdentityAnnouncements('
-    Member IdentityAnnouncements 'private bool IdentityAnnouncementContextCurrent('
-    Member IdentityAnnouncements 'private bool IdentityAnnouncementCurrent('
-    Member IdentityAnnouncements 'private bool RemoteIdentityAdmitted('
+    # Rebind to the actual announcement cursor, state and authority port.
+    $types = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source IdentityAnnouncements)).GetRoot().Members[0].Members
+    $cursor = @($types | Where-Object { $_.Identifier.ValueText -ceq 'IdentityAnnouncementCursor' })
+    $admission = @($types | Where-Object { $_.Identifier.ValueText -ceq 'IdentityAnnouncementAdmission' })
+    if ($cursor.Count -ne 1 -or $admission.Count -ne 1) { throw 'Identity announcement type missing or ambiguous' }
+    $cursor[0].ToString()
+    'internal static class IdentityAnnouncementAdmission {'
+    foreach ($n in 'State','IdentityAnnouncementSequenceCore','ContextCurrent','Current','Admitted') {
+        $member = @($admission[0].Members | Where-Object { $_.Identifier.ValueText -ceq $n })
+        if ($member.Count -ne 1) { throw "Missing announcement admission member: $n" }
+        $member[0].ToString().Replace('Access live', 'IdentityAnnouncementAccess live')
+    }
+    '}'
+    $hostType = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source SessionAuthorityAccess)).
+        GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+    $access = @($hostType[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'IdentityAnnouncementAccess' })
+    if ($hostType.Count -ne 1 -or $access.Count -ne 1) { throw 'Missing actual announcement host/port' }
+    'internal struct IdentityAnnouncementAccess {'
+    foreach ($n in 'owner','IdentityAnnouncementAccess','State','Wire','Epoch','Client','Hosting','LocalSlot',
+        'LocalBinding','Host','Peers','Players','Announcements','RosterEpoch') {
+        $member = @($access[0].Members | Where-Object {
+            $_.Identifier.ValueText -ceq $n -or $_.Declaration.Variables.Identifier.ValueText -ccontains $n
+        })
+        if ($member.Count -ne 1) { throw "Missing announcement port member: $n" }
+        $member[0].ToString()
+    }
+    '}'
+    foreach ($n in 'identityAdmission','identityAnnouncements','identityRosterCore','RemoteIdentityAdmitted') {
+        $member = @($hostType[0].Members | Where-Object {
+            $_.Identifier.ValueText -ceq $n -or $_.Declaration.Variables.Identifier.ValueText -ccontains $n
+        })
+        if ($member.Count -ne 1) { throw "Missing announcement host member: $n" }
+        $member[0].ToString()
+    }
     Member World 'private bool IsWorldSessionEnvelopeReady('
     Member World 'private ushort CurrentWorldFloor('
     Member World 'private bool TryWrapWorldPacketInto('
@@ -472,7 +504,7 @@ public partial class EtgMultiplayerPlugin {
 '@
 ) -join [Environment]::NewLine
 
-$units = foreach ($name in 'EtgMultiplayerIdentityRosterCore','EtgMultiplayerRosterAnnouncementLedgerCore','EtgMultiplayerEffectAttributionState','EtgMultiplayerCompatAttachedVfx','EtgMultiplayerCompatAttachedVfxBridge',
+$units = foreach ($name in 'EtgMultiplayerIdentityRosterCore','EtgMultiplayerRosterAnnouncementLedgerCore','EtgMultiplayerEffectAttributionState','EtgMultiplayerCompatAttachedVfx',
     'EtgMultiplayerCompatWorldPointVfx','EtgMultiplayerCompatExploderVfx','EtgMultiplayerCompatPersistentVisual',
     'EtgMultiplayerCompatPersistentVisualUnity','EtgMultiplayerBlackHolePresentation','EtgMultiplayerBlackHoleAuthority',
     'BlackHolePresentationWire','BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice') { Unit $name }
@@ -480,13 +512,18 @@ $fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
 $dir = Join-Path ([IO.Path]::GetTempPath()) ('.r17b-'+[guid]::NewGuid().ToString('N'))
 $cs = Join-Path $dir 'World.cs'
 $exe = Join-Path $dir 'World.exe'
+$bridge = Join-Path $dir 'AttachedVfxBridge.cs'
+# The co-located scarf transport is independent of every attached-VFX case.
+$bridgeText = Slice (Source CompatAttachedVfxBridge) 'using System;' '        // CacheCensus walks the declared fields of this exact per-plugin box.'
+$bridgeText += [Environment]::NewLine + '}}'
 $temp,$tmp = $env:TEMP,$env:TMP
 $null = New-Item -ItemType Directory -Path $dir
 try {
     Plain $dir
     $env:TEMP=$env:TMP=$dir
     [IO.File]::WriteAllText($cs,$code)
-    & "$fw/csc.exe" /nologo /noconfig /utf8output /target:exe /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169,0162,0660,0661 "/r:$fw/System.dll" "/r:$fw/System.Core.dll" "/out:$exe" $cs @units
+    [IO.File]::WriteAllText($bridge,$bridgeText)
+    & "$fw/csc.exe" /nologo /noconfig /utf8output /target:exe /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169,0162,0660,0661 "/r:$fw/System.dll" "/r:$fw/System.Core.dll" "/out:$exe" $cs $bridge @units
     if ($LASTEXITCODE) { throw "R17B C# 5 compile failed: $LASTEXITCODE" }
     Plain $exe
     & $exe
@@ -494,7 +531,7 @@ try {
 } finally {
     $env:TEMP,$env:TMP=$temp,$tmp
     Plain $dir
-    foreach ($file in $cs,$exe) {
+    foreach ($file in $cs,$exe,$bridge) {
         if (Test-Path -LiteralPath $file) { Plain $file; [IO.File]::Delete($file) }
     }
     [IO.Directory]::Delete($dir,$false)
