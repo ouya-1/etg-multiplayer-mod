@@ -21,7 +21,7 @@ $methods = Slice $a 'private AuthoredAudioEnemyOwner CaptureAuthoredAudioEnemyOw
 $methods = $methods.Replace('EnemyState candidate = pair.Value;', 'scans++; EnemyState candidate = pair.Value;')
 . (Join-Path $PSScriptRoot '../World/test_v8_c1_environment_attribution.ps1')
 $index = (Get-C1Members $w @('EnemyActorIdentity','enemyStatesByActor','UnindexEnemyActor',
-    'BindEnemyState','RebindEnemyActor','RemoveEnemyState','TryGetEnemyStateByActor')) -join "`n"
+    'BindEnemyState','RebindEnemyActor','RemoveEnemyState','TryGetEnemyStateByActor','replicaTargetFrame','InvalidateReplicaTargetFrame')) -join "`n"
 $index = $index.Replace('return enemyStatesByActor.TryGetValue(actor, out state);','lookups++; return enemyStatesByActor.TryGetValue(actor, out state);')
 Add-Type -TypeDefinition @"
 using System;
@@ -95,7 +95,7 @@ public class AudioParity {
         RenewAuthoredAudioEnemyLease(a);
         Check(!AuthoredAudioEnemyOwnerCurrent(o,a,3),"lease");
         o = Compare(a);
-        RebindEnemyActor(s,new AIActor()); s.guid = "swap";
+        replicaTargetFrame=23; RebindEnemyActor(s,new AIActor()); if(replicaTargetFrame!=-1)throw new Exception("rebind did not invalidate target frame"); s.guid = "swap";
         Check(!AuthoredAudioEnemyOwnerCurrent(o,a,3),"transmogrify");
         Compare(a); a = s.actor; o = Compare(a);
         EnemyState dup = new EnemyState {actor=a};

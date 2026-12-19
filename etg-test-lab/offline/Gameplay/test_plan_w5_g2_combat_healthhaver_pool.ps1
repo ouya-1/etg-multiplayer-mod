@@ -52,6 +52,7 @@ $recoveryCore
  readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore(); bool sessionStarted=true, IsClient=true;
  int myFloor=3, hostFloorCounter=4, visits;
 $(Slice $w 'private sealed class EnemyActorIdentity' 'private readonly Dictionary<int, byte[]> enemyDefinitionsById')
+$(Slice $w 'private void InvalidateReplicaTargetFrame' 'private void UnindexEnemyActor')
 $(Slice $w 'private void UnindexEnemyActor' 'private bool RemoveEnemyState')
 $(Slice $w 'private bool TryGetEnemyStateByActor' 'private void BuryEnemyId')
 $findCounted

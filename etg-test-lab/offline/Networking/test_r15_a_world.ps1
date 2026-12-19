@@ -89,6 +89,7 @@ $members = @(
     'class ResetOwner { internal Reset gunSoulReset;'
     Slice (Source GunSoulResetOwnershipCore) 'internal void BufferWorldPacket(' 'private sealed class GunSoulResetPlan'
     '}'
+    Slice $world 'private List<AIActor> RentReplicaTargetList(' '// Managed identity remains stable'
     Slice $world 'private sealed class EnemyActorIdentity' 'private void BuryEnemyId('
     Block $world 'private bool TryGetClientWorldSender('
     Block $world 'private static bool TryReadWorldPayload('
@@ -224,6 +225,9 @@ namespace Dungeonator {
     public class DungeonData {
         public static long lookups;
         public RoomHandler a=new RoomHandler(),b=new RoomHandler();
+        // Value equality must not make different dungeon instances share room buckets.
+        public override bool Equals(object other){return other is DungeonData;}
+        public override int GetHashCode(){return 0;}
         public bool CheckInBoundsAndValid(IntVector2 cell){return cell.x>=0 && cell.y>=0 && cell.x<30;}
         public RoomHandler GetAbsoluteRoomFromPosition(IntVector2 cell){lookups++;return cell.x<10?a:cell.x<20?b:null;}
     }
@@ -688,10 +692,15 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
         myFloor=4;Expect(Query(a),upstairs);myFloor=3;Expect(Query(a),y,z);
         var old=a;var saved=GameManager.Instance.Dungeon;
         GameManager.Instance.Dungeon=null;
-        Expect(Query(old));Check(enemyReplicaRecovery.IsTargetDungeon(null),"level unload");
+        Expect(Query(old));Check(replicaTargetDungeon == null,"level unload");
         GameManager.Instance.Dungeon=saved;Expect(Query(old),y,z);
-        GameManager.Instance.Dungeon.data=new DungeonData();
-        Expect(Query(old));Expect(Query(a),y,z);
+        var previousData=saved.data;var replacementData=new DungeonData();
+        Check(!ReferenceEquals(previousData,replacementData) && previousData.Equals(replacementData)
+            && !ReferenceEquals(previousData.a,replacementData.a) && !ReferenceEquals(previousData.b,replacementData.b),
+            "fixture has value-equal dungeons with distinct rooms");
+        saved.data=replacementData;
+        Check(Query(old).Count==0,"same-frame value-equal dungeon must retire old-room bucket");
+        Expect(Query(a),y,z);
         var marker=y.transform.parent.marker;marker.rootPlayback=new ReplicaRootPlayback();
         y.transform.parent.marker=null;
         AccessTools.Method(typeof(NetworkEnemyReplica),"OnDestroy").Invoke(marker,null);
@@ -699,7 +708,7 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
         Expect(Query(a),z);
         z.dead=true;Expect(Query(a));
         ClearEnemyStates();
-        Check(replicaTargetRooms.Count==0 && enemyReplicaRecovery.IsTargetDungeon(null) && enemyStates.Count==0,"floor release");
+        Check(replicaTargetRooms.Count==0 && replicaTargetDungeon == null && enemyStates.Count==0,"floor release");
         Expect(Query(a));
     }
     void Reentry(){
