@@ -24,7 +24,7 @@ if ([regex]::Matches($visual,'InstallMeduziBankAudio\(harmony\)').Count -ne 1 -o
     $visual.IndexOf('InstallMeduziBankAudio(harmony)') -gt $visual.IndexOf('InstallMeduziCorpseHooks(harmony)') -or
     $bank -match 'MeduziBossMusicPostfix|SwitchToBossMusic' -or
     $visual + $body + $boss -match 'AkSoundEngine\.PostEvent\(|PostAuthoredAudio\(') { throw 'Unexpected second audio channel' }
-if ((Source Mod) -notmatch 'BuryEnemyId\(id\);[\s\S]{0,400}DropMeduziRoot\(id\);' -or
+if ((Source ModEnemyLifecycle) -notmatch 'BuryEnemyId\(id\);[\s\S]{0,400}DropMeduziRoot\(id\);' -or
     $boss -notmatch 'ClearMeduziVisuals\(\);' -or $visual -notmatch 'ClearMeduziAnimations\(\);' -or
     (Source MeduziAnimation) -notmatch 'ClearMeduziBodyAnimations\(\);') { throw 'Missing teardown' }
 
@@ -161,6 +161,7 @@ public class Plan916Plugin {
     void ReleaseZoomLease(int id,CameraController camera,bool a,bool b){zoom=false;}
     void ReleaseBossCombatViewLease(GameManager gm,bool a){} void DestroyBossIntroActors(int id){}
     void ApplyBossRoomPitTiles(object room,bool on){}
+    void ClearDragunHeadFocus(){}
     void ClearSilentBossIntros(){} void ClearHostBossState(){} void ResetTerminalCoordination(){}
     void ClearPastScene(){} void ClearClientPilotPastPlay(){} void ClearBossDeathView(){} void ClearBossChildren(){}
     void ClearGunonReplays(){} void ClearGuideReplays(){} void ClearConvictReplays(){} void ClearHelicopterDeaths(){}
@@ -169,7 +170,7 @@ public class Plan916Plugin {
     void ClearClientDragunSpotlight(){} void ClearClientDemonWallPlay(){} void ClearClientBossArenaPlay(){}
     void ClearClientBossBlankLimiter(){} void ClearMeduziCorpses(){} void ClearMeduziProjectileVisuals(){}
     // Independent collection stand-ins for each registry cleared by the real reset.
-    $(('bossIntroMaterialLogged bossSendNoBarLogged bossSendSeenIds bossIntroMaterialUnavailableLogged bossIntroNoMaterialLogged bossIntroFlagsSeen bossBarSignature bossBarHealth bossFrames incomingBossFrames shownBossPortraits clientBossPlayCandidates clientGunjurerSpins clientMeduziStoneWaves meduziVisualSequences meduziVisualFrames meduziShadowFrames meduziGunApplied meduziLastCapturedFlags meduziProbeLogged meduziNormalMaterials meduziTransparentApplied meduziPendingVisuals meduziPendingExpired meduziEventSeen meduziPendingEvents meduziBodyTraceAt meduziAnimationSequences meduziCommandSequences meduziAnimationLogs meduziAnimationExpired meduziUnityPoses'.Split(' ') | ForEach-Object { "HashSet<int> $_ = new HashSet<int>();" }) -join ' ')
+    $(('bossIntroMaterialLogged bossSendNoBarLogged bossSendSeenIds bossIntroMaterialUnavailableLogged bossIntroNoMaterialLogged bossIntroFlagsSeen bossIntroMotions clientBossFocus bossBarSignature bossBarHealth bossFrames incomingBossFrames shownBossPortraits clientBossPlayCandidates clientGunjurerSpins clientMeduziStoneWaves meduziVisualSequences meduziVisualFrames meduziShadowFrames meduziGunApplied meduziLastCapturedFlags meduziProbeLogged meduziNormalMaterials meduziTransparentApplied meduziPendingVisuals meduziPendingExpired meduziEventSeen meduziPendingEvents meduziBodyTraceAt meduziAnimationSequences meduziCommandSequences meduziAnimationLogs meduziAnimationExpired meduziUnityPoses'.Split(' ') | ForEach-Object { "HashSet<int> $_ = new HashSet<int>();" }) -join ' ')
     $(Part $bank 'public static uint MeduziBankPostEvent' 'public static void MeduziBankAudioSwitchPostfix')
     $(Part $capture 'private struct AuthoredAudioObservation' 'private sealed class AuthoredAudioGunTenure')
     $(Part $capture 'private struct AuthoredAudioOrigin' 'private static readonly MethodInfo AuthoredAudioNativePost')
