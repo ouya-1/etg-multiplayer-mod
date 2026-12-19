@@ -108,8 +108,8 @@ $actual = @(
     Double 'src/Gameplay/ItemsAndOther/Goop/EtgMultiplayerTrailsGoopCollisionFx.cs' TryExecuteHostCheeseEat 'eaten.Add(id);'
     Double ($W+'EtgMultiplayerEnvironmentRequests.cs') SendEnvironmentAck 'acks.Add(txn);'
     Double 'src/Gameplay/ItemsAndOther/Goop/EtgMultiplayerGoopFriendly.cs' RunWithFriendlyGoopAuthor 'action();'
-    Double ($T+'EtgMultiplayerEscapeWorld.cs') EscapeWorldReset 'room.resets++; if (room.afterReset != null) room.afterReset();'
-    Double ($T+'EtgMultiplayerEscapeWorld.cs') EscapeWorldProjectiles 'room.sweeps++; return room.projectiles.AsReadOnly();'
+    Double ($T+'EtgMultiplayerCrestConversation.cs') EscapeWorldReset 'room.resets++; if (room.afterReset != null) room.afterReset();' -parameterTypes 'Dungeonator.RoomHandler,PlayerController.EscapeSealedRoomStyle'
+    Double ($T+'EtgMultiplayerCrestConversation.cs') EscapeWorldProjectiles 'room.sweeps++; return room.projectiles.AsReadOnly();' -parameterTypes 'Dungeonator.RoomHandler,PlayerController.EscapeSealedRoomStyle'
     Double ($W+'EtgMultiplayerRoomDamageControlSummons.cs') PrepareActiveRoomEffect
     Double $items ClearActiveItemSlotReceipts
 )

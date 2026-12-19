@@ -120,9 +120,20 @@ function Member($unit,$name) {
 }
 function MethodText($unit,$name) { (Member $unit $name).ToString() }
 function Site($unit,$method,$command) {
-    $xs = @((Member $unit $method).DescendantNodes() | Where-Object { $_ -is [InvocationExpressionSyntax] -and $_.Expression.ToString() -ceq "coopLifeReplication.$command" })
+    $receiver = 'coopLifeReplication'
+    if ($unit -ceq $join -and $method -ceq 'ApplyHostDirectedGhostWait' -and $command -ceq 'AnchorDownedPlayerAt') {
+        $tree = [CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $src 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerGhostEquipment.cs')),$opts).GetRoot()
+        $bridge = @($tree.DescendantNodes() | Where-Object { $_ -is [MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $command -and
+            $_.Parent.Identifier.ValueText -ceq 'MidRunJoinPort' -and $_.Parent.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+        if ($bridge.Count -ne 1 -or ($bridge[0].DescendantTokens().Text -join '') -cne
+            'internalvoidAnchorDownedPlayerAt(UnityEngine.Vector2anchor){owner.coopLifeReplication.AnchorDownedPlayerAt(anchor);}') {
+            throw 'Mid-run anchor does not reach the original replication operation'
+        }
+        $receiver = 'port'
+    }
+    $xs = @((Member $unit $method).DescendantNodes() | Where-Object { $_ -is [InvocationExpressionSyntax] -and $_.Expression.ToString() -ceq "$receiver.$command" })
     if ($xs.Count -ne 1 -or $xs[0].Parent -isnot [ExpressionStatementSyntax]) { throw "Expected one statement: $unit/$method/$command" }
-    $xs[0].Parent.ToString()
+    $xs[0].Parent.ToString().Replace("$receiver.",'coopLifeReplication.')
 }
 $gates = 0
 function Ordered($unit,$method,[string[]]$fragments) {
@@ -167,8 +178,21 @@ foreach ($entry in @(
     @($life,'ObserveCoopVitals',4), @($life,'RelocateDownedAnchorsTo',1), @($life,'PublishRescueCancellation',1),
     @($life,'TickHostRescues',1), @($life,'TickCoopLifecycle',2), @($life,'PrepareCoopFloorLoad',1),
     @('EtgMultiplayerVitals','AcceptPlayerVitals',1), @($join,'EnterMidRunGhostWait',1), @('EtgMultiplayerChestRevival','UpdateCoopChestMode',1))) {
+    $receiver = 'coopLifeReplication.RequestBroadcast'
+    if ($entry[0] -ceq $join -and $entry[1] -ceq 'EnterMidRunGhostWait') {
+        $receiver = 'port.RequestBroadcast'
+        Ordered $join EnterMidRunGhostWait @('if(!life.downed)','life.SetPhase(Port.LifePhaseDowned,Port.LifeReasonMidRunWait);',
+            'port.RequestBroadcast();','port.CatchUp.BeginWait(slot);')
+        $bridgeFile = Join-Path $src 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerGhostEquipment.cs'
+        $bridgeTree = [CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($bridgeFile),$opts).GetRoot()
+        $bridge = @($bridgeTree.DescendantNodes() | Where-Object {
+            $_ -is [MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'RequestBroadcast' -and
+            $_.Parent.Identifier.ValueText -ceq 'MidRunJoinPort' -and $_.Parent.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+        if ($bridge.Count -ne 1 -or ($bridge[0].DescendantTokens().Text -join '') -cne
+            'internalvoidRequestBroadcast(){owner.coopLifeReplication.RequestBroadcast();}') { throw 'Mid-run request must reach the same replication owner exactly once' }
+    }
     $got = @((Member $entry[0] $entry[1]).DescendantNodes() | Where-Object {
-        $_ -is [InvocationExpressionSyntax] -and $_.Expression.ToString() -ceq 'coopLifeReplication.RequestBroadcast' }).Count
+        $_ -is [InvocationExpressionSyntax] -and $_.Expression.ToString() -ceq $receiver }).Count
     if ($got -ne $entry[2]) { throw "Dirty notifications $($entry[0])/$($entry[1]): $got != $($entry[2])" }
 }
 
@@ -206,12 +230,24 @@ namespace UnityEngine {
 '@
 $parts[$coreFile].ToString()
 $parts['EtgMultiplayerProjectileWire'].ToString()
+[IO.File]::ReadAllText((Join-Path $src 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerCoopRecoveryInteractionCore.cs'))
 'namespace EtgMultiplayer {'
 ($parts['EtgMultiplayerHeroSacrifice'].Members | Where-Object { $_ -is [EnumDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'CoopRevivalKind' }).ToString()
 'public sealed class CoopLifeProbe {'
+(MethodText $rec 'coopRecoveryInteraction')
+(MethodText 'EtgMultiplayerVitals' 'localRecoveryVitals')
+'private sealed class LocalRecoveryVitalsCore {'
+$recoveryVitals = Member 'EtgMultiplayerVitals' 'LocalRecoveryVitalsCore'
+foreach ($recoveryMember in @('vitalsSendTimer','RequestImmediateReport')) {
+    $selected = @($recoveryVitals.Members | Where-Object { $_.Identifier.ValueText -ceq $recoveryMember -or
+        $_.Declaration.Variables.Identifier.ValueText -ccontains $recoveryMember })
+    if ($selected.Count -ne 1) { throw "Expected one actual recovery vitals member $recoveryMember" }
+    $selected[0].ToString()
+}
+'}'
 foreach ($n in 'Magic','PacketSize','MaxPeers','BuildPacket','WritePacketHeader') { MethodText 'EtgMultiplayerMod' $n }
 foreach ($n in 'coopLifeReplication','localDownAnchor','localRescueSequence','MsgCoopLife','MsgRescuePulse','CoopLifeRecordSize','LifePhaseAlive','LifePhaseDowned','LifePhaseReviveCommitted','LifePhaseRecovering','LifeReasonNone','LifeReasonCommitted','LifeProfileNone','CoopLife','LifecycleWord','BuildCoopLifePacket','BroadcastCoopLife','TickLocalRescueInput','ApplyLocalDowning') { MethodText $life $n }
-(MethodText 'EtgMultiplayerDeathSummary' 'ForceLocalPlayerDownForSettlement')
+foreach ($reportMember in @('DeathSummaryOpenReportCore','deathSummaryOpening','deathSummaryOpenReport','ForceLocalPlayerDownForSettlement')) { MethodText 'EtgMultiplayerDeathSummary' $reportMember }
 (MethodText 'EtgMultiplayerChestRevival' 'UpdateCoopChestMode')
 @'
     // Capture transport and native presentation at their boundaries; neither is run.
@@ -238,7 +274,6 @@ foreach ($n in 'coopLifeReplication','localDownAnchor','localRescueSequence','Ms
     private bool duringDowning,logSuppressed;
     private object manualPeer;
     private byte[] snapshot,pulse;
-    private string deathSummaryOpenReport;
     private CoopLife GetCoopLife(int slot){CoopLife l;if(!coopLives.TryGetValue(slot,out l))coopLives[slot]=l=new CoopLife();return l;}
     private void SetLifePhase(CoopLife l,byte phase,byte reason){l.phase=phase;l.reason=reason;}
     private void SetCoopChestMode(bool b){coopChestMode=b;}
