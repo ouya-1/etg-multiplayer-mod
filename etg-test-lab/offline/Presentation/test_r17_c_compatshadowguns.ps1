@@ -2,6 +2,23 @@
 # Offline .NET 4.x / C# 5. Exercise the production pool hooks, registry, mesh
 # relay and VFX handlers. Unity, transport, owner lookup and rendering are stubs.
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../../offline/Session/test_reconnect_wait.ps1') -B09Projection
+. (Join-Path $PSScriptRoot '../../offline/Gameplay/helpers/GameplayOfflineCompilation.ps1')
+foreach ($dll in 'Microsoft.CodeAnalysis.dll','Microsoft.CodeAnalysis.CSharp.dll') {
+    Add-Type -Path (Join-Path $PSHOME $dll)
+}
+$cfg = [int]$env:GIT_CONFIG_COUNT
+$offline = [ordered]@{ "GIT_CONFIG_KEY_$cfg"='protocol.allow'; "GIT_CONFIG_VALUE_$cfg"='never'; GIT_CONFIG_COUNT=[string]($cfg+1) }
+$saved = @{}
+try {
+    foreach ($name in $offline.Keys) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name,$offline[$name])
+    }
+    $wire403 = Get-B09Wire403
+} finally {
+    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name,$saved[$name]) }
+}
 
 function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
     $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
@@ -28,8 +45,8 @@ for ($dir = Get-Item ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../off
 CheckPath $src
 $proto = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerProtocol.cs')
 if ($proto -notmatch 'public const byte Revision\s*=\s*255;' -or
-    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*403;') { throw 'Expected wire 255/402' }
-$constants = [regex]::Matches($proto, '(?m)^ +public const (?:int|byte|uint) (?:Revision|EnvelopeSize|DatagramBudget|MaxInnerPayload|Magic|ScopeFloor) = [^;]+;').Value -join [Environment]::NewLine
+    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*410;') { throw 'Expected current wire 255/410' }
+$constants = [regex]::Matches($proto, '(?m)^ +public const (?:int|byte|uint) (?:Revision|CompatibilityRevision|EnvelopeSize|DatagramBudget|MaxInnerPayload|Magic|ScopeFloor) = [^;]+;').Value -join [Environment]::NewLine
 $m = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerPlayerMeshes.cs')
 $s = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerCompatShadowGuns.cs')
 $p = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerProjectiles.cs')
@@ -50,10 +67,23 @@ $engine = $engine.Replace('public bool SkipDistanceElapsedCheck;', @'
     public void OnDespawned() {}
 '@)
 $types = Slice $i 'internal static class CompatProjectileImpactVfxKind' 'internal sealed class CompatProjectileImpactVfxBurstLimiter'
+$shadow = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerShadowPlayer.cs')
+$weapon = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerWeapons.cs')
+$shot = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerPlayerShots.cs')
 $members = @(
+    Slice $s 'private static bool CanShadowDirectShot' '// Owner fills PossibleSourceGun'
+    Slice $shadow 'private static readonly List<BeamController> shadowDeadBeamsScratch' 'private static readonly HashSet<Transform> shadowRootTransforms'
+    Slice $shadow 'private readonly Dictionary<ulong, HashSet<uint>> primaryBeamMeshes' 'private static ulong PrimaryBeamKey'
+    Slice $shadow 'private void ReleasePrimaryBeamMesh' 'private void SyncShadowPrimaryBeams'
+    Slice $shadow 'private static void RestoreShadowPrimaryBeam(' 'private static void RestoreShadowGunPrimaryBeams'
+    Slice $shadow 'private int EffectiveGunPickupId' 'public static bool ShadowPlayerStartPrefix'
+    ([regex]::Match($shadow,'(?m)^\s*private readonly Dictionary<int, int> transformedGunTargetIds = [^;]+;').Value)
+    ([regex]::Match($shot,'(?m)^\s*private const int CloneShotSource820 = [^;]+;').Value)
+    Slice $weapon 'internal struct ShadowShotHand' '// ---- #223'
     Slice $s 'private readonly Dictionary<Projectile, int> firedShotSources' '// Observe the native getter'
     Slice $s 'public static void RememberFiredShot' ([char]10 + '    }' + [char]10 + '}')
-    Slice $p 'private struct ReplicaRangeOverride' 'private bool TryFindEnemyActor'
+    Slice $p 'internal struct ReplicaRangeOverride' '// Positive decisions on the game thread'
+    Slice (ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerProjectileNativeCapture.cs')) 'private void ExtendReplicaRange' 'private bool TryFindEnemyActor'
     Slice $m 'private const byte MsgPlayerMesh' 'private static void EnsureMeshShaderProps'
     Slice $m 'private byte[] RentPacketBuffer' 'private void InstallPlayerMeshHooks'
     Slice $m 'private static tk2dBaseSprite ResolveBeamMainSprite' 'public static void LocalBeamStarted'
@@ -66,7 +96,7 @@ $members = @(
     Slice (ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerPlayerShots.cs')) 'private static ulong PlayerShotKey' 'private static tk2dBaseSprite PlayerShotSprite'
     Slice $i 'private readonly CompatProjectileImpactVfxReceiverState compatProjectileImpactReceiver' 'private readonly CompatProjectileImpactVfxBurstLimiter'
     Slice $i 'private void HandleCompatProjectileImpactVfxUplink' 'private ProjectileImpactVFXPool ResolveCompatImpactVfxPool'
-    Slice $f 'private sealed class NetworkProjectile' 'private sealed class Peer'
+    Slice $f 'private sealed class NetworkProjectile' 'internal sealed class Peer'
     Slice $f 'private static byte[] MakeRawGenericBeamPacket' 'private static int totalChecks'
 ) -join [Environment]::NewLine
 $body = @'
@@ -75,6 +105,7 @@ namespace EtgMultiplayer {
 using System.Runtime.InteropServices;
 using Stopwatch = System.Diagnostics.Stopwatch;
 using PeerHandle = System.Int32;
+/*wire403*/
 static class WireProtocol { /*constants*/ }
 /*types*/
 class CompatPickupWireMap {
@@ -115,19 +146,27 @@ class EtgMultiplayerPlugin {
         public object Apply(object h,CompatBeamMeshFrame f) { return this; }
         public void Destroy(object h) {}
     }
-    class Pulse { public void Note(Gun g) { throw new Exception("beam pulse"); } }
-    readonly Pulse primaryShot=new Pulse(), secondaryShot=new Pulse();
-    readonly HashSet<Projectile> watchedProjectiles=new HashSet<Projectile>(), playerShotRangeOverrides=new HashSet<Projectile>(),
-        unresolvedEnemyProjectiles=new HashSet<Projectile>();
-    readonly Dictionary<Projectile,uint> hostProjectileIds=new Dictionary<Projectile,uint>();
-    Action<Projectile> cachedOnNetworkProjectileDestroyed;
+    struct ShadowShotPulse {
+        public void Note(Gun g) { throw new Exception("beam pulse"); }
+        public byte Sample(Gun g,byte phase,ref ushort op,ushort before) { throw new Exception("beam pulse sample"); }
+    }
+    sealed class WeaponHandState { public ShadowShotHand primaryShot, secondaryShot; }
+    readonly WeaponHandState weaponsState=new WeaponHandState();
+    readonly HashSet<Projectile> playerShotRangeOverrides=new HashSet<Projectile>();
+    sealed class ProjectilePoolState {
+        internal readonly Dictionary<Projectile,ReplicaRangeOverride> replicaRangeOverrides=new Dictionary<Projectile,ReplicaRangeOverride>();
+        internal readonly HashSet<Projectile> watchedProjectiles=new HashSet<Projectile>(), unresolvedEnemyProjectiles=new HashSet<Projectile>();
+        internal readonly Dictionary<Projectile,uint> hostProjectileIds=new Dictionary<Projectile,uint>();
+        internal Action<Projectile> cachedOnNetworkProjectileDestroyed;
+    }
+    readonly ProjectilePoolState projectilesState=new ProjectilePoolState();
     static void ForgetShadowProjectile(Projectile p) {}
     void RetireProjectileReflectionLease(Projectile p) {}
     void RetireHostProjectileReflection(Projectile p,bool destroyed) {}
     void ForgetLocalPlayerShot(Projectile p,bool destroyed) {}
     void PerfP2ForgetTrailSprites(Projectile p) {}
     void RemoveHostProjectile(uint id) {}
-    bool ShadowShotRequiresAuthoritativeRelay(Projectile p) { return false; }
+    static bool ShadowShotRequiresAuthoritativeRelay(Projectile p) { return false; }
     bool IsShadowProjectile(Projectile p) { return false; }
     tk2dTiledSprite ResolveDefaultChainLightningVfxSprite() { return null; }
     int ResolveLocalBeamGunIdTracked(Projectile p,tk2dBaseSprite s,TrackedLocalBeam b) { return -1; }
@@ -327,6 +366,7 @@ class EtgMultiplayerPlugin {
     }
     static int Main() {
         try {
+            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410,"protocol epochs");
             var method=typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread",Type.EmptyTypes);
             Check(method!=null,"allocation counter required");
             var bytes=(Func<long>)Delegate.CreateDelegate(typeof(Func<long>),method);
@@ -335,37 +375,12 @@ class EtgMultiplayerPlugin {
             new EtgMultiplayerPlugin().Meshes(3,bytes);
             new EtgMultiplayerPlugin().Meshes(1,bytes);
             new EtgMultiplayerPlugin().Events(bytes);
-            Console.WriteLine("R17C checks="+checks+" failures=0 allocatedBytes=0 wire="+ProtocolRevision+" compat=403");
+            Console.WriteLine("R17C checks="+checks+" failures=0 allocatedBytes=0 wire="+ProtocolRevision+" compat="+WireProtocol.CompatibilityRevision+" history="+Wire403.Revision+"/"+Wire403.CompatibilityRevision);
             return 0;
         } catch(Exception ex) { Console.Error.WriteLine("R17C failures=1 "+ex); return 1; }
     }
 }
 }
 '@
-$source = $engine + $body.Replace('/*constants*/',$constants).Replace('/*types*/',$types).Replace('/*members*/',$members)
-$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$out = Join-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../offline/Networking'))) ('beam-r17c-' + [guid]::NewGuid().ToString('N'))
-$cs = Join-Path $out 'R17C.cs'
-$exe = Join-Path $out 'R17C.exe'
-$oldTemp = $env:TEMP
-$oldTmp = $env:TMP
-$created = New-Item -ItemType Directory -Path $out
-try {
-    CheckPath $out
-    $env:TEMP = $env:TMP = $out
-    [IO.File]::WriteAllText($cs,$source)
-    & $csc /nologo /noconfig /langversion:5 /optimize+ /nowarn:0649,0169,0414 /define:R2_STRESS /r:System.dll /r:System.Core.dll "/out:$exe" $cs @files
-    if ($LASTEXITCODE) { throw 'R17C compilation failed' }
-    CheckPath $exe
-    & $exe
-    if ($LASTEXITCODE) { throw 'R17C regression failed' }
-} finally {
-    $env:TEMP = $oldTemp
-    $env:TMP = $oldTmp
-    CheckPath $out
-    if ((Get-Item -LiteralPath $out).CreationTimeUtc -ne $created.CreationTimeUtc) { throw 'Scratch changed' }
-    foreach ($file in $cs,$exe) {
-        if (Test-Path -LiteralPath $file) { CheckPath $file; [IO.File]::Delete($file) }
-    }
-    [IO.Directory]::Delete($out,$false)
-}
+$source = '#define R2_STRESS' + [Environment]::NewLine + $engine + $body.Replace('/*wire403*/',$wire403).Replace('/*constants*/',$constants).Replace('/*types*/',$types).Replace('/*members*/',$members)
+Invoke-H2Fixture R17C $source $files

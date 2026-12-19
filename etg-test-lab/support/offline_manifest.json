@@ -6202,6 +6202,25 @@
         "source"
       ],
       "review": "Checks W6-12 B02 (47/47 current vs pinned 1158ae39, --no-lazy-fetch, protocol.allow=never), R7 Whole/Range (3+3), and EnvironmentAck 40B/Revision/Busy bounds via Roslyn index. Promoted from contracts-pending."
+    },
+    {
+      "path": "offline/Networking/test_r12_b_blanks.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks R12-B blanks pre-seat AuthorityAccess/ParticipantIdentityPort/Accept/BuildSlot/Hello contracts (45/45, 2/2 mixed-version rejections vs pinned 6c75d684, 10,000 warm rounds at 0 B, wire=255/compat=410) in private TEMP. Promoted from contracts-pending."
+    },
+    {
+      "path": "offline/Presentation/test_r17_c_compatshadowguns.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks R17-C CompatShadowGuns/NativeCapture pool/ShadowShotHand across 608,531 checks, 6x8192 zero-allocation rounds, pinned ad05db88 255/403, and current 255/410 (--no-lazy-fetch, protocol.allow=never). Promoted from contracts-pending."
     }
   ]
 }

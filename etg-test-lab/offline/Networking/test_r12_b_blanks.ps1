@@ -26,13 +26,14 @@ function Source([string]$name) {
 }
 $cache=@{}
 foreach ($stub in 'test_r7_blanks_sync','test_r9_b_session') {
-    $path=Join-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../offline/Networking'))) "$stub.ps1"
+    $domain = if ($stub -eq 'test_r7_blanks_sync') { 'Networking' } else { 'Session' }
+    $path=Join-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../offline/$domain"))) "$stub.ps1"
     Plain $path
     $cache[$stub]=[IO.File]::ReadAllText($path)
 }
 $env:GIT_NO_LAZY_FETCH='1'
 foreach ($name in 'Identity','Session','World','Blanks') {
-    $lines = git --no-optional-locks -C $repo show --no-ext-diff --no-textconv "6c75d684:src/EtgMultiplayer$name.cs"
+    $lines = git --no-optional-locks --no-lazy-fetch --no-replace-objects -c protocol.allow=never -C $repo show --no-ext-diff --no-textconv "6c75d684:src/EtgMultiplayer$name.cs"
     if ($LASTEXITCODE) { throw "Missing 6c75d684:$name" }
     $cache["Old$name"] = $lines -join [Environment]::NewLine
 }
@@ -51,6 +52,16 @@ function Member($name,$signature) {
     if ($found.Count -ne 1) { throw "Missing/ambiguous: $signature" }
     return $found[0].Value+[Environment]::NewLine
 }
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+function Exact-R12Member([string]$file,[string]$type,[string]$name,[switch]$Syntax) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Source $file))).GetRoot()
+    $members = @($tree.Members.Members | Where-Object { $_.Identifier.ValueText -ceq $type } | ForEach-Object Members |
+        Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+    if ($members.Count -ne 1) { throw "Expected one $file/$type/$name" }
+    if ($Syntax) { return $members[0] }
+    $members[0].ToString() + [Environment]::NewLine
+}
 $inputs='Blanks','Protocol','ReliableStream','EffectProfiles','ProjectileWire','TeamEntryWire',
     'CompatCatalogHello','CompatWireMap','CompatPickups','CompatDiscovery' | ForEach-Object {Source $_}
 $inputs += Source PoseBufferSlot
@@ -60,7 +71,7 @@ foreach ($name in 'WireSessionAdmissionIdentityCore','RunIdentityHelloStateCore'
 $r7='test_r7_blanks_sync'
 $r9='test_r9_b_session'
 $gates = & (Join-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../offline/Networking'))) "$r7.ps1") -ProjectPacketGates
-$cs='using System.Runtime.InteropServices;'+(Part $r7 'using System;' 'private class Mapping')
+$cs='using System.Text;using System.Runtime.InteropServices;'+(Part $r7 'using System;' 'private class Mapping')
 $cs+=(Part $r7 'private Dictionary<int, TableFlipOrigin>' 'private uint BindPeerOrigin(')
 $cs+=(Part $r7 'private bool IsCoopDown(' 'private void SendWorldPacket(')
 $cs+=(Part $r7 'private static int checks;' 'private byte[] Packet(')
@@ -73,7 +84,7 @@ $envCore = 'private sealed class EnvironmentFixture { internal readonly Environm
     (Part FreezeHits 'internal sealed class FreezeHitAttributionSlotCore' 'public partial class EtgMultiplayerPlugin')
 $cs=$cs.Replace('private int applyingFreezeHitSlot = -1;', 'private readonly FreezeHitAttributionSlotCore freezeHitAttribution = new FreezeHitAttributionSlotCore();').
     Replace($oldEnv,$envCore).
-    Replace('participantId = Guid.NewGuid(), wireSessionId = Guid.NewGuid();', 'participantId = Guid.NewGuid(); private Guid wireSessionId {get{return wireAdmission.WireSessionId;}}').Replace('__ORIGIN__',(Part TableRage 'public struct TableFlipOrigin' 'public struct TableRageScopeState')).
+    Replace('participantId = Guid.NewGuid(), wireSessionId = Guid.NewGuid();', 'participantId = Guid.NewGuid();').Replace('__ORIGIN__',(Part TableRage 'public struct TableFlipOrigin' 'public struct TableRageScopeState')).
     Replace('__FLIP__',(Part EnvironmentReplayViews 'private bool IsRemoteBlankTable(' 'private FlippableCover FindTable(')).
     Replace('__EFFECT_SCOPE__',(Part Combat 'private readonly EtgMultiplayerEffectAttributionState effectAttributionState' 'private void ResetEffectAttributionScope(')).
     Replace('__WHOLE__',$gates.Whole).Replace('__RANGE__',$gates.Range).
@@ -85,6 +96,7 @@ $cs=$cs.Replace('private int applyingFreezeHitSlot = -1;', 'private readonly Fre
     Replace('class PassiveItem { public int PickupObjectId;','class PassiveItem : PickupObject {').
     Replace('class SilencerItem {','class SilencerItem : PickupObject {').
     Replace('static class PickupObjectDatabase {','class PickupObjectDatabase { public static PickupObjectDatabase Instance=new PickupObjectDatabase(); public List<PickupObject> Objects=new List<PickupObject>{new Gun()};').
+    Replace('private class Peer {','internal class Peer {').
     Replace('public int assignedSlot;', 'public int assignedSlot; public Guid participantId,incarnationId; public bool checkpointDeflate,playerShotShell,stablePoof,recoveryRequired,hostResumeRequired;').
     Replace('private void LogBoth(string msg) {}','string logged; private void LogBoth(string msg){logged=msg;}')
 $cs+=Part $r9 'private readonly OriginBindingTable originBindings' 'private void EnsureWireSession('
@@ -92,7 +104,25 @@ if (!$cs.Contains('SessionAdmissionTransitionsCore sessionAdmission')) { $cs += 
 if (!$cs.Contains('EnemyReplicaRecoveryCore enemyReplicaRecovery')) { $cs += 'readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore();' }
 $cs+=Part $r9 'private bool TryCoalesceWorldSend(' 'private const uint Old ='
 $cs=$cs.Replace('__ASSIGN__',(Part Session 'bool firstSlotAssignment = mySlot == 0;' 'if (data[6] == 2 && (!sessionStarted'))
-$cs+=Member Identity 'private bool AcceptWireSession('
+foreach ($name in 'AcceptWireSession','wireAdmission','wireSessionId','wireSessionHolders','pickupWireMap','identityTailState',
+    'contentFingerprint','contentGateReadyLogged','contentManifestHeldBack','contentManifestMatches',
+    'BuildSlotAssignment','TickParticipantHello','HandleParticipantHello','LocalContentFingerprint','LocalOriginBinding','BindPeerOrigin') {
+    $cs += Exact-R12Member SessionAuthorityAccess EtgMultiplayerPlugin $name
+}
+$cs += Exact-R12Member ModNetworkHeartbeat EtgMultiplayerPlugin boundPort
+$port = Exact-R12Member SessionAuthorityAccess EtgMultiplayerPlugin ParticipantIdentityPort -Syntax
+$cs += 'internal struct ParticipantIdentityPort {' + [Environment]::NewLine
+foreach ($name in 'owner','ParticipantIdentityPort','participantId','localIncarnationId','wireSessionId','admissionAttemptId','connectionProcessId',
+    'connectionNonce','localOriginBinding','contentFingerprint','wireSessionHolders','contentManifestHeldBack','contentManifestDeferred',
+    'contentManifestMatches','IsClient','hosting','TransportReady','contentGateReadyLogged','teamEntryCommitted','sinceLastRx','connectionRetryTimer',
+    'PeerTimeout','boundPort','connectionRetryCount','PacketSize','mySlot','MsgSlotAssign','MsgReject','RejectReasonProtocol','RejectReasonContentManifest',
+    'manualPeer','link','wireAdmission','originBindings','runIdentityHello','pickupWireMap','identityTailState','stockShadowGuns','ResetGoopWireSession',
+    'ClearGoopState','ClearSlotVitalsEquipment','LogBoth','BuildPacket','PeerSendable','SendTo') {
+    $node = @($port.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+    if ($node.Count -ne 1) { throw "Expected one ParticipantIdentityPort.$name" }
+    $cs += $node[0].ToString() + [Environment]::NewLine
+}
+$cs += 'internal void ObservePreSeat(){owner.passedGate++;} }' + [Environment]::NewLine
 $cs+=Part World 'private readonly byte[][] envelopeBorrowBuffers' '// Lifecycle bounds for the enemy caches'
 $cs += Part BossFlagProgress 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
 $cs += Part World 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
@@ -103,18 +133,19 @@ $cs+=Member World 'private bool IsWorldSessionEnvelopeReady('
 $cs+=Member World 'private ushort CurrentWorldFloor('
 $cs+=Member World 'private void SendWorldPacket('
 $cs+=Part World 'private void DispatchWorldEnvelope(' '// HandleWorldPacket itself has Harmony prefixes.'
-$cs+=Part Identity '[StructLayout(LayoutKind.Explicit)]' '// 15: enemy snapshots'
-$cs+=Member Identity 'private uint LocalOriginBinding('
-$cs+=Member Identity 'private uint BindPeerOrigin('
-$cs+=Part Identity 'private CompatPickupWireMap pickupWireMap;' 'private uint LocalContentFingerprint('
+$cs+=Part OldIdentity '[StructLayout(LayoutKind.Explicit)]' '// 15: enemy snapshots'
 $cs+=Part OldIdentity 'private bool contentFingerprintReady;' 'private uint contentFingerprint;'
 $cs+=Part OldIdentity 'private string contentFingerprintDetail =' 'private bool contentGateReadyLogged;'
 $cs+=Part Session 'private void StampSessionOffer(' 'private void HandlePacket(byte[] data, PeerHandle from)'
 $cs+=Part Session 'private const byte MsgReject =' '// 0..10 are stock'
 $cs+=Member Mod 'private static byte[] BuildPacket('
 $cs+=Member Mod 'private static void WritePacketHeader('
-foreach($prefix in '','Old') {
+foreach($prefix in 'Old') {
     $side=Member "${prefix}Identity" 'private uint LocalContentFingerprint('
+    $side+=Member OldIdentity 'private void NoteContentDeferral('
+    $timer=[regex]::Matches($cache.OldIdentity,'(?m)^\s*private float contentDeferralLogTimer;[ \t]*\r?$')
+    if ($timer.Count -ne 1) { throw 'Missing/ambiguous historical deferral timer' }
+    $side+=$timer[0].Value+[Environment]::NewLine
     $side+=Member "${prefix}Identity" 'private void TickParticipantHello('
     $side+=Member "${prefix}Identity" 'private byte[] BuildSlotAssignment('
     $side+=Part "${prefix}Identity" 'private void HandleParticipantHello(' 'if (lobbyRemovedIdentities.Contains(identity)'
@@ -135,21 +166,21 @@ foreach($prefix in '','Old') {
     $cs+=$side
 }
 $cs+=@'
-        readonly WireSessionAdmissionIdentityCore wireAdmission=new WireSessionAdmissionIdentityCore();
+
 
         readonly RunIdentityHelloStateCore runIdentityHello=new RunIdentityHelloStateCore();
         internal Guid GameplayRunId(){throw new NotSupportedException();}
         EtgMultiplayerPlugin(){wireAdmission.BeginHost(Guid.NewGuid());}
         long oldProtocolMismatchRejects, oldContentManifestRejections, oldWorldPacketsDroppedNoSession;
         const byte MsgSlotAssign=3;
-        enum LinkState { Connecting, Connected }
+
         LinkState link;
         float helloTimer, sinceLastRx, connectionRetryTimer;
         int connectionRetryCount, passedGate;
         bool teamEntryCommitted, oldAdmitted, TransportReady=true;
         Guid admissionAttemptId=Guid.NewGuid(), connectionProcessId=Guid.NewGuid();
         static Gun[] stockShadowGuns;
-        static class Foyer { public static bool DoMainMenu=true; }
+
         bool PeerSendable(PeerHandle h){return h.IsValid;}
         void RetireBigShotgunRequests(){}
         void ClearPendingGoopBaselineRefusal(){}
@@ -297,16 +328,40 @@ public class EnemyDatabase {
     public EnemyDatabaseEntry[] Entries={ new EnemyDatabaseEntry() };
 }
 '@
-$cs+=Part Identity 'namespace EtgMultiplayer' 'public partial class EtgMultiplayerPlugin'
+$cs += 'namespace EtgMultiplayer { static class Foyer { public static bool DoMainMenu=true; }
+    internal sealed partial class CompatPickupWireMap {' + [Environment]::NewLine
+$cs += Exact-R12Member Identity CompatPickupWireMap BindBlankAckLayout
+$cs += '} internal sealed class ParticipantIdentityFlow {' + [Environment]::NewLine
+foreach ($name in 'IdentityWireBits','MsgHello','HelloRequesterBoundBlankAck','ProtocolRevision','IdentityTailState',
+    'DeriveGuid','BeginWireSession','EnsureWireSession','AcceptWireSession','EnsureLocalIncarnation','LocalOriginBinding','BindPeerOrigin',
+    'ReadParticipantId','TickParticipantHello','NoteContentDeferral','LocalContentFingerprint','BuildSlotAssignment') {
+    $cs += Exact-R12Member Identity ParticipantIdentityFlow $name
+}
+$gate = Exact-R12Member Identity ParticipantIdentityFlow HandleParticipantHello -Syntax
+$stop = @($gate.Body.Statements | Where-Object { $_.ToString().StartsWith('if (port.lobbyRemovedIdentities.Contains(identity)',[StringComparison]::Ordinal) })
+if ($stop.Count -ne 1) { throw 'Expected one current pre-seat boundary' }
+$cs += 'internal static void HandleParticipantHello(EtgMultiplayerPlugin.ParticipantIdentityPort port, byte[] packet, PeerHandle endpoint){' + [Environment]::NewLine
+$cs += ($gate.Body.Statements | Where-Object SpanStart -lt $stop[0].SpanStart | ForEach-Object ToString) -join [Environment]::NewLine
+$cs += [Environment]::NewLine + 'port.ObservePreSeat();}' + [Environment]::NewLine
+$cs += '} }' + [Environment]::NewLine
+$inputs += Source ConnectionStateCore
+$cs += 'namespace EtgMultiplayer {' + [Environment]::NewLine
 $cs+=Part CompatShadowGuns 'internal sealed partial class CompatPickupWireMap' 'public partial class EtgMultiplayerPlugin'
 $manifest=[IO.File]::ReadAllText((Source ProjectileDescriptor))
 $cs+=$manifest.Substring($manifest.IndexOf('public static class ContentManifest',[StringComparison]::Ordinal))
 $fw=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$dir=Join-Path $repo ('.r12b-'+[Guid]::NewGuid().ToString('N'))
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+Plain $tempRoot
+if ($tempRoot -notmatch '^[A-Za-z]:\\' -or $tempRoot.TrimEnd('\').StartsWith($repo.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase) -or
+    $tempRoot.TrimEnd('\').Equals($repo.TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)) { throw 'R12B needs a local TEMP outside the repo' }
+$dir = Join-Path $tempRoot ('etgm-r12b-'+[Guid]::NewGuid().ToString('N'))
+if (Test-Path -LiteralPath $dir) { throw 'TEMP collision' }
 $fixture=Join-Path $dir 'Blank.cs'
 $exe=Join-Path $dir 'Blank.exe'
 $oldTemp,$oldTmp=$env:TEMP,$env:TMP
-$null=New-Item -ItemType Directory -Path $dir
+$created=New-Item -ItemType Directory -Path $dir
+$birth=$created.CreationTimeUtc
+$owner=(Get-Acl -LiteralPath $dir).GetOwner([Security.Principal.SecurityIdentifier]).Value
 try {
     Plain $dir
     $env:TEMP=$env:TMP=$dir
@@ -320,6 +375,9 @@ try {
 } finally {
     $env:TEMP,$env:TMP=$oldTemp,$oldTmp
     Plain $dir
+    $folder=Get-Item -LiteralPath $dir
+    if ($folder.CreationTimeUtc -ne $birth -or
+        (Get-Acl -LiteralPath $dir).GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $owner) { throw 'R12B TEMP identity changed' }
     foreach ($path in $exe,$fixture) {
         if (Test-Path -LiteralPath $path) { Plain $path; [IO.File]::Delete($path) }
     }
