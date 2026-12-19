@@ -58,6 +58,99 @@ function OtherMembers($node) {
         $m.ToString()
     }
 }
+# Bind each later extraction at its independently committed boundary. Keep the original
+# pre-K4 member comparison as a separate historical link; never compile its reset as live code.
+function FrozenText([string]$rev,[string]$relative) {
+    $lines = git --no-lazy-fetch --no-optional-locks -C $root show ("${rev}:$relative")
+    if ($LASTEXITCODE) { throw "Missing extraction reference $rev $relative" }
+    $lines -join [char]10
+}
+function MemberId($m) {
+    if ($m -is [FieldDeclarationSyntax]) { return $m.Declaration.Variables[0].Identifier.ValueText }
+    $m.Identifier.ValueText
+}
+function OneMember($node,[string]$id) {
+    $hits=@($node.Members.Where({ (MemberId $_) -ceq $id }))
+    if ($hits.Count -ne 1) { throw "$($node.Identifier): $id count $($hits.Count)" }
+    $hits[0]
+}
+function Tokens($node) { $node.DescendantTokens().Text -join [char]31 }
+function HostSlice([string]$source,[string]$start,[string]$stop) {
+    $node=Plugin $source
+    $first=OneMember $node $start
+    $end=if ($stop) { (OneMember $node $stop).SpanStart } else { $node.CloseBraceToken.SpanStart }
+    $s=$source.Substring($first.SpanStart,$end-$first.SpanStart)
+    Plugin ('namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'+[char]10+$s+[char]10+'}}')
+}
+$extractions=@{
+    Meters=@('bab246541','EtgMultiplayerHealthEffects.cs','meterTable','','PlayerMeterPresentation')
+    StatueTrail=@('482c1432b','EtgMultiplayerOldKingPresentation.cs','StatueTrailOwner','StatueEyeOwner','StatueTrailFlow')
+    MineFlayerTrailCapture=@('6264553fa','EtgMultiplayerHelicopterSnow.cs','MineFlayerTrailOwner','','MineFlayerTrailCaptureLoop')
+    PlayerCosmic=@('6264553fa','EtgMultiplayerGhostEquipment.cs','MsgPlayerCosmic','','PlayerCosmicReplication')
+}
+function LiveExtraction([string]$name,[string]$domain) {
+    $spec=$extractions[$name];$ref=$spec[0];$hostPath=Resolve-CurrentSource $spec[1]
+    $domainPath=Resolve-CurrentSource ("EtgMultiplayer"+$name+'.cs')
+    $hp=[IO.Path]::GetRelativePath($root,$hostPath).Replace('\','/')
+    $dp=[IO.Path]::GetRelativePath($root,$domainPath).Replace('\','/')
+    $hostText=[IO.File]::ReadAllText($hostPath).Replace([string][char]13,'')
+    $hostNode=HostSlice $hostText $spec[2] $spec[3]
+    $acceptedHost=HostSlice (FrozenText $ref $hp) $spec[2] $spec[3]
+    $domainNode=Plugin $domain $spec[4]
+    $acceptedDomain=FrozenText $ref $dp
+    # All domain members AND namespace/usings, plus every participating host member.
+    if ((Tokens ([CSharpSyntaxTree]::ParseText($domain,$options).GetRoot())) -cne (Tokens ([CSharpSyntaxTree]::ParseText($acceptedDomain,$options).GetRoot()))) {
+        throw "Extracted service drift: $name ($dp)"
+    }
+    if ((Tokens $hostNode) -cne (Tokens $acceptedHost)) { throw "Extracted binding drift: $name ($hp)" }
+    $oldShape=FrozenText ($ref+'^') $dp
+    if($name -ceq 'StatueTrail') {
+        $tag='        // Statue-eye intro bindings;';$at=$oldShape.IndexOf($tag,[StringComparison]::Ordinal)
+        if($at -lt 0 -or $at -ne $oldShape.LastIndexOf($tag,[StringComparison]::Ordinal)){throw 'Statue trail predecessor boundary'}
+        $oldShape=$oldShape.Substring(0,$at)+[char]10+'}}'
+    }
+    [pscustomobject]@{HostNode=$hostNode;Service=$domainNode;Previous=$oldShape}
+}
+function LiveRuntime([string]$name,$binding) {
+    $h=$binding.HostNode;$d=$binding.Service
+    switch($name) {
+        'Meters' { (OneMember $h 'ResetMeterSession').ToString() }
+        'StatueTrail' {
+            (OneMember $h 'ClearStatueTrailGlow').ToString()
+            'private static class StatueTrailFlow {'
+            foreach($id in 'Clear','RetireView') {
+                $s=(OneMember $d $id).ToString()
+                [regex]::Replace($s,'\b(Owner|View|Assembler|Tail|EtgMultiplayerPlugin)\b',{
+                    param($m) @{'Owner'='StatueTrailOwner';'View'='StatueTrailView';'Assembler'='StatueTrailAssembler';'Tail'='StatueTrailTailState';'EtgMultiplayerPlugin'='TrackK4'}[$m.Value]
+                })
+            }
+            '}'
+        }
+        'MineFlayerTrailCapture' {
+            (OneMember $h 'ClearMineFlayerTrailCaptures').ToString()
+            $port=OneMember $h 'MineFlayerTrailCapturePort'
+            'private struct MineFlayerTrailCapturePort : MineFlayerTrailCaptureLoop.IPort<MineFlayerTrailCapture> {'
+            foreach($id in 'owner','MineFlayerTrailCapturePort','Tail','Routine','Generation','Stop','ClearScratch','Publish') {
+                (OneMember $port $id).ToString().Replace('EtgMultiplayerPlugin','TrackK4')
+            }
+            '}'
+            (OneMember $h 'MineFlayerTrailCapture').ToString()
+            'private static class MineFlayerTrailCaptureLoop {'
+            foreach($id in 'Capture','Clear','End','NextSequence') { (OneMember $d $id).ToString() }
+            $i=OneMember $d 'IPort';'internal interface IPort<T> {'
+            foreach($id in 'Routine','Generation','Stop','ClearScratch','Publish') { (OneMember $i $id).ToString() }; '} }'
+        }
+        'PlayerCosmic' {
+            (OneMember $h 'ClearPlayerCosmic').ToString()
+            $port=OneMember $h 'PlayerCosmicPort'
+            'private struct PlayerCosmicPort {'
+            foreach($id in 'p','PlayerCosmicPort','State') { (OneMember $port $id).ToString().Replace('EtgMultiplayerPlugin','TrackK4') }
+            '} private static class PlayerCosmicReplication {'
+            (OneMember $d 'ClearPlayerCosmic').ToString().Replace('Port port','PlayerCosmicPort port')
+            '}'
+        }
+    }
+}
 $methods = 'ClearStatueEyeGlow ClearStatueTrailGlow ClearCrestDoorStates ResetMeterSession ClearMineFlayerTrailCaptures ClearFireplaces ClearMasteryTrailGoopState ClearInstantSlow ClearPlayerCigaretteSlot ClearPlayerCigarette ClearPlayerCosmic ClearRoomChallengePlaceables'.Split(' ')
 $before = $after = $total = 0
 $parts = foreach ($name in $expected.Keys) {
@@ -66,6 +159,11 @@ $parts = foreach ($name in $expected.Keys) {
     if ($LASTEXITCODE) { throw "Missing baseline: $path" }
     $text = [IO.File]::ReadAllText((Resolve-CurrentSource "EtgMultiplayer$name.cs")).Replace([string][char]13,'')
     $old = Plugin ($oldText -join [char]10)
+    $live=$null
+    if ($extractions.ContainsKey($name)) {
+        $live=LiveExtraction $name $text
+        $text=$live.Previous
+    }
     if ($name -ceq 'GlitchBeholster') {
         # W6-04 moved the same four counters and three methods to a namespace owner.
         # Compare all pinned method text except the exact bridge and live-view substitutions.
@@ -110,9 +208,20 @@ $parts = foreach ($name in $expected.Keys) {
         $holder[0].ToString()
         continue
     }
-    if ($name -cin 'StatueEye','StatueTrail') {
-        # Split the two original plugin projections on their exact region boundary.
-        $trailText = [IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerStatueTrail.cs')).Replace([string][char]13,'')
+    if ($name -ceq 'StatueEye') {
+        # The two actual plugin regions now live beside Old King, not in either replay service.
+        $hostText = [IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerOldKingPresentation.cs')).Replace([string][char]13,'')
+        $hostPlugin = Plugin $hostText
+        $start = @($hostPlugin.Members.Where({ $_ -is [ClassDeclarationSyntax] -and $_.Identifier.Text -ceq 'StatueTrailOwner' }))
+        if ($start.Count -ne 1) { throw 'Missing or ambiguous statue owner in presentation host' }
+        $trailText = "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {" + [char]10 + $hostText.Substring($start[0].SpanStart)
+        # Map qualified type syntax to the original usings, never string literals or method logic.
+        $qualified = (Plugin $trailText).DescendantNodes().Where({
+            $_ -is [QualifiedNameSyntax] -and
+            (($_.Left.ToString() -ceq 'System.Collections.Generic' -and $_.Right -is [GenericNameSyntax]) -or
+             ($_.Left.ToString() -ceq 'Dungeonator' -and $_.Right.ToString() -ceq 'RoomHandler'))
+        }) | Sort-Object SpanStart -Descending
+        foreach ($q in $qualified) { $trailText = $trailText.Remove($q.SpanStart,$q.Right.SpanStart-$q.SpanStart) }
         $tag = '        // Statue-eye intro bindings; keep diagnostic field owners and room/transport gates on the plugin.'
         $idx = $trailText.IndexOf($tag,[StringComparison]::Ordinal)
         if ($idx -lt 0 -or $idx -ne $trailText.LastIndexOf($tag,[StringComparison]::Ordinal)) { throw 'Unexpected W11-08 adapter boundary' }
@@ -227,6 +336,12 @@ $parts = foreach ($name in $expected.Keys) {
             'environmentState.replayingEnvironment = true;','environmentState.replayQueue.BeginEnvironmentReplay();').Replace(
             'environmentState.replayingEnvironment = previous;','environmentState.replayQueue.EndEnvironmentReplay(previous);')
     }
+    if ($name -ceq 'InstantSlow') {
+        $slow=Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerRadialSlowComposition.cs'))) 'RadialSlowCompositionHelper'
+        if ($slow.Parent -isnot [NamespaceDeclarationSyntax] -or $slow.Modifiers.ToString() -cne 'internal static' -or
+            !(OneMember $slow 'ComposeRadialSlow')) { throw 'Radial slow composition binding' }
+        $a=$a.Replace('StartCoroutine(ComposeRadialSlow(target,','StartCoroutine(RadialSlowCompositionHelper.ComposeRadialSlow(target,')
+    }
     $b = (OtherMembers $new) -join [char]10
     $pattern = '\b(' + ($inner.Keys -join '|') + ')\b'
     if ([regex]::Replace($a,$pattern,$field+'.$1') -cne $b) { throw "Access or member drift: $name" }
@@ -241,9 +356,26 @@ $parts = foreach ($name in $expected.Keys) {
     $after += $direct.Count
     $total += $inner.Count
     Write-Host "$name $($orig.Count) -> $($direct.Count), moved $($inner.Count)"
-    $box.ToString()
-    foreach ($m in $new.Members) {
-        if ((InstanceField $m) -or ($m -is [MethodDeclarationSyntax] -and $m.Identifier.Text -cin $methods) -or
+    # Field shape/order below are also checked against the actual current adapter;
+    # only analysis of pre-extraction non-field members uses its historical predecessor.
+    $liveOwner=$new;$liveBox=$box
+    if($live) {
+        $liveOwner=$live.HostNode;$liveBox=OneMember $liveOwner $type
+        $expectedVisibility=if($name -cin 'PlayerCosmic','StatueTrail'){'internal sealed'}else{'private sealed'}
+        if($liveBox.Modifiers.ToString() -cne $expectedVisibility){throw "Live owner visibility: $name"}
+        foreach($pair in @(@($new,$liveOwner),@($box,$liveBox))) {
+            $prior=Fields $pair[0];$current=Fields $pair[1]
+            if(($prior.Keys -join ' ') -cne ($current.Keys -join ' ')){throw "Live field order: $name"}
+            foreach($k in $prior.Keys){
+                $v=$current[$k].Replace('System.Collections.Generic.','').Replace('PlayerMeterPresentation.MeterSparkState','MeterSparkState')
+                if($prior[$k] -cne $v){throw "Live field changed: $name.$k"}
+            }
+        }
+    }
+    $liveBox.ToString()
+    if($live){LiveRuntime $name $live}
+    foreach ($m in $liveOwner.Members) {
+        if ((InstanceField $m) -or (!$live -and $m -is [MethodDeclarationSyntax] -and $m.Identifier.Text -cin $methods) -or
             ($m -is [FieldDeclarationSyntax] -and $m.Declaration.Variables[0].Identifier.Text -ceq 'CigaretteReceiptsPerSlot')) {
             $m.ToString()
         }
@@ -274,15 +406,17 @@ public class TrackK4
     static class StatueTrailWire { public static class Replay { public class Entry {} } }
     void DestroyStatueEyeView(int id) { statueEyeTailState.statueEyeViews.Remove(id); }
     void DestroyStatueTrailView(int id) { statueTrailViews.Remove(id); }
-    class MeterSparkState {}
+    static class PlayerMeterPresentation { public class MeterSparkState {} }
+    static void RetireStatueTrailRenderers(StatueTrailView view) {}
     class MeterTable { public MeterTable(int n) {} public void Clear() {} }
     class MineFlayerTrailOwner {}
-    class MineFlayerTrailCapture {}
+    class NetworkProjectile {} class Projectile {} class AIActor {}
+    class MineFlayerTrailSampler { public class Snapshot {} }
+    static class Time { public static float unscaledTime; }
+    void PublishMineFlayerTrailCapture(MineFlayerTrailCapture capture) { throw new Exception("non-silent capture retirement"); }
     class Coroutine {}
-    int stopped, ended;
+    int stopped;
     void StopCoroutine(Coroutine r) { stopped++; }
-    void EndMineFlayerTrailCapture(MineFlayerTrailCapture c, bool publish)
-    { Check(!publish, "silent capture retirement"); ended++; }
     class Dungeon {}
     class GameManager { public static bool HasInstance; public static GameManager Instance; public Dungeon Dungeon; }
     class CrestDoorBinding
@@ -301,8 +435,8 @@ public class TrackK4
     class InstantSlowDeferred {}
     class InstantSlowPending {}
     class Texture2D {}
-    static class PlayerCosmicWire { public class Frame {} }
-    class PlayerCosmicView { public readonly List<int> Visual = new List<int>(); }
+    internal static class PlayerCosmicWire { public class Frame {} }
+    internal class PlayerCosmicView { public readonly List<int> Visual = new List<int>(); }
     class ChallengePlaceable { public object Instance; }
     class BasicTrapController {}
     static class ChallengePlaceableWire { public struct Record {} }
@@ -348,7 +482,8 @@ public class TrackK4
         mine.mineFlayerTrailRemoved.Add(1);
         mine.mineFlayerTrailRoutine = new Coroutine();
         mine.mineFlayerTrailErrors = 3;
-        a.mineFlayerTrailCaptures.Add(1,new MineFlayerTrailCapture());
+        var capture = new MineFlayerTrailCapture();
+        a.mineFlayerTrailCaptures.Add(1,capture);
         var goop = a.trailsGoopCollisionFxTailState;
         Check(goop.clientBeamGoopFloor == int.MinValue && goop.clientGoopDoerFloor == int.MinValue, "goop sentinel");
         goop.clientBeamGoopFloor = goop.clientGoopDoerFloor = 7;
@@ -387,7 +522,7 @@ public class TrackK4
             Check(a.meterBursts == 0 && a.metersTailState.meterUpdates == 0 && a.metersTailState.meterPresentFrames == 0 &&
                 a.metersTailState.meterCollectFailed == 4, "meter reset scope");
             Check(mine.mineFlayerTrailGeneration != null && !Object.ReferenceEquals(previous,mine.mineFlayerTrailGeneration) &&
-                mine.mineFlayerTrailRoutine == null && a.stopped == 1 && a.ended == 1 &&
+                mine.mineFlayerTrailRoutine == null && a.stopped == 1 && capture.ended && capture.sequence == 1 && a.mineFlayerTrailCaptures.Count == 0 &&
                 mine.mineFlayerTrailOwners.Count == 0 && mine.mineFlayerTrailRemoved.Count == 0 && mine.mineFlayerTrailErrors == 0, "generation");
             Check(a.crestStateTailState.crestDoorResetSerial == i && a.crestStateTailState.crestDoorSequence == 0 &&
                 a.crestStateTailState.crestDoorTerminals.Count == 0 && a.fireplaceTailState.fireplaceSequence == 0 &&
@@ -410,4 +545,25 @@ public class TrackK4
 $source = (@($fixture) + $parts + @('}')) -join [Environment]::NewLine
 Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 [TrackK4]::Run()
+# Each control compiles an otherwise identical in-memory fixture, and must reach
+# the exact runtime assertion, not just fail compilation or some earlier check.
+$controls=@(
+    @('metersTailState.meterUpdates = meterBursts','meterBursts','meter reset scope'),
+    @('tail.statueTrailEpoch++;','tail.statueTrailEpoch += 2;','statue context'),
+    @('port.Generation = new object();','port.Generation = port.Generation;','generation'),
+    @('port.State.playerCosmicLast = null;','port.State.playerCosmicLast = new PlayerCosmicWire.Frame();','cosmic')
+)
+foreach($c in $controls){
+    if([regex]::Matches($source,[regex]::Escape($c[0])).Count -ne 1){throw "Negative anchor: $($c[0])"}
+    $typeName='TrackK4Negative'+[guid]::NewGuid().ToString('N')
+    $mutant=$source.Replace('TrackK4',$typeName).Replace($c[0],$c[1])
+    $types=Add-Type -TypeDefinition $mutant -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169' -PassThru
+    $entry=@($types.Where({$_.FullName -ceq $typeName}))
+    if($entry.Count -ne 1){throw 'Negative fixture type'}
+    $rejected=$false
+    try{$entry[0].GetMethod('Run').Invoke($null,$null)}
+    catch{if($_.Exception.GetBaseException().Message -cne $c[2]){throw};$rejected=$true}
+    if(!$rejected){throw "Surviving negative: $($c[2])"}
+    Write-Host "Negative rejected: $($c[2])"
+}
 Write-Host 'PASS K4: 100 -> 45, 68 moved / 13 owners, C#5 projection, reflection, isolation and repeated cleanup'

@@ -24,78 +24,54 @@ if ($wire -cnotmatch '(?m)^\s*public const byte Revision = 255;\s*$' -or
     throw 'Expected wire 255, compatibility 410 and plugin 0.410.0'
 }
 
-# Project whole members from the receive partial, not text up to another partial's dispatcher.
-$options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
-    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-$tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Unit ModReceivePump), $options)
-$pump = $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
-$names = foreach ($member in $pump.Members) {
-    if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
-        $member.Declaration.Variables[0].Identifier.ValueText
-    } else {
-        $member.Identifier.ValueText
-    }
-}
-function Pump-Members($first, $last = $first) {
-    $i = [Array]::IndexOf($names, $first)
-    $j = [Array]::LastIndexOf($names, $last)
-    if ($i -lt 0 -or $j -lt $i) { throw "Missing receive members: $first through $last" }
-    $range = foreach ($k in $i..$j) { $pump.Members[$k].ToString() }
-    $range -join [Environment]::NewLine
-}
+# Project the current production receive owner. As before, this scheduling fixture
+# uses the real realtime/control policy, not the unrelated gameplay exemptions.
+$flow = Read-Unit ModReceivePump
+$method = 'internal static bool IsBudgetExemptDatagram('
+$i = $flow.IndexOf($method,[StringComparison]::Ordinal)
+if ($i -lt 0) { throw 'Missing production budget policy' }
+$i = $flow.IndexOf('// R6-P12: the goop cell baseline',$i,[StringComparison]::Ordinal)
+if ($i -lt 0) { throw 'Missing gameplay exemption boundary' }
+$j = $flow.IndexOf('}',$i)
+if ($j -lt 0) { throw 'Missing end of budget policy' }
 $cs = @(
-    'using System; using System.Collections.Generic; using System.Net.Sockets;'
+    ($flow.Substring(0,$i) + 'return false; ' + $flow.Substring($j))
     (Read-Unit TransportPolicy)
     (Read-Unit ReceiveLatencyCore)
+    'namespace UnityEngine { static class Time { public static float unscaledDeltaTime=0.075f, realtimeSinceStartup, unscaledTime; } }'
     'namespace EtgMultiplayer {'
     (Slice (Read-Unit Transport) 'public enum TransportState' 'public struct TransportSendPolicy')
-    'public class Regression2363 {'
-    'readonly ReceiveLatencyCore receiveLatencyCore = new ReceiveLatencyCore();'
-    (Pump-Members MaxDatagramsPerFrame currentDatagramQueueDelay)
-    (Pump-Members PendingDatagramDelayCore)
-    (Pump-Members receivePumpBacklogPeakCore ReceivePumpBacklogPeakCore)
-    (Pump-Members DeferredDatagram receivePreferDeferred)
-    (Pump-Members ClearDeferredDatagrams)
-    (Pump-Members InnerTypeOf)
-    # Keep the real control / realtime budget checks, not the gameplay-specific exemptions.
-    (Slice (Pump-Members IsBudgetExemptDatagram) 'private static bool IsBudgetExemptDatagram(' '// R6-P12: the goop cell baseline')
-    'return false; }'
-    (Pump-Members CountReceiveHardStop FinishReceiveFrame)
 @'
     // The adapter only pops queue records. All time is virtual: 10 us per read,
     // 80 us per handler; 75 ms between frames. No I/O, sends, sleeps or real time.
-    const int WorldEnvelopeSize=36;
-    const byte MsgWorldEnvelope=15, MsgGoopChunk=78, MsgEnemySnap=16,
-        MsgGoopBaselineBegin=77, MsgGoopOps=80, MsgGoopRequest=81, MsgGoopBaselineApplied=82;
-    class AuthoredAudioDeliveryWire { public const byte Message=191; }
-    enum TransportKind { Udp, Steam, Hybrid }
-    TransportKind activeTransportKind=TransportKind.Udp;
-    bool IsClient=true, UsesSteamTransport=false, UsesUdpTransport=true, TransportReady=true;
-    class Clock {
-        public long ElapsedTicks;
-        public TimeSpan Elapsed { get { return TimeSpan.FromTicks(ElapsedTicks*10); } }
+    class EtgMultiplayerPlugin {
+        internal enum TransportKind { Udp, Steam, Hybrid }
+        internal static class ReceiveOpcode {
+            public const int WorldEnvelopeSize=36;
+            public const byte MsgWorldEnvelope=15, MsgGoopChunk=78, MsgEnemySnap=16,
+                MsgGoopBaselineBegin=77, MsgGoopOps=80, MsgGoopRequest=81, MsgGoopBaselineApplied=82;
+        }
     }
-    Clock profileClock=new Clock();
-    class Time { public static float unscaledDeltaTime=0.075f, realtimeSinceStartup, unscaledTime; }
-    static double ProfileSeconds(long ticks) { return ticks/1000000.0; }
-    class Peer { }
+    class AuthoredAudioDeliveryWire { public const byte Message=191; }
+    class Clock { public long ElapsedTicks; }
     struct PeerHandle { public bool IsValid {get{return true;}} public object endpoint {get{return this;}} }
-    Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     class Pool { public bool IsClosed; }
     class ReceivedPacket {
-        public Pool Owner; public PeerHandle peer; public ulong connectionToken;
+        public Pool Owner; public PeerHandle peer; public ulong connectionToken; public double receivedAt;
         public int offset, count=8; public byte[] buffer=new byte[8];
         public bool released;
-        public void Release(){ Check(!released,"double release"); released=true; }
+        public void Release(){ UdpScheduleTrial.Check(!released,"double release"); released=true; }
     }
     interface IReceiveBacklogProbe { bool HasPendingReceive {get;} }
     interface ILanDrainReceive { ReceiveResult Receive(out ReceivedPacket p,ref bool drained); }
-    class Adapter : IReceiveBacklogProbe {
+    interface ITransport { TransportState State {get;} int MaxDatagramBytes {get;} ReceiveResult Receive(out ReceivedPacket p); }
+    class UdpTransport : ITransport, IReceiveBacklogProbe {
         public Queue<ReceivedPacket> q = new Queue<ReceivedPacket>();
         public int PendingBytes { get { return q.Count*8; } }
         public bool HasPendingReceive { get { return q.Count!=0; } }
-        public TransportState State=TransportState.Connected;
-        public int MaxDatagramBytes=65507, DeferredDrains, reads;
+        public TransportState State { get { return TransportState.Connected; } }
+        public int MaxDatagramBytes { get { return 65507; } }
+        public int DeferredDrains, reads;
         public Clock clock;
         public ReceiveResult Receive(out ReceivedPacket p) {
             reads++; clock.ElapsedTicks+=10;
@@ -103,26 +79,40 @@ $cs = @(
             return p==null ? ReceiveResult.Empty : ReceiveResult.Packet;
         }
     }
-    class SteamSocketsTransport : Adapter {
+    class SteamSocketsTransport : UdpTransport {
         public int ReceiveMessagesReceived, StagedCount, StagingCapacity;
         public bool IsCurrentReceivedPacket(ReceivedPacket p){return true;}
         public void SetReceiveBatchLimit(int n){}
     }
-    SteamSocketsTransport steamSocketsTransport;
-    Adapter udpTransport, activeTransport;
-    Regression2363(){ activeTransport=udpTransport=new Adapter { clock=profileClock }; }
-    long receiveFatal,receiveRejected,receivePhys,receiveStaged,receiveStagedFrames,packetsIn;
-    long goopChunkReadFromSocket,snapReadFromSocket,goopChunkBacklogDrops,goopBaselineBacklogDrops;
-    long goopOpBacklogDrops,goopChunkPumpDeferred,goopChunkHandedToPacket,pumpFramesWithLeftover;
-    long pumpLeftoverPeak,goopChunkPumpLeftover;
-    bool profileEnabled;
-    void ProfileDatagram(byte[] b,int o,int c,long start,long ticks){}
-    void PerfFrameItem(double t){} void ProfileKernelPendingBytes(int n){}
-    void ProfileDeferred(){} void PerfReceiveBytes(int n){} void PerfReceive(double ms){}
-    void LogBoth(string s){} bool AuthorizeReceivedDatagram(ReceivedPacket p){return true;}
-    long PacketReceivedTicks(ReceivedPacket p,long t){return t;}
-    void NoteUntoleratedDrop(Peer p,byte t,string s){throw new Exception(s);}
-    static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+    sealed class UdpScheduleTrial : DatagramReceiveFlow.IPort {
+    readonly DatagramReceiveFlow flow=new DatagramReceiveFlow();
+    readonly ReceiveLatencyCore latency=new ReceiveLatencyCore();
+    readonly Clock profileClock=new Clock();
+    readonly UdpTransport activeTransport;
+    bool IsClient=true;
+    UdpScheduleTrial(){ activeTransport=new UdpTransport { clock=profileClock }; }
+    public ITransport Transport { get { return activeTransport; } }
+    public UdpTransport Udp { get { return activeTransport; } }
+    public SteamSocketsTransport Sockets { get { return null; } }
+    public EtgMultiplayerPlugin.TransportKind Kind { get { return EtgMultiplayerPlugin.TransportKind.Udp; } }
+    public bool Client { get { return IsClient; } }
+    public bool Ready { get { return true; } }
+    public bool UsesSteam { get { return false; } } public bool UsesUdp { get { return true; } }
+    public bool Profiling { get { return false; } }
+    public long Ticks { get { return profileClock.ElapsedTicks; } }
+    public double Seconds { get { return ProfileSeconds(Ticks); } }
+    public double ProfileSeconds(long ticks){return ticks/1000000.0;}
+    public bool IsSteam(PeerHandle peer){return false;}
+    public bool Authorized(PeerHandle peer,byte[] b,int o,int c){return true;}
+    public void Unexpected(){throw new Exception("unexpected Steam admission");}
+    public void NoteOverflow(PeerHandle peer,byte type){throw new Exception("unexpected overflow");}
+    public void ObserveHandler(double ms,byte type){latency.ObserveHandler(ms,type);}
+    public void ObserveFrame(double ms){latency.ObserveFrame(ms);}
+    public void ProfileDatagram(byte[] b,int o,int c,long start,long ticks){}
+    public void PerfFrameItem(double t){} public void ProfileKernelPendingBytes(int n){}
+    public void ProfileDeferred(){} public void PerfReceiveBytes(int n){} public void PerfReceive(double ms){}
+    public void Log(string s){}
+    internal static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
     int frame, maxRtt, maxPending, maxWork, maxReads;
     int[] sent=new int[256], handled=new int[256];
     List<ReceivedPacket> records=new List<ReceivedPacket>();
@@ -132,7 +122,7 @@ $cs = @(
         int id=sent[type]++; p.buffer[5]=(byte)id;p.buffer[6]=(byte)(id>>8);p.buffer[7]=(byte)(id>>16);
         activeTransport.q.Enqueue(p);
     }
-    void HandlePacket(byte[] b,int offset,int count,PeerHandle from){
+    public void HandlePacket(byte[] b,int offset,int count,PeerHandle from){
         profileClock.ElapsedTicks+=80;
         byte type=b[4];int id=b[5]|(b[6]<<8)|(b[7]<<16);
         Check(handled[type]++==id,"loss, duplicate or reorder in stream "+type);
@@ -142,10 +132,10 @@ $cs = @(
     }
     void Tick(){
         activeTransport.reads=0;profileClock.ElapsedTicks=0;
-        PumpReceive();
+        flow.PumpReceive(this);
         maxWork=Math.Max(maxWork,(int)profileClock.ElapsedTicks);
         maxReads=Math.Max(maxReads,activeTransport.reads);
-        maxPending=Math.Max(maxPending,activeTransport.q.Count+deferredDatagrams.Count);
+        maxPending=Math.Max(maxPending,activeTransport.q.Count+flow.deferredDatagrams.Count);
         Check(activeTransport.reads<=200 && profileClock.ElapsedTicks<=9090,"work not bounded");
         frame++;
     }
@@ -155,33 +145,35 @@ $cs = @(
             Add(0xDE);Add(0x33); // reliable event, ACK
             for(int j=26;j<72;j++)Add(1);
             if(i%13==0){Add(2);Add(9);} // heartbeat, handshake
-            if(!adaptive)udpClientReceiveLimited=false; // fixed 2/3 ms reference
+            if(!adaptive)flow.udpClientReceiveLimited=false; // fixed 2/3 ms reference
             Tick();
         }
         if(!adaptive){Check(maxPending>1000 && maxRtt>1000,"no baseline regression");return;}
         int drains=0;
-        while(activeTransport.q.Count+deferredDatagrams.Count>0 && drains++<4) Tick();
-        Check(maxPending<100 && maxRtt<=160 && !udpClientReceiveLimited,"queue or heartbeat delay");
-        Check(pumpOverflow==0 && deferredQueueBytes==0 && packetsIn==records.Count,"accounting");
+        while(activeTransport.q.Count+flow.deferredDatagrams.Count>0 && drains++<4) Tick();
+        Check(maxPending<100 && maxRtt<=160 && !flow.udpClientReceiveLimited,"queue or heartbeat delay");
+        Check(flow.pumpOverflow==0 && flow.deferredQueueBytes==0 && flow.packetsIn==records.Count,"accounting");
         foreach(var p in records) Check(p.released,"packet leak");
         for(int i=0;i<256;i++)Check(sent[i]==handled[i],"missing type "+i);
-        Check(pumpDeferred>0 && deferredDrainedPackets==pumpDeferred,"deferred lane not exercised");
+        Check(flow.pumpDeferred>0 && flow.deferredDrainedPackets==flow.pumpDeferred,"deferred lane not exercised");
     }
     public static string Verify(){
-        var old=new Regression2363();old.Run(false);
-        var now=new Regression2363();now.Run(true);
-        Check(UdpCatchUpSeconds(0.016f)==0 && UdpCatchUpSeconds(2f)+ReceiveHardSeconds<=0.009001,"cap");
-        var host=new Regression2363();host.IsClient=false;
+        var old=new UdpScheduleTrial();old.Run(false);
+        var now=new UdpScheduleTrial();now.Run(true);
+        Check(DatagramReceiveFlow.UdpCatchUpSeconds(0.016f)==0 && DatagramReceiveFlow.UdpCatchUpSeconds(2f)+DatagramReceiveFlow.ReceiveHardSeconds<=0.009001,"cap");
+        var host=new UdpScheduleTrial();host.IsClient=false;
         for(int j=0;j<120;j++)host.Add(1);
         host.Tick();host.Tick();Check(host.maxWork<=3090,"host budget");
-        now.udpClientReceiveLimited=true;now.ClearDeferredDatagrams();
-        Check(!now.udpClientReceiveLimited,"reset");
+        now.flow.udpClientReceiveLimited=true;now.flow.ClearDeferredDatagrams();
+        Check(!now.flow.udpClientReceiveLimited,"reset");
         return "PASS #2363 C#5 75ms x260: peak pending "+old.maxPending+" -> "+now.maxPending+
             "; max modeled heartbeat RTT "+old.maxRtt+" -> "+now.maxRtt+"ms; reliable="+now.handled[222]+
             " ACK="+now.handled[51]+" handshake="+now.handled[9]+" heartbeat="+now.handled[2]+
-            " missing=0; overflow="+now.pumpOverflow+" maxWork="+now.maxWork+"us maxReads="+now.maxReads;
+            " missing=0; overflow="+now.flow.pumpOverflow+" maxWork="+now.maxWork+"us maxReads="+now.maxReads;
     }
-} }
+}
+public static class Regression2363 { public static string Verify() { return UdpScheduleTrial.Verify(); } }
+}
 '@
 ) -join [Environment]::NewLine
 Add-Type -TypeDefinition $cs -CompilerOptions '/langversion:5','/warn:0'

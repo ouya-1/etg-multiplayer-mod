@@ -145,7 +145,9 @@ public sealed class EtgMultiplayerPlugin
         public void Reset() {}
         public void Dispose() { if (disposeError != null) throw disposeError; }
     }
+    bool metaClearedBeforeClone, prefixInOrderAtStop;
     void StopCoroutine(IEnumerator routine) {
+        prefixInOrderAtStop = metaClearedBeforeClone && cloneCancels == 1 && pastQueue == 0;
         var error = ((Routine)routine).stopError;
         if (error != null) throw error;
         floorWork &= ~1;
@@ -164,7 +166,10 @@ public sealed class EtgMultiplayerPlugin
     void ResetSequentialPastQueue() { pastQueue = 0; }
     void ClearGhostMinimapIcons() { ghostIcons = 0; }
     int cloneCancels;
-    void CancelLocalClone() { cloneCancels++; }
+    void CancelLocalClone() {
+        metaClearedBeforeClone = bossMetaRewardDedup.Count == 0 && pastQueue == 1;
+        cloneCancels++;
+    }
     void ResetSettlement() { settlement = false; }
     void RestoreCoopPlayer(bool heal) {
         restored++; if (heal) healed++;
@@ -217,8 +222,12 @@ public sealed class EtgMultiplayerPlugin
     void CaptureDrillParticipantPosition(Peer p) {}
     void ForgetDeathAckForSlot(int slot) {}
     void DumpLinkLedger(Peer p, string reason) {}
+    string cleanupFailure;
     void LogBoth(string text) {
-        if (text.StartsWith("Cleanup failed phase=", StringComparison.Ordinal)) Console.WriteLine(text);
+        if (text.StartsWith("Cleanup failed phase=", StringComparison.Ordinal)) {
+            cleanupFailure = text;
+            Console.WriteLine(text);
+        }
     }
     void TickLobbyRemovals() {}
     void FlushRelayedPlayerPoseBatches() {}
@@ -369,12 +378,15 @@ public sealed class EtgMultiplayerPlugin
             if (stop) routine.stopError = fault; else routine.disposeError = fault;
             Exception caught = null;
             try { h.ResetCoopSession(); } catch (InvalidOperationException e) { caught = e; }
-            Console.WriteLine("FAULT {0}: propagated={1} detached={2} floorMask={3} lives={4} watermark={5} settlement={6}",
-                fault.Message, caught == fault, h.bossRevival == null, h.floorWork, h.coopLives.Count, h.receivedGhostShotSequence, h.settlement);
-            Check(caught == fault && h.bossRevival == null && !h.bossRevivalAborted, "propagate " + fault.Message);
+            bool logged = fault.StackTrace != null && h.cleanupFailure == "Cleanup failed phase=session-reset domain=ClearBossRevival: " + fault;
+            Console.WriteLine("FAULT {0}: logged={1} propagated={2} detached={3} prefixInOrder={4} floorMask={5} lives={6} watermark={7} settlement={8}",
+                fault.Message, logged, caught != null, h.bossRevival == null, h.prefixInOrderAtStop, h.floorWork, h.coopLives.Count, h.receivedGhostShotSequence, h.settlement);
+            Check(caught == null && logged && h.bossRevival == null && !h.bossRevivalAborted && h.prefixInOrderAtStop,
+                "contain and detach " + fault.Message + " after ordered session cleanup");
             Check(h.bossMetaRewardDedup.Count == 0 && h.cloneCancels == 1 && h.pastQueue == 0, "pre-floor session cleanup");
-            Check(h.coopSignals.Count == 0 && h.floorWork == (stop ? AllFloorWork : AllFloorWork - 1)
-                && h.coopLives[1] == old && h.receivedGhostShotSequence == 51 && h.settlement, "abort at boss cleanup: " + fault.Message);
+            Check(h.coopSignals.Count == 0 && h.floorWork == (stop ? 1 : 0)
+                && h.coopLives.Count == 0 && old.lifeRevision == 10 && h.receivedGhostShotSequence == 0 && !h.settlement,
+                "continue session cleanup after " + fault.Message);
         }
     }
 
