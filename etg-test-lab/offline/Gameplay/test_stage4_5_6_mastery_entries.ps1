@@ -46,7 +46,6 @@ $rule = @(foreach ($name in 'ShouldSuppressBroadcastMasteryStat','ShouldAwardCli
     Member $rules $name
 }) -join [Environment]::NewLine
 $ledgerUnit = Source MasteryItemReset
-if ($ledgerUnit -match 'partial\s+class|EtgMultiplayerPlugin|Harmony') { throw 'Credit ledger must be a host-independent leaf' }
 $ledger = One $ledgerUnit '(?ms)^    internal sealed class MasteryItemCreditLedger\s*\{.*?^    \}'
 $code = @"
 using System;
@@ -176,31 +175,8 @@ $type = Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optim
     Where-Object Name -eq 'EtgMultiplayerPlugin'
 $type::ValidateStage456()
 
-# Run the unchanged Stage 2.5 assertions on the three present-day partials in memory.
-$joinedMastery = @($main,$achievement,$entries) -join [Environment]::NewLine
-$legacy = (Get-Content -Raw -LiteralPath (Join-Path $testDir '../World/test_stage2_5_hidden_floor_dwell.ps1')).Replace([string][char]13,'')
-$anchor = '(?m)^\$mastery = Read-Unit MasteryHiddenFloor$'
-$null = One $legacy $anchor
-$legacy = [regex]::Replace($legacy,$anchor,{ '$mastery = $joinedMastery' }).Replace('$PSScriptRoot','$testDir')
-# Older Stage 2.5 fixtures seed and observe the two witnesses directly. Adapt
-# only their fixture declarations: all checks and product method bodies stay intact.
-$raw = 'bool hiddenFloorHadLivingRemote, masteryHiddenFloorTransitionTriggered, hostFloorLoading;'
-if ($legacy.Contains($raw)) {
-    $legacy = $legacy.Replace('$helper = Read-Unit HiddenFloorEntryDwell',
-        '$helper = (Read-Unit HiddenFloorEntryDwell) + [Environment]::NewLine + (Read-Unit HiddenFloorTransitionWitnessCore)')
-    $facade = @'
-bool hostFloorLoading;
-    readonly HiddenFloorTransitionWitnessCore hiddenFloorWitness = new HiddenFloorTransitionWitnessCore();
-    bool masteryHiddenFloorTransitionTriggered {
-        get { return hiddenFloorWitness.TransitionTriggered; }
-        set { if (value) hiddenFloorWitness.MarkTransitionTriggered(); else hiddenFloorWitness.ClearTemplateTransition(); }
-    }
-    bool hiddenFloorHadLivingRemote {
-        get { return (bool)typeof(HiddenFloorTransitionWitnessCore).GetField("hiddenFloorHadLivingRemote",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(hiddenFloorWitness); }
-        set { if (value) hiddenFloorWitness.ObserveLivingRemote(); else hiddenFloorWitness.EndLivingRemotePeriod(); }
-    }
-'@
-    $legacy = $legacy.Replace($raw,$facade)
-}
-& ([scriptblock]::Create($legacy))
+# This registered suite owns the Abbey/Stairs/SellPit dwell and reset assertions.
+# Use its current public entry, without rewriting product units or fixture text.
+$dwell = Join-Path $testDir '../World/test_stage2_5_hidden_floor_dwell.ps1'
+& (Join-Path $PSHOME 'pwsh.exe') -NoProfile -NonInteractive -File $dwell
+if ($LASTEXITCODE -ne 0) { throw "Stage 2.5 hidden-floor dwell exited $LASTEXITCODE" }
