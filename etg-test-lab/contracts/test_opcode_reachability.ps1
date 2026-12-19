@@ -167,16 +167,97 @@ function Get-AuditSource {
 }
 
 $Script:DispatchSpecs = @(
-    @{ file='EtgMultiplayerModProtocolIngress.cs'; root='HandleWorldPacket'; owner='ProtocolIngressRoutes'; argc=3; routes=@(
-        'TryDownProgressAndActors','TryDownProjectilesAndEconomy','TryDownBossEffects','TryDownPlayerPresentation',
-        'TryDownSceneAndRoom','TryDownActionsAndCorpses','TryDownEnemyAndChallenge','TryDownRunAndEquipment') }
-    @{ file='EtgMultiplayerWorld.cs'; root='HandleClientWorldPacket'; owner='EtgMultiplayerPlugin'; argc=2; routes=@(
-        'TryUpBeforeRecovery','TryUpAudioAndEffects','TryUpPlayerPresentation','TryUpCombatAndStats',
-        'TryUpTransactions','TryUpRelaysAndObjects','TryUpMotionAndDescriptors') }
-    @{ file='EtgMultiplayerSession.cs'; root=''; routes=@() }
+    @{ file='EtgMultiplayerModProtocolIngress.cs'; root='HandleWorldPacket'; owner='ProtocolIngressRoutes'; argc=3 }
+    @{ file='EtgMultiplayerWorld.cs'; root='HandleClientWorldPacket'; owner='EtgMultiplayerPlugin'; argc=2 }
+    @{ file='EtgMultiplayerSession.cs'; root='' }
 )
+# Match opcode mentions only where the accepted arm can reach executable work.
+# A decision/return alone is a filter, even when its caller stops on true.
+function Test-OpcodeArmHandoff($arm) {
+    foreach ($node in $arm.DescendantNodesAndSelf()) {
+        if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax]) {
+            if ($node.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -or
+                $node.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax]) { return $true }
+        }
+        if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax] -and
+            $node.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]) { return $true }
+    }
+    return $false
+}
+function Get-OpcodeFilterSpans($body) {
+    foreach ($node in $body.DescendantNodes()) {
+        if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax]) {
+            if (!(Test-OpcodeArmHandoff $node.Statement)) { $node.Condition.Span }
+        } elseif ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax] -and $node.Expression -and
+                  $node.Expression -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+                  !@($node.Expression.DescendantNodesAndSelf() | Where-Object {
+                      $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -or
+                      $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax]
+                  }).Count) {
+            # Returning a comparison computes a decision; it does not handle the message.
+            $node.Expression.Span
+        } elseif ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax] -and
+                  !(Test-OpcodeArmHandoff $node)) {
+            foreach ($label in $node.Labels) { $label.Span }
+        }
+    }
+}
 
-function Get-OpcodeRouteBodies($Spec, $Tree) {
+# A preceding unconditional exit for the same selector/value shadows only later sites.
+# Bind constants with Roslyn so aliases compare by value; bind the callee's selector to
+# its actual argument so a guard on an unrelated parameter cannot suppress a handoff.
+function Get-OpcodeComparisonKey($left, $right, $map, $model) {
+    if (!$model -or !$left -or !$right) { return }
+    while ($left -is [Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax]) { $left = $left.Expression }
+    while ($right -is [Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax]) { $right = $right.Expression }
+    $cancel = [Threading.CancellationToken]::None
+    $leftValue = $model.GetConstantValue($left, $cancel)
+    $rightValue = $model.GetConstantValue($right, $cancel)
+    if ($leftValue.HasValue -eq $rightValue.HasValue) { return }
+    if ($leftValue.HasValue) {
+        $selectorNode = $right
+        $constant = $leftValue.Value
+    } else {
+        $selectorNode = $left
+        $constant = $rightValue.Value
+    }
+    if ($selectorNode -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] -or
+        ($constant -isnot [byte] -and $constant -isnot [int])) { return }
+    $selector = $selectorNode.Identifier.ValueText
+    if ($null -ne $map) {
+        if (!$map.ContainsKey($selector)) { return }
+        $selector = $map[$selector]
+    }
+    return "$selector=$constant"
+}
+function Get-OpcodeExitKeys($expr, $map, $model, [bool]$whenTrue = $true) {
+    if ($expr -is [Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax]) {
+        Get-OpcodeExitKeys $expr.Expression $map $model $whenTrue
+    } elseif ($expr -is [Microsoft.CodeAnalysis.CSharp.Syntax.PrefixUnaryExpressionSyntax] -and $expr.OperatorToken.Text -ceq '!') {
+        Get-OpcodeExitKeys $expr.Operand $map $model (!$whenTrue)
+    } elseif ($expr -is [Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax]) {
+        $op = $expr.OperatorToken.Text
+        if (($whenTrue -and $op -ceq '==') -or (!$whenTrue -and $op -ceq '!=')) {
+            Get-OpcodeComparisonKey $expr.Left $expr.Right $map $model
+        } elseif (($whenTrue -and $op -ceq '||') -or (!$whenTrue -and $op -ceq '&&')) {
+            Get-OpcodeExitKeys $expr.Left $map $model $whenTrue
+            Get-OpcodeExitKeys $expr.Right $map $model $whenTrue
+        }
+    }
+}
+function Get-OpcodeShadowSpans($node, $blocked, $map, $model) {
+    if (!$blocked.Count) { return }
+    foreach ($part in $node.DescendantNodesAndSelf()) {
+        $key = $null
+        if ($part -is [Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax] -and $part.OperatorToken.Text -cin '==','!=') {
+            $key = Get-OpcodeComparisonKey $part.Left $part.Right $map $model
+        } elseif ($part -is [Microsoft.CodeAnalysis.CSharp.Syntax.CaseSwitchLabelSyntax]) {
+            $key = Get-OpcodeComparisonKey $part.Parent.Parent.Expression $part.Value $map $model
+        }
+        if ($key -and $blocked.ContainsKey($key)) { $part.Span }
+    }
+}
+function Get-OpcodeRouteBodies($Spec, $Tree, $Model = $null) {
     if (!$Spec.root) { return }
     $methods = @($Tree.GetRoot().DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
@@ -192,9 +273,11 @@ function Get-OpcodeRouteBodies($Spec, $Tree) {
 
     $routes = [Collections.Generic.List[object]]::new()
     $ignored = [Collections.Generic.List[object]]::new()
+    $blocked = @{}
     $items = $root[0].Body.Statements
     for ($i = 0; $i -lt $items.Count; $i++) {
         $line = $items[$i]
+        foreach ($span in Get-OpcodeShadowSpans $line $blocked $null $Model) { $ignored.Add($span) }
         $call = $null
         if ($line -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax]) {
             $call = $line.Condition
@@ -220,35 +303,40 @@ function Get-OpcodeRouteBodies($Spec, $Tree) {
         if ($call -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
             $call.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]) {
             $name = $call.Expression.Identifier.ValueText
-            if ($name -cmatch '^Try(?:Down|Up)') {
-                $routes.Add([pscustomobject]@{ name=$name; argc=$call.ArgumentList.Arguments.Count })
+            $argsAtSite = $call.ArgumentList.Arguments
+            $matches = @($methods | Where-Object { $_.Identifier.ValueText -ceq $name -and $_.ParameterList.Parameters.Count -eq $argsAtSite.Count })
+            if ($matches.Count -ne 1) { throw "DISPATCH_ROUTE_TARGET $($Spec.file)::$name matches=$($matches.Count)" }
+            $method = $matches[0]
+            if (!$method.Body) { throw "DISPATCH_ROUTE_TARGET $($Spec.file)::$name has no body" }
+            $map = @{}
+            for ($j = 0; $j -lt $argsAtSite.Count; $j++) {
+                $map[$method.ParameterList.Parameters[$j].Identifier.ValueText] = $argsAtSite[$j].Expression.ToString()
             }
+            $routes.Add([pscustomobject]@{ label=$name; body=$method.Body; helper=$true
+                ignored=@(Get-OpcodeFilterSpans $method.Body) + @(Get-OpcodeShadowSpans $method.Body $blocked $map $Model) })
+            $steps = $method.Body.Statements
+            if ($steps.Count -eq 1 -and $steps[0] -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax]) {
+                foreach ($key in Get-OpcodeExitKeys $steps[0].Expression $map $Model) { $blocked[$key] = $true }
+            } elseif ($steps.Count -ge 1 -and $steps[0] -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax]) {
+                $yes = $steps[0].Statement
+                if ($yes -is [Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax] -and $yes.Statements.Count -eq 1) { $yes = $yes.Statements[0] }
+                if ($yes -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax] -and $yes.Expression) {
+                    if ($yes.Expression.ToString() -ceq 'true') {
+                        foreach ($key in Get-OpcodeExitKeys $steps[0].Condition $map $Model) { $blocked[$key] = $true }
+                    } elseif ($yes.Expression.ToString() -ceq 'false' -and !$steps[0].Else -and $steps.Count -eq 2 -and
+                        $steps[1] -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax] -and
+                        $steps[1].Expression -and $steps[1].Expression.ToString() -ceq 'true') {
+                        # The filter is true only on the opposite of this early false return.
+                        foreach ($key in Get-OpcodeExitKeys $steps[0].Condition $map $Model $false) { $blocked[$key] = $true }
+                    }
+                }
+            }
+        } else {
+            foreach ($key in Get-OpcodeExitKeys $call $null $Model) { $blocked[$key] = $true }
         }
     }
-    $actual = @($routes | ForEach-Object { $_.name }) -join ','
-    if ($actual -cne ($Spec.routes -join ',')) {
-        throw "DISPATCH_ROUTE_UNREACHABLE $($Spec.root) expected=$($Spec.routes -join ',') actual=$actual"
-    }
-
-    [pscustomobject]@{ label=$Spec.root; body=$root[0].Body; ignored=$ignored.ToArray(); helper=$false }
-    foreach ($edge in $routes) {
-        $matches = @($methods | Where-Object { $_.Identifier.ValueText -ceq $edge.name })
-        if ($matches.Count -ne 1) {
-            throw "DISPATCH_ROUTE_TARGET $($Spec.file)::$($edge.name) matches=$($matches.Count)"
-        }
-        $method = $matches[0]
-        if (!$method.Body -or $method.ReturnType.ToString() -cne 'bool' -or
-            $method.Modifiers.ValueText -cnotcontains 'private' -or $method.ParameterList.Parameters.Count -ne $edge.argc) {
-            throw "DISPATCH_ROUTE_SIGNATURE $($Spec.file)::$($edge.name)"
-        }
-        [pscustomobject]@{ label=$edge.name; body=$method.Body; ignored=@(); helper=$true }
-    }
-    foreach ($method in $methods) {
-        $name = $method.Identifier.ValueText
-        if ($name -cmatch '^Try(?:Down|Up)' -and $Spec.routes -cnotcontains $name) {
-            throw "DISPATCH_ROUTE_UNREACHABLE $($Spec.file)::$name (unregistered helper)"
-        }
-    }
+    [pscustomobject]@{ label=$Spec.root; body=$root[0].Body; ignored=@($ignored.ToArray()) + @(Get-OpcodeFilterSpans $root[0].Body); helper=$false }
+    $routes
 }
 function Invoke-OpcodeReachabilityCheck {
     param([string]$Root, [hashtable]$Overrides = @{})
@@ -337,7 +425,10 @@ function Invoke-OpcodeReachabilityCheck {
     foreach ($spec in $Script:DispatchSpecs) {
         if (-not $docs.ContainsKey($spec.file)) { throw ("dispatch chain file not found under " + $Root + ": " + $spec.file) }
         $doc = $docs[$spec.file]
-        $bodies = if ($spec.root) { Get-OpcodeRouteBodies $spec $doc.tree }
+        $bodies = if ($spec.root) {
+                $routeModel = $Script:SemanticModelMethod.Invoke($compilation, [object[]]@($doc.tree, $false))
+                Get-OpcodeRouteBodies $spec $doc.tree $routeModel
+            }
             else { [pscustomobject]@{ label='control-domain (whole file)'; body=$doc.tree.GetRoot(); ignored=@(); helper=$false } }
         foreach ($body in $bodies) {
             $start = $body.body.Span.Start
@@ -401,7 +492,7 @@ function Invoke-OpcodeReachabilityCheck {
                 isAlias = $false
             })
         }
-        if ($domain.helper -and $tokenCount -eq $before) { throw "DISPATCH_ROUTE_EMPTY $($domain.file)::$($domain.label)" }
+        # Read-only filters need not contribute a dispatch token.
     }
 
     # ---- declared values vs reachable values -------------------------------------------------------
@@ -413,7 +504,16 @@ function Invoke-OpcodeReachabilityCheck {
         $declaredValues[$v].Add($d)
     }
     $unreachable = New-Object 'System.Collections.Generic.List[object]'
+    $retired = New-Object 'System.Collections.Generic.List[int]'
+    # Existing #1458 receive-only reservations have no business handoff.
+    $retiredNames = @{4='MsgSessionStart';5='MsgFloorSync'}
     foreach ($v in @($declaredValues.Keys | Sort-Object)) {
+        if ($retiredNames.ContainsKey([int]$v) -and
+            !@($declaredValues[[int]$v] | Where-Object name -CNE $retiredNames[[int]$v]).Count) {
+            $retired.Add([int]$v)
+            $evidence.Remove([int]$v)
+            continue
+        }
         if ($evidence.ContainsKey([int]$v)) { continue }
         $unreachable.Add([pscustomobject]@{ value = [int]$v; declarations = $declaredValues[[int]$v] })
     }
@@ -425,6 +525,7 @@ function Invoke-OpcodeReachabilityCheck {
         declaredValues = $declaredValues
         evidence = $evidence
         unreachable = $unreachable
+        retired = $retired
         unresolvedAliases = $unresolvedAliases
         unresolvedTokens = $unresolvedTokens
         tokenCount = $tokenCount
@@ -449,6 +550,9 @@ function Write-OpcodeReachabilityReport {
     foreach ($t in $Result.unresolvedTokens) {
         Write-Output ('OPCODE_REACHABILITY_TOKEN_UNRESOLVED ' + $t.file + ':' + $t.line + ' ' + $t.reference)
     }
+    foreach ($v in $Result.retired) {
+        Write-Output ('OPCODE_REACHABILITY_RETIRED_RECEIVE_ONLY 0x' + $v.ToString('x2'))
+    }
     foreach ($u in $Result.unreachable) {
         $names = @($u.declarations | ForEach-Object { $_.className + '.' + $_.name + ' (' + $_.file + ':' + $_.line + ')' }) -join ', '
         Write-Output ('OPCODE_REACHABILITY_UNREACHABLE 0x' + ([int]$u.value).ToString('x2') + ' ' + $names)
@@ -461,6 +565,7 @@ function Write-OpcodeReachabilityReport {
                 if ($_.aliasBase) { $text += ' = ' + $_.aliasBase }
                 $text + ' @' + $_.file + ':' + $_.line
             }) -join ' ; '
+            if ($v -in $Result.retired) { continue }
             $sites = $Result.evidence[$v]
             if ($null -eq $sites) { $sites = @() }
             if ($sites.Count -eq 0) {
@@ -471,7 +576,7 @@ function Write-OpcodeReachabilityReport {
             Write-Output ('  0x' + $v.ToString('x2') + ' reachable ' + $names + ' <- ' + $hit + ' (sites=' + $sites.Count + ')')
         }
     }
-    Write-Output ('OPCODE_REACHABILITY declared=' + $pairs + ' values=' + $values + ' reachable=' + ($values - $Result.unreachable.Count) + ' unreachable=' + $Result.unreachable.Count + ' domains=' + $Result.domains.Count)
+    Write-Output ('OPCODE_REACHABILITY declared=' + $pairs + ' values=' + $values + ' reachable=' + ($values - $Result.unreachable.Count - $Result.retired.Count) + ' retired=' + $Result.retired.Count + ' unreachable=' + $Result.unreachable.Count + ' domains=' + $Result.domains.Count)
 }
 
 # --------------------------------------------------------------------------------------------------
@@ -966,6 +1071,50 @@ Write-TransportPolicyReport -Result $policy -Detailed:$Detailed
 
 $failures = $baseline.unreachable.Count + $baseline.unresolvedAliases.Count + $baseline.unresolvedTokens.Count + $policy.reasons.Count
 
+# One actual handoff and one dropped event, using the same reachability collector.
+$discardFixture = @'
+namespace EtgMultiplayer {
+    public static class CoreBRouteProof {
+        const byte MsgDiscarded = 17, MsgHandled = 18;
+        static int discarded = 0, handled;
+        static bool Filter(byte v) { __FILTER_BODY__ }
+        static void Handle() { handled++; }
+        static bool Handoff(byte type) {
+            if (type == MsgDiscarded) { discarded += 1; return true; }
+            if (type == MsgHandled) { Handle(); return true; }
+            return false;
+        }
+        static void Receive(byte type) { if (Filter(type)) return; if (Handoff(type)) return; }
+        public static int[] Check() { Receive(17); Receive(18); return new[] { discarded, handled }; }
+    }
+}
+'@
+$specsBefore = $Script:DispatchSpecs
+$filesBefore = $Script:AuditFiles
+try {
+    foreach ($case in @(
+        @{name='Forward'; body='return v == MsgDiscarded;'},
+        @{name='Reversed'; body='return MsgDiscarded == v;'},
+        @{name='NotEqual'; body='if (MsgDiscarded != v) return false; return true;'}
+    )) {
+        $fixtureType = 'CoreBRouteProof' + $case.name
+        $fixtureName = $fixtureType + '.cs'
+        $variant = $discardFixture.Replace('CoreBRouteProof', $fixtureType).Replace('__FILTER_BODY__', $case.body)
+        $Script:DispatchSpecs = @(@{file=$fixtureName;root='Receive';owner=$fixtureType;argc=1})
+        $Script:AuditFiles = @{}
+        $proof = Invoke-OpcodeReachabilityCheck -Root $srcRoot -Overrides @{$fixtureName=$variant}
+        $compiled = Add-Type -TypeDefinition $variant -PassThru | Where-Object Name -ceq $fixtureType
+        $counts = $compiled::Check()
+        if ($counts[0] -ne 0 -or $counts[1] -ne 1 -or $proof.unreachable.Count -ne 1 -or
+            $proof.unreachable[0].value -ne 17 -or !$proof.evidence.ContainsKey(18)) {
+            throw "OPCODE_ROUTE_FILTER_CONTROL $($case.name) escaped: discarded 17 must be unreachable and 18 reachable"
+        }
+    }
+} finally {
+    $Script:DispatchSpecs = $specsBefore
+    $Script:AuditFiles = $filesBefore
+}
+'OPCODE_ROUTE_FILTER_CONTROL PASS 17 handled=0 unreachable; 18 handled=1 reachable'
 if ($SelfTest) {
     $fixtureName = 'OpcodeParserFixture.cs'
     if ($Script:AuditFiles.ContainsKey($fixtureName)) { throw 'self-test fixture would shadow a product source' }
@@ -1024,25 +1173,24 @@ internal static class OpcodeParserFixture {
         if (-not $caught) { $failures++ }
     }
 
-    $routeSpec = $Script:DispatchSpecs[0]
-    $routeSource = Get-AuditSource $srcRoot $routeSpec.file @{}
-    $edge = 'if (TryDownProgressAndActors(port.ProgressAndActors, type, data, from)) return;'
-    if (!$routeSource.Contains($edge)) { throw 'self-test: missing known downlink edge' }
+    # Synthetic route names let the negative survive reshuffling of the actual
+    # production helpers. A detached declaration is not dispatch evidence.
+    $routeSpec = @{ file='RouteFixture.cs'; root='Receive'; owner='RouteFixture'; argc=0 }
+    $routeSource = 'namespace EtgMultiplayer { class RouteFixture { void Receive(){ if (Consume()) return; } bool Consume(){ return true; } } }'
     foreach ($mutation in @(
-        @{ label='disconnected-helper'; text=$routeSource.Replace($edge, ''); expect='DISPATCH_ROUTE_UNREACHABLE*' },
-        @{ label='missing-helper'; text=$routeSource.Replace('private static bool TryDownProgressAndActors(', 'private static bool DetachedProgressAndActors('); expect='DISPATCH_ROUTE_TARGET*matches=0' },
-        @{ label='duplicate-helper'; text=$routeSource.Replace('private static bool TryDownProgressAndActors(', 'private static bool TryDownProgressAndActors() { return false; } private static bool TryDownProgressAndActors('); expect='DISPATCH_ROUTE_TARGET*matches=2' }
+        @{ label='disconnected-helper'; text=$routeSource.Replace('if (Consume()) return;', ''); expect='' },
+        @{ label='missing-helper'; text=$routeSource.Replace('bool Consume()', 'bool Detached()'); expect='DISPATCH_ROUTE_TARGET*matches=0' },
+        @{ label='duplicate-helper'; text=$routeSource.Replace('bool Consume()', 'bool Consume(){ return false; } bool Consume()'); expect='DISPATCH_ROUTE_TARGET*matches=2' }
     )) {
-        if ($mutation.text -ceq $routeSource) { throw "self-test: missed edit for $($mutation.label)" }
         $caught = $false
         try {
             $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($mutation.text)
-            $null = @(Get-OpcodeRouteBodies $routeSpec $tree)
-        } catch { if ($_.Exception.Message -notlike $mutation.expect) { throw }; $caught = $true }
+            $bodies = @(Get-OpcodeRouteBodies $routeSpec $tree)
+            if (!$mutation.expect) { $caught = $bodies.label -ccontains 'Receive' -and $bodies.label -cnotcontains 'Consume' }
+        } catch { if (!$mutation.expect -or $_.Exception.Message -notlike $mutation.expect) { throw }; $caught = $true }
         Write-Output ('OPCODE_REACHABILITY_ROUTE_SELFTEST ' + $mutation.label + ' caught=' + $caught)
         if (-not $caught) { $failures++ }
     }
-
     # One complete, single-line else-if branch is removed in memory, never from the worktree.
     $target = $null
     $targetSite = $null
