@@ -850,11 +850,6 @@ namespace EtgMultiplayer
             internal const int BossAssemblyPacketSize = EtgMultiplayerPlugin.BossAssemblyPacketSize;
             internal const int BossRecordSize = EtgMultiplayerPlugin.BossRecordSize;
             internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
-
-            internal static bool EnemyStatus(PacketSlice slice)
-            {
-                return ValidEnemyStatusPacketSlice(slice);
-            }
         }
 
         // Immutable plugin definitions and private validators still owned by their subsystems.

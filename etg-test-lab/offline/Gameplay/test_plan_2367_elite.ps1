@@ -33,13 +33,17 @@ function Read-Source($file) {
     return $source -replace '//[^\r\n]*|(?s:/\*.*?\*/)|"(?:\\.|[^"\\])*"', ''
 }
 $status = Read-Source 'EtgMultiplayerEnemyStatus.cs'
+$wire = Read-Source 'EtgMultiplayerEnemyStatusWire.cs'
 $jammed = Read-Source 'EtgMultiplayerJammed.cs'
 $health = Read-Source 'EtgMultiplayerEnemyHealthWire.cs'
 
-if ($status -notmatch '\bMsgEnemyStatus\s*=\s*0x8B\s*;' -or
-    $status -notmatch '\bEnemyStatusRecordSize\s*=\s*17\s*;' -or
+if ($wire -notmatch '\bMessage\s*=\s*0x8B\s*;' -or
+    $status -notmatch '\bMsgEnemyStatus\s*=\s*EnemyStatusWire\.Message\s*;' -or
+    $wire -notmatch '\bRecordSize\s*=\s*17\s*;' -or
+    $wire -notmatch '\bEliteKindOffset\s*=\s*16\s*;' -or
+    $status -notmatch '\bEnemyStatusRecordSize\s*=\s*EnemyStatusWire\.RecordSize\s*;' -or
     $status -notmatch '\beliteKind\s*=\s*GetAuthoritativeEnemyEliteKind\s*\(\s*actor\s*\)' -or
-    $status -notmatch 'packet\[\s*off\s*\+\s*16\s*\]\s*=\s*eliteKind\s*;') {
+    $status -notmatch 'packet\[\s*off\s*\+\s*EnemyStatusWire\.EliteKindOffset\s*\]\s*=\s*eliteKind\s*;') {
     throw '0x8B must append the authoritative EliteKind byte to each status record.'
 }
 if ($status -notmatch '\blast\.eliteKind\s*!=\s*eliteKind\b' -or
@@ -47,8 +51,8 @@ if ($status -notmatch '\blast\.eliteKind\s*!=\s*eliteKind\b' -or
     $status -notmatch '!changed\s*&&\s*!refresh') {
     throw '0x8B must send elite changes and still refresh unchanged samples.'
 }
-if ($status -notmatch 'data\[\s*off\s*\+\s*16\s*\]\s*>\s*2\b' -or
-    $status -notmatch '\beliteKind\s*=\s*data\[\s*off\s*\+\s*16\s*\]' -or
+if ($wire -notmatch 'data\[\s*off\s*\+\s*EliteKindOffset\s*\]\s*>\s*2\b' -or
+    $status -notmatch '\beliteKind\s*=\s*data\[\s*off\s*\+\s*EnemyStatusWire\.EliteKindOffset\s*\]' -or
     $status -notmatch 'ApplyEnemyStatusToActor\([^;]*,\s*eliteKind\s*\)\s*;' -or
     $status -notmatch 'DeferEnemyStatus\([^;]*,\s*eliteKind\s*\)\s*;' -or
     $status -notmatch '\bpending\.eliteKind\s*=\s*eliteKind\s*;' -or

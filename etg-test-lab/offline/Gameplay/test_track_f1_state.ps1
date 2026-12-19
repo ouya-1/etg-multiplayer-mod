@@ -71,11 +71,15 @@ $members = foreach ($case in $cases) {
     }
     if ($direct -ne $case[3]) { throw "$unit unexpected direct fields: $direct" }
 }
+$statusConstants=(Get-F1Types EnemyStatusWire).Members | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Modifiers.ValueText -ccontains 'const'
+}
 $code = @(
     'using System; using System.Collections.Generic; class F1 {'
+    "static class EnemyStatusWire { $($statusConstants -join [Environment]::NewLine) }"
     $members
 @'
-    const int EnemyStatusSendLimit = 60, EnemyStatusRecordSize = 17, MaxPeers = 4;
+    const int EnemyStatusSendLimit = 60, EnemyStatusRecordSize = EnemyStatusWire.RecordSize, MaxPeers = 4;
     class JammedMirror {} class JammedDecisionContext {} struct PendingJammedResend {}
     struct PendingLotJPulse {} class EnemyStatusSample {} class PendingEnemyStatus {}
     class EnemyFlashState { public float elapsed = -1; }
@@ -106,7 +110,7 @@ $code = @(
         var f = enemyFormState;
         Check(j.RunEpoch == 1 && j.MirrorFloor == int.MinValue && j.ProbeMirrors == -1, "jam init");
         Check(l.RunEpoch == 1 && l.MirrorCurseMean == -1f && l.ReaperKindInstance == int.MinValue, "lord init");
-        Check(s.BaselineBindings.Length == MaxPeers+1 && s.PacketScratch.Length == EnemyStatusSendLimit+1, "status init");
+        Check(s.BaselineBindings.Length == MaxPeers+1 && s.PacketScratch.Length == EnemyStatusSendLimit+1 && s.RecordScratch.Length == 8 + 17*EnemyStatusSendLimit, "status init");
         Check(f.LoggedRecv == -1 && f.LoggedApplied == -1, "form init");
         j.RunEpoch = l.RunEpoch = 255;
         j.SnapshotIds.Add(3); j.SnapshotSet.Add(3); j.SnapshotRevision = 4;

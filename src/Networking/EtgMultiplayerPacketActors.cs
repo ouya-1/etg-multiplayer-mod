@@ -47,8 +47,8 @@ namespace EtgMultiplayer
                 case Port.MsgBossAssemblyAck:
                     valid = length == Port.PacketSize;
                     return true;
-                case Port.MsgEnemyStatus:
-                    valid = Port.EnemyStatus(PacketInput.Slice(data, offset, length));
+                case EnemyStatusWire.Message:
+                    valid = EnemyStatusWire.Validate(PacketInput.Slice(data, offset, length));
                     return true;
                 case Port.MsgJammedAssign:
                     valid = JammedRules.IsAssignShapeSlice(PacketInput.Slice(data, offset, length), WireProtocol.Revision);

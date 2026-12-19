@@ -1,6 +1,33 @@
 #requires -Version 7.0
-param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline='68f9f7f9')
+param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline='68f9f7f9',[switch]$EnemyStatusWireOnly)
 $ErrorActionPreference='Stop'
+# Compile the wire independently, without building/loading a plugin index.
+function Test-EnemyStatusWire {
+    $net=Join-Path $PSScriptRoot '../../../../src/Networking'
+    $inputs=@(Join-Path $PSScriptRoot 'EnemyStatusWireTests.cs')
+    foreach ($unit in 'EnemyStatusWire','PacketSlice','Protocol','ReliableStream') {
+        $inputs+=Join-Path $net "EtgMultiplayer$unit.cs"
+    }
+    $dir=Join-Path ([IO.Path]::GetTempPath()) ('status-wire-'+[guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($dir)
+    $oldTemp,$oldTmp=$env:TEMP,$env:TMP
+    $exe=Join-Path $dir 'Status.exe'
+    try {
+        $env:TEMP=$env:TMP=$dir
+        & (Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319/csc.exe') /nologo /langversion:5 /optimize+ /target:exe "/out:$exe" @inputs
+        "EnemyStatusWire compile exit=$LASTEXITCODE"
+        if ($LASTEXITCODE) { throw "Wire compile failed ($LASTEXITCODE)" }
+        & $exe
+        "EnemyStatusWire run exit=$LASTEXITCODE"
+        if ($LASTEXITCODE) { throw "Wire checks failed ($LASTEXITCODE)" }
+    } finally {
+        $env:TEMP,$env:TMP=$oldTemp,$oldTmp
+        if ([IO.File]::Exists($exe)) { [IO.File]::Delete($exe) }
+        [IO.Directory]::Delete($dir)
+    }
+}
+Test-EnemyStatusWire
+if ($EnemyStatusWireOnly) {return}
 . (Join-Path $PSScriptRoot '../../../contracts/PacketDomainProjection.ps1')
 $old=New-PacketDomainIndex -Baseline $Baseline
 $cur=New-PacketDomainIndex
@@ -14,9 +41,9 @@ $by=@{}
 foreach ($c in $cases) {
     $op=$c.Opcode
     $by[$op]=$c
-    # Get-PacketOuterCases binds the constant on both sides; 0x1B has a new source name.
-    if ($op -eq 0x1B) {
-        if ($legacy.Shape[$op].Opcode -ne $op -or $legacy.Whole[$op].Opcode -ne $op) { throw 'ShardBurst opcode drift' }
+    # Compare numeric ownership across the two independently bound indexes.
+    if ($op -in 0x1B,0x8B) {
+        if ($legacy.Shape[$op].Opcode -ne $op -or $legacy.Whole[$op].Opcode -ne $op) { throw ('wire opcode drift 0x{0:X2}' -f $op) }
     } elseif ($c.Name.Replace('Port.','') -cne $legacy.Shape[$op].Name) { throw ('B04 label drift 0x{0:X2}' -f $op) }
     $want=$legacy.Shape[$op].Section.Statements.ToString() -replace '\bcount\b','data[offset + 6]' -replace '\brevision\b','data[offset + 7]' -replace 'data\[header \+ 1\]','data[offset + 7]' -replace '\bpacket\b','PacketInput.Slice(data, offset, length)' -replace 'IsCompleteSimpleEnemyRemove','ValidEnemyRemove'
     $actual=$c.Section.Statements.ToString()
@@ -27,7 +54,7 @@ foreach ($c in $cases) {
     # Match the same private host operations through the actor port, keeping arguments and branch order.
     $want = $want.Replace('ProtocolRevision','WireProtocol.Revision')
     if ($op -eq 0x13) { continue }
-    $want = $want.Replace('ValidEnemyStatusPacketSlice(','Port.EnemyStatus(')
+    $want = $want.Replace('ValidEnemyStatusPacketSlice(','EnemyStatusWire.Validate(')
     if ($op -eq 0x1B) {
         $want=$want.Replace('ValidateEnemyShardBurst(data, WireProtocol.Revision, offset, length)','EnemyShardFxWire.ValidateRange(data, offset, length, WireProtocol.Revision)')
     }
@@ -41,7 +68,7 @@ foreach ($c in $cases) {
 function Member($i,[string]$id) { (Get-TestMember -Index $i -Id $id).Source }
 $owner='EtgMultiplayer.EtgMultiplayerPlugin'
 $types='EtgMultiplayer.'
-$focus=0x11,0x13,0x14,0x1A,0x1B,0x70,0xA4,0xB6,0xB9,0xC2
+$focus=0x11,0x13,0x14,0x1A,0x1B,0x70,0x8B,0xA4,0xB6,0xB9,0xC2
 $actor=Get-TestMember -Index $cur -Id 'T:EtgMultiplayer.PacketActors'
 if ($cur.Compilation.GetTypeByMetadataName("$owner+PacketActors")) { throw 'Nested actor validator remains' }
 $aliases=$actor.Node.Parent.Usings.ToString()
@@ -84,9 +111,7 @@ $methods=foreach($sig in 'IsCompleteBossState(System.Int32,System.Int32,System.B
 $portType="$owner.ActorPacketAccess"
 # All private operations must still call their original implementation, with the original arguments.
 $bridge=Get-TestMember -Index $cur -Id "T:$portType"
-$expectedCalls=@{
-    EnemyStatus='ValidEnemyStatusPacketSlice(slice)'
-}
+$expectedCalls=@{}
 foreach($member in $bridge.Node.Members) {
     if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
         $field=$member.Declaration.Variables[0]
@@ -122,9 +147,14 @@ $(Member $cur 'T:EtgMultiplayer.PacketEntry')
 $projected
 $($shared -join [char]10)
 $(Member $cur 'T:EtgMultiplayer.EnemyShardFxWire')
+$(Member $cur 'T:EtgMultiplayer.EnemyStatusWire')
 public static class WireProtocol { $($wire -join ' ') }
 public partial class EtgMultiplayerPlugin {
 $($plugin -join ' ')
+$(Member $old "F:$owner.MsgEnemyStatus")
+$(Member $old "F:$owner.EnemyStatusRecordSize")
+$(Member $old "M:$owner.ValidEnemyStatusPacket(System.Byte[])")
+$(Member $old "M:$owner.ValidEnemyStatusPacketSlice(EtgMultiplayer.PacketSlice)")
 $(foreach ($n in 'MsgEnemyShardBurst','EnemyShardBurstHeaderSize','EnemyShardBurstRecordSize','EnemyShardBurstMaxRecords') { Member $old "F:$owner.$n" })
 $($methods -join [char]10)
 internal static class ActorPacketAccess { $($portMembers -join [char]10) }
@@ -132,6 +162,7 @@ static bool IsFinite(float n) { return !float.IsNaN(n) && !float.IsInfinity(n); 
 static bool OldWhole(byte[] data) { switch(data[4]) { $($wholeRows -join [char]10) default:throw new Exception(); } }
 static bool OldSlice(byte[] data,int offset,int length) {
     int header=offset+6, count=data[header]; byte revision=data[offset+7], opcode=data[offset+4];
+    PacketSlice packet=new PacketSlice(data,offset,length);
     bool valid; switch(opcode) { $($sliceRows -join [char]10) default:throw new Exception(); }
 }
 static int checks, accepted;
@@ -151,7 +182,7 @@ static void Compare(byte[] b) {
     Check(PacketActors.TryValidate(range,23,b.Length,op,PacketEntry.Shape,out valid) && valid==want,"Shape "+op);
 }
 public static void Main() {
-    foreach(byte op in new byte[] {0x11,0x13,0x14,0x1A,0x1B,0x70,0xA4,0xB6,0xB9,0xC2}) {
+    foreach(byte op in new byte[] {0x11,0x13,0x14,0x1A,0x1B,0x70,0x8B,0xA4,0xB6,0xB9,0xC2}) {
         for(int n=8;n<170;n++) { byte[] b=Make(n,op); for(int mode=0;mode<4;mode++){b[5]=(byte)mode;b[6]=(byte)mode; Compare(b);} }
     }
     foreach(byte count in new byte[]{0,1,2,41,42}) {
@@ -163,6 +194,15 @@ public static void Main() {
         foreach(int k in new int[]{0,5,6,7,shard.Length-2,shard.Length-1}){
             shard[k]^=1; Compare(shard); shard[k]^=1;
         }
+    }
+    foreach(byte count in new byte[]{0,1,59,60,61,68}) {
+        byte[] status=Make(8+17*count,0x8B);status[5]=239;status[6]=count;
+        Check(OldWhole(status)==(count<=60),"frozen EnemyStatus count "+count);
+        Compare(status);
+        if(count==0 || count>60) continue;
+        status[status.Length-1]=3;Compare(status);status[status.Length-1]=0;
+        for(int k=status.Length-5;k<status.Length-1;k++)status[k]=255;
+        status[status.Length-5]=254;Compare(status);
     }
     byte[] boss=Make(12+12*BossRecordSize,0x70); boss[6]=12;
     Check(boss.Length>WireProtocol.MaxInnerPayload && OldWhole(boss),"12-record naked BossState");
@@ -203,7 +243,7 @@ try {
     if($LASTEXITCODE){throw "Framework compile exit $LASTEXITCODE"}
     & $exe
     if($LASTEXITCODE){throw "Runtime differential exit $LASTEXITCODE"}
-    "B04 PASS 56 semantic owners and Slice/Shape routes; Framework C#5 runtime projection 10 opcodes ($Baseline)"
+    "B04 PASS 56 semantic owners and Slice/Shape routes; Framework C#5 runtime projection 11 opcodes ($Baseline)"
 } finally {
     $env:TEMP,$env:TMP=$previous
     foreach($path in $ps,$exe){if([IO.File]::Exists($path)){[IO.File]::Delete($path)}}
