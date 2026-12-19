@@ -1019,7 +1019,7 @@ namespace EtgMultiplayer
         {
             RunDifficultyRules rules;
             return RunDifficultyRules.TryParseConfigString(cfgHostDifficultyV1.Value, out rules)
-                ? rules : RunDifficultyRules.CreateNormal();
+                ? rules.NormalizedForLobby() : RunDifficultyRules.CreateNormal();
         }
 
         private void SaveLocalHostDifficultyPreference(RunDifficultyRules rules)
