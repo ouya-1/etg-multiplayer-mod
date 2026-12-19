@@ -1,6 +1,14 @@
 # 架构 V2 接手断点（2026-12-19，#3158）
 
-## 07:50 当前断点：#3158 仍 2/4，未合入
+## 15:01 接管 #3158，2/4，禁止合入或关闭
+
+- 只在 `C:\workbase\etg-wt-test-migration` 的 `refactor/unify-test-lab` 继续，接手 HEAD=origin 同名分支 `3e68fe048`，干净，无 `tests/`，产品 `34fe8d50f` 未变。主仓 `main=origin/main=547049867` 的交接页止于 08:25，**不要回退或从主仓重做**。仅离线，禁原生/部署/改网关或产品，不动 #3159，未用 WINDOW。`git fetch origin; git status -sb -uall; git log -4 --oneline; git worktree list` 先核实现场。
+- 反重力 `8230e47c-180d-422e-a000-770088dd7349` 最后结果与调度 `C:\workbase\etg-refactor-plan-v10\v2-3158\antigravity-governance\state.json` 相符。旧 230 项客户端 219 返回、11 超时/错误；100b、101a/b、102a/b 路由 499，不代表远端停写。保留 `C:\workbase\etg-wt-testgov-` 下 100b（表现三项和 K7）、97b（env、R32C、K5，W12-02 已集成）、101b（shot relay）、102b（接手干净）及其他历史树，先比对分支和基线，不套旧补丁。
+- 独立树 `C:\workbase\etg-wt-3158-verify-3e68fe048\etg-test-lab\runs\offline\verify-3e68fe048` 留存构建及 Harmony 日志、`core.json` 11/11、`full.json` 638 PASS/46 FAIL/77 BLOCKED，无超时/缺失、`gamedll.log` 10/1/4。R12B 仓内 TEMP 有干扰，旧失败保留。manifest 673，pending 14，restored-companions 13。O1 #3159、CorpsePresentation 与 Reset 可变状态暴露不改产品、不弱化判据。
+- 首批 103 以 `3e68fe048` 隔离。先看 `C:\workbase\etg-refactor-plan-v10\v2-3158\codex103\{tasks.json,results\*.status.json,results\*.md}` 和 Magpie 当天 routing；未见结果先核进程及树，不重复投单。`C:\workbase\etg-wt-testgov-103{a,b,c,d}` 独占 `etg-test-lab/offline/` 内 a Session replica_root_playback_recovery、t3_p2_w18_01；b Session session_authority_connection；c World r12_c_goop；d World r40_a_activeeffects。e/f 只读旧独立树，核十项准入和同名探针/伴随夹具。主会话独占共享工具、文档、清单、存档槽、R5/R7 及串行集成。接管首改仅文档。
+- 下一步在仓外独占 TEMP/TMP 检查 save slot 编译日志，修复 R5/R7 并复验；逐族消化旧树及返回。冻结后**另建** detached 树执行 `pwsh -NoProfile -NonInteractive -File ./build_and_run.ps1 -BuildOnly -BuildGameRoot $game`，Harmony、Stage1.6/6.16、`pwsh -NoProfile -NonInteractive -File etg-test-lab/run_offline.ps1 -Suite Core -JsonOut "core-$([guid]::NewGuid()).json"`、按实际路径 Affected、Full、`pwsh -NoProfile -NonInteractive -File etg-test-lab/support/game-dll/run_game_dll_contracts.ps1 -GameRoot $game`。`$game='C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon'`。旧失败/阻塞不可当新结论。
+
+## 07:50 历史快照（下述调度、候选和下一步均已失效）
 
 - 更新本页前 `main=origin/main=4d9ee9479`，迁移树 `refactor/unify-test-lab=origin/refactor/unify-test-lab=3f54a4a16`（已逐提交安全检查）。**当前可恢复点为 3f54a4a16**，无旧根、产品冻结。唯一未提交修改 `etg-test-lab/support/game-dll/Session/test_recovery_save_slot.ps1`：已改为递归查找真实源并找到 RoomAdmission 入口，但下一处缺 HostCheckpointCodecAndState 的 MaxCheckpointPlayerBytes，不能算通过。先核真实所有权再接续。
 - Batch13 已全部返回，任务与结果 `C:\workbase\etg-refactor-plan-v10\v2-3158\batch13\{tasks.json,<id>.txt}`。四棵 detached `C:\workbase\etg-wt-3158-<id>` 基线 191869e4d：13a 收包、13b 命中、13d Q7 的单脚本差异已审、集成并另修；**不要再覆盖集成版本**。13c 仅 `etg-test-lab/offline/Session/test_reconnect_{broadcast_streams,wait}.ps1` 的两份未提交中间成果未集成，仍失败于 DeathStreamReplication 和 SettlementScoreboard；保留该树。无在途 Dot。下一步恢复 Gitea 路径负控、切换现役文档、核实余下夹具和副本。
