@@ -295,6 +295,7 @@ public sealed class EtgMultiplayerPlugin {
     bool pickupOutcomeCapacityBlocked;
     int peerSeatsReleased;
     bool CoopSlotConnected(int slot){return slot==0||remotePlayers.ContainsKey(slot);}
+    void ReleasePersonalLootSlot(int slot) {}
     void ClearSlotVitalsEquipment(int slot){}
     void ReleaseSteamParticipant(Guid id){}
     void ReleaseGhostMinimapForSlot(int slot){}

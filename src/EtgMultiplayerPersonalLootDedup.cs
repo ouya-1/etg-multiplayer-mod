@@ -146,6 +146,14 @@ namespace EtgMultiplayer
             Array.Clear(recordedSlotEquipment, 0, recordedSlotEquipment.Length);
         }
 
+        // 只在席位释放时清理，断线重连仍沿用原来的去重记录和已掷出的奖励。
+        private void ReleasePersonalLootSlot(int slot)
+        {
+            personalSlotSeenPickups.Remove(slot);
+            foreach (Dictionary<int, int> rolled in personalRewardRolls.Values)
+                rolled.Remove(slot);
+        }
+
         private void RecordPersonalSlotEquipmentText(int slot, string equipText)
         {
             if (slot < 0 || slot > MaxPeers || string.IsNullOrEmpty(equipText)) return;
