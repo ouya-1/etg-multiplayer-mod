@@ -1,5 +1,5 @@
 param(
-    [string]$BaseRef = '2c5e744a99b3f9b83795ea4913c613b913c92c6f'
+    [string]$BaseRef = '2c5e744a99b3f9b83795ea4913c613b913c92c6f', [string]$Out = ''
 )
 
 function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
@@ -11,9 +11,40 @@ function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
 }
 
 $ErrorActionPreference = 'Stop'
+
+function Assert-RunParent {
+    if (-not [IO.Path]::IsPathFullyQualified($run) -or $run.StartsWith('\\') -or
+        [IO.Path]::GetDirectoryName($run) -ine $temp) { throw 'Expected a direct local TEMP child.' }
+    for ($a = Get-Item -LiteralPath $temp -Force; $null -ne $a; $a = $a.Parent) {
+        if ($a.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked TEMP ancestry.' }
+    }
+}
+function Get-RunSid([string]$path) {
+    (Get-Acl -LiteralPath $path).GetOwner([Security.Principal.SecurityIdentifier]).Value
+}
+function Get-OwnedEntries([string[]]$allowedNames) {
+    Assert-RunParent
+    $root = Get-Item -LiteralPath $run -Force
+    if (-not $root.PSIsContainer -or ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $root.FullName -ine $run -or $root.CreationTimeUtc -ne $created -or (Get-RunSid $run) -cne $owner) {
+        throw 'Scratch root identity changed.'
+    }
+    $items = @(Get-ChildItem -LiteralPath $run -Force)
+    foreach ($item in $items) {
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $item.Name -cnotin $allowedNames -or (Get-RunSid $item.FullName) -cne $owner) {
+            throw "Unexpected scratch entry: $($item.Name)"
+        }
+    }
+    $items
+}
+
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-$temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
-$out = Join-Path $temp ('etgm-boss-children-857-' + [Guid]::NewGuid().ToString('N'))
+$temp = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath())
+$keep = -not [string]::IsNullOrWhiteSpace($Out)
+if ($keep -and -not [IO.Path]::IsPathFullyQualified($Out)) { throw 'Absolute output required.' }
+$run = if ($keep) { [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Out)) } else { Join-Path $temp ('etgm-boss-children-857-' + [guid]::NewGuid().ToString('N')) }
+$out = $run
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $framework = Split-Path -Parent $csc
 $git = (Get-Command git -CommandType Application -TotalCount 1).Source
@@ -32,15 +63,14 @@ $result = [ordered]@{
     error = $null
 }
 
-# The output directory is fresh and owned by this invocation, outside build/ and local/.
-$ancestor = Get-Item -LiteralPath $temp
-while ($null -ne $ancestor) {
-    if (($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-        throw 'TEMP ancestry contains a reparse point.'
-    }
-    $ancestor = $ancestor.Parent
-}
-$null = New-Item -Path $out -ItemType Directory
+Assert-RunParent
+if (Test-Path -LiteralPath $run) { throw 'Output already exists.' }
+$null = New-Item -ItemType Directory -Path $run
+$created = (Get-Item -LiteralPath $run -Force).CreationTimeUtc
+$owner = Get-RunSid $run
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+if ($owner -cne $identity.Owner.Value -and $owner -cne $identity.User.Value) { throw 'Generated output does not belong to this process token.' }
+$allowed = [Collections.Generic.List[string]]::new()
 Write-Output "Boss children #857 output: $out"
 
 function Invoke-Child {
@@ -48,6 +78,7 @@ function Invoke-Child {
     $stdout = Join-Path $out ($Name + '.stdout.txt')
     if ($StdoutName) { $stdout = Join-Path $out $StdoutName }
     $stderr = Join-Path $out ($Name + '.stderr.txt')
+    $allowed.Add([IO.Path]::GetFileName($stdout)); $allowed.Add([IO.Path]::GetFileName($stderr))
     $quoted = @($Arguments | ForEach-Object { '"' + $_ + '"' })
     $process = Start-Process -FilePath $Executable -ArgumentList $quoted -WorkingDirectory $project `
         -RedirectStandardOutput $stdout -RedirectStandardError $stderr -NoNewWindow -PassThru
@@ -65,7 +96,7 @@ function Invoke-Child {
 }
 
 try {
-    $resolved = Invoke-Child 'base-ref' $git @('-C', $project, 'rev-parse', '--verify', ($BaseRef + '^{commit}'))
+    $resolved = Invoke-Child 'base-ref' $git @('--no-optional-locks', '--no-lazy-fetch', '--no-replace-objects', '-C', $project, 'rev-parse', '--verify', ($BaseRef + '^{commit}'))
     if ($resolved.ExitCode -ne 0) { throw 'Cannot resolve the requested base commit.' }
     $result.base = [IO.File]::ReadAllText($resolved.Stdout).Trim()
     $baseSources = @(
@@ -77,10 +108,10 @@ try {
         $path = Join-Path $out $source.Output
         $generated.Add($path)
         $export = Invoke-Child ('base-' + [IO.Path]::GetFileNameWithoutExtension($source.Output)) $git `
-            @('-C', $project, 'show', ($result.base + ':src/' + $source.Source)) $source.Output
+            @('--no-optional-locks', '--no-lazy-fetch', '--no-replace-objects', '-C', $project, 'show', '--no-ext-diff', '--no-textconv', ($result.base + ':src/' + $source.Source)) $source.Output
         if ($export.ExitCode -ne 0) { throw "Base source export failed: $($source.Source)" }
     }
-    $fixture = Join-Path $PSScriptRoot '../BossChildrenWireTests.cs'
+    $fixture = Join-Path $PSScriptRoot '../../support/BossChildrenWireTests.cs'
     $common = @('-nologo', '-noconfig', '-codepage:65001', '-langversion:5', '-target:exe',
         ('-reference:' + (Join-Path $framework 'System.dll')),
         ('-reference:' + (Join-Path $framework 'System.Core.dll')))
@@ -88,6 +119,7 @@ try {
     $candidateExe = Join-Path $out 'BossChildrenWireTests.exe'
     $generated.Add($baseExe)
     $generated.Add($candidateExe)
+    $allowed.Add([IO.Path]::GetFileName($baseExe)); $allowed.Add([IO.Path]::GetFileName($candidateExe))
     $baseCompile = Invoke-Child 'base-compile' $csc ($common + @(('-out:' + $baseExe),
         (Join-Path $out 'BaseBossChildrenWire.cs'), (Join-Path $out 'BaseProtocol.cs'),
         (Join-Path $out 'BaseReliableStream.cs'), $fixture))
@@ -117,6 +149,7 @@ catch {
     throw
 }
 finally {
+    $mayWriteResult = $false
     try {
         foreach ($owned in $processes) {
             $owned.Process.Refresh()
@@ -129,28 +162,21 @@ finally {
                 if (-not $owned.Process.WaitForExit(5000)) { throw 'Owned child did not exit; cleanup blocked.' }
             }
         }
-        $root = Get-Item -LiteralPath $out
-        if ($root.FullName -ne [IO.Path]::GetFullPath($out) `
-            -or -not $root.FullName.StartsWith($temp, [StringComparison]::OrdinalIgnoreCase) `
-            -or ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-            throw 'Generated output path check failed; cleanup blocked.'
-        }
-        $owner = (Get-Acl -LiteralPath $out).Owner
-        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-        if ($owner -ne $identity.Name -and $owner -ne $identity.User.Value) {
-            throw 'Generated output owner check failed; cleanup blocked.'
-        }
-        foreach ($path in $generated) {
-            if (Test-Path -LiteralPath $path) {
-                $file = Get-Item -LiteralPath $path
-                if ($file.DirectoryName -ne $root.FullName -or $file.PSIsContainer `
-                    -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                    throw 'Generated file path check failed; cleanup blocked.'
-                }
-                Remove-Item -LiteralPath $path -Confirm:$false
+
+        $items = @(Get-OwnedEntries $allowed.ToArray())
+        if ($keep) {
+            foreach ($item in $items) {
+                if ($item.FullName -cin $generated) { [IO.File]::Delete($item.FullName) }
             }
+            $resultPath = Join-Path $out 'result.json'
+            $mayWriteResult = $true
+            $result.cleanup = 'Removed owned source copies and executables; retained requested stdout/stderr and result.'
+        } else {
+            foreach ($item in $items) { [IO.File]::Delete($item.FullName) }
+            [IO.Directory]::Delete($run,$false)
+            $result.cleanup = 'Removed owned temporary output.'
+            Write-Output ($result | ConvertTo-Json -Depth 8 -Compress)
         }
-        $result.cleanup = 'Removed only generated base source copies and executables; retained stdout/stderr and result.json. Repository inputs and Git base remain available.'
     }
     catch {
         $result.cleanup = 'blocked: ' + $_.Exception.Message
@@ -158,7 +184,13 @@ finally {
         throw
     }
     finally {
-        $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
-        Write-Output "Boss children #857 result: $(Join-Path $out 'result.json')"
+        if ($mayWriteResult) {
+            $stream = [IO.File]::Open($resultPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+            try {
+                $bytes = [Text.Encoding]::UTF8.GetBytes(($result | ConvertTo-Json -Depth 8) + [Environment]::NewLine)
+                $stream.Write($bytes, 0, $bytes.Length)
+            } finally { $stream.Dispose() }
+            Write-Output "Boss children #857 result: $resultPath"
+        }
     }
 }

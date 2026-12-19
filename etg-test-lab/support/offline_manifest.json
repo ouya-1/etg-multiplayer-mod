@@ -5878,6 +5878,36 @@
         "compiler"
       ],
       "review": "Runs pose batch, packet allocation and clown-mask regression sub-checks in memory with strict zero-excess and zero-allocation checks."
+    },
+    {
+      "path": "offline/Gameplay/test_boss_native_presentation.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Exercises the boss presentation driver and scheduler with isolated synthetic waits, nine mutation controls, and owned default temp cleanup."
+    },
+    {
+      "path": "offline/Networking/test_boss_children_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks boss children wire serialization and pinned local baseline overlap negative control with --no-lazy-fetch and owned default temp cleanup."
+    },
+    {
+      "path": "offline/World/test_boss_gate_seal.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks boss gate seal top-level tick loop AST and five mutation controls with owned default temp cleanup."
     }
   ]
 }

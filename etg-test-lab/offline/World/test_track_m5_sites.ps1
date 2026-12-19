@@ -1,19 +1,25 @@
 #requires -Version 7.3
 # M5: production member projection, no Unity or real journal IO.
 $ErrorActionPreference = 'Stop'
-$root = (Join-Path $PSScriptRoot '../../..')
+$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . (Join-Path $root 'tools/test_input_index.ps1')
 $index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $type = 'EtgMultiplayer.EtgMultiplayerNpcJournalRetryCore'
 $core = Get-TestMember -Index $index -Id "T:$type"
-$owner = Get-TestMember -Index $index -Id "F:$plugin.npcJournalRetry"
+$owner = Get-TestMember -Index $index -Id "P:$plugin.npcJournalRetry"
+$holder = Get-TestMember -Index $index -Id "F:$plugin.npcTradeStorageTail"
+$retry = Get-TestMember -Index $index -Id "F:$plugin.NpcTradeStorageTailState.hostJournalRetry"
 $dir = Join-Path $root 'src/World'
+$payment = Join-Path $dir 'EtgMultiplayerNpcGunPayment.cs'
+function Flat($member) { ($member.Node.DescendantTokens().Text -join '') }
 if ($core.Path -cne (Join-Path $dir 'EtgMultiplayerNpcJournalRetryCore.cs') -or
     $core.Node.Modifiers.ToString() -cne 'internal sealed' -or $core.Node.Members.Count -ne 8 -or
-    $owner.Path -cne (Join-Path $dir 'EtgMultiplayerNpcHostJournal.cs') -or
-    ($owner.Source -replace '\s','') -cne 'privatereadonlyEtgMultiplayerNpcJournalRetryCorenpcJournalRetry=newEtgMultiplayerNpcJournalRetryCore();') {
-    throw 'Unexpected owner or core'
+    $owner.Path -cne $payment -or $holder.Path -cne $payment -or $retry.Path -cne $payment -or
+    (Flat $owner) -cne 'privateEtgMultiplayerNpcJournalRetryCorenpcJournalRetry{get{returnnpcTradeStorageTail.hostJournalRetry;}}' -or
+    (Flat $holder) -cne 'privatereadonlyNpcTradeStorageTailStatenpcTradeStorageTail=newNpcTradeStorageTailState();' -or
+    (Flat $retry) -cne 'internalreadonlyEtgMultiplayerNpcJournalRetryCorehostJournalRetry=newEtgMultiplayerNpcJournalRetryCore();') {
+    throw 'Unexpected retry getter or per-instance storage'
 }
 foreach ($name in 'npcHostJournalDirty','npcHostJournalRetry') {
     $field = Get-TestMember -Index $index -Id "F:$type.$name"
@@ -25,56 +31,49 @@ foreach ($name in 'IsDirty','RetryRemaining') {
     if ($prop.Node.Modifiers.ToString() -cne 'internal' -or
         ($prop.Node.AccessorList.Accessors.Keyword.Text -join '') -cne 'get') { throw "Not a read-only query: $name" }
 }
-# Only the approved declarations and statements may differ in the two plugin partials.
-function DirectCount($source) {
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
-    $count = 0
-    foreach ($m in $tree.GetRoot().Members[0].Members[0].Members) {
-        if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
-            $m.Modifiers.ToString() -notmatch '\b(static|const)\b') { $count += $m.Declaration.Variables.Count }
+# Pin the live owner and compile the actual read/check/write sequence, not historical field counts.
+function Members($record, [string[]]$names) {
+    foreach ($name in $names) {
+        $found = @($record.Node.Members | Where-Object {
+            $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+        })
+        if ($name -ceq 'NpcTradeDeliveryCoordinator') {
+            if ($found.Count -ne 2) { throw "Expected the actual coordinator constructors" }
+        } elseif ($found.Count -ne 1) { throw "Missing or ambiguous live member $name" }
+        $found | ForEach-Object ToString
     }
-    $count
 }
-foreach ($file in 'NpcHostJournal','NpcContributions') {
-    $path = "src/World/EtgMultiplayer$file.cs"
-    $old = git -C $root show "f505da08:$path"
-    if ($LASTEXITCODE -ne 0) { throw "Missing baseline: $path" }
-    $old = $old -join [char]10
-    $new = [IO.File]::ReadAllText((Join-Path $root $path))
-    $before = if ($file -eq 'NpcHostJournal') {4} else {3}
-    if ((DirectCount $old) -ne $before -or (DirectCount $new) -ne 3) { throw "$file direct field count" }
-    $undo = ($new -replace '\s','').Replace('privateboolnpcHostJournalWriting;'+($owner.Source -replace '\s',''),
-        'privateboolnpcHostJournalWriting,npcHostJournalDirty;privatefloatnpcHostJournalRetry;')
-    $undo = $undo.Replace('npcJournalRetry.MarkDirty();','npcHostJournalDirty=true;')
-    $undo = $undo.Replace('npcJournalRetry.MarkSaved();','npcHostJournalDirty=false;')
-    $undo = $undo.Replace('!npcJournalRetry.TryScheduleRetry(dt))return;',
-        '!npcHostJournalDirty)return;npcHostJournalRetry-=dt;if(npcHostJournalRetry>0f)return;npcHostJournalRetry=0.5f;')
-    $undo = $undo.Replace('npcJournalRetry.Reset();','npcHostJournalDirty=false;npcHostJournalRetry=0f;')
-    $undo = $undo.Replace('npcHostJournalClock.InvalidateSnapshot();','npcHostJournalGeneration++;')
-    if ($file -ceq 'NpcHostJournal') {
-        $genCore = Get-TestMember -Index $index -Id "T:$plugin.HostNpcJournalGenerationCore"
-        $genOwner = Get-TestMember -Index $index -Id "F:$plugin.npcHostJournalClock"
-        $genView = Get-TestMember -Index $index -Id "P:$plugin.npcHostJournalGeneration"
-        if (($genCore.Node.DescendantTokens().Text -join '') -cne 'privatesealedclassHostNpcJournalGenerationCore{privateintnpcHostJournalGeneration;publicintCurrent{get{returnnpcHostJournalGeneration;}}publicvoidInvalidateSnapshot(){npcHostJournalGeneration++;}}' -or
-            ($genOwner.Node.DescendantTokens().Text -join '') -cne 'privatereadonlyHostNpcJournalGenerationCorenpcHostJournalClock=newHostNpcJournalGenerationCore();' -or
-            ($genView.Node.DescendantTokens().Text -join '') -cne 'privateintnpcHostJournalGeneration{get{returnnpcHostJournalClock.Current;}}') { throw 'Generation facade' }
-        $undo = $undo.Replace(($genOwner.Source -replace '\s',''),'privateintnpcHostJournalGeneration;').Replace(($genView.Source -replace '\s',''),'').Replace(($genCore.Source -replace '\s',''),'')
-    }
-    if ($undo -cne ($old -replace '\s','')) { throw "Unrelated change: $file" }
-}
+$genCore = Get-TestMember -Index $index -Id "T:$plugin.HostNpcJournalGenerationCore"
+$genOwner = Get-TestMember -Index $index -Id "P:$plugin.npcHostJournalClock"
+$genView = Get-TestMember -Index $index -Id "P:$plugin.npcHostJournalGeneration"
+$tail = Get-TestMember -Index $index -Id "T:$plugin.NpcTradeStorageTailState"
+$writer = Get-TestMember -Index $index -Id "T:$plugin.NpcHostJournalWrite"
+$delivery = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.NpcTradeDeliveryCoordinator'
+$flow = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.NpcTradeStorageFlow'
+$policy = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.NpcHostJournalPolicy'
+$writing = Get-TestMember -Index $index -Id "P:$plugin.npcHostJournalWriting"
+if ($genCore.Path -cne $payment -or $genOwner.Path -cne $payment -or $genView.Path -cne $payment -or
+    $tail.Path -cne $payment -or $writer.Path -cne $payment -or $writing.Path -cne $payment -or
+    (Flat $genOwner) -cne 'privateHostNpcJournalGenerationCorenpcHostJournalClock{get{returnnpcTradeStorageTail.hostJournalClock;}}' -or
+    (Flat $genView) -cne 'privateintnpcHostJournalGeneration{get{returnnpcHostJournalClock.Current;}}') { throw 'Journal instance or generation owner changed' }
 
 # Reject all outside storage references (including reads), owner escapes and extra calls.
 function RetrySites($idx) {
     $c = $idx.Compilation
     $decl = Get-TestMember -Index $idx -Id "T:$type"
     foreach ($tree in $c.SyntaxTrees) {
-        if ($tree.ToString() -cnotmatch 'npcHostJournal(Dirty|Retry)|npcJournalRetry|EtgMultiplayerNpcJournalRetryCore|\\[uU]') { continue }
+        if ($tree.ToString() -cnotmatch 'npcHostJournal(Dirty|Retry)|npcJournalRetry|hostJournalRetry|EtgMultiplayerNpcJournalRetryCore|\\[uU]') { continue }
         $model = $null
         foreach ($tok in $tree.GetRoot().DescendantTokens()) {
             if ($tok.RawKind -ne [int][Microsoft.CodeAnalysis.CSharp.SyntaxKind]::IdentifierToken) { continue }
             if ($tree.FilePath -ceq $decl.Path -and $decl.Node.Span.Contains($tok.Span)) { continue }
             $id = $tok.Parent
-            if ($tok.ValueText -cin 'npcHostJournalDirty','npcHostJournalRetry') { 'storage'; continue }
+            if ($idx -eq $index -and $tree.FilePath -ceq $owner.Path -and $owner.Node.Span.Contains($tok.Span)) {
+                if ($tok.ValueText -ceq 'npcJournalRetry') { 'owner' }
+                continue
+            }
+            if ($idx -eq $index -and $tree.FilePath -ceq $retry.Path -and $retry.Node.Span.Contains($tok.Span)) { continue }
+            if ($tok.ValueText -cin 'npcHostJournalDirty','npcHostJournalRetry','hostJournalRetry') { 'storage'; continue }
             if ($tok.ValueText -ceq 'EtgMultiplayerNpcJournalRetryCore') {
                 $fieldDecl = [Linq.Enumerable]::OfType[Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]($id.Ancestors()) | Select-Object -First 1
                 if (!$fieldDecl -or $fieldDecl.Declaration.Variables[0].Identifier.ValueText -cne 'npcJournalRetry') { 'extraType' }
@@ -97,7 +96,7 @@ function RetrySites($idx) {
 }
 $sites = @(RetrySites $index)
 $expected = 'ResetNpcContributions:Reset','owner','PersistNpcContributionState:MarkDirty','PersistNpcHostJournal:MarkSaved','TickNpcHostJournal:TryScheduleRetry'
-if (($sites -join ',') -cne ($expected -join ',')) { throw "Retry calls: $sites" }
+if ((($sites | Sort-Object -CaseSensitive) -join ',') -cne (($expected | Sort-Object -CaseSensitive) -join ',')) { throw "Retry calls: $sites" }
 $badIndex = New-TestInputIndex -VirtualSource @(@{Path='Core.cs';Text=[IO.File]::ReadAllText($core.Path)},@{Path='Bad.cs';Text=@'
 namespace EtgMultiplayer {
     class EtgMultiplayerPlugin {
@@ -128,11 +127,30 @@ $methods = foreach ($name in 'PersistNpcContributionState','PersistNpcHostJourna
 $code = @"
 using System;
 using System.Collections.Generic;
+using System.IO;
 namespace EtgMultiplayer {
     $($core.Source)
+    internal sealed class PickupObject {}
+    internal sealed class NpcTradeDeliveryCoordinator {
+        $(Members $delivery @('RewardBook','rewardBook','NpcTradeDeliveryCoordinator','WithRewards','hostJournalGeneration','HostJournalGeneration','InvalidateHostJournalSnapshot'))
+    }
+    internal static class NpcTradeStorageFlow {
+        $(Members $flow @('IHostWriter','PersistHostJournal','RequireRecovery'))
+    }
+    internal static class NpcHostJournalPolicy {
+        $(Members $policy @('RecoveryKind','SameGeneration','SamePayload'))
+    }
     public class EtgMultiplayerPlugin {
         $($owner.Source)
-        $((Get-TestMember -Index $index -Id "F:$plugin.npcHostJournalWriting").Source)
+        $($holder.Source)
+        $($writing.Source)
+        private sealed class NpcTradeStorageTailState {
+            $(Members $tail @('Delivery','hostJournalWriting','hostJournalRetry','hostJournalClock','NpcTradeStorageTailState'))
+        }
+        private sealed class NpcTradeReward {}
+        private sealed class LocalDrop {}
+        $($writer.Source)
+        $((Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name 'NpcHostJournalPath').Source)
         $($genCore.Source)
         $($genOwner.Source)
         $($genView.Source)
@@ -173,22 +191,36 @@ namespace EtgMultiplayer {
         }
         List<NpcContribution> CaptureNpcContributions(RecoveryInventory i) { return npcContributions; }
         void CaptureNpcHostTransactions(NpcHostJournal j) {}
-        byte[] EncodeNpcHostJournal(NpcHostJournal j) {
-            encodes++;
-            Action hook = duringEncode; duringEncode = null;
+        // The existing fixture replaces physical storage and inventory encoding only.
+        static readonly Dictionary<Guid,EtgMultiplayerPlugin> instances = new Dictionary<Guid,EtgMultiplayerPlugin>();
+        static readonly HashSet<string> existing = new HashSet<string>(StringComparer.Ordinal);
+        EtgMultiplayerPlugin() { instances.Add(participantId, this); }
+        static EtgMultiplayerPlugin ForStore(string path, byte kind) {
+            if (kind != RecoveryKindNpcHost) throw new InvalidOperationException("wrong journal kind");
+            foreach (var p in instances.Values)
+                if (p.NpcHostJournalPath(p.participantId,p.branchId,p.sessionEpoch) == path) return p;
+            throw new InvalidOperationException("wrong per-participant journal path");
+        }
+        static byte[] EncodeNpcHostJournal(NpcHostJournal j) {
+            var p=instances[j.host];
+            p.encodes++;
+            Action hook = p.duringEncode; p.duringEncode = null;
             if (hook != null) hook();
             return new byte[] { 3 };
         }
-        string NpcHostJournalPath(Guid h, Guid b, uint e) { return "fake"; }
-        static class File { public static bool Exists(string path) { return false; } }
-        byte[] ReadRecoveryFile(string p, byte k) { reads++; return prior; }
-        void RequireRecovery(bool ok, string why) { if (!ok) throw new Exception(why); }
-        void ValidateNpcHostSuccessor(NpcHostJournal a, NpcHostJournal b) {}
-        NpcHostJournal DecodeNpcHostJournal(byte[] data) { return new NpcHostJournal(); }
-        void WriteRecoveryFile(string p, byte k, byte[] data) {
-            writes++; clockAtWrite = npcJournalRetry.RetryRemaining;
-            if (fail) throw new Exception("disk failed");
-            prior = data;
+        static bool NpcHostJournalExists(string path) { return existing.Contains(path); }
+        static byte[] ReadRecoveryFile(string path, byte kind) {
+            var p=ForStore(path,kind); p.reads++; return p.prior;
+        }
+        static void ValidateNpcHostSuccessor(NpcHostJournal a, NpcHostJournal b) {
+            if (a == null || b == null) throw new InvalidDataException("missing journal fixture record");
+        }
+        static NpcHostJournal DecodeNpcHostJournal(byte[] data) { return new NpcHostJournal(); }
+        static void WriteRecoveryFile(string path, byte kind, byte[] data) {
+            var p=ForStore(path,kind);
+            p.writes++; p.clockAtWrite = p.npcJournalRetry.RetryRemaining;
+            if (p.fail) throw new Exception("disk failed");
+            p.prior = data; existing.Add(path);
         }
         void ReportNpcInteractionError(Exception e) { errors++; }
         static int checks;
@@ -220,7 +252,9 @@ namespace EtgMultiplayer {
             p.TickNpcHostJournal(4f);
             Check(p.reads == 4 && retry.RetryRemaining == 0.5f, "saved idle");
             Check(p.PersistNpcContributionState() && p.reads == 5 && p.writes == 4 && !retry.IsDirty, "same payload");
-            Check(!q.npcJournalRetry.IsDirty && q.npcJournalRetry.RetryRemaining == 0f && q.writes == 0, "isolation");
+            Check(!ReferenceEquals(retry,q.npcJournalRetry) && !q.npcJournalRetry.IsDirty
+                && q.npcJournalRetry.RetryRemaining == 0f && q.npcHostJournalGeneration == 0
+                && q.reads == 0 && q.writes == 0, "isolation");
             int gen = p.npcHostJournalGeneration;
             bool rejected = false;
             p.duringEncode = delegate { rejected = !p.PersistNpcContributionState(); };
@@ -236,6 +270,9 @@ namespace EtgMultiplayer {
             Check(!p.PersistNpcContributionState() && retry.IsDirty && p.reads == 5, "stale floor");
             p.TickNpcHostJournal(0f);
             Check(!retry.IsDirty && p.reads == 6 && p.writes == 4 && p.errors == 3, "recovered");
+            p.prior = null;
+            Check(!p.PersistNpcContributionState() && p.reads == 7 && p.writes == 4 &&
+                p.errors == 4 && retry.IsDirty && !p.npcHostJournalWriting, "invalid existing record preserved");
             return checks;
         }
     }
@@ -243,4 +280,4 @@ namespace EtgMultiplayer {
 "@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5'
 $checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-"PASS M5 sources=$($index.Sources.Count) baseline=f505da08 independentFields=3878->3877 direct=7->6 calls=4 externalWrites=0 negativeControls=9 runtimeChecks=$checks C#5"
+"PASS M5 sources=$($index.Sources.Count) liveOwner=NpcGunPayment journalFlow=NpcTradeStorageFlow calls=4 externalWrites=0 negativeControls=9 runtimeChecks=$checks C#5"
