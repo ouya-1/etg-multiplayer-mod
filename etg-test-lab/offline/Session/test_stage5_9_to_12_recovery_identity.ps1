@@ -14,7 +14,7 @@ function CoreSlice($part, $type, $spec) {
     $path = Resolve-EtgmSrc "EtgMultiplayer$part.cs"
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path)).GetRoot()
     $decl = @($root.DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type })
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type })
     if ($decl.Count -ne 1) { throw "Expected exactly one $part.$type" }
     if (!$spec) { return $decl[0].ToString() }
     $wanted = $spec.Split(' ')
@@ -29,7 +29,8 @@ function CoreSlice($part, $type, $spec) {
 }
 $coreSlices = @(
     CoreSlice RecoveryCompletion ClientRecoveryCompletionGateCore
-    CoreSlice RecoveryCommit ClientJournalRestoreGuardCore
+    CoreSlice Income WalletApplication
+    CoreSlice Income PersistState
     CoreSlice TeleporterEye TeleporterPositionTicket
     CoreSlice TeleporterEye DeferredTeleporterJournalPositionCore 'pendingTeleporterJournalPosition Snapshot Cancel DeferCompleted'
     CoreSlice PickupGrantAndIdentityCore PickupGrantAndIdentityCore 'nextDropId NextDropId RestoreDropId'
@@ -42,14 +43,14 @@ $coreSlices = @(
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $index = New-TestInputIndex -VirtualSource @(
     @{ Path = 'Signatures.cs'; Text = 'namespace EtgMultiplayer { public struct PeerHandle {} public partial class EtgMultiplayerPlugin { private class HostCheckpoint {} private class ClientRecoveryHandshake {} private class PlayerVitals {} } }' }
-    foreach ($part in 'Identity','RecoveryCompletion','RecoveryCommit','HostContinuation') {
+    foreach ($part in 'RecoveryCompletion','ModSessionFloorBridge','SessionAuthorityAccess','HostContinuation') {
         $path = Resolve-EtgmSrc "EtgMultiplayer$part.cs"
         @{ Path = $path; Text = [IO.File]::ReadAllText($path) }
     }
 )
 function Product($name) { Get-TestMember -Index $index -TypeName $owner -Kind Method -Name $name }
 $names = 'RecoveryIdentityMatches NextHostContinuationEpoch PersistHostContinuationEpoch OwnsClientRecoveryAcknowledgement ClientRecoveryPublicationCurrent ReleaseCompletedClientRecoveryProtection CompleteClientRecoveryHandshake' -split ' '
-$names += 'RestoreClientJournalTransaction InstallClientJournalNative PublishClientJournalInstallation RequireRecoveryManagedInputs RequireClientJournalRestore ClientJournalRestoreCurrent CleanupClientRecoveryStage' -split ' '
+$names += 'RestoreClientJournalTransaction' -split ' '
 $slice = New-TestProjection -Index $index -MemberIds @(
     "F:$owner.clientRecoveryGate"
     "P:$owner.clientRecoveryRequired"
@@ -65,16 +66,18 @@ function InOrder([string]$text,[string[]]$phrases) {
         if ($at -lt 0) { throw "Missing/out-of-order product handoff: $phrase" }
     }
 }
-InOrder (Product 'RestoreClientJournalTransaction').Source @('clientJournalRestores.Add(player, restore)','InstallClientJournalNative(restore, appliedInventory)','PublishClientJournalInstallation(restore)')
-InOrder (Product 'PublishClientJournalInstallation').Source @(
-    'RequireRecoveryManagedInputs(restore)','RestoreNpcGunslingTasks(restore)','RequireRecoveryManagedInputs(restore)',
-    'RestoreNpcWinchesterGames(restore)','RequireRecoveryManagedInputs(restore)','InstallNpcContributionRecords(',
-    'pendingDrops.Clear()','InstallRecoveryWallet(','currencyState.InstallIncome()','currencyState.incomeBaselinePersistence.AdoptWalletBaseline(restore.wallet)',
-    'currencyState.SetWalletRestored(true)','currencyState.incomeBaselinePersistence.AdoptAuthoritativeBranch(restore.snapshot.incomeBranch)','localVitalsCheckpoint.InstallCheckpointSnapshot(restore.vitals)','restore.completed = true','LogBoth(')
+$commitUnit = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerRecoveryCommit.cs'))).GetRoot()
+$commit = ($commitUnit.Members[0].Members.ToFullString() -join [Environment]::NewLine).Replace('internal abstract class RecoveryCommitReceipt','private abstract class RecoveryCommitReceipt').Replace('internal interface IRecoveryCommitHost','private interface IRecoveryCommitHost').Replace('internal sealed class RecoveryCommitCoordinator','private sealed class RecoveryCommitCoordinator')
+$identityBody = CoreSlice Identity ParticipantIdentityFlow 'RecoveryIdentityMatches'
+$wireView = CoreSlice RecoveryJournal IWire
+$identityPort = (CoreSlice SessionAuthorityAccess ParticipantIdentityPort 'owner ParticipantIdentityPort sessionStarted hosting IsClient mySlot wireSessionId runId participantId sessionEpoch localOriginBinding').Replace('sealed class ParticipantIdentityPort','struct ParticipantIdentityPort')
+$port = CoreSlice ModSessionFloorBridge RecoveryCommitPort 'CaptureOwner CaptureEscrows OwnerCurrent Identified InstallCurrent CheckManagedInputs CheckInventoryPreparation InventoryPrepared RestoreGunslingIfPresent RestoreWinchesterIfPresent RestoreGunSoul InstallRecords InstallProgress RestoreCredit NotifyInstalled'
+$portBody = $port.Substring($port.IndexOf('{') + 1)
+$portBody = $portBody.Substring(0,$portBody.LastIndexOf('}'))
 InOrder (Product 'BeginHostContinuation').Source @('ValidateHostCheckpointAssets(checkpoint)','checkpoint.DifficultyRules.Equals','PersistHostContinuationEpoch(checkpoint, epoch)','ClearPeerState()','ApplyContinuationRunDifficulty(')
 $apply = (Product 'ApplyClientRecoveryCompletion').Source
 if ($apply -match 'ClearInputOverride|CurrentInputState\s*=|PreventAllDamage\s*=') { throw 'Staged recovery released native protection early.' }
-Write-Host 'PASS journal install/proof and continuation validation/persistence/apply ordering'
+Write-Host 'PASS recovery protection and continuation validation/persistence/apply ordering'
 $readiness = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerRecoveryReadiness.cs'))
 $readiness = $readiness.Substring($readiness.IndexOf('namespace EtgMultiplayer',[StringComparison]::Ordinal))
 $fixture = @'
@@ -96,10 +99,14 @@ namespace EtgMultiplayer {
 /* READINESS */
 public sealed class Stage5912 {
 /* PRODUCT */
+/* COMMIT */
+/* IDENTITY */
+    static class ClientJournalCodecPolicy { /* WIRE */ }
     enum PlayerInputState { AllInput }
     class Health { public bool PreventAllDamage=true; }
     class PlayerController {
         public int DeathsThisRun=1;
+        public object inventory=new object(), carriedConsumables=new object();
         public List<PickupObject> additionalItems=new List<PickupObject>();
         public Vector2 position;
         public PlayerController transform {get{return this;}}
@@ -114,6 +121,7 @@ public sealed class Stage5912 {
     class GameManager {
         public static GameManager Instance = new GameManager();
         public static bool HasInstance { get { return Instance != null; } }
+        public bool IsFoyer, IsLoadingLevel;
         public Dungeonator.DungeonData data=new Dungeonator.DungeonData();
         public GameManager Dungeon {get{return this;}}
         public PlayerController PrimaryPlayer = new PlayerController();
@@ -199,7 +207,8 @@ public sealed class Stage5912 {
         if(message.StartsWith("Client recovery inventory and operation journal restored")) installLogs++;
     }
     // Run the product transaction, publication gates and cleanup; substitute native objects and callbacks.
-    class Peer {} class NpcContribution {} class PreparedNpcTradeRestore {} class RecoveryEscrowSnapshot {}
+    class Peer { public PeerHandle handle; public byte assignedSlot; public uint originBinding, connectionGeneration; public Guid participantId; }
+    class NpcContribution {} class PreparedNpcTradeRestore {} class RecoveryEscrowSnapshot {}
     struct Vector2 {public float x,y;}
     class Mathf {public static int FloorToInt(float x){return (int)x;}}
     class Dungeonator {
@@ -213,36 +222,103 @@ public sealed class Stage5912 {
     class PickupObject {}
     class GameObject {
         public bool destroyed;
-        public T GetComponent<T>() where T:class {return null;}
+        public PickupObject pickup = new PickupObject();
+        public T GetComponent<T>() where T:class {return pickup as T;}
     }
     class UnityEngine {public class Object {public static void Destroy(GameObject obj){obj.destroyed=true;}}}
     class PendingDrop {public GameObject root;}
     class PlayerVitals {public int deaths;}
-    class WalletApplication {public Guid PendingBaselineId; public int balance;}
+    class SaveManager {public enum SaveSlot { One }}
     class GunSoul {public uint personalSequence=8;}
     class Shop {public object personal;}
     class RecoveryInventory {public byte flags;}
-    class ClientRecoveryJournal {
-        public Guid identity, host, damageWire, incomeBranch=Guid.NewGuid();
-        public byte slot, damageGeneration=1;
-        public uint epoch, hitSequence=55, activeItemUseOrdinal=39, damageSequence=12;
-        public float damageApplied=20;
-        public int floor, nextDrop=43;
-        public Vector2 position; public Shop shop; public RecoveryInventory inventory=new RecoveryInventory(); public object crest;
+    class ClientRecoveryJournal : ClientJournalCodecPolicy.IWire {
+        public Guid identity {get;set;} public Guid host {get;set;} public Guid damageWire {get;set;}
+        public Guid incomeBranch {get;set;} public byte slot {get;set;} public byte damageGeneration {get;set;}
+        public SaveManager.SaveSlot nativeSaveSlot {get;set;} public bool ended {get;set;} public string address {get;set;}
+        public uint epoch {get;set;} public uint hitSequence {get;set;} public uint activeItemUseOrdinal {get;set;} public uint damageSequence {get;set;}
+        public float damageApplied {get;set;} public int floor {get;set;} public int nextDrop {get;set;}
+        public ulong incomeCommit {get;set;} public long incomeCumulative {get;set;} public Vector2 position {get;set;}
+        public Shop shop; public RecoveryInventory inventory=new RecoveryInventory(); public object crest;
         public GunSoul gunSoul=new GunSoul(); public uint? gunSoulWorldSequence=30;
         public PlayerVitals vitals=new PlayerVitals{deaths=4};
         public List<int> grants=new List<int>{20}, drops=new List<int>{42};
         public List<int> gunslingTasks=new List<int>{1}, npcWinchesterGames=new List<int>{2};
+        public ClientRecoveryJournal() { incomeBranch=Guid.NewGuid(); incomeCommit=4; incomeCumulative=90; damageGeneration=1;
+            hitSequence=55; activeItemUseOrdinal=39; damageSequence=12; damageApplied=20; nextDrop=43; }
+        public ClientRecoveryJournal Freeze() { return (ClientRecoveryJournal)MemberwiseClone(); }
     }
-    const int ClientJournalRestoreCapacity=8;
-    Dictionary<PlayerController,ClientJournalRestore> clientJournalRestores=new Dictionary<PlayerController,ClientJournalRestore>();
-    readonly ClientJournalRestoreGuardCore clientJournalRestoreGuard=new ClientJournalRestoreGuardCore();
-    bool clientJournalRestoreActive {get{return clientJournalRestoreGuard.Active;}}
+    readonly RecoveryCommitCoordinator<ClientRecoveryJournal,ClientJournalRestore,RecoveryCommitPort> clientJournalRestores
+        = new RecoveryCommitCoordinator<ClientRecoveryJournal,ClientJournalRestore,RecoveryCommitPort>();
+    bool clientJournalRestoreActive {get{return clientJournalRestores.Guard.Active;}}
+    class FloorDescriptor {public int generation=8; public uint epoch=10;}
+    readonly FloorDescriptor currentFloorDescriptor=new FloorDescriptor();
+    object clientLoadingFloor;
+    int lastFollowedFloor=8;
+    bool clientHostResumeRequired;
+    readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
+    readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
+    bool RemoteIdentityAdmitted(int slot,uint binding,Peer p){return slot==0 && binding==p.originBinding && p.participantId==host;}
+    void WaitForIncomeRecoveryWrite(){}
+    // In-memory codec seam; the real coordinator checks the returned bytes.
+    ClientRecoveryJournal frozenJournal;
+    static byte[] EncodeClientJournal(ClientRecoveryJournal j) {
+        Instance.frozenJournal=j.Freeze();
+        return BitConverter.GetBytes(j.hitSequence);
+    }
+    static ClientRecoveryJournal DecodeClientJournal(byte[] encoded){return Instance.frozenJournal;}
+    static RecoveryEscrowSnapshot CaptureRecoveryEscrow(PendingDrop drop){return new RecoveryEscrowSnapshot();}
+    struct RecoveryCommitPort : IRecoveryCommitHost<ClientRecoveryJournal,ClientJournalRestore> {
+        readonly Stage5912 plugin;
+        public RecoveryCommitPort(Stage5912 plugin){this.plugin=plugin;}
+        public int Floor {get{return plugin.myFloor;}}
+        public int FollowedFloor {get{return plugin.lastFollowedFloor;}}
+        public uint Epoch {get{return plugin.sessionEpoch;}}
+        public uint Binding {get{return plugin.localOriginBinding;}}
+        public PeerHandle Connection {get{return plugin.manualPeer;}}
+        public ClientRecoveryJournal Pending {get{return plugin.pendingClientJournal;}}
+        public object Loading {get{return plugin.clientLoadingFloor;}}
+        public FloorDescriptor Descriptor {get{return plugin.currentFloorDescriptor;}}
+        public bool FloorReady(){return true;}
+        public bool MatchesSession(ClientRecoveryJournal j){return j.identity==plugin.participantId &&
+            j.host==plugin.host && j.slot==plugin.mySlot && j.epoch==plugin.sessionEpoch;}
+        public bool CanRebind(PlayerController player){return false;}
+        public bool ReplacementPeers(ClientJournalRestore r,out Peer transport,out Peer identity){throw new Exception("unexpected rebind");}
+        public void RestartHandshake(){throw new Exception("unexpected restart");}
+        public bool IncomeInstalled {get{return plugin.incomeBaselineInstalled;}}
+        public byte[] Encode(ClientRecoveryJournal journal){return EncodeClientJournal(journal);}
+        static PlayerVitals CopyVitals(PlayerVitals v){return new PlayerVitals{deaths=v.deaths};}
+        static bool VitalsSame(PlayerVitals a,PlayerVitals b){return a.deaths==b.deaths;}
+        static bool RecoveryEscrowSame(PendingDrop d,RecoveryEscrowSnapshot s){return !d.root.destroyed;}
+        /* PORT */
+        public void PrepareNpcRecords(ClientJournalRestore r,ClientRecoveryJournal j){}
+        public void ReconcileWallet(WalletApplication wallet){}
+        public void PrepareEscrows(ClientJournalRestore r,ClientRecoveryJournal j){
+            r.vitals=j.vitals; foreach(var pair in r.oldDrops) r.drops.Add(pair.Key,pair.Value);
+        }
+        public void CancelPosition(){plugin.deferredTeleporterPosition.Cancel();}
+        public void ApplyInventory(PlayerController p,ClientJournalRestore r){plugin.nativeInstalls++;}
+        public void RestoreCrest(PlayerController p,ClientJournalRestore r){}
+        public void RestoreShopPersonal(PlayerController p,ClientJournalRestore r){}
+        public void StageDrops(ClientJournalRestore r){
+            var root=new GameObject(); r.player.additionalItems.Add(root.pickup); r.created.Add(root); r.drops.Add(42,new PendingDrop{root=root});
+            r.stagedEscrows.Add(42,new RecoveryEscrowSnapshot());
+        }
+        public void RestoreAppearance(PlayerController p,ClientJournalRestore r){}
+        public void RestoreShop(ClientJournalRestore r){}
+        public void RestoreFloorNpcs(ClientJournalRestore r){}
+        public void RetainCrest(PlayerController p){}
+        public void CleanupWinchester(ClientJournalRestore r){}
+        public void CleanupGunsling(ClientJournalRestore r){}
+        public void CancelShop(ClientJournalRestore r){}
+        public void Log(string message){plugin.LogBoth(message);}
+    }
     bool clientRecoveryInventoryPrepared;
     Stage5912 currencyState { get { return this; } }
     Stage5912 activeEffectsState { get { return this; } }
     /* GATE */
     object clientInventoryPreparation;
+    void RequireClientInventoryPreparation(ClientRecoveryJournal j,PlayerController p){throw new Exception("unexpected prepared inventory");}
     readonly DeferredTeleporterJournalPositionCore deferredTeleporterPosition=new DeferredTeleporterJournalPositionCore();
     readonly IncomeBaselinePersistenceCore incomeBaselinePersistence=new IncomeBaselinePersistenceCore();
     readonly PickupGrantAndIdentityCore pickupGrantAndIdentity=new PickupGrantAndIdentityCore();
@@ -264,52 +340,13 @@ public sealed class Stage5912 {
     Guid host=Guid.NewGuid();
     int npcHostJournalGeneration, npcTradeGeneration, installLogs, nativeInstalls, callbacks;
     uint ordinal, personalSequence;
-    WalletApplication wallet=new WalletApplication{balance=7};
+    WalletApplication wallet=new WalletApplication{InMemoryAppliedEarned=7};
     PlayerVitals localVitals {get{return localVitalsCheckpoint.Snapshot;}}
     HashSet<int> completedPickupGrants=new HashSet<int>{10};
     Dictionary<int,PendingDrop> pendingDrops=new Dictionary<int,PendingDrop>();
     Action onGunsling, onWinchester;
     Guid ParticipantForSlot(int slot){return host;}
     WalletApplication LocalWallet(){return wallet;}
-    bool RecoveryWalletSame(WalletApplication a,WalletApplication b){return a.balance==b.balance;}
-    bool RecoveryVitalsSame(PlayerVitals a,PlayerVitals b){return a.deaths==b.deaths;}
-    bool RecoveryEscrowSame(PendingDrop d,RecoveryEscrowSnapshot s){return !d.root.destroyed;}
-    void InstallRecoveryWallet(WalletApplication a,WalletApplication b){a.balance=b.balance;a.PendingBaselineId=b.PendingBaselineId;}
-    ClientJournalRestore CaptureClientJournalRestore(ClientRecoveryJournal j,PlayerController player){
-        return new ClientJournalRestore{journal=j,snapshot=j,player=player,wire=wireSessionId,run=runId,participant=participantId,
-            binding=localOriginBinding,slot=mySlot,epoch=sessionEpoch,floor=myFloor,wallet=wallet,
-            walletBefore=new WalletApplication{balance=wallet.balance},vitalsOwner=localVitals,
-            vitalsBefore=new PlayerVitals{deaths=localVitals.deaths},nextDrop=nextDropId,hitSequence=nextHitSequence};
-    }
-    void PrepareClientJournalCommit(ClientJournalRestore r){
-        r.oldGrants.UnionWith(completedPickupGrants); r.vitals=r.snapshot.vitals;
-        foreach(var drop in pendingDrops){r.oldDrops.Add(drop.Key,drop.Value);r.drops.Add(drop.Key,drop.Value);r.oldEscrows.Add(drop.Key,new RecoveryEscrowSnapshot());}
-        r.walletAfter=new WalletApplication{balance=90,PendingBaselineId=Guid.NewGuid()};
-    }
-    bool ClientJournalOwnerCurrent(ClientJournalRestore r){return r.player==GameManager.Instance.PrimaryPlayer;}
-    bool ClientJournalRestoreIdentified(ClientJournalRestore r){return ClientJournalOwnerCurrent(r)&&
-        RecoveryIdentityMatches(true,r.slot,r.wire,r.run,r.participant,r.epoch,r.binding);}
-    bool ClientJournalWorldCurrent(ClientJournalRestore r){return myFloor==r.floor;}
-    bool ClientJournalPayloadCurrent(ClientJournalRestore r){return true;}
-    bool TryRebindClientJournal(ClientRecoveryJournal j){throw new Exception("unexpected rebind");}
-    bool ClientJournalRestoreRenewable(ClientJournalRestore r,ClientRecoveryJournal j,PlayerController p){return false;}
-    void RenewClientJournalRestore(ClientJournalRestore r,ClientRecoveryJournal j,PlayerController p){throw new Exception();}
-    void RequireClientInventoryPreparation(ClientRecoveryJournal j,PlayerController p){throw new Exception();}
-    void ApplyRecoveryInventory(PlayerController p,object i,GunSoul g){nativeInstalls++;}
-    void RestoreCrestRecovery(object c,PlayerController p){}
-    void RestoreNpcShopPersonal(PlayerController p,object o){}
-    void StageClientRecoveryDrops(ClientJournalRestore r){
-        var root=new GameObject(); r.created.Add(root); r.drops.Add(42,new PendingDrop{root=root});
-        r.stagedEscrows.Add(42,new RecoveryEscrowSnapshot());
-    }
-    void RestoreGunSoulRecoveryAppearance(PlayerController p,GunSoul g){}
-    void RestoreNpcShopRecovery(ClientJournalRestore r){}
-    static System.Reflection.FieldInfo NpcGiverPicked, NpcGiverRoom;
-    static class NpcOxHeldItemRecovery {
-        internal static void Restore(PlayerController p, byte flags, List<GameObject> created,
-            System.Reflection.FieldInfo picked, System.Reflection.FieldInfo room) {}
-    }
-    void RestoreNpcJailRecovery(ClientJournalRestore r){} void RestoreNpcOxSources(ClientJournalRestore r){}
     void RestoreGunSoulPersonalSequence(uint n){personalSequence=n;}
     void QueueGunSoulRecoveryWorld(GunSoul g,int f,PlayerController p){}
     void InstallNpcContributionRecords(List<NpcContribution> c){npcHostJournalGeneration++;}
@@ -324,19 +361,24 @@ public sealed class Stage5912 {
         var player=GameManager.Instance.PrimaryPlayer;
         var oldVitals=localVitals;
         var existing=new PendingDrop{root=new GameObject()}; pendingDrops.Add(3,existing);
+        player.additionalItems.Add(existing.root.pickup);
         var j=new ClientRecoveryJournal{identity=participantId,host=host,slot=mySlot,epoch=sessionEpoch,floor=myFloor,damageWire=wireSessionId};
+        clientRecoveryGate.StageJournal(j);
+        peers[manualPeer]=remotePlayers[0]=new Peer {handle=manualPeer, participantId=host, originBinding=20, connectionGeneration=2};
         if(invalidateAt==1)onGunsling=delegate{localOriginBinding++;};
         // A grant recorded by the replacement binding is not this attempt's to roll back.
         if(invalidateAt==2)onWinchester=delegate{localOriginBinding++;completedPickupGrants.Add(11);};
         bool failed=false;
         try{RestoreClientJournalTransaction(j);}
-        catch(InvalidOperationException ex){if(ex.Message!="Client recovery changed during native restoration.")throw; failed=true;}
-        var r=clientJournalRestores[player];
+        catch(System.IO.InvalidDataException ex){if(ex.Message!="Client recovery changed during native restoration.")throw; failed=true;}
+        ClientJournalRestore r;
+        RequireRecovery(clientJournalRestores.TryGetValue(player,out r),"actual coordinator did not register the receipt");
         if(invalidateAt==0){
             RestoreClientJournalTransaction(j);
             Check("journal publishes staged drop, wallet and receipt once",!failed&&r.completed&&!r.failed&&nativeInstalls==1&&
                 callbacks==2&&installLogs==1&&pendingDrops[42]==r.drops[42]&&!pendingDrops[42].root.destroyed&&
-                wallet.balance==90&&localVitals==j.vitals&&incomeWalletRestored&&incomeBaselineInstalled&&!liveCoinsInstalled&&
+                player.additionalItems.Contains(existing.root.pickup)&&player.additionalItems.Contains(r.drops[42].root.pickup)&&
+                wallet.InMemoryAppliedEarned==90&&wallet.DurableAppliedEarned==90&&localVitals==j.vitals&&incomeWalletRestored&&incomeBaselineInstalled&&!liveCoinsInstalled&&
                 incomeBaselineId==wallet.PendingBaselineId&&incomeBranchAuthority==j.incomeBranch&&
                 nextDropId==j.nextDrop&&nextHitSequence==j.hitSequence&&
                 completedPickupGrants.SetEquals(j.grants)&&ordinal==39&&personalSequence==8&&gunSoulWorldOnlineStartSequence==30&&
@@ -344,12 +386,13 @@ public sealed class Stage5912 {
             return;
         }
         bool refused=false;
-        try{RestoreClientJournalTransaction(j);}catch(InvalidOperationException ex){refused=ex.Message=="This native recovery attempt cannot be replayed.";}
+        try{RestoreClientJournalTransaction(j);}catch(System.IO.InvalidDataException ex){refused=ex.Message=="This native recovery attempt cannot be replayed.";}
         int[] expectedGrants=invalidateAt==1?new int[]{10}:new int[]{10,11};
         Check((invalidateAt==1?"Gunsling":"Winchester")+" binding drift destroys only staged escrow; no pendingDrops or global leak",
             failed&&refused&&r.failed&&!r.completed&&!clientJournalRestoreActive&&callbacks==invalidateAt&&nativeInstalls==1&&
             r.drops[42].root.destroyed&&pendingDrops.Count==1&&pendingDrops[3]==existing&&!existing.root.destroyed&&
-            completedPickupGrants.SetEquals(expectedGrants)&&wallet.balance==7&&wallet.PendingBaselineId==Guid.Empty&&
+            player.additionalItems.Contains(existing.root.pickup)&&!player.additionalItems.Contains(r.drops[42].root.pickup)&&
+            completedPickupGrants.SetEquals(expectedGrants)&&wallet.InMemoryAppliedEarned==7&&wallet.PendingBaselineId==Guid.Empty&&
             !incomeWalletRestored&&!incomeBaselineInstalled&&!liveCoinsInstalled&&incomeBaselineId==Guid.Empty&&incomeBranchAuthority==Guid.Empty&&
             nextDropId==5&&nextHitSequence==6&&localVitals==oldVitals&&player.DeathsThisRun==1&&
             npcHostJournalGeneration==0&&npcTradeGeneration==0&&ordinal==0&&personalSequence==0&&gunSoulWorldOnlineStartSequence==0&&
@@ -433,5 +476,9 @@ public sealed class Stage5912 {
 $fixture = $fixture.Replace('class Domain :','class FixtureDomain :').Replace('new Domain {','new FixtureDomain {')
 $fixture = $fixture.Replace('/* GATE */', (& (Join-Path $PSScriptRoot '../Gameplay/test_v8_r2_income_baseline_gate.ps1') -ProjectionOnly))
 $gate = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerClientRecoveryGateCore.cs'))
-Add-Type -TypeDefinition ($fixture.Replace('/* RECOVERY GATE */',$gate).Replace('/* PRODUCT */',($coreSlices + [Environment]::NewLine + $slice.Code)).Replace('/* READINESS */',$readiness)) -CompilerOptions '/langversion:5','/nowarn:0649'
+$product = ($coreSlices + [Environment]::NewLine + $slice.Code).Replace('EtgMultiplayer.RecoveryCommit','RecoveryCommit').Replace('EtgMultiplayer.ParticipantIdentityFlow','ParticipantIdentityFlow')
+$fixture = $fixture.Replace('/* RECOVERY GATE */',$gate).Replace('/* PRODUCT */',$product).Replace('/* READINESS */',$readiness)
+$fixture = $fixture.Replace('/* COMMIT */',$commit).Replace('/* IDENTITY */',($identityBody+[Environment]::NewLine+$identityPort))
+$fixture = $fixture.Replace('/* WIRE */',$wireView).Replace('/* PORT */',$portBody.Replace('EtgMultiplayer.RecoveryCommit','RecoveryCommit'))
+Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649'
 [Stage5912]::Run()
