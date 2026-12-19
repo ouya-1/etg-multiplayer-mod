@@ -5955,6 +5955,16 @@
         "scratch"
       ],
       "review": "Checks black-hole presentation and canonical cheese visual projections, identity admission, detach and seven 8192-iteration zero-allocation warm paths."
+    },
+    {
+      "path": "offline/Networking/test_h2_transport_reconnect.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks H2 transport reconnect cleanup, admission transitions, HandleSessionHello catalog gate, and 12 negative controls (BUG-11/30/31/32; does not replace TrackH2)."
     }
   ]
 }
