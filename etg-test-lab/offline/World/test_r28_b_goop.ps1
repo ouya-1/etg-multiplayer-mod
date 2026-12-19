@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([switch]$BeforeR28B) # Optional negative control: old product should fail this same suite.
+param([switch]$BeforeR28B) # Run only the pinned historical control (expected exit 1).
 # Compile production request, replay, settlement and receive paths. The transport
 # consumes packets synchronously; the native force clear is a counted side effect.
 $ErrorActionPreference = 'Stop'
@@ -342,6 +342,7 @@ foreach ($name in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') {
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 $code = if ($BeforeR28B) {
     $env:GIT_NO_LAZY_FETCH='1'
+    $env:GIT_ALLOW_PROTOCOL='none'
     $lines = git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=NUL -C $root show '169d3f88486ceba3cd55c489b0b9ea13083e6bf9:src/EtgMultiplayerGoop.cs'
     if ($LASTEXITCODE) { throw 'Missing R28B baseline 169d3f88' }
     $lines -join [Environment]::NewLine
@@ -460,3 +461,28 @@ foreach ($field in $fields) {
 }
 $harness = $fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + ' } }'
 Invoke-H2Fixture R28B $harness $units
+if ($BeforeR28B) { return }
+
+# A compile error also exits 1. Only the historical fixture's stdout can prove
+# that Main completed and actually observed both replay failures.
+$start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
+$start.UseShellExecute = $false
+$start.RedirectStandardOutput = $true
+$start.RedirectStandardError = $true
+foreach ($arg in '-NoProfile','-NonInteractive','-File',$PSCommandPath,'-BeforeR28B') { $start.ArgumentList.Add($arg) }
+$child = [Diagnostics.Process]::Start($start)
+try {
+    $out = $child.StandardOutput.ReadToEndAsync()
+    $err = $child.StandardError.ReadToEnd()
+    $child.WaitForExit()
+    $status = $child.ExitCode
+    $lines = $out.GetAwaiter().GetResult() -split '\r?\n'
+} finally { $child.Dispose() }
+$summary = @($lines -cmatch '^R28B checks=[1-9]\d* failures=[1-9]\d* warm=8192 allocatedBytes=\d+ wire=255 compat=410 nativeUnityExecution=false network=false$')
+if ($status -ne 1 -or $summary.Count -ne 1 -or $lines -ccontains 'FAIL protocol' -or
+    $lines -cnotcontains 'FAIL wrong floor polluted work' -or $lines -cnotcontains 'FAIL active replay consumed lower cut') {
+    $lines
+    throw "Unexpected 169d3f88 control exit=$status or missing behavioral evidence. $err"
+}
+"EXPECTED 169d3f88 exit=$status $($summary[0])"
+'EXPECTED replay failures: wrong floor polluted work; active replay consumed lower cut'
