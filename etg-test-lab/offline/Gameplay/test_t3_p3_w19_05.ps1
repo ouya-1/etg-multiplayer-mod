@@ -28,10 +28,25 @@ $flow = Read-Source ($combat + 'WorldRecovery.cs')
 $flowNode = (Parse-Source $flow).GetRoot().Members[0].Members
 if ($flowNode.Count -ne 1 -or $flowNode[0].Identifier.ValueText -cne 'GunSoulWorldRecoveryFlow' -or
     $flowNode[0].Modifiers.ToString() -cne 'internal static') { throw 'Standalone flow expected' }
-$reset = (Parse-Source (Read-Source ($combat + 'ResetOwnershipCore.cs'))).GetRoot().Members[0].Members[0]
-$resetOwner = @($reset.Members | Where-Object { $_.Identifier.ValueText -ceq 'GunSoulResetOwnershipCore' })[0]
-$replay = (Method $resetOwner 'ReplayGunSoulWorldHistory').ToFullString()
-$begin = (Method $resetOwner 'BeginGunSoulWorldRecovery').ToFullString()
+# Compile the current service, its real plan/read view, and the host adapters used by replay.
+function Read-Members($type, [string[]]$names) {
+    foreach ($m in $type.Members) {
+        $ids = if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+            $m.Declaration.Variables | ForEach-Object { $_.Identifier.ValueText }
+        } else { $m.Identifier.ValueText }
+        if (@($ids | Where-Object { $_ -cin $names }).Count) { $m.ToFullString() }
+    }
+}
+$reset = (Parse-Source (Read-Source ($combat + 'ResetOwnershipCore.cs'))).GetRoot().Members[0]
+$service = $reset.Members | Where-Object { $_.Identifier.ValueText -ceq 'GunSoulResetOwnershipService' }
+$resetPlugin = (Parse-Source (Read-Source ($combat + 'Reset.cs'))).GetRoot().Members[0].Members[0]
+$hostType = $resetPlugin.Members | Where-Object { $_.Identifier.ValueText -ceq 'GunSoulResetHost' }
+$views = (Read-Members $reset @('GunSoulResetReadView','GunSoulResetFrameView')) -join "`n"
+$holder = (Read-Members $resetPlugin @('gunSoulResetOwnership','gunSoulSequence','gunSoulCompletedSequence','gunSoulReset')) -join "`n"
+$hostMembers = (Read-Members $hostType @('owner','GunSoulResetHost','World','ParticipantId','BeginWorldRecovery',
+    'MarkPlanApplied','RecordAppliedHistory','FinishReplay')) -join "`n"
+$serviceMembers = (Read-Members $service @('gunSoulSequence','gunSoulCompletedSequence','gunSoulRoutine','gunSoulReset',
+    'GunSoulResetPlan','Sequence','CompletedSequence','View','BeginGunSoulWorldRecovery','ReplayGunSoulWorldHistory')) -join "`n"
 $native = @'
 using System;
 using System.Collections;
@@ -125,11 +140,24 @@ public class Pixelator {
     public static Pixelator Instance=new Pixelator(); public void FadeToBlack(float duration,bool fade){}
 }
 namespace EtgMultiplayer {
+    using GunSoulResetHost = EtgMultiplayer.EtgMultiplayerPlugin.GunSoulResetHost;
+    /*RESET_VIEWS*/
+    internal sealed class GunSoulResetOwnershipService {
+        /*SERVICE_MEMBERS*/
+        // Scenario inputs and observations for operations outside this recovery suite.
+        internal void SeedSequence(uint sequence) { gunSoulSequence=sequence; }
+        internal void SeedPlan(GunSoulResetWire.Frame frame) {
+            gunSoulReset=frame==null ? null : new GunSoulResetPlan {frame=frame};
+        }
+        internal int handled;
+        internal void HandleGunSoulResetFrame(EtgMultiplayerPlugin p,GunSoulResetWire.Frame frame){handled++;}
+        private static void GunSoulResetRooms(GunSoulResetHost host, RoomHandler room){}
+    }
     public partial class EtgMultiplayerPlugin {
         private const uint Magic=0x4D475445; private const byte ProtocolRevision=255;
         internal sealed class Peer { public Guid admissionAttempt; public int drillRoomAcknowledgedCursor; }
         private bool IsClient=true, sessionStarted=true, clientRecoveryRequired,clientHostResumeRequired,localDowned;
-        private uint gunSoulSequence,drillRoomAppliedSequence,drillRoomSentSequence;
+        private uint drillRoomAppliedSequence,drillRoomSentSequence;
         private byte mySlot=1; private int manualPeer=21,myFloor=2;
         private Guid participantId=new Guid("00000000-0000-0000-0000-000000000001");
         private bool currentFloorDescriptor=true;
@@ -167,25 +195,15 @@ namespace EtgMultiplayer {
         private int starts,stops; private IEnumerator current;
         private void StartCoroutine(IEnumerator routine){ starts++; current=routine; if(!routine.MoveNext())throw new Exception("expected replay yield"); }
         private void StopCoroutine(IEnumerator routine){ if(!object.ReferenceEquals(current,routine))throw new Exception("stopped wrong routine"); stops++; current=null; }
-        private class GunSoulResetPlan { public GunSoulResetWire.Frame frame; public bool running,localDone; public readonly List<GunSoulResetWire.Step> steps=new List<GunSoulResetWire.Step>(); }
-        private readonly GunSoulResetOwnershipCore gunSoulResetOwnership=new GunSoulResetOwnershipCore();
-        private GunSoulResetPlan gunSoulReset {get{return gunSoulResetOwnership.Plan;}}
-        private uint gunSoulCompletedSequence {get{return gunSoulResetOwnership.Completed;}}
-        private class GunSoulResetOwnershipCore {
-            private uint gunSoulCompletedSequence; private GunSoulResetPlan gunSoulReset; private IEnumerator gunSoulRoutine;
-            public uint Completed {get{return gunSoulCompletedSequence;}}
-            public GunSoulResetPlan Plan {get{return gunSoulReset;}}
-            public void SetPlan(GunSoulResetPlan p){gunSoulReset=p;}
-            private static void GunSoulResetRooms(RoomHandler room){}
-            public int handled;
-            internal void HandleGunSoulResetFrame(EtgMultiplayerPlugin p,GunSoulResetWire.Frame frame){handled++;}
-            /*ACTUAL_BEGIN*/
-            /*ACTUAL_REPLAY*/
+        /*RESET_HOLDER*/
+        internal struct GunSoulResetHost {
+            /*HOST_MEMBERS*/
         }
     }
 }
 '@
-$native = $native.Replace('/*ACTUAL_BEGIN*/',$begin).Replace('/*ACTUAL_REPLAY*/',$replay)
+$native = $native.Replace('/*RESET_VIEWS*/',$views).Replace('/*SERVICE_MEMBERS*/',$serviceMembers).
+    Replace('/*RESET_HOLDER*/',$holder).Replace('/*HOST_MEMBERS*/',$hostMembers)
 $spec = @'
 using System;
 using System.Collections.Generic;
@@ -292,18 +310,18 @@ namespace EtgMultiplayer {
             Check(!p.gunSoulWorldRecovering && p.stops==1,"no stale pending replay or second stop");
         }
         private static void Receipts() {
-            var p=new EtgMultiplayerPlugin();p.IsClient=false;p.gunSoulSequence=100;p.drillRoomSentSequence=9;
+            var p=new EtgMultiplayerPlugin();p.IsClient=false;p.gunSoulResetOwnership.SeedSequence(100);p.drillRoomSentSequence=9;
             var peer=new Peer {admissionAttempt=A,drillRoomAcknowledgedCursor=8};
             var r=new GunSoulWorldReceipt{attempt=B};p.gunSoulWorldReceipts.Add(peer,r);
             Check(!p.GunSoulPeerWorldRecoveryReady(peer),"other admission attempt rejected");
             r.attempt=A;Check(!p.GunSoulPeerWorldRecoveryReady(peer),"below current topology");peer.drillRoomAcknowledgedCursor=9;
             Check(p.GunSoulPeerWorldRecoveryReady(peer),"current attempt eligible");p.CompleteGunSoulPeerWorldRecovery(peer);
             p.drillRoomSentSequence=15;Check(r.completed && r.sequence==100 && r.topologyCut==9 && p.GunSoulPeerWorldRecoveryReady(peer),"completed peer uses frozen cut");
-            p.gunSoulSequence++;Check(!p.GunSoulPeerWorldRecoveryReady(peer),"next sequence requires latest cut");
+            p.gunSoulResetOwnership.SeedSequence(p.gunSoulSequence+1);Check(!p.GunSoulPeerWorldRecoveryReady(peer),"next sequence requires latest cut");
             peer.drillRoomAcknowledgedCursor=15;
-            p.gunSoulResetOwnership.SetPlan(new GunSoulResetPlan {frame=new Frame{phase=2}});
+            p.gunSoulResetOwnership.SeedPlan(new Frame{phase=2});
             Check(!p.GunSoulPeerWorldRecoveryReady(peer),"active plan prevents receipt");
-            p.gunSoulResetOwnership.SetPlan(null);p.gunSoulWorldState.gunSoulWorldHistory.Add(new Frame());
+            p.gunSoulResetOwnership.SeedPlan(null);p.gunSoulWorldState.gunSoulWorldHistory.Add(new Frame());
             Check(!p.GunSoulPeerWorldRecoveryReady(peer),"new history needs new receipt");
             r.history=1;Check(!p.GunSoulPeerWorldRecoveryReady(new Peer{admissionAttempt=A,drillRoomAcknowledgedCursor=15}),"receipt key is peer identity");
         }
