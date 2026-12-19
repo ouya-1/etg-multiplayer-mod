@@ -47,7 +47,8 @@ if ((Member Floors 'private void BeginHostFloor(') -notmatch '(?s)ClearEnemies\(
     throw 'Check host floor reset projection'
 }
 . (Join-Path $PSScriptRoot '../Gameplay/test_wf6_enemy_hit_pool.ps1') -ProjectionOnly
-$hit = Get-B10CombatProjection (New-PacketDomainIndex) 0x20
+$packetIndex = New-PacketDomainIndex
+$hit = Get-B10CombatProjection $packetIndex 0x20
 $members = @(
     Member PlayerShotLease 'private Peer PlayerShotPeer('
     Member Blanks 'private Peer FindPeerBySlot('
@@ -79,6 +80,7 @@ $members = @(
     Member PacketInput 'internal static byte[] CopyOwned('
     '}'
     $hit.Hit
+    Get-HitBatchProjection $packetIndex
     Member FreezeHits 'private static bool FreezeHitPacketValid('
     Member Mod 'private static byte[] BuildPacket('
     Member Mod 'private static void WritePacketHeader('
@@ -312,7 +314,6 @@ __MEMBERS__
         bool a,PixelCollider p,bool b,byte flags,ref object state){throw new Exception();}
     readonly string[] hitSourceBySlot=new string[MaxPeers+1];
     static bool IsWorldPayload(byte t){return t==WireProtocol.MsgEnemyHitBatch||t==WireProtocol.MsgEnemyHitBatchAck;}
-    static bool IsCompletePacket(byte[] p){return BitConverter.ToUInt32(p,0)==Magic && IsCompleteLowEnemyHit(p,0,p.Length);}
     class FreezeHitAction {}
     string[] ReadDevolverTargets(byte[] p){return null;}
     FreezeHitAction[] ReadFreezeHitActions(byte[] p){return null;}
@@ -349,7 +350,7 @@ __MEMBERS__
         int at=e.InnerOffset,n=e.InnerLength;byte op=data[at+4];
         byte[] owned=null;
         if(op==MsgEnemyHit){if(!IsCompleteLowEnemyHit(data,at,n))return;}
-        else if(op==WireProtocol.MsgEnemyHitBatch){owned=PacketInput.CopyOwned(data,at,n);if(!ValidateEnemyHitBatchPacket(owned))return;}
+        else if(op==WireProtocol.MsgEnemyHitBatch){owned=PacketInput.CopyOwned(data,at,n);if(!CombatPacketRules.ValidateEnemyHitBatchPacket(owned))return;}
         else if(!B.ValidRange(data,at,n,ProtocolRevision))throw new Exception("unexpected shape");
         DispatchWorldEnvelope(data,source,e,owned,0);
     }

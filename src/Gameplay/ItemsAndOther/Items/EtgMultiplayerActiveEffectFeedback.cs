@@ -888,16 +888,13 @@ namespace EtgMultiplayer
             internal const byte EnemyHitFreeze = EtgMultiplayerPlugin.EnemyHitFreeze;
             internal const byte EnemyHitDevolver = EtgMultiplayerPlugin.EnemyHitDevolver;
             internal const byte EnemyHitNativePlayerSword = EtgMultiplayerPlugin.EnemyHitNativePlayerSword;
+            internal const int MaxPeers = EtgMultiplayerPlugin.MaxPeers;
+            internal const int MaxDamageCategory = (int)DamageCategory.Unstoppable;
             internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
             internal const int BlankDatagramSize = EtgMultiplayerPlugin.BlankDatagramSize;
             internal const int BlankCapabilityCountOffset = EtgMultiplayerPlugin.BlankCapabilityCountOffset;
             internal const int BlankCapabilityIdsOffset = EtgMultiplayerPlugin.BlankCapabilityIdsOffset;
             internal const uint Magic = EtgMultiplayerPlugin.Magic;
-
-            internal static bool HitBatch(byte[] data)
-            {
-                return ValidateEnemyHitBatchPacket(data);
-            }
 
             internal static bool HitBatchAck(byte[] data, int offset, int length)
             {
@@ -917,11 +914,6 @@ namespace EtgMultiplayer
             internal static bool PlayerMesh(PacketSlice packet)
             {
                 return IsCompletePlayerMeshSlice(packet);
-            }
-
-            internal static bool Finite(float value)
-            {
-                return IsFinite(value);
             }
 
             internal static bool FreezeHit(byte[] data, int offset, int length)

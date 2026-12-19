@@ -53,7 +53,7 @@ namespace EtgMultiplayer
                 // Shape must decline both: envelope preparation owns 0x39 and borrows 0x3A.
                 case WireProtocol.MsgEnemyHitBatch:
                     if (shape) break;
-                    valid = Port.HitBatch(PacketInput.Exact(data, offset, length));
+                    valid = ValidateEnemyHitBatchPacket(PacketInput.Exact(data, offset, length));
                     return true;
                 case WireProtocol.MsgEnemyHitBatchAck:
                     if (shape) break;
@@ -159,13 +159,46 @@ namespace EtgMultiplayer
                 {
                     if (BitConverter.ToUInt32(data, offset + field) != 0) return false;
                 }
-                else
-                {
-                    float value = BitConverter.ToSingle(data, offset + field);
-                    if (float.IsNaN(value) || float.IsInfinity(value)) return false;
-                }
+                else if (!IsFinite(BitConverter.ToSingle(data, offset + field))) return false;
             }
             return true;
+        }
+
+        private static bool IsFinite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
+        internal static bool ValidateEnemyHitBatchPacket(byte[] data)
+        {
+            if (data == null || data.Length < 8 || data.Length > WireProtocol.MaxInnerPayload
+                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic || data[4] != WireProtocol.MsgEnemyHitBatch
+                || data[6] == 0 || data[6] > 32 || data[7] != WireProtocol.Revision
+                || data[5] == 0 || data[5] > Port.MaxPeers) return false;
+            int cursor = 8;
+            for (int record = 0; record < data[6]; record++)
+            {
+                if (cursor >= data.Length) return false;
+                int length = data[cursor++];
+                if ((length != 32 && length != 36 && length != 52) || cursor + length > data.Length) return false;
+                PacketSlice hit = PacketInput.Slice(data, cursor, length);
+                if (hit[4] != Port.MsgEnemyHit || hit[5] != data[5] || hit.ReadUInt32(0) != WireProtocol.Magic
+                    || !IsCompleteEnemyHit(data, cursor, length)
+                    || hit[7] > Port.MaxDamageCategory || hit.ReadUInt32(12) == 0
+                    || !IsFinite(hit.ReadSingle(20)) || !IsFinite(hit.ReadSingle(24))) return false;
+                int flags = hit[6] & 0xFC;
+                bool force = (flags & Port.EnemyHitNativePlayerSword) != 0 || flags == Port.EnemyHitInstantSingle;
+                bool extended = flags == Port.EnemyHitDevolver || flags == Port.EnemyHitFreeze
+                    || flags == Port.EnemyHitWolf || flags == Port.EnemyHitNativePlayerExplosion;
+                if (force ? length != 36 || !IsFinite(hit.ReadSingle(32)) : !extended && length != 32) return false;
+                float damage = hit.ReadSingle(16);
+                if (!IsFinite(damage) || damage < 0f || damage > 1000000f
+                    || (damage == 0f && flags != Port.EnemyHitDevolver && flags != Port.EnemyHitFreeze
+                        && flags != Port.EnemyHitWolf && flags != Port.EnemyHitNativeBlueGuon && flags != Port.EnemyHitInstantSingle
+                        && !(flags == Port.EnemyHitNativePlayerExplosion && length == 52))) return false;
+                cursor += length;
+            }
+            return cursor == data.Length;
         }
 
         private static bool IsCompleteEnemyHit(byte[] data, int offset, int length)
@@ -175,7 +208,7 @@ namespace EtgMultiplayer
             switch (packet[6] & 0xFC)
             {
                 case Port.EnemyHitInstantSingle:
-                    return length == 36 && Port.Finite(packet.ReadSingle(32));
+                    return length == 36 && IsFinite(packet.ReadSingle(32));
                 case Port.EnemyHitBlackHoleNova:
                 case Port.EnemyHitNativeBlueGuon:
                     return length == 32;

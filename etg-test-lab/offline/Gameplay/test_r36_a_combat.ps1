@@ -112,6 +112,7 @@ public sealed class EtgMultiplayerPlugin {
     foreach ($name in 'DispatchClientWorldPacket','BorrowEnvelopeInnerBuffer','IsWorldSessionEnvelopeReady',
           'TryWrapWorldPacketInto','CurrentWorldFloor','WrapWorldPacket','WrapWithScope','SendWorldPacket') {Member $world $name}
     Part $c 'private const byte MsgEnemyHit =' 'private const byte MsgRunStats'
+    if (!$oldClient) { Get-HitBatchProjection $index }
     Part $h 'private readonly Dictionary<uint, PendingEnemyHit> pendingEnemyHits =' 'private readonly HashSet<PlayerController>'
     if($oldHost){Part $h 'private uint nextHitSequence;' '[ThreadStatic] private static NativeCombatOwner'}
     else{Part $h 'private readonly CombatReplicationProgressCore combatProgress' '[ThreadStatic] private static NativeCombatOwner'}

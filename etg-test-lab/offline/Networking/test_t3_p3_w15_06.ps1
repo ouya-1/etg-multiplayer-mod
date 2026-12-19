@@ -18,7 +18,12 @@ $oldCombat = $oldTree.GetRoot().Members[0].Members[0].Members[0]
 if ($oldCombat.Identifier.ValueText -cne 'PacketCombat') { throw 'Unexpected W15 baseline' }
 $oldRules = git --no-lazy-fetch -C $root show 'bab2465414daf27c99142ac1583d73d9fa8e1a92:src/Networking/EtgMultiplayerPacketValidation.cs'
 if ($LASTEXITCODE) { throw 'Missing W15 projectile predicate' }
-$oldIndex = New-TestInputIndex -VirtualSource @(@{ Path='before.cs'; Text=($oldRules -join [Environment]::NewLine) })
+$oldHits = git --no-lazy-fetch -C $root show 'bab2465414daf27c99142ac1583d73d9fa8e1a92:src/Gameplay/Combat/EtgMultiplayerCombat.cs'
+if ($LASTEXITCODE) { throw 'Missing W15 hit predicates' }
+$oldIndex = New-TestInputIndex -VirtualSource @(
+    @{ Path='before.cs'; Text=($oldRules -join [Environment]::NewLine) }
+    @{ Path='hits.cs'; Text=($oldHits -join [Environment]::NewLine) }
+)
 
 $domain = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CombatPacketRules'
 $method = Get-TestMember -Index $index -TypeName EtgMultiplayer.CombatPacketRules -Kind Method -Name TryValidate
@@ -78,7 +83,8 @@ foreach ($i in ($insertions | Sort-Object { $_.At } -Descending)) { $beamSource 
 
 $code = @(
     'using System; using System.Collections.Generic; using System.IO; using System.Text; using System.Runtime.InteropServices;'
-    $ns.ToString()
+    $batchRule = Get-TestMember -Index $index -TypeName EtgMultiplayer.CombatPacketRules -Kind Method -Name ValidateEnemyHitBatchPacket
+    $ns.ToString().Replace($batchRule.Source,(Observe $batchRule 'W15Visits.Batch=data;'))
     ('namespace EtgMultiplayer { ' + (Get-PacketRevisionOwner $index) + ' }')
     # Reuse the production dispatcher methods, including routing order and packet guards.
     # Only untested domains are replaced; never infer behavior for their owned opcodes.
@@ -129,17 +135,18 @@ $code = @(
     }
     $shotValues | Sort-Object Start -Unique | ForEach-Object Source
     '}'
-    (Get-TestMember -Index $oldIndex -TypeName $hostType -Kind Method -Name IsCompleteProjectileRemoveRange).Source
+    foreach ($name in 'IsCompleteProjectileRemoveRange','ValidateEnemyHitBatchPacket','ReadBatchHit','ValidHitHeader') {
+        (Get-TestMember -Index $oldIndex -TypeName $hostType -Kind Method -Name $name).Source
+    }
     (Get-TestMember -Index $index -Id "T:$hostType.CombatPacketAccess").Source
     # Never let the pre-move comparison type satisfy a broken production call to PacketCombat.
     $oldCombat.WithIdentifier([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::Identifier('W15PriorCombat')).ToString()
     foreach ($f in ($fields.Trim() -split '\s+')) { (Get-TestMember -Index $index -Id "F:$hostType.$f").Source }
     foreach ($m in 'IsFinite','FreezeHitPacketValid','IsCompletePlayerShotPacket',
-        'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice','ReadBatchHit','ValidHitHeader',
+        'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice',
         'IsCompletePacketCore','TryValidatePacketRange','TryValidatePacketShape') {
         (HostMethod $m).Source
     }
-    Observe (HostMethod ValidateEnemyHitBatchPacket) 'W15Visits.Batch=data;'
     Observe (HostMethod ValidateEnemyHitBatchAckRange) 'W15Visits.Ack=data; W15Visits.Offset=offset; W15Visits.Length=length;'
     $entry.Whole.Source
     $entry.Slice.Source

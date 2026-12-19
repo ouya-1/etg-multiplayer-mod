@@ -86,7 +86,7 @@ $members = @(
     foreach ($name in 'PunchoutHitAckPrefix','ObservePunchoutAck','BindPunchoutHandler','ConfirmPunchoutHit',
              'PunchoutAckSeen','PunchoutLog') { Extract $punch $name }
     Extract $callbacks ClientConfirmedHitCallbacksPrefix
-    foreach ($name in 'ValidHitHeader','ValidateEnemyHitBatchAckPacket','WriteCombatUInt32',
+    foreach ($name in 'ValidateEnemyHitBatchAckPacket','WriteCombatUInt32',
                       'ValidateEnemyHitBatchAckRange','ReadHitAckRecord','HandleEnemyHitBatchAck','RemoteHitSource') {
         Extract $combat $name
     }

@@ -76,13 +76,12 @@ $code=@(
     foreach($cn in 'PacketSize','MsgRoomSeal','MsgFloorReady'){(Member $worldPort $cn).ToString()}
     '}'
     Source EtgMultiplayerSessionAuthorityAccess.cs EtgMultiplayerPlugin ProtocolRevision
-    Source EtgMultiplayerCombat.cs EtgMultiplayerPlugin @('StatsRecordSize','StatsMaxRecordsPerPacket','StatsCardSize','StatsSharesSize','StatsMaxShares','StatsShareSize','StatsCardItemsSize','StatsMaxCardItems','StatsCardItemsTextBytes','StatsCardResourceBytes','IsFinite')
     Source EtgMultiplayerVitals.cs EtgMultiplayerPlugin @('VitalsRecordSize','VitalsEquipBytes')
     Source EtgMultiplayerSuperhot.cs EtgMultiplayerPlugin @('MsgSuperhotReport','MsgSuperhotState')
     'internal static class PlayerPacketAccess {'
     foreach($cn in 'MsgSuperhotReport','MsgSuperhotState','PacketSize'){(Member (Member $hostSrc PlayerPacketAccess) $cn).ToString()}
     '}'
-    Source EtgMultiplayerPacketCombat.cs CombatPacketRules IsCompleteProjectileRemoveRange
+    Source EtgMultiplayerPacketCombat.cs CombatPacketRules @('IsCompleteProjectileRemoveRange','IsFinite')
     foreach($name in 'IsCompletePacket','IsCompletePacketCore','TryValidatePacketRange','TryValidatePacketShape'){
         (Member $hostSrc $name).ToString()
     }

@@ -74,8 +74,7 @@ $members=@(
     Pieces (Owner ProjectileTrapBridge EtgMultiplayerPlugin) @('IsTrapOwner')
     (Pieces (Owner PlayerProjectileTargets EtgMultiplayerPlugin) @('IsChallengeTrap')).Replace('bool ProjectileSnapshotRouter.IRuntime.IsChallengeTrap','private bool IsChallengeTrap')
     Pieces (Owner ChallengeRoomEffects EtgMultiplayerPlugin) @('RoomChallengeProjectileKind')
-    Pieces (Owner PacketCombat CombatPacketRules) @('IsCompleteProjectileRemoveRange')
-    Pieces (Owner Combat EtgMultiplayerPlugin) @('IsFinite')
+    Pieces (Owner PacketCombat CombatPacketRules) @('IsCompleteProjectileRemoveRange','IsFinite')
     'private static class WireProtocol {'
     Pieces $wireProtocol @('Magic','Revision')
     '}'

@@ -111,23 +111,23 @@ GhostShotWire ChallengeFriendlyFireWire
     $fields = @'
 Magic PacketSize MaxPeers ProtocolRevision MsgPlayerState MsgWorldEnvelope
 EnemyHitInstantSingle EnemyHitBlackHoleNova EnemyHitNativeBlueGuon EnemyHitWolf EnemyHitNativePlayerExplosion
-EnemyHitFreeze EnemyHitDevolver EnemyHitNativePlayerSword DirectGunStatus hit32 MaxHitAckRecords
+EnemyHitFreeze EnemyHitDevolver EnemyHitNativePlayerSword DirectGunStatus MaxHitAckRecords
 PlayerShotHeaderSize PlayerShotRecordSize PlayerMeshHeaderSize PlayerMeshChunkVertices MaxPlayerMeshVertices
 PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffset BlankCapabilityIdsOffset
 '@
     $members = foreach ($field in (($fields.Trim() -split '\s+') + @($labels | Where-Object { $_ -notmatch '\.' }))) {
         "F:$plugin.$field"
     }
-    if ($Legacy) { $members += "T:$plugin.CompletePacketScratch" }
+    if ($Legacy) { $members += "T:$plugin.CompletePacketScratch","F:$plugin.hit32" }
     $methods = @(
         'IsFinite','FreezeHitPacketValid','IsCompletePlayerShotPacket',
-        'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice','ReadBatchHit','ValidHitHeader',
-        'ValidateEnemyHitBatchPacket','ValidateEnemyHitBatchAckRange','TryReadWorldPayload',
+        'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice','ValidateEnemyHitBatchAckRange','TryReadWorldPayload',
         'IsCompleteWorldEnvelopeRange','TryPrepareWorldEnvelope','TryValidatePacketRange'
     )
     if ($Legacy) {
         $methods += 'CopyPacket','DevolverHitPacketValid','IsCompleteLowEnemyHit','ValidateEnemyHitBatchAckPacket',
-            'IsCompleteRocketPacket','IsCompletePlayerMesh','IsCompleteProjectileRemoveRange'
+            'IsCompleteRocketPacket','IsCompletePlayerMesh','IsCompleteProjectileRemoveRange',
+            'ReadBatchHit','ValidHitHeader','ValidateEnemyHitBatchPacket'
     } else {
         $members += "T:$plugin.CombatPacketAccess"
         # Include the actual C#5 shot predicate and its wire constants, but not Unity lease services.
@@ -420,6 +420,16 @@ $code += @'
         Compare(Batch(Edit(hit, 5, 2)), false, 4);
         Compare(Batch(Edit(hit, 12, 0)), false, 4);
         Compare(Batch(Edit(hit, 7, 5)), false, 4);
+        Compare(Batch(hit, Edit(hit, 0, 0)), false, 4);
+        Compare(Batch(hit, Edit(hit, 4, 0x39)), false, 4);
+        Compare(Batch(hit, Edit(hit, 5, 2)), false, 4);
+        Compare(Batch(hit, Edit(hit, 6, 0x2C)), false, 4);
+        Compare(Batch(hit, Scalar((byte[])hit.Clone(), 16, 1000001f)), false, 4);
+        byte[] pair = Batch(hit, hit);
+        Compare(Edit(pair, 6, 1), false, 4);
+        Compare(Edit(pair, 6, 3), false, 4);
+        Array.Resize(ref pair, pair.Length - 1);
+        Compare(pair, false, 4);
         Compare(P(0x39, 1201, 5,1, 6,1), false);
         foreach (int count in new int[] { 0, 1, 64, 65 })
         {
@@ -432,6 +442,7 @@ $code += @'
             Compare(Scalar(P(0x20, 36, 6,0x3C), 32, f), false);
             Compare(Scalar(P(0x20, 52, 6,0x2C, 32,3), 40, f), false);
             Compare(Scalar(Batch(hit), 25, f), false, 4);
+            Compare(Batch(hit, Scalar((byte[])hit.Clone(), 20, f)), false, 4);
             Compare(Scalar((byte[])ack.Clone(), 12, f), false, 0);
         }
     }

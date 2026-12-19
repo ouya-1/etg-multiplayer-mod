@@ -107,6 +107,36 @@ function Get-PacketInputProjection($Index) {
     }
 }
 
+function Get-HitBatchProjection($Index) {
+    $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+    $rules = 'EtgMultiplayer.CombatPacketRules'
+    $constants = 'MsgEnemyHit','MaxPeers','EnemyHitInstantSingle','EnemyHitBlackHoleNova','EnemyHitNativeBlueGuon',
+        'EnemyHitWolf','EnemyHitNativePlayerExplosion','EnemyHitFreeze','EnemyHitDevolver','EnemyHitNativePlayerSword'
+    $parts = @(
+        'private static class CombatPacketRules {'
+        foreach ($name in 'ValidateEnemyHitBatchPacket','IsCompleteEnemyHit','IsFinite') {
+            (Get-TestMember -Index $Index -TypeName $rules -Kind Method -Name $name).Source
+        }
+        (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketSlice').Source
+        'private static class PacketInput {'
+        (Get-TestMember -Index $Index -TypeName EtgMultiplayer.PacketInput -Kind Method -Name Slice).Source
+        '} private static class WireProtocol {'
+        foreach ($name in 'Magic','Revision','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgEnemyHitBatch') {
+            (Get-TestMember -Index $Index -Id "F:EtgMultiplayer.WireProtocol.$name").Source
+        }
+        '} private static class Port {'
+        foreach ($name in $constants) {
+            (Get-TestMember -Index $Index -Id "F:$plugin.$name").Source.Replace('private const','internal const')
+        }
+        (Get-TestMember -Index $Index -Id "F:$plugin.CombatPacketAccess.MaxDamageCategory").Source
+        (Get-TestMember -Index $Index -Id "F:$plugin.DirectGunStatus").Source
+        (Get-TestMember -Index $Index -TypeName "$plugin+CombatPacketAccess" -Kind Method -Name FreezeHit).Source
+        (Get-TestMember -Index $Index -TypeName $plugin -Kind Method -Name FreezeHitPacketValid).Source
+        '} }'
+    )
+    $parts -join [Environment]::NewLine
+}
+
 function Get-PacketRevisionOwner($Index) {
     $revision = Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.ParticipantIdentityFlow.ProtocolRevision'
     "internal static class ParticipantIdentityFlow { $($revision.Source) }"

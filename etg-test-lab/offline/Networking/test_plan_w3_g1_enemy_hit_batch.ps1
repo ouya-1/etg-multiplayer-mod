@@ -1,6 +1,6 @@
 #requires -Version 7.0
 $ErrorActionPreference='Stop'
-. (Join-Path $PSScriptRoot '../../../tools/test_input_index.ps1')
+. (Join-Path $PSScriptRoot '../../contracts/PacketDomainProjection.ps1')
 $index = New-TestInputIndex -SourceDirectory (Join-Path $PSScriptRoot '../../../src')
 function CombatMember($name) {
     (Get-TestMember -Index $index -TypeName 'EtgMultiplayer.EtgMultiplayerPlugin' -Kind Method -Name $name).Source
@@ -87,12 +87,12 @@ $ackBody
  const int MaxPeers=3, WorldEnvelopeSize=36;
  const byte mySlot=1, ProtocolRevision=255, MsgEnemyHit=32, MsgEnemyHitAck=33, EnemyHitNativePlayerSword=128,
  EnemyHitInstantSingle=60, EnemyHitDevolver=40, EnemyHitFreeze=44, EnemyHitWolf=48, EnemyHitNativePlayerExplosion=4, EnemyHitNativeBlueGuon=52;
- const uint Magic=123;
+ $((Get-TestMember -Index $index -Id 'F:EtgMultiplayer.EtgMultiplayerPlugin.Magic').Source)
  PeerHandle manualPeer=new PeerHandle{id=1};
  static bool IsWorldPayload(byte type){return true;}
  static void WriteCombatUInt32(byte[] a,int i,uint n){for(int k=0;k<4;k++)a[i+k]=(byte)(n>>(8*k));}
  static bool IsFinite(float x){return !float.IsNaN(x)&&!float.IsInfinity(x);}
- static bool IsCompletePacket(byte[] h){return BitConverter.ToUInt32(h,0)==Magic;}
+ $(Get-HitBatchProjection $index)
  List<byte[]> sent=new List<byte[]>();
  void SendTo(byte[] d,PeerHandle h){sent.Add((byte[])d.Clone());}
  void SendWorldPacket(byte[] d,PeerHandle h){sent.Add((byte[])d.Clone());}
@@ -171,10 +171,10 @@ $($s.Substring($start,$end-$start))
  }
  FlushInitialHits(); Check(sent.Count==1);
  byte[] batch=sent[0];sent.Clear();
- Check(ValidateEnemyHitBatchPacket(batch));
- byte[] bad=(byte[])batch.Clone();bad[8]=35;Check(!ValidateEnemyHitBatchPacket(bad));
- bad=(byte[])batch.Clone();WriteCombatUInt32(bad,25,0x7fc00000);Check(!ValidateEnemyHitBatchPacket(bad));
- Array.Resize(ref bad,1165); Check(!ValidateEnemyHitBatchPacket(bad));
+ Check(CombatPacketRules.ValidateEnemyHitBatchPacket(batch));
+ byte[] bad=(byte[])batch.Clone();bad[8]=35;Check(!CombatPacketRules.ValidateEnemyHitBatchPacket(bad));
+ bad=(byte[])batch.Clone();WriteCombatUInt32(bad,25,0x7fc00000);Check(!CombatPacketRules.ValidateEnemyHitBatchPacket(bad));
+ Array.Resize(ref bad,1165); Check(!CombatPacketRules.ValidateEnemyHitBatchPacket(bad));
   HandleEnemyHitBatch(batch,new PeerHandle{id=2},new Peer{assignedSlot=2,originBinding=8});
   Check(sent.Count==0 && calls==0);
   HandleEnemyHitBatch(batch,manualPeer,peer);Check(sent.Count==1 && calls==8);

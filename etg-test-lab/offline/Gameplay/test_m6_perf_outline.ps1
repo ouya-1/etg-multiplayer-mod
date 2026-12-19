@@ -228,7 +228,7 @@ public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
     One $protocol '^        internal const byte BirthMemberPacket = [^;]+;'
     Methods $protocol 'ValidProjectileHeader IsCompleteProjectileAt'
     '}'
-    Methods (Unit 'EtgMultiplayerPacketCombat.cs') IsCompleteProjectileRemoveRange
+    Methods (Unit 'EtgMultiplayerPacketCombat.cs') 'IsCompleteProjectileRemoveRange IsFinite'
     foreach ($name in 'Magic','MaxPeers') { One $mod ("^        (?:private|internal) const \w+ $name = [^;]*;") }
     foreach ($name in 'ProjectileHeaderSize','ProjectileRecordSize','MaxProjectileSnapshotRecords',
         'ProjectileSourceOffset','BirthGroupTraceCapacity','MsgProjectileSnapshot','MsgProjectileRemove') {
