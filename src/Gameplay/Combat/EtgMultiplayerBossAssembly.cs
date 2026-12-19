@@ -149,9 +149,9 @@ namespace EtgMultiplayer
             target[offset + 3] = bits.B3;
         }
 
-        private const byte MsgBossAssembly = 0x75;
-        private const byte MsgBossAssemblyAck = 0x76;
-        private const int BossAssemblyPacketSize = 128;
+        private const byte MsgBossAssembly = ActorPacketWire.MsgBossAssembly;
+        private const byte MsgBossAssemblyAck = ActorPacketWire.MsgBossAssemblyAck;
+        private const int BossAssemblyPacketSize = ActorPacketWire.BossAssemblyPacketSize;
         private const float BossBoardingTimeout = 7f;
         private const float BossAssemblyPositionGrace = 7f;
         private readonly Dictionary<int, BossAssembly> bossAssemblies = new Dictionary<int, BossAssembly>();

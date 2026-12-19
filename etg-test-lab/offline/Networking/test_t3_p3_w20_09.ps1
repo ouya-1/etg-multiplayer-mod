@@ -112,7 +112,6 @@ namespace EtgMultiplayer {
     Members (Owner EtgMultiplayerActiveShield.cs) 'ActiveItemRequestFlagsShieldEnded'
     Members (Owner EtgMultiplayerMod.cs) 'Magic MaxPeers PacketSize'
     Members (Owner EtgMultiplayerSessionAuthorityAccess.cs) 'ProtocolRevision'
-    Members (Owner EtgMultiplayerBosses.cs) 'BossRecordSize'
     Members (Owner EtgMultiplayerRooms.cs) 'RoomRecordSize'
     Members (Owner EtgMultiplayerCombat.cs) 'StatsRecordSize StatsMaxRecordsPerPacket StatsCardSize StatsSharesSize StatsMaxShares StatsShareSize StatsCardItemsSize StatsMaxCardItems StatsCardItemsTextBytes StatsCardResourceBytes IsFinite'
     Members (Owner EtgMultiplayerVitals.cs) 'VitalsRecordSize VitalsEquipBytes'

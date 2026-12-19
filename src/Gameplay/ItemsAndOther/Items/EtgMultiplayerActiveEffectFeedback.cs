@@ -836,20 +836,14 @@ namespace EtgMultiplayer
             internal const byte MsgEnemySnap = EtgMultiplayerPlugin.MsgEnemySnap;
             internal const byte MsgEnemyRemove = EtgMultiplayerPlugin.MsgEnemyRemove;
             internal const byte MsgEnemySpawn = EtgMultiplayerPlugin.MsgEnemySpawn;
-            internal const byte MsgEnemyRequest = EtgMultiplayerPlugin.MsgEnemyRequest;
             internal const byte MsgEnemyDeath = EtgMultiplayerPlugin.MsgEnemyDeath;
             internal const byte MsgEnemyShardBurst = EtgMultiplayerPlugin.MsgEnemyShardBurst;
             internal const byte MsgBossState = EtgMultiplayerPlugin.MsgBossState;
             internal const byte MsgBossAssembly = EtgMultiplayerPlugin.MsgBossAssembly;
-            internal const byte MsgBossAssemblyAck = EtgMultiplayerPlugin.MsgBossAssemblyAck;
             internal const byte MsgEnemyStatus = EtgMultiplayerPlugin.MsgEnemyStatus;
             internal const byte MsgJammedAssign = EtgMultiplayerPlugin.MsgJammedAssign;
             internal const byte MsgJammedState = EtgMultiplayerPlugin.MsgJammedState;
-            internal const byte MsgLotJPulse = EtgMultiplayerPlugin.MsgLotJPulse;
             internal const byte MsgLotJState = EtgMultiplayerPlugin.MsgLotJState;
-            internal const int BossAssemblyPacketSize = EtgMultiplayerPlugin.BossAssemblyPacketSize;
-            internal const int BossRecordSize = EtgMultiplayerPlugin.BossRecordSize;
-            internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
         }
 
         // Immutable plugin definitions and private validators still owned by their subsystems.

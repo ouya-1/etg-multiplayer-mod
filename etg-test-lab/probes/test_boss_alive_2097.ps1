@@ -185,6 +185,7 @@ namespace EtgMultiplayer {
 $source = 'using System; using System.Collections.Generic; using System.Net; using System.Reflection; using System.Runtime.InteropServices; using System.Text;' + $transportUsing + "`n" + $fixture
 $source += "`nnamespace EtgMultiplayer { partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n}}`n"
 if (!$Baseline) {
+    $source += (Product 'EtgMultiplayerActorPacketWire.cs')
     $source += 'namespace HarmonyLib { internal static class AccessTools { public static System.Reflection.FieldInfo Field(System.Type type, string name) { return type.GetField(name, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static); } } }'
     $source += "`nnamespace EtgMultiplayer { internal static class BroEnrageVisualReplay {`n" + ($replayMembers -join "`n") + "`n}}`n"
     $source += "`nnamespace EtgMultiplayer { internal static class ReplicaPartsOrchestrator {`n" + ($orchestratorMembers -join "`n") + "`n}}`n"

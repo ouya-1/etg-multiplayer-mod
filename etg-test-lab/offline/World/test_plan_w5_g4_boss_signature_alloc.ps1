@@ -21,7 +21,7 @@ $legacy = [regex]::Match(($legacySource -join [char]10), '(?ms)^        private 
 if (!$legacy.Success) { throw 'Missing historical SendHostBossState' }
 foreach ($line in @('signature.Add(BossBarKey(frame.id, health.GetInstanceID()));',
     'removalsOnly && SameBossBars(signature, bossBarSignature)', 'bossScratchSignature = bossBarSignature;',
-    'bossBarSignature = signature;', 'BossRecordSize = 104;', 'MsgBossState = 0x70;')) {
+    'bossBarSignature = signature;', 'BossRecordSize = ActorPacketWire.BossRecordSize;', 'MsgBossState = ActorPacketWire.MsgBossState;')) {
     if (!$s.Contains($line)) { throw "Missing: $line" }
 }
 $packetField = [regex]::Match($s,'(?m)^\s*public readonly byte\[\]\[\] bossStatePackets = [^;]+;').Value
@@ -33,14 +33,17 @@ $viewFields = ($view.Substring($viewStart,$viewEnd-$viewStart) -split '[\r\n]+' 
 $viewWrite=[regex]::Matches($view,'(?ms)^        internal void (?:BlockPitTiles|UnblockPitTiles)\(.*?^        \}')
 if($viewWrite.Count -ne 2){throw 'Missing room-lease operations'}
 $fresh = $legacy.Value.Replace('SendHostBossState','Fresh').Replace('GetBossStatePacket(frames.Count)','new byte[12 + frames.Count * BossRecordSize]')
+$fresh = $fresh.Replace('BossRecordSize','104').Replace('MsgBossState','0x70')
 if ($fresh.Contains('GetBossStatePacket')) { throw 'Invalid baseline' }
+$wire = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerActorPacketWire.cs'))
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"
 using System;
 using System.Collections.Generic;
 using System.Text;
+$wire
 public class BossProbe {
-    const int BossRecordSize=104;
-    const byte MsgBossState=0x70, ProtocolRevision=255, BossPacketFlagHostManualCamera=1,
+    const int BossRecordSize=EtgMultiplayer.ActorPacketWire.BossRecordSize;
+    const byte MsgBossState=EtgMultiplayer.ActorPacketWire.MsgBossState, ProtocolRevision=255, BossPacketFlagHostManualCamera=1,
         BossPacketFlagHostLockToRoom=2, BossPacketFlagHostPitTilesBlocked=4,
         BossPacketFlagHostSpotlight=8, BossPacketFlagHostBlankLimited=16;
     const uint Magic=0x12345678;

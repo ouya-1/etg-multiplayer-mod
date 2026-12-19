@@ -10,8 +10,8 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private const byte MsgBossState = 0x70;
-        private const int BossRecordSize = 104;
+        private const byte MsgBossState = ActorPacketWire.MsgBossState;
+        private const int BossRecordSize = ActorPacketWire.BossRecordSize;
         // #91：`packet[5]` 的 bit0 = 主机在本拍处于**非暂停的**原生手动镜头接管
         // （`CameraController.ManualControl`）。保留包级事实，逐Boss flags 用于表现状态。
         // 旧端不认识这一位也不会误读：`+5` 在 0x70 上原本无人读，位为 0 与旧包等价。

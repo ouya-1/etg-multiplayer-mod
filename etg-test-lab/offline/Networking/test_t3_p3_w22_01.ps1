@@ -165,7 +165,7 @@ foreach($n in 'Revision','Magic','MaxInnerPayload','MsgWorldEnvelope','ScopeUnkn
     Constant 'WireProtocol' $n $true
 }
 foreach($n in 'MaxHitAckDepth','MaxHitAckRecords','MsgEnemyHitAck'){Constant 'EtgMultiplayerPlugin' $n $true}
-Constant 'EtgMultiplayerPlugin+ActorPacketAccess' 'BossRecordSize' $true
+Constant 'ActorPacketWire' 'BossRecordSize' $true
 Constant 'EtgMultiplayerPlugin+WorldPacketAccess' 'RoomRecordSize' $true
 $actors=TypeNode 'src/Networking/EtgMultiplayerPacketActors.cs' 'PacketActors'
 $worldRules=TypeNode $serviceFile 'WorldPacketShapePolicy'
@@ -178,7 +178,7 @@ $extra=@{
     GripMasterBanishWire='internal static bool TryRead(byte[] d,byte revision,out GripMasterBanishEvent e) { e=new GripMasterBanishEvent(); return d.Length==32 && d[7]==revision; }'
 }
 $decl=@(); $nested=@()
-$nested+=(Member $actors 'IsCompleteBossState').ToString().Replace('Port.', 'ActorPacketAccess.')
+$nested+=(Member $actors 'IsCompleteBossState').ToString()
 $nested+=(Member $worldRules 'IsCompleteRoomStatePacket').ToString().Replace('Port.', 'WorldPacketAccess.')
 foreach($owner in ($values.Keys|Sort-Object)){
     $fields=($values[$owner].Values|Sort-Object) -join [char]10
