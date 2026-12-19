@@ -9,16 +9,12 @@ try {
 } finally { [Console]::SetOut($stdout) }
 
 $extra = @{
-    'EtgMultiplayerActiveEffects.cs' = @('TickActiveItemShieldBlock','ActiveItemShieldBlockRadius',
-        'activeItemShieldRemainingForTest','ActiveItemEscapePrefix','ClearLocalActiveItemBinding','activeItemLocalBoundSlot')
+    'EtgMultiplayerActiveEffects.cs' = @('TickActiveItemShieldBlock','ClearLocalActiveItemBinding')
+    'EtgMultiplayerActiveEffectNativeHooks.cs' = @('ActiveItemEscapePrefix')
     'EtgMultiplayerTeleporterPrototype.cs' = @('TeleporterCooldownPrefix')
 }
 foreach ($file in $extra.Keys) {
-    $raw = Get-Content -Raw -LiteralPath (Join-Path $src $file)
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($raw, $cs5)
-    $plugin = $tree.GetRoot().DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
-    }
+    $plugin = ActiveType $file EtgMultiplayerPlugin
     foreach ($name in $extra[$file]) {
         $member = @($plugin.Members | Where-Object {
             $_.Identifier.ValueText -ceq $name -or ($_.Declaration -and $_.Declaration.Variables.Identifier.ValueText -ccontains $name)
@@ -36,6 +32,7 @@ public int credits;
 public void DidDamage(PlayerController player, float damage) { credits++; CurrentDamageCooldown-=damage; }
 '@
 
+$native = $native.Replace('private void RetireHostProjectileAfterNativeDeath(uint id){projectilesState.hostProjectiles.Remove(id);}', '')
 $cases = @'
     private bool clientRecoveryRequired;
     private static int checks;
@@ -49,6 +46,7 @@ $cases = @'
     {
         var c=new EtgMultiplayerPlugin();
         c.TestConfigureClient(1);
+        c.FixtureMapItems(51,52,447,450);
         Instance=c;
         Time.unscaledTime=0;
         GameManager.Instance=new GameManager { PrimaryPlayer=new PlayerController() };
@@ -59,6 +57,7 @@ $cases = @'
     {
         var h=new EtgMultiplayerPlugin();
         h.TestConfigureHost(1,"70000001-1111-1111-1111-111111111111");
+        h.FixtureMapItems(51,52,447,450);
         h.TestCoopPosition(1,0,0);
         return h;
     }
@@ -298,25 +297,18 @@ $cases = @'
     }
 
     // The sweep is real. Only native projectile state and its death callback are stand-ins.
-    private sealed class Shot
-    {
-        public bool collidesWithPlayer, collidesWithEnemies;
-        public Transform transform=new Transform();
-    }
-    private sealed class NetworkProjectile { public Shot projectile; }
-    private readonly Dictionary<uint,NetworkProjectile> hostProjectiles=new Dictionary<uint,NetworkProjectile>();
     private void AddShot(uint id, bool players, bool enemies, float x)
     {
-        var shot=new Shot { collidesWithPlayer=players, collidesWithEnemies=enemies };
+        var shot=new Projectile { collidesWithPlayer=players, collidesWithEnemies=enemies };
         shot.transform.position=new Vector3(x,0,0);
-        hostProjectiles.Add(id,new NetworkProjectile { projectile=shot });
+        projectilesState.hostProjectiles.Add(id,new NetworkProjectile { projectile=shot });
     }
     private void RetireHostProjectileAfterNativeDeath(uint id)
     {
-        hostProjectiles.Remove(id);
+        projectilesState.hostProjectiles.Remove(id);
         if (id==3 || id==4)
         {
-            var reflected=hostProjectiles[7-id].projectile;
+            var reflected=projectilesState.hostProjectiles[7-id].projectile;
             reflected.collidesWithPlayer=false;
             reflected.collidesWithEnemies=true;
         }
@@ -332,8 +324,9 @@ $cases = @'
         h.AddShot(4,true,false,.2f);
         h.AddShot(5,true,true,1.2f);
         h.TickActiveItemShieldBlock();
-        Check(h.activeItemShieldBlocked==2 && h.hostProjectiles.Count==3 && h.hostProjectiles.ContainsKey(1)
-            && h.hostProjectiles.ContainsKey(2) && !h.hostProjectiles.ContainsKey(5),"reflection vs hostile at radius");
+        var survivors=h.projectilesState.hostProjectiles;
+        Check(h.activeItemShieldBlocked==2 && survivors.Count==3 && survivors.ContainsKey(1)
+            && survivors.ContainsKey(2) && !survivors.ContainsKey(5),"reflection vs hostile at radius");
         Console.WriteLine("PASS shield: friendly at origin, mid-sweep reflection, hostile boundary, far hostile");
         return h;
     }
@@ -372,12 +365,9 @@ $cases = @'
         long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
         Check(bytes==0 && sent==q.TestSentRequests && receipts==c.TestSentReceipts
             && h.activeItemShieldBlocked==2,"warm poll/late mismatch/shield bytes="+bytes);
-        Console.WriteLine("SUMMARY checks="+checks+" failures=0 allocatedBytes="+bytes+" wire=255 compat=403 nativeUnityExecution=false");
+        Console.WriteLine("SUMMARY checks="+checks+" failures=0 allocatedBytes="+bytes+" wire=255 compat=410 nativeUnityExecution=false");
     }
-}}}
+}}
 '@
-$code = 'namespace R7 { using System.Reflection;using System.Runtime.InteropServices;' + [Environment]::NewLine +
-    $stub + [Environment]::NewLine + $native + [Environment]::NewLine +
-    ($spans -join [Environment]::NewLine) + [Environment]::NewLine + $cases
-Add-Type -TypeDefinition $code -CompilerOptions @('/langversion:5','/define:ACTIVE_ITEM_AUTHORITY_BOUNDARY;ACTIVE_ITEM_RETIREMENT_WINDOW','/nowarn:0649,0169,0414')
-[R7.EtgMultiplayer.EtgMultiplayerPlugin]::RunR7()
+$code=(Project-ActiveFixture $stub $cases ($spans -join [Environment]::NewLine))+[Environment]::NewLine+$radialTree.GetRoot().Members[0].ToString()
+Invoke-ActiveFixtureCase $code RunR7

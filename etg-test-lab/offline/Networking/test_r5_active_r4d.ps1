@@ -1,5 +1,5 @@
 #requires -Version 7.0
-# Reuse R3's in-memory C# 5 extraction and native boundaries in a fresh namespace.
+# Reuse R3's in-memory C# 5 extraction and native boundaries in a fresh assembly.
 # Its wire/compatibility checks and baseline assertions must pass first.
 $ErrorActionPreference='Stop'
 $output = [Console]::Out
@@ -7,9 +7,6 @@ try {
     [Console]::SetOut([IO.TextWriter]::Null)
     . (Join-Path $PSScriptRoot '../Gameplay/test_r3_active_remaining_sync.ps1')
 } finally { [Console]::SetOut($output) }
-if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 403;') {
-    throw 'Unexpected protocol revision'
-}
 # Inject a failure at the native line boundary, not in the production handlers.
 Boundary '{ lines++; Calls++; A=start; B=end; lastRadius=radius; }' '{ if (radius<0) throw new InvalidOperationException(); lines++; }'
 $cases = @'
@@ -24,6 +21,8 @@ $cases = @'
         var c = new EtgMultiplayerPlugin();
         var h = new EtgMultiplayerPlugin();
         c.TestConfigureClient(2);
+        c.FixtureMapItems(51,52,54);
+        h.FixtureMapItems(51,52,54);
         h.TestConfigureHost(2,"11223344-1111-1111-1111-111111111111");
         h.TestCoopPosition(2,0,0);
         Instance=c;
@@ -116,12 +115,14 @@ $cases = @'
         // A callback-bearing request must not be allowed to age out in the first place.
         c=new EtgMultiplayerPlugin();
         c.TestConfigureClient(2);
+        c.FixtureMapItems(51,54);
         Instance=c;
         Check(!ClientEmptyBottleDoEffectPrefix(replacement,owner),"replacement capture");
         ActiveItemUsePostfix(replacement,false);
         for(int n=0;n<64;n++) c.TestSubmit(line,3,Vector2.zero,false);
         Check(c.TestSentRequests==64 && c.TestPendingAttempts(64)==0,"first send protects grant");
-        c.activeItemFairyGrants=1;
+        c.activeEffectsState.activeUseLedger.GrantFairy();
+        Check(c.activeItemFairyGrants==1,"pending grant before world reset");
         replacement.Contents=EmptyBottleItem.EmptyBottleContents.ENEMY_SOUL;
         for(int i=0;i<100;i++) { c.CompleteFairyCapture(null); c.TestTickRequests(0,Time.unscaledTime); }
         long start=GC.GetAllocatedBytesForCurrentThread();
@@ -130,12 +131,9 @@ $cases = @'
         Check(bytes==0,"grant and waiter polling allocated "+bytes);
         c.TestClearAnswerRecord();
         Check(c.activeItemFairyGrants==0,"no grant crosses a world reset");
-        Console.WriteLine("SUMMARY checks="+checks+" failures=0 allocatedBytes="+bytes+" wire=255 compat=403 nativeUnityExecution=false");
+        Console.WriteLine("SUMMARY checks="+checks+" failures=0 allocatedBytes="+bytes+" wire=255 compat=410 nativeUnityExecution=false");
     }
-}}}
+}}
 '@
-$code = 'namespace R5 { using System.Reflection;using System.Runtime.InteropServices;' + [Environment]::NewLine +
-    $stub + [Environment]::NewLine + $native + [Environment]::NewLine +
-    ($spans -join [Environment]::NewLine) + [Environment]::NewLine + $cases
-Add-Type -TypeDefinition $code -CompilerOptions @('/langversion:5','/define:ACTIVE_ITEM_AUTHORITY_BOUNDARY;ACTIVE_ITEM_RETIREMENT_WINDOW','/nowarn:0649,0169,0414')
-[R5.EtgMultiplayer.EtgMultiplayerPlugin]::RunR5()
+$code=(Project-ActiveFixture $stub $cases ($spans -join [Environment]::NewLine))+[Environment]::NewLine+$radialTree.GetRoot().Members[0].ToString()
+Invoke-ActiveFixtureCase $code RunR5

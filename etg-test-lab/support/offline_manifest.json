@@ -6266,6 +6266,11 @@
         "compiler"
       ],
       "review": "Checks R6 Active FIFO/age/quota retry, queued/deferred Cheese end, stale end non-closure, floor/rebind/epoch, WouldBlock/coalescing, and 205 checks with 0 B warm replay (depends on R3 Active unified send-seam projection). Promoted from contracts-pending."
+    },
+    {
+      "path": "offline/Gameplay/test_r7_active_r6d.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Reuses R3 in-memory production projection; checks aim receipts, delayed charges, teleporter retries and rebinding, FIFO pressure, reflection during shield sweep, zero warm allocation."
     }
   ]
 }

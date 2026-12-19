@@ -1,6 +1,9 @@
 # 架构 V2 接手断点（2026-12-19，#3158）
 
-## 15:01 接管 #3158，2/4，禁止合入或关闭
+## 15:08 开发分支 #3158，2/4，禁止合入或关闭
+
+- 接力文档已推 `97d9a8cd4`。本次在其上集成 R5/R7/R40A 和 R7 登记；`etg-test-lab/runs/offline/c103/` 的 `test_r5_active_r4d-3.log`、`test_r7_active_r6d-3.log`、`r40.log` 分别退出 0（25、738、回执与驱逐负控，三项热测 0 B）。清单 674，不代表 Full。下一步处理共享 R3 的跨域选测、存档槽模式和未准入脚本。
+- 103c R12C 在隔离树仍有版本、Applied 数组复用和 240 B 分配失败，未集成；103d 已审、已集成。103e/f 路由 502，未开始静核；103a/b 查实时状态。旧独立树 `3e68fe048` 外置 `%TEMP%\etg3158-c103-slot01` 的 `-CompileOnly` 退出 0（本树 publicized），**非完整夹具**；`slot02` 默认编译失败 45 项缺失类型（CrestDoorController 等），没有执行产物。保持 FAIL。
 
 - 只在 `C:\workbase\etg-wt-test-migration` 的 `refactor/unify-test-lab` 继续，接手 HEAD=origin 同名分支 `3e68fe048`，干净，无 `tests/`，产品 `34fe8d50f` 未变。主仓 `main=origin/main=547049867` 的交接页止于 08:25，**不要回退或从主仓重做**。仅离线，禁原生/部署/改网关或产品，不动 #3159，未用 WINDOW。`git fetch origin; git status -sb -uall; git log -4 --oneline; git worktree list` 先核实现场。
 - 反重力 `8230e47c-180d-422e-a000-770088dd7349` 最后结果与调度 `C:\workbase\etg-refactor-plan-v10\v2-3158\antigravity-governance\state.json` 相符。旧 230 项客户端 219 返回、11 超时/错误；100b、101a/b、102a/b 路由 499，不代表远端停写。保留 `C:\workbase\etg-wt-testgov-` 下 100b（表现三项和 K7）、97b（env、R32C、K5，W12-02 已集成）、101b（shot relay）、102b（接手干净）及其他历史树，先比对分支和基线，不套旧补丁。
