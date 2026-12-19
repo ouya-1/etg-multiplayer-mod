@@ -3,7 +3,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Text;
 using HarmonyLib;
 using UnityEngine;
 
@@ -11,14 +10,6 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private const byte FoyerShortcutKindRequest = 1;
-        private const byte FoyerShortcutKindState = 2;
-        private const byte FoyerShortcutFlagAnimate = 1 << 0;
-        private const byte FoyerShortcutFlagDirRight = 1 << 1;
-        private const byte FoyerShortcutFlagBossRushPaid = 1 << 2;
-        private const byte FoyerShortcutFlagHasTarget = 1 << 3;
-        private const int FoyerShortcutMaxTargetBytes = 64;
-
         private static readonly FieldInfo RushShortcuts = AccessTools.Field(typeof(ShortcutElevatorController), "availableShortcuts");
         private static readonly FieldInfo RushSelection = AccessTools.Field(typeof(ShortcutElevatorController), "m_selectedShortcutIndex");
         private static readonly FieldInfo RushPaid = AccessTools.Field(typeof(ShortcutElevatorController), "m_bossRushValid");
@@ -289,80 +280,8 @@ namespace EtgMultiplayer
             if (!IsClient || mySlot == 0 || !HasManualPeer || sessionStarted) return;
             if (Time.unscaledTime < foyerBossRushDisplayState.nextClientShortcutRequestAt) return;
             foyerBossRushDisplayState.nextClientShortcutRequestAt = Time.unscaledTime + 0.35f;
-            byte[] packet = BuildFoyerShortcutRequestPacket((byte)mySlot, dirRight);
+            byte[] packet = FoyerShortcutWire.BuildRequest((byte)mySlot, dirRight);
             SendTo(packet, manualPeer);
-        }
-
-        internal static byte[] BuildFoyerShortcutRequestPacket(byte slot, bool dirRight)
-        {
-            byte[] packet = new byte[24];
-            WritePacketHeader(packet, MsgFoyerShortcutSync, slot, Vector3.zero, 0, 0, 0);
-            packet[6] = FoyerShortcutKindRequest;
-            packet[7] = (byte)(dirRight ? 1 : 2);
-            return packet;
-        }
-
-        internal static byte[] BuildFoyerShortcutStatePacket(ushort seq, bool animate, bool dirRight,
-            bool bossRushPaid, int definedIndex, string targetLevelName)
-        {
-            byte[] targetBytes = string.IsNullOrEmpty(targetLevelName)
-                ? new byte[0]
-                : Encoding.UTF8.GetBytes(targetLevelName);
-            int targetLen = targetBytes.Length > FoyerShortcutMaxTargetBytes ? FoyerShortcutMaxTargetBytes : targetBytes.Length;
-            int totalLen = 12 + targetLen;
-            if (totalLen < 24) totalLen = 24;
-            byte[] packet = new byte[totalLen];
-            WritePacketHeader(packet, MsgFoyerShortcutSync, 0, Vector3.zero, 0, 0, 0);
-            byte flags = 0;
-            if (animate) flags |= FoyerShortcutFlagAnimate;
-            if (dirRight) flags |= FoyerShortcutFlagDirRight;
-            if (bossRushPaid) flags |= FoyerShortcutFlagBossRushPaid;
-            if (definedIndex >= 0 || targetLen > 0) flags |= FoyerShortcutFlagHasTarget;
-            packet[6] = FoyerShortcutKindState;
-            packet[7] = flags;
-            packet[8] = (byte)(seq & 0xFF);
-            packet[9] = (byte)((seq >> 8) & 0xFF);
-            int clampedIndex = definedIndex < -1 ? -1 : (definedIndex > 127 ? 127 : definedIndex);
-            packet[10] = unchecked((byte)(sbyte)clampedIndex);
-            packet[11] = (byte)targetLen;
-            if (targetLen > 0) Buffer.BlockCopy(targetBytes, 0, packet, 12, targetLen);
-            return packet;
-        }
-
-        internal static bool TryParseFoyerShortcutStatePacket(byte[] data, out ushort seq, out byte flags,
-            out int definedIndex, out string targetLevelName)
-        {
-            seq = 0;
-            flags = 0;
-            definedIndex = -1;
-            targetLevelName = "";
-            if (data == null || data.Length < 12 || data[4] != MsgFoyerShortcutSync
-                || data[6] != FoyerShortcutKindState) return false;
-            flags = data[7];
-            seq = (ushort)(data[8] | (data[9] << 8));
-            definedIndex = unchecked((sbyte)data[10]);
-            int targetLen = data[11];
-            if (targetLen > FoyerShortcutMaxTargetBytes || 12 + targetLen > data.Length) return false;
-            if (targetLen > 0)
-                targetLevelName = Encoding.UTF8.GetString(data, 12, targetLen);
-            return true;
-        }
-
-        internal static bool IsCompleteFoyerShortcutPacket(byte[] data, int offset, int length)
-        {
-            if (data == null || offset < 0 || length < 8 || offset + length > data.Length) return false;
-            byte kind = data[offset + 6];
-            if (kind == FoyerShortcutKindRequest)
-                return length == PacketSize && (data[offset + 7] == 1 || data[offset + 7] == 2);
-            if (kind == FoyerShortcutKindState)
-            {
-                if (length < 12) return false;
-                int targetLen = data[offset + 11];
-                if (targetLen > FoyerShortcutMaxTargetBytes) return false;
-                int expectedLen = 12 + targetLen < PacketSize ? PacketSize : 12 + targetLen;
-                return length == expectedLen;
-            }
-            return false;
         }
 
         private ShortcutElevatorController ResolveFoyerShortcutController()
@@ -400,7 +319,7 @@ namespace EtgMultiplayer
             bool paid = RushPaid != null && (bool)RushPaid.GetValue(elevator);
             foyerBossRushDisplayState.hostFoyerShortcutSeq++;
             if (foyerBossRushDisplayState.hostFoyerShortcutSeq == 0) foyerBossRushDisplayState.hostFoyerShortcutSeq = 1;
-            return BuildFoyerShortcutStatePacket(foyerBossRushDisplayState.hostFoyerShortcutSeq, animate, foyerBossRushDisplayState.lastHostShortcutDirRight,
+            return FoyerShortcutWire.BuildState(foyerBossRushDisplayState.hostFoyerShortcutSeq, animate, foyerBossRushDisplayState.lastHostShortcutDirRight,
                 paid, definedIdx, target);
         }
 
@@ -426,7 +345,7 @@ namespace EtgMultiplayer
         private void HandleFoyerShortcutSyncHost(byte[] data, PeerHandle from)
         {
             if (!hosting || IsClient || sessionStarted || data == null || data.Length < 8) return;
-            if (data[6] != FoyerShortcutKindRequest) return;
+            if (data[6] != FoyerShortcutRequestKind) return;
             Peer peer;
             if (!peers.TryGetValue(from, out peer) || peer.assignedSlot < 1
                 || peer.assignedSlot > MaxPeers || peer.lastRx >= PeerTimeout) return;
@@ -444,14 +363,14 @@ namespace EtgMultiplayer
             byte flags;
             int definedIndex;
             string target;
-            if (!TryParseFoyerShortcutStatePacket(data, out seq, out flags, out definedIndex, out target)) return;
+            if (!FoyerShortcutWire.TryParseState(data, out seq, out flags, out definedIndex, out target)) return;
             if (foyerBossRushDisplayState.clientFoyerShortcutSeq != 0 && (short)(seq - foyerBossRushDisplayState.clientFoyerShortcutSeq) <= 0) return;
             foyerBossRushDisplayState.clientFoyerShortcutSeq = seq;
             foyerBossRushDisplayState.hasPendingFoyerShortcutState = true;
             foyerBossRushDisplayState.pendingFoyerShortcutFlags = flags;
             foyerBossRushDisplayState.pendingFoyerShortcutDefinedIndex = definedIndex;
             foyerBossRushDisplayState.pendingFoyerShortcutTarget = target ?? "";
-            bool animate = (flags & FoyerShortcutFlagAnimate) != 0;
+            bool animate = (flags & FoyerShortcutAnimateFlag) != 0;
             ApplyClientFoyerShortcutState(animate);
         }
 
@@ -512,9 +431,9 @@ namespace EtgMultiplayer
             ShortcutElevatorController elevator = ResolveFoyerShortcutController();
             if (elevator == null) return;
 
-            bool paid = (foyerBossRushDisplayState.pendingFoyerShortcutFlags & FoyerShortcutFlagBossRushPaid) != 0;
-            bool dirRight = (foyerBossRushDisplayState.pendingFoyerShortcutFlags & FoyerShortcutFlagDirRight) != 0;
-            bool hasTarget = (foyerBossRushDisplayState.pendingFoyerShortcutFlags & FoyerShortcutFlagHasTarget) != 0;
+            bool paid = (foyerBossRushDisplayState.pendingFoyerShortcutFlags & FoyerShortcutBossRushPaidFlag) != 0;
+            bool dirRight = (foyerBossRushDisplayState.pendingFoyerShortcutFlags & FoyerShortcutDirRightFlag) != 0;
+            bool hasTarget = (foyerBossRushDisplayState.pendingFoyerShortcutFlags & FoyerShortcutHasTargetFlag) != 0;
             if (RushPaid != null) RushPaid.SetValue(elevator, paid);
             if (!hasTarget) return;
 

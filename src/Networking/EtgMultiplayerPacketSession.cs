@@ -5,6 +5,7 @@ using PacketInput = EtgMultiplayer.EtgMultiplayerPlugin.SessionPacketAccess;
 
 namespace EtgMultiplayer
 {
+    using FoyerShortcutWire = EtgMultiplayerPlugin.FoyerShortcutWire;
     using PacketEntry = EtgMultiplayerPlugin.PacketEntry;
     using Port = EtgMultiplayerPlugin.SessionPacketAccess;
 
@@ -97,7 +98,7 @@ namespace EtgMultiplayer
                     valid = length == Port.PacketSize;
                     break;
                 case Port.MsgFoyerShortcutSync:
-                    valid = EtgMultiplayerPlugin.IsCompleteFoyerShortcutPacket(data, offset, length);
+                    valid = FoyerShortcutWire.IsComplete(data, offset, length);
                     break;
                 default:
                     return false;
