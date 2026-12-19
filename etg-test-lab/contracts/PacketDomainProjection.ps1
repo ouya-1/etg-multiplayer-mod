@@ -107,6 +107,11 @@ function Get-PacketInputProjection($Index) {
     }
 }
 
+function Get-PacketRevisionOwner($Index) {
+    $revision = Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.ParticipantIdentityFlow.ProtocolRevision'
+    "internal static class ParticipantIdentityFlow { $($revision.Source) }"
+}
+
 function Get-PacketEntryMembers($Index) {
     $method = @{ Index=$Index; TypeName='EtgMultiplayer.EtgMultiplayerPlugin'; Kind='Method' }
     $range = 'System.Byte[]','System.Int32','System.Int32'

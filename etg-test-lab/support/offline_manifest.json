@@ -5114,6 +5114,26 @@
       "review": "Verified offline pass during #3158 Batch 6 closeout."
     },
     {
+      "path": "offline/Networking/contracts/test_packet_player.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "B02 player Whole/Slice/Shape parity against the local Git baseline, including invalid ranges."
+    },
+    {
+      "path": "offline/Networking/contracts/test_packet_combat.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "B03 combat ownership, payload and envelope differential with an in-memory packet corpus."
+    },
+    {
+      "path": "offline/Networking/contracts/test_packet_actors.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "B04 actor opcode ownership and runtime validation of nine packet kinds, no transport."
+    },
+    {
+      "path": "offline/Networking/contracts/test_packet_economy.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "B06 economy Whole/Slice/Shape differential and non-owner cases with local compiler only."
+    },
+    {
       "path": "offline/Networking/contracts/test_packet_domain_matrix.ps1",
       "capabilities": [
         "offline",

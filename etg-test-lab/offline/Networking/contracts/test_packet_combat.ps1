@@ -1,8 +1,8 @@
 #requires -Version 7.0
 param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline = '68f9f7f9')
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '../../contracts/PacketDomainProjection.ps1')
-$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+. (Join-Path $PSScriptRoot '../../../contracts/PacketDomainProjection.ps1')
+$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
 $commit = git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -C $root rev-parse --verify "$Baseline^{commit}"
 if ($LASTEXITCODE -or $commit -cne '68f9f7f98818be122b3e271238a0345cee4ea23c') { throw 'Expected frozen baseline 68f9f7f9' }
 $ops = @(Get-PacketDomainMap -Domain B03).Opcode
@@ -246,7 +246,9 @@ using Old = Before.EtgMultiplayerPlugin;
 using New = After.EtgMultiplayerPlugin;
 using Entry = After.EtgMultiplayerPlugin.PacketEntry;
 '@
-$code = @($prefix; Get-CombatProjection $old $true; Get-CombatProjection $now $false)
+$candidate = (Get-CombatProjection $now $false) -join [Environment]::NewLine
+$code = @($prefix; Get-CombatProjection $old $true; $candidate.Replace('global::EtgMultiplayer.PacketValidationDispatcher.', 'PacketValidationDispatcher.'))
+$code += "namespace EtgMultiplayer { using After; $(Get-PacketRevisionOwner $now) }"
 $code += 'static class CombatTest { static readonly byte[] Ops = new byte[] { ' + ($ops -join ',') + ' };'
 $code += @'
     static readonly int[] Coverage = new int[256];

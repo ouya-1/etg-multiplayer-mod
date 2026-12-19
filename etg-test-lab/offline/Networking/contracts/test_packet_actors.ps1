@@ -1,8 +1,7 @@
 #requires -Version 7.0
 param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline='68f9f7f9')
 $ErrorActionPreference='Stop'
-. (Join-Path $PSScriptRoot '../../contracts/PacketDomainProjection.ps1')
-$repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+. (Join-Path $PSScriptRoot '../../../contracts/PacketDomainProjection.ps1')
 $old=New-PacketDomainIndex -Baseline $Baseline
 $cur=New-PacketDomainIndex
 $legacy=Get-PacketLegacyCases $old
@@ -80,7 +79,7 @@ $portType="$owner.ActorPacketAccess"
 # All private operations must still call their original implementation, with the original arguments.
 $bridge=Get-TestMember -Index $cur -Id "T:$portType"
 $expectedCalls=@{
-    Exact='PacketInput.Exact(data,offset,length)'; Slice='PacketInput.Slice(data,offset,length)'
+    Exact='global::EtgMultiplayer.PacketInput.Exact(data,offset,length)'; Slice='global::EtgMultiplayer.PacketInput.Slice(data,offset,length)'
     EnemySpawn='IsCompleteEnemySpawn(data,offset,length)'; BossState='IsCompleteBossState(length,count,revision)'
     ShardBurst='ValidateEnemyShardBurst(data,revision,offset,length)'; EnemyStatus='ValidEnemyStatusPacketSlice(slice)'
 }
@@ -174,7 +173,7 @@ public static void Main() {
 }}
 "@
 $csc=(Get-TestInputPlainItem (Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319/csc.exe')).FullName
-$scratch=Join-Path $repo ('.b04-'+[Guid]::NewGuid().ToString('N'))
+$scratch=Join-Path (Get-TestInputPlainItem ([IO.Path]::GetTempPath())).FullName ('etgm-b04-'+[Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($scratch)
 $ps=Join-Path $scratch 'Probe.cs';$exe=Join-Path $scratch 'Probe.exe'
 $previous=$env:TEMP,$env:TMP

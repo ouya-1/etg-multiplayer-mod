@@ -1,8 +1,7 @@
 #requires -Version 7.0
 param([ValidateSet('68f9f7f9','68f9f7f98818be122b3e271238a0345cee4ea23c')][string]$Baseline = '68f9f7f9')
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '../../contracts/PacketDomainProjection.ps1')
-$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+. (Join-Path $PSScriptRoot '../../../contracts/PacketDomainProjection.ps1')
 $csc = Join-Path $env:windir 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 if (!(Test-Path -LiteralPath $csc)) { $csc = Join-Path $env:windir 'Microsoft.NET/Framework/v4.0.30319/csc.exe' }
 if (!(Test-Path -LiteralPath $csc)) { throw 'Requires .NET Framework 4.x csc.exe' }
@@ -86,6 +85,13 @@ function Get-EconomySource($Index, [string]$Side, $Methods) {
     if ($Side -ceq 'Candidate') {
         $domain = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketEconomy'
         foreach ($using in $domain.Node.Parent.Usings) { $using.ToString() }
+        Get-PacketRevisionOwner $Index
+        'internal sealed class CurrencyClaimCoordinator {'
+        (New-TestProjection -Index $Index -MemberIds @(
+            'F:EtgMultiplayer.CurrencyClaimCoordinator.MsgPickupShare'
+            'F:EtgMultiplayer.CurrencyClaimCoordinator.MsgPickupShareResult'
+        )).Code
+        '}'
         $domain.Source
         'internal static class PacketInput {'
         (Get-TestMember -Index $Index -Id 'M:EtgMultiplayer.PacketInput.Slice(System.Byte[],System.Int32,System.Int32)').Source
@@ -132,18 +138,7 @@ $legacy = Get-LegacyMethods $before $cases $labels
 $oldCode = (Get-EconomySource $before Legacy $legacy) -join $nl
 $before = $cases = $legacy = $null
 
-# Index only this projection's current inputs, not other in-flight domain files.
-$parts = 'Mod','Identity','Protocol','Combat','Clover','Spice','Currency','Pickups','PickupState',
-    'SellDelivery','SellPresentation','Environment','CurrencyClaims','ActiveEffects','NpcTradeNetwork',
-    'Magnificence','PacketInput','PacketEconomy','PacketValidation','EnvironmentRequests','NpcCoopFixes','ActiveEffectProtocol'
-$inputs = $wireFiles + @('NpcTradeWire.cs','NpcTradeLedger.cs') + @($parts | ForEach-Object { "EtgMultiplayer$_.cs" })
-$paths = @{}
-foreach ($source in Get-EtgmSourceFile (Join-Path $root 'src')) {
-    if ($source.Name -in $inputs) { $paths.Add($source.Name,$source.FullName) }
-}
-$after = New-TestInputIndex -SourceFiles @($inputs | ForEach-Object {
-    if (!$paths.ContainsKey($_)) { throw "Missing candidate input $_" }; $paths[$_]
-})
+$after = New-PacketDomainIndex
 $validator = Get-PacketDomainValidator $after B06
 $actual = @(Get-PacketOuterCases $after $validator | ForEach-Object Opcode | Sort-Object)
 if (($actual -join ',') -ne ($ops -join ',')) { throw 'PacketEconomy owner set mismatch' }
@@ -151,7 +146,7 @@ $current = @(
     (Get-TestMember -Index $after -Id "T:$plugin.PacketEntry").Source
     (Get-TestMember -Index $after -Id "T:$plugin.EconomyPacketAccess").Source
 )
-$newCode = (Get-EconomySource $after Candidate $current) -join $nl
+$newCode = ((Get-EconomySource $after Candidate $current) -join $nl).Replace('global::EtgMultiplayer.', 'global::Candidate.EtgMultiplayer.')
 $after = $null
 
 $fixture = @'
@@ -410,7 +405,7 @@ namespace Offline
 }
 '@
 $fixture = $fixture.Replace('B06_CODES', ($ops -join ','))
-$scratch = Join-Path $root ("etgm-b06-$PID-" + [Guid]::NewGuid().ToString('N'))
+$scratch = Join-Path (Get-TestInputPlainItem ([IO.Path]::GetTempPath())).FullName ("etgm-b06-$PID-" + [Guid]::NewGuid().ToString('N'))
 $source = Join-Path $scratch 'EconomyTests.cs'
 $exe = Join-Path $scratch 'EconomyTests.exe'
 $oldTmp = $env:TMP; $oldTemp = $env:TEMP

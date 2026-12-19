@@ -1,8 +1,7 @@
 #requires -Version 7.0
 param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline = '68f9f7f9', [switch]$InMemory)
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '../../contracts/PacketDomainProjection.ps1')
-$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+. (Join-Path $PSScriptRoot '../../../contracts/PacketDomainProjection.ps1')
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $opcodes = @(Get-PacketDomainMap -Domain B02).Opcode
 if ($opcodes.Count -ne 47) { throw 'Expected 47 B02 opcodes' }
@@ -199,7 +198,9 @@ function Project-Player($index, [string]$space) {
 }
 
 $before = (Project-Player $old Before) -join [Environment]::NewLine
-$after = (Project-Player $live After) -join [Environment]::NewLine
+$after = ((Project-Player $live After) -join [Environment]::NewLine).Replace('global::EtgMultiplayer.', 'global::After.')
+$deathSize = Get-TestMember -Index $live -Id 'F:EtgMultiplayer.PlayerPresentationRuntime.DeathPresentationSize'
+$after += "`nnamespace EtgMultiplayer { using After; $(Get-PacketRevisionOwner $live) internal static class PlayerPresentationRuntime { $($deathSize.Source) } }"
 # Only the external game enums are synthetic. Both sides share one mapping;
 # the allowlists, achievement extension, parsers and all dispatch code are real.
 $enums = foreach ($name in 'TrackedStats','Achievement','GungeonFlags','CharacterSpecificGungeonFlags') {
@@ -460,7 +461,7 @@ if ($InMemory) {
 }
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$parent = Get-TestInputPlainItem (Split-Path $root)
+$parent = Get-TestInputPlainItem ([IO.Path]::GetTempPath())
 $out = Join-Path $parent.FullName ("etgm-b02-player-$PID-" + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -Path $out -ItemType Directory
 $cs = @('Before.cs','After.cs','PlayerMatrix.cs') | ForEach-Object { Join-Path $out $_ }
