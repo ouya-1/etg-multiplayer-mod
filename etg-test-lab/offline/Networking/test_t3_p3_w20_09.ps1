@@ -41,9 +41,8 @@ $tele=Owner EtgMultiplayerTeleporterPrototype.cs
 $vs=FindMember $tx AuthorityValues
 $ports='PlayerPacketAccess EconomyPacketAccess ActorPacketAccess CombatPacketAccess CompletePacketScratch PacketValidationValues'.Split(' ')
 foreach($p in $ports){[void](FindMember $f $p)}
-$dispatcher=Owner EtgMultiplayerPacketValidation.cs PacketValidationDispatcher
-$w16=@($dispatcher.Members|ForEach-Object {$_.Identifier.ValueText})
-foreach($name in $w16){
+$entries='IsCompletePacket','TryValidatePacketRange','TryReadPacketOpcode','TryValidatePacketShape'
+foreach($name in $entries){
     $m=FindMember $f $name
     $callee=$m.Body.Statements[0].Expression.Expression.ToString()
     if($m.Body.Statements.Count -ne 1 -or $callee -cne ("global::EtgMultiplayer.PacketValidationDispatcher."+$name)){throw "Not the production dispatcher: $name"}
@@ -101,7 +100,7 @@ namespace EtgMultiplayer {
     Members $f 'PendingActiveItemRequest PendingActiveUseBatch ActiveItemProtocolLimits PutActiveItemFields PacketValidationValues'
     ($f.Members | Where-Object {$_.Identifier.ValueText -cmatch '^Protocol'}|ForEach-Object ToString)
     Members $f 'SendActiveItemRequest ResendLastActiveItemRequestForTest ResendActiveItemRequestForTest ActiveItemWireId ReadActiveItem BuildActiveItemRequest SendActiveItemReceipt SendActiveItemConsumerReceipt ActiveItemAckLookup RememberActiveItemAck TickActiveItemRequests HandleActiveItemAnswerConfirmation SendActiveItemUsed BuildActiveItemUsedPacket HandleActiveItemUsed MarkActiveItemRetired'
-    Members $f ($w16 -join ' ')
+    Members $f ($entries -join ' ')
     Members $items 'ActiveItemAnswerResendInterval ActiveProfileGoopLine ActiveItemUseDatagramSize MsgActiveItemUse ActiveItemProfileOffset ActiveItemRequestFlagsOffset ActiveItemRequestFlagsReceipt ActiveProfileEscape ActiveProfileHeal ActiveItemResultRejected ActiveItemReasonUnknownItem ActiveItemReasonProfile ActiveItemResultExecuted ActiveItemReasonNone ActiveItemReasonIndeterminate ActiveProfileDrill ActiveItemReasonDeferred ActiveProfileSummon ActiveProfileRoomObject ActiveProfileEscapeRope ActiveProfileStrike ActiveItemMaxAttempts ActiveItemGiveUpSeconds ActiveItemAckCapacityPerSlot ActiveItemRetryQuota ActiveItemReceiptRejected ActiveItemRetryInterval ActiveProfileShield ActiveItemRequestFlagsCheeseEnded ActiveProfileCheeseWheel ActiveItemHealKeyCapacity ActiveItemResendQuota MsgActiveItemUsed MsgDamageCredit activeEffectsState ActiveEffectWord'
     Members $tx 'ActiveItemAnswer AuthorityState AuthorityPeerView AuthorityPeers AuthorityParticipants AuthorityVerboseLogs AuthorityIsClient AuthoritySessionStarted AuthorityHosting AuthorityLogBoth AuthorityTrySendWorldPacketToPeer'
     'internal static class AuthorityValues {'
@@ -236,4 +235,4 @@ namespace EtgMultiplayer {
 ) -join [Environment]::NewLine
 Add-Type -TypeDefinition $types -CompilerOptions '/langversion:5' -IgnoreWarnings -WarningAction SilentlyContinue
 $count=[EtgMultiplayer.EtgMultiplayerPlugin]::RunW2009()
-"PASS T3-P3-W20-09: $count runtime checks; complete C#5 flow, 16 host entries, $($w16.Count) real validator forwards. Offline only."
+"PASS T3-P3-W20-09: $count runtime checks; complete C#5 flow, 16 host entries, $($entries.Count) validator entry paths. Offline only."

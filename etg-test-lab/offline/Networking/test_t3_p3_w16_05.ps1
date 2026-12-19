@@ -26,7 +26,6 @@ $ns=Unit EtgMultiplayerPacketValidation.cs
 $service=Member $ns PacketValidationDispatcher
 if($ns.Members.Count -ne 1 -or ($service.Modifiers.Text -join ' ') -cne 'internal static'){throw 'Dispatcher must be standalone'}
 $hostSrc=Member (Unit EtgMultiplayerActiveEffectFeedback.cs) EtgMultiplayerPlugin
-$methods=@($service.Members|ForEach-Object {$_.Identifier.ValueText})
 foreach($shim in 'PlayerPacketAccess','ActorPacketAccess','CombatPacketAccess','EconomyPacketAccess','CompletePacketScratch'){[void](Member $hostSrc $shim)}
 # For a concrete integration path use the actual player-domain superhot cases.
 $player=Member (Unit EtgMultiplayerPacketPlayer.cs) PacketPlayer
@@ -86,7 +85,9 @@ $code=@(
     foreach($cn in 'MsgSuperhotReport','MsgSuperhotState'){(Member (Member $hostSrc PlayerPacketAccess) $cn).ToString()}
     '}'
     (Member $hostSrc PacketValidationValues).ToString()
-    foreach($name in $methods){(Member $hostSrc $name).ToString()}
+    foreach($name in 'IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','IsCompleteProjectileRemoveRange'){
+        (Member $hostSrc $name).ToString()
+    }
 @'
     // The test double can claim an opcode but report false; further dispatch is a failure.
     internal static int seen, calls, lastOffset, lastLength;
@@ -119,8 +120,8 @@ $code=@(
         Check(!TryReadPacketOpcode(pad,off,7,out op)&&!TryReadPacketOpcode(pad,-1,8,out op)&&!TryReadPacketOpcode(pad,off,100,out op),"bounds");
         a[0]^=1;Check(TryValidatePacketRange(a,0,24,out valid)&&!valid&&calls==0,"magic rejected before ownership");
         Put(pad,off+8,BitConverter.GetBytes((uint)1));pad[off+6]=1;pad[off+7]=ProtocolRevision;Put(pad,off+12,BitConverter.GetBytes(0.5f));
-        Check(IsCompleteSuperhotPacket(pad,off,24,MsgSuperhotReport),"finite");
-        Put(pad,off+12,BitConverter.GetBytes(float.NaN));Check(!IsCompleteSuperhotPacket(pad,off,24,MsgSuperhotReport),"nonfinite");
+        Check(PacketValidationDispatcher.IsCompleteSuperhotPacket(pad,off,24,MsgSuperhotReport),"finite");
+        Put(pad,off+12,BitConverter.GetBytes(float.NaN));Check(!PacketValidationDispatcher.IsCompleteSuperhotPacket(pad,off,24,MsgSuperhotReport),"nonfinite");
         pad[off+6]=1;pad[off+7]=0;Check(IsCompleteProjectileRemoveRange(pad,off,12),"flags clear");pad[off+7]=1;Check(!IsCompleteProjectileRemoveRange(pad,off,12),"flags set");
         // A real player packet, evaluated through its unchanged production case.
         a[0]^=1;a[4]=MsgSuperhotReport;a[6]=1;a[7]=ProtocolRevision;Put(a,8,BitConverter.GetBytes((uint)1));

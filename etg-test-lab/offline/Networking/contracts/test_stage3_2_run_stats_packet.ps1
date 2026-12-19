@@ -60,8 +60,6 @@ $code = @(
     ($packet | Where-Object { $_.Identifier.ValueText -ceq 'PlayerPacketAccess' }).Members |
         Where-Object { $_.Declaration.Variables.Identifier.ValueText -ceq 'MsgRunStats' } | ForEach-Object { $_.ToString() }
     '}'
-    # Complete-B08StageUnit links the current production validator and its ports.
-    foreach ($helper in $helpers) { Get-Method $packet $helper }
     Get-Method $world IsCompleteWorldEnvelope
     Get-Method $world IsCompleteWorldEnvelopeRange
     Get-Method $world TryReadWorldPayload
@@ -219,7 +217,7 @@ public static void Run()
 } }
 '@
 ) -join [Environment]::NewLine
-$code = Complete-B08StageUnit $code 'EtgMultiplayerPlugin' @(0x22,0x0F) @('IsCompleteRunStatsPacket')
+$code = Complete-B08StageUnit $code 'EtgMultiplayerPlugin' @(0x22,0x0F) $helpers
 # Append the bound gate after assembling the unchanged shared domain projection.
 $code += [Environment]::NewLine + "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { $worldIngress } }"
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+'

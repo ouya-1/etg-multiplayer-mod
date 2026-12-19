@@ -1,21 +1,25 @@
-# Architecture V2 接力（2026-12-19 21:01）
+# Architecture V2 接力（2026-12-19 21:32）
 
 ## 现场与恢复
 
 - `#3158` 4/4 已关，PR #3166 合入 `main` 为 `991756ece`，本地与远端已核一致。合并树与独立候选 `9285f22cb` 无差异，产品 `src/` 相对 `34fe8d50f` 未改。迁移树 `C:\workbase\etg-wt-test-migration` 分支 `refactor/unify-test-lab` 已同步，保留，不继续在该分支做产品。旧根已移除，`etg-test-lab/` 是唯一正式根。
 - V2 第一项 #3159。`main=origin/main=4993da9f9`（#3158 交接），独立树 `C:\workbase\etg-wt-v2-3159`、分支 `fix/v2-cache-census-3159`，代码 `e49272b04` 仅产品诊断及 O1 两文件，已过安全检查并推送，PR #3168 待合入。仅离线，未用 WINDOW，未启动游戏/Steam/Unity，未部署。
 - 验证树 `C:\workbase\etg-wt-verify-v2-3159` 同代码提交，独占 `C:\workbase\etg-tmp-verify-v2-3159` 已空；调度根下 `v2-3159/exit.log` 记录 BuildOnly、Harmony、Core 11/11 退出 0。结果在验证树 `etg-test-lab/runs/offline/v2-3159-{core,affected}.json`。按两个实际变更路径 Affected 626 过、3 败、43 未准入，退出 1。逐项比 RC109 的同 672 项，仅 O1 FAIL→PASS；#3160/#3161/#3167 仍失败，未跑另一遍 V2 Full。`v2-3159/review/` 两项 Dot 只读复核（census、coverage）已返回，未见阻断。验证/工作者在途 0。
-- 第二项 #3169：`C:\workbase\etg-wt-v2-3169` 的 `refactor/v2-player-validation-3169` 从 #3168 分出，五条 PacketPlayer 校验、旧转发及直接投影消费者为独立写集。`git -C C:\workbase\etg-wt-v2-3169 status -sb` 后核最新交接，先处理 #3168，不把两个 PR 混为一次验收。
+- 第二项 #3169：`C:\workbase\etg-wt-v2-3169` 的 `refactor/v2-player-validation-3169` 从 #3168 头 `dacd1aa8d` 分出。`de5ba01d7` 修改 PacketPlayer、ActiveEffectFeedback 和 6 个直接测试；`38733d17b` 修第 7 个动态投影消费者。`C:\workbase\etg-tmp-v2-3169` 保留投影失败和修复后单项日志。B02 对照 47 个操作码、86464 次无差异；W16-05 8192 次 0 B。Cecil 比对两版 DLL，TryValidate 仅五处调用目标变更，插件转发 5→0。
+- PR #3170 基于 #3168，先合 #3168 后再改目标到 main，不能将 #3170 合进诊断分支。首轮验证树 `C:\workbase\etg-wt-verify-v2-3169`，日志 `C:\workbase\etg-refactor-plan-v10\v2-3169`。BuildOnly、Harmony、Core 均退出 0。受影响 682 项（`etg-test-lab/runs/offline/v2-3169-affected.json`）617/9/56，退出 1。`review/` 两项静核已返回，但实跑发现 W20-09 动态枚举了全部旧转发，已按该夹具真正经过的四个入口重接，152 项实跑通过。原候选另有 R7 5288 B、R15A 2784 B 和 Trap 6776 B，保留证据。R15A 和 Trap 两树单测 0 B；R7 同树重现 5400、3744 B；另用同进程逐树投影对照，R7 C# 语法等价、不含本次五个校验，均 0 B，尚未定位波动，不降低门限。
+- 最终候选 `38733d17b`，验证树 `C:\workbase\etg-wt-verify-v2-3169b`，日志 `C:\workbase\etg-refactor-plan-v10\v2-3169\final`。`exit.log`：BuildOnly、Harmony、Core 11/11 退出 0；按两产品、七测试路径跑 Affected 621 过、5 败、56 阻塞，退出 1，无超时/遗漏。树内 `etg-test-lab/runs/offline/v2-3169b-{core,affected}.json`；682 个 ID 对照 RC109 无状态变化。失败为 #3160、#3161、#3162 两项、#3167。W20-09 及三项分配本次过，前次波动另立 #3171（未定因）。未重新跑 Full，未实机、未用 WINDOW。
+- `review/` 与 `final/review/` 共四项静核已结束，最后两项查看 W20-09 及三项分配的生产依赖；没有在途任务或未集成写集。已清本轮首个验证树重复构建副本及空 TEMP，保留首次对照 JSON、日志和最终树。#3168 和 #3170 均待审；先合 #3168 再将 #3170 目标改到 main，确认其仅含 #3169 的差异及基线未变，依仓库规则合后更新票。不要直接把 #3170 合回诊断分支。
 - `C:\workbase\etg-refactor-plan-v10\v2-3158\codex106` 是调度根。`results/`、`review/`、`finish/`、`audit/` 对应 106a–g、107a–c、108a–b、109a–c；全部返回并复核，Dot 在途 0。`C:\workbase\etg-wt-testgov-<id>` 的原差异为已审阅输入，最终以集成提交为准，勿重新派单、套补丁或强清。反重力 `6f550c95-b287-4119-a3e3-414fec410981` 已交接，旧 w70 只读调度中止，残留 RUNNING 不代表活跃。并发总量≤10，同批至少两项独立任务，单账号≤3。
 
 ```powershell
-Set-Location C:\workbase\etg-wt-v2-3159
+Set-Location C:\workbase\etg-wt-v2-3169
 git fetch origin
 git status --short --branch --untracked-files=all
 git log -3 --oneline --decorate
-git diff --stat origin/main
-python -I -B -X utf8 tools/gitea_api.py GET repos/admin/etg-multiplayer-mod/issues/3159
-pwsh -NoProfile -NonInteractive -File etg-test-lab/offline/Diagnostics/test_track_v8_o1_cache_census.ps1
+git diff --stat dacd1aa8d HEAD
+python -I -B -X utf8 tools/gitea_api.py GET repos/admin/etg-multiplayer-mod/issues/3169
+Get-Content C:\workbase\etg-refactor-plan-v10\v2-3169\exit.log
+pwsh -NoProfile -NonInteractive -File etg-test-lab/offline/Networking/contracts/test_packet_player.ps1 -InMemory
 ```
 
 ## #3158 基线与边界
@@ -36,6 +40,6 @@ pwsh -NoProfile -NonInteractive -File etg-test-lab/offline/Diagnostics/test_trac
 
 ## V2 首批
 
-1. #3159 写集 `src/Gameplay/ItemsAndOther/Runtime/EtgMultiplayerCacheCensus.cs` 与 `etg-test-lab/offline/Diagnostics/test_track_v8_o1_cache_census.ps1`。从三个服务和 `weaponsState.lifeOrb.remoteLifeOrbStates` 读当前实例，保留旧标签顺序、引用去重、禁用路径、延迟创建与双实例隔离。`C:\workbase\etg-tmp-v2-3159` 下 `red.log`、`red-expanded.log` 复现遗漏及错标签，`o1-02.log`：C#5 975 项、禁用 10 万次 0 B；独立 DLL Cecil 核对 168 个根，751+9 条标准路径和 1 条特殊队列（非实际集合占用）。
-2. 再选 Networking 纯协议去反向依赖。Cecil 核 `PacketPlayer.TryValidate` 有 5 条 `IsComplete*` 经 Gameplay 的 `EtgMultiplayerActiveEffectFeedback.cs` 转回 `PacketValidationDispatcher`；先核反射及投影消费者。`PacketEntry` 仍寄存 World；保留 Whole/Slice/Shape、错误包归属、批量 ACK 归还、Harmony ABI、借用缓冲和分配门限，不以移除 partial 为目的。
+1. #3159 诊断从三个服务和 `weaponsState.lifeOrb.remoteLifeOrbStates` 读当前实例，保留原标签、排序和去重。`C:\workbase\etg-tmp-v2-3159` 中 `red.log`、`red-expanded.log` 为修前证据，`o1-02.log`：C#5 975 项、禁用 10 万次 0 B。Cecil 核对 168 个根、760 条标准路径和 1 条特殊队列（非实际集合占用）。
+2. #3169 的 RunStats、SpectrePhase、Vitals 0x34/0x35 和 Superhot 直接调现有 Networking 校验器。`PacketEntry` 和部分常量仍寄存其他域，后续以实际维护成本决定是否迁移；保留 Whole/Slice/Shape、错误包归属、批量 ACK 归还、Harmony ABI、借用缓冲和分配门限，不以移除 partial 为目的。
 3. #3048 已关但宝箱仍 partial；#3054 开放却已抽出 CheckpointTransferFlow；#3081/#3083 拟抽类型未见，不从旧票批量重启。仅 #3109 单独合入，不接回整批 W23–25。

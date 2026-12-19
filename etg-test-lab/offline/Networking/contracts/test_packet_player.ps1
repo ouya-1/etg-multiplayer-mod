@@ -57,7 +57,7 @@ function Project-Legacy {
 
 function Project-Player($index, [string]$space) {
     $legacy = $space -eq 'Before'
-    $validationMethods = 'CopyPacket','IsCompleteRunStatsPacket','IsCompleteSpectrePhasePacket',
+    $validationMethods = 'IsCompleteRunStatsPacket','IsCompleteSpectrePhasePacket',
         'IsCompleteVitals0x34Packet','IsCompleteVitals0x35Packet','IsCompleteSuperhotPacket'
     'using System; using System.Collections.Generic; using System.Text; using System.Runtime.InteropServices;'
     if (!$legacy) {
@@ -89,7 +89,7 @@ function Project-Player($index, [string]$space) {
         '}'
         $domain.Source
         'internal static class PacketValidationDispatcher {'
-        foreach ($method in $validationMethods) {
+        foreach ($method in @('CopyPacket') + $validationMethods) {
             (Get-TestMember -Index $index -TypeName EtgMultiplayer.PacketValidationDispatcher -Kind Method -Name $method).Source
         }
         '}'
@@ -141,10 +141,11 @@ function Project-Player($index, [string]$space) {
     $ids = @($fields | ForEach-Object { "F:$owner.$_" })
     (New-TestProjection -Index $index -MemberIds $ids).Code
     (Get-TestMember -Index $index -Id "T:$owner.CompletePacketScratch").Source
-    $methods = $validationMethods + @('ValidatePlayerPoseBatchPacket','IsFinite',
+    $methods = @('CopyPacket','ValidatePlayerPoseBatchPacket','IsFinite',
         'IsCompletePlayerViewportSlice','IsCompletePlayerNamePacketSlice','HuntProgressPacketValidSlice',
         'EnemyKillProgressPacketValidSlice','BossFlagProgressPacketValidSlice','UsesCurrentBossProgressCharacter')
     if ($legacy) {
+        $methods += $validationMethods
         $methods += 'WeaponFooterValid','IsCompletePlayerViewport','IsCompletePlayerNamePacket',
             'HuntProgressPacketValid','EnemyKillProgressPacketValid','BossFlagProgressPacketValid'
     }
