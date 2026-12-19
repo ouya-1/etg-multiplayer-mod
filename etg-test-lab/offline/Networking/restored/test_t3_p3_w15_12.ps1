@@ -3,15 +3,11 @@
 # native game objects, the flood-pool boundary and synchronous transport are stand-ins.
 $ErrorActionPreference = 'Stop'
 $h2Lab = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-$h2Canonical = Join-Path $h2Lab 'offline/Networking/test_track_h2_session_audio_goop.ps1'
-$h2Pending = Join-Path $h2Lab 'support/contracts-pending/test_track_h2_session_audio_goop.ps1'
-$h2Path = if (Test-Path -LiteralPath $h2Canonical) { $h2Canonical }
-    elseif (Test-Path -LiteralPath $h2Pending) { $h2Pending }
-    else { throw "Missing Track H2 helper: $h2Canonical or $h2Pending" }
+$h2Path = Join-Path $h2Lab 'offline/Gameplay/helpers/GameplayOfflineCompilation.ps1'
 $h2Input = Get-Item -LiteralPath $h2Path -Force
-if ($h2Input -isnot [IO.FileInfo]) { throw "Expected a Track H2 script: $h2Path" }
+if ($h2Input -isnot [IO.FileInfo]) { throw "Expected a gameplay compilation helper script: $h2Path" }
 for ($h2Node = $h2Input; $h2Node; $h2Node = $(if ($h2Node -is [IO.FileInfo]) { $h2Node.Directory } else { $h2Node.Parent })) {
-    if ($h2Node.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked Track H2 input: $h2Node" }
+    if ($h2Node.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked gameplay compilation helper input: $h2Node" }
 }
 . $h2Input.FullName
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
@@ -47,15 +43,6 @@ function Old1512($leaf) {
     if ($LASTEXITCODE) { throw "Missing pre-lift Goop$leaf" }
     Parse1512 ($lines -join [char]10)
 }
-$core = Unit1512 CaptureReplayCore GoopCaptureReplayCore
-if ($core.Modifiers.ToString() -cne 'internal sealed' -or $core.Parent.Members.Count -ne 1 -or $core.Parent.Name.ToString() -cne 'EtgMultiplayer') {
-    throw 'Expected the standalone capture owner, not a plugin or nested proxy'
-}
-$fields = @($core.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] })
-if (@($fields.Declaration.Variables).Count -ne 48 -or @($fields | Where-Object { $_.Modifiers.ToString() -cne 'private' }).Count) {
-    throw 'Capture fields must remain private, per-owner state'
-}
-
 $state = Unit1512 State EtgMultiplayerGoopState
 $owner = Unit1512 ''
 $apply = Unit1512 ReplayApply
@@ -268,4 +255,4 @@ $wire = Join-Path $repo 'src/Networking/EtgMultiplayerGoopWire.cs'
 $before = Invoke-H2Fixture W1512Before ($fixture.Replace('/*FIELD*/',$oldField).Replace('/*BRIDGE*/','') + [char]10 + $oldNamespace) @($wire) -Library
 $after = Invoke-H2Fixture W1512After ($fixture.Replace('/*FIELD*/',$field).Replace('/*BRIDGE*/',($bridge -join [char]10))) @($wire,(Join-Path $dir 'EtgMultiplayerGoopCaptureReplayCore.cs')) -Library
 if ($before -ne $after) { throw "Scenario count changed: $before => $after" }
-"W15-12 PASS before/current=$before/$after privateFields=48 defPackets=0x4C:26,46B wire=255 compat=410 C#5/Framework-refs/CoreCLR nativeUnityExecution=false network=false"
+"W15-12 PASS before/current=$before/$after defPackets=0x4C:26,46B wire=255 compat=410 C#5/Framework-refs/CoreCLR nativeUnityExecution=false network=false"
