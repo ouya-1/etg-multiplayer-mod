@@ -44,9 +44,39 @@ public static class W409Audit
             || parent.IsKind(SyntaxKind.PostIncrementExpression) || parent.IsKind(SyntaxKind.PreDecrementExpression)
             || parent.IsKind(SyntaxKind.PostDecrementExpression)) throw new Exception("Write: " + parent);
     }
-    public static SyntaxNode Scan(string source, bool coreFile, bool writerFile)
+    static bool NamespaceOwner(TypeDeclarationSyntax type, string name)
     {
-        var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.CSharp5));
+        var ns = type == null ? null : type.Parent as NamespaceDeclarationSyntax;
+        return ns != null && ns.Name.ToString() == "EtgMultiplayer"
+            && type is ClassDeclarationSyntax && type.Arity == 0 && type.TypeParameterList == null
+            && type.Identifier.ValueText == name;
+    }
+    static bool ReceiveUnexpected(SyntaxNode access, MemberAccessExpressionSyntax use)
+    {
+        var invocation = use == null ? null : use.Parent as InvocationExpressionSyntax;
+        var statement = invocation == null ? null : invocation.Parent as ExpressionStatementSyntax;
+        var block = statement == null ? null : statement.Parent as BlockSyntax;
+        var method = block == null ? null : block.Parent as MethodDeclarationSyntax;
+        return method != null && NamespaceOwner(method.Parent as TypeDeclarationSyntax, "EtgMultiplayerPlugin")
+            && method.ExplicitInterfaceSpecifier != null
+            && method.ExplicitInterfaceSpecifier.Name.ToString() == "EtgMultiplayer.DatagramReceiveFlow.IPort"
+            && method.Identifier.ValueText == "Unexpected" && method.Arity == 0 && method.TypeParameterList == null
+            && method.ReturnType.ToString() == "void" && method.ParameterList.Parameters.Count == 0
+            && method.Body == block && block.Statements.Count == 1 && statement.Expression == invocation
+            && invocation.Expression == use && invocation.ArgumentList.Arguments.Count == 0
+            && use.Expression == access && use.Name.Identifier.ValueText == "NoteUnexpectedPeer"
+            && access is IdentifierNameSyntax;
+    }
+    public static SyntaxNode Scan(string source, bool coreFile, bool writerFile, string path = "", SemanticModel model = null)
+    {
+        var tree = model == null ? CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.CSharp5)) : model.SyntaxTree;
+        IPropertySymbol directoryDisposition = null;
+        if (model != null)
+        {
+            var host = model.Compilation.GetTypeByMetadataName("EtgMultiplayer.EtgMultiplayerPlugin+SteamDirectoryHost");
+            if (host == null) throw new Exception("Missing SteamDirectoryHost symbol");
+            directoryDisposition = host.GetMembers("Disposition").OfType<IPropertySymbol>().Single();
+        }
         foreach (var d in tree.GetDiagnostics())
             if (d.Severity == DiagnosticSeverity.Error) throw new Exception(d.ToString());
         var root = tree.GetRoot();
@@ -85,9 +115,56 @@ public static class W409Audit
             if (id == null) continue;
             if (Fields.Contains(id.Identifier.ValueText))
                 CheckAccess(FullAccess(id), owner != null && id.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault() == owner);
+            if (directoryDisposition != null && id.Identifier.ValueText == "Disposition"
+                && SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(id).Symbol, directoryDisposition))
+            {
+                var carried = FullAccess(id);
+                var operation = carried.Parent as MemberAccessExpressionSyntax;
+                if (path != "Networking/EtgMultiplayerSteamDirectory.cs"
+                    || !NamespaceOwner(id.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault(), "SteamDirectoryCoordinator")
+                    || operation == null || operation.Expression != carried)
+                    throw new Exception("Owner escape: " + carried.Parent);
+                var command = operation.Name.Identifier.ValueText;
+                var invocation = operation.Parent as InvocationExpressionSyntax;
+                if (command == "Error") CheckAccess(FullAccess(operation), false);
+                else if ((command == "RecordError" || command == "ClearError" || command == "MarkMidRunEntry")
+                    && invocation != null && invocation.Expression == operation) Commands++;
+                else throw new Exception("Command escape: " + operation);
+            }
             if (id.Identifier.ValueText != "steamRoomDisposition") continue;
             var access = FullAccess(id);
             var use = access.Parent as MemberAccessExpressionSyntax;
+            if (path == "Networking/EtgMultiplayerChallengeRoomTransport.cs")
+            {
+                if (!ReceiveUnexpected(access, use)) throw new Exception("Owner escape: " + access.Parent);
+                Commands++;
+                continue;
+            }
+            var enclosing = access.Ancestors().OfType<TypeDeclarationSyntax>().ToArray();
+            var propOwner = access.Ancestors().OfType<PropertyDeclarationSyntax>().FirstOrDefault();
+            var statement = access.Parent as ReturnStatementSyntax;
+            bool pluginPort = enclosing.Length == 2 && enclosing[0].TypeParameterList == null
+                && enclosing[1].TypeParameterList == null && enclosing[1].Identifier.ValueText == "EtgMultiplayerPlugin"
+                && enclosing[1].Parent is NamespaceDeclarationSyntax
+                && ((NamespaceDeclarationSyntax)enclosing[1].Parent).Name.ToString() == "EtgMultiplayer";
+            if (pluginPort && statement != null && access.ToString() == "owner.steamRoomDisposition"
+                && propOwner != null && propOwner.Modifiers.ToString() == "internal" && ReadOnly(propOwner)
+                && propOwner.AccessorList.Accessors[0].Body != null && propOwner.AccessorList.Accessors[0].Body.Statements.Count == 1
+                && ((path == "Gameplay/ItemsAndOther/Traversal/EtgMultiplayerFoyerBossRush.cs"
+                        && enclosing[0] is StructDeclarationSyntax && enclosing[0].Identifier.ValueText == "SteamDirectoryHost"
+                        && propOwner.Identifier.ValueText == "Disposition" && propOwner.Type.ToString() == "SteamRoomDispositionCore")
+                    || (path == "Session/EtgMultiplayerSessionAuthorityAccess.cs"
+                        && enclosing[0] is StructDeclarationSyntax && enclosing[0].Identifier.ValueText == "ParticipantIdentityPort"
+                        && propOwner.Identifier.ValueText == "steamRoomDisposition" && propOwner.Type.ToString() == "EtgMultiplayer.SteamRoomDispositionCore")))
+                continue;
+            var arg = access.Parent as ArgumentSyntax;
+            var call = arg == null ? null : arg.Parent.Parent as InvocationExpressionSyntax;
+            var method = access.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
+            if (path == "Networking/EtgMultiplayerSteamBridge.cs" && access.ToString() == "steamRoomDisposition"
+                && method != null && call != null && arg.RefKindKeyword.RawKind == 0 && call.ArgumentList.Arguments.Count == 1
+                && ((method.Identifier.ValueText == "UninstallSteamSocketsBackend" && call.Expression.ToString() == "steamBackendTransportSlots.RetireSockets")
+                    || (method.Identifier.ValueText == "UninstallSteamLegacyBackend" && call.Expression.ToString() == "steamBackendTransportSlots.RetireLegacy")))
+                continue;
             if (!writerFile || use == null || use.Expression != access) throw new Exception("Owner escape: " + access.Parent);
             if (Views.Contains(use.Name.Identifier.ValueText)) CheckAccess(FullAccess(use), false);
             else if (use.Parent is InvocationExpressionSyntax && ((InvocationExpressionSyntax)use.Parent).Expression == use) Commands++;
@@ -102,16 +179,28 @@ $owned = 'Networking/EtgMultiplayerSteamBridge.cs','Networking/EtgMultiplayerMod
     'Networking/EtgMultiplayerSteamDirectory.cs','Networking/EtgMultiplayerSteamRecovery.cs',
     'Session/EtgMultiplayerIdentity.cs','Session/EtgMultiplayerSession.cs'
 $corePath = 'Networking/EtgMultiplayerSteamRoomDispositionCore.cs'
+$receivePath = 'Networking/EtgMultiplayerChallengeRoomTransport.cs'
 $units = @{}
+$index = New-TestInputIndex -SourceFiles $files.FullName
+$trees = @{}
+foreach ($tree in $index.Compilation.SyntaxTrees) { $trees[$tree.FilePath] = $tree }
 foreach ($f in $files) {
     $path = [IO.Path]::GetRelativePath($src,$f.FullName).Replace('\','/')
     $isCore = $path -ceq $corePath
     $code = [IO.File]::ReadAllText($f.FullName)
-    try { $ast = [W409Audit]::Scan($code,$isCore,($path -cin $owned)) }
+    $model = $index.Compilation.GetSemanticModel($trees[$f.FullName])
+    try { $ast = [W409Audit]::Scan($code,$isCore,($path -cin $owned),$path,$model) }
     catch { throw "$path : $_" }
     if ($isCore) { $coreText = $code; $coreType = $ast.Members[0].Members[0] }
+    if ($path -ceq $receivePath) { $receiveAst = $ast; $receiveText = $code }
     if ($path -cin $owned) {
-        $ownerName = if ($path -ceq 'Networking/EtgMultiplayerSteamRecovery.cs') { 'SteamMembershipRecovery' } else { 'EtgMultiplayerPlugin' }
+        $ownerName = switch -CaseSensitive ($path) {
+            'Networking/EtgMultiplayerSteamRecovery.cs' { 'SteamMembershipRecovery' }
+            'Networking/EtgMultiplayerModReceivePump.cs' { 'DatagramReceiveFlow' }
+            'Networking/EtgMultiplayerSteamDirectory.cs' { 'SteamDirectoryCoordinator' }
+            'Session/EtgMultiplayerIdentity.cs' { 'ParticipantIdentityFlow' }
+            default { 'EtgMultiplayerPlugin' }
+        }
         $plugin = @($ast.Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq $ownerName })
         if ($plugin.Count -ne 1) { throw "Expected one $ownerName in $path" }
         $units[$path] = $plugin[0]
@@ -131,11 +220,33 @@ $bad = [ordered]@{
     'string steamError { get; set; }' = 'Setter:'
     'long steamUnexpectedPeers;' = 'Outside field:'
     'object F(){ return steamRoomDisposition; }' = 'Owner escape:'
+    'object F(){ return owner.steamRoomDisposition; }' = 'Owner escape:'
+    'void F(){ external.RetireSockets(steamRoomDisposition); }' = 'Owner escape:'
 }
 foreach ($snippet in $bad.Keys) {
     try { $null = [W409Audit]::Scan("class Bad { $snippet }",$false,$true) }
     catch { if ($_.Exception.GetBaseException().Message.StartsWith($bad[$snippet])) { continue }; throw }
     throw "Missed negative: $snippet"
+}
+$foyerPath = 'Gameplay/ItemsAndOther/Traversal/EtgMultiplayerFoyerBossRush.cs'
+$portBad = @(
+    @{ Path=$foyerPath; Code='namespace EtgMultiplayer { partial class EtgMultiplayerPlugin { struct SteamDirectoryHost { object Leak() { return owner.steamRoomDisposition; } } } }' }
+    @{ Path=$foyerPath; Code='namespace EtgMultiplayer { partial class EtgMultiplayerPlugin { struct Decoy { internal SteamRoomDispositionCore Disposition { get { return owner.steamRoomDisposition; } } } } }' }
+    @{ Path='Networking/EtgMultiplayerSteamDirectory.cs'; Code='namespace EtgMultiplayer { class SteamDirectoryCoordinator { object Leak(EtgMultiplayerPlugin.SteamDirectoryHost port) { return port.Disposition; } } }' }
+    @{ Name='directory-disposition-alias'; Path='Networking/EtgMultiplayerSteamDirectory.cs'; Code='namespace EtgMultiplayer { class SteamDirectoryCoordinator { object Leak(EtgMultiplayerPlugin.SteamDirectoryHost source) { var alias = source; return alias.Disposition; } } }' }
+    @{ Name='receive-command-outside-boundary'; Path='Networking/EtgMultiplayerChallengeRoomTransport.cs'; Code='namespace EtgMultiplayer { partial class EtgMultiplayerPlugin { void Outside() { steamRoomDisposition.NoteUnexpectedPeer(); } } }' }
+)
+foreach ($case in $portBad) {
+    $model = $null
+    if ($case.Path -ceq 'Networking/EtgMultiplayerSteamDirectory.cs') {
+        $oldTree = $trees[(Join-Path $src $case.Path)]
+        $caseTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($case.Code,$oldTree.Options,$oldTree.FilePath)
+        $mutated = $index.Compilation.ReplaceSyntaxTree($oldTree,$caseTree)
+        $model = $mutated.GetSemanticModel($caseTree)
+    }
+    try { $null = [W409Audit]::Scan($case.Code,$false,$true,$case.Path,$model); throw 'Missed disposition port escape' }
+    catch { if (!$_.Exception.GetBaseException().Message.StartsWith('Owner escape:')) { throw } }
+    if ($case.Name) { Write-Output "W4-09 negative PASS $($case.Name)" }
 }
 $leak = $coreText.Insert($coreType.OpenBraceToken.Span.End, ' internal string[] Leak() { return new string[1]; } ')
 try { $null = [W409Audit]::Scan($leak,$true,$false); throw 'Missed mutable return' }
@@ -149,9 +260,9 @@ function Pick($type,$name) {
     if ($match.Count -ne 1) { throw "Expected one member $name" }
     $match[0]
 }
-function CallSite($method,$command,$statementKind) {
+function CallSite($method,$command,$statementKind,$receiver='steamRoomDisposition') {
     $match = @($method.DescendantNodes() | Where-Object {
-        $_.Kind() -eq 'InvocationExpression' -and $_.Expression.ToString() -ceq "steamRoomDisposition.$command"
+        $_.Kind() -eq 'InvocationExpression' -and $_.Expression.ToString() -ceq "$receiver.$command"
     })
     if ($match.Count -ne 1) { throw "$($method.Identifier): expected one $command" }
     $n = $match[0]
@@ -171,9 +282,59 @@ $enter = CallSite $enterMethod 'RecordEnterResult' 'ExpressionStatement'
 $stale = @($enterMethod.Body.Statements | Where-Object { $_.Kind() -eq 'IfStatement' -and $_.Condition.ToString() -ceq 'stale' })
 $validate = @($enterMethod.DescendantNodes() | Where-Object { $_.Kind() -eq 'InvocationExpression' -and $_.Expression.ToString() -ceq 'ValidateSteamRoomAuthority' })
 if ($stale.Count -ne 1 -or $validate.Count -ne 1 -or $stale[0].Span.End -gt $enter.Span.Start -or $enter.Span.End -gt $validate[0].Span.Start) { throw 'Enter result must be after stale exit and before authority/midrun marker' }
-$midrun = CallSite (Pick $units[$owned[2]] 'ValidateSteamRoomAuthority') 'MarkMidRunEntry' 'IfStatement'
-$inbound = Pick $units[$owned[1]] 'SteamInboundStillAuthorized'
-$hello = CallSite (Pick $units[$owned[4]] 'HandleParticipantHello') 'NoteUnexpectedPeer' 'IfStatement'
+$midrun = CallSite (Pick $units[$owned[2]] 'ValidateSteamRoomAuthority') 'MarkMidRunEntry' 'IfStatement' 'port.Disposition'
+function Receive-Forwarders($root) {
+    $owners = @(foreach ($ns in $root.Members) {
+        if ($ns.Kind() -ne 'NamespaceDeclaration' -or $ns.Name.ToString() -cne 'EtgMultiplayer') { continue }
+        $ns.Members | Where-Object {
+            $_.Kind() -eq 'ClassDeclaration' -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and
+            $_.Arity -eq 0 -and $null -eq $_.TypeParameterList
+        }
+    })
+    if ($owners.Count -ne 1) { throw 'Receive port boundary: EtgMultiplayerPlugin owner' }
+    foreach ($spec in @(
+        @{ Name='IsSteam'; Type='bool'; Args='PeerHandle'; Statement='ReturnStatement' }
+        @{ Name='Authorized'; Type='bool'; Args='PeerHandle,byte[],int,int'; Statement='ReturnStatement' }
+        @{ Name='Unexpected'; Type='void'; Args=''; Statement='ExpressionStatement' }
+    )) {
+        $nodes = @($owners[0].Members | Where-Object {
+            $_.Kind() -eq 'MethodDeclaration' -and $_.Identifier.ValueText -ceq $spec.Name -and
+            $_.Arity -eq 0 -and $null -eq $_.TypeParameterList -and $_.Modifiers.Count -eq 0 -and
+            $_.ReturnType.ToString() -ceq $spec.Type -and $null -ne $_.ExplicitInterfaceSpecifier -and
+            $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'EtgMultiplayer.DatagramReceiveFlow.IPort' -and
+            ($_.ParameterList.Parameters.Type -join ',') -ceq $spec.Args -and
+            !($_.ParameterList.Parameters | Where-Object { $_.Modifiers.Count -ne 0 })
+        })
+        if ($nodes.Count -ne 1 -or $nodes[0].Body.Statements.Count -ne 1 -or
+            $nodes[0].Body.Statements[0].Kind() -ne $spec.Statement -or !$nodes[0].Body.Statements[0].Expression -or
+            $nodes[0].Body.Statements[0].Expression.Kind() -ne 'InvocationExpression') {
+            throw "Receive port boundary: $($spec.Name)"
+        }
+        $nodes[0]
+    }
+}
+$forwarders = @(Receive-Forwarders $receiveAst)
+$unexpected = $forwarders[2]
+$receiveBad = [ordered]@{
+    'receive-unexpected-missing' = $receiveText.Remove($unexpected.Span.Start,$unexpected.Span.Length)
+    'receive-unexpected-comment-only' = $receiveText.Remove($unexpected.Body.Span.Start,$unexpected.Body.Span.Length).
+        Insert($unexpected.Body.Span.Start,'{ /* { steamRoomDisposition.NoteUnexpectedPeer(); } */ }')
+}
+foreach ($name in $receiveBad.Keys) {
+    $mutatedAst = [W409Audit]::Scan($receiveBad[$name],$false,$false,$receivePath)
+    try { $null = Receive-Forwarders $mutatedAst; throw "Missed negative: $name" }
+    catch { if ($_.Exception.GetBaseException().Message -cne 'Receive port boundary: Unexpected') { throw } }
+    Write-Output "W4-09 negative PASS $name"
+}
+$receiveFlow = $units[$owned[1]]
+$inbound = Pick $receiveFlow 'SteamInboundStillAuthorized'
+$unattributed = Pick $receiveFlow 'pumpUnattributed'
+$interface = Pick $receiveFlow 'IPort'
+$portApi = $(foreach ($method in $forwarders) { Pick $interface $method.Identifier.ValueText }) -join [Environment]::NewLine
+$forwarderText = $forwarders -join [Environment]::NewLine
+$midrun = $midrun.ToString().Replace('port.Disposition.', 'steamRoomDisposition.')
+$hello = (CallSite (Pick $units[$owned[4]] 'HandleParticipantHello') 'NoteUnexpectedPeer' 'IfStatement' 'port.steamRoomDisposition').
+    ToString().Replace('port.', '')
 foreach ($m in 'TickSteamSocketsFlow','OnSteamLobbyChatUpdate','LeaveSteamLobby') {
     $branch = CallSite (Pick $bridge $m) 'DeferMenuReturn' 'IfStatement'
     if ($branch.Condition.ToString() -cne 'GameManager.Instance.IsLoadingLevel') { throw "$m no longer defers on loading" }
@@ -192,13 +353,21 @@ $fixture = @"
 using System;
 $coreText
 namespace EtgMultiplayer {
-public sealed class DispositionProbe {
+internal struct PeerHandle { public bool steam, admitted; }
+internal sealed class DatagramReceiveFlow {
+    internal interface IPort {
+        $portApi
+    }
+    $unattributed
+    $inbound
+}
+public sealed class DispositionProbe : EtgMultiplayer.DatagramReceiveFlow.IPort {
     $holder
     $errorGetter
     $counter
     void Enter(EnterResult result, bool ioFailure, int members) { $enter }
     void MidRun(bool recovering, string phase, bool midRunAllowed, int memberCap, int effectiveCount) { $midrun }
-    $inbound
+    $forwarderText
     void Hello(PeerHandle endpoint, Guid identity, int assignedSlot) { $hello accepted++; }
     void Reject(bool loadingLevel, bool inDungeon) { $reject }
     void TickReturn() { $tick }
@@ -207,8 +376,11 @@ public sealed class DispositionProbe {
     void LeavePrefix() { $leavePrefix }
 "@ + @'
 
+    readonly DatagramReceiveFlow receiveFlow = new DatagramReceiveFlow();
+    bool SteamInboundStillAuthorized(PeerHandle from, byte[] data, int offset, int count) {
+        return receiveFlow.SteamInboundStillAuthorized(this, from, data, offset, count);
+    }
     struct EnterResult { public uint m_EChatRoomEnterResponse; public bool m_bLocked; }
-    struct PeerHandle { public bool steam, admitted; }
     bool IsSteamPeerHandle(PeerHandle peer) { return peer.steam; }
     bool SteamPeerPacketAuthorized(PeerHandle peer, byte[] data, int offset, int count) { return peer.admitted; }
     bool BindSteamParticipant(PeerHandle peer, Guid identity, int slot) { return peer.admitted; }
@@ -217,7 +389,7 @@ public sealed class DispositionProbe {
     int BuildPacket(int type, int slot, int position, int reason) { return reason; }
     void SendTo(int packet, PeerHandle peer) { countAtRejection = steamUnexpectedPeers; }
     void LogBoth(string text) {}
-    long pumpUnattributed, countAtRejection, steamLeaves;
+    long countAtRejection, steamLeaves;
     int accepted;
 
     sealed class GameManager {
@@ -227,7 +399,13 @@ public sealed class DispositionProbe {
         internal void ForceUnpause() { calls += "unpause;"; IsPaused = false; }
         internal void LoadMainMenu() { calls += "menu;"; onLoad(); }
     }
-    bool sessionStarted, reopenNetworkMenuAfterLeave, transportReady, hosting, UsesSteamTransport;
+    bool sessionStarted, transportReady, hosting, UsesSteamTransport;
+    readonly Admission sessionAdmission = new Admission();
+    bool reopenNetworkMenuAfterLeave { get { return sessionAdmission.Reopen; } set { sessionAdmission.Reopen = value; } }
+    sealed class Admission {
+        internal bool Reopen;
+        internal void RequestMenuReopenAfterLeave() { Reopen = true; }
+    }
     bool UseSteamTransport() { return transportReady; }
     void SetSteamEvent(string value) {}
     object steamLobby;
@@ -278,7 +456,7 @@ public sealed class DispositionProbe {
         Check(a.SteamInboundStillAuthorized(local,null,0,0) && a.SteamInboundStillAuthorized(allowed,null,0,0)
             && a.steamUnexpectedPeers == 0, "unrelated/authorized receive");
         Check(!a.SteamInboundStillAuthorized(refused,null,0,0) && !a.SteamInboundStillAuthorized(refused,null,0,0)
-            && a.steamUnexpectedPeers == 2 && a.pumpUnattributed == 2, "count each rejected receive");
+            && a.steamUnexpectedPeers == 2 && a.receiveFlow.pumpUnattributed == 2, "count each rejected receive");
         a.Hello(local,Guid.Empty,1); a.Hello(allowed,Guid.Empty,1); a.Hello(refused,Guid.Empty,1);
         Check(a.accepted == 2 && a.countAtRejection == 3 && a.steamUnexpectedPeers == 3, "count rejected hello before refusal");
         Check(b.Fresh(), "other plugin unaffected");
@@ -329,8 +507,10 @@ $count = [EtgMultiplayer.DispositionProbe]::Run()
 # A tempting broad leave reset must break a behavioral assertion, not merely compilation.
 $body = (Pick $coreType 'ClearError').Body
 $mutantCore = $coreText.Insert($body.CloseBraceToken.Span.Start,' pendingSteamRemovedReturnToMenu = false; ')
-$mutant = $fixture.Replace($coreText,$mutantCore).Replace('namespace EtgMultiplayer','namespace W409BroadReset')
+$mutant = $fixture.Replace($coreText,$mutantCore).Replace('namespace EtgMultiplayer','namespace W409BroadReset').
+    Replace('EtgMultiplayer.DatagramReceiveFlow.IPort','W409BroadReset.DatagramReceiveFlow.IPort')
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition $mutant
 try { $null = [W409BroadReset.DispositionProbe]::Run(); throw 'Missed broad leave reset' }
 catch { if ($_.Exception.GetBaseException().Message -cne 'leave preserves disposition') { throw } }
-Write-Output "PASS T3-P2-W4-09 src=$($files.Count) fields=4 commands=$commands externalWrites=0 ref/out=0 mutableEscapes=0 C#5=$count/$count negative=$($bad.Count+2)/$($bad.Count+2)"
+$negatives = $bad.Count + $portBad.Count + $receiveBad.Count + 2 # Mutable return and broad leave reset.
+Write-Output "PASS T3-P2-W4-09 src=$($files.Count) fields=4 commands=$commands externalWrites=0 ref/out=0 mutableEscapes=0 C#5=$count/$count negative=$negatives/$negatives"

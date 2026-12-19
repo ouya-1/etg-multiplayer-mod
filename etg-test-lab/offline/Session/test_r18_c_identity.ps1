@@ -25,28 +25,125 @@ function Block($text, $signature, $indent = 8) {
     if ($matchesFound.Count -ne 1) { throw "Missing or ambiguous: $signature" }
     $matchesFound[0].Value
 }
-function Slice($text, $first, $stop) {
-    $i = $text.IndexOf($first, [StringComparison]::Ordinal)
-    if ($i -lt 0) { throw "Missing: $first" }
-    $j = $text.IndexOf($stop, $i + $first.Length, [StringComparison]::Ordinal)
-    if ($j -lt 0) { throw "Missing: $stop" }
-    $text.Substring($i, $j - $i)
-}
 $protocol = Source Protocol
-$identity = Source Identity
-$world = Source World
-$spice = Source Spice
+. (Join-Path $root 'tools/test_input_index.ps1')
+$index = New-TestInputIndex -SourceDirectory (Join-Path $root src)
+$pluginType = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$port = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EtgMultiplayerPlugin.ParticipantIdentityPort'
+$ctor = @($port.Node.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax] })
+if ($ctor.Count -ne 1 -or [IO.Path]::GetFileName($port.Path) -cne 'EtgMultiplayerSessionAuthorityAccess.cs') { throw 'Expected the actual participant identity port' }
+function World-Method([string]$name) {
+    $member = Get-TestMember -Index $index -TypeName $pluginType -Kind Method -Name $name
+    if ([IO.Path]::GetFileName($member.Path) -cne 'EtgMultiplayerWorld.cs') { throw "Unexpected owner of $name" }
+    $member.Node
+}
+function Tokens($node) { ($node.DescendantTokens() | ForEach-Object Text) -join '' }
+function Calls($node,[string]$name) {
+    $node.DescendantNodes() | Where-Object {
+        $_.Kind() -eq 'InvocationExpression' -and
+            ($_.Expression.Identifier.ValueText -ceq $name -or $_.Expression.Name.Identifier.ValueText -ceq $name)
+    }
+}
+function Read-SpiceRoute($ingress, $combat) {
+    # Only executable top-level returns can establish this ingress ordering.
+    $conditions = @(
+        '!TryGetClientWorldSender(source,packet[4],outconnection,packet)'
+        'connection.recoveryRequired&&packet[4]!=MsgEnemyRequest'
+        'packet[4]!=MsgEnemyRequest&&!recoveryReadiness.AllowGameplayRequest()'
+        'TryUpCombatAndStats(packet,source,connection)'
+    )
+    $gates = @()
+    foreach ($condition in $conditions) {
+        $nodes = @($ingress.Body.Statements | Where-Object {
+            $_.Kind() -eq 'IfStatement' -and (Tokens $_.Condition) -ceq $condition
+        })
+        if ($nodes.Count -ne 1 -or $nodes[0].Else) { throw "Spice ingress boundary: $condition" }
+        $exitNode = $nodes[0].Statement
+        if ($gates.Count -in 1,2) {
+            if ($exitNode.Kind() -ne 'Block' -or $exitNode.Statements.Count -ne 2 -or
+                $exitNode.Statements[0].Kind() -ne 'IfStatement') { throw "Spice ingress boundary: $condition" }
+            $exitNode = $exitNode.Statements[1]
+        }
+        if ((Tokens $exitNode) -cne 'return;' -or ($gates.Count -gt 0 -and $nodes[0].SpanStart -le $gates[-1].SpanStart)) {
+            throw "Spice ingress order: $condition"
+        }
+        $gates += $nodes[0]
+    }
+    if (@(Calls $ingress 'TryUpCombatAndStats').Count -ne 1 -or @(Calls $ingress 'HandleSpiceState').Count -ne 0) {
+        throw 'Spice ingress boundary: duplicate or direct handler'
+    }
+    # Project exactly the real Spice arm of the combat chain and its real
+    # consumed/unmatched returns; unrelated combat actions are outside this fixture.
+    $body = $combat.Body.Statements
+    if ($body.Count -ne 2 -or (Tokens $body[1]) -cne 'returntrue;') { throw 'Spice combat route: consumed return' }
+    $arm = @()
+    $current = $body[0]
+    while ($current -and $current.Kind() -eq 'IfStatement') {
+        if ((Tokens $current.Condition) -ceq 'packet[4]==MsgSpiceState') { $arm += $current }
+        $current = $current.Else.Statement
+    }
+    if (!$current -or (Tokens $current) -cne 'returnfalse;' -or $arm.Count -ne 1 -or
+        (Tokens $arm[0].Statement) -cne 'HandleSpiceState(packet,connection);' -or @(Calls $combat 'HandleSpiceState').Count -ne 1) {
+        throw 'Spice combat route: executable handler or unmatched return'
+    }
+    $signature = $combat.ToString().Substring(0, $combat.Body.SpanStart - $combat.SpanStart)
+    [pscustomobject]@{
+        Gates = $gates
+        Arm = $arm[0]
+        Code = "$signature { $($arm[0].WithElse($null)) else $current $($body[1]) }"
+    }
+}
+$ingress = World-Method HandleClientWorldPacket
+$combat = World-Method TryUpCombatAndStats
+$route = Read-SpiceRoute $ingress $combat
+function Mutate-Method($method,[int]$start,[int]$end,[string]$replacement) {
+    $text = $method.ToString().Remove($start - $method.SpanStart,$end - $start).Insert($start - $method.SpanStart,$replacement)
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText("class Mutant { $text }")
+    if ($tree.GetDiagnostics() | Where-Object Severity -eq Error) { throw 'Invalid syntax in R18C negative control' }
+    $tree.GetRoot().Members[0].Members[0]
+}
+$dispatch = $route.Gates[3]
+$peerGate = $route.Gates[1]
+$readyGate = $route.Gates[2]
+$handler = $route.Arm.Statement
+$mutations = @(
+    @{ Name='comment-only-combat-dispatch'; Ingress=(Mutate-Method $ingress $dispatch.Span.Start $dispatch.Span.End "/* $dispatch */");
+        Combat=$combat; Expected='Spice ingress boundary:' }
+    @{ Name='comment-only-spice-handler'; Ingress=$ingress;
+        Combat=(Mutate-Method $combat $handler.Span.Start $handler.Span.End "{ /* $handler */ }"); Expected='Spice combat route:' }
+    @{ Name='reversed-recovery-gates'; Ingress=(Mutate-Method $ingress $peerGate.Span.Start $readyGate.Span.End "$readyGate $peerGate");
+        Combat=$combat; Expected='Spice ingress order:' }
+)
+foreach ($case in $mutations) {
+    try { $null = Read-SpiceRoute $case.Ingress $case.Combat; throw "Missed R18C negative: $($case.Name)" }
+    catch { if (!$_.Exception.GetBaseException().Message.StartsWith($case.Expected,[StringComparison]::Ordinal)) { throw } }
+    Write-Output "R18C negative PASS $($case.Name)"
+}
+$spiceAst = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source Spice)).GetRoot()
+$spiceOwner = @($spiceAst.Members | Where-Object { $_.Kind() -eq 'NamespaceDeclaration' -and $_.Name.ToString() -ceq 'EtgMultiplayer' } |
+    ForEach-Object Members | Where-Object { $_.Kind() -eq 'ClassDeclaration' -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $_.Arity -eq 0 })
+if ($spiceOwner.Count -ne 1) { throw 'Expected the production Spice owner' }
 $code = @(
-    'using System; using System.Collections.Generic; using System.Net; using System.Runtime.InteropServices; using System.Text;'
+    'using System; using System.Collections.Generic; using System.Net; using System.Runtime.InteropServices; using System.Text; using System.Globalization; using System.Reflection;'
+    'namespace EtgMultiplayer {'
     Block $protocol 'public static class WireProtocol' 4
     Block $protocol 'public sealed class OriginBindingTable' 4
     Block $protocol 'public struct WireEnvelope' 4
     Block $protocol 'public static class EnvelopeCodec' 4
     Block (Source Transport) 'public struct PeerHandle :' 4
+    'static class DoorLockWire {'
+    (Get-TestMember -Index $index -TypeName 'EtgMultiplayer.DoorLockWire' -Kind Field -Name MsgDoorLockRequest).Source
+    '} static class SharedKeyWire {'
+    (Get-TestMember -Index $index -TypeName 'EtgMultiplayer.SharedKeyWire' -Kind Field -Name Size).Source
+    '} internal static class ParticipantIdentityFlow {'
+    foreach ($name in 'BindPeerOrigin','ReleasePeerOrigin') {
+        (Get-TestMember -Index $index -TypeName 'EtgMultiplayer.ParticipantIdentityFlow' -Kind Method -Name $name).Source
+    }
+    '}'
 @'
 public class EtgMultiplayerPlugin
 {
-    class Peer {
+    internal class Peer {
         public Guid participantId = Guid.NewGuid(), incarnationId;
         public uint originBinding, spiceSequence, cloverSequence, superhotSequence;
         public int assignedSlot = 1, superhotFloor;
@@ -55,7 +152,7 @@ public class EtgMultiplayerPlugin
         public SuperhotSample superhot;
         public float lastRx;
     }
-    struct SuperhotSample {}
+    internal struct SuperhotSample {}
     class AdrenalineRoomState { public readonly HashSet<uint> RemoteAttempts = new HashSet<uint>(); }
     readonly Dictionary<int,AdrenalineRoomState> adrenalineRooms = new Dictionary<int,AdrenalineRoomState>();
     readonly OriginBindingTable originBindings = new OriginBindingTable();
@@ -91,18 +188,35 @@ public class EtgMultiplayerPlugin
     byte[] lastBroadcast;
     void BroadcastWorldPacket(byte[] packet) { broadcasts++; lastBroadcast = packet; }
     void SendWorldPacket(byte[] packet, PeerHandle target) { throw new Exception("unexpected client send"); }
+    // Unrelated routes are not tested here. A Spice packet must be consumed
+    // by the executable combat arm before it can reach any later route.
+    bool TryUpBeforeRecovery(byte[] packet, PeerHandle handle, Peer connection) { return false; }
+    bool TryUpAudioAndEffects(byte[] packet, PeerHandle handle, Peer connection) { return false; }
+    bool TryUpPlayerPresentation(byte[] packet, Peer connection) { return false; }
+    bool TryUpTransactions(byte[] packet, PeerHandle handle, Peer connection) { throw new Exception("Spice fell through combat"); }
+    bool TryUpRelaysAndObjects(byte[] packet, PeerHandle handle, Peer connection) { throw new Exception("unexpected relay"); }
+    bool TryUpMotionAndDescriptors(byte[] packet, PeerHandle handle, Peer connection) { throw new Exception("unexpected motion"); }
 '@
-    Block $identity 'private uint BindPeerOrigin('
-    Block $identity 'private void ReleasePeerOrigin('
-    Slice $spice '[StructLayout(' 'private void InstallSpiceHooks('
-    Block $spice 'public static int SpiceLootCount('
-    Block $spice 'private void PublishSpiceState('
-    Block $spice 'private void HandleSpiceState('
-    Block $world 'private bool TryGetClientWorldSender('
-    Slice $world 'private void HandleClientWorldPacket(' 'if (packet[4] == CrestOfferingWire.Message'
-    Slice $world 'if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)' '// #220'
-    Slice $world 'if (packet[4] == MsgSpiceState)' 'else if (packet[4] == MsgCloverReport'
+    'internal struct ParticipantIdentityPort {'
+    (Get-TestMember -Index $index -TypeName ($pluginType+'+ParticipantIdentityPort') -Kind Field -Name owner).Source
+    $ctor[0].ToString()
+    (Get-TestMember -Index $index -TypeName ($pluginType+'+ParticipantIdentityPort') -Kind Property -Name originBindings).Source
+    foreach ($name in 'ReleaseAttempts','ClearSlotVitalsEquipment','RetireCoinAnnounceWindow','RetirePlayerShotPeer') {
+        (Get-TestMember -Index $index -TypeName ($pluginType+'+ParticipantIdentityPort') -Kind Method -Name $name).Source
+    }
     '}'
+    foreach ($name in 'BindPeerOrigin','ReleasePeerOrigin') {
+        (Get-TestMember -Index $index -TypeName $pluginType -Kind Method -Name $name).Source
+    }
+    foreach ($name in 'SpiceNative','MsgSpiceState','SpiceStageSyncCore','spiceStageSync','GenerationSpiceStageCore','generationSpice',
+        'SpiceLootCount','PublishSpiceState','HandleSpiceState') {
+        $members = @($spiceOwner[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+        if ($members.Count -ne 1) { throw "Missing or ambiguous Spice member: $name" }
+        $members[0].ToString()
+    }
+    (World-Method TryGetClientWorldSender).ToString()
+    $ingress.ToString()
+    $route.Code
 @'
     readonly Guid session = Guid.NewGuid();
     readonly byte[] inner = new byte[12];
@@ -125,12 +239,13 @@ public class EtgMultiplayerPlugin
     void Check(bool ok, string why) { checks++; if (!ok) throw new Exception(why); }
     void Run() {
         Instance = this;
-        Check(ProtocolRevision == 255 && WireProtocol.CompatibilityRevision == 403 && MsgSpiceState == 0xEB, "protocol");
+        // The historical R18C run was compat 403. This candidate tests the current 410 handshake family.
+        Check(ProtocolRevision == 255 && WireProtocol.CompatibilityRevision == 410 && MsgSpiceState == 0xEB, "current protocol");
         Peer p = new Peer();
         peers.Add(source, p);
         uint old = BindPeerOrigin(p);
         Receive(Report(old, 7999, 3));
-        Check(p.spiceSequence == 7999 && p.spiceStage == 3 && broadcasts == 1 && spiceStage == 4, "initial team stage");
+        Check(p.spiceSequence == 7999 && p.spiceStage == 3 && broadcasts == 1 && spiceStageSync.Stage == 4, "initial team stage");
         byte[] late = Report(old, 8000, 4), zero = Report(0, 8001, 4);
         ReleasePeerOrigin(p);
         Check(p.originBinding == 0 && p.spiceSequence == 0 && p.spiceStage == 0, "release resets Spice");
@@ -156,7 +271,7 @@ public class EtgMultiplayerPlugin
         Check(lastBroadcast.Length == 12 && lastBroadcast[5] == 0 && lastBroadcast[6] == 2, "team stage recovered");
         Receive(Report(active, 2, 2));
         Receive(Report(active, 1, 4));
-        Check(p.spiceSequence == 2 && p.spiceStage == 2 && spiceStage == 3 && broadcasts == 3, "same-binding ordering");
+        Check(p.spiceSequence == 2 && p.spiceStage == 2 && spiceStageSync.Stage == 3 && broadcasts == 3, "same-binding ordering");
 
         // Exercise both outcomes of the changed gate. A valid duplicate reaches
         // the handler but does not build a new outgoing packet.
@@ -183,17 +298,18 @@ public class EtgMultiplayerPlugin
         Check(!TryGetClientWorldSender(source, 0xE2, out sender) && TryGetClientWorldSender(source, 0x18, out sender),
             "neighboring routes unchanged");
         IsClient = true;
-        spiceStateSequence = 0;
-        spiceStage = 0;
+        spiceStageSync.ResetSession();
         HandleSpiceState(lastBroadcast);
-        Check(spiceStage == 3 && spiceStateSequence == 3, "client still accepts host state");
-        Console.WriteLine("R18C checks={0} failures=0 warmGateIterations={1} allocatedBytes={2} wire={3} compat={4} nativeUnityExecution=false network=false",
+        uint clientSpiceSequence = (uint)typeof(SpiceStageSyncCore).GetField("spiceStateSequence",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(spiceStageSync);
+        Check(spiceStageSync.Stage == 3 && clientSpiceSequence == 3, "client still accepts host state");
+        Console.WriteLine("R18C checks={0} failures=0 warmGateIterations={1} allocatedBytes={2} wire={3} compat={4} historicalCompat=403 nativeUnityExecution=false network=false",
             checks, n, bytes, ProtocolRevision, WireProtocol.CompatibilityRevision);
     }
     public static int Main() {
         try { new EtgMultiplayerPlugin().Run(); return 0; }
         catch (Exception e) { Console.Error.WriteLine("R18C failures=1 " + e.Message); return 1; }
     }
+}
 }
 '@
 ) -join [Environment]::NewLine

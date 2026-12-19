@@ -83,41 +83,113 @@ function Draw-Method([string]$name) {
     $methods = @($report.Node.Parent.Members | Where-Object { $_.Identifier.ValueText -ceq $name })
     if ($methods.Count -ne 1) { throw "Expected one $name" }
     $m = $methods[0]
-    if ($name -ceq 'UpdateRemoteGunVisual') { return $m.ToString() }
-    $end = @($m.Body.Statements | Where-Object { $_.Condition -and $_.Condition.DescendantTokens().ValueText -ccontains 'GunSpriteDrawable' })
-    if ($end.Count -ne 1) { throw "Missing sprite boundary: $name" }
-    $m.ToString().Substring(0, $end[0].SpanStart - $m.SpanStart) + '}'
+    $body = $m.ToString()
+    if ($name -in 'UpdateRemotePrimaryGunVisual','UpdateRemoteSecondaryGunVisual') {
+        $end = @($m.Body.Statements | Where-Object { $_.Condition -and $_.Condition.DescendantTokens().ValueText -ccontains 'GunSpriteDrawable' })
+        if ($end.Count -ne 1) { throw "Missing sprite boundary: $name" }
+        $body = $body.Substring(0, $end[0].SpanStart - $m.SpanStart) + '}'
+    }
+    $body
 }
-$stateFields = 'descriptorRefusals','descriptorRefused','remoteSecondaryCollectionMismatches',
+$wireType = 'EtgMultiplayer.WeaponDescriptorFlow'
+function Wire-Method([string]$name) {
+    (Get-TestMember -Index $index -TypeName $wireType -Kind Method -Name $name).Source
+}
+function Port-Members([string]$type, [string[]]$ids) {
+    $port = (Member "T:$plugin.$type").Node
+    foreach ($id in $ids) {
+        $hit = @($port.Members | Where-Object {
+            if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                $_.Declaration.Variables.Identifier.ValueText -ccontains $id
+            } else { $_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $id }
+        })
+        if ($hit.Count -ne 1) { throw "Expected one $type.$id" }
+        $hit[0].ToString()
+    }
+}
+$visualPort = Port-Members 'RemoteWeaponVisualPort' @(
+    'owner','RemoteWeaponVisualPort','ChargePhase','State','Presentation','DescriptorFor','EnvelopeReady',
+    'RequestDescriptor','ConsumeOperation','LogRemoteGun','InvalidatePublication')
+$descriptorPort = Port-Members 'WeaponDescriptorPort' @(
+    'owner','WeaponDescriptorPort','HandOffsetScale','Magic','MsgWeaponDescriptor','WireSession','Epoch','Ready','Broadcast',
+    'FromWireGunId','OriginCurrent','ResolveGun','ResolveForm','ResolveAtlas')
+$ingestBridge = Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name IngestWeaponDescriptor
+# The reference-free source index deliberately has no Unity metadata for GameObject.
+# Bind the exact executable adapter in the actual host by syntax instead.
+$cue = @($index.Compilation.SyntaxTrees | Where-Object {
+    [IO.Path]::GetFileName($_.FilePath) -ceq 'EtgMultiplayerShooterContactCue.cs'
+})
+if ($cue.Count -ne 1) { throw 'Expected one render adapter host' }
+$draw = @($cue[0].GetRoot().DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+    $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $_.Identifier.ValueText -ceq 'UpdateRemoteGunVisual' -and
+    (($_.ParameterList.Parameters | ForEach-Object { $_.Type.ToString() }) -join ',') -ceq 'Peer,GameObject'
+})
+if ($draw.Count -ne 1 -or ($draw[0].Body.DescendantTokens().Text -join '') -cne '{remoteWeaponVisuals.UpdateRemoteGunVisual(RemoteVisualPort,peer,ghost);}') {
+    throw 'Expected one executable render adapter using its production port'
+}
+$drawBridge = [pscustomobject]@{ Source=$draw[0].ToString(); Path=$cue[0].FilePath }
+$disposeBridge = Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name DisposeAllRemoteGunVisuals
+$requestBridge = Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name RequestWeaponDescriptor
+if ([IO.Path]::GetFileName($ingestBridge.Path) -cne 'EtgMultiplayerPlayerMeshes.cs' -or
+    [IO.Path]::GetFileName($requestBridge.Path) -cne 'EtgMultiplayerPlayerMeshes.cs' -or
+    [IO.Path]::GetFileName($drawBridge.Path) -cne 'EtgMultiplayerShooterContactCue.cs' -or
+    [IO.Path]::GetFileName($disposeBridge.Path) -cne 'EtgMultiplayerShooterContactCue.cs') { throw 'Wrong production forwarding owner' }
+$stateFields = 'descriptorRefusals','publication','remoteSecondaryCollectionMismatches','descriptorAccepted',
     'descriptorDrawnFromHash','remoteSecondaryAwaitingDescriptor','remoteGunOutOfHandFrames',
     'remoteGunDescriptors','remoteWeaponDescriptorHeads','remoteGunVisuals','remoteSecondaryGunVisuals',
     'remoteSecondarySamples','remoteGunLogAt','remoteGunOperations','remoteReloadOrigins',
-    'scratchGunSlots','scratchSecondaryGunSlots','lastBuiltWeaponDescriptor','lastLocalGunId',
-    'lastLocalGunCollection','lastLocalSecondaryGunId','lastLocalSecondaryPresent','lastLocalSecondaryBaseSprite',
+    'scratchGunSlots','scratchSecondaryGunSlots','lastLocalGunId',
+    'lastLocalGunCollection','lastLocalSecondaryGunId','lastLocalSecondaryPresent',
     'lastLocalSecondaryCollectionHash','lastLocalSecondaryContentHash','lastLocalSecondaryClipCount',
-    'descriptorResendAt','weaponDescriptorFailStreak','weaponDescriptorFailSuppressed','weaponDescriptorHadFailure'
-$pluginFields = 'weaponsState','WeaponDescriptorSize','WeaponDescriptorKindGun','MsgWeaponDescriptor',
-    'NoRemoteGun','MaxPeers','Magic','ProtocolRevision','HandOffsetScale','FlagFireCaptured',
+    'lastLocalSecondaryBaseSprite'
+$pluginFields = 'weaponsState','WeaponDescriptorSize','WeaponDescriptorKindGun','MsgWeaponDescriptor','MsgWeaponDescriptorRequest','remoteWeaponVisuals',
+    'NoRemoteGun','MaxPeers','Magic','ProtocolRevision','HandOffsetScale','SlashLatchSeconds','FlagFireCaptured',
     'FlagFinalPool','FlagCriticalPool','PhaseCharge','PhaseThrownOut'
-$methods = 'IngestWeaponDescriptor','ReadQuantised','WeaponDescriptorOriginCurrent','WeaponOwnerForSlot',
-    'SameWeaponIdentity','SameWeaponSample','DescriptorFor','DisposeAllRemoteGunVisuals',
+$methods = 'WeaponDescriptorOriginCurrent','WeaponOwnerForSlot','DescriptorFor',
     'InvalidateLocalWeaponDescriptorPublication','ResetLocalWeaponSendState'
 $source = @(
-    'using System; using System.Collections.Generic; namespace RefusalTest {'
+    'using System; using System.Collections.Generic; using System.Runtime.InteropServices; namespace EtgMultiplayer {'
     'static class WireProtocol {'
     (Member 'F:EtgMultiplayer.WireProtocol.Revision').Source
+    '} internal sealed class ParticipantIdentityFlow {'
+    (Member 'F:EtgMultiplayer.ParticipantIdentityFlow.ProtocolRevision').Source
     '} internal sealed class EtgMultiplayerWeaponsState {'
     foreach ($n in $stateFields) { (Member "F:$state.$n").Source }
     foreach ($n in $targets) { (Member "P:$state.$n").Source }
     foreach ($n in $commands) { (Get-TestMember -Index $index -TypeName $state -Kind Method -Name $n).Source }
     $core.Source
-    '} public class EtgMultiplayerPlugin {'
+    (Member "P:$state.descriptorRefused").Source
+    (Member "P:$state.localEquipmentRevision").Source
+    foreach ($n in 'RefuseDescriptor','InvalidatePublication') {
+        (Get-TestMember -Index $index -TypeName $state -Kind Method -Name $n).Source
+    }
+    'internal byte[] ProbeLastBuilt { get { return publication.ProbeLastBuilt; } set { publication.ProbeLastBuilt=value; } }'
+    'private sealed class WeaponDescriptorPublicationCore {'
+    foreach ($n in 'localEquipmentRevision','descriptorResendAt','weaponDescriptorFailStreak','weaponDescriptorFailSuppressed','weaponDescriptorHadFailure','descriptorRefused','lastBuiltWeaponDescriptor') {
+        (Member "F:$state.WeaponDescriptorPublicationCore.$n").Source
+    }
+    (Member "P:$state.WeaponDescriptorPublicationCore.Refused").Source
+    (Member "P:$state.WeaponDescriptorPublicationCore.Revision").Source
+    foreach ($n in 'Refuse','Invalidate') {
+        (Get-TestMember -Index $index -TypeName ($state+'+WeaponDescriptorPublicationCore') -Kind Method -Name $n).Source
+    }
+    'internal byte[] ProbeLastBuilt { get { return lastBuiltWeaponDescriptor; } set { lastBuiltWeaponDescriptor=value; } }'
+    '} } public class EtgMultiplayerPlugin : RemoteGunPresentationService.IHost {'
+    'internal struct RemoteWeaponVisualPort {'
+    $visualPort
+    '} internal struct WeaponDescriptorPort {'
+    $descriptorPort
+    '}'
+    (Member "P:$plugin.RemoteVisualPort").Source
+    $ingestBridge.Source
+    $requestBridge.Source
+    $drawBridge.Source
+    $disposeBridge.Source
     foreach ($n in $pluginFields) { (Member "F:$plugin.$n").Source }
     foreach ($n in 'DescriptorRefusal','RemoteWeaponDescriptor','RemoteSecondarySample') { (Member "T:$plugin.$n").Source }
     foreach ($n in $methods) { (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name $n).Source }
-    Draw-Method 'UpdateRemoteGunVisual'
-    Draw-Method 'UpdateRemotePrimaryGunVisual'
-    Draw-Method 'UpdateRemoteSecondaryGunVisual'
+
 @'
     // Stand-ins only for the catalog, scene effects, session and clock.
     internal struct Vector2 { public Vector2(float x, float y) {} }
@@ -129,11 +201,11 @@ $source = @(
         public ushort remoteGunId = 7;
         public uint originBinding = 4;
         public bool remoteGunGated;
-        public byte remoteGunState, remotePhase;
+        public byte remoteGunState, remotePhase; public float lastDescriptorRequestAt;
     }
-    class GameObject {}
-    class GunVisualResource { public tk2dSpriteCollectionData collection; }
-    static class Time { public const float unscaledTime = 1; }
+    internal class GameObject {}
+    internal class GunVisualResource { public tk2dSpriteCollectionData collection; }
+
     readonly Guid wireSessionId = Guid.NewGuid();
     readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
     readonly Peer peer = new Peer();
@@ -145,37 +217,37 @@ $source = @(
     static GunVisualResource Asset(ushort hash) {
         return new GunVisualResource { collection = new tk2dSpriteCollectionData { hash = hash } };
     }
-    static ushort CollectionHash(tk2dSpriteCollectionData c) { return c.hash; }
-    GunVisualResource ResolveGunVisual(ushort gun) { return gun == 7 ? primary : secondary; }
-    GunVisualResource ResolveGunVisualByHash(ushort hash, ushort sprite) {
+    internal static ushort CollectionHash(tk2dSpriteCollectionData c) { return c.hash; }
+    internal GunVisualResource ResolveGunVisual(ushort gun) { return gun == 7 ? primary : secondary; }
+    internal GunVisualResource ResolveGunVisualByHash(ushort hash, ushort sprite) {
         return byHash != null && byHash.collection.hash == hash ? byHash : null;
     }
-    GunVisualResource ResolveProvenFormGunVisual(ushort gun, ushort hash, ushort sprite) { return proven; }
-    ushort FromWireGunId(ushort id) { return id; }
+    internal GunVisualResource ResolveProvenFormGunVisual(ushort gun, ushort hash, ushort sprite) { return proven; }
+    ushort FromWireGunId(int id) { return (ushort)id; }
     bool IsWorldSessionEnvelopeReady() { return true; }
-    void RequestWeaponDescriptor(Peer p) {}
+    bool BroadcastWorldPacket(byte[] data) { return data.Length == 12; }
     void ConsumeRemoteGunOperation(Peer p) {}
     void LogRemoteGun(int slot, Peer p, string why) {}
-    void RetireRemoteCharge(int slot, string why) {}
-    void RetireRemoteGunPresentation(int slot, string why) {}
+    internal void RetireRemoteCharge(int slot, string why) {}
+    internal void RetireRemoteGunPresentation(int slot, string why) {}
 
     string order = "";
-    void RetireAllRemoteGunPresentations(string why) { order += "P"; }
-    void DisposeRemoteGunVisual(int slot, string why) { order += "1"; }
-    void DisposeRemoteSecondaryGunVisual(int slot, string why) { order += "2"; }
-    void RetireAllRemoteCharges(string why) {
+    internal void RetireAllRemoteGunPresentations(string why) { order += "P"; }
+    internal void DisposeRemoteGunVisual(int slot, string why) { order += "1"; }
+    internal void DisposeRemoteSecondaryGunVisual(int slot, string why) { order += "2"; }
+    internal void RetireAllRemoteCharges(string why) {
         Check(weaponsState.remoteSecondarySamples.Count == 0 && weaponsState.remoteGunDescriptors.Count == 1,
             "sample release precedes charge retirement, descriptor release follows");
         order += "C";
     }
-    void InvalidateGunVisualResources() { order += "I"; }
-    void ClearLocalGunVfxQueues() {
+    internal void InvalidateGunVisualResources() { order += "I"; }
+    internal void ClearLocalGunVfxQueues() {
         Check(weaponsState.remoteGunDescriptors.Count == 0 && weaponsState.remoteWeaponDescriptorHeads.Count == 0
-            && weaponsState.lastBuiltWeaponDescriptor != null, "descriptors cleared before queues, publication after");
+            && weaponsState.ProbeLastBuilt != null, "descriptors cleared before queues, publication after");
         order += "Q";
     }
     void ResetLocalAimDeadzoneState() {
-        Check(weaponsState.lastBuiltWeaponDescriptor == null, "publication invalidated before aim reset");
+        Check(weaponsState.ProbeLastBuilt == null, "publication invalidated before aim reset");
         order += "A";
     }
 
@@ -263,15 +335,15 @@ $source = @(
         Expect(2,3+warm+iterations,2,2+warm+iterations,offhand);
 
         // Both resets leave the cumulative diagnostics intact.
-        s.lastBuiltWeaponDescriptor = changed;
+        s.ProbeLastBuilt = changed;
         ResetLocalWeaponSendState();
         Check(order == "A" && s.remoteGunDescriptors.Count == 1, "send reset only");
         Expect(2,3+warm+iterations,2,2+warm+iterations,offhand);
-        s.lastBuiltWeaponDescriptor = changed;
+        s.ProbeLastBuilt = changed;
         s.remoteGunVisuals[1] = new RemoteGunVisual();
         s.remoteSecondaryGunVisuals[1] = new RemoteGunVisual();
         DisposeAllRemoteGunVisuals("floor");
-        Check(order == "AP12CIQ" && s.lastBuiltWeaponDescriptor == null, "teardown order");
+        Check(order == "AP12CIQ" && s.ProbeLastBuilt == null, "teardown order");
         Expect(2,3+warm+iterations,2,2+warm+iterations,offhand);
         other.Expect(1,0,0,0,"gun65535 atlas65534 unresolved at draw");
     }
@@ -281,9 +353,55 @@ $source = @(
     }
 }
 internal class tk2dSpriteCollectionData { public ushort hash; }
+internal static class Time { internal const float unscaledTime = 1; }
+internal sealed class RemoteGunPresentationService {
+    internal interface IHost {}
+    internal void Retire(IHost host,int slot,string why) { ((EtgMultiplayerPlugin)host).RetireRemoteGunPresentation(slot,why); }
+    internal void RetireAll(IHost host,string why) { ((EtgMultiplayerPlugin)host).RetireAllRemoteGunPresentations(why); }
+}
 }
 '@
+    'namespace EtgMultiplayer { using Plugin = EtgMultiplayerPlugin; using Port = EtgMultiplayerPlugin.WeaponDescriptorPort;'
+    'using Peer = EtgMultiplayerPlugin.Peer; using RemoteWeaponDescriptor = EtgMultiplayerPlugin.RemoteWeaponDescriptor; using GunVisualResource = EtgMultiplayerPlugin.GunVisualResource; using Vector2 = EtgMultiplayerPlugin.Vector2;'
+    'internal static class WeaponDescriptorFlow {'
+    'private static ushort CollectionHash(tk2dSpriteCollectionData c) { return EtgMultiplayerPlugin.CollectionHash(c); }'
+    foreach ($n in 'IngestWeaponDescriptor','RequestWeaponDescriptor','ReadQuantised','SameWeaponIdentity','SameWeaponSample') { Wire-Method $n }
+    '}'
+    (Member 'T:EtgMultiplayer.ProjectileWire').Source
+    '}'
+    'namespace EtgMultiplayer { using Port = EtgMultiplayerPlugin.RemoteWeaponVisualPort;'
+    'using Peer = EtgMultiplayerPlugin.Peer; using RemoteWeaponDescriptor = EtgMultiplayerPlugin.RemoteWeaponDescriptor; using GameObject = EtgMultiplayerPlugin.GameObject;'
+    'using GunVisualResource = EtgMultiplayerPlugin.GunVisualResource; using RemoteGunVisual = EtgMultiplayerPlugin.RemoteGunVisual; using RemoteSecondarySample = EtgMultiplayerPlugin.RemoteSecondarySample;'
+    'internal sealed class RemoteWeaponVisualRuntime {'
+    (Member 'F:EtgMultiplayer.RemoteWeaponVisualRuntime.gunPresentation').Source
+    Draw-Method 'UpdateRemoteGunVisual'
+    Draw-Method 'UpdateRemotePrimaryGunVisual'
+    Draw-Method 'UpdateRemoteSecondaryGunVisual'
+    Draw-Method 'DisposeAllRemoteGunVisuals'
+    @'
+    // These are the native scene/catalog boundaries. The real forwarding ports
+    // and the production draw and teardown methods are kept unchanged.
+    private static EtgMultiplayerPlugin Scene(Port port) { return (EtgMultiplayerPlugin)port.Presentation; }
+    private void RetireRemoteCharge(Port p,int slot,string why) { Scene(p).RetireRemoteCharge(slot,why); }
+    private void DisposeRemoteGunVisual(Port p,int slot,string why) { Scene(p).DisposeRemoteGunVisual(slot,why); }
+    private void DisposeRemoteSecondaryGunVisual(Port p,int slot,string why) { Scene(p).DisposeRemoteSecondaryGunVisual(slot,why); }
+    private void RetireAllRemoteCharges(Port p,string why) { Scene(p).RetireAllRemoteCharges(why); }
+    private void InvalidateGunVisualResources(Port p) { Scene(p).InvalidateGunVisualResources(); }
+    private void ClearLocalGunVfxQueues(Port p) { Scene(p).ClearLocalGunVfxQueues(); }
+    private GunVisualResource ResolveGunVisual(Port p,ushort id) { return Scene(p).ResolveGunVisual(id); }
+    private GunVisualResource ResolveGunVisualByHash(Port p,ushort hash,ushort sprite) { return Scene(p).ResolveGunVisualByHash(hash,sprite); }
+    private GunVisualResource ResolveProvenFormGunVisual(Port p,ushort id,ushort hash,ushort sprite) { return Scene(p).ResolveProvenFormGunVisual(id,hash,sprite); }
+} }
+'@
 ) -join [Environment]::NewLine
-Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649,0414'
-$result = [RefusalTest.EtgMultiplayerPlugin]::Run()
+$fixtureIndex = New-TestInputIndex -VirtualSource @(@{Path='RefusalTest.cs';Text=$source})
+$options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary).
+    WithOptimizationLevel([Microsoft.CodeAnalysis.OptimizationLevel]::Release)
+$memory = [IO.MemoryStream]::new()
+try {
+    $emission = $fixtureIndex.Compilation.WithOptions($options).Emit($memory)
+    if (!$emission.Success) { throw (($emission.Diagnostics | Where-Object Severity -eq Error) -join [Environment]::NewLine) }
+    $fixtureAssembly = [Reflection.Assembly]::Load($memory.ToArray())
+    $result = $fixtureAssembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin').GetMethod('Run').Invoke($null,$null)
+} finally { $memory.Dispose() }
 "PASS T3-P2-W1-06 C#5 src=$($index.Sources.Count) private=3 externalWrites=0 refOut=0 mutableExports=0 negatives=$($negative.Count) $result"
