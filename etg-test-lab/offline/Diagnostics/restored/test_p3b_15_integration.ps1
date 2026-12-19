@@ -61,13 +61,29 @@ function Check-Language([SyntaxTree[]]$units) {
 }
 Check-Language ([SyntaxTree[]]$trees.Values)
 Check-Language $offlineTrees
-foreach ($i in 1..14) {
-    $leaf = 'test_p3b_{0:00}.ps1' -f $i
-    $offlineRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
-    $cases = @(Get-ChildItem -LiteralPath @($offlineRoot, (Join-Path $PSScriptRoot '../../../support/restored-companions')) -Recurse -File -Filter $leaf |
-        Where-Object { $_.Name -ceq $leaf })
-    if ($cases.Count -ne 1) { throw "Expected one companion $leaf ($($cases.Count) found)" }
-    $file = $cases[0].FullName
+$companionPaths = @(
+    'offline/Session/test_p3b_01.ps1'
+    'offline/Networking/restored/test_p3b_02.ps1'
+    'offline/Session/test_p3b_03.ps1'
+    'offline/Networking/restored/test_p3b_04.ps1'
+    'offline/Gameplay/test_p3b_05.ps1'
+    'offline/Networking/restored/test_p3b_06.ps1'
+    'offline/Networking/restored/test_p3b_07.ps1'
+    'offline/Diagnostics/restored/test_p3b_08.ps1'
+    'offline/World/restored/test_p3b_09.ps1'
+    'offline/Gameplay/restored/test_p3b_10.ps1'
+    'offline/Presentation/restored/test_p3b_11.ps1'
+    'offline/Diagnostics/test_p3b_12.ps1'
+    'offline/Gameplay/test_p3b_13.ps1'
+    'offline/Gameplay/restored/test_p3b_14.ps1'
+)
+$labRoot = Join-Path $root 'etg-test-lab'
+$companionFiles = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($relativePath in $companionPaths) {
+    $path = Join-Path $labRoot $relativePath
+    if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing companion $relativePath" }
+    $file = (Resolve-Path -LiteralPath $path).Path
+    if (!$companionFiles.Add($file)) { throw "Duplicate companion $relativePath" }
     $errors = $null
     $null = [Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText($file), [ref]$null, [ref]$errors)
     if ($errors) { throw "Invalid PowerShell in $file : $($errors[0])" }

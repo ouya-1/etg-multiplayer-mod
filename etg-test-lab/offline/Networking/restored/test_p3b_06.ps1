@@ -2,7 +2,7 @@
 # C06: compile the actual ingress methods, B05 spawn adapter, route binding and
 # coalesced wire scan. Instrument only domain leaves, policy/shape and transport.
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../..')).Path
 $opt = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 function Unit($file) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $root $file)), $opt)

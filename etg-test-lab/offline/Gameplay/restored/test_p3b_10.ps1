@@ -1,7 +1,7 @@
 #requires -Version 7.0
 # D10: only compile an offline policy/entry-shell fixture, never the mod.
 $ErrorActionPreference='Stop'
-$root=Split-Path -Parent $PSScriptRoot
+$root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../..')).Path
 $file='src/Session/EtgMultiplayerDifficultyModes.cs'
 $pin='c549c3c28d5e194968ee9eebbc95827a9c33b554'
 $policyPath=Join-Path $root $file
@@ -18,7 +18,7 @@ function Member($parent,$name) {
 }
 function Tok($node) { ($node.DescendantTokens() | ForEach-Object Text) -join ' ' }
 function Same($a,$b) { if ($a -cne $b) { throw 'pinned contract mismatch' } }
-$base=(& git -C $root show ($pin+':'+$file)) -join [Environment]::NewLine
+$base=(& git --no-lazy-fetch -C $root show ($pin+':'+$file)) -join [Environment]::NewLine
 if ($LASTEXITCODE) { throw 'Pinned D10 source unavailable' }
 $prev=@(Types $base)
 $next=@(Types ([IO.File]::ReadAllText($policyPath)))

@@ -1,7 +1,7 @@
 #requires -Version 7.0
 # D11 / #2863: full product leaf and real role, post scope and journal; no game assemblies or file outputs.
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../..')).Path
 function Read-Local($path) { [IO.File]::ReadAllText((Join-Path $root $path)) }
 function One($source, $pattern) {
     $m = [regex]::Matches($source, $pattern)

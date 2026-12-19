@@ -2,7 +2,7 @@
 # Isolated Framework64 C# 5 projection: production binding and real PeerHandle;
 # AIActor is an identity-only stand-in. No game, network or repository output.
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../..')).Path
 $routes = Join-Path $root 'src/Runtime/EtgDomainRoutes.cs'
 $transport = Join-Path $root 'src/Networking/EtgMultiplayerTransport.cs'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

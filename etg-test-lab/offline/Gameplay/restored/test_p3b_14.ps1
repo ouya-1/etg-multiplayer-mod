@@ -1,10 +1,23 @@
 #requires -Version 7.0
 # Exercise the actual transpiler, Harmony shell and both native entries offline.
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../..')).Path
 $leaf = Join-Path $root 'src/Gameplay/ItemsAndOther/Quest/EtgMultiplayerChallengeReveal.cs'
 $core = Join-Path $root 'src/Session/EtgMultiplayerSessionAuthorityCore.cs'
 $access = Join-Path $root 'src/Session/EtgMultiplayerSessionAuthorityAccess.cs'
+# Project the genuine authority field and session-start view. Identity/transport
+# ports colocated in this file are not part of the personal reveal contract.
+$parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+$tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($access), $parse)
+$owner = @($tree.GetRoot().DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+    $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $_.Parent.Name.ToString() -ceq 'EtgMultiplayer'
+})
+if ($owner.Count -ne 1) { throw 'Expected one session authority owner' }
+$field = @($owner[0].Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'sessionAuthority' })
+$started = @($owner[0].Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax] -and $_.Identifier.ValueText -cin @('sessionStarted','hosting') })
+if ($field.Count -ne 1 -or $started.Count -ne 2 -or @($started.Identifier.ValueText | Sort-Object -Unique).Count -ne 2) { throw 'Expected the actual authority field, session-start and hosting views' }
+$accessSource = 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + $field[0].ToString() + (($started | ForEach-Object ToString) -join [Environment]::NewLine) + '} }'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $fixture = @'
 using System;
@@ -128,10 +141,12 @@ $probe = Join-Path $dir 'Probe.cs'
 $variant = Join-Path $dir 'Variant.cs'
 $exe = Join-Path $dir 'Probe.exe'
 try {
+    $accessProjection = Join-Path $dir 'AuthorityAccess.cs'
+    [IO.File]::WriteAllText($accessProjection,$accessSource)
     [IO.File]::WriteAllText($probe,$fixture)
     $good = [IO.File]::ReadAllText($leaf)
     function Exercise([string]$name,[string]$src,[string]$expected) {
-        & $csc /nologo /langversion:5 /platform:x64 /optimize+ /target:exe "/out:$exe" $core $access $src $probe
+        & $csc /nologo /langversion:5 /platform:x64 /optimize+ /target:exe "/out:$exe" $core $accessProjection $src $probe
         if ($LASTEXITCODE -ne 0) { throw "$name compiler exit $LASTEXITCODE" }
         $msg=(& $exe 2>&1|Out-String).Trim(); $rc=$LASTEXITCODE
         if ($expected) {
@@ -154,6 +169,6 @@ try {
     }
     'P3B14 PASS: native register/clear, exact overload and untouched IL; 7/7 negatives; offline only.'
 } finally {
-    foreach ($f in @($probe,$variant,$exe)) {if ([IO.File]::Exists($f)) {[IO.File]::Delete($f)}}
+    foreach ($f in @($probe,$variant,$exe,$accessProjection)) {if ([IO.File]::Exists($f)) {[IO.File]::Delete($f)}}
     [IO.Directory]::Delete($dir,$false)
 }

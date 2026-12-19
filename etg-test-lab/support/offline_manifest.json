@@ -5715,6 +5715,85 @@
         "scratch"
       ],
       "review": "Session authority StateField reflection audit comparing legacy and modern ownership."
+    },
+    {
+      "path": "offline/Networking/restored/test_p3b_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks typed domain routing, cleanup order, isolation, and wrong or repeated route negatives."
+    },
+    {
+      "path": "offline/Networking/restored/test_p3b_06.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks ingress dispatch roles and order, coalesced wire batches, and five mutation controls."
+    },
+    {
+      "path": "offline/Networking/restored/test_p3b_07.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks lifecycle route binding, fault and instance isolation, and warmed allocation behavior."
+    },
+    {
+      "path": "offline/Diagnostics/restored/test_p3b_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks room visibility diagnostics, sink ordering, retry and scope behavior, and mutation controls."
+    },
+    {
+      "path": "offline/World/restored/test_p3b_09.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks challenge-room snapshot wire bytes, clock/order, and allocation against a historical baseline."
+    },
+    {
+      "path": "offline/Gameplay/restored/test_p3b_10.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks difficulty Harmony ABI, authority and save-gate behavior, and warmed allocations."
+    },
+    {
+      "path": "offline/Presentation/restored/test_p3b_11.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks authored Meduzi audio, journal and role behavior, and transpiler and capture negatives in memory."
+    },
+    {
+      "path": "offline/Gameplay/restored/test_p3b_14.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks personal challenge reveal time-scale hooks, role gating, overloads, and IL mutation controls."
     }
   ]
 }

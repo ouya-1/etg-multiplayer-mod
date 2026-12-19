@@ -1,7 +1,7 @@
 #requires -Version 7.0
 # D09: compile the real snapshot publisher, native projection, clock, wire and world port.
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../..')).Path
 $transport = 'src/Networking/EtgMultiplayerChallengeRoomTransport.cs'
 function Read-Source($path) { [IO.File]::ReadAllText((Join-Path $root $path)) }
 function Slice($source, $pattern) {
@@ -10,7 +10,7 @@ function Slice($source, $pattern) {
     $m[0].Value
 }
 $src = Read-Source $transport
-$old = (git -C $root show "c549c3c28:$transport") -join [Environment]::NewLine
+$old = (git --no-lazy-fetch -C $root show "c549c3c28:$transport") -join [Environment]::NewLine
 if ($LASTEXITCODE -ne 0) { throw 'Missing allocation comparison baseline' }
 $method = '^        private void BroadcastRoomChallengeSnapshot\(\).*?^        \}'
 $publisher = Slice $src '^    internal static class ChallengeRoomSnapshotPublisher\b.*?^    \}'

@@ -1,11 +1,11 @@
 # #2860: compile the entire room-visibility diagnostic against the real narrow port.
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../..')).Path
 $diag = Join-Path $root 'src/Diagnostics/EtgMultiplayerRoomVisibilityDiagnostics.cs'
 $port = Join-Path $root 'src/Runtime/EtgPluginContext.cs'
 $counter = Join-Path $root 'src/Diagnostics/EtgMultiplayerRoomVisibilityCountersCore.cs'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$dir = Join-Path $PSScriptRoot ('.p3b08-' + [guid]::NewGuid().ToString('N'))
+$dir = Join-Path ([IO.Path]::GetTempPath()) ('etg-p3b08-' + [guid]::NewGuid().ToString('N'))
 $files = [Collections.Generic.List[string]]::new()
 function Owned([string]$leaf) {
     $f = Join-Path $dir $leaf

@@ -2,10 +2,10 @@
 # C07: compare real lifecycle code to its pinned pre-wiring parent, then compile
 # the actual binding, adapter and slot statements with counter-only native seams.
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../..')).Path
 $unit = 'src/Runtime/EtgMultiplayerMod.cs'
 $pinned = 'e578865074b07030837249718dc3a452758b1ff8'
-$oldText = (& git -C $root show ($pinned + ':' + $unit)) -join [Environment]::NewLine
+$oldText = (& git --no-lazy-fetch -C $root show ($pinned + ':' + $unit)) -join [Environment]::NewLine
 if ($LASTEXITCODE -ne 0) { throw 'Pinned C07 source missing' }
 $opt = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 function Plugin([string]$text) {
@@ -41,6 +41,12 @@ $expect = @{}; $actual = @{}
 foreach ($n in $frozen) { $expect[$n] = Tokens (Member $old $n); $actual[$n] = Tokens (Member $now $n) }
 $log = Statement 'Log = Logger;'
 $expect.Awake = Once $expect.Awake $log ($bind + ' ' + $log)
+# Retain the independent pinned lifecycle and order while accounting for the
+# two later VersionBadge receiver relocations.
+$badgeBegin = Statement 'VersionBadge.BeginVersionBadgeIdentity(typeof(EtgMultiplayerPlugin).Assembly.Location);'
+$badgeTick = Statement 'versionBadgeTailState.TickHudCorner();'
+$expect.Awake = Once $expect.Awake (Statement 'BeginVersionBadgeIdentity(typeof(EtgMultiplayerPlugin).Assembly.Location);') $badgeBegin
+$expect.Update = Once $expect.Update (Statement 'TickHudCorner();') $badgeTick
 $expect.TickFrameActors = Once $expect.TickFrameActors (Statement 'TickEnemySync(dt);') $tick
 # OnDestroy remains direct: both historical lifecycle contracts pin this complete callback.
 $field = @($now.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'domainRoutes' })
@@ -69,7 +75,9 @@ $mark = Statement 'ghostMark = ProfileGhostBegin();'
 Negative TickFrameActors "$mark $tick" "$tick $mark"
 Negative OnDestroy $destroyDirect (Statement 'domainRoutes.Cleanup(EtgCleanupReason.Destroy);')
 Negative DestroyAdapter 'owner . ClearGhosts ( ) ; owner . ClearEnemies ( ) ;' 'owner . ClearEnemies ( ) ; owner . ClearGhosts ( ) ;'
-Write-Output "Pinned C#5 lifecycle: $($frozen.Count) unchanged/expanded members, 7 negatives"
+Negative Awake $badgeBegin (Statement 'VersionBadge.BeginVersionBadgeIdentity(null);')
+Negative Update $badgeTick (Statement 'VersionBadge.TickHudCorner();')
+Write-Output "Pinned C#5 lifecycle: $($frozen.Count) unchanged/explicitly relocated members, 9 negatives"
 
 $awakeSlot = (Member $now 'Awake').Body.Statements[0].ToString()
 $statements = (Member $now 'TickFrameActors').Body.Statements
