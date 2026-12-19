@@ -322,6 +322,8 @@ namespace EtgMultiplayer
         private ConfigEntry<KeyCode> cfgInviteKey;
         private ConfigEntry<bool> cfgDropInfoEnabled;
         private ConfigEntry<KeyCode> cfgDropInfoToggleKey;
+        private ConfigEntry<KeyCode> cfgSignalWheelKey;
+        private ConfigEntry<KeyCode> cfgPingKey;
         private ConfigEntry<string> cfgTeamHudDock;
         private ConfigEntry<float> cfgTeamHudOffsetX;
         private ConfigEntry<float> cfgTeamHudOffsetY;
@@ -514,6 +516,10 @@ namespace EtgMultiplayer
                 "Whether the left-side drop & NPC info panel is visible.");
             cfgDropInfoToggleKey = Config.Bind("UI", "DropInfoToggleKey", KeyCode.F8,
                 "Key to toggle the left-side drop & NPC info panel.");
+            cfgSignalWheelKey = Config.Bind("UI", "SignalWheelKey", KeyCode.T,
+                "Hold to select a quick signal with the mouse or controller aim stick.");
+            cfgPingKey = Config.Bind("UI", "PingKey", KeyCode.H,
+                "Ping the cursor, controller aim point or expanded map.");
             cfgTeamHudDock = Config.Bind("UI", "TeamHudDock", "TopLeft",
                 new ConfigDescription("Corner where the co-op team status HUD docks (TopLeft, TopRight, BottomLeft, BottomRight).",
                     new AcceptableValueList<string>("TopLeft", "TopRight", "BottomLeft", "BottomRight")));

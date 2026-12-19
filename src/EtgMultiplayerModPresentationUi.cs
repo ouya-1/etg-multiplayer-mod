@@ -1252,6 +1252,8 @@ namespace EtgMultiplayer
             else if (target == 2) cfgInviteKey.Value = pressed;
             else if (target == 3) cfgPickupCycleKey.Value = pressed;
             else if (target == 4) cfgDropInfoToggleKey.Value = pressed;
+            else if (target == 5) cfgSignalWheelKey.Value = pressed;
+            else if (target == 6) cfgPingKey.Value = pressed;
             else return;
             try { Config.Save(); }
             catch (Exception e) { LogBoth("保存按键设置失败: " + e.Message); }
