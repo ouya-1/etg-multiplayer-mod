@@ -1,3 +1,4 @@
+param([switch]$ProjectionOnly)
 $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . (Join-Path $repo 'tools/test_input_index.ps1')
@@ -291,7 +292,9 @@ class Probe {
  static void Main(){new Probe().Run();}
 }
 '@
+$code = $code.Replace('__LIMITS__',$limits).Replace('__METHOD__',$method)
+if ($ProjectionOnly) { return $code }
 . (Join-Path $PSScriptRoot '../Gameplay/helpers/TrackFixtureHarness.ps1') -HarnessOnly
 $files='ReplicaRootPlayback','EnemyChildPlayback','EnemySnapWire','EnemyGunPoseWire','ProjectileWire','MeduziMuzzle' |
     ForEach-Object { Replica-Source $_ }
-Invoke-P2Fixture ($code.Replace('__LIMITS__',$limits).Replace('__METHOD__',$method)) $files 'Probe' -WarningsAreErrors
+Invoke-P2Fixture $code $files 'Probe' -WarningsAreErrors

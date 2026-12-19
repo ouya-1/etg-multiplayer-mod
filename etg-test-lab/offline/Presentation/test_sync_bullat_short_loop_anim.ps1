@@ -9,18 +9,8 @@ function Source([string]$unit) {
     if ($hits.Count -ne 1) { throw "Expected one source for $unit, found $($hits.Count)" }
     [IO.File]::ReadAllText($hits[0].FullName)
 }
-$body = Source ModReplicaPlayback
-$methods = [regex]::Matches($body, '(?ms)^        internal void ApplyEnemyBodyFrame\(.*?^        }')
-$limits = [regex]::Matches($body, 'private const (?:int|float) ReplicaFrame\w+ = [^;]+;')
-if ($methods.Count -ne 1 -or $limits.Count -ne 2) { throw 'Body driver/thresholds not found' }
-
-# Read just the C# fixture literal, never invoke the other runner or its tests.
 $fixture = Join-Path $PSScriptRoot '../Session/test_replica_root_playback_recovery.ps1'
-$ast = [Management.Automation.Language.Parser]::ParseFile($fixture, [ref]$null, [ref]$null)
-$literal = $ast.Find({ param($node)
-    $node -is [Management.Automation.Language.StringConstantExpressionAst] -and
-    $node.Value.Contains('__LIMITS__') -and $node.Value.Contains('__METHOD__')
-}, $false).Value
+$literal = & $fixture -ProjectionOnly
 $probe = $literal.Substring(0, $literal.IndexOf(' static bool Dirty('))
 $probe = $probe.Replace('class Probe {','public class Probe {').Replace('const float DeltaTime','static float DeltaTime')
 # Model native same-clip Play(0) and previousFrame suppression in SetFrameInternal.
@@ -28,13 +18,6 @@ $probe = $probe.Replace('plays++; if(!silent', 'if(Playing && CurrentClip==c && 
 $probe = $probe.Replace('public int plays,', 'public int previous=-1; public int plays,')
 $probe = $probe.Replace('if(fire)events++;Display(i);','if(fire)events++;if(previous!=i)Display(i);previous=i;')
 if (!$probe.Contains('previous!=i') -or !$probe.Contains('t==0f)return;')) { throw 'tk2d fixture changed' }
-$timing = [regex]::Match($body,'(?ms)^        private sealed class ReplicaTimingState\b.*?^        }').Value
-$timingRef = [regex]::Match($body,'(?m)^        private readonly ReplicaTimingState replicaTimingState[^;]+;').Value
-if(!$timing -or !$timingRef){throw 'Missing production timing owner'}
-# The production routine takes the host port; only its engine/log endpoints use the existing fixture.
-$method = $methods[0].Value.Replace('EtgMultiplayerPlugin host','Probe host').Replace('internal void ApplyEnemyBodyFrame','private void ApplyEnemyBodyFrame')
-$method = $method.Replace('host.ReplicaApplyMeduzi','host.ApplyMeduziRootFrame').Replace('host.ReplicaEnemyBodyDiagReported','host.enemyBodyDiagReported').Replace('host.ReplicaLog','host.LogBoth')
-$probe = $probe.Replace('ApplyEnemyBodyFrame(1,s,s.actor.sprite)','ApplyEnemyBodyFrame(this,1,s,s.actor.sprite)').Replace('__LIMITS__',(($limits.Value -join ' ') + $timing + $timingRef)).Replace('__METHOD__',$method)
 
 $code = @(
     $probe
@@ -86,13 +69,13 @@ $code = @(
     }
     Expect(a.seeks==2&&a.plays==1&&s.actor.sprite.spriteId==s.frameIndex,"texture stalled");
     s.rootPlayback.Restore();
-    Start(n);long nudges=replicaFrameNudges;
+    Start(n);long nudges=playback.replicaFrameNudges;
     for(int i=0;i<1000;i++){
         int f=(i/10)%n;
         a.clipTime=a.previous=s.actor.sprite.spriteId=f;
         s.frameIndex=(byte)((f+1)%n);Step();
     }
-    Expect(a.CurrentFrame!=s.frameIndex&&a.seeks==1&&a.plays==1&&replicaFrameNudges==nudges,
+    Expect(a.CurrentFrame!=s.frameIndex&&a.seeks==1&&a.plays==1&&playback.replicaFrameNudges==nudges,
         "healthy persistent one-frame lag must not seek or replay");
     s.rootPlayback.Restore();
     Start(n);
