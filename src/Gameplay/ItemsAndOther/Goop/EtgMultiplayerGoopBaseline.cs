@@ -241,7 +241,7 @@ namespace EtgMultiplayer
         private PeerHandle goopBaselineAppliedPeer;
         private uint goopBaselineAppliedEpoch;
         private float goopBaselineReplyAt;
-        private int goopBaselineRepliesLeft;
+        private readonly Stack<byte[]> goopBaselineReplyBuffers = new Stack<byte[]>(BaselineTransferTracker.MaxEndProbes + 1);
         private uint pendingGoopBaselineRefuseId;
         private ushort pendingGoopBaselineRefuseFloor;
         private uint pendingGoopBaselineRefuseHash;
@@ -2535,15 +2535,14 @@ namespace EtgMultiplayer
             {
                 var receipt = lastApplied.Value;
                 GoopWireError error;
-                if (goopBaselineRepliesLeft > 0 && Time.unscaledTime >= goopBaselineReplyAt
+                if (goopBaselineReplyBuffers.Count > 0 && Time.unscaledTime >= goopBaselineReplyAt
                     && IsClient && HasManualPeer && manualPeer.Equals(goopBaselineAppliedPeer)
                     && sessionEpoch == goopBaselineAppliedEpoch && myFloor == receipt.Floor
                     && IsWorldSessionEnvelopeReady() && GoopWire.ValidateBaselineEnd(packet, ProtocolRevision,
                         receipt.BaselineId, receipt.AggregateHash, out error))
                 {
-                    goopBaselineRepliesLeft--;
                     goopBaselineReplyAt = Time.unscaledTime + GoopReplayRequestSeconds;
-                    SendWorldPacket(receipt.BuildPacket(), manualPeer);
+                    SendWorldPacket(receipt.BuildPacket(goopBaselineReplyBuffers.Pop()), manualPeer);
                     goopBaselineAppliedReports++;
                 }
                 return;
@@ -3648,8 +3647,9 @@ namespace EtgMultiplayer
             goopBaselineAppliedPeer = manualPeer;
             goopBaselineAppliedEpoch = (uint)sessionEpoch;
             goopBaselineReplyAt = Time.unscaledTime + GoopReplayRequestSeconds;
-            goopBaselineRepliesLeft = BaselineTransferTracker.MaxEndProbes;
-            SendWorldPacket(receipt.BuildPacket(), manualPeer);
+            while (goopBaselineReplyBuffers.Count <= BaselineTransferTracker.MaxEndProbes)
+                goopBaselineReplyBuffers.Push(new byte[GoopWire.BaselineAppliedSize]);
+            SendWorldPacket(receipt.BuildPacket(goopBaselineReplyBuffers.Pop()), manualPeer);
             goopBaselineApplied++;
             goopBaselineAppliedReports++;
             clientGoopBaselineHash = 0;

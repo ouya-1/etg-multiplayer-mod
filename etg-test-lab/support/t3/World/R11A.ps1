@@ -45,8 +45,8 @@ $r11Goop = @(
     'class GoopFixture {'
     Get-T3Members GoopState goopLiveCoverage EtgMultiplayerGoopState
     '}'
-    Get-T3Members GoopBaseline 'goopBaselineInstalledCells goopBaselineRefusedReports goopBaselineAppliedReceipt
-        goopBaselineAppliedPeer goopBaselineAppliedEpoch goopBaselineReplyAt goopBaselineRepliesLeft
+    Get-T3Members GoopBaseline 'goopBaselineInstalledCells goopBaselineRefusedReports baselineReceipts
+        goopBaselineAppliedPeer goopBaselineAppliedEpoch goopBaselineReplyAt goopBaselineReplyBuffers
         pendingGoopBaselineRefuseId pendingGoopBaselineRefuseFloor pendingGoopBaselineRefuseHash
         ClearPendingGoopBaselineRefusal GoopChargeRepair goopChargeRepairs GoopChargeRepairFor
         NoteGoopChargeTransfer GoopTransferFloor BaselineStreamPeer PruneSentBaselineAggregates

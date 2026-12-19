@@ -66,8 +66,9 @@ public static class W410Audit
         var success=m.Body.Statements.SkipWhile(s=>!Tokens(s).Contains("baselineReceipts.RecordApplied("))
             .TakeWhile(s=>!Tokens(s).StartsWith("goopState.Capture.ResetRepairStalls(")).ToArray();
         if(success.Length==0 || Tokens(success.Last())!="PublishGoopBaselineCut(clientGoopBaselineOpCut);")throw new Exception("success projection boundary");
-        Order(m,"if(!claimInstalled)","QueueOrSendGoopBaselineRefusal(","AbandonGoopBaselineAssembly();","RequestGoopBaseline(","return;","baselineReceipts.RecordApplied(","goopBaselineAppliedPeer=manualPeer;","goopBaselineAppliedEpoch=(uint)sessionEpoch;","goopBaselineReplyAt=","goopBaselineRepliesLeft=","SendWorldPacket(receipt.BuildPacket(),manualPeer);","goopBaselineAppliedReports++;","PublishGoopBaselineCut(");
-        return owner.ToString()+"\n"+string.Join("\n",new[]{"HandleGoopBaselineBegin","HandleGoopBaselineEnd","ClearPendingGoopBaselineRefusal","QueueOrSendGoopBaselineRefusal","FlushPendingGoopBaselineRefusal"}.Select(n=>Method(b,n).ToString()))+
+        Order(m,"if(!claimInstalled)","QueueOrSendGoopBaselineRefusal(","AbandonGoopBaselineAssembly();","RequestGoopBaseline(","return;","baselineReceipts.RecordApplied(","goopBaselineAppliedPeer=manualPeer;","goopBaselineAppliedEpoch=(uint)sessionEpoch;","goopBaselineReplyAt=","SendWorldPacket(","goopBaselineAppliedReports++;","PublishGoopBaselineCut(");
+        var replies=b.DescendantNodes().OfType<FieldDeclarationSyntax>().Single(f=>f.Declaration.Variables.Any(v=>v.Identifier.ValueText=="goopBaselineReplyBuffers"));
+        return owner.ToString()+"\n"+replies.ToString()+"\n"+string.Join("\n",new[]{"HandleGoopBaselineBegin","HandleGoopBaselineEnd","ClearPendingGoopBaselineRefusal","QueueOrSendGoopBaselineRefusal","FlushPendingGoopBaselineRefusal"}.Select(n=>Method(b,n).ToString()))+
             "\n"+Method(g,"ClearGoopBaselineFloorState")+"\n"+Method(g,"ResetGoopWireSession")+
             "\nvoid Report(bool claimInstalled) { if(!claimInstalled){\n"+string.Join("\n",refusal.Select(s=>s.ToString()))+
             "}\n"+string.Join("\n",success.Select(s=>s.ToString()))+"}";
@@ -110,7 +111,7 @@ public class W410Probe {
     readonly Goop goopState=new Goop();
     List<uint> clientGoopBaselineVerifiedIds=new List<uint>(),clientGoopBaselineParts=new List<uint>(),goopChunkInboundQueue=new List<uint>(),
         goopBaselineSentAggregates=new List<uint>(),goopBaselineSentOrder=new List<uint>();
-    int myFloor=2,manualPeer=8,sessionEpoch=3,goopBaselineAppliedPeer,goopBaselineRepliesLeft,clientGoopBaselineFloor,clientGoopBaselineChunks,
+    int myFloor=2,manualPeer=8,sessionEpoch=3,goopBaselineAppliedPeer,clientGoopBaselineFloor,clientGoopBaselineChunks,
         goopBaselineInstallStallLogged=0,GoopInstallQueued=0,goopBaselineShapeRejects,goopBaselineRepeatsIgnored,goopBaselineBackpressureRejects,
         goopBaselineStaleDrops,goopBaselineAppliedReports,goopBaselineApplied,goopBaselineRefusedReports,clientGoopBaselineInstallExpected=13;
     uint clientGoopBaselineId,clientGoopBaselineBeginTick,clientGoopBaselineSnapshotTick,clientGoopBaselineDecodedCells,clientGoopBaselineHash,
@@ -159,7 +160,7 @@ public class W410Probe {
         clientGoopBaselinePhase=GoopBaselinePhaseInstalling; goopBaselineInstallStallLogged=1;
         BraveTime.ScaledTimeSinceStartup=5; Begin(9); Check(clientGoopBaselineSampleAt==3,"retry keeps stamp");
         clientGoopBaselineHash=42; Report(true);
-        Check(published==1 && sent==1 && goopBaselineRepliesLeft==4 && a.LastApplied.HasValue,"applied");
+        Check(published==1 && sent==1 && goopBaselineReplyBuffers.Count==4 && a.LastApplied.HasValue,"applied");
         var expected=GoopWire.BuildBaselineApplied(9,2,13,42,255);
         Check(System.Linq.Enumerable.SequenceEqual(expected,sentPacket),"first wire");
         sentPacket[6]=0; clientGoopBaselineId=0;
@@ -169,8 +170,8 @@ public class W410Probe {
         HandleGoopBaselineEnd(GoopWire.BuildBaselineEnd(9,41,255)); HandleGoopBaselineEnd(GoopWire.BuildBaselineEnd(8,42,255));
         myFloor=3; HandleGoopBaselineEnd(end); myFloor=2; manualPeer++; HandleGoopBaselineEnd(end); manualPeer--;
         sessionEpoch++; HandleGoopBaselineEnd(end); sessionEpoch--; ready=false; HandleGoopBaselineEnd(end); ready=true;
-        Check(sent==1 && goopBaselineRepliesLeft==4,"rejected Ends consume nothing");
-        HandleGoopBaselineEnd(end); Check(sent==2 && published==1 && goopBaselineRepliesLeft==3 &&
+        Check(sent==1 && goopBaselineReplyBuffers.Count==4,"rejected Ends consume nothing");
+        HandleGoopBaselineEnd(end); Check(sent==2 && published==1 && goopBaselineReplyBuffers.Count==3 &&
             System.Linq.Enumerable.SequenceEqual(expected,sentPacket),"exact deadline, no mutable alias, no republish");
         clientGoopBaselineId=10; clientGoopBaselineHash=43; outcome=SendResult.WouldBlock;
         Report(false); Check(refused==1 && requests==1 && published==1 && pendingGoopBaselineRefuseId==10 && a.LastApplied.HasValue,"blocked refusal preserves applied");
@@ -182,6 +183,14 @@ public class W410Probe {
         a.AcceptBegin(32); a.RecordApplied(32,2,5,3,255); ResetGoopWireSession();
         Check(a.HostCutId==0 && !a.LastApplied.HasValue && a.NewestClientId==32 && a.OpenHostCut()==1,"wire session only");
         Check(b.HostCutId==0 && b.NewestClientId==0 && !b.LastApplied.HasValue,"isolated");
+        byte[] previous=sentPacket;
+        clientGoopBaselineId=33; clientGoopBaselineHash=71; clientGoopBaselineInstallExpected=27;
+        Report(true);
+        var next=GoopWire.BuildBaselineApplied(33,2,27,71,255);
+        Check(goopBaselineReplyBuffers.Count==4 && !Object.ReferenceEquals(previous,sentPacket) &&
+            System.Linq.Enumerable.SequenceEqual(expected,previous) && System.Linq.Enumerable.SequenceEqual(next,sentPacket),"new install replenishes only unused capacity");
+        clientGoopBaselineId=0; Time.unscaledTime+=1; HandleGoopBaselineEnd(GoopWire.BuildBaselineEnd(33,71,255));
+        Check(goopBaselineReplyBuffers.Count==3 && System.Linq.Enumerable.SequenceEqual(next,sentPacket),"spare buffer uses new snapshot");
         typeof(GoopBaselineReceiptCore).GetField("hostGoopBaselineId",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).SetValue(a,uint.MaxValue);
         Check(a.OpenHostCut()==0 && a.OpenHostCut()==1,"original uint wrap");
     }
