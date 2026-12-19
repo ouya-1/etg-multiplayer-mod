@@ -95,6 +95,7 @@ function Get-B09PacketProjection($Index, [hashtable]$Targets, [switch]$WholeOnly
         $standalone = $Index.Compilation.GetTypeByMetadataName('EtgMultiplayer.PacketInput')
         $inputOwner = if ($standalone) { 'EtgMultiplayer.PacketInput' } else { "$type+PacketInput" }
         $pieces += 'private static class PacketInput {'
+        if ($standalone) { $inputMethods += 'CopyOwned' }
         if ($standalone -and $ControlSlice) {
             $pieces += (Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.PacketInput.buffers').Source
             $inputMethods += 'BorrowCopy'
@@ -171,9 +172,6 @@ private static bool TryValidatePacketShape(byte[] data,int offset,int length,byt
         if (!$WholeOnly) { $pending.Enqueue($entry.Range) }
         if ($ControlSlice) {
             $pending.Enqueue($entry.Slice)
-            if ($standalone) {
-                $pending.Enqueue((Get-TestMember -Index $Index -Id 'M:EtgMultiplayer.PacketValidationDispatcher.CopyPacket(System.Byte[],System.Int32,System.Int32)'))
-            }
         }
         $seen = @{}
         $dispatcher = 'EtgMultiplayer.PacketValidationDispatcher'

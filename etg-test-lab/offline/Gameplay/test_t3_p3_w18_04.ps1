@@ -66,7 +66,7 @@ $children = SelectType 'src/Gameplay/Combat/EtgMultiplayerEnemyChildAnimator.cs'
 $combat = SelectType 'src/Gameplay/Combat/EtgMultiplayerCombat.cs' EtgMultiplayerPlugin
 $protocol = SelectType 'src/Networking/EtgMultiplayerProtocol.cs' WireProtocol
 $active = SelectType 'src/Gameplay/ItemsAndOther/Items/EtgMultiplayerActiveEffectFeedback.cs' EtgMultiplayerPlugin
-$shape = SelectType 'src/Networking/EtgMultiplayerPacketValidation.cs' PacketValidationDispatcher
+$shape = SelectType 'src/Networking/EtgMultiplayerPlayerPacketRules.cs' PlayerPacketRules
 $constants = Pieces $runtime ('Magic','PacketSize')
 $revision = Pieces $identity 'ProtocolRevision'
 $identityRevision = Pieces $identityFlow 'ProtocolRevision'
@@ -410,10 +410,10 @@ public static long[] Run() {
     checks=0;
     Check(PacketSize==24 && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410
         && MsgSpectrePhase==0x81 && BitConverter.IsLittleEndian,"canonical protocol");
-    Check(PacketValidationDispatcher.IsCompleteSpectrePhasePacket(24,255)
-        && !PacketValidationDispatcher.IsCompleteSpectrePhasePacket(23,255)
-        && !PacketValidationDispatcher.IsCompleteSpectrePhasePacket(25,255)
-        && !PacketValidationDispatcher.IsCompleteSpectrePhasePacket(24,254),"exact ingress size and revision");
+    Check(PlayerPacketRules.IsCompleteSpectrePhasePacket(24,255,PacketSize)
+        && !PlayerPacketRules.IsCompleteSpectrePhasePacket(23,255,PacketSize)
+        && !PlayerPacketRules.IsCompleteSpectrePhasePacket(25,255,PacketSize)
+        && !PlayerPacketRules.IsCompleteSpectrePhasePacket(24,254,PacketSize),"exact ingress size and revision");
     HostCases(); ReceiveCases(); ReplayCases();
     var h=new EtgMultiplayerPlugin {hosting=true, sessionStarted=true};
     var c=new EtgMultiplayerPlugin {HasManualPeer=true, sessionStarted=true};
@@ -438,7 +438,7 @@ namespace $name.EtgMultiplayer {
     using Values = EtgMultiplayerPlugin.PacketValidationValues;
     public static class WireProtocol { $wire }
     internal sealed class ParticipantIdentityFlow { $identityRevision }
-    internal static class PacketValidationDispatcher { $sizeCheck }
+    internal static class PlayerPacketRules { $sizeCheck }
     public partial class EtgMultiplayerPlugin {
         $constants
         $revision

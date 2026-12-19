@@ -116,7 +116,7 @@ $fields = @($constants) + @(
 )
 $ids = @($fields | ForEach-Object { "F:$plugin.$_" }) + @(
     "T:$plugin.PacketEntry",$port.Id,
-    "M:$plugin.CopyPacket(System.Byte[],System.Int32,System.Int32)","M:$plugin.ReadParticipantId(System.Byte[],System.Int32)",
+    "M:$plugin.ReadParticipantId(System.Byte[],System.Int32)",
     "M:$plugin.IsCompleteIdentityPacket(System.Byte[])","M:$plugin.IsCompleteCheckpointPacket(System.Byte[])",
     "T:$plugin.FoyerShortcutWire"
 )
@@ -185,8 +185,6 @@ $code = @(
         'internal static class IdentityAnnouncementAdmission {'
         (Get-TestMember -Index $index -Id "F:$admission.Size").Source
         $reader.Source
-        '} internal static class PacketValidationDispatcher {'
-        (Get-TestMember -Index $index -Id "M:$dispatcher.CopyPacket(System.Byte[],System.Int32,System.Int32)").Source
         '}'
     }
     'public static class WireProtocol {'

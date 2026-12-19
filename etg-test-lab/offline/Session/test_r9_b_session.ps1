@@ -35,7 +35,7 @@ $r7 = Join-Path $PSScriptRoot '../Networking/test_r7_blanks_sync.ps1'
 Plain $r7
 $stubText = [IO.File]::ReadAllText($r7)
 $gates = & $r7 -ProjectPacketGates
-$inputs = 'Blanks','Protocol','ReliableStream','EffectProfiles' | ForEach-Object { Source $_ }
+$inputs = 'Blanks','Protocol','PacketInput','PacketSlice','ReliableStream','EffectProfiles' | ForEach-Object { Source $_ }
 $inputs += Source PoseBufferSlot
 $inputs += Source EffectAttributionState
 $inputs += Source EnvironmentAttributionCore
@@ -146,9 +146,6 @@ $fixture += @'
         private void ApplyEnvelopedRemotePose(byte[] p, PeerHandle from, WireEnvelope e) { throw new Exception(); }
         private bool TryGetClientWorldSender(PeerHandle h,byte op,out Peer p) { throw new Exception(); }
         private void DispatchStateCoalescedBatch(byte[] p,PeerHandle from,bool c,int n) { throw new Exception(); }
-        private static byte[] CopyPacket(byte[] p,int off,int n) {
-            byte[] b = new byte[n]; Buffer.BlockCopy(p,off,b,0,n); return b;
-        }
         private void DispatchClientWorldPacket(byte[] p, PeerHandle from) {
             if (p[4] != MsgBlankAck) throw new Exception("expected ACK");
             HandleBlankAck(p);
@@ -198,7 +195,7 @@ $fixture += @'
             Check(EnvelopeCodec.TryRead(p,p.Length,out e,out why) && e.OriginBindingId == binding
                 && e.Scope == WireProtocol.ScopeFloor && e.Floor == 1 && e.InnerLength == 16,
                 "wrong requester envelope");
-            byte[] a = CopyPacket(p,e.InnerOffset,16);
+            byte[] a = PacketInput.CopyOwned(p,e.InnerOffset,16);
             Check(Whole(a) && a[4] == MsgBlankAck && a[5] == 1 && a[6] == status && a[7] == 255
                 && BitConverter.ToUInt32(a,8) == 1 && a[12] == reason && a[13] == 0 && a[14] == 0 && a[15] == 0,
                 "ACK layout");
@@ -238,7 +235,7 @@ $fixture += @'
             int before = h.sent.Count;
             h.Receive(first,p.handle);
             Check(h.sent.Count == before && h.blankExecutions == 1,"old request admitted after rebind");
-            byte[] a = CopyPacket(accepted,WireProtocol.EnvelopeSize,16);
+            byte[] a = PacketInput.CopyOwned(accepted,WireProtocol.EnvelopeSize,16);
             byte[] wrong = EnvelopeCodec.Write(a,WireProtocol.ScopeFloor,1,c.sessionEpoch,c.wireSessionId,New);
             c.Receive(wrong,new PeerHandle { id=19 });
             c.Receive(EnvelopeCodec.Write(a,WireProtocol.ScopeFloor,2,c.sessionEpoch,c.wireSessionId,New),c.manualPeer);

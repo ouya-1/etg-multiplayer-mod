@@ -73,10 +73,6 @@ function Project-Player($index, [string]$space) {
         foreach ($using in $names.Node.Parent.Usings) { $using.ToString() }
         $domain = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketPlayer'
         foreach ($using in $domain.Node.Parent.Usings) { $using.ToString() }
-        $dispatcher = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketValidationDispatcher'
-        foreach ($using in $dispatcher.Node.Parent.Usings) {
-            if ($using.Name.ToString() -ceq 'EtgMultiplayerPlugin.PacketValidationValues') { $using.ToString() }
-        }
         # Project the packet-only members, not the Unity presentation flows.
         'internal static class SpectrePhaseFlow {'
         (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.SpectrePhaseFlow.MsgSpectrePhase').Source
@@ -88,11 +84,7 @@ function Project-Player($index, [string]$space) {
         }
         '}'
         $domain.Source
-        'internal static class PacketValidationDispatcher {'
-        foreach ($method in @('CopyPacket') + $validationMethods) {
-            (Get-TestMember -Index $index -TypeName EtgMultiplayer.PacketValidationDispatcher -Kind Method -Name $method).Source
-        }
-        '}'
+        (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PlayerPacketRules').Source
     }
     'public static class WireProtocol {'
     foreach ($field in 'Magic','Revision','DatagramBudget','EnvelopeSize','MaxInnerPayload','MsgPlayerPoseBatch','MsgWorldEnvelope') {
@@ -141,11 +133,11 @@ function Project-Player($index, [string]$space) {
     $ids = @($fields | ForEach-Object { "F:$owner.$_" })
     (New-TestProjection -Index $index -MemberIds $ids).Code
     if ($legacy) { (Get-TestMember -Index $index -Id "T:$owner.CompletePacketScratch").Source }
-    $methods = @('CopyPacket','ValidatePlayerPoseBatchPacket','IsFinite',
+    $methods = @('ValidatePlayerPoseBatchPacket','IsFinite',
         'IsCompletePlayerViewportSlice','IsCompletePlayerNamePacketSlice','HuntProgressPacketValidSlice',
         'EnemyKillProgressPacketValidSlice','BossFlagProgressPacketValidSlice','UsesCurrentBossProgressCharacter')
     if ($legacy) {
-        $methods += $validationMethods
+        $methods += @('CopyPacket') + $validationMethods
         $methods += 'WeaponFooterValid','IsCompletePlayerViewport','IsCompletePlayerNamePacket',
             'HuntProgressPacketValid','EnemyKillProgressPacketValid','BossFlagProgressPacketValid'
     }
@@ -164,7 +156,7 @@ function Project-Player($index, [string]$space) {
     }
     if ($legacy) { Project-Legacy }
     else {
-        foreach ($id in "T:$owner.PacketEntry","T:$owner.PlayerPacketAccess","T:$owner.PacketValidationValues") {
+        foreach ($id in "T:$owner.PacketEntry","T:$owner.PlayerPacketAccess") {
             (Get-TestMember -Index $index -Id $id).Source
         }
     }

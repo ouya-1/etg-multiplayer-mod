@@ -116,9 +116,6 @@ using System.Text;
 namespace EtgMultiplayer {
 $($packetInput.Usings)
 $($packetInput.Source)
-internal static class PacketValidationDispatcher {
-$(Member $cur 'M:EtgMultiplayer.PacketValidationDispatcher.CopyPacket(System.Byte[],System.Int32,System.Int32)')
-}
 }
 namespace EtgMultiplayer {
 $aliases

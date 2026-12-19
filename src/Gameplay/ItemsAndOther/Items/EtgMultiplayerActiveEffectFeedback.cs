@@ -725,6 +725,9 @@ namespace EtgMultiplayer
             internal const int PlayerStatePacketSize = EtgMultiplayerPlugin.PlayerStatePacketSize;
             internal const int WeaponFooterOffset = EtgMultiplayerPlugin.WeaponFooterOffset;
             internal const int CoopLifeRecordSize = EtgMultiplayerPlugin.CoopLifeRecordSize;
+            internal const int StatsMaxRecordsPerPacket = EtgMultiplayerPlugin.StatsMaxRecordsPerPacket;
+            internal const int StatsRecordSize = EtgMultiplayerPlugin.StatsRecordSize;
+            internal const int VitalsRecordSize = EtgMultiplayerPlugin.VitalsRecordSize;
             internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
 
             internal static bool PoseBatch(byte[] data)
@@ -962,11 +965,7 @@ namespace EtgMultiplayer
             internal const byte ProtocolRevision = EtgMultiplayerPlugin.ProtocolRevision;
             internal const int BossRecordSize = EtgMultiplayerPlugin.BossRecordSize;
             internal const int RoomRecordSize = EtgMultiplayerPlugin.RoomRecordSize;
-            internal const int StatsMaxRecordsPerPacket = EtgMultiplayerPlugin.StatsMaxRecordsPerPacket;
-            internal const int StatsRecordSize = EtgMultiplayerPlugin.StatsRecordSize;
             internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
-            internal const int VitalsRecordSize = EtgMultiplayerPlugin.VitalsRecordSize;
-            internal const byte MsgSuperhotReport = EtgMultiplayerPlugin.MsgSuperhotReport;
 
             internal static bool IsFinite(float value)
             {
@@ -982,11 +981,6 @@ namespace EtgMultiplayer
         private static bool IsCompletePacketCore(byte[] data, int offset, int length, PacketEntry entry)
         {
             return global::EtgMultiplayer.PacketValidationDispatcher.IsCompletePacketCore(data, offset, length, entry);
-        }
-
-        private static byte[] CopyPacket(byte[] data, int offset, int length)
-        {
-            return global::EtgMultiplayer.PacketValidationDispatcher.CopyPacket(data, offset, length);
         }
 
         private static bool TryReadPacketOpcode(byte[] data, int offset, int length, out byte opcode)

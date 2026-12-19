@@ -75,7 +75,9 @@ $members = @(
     'void ClearEnemies() { enemyStates.Clear();'
     Part ModEnemyLifecycle 'ClearPendingEnemyHits();' 'currentRoomSealed = false;'
     '}'
-    Member PacketValidation 'private static byte[] CopyPacket('
+    'internal static class PacketInput {'
+    Member PacketInput 'internal static byte[] CopyOwned('
+    '}'
     $hit.Hit
     Member FreezeHits 'private static bool FreezeHitPacketValid('
     Member Mod 'private static byte[] BuildPacket('
@@ -347,7 +349,7 @@ __MEMBERS__
         int at=e.InnerOffset,n=e.InnerLength;byte op=data[at+4];
         byte[] owned=null;
         if(op==MsgEnemyHit){if(!IsCompleteLowEnemyHit(data,at,n))return;}
-        else if(op==WireProtocol.MsgEnemyHitBatch){owned=CopyPacket(data,at,n);if(!ValidateEnemyHitBatchPacket(owned))return;}
+        else if(op==WireProtocol.MsgEnemyHitBatch){owned=PacketInput.CopyOwned(data,at,n);if(!ValidateEnemyHitBatchPacket(owned))return;}
         else if(!B.ValidRange(data,at,n,ProtocolRevision))throw new Exception("unexpected shape");
         DispatchWorldEnvelope(data,source,e,owned,0);
     }

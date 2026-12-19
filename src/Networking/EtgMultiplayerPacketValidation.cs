@@ -21,13 +21,6 @@ namespace EtgMultiplayer
                 && TryValidatePacketCore(data, offset, length, opcode, entry, out valid) && valid;
         }
 
-        internal static byte[] CopyPacket(byte[] data, int offset, int length)
-        {
-            byte[] owned = new byte[length];
-            Buffer.BlockCopy(data, offset, owned, 0, length);
-            return owned;
-        }
-
         internal static bool TryReadPacketOpcode(byte[] data, int offset, int length, out byte opcode)
         {
             opcode = 0;
@@ -77,39 +70,6 @@ namespace EtgMultiplayer
         {
             return revision == WireProtocol.Revision && roomCount <= 128
                 && length == 12 + roomCount * Values.RoomRecordSize;
-        }
-
-        internal static bool IsCompleteRunStatsPacket(int length, byte count, byte revision)
-        {
-            return revision == WireProtocol.Revision && count <= Values.StatsMaxRecordsPerPacket
-                && length == 12 + count * Values.StatsRecordSize;
-        }
-
-        internal static bool IsCompleteSpectrePhasePacket(int length, byte revision)
-        {
-            return length == Values.PacketSize && revision == WireProtocol.Revision;
-        }
-
-        internal static bool IsCompleteVitals0x34Packet(int length)
-        {
-            return length == 20 + Values.VitalsRecordSize;
-        }
-
-        internal static bool IsCompleteVitals0x35Packet(int length, byte count)
-        {
-            // Snapshots allow trailing bytes, unlike fixed-size reports.
-            return count <= 4 && length >= 12 + count * Values.VitalsRecordSize;
-        }
-
-        internal static bool IsCompleteSuperhotPacket(byte[] data, int offset, int length, byte opcode)
-        {
-            if (length != Values.PacketSize || data[offset + 7] != WireProtocol.Revision || data[offset + 6] > 1)
-                return false;
-            float multiplier = BitConverter.ToSingle(data, offset + 12);
-            // Only reports carry a signed watch count. State uses byte 16 as a cadence marker.
-            return BitConverter.ToUInt32(data, offset + 8) != 0 && Values.IsFinite(multiplier)
-                && multiplier >= 0f && multiplier <= 1f
-                && (opcode != Values.MsgSuperhotReport || BitConverter.ToInt32(data, offset + 16) >= 0);
         }
 
         internal static bool IsCompleteEnemySpawn(byte[] data, int offset, int length)

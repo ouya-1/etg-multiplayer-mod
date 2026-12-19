@@ -61,9 +61,6 @@ function Get-CombatProjection($Index, [bool]$Legacy) {
         'namespace After {'
         $packetInput.Usings
         $packetInput.Source
-        'internal static class PacketValidationDispatcher {'
-        (Get-TestMember -Index $Index -Id 'M:EtgMultiplayer.PacketValidationDispatcher.CopyPacket(System.Byte[],System.Int32,System.Int32)').Source
-        '}'
         '}'
         # Both files use the alias Port for different bridges. Preserve its lexical scope.
         'namespace After {'
@@ -122,13 +119,13 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
     }
     if ($Legacy) { $members += "T:$plugin.CompletePacketScratch" }
     $methods = @(
-        'CopyPacket','IsFinite','FreezeHitPacketValid','IsCompleteProjectileRemoveRange','IsCompletePlayerShotPacket',
+        'IsFinite','FreezeHitPacketValid','IsCompleteProjectileRemoveRange','IsCompletePlayerShotPacket',
         'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice','ReadBatchHit','ValidHitHeader',
         'ValidateEnemyHitBatchPacket','ValidateEnemyHitBatchAckRange','TryReadWorldPayload',
         'IsCompleteWorldEnvelopeRange','TryPrepareWorldEnvelope','TryValidatePacketRange'
     )
     if ($Legacy) {
-        $methods += 'DevolverHitPacketValid','IsCompleteLowEnemyHit','ValidateEnemyHitBatchAckPacket',
+        $methods += 'CopyPacket','DevolverHitPacketValid','IsCompleteLowEnemyHit','ValidateEnemyHitBatchAckPacket',
             'IsCompleteRocketPacket','IsCompletePlayerMesh'
     } else {
         $members += "T:$plugin.PacketEntry","T:$plugin.CombatPacketAccess"
@@ -183,7 +180,7 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
             $m[0].ToString()
         }
         '}'
-        foreach ($name in 'IsCompletePacket','IsCompletePacketCore','CopyPacket','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore','IsCompleteProjectileRemoveRange') {
+        foreach ($name in 'IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore','IsCompleteProjectileRemoveRange') {
             (Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.PacketValidationDispatcher' -Kind Method -Name $name).Source
         }
         '}'

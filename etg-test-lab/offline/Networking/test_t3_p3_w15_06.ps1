@@ -61,7 +61,7 @@ EnemyHitFreeze EnemyHitDevolver EnemyHitNativePlayerSword
 $inputView = Get-PacketInputProjection $index
 $entry = Get-PacketEntryMembers $index
 $dispatcher = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketValidationDispatcher'
-$dispatchMethods = 'IsCompletePacket','IsCompletePacketCore','CopyPacket','TryReadPacketOpcode',
+$dispatchMethods = 'IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode',
     'TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore','IsCompleteProjectileRemoveRange'
 $values = Get-TestMember -Index $index -Id "T:$hostType.PacketValidationValues"
 $namespaceEntry = $index.Compilation.GetTypeByMetadataName('EtgMultiplayer.PacketEntry')
@@ -151,7 +151,7 @@ $code = @(
     $oldCombat.WithIdentifier([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::Identifier('W15PriorCombat')).ToString()
     foreach ($f in ($fields.Trim() -split '\s+')) { (Get-TestMember -Index $index -Id "F:$hostType.$f").Source }
     foreach ($m in 'IsFinite','FreezeHitPacketValid','IsCompleteProjectileRemoveRange','IsCompletePlayerShotPacket',
-        'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice','ReadBatchHit','ValidHitHeader','CopyPacket',
+        'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice','ReadBatchHit','ValidHitHeader',
         'TryValidatePacketCore','TryReadPacketOpcode','IsCompletePacketCore','TryValidatePacketRange','TryValidatePacketShape') {
         (HostMethod $m).Source
     }

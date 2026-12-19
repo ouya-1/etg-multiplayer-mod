@@ -49,8 +49,6 @@ $envMethod=$envMethod.Substring(0,$envMethod.IndexOf('if (data.Length >= RatTrap
 $chest=Method $new IsCompleteCustomChestSlice
 $goop=ReadSource 'src/Networking/EtgMultiplayerGoopWire.cs'
 $slice=ReadSource 'src/Networking/EtgMultiplayerPacketSlice.cs'
-. (Join-Path $root 'etg-test-lab/contracts/PacketDomainProjection.ps1')
-$copy=(Get-TestMember -Index (New-PacketDomainIndex) -Id 'M:EtgMultiplayer.PacketValidationDispatcher.CopyPacket(System.Byte[],System.Int32,System.Int32)').Source
 $inputReal=ReadSource 'src/Networking/EtgMultiplayerPacketInput.cs'
 $protocol=ReadSource 'src/Networking/EtgMultiplayerProtocol.cs'
 $rev=[regex]::Match($protocol,'public const byte Revision = [0-9]+;').Value
@@ -63,7 +61,6 @@ using PacketEntry = EtgMultiplayerPlugin.PacketEntry;
 public class EtgMultiplayerPlugin {
  internal enum PacketEntry {Whole, Slice, Shape}
  }
-internal static class PacketValidationDispatcher { $copy }
 public static class WireProtocol { $rev $magic public const int DatagramBudget=1200;}
 internal static class CompatChestReconnectWire {internal const byte EnvironmentKind=23; internal const int Header=48;}
 internal static class CompatCustomChestWire {internal const int Header=40,MaxKeyBytes=128;}
