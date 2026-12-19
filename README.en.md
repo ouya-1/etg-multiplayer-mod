@@ -84,6 +84,8 @@ Latest version: **`v0.409.2`** (`compat=409` / `wire=255` / native bridge `ABI 5
 | `T` | Open Quick-Signal Wheel |
 | `H` | Ping Location / Minimap |
 
+To use a controller, open Keyboard Bindings and assign spare buttons to Quick Signals and Ping (`UI.SignalWheelKey` and `UI.PingKey`). Hold Quick Signals, aim with the right stick and release the button to send. Center the stick to cancel. Ping marks your aim point in combat or the center of the expanded map.
+
 ---
 
 ## Community

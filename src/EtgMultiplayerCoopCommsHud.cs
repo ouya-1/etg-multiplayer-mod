@@ -21,6 +21,37 @@ namespace EtgMultiplayer
             private bool wheelOpen, moved;
             private Vector2 openingMouse;
             private int selected;
+            private KeyCode hintWheel, hintPing;
+            private bool hintChinese;
+            private string mapHint, wheelHint, playHint;
+
+            private static bool ControllerKey(KeyCode key)
+            {
+                return key >= KeyCode.JoystickButton0 && key <= KeyCode.Joystick8Button19;
+            }
+
+            private static int StickSelection(PlayerController player)
+            {
+                BraveInput input;
+                if (!TryGetBraveInput(player, out input) || input.ActiveActions == null || input.ActiveActions.Aim == null) return -1;
+                Vector2 aim = input.ActiveActions.Aim.Vector;
+                return aim.sqrMagnitude >= .16f ? Sector(aim, English.Length) : -1;
+            }
+
+            private void RefreshHints(KeyCode wheel, KeyCode ping, bool zh)
+            {
+                if (playHint != null && wheel == hintWheel && ping == hintPing && zh == hintChinese) return;
+                hintWheel = wheel;
+                hintPing = ping;
+                hintChinese = zh;
+                mapHint = ControllerKey(ping)
+                    ? (zh ? ping + " 标记地图中心" : ping + " to ping map center")
+                    : (zh ? "鼠标指向地图 · " + ping + " 标点" : "Point at the map · " + ping + " to ping");
+                wheelHint = ControllerKey(wheel)
+                    ? (zh ? "右摇杆选择，松键发送，回中取消" : "Aim stick to select · Release to send · Center to cancel")
+                    : (zh ? "移向短语，松 " + wheel + " 发送，回中取消" : "Release " + wheel + " to send · Center to cancel");
+                playHint = zh ? ping + " 标点 · 按住 " + wheel + " 打开轮盘" : ping + " to ping · Hold " + wheel + " for phrases";
+            }
 
             private static bool View(EtgMultiplayerPlugin p, out Camera camera, out Minimap map)
             {
@@ -63,9 +94,10 @@ namespace EtgMultiplayer
                 Camera camera;
                 Minimap map;
                 if (!Application.isFocused || !View(p, out camera, out map)) { wheelOpen = false; return; }
+                KeyCode wheel = p.cfgSignalWheelKey.Value, ping = p.cfgPingKey.Value;
                 Vector2 mouse = Input.mousePosition;
                 if (map != null) wheelOpen = false;
-                else if (Input.GetKeyDown(KeyCode.T))
+                else if (Input.GetKeyDown(wheel))
                 {
                     wheelOpen = true;
                     selected = -1;
@@ -74,36 +106,45 @@ namespace EtgMultiplayer
                 }
                 if (wheelOpen)
                 {
-                    float scale = p.HudScale();
-                    if ((mouse - openingMouse).sqrMagnitude >= 16f * scale * scale) moved = true;
-                    Vector2 direction = mouse - camera.pixelRect.center;
-                    selected = -1;
-                    if (moved)
+                    if (ControllerKey(wheel)) selected = StickSelection(GameManager.Instance.PrimaryPlayer);
+                    else
                     {
-                        Vector2 pointer = new Vector2(direction.x, -direction.y);
-                        selected = direction.sqrMagnitude > 24f * 24f * scale * scale ? Sector(direction, English.Length) : -1;
-                        for (int i = -1; i < English.Length; i++)
-                            if (WheelCard(i, Vector2.zero, scale).Contains(pointer)) { selected = i; break; }
+                        float scale = p.HudScale();
+                        if ((mouse - openingMouse).sqrMagnitude >= 16f * scale * scale) moved = true;
+                        Vector2 direction = mouse - camera.pixelRect.center;
+                        selected = -1;
+                        if (moved)
+                        {
+                            Vector2 pointer = new Vector2(direction.x, -direction.y);
+                            selected = direction.sqrMagnitude > 24f * 24f * scale * scale ? Sector(direction, English.Length) : -1;
+                            for (int i = -1; i < English.Length; i++)
+                                if (WheelCard(i, Vector2.zero, scale).Contains(pointer)) { selected = i; break; }
+                        }
                     }
-                    if (Input.GetKeyUp(KeyCode.T))
+                    if (Input.GetKeyUp(wheel))
                     {
                         wheelOpen = false;
                         if (selected >= 0) p.SendCoopPhrase((byte)selected);
                     }
-                    else if (!Input.GetKey(KeyCode.T)) wheelOpen = false;
+                    else if (!Input.GetKey(wheel)) wheelOpen = false;
                     return;
                 }
-                if (!Input.GetKeyDown(KeyCode.H)) return;
+                if (!Input.GetKeyDown(ping)) return;
                 Vector2 world;
                 if (map != null)
                 {
                     // Minimap.CheckIconsNearCursor: remove the letterbox, then correct the fixed
                     // 16:9 map texture for the game aspect, before casting through pan/zoom.
-                    Vector2 uv = BraveUtility.GetMinimapViewportPosition(mouse);
+                    // 手柄下原版地图移动的是地图本身，准星固定在屏幕中心。
+                    Vector2 uv = ControllerKey(ping) ? new Vector2(.5f, .5f) : (Vector2)BraveUtility.GetMinimapViewportPosition(mouse);
                     if (!MapSurface.Contains(uv)) return;
                     uv.x = .5f + (uv.x - .5f) * (BraveCameraUtility.ASPECT / MapTextureAspect);
                     world = ((Vector2)camera.ViewportPointToRay(uv).origin - (Vector2)map.transform.position) / MinimapWorldScale;
                     if (!MapPointVisible(p, world)) return;
+                }
+                else if (ControllerKey(ping))
+                {
+                    world = GameManager.Instance.PrimaryPlayer.unadjustedAimPoint;
                 }
                 else
                 {
@@ -126,8 +167,7 @@ namespace EtgMultiplayer
                 return room != null && !room.PreventMinimapUpdates && (room.RevealedOnMap || p.IsRoomExploredByParty(room));
             }
 
-            // Clockwise from screen-up. Both arrow bearings and phrase sectors are in physical
-            // pixels, so a widescreen viewport does not turn a shallow bearing into a diagonal.
+            // Clockwise from screen-up. Use pixel deltas or the raw aim vector to avoid aspect distortion.
             private static int Sector(Vector2 direction, int count)
             {
                 float turns = Mathf.Atan2(direction.x, direction.y) / (2f * Mathf.PI);
@@ -181,10 +221,9 @@ namespace EtgMultiplayer
                     UiTheme.Chip(new Rect(row.x + 29f * scale, row.y, row.width - 29f * scale, row.height), phrases[phrase], font, UiTheme.Band, UiTheme.Ink);
                 }
                 if (wheelOpen && map == null) DrawWheel(hud.center, scale, phrases, zh);
-                string hint = map != null ? (zh ? "鼠标指向地图 · H 标点" : "Point at the map · H to ping")
-                    : wheelOpen ? (zh ? "移向短语，松 T 发送；移回中心松开取消" : "Point to a phrase and release T · Center to cancel")
-                    : (zh ? "H 标记鼠标位置 · 按住 T 打开短语轮盘" : "H to ping cursor · Hold T for phrases");
-                float width = Mathf.Min(405f * scale, hud.width);
+                RefreshHints(p.cfgSignalWheelKey.Value, p.cfgPingKey.Value, zh);
+                string hint = map != null ? mapHint : wheelOpen ? wheelHint : playHint;
+                float width = Mathf.Min(605f * scale, hud.width);
                 UiTheme.ShadowedLabel(new Rect(hud.center.x - width / 2f, hud.yMax - (map == null ? 30f * scale : hud.height * .16f),
                     width, 21f * scale), hint, font, UiTheme.Ink, TextAnchor.MiddleCenter, false, scale);
             }

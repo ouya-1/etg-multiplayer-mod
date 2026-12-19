@@ -15,12 +15,15 @@ namespace EtgMultiplayer
                 case 1: return MenuText("Share Loadout", "装备公开");
                 case 2: return MenuText("Invite Friends", "邀请好友");
                 case 3: return MenuText("Cycle Drop", "切换掉落物");
-                default: return MenuText("Toggle Info Panel", "左侧图鉴开关");
+                case 4: return MenuText("Toggle Info Panel", "左侧图鉴开关");
+                case 5: return MenuText("Quick Signals", "快捷信号");
+                case 6: return MenuText("Ping", "标点");
+                default: return string.Empty;
             }
         }
 
         private static readonly GungeonActions.GungeonActionType[] NativeGameplayActionTypes = BuildNativeGameplayActionTypes();
-        private readonly string[] multiplayerKeyConflicts = new string[5];
+        private readonly string[] multiplayerKeyConflicts = new string[7];
         private readonly List<string> keyConflictScratchNames = new List<string>(8);
         private float keyConflictScanAt, keyConflictNoticeUntil;
         private string keyConflictNotice;
@@ -42,7 +45,7 @@ namespace EtgMultiplayer
         {
             return target == 0 ? cfgToggleKey.Value : target == 1 ? cfgShareKey.Value
                 : target == 2 ? cfgInviteKey.Value : target == 3 ? cfgPickupCycleKey.Value
-                : DropInfoToggleKey;
+                : target == 5 ? cfgSignalWheelKey.Value : target == 6 ? cfgPingKey.Value : DropInfoToggleKey;
         }
 
         private static bool NativeGameplayAction(GungeonActions.GungeonActionType type)
