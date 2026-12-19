@@ -30,32 +30,41 @@ function Read-Product([string]$Name) {
     return $lines -join "`n"
 }
 
-function Read-Part([string]$Text, [string]$Pattern) {
-    $hits = [regex]::Matches($Text, $Pattern)
-    if ($hits.Count -ne 1) { throw "Expected one product slice: $Pattern" }
-    return $hits[0].Value
+. (Join-Path $project 'tools/test_input_index.ps1')
+function Product($kind, $name, $owner='EtgMultiplayerPlugin') {
+    Get-TestMember -Index $index -TypeName "EtgMultiplayer.$owner" -Kind $kind -Name $name
+}
+function Invokes($node, $method) {
+    foreach ($call in $node.DescendantNodes()) {
+        if ($call -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]) { continue }
+        $target = $call.Expression
+        if ($target -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax]) { $target=$target.Name }
+        if ($target.Identifier.ValueText -ceq $method) { return $true }
+    }
+    return $false
 }
 
 try {
-    $weapons = Read-Product 'EtgMultiplayerWeapons.cs'
-    $quantised = if ($SourceRevision) {
-        Read-Part $weapons '(?ms)^        private static void WriteQuantised\([^)]*\).*?^        \}'
-    } else {
-        $descriptor = Read-Product 'EtgMultiplayerWeaponDescriptorWire.cs'
-        $meshPort = Read-Product 'EtgMultiplayerPlayerMeshes.cs'
-        $null = Read-Part $meshPort '(?m)^ *internal const float HandOffsetScale = EtgMultiplayerPlugin\.HandOffsetScale,'
-        (Read-Part $descriptor '(?ms)^        internal static void WriteQuantised\([^)]*\).*?^        \}').
-            Replace('Port.HandOffsetScale','HandOffsetScale')
-    }
-    $companions = Read-Product 'EtgMultiplayerCompanions.cs'
-    $vitals = Read-Product 'EtgMultiplayerVitals.cs'
+    $units = @('Weapons','Companions','Vitals','Mod','Protocol')
+    if (!$SourceRevision) { $units += 'WeaponDescriptorWire','PlayerMeshes','WeaponOperationReplayCore' }
+    $inputs = @(foreach ($unit in $units) {
+        $file = "EtgMultiplayer$unit.cs"
+        @{Path=$file; Text=(Read-Product $file)}
+    })
+    $index = New-TestInputIndex -VirtualSource $inputs
+    $send = Product Method SendCompanionState
     $fixture = [IO.File]::ReadAllText((Join-Path $project 'etg-test-lab/offline/Networking/restored/HotWireWriterTests.cs'))
-    # A pooled writer still owes the same packet-only cost on a cache miss.
-    # Drain one returned page per call to measure that path, then require the
-    # regular writer to send all measured samples at 0 B once the pool is warm.
-    if ($companions.Contains('LocalCompanion.RentStatePage(')) {
-        $old = 'Allocation("companion-state-header", fixture.SendCompanionState, packetOnly, legacy);'
-        if (!$fixture.Contains($old)) { throw 'Companion allocation probe not found' }
+    if (Invokes $send.Node RentStatePage) {
+        # Select the existing measured call by its probe label, ignoring trivia.
+        $masked = $fixture.Replace('__PRODUCT_MEMBERS__',' ' * '__PRODUCT_MEMBERS__'.Length).Replace('__WEAPON_FOOTER__',' ' * '__WEAPON_FOOTER__'.Length)
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($masked).GetRoot()
+        $probe = @($tree.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.ToString() -ceq 'Allocation' -and
+            $_.ArgumentList.Arguments[0].Expression.Token.ValueText -ceq 'companion-state-header'
+        })
+        if ($probe.Count -ne 1) { throw 'Expected one companion allocation probe' }
+        $statement = $probe[0].Parent
+        $old = $fixture.Substring($statement.Span.Start,$statement.Span.Length)
         $fixture = $fixture.Replace($old, @'
 long sentBefore = fixture.companionStatesSent;
             Allocation("companion-state-header", () => {
@@ -69,37 +78,75 @@ long sentBefore = fixture.companionStatesSent;
 '@)
     }
     $members = @(
-        Read-Part (Read-Product 'EtgMultiplayerMod.cs') '(?m)^        private const uint Magic[^;]+;'
-        Read-Part (Read-Product 'EtgMultiplayerMod.cs') '(?m)^        private const int PacketSize[^;]+;'
-        foreach ($name in 'WeaponFooterOffset','WeaponPhaseOffset','WeaponSecondaryOffset','WeaponSecondaryBlockSize',
-            'OverrideColorOffset','FlatColorOffset','HandOffsetScale') {
-            Read-Part $weapons "(?m)^        private const \w+ $name\b[^;]+;"
+        foreach ($name in 'Magic','PacketSize','WeaponFooterOffset','WeaponPhaseOffset','WeaponSecondaryOffset',
+            'WeaponSecondaryBlockSize','OverrideColorOffset','FlatColorOffset','HandOffsetScale','MsgCompanionState',
+            'MsgCompanionEnds','CompanionKindHover','CompanionDefinitionResendSeconds') { (Product Field $name).Source }
+        if (Invokes $send.Node CanSkipCompanionState) {
+            foreach ($name in 'CompanionStationaryIntervalSeconds','companionLastSentAt','companionSnapshotCount',
+                'companionSnapshotOwner','companionSnapshotFloor','companionSnapshotBinding','companionSnapshot') { (Product Field $name).Source }
+            foreach ($name in 'CreateCompanionSnapshot','CanSkipCompanionState','RememberCompanionState') { (Product Method $name).Source }
         }
-        foreach ($name in 'MsgCompanionState','MsgCompanionEnds','CompanionKindHover','CompanionDefinitionResendSeconds') {
-            Read-Part $companions "(?m)^        private const \w+ $name\b[^;]+;"
+        if ($SourceRevision) { (Product Method WriteQuantised).Source } else {
+            $binding = (Product Field HandOffsetScale 'EtgMultiplayerPlugin+WeaponDescriptorPort').Node.Declaration.Variables |
+                Where-Object { $_.Identifier.ValueText -ceq 'HandOffsetScale' }
+            $value = $binding.Initializer.Value.ToString() -creplace '\bEtgMultiplayerPlugin\b','HotWireWriterTests'
+            "private static class Port { public const float HandOffsetScale = $value; }"
+            (Product Method WriteQuantised WeaponDescriptorFlow).Source
+            # Compile the two real read accessors against the IDs seeded by the fixture.
+            'struct FixtureOps { public ushort localOperationId, localSecondaryOperationId;'
+            (Product Property PrimaryId WeaponOperationReplayCore).Source
+            (Product Property SecondaryId WeaponOperationReplayCore).Source
+            '} struct FixtureWeaponState { public byte lifeOrbStateBits; public FixtureOps operationReplay; }'
         }
-        if ($companions.Contains('CanSkipCompanionState(')) {
-            Read-Part $companions '(?ms)^        private const float CompanionStationaryIntervalSeconds\b.*?(?=^        private void SendCompanionState\()'
-        }
-        $quantised
-        foreach ($name in 'WriteVitalsCore','SendCompanionState','SendCompanionEnds') {
-            $text = switch -Wildcard ($name) { 'WriteVitals*' { $vitals }; default { $companions } }
-            Read-Part $text "(?ms)^        private (?:static )?void $name\([^)]*\).*?^        \}"
-        }
-        Read-Part $vitals '(?ms)^        private sealed class PlayerVitals\b.*?^        \}'
-        Read-Part $companions '(?ms)^        private sealed class LocalCompanion\b.*?^        \}'
-        Read-Part (Read-Product 'EtgMultiplayerProtocol.cs') '(?m)^        public const byte Revision[^;]+;'
+        (Product Method WriteVitalsCore).Source
+        $send.Source
+        (Product Method SendCompanionEnds).Source
+        (Product NestedType PlayerVitals).Source
+        (Product NestedType LocalCompanion).Source
+        (Product Field Revision WireProtocol).Source
     )
-    $footer = Read-Part $weapons '(?ms)^            ProjectileWire.WriteUInt16\(pkt, WeaponFooterOffset \+ 1, gunId\);.*?(?=^            // A descriptor rides)'
+    # Isolate the wire-writing statements from Unity sampling by data operands,
+    # not adjacent comments, layout, indentation or the writer implementation.
+    $writer = (Product Method WriteWeaponFooter).Node
+    $statements = $writer.Body.Statements
+    $first = @($statements | Where-Object {
+        $ids = @($_.DescendantTokens().ValueText)
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
+            $ids -ccontains 'WeaponFooterOffset' -and $ids -ccontains 'gunId'
+    })
+    if ($first.Count -ne 1) { throw 'Ambiguous footer write start' }
+    $descriptor = @($statements | Where-Object {
+        $_.Span.Start -gt $first[0].Span.Start -and (Invokes $_ SendWeaponDescriptor)
+    })
+    if ($descriptor.Count -ne 1) { throw 'Ambiguous footer write range' }
+    $writeStatements = @($statements | Where-Object {
+        $_.Span.Start -ge $first[0].Span.Start -and $_.Span.End -le $descriptor[0].Span.Start
+    })
+    # Keep the entire interval before the actual descriptor call's containing
+    # statement, even if something writes the footer after the secondary block.
+    $footer = ($writeStatements | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
+    $flagNames = @($writeStatements | ForEach-Object { $_.DescendantNodes() } | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and
+            $_.Expression.Identifier.ValueText -ceq 'RemoteSecondarySample'
+    } | ForEach-Object { $_.Name.Identifier.ValueText } | Sort-Object -CaseSensitive -Unique)
+    if ($flagNames.Count) {
+        $flagOwner = 'EtgMultiplayer.EtgMultiplayerPlugin.RemoteSecondarySample'
+        $flagIndex = $index
+        if ($SourceRevision -and !$flagIndex.Compilation.GetTypeByMetadataName('EtgMultiplayer.EtgMultiplayerPlugin+RemoteSecondarySample')) {
+            $flagIndex = New-TestInputIndex -VirtualSource ($inputs + @{
+                Path='EtgMultiplayerPlayerMeshes.cs'; Text=(Read-Product 'EtgMultiplayerPlayerMeshes.cs')
+            })
+        }
+        $flags = foreach ($name in $flagNames) {
+            $symbols = [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId("F:$flagOwner.$name", $flagIndex.Compilation)
+            if ($symbols.Length -ne 1 -or $symbols[0].ConstantValue -isnot [byte]) { throw "Unbound descriptor flag: $name" }
+            "public const byte $name = $($symbols[0].ConstantValue);"
+        }
+        $members += "private static class RemoteSecondarySample { $($flags -join ' ') }"
+    }
     if (!$SourceRevision) {
-        # Move only actual state reads onto the same input scalars seeded by the
-        # existing fixture; the production footer write and all byte checks stay.
-        $ops = Read-Product 'EtgMultiplayerWeaponOperationReplayCore.cs'
-        $null = Read-Part $ops '(?m)^ *internal ushort PrimaryId \{ get \{ return localOperationId; \} \}'
-        $null = Read-Part $ops '(?m)^ *internal ushort SecondaryId \{ get \{ return localSecondaryOperationId; \} \}'
-        $footer = $footer.Replace('weaponsState.lifeOrbStateBits','lifeOrbStateBits').
-            Replace('weaponsState.operationReplay.PrimaryId','localOperationId').
-            Replace('weaponsState.operationReplay.SecondaryId','localSecondaryOperationId')
+        $footer = 'var weaponsState = new FixtureWeaponState { lifeOrbStateBits = lifeOrbStateBits, operationReplay = new FixtureOps { localOperationId = localOperationId, localSecondaryOperationId = localSecondaryOperationId } };' +
+            [Environment]::NewLine + $footer
     }
     $generated = Join-Path $run.Scratch 'ProductFixture.cs'
     [IO.File]::WriteAllText($generated, $fixture.Replace('__PRODUCT_MEMBERS__', ($members -join "`n")).Replace('__WEAPON_FOOTER__', $footer))
