@@ -1,6 +1,6 @@
 #requires -Version 7.0
 # No game, network or build tree. Compile the real client and host members with
-# Framework csc, then run the assembled fixture on pwsh's CLR for allocation probes.
+# C# 5, then run the in-memory fixture on pwsh's CLR for allocation probes.
 # Optional controls project the indicated endpoint(s) from the R36A input commit.
 param([ValidateSet('Current','OldHost','OldClient','Baseline')][string]$Mode='Current')
 $ErrorActionPreference='Stop'
@@ -43,7 +43,7 @@ function Member($s,$name) {
     $m[0].Value
 }
 function Field($s,$name) {
-    $m=[regex]::Matches($s,"(?m)^        (?:private|public) [^;={}\r\n]* $name\s*(?:=[^;{}\r\n]*)?;")
+    $m=[regex]::Matches($s,"(?m)^        (?:private|public|internal) [^;={}\r\n]* $name\s*(?:=[^;{}\r\n]*)?;")
     if ($m.Count -ne 1) {throw "Expected exactly one field: $name"}
     $m[0].Value
 }
@@ -59,12 +59,25 @@ $rules=Src MasteryHiddenFloorRules
 $world=Src World
 $wire=Src Protocol
 $mod=Src Mod
-. (Join-Path $PSScriptRoot 'test_wf6_enemy_hit_pool.ps1') -ProjectionOnly
-$ack = Get-B10CombatProjection (New-PacketDomainIndex) 0x21
-$rangeAck = if($oldClient){Part (Src SimplePacketRange $true) 'case MsgEnemyHitAck:' 'case MsgRocketAck:'}else{$ack.Shape.ToString()}
-$wholeAck = $ack.Whole.ToString()
-$wholeExpected = if($ack.Domain){'valid = length >= PacketSize;'}else{'return data.Length >= PacketSize;'}
-if (!$rangeAck.Contains('valid = length >= PacketSize;') -or !$wholeAck.Contains($wholeExpected)){
+. (Join-Path $PSScriptRoot '../../contracts/PacketDomainProjection.ps1')
+$index = New-PacketDomainIndex
+function Project([string[]]$memberIds) {
+    (New-TestProjection -Index $index -MemberIds $memberIds).Code
+}
+$ackRule = Get-TestMember -Index $index -TypeName 'EtgMultiplayer.CombatPacketRules' -Kind Method -Name TryValidate
+$ack = @(Get-PacketOuterCases $index $ackRule | Where-Object Opcode -eq 0x21)
+$whole = Project 'M:EtgMultiplayer.EtgMultiplayerPlugin.IsCompletePacket(System.Byte[])'
+$wholeBridge = Project 'M:EtgMultiplayer.EtgMultiplayerPlugin.IsCompletePacketCore(System.Byte[],System.Int32,System.Int32,EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry)'
+$wholeRoute = Project 'M:EtgMultiplayer.PacketValidationDispatcher.IsCompletePacketCore(System.Byte[],System.Int32,System.Int32,EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry)'
+$shapeBridge = Project 'M:EtgMultiplayer.EtgMultiplayerPlugin.TryValidatePacketShape(System.Byte[],System.Int32,System.Int32,System.Byte,System.Boolean@)'
+$shapeRoute = Project 'M:EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketShape(System.Byte[],System.Int32,System.Int32,System.Byte,System.Boolean@)'
+$dispatch = Project 'M:EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketCore(System.Byte[],System.Int32,System.Int32,System.Byte,EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry,System.Boolean@)'
+if ($ack.Count -ne 1 -or !$ack[0].Section.ToString().Contains('valid = length >= Port.PacketSize;') -or
+    !$whole.Contains('PacketEntry.Whole') -or !$wholeBridge.Contains('PacketValidationDispatcher.IsCompletePacketCore(') -or
+    !$wholeRoute.Contains('TryValidatePacketCore(') -or !$shapeBridge.Contains('PacketValidationDispatcher.TryValidatePacketShape(') -or
+    !$shapeRoute.Contains('TryValidatePacketCore(data, offset, length, opcode, PacketEntry.Shape, out valid)') -or
+    !($dispatch -replace '\s','').Contains('CombatPacketRules.TryValidate(data,offset,length,opcode,entry==PacketEntry.Whole,entry==PacketEntry.Shape,outvalid)') -or
+    ($oldClient -and !(Part (Src SimplePacketRange $true) 'case MsgEnemyHitAck:' 'case MsgRocketAck:').Contains('valid = length >= PacketSize;'))) {
     throw 'Single ACK validation changed'
 }
 $pieces=@(
@@ -85,6 +98,7 @@ using FreezeState = System.Object;
 using HealthState = System.Nullable<System.Guid>;
 using FreezeState = System.Nullable<System.Guid>;
 #endif
+namespace EtgMultiplayer {
 public sealed class EtgMultiplayerPlugin {
 '@
     foreach ($name in 'WireProtocol','WireEnvelope','EnvelopeCodec') {
@@ -94,12 +108,13 @@ public sealed class EtgMultiplayerPlugin {
     }
     foreach ($name in 'Magic','PacketSize','MaxPeers') { Field $mod $name }
     foreach ($name in 'BuildPacket','WritePacketHeader') { Member $mod $name }
-    foreach ($name in 'nestedHitReceive','hitReceiveDepth','envelopeBorrowBuffers','worldPacketsDroppedNoSession') {Field $world $name}
+    foreach ($name in 'nestedHitReceive','hitReceiveDepth','envelopeBorrowBuffers','enemyReplicaRecovery') {Field $world $name}
     foreach ($name in 'DispatchClientWorldPacket','BorrowEnvelopeInnerBuffer','IsWorldSessionEnvelopeReady',
           'TryWrapWorldPacketInto','CurrentWorldFloor','WrapWorldPacket','WrapWithScope','SendWorldPacket') {Member $world $name}
     Part $c 'private const byte MsgEnemyHit =' 'private const byte MsgRunStats'
     Part $h 'private readonly Dictionary<uint, PendingEnemyHit> pendingEnemyHits =' 'private readonly HashSet<PlayerController>'
-    Part $h 'private uint nextHitSequence;' '[ThreadStatic] private static NativeCombatOwner'
+    if($oldHost){Part $h 'private uint nextHitSequence;' '[ThreadStatic] private static NativeCombatOwner'}
+    else{Part $h 'private readonly CombatReplicationProgressCore combatProgress' '[ThreadStatic] private static NativeCombatOwner'}
     Field $h nativeCombatDeathOwners
     Part $h 'private int hostAttributionSlot =' 'private const int HitCapacity'
     Part $c 'private const int HitCapacity' '// Allowance for this frame'
@@ -115,16 +130,28 @@ public sealed class EtgMultiplayerPlugin {
     Part $h 'private PlayerRunStats GetRunStats(' 'private void FreezeRoomLedger('
     foreach ($name in 'statsLastSentRevision','statsRetiredDirty') {Field $h $name}
     foreach ($name in 'CloneRunStats','RoomShareHash','IsFinite') {Member $h $name}
-    Member (Src Identity) ParticipantForSlot
+    Project 'M:EtgMultiplayer.EtgMultiplayerPlugin.ParticipantForSlot(System.Int32)'
+    'internal struct ParticipantIdentityPort {'
+    Project @(
+        'F:EtgMultiplayer.EtgMultiplayerPlugin.ParticipantIdentityPort.owner'
+        'M:EtgMultiplayer.EtgMultiplayerPlugin.ParticipantIdentityPort.#ctor(EtgMultiplayer.EtgMultiplayerPlugin)'
+        'P:EtgMultiplayer.EtgMultiplayerPlugin.ParticipantIdentityPort.IsClient'
+        'P:EtgMultiplayer.EtgMultiplayerPlugin.ParticipantIdentityPort.mySlot'
+        'P:EtgMultiplayer.EtgMultiplayerPlugin.ParticipantIdentityPort.participantId'
+        'P:EtgMultiplayer.EtgMultiplayerPlugin.ParticipantIdentityPort.participants'
+        'P:EtgMultiplayer.EtgMultiplayerPlugin.ParticipantIdentityPort.remotePlayers'
+    )
+    '}'
     Member (Src Session) ReleaseDepartedSeat
     Part $f 'private const byte EnemyHitFreeze' 'private sealed class FreezeHitAction'
     Part $f 'public static void FreezeHitActorDestroyedPrefix(' 'public static void FreezeHitDamagePrefix('
-    Part $t 'private int applyingHealthHitSlot' 'private void InstallHealthEffectHooks('
+    if($oldHost){Part $t 'private int applyingHealthHitSlot' 'private void InstallHealthEffectHooks('}
+    else{Part $t 'private readonly StatusDamageAttributionScopeCore statusDamageScope' 'private void InstallHealthEffectHooks('}
     foreach ($name in 'ApplyOwnedHealthEffect','RemoveOwnedHealthEffect','HealthEffectTickPrefix',
               'HealthEffectTickFinalizer','HealthEffectActorDestroyedPrefix') {Member $t $name}
     if($oldClient){Part $a 'private int lifeOrbHooked;' '// The extra member is the footer state byte'}
     else{
-        Part $a 'private int lifeOrbHooked;' ([char]10+'    }')
+        foreach($name in 'lifeOrbDealtHandler','lifeOrbDealtHandlerResolved','deliverOrbHit','activeEffectsState') {Field $a $name}
         Part (Src ActiveEffectFeedback) 'private delegate void DeliverOrbHit(' '// The extra member is the footer state byte'
     }
     $lifeOrbSource=if($oldClient){$a}else{Src ActiveEffectFeedback}
@@ -211,9 +238,9 @@ public sealed class EtgMultiplayerPlugin {
         public Guid deathParticipant;
     }
     class PlayerDamageObservation {}
-    class Projectile {}
+    internal class Projectile {}
     class FreezeHitAction {}
-    class PunchoutGunController {
+    internal class PunchoutGunController {
         public int stars;
         public void HandleEnemyHit(Projectile p,SpeculativeRigidbody target,bool fatal){if(fatal)++stars;}
     }
@@ -300,7 +327,8 @@ public sealed class EtgMultiplayerPlugin {
     readonly Dictionary<int,PickupOutcome> pickupOutcomes=new Dictionary<int,PickupOutcome>();
     readonly CoopLife[] coopLives=new CoopLife[4];
     CoopLife GetCoopLife(int id){return coopLives[id]??new CoopLife();}
-    bool pickupOutcomeCapacityBlocked;
+    // Pickup retirement uses the same reclaim gate; pickup delivery itself is outside this fixture.
+    readonly PickupOutcomeCapacityGateCore pickupOutcomeCapacityGate=new PickupOutcomeCapacityGateCore();
     int peerSeatsReleased;
     bool CoopSlotConnected(int slot){return slot==0||remotePlayers.ContainsKey(slot);}
     void ClearSlotVitalsEquipment(int slot){}
@@ -309,7 +337,7 @@ public sealed class EtgMultiplayerPlugin {
     void RetireActiveItemAnswersForRebind(int slot,Guid id){}
     void ResetHeartStorageSlot(byte slot){}
     void InvalidatePingSlot(int slot){}
-    readonly Guid participantId=Guid.NewGuid();
+    Guid participantId=Guid.NewGuid();
     Guid wireSessionId=new Guid("aaaaaaaa-1234-5678-abcd-111122223333");
     uint sessionEpoch=13, origin=1;
     byte mySlot;
@@ -555,13 +583,25 @@ public sealed class EtgMultiplayerPlugin {
     }
     void Attach(RuntimeGameActorEffectData d,int slot,int kind){
         if(kind==2){
+#if OLDHOST
             applyingFreezeHitSlot=slot;
             FreezeHitAppliedPostfix(d);
             applyingFreezeHitSlot=-1;
+#else
+            var previous=freezeHitAttribution.Current;
+            freezeHitAttribution.EnterSource(slot);
+            try{FreezeHitAppliedPostfix(d);}finally{freezeHitAttribution.Restore(previous);}
+#endif
         }else{
+#if OLDHOST
             applyingHealthHitSlot=slot;
             ApplyOwnedHealthEffect(kind==1?fire:poison,d.actor,d,1);
             applyingHealthHitSlot=-1;
+#else
+            var previous=statusDamageScope.HealthHitSlot;
+            statusDamageScope.EnterHealthHit(slot);
+            try{ApplyOwnedHealthEffect(kind==1?fire:poison,d.actor,d,1);}finally{statusDamageScope.RestoreHealthHit(previous);}
+#endif
         }
     }
     void Tick(RuntimeGameActorEffectData d,int kind,float damage){
@@ -582,7 +622,8 @@ public sealed class EtgMultiplayerPlugin {
             var old=h.Apply(1,kind);
             h.Leave(1);h.Seat(1,b,333);
             var replacement=h.GetRunStats(1);h.statsRetiredDirty=false;
-            h.ambient=h.applyingHitSlot=h.applyingEffectAttributionSlot=h.applyingEffectSlot=1;
+            h.ambient=1;
+            h.FixtureAttributionSlots(1);
             if(kind!=2){
                 h.Tick(old,kind,2);
                 Check(h.statsRetiredDirty&&replacement.damageDealt==0,"nonlethal marks retired dirty");
@@ -609,12 +650,12 @@ public sealed class EtgMultiplayerPlugin {
             var h=Game(1,2);var old=h.Apply(1,kind);
             h.Leave(1);h.Seat(1,Guid.NewGuid(),211);
             var b=h.GetRunStats(1);h.participantHistory.Clear();
-            h.ambient=h.applyingHitSlot=1;
+            h.ambient=1;h.FixtureHitSlot(1);
             h.Tick(old,kind,2);
             Check(h.worldUnknownDamage==2&&b.damageDealt==0&&b.kills==0&&h.enemyStates[1].deathParticipant==Guid.Empty
                 &&h.nativeCombatDeathOwners.Count==0&&h.roomLedger["R36"].kills==1,"missing record goes to unknown");
             h=Game(0,4);old=h.Apply(1,kind);
-            h.Seat(1,Guid.NewGuid(),11);b=h.GetRunStats(1);h.ambient=h.applyingHitSlot=1;
+            h.Seat(1,Guid.NewGuid(),11);b=h.GetRunStats(1);h.ambient=1;h.FixtureHitSlot(1);
             h.Tick(old,kind,2);
             Check(h.worldUnknownDamage==2&&b.damageDealt==0,"unknown at capture never gains owner");
         }
@@ -634,7 +675,7 @@ public sealed class EtgMultiplayerPlugin {
         HealthState before=null;HealthEffectTickPrefix(a.actor,a,ref before);
         game.Tick(bIce,2,2);game.Tick(host,1,3);game.Damage(game.Target,4,2);
         HealthEffectTickFinalizer(before);
-        game.applyingHitSlot=2;game.Damage(game.Target,5);
+        game.FixtureHitSlot(2);game.Damage(game.Target,5);
         Check(game.GetRunStats(0).damageDealt==3&&game.GetRunStats(1).damageDealt==4
             &&game.GetRunStats(2).damageDealt==7,"nested restoration, same-participant rebind and direct hit");
         game.Apply(1,2);
@@ -668,12 +709,12 @@ public sealed class EtgMultiplayerPlugin {
         // Oldest cached reply and a new inline application share one receive batch.
         var history=h.hitHistories[h.peers[Route(1)]];
         uint first=history.order.Peek();
-        c.nextHitSequence=first-1;
+        c.FixtureHitSequence(first-1);
         c.QueueEnemyHit(1,c.enemyStates[1],1,Vector2.zero,CoreDamageTypes.None,
             DamageCategory.Normal,false,null,false,0);
         uint next=history.highest+1;
         h.record=true;h.hostHitBudget=1;
-        c.nextHitSequence=next-1;c.Queue(1);
+        c.FixtureHitSequence(next-1);c.Queue(1);
         Check(history.order.Count==2048&&history.acknowledgements.Count==2048&&h.lastFinal[4]==WireProtocol.MsgEnemyHitBatchAck
             &&BitConverter.ToUInt32(h.lastFinal,8)==first&&BitConverter.ToUInt32(h.lastFinal,22)==next,
             "evicted ACK still in batch is immutable");
@@ -687,6 +728,29 @@ public sealed class EtgMultiplayerPlugin {
         var former=h.FindRecordedParticipant(who);
         Check(other.damageDealt==N+2304&&former!=null&&former.damageDealt==N+2305
             &&h.roomLedger["R36"].damage==2*(N+2304)+1,"warm attribution coverage");
+    }
+    void FixtureHitSlot(int slot){
+#if OLDHOST
+        applyingHitSlot=slot;
+#else
+        combatHitScope.BeginHit(slot);
+#endif
+    }
+    void FixtureAttributionSlots(int slot){
+        FixtureHitSlot(slot);
+#if OLDHOST
+        applyingEffectAttributionSlot=applyingEffectSlot=slot;
+#else
+        effectAttributionState.BeginScope(slot);
+        combatHitScope.BeginEffect(slot);
+#endif
+    }
+    void FixtureHitSequence(uint seq){
+#if OLDHOST
+        nextHitSequence=seq;
+#else
+        combatProgress.RestorePublishedHitSequence(seq);
+#endif
     }
     public static int Run(){
         Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==410
@@ -703,30 +767,33 @@ public sealed class EtgMultiplayerPlugin {
     }
 }
 '@
+    '}'
     $callbackHistory
-)
-$csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$tmp=Join-Path ([IO.Path]::GetTempPath()) ('.r36a-'+[guid]::NewGuid().ToString('N'))
-$source=Join-Path $tmp Fixture.cs
-$dll=Join-Path $tmp Fixture.dll
-$oldTemp,$oldTmp=$env:TEMP,$env:TMP
-New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null
-try {
-    Safe $tmp
-    $env:TEMP=$env:TMP=$tmp
-    [IO.File]::WriteAllText($source,($pieces -join [char]10),[Text.UTF8Encoding]::new($true))
-    Write-Host "R36A mode=$Mode Framework64/csc /langversion:5 CLR=$([Environment]::Version)"
-    & $csc /nologo /langversion:5 /target:library /optimize+ /utf8output '/nowarn:0649,0414,0169' "/out:$dll" $source
-    if ($LASTEXITCODE) {throw "csc exit $LASTEXITCODE"}
-    Safe $dll
-    $type=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll)).GetType('EtgMultiplayerPlugin',$true)
-    if ($type::Run()) {throw "R36A $Mode failed"}
-} finally {
-    $env:TEMP,$env:TMP=$oldTemp,$oldTmp
-    Safe $root
-    Safe $tmp
-    foreach($path in $source,$dll) {
-        if ([IO.File]::Exists($path)) {Safe $path; [IO.File]::Delete($path)}
+    'namespace EtgMultiplayer {'
+    'internal static class ParticipantIdentityFlow {'
+    Project 'M:EtgMultiplayer.ParticipantIdentityFlow.ParticipantForSlot(EtgMultiplayer.EtgMultiplayerPlugin.ParticipantIdentityPort,System.Int32)'
+    '}'
+    Project @(
+        'T:EtgMultiplayer.CombatReplicationProgressCore'
+        'T:EtgMultiplayer.CombatHitScopeCore'
+        'T:EtgMultiplayer.EtgMultiplayerEffectAttributionState'
+        'T:EtgMultiplayer.FreezeHitAttributionSlotCore'
+        'T:EtgMultiplayer.StatusDamageAttributionScopeCore'
+        'T:EtgMultiplayer.EnemyReplicaRecoveryCore'
+        'T:EtgMultiplayer.PickupOutcomeCapacityGateCore'
+    )
+    if(!$oldClient) {
+        'internal sealed class EtgMultiplayerActiveEffectsState {'
+        foreach($name in 'lifeOrbConfirmDelivered','lifeOrbA2aUnavailable','lifeOrbHookLogs','lifeOrbAckRing','lifeOrbAckCursor','lifeOrbAckEpoch') {
+            Project "F:EtgMultiplayer.EtgMultiplayerActiveEffectsState.$name"
+        }
+        '}'
     }
-    [IO.Directory]::Delete($tmp)
-}
+    '}'
+)
+Write-Host "R36A mode=$Mode in-memory C# 5 CLR=$([Environment]::Version)"
+$fixtures = @(Add-Type -TypeDefinition ($pieces -join [char]10) -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649,0414,0169' -ErrorAction Stop -PassThru |
+    Where-Object FullName -ceq 'EtgMultiplayer.EtgMultiplayerPlugin')
+if ($fixtures.Count -ne 1) { throw "R36A $Mode expected one compiled fixture type; found $($fixtures.Count)" }
+$fixtureType = $fixtures[0]
+if ($fixtureType::Run()) {throw "R36A $Mode failed"}
