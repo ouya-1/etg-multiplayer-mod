@@ -16,8 +16,13 @@ function Find-T3Case([string]$name) {
         return
     }
     if ($name -ceq 'test_steam_packet_membership.ps1') {
+        $canonical = Join-Path $lab 'offline/Networking/test_steam_packet_membership.ps1'
         $pending = Join-Path $lab 'support/contracts-pending/test_steam_packet_membership.ps1'
-        if (Test-Path -LiteralPath $pending -PathType Leaf) { Get-Item -LiteralPath $pending }
+        if (Test-Path -LiteralPath $canonical -PathType Leaf) {
+            Get-Item -LiteralPath $canonical
+        } elseif (Test-Path -LiteralPath $pending -PathType Leaf) {
+            Get-Item -LiteralPath $pending
+        }
         return
     }
     $cases = @(foreach ($dir in 'offline','contracts') {
@@ -27,6 +32,12 @@ function Find-T3Case([string]$name) {
     if ($cases.Count -gt 1) { throw "Duplicate migrated case: $name" }
     if ($cases.Count -eq 1) { $cases[0] }
 }
+$membership = Find-T3Case 'test_steam_packet_membership.ps1'
+if ((Resolve-T3SteamMembership $lab) -cne $membership.FullName) {
+    throw 'Membership resolution differs from ticket 11 contract'
+}
+Write-Host ('PASS ticket 11 membership selected: ' + [IO.Path]::GetRelativePath($lab, $membership.FullName).Replace('\','/'))
+
 $expected = [ordered]@{
     '01' = 'stage6_16_build_source_discovery input_index_self'
     '02' = 't3_fast_self'
@@ -58,7 +69,6 @@ foreach ($key in $expected.Keys) {
     }
 }
 Write-Host "PASS exact whitelist and existence: 12 tickets, $count scripts"
-
 function Expect-T3Error([scriptblock]$Action, [string]$Prefix) {
     try { & $Action } catch {
         if ($_.Exception.Message.StartsWith($Prefix)) { return }
@@ -97,6 +107,19 @@ try {
     }
     Expect-T3Error { Assert-T3Disjoint $actual $dir } 'Duplicate shard'
     Write-Host 'PASS duplicate script and duplicate shard rejected'
+
+    # Test each path decision without starting the real membership test.
+    $fixtureLab = Join-Path $temp 'lab'
+    $fixturePending = Join-Path $fixtureLab 'support/contracts-pending/test_steam_packet_membership.ps1'
+    $fixtureCanonical = Join-Path $fixtureLab 'offline/Networking/test_steam_packet_membership.ps1'
+    Expect-T3Error { Resolve-T3SteamMembership $fixtureLab } 'Missing script: test_steam_packet_membership.ps1'
+    $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $fixturePending))
+    Set-Content -LiteralPath $fixturePending -Value '# selection only'
+    if ((Resolve-T3SteamMembership $fixtureLab) -cne $fixturePending) { throw 'Existing membership fallback not selected' }
+    $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $fixtureCanonical))
+    Set-Content -LiteralPath $fixtureCanonical -Value '# selection only'
+    if ((Resolve-T3SteamMembership $fixtureLab) -cne $fixtureCanonical) { throw 'Canonical membership must win over fallback' }
+    Write-Host 'PASS membership missing, pending fallback, and canonical priority'
 } finally {
     $owned = Get-Item -LiteralPath $temp -Force
     if ($owned.FullName -ne $work.FullName -or $owned.LinkType -or $owned.Name -notmatch '^t3-self-[0-9a-f]{32}$') {

@@ -150,12 +150,31 @@ function Assert-T3Disjoint($Plan, [string]$ShardRoot) {
     Write-Host "PASS disjoint tickets=$($Plan.Count) scripts=$($owner.Count) shards=$($shards.Count)"
 }
 
+function Resolve-T3SteamMembership([string]$LabRoot) {
+    foreach ($entry in 'offline/Networking/test_steam_packet_membership.ps1',
+                       'support/contracts-pending/test_steam_packet_membership.ps1') {
+        $candidate = Join-Path $LabRoot $entry
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            return (Get-Item -LiteralPath $candidate).FullName
+        }
+    }
+    throw 'Missing script: test_steam_packet_membership.ps1'
+}
+
 function Invoke-T3Child([string]$Id, [string]$Name) {
-    $path = if ($Name -ceq 'test_steam_packet_membership.ps1') { $pending = Join-Path $PSScriptRoot '../../support/contracts-pending/test_steam_packet_membership.ps1'; if (Test-Path -LiteralPath $pending -PathType Leaf) { $pending } else { Join-Path $PSScriptRoot '../../contracts/test_steam_packet_membership.ps1' } } elseif ($Name -ceq 'test_track_i4_state.ps1') { Join-Path $PSScriptRoot '../World/test_track_i4_state.ps1' } elseif ($Name -cin 'test_input_index_self.ps1','test_stage6_16_build_source_discovery.ps1','test_coin_packet_alloc.ps1') { Join-Path (Join-Path $PSScriptRoot '../../contracts') $Name } else { Join-Path $PSScriptRoot $Name }
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $code = -1
     $scratch = $null
     try {
+        $path = if ($Name -ceq 'test_steam_packet_membership.ps1') {
+            Resolve-T3SteamMembership (Join-Path $PSScriptRoot '../..')
+        } elseif ($Name -ceq 'test_track_i4_state.ps1') {
+            Join-Path $PSScriptRoot '../World/test_track_i4_state.ps1'
+        } elseif ($Name -cin 'test_input_index_self.ps1','test_stage6_16_build_source_discovery.ps1','test_coin_packet_alloc.ps1') {
+            Join-Path (Join-Path $PSScriptRoot '../../contracts') $Name
+        } else {
+            Join-Path $PSScriptRoot $Name
+        }
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing script: $Name" }
         $params = (Get-Command -Name $path -CommandType ExternalScript).Parameters
         $options = @()

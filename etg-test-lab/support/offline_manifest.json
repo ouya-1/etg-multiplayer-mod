@@ -6109,6 +6109,16 @@
         "scratch"
       ],
       "review": "Checks active-effect retirement owner binding, two unconditional top-level Dictionary.Clear sites, 2 structural negative mutations, 309 members, 186 ordered fields, and 2,061 checks against pinned local baseline (--no-lazy-fetch, protocol.allow=never) in private scratch."
+    },
+    {
+      "path": "offline/Networking/test_steam_packet_membership.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks Steam packet membership authorization consistency (119 cases, sameNormalEventAuthorizationResults=True), 6 vs 7,800 mock SDK calls, partial-prefix fault denial vs historical allow, and teardown reset against pinned local baseline (--no-lazy-fetch, protocol.allow=never) in private scratch. Promoted from contracts-pending; t3_fast and test_t3_fast_self switched to canonical-first."
     }
   ]
 }

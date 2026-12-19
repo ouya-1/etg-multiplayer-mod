@@ -23,6 +23,8 @@ namespace Steamworks
     public struct LobbyChatUpdate_t
     {
         public ulong m_ulSteamIDLobby;
+        public ulong m_ulSteamIDUserChanged;
+        public uint m_rgfChatMemberStateChange;
     }
 
     public enum EFriendRelationship { None, k_EFriendRelationshipFriend }
@@ -124,9 +126,25 @@ namespace EtgMultiplayer
         public bool Packet(string member, byte[] packet) { return SteamPacketAuthorized(member, packet); }
         public bool HostSide() { return SteamIsHostSide(); }
         public static string Own() { return OwnSteamId(); }
-        public void RefreshPrefix() { RefreshSteamRoster(); }
-        public void MemberCallbackProjection(ulong lobby)
-        { OnSteamLobbyChatUpdate(new LobbyChatUpdate_t { m_ulSteamIDLobby = lobby }); }
+        public void MemberCallbackProjection(ulong lobby, ulong member, bool entered)
+        {
+            OnSteamLobbyChatUpdate(new LobbyChatUpdate_t
+            {
+                m_ulSteamIDLobby = lobby,
+                m_ulSteamIDUserChanged = member,
+                m_rgfChatMemberStateChange = entered ? 0x1u : 0x2u
+            });
+        }
+
+        public void ChangeSdkIdentityAtBridgeBoundary(ulong member, bool unavailable)
+        {
+#if CURRENT_STEAM_MEMBERSHIP
+            UninstallSteamBridgeIdentityProjection();
+#endif
+            // Historical OwnSteamId has no cache or identity teardown state.
+            SteamUser.OwnId = member;
+            SteamUser.Throw = unavailable;
+        }
 
         public int SimulateThreeAuthorizationCalls(string member, byte[] packet)
         {
@@ -224,14 +242,14 @@ internal static class SteamPacketMembershipTests
     private static EtgMultiplayerPlugin Setup()
     {
         UnityEngine.Time.frameCount = 100;
-        SteamUser.OwnId = HostId;
-        SteamUser.Throw = false;
         SteamFriends.Friends.Clear();
         SteamMatchmaking.Rosters.Clear();
         SteamMatchmaking.Rosters[Lobby] = new SdkRoster(HostId, FirstId, SecondId, ThirdId);
         SteamMatchmaking.Rosters[OtherLobby] = new SdkRoster(HostId, OutsideId);
+        EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin(HostSession(Lobby), Lobby);
+        plugin.ChangeSdkIdentityAtBridgeBoundary(HostId, false);
         ResetCounters();
-        return new EtgMultiplayerPlugin(HostSession(Lobby), Lobby);
+        return plugin;
     }
 
     private static SteamLobbyMetadata Metadata(ulong host)
@@ -300,15 +318,15 @@ internal static class SteamPacketMembershipTests
         EtgMultiplayerPlugin plugin = Setup();
         Authorization(plugin.Expected(Id(FirstId)), true, "callback warm member");
         SteamMatchmaking.Rosters[Lobby].Members = new ulong[] { HostId, SecondId, OutsideId };
-        plugin.MemberCallbackProjection(Lobby);
+        plugin.MemberCallbackProjection(Lobby, FirstId, false);
         Authorization(plugin.Expected(Id(FirstId)), false, "callback projection invalidates departing member same frame");
         Authorization(plugin.Expected(Id(OutsideId)), true, "callback projection sees entering member same frame");
         SteamMatchmaking.Rosters[Lobby].Members = new ulong[] { HostId, FirstId };
-        plugin.RefreshPrefix();
-        Authorization(plugin.Expected(Id(OutsideId)), false, "explicit refresh prefix invalidates same frame");
-        Authorization(plugin.Expected(Id(FirstId)), true, "explicit refresh prefix sees new roster");
+        plugin.MemberCallbackProjection(Lobby, FirstId, true);
+        Authorization(plugin.Expected(Id(OutsideId)), false, "ordinary entrant callback removes absent member same frame");
+        Authorization(plugin.Expected(Id(FirstId)), true, "ordinary entrant callback sees new roster same frame");
         int calls = SteamMatchmaking.CountCalls;
-        plugin.MemberCallbackProjection(OtherLobby);
+        plugin.MemberCallbackProjection(OtherLobby, SecondId, true);
         Authorization(plugin.Expected(Id(FirstId)), true, "foreign callback preserves current lobby membership");
         Budget(SteamMatchmaking.CountCalls == calls, "foreign callback does not refresh current cache");
     }
@@ -343,14 +361,14 @@ internal static class SteamPacketMembershipTests
         Array.Clear(malformed, 24, 16);
         Authorization(plugin.Packet(member, malformed), false, "removed member empty KickAck attempt denied");
         SteamMatchmaking.Rosters[Lobby].Members = new ulong[] { HostId, SecondId, ThirdId };
-        plugin.MemberCallbackProjection(Lobby);
+        plugin.MemberCallbackProjection(Lobby, FirstId, false);
         Authorization(plugin.Control(member), false, "removed SDK nonmember loses control exception");
         Authorization(plugin.Packet(member, hello), false, "removed SDK nonmember Hello denied");
         Authorization(plugin.Packet(member, ack), false, "removed SDK nonmember KickAck denied");
         plugin.SetRemoved(member, false);
         SteamMatchmaking.Rosters[Lobby].Members = new ulong[] { HostId, FirstId, SecondId, ThirdId };
-        plugin.RefreshPrefix();
-        Authorization(plugin.Packet(member, ready), true, "unremoved SDK member admitted again");
+        plugin.MemberCallbackProjection(Lobby, FirstId, true);
+        Authorization(plugin.Packet(member, ready), true, "unremoved SDK member admitted again after entrant callback");
     }
 
     private static void LivePolicy()
@@ -415,16 +433,14 @@ internal static class SteamPacketMembershipTests
         plugin.SetRemoved(Id(FirstId), true);
         Authorization(plugin.Control(Id(FirstId)), false, "client does not grant removed host control exception");
         Authorization(plugin.Packet(Id(FirstId), EtgMultiplayerPlugin.Hello()), false, "client refuses removed host Hello");
-        SteamUser.Throw = true;
-        Check(EtgMultiplayerPlugin.Own() == "" && !plugin.HostSide(), "real own-ID exception handling");
-        SteamUser.Throw = false;
+        plugin.ChangeSdkIdentityAtBridgeBoundary(HostId, true);
+        Check(EtgMultiplayerPlugin.Own() == "" && !plugin.HostSide(), "real own-ID exception after bridge teardown");
         plugin = Setup();
         Authorization(plugin.Expected(Id(FirstId)), true, "own-ID refresh warm member");
-        SteamUser.OwnId = SecondId;
-        UnityEngine.Time.frameCount++;
+        plugin.ChangeSdkIdentityAtBridgeBoundary(SecondId, false);
         plugin.SetPhase(true, false, 0);
-        Authorization(plugin.Expected(Id(FirstId)), true, "next-frame own-ID refreshed instead of stale host-side restriction");
-        Check(!plugin.HostSide(), "host-side reads current SDK self");
+        Authorization(plugin.Expected(Id(FirstId)), true, "bridge identity reset updates host-side restriction");
+        Check(!plugin.HostSide(), "host-side reads current SDK self after bridge reset");
     }
 
     private static void ForgetPeerResynchronizes()
@@ -518,7 +534,8 @@ internal static class SteamPacketMembershipTests
     {
         Console.WriteLine("SCOPE offline real authorization methods and Session/Bindings; SDK boundary counters; no runtime/native");
         Console.WriteLine("SCOPE each packet simulates Legacy IsSteamControlPeer then Pump SteamPacketAuthorized then HandlePacket SteamPacketAuthorized; no full adapter/Pump/HandlePacket execution");
-        Console.WriteLine("SCOPE RefreshSteamRoster prefix before steamRosterText; callback initial lobby guard plus actual RefreshSteamRoster call; excludes roster UI and callback side effects");
+        Console.WriteLine("SCOPE ordinary current-lobby callback guard and real membership refresh/forget; excludes roster UI and unrelated native work");
+        Console.WriteLine("SCOPE SDK identity boundary projects only actual candidate bridge teardown identity assignments, never native uninstall");
         Console.WriteLine("SCOPE IsCompletePacket actual initial guard plus Hello and foyer-control sections with real FoyerLobbyRules; other packet kinds excluded");
         Console.WriteLine("SCOPE partial-prefix SDK exception observation is a fault-boundary difference, excluded from normal-event equivalence and call-budget negative-control failures");
         try
