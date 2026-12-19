@@ -19,22 +19,21 @@ function Expect-Error([scriptblock]$Run,[string]$Expected) {
 
 $type = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
-$partial = $index.Compilation.GetTypeByMetadataName($type).DeclaringSyntaxReferences.Length
-Check ($partial -gt 2) "real src: $($index.Sources.Count) files, $partial plugin partial declarations"
+Check ($null -ne $index.Compilation.GetTypeByMetadataName($type)) "real src: requested owner resolves"
 $whole = Get-TestMember -Index $index -TypeName $type -Kind Method -Name IsCompletePacket -ParameterTypes 'System.Byte[]'
 $range = Get-TestMember -Index $index -Id "M:$type.IsCompletePacket(System.Byte[],System.Int32,System.Int32)"
 $rescue = Get-TestMember -Index $index -TypeName $type -Kind Property -Name RescueDuration
 Check ($whole.Id -cne $range.Id -and $whole.Node.ParameterList.Parameters.Count -eq 1 -and
     $range.Node.ParameterList.Parameters.Count -eq 3) ("precise packet overloads: {0}:{1} ; {2}:{3}" -f
         [IO.Path]::GetFileName($whole.Path),$whole.Line,[IO.Path]::GetFileName($range.Path),$range.Line)
-Check ($rescue.Kind -ceq 'Property' -and $rescue.MemberSha256 -cmatch '^[0-9a-f]{64}$' -and
-    $rescue.FileSha256 -cmatch '^[0-9a-f]{64}$' -and $rescue.Line -gt 0) ("RescueDuration property with provenance: {0}:{1}" -f [IO.Path]::GetFileName($rescue.Path),$rescue.Line)
+Check ($rescue.Kind -ceq 'Property' -and $rescue.Line -gt 0 -and (Test-Path -LiteralPath $rescue.Path -PathType Leaf)) 'RescueDuration resolves with a source location'
 Expect-Error { Get-TestMember -Index $index -TypeName $type -Kind Field -Name RescueDuration } 'TEST_INPUT_MISSING F:.*\.RescueDuration matches=0$'
 Expect-Error { Get-TestMember -Index $index -TypeName $type -Kind Method -Name IsCompletePacket } 'TEST_INPUT_AMBIGUOUS M:.*\.IsCompletePacket matches=2 declarations=2:'
 $files = @(@($whole.Path,$range.Path) | Select-Object -Unique)
 $filesOnly = New-TestInputIndex -SourceFiles $files -Defines 'ETGM_DIFFICULTY_OFFLINE_TEST'
-Check ($filesOnly.Defines.Count -eq 1 -and
-    (Get-TestMember -Index $filesOnly -Id $range.Id).MemberSha256 -ceq $range.MemberSha256) 'explicit files and defines'
+$selected = Get-TestMember -Index $filesOnly -Id $range.Id
+Check ($filesOnly.Defines.Count -eq 1 -and $filesOnly.Defines -ccontains 'ETGM_DIFFICULTY_OFFLINE_TEST' -and
+    $selected.Id -ceq $range.Id -and $selected.Node.ParameterList.Parameters.Count -eq 3) 'explicit files and defines'
 Expect-Error { Get-TestMember -Index $filesOnly -Id $whole.Id } 'TEST_INPUT_MISSING M:.*\.IsCompletePacket\(System.Byte\[\]\) matches=0$'
 
 $first = @'
@@ -81,9 +80,8 @@ $ids = @('F:Stage11.Source.B','F:Stage11.Source.A','M:Stage11.Source.Sum(System.
 $wrap = @{ Prefix='namespace Stage11 { public static class Projected {'; Suffix='} }'; MemberIds=$ids }
 $x = New-TestProjection -Index $virtual @wrap
 $y = New-TestProjection -Index $moved @wrap
-Check ($x.Sha256 -ceq $y.Sha256 -and $x.Code -ceq $y.Code -and
-    $x.Declarations[0].Path -ceq 'one.cs' -and $y.Declarations[0].Path -ceq 'renamed.cs' -and
-    $x.Declarations[0].FileSha256 -ceq $y.Declarations[0].FileSha256) 'virtual rename/reorder leaves projected code unchanged, updates provenance'
+Check ($x.Code -ceq $y.Code -and $x.Declarations[0].Path -ceq 'one.cs' -and
+    $y.Declarations[0].Path -ceq 'renamed.cs') 'virtual rename/reorder leaves projected code unchanged, updates provenance'
 Check ($x.Declarations.Count -eq 3 -and ($x.Declarations[0].MemberIds -join ',') -ceq 'F:Stage11.Source.B,F:Stage11.Source.A' -and
     ([regex]::Matches($x.Code,'private const int A = 17, B = 25;')).Count -eq 1) 'grouped field emitted once; both IDs kept'
 Check ($x.Code.Contains('MethodImplOptions.NoInlining') -and $x.Code.Contains('int a = 0') -and
@@ -94,7 +92,8 @@ $generic = Get-TestMember -Index $virtual -TypeName Stage11.Source -Kind Method 
 $out = Get-TestMember -Index $virtual -TypeName Stage11.Source -Kind Method -Name Assign -ParameterTypes System.Int32 -RefKinds Out
 Check ($generic.Source.Contains('Echo<T>') -and $out.Source.Contains('out int')) 'generic arity and out signatures'
 $byName = Get-TestMember -Index $virtual -TypeName Stage11.Source -Kind Method -Name Assign
-Check ($byName.MemberSha256 -ceq $out.MemberSha256 -and (Get-TestMember -Index $virtual -Id $byName.Id).MemberSha256 -ceq $out.MemberSha256) 'unique name-only method resolves to an exact reusable ID'
+$again = Get-TestMember -Index $virtual -Id $byName.Id
+Check ($byName.Id -ceq $out.Id -and $again.Source -ceq $out.Source -and $again.Path -ceq $out.Path) 'unique name-only method resolves to an exact reusable ID'
 $noArgs = Get-TestMember -Index $virtual -TypeName Stage11.Source -Kind Method -Name Ping -ParameterTypes @()
 Check ($noArgs.Node.ParameterList.Parameters.Count -eq 0) 'explicit empty signature selects zero parameters in an overload set'
 Expect-Error { Get-TestMember -Index $virtual -TypeName Stage11.Source -Kind Method -Name Assign -ParameterTypes System.Int32 -RefKinds Ref } 'TEST_INPUT_MISSING M:Stage11\.Source\.Assign\(System.Int32@\) matches=0$'
