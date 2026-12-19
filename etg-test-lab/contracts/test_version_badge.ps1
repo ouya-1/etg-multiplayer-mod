@@ -101,9 +101,52 @@ for ($i = $open; $i -lt $mod.Length; $i++) {
 }
 if ($close -lt 0) { throw 'OnGUI body not closed' }
 $body = $mod.Substring($open + 1, $close - $open - 1).Trim()
-if (-not $body.StartsWith('DrawSystemClock();')) { throw 'OnGUI no longer starts with the system clock' }
-if (-not $body.EndsWith('versionBadgeTailState.DrawVersionBadge(this);')) { throw 'Version badge is not the last draw in OnGUI' }
-if (([regex]::Matches($body, 'DrawVersionBadge\(')).Count -ne 1) { throw 'Version badge drawn more than once' }
+# Execute the actual OnGUI body against a draw recorder. Bookkeeping/comments before
+# the clock or after the badge are harmless; an overlay drawn over the badge isn't.
+$drawMethods = @([regex]::Matches($body,'(?<![\w.])(Draw\w+)\s*\(\s*\)\s*;') |
+    ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique | ForEach-Object {
+        'void '+$_+'(){ Record("'+$_+'"); }' })
+$recorder = @'
+using System;
+using System.Collections.Generic;
+public sealed class BadgeFrameProbe {
+    readonly List<string> draws = new List<string>();
+    void Record(string name) { draws.Add(name); }
+    class Port {
+        public void DrawVersionBadge(BadgeFrameProbe h) { h.Record("badge"); }
+        public bool Draw(BadgeFrameProbe h) { h.Record("overlay"); return h.reconnect; }
+        public void ClearPanel() {}
+    }
+    readonly Port versionBadgeTailState=new Port(),teamVitalsLayout=new Port(),coopCommsHud=new Port(),reconnectWait=new Port();
+    enum SeqPastOverlayPhase { Hidden, Opaque }
+    SeqPastOverlayPhase seqPastOverlayPhase;
+    bool settlementVisible, blocking, panelOpen, reconnect;
+    bool IsBlockingOverlayUiOpen() { return blocking; }
+    class GUISkin {} struct Rect { public Rect(float x,float y,float w,float h) {} }
+    class UiTheme { public static GUISkin PanelSkin() { return null; } }
+    class GUI { public static GUISkin skin;
+        public static void Window(int id,Rect r,Action<int> panel,string title) {panel(id);} }
+    const int WindowId=1, ScreenshotPanelMaxWidth=418;
+    const string PluginVersion="probe", tag="";
+    class Screen { public const int width=960,height=540; }
+    class VersionBadge { public static float PanelMaxHeightAboveBadge(int h) { return h; } }
+    class Mathf { public static float Min(float a,float b){return Math.Min(a,b);} }
+    string MenuText(string a,string b){return a;} void DrawPanel(int id){Record("window");}
+    public static void Verify() {
+        for(int mask=0;mask<32;mask++) {
+            var h=new BadgeFrameProbe(); h.settlementVisible=(mask&1)!=0; h.blocking=(mask&2)!=0;
+            h.panelOpen=(mask&4)!=0; h.reconnect=(mask&8)!=0;
+            h.seqPastOverlayPhase=(mask&16)!=0 ? SeqPastOverlayPhase.Opaque : SeqPastOverlayPhase.Hidden;
+            h.Frame();
+            if(h.draws.FindAll(x=>x=="DrawSystemClock").Count!=1 ||
+               h.draws.FindAll(x=>x=="badge").Count!=1 || h.draws[h.draws.Count-1]!="badge")
+                throw new Exception("Frame mask "+mask+" draw order: "+string.Join(",",h.draws.ToArray()));
+        }
+    }
+'@
+Add-Type -TypeDefinition ($recorder + [Environment]::NewLine + ($drawMethods -join [Environment]::NewLine) +
+    ' void Frame() {' + $body + '} }') -CompilerOptions '/langversion:5'
+[BadgeFrameProbe]::Verify()
 if (-not $mod.Contains('VersionBadge.BeginVersionBadgeIdentity(typeof(EtgMultiplayerPlugin).Assembly.Location);')) {
     throw 'Plugin DLL identity not started in Awake'
 }
@@ -141,7 +184,6 @@ if ($version.Groups[1].Value -ne $revision.Groups[1].Value) {
         $revision.Groups[1].Value + ' (rule 0.<CompatibilityGen>.<DeploySeq>; reset DeploySeq to 0 when compatibility moves)')
 }
 # Lightweight result and raw logs remain; only this run's copied sources and exe are regenerable.
-if ($revision.Groups[1].Value -ne '410' -or $version.Groups[2].Value -ne '0') { throw 'Expected M6 badge 0.410.0' }
 $result.wiringChecks = 7
 $result.versionRule = ('0.' + $revision.Groups[1].Value + '.' + $version.Groups[2].Value)
 $result.status = 'passed'

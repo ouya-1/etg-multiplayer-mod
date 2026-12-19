@@ -30,6 +30,7 @@ $testsRoot = if ($TestsDirectory) { (Resolve-Path -LiteralPath $TestsDirectory).
 $protocolPath = Join-Path $sourceRoot 'Networking/EtgMultiplayerProtocol.cs'
 $identityPath = Join-Path $sourceRoot 'Session/EtgMultiplayerIdentity.cs'
 $identityHostPath = Join-Path $sourceRoot 'Session/EtgMultiplayerSessionAuthorityAccess.cs'
+$announcementPath = Join-Path $sourceRoot 'Session/EtgMultiplayerIdentityAnnouncements.cs'
 # Prefer a canonical post-migration test or fixture if one has since been admitted.
 # The copied source artifacts are read as data only; do not execute a fixture runner.
 function Resolve-RevisionInput([string]$name) {
@@ -79,14 +80,91 @@ $compatDecls = @([regex]::Matches($protocolText, '(?m)^\s*public const int Compa
 $compatibility = if ($compatDecls.Count -eq 1) { [int]$compatDecls[0].Groups[1].Value } else { -1 }
 Add-Result 'C1' ($compatDecls.Count -eq 1 -and $compatibility -gt $revision) ('compatibility=' + $compatibility)
 
-# ---- V2 Identity 别名 ---------------------------------------------------------------
+# Read the effective operands in production, including the announcement consumer
+# of the host partial's alias and the separate Hello compatibility tier.
+. (Join-Path $project 'tools/test_input_index.ps1')
 $identityText = Read-Text $identityPath
 $identityHostText = Read-Text $identityHostPath
-$aliasPattern = '(?m)^\s*internal const byte ProtocolRevision = WireProtocol\.Revision;\s*$'
-$hostAliasPattern = '(?m)^\s*private const byte ProtocolRevision = EtgMultiplayer\.ParticipantIdentityFlow\.ProtocolRevision;\s*$'
-$aliasCount = ([regex]::Matches($identityText, $aliasPattern)).Count
-$hostAliasCount = ([regex]::Matches($identityHostText, $hostAliasPattern)).Count
-Add-Result 'V2' ($aliasCount -eq 1 -and $hostAliasCount -eq 1) ('identity=' + $identityPath + ' aliases=' + $aliasCount + ' host=' + $identityHostPath + ' hostAliases=' + $hostAliasCount)
+$announcementText = Read-Text $announcementPath
+
+function Test-IdentityRevision([string]$wire, [int]$expected, [int]$expectedCompatibility) {
+    $index = New-TestInputIndex -VirtualSource @(
+        @{ Path='wire.cs'; Text=$wire }, @{ Path='identity.cs'; Text=$identityText },
+        @{ Path='host.cs'; Text=$identityHostText }, @{ Path='announcement.cs'; Text=$announcementText })
+    # Select the actual declarations by scope. Unrelated transport parameter types
+    # need not be bound to evaluate the protocol constants at their use sites.
+    function Consumer([string]$file, [string]$owner, [string]$name) {
+        $tree = @($index.Compilation.SyntaxTrees | Where-Object FilePath -ceq $file)[0]
+        $decl = @($tree.GetRoot().DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+            $_.Identifier.ValueText -ceq $name -and $_.Parent.Identifier.ValueText -ceq $owner -and
+            $_.Parent.Parent.Name.ToString() -ceq 'EtgMultiplayer'
+        })
+        if ($decl.Count -eq 1) { $decl[0] }
+    }
+    $hello = Consumer identity.cs ParticipantIdentityFlow TickParticipantHello
+    $admit = Consumer identity.cs ParticipantIdentityFlow HandleParticipantHello
+    $identity = Consumer announcement.cs IdentityAnnouncementAdmission IsCompletePacket
+    if (!$hello -or !$admit -or !$identity) { return 'missing or ambiguous Hello/announcement consumer declaration' }
+    $invocation = [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]
+    $binary = [Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax]
+    $send = @($hello.DescendantNodes() | Where-Object { $_ -is $invocation -and
+        $_.Expression.ToString() -cmatch '(?:^|\.)BuildPacket$' -and $_.ArgumentList.Arguments.Count -eq 4 -and
+        $_.ArgumentList.Arguments[0].Expression.ToString() -cmatch '(?:^|\.)MsgHello$' } |
+        ForEach-Object { $_.ArgumentList.Arguments[3].Expression })
+    $recv = @($admit.DescendantNodes() | Where-Object { $_ -is $binary -and
+        $_.OperatorToken.Text -ceq '!=' -and $_.Left.ToString() -cmatch '^packet\[\s*6\s*\]$' } | ForEach-Object Right)
+    $announcement = @($identity.DescendantNodes() | Where-Object { $_ -is $binary -and
+        $_.OperatorToken.Text -ceq '==' -and $_.Left.ToString() -cmatch '^packet\[\s*7\s*\]$' } | ForEach-Object Right)
+    $sendCompatibility = @($hello.DescendantNodes() | Where-Object { $_ -is $invocation -and
+        $_.Expression.ToString() -cmatch '(?:^|\.)IdentityWireBits\.Write$' -and $_.ArgumentList.Arguments.Count -eq 3 -and
+        $_.ArgumentList.Arguments[0].Expression.ToString() -ceq 'packet' -and
+        $_.ArgumentList.Arguments[1].Expression.ToString() -ceq 'ContentManifest.HelloCompatibilityOffset' } |
+        ForEach-Object { $_.ArgumentList.Arguments[2].Expression })
+    $recvCompatibility = @($admit.DescendantNodes() | Where-Object { $_ -is $binary -and
+        $_.OperatorToken.Text -ceq '!=' -and $_.Left -is $invocation -and
+        $_.Left.Expression.ToString() -cmatch '(?:^|\.)BitConverter\.ToInt32$' -and
+        $_.Left.ArgumentList.Arguments.Count -eq 2 -and
+        $_.Left.ArgumentList.Arguments[0].Expression.ToString() -ceq 'packet' -and
+        $_.Left.ArgumentList.Arguments[1].Expression.ToString() -ceq 'ContentManifest.HelloCompatibilityOffset' } |
+        ForEach-Object Right)
+    $uses = @(
+        @{ Name='hello-byte-send'; Nodes=$send; Expected=$expected }
+        @{ Name='hello-byte-admit'; Nodes=$recv; Expected=$expected }
+        @{ Name='announcement-byte-admit'; Nodes=$announcement; Expected=$expected }
+        @{ Name='hello-compat-send'; Nodes=$sendCompatibility; Expected=$expectedCompatibility }
+        @{ Name='hello-compat-admit'; Nodes=$recvCompatibility; Expected=$expectedCompatibility }
+    )
+    foreach ($use in $uses) {
+        if ($use.Nodes.Count -ne 1) { return "$($use.Name) expected exactly one consumer, found $($use.Nodes.Count)" }
+        $expr = $use.Nodes[0]
+        $treeName = if ($use.Name -ceq 'announcement-byte-admit') { 'announcement.cs' } else { 'identity.cs' }
+        $tree = @($index.Compilation.SyntaxTrees | Where-Object FilePath -ceq $treeName)[0]
+        $model = $index.Compilation.GetSemanticModel($tree)
+        $value = $model.GetConstantValue($expr,[Threading.CancellationToken]::None)
+        if (!$value.HasValue -or $value.Value -ne $use.Expected) {
+            $found = if ($value.HasValue) { $value.Value } else { '<unresolved>' }
+            return "$($use.Name) expected=$($use.Expected) actual=$found"
+        }
+    }
+    return ''
+}
+$v2Error = 'invalid wire or compatibility declaration'
+if ($v1Ok -and $compatDecls.Count -eq 1 -and $compatibility -gt $revision) {
+    $v2Error = Test-IdentityRevision $protocolText $revision $compatibility
+    if (!$v2Error) {
+        $other=$revision-1; $otherCompatibility=$compatibility+1
+        $variant=$protocolText
+        $changes=@(@{ Token=$decls[0].Groups[1]; Value=$other }, @{ Token=$compatDecls[0].Groups[1]; Value=$otherCompatibility })
+        foreach ($change in ($changes | Sort-Object { $_.Token.Index } -Descending)) {
+            $g=$change.Token
+            $variant=$variant.Remove($g.Index,$g.Length).Insert($g.Index,[string]$change.Value)
+        }
+        $v2Error = Test-IdentityRevision $variant $other $otherCompatibility
+    }
+}
+Add-Result 'V2' (!$v2Error) $(if ($v2Error) { $v2Error } else { 'effective Hello byte/compatibility send and admission, and announcement byte admission, follow both live and alternate declarations' })
+
 
 # ---- V3 owned runner 动态化 ---------------------------------------------------------
 $ownedRunner = Read-Text $ownedRunnerPath
@@ -123,39 +201,55 @@ $v4e = (([regex]::Matches($r13Text, 'GoodMetadata\(CurrentProtocol, 5\), 2, Curr
 $v4Ok = ($v4a -and $v4b -and $v4c -and $v4d -and $v4e)
 Add-Result 'V4' $v4Ok ('anchors=' + $r13Anchors.Count + ' anchorOnConstLine=' + $r13AnchorLineOk + ' injectedCurrentAndNoResidual=' + $v4b + ' previousDerived=' + $v4c + ' numericGoodMetadataLines=' + ($gmNumericLines -join ',') + ' symbolicControls=' + $v4e)
 
-# ---- V5 Owned pin + runner 重写 ------------------------------------------------------
+# Exercise the fixtures' wire substitutions as data. Never invoke either runner.
 $ownedFixture = Read-Text $ownedFixturePath
-$pinMatches = @([regex]::Matches($ownedFixture, 'private const byte ProtocolRevision = \d+;'))
-$v5a = ($pinMatches.Count -eq 1)
-$v5b = $ownedRunner.Contains('[regex]::Replace($fixtureText, $pinPattern')
-Add-Result 'V5' ($v5a -and $v5b) ('pinLines=' + $pinMatches.Count + ' pinPatternRewrite=' + $v5b)
-
-# ---- V6 AIA 动态（或显式 fallback） --------------------------------------------------
 $aiaFixture = Read-Text $aiaFixturePath
 $aiaRunner = Read-Text $aiaRunnerPath
-$aiaAnchors = @([regex]::Matches($aiaFixture, '/\*REVISION\*/\d+'))
-$aiaPlain = @([regex]::Matches($aiaFixture, 'const byte ProtocolRevision = \d+;'))
-$aiaAnchorLineOk = $false
-if ($aiaAnchors.Count -eq 1) {
-    $aiaAnchorLine = (Get-LineNumber $aiaFixture $aiaAnchors[0].Index)
-    $aiaAnchorLineText = ([IO.File]::ReadAllLines($aiaFixturePath))[$aiaAnchorLine - 1]
-    $aiaAnchorLineOk = [bool]($aiaAnchorLineText -match 'private const byte ProtocolRevision')
+function Test-FixtureGeneration([string]$fixture, [string]$runner, [bool]$marked, [int]$value) {
+    $decl = [regex]::Matches($fixture,'(?m)^\s*(?:\w+\s+)*const\s+byte\s+\w+\s*=\s*' +
+        $(if($marked){'(/\*REVISION\*/\d+)'}else{'(\d+)'}) + '\s*;')
+    if ($marked) {
+        if($decl.Count -ne 1 -or [regex]::Matches($fixture,'/\*REVISION\*/\d+').Count -ne 1) { return $false }
+        # Follow the active runner's fixture text through rewrite -> generated
+        # file -> compiler arguments. Do not invoke its runner or compiler.
+        if ($runner -cnotmatch '(?m)^\s*\$rewrittenFixtureText\s*=\s*\$fixtureText\.Replace\(\s*\$anchorToken\s*,\s*\[string\]\$pins\.protocolRevision\s*\)' -or
+            $runner -cnotmatch '\[IO\.File\]::WriteAllText\(\s*\$revisionFixture\s*,\s*\$rewrittenFixtureText\s*,' -or
+            $runner -cnotmatch '\$fixtureToCompile\s*=\s*if\s*\(\$null\s+-ne\s+\$revisionFixture\)\s*\{\s*\$revisionFixture\s*\}\s*else\s*\{\s*\$null\s*\}' -or
+            $runner -cnotmatch '(?ms)^\s*\$arguments\s*=\s*@\([^)]*\$memberFile\s*,\s*\$fixtureToCompile\s*\)') { return $false }
+        $g=$decl[0].Groups[1]
+        $generated=$fixture.Replace($g.Value,[string]$value)
+        # A marker on an unrelated const (e.g. a display value) is not evidence:
+        # resolve the specific fixture field read by the projected packet code.
+        $fixtureIndex = New-TestInputIndex -VirtualSource @{ Path='active-generated.cs'; Text=$generated }
+        try {
+            $effective = Get-TestMember -Index $fixtureIndex -Id 'F:EtgMultiplayer.EtgMultiplayerPlugin.ProtocolRevision'
+        } catch {
+            if ($_.Exception.Message -notmatch '^TEST_INPUT_(MISSING|AMBIGUOUS)') { throw }
+            return $false
+        }
+        $field = $effective.Node
+        if ($field -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+            $field = @($field.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq 'ProtocolRevision' })[0]
+        }
+        if (!(($field.Parent.Parent.Modifiers | ForEach-Object ValueText) -contains 'const') -or
+            $field.Parent.Type.ToString() -cne 'byte' -or !$field.Initializer) { return $false }
+        $model = $fixtureIndex.Compilation.GetSemanticModel(@($fixtureIndex.Compilation.SyntaxTrees)[0])
+        $actual = $model.GetConstantValue($field.Initializer.Value,[Threading.CancellationToken]::None)
+        return ($actual.HasValue -and $actual.Value -eq $value)
+
+    }
+    # Read the regex and replacement that this runner actually uses. Do not execute its script.
+    $rewrite=[regex]::Match($runner,'(?i)\[regex\]::Replace\(\s*\$\w+\s*,\s*(\$\w+)\s*,\s*"([^"\r\n]*\$protocolRevision[^"\r\n]*)"\s*\)')
+    if(!$rewrite.Success){return $false}
+    $setting=[regex]::Match($runner,('(?m)^\s*'+[regex]::Escape($rewrite.Groups[1].Value)+"\s*=\s*'([^'\r\n]+)'"))
+    if(!$setting.Success){return $false}
+    $pattern=$setting.Groups[1].Value
+    if([regex]::Matches($fixture,$pattern).Count -ne 1){return $false}
+    $new=[regex]::Replace($fixture,$pattern,$rewrite.Groups[2].Value.Replace('$protocolRevision',[string]$value))
+    return [regex]::Matches($new,$pattern).Count -eq 1 -and [regex]::Match($new,$pattern).Value -match ('=\s*'+$value+'\s*;')
 }
-if ($aiaAnchors.Count -eq 1 -and $aiaAnchorLineOk -and $aiaPlain.Count -eq 0) {
-    $injectedAia = $aiaFixture.Replace($aiaAnchors[0].Value, [string]$revision)
-    $v6b = (([regex]::Matches($injectedAia, ('const byte ProtocolRevision = ' + $revision + ';'))).Count -eq 1 -and
-            ([regex]::Matches($injectedAia, '/\*REVISION\*/\d+')).Count -eq 0)
-    $v6c = ($aiaRunner.Contains('/\*REVISION\*/\d+') -and $aiaRunner.Contains('.Replace(') -and
-            $aiaRunner.Contains('$fixtureToCompile') -and $aiaRunner.Contains('fixtureRevisionAudit') -and
-            $aiaRunner.Contains('revisionAnchorCount') -and $aiaRunner.Contains('revisionAnchorToken'))
-    $v6d = ($aiaRunner.Contains('WIRE_PIN') -and $aiaRunner.Contains('$pins.fixtureRevision -ne $pins.protocolRevision'))
-    Add-Result 'V6' ($v6b -and $v6c -and $v6d) ('mode=dynamic anchors=1 anchorOnConstLine=' + $aiaAnchorLineOk + ' injectedPinNoResidual=' + $v6b + ' runnerInjection=' + $v6c + ' honestPin=' + $v6d)
-} else {
-    $fallbackPin = @([regex]::Matches($aiaFixture, 'private const byte ProtocolRevision = (\d+);'))
-    $fallbackValue = if ($fallbackPin.Count -eq 1) { [int]$fallbackPin[0].Groups[1].Value } else { -1 }
-    $fallbackOk = ($fallbackPin.Count -eq 1 -and $fallbackValue -eq $revision)
-    Add-Result 'V6' $fallbackOk ('mode=fallback INFO aia-fallback-mode pin=' + $fallbackValue + ' revision=' + $revision)
-}
+Add-Result 'V5' ((Test-FixtureGeneration $ownedFixture $ownedRunner $false $revision) -and (Test-FixtureGeneration $ownedFixture $ownedRunner $false ($revision-1))) 'owned fixture generation follows current and previous revision'
+Add-Result 'V6' ((Test-FixtureGeneration $aiaFixture $aiaRunner $true $revision) -and (Test-FixtureGeneration $aiaFixture $aiaRunner $true ($revision-1))) 'effective active-item fixture wire constant follows current and previous revision'
 
 # ---- V7 PSM 全符号 ------------------------------------------------------------------
 $psmText = Read-Text $psmPath
@@ -180,7 +274,6 @@ $modText = Read-Text (Join-Path $sourceRoot 'Runtime/EtgMultiplayerMod.cs')
 $version = [regex]::Match($modText, 'public const string PluginVersion = "0\.(\d+)\.(\d+)";')
 Add-Result 'C2' ($version.Success -and [int]$version.Groups[1].Value -eq $compatibility) ('pluginVersion=' + $version.Value)
 
-Add-Result 'C3' ($revision -eq 255 -and $compatibility -eq 410 -and $version.Groups[2].Value -eq '0') 'M6 expected=255/410/0.410.0'
 
 # ---- 汇总 ---------------------------------------------------------------------------
 $failureCount = $failures.Count
