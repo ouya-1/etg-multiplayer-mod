@@ -178,14 +178,19 @@ private static bool TryValidatePacketShape(byte[] data,int offset,int length,byt
             if ($seen[$method.Id]) { continue }
             $seen[$method.Id] = $true
             $inside = $method.Node.Parent.Identifier.ValueText -ceq 'PacketValidationDispatcher'
-            if ($inside) { $dispatchMethods += $method.Source } else { $pieces += $method.Source }
+            if ($inside) { $dispatchMethods += $method.Source }
+            else {
+                # The actual dispatcher is declared in the enclosing fixture below.
+                $pieces += $method.Source.Replace('global::EtgMultiplayer.PacketValidationDispatcher.','PacketValidationDispatcher.')
+            }
             foreach ($call in $method.Node.DescendantNodes()) {
                 if ($call -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]) { continue }
                 $expr = $call.Expression
                 if ($expr -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]) {
                     $owner = if ($inside) { $dispatcher } else { $type }
                     $name = $expr.Identifier.ValueText
-                } elseif ($expr -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and $expr.Expression.ToString() -ceq 'PacketValidationDispatcher') {
+                } elseif ($expr -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and
+                    $expr.Expression.ToString() -cin 'PacketValidationDispatcher','global::EtgMultiplayer.PacketValidationDispatcher') {
                     $owner = $dispatcher
                     $name = $expr.Name.Identifier.ValueText
                 } else { continue }
@@ -293,10 +298,10 @@ $fields = @(
     'HeartbeatDatagramCountSize HeartbeatPingSize HeartbeatPingTableSize PingTableFlag PingUnknown PingReportInterval'
     'heartbeatPingTable heartbeatFallbackPacket GameplayHeartbeatInterval RttStaleMs reconnectWait'
     'pendingRemoteLeave RecoveryPersistSeconds'
-    'FoyerLobbyInput coopPastDuelInputLocked seqPastInputLocked midRunHydrateLockedPlayer MidRunHydrateInput'
+    'FoyerLobbyInput coopPastDuelInputLocked seqPastInputLocked MidRunHydrateInput'
     'localRecoveryVitals ghostExploredRooms coopLives receivedCoopLifeRevision hasCoopLifeRevision'
-    'coopLifeStaleSlots coopReviveRetries coopReviveCameraFeedback connectionState runFloorDifficulty'
-    'sessionAdmission heartbeatIdentity identityAdmission midRunGhostWait midRunJoinWarpIntent terminalReplaySettlement settlementDisplay'
+    'coopLifeStaleSlots coopReviveRetries coopReviveCameraFeedback connectionState checkpointCodecAndState'
+    'sessionAdmission heartbeatIdentity identityAdmission midRunGhostWait terminalReplaySettlement settlementDisplay'
     'coopRecoveryInteraction heroSacrificeFlow cookieRevivalLease chestRevivalContext bossRevivalInvocation MsgPlayerState'
     'MsgCoopLife CoopLifeRecordSize RecoverySeconds'
     'LifePhaseAlive LifePhaseDowned LifePhaseReviving LifePhaseCancelled LifePhaseReviveCommitted LifePhaseRecovering'
@@ -322,9 +327,10 @@ $ids = @(
             ![Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId("F:$type.$field",$index.Compilation).Length) { continue }
         "F:$type.$field"
     }
-    foreach ($alias in 'rosterRevision','pendingStartSeen','followLoadTimer','localGhostSpeed','activeFloorDifficultyRules') { "P:$type.$alias" }
+    foreach ($alias in 'rosterRevision','pendingStartSeen','followLoadTimer','localGhostSpeed','activeFloorDifficultyRules',
+        'MidRunJoin','midRunJoinWarpIntent','midRunHydrateLockedPlayer','runFloorDifficulty') { "P:$type.$alias" }
     foreach ($ownerType in 'HeartbeatIdentityAnnouncementCore','MidRunGhostWaitFlagCore',
-        'SettlementDisplayStateCore','HeroSacrificeFlowCore',
+        'HeroSacrificeFlowCore',
         'FriendshipCookieRevivalLeaseCore','CoopChestRevivalContextCore','BossRevivalInvocationCore') { "T:$type.$ownerType" }
     foreach ($alias in 'localSessionLeftNatively','lastSentIdentity','localMidRunGhostWaiting') { "P:$type.$alias" }
     if (!$legacyLife) {
@@ -382,7 +388,169 @@ $nameView = New-TestProjection -Index $index -Prefix 'internal static class Play
     'F:EtgMultiplayer.PlayerNamePresentation.SlotLabels'
     'T:EtgMultiplayer.PlayerNamePresentation.NoticeClickBlockClockCore'
 )
-$shared = New-TestProjection -Index $index -Prefix 'using System.Globalization; using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer; using PlayerController = EtgMultiplayer.EtgMultiplayerPlugin.PlayerController;' -Suffix ((@($terminalPhase.Code, $admission.Code, $nameView.Code)) -join [Environment]::NewLine) -MemberIds @(
+# Project the actual wait and hydration-lock state, not the native mid-run loading path.
+$lifeReason = [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId("F:$type.LifeReasonMidRunWait", $index.Compilation)
+if ($lifeReason.Length -eq 1) {
+    $waitReason = (Get-TestMember -Index $index -Id "F:$type.LifeReasonMidRunWait").Source
+} else {
+    $liveLifecycle = @(Get-EtgmSourceFile $src.FullName | Where-Object Name -ceq 'EtgMultiplayerLifecycle.cs')
+    if ($liveLifecycle.Count -ne 1) { throw 'Expected one current lifecycle for the wait reason' }
+    $liveIndex = New-TestInputIndex -SourceFiles @($liveLifecycle[0].FullName)
+    $waitReason = (Get-TestMember -Index $liveIndex -Id "F:$type.LifeReasonMidRunWait").Source
+}
+$ghostWait = Get-TestMember -Index $index -Id "M:EtgMultiplayer.MidRunJoinFlow.ApplyHostDirectedGhostWait($type.MidRunJoinPort)"
+$restoreForward = Get-TestMember -Index $index -Id "M:$type.MidRunJoinPort.RestoreCoopPlayer(System.Boolean)"
+if (!$LifecycleRevision) {
+    function Ghost-Tokens($n) { ($n.DescendantTokens() | ForEach-Object Text) -join '' }
+    function Test-GhostCaller($m) {
+        $statements = $m.Body.Statements
+        $hits = @(for ($i = 0; $i -lt $statements.Count - 1; $i++) {
+            if ($statements[$i] -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
+                (Ghost-Tokens $statements[$i]) -ceq 'ApplyHostDirectedGhostWait();' -and
+                (Ghost-Tokens $statements[$i+1]) -ceq 'ApplyLocalCoopRevival();') { $i }
+        })
+        $hits.Count -eq 1
+    }
+    function Test-GhostBridge($m) {
+        $m.Body.Statements.Count -eq 1 -and
+            $m.Body.Statements[0] -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
+            (Ghost-Tokens $m.Body.Statements[0]) -ceq 'MidRunJoin.ApplyHostDirectedGhostWait(MidRunPort);'
+    }
+    foreach ($name in 'HandleCoopLife','TickCoopLifecycle') {
+        $caller = (Get-TestMember -Index $index -TypeName $type -Kind Method -Name $name).Node
+        if (!(Test-GhostCaller $caller)) { throw "Missing executable GhostWait caller before revival: $name" }
+    }
+    $bridge = (Get-TestMember -Index $index -TypeName $type -Kind Method -Name ApplyHostDirectedGhostWait).Node
+    if (!(Test-GhostBridge $bridge)) { throw 'GhostWait must call the actual MidRunPort.' }
+    foreach ($control in
+        'void C(){ /* ApplyHostDirectedGhostWait(); */ ApplyLocalCoopRevival(); }',
+        'void C(){ if(false) ApplyHostDirectedGhostWait(); ApplyLocalCoopRevival(); }',
+        'void C(){ ApplyLocalCoopRevival(); ApplyHostDirectedGhostWait(); }') {
+        if (Test-GhostCaller ([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($control))) {
+            throw "GhostWait caller negative accepted: $control"
+        }
+    }
+    foreach ($control in
+        'void C(){ /* MidRunJoin.ApplyHostDirectedGhostWait(MidRunPort); */ }',
+        'void C(){ MidRunJoin.ApplyHostDirectedGhostWait(default(MidRunJoinPort)); }') {
+        if (Test-GhostBridge ([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($control))) {
+            throw "GhostWait port negative accepted: $control"
+        }
+    }
+    $entry = @($ghostWait.Node.Body.Statements | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+        (Ghost-Tokens $_.Condition) -ceq '!port.LocalDowned&&life.downed&&life.reason==Port.LifeReasonMidRunWait&&life.anchorFloor==port.LocalFloor'
+    })
+    $exit = @($ghostWait.Node.Body.Statements | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+        (Ghost-Tokens $_.Condition) -ceq 'port.LocalDowned&&(localMidRunGhostWaiting||life.reason==Port.LifeReasonMidRunWait)&&!life.downed&&life.reviveFloor==port.LocalFloor&&(life.phase==Port.LifePhaseReviveCommitted||life.phase==Port.LifePhaseRecovering||life.phase==Port.LifePhaseAlive)'
+    })
+    if ($entry.Count -ne 1 -or $exit.Count -ne 1 -or
+        @($entry[0].Statement.Statements | Where-Object { (Ghost-Tokens $_) -ceq 'BeginHostDirectedWait();' }).Count -ne 1 -or
+        @($exit[0].Statement.Statements | Where-Object { (Ghost-Tokens $_) -ceq 'port.RestoreCoopPlayer(false);' }).Count -ne 1 -or
+        @($exit[0].Statement.Statements | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+            (Ghost-Tokens $_.Condition) -ceq '!port.LocalDowned' -and
+            @($_.Statement.Statements | Where-Object { (Ghost-Tokens $_) -ceq 'EndWait();' }).Count -eq 1
+        }).Count -ne 1) { throw 'GhostWait entry/exit wiring changed.' }
+    $method = $restoreForward.Node
+    $argument = $method.ParameterList.Parameters[0].Identifier.Text
+    # One executable forwarding call, not a comment, fallback or a different owner.
+    if (!$method.Body -or $method.Body.Statements.Count -ne 1 -or
+        $method.Body.Statements[0] -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -or
+        (Ghost-Tokens $method.Body.Statements[0]) -cne "owner.RestoreCoopPlayer($argument);") {
+        throw 'GhostWait MidRunJoinPort.RestoreCoopPlayer must forward the supplied heal flag to its owner.'
+    }
+    # Change only the body; keep the actual method signature for the behavioral control.
+    $emptyRestoreForward = $method.WithBody($method.Body.WithStatements($method.Body.Statements.RemoveAt(0)))
+}
+$portType = (Get-TestMember -Index $index -Id "T:$type.MidRunJoinPort").Node
+$portNames = @('owner','MidRunJoinPort','LifeReasonMidRunWait') + @($ghostWait.Node.DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and $_.Expression.ToString() -cin 'port','Port'
+} | ForEach-Object { $_.Name.Identifier.ValueText })
+$portBody = foreach ($name in $portNames | Select-Object -Unique) {
+    if ($name -ceq 'RestoreCoopPlayer') { $restoreForward.Source; continue }
+    $part = @($portType.Members | Where-Object {
+        $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+    })
+    if ($part.Count -ne 1) { throw "Expected one MidRunJoinPort.$name" }
+    # The in-memory original fixture supplies UnityEngine.RoomHandler, not native Dungeonator.
+    $part[0].ToString().Replace('Dungeonator.RoomHandler','UnityEngine.RoomHandler')
+}
+$midRunPortCode = @(
+    'internal struct MidRunJoinPort {'
+    $portBody
+    '}'
+    (Get-TestMember -Index $index -Id "P:$type.MidRunPort").Source
+    'internal struct MidRunLife {'
+    $lifeType = (Get-TestMember -Index $index -Id "T:$type.MidRunLife").Node
+    foreach ($name in 'life','MidRunLife','TryGet','Missing','identity','downed','reason','anchorFloor','anchor','reviveFloor','phase') {
+        $part = @($lifeType.Members | Where-Object {
+            $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+        })
+        if ($part.Count -ne 1) { throw "Expected one MidRunLife.$name" }
+        $part[0].ToString()
+    }
+    '}'
+) -join [char]10
+$midRun = New-TestProjection -Index $index -Prefix 'internal sealed class MidRunJoinFlow {' -Suffix (
+    ($ghostWait.Source.Replace('CoopLife life;', 'EtgMultiplayerPlugin.MidRunLife life;')) +
+    ' private static Vector2 SafeHotJoinWarpPosition(Vector2 desired) { return EtgMultiplayerPlugin.SafeHotJoinWarpPosition(desired); } }'
+) -MemberIds @(
+    'F:EtgMultiplayer.MidRunJoinFlow.MidRunHydrateInput'
+    'F:EtgMultiplayer.MidRunJoinFlow.localMidRunGhostWaiting'
+    'F:EtgMultiplayer.MidRunJoinFlow.midRunJoinWarpIntent'
+    'F:EtgMultiplayer.MidRunJoinFlow.midRunHydrateLockedPlayer'
+    'F:EtgMultiplayer.MidRunJoinFlow.clearLockedPlayerInput'
+    'M:EtgMultiplayer.MidRunJoinFlow.#ctor'
+    'P:EtgMultiplayer.MidRunJoinFlow.Waiting'
+    'P:EtgMultiplayer.MidRunJoinFlow.WarpIntent'
+    'P:EtgMultiplayer.MidRunJoinFlow.LockedPlayer'
+    'M:EtgMultiplayer.MidRunJoinFlow.ClearLockedPlayerInput'
+    'M:EtgMultiplayer.MidRunJoinFlow.BeginHostDirectedWait'
+    'M:EtgMultiplayer.MidRunJoinFlow.EndWait'
+    'M:EtgMultiplayer.MidRunJoinFlow.PublishDownedRecovery(System.Boolean,System.Byte,System.Int32,System.Int32)'
+    'M:EtgMultiplayer.MidRunJoinFlow.ResetJoinState(System.Boolean)'
+)
+# Keep the real run-difficulty holder. The checkpoint serialization/native paths are out of scope.
+$checkpointDifficulty = New-TestProjection -Index $index -Prefix 'internal sealed class HostCheckpointCodecAndState {' -Suffix '}' -MemberIds @(
+    'F:EtgMultiplayer.HostCheckpointCodecAndState.runFloorDifficulty'
+    'P:EtgMultiplayer.HostCheckpointCodecAndState.RunFloorDifficulty'
+)
+$scoreboard = New-TestProjection -Index $index -Prefix 'internal sealed class SettlementScoreboard {' -Suffix '}' -MemberIds @(
+    'F:EtgMultiplayer.SettlementScoreboard.pending'
+    'F:EtgMultiplayer.SettlementScoreboard.packet'
+    'P:EtgMultiplayer.SettlementScoreboard.Pending'
+    'P:EtgMultiplayer.SettlementScoreboard.Finalized'
+    'P:EtgMultiplayer.SettlementScoreboard.Visible'
+    'P:EtgMultiplayer.SettlementScoreboard.NativePage'
+    'P:EtgMultiplayer.SettlementScoreboard.HasPacket'
+    'M:EtgMultiplayer.SettlementScoreboard.AwaitHostPacket'
+    'M:EtgMultiplayer.SettlementScoreboard.BeginDisplay'
+    'M:EtgMultiplayer.SettlementScoreboard.RefreshPageVisibility'
+    'M:EtgMultiplayer.SettlementScoreboard.CommitFinalRows'
+    'M:EtgMultiplayer.SettlementScoreboard.BeginNextPast'
+    'M:EtgMultiplayer.SettlementScoreboard.ResetClientTerminal'
+    'M:EtgMultiplayer.SettlementScoreboard.ForgetFinalPacket'
+    'M:EtgMultiplayer.SettlementScoreboard.Hide'
+    'M:EtgMultiplayer.SettlementScoreboard.ResetDisplayFlags'
+    'M:EtgMultiplayer.SettlementScoreboard.CopyFinalPacket'
+)
+$identityFlow = New-TestProjection -Index $index -Prefix 'internal static class ParticipantIdentityFlow {' -Suffix '}' -MemberIds @(
+    "M:EtgMultiplayer.ParticipantIdentityFlow.ParticipantForSlot($type.ParticipantIdentityPort,System.Int32)"
+    "M:EtgMultiplayer.ParticipantIdentityFlow.ParticipantSlotReserved($type.ParticipantIdentityPort,System.Int32)"
+)
+$identityPort = New-TestProjection -Index $index -Prefix 'internal struct ParticipantIdentityPort {' -Suffix '}' -MemberIds @(
+    "F:$type.ParticipantIdentityPort.owner"
+    "M:$type.ParticipantIdentityPort.#ctor($type)"
+    "P:$type.ParticipantIdentityPort.IsClient"
+    "P:$type.ParticipantIdentityPort.mySlot"
+    "P:$type.ParticipantIdentityPort.participantId"
+    "P:$type.ParticipantIdentityPort.participants"
+    "P:$type.ParticipantIdentityPort.remotePlayers"
+    "P:$type.ParticipantIdentityPort.sessionStarted"
+)
+$shared = New-TestProjection -Index $index -Prefix 'using System.Globalization; using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer; using PlayerController = EtgMultiplayer.EtgMultiplayerPlugin.PlayerController; using GameManager = EtgMultiplayer.EtgMultiplayerPlugin.GameManager; using Port = EtgMultiplayer.EtgMultiplayerPlugin.MidRunJoinPort;' -Suffix ((@($terminalPhase.Code, $admission.Code, $nameView.Code, $midRun.Code, $checkpointDifficulty.Code, $scoreboard.Code, $identityFlow.Code)) -join [Environment]::NewLine) -MemberIds @(
     'T:EtgMultiplayer.IdentityAnnouncementCursor'
     'T:EtgMultiplayer.ReconnectWait'
     'T:EtgMultiplayer.CoopRecoveryInteractionCore'
@@ -414,7 +582,7 @@ $hostMembers = @($waitHost.Members | Where-Object {
 $expectedHost = 'WaitClient','ActiveWaitFloor','WaitTargetDone','PrepareWaitInput','LockWaitInput','UnlockWaitInput',
     'AdvanceWaitRevision','BroadcastWaitDecision','DrawWaitOverlay'
 if (Compare-Object $expectedHost $hostMembers.Identifier.ValueText -CaseSensitive) { throw 'ReconnectWait host interface projection changed' }
-$product = New-TestProjection -Index $index -MemberIds $ids -Suffix ((@($validator) + @($hostMembers | ForEach-Object ToString)) -join "`n")
+$product = New-TestProjection -Index $index -MemberIds $ids -Suffix ((@($validator,$identityPort.Code,$midRunPortCode) + @($hostMembers | ForEach-Object ToString)) -join "`n")
 
 # Complete the external doubles in memory only. The field-rescue call uses the
 # original fixture's restore counter and input/health effects, never a new receipt.
@@ -444,11 +612,11 @@ internal partial class PlayerController
     public RoomHandler CurrentRoom { get { throw UnexpectedMidRunJoin(); } }
     public void ForceChangeRoom(RoomHandler room) { throw UnexpectedMidRunJoin(); }
 }
-private partial class GameManager
+internal partial class GameManager
 {
     public CameraController MainCameraController { get { throw UnexpectedMidRunJoin(); } }
 }
-private class CameraController { public void ForceToPlayerPosition(PlayerController p) { throw UnexpectedMidRunJoin(); } }
+internal class CameraController { public void ForceToPlayerPosition(PlayerController p) { throw UnexpectedMidRunJoin(); } }
 private static float ResolveValidGhostSpeed(float speed,PlayerController p) { throw UnexpectedMidRunJoin(); }
 private static float ComputeLocalGhostSpeed(PlayerController p) { throw UnexpectedMidRunJoin(); }
 private void ShowGhostRoom(RoomHandler room, PlayerController p, bool restoring) { throw UnexpectedMidRunJoin(); }
@@ -461,6 +629,8 @@ $fixture = $fixture.Replace('private sealed class Peer ', 'internal sealed class
     Replace('private enum PlayerInputState', 'internal enum PlayerInputState').Replace('private enum ColliderType', 'internal enum ColliderType').
     Replace('private class Body', 'internal class Body').Replace('private class Health', 'internal class Health')
 $fixture = $fixture -creplace '\bclass (Peer|PlayerController|GameManager)\b', 'partial class $1'
+$fixture = $fixture.Replace('private partial class GameManager','internal partial class GameManager').
+    Replace('private static Vector2 SafeHotJoinWarpPosition','internal static Vector2 SafeHotJoinWarpPosition')
 # Keep the original scenario and its negative native doubles. Read their state
 # through the same owners the extracted production methods now write.
 $fixture = $fixture.Replace('using System;', 'using System; using System.Collections;').
@@ -501,6 +671,48 @@ if ($scalarLife) {
         $adapters += (Get-TestMember -Index $currentIndex -Id "F:$type.LifeReasonMidRunWait").Source
     }
 }
+if (!$LifecycleRevision) {
+    $ownerField = @($portType.Members | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+        $_.Declaration.Variables.Identifier.ValueText -ccontains 'owner'
+    })
+    $portCtor = @($portType.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax] })
+    if ($ownerField.Count -ne 1 -or $portCtor.Count -ne 1) { throw 'Expected the projected GhostWait port owner and constructor.' }
+    $negativeCtor = $portCtor[0].WithIdentifier([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::Identifier('GhostRestoreEmptyForward'))
+    $adapters += @(
+        ''
+        'private struct GhostRestoreEmptyForward {'
+        $ownerField[0].ToString()
+        $negativeCtor.ToString()
+        $emptyRestoreForward.ToString()
+        '}'
+        @"
+private static bool GhostRestoreReachesOnlyOwner(Action<EtgMultiplayerPlugin> forward)
+{
+    var owner = new EtgMultiplayerPlugin();
+    var other = new EtgMultiplayerPlugin();
+    owner.SetLocalDowned(true);
+    other.SetLocalDowned(true);
+    owner.gm.PrimaryPlayer.SetInputOverride("down");
+    other.gm.PrimaryPlayer.SetInputOverride("down");
+    forward(owner);
+    return owner.restores == 1 && !owner.localDowned && !owner.gm.PrimaryPlayer.keys.Contains("down")
+        && other.restores == 0 && other.localDowned && other.gm.PrimaryPlayer.keys.Contains("down");
+}
+public static void VerifyGhostRestoreForward()
+{
+    if (!GhostRestoreReachesOnlyOwner(delegate(EtgMultiplayerPlugin host) { host.MidRunPort.RestoreCoopPlayer(false); }))
+        throw new InvalidOperationException("GhostWait restore did not reach exactly its own fixture owner.");
+    if (GhostRestoreReachesOnlyOwner(delegate(EtgMultiplayerPlugin host) { new GhostRestoreEmptyForward(host).RestoreCoopPlayer(false); }))
+        throw new InvalidOperationException("Empty GhostWait restore forward survived the same owner/effect check.");
+}
+"@
+    ) -join [Environment]::NewLine
+}
 $code = $fixture.Replace('/* PRODUCT */', $product.Code + "`n" + $adapters).Replace('/* SHARED */', $shared.Code)
 Add-Type -TypeDefinition $code -CompilerOptions ($product.CompilerOptions + '/nowarn:0649,0414')
+if (!$LifecycleRevision) {
+    [EtgMultiplayer.EtgMultiplayerPlugin]::VerifyGhostRestoreForward()
+    'GhostWait executable caller/port: 5 caller/port mutations rejected; restore reached only its owner; empty restore forward rejected; native entry/exit not executed.'
+}
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()

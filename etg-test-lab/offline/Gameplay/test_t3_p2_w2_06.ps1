@@ -40,7 +40,7 @@ function Check-Access($root, $path, $owner) {
 }
 
 $roots = @{}
-$project = 'BossMusic','BossMusicPlaybackCore','BossLocalPlaybackCore','BossMusicWire','Identity','Protocol','PastScene','SequentialPasts'
+$project = 'BossMusic','BossMusicPlaybackCore','BossLocalPlaybackCore','BossMusicWire','Identity','SessionAuthorityAccess','Protocol','PastScene','SequentialPasts'
 $files = @(Get-ChildItem -LiteralPath $src -File -Recurse -Force -Filter '*.cs')
 foreach ($file in $files) {
     $code = [IO.File]::ReadAllText($file.FullName)
@@ -97,6 +97,12 @@ $seq = Select-Class SequentialPasts
 $wire = Select-Class BossMusicWire BossMusicWire
 $local = Select-Class BossLocalPlaybackCore EtgMultiplayerBossLocalPlaybackCore
 $constants = Take-Members (Select-Class Protocol WireProtocol) @('Magic','Revision')
+$identityAlias = Take-Members (Select-Class SessionAuthorityAccess) 'ProtocolRevision'
+$identityRevision = Take-Members (Select-Class Identity ParticipantIdentityFlow) 'ProtocolRevision'
+if (($identityAlias.DescendantTokens().Text -join '') -cne 'privateconstbyteProtocolRevision=EtgMultiplayer.ParticipantIdentityFlow.ProtocolRevision;' -or
+    ($identityRevision.DescendantTokens().Text -join '') -cne 'internalconstbyteProtocolRevision=WireProtocol.Revision;') {
+    throw 'Actual participant protocol revision forwarding changed'
+}
 $binding = Take-Members $music 'bossMusicPlayback'
 if ($binding.ToString() -cne 'private readonly BossMusicPlaybackCore bossMusicPlayback = new BossMusicPlaybackCore();') { throw 'Owner binding' }
 $storage = foreach ($m in $core.Members) {
@@ -131,7 +137,7 @@ $members = @(
     Take-Members $music @('BossMusicState','BossMusicVictoryStateField','DragunTwoTrack','PublishHostBossMusic',
         'BossMusicSwitchedPostfix','BossMusicDragunTwoPostfix','BossMusicEndPrefix','BossMusicEndedPostfix',
         'TickBossMusic','HandleBossMusic','ClearBossMusicState')
-    Take-Members (Select-Class Identity) 'ProtocolRevision'
+    $identityAlias
     Take-Members $past @('clientEndingAnthemPlayed','hostEndingWatchdogActive','PastSceneCreditsPrefix',
         'OnSequentialPastCreditsIntercept','ApplyPastSceneCredits','PastSceneNoLocalDirector')
     Take-Members $seq 'OnSequentialPastCreditsIntercept'
@@ -146,6 +152,7 @@ using System.Collections;
 using System.Collections.Generic;
 namespace EtgMultiplayer {
     public static class WireProtocol { $($constants -join ' ') }
+    internal static class ParticipantIdentityFlow { $identityRevision }
     $wire
     $local
     $core
