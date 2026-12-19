@@ -9,6 +9,18 @@ $physicalAfter = 0
 $source = @{}
 $counterType = 'EtgMultiplayerRoomVisibilityCountersCore'
 $counterSource = [IO.File]::ReadAllText((Join-Path $root "src/Diagnostics/$counterType.cs"))
+$tickObserverSource = [IO.File]::ReadAllText((Join-Path $root 'src/Diagnostics/EtgMultiplayerTickSections.cs'))
+$tickObserver = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($tickObserverSource,$parse).GetRoot().Members[0].Members[0]
+if ($tickObserver.Identifier.ValueText -cne 'TickSectionObserver') { throw 'Expected the live TickSectionObserver' }
+$tickState = @($tickObserver.Members.Where({$_.Identifier.ValueText -ceq 'State'}))
+if ($tickState.Count -ne 1) { throw 'Expected one live TickSectionObserver.State' }
+$floorSource = [IO.File]::ReadAllText((Join-Path $root 'src/World/EtgMultiplayerFloorTransitionTrace.cs'))
+$floorType = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($floorSource,$parse).GetRoot().Members[0].Members.Where({
+    $_.Identifier.ValueText -ceq 'FloorTransitionTrace'
+}))
+if ($floorType.Count -ne 1) { throw 'Expected FloorTransitionTrace owner' }
+$floorState = @($floorType[0].Members.Where({$_.Identifier.ValueText -ceq 'State'}))
+if ($floorState.Count -ne 1) { throw 'Expected FloorTransitionTrace.State' }
 
 function Plugin([string]$text) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text, $parse)
@@ -34,12 +46,35 @@ function Fields($type) {
 
 function Check-State($domain, $name, $before, $after, $moved) {
     $path = "src/$domain/EtgMultiplayer$name.cs"
-    $baseline = git -C $root show "2a55d21a:$path"
+    $baseline = git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -c protocol.allow=never -C $root show --no-textconv --no-ext-diff --end-of-options "2a55d21a:$path"
     if ($LASTEXITCODE -ne 0) { throw "Missing K7 baseline for $path" }
-    $source[$name] = [IO.File]::ReadAllText((Join-Path $root $path))
-    $plugins[$name] = Plugin $source[$name]
+    $current = switch -CaseSensitive ($name) {
+        TickSections { 'src/Diagnostics/EtgMultiplayerPerfSwitches.cs' }
+        GunChildPresentation { 'src/Presentation/EtgMultiplayerBigShotgunPresentation.cs' }
+        default { $path }
+    }
+    $source[$name] = [IO.File]::ReadAllText((Join-Path $root $current))
+    if ($name -ceq 'AuthoredAudioPlayback') {
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source[$name],$parse)
+        $runtime = @($tree.GetRoot().Members[0].Members.Where({$_.Identifier.ValueText -ceq 'AuthoredAudioPlaybackRuntime'}))
+        if ($runtime.Count -ne 1 -or $runtime[0].Modifiers.ToString() -cne 'internal sealed') { throw 'Expected playback runtime owner' }
+        $plugins[$name] = $runtime[0]
+    } else { $plugins[$name] = Plugin $source[$name] }
     $old = @(Fields (Plugin ($baseline -join [char]10)))
     $direct = @(Fields $plugins[$name])
+    if ($name -ceq 'TickSections') {
+        # PerfSwitches is also home to unrelated observers. Compare only the K7 logical
+        # field family, while still detecting any old field duplicated on the host.
+        $direct = @($direct | Where-Object { $_.Name -ceq 'tickTail' -or $_.Name -cin $old.Name })
+    }
+    # These current hosts also include other owners unrelated to the frozen K7 family.
+    # Compare all historical slots and the exact real holder, not unrelated fields.
+    if ($name -cin 'AuthoredAudioCapture','AuthoredAudioPlayback','AuthoredAudioPlayerImpactCapture','GunChildPresentation') {
+        $direct = @($direct | Where-Object {
+            $_.Name -cin $old.Name -or $_.Type -ceq ($name+'TailState') -or
+                ($name -ceq 'AuthoredAudioCapture' -and $_.Name -ceq 'authoredAudioPostScope')
+        })
+    }
     $script:physicalAfter += $direct.Count
     if ($name -ceq 'AuthoredAudioCapture') {
         $post = @($plugins[$name].Members.Where({$_.Identifier.ValueText -ceq 'AuthoredAudioPostScopeCore'}))
@@ -76,6 +111,13 @@ function Check-State($domain, $name, $before, $after, $moved) {
     if ($holder.Count -ne 1 -or $holder[0].Modifiers.ToString() -cne 'private sealed' -or $refs.Count -ne 1 -or
         $refs[0].Mods -cne 'private readonly' -or $refs[0].Init -cne "= new $type()") { throw "$name holder" }
     $nested = @(Fields $holder[0])
+    if ($name -ceq 'TickSections') {
+        if ($holder[0].BaseList.Types.ToString() -cne 'TickSectionObserver.State' -or
+            @($nested | Where-Object Name -CIn $old.Name).Count) {
+            throw 'TickSections must inherit the real unshadowed observer counters'
+        }
+        $nested = @(Fields $tickState[0])
+    }
     if ($before -ne $old.Count -or $after -ne $direct.Count -or ($nested.Name -join ' ') -cne $moved) {
         throw "$name direct counts or migration list"
     }
@@ -84,8 +126,21 @@ function Check-State($domain, $name, $before, $after, $moved) {
     $expanded = @(foreach ($f in $direct) { if ($f.Type -ceq $type) { $nested } else { $f } })
     foreach ($f in $old) {
         $now = @($expanded | Where-Object Name -CEQ $f.Name)
+        $expectedType = $f.Type; $expectedInit = $f.Init
+        if ($name -ceq 'GunChildPresentation' -and $f.Name -ceq 'remoteGunChildPresentations' -and $now.Count -eq 1) {
+            # The same record moved under the dispatch flow; compare its actual dictionary declaration.
+            if (($now[0].Type -creplace '\s+','') -cne 'Dictionary<int,RemoteGunChildFlow.RemoteGunChildPresentation>' -or
+                ($now[0].Init -creplace '\s+','') -cne '=newDictionary<int,RemoteGunChildFlow.RemoteGunChildPresentation>()') {
+                throw 'GunChild live flow dictionary binding'
+            }
+            $expectedType = $expectedType -creplace '\s+',''
+            $expectedInit = $expectedInit -creplace '\s+',''
+            $now = @([pscustomobject]@{ Name=$now[0].Name; Mods=$now[0].Mods
+                Type=($now[0].Type -creplace 'RemoteGunChildFlow\.|\s+', '')
+                Init=($now[0].Init -creplace 'RemoteGunChildFlow\.|\s+', '') })
+        }
         $mods = if ($f.Name -cin $nested.Name) { $f.Mods -creplace '^private\b','internal' } else { $f.Mods }
-        if ($now.Count -ne 1 -or $now[0].Mods -cne $mods -or $now[0].Type -cne $f.Type -or $now[0].Init -cne $f.Init) {
+        if ($now.Count -ne 1 -or $now[0].Mods -cne $mods -or $now[0].Type -cne $expectedType -or $now[0].Init -cne $expectedInit) {
             throw "$name field drift: $($f.Name)"
         }
     }
@@ -135,13 +190,33 @@ $emitterNamespace = $emitterTree.GetRoot().Members[0]
 if ($emitterTree.GetRoot().Members.Count -ne 1 -or $emitterNamespace.Name.ToString() -cne 'EtgMultiplayer' -or
     $emitterNamespace.Members.Count -ne 1 -or $emitterNamespace.Members[0].Identifier.ValueText -cne 'OwnedAudioEmitter' -or
     $emitterNamespace.Members[0].Modifiers.ToString() -cne 'internal sealed') { throw 'OwnedAudioEmitter namespace owner' }
-$plugins.AuthoredAudioPlayerImpactRuntime = Plugin ([IO.File]::ReadAllText((Join-Path $root 'src/Presentation/EtgMultiplayerAuthoredAudioPlayerImpactRuntime.cs')))
-$markerDeclaration = Methods AuthoredAudioPlayback MarkOwnedAudioEmitterRegistered
+$plugins.AuthoredAudioPlayerImpactRuntime = Plugin ([IO.File]::ReadAllText((Join-Path $root 'src/Presentation/EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs')))
+$markerDeclaration = Methods AuthoredAudioCapture MarkOwnedAudioEmitterRegistered
+function CurrentType($file,$id) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $root $file)),$parse)
+    $members = @($tree.GetRoot().Members[0].Members.Where({$_.Identifier.ValueText -ceq $id}))
+    if ($members.Count -ne 1) { throw "Expected one $id in $file" }
+    $members[0]
+}
+$roomReport = CurrentType 'src/Diagnostics/EtgMultiplayerRoomVisibilityDiagnostics.cs' RoomVisibilityDiagnosticReport
+$sink = CurrentType 'src/Runtime/EtgPluginContext.cs' IEtgDiagnosticsSink
+$plugins.GunFlow = CurrentType 'src/Presentation/EtgMultiplayerGunChildPresentation.cs' RemoteGunChildFlow
+$gunRecord = $plugins.GunFlow.Members.Where({$_.Identifier.ValueText -ceq 'RemoteGunChildPresentation'})[0]
+$gunLogSeconds = $plugins.GunFlow.Members.Where({$_.Declaration.Variables.Identifier.ValueText -ceq 'RemoteGunChildLogSeconds'})[0]
+$gunMethods = (Methods GunFlow RetireRemoteGunChildPresentation,RetireRemoteGunChildRecord,RetireAllRemoteGunChildPresentations,LogRemoteGunChild,DescribeRemoteGunChild) -join [Environment]::NewLine
+$gunPort = $plugins.GunChildPresentation.Members.Where({$_.Identifier.ValueText -ceq 'GunChildPort'})[0]
+$portMembers = ($gunPort.Members.Where({$_.Identifier.ValueText -cin 'GunChildPort','Records','ScratchSlots','Retired','Log','Verbose' -or $_.Declaration.Variables.Identifier.ValueText -ceq 'owner'}) | ForEach-Object ToString) -join [Environment]::NewLine
+$runtime = $plugins.AuthoredAudioPlayback
+$runtimeMembers = foreach ($member in $runtime.Members) {
+    if ($member.Identifier.ValueText -ceq 'DrainAuthoredAudioUplinkLaneCleanup') { break }
+    if ($member.Declaration.Variables.Identifier.ValueText -cne 'Kick') { $member.ToString() }
+}
+$hostPorts = ($plugins.AuthoredAudioCapture.Members.Where({$_.ExplicitInterfaceSpecifier -and $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost'}) | ForEach-Object ToString) -join [Environment]::NewLine
 $product = @(
     Methods AuthoredAudioPlayerImpactRuntime MarkOwnedAudioEmitterRegistered
-    Audio-Owner 'src/Networking/EtgMultiplayerAuthoredAudioTransport.cs' 'AuthoredAudioBaselineDebtCore' 'authoredAudioBaselineDebt'
-    Audio-Owner 'src/Gameplay/ItemsAndOther/Runtime/EtgMultiplayerAllocAttribution.cs' 'AuthoredAudioHookSampleCore' 'authoredAudioHookSample'
-    $plugins.TickSections.Members.ToString()
+    Audio-Owner 'src/Presentation/EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs' 'AuthoredAudioBaselineDebtCore' 'authoredAudioBaselineDebt'
+    Audio-Owner 'src/Gameplay/ItemsAndOther/Runtime/EtgMultiplayerAllocHooks.cs' 'AuthoredAudioHookSampleCore' 'authoredAudioHookSample'
+    Slice TickSections 'private const int TickSlotSessionCount' 'private void BeginFloorTransitionTrace('
     Slice RoomVisibilityDiagnostics 'private static FieldInfo nativeCurrentlyVisible;' 'private void InitRoomVisibilityDiagnostics('
     Slice RoomVisibilityDiagnostics 'internal static Action RoomVisibilityRecordFault;' 'private string DescribeLocalFootprint('
     Methods RoomVisibilityDiagnostics DescribeVisibility,TickRoomVisibilityDiagnostic,SafeRoomName
@@ -151,13 +226,18 @@ $product = @(
     Slice AuthoredAudioCapture 'private static void AuthoredAudioGunPostPrefix(' '// Install/probe diagnostics'
     Slice AuthoredAudioCapture 'private bool AuthoredAudioGunObservationValid(' 'public static IEnumerable<CodeInstruction>'
     Methods AuthoredAudioCapture CaptureAuthoredAudioOrigin,ClearAuthoredAudioCapture
-    Slice AuthoredAudioPlayback 'partial void MarkOwnedAudioEmitterRegistered(' 'private int AuthoredAudioUplinkPlaybackEmitterTotal('
+    $markerDeclaration
+    ($plugins.AuthoredAudioCapture.Members.Where({$_.Declaration.Variables.Identifier.ValueText -ceq 'authoredPlayback'})[0]).ToString()
+    $hostPorts
+    Methods AuthoredAudioCapture TickAuthoredAudioPlayback,ClearAuthoredAudioPlayback
+    Methods RoomVisibilityDiagnostics LogBoth
     Slice AuthoredAudioPlayerImpactCapture 'private const int PlayerImpactStreamLimit' 'private void PlayerImpactAudioInstall('
     Methods AuthoredAudioPlayerImpactCapture PlayerImpactRefreshOrigin,PlayerImpactClearCaptureState,PlayerImpactCaptureImpact,PlayerImpactStreamFor,PlayerImpactEvictStream,PlayerImpactTickCapture
     Slice GullIntroPresentation 'private readonly Dictionary<GatlingGullIntroDoer, byte>' 'private static IEnumerable<CodeInstruction>'
     Methods GullIntroPresentation FinishGullIntroPresentation,ClearGullIntroPresentation,GullIntroLogError
-    Slice GunChildPresentation 'private sealed class RemoteGunChildPresentation' 'private void TickRemoteGunChildPresentation('
-    Methods GunChildPresentation RetireRemoteGunChildPresentation,RetireRemoteGunChildRecord,RetireAllRemoteGunChildPresentations
+    Slice GunChildPresentation 'private readonly Dictionary<int, RemoteGunChildFlow.RemoteGunChildPresentation>' 'internal struct GunChildPort'
+    "internal struct GunChildPort { $portMembers }"
+    Methods GunChildPresentation RetireAllRemoteGunChildPresentations
 ) -join [Environment]::NewLine
 
 $cs = @'
@@ -167,6 +247,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Threading;
+using GunChildPort = EtgMultiplayer.EtgMultiplayerPlugin.GunChildPort;
 using UnityEngine;
 using EtgMultiplayer;
 
@@ -186,6 +267,7 @@ namespace UnityEngine
         public Component source;
         public GameObject(string name = "") { this.name = name; }
         public int componentsAdded;
+        public bool activeSelf = true;
         public T GetComponent<T>() where T : class { return source as T; }
         public T AddComponent<T>() where T : Component, new()
         {
@@ -246,6 +328,7 @@ class AuthoredAudioJournal<T>
     public bool Complete(ulong s, T item) { return true; }
     public void Invalidate() {}
 }
+namespace EtgMultiplayer {
 static class AuthoredAudioDeliveryWire
 {
     public const byte Event=1, Switch=5, End=3, Position=2;
@@ -260,11 +343,12 @@ static class AuthoredAudioDeliveryWire
     public static Frame input;
     public static bool TryRead(byte[] packet, byte revision, out Frame frame) { frame=input; return true; }
 }
-class Inbox
+class AuthoredAudioDeliveryInbox
 {
     public ulong Stream = 1;
     public bool Retire(ulong stream, ulong sequence) { return true; }
     public bool TryBorrowHead(out byte[] packet) { packet=null; return false; }
+}
 }
 enum AKRESULT { AK_Success }
 static class AkSoundEngine
@@ -281,7 +365,8 @@ static class AkSoundEngine
     public static AKRESULT SetObjectPosition(GameObject go, params float[] xyz) { return AKRESULT.AK_Success; }
 }
 
-public partial class EtgMultiplayerPlugin
+namespace EtgMultiplayer {
+public partial class EtgMultiplayerPlugin : TickSectionObserver.ITiming, TickSectionObserver.IHeapProbe, TickSectionObserver.IWindowOutput, IEtgDiagnosticsSink, AuthoredAudioPlaybackRuntime.IHost
 {
     static EtgMultiplayerPlugin Instance;
     const byte ProtocolRevision = 255;
@@ -304,17 +389,19 @@ public partial class EtgMultiplayerPlugin
     void ClearAuthoredAudioUplinkSend() {}
     void PruneAuthoredAudioLeaseIdentities() {}
     Dictionary<int,EnemyState> enemyStates = new Dictionary<int,EnemyState>();
-    Inbox authoredAudioInbox = new Inbox();
+    AuthoredAudioDeliveryInbox authoredAudioInbox = new AuthoredAudioDeliveryInbox();
+    class AuthoredAudioUplinkEndpoint { internal AuthoredAudioUplinkLane lane; }
+    readonly Dictionary<int, AuthoredAudioUplinkEndpoint> authoredAudioUplinks = new Dictionary<int, AuthoredAudioUplinkEndpoint>();
 
     bool EnsureAuthoredAudioDeliveryScope() { return true; }
     int ReinforcementAudioDisposition(AuthoredAudioDeliveryWire.Frame f) { return 0; }
     List<int> bossIntroPhaseSeen = new List<int>();
-    void LogRemoteGunChild(RemoteGunChildPresentation record, string reason) {}
+
 
     __PRODUCT__
 
     static int checks;
-    static void Check(bool ok, string what)
+    internal static void Check(bool ok, string what)
     {
         checks++;
         if (!ok) throw new Exception(what);
@@ -449,56 +536,10 @@ public partial class EtgMultiplayerPlugin
 
     void Playback(EtgMultiplayerPlugin other)
     {
-        AuthoredAudioPlaybackTailState state=audioPlaybackTail;
-        Check(float.IsPositiveInfinity(state.authoredAudioPlaybackPruneAt), "prune sentinel");
-        AuthoredAudioDeliveryWire.Frame frame=new AuthoredAudioDeliveryWire.Frame {
-            Sequence=1, Kind=AuthoredAudioDeliveryWire.Event, EmitterLease=7, Site=3, Name="Play_OBJ_crystal_shatter_01" };
-        byte[] packet=new byte[1];
-        Time.unscaledTime=5;
-        Check(HoldAuthoredAudioPlayback(1,frame,packet) && state.authoredAudioPlaybackPruneAt==10 &&
-              state.authoredAudioPlaybackOneShotExpiry[packet]==10, "one shot held");
-        List<byte[]> frames=authoredAudioPlaybackHold[7];
-        Time.unscaledTime=9;
-        PruneExpiredAuthoredAudioOneShots();
-        Check(authoredAudioPlaybackHeld==1 && other.audioPlaybackTail.authoredAudioPlaybackOneShotExpiry.Count==0, "not due");
-        Time.unscaledTime=10;
-        PruneExpiredAuthoredAudioOneShots();
-        Check(authoredAudioPlaybackHeld==0 && authoredAudioPlaybackHoldOrder.Count==0 &&
-              state.authoredAudioPlaybackOneShotExpiry.Count==0 && float.IsPositiveInfinity(state.authoredAudioPlaybackPruneAt) &&
-              state.authoredAudioPlaybackEmptyHold==frames, "expiry boundary and list recycle");
-        Check(HoldAuthoredAudioPlayback(1,frame,packet) && authoredAudioPlaybackHold[7]==frames, "hold reuse");
-        byte[] picked;
-        Check(TryTakeAuthoredAudioPlayback(out picked) && picked==packet, "take");
-        state.authoredAudioPlaybackHeldPacket=picked;
-        ReholdAuthoredAudioPlayback(7,picked);
-        Check(state.authoredAudioPlaybackHeldPacket==null && !TryTakeAuthoredAudioPlayback(out picked), "retry delay");
-        Time.unscaledTime=11;
-        Time.frameCount++;
-        AuthoredAudioDeliveryWire.input=frame;
-        bool guarded=false, deferred=false;
-        AkSoundEngine.onPost=delegate {
-            guarded=authoredAudioPlaybackBusy && authoredAudioNativePlaybackDepth==1 &&
-                    state.authoredAudioPlaybackHeldPacket==null && state.authoredAudioPlaybackOneShotExpiry.Count==0;
-            AuthoredAudioGunPostPrefix("Play_WPN_test",GameManager.Instance.PrimaryPlayer.CurrentGun.gameObject,true);
-            TickAuthoredAudioPlayback();
-            ClearAuthoredAudioPlayback();
-            deferred=authoredAudioPlaybackCleanup.Count==1 && AkSoundEngine.stops==0;
-        };
-        AkSoundEngine.onStop=delegate {
-            if (AkSoundEngine.stops==1) ClearAuthoredAudioPlayback();
-        };
-        TickAuthoredAudioPlayback();
-        AkSoundEngine.onPost=AkSoundEngine.onStop=null;
-        Check(guarded && deferred && authoredAudioObservationCount==0 &&
-              authoredAudioNativePlaybackDepth==0 && AkSoundEngine.posts==1, "reentrant playback no echo");
-        Check(AkSoundEngine.stops==1 && AkSoundEngine.unregisters==1 && !authoredAudioPlaybackBusy &&
-              !authoredAudioPlaybackCleaning && authoredAudioPlaybackCleanup.Count==0, "cleanup reentry");
-        HoldAuthoredAudioPlayback(1,frame,packet);
-        ClearAuthoredAudioPlayback();
-        ClearAuthoredAudioPlayback();
-        Check(state.authoredAudioPlaybackOneShotExpiry.Count==0 && float.IsPositiveInfinity(state.authoredAudioPlaybackPruneAt) &&
-              state.authoredAudioPlaybackHeldPacket==null && authoredAudioPlaybackHeld==0 &&
-              authoredAudioPlaybackHoldRetries.Count==0 && AkSoundEngine.stops==1, "idempotent clear");
+        authoredPlayback.VerifyPlayback(this, other.authoredPlayback, delegate { return authoredAudioNativePlaybackDepth; },
+            delegate { return authoredAudioObservationCount; },
+            delegate { AuthoredAudioGunPostPrefix("Play_WPN_test", GameManager.Instance.PrimaryPlayer.CurrentGun.gameObject,true); },
+            TickAuthoredAudioPlayback, ClearAuthoredAudioPlayback);
     }
 
     void AudioMarker()
@@ -588,8 +629,8 @@ public partial class EtgMultiplayerPlugin
         Check(gullIntroTail.gullIntroVoices.Count==0 && !gullIntroTail.gullIntroErrorLogged &&
               gullIntroTail.gullIntroVoicesCreated==0 && gullIntroTail.gullIntroLandingShakes==0 &&
               gullIntroTail.gullIntroVoices!=other.gullIntroTail.gullIntroVoices, "gull teardown");
-        remoteGunChildPresentations.Add(1,new RemoteGunChildPresentation());
-        remoteGunChildPresentations.Add(2,new RemoteGunChildPresentation());
+        remoteGunChildPresentations.Add(1,new RemoteGunChildFlow.RemoteGunChildPresentation());
+        remoteGunChildPresentations.Add(2,new RemoteGunChildFlow.RemoteGunChildPresentation());
         RetireAllRemoteGunChildPresentations("end");
         RetireAllRemoteGunChildPresentations("again");
         Check(remoteGunChildPresentations.Count==0 && remoteGunChildRetired==2 &&
@@ -609,6 +650,63 @@ public partial class EtgMultiplayerPlugin
         return checks;
     }
 }
+}
+'@
+
+$playbackChecks = @'
+    internal void VerifyPlayback(IHost host, AuthoredAudioPlaybackRuntime other, Func<int> depth, Func<int> observed, Action capture, Action tick, Action clear)
+    {
+        AuthoredAudioPlaybackTailState state=audioPlaybackTail;
+        EtgMultiplayerPlugin.Check(float.IsPositiveInfinity(state.authoredAudioPlaybackPruneAt), "prune sentinel");
+        AuthoredAudioDeliveryWire.Frame frame=new AuthoredAudioDeliveryWire.Frame {
+            Sequence=1, Kind=AuthoredAudioDeliveryWire.Event, EmitterLease=7, Site=3, Name="Play_OBJ_crystal_shatter_01" };
+        byte[] packet=new byte[1];
+        Time.unscaledTime=5;
+        EtgMultiplayerPlugin.Check(HoldAuthoredAudioPlayback(host,1,frame,packet) && state.authoredAudioPlaybackPruneAt==10 &&
+              state.authoredAudioPlaybackOneShotExpiry[packet]==10, "one shot held");
+        List<byte[]> frames=authoredAudioPlaybackHold[7];
+        Time.unscaledTime=9;
+        PruneExpiredAuthoredAudioOneShots();
+        EtgMultiplayerPlugin.Check(authoredAudioPlaybackHeld==1 && other.audioPlaybackTail.authoredAudioPlaybackOneShotExpiry.Count==0, "not due");
+        Time.unscaledTime=10;
+        PruneExpiredAuthoredAudioOneShots();
+        EtgMultiplayerPlugin.Check(authoredAudioPlaybackHeld==0 && authoredAudioPlaybackHoldOrder.Count==0 &&
+              state.authoredAudioPlaybackOneShotExpiry.Count==0 && float.IsPositiveInfinity(state.authoredAudioPlaybackPruneAt) &&
+              state.authoredAudioPlaybackEmptyHold==frames, "expiry boundary and list recycle");
+        EtgMultiplayerPlugin.Check(HoldAuthoredAudioPlayback(host,1,frame,packet) && authoredAudioPlaybackHold[7]==frames, "hold reuse");
+        byte[] picked;
+        EtgMultiplayerPlugin.Check(TryTakeAuthoredAudioPlayback(out picked) && picked==packet, "take");
+        state.authoredAudioPlaybackHeldPacket=picked;
+        ReholdAuthoredAudioPlayback(7,picked);
+        EtgMultiplayerPlugin.Check(state.authoredAudioPlaybackHeldPacket==null && !TryTakeAuthoredAudioPlayback(out picked), "retry delay");
+        Time.unscaledTime=11;
+        Time.frameCount++;
+        AuthoredAudioDeliveryWire.input=frame;
+        bool guarded=false, deferred=false;
+        AkSoundEngine.onPost=delegate {
+            guarded=authoredAudioPlaybackBusy && depth()==1 &&
+                    state.authoredAudioPlaybackHeldPacket==null && state.authoredAudioPlaybackOneShotExpiry.Count==0;
+            capture();
+            tick();
+            clear();
+            deferred=authoredAudioPlaybackCleanup.Count==1 && AkSoundEngine.stops==0;
+        };
+        AkSoundEngine.onStop=delegate {
+            if (AkSoundEngine.stops==1) clear();
+        };
+        tick();
+        AkSoundEngine.onPost=AkSoundEngine.onStop=null;
+        EtgMultiplayerPlugin.Check(guarded && deferred && observed()==0 &&
+              depth()==0 && AkSoundEngine.posts==1, "reentrant playback no echo");
+        EtgMultiplayerPlugin.Check(AkSoundEngine.stops==1 && AkSoundEngine.unregisters==1 && !authoredAudioPlaybackBusy &&
+              !authoredAudioPlaybackCleaning && authoredAudioPlaybackCleanup.Count==0, "cleanup reentry");
+        HoldAuthoredAudioPlayback(host,1,frame,packet);
+        clear();
+        clear();
+        EtgMultiplayerPlugin.Check(state.authoredAudioPlaybackOneShotExpiry.Count==0 && float.IsPositiveInfinity(state.authoredAudioPlaybackPruneAt) &&
+              state.authoredAudioPlaybackHeldPacket==null && authoredAudioPlaybackHeld==0 &&
+              authoredAudioPlaybackHoldRetries.Count==0 && AkSoundEngine.stops==1, "idempotent clear");
+    }
 '@
 
 $oldWorld,$oldAlloc,$oldDetail = $env:ETGM_TICK_WORLD,$env:ETGM_TICK_ALLOC,$env:ETGM_TICK_DETAIL_LINES
@@ -616,8 +714,15 @@ try {
     $env:ETGM_TICK_WORLD = $env:ETGM_TICK_ALLOC = '1'
     $env:ETGM_TICK_DETAIL_LINES = '400'
     $cs = $cs.Replace('__EMITTER_NAMESPACE__',$emitterNamespace.ToString()).Replace('__MARKER_DECLARATION__',$markerDeclaration)
-    Add-Type -TypeDefinition ($cs.Replace('__PRODUCT__',$product) + [Environment]::NewLine + $counterSource) -CompilerOptions '/langversion:5','/optimize+','/warn:0'
-    $checks = [EtgMultiplayerPlugin]::Run()
+    $upEmitter = CurrentType 'src/Presentation/EtgMultiplayerAuthoredAudioPlayback.cs' AuthoredAudioUplinkEmitter
+    $upLane = CurrentType 'src/Presentation/EtgMultiplayerAuthoredAudioPlayback.cs' AuthoredAudioUplinkLane
+    $runtimeCode = "namespace EtgMultiplayer { $upEmitter $upLane internal sealed class AuthoredAudioPlaybackRuntime { " + ($runtimeMembers -join [Environment]::NewLine) + [Environment]::NewLine + $playbackChecks + " } }"
+    $gunCode = "namespace EtgMultiplayer { internal static class RemoteGunChildFlow { $gunLogSeconds $gunRecord $gunMethods } }"
+    $diagnosticsCode = "namespace EtgMultiplayer { $sink $roomReport }"
+    $tickCode = "namespace EtgMultiplayer { $tickObserver }" + [Environment]::NewLine +
+        "namespace EtgMultiplayer { internal static class FloorTransitionTrace { $($floorState[0]) } }"
+    Add-Type -TypeDefinition ($cs.Replace('__PRODUCT__',$product) + [Environment]::NewLine + $counterSource + [Environment]::NewLine + $tickCode + [Environment]::NewLine + $runtimeCode + [Environment]::NewLine + $gunCode + [Environment]::NewLine + $diagnosticsCode) -CompilerOptions '/langversion:5','/optimize+','/warn:0'
+    $checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
     Write-Host "PASS K7: 7 holders; 50 moved; 108 -> 65 historical direct (-43); physical after P2=$physicalAfter; $checks runtime checks; warmed 10000 Tick+WorldTick pairs: 0 B; warmed 10000 marker pairs: 0 B"
 } finally {
     $env:ETGM_TICK_WORLD,$env:ETGM_TICK_ALLOC,$env:ETGM_TICK_DETAIL_LINES = $oldWorld,$oldAlloc,$oldDetail

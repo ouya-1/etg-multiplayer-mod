@@ -158,63 +158,7 @@ foreach ($suite in 'test_we_g1_g2_combat_batch_ack.ps1','test_stage2_7_env_txn_c
     $path = Get-Item -LiteralPath (Join-Path $testDir $(if ($suite -ceq 'test_we_g1_g2_combat_batch_ack.ps1') { '../Gameplay/' + $suite } else { $suite })) -ErrorAction Stop
     if ($path -isnot [IO.FileInfo] -or ($path.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "Invalid Stage 4 test suite path: $suite"
-    }
-    if ($suite -ceq 'test_we_g1_g2_combat_batch_ack.ps1') {
-        # The original ACK suite has literal reads from the old flat src layout.
-        # Resolve those reads and keep the fixture aligned with current ownership.
-        $adapter = @'
-$PSStyle.OutputRendering='PlainText'
-function Get-Content {
-    param([switch]$Raw,[string]$LiteralPath)
-    if ($LiteralPath -and !(Test-Path -LiteralPath $LiteralPath)) {
-        $parent=(Resolve-Path -LiteralPath (Split-Path $LiteralPath -Parent)).Path
-        if ($parent -ceq '__SOURCE__') {
-            $leaf=Split-Path $LiteralPath -Leaf
-            $hits=@(Get-ChildItem -LiteralPath $parent -File -Recurse -Filter $leaf |
-                Where-Object { $_.Name -ceq $leaf -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
-            if ($hits.Count -ne 1) { throw "Expected a unique ACK input: $leaf" }
-            $PSBoundParameters['LiteralPath']=$hits[0].FullName
-        }
-    }
-    Microsoft.PowerShell.Management\Get-Content @PSBoundParameters
-}
-$path='__SUITE__'
-$body=[IO.File]::ReadAllText($path)
-if (!$body.Contains('Extract $session sessionEpoch -field')) { throw 'Unexpected ACK fixture shape' }
-# Session epoch is driven explicitly as a test boundary; production now owns it in SessionAuthority.
-$body=$body.Replace('Extract $session sessionEpoch -field',"'private uint sessionEpoch;'")
-$body=$body.Replace('private|public','private|public|internal')
-$scopeText=Get-Content -Raw -LiteralPath (Join-Path '__SOURCE__' 'EtgMultiplayerCombatHitScopeCore.cs')
-$scope=[regex]::Matches($scopeText,'(?ms)^    internal sealed class CombatHitScopeCore\s*\{.*?^    \}')
-if($scope.Count -ne 1){ throw 'Expected one standalone CombatHitScopeCore' }
-$body=$body.Replace('private sealed class PendingEnemyHit','internal sealed class PendingEnemyHit')
-# Keep the ACK owner and its native boundary types at assembly visibility in this fixture.
-foreach($native in 'PunchoutGunController','Projectile','SpeculativeRigidbody'){
-    $body=$body.Replace("    class $native {","    internal class $native {")
-}
-$body=$body.Replace('public sealed class EtgMultiplayerPlugin',($scope[0].Value+[char]10+'public sealed class EtgMultiplayerPlugin'))
-$body=$body.Replace('currentHitAck.owner', 'combatHitScope.Ack.owner')
-$body=$body.Replace('    const byte ProtocolRevision',('    readonly CombatHitScopeCore combatHitScope=new CombatHitScopeCore();'+[char]10+'    const byte ProtocolRevision'))
-# Include the actual moved state declarations in the projection, not stale copies.
-$state=Get-Content -Raw -LiteralPath (Join-Path '__SOURCE__' 'EtgMultiplayerActiveEffectsState.cs')
-$state=[regex]::Matches($state,'(?m)^        internal [^;\r\n]+ (?:lifeOrbAckRing|lifeOrbAckCursor|lifeOrbAckEpoch|lifeOrbConfirmDelivered|lifeOrbA2aUnavailable|lifeOrbHookLogs)\b[^;\r\n]*;').Value
-if ($state.Count -ne 6) { throw 'Expected 6 production Life Orb declarations' }
-$body=$body.Replace("'lifeOrbAckRing','lifeOrbAckCursor','lifeOrbAckEpoch',","")
-$body=$body.Replace('    int lifeOrbConfirmDedup, lifeOrbConfirmDelivered, lifeOrbConfirmMissed;', '').
-    Replace('    int lifeOrbHookLogs, lifeOrbA2aUnavailable;', '')
-$pos=$body.IndexOf('    const byte ProtocolRevision')
-if ($pos -lt 0) { throw 'Missing ACK fixture class' }
-$body=[regex]::Replace($body,'\b(lifeOrbAckRing|lifeOrbAckCursor|lifeOrbAckEpoch|lifeOrbConfirmDedup|lifeOrbConfirmDelivered|lifeOrbConfirmMissed|lifeOrbHookLogs|lifeOrbA2aUnavailable)\b','activeEffectsState.$1')
-$body=$body.Insert($pos,("    sealed class OrbState { "+($state -join ' ')+" }"+[char]10+"    readonly OrbState activeEffectsState = new OrbState();"+[char]10))
-$body=$body.Replace('$PSScriptRoot',("'"+(Split-Path -Parent $path).Replace("'","''")+"'"))
-& ([scriptblock]::Create($body))
-'@
-        $runner=$adapter.Replace('__SOURCE__',(Resolve-Path -LiteralPath $src).Path.Replace("'","''")).
-            Replace('__SUITE__',$path.FullName.Replace("'","''"))
-        $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($runner))
-        & $pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded
     } else {
-        # The migrated Stage 2.7 gate already projects the current cursor and runs its differential.
         & $pwsh -NoProfile -NonInteractive -File $path.FullName
     }
     if ($LASTEXITCODE -ne 0) { throw "$suite exited $LASTEXITCODE" }
