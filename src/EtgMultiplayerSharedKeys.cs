@@ -23,6 +23,23 @@ namespace EtgMultiplayer
             return flynt ? cost >= 1 && cost <= 3 && amount == 0 : cost == 0 && amount == 1;
         }
 
+        internal static bool ShopCredit(SharedKeyPacket packet)
+        {
+            return packet.Reason == SharedKeyReason.ShopPurchase && packet.Category == SharedKeyCategory.Shop
+                && packet.Phase == SharedKeyPhase.Credit && packet.Flags == 0 && packet.Token == 0
+                && ValidShopAmounts(false, packet.Cost, packet.Amount);
+        }
+
+        internal static bool Expired(SharedKeyPacket packet, Guid run, int floor, Guid player,
+            bool replay, float now, float deadline)
+        {
+            if (packet.RunId != run || packet.FloorGeneration != floor) return true;
+            // 普通钥匙已由原版完成购买，等待回执期间不能按预扣超时丢弃。
+            if (ShopCredit(packet)) return packet.PlayerId != player;
+            return (packet.Phase == SharedKeyPhase.Reserve && now >= deadline)
+                || (!replay && now > deadline + 15f);
+        }
+
         internal static bool SettleShop(bool credit, bool granted, bool paid, bool failed)
         {
             return !failed && (credit ? granted : paid);
@@ -505,7 +522,7 @@ namespace EtgMultiplayer
             public SharedKeyPacket packet;
             public ShopItemController view;
             public PlayerController buyer;
-            public bool granted, paid, replay;
+            public bool granted, paid, replay, reminded;
             public EmptyBottleItem bottle;
             public bool drinkConfirmed;
             public float retry, deadline;
@@ -521,6 +538,12 @@ namespace EtgMultiplayer
         private readonly Dictionary<long, SharedKeyLease> sharedKeyLeases = new Dictionary<long, SharedKeyLease>();
         private SharedKeyOrder sharedKeyReplaying, sharedKeyBuying;
         private const ushort SharedKeyPaid = 1;
+
+        private bool ClientShopCreditReady()
+        {
+            return TransportReady && link == LinkState.Connected && mySlot > 0 && myFloor == sharedKeyFloor
+                && !ClientRecoveryBlocked && !CheckpointLocalBlocked && IsWorldSessionEnvelopeReady();
+        }
 
         private bool DescribeSharedKeyOrder(ShopItemController view, BaseShopController shop,
             PlayerController buyer, bool flynt, out SharedKeyOrder order)
@@ -617,6 +640,14 @@ namespace EtgMultiplayer
                 else
                 {
                     if (!p.IsClient && !p.SharedKeyHostReady()) return false;
+                    if (p.IsClient && !flynt && !forced && !SharedKeyStealing(shop, __0)
+                        && __instance.CurrencyType == ShopItemController.ShopCurrencyType.COINS
+                        && (!p.ClientShopCreditReady() || !p.IncomeApplicationReady()))
+                    {
+                        p.ShowLayoutNotice(MenuText("Reconnecting. Try buying the key again in a moment.",
+                            "正在同步，请稍后再购买钥匙。"), 2f);
+                        return false;
+                    }
                     if (!p.DescribeSharedKeyOrder(__instance, shop, __0, flynt, out order)) return false;
                     if (flynt)
                     {
@@ -665,7 +696,12 @@ namespace EtgMultiplayer
                 if (credit)
                 {
                     if (!success) return __exception;
-                    if (p.IsClient) p.QueueSharedKeyOrder(order);
+                    if (p.IsClient)
+                    {
+                        p.LogBoth("Shared key shop credit queued: tx=" + order.packet.TxId
+                            + " floor=" + order.packet.FloorGeneration + " paid=" + order.paid);
+                        p.QueueSharedKeyOrder(order);
+                    }
                     else p.CreditSharedKeyShop(order.packet);
                 }
                 else
@@ -732,11 +768,15 @@ namespace EtgMultiplayer
                 reply.Phase = SharedKeyPhase.Committed;
             }
             else if (packet.Reason != SharedKeyReason.ShopPurchase) return true;
-            else if (packet.Phase == SharedKeyPhase.Credit && packet.Category == SharedKeyCategory.Shop
-                && packet.Cost == 0 && packet.Flags == 0 && packet.Token == 0)
+            else if (SharedKeySettlement.ShopCredit(packet))
             {
-                if (!VerifySharedKeyStock(packet, connection.assignedSlot, false)) return true;
-                if (CreditSharedKeyShop(packet)) reply.Phase = SharedKeyPhase.Committed;
+                // 已入账但回执丢失时，买家可能已经离店。只有首次入账需要重新核对货架和距离。
+                if (sharedKeyLedger.HasShopPurchase(packet)) reply.Phase = SharedKeyPhase.Committed;
+                else
+                {
+                    if (!VerifySharedKeyStock(packet, connection.assignedSlot, false)) return true;
+                    if (CreditSharedKeyShop(packet)) reply.Phase = SharedKeyPhase.Committed;
+                }
             }
             else if (packet.Phase == SharedKeyPhase.Reserve && packet.Category == SharedKeyCategory.Lock
                 && packet.Flags == 0 && packet.Token == 0 && packet.Amount == 0)
@@ -812,6 +852,12 @@ namespace EtgMultiplayer
                 else sharedKeyOrders.Remove(packet.TxId);
                 return true;
             }
+            if (SharedKeySettlement.ShopCredit(order.packet))
+            {
+                if (packet.Phase != SharedKeyPhase.Committed && packet.Phase != SharedKeyPhase.Rejected) return true;
+                LogBoth("Shared key shop credit " + packet.Phase + ": tx=" + packet.TxId
+                    + " balance=" + packet.Balance + " version=" + packet.Version);
+            }
             ApplySharedKeyMirror(packet.Balance, packet.Version);
             if (packet.Phase == SharedKeyPhase.Reserved)
             {
@@ -875,9 +921,8 @@ namespace EtgMultiplayer
                     }
                     continue;
                 }
-                if (order.packet.FloorGeneration != myFloor || order.packet.RunId != sharedKeyRun
-                    || (order.packet.Phase == SharedKeyPhase.Reserve && now >= order.deadline)
-                    || (!order.replay && now > order.deadline + 15f))
+                if (SharedKeySettlement.Expired(order.packet, sharedKeyRun, myFloor, participantId,
+                    order.replay, now, order.deadline))
                 {
                     sharedKeyOrders.Remove(order.packet.TxId);
                     continue;
@@ -900,7 +945,15 @@ namespace EtgMultiplayer
                     order.retry = now;
                 }
                 if (now < order.retry) continue;
-                order.retry = now + 0.5f;
+                bool credit = SharedKeySettlement.ShopCredit(order.packet);
+                if (credit && !ClientShopCreditReady()) continue;
+                if (credit && !order.reminded && now >= order.deadline)
+                {
+                    order.reminded = true;
+                    ShowLayoutNotice(MenuText("Key purchase pending. Return to the shop shelf.",
+                        "钥匙购买待确认，请回到货架附近。"), 4f);
+                }
+                order.retry = now + (credit && now >= order.deadline ? 2f : 0.5f);
                 SendWorldPacket(SharedKeyWire.Encode(order.packet), manualPeer);
             }
         }
