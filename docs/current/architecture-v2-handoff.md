@@ -1,10 +1,11 @@
-# Architecture V2 接力（2026-12-19 20:55）
+# Architecture V2 接力（2026-12-19 21:01）
 
 ## 现场与恢复
 
 - `#3158` 4/4 已关，PR #3166 合入 `main` 为 `991756ece`，本地与远端已核一致。合并树与独立候选 `9285f22cb` 无差异，产品 `src/` 相对 `34fe8d50f` 未改。迁移树 `C:\workbase\etg-wt-test-migration` 分支 `refactor/unify-test-lab` 已同步，保留，不继续在该分支做产品。旧根已移除，`etg-test-lab/` 是唯一正式根。
-- V2 第一项 #3159。`main=origin/main=4993da9f9`（#3158 交接），独立树 `C:\workbase\etg-wt-v2-3159` detached 提交 `e49272b04` 已过 `gitea_sync.py check`，仅产品诊断及 O1 两文件，未推送、未合入；不要借用已合的测试分支。只在本树更新交接。仅离线，未用 WINDOW，未启动游戏/Steam/Unity，未部署。
-- 验证树 `C:\workbase\etg-wt-verify-v2-3159` 同代码提交，独占 `C:\workbase\etg-tmp-verify-v2-3159` 已空；调度根下 `v2-3159/exit.log` 记录 BuildOnly、Harmony、Core 11/11 退出 0。结果在验证树 `etg-test-lab/runs/offline/v2-3159-{core,affected}.json`。按两个实际变更路径 Affected 626 过、3 败、43 未准入，退出 1。逐项比 RC109 的同 672 项，仅 O1 FAIL→PASS；#3160/#3161/#3167 仍失败，未跑另一遍 V2 Full。`v2-3159/review/` 两项 Dot 只读复核（census、coverage）已返回，未见阻断。验证/工作者在途 0。下一步单独发布 #3159 开发分支与 PR，不复用测试分支，不把本地提交视为已合入。
+- V2 第一项 #3159。`main=origin/main=4993da9f9`（#3158 交接），独立树 `C:\workbase\etg-wt-v2-3159`、分支 `fix/v2-cache-census-3159`，代码 `e49272b04` 仅产品诊断及 O1 两文件，已过安全检查并推送，PR #3168 待合入。仅离线，未用 WINDOW，未启动游戏/Steam/Unity，未部署。
+- 验证树 `C:\workbase\etg-wt-verify-v2-3159` 同代码提交，独占 `C:\workbase\etg-tmp-verify-v2-3159` 已空；调度根下 `v2-3159/exit.log` 记录 BuildOnly、Harmony、Core 11/11 退出 0。结果在验证树 `etg-test-lab/runs/offline/v2-3159-{core,affected}.json`。按两个实际变更路径 Affected 626 过、3 败、43 未准入，退出 1。逐项比 RC109 的同 672 项，仅 O1 FAIL→PASS；#3160/#3161/#3167 仍失败，未跑另一遍 V2 Full。`v2-3159/review/` 两项 Dot 只读复核（census、coverage）已返回，未见阻断。验证/工作者在途 0。
+- 第二项 #3169：`C:\workbase\etg-wt-v2-3169` 的 `refactor/v2-player-validation-3169` 从 #3168 分出，五条 PacketPlayer 校验、旧转发及直接投影消费者为独立写集。`git -C C:\workbase\etg-wt-v2-3169 status -sb` 后核最新交接，先处理 #3168，不把两个 PR 混为一次验收。
 - `C:\workbase\etg-refactor-plan-v10\v2-3158\codex106` 是调度根。`results/`、`review/`、`finish/`、`audit/` 对应 106a–g、107a–c、108a–b、109a–c；全部返回并复核，Dot 在途 0。`C:\workbase\etg-wt-testgov-<id>` 的原差异为已审阅输入，最终以集成提交为准，勿重新派单、套补丁或强清。反重力 `6f550c95-b287-4119-a3e3-414fec410981` 已交接，旧 w70 只读调度中止，残留 RUNNING 不代表活跃。并发总量≤10，同批至少两项独立任务，单账号≤3。
 
 ```powershell
