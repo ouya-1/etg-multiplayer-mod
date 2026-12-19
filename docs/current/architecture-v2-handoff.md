@@ -1,4 +1,4 @@
-# #3158 测试治理接力断点（2026-12-19 19:36，Codex 已接管）
+# #3158 测试治理接力断点（2026-12-19 19:47，Codex 已接管）
 
 ## 目标与验收口径
 
@@ -19,7 +19,8 @@
     - `C:\workbase\etg-wt-ag3158-final-cand\etg-test-lab\runs\offline\final-affected-camerazoom-ecabb1c99.json`
   - 完整验证日志：`C:\Users\admin\.gemini\antigravity\brain\6f550c95-b287-4119-a3e3-414fec410981\scratch\final_verify_ecabb1c99\build_and_verify.log`
 - 接管基线 `9379db749`，在独立树 `C:\workbase\etg-wt-3158-close` 合入主线两提交的文档差异（`280589754`），再回迁移树合并。w70 的旧只读派单已终止调度，进程与网关连接均不在，状态文件仍为 RUNNING，远端状态未知，不补派原任务。
-- 下一批 `C:\workbase\etg-refactor-plan-v10\v2-3158\codex106`，核 `tasks.json`、`results/*.status.json` 与 `git -C C:\workbase\etg-wt-testgov-106a status -sb`（a–g 各一树一脚本，按实际任务文件为准）；主树独占 Steam runner、存档程序集夹具、选测与文档。未完成任务不得以超时自动重发。
+- `1325d03a0` 已同步。五项 Steam 运行器对照通过；Affected 对 CacheCensus、AllocHooks 和 AllocAttribution 补 Diagnostics，静核 Full 未增减。完整存档夹具 45 条编译错误，单加安装引用仍有 51 条缺依赖，#3165 保留 FAIL。初始 143 个分支提交逐树安全检查通过。
+- `C:\workbase\etg-refactor-plan-v10\v2-3158\codex106` 下 `tasks.json` 和 `results` 为 106a–g 已返回；迁移树复跑通过会话接力、准入、身份包、根回放，Stage6 回放 18 项过但 UI 仍失败；R2 130 项过，随后 R26A 日志重绑失败，未拆掉联测。I7 尚未提交，107b 复核指出照明采样和到期覆盖需补。`review/tasks.json`：107a 修 `offline/Session/test_r26_a_session.ps1`、`support/t3/Session/R26A.ps1`，107b/c 只读。下一批 108a Stage6 UI、108b W11-09 照明，见 `finish/tasks.json`；工作树 `C:\workbase\etg-wt-testgov-<id>`，核各目录 `*.status.json` 及 `git diff`，不自动重派。Codex 串行集成并独占共享工具及文档。
 - 既往保留阻塞：不碰 `%TEMP%\etg3158-c103/c104/c105-*`；`native/steamnet_bridge/tools/{build_game_relay,gen_managed_dto}.py` 有 2 处历史扁平 `src/` 路径（非 `tests/` 迁移引起）；`tools/sync_audit/audit.py:73–87` 有旧根存在时才触发的条件分支；`tests/steam-pair/` 另有 22 份无直接 `-Test` 消费者文件未盲恢复。
 
 ## `ecabb1c99` 真实全量验证结果（已实跑完成，耗时 21m40s）

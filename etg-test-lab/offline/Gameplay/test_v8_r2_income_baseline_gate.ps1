@@ -12,29 +12,41 @@ $owner = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($Core).GetR
 if ($owner.Identifier.ValueText -cne 'EtgMultiplayerCurrencyState') { throw 'Wrong gate owner' }
 if ($ProjectionOnly) { return ($owner.Members | ForEach-Object ToString) -join [char]10 }
 
-$all = ($byLeaf.Values | ForEach-Object { [IO.File]::ReadAllText($_) }) -join [char]10
-if ($all -cmatch '\b(incomeBaselineInstalled|incomeWalletRestored|liveCoinsInstalled)\s*=(?!=)') { throw 'External flag write' }
-foreach ($pair in @(@('InvalidatePair',7),@('InstallIncome',3),@('PublishPair',1),@('InstallLocal',1),@('ClearIncome',1),@('SetWalletRestored',2))) {
-    if ([regex]::Matches($all,'currencyState\.'+$pair[0]+'\(').Count -ne $pair[1]) { throw "Call count: $($pair[0])" }
-}
-function Methods($unit,$names) {
-    $type = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((ReadPart $unit)).GetRoot().Members[0].Members[0]
-    foreach ($name in $names.Split(' ')) {
-        $m = @($type.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or
+function Members($unit,$typeName,$names) {
+    $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((ReadPart $unit)).GetRoot()
+    $type=@($tree.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $typeName })
+    if ($type.Count -ne 1) { throw "$unit : $typeName" }
+    foreach ($name in $names.Split(' ',[StringSplitOptions]::RemoveEmptyEntries)) {
+        $m=@($type[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name -or
             ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $name -cin $_.Declaration.Variables.Identifier.ValueText) })
-        if ($m.Count -ne 1) { throw "$unit.$name" }
+        if($m.Count -ne 1){throw "$typeName.$name"}
         $m[0].ToString()
     }
 }
-$methods = @(
-    Methods CurrencyBaseline 'InstallIncomeBaseline TryPrepareBaselineCoinState InstallBaselineCoinState OnIncomeRecoveryCancelled baselineIdFrom InstallLocalIncomeBaseline'
-    Methods CurrencyClaims 'ApplyIncomeCommit HoldCoinGrant'
-    Methods CurrencyDurability 'IncomeApplicationReady SyntheticCommit CommitContentHash'
-    Methods Combat 'StatsBytes'
-    Methods CoinNamespace 'coinNamespaceInstall CoinNamespaceInstallCore'
+$hostType='EtgMultiplayerPlugin'
+$flowOps='InstallIncomeBaseline TryPrepareBaselineCoinState InstallBaselineCoinState OnIncomeRecoveryCancelled baselineIdFrom InstallLocalIncomeBaseline'
+$flow=(Members CurrencyBaseline CurrencyBaselineFlow $flowOps) -join [char]10
+$ports=([regex]::Matches($flow,'\bport\.(\w+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique) -join ' '
+$contracts=(Members CurrencyBaseline IPort $ports) -join [char]10
+$adapter=(Members ShopStealable CurrencyBaselinePort ("p CurrencyBaselinePort "+$ports)) -join [char]10
+$claim=(Members CurrencyClaims CurrencyClaimCoordinator 'ApplyIncomeCommit HoldCoinGrant') -join [char]10
+$claimAdapter=(Members CoinAttract CurrencyClaimPort 'owner CurrencyClaimPort State Recovery IncomeBranch LocalWallet IncomeApplicationReady LogBoth RequestIncomeBaseline StartCoinFlight RequestIncomePersist IsClient AckDurable') -join [char]10
+$coinNs=(Members CoinNamespace CoinNamespaceInstallCore 'coinNamespace installingCoinNamespace replacingCoinNamespace NeedsReplacement ApplyPreparedClientNamespace EndCoinStateInstall') -join [char]10
+$methods=@(
+    Members ShopStealable $hostType 'InstallIncomeBaseline InstallBaselineCoinState OnIncomeRecoveryCancelled InstallLocalIncomeBaseline'
+    Members CoinAttract $hostType 'ApplyIncomeCommit'
+    Members RecoveryCompletion $hostType 'IncomeApplicationReady SyntheticCommit CommitContentHash PutIncomeWord32 PutIncomeWord64'
+    Members Combat $hostType 'StatsBytes'
+    Members PersonalLootDedup $hostType 'coinNamespaceInstall'
+    "private struct CurrencyBaselinePort : CurrencyBaselineFlow.IPort { $adapter }"
+    "internal struct CurrencyClaimPort { $claimAdapter }"
+    'private readonly CurrencyClaimCoordinator CurrencyClaims = new CurrencyClaimCoordinator();'
 ) -join [char]10
+$journal=(Members CurrencyDurability IncomeJournalDurability 'SyntheticCommit CommitContentHash') -join [char]10
 $fixture = @'
 namespace EtgMultiplayer {
+using Port = EtgMultiplayer.EtgMultiplayerPlugin.CurrencyClaimPort;
+__PRODUCTION_FLOWS__
 static class WireSessionKey { public static string ShortId(Guid id) { return id.ToString(); } }
 struct RecoveryBaseline { public int id; }
 class AnnouncedCoin { public uint adoptedCoinId, adoptedRevision; }
@@ -49,7 +61,7 @@ class GameManager {
     public PlayerController PrimaryPlayer = new PlayerController();
     public bool IsFoyer, IsLoadingLevel;
 }
-class Barrier {
+class RecoveryReadiness {
     public RecoveryBaseline Current = new RecoveryBaseline { id=3 };
     public bool GameplayAllowed = true;
     public void CancelInstall(string reason) { GameplayAllowed=false; }
@@ -63,7 +75,7 @@ internal sealed partial class EtgMultiplayerCurrencyState {
     internal RecoveryBaseline incomeInstalledNamespace;
     internal long incomeBaselineCancels,incomeBaselineRelabels,incomeBaselineInstalls,incomeCoveredDuplicates,incomeAppliedCommits;
 }
-public class GateCases {
+public class EtgMultiplayerPlugin {
     /* METHODS */
     EtgMultiplayerCurrencyState currencyState = new EtgMultiplayerCurrencyState();
     Guid participantId=Guid.NewGuid();
@@ -79,7 +91,7 @@ public class GateCases {
     object clientLoadingFloor;
     const int CoinBaselineCoinSize=34,CoinBaselineTerminalSize=9;
     const byte AckDurable=1,AckInMemory=2,AckRecoverRequired=3,AckNeedBaseline=4;
-    Barrier recoveryReadiness=new Barrier();
+    RecoveryReadiness recoveryReadiness=new RecoveryReadiness();
     void BeginRecoveryBarrier(string s,ushort floor){}
     void SendIncomeAck(ulong seq,byte state){}
     void RequestIncomePersist(){}
@@ -88,7 +100,12 @@ public class GateCases {
     void StartCoinFlight(uint id,byte slot){throw new Exception();}
     void RetireCoinView(object coin){throw new Exception();}
     void LogBoth(string msg){}
-    void TryCompleteAllAdoptedCoins(){}
+    int completedRows;
+    void TryCompleteAllAdoptedCoins(){
+        Check(currencyState.incomeBaselineInstalled && currencyState.liveCoinsInstalled &&
+            currencyState.incomeInstalledNamespace.id==recoveryReadiness.Current.id,"published before adoptions");
+        completedRows++;
+    }
     bool ApplyLiveCoinBaseline(byte[] b,int i,int n,CurrencyPickup[] views){
         Check(!currencyState.incomeBaselineInstalled && !currencyState.liveCoinsInstalled,"pending pair");
         return viewReady;
@@ -99,6 +116,15 @@ public class GateCases {
         return (s.incomeBaselineInstalled?1:0)|(s.liveCoinsInstalled?2:0)|(s.incomeWalletRestored?4:0);
     }
     static void Differential(){
+        var owner=typeof(EtgMultiplayerCurrencyState);
+        var flags=System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public
+            | System.Reflection.BindingFlags.NonPublic;
+        foreach(string name in new string[]{"incomeBaselineInstalled","liveCoinsInstalled","incomeWalletRestored"}){
+            var property=owner.GetProperty(name,flags);
+            var field=owner.GetField(name,flags);
+            Check(property!=null ? property.GetSetMethod(true)==null || property.GetSetMethod(true).IsPrivate
+                : field!=null && (field.IsPrivate || field.IsInitOnly),"external gate write: "+name);
+        }
         var untouched = new EtgMultiplayerCurrencyState();
         for(int mask=0;mask<8;mask++) for(int op=0;op<7;op++){
             var s=new EtgMultiplayerCurrencyState();
@@ -126,10 +152,10 @@ public class GateCases {
         var s=currencyState;
         var player=GameManager.Instance.PrimaryPlayer;
         InstallIncomeBaseline(1,40,0,null,0,0,0,0,a);
-        Check(Bits(s)==0 && !recoveryReadiness.GameplayAllowed && player.Currency==40,"failed live install");
+        Check(Bits(s)==0 && !recoveryReadiness.GameplayAllowed && player.Currency==40 && completedRows==0,"failed live install");
         viewReady=true;
         InstallIncomeBaseline(1,40,0,null,0,0,0,0,a);
-        Check(Bits(s)==3 && s.incomeInstalledNamespace.id==3 && player.Currency==40,"retry");
+        Check(Bits(s)==3 && s.incomeInstalledNamespace.id==3 && player.Currency==40 && completedRows==1,"retry");
         s.SetWalletRestored(true);
         InstallIncomeBaseline(2,60,0,null,0,0,0,0,b);
         Check(Bits(s)==7 && wallet.BranchId==b && wallet.InMemoryAppliedEarned==60 &&
@@ -141,16 +167,35 @@ public class GateCases {
         Check(Bits(s)==4 && s.coinIncomeProgress.IncomePendingNotReady==1 && player.Currency==40,"held grant");
         InstallIncomeBaseline(2,60,0,null,0,0,0,0,b);
         ApplyIncomeCommit(late,false);ApplyIncomeCommit(late,false);
-        Check(player.Currency==45 && wallet.InMemoryAppliedEarned==65,"grant once");
+        Check(player.Currency==45 && wallet.InMemoryAppliedEarned==65 && s.incomeCoveredDuplicates==1,"grant once");
+        hosting=true;
+        OnIncomeRecoveryCancelled("live-coins","host owns the baseline");
+        Check(Bits(s)==7 && s.incomeInstalledNamespace.id==3,"host cancel does not invalidate");
+        hosting=false;
+        recoveryReadiness.GameplayAllowed=true;
+        var invalid=SyntheticCommit(b,4,70,8,1);
+        try { ApplyIncomeCommit(invalid,false); throw new Exception("missing repair"); }
+        catch(Exception ex){ if(ex.Message!="coin-grant-ledger")throw; }
+        Check(Bits(s)==4 && !recoveryReadiness.GameplayAllowed && player.Currency==45
+            && wallet.InMemoryAppliedEarned==65,"invalid terminal withholds grant");
     }
     public static void Run(){
-        Differential(); new GateCases().Exercise();
+        Differential(); new EtgMultiplayerPlugin().Exercise();
         Console.WriteLine("R2 C#5 PASS checks={0} transitions=56",checks);
     }
 }
 }
 '@
-$currencyOwners = (Methods CurrencyState 'coinIncomeProgress incomeBaselinePersistence incomeBaselineId incomeBranchAuthority') -join [char]10
+$currencyOwners = (Members CurrencyState EtgMultiplayerCurrencyState 'coinIncomeProgress incomeBaselinePersistence incomeBaselineId incomeBranchAuthority') -join [char]10
+$flows=@"
+internal static class CurrencyBaselineFlow { internal interface IPort { $contracts } $flow }
+internal sealed class CoinNamespaceInstallCore { $coinNs }
+internal static class IncomeJournalDurability { $journal }
+internal sealed class CurrencyClaimCoordinator {
+    private void SendIncomeAck(Port p, ulong seq, byte code) {}
+    $claim
+}
+"@
 $source = @(
     ReadPart Income
     foreach ($unit in 'IncomeBaselinePersistenceCore','CoinIncomeProgressCore','PersonalCoinRules','CoinAnnounceRingRules') {
@@ -159,10 +204,10 @@ $source = @(
         $tree.Members[0].ToString()
     }
     $Core
-    $fixture.Replace('/* CURRENCY OWNERS */',$currencyOwners).Replace('/* METHODS */',$methods)
+    $fixture.Replace('__PRODUCTION_FLOWS__',$flows).Replace('/* CURRENCY OWNERS */',$currencyOwners).Replace('/* METHODS */',$methods)
 ) -join [char]10
 Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
-[EtgMultiplayer.GateCases]::Run()
+[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 # Execute the actual journal rebinding path, including the lost-wallet and no-live proofs.
 & pwsh -NoProfile -File (Join-Path $PSScriptRoot '../Session/test_r26_a_session.ps1')
 if ($LASTEXITCODE -ne 0) { throw 'R2 journal rebind regression' }

@@ -7,31 +7,56 @@ $index = New-TestInputIndex -SourceDirectory (Join-Path $root src)
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $names = 'activeCheckpointNativeRestore|availableHostCheckpoint|clientCheckpointNativeRestore|clientHostCheckpoint|clientHostResumeCompletedEpoch|continuingHostCheckpoint|hostCheckpointError|hostCheckpointNativeRestore|hostCheckpointNoticeUntil|hostCheckpointRetry|hostContinuationPending|hostContinuationPrepared|hostSelectingCharacter|pendingHostCheckpoint'.Split('|')
 function Member($id) { Get-TestMember -Index $index -Id $id }
-$core = Member "T:$plugin.HostCheckpointHandoffCore"
-$owner = Member "F:$plugin.checkpointHandoff"
-if ($core.Node.Modifiers.ToString() -cne 'private sealed' -or
-    $owner.Node.Modifiers.ToString() -cne 'private readonly' -or
-    $owner.Node.Declaration.Variables[0].Initializer.Value.ToString() -cne 'new HostCheckpointHandoffCore()') { throw 'Owner' }
-foreach ($name in $names) {
-    $field = Member "F:$plugin.HostCheckpointHandoffCore.$name"
-    $view = Member "P:$plugin.$name"
-    if ($field.Node.Modifiers.ToString() -cne 'private' -or $view.Node.AccessorList.Accessors.Count -ne 1 -or
-        $view.Node.AccessorList.Accessors[0].Keyword.Text -cne 'get' -or
-        $view.Source -cnotmatch 'return checkpointHandoff\.' -or $view.Path -cne $core.Path) { throw "Storage/view $name" }
+function OwnerTypeId($field) {
+    $model = $index.Compilation.GetSemanticModel($field.Node.GetLocation().SourceTree)
+    $type = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetTypeInfo(
+        $model, $field.Node.Declaration.Type, [Threading.CancellationToken]::None).Type
+    if (!$type -or $type.TypeKind -eq 'Error') { throw "Unbound owner: $($field.Id)" }
+    [Microsoft.CodeAnalysis.DocumentationCommentId]::CreateDeclarationId($type.OriginalDefinition)
 }
+$owner = Member "F:$plugin.checkpointHandoff"
+$core = Member (OwnerTypeId $owner)
+$coreType = $core.Id.Substring(2)
+if ($owner.Node.Modifiers.ToString() -cne 'private readonly' -or
+    $core.Node.Modifiers.ToString() -cnotmatch '\bsealed\b' -or
+    $core.Node.Modifiers.ToString() -cmatch '\bpublic\b') { throw 'Owner' }
+
+$bindings = @(
+    foreach ($arg in $owner.Node.Declaration.Variables[0].Initializer.Value.ArgumentList.Arguments) {
+        if ($arg.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]) {
+            (Member "F:$plugin.$($arg.Expression.Identifier.ValueText)").Source
+        }
+    }
+    $owner.Source
+    foreach ($name in $names) {
+        $field = Member "F:$coreType.$name"
+        $view = Member "P:$plugin.$name"
+        $get = $view.Node.AccessorList.Accessors[0]
+        if ($field.Node.Modifiers.ToString() -cne 'private' -or $view.Node.AccessorList.Accessors.Count -ne 1 -or
+            $get.Keyword.Text -cne 'get' -or $get.Body.Statements.Count -ne 1 -or
+            $get.Body.Statements[0].Expression.Expression.ToString() -cne $owner.Name) { throw "Storage/view $name" }
+        $view.Source
+    }
+)
+$exports = @($core.Node.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax] })
+$exportTypes = @('string','uint','bool','float') + @($core.Node.TypeParameterList.Parameters | ForEach-Object { $_.Identifier.ValueText })
 foreach ($m in $core.Node.Members) {
     if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]) {
-        if ($m.Type.ToString() -cnotin 'HostCheckpoint','CheckpointNativeRestore','string','uint','bool','float' -or
+        if ($m.Type.ToString() -cnotin $exportTypes -or
             $m.AccessorList.Accessors.Count -ne 1 -or $m.AccessorList.Accessors[0].Keyword.Text -cne 'get') {throw "Export $m"}
     } elseif ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) {
         if ($m.ReturnType.ToString() -cne 'void' -or $m.ParameterList.ToString() -cmatch '\b(ref|out)\b') {throw "Escape $m"}
-    } elseif ($m.Modifiers.ToString() -cne 'private') {throw "Storage $m"}
+    } elseif ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax]) {
+        if ($m.ParameterList.ToString() -cmatch '\b(ref|out)\b') {throw "Escape $m"}
+    } elseif ($m -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -or
+              $m.Modifiers.ToString() -cnotin 'private','private readonly') {throw "Storage $m"}
 }
-$pattern = ($names -join '|') + '|\\[uU]'
+$watched = $names + @($exports | ForEach-Object { $_.Identifier.ValueText })
+$pattern = ($watched -join '|') + '|\\[uU]'
 function Leaks($tree) {
     if ($tree.ToString() -cnotmatch $pattern) {return}
     foreach ($t in $tree.GetRoot().DescendantTokens()) {
-        if ($t.ValueText -cnotin $names) {continue}
+        if ($t.ValueText -cnotin $watched) {continue}
         if ($tree.FilePath -ceq $core.Path -and $core.Node.Span.Contains($t.Span)) {continue}
         $n = $t.Parent
         if ($n -is [Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax]) { "Field $n"; continue }
@@ -49,9 +74,10 @@ function Leaks($tree) {
 $bad = @(foreach ($tree in $index.Compilation.SyntaxTrees) {Leaks $tree})
 if ($bad.Count) { throw "External writes: $bad" }
 $negative = 'p.hostContinuationPending = true;', 'p.hostCheckpointRetry++;', 'F(ref clientHostCheckpoint);',
-    'F(out p.hostCheckpointError);', 'pendingHostCheckpoint.floor.cloneSlot = 0;', 'hostCheckpointNoticeUntil += 1;'
+    'F(out p.hostCheckpointError);', 'pendingHostCheckpoint.floor.cloneSlot = 0;', 'hostCheckpointNoticeUntil += 1;',
+    'p.checkpointHandoff.PendingHostCheckpoint.floor.cloneSlot = 1;', 'F(ref p.checkpointHandoff.HostCheckpointRetry);'
 foreach ($mutation in $negative) {
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText("class T { void Test() { $mutation } }", $core.Node.SyntaxTree.Options)
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText("class T { void Test() { $mutation } }", $core.Node.GetLocation().SourceTree.Options)
     if (@($tree.GetDiagnostics()).Count -or @(Leaks $tree).Count -ne 1) { throw "Missed $mutation" }
 }
 function Order($s,[string[]]$parts) {
@@ -66,21 +92,34 @@ function Body($name) { (Get-TestMember -Index $index -TypeName $plugin -Kind Met
 Order $core.Source @('void CompleteClientResume(', 'clientHostResumeCompletedEpoch = epoch;', 'clientHostCheckpoint = null;')
 Order $core.Source @('void ResetSlotCheckpoints()', 'availableHostCheckpoint = pendingHostCheckpoint = continuingHostCheckpoint = null;',
     'hostContinuationPending = hostContinuationPrepared = hostSelectingCharacter = false;')
-Order (Body RefreshRecoverySaveSlot) @('ReleaseRecoveryProtection();','checkpointHandoff.ResetSlotCheckpoints();','hostCheckpointBarrier = null;',
+Order (Body RefreshRecoverySaveSlot) @('ReleaseRecoveryProtection();','checkpointHandoff.ResetSlotCheckpoints();','checkpointRelease.ReleaseHostBarrier();',
     'checkpointHandoff.RetireNativeRestores();','checkpointNativeRestores.Clear();','ResetClientHostContinuation();',
     'checkpointHandoff.ClearError();','recoveryError = "";','checkpointHandoff.ResetTimers();','recoverySaveSlot = saveSlot;')
 Order (Body RetireSessionRecovery) @('checkpointHandoff.RetireSession();','checkpointNativeRestores.Clear();','ResetClientHostContinuation();')
 Order (Body ResetClientHostContinuation) @('DiscardClientCheckpoint();','clientHostReceiver = null;', 'clientHostTransfer = Guid.Empty;', 'ForgetClientCompletion();')
-Order (Body PublishClientRecoveryCompletion) @('if (completion.handshake.hostResume)', 'clientHostResumeRequired = false;',
-    'checkpointHandoff.CompleteClientResume(sessionEpoch);', 'clientRecoveryCompletedEpoch = sessionEpoch;')
+Order (Body PublishClientRecoveryCompletion) @('if (completion.handshake.hostResume)', 'coopRecoveryInteraction.ClearHostResumeRequirement();',
+    'checkpointHandoff.CompleteClientResume(sessionEpoch);', 'clientRecoveryProgress.PublishCompletion(sessionEpoch);')
 Order (Body TickHostContinuation) @('HoldHostRestore(restore);','MarkHostPrepared();','finally { checkpointHandoff.LeaveRestore(); }',
     'EnterRestore(completion);','CompleteContinuation();','checkpointNativeRestores.Remove(completion.player);','FinishHostRestore();',
     'finally { checkpointHandoff.LeaveRestore(); }')
 Order (Body PrepareHostContinuationForFloorLoad) @('HoldClientRestore(restore);','finally { checkpointHandoff.LeaveRestore(); }')
-$source = [IO.File]::ReadAllText($core.Path) + [Environment]::NewLine + @'
+function CheckEffect($field, $method, $statement) {
+    $type = (OwnerTypeId (Member "F:$plugin.$field")).Substring(2)
+    Order (Member "M:$type.$method").Source @($statement)
+}
+CheckEffect checkpointRelease ReleaseHostBarrier 'hostCheckpointBarrier = null;'
+CheckEffect coopRecoveryInteraction ClearHostResumeRequirement 'clientHostResumeRequired = false;'
+CheckEffect clientRecoveryProgress 'PublishCompletion(System.UInt32)' 'clientRecoveryCompletedEpoch = sessionEpoch;'
+
+$source = @"
+using System;
+using UnityEngine;
 namespace UnityEngine { static class Time { public static float unscaledTime; } }
 namespace EtgMultiplayer {
+    $($core.Source)
     public partial class EtgMultiplayerPlugin {
+        $($bindings -join [Environment]::NewLine)
+"@ + @'
         sealed class Floor { public int cloneSlot = 4; }
         sealed class HostCheckpoint { public Floor floor = new Floor(); public uint layout; }
         sealed class CheckpointNativeRestore {}
@@ -101,8 +140,10 @@ namespace EtgMultiplayer {
             var h = new CheckpointNativeRestore();
             var r = new CheckpointNativeRestore();
             Check(Empty() && other.Empty() && c != other.checkpointHandoff,"defaults");
-            c.OfferCheckpoint(a); c.StageCheckpoint(b); c.FinishCapture(); c.CaptureLayout();
-            Check(availableHostCheckpoint == a && pendingHostCheckpoint == b && b.layout == 81 && b.floor.cloneSlot == 0,"capture");
+            c.OfferCheckpoint(a); c.StageCheckpoint(b); c.FinishCapture();
+            Check(b.floor.cloneSlot == 0 && a.floor.cloneSlot == 4 && b.layout == 0,"finish capture only");
+            c.CaptureLayout();
+            Check(availableHostCheckpoint == a && pendingHostCheckpoint == b && b.layout == 81 && a.layout == 0 && b.floor.cloneSlot == 0,"capture");
             Time.unscaledTime = 10; c.ReportError("fault"); c.SchedulePublishRetry();
             Check(hostCheckpointError == "fault" && hostCheckpointNoticeUntil == 18 && hostCheckpointRetry == 15,"retry");
             c.PublishPending(); c.ReportPublication();
@@ -149,4 +190,4 @@ namespace EtgMultiplayer {
 '@
 Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/optimize+'
 $count = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-"PASS T3-P2-W3-05 C#5 src=$($index.Sources.Count) private=14 getters=14 externalWrites=0 refOut=0 mutableExports=0 negatives=$($negative.Count) instances=2 checks=$count"
+"PASS T3-P2-W3-05 C#5 src=$($index.Sources.Count) private=$($names.Count) getters=$($exports.Count) externalWrites=0 refOut=0 mutableExports=0 negatives=$($negative.Count) instances=2 checks=$count"

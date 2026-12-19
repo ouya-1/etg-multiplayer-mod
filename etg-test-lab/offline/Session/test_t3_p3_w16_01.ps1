@@ -2,22 +2,64 @@
 # Compile the extracted service, real adapters/state and the real packet producer in memory.
 # Transport sends, logging, link notifications and the cleanup callbacks are fixture endpoints.
 $ErrorActionPreference = 'Stop'
-$src = Join-Path $PSScriptRoot '../../../src/Session'
-function Read-Unit([string]$name) { [IO.File]::ReadAllText((Join-Path $src ("EtgMultiplayer$name.cs"))) }
-function Slice([string]$s, [string]$start, [string]$end) {
-    $a = $s.IndexOf($start,[StringComparison]::Ordinal)
-    if ($a -lt 0) { throw "Missing $start" }
-    $b = $s.IndexOf($end,$a + $start.Length,[StringComparison]::Ordinal)
-    if ($b -lt 0) { throw "Missing $end" }
-    $s.Substring($a,$b - $a)
+$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+. (Join-Path $root 'tools/test_input_index.ps1')
+$index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
+$plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$flow = 'EtgMultiplayer.ParticipantIdentityFlow'
+
+function Member-Source([string]$id) {
+    (Get-TestMember -Index $index -Id $id).Source
 }
-$domain = Read-Unit IdentityAnnouncements
-if ($domain -match '\bpartial\s+class\s+EtgMultiplayerPlugin\b' -or
-    $domain -notmatch '\binternal\s+static\s+class\s+IdentityAnnouncementAdmission\b') { throw 'Wrong admission owner' }
-$producer = Read-Unit Identity
-$bits = Slice $producer '        [StructLayout(LayoutKind.Explicit)]' '        private const byte MsgHello'
-$build = Slice $producer '        private byte[] BuildIdentityPacket(' '        private void TickParticipantHello('
+function Method-Source([string]$owner, [string]$name) {
+    (Get-TestMember -Index $index -TypeName $owner -Kind Method -Name $name).Source
+}
+
+$hostParts = @(
+    foreach ($name in 'sessionAuthority','IdentityAnnouncementSize','identityAdmission','participantId',
+        'originBindings','localIncarnationId','connectionNonce','ProtocolRevision') {
+        Member-Source "F:$plugin.$name"
+    }
+    foreach ($name in 'sessionStarted','hosting','mySlot','sessionEpoch','identityAnnouncementWire',
+        'identityAnnouncements','retiredIdentityBindings','identityAnnouncementSequenceCore','identityRosterCore') {
+        Member-Source "P:$plugin.$name"
+    }
+    foreach ($name in 'ResetIdentityAnnouncements','EnsureIdentityAnnouncementNamespace','IsCompleteIdentityPacket',
+        'RemoteIdentityAdmitted','RetireRemoteIdentity','HandleIdentityAnnouncement','ReadParticipantId','BuildIdentityPacket') {
+        Method-Source $plugin $name
+    }
+    Member-Source "T:$plugin.IdentityAnnouncementAccess"
+)
+$port = (Get-TestMember -Index $index -Id "T:$plugin.ParticipantIdentityPort").Node
+$portMembers = foreach ($name in 'owner','ParticipantIdentityPort','MaxPeers','MaxLobbyCharacterIdentity','IsClient','mySlot',
+    'hosting','participantId','localIncarnationId','wireSessionId','connectionNonce','localOriginBinding','originBindings',
+    'IdentityAnnouncementSize','PacketSize','MsgIdentity','sessionStarted','sessionEpoch','identityAnnouncementSequenceCore',
+    'lastRosterRevision','rosterRevision','EnsureIdentityAnnouncementNamespace','FindPeerBySlot','BuildPacket') {
+    $match = @($port.Members | Where-Object {
+        $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+    })
+    if ($match.Count -ne 1) { throw "Expected one ParticipantIdentityPort member: $name" }
+    $match[0].ToString()
+}
+$hostParts += "internal struct ParticipantIdentityPort { $($portMembers -join [char]10) }"
+$producer = @(
+    Member-Source "T:$flow.IdentityWireBits"
+    Member-Source "F:$flow.ProtocolRevision"
+    foreach ($name in 'ReadParticipantId','DeriveGuid','EnsureLocalIncarnation','LocalOriginBinding','BuildIdentityPacket') {
+        Method-Source $flow $name
+    }
+)
+$domain = [IO.File]::ReadAllText((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.IdentityAnnouncementAdmission').Path)
+$models = @(
+    foreach ($name in 'SessionAuthorityCore','RosterAnnouncementLedgerCore','IdentityRosterCore','OriginBindingTable') {
+        Member-Source "T:EtgMultiplayer.$name"
+    }
+    "public static class WireProtocol { $(Member-Source 'F:EtgMultiplayer.WireProtocol.Revision') }"
+    "public static class EnvelopeCodec { $(Method-Source 'EtgMultiplayer.EnvelopeCodec' 'ReadGuid') }"
+    "internal sealed class ParticipantIdentityFlow { $($producer -join [char]10) }"
+)
 $fixture = @'
+namespace UnityEngine { internal struct Vector3 { internal static Vector3 zero { get { return new Vector3(); } } } }
 namespace EtgMultiplayer {
     public struct PeerHandle : IEquatable<PeerHandle> {
         internal int id;
@@ -29,9 +71,8 @@ namespace EtgMultiplayer {
         internal const int MaxPeers = 3;
         private const int PacketSize = 24;
         private const uint Magic = 0x4D475445;
-        private const byte MsgIdentity = 6, ProtocolRevision = 255, MaxLobbyCharacterIdentity = 254;
+        private const byte MsgIdentity = 6, MaxLobbyCharacterIdentity = 254;
         private const float PeerTimeout = 8f;
-        private struct Vector3 { internal static Vector3 zero { get { return new Vector3(); } } }
         internal sealed class Peer {
             public PeerHandle handle;
             public bool contentVerified, recoveryRequired, transportRecoveryPending, hasIdentity;
@@ -44,7 +85,7 @@ namespace EtgMultiplayer {
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly RosterAnnouncementLedgerCore rosterAnnouncements = new RosterAnnouncementLedgerCore();
-        private Guid wireSessionId, participantId;
+        private Guid wireSessionId;
         private bool IsClient;
         private PeerHandle manualPeer;
         private uint localOriginBinding = 80, lastRosterEpoch, lastRosterRevision = 23;
@@ -68,14 +109,11 @@ namespace EtgMultiplayer {
         private void ResetLobbyReadiness() { readyResets++; }
         private void LogBoth(string text) { if (onLog != null) onLog(); }
         private void SendTo(byte[] data, PeerHandle target) { sends++; lastTarget = target.id; sent = data; }
-        private uint LocalOriginBinding() { return localOriginBinding; }
         private Peer FindPeerBySlot(int slot) { foreach (Peer p in peers.Values) if (p.assignedSlot == slot) return p; return null; }
-        private static Guid ReadParticipantId(byte[] data,int offset) { byte[] b = new byte[16]; Array.Copy(data,offset,b,0,16); return new Guid(b); }
-        private byte[] BuildPacket(byte type, byte slot, Vector3 v, byte character) {
+        private static byte[] BuildPacket(byte type, byte slot, Vector3 v, byte character) {
             byte[] b = new byte[PacketSize]; BitConverter.GetBytes(Magic).CopyTo(b,0); b[4]=type; b[5]=slot; b[6]=character; return b;
         }
-        __BITS__
-        __BUILD__
+        __HOST_PARTS__
         private Peer Connect(int handle, int slot, Guid id, uint binding) {
             var p = new Peer { handle=new PeerHandle {id=handle}, assignedSlot=slot, participantId=id,
                 incarnationId=Guid.NewGuid(), originBinding=binding, contentVerified=true, lastRx=4 };
@@ -105,6 +143,8 @@ namespace EtgMultiplayer {
             Peer hp=h.remotePlayers[2]; var hc=h.identityAnnouncements[2];
             Check(h.RemoteIdentityAdmitted(2,35,hp) && hc.source==source && hc.player==hp && hc.slot==2 && h.identityAnnouncements[1]==null,"connection slot and actual peer references");
             Check(h.sends==1 && h.lastTarget==eligible.handle.id && h.sent[5]==2 && BitConverter.ToUInt32(h.sent,48)==1 && h.retireAnswers==1,"host relay and target filtering");
+            Check(h.sent.Length==56 && h.sent[7]==255 && IsCompleteIdentityPacket(h.sent)
+                && ReadParticipantId(h.sent,28)==wire && BitConverter.ToUInt32(h.sent,24)==35,"real relay layout and wire");
             Check(source.lastRx==0 && h.connectionState.rx==1 && h.connectionState.connected==1,"accepted connection");
             h.HandleIdentityAnnouncement(packet,source.handle); Check(h.identityAnnouncements[2]==hc && h.sends==1,"duplicate");
             source.transportRecoveryPending=true; Check(!h.RemoteIdentityAdmitted(2,35,hp),"recovering source"); source.transportRecoveryPending=false;
@@ -149,9 +189,9 @@ namespace EtgMultiplayer {
     }
 }
 '@
-$units = @('using System.Runtime.InteropServices;', $domain)
-foreach ($name in 'SessionAuthorityCore','SessionAuthorityAccess','RosterAnnouncementLedgerCore','IdentityRosterCore') { $units += Read-Unit $name }
-$units += $fixture.Replace('__BITS__',$bits).Replace('__BUILD__',$build)
+$units = @('using System.Runtime.InteropServices; using System.Text; using UnityEngine;', $domain,
+    "namespace EtgMultiplayer { $($models -join [char]10) }",
+    $fixture.Replace('__HOST_PARTS__',($hostParts -join [char]10)))
 Add-Type -TypeDefinition ($units -join [Environment]::NewLine) -CompilerOptions '/langversion:5','/checked+','/warn:0'
 $n = [EtgMultiplayer.EtgMultiplayerPlugin]::Verify()
 "PASS T3-P3-W16-01 $n C#5 checks; production admission, adapters, packet builder and state (no transport or game)"

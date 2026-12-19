@@ -30,7 +30,8 @@ public sealed class W1801Audit : CSharpSyntaxWalker
     readonly HashSet<string> fields = new HashSet<string>();
     readonly Dictionary<string,string> facades = new Dictionary<string,string>();
     readonly Dictionary<string,InvocationExpressionSyntax> sites = new Dictionary<string,InvocationExpressionSyntax>();
-    string core, peer, reference;
+    readonly Dictionary<string,InvocationExpressionSyntax> routes = new Dictionary<string,InvocationExpressionSyntax>();
+    string core, peer, reference, wireMessage;
     bool ownerFile;
     public int Count { get { return sites.Count; } }
     static void Need(bool ok, string what) { if (!ok) throw new InvalidOperationException(what); }
@@ -72,6 +73,7 @@ public sealed class W1801Audit : CSharpSyntaxWalker
             if (Names.Contains(key))
                 Need(ownerFile && TypeOf(n).Identifier.ValueText == Owner && fields.Add(key)
                     && n.Modifiers.Any(SyntaxKind.PrivateKeyword) && !n.Modifiers.Any(SyntaxKind.StaticKeyword), "external/non-private field " + key);
+            if (key == "Message" && TypeOf(n).Identifier.ValueText == "StateFrameCoalesceWire") wireMessage = n.ToString();
             if (key == "sessionAdmission") {
                 Need(reference == null && TypeOf(n).Identifier.ValueText == "EtgMultiplayerPlugin"
                     && Flat(n) == "privatereadonlySessionAdmissionTransitionsCoresessionAdmission=newSessionAdmissionTransitionsCore();", "state not private, readonly and per-instance");
@@ -131,10 +133,12 @@ public sealed class W1801Audit : CSharpSyntaxWalker
     public override void VisitInvocationExpression(InvocationExpressionSyntax n)
     {
         var a = n.Expression as MemberAccessExpressionSyntax;
-        if (a != null && a.Expression.ToString() == "sessionAdmission") {
+        if (a != null && (Flat(a.Expression) == "sessionAdmission" || Flat(a.Expression) == "owner.sessionAdmission")) {
             var m = n.Ancestors().OfType<MethodDeclarationSyntax>().First();
             sites.Add(m.Identifier.ValueText + "/" + a.Name.Identifier.ValueText, n);
         }
+        if (a != null && Flat(a.Expression) == "port" && (a.Name.Identifier.ValueText == "RejectBatch" || a.Name.Identifier.ValueText == "ReopenMenuAfterLeave"))
+            routes.Add(Method(n).Identifier.ValueText + "/" + a.Name.Identifier.ValueText, n);
         base.VisitInvocationExpression(n);
     }
     InvocationExpressionSyntax At(string m, string c) { return sites[m + "/" + c]; }
@@ -148,9 +152,31 @@ public sealed class W1801Audit : CSharpSyntaxWalker
     }
     static void Adj(StatementSyntax n, int d, string expected)
     { Need(Flat(Neighbour(n,d)) == expected, "changed order around " + Flat(n) + ": expected " + expected); }
+    static string PortProjection(InvocationExpressionSyntax command, string expectedPort)
+    {
+        var method = Method(command);
+        var port = (StructDeclarationSyntax)TypeOf(method);
+        Need(port.Identifier.ValueText == expectedPort && TypeOf(port).Identifier.ValueText == "EtgMultiplayerPlugin", "wrong receiver for " + method.Identifier);
+        var field = port.Members.OfType<FieldDeclarationSyntax>().Single(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText == "owner"));
+        var ctor = port.Members.OfType<ConstructorDeclarationSyntax>().Single();
+        return ("struct " + expectedPort + " {" + field + "\n" + ctor + "\n" + method + "}").Replace("EtgMultiplayerPlugin","W1801Fixture");
+    }
     public string Project()
     {
         Need(core != null && peer != null && reference != null && fields.Count == 5 && facades.Count == 5 && Count == 25, "incomplete owner/caller inventory");
+        Need(routes.Count == 2 && wireMessage != null, "missing port caller or coalesced opcode");
+        var rejectCommand = At("RejectBatch","RecordEnvelopeReject");
+        var reopenCommand = At("ReopenMenuAfterLeave","RequestMenuReopenAfterLeave");
+        var rejectCall = routes["HandleStateCoalescedBatch/RejectBatch"];
+        var reopenCall = routes["AcceptLobbyRemoval/ReopenMenuAfterLeave"];
+        var rejectPort = PortProjection(rejectCommand, "ProtocolIngressPort");
+        var reopenPort = PortProjection(reopenCommand, "SteamDirectoryHost");
+        Need(Flat(Method(rejectCommand).Body) == "{owner.sessionAdmission.RecordEnvelopeReject();owner.ProfileInvalidPacket(global::EtgMultiplayer.StateFrameCoalesceWire.Message);}", "batch reject must count before profiling on its owner");
+        Need(Flat(Method(reopenCommand).Body) == "{owner.sessionAdmission.RequestMenuReopenAfterLeave();}", "menu request must reach its owner exactly once");
+        Need(TypeOf(rejectCall).Identifier.ValueText == "ProtocolIngressRoutes" && Method(rejectCall).ParameterList.Parameters.Any(p => Flat(p) == "Portport")
+            && rejectCall.Ancestors().OfType<NamespaceDeclarationSyntax>().First().Usings.Any(u => Flat(u) == "usingPort=EtgMultiplayerPlugin.ProtocolIngressPort;"), "batch reject on wrong port");
+        Need(TypeOf(reopenCall).Identifier.ValueText == "SteamDirectoryCoordinator" && TypeOf(reopenCall).Members.OfType<FieldDeclarationSyntax>().Any(f => Flat(f) == "privatereadonlyEtgMultiplayerPlugin.SteamDirectoryHostport;"), "menu reopen on wrong port");
+        var removalGuard = Guard(reopenCall,"GameManager.HasInstance");
         var set = Method(At("SetManualPeer","BeginAdmissionAttempt"));
         var clear = Method(At("ClearManualPeer","EndAdmissionAttempt"));
         Need(Flat(clear.Body.Statements.First()) == "sessionAdmission.EndAdmissionAttempt();", "attempt must clear before handle");
@@ -182,20 +208,20 @@ public sealed class W1801Audit : CSharpSyntaxWalker
         Adj(ef,1,"ConsumeDeferredFloorRequests(followedGeneration,\"follow-invoke\");");
 
         var guards = new[] { "inner[4]!=MsgPlayerState",
-            "!StateFrameCoalesceWire.TryUnpackSlices(data,0,data.Length,coalescedUnpackScratch,outcount)",
+            "!StateFrameCoalesceWire.TryUnpackSlices(data,0,data.Length,UnpackScratch,outcount)",
             "!TryPrepareWorldEnvelope(packet,0,packet.Length,coalescedUnpackScratch,outenvelope,outownedInner,outbatchCount)" };
         var rejects = new[] { "ApplyEnvelopedRemotePose", "HandleStateCoalescedBatch", "HandleWorldEnvelope" };
         for (int i=0;i<rejects.Length;i++) {
-            var s=Stmt(At(rejects[i],"RecordEnvelopeReject")); var g=Guard(s,guards[i]);
+            var s=Stmt(i==1 ? rejectCall : At(rejects[i],"RecordEnvelopeReject")); var g=Guard(s,guards[i]);
             var b=(BlockSyntax)g.Statement;
-            Need(s.Parent == b && b.Statements.Count == 3 && b.Statements.Last() is ReturnStatementSyntax, "reject not in original branch " + rejects[i]);
+            Need(s.Parent == b && b.Statements.Count == (i==1 ? 2 : 3) && b.Statements.Last() is ReturnStatementSyntax, "reject not in original branch " + rejects[i]);
             if (i==0) { Adj(s,-1,"poseDropEnvelope++;"); Adj(s,1,"return;"); }
-            else Adj(s,1,i==1 ? "ProfileInvalidPacket(StateFrameCoalesceWire.Message);" : "ProfileInvalidPacket(MsgWorldEnvelope);");
+            else Adj(s,1,i==1 ? "return;" : "ProfileInvalidPacket(MsgWorldEnvelope);");
         }
         string[] requesters = { "AcceptLobbyRemoval","HandleClientReject","TickRemoteLeave","LeaveMultiplayerToMainMenuInternal",
             "TickSteamSocketsFlow","OnSteamLobbyChatUpdate","LeaveSteamLobby","TickSteamBridge" };
         foreach (string m in requesters) {
-            var s = Stmt(At(m,"RequestMenuReopenAfterLeave"));
+            var s = Stmt(m=="AcceptLobbyRemoval" ? reopenCall : At(m,"RequestMenuReopenAfterLeave"));
             if (m == "LeaveMultiplayerToMainMenuInternal") {
                 var g = (IfStatementSyntax)Neighbour(s,-1);
                 Need(Flat(g.Condition) == "!FlushRecoveryWrites(true,true)" && g.Statement.DescendantNodesAndSelf().OfType<ReturnStatementSyntax>().Any(), "leave request before successful recovery flush");
@@ -206,15 +232,17 @@ public sealed class W1801Audit : CSharpSyntaxWalker
 
         // Run real owner, getters, peer methods, slot guards, native-menu tick and both real finally blocks.
         // For explicit/native loading, dispatch and unrelated teardown work, substitute local callbacks.
-        return core + "\n" + peer + "\npublic partial class W1801Fixture {\n" + reference + "\n" + string.Join("\n",facades.Values)
+        return "static class StateFrameCoalesceWire {" + wireMessage + "}\n" + core + "\n" + peer + "\npublic partial class W1801Fixture {\n" + reference + "\n" + string.Join("\n",facades.Values)
             + "\n" + set + "\n" + clear + "\n" + Method(complete)
             + "\nvoid Assign(bool sessionChanged,bool pendingRuleEditMenu,byte[] data) {" + change + "\n" + latch + "}"
             + "\nvoid Disconnect(bool client) { if(client) " + disc + " }\nvoid ResetReconnect() {" + reconnect + "}"
             + "\nvoid Join() {" + join + "} void FoyerReset() {" + lobby + "} void EditRules() {" + rules + "}"
             + "\nvoid Legacy(GameProbe gm) {" + legacy + "\n" + lt + "}"
             + "\nvoid Explicit(Action native, int followedGeneration) {" + explicitLoad + "\ntry {native();} catch(Exception e) {LogCritical(e.Message);} " + et.Finally + "}"
-            + "\nvoid RejectAt(int i) { switch(i) {"
-            + string.Join("\n", rejects.Select((m,i) => "case " + i + ":" + Stmt(At(m,"RecordEnvelopeReject")) + "break;")) + "} }"
+            + "\n" + rejectPort + "\n" + reopenPort
+            + "\nvoid OnRemoval() { var port = new SteamDirectoryHost(this); " + removalGuard + " }"
+            + "\nvoid RejectAt(int i) { var port = new ProtocolIngressPort(this); switch(i) {"
+            + string.Join("\n", rejects.Select((m,i) => "case " + i + ":" + Stmt(i==1 ? rejectCall : At(m,"RecordEnvelopeReject")) + "break;")) + "} }"
             + "\nvoid Leave() {" + Stmt(At("TickRemoteLeave","RequestMenuReopenAfterLeave")) + "} }\n";
     }
 }
@@ -316,11 +344,14 @@ public partial class W1801Fixture
         try { Explicit(delegate {}, 6); } catch (InvalidOperationException e) { observed = e.Message == "settlement"; }
         Check(observed && !followingHostLoad && closedAtSettlement && settled == 3,"settlement failure left follow open");
     }
+    int profiles;
+    void ProfileInvalidPacket(byte opcode) { Check(opcode == StateFrameCoalesceWire.Message && envelopeRejects == 2, "batch profile order/opcode"); profiles++; }
     void TestRejects()
     {
         RejectAt(-1); Check(envelopeRejects == 0L,"not a reject site");
         for (int i=0;i<3;i++) { RejectAt(i); Check(envelopeRejects == i+1,"reject counted other than once at site " + i); }
         ClearManualPeer(); Disconnect(true); ResetReconnect(); Join(); FoyerReset(); EditRules(); Assign(true,false,Grant(0));
+        Check(profiles == 1,"only the projected batch port should profile here");
         Check(envelopeRejects == 3L,"session/reconnect/lobby resets changed lifetime counter");
     }
 
@@ -333,7 +364,12 @@ public partial class W1801Fixture
     sealed class dfGUIManager { internal bool enabled; internal Camera RenderCamera; }
     sealed class Camera { internal bool enabled; }
     sealed class Tail { internal float reopenNetworkMenuAt = -1f; }
-    sealed class GameManager { internal static GameManager Instance; internal bool IsLoadingLevel; }
+    sealed class GameManager {
+        internal static GameManager Instance; internal static bool HasInstance { get { return Instance != null; } }
+        internal bool IsLoadingLevel, IsPaused; internal int loads;
+        internal void ForceUnpause() { IsPaused=false; }
+        internal void LoadMainMenu() { loads++; }
+    }
     static class Foyer { internal static bool DoMainMenu; }
     static class Time { internal static float unscaledTime; }
     static class UnityEngine { internal static class Object { internal static T FindObjectOfType<T>() where T:class { return title as T; } } }
@@ -352,6 +388,10 @@ public partial class W1801Fixture
     void TestMenu()
     {
         TickReopenNetworkMenu(); Check(opens==0 && !reopenNetworkMenuAfterLeave,"no leave request");
+        OnRemoval(); Check(!reopenNetworkMenuAfterLeave,"removal without game manager requested reopen");
+        GameManager.Instance = new GameManager {IsPaused=true}; OnRemoval();
+        Check(GameManager.Instance.loads==1 && !GameManager.Instance.IsPaused && reopenNetworkMenuAfterLeave,"lobby removal did not load and request reopen");
+        GameManager.Instance=null;
         Leave(); WaitTitle("not title"); Foyer.DoMainMenu = true; WaitTitle("no menu");
         title = new MainMenuFoyerController(); WaitTitle("no manager");
         GameManager.Instance = new GameManager { IsLoadingLevel = true }; WaitTitle("loading");

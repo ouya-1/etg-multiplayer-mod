@@ -7,23 +7,41 @@ function Replica-Source([string]$Name) {
     if ($hits.Count -ne 1) { throw "Expected one replica source '$Name'; found $($hits.Count)" }
     $hits[0].FullName
 }
-$playback = [IO.File]::ReadAllText((Replica-Source 'ModReplicaPlayback'))
-$methods=[regex]::Matches($playback,'(?ms)^        private void ApplyEnemyBodyFrame\(.*?^        }')
-$limits=[regex]::Matches($playback,'private const (?:int|float) ReplicaFrame\w+ = [^;]+;').Value -join "`n"
+$playbackFile = Replica-Source 'ModReplicaPlayback'
+$playback = [IO.File]::ReadAllText($playbackFile)
+$index = New-TestInputIndex -SourceFiles @($playbackFile)
+$syntax = @($index.Compilation.SyntaxTrees)[0].GetRoot()
+$flow = @($syntax.DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ReplicaPlaybackFlow'
+})
+if ($flow.Count -ne 1) { throw 'Missing or ambiguous replica playback flow' }
+$methods = @($flow[0].Members | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ApplyEnemyBodyFrame'
+})
+$fixtureFields = 'ReplicaFrameDriftMax','ReplicaFrameNudgeSeconds','replicaAnimatorLookups','replicaAnimatorEnabled','replicaFrameNudges'
+$fields = @($flow[0].Members | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+    @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -cin $fixtureFields }).Count
+})
+$actualFields = ($fields.Declaration.Variables.Identifier.ValueText | Sort-Object -CaseSensitive) -join ' '
+$expectedFields = ($fixtureFields | Sort-Object -CaseSensitive) -join ' '
+if ($actualFields -cne $expectedFields) { throw 'Missing or ambiguous body-frame constants or counters' }
+$limits = ($fields | ForEach-Object ToString) -join [Environment]::NewLine
 $state=[regex]::Matches($playback,'(?ms)^        private sealed class ReplicaTimingState\b.*?^        }')
 $ref=[regex]::Matches($playback,'(?m)^        private readonly ReplicaTimingState replicaTimingState = new ReplicaTimingState\(\);')
 if ($state.Count -ne 1 -or $ref.Count -ne 1) { throw 'Replica timing holder missing or ambiguous' }
 # Other timing counters are intentionally not written by this body-frame slice.
 $limits += [Environment]::NewLine + '#pragma warning disable 0649' + [Environment]::NewLine +
     $state[0].Value + [Environment]::NewLine + '#pragma warning restore 0649' + [Environment]::NewLine + $ref[0].Value
-if ($methods.Count -ne 1 -or !$limits) { throw 'Missing or ambiguous production method or thresholds' }
-$method = $methods[0].Value
+if ($methods.Count -ne 1 -or $methods[0].Modifiers.ValueText -cnotcontains 'internal') { throw 'Missing or ambiguous production body-frame flow method' }
+$method = $methods[0].ToString()
 $code=@'
 using System;
 using System.Collections.Generic;
 using UnityEngine;
 using W = tk2dSpriteAnimationClip.WrapMode;
 using EtgMultiplayer;
+using EtgMultiplayerPlugin = global::Probe;
 namespace UnityEngine {
  public class GameObject : Obj {}
  public static class Mathf {
@@ -130,18 +148,20 @@ public class EnemyState {
  public string guid;
 }
 class Probe {
- int meduziRootCalls;
- bool ApplyMeduziRootFrame(int id,EnemyState s,tk2dSpriteAnimator a,tk2dSpriteAnimationClip c){meduziRootCalls++;return true;}
- void LogBoth(string s){}
- long replicaAnimatorLookups,replicaAnimatorEnabled,replicaFrameNudges;
- HashSet<int> enemyBodyDiagReported=new HashSet<int>();
- __LIMITS__
- __METHOD__
- EnemyState s;
+  int meduziRootCalls;
+  internal bool ReplicaApplyMeduzi(int id,EnemyState s,tk2dSpriteAnimator a,tk2dSpriteAnimationClip c){meduziRootCalls++;return true;}
+  internal void ReplicaLog(string s){}
+  internal readonly HashSet<int> ReplicaEnemyBodyDiagReported=new HashSet<int>();
+  sealed class ReplicaPlaybackFlow {
+   __LIMITS__
+   __METHOD__
+  }
+  readonly ReplicaPlaybackFlow playback=new ReplicaPlaybackFlow();
+  EnemyState s;
  tk2dSpriteAnimator a;
  tk2dSpriteAnimationClip c;
  static void Check(bool b,string why){if(!b)throw new Exception(why);}
- void Tick(int n=1){while(n-->0)ApplyEnemyBodyFrame(1,s,s.actor.sprite);}
+ void Tick(int n=1){while(n-->0)playback.ApplyEnemyBodyFrame(this,1,s,s.actor.sprite);}
  void Init(W w=W.Loop,int n=14){
     s=new EnemyState();s.replica=s;s.actor.healthHaver=s.actor;
     a=s.animator;a.aiActor=s.actor;a.Library=a;
