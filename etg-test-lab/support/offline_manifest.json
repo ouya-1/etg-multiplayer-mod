@@ -5908,6 +5908,24 @@
         "scratch"
       ],
       "review": "Checks boss gate seal top-level tick loop AST and five mutation controls with owned default temp cleanup."
+    },
+    {
+      "path": "offline/Session/test_r9_session_maintenance.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks session maintenance expiry, lobby seat hold vs drop, announcement throttle, and zero-allocation warm paths for healthy and empty peer sets."
+    },
+    {
+      "path": "offline/Gameplay/test_round2_offline_contract.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks room-entry seal and magnificence reset offline projections extracted from Round2 (does not execute Round2Audit.Main)."
     }
   ]
 }
