@@ -71,6 +71,7 @@ $cores = @(
 $code = @"
 using System;
 using System.Collections.Generic;
+using EtgMultiplayerPlugin = CleanupCloseoutProbe;
 public sealed class CleanupCloseoutProbe {
     List<string> trace = new List<string>();
     string fault, diagnostic;

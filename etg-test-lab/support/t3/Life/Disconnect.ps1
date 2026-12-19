@@ -16,6 +16,7 @@ $shared = 'ClearTransientRevivals','ClearClientLinkEffects','ClearClientLinkPres
 $methods = @('RunCleanupStepIsolated') + $shared | ForEach-Object { Method $life $_ }
 $methods += Method $session ClearClientDisconnectExtras
 $discard = Method $session DiscardConnectionWork
+$methods += Method $session RunSlotCleanupIsolated
 $methods += Method $session ClearRetiredSlotVisuals
 $methods += @($floor, $discard, $reset, $drop)
 $slots = 'ClearCompanionPetSlot ClearPlayerBurnBurstSlot ClearPlayerCosmicSlot ClearCompatPersistentVisualSlot ClearPlayerBattleStandardSlot ClearPlayerRageFaceSlot ClearPlayerJetpackSlot ClearGunLightSlot ClearTalkingGunSlot ClearBlackHolePresentationSlot ClearInstantSingleVisualSlot ClearCompatProjectileImpactVfxSlot ClearCompatAttachedVfxSlot ClearCompatWorldPointVfxSlot'

@@ -22,7 +22,7 @@ $fields = @(
     'lobbyHolds lobbyHoldMask lobbyHoldSeconds lobbyMembership lobbyReadiness lobbyNames lobbyReturning lobbyRemovedIdentities lobbyRemovedSteamIds'
 ) -split ' '
 $methods = @(
-    'RunCleanupStepIsolated ClearTransientRevivals ClearClientLinkEffects ClearClientLinkPresentation ClearRetiredSlotVisuals PrepareCoopFloorLoad ResetCoopSession ClearBossRevival ResetBossMetaRewardDedup SetLifePhase LifeIsDown GetCoopLife'
+    'RunCleanupStepIsolated RunSlotCleanupIsolated ClearTransientRevivals ClearClientLinkEffects ClearClientLinkPresentation ClearRetiredSlotVisuals PrepareCoopFloorLoad ResetCoopSession ClearBossRevival ResetBossMetaRewardDedup SetLifePhase LifeIsDown GetCoopLife'
     'SetLocalDowned SetLocalLifePhase SetLocalRecoveryStart SetLocalAliveAndClearRecoveryStart CancelRescueChannel PublishRescueCancellation'
     'TickPeerMaintenance EffectivePeerTimeout RemovePeerAndRetire DiscardConnectionWork DiscardHostHitQueue RemoveRemotePlayer'
     'DropConnection CloseHostPeer HandlePeerLeaveRequest ReleaseDepartedSeat ParticipantSlotReserved ParticipantForSlot'
@@ -56,8 +56,9 @@ $seams = @(
     foreach ($name in ('ClearCompanionPetSlot ClearPlayerBurnBurstSlot ClearPlayerCosmicSlot ClearCompatPersistentVisualSlot ' +
         'ClearPlayerBattleStandardSlot ClearPlayerRageFaceSlot ClearPlayerJetpackSlot ClearGunLightSlot ClearTalkingGunSlot ' +
         'ClearBlackHolePresentationSlot ClearInstantSingleVisualSlot ClearCompatProjectileImpactVfxSlot ClearCompatAttachedVfxSlot ' +
-        'ClearCompatWorldPointVfxSlot CleanupSlotFromAllMineCarts ClearPlayerCigaretteSlot ClearPlayerDownwellAfterImageSlot ' +
-        'ClearSlotVitalsEquipment RemoveBelloParticipant RemoveDoctorParticipant ReleaseGhostCorpse ReleaseMinimapMarker InvalidatePingSlot ' +
+        'ClearCompatWorldPointVfxSlot CleanupSlotFromAllMineCarts ClearPlayerCigaretteSlot ClearPlayerDownwellAfterImageSlot'
+    ).Split(' ')) { "void $name(int slot) { if (slotStep != null) slotStep(`"$name`", slot); }" }
+    foreach ($name in ('ClearSlotVitalsEquipment RemoveBelloParticipant RemoveDoctorParticipant ReleaseGhostCorpse ReleaseMinimapMarker InvalidatePingSlot ' +
         'RemoveRemoteTarget ReleasePresentation DestroyShadowPeer RetirePlayerCheeseGhost RetirePlayerCardboardGhost ReleaseGhostMinimapForSlot'
     ).Split(' ')) { "void $name(int slot) {}" }
 ) -join [Environment]::NewLine
@@ -222,10 +223,12 @@ public sealed class EtgMultiplayerPlugin
     void CaptureDrillParticipantPosition(Peer p) {}
     void ForgetDeathAckForSlot(int slot) {}
     void DumpLinkLedger(Peer p, string reason) {}
+    Action<string, int> slotStep;
     string cleanupFailure;
     void LogBoth(string text) {
         if (text.StartsWith("Cleanup failed phase=", StringComparison.Ordinal)) {
             cleanupFailure = text;
+            if (slotStep != null) throw new InvalidOperationException("slot logger failed");
             Console.WriteLine(text);
         }
     }
@@ -503,6 +506,31 @@ public sealed class EtgMultiplayerPlugin
         Check(c.mySlot == 0 && c.steamTimeouts == 1 && !c.rosterAnnouncements.HasReceivedRoster && c.localMidRunGhostWaiting
             && c.coopSignals.Count == 0 && c.remotePlayers.Count == 0 && c.peerSeatsReleased == 0, "client reconnect");
     }
+    static void EmptySlotFailure() {
+        var expected = ("ClearPlayerCigaretteSlot ClearPlayerDownwellAfterImageSlot ClearPlayerBurnBurstSlot ClearPlayerCosmicSlot " +
+            "ClearCompatPersistentVisualSlot ClearPlayerBattleStandardSlot ClearPlayerRageFaceSlot ClearPlayerJetpackSlot " +
+            "ClearGunLightSlot ClearTalkingGunSlot ClearBlackHolePresentationSlot ClearInstantSingleVisualSlot " +
+            "ClearCompatProjectileImpactVfxSlot ClearCompatAttachedVfxSlot ClearCompatWorldPointVfxSlot").Split(' ');
+        foreach (bool client in new[] { false, true }) {
+            var instance = new Stage556 { IsClient = client };
+            int target = client ? 3 : 2;
+            var order = new List<string>(expected);
+            if (!client) order.Add("CleanupSlotFromAllMineCarts");
+            order.Add("ClearCompanionPetSlot");
+            foreach (string failure in order) {
+                var trace = new List<string>();
+                var fault = new InvalidOperationException(failure);
+                instance.slotStep = (domain, seat) => {
+                    trace.Add(seat == target ? domain : "wrong slot");
+                    if (domain == failure) throw fault;
+                };
+                instance.RemoveRemotePlayer(target);
+                Check(string.Join(" ", trace) == string.Join(" ", order), "empty-slot order after " + failure);
+                Check(fault.StackTrace != null && instance.cleanupFailure == "Cleanup failed phase=remote-player domain=" + failure + ": " + fault,
+                    "isolated empty-slot failure " + failure);
+            }
+        }
+    }
     static void HotPaths() {
         var h = new Stage556(); var a = h.Seat(1);
         h.rescueChannels[0] = new RescueChannel { target=2 }; h.rescueChannels[1] = new RescueChannel { target=3 };
@@ -522,6 +550,7 @@ public sealed class EtgMultiplayerPlugin
     public static void Run() {
         Group("floor", Floor); Group("session", Session); Group("timeout", Timeout); Group("leave", Leave);
         Group("session StopCoroutine/Dispose", SessionFailure);
+        Group("empty-slot isolation", EmptySlotFailure);
         Group("lobby", Lobby); Group("client", Client); Group("hot", HotPaths);
         Console.WriteLine("STAGE5_5_6 checks=" + checks + " failures=" + failures + "; C#5 in-memory; native=false");
         if (failures != 0) throw new Exception("Cleanup and leave contract failures: " + failures);

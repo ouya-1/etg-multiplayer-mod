@@ -55,7 +55,7 @@ $specifications = [ordered]@{
     'EtgMultiplayerChallengeRoomTransport.cs' = @('receiveFlow','DropDeferredPacketsFrom')
     'EtgMultiplayerModEnemyLifecycle.cs' = @('ClearDeathDescriptorResends')
     'EtgMultiplayerMod.cs' = @('MsgLeaveSession', 'NativeLeaveSendCount', 'PacketSize', 'BuildPacket', 'WritePacketHeader','MaxPeers','lobbyPanelInput')
-    'EtgMultiplayerSession.cs' = @('ClearRetiredSlotVisuals','DiscardConnectionWork', 'ReleaseDrillRoomsOnDisconnect','sessionAdmission','rosterAnnouncements')
+    'EtgMultiplayerSession.cs' = @('RunSlotCleanupIsolated','ClearRetiredSlotVisuals','DiscardConnectionWork', 'ReleaseDrillRoomsOnDisconnect','sessionAdmission','rosterAnnouncements')
     'EtgMultiplayerLifecycle.cs' = @('RunCleanupStepIsolated','ClearTransientRevivals','ClearClientLinkEffects','ClearClientLinkPresentation')
     'EtgMultiplayerBlanks.cs' = @('MsgBlankUsed', 'BlankDatagramSize', 'BlankCapabilityRevisionOffset',
         'BlankCapabilityCountOffset', 'BlankCapabilityIdsOffset', 'BlankFlagSilent', 'BlankFlagBreaksWalls',
