@@ -926,16 +926,16 @@ try {
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
     if ($result.compileExit -ne 0) {
+        $diagnostics = @($compile | Where-Object { "$_" -match 'error CS' })
         if ($CompileOnly) {
-            $diagnostics = @($compile | Where-Object { "$_" -match 'error CS' })
             Write-Output ("SAVE_SLOT COMPILE_ONLY compilerExit={0} errors={1} fixtureExecuted=false Harmony=false" -f $result.compileExit,$diagnostics.Count)
             $diagnostics | Select-Object -First 25 | Write-Output
         }
-        throw "Fixture compilation failed (compiler exit $($result.compileExit)); see compile.log."
+        throw "Fixture compilation failed (compiler exit $($result.compileExit), errors=$($diagnostics.Count)): $($diagnostics[0]); see compile.log."
     }
     if ($CompileOnly) {
         $result.status = 'PASS_COMPILE_ONLY'
-        Write-Output 'SAVE_SLOT COMPILE_ONLY compilerExit=0 fixtureExecuted=false Harmony=false'
+        Write-Output 'PASS SAVE_SLOT COMPILE_ONLY compilerExit=0 fixtureExecuted=false Harmony=false'
         return
     }
     $result.harmonyExecution = $true
@@ -977,7 +977,7 @@ try {
         throw 'Fixture failed; see test.log.'
     }
     $result.status = 'PASS_OFFLINE_NOT_NATIVE'
-    Write-Output ("SAVE_SLOT checks={0} failures={1} out={2}" -f $result.checks,$result.failures.Count,$Out)
+    Write-Output ("PASS SAVE_SLOT checks={0} failures={1} out={2}" -f $result.checks,$result.failures.Count,$Out)
 }
 catch {
     $result.failure = $_.Exception.Message

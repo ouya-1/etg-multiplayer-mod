@@ -1,6 +1,10 @@
 # 架构 V2 接手断点（2026-12-19，#3158）
 
-## 15:08 开发分支 #3158，2/4，禁止合入或关闭
+## 15:14 开发分支 #3158，2/4，禁止合入或关闭
+
+- 本次以 `870df26a1` 为基础，选测补 Gameplay→Networking，明确未执行不算通过。独立存档槽分帧 9、释放 6 通过（`c103/framing.log`），清单 675。视觉脚本已归安装门禁，改用 `probes` 本源，删除无独立消费者的同名副本，`c103/visual01.log` 33 过、18 变异拒绝。DLL 共 17 项，拆出 metadata 但保留原完整夹具；错误 GameRoot 负控全 BLOCKED、退出 2（`c103/no-game.json`），实际组合待冻结复验。剩余名称过滤：链枪原生和会调用原生包装器的选项、外部代理/首领快照、Live20260929 纯夹具。104a 已返回待审，103a/b 客户端尚在，未重派。
+
+- 账本和回执已同步 `870df26a1`。批次 104 见 `C:\workbase\etg-refactor-plan-v10\v2-3158\codex104\{tasks.json,results\*.status.json,results\*.md}`。独立 `etg-wt-testgov-104a` 仅 Gameplay 的 W4-12/W5-09，104b 仅 Gameplay W2-03/F6；104c/d 在旧验证树只读核实未登记项和副本（103e/f 确认未启动）。不要重发。主会话仍负责共享入口和串行集成。
 
 - 接力文档已推 `97d9a8cd4`。本次在其上集成 R5/R7/R40A 和 R7 登记；`etg-test-lab/runs/offline/c103/` 的 `test_r5_active_r4d-3.log`、`test_r7_active_r6d-3.log`、`r40.log` 分别退出 0（25、738、回执与驱逐负控，三项热测 0 B）。清单 674，不代表 Full。下一步处理共享 R3 的跨域选测、存档槽模式和未准入脚本。
 - 103c R12C 在隔离树仍有版本、Applied 数组复用和 240 B 分配失败，未集成；103d 已审、已集成。103e/f 路由 502，未开始静核；103a/b 查实时状态。旧独立树 `3e68fe048` 外置 `%TEMP%\etg3158-c103-slot01` 的 `-CompileOnly` 退出 0（本树 publicized），**非完整夹具**；`slot02` 默认编译失败 45 项缺失类型（CrestDoorController 等），没有执行产物。保持 FAIL。

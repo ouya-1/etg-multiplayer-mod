@@ -6271,6 +6271,11 @@
       "path": "offline/Gameplay/test_r7_active_r6d.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Reuses R3 in-memory production projection; checks aim receipts, delayed charges, teleporter retries and rebinding, FIFO pressure, reflection during shield sweep, zero warm allocation."
+    },
+    {
+      "path": "offline/Session/test_recovery_save_slot_framing.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Managed framing and checkpoint release only: production codec, slot binding, wrong-kind rejection and release barriers. No installed DLL, detour or save I/O."
     }
   ]
 }

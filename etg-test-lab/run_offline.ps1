@@ -10,7 +10,7 @@ $ErrorActionPreference='Stop'
 $lab=$PSScriptRoot; $repo=Split-Path -Parent $lab
 # GameRoot is accepted for dispatcher compatibility; offline suites never use an installation.
 $domains=@('Networking','Session','World','Gameplay','Presentation','Diagnostics')
-$deps=@{Networking=@('Networking','Session','World');Session=@('Session','Networking','World');World=@('World','Gameplay','Session','Networking');Gameplay=@('Gameplay','Presentation');Presentation=@('Presentation','Gameplay');Diagnostics=@('Diagnostics')}
+$deps=@{Networking=@('Networking','Session','World');Session=@('Session','Networking','World');World=@('World','Gameplay','Session','Networking');Gameplay=@('Gameplay','Presentation','Networking');Presentation=@('Presentation','Gameplay');Diagnostics=@('Diagnostics')}
 $core=@('stage1_6_harmony_patch_inventory','stage6_16_build_source_discovery','opcode_reachability','protocol_revision_sync','packet_allocation','coin_packet_alloc','aliveset_contracts','version_badge','input_index_self','simple_packet_range','gc_pacer_disabled')|%{"contracts/test_$_.ps1"}
 function Assert-PlainPath([string]$p){
     if ($p.StartsWith('\\')) { throw "Network paths are not offline inputs: $p" }
@@ -394,8 +394,8 @@ while($q.Count -or $active.Count){
             }else{
                 $job.drained.GetAwaiter().GetResult()
                 $case.exited=$true;$exitCode=$pr.ExitCode
-                $msg=($job.tout.GetAwaiter().GetResult()+" "+$job.terr.GetAwaiter().GetResult()).Trim()
-                $status=if($exitCode -eq 0){'PASS'}else{'FAIL'}
+                $msg=($job.tout.GetAwaiter().GetResult()+"`n"+$job.terr.GetAwaiter().GetResult()).Trim()
+                $status=if($exitCode -ne 0){'FAIL'}elseif($msg -match '(?im)^\s*(?:SKIP(?:PED)?|BLOCKED|NOT[_ ]RUN)(?=[:\s]|$)'){'BLOCKED'}else{'PASS'}
             }
         }catch{
             $msg=$_.Exception.Message

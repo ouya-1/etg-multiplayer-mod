@@ -2,23 +2,6 @@
 [CmdletBinding()]param([string]$GameRoot)
 $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-$paths=@(
-    'Presentation/test_past_scene_bursts.ps1'
-    'Diagnostics/test_life_orb_release_temp.ps1'
-    'Gameplay/test_beam_minor_collision.ps1'
-    'Gameplay/test_plan_539_corpse_projectile.ps1'
-    'Gameplay/test_cannonbalrog_smoke.ps1'
-    'Gameplay/test_raiden_multitarget_beam_options.ps1'
-    'Networking/test_t3_p3_w22_08.ps1'
-    'Session/test_recovery_save_slot.ps1'
-    'Session/test_super_rush_meta_session_return.ps1'
-    'World/test_t3_p3_w22_05.ps1'
-    'Gameplay/test_t3_p3_w21_05.ps1'
-    'Gameplay/test_t3_p3_w22_04.ps1'
-    'Gameplay/test_t3_p3_w22_10.ps1'
-    'Gameplay/test_t3_p3_w22_11.ps1'
-    'Gameplay/test_t3_p3_w22_12.ps1'
-)
 function Require-File([string]$file){if (!(Test-Path -LiteralPath $file -PathType Leaf)){throw "Missing input: $file"}}
 function Assert-GateLocalPlainPath([string]$path){
  $absolute=[IO.Path]::GetFullPath($path)
@@ -95,6 +78,7 @@ function Require-Rsp([string]$root){
 # Categories describe the prescribed evidence, not a certification of the installed ABI.
 $categories=[ordered]@{
  'Presentation/test_past_scene_bursts.ps1'='installed-assembly'
+ 'Presentation/test_probe_projectile_visuals.ps1'='installed-assembly'
  'Diagnostics/test_life_orb_release_temp.ps1'='external-input'
  'Gameplay/test_beam_minor_collision.ps1'='installed-assembly'
  'Gameplay/test_plan_539_corpse_projectile.ps1'='external-input'
@@ -102,6 +86,7 @@ $categories=[ordered]@{
  'Gameplay/test_raiden_multitarget_beam_options.ps1'='native-wrapper'
  'Networking/test_t3_p3_w22_08.ps1'='managed-projection'
  'Session/test_recovery_save_slot.ps1'='installed-assembly'
+ 'Session/test_recovery_save_slot.ps1#CompileOnly'='installed-metadata'
  'Session/test_super_rush_meta_session_return.ps1'='installed-assembly'
  'World/test_t3_p3_w22_05.ps1'='managed-projection'
  'Gameplay/test_t3_p3_w21_05.ps1'='managed-projection'
@@ -110,7 +95,8 @@ $categories=[ordered]@{
  'Gameplay/test_t3_p3_w22_11.ps1'='managed-projection'
  'Gameplay/test_t3_p3_w22_12.ps1'='managed-projection'
 }
-$rows=@(foreach ($rel in $paths){
+$rows=@(foreach ($target in $categories.Keys){
+ $rel,$mode=$target.Split('#')
  $status='BLOCKED';$detail='';$code=$null
  try {
    if (!$GameRoot -or !(Test-Path -LiteralPath $GameRoot -PathType Container)){throw 'Explicit existing -GameRoot is required.'}
@@ -129,11 +115,19 @@ $rows=@(foreach ($rel in $paths){
     '*/test_past_scene_bursts.ps1' {
       foreach($n in '0Harmony','Mono.Cecil','MonoMod.RuntimeDetour','MonoMod.Utils'){Require-File (Join-Path $core ($n+'.dll'))}
       $argv=@('-GameDirectory',$g,'-OutputDirectory',$out);break}
+    '*/test_probe_projectile_visuals.ps1' {
+      foreach($name in 'UnityEngine','UnityEngine.CoreModule'){Require-File (Join-Path $managed ($name+'.dll'))}
+      $argv=@('-GameRoot',$g,'-Out',$out);break}
     '*/test_super_rush_meta_session_return.ps1' {Require-File (Join-Path $core 'Mono.Cecil.dll');$argv=@('-GameDirectory',$g,'-HarmonyDirectory',$core,'-Out',$out);break}
     '*/test_recovery_save_slot.ps1' {
       foreach($n in '0Harmony','Mono.Cecil','MonoMod.RuntimeDetour','MonoMod.Utils'){Require-File (Join-Path $core ($n+'.dll'))}
       foreach($n in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp'){Require-File (Join-Path $PSHOME ($n+'.dll'))}
-      $argv=@('-Game',$g,'-RoslynDirectory',$PSHOME,'-Out',$out);break}
+      $argv=@('-Game',$g,'-RoslynDirectory',$PSHOME,'-Out',$out)
+      if($mode -eq 'CompileOnly'){
+        Require-Rsp $g
+        $argv+='-CompileOnly'
+      }
+      break}
     '*/test_plan_539_corpse_projectile.ps1' {Require-CorpseProjectileSource $repo $file;break}
     '*/test_life_orb_release_temp.ps1' {throw 'Full mode requires an independently supplied LifeOrbGunModifier source; GameRoot alone is insufficient.'}
     '*/test_cannonbalrog_smoke.ps1' {throw 'Full fixture requires separate capture, real API, wire and transport inputs and a process/artifact identity fence; not admitted to this unattended gate.'}
@@ -155,13 +149,13 @@ $rows=@(foreach ($rel in $paths){
      try{if($pushed){Pop-Location}}finally{Close-GateScratch $owned}
    }
    if($code -eq 0){
-     if ($log -match '^\s*(SKIP(?:PED)?|BLOCKED|NOT[_ ]RUN)\b' -or !($log -match '(?i)\b(PASS(?:ED)?|checks? passed)\b')){$detail='Child exited 0 without unambiguous executed PASS evidence.'}else{$status='PASS'}
+     if ($log -match '^\s*(SKIP(?:PED)?|BLOCKED|NOT[_ ]RUN)(?=[:\s]|$)' -or !($log -match '(?i)\b(PASS(?:ED)?|checks? passed)\b')){$detail='Child exited 0 without unambiguous executed PASS evidence.'}else{$status='PASS'}
    }else{
      $detail=($log|Select-Object -Last 8|Out-String).Trim()
      if($log -match '(?i)cannot find path|could not find (?:file|a part of the path)|no such file|file not found|missing (?:fixture|file|input|assembly)|could not load file or assembly'){$status='BLOCKED'}else{$status='FAIL'}
    }
  }catch{$detail=$_.Exception.Message}
- [pscustomobject]@{path=$rel;status=$status;exitCode=$code;detail=$detail;category=$categories[$rel]}
+ [pscustomobject]@{path=$rel;mode=$mode;status=$status;exitCode=$code;detail=$detail;category=$categories[$target]}
 })
 $rows|ConvertTo-Json -Depth 4
 if(@($rows|Where-Object status -eq 'FAIL').Count){exit 1}

@@ -1,35 +1,23 @@
-param([string]$EvidenceRoot)
+param([Parameter(Mandatory)][string]$GameRoot, [Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
-$root = (Join-Path $PSScriptRoot '../../..')
-if (-not $EvidenceRoot) { $EvidenceRoot = Join-Path $root 'build' }
-$run = Join-Path $EvidenceRoot ('probe-projectile-visuals-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-$inputs = Join-Path $run 'inputs'
-$null = New-Item -ItemType Directory -Path $inputs
-foreach ($name in @('RealPlayProjectileVisuals.cs','ProbeProjectileVisualTests.cs','test_probe_projectile_visuals.ps1','RealPlayCapture.cs','run_real_play_probe.ps1')) {
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $inputs
+$inputs = Join-Path $PSScriptRoot '../../../probes'
+$fixture = Join-Path $PSScriptRoot '../../../offline/Presentation/ProbeProjectileVisualTests.cs'
+$run = [IO.Path]::GetFullPath($Out)
+if (!$run.StartsWith([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Output must be under TEMP.'
 }
-Get-ChildItem -LiteralPath $inputs -File | Get-FileHash | ConvertTo-Json |
-    Set-Content -LiteralPath (Join-Path $run 'inputs.json') -Encoding utf8
+$null = New-Item -ItemType Directory -Path $run
 $source = [IO.File]::ReadAllText((Join-Path $inputs 'RealPlayProjectileVisuals.cs'))
-$managed = Join-Path (Split-Path $root -Parent) 'EtG_Data/Managed'
-if (-not (Test-Path -LiteralPath (Join-Path $managed 'Assembly-CSharp.dll') -PathType Leaf) -and
-    (Test-Path -LiteralPath (Join-Path $root '.git') -PathType Leaf)) {
-    # Linked worktrees live outside the installed mod. Reference its original FullSerializer, not a stub.
-    $common = & git -C $root rev-parse --path-format=absolute --git-common-dir
-    if ($LASTEXITCODE -ne 0 -or !$common) { throw 'Could not locate the main checkout for the offline managed references.' }
-    $managed = Join-Path (Split-Path (Split-Path $common -Parent) -Parent) 'EtG_Data/Managed'
-}
+$managed = Join-Path $GameRoot 'EtG_Data/Managed'
 foreach ($name in @('Assembly-CSharp.dll','UnityEngine.dll','UnityEngine.CoreModule.dll')) {
     Copy-Item -LiteralPath (Join-Path $managed $name) -Destination $run
 }
-Get-ChildItem -LiteralPath $run -Filter '*.dll' | Get-FileHash | ConvertTo-Json |
-    Set-Content -LiteralPath (Join-Path $run 'library-hashes.json') -Encoding utf8
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 function Invoke-Case([string]$Name, [string]$Text, [string]$Expected = '') {
     $cs = Join-Path $run "$Name.cs"
     $exe = Join-Path $run "$Name.exe"
     [IO.File]::WriteAllText($cs, $Text)
-    & $csc /nologo /langversion:5 /utf8output /nowarn:0436 "/out:$exe" "-r:$run/Assembly-CSharp.dll" $cs (Join-Path $inputs 'ProbeProjectileVisualTests.cs')
+    & $csc /nologo /langversion:5 /utf8output /nowarn:0436 "/out:$exe" "-r:$run/Assembly-CSharp.dll" $cs $fixture
     if ($LASTEXITCODE) { throw "Compilation failed $Name" }
     $log = @(& $exe (Join-Path $run "$Name-data") 2>&1)
     $exit = $LASTEXITCODE
@@ -97,4 +85,4 @@ if (-not $capture.Contains('CaptureProjectileVisuals(path);') -or
 @{ passed=$true; mutationCount=$mutants.Count; nativeUnityExecution=$false; experience='Offline only; FPS, network, stutter and stability not measured.' } | ConvertTo-Json |
     Set-Content -LiteralPath (Join-Path $run 'summary.json') -Encoding utf8
 Get-Content -LiteralPath (Join-Path $run 'baseline.log')
-Write-Host "PROJECTILE-VISUAL-EVIDENCE $run"
+Write-Host "PASS PROJECTILE-VISUAL mutations=$($mutants.Count) nativeUnityExecution=false"
