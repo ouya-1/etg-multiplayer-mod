@@ -41,7 +41,7 @@ $fixtureName = "BirthGroupPolicyTests.cs"
 $inputs = @($sources + @("etg-test-lab/offline/Gameplay/$fixtureName", "etg-test-lab/offline/Gameplay/test_birth_group_policy.ps1"))
 $inputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out "inputs.json") -Encoding utf8NoBOM
 
-$caseIds = @("B1","B2","B3","B4","B5","B6","B7","B8","B9","B10","B11","B12","B13","B14","B15","B16","B17","B18","B19","B20","B21","B28","B29","B30","B31","B32","B34a","B34b","B34c","B35")
+$caseIds = @("B1","B2","M6-BirthBatch","B3","B4","B5","B6","B7","B8","B9","B10","B11","B12","B13","B14","B15","B16","B17","B18","B19","B20","B21","B28","B29","B30","B31","B32","B34a","B34b","B34c","B35")
 $result = [ordered]@{
     schema = 1; status = "INCOMPLETE"; offline = "FAIL"; checks = 0; failures = @();
     nativeUnityExecution = $false; harmonyExecution = $false;
@@ -74,14 +74,24 @@ try {
         [ordered]@{ id = $parts[1]; status = "UNCOVERED"; reason = $parts[2] }
     })
     $summary = @($runLog | Where-Object { $_ -match "^BIRTH-GROUP-POLICY checks=" })
-    if ($summary.Count -ne 1) { throw "Test did not finish" }
+    if ($summary.Count -ne 1 -or $summary[0] -cnotmatch '^BIRTH-GROUP-POLICY checks=(\d+) failures=(\d+)$') {
+        throw 'Test did not finish with one valid summary'
+    }
+    if ([int]$Matches[1] -ne $result.checks -or [int]$Matches[2] -ne $result.failures.Count) {
+        throw 'Test summary does not match the executed results'
+    }
     $result.summary = $summary[0]
     foreach ($id in $caseIds) {
-        $line = @($runLog | Where-Object { $_ -match ("^(PASS|FAIL) " + $id + "($| )") })
-        $status = if ($line.Count -eq 1 -and $line[0].StartsWith("PASS")) { "PASS" } else { "FAIL" }
+        $pattern = '^(?:PASS|FAIL|UNCOVERED) ' + [regex]::Escape($id) + '(?:$| )'
+        $lines = @($runLog | Where-Object { $_ -cmatch $pattern })
+        $status = if ($lines.Count -eq 1 -and $lines[0] -cmatch '^PASS ') { 'PASS' } else { 'FAIL' }
         $result.cases += [ordered]@{ id = $id; status = $status }
+        if (!$lines.Count) { $result.failures += "FAIL $id missing expected result" }
+        elseif ($lines.Count -gt 1) { $result.failures += "FAIL $id multiple results" }
+        elseif ($lines[0] -cmatch '^UNCOVERED ') { $result.failures += "FAIL $id expected case was not executed" }
     }
-    $result.offline = if ($testExit -eq 0 -and $result.failures.Count -eq 0) { "PASS" } else { "FAIL" }
+    $result.offline = if ($testExit -eq 0 -and $result.failures.Count -eq 0 -and
+        @($result.cases | Where-Object { $_.status -ne 'PASS' }).Count -eq 0) { 'PASS' } else { 'FAIL' }
     $result.status = "COMPLETE"
     if ($Recompute) {
         $prior = Get-Content -LiteralPath (Join-Path $From "result.json") -Raw | ConvertFrom-Json
@@ -98,6 +108,7 @@ try {
     Write-Host ("BIRTH-GROUP-POLICY ERROR " + $_.Exception.Message)
 }
 $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Out "result.json") -Encoding utf8NoBOM
+foreach ($failure in $result.failures) { Write-Host $failure }
 Write-Host ("BIRTH-GROUP-POLICY " + $result.status + " offline=" + $result.offline + " checks=" + $result.checks + " failures=" + $result.failures.Count + " out=" + $Out)
 if ($result.offline -ne 'PASS' -or ($Recompute -and -not $result.recompute.match)) { exit 1 }
 exit 0
