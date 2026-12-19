@@ -68,7 +68,7 @@ public static class Lighting09Audit {
         return c.Members.OfType<FieldDeclarationSyntax>().Single(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText == name));
     }
     public static string[] Project(string src) {
-        string visual = null, observation = null, wire = null, protocol = null;
+        string visual = null, observation = null, wire = null, protocol = null, coroutine = null;
         foreach (string path in Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)) {
             string rel = Path.GetRelativePath(src, path).Replace('\\','/');
             string text = File.ReadAllText(path);
@@ -108,20 +108,22 @@ public static class Lighting09Audit {
                 var fields = new[]{"roomLightingVisual","roomLightingSequence","observedRoomLighting","roomLightingFinished","roomLightingSendAt","roomLightingStreams"};
                 var vo = Field(p,"roomLightingVisual");
                 Need(vo.ToString() == "private readonly RoomLightingVisual roomLightingVisual = new RoomLightingVisual();", "per-plugin visual owner");
-                var names = new[]{"RoomLightingVisualEnabled","RoomLightingVisualIsClient","TryGetVisualLightingFrame","TickRoomLightingVisual","ClearRoomLightingObservation"};
+                var names = new[]{"RoomLightingVisualEnabled","RoomLightingVisualIsClient","TryGetVisualLightingFrame","TickRoomLightingVisual","TickRoomLighting","HandleRoomLighting","ObserveRoomLightingCoroutine","SkipClientRoomLighting","ClearRoomLightingObservation"};
                 var methods = names.Select(n => p.Members.Single(m => (m is MethodDeclarationSyntax && ((MethodDeclarationSyntax)m).Identifier.ValueText == n) ||
                     (m is PropertyDeclarationSyntax && ((PropertyDeclarationSyntax)m).Identifier.ValueText == n)));
-                observation = "using Dungeonator; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {\n" +
-                    Class(p,"RoomLightingObservation") + "\n" + String.Join("\n",fields.Select(s => Field(p,s).ToString())) + "\n" + String.Join("\n",methods) + "\n} }";
+                var header = p.Members.OfType<StructDeclarationSyntax>().Single(m => m.Identifier.ValueText == "RoomLightingNative");
+                observation = "using System; using System.Collections; using System.Runtime.InteropServices; using Dungeonator; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {\n" +
+                    header + "\n" + Class(p,"RoomLightingObservation") + "\n" + String.Join("\n",fields.Select(s => Field(p,s).ToString())) + "\n" + String.Join("\n",methods) + "\n} }";
             }
             if (rel == "Networking/EtgMultiplayerRoomLightingWire.cs") wire = text;
+            if (rel == "Gameplay/ItemsAndOther/Runtime/EtgMultiplayerLightingEnumerator.cs") coroutine = text;
             if (rel == "Networking/EtgMultiplayerProtocol.cs") {
                 var p = Class(root, "WireProtocol");
                 protocol = "namespace EtgMultiplayer { public static class WireProtocol {\n" + Field(p,"Magic") + "\n" + Field(p,"Revision") + "\n} }";
             }
         }
-        Need(owners == 1 && cores == 1 && visual != null && observation != null && wire != null && protocol != null, "incomplete production projection");
-        return new[]{visual, observation, wire, protocol};
+        Need(owners == 1 && cores == 1 && visual != null && observation != null && wire != null && protocol != null && coroutine != null, "incomplete production projection");
+        return new[]{visual, observation, wire, protocol, coroutine};
     }
     public static void NegativeControls() {
         foreach (string expr in new[]{"p.lightingSuppressedRoom=null;", "F(ref p.lightingSuppressedRoom);", @"F(out p.\u006cightingSuppressedRoom);",
@@ -144,15 +146,26 @@ $audit::NegativeControls()
 
 $fixture = @'
 using System;
+using System.Collections;
 using System.Reflection;
 using Dungeonator;
 using UnityEngine;
 
 namespace Dungeonator {
-    public struct IntVector2 { public int x, y; }
+    public struct IntVector2 {
+        public int x, y;
+        public IntVector2(int x,int y) { this.x=x; this.y=y; }
+        public static bool operator ==(IntVector2 a,IntVector2 b) { return a.x==b.x && a.y==b.y; }
+        public static bool operator !=(IntVector2 a,IntVector2 b) { return !(a==b); }
+        public override bool Equals(object other) { return other is IntVector2 && this==(IntVector2)other; }
+        public override int GetHashCode() { return x ^ y; }
+    }
     public sealed class Area { public IntVector2 basePosition; }
     public sealed class RoomHandler { public Area area = new Area(); public bool IsDarkAndTerrifying; }
+    public sealed class DungeonData { public RoomHandler[] rooms; }
     public sealed class Dungeon {
+        public DungeonData data = new DungeonData();
+        public bool PreventPlayerLightInDarkTerrifyingRooms;
         public float PlayerLightRadius, PlayerLightIntensity; public Color PlayerLightColor; public bool PlayerIsLight;
     }
 }
@@ -175,6 +188,11 @@ public sealed class Pixelator {
 namespace EtgMultiplayer {
     public partial class EtgMultiplayerPlugin {
         bool IsClient, hosting, sessionStarted;
+        static EtgMultiplayerPlugin Instance;
+        const byte ProtocolRevision = WireProtocol.Revision;
+        byte[] sentLighting;
+        void BroadcastWorldPacket(byte[] packet) { sentLighting=packet; }
+        void LogBoth(string message) { throw new InvalidOperationException(message); }
         // Fixture rooms have distinct x coordinates and y=0.
         static int NetworkRoomKey(IntVector2 pos) { return pos.x; }
         static int checks; static uint sample;
@@ -216,32 +234,32 @@ namespace EtgMultiplayer {
             peer.SeedSuppression(b);
             Check(p.AnchorRoom()==null && peer.AnchorRoom()==b, "independent writes");
 
-            p.Frame(a,true); p.TickRoomLightingVisual();
+            p.Frame(a,true); p.TickRoomLighting();
             Check(p.VisualRoom()==a && d.PlayerLightRadius==10 && RenderSettings.ambientIntensity==2, "active frame applies");
             d.PlayerLightRadius=42; // another local effect owns this value now
             int restores=0;
             RenderSettings.BeforeWrite=delegate { Check(p.AnchorRoom()==null, "visual conflict must clear visuals before marking room"); restores++; };
-            try { p.TickRoomLightingVisual(); } finally { RenderSettings.BeforeWrite=null; }
+            try { p.TickRoomLighting(); } finally { RenderSettings.BeforeWrite=null; }
             Check(restores==1 && RenderSettings.ambientIntensity==1 && p.VisualRoom()==null, "visuals cleared on conflict");
             Check(p.AnchorRoom()==a && d.PlayerLightRadius==42, "mark conflicting room without clobbering native change");
             int writes=RenderSettings.Writes;
-            p.Frame(a,true); p.TickRoomLightingVisual(); p.TickRoomLightingVisual();
+            p.Frame(a,true); p.TickRoomLighting(); p.TickRoomLighting();
             Check(p.AnchorRoom()==a && p.VisualRoom()==null && d.PlayerLightRadius==42 && RenderSettings.Writes==writes, "active same-room suppression");
             if (client) p.roomLightingStreams.Remove(a.area.basePosition.x); else p.observedRoomLighting.Remove(a);
-            p.TickRoomLightingVisual();
+            p.TickRoomLighting();
             Check(p.AnchorRoom()==a && d.PlayerLightRadius==42, "no frame is not an inactive frame");
 
             a.IsDarkAndTerrifying=true;
-            p.Frame(a,false); p.TickRoomLightingVisual();
+            p.Frame(a,false); p.TickRoomLighting();
             Check(p.AnchorRoom()==null && p.VisualRoom()==null && d.PlayerLightRadius==42, "inactive clears suppression only");
             Check(a.IsDarkAndTerrifying==!client, "inactive client fallback; host keeps native darkness");
-            p.Frame(a,true); p.TickRoomLightingVisual();
+            p.Frame(a,true); p.TickRoomLighting();
             Check(p.VisualRoom()==a && d.PlayerLightRadius==10, "active after inactive reapplies");
-            d.PlayerLightRadius=37; p.TickRoomLightingVisual();
+            d.PlayerLightRadius=37; p.TickRoomLighting();
             Check(p.AnchorRoom()==a && d.PlayerLightRadius==37, "second conflict");
-            player.CurrentRoom=b; p.TickRoomLightingVisual();
+            player.CurrentRoom=b; p.TickRoomLighting();
             Check(p.AnchorRoom()==null && p.VisualRoom()==null, "new room clears anchor even without a frame");
-            player.CurrentRoom=a; p.TickRoomLightingVisual();
+            player.CurrentRoom=a; p.TickRoomLighting();
             Check(p.VisualRoom()==a && d.PlayerLightRadius==10, "re-entry not sticky");
 
             // An active visual and a seeded marker make the order observable at a real
@@ -249,10 +267,10 @@ namespace EtgMultiplayer {
             p.SeedSuppression(a); p.Frame(a,false);
             restores=0;
             RenderSettings.BeforeWrite=delegate { Check(p.AnchorRoom()==null, "inactive clears anchor before visual restoration"); restores++; };
-            try { p.TickRoomLightingVisual(); } finally { RenderSettings.BeforeWrite=null; }
+            try { p.TickRoomLighting(); } finally { RenderSettings.BeforeWrite=null; }
             Check(restores==1 && p.AnchorRoom()==null && d.PlayerLightRadius==37, "inactive cleanup restored saved radius");
 
-            p.Frame(a,true); p.TickRoomLightingVisual();
+            p.Frame(a,true); p.TickRoomLighting();
             p.SeedSuppression(a);
             p.roomLightingSequence=19; p.roomLightingFinished.Add(a); p.roomLightingSendAt=9;
             restores=0;
@@ -267,10 +285,95 @@ namespace EtgMultiplayer {
                 p.roomLightingFinished.Count==0 && p.roomLightingStreams.Count==0, "remaining observation state reset");
             Check(peer.AnchorRoom()==b, "reset isolated to calling instance");
         }
-        public static int VerifyLighting09() { Exercise(false); Exercise(true); return checks; }
+        static void ExerciseLease() {
+            var p = new EtgMultiplayerPlugin { IsClient=true, sessionStarted=true };
+            var room = new RoomHandler(); room.area.basePosition.x=3;
+            var d = new Dungeon { PlayerLightRadius=4 };
+            d.data.rooms=new[]{room};
+            GameManager.Instance=new GameManager { Dungeon=d, PrimaryPlayer=new PlayerController { CurrentRoom=room } };
+            Pixelator.Instance=new Pixelator();
+            RenderSettings.ambientIntensity=1;
+            Time.unscaledTime=5f;
+            p.HandleRoomLighting(RoomLightingWire.Encode(ProtocolRevision,++sample,3,0,RoomLightingWire.Active,
+                new float[]{2,10,6,3,0.25f,0.5f,0.75f,1}));
+            p.TickRoomLighting();
+            Check(p.VisualRoom()==room && d.PlayerLightRadius==10,"lease initial frame");
+            Time.unscaledTime=6.999f; p.TickRoomLighting();
+            Check(p.VisualRoom()==room && d.PlayerLightRadius==10,"lease remains live before two seconds");
+            Time.unscaledTime=7f; p.TickRoomLighting();
+            Check(p.VisualRoom()==null && d.PlayerLightRadius==4 && RenderSettings.ambientIntensity==1,"lease expires at two seconds");
+            p.HandleRoomLighting(RoomLightingWire.Encode(ProtocolRevision,++sample,3,0,RoomLightingWire.Active,
+                new float[]{3,12,6,3,0.25f,0.5f,0.75f,1}));
+            p.TickRoomLighting();
+            Check(p.VisualRoom()==room && d.PlayerLightRadius==12 && RenderSettings.ambientIntensity==3,"newer frame renews lease");
+            Time.unscaledTime=8.999f; p.TickRoomLighting();
+            Check(p.VisualRoom()==room && d.PlayerLightRadius==12,"renewed lease remains live");
+            Time.unscaledTime=9f; p.TickRoomLighting();
+            Check(p.VisualRoom()==null && d.PlayerLightRadius==4 && RenderSettings.ambientIntensity==1,"renewed lease expires");
+        }
+        static void SetLighting(Dungeon d,Pixelator px,float[] v) {
+            RenderSettings.ambientIntensity=v[0]; d.PlayerLightRadius=v[1]; d.PlayerLightIntensity=v[2]; px.pointLightMultiplier=v[3];
+            d.PlayerLightColor=new Color(v[4],v[5],v[6],v[7]);
+        }
+        static bool LightingMatches(Dungeon d,Pixelator px,float[] v) {
+            Color c=d.PlayerLightColor;
+            return RenderSettings.ambientIntensity==v[0] && d.PlayerLightRadius==v[1] && d.PlayerLightIntensity==v[2] &&
+                px.pointLightMultiplier==v[3] && c.r==v[4] && c.g==v[5] && c.b==v[6] && c.a==v[7];
+        }
+        static bool SampleMatches(byte[] packet,float[] values) {
+            if (!RoomLightingWire.Valid(packet,ProtocolRevision)) return false;
+            for (int i=0;i<values.Length;i++) if (BitConverter.ToSingle(packet,20+i*4)!=values[i]) return false;
+            return true;
+        }
+        static IEnumerator OneStep(Action step) { step(); yield return null; }
+        static void ExerciseHostSample() {
+            var p=Instance=new EtgMultiplayerPlugin { hosting=true, sessionStarted=true };
+            var room=new RoomHandler(); room.area.basePosition.x=4;
+            var d=new Dungeon { PreventPlayerLightInDarkTerrifyingRooms=true };
+            var px=Pixelator.Instance=new Pixelator();
+            GameManager.Instance=new GameManager { Dungeon=d, PrimaryPlayer=new PlayerController { CurrentRoom=room } };
+            float[] before={1,11,21,2,0.125f,0.375f,0.625f,0.875f}, sampled={3,33,43,4,0.25f,0.5f,0.75f,1};
+            SetLighting(d,px,before);
+            int nativeSteps=0;
+            IEnumerator native=OneStep(delegate { nativeSteps++; SetLighting(d,px,sampled); d.PlayerIsLight=true; });
+            IEnumerator observed=native;
+            ObserveRoomLightingCoroutine(room,true,ref observed);
+            Check(!Object.ReferenceEquals(observed,native) && observed.MoveNext() && nativeSteps==1,"host advances one wrapped step");
+            var row=p.observedRoomLighting[room];
+            Check(SampleMatches(row.Packet,sampled) && (row.Packet[5]&RoomLightingWire.Active)!=0 &&
+                BitConverter.ToUInt32(row.Packet,8)==1,"host coroutine captures active sample");
+            Check(LightingMatches(d,px,before) && !d.PlayerIsLight,"host restores eight prior values after step");
+            Check(!observed.MoveNext() && !observed.MoveNext() && nativeSteps==1,"host coroutine finishes without an extra step");
+            Check(p.observedRoomLighting[room]==row && SampleMatches(row.Packet,sampled) &&
+                (row.Packet[5]&RoomLightingWire.Active)==0 && row.TerminalRepeats==3 &&
+                BitConverter.ToUInt32(row.Packet,8)==2,"host terminal advances and keeps last observed values");
+            Check(LightingMatches(d,px,before) && !d.PlayerIsLight,"host terminal restores eight prior values");
+            Time.unscaledTime=10f; p.TickRoomLighting();
+            Check(SampleMatches(p.sentLighting,sampled) && BitConverter.ToUInt32(p.sentLighting,8)==3 &&
+                BitConverter.ToUInt32(row.Packet,8)==2 && row.TerminalRepeats==2,"outer host tick sends a sequenced terminal clone");
+            p.ClearRoomLightingObservation();
+            Check(LightingMatches(d,px,before) && p.observedRoomLighting.Count==0 && p.roomLightingSequence==0,"host reset retains prior values");
+            Instance=null;
+        }
+        public static int VerifyLighting09() { Exercise(false); Exercise(true); ExerciseLease(); ExerciseHostSample(); return checks; }
     }
 }
 '@
 $model = Compile-CSharp5 (@($project) + @($fixture))
 $count = $model.GetType('EtgMultiplayer.EtgMultiplayerPlugin', $true)::VerifyLighting09()
+$mutations = @(
+    @{Unit=1; Before='TickRoomLightingVisual();'; After=''; Reason='active frame applies'}
+    @{Unit=4; Before='sample(!more);'; After=''; Reason='host coroutine captures active sample'}
+    @{Unit=1; Before='stream.TryGet(Time.unscaledTime, out frame)'; After='stream.TryGet(5f, out frame)'; Reason='lease expires at two seconds'}
+)
+foreach ($m in $mutations) {
+    $mutant = [string[]]$project.Clone()
+    if ([regex]::Matches($mutant[$m.Unit],[regex]::Escape($m.Before)).Count -ne 1) { throw "Missing unique mutation anchor: $($m.Before)" }
+    $mutant[$m.Unit] = $mutant[$m.Unit].Replace($m.Before,$m.After)
+    $type = (Compile-CSharp5 (@($mutant) + @($fixture))).GetType('EtgMultiplayer.EtgMultiplayerPlugin', $true)
+    $failure = $null
+    try { $null = $type::VerifyLighting09() } catch { $failure = $_.Exception.GetBaseException().Message }
+    if ($failure -cne $m.Reason) { throw "Expected $($m.Reason); received $failure" }
+    "NEGATIVE W11-09: $failure"
+}
 "PASS T3-P2-W11-09: Roslyn src=$($audit::Files); private room fields=1; external raw writes/ref/out=0/0/0; mutable collection escapes=0; negative controls=$($audit::Negatives)/5; C#5 in-memory host/client projection checks=$count."

@@ -12,7 +12,7 @@ function Plain($p) {
 }
 Plain $PSCommandPath
 . (Join-Path $PSScriptRoot '../../support/t3/Session/HighLockSources.ps1') (Join-Path $repo 'src')
-. (Join-Path $PSScriptRoot '../../support/t3/Session/R26A.ps1')
+. (Join-Path $PSScriptRoot '../../support/t3/Session/R26A.ps1') -VerifyWalletCut
 $r26Inputs += Get-T3Path RecoveryRecordRefs
 if ((Source Identity) -notmatch 'if \(port\.sessionStarted && isGenuinelyNewSeat\)\s*\{\s*port\.NoteMidRunJoinAdmitted\(assignedSlot\);') {
     throw 'A rebind must not rebase the seat'
@@ -29,6 +29,7 @@ using System.Security.Cryptography;
 using System.Text;
 using UnityEngine;
 using Mod=EtgMultiplayer.EtgMultiplayerPlugin;
+using Access=EtgMultiplayer.EtgMultiplayerPlugin.IdentityAnnouncementAccess;
 namespace UnityEngine {
     public static class Time {public static float unscaledTime; public static int frameCount;}
     public struct Vector2 {
@@ -120,11 +121,11 @@ namespace EtgMultiplayer {
         byte[] lastActiveItemRequestPacket { get { return (byte[])typeof(ActiveUseLedgerCore).GetField("lastActiveItemRequestPacket", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(activeUseLedger); } }
         Guid participantId=Guid.NewGuid(),runId=Guid.NewGuid(),wireSessionId=Guid.NewGuid(),connectionProcessId=Guid.NewGuid(),clientHostTransfer;
         Guid host=Guid.NewGuid();
-        struct PeerHandle:IEquatable<PeerHandle>{
+        internal struct PeerHandle:IEquatable<PeerHandle>{
             public int id;public PeerHandle(int i){id=i;}public bool Equals(PeerHandle o){return id==o.id;}
             public override int GetHashCode(){return id;}
         }
-        class Peer {
+        internal class Peer {
             public Guid participantId,incarnationId=Guid.NewGuid(); public uint originBinding,connectionGeneration;
             public PeerHandle handle; public int assignedSlot;public float lastRx;
             public bool hasIdentity,transportRecoveryPending,contentVerified,recoveryRequired;public byte charIdentity,claimedSlot;
@@ -145,12 +146,17 @@ namespace EtgMultiplayer {
 @'
             mySlot=data[5];
         }
+        byte[] BuildIdentityPacket(int slot,byte character,Guid id){throw new InvalidOperationException("unexpected forward");}
         void Identity(int slot,Guid id,uint binding){
             EnsureIdentityAnnouncementNamespace();identityRosterCore.SetMask(15);rosterAnnouncements.AcceptRoster();
             var p=new byte[IdentityAnnouncementSize];ReconnectWrite(p,0,Magic);p[4]=MsgIdentity;p[5]=(byte)slot;p[7]=Revision;
             id.ToByteArray().CopyTo(p,8);ReconnectWrite(p,24,binding);wireSessionId.ToByteArray().CopyTo(p,28);
             ReconnectWrite(p,44,sessionEpoch);ReconnectWrite(p,48,identityAnnouncementSequenceCore.AdvanceForPacket());ReconnectWrite(p,52,lastRosterRevision);
-            Check(AcceptIdentityAnnouncement(p,manualPeer)!=null,"identity admission");
+            HandleIdentityAnnouncement(p,manualPeer);
+            Peer admitted;
+            Check(remotePlayers.TryGetValue(slot,out admitted) && admitted.participantId==id &&
+                RemoteIdentityAdmitted(slot,binding,admitted) && identityAnnouncements[slot].sequence==BitConverter.ToUInt32(p,48),
+                "identity admission");
         }
         void Connect(int handle,uint binding,bool recovering,byte slot=1){
             peers.Clear();remotePlayers.Clear();mySlot=0;manualPeer=new PeerHandle(handle);

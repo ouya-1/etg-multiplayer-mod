@@ -248,46 +248,30 @@ namespace UnityEngine {
 ) -join [Environment]::NewLine
 Run-PlaybackProbe $childCode Playback
 
-$domains = [ordered]@{
-    Mod = 'Awake Update LateUpdate OnGUI OnApplicationQuit OnDestroy TickFrameActors TickFrameInput RemotePoseFresh IsCompletePacket GameActorBlobShadowBuilder enemyChildAnimBatch peerFloorMismatchSince ghostCostumes RemoteOverrideColorId'
-    ModPresentationUi = 'TickFlipMonitor PeerFloorMismatchSeconds TickGhosts GhostCostume MakeGhost MakeFallbackGhost DriveGhostAnimation ApplyRemoteOverrideColor ApplyRemoteCostume ClearGhosts EnumWindowsProc FindOwnWindowHandle WindowLookup EnforceWindowArrangement SyncNetworkPanelInputLock TryGetBraveInput ReleaseNetworkPanelInputLock TryConsumeNetworkPanelEscape CommitRebindKey DrawPanel'
-}
-$members = [hashtable]::new([StringComparer]::Ordinal)
-$owner = [hashtable]::new([StringComparer]::Ordinal)
-foreach ($unit in (@($domains.Keys) + @('ModEnemyLifecycle','ModSessionFloorBridge','PlayerPresentation','Identity','Session','CoopRecoveryInteractionCore'))) {
-    $types = @((Parse-Unit $unit).Members | Where-Object { $_.Name.ToString() -ceq 'EtgMultiplayer' } |
-        ForEach-Object Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
-    $extract = $unit -ceq 'ModPresentationUi'
-    if ($extract -and ($types.Count -ne 1 -or $types[0].Modifiers.ToString() -cne 'public partial' -or
-        (Parse-Unit $unit $offline).Members.Count)) { throw "Wrong partial or offline guard: $unit" }
-    foreach ($m in ($types | ForEach-Object Members)) {
-        $name = $m.Identifier.ValueText
-        if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
-            $name = $m.Declaration.Variables[0].Identifier.ValueText
-            # C# does not specify initialization order between partials.
-            if ($extract -and $m.Modifiers.ToString() -notmatch '\bconst\b' -and
-                ($m.Declaration.Variables | Where-Object Initializer)) {
-                throw "Moved field initializer: $name"
-            }
-        }
-        if (!$name) { continue }
-        if ($owner[$name] -and $owner[$name] -cne $unit) { throw "Split member: $name" }
-        $owner[$name] = $unit
-        $members[$name] += @($m)
+$uiUnit = UnitFor '\bclass\s+NetworkPresentationUi\b'
+$uiHostUnit = UnitFor '\bstruct\s+NetworkUiHost\b'
+$ui = Types (Parse-Unit $uiUnit) NetworkPresentationUi
+$uiBridge = @(Types (Parse-Unit $uiHostUnit) EtgMultiplayerPlugin)
+$uiRoutes = 'NetworkUiHost networkPresentationUi TickFlipMonitor PeerFloorMismatchSeconds TickGhosts MakeGhost MakeFallbackGhost DriveGhostAnimation ApplyRemoteOverrideColor ApplyRemoteCostume ClearGhosts EnforceWindowArrangement SyncNetworkPanelInputLock ReleaseNetworkPanelInputLock TryConsumeNetworkPanelEscape CommitRebindKey DrawPanel'
+if (Types (Parse-Unit $uiUnit $offline) NetworkPresentationUi) { throw 'NetworkPresentationUi leaked into the difficulty-offline build' }
+$offlineUiBridge = @(Types (Parse-Unit $uiHostUnit $offline) EtgMultiplayerPlugin)
+foreach ($name in ($uiRoutes.Split(' ') + 'TryGetBraveInput')) {
+    if ($offlineUiBridge.Members | Where-Object {
+        $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name }) {
+        throw "Network UI member leaked into the difficulty-offline build: $name"
     }
 }
-foreach ($unit in $domains.Keys) {
-    foreach ($name in $domains[$unit].Split(' ')) {
-        $expected = if ($name -ceq 'TryGetBraveInput') { 2 } else { 1 }
-        if ($owner[$name] -cne $unit -or $members[$name].Count -ne $expected) { throw "Expected $unit.$name x$expected" }
-    }
-}
+'PASS network UI guard: production owner and ports selected; difficulty-offline owner/boundary absent'
 
-# Ignore comments and whitespace, but retain guards, arguments and branch order.
-function Check-Order($name, [string[]]$steps) {
-    $method = $members[$name]
-    if ($method.Count -ne 1 -or !$method[0].Body) { throw "Expected one method: $name" }
-    $body = ($method[0].Body.DescendantTokens() | ForEach-Object Text) -join ''
+$uiHost = Pick $uiBridge NetworkUiHost
+$native = Pick $ui NativeWindow
+$present = Types (Parse-Unit PlayerPresentation) PlayerPresentationRuntime
+$presentPort = Pick (Types (Parse-Unit GhostExploration) EtgMultiplayerPlugin) PlayerPresentationPort
+$floorBridge = Types (Parse-Unit ModSessionFloorBridge) EtgMultiplayerPlugin
+
+function Check-Order($types, $name, [string[]]$steps) {
+    $method = Pick $types $name
+    $body = ($method.Body.DescendantTokens() | ForEach-Object Text) -join ''
     $offset = 0
     foreach ($step in $steps) {
         $next = $body.IndexOf($step, $offset, [StringComparison]::Ordinal)
@@ -295,42 +279,39 @@ function Check-Order($name, [string[]]$steps) {
         $offset = $next + $step.Length
     }
 }
-# Expand the state-writing calls in the order checks. A call to an empty or
-# conditional replacement is not equivalent to the original direct write.
-function Check-OwnerBody($unit,$name,$tokens) {
+function Check-OwnerBody($unit, $name, $tokens) {
     $nodes = @((Parse-Unit $unit).DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name })
-    if ($nodes.Count -ne 1 -or (($nodes[0].Body.DescendantTokens() | ForEach-Object Text) -join '') -cne $tokens) {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
+    })
+    if ($nodes.Count -ne 1) { throw "Missing or ambiguous writer: $unit.$name" }
+    $node = $nodes[0]
+    if ((($node.Body.DescendantTokens() | ForEach-Object Text) -join '') -cne $tokens) {
         throw "Unexpected writer: $unit.$name"
     }
 }
 Check-OwnerBody WireSessionAdmissionIdentityCore Leave '{wireSessionId=Guid.Empty;}'
 Check-OwnerBody RunIdentityHelloStateCore LeaveRun '{activeGameplayRun=Guid.Empty;}'
 Check-OwnerBody SessionFloorFollowStateCore CancelPendingLoads '{pendingStartSeen=false;followLoadTimer=startLoadTimer=-1f;}'
-Check-Order MaterializeEnemySpawn 'BindEnemyState(id,st);','ApplyEnemyTerminal(st,0L);','ApplyPendingEnemyHealth','ApplyPendingEnemyChildAnim(id,st.actor);','ApplyPendingEnemyChildAnimation','ApplyPendingEnemyPoseAfterSpawn','ApplyEnemyVisibility','if(!st.clientTerminal)ConfigureEnemyHitCollider(st);','RestoreReplicaNativeVisuals','ApplyEnemyVisibility'
-Check-Order TickEnemySync 'BroadcastEnemySnap();','TickEnemyChildAnim();','TickEnemyChildAnimation();','TickPendingEnemyChildAnim(dt);','DrainPendingEnemySpawns();','TickEnemyGhosts(dt);','TickEnemyDeathPresentations();'
-Check-Order TickEnemyGhosts 'ApplyEnemyPresence(st);','st.actor.transform.position=target;','body.Reinitialize();','spr.FlipX=st.flip;','ApplyEnemyBodyFrame(kv.Key,st,spr);','ApplyEnemyVisibility(st);','MeasureReplicaPresentation(spr,st);','TickReplicaBodyParts();','RemoveEnemyState'
-Check-Order HandleEnemyRemove 'ApplyEnemyTerminal(state,terminalStarted);','st.actor.transform.position=st.net;','RememberDeadEnemyGuid','BuryEnemyId'
-Check-Order ClearEnemies 'DropAllReplicaBodyParts();','ClearEnemyStates();','finalizedHostDeaths.Clear();','ClearEnemyChildPoseState();','ResetEnemyHealthState();','ResetEnemyChildAnimState();','ResetEnemyChildAnimationState();'
-Check-Order ResetLocalSessionState 'peerFloorMismatchSince.Clear();','RetireSessionRecovery();','ResetCombatSession();','ClearEnemies();','ResetFloorDescriptors();','ClearPeerState();','ClearManualPeer();','wireAdmission.Leave();','ResetIdentityAnnouncements();','sessionAuthority.LeaveSessionFlags();','runIdentityHello.LeaveRun();','ResetHeartStorageSession();','RefreshBossFlagProgressRun();','sessionAuthority.ClearFloors();','sessionFloorFollow.CancelPendingLoads();','sessionAuthority.ReleaseSlot();','connectionState.SetSinceLastRx(999f);'
-Check-Order TickGhosts 'ReleasePresentation(p.assignedSlot);','DestroyShadowPeer','DrawSmoothing.Clear','UnityEngine.Object.Destroy(go);','MakeGhost(p);','p.playoutHistory.Sample','if(!played)','InterpEntityHistory','go.transform.position=target;','DriveGhostAnimation','UpdateRemoteGunVisual','TickShadowPlayer','TickPresentation(dt);','TickMinimapMarkers(dt);','TickGhostCorpses();','ghosts.Remove(dead[i]);','ReleasePresentation(orphanSlot);','PruneRemoteGunVisuals();'
-Check-Order TickPresentation 'mismatchNow<GhostFloorMismatchGraceSeconds','SetPresentationReason(state,PresLink,!alive,poseRevision);','hiddenFor<HideGraceSeconds'
-Check-Order ClearGhosts 'DrawSmoothing.ClearAll();','ClearShadowPlayers();','ClearGhostShots();','ReleasePresentation(PeerSlotForKey(kv.Key));','UnityEngine.Object.Destroy(kv.Value);','ghosts.Clear();','ghostCostumes.Clear();','DisposeAllRemoteGunVisuals','ReleaseMinimapMarkers();','ClearGhostCorpses();','peerFloorMismatchSince.Clear();','ReleaseAllScarfMesh();','ClearPlayerCheeseGhosts();','ClearPlayerCardboardGhosts();'
-Check-Order TickFrameInput 'EnforceWindowArrangement();','ToggleNetworkUi();','TryConsumeNetworkPanelEscape();','SyncNetworkPanelInputLock();'
-Check-Order EnforceWindowArrangement 'if(!wantWindow)return;','FindOwnWindowHandle();','SWP_NOSIZE|SWP_NOACTIVATE','SetWindowPos(hwnd,HWND_BOTTOM,winX,winY,0,0,flags);'
-Check-Order OnGUI 'DrawSystemClock();','if(panelOpen)','GUISkinskin=GUI.skin;','GUI.skin=UiTheme.PanelSkin();','try{','GUI.Window(WindowId,win,DrawPanel,','finally{GUI.skin=skin;}','versionBadgeTailState.DrawVersionBadge(this);'
-Check-Order OnDestroy 'Application.logMessageReceived-=CaptureNativeFloorError;','ReleaseNetworkPanelInputLock();','SteamSessionTeardown','DisposeFoyerLobbyUi();','ClearNativeNetworkMenu();','ClearGhosts();','ClearEnemies();','ClearShadowPlayers();'
-Check-Order DrawPanel 'GUILayout.BeginScrollView','LeaveNetworkSession("panel-stop",true);','GUILayout.EndScrollView();','GUILayout.EndVertical();','GUI.DragWindow();'
+Check-Order $lifecycle MaterializeEnemySpawn 'BindEnemyState(id,st);','ApplyEnemyTerminal(st,0L);','ApplyPendingEnemyHealth','ApplyPendingEnemyChildAnim(id,st.actor);','ApplyPendingEnemyChildAnimation','ApplyPendingEnemyPoseAfterSpawn','ApplyEnemyVisibility','if(!st.clientTerminal)ConfigureEnemyHitCollider(st);','RestoreReplicaNativeVisuals','ApplyEnemyVisibility'
+Check-Order $lifecycle TickEnemySync 'BroadcastEnemySnap();','TickEnemyChildAnim();','TickEnemyChildAnimation();','TickPendingEnemyChildAnim(dt);','DrainPendingEnemySpawns();','TickEnemyGhosts(dt);','TickEnemyDeathPresentations();'
+Check-Order $lifecycle TickEnemyGhosts 'ApplyEnemyPresence(st);','st.actor.transform.position=target;','body.Reinitialize();','spr.FlipX=st.flip;','ApplyEnemyBodyFrame(kv.Key,st,spr);','ApplyEnemyVisibility(st);','MeasureReplicaPresentation(spr,st);','TickReplicaBodyParts();','RemoveEnemyState'
+Check-Order $lifecycle HandleEnemyRemove 'ApplyEnemyTerminal(state,terminalStarted);','st.actor.transform.position=st.net;','RememberDeadEnemyGuid','BuryEnemyId'
+Check-Order $lifecycle ClearEnemies 'DropAllReplicaBodyParts();','ClearEnemyStates();','finalizedHostDeaths.Clear();','ClearEnemyChildPoseState();','ResetEnemyHealthState();','ResetEnemyChildAnimState();','ResetEnemyChildAnimationState();'
+Check-Order $floorBridge ResetLocalSessionState 'peerFloorMismatchSince.Clear();','RetireSessionRecovery();','ResetCombatSession();','ClearEnemies();','ResetFloorDescriptors();','ClearPeerState();','ClearManualPeer();','wireAdmission.Leave();','ResetIdentityAnnouncements();','sessionAuthority.LeaveSessionFlags();','runIdentityHello.LeaveRun();','ResetHeartStorageSession();','RefreshBossFlagProgressRun();','sessionAuthority.ClearFloors();','sessionFloorFollow.CancelPendingLoads();','sessionAuthority.ReleaseSlot();','connectionState.SetSinceLastRx(999f);'
+Check-Order $uiBridge TickGhosts 'networkPresentationUi.TickGhosts(newNetworkUiHost(this),dt);'
+Check-Order $ui TickGhosts 'ReleasePresentation(p.assignedSlot);','DestroyShadowPeer','DrawSmoothing.Clear','UnityEngine.Object.Destroy(go);','MakeGhost(host,p);','p.playoutHistory.Sample','if(!played)','InterpEntityHistory','go.transform.position=target;','DriveGhostAnimation','UpdateRemoteGunVisual','TickShadowPlayer','TickPresentation(dt);','TickMinimapMarkers(dt);','TickGhostCorpses();','ghosts.Remove(dead[i]);','ReleasePresentation(orphanSlot);','PruneRemoteGunVisuals();'
+Check-Order $present TickPresentation 'mismatchNow<EtgMultiplayerPlugin.PlayerPresentationPort.FloorGraceSeconds','SetPresentationReason(state,PresLink,!alive,poseRevision);','hiddenFor<HideGraceSeconds'
+Check-Order $uiBridge ClearGhosts 'networkPresentationUi.ClearGhosts(newNetworkUiHost(this));'
+Check-Order $ui ClearGhosts 'DrawSmoothing.ClearAll();','ClearShadowPlayers();','ClearGhostShots();','ReleasePresentation(PeerSlotForKey(host,kv.Key));','UnityEngine.Object.Destroy(kv.Value);','ghosts.Clear();','ghostCostumes.Clear();','DisposeAllRemoteGunVisuals','ReleaseMinimapMarkers();','ClearGhostCorpses();','peerFloorMismatchSince.Clear();','ReleaseAllScarfMesh();','ClearPlayerCheeseGhosts();','ClearPlayerCardboardGhosts();'
+Check-Order $plugin TickFrameInput 'EnforceWindowArrangement();','ToggleNetworkUi();','TryConsumeNetworkPanelEscape();','SyncNetworkPanelInputLock();'
+Check-Order $plugin OnGUI 'DrawSystemClock();','if(panelOpen)','GUISkinskin=GUI.skin;','GUI.skin=UiTheme.PanelSkin();','try{','GUI.Window(WindowId,win,DrawPanel,','finally{GUI.skin=skin;}','versionBadgeTailState.DrawVersionBadge(this);'
+Check-Order $plugin OnDestroy 'Application.logMessageReceived-=CaptureNativeFloorError;','ReleaseNetworkPanelInputLock();','SteamSessionTeardown','DisposeFoyerLobbyUi();','ClearNativeNetworkMenu();','ClearGhosts();','ClearEnemies();','ClearShadowPlayers();'
+Check-Order $uiBridge DrawPanel 'networkPresentationUi.DrawPanel(newNetworkUiHost(this),id);'
+Check-Order $ui DrawPanel 'GUILayout.BeginScrollView','LeaveNetworkSession("panel-stop",true);','GUILayout.EndScrollView();','GUILayout.EndVertical();','GUI.DragWindow();'
+'PASS network UI order: ghost lifecycle, visibility, window/input, GUI and teardown'
 
-function Project($names) {
-    foreach ($name in $names.Split(' ')) {
-        if (!$members[$name]) { throw "Missing member: $name" }
-        $members[$name] | ForEach-Object ToString
-    }
-}
-# Exercise the actual local declarations on both sides of the floor-mismatch gate.
-function Gate($method, $names) {
-    $locals = $members[$method][0].Body.DescendantNodes() | Where-Object {
+function Gate($types, $method, $names) {
+    $locals = (Pick $types $method).Body.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.LocalDeclarationStatementSyntax] -and
         $_.Declaration.Variables[0].Identifier.ValueText -cin $names
     }
@@ -339,31 +320,73 @@ function Gate($method, $names) {
 }
 
 $code = @(
-    'using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text; using System.Net;'
-    foreach ($unit in 'SampleHistory','LobbyPanelInputSessionCore') {
+    'using System; using System.Collections.Generic; using System.Text; using System.Net;'
+    foreach ($unit in 'LobbyPanelInputSessionCore','CoopRecoveryInteractionCore') {
         (Parse-Unit $unit).Members | ForEach-Object ToString
     }
     'namespace EtgMultiplayer {'
-    (Parse-Unit Protocol).Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'WireProtocol' } | ForEach-Object ToString
-    'public partial class EtgMultiplayerPlugin {'
-    Project 'PluginVersion ProtocolRevision EnemyOutageHoldSlack EnemyOutageRecoveryGrace PeerTimeout ReplicaHeldByOutage RemotePoseFresh'
-    Project 'GhostFloorMismatchGraceSeconds GhostDestroyGraceSeconds peerFloorMismatchSince PeerFloorMismatchSeconds'
-    'bool BodyAlive(Peer p) {'
-    Gate TickGhosts 'fresh','sameFloor','mismatch','alive'
-    'return alive; } bool LinkVisible(Peer peer) {'
-    Gate TickPresentation 'sameFloorNow','mismatchNow','alive'
+    $protocol
+    'internal sealed class NetworkPresentationUi {'
+    Pick $ui 'GhostFloorMismatchGraceSeconds GhostDestroyGraceSeconds PeerFloorMismatchSeconds IWindow window SWP_NOSIZE EnsureResolution TryPlace EnforceWindowArrangement TryConsumeNetworkPanelEscape SyncInput ReleaseInput'
+    $ui.Members | Where-Object { $_.Identifier.ValueText -cin 'NetworkPresentationUi','TryGetBraveInput' }
+    'internal bool BodyAlive(EtgMultiplayerPlugin.NetworkUiHost host, EtgMultiplayerPlugin.Peer p) {'
+    Gate $ui TickGhosts 'fresh','sameFloor','mismatch','alive'
+    'return alive; } internal sealed class NativeWindow : IWindow {'
+    Pick $native 'EnumWindowsProc windowLookupProc windowLookupClassBuf windowLookupUnity windowLookupResult windowLookupHiddenFallback Find WindowLookup Visible'
+@'
+    class Process {
+        public int Id=7;
+        public IntPtr MainWindowHandle=(IntPtr)99;
+        public static Process GetCurrentProcess() { return new Process(); }
+    }
+    int[] handles;
+    void EnumWindows(EnumWindowsProc callback, IntPtr pid) {
+        foreach (int h in handles) if(!callback((IntPtr)h,pid)) break;
+    }
+    void GetWindowThreadProcessId(IntPtr h,out uint owner) { owner=(int)h==1 ? 8u : 7u; }
+    int GetClassName(IntPtr h,StringBuilder b,int n) { b.Append((int)h==4 ? "UnityWndClass":"other"); return b.Length; }
+    int GetWindowTextLength(IntPtr h) { return (int)h==5 ? 0 : 1; }
+    bool IsWindowVisible(IntPtr h) { return (int)h!=2; }
+    public void EnsureResolution(int width, int height) { throw new Exception("unexpected fake lookup resolution"); }
+    public void Place(IntPtr handle, IntPtr after, int x, int y, uint flags) { throw new Exception("unexpected fake lookup placement"); }
+    internal void Selection() {
+        handles=new[]{1,2,3,4}; EtgMultiplayerPlugin.Check((int)Find()==4,"prefer Unity");
+        var callback=windowLookupProc; var buffer=windowLookupClassBuf;
+        handles=new[]{1,5,2,3}; EtgMultiplayerPlugin.Check((int)Find()==3,"visible, same owner, titled");
+        handles=new[]{1,2}; EtgMultiplayerPlugin.Check((int)Find()==2,"hidden fallback");
+        handles=new[]{1,5}; EtgMultiplayerPlugin.Check((int)Find()==99,"no stale handle");
+        EtgMultiplayerPlugin.Check(ReferenceEquals(callback,windowLookupProc) && ReferenceEquals(buffer,windowLookupClassBuf) &&
+            ReferenceEquals(callback.Target,this),"cached per-instance callback and buffer");
+        var other=new NativeWindow { handles=new[]{4} }; other.Find();
+        EtgMultiplayerPlugin.Check(!ReferenceEquals(callback,other.windowLookupProc) &&
+            !ReferenceEquals(buffer,other.windowLookupClassBuf),"distinct lookup instances");
+    }
+    } }
+    public partial class EtgMultiplayerPlugin {
+'@
+    Pick $plugin 'PluginVersion EnemyOutageHoldSlack EnemyOutageRecoveryGrace ReplicaHeldByOutage RemotePoseFresh peerFloorMismatchSince panelOpen NetworkPanelInputSource panelInputLockedPlayer lobbyPanelInput WindowForceSeconds HWND_BOTTOM'
+    Pick (Types (Parse-Unit Session) EtgMultiplayerPlugin) PeerTimeout
+    Pick (Types (Parse-Unit RecoveryCompletion) EtgMultiplayerPlugin) coopRecoveryInteraction
+    Pick (Types (Parse-Unit KeyOptions) EtgMultiplayerPlugin) nativeRebindTarget
+    Pick $uiBridge 'networkPresentationUi GhostFloorMismatchGraceSeconds PeerFloorMismatchSeconds SyncNetworkPanelInputLock ReleaseNetworkPanelInputLock TryConsumeNetworkPanelEscape EnforceWindowArrangement'
+    'internal struct NetworkUiHost {'
+    Pick $uiHost 'owner NetworkUiHost peerFloorMismatchSince RemotePoseFresh IsClient myFloor hostFloorCounter lobbyPanelInput panelOpen nativeRebindTarget coopRecoveryInteraction SyncNetworkPanelInputLock LogBoth Log wantWindow wantWindowPosition WindowForceSeconds windowPlacedLogged windowPlaceFailLogged winH winW winX winY HWND_BOTTOM'
+    '} internal struct PlayerPresentationPort {'
+    Pick $presentPort 'owner PlayerPresentationPort CurrentFloor PoseFresh FloorMismatchSeconds FloorGraceSeconds'
+    '}'
+    'bool LinkVisible(Peer peer) { var port = new PlayerPresentationPort(this);'
+    Gate $present TickPresentation 'sameFloorNow','mismatchNow','alive'
     'return alive; }'
-    Project 'panelOpen coopRecoveryInteraction CoopRecoveryInteractionCore lobbyPanelInput NetworkPanelInputSource panelInputLockedPlayer TryGetBraveInput SyncNetworkPanelInputLock ReleaseNetworkPanelInputLock TryConsumeNetworkPanelEscape'
-    Project 'EnumWindowsProc windowLookupProc windowLookupClassBuf windowLookupUnity windowLookupResult windowLookupHiddenFallback FindOwnWindowHandle WindowLookup'
 @'
     static int checks;
-    static void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }
+    internal static void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }
     void LogBoth(string s) {}
-    static class Time { public static int frameCount; public static float unscaledTime; }
-    class Peer { public int assignedSlot, floor; public bool hasPos=true,hasIdentity=true; public float lastPacketTime; }
-    bool IsClient,hosting,sessionStarted;
+    BepInEx.Logging.ManualLogSource Log=new BepInEx.Logging.ManualLogSource();
+    internal class Peer { public int assignedSlot, floor; public bool hasPos=true,hasIdentity=true; public float lastPacketTime; }
+    bool IsClient;
     int myFloor=3,hostFloorCounter=2;
     float sinceLastRx,lastDownlinkGap,lastDownlinkGapEndedAt;
+    bool BodyAlive(Peer p) { return networkPresentationUi.BodyAlive(new NetworkUiHost(this),p); }
     void Poses() {
         Peer p=new Peer {assignedSlot=1,floor=3};
         Time.unscaledTime=0; Check(BodyAlive(p) && LinkVisible(p), "mismatch starts");
@@ -377,11 +400,81 @@ $code = @(
         Check(BodyAlive(p), "shared outage holds pose");
         sinceLastRx=8; Check(!BodyAlive(p), "peer timeout ends hold");
     }
-    static string trace;
+    internal static string trace;
+    void Panel() {
+        trace=""; coopRecoveryInteraction.OpenNetworkPanel();
+        var gm=GameManager.Instance;
+        gm.PrimaryPlayer=new PlayerController();
+        SyncNetworkPanelInputLock(); SyncNetworkPanelInputLock();
+        Check(trace=="+0", "lock once");
+        gm.PrimaryPlayer=new PlayerController { PlayerIDX=1 };
+        SyncNetworkPanelInputLock();
+        Check(trace=="+0F-0+1", "flush and release old player before acquiring new");
+        gm.IsLoadingLevel=true; SyncNetworkPanelInputLock();
+        Check(trace=="+0F-0+1-1" && panelInputLockedPlayer==null, "release without an input instance");
+        gm.IsLoadingLevel=false; gm.PrimaryPlayer=new PlayerController(); SyncNetworkPanelInputLock();
+        nativeRebindTarget=0;
+        Check(!TryConsumeNetworkPanelEscape() && panelOpen, "rebind owns escape");
+        nativeRebindTarget=-1;
+        Input.Pressed=false;
+        Check(!TryConsumeNetworkPanelEscape() && panelOpen, "no escape input");
+        Input.Pressed=true;
+        Check(TryConsumeNetworkPanelEscape() && !panelOpen && panelInputLockedPlayer==null, "escape releases");
+        Check(TryConsumeNetworkPanelEscape(), "consume same-frame repeat");
+        Time.frameCount++; ReleaseNetworkPanelInputLock();
+        Check(!TryConsumeNetworkPanelEscape() && trace=="+0F-0+1-1+0F-0", "no repeated release");
+    }
+    bool wantWindow,wantWindowPosition,windowPlacedLogged,windowPlaceFailLogged;
+    int winH,winW,winX,winY;
+    sealed class FakeWindow : NetworkPresentationUi.IWindow {
+        public string events="";
+        public IntPtr handle;
+        public bool visible;
+        public int width,height,x,y;
+        public IntPtr after;
+        public uint flags;
+        public void EnsureResolution(int w,int h) { events+="R"; width=w; height=h; }
+        public IntPtr Find() { events+="F"; return handle; }
+        public bool Visible(IntPtr h) { events+="V"; return visible; }
+        public void Place(IntPtr h,IntPtr a,int px,int py,uint f) { events+="P"; after=a; x=px; y=py; flags=f; }
+    }
+    void WindowPlacement() {
+        var fake=new FakeWindow();
+        var ui=new NetworkPresentationUi(fake);
+        winW=960; winH=540; winX=9; winY=7;
+        var host=new NetworkUiHost(this);
+        Time.frameCount=16;
+        ui.EnforceWindowArrangement(host);
+        Check(fake.events=="", "disabled window arrangement");
+        wantWindow=wantWindowPosition=true;
+        Time.frameCount=15;
+        ui.EnforceWindowArrangement(host);
+        Check(fake.events=="R" && fake.width==960 && fake.height==540, "resolution before placement cadence");
+        fake.events=""; Time.frameCount=16;
+        ui.EnforceWindowArrangement(host);
+        Check(fake.events=="RF" && windowPlaceFailLogged && !windowPlacedLogged, "no handle never placed");
+        fake.events=""; fake.handle=(IntPtr)2;
+        ui.EnforceWindowArrangement(host);
+        Check(fake.events=="RFVP" && windowPlacedLogged && fake.after==(IntPtr)1 &&
+            fake.x==9 && fake.y==7 && fake.flags==0x51, "hidden window placed behind without activation");
+        fake.events=""; fake.visible=true;
+        ui.EnforceWindowArrangement(host);
+        Check(fake.events=="RFVP" && fake.flags==0x11, "visible window does not request show");
+    }
+    public static string Verify() {
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410 && PluginVersion=="0.410.0","protocol");
+        new EtgMultiplayerPlugin().Poses();
+        new EtgMultiplayerPlugin().Panel();
+        new NetworkPresentationUi.NativeWindow().Selection();
+        new EtgMultiplayerPlugin().WindowPlacement();
+        return "STAGE6_13_14 PASS checks="+checks+" failures=0 wire=255/410/0.410.0 C#5 offline; native=false";
+    }
+    }
+    static class Time { public static int frameCount; public static float unscaledTime,realtimeSinceStartup; }
     class PlayerController {
         public int PlayerIDX;
-        public void SetInputOverride(string key) { trace+="+"+PlayerIDX; }
-        public void ClearInputOverride(string key) { if(key!="etgm_network_panel") throw new Exception(key); trace+="-"+PlayerIDX; }
+        public void SetInputOverride(string key) { if(key!="etgm_network_panel") throw new Exception(key); EtgMultiplayerPlugin.trace+="+"+PlayerIDX; }
+        public void ClearInputOverride(string key) { if(key!="etgm_network_panel") throw new Exception(key); EtgMultiplayerPlugin.trace+="-"+PlayerIDX; }
     }
     class GameManager {
         public static GameManager Instance=new GameManager();
@@ -395,62 +488,15 @@ $code = @(
         public bool WasPressed;
         public static bool HasInstanceForPlayer(int id) { return id==0; }
         public static BraveInput GetInstanceForPlayer(int id) { if(id!=0) throw new Exception("missing input"); return PlayerlessInstance; }
-        public void Flush() { trace+="F"; }
+        public void Flush() { EtgMultiplayerPlugin.trace+="F"; }
     }
     enum KeyCode { Escape }
-    static class Input { public static bool GetKeyDown(KeyCode key) { return true; } }
-    int nativeRebindTarget;
-    void Panel() {
-        trace=""; coopRecoveryInteraction.OpenNetworkPanel();
-        var gm=GameManager.Instance;
-        gm.PrimaryPlayer=new PlayerController();
-        SyncNetworkPanelInputLock(); SyncNetworkPanelInputLock();
-        Check(trace=="+0", "lock once");
-        gm.PrimaryPlayer=new PlayerController { PlayerIDX=1 };
-        SyncNetworkPanelInputLock();
-        Check(trace=="+0F-0+1", "flush and release old player before acquiring new");
-        gm.IsLoadingLevel=true; SyncNetworkPanelInputLock();
-        Check(trace=="+0F-0+1-1" && panelInputLockedPlayer==null, "release without an input instance");
-        gm.IsLoadingLevel=false; gm.PrimaryPlayer=new PlayerController(); SyncNetworkPanelInputLock();
-        Check(!TryConsumeNetworkPanelEscape() && panelOpen, "rebind owns escape");
-        nativeRebindTarget=-1;
-        Check(TryConsumeNetworkPanelEscape() && !panelOpen && panelInputLockedPlayer==null, "escape releases");
-        Check(TryConsumeNetworkPanelEscape(), "consume same-frame repeat");
-        Time.frameCount++; ReleaseNetworkPanelInputLock();
-        Check(!TryConsumeNetworkPanelEscape() && trace=="+0F-0+1-1+0F-0", "no repeated release");
+    static class Input {
+        public static bool Pressed=true;
+        public static bool GetKeyDown(KeyCode key) { return key==KeyCode.Escape && Pressed; }
     }
-
-    // Keep the real lookup callback but substitute all native APIs and Process.
-    class Process {
-        public int Id=7;
-        public IntPtr MainWindowHandle=(IntPtr)99;
-        public static Process GetCurrentProcess() { return new Process(); }
-    }
-    int[] handles;
-    void EnumWindows(EnumWindowsProc callback, IntPtr pid) {
-        foreach (int h in handles) if(!callback((IntPtr)h,pid)) break;
-    }
-    void GetWindowThreadProcessId(IntPtr h,out uint owner) { owner=(int)h==1 ? 8u : 7u; }
-    int GetClassName(IntPtr h,System.Text.StringBuilder b,int n) { b.Append((int)h==4 ? "UnityWndClass":"other"); return b.Length; }
-    int GetWindowTextLength(IntPtr h) { return 1; }
-    bool IsWindowVisible(IntPtr h) { return (int)h!=2; }
-    void Windows() {
-        handles=new[]{1,2,3,4}; Check((int)FindOwnWindowHandle()==4, "prefer Unity");
-        var callback=windowLookupProc; var buffer=windowLookupClassBuf;
-        handles=new[]{1,2,3}; Check((int)FindOwnWindowHandle()==3, "visible, same owner");
-        handles=new[]{1,2}; Check((int)FindOwnWindowHandle()==2, "hidden fallback");
-        handles=new[]{1}; Check((int)FindOwnWindowHandle()==99, "no stale handle");
-        Check(ReferenceEquals(callback,windowLookupProc) && ReferenceEquals(buffer,windowLookupClassBuf) &&
-            ReferenceEquals(callback.Target,this), "cached per-instance callback and buffer");
-    }
-    public static string Verify() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410 && PluginVersion=="0.410.0","protocol");
-        new EtgMultiplayerPlugin().Poses();
-        new EtgMultiplayerPlugin().Panel();
-        new EtgMultiplayerPlugin().Windows();
-        return "STAGE6_13_14 PASS checks="+checks+" failures=0 wire=255/410/0.410.0 C#5 offline; native=false";
-    }
-} }
+}
+namespace BepInEx.Logging { internal class ManualLogSource { public void LogWarning(string value) {} } }
 '@
 ) -join [Environment]::NewLine
 Run-PlaybackProbe $code Verify

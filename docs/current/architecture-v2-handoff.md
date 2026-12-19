@@ -1,4 +1,4 @@
-# #3158 测试治理接力断点（2026-12-19 19:47，Codex 已接管）
+# #3158 测试治理接力断点（2026-12-19 19:55，Codex 冻结复验）
 
 ## 目标与验收口径
 
@@ -20,7 +20,8 @@
   - 完整验证日志：`C:\Users\admin\.gemini\antigravity\brain\6f550c95-b287-4119-a3e3-414fec410981\scratch\final_verify_ecabb1c99\build_and_verify.log`
 - 接管基线 `9379db749`，在独立树 `C:\workbase\etg-wt-3158-close` 合入主线两提交的文档差异（`280589754`），再回迁移树合并。w70 的旧只读派单已终止调度，进程与网关连接均不在，状态文件仍为 RUNNING，远端状态未知，不补派原任务。
 - `1325d03a0` 已同步。五项 Steam 运行器对照通过；Affected 对 CacheCensus、AllocHooks 和 AllocAttribution 补 Diagnostics，静核 Full 未增减。完整存档夹具 45 条编译错误，单加安装引用仍有 51 条缺依赖，#3165 保留 FAIL。初始 143 个分支提交逐树安全检查通过。
-- `C:\workbase\etg-refactor-plan-v10\v2-3158\codex106` 下 `tasks.json` 和 `results` 为 106a–g 已返回；迁移树复跑通过会话接力、准入、身份包、根回放，Stage6 回放 18 项过但 UI 仍失败；R2 130 项过，随后 R26A 日志重绑失败，未拆掉联测。I7 尚未提交，107b 复核指出照明采样和到期覆盖需补。`review/tasks.json`：107a 修 `offline/Session/test_r26_a_session.ps1`、`support/t3/Session/R26A.ps1`，107b/c 只读。下一批 108a Stage6 UI、108b W11-09 照明，见 `finish/tasks.json`；工作树 `C:\workbase\etg-wt-testgov-<id>`，核各目录 `*.status.json` 及 `git diff`，不自动重派。Codex 串行集成并独占共享工具及文档。
+- `C:\workbase\etg-refactor-plan-v10\v2-3158\codex106` 下 `results`、`review`、`finish` 为 106a–g、107a–c、108a–b，全部返回，工作树 `C:\workbase\etg-wt-testgov-<id>` 保留各自原差异，勿重复集成。`c705149eb` 后合入 107/108。已复跑通过会话接力、准入、身份包、根回放、Stage6 回放 18 + UI 28；I7 两负控、楼层窗口 14，按 107b 补照明真实外层、采样和两秒到期，W11-09 56 项、5 逃逸及 3 变异。R2 130 项、R26A 钱包重绑 13 负控及 8192 次重复 0 B 通过，但后续广域投影缺 `ActiveItemAnswer`，保留联测 FAIL。
+- 107c 三项：金币广播补选 Diagnostics；Steam 房间策略固定提交 HEAD 和 34fe8d50f 均含负控退出 0；恢复 NAS Job 父子进程回收（本地假进程 PASS）、Steam 取证 Python、PolicyRelayChecks（需独立 relay 产物，未执行），真实 NAS 入口仅静核。Python 不加 `-I` 才有用户 Pillow。历史纯哈希回执检查不恢复，不改变传输协议。新候选 `C:\workbase\etg-wt-3158-rc106`，核 `git rev-parse HEAD`，独占 `C:\workbase\etg-tmp-3158-rc106`；调度目录 `codex106/rc` 下读日志和 exit，候选 `etg-test-lab/runs/offline` 读 JSON；未结束先核进程，不重跑。
 - 既往保留阻塞：不碰 `%TEMP%\etg3158-c103/c104/c105-*`；`native/steamnet_bridge/tools/{build_game_relay,gen_managed_dto}.py` 有 2 处历史扁平 `src/` 路径（非 `tests/` 迁移引起）；`tools/sync_audit/audit.py:73–87` 有旧根存在时才触发的条件分支；`tests/steam-pair/` 另有 22 份无直接 `-Test` 消费者文件未盲恢复。
 
 ## `ecabb1c99` 真实全量验证结果（已实跑完成，耗时 21m40s）

@@ -14,13 +14,16 @@ if ($Revision) {
         ForEach-Object { [IO.Path]::GetRelativePath($ProductRoot, $_.FullName) })
 }
 function Get-ProductText([string]$path) {
-    if ($path -notlike 'tests/*') {
+    if ($path -eq 'etg-test-lab/support/steam-sockets/FakeBridgeExports.cs') {
+        if ($Revision -and !(git -C $ProductRoot ls-tree --name-only $commit -- $path)) {
+            $path = 'tests/steam-sockets/FakeBridgeExports.cs'
+        }
+    } else {
         $hits = $sourcePaths.Where({ [IO.Path]::GetFileName($_) -eq $path })
         if ($hits.Count -ne 1) { throw "Expected one $path under src, found $($hits.Count)" }
         $path = $hits[0]
     }
     if (!$Revision) {
-        if ($path -eq 'tests/steam-sockets/FakeBridgeExports.cs') { $path = 'etg-test-lab/support/steam-sockets/FakeBridgeExports.cs' }
         return [IO.File]::ReadAllText((Join-Path $ProductRoot $path))
     }
     $lines = git -C $ProductRoot show "${commit}:$path"
@@ -121,7 +124,7 @@ if ($hasDifficulty) {
 foreach ($name in 'ConnectionStateCore','SteamLobby','SteamRejoinRules','SteamParticipantBindings','SteamConnectFlow','Transport','TransportPolicy','SteamSocketsTransport','SteamSocketsNative','Protocol','ReliableStream') {
     $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText "EtgMultiplayer$name.cs")))
 }
-$trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText 'tests/steam-sockets/FakeBridgeExports.cs')))
+$trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText 'etg-test-lab/support/steam-sockets/FakeBridgeExports.cs')))
 $roomFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../../contracts/fixtures/SteamSocketsRoomPolicyTests.cs'))
 if ($topLevelLegacy) {
     # Keep the unchanged, throwing legacy stand-in at the production type's namespace scope.
