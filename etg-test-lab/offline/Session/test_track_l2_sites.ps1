@@ -493,22 +493,6 @@ namespace EtgMultiplayer {
     }
 }
 "@
-if ($MyInvocation.InvocationName -eq '.') {
-    # Temporary data adapter for the still-scheduled, unmodified donor only. The merged gate neither
-    # reads Git history nor depends on these layouts. Remove this branch when the donor is retired.
-    if ([IO.Path]::GetFileName($MyInvocation.ScriptName) -ceq 'test_track_q1_sites.ps1') {
-        $path = 'src/Gameplay/Combat/EtgMultiplayerRatMaze'
-        $q1Old = foreach ($file in "$path.cs","$($path)Input.cs") {
-            $lines = git --no-optional-locks -C $root show "ac2ac2143113a650751ae152c129841ad94aa7e5:$file"
-            if ($LASTEXITCODE) { throw "Missing legacy donor input: $file" }
-            @{ Path=(Join-Path $root $file); Text=($lines -join [char]10) }
-        }
-        $legacyIndex = New-TestInputIndex -VirtualSource $q1Old
-        $l2Fields = @(Plugin-Members $legacyIndex | Where-Object { $_.Kind -eq 'Field' -and !$_.IsStatic -and !$_.IsImplicitlyDeclared })
-        $newFields = @($fields | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -in $q1Old.Path })
-    }
-    return
-}
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649'
 $baselineChecks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 $inputChecks = [EtgMultiplayer.EtgMultiplayerPlugin]::RunInputSelection()

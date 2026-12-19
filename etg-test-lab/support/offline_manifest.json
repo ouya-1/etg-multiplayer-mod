@@ -5619,15 +5619,6 @@
       "review": "Checks rat-maze baseline ownership and mutation controls."
     },
     {
-      "path": "offline/Session/test_track_q1_sites.ps1",
-      "capabilities": [
-        "offline",
-        "source",
-        "compiler"
-      ],
-      "review": "Checks rat-maze input selection and sequence mismatch behavior."
-    },
-    {
       "path": "offline/Gameplay/test_track_n2_state.ps1",
       "capabilities": [
         "offline",
@@ -6433,6 +6424,15 @@
         "compiler"
       ],
       "review": "回收及代际借用、未知/重复移除、0x30封口及两真实Harmony绑定，代际变异可选入口。"
+    },
+    {
+      "path": "offline/Session/test_track_k3_state.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "只读本地源码并在内存编译，校验状态归属与实例隔离、重置、生成迭代器及报文布局。"
     }
   ]
 }
