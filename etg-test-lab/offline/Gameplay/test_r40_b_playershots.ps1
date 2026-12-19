@@ -34,8 +34,8 @@ function Slice($text, $start, $end) {
 $shots = [IO.File]::ReadAllText((SourcePath 'PlayerShots'))
 $lease = [IO.File]::ReadAllText((SourcePath 'PlayerShotLease'))
 $leaseHost = [IO.File]::ReadAllText((SourcePath 'BigShotgun'))
-$prod = [IO.File]::ReadAllText((SourcePath 'PlayerShotProduction'))
-$index = New-TestInputIndex -SourceFiles @((SourcePath 'Protocol'), (SourcePath 'Mod'), (SourcePath 'BigShotgun'), (SourcePath 'ProjectileWire'))
+$index = New-TestInputIndex -SourceFiles @((SourcePath 'Protocol'), (SourcePath 'Mod'), (SourcePath 'BigShotgun'),
+    (SourcePath 'ProjectileWire'), (SourcePath 'PlayerShotProduction'), (SourcePath 'Weapons'), (SourcePath 'Transport'))
 $wire = 'EtgMultiplayer.WireProtocol'
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 
@@ -44,6 +44,7 @@ using System;
 using System.Collections.Generic;
 using EtgMultiplayer;
 namespace EtgMultiplayer {
+using Port = EtgMultiplayer.EtgMultiplayerPlugin.PlayerShotProductionPort;
 internal struct PeerHandle {}
 public sealed class EtgMultiplayerPlugin {
 '@
@@ -52,9 +53,9 @@ $cs += (Get-TestMember -Index $index -TypeName $wire -Kind Field -Name Compatibi
 $cs += (Get-TestMember -Index $index -TypeName $plugin -Kind Field -Name PluginVersion).Source
 $cs += (Get-TestMember -Index $index -TypeName $plugin -Kind Field -Name MaxPeers).Source
 $cs += (Get-TestMember -Index $index -TypeName $plugin -Kind Field -Name Magic).Source
-$cs += (Slice $prod 'private const int PlayerShotProductionCapacity =' ';') + ';'
+$cs += (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.PlayerShotProductionFlow.PlayerShotProductionCapacity').Source
 $cs += 'class PlayerShotProductionEntry {'
-$cs += Slice $prod 'public struct AdmittedRows' 'public ProductionLife life;'
+$cs += (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PlayerShotProductionFlow.Entry.AdmittedRows').Source
 $cs += '}'
 # Use the real receive-side port, lease storage and forwarding methods on their host.
 $cs += (Slice $leaseHost 'internal struct PlayerShotLeasePort' 'internal uint LocalBinding()') + '}'
@@ -66,9 +67,33 @@ $cs += Slice $shots 'private const int TeammateShotCapacity =' 'private readonly
 $cs += Slice $shots 'private static SlotEndedShots[] CreateEndedTeammateShotsBySlot(' 'private void ClearEndedTeammateShotsForSlot('
 $cs += Slice $shots 'private static ulong PlayerShotKey(' 'private static tk2dBaseSprite PlayerShotSprite('
 $cs += Slice $shots 'private bool HandlePlayerShotEnds(' 'private void TickPlayerShots('
-$cs += Slice $prod 'private readonly List<uint> playerShotEndScratch' 'private readonly List<PlayerShot> playerShotLocalScratch'
-$cs += Slice $prod 'private struct PendingPlayerShotEnd' 'private bool PlayerShotEndOwnerCurrent('
-$cs += Slice $prod 'private bool SendPlayerShotEndBatch(' 'private void FlushPlayerShotProduction('
+# The flush body belongs to the flow; retain its real port calls to the fixture transport.
+$flow = 'EtgMultiplayer.PlayerShotProductionFlow'
+$cs += (New-TestProjection -Index $index -MemberIds @(
+    "T:$flow.PendingPlayerShotEnd"
+    "T:$flow.PlayerShotEndQueue"
+    "F:$flow.PlayerShotEndBatchLimit"
+    "F:$flow.playerShotEndScratch"
+    "F:$flow.playerShotEndIndices"
+    "F:$flow.playerShotEndBatchIds"
+    "F:$flow.sendingPlayerShotEnds"
+)).Code
+foreach($name in 'SendPlayerShotEndBatch','SendPlayerShotEndBatchCore'){
+    $cs += (Get-TestMember -Index $index -TypeName $flow -Kind Method -Name $name).Source
+}
+$port = "$plugin.PlayerShotProductionPort"
+$cs += 'internal struct PlayerShotProductionPort {'
+$cs += (New-TestProjection -Index $index -MemberIds @(
+    "F:$port.host"
+    "M:$port.#ctor(EtgMultiplayer.EtgMultiplayerPlugin)"
+    "F:$port.PlayerShotHeaderSize"
+    "F:$port.MsgPlayerShotEnds"
+    "F:$port.ProjectileSnapshotInterval"
+)).Code
+foreach($name in 'BuildEnds','WriteHeader','Send','Drop','NoteEndsSent'){
+    $cs += (Get-TestMember -Index $index -TypeName "$plugin+PlayerShotProductionPort" -Kind Method -Name $name).Source
+}
+$cs += '}'
 $cs += @'
     const byte ProtocolRevision = Revision;
     internal class Peer { public bool playerShotShell; public uint originBinding = 11; public bool recoveryRequired, transportRecoveryPending; }
@@ -205,11 +230,14 @@ $cs += @'
     byte[] BuildPlayerShotEndsPacket(List<uint> ids, PlayerShotOwnerLease lease, byte[] a) {
         throw new Exception("expected relay");
     }
-    bool PlayerShotProductionContextCurrent(object c) { return true; }
-    bool PlayerShotTargetIdentityCurrent(PlayerShotProductionTarget t) { return true; }
-    bool PlayerShotEndOwnerCurrent(PendingPlayerShotEnd e) { return true; }
+    bool PlayerShotProductionContextCurrent(Port port, object c) { return true; }
+    bool PlayerShotTargetIdentityCurrent(Port port, PlayerShotProductionTarget t) { return true; }
+    bool PlayerShotEndOwnerCurrent(Port port, PendingPlayerShotEnd e) { return true; }
+    bool SendPlayerShotEndBatch(PlayerShotEndQueue q, int first, float now) {
+        return SendPlayerShotEndBatch(new Port(this), q, first, now);
+    }
     void ShotDropLog(string tag, string why) { throw new Exception(why); }
-    enum SendResult { Sent, WouldBlock, NotConnected }
+    internal enum SendResult { Sent, WouldBlock, NotConnected }
     PlayerShotEndQueue nested;
     bool block;
     SendResult TrySendTo(byte[] a, PeerHandle h) {

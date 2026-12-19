@@ -35,8 +35,7 @@ $shots = [IO.File]::ReadAllText((SourcePath 'PlayerShots'))
 $lease = [IO.File]::ReadAllText((SourcePath 'PlayerShotLease'))
 $leaseHostPath = SourcePath 'BigShotgun'
 $leaseHost = [IO.File]::ReadAllText($leaseHostPath)
-$prod = [IO.File]::ReadAllText((SourcePath 'PlayerShotProduction'))
-$index = New-TestInputIndex -SourceFiles @((SourcePath 'Protocol'), (SourcePath 'Mod'), $leaseHostPath)
+$index = New-TestInputIndex -SourceFiles @((SourcePath 'Protocol'), (SourcePath 'Mod'), $leaseHostPath, (SourcePath 'PlayerShotProduction'))
 $wire = 'EtgMultiplayer.WireProtocol'
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 
@@ -53,9 +52,9 @@ $cs += (Get-TestMember -Index $index -TypeName $wire -Kind Field -Name Compatibi
 $cs += (Get-TestMember -Index $index -TypeName $plugin -Kind Field -Name PluginVersion).Source
 $cs += (Get-TestMember -Index $index -TypeName $plugin -Kind Field -Name MaxPeers).Source
 $cs += (Get-TestMember -Index $index -TypeName $plugin -Kind Field -Name Magic).Source
-$cs += (Slice $prod 'private const int PlayerShotProductionCapacity =' ';') + ';'
+$cs += (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.PlayerShotProductionFlow.PlayerShotProductionCapacity').Source
 $cs += 'class PlayerShotProductionEntry {'
-$cs += Slice $prod 'public struct AdmittedRows' 'public ProductionLife life;'
+$cs += (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PlayerShotProductionFlow.Entry.AdmittedRows').Source
 $cs += '}'
 # Receive-side port and forwarding members keep their production owner.
 $cs += (Slice $leaseHost 'internal struct PlayerShotLeasePort' 'internal uint LocalBinding()') + '}'

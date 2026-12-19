@@ -102,11 +102,30 @@ using Projectile = EtgMultiplayer.EtgMultiplayerPlugin.Projectile;
             Pick ProjectileSnapshotRoute IsNewer ProjectileSnapshotRouter
             '}'
         }
+        if ($hasRouter) {
+            'internal sealed class ProjectileReplicaLifecycle {'
+            (Pick ProjectileReplicaLifecycle ApplyProjectilePlayerCollision ProjectileReplicaLifecycle).Replace(
+                'Port port','EtgMultiplayerPlugin.ProjectileLifecyclePort port').Replace(
+                'NetworkProjectile state','EtgMultiplayerPlugin.NetworkProjectile state').Replace(
+                'CollisionMask.LayerToMask(CollisionLayer.PlayerHitBox)',
+                'EtgMultiplayerPlugin.CollisionMask.LayerToMask(EtgMultiplayerPlugin.CollisionLayer.PlayerHitBox)')
+            '}'
+        }
         'class EtgMultiplayerPlugin {'
         $types=@('RemoteProjectileCollision','RemoteProjectileExplosion','ClientReflectionPredictionPhase','ClientReflectionPredictionState','NetworkProjectile','RemoteProjectileExpirySeconds')
         if ($hasRouter) {
             Pick Projectiles $types
-            Pick ProjectileReplicaLifecycle @('NetworkProjectile','ApplyProjectilePlayerCollision')
+            # Use the fixture vector at the Unity boundary; do not replace the numeric/scratch logic.
+            (Pick BeholsterCharge NetworkProjectile).Replace('UnityEngine.Vector2','Vector2')
+            Pick BeholsterCharge @('ApplyProjectilePlayerCollision','projectileReplicaLifecycle')
+            $port = @((Unit BeholsterCharge).Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'ProjectileLifecyclePort' })
+            if ($port.Count -ne 1) { throw 'Missing real ProjectileLifecyclePort' }
+            'internal struct ProjectileLifecyclePort {'
+            $port[0].Members | Where-Object {
+                $_.Identifier.ValueText -cin 'ProjectileLifecyclePort','AddTrackedCollisionLayerIgnoreOverride' -or
+                $_.Declaration.Variables.Identifier.ValueText -ccontains 'owner'
+            } | ForEach-Object ToString
+            '}'
             Pick PlayerProjectileTargets IsProjectileSampleNewer
         } else {
             Pick LegacyProjectiles ($types+@('IsProjectileSampleNewer','ApplyProjectilePlayerCollision'))
@@ -199,8 +218,8 @@ using Projectile = EtgMultiplayer.EtgMultiplayerPlugin.Projectile;
         public static GameManager Instance;
         public PlayerController PrimaryPlayer=new PlayerController();
     }
-    enum CollisionLayer {PlayerHitBox}
-    static class CollisionMask {public static int LayerToMask(CollisionLayer layer){return 1;}}
+    internal enum CollisionLayer {PlayerHitBox}
+    internal static class CollisionMask {public static int LayerToMask(CollisionLayer layer){return 1;}}
     void AddTrackedCollisionLayerIgnoreOverride(Projectile p,int layer){throw new Exception("unexpected persistent ignore");}
     void ApplyProjectileVisual(NetworkProjectile state){ApplyProjectilePlayerCollision(state,state.projectile);}
     Vector2 ComputePredictedReflectionVelocity(Projectile p,GameActor a,bool retarget,float speed){return Vector2.zero;}
