@@ -16,8 +16,31 @@ $path = Section 'public static void MajorDamagePostfix(' 'private bool ReadFoldi
 $path = $path.Replace((Section 'if (IsClient && packet.Length >= RatTrapdoorWire.Header' 'if (!IsClient || (packet.Length != EnvironmentPacketSize' $path), '')
 $path = $path.Replace((Section 'if (packet[25] == RatMazeWire.EnvironmentKind)' 'int id = BitConverter.ToInt32(packet, 8);' $path), '')
 $path = $path.Replace((Section 'if (kind == EnvironmentChest && packet[24] == EnvironmentChestCarried)' 'if (target == null) target = FindEnvironmentObject(' $path), '')
+$coreFile = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../../../src') -Recurse -File -Filter 'EtgMultiplayerEnvironmentState.cs')
+if ($coreFile.Count -ne 1) { throw 'Expected one Environment state owner' }
+$api = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($src).GetRoot()
+$core = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($coreFile[0].FullName)).GetRoot()
+$plugin = @($api.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+$queue = @($core.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EnvironmentReplayQueueCore' })
+$owner = @($core.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerEnvironmentState' })
+if ($plugin.Count -ne 1 -or $queue.Count -ne 1 -or $owner.Count -ne 1) { throw 'Expected exact Environment projection owners' }
+function One([object]$type,[string[]]$names) {
+    foreach ($name in $names) {
+        $m = @($type.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+        if ($m.Count -ne 1) { throw "Missing or ambiguous $($type.Identifier.ValueText).$name" }
+        $m[0].ToString()
+    }
+}
 $production = @(
-    Section 'private const byte MsgTableFlip =' 'private readonly Dictionary<int, uint> tableRevisions'
+    One $plugin[0] @('MsgEnvironmentState','EnvironmentPacketSize','ChestFuseDuration','EnvironmentMinor','EnvironmentMajor','EnvironmentObject',
+        'EnvironmentTableSpawn','EnvironmentChest','EnvironmentTrap','EnvironmentAlive','EnvironmentBroken','EnvironmentSpawned',
+        'EnvironmentOpened','EnvironmentDamaged','EnvironmentTriggered','EnvironmentFlipDirectionOffset','EnvironmentColumn',
+        'EnvironmentPedestal','EnvironmentColumnCracked','ChestEnd','ChestEndFor','EnvironmentState')
+    'internal sealed class EnvironmentReplayQueueCore {'
+    One $queue[0] @('replayingEnvironment','ReplayingEnvironment','BeginEnvironmentReplay','EndEnvironmentReplay','environmentColumnRegressions','ColumnRegressions','RecordColumnRegression')
+    '}'
+    One $owner[0] @('replayQueue','replayingEnvironment','environmentColumnRegressions')
+    'private EtgMultiplayerPlugin environmentState { get { return this; } }'
     Section 'public static void MajorBreakPostfix(' 'public static bool MajorDamagePrefix('
     Section 'private bool TryReplayMajorHitPoints(' 'public static bool BreakableObjectPrefix('
     $path
@@ -55,11 +78,11 @@ class EtgMultiplayerPlugin
     }
     class MinorBreakable : Component { public bool goopsOnBreak, canSpawnFairy, IsBroken; public void Break() {} }
     class BreakableObject : Component { public void Break() {} }
-    class Chest : Component { public string overrideOpenAnimName; public object routine; }
-    class FlippableCover {}
-    class DraGunRoomPlaceable {}
-    class ShrineChestResult { public byte prefab, lootKind, chestType, identifier; public ushort flags; public float x, y, z; }
-    class EnvironmentLedger : Dictionary<int, EnvironmentState> { public void Wake(EnvironmentState state) {} }
+    internal class Chest : Component { public string overrideOpenAnimName; public object routine; }
+    internal class FlippableCover {}
+    internal class DraGunRoomPlaceable {}
+    internal class ShrineChestResult { public byte prefab, lootKind, chestType, identifier; public ushort flags; public float x, y, z; }
+    internal class EnvironmentLedger : Dictionary<int, EnvironmentState> { public void Wake(EnvironmentState state) {} }
     static class Time { public static float unscaledTime; }
     static class BraveTime { public static float ScaledTimeSinceStartup; }
     static class Mathf
@@ -79,7 +102,7 @@ class EtgMultiplayerPlugin
         EnvironmentTruthChestUnsealed = 23, EnvironmentChestFuseLit = 24, EnvironmentChestFuseExploded = 25,
         EnvironmentChestMimicTransformed = 26;
     static EtgMultiplayerPlugin Instance;
-    bool IsClient, sessionStarted = true, verboseLogs, replayingEnvironment, replayingCoopChestBreak, held;
+    bool IsClient, sessionStarted = true, verboseLogs, replayingCoopChestBreak, held;
     uint terminalAudience;
     byte[] sent;
     int sends;
@@ -110,6 +133,12 @@ class EtgMultiplayerPlugin
     bool IsChestFuseStatus(byte status) { return false; }
     bool BossRewardChestSpawning(Chest c) { return false; }
     Chest ChangeCoopChest(Chest c, bool coop) { return c; }
+    // These native chest callbacks are outside this breakable/column fixture.
+    // If a covered packet ever reaches one, fail rather than synthesize success.
+    ChestEnd CurrentChestEnd(Chest chest, int id) { throw new InvalidOperationException("unexpected native chest terminal"); }
+    bool ReplayRetiredChestCarry(int id, Vector2 position) { throw new InvalidOperationException("unexpected native chest carry"); }
+    bool TrackChestEnd(Chest chest, ChestEnd end, string animation, bool animate) { throw new InvalidOperationException("unexpected native chest track"); }
+    static void StopChestIdle(Chest chest) { throw new InvalidOperationException("unexpected native chest animation"); }
     bool TryReplayChestCarrySource(int id, Vector2 pos) { throw new Exception(); }
     bool TryReplayBossRewardChestBirth(int id) { throw new Exception(); }
     bool TryReplayChestOpen(int id, Vector2 pos) { throw new Exception(); }
@@ -214,15 +243,32 @@ class EtgMultiplayerPlugin
         Check(carry[26] == 2 && carry[27] == 1 && BitConverter.ToUInt32(carry, 32) == 42, "chest carry unchanged");
         var table = new EnvironmentState { kind = EnvironmentTableSpawn, tableSourceWire = 77 };
         Check(BitConverter.ToInt32(host.BuildEnvironmentStatePacket(table, EnvironmentSpawned), 32) == 77, "table source unchanged");
+        var brokenColumn = new EnvironmentState { id = 77, kind = EnvironmentColumn, position = point, revision = 1, destroyed = true, lastStatus = EnvironmentBroken };
+        client.environmentStates[77] = brokenColumn;
+        var crackedColumn = new EnvironmentState { id = 77, kind = EnvironmentColumn, position = point, revision = 2 };
+        client.HandleEnvironmentState(host.BuildEnvironmentStatePacket(crackedColumn, EnvironmentColumnCracked));
+        Check(client.environmentColumnRegressions == 1 && host.environmentColumnRegressions == 0
+            && Object.ReferenceEquals(client.environmentStates[77], brokenColumn) && brokenColumn.destroyed
+            && brokenColumn.revision == 1, "cracked column cannot regress the broken ledger or touch another owner");
         Console.WriteLine("PASS #2404: " + checks + " checks");
     }
 }
 '@
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$root = Get-Item -LiteralPath 'C:\workbase'
-if ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Scratch root is a reparse point' }
-$tmp = (New-Item -ItemType Directory -Path (Join-Path $root.FullName ('test_sync_2404_' + [Guid]::NewGuid().ToString('N')))).FullName
+$tempRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
+if ($tempRoot -cnotmatch '^[A-Za-z]:\\') { throw 'Expected local absolute TEMP' }
+$root = Get-Item -LiteralPath $tempRoot -Force
+for ($ancestor = $root; $ancestor; $ancestor = $ancestor.Parent) {
+    if ($ancestor -isnot [IO.DirectoryInfo] -or !$ancestor.Exists -or ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Unsafe scratch ancestor: $($ancestor.FullName)"
+    }
+}
+$tmp = Join-Path $root.FullName ('test_sync_2404_' + [Guid]::NewGuid().ToString('N'))
+if (Test-Path -LiteralPath $tmp) { throw 'Scratch collision' }
+$initial = New-Item -ItemType Directory -Path $tmp
+$birth = (Get-Item -LiteralPath $tmp -Force).CreationTimeUtc
+$sid = (Get-Acl -LiteralPath $tmp).GetOwner([Security.Principal.SecurityIdentifier]).Value
 $cs = Join-Path $tmp 'MajorBreak.cs'
 $exe = Join-Path $tmp 'MajorBreak.exe'
 $oldTemp, $oldTmp = $env:TEMP, $env:TMP
@@ -236,8 +282,18 @@ try {
 }
 finally {
     $env:TEMP, $env:TMP = $oldTemp, $oldTmp
-    foreach ($file in $cs, $exe) {
-        if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+    $owned = Get-Item -LiteralPath $tmp -Force
+    if ($owned.Parent.FullName -ine $root.FullName -or $owned.CreationTimeUtc -ne $birth -or
+        ($owned.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        (Get-Acl -LiteralPath $tmp).GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid) {
+        throw "Unsafe scratch cleanup: $tmp"
     }
-    [IO.Directory]::Delete($tmp)
+    foreach ($file in $cs, $exe) {
+        if (Test-Path -LiteralPath $file) {
+            $item = Get-Item -LiteralPath $file -Force
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unexpected artifact: $file" }
+            [IO.File]::Delete($item.FullName)
+        }
+    }
+    [IO.Directory]::Delete($tmp,$false)
 }

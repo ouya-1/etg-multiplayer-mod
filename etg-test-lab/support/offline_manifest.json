@@ -6022,6 +6022,25 @@
         "scratch"
       ],
       "review": "Checks mesh leasing, 17 FPS tick pacing, 255+2 interleaving, and 8192-iteration zero-allocation borrow and straight-generic send paths in private scratch."
+    },
+    {
+      "path": "offline/Diagnostics/test_plan_w2_g5_hot_alloc_b.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks W2-G5 hot packet/receipt write order, offsets, 17 frame sizes, and 10,000-frame model allocation reduction against pinned local baselines (--no-lazy-fetch)."
+    },
+    {
+      "path": "offline/World/test_sync_2404_major_breakable_vel.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks #2404 EnvironmentReplayQueueCore column regressions, Broken->Cracked seal retention, velocity/NaN bounds, and instance isolation in private TEMP (35 checks)."
     }
   ]
 }
