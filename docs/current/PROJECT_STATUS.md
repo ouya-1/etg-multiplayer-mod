@@ -2,7 +2,7 @@
 
 ## 当前阶段：Architecture V2 进行中（仅离线）
 
-Wave1–3+D10 后，PR #3177 解除输入和玩家校验环。PR #3180（#3178/#3179，`5748bdbac`）分派直达 World、四项规则归所属域、命中批次按区间校验，补 W14/W15 测试微修；六域仍依赖插件。BuildOnly、Harmony、Core 11/11、包范围 132 项过。Affected `605a2fde5` 707/0/52，`5748bdbac` 706/1/52（仅 W4 4112 B，同 #3171 的 `Add-Type` 污染，另立 #3181）。见[交接](architecture-v2-handoff.md)。未实机或用 WINDOW。
+Wave1–3+D10 后，PR #3177/#3180/#3184（含 #3181 W4 预编译隔离）已合入。本批（#3182/#3183）迁出 `Jammed`/`LotJ` 规则，`PacketActors` 达成零插件引用并通过 59 文件 + 6 真实 Managed DLL 无插件编译，`PacketEconomy` 调用 3→0；余四域待解耦。BuildOnly、Harmony、Core 11/11 过，Affected 707/0/52（0 差异）。见[交接](architecture-v2-handoff.md)。未实机或用 WINDOW。
 
 ## 发行与现场记录
 

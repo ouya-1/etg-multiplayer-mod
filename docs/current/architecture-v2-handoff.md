@@ -4,6 +4,20 @@
 
 此前两份 `CONDITIONAL_GO` 仅作 Wave1–3+D10 的阶段评估，不替代原始 V2 单向依赖和业务局部化目标。以下协议改动均仅离线，未实机、部署或用 WINDOW；wire255、compat410 不变。
 
+### `Jammed`/`LotJ` 规则外迁与 `PacketActors` 零插件引用（基线 `main@0d5e164c8`，#3182/#3183）
+
+- **前置 #3181（PR #3184 → `0d5e164c8`）**：`test_wave4_w4_wire_alloc.ps1` 改为 Framework `csc` 预编译临时 DLL + 干净子 `pwsh` 加载并补齐 `~v` 第二缓冲/重写断言（显式保留主退出码与异常、逐项非递归清理）。连续 24/24 全过（96/96 `0 B`），注入 `new byte[64]` 正控精准捕获 `8800000 B`；`Affected`（`Diagnostics + Core`）87/0/0。原 `final\affected.log` 与 `final-r2` 失败证据原样保留。
+- **#3182（`7a7b4174f`、`b989bdd6c`）**：`JammedRules` 与 `LordOfTheJammedRules` 迁至 `src/Networking/`（零 Unity/Harmony/Gameplay 依赖），宿主顶部 `using` 与 Harmony 签名原样保留；同步 `test_wave1_w2_wire_alloc.ps1`、`test_wave2_w1_wire_alloc.ps1`；无插件 C# 5 编译通过。
+- **#3183（`c3c15ee6c`、`5710d94cc`、`a95ebc1cf`、`5567bf134`、`2b2f3b4d6`、`0cc45b6d4`、`406674680`）**：
+  - `0x1B` `EnemyShardFxWire` 与 `0x8B` `EnemyStatusWire` 迁入 `Networking/`（保留 `ModProtocolIngress` 别名与 `EnemyStatus` 发送预算/接收上限 60 分离），`R36C -Before` 固定到 `f7635034c`。
+  - 新增唯一 `WireProtocol.BasePacketSize = 24`（同步 `Mod:198` 及 22 份投影，含 `w14_03`）；`ActorPacketWire` 承载 `0x11/13/14/70/75/76`、`104/128` 与 `DeathFlags*`，`EnemySnapWire.Message=0x10`（未动 `OptClipFps`），`Bosses`/`BossAssembly`/`CompanionAdmission` 保留同名别名。
+  - 删除 `PacketActors` 的 `using Port = ...` 及 `ActiveEffectFeedback` 6 个失活桥字段（保留 `ModProtocolIngress` 在用的 11 项）；`PacketEconomy` 改用本地 C# 5 `IsFinite` 消除 3 处反向方法调用（保留 `ActiveEffectFeedback:827` 供 `SellDelivery`）。
+  - `v8_c3_meduzi_intro.ps1` 仅在冻结基线精确匹配旧 `Bosses` 两行声明后替换为别名预期，未归一化当前源码。
+- **验证与门禁（`C:\workbase\etg-v2-phaseb-actors`）**：各笔提交均获独立 Dot 静审 `GO`。`d10e282d7`：`BuildOnly` exit 0、`Harmony` exit 0、**59 份真实源码 + 真实 `PacketEntry` + 6 个装机 Managed DLL 无插件 C# 5 编译 exit 0**（PE TypeDef/TypeRef：`PacketActors 1/0`、`PacketEntry 1/0`、`EtgMultiplayerPlugin 0/0`、`ActorPacketAccess 0/0`、`Port 0/0`）。`406674680` `Affected`（61 变更路径，`MaxParallel 4`、`TimeoutSeconds 180`）：**707 PASS / 0 FAIL / 0 TIMEOUT / 0 MISSING / 52 BLOCKED / 0 NOT_RUN_FAILFAST**（exit 1，变更路径 32 PASS / 5 BLOCKED），与基线 `packet-affected.json` 逐 ID **0 差异**。
+- **七模块直接插件依赖变化（`0d5e164c8 → d10e282d7`，不换算完成率）**：`PacketValidation` 保持 0/0/0/0；`PacketActors` 显式插件 `1→0`、`using Port=` `1→0`、方法调用 `2→0`、宿主常量 `17→0`；`PacketEconomy` 方法调用 `3→0`（常量仍 64）。合计：显式插件 `14→13`、`using Port=` `6→5`、方法调用 `29→24`、宿主常量 `242→225`。wire255 / compat410 未变。
+
+**下一步**：并行推进 `PacketCombat` 首片 `0x3A EnemyHitBatchAckWire`（仅 4 产品文件、零 Unity）与 `PacketEconomy` 复用 `CoinBaselineWire.Message` / `NpcTradeWire.Request`/`Reply`（无文件重叠）；随后按 Rocket `0x71/72`、PlayerShots `0x77/78`、Mesh `0x79`、Session 纯格式、World 楼层/NPC 推进。保留 `ActiveEffectFeedback:833` 过期注释小修与 `restored/test_track_p3_state.ps1` 既有 `Bosses: 46/47` 计数差记录。
+
 ### 分派与命中批次（基线 `main@61732052f`，PR #3180）
 
 - #3178 `5e7d09ade`：Networking 持有 `PacketEntry`，分派器直接调用 World 校验，移除 `PacketWorld` 和无消费者的转发。Boss、EnemySpawn、RoomState、ProjectileRemove 不再通过玩法端口回调分派器。保留六域顺序、按归属短路、Goop 诊断和仍有消费者的协议值。C# 5 无插件编译分别验证输入与玩家规则等 76 项、真实分派器配六域探针；后者不代表六个生产域已能独立运行。
