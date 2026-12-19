@@ -642,7 +642,22 @@ function Run-Projection($revision) {
     }
     if ($ownedTransport) {
         # A passive read for the differential trace; BeginPacket would consume the pending delay.
-        $pump = Observe $pump 'private double pendingDatagramQueueDelay;' 'internal double ObservedDelay { get { return pendingDatagramQueueDelay; } }'
+        # Use the actual out-value expression; invoking BeginPacket would
+        # consume the pending delay and change the behavior being measured.
+        $syntax = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($pump, $options).GetRoot()
+        $delayOwner = @($syntax.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'PendingDatagramDelayCore'
+        })
+        $consume = @($delayOwner.Members | Where-Object { $_.Identifier.ValueText -ceq 'BeginPacket' })
+        if ($delayOwner.Count -ne 1 -or $consume.Count -ne 1) { throw 'Expected one actual pending-delay consumer' }
+        $outParam = $consume[0].ParameterList.Parameters[0].Identifier.ValueText
+        $reads = @($consume[0].Body.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax] -and
+            $_.Left.ToString() -ceq $outParam -and $_.Right -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]
+        })
+        if ($reads.Count -ne 1) { throw 'Cannot observe the actual queue delay without mutating it' }
+        $peek = 'internal double ObservedDelay { get { return ' + $reads[0].Right.ToString() + '; } }'
+        $pump = $pump.Insert($delayOwner[0].OpenBraceToken.Span.End, $peek)
         $trace = $trace.Replace('pendingDatagramQueueDelay.ToString(', 'pendingDatagramDelay.ObservedDelay.ToString(').
             Replace('pumpLeftoverEpochPeak,', 'receivePumpBacklogPeakCore.EpochPeak,')
     }

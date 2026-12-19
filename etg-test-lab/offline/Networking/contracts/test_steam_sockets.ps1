@@ -30,19 +30,23 @@ if (-not $run.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) {
 }
 if (Test-Path -LiteralPath $run) { throw "Existing evidence is preserved: $run" }
 if ($CandidateFactory -notmatch '^[A-Za-z_][A-Za-z0-9_.+]*$') { throw 'Invalid candidate type name.' }
-if ($Case -and $Case -notmatch '^[FCNA]\d{2}$') { throw 'Case must be F01-style, C01-style, N01-style or A01-style.' }
+# No product or bridge inputs in the default fixture self-test.
+$casePrefix = @{ Fixture='F'; Candidate='C'; Native='N'; Adapter='A' }[$Mode]
+if ($Case -and $Case -notmatch ('^' + $casePrefix + '\d{2}$')) {
+    throw "Case does not belong to $Mode mode (expected $($casePrefix)01-style)."
+}
 $resolvedBridge = ''
-if ($Mode -eq 'Native') {
-    if (-not $BridgePath) { throw 'Native mode needs -BridgePath (the built bridge DLL).' }
-    if ($CandidateSources.Count -eq 0) { throw 'Native mode needs -CandidateSources (the product sources under test).' }
-    $resolvedBridge = [IO.Path]::GetFullPath($BridgePath)
-    if (-not (Test-Path -LiteralPath $resolvedBridge -PathType Leaf)) { throw "BridgePath not found: $resolvedBridge" }
-}
-if ($Mode -eq 'Adapter' -and $CandidateSources.Count -eq 0) {
-    throw 'Adapter mode needs -CandidateSources (the product sources under test).'
-}
-if ($Mode -eq 'Fixture' -and ($CandidateSources.Count -gt 0 -or $References.Count -gt 0)) {
-    throw 'Fixture mode cannot compile candidate code; use Candidate mode.'
+if ($Mode -eq 'Fixture') {
+    if ($CandidateSources.Count -or $References.Count -or $BridgePath -or $PSBoundParameters.ContainsKey('CandidateFactory')) {
+        throw 'Fixture mode does not accept candidate code, references, factories or a native bridge.'
+    }
+} else {
+    if (!$CandidateSources.Count) { throw "$Mode mode needs -CandidateSources (the product sources under test)." }
+    if ($Mode -eq 'Native') {
+        if (!$BridgePath) { throw 'Native mode needs -BridgePath (the built bridge DLL).' }
+        $resolvedBridge = [IO.Path]::GetFullPath($BridgePath)
+        if (!(Test-Path -LiteralPath $resolvedBridge -PathType Leaf)) { throw "BridgePath not found: $resolvedBridge" }
+    } elseif ($BridgePath) { throw 'A built native bridge DLL is only accepted in Native mode.' }
 }
 $null = New-Item -ItemType Directory -Path $run
 $runner = [ordered]@{
@@ -126,6 +130,9 @@ try {
     if (-not (Test-Path -LiteralPath $resultFile)) { throw 'Test process produced no structured report.' }
     $result = Get-Content -LiteralPath $resultFile -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($exitCode -notin @(0, 1, 2)) { throw "Unexpected test process exit: $exitCode" }
+    if ($Mode -eq 'Fixture' -and ($result.scope -cne 'fixture-self-test' -or $result.productVerified -ne $false)) {
+        throw 'Fixture results cannot claim product validation.'
+    }
     $expectedCode = if ($result.failed -gt 0) { 1 } elseif ($result.blocked -gt 0) { 2 } else { 0 }
     if ($expectedCode -ne $exitCode -or @($result.cases).Count -eq 0) { throw 'Report and process exit disagree.' }
     $result.cases | Export-Csv -LiteralPath (Join-Path $run 'cases.csv') -NoTypeInformation -Encoding UTF8
