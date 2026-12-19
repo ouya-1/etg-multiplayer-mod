@@ -1,40 +1,35 @@
+#requires -Version 7.0
 param()
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = 'Stop'
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+. (Join-Path $repoRoot 'tools/test_input_index.ps1')
+$sourceRoot = (Get-TestInputPlainItem (Join-Path $repoRoot 'src')).FullName
 
-function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
-    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
-        Where-Object Name -eq $FileName)
+function Resolve-EtgmSrc([string]$FileName) {
+    $hits = @(Get-ChildItem -LiteralPath $sourceRoot -Recurse -File -Force -Filter $FileName |
+        Where-Object Name -EQ $FileName)
     if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
-    $hits[0].FullName
+    (Get-TestInputPlainItem $hits[0].FullName).FullName
 }
 
-$repoRoot = (Join-Path $PSScriptRoot '../../..')
-$csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
-
-function Extract-Block([string]$relPath, [string]$pattern, [string]$label) {
-    $text = Get-Content -LiteralPath (Resolve-EtgmSrc $repoRoot $relPath) -Raw -Encoding UTF8
+function Extract-Block([string]$FileName, [string]$pattern, [string]$label) {
+    $text = Get-Content -LiteralPath (Resolve-EtgmSrc $FileName) -Raw -Encoding UTF8
     $m = [regex]::Match($text, $pattern)
-    if (-not $m.Success) { throw "Failed to extract $label from $relPath" }
-    return $m.Value
+    if (-not $m.Success) { throw "Failed to extract $label from $FileName" }
+    $m.Value
 }
 
-$tmpDir = Join-Path $env:TEMP ("etgm-batch2-tests-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
-New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+$discardSource = Resolve-EtgmSrc 'EtgMultiplayerReplicaDiscard.cs'
+$gunonQuery = Extract-Block 'EtgMultiplayerGunonDeathReplay.cs' '(?s)private bool HasActiveGunonReplayLease\(AIActor actor\).*?\n        \}' 'Gunon replay lease query'
+$discardPorts = Extract-Block 'EtgMultiplayerModEnemyLifecycle.cs' '(?s)bool IReplicaDiscardHost\.HasGunonReplay\(AIActor actor\).*?bool IReplicaDiscardHost\.IsPresenting\(AIActor actor\).*?\n        \}' 'discard host projections'
+$b08 = Extract-Block 'EtgMultiplayerPastSceneVisual.cs' '(?s)public const string SpriteFromTexturePrefix.*?\n        \}' 'ResolveMaterialTextureKey'
+$b09Enum = Extract-Block 'EtgMultiplayerBossMusic.cs' '(?s)internal enum ParallelPunchoutMusicAction.*?\n        \}' 'ParallelPunchoutMusicAction'
+$b09Fn = Extract-Block 'EtgMultiplayerBossMusic.cs' '(?s)internal static ParallelPunchoutMusicAction EvaluateParallelPunchoutMusicControl\(.*?\n        \}' 'EvaluateParallelPunchoutMusicControl'
+$b09 = $b09Enum + "`n" + $b09Fn
+$b10 = Extract-Block 'EtgMultiplayerPastScene.cs' '(?s)internal static Dictionary<string, List<string>> BuildBundlePrefabIndexFromNames\(.*?\n        \}' 'BuildBundlePrefabIndexFromNames'
+$b12 = Extract-Block 'EtgMultiplayerDragunIntroTransport.cs' '(?s)internal static bool ShouldAcceptDragunIntroForWorld\(.*?\n        \}' 'ShouldAcceptDragunIntroForWorld'
 
-try {
-    $discardSource = Resolve-EtgmSrc $repoRoot 'EtgMultiplayerReplicaDiscard.cs'
-    $gunonQuery = Extract-Block 'EtgMultiplayerGunonDeathReplay.cs' '(?s)private bool HasActiveGunonReplayLease\(AIActor actor\).*?\n        \}' 'Gunon replay lease query'
-    $discardPorts = Extract-Block 'EtgMultiplayerModEnemyLifecycle.cs' '(?s)bool IReplicaDiscardHost\.HasGunonReplay\(AIActor actor\).*?bool IReplicaDiscardHost\.IsPresenting\(AIActor actor\).*?\n        \}' 'discard host projections'
-    $b08 = Extract-Block 'EtgMultiplayerPastSceneVisual.cs' '(?s)public const string SpriteFromTexturePrefix.*?\n        \}' 'ResolveMaterialTextureKey'
-    $b09Enum = Extract-Block 'EtgMultiplayerBossMusic.cs' '(?s)internal enum ParallelPunchoutMusicAction.*?\n        \}' 'ParallelPunchoutMusicAction'
-    $b09Fn = Extract-Block 'EtgMultiplayerBossMusic.cs' '(?s)internal static ParallelPunchoutMusicAction EvaluateParallelPunchoutMusicControl\(.*?\n        \}' 'EvaluateParallelPunchoutMusicControl'
-    $b09 = $b09Enum + "`n" + $b09Fn
-    $b10 = Extract-Block 'EtgMultiplayerPastScene.cs' '(?s)internal static Dictionary<string, List<string>> BuildBundlePrefabIndexFromNames\(.*?\n        \}' 'BuildBundlePrefabIndexFromNames'
-    $b12 = Extract-Block 'EtgMultiplayerDragunIntroTransport.cs' '(?s)internal static bool ShouldAcceptDragunIntroForWorld\(.*?\n        \}' 'ShouldAcceptDragunIntroForWorld'
-
-    $extractCs = Join-Path $tmpDir 'Batch2Extracted.cs'
-    $extractCode = @"
+$extractCode = @"
 using System;
 using System.Collections.Generic;
 
@@ -100,21 +95,40 @@ namespace EtgMultiplayer
     }
 }
 "@
-    [System.IO.File]::WriteAllText($extractCs, $extractCode, [System.Text.Encoding]::UTF8)
 
-    $exePath = Join-Path $tmpDir "Batch2BossPastMusicTests.exe"
-    $srcPath = Join-Path $PSScriptRoot "Batch2BossPastMusicTests.cs"
-    & $csc /nologo /utf8output /langversion:5 /target:exe "/out:$exePath" $extractCs $discardSource $srcPath
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to compile Batch2BossPastMusicTests.cs (exit $LASTEXITCODE)"
-    }
-    & $exePath
-    if ($LASTEXITCODE -ne 0) {
-        throw "Batch2BossPastMusicTests failed (exit $LASTEXITCODE)"
-    }
+# Compile the same three units and call the unchanged C# fixture entry point in this CLR.
+foreach ($dll in 'Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') {
+    Add-Type -Path (Join-Path $PSHOME $dll)
 }
-finally {
-    if (Test-Path $tmpDir) {
-        Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue
+$parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+$fixturePath = Join-Path $PSScriptRoot 'Batch2BossPastMusicTests.cs'
+$trees = [Microsoft.CodeAnalysis.SyntaxTree[]]@(
+    [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($extractCode, $parse, 'Batch2Extracted.cs')
+    foreach ($path in $discardSource, $fixturePath) {
+        $source = Get-TestInputPlainItem $path
+        [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+            [IO.File]::ReadAllText($source.FullName), $parse, $source.FullName)
     }
+)
+$references = [Microsoft.CodeAnalysis.MetadataReference[]]@(
+    foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filter '*.dll' -File) {
+        [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($file.FullName)
+    }
+)
+$options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new(
+    [Microsoft.CodeAnalysis.OutputKind]::ConsoleApplication)
+$program = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('Batch2BossPastMusicTests', $trees, $references, $options)
+$image = [IO.MemoryStream]::new()
+try {
+    $emit = $program.Emit($image)
+    if (!$emit.Success) {
+        throw ('Failed to compile Batch2BossPastMusicTests.cs: ' +
+            (($emit.Diagnostics | Where-Object Severity -eq 'Error') -join [Environment]::NewLine))
+    }
+    $entry = [Reflection.Assembly]::Load($image.ToArray()).EntryPoint
+    $fixtureExit = $entry.Invoke($null, $null)
+    if ($fixtureExit -ne 0) { throw "Batch2BossPastMusicTests failed (exit $fixtureExit)" }
+} finally {
+    $image.Dispose()
 }
