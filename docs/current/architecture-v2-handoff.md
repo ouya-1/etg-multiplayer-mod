@@ -1,8 +1,8 @@
-# #3158 测试治理接力断点（2026-12-19 19:33，已暂停交由 Codex 接手）
+# #3158 测试治理接力断点（2026-12-19 19:36，Codex 已接管）
 
 ## 目标与验收口径
 
-- 用户已授权：一轮准入收口 → 真实 `Full` 分类（不深剥已过 `MIXED`，不要求全绿）→ 修复真实基础设施/新回归 → 更新 `architecture-v2-handoff.md` / `NEXT_GOAL.md`（≤4 KiB）/ `PROJECT_STATUS.md`（≤8 KiB）→ PR + 复核 + `gitea_sync.py check` 合入 `main` → 更新并关闭 `#3158` → **停止（严禁本专项启动 Architecture V2 产品重构或改 `src/`）**。
+- 用户最新授权：Codex 接手收尾、独立候选复验、正常 PR 合入和核同步、更新并关闭 #3158，然后单独开始 V2。#3158 内仍冻结产品。不深剥已过 MIXED；纯迁移检查确认无独立覆盖可退役，不算通过，保留真实失败和负控。
 - 产品源码仍冻结于 `34fe8d50f`；`main=origin/main=547049867`；未实机、未用 WINDOW、未部署。
 
 ## 当前分支与工作树状态
@@ -18,7 +18,8 @@
     - `C:\workbase\etg-wt-ag3158-final-cand\etg-test-lab\runs\offline\final-core-ecabb1c99.json`
     - `C:\workbase\etg-wt-ag3158-final-cand\etg-test-lab\runs\offline\final-affected-camerazoom-ecabb1c99.json`
   - 完整验证日志：`C:\Users\admin\.gemini\antigravity\brain\6f550c95-b287-4119-a3e3-414fec410981\scratch\final_verify_ecabb1c99\build_and_verify.log`
-- 在途任务：**0**（刚启动 ~20s 的 `w70` 只读归因 `3+3+3` 已立即终止，零文件改动；其 prompt/manifest 保留在 `C:\workbase\etg-refactor-plan-v10\v2-3158\ag3158-w70\` 可直接复用）。
+- 接管基线 `9379db749`，在独立树 `C:\workbase\etg-wt-3158-close` 合入主线两提交的文档差异（`280589754`），再回迁移树合并。w70 的旧只读派单已终止调度，进程与网关连接均不在，状态文件仍为 RUNNING，远端状态未知，不补派原任务。
+- 下一批 `C:\workbase\etg-refactor-plan-v10\v2-3158\codex106`，核 `tasks.json`、`results/*.status.json` 与 `git -C C:\workbase\etg-wt-testgov-106a status -sb`（a–g 各一树一脚本，按实际任务文件为准）；主树独占 Steam runner、存档程序集夹具、选测与文档。未完成任务不得以超时自动重发。
 - 既往保留阻塞：不碰 `%TEMP%\etg3158-c103/c104/c105-*`；`native/steamnet_bridge/tools/{build_game_relay,gen_managed_dto}.py` 有 2 处历史扁平 `src/` 路径（非 `tests/` 迁移引起）；`tools/sync_audit/audit.py:73–87` 有旧根存在时才触发的条件分支；`tests/steam-pair/` 另有 22 份无直接 `-Test` 消费者文件未盲恢复。
 
 ## `ecabb1c99` 真实全量验证结果（已实跑完成，耗时 21m40s）
@@ -53,7 +54,7 @@
 
 ## Codex 接手下一步
 
-1. 完成上述 **9 项 `Full` `FAIL` + 1 项 `game-dll` `FAIL`（`test_recovery_save_slot.ps1:934`）** 的归因（可直接复用 `ag3158-w70/` 下的 9 份 prompt）。
+1. `git fetch origin` 核当前分支与工作树，按上述失败核实修复；`test_session_authority_connection` 和 `test_session_state_sites` 均命中 #3162 的同一 UI 路径，不改产品。
 2. 若存在真实基础设施/投影/新回归 bug，最小修复并在干净候选树复验；若仅历史迁移断言导致的失败，按新决策如实分类或小修/退役（不掩盖真实缺陷）。
 3. 按用户 10 项要求更新 `docs/current/architecture-v2-handoff.md`、`docs/current/NEXT_GOAL.md`（≤4 KiB）、`docs/current/PROJECT_STATUS.md`（≤8 KiB）（可参考 `ag3158-w58/results-dots2/w58_d2_v2_handoff_facts.md` 与 `ag3158-w66/results-dots3/w66_d3_check_affected_blocked_note.md`）。
-4. 走 PR `refactor/unify-test-lab` → `main`（独立复核 + `gitea_sync.py check`）→ 核实本地 `main == origin/main` → 更新并关闭 `#3158` → **停止（不开展 V2 产品重构）**。
+4. 独立树 `pwsh -NoProfile -File tools/build_and_verify.ps1 -GameRoot 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon'`，另跑 Core/Affected。逐提交安全检查后 PR `refactor/unify-test-lab` → `main`，核同步与票面。V2 单独先修 #3159（票面已补生命球字典迁出、5 条新增和内存负控），再看 PacketPlayer 五条纯校验经 Gameplay 转回 Dispatcher 的反向依赖。#3048 已关但宝箱仍 partial；#3054 开放却已抽 CheckpointTransferFlow；#3081/#3083 拟抽类型并不存在，不续旧批派单。
