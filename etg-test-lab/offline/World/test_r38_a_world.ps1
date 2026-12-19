@@ -35,9 +35,11 @@ function Member($s,$prefix) {
     if($m.Count -ne 1){throw "Missing or ambiguous: $prefix"}
     $m[0].Value
 }
-$units=@(foreach($name in 'ProjectileWire','Transport','TransportPolicy','Protocol','ReliableStream'){Unit $name})
+$units=@(foreach($name in 'ProjectileWire','Transport','TransportPolicy','Protocol','ReliableStream','DoorLockWire','EnemyReplicaRecoveryCore'){Unit $name})
 $world=Source (Unit World)
 $vfx=Source (Unit EnemyVfx)
+$native=Source (Unit NativeCorpseCapture)
+$keys=Source (Unit SharedKeysCore)
 $fixture=Source (Join-Path $PSScriptRoot '../Networking/test_r29_c_corpses.ps1')
 # Match the extracted replica's internal API without changing the mock peer behavior.
 $fixture=$fixture.Replace('    class Peer {public int assignedSlot;', '    internal class Peer {public int assignedSlot;')
@@ -45,7 +47,11 @@ $code=@(
     (Span $fixture 'using System;' '    const string DeathFxDisplacerGuid').Replace(
         'public Vector3 position;', 'public static int reads; Vector3 pos; public Vector3 position {get{reads++;return pos;} set{pos=value;}}').Replace(
         'return debris as T;', 'components++;return debris as T;').Replace(
-        'static int next;', 'public static int components; static int next;')
+        'static int next;', 'public static int components; static int next;').Replace(
+        'const int MaxPeers=', 'internal const int MaxPeers=').Replace(
+        'long worldPacketsDroppedNoSession;', 'readonly EnemyReplicaRecoveryCore enemyReplicaRecovery = new EnemyReplicaRecoveryCore();')
+    # Real state, port and forwarding; omit the native capture hooks above them.
+    Span $native '        internal const byte MsgCorpseState =' "`n    }`n}"
     Member $world 'private bool TryGetClientWorldSender('
     Member $world 'private byte[] WrapWithScope('
     Member $world 'private byte[] WrapWorldPacket('
@@ -183,6 +189,10 @@ $code=@(
 }
 }
 '@
+    # Admission references the shared-key size, not the rest of the economy system.
+    'namespace EtgMultiplayer {'
+    Span $keys '    public static class SharedKeyWire' '        public const byte Marker'
+    '} }'
 )
 $fw=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $scratch=Join-Path $env:TEMP ('.r38a-'+[guid]::NewGuid().ToString('N'))
