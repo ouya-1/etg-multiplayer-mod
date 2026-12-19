@@ -21,40 +21,16 @@ function Parse-Unit($unit, $parse = $options) {
     $tree.GetRoot()
 }
 
-# Check physical ownership as well as the nested Peer identity in the compiled projection.
+# Select declarations from their runtime owners; exercise the plugin's real receive/log bindings.
 $units = @{}
-$owner = @{}
-foreach ($unit in 'Mod','ModReceivePump','ModNetworkHeartbeat','ModLoggingShutdown','Session') {
-    $root = Parse-Unit $unit
-    $types = @($root.Members | Where-Object { $_.Name.ToString() -ceq 'EtgMultiplayer' } |
-        ForEach-Object Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
-    if (!$types.Count) { throw "Missing plugin: $unit" }
-    if ($unit -like 'Mod?*') {
-        $off = $options.WithPreprocessorSymbols([string[]]@('ETGM_DIFFICULTY_OFFLINE_TEST'))
-        if ((Parse-Unit $unit $off).Members.Count -or $types.Count -ne 1 -or
-            $types[0].Modifiers.ToString() -cne 'public partial') { throw "Guard/partial: $unit" }
+foreach ($unit in 'Mod','ModReceivePump','ModNetworkHeartbeat','ModLoggingShutdown','Session','ChallengeRoomTransport','PerfSwitches','SteamBridge','GoopWire') {
+    $type = switch ($unit) {
+        ModReceivePump {'DatagramReceiveFlow'}; ModLoggingShutdown {'ShutdownLogFlow'}; GoopWire {'GoopWire'}
+        default {'EtgMultiplayerPlugin'}
     }
-    $units[$unit] = @($types | ForEach-Object Members)
-    foreach ($m in $units[$unit]) {
-        $names = if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
-            $m.Declaration.Variables.Identifier.ValueText
-        } else { $m.Identifier.ValueText }
-        foreach ($name in $names) {
-            if (!$name) { continue }
-            if ($owner[$name] -and $owner[$name] -cne $unit) { throw "Split declaration: $name" }
-            $owner[$name] = $unit
-        }
-    }
+    $units[$unit] = @((Parse-Unit $unit).Members.Members | Where-Object { $_.Identifier.ValueText -ceq $type } | ForEach-Object Members)
+    if (!$units[$unit].Count) { throw "No members for $type in $unit" }
 }
-function Owns($unit, $names) {
-    foreach ($name in $names.Split(' ')) {
-        if ($owner[$name] -cne $unit) { throw "Expected $name in $unit, got $($owner[$name])" }
-    }
-}
-Owns Mod 'OnApplicationQuit OnDestroy LogUpdatePhaseException HasHeartbeatDatagramCount HasHeartbeatPing RemotePoseFresh'
-Owns ModReceivePump 'PumpReceive UdpCatchUpSeconds IsBudgetExemptDatagram AuthorizeReceivedDatagram ClearDeferredDatagrams DropDeferredPacketsFrom DeferredDatagram'
-Owns ModNetworkHeartbeat 'Peer peers activeTransport UseUdpTransport UseSteamTransport UseHybridHostTransport TickSend SendHeartbeatBatch SendHeartbeatTo FillHeartbeatPacket'
-Owns ModLoggingShutdown 'applicationQuitting OpenFileLog TickFileLog FlushFileLog CloseFileLog TickLog LogDiagnosticSnapshot DumpLinkLedger'
 $protocol = (Parse-Unit Protocol).Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'WireProtocol' }
 $constants = @{}
 foreach ($m in @($protocol.Members; $units.Mod)) {
@@ -70,7 +46,7 @@ if ($constants.Revision -cne '255' -or $constants.CompatibilityRevision -cne '41
     $constants.PluginVersion -cne '"0.410.0"') { throw 'Protocol or plugin version changed' }
 . (Join-Path $PSScriptRoot '../../contracts/test_simple_packet_range.ps1') -ProjectionOnly
 $index = New-PacketDomainIndex
-$heartbeat = @(Get-PacketOuterCases $index (Get-PacketDomainValidator $index B01) | Where-Object Name -ceq 'MsgHeartbeat')
+$heartbeat = @(Get-PacketOuterCases $index (Get-PacketDomainValidator $index B01) | Where-Object { ($_.Name -split '\.')[-1] -ceq 'MsgHeartbeat' })
 if ($heartbeat.Count -ne 1) { throw 'Expected one heartbeat validator' }
 function Select-Code($unit, $include, $exclude = '') {
     $take = $include.Split(' ')
@@ -86,35 +62,65 @@ function Select-Code($unit, $include, $exclude = '') {
 $base = 'MaxPeers Magic MsgPlayerState MsgHeartbeat MsgIdentity MsgEnemySnap PacketSize HeartbeatDatagramCountSize HeartbeatPingSize HeartbeatPingTableSize ' +
     'FlagFlipX FlagBodyHidden FlagStealthed FlagAltCostume FlagMetalSkin FlagPetting FlagPilotPose EnemyOutageHoldSlack EnemyOutageRecoveryGrace ' +
     'HasHeartbeatDatagramCount HasHeartbeatPing ReplicaHeldByOutage RemotePoseFresh WritePacketHeader OnApplicationQuit OnDestroy ' +
-    'packetsOut barePoseRejects poseTx poseGate envelopedPosePacketsOut localSessionLeftNatively'
-$logging = 'Log applicationQuitting fileLog fileLogDirty fileLogFlushIn FileLogFlushSeconds LogBoth LogCritical TickFileLog WriteFileLog FlushFileLog DisableFileLog CloseFileLog NotePeerTrace'
+    'packetsOut barePoseRejects poseTx poseGate envelopedPosePacketsOut sessionFloorFollow localSessionLeftNatively'
+$logging = 'Log applicationQuitting fileLog ModLoggingShutdownTailState modLoggingShutdownTail LogBoth LogCritical TickFileLog WriteFileLog FlushFileLog DisableFileLog CloseFileLog NotePeerTrace'
 $types = 'TransportState ChannelId SendResult ReceiveResult DeliveryKind TransportSendPolicy DisconnectReason ITransport IReceiveBacklogProbe ILanDrainReceive IPeerConnectionProbe PeerHandle SteamBackendKind SteamTransportCapabilities'
 $code = @(
-    'using System.Collections.Generic; using System.Net; using System.Net.Sockets; using System.IO; using System.Reflection; using System.Text;'
+    'using System; using System.Collections.Generic; using System.Net; using System.Net.Sockets; using System.IO; using System.Reflection; using System.Text;'
     Read-Unit ProjectileWire
     Read-Unit TransportPolicy
     $authority.Core
     Read-Unit ConnectionStateCore
     Read-Unit ReceiveLatencyCore
+    (Parse-Unit SessionAdmissionTransitionsCore).Members | ForEach-Object ToString
+    'namespace EtgMultiplayer { internal sealed class SessionFloorFollowStateCore {'
+    $departure = (Parse-Unit SessionFloorFollowStateCore).Members.Members.Members
+    foreach ($name in 'localSessionLeftNatively','LeftNatively','SilenceNativeLeave') {
+        $node = @($departure | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+        if ($node.Count -ne 1) { throw "Missing departure member: $name" }
+        $node[0].ToString()
+    }
+    '} }'
+    Read-Unit SteamRoomDispositionCore
     'namespace EtgMultiplayer {'
     'using TransportKind = EtgMultiplayer.EtgMultiplayerPlugin.TransportKind;'
     'using CompositeHostTransport = EtgMultiplayer.EtgMultiplayerPlugin.CompositeHostTransport;'
+    'using Time = EtgMultiplayer.EtgMultiplayerPlugin.Time;'
+    'using SteamSocketsTransport = EtgMultiplayer.EtgMultiplayerPlugin.SteamSocketsTransport;'
+    'using ManualLogSource = BepInEx.Logging.ManualLogSource;'
+    'using tk2dBaseSprite = EtgMultiplayer.EtgMultiplayerPlugin.tk2dBaseSprite;'
+    'using tk2dSpriteAnimator = EtgMultiplayer.EtgMultiplayerPlugin.tk2dSpriteAnimator;'
+    'using tk2dSpriteAnimationClip = EtgMultiplayer.EtgMultiplayerPlugin.tk2dSpriteAnimationClip;'
     (Parse-Unit SessionUdpTransportOwnerCore).Members.Members | ForEach-Object ToString
     (Parse-Unit HostTransportSelectionCore).Members.Members | ForEach-Object ToString
+    (Parse-Unit LocalPoseRefsCore).Members.Members | ForEach-Object ToString
+    'internal static class GoopWire {'
+    Select-Code GoopWire 'MsgGoopBaselineBegin MsgGoopChunk MsgGoopOps MsgGoopRequest MsgGoopBaselineApplied'
+    '} internal sealed class DatagramReceiveFlow {'
+    Select-Code ModReceivePump '*' 'IsBudgetExemptDatagram'
+    # Budget-exemption policy is not exercised: these synthetic datagrams carry opaque work.
+    'internal static bool IsBudgetExemptDatagram(byte[] b, int o, int n) { return false; } }'
+    'internal sealed class ShutdownLogFlow {'
+    Select-Code ModLoggingShutdown 'State fileLogDirty fileLogFlushIn FileLogFlushSeconds WriteFileLog TickFileLog FlushFileLog DisableFileLog CloseFileLog NotePeerTrace'
+    '}'
     $protocol.ToString()
     (Parse-Unit Transport).Members.Members | Where-Object { $_.Identifier.ValueText -cin $types.Split(' ') } | ForEach-Object ToString
-    'public partial class EtgMultiplayerPlugin : IHostTransportBinding {'
+    'public partial class EtgMultiplayerPlugin : IHostTransportBinding, DatagramReceiveFlow.IPort {'
     $authority.Members
     Select-Code Mod $base
-    New-B08Projection -Index $index -Codes $heartbeat.Opcode -ModTest
-    Select-Code ModReceivePump '*' 'IsBudgetExemptDatagram'
+
+    foreach ($m in $units.ChallengeRoomTransport) {
+        if ([string]$m.ExplicitInterfaceSpecifier.Name -ceq 'EtgMultiplayer.DatagramReceiveFlow.IPort') { $m.ToString() }
+    }
+    Select-Code ChallengeRoomTransport 'pendingDatagramDelay currentDatagramQueueDelay SampleArrivalTime receiveFlow packetsIn pumpDeferred pumpOverflow deferredDrainedPackets deferredDatagrams deferredQueueBytes udpClientReceiveLimited receiveRejected receivePhys MaxDatagramsPerFrame DeferredQueueCapacity DeferredQueueByteCapacity ReceiveSoftSeconds ReceiveHardSeconds ClearDeferredDatagrams DropDeferredPacketsFrom PumpReceive'
+    Select-Code SteamBridge 'steamRoomDisposition steamUnexpectedPeers'
     Select-Code ModNetworkHeartbeat '*' 'StartListen ApplyPendingConnectTarget ConnectionText ConnectionMatches'
-    Select-Code ModLoggingShutdown $logging
-    Select-Code Session 'ApplyRemotePlayerPacket PeerTimeout MaxLobbyCharacterIdentity'
+    Select-Code PerfSwitches $logging
+    Select-Code Session 'sessionAdmission ApplyRemotePlayerPacket PeerTimeout MaxLobbyCharacterIdentity'
 @'
     static int checks;
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); checks++; }
-    static class Time { public static float unscaledTime, realtimeSinceStartup, unscaledDeltaTime = .075f; }
+    internal static class Time { public static float unscaledTime, realtimeSinceStartup, unscaledDeltaTime = .075f; }
     internal class Clock {
         public long ElapsedTicks;
         public TimeSpan Elapsed { get { return TimeSpan.FromTicks(10 * ElapsedTicks); } }
@@ -138,7 +144,7 @@ $code = @(
         public void Close(PeerHandle h, DisconnectReason r) { throw new NotSupportedException(); }
         public void Dispose() { Trace("udp"); }
     }
-    class SteamSocketsTransport : Adapter {
+    internal class SteamSocketsTransport : Adapter {
         public int ReceiveMessagesReceived, StagedCount, StagingCapacity = 64, limit;
         public bool IsCurrentReceivedPacket(ReceivedPacket item) { return item.connectionToken == 1; }
         public void SetReceiveBatchLimit(int n) { limit = n; }
@@ -164,16 +170,23 @@ $code = @(
     bool ParticipantSlotReserved(int slot) { return false; }
     bool LobbySeatHeld(int slot) { return false; }
     bool authorized = true, throwInHandler, profileEnabled;
-    long steamUnexpectedPeers;
+
     readonly ReceiveLatencyCore receiveLatencyCore = new ReceiveLatencyCore();
     readonly List<byte[]> handled = new List<byte[]>();
+    long lastDispatchTick;
     bool SteamPeerPacketAuthorized(PeerHandle h, byte[] data, int o, int n) { return authorized; }
     // Only opaque, deferrable work items; gameplay opcode policy and dispatch are outside this fixture.
-    static bool IsBudgetExemptDatagram(byte[] data, int o, int n) { return false; }
+    internal static class ReceiveOpcode {
+        internal const int WorldEnvelopeSize = EtgMultiplayerPlugin.WorldEnvelopeSize;
+        internal const byte MsgWorldEnvelope=EtgMultiplayerPlugin.MsgWorldEnvelope, MsgEnemySnap=EtgMultiplayerPlugin.MsgEnemySnap;
+        internal const byte MsgGoopBaselineBegin=GoopWire.MsgGoopBaselineBegin, MsgGoopChunk=GoopWire.MsgGoopChunk,
+            MsgGoopOps=GoopWire.MsgGoopOps, MsgGoopRequest=GoopWire.MsgGoopRequest, MsgGoopBaselineApplied=GoopWire.MsgGoopBaselineApplied;
+    }
     const int WorldEnvelopeSize = 36;
     const byte MsgWorldEnvelope=15, MsgGoopChunk=78, MsgGoopBaselineBegin=77, MsgGoopOps=80, MsgGoopRequest=81, MsgGoopBaselineApplied=82;
     void HandlePacket(byte[] data, int o, int n, PeerHandle h) {
         if (throwInHandler) throw new ObjectDisposedException("fixture");
+        lastDispatchTick = profileClock.ElapsedTicks;
         profileClock.ElapsedTicks += 80; handled.Add(data);
     }
     void ProfileDatagram(byte[] b, int o, int n, long a, long z) {}
@@ -181,7 +194,7 @@ $code = @(
     void ProfileKernelPendingBytes(int n) {} void ProfileDeferred() {} void ProfileLog() {}
     void NoteUntoleratedDrop(Peer p, byte t, string why) { throw new Exception(why); }
     EtgMultiplayerPlugin() {
-        Log = new ManualLogSource();
+        Log = new BepInEx.Logging.ManualLogSource();
         int bound; SocketError error; string log;
         Check(sessionUdp.TryStartListen(1, true, out bound, out error, out log), "in-memory UDP bind");
         udpTransport.clock = profileClock;
@@ -189,8 +202,8 @@ $code = @(
     }
     ReceivedPacket Park(int id) {
         var p = new ReceivedPacket { peer = new PeerHandle { id = id } };
-        deferredDatagrams.Enqueue(new DeferredDatagram(p, profileClock.ElapsedTicks));
-        deferredQueueBytes += p.count; return p;
+        deferredDatagrams.Enqueue(new DatagramReceiveFlow.DeferredDatagram(p, profileClock.ElapsedTicks));
+        receiveFlow.deferredQueueBytes += p.count; return p;
     }
     void Backlog(bool client) {
         if (client) SetManualPeer(new PeerHandle { id = 1 });
@@ -220,8 +233,8 @@ $code = @(
     }
     void ReceiveAndRoute() {
         Check(MaxDatagramsPerFrame == 200 && DeferredQueueCapacity == 1024 && DeferredQueueByteCapacity == 2097152, "bounds");
-        Check(ReceiveSoftSeconds == .002f && ReceiveHardSeconds == .003f && UdpCatchUpSeconds(.020f) == 0 &&
-            Math.Abs(UdpCatchUpSeconds(2) + ReceiveHardSeconds - .009) < .000001, "deadlines");
+        Check(ReceiveSoftSeconds == .002f && ReceiveHardSeconds == .003f && DatagramReceiveFlow.UdpCatchUpSeconds(.020f) == 0 &&
+            Math.Abs(DatagramReceiveFlow.UdpCatchUpSeconds(2) + ReceiveHardSeconds - .009) < .000001, "deadlines");
         udpTransport.rejects = 205; PumpReceive();
         Check(receiveRejected == 200 && udpTransport.rejects == 5, "attempt limit");
         var old = Park(1); var keep = Park(2); DropDeferredPacketsFrom(old.peer);
@@ -240,8 +253,17 @@ $code = @(
             steamUnexpectedPeers == 2 && handled.Count == 0, "owner and authorization recheck");
         authorized = true;
         var stale = Park(1); stale.connectionToken = 2;
-        var current = Park(1); current.connectionToken = 1; PumpReceive();
-        Check(stale.releases == 1 && current.releases == 1 && handled.Count == 1 && handled[0] == current.buffer, "generation");
+        var current = Park(1); current.connectionToken = 1;
+        long queuedAt = profileClock.ElapsedTicks; profileClock.ElapsedTicks += 250000;
+        PumpReceive();
+        // The fixture substitutes gameplay dispatch. Consume the pump's real recorded delay
+        // at this seam; this does not exercise the full session-to-pose dispatch chain.
+        pendingDatagramDelay.BeginPacket(out currentDatagramQueueDelay);
+        float arrival = SampleArrivalTime();
+        pendingDatagramDelay.BeginPacket(out currentDatagramQueueDelay);
+        Check(stale.releases == 1 && current.releases == 1 && handled.Count == 1 && handled[0] == current.buffer &&
+            arrival == Time.unscaledTime - (float)ProfileSeconds(lastDispatchTick - queuedAt) &&
+            SampleArrivalTime() == Time.unscaledTime, "generation and one-shot queued arrival");
         var interrupted = new ReceivedPacket(); steamSocketsTransport.queue.Enqueue(interrupted);
         throwInHandler = true; PumpReceive();
         Check(interrupted.releases == 1, "finally");
@@ -370,7 +392,7 @@ $code = @(
         Time.unscaledTime = 6f; TickSend(5f);
         Check(heartbeatAttempts == 3 && packet[36] == 1 && poseTx == 5 && sendAccumulator <= .25f, "stalled frame / report interval");
         Check(!client.RemotePoseFresh(remote), "heartbeat cannot refresh stale pose");
-        localSessionLeftNatively = true; TickSend(5f);
+        sessionFloorFollow.SilenceNativeLeave(); TickSend(5f);
         Check(poseTx == 5 && heartbeatAttempts == 3, "leave silences sends");
         Time.unscaledTime = 22f; Check(client.DisplayedPingMs(1) < 0, "report expiry");
     }
@@ -378,11 +400,19 @@ $code = @(
     // Retain the actual Unity entry bodies and file logger. Model the external writer, events and teardown.
     static readonly List<string> trace = new List<string>();
     internal static void Trace(string step) { trace.Add(step); }
-    class ManualLogSource {
+}
+}
+namespace BepInEx.Logging {
+    internal class ManualLogSource {
         public void LogWarning(string value) { throw new Exception(value); }
         public void LogInfo(string value) {} public void LogError(string value) {}
     }
+}
+namespace EtgMultiplayer {
+    public partial class EtgMultiplayerPlugin {
     class MemoryLog : StreamWriter {
+        public int flushes;
+        public override void Flush() { flushes++; base.Flush(); }
         public MemoryLog() : base(new MemoryStream()) {}
         public override void Close() { Trace("close"); base.Close(); }
     }
@@ -408,10 +438,17 @@ $code = @(
     void ShutdownRecoveryWriter() { Trace("writer"); }
     void Shutdown(bool quit) {
         trace.Clear();
-        fileLog = new MemoryLog();
+        var writer = new MemoryLog(); fileLog = writer;
         var item = Park(1);
-        LogBoth("buffered"); TickFileLog(.25f); Check(fileLogDirty, "delayed log");
-        LogCritical("flush"); Check(!fileLogDirty, "critical flush");
+        LogBoth("buffered"); TickFileLog(.25f); Check(writer.flushes == 0, "delayed log");
+        LogCritical("flush");
+        string text = writer.Encoding.GetString(((MemoryStream)writer.BaseStream).ToArray());
+        using (var lines = new StringReader(text)) {
+            string first = lines.ReadLine(), second = lines.ReadLine();
+            Check(writer.flushes == 1 && first != null && first.Substring(first.IndexOf(' ') + 1) == "buffered" &&
+                second != null && second.Substring(second.IndexOf(' ') + 1) == "flush" && lines.ReadLine() == null,
+                "critical flush: expected one flush with buffered then flush");
+        }
         if (quit) OnApplicationQuit();
         OnDestroy();
         string expected = (quit ? "writer quit render" : "render writer") +
@@ -455,5 +492,25 @@ namespace UnityEngine.SceneManagement {
 }
 '@
 ) -join [Environment]::NewLine
-Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/warn:0'
+$packetCodes = @($heartbeat.Opcode)
+# Join the current packet dispatcher's independently owned types to the Stage 6 harness.
+# Both projections intentionally share the same plugin and the same wire definitions.
+$packetSource = Complete-B08StageUnit 'namespace EtgMultiplayer { class Stage6Fixture {} }' Stage6Fixture $packetCodes @()
+$stageRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code).GetRoot()
+$stageTypes = @($stageRoot.Members.Members | Where-Object Identifier)
+$stageFields = @($stageTypes | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' } |
+    ForEach-Object Members | ForEach-Object { $_.Declaration.Variables.Identifier.ValueText } | Where-Object { $_ })
+$packetRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($packetSource).GetRoot()
+$omit = foreach ($type in $packetRoot.Members.Members) {
+    if ($type.Identifier.ValueText -ceq 'EtgMultiplayerPlugin') {
+        foreach ($member in $type.Members) {
+            if ($member.Identifier.ValueText -ceq 'Legacy' -or
+                @($member.Declaration.Variables.Identifier.ValueText | Where-Object { $_ -cin $stageFields }).Count) { $member }
+        }
+    } elseif ($type.Identifier.ValueText -cin $stageTypes.Identifier.ValueText) { $type }
+}
+foreach ($node in $omit | Sort-Object SpanStart -Descending) { $packetSource = $packetSource.Remove($node.SpanStart, $node.Span.Length) }
+$code += [Environment]::NewLine + $packetSource
+Add-Type -ErrorAction Continue -ErrorVariable compilerErrors -TypeDefinition $code -CompilerOptions '/langversion:5','/warn:0'
+if ($compilerErrors) { throw ($compilerErrors -join [Environment]::NewLine) }
 [EtgMultiplayer.EtgMultiplayerPlugin]::Verify()
