@@ -94,6 +94,40 @@ $members=foreach ($n in $nodes) {
 }
 $members += @($requestOwner.Members | ForEach-Object { $_.ToString() })
 $members += @($stateTypes[0].Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax] } | ForEach-Object { $_.ToString() })
+# Select only the real flow and value-port members reached by this fixture.
+function Project-WorldGoopFlow($flowUnit,$flowName,$portUnit,$portName,$uses) {
+    $flow = @(Unit $flowUnit | Where-Object { $_.Identifier.ValueText -ceq $flowName })
+    $port = @(Unit $portUnit | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' } |
+        ForEach-Object Members | Where-Object { $_.Identifier.ValueText -ceq $portName })
+    if ($flow.Count -ne 1 -or $port.Count -ne 1) { throw "Missing exact $flowName / $portName owner" }
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($hit in [regex]::Matches(($uses -join ' '),"\b$flowName\.(\w+)")) { $null=$names.Add($hit.Groups[1].Value) }
+    $used = [Collections.Generic.HashSet[int]]::new()
+    do {
+        $before = $used.Count
+        foreach ($node in $flow[0].Members) {
+            if ($node.Identifier.ValueText -and $names.Contains($node.Identifier.ValueText) -and $used.Add($node.SpanStart)) {
+                foreach ($token in $node.DescendantTokens()) { $null=$names.Add($token.ValueText) }
+            }
+        }
+    } while ($used.Count -gt $before)
+    if (!$used.Count) { throw "No projected production members of $flowName" }
+    $body = ($flow[0].Members | Where-Object { $used.Contains($_.SpanStart) }) -join [Environment]::NewLine
+    $portUse = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($hit in [regex]::Matches($body,'\b(?:Port|port)\.(\w+)')) { $null=$portUse.Add($hit.Groups[1].Value) }
+    $portBody = @($port[0].Members | Where-Object {
+        ($_.Identifier.ValueText -and ($_.Identifier.ValueText -ceq $portName -or $portUse.Contains($_.Identifier.ValueText))) -or
+            ($_.Declaration -and (
+                ($_.Declaration.Type.ToString() -ceq 'EtgMultiplayerPlugin' -and $_.Modifiers.Text -ccontains 'readonly') -or
+                @($_.Declaration.Variables | Where-Object { $portUse.Contains($_.Identifier.ValueText) }).Count))
+    }) -join [Environment]::NewLine
+    $portBody = $portBody.Replace('EtgMultiplayerGoopState','EtgMultiplayerPlugin').Replace('UnityEngine.','')
+    $body = $body.Replace('EtgMultiplayerGoopState','EtgMultiplayerPlugin').Replace('Port port',"$portName port").Replace('Port.',"$portName.")
+    "private struct $portName { $portBody }"
+    "private static class $flowName { $body }"
+}
+$members += @(Project-WorldGoopFlow GoopRecovery GoopRecoveryFlow GoopReplayApply GoopRecoveryPort $members)
+$members += 'private EtgMultiplayerPlugin goopState { get { return this; } }'
 # Report also observes the applied prefix after the real receipt decision.
 $members += @(Get-H2GoopCores $byLeaf (($members -join [Environment]::NewLine) + ' Capture.AppliedGoopOpPrefix'))
 $ids=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -104,7 +138,7 @@ $fields=foreach ($n in @($nodes) + @($stateTypes.Members)) {
     if ($n -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {continue}
     foreach ($v in $n.Declaration.Variables) {
         $id=$v.Identifier.ValueText
-        if ($id -cnotin 'goopFloodPool','IndependentDamageFlashersField' -and $ids.Contains($id)) {
+        if ($id -cnotin 'goopState','goopFloodPool','IndependentDamageFlashersField' -and $ids.Contains($id)) {
             $n.ToString() -creplace '^(internal|public) ', 'private ' -creplace '\bEtgMultiplayerPlugin\.', ''
             break
         }
@@ -194,7 +228,8 @@ class EtgMultiplayerPlugin {
     void LogBoth(string s){}
     GoopDefinition GoopDefinitionByIndex(ushort index){return goopDefinitions[index];}
     bool IsClient=true,hosting,sessionStarted=true,HasManualPeer=true;
-    int myFloor=1,mySlot=1,sessionEpoch=1;
+    int myFloor=1,mySlot=1;
+    uint sessionEpoch=1;
     PeerHandle manualPeer;
     byte[] sent,refusal;
     bool IsWorldSessionEnvelopeReady(){return true;}

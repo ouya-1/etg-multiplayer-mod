@@ -90,7 +90,9 @@ GoopBaselineDrainStep GoopBaselineSweepStep GoopBaselineSweepComplete GoopBaseli
 GoopBaselineReportStep GoopBaselineBudgetMath ResetGoopBaselineInstallLedger
 MarkGoopBaselineVerified AbandonGoopBaselineAssembly
 '@ -split '\s+'
-$nodes=foreach($part in 'Goop','GoopBaseline','GoopNativeAdapter','GoopFriendly') {
+$parts = @('Goop','GoopBaseline','GoopNativeAdapter','GoopFriendly')
+if (!$Before) { $parts += 'GoopCausality' }
+$nodes=foreach($part in $parts) {
     foreach ($type in (Unit $part)) { if ($type.Identifier.ValueText -ceq 'EtgMultiplayerPlugin') { $type.Members } }
 }
 $members=foreach($n in $nodes) {
@@ -109,6 +111,43 @@ if (!$Before) {
     $members += @($state | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax] } | ForEach-Object { $_.ToString() })
     $members += @(Get-V8GoopMembers $byLeaf BaselineRequestCore | ForEach-Object { $_.ToString() })
 }
+# Select only the real flow and value-port members reached by this fixture.
+function Project-WorldGoopFlow($flowUnit,$flowName,$portUnit,$portName,$uses) {
+    $flow = @(Unit $flowUnit | Where-Object { $_.Identifier.ValueText -ceq $flowName })
+    $port = @(Unit $portUnit | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' } |
+        ForEach-Object Members | Where-Object { $_.Identifier.ValueText -ceq $portName })
+    if ($flow.Count -ne 1 -or $port.Count -ne 1) { throw "Missing exact $flowName / $portName owner" }
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($hit in [regex]::Matches(($uses -join ' '),"\b$flowName\.(\w+)")) { $null=$names.Add($hit.Groups[1].Value) }
+    $used = [Collections.Generic.HashSet[int]]::new()
+    do {
+        $before = $used.Count
+        foreach ($node in $flow[0].Members) {
+            if ($node.Identifier.ValueText -and $names.Contains($node.Identifier.ValueText) -and $used.Add($node.SpanStart)) {
+                foreach ($token in $node.DescendantTokens()) { $null=$names.Add($token.ValueText) }
+            }
+        }
+    } while ($used.Count -gt $before)
+    if (!$used.Count) { throw "No projected production members of $flowName" }
+    $body = ($flow[0].Members | Where-Object { $used.Contains($_.SpanStart) }) -join [Environment]::NewLine
+    $portUse = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($hit in [regex]::Matches($body,'\b(?:Port|port)\.(\w+)')) { $null=$portUse.Add($hit.Groups[1].Value) }
+    $portBody = @($port[0].Members | Where-Object {
+        ($_.Identifier.ValueText -and ($_.Identifier.ValueText -ceq $portName -or $portUse.Contains($_.Identifier.ValueText))) -or
+            ($_.Declaration -and (
+                ($_.Declaration.Type.ToString() -ceq 'EtgMultiplayerPlugin' -and $_.Modifiers.Text -ccontains 'readonly') -or
+                @($_.Declaration.Variables | Where-Object { $portUse.Contains($_.Identifier.ValueText) }).Count))
+    }) -join [Environment]::NewLine
+    $portBody = $portBody.Replace('EtgMultiplayerGoopState','EtgMultiplayerPlugin').Replace('UnityEngine.','')
+    $body = $body.Replace('EtgMultiplayerGoopState','EtgMultiplayerPlugin').Replace('Port port',"$portName port").Replace('Port.',"$portName.")
+    "private struct $portName { $portBody }"
+    "private static class $flowName { $body }"
+}
+if (!$Before) {
+    $members += @(Project-WorldGoopFlow GoopRecovery GoopRecoveryFlow GoopReplayApply GoopRecoveryPort $members)
+    $members += @(Project-WorldGoopFlow GoopLiveJournal GoopLiveJournalPolicy GoopCausality GoopLiveJournalPort $members)
+    $members += 'private EtgMultiplayerPlugin goopState { get { return this; } }'
+}
 $ids=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($tok in [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens(($members -join [Environment]::NewLine))) {
     $null=$ids.Add($tok.ValueText)
@@ -119,7 +158,7 @@ foreach($id in 'GoopJournalCapacity','GoopHostRequestSlots','GoopCellComparer','
 $fields=foreach($n in $nodes) {
     if ($n -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {continue}
     foreach ($v in $n.Declaration.Variables) {
-        if ($v.Identifier.ValueText -cne 'goopFloodPool' -and $ids.Contains($v.Identifier.ValueText)) {
+        if ($v.Identifier.ValueText -cnotin 'goopState','goopFloodPool' -and $ids.Contains($v.Identifier.ValueText)) {
             $n.ToString() -creplace '^internal ', 'private '
             break
         }
@@ -211,7 +250,8 @@ $scenario=@(
     Flood goopFloodPool;
     bool hosting,sessionStarted=true,verboseLogs;
     bool IsClient {get{return !hosting;}}
-    int myFloor=1,hostFloorCounter=1,sessionEpoch=1,broadcasts,cuts;
+    int myFloor=1,hostFloorCounter=1,broadcasts,cuts;
+    uint sessionEpoch=1;
     PeerHandle manualPeer;
     byte[] sent,refusal;
     static int checks,failures;
