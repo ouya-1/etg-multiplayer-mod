@@ -6248,6 +6248,15 @@
         "compiler"
       ],
       "review": "Checks R19-B Gunslinger relay RemoteWeaponVisualRuntime Dispose/Prune, ShooterContactCue, BigShotgun, active-without-visual retention, orphan pruning, 104 checks, 3x8192 zero-allocation rounds, pinned ad05db88 255/403, and current 255/410 (--no-lazy-fetch, protocol.allow=never). Promoted from contracts-pending."
+    },
+    {
+      "path": "offline/World/test_t3_p2_w12_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks W12-02 GunSoulResetHost.BonfireRoom/ClearPlayerAndBonfire ownership across 951 source files (1 raw field, 0 external accesses, 4 owner sites, 0 mutable escapes), 5 negatives, 54 runtime checks, and pinned 6ce821e50 Harmony node equivalence (--no-lazy-fetch, protocol.allow=never). Promoted from contracts-pending."
     }
   ]
 }

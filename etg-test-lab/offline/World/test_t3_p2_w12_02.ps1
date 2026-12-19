@@ -3,6 +3,7 @@ $root = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '../../..')).FullName
 $src = Join-Path $root 'src'
 $reset = Join-Path $src 'Gameplay\Combat\EtgMultiplayerGunSoulReset.cs'
 $own = Join-Path $src 'Gameplay\Combat\EtgMultiplayerGunSoulResetOwnershipCore.cs'
+foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') { Add-Type -Path (Join-Path $PSHOME ($dll+'.dll')) }
 $opt = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 function Must([bool]$ok,[string]$why) { if (!$ok) { throw $why } }
 function Parse([string]$s,[string]$where) {
@@ -15,10 +16,7 @@ function Named($tree,[string]$kind,[string]$name) {
     Must ($matches.Count -eq 1) "Expected single $kind $name; found $($matches.Count)"
     return $matches[0]
 }
-function TokenHash($node) {
-    $s = ($node.DescendantTokens() | ForEach-Object { $_.Text }) -join ' '
-    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($s)))
-}
+function TokenText($node) { ($node.DescendantTokens() | ForEach-Object { $_.Text }) -join ' ' }
 function Check-Sites($node,[string]$where,[hashtable]$counts) {
     foreach ($token in $node.DescendantTokens()) {
         $name = $token.ValueText
@@ -26,8 +24,8 @@ function Check-Sites($node,[string]$where,[hashtable]$counts) {
         if ($token.RawKind -ne [int][Microsoft.CodeAnalysis.CSharp.SyntaxKind]::IdentifierToken) {continue}
         $n=$token.Parent; $class=''; $method=''
         while ($null -ne $n) {
-            if (!$method -and $n -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { $method=$n.Identifier.ValueText }
-            if ($n -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax]) { $class=$n.Identifier.ValueText; break }
+            if (!$method -and ($n -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or $n -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax])) { $method=$n.Identifier.ValueText }
+            if ($n -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax]) { $class=$n.Identifier.ValueText; break }
             $n=$n.Parent
         }
         if ($name -ceq 'networkGunSoulBonfire') {
@@ -49,8 +47,8 @@ function Check-Sites($node,[string]$where,[hashtable]$counts) {
         $allowed=@{
             'GunSoulBonfireRecoveryCore/ObserveActivation/Remember'=$reset
             'EtgMultiplayerPlugin/HandleGunSoulBonfire/Remember'=$reset
-            'GunSoulResetOwnershipCore/ClearGunSoulReset/Clear'=$own
-            'GunSoulResetOwnershipCore/GunSoulResetTarget/Current'=$own
+            'GunSoulResetHost/ClearPlayerAndBonfire/Clear'=$reset
+            'GunSoulResetHost/BonfireRoom/Current'=$reset
         }
         Must ($allowed[$key] -eq $where) "Unexpected owner access $key in $where"
         Must (!$counts.ContainsKey($key)) "Duplicate owner access $key"
@@ -87,13 +85,58 @@ $field=Named $R 'VariableDeclaratorSyntax' 'gunSoulBonfireHandle'
 Must ($field.Parent.Parent.ToString() -ceq 'private readonly GunSoulBonfireHandleCore gunSoulBonfireHandle = new GunSoulBonfireHandleCore();') 'Owner instance or initializer changed'
 Must ($core.Members.Count -eq 4 -and $core.Modifiers.ToString() -ceq 'private sealed' -and $core.Members[0].ToString() -ceq 'private RoomHandler networkGunSoulBonfire;') 'Unexpected raw storage, initializer, or surface'
 Must ($core.Members[1].ToString() -ceq 'internal RoomHandler Current { get { return networkGunSoulBonfire; } }' -and $core.Members[2].ToString() -ceq 'internal void Remember(RoomHandler room) { networkGunSoulBonfire = room; }' -and $core.Members[3].ToString() -ceq 'internal void Clear() { networkGunSoulBonfire = null; }') 'Mutable escape or altered command'
+$hostType=Named $R 'StructDeclarationSyntax' 'GunSoulResetHost'
+$bridge=Named $R $cls 'GunSoulResetOwnershipCore'
+$service=Named $O $cls 'GunSoulResetOwnershipService'
+$plan=Named $service $cls 'GunSoulResetPlan'
+$playerClear=Named $hostType $meth 'ClearPlayerAndBonfire'
+$bonfireRead=Named $hostType 'PropertyDeclarationSyntax' 'BonfireRoom'
+Must ($bonfireRead.ExpressionBody -eq $null -and (TokenText $bonfireRead) -ceq 'internal RoomHandler BonfireRoom { get { return owner . gunSoulBonfireHandle . Current ; } }') 'Bonfire read bridge changed'
 $tail=($clear.Body.Statements | ForEach-Object { $_.ToString() }) -join '|'
-Must ($tail.EndsWith('gunSoulReset = null;|plugin.localGunSoulWaiting = false;|plugin.bonfireRecovery.ForgetObservation();|plugin.gunSoulBonfireHandle.Clear();|plugin.bonfireRecovery.DiscardNotification();|plugin.gunSoulBonfireReceipts.Clear();|plugin.gunSoulVisitedRooms.Clear();|plugin.bonfireRecovery.ResetSequence();|gunSoulCompletedSequence = plugin.gunSoulSequence = 0;')) 'Cleanup order'
-Must ((TokenHash (Named $R $meth 'InstallGunSoulResetHooks')) -ceq 'B86B77C3042AA0B833FE21F35A15DE2382AE25070F5A1A7557C1828BA41761EF') 'Harmony hook contract changed'
-Must ((TokenHash $post) -ceq 'A8FEC8A3FE3D8F3357EBF6F7314C632DC4757323BBB4D91F0CB3E7628AD628F9') 'Postfix guard changed'
+Must ($tail.EndsWith('gunSoulReset = null;|host.ClearPlayerAndBonfire();|gunSoulCompletedSequence = gunSoulSequence = 0;')) 'Service cleanup order'
+$playerTail=($playerClear.Body.Statements | ForEach-Object { $_.ToString() }) -join '|'
+Must ($playerTail -ceq 'owner.localRecoveryVitals.ClearGunSoulWait();|owner.bonfireRecovery.ForgetObservation();|owner.gunSoulBonfireHandle.Clear();|owner.bonfireRecovery.DiscardNotification();|owner.gunSoulBonfireReceipts.Clear();|owner.gunSoulVisitedRooms.Clear();|owner.bonfireRecovery.ResetSequence();') 'Host cleanup order'
+$original=git --no-optional-locks --no-lazy-fetch -C $root show '6ce821e50:src/Gameplay/Combat/EtgMultiplayerGunSoulReset.cs'
+Must ($LASTEXITCODE -eq 0) 'Missing local historical Harmony witness'
+$oldReset=Parse ($original -join [char]10) 'W12 historical Reset'
+foreach($method in 'InstallGunSoulResetHooks','GunSoulBonfirePostfix'){
+    Must ((TokenText (Named $R $meth $method)) -ceq (TokenText (Named $oldReset $meth $method))) "Harmony/guard changed: $method"
+}
+$vitals=Parse ([IO.File]::ReadAllText((Join-Path $src 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerVitals.cs'))) 'Vitals'
+$vitalsCore=Named $vitals $cls 'LocalRecoveryVitalsCore'
+$world=Parse ([IO.File]::ReadAllText((Join-Path $src 'Gameplay/Combat/EtgMultiplayerGunSoulWorld.cs'))) 'GunSoulWorld'
+$worldPort=Named $world 'StructDeclarationSyntax' 'GunSoulWorldRecoveryPort'
+$wire=Parse ([IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerGunSoulResetWire.cs'))) 'GunSoulWire'
+function Emit-Narrow($type,[string[]]$members){
+    $pieces=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach($name in $members){
+        $matches=@($type.Members | Where-Object {$_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name})
+        Must ($matches.Count -eq 1) "Missing/ambiguous $($type.Identifier.ValueText).$name"
+        $text=$matches[0].ToString()
+        if($pieces.Add($text)){$text}
+    }
+}
+$hosts = @(
+ 'internal struct GunSoulResetHost {'
+ Emit-Narrow $hostType @('owner','GunSoulResetHost','Service','World','IsClient','BonfireRoom','ClearWorldRecovery','ClearPlayerAndBonfire')
+ '} internal struct GunSoulWorldRecoveryPort {'
+ Emit-Narrow $worldPort @('owner','GunSoulWorldRecoveryPort','StopRoutine')
+ '} private static class GunSoulResetOwnershipCore {'
+ Emit-Narrow $bridge @('Current','GunSoulResetTarget')
+ '} private sealed class LocalRecoveryVitalsCore {'
+ Emit-Narrow $vitalsCore @('localGunSoulWaiting','ClearGunSoulWait')
+ '}'
+ (Named $vitals 'VariableDeclaratorSyntax' 'localRecoveryVitals').Parent.Parent.ToString()
+ (Named $R 'VariableDeclaratorSyntax' 'gunSoulResetOwnership').Parent.Parent.ToString()
+ (Named $R $meth 'ClearGunSoulReset').ToString()
+) -join [Environment]::NewLine
+$planFields=@(foreach($name in 'running','target'){ (Named $plan 'VariableDeclaratorSyntax' $name).Parent.Parent.ToString() }) -join [Environment]::NewLine
+$wireFields=(Emit-Narrow (Named $wire $cls 'GunSoulResetWire') @('BonfireMessage','AckMessage')) -join [Environment]::NewLine
+$serviceFields=(Emit-Narrow $service @('gunSoulSequence','gunSoulCompletedSequence','gunSoulReset','gunSoulRoutine')) -join [Environment]::NewLine
+$running=Named $service $meth 'RunningPlan'
 $h=@'
 using System; using System.Collections; using System.Collections.Generic; using System.Runtime.InteropServices;
-namespace W12Room {
+namespace EtgMultiplayer { using GunSoulResetHost = EtgMultiplayerPlugin.GunSoulResetHost;
 public struct IntVector2 {
  public int x,y; public IntVector2(int x,int y){this.x=x;this.y=y;}
  public static bool operator ==(IntVector2 a,IntVector2 b){return a.x==b.x && a.y==b.y;}
@@ -115,15 +158,15 @@ public class Pixelator {public static Pixelator Instance=new Pixelator();public 
 public static class Time {public static float unscaledTime;}
 public static class ExtraLifeItem {public static GameObject LastActivatedBonfire;}
 public class PeerHandle {}
-public static class GunSoulResetWire {public const byte BonfireMessage=0xF2,AckMessage=0xF1;}
+public static class GunSoulResetWire { @WIRE@ }
 public partial class EtgMultiplayerPlugin {
  const uint Magic=0x1af1358e; const byte ProtocolRevision=17;
- static EtgMultiplayerPlugin Instance; bool IsClient,sessionStarted=true,localGunSoulWaiting; uint gunSoulSequence;
+ static EtgMultiplayerPlugin Instance; bool IsClient,sessionStarted=true;
  PeerHandle manualPeer=new PeerHandle(),sentPeer;byte[] sent;int sends;
  void StopCoroutine(IEnumerator r){} void ClearGunSoulWorldRecovery(){}
  void SendWorldPacket(byte[] b,PeerHandle p){sent=b;sentPeer=p;sends++;}
  readonly GunSoulBonfireRecoveryCore bonfireRecovery=new GunSoulBonfireRecoveryCore();
- readonly GunSoulResetOwnershipCore gunSoulResetOwnership=new GunSoulResetOwnershipCore();
+@HOSTS@
  readonly Dictionary<int,uint> gunSoulBonfireReceipts=new Dictionary<int,uint>();readonly HashSet<RoomHandler> gunSoulVisitedRooms=new HashSet<RoomHandler>();
 @BYTES@
 @FIELD@
@@ -131,12 +174,7 @@ public partial class EtgMultiplayerPlugin {
 @RECOVERY@
 @POST@
 @HANDLE@
- class Plan { public bool running; public RoomHandler target; }
- class GunSoulResetOwnershipCore {
- public Plan gunSoulReset; IEnumerator gunSoulRoutine; uint gunSoulCompletedSequence;
-@CLEAR@
-@TARGET@
- }
+
  static int checks;
  static void C(bool ok,string message){if(!ok) throw new Exception(message);checks++;}
  static void Activate(EtgMultiplayerPlugin p,GameObject fire){Instance=p;ExtraLifeItem.LastActivatedBonfire=fire;GunSoulBonfirePostfix();}
@@ -153,8 +191,8 @@ public partial class EtgMultiplayerPlugin {
  C(h.gunSoulBonfireHandle.Current==null && c.gunSoulBonfireHandle.Current==null,"defaults");
  Instance=null;C(GunSoulResetOwnershipCore.GunSoulResetTarget(d)==e,"no plugin");
  Instance=h;C(GunSoulResetOwnershipCore.GunSoulResetTarget(d)==e,"no plan");
- var plan=h.gunSoulResetOwnership.gunSoulReset=new Plan();C(GunSoulResetOwnershipCore.GunSoulResetTarget(d)==e,"not running");
- plan.running=true; C(GunSoulResetOwnershipCore.GunSoulResetTarget(d)==e && plan.target==e,"empty authority");
+ h.gunSoulResetOwnership.FixturePlan(false, null);C(GunSoulResetOwnershipCore.GunSoulResetTarget(d)==e,"not running");
+ h.gunSoulResetOwnership.FixturePlan(true, null); C(GunSoulResetOwnershipCore.GunSoulResetTarget(d)==e && h.gunSoulResetOwnership.FixtureTarget==e,"empty authority");
  Activate(h,fire);int reads=d.reads;C(h.gunSoulBonfireHandle.Current==a && !h.bonfireRecovery.HasPending && h.bonfireRecovery.Sequence==0,"authority observation");
  C(GunSoulResetOwnershipCore.GunSoulResetTarget(d)==a && d.reads==reads,"lazy entrance");
  Activate(h,fire);C(fire.transform.position.reads==1,"same observation dedupe");
@@ -165,8 +203,8 @@ public partial class EtgMultiplayerPlugin {
  C(n.Length==16 && BitConverter.ToUInt32(n,0)==Magic && n[4]==0xF2 && n[5]==0 && n[6]==0 && n[7]==ProtocolRevision && BitConverter.ToUInt32(n,8)==1 && BitConverter.ToInt16(n,12)==12 && BitConverter.ToInt16(n,14)==-38 && c.sentPeer==c.manualPeer,"client wire");
  c.bonfireRecovery.ResendIfDue(c);C(c.sends==1,"resend throttle");Time.unscaledTime=.15f;c.bonfireRecovery.ResendIfDue(c);C(c.sends==2 && c.sent==n,"resend");
  c.bonfireRecovery.Acknowledge(2);C(c.bonfireRecovery.HasPending,"wrong ACK");c.bonfireRecovery.Acknowledge(1);C(!c.bonfireRecovery.HasPending,"matching ACK");
- c.gunSoulResetOwnership.gunSoulReset=new Plan{running=true};C(GunSoulResetOwnershipCore.GunSoulResetTarget(d)==null && d.reads==reads,"client no fallback");
- c.gunSoulResetOwnership.gunSoulReset.target=a;C(GunSoulResetOwnershipCore.GunSoulResetTarget(d)==a,"client target retained");
+ c.gunSoulResetOwnership.FixturePlan(true, null);C(GunSoulResetOwnershipCore.GunSoulResetTarget(d)==null && d.reads==reads,"client no fallback");
+ c.gunSoulResetOwnership.FixturePlan(true, a);C(GunSoulResetOwnershipCore.GunSoulResetTarget(d)==a,"client target retained");
  h.Receive(0,1,a,a.area.basePosition,peer,false);h.Receive(1,1,null,a.area.basePosition,peer,false);h.Receive(1,1,a,b.area.basePosition,peer,false);
  C(h.gunSoulBonfireHandle.Current==b && h.gunSoulBonfireReceipts.Count==0,"invalid receipts");
  h.Receive(10,1,a,a.area.basePosition,peer,true);C(h.gunSoulBonfireHandle.Current==a && h.gunSoulBonfireReceipts[1]==10,"accepted");
@@ -175,19 +213,29 @@ public partial class EtgMultiplayerPlugin {
  h.Receive(1,2,b,b.area.basePosition,peer,true);C(h.gunSoulBonfireHandle.Current==b && h.gunSoulBonfireReceipts[2]==1 && h.gunSoulBonfireReceipts[1]==10,"per-slot");
  h.Receive(0x7ffffff0,3,a,a.area.basePosition,peer,true);h.Receive(0xffffffe0,3,b,b.area.basePosition,peer,true);h.Receive(1,3,a,a.area.basePosition,peer,true);C(h.gunSoulBonfireHandle.Current==a && h.gunSoulBonfireReceipts[3]==1,"wrap accepts");
  h.Receive(0xfffffff0,3,b,b.area.basePosition,peer,true);C(h.gunSoulBonfireHandle.Current==a && h.gunSoulBonfireReceipts[3]==1,"old after wrap");
- Activate(c,other);C(c.bonfireRecovery.HasPending && c.bonfireRecovery.Sequence==2,"pending before reset");h.gunSoulResetOwnership.ClearGunSoulReset(h);
+ Activate(c,other);C(c.bonfireRecovery.HasPending && c.bonfireRecovery.Sequence==2,"pending before reset");h.ClearGunSoulReset();
  C(h.gunSoulBonfireHandle.Current==null && h.gunSoulBonfireReceipts.Count==0 && c.bonfireRecovery.HasPending,"isolated reset");
- h.gunSoulResetOwnership.gunSoulReset=new Plan{running=true};Instance=h;C(GunSoulResetOwnershipCore.GunSoulResetTarget(d)==e,"post-clear fallback");
+ h.gunSoulResetOwnership.FixturePlan(true, null);Instance=h;C(GunSoulResetOwnershipCore.GunSoulResetTarget(d)==e,"post-clear fallback");
  Activate(h,other);C(h.gunSoulBonfireHandle.Current==b,"same fire after clear");h.Receive(1,1,a,a.area.basePosition,peer,true);C(h.gunSoulBonfireHandle.Current==a,"fresh receipt after clear");
- c.gunSoulResetOwnership.ClearGunSoulReset(c);C(!c.bonfireRecovery.HasPending && c.bonfireRecovery.Sequence==0 && h.gunSoulBonfireHandle.Current==a,"client reset");
+ c.ClearGunSoulReset();C(!c.bonfireRecovery.HasPending && c.bonfireRecovery.Sequence==0 && h.gunSoulBonfireHandle.Current==a,"client reset");
  Activate(c,other);C(c.bonfireRecovery.HasPending && c.bonfireRecovery.Sequence==1 && c.gunSoulBonfireHandle.Current==null,"client same fire after reset");
  return checks;
  }
-}}
+ }
+ internal sealed class GunSoulResetOwnershipService {
+ @SERVICE@
+ private sealed class GunSoulResetPlan { @PLAN@ }
+ internal void FixturePlan(bool running, RoomHandler target) { gunSoulReset = new GunSoulResetPlan { running=running,target=target }; }
+ internal RoomHandler FixtureTarget { get { return gunSoulReset.target; } }
+ @RUNNING@
+ @CLEAR@
+ @TARGET@
+ }
+ }
 '@
-foreach ($entry in @{BYTES=$bytes;FIELD=$field.Parent.Parent;CORE=$core;RECOVERY=$recovery;POST=$post;HANDLE=$handle;CLEAR=$clear;TARGET=$target}.GetEnumerator()) {
+foreach ($entry in @{BYTES=$bytes;FIELD=$field.Parent.Parent;CORE=$core;RECOVERY=$recovery;POST=$post;HANDLE=$handle;CLEAR=$clear;TARGET=$target;HOSTS=$hosts;WIRE=$wireFields;SERVICE=$serviceFields;PLAN=$planFields;RUNNING=$running}.GetEnumerator()) {
     $h=$h.Replace("@$($entry.Key)@",$entry.Value.ToString())
 }
 Add-Type -TypeDefinition $h -CompilerOptions '/langversion:5','/nowarn:0414,0649' -ErrorAction Stop
-$n=[W12Room.EtgMultiplayerPlugin]::Run()
+$n=[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 Write-Output "PASS W12-02: all_src=$($files.Count) CSharp5; raw_fields=1 external_raw_reads/writes/ref/out=0 owner_sites=4 mutable_collection_escapes=0; negatives=$neg runtime_checks=$n; reset_order/Harmony/ACK/report/isolation=PASS"
