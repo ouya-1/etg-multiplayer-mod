@@ -202,6 +202,19 @@ namespace EtgMultiplayer
             }
         }
 
+        internal bool HasShopPurchase(SharedKeyPacket packet)
+        {
+            lock (gate)
+            {
+                return packet.RunId == run && packet.FloorGeneration == floor
+                    && packet.TargetId > 0 && packet.TargetId <= int.MaxValue && packet.Draw <= 65535
+                    && purchases.Contains(new SharedKeyPurchase {
+                        PlayerId = packet.PlayerId, ShopId = (int)packet.TargetId,
+                        SlotIndex = (int)packet.Draw, StockGen = packet.StockGeneration
+                    });
+            }
+        }
+
         public bool TryCreditShopPurchase(Guid playerId, int shopId, int slotIndex, int stockGen, int amount)
         {
             lock (gate)
