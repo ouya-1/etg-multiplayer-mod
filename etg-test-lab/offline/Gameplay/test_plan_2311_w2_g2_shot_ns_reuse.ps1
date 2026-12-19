@@ -1,246 +1,305 @@
 #requires -Version 7.0
+# Actual host/typed port, pool, wire and standalone lease policy; only the managed
+# Unity and transport boundary is shared with the W20-12 in-memory fixture.
 $ErrorActionPreference = 'Stop'
-function Resolve-GameplaySourceLeaf([string]$directory,[string]$leaf) {
-    if ($leaf -notmatch '^EtgMultiplayer[A-Za-z0-9_]+\.cs$') { throw "Unexpected source leaf: $leaf" }
-    $hit = @(Get-ChildItem -LiteralPath $directory -File -Recurse -Filter $leaf |
-        Where-Object { $_.Name -ceq $leaf -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
-    if ($hit.Count -ne 1) { throw "Expected one current source $leaf; found $($hit.Count)" }
-    $hit[0].FullName
+$root = ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+$opt = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+function Tree([string]$text, [string]$path) {
+    $t = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text, $opt, $path)
+    $errors = @($t.GetDiagnostics() | Where-Object Severity -eq Error)
+    if ($errors.Count) { throw "C# 5 syntax: $errors" }
+    $t
 }
-
-function Read-Source([string]$file) {
-    [IO.File]::ReadAllText((Resolve-GameplaySourceLeaf (Join-Path $PSScriptRoot "../../../src") $file)).Replace([string][char]13, '')
+function Source([string]$path) { Tree ([IO.File]::ReadAllText((Join-Path $root $path))) $path }
+function Body($tree, [string]$name) {
+    $type = @($tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name })
+    if ($type.Count -ne 1) { throw "Missing or ambiguous type $name" }
+    $type[0]
 }
-function Slice([string]$source, [string]$start, [string]$stop) {
-    $i = $source.IndexOf($start, [StringComparison]::Ordinal)
-    if ($i -lt 0) { throw "Missing: $start" }
-    $j = $source.IndexOf($stop, $i + $start.Length, [StringComparison]::Ordinal)
-    if ($j -lt 0) { throw "Missing: $stop" }
-    $source.Substring($i, $j - $i)
-}
-function Member([string]$source, [string]$start) {
-    (Slice $source $start ([string][char]10 + '        }')) + [char]10 + '        }' + [char]10
-}
-$p = Read-Source 'EtgMultiplayerPlayerShotProduction.cs'
-$l = Read-Source 'EtgMultiplayerPlayerShotLease.cs'
-$s = Read-Source 'EtgMultiplayerPlayerShots.cs'
-$wire = Read-Source 'EtgMultiplayerProjectileWire.cs'
-$visual = Read-Source 'EtgMultiplayerBigShotgunPresentation.cs'
-$visualWire = Read-Source 'EtgMultiplayerBigShotgunWire.cs'
-$code = 'using System.Collections.Generic; using EtgMultiplayer; using PeerHandle = System.Int32; using EtgMultiplayerPlugin = Shot2311G2;' + [char]10 + $wire + [char]10
-$code += $visualWire.Substring($visualWire.IndexOf('namespace EtgMultiplayer')) + [char]10
-$code += @'
-namespace EtgMultiplayer {
-    internal static class WireProtocol { public const uint Magic = 123; public const byte ScopeFloor = 1; }
-}
-public class Shot2311G2
-{
-    const int MaxPeers = 3, PlayerShotRecordSize = 52;
-    const uint Magic = 123;
-    const byte MsgPlayerShots = 0x77, MsgPlayerShotEnds = 0x78, ProtocolRevision = 135, PlayerShotTerminalReplay = 16;
-    const float ProjectileSnapshotInterval = .05f;
-    class Peer {
-        public int handle, assignedSlot;
-        public uint originBinding = 1, connectionGeneration = 1;
-        public Guid participantId = Guid.NewGuid();
-        public bool playerShotShell = true, recoveryRequired, transportRecoveryPending;
-    }
-    class PlayerController { }
-    class GameManager {
-        public static bool HasInstance = true;
-        public static GameManager Instance = new GameManager();
-        public PlayerController PrimaryPlayer = new PlayerController();
-    }
-    class Projectile { public PlayerController Owner = GameManager.Instance.PrimaryPlayer; }
-    struct LinearShotModel { }
-    enum PlayerShotSendDecision { None, Correction }
-    static class PlayerShotModel { public static bool Diag; }
-    static class Time { public static float unscaledTime = 10f; }
-    static class AllocA1Pilot {
-        public const int PlayerShotWireBit = 1;
-        public static bool Legacy(int bit) { return false; }
-    }
-    static class CompatShotShell {
-        public const byte Kind = 5, ChargedArt = 32;
-        public static byte ArtKind(byte kind, ushort template, byte flags) { return 1; }
-    }
-    struct Vec { public float x, y, z; }
-    struct Color { public byte r, g, b, a; }
-    class NetworkProjectile {
-        public Projectile projectile;
-        public uint id;
-        public ushort template, spriteId;
-        public byte module, variant, flags, kind = 2;
-        public Vec position, velocity, scale;
-        public float angle;
-    }
-    class PlayerShot {
-        public ulong productionLease;
-        public PlayerShotOwnerLease ownerLease;
-        public NetworkProjectile frame = new NetworkProjectile();
-        public Color color;
-        public float height;
-        public bool shell = true;
-    }
-    static void ResetTeammateShot(PlayerShot shot, PlayerShotOwnerLease owner, int calibration, bool local) {
-        shot.productionLease = 0; shot.ownerLease = null; shot.frame.projectile = null;
-    }
-    readonly Dictionary<int, Peer> peers = new Dictionary<int, Peer>(), remotePlayers = new Dictionary<int, Peer>();
-    readonly Dictionary<Projectile, PlayerShot> localPlayerShots = new Dictionary<Projectile, PlayerShot>();
-    readonly List<PlayerShot> pendingPlayerShotReplays = new List<PlayerShot>();
-    readonly List<uint> pendingPlayerShotEnds = new List<uint>();
-    bool IsClient, sessionStarted = true, hosting = true, settlementFinalized, gameOverRequested, ClientRecoveryBlocked;
-    bool TransportReady = true;
-    Guid wireSessionId = Guid.NewGuid(), participantId = Guid.NewGuid();
-    uint sessionEpoch = 1, binding = 17, nextPlayerShotId, playerShotSequence;
-    int myFloor = 1, mySlot = 1, hostFloorCounter = 1, manualPeer;
-    float playerShotTimer;
-    long playerShotModelScanTicks, playerShotModelEncodeTicks, playerShotFramesSent, playerShotEndsSent, playerShotReplayFramesSent;
-    bool IsFinite(float n) { return !float.IsInfinity(n) && !float.IsNaN(n); }
-    bool RemoteIdentityAdmitted(int slot, uint b, Peer peer) { return true; }
-    uint LocalOriginBinding() { return binding; }
-    bool LocalVitalsReady() { return true; }
-    bool PlayerShotTrackedByWorld(Projectile p) { return false; }
-    void LogBeginCaptureReject(string reason, Projectile p) { }
-    void RefreshPlayerShotCaptureBudget() { }
-    void ProcessPlayerShotCaptureCandidates() { }
-    void RescanPlayerShotCandidates() { }
-    bool UpdatePlayerShotProductionEntry(PlayerShotProductionEntry.EntryTicket ticket) {
-        return ticket.Matches(this) && PlayerShotProductionEntryCurrent(ticket.entry);
-    }
-    Peer FindPeerBySlot(int slot) { Peer peer; peers.TryGetValue(slot, out peer); return peer; }
-    bool PlayerShotOwnerCurrent(PlayerShotOwnerLease o) { return o != null; }
-    uint SourceMillisNow() { return 99; }
-    float PlayerShotModelNextInterval(PlayerShotProductionEntry e, int count) { return .05f; }
-    void PlayerShotModelNoteBatchSent(List<PlayerShotProductionEntry> batch, float now, int length) { }
-    void ShotDropLog(string label, string msg) { }
-    enum SendResult { Sent, WouldBlock, NotConnected, Dropped, BufferConsumed }
-    static class EnvelopeCodec {
-        public static int rented;
-        public static byte[] Write(byte[] b, byte scope, ushort f, uint epoch, Guid session, uint binding) { return b; }
-        public static byte[] RentForSend(byte[] b, int n, byte scope, ushort f, uint epoch, Guid session, uint binding) {
-            byte[] copy = new byte[n]; Array.Copy(b, copy, n); rented++; return copy;
+function Pieces($type, [string[]]$names) {
+    $seen = @{}
+    foreach ($member in $type.Members) {
+        $keys = if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { $member.Declaration.Variables.Identifier.ValueText } else { $member.Identifier.ValueText }
+        $match = @($keys | Where-Object { $_ -cin $names })
+        if ($match.Count -gt 0) {
+            foreach ($key in $match) { $seen[$key] = $true }
+            $member.ToString()
         }
-        public static void ReturnAfterSend(byte[] b) { rented--; }
     }
-    int builds;
+    foreach ($n in $names) { if (-not $seen.ContainsKey($n)) { throw "Missing actual $($type.Identifier).$n" } }
+}
+$weapons = 'src/Gameplay/ItemsAndOther/Weapons'
+$flow = Source "$weapons/EtgMultiplayerPlayerShotProduction.cs"
+$oldHost = Source "$weapons/EtgMultiplayerWeapons.cs"
+if (($flow.GetRoot().Members[0].Members.Identifier.ValueText -join ',') -cne 'PlayerShotProductionFlow' -or
+    (Body $flow PlayerShotProductionFlow).Modifiers.ToString() -cne 'internal sealed') { throw 'Not the standalone production flow' }
+if (($oldHost.GetRoot().Usings | ForEach-Object ToString) -join ',' -cne
+    'using System;,using System.Collections;,using System.Collections.Generic;,using System.Globalization;,using System.Net;,using System.Text;,using Dungeonator;,using HarmonyLib;,using UnityEngine;') { throw 'Weapons host import context changed' }
+if (($flow.GetRoot().Usings | ForEach-Object ToString) -join ',' -cne 'using System;,using System.Collections.Generic;,using UnityEngine;') { throw 'Production file import context changed' }
+# Compile every bridge as written, including the original members used by reflection.
+$hostType = Body $oldHost EtgMultiplayerPlugin
+$tail = $false
+$bridge = @(foreach ($member in $hostType.Members) {
+    if ($tail) { $member.ToString() }
+    elseif ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and 'LifeOrbGunId' -cin $member.Declaration.Variables.Identifier.ValueText) { $tail = $true }
+})
+if (!$tail -or !$bridge.Count) { throw 'Production bridges absent' }
+# No new direct holder beside the original pool/index/gate; their allocations retain that order.
+$direct = @($hostType.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+    'static' -cnotin $_.Modifiers.ValueText -and 'const' -cnotin $_.Modifiers.ValueText })
+$init = @($direct | ForEach-Object { $_.Declaration.Variables } | Where-Object Initializer | ForEach-Object { $_.Identifier.ValueText })
+$names = @($init | Where-Object { $_ -cin @('productionPool','playerShotProduction','shotCapture') })
+if (($names -join ',') -cne 'productionPool,playerShotProduction,shotCapture') { throw "Changed producer initialization order: $names" }
+$mutableStatic = @((Body $flow PlayerShotProductionFlow).Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+    'static' -cin $_.Modifiers.ValueText -and 'const' -cnotin $_.Modifiers.ValueText })
+if ($mutableStatic.Count) { throw 'Producer stores cross-instance state' }
+$native = Body (Source 'src/Gameplay/Combat/EtgMultiplayerPlayerShots.cs') EtgMultiplayerPlugin
+$lease = Body (Source "$weapons/EtgMultiplayerBigShotgun.cs") EtgMultiplayerPlugin
+$nativeMembers = Pieces $native @(
+    'MsgPlayerShots','MsgPlayerShotEnds','PlayerShotRecordSize','PlayerShotTerminalReplay','PlayerShotDerivedVisual','PlayerShotReplayWindow',
+    'TeammateShotCapacity','EndedShotsPerSlotCapacity','SlotEndedShots','endedTeammateShotsBySlot','CreateEndedTeammateShotsBySlot',
+    'MarkTeammateShotEnded','IsTeammateShotEnded','ClearEndedTeammateShotsForSlot','localPlayerShots','pendingPlayerShotReplays','pendingPlayerShotEnds','playerShotLifecycleCounters','PlayerShot',
+    'PlayerShotSendDecision','PlayerShotSendState','ShotSendReasons','shotSendReasons','shotSpriteOnly','LinearShotModel',
+    'PlayerShotModelKeepaliveSeconds','PlayerShotModelWarmupSeconds','PlayerShotModelWarmupCount','PlayerShotModelAngleThreshold',
+    'PlayerShotModelMinCorrection','PlayerShotModelVelocityAbsolute','PlayerShotModelVelocityFraction',
+    'PlayerShotModelMaxBounceReanchors','PlayerShotModelMinBounceReanchorInterval',
+    'DecidePlayerShotSend','ClassifyShotDecision','PlayerShotAppearanceChanged','PlayerShotModelColorKey',
+    'PlayerShotCorrectionThreshold','PlayerShotVelocityChanged','ShotVelocityDeltaExceeded','PlayerShotAngleDelta',
+    'ResetTeammateShot','PlayerShotKey','BuildPlayerShotPacket','CaptureLocalPlayerShot','CapturePlayerShotNative','PlayerShotCaptureCurrent',
+    'ForgetLocalPlayerShot','PlayerShotOwnerChanging','playerShotFramesSent','playerShotReplayFramesSent','playerShotModelCreated','playerShotModelScanTicks'
+)
+$leaseMembers = Pieces $lease @('PlayerShotHeaderSize','PlayerShotSourceOffset','PlayerShotOwnerLease','playerShotOwners','playerShotLifetime',
+    'playerShotSourceClock','localPlayerShotOwner','PlayerShotSourceClockCore','ShotLeasePort','PlayerShotLeasePort','PlayerShotPeer',
+    'PlayerShotOwnerContextCurrent','PlayerShotOwnerCurrent','PrepareLocalPlayerShotOwner','BuildPlayerShotHeader','WritePlayerShotHeader',
+    'BuildPlayerShotEndsPacket','SourceMillisNow')
+$parts = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
+$parts.Add($flow)
+$parts.Add((Source "$weapons/EtgMultiplayerPlayerShotLease.cs"))
+$parts.Add((Source 'src/Networking/EtgMultiplayerProjectileWire.cs'))
+$parts.Add((Source 'src/Networking/EtgMultiplayerCompatShotShellWire.cs'))
+$parts.Add((Source 'src/Gameplay/Combat/EtgMultiplayerPlayerShotLifecycleCountersCore.cs'))
+$members = @($bridge) + @($nativeMembers) + @($leaseMembers)
+$parts.Add((Tree ("using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n} }") 'ProductionBridgesAndCapture.cs'))
+
+$fixturePath = Join-Path $PSScriptRoot '../Networking/test_t3_p3_w20_12.ps1'
+$tokens = $parseErrors = $null
+$fixtureAst = [System.Management.Automation.Language.Parser]::ParseFile($fixturePath,[ref]$tokens,[ref]$parseErrors)
+$literal = @($fixtureAst.EndBlock.Statements | Where-Object {
+    $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.VariablePath.UserPath -ceq 'fixture'
+})
+if ($parseErrors.Count -or $literal.Count -ne 1 -or
+    $literal[0].Right.Expression.StringConstantType -ne 'SingleQuotedHereString') { throw 'Missing unique offline Unity/transport fixture data' }
+$fixture = $literal[0].Right.Expression.Value
+
+# Keep the actual encoder and observe only entries into it.
+$build = @(Pieces (Body $flow PlayerShotProductionFlow) @('BuildPlayerShotProductionBatch'))
+if ($build.Count -ne 1) { throw 'Missing real production encoder' }
+$probe = $build[0].Insert($build[0].IndexOf('{') + 1, ' EtgMultiplayerPlugin.G2NoteBuild();')
+$flowText = $flow.GetRoot().ToFullString()
+if ([regex]::Matches($flowText,[regex]::Escape($build[0])).Count -ne 1) { throw 'Ambiguous encoder instrumentation' }
+$parts[0] = Tree ($flowText.Replace($build[0],$probe)) 'ProductionWithEncodeObservation.cs'
+$visualHost=Body (Source 'src/Presentation/EtgMultiplayerBigShotgunPresentation.cs') EtgMultiplayerPlugin
+$visual=@(foreach($m in $visualHost.Members) {
+    if($m.SpanStart -ge (@($visualHost.Members|Where-Object {$_.Identifier.ValueText -ceq 'FlushBigShotgunVisualSends'})[0]).SpanStart -and
+        $m.SpanStart -lt (@($visualHost.Members|Where-Object {$_.Identifier.ValueText -ceq 'HandleBigShotgunVisual'})[0]).SpanStart){$m.ToString()}
+})
+if(!$visual.Count){throw 'Current BigShotgun visual send closure missing'}
+$visual += Pieces $visualHost @('BigShotgunVisualSend','bigShotgunVisualSends','bigShotgunSendKeys','bigShotgunSending')
+$parts.Add((Source 'src/Networking/EtgMultiplayerBigShotgunWire.cs'))
+$parts.Add((Tree ("using System;" + [char]10 + "using System.Collections.Generic;" + [char]10 +
+    "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {" + ($visual -join [char]10) + "} }") 'VisualBridge.cs'))
+$hook = 'Action callback=onSend;if(callback!=null){onSend=null;callback();}return SendResult.Sent;'
+if([regex]::Matches($fixture,[regex]::Escape($hook)).Count -ne 1){throw 'Transport boundary missing'}
+$fixture = $fixture.Replace($hook,'Action callback=onSend;if(callback!=null){onSend=null;callback();}return ObserveG2(packet,peer);')
+$fixture = $fixture.Replace('Sent, WouldBlock, NotConnected, Failed','Sent, WouldBlock, NotConnected, Failed, Dropped, BufferConsumed')
+$clockTree=Source 'src/Gameplay/Combat/EtgMultiplayerProjectileMotion.cs'
+$clock=Body $clockTree SourceClock
+$oldClock=[regex]::Match($fixture,'(?s)internal static class SourceClock \{.*?\}\s*\}').Value
+if(!$oldClock){throw 'Source clock fixture boundary missing'}
+$fixture=$fixture.Replace($oldClock,('internal static class SourceClock {' + ((Pieces $clock @('ToMillis','ToSeconds')) -join [char]10) + '}'))
+$wireProto=Body (Source 'src/Networking/EtgMultiplayerProtocol.cs') WireProtocol
+$fixture=$fixture.Replace('public const byte ScopeFloor=2;', ('public const byte ScopeFloor=2; ' + (Pieces $wireProto @('Magic'))))
+$fixture=$fixture.Replace('public static void ReturnAfterSend(byte[] packet)', 'public static byte[] Write(byte[] packet,byte scope,ushort f,uint e,Guid id,uint b) { Length=packet.Length; return packet; } public static void ReturnAfterSend(byte[] packet)')
+# The shared in-memory fixture only checks binding. Model an explicit result
+# from identity admission instead and leave all acceptance decisions to production.
+$admission = 'private bool RemoteIdentityAdmitted(int slot,uint b,Peer peer){return b!=0 && peer.originBinding==b;}'
+if ([regex]::Matches($fixture,[regex]::Escape($admission)).Count -ne 1) { throw 'Expected the offline identity-admission boundary' }
+$fixture = $fixture.Replace($admission,'private bool RemoteIdentityAdmitted(int slot,uint b,Peer peer){return G2FixtureIdentityAdmitted(slot,b,peer);}')
+$parts.Add((Tree $fixture 'W2012Boundary.cs'))
+$parts.Add((Tree @'
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using UnityEngine;
+namespace EtgMultiplayer {
+public partial class EtgMultiplayerPlugin {
+    static int builds;
+    internal static void G2NoteBuild(){builds++;}
     readonly List<byte[]> sent = new List<byte[]>();
     readonly List<int> handles = new List<int>();
-    Func<int, SendResult> callback;
-    SendResult TrySendTo(byte[] data, int handle) {
-        sent.Add(data);
-        handles.Add(handle);
-        return callback == null ? SendResult.Sent : callback(handle);
+    // Only an explicitly admitted session peer is a valid client host authority.
+    private Peer g2AdmittedHost;
+    private uint g2AdmittedBinding;
+    private Guid g2AdmittedParticipant;
+    private int g2AdmissionQueries;
+    void G2AdmitFixtureHost(Peer host) {
+        g2AdmittedHost=host;g2AdmittedBinding=host.originBinding;g2AdmittedParticipant=host.participantId;
     }
-'@
-$code += [char]10
-$code += Slice $l 'private const int PlayerShotHeaderSize' 'private static bool IsCompletePlayerShotPacket('
-$code += Member $l 'private bool PrepareLocalPlayerShotOwner('
-$code += Member $l 'private byte[] BuildPlayerShotHeader('
-$code += Member $l 'private static void WritePlayerShotHeader('
-$code += Member $l 'private byte[] BuildPlayerShotEndsPacket('
-$code += Member $s 'private byte[] BuildPlayerShotPacket('
-$code += Member $s 'private static ulong PlayerShotKey('
-$code += Member $visual 'private sealed class BigShotgunVisualSend'
-$code += Slice $visual 'private readonly Dictionary<ulong, BigShotgunVisualSend>' 'private readonly List<Transform>'
-$code += Slice $visual 'private void FlushBigShotgunVisualSends(' 'private void HandleBigShotgunVisual('
-$code += Slice $p 'private const int PlayerShotProductionCapacity' 'private void RefreshPlayerShotCaptureBudget('
-$code += Member $p 'private bool BeginPlayerShotCapture('
-$code += Member $p 'private PlayerShotProductionTarget CapturePlayerShotTarget('
-$code += Member $p 'private bool AddPlayerShotProduction('
-$code += Member $p 'private void RemovePlayerShotProduction('
-$code += Member $p 'private static bool PlayerShotPeerUnchanged('
-$code += Member $p 'private bool PlayerShotTargetIdentityCurrent('
-$code += Member $p 'private bool PlayerShotProductionEntryCurrent('
-$code += Slice $p 'private bool PlayerShotTargetCurrent(' 'private byte[] BuildPlayerShotProductionBatch('
-$builder = Member $p 'private byte[] BuildPlayerShotProductionBatch('
-$code += $builder.Insert($builder.IndexOf('{') + 1, ' builds++;')
-$code += Member $p 'private void FlushPlayerShotProduction('
-$code += Member $p 'private void TickPlayerShotProduction('
-$code += @'
-    static void Check(bool ok, string label) { if (!ok) throw new Exception(label); }
-    Shot2311G2() {
-        for (int i = 0; i <= MaxPeers; i++) {
-            var peer = new Peer { assignedSlot = i, handle = i };
-            peers[i] = peer;
-            if (i == 0) remotePlayers[0] = peer;
-            else playerShotAcceptedRecipients[i-1] = new PlayerShotProductionTarget(new PlayerShotRoute(peer, null));
+    bool G2FixtureIdentityAdmitted(int slot,uint binding,Peer peer) {
+        g2AdmissionQueries++;
+        return slot==0 && peer!=null && ReferenceEquals(peer,g2AdmittedHost) &&
+            binding!=0 && binding==g2AdmittedBinding && binding==peer.originBinding &&
+            peer.participantId==g2AdmittedParticipant;
+    }
+    Func<int, SendResult> response;
+    SendResult ObserveG2(byte[] packet, PeerHandle handle) {
+        byte[] copy=new byte[EnvelopeCodec.Length]; Array.Copy(packet,copy,copy.Length);
+        sent.Add(copy); handles.Add(handle.GetHashCode()-100);
+        return response==null?SendResult.Sent:response(handles[handles.Count-1]);
+    }
+    T G2Get<T>(string name) {
+        return (T)typeof(PlayerShotProductionFlow).GetField(name,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic).GetValue(ShotProduction);
+    }
+    static EtgMultiplayerPlugin SetupG2(){
+        var h=new EtgMultiplayerPlugin();
+        for(int i=0;i<=MaxPeers;i++)h.Join(i);
+        h.manualPeer=h.remotePlayers[0].handle;h.Step();h.sent.Clear();h.handles.Clear();builds=0;
+        h.playerShotLifecycleCounters.ResumeRecoveredId(321);
+        Check(h.G2Prepare()&&h.G2Id==321,"initial watermark");
+        return h;
+    }
+    bool G2Prepare() {
+        return (bool)typeof(PlayerShotProductionFlow).GetMethod("PreparePlayerShotProduction",BindingFlags.Instance|BindingFlags.NonPublic).
+            Invoke(ShotProduction,new object[]{new PlayerShotProductionPort(this)});
+    }
+    uint G2Id { get { return playerShotLifecycleCounters.CurrentId; } set { playerShotLifecycleCounters.ResumeRecoveredId(value); } }
+    void Seed(int count,bool relay) {
+        var owner=localPlayerShotOwner;
+        if(relay) {
+            var src=remotePlayers[3];
+            owner=new PlayerShotOwnerLease {owner=src,slot=3,binding=src.originBinding,floor=hostFloorCounter,epoch=sessionEpoch,session=wireSessionId,lifetime=playerShotLifetime};
+            playerShotOwners[3]=owner;
         }
-        nextPlayerShotId = 321;
-        Check(PreparePlayerShotProduction() && nextPlayerShotId == 321, "initial watermark");
-    }
-    void ResetChecks() {
-        var type = typeof(PlayerShotIdNamespace);
-        Check(type.IsValueType && type.GetFields().Length == 6, "namespace shape");
-        foreach (var field in type.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
-            Check(field.FieldType == typeof(Guid) || field.FieldType.IsPrimitive, "retained reference " + field.Name);
-        var live = playerShotAcceptedRecipients[0];
-        peers[2].connectionGeneration++;
-        peers.Remove(3);
-        ClearPlayerShotProduction();
-        Check(playerShotAcceptedRecipients[0] == live && playerShotAcceptedRecipients[1] == null &&
-            playerShotAcceptedRecipients[2] == null, "active, replaced and disconnected peers");
-        playerShotLifetime = new object();
-        GameManager.Instance.PrimaryPlayer = new PlayerController();
-        Check(PreparePlayerShotProduction() && nextPlayerShotId == 321, "same namespace");
-        nextPlayerShotId = uint.MaxValue;
-        ClearPlayerShotProduction();
-        PlayerShotProductionContext context;
-        Check(!BeginPlayerShotCapture(new Projectile(), out context) && playerShotIdExhausted == 1 &&
-            nextPlayerShotId == uint.MaxValue, "exhaustion");
-        hostFloorCounter++;
-        Check(PreparePlayerShotProduction() && nextPlayerShotId == 0 && playerShotAcceptedRecipients[0] == live, "floor");
-        nextPlayerShotId = 321; sessionStarted = false;
-        ClearPlayerShotProduction();
-        Check(playerShotAcceptedRecipients[0] == null && !PreparePlayerShotProduction(), "host leave");
-        sessionStarted = true;
-        Check(PreparePlayerShotProduction() && nextPlayerShotId == 321, "reconnect");
-        binding++;
-        Check(PreparePlayerShotProduction() && nextPlayerShotId == 0, "binding change");
-        nextPlayerShotId = 7; sessionEpoch++;
-        Check(PreparePlayerShotProduction() && nextPlayerShotId == 0, "epoch change");
-        nextPlayerShotId = 8; wireSessionId = Guid.NewGuid();
-        Check(PreparePlayerShotProduction() && nextPlayerShotId == 0, "session change");
-        IsClient = true; hosting = false;
-        Check(PreparePlayerShotProduction() && playerShotAcceptedRecipients[0] == null
-            && PlayerShotTargetIdentityCurrent(playerShotProductionContext.hostTarget), "client transition prunes host recipients");
-        playerShotAcceptedRecipients[0] = live;
-        Check(PreparePlayerShotProduction() && playerShotAcceptedRecipients[0] == live, "client active");
-        nextPlayerShotId = 321; peers[0].connectionGeneration++;
-        Check(PreparePlayerShotProduction() && nextPlayerShotId == 321, "client reconnect");
-        mySlot++;
-        Check(PreparePlayerShotProduction() && nextPlayerShotId == 0, "client slot");
-        sessionStarted = false; ClearPlayerShotProduction();
-        Check(playerShotAcceptedRecipients[0] == null && playerShotProductionContext == null, "client leave");
-    }
-    void Seed(int count, bool relay) {
-        var owner = relay ? new PlayerShotOwnerLease { owner = peers[3], slot = 3, binding = 1, floor = 1, epoch = 1 } : localPlayerShotOwner;
-        for (int i = 1; i <= count; i++) {
-            var entry = productionPool.Reserve(PlayerShotKey(owner.slot, (uint)i), !relay);
-            Check(entry != null, "reserve");
-            entry.id = (uint)i; entry.version = 1; entry.sampleMillis = 1234;
-            entry.context = playerShotProductionContext; entry.owner = owner;
-            entry.slot = owner.slot; entry.relaySequence = 42;
-            if (relay) {
-                entry.origin = playerShotAcceptedRecipients[2];
-                entry.hasRecord = true;
-                ProjectileWire.WriteUInt32(entry.record, 0, entry.id);
-                entry.record[8] = CompatShotShell.Kind;
+        for(uint i=1;i<=count;i++) {
+            var e=productionPool.Reserve(PlayerShotKey(owner.slot,i),!relay);
+            Check(e!=null,"reserve");
+            if(!relay) {
+                e.local.ownerLease=owner;e.local.frame.projectile=Make(false);
+                e.local.frame.id=i;e.local.frame.kind=2;e.local.frame.scale=Vector2.one;
+                Check(RegisterPlayerShotProduction(e,playerShotProductionContext),"publish local");
             } else {
-                entry.local.ownerLease = owner;
-                entry.local.frame.projectile = new Projectile();
-                entry.local.frame.id = entry.id;
+                e.id=i;e.slot=3;e.owner=owner;e.context=playerShotProductionContext;
+                e.origin=CapturePlayerShotTarget(remotePlayers[3]);e.hasRecord=true;
+                ProjectileWire.WriteUInt32(e.record,0,i);e.record[8]=CompatShotShell.Kind;
+                e.version=1;e.observedAt=Time.unscaledTime;
+                e.AddTarget(CapturePlayerShotTarget(remotePlayers[1]));e.AddTarget(CapturePlayerShotTarget(remotePlayers[2]));
+                var add=typeof(PlayerShotProductionFlow).GetMethod("AddPlayerShotProduction",BindingFlags.Instance|BindingFlags.NonPublic);
+                Check((bool)add.Invoke(ShotProduction,new object[]{new PlayerShotProductionPort(this),e}),"publish relay");
             }
-            for (int j = 0; j < (relay ? 2 : 3); j++) Check(entry.AddTarget(playerShotAcceptedRecipients[j]), "add recipient");
-            Check(AddPlayerShotProduction(entry), "publish");
-            productionPool.Unpin(entry.Ticket);
+            e.sampleMillis=1234;e.relaySequence=42;productionPool.Unpin(e.Ticket);
         }
     }
     void Flush() {
-        TickPlayerShotProduction(.051f);
-        Check(EnvelopeCodec.rented == 0 && playerShotWindowScratch.Count == 0 && !playerShotProductionActive,
-            "send pool and window release");
+        int rented=EnvelopeCodec.Rented-EnvelopeCodec.Returned;
+        Step();
+        Check(EnvelopeCodec.Rented-EnvelopeCodec.Returned==rented&&G2Get<List<PlayerShotProductionFlow.Entry.EntryTicket>>("playerShotWindowScratch").Count==0
+            &&!G2Get<bool>("playerShotProductionActive"),"send pool and window release");
     }
+    void ResetChecks() {
+        var type = typeof(PlayerShotProductionFlow).GetNestedType("PlayerShotIdNamespace",BindingFlags.NonPublic);
+        Check(type.IsValueType && type.GetFields().Length == 6, "namespace shape");
+        foreach (var field in type.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+            Check(field.FieldType == typeof(Guid) || field.FieldType.IsPrimitive, "retained reference " + field.Name);
+        var accepted=G2Get<PlayerShotProductionTarget[]>("playerShotAcceptedRecipients");
+        // Recreate the successful admission state at the fixture boundary using real recipient tickets.
+        for(int slot=1;slot<=MaxPeers;slot++) accepted[slot-1]=CapturePlayerShotTarget(remotePlayers[slot]);
+        var live=accepted[0];
+        Check(live!=null && accepted[1]!=null && accepted[2]!=null,"populated admitted host roster");
+        remotePlayers[2].connectionGeneration++;
+        peers.Remove(remotePlayers[3].handle); remotePlayers.Remove(3);
+        ClearPlayerShotProduction();
+        Check(G2Get<PlayerShotProductionTarget[]>("playerShotAcceptedRecipients")[0] == live && G2Get<PlayerShotProductionTarget[]>("playerShotAcceptedRecipients")[1] == null &&
+            G2Get<PlayerShotProductionTarget[]>("playerShotAcceptedRecipients")[2] == null, "active, replaced and disconnected peers");
+        playerShotLifetime = new object();
+        GameManager.Instance.PrimaryPlayer = new PlayerController();
+        Check(G2Prepare() && G2Id == 321, "same namespace");
+        G2Id = uint.MaxValue;
+        ClearPlayerShotProduction();
+        PlayerShotProductionContext context;
+        Check(!BeginPlayerShotCapture(Make(false), out context) && playerShotIdExhausted == 1 &&
+            G2Id == uint.MaxValue, "exhaustion");
+        hostFloorCounter++;
+        Check(G2Prepare() && G2Id == 0 && G2Get<PlayerShotProductionTarget[]>("playerShotAcceptedRecipients")[0] == live, "floor");
+        G2Id = 321; sessionStarted = false;
+        ClearPlayerShotProduction();
+        Check(G2Get<PlayerShotProductionTarget[]>("playerShotAcceptedRecipients")[0] == null && !G2Prepare(), "host leave");
+        sessionStarted = true;
+        Check(G2Prepare() && G2Id == 321, "reconnect");
+        hostBinding++;
+        Check(G2Prepare() && G2Id == 0, "binding change");
+        G2Id = 7; sessionEpoch++;
+        Check(G2Prepare() && G2Id == 0, "epoch change");
+        G2Id = 8; wireSessionId = Guid.NewGuid();
+        Check(G2Prepare() && G2Id == 0, "session change");
+        accepted[0]=CapturePlayerShotTarget(remotePlayers[1]);
+        Check(accepted[0]!=null,"pretransition host ticket");
+        IsClient = true; hosting = false;
+        // The real client receives floor and nonzero assigned slot before preparing production.
+        mySlot=1; myFloor=hostFloorCounter;
+        G2AdmitFixtureHost(remotePlayers[0]);
+        Check(G2Prepare() && G2Get<PlayerShotProductionTarget[]>("playerShotAcceptedRecipients")[0] == null
+            && PlayerShotTargetIdentityCurrent(playerShotProductionContext.hostTarget), "client transition prunes host recipients");
+        G2Get<PlayerShotProductionTarget[]>("playerShotAcceptedRecipients")[0] = live;
+        Check(G2Prepare() && G2Get<PlayerShotProductionTarget[]>("playerShotAcceptedRecipients")[0] == live, "client active");
+        G2Id = 321; remotePlayers[0].connectionGeneration++;
+        Check(G2Prepare() && G2Id == 321, "client reconnect");
+        mySlot++;
+        Check(G2Prepare() && G2Id == 0, "client slot");
+        sessionStarted = false; ClearPlayerShotProduction();
+        Check(G2Get<PlayerShotProductionTarget[]>("playerShotAcceptedRecipients")[0] == null && playerShotProductionContext == null, "client leave");
+    }
+
+    void UnadmittedHostBoundary() {
+        Peer candidate=remotePlayers[0];
+        IsClient=true;hosting=false;mySlot=1;myFloor=hostFloorCounter;
+        var offered=CapturePlayerShotTarget(candidate);
+        Check(offered!=null && candidate.handle.Equals(manualPeer) && !candidate.recoveryRequired &&
+            !candidate.transportRecoveryPending && candidate.originBinding!=0,"normal configured host transport");
+        int peersBefore=peers.Count, remoteBefore=remotePlayers.Count, queries=g2AdmissionQueries;
+        Check(!PlayerShotTargetIdentityCurrent(offered) && g2AdmissionQueries>queries,"unadmitted candidate cannot become a production recipient");
+        var projectile=Make(false);
+        PlayerShotProductionContext absent;
+        Check(!BeginPlayerShotCapture(projectile,out absent) && absent==null && playerShotProductionContext==null,
+            "production capture refuses a missing admission");
+        CaptureLocalPlayerShot(projectile);
+        Flush();
+        Check(sent.Count==0 && builds==0 && playerShotProduction.Count==0 && localPlayerShots.Count==0 &&
+            peers.Count==peersBefore && remotePlayers.Count==remoteBefore &&
+            ReferenceEquals(remotePlayers[0],candidate) && !candidate.recoveryRequired && !candidate.transportRecoveryPending &&
+            Array.TrueForAll(G2Get<PlayerShotProductionTarget[]>("playerShotAcceptedRecipients"), delegate(PlayerShotProductionTarget p){return p==null;}),
+            "missing admission produces no write to recipients, peer pruning, or shot packet");
+        G2AdmitFixtureHost(candidate);
+        Check(G2Prepare() && PlayerShotTargetIdentityCurrent(offered),"same valid transport works only after explicit admission");
+        CaptureLocalPlayerShot(projectile);
+        Flush();
+        Check(sent.Count==1 && handles[0]==0 && sent[0][4]==0x77 && sent[0][6]==1,
+            "same input sends one genuine shot after admission");
+    }
+    void CheckShellSends() {
+        Check(builds==2 && sent.Count==3 && handles.Count==3,"two encodings, three real sends");
+        var slots=new HashSet<int>();
+        for(int i=0;i<sent.Count;i++) {
+            byte[] wire=sent[i];int slot=handles[i];
+            Check(slot>=1 && slot<=3 && slots.Add(slot) && wire.Length==76 && wire[4]==0x77 && wire[6]==1,
+                "one real pose per recipient "+slot);
+            // Fixed wire expectations are independent of the writer's own enum/constants.
+            Check(slot==1 ? wire[32]==3 && (wire[33]&0x20)!=0 : wire[32]==2 && (wire[33]&0x20)==0,
+                "shell/charged bytes for recipient "+slot+": "+wire[32]+","+wire[33]);
+        }
+    }
+
     void Fanout(int count, bool relay) {
         Seed(count, relay);
         playerShotSequence = uint.MaxValue - 1;
@@ -255,19 +314,18 @@ $code += @'
             for (int k = 24; k < data.Length; k++) Check(data[k] == sent[0][k], "body mismatch");
         }
     }
-'@
-$code += [char]10
-$code += @'
     void VisualPoseReplaced() {
-        var owner = new PlayerShotOwnerLease { slot = 1, owner = peers[1], floor = 1, binding = 1, epoch = 1 };
+        var owner = new PlayerShotOwnerLease { slot = 1, owner = remotePlayers[1], floor = 1, binding = remotePlayers[1].originBinding, epoch = 1,
+            lifetime = playerShotLifetime, session = wireSessionId };
+        playerShotOwners.Add(owner.slot, owner);
         var frame = new BigShotgunFrame { Slot = 1, Id = 7, Sequence = 41, Floor = 1, Enemy = Guid.NewGuid() };
         ulong key = PlayerShotKey(frame.Slot, frame.Id);
-        QueueBigShotgunVisual(frame, owner, false, peers[1]);
+        QueueBigShotgunVisual(frame, owner, false, remotePlayers[1]);
         var pending = bigShotgunVisualSends[key];
-        callback = delegate(int h) {
+        response = delegate(int h) {
             frame.End = true;
             frame.Sequence++;
-            QueueBigShotgunVisual(frame, owner, false, peers[1]);
+            QueueBigShotgunVisual(frame, owner, false, remotePlayers[1]);
             FlushBigShotgunVisualSends(true);
             return SendResult.Sent;
         };
@@ -277,13 +335,13 @@ $code += @'
         Check(bigShotgunVisualSends[key] == pending && pending.End && pending.Sequence == 42
             && pending.Targets.Count == 2 && pending.Targets[0].sentVersion == 0 && pending.Targets[1].sentVersion == 0,
             "pose receipt credited or retired the unsent end");
-        callback = delegate(int h) { return h == 3 ? SendResult.WouldBlock : SendResult.Sent; };
+        response = delegate(int h) { return h == 3 ? SendResult.WouldBlock : SendResult.Sent; };
         FlushBigShotgunVisualSends(true);
         Check(sent.Count == 3 && handles[1] != handles[2] && handles[1] != 1 && handles[2] != 1
             && bigShotgunVisualSends.ContainsKey(key), "blocked end must survive");
         foreach (var d in pending.Targets)
             Check(d.sentVersion == (d.slot == 3 ? 0u : 42u), "wrong recipient credited");
-        callback = delegate(int h) { return SendResult.BufferConsumed; };
+        response = delegate(int h) { return SendResult.BufferConsumed; };
         FlushBigShotgunVisualSends(true);
         Check(sent.Count == 4 && handles[3] == 3 && !bigShotgunVisualSends.ContainsKey(key), "retry only blocked end");
         for (int i = 1; i < sent.Count; i++)
@@ -294,8 +352,8 @@ $code += @'
         ulong key = PlayerShotKey(frame.Slot, frame.Id);
         QueueBigShotgunVisual(frame, localPlayerShotOwner, true, null);
         var pending = bigShotgunVisualSends[key];
-        callback = delegate(int h) {
-            if (sent.Count == 1) peers.Remove(h);
+        response = delegate(int h) {
+            if (sent.Count == 1) { peers.Remove(remotePlayers[h].handle); remotePlayers.Remove(h); }
             if (sent.Count == 3) {
                 frame.End = true;
                 frame.Sequence++;
@@ -307,7 +365,7 @@ $code += @'
         FlushBigShotgunVisualSends(true);
         Check(sent.Count == 3 && pending.Targets[0].sentVersion == 0 && pending.Targets[1].sentVersion == 10
             && pending.Targets[2].sentVersion == 0 && bigShotgunVisualSends[key] == pending, "stale destination credit");
-        callback = null;
+        response = null;
         FlushBigShotgunVisualSends(true);
         Check(pending.Targets.Count == 2 && sent.Count == 5 && handles[3] != handles[4]
             && handles[3] != handles[0] && handles[4] != handles[0] && !bigShotgunVisualSends.ContainsKey(key),
@@ -315,69 +373,88 @@ $code += @'
         for (int i = 3; i < 5; i++)
             Check(sent[i][6] == 1 && BitConverter.ToUInt32(sent[i], 12) == 11, "survivor received stale pose");
     }
-    public static void Run() {
-        new Shot2311G2().VisualPoseReplaced();
-        new Shot2311G2().VisualTargetRemoval();
-        new Shot2311G2().ResetChecks();
-        new Shot2311G2().Fanout(1, false);
-        new Shot2311G2().Fanout(20, false);
-        new Shot2311G2().Fanout(3, true);
-        var p = new Shot2311G2();
+    public static string Run() {
+        SetupG2().VisualPoseReplaced();
+        SetupG2().VisualTargetRemoval();
+        SetupG2().ResetChecks();
+        SetupG2().UnadmittedHostBoundary();
+        SetupG2().Fanout(1, false);
+        SetupG2().Fanout(20, false);
+        SetupG2().Fanout(3, true);
+        var p = SetupG2();
         p.Seed(1, false);
-        p.peers[2].playerShotShell = p.peers[3].playerShotShell = false;
+        ((PlayerShotProductionEntry)p.G2Get<PlayerShotProductionFlow.Entry>("playerShotProductionHead")).local.shell=true;
+        p.remotePlayers[2].playerShotShell = p.remotePlayers[3].playerShotShell = false;
         p.Flush();
-        Check(p.builds == 2 && p.sent[0][32] == 5 && p.sent[1][32] == 2 && p.sent[2][32] == 2, "shell separation");
-        p = new Shot2311G2();
+        p.CheckShellSends();
+        p = SetupG2();
         p.Seed(2, false);
-        p.callback = delegate(int h) {
+        p.response = delegate(int h) {
             if (h == 1) {
-                var last = p.playerShotWindowScratch[1].entry;
-                last.version++; last.local.frame.id = 91;
+                var last = p.G2Get<List<PlayerShotProductionFlow.Entry.EntryTicket>>("playerShotWindowScratch")[1].entry;
+                last.version++; last.Local.frame.id = 91;
             }
             return SendResult.Sent;
         };
         p.Flush();
-        Check(p.builds == 2 && BitConverter.ToUInt32(p.sent[1], 78) == 91, "second entry version changed");
-        p = new Shot2311G2();
+        Check(builds == 2 && BitConverter.ToUInt32(p.sent[1], 78) == 91, "second entry version changed");
+        p = SetupG2();
         p.Seed(2, false);
-        p.callback = delegate(int h) {
-            if (h == 1) p.playerShotWindowScratch.Reverse();
+        p.response = delegate(int h) {
+            if (h == 1) p.G2Get<List<PlayerShotProductionFlow.Entry.EntryTicket>>("playerShotWindowScratch").Reverse();
             return SendResult.Sent;
         };
         p.Flush();
-        Check(p.builds == 2 && BitConverter.ToUInt32(p.sent[1], 24) == 2, "reference order changed");
-        p = new Shot2311G2();
+        Check(builds == 2 && BitConverter.ToUInt32(p.sent[1], 24) == 2, "reference order changed");
+        p = SetupG2();
         p.Seed(1, false);
-        p.callback = delegate(int h) {
+        p.response = delegate(int h) {
             if (h == 1) return SendResult.WouldBlock;
             if (h == 2) throw new Exception("simulated send failure");
             return SendResult.Sent;
         };
         p.Flush();
-        var entry = p.playerShotProductionHead;
-        Check(p.builds == 1 && p.playerShotProductionWouldBlock == 1 && p.playerShotProductionSendFailures == 1 &&
+        var entry = p.G2Get<PlayerShotProductionFlow.Entry>("playerShotProductionHead");
+        Check(builds == 1 && p.G2Get<long>("playerShotProductionWouldBlock") == 1 && p.G2Get<long>("playerShotProductionSendFailures") == 1 &&
             p.playerShotFramesSent == 1 && !entry.GetTarget(0).birthSent && !entry.GetTarget(1).birthSent &&
             entry.GetTarget(2).birthSent, "send accounting");
-        p = new Shot2311G2();
+        p = SetupG2();
         p.Seed(1, false);
-        var held = p.playerShotProductionHead.Ticket;
+        var held = p.G2Get<PlayerShotProductionFlow.Entry>("playerShotProductionHead").Ticket;
         held.entry.pins++;
-        p.callback = delegate(int h) { p.ClearPlayerShotProduction(); return SendResult.Sent; };
+        p.response = delegate(int h) { p.ClearPlayerShotProduction(); return SendResult.Sent; };
         p.Flush();
         Check(p.sent.Count == 1 && !held.Matches(p) && !held.entry.GetTarget(0).birthSent
-            && p.playerShotPreviousBatchEntries[0].entry == null && held.entry.pins == 1, "callback invalidation");
+            && p.G2Get<PlayerShotProductionFlow.Entry.EntryTicket[]>("playerShotPreviousBatchEntries")[0].entry == null && held.entry.pins == 1, "response invalidation");
         p.productionPool.Unpin(held);
-        Check(p.productionPool.detachedEntries == 0, "callback leaked a pin");
-        p = new Shot2311G2();
+        Check(p.productionPool.detachedEntries == 0, "response leaked a pin");
+        p = SetupG2();
         p.Seed(1, false);
-        p.playerShotProductionHead.ended = true;
+        p.EndPlayerShotProduction(p.G2Get<PlayerShotProductionFlow.Entry>("playerShotProductionHead").Ticket);
+        Time.unscaledTime+=.25f;
         p.Flush();
-        Check(p.builds == 3 && p.playerShotEndsSent == 3 && p.sent[2].Length == 28 &&
-            p.sent[2][4] == MsgPlayerShotEnds, "end records are not cached");
+        Check(builds==0 && p.playerShotEndsSent==3 && p.sent.Count==3 && p.sent[2].Length==28 &&
+            p.sent[2][4]==MsgPlayerShotEnds,"end records use independent queues and no pose encoding cache");
+        var warm=SetupG2();warm.productionPool.Warm();Recycle(warm,8192);
+        long before=GC.GetAllocatedBytesForCurrentThread();Recycle(warm,8192);
+        long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
+        Check(bytes==0,"warm production pool allocated "+bytes);warm.PoolRestored("warm");
+        return "G2 + WF4 checks="+checks+"; warm 8192 pool cycles="+bytes+" B";
     }
 }
-'@
-Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649,0169,0414'
-[Shot2311G2]::Run()
-'PASS #2311 G2: value-only namespace, reconnect/exhaustion, stale recipients, fanout reuse and invalidation'
-'PASS WF-4: visual pose-to-end reentry, blocked retry and target removal during dispatch'
+}
+'@ 'G2Fixture.cs'))
+$refs = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
+foreach ($path in ([AppContext]::GetData('TRUSTED_PLATFORM_ASSEMBLIES') -split [IO.Path]::PathSeparator)) {
+    if ($path) { $refs.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($path)) }
+}
+$co = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary).WithOptimizationLevel([Microsoft.CodeAnalysis.OptimizationLevel]::Release)
+$comp = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('G2_' + [guid]::NewGuid().ToString('N'), $parts, $refs, $co)
+$stream = [IO.MemoryStream]::new()
+try {
+    $emit = $comp.Emit($stream)
+    if (!$emit.Success) { throw (($emit.Diagnostics | Where-Object Severity -eq Error | ForEach-Object ToString) -join [Environment]::NewLine) }
+    $dll = [Reflection.Assembly]::Load($stream.ToArray())
+    $dll.GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true).GetMethod('Run').Invoke($null,@())
+    'PASS #2311 G2 and WF-4: typed namespaces, pins, invalidations and genuine lease wire'
+} finally { $stream.Dispose() }

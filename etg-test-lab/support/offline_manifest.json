@@ -6157,6 +6157,15 @@
         "compiler"
       ],
       "review": "Checks 19 coin baseline pose/display/reinit/invalid-value contracts via in-memory Roslyn projection of real CurrencyBaselinePort/Flow/WorldCoinPresentation/MoveRestingReplica (explicit -Evidence/-Mutations opt into private TEMP scratch with 7 compile-and-assert mutations). Promoted from contracts-pending."
+    },
+    {
+      "path": "offline/Gameplay/test_plan_2311_w2_g2_shot_ns_reuse.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks #2311 G2 and WF-4 typed shot namespaces, un-admitted rejection negative control, literal per-recipient kind=3/0x20 and kind=2 assertions, fanout/pin/blocking-retry/independent-termination, and 8,192 warm pool cycles at 0 B (845 checks, in-memory Roslyn)."
     }
   ]
 }
