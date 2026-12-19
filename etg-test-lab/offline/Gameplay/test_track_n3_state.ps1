@@ -49,131 +49,166 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $src = Join-Path $repo 'src'
-$baseline = '93397a5425f36c4e94cf6c8a3e28b6db15b3798a'
-function Plugin([string]$text) {
-    $parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
-        [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text,$parse)
-    if (@($tree.GetDiagnostics() | Where-Object Severity -eq 'Error').Count) { throw 'Invalid C# 5' }
-    $cl = $tree.GetRoot().Members[0].Members[0]
-    if ($cl.Identifier.ValueText -cne 'EtgMultiplayerPlugin') { throw 'Unexpected owner' }
-    $cl
-}
-function Fields($cl) {
-    foreach ($member in $cl.Members) {
-        if ($member -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -or
-            'static' -in $member.Modifiers.Text -or 'const' -in $member.Modifiers.Text) { continue }
-        foreach ($v in $member.Declaration.Variables) {
-            [pscustomobject]@{Name=$v.Identifier.ValueText; Decl=$member.Declaration.Type.ToString()+' '+$v.ToString();
-                Mods=$member.Modifiers.Text -join ' '; Node=$member}
+# Exact retired direct-storage identifiers (DeathStream 24, GhostShots 20, GunSoulWorldRecovery 8).
+# Their spelling is the regression surface; historical field totals and declaration order are not.
+$movedNames = @"
+deathStreamSeq deathAckBySlot deathRedeliverNextAt nextDeathConsume deathStreamHold deathStreamGapSince
+deathStreamBaselineSince deathStreamMinObservedSeq deathStreamBaselinePacket deathAckDirty deathAckNextSendAt
+deathAckLastSent deathStreamAccepted deathStreamDuplicates deathStreamRefused deathStreamHeld deathStreamConsumed
+deathStreamAbandons deathStreamRedeliveries deathStreamRedeliverPasses deathStreamAcksSent deathStreamAcksReceived
+deathStreamAckRegressions deathStreamDiagScratch
+ghostShots clientEndedGhostShotSeq clientSlotClearedSeq ghostShotBodies ghostShotEmitters scratchGhostShots
+scratchGhostShotFrames ghostShotStatePackets scratchGhostShotClear nextGhostShotId localGhostShotSequence
+ghostShotSampleSequence receivedGhostShotSequenceKnown ghostShotTime nextLocalGhostShotAt ghostShotSendTimer
+ghostShotStateFrame ghostShotIntents ghostShotHits ghostShotBlocked
+gunSoulWorldHistory gunSoulWorldObjects gunSoulWorldPending gunSoulWorldEnd gunSoulWorldObjectSequence
+gunSoulOnlineRevival gunSoulOnlineRevivalFailed gunSoulWorldRequestAt
+"@ -split '\s+' | Where-Object { $_ }
+if ($movedNames.Count -ne 52 -or @($movedNames | Sort-Object -CaseSensitive -Unique).Count -ne 52) { throw 'Expected 52 distinct N3 field names' }
+
+function Assert-N3NoDirectMovedFields([string]$sourceRoot, [string[]]$names) {
+    $parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+    $count = 0
+    foreach ($file in Get-ChildItem -LiteralPath $sourceRoot -Recurse -File -Force -Filter '*.cs') {
+        if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked N3 source: $file" }
+        $text = [IO.File]::ReadAllText($file.FullName)
+        if ($text -cnotmatch 'EtgMultiplayerPlugin|\\[uU]') { continue }
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text, $parse, $file.FullName)
+        foreach ($ns in $tree.GetRoot().Members) {
+            if ($ns -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
+                $ns.Name.Identifier.ValueText -cne 'EtgMultiplayer') { continue }
+            foreach ($part in $ns.Members) {
+                if ($part -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or
+                    $part.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or $part.TypeParameterList -or
+                    $part.Modifiers.Text -cnotcontains 'partial') { continue }
+                $count++
+                foreach ($field in $part.Members) {
+                    if ($field -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { continue }
+                    foreach ($var in $field.Declaration.Variables) {
+                        $name = $var.Identifier.ValueText
+                        if ($name -cin $names) {
+                            $path = [IO.Path]::GetRelativePath($repo, $file.FullName).Replace('\','/')
+                            $line = $tree.GetLineSpan($var.Span).StartLinePosition.Line + 1
+                            throw "Migrated N3 field on EtgMultiplayer.EtgMultiplayerPlugin: $name at ${path}:$line"
+                        }
+                    }
+                }
+            }
         }
     }
+    if (!$count) { throw 'No EtgMultiplayer.EtgMultiplayerPlugin partials found' }
+    $count
 }
-function OtherMembers($cl,$holder) {
-    foreach ($member in $cl.Members) {
-        if ($member.Identifier.ValueText -ceq $holder) { continue }
-        if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
-            'static' -notin $member.Modifiers.Text -and 'const' -notin $member.Modifiers.Text) { continue }
-        $member.ToString()
-    }
+$pluginPartials = Assert-N3NoDirectMovedFields $src $movedNames
+
+function Read-N3Owner([string]$unit,[string]$owner) {
+    $path = Resolve-N3Source $src "EtgMultiplayer$unit.cs"
+    $parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path),$parse)
+    if ($tree.GetRoot().ContainsDiagnostics) { throw "C# 5 syntax $unit" }
+    $types = @($tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq $owner })
+    if ($types.Count -ne 1) { throw "Candidate owner $unit / $owner" }
+    $types[0]
 }
-$classes = @{}
+# Keep the live holder contract; runtime isolation and reset checks below use these same bindings.
 foreach ($row in @(
-    'DeathStream DeathStreamState deathStreamState 24 1 24'
-    'GhostShots GhostShotState ghostShotState 21 2 20'
-    'GunSoulWorldRecovery GunSoulWorldRecoveryState gunSoulWorldState 19 12 8'
+    'BossRevival DeathStreamState deathStreamState'
+    'GhostDamage GhostShotState ghostShotState'
+    'GunSoulWorld GunSoulWorldRecoveryState gunSoulWorldState'
 )) {
-    $name,$holder,$id,$before,$after,$count = $row.Split(' ')
-    $file = Resolve-N3Source $src "EtgMultiplayer$name.cs"
-    $rel = [IO.Path]::GetRelativePath($repo,$file).Replace('\','/')
-    $prior = git --no-optional-locks -C $repo show "${baseline}:$rel"
-    if ($LASTEXITCODE) { throw "Baseline missing $rel" }
-    $old = Plugin ($prior -join "`n")
-    $new = Plugin ([IO.File]::ReadAllText($file).Replace("`r`n","`n"))
-    $classes[$name] = $new
-    $inner = @($new.Members | Where-Object { $_.Identifier.ValueText -ceq $holder })
-    if ($inner.Count -ne 1 -or ($inner[0].Modifiers.Text -join ' ') -cne 'private sealed') { throw $holder }
-    $left = @(Fields $old)
-    $right = @(Fields $new)
-    $moved = @(Fields $inner[0])
-    if ($left.Count -ne $before -or $right.Count -ne $after -or $moved.Count -ne $count -or
-        $right[0].Mods -cne 'private readonly' -or $right[0].Decl -cne "$holder $id = new $holder()") { throw "Field cap $name" }
-    if ($name -eq 'GhostShots' -and $right[1].Name -cne 'receivedGhostShotSequence') { throw 'Cross-file cursor' }
-    if ($name -eq 'GunSoulWorldRecovery' -and ($moved.Name -join ' ') -cne
-        'gunSoulWorldHistory gunSoulWorldObjects gunSoulWorldPending gunSoulWorldEnd gunSoulWorldObjectSequence gunSoulOnlineRevival gunSoulOnlineRevivalFailed gunSoulWorldRequestAt') { throw 'Gun Soul ownership' }
-    $rest = @($right | Select-Object -Skip 1)
-    foreach ($field in $left) {
-        $match = @(($moved+$rest) | Where-Object Name -ceq $field.Name)
-        if ($match.Count -ne 1 -or $match[0].Decl -cne $field.Decl -or
-            $match[0].Mods.Replace('public','private') -cne $field.Mods) { throw "Field contract $($field.Name)" }
+    $unit,$holder,$id = $row.Split(' ')
+    $live = Read-N3Owner $unit 'EtgMultiplayerPlugin'
+    $state = @($live.Members | Where-Object { $_.Identifier.ValueText -ceq $holder })
+    $binding = @($live.Members | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+        $_.Declaration.Variables.Identifier.ValueText -ccontains $id
+    })
+    if ($state.Count -ne 1 -or $binding.Count -ne 1 -or ($binding[0].Modifiers.Text -join ' ') -cne 'private readonly' -or
+        $binding[0].Declaration.Type.ToString() -cne $holder -or 'sealed' -notin $state[0].Modifiers.Text) {
+        throw "Live owner $holder"
     }
-    $priorInit = @($left | Where-Object Decl -match '=')
-    $nextInit = @(($moved+$rest) | Where-Object Decl -match '=')
-    if (($priorInit.Name -join ',') -cne ($nextInit.Name -join ',')) { throw "Initialization order $name" }
-    $priorMethods = (OtherMembers $old $holder) -join "`n"
-    $nextMethods = (OtherMembers $new $holder) -join "`n"
-    if ($nextMethods.Replace("$id.",'') -cne $priorMethods) { throw "Changed behavior $name" }
-    "PASS $name $before->$after holder=$count"
 }
 function Select-Members($owner,[string[]]$names) {
     foreach ($name in $names) {
         $nodes = @($owner.Members | Where-Object {
-            $_.Identifier.ValueText -ceq $name -or $name -cin $_.Declaration.Variables.Identifier.ValueText })
+            $null -eq $_.ExplicitInterfaceSpecifier -and
+                ($_.Identifier.ValueText -ceq $name -or $name -cin $_.Declaration.Variables.Identifier.ValueText) })
         if ($nodes.Count -ne 1) { throw "Projection $name" }
         $nodes[0].ToString()
     }
 }
+function Project-N3Type($type,[string]$names,[string]$extra='') {
+    $body = (Select-Members $type ($names -split ' ')) -join "`n"
+    "$($type.Modifiers) $($type.Keyword) $($type.Identifier) {$body`n$extra}"
+}
+function Nested($type,$name) { @($type.Members | Where-Object { $_.Identifier.ValueText -ceq $name })[0] }
+$death = Read-N3Owner BossRevival EtgMultiplayerPlugin
+$ghost = Read-N3Owner GhostDamage EtgMultiplayerPlugin
+$world = Read-N3Owner GunSoulWorld EtgMultiplayerPlugin
+$reset = Read-N3Owner GunSoulReset EtgMultiplayerPlugin
+$service = Read-N3Owner GunSoulResetOwnershipCore GunSoulResetOwnershipService
+$plan = Project-N3Type (Nested $service GunSoulResetPlan) 'liveFrame poofKey frame steps running'
 $members = @(
-    Select-Members $classes.DeathStream @('DeathStreamState','deathStreamState','ClearDeathStreamState','NextDeathStreamSeq')
-    Select-Members $classes.GhostShots @('GhostShot','GhostShotEmitter','GhostShotState','ghostShotState','receivedGhostShotSequence','ClearGhostShots')
-    $soul = $classes.GunSoulWorldRecovery
-    foreach ($item in $soul.Members) {
-        if ($item.Identifier.ValueText -ceq 'GunSoulLivePlayerReady') { break }
-        $item.ToString()
-    }
-    Select-Members $soul @('ReceiveGunSoulWorldFrame','ReplayGunSoulWorldHistory','CompleteGunSoulWorldRecovery','ClearGunSoulWorldRecovery')
+    Select-Members $death @('DeathStreamState','deathStreamState','ClearDeathStreamState','NextDeathStreamSeq')
+    Project-N3Type (Nested $death DeathStreamPort) 'owner DeathStreamPort State Streams Session ClearRecent Log'
+    Select-Members $ghost @('GhostShotState','ghostShotState','ghostShotReceiveSequence','GhostShotData','GhostShotSequence','GhostShotClient','GhostShotLocalSlot','ClearGhostShots')
+    Select-Members $world @('GunSoulWorldObject','GunSoulWorldTransfer','GunSoulWorldReceipt','gunSoulWorldState','gunSoulWorldProgress','gunSoulWorldAppliedPlans','gunSoulWorldReceipts','gunSoulRecoveryResults','GunSoulOnlineWorldReceiptCore','gunSoulOnlineReceipt','ReceiveGunSoulWorldFrame','ReplayGunSoulWorldHistory','CompleteGunSoulWorldRecovery','ClearGunSoulWorldRecovery')
+    Project-N3Type (Nested $world GunSoulWorldRecoveryState) 'gunSoulWorldHistory gunSoulWorldObjects gunSoulWorldPending gunSoulWorldEnd gunSoulWorldObjectSequence gunSoulOnlineRevival gunSoulOnlineRevivalFailed gunSoulWorldRequestAt progress gunSoulWorldPendingLive gunSoulWorldRecoveryRoutine HistoryApplied RecordAppliedHistory FinishReplay ReceiveFrame CompleteRecovery ClearRecovery'
+    Project-N3Type (Nested $world GunSoulWorldRecoveryPort) 'owner GunSoulWorldRecoveryPort State End Pending Results AppliedTopology CompletedSequence PlanApplied StopRoutine' 'internal void Retire(GunSoulResetWire.Step step) { owner.ApplyGunSoulWorldRetirement(step); }'
+    Select-Members $reset @('gunSoulResetOwnership','gunSoulCompletedSequence')
+    Project-N3Type (Nested $reset GunSoulResetHost) 'owner GunSoulResetHost World RecordAppliedHistory FinishReplay MarkPlanApplied' 'internal void ResetRooms(){owner.replays++;}'
+)
+$deathService = Read-N3Owner DeathStream DeathStreamReplication
+$liveServices = @(
+    Project-N3Type $deathService 'NextDeathStreamSeq ClearDeathStreamState'
+    Project-N3Type (Read-N3Owner GhostShots GhostShotReplication) 'GhostShot GhostShotEmitter GhostShotReceiveSequenceCore ClearGhostShots' 'static void EndGhostShot(EtgMultiplayerPlugin host,GhostShot shot,byte outcome){throw new Exception("empty clear only");}'
+    Project-N3Type (Read-N3Owner Protocol SourceTickCodec) 'IsNewer'
+    (Read-N3Owner GunSoulWorldReplayProgressCore GunSoulWorldReplayProgressCore).ToString()
+    Project-N3Type (Read-N3Owner GunSoulWorldRecovery GunSoulWorldRecoveryFlow) 'ReceiveFrame'
+    Project-N3Type $service 'gunSoulSequence gunSoulReset CompletedSequence ReplayGunSoulWorldHistory' ($plan + ' static void GunSoulResetRooms(GunSoulResetHost host, RoomHandler room){host.ResetRooms();}')
 )
 $probe = @'
 using System;
 using System.Text;
 using System.Collections;
 using System.Collections.Generic;
+using DeathPort = EtgMultiplayer.EtgMultiplayerPlugin.DeathStreamPort;
+using DeathState = EtgMultiplayer.EtgMultiplayerPlugin.DeathStreamState;
+using GhostShot = EtgMultiplayer.GhostShotReplication.GhostShot;
+using GhostShotEmitter = EtgMultiplayer.GhostShotReplication.GhostShotEmitter;
+using GhostShotReceiveSequenceCore = EtgMultiplayer.GhostShotReplication.GhostShotReceiveSequenceCore;
+using GunSoulWorldRecoveryPort = EtgMultiplayer.EtgMultiplayerPlugin.GunSoulWorldRecoveryPort;
+using GunSoulWorldTransfer = EtgMultiplayer.EtgMultiplayerPlugin.GunSoulWorldTransfer;
+using GunSoulResetHost = EtgMultiplayer.EtgMultiplayerPlugin.GunSoulResetHost;
 namespace EtgMultiplayer {
+__SERVICES__
+internal class GameObject {}
+internal class RoomHandler {}
+internal class tk2dBaseSprite {}
+internal class Material {}
+internal class SpeculativeRigidbody {}
+internal struct Vector2 {}
+internal struct GhostShotFrame { public int Slot; }
+internal static class GhostShotWire { public const int MaxStateRecords=32; public const byte Cleared=0; }
+internal class ReliableStreamRegistry {public int DropWhere(Guid a,Guid b,int c,int d){return 0;}}
+internal static class TransactionDomains {public const int Death=1;}
 public partial class EtgMultiplayerPlugin {
     __MEMBERS__
     class Peer {}
-    class GameObject {}
-    class RoomHandler {}
-    class tk2dBaseSprite {}
-    class Material {}
-    class SpeculativeRigidbody {}
-    struct Vector2 {}
-    struct GhostShotFrame { public int Slot; }
-    static class GhostShotWire { public const int MaxStateRecords=32; public const byte Cleared=0; }
     bool IsClient;
     int mySlot;
-    void EndGhostShot(GhostShot shot,byte result){throw new Exception("empty clear only");}
-    class Registry {public int DropWhere(Guid a,Guid b,int c,int d){return 0;}}
-    static class TransactionDomains {public const int Death=1;}
     Guid wireSessionId;
-    Registry blankStreams=new Registry();
+    ReliableStreamRegistry blankStreams=new ReliableStreamRegistry();
     List<int> recentDeathDescriptors=new List<int>();
     void LogBoth(string message){}
     class GunSoulRecovery {}
-    class GunSoulResetPlan {
-        public GunSoulResetWire.Frame frame;
-        public bool running;
-        public List<GunSoulResetWire.Step> steps=new List<GunSoulResetWire.Step>();
-    }
-    GunSoulResetPlan gunSoulReset;
-    uint gunSoulCompletedSequence, drillRoomAppliedSequence;
+    uint drillRoomAppliedSequence;
     int replays;
-    void GunSoulResetRooms(object unused){replays++;}
     void StopCoroutine(IEnumerator routine){throw new Exception("unexpected stop");}
     void ApplyGunSoulWorldRetirement(GunSoulResetWire.Step step){throw new Exception("no retirements");}
     static void Check(bool ok,string label){if(!ok)throw new Exception(label);}
     void Hot(){
-        NextDeathStreamSeq();
+        Check(NextDeathStreamSeq()==1U,"death stream sequence restarts after floor clear");
         ClearDeathStreamState();
         ClearGhostShots();
         CompleteGunSoulWorldRecovery();
@@ -184,26 +219,29 @@ public partial class EtgMultiplayerPlugin {
         Check(d!=b.deathStreamState && g!=b.ghostShotState && w!=b.gunSoulWorldState,"instance ownership");
         Check(d.nextDeathConsume==1 && d.deathStreamGapSince==-1 && d.deathStreamBaselineSince==-1 &&
             d.deathAckLastSent==-9999 && g.ghostShotStateFrame==-1,"sentinels");
+        uint first=NextDeathStreamSeq(), second=NextDeathStreamSeq();
+        Check(first==1U && second==2U,"death stream consecutive sequence");
         d.deathStreamHold.Add(3,new byte[1]);d.deathStreamAccepted=8;d.deathStreamGapSince=7;
         d.deathAckLastSent=6;d.nextDeathConsume=4;d.deathAckDirty=true;
-        g.ghostShotStateFrame=23;g.receivedGhostShotSequenceKnown=true;receivedGhostShotSequence=36;
+        g.ghostShotStateFrame=23;Check(GhostShotSequence.TryReceiveState(36,g), "seed ghost sequence");
         g.clientSlotClearedSeq.Add(1,23);
+        ClearDeathStreamState();
         Hot();Hot();
         Check(d.deathStreamHold.Count==0 && d.deathStreamAccepted==8 && d.deathStreamGapSince==-1 &&
             d.deathAckLastSent==6 && !d.deathAckDirty && d.nextDeathConsume==1 && d.deathStreamSeq==0,"floor reset");
-        Check(g.ghostShotStateFrame==-1 && !g.receivedGhostShotSequenceKnown && receivedGhostShotSequence==36 &&
+        Check(g.ghostShotStateFrame==-1 && !g.receivedGhostShotSequenceKnown && GhostShotSequence.Current==36 &&
             g.clientSlotClearedSeq.Count==0,"ghost reset");
         var frame=new GunSoulResetWire.Frame{history=1,sequence=8,mode=GunSoulResetWire.History};
         ReceiveGunSoulWorldFrame(frame);ReceiveGunSoulWorldFrame(frame);
         var transfer=w.gunSoulWorldPending[1];
         Check(transfer.received==1 && b.gunSoulWorldState.gunSoulWorldPending.Count==0,"duplicate part");
         var replay=ReplayGunSoulWorldHistory(transfer,true);
-        Check(replay.MoveNext() && replays==1 && gunSoulWorldHistoryApplied==0,"replay yield");
-        Check(!replay.MoveNext() && gunSoulWorldHistoryApplied==1 && gunSoulRecoveryResults.Count==1,"replay commit");
+        Check(replay.MoveNext() && replays==1 && w.HistoryApplied==0,"replay yield");
+        Check(!replay.MoveNext() && w.HistoryApplied==1 && gunSoulRecoveryResults.Count==1,"replay commit");
         ReceiveGunSoulWorldFrame(frame);
         Check(w.gunSoulWorldPending.Count==0 && gunSoulCompletedSequence==8,"late replay blocked");
         ClearGunSoulWorldRecovery();ClearGunSoulWorldRecovery();
-        Check(gunSoulWorldHistoryApplied==0 && gunSoulRecoveryResults.Count==0 && gunSoulWorldAppliedPlans.Count==0,"clear");
+        Check(w.HistoryApplied==0 && gunSoulRecoveryResults.Count==0 && gunSoulWorldAppliedPlans.Count==0,"clear");
         for(int i=0;i<2048;i++)Hot();
         long start=GC.GetAllocatedBytesForCurrentThread();
         for(int i=0;i<8192;i++)Hot();
@@ -217,10 +255,26 @@ public partial class EtgMultiplayerPlugin {
 $wire = [IO.File]::ReadAllText((Resolve-N3Source $src 'EtgMultiplayerGunSoulResetWire.cs'))
 $parts = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($wire).GetRoot().Members[0].Members[0]
 $types = ($parts.Members | Where-Object { 'const' -in $_.Modifiers.Text -or $_.Identifier.ValueText -in 'Step','Frame' } | ForEach-Object ToString) -join "`n"
-$run = Invoke-N3Fixture @($probe.Replace('__MEMBERS__',($members -join "`n")),
-    "using System; using System.Collections.Generic; namespace EtgMultiplayer {static class GunSoulResetWire {$types}}") 'EtgMultiplayer.EtgMultiplayerPlugin'
+$liveUnit = $probe.Replace('__MEMBERS__',($members -join "`n")).Replace('__SERVICES__',($liveServices -join "`n"))
+$wireUnit = "using System; using System.Collections.Generic; namespace EtgMultiplayer {static class GunSoulResetWire {$types}}"
+$main = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$run = Invoke-N3Fixture @($liveUnit,$wireUnit) $main
 $run.Lines
 if ($run.ExitCode -ne 0) { throw 'N3 projection' }
+
+# Mutate the current sender method in memory; a compile error or an unrelated failure is not a kill.
+$next = @($deathService.Members | Where-Object { $_.Identifier.ValueText -ceq 'NextDeathStreamSeq' })[0]
+$arg = $next.ParameterList.Parameters[0].Identifier.Text
+$noIncrement = $next.WithBody([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseStatement("{ return $arg.deathStreamSeq; }"))
+$mutantUnit = $liveUnit.Replace($next.ToString(),$noIncrement.ToString())
+if ($mutantUnit -ceq $liveUnit) { throw 'Death stream sender mutation not applied' }
+try {
+    $null = Invoke-N3Fixture @($mutantUnit,$wireUnit) $main
+    throw 'Surviving death stream no-increment mutant'
+} catch {
+    if ($_.Exception.GetBaseException().Message -cne 'death stream consecutive sequence') { throw }
+    'PASS caught death-stream-no-increment: death stream consecutive sequence'
+}
 foreach ($script in 'test_reconnect_broadcast_streams','test_ghost_shot_delivery','test_plan_2311_w1_g1_ghost_shots',
         'test_plan_2311_w2_g1_ghost_seat_dedup','test_r15_a_world') {
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot $(switch -Exact ($script) { 'test_plan_2311_w2_g1_ghost_seat_dedup' {'../Session/test_plan_2311_w2_g1_ghost_seat_dedup.ps1';break} 'test_r15_a_world' {'../Networking/test_r15_a_world.ps1';break} 'test_reconnect_broadcast_streams' {'../Session/test_reconnect_broadcast_streams.ps1';break} default {"$script.ps1"} }))
@@ -231,4 +285,4 @@ foreach ($mutation in 'drop-all','host-generation','adapter-host') {
     if ($LASTEXITCODE -ne 0 -or 'EXPECTED_BEHAVIOR_FAILURE' -notin $log) { throw "Negative control $mutation" }
     "PASS caught $mutation"
 }
-'PASS N3 64->15 moved=52 holders=3 legacy=5 negative=3'
+"PASS N3 forbiddenFields=$($movedNames.Count) pluginPartials=$pluginPartials holders=3 legacy=5 negative=4 (reconnect=3, death-stream=1)"
