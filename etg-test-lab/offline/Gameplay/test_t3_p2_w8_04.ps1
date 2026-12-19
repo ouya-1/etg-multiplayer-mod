@@ -15,8 +15,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class W804Audit
 {
-    const string V="Gameplay/ItemsAndOther/Coop/EtgMultiplayerVitals.cs", H="Gameplay/ItemsAndOther/Coop/EtgMultiplayerHostContinuation.cs", J="Session/EtgMultiplayerRecoveryCommit.cs";
-    const string Core="LocalVitalsCheckpointCore", Owner="localVitalsCheckpoint";
+    const string V="Gameplay/ItemsAndOther/Coop/EtgMultiplayerVitals.cs", H="Gameplay/ItemsAndOther/Coop/EtgMultiplayerHostContinuation.cs", J="Session/EtgMultiplayerRecoveryCommit.cs", P="Session/EtgMultiplayerModSessionFloorBridge.cs", C="Gameplay/Combat/EtgMultiplayerCombatReplicationProgressCore.cs";
+    const string Core="LocalVitalsCheckpointCore", Owner="localVitalsCheckpoint", A="Gameplay/ItemsAndOther/Loot/EtgMultiplayerPlayerArmorDrop.cs";
     static readonly Dictionary<string,MethodDeclarationSyntax> methods=new Dictionary<string,MethodDeclarationSyntax>();
     public static readonly List<string> Model=new List<string>();
     public static readonly HashSet<string> Readers=new HashSet<string>();
@@ -43,6 +43,43 @@ public static class W804Audit
                     Check(Flat(p)=="publicPlayerVitalsSnapshot{get{returnlocalVitals;}}" || Flat(p)=="publicuintRevision{get{returnvitalsRevision;}}","mutable core accessor");
             }
             if(file==V && name=="PlayerVitals")Model.Add(cls.ToString());
+            var parent=cls.Parent as ClassDeclarationSyntax;
+            bool pluginType=cls is ClassDeclarationSyntax && cls.TypeParameterList==null &&
+                name=="EtgMultiplayerPlugin" && cls.Parent is NamespaceDeclarationSyntax &&
+                ((NamespaceDeclarationSyntax)cls.Parent).Name.ToString()=="EtgMultiplayer";
+            bool nestedPlugin=parent!=null && parent.TypeParameterList==null &&
+                parent.Identifier.ValueText=="EtgMultiplayerPlugin" && parent.Parent is NamespaceDeclarationSyntax &&
+                ((NamespaceDeclarationSyntax)parent.Parent).Name.ToString()=="EtgMultiplayer";
+            if(file==A && pluginType) {
+                var gate=cls.Members.OfType<FieldDeclarationSyntax>().Single(f=>f.Declaration.Variables.Any(v=>v.Identifier.ValueText=="armorDropSequenceGate"));
+                Check(Flat(gate)=="privatereadonlyArmorDropSequenceGateCorearmorDropSequenceGate=newArmorDropSequenceGateCore();","armor seen holder");
+                Model.Add(gate.ToString());
+            }
+            if(file==A && nestedPlugin && name=="ArmorDropSequenceGateCore" && cls.TypeParameterList==null) {
+                Model.Add(cls.ToString());
+            }
+            if(file==V && pluginType) {
+                var recovery=cls.Members.OfType<FieldDeclarationSyntax>().Single(f=>f.Declaration.Variables.Any(v=>v.Identifier.ValueText=="localRecoveryVitals"));
+                Check(Flat(recovery)=="privatereadonlyLocalRecoveryVitalsCorelocalRecoveryVitals=newLocalRecoveryVitalsCore();","local recovery vitals holder");
+                Model.Add(recovery.ToString());
+            }
+            if(file==V && nestedPlugin && name=="LocalRecoveryVitalsCore" && cls.TypeParameterList==null) {
+                var timer=cls.Members.OfType<FieldDeclarationSyntax>().Single(f=>f.Declaration.Variables.Single().Identifier.ValueText=="vitalsSendTimer");
+                var view=cls.Members.OfType<PropertyDeclarationSyntax>().Single(p=>p.Identifier.ValueText=="ReportCountdown");
+                var reset=cls.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="RequestImmediateReport" && m.ParameterList.Parameters.Count==0);
+                var tick=cls.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="TakeReportTick" && m.ParameterList.Parameters.Count==1);
+                Model.Add("private sealed class LocalRecoveryVitalsCore {"+timer+"\n"+view+"\n"+reset+"\n"+tick+"}");
+            }
+            if(file==P && name=="RecoveryCommitPort" && cls.Parent is ClassDeclarationSyntax && ((ClassDeclarationSyntax)cls.Parent).Identifier.ValueText=="EtgMultiplayerPlugin")
+                methods.Add("InstallProgress", cls.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="InstallProgress"));
+            if(file==J && name=="RecoveryCommitCoordinator" && cls.Parent is NamespaceDeclarationSyntax)
+                methods.Add("Publish", cls.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="Publish"));
+            if(file==C && name=="CombatReplicationProgressCore" && cls.Parent is NamespaceDeclarationSyntax){
+                string[] fieldsAndViews={"nextHitSequence","statsRevision","HitSequence","StatsRevision","BeginHostContinuation","RestorePublishedHitSequence","RecordStatsChange","statsTimer","MarkStatsBroadcastDirty","ScheduleImmediateSnapshot","ResetSessionCounters","TakeSnapshotIfDue","RecordRevival"};
+                var members=cls.Members.Where(m=>fieldsAndViews.Contains(m is FieldDeclarationSyntax ? ((FieldDeclarationSyntax)m).Declaration.Variables.Single().Identifier.ValueText : m is MethodDeclarationSyntax ? ((MethodDeclarationSyntax)m).Identifier.ValueText : m is PropertyDeclarationSyntax ? ((PropertyDeclarationSyntax)m).Identifier.ValueText : "")).ToArray();
+                Check(members.Length==fieldsAndViews.Length,"combat progress projection");
+                Model.Add("sealed class CombatReplicationProgressCore {"+String.Join("\n",members.Select(m=>m.ToString()))+"}");
+            }
             foreach(var f in cls.Members.OfType<FieldDeclarationSyntax>())
                 foreach(var v in f.Declaration.Variables)
                 {
@@ -57,7 +94,7 @@ public static class W804Audit
             if(name=="EtgMultiplayerPlugin" && (file==V || file==H || file==J))
                 foreach(var m in cls.Members.OfType<MethodDeclarationSyntax>()){
                     string n=m.Identifier.ValueText;
-                    if(new[]{"BeginHostContinuation","RestoreCheckpointPlayer","PublishClientJournalInstallation","AcceptPlayerVitals","ResetVitalsSession","VitalsReportForTest","VitalsStatusReportForTest"}.Contains(n))methods.Add(n,m);
+                    if(new[]{"BeginHostContinuation","RestoreCheckpointPlayer","AcceptPlayerVitals","ResetVitalsSession","VitalsReportForTest","VitalsStatusReportForTest"}.Contains(n))methods.Add(n,m);
                 }
         }
         foreach(var id in root.DescendantNodes().OfType<IdentifierNameSyntax>())
@@ -79,8 +116,49 @@ public static class W804Audit
         }
     }
     public static string Method(string n){return methods[n].ToString();}
-    // Find consecutive real sibling statements (not comments or statements on a different branch).
+    static readonly string[] PublishSteps={"host.InstallRecords(restore);","InstallRecoveryWallet(restore.wallet,restore.walletAfter);","host.InstallProgress(restore);",
+        "if(restore.snapshot.floor==restore.floor&&restore.snapshot.damageWire==restore.wire)host.RestoreCredit(restore.snapshot.damageGeneration,restore.snapshot.damageApplied,restore.snapshot.damageSequence);",
+        "restore.completed=true;","host.NotifyInstalled(restore);"};
+    static readonly string[] InstallProgressSteps={"plugin.combatProgress.RestorePublishedHitSequence(restore.snapshot.hitSequence);",
+        "plugin.localVitalsCheckpoint.InstallCheckpointSnapshot(restore.vitals);","restore.player.DeathsThisRun=plugin.localVitals.deaths;","plugin.RestoreActiveItemOrdinal(restore.snapshot.activeItemUseOrdinal);"};
+    static int UniqueTopLevel(MethodDeclarationSyntax method,string[] stmts){
+        var statements=method.Body.Statements;
+        var hits=Enumerable.Range(0,Math.Max(0,statements.Count-stmts.Length+1))
+            .Where(i=>statements.Skip(i).Take(stmts.Length).Select(Flat).SequenceEqual(stmts)).ToArray();
+        Check(hits.Length==1,"unique top-level executable sequence: "+method.Identifier.ValueText);
+        // A return/throw/goto in the surrounding body cannot make the matched
+        // top-level sequence unreachable while leaving its spelling intact.
+        var first=statements[hits[0]];
+        var last=statements[hits[0]+stmts.Length-1];
+        var tree=method.SyntaxTree;
+        var compilation=CSharpCompilation.Create("W804Sequence",new[]{tree},
+            new[]{MetadataReference.CreateFromFile(typeof(object).Assembly.Location)},
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var flow=compilation.GetSemanticModel(tree).AnalyzeControlFlow(first,last);
+        Check(flow.Succeeded && flow.StartPointIsReachable,"unreachable top-level sequence: "+method.Identifier.ValueText);
+        return hits[0];
+    }
+    public static void RejectUnreachable(string n){
+        var method=methods[n];
+        var steps=n=="Publish"?PublishSteps:InstallProgressSteps;
+        var at=UniqueTopLevel(method,steps);
+        var body=method.Body.Statements;
+        var selected=body.Skip(at).Take(steps.Length).ToArray();
+        foreach(var stmt in selected)body=body.Remove(stmt);
+        var unreachable=SyntaxFactory.IfStatement(SyntaxFactory.LiteralExpression(SyntaxKind.FalseLiteralExpression),SyntaxFactory.Block(selected));
+        var mutant=method.WithBody(method.Body.WithStatements(body.Insert(at,unreachable)));
+        Check(unreachable.Statement.DescendantNodes().OfType<StatementSyntax>().Select(Flat).Contains(steps[0]),"missing mutation payload");
+        try{UniqueTopLevel(mutant,steps);}
+        catch(Exception e){if(e.Message=="unique top-level executable sequence: "+n)return;throw;}
+        throw new Exception("unreachable relocation was accepted: "+n);
+    }
+    // Integration sequences above are top-level. Other older checks retain their existing nested source boundaries.
     public static string Chunk(string n,params string[] stmts){
+        if(n=="Publish" || n=="InstallProgress"){
+            var method=methods[n];
+            int at=UniqueTopLevel(method,stmts);
+            return String.Join("\n",method.Body.Statements.Skip(at).Take(stmts.Length).Select(s=>s.ToString()));
+        }
         foreach(var b in methods[n].Body.DescendantNodesAndSelf().OfType<BlockSyntax>())
             for(int i=0;i+stmts.Length<=b.Statements.Count;i++)
                 if(b.Statements.Skip(i).Take(stmts.Length).Select(Flat).SequenceEqual(stmts))
@@ -88,11 +166,13 @@ public static class W804Audit
         throw new Exception("statement order: "+n);
     }
     public static void Finish(){
-        Check(cores==1 && owners==1 && fields==2 && facades==2 && methods.Count==7,"incomplete inventory");
+        Check(cores==1 && owners==1 && fields==2 && facades==2 && methods.Count==8,"incomplete inventory");
         Chunk("ResetVitalsSession","playerVitals.Clear();","vitalsSnapshotIncoming.Clear();","vitalsEquipment.Clear();","localVitalsCheckpoint.BeginFreshSnapshot();","vitalsLocalState.selfEquipScratch.Clear();","vitalsLocalState.selfEquipIds.Clear();","vitalsLocalState.selfEquipCachedText=\"\";","localVitalsCheckpoint.ResetSessionRevision();","vitalsLocalState.vitalsReportPage=vitalsLocalState.vitalsSnapshotPage=0;");
-        Chunk("BeginHostContinuation","coopLifeReplication.BeginHostContinuation();","localVitalsCheckpoint.BeginHostContinuation();","statsRevision=1;","connectionState.SetLinkWithError(LinkState.Listening,\"\");");
+        Chunk("ResetVitalsSession","hasReceivedVitals=false;","armorDropSequenceGate.ResetSeen();","vitalsBroadcastTimer=0f;","localRecoveryVitals.RequestImmediateReport();","pendingProjectileContacts.Clear();");
+        Chunk("BeginHostContinuation","coopLifeReplication.BeginHostContinuation();","localVitalsCheckpoint.BeginHostContinuation();","combatProgress.BeginHostContinuation();","connectionState.SetLinkWithError(LinkState.Listening,\"\");");
         Chunk("RestoreCheckpointPlayer","WriteVitalsRecord(vitals,0,saved.slot,saved.vitals);","localVitalsCheckpoint.InstallCheckpointSnapshot(ReadVitalsRecord(vitals,0));","localVitals.equipText=saved.vitals.equipText;","player.DeathsThisRun=saved.vitals.deaths;");
-        Chunk("PublishClientJournalInstallation","nextHitSequence=restore.snapshot.hitSequence;","localVitalsCheckpoint.InstallCheckpointSnapshot(restore.vitals);","restore.player.DeathsThisRun=localVitals.deaths;","RestoreActiveItemOrdinal(restore.snapshot.activeItemUseOrdinal);");
+        Chunk("Publish",PublishSteps);
+        Chunk("InstallProgress",InstallProgressSteps);
     }
 }
 '@
@@ -111,6 +191,10 @@ foreach($case in @(
     catch { if(!$_.Exception.ToString().Contains($case[1])){throw};$negative++ }
 }
 if($negative -ne 4) { throw 'missed negative control' }
+foreach($name in 'Publish','InstallProgress'){
+    [W804Audit]::RejectUnreachable($name)
+    $negative++
+}
 
 # Bodies below come from the production AST. Game, wire decode and unrelated service boundaries are fixtures.
 $model = @'
@@ -119,15 +203,15 @@ using System.Collections.Generic;
 public class W804Projection {
 '@ + [string]::Join([char]10,[W804Audit]::Model) + [char]10
 foreach($name in 'AcceptPlayerVitals','ResetVitalsSession','VitalsReportForTest','VitalsStatusReportForTest'){ $model += [W804Audit]::Method($name) + [char]10 }
-$model += 'void StartHost(){' + [W804Audit]::Chunk('BeginHostContinuation', [string[]]@('localVitalsCheckpoint.BeginHostContinuation();','statsRevision=1;')) + '}' + [char]10
+$model += 'void StartHost(){' + [W804Audit]::Chunk('BeginHostContinuation', [string[]]@('localVitalsCheckpoint.BeginHostContinuation();','combatProgress.BeginHostContinuation();')) + '}' + [char]10
 $model += 'void InstallHost(byte[] vitals, Saved saved, Player player){' + [W804Audit]::Chunk('RestoreCheckpointPlayer', [string[]]@('localVitalsCheckpoint.InstallCheckpointSnapshot(ReadVitalsRecord(vitals,0));','localVitals.equipText=saved.vitals.equipText;','player.DeathsThisRun=saved.vitals.deaths;')) + '}' + [char]10
-$model += 'void InstallClient(Saved restore){' + [W804Audit]::Chunk('PublishClientJournalInstallation',[string[]]@('localVitalsCheckpoint.InstallCheckpointSnapshot(restore.vitals);','restore.player.DeathsThisRun=localVitals.deaths;')) + '}' + [char]10
+$model += 'void InstallClient(Saved restore){' + [W804Audit]::Chunk('InstallProgress',[string[]]@('plugin.combatProgress.RestorePublishedHitSequence(restore.snapshot.hitSequence);','plugin.localVitalsCheckpoint.InstallCheckpointSnapshot(restore.vitals);','restore.player.DeathsThisRun=plugin.localVitals.deaths;')).Replace('plugin.','') + '}' + [char]10
 $model += @'
     struct Vector2 { public float x,y; public Vector2(float x,float y){this.x=x;this.y=y;} public static Vector2 zero {get{return new Vector2();}} }
     static class VitalsEquipmentWire { public class Page{} }
     static class Time { public const float unscaledTime=10f; }
     class Player {public int DeathsThisRun;}
-    class Saved {public PlayerVitals vitals; public Player player=new Player();}
+    class Saved {public PlayerVitals vitals; public Player player=new Player(); public Saved snapshot; public uint hitSequence;}
     PlayerVitals decoded;
     PlayerVitals ReadVitalsRecord(byte[] b,int start){if(b.Length!=1 || start!=0)throw new Exception("decode");return decoded;}
     class Bag {Action onClear;public Bag(Action a){onClear=a;}public void Clear(){onClear();}}
@@ -146,8 +230,8 @@ $model += @'
         curseBySlot=new Bag(delegate{Saw("curse");});
     }
     void ResetPlayerStatsSession(){Saw("stats");}void ResetMeterSession(){Saw("meters");}
-    const int MaxPeers=3; int heroSacrificeSlot=-1,hostFloorCounter;uint statsRevision,curseRevision;
-    bool hasReceivedVitals,hasPlayerArmorDropSequence,settlementFinalized;float vitalsBroadcastTimer,vitalsSendTimer;
+    const int MaxPeers=3; int heroSacrificeSlot=-1,hostFloorCounter;uint curseRevision; readonly CombatReplicationProgressCore combatProgress=new CombatReplicationProgressCore();
+    bool hasReceivedVitals,settlementFinalized;float vitalsBroadcastTimer;
     enum CoopRevivalKind {Ordinary,HeroSacrifice,Chest,ChestImmediate,Boss}
     class CoopLife{public int deaths;public CoopRevivalKind revival;public byte phase;}
     class Replication{public void RequestBroadcast(){}}
@@ -180,15 +264,21 @@ $model += @'
         a.AcceptPlayerVitals(1,Report(2,3,"C"));Check(a.vitalsRevision==3 && b.vitalsRevision==0,"advance/isolation");
         a.settlementFinalized=true;a.AcceptPlayerVitals(1,Report(3,4,"D"));Check(a.vitalsRevision==3,"finalized rejects");
         a.old=initial; a.vitalsLocalState.selfEquipCachedText="old";a.vitalsLocalState.vitalsReportPage=3;a.vitalsLocalState.vitalsSnapshotPage=2;
+        Check(a.armorDropSequenceGate.TryMarkSeen(99,0) && !a.armorDropSequenceGate.TryMarkSeen(99,99)
+            && b.armorDropSequenceGate.TryMarkSeen(99,0),"armor replay gate seeded independently");
+        Check(a.localRecoveryVitals.TakeReportTick(0f) && a.localRecoveryVitals.ReportCountdown>0f, "report timer seeded");
         a.ResetVitalsSession();
+        Check(a.armorDropSequenceGate.TryMarkSeen(1,99) && !a.armorDropSequenceGate.TryMarkSeen(1,1)
+            && !b.armorDropSequenceGate.TryMarkSeen(99,99),"only the reset owner accepts the next armor sequence");
+        Check(a.localRecoveryVitals.ReportCountdown==0f,"reset requests immediate vitals report");
         Check(String.Join(",",a.trace)=="slots:old:3,incoming:old:3,equipment:old:3,scratch:new:3,ids:new:3,pending:new:0,contacts:new:0,curse:new:0,stats:new:0,meters:new:0","reset observable order");
         Check(a.vitalsRevision==0 && a.localVitals.sequence==0 && !Object.ReferenceEquals(initial,a.localVitals) && a.playerVitals.Count==0,"session drops old reference");
         Check(a.vitalsLocalState.selfEquipCachedText=="" && a.vitalsLocalState.vitalsReportPage==0 && a.vitalsLocalState.vitalsSnapshotPage==0,"session equipment/page reset");
         a.localVitalsCheckpoint.RecordAcceptedChange();a.localVitalsCheckpoint.RecordAcceptedChange();
-        PlayerVitals preHost=a.localVitals; a.StartHost();Check(a.vitalsRevision==1 && a.statsRevision==1 && Object.ReferenceEquals(preHost,a.localVitals),"continuation restarts at one");
+        PlayerVitals preHost=a.localVitals; a.StartHost();Check(a.vitalsRevision==1 && a.combatProgress.StatsRevision==1 && Object.ReferenceEquals(preHost,a.localVitals),"continuation restarts at one");
         Saved s=new Saved{vitals=new PlayerVitals{deaths=6,equipText="host"}};a.decoded=new PlayerVitals{sequence=7,deaths=6};a.InstallHost(new byte[1],s,s.player);
         Check(Object.ReferenceEquals(a.localVitals,a.decoded) && !Object.ReferenceEquals(a.localVitals,s.vitals) && a.localVitals.equipText=="host" && s.player.DeathsThisRun==6 && a.vitalsRevision==1,"host uses decoded snapshot");
-        Saved j=new Saved{vitals=new PlayerVitals{deaths=4,health=2}};a.InstallClient(j);Check(Object.ReferenceEquals(a.localVitals,j.vitals) && j.player.DeathsThisRun==4 && a.vitalsRevision==1,"journal adopts exact instance");
+        Saved j=new Saved{vitals=new PlayerVitals{deaths=4,health=2}};j.snapshot=j;j.hitSequence=91;a.InstallClient(j);Check(a.combatProgress.HitSequence==91 && Object.ReferenceEquals(a.localVitals,j.vitals) && j.player.DeathsThisRun==4 && a.vitalsRevision==1,"journal adopts exact instance");
         j.vitals.health=9;Check(a.localVitals.health==9 && b.localVitals.health==0,"journal alias remains live");
         a.VitalsReportForTest(1,3,2,4,1,12);PlayerVitals probe=a.localVitals;
         Check(!Object.ReferenceEquals(j.vitals,probe) && probe.sequence==12 && probe.curse==3 && probe.statusBits==0 && a.vitalsRevision==1,"report probe fresh");
@@ -200,4 +290,12 @@ $model += @'
 '@
 Add-Type -TypeDefinition $model -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 $count=[W804Projection]::Run()
+$resetSeen='armorDropSequenceGate.ResetSeen();'
+if ([regex]::Matches($model,[regex]::Escape($resetSeen)).Count -ne 1) { throw 'unique executable armor reset mutation' }
+$withoutReset=$model.Replace($resetSeen,'').Replace('W804Projection','W804WithoutArmorReset')
+Add-Type -TypeDefinition $withoutReset -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
+$failure=''
+try { $null = [W804WithoutArmorReset]::Run() } catch { $failure=$_.Exception.GetBaseException().Message }
+if ($failure -cne 'only the reset owner accepts the next armor sequence') { throw "armor reset omission mutation failed: $failure" }
+$negative++
 Write-Output ("PASS #2716: sources={0}; fields=2; readonlyFacades=2; externalWrites=0; refOut=0; mutableCollectionEscapes=0; externalReaderFiles={1}; negatives={2}; CSharp5 runtime={3}" -f $files.Count,[W804Audit]::Readers.Count,$negative,$count)
