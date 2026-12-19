@@ -25,7 +25,8 @@ if (($m+$t) -match 'enemyStates\[\w+\]\s*=|enemyStates\.(Remove|Clear)\(|existin
 # Exercise the production queue, index, eviction, recovery and readiness code with Unity-free stubs.
 $queue = Slice $q 'internal sealed class PendingCreationQueue' '// R6'
 $index = Slice $w 'private sealed class EnemyActorIdentity' 'private void BuryEnemyId'
-# This GPU target-frame field is not used by the projected managed actor index.
+$index += (Slice $w 'private void ReturnReplicaTargetList' 'private static bool BoomerangTargetAlive')
+# Floor is not read by this managed actor-index projection.
 $index = [regex]::Replace($index,'(?m)^\s*private int replicaTargetFloor;\r?\n','')
 $trim = Slice $w 'private void TrimPendingEnemySpawns' 'private void MaintainEnemyCaches'
 $ttl = Slice ($w.Substring($w.IndexOf("private void MaintainEnemyCaches"))) 'foreach (KeyValuePair<int, float> pair in pendingEnemySpawnAt)' '// Tombstones survive'
@@ -82,7 +83,9 @@ public class RegistryProbe {
         BindEnemyState(7,new EnemyState{actor=actors[7]});
         Check(!TryGetEnemyStateByActor(fresh,out st),"replacement");
         Check(RemoveEnemyState(7) && !TryGetEnemyStateByActor(actors[7],out st),"remove");
+        replicaTargetDungeon=new object();replicaTargetFrame=23;
         ClearEnemyStates();
+        Check(replicaTargetDungeon==null && replicaTargetFrame==-1,"clear invalidates target cache");
         Check(enemyStates.Count==0 && enemyStatesByActor.Count==0,"clear");
         for(int i=0;i<=512;i++){
             Time.unscaledTime=i/1000f;

@@ -311,7 +311,7 @@ namespace EtgMultiplayer
         {
             private readonly EtgMultiplayerPlugin owner;
             internal GunSoulResetHost(EtgMultiplayerPlugin owner) { this.owner = owner; }
-            internal EtgMultiplayer.GunSoulResetOwnershipService Service { get { return owner == null ? null : owner.gunSoulResetOwnership; } }
+            internal EtgMultiplayer.GunSoulResetReadView ResetView { get { return owner == null ? null : owner.gunSoulReset; } }
             internal GunSoulWorldRecoveryPort World { get { return new EtgMultiplayer.EtgMultiplayerPlugin.GunSoulWorldRecoveryPort(owner); } }
             internal bool IsClient { get { return owner.IsClient; } }
             internal byte Slot { get { return owner.mySlot; } }

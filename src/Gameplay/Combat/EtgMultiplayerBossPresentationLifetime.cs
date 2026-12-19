@@ -3,6 +3,8 @@ namespace EtgMultiplayer
     // Display lifetime only. A terminal never restores an enemy to the gameplay registry.
     public sealed class BossPresentationLifetime
     {
+        internal enum Phase { Live, RepeatEnd, Released }
+
         public const float MaximumSeconds = 45f;
         public const float StaleSeconds = 3f;
         public const float EndRepeatSeconds = 2f;
@@ -36,11 +38,25 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // Both host publication and pruning must advance and classify the same lifetime.
+        internal Phase Advance(float now, float gameTime, bool sourceExists)
+        {
+            ObserveSource(now, gameTime, sourceExists);
+            return CurrentPhase(now, gameTime);
+        }
+
         public bool Finished(float now, float gameTime)
         {
-            return IsReplica
-                ? Ended || gameTime - startedGameTime >= MaximumSeconds || now - lastFrameAt >= StaleSeconds
-                : Ended && now - endedAt >= EndRepeatSeconds;
+            return CurrentPhase(now, gameTime) == Phase.Released;
+        }
+
+        private Phase CurrentPhase(float now, float gameTime)
+        {
+            if (IsReplica)
+                return Ended || gameTime - startedGameTime >= MaximumSeconds || now - lastFrameAt >= StaleSeconds
+                    ? Phase.Released : Phase.Live;
+            if (!Ended) return Phase.Live;
+            return now - endedAt >= EndRepeatSeconds ? Phase.Released : Phase.RepeatEnd;
         }
     }
 }

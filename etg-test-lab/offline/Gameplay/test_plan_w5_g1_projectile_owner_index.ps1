@@ -27,6 +27,7 @@ $lookup = $lookup.Replace('return enemyStatesByActor.TryGetValue', 'probes++; re
 $slow = $slow.Replace('if (entry.Value.actor == actor', 'if (++fallbackChecks > 0 && entry.Value.actor == actor')
 $recovery=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerEnemyReplicaRecoveryCore.cs')
 $recovery=($recovery -replace '(?s)^namespace EtgMultiplayer\s*\{(.*)\}\s*$','$1')+'readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore();'
+$world += [Environment]::NewLine + (Extract $w 'private int replicaTargetFrame' 'private object replicaTargetDungeon') + (Extract $w 'private void InvalidateReplicaTargetFrame' 'private void UnindexEnemyActor')
 $world += $recovery
 $stub = @'
 using System;
@@ -36,7 +37,7 @@ public class OwnerProbe {
     class EnemyState { public AIActor actor; public ushort wireId; public int floor; }
     Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
     int hostFloorCounter = 1, probes, fallbackChecks, comparisons;
-    bool sessionStarted = true; void ClearReplicaTargetRooms(){enemyReplicaRecovery.ClearTargetCache();} // No native target room lists in this fixture.
+    bool sessionStarted = true; void ClearReplicaTargetRooms(){InvalidateReplicaTargetFrame();} // No native target room lists in this fixture.
 '@
 $cases = @'
     void Compare(AIActor actor) {
@@ -75,7 +76,7 @@ $cases = @'
         BindEnemyState(81,new EnemyState {actor=replacement, floor=1});
         Compare(replacement);
         RemoveEnemyState(81); Compare(replacement);
-        RebindEnemyActor(first,null); Compare(null); Compare(replacement);
+        replicaTargetFrame=23; RebindEnemyActor(first,null); if(replicaTargetFrame!=-1)throw new Exception("rebind did not invalidate target frame"); Compare(null); Compare(replacement);
         ClearEnemyStates(); Compare(null);
         return "PASS found/missing/null/floor/rebind/stale/absent/duplicate; 80 enemies x 10000: "+report;
     }

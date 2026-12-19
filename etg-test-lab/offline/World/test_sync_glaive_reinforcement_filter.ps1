@@ -19,11 +19,13 @@ if ([regex]::Matches($hooks, $binding).Count -ne 1) {
 if (!$src.Contains('typeof(BoomerangProjectile)') -or !$src.Contains('"BoomerangRoomTargets"')) {
     throw 'Boomerang query is not routed to its scoped filter'
 }
+$replicaWorld = [IO.File]::ReadAllText((Join-Path $repo 'src/World/EtgMultiplayerWorld.cs'))
 $selected = foreach ($name in 'BeginPlayerTargetCall','EndPlayerTargetCall','PlayerTargetResult',
                               'BoomerangRoomTargets','BoomerangTargetAlive','CanBoomerangTargetReplica') {
-    $head = [regex]::Match($src, "(?m)^ {8}(?:public|private) [^\r\n]*\b$name\(")
+    $owner = if ($name -in 'BoomerangTargetAlive','CanBoomerangTargetReplica') { $replicaWorld } else { $src }
+    $head = [regex]::Match($owner, "(?m)^ {8}(?:public|private) [^\r\n]*\b$name\(")
     if (!$head.Success) { throw "Missing production member $name" }
-    $tail = $src.Substring($head.Index)
+    $tail = $owner.Substring($head.Index)
     $firstLine = ($tail -split '\r?\n', 2)[0]
     if ($firstLine.Contains('{') -and $firstLine.Contains('}')) { $firstLine; continue }
     $end = [regex]::Match($tail, '(?m)^ {8}\}[ \t]*\r?$')

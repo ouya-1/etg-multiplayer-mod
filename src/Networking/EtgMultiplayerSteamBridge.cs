@@ -94,7 +94,9 @@ namespace EtgMultiplayer
         public long steamPacketsAccepted, steamPacketsRefusedOversize;
         public long steamHostSessions, steamClientBridgesPending;
         // R13.3：业务层之前被 roster 闸门挡下的 Steam 包数（名册外/身份不明）。
-        public long steamUnexpectedPeers { get { return steamRoomDisposition.UnexpectedPeers; } }
+        public long steamUnexpectedPeers;
+
+        private void NoteUnexpectedSteamPeer() { steamUnexpectedPeers++; }
 
         private static readonly string[] SteamProbeArgs = new string[] { "-etgm-steam-probe" };
         private readonly SteamLobbyCalls<LobbyCreated_t> steamPendingCreates = new SteamLobbyCalls<LobbyCreated_t>();

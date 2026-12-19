@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Net;
 using System.Text;
+using Dungeonator;
 using UnityEngine;
 namespace EtgMultiplayer
 {
@@ -308,6 +309,97 @@ namespace EtgMultiplayer
             if (removedEnemyIds.ContainsKey(id)) return true;
             return exactDeadEnemyIds.Contains(id);
         }
+        private List<AIActor> RentReplicaTargetList()
+        {
+            return freeReplicaTargetLists.Count == 0 ? new List<AIActor>() : freeReplicaTargetLists.Pop();
+        }
+
+        private void ReturnReplicaTargetList(List<AIActor> list)
+        {
+            list.Clear();
+            freeReplicaTargetLists.Push(list);
+        }
+
+        private static bool BoomerangTargetAlive(AIActor actor)
+        {
+            return actor != null && actor.gameObject.activeInHierarchy && !actor.IsGone
+                && (actor.healthHaver == null || !actor.healthHaver.IsDead);
+        }
+
+        private bool CanBoomerangTargetReplica(AIActor actor)
+        {
+            EnemyState state;
+            // hasSampleSeq denotes a full authoritative pose; a position correction alone
+            // is not enough. The authority's hittable bit, not renderer/engaged/AI enabled
+            // or the replica's native body before collision is applied, admits damage proxies.
+            return BoomerangTargetAlive(actor) && TryGetEnemyStateByActor(actor, out state)
+                && state != null && state.actor == actor && state.floor == myFloor
+                && state.hasSampleSeq && !state.clientTerminal && !state.deathObserved
+                && !state.inactive && !state.gone && state.hittable;
+        }
+
+        private List<AIActor> PlayerReplicaRoomTargets(RoomHandler room, List<AIActor> targets)
+        {
+            return CopyPlayerReplicaRoomBucket(room, targets, true);
+        }
+
+        private List<AIActor> PlayerReplicaRoomPresence(RoomHandler room, List<AIActor> targets)
+        {
+            return CopyPlayerReplicaRoomBucket(room, targets, false);
+        }
+
+        private List<AIActor> CopyPlayerReplicaRoomBucket(RoomHandler room, List<AIActor> targets,
+            bool requireHittable)
+        {
+            targets.Clear();
+            Dungeon level = GameManager.Instance.Dungeon;
+            DungeonData dungeon = level == null ? null : level.data;
+            if (dungeon == null)
+            {
+                ClearReplicaTargetRooms();
+                return targets;
+            }
+            int frame = Time.frameCount;
+            List<AIActor> bucket;
+            if (replicaTargetFrame != frame || replicaTargetFloor != myFloor
+                || !ReferenceEquals(replicaTargetDungeon, dungeon) || replicaMovementDepth != 0)
+            {
+                ClearReplicaTargetRooms();
+                foreach (EnemyState state in enemyStates.Values)
+                {
+                    AIActor actor = state.actor;
+                    if (state.floor != myFloor || actor == null || !IsNetworkEnemyReplica(actor)) continue;
+                    Vector2 position = actor.CenterPosition;
+                    IntVector2 cell = new IntVector2(Mathf.FloorToInt(position.x), Mathf.FloorToInt(position.y));
+                    if (!dungeon.CheckInBoundsAndValid(cell)) continue;
+                    object key = (object)dungeon.GetAbsoluteRoomFromPosition(cell) ?? dungeon;
+                    if (!replicaTargetRooms.TryGetValue(key, out bucket))
+                        replicaTargetRooms.Add(key, bucket = RentReplicaTargetList());
+                    bucket.Add(actor);
+                }
+                replicaTargetFloor = myFloor;
+                replicaTargetDungeon = dungeon;
+                replicaTargetFrame = frame;
+            }
+
+            // Cache spatial membership only: an authoritative pose can change readiness
+            // between two lookups in the same frame. Never mutate the shared bucket.
+            if (replicaTargetRooms.TryGetValue((object)room ?? dungeon, out bucket))
+                AppendPlayerReplicaRoomTargets(bucket, targets, requireHittable);
+            return targets;
+        }
+
+        private void AppendPlayerReplicaRoomTargets(List<AIActor> bucket, List<AIActor> targets,
+            bool requireHittable)
+        {
+            for (int i = 0; i < bucket.Count; i++)
+            {
+                AIActor actor = bucket[i];
+                if (actor != null && (!requireHittable || CanBoomerangTargetReplica(actor)))
+                    targets.Add(actor);
+            }
+        }
+
         // Managed identity remains stable even when Unity's destroyed wrappers compare equal to null.
         private sealed class EnemyActorIdentity : IEqualityComparer<AIActor>
         {
@@ -321,18 +413,22 @@ namespace EtgMultiplayer
         private readonly Dictionary<object, List<AIActor>> replicaTargetRooms = new Dictionary<object, List<AIActor>>();
         private readonly Stack<List<AIActor>> freeReplicaTargetLists = new Stack<List<AIActor>>();
         private int replicaTargetFloor;
+        private int replicaTargetFrame = -1;
+        private object replicaTargetDungeon;
         private readonly Dictionary<int, byte[]> enemyDefinitionsById = new Dictionary<int, byte[]>();
 
         internal void ClearReplicaTargetRooms()
         {
-            enemyReplicaRecovery.ClearTargetCache();
+            InvalidateReplicaTargetFrame();
+            replicaTargetDungeon = null;
             foreach (List<AIActor> list in replicaTargetRooms.Values)
             {
-                list.Clear();
-                freeReplicaTargetLists.Push(list);
+                ReturnReplicaTargetList(list);
             }
             replicaTargetRooms.Clear();
         }
+
+        private void InvalidateReplicaTargetFrame() { replicaTargetFrame = -1; }
 
         private void UnindexEnemyActor(EnemyState st)
         {
@@ -347,7 +443,7 @@ namespace EtgMultiplayer
             if (enemyStates.TryGetValue(id, out old)) UnindexEnemyActor(old);
             st.wireId = (ushort)id;
             enemyStates[id] = st;
-            enemyReplicaRecovery.InvalidateTargetFrame();
+            InvalidateReplicaTargetFrame();
             if (st.actor != null) enemyStatesByActor[st.actor] = st;
         }
 
@@ -355,7 +451,7 @@ namespace EtgMultiplayer
         {
             UnindexEnemyActor(st);
             st.actor = newActor;
-            enemyReplicaRecovery.InvalidateTargetFrame();
+            InvalidateReplicaTargetFrame();
             if (newActor != null) enemyStatesByActor[newActor] = st;
         }
 
@@ -364,7 +460,7 @@ namespace EtgMultiplayer
             EnemyState st;
             if (!enemyStates.TryGetValue(id, out st)) return false;
             UnindexEnemyActor(st);
-            enemyReplicaRecovery.InvalidateTargetFrame();
+            InvalidateReplicaTargetFrame();
             return enemyStates.Remove(id);
         }
 

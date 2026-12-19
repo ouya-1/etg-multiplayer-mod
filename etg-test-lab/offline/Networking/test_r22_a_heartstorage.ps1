@@ -18,7 +18,7 @@ function Source([string]$name) {
     return $path
 }
 $files = foreach ($name in 'HeartStorage','HeartStorageWire','CompatCatalogHello','TeamEntryWire',
-    'WireSessionAdmissionIdentityCore','SteamRoomDispositionCore','RosterAnnouncementLedgerCore','EnemyReplicaRecoveryCore','PickupGrantAndIdentityCore') { Source $name }
+    'WireSessionAdmissionIdentityCore','RosterAnnouncementLedgerCore','EnemyReplicaRecoveryCore','PickupGrantAndIdentityCore') { Source $name }
 foreach ($name in 'Protocol','World','HeartStorageDrops','PickupState','Pickups','Identity','SessionAuthorityAccess','ProjectileDescriptor','GunSoulResetOwnershipCore') { $null = Source $name }
 function Part($name,$first,$next) {
     $s = $src[$name]
@@ -132,7 +132,8 @@ $cs += @(
             Replace('EtgMultiplayer.CompatPickupWireMap', 'CompatPickupWireMap')
     }
     '}'
-    foreach ($method in 'ReadParticipantId','BindPeerOrigin','ReleasePeerOrigin','HandleParticipantHello','BuildSlotAssignment','ParticipantForSlot') {
+    (Get-TestMember -Index $identityIndex -TypeName $pluginType -Kind Field -Name steamUnexpectedPeers).Source
+    foreach ($method in 'NoteUnexpectedSteamPeer','ReadParticipantId','BindPeerOrigin','ReleasePeerOrigin','HandleParticipantHello','BuildSlotAssignment','ParticipantForSlot') {
         (Get-TestMember -Index $identityIndex -TypeName $pluginType -Kind Method -Name $method).Source
     }
 ) -join [Environment]::NewLine
@@ -168,7 +169,6 @@ $cs += @'
         static EtgMultiplayerPlugin Instance;
         bool IsClient, hosting, sessionStarted=true, TransportReady=true, HasManualPeer=true, verboseLogs;
         readonly WireSessionAdmissionIdentityCore.State wireAdmission=new WireSessionAdmissionIdentityCore.State();
-        readonly SteamRoomDispositionCore steamRoomDisposition=new SteamRoomDispositionCore();
         readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore();
         readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore();
         readonly PickupGrantAndIdentityCore pickupGrantAndIdentity=new PickupGrantAndIdentityCore();

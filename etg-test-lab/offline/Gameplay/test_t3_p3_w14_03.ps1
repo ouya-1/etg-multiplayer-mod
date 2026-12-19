@@ -1,5 +1,5 @@
 #requires -Version 7.0
-# Offline, in memory. Both classifiers run against the same actual wire readers.
+# Offline, in memory. Compare the frozen classifier and its C5 reader with the current production codec.
 param([switch]$TicketOnly)
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
@@ -7,7 +7,7 @@ $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $base = 'af12e68697c68fd1a7972e2fa01c7e9df9ecf9db'
 $layout = 'worktree'
 if ($TicketOnly) {
-    # No checkout or scratch files: overlay just the two product files on the pre-wave source trees.
+    # No checkout or scratch files: overlay the ticket files and their C5 codec on the pre-wave sources.
     $layout = 'ticket-only'
     $index = New-PacketDomainIndex -Baseline $base
     foreach ($relative in 'src/Networking/EtgMultiplayerPacketSession.cs','src/Session/EtgMultiplayerMidRunJoin.cs') {
@@ -19,6 +19,10 @@ if ($TicketOnly) {
         $index.Compilation = $index.Compilation.ReplaceSyntaxTree($old[0], $new)
         $index.Sources.Add($new.FilePath, $patch.Sources[$new.FilePath])
     }
+    $wirePatch = New-TestInputIndex -SourceFiles @(Join-Path $repo 'src/Networking/FoyerShortcutWire.cs')
+    $wireTree = $wirePatch.Compilation.SyntaxTrees[0]
+    $index.Compilation = $index.Compilation.AddSyntaxTrees([Microsoft.CodeAnalysis.SyntaxTree[]]@($wireTree))
+    $index.Sources.Add($wireTree.FilePath, $wirePatch.Sources[$wireTree.FilePath])
 } else {
     $index = New-PacketDomainIndex
 }
@@ -73,6 +77,17 @@ $prior = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(($lines -jo
 if ($prior.Members[0].Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or
     $prior.Members[0].Members[0].Identifier.ValueText -cne 'PacketSession') { throw 'Unexpected baseline ownership' }
 
+# The untouched nested Before calls the original host member. Only its fixture gets the
+# reader and constants from the same frozen tree; never route the oracle through the candidate.
+$oldFoyerPath = 'src/Gameplay/ItemsAndOther/Traversal/EtgMultiplayerFoyerBossRush.cs'
+$oldFoyer = git --no-pager --no-optional-locks --no-lazy-fetch -C $repo show --no-textconv --no-ext-diff ($base + ':' + $oldFoyerPath)
+if ($LASTEXITCODE) { throw 'Missing local pre-extraction C5 reader' }
+$beforeIndex = New-TestInputIndex -VirtualSource @(@{Path=$oldFoyerPath; Text=($oldFoyer -join [Environment]::NewLine)})
+$beforeFoyer = New-TestProjection -Index $beforeIndex -MemberIds @(
+    "F:$plugin.FoyerShortcutKindRequest","F:$plugin.FoyerShortcutKindState","F:$plugin.FoyerShortcutMaxTargetBytes",
+    "M:$plugin.IsCompleteFoyerShortcutPacket(System.Byte[],System.Int32,System.Int32)"
+)
+
 $port = Get-TestMember -Index $index -Id "T:$plugin.SessionPacketAccess"
 $constants = foreach ($field in $port.Node.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] }) {
     foreach ($v in $field.Declaration.Variables) {
@@ -86,15 +101,15 @@ $constants = foreach ($field in $port.Node.Members | Where-Object { $_ -is [Micr
 $fields = @($constants) + @(
     'Magic','MaxPeers','ProtocolRevision','IdentityAnnouncementSize','MaxLobbyCharacterIdentity','RecoveryHandshakeNonceOffset',
     'CheckpointHeaderSize','CheckpointPrepare','MaxCheckpointPlayerBytes','MaxRecoveryBytes',
-    'FoyerShortcutKindRequest','FoyerShortcutKindState','FoyerShortcutMaxTargetBytes',
     'StatsRecordSize','StatsSharesSize','StatsMaxShares','StatsShareSize','StatsCardSize','StatsCardItemsSize','StatsMaxCardItems',
-    'StatsCardItemsTextBytes','StatsCardResourceBytes'
+    'StatsCardItemsTextBytes','StatsCardResourceBytes',
+    'FoyerShortcutRequestKind','FoyerShortcutAnimateFlag','FoyerShortcutDirRightFlag','FoyerShortcutBossRushPaidFlag','FoyerShortcutHasTargetFlag'
 )
 $ids = @($fields | ForEach-Object { "F:$plugin.$_" }) + @(
     "T:$plugin.PacketEntry","T:$plugin.CompletePacketScratch",$port.Id,
     "M:$plugin.CopyPacket(System.Byte[],System.Int32,System.Int32)","M:$plugin.ReadParticipantId(System.Byte[],System.Int32)",
     "M:$plugin.IsCompleteIdentityPacket(System.Byte[])","M:$plugin.IsCompleteCheckpointPacket(System.Byte[])",
-    "M:$plugin.IsCompleteFoyerShortcutPacket(System.Byte[],System.Int32,System.Int32)"
+    "T:$plugin.FoyerShortcutWire"
 )
 # W14 also moves PacketInput. Compile the real adapter at its actual location, never a stub.
 $inputNamespace = ''
@@ -107,12 +122,18 @@ if ($index.Compilation.GetTypeByMetadataName('EtgMultiplayer.PacketInput')) {
 }
 $wire = 'Revision','CompatibilityRevision','Magic','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgWorldEnvelope',
     'ScopeControl','ScopeRun','ScopeFloor','ScopeUnknown','RunScopedTypes','ControlScopedTypes'
+# Resolve the real private header writer with only Unity's value type substituted.
+$vector3 = 'namespace UnityEngine { public struct Vector3 { public float x,y,z; public static Vector3 zero { get { return default(Vector3); } } } }'
+$vectorTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($vector3,
+    $index.Compilation.SyntaxTrees[0].Options, 'w1403-vector.cs', $null, [Threading.CancellationToken]::None)
+$index.Compilation = $index.Compilation.AddSyntaxTrees([Microsoft.CodeAnalysis.SyntaxTree[]]@($vectorTree))
 $code = @(
-    'using System; using System.IO; using System.IO.Compression; using System.Runtime.InteropServices;'
+    'using System; using System.IO; using System.IO.Compression; using System.Runtime.InteropServices; using System.Text; using UnityEngine;'
     foreach ($u in $domain.GetLocation().SourceTree.GetRoot().Usings) { if ($u.Alias) { $u.ToString() } }
     $domain.Parent.ToString()   # preserve the production scopes of both namespace and file aliases
     $prior.ToString()           # unchanged, nested in the fixture plugin only
     $inputNamespace
+    $vector3
     'namespace EtgMultiplayer {'
     if (!$TicketOnly) {
         # The host now delegates identity validation and owned copies. Project the exact readers it calls.
@@ -167,7 +188,7 @@ $code = @(
     '} public static class EnvelopeCodec {'
     (Get-TestMember -Index $index -Id 'M:EtgMultiplayer.EnvelopeCodec.ReadGuid(System.Byte[],System.Int32)').Source
     '}'
-    foreach ($name in 'PacketSlice','TeamEntryWire','FoyerLobbyRules','CheckpointDeflate','CoopSignal','CoopSignalKind','CoopSignalWire',
+    foreach ($name in 'ProjectileWire','PacketSlice','TeamEntryWire','FoyerLobbyRules','CheckpointDeflate','CoopSignal','CoopSignalKind','CoopSignalWire',
         'ChannelId','DeliveryKind','TransportLane','TransportPolicySource','TransportOpcodePolicy','EtgMultiplayerTransportPolicy','StateFrameCoalesceWire') {
         (Get-TestMember -Index $index -Id "T:EtgMultiplayer.$name").Source
     }
@@ -183,14 +204,17 @@ $code = @(
             "F:$access.MaxCharacter","F:$access.Revision","M:$access.ReadId(System.Byte[],System.Int32)")).Code
         '}'
     }
+    $beforeFoyer.Code
+    (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name WritePacketHeader).Source
     (New-TestProjection -Index $index -MemberIds $ids).Code
     'internal static bool Before(byte[] b,int o,int n,PacketEntry e,out bool v) { return PacketSession.TryValidate(b,o,n,b[o+4],e,out v); }'
     '} }'
 @'
 namespace EtgMultiplayer {
     using Entry = EtgMultiplayerPlugin.PacketEntry;
+    using Foyer = EtgMultiplayerPlugin.FoyerShortcutWire;
     public static class W1403SessionChecks {
-        static int vectors, unknown;
+        static int vectors, unknown, wireChecks;
         static readonly int[] counts = new int[3];
         static readonly bool[] seen = new bool[256];
 
@@ -220,6 +244,89 @@ namespace EtgMultiplayer {
             Compare(frame,offset,b.Length,Entry.Shape,shape,shape && valid);
             if(owned) seen[b[4]]=true;
             vectors++;
+        }
+        // Literal ETGM/C5 bytes, independent of both the production writer and the classifier oracle.
+        static byte[] C5(int length, params byte[] fields) {
+            byte[] b = new byte[length];
+            b[0]=0x45; b[1]=0x54; b[2]=0x47; b[3]=0x4D; b[4]=0xC5;
+            fields.CopyTo(b,5);
+            return b;
+        }
+        static void CheckWire(bool ok,string label) {
+            if(!ok) throw new Exception("C5 "+label);
+            wireChecks++;
+        }
+        static void Golden(string label,byte[] actual,byte[] expected) {
+            CheckWire(BitConverter.ToString(actual)==BitConverter.ToString(expected),label+" bytes");
+            Row(actual,true,true);
+        }
+        static void ReadState(byte[] b,bool ok,int seq,int flags,int index,string name) {
+            ushort s; byte f; int i; string t;
+            bool parsed=Foyer.TryParseState(b,out s,out f,out i,out t);
+            CheckWire(parsed==ok && s==seq && f==flags && i==index && t==name,
+                string.Format("parse expected {0}/{1:X4}/{2:X2}/{3}/{4}, got {5}/{6:X4}/{7:X2}/{8}/{9}",
+                    ok,seq,flags,index,name,parsed,s,f,i,t));
+        }
+        static void TestFoyerWire() {
+            byte[] right=Foyer.BuildRequest(3,true), left=Foyer.BuildRequest(2,false);
+            Golden("right",right,C5(24,3,1,1)); Golden("left",left,C5(24,2,1,2));
+            ReadState(right,false,0,0,-1,"");
+            foreach(int n in new int[]{23,25}) Row(C5(n,2,1,2),false,true);
+            Row(C5(24,2,1,0),false,true); Row(C5(24,0,3,1),false,true);
+
+            for(byte mask=0;mask<16;mask++) {
+                int index=(mask&8)!=0 ? 0 : -1;
+                byte[] b=Foyer.BuildState(0xABCD,(mask&1)!=0,(mask&2)!=0,(mask&4)!=0,index,"");
+                Golden("flags "+mask,b,C5(24,0,2,mask,0xCD,0xAB,unchecked((byte)index),0));
+                ReadState(b,true,0xABCD,mask,index,"");
+            }
+            byte[] empty=Foyer.BuildState(0,false,false,false,-99,null);
+            Golden("lower index clamp",empty,C5(24,0,2,0,0,0,0xFF,0));
+            ReadState(empty,true,0,0,-1,"");
+            byte[] named=Foyer.BuildState(0x1234,true,true,true,999,"\u732B");
+            Golden("upper index clamp/UTF-8",named,C5(24,0,2,15,0x34,0x12,127,3,0xE7,0x8C,0xAB));
+            ReadState(named,true,0x1234,15,127,"\u732B");
+
+            string x64=new string('x',64);
+            byte[] max=C5(76,0,2,8,2,1,0xFF,64);
+            for(int i=12;i<max.Length;i++) max[i]=0x78;
+            foreach(string name in new string[]{x64,x64+"!"}) {
+                byte[] b=Foyer.BuildState(0x0102,false,false,false,-1,name);
+                Golden("64-byte cap/"+name.Length,b,max); ReadState(b,true,0x0102,8,-1,x64);
+            }
+            string x63=new string('x',63);
+            byte[] split=Foyer.BuildState(0x0102,false,false,false,-1,x63+"\u00E9");
+            max[75]=0xC3; // First byte of U+00E9 survives; the default UTF-8 decoder replaces it.
+            Golden("split UTF-8",split,max); ReadState(split,true,0x0102,8,-1,x63+"\uFFFD");
+
+            // The reader starts at zero and accepts enough declared bytes. The classifier enforces exact length.
+            foreach(int n in new int[]{13,24,25}) {
+                byte[] b=C5(n,0xFA,2,0xE1,0xFE,0xCA,0x80,1,0x41);
+                b[0]=0; b[n-1]=(byte)(n==13 ? 0x41 : 0xCE); // ignored magic, seat, flag bits and trailing bytes
+                ReadState(b,true,0xCAFE,0xE1,-128,"A"); Row(b,n==24,true);
+            }
+            byte[] shortEmpty=C5(12,0,2,0,1,0,0xFF,0);
+            ReadState(shortEmpty,true,1,0,-1,""); Row(shortEmpty,false,true);
+            foreach(byte[] b in new byte[][]{C5(24,0,2,0xF1,1,2,0xFE,13),C5(77,0,2,0xF1,1,2,0xFE,65)}) {
+                ReadState(b,false,0x0201,0xF1,-2,""); Row(b,false,true);
+            }
+            ReadState(null,false,0,0,-1,""); ReadState(C5(11,0,2),false,0,0,-1,"");
+            byte[] wrong=(byte[])empty.Clone(); wrong[4]=0;
+            ReadState(wrong,false,0,0,-1,"");
+            CheckWire(Foyer.IsComplete(wrong,0,24),"shape must not duplicate the outer opcode check");
+            byte[] framed=new byte[11+split.Length+7]; split.CopyTo(framed,11);
+            ReadState(framed,false,0,0,-1,"");
+            CheckWire(Foyer.IsComplete(framed,11,76) && !Foyer.IsComplete(framed,11,75)
+                && !Foyer.IsComplete(framed,11,77),"exact offset/length despite backing tail");
+            CheckWire(!Foyer.IsComplete(null,0,24) && !Foyer.IsComplete(empty,-1,24)
+                && !Foyer.IsComplete(empty,1,24) && !Foyer.IsComplete(empty,0,7),"invalid ranges");
+
+            bool valid; int accepted=0;
+            for(int i=0;i<256;i++) PacketSession.TryValidate(framed,11,76,0xC5,Entry.Slice,out valid);
+            long start=GC.GetAllocatedBytesForCurrentThread();
+            for(int i=0;i<8192;i++) if(PacketSession.TryValidate(framed,11,76,0xC5,Entry.Slice,out valid) && valid) accepted++;
+            long delta=GC.GetAllocatedBytesForCurrentThread()-start;
+            CheckWire(accepted==8192 && delta==0,"warm slice: accepted="+accepted+", allocated="+delta);
         }
         public static string Run() {
             foreach(int op in new int[]{2,0x7E,0x83}) {
@@ -261,6 +368,7 @@ namespace EtgMultiplayer {
             Row(Packet(0x63,24,7,0),true,true); Row(Packet(0x63,25),false,true);
             Row(Packet(0xC5,24,6,1,7,2),true,true); Row(Packet(0xC5,24,6,1,7,3),false,true);
             Row(Packet(0xC5,76,6,2,11,64),true,true);
+            TestFoyerWire();
             for(int op=0;op<seen.Length;op++) if(!seen[op]) {
                 Row(Packet(op,24),false,false,false); unknown++;
             }
@@ -271,8 +379,8 @@ namespace EtgMultiplayer {
                     System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance))
                     if(!f.IsLiteral) throw new Exception("Runtime state in "+t+"."+f.Name);
             }
-            return string.Format("vectors={0} (outside={1}), Whole={2} Slice(+11)={3} Shape(+11)={4}; pairs={5}",
-                vectors,unknown,counts[0],counts[1],counts[2],counts[0]+counts[1]+counts[2]);
+            return string.Format("vectors={0} (outside={1}), Whole={2} Slice(+11)={3} Shape(+11)={4}; pairs={5}; C5 wire={6}, warm slices=8192/0B",
+                vectors,unknown,counts[0],counts[1],counts[2],counts[0]+counts[1]+counts[2],wireChecks);
         }
     }
 }

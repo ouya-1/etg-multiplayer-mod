@@ -340,7 +340,7 @@ namespace EtgMultiplayer
         double EtgMultiplayer.DatagramReceiveFlow.IPort.Seconds { get { return profileClock.Elapsed.TotalSeconds; } }
         bool EtgMultiplayer.DatagramReceiveFlow.IPort.IsSteam(PeerHandle peer) { return IsSteamPeerHandle(peer); }
         bool EtgMultiplayer.DatagramReceiveFlow.IPort.Authorized(PeerHandle peer, byte[] data, int offset, int count) { return SteamPeerPacketAuthorized(peer, data, offset, count); }
-        void EtgMultiplayer.DatagramReceiveFlow.IPort.Unexpected() { steamRoomDisposition.NoteUnexpectedPeer(); }
+        void EtgMultiplayer.DatagramReceiveFlow.IPort.Unexpected() { NoteUnexpectedSteamPeer(); }
         double EtgMultiplayer.DatagramReceiveFlow.IPort.ProfileSeconds(long ticks) { return ProfileSeconds(ticks); }
         void EtgMultiplayer.DatagramReceiveFlow.IPort.HandlePacket(byte[] data, int offset, int count, PeerHandle from) { HandlePacket(data, offset, count, from); }
         void EtgMultiplayer.DatagramReceiveFlow.IPort.ProfileDatagram(byte[] data, int offset, int count, long start, long received) { ProfileDatagram(data, offset, count, start, received); }

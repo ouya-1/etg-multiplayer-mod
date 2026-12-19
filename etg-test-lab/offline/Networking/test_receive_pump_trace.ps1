@@ -111,11 +111,18 @@ function Dependencies {
         Members ModNetworkHeartbeat 'sessionUdp hostTransportSelection'
         if ($standaloneSelection) { Members ModNetworkHeartbeat 'Udp ListenFailed Active' }
         else { Members HostTransportSelectionCore HostTransportSelectionCore }
-        Members SteamBridge 'steamRoomDisposition steamUnexpectedPeers'
-        '}'
-        $disposition = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Unit SteamRoomDispositionCore),$options).GetRoot()
-        $disposition.Members[0].Members[0].ToString()
-        '}'
+        $bridge = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Unit SteamBridge),$options).GetRoot()
+        if ($revision -and $bridge.Members.Members.Members.Identifier.ValueText -ccontains 'steamUnexpectedPeers') {
+            # A historical getter depends on the original disposition owner of that revision.
+            Members SteamBridge 'steamRoomDisposition steamUnexpectedPeers'
+            '}'
+            $disposition = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Unit SteamRoomDispositionCore),$options).GetRoot()
+            $disposition.Members[0].Members[0].ToString()
+            '}'
+        } else {
+            Members SteamBridge 'steamUnexpectedPeers NoteUnexpectedSteamPeer'
+            '}}'
+        }
     } else { '}}' }
 }
 

@@ -49,6 +49,7 @@ $companion = Source Companions
 $childAnim = Source EnemyChildAnimation
 $childPose = Source EnemyChildPose
 $targets = Source PlayerProjectileTargets
+$replicaWorld = Source World
 $gunPose = Source EnemyGunPose
 $coinHost = Source PickupState
 $coinModel = Source Currency
@@ -73,9 +74,9 @@ foreach ($route in $dynamite.Replace('EnemyChildAnimation.',''),$eyes) {
     Contract $route '(?s)bool resuming\s*=\s*ShouldResumeShortChildLoop\(.*?waking\s*\|\|\s*resuming.*?AlignShortChildLoopFrame\(.*?ShouldResumeShortChildLoop\(.*?animator\.Resume\(' 'resume local short loop at host phase without waiting for cooldown'
 }
 Contract $dynamite 'ShouldCorrectShortChildLoop\(' 'Dynamite uses short-loop correction'
-$combatQuery = Method $targets PlayerReplicaRoomTargets
+$combatQuery = Method $replicaWorld PlayerReplicaRoomTargets
 if ($combatQuery -match 'clientReplicaHasActiveEnemiesDepth|PlayerReplicaRoomPresence') { throw 'Combat query depends on presence mode' }
-Contract (Method $targets PlayerReplicaRoomPresence) '\bfalse\b' 'explicit presence query keeps permissive lookup'
+Contract (Method $replicaWorld PlayerReplicaRoomPresence) '\bfalse\b' 'explicit presence query keeps permissive lookup'
 Contract (Method $targetScopes ClientScopedHasActiveEnemiesPrefix) 'PlayerReplicaRoomPresence\(' 'HasActiveEnemies alone selects presence semantics'
 $consumerTargets = Method $targets PlayerProjectileRoomTargetsForConsumer
 Contract $consumerTargets '(?s)PlayerReplicaRoomTargets\(.*?consumer\s*==\s*PlayerTargetConsumer\.Generic.*?CanTigerUseReplicaTarget\(actor\).*?CanCerebralBoreUseReplicaTarget\(actor\)' 'special filtering is confined to Tiger and Bore'
@@ -196,11 +197,11 @@ public partial class EtgMultiplayerPlugin {
     OwnerSlice $coinModel EtgMultiplayerPlugin.WorldCoin @('floor','pickupObjectId','personalOwnerSlot','amount','revision','isMeta','pickup') -AsType
     OwnerSlice $coinHost EtgMultiplayerPlugin.WorldCoinViewPort @('owner','WorldCoinViewPort','State','LocalFloor','HasPickupDatabase','StockCoin','PickupFromWire') -AsType
     Method $coinHost CoinPickupFromWire
-    Method $targets AppendPlayerReplicaRoomTargets
-    Method $targets PlayerReplicaRoomTargets
-    Method $targets PlayerReplicaRoomPresence
-    Method $targets CanBoomerangTargetReplica
-    Method $targets BoomerangTargetAlive
+    Method $replicaWorld AppendPlayerReplicaRoomTargets
+    Method $replicaWorld PlayerReplicaRoomTargets
+    Method $replicaWorld PlayerReplicaRoomPresence
+    Method $replicaWorld CanBoomerangTargetReplica
+    Method $replicaWorld BoomerangTargetAlive
     Method $targets CanTigerUseReplicaTarget
     Method $targets CanCerebralBoreUseReplicaTarget
     Method $coinHost CoinPickupEventName

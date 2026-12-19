@@ -43,7 +43,19 @@ foreach ($m in $b.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp
     $actual = $actual -creplace '\bport \. ',''
     $actual = $actual.Replace('ClearLocalAttempts ( )','localAdrenalineAttempts . Clear ( )').Replace('ResetCheckpoint ( )','checkpointHandoff . ResetParticipantRun ( )')
     $actual = $actual.Replace('ReleaseAttempts ( peer . originBinding ) ;','foreach ( AdrenalineRoomState state in adrenalineRooms . Values ) state . RemoteAttempts . Remove ( peer . originBinding ) ;')
-    if ($actual -cne (Tokens $m.Body)) { throw "Changed production logic: $n" }
+    $expected = Tokens $m.Body
+    if ($n -ceq 'HandleParticipantHello') {
+        # #3164: the failed Steam binding still records exactly one unexpected peer.
+        $guard = '! BindSteamParticipant ( endpoint , identity , assignedSlot ) ) { '
+        $legacy = $guard + 'steamRoomDisposition . NoteUnexpectedPeer ( ) ; SendTo ('
+        $current = $guard + 'NoteUnexpectedSteamPeer ( ) ; SendTo ('
+        if ([regex]::Matches($expected, [regex]::Escape($legacy)).Count -ne 1 -or
+            [regex]::Matches($actual, [regex]::Escape($current)).Count -ne 1) {
+            throw 'Unexpected Steam rejection counter route.'
+        }
+        $actual = $actual.Replace($current, $legacy)
+    }
+    if ($actual -cne $expected) { throw "Changed production logic: $n" }
 }
 # Exercise actual wire writer and state cores in memory (no game startup).
 $bits = @($flow.Members | Where-Object { $_.Identifier.ValueText -ceq 'IdentityWireBits' })[0].ToString()

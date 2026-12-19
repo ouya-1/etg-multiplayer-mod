@@ -121,9 +121,39 @@ $recoveryGateCode
     [EtgMultiplayer.R26WalletCut]::Run()
 }
 . (Join-Path $PSScriptRoot 'RecoveryHandshake.ps1')
-$r26Inputs = 'IdentityRosterCore','RecoveryJournal','ConnectionStateCore','MidRunCatchUpState','ActiveUseLedgerCore','RosterAnnouncementLedgerCore','SessionAdmissionTransitionsCore','PickupGrantAndIdentityCore' | ForEach-Object { Get-T3Path $_ }
+$r26Inputs = 'IdentityRosterCore','IdentityAnnouncements','RecoveryJournal','RecoveryCommit','RecoveryRecordRefs','RecoveryPickupRefs','CompatEquipmentRefs','MidRunJoinWarpIntentCore','ConnectionStateCore','MidRunCatchUpState','ActiveUseLedgerCore','RosterAnnouncementLedgerCore','SessionAdmissionTransitionsCore','PickupGrantAndIdentityCore' | ForEach-Object { Get-T3Path $_ }
 $r26Guid = Get-T3Members Protocol ReadGuid EnvelopeCodec
 $reconnectType = Get-T3Owner Reconnect EtgMultiplayerPlugin
+# The fixture omits unrelated native members, but uses the production flow and port bodies.
+function Get-R26Nested($unit, $type, [string]$names) {
+    $node = Get-T3Member $unit $type
+    foreach ($id in $names.Trim() -split '\s+') { (Get-T3Node $node $id).ToString() }
+}
+$r26Namespace = @(
+    Get-T3Members Transport PeerHandle ''
+    'internal sealed partial class CompatPickupWireMap {'
+    Get-T3Members CompatWireMap FirstExternal CompatPickupWireMap
+    '}'
+    'internal static class ActiveItemWorldFlow {'
+    Get-T3Members ActiveEffectWorld 'SubmitActiveProfile/8 ActiveItemHealKey MarkActiveItemHealApplied ApplyHealOnThisProcess' ActiveItemWorldFlow
+    '}'
+    'internal static class ActiveItemAuthorityFlow {'
+    Get-T3Members ActiveEffectAuthority 'ClearActiveItemSlotReceipts ClearActiveItemNextAllowedForSlot RetireActiveItemAnswersForRebind ActiveItemAnswerTable TryPeerBySlot IsActiveItemAnswerSettled ParticipantStillHoldsSlot ActiveProfileHasSharedHalf' ActiveItemAuthorityFlow
+    '}'
+    'internal static class ActiveItemProtocolFlow {'
+    Get-T3Members ActiveEffectProtocol 'ActiveItemWireId ReadActiveItem EncodeLineAim ResolveLineAim BuildActiveItemRequest SendActiveItemReceipt SendActiveItemConsumerReceipt ActiveItemAckLookup RememberActiveItemAck HandleActiveItemAnswerConfirmation BuildActiveItemUsedPacket HandleActiveItemUsed' ActiveItemProtocolFlow
+    '}'
+    'internal static class ParticipantIdentityFlow {'
+    Get-T3Members Identity 'ReadParticipantId RecoveryIdentityMatches ParticipantForSlot' ParticipantIdentityFlow
+    '}'
+    'internal sealed class MidRunJoinFlow {'
+    Get-T3Members MidRunJoin 'midRunJoinWarpIntent WarpIntent localMidRunGhostWaiting Waiting EnsureMidRunCatchUpRun NoteMidRunJoinAdmitted ComputeClientGameplayReadiness' MidRunJoinFlow
+    '}'
+    Get-T3Members Income PersistState ''
+    'internal class WalletApplication {'
+    Get-T3Members Income 'Participant BranchId InMemoryAppliedCommit InMemoryAppliedEarned DurableAppliedCommit DurableAppliedEarned WalletRevision Persist PendingBaselineId DeltaSincePersist Reset AdoptBaseline' WalletApplication
+    '}'
+) -join [Environment]::NewLine
 $r26Members = @(
     Get-T3Members Transport SendResult ''
     Get-T3Members Protocol 'Revision CompatibilityRevision Magic' WireProtocol
@@ -137,10 +167,14 @@ $r26Members = @(
     }
     Get-T3Members RecoveryState 'MaxRecoveryBytes RecoveryMagic RecoveryFormat HostCheckpointFormat ClientJournalFormat'
     Get-T3Members TeleporterEye 'TeleporterPositionTicket DeferredTeleporterJournalPositionCore deferredTeleporterPosition pendingTeleporterJournalPosition'
-    Get-T3Members MidRunJoin midRunJoinWarpIntent
-    # Keep the full standalone core's members with R26's private descriptor double.
-    'private sealed class MidRunJoinWarpIntentCore {'
-    (Get-T3Member MidRunJoinWarpIntentCore MidRunJoinWarpIntentCore '').Members | ForEach-Object { $_.ToString() }
+    'private sealed class MidRunGhostWaitFlagCore {'
+    Get-R26Nested GhostEquipment MidRunGhostWaitFlagCore 'Flow Waiting'
+    '}'
+    Get-T3Members GhostEquipment 'midRunGhostWait MidRunJoin localMidRunGhostWaiting midRunJoinWarpIntent MidRunPort ClientGameplayReadiness ReadinessBlockMask NoteMidRunJoinAdmitted ComputeClientGameplayReadiness'
+    'internal struct MidRunJoinPort {'
+    Get-R26Nested GhostEquipment MidRunJoinPort 'owner MidRunJoinPort IsClient SessionStarted Connected LocalSlot LoadingClientFloor CurrentFloor FollowedFloor LocalFloor RecoveryPending ExplicitFloorPending CatchUp Run HostFloor RetireActiveItemAnswersForRebind LogBoth'
+    # The fixture flattens the effects state onto Mod; expose the same owner to the flow.
+    (Get-R26Nested GhostEquipment MidRunJoinPort Effects).Replace('EtgMultiplayer.EtgMultiplayerActiveEffectsState Effects','EtgMultiplayerPlugin Effects')
     '}'
     Get-T3Members Session sessionAdmission
     Get-T3Members CoopRecoveryInteractionCore 'CoopRecoveryInteractionCore coopRecoveryInteraction'
@@ -157,15 +191,26 @@ $r26Members = @(
     '}'
     Get-T3Members CurrencyState 'incomeBaselinePersistence incomeBaselineId incomeBranchAuthority' EtgMultiplayerCurrencyState
     Get-T3Members Combat IsFinite
-    Get-T3Members Identity 'ReadParticipantId ParticipantForSlot RecoveryIdentityMatches'
+    Get-T3Members SessionAuthorityAccess 'ReadParticipantId ParticipantForSlot RecoveryIdentityMatches'
+    'internal struct ParticipantIdentityPort {'
+    Get-R26Nested SessionAuthorityAccess ParticipantIdentityPort 'owner ParticipantIdentityPort IsClient sessionStarted hosting mySlot wireSessionId runId participantId sessionEpoch localOriginBinding participants remotePlayers'
+    '}'
     Get-T3Members ModNetworkHeartbeat 'connectionState link'
     Get-T3Members MidRunJoin midRunCatchUpState
-    Get-T3Members CurrencyBaseline OnIncomeRecoveryCancelled
+    Get-T3Members ShopStealable OnIncomeRecoveryCancelled
+    'private static class CurrencyBaselineFlow { internal interface IPort {'
+    $incomePort = Get-T3Member CurrencyBaseline IPort CurrencyBaselineFlow
+    foreach($name in 'Hosting','InvalidatePair','ClearInstalledNamespace','Log') { (Get-T3Node $incomePort $name).ToString() }
+    '}'
+    Get-T3Members CurrencyBaseline OnIncomeRecoveryCancelled CurrencyBaselineFlow
+    '}'
+    'private struct CurrencyBaselinePort : CurrencyBaselineFlow.IPort {'
+    Get-R26Nested ShopStealable CurrencyBaselinePort 'p CurrencyBaselinePort Hosting InvalidatePair ClearInstalledNamespace Log'
+    '}'
     'Mod currencyState { get { return this; } }'
     Get-T3Members IncomeBaselineGateCore 'IncomeBaselineGateCore gate incomeBaselineInstalled liveCoinsInstalled
         incomeWalletRestored InvalidatePair InstallIncome PublishPair InstallLocal ClearIncome SetWalletRestored' EtgMultiplayerCurrencyState
     'Mod activeEffectsState { get { return this; } }'
-    Get-T3Members IdentityAnnouncements 'IdentityAnnouncementCursor IdentityAnnouncementAdmission' ''
     Get-T3Members SessionAuthorityAccess 'IdentityAnnouncementSize identityAdmission identityAnnouncements
         retiredIdentityBindings identityAnnouncementWire identityAnnouncementSequenceCore identityRosterCore
         ResetIdentityAnnouncements EnsureIdentityAnnouncementNamespace IsCompleteIdentityPacket
@@ -182,28 +227,50 @@ $r26Members = @(
         damageCreditSkipLogSuppressed activeItemDamageCreditAppliedTotal activeItemUseOrdinal
         activeItemRestoredOrdinal activeItemLocalBoundSlot lastActiveItemRequestByProfile
         activeItemWatermarks activeItemRetiredBits activeItemAnswers activeItemAnswerOrder activeItemAnswerIncarnation
-        activeItemAckPackets activeItemAckOrder activeItemAnswerGeneration activeItemNextAllowed activeItemLocalCheeses' EtgMultiplayerActiveEffectsState
-    Get-T3Members ActiveEffects 'ActiveItemAnswer DamageCreditDiagnostic ActiveItemDamageCreditLast
-        ClearActiveItemSlotReceipts RestoreActiveItemOrdinal ClearLocalActiveItemBinding RetireActiveItemAnswersForRebind
-        ActiveItemAnswerTable TryPeerBySlot IsActiveItemAnswerSettled ActiveProfileHasSharedHalf PendingActiveItemRequest
+        activeItemAckPackets activeItemAckOrder activeItemAnswerGeneration activeItemRateKeyScratch activeItemNextAllowed activeItemLocalCheeses' EtgMultiplayerActiveEffectsState
+    'internal static class AuthorityValues {'
+    Get-R26Nested ItemSustainedTxns AuthorityValues 'ActiveItemAnswerResendInterval ActiveItemProfileOffset ActiveItemReasonDeferred ActiveItemReasonIndeterminate ActiveItemReasonNone ActiveItemReasonProfile ActiveItemReasonUnknownItem ActiveItemRequestFlagsOffset ActiveItemRequestFlagsReceipt ActiveItemResultExecuted ActiveItemResultRejected ActiveItemUseDatagramSize ActiveProfileDrill ActiveProfileEscape ActiveProfileEscapeRope ActiveProfileGoopLine ActiveProfileHeal ActiveProfileRoomObject ActiveProfileStrike ActiveProfileSummon MaxPeers MsgActiveItemUse ProtocolRevision TeleporterDestinationMask TeleporterRoom'
+    '}'
+    Get-T3Members ItemSustainedTxns 'ActiveItemAnswer AuthorityPeers AuthorityPeerView AuthorityParticipants AuthorityClearFlash AuthorityRetireCheeseWheelSlot AuthorityLogBoth
+        ClearActiveItemSlotReceipts RetireActiveItemAnswersForRebind ActiveItemAnswerTable TryPeerBySlot IsActiveItemAnswerSettled ActiveProfileHasSharedHalf'
+    Get-T3Members ItemSustainedTxns 'AuthorityState AuthorityIsClient AuthorityIsFinite AuthorityVerboseLogs AuthoritySessionStarted'
+    Get-T3Members ActiveEffects 'ProtocolApplyEscape ProtocolApplyFlash ProtocolApplyHeal ProtocolApplyRope ProtocolConfirmMovement ProtocolDrillEntered ProtocolForgetEscape ProtocolHandledEnd ProtocolHasHost ProtocolItems ProtocolLocalIncarnation ProtocolRestoreEscape ProtocolRollback ProtocolSendToHost ProtocolSlot ActiveWorldLocalSlot ActiveWorldSendRequest ActiveWorldTeleporters ActiveItemProtocolLimits PutActiveItemFields'
+    'internal static class ActiveWorldValues {'
+    Get-R26Nested ActiveEffects ActiveWorldValues 'ActiveItemGiveUpSeconds ActiveItemHealKeyCapacity'
+    '}'
+    'internal static class EconomyPacketAccess {'
+    Get-R26Nested ActiveEffects EconomyPacketAccess MsgActiveItemUsed
+    '}'
+    'internal static class PacketValidationValues {'
+    Get-R26Nested ActiveEffects PacketValidationValues IsFinite
+    '}'
+    Get-T3Members ActiveEffects 'DamageCreditDiagnostic ActiveItemDamageCreditLast RestoreActiveItemOrdinal ClearLocalActiveItemBinding PendingActiveItemRequest
         SubmitActiveProfile/7 ActiveItemHealKey MarkActiveItemHealApplied ApplyHealOnThisProcess BuildActiveItemRequest
         SendActiveItemReceipt SendActiveItemConsumerReceipt ActiveItemAckLookup RememberActiveItemAck
         HandleActiveItemAnswerConfirmation BuildActiveItemUsedPacket HandleActiveItemUsed RecordDamageCredit
         TickDamageCreditLedger HandleDamageCredit'
-    Get-T3Members MidRunJoin 'NoteMidRunJoinAdmitted ClientGameplayReadiness ReadinessBlockMask ComputeClientGameplayReadiness'
     Get-SessionInterval $reconnectType $handshakeLayout[0].Live $handshakeLayout[0].Before
     $recoveryGate
-    Get-T3Members RecoveryState RecoveryPersistSeconds
+    Get-T3Members RecoveryState 'RecoveryPersistSeconds ClientRecoveryPersistInterval'
+    # Observe the delivery boundary without reflecting over the private pending packet.
+    $forward = Get-T3Member RecoveryState ForwardPendingRecoveryHandshake
+    $countDispatch = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseStatement('deliveredHandshakeCount++;')
+    $forward.WithBody($forward.Body.WithStatements($forward.Body.Statements.Insert(0,$countDispatch))).ToString()
     Get-T3Members ClientRecoveryProgressCore 'ClientRecoveryProgressCore clientRecoveryProgress clientRecoveryApplied clientRecoveryCompletedEpoch'
     Get-SessionInterval $reconnectType pendingRecoveryHandshakePeer ClientRecoveryBlocked
     Get-T3Members Reconnect 'BuildRecoveryHandshake TickPendingRecoveryHandshake ProcessPendingRecoveryHandshake'
     Get-T3Members RecoveryState 'RequireRecovery RecoveryBodyFormat PackRecoveryFile UnpackRecoveryFile'
-    Get-T3Members RecoveryCommit 'ClientJournalRestoreCapacity clientJournalRestores ClientJournalRestoreGuardCore clientJournalRestoreGuard clientJournalRestoreActive
-        ClientJournalRestore RecoveryBytesSame CaptureClientJournalRestore ClientJournalOwnerCurrent
-        ClientJournalRestoreIdentified ClientJournalPayloadCurrent ClientJournalRestoreCurrent ClientJournalWorldCurrent
-        RequireClientJournalRestore ClientJournalRestoreCommitted ClientJournalRestoreRenewable ClientJournalFloorAdvanced
-        ClientJournalInstallCurrent TryRebindClientJournal RenewClientJournalRestore RequireRecoveryManagedInputs
-        InstallClientJournalNative PublishClientJournalInstallation RestoreClientJournalTransaction'
+    Get-T3Members RecoveryCompletion 'RecoveryDrop ClientRecoveryJournal DurableActiveItemOrdinal CaptureActiveItemOrdinalReservation ValidateClientJournal ClientJournalCodecPort
+        EncodeClientJournal DecodeClientJournal CaptureClientJournal ValidateClientRecoveryAssets RestoreClientJournal RecoveryJournalBytes RecoveryJournalWrite'
+    'private sealed class ModSessionFloorBridgeTailState {'
+    Get-R26Nested ModSessionFloorBridge ModSessionFloorBridgeTailState journalCommit
+    '}'
+    # Compile the complete host port and coordinator; only absent native game objects are doubles.
+    Get-T3Members ModSessionFloorBridge 'modSessionFloorBridgeTailState ClientJournalRestore RecoveryEscrowSnapshot RecoveryCommitPort
+        clientJournalRestores clientJournalRestoreGuard clientJournalRestoreActive RecoveryBytesSame
+        ClientJournalRestoreCommitted TryRebindClientJournal RestoreClientJournalTransaction'
+    Get-T3Members Vitals 'ReadRecoveryVitals ReadRecoveryEquipmentText/3'
+    Get-T3Members DifficultyScaling 'CurrentRecoveryPickupMap RequirePickupReference RecoveryPickupKind ReadRecoveryStatsRecord WriteRecoveryStatsRecord'
 ) -join [Environment]::NewLine
 
 $r26Assignment = Get-T3Statements (Get-T3Member Session ApplyAdmittedSlot) 'var:firstSlotAssignment' 'if:firstSlotAssignment || sessionChanged || bindingChanged || mySlot != data[5]'

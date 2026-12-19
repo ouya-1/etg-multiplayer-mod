@@ -55,7 +55,8 @@ Check-Path $world
 Check-Path $protocol
 $world = [IO.File]::ReadAllText($world)
 $index = (Section $world 'private sealed class EnemyActorIdentity' '// A valid cell') +
-         (Section $world 'private void UnindexEnemyActor' 'private void BuryEnemyId')
+         (Section $world 'private int replicaTargetFrame' 'private object replicaTargetDungeon') +
+         (Section $world 'private void InvalidateReplicaTargetFrame' 'private void BuryEnemyId')
 $constants = @(Get-Content -LiteralPath $protocol | Where-Object {
     $_ -cmatch '^\s*public const (byte|uint|int) (Revision|CompatibilityRevision|DatagramBudget|EnvelopeSize|MaxInnerPayload|Magic) = '
 })

@@ -551,8 +551,7 @@ namespace EtgMultiplayer
         // because it may synchronously invoke other hooks before the object is captured.
         private static GunSoulResetPlan RunningPlan(GunSoulResetHost host)
         {
-            GunSoulResetOwnershipService service = host.Service;
-            GunSoulResetPlan plan = service == null ? null : service.gunSoulReset;
+            GunSoulResetPlan plan = host.ResetView as GunSoulResetPlan;
             return plan != null && plan.running ? plan : null;
         }
 

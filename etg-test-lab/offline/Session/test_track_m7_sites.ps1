@@ -1,268 +1,257 @@
 #requires -Version 7.0
-# #2566: C# 5 source audit plus in-memory routing, lifetime and log probes. No game or network.
+# Goop ingress lifetime, routing and telemetry. C# 5, in memory; no game or transport.
 $ErrorActionPreference = 'Stop'
-$root = (Join-Path $PSScriptRoot '../../..')
+$root = Join-Path $PSScriptRoot '../../..'
 . (Join-Path $root 'tools/test_input_index.ps1')
 $index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
-$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
-foreach ($sourcePath in $index.Sources.Keys) { $byLeaf.Add([IO.Path]::GetFileName($sourcePath), $sourcePath) }
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
-$type = 'EtgMultiplayerGoopIngressCountersCore'
-$coreName = "EtgMultiplayer.$type"
-$storage = 'goopChunkDispatchSeen','unwrappedGoopChunkDrops','unwrappedGoopBeginDrops','unwrappedGoopEndDrops'
-$queries = 'ChunkDispatchSeen','UnwrappedChunkDrops','UnwrappedBeginDrops','UnwrappedEndDrops'
-$commands = 'NoteChunkDispatch','NoteUnwrappedChunkDrop','NoteUnwrappedBeginDrop','NoteUnwrappedEndDrop'
-$core = Get-TestMember -Index $index -Id "T:$coreName"
-$owner = Get-TestMember -Index $index -Id "F:$plugin.goopIngressCounters"
-if ($owner.Path -cne $byLeaf.get_Item('EtgMultiplayerModProtocolIngress.cs') -or
-    $owner.Source -cne "private readonly $type goopIngressCounters = new $type();") { throw 'M7 owner' }
-if ($core.Path -cne $byLeaf.get_Item("$type.cs") -or
-    $core.Node.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
-    $core.Node.Modifiers.ToString() -cne 'internal sealed' -or $core.Node.BaseList -or
-    $core.Node.Members.Count -ne 12) { throw 'M7 standalone Core: four fields, four commands, four queries only' }
-foreach ($i in 0..3) {
-    $field,$query,$command = $storage[$i],$queries[$i],$commands[$i]
-    $f = Get-TestMember -Index $index -Id "F:$coreName.$field"
-    $q = Get-TestMember -Index $index -Id "P:$coreName.$query"
-    $cmd = Get-TestMember -Index $index -Id "M:$coreName.$command"
-    if ($f.Source -cne "private long $field;" -or
-        ($q.Node.DescendantTokens().Text -join ' ') -cne "internal long $query { get { return $field ; } }" -or
-        ($cmd.Node.DescendantTokens().Text -join ' ') -cne "internal void $command ( ) { $field ++ ; }") {
-        throw "Expected lifetime counter, pure getter and single increment: $field"
-    }
+$routes = 'EtgMultiplayer.ProtocolIngressRoutes'
+$port = "$plugin.ProtocolIngressPort"
+$flow = 'EtgMultiplayer.DatagramReceiveFlow'
+function Node($id) { (Get-TestMember -Index $index -Id $id).Node }
+function Method($type,$name) { (Get-TestMember -Index $index -TypeName $type -Kind Method -Name $name).Node }
+function Uses($node,[string[]]$names) {
+    foreach ($token in $node.DescendantTokens()) { if ($token.ValueText -cin $names) { return $true } }
+    return $false
 }
+$ownerId = "F:$plugin.goopIngressCounters"
+$slot = [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId($ownerId,$index.Compilation)[0]
+if (!$slot -or $slot.IsStatic -or !$slot.IsReadOnly -or $slot.DeclaredAccessibility -ne 'Private') { throw 'Replaceable or shared counter owner' }
+$coreName = $slot.Type.ToString()
+$core = Node "T:$coreName"
+$owner = Node $ownerId
 
-# Check the actual declarators in these partials, not a moving repository total.
-function DirectFields($partial) {
-    foreach ($m in $partial.Members) {
-        if ($m -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -or
-            $m.Modifiers.Text -contains 'static' -or $m.Modifiers.Text -contains 'const') { continue }
-        foreach ($v in $m.Declaration.Variables) { "$($m.Modifiers) $($m.Declaration.Type) $v;" }
-    }
-}
-function Method($partial,$name) {
-    $hits = @($partial.Members | Where-Object { $_.Identifier.ValueText -ceq $name })
-    if ($hits.Count -ne 1) { throw "Expected one $name" }
-    $hits[0]
-}
-$cases = @(
-    @('src/Networking/EtgMultiplayerModProtocolIngress.cs',25,22,'HandleWorldPacket TryDownProjectilesAndEconomy'),
-    @('src/Session/EtgMultiplayerSession.cs',20,16,'HandlePacketRange RouteClientSession'),
-    @('src/Gameplay/ItemsAndOther/EtgMultiplayerGoopBaseline.cs',252,250,'HandleGoopChunk DescribeGoopBaseline')
-)
-# A holder name alone does not preserve the types or defaults of the fields it replaces.
-$layouts=@{
-    'EtgMultiplayer.RosterAnnouncementLedgerCore'=@('private long sessionFullRejections;','private float peerAnnounceTimer;','private uint rosterRevision = 1;','private bool hasRosterRevision;')
-    'EtgMultiplayer.SessionAdmissionTransitionsCore'=@('private bool followingHostLoad;')
-    "$plugin.HeartbeatIdentityAnnouncementCore"=@('private float identityAnnounceTimer;')
-    'EtgMultiplayer.GoopBaselineReceiptCore'=@('private uint hostGoopBaselineId;','private uint clientGoopBaselineNewestId;','private AppliedReceipt? goopBaselineAppliedReceipt;')
-}
-foreach ($t in $layouts.Keys) {
-    $container=(Get-TestMember -Index $index -Id "T:$t").Node
-    $actual=@(DirectFields $container)
-    foreach ($field in $layouts[$t]) {if ($actual -cnotcontains $field) {throw "Lost $t storage: $field"}}
-}
-$receipt=Get-TestMember -Index $index -TypeName 'EtgMultiplayer.GoopBaselineReceiptCore+AppliedReceipt' -Kind Method -Name BuildPacket
-if (($receipt.Node.Body.DescendantTokens().Text -join '') -cne '{returnGoopWire.BuildBaselineApplied(BaselineId,Floor,cells,AggregateHash,revision);}') {throw 'Receipt no longer carries the complete applied packet'}
-$methods = @{}
-$counts = foreach ($row in $cases) {
-    $relative,$before,$after,$names = $row
-    $path = $byLeaf.get_Item([IO.Path]::GetFileName($relative))
-    $tree = $index.Compilation.SyntaxTrees | Where-Object FilePath -ceq $path
-    $lines = git --no-optional-locks -C $root show --no-ext-diff --no-textconv "f505da08:$relative"
-    if ($LASTEXITCODE) { throw "Missing M7 baseline: $relative" }
-    $old = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(($lines -join [char]10),$tree.Options)
-    $prior = $old.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
-    $current = $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
-    $a = @(DirectFields $prior)
-    $b = @(DirectFields $current)
-    $expect = $a
-    if ($path -ceq $owner.Path) {
-        $opts = $tree.Options.WithPreprocessorSymbols([string[]]@('ETGM_DIFFICULTY_OFFLINE_TEST'))
-        $offline = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($tree.ToString(),$opts)
-        if ($offline.GetRoot().Members.Count) { throw 'Ingress offline guard' }
-        $expect = @($a | Where-Object { $_ -cnotin @('private long unwrappedGoopChunkDrops;',
-            'private long unwrappedGoopBeginDrops;','private long unwrappedGoopEndDrops;') } |
-            ForEach-Object { $_.Replace('private long goopChunkDispatchSeen;', $owner.Source) })
-    }
-    if ($relative.EndsWith('/EtgMultiplayerSession.cs')) {
-        $expect=@(foreach ($f in $a) {
-            switch -CaseSensitive ($f) {
-                'private long sessionFullRejections;' {'private readonly RosterAnnouncementLedgerCore rosterAnnouncements = new RosterAnnouncementLedgerCore();'}
-                'private bool followingHostLoad;' {'private readonly SessionAdmissionTransitionsCore sessionAdmission = new SessionAdmissionTransitionsCore();'}
-                'private float peerAnnounceTimer;' {}
-                'private float identityAnnounceTimer;' {}
-                'private uint rosterRevision = 1;' {}
-                'private bool hasRosterRevision;' {}
-                default {$f}
-            }
-        })
-    } elseif ($relative.EndsWith('/EtgMultiplayerGoopBaseline.cs')) {
-        $expect=@(foreach ($f in $a) {
-            if ($f -ceq 'private uint hostGoopBaselineId;') {'private readonly GoopBaselineReceiptCore baselineReceipts = new GoopBaselineReceiptCore();'}
-            elseif ($f -cnotin 'private uint clientGoopBaselineNewestId;','private byte[] goopBaselineAppliedReceipt;') {$f}
-        })
-    }
-    if ($a.Count -ne $before -or $b.Count -ne $after -or ($b -join '|') -cne ($expect -join '|')) {
-        throw "Direct fields changed: $relative $($a.Count)->$($b.Count)"
-    }
-    # Verify complete affected methods, not just the arms used by the offline probes.
-    foreach ($name in $names.Split(' ')) {
-        $original = Method $prior $name
-        $methods[$name] = Method $current $name
-        $expected = $original.DescendantTokens().Text -join ' '
-        if ($name -ceq 'DescribeGoopBaseline') { $oldLog = $original.ToString() }
-        foreach ($i in 0..3) {
-            if ($name -ceq 'DescribeGoopBaseline') {
-                $expected = $expected.Replace($storage[$i],"goopIngressCounters . $($queries[$i])")
-            } else {
-                $expected = $expected.Replace("$($storage[$i]) ++ ;","goopIngressCounters . $($commands[$i]) ( ) ;")
-            }
+# Private counter backing state is not a second API. Resolve aliases, escaped
+# identifiers and inaccessible candidates, without counting callers or banning homonyms.
+function ExternalStorage($comp,$typeName) {
+    $state = $comp.GetTypeByMetadataName($typeName)
+    $members = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers',[type[]]@()).Invoke($state,@())
+    $readouts = 'ChunkDispatchSeen','UnwrappedChunkDrops','UnwrappedBeginDrops','UnwrappedEndDrops'
+    foreach ($p in $members) {
+        if ($p.Kind -eq 'Property' -and $p.Name -cin $readouts -and $p.SetMethod -and $p.SetMethod.DeclaredAccessibility -ne 'Private') {
+            throw "Externally writable counter: $p"
         }
-        if ($name -ceq 'HandlePacketRange') {
-            $delay=Get-TestMember -Index $index -TypeName ($plugin+'+PendingDatagramDelayCore') -Kind Method -Name BeginPacket
-            if (($delay.Node.DescendantTokens().Text -join ' ') -cne 'internal void BeginPacket ( out double currentDelay ) { currentDelay = pendingDatagramQueueDelay ; pendingDatagramQueueDelay = 0.0 ; }') { throw 'Datagram delay handoff' }
-            $expected=$expected.Replace('currentDatagramQueueDelay = pendingDatagramQueueDelay ; pendingDatagramQueueDelay = 0.0 ;','pendingDatagramDelay . BeginPacket ( out currentDatagramQueueDelay ) ;')
-        }
-        if (($methods[$name].DescendantTokens().Text -join ' ') -cne $expected) { throw "Routing or log drift: $name" }
     }
-    "$($a.Count)->$($b.Count)"
-}
-
-# Reject *any* external storage reference, including alias, ref/out and escaped spellings.
-# Only the eight verified call/read sites may name the owner or its API elsewhere in src.
-$api = $queries + $commands
-$watch = $storage + $api + @('goopIngressCounters',$type)
-$pattern = ($watch + '\\[uU]') -join '|'
-function OutsideCore($trees) {
-    foreach ($tree in $trees) {
+    $fields = @($members | Where-Object { $_.Kind -eq 'Field' -and !$_.IsImplicitlyDeclared -and !$_.IsConst })
+    foreach ($f in $fields) {
+        if ($f.IsStatic -or $f.DeclaredAccessibility -ne 'Private') { throw "Shared or exposed counter storage: $f" }
+    }
+    if (!$fields.Count) { return }
+    $names = $fields.Name
+    $pattern = (@($names | ForEach-Object { [regex]::Escape($_) }) + '\\[uU]') -join '|'
+    foreach ($tree in $comp.SyntaxTrees) {
         if ($tree.ToString() -cnotmatch $pattern) { continue }
-        foreach ($token in $tree.GetRoot().DescendantTokens()) {
-            if ($token.RawKind -ne [int][Microsoft.CodeAnalysis.CSharp.SyntaxKind]::IdentifierToken -or
-                $token.ValueText -cnotin $watch) { continue }
-            if ($tree.FilePath -ceq $core.Path -and $core.Node.Span.Contains($token.Span)) { continue }
-            if ($tree.FilePath -ceq $owner.Path -and $owner.Node.Span.Contains($token.Span)) { continue }
-            if ($token.ValueText -cin $api) {
-                $model = $index.Compilation.GetSemanticModel($tree)
-                $symbol = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetSymbolInfo($model,$token.Parent).Symbol
-                if (!$symbol -or $symbol.ContainingType.ToString() -cne $coreName) { throw "Unbound M7 API: $token" }
+        $model = $comp.GetSemanticModel($tree)
+        foreach ($t in $tree.GetRoot().DescendantTokens()) {
+            if ($t.ValueText -cnotin $names -or $t.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]) { continue }
+            $from = $model.GetEnclosingSymbol($t.SpanStart)
+            if ([Microsoft.CodeAnalysis.SymbolEqualityComparer]::Default.Equals($from.ContainingType,$state)) { continue }
+            $info = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetSymbolInfo($model,$t.Parent)
+            foreach ($s in @($info.Symbol) + @($info.CandidateSymbols)) {
+                if ($s -and $s.Kind -eq 'Field' -and [Microsoft.CodeAnalysis.SymbolEqualityComparer]::Default.Equals($s.ContainingType,$state)) {
+                    $from.Name; break
+                }
             }
-            $token.ValueText
         }
     }
 }
-$controls = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(@'
-class Example {
-    void Change() {
-        alias.goopChunkDispatchSeen = 0; alias.unwrappedGoopChunkDrops += 1;
-        ++alias.@unwrappedGoopBeginDrops; alias.unwrappedGoopEndDrops--;
-        Pass(ref alias.goopChunkDispatch\u0053een, out alias.unwrappedGoopEndDrops);
-        string ignored = "goopChunkDispatchSeen"; // unwrappedGoopChunkDrops++;
-    }
+$control = New-TestInputIndex -VirtualSource @([pscustomobject]@{Path='ownership.cs';Text=@'
+class Counters { private long hits; }
+class Other { public long hits; }
+class Caller {
+    void Assign(Counters alias) { alias.hits = 0; }
+    void Add(Counters alias) { alias.hits += 1; }
+    void Inc(Counters alias) { ++alias.@hits; }
+    void Dec(Counters alias) { alias.hits--; }
+    void Ref(Counters alias) { R(ref alias.h\u0069ts); }
+    void Out(Counters alias) { O(out alias.hits); }
+    void R(ref long n) {} void O(out long n) { n = 0; }
+    void Noise(Other unrelated) { unrelated.hits++; string s = "hits"; /* alias.hits++; */ }
 }
-'@,$tree.Options)
-$bad = @(OutsideCore @($controls))
-if (($bad -join ',') -cne (($storage + $storage[0] + $storage[3]) -join ',')) { throw "Scanner controls: $bad" }
-$outside = @(OutsideCore $index.Compilation.SyntaxTrees)
-$expectedNames = $api + @('goopIngressCounters')*8
-if (($outside | Sort-Object -CaseSensitive) -join ',' -cne (($expectedNames | Sort-Object -CaseSensitive) -join ',')) {
-    throw "External counter access: $outside"
+'@})
+$bad = @(ExternalStorage $control.Compilation 'Counters')
+if (($bad -join ',') -cne 'Assign,Add,Inc,Dec,Ref,Out') { throw "Ownership controls: $bad" }
+$outside = @(ExternalStorage $index.Compilation $coreName)
+if ($outside.Count) { throw "External counter storage: $outside" }
+
+# Offline isolation concerns these live declarations, not every other type sharing their file.
+$guardIds = $ownerId,"T:$routes","T:$port"
+$guardFiles = @($guardIds | ForEach-Object { (Get-TestMember -Index $index -Id $_).Path } | Sort-Object -Unique)
+$offline = New-TestInputIndex -SourceFiles $guardFiles -Defines 'ETGM_DIFFICULTY_OFFLINE_TEST'
+foreach ($id in $guardIds) {
+    if ([Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId($id,$offline.Compilation).Length) { throw "Offline ingress leak: $id" }
 }
 
-# Project actual post-validation branches in source order. Unrelated message handlers
-# and the envelope decoder are not part of the probe; observe hand-off, never send data.
-function Slice([string]$text,$first,$last) {
-    $a = $text.IndexOf($first,[StringComparison]::Ordinal)
-    if ($a -lt 0) { throw "Missing $first" }
-    $b = $text.IndexOf($last,$a,[StringComparison]::Ordinal)
-    if ($b -lt 0) { throw "Missing $last" }
-    $text.Substring($a,$b-$a)
+# Keep the real port types, storage, constructors, accessors and observed callbacks.
+# An unrelated terminal game callback must not be reached by any probe packet.
+$unexpected = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseStatement('throw new InvalidOperationException("unexpected ingress callback");')
+function PortPart($type,$names,$nested=@(),[switch]$stubCallbacks) {
+    $members = @(foreach ($m in $type.Members) {
+        if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -or
+            $m -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax] -or $m.Identifier.ValueText -cin $names) { $m }
+        elseif ($stubCallbacks -and $m -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { Body $m @($unexpected) }
+    }) + $nested
+    $type.WithMembers([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::List[Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax]([Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax[]]$members))
 }
-function LogSlice($text) {
-    (Slice $text '":hs"' '+ ":pcm"') + (Slice $text '+ ":uw"' '+ ":iv"')
+function Body($method,$statements) {
+    $method.WithBody($method.Body.WithStatements([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::List[Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax]([Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax[]]$statements)))
 }
-$payload = 'MsgGoopChunk','MsgGoopBaselineBegin','MsgGoopBaselineEnd','MsgEnemySnap','MsgGoopBaselineApplied'
-$world = Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name IsWorldPayload
-$terms = @($world.Node.DescendantNodes() | Where-Object {
-    $_.RawKind -eq [int][Microsoft.CodeAnalysis.CSharp.SyntaxKind]::EqualsExpression -and $_.Right.ToString() -cin $payload
+# Resolve just byte constant operands in the original syntax tree. Leave tests,
+# returns, allocations and dispatch calls intact; never replace a route with false.
+function SourceTree($member) { $index.Compilation.SyntaxTrees | Where-Object FilePath -ceq $member.Path }
+function BoundBytes($type,$name) {
+    $member = Get-TestMember -Index $index -TypeName $type -Kind Method -Name $name
+    $node = $member.Node
+    $model = $index.Compilation.GetSemanticModel((SourceTree $member))
+    $code = [Text.StringBuilder]::new($node.ToString())
+    $operands = $node.DescendantNodes() | Where-Object {
+        ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] -or $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax]) -and
+        $_.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax]
+    } | Sort-Object SpanStart -Descending
+    foreach ($n in $operands) {
+        $k = $model.GetConstantValue($n)
+        if ($k.HasValue -and $k.Value -is [byte]) {
+            $offset = $n.SpanStart - $node.SpanStart
+            $null = $code.Remove($offset,$n.Span.Length).Insert($offset,"((byte)$($k.Value))")
+        }
+    }
+    $code.ToString()
+}
+$goop = 'MsgGoopBaselineBegin','MsgGoopChunk','MsgGoopBaselineEnd'
+$progress = PortPart (Node "T:$port.ProgressAndActorsPort") ('IsClient','EnemyRemoveArrivals','HandleEnemySnap') -stubCallbacks
+$family = PortPart (Node "T:$port.ProjectilesAndEconomyPort") ('IsClient','Hosting','CountChunkDispatch','HandleGoopBaselineBegin','HandleGoopChunk','HandleGoopBaselineEnd') -stubCallbacks
+$ports = PortPart (Node "T:$port") ('CountChunkEntry','CountStatsEntry','AcceptFloorDescriptor','ProgressAndActors','ProjectilesAndEconomy') @($progress,$family)
+$entry = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration((BoundBytes $routes HandleWorldPacket))
+# Take the continuous entry prefix in production order, not just the named Goop statements.
+$prefix = @(foreach ($s in $entry.Body.Statements) {
+    $s
+    if (Uses $s @('TryDownProjectilesAndEconomy')) { break }
 })
-if ($terms.Count -ne $payload.Count) { throw 'World payload classification' }
-$constants = foreach ($n in ($payload + 'MsgWorldEnvelope' + 'GoopBaselinePhaseInstalling' + 'GoopBaselinePhaseCommitting')) {
-    $s = [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId("F:$plugin.$n",$index.Compilation)[0]
-    if (!$s.HasConstantValue) { throw "Missing constant $n" }
-    "const byte $n = $($s.ConstantValue);"
+$entry = Body $entry ($prefix + [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseStatement('misses++;'))
+$progressRoute = BoundBytes $routes TryDownProgressAndActors
+$familyRoute = BoundBytes $routes TryDownProjectilesAndEconomy
+$batch = Body (Method $routes HandleStateCoalescedBatch) @($unexpected)
+$gates = (Method $plugin RouteClientSession).Body.Statements | Where-Object { Uses $_ @('srcMismatch','DispatchWorldEnvelope','unwrappedWorldDrops') }
+$chunk = (Method $plugin HandleGoopChunk).Body.Statements | Where-Object { Uses $_ @('clientGoopBaselinePhase','goopChunkHandlerSeen') }
+$delayEntry = foreach ($s in (Method $plugin HandlePacketRange).Body.Statements) {
+    if (Uses $s @('return')) { break } # even an early-rejected datagram must consume its delay
+    if (Uses $s @('pendingDatagramDelay','currentDatagramQueueDelay')) { $s }
 }
-$gates = @($methods.RouteClientSession.Body.Statements | Where-Object {
-    $_.Condition -and $_.Condition.ToString() -cin '!manualPeer.Equals(from)','type == MsgWorldEnvelope',
-        'IsWorldPayload(type) && sessionStarted && sessionEpoch != 0'
-})
-if ($gates.Count -ne 3) { throw 'Client routing gates' }
-$down = Slice $methods.TryDownProjectilesAndEconomy.ToString() 'if (type == MsgGoopBaselineBegin)' 'else if (type == MsgGoopBaselineApplied)'
+
+$classifier = BoundBytes $plugin IsWorldPayload
+function ByteConst($type,$name) {
+    $v = [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId("F:$type.$name",$index.Compilation)[0]
+    if (!$v.HasConstantValue) { throw "Missing byte constant: $type.$name" }
+    "const byte $name = $($v.ConstantValue);"
+}
+$constants = ($goop + @('MsgGoopBaselineApplied','MsgEnemySnap','MsgCheckpoint','MsgWorldEnvelope','GoopBaselinePhaseInstalling','GoopBaselinePhaseCommitting')) |
+    ForEach-Object { ByteConst $plugin $_ }
+$wireSource = (SourceTree (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.GoopWire')).GetRoot()
+
+# Pick the observable log fields in *production order*, independent of their neighbors.
+$expr = (Method $plugin DescribeGoopBaseline).Body.Statements[-1].Expression
+$parts = [Collections.Generic.Stack[object]]::new()
+while ($expr.RawKind -eq [int][Microsoft.CodeAnalysis.CSharp.SyntaxKind]::AddExpression) { $parts.Push($expr.Right); $expr=$expr.Left }
+$parts.Push($expr)
+$keep = $false
+$log = foreach ($part in $parts) {
+    if ($part.Token.ValueText -clike ':*') { $keep = $part.Token.ValueText -cin ':hs',':ds',':uw' }
+    if ($keep) { $part.ToString() }
+}
+
 $probe = @"
-using System;
+$wireSource
 namespace EtgMultiplayer {
-    $($core.Source)
-    public class M7Probe {
-        $($owner.Source)
+    using System;
+    using System.Net;
+    using System.Text;
+    using Port = EtgMultiplayer.EtgMultiplayerPlugin.ProtocolIngressPort;
+    $(Node 'T:EtgMultiplayer.GoopBaselineReceiptCore')
+    $core
+    $(Node 'T:EtgMultiplayer.PeerHandle')
+    $(Node 'T:EtgMultiplayer.WireEnvelope')
+    static class WireProtocol { public $(ByteConst 'EtgMultiplayer.WireProtocol' 'MsgPlayerPoseBatch') }
+    class ProtocolIngressRoutes { internal int misses; $entry $progressRoute $familyRoute $batch }
+    class DatagramReceiveFlow {
+        $(Node "T:$flow.PendingDatagramDelayCore")
+        $(Node "F:$flow.pendingDatagramDelay")
+    }
+    public class EtgMultiplayerPlugin {
+        $owner
+        $(Node "F:$plugin.ingressRoutes")
+        $(Node "F:$plugin.receiveFlow")
+        $(Node "F:$plugin.currentDatagramQueueDelay")
+        $(Node "P:$plugin.pendingDatagramDelay")
+        $(Method $plugin HandleWorldPacket)
+        $ports
         $($constants -join ' ')
-        static class WireProtocol { public const byte MsgPlayerPoseBatch = 0x0A; }
+        $classifier
         long unwrappedWorldDrops, hwpChunkEntered, goopChunkHandlerSeen, srcMismatch, srcMismatchChunk;
         int poseDropClientNotHost, envelopeOriginRejects, delegated, passed, begins, ends, handlerCalls;
-        int manualPeer = 1;
+        readonly PeerHandle manualPeer = new PeerHandle { id = 1 };
+        readonly byte[] wireData = { 9 }, ownedInner = { 7 };
+        readonly WireEnvelope envelope = new WireEnvelope { Floor = 13 };
+        const int batchCount = 5;
+        byte[] beginPacket, endPacket, chunkPacket, enemyPacket;
+        long hwpStatsEntered;
+        int enemyRemoveArrivals = 0;
+        bool hosting { get { return !client; } }
         bool client = true, sessionStarted = true;
         uint sessionEpoch = 1;
         byte clientGoopBaselinePhase;
         long dispatchAtRoleCheck;
         bool IsClient { get { dispatchAtRoleCheck = goopIngressCounters.ChunkDispatchSeen; return client; } }
-        bool IsWorldPayload(byte type) { return $($terms -join ' || '); }
-        void DispatchWorldEnvelope(byte[] data, int from, int envelope, byte[] inner, int count) { delegated++; }
-        void Route(byte type, byte innerType, int from) {
-            byte[] wireData = null, ownedInner = null;
-            int envelope = 0, batchCount = 0;
-            $($gates -join [char]10)
+        void PacketStart() { $($delayEntry -join [char]10) }
+        void DispatchWorldEnvelope(byte[] data, PeerHandle from, WireEnvelope env, byte[] inner, int count) {
+            Check(data == wireData && from.Equals(manualPeer) && env.Floor == 13 && inner == ownedInner && count == 5, "envelope arguments");
+            delegated++;
+        }
+        void Route(byte type, byte innerType, PeerHandle from) { $($gates -join [char]10)
             passed++;
         }
         void Bare(byte type) { Route(type, type, manualPeer); }
-        void HandleGoopBaselineBegin(byte[] data) { begins++; }
-        void HandleGoopBaselineEnd(byte[] data) { ends++; }
-        void HandleGoopChunk(byte[] packet) {
-            handlerCalls++;
-            $($methods.HandleGoopChunk.Body.Statements[0..1] -join [char]10)
-        }
+        void AcceptFloorDescriptor(byte[] data) { throw new InvalidOperationException("unexpected floor descriptor"); }
+        void HandleEnemySnap(byte[] data) { enemyPacket = data; }
+        void HandleGoopBaselineBegin(byte[] data) { begins++; beginPacket = data; }
+        void HandleGoopBaselineEnd(byte[] data) { ends++; endPacket = data; }
+        void HandleGoopChunk(byte[] packet) { handlerCalls++; chunkPacket = packet; $($chunk -join [char]10) }
         bool Dispatch(byte[] data) {
-            $($methods.HandleWorldPacket.Body.Statements[0])
-            byte type = data[4];
-            $down
-            return false;
+            int before = ingressRoutes.misses;
+            HandleWorldPacket(data, manualPeer);
+            return before == ingressRoutes.misses;
         }
-        string Log() { return $(LogSlice $methods.DescribeGoopBaseline.ToString()); }
-        string OldLog(long goopChunkDispatchSeen, long unwrappedGoopChunkDrops,
-                      long unwrappedGoopBeginDrops, long unwrappedGoopEndDrops) { return $(LogSlice $oldLog); }
+        string Log() { return $($log -join ' + '); }
 
         static int checks;
+        public static long HotBytes;
         static void Check(bool ok, string why) { if (!ok) throw new Exception(why); checks++; }
         void Counts(long dispatch, long chunks, long begin, long end, long total) {
             var c = goopIngressCounters;
             Check(c.ChunkDispatchSeen == dispatch && c.UnwrappedChunkDrops == chunks &&
-                c.UnwrappedBeginDrops == begin && c.UnwrappedEndDrops == end && unwrappedWorldDrops == total,
-                "lifetime counts: " + Log());
-            string expected = OldLog(dispatch, chunks, begin, end);
+                c.UnwrappedBeginDrops == begin && c.UnwrappedEndDrops == end && unwrappedWorldDrops == total, "lifetime counts: " + Log());
+            string expected = ":hs" + goopChunkHandlerSeen + ":ds" + dispatch + ":uw" + chunks + "/" + begin + "/" + end + "/" + total;
             Check(Log() == expected && Log() == expected, "log order and non-destructive reads");
         }
-        void Hot(byte[] chunk, int n) {
+        void Hot(byte[] begin, byte[] chunk, byte[] end, int n) {
             for (int i = 0; i < n; i++) {
                 Bare(MsgGoopChunk); Bare(MsgGoopBaselineBegin); Bare(MsgGoopBaselineEnd);
-                Dispatch(chunk);
+                Dispatch(begin); Dispatch(chunk); Dispatch(end);
             }
         }
         void Exercise() {
-            var other = new M7Probe();
+            var other = new EtgMultiplayerPlugin();
             Check(!ReferenceEquals(goopIngressCounters, other.goopIngressCounters), "isolated owners");
+            receiveFlow.pendingDatagramDelay.RecordDeferred(0.625);
+            other.PacketStart(); Check(other.currentDatagramQueueDelay == 0, "delay owner");
+            PacketStart(); Check(currentDatagramQueueDelay == 0.625, "deferred hand-off");
+            PacketStart(); Check(currentDatagramQueueDelay == 0, "consumed delay not reused");
             Counts(0,0,0,0,0);
-            Route(MsgGoopChunk, MsgGoopChunk, 2);
-            Route(MsgWorldEnvelope, MsgGoopChunk, 2);
-            Check(srcMismatch == 2 && srcMismatchChunk == 2 && delegated == 0 && passed == 0, "source gate");
-            Route(MsgWorldEnvelope, MsgGoopChunk, 1);
+            var stranger = new PeerHandle { id = 2 };
+            Route(MsgGoopChunk, MsgGoopChunk, stranger);
+            Route(MsgWorldEnvelope, MsgGoopChunk, stranger);
+            Route(MsgWorldEnvelope, MsgEnemySnap, stranger);
+            Check(srcMismatch == 3 && srcMismatchChunk == 2 && delegated == 0 && passed == 0, "source gate");
+            Route(MsgWorldEnvelope, MsgGoopChunk, manualPeer);
             Check(delegated == 1 && passed == 0, "wrapped hand-off");
             sessionStarted = false; Bare(MsgGoopChunk);
             sessionStarted = true; sessionEpoch = 0; Bare(MsgGoopBaselineEnd);
@@ -270,23 +259,23 @@ namespace EtgMultiplayer {
             Counts(0,0,0,0,0);
 
             sessionEpoch = 1;
-            Bare(MsgEnemySnap); Bare(MsgGoopBaselineApplied);
-            Counts(0,0,0,0,2);
+            Bare(MsgCheckpoint); Check(passed == 3, "non-world packet continues");
+            Bare(MsgEnemySnap); Bare(MsgGoopBaselineApplied); Counts(0,0,0,0,2);
             Bare(MsgGoopChunk); Counts(0,1,0,0,3);
             Bare(MsgGoopBaselineBegin); Bare(MsgGoopBaselineBegin); Counts(0,1,2,0,5);
             Bare(MsgGoopBaselineEnd); Bare(MsgGoopBaselineEnd); Bare(MsgGoopBaselineEnd);
-            Check(passed == 2 && delegated == 1, "unwrapped world stops");
+            Check(passed == 3 && delegated == 1, "unwrapped world stops");
             Counts(0,1,2,3,8);
 
-            byte[] chunk = { 0,0,0,0,MsgGoopChunk };
-            byte[] begin = { 0,0,0,0,MsgGoopBaselineBegin };
-            byte[] end = { 0,0,0,0,MsgGoopBaselineEnd };
+            byte[] enemy = { 0,0,0,0,MsgEnemySnap };
+            Check(Dispatch(enemy) && enemyPacket == enemy && hwpChunkEntered == 0, "earlier family handles its own packet");
+            byte[] chunk = { 0,0,0,0,MsgGoopChunk }, begin = { 0,0,0,0,MsgGoopBaselineBegin }, end = { 0,0,0,0,MsgGoopBaselineEnd };
             client = false;
             Check(Dispatch(begin) && Dispatch(end) && Dispatch(chunk) && begins == 0 && ends == 0 &&
                 dispatchAtRoleCheck == 1 && hwpChunkEntered == 1 && handlerCalls == 0, "host dispatch only");
             client = true;
-            Check(Dispatch(begin) && Dispatch(end) && begins == 1 && ends == 1, "client begin/end");
-            Check(Dispatch(chunk) && dispatchAtRoleCheck == 2 && handlerCalls == 1 && goopChunkHandlerSeen == 1,
+            Check(Dispatch(begin) && Dispatch(end) && begins == 1 && ends == 1 && beginPacket == begin && endPacket == end, "client begin/end packets");
+            Check(Dispatch(chunk) && dispatchAtRoleCheck == 2 && handlerCalls == 1 && goopChunkHandlerSeen == 1 && chunkPacket == chunk,
                 "client dispatch before role check and handler");
             clientGoopBaselinePhase = GoopBaselinePhaseInstalling; Dispatch(chunk);
             clientGoopBaselinePhase = GoopBaselinePhaseCommitting; Dispatch(chunk);
@@ -298,18 +287,30 @@ namespace EtgMultiplayer {
             Counts(4,2,2,3,9);
 
             clientGoopBaselinePhase = 0;
-            Hot(chunk, 2048);
+            Hot(begin, chunk, end, 2048);
             long start = GC.GetAllocatedBytesForCurrentThread();
-            Hot(chunk, 10000);
-            long bytes = GC.GetAllocatedBytesForCurrentThread() - start;
-            Check(bytes == 0 && hwpChunkEntered == 12052 && goopChunkHandlerSeen == 12049, "hot bytes=" + bytes);
+            Hot(begin, chunk, end, 10000);
+            HotBytes = GC.GetAllocatedBytesForCurrentThread() - start;
+            Check(HotBytes == 0 && hwpChunkEntered == 12052 && goopChunkHandlerSeen == 12049 &&
+                begins == 12049 && ends == 12049, "hot bytes or dispatch counts: " + HotBytes);
             Counts(12052,12050,12050,12051,36153);
             other.Counts(0,0,0,0,0);
+
+            var receipts = new GoopBaselineReceiptCore();
+            receipts.RecordApplied(0x11223344u, 0x5566, 0x1738495A, 0xB3C4D5E6u, 0xA7);
+            var snapshot = receipts.LastApplied.Value;
+            receipts.RecordApplied(1, 2, 3, 4, 5); // Serializing the old snapshot must not read the new state.
+            byte[] packet = snapshot.BuildPacket(new byte[GoopWire.BaselineAppliedSize]);
+            Check(packet[6] == 0x44 && packet[7] == 0x33 && packet[8] == 0x22 && packet[9] == 0x11, "receipt ID bytes");
+            Check(packet[10] == 0x66 && packet[11] == 0x55, "receipt floor bytes");
+            Check(packet[12] == 0x5A && packet[13] == 0x49 && packet[14] == 0x38 && packet[15] == 0x17, "receipt cell count bytes");
+            Check(packet[16] == 0xE6 && packet[17] == 0xD5 && packet[18] == 0xC4 && packet[19] == 0xB3, "receipt hash bytes");
+            Check(packet[5] == 0xA7, "receipt revision byte");
         }
-        public static int Run() { new M7Probe().Exercise(); return checks; }
+        public static int Run() { new EtgMultiplayerPlugin().Exercise(); return checks; }
     }
 }
 "@
 Add-Type -TypeDefinition $probe -CompilerOptions '/langversion:5','/optimize+'
-$checks = [EtgMultiplayer.M7Probe]::Run()
-"PASS M7 C#5 offline sources=$($index.Sources.Count) direct=$($counts -join ',') M7Delta=-3 commands=4 reads=4 externalWrites=0 controls=$($bad.Count) checks=$checks failures=0 hot=10000/0B"
+$checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
+"PASS M7 C#5 checks=$checks externalStorage=$($outside.Count) controls=$($bad.Count) hot=10000/$([EtgMultiplayer.EtgMultiplayerPlugin]::HotBytes)B"

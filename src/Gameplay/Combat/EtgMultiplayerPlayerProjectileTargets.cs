@@ -228,8 +228,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                targets.Clear();
-                plugin.freeReplicaTargetLists.Push(targets);
+                plugin.ReturnReplicaTargetList(targets);
             }
         }
 
@@ -368,24 +367,6 @@ namespace EtgMultiplayer
             return targets;
         }
 
-        private static bool BoomerangTargetAlive(AIActor actor)
-        {
-            return actor != null && actor.gameObject.activeInHierarchy && !actor.IsGone
-                && (actor.healthHaver == null || !actor.healthHaver.IsDead);
-        }
-
-        private bool CanBoomerangTargetReplica(AIActor actor)
-        {
-            EnemyState state;
-            // hasSampleSeq denotes a full authoritative pose; a position correction alone
-            // is not enough. The authority's hittable bit, not renderer/engaged/AI enabled
-            // or the replica's native body before collision is applied, admits damage proxies.
-            return BoomerangTargetAlive(actor) && TryGetEnemyStateByActor(actor, out state)
-                && state != null && state.actor == actor && state.floor == myFloor
-                && state.hasSampleSeq && !state.clientTerminal && !state.deathObserved
-                && !state.inactive && !state.gone && state.hittable;
-        }
-
         public static List<AIActor> PlayerMeleeRoomTargets(RoomHandler room,
             RoomHandler.ActiveEnemyType type, Gun gun)
         {
@@ -398,11 +379,6 @@ namespace EtgMultiplayer
             return plugin.PlayerReplicaRoomTargets(room, plugin.PlayerTargetResult(plugin.playerMeleeTargets));
         }
 
-        private List<AIActor> RentReplicaTargetList()
-        {
-            return freeReplicaTargetLists.Count == 0 ? new List<AIActor>() : freeReplicaTargetLists.Pop();
-        }
-
         private readonly List<AIActor> companionTargets = new List<AIActor>();
 
         internal bool CanQueryCompanionReplicas { get { return sessionStarted && IsClient; } }
@@ -412,65 +388,5 @@ namespace EtgMultiplayer
             return PlayerReplicaRoomTargets(room, companionTargets);
         }
 
-        private List<AIActor> PlayerReplicaRoomTargets(RoomHandler room, List<AIActor> targets)
-        {
-            return CopyPlayerReplicaRoomBucket(room, targets, true);
-        }
-
-        private List<AIActor> PlayerReplicaRoomPresence(RoomHandler room, List<AIActor> targets)
-        {
-            return CopyPlayerReplicaRoomBucket(room, targets, false);
-        }
-
-        private List<AIActor> CopyPlayerReplicaRoomBucket(RoomHandler room, List<AIActor> targets,
-            bool requireHittable)
-        {
-            targets.Clear();
-            Dungeon level = GameManager.Instance.Dungeon;
-            DungeonData dungeon = level == null ? null : level.data;
-            if (dungeon == null)
-            {
-                ClearReplicaTargetRooms();
-                return targets;
-            }
-            int frame = Time.frameCount;
-            List<AIActor> bucket;
-            if (!enemyReplicaRecovery.IsTargetFrame(frame) || replicaTargetFloor != myFloor
-                || !enemyReplicaRecovery.IsTargetDungeon(dungeon) || replicaMovementDepth != 0)
-            {
-                ClearReplicaTargetRooms();
-                foreach (EnemyState state in enemyStates.Values)
-                {
-                    AIActor actor = state.actor;
-                    if (state.floor != myFloor || actor == null || !IsNetworkEnemyReplica(actor)) continue;
-                    Vector2 position = actor.CenterPosition;
-                    IntVector2 cell = new IntVector2(Mathf.FloorToInt(position.x), Mathf.FloorToInt(position.y));
-                    if (!dungeon.CheckInBoundsAndValid(cell)) continue;
-                    object key = (object)dungeon.GetAbsoluteRoomFromPosition(cell) ?? dungeon;
-                    if (!replicaTargetRooms.TryGetValue(key, out bucket))
-                        replicaTargetRooms.Add(key, bucket = RentReplicaTargetList());
-                    bucket.Add(actor);
-                }
-                replicaTargetFloor = myFloor;
-                enemyReplicaRecovery.PublishTargetCache(dungeon, frame);
-            }
-
-            // Cache spatial membership only: an authoritative pose can change readiness
-            // between two lookups in the same frame. Never mutate the shared bucket.
-            if (replicaTargetRooms.TryGetValue((object)room ?? dungeon, out bucket))
-                AppendPlayerReplicaRoomTargets(bucket, targets, requireHittable);
-            return targets;
-        }
-
-        private void AppendPlayerReplicaRoomTargets(List<AIActor> bucket, List<AIActor> targets,
-            bool requireHittable)
-        {
-            for (int i = 0; i < bucket.Count; i++)
-            {
-                AIActor actor = bucket[i];
-                if (actor != null && (!requireHittable || CanBoomerangTargetReplica(actor)))
-                    targets.Add(actor);
-            }
-        }
     }
 }

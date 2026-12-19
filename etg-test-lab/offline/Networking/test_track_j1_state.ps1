@@ -1,75 +1,66 @@
-#requires -Version 7
-# Roslyn C# 5: exercise the actual holder declarations with stand-ins only for external types.
+#requires -Version 7.0
+# Offline: named plugin field ABI, default state and independent per-instance storage.
 $ErrorActionPreference = 'Stop'
-$root = ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))
-Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
-$opts=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::new([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-function Parse($s){
- $r=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s,$opts).GetRoot()
- if($r.ContainsDiagnostics){$r.GetDiagnostics()|%{[Console]::WriteLine($_)};throw "parse"}
- $r.Members[0].Members|?{$_.Identifier.Text -ceq "EtgMultiplayerPlugin"}
+$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+. (Join-Path $root 'tools/test_input_index.ps1')
+$index = New-TestInputIndex -SourceDirectory (Join-Path $root src)
+$owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
+[string[]]$counters = ('steamCallbacks steamCreateResults steamEnterResults steamInvites steamSessionRequests steamSessionFailures steamStaleResults steamMetadataPublished steamMetadataFailed steamLeaves steamPacketsAccepted steamPacketsRefusedOversize steamHostSessions steamClientBridgesPending steamUnexpectedPeers' -split ' ')
+$libs = 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp' | ForEach-Object { Join-Path $PSHOME "$_.dll" }
+Add-Type -ReferencedAssemblies ($libs+@('System.Runtime','System.Linq','System.Collections','System.Collections.Immutable')) -CompilerOptions '/langversion:5','/nowarn:1701,1702' -TypeDefinition @'
+using System;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+public static class SteamCounterAbi {
+    public static void Require(Compilation c, string owner, string[] names) {
+        var type = c.GetTypeByMetadataName(owner);
+        if (type == null) throw new Exception("Missing plugin type");
+        foreach (string name in names) {
+            var matches = type.GetMembers(name);
+            var f = matches.Length == 1 ? matches[0] as IFieldSymbol : null;
+            if (f == null || f.IsImplicitlyDeclared || f.DeclaredAccessibility != Accessibility.Public ||
+                !SymbolEqualityComparer.Default.Equals(f.ContainingType,type) ||
+                f.IsConst || f.IsStatic || f.IsReadOnly || f.Type.SpecialType != SpecialType.System_Int64)
+                throw new Exception("Not a public writable instance Int64 field: " + name);
+        }
+    }
 }
-function Flds($c){$c.Members|?{($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) -and $_.Modifiers.ToString() -notmatch 'const|static'}}
-
-$units = 'SteamBridge','AuthoredAudioTransport','DragunIntroTransport'
-$expected = @(
-    'steamNextStatusAt steamColdStartLobby steamColdStartQueued steamRosterCount steamRosterMembers steamNoticeShownFor steamJoinRequested steamChatUpdate steamSessionRequest steamSessionFail pendingSteamMenuAction steamProbeRequestFlag steamProbeRequestChecked steamAvailabilityRetryAt steamRelayWarmup steamStartupChecked steamProbeStage steamProbeTimer steamProbeStep steamProbeDone steamProbeLobby steamProbeLines steamProbeTransport steamSocketsDetail steamSocketsProbeSummary steamLastFlowAt steamCallbackGaps steamWorstCallbackGapSeconds steamSocketsFaulted steamClientEnterAt steamHostReadyLogged'
-    'authoredAudioNextStream authoredAudioNextLease authoredAudioLeasePruneAt authoredAudioDeliveryScopeSet authoredAudioDeliveryClient authoredAudioDeliveryFloor authoredAudioDeliveryHost authoredAudioUplinkRoundRobin authoredAudioUplinkScopeSet authoredAudioUplinkWire authoredAudioUplinkEpoch authoredAudioUplinkFloor authoredAudioUplinkSlot authoredAudioUplinkHost authoredAudioUplinkLifecycle authoredAudioExpiredPeers authoredAudioDestinations authoredAudioPackets authoredAudioSendPeers authoredAudioExpiredOwners authoredAudioExpiredEmitters authoredAudioEndpoints authoredAudioRetiredRelays'
-    'dragunIntroUnboundRemoveScratch dragunIntroStreamsDropped dragunIntroApplyOk dragunIntroApplyActorMissing dragunIntroApplyWrongActor dragunIntroApplyResourceMissing dragunIntroApplyRoomMiss dragunIntroApplySameSeq dragunIntroApplyThrew dragunIntroScreenAmbient dragunIntroScreenFade dragunIntroApplyLogAt dragunIntroLoggedFaultKinds dragunIntroLoggedFaults'
-)
-$publicCounters = 'steamCallbacks steamCreateResults steamEnterResults steamInvites steamSessionRequests steamSessionFailures steamStaleResults steamMetadataPublished steamMetadataFailed steamLeaves steamPacketsAccepted steamPacketsRefusedOversize steamHostSessions steamClientBridgesPending steamUnexpectedPeers'
+'@
+[SteamCounterAbi]::Require($index.Compilation,$owner,$counters)
 $projection = @()
-$checks = @()
-$owners = @{}
-for ($i=0; $i -lt $units.Count; $i++) {
-    $unit = $units[$i]
-    $path = Join-Path $root "src/Networking/EtgMultiplayer$unit.cs"
-    $plugin = Parse ([IO.File]::ReadAllText($path))
-    $type = $unit+'State'
-    $key = $type.Substring(0,1).ToLowerInvariant()+$type.Substring(1)
-    $state = @($plugin.Members | Where-Object { $_.Identifier.Text -ceq $type })
-    if ($state.Count -ne 1 -or $state[0].Modifiers.ToString() -cne 'private sealed') { throw "$unit holder" }
-    $state = $state[0]
-    $fields = @(Flds $plugin)
-    $ref = @($fields | Where-Object { $_.Declaration.Type.ToString() -ceq $type })
-    if ($ref.Count -ne 1 -or $ref[0].ToString() -cne "private readonly $type $key = new $type();") { throw "$unit instance" }
-    $outer = @($fields.Declaration.Variables.Identifier.Text)
-    if ($outer.Count -ne @(51,18,2)[$i]) { throw "$unit direct count $($outer.Count)" }
-    $inside = @(Flds $state)
-    $names = @($inside.Declaration.Variables.Identifier.Text)
-    if (($names -join ' ') -cne $expected[$i] -or $inside.Count -ne $state.Members.Count) { throw "$unit fields/order" }
-    if ($i -eq 0) {
-        $pub = @($fields | Where-Object { $_.Modifiers.ToString() -ceq 'public' -and $_.Declaration.Type.ToString() -ceq 'long' })
-        if (($pub.Declaration.Variables.Identifier.Text -join ' ') -cne $publicCounters) { throw 'Steam public counter ABI' }
-    }
-    $projection += $state.ToString(),$ref[0].ToString()
-    $checks += "if (ReferenceEquals(a.$key,b.$key)) throw new Exception(""$unit"");"
-    foreach ($name in $names) {
-        if ($name -cin $outer) { throw "duplicate $name" }
-        $owners[$name] = $path
-    }
-    foreach ($v in $inside.Declaration.Variables) {
-        if ($v.Initializer) {
-            $n = $v.Identifier.Text
-            $value = $v.Initializer.Value.ToString()
-            if ($value.StartsWith('new ')) {
-                $checks += "if (a.$key.$n == null || ReferenceEquals(a.$key.$n,b.$key.$n)) throw new Exception(""$n"");"
-            }
-        }
-    }
-    foreach ($node in $plugin.DescendantNodes()) {
-        if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] -and $node.Identifier.Text -cin $names) {
-            if ($node.Parent.Expression.ToString() -cnotmatch "(^|\.)$key$") { throw "unscoped $node" }
-        }
-    }
-    Write-Output "$unit direct=$($outer.Count) moved=$($names.Count)"
+$abiDeclarations = @(foreach ($n in $counters) {
+    (Get-TestMember -Index $index -TypeName $owner -Kind Field -Name $n).Source
+}) | Select-Object -Unique
+$projection += $abiDeclarations
+# Mutate actual selected declarations in memory; keep every other ABI name unchanged.
+$renamed = ($abiDeclarations -join [Environment]::NewLine) -creplace '\bsteamUnexpectedPeers\b','unrelatedCounter'
+$original = $abiDeclarations -join [Environment]::NewLine
+$bad = [ordered]@{
+    'omitted' = $renamed
+    'getter-only' = $renamed + ' public long steamUnexpectedPeers { get { return unrelatedCounter; } }'
+    'duplicate' = $original + ' public long steamUnexpectedPeers;'
+    'read-only' = $renamed + ' public readonly long steamUnexpectedPeers;'
+    'static' = $renamed + ' public static long steamUnexpectedPeers;'
+    'wrong-width' = $renamed + ' public int steamUnexpectedPeers;'
 }
-$pattern = [regex]::new('\b(?:'+($owners.Keys -join '|')+')\b')
-foreach ($dir in 'src','etg-test-lab','tools') {
-    foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $root $dir) -Recurse -File)) {
-        if ($file.FullName -eq $PSCommandPath -or $file.Extension -notin '.cs','.ps1','.py','.psm1','.cpp','.json','.txt') { continue }
-        foreach ($m in $pattern.Matches([IO.File]::ReadAllText($file.FullName))) {
-            if ($owners[$m.Value] -ne $file.FullName) { throw "Foreign reference: $m in $file" }
+foreach ($case in $bad.GetEnumerator()) {
+    $text = 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { '+$case.Value+' } }'
+    $mutation = New-TestInputIndex -VirtualSource @(@{Path='abi-negative.cs';Text=$text})
+    try { [SteamCounterAbi]::Require($mutation.Compilation,$owner,$counters); throw "Missed ABI control: $($case.Key)" }
+    catch { if ($_.Exception.GetBaseException().Message -cne 'Not a public writable instance Int64 field: steamUnexpectedPeers') { throw } }
+}
+$checks = @()
+foreach ($key in 'steamBridgeState','authoredAudioTransportState','dragunIntroTransportState') {
+    $field = Get-TestMember -Index $index -TypeName $owner -Kind Field -Name $key
+    $holder = Get-TestMember -Index $index -TypeName $owner -Kind NestedType -Name $field.Node.Declaration.Type.ToString()
+    $projection += $holder.Source,$field.Source
+    $checks += "if (ReferenceEquals(a.$key,b.$key)) throw new Exception(""$key shared"");"
+    foreach ($m in $holder.Node.Members) {
+        foreach ($v in $m.Declaration.Variables) {
+            if ($v.Initializer -and $v.Initializer.Value.Kind() -eq 'ObjectCreationExpression') {
+                $name = $v.Identifier.ValueText
+                $checks += "if (a.$key.$name == null || ReferenceEquals(a.$key.$name,b.$key.$name)) throw new Exception(""$name shared"");"
+            }
         }
     }
 }
@@ -77,24 +68,47 @@ $code = @"
 #pragma warning disable 0649
 using System;
 using System.Collections.Generic;
-public sealed class J1Projection {
+using System.Reflection;
+namespace EtgMultiplayer {
+internal sealed class AuthoredAudioTransport {}
+public partial class EtgMultiplayerPlugin {
     private const int AuthoredAudioPeerLimit = 3;
-    class SteamRosterMember {}
-    class Callback<T> {}
-    class GameLobbyJoinRequested_t {}
-    class LobbyChatUpdate_t {}
-    class P2PSessionRequest_t {}
-    class P2PSessionConnectFail_t {}
-    class SteamRelayWarmup {}
-    class SteamP2PTransport {}
-    struct PeerHandle {}
-    class AuthoredAudioPeerDelivery {}
-    struct AuthoredAudioEmitterKey {}
-    class AuthoredAudioUplinkEndpoint {}
-    struct AuthoredAudioRelayKey {}
+    internal class SteamRosterMember {}
+    internal class Callback<T> {}
+    internal class GameLobbyJoinRequested_t {}
+    internal class LobbyChatUpdate_t {}
+    internal class P2PSessionRequest_t {}
+    internal class P2PSessionConnectFail_t {}
+    internal class SteamMembershipRecovery<T> {}
+    internal class SteamMembershipRecoveryPortAdapter {}
+    internal class SteamLobbyCalls<T> { internal class Slot {} }
+    internal class LobbyEnter_t {}
+    internal class SteamRelayWarmup {}
+    internal class SteamP2PTransport {}
+    internal struct PeerHandle {}
+    internal class AuthoredAudioPeerDelivery {}
+    internal struct AuthoredAudioEmitterKey {}
+    internal class AuthoredAudioUplinkEndpoint {}
+    internal struct AuthoredAudioRelayKey {}
     $($projection -join [Environment]::NewLine)
-    public static void Check() {
-        J1Projection a = new J1Projection(), b = new J1Projection();
+    public static void Check(string[] names) {
+        var a = new EtgMultiplayerPlugin(); var b = new EtgMultiplayerPlugin();
+        var flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.Instance;
+        const long marker = 4294967297L;
+        for (int i=0; i<names.Length; i++) {
+            var f = typeof(EtgMultiplayerPlugin).GetField(names[i],flags);
+            if (f == null || f.DeclaringType != typeof(EtgMultiplayerPlugin) || f.IsInitOnly || f.IsLiteral ||
+                f.FieldType != typeof(long) || (long)f.GetValue(a) != 0 || (long)f.GetValue(b) != 0)
+                throw new Exception("Field ABI/default: "+names[i]);
+            f.SetValue(a,marker+i);
+        }
+        for (int i=0; i<names.Length; i++) {
+            var f = typeof(EtgMultiplayerPlugin).GetField(names[i],flags);
+            if ((long)f.GetValue(b) != 0) throw new Exception("Shared storage: "+names[i]);
+            f.SetValue(b,-marker-i);
+            if ((long)f.GetValue(a) != marker+i || (long)f.GetValue(b) != -marker-i)
+                throw new Exception("Instance isolation: "+names[i]);
+        }
         $($checks -join [Environment]::NewLine)
         if (a.steamBridgeState.steamClientEnterAt != -1f || a.steamBridgeState.steamLastFlowAt != -1d ||
             a.steamBridgeState.steamProbeStage != "idle" || a.steamBridgeState.steamColdStartLobby != "" ||
@@ -108,9 +122,8 @@ public sealed class J1Projection {
             b.authoredAudioTransportState.authoredAudioUplinkLifecycle.Count != 0 ||
             b.dragunIntroTransportState.dragunIntroUnboundRemoveScratch.Count != 0) throw new Exception("shared");
     }
-}
+}}
 "@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5'
-[J1Projection]::Check()
-Write-Output 'PASS J1: 137 -> 72, net -65; V8-C5 72 -> 71; holder order, exclusive ownership, public counters and instance isolation'
-
+[EtgMultiplayer.EtgMultiplayerPlugin]::Check($counters)
+Write-Output "PASS J1: $($counters.Length) named writable Int64 fields; defaults and per-instance isolation; $($bad.Count) ABI negatives"

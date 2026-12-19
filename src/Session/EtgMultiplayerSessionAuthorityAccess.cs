@@ -173,7 +173,7 @@ namespace EtgMultiplayer
             internal System.Collections.Generic.Dictionary<System.Guid, Peer> participants { get { return owner.participants; } }
             internal System.Collections.Generic.Dictionary<int, Peer> remotePlayers { get { return owner.remotePlayers; } }
             internal EtgMultiplayer.RosterAnnouncementLedgerCore rosterAnnouncements { get { return owner.rosterAnnouncements; } }
-            internal EtgMultiplayer.SteamRoomDispositionCore steamRoomDisposition { get { return owner.steamRoomDisposition; } }
+            internal void NoteUnexpectedSteamPeer() { owner.NoteUnexpectedSteamPeer(); }
             internal EtgMultiplayer.CompositeHostTransport hybridHostTransport { get { return owner.hybridHostTransport; } }
             internal EtgMultiplayer.ITransport activeTransport { get { return owner.activeTransport; } }
             internal PlayerShotProductionTarget[] playerShotAcceptedRecipients { get { return owner.playerShotAcceptedRecipients; } }

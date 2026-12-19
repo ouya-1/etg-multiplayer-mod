@@ -82,7 +82,9 @@ public sealed class W15CompletionAudit {
         Require(indexes.Length == 3 && indexes[2] - indexes[0] == 2, "expected three consecutive top-level reset statements");
         string resetBody = string.Join("\n", indexes.Select(i => reset[i].ToString()));
         return string.Join("\n", new string[] { core.ToString(), gate.ToString(), facade.ToString(),
-            Method(r,"ClientRecoveryHandshakeMatches").ToString(), Method(p,"CompleteClientRecoveryHandshake").ToString(),
+            Method(r,"ClientRecoveryHandshakeMatches").ToString(), Method(p,"OwnsClientRecoveryAcknowledgement").ToString(),
+            Method(p,"ClientRecoveryPublicationCurrent").WithIdentifier(SyntaxFactory.Identifier("PublicationCurrentFromProduct")).ToString(),
+            Method(p,"CompleteClientRecoveryHandshake").ToString(),
             "private void ResetProjected() { " + resetBody + " }" });
     }
 }
@@ -113,12 +115,26 @@ public sealed class EtgMultiplayerPlugin {
 __PRODUCT__
     struct PeerHandle { public int id; }
     sealed class Health { public bool PreventAllDamage; }
-    sealed class PlayerController { public void SetInputOverride(string label) {} }
+    sealed class PlayerController {
+        public int overrides; public Action onOverride;
+        public void SetInputOverride(string label) { overrides++; if (onOverride != null) onOverride(); }
+    }
+    sealed class GameManager {
+        public static GameManager Instance; public static bool HasInstance { get { return Instance != null; } }
+        public PlayerController PrimaryPlayer;
+    }
+    static EtgMultiplayerPlugin Instance;
+    static readonly Guid Wire = Guid.NewGuid(), RunId = Guid.NewGuid(), Participant = Guid.NewGuid();
     sealed class ClientRecoveryHandshake {
-        public int slot = 1; public Guid nonce = Guid.NewGuid(); public PlayerController player = new PlayerController();
+        public int slot = 1, floor = 3; public uint epoch = 7, binding = 11;
+        public Guid nonce = Guid.NewGuid(), wire = Wire, run = RunId, participant = Participant;
+        public PeerHandle connection = new PeerHandle { id = 1 }; public GameManager manager = new GameManager();
+        public PlayerController player = new PlayerController();
+        public ClientRecoveryHandshake() { manager.PrimaryPlayer = player; }
     }
     sealed class ClientRecoveryCompletion {
         public bool started, completed, failed; public PlayerController player; public Health health = new Health();
+        public ClientRecoveryHandshake handshake;
     }
     sealed class Records : Dictionary<PlayerController,ClientRecoveryCompletion> {
         public Action Notice; public new void Clear() { Notice(); base.Clear(); }
@@ -126,11 +142,13 @@ __PRODUCT__
     sealed class Sink { public Action Clear, NoteBaselineInstalled; }
     readonly Records clientRecoveryCompletions = new Records();
     readonly Sink clientJournalRestoreGuard = new Sink(), steamLobby = new Sink();
-    readonly ClientRecoveryHandshake clientRecoveryHandshake = new ClientRecoveryHandshake();
+    ClientRecoveryHandshake clientRecoveryHandshake = new ClientRecoveryHandshake();
     readonly PeerHandle manualPeer = new PeerHandle { id = 1 };
     const int RecoveryHandshakeNonceOffset = 0, RecoveryHandshakeVitalsOffset = 0, ClientRecoveryCompletionCapacity = 8;
     const string RecoveryInput = "recovery";
-    bool handshakeCurrent = true, publishCurrent = true, reenter, failApply, failCapture, failHandler;
+    bool handshakeCurrent = true, reenter, failApply, failCapture, failHandler;
+    int myFloor = 3; uint binding = 11, clientRecoveryCompletedEpoch;
+    Action onApply, onPublish, onPersist;
     int matches, nonces;
     string trace = "";
     EtgMultiplayerPlugin() {
@@ -141,23 +159,32 @@ __PRODUCT__
     void Mark(string label) { trace += label + (clientRecoveryCompletionActive ? "+" : "-") + " "; }
     bool ClientRecoveryHandshakeCurrent(ClientRecoveryHandshake h) { matches++; return h == clientRecoveryHandshake && handshakeCurrent; }
     Guid ReadParticipantId(byte[] p, int offset) { nonces++; return new Guid(p); }
-    bool OwnsClientRecoveryAcknowledgement(ClientRecoveryHandshake h) { return h == clientRecoveryHandshake; }
+    bool RecoveryIdentityMatches(bool client, int slot, Guid wire, Guid run, Guid participant, uint epoch, uint expectedBinding) {
+        return client && slot == 1 && wire == Wire && run == RunId && participant == Participant && epoch == 7 && binding == expectedBinding;
+    }
     static void RequireRecovery(bool b, string message) { if (!b) throw new Exception(message); }
     object ReadVitalsCoreRecord(byte[] p, int off) { return null; }
     ClientRecoveryCompletion CaptureClientRecoveryCompletion(byte[] p) {
-        Mark("capture"); if (failCapture) throw new Exception("capture"); return new ClientRecoveryCompletion { player = clientRecoveryHandshake.player };
+        Mark("capture"); if (failCapture) throw new Exception("capture"); return new ClientRecoveryCompletion { player = clientRecoveryHandshake.player, handshake = clientRecoveryHandshake };
     }
     void RequireClientRecoveryCompletion(ClientRecoveryCompletion c) { Mark("validate"); }
     void ApplyClientRecoveryCompletion(ClientRecoveryCompletion c, object vitals) {
-        Mark("apply"); if (reenter) { reenter = false; Ack(); } if (failApply) throw new Exception("apply");
+        Mark("apply"); if (onApply != null) onApply(); if (reenter) { reenter = false; Ack(); } if (failApply) throw new Exception("apply");
     }
     void ReleaseCompletedClientRecoveryProtection(ClientRecoveryCompletion c) { Mark("release"); }
-    void PublishClientRecoveryCompletion(ClientRecoveryCompletion c) { Mark("commit"); c.completed = true; clientRecoveryCompletions.Remove(c.player); }
-    bool ClientRecoveryPublicationCurrent(ClientRecoveryCompletion c) { Mark("query"); return c.completed && !c.failed && publishCurrent; }
+    void PublishClientRecoveryCompletion(ClientRecoveryCompletion c) {
+        Mark("commit"); c.completed = true; clientRecoveryCompletions.Remove(c.player);
+        clientRecoveryCompletedEpoch = c.handshake.epoch; clientRecoveryHandshake = null;
+        if (onPublish != null) onPublish();
+    }
+    bool ClientRecoveryPublicationCurrent(ClientRecoveryCompletion c) { Mark("query"); return PublicationCurrentFromProduct(c); }
     void SetRecoveryError(string msg) { Mark("error"); if (failHandler) throw new InvalidOperationException("handler"); }
-    void PersistClientRecovery() { Mark("persist"); }
-    void LogBoth(string msg) { Mark("log"); }
-    void Ack() { CompleteClientRecoveryHandshake(clientRecoveryHandshake.nonce.ToByteArray(), manualPeer); }
+    void PersistClientRecovery() { Mark("persist"); if (onPersist != null) onPersist(); }
+    void LogBoth(string msg) { Mark(msg.StartsWith("Discarded retired") ? "retired" : "log"); }
+    void Ack() {
+        Instance = this; GameManager.Instance = clientRecoveryHandshake.manager;
+        CompleteClientRecoveryHandshake(clientRecoveryHandshake.nonce.ToByteArray(), manualPeer);
+    }
     static int assertions;
     static void Check(bool yes, string msg) { assertions++; if (!yes) throw new Exception(msg); }
     void Trace(string expected) { Check(trace == expected, "expected '" + expected + "'; observed '" + trace + "'"); }
@@ -188,8 +215,40 @@ __PRODUCT__
         c.trace = ""; c.failHandler = true; bool threw = false;
         try { c.Ack(); } catch (InvalidOperationException e) { threw = e.Message == "handler"; }
         Check(threw && !c.clientRecoveryCompletionActive, "finally even if failure handling throws"); c.Trace("capture+ error+ ");
-        var stale = new EtgMultiplayerPlugin(); stale.publishCurrent = false; stale.Ack();
+        var stale = new EtgMultiplayerPlugin(); stale.myFloor++; stale.Ack();
         stale.Trace("capture+ validate+ apply+ release+ commit+ query- ");
+
+        var failed = b.clientRecoveryCompletions[b.clientRecoveryHandshake.player];
+        Check(failed.player.overrides == 1 && failed.health.PreventAllDamage, "same ACK restores protection");
+        var lost = new EtgMultiplayerPlugin(); lost.failApply = true;
+        var lostPlayer = lost.clientRecoveryHandshake.player;
+        lost.onApply = delegate { lost.clientRecoveryHandshake = new ClientRecoveryHandshake(); };
+        lost.Ack(); lost.Trace("capture+ validate+ apply+ retired+ query- ");
+        Check(lostPlayer.overrides == 0 && !lost.clientRecoveryCompletions[lostPlayer].health.PreventAllDamage
+            && lost.clientRecoveryHandshake.player.overrides == 0, "retired ACK cannot restore protection");
+        var retired = new EtgMultiplayerPlugin(); retired.failApply = true;
+        var oldPlayer = retired.clientRecoveryHandshake.player;
+        oldPlayer.onOverride = delegate { retired.clientRecoveryHandshake = new ClientRecoveryHandshake(); };
+        retired.Ack(); retired.Trace("capture+ validate+ apply+ retired+ query- ");
+        Check(oldPlayer.overrides == 1 && !retired.clientRecoveryCompletions[oldPlayer].health.PreventAllDamage
+            && retired.clientRecoveryHandshake.player.overrides == 0, "ACK changed during input protection");
+
+        var p = new EtgMultiplayerPlugin();
+        p.onPublish = delegate { GameManager.Instance.PrimaryPlayer = new PlayerController(); p.Mark("replace"); };
+        p.Ack(); p.Trace("capture+ validate+ apply+ release+ commit+ replace+ query- ");
+
+        foreach (bool changeBinding in new bool[] { true, false }) {
+            var lobby = new EtgMultiplayerPlugin();
+            lobby.steamLobby.NoteBaselineInstalled += delegate {
+                if (changeBinding) { lobby.binding++; lobby.Mark("rebind"); } else { lobby.myFloor++; lobby.Mark("refloor"); }
+            };
+            lobby.Ack(); lobby.Trace("capture+ validate+ apply+ release+ commit+ query- lobby- "
+                + (changeBinding ? "rebind-" : "refloor-") + " query- ");
+        }
+
+        var disk = new EtgMultiplayerPlugin();
+        disk.onPersist = delegate { disk.clientRecoveryCompletedEpoch++; disk.Mark("retire"); };
+        disk.Ack(); disk.Trace("capture+ validate+ apply+ release+ commit+ query- lobby- query- persist- retire- query- ");
         return assertions;
     }
 }}
