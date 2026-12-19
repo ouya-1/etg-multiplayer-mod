@@ -17,7 +17,10 @@ foreach ($ns in 'Before','After') {
             $source = (git show "9511495d:$path") -join [char]10
             if ($LASTEXITCODE) { throw $path }
         } else {
-            $source = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $path)
+            $currentPath = if ($name -eq 'Jammed') {
+                Join-Path $PSScriptRoot '../../../src/Networking/EtgMultiplayerJammedRules.cs'
+            } else { Resolve-EtgmSrc $path }
+            $source = Get-Content -Raw -LiteralPath $currentPath
             if ($source.Contains('BitConverter.GetBytes(')) { throw $path }
         }
         $source = $source.Substring($source.IndexOf('namespace EtgMultiplayer'))
