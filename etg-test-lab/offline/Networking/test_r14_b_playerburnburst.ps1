@@ -93,7 +93,11 @@ $inputs = @(
     }
     FixtureSource "PlayerDownwellAfterImageVisual.cs"
     foreach ($name in 'PlayerBurnBurst','PlayerItemPoof','PlayerDownwellAfterImage') {
-        "$([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../offline/Networking')))/$($name)WireTests.cs"
+        switch ($name) {
+            PlayerBurnBurst { Join-Path $repo 'etg-test-lab/offline/Networking/restored/PlayerBurnBurstWireTests.cs' }
+            PlayerItemPoof { Join-Path $repo 'etg-test-lab/offline/Networking/fixtures/PlayerItemPoofWireTests.cs' }
+            PlayerDownwellAfterImage { Join-Path $repo 'etg-test-lab/support/PlayerDownwellAfterImageWireTests.cs' }
+        }
     }
 )
 $inputs = foreach ($path in $inputs) { Plain $path; [IO.Path]::GetFullPath($path) }

@@ -5794,6 +5794,81 @@
         "scratch"
       ],
       "review": "Checks personal challenge reveal time-scale hooks, role gating, overloads, and IL mutation controls."
+    },
+    {
+      "path": "offline/Presentation/test_r13_b_playercheese.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks cheese visual ownership, envelope replay and zero-allocation updates against the current wire and a pinned local baseline."
+    },
+    {
+      "path": "offline/Networking/test_r14_b_playerburnburst.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks burn burst, item poof and Downwell wire, relay ordering, bindings, and warm allocation behavior."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w11_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks exactly-once reflection tail consumption and ownership, with isolated entry, abort and replay controls."
+    },
+    {
+      "path": "offline/Gameplay/test_t3_p2_w13_02.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks ghost shot state/end ordering, wrap, floor and run isolation, cleanup and wire behavior."
+    },
+    {
+      "path": "offline/Session/test_t3_p2_w12_08.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks identity announcement publication and namespace reset ordering, wrap, and two-instance isolation."
+    },
+    {
+      "path": "offline/Gameplay/test_r3_contract_core.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks income and admission-ready Boolean contracts against current source and pinned local baselines with self-cleaned temp output (C12 positive regression only)."
+    },
+    {
+      "path": "offline/Diagnostics/test_steam_sockets_runner.ps1",
+      "capabilities": [
+        "offline",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Exercises the steam sockets runner control harness across five fixture exit outcomes with self-cleaned temp output (not product/SDK acceptance)."
+    },
+    {
+      "path": "offline/Networking/test_v05_contracts.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks SteamSocketsTransport ownership, close and teardown contracts using a synthetic DTO bridge with self-cleaned temp output (nativeSdkVerified=false)."
     }
   ]
 }

@@ -14,6 +14,29 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Assert-PlainScratch([string]$path) {
+    for ($a=$path; $a; $a=Split-Path -Parent $a) {
+        if ((Test-Path -LiteralPath $a) -and ((Get-Item -LiteralPath $a -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Linked scratch path: $a"
+        }
+    }
+}
+
+function Remove-OwnedScratch([string]$path,[string]$owner,[string[]]$names) {
+    Assert-PlainScratch $path
+    if ((Get-Acl -LiteralPath $path).Owner -ne $owner) { throw 'Scratch owner changed.' }
+    $files=@(Get-ChildItem -LiteralPath $path -Force)
+    foreach ($f in $files) {
+        if ($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $f.Name -notin $names -or (Get-Acl -LiteralPath $f.FullName).Owner -ne $owner) {
+            throw "Unexpected scratch entry: $($f.FullName)"
+        }
+    }
+    foreach ($f in $files) { [IO.File]::Delete($f.FullName) }
+    [IO.Directory]::Delete($path,$false)
+}
+
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 function Resolve-EtgmSrc([string]$fileName) {
     $hits = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter $fileName)
@@ -21,20 +44,30 @@ function Resolve-EtgmSrc([string]$fileName) {
     $hits[0].FullName
 }
 
-if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
+$defaultOutput = [string]::IsNullOrWhiteSpace($OutputDirectory)
+if ($defaultOutput) {
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
     $suffix = [guid]::NewGuid().ToString('N').Substring(0, 8)
-    $OutputDirectory = Join-Path $env:TEMP ("next-round/v05-contracts-{0}-{1}" -f $stamp, $suffix)
+    $OutputDirectory = Join-Path ([IO.Path]::GetTempPath()) ("v05-contracts-{0}-{1}" -f $stamp, $suffix)
 }
+if (-not [IO.Path]::IsPathFullyQualified($OutputDirectory)) { throw 'Absolute output required.' }
 $out = [System.IO.Path]::GetFullPath($OutputDirectory)
-$allowed = [System.IO.Path]::GetFullPath((Join-Path $env:TEMP 'next-round'))
-if (-not $out.StartsWith($allowed, [System.StringComparison]::OrdinalIgnoreCase)) {
-    throw "Output outside TEMP/next-round: $out"
+$allowed = if ($defaultOutput) { [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) }
+            else { [IO.Path]::GetFullPath((Join-Path $env:TEMP 'next-round')) }
+if ([IO.Path]::GetDirectoryName($out) -ine $allowed) {
+    throw "Output must be a new direct child of the selected TEMP boundary: $out"
+}
+for ($ancestor = $out; $ancestor; $ancestor = Split-Path -Parent $ancestor) {
+    if ((Test-Path -LiteralPath $ancestor) -and ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Linked output ancestor: $ancestor"
+    }
 }
 if (Test-Path -LiteralPath $out) {
     throw "Existing evidence is preserved: $out"
 }
-New-Item -ItemType Directory -Path $out -Force | Out-Null
+$null = New-Item -ItemType Directory -Path $out
+$owner = (Get-Acl -LiteralPath $out).Owner
+try {
 
 $sources = New-Object System.Collections.Generic.List[string]
 foreach ($relative in @(
@@ -85,16 +118,12 @@ $failed = -1
 if ($summary -match 'failures=(\d+)') { $failed = [int]$Matches[1] }
 if ($null -eq $summary) { throw 'V05 run produced no summary line' }
 
-$rows = foreach ($file in ($sources | Select-Object -Unique)) {
-    $item = Get-Item -LiteralPath $file
-    $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
-    [pscustomobject]@{ path = $item.FullName.Substring($root.Length + 1); sha256 = $hash.ToLower() }
-}
-$rows | Export-Csv -LiteralPath (Join-Path $out 'inputs.csv') -NoTypeInformation -Encoding UTF8
-
-Write-Host ("V05 mode={0}" -f ($(if ($Smoke) { 'smoke' } else { 'full' })))
+Write-Host ("V05 mode={0} nativeSdkVerified=false" -f ($(if ($Smoke) { 'smoke' } else { 'full' })))
 Write-Host ("V05_CONTRACTS_OUTPUT {0}" -f $out)
 
 if ($runExit -ne 0 -or $failed -ne 0) {
     throw "V05 contract tests failed (failures=$failed exit=$runExit)"
+}
+} finally {
+    Remove-OwnedScratch $out $owner @('V05ContractTests.exe','compile.log','run.log')
 }
