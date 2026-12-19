@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "testId": "boss-presentation-beholster-room",
+  "issue": 82,
+  "bossType": "Beholster",
+  "bossGuid": "4b992de5b4274168a8878ef9bf7ea36b",
+  "targetFloor": 2,
+  "seed": 0,
+  "saveMode": "fresh",
+  "pinBossRoom": true,
+  "expectedRoom": {
+    "namePattern": "BeholsterRoom",
+    "allowed": [
+      "BeholsterRoom01"
+    ],
+    "guid": null
+  },
+  "expectedBossGuidSeen": "4b992de5b4274168a8878ef9bf7ea36b",
+  "expectedBossPlacedCount": 1,
+  "observationSeconds": 240,
+  "mode": "native-elevator-direct-boss-room",
+  "fixtureHealthMaximum": 100,
+  "damageEnabled": true,
+  "collisionEnabled": true,
+  "driverFiles": [
+    "etg-test-lab/fixtures/boss-presentation-beholster-room/RealPlayBossPresentationBeholster.cs"
+  ],
+  "route": {
+    "schema": 1,
+    "id": "boss-presentation-beholster-room",
+    "kind": "elevator-direct",
+    "steps": [
+      {
+        "index": 0,
+        "kind": "elevator",
+        "expect": {
+          "floor": 2
+        },
+        "allowRoomClears": false
+      },
+      {
+        "index": 1,
+        "kind": "boss-door",
+        "expect": {
+          "floor": 2,
+          "bossGuid": "4b992de5b4274168a8878ef9bf7ea36b"
+        },
+        "allowRoomClears": false
+      }
+    ],
+    "bossDoorStep": 1,
+    "gatherRequired": true,
+    "budgetSeconds": 900,
+    "saveAdvance": false,
+    "multiActor": false
+  },
+  "postKillHoldSeconds": 30,
+  "pinReason": "seed=3 fresh baseline drifted to MeduziRoom01/placedBoss=0 on current main (native82b). Pin by real bossGuid exactly like #85/#88; seedBaseline is unset, not a claimed match."
+}

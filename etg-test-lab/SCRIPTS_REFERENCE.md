@@ -1,6 +1,15 @@
 # ETG 联机测试脚本速查手册
 
-从仓库根目录进入 `etg-test-lab` 后执行下列示例。`sweep/` 下 12 对脚本按场景排列；`../tests/test_shared_keys.ps1` 是单独的离线回归。
+`etg-test-lab/` 是唯一正式测试根目录，`etg-test-lab/run_offline.ps1 -Suite Core|Affected|Full` 是唯一正式离线入口。下列简写以实验室为当前目录；例如 `pwsh -NoProfile -File ./run_offline.ps1 -Suite Core`。E2E 与 sweep 是另行授权的实机流程，不属于离线套件。
+
+| 离线位置（相对实验室） | 内容 |
+|---|---|
+| `contracts/` | Core：构建、Harmony、协议等公共契约 |
+| `offline/` | Affected / Full：Networking、Session、World、Gameplay、Presentation、Diagnostics 六域的行为用例 |
+| `etg-test-lab/fixtures/`、`etg-test-lab/support/`（仓库相对） | 固定样本、模板及共享辅助代码，不独立作为测试运行 |
+| `etg-test-lab/probes/`（仓库相对） | 探针，例如 `RuntimeDiffProbe.cs`；禁止离线套件启动实机探针 |
+
+根 `tests/` 已移除。新增长期行为测试放入上述目录，不按重构工单增设 `.ps1`。
 
 | 目标 | 入口脚本 | 离线分析 / 复核 |
 |---|---|---|
@@ -20,7 +29,7 @@
 | 重构实机验证（四例） | `sweep/run_refactor_live_verify.ps1` | `sweep/analyze_refactor_live_verify.py` |
 | 四类联机缺陷实机回归（12 例） | `sweep/run_regression_4bugs.ps1` | `sweep/analyze_regression_4bugs.py` / `test_regression_4bugs.py` |
 | 五类联机缺陷实机回归（22 例，含外星引擎双向残留与 G1–G5 门禁） | `sweep/run_regression_5bugs.ps1` | `sweep/analyze_regression_5bugs.py` / `test_regression_5bugs.py` |
-| 共享钥匙 C# 5 离线回归 | `../tests/test_shared_keys.ps1` | 无参数，不启动游戏 |
+| 共享钥匙 C# 5 离线回归 | `run_offline.ps1 -Suite Affected -Domain Gameplay` | Gameplay 域，不启动游戏；见 §5.9 |
 | 运行时实体目录导出 | `catalog/export_catalog.ps1` | `catalog/summarize_catalog.py` |
 | 静态 IL 审计 | `etg-audit/run_audit.ps1` | `etg-audit/test_audit_baseline.ps1` |
 | 显式工具链静态审计 | `etg-audit/build_and_run_audit.ps1` | 不启动游戏 |
@@ -298,15 +307,15 @@ pwsh -NoProfile -File .\sweep\run_companion_sweep.ps1 -Cases 'portable_turret,pa
 python -I -S -B .\sweep\analyze_companion_sweep.py --run-dir $cs --cases 'portable_turret,payday'
 ```
 
-### 5.9 共享钥匙离线回归（`tests/test_shared_keys.ps1`）
+### 5.9 共享钥匙离线回归（Gameplay）
 
-**无参数，不启动游戏。** 依赖 Windows `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`（`/langversion:5`）。在 `tests/` 下创建独占临时目录，编译并运行 `SharedKeysTests.Main()` 和三例地面钥匙回归（`#67×1`、`#147×1`、`#147×2`），结束时清理临时源码和程序。
+**离线运行，不启动游戏。** 依赖 Windows `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`（`/langversion:5`）。使用独占临时目录，编译并运行 `SharedKeysTests.Main()` 和三例地面钥匙回归（`#67×1`、`#147×1`、`#147×2`），结束时清理临时源码和程序。
 
 从 `EtgMultiplayerSharedKeys.cs` 提取实际方法，配合账本和桩对象验证实例/预制体查找、相同 netId 只入账和广播一次、快照余额与版本、排除鼠钥匙。全部成功显示 `PASS shared ground keys: 3 cases`；编译或测试失败抛错。不能代替 `pickup_sweep`、`chest_key_sweep` 或 `shop_sweep` 的双端证据。
 
 ```powershell
-# 当前在 etg-test-lab/；从仓库根目录执行则去掉开头的 ..\
-pwsh -NoProfile -File ..\tests\test_shared_keys.ps1
+# 当前在 etg-test-lab/；用例迁入并注册后，由 Gameplay 域覆盖。
+pwsh -NoProfile -File ./run_offline.ps1 -Suite Affected -Domain Gameplay
 ```
 
 ### 5.10 重构实机验证（`refactor_live_verify`）

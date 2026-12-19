@@ -82,11 +82,11 @@ $outputName = switch ($Target) {
 }
 $privateOut = Join-Path $fixture $outputName
 $roots = [ordered]@{
-    src = $(if ($Target -ne 'Product') { Join-Path $project 'tests' } elseif ($SourceDirectory) { [IO.Path]::GetFullPath($SourceDirectory) } else { Join-Path $project 'src' })
+    src = $(if ($Target -ne 'Product') { Join-Path $project 'etg-test-lab\probes' } elseif ($SourceDirectory) { [IO.Path]::GetFullPath($SourceDirectory) } else { Join-Path $project 'src' })
     assets = Join-Path $project 'docs\lobby-v1\assets'
     managed = Join-Path (Split-Path -Parent $project) 'EtG_Data\Managed'
     bepinex = Join-Path (Split-Path -Parent $project) 'BepInEx\core'
-    entry = Join-Path $project $(if ($Target -ne 'Product') { 'tests\run_real_play_probe.ps1' } else { 'build_and_run.ps1' })
+    entry = Join-Path $project $(if ($Target -ne 'Product') { 'etg-test-lab\probes\run_real_play_probe.ps1' } else { 'build_and_run.ps1' })
 }
 
 $state = @{ ok = $false; failure = $null; stage = 'init'; cleanup = 'NOT_ATTEMPTED' }
@@ -274,7 +274,7 @@ $windowSourcePath = Join-Path $compileDir 'ProbeWindowNative.cs'
 $windowSourceWritten = $false
 if ($Target -eq 'NetworkProxy') {
     $roots.entry = Join-Path $project 'tools\R1UdpFaultProxy.cs'
-    $probeSourceNames = @('tests\R1FaultEngine.cs', 'tools\R1UdpFaultProxy.cs')
+    $probeSourceNames = @('etg-test-lab\probes\R1FaultEngine.cs', 'tools\R1UdpFaultProxy.cs')
     $rules = [ordered]@{
         csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
         flags = @('-nologo', '-nostdlib+', '-codepage:65001', '-langversion:5', '-target:library')
@@ -282,9 +282,9 @@ if ($Target -eq 'NetworkProxy') {
         invocation = 'Compile the existing R1 fault scheduler and UDP proxy; no socket binding or library loading'
     }
     $commandLineFlags = @('-noconfig')
-    $resolvedBy = 'Existing tests/R1FaultEngine.cs and tools/R1UdpFaultProxy.cs; private Framework library, no game references'
+    $resolvedBy = 'Existing etg-test-lab/probes/R1FaultEngine.cs and tools/R1UdpFaultProxy.cs; private Framework library, no game references'
 } elseif ($Target -eq 'DragunIntroTests') {
-    $roots.entry = Join-Path $project 'tests\test_dragun_intro_transport.ps1'
+    $roots.entry = Join-Path $project 'etg-test-lab\support\test_dragun_intro_transport.ps1'
     $tokens = $null; $parseErrors = $null
     $testAst = [System.Management.Automation.Language.Parser]::ParseFile($roots.entry, [ref]$tokens, [ref]$parseErrors)
     if ($parseErrors.Count) { throw ('DRAGUN_TEST_ENTRY_PARSE_ERROR: ' + $parseErrors[0].Message) }
@@ -311,7 +311,7 @@ if ($Target -eq 'NetworkProxy') {
         ('/I"' + $msvc + '\include"'), ('/I"' + $sdk + '\Include\' + $sdkVersion + '\ucrt"'),
         ('/I"' + $sdk + '\Include\' + $sdkVersion + '\shared"'), ('/I"' + $sdk + '\Include\' + $sdkVersion + '\um"'))
     $rules = [ordered]@{ csc = (Join-Path $msvc 'bin\Hostx64\x64\cl.exe'); flags = $nativeArguments;
-        out = '/Fe:"$out"'; referenceKeys = @(); spriteFolders = @(); invocation = 'cl /LD tests/NativeGcObserver.c /link kernel32.lib' }
+        out = '/Fe:"$out"'; referenceKeys = @(); spriteFolders = @(); invocation = 'cl /LD etg-test-lab/probes/NativeGcObserver.c /link kernel32.lib' }
     $nativeLinkArguments = @('/link', '/MACHINE:X64', ('/LIBPATH:"' + $msvc + '\lib\x64"'),
         ('/LIBPATH:"' + $sdk + '\Lib\' + $sdkVersion + '\ucrt\x64"'),
         ('/LIBPATH:"' + $sdk + '\Lib\' + $sdkVersion + '\um\x64"'), 'kernel32.lib')
@@ -383,7 +383,7 @@ if ($Target -eq 'NetworkProxy') {
     }
     $resolvedBy = 'PowerShell AST: native runner compile declaration for ' + $Target + '; Probe uses its preceding $refs assignments'
     if ($Target -eq 'WindowLayout') {
-        $roots.entry = Join-Path $project 'tests\ProbeWindowLayout.ps1'
+        $roots.entry = Join-Path $project 'etg-test-lab\probes\ProbeWindowLayout.ps1'
         $windowAst = [System.Management.Automation.Language.Parser]::ParseFile($roots.entry, [ref]$tokens, [ref]$parseErrors)
         if ($parseErrors.Count -gt 0) { throw ('WINDOW_LAYOUT_PARSE_ERROR: ' + $parseErrors[0].Message) }
         $definitions = @($windowAst.FindAll({ param($node)

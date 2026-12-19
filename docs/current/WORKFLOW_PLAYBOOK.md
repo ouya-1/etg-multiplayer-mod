@@ -47,7 +47,7 @@
 1. **PowerShell 执行纪律**：
    - 调用任何测试脚本一律使用 `pwsh -NoProfile -NonInteractive -File ...`，避免脚本缺参时在标准输入死等提示导致任务挂起。
    - 对需要 `-OutputDirectory` 的测试（如 `PastSceneOutcome` / `SendStates` / `Bursts`）在 `$env:TEMP` 建独占临时目录，跑完在 `finally` 中清理。
-2. **双开 3,120 帧实机探针（`tests/run_real_play_probe.ps1`）实用参数**：
+2. **双开 3,120 帧实机探针（`etg-test-lab/probes/run_real_play_probe.ps1`）实用参数**：
    - 在 **1920×1080 单屏** 跑双开时，设置 `$env:ETGM_PROBE_COMPACT_WINDOW = '1'`（启用 `800×450` 并排窗口，避免默认双 `960×540` 超宽被布局预检拒绝）。
    - 双实例冷启动着色器/首层加载同时吃 CPU 时可能超过默认 30 秒心跳门槛，可按需设置 `$env:ETGM_PROBE_STARTUP_SECONDS = '60'`，并在执行完毕后清理这两个环境变量。
    - 使用 `-PrecompiledProbeDirectory` 时从干净副本复制到 `$env:TEMP` 下独占目录，确保包含 `DesktopCapture`、`EarlyIsolation`、`FailureDump`、`Probe`、`WindowLayout`，`finally` 中删掉临时拷贝。

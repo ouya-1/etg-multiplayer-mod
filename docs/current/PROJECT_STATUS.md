@@ -2,7 +2,7 @@
 
 ## 当前阶段：测试迁移（2026-12-19）
 
-`34fe8d50f` 已合 #3109 EscapeWorld，W23–25 其余 35 票不合。#3158 `refactor/unify-test-lab` 已同步至 `6cc355737`，未合入；#3159 诊断漏报单列。[断点与验证边界](architecture-v2-handoff.md)。仅离线，产品冻结。
+`34fe8d50f` 已合 #3109，W23–25 其余 35 票不合。#3158 `refactor/unify-test-lab` 未合入；`ecabb1c99` Full 689 过、13 败、56 阻塞，Core 11 过。#3159–3164 另列。[断点与验证边界](architecture-v2-handoff.md)。仅离线，产品冻结。
 
 ## 发行与现场记录
 

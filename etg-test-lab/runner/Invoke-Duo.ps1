@@ -111,7 +111,7 @@ try {
     $driver = Join-Path $out 'DriverPlugin.dll'
     $patcher = Join-Path $out 'ProbeSaveIsolationPatcher.dll'
     Compile $driver (Join-Path $runner 'DriverPlugin.cs') $refs
-    Compile $patcher (Join-Path $repo 'tests\ProbeSaveIsolationPatcher.cs') @($cecil)
+    Compile $patcher (Join-Path $repo 'etg-test-lab\probes\ProbeSaveIsolationPatcher.cs') @($cecil)
     if (!$Launch) { $result.status='compile_only'; return }
     if (!$IsolatedTestAccount) { throw '实际运行仅限隔离测试账户；需要明确指定 -IsolatedTestAccount。' }
     Assert-NoIngress

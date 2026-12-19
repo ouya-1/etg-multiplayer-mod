@@ -23,7 +23,7 @@ function Write-NewText([string]$Path, [string]$Text) {
 }
 try {
     $lines = & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive `
-        -ExecutionPolicy Bypass -File (Join-Path $project 'tests\run_r1_dungeon.ps1') `
+        -ExecutionPolicy Bypass -File (Join-Path $project 'etg-test-lab\probes\run_r1_dungeon.ps1') `
         -CompileOnly -CaseSet references -OutputDirectory $compileRun 2>&1
     $code = $LASTEXITCODE
     Write-NewText (Join-Path $output 'preflight.log') ($lines -join "`n")
@@ -33,9 +33,9 @@ try {
     foreach ($item in $manifest) {
         if ((Get-FileHash -LiteralPath $item.Path).Hash -ne $item.SHA256) { throw "Input changed: $($item.Item)" }
     }
-    $sourceList = Join-Path $project 'tests\r1-fixture-sources.txt'
+    $sourceList = Join-Path $project 'etg-test-lab\probes\r1-fixture-sources.txt'
     $sources = @(Get-Content -LiteralPath $sourceList | Where-Object { $_ -and -not $_.StartsWith('#') } |
-        ForEach-Object { Join-Path $compileRun "inputs\tests\$_" })
+        ForEach-Object { Join-Path $compileRun "inputs\etg-test-lab\probes\$_" })
     $templatePath = Join-Path $compileRun 'inputs\templates\R1Case.cs.template'
     $template = (Get-Content -LiteralPath $templatePath -Raw).Replace('__CASE_ID__','T01-90').Replace('__METHOD__','R1TemplateProof')
     $generated = Join-Path $output 'TemplateProof.cs'

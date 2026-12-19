@@ -35,8 +35,8 @@ def validate(out, project):
 
     try:
         report["commands"].append(run_logged(out, project, "unit-tests",
-            [sys.executable, "-m", "unittest", "discover", "-s", "tests/sync_audit", "-p", "test_*.py", "-v"]))
-        fixture = project / "tests/sync_audit/fixtures"
+            [sys.executable, "-m", "unittest", "discover", "-s", "etg-test-lab/support/sync_audit", "-p", "test_*.py", "-v"]))
+        fixture = project / "etg-test-lab/support/sync_audit/fixtures"
         report["commands"].append(run_logged(out, project, "fixture-build",
             ["dotnet", "build", str(fixture / "Fixture.csproj"), "--nologo"]))
         work = out / ("tool-tests-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))

@@ -10,7 +10,7 @@ param(
 
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $bridgeRoot = Split-Path -Parent $PSScriptRoot
-. (Join-Path $project 'tests/steam-evidence/OfflineFixture.ps1')
+. (Join-Path $project 'etg-test-lab/support/steam-evidence/OfflineFixture.ps1')
 if (-not $BridgeSource) { $BridgeSource = Join-Path $bridgeRoot 'src/etgm_steamnet_bridge.cpp' }
 $BridgeSource = (Resolve-Path -LiteralPath $BridgeSource).Path
 if (-not $SdkDirectory) { $SdkDirectory = Join-Path $bridgeRoot 'include/steam' }

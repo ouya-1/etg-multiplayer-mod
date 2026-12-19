@@ -1,0 +1,192 @@
+#requires -Version 7.0
+# Actual 409 sources against the working tree. In-memory C# 5, no transport or game.
+$ErrorActionPreference = 'Stop'
+$repo = (Join-Path $PSScriptRoot '../../..')
+$prior = 'f8c5ec0ae7de'
+$env:GIT_NO_LAZY_FETCH = '1'
+$src = Join-Path $repo 'src'
+$sourceFiles = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter '*.cs')
+function Resolve-Source([string]$leaf) {
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $src, found $($found.Count)" }
+    $found[0].FullName
+}
+# Keep 409 git paths intact; only the working tree follows the leaf name.
+function Source($path) {
+    if ($generation -eq 410) { return [IO.File]::ReadAllText((Resolve-Source ([IO.Path]::GetFileName($path)))) }
+    $lines = git --no-optional-locks -C $repo show --no-ext-diff --no-textconv "$($prior):$path"
+    if ($LASTEXITCODE) { throw "Missing baseline: $prior $path" }
+    $lines -join [Environment]::NewLine
+}
+function One($text,$regex) {
+    $hits = [regex]::Matches($text, '(?ms)' + $regex)
+    if ($hits.Count -ne 1) { throw "Expected one match for $regex, got $($hits.Count)" }
+    $hits[0].Value
+}
+function Method($text,$name) {
+    One $text ('^        private (?:static )?[\w\[\]]+ ' + $name + '\(.*?^        \}')
+}
+function Constants($text,$names) {
+    foreach ($name in $names.Split(' ')) {
+        One $text ('^        (?:public|private|internal) const \w+ ' + $name + ' = [^;]+;')
+    }
+}
+
+$code = "using System; using System.Collections.Generic; using System.Runtime.InteropServices;" + [Environment]::NewLine
+foreach ($generation in 409,410) {
+    $protocol = Source 'src/Networking/EtgMultiplayerProtocol.cs'
+    $id = Source 'src/Session/EtgMultiplayerIdentity.cs'
+    $session = Source 'src/Session/EtgMultiplayerSession.cs'
+    $identityAccess = if ($generation -eq 410) { Source 'src/Session/EtgMultiplayerSessionAuthorityAccess.cs' } else { $id }
+    $runtime = Source 'src/Runtime/EtgMultiplayerMod.cs'
+    $manifest = Source 'src/Gameplay/Combat/EtgMultiplayerProjectileDescriptor.cs'
+    $dispatch = Source 'src/Networking/EtgMultiplayerPacketSession.cs'
+    if (!$dispatch.Contains('TeamEntryWire.Valid(PacketInput.Exact(data, offset, length), ProtocolRevision)')) {
+        throw 'SlotAssign gate not wired'
+    }
+    $code += @(
+        "namespace M$generation {"
+        foreach ($path in 'Networking/EtgMultiplayerTeamEntryWire','Networking/EtgMultiplayerProjectileWire',
+            'Gameplay/ItemsAndOther/EtgMultiplayerCompatCatalogHello') {
+            One (Source "src/$path.cs") '^    (?:public|internal) static class \w+.*?^    \}'
+        }
+        'static class WireProtocol {'
+        Constants $protocol 'Revision CompatibilityRevision'
+        '} static class ContentManifest {'
+        Constants $manifest 'HelloFingerprintOffset HelloAttemptOffset HelloCompatibilityOffset HelloSize'
+        '}'
+        if ($generation -eq 410) {
+            $owner = One (Source 'src/Session/EtgMultiplayerWireSessionAdmissionIdentityCore.cs') '^    internal static class WireSessionAdmissionIdentityCore\b.*?^    \}'
+            # Keep the original counter/mutator checks, but compile the whole production owner.
+            $null = One $owner '^            private long contentManifestRejections;'
+            $null = One $owner '^            private long protocolMismatchRejects;'
+            foreach ($reject in 'RejectProtocolMismatch','RejectContentManifest') { $null = One $owner ("^            internal void $reject" + '\(\) \{[^}]+\}') }
+            $owner
+        }
+        'public class Gate {'
+        if ($generation -eq 410) {
+            One $identityAccess '^        private readonly WireSessionAdmissionIdentityCore\.State wireAdmission = new WireSessionAdmissionIdentityCore\.State\(\);'
+        }
+        Constants $id 'MsgHello HelloRequesterBoundBlankAck ProtocolRevision'
+        Constants $runtime 'Magic PacketSize MsgSlotAssign'
+        Constants $session 'MsgReject RejectReasonProtocol RejectReasonContentManifest HelloBoundVisualPages BoundSessionLayoutMask'
+        One $id '^        \[StructLayout\(LayoutKind.Explicit\)\].*?(?:private|internal) struct IdentityWireBits.*?^        \}'
+        Method $runtime BuildPacket
+        Method $runtime WritePacketHeader
+        Method $session StampSessionOffer
+        Method $session HandleSessionHello
+        Method $session TryAdmitSlotAssignment
+        # Keep the packet construction and all release checks through the identity gate.
+        if ($generation -eq 410) {
+            function Adapt-IdentityPort([string]$text) {
+                # The offline Gate itself supplies the live port's boundary values.
+                $text.Replace('EtgMultiplayerPlugin.ParticipantIdentityPort port, ', '').
+                    Replace('EtgMultiplayerPlugin.Peer', 'Peer').Replace('port.', '').
+                    Replace('(port)', '()').Replace('(port, ', '(').
+                    Replace('internal static ', 'private ')
+            }
+            Adapt-IdentityPort (One $id '^        internal static byte\[\] BuildSlotAssignment\(.*?^        \}')
+            'void SendHello() { uint content = LocalContentFingerprint();'
+            Adapt-IdentityPort (One $id 'byte\[\] packet = new byte\[ContentManifest.HelloSize.*?port.SendTo\(packet, port.manualPeer\);')
+            '}'
+            Adapt-IdentityPort (One $id '^        internal static void HandleParticipantHello\(.*?(?=            if \(port.lobbyRemovedIdentities)')
+        } else {
+            Method $id BuildSlotAssignment
+            'void SendHello() { uint content = LocalContentFingerprint();'
+            One (Method $id TickParticipantHello) 'byte\[\] packet = new byte\[ContentManifest.HelloSize.*?SendTo\(packet, manualPeer\);'
+            '}'
+            One (Method $id HandleParticipantHello) '^        private void HandleParticipantHello\(.*?(?=            if \(lobbyRemovedIdentities)'
+        }
+        'passed = true; }'
+@'
+        struct PeerHandle {}
+        struct Vector3 { public float x,y,z; public static Vector3 zero; }
+        class Peer {
+            public Guid participantId;
+            public int assignedSlot = 1;
+            public bool hostResumeRequired,recoveryRequired,checkpointDeflate,playerShotShell,stablePoof;
+        }
+        class Map { public ulong CatalogStamp=127, LayoutStamp=199; }
+        static class Foyer { public static bool DoMainMenu=true; }
+        Map pickupWireMap = new Map();
+        Guid participantId = Guid.NewGuid(), connectionProcessId = Guid.NewGuid(), admissionAttemptId = Guid.NewGuid();
+        Guid assignedAdmissionAttempt, wireSessionId;
+        HashSet<Guid> retiredAssignmentWires = new HashSet<Guid>();
+        byte mySlot;
+        uint localOriginBinding;
+        byte[] sent;
+        bool IsClient, teamEntryCommitted, contentGateReadyLogged, passed, hosting=true;
+        int protocolMismatchRejects, contentManifestDeferred, contentManifestRejections, contentManifestMatches;
+        PeerHandle manualPeer;
+        void EnsureWireSession(){wireSessionId=Guid.NewGuid();}
+        void RetireBigShotgunRequests() {}
+        void ClearPendingGoopBaselineRefusal() {}
+        uint BindPeerOrigin(Peer peer){return 35u;}
+        uint LocalContentFingerprint(){return 0x11223344u;}
+        void NoteContentDeferral(string s){}
+        void LogBoth(string s){}
+        void SendTo(byte[] packet,PeerHandle peer){sent=packet;}
+        static Guid ReadParticipantId(byte[] bytes,int at){
+            byte[] id=new byte[16]; Array.Copy(bytes,at,id,0,16); return new Guid(id);
+        }
+        public byte[] Hello(){SendHello(); StampSessionOffer(sent); return sent;}
+        public byte[] Assign(byte[] hello){
+            byte[] p=BuildSlotAssignment(new Peer {participantId=ReadParticipantId(hello,8)});
+            StampSessionOffer(p); return p;
+        }
+        public int Receive(byte[] packet){
+            sent=null; passed=false;
+            HandleSessionHello(packet,manualPeer);
+            if(passed && sent==null) return 0;
+            if(!passed && sent!=null && sent[4]==MsgReject) return sent[6];
+            return -1;
+        }
+        public bool Assigned(byte[] packet){
+            return TeamEntryWire.Valid(packet,ProtocolRevision) && TryAdmitSlotAssignment(packet);
+        }
+        public bool Pinned { get { return assignedAdmissionAttempt!=Guid.Empty; } }
+    }
+}
+'@
+    ) -join [Environment]::NewLine
+}
+$code += @'
+public static class M6Admission {
+    static int checks;
+    static void Check(bool pass,string label){checks++; if(!pass) throw new Exception(label);}
+    public static int Run(){
+        M409.Gate oldHost=new M409.Gate(), oldPeer=new M409.Gate();
+        M410.Gate host=new M410.Gate(), peer=new M410.Gate();
+        byte[] a=oldPeer.Hello(), b=peer.Hello();
+        Check(a.Length==80 && a[6]==255 && BitConverter.ToInt32(a,60)==409,"old hello");
+        Check(b.Length==80 && b[6]==255 && BitConverter.ToInt32(b,60)==410,"new hello");
+        Check(host.Receive(a)==4,"409 hello entered 410");
+        Check(oldHost.Receive(b)==4,"410 hello entered 409");
+        Check(host.Receive(b)==0 && oldHost.Receive(a)==0,"same-generation Hello");
+        byte[] oldWrong=oldHost.Assign(b), newWrong=host.Assign(a);
+        Check(oldWrong.Length==68 && oldWrong[7]==255 && BitConverter.ToInt32(oldWrong,48)==409,"old assignment");
+        Check(newWrong.Length==68 && newWrong[7]==255 && BitConverter.ToInt32(newWrong,48)==410,"new assignment");
+        Check(!peer.Assigned(oldWrong) && !peer.Pinned,"409 assignment pinned 410");
+        Check(!oldPeer.Assigned(newWrong) && !oldPeer.Pinned,"410 assignment pinned 409");
+        byte[] slot=host.Assign(b);
+        foreach(int offset in new int[]{6,60,61,62,63}) {
+            byte[] bad=(byte[])b.Clone(); bad[offset]^=1;
+            Check(host.Receive(bad)==4,"Hello wire/revision byte "+offset);
+        }
+        foreach(int offset in new int[]{7,48,49,50,51}) {
+            byte[] bad=(byte[])slot.Clone(); bad[offset]^=1;
+            Check(!peer.Assigned(bad) && !peer.Pinned,"SlotAssign wire/revision byte "+offset);
+        }
+        Check(!peer.Assigned(new byte[67]) && !peer.Pinned,"short assignment");
+        Check(host.Receive(new byte[6])==4,"short Hello");
+        byte[] content=(byte[])b.Clone(); content[40]^=1;
+        Check(host.Receive(content)==2,"content reject is not protocol reject");
+        Check(peer.Assigned(slot) && peer.Pinned,"410 pin");
+        Check(oldPeer.Assigned(oldHost.Assign(a)) && oldPeer.Pinned,"409 pin");
+        return checks;
+    }
+}
+'@
+Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/warn:0'
+$checks = [M6Admission]::Run()
+"M6_ADMISSION PASS checks=$checks baseline=$prior wire=255 409<->410 rejected (Hello + SlotAssign); offline C#5, native=false network=false"

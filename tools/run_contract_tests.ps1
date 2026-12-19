@@ -43,7 +43,7 @@ try {
     }
     $contractOutput = Join-Path $output 'contracts'
     $commandOutput = & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive `
-        -ExecutionPolicy Bypass -File (Join-Path $project 'tests\test_r1_contracts.ps1') -OutputDirectory $contractOutput 2>&1
+        -ExecutionPolicy Bypass -File (Join-Path $project 'etg-test-lab\support\test_r1_contracts.ps1') -OutputDirectory $contractOutput 2>&1
     $exitCode = $LASTEXITCODE
     $commandOutput | Out-File -LiteralPath (Join-Path $output 'runner.log') -Encoding UTF8
     $commandOutput | Write-Output

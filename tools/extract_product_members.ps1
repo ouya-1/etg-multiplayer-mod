@@ -4,7 +4,13 @@ param(
     [Parameter(Mandatory,ParameterSetName='Extract')][hashtable]$Members,
     [Parameter(ParameterSetName='Extract')][string[]]$Usings = @(),
     [Parameter(Mandatory,ParameterSetName='Domain')][string]$Domain,
-    [Parameter(ParameterSetName='Domain')][switch]$PathsOnly
+    [Parameter(ParameterSetName='Domain')][switch]$PathsOnly,
+    [Parameter(ParameterSetName='Domain')]
+    [ValidatePattern('^(?:[A-Za-z_][A-Za-z_0-9]*\.)+[A-Za-z_][A-Za-z_0-9]*$')]
+    [string]$TypeName,
+    [Parameter(ParameterSetName='Domain')]
+    [ValidatePattern('^EtgMultiplayer[A-Za-z_0-9]+\.cs$')]
+    [string]$TypeFile
 )
 $ErrorActionPreference = 'Stop'
 $roslyn = $PSHOME
@@ -40,20 +46,79 @@ function Domain-Paths([string]$File) {
     if (!$missing.Count) { foreach ($leaf in $siblings) { $byLeaf[$leaf] } }
 }
 
+# Walk namespace blocks, not class bodies. A nested type is not a namespace-level declaration.
+function Get-DomainType($Container, [string]$Namespace = '') {
+    foreach ($member in $Container.Members) {
+        if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax]) {
+            $local = ($member.Name.DescendantTokens() | ForEach-Object { $_.ValueText }) -join ''
+            $qualified = if ($Namespace) { "$Namespace.$local" } else { $local }
+            Get-DomainType $member $qualified
+        } elseif ($Namespace -and
+            ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.BaseTypeDeclarationSyntax] -or
+             $member -is [Microsoft.CodeAnalysis.CSharp.Syntax.DelegateDeclarationSyntax])) {
+            $arity = 0
+            if (($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -or
+                 $member -is [Microsoft.CodeAnalysis.CSharp.Syntax.DelegateDeclarationSyntax]) -and
+                $null -ne $member.TypeParameterList) {
+                $arity = $member.TypeParameterList.Parameters.Count
+            }
+            [pscustomobject]@{ Name = "$Namespace.$($member.Identifier.ValueText)"; Arity = $arity; Node = $member }
+        }
+    }
+}
+
 if ($PSCmdlet.ParameterSetName -eq 'Domain') {
     if (!$parts.ContainsKey($Domain)) { throw "Unknown product domain: $Domain" }
+    if ($TypeFile -and !$TypeName) { throw '-TypeFile requires -TypeName' }
+    if ($PathsOnly -and ($TypeName -or $TypeFile)) { throw '-PathsOnly cannot select a type' }
     $paths = @(Domain-Paths "EtgMultiplayer$Domain.cs")
     if ($PathsOnly) { return $paths }
-    # Legacy span readers expect one plugin declaration. Join only the actual
-    # class bodies. The normal extractor below retains per-file coordinates.
+    if ($TypeFile) {
+        $paths = @($paths | Where-Object { [IO.Path]::GetFileName($_) -ceq $TypeFile })
+        if ($paths.Count -ne 1) { throw "Expected one domain file: $Domain / $TypeFile; found $($paths.Count)" }
+    }
+
+    # Exact type selection is additive. Return its original declaration text;
+    # callers project the required namespace, imports, and dependencies.
+    if ($TypeName) {
+        $named = @(foreach ($path in $paths) {
+            $text = [IO.File]::ReadAllText($path)
+            $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text, $null, $path)
+            $root = $tree.GetRoot()
+            if ($root.ContainsDiagnostics) { throw "Invalid C# input: $path" }
+            Get-DomainType $root | Where-Object { $_.Name -ceq $TypeName }
+        })
+        # This selector names arity-zero declarations only; a generic homonym
+        # cannot hide or stand in for the non-generic declaration.
+        $selected = @($named | Where-Object { $_.Arity -eq 0 })
+        if (!$selected.Count -and $named.Count) {
+            throw "Generic type selection is not supported: $Domain / $TypeName"
+        }
+        if ($selected.Count -ne 1) {
+            $where = @($selected | ForEach-Object { $_.Node.GetLocation().SourceTree.FilePath }) -join ', '
+            throw "Expected one namespace-level type: $Domain / $TypeName; found $($selected.Count). $where"
+        }
+        return $selected[0].Node.ToFullString()
+    }
+
+    # Legacy span readers still receive one merged plugin declaration. An
+    # independent sibling is not a plugin body; opt in with -TypeName to read it.
     $bodies = foreach ($path in $paths) {
         $text = [IO.File]::ReadAllText($path)
         $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
-        $plugin = @($tree.GetRoot().Members.Members | Where-Object {
+        $root = $tree.GetRoot()
+        if ($root.ContainsDiagnostics) { throw "Invalid C# input: $path" }
+        # Materialize the original shallow Members.Members sequence: do not
+        # recurse into namespaces or apply the exact selector's name rules here.
+        $shallowMembers = @(foreach ($container in $root.Members) {
+            if ($container.PSObject.Properties['Members']) { $container.Members }
+        })
+        $plugin = @($shallowMembers | Where-Object {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
                 $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
         })
-        if ($plugin.Count -ne 1 -or $tree.GetRoot().ContainsDiagnostics) { throw "Invalid partial: $path" }
+        if (!$plugin.Count -and $path -ne $paths[0] -and $shallowMembers.Count) { continue }
+        if ($plugin.Count -ne 1) { throw "Expected one plugin host: $path" }
         $start = $plugin[0].OpenBraceToken.Span.End
         $end = $plugin[0].CloseBraceToken.Span.Start
         if ($path -eq $paths[0]) {
@@ -64,7 +129,6 @@ if ($PSCmdlet.ParameterSetName -eq 'Domain') {
     }
     return $prefix + ($bodies -join [Environment]::NewLine) + $suffix
 }
-
 if (Test-Path -LiteralPath $Out) { throw "Extraction target exists: $Out" }
 $declarations = [Collections.Generic.List[string]]::new()
 $identity = @()
