@@ -307,9 +307,13 @@ namespace Offline
                 int tail = 40 + n;
                 byte[] p = Form(0x5D, tail + 8);
                 Put(p, 20, n); Put(p, tail, 1); Fixed(p);
+                Float(p, tail + 4, 0.5f); Check(p, true);
                 Float(p, tail + 4, 1f); Check(p, true);
+                Float(p, tail + 4, -0.25f); Check(p, false);
                 Float(p, tail + 4, 1.25f); Check(p, false);
                 Float(p, tail + 4, Single.NaN); Check(p, false);
+                Float(p, tail + 4, Single.PositiveInfinity); Check(p, false);
+                Float(p, tail + 4, Single.NegativeInfinity); Check(p, false);
                 Float(p, tail + 4, 0.5f); Put(p, tail, 0); Check(p, false);
             }
             foreach (byte kind in new byte[] { 1, 2, 3 })
@@ -324,7 +328,13 @@ namespace Offline
                     if (kind != 2) continue;
                     Float(p, 28, 1.5f); Check(p, false);
                     Float(p, 28, 3f); Check(p, true);
-                    Float(p, 16, Single.PositiveInfinity); Check(p, false);
+                    Float(p, 16, Single.MinValue); Float(p, 20, Single.MaxValue); Check(p, true);
+                    Float(p, 16, Single.MaxValue); Float(p, 20, Single.MinValue); Check(p, true);
+                    foreach (float bad in new float[] { Single.NaN, Single.PositiveInfinity, Single.NegativeInfinity })
+                    {
+                        Float(p, 16, bad); Float(p, 20, 2f); Check(p, false);
+                        Float(p, 16, 1f); Float(p, 20, bad); Check(p, false);
+                    }
                 }
             }
         }

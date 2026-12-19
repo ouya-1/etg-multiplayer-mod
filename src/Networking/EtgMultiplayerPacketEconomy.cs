@@ -159,6 +159,11 @@ namespace EtgMultiplayer
             return size <= Port.MaxPickupStateBytes && length == Port.PickupHeaderSize + size;
         }
 
+        private static bool IsFinite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
         private static bool IsSellPickup(byte[] data, int offset, int length)
         {
             if (length < Port.PickupSpawnLength + Port.SellPickupTailSize || data[offset + 7] != WireProtocol.Revision
@@ -169,7 +174,7 @@ namespace EtgMultiplayer
             int tail = offset + Port.PickupHeaderSize + size;
             if (BitConverter.ToUInt32(data, tail) == 0) return false;
             float scale = BitConverter.ToSingle(data, tail + 4);
-            return Port.Finite(scale) && scale >= 0f && scale <= 1f;
+            return IsFinite(scale) && scale >= 0f && scale <= 1f;
         }
 
         private static bool IsSellControl(byte[] data, int offset, int length)
@@ -183,7 +188,7 @@ namespace EtgMultiplayer
             if (kind != Port.SellPitStage || length != 40 || stage < 1 || stage > 3
                 || data[offset + 24] != Port.EnvironmentTriggered || data[offset + 25] != Port.EnvironmentSellPit) return false;
             float phase = BitConverter.ToSingle(data, offset + 28);
-            return Port.Finite(BitConverter.ToSingle(data, offset + 16)) && Port.Finite(BitConverter.ToSingle(data, offset + 20))
+            return IsFinite(BitConverter.ToSingle(data, offset + 16)) && IsFinite(BitConverter.ToSingle(data, offset + 20))
                 && (phase == 1f || phase == 2f || phase == 3f);
         }
     }
