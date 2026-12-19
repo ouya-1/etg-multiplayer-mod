@@ -12,11 +12,8 @@ function Plain([string]$p) {
 }
 Plain $PSCommandPath
 . (Join-Path $PSScriptRoot '../../support/t3/Session/HighLockSources.ps1') (Join-Path $repo 'src')
-# Adapt the shared receipt selector and include the owner of the projected queue properties.
-# All members still go through the original strict syntax-node selector.
 $sharedMembers = ${function:Get-T3Members}
 function Get-T3Members([string]$Unit, [string]$Ids, [string]$Owner='EtgMultiplayerPlugin') {
-    if ($Unit -ceq 'GoopBaseline') { $Ids = $Ids -creplace '\bgoopBaselineAppliedReceipt\b','baselineReceipts' }
     if ($Unit -ceq 'EnvironmentState' -and $Owner -ceq 'EtgMultiplayerEnvironmentState') { $Ids += ' replayQueue' }
     & $sharedMembers $Unit $Ids $Owner
 }

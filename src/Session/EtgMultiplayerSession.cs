@@ -1440,22 +1440,32 @@ namespace EtgMultiplayer
             }
         }
 
+        private void RunSlotCleanupIsolated(string phase, string domain, int slot, Action<EtgMultiplayerPlugin, int> action)
+        {
+            try { action(this, slot); }
+            catch (Exception error)
+            {
+                try { LogBoth("Cleanup failed phase=" + phase + " domain=" + domain + ": " + error); }
+                catch (Exception) { }
+            }
+        }
+
         // 主机断线还会经 RemoveRemotePlayer 再清同一槽位，不能让同一表现故障再次截断退役。
         private void ClearRetiredSlotVisuals(string phase, int slot)
         {
-            RunCleanupStepIsolated(phase, "ClearPlayerBurnBurstSlot", delegate { ClearPlayerBurnBurstSlot(slot); });
-            RunCleanupStepIsolated(phase, "ClearPlayerCosmicSlot", delegate { ClearPlayerCosmicSlot(slot); });
-            RunCleanupStepIsolated(phase, "ClearCompatPersistentVisualSlot", delegate { ClearCompatPersistentVisualSlot(slot); });
-            RunCleanupStepIsolated(phase, "ClearPlayerBattleStandardSlot", delegate { ClearPlayerBattleStandardSlot(slot); });
-            RunCleanupStepIsolated(phase, "ClearPlayerRageFaceSlot", delegate { ClearPlayerRageFaceSlot(slot); });
-            RunCleanupStepIsolated(phase, "ClearPlayerJetpackSlot", delegate { ClearPlayerJetpackSlot(slot); });
-            RunCleanupStepIsolated(phase, "ClearGunLightSlot", delegate { ClearGunLightSlot(slot); });
-            RunCleanupStepIsolated(phase, "ClearTalkingGunSlot", delegate { ClearTalkingGunSlot(slot); });
-            RunCleanupStepIsolated(phase, "ClearBlackHolePresentationSlot", delegate { ClearBlackHolePresentationSlot(slot); });
-            RunCleanupStepIsolated(phase, "ClearInstantSingleVisualSlot", delegate { ClearInstantSingleVisualSlot(slot); });
-            RunCleanupStepIsolated(phase, "ClearCompatProjectileImpactVfxSlot", delegate { ClearCompatProjectileImpactVfxSlot(slot); });
-            RunCleanupStepIsolated(phase, "ClearCompatAttachedVfxSlot", delegate { ClearCompatAttachedVfxSlot(slot); });
-            RunCleanupStepIsolated(phase, "ClearCompatWorldPointVfxSlot", delegate { ClearCompatWorldPointVfxSlot(slot); });
+            RunSlotCleanupIsolated(phase, "ClearPlayerBurnBurstSlot", slot, (owner, seat) => owner.ClearPlayerBurnBurstSlot(seat));
+            RunSlotCleanupIsolated(phase, "ClearPlayerCosmicSlot", slot, (owner, seat) => owner.ClearPlayerCosmicSlot(seat));
+            RunSlotCleanupIsolated(phase, "ClearCompatPersistentVisualSlot", slot, (owner, seat) => owner.ClearCompatPersistentVisualSlot(seat));
+            RunSlotCleanupIsolated(phase, "ClearPlayerBattleStandardSlot", slot, (owner, seat) => owner.ClearPlayerBattleStandardSlot(seat));
+            RunSlotCleanupIsolated(phase, "ClearPlayerRageFaceSlot", slot, (owner, seat) => owner.ClearPlayerRageFaceSlot(seat));
+            RunSlotCleanupIsolated(phase, "ClearPlayerJetpackSlot", slot, (owner, seat) => owner.ClearPlayerJetpackSlot(seat));
+            RunSlotCleanupIsolated(phase, "ClearGunLightSlot", slot, (owner, seat) => owner.ClearGunLightSlot(seat));
+            RunSlotCleanupIsolated(phase, "ClearTalkingGunSlot", slot, (owner, seat) => owner.ClearTalkingGunSlot(seat));
+            RunSlotCleanupIsolated(phase, "ClearBlackHolePresentationSlot", slot, (owner, seat) => owner.ClearBlackHolePresentationSlot(seat));
+            RunSlotCleanupIsolated(phase, "ClearInstantSingleVisualSlot", slot, (owner, seat) => owner.ClearInstantSingleVisualSlot(seat));
+            RunSlotCleanupIsolated(phase, "ClearCompatProjectileImpactVfxSlot", slot, (owner, seat) => owner.ClearCompatProjectileImpactVfxSlot(seat));
+            RunSlotCleanupIsolated(phase, "ClearCompatAttachedVfxSlot", slot, (owner, seat) => owner.ClearCompatAttachedVfxSlot(seat));
+            RunSlotCleanupIsolated(phase, "ClearCompatWorldPointVfxSlot", slot, (owner, seat) => owner.ClearCompatWorldPointVfxSlot(seat));
         }
 
         private bool RemovePeerAndRetire(PeerHandle handle)
@@ -1473,16 +1483,16 @@ namespace EtgMultiplayer
             if (slot >= 0 && slot <= MaxPeers) primaryInbox[slot] = null;
             coopSignals.Remove(slot);
             const string phase = "remote-player";
-            RunCleanupStepIsolated(phase, "ClearPlayerCigaretteSlot", delegate { ClearPlayerCigaretteSlot(slot); });
-            RunCleanupStepIsolated(phase, "ClearPlayerDownwellAfterImageSlot", delegate { ClearPlayerDownwellAfterImageSlot(slot); });
+            RunSlotCleanupIsolated(phase, "ClearPlayerCigaretteSlot", slot, (owner, seat) => owner.ClearPlayerCigaretteSlot(seat));
+            RunSlotCleanupIsolated(phase, "ClearPlayerDownwellAfterImageSlot", slot, (owner, seat) => owner.ClearPlayerDownwellAfterImageSlot(seat));
             ClearRetiredSlotVisuals(phase, slot);
             coinAttractSnapshot.Invalidate();
             if (!IsClient && slot > 0)
             {
-                RunCleanupStepIsolated(phase, "CleanupSlotFromAllMineCarts", delegate { CleanupSlotFromAllMineCarts(slot); });
+                RunSlotCleanupIsolated(phase, "CleanupSlotFromAllMineCarts", slot, (owner, seat) => owner.CleanupSlotFromAllMineCarts(seat));
                 goopPeerSentDefFingerprints.Remove(slot);
             }
-            RunCleanupStepIsolated(phase, "ClearCompanionPetSlot", delegate { ClearCompanionPetSlot(slot); });
+            RunSlotCleanupIsolated(phase, "ClearCompanionPetSlot", slot, (owner, seat) => owner.ClearCompanionPetSlot(seat));
             if (IsClient)
             {
                 playerVitals.Remove(slot);
@@ -1526,6 +1536,13 @@ namespace EtgMultiplayer
             ghostCostumes.Remove(slot);
             ghostShips.Remove(slot);
             if (ghost != null) UnityEngine.Object.Destroy(ghost);
+        }
+
+        private void ClearSessionFromMenu()
+        {
+            ClearPeerState();
+            ClearEnemies();
+            sessionAuthority.ReleaseSlot();
         }
 
         private void ClearPeerState()

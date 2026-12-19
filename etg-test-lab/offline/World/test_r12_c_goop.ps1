@@ -191,13 +191,20 @@ $fixture += @'
         t.TryGet(2,out tr);
         double since=tr.lastProgressSeconds;
         var end=tr.datagrams[1];
+        byte[] snapshot=(byte[])c.sent[0].Clone();
+        var handedOff=new HashSet<byte[]> { c.sent[0] };
         foreach(int seconds in new int[]{1,3,7,15,23}) {
             double due=since+seconds;
             Check(t.Peek(2,out tr,due-.01)==BaselineTransferTracker.Verdict.Complete
                 && t.Peek(2,out tr,due)==BaselineTransferTracker.Verdict.Probe && t.PrepareCurrent(2,due)
                 && h.workGovernor.PeerPendingBytes(2)==end.Length+WorldEnvelopeSize,"probe ledger");
             t.NoteEndProbe(tr,due);
+            byte[] previous=c.sent[c.sent.Count-1];
+            Array.Clear(previous,0,previous.Length);
             Time.unscaledTime=10+seconds; c.HandleGoopBaselineEnd(end); c.HandleGoopBaselineEnd(end);
+            byte[] reply=c.sent[c.sent.Count-1];
+            Check(handedOff.Add(reply) && previous[4]==0 && System.Linq.Enumerable.SequenceEqual(snapshot,reply),
+                "each probe receives independent bytes from the applied snapshot");
         }
         Time.unscaledTime+=2; c.HandleGoopBaselineEnd(end);
         Check(c.sent.Count==6 && c.goopBaselineApplied==1 && tr.endProbes==5

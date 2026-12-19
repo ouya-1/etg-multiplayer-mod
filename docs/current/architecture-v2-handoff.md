@@ -1,25 +1,35 @@
-# Architecture V2 接力（2026-12-19 21:32）
+# Architecture V2 接力（2026-12-19 22:02，交 Antigravity + Dot）
 
 ## 现场与恢复
 
+- Gitea #3160、#3161、#3162 已分别按票面专项离线判据回写 2/2（本轮 +2）与评论，回读无误，均 OPEN。后续如无新增验收写 +0；不能把专项通过当作整体验证通过。除本交接及两份摘要同步外无未提交成果。**最新交接以 Goop 分支为准**，不要用 main 或会话树的旧交接覆盖。并行写集无在途编辑；仅需核实以下 Affected（22:01 实见父 PID 19816、子 PID 69700）。
+- `main=origin/main=2a4d9fed1`。PR #3168 合为 `d3d3fb4b1`，#3170 目标切到 main 后核过增量（两产品、七测试、三文档）再合，两次合并各与对应分支头无差异，安全检查过；#3159、#3169 已按源码合入关票，各 2/2，非实机验收。
+- 新树 `C:\workbase\etg-wt-v2-session`，分支 `fix/v2-session-cleanup-3161-3162`，基于 `2a4d9fed1`。调度/日志 `C:\workbase\etg-refactor-plan-v10\v2-3161-3162`，开发临时目录 `C:\workbase\etg-tmp-v2-session`。`base-test_*.log` 两个 exit 1：Stage5.5/6 健康 0、空槽 8192 次 9437184 B；连接测试拒绝 host.sessionAuthority。
+- #3161 `de3af3ffc` 显式传插件和席位，不提前跳过空槽，17 个清理调用保序。`stage556-logger.log` 173 项过，双端逐步注入故障并令记录器抛错，8192 次健康/空槽均 0 B。`first-*.log` 中清理隔离、身份退役（含 roster）、重连广播和 W17-01 均过。#3162 `e13d80e4f` 收回 UI 三项权限为 Session 单一命令。A5 实际端口调用轨迹过，双模式无越权写，29/29 负控拒绝。A6 不再级联执行已有独立 ID，改为独立内存负控，已准入。早期 A5 旧协议限定符、A6 错配分类和空诊断集合失败见 `first/second-test_session*`，最终见 `second-test_session_authority_connection.log`、`guard-*.log`。两次代码提交均已安全检查推送。
+- 会话分支头 `11a2b1747` 仅文档，独立验证树 `C:\workbase\etg-wt-verify-v2-session` 固定 `e13d80e4f`，独占 `C:\workbase\etg-tmp-verify-v2-session`。BuildOnly、Harmony（0 错误警告、30 既有例外）、Core 11/11 已过；`cecil.log` 确认实际 DLL 17 个委托静态缓存，菜单按原顺序调用（ClearPeerState 内部也释放一次）。`review/slots.md`、`authority.md` 均返回无阻断，Dot 在途 0。注意单改 Presentation 不自动选 Session，后续 UI 需显式补选。
+- **在途仅一次 Affected**：21:53:30 启动，父 pwsh PID 19816，13 个实际路径。先查调度目录 `exit.log`、`affected.log`、验证树 `etg-test-lab/runs/offline/v2-session-{core,affected}.json` 和进程，日志可能直到结束才落盘。不要重复启动、杀进程或覆盖；进程消失无完整 JSON 记中断，用新输出名补跑。逐 ID 对照 #3169b 同 682 项；预期修复 3 FAIL 和 1 未准入，不是已过。#3160/#3167 预期仍败。保留 #3171 的波动，不重试取绿。
+- **最新分支** `fix/v2-goop-replies-3160`，树 `C:\workbase\etg-wt-v2-3160`，直接基于会话头 `11a2b1747`，代码 `f0e46c87a` 已安全检查推送，差异仅 3 源码 + 4 测试/投影。日志 `C:\workbase\etg-refactor-plan-v10\v2-3160`，临时 `C:\workbase\etg-tmp-v2-3160`。`base.log` 失败 240 B；`first-*.log` R12C 136 项、8192 暖轮 5 次重发 0 B，逐包清空旧数组仍正确，历史 -BeforeR12C 如期两败 exit 0；W4-10 34 项 + 4 负控、R11A 50、R8A 225、I6 过。安装时补足未交付空缓冲，计数即剩余机会，发送弹出独占数组，从不可变值快照编码，不归还已交付数组。冷安装仍分配。旧未准入 M7 有 BuildPacket 旧文本和字段布局依赖，不以此改产品。未独立构建/静核/跑 Core 或 Affected，不沿用会话绿灯。
+- 此刻三个功能票开放，两分支未提 PR。下一步优先核会话结果，Dot 静核 Goop 及投影，独立验证 `f0e46c87a`；可按 `2a4d9fed1..f0e46c87a` 全部实际产品/测试路径一次跑集成 Affected。会话先 PR 到 main，合入后再从 Goop 分支向 main 提 PR（确认只多 #3160 和交接，勿合回会话分支），或对完整独立验证候选统一提 PR。核主线/差异和安全检查，各票按真结果回写。无其他未集成写集。仅离线，未实机、未用 WINDOW，历史拒绝清理项勿绕过。
 - `#3158` 4/4 已关，PR #3166 合入 `main` 为 `991756ece`，本地与远端已核一致。合并树与独立候选 `9285f22cb` 无差异，产品 `src/` 相对 `34fe8d50f` 未改。迁移树 `C:\workbase\etg-wt-test-migration` 分支 `refactor/unify-test-lab` 已同步，保留，不继续在该分支做产品。旧根已移除，`etg-test-lab/` 是唯一正式根。
-- V2 第一项 #3159。`main=origin/main=4993da9f9`（#3158 交接），独立树 `C:\workbase\etg-wt-v2-3159`、分支 `fix/v2-cache-census-3159`，代码 `e49272b04` 仅产品诊断及 O1 两文件，已过安全检查并推送，PR #3168 待合入。仅离线，未用 WINDOW，未启动游戏/Steam/Unity，未部署。
+- V2 第一项 #3159。基线 `4993da9f9`（#3158 交接），独立树 `C:\workbase\etg-wt-v2-3159`、分支 `fix/v2-cache-census-3159`，代码 `e49272b04` 仅产品诊断及 O1 两文件。仅离线，未用 WINDOW，未启动游戏/Steam/Unity，未部署。
 - 验证树 `C:\workbase\etg-wt-verify-v2-3159` 同代码提交，独占 `C:\workbase\etg-tmp-verify-v2-3159` 已空；调度根下 `v2-3159/exit.log` 记录 BuildOnly、Harmony、Core 11/11 退出 0。结果在验证树 `etg-test-lab/runs/offline/v2-3159-{core,affected}.json`。按两个实际变更路径 Affected 626 过、3 败、43 未准入，退出 1。逐项比 RC109 的同 672 项，仅 O1 FAIL→PASS；#3160/#3161/#3167 仍失败，未跑另一遍 V2 Full。`v2-3159/review/` 两项 Dot 只读复核（census、coverage）已返回，未见阻断。验证/工作者在途 0。
 - 第二项 #3169：`C:\workbase\etg-wt-v2-3169` 的 `refactor/v2-player-validation-3169` 从 #3168 头 `dacd1aa8d` 分出。`de5ba01d7` 修改 PacketPlayer、ActiveEffectFeedback 和 6 个直接测试；`38733d17b` 修第 7 个动态投影消费者。`C:\workbase\etg-tmp-v2-3169` 保留投影失败和修复后单项日志。B02 对照 47 个操作码、86464 次无差异；W16-05 8192 次 0 B。Cecil 比对两版 DLL，TryValidate 仅五处调用目标变更，插件转发 5→0。
-- PR #3170 基于 #3168，先合 #3168 后再改目标到 main，不能将 #3170 合进诊断分支。首轮验证树 `C:\workbase\etg-wt-verify-v2-3169`，日志 `C:\workbase\etg-refactor-plan-v10\v2-3169`。BuildOnly、Harmony、Core 均退出 0。受影响 682 项（`etg-test-lab/runs/offline/v2-3169-affected.json`）617/9/56，退出 1。`review/` 两项静核已返回，但实跑发现 W20-09 动态枚举了全部旧转发，已按该夹具真正经过的四个入口重接，152 项实跑通过。原候选另有 R7 5288 B、R15A 2784 B 和 Trap 6776 B，保留证据。R15A 和 Trap 两树单测 0 B；R7 同树重现 5400、3744 B；另用同进程逐树投影对照，R7 C# 语法等价、不含本次五个校验，均 0 B，尚未定位波动，不降低门限。
+- #3169 首轮验证树 `C:\workbase\etg-wt-verify-v2-3169`，日志 `C:\workbase\etg-refactor-plan-v10\v2-3169`。BuildOnly、Harmony、Core 均退出 0。受影响 682 项（`etg-test-lab/runs/offline/v2-3169-affected.json`）617/9/56，退出 1。`review/` 两项静核已返回，但实跑发现 W20-09 动态枚举了全部旧转发，已按该夹具真正经过的四个入口重接，152 项实跑通过。原候选另有 R7 5288 B、R15A 2784 B 和 Trap 6776 B，保留证据。R15A 和 Trap 两树单测 0 B；R7 同树重现 5400、3744 B；另用同进程逐树投影对照，R7 C# 语法等价、不含本次五个校验，均 0 B，尚未定位波动，不降低门限。
 - 最终候选 `38733d17b`，验证树 `C:\workbase\etg-wt-verify-v2-3169b`，日志 `C:\workbase\etg-refactor-plan-v10\v2-3169\final`。`exit.log`：BuildOnly、Harmony、Core 11/11 退出 0；按两产品、七测试路径跑 Affected 621 过、5 败、56 阻塞，退出 1，无超时/遗漏。树内 `etg-test-lab/runs/offline/v2-3169b-{core,affected}.json`；682 个 ID 对照 RC109 无状态变化。失败为 #3160、#3161、#3162 两项、#3167。W20-09 及三项分配本次过，前次波动另立 #3171（未定因）。未重新跑 Full，未实机、未用 WINDOW。
-- `review/` 与 `final/review/` 共四项静核已结束，最后两项查看 W20-09 及三项分配的生产依赖；没有在途任务或未集成写集。已清本轮首个验证树重复构建副本及空 TEMP，保留首次对照 JSON、日志和最终树。#3168 和 #3170 均待审；先合 #3168 再将 #3170 目标改到 main，确认其仅含 #3169 的差异及基线未变，依仓库规则合后更新票。不要直接把 #3170 合回诊断分支。
+- `review/` 与 `final/review/` 共四项静核已结束，最后两项查看 W20-09 及三项分配的生产依赖；没有在途任务或未集成写集。已清本轮首个验证树重复构建副本及空 TEMP，保留首次对照 JSON、日志和最终树。
 - `C:\workbase\etg-refactor-plan-v10\v2-3158\codex106` 是调度根。`results/`、`review/`、`finish/`、`audit/` 对应 106a–g、107a–c、108a–b、109a–c；全部返回并复核，Dot 在途 0。`C:\workbase\etg-wt-testgov-<id>` 的原差异为已审阅输入，最终以集成提交为准，勿重新派单、套补丁或强清。反重力 `6f550c95-b287-4119-a3e3-414fec410981` 已交接，旧 w70 只读调度中止，残留 RUNNING 不代表活跃。并发总量≤10，同批至少两项独立任务，单账号≤3。
 
 ```powershell
-Set-Location C:\workbase\etg-wt-v2-3169
+Set-Location C:\workbase\etg-wt-v2-3160
 git fetch origin
 git status --short --branch --untracked-files=all
 git log -3 --oneline --decorate
-git diff --stat dacd1aa8d HEAD
-python -I -B -X utf8 tools/gitea_api.py GET repos/admin/etg-multiplayer-mod/issues/3169
-Get-Content C:\workbase\etg-refactor-plan-v10\v2-3169\exit.log
-pwsh -NoProfile -NonInteractive -File etg-test-lab/offline/Networking/contracts/test_packet_player.ps1 -InMemory
+git diff --stat 2a4d9fed1
+Get-Content C:\workbase\etg-refactor-plan-v10\v2-3161-3162\exit.log
+Get-Content C:\workbase\etg-refactor-plan-v10\v2-3161-3162\review\*.status.json
+Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'pwsh.exe' -and ($_.ProcessId -eq 19816 -or $_.ParentProcessId -eq 19816) } | Select-Object ProcessId,ParentProcessId,CreationDate
+foreach ($ticket in 3160,3161,3162) { python -I -B -X utf8 tools/gitea_api.py GET "repos/admin/etg-multiplayer-mod/issues/$ticket" }
+git diff --name-only 2a4d9fed1 f0e46c87a -- src etg-test-lab
 ```
 
 ## #3158 基线与边界

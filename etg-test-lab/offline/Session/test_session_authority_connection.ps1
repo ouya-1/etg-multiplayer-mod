@@ -5,7 +5,7 @@ $src = Join-Path ((Join-Path $PSScriptRoot '../../..')) 'src'
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
 $authority = Get-SessionAuthorityProjection (Join-Path $src Session)
 $units = 'Menu','SteamBridge','Session','Reconnect','ModPresentationUi'
-$index = New-TestInputIndex -SourceFiles @(foreach ($unit in $units + @('ModProtocolIngress','SessionAuthorityCore','SessionAuthorityAccess','Lifecycle','ModNetworkHeartbeat','ConnectionStateCore','SessionAdmissionTransitionsCore','CoopRecoveryInteractionCore','HostContinuation','ClientRecoveryGateCore','RecoveryCompletion','MidRunJoinWarpIntentCore','FloorReadyCore','FloorArrivalHandoffCore','LobbyRules','Mod')) {
+$index = New-TestInputIndex -SourceFiles @(foreach ($unit in $units + @('CorpsePresentation','ModProtocolIngress','SessionAuthorityCore','SessionAuthorityAccess','Lifecycle','ModNetworkHeartbeat','ConnectionStateCore','SessionAdmissionTransitionsCore','CoopRecoveryInteractionCore','HostContinuation','ClientRecoveryGateCore','RecoveryCompletion','MidRunJoinWarpIntentCore','FloorReadyCore','FloorArrivalHandoffCore','LobbyRules','Mod')) {
     (Get-ChildItem $src -Recurse -File -Filter "EtgMultiplayer$unit.cs").FullName
 })
 $names = 'sessionStarted','hosting','hostFloorCounter','mySlot','myFloor','sessionEpoch'
@@ -120,7 +120,7 @@ Assert-Order Reconnect.ResetUnstartedClientForRebind @(
     'connectionState.SetLinkWithError(LinkState.Connecting,"");'
 )
 Assert-Order ModPresentationUi.DrawPanel @(
-    'GUILayout.Button(MenuText("Clear Session",', '{ClearPeerState();ClearEnemies();sessionAuthority.ReleaseSlot();LogBoth("Peer table cleared.");}'
+    'GUILayout.Button(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Clear Session",', '{host.ClearSessionFromMenu();host.LogBoth("Peer table cleared.");}'
 )
 Assert-Order Session.AcceptSessionControl @(
     'if(newSession){ResetClientRecoveryForEpoch(epoch);ResetRemotePoseState("session-epoch");ResetCombatSession();sessionAuthority.AcceptClientEpoch(epoch);'
@@ -129,7 +129,7 @@ Assert-Order Session.AcceptSessionControl @(
     'sessionFloorFollow.AcceptFloorSeed(seed);sessionAuthority.PublishClientFloor(floor);InvalidateRemoteFloorPosition();','InitializeSeed(seed);sessionFloorFollow.ScheduleFollowRetry();'
 )
 Assert-Order ModProtocolIngress.HandleWorldPacket @(
-    'if(type==MsgFloorDescriptor){AcceptFloorDescriptor(data);return;}if(type==MsgSessionStart||type==MsgFloorSync){return;}'
+    'if(type==WorldKeys.MsgFloorDescriptor){port.AcceptFloorDescriptor(data);return;}if(type==SessionKeys.MsgSessionStart||type==SessionKeys.MsgFloorSync){return;}'
 )
 "PASS A5 syntax: checks=$checks files=5 directWrites=0 commands=$commands (C# 5; legacy dispatch disabled)"
 
@@ -141,6 +141,9 @@ using PeerHandle = System.Int32;
 namespace EtgMultiplayer {
 public partial class EtgMultiplayerPlugin {
     /* MEMBERS */
+    internal struct NetworkUiHost { __UI_COMMAND__ }
+    void ClearPeerState() { trace += "peers" + mySlot; }
+    void ClearEnemies() { trace += "enemies" + mySlot; }
     const int PacketSize = 24;
     string trace;
     readonly SessionAdmissionTransitionsCore sessionAdmission = new SessionAdmissionTransitionsCore();
@@ -211,6 +214,11 @@ public partial class EtgMultiplayerPlugin {
         if (t.clientRecoveryRequired || !t.clientHostResumeRequired || t.pendingClientJournal != null || t.clientRecoveryHandshake != handshake)
             throw new Exception("late journal flag overrode host resume");
         Console.WriteLine("PASS A5 recovery admissions=3 failures=0 (offline C# 5)");
+        t.trace = "";
+        new NetworkUiHost(t).ClearSessionFromMenu();
+        if (t.trace != "peers2enemies2" || t.mySlot != 0 || !t.sessionStarted || t.sessionEpoch != 9)
+            throw new Exception("menu release order: " + t.trace + " slot=" + t.mySlot);
+        Console.WriteLine("PASS A5 menu command: peers, enemies, slot release");
     }
 }
 }
@@ -221,8 +229,12 @@ $connection = New-TestProjection -Index $index -MemberIds @(
     'P:EtgMultiplayer.EtgMultiplayerPlugin.linkError'
 )
 $connectionFile = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EtgMultiplayerConnectionStateCore').Path
-$members = $authority.Members, $connection.Code, $methods['Session.ApplyAdmittedSlot'][0].ToString() -join [Environment]::NewLine
+$members = $authority.Members, $connection.Code, $methods['Session.ApplyAdmittedSlot'][0].ToString(), $methods['Session.ClearSessionFromMenu'][0].ToString() -join [Environment]::NewLine
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$ui = New-TestProjection -Index $index -MemberIds @(
+    "F:$owner.NetworkUiHost.owner"; "M:$owner.NetworkUiHost.#ctor($owner)"; "M:$owner.NetworkUiHost.ClearSessionFromMenu"
+)
+$fixture = $fixture.Replace('__UI_COMMAND__', $ui.Code)
 $slotOwners = New-TestProjection -Index $index -MemberIds @(
     "T:$owner.HeartbeatIdentityAnnouncementCore"; "F:$owner.heartbeatIdentity"; "P:$owner.lastSentIdentity"; "F:$owner.MsgPlayerState"
     "F:$owner.coopRecoveryInteraction"; "P:$owner.clientHostResumeRequired"

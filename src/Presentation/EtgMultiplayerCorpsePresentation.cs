@@ -353,13 +353,12 @@ namespace EtgMultiplayer
             internal global::BepInEx.Configuration.ConfigEntry<float> cfgSendRateHz { get { return owner.cfgSendRateHz; } set { owner.cfgSendRateHz = value; } }
             internal global::BepInEx.Configuration.ConfigEntry<global::UnityEngine.KeyCode> cfgShareKey { get { return owner.cfgShareKey; } set { owner.cfgShareKey = value; } }
             internal global::BepInEx.Configuration.ConfigEntry<global::UnityEngine.KeyCode> cfgToggleKey { get { return owner.cfgToggleKey; } set { owner.cfgToggleKey = value; } }
-            internal void ClearEnemies() { owner.ClearEnemies(); }
             internal void ClearGhostCorpses() { owner.ClearGhostCorpses(); }
             internal void ClearGhostMinimapIcons() { owner.ClearGhostMinimapIcons(); }
             internal void ClearGhostShots(int slot = -1) { owner.ClearGhostShots(slot); }
-            internal void ClearPeerState() { owner.ClearPeerState(); }
             internal void ClearPlayerCardboardGhosts() { owner.ClearPlayerCardboardGhosts(); }
             internal void ClearPlayerCheeseGhosts() { owner.ClearPlayerCheeseGhosts(); }
+            internal void ClearSessionFromMenu() { owner.ClearSessionFromMenu(); }
             internal void ClearShadowPlayers() { owner.ClearShadowPlayers(); }
             internal global::EtgMultiplayer.CoopRecoveryInteractionCore coopRecoveryInteraction { get { return owner.coopRecoveryInteraction; } }
             internal int CountAssigned() { return owner.CountAssigned(); }
@@ -454,7 +453,6 @@ namespace EtgMultiplayer
             internal global::System.Collections.Generic.List<int> scratchDeadIds { get { return owner.scratchDeadIds; } }
             internal global::System.Collections.Generic.List<int> scratchOrphanGhostIds { get { return owner.scratchOrphanGhostIds; } }
             internal global::EtgMultiplayer.SendResult SendTo(byte[] pkt, global::EtgMultiplayer.PeerHandle to) { return owner.SendTo(pkt, to); }
-            internal global::EtgMultiplayer.SessionAuthorityCore sessionAuthority { get { return owner.sessionAuthority; } }
             internal bool sessionStarted { get { return owner.sessionStarted; } }
             internal void SetDebugGodMode(bool enabled) { owner.SetDebugGodMode(enabled); }
             internal void SetDropInfoPanelEnabled(bool enabled) { owner.SetDropInfoPanelEnabled(enabled); }

@@ -898,7 +898,12 @@ namespace EtgMultiplayer
         public static byte[] BuildBaselineApplied(uint baselineId, ushort floor, int cells, uint aggregateHash,
             byte revision)
         {
-            byte[] packet = new byte[BaselineAppliedSize];
+            return WriteBaselineApplied(new byte[BaselineAppliedSize], baselineId, floor, cells, aggregateHash, revision);
+        }
+
+        internal static byte[] WriteBaselineApplied(byte[] packet, uint baselineId, ushort floor, int cells,
+            uint aggregateHash, byte revision)
+        {
             WriteMagic(packet);
             packet[4] = MsgGoopBaselineApplied;
             packet[5] = revision;

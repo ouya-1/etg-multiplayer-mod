@@ -19,9 +19,9 @@ namespace EtgMultiplayer
                 this.revision = revision;
             }
 
-            internal byte[] BuildPacket()
+            internal byte[] BuildPacket(byte[] packet)
             {
-                return GoopWire.BuildBaselineApplied(BaselineId, Floor, cells, AggregateHash, revision);
+                return GoopWire.WriteBaselineApplied(packet, BaselineId, Floor, cells, AggregateHash, revision);
             }
         }
 

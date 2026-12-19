@@ -1,8 +1,6 @@
 #requires -Version 7.3
-# #2483: run the production guard, then reuse exactly that guard against in-memory
-# changes to the real core and access layer. No mutant is emitted or executed.
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'test_session_state_sites.ps1') -ExpectWrites 0
+. (Join-Path $PSScriptRoot 'session_authority_guard.ps1')
 
 $byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach ($file in Get-EtgmSourceFile $src) { $byLeaf.Add($file.Name, $file.FullName) }
@@ -41,7 +39,8 @@ $cases = @(
     @{ Reason='SESSION_WRITE'; Extra='void Change() { Touch(out mySlot); } void Touch(out byte s) { s=0; }' }
     @{ Reason='SESSION_ALIAS'; Extra='private bool hosting;' }
     @{ Reason='SESSION_ALIAS'; Access=$accessText.Replace('return sessionAuthority.MySlot; }','return sessionAuthority.MySlot; } set { sessionAuthority.AssignSlot(value); }') }
-    @{ Reason='SESSION_ACCESS'; Access=$accessText.Replace('private uint sessionEpoch','private void Write(byte s) { sessionAuthority.AssignSlot(s); } private uint sessionEpoch') }
+    @{ Reason='SESSION_COMMAND'; Access=$accessText.Replace('private uint sessionEpoch','private void Write(byte s) { sessionAuthority.AssignSlot(s); } private uint sessionEpoch') }
+    @{ Reason='SESSION_ACCESS'; Access=$accessText.Replace('return sessionAuthority.MySlot;', 'return 0;') }
     @{ Reason='SESSION_CORE'; Core=$coreText.Replace('private byte mySlot;', 'internal byte mySlot;') }
     @{ Reason='SESSION_CORE'; Core=$coreText.Replace('return mySlot; }','return mySlot; } set { mySlot = value; }') }
     @{ Reason='SESSION_CORE'; Core=$coreText.Replace('private byte mySlot;', 'private byte mySlot; internal void MigrationSetMySlot(byte s) { mySlot = s; }') }
@@ -49,6 +48,7 @@ $cases = @(
     @{ Reason='SESSION_COMMAND'; Extra='void Stage(byte s) { sessionAuthority.AssignSlot(s); }' }
     @{ Reason='SESSION_ESCAPE'; Extra='void Change() { sessionAuthority.mySlot = 1; }' }
     @{ Reason='SESSION_ESCAPE'; Extra='void Change() { var copy = sessionAuthority; copy.ReleaseSlot(); }' }
+    @{ Reason='SESSION_ESCAPE'; Extra='struct Port { EtgMultiplayerPlugin owner; internal SessionAuthorityCore Authority { get { return owner.sessionAuthority; } } }' }
     @{ Reason='SESSION_ESCAPE'; Extra='void Change() { sessionAuthority = null; }' }
     @{ Reason='SESSION_ESCAPE'; Extra='void Change() { typeof(SessionAuthorityCore).GetField("mySlot").SetValue(sessionAuthority, (byte)3); }' }
     @{ Reason='SESSION_REFLECTION'; Extra='void Change() { GetType().GetField("session" + "Authority").SetValue(this, null); }' }
@@ -68,18 +68,3 @@ foreach ($case in $cases) {
     throw "Negative control $($rejected + 1) escaped $reason"
 }
 "PASS A6 controls: positive=1 rejected=$rejected/$($cases.Count)"
-
-# The three C# 5 fixtures own their individual temporary directories; discovery
-# inspects build inputs without executing the product build.
-$suites = 'session_authority_core','session_authority_run','session_authority_connection','stage6_16_build_source_discovery'
-foreach ($suite in $suites) {
-    $script = if ($suite -ceq 'stage6_16_build_source_discovery') {
-        Join-Path $PSScriptRoot '../../contracts/test_stage6_16_build_source_discovery.ps1'
-    } else { Join-Path $PSScriptRoot "test_$suite.ps1" }
-    # Every suite now resolves its own source index and owner commands.
-    & pwsh -NoProfile -NonInteractive -File $script
-    $code = $LASTEXITCODE
-    "test_$suite.ps1 exit=$code"
-    if ($code -ne 0) { throw "A6 offline suite failed: $suite exit=$code" }
-}
-"SESSION_AUTHORITY_ACCEPTANCE PASS guard=1 suites=$($suites.Count) negative=$rejected build=NOT_RUN game=NOT_RUN"
