@@ -17,13 +17,16 @@ public static class W605Scan {
     const string Owner="EnemyReplicaAdmissionRuntimeCore", File="EtgMultiplayerEnemyReplicaAdmissionRuntimeCore.cs";
     static readonly HashSet<string> Fields=new HashSet<string>{"companionAdmissionSuppressed","lastStateBackpressureAt","spawningDummy","enemyDummiesFrame"};
     public static int Inside,Owners,Begins,Restores,Clears,Suppressions,Clocks,Frames,Invalidations;
-    public static string OwnerField,CanCreate,ClearCache,WarpTail;
+    public static string OwnerField,CanCreate,ClearCache,WarpTail,WarpBridge;
+    public static int ClockBridges;
+    static readonly List<SyntaxTree> PortSources=new List<SyntaxTree>();
     static void Need(bool ok,string why){if(!ok)throw new Exception(why);}
     static string Tokens(SyntaxNode n){return String.Concat(n.DescendantTokens().Select(t=>t.Text));}
     public static void Scan(string source,string file) {
         var root=CSharpSyntaxTree.ParseText(source,new CSharpParseOptions(LanguageVersion.CSharp5)).GetRoot();
+        bool hasPortMember=false;
         foreach(var trivia in root.DescendantTrivia())
-            if(trivia.IsKind(SyntaxKind.DisabledTextTrivia) && Regex.IsMatch(trivia.ToString(),@"\b(companionAdmissionSuppressed|lastStateBackpressureAt|spawningDummy|enemyDummiesFrame)\b"))
+            if(trivia.IsKind(SyntaxKind.DisabledTextTrivia) && Regex.IsMatch(trivia.ToString(),@"\b(companionAdmissionSuppressed|lastStateBackpressureAt|spawningDummy|enemyDummiesFrame|RecordStateBackpressure|InvalidateDummyRoomFrame)\b"))
                 throw new Exception("unreviewed conditional target: "+file);
         foreach(var t in root.DescendantTokens()){
             if(!t.IsKind(SyntaxKind.IdentifierToken))continue;
@@ -63,35 +66,101 @@ public static class W605Scan {
                     break;
                 case "RecordSuppressedCompanion": Suppressions++; break;
                 case "RecordStateBackpressure":
-                    var guard=invocation.Ancestors().OfType<IfStatementSyntax>().First();
-                    if(where=="SelectCurrentEnemySnapInterval")
+                    if(where=="SelectCurrentEnemySnapInterval"){
+                        var guard=invocation.Ancestors().OfType<IfStatementSyntax>().First();
                         Need(args=="(now)" && Tokens(method).Contains("floatnow=Time.unscaledTime;") && Tokens(guard.Condition)=="totalLoss>enemyLifecycleState.lastObservedDatagramLoss","loss time source");
-                    else Need(file=="EtgMultiplayerModSendCoalesce.cs" && args=="(Time.unscaledTime)" && Tokens(guard.Condition)=="policy.Channel==ChannelId.State","send time source");
-                    Clocks++;break;
+                        Clocks++;
+                    } else {
+                        Need(where=="RecordStateBackpressure" && method.ExplicitInterfaceSpecifier!=null && Tokens(method.ExplicitInterfaceSpecifier.Name)=="SendCoalesceFlow.IPort"
+                            && Tokens(method.Body)=="{enemyReplicaAdmission.RecordStateBackpressure(Time.unscaledTime);}","send clock port");
+                        ClockBridges++;
+                    }
+                    break;
                 case "NeedsDummyRoomCheck": case "CacheDummyRoomFrame":
                     Need(where=="CanCreateEnemyDummies" && args=="(Time.frameCount)","frame source"); Frames++;break;
                 case "InvalidateDummyRoomFrame":
-                    if(where=="TickClientHotJoinAutoWarp"){
-                        var s=method.Body.Statements;
-                        var end=invocation.Ancestors().OfType<ExpressionStatementSyntax>().First();int i=s.IndexOf(end);
-                        Need(i>0 && Tokens(s[i-1])=="clientHotJoinWarpPending=false;" && Tokens(s[i+1]).StartsWith("LogBoth("),"warp invalidation order");
-                        WarpTail=s[i-1].ToString()+end.ToString();
+                    if(where=="InvalidateDummyRoomFrame"){
+                        var port=method.Parent as StructDeclarationSyntax;
+                        Need(port!=null && port.Identifier.ValueText=="MidRunJoinPort" && Tokens(method.Body)=="{owner.enemyReplicaAdmission.InvalidateDummyRoomFrame();}","warp invalidation port");
+                        WarpBridge=method.ToString();
                     } else Need(where=="ClearEnemyDummiesRoomCache","unexpected invalidation");
                     Invalidations++;break;
                 default: throw new Exception("unexpected owner use "+op);
                 }
+            } else if(name=="RecordStateBackpressure" || name=="InvalidateDummyRoomFrame"){
+                hasPortMember=true;
             }
         }
+        if(hasPortMember)PortSources.Add(root.SyntaxTree);
         if(file=="EtgMultiplayerModEnemyLifecycle.cs"){
             var ms=root.DescendantNodes().OfType<MethodDeclarationSyntax>();
             CanCreate=ms.Single(m=>m.Identifier.ValueText=="CanCreateEnemyDummies").ToString();
             ClearCache=ms.Single(m=>m.Identifier.ValueText=="ClearEnemyDummiesRoomCache").ToString();
         }
     }
+    // Bind the tracked members rather than their receiver names. The source slice
+    // includes their declarations; no game assemblies are needed for binding.
+    static string CheckPorts(IEnumerable<SyntaxTree> sources,out int clocks){
+        var compilation=CSharpCompilation.Create("W605PortScan",sources,new[]{MetadataReference.CreateFromFile(typeof(object).Assembly.Location)});
+        var results=new HashSet<string>();string warpTail=null;
+        foreach(var tree in compilation.SyntaxTrees){
+            var model=compilation.GetSemanticModel(tree);
+            foreach(var n in tree.GetRoot().DescendantNodes().OfType<SimpleNameSyntax>()){
+                string name=n.Identifier.ValueText;
+                if(name!="RecordStateBackpressure" && name!="InvalidateDummyRoomFrame")continue;
+                var access=n.Parent as MemberAccessExpressionSyntax;
+                var call=access==null?null:access.Parent as InvocationExpressionSyntax;
+                Need(call!=null && call.Expression==access && access.Name==n,"unclassified member use: "+name);
+                var receiver=access.Expression as MemberAccessExpressionSyntax;
+                var leaf=(receiver==null?access.Expression:receiver.Name) as IdentifierNameSyntax;
+                if(leaf!=null && leaf.Identifier.ValueText=="enemyReplicaAdmission")continue; // already audited by Scan
+                var symbol=model.GetSymbolInfo(call).Symbol as IMethodSymbol;
+                string type=symbol==null?null:symbol.ContainingType.ToDisplayString();
+                Need(call.ArgumentList.Arguments.Count==0 && type==(name=="RecordStateBackpressure"
+                    ?"EtgMultiplayer.SendCoalesceFlow.IPort":"EtgMultiplayer.EtgMultiplayerPlugin.MidRunJoinPort"),"unclassified port call: "+name);
+                var method=call.Ancestors().OfType<MethodDeclarationSyntax>().First();
+                if(name=="RecordStateBackpressure"){
+                    var guards=call.Ancestors().OfType<IfStatementSyntax>().Take(2).ToArray();
+                    Need(method.Identifier.ValueText=="CompleteSendTo" && method.Parent is ClassDeclarationSyntax
+                        && ((ClassDeclarationSyntax)method.Parent).Identifier.ValueText=="SendCoalesceFlow"
+                        && guards.Length==2 && guards.All(g=>g.Statement.Span.Contains(call.Span))
+                        && Tokens(guards[0].Condition)=="policy.Channel==ChannelId.State","send channel guard");
+                    string result=Tokens(guards[1].Condition);
+                    Need(result=="result==SendResult.WouldBlock" || result=="result==SendResult.Dropped","unexpected send result: "+result);
+                    Need(results.Add(result),"duplicate send clock: "+result);
+                }else{
+                    var s=method.Body.Statements;
+                    var end=call.Parent as ExpressionStatementSyntax;int i=s.IndexOf(end);
+                    Need(method.Identifier.ValueText=="TickClientHotJoinAutoWarp" && i>0 && i+1<s.Count
+                        && Tokens(s[i-1])=="midRunJoinWarpIntent.RetirePending();" && Tokens(s[i+1]).StartsWith("port.LogBoth("),"warp invalidation order");
+                    Need(warpTail==null,"duplicate warp invalidation");
+                    warpTail=s[i-1].ToString()+end.ToString();
+                }
+            }
+        }
+        clocks=results.Count;return warpTail;
+    }
+    public static void VerifyPorts(){
+        int sendSites; WarpTail=CheckPorts(PortSources,out sendSites);
+        Need(sendSites==2,"missing send clock");Clocks+=sendSites;
+        // Apply the reported counterexample to the real completion method in memory.
+        var method=PortSources.SelectMany(t=>t.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()).Single(m=>
+            m.Identifier.ValueText=="CompleteSendTo" && m.Parent is ClassDeclarationSyntax && ((ClassDeclarationSyntax)m.Parent).Identifier.ValueText=="SendCoalesceFlow");
+        var tree=method.SyntaxTree;
+        string param=method.ParameterList.Parameters.Single(p=>Tokens(p.Type)=="IPort").Identifier.Text;
+        string extra=" var completionPort="+param+"; if(result==SendResult.Sent){if(policy.Channel==ChannelId.State)completionPort.RecordStateBackpressure();} ";
+        string mutant=tree.GetRoot().ToFullString().Insert(method.Body.OpenBraceToken.Span.End,extra);
+        var changed=CSharpSyntaxTree.ParseText(mutant,(CSharpParseOptions)tree.Options);
+        Need(!changed.GetDiagnostics().Any(d=>d.Severity==DiagnosticSeverity.Error),"malformed send alias counterexample");
+        try{CheckPorts(PortSources.Select(t=>t==tree?changed:t),out sendSites);}
+        catch(Exception ex){if(ex.Message!="unexpected send result: result==SendResult.Sent")throw;return;}
+        throw new Exception("accepted extra Sent backpressure through IPort alias");
+    }
 }
 '@
 foreach($f in $files){[W605Scan]::Scan([IO.File]::ReadAllText($f.FullName),$f.Name)}
-if ([W605Scan]::Inside -ne 4 -or [W605Scan]::Owners -ne 1 -or [W605Scan]::Begins -ne 7 -or [W605Scan]::Restores -ne 5 -or [W605Scan]::Clears -ne 2 -or [W605Scan]::Suppressions -ne 2 -or [W605Scan]::Clocks -ne 3 -or [W605Scan]::Frames -ne 2 -or [W605Scan]::Invalidations -ne 2 -or ![W605Scan]::WarpTail){throw 'incomplete product call-site inventory'}
+[W605Scan]::VerifyPorts()
+if ([W605Scan]::Inside -ne 4 -or [W605Scan]::Owners -ne 1 -or [W605Scan]::Begins -ne 7 -or [W605Scan]::Restores -ne 5 -or [W605Scan]::Clears -ne 2 -or [W605Scan]::Suppressions -ne 2 -or [W605Scan]::Clocks -ne 3 -or [W605Scan]::Frames -ne 2 -or [W605Scan]::Invalidations -ne 2 -or ![W605Scan]::WarpTail -or ![W605Scan]::WarpBridge -or [W605Scan]::ClockBridges -ne 1){throw 'incomplete product call-site inventory'}
 $negatives=0
 foreach($body in 'p.spawningDummy=true;','p.companionAdmissionSuppressed++;','M(ref p.lastStateBackpressureAt);','M(out p.enemyDummiesFrame);'){
     try{[W605Scan]::Scan("class Bad{void F(){ $body }}",'negative.cs')}
@@ -99,11 +168,13 @@ foreach($body in 'p.spawningDummy=true;','p.companionAdmissionSuppressed++;','M(
 }
 if($negatives -ne 4){throw 'external access negative accepted'}
 $core=[IO.File]::ReadAllText((Join-Path $src 'Gameplay/Combat/EtgMultiplayerEnemyReplicaAdmissionRuntimeCore.cs'))
+$warpCore=[IO.File]::ReadAllText((Join-Path $src 'Session/EtgMultiplayerMidRunJoinWarpIntentCore.cs'))
 $model=@'
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-'@ + [Environment]::NewLine + $core + @'
+'@ + [Environment]::NewLine + $core + [Environment]::NewLine + $warpCore + @'
+internal class EtgMultiplayerPlugin {internal class FloorDescriptor {internal bool restart,resume; internal int generation; internal byte lobbyMembers;}}
 namespace Dungeonator {internal class Dungeon {internal static bool IsGenerating; internal EtgMultiplayer.Data data=new EtgMultiplayer.Data();}}
 namespace EtgMultiplayer {
 internal class RoomHandler {}
@@ -120,11 +191,17 @@ public sealed class W605Probe {
         internal bool canCreateEnemyDummiesThisFrame;
     }
     readonly Cache enemyLifecycleState=new Cache();
-    bool sessionStarted=true,pendingStartSeen,localMidRunGhostWaiting,clientHotJoinWarpPending;float followLoadTimer=-1;
+    readonly MidRunJoinWarpIntentCore midRunJoinWarpIntent=new MidRunJoinWarpIntentCore();
+    sealed class WarpPort {
+        readonly W605Probe owner;
+        internal WarpPort(W605Probe owner){this.owner=owner;}
+'@ + [W605Scan]::WarpBridge + @'
+    }
+    bool sessionStarted=true,pendingStartSeen,localMidRunGhostWaiting;float followLoadTimer=-1;
     static int checks;
     static void Check(bool ok,string label){if(!ok)throw new Exception(label);checks++;}
     static long Count(EnemyReplicaAdmissionRuntimeCore c){return (long)c.GetType().GetField("companionAdmissionSuppressed",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(c);}
-'@ + [W605Scan]::OwnerField + [W605Scan]::CanCreate + [W605Scan]::ClearCache + 'void WarpTail(){'+[W605Scan]::WarpTail+'}'+ @'
+'@ + [W605Scan]::OwnerField + [W605Scan]::CanCreate + [W605Scan]::ClearCache + 'void WarpTail(){var port=new WarpPort(this);'+[W605Scan]::WarpTail+'}'+ @'
     public static int Run(){
         var p=new W605Probe();var q=new W605Probe();var a=p.enemyReplicaAdmission;var b=q.enemyReplicaAdmission;
         var type=a.GetType();var flags=BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
@@ -147,7 +224,8 @@ public sealed class W605Probe {
         gm.Dungeon.data.rooms=new List<RoomHandler>{room};Check(p.CanCreateEnemyDummies(),"list changed in same frame");
         gm.PrimaryPlayer.CurrentRoom=new RoomHandler();Check(!p.CanCreateEnemyDummies(),"room changed in same frame");
         gm.PrimaryPlayer.CurrentRoom=room;Check(p.CanCreateEnemyDummies(),"restore room");gm.Dungeon.data.rooms.Clear();
-        p.clientHotJoinWarpPending=true;p.WarpTail();Check(!p.clientHotJoinWarpPending && !a.NeedsDummyRoomCheck(-1) && p.enemyLifecycleState.enemyDummiesRoom==room && p.enemyLifecycleState.enemyDummiesRooms==gm.Dungeon.data.rooms,"hot join invalidates frame only");
+        p.midRunJoinWarpIntent.ObserveDescriptor(true,new EtgMultiplayerPlugin.FloorDescriptor{generation=2},false,false,1);
+        Check(p.midRunJoinWarpIntent.Pending,"warp starts pending");p.WarpTail();Check(!p.midRunJoinWarpIntent.Pending && !a.NeedsDummyRoomCheck(-1) && p.enemyLifecycleState.enemyDummiesRoom==room && p.enemyLifecycleState.enemyDummiesRooms==gm.Dungeon.data.rooms,"hot join invalidates frame only");
         Check(!p.CanCreateEnemyDummies(),"same-frame recheck after warp");
         string writes="";p.enemyLifecycleState.observe=delegate(char k){
             Check(!a.NeedsDummyRoomCheck(-1),"invalidate before clearing references");
@@ -162,4 +240,4 @@ public sealed class W605Probe {
 '@
 Add-Type -TypeDefinition $model -CompilerOptions '/langversion:5','/nowarn:0649,0414'
 $checks=[EtgMultiplayer.W605Probe]::Run()
-"PASS #2694 sources=$($files.Count) privateFields=4 pluginOwners=1 outsideWrites=0 refOut=0 mutableEscapes=0 spawnFinally=5restore+2clear clockSites=3 invalidations=2 negatives=$negatives CSharp5RuntimeChecks=$checks"
+"PASS #2694 sources=$($files.Count) privateFields=4 pluginOwners=1 outsideWrites=0 refOut=0 mutableEscapes=0 spawnFinally=5restore+2clear clockSites=3 invalidations=2 negatives=$negatives aliasSentNegative=1 CSharp5RuntimeChecks=$checks"
