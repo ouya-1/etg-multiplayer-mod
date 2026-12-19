@@ -6221,6 +6221,24 @@
         "compiler"
       ],
       "review": "Checks R17-C CompatShadowGuns/NativeCapture pool/ShadowShotHand across 608,531 checks, 6x8192 zero-allocation rounds, pinned ad05db88 255/403, and current 255/410 (--no-lazy-fetch, protocol.allow=never). Promoted from contracts-pending."
+    },
+    {
+      "path": "offline/Session/test_r23_a_session.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks R23-A IdentityAnnouncements, SessionAuthorityAccess/ParticipantIdentityPort, 4P pose relay, Hello/SlotAssign, settlement, WouldBlock/BufferConsumed across 39,998 checks and 4x8192 zero-allocation rounds (wire=255/compat=410, pinned 255/403)."
+    },
+    {
+      "path": "offline/Networking/test_track_h2_session_audio_goop.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Aggregates Track H2 session/audio/goop (R23A, R23B, R24A, R28B) plus pinned 169d3f88 Goop wrong-layer and premature-consume red controls (--no-lazy-fetch, protocol.allow=never). Promoted from contracts-pending; W15-12 consumer switched to canonical-first."
     }
   ]
 }

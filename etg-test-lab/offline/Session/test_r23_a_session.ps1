@@ -39,15 +39,16 @@ function Member($name,$start,[int]$indent=8) {
     if ($hit.Count -ne 1) { throw "Missing or ambiguous $name / $start" }
     $hit[0].Value
 }
-function R23Node($file,$owner,$name,$explicit='') {
+function R23Node($file,$owner,$name,$explicit='', [switch]$Syntax) {
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((ReadUnit $file)).GetRoot()
     $m = @($root.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $owner
     } | ForEach-Object Members | Where-Object {
-        $_.Identifier.ValueText -ceq $name -and
+        ($_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name) -and
         $(if ($explicit) { $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq $explicit } else { !$_.ExplicitInterfaceSpecifier })
     })
     if ($m.Count -ne 1) { throw "Missing or ambiguous R23 production member $file/$owner/$name" }
+    if ($Syntax) { return $m[0] }
     $m[0].ToString()
 }
 function Require($name,$pattern) {
@@ -65,7 +66,8 @@ Require World '\|\| innerType == WireProtocol.MsgPlayerPoseBatch'
 $units = 'Protocol','ReliableStream','CompatCatalogHello','TeamEntryWire','CompatPersistentVisual',
     'PoseBufferSlot','PlayerPoseBatchWire','PacketSlice','ProjectileWire','RoomFootprintWire','SampleHistory',
     'Playout','WorkScheduler','BaselineTransfer','GoopWire','DifficultyRules','DoorLockWire','SharedKeysCore','IdentityRosterCore',
-    'CoordinatedRestartFlagsCore','EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','WireSessionAdmissionIdentityCore','RosterAnnouncementLedgerCore' | ForEach-Object { Unit $_ }
+    'CoordinatedRestartFlagsCore','EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','WireSessionAdmissionIdentityCore',
+    'RosterAnnouncementLedgerCore','IdentityAnnouncements','ConnectionStateCore' | ForEach-Object { Unit $_ }
 $flags = [regex]::Matches((ReadUnit BossFlagProgress),'\bGungeonFlags\.(\w+)') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 $code = @(
@@ -158,7 +160,8 @@ namespace EtgMultiplayer {
         const byte RejectReasonContentManifest=2,RejectReasonProtocol=4,MsgBlankAck=0x84;
         const byte MsgGoopChunk=0x4e,MsgGoopBaselineBegin=0x4d,MsgGoopBaselineEnd=0x4f;
         const byte MsgGoopOps=0x4a,MsgEnemyDeath=0x1a,MsgEnemyRemove=0x11,MsgPlayerViewport=0x70;
-        const int MaxPeers=3,PeerTimeout=8,PacketSize=24,WorldEnvelopeSize=WireProtocol.EnvelopeSize;
+        internal const int MaxPeers=3;
+        const int PeerTimeout=8,PacketSize=24,WorldEnvelopeSize=WireProtocol.EnvelopeSize;
         const uint Magic=WireProtocol.Magic;
         const byte FlagFlipX=1,FlagBodyHidden=2,FlagStealthed=4,FlagAltCostume=8,FlagMetalSkin=16,FlagPetting=32;
         const int DeathPresentationSize=5;
@@ -166,11 +169,13 @@ namespace EtgMultiplayer {
         byte mySlot;
         int hostFloorCounter=1, myFloor=1;
         uint sessionEpoch=51, localOriginBinding=4000, lastRosterEpoch=51;
-        Guid wireSessionId=wire,participantId=Guid.NewGuid(),admissionAttemptId=Guid.NewGuid(),connectionProcessId=Guid.NewGuid();
+        Guid participantId=Guid.NewGuid(),admissionAttemptId=Guid.NewGuid(),connectionProcessId=Guid.NewGuid();
+        uint lastRosterRevision,rosterRevision;
         PeerHandle manualPeer=new PeerHandle{id=4};
         readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore();
         bool hasRosterRevision {get{return rosterAnnouncements.HasReceivedRoster;}}
-        class Peer {
+        internal class Peer {
+            public byte claimedSlot; public Guid incarnationId;
             public int assignedSlot;public PeerHandle handle;public uint originBinding;
             public bool transportRecoveryPending,recoveryRequired,hostResumeRequired,contentVerified=true,hasIdentity=true;
             public bool checkpointDeflate,playerShotShell,stablePoof;
@@ -191,6 +196,8 @@ namespace EtgMultiplayer {
         readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
         readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
         EtgMultiplayerPlugin(byte slot=0) {
+            wireAdmission.BeginHost(wire);
+            EnsureIdentityAnnouncementNamespace();
             rosterAnnouncements.AcceptRoster();
             mySlot=slot; IsClient=slot!=0; hosting=!IsClient;
             if(IsClient){localOriginBinding=(uint)(4000+slot);peers.Add(manualPeer,new Peer{handle=manualPeer});}
@@ -277,10 +284,19 @@ namespace EtgMultiplayer {
     R23Node ChallengeRoomTransport EtgMultiplayerPlugin TrySendTo
     R23Node ChallengeRoomTransport EtgMultiplayerPlugin Send 'SendCoalesceFlow.IPort'
     R23Node ChallengeRoomTransport EtgMultiplayerPlugin StampOfferIfNeeded 'SendCoalesceFlow.IPort'
-    Part IdentityAnnouncements 'private sealed class IdentityAnnouncementCursor' 'private void ResetIdentityAnnouncements('
-    Member IdentityAnnouncements 'private bool IdentityAnnouncementContextCurrent('
-    Member IdentityAnnouncements 'private bool IdentityAnnouncementCurrent('
-    Member IdentityAnnouncements 'private bool RemoteIdentityAdmitted('
+    foreach ($member in 'IdentityAnnouncementSize','identityAdmission','identityAnnouncements','identityRosterCore',
+        'identityAnnouncementSequenceCore','EnsureIdentityAnnouncementNamespace','RemoteIdentityAdmitted',
+        'HandleIdentityAnnouncement','IdentityAnnouncementAccess','BuildIdentityPacket') {
+        R23Node SessionAuthorityAccess EtgMultiplayerPlugin $member
+    }
+    R23Node Mod EtgMultiplayerPlugin MsgIdentity
+    R23Node Session EtgMultiplayerPlugin MaxLobbyCharacterIdentity
+    R23Node ModNetworkHeartbeat EtgMultiplayerPlugin connectionState
+    'void RemoveRemotePlayer(int slot){throw new NotSupportedException("native removal outside R23A");}'
+    'void ClearActiveItemSlotReceipts(int slot){throw new NotSupportedException("receipt cleanup outside R23A");}'
+    'void RetireActiveItemAnswersForRebind(int slot,Guid incarnation){throw new NotSupportedException("answer cleanup outside R23A");}'
+    'void ResetLobbyReadiness(){throw new NotSupportedException("lobby reset outside R23A");}'
+    'Peer FindPeerBySlot(int slot){foreach(Peer p in peers.Values)if(p.assignedSlot==slot)return p;return null;}'
     Member Session 'private void ResetRemotePoseSpatialState('
     Member Session 'private void LogPoseAvailability('
     Part Session 'private void EnsurePoseNamespace(' 'private void ApplyRemotePlayerPacket('
@@ -292,37 +308,58 @@ namespace EtgMultiplayer {
         'private static bool TryReadWorldPayload(','private static bool TryPrepareWorldEnvelope(',
         'private void DispatchWorldEnvelope(','private bool AdmitWorldEnvelope(',
         'private void DeliverWorldInner(') { Member World $signature }
-    Member PacketValidation 'private static class CompletePacketScratch'
-    Member PacketValidation 'private static byte[] CopyPacket('
-    Get-B09PacketProjection $index @{ B02='MsgPlayerState','WireProtocol.MsgPlayerPoseBatch','MsgBossFlagProgress','MsgBossFlagProgressAck' }
+    R23Node ActiveEffectFeedback EtgMultiplayerPlugin CompletePacketScratch
+    R23Node ActiveEffectFeedback EtgMultiplayerPlugin CopyPacket
+    $playerPort = R23Node ActiveEffectFeedback EtgMultiplayerPlugin PlayerPacketAccess -Syntax
+    'private static class Port {'
+    foreach ($name in 'MsgPlayerState','PlayerStatePacketSize','WeaponFooterOffset','MsgBossFlagProgress',
+        'MsgBossFlagProgressAck','PoseBatch','PoseBatchSlice','BossFlagProgress') {
+        $decl = @($playerPort.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+        if ($decl.Count -ne 1) { throw "Missing/ambiguous PlayerPacketAccess.$name" }
+        $decl[0].ToString()
+    }
+    '}'
+    Get-B09PacketProjection $index @{ B02='Port.MsgPlayerState','WireProtocol.MsgPlayerPoseBatch','Port.MsgBossFlagProgress','Port.MsgBossFlagProgressAck' }
 
-    # Run real 402 Hello through the pre-seat gate; pin SlotAssign before accepting any wire.
-    Part Identity '[StructLayout(LayoutKind.Explicit)]' 'private const byte MsgHello ='
-    Member Identity 'private static Guid ReadParticipantId('
+    # Use the live 410 pre-seat gate and port while keeping fixture-only native seams.
+    R23Node SessionAuthorityAccess EtgMultiplayerPlugin ReadParticipantId
     Part Blanks 'private readonly WorldReplayOriginContextCore' '// ---- diagnostics'
     'class FlippableCover {}'
     'uint currentEnvelopeBinding {get{return worldReplayOrigin.EnvelopeBinding;}set{worldReplayOrigin.AdmitWorldEnvelope(value);}}'
     'readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore();'
     'readonly SessionAdmissionTransitionsCore sessionAdmission=new SessionAdmissionTransitionsCore();'
-    'readonly WireSessionAdmissionIdentityCore wireAdmission=new WireSessionAdmissionIdentityCore();'
-    'long protocolMismatchRejects {get{return wireAdmission.ProtocolMismatchRejects;}} long contentManifestRejections {get{return wireAdmission.ContentManifestRejections;}}'
+    foreach ($member in 'wireAdmission','wireSessionId','protocolMismatchRejects','contentManifestRejections') {
+        R23Node SessionAuthorityAccess EtgMultiplayerPlugin $member
+    }
     'void ClearGoopState(){throw new NotSupportedException();} void ResetGoopWireSession(){throw new NotSupportedException();}'
-    Member Identity 'private byte[] BuildSlotAssignment('
+    R23Node SessionAuthorityAccess EtgMultiplayerPlugin BuildSlotAssignment
+    R23Node SessionAuthorityAccess EtgMultiplayerPlugin HandleParticipantHello
     Part Session 'private void StampSessionOffer(' 'private void HandlePacket(byte[] data, PeerHandle from)'
-    Part Identity 'private void HandleParticipantHello(' 'if (lobbyRemovedIdentities.Contains(identity)'
-    'admitted++;}'
-    'byte[] Hello(){uint content=LocalContentFingerprint();'
-    Part Identity 'byte[] packet = new byte[ContentManifest.HelloSize +' 'SendTo(packet, manualPeer);'
-    'return packet;}'
+    'byte[] Hello(){return ParticipantIdentityFlow.FixtureHello(new ParticipantIdentityPort(this));}'
+    'internal struct ParticipantIdentityPort {'
+    $participantPort = R23Node SessionAuthorityAccess EtgMultiplayerPlugin ParticipantIdentityPort -Syntax
+    foreach ($name in 'owner','ParticipantIdentityPort','BuildPacket','pickupWireMap','wireSessionId','teamEntryCommitted','PacketSize',
+        'IdentityAnnouncementSize','MsgSlotAssign','participantId','connectionProcessId','admissionAttemptId','IsClient','hosting','sessionStarted',
+        'contentManifestDeferred','contentGateReadyLogged','contentManifestMatches','SendTo','LogBoth','MsgReject','RejectReasonProtocol',
+        'RejectReasonContentManifest','wireAdmission','mySlot','MaxPeers','MaxLobbyCharacterIdentity','EnsureIdentityAnnouncementNamespace',
+        'FindPeerBySlot','localOriginBinding','MsgIdentity','sessionEpoch','identityAnnouncementSequenceCore','lastRosterRevision','rosterRevision') {
+        $decl = @($participantPort.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+        if ($decl.Count -ne 1) { throw "Missing/ambiguous ParticipantIdentityPort.$name" }
+        $decl[0].ToString()
+    }
+    'internal void ObservePreSeatAdmission(){owner.admitted++;} internal uint FixtureFingerprint(){return owner.LocalContentFingerprint();}'
+    'internal uint FixtureBinding(Peer peer){return owner.BindPeerOrigin(peer);} internal void FixtureDeferral(string side){owner.NoteContentDeferral(side);}'
+    '}'
 @'
-        class PickupLayout { public ulong CatalogStamp=0x1248UL,LayoutStamp=0x76261UL; }
-        readonly PickupLayout pickupWireMap=new PickupLayout();
+
+        CompatPickupWireMap pickupWireMap=new CompatPickupWireMap();
         bool contentGateReadyLogged,teamEntryCommitted;
         long contentManifestDeferred,contentManifestMatches;
         int admitted;
-        static class Foyer {public static bool DoMainMenu=true;}
+
         uint BindPeerOrigin(Peer p){return p.originBinding;}
-        void EnsureWireSession(){}
+
+        void EnsureWireSession(){if(wireSessionId==Guid.Empty)throw new InvalidOperationException("unseeded fixture wire");}
         uint LocalContentFingerprint(){return 0x11809160u;}
         void NoteContentDeferral(string s){}
         void RetireBigShotgunRequests(){}
@@ -450,7 +487,7 @@ namespace EtgMultiplayer {
             public void ClearAllVisuals(){}
         }
         static long Admission(){
-            var h=new EtgMultiplayerPlugin();var c=new EtgMultiplayerPlugin(1){mySlot=0,wireSessionId=Guid.Empty,localOriginBinding=0};
+            var h=new EtgMultiplayerPlugin();var c=new EtgMultiplayerPlugin(1){mySlot=0,localOriginBinding=0};c.wireAdmission.Leave();
             var p=h.Join(1);p.participantId=c.participantId;
             byte[] oldHello=c.Hello(),offer=c.Hello(),oldSlot=h.BuildSlotAssignment(p),assignment=h.BuildSlotAssignment(p);
             c.SendTo(offer,c.manualPeer);h.SendTo(assignment,p.handle);
@@ -479,7 +516,7 @@ namespace EtgMultiplayer {
             Check(!c.TryAdmitSlotAssignment(oldSlot)&&c.assignedAdmissionAttempt==Guid.Empty,"legacy response cannot pin");
             Check(!CompatCatalogHello.Matches(assignment,52,c.pickupWireMap.CatalogStamp,c.pickupWireMap.LayoutStamp),"old client rejects response");
             Check(c.TryAdmitSlotAssignment(assignment),"matching response");
-            c.wireSessionId=h.wireSessionId;c.mySlot=1;c.localOriginBinding=p.originBinding;
+            c.wireAdmission.AcceptClient(h.wireSessionId);c.mySlot=1;c.localOriginBinding=p.originBinding;
             const string key="r23a:smoke";
             Check(CompatApi.RegisterPersistentVisualAsset(key,new object()),"register test asset");
             var adapter=new Visuals();var controller=new CompatPersistentVisualController(null,adapter);
@@ -608,6 +645,30 @@ namespace EtgMultiplayer {
     }
 }
 '@
+    'namespace EtgMultiplayer { class CompatPickupWireMap { public ulong CatalogStamp=0x1248UL,LayoutStamp=0x76261UL; }
+        static class Foyer {public static bool DoMainMenu=true;}
+        internal class ParticipantIdentityFlow {'
+    foreach ($name in 'IdentityWireBits','MsgHello','HelloRequesterBoundBlankAck','ProtocolRevision','ReadParticipantId','BuildSlotAssignment','BuildIdentityPacket') {
+        R23Node Identity ParticipantIdentityFlow $name
+    }
+    'static uint LocalContentFingerprint(EtgMultiplayerPlugin.ParticipantIdentityPort port){return port.FixtureFingerprint();}
+        static uint LocalOriginBinding(EtgMultiplayerPlugin.ParticipantIdentityPort port){return port.localOriginBinding;}
+        static uint BindPeerOrigin(EtgMultiplayerPlugin.ParticipantIdentityPort port,EtgMultiplayerPlugin.Peer peer){return port.FixtureBinding(peer);}
+        static void NoteContentDeferral(EtgMultiplayerPlugin.ParticipantIdentityPort port,string side){port.FixtureDeferral(side);}
+        static void EnsureWireSession(EtgMultiplayerPlugin.ParticipantIdentityPort port){if(port.wireSessionId==Guid.Empty)throw new InvalidOperationException("unseeded fixture wire");}'
+    # Preserve the pre-seat cut of this fixture, but take its entire guard from the live owner.
+    $helloGate = R23Node Identity ParticipantIdentityFlow HandleParticipantHello -Syntax
+    $boundary = @($helloGate.Body.Statements | Where-Object { $_.ToString().StartsWith('if (port.lobbyRemovedIdentities.Contains(identity)',[StringComparison]::Ordinal) })
+    if ($boundary.Count -ne 1) { throw 'Missing/ambiguous production pre-seat boundary' }
+    'internal static void HandleParticipantHello(EtgMultiplayerPlugin.ParticipantIdentityPort port, byte[] packet, PeerHandle endpoint){'
+    $helloGate.Body.Statements | Where-Object SpanStart -lt $boundary[0].SpanStart | ForEach-Object ToString
+    'port.ObservePreSeatAdmission();}'
+    'internal static byte[] FixtureHello(EtgMultiplayerPlugin.ParticipantIdentityPort port){uint content=LocalContentFingerprint(port);'
+    Part Identity 'byte[] packet = new byte[ContentManifest.HelloSize +' 'port.SendTo(packet, port.manualPeer);'
+    'return packet;} } }'
+    'namespace EtgMultiplayer { internal static class PacketValidationDispatcher {'
+    R23Node PacketValidation PacketValidationDispatcher CopyPacket
+    '} }'
     # This fixture has always passed transport rejection/completion through its sink.
     # Project the real send flow and host port without adding unrelated native endpoints.
     'namespace EtgMultiplayer { internal static class SendCoalesceFlow { internal interface IPort {'
@@ -619,4 +680,10 @@ namespace EtgMultiplayer {
     'static SendResult CompleteSendTo(IPort port,byte[] data,PeerHandle peer,TransportSendPolicy policy,SendResult result) { return ((EtgMultiplayerPlugin)port).CompleteSendTo(data,peer,policy,result); }'
     '} }'
 )
-Invoke-H2Fixture R23A ($code -join [Environment]::NewLine) $units -Library
+try { Invoke-H2Fixture R23A ($code -join [Environment]::NewLine) $units -Library } catch {
+    if ($_.Exception.Message -match 'R23A\.cs\((\d+),(\d+)\)') {
+        $lines = ($code -join [Environment]::NewLine) -split '\r?\n'
+        $lineNo = [int]$Matches[1]; "Compile line ${lineNo}: $($lines[$lineNo-1])"
+    }
+    throw
+}

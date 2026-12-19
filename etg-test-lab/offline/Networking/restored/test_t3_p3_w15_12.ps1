@@ -2,7 +2,18 @@
 # W15-12. Compare the complete capture owner before and after the lift. Only
 # native game objects, the flood-pool boundary and synchronous transport are stand-ins.
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '../../../support/contracts-pending/test_track_h2_session_audio_goop.ps1')
+$h2Lab = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+$h2Canonical = Join-Path $h2Lab 'offline/Networking/test_track_h2_session_audio_goop.ps1'
+$h2Pending = Join-Path $h2Lab 'support/contracts-pending/test_track_h2_session_audio_goop.ps1'
+$h2Path = if (Test-Path -LiteralPath $h2Canonical) { $h2Canonical }
+    elseif (Test-Path -LiteralPath $h2Pending) { $h2Pending }
+    else { throw "Missing Track H2 helper: $h2Canonical or $h2Pending" }
+$h2Input = Get-Item -LiteralPath $h2Path -Force
+if ($h2Input -isnot [IO.FileInfo]) { throw "Expected a Track H2 script: $h2Path" }
+for ($h2Node = $h2Input; $h2Node; $h2Node = $(if ($h2Node -is [IO.FileInfo]) { $h2Node.Directory } else { $h2Node.Parent })) {
+    if ($h2Node.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked Track H2 input: $h2Node" }
+}
+. $h2Input.FullName
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
 $rel = 'src/Gameplay/ItemsAndOther/Goop/'

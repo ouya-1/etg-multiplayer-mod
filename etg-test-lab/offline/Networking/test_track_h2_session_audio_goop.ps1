@@ -106,12 +106,36 @@ function Invoke-H2Fixture([string]$Name, [string]$Fixture, [string[]]$Units, [sw
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 function Invoke-H2Suite([string]$File, [string]$Summary, [switch]$BeforeR28B) {
-    $path = (Get-TestInputPlainItem (Join-Path $PSScriptRoot (@{'test_r23_b_authoredaudiocaptu.ps1'='../../offline/Presentation/test_r23_b_authoredaudiocaptu.ps1'; 'test_r28_b_goop.ps1'='../../offline/World/test_r28_b_goop.ps1'; 'test_r23_a_session.ps1'='../../offline/Session/test_r23_a_session.ps1'; 'test_r24_a_pickups.ps1'='../../offline/World/test_r24_a_pickups.ps1'}[$File]))).FullName
-    $flags = @()
-    if ($BeforeR28B) { $flags += '-BeforeR28B' }
-    $out = @(& pwsh -NoProfile -File $path @flags 2>&1)
-    $status = $LASTEXITCODE
-    $lines = @($out | ForEach-Object { "$_" })
+    $relative = @{
+        'test_r23_a_session.ps1' = 'offline/Session/test_r23_a_session.ps1'
+        'test_r23_b_authoredaudiocaptu.ps1' = 'offline/Presentation/test_r23_b_authoredaudiocaptu.ps1'
+        'test_r24_a_pickups.ps1' = 'offline/World/test_r24_a_pickups.ps1'
+        'test_r28_b_goop.ps1' = 'offline/World/test_r28_b_goop.ps1'
+    }[$File]
+    if (!$relative) { throw "Unknown H2 suite: $File" }
+    # Canonical Networking and pending both have two directory levels below the lab.
+    $lab = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+    $inputFile = Get-TestInputPlainItem (Join-Path $lab $relative)
+    if ($inputFile -isnot [IO.FileInfo]) { throw "Expected a test script: $($inputFile.FullName)" }
+    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($arg in '-NoProfile','-NonInteractive','-File',$inputFile.FullName) { $start.ArgumentList.Add($arg) }
+    if ($BeforeR28B) { $start.ArgumentList.Add('-BeforeR28B') }
+    # Existing historical controls must use local blobs or fail; never fetch a missing pin.
+    $start.Environment['GIT_NO_LAZY_FETCH'] = '1'
+    $start.Environment['GIT_ALLOW_PROTOCOL'] = ''
+    $start.Environment['GIT_OPTIONAL_LOCKS'] = '0'
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $out = $process.StandardOutput.ReadToEndAsync()
+        $err = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        $status = $process.ExitCode
+        $lines = @(($out.GetAwaiter().GetResult() + [Environment]::NewLine +
+                    $err.GetAwaiter().GetResult()) -split '\r?\n' | Where-Object { $_ -ne '' })
+    } finally { $process.Dispose() }
     $valid = @($lines -cmatch $Summary).Count -eq 1
     if ($BeforeR28B) {
         # The old code must reach Main and fail an actual replay/settlement invariant.
@@ -126,18 +150,27 @@ function Invoke-H2Suite([string]$File, [string]$Summary, [switch]$BeforeR28B) {
     }
     if (!$valid) {
         $lines
-        throw "Unexpected $File $flags exit=$status or summary"
+        throw "Unexpected $File (BeforeR28B=$BeforeR28B) exit=$status or summary"
     }
     if ($BeforeR28B) {
         "EXPECTED 169d3f88 exit=$status " + ($lines -cmatch $Summary)[0]
+        "EXPECTED replay failures: wrong floor polluted work; active replay consumed lower cut"
     } else { $lines }
 }
 
 $wire = 'wire=255 compat=410 nativeUnityExecution=false'
 $goop = 'test_r28_b_goop.ps1'
-Invoke-H2Suite 'test_r23_a_session.ps1' "^R23A PASS checks=[1-9]\d* failures=0 warm=8192 allocatedBytes=0 $wire$"
-Invoke-H2Suite 'test_r23_b_authoredaudiocaptu.ps1' "^R23B checks=[1-9]\d* failures=0 allocatedBytes=0 $wire$"
-Invoke-H2Suite 'test_r24_a_pickups.ps1' "^R24A checks=[1-9]\d* failures=0 warmIterations=8192 allocatedBytes=0 $wire$"
-Invoke-H2Suite $goop "^R28B checks=[1-9]\d* failures=0 warm=8192 allocatedBytes=0 $wire network=false$"
-Invoke-H2Suite $goop "^R28B checks=[1-9]\d* failures=[1-9]\d* warm=8192 allocatedBytes=\d+ $wire network=false$" -BeforeR28B
+$suites = @(
+    @{ File = 'test_r23_a_session.ps1'; Summary = "^R23A PASS checks=[1-9]\d* failures=0 warm=8192 allocatedBytes=0 $wire$" }
+    @{ File = 'test_r23_b_authoredaudiocaptu.ps1'; Summary = "^R23B checks=[1-9]\d* failures=0 allocatedBytes=0 $wire$" }
+    @{ File = 'test_r24_a_pickups.ps1'; Summary = "^R24A checks=[1-9]\d* failures=0 warmIterations=8192 allocatedBytes=0 $wire$" }
+    @{ File = $goop; Summary = "^R28B checks=[1-9]\d* failures=0 warm=8192 allocatedBytes=0 $wire network=false$" }
+    @{ File = $goop; Summary = "^R28B checks=[1-9]\d* failures=[1-9]\d* warm=8192 allocatedBytes=\d+ $wire network=false$"; BeforeR28B = $true }
+)
+# Keep independent evidence, but never print PASS if any suite or control failed.
+$failures = [Collections.Generic.List[string]]::new()
+foreach ($suite in $suites) {
+    try { Invoke-H2Suite @suite } catch { $failures.Add($_.Exception.Message) }
+}
+if ($failures.Count -gt 0) { throw "Track H2 failed: $($failures -join '; ')" }
 'Track H2 PASS suites=4 negativeControls=1 warm=8192 allocatedBytes=0 wire=255 compat=410 C#5/CoreCLR'
