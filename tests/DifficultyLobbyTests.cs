@@ -70,6 +70,7 @@ namespace EtgMultiplayer
                 r.MobShotSpeedBps += 500;
                 Check(r.ClassifyPreset() == DifficultyPresetId.Custom && !r.EqualsCoreDifficulty(presets[i]),
                     id + " one changed field");
+                Check(r.NormalizedForLobby().Equals(presets[i]), id + " unused speed keeps preset");
                 r.MobShotSpeedBps -= 500;
                 Check(r.ClassifyPreset() == id, id + " restored");
                 r.ActiveFloorPlayerCount = 4;
@@ -83,6 +84,17 @@ namespace EtgMultiplayer
                 Check(r.ActiveFloorPlayerCount == 0 && r.PresetId == i && r.BossShotSpeedBps == 10000
                     && r.ShellBudgetBps == presets[i].ShellBudgetBps, id + " derived fields");
             }
+            RunDifficultyRules legacy = n;
+            legacy.MobShotSpeedBps = 8000;
+            legacy.BossIntervalBps = 12000;
+            legacy.PresetId = (byte)DifficultyPresetId.Custom;
+            CheckConfig(legacy);
+            Check(legacy.NormalizedForLobby().Equals(n), "legacy controls do not turn Normal into Custom");
+            legacy.BossIntervalBps = 8000;
+            legacy.SetFlag(RunDifficultyRules.FlagEnhancedBoss, true);
+            RunDifficultyRules edited = legacy.NormalizedForLobby();
+            Check(edited.BossIntervalBps == 8000 && edited.PresetId == (byte)DifficultyPresetId.Custom,
+                "shorter interval preserved");
             RunDifficultyRules bad;
             Check(!RunDifficultyRules.TryParseConfigString("", out bad), "empty preference");
             Check(!RunDifficultyRules.TryParseConfigString("broken", out bad), "broken preference");

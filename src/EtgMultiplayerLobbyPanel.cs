@@ -49,7 +49,7 @@ namespace EtgMultiplayer
         private int steamBoardFakeCount;
 
         private LobbyFrame ruleCard, ruleDialogFrame;
-        private dfLabel ruleTitle, rulePlayers, rulePreset, ruleSummary, ruleChallenge, rulePreview, ruleDraftPreview;
+        private dfLabel ruleTitle, rulePlayers, rulePreset, ruleSummary, ruleChallenge, rulePreview, ruleDraftPreview, ruleAttackHint;
         private dfButton rulePrevious, ruleNext, ruleCustom, ruleCancel, ruleApply, ruleReset;
         private readonly dfButton[] ruleChecks = new dfButton[3], ruleTabs = new dfButton[4],
             ruleLoads = new dfButton[3], ruleMinus = new dfButton[6], rulePlus = new dfButton[6];
@@ -331,11 +331,8 @@ namespace EtgMultiplayer
                     new RuleStep("Mob attack rate", "小怪攻击频率", 7500, 15000, 500, RuleUnit.Percent,
                         () => ruleDraft.MobAttackRateBps,
                         v => ruleDraft.MobAttackRateBps = (ushort)v),
-                    new RuleStep("Mob shot speed", "小怪弹速", 8000, 12000, 500, RuleUnit.Percent,
-                        () => ruleDraft.MobShotSpeedBps,
-                        v => ruleDraft.MobShotSpeedBps = (ushort)v),
-                    new RuleStep("Boss attack interval", "Boss 攻击间隔", 8000, 12000, 500, RuleUnit.Percent,
-                        () => ruleDraft.BossIntervalBps,
+                    new RuleStep("Enhanced boss attack interval", "强化 Boss 攻击间隔", 8000, 10000, 500, RuleUnit.Percent,
+                        () => Math.Min(10000, (int)ruleDraft.BossIntervalBps),
                         v => ruleDraft.BossIntervalBps = (ushort)v),
                     new RuleStep("Enhanced bosses", "强化 Boss", 0, 1, 1, RuleUnit.Switch,
                         () => ruleDraft.HasFlag(RunDifficultyRules.FlagEnhancedBoss) ? 1 : 0,
@@ -403,6 +400,8 @@ namespace EtgMultiplayer
                 order.Add(ruleMinus[i]);
                 order.Add(rulePlus[i]);
             }
+            ruleAttackHint = RuleDialogLabel("AttackHint");
+            ruleAttackHint.Color = LobbySky;
             ruleDraftPreview = RuleDialogLabel("DraftPreview");
             ruleDraftPreview.Color = LobbySky;
             for (int i = 0; i < ruleLoads.Length; i++)
@@ -477,6 +476,14 @@ namespace EtgMultiplayer
                 if (focusMinus) ruleMinus[i].Focus();
             }
             int n = GetLobbyPreviewPlayerCount();
+            ruleAttackHint.IsVisible = rulePage == 1;
+            if (ruleAttackHint.IsVisible)
+            {
+                LobbyPlace(ruleAttackHint, 36, 282, 888, 90, s);
+                ruleAttackHint.Text = MenuText(
+                    "Mob shot speed is fixed.\nBoss intervals are unchanged in Turbo or Challenge mode.",
+                    "小怪弹速不可调。\n加速模式或挑战模式下，强化 Boss 攻击间隔不生效。");
+            }
             LobbyPlace(ruleDraftPreview, 36, 382, 888, 66, s);
             DifficultyPresetId draftPreset = ruleDraft.ClassifyPreset();
             ruleDraftPreview.Text = !ready ? MenuText("Syncing...", "同步中...") :
