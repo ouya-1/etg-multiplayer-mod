@@ -946,10 +946,7 @@ namespace EtgMultiplayer
             activeItemAnswers.Clear();
             activeItemAnswerOrder.Clear();
             activeItemAnswerIncarnation.Clear();
-            activeItemWatermarks.Clear();
-#if ACTIVE_ITEM_RETIREMENT_WINDOW
-            activeItemRetiredBits.Clear();
-#endif
+            FixtureClearRetirement();
             activeItemNextAllowed.Clear();
             pendingEscapeFrom = null;
             pendingEscapeTo = null;
@@ -991,18 +988,41 @@ namespace EtgMultiplayer
         {
             ClearActiveItemState();
         }
-        public int TestWatermarkSlots { get { return activeItemWatermarks.Count; } }
+        // Inspect actual owner storage only for test diagnostics, including orphan bits after reset.
+        // Historical fixtures predate the state holder and keep these dictionaries on the plugin.
+        private object FixtureRetirementOwner()
+        {
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var owner = typeof(EtgMultiplayerPlugin).GetField("activeEffectsState", flags);
+            return owner == null ? (object)this : owner.GetValue(this);
+        }
+        private Dictionary<int,T> FixtureRetirementMap<T>(string field)
+        {
+            object owner = FixtureRetirementOwner();
+            return (Dictionary<int,T>)owner.GetType().GetField(field, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(owner);
+        }
+        private void FixtureClearRetirement()
+        {
+            object owner = FixtureRetirementOwner();
+            var clear = owner.GetType().GetMethod("ClearActiveItemRetirement", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            if (clear != null) { clear.Invoke(owner, null); return; }
+            FixtureRetirementMap<uint>("activeItemWatermarks").Clear();
+#if ACTIVE_ITEM_RETIREMENT_WINDOW
+            FixtureRetirementMap<ulong>("activeItemRetiredBits").Clear();
+#endif
+        }
+        public int TestWatermarkSlots { get { return FixtureRetirementMap<uint>("activeItemWatermarks").Count; } }
         public uint TestWatermark(int slot)
         {
             uint watermark;
-            return activeItemWatermarks.TryGetValue(slot, out watermark) ? watermark : 0;
+            return FixtureRetirementMap<uint>("activeItemWatermarks").TryGetValue(slot, out watermark) ? watermark : 0;
         }
         public int TestRetiredSlots
         {
             get
             {
 #if ACTIVE_ITEM_RETIREMENT_WINDOW
-                return activeItemRetiredBits.Count;
+                return FixtureRetirementMap<ulong>("activeItemRetiredBits").Count;
 #else
                 return 0;
 #endif

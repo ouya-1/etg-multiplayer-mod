@@ -39,7 +39,8 @@ $flowMembers = (Members $flow @('PitSweepImmediateQuota','PitSweepDeferredPerFra
     'TryCapturePickupStateForSweep','IsPitSweepCommitted','IsFloorTransitionApplicableForPitSweep','TryCommitPitSweepOnce',
     'PitSweepCarryoverPayload','EnqueuePitSweepCarryover','TryDeliverPitSweepCarryoverEntry','TickPitSweepCarryover')) -join [Environment]::NewLine
 $portNames = @('owner','PitSweepPort','PickupEnumerator') + @([regex]::Matches($flowMembers,'\b(?:port|Port)\.(\w+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -CaseSensitive -Unique)
-$portMembers = (Members (TypeNode $hostSource 'PitSweepPort') $portNames) -join [Environment]::NewLine
+$portMembers = (Members (TypeNode $hostSource 'PitSweepPort') ($portNames + 'ClearScratchPickups' | Sort-Object -CaseSensitive -Unique)) -join [Environment]::NewLine
+$coinSweep = (Members (TypeNode (Source 'CurrencyClaims') 'CurrencyClaimCoordinator') @('SweepFloorCoins')) -creplace '\bPort\b','CurrencyClaimPort'
 $members = @(
     Members $hostNode @('PitSweepTransactionState','pitSweepTransaction','PendingFloorSweepReport','RatCollapseDrops',
         'RelocateRatPhaseCollapseLoot','TryCommitPitSweepOnce','TryRedropRatPunchoutEntry','TryDeliverPitSweepCarryoverEntry','TickPitSweepCarryover')
@@ -149,7 +150,7 @@ namespace EtgMultiplayer
         static F1RatPitSweep current;
         F1RatPitSweep() { current = this; Time.unscaledTime = 0f; }
 
-        // The full transaction runs with no coins, remote players or eligible ground pickups.
+        // Relative to the base Rat cases, only the coin scenario adds tracked currency.
         class FloorDescriptor {}
 
         internal class WorldCoin
@@ -159,7 +160,11 @@ namespace EtgMultiplayer
             public bool isMeta = false;
         }
         internal struct PeerHandle {}
-        internal class CoinTerminals { public bool IsTerminal(uint id) { return false; } }
+        internal class CoinTerminals
+        {
+            internal readonly HashSet<uint> Done = new HashSet<uint>();
+            public bool IsTerminal(uint id) { return Done.Contains(id); }
+        }
         internal class CurrencyState
         {
             public readonly CoinTerminals coinTerminals = new CoinTerminals();
@@ -170,8 +175,30 @@ namespace EtgMultiplayer
         internal class KeyBulletPickup : PickupObject {}
         static bool IsOrdinarySharedKey(PickupObject p) { return p != null && (p.id == 67 || p.id == 147); }
         bool CreditSharedKeyPickup(int netId, KeyBulletPickup p) { throw new Exception("unexpected ordinary key"); }
-        void GrantPersonalCoinReturn(WorldCoin coin, byte slot, uint id, PeerHandle peer) {}
-        void GrantTeamIncome(WorldCoin coin, int slot, uint id, PeerHandle peer) {}
+        readonly CurrencyClaimCoordinator CurrencyClaims = new CurrencyClaimCoordinator();
+        struct CurrencyClaimPort
+        {
+            internal readonly F1RatPitSweep owner;
+            internal CurrencyClaimPort(F1RatPitSweep owner) { this.owner = owner; }
+            internal CurrencyState State { get { return owner.currencyState; } }
+            internal const byte CoinPhaseGrounded = F1RatPitSweep.CoinPhaseGrounded;
+        }
+        sealed class CurrencyClaimCoordinator
+        {
+            $coinSweep
+            void GrantPersonalCoinReturn(CurrencyClaimPort port, WorldCoin coin, byte slot, uint id, PeerHandle peer)
+            { port.owner.RecordCoinGrant("personal", coin, slot, id, peer); }
+            void GrantTeamIncome(CurrencyClaimPort port, WorldCoin coin, byte slot, uint id, PeerHandle peer)
+            { port.owner.RecordCoinGrant("team", coin, slot, id, peer); }
+        }
+        readonly List<string> coinGrants = new List<string>();
+        Action<WorldCoin> onCoinGrant;
+        void RecordCoinGrant(string kind, WorldCoin coin, byte slot, uint id, PeerHandle peer)
+        {
+            Check(id == 0 && peer.Equals(default(PeerHandle)), "floor sweep is not a network claim");
+            coinGrants.Add(kind + ":" + coin.coinId + ":" + slot);
+            if (onCoinGrant != null) onCoinGrant(coin);
+        }
         readonly Dictionary<int, int> activeHostRatThefts = new Dictionary<int, int>();
         void NotifyHostPickupClaimedForRatTheft(NetPickup p, int slot) {}
         bool HasHostPickupCapacity(int count) { return true; }
@@ -261,7 +288,16 @@ namespace EtgMultiplayer
         void PublishPickupDefinition(NetPickup p) { published.Add(p.state.pickupId); }
         static int NetworkRoomKey(IntVector2 pos) { return pos.key; }
         void CommitHostPickup(NetPickup p, int slot) { p.claimed = true; }
-        void LogBoth(string message) {}
+        int sweepReports;
+        string sweepLog;
+        void LogBoth(string message)
+        {
+            if (message.StartsWith("FLOOR-PIT-SWEEP ", StringComparison.Ordinal))
+            {
+                sweepReports++;
+                sweepLog = message;
+            }
+        }
 
         bool TryAcquireSharedPickup(PickupState state, PickupObject p, PlayerController host)
         {
@@ -442,6 +478,45 @@ namespace EtgMultiplayer
                 && here.deliveredMask == 0x41 && second.deliveredMask == 0x40
                 && drops.SequenceEqual(new int[] {Key,12,13}), "only current floor, independent entries");
         }
+        WorldCoin SeedCoin(uint id, int amount, int slot = -1, int floor = 7, bool meta = false)
+        {
+            var coin = new WorldCoin { coinId = id, amount = amount, personalOwnerSlot = slot,
+                floor = floor, phase = CoinPhaseGrounded, isMeta = meta };
+            currencyState.worldCoins.Add(id, coin);
+            return coin;
+        }
+        void FloorCoins()
+        {
+            SeedCoin(1, 5); SeedCoin(2, 7, 2); SeedCoin(3, 90);
+            WorldCoin laterNonGrounded = SeedCoin(4, 90);
+            SeedCoin(5, 90); SeedCoin(6, 0); SeedCoin(7, 90, meta: true);
+            SeedCoin(8, 90, floor: 8); SeedCoin(9, 90).phase = 0;
+            SeedCoin(10, 90); currencyState.coinTerminals.Done.Add(10);
+            currencyState.worldCoins.Add(11, null);
+            onCoinGrant = delegate(WorldCoin coin) {
+                if (coin.coinId == 1) {
+                    currencyState.worldCoins.Remove(1);
+                    SeedCoin(99, 90);
+                    currencyState.coinTerminals.Done.Add(3);
+                    laterNonGrounded.phase = 0;
+                }
+                if (coin.coinId == 5) throw new InvalidOperationException("one failed credit");
+            };
+            List<WorldCoin> scratch = pitSweepTransaction.scratchSweepCoins;
+            FloorSweep(7);
+            Check(coinGrants.SequenceEqual(new[] {"team:1:0", "personal:2:2", "team:5:0", "team:6:0"}),
+                "snapshot survives dictionary mutation; recheck later terminal/phase; failed grant does not stop iteration");
+            Check(pitSweepTransaction.pendingFloorSweepReport.coins == 13
+                && pitSweepTransaction.pendingFloorSweepReport.totalItems == 1
+                && sweepReports == 1 && sweepLog.EndsWith(" skipped=2", StringComparison.Ordinal),
+                "routing, amount fallback and one report; Meta and throwing grant are the only skips");
+            Check(ReferenceEquals(scratch, pitSweepTransaction.scratchSweepCoins) && scratch.Count == 0
+                && scratch.Capacity == 64 && pitSweepTransaction.scratchSweepPickups.Count == 0
+                && floorSweepSilentDepth == 0 && !pitSweepTransaction.pitSweepInProgress, "same scratch, cleared by transaction finally");
+            FloorSweep(7);
+            Check(coinGrants.Count == 4 && sweepReports == 1 && pitSweepTransaction.pendingFloorSweepReport.coins == 13,
+                "same floor does not repeat credit or report");
+        }
         public static string Run()
         {
             int[] three = new int[] {11,12,13};
@@ -461,7 +536,8 @@ namespace EtgMultiplayer
             new F1RatPitSweep().CollapseThenFloor();
             new F1RatPitSweep().RejectedCarryover();
             new F1RatPitSweep().Guards();
-            return "PASS #2359 F1: 16 offline Rat Punchout pit-sweep scenarios (C# 5)";
+            new F1RatPitSweep().FloorCoins();
+            return "PASS #2359 F1: 16 Rat Punchout pit-sweep scenarios + 1 projected coin sweep (C# 5)";
         }
     }
 }

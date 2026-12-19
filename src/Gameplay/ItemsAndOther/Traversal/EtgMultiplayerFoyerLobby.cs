@@ -275,11 +275,8 @@ namespace EtgMultiplayer
             participants[peer.participantId] = peer;
             lobbyHolds[peer.assignedSlot] = Time.unscaledTime + LobbyReconnectHoldSeconds;
             lobbyHoldMask |= (byte)(1 << peer.assignedSlot);
-            NoteLobbyEvent("P" + (peer.assignedSlot + 1)
+            PublishLobbyHoldChange("P" + (peer.assignedSlot + 1)
                 + MenuText(" lost connection; seat held 30s", " 掉线，保留席位 30 秒"));
-            ResetLobbyReadiness();
-            lobbyMembership.AdvanceRevision();
-            SendLobbyState();
             return true;
         }
 
@@ -288,28 +285,19 @@ namespace EtgMultiplayer
             return lobbyHolds.ContainsKey(slot);
         }
 
-        private void ClearLobbyHold(int slot)
-        {
-            if (!lobbyHolds.Remove(slot)) return;
-            lobbyHoldMask &= (byte)~(1 << slot);
-            lobbyHoldSeconds[slot] = 0;
-            NoteLobbyEvent("P" + (slot + 1) + MenuText(" reconnected", " 已重连"));
-            ResetLobbyReadiness();
-            lobbyMembership.AdvanceRevision();
-        }
-
         // 重连回到原席位：清掉保留标记并立刻下发一份新快照（客户端不必等 0.5s 周期）。
         private bool ClearLobbyHoldAndResend(int slot)
         {
-            if (!lobbyHolds.ContainsKey(slot)) return false;
-            ClearLobbyHold(slot);
-            SendLobbyState();
+            if (!lobbyHolds.Remove(slot)) return false;
+            lobbyHoldMask &= (byte)~(1 << slot);
+            lobbyHoldSeconds[slot] = 0;
+            PublishLobbyHoldChange("P" + (slot + 1) + MenuText(" reconnected", " 已重连"));
             return true;
         }
 
         private void ReleaseLobbyHold(int slot)
         {
-            lobbyHolds.Remove(slot);
+            if (!lobbyHolds.Remove(slot)) return;
             lobbyHoldMask &= (byte)~(1 << slot);
             lobbyHoldSeconds[slot] = 0;
             Peer held = null;
@@ -325,8 +313,13 @@ namespace EtgMultiplayer
             lobbyNames.Remove(slot);
             lobbyMembership.ReleaseExpiredSeat(slot);
             lobbyReadiness.LeaveFoyer(slot);
-            NoteLobbyEvent("P" + (slot + 1)
+            PublishLobbyHoldChange("P" + (slot + 1)
                 + MenuText(" reconnect window expired", " 重连保留超时，已离开"));
+        }
+
+        private void PublishLobbyHoldChange(string message)
+        {
+            NoteLobbyEvent(message);
             ResetLobbyReadiness();
             lobbyMembership.AdvanceRevision();
             SendLobbyState();

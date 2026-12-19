@@ -194,7 +194,6 @@ namespace EtgMultiplayer
         internal void AuthorityLogBoth(string msg) { LogBoth(msg); }
         internal SendResult AuthorityTrySendWorldPacketToPeer(byte[] packet, PeerHandle target) { return TrySendWorldPacketToPeer(packet, target); }
         internal byte[] AuthorityBuildActiveItemUsedPacket(int slot, int itemId, uint ordinal, byte profile, Vector2 point, byte result, byte reason) { return BuildActiveItemUsedPacket(slot, itemId, ordinal, profile, point, result, reason); }
-        internal void AuthorityMarkActiveItemRetired(int slot, uint ordinal) { MarkActiveItemRetired(slot, ordinal); }
         internal void AuthoritySendActiveItemUsed(Peer recipient, int itemId, uint ordinal, byte profile, Vector2 point, byte result, byte reason) { SendActiveItemUsed(recipient, itemId, ordinal, profile, point, result, reason); }
         internal bool AuthorityIsFinite(float value) { return IsFinite(value); }
         internal PlayerItem AuthorityReadActiveItem(int wireId) { return ReadActiveItem(wireId); }

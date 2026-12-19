@@ -313,7 +313,7 @@ namespace EtgMultiplayer
             else if (type == WorldKeys.MsgTableFlip) { if (port.IsClient) port.HandleTableFlip(data); return true; }
             else if (type == WorldKeys.MsgEnvironmentState) { if (port.IsClient) port.HandleEnvironmentState(data); return true; }
             else if (type == CrestOfferingWire.Message) { if (port.IsClient) port.HandleCrestOfferingPacket(data, from); return true; }
-            else if (type == WorldKeys.MsgGenAuthority) { if (port.IsClient) port.HandleGenAuthorityChunk(data); return true; }
+            else if (type == GenerationAuthorityWire.MsgGenAuthority) { if (port.IsClient) port.HandleGenAuthorityChunk(data); return true; }
             return false;
         }
 

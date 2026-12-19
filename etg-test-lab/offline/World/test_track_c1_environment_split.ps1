@@ -82,7 +82,7 @@ Check ($ruleTypes.Count -eq 1 -and $ruleTypes[0].Identifier.ValueText -ceq 'Envi
     $ruleTypes[0].Modifiers.ValueText -cnotcontains 'partial' -and $rules -notmatch 'UnityEngine|HarmonyLib|EtgMultiplayerPlugin') 'rules do not depend on Unity, Harmony, or plugin partial'
 # A historical field/file inventory is not a runtime contract. Preserve the
 # callable adapter signatures and the actual ordered Harmony patch expressions.
-foreach ($pair in @(@('ClassifyEnvironmentRequest',3),@('TerminalStamp',3),@('IsReceiptTerminal',2))) {
+foreach ($pair in @(@('ClassifyEnvironmentRequest',3),@('IsReceiptTerminal',2))) {
     $old = Method $before $pair[0] $pair[1]
     $new = Method $source $pair[0] $pair[1]
     $oh = $old.ToString().Substring(0,$old.Body.Span.Start-$old.Span.Start) -replace '\s+',' '
@@ -123,7 +123,8 @@ foreach ($name in 'EnvironmentChestMimicTransformed','EnvironmentChestFuseExplod
 $oldReceipt = (Method $before 'IsReceiptTerminal' 2).ToString().Replace('IsReceiptTerminal(', 'PinnedReceiptTerminal(')
 $oldRetry = (Method $before 'ClassifyEnvironmentRequest' 3).ToString().Replace('ClassifyEnvironmentRequest(', 'PinnedRetry(')
 $surface = @($settle.ToString(),$oldReceipt,$oldRetry)
-foreach ($pair in @(@('ClassifyEnvironmentRequest',3),@('TerminalStamp',3),@('IsReceiptTerminal',2),@('IsReceiptTerminal',1))) {
+# Stamp packing is owned by the compiled EnvironmentRefactorRules, not a Plugin adapter.
+foreach ($pair in @(@('ClassifyEnvironmentRequest',3),@('IsReceiptTerminal',2),@('IsReceiptTerminal',1))) {
     $surface += (Method $source $pair[0] $pair[1]).ToString()
 }
 
@@ -156,7 +157,7 @@ $suffix = @'
         long sum = 0;
         for (int i = 0; i < n; i++) {
             byte kind = (byte)i, status = (byte)(i >> 8);
-            if (IsReceiptTerminal(kind,status)) sum += TerminalStamp(kind,status,(uint)i);
+            if (IsReceiptTerminal(kind,status)) sum += EnvironmentRefactorRules.TerminalStamp(kind,status,(uint)i);
             sum += ClassifyEnvironmentRequest(i % 9,0,2);
         }
         return sum;
@@ -179,9 +180,10 @@ $suffix = @'
         Expect(!IsReceiptTerminal(trap),"repeatable trap is not terminal on the host");
         trap.terminalTrigger = true;
         Expect(IsReceiptTerminal(trap),"proven terminal trap is terminal on the host");
-        Expect(TerminalStamp(255,255,uint.MaxValue) == 0xFFFFFFFFFFFFL,"full terminal stamp");
-        Expect(TerminalStamp(2,1,1) != TerminalStamp(1,2,1),"kind/status ordering");
-        Expect(TerminalStamp(1,1,1) != TerminalStamp(1,1,2),"revision in stamp");
+        Expect(EnvironmentRefactorRules.TerminalStamp(255,255,uint.MaxValue) == 0xFFFFFFFFFFFFL,"full terminal stamp");
+        Expect(EnvironmentRefactorRules.TerminalStamp(2,1,1) != EnvironmentRefactorRules.TerminalStamp(1,2,1),"kind/status ordering");
+        Expect(EnvironmentRefactorRules.TerminalStamp(1,1,1) != EnvironmentRefactorRules.TerminalStamp(1,2,1),"revision in stamp");
+        Expect(EnvironmentRefactorRules.TerminalStamp(0x12,0x34,0x56789ABCu) == 0x56789ABC1234L,"exact revision/kind/status byte order");
         Expect(MsgTableFlip == 0x7C && TableFlipPacketSize == 32,"table packet contract");
         Expect(MsgEnvironmentState == 0x7D && EnvironmentPacketSize == 40,"environment packet contract");
         Expect(MsgEnvironmentAck == 0x85,"ACK opcode");

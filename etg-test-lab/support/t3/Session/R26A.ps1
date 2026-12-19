@@ -172,10 +172,9 @@ $r26Members = @(
     '}'
     Get-T3Members GhostEquipment 'midRunGhostWait MidRunJoin localMidRunGhostWaiting midRunJoinWarpIntent MidRunPort ClientGameplayReadiness ReadinessBlockMask NoteMidRunJoinAdmitted ComputeClientGameplayReadiness'
     'internal struct MidRunJoinPort {'
-    Get-R26Nested GhostEquipment MidRunJoinPort 'owner MidRunJoinPort IsClient SessionStarted Connected LocalSlot LoadingClientFloor CurrentFloor FollowedFloor LocalFloor RecoveryPending ExplicitFloorPending CatchUp Run HostFloor RetireActiveItemAnswersForRebind LogBoth'
-    # The fixture flattens the effects state onto Mod; expose the same owner to the flow.
-    (Get-R26Nested GhostEquipment MidRunJoinPort Effects).Replace('EtgMultiplayer.EtgMultiplayerActiveEffectsState Effects','EtgMultiplayerPlugin Effects')
+    Get-R26Nested GhostEquipment MidRunJoinPort 'owner MidRunJoinPort IsClient SessionStarted Connected LocalSlot LoadingClientFloor CurrentFloor FollowedFloor LocalFloor RecoveryPending ExplicitFloorPending CatchUp Run HostFloor PrepareActiveEffectsForNewMidRunSeat LogBoth'
     '}'
+    Get-T3Members ActiveEffectFeedback PrepareActiveEffectsForNewMidRunSeat
     Get-T3Members Session sessionAdmission
     Get-T3Members CoopRecoveryInteractionCore 'CoopRecoveryInteractionCore coopRecoveryInteraction'
     Get-T3Members HostContinuation clientHostResumeRequired
@@ -226,7 +225,7 @@ $r26Members = @(
         activeItemDamageCreditReceived activeItemDamageCreditAppliedAmount activeItemDamageCreditIgnored
         damageCreditSkipLogSuppressed activeItemDamageCreditAppliedTotal activeItemUseOrdinal
         activeItemRestoredOrdinal activeItemLocalBoundSlot lastActiveItemRequestByProfile
-        activeItemWatermarks activeItemRetiredBits activeItemAnswers activeItemAnswerOrder activeItemAnswerIncarnation
+        activeItemWatermarks activeItemRetiredBits ClearActiveItemRetirementForSlot activeItemAnswers activeItemAnswerOrder activeItemAnswerIncarnation
         activeItemAckPackets activeItemAckOrder activeItemAnswerGeneration activeItemRateKeyScratch activeItemNextAllowed activeItemLocalCheeses' EtgMultiplayerActiveEffectsState
     'internal static class AuthorityValues {'
     Get-R26Nested ItemSustainedTxns AuthorityValues 'ActiveItemAnswerResendInterval ActiveItemProfileOffset ActiveItemReasonDeferred ActiveItemReasonIndeterminate ActiveItemReasonNone ActiveItemReasonProfile ActiveItemReasonUnknownItem ActiveItemRequestFlagsOffset ActiveItemRequestFlagsReceipt ActiveItemResultExecuted ActiveItemResultRejected ActiveItemUseDatagramSize ActiveProfileDrill ActiveProfileEscape ActiveProfileEscapeRope ActiveProfileGoopLine ActiveProfileHeal ActiveProfileRoomObject ActiveProfileStrike ActiveProfileSummon MaxPeers MsgActiveItemUse ProtocolRevision TeleporterDestinationMask TeleporterRoom'

@@ -38,7 +38,7 @@ $badgeFields = @($badge.Node.Members | Where-Object {
 $parts += "internal sealed class VersionBadge { $($badgeFields -join [char]10) }"
 $parts += (Get-TestMember -Index $index -Id "F:$plugin.versionBadgeTailState").Source
 $checks += 'Check(a.versionBadgeTailState != null && b.versionBadgeTailState != null && !Object.ReferenceEquals(a.versionBadgeTailState,b.versionBadgeTailState));'
-foreach ($type in 'NativeGenerationStep','NativeGenerationRecord','HuntProgressNative','HuntProgressRecipient','GenAuthorityPacketBytes','LayoutBarrierNative32') {
+foreach ($type in 'NativeGenerationStep','NativeGenerationRecord','HuntProgressNative','HuntProgressRecipient','LayoutBarrierNative32') {
     $parts += (Get-TestMember -Index $index -Id "T:$plugin.$type").Source
 }
 foreach ($method in 'ClearNativeGenerationTrace','RefreshHuntProgressRun','ClearCompatChestReconnectState',
@@ -87,6 +87,7 @@ namespace EtgMultiplayer {
 internal class Chest {}
 internal struct PeerHandle {}
 // CHEST FLOW
+// GENERATION WIRE
 public class EtgMultiplayerPlugin : ChestReconnectSnapshotFlow.IPort {
     const int MaxPeers = 3;
     class KeyboardBindingMenuOption {} class Material {} class PauseMenuController {}
@@ -102,8 +103,7 @@ public class EtgMultiplayerPlugin : ChestReconnectSnapshotFlow.IPort {
     class Peer { public int layoutFloor, layoutJudgedFloor; public uint layoutHash, originBinding; }
     // Stub the protocol inputs, not the production encoders.
     const uint Magic = 0x12345678;
-    const byte ProtocolRevision = 255, MsgGenAuthority = 0xAE;
-    const int GenAuthorityHeaderSize = 56, GenAuthorityChunkBytes = 1100;
+    const byte ProtocolRevision = 255;
     int hostGenAuthorityFloor = 5;
     uint hostGenAuthorityEpoch = 9;
     byte[] hostGenAuthorityDigest = new byte[32], hostGenAuthorityBytes = new byte[1101];
@@ -135,6 +135,9 @@ public class EtgMultiplayerPlugin : ChestReconnectSnapshotFlow.IPort {
         a.hostGenAuthorityBytes[1100] = 77;
         byte[] tail = a.BuildGenAuthorityPacket(1100);
         Check(tail.Length == 57 && tail[56] == 77 && BitConverter.ToInt32(tail,20) == 1100);
+        GenerationAuthorityWire.Header generation;
+        Check(GenerationAuthorityWire.TryReadHeaderRange(tail,0,tail.Length,out generation) &&
+            generation.Floor == 5 && generation.Epoch == 9 && generation.Total == 1101 && generation.Offset == 1100);
         LayoutBarrierTailState layout = a.layoutBarrierTailState;
         Check(layout.layoutMismatchFloor == -1 && layout.layoutRestartAt == -1f);
         layout.layoutMismatchFloor = 2; layout.layoutRestartAt = 1;
@@ -176,7 +179,15 @@ public class EtgMultiplayerPlugin : ChestReconnectSnapshotFlow.IPort {
 }
 }
 '@
-$fixture = $fixture.Replace('// MEMBERS',($parts -join [char]10)).Replace('// OWNERS',($checks -join [char]10)).Replace('// CHEST FLOW',$chestFlow)
+$generationWire = @(
+    'internal static class WireProtocol {'
+    (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.WireProtocol.Magic').Source
+    (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.WireProtocol.Revision').Source
+    '}'
+    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.GenerationAuthorityWire').Source
+) -join [char]10
+$fixture = $fixture.Replace('// MEMBERS',($parts -join [char]10)).Replace('// OWNERS',($checks -join [char]10)).Replace('// CHEST FLOW',$chestFlow).
+    Replace('// GENERATION WIRE',$generationWire)
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 [EtgMultiplayer.EtgMultiplayerPlugin]::RunK3()
 Write-Host "K3 PASS owners=$($checks.Count); C#5 isolation, resets, iterator and wire anchors"

@@ -247,7 +247,6 @@ try {
                 $pieces.Add((Get-TestMember -Index $index -Id "F:$ownerType.$name").Source)
             }
             $pieces.Add((Get-TestMember -Index $index -TypeName $ownerType -Kind Method -Name CopyPacket).Source)
-            $pieces.Add((Get-TestMember -Index $index -Id "T:$ownerType.CompletePacketScratch").Source)
             $pieces.Add('private static bool IsCompleteWorldEnvelopeRange(byte[] d,int i,int n){throw new Exception("unexpected world envelope");}')
             $pieces.Add((Get-B09PacketProjection $index @{ B01=$control + 'MsgLeaveSession' } -ControlSlice))
         }

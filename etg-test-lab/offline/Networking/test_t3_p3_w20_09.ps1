@@ -39,7 +39,7 @@ $tx=Owner EtgMultiplayerItemSustainedTxns.cs
 $items=Owner EtgMultiplayerActiveEffects.cs
 $tele=Owner EtgMultiplayerTeleporterPrototype.cs
 $vs=FindMember $tx AuthorityValues
-$ports='PlayerPacketAccess EconomyPacketAccess ActorPacketAccess CombatPacketAccess CompletePacketScratch PacketValidationValues'.Split(' ')
+$ports='PlayerPacketAccess EconomyPacketAccess ActorPacketAccess CombatPacketAccess PacketValidationValues'.Split(' ')
 foreach($p in $ports){[void](FindMember $f $p)}
 $entries='IsCompletePacket','TryValidatePacketRange','TryReadPacketOpcode','TryValidatePacketShape'
 foreach($name in $entries){
@@ -84,7 +84,7 @@ namespace EtgMultiplayer {
 '@
     $flow.ToString()
     'internal sealed class EtgMultiplayerActiveEffectsState {'
-    Members (Owner EtgMultiplayerActiveEffectsState.cs EtgMultiplayerActiveEffectsState) 'activeItemPending activeItemUseSent activeUseLedger lastActiveItemRequestByProfile activeItemAnswerConfirmationsSent activeItemAckPackets activeItemAckOrder activeItemAckReclaims activeItemLate activeItemAnswers activeItemAnswerConfirmed activeItemUseInFlightBatch activeItemUseAbandoned activeItemUseUnresolved activeItemAckRejected activeItemAnswerIncarnation activeItemAnswerGeneration activeItemAnswerAcknowledgements activeItemRestoredOrdinal activeItemAnswerReacks activeItemUseDeferredAnswers activeItemUseIndeterminateAnswers activeItemPresentationFailed activeItemSummonAnnounced activeItemRoomObjectAnnounced activeItemPresentationPlayed activeItemWatermarks activeItemRetiredBits'
+    Members (Owner EtgMultiplayerActiveEffectsState.cs EtgMultiplayerActiveEffectsState) 'activeItemPending activeItemUseSent activeUseLedger lastActiveItemRequestByProfile activeItemAnswerConfirmationsSent activeItemAckPackets activeItemAckOrder activeItemAckReclaims activeItemLate activeItemAnswers activeItemAnswerConfirmed activeItemUseInFlightBatch activeItemUseAbandoned activeItemUseUnresolved activeItemAckRejected activeItemAnswerIncarnation activeItemAnswerGeneration activeItemAnswerAcknowledgements activeItemRestoredOrdinal activeItemAnswerReacks activeItemUseDeferredAnswers activeItemUseIndeterminateAnswers activeItemPresentationFailed activeItemSummonAnnounced activeItemRoomObjectAnnounced activeItemPresentationPlayed'
     '} internal sealed class CompatPickupWireMap {'
     Members (Owner EtgMultiplayerCompatWireMap.cs CompatPickupWireMap) 'toWire fromWire localGuns ToWirePickupId FromWirePickupId'
     'internal void Map(int local,int wire){toWire[local]=wire;fromWire[wire]=local;} }'
@@ -99,7 +99,7 @@ namespace EtgMultiplayer {
     'public partial class EtgMultiplayerPlugin {'
     Members $f 'PendingActiveItemRequest PendingActiveUseBatch ActiveItemProtocolLimits PutActiveItemFields PacketValidationValues'
     ($f.Members | Where-Object {$_.Identifier.ValueText -cmatch '^Protocol'}|ForEach-Object ToString)
-    Members $f 'SendActiveItemRequest ResendLastActiveItemRequestForTest ResendActiveItemRequestForTest ActiveItemWireId ReadActiveItem BuildActiveItemRequest SendActiveItemReceipt SendActiveItemConsumerReceipt ActiveItemAckLookup RememberActiveItemAck TickActiveItemRequests HandleActiveItemAnswerConfirmation SendActiveItemUsed BuildActiveItemUsedPacket HandleActiveItemUsed MarkActiveItemRetired'
+    Members $f 'SendActiveItemRequest ResendLastActiveItemRequestForTest ResendActiveItemRequestForTest ActiveItemWireId ReadActiveItem BuildActiveItemRequest SendActiveItemReceipt SendActiveItemConsumerReceipt ActiveItemAckLookup RememberActiveItemAck TickActiveItemRequests HandleActiveItemAnswerConfirmation SendActiveItemUsed BuildActiveItemUsedPacket HandleActiveItemUsed'
     Members $f ($entries -join ' ')
     Members $items 'ActiveItemAnswerResendInterval ActiveProfileGoopLine ActiveItemUseDatagramSize MsgActiveItemUse ActiveItemProfileOffset ActiveItemRequestFlagsOffset ActiveItemRequestFlagsReceipt ActiveProfileEscape ActiveProfileHeal ActiveItemResultRejected ActiveItemReasonUnknownItem ActiveItemReasonProfile ActiveItemResultExecuted ActiveItemReasonNone ActiveItemReasonIndeterminate ActiveProfileDrill ActiveItemReasonDeferred ActiveProfileSummon ActiveProfileRoomObject ActiveProfileEscapeRope ActiveProfileStrike ActiveItemMaxAttempts ActiveItemGiveUpSeconds ActiveItemAckCapacityPerSlot ActiveItemRetryQuota ActiveItemReceiptRejected ActiveItemRetryInterval ActiveProfileShield ActiveItemRequestFlagsCheeseEnded ActiveProfileCheeseWheel ActiveItemHealKeyCapacity ActiveItemResendQuota MsgActiveItemUsed MsgDamageCredit activeEffectsState ActiveEffectWord'
     Members $tx 'ActiveItemAnswer AuthorityState AuthorityPeerView AuthorityPeers AuthorityParticipants AuthorityVerboseLogs AuthorityIsClient AuthoritySessionStarted AuthorityHosting AuthorityLogBoth AuthorityTrySendWorldPacketToPeer'
@@ -235,4 +235,4 @@ namespace EtgMultiplayer {
 ) -join [Environment]::NewLine
 Add-Type -TypeDefinition $types -CompilerOptions '/langversion:5' -IgnoreWarnings -WarningAction SilentlyContinue
 $count=[EtgMultiplayer.EtgMultiplayerPlugin]::RunW2009()
-"PASS T3-P3-W20-09: $count runtime checks; complete C#5 flow, 16 host entries, $($entries.Count) validator entry paths. Offline only."
+"PASS T3-P3-W20-09: $count runtime checks; complete C#5 flow, 15 host entries, $($entries.Count) validator entry paths. Offline only."

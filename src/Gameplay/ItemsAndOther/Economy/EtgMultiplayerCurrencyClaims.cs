@@ -580,6 +580,36 @@ namespace EtgMultiplayer
         // Host side: turn one real collection into one cumulative commit, apply
         // it locally through the same path the receivers use, and publish it with
         // per-receiver delivery state.
+        internal int SweepFloorCoins(Port port, int floorGen, List<WorldCoin> scratch, ref int skipped)
+        {
+            scratch.Clear();
+            foreach (KeyValuePair<uint, WorldCoin> pair in port.State.worldCoins)
+            {
+                WorldCoin coin = pair.Value;
+                if (coin == null || coin.phase != Port.CoinPhaseGrounded || coin.floor != floorGen) continue;
+                if (port.State.coinTerminals.IsTerminal(coin.coinId)) continue;
+                if (coin.isMeta) { skipped++; continue; }
+                scratch.Add(coin);
+            }
+
+            int coinsSwept = 0;
+            for (int i = 0; i < scratch.Count; i++)
+            {
+                WorldCoin coin = scratch[i];
+                try
+                {
+                    if (coin.phase != Port.CoinPhaseGrounded || port.State.coinTerminals.IsTerminal(coin.coinId)) continue;
+                    if (coin.personalOwnerSlot >= 0)
+                        GrantPersonalCoinReturn(port, coin, (byte)coin.personalOwnerSlot, 0u, default(PeerHandle));
+                    else
+                        GrantTeamIncome(port, coin, 0, 0u, default(PeerHandle));
+                    coinsSwept += coin.amount > 0 ? coin.amount : 1;
+                }
+                catch (Exception) { skipped++; }
+            }
+            return coinsSwept;
+        }
+
         internal void GrantTeamIncome(Port port, WorldCoin coin, byte collectorSlot, uint claimId, PeerHandle claimant)
         {
             port.TryRolloverHostCoins();

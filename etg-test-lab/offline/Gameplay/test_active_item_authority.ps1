@@ -880,7 +880,8 @@ try {
         $legacyRetirementGuard = [regex]::Escape($watermarkTest + ')')
         $bitCheck = '(' + $receiver + 'activeItemRetiredBits[connection.assignedSlot] & (1UL << (int)(watermark - ordinal))) != 0'
         $ageCheck = 'watermark - ordinal >= 64'
-        $splitRetirement = $memberText.Contains('ActiveEffectRetirementRules.')
+        $ownedRetirement = $stateSource -and @($holder[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'IsActiveItemRetired' }).Count -eq 1
+        $splitRetirement = $ownedRetirement -or $memberText.Contains('ActiveEffectRetirementRules.')
         if ($splitRetirement) {
             $retirementText = [IO.File]::ReadAllText($retirementSource)
             if (!$retirementText.Contains('return age >= 64u;') -or
@@ -902,6 +903,12 @@ try {
         $legacyRetirement = -not $hasRetiredBits -and $memberText -cmatch $legacyRetirementGuard
         $windowRetirement = $hasRetiredBits -and $memberText -cmatch $windowRetirementGuard -and
             $memberText -match 'private void MarkActiveItemRetired\(int slot, uint ordinal\)'
+        if ($ownedRetirement) {
+            $stateText = [IO.File]::ReadAllText($stateSource)
+            $windowRetirement = $hasRetiredBits -and $stateText.Contains('internal void MarkActiveItemRetired(int slot, uint ordinal)') -and
+                $stateText.Contains('ActiveEffectRetirementRules.IsMarked(activeItemRetiredBits[slot], age)') -and
+                [IO.File]::ReadAllText($splitUnits['Authority']).Contains('host.AuthorityState.IsActiveItemRetired(connection.assignedSlot, ordinal)')
+        }
         $retirementTargets = @('i914-double-refusal-hole-executes', 'i914-double-refusal-pending-converges',
             'i914-single-refusal-hole-executes', 'i914-single-refusal-pending-converges',
             'i914-deferred-hole-executes', 'i914-deferred-pending-converges',
@@ -975,7 +982,7 @@ try {
                 $memberText -match 'if \(!appliedOk\)')
             indeterminateIsTerminalForTheClient = [bool]($memberText -match 'packet\[6\] == ActiveItemReasonIndeterminate' -and
                 $memberText.Contains($receiver + 'activeItemUseIndeterminateAnswers++'))
-            rebindDropsTheWatermark = $memberText.Contains($receiver + 'activeItemWatermarks.Remove(slot);')
+            rebindDropsTheWatermark = if ($ownedRetirement) { $stateText.Contains('activeItemWatermarks.Remove(slot);') -and [IO.File]::ReadAllText($splitUnits['Authority']).Contains('host.AuthorityState.ClearActiveItemRetirementForSlot(slot);') } else { $memberText.Contains($receiver + 'activeItemWatermarks.Remove(slot);') }
             worldGenerationGuardsTheRecords = [bool]($productText.Contains($receiver + 'activeItemAnswerGeneration++') -and
                 $memberText.Contains('recorded.generation != ' + $receiver + 'activeItemAnswerGeneration'))
             # C11 delivery/confirmation contract: a recorded outcome is delivered to every consumer that
@@ -1272,7 +1279,7 @@ byte[] wire = TestSentRequestPacket(TestSentRequests - 1);
             $arguments = @('-nologo', '-noconfig', '-utf8output', '-langversion:5', '-optimize+',
                 "-out:$exe", "-r:$systemDll", "-r:$coreDll", $memberFile, $fixtureToCompile)
             if ($splitRetirement) { $arguments += $retirementSource }
-            if ($stateSource) { $arguments += $stateSource }
+            if ($stateSource) { if ($unit -ceq 'RetirementState') { $arguments += $changedUnit } else { $arguments += $stateSource } }
             $arguments += $stateCores
             foreach ($key in $splitUnits.Keys) {
                 if ($key -ceq $unit) { $arguments += $changedUnit } else { $arguments += $splitUnits[$key] }
@@ -1518,12 +1525,26 @@ byte[] wire = TestSentRequestPacket(TestSentRequests - 1);
                 }
             }
         }
+        if ($ownedRetirement) {
+            foreach ($d in $mutationDefs) {
+                if ($d.name -notin @('reverted-retirement-window','reverted-retired-bit-check','reverted-retirement-age63','reverted-retirement-floor-clear','reverted-retirement-rebind-clear','reverted-retirement-age-limit')) { continue }
+                $d.unit = 'RetirementState'
+                switch ($d.name) {
+                    'reverted-retirement-window' { $d.from=[regex]::Escape('return ActiveEffectRetirementRules.IsOutside(age) || ActiveEffectRetirementRules.IsMarked(activeItemRetiredBits[slot], age);'); $d.to='return true;' }
+                    'reverted-retired-bit-check' { $d.from=[regex]::Escape('ActiveEffectRetirementRules.IsMarked(activeItemRetiredBits[slot], age)'); $d.to='false' }
+                    'reverted-retirement-age63' { $d.from=[regex]::Escape('return ActiveEffectRetirementRules.IsOutside(age) ||'); $d.to='return age >= 63u ||' }
+                    'reverted-retirement-floor-clear' { $d.from=[regex]::Escape('activeItemRetiredBits.Clear();'); $d.to='' }
+                    'reverted-retirement-rebind-clear' { $d.from=[regex]::Escape('activeItemRetiredBits.Remove(slot);'); $d.to='' }
+                    'reverted-retirement-age-limit' { $d.from=[regex]::Escape('return ActiveEffectRetirementRules.IsOutside(age) ||'); $d.to='return false ||' }
+                }
+            }
+        }
         $mutations = @()
         if (-not $NoMutation -and -not $expectAnyRed -and $current.compileExit -eq 0) {
             foreach ($definition in $mutationDefs) {
                 $mutant = Join-Path $buildRoot ('active-item.ProductMembers.' + $definition.name + '.cs')
                 $unit = [string]$definition.unit
-                $original = if ($unit) { [IO.File]::ReadAllText($splitUnits[$unit]) } else { [IO.File]::ReadAllText($members) }
+                $original = if ($unit -ceq 'RetirementState') { [IO.File]::ReadAllText($stateSource) } elseif ($unit) { [IO.File]::ReadAllText($splitUnits[$unit]) } else { [IO.File]::ReadAllText($members) }
                 $reverted = $original -creplace $definition.from, $definition.to
                 if ($reverted -ceq $original) {
                     throw ('MUTATION: the ' + $definition.name + ' pattern was not found in the extracted members; nothing to revert.')

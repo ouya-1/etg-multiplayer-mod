@@ -317,9 +317,85 @@ namespace EtgMultiplayer
         internal bool replayingChestFuse { get { return replayQueue.ReplayingChestFuse; } }
         internal float environmentSnapshotTimer;
 
-        internal readonly EtgMultiplayerPlugin.EnvironmentReceipts[] terminalPeers =
-            new EtgMultiplayerPlugin.EnvironmentReceipts[EtgMultiplayerPlugin.EnvironmentReceipts.SlotCount];
+        private sealed class EnvironmentReceipts
+        {
+            internal readonly EtgMultiplayerPlugin.Peer owner;
+            private readonly uint binding;
+            private readonly System.Guid attempt;
+            internal readonly bool recovering;
+            internal readonly Dictionary<int, long> applied = new Dictionary<int, long>();
+
+            internal EnvironmentReceipts(EtgMultiplayerPlugin.Peer peer, bool recovering)
+            {
+                owner = peer;
+                binding = peer.originBinding;
+                attempt = peer.admissionAttempt;
+                this.recovering = recovering;
+            }
+
+            internal bool Matches(EtgMultiplayerPlugin.Peer peer)
+            {
+                return owner == peer && binding == peer.originBinding && attempt == peer.admissionAttempt;
+            }
+        }
+
+        private readonly EnvironmentReceipts[] terminalPeers = new EnvironmentReceipts[EtgMultiplayerPlugin.MaxPeers + 1];
         internal uint terminalAudience { get { return replayQueue.TerminalAudience; } }
+
+        internal void ObserveTerminalPeer(EtgMultiplayerPlugin.Peer peer)
+        {
+            int slot = peer.assignedSlot;
+            EnvironmentReceipts entry = terminalPeers[slot];
+            bool recovering = peer.recoveryRequired || peer.hostResumeRequired;
+            if (entry != null && entry.Matches(peer) && entry.recovering == recovering) return;
+            terminalPeers[slot] = new EnvironmentReceipts(peer, recovering);
+            replayQueue.TerminalPeerChanged();
+        }
+
+        internal int FinishTerminalRefresh(int seenSlots)
+        {
+            int count = 0;
+            for (int slot = 1; slot < terminalPeers.Length; slot++)
+            {
+                if ((seenSlots & (1 << slot)) == 0) terminalPeers[slot] = null;
+                else count++;
+            }
+            return count;
+        }
+
+        internal void ForgetTerminalPeer(EtgMultiplayerPlugin.Peer peer)
+        {
+            for (int slot = 1; slot < terminalPeers.Length; slot++)
+                if (terminalPeers[slot] != null && terminalPeers[slot].owner == peer) terminalPeers[slot] = null;
+        }
+
+        internal void ClearTerminalAudience()
+        {
+            System.Array.Clear(terminalPeers, 0, terminalPeers.Length);
+            replayQueue.ClearTerminalAudience();
+        }
+
+        internal bool AllTerminalPeersApplied(EtgMultiplayerPlugin.EnvironmentState state)
+        {
+            long stamp = EnvironmentRefactorRules.TerminalStamp(state.kind, state.lastStatus, state.revision);
+            bool any = false;
+            for (int slot = 1; slot < terminalPeers.Length; slot++)
+            {
+                EnvironmentReceipts entry = terminalPeers[slot];
+                if (entry == null) continue;
+                long confirmed;
+                if (entry.recovering || !entry.applied.TryGetValue(state.id, out confirmed) || confirmed != stamp)
+                    return false;
+                any = true;
+            }
+            return any;
+        }
+
+        internal void RecordTerminalReceipt(EtgMultiplayerPlugin.Peer peer, int id, long stamp)
+        {
+            EnvironmentReceipts entry = terminalPeers[peer.assignedSlot];
+            if (entry != null && !entry.recovering && entry.Matches(peer)) entry.applied[id] = stamp;
+        }
 
         internal readonly Dictionary<long, float> clientKnownUnknownBreakables = new Dictionary<long, float>();
 

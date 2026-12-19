@@ -13,7 +13,7 @@ if (-not $out.StartsWith($build, [StringComparison]::OrdinalIgnoreCase) -or (Tes
 $null = New-Item -ItemType Directory -Path $out
 $extraction = Join-Path $out 'Product.cs'
 & (Join-Path $project 'tools/extract_product_members.ps1') -Source $source -Out $extraction -Members @{
-    'EtgMultiplayerFoyerLobby.cs' = @('TryHoldLobbySeat','lobbyMembership','lobbyReadiness')
+    'EtgMultiplayerFoyerLobby.cs' = @('TryHoldLobbySeat','PublishLobbyHoldChange','lobbyMembership','lobbyReadiness')
     'EtgMultiplayerFoyerBossRush.cs' = @('admissionAttemptId')
     'EtgMultiplayerLifecycle.cs' = @('RunCleanupStepIsolated','ClearTransientRevivals','ClearClientLinkEffects','ClearClientLinkPresentation')
     'EtgMultiplayerSessionAuthorityAccess.cs' = @('MsgHello','sessionAuthority','runIdentityHello','wireAdmission','contentGateReadyLogged','contentManifestMatches')

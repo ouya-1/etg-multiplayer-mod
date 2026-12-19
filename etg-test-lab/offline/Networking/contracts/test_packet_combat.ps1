@@ -61,6 +61,9 @@ function Get-CombatProjection($Index, [bool]$Legacy) {
         'namespace After {'
         $packetInput.Usings
         $packetInput.Source
+        'internal static class PacketValidationDispatcher {'
+        (Get-TestMember -Index $Index -Id 'M:EtgMultiplayer.PacketValidationDispatcher.CopyPacket(System.Byte[],System.Int32,System.Int32)').Source
+        '}'
         '}'
         # Both files use the alias Port for different bridges. Preserve its lexical scope.
         'namespace After {'
@@ -117,7 +120,7 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
     $members = foreach ($field in (($fields.Trim() -split '\s+') + @($labels | Where-Object { $_ -notmatch '\.' }))) {
         "F:$plugin.$field"
     }
-    $members += "T:$plugin.CompletePacketScratch"
+    if ($Legacy) { $members += "T:$plugin.CompletePacketScratch" }
     $methods = @(
         'CopyPacket','IsFinite','FreezeHitPacketValid','IsCompleteProjectileRemoveRange','IsCompletePlayerShotPacket',
         'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice','ReadBatchHit','ValidHitHeader',
@@ -128,7 +131,7 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         $methods += 'DevolverHitPacketValid','IsCompleteLowEnemyHit','ValidateEnemyHitBatchAckPacket',
             'IsCompleteRocketPacket','IsCompletePlayerMesh'
     } else {
-        $members += "T:$plugin.PacketEntry",$packetInput.BridgeId,"T:$plugin.CombatPacketAccess"
+        $members += "T:$plugin.PacketEntry","T:$plugin.CombatPacketAccess"
         # Include the actual C#5 shot predicate and its wire constants, but not Unity lease services.
         'private static class PlayerShotLeasePolicy {'
         $leaseType = 'EtgMultiplayer.PlayerShotLeasePolicy'

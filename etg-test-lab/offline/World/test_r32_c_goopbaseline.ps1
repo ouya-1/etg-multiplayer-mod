@@ -78,7 +78,7 @@ $code = @(
     Pick GoopCaptureReplayCore GoopCaptureReplayCore 'goopUnknownDefinitions goopRestoredBurnId RestoredBurnId RestoreBurns RejectUnknownDefinition'
     '} internal sealed class EtgMultiplayerActiveEffectsState {'
     Pick ActiveEffectsState EtgMultiplayerActiveEffectsState 'activeItemUseSent activeItemUseExecuted activeItemUseReplays activeItemUseUnknown activeItemUseDeferred activeItemUseConflicts activeItemUseDeferredAnswers activeItemAnswerWouldBlock activeItemAnswerReacks activeItemAnswerStaleIdentity activeItemPresentationPlayed activeItemCorpseBlastAccepted corpseBlastScratch corpseBlastPoints corpseBlastFlags corpseBlastDirections corpseBlastSynergyBullets corpseBlastSynergyShieldMissing corpseBlastSynergyUnattributed corpseBlastSynergyBulletsPresented corpseBlastFxSent'
-    Pick ActiveEffectsState EtgMultiplayerActiveEffectsState 'activeUseLedger activeItemResendTrace activeItemUseLast activeItemUseLastUnknown activeItemUseLastReject activeItemUseLastReplay activeItemUseOrdinal activeItemUseInFlightBatch activeItemPending activeItemRestoredOrdinal lastActiveItemRequestByProfile activeItemWatermarks activeItemRetiredBits activeItemAnswers activeItemAnswerOrder activeItemAnswerIncarnation activeItemAckPackets activeItemAckOrder activeItemAnswerGeneration activeItemNextAllowed'
+    Pick ActiveEffectsState EtgMultiplayerActiveEffectsState 'activeUseLedger activeItemResendTrace activeItemUseLast activeItemUseLastUnknown activeItemUseLastReject activeItemUseLastReplay activeItemUseOrdinal activeItemUseInFlightBatch activeItemPending activeItemRestoredOrdinal lastActiveItemRequestByProfile activeItemWatermarks activeItemRetiredBits MarkActiveItemRetired IsActiveItemRetired activeItemAnswers activeItemAnswerOrder activeItemAnswerIncarnation activeItemAckPackets activeItemAckOrder activeItemAnswerGeneration activeItemNextAllowed'
     '} internal sealed class ActiveUseLedgerCore {'
     Pick ActiveUseLedgerCore ActiveUseLedgerCore 'activeItemUseLast activeItemUseOrdinal activeItemUseInvalid activeItemStrikeSuppressed activeItemUseInFlightBatch lastActiveItemRequestPacket UseLast UseOrdinal UseInFlightBatch BeginBatch EndBatch NextOrdinal RecordInvalidUse RecordSuppressedStrike RecordUse RecordRequest'
     '}'
@@ -152,8 +152,8 @@ public partial class EtgMultiplayerPlugin {
     Pick ActiveEffectNativeHooks EtgMultiplayerPlugin 'ActiveItemCorpseBlastPrefix ActiveItemUsePostfix RollbackRejectedActiveItem'
     Pick ActiveEffects EtgMultiplayerPlugin 'AnyCorpseInUserRoom LocalOwnerForActiveItem ExplodeCorpsesInRoom ExecuteAuthoritativeActiveProfile ActiveWorldTeleporters ActiveWorldHitScope ActiveWorldSendRequest ActiveWorldWireId ActiveWorldBroadcast ActiveWorldRevive ActiveWorldWrite32 ActiveWorldWriteDirection ActiveWorldWritePosition'
     Member (Source ActiveEffects) 'private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect,'
-    Pick ItemSustainedTxns EtgMultiplayerPlugin 'HandleActiveItemUse AuthorityState AuthorityPeerView AuthorityPeers AuthorityIsClient AuthorityHosting AuthoritySessionStarted AuthorityIsManagedActiveProfile AuthorityLogBoth AuthorityIsFinite AuthorityReadActiveItem AuthorityPendingTeleporterResult AuthorityBuildActiveItemUsedPacket AuthorityMarkActiveItemRetired AuthorityVerboseLogs AuthorityExecuteAuthoritativeActiveProfile'
-    Pick ActiveEffectFeedback EtgMultiplayerPlugin 'BuildActiveItemRequest BuildActiveItemUsedPacket HandleActiveItemUsed MarkActiveItemRetired ProtocolRollback ProtocolSlot ProtocolHasHost ProtocolSendToHost ProtocolDrillEntered ProtocolRestoreEscape ProtocolForgetEscape'
+    Pick ItemSustainedTxns EtgMultiplayerPlugin 'HandleActiveItemUse AuthorityState AuthorityPeerView AuthorityPeers AuthorityIsClient AuthorityHosting AuthoritySessionStarted AuthorityIsManagedActiveProfile AuthorityLogBoth AuthorityIsFinite AuthorityReadActiveItem AuthorityPendingTeleporterResult AuthorityBuildActiveItemUsedPacket AuthorityVerboseLogs AuthorityExecuteAuthoritativeActiveProfile'
+    Pick ActiveEffectFeedback EtgMultiplayerPlugin 'BuildActiveItemRequest BuildActiveItemUsedPacket HandleActiveItemUsed ProtocolRollback ProtocolSlot ProtocolHasHost ProtocolSendToHost ProtocolDrillEntered ProtocolRestoreEscape ProtocolForgetEscape'
     Pick ActiveEffectFeedback EtgMultiplayerPlugin 'PutActiveItemFields'
     $w=Source ActiveEffectWorld
     $au=Source ActiveEffectAuthority
@@ -178,11 +178,11 @@ public partial class EtgMultiplayerPlugin {
         '            Vector2 origin=Vector2.zero,effectPoint=point;'
         Span $handle '            long rateKey = ActiveItemRateKey(' '            Func<byte> roomEffect = null;'
         '            Func<byte> roomEffect=null;'
-        Span $handle '            host.AuthorityMarkActiveItemRetired(connection.assignedSlot, ordinal);' '            if (profile == V.ActiveProfileEscape)'
+        Span $handle '            host.AuthorityState.MarkActiveItemRetired(connection.assignedSlot, ordinal);' '            if (profile == V.ActiveProfileEscape)'
         '} } static class ActiveItemProtocolFlow {'
         Pick ActiveEffectProtocol ActiveItemProtocolFlow 'Capture Begin Supersede Settle'
         'internal static bool EncodeLineAim(Vector2 v,out byte f,out byte l){throw new NotSupportedException();} internal static bool ResolveLineAim(byte f,byte l,Vector2 p,Vector2 o,out Vector2 a){throw new NotSupportedException();}'
-        foreach($p in 'internal static byte[] BuildActiveItemRequest(', 'internal static byte[] BuildActiveItemUsedPacket(', 'internal static void SendActiveItemReceipt(', 'internal static byte[] ActiveItemAckLookup(', 'internal static bool RememberActiveItemAck(', 'internal static void MarkActiveItemRetired('){Member $pr $p}
+        foreach($p in 'internal static byte[] BuildActiveItemRequest(', 'internal static byte[] BuildActiveItemUsedPacket(', 'internal static void SendActiveItemReceipt(', 'internal static byte[] ActiveItemAckLookup(', 'internal static bool RememberActiveItemAck('){Member $pr $p}
         'static int ActiveItemWireId(EtgMultiplayerPlugin h,int id){return h.ActiveItemWireId(id);} static PlayerItem ReadActiveItem(EtgMultiplayerPlugin h,int id){return h.ReadActiveItem(id);}'
         $receive=Member $pr 'internal static void HandleActiveItemUsed('
         Span $receive '        internal static void HandleActiveItemUsed(' '            if (host.ProtocolHandledEnd('

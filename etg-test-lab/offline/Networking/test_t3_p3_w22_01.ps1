@@ -48,7 +48,14 @@ $serviceNow = Source $serviceFile
 $beforeService = (Tree (Original $serviceFile)).GetRoot()
 $afterService = (Tree $serviceNow).GetRoot()
 Same $beforeService.Usings.ToString() $afterService.Usings.ToString() 'world validation usings'
-Same $beforeService.Members[0].ToString() $afterService.Members[0].ToString() 'existing world validators and namespace aliases'
+# W17 executes the 0xAE range validator; W22 owns ingress routing, not the validator's implementation.
+function OtherWorldValidation($ns,[string]$label) {
+    $arm=One ($ns.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax] -and
+        $_.Labels.Count -eq 1 -and $_.Labels[0] -is [Microsoft.CodeAnalysis.CSharp.Syntax.CaseSwitchLabelSyntax] -and
+        $_.Labels[0].Value.ToString() -ceq $label }) 'generation authority arm'
+    $ns.ToString().Replace($arm.ToString(),'case 0xAE:')
+}
+Same (OtherWorldValidation $beforeService.Members[0] 'Port.MsgGenAuthority') (OtherWorldValidation $afterService.Members[0] 'GenerationAuthorityWire.MsgGenAuthority') 'other world validators and namespace aliases'
 if ($serviceNow -match '\bpartial\s+class\s+EtgMultiplayerPlugin\b') {
     throw 'PacketWorld still declares a plugin partial'
 }
@@ -146,7 +153,17 @@ foreach($m in [regex]::Matches($new,'using (\w+) = EtgMultiplayerPlugin\.(\w+);'
 }
 $oldRoutes=(Member $oldOwner 'HandleWorldPacket').ToString()+[char]10+
     (($oldOwner.Members | Where-Object {$_.Identifier.Text -clike 'TryDown*'} | ForEach-Object {$_.ToString()}) -join [char]10)
+# Supply the old entry's private constant only to the pinned Before assembly.
+$genFile='src/Gameplay/ItemsAndOther/Traversal/EtgMultiplayerGenerationAuthority.cs'
+$legacyGen=One ((Tree (Original $genFile)).GetRoot().DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax] -and $_.Identifier.Text -ceq 'MsgGenAuthority'
+}) 'frozen generation opcode'
+$liveGen=[W22Symbols]::Const($index,'GenerationAuthorityWire','MsgGenAuthority')
+if($legacyGen.Parent.Type.ToString() -cne 'byte' -or $legacyGen.Initializer.Value.Token.Value -ne 0xAE -or
+    $null -eq $liveGen -or $liveGen.TypeName -cne 'byte' -or $liveGen.Value -ne 0xAE){throw 'Generation opcode differs from frozen 0xAE'}
+$legacyGenFixture='namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'+$legacyGen.Parent.Parent.ToString()+'} }'
 foreach($m in [regex]::Matches((CodeOnly $oldRoutes),'(?<![.\w])(Msg\w+|ProtocolRevision)\b')) {
+    if($m.Value -ceq 'MsgGenAuthority'){continue}
     Constant 'EtgMultiplayerPlugin' $m.Value $true
 }
 foreach($m in [regex]::Matches((CodeOnly ($oldRoutes+$new)),'(?<![.\w])([A-Z]\w+)\.(\w+)\b')){
@@ -327,6 +344,10 @@ public partial class EtgMultiplayerPlugin:IEtgEnemyLifecycleRoute {
         p=Make(1);p.HandleWorldPacket(Packet(DoorLockWire.MsgDoorLockState,SharedKeyWire.Size,1),p.manualPeer);
         p.HandleWorldPacket(Packet(DoorLockWire.MsgDoorLockState,DoorLockWire.StateSize,1),p.manualPeer);
         Check(p.events.Count==2&&p.events[0].StartsWith("TryHandleSharedKeyPacketFromHost:")&&p.events[1].StartsWith("HandleDoorLockState:"),"shared/individual lock lengths",ref n);
+        var gen=Packet(0xAE,32,71);p=Make(1);p.HandleWorldPacket(gen,p.manualPeer);
+        Check(p.events.Count==1&&p.events[0].StartsWith("HandleGenAuthorityChunk:")&&object.ReferenceEquals(p.buffers[0],gen),"0xAE client callback and original buffer",ref n);
+        p=Make(2);p.HandleWorldPacket(gen,p.manualPeer);
+        Check(p.events.Count==0,"0xAE not delivered as a client packet on host",ref n);
         var method=typeof(EtgMultiplayerPlugin).GetMethod("HandleWorldPacket",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic,
             null,new Type[]{typeof(byte[]),typeof(PeerHandle)},null);
         Check(method!=null&&method.IsPrivate&&method.ReturnType==typeof(void)&&method.DeclaringType==typeof(EtgMultiplayerPlugin),"exact physical original",ref n);
@@ -364,7 +385,7 @@ function Compile([string]$tag,[string[]]$parts) {
 }
 $shared=@($projected,$common,(Source 'src/Networking/EtgMultiplayerIngressState.cs'),(Source 'src/Networking/EtgMultiplayerGoopIngressCountersCore.cs'),
     (Source 'src/Networking/EtgMultiplayerTransportPolicy.cs'))
-$ref=Compile 'Before' ($shared+@($old))
+$ref=Compile 'Before' ($shared+@($old,$legacyGenFixture))
 $now=Compile 'After' ($shared+@($new,('using System; namespace EtgMultiplayer {'+$adapter.ToString()+'}')))
 $before=$ref::AllRoutes();$after=$now::AllRoutes()
 if($before.Length -ne 1280 -or $after.Length -ne $before.Length){throw 'Incomplete role/byte matrix'}

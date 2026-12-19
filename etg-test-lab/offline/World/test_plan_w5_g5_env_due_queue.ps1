@@ -16,12 +16,12 @@ function Select-Members($type, [string[]]$names) {
   if($m.Count -ne 1){throw "Expected one $type.$n"}; $m[0].ToString()
  }
 }
-$ledger=(Select-Members 'EtgMultiplayerEnvironmentState' @('environmentStates','flipDue','scannedAudience','scannedPeerCount','environmentSweepResetGen','terminalPeers','terminalAudience','replayQueue')) -join [Environment]::NewLine
+$ledger=(Select-Members 'EtgMultiplayerEnvironmentState' @('environmentStates','flipDue','scannedAudience','scannedPeerCount','environmentSweepResetGen','EnvironmentReceipts','terminalPeers','terminalAudience','replayQueue','ObserveTerminalPeer','FinishTerminalRefresh')) -join [Environment]::NewLine
 $queue=(Select-Members 'EnvironmentReplayQueueCore' @('terminalAudience','TerminalAudience','TerminalPeerChanged')) -join [Environment]::NewLine
-$peer=Slice 'internal sealed class EnvironmentReceipts' 'private static long TerminalStamp'
 
-$refresh=Slice 'private void RefreshTerminalPeers()' 'private bool AllTerminalPeersApplied'
-$audience=Slice '            RefreshTerminalPeers();' '            // Keys are append-only'
+
+$refresh=Slice 'private int RefreshTerminalPeers()' 'private void HandleTerminalReceipt'
+$audience=Slice '            int peerCount = RefreshTerminalPeers();' '            // Keys are append-only'
 $loop=Slice '            EnvironmentDue due = environmentState.environmentStates.due;' '                if (state.convergenceRevision'
 foreach($gate in 'environmentStates.Clear();','flipDue.Schedule(sent + interval);','flipDue.Schedule(Time.unscaledTime + interval);','RefreshPushScratch();','due.Schedule(state.lastStatus == EnvironmentChestFuseLit'){
  if(!$s.Contains($gate)){throw $gate}
@@ -41,13 +41,15 @@ public class EtgMultiplayerPlugin {
  bool IsReceiptTerminal(EnvironmentState s){return true;}
  bool confirmed=true;
  int visits;
- bool AllTerminalPeersApplied(EnvironmentState s){visits++;return confirmed;}
+
  bool HasCapturedKickableBreak(int id){return false;}
  $state
  internal class EnvironmentReplayQueueCore { $queue }
- internal class EtgMultiplayerEnvironmentState { $ledger }
+ internal class EtgMultiplayerEnvironmentState { $ledger
+    internal EtgMultiplayerPlugin probe;
+    internal bool AllTerminalPeersApplied(EnvironmentState s){probe.visits++;return probe.confirmed;}
+ }
  readonly EtgMultiplayerEnvironmentState environmentState = new EtgMultiplayerEnvironmentState();
- $peer
  $refresh
  void Tick(){
  $audience
@@ -63,6 +65,7 @@ public class EtgMultiplayerPlugin {
  Check(environmentState.environmentStates.pending.Count==0,what+" drain");
  }
  public void Run(){
+ environmentState.probe=this;
  for(int i=0;i<100;i++)environmentState.environmentStates[i]=new EnvironmentState{id=i};
  peers[1]=new Peer{assignedSlot=1};
  Drain("initial");

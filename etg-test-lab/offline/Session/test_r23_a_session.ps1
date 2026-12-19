@@ -64,7 +64,7 @@ Require Floors 'bool boundVisuals = pagedVisuals && packet\[7\] == BoundVisualRe
 Require World '\|\| type == WireProtocol.MsgPlayerPoseBatch'
 Require World '\|\| innerType == WireProtocol.MsgPlayerPoseBatch'
 $units = 'Protocol','ReliableStream','CompatCatalogHello','TeamEntryWire','CompatPersistentVisual',
-    'PoseBufferSlot','PlayerPoseBatchWire','PacketSlice','ProjectileWire','RoomFootprintWire','SampleHistory',
+    'PoseBufferSlot','PlayerPoseBatchWire','PacketInput','PacketSlice','ProjectileWire','RoomFootprintWire','SampleHistory',
     'Playout','WorkScheduler','BaselineTransfer','GoopWire','DifficultyRules','DoorLockWire','SharedKeysCore','IdentityRosterCore',
     'CoordinatedRestartFlagsCore','EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','WireSessionAdmissionIdentityCore',
     'RosterAnnouncementLedgerCore','IdentityAnnouncements','ConnectionStateCore' | ForEach-Object { Unit $_ }
@@ -308,7 +308,6 @@ namespace EtgMultiplayer {
         'private static bool TryReadWorldPayload(','private static bool TryPrepareWorldEnvelope(',
         'private void DispatchWorldEnvelope(','private bool AdmitWorldEnvelope(',
         'private void DeliverWorldInner(') { Member World $signature }
-    R23Node ActiveEffectFeedback EtgMultiplayerPlugin CompletePacketScratch
     R23Node ActiveEffectFeedback EtgMultiplayerPlugin CopyPacket
     $playerPort = R23Node ActiveEffectFeedback EtgMultiplayerPlugin PlayerPacketAccess -Syntax
     'private static class Port {'

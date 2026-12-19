@@ -403,29 +403,7 @@ namespace EtgMultiplayer
                 });
 
                 // 2) Route grounded floor coins through authoritative currency ledgers.
-                port.scratchSweepCoins.Clear();
-                foreach (KeyValuePair<uint, WorldCoin> pair in port.currencyState.worldCoins)
-                {
-                    WorldCoin coin = pair.Value;
-                    if (coin == null || coin.phase != Port.CoinPhaseGrounded || coin.floor != floorGen) continue;
-                    if (port.currencyState.coinTerminals.IsTerminal(coin.coinId)) continue;
-                    if (coin.isMeta) { skipped++; continue; }
-                    port.scratchSweepCoins.Add(coin);
-                }
-                for (int i = 0; i < port.scratchSweepCoins.Count; i++)
-                {
-                    WorldCoin coin = port.scratchSweepCoins[i];
-                    try
-                    {
-                        if (coin.phase != Port.CoinPhaseGrounded || port.currencyState.coinTerminals.IsTerminal(coin.coinId)) continue;
-                        if (coin.personalOwnerSlot >= 0)
-                            port.GrantPersonalCoinReturn(coin, (byte)coin.personalOwnerSlot, 0u, default(PeerHandle));
-                        else
-                            port.GrantTeamIncome(coin, 0, 0u, default(PeerHandle));
-                        coinsSwept += coin.amount > 0 ? coin.amount : 1;
-                    }
-                    catch (Exception) { skipped++; }
-                }
+                coinsSwept = port.SweepFloorCoins(floorGen, ref skipped);
                 if (coinsSwept > 0)
                 {
                     port.pendingFloorSweepReport.coins += coinsSwept;
@@ -510,8 +488,7 @@ namespace EtgMultiplayer
             {
                 if (port.floorSweepSilentDepth > 0) port.floorSweepSilentDepth--;
                 port.pitSweepInProgress = false;
-                port.ClearScratchPickups();
-                port.scratchSweepCoins.Clear();
+                port.ClearSweepScratch();
             }
             port.LogBoth("FLOOR-PIT-SWEEP floor=" + floorGen + " target=" + targetScene
                 + " sweptHost=" + sweptHost + " sweptRemote=" + sweptRemote

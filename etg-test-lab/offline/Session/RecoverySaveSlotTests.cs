@@ -23,10 +23,163 @@ namespace UnityEngine
     public struct Vector3
     {
         public float x, y, z;
+        public static Vector3 zero { get { return new Vector3(); } }
         public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
     }
 #endif
 }
+
+#if !RECOVERY_SAVE_SLOT_METADATA_CLOCK
+// Type-only surfaces for projected records. No installed game/Steam code is referenced in Full.
+namespace Steamworks
+{
+    public struct CSteamID { public ulong m_SteamID; }
+    public static class SteamUser
+    {
+        public static int calls;
+        public static CSteamID GetSteamID() { calls++; throw new NotSupportedException("No Steam identity in save-slot fixture."); }
+    }
+}
+namespace UnityEngine
+{
+    public class Object { }
+    public sealed class Transform : Object { }
+    public sealed class GameObject : Object { }
+    public sealed class Coroutine : Object { }
+    public sealed class Renderer : Object { }
+    public sealed class Behaviour : Object { }
+    public sealed class Shader : Object { }
+    public sealed class Texture : Object { }
+    // The only projected use is the unrendered overlay's default color token.
+    public struct Color { public static readonly Color white = new Color(); }
+    public static class Mathf
+    {
+        public static float Abs(float value) { return Math.Abs(value); }
+        public static float Max(float a, float b) { return Math.Max(a, b); }
+        public static int RoundToInt(float value) { return (int)Math.Round(value); }
+    }
+}
+namespace Dungeonator
+{
+    public sealed class CellArea
+    {
+        public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory;
+        public IntVector2 basePosition, dimensions;
+    }
+    public sealed class RoomHandler
+    {
+        public CellArea area;
+        public string GetRoomName() { throw new NotSupportedException("No native room in save-slot fixture."); }
+    }
+    public sealed class Dungeon { public DungeonData data; public FixtureTileIndices tileIndices; }
+}
+public static class PrototypeDungeonRoom { public enum RoomCategory { NORMAL } }
+public enum ChallengeModeType { None }
+public sealed class FixtureTileIndices { public GlobalDungeonData.ValidTilesets tilesetId; }
+public static class GlobalDungeonData { public enum ValidTilesets { CASTLEGEON = 1 } }
+public sealed class GameUIRoot
+{
+    public static bool HasInstance { get { return false; } }
+    public static GameUIRoot Instance { get { throw new NotSupportedException("No HUD in save-slot fixture."); } }
+}
+public sealed class CrestDoorController { }
+public class PickupObject
+{
+    public int PickupObjectId;
+    public T GetComponentInParent<T>() { throw new NotSupportedException("No native pickup hierarchy."); }
+}
+public class PassiveItem : PickupObject { }
+public sealed class CathedralCrestItem : PassiveItem { }
+public sealed class HealthPickup : PickupObject { }
+public sealed class AmmoPickup : PickupObject { }
+public sealed class KeyBulletPickup : PickupObject { }
+public sealed class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
+public sealed class SilencerItem : PickupObject { }
+public sealed class NPCCellKeyItem : PickupObject { }
+public sealed class EmptyBottleItem : PickupObject { }
+public sealed class ShopItemController
+{
+    // No shop shelf is supplied. Never invent a native enum ordinal to accept a shelf entry.
+    public static class ShopCurrencyType
+    {
+        public static byte BLANKS { get { throw new NotSupportedException("No native shop currency metadata."); } }
+    }
+}
+public sealed class SecretFloorInteractableController { }
+public sealed class Foyer
+{
+    public static Foyer Instance { get { throw new NotSupportedException("No native foyer."); } }
+}
+public sealed class FoyerCharacterSelectFlag
+{
+    public T GetComponent<T>() { throw new NotSupportedException("No native selection flag."); }
+}
+public sealed class DebrisObject
+{
+    public T[] GetComponentsInChildren<T>(bool includeInactive) { throw new NotSupportedException("No native debris hierarchy."); }
+}
+public sealed class AIActor { }
+public sealed class Pixelator
+{
+    public static bool HasInstance { get { return false; } }
+    public static Pixelator Instance { get { throw new NotSupportedException("No native screen."); } }
+    public bool KillAllFades, DoFinalNonFadedLayer;
+    public float fade;
+}
+public static class HeartDispenser
+{
+    public static int CurrentHalfHeartsStored
+    {
+        get { return 0; } // Fixture starts with no stored hearts; it cannot perform a native write.
+        set { throw new NotSupportedException("No native heart dispenser."); }
+    }
+}
+public sealed class ArtfulDodgerRoomController { }
+public sealed class PlayMakerFSM { }
+public sealed class Projectile { }
+public sealed class GunInventory { }
+public sealed class Gun : PickupObject { }
+public sealed class Chest { }
+
+// Only the empty/default game records supplied by the fixture are represented.
+public sealed class RunData
+{
+    public bool SpawnAngryToadie;
+    public int[] AgdInjectionRunCounts;
+}
+public sealed class MidGameStaticShopData
+{
+    public float MainShopkeepStealChance;
+    public int MainShopkeepItemsStolen;
+    public bool EmptyFutureShops, HasDroppedSerJunkan;
+}
+public enum GunslingChallengeType { NO_DAMAGE, SPECIFIC_GUN, DAISUKE_CHALLENGES }
+public enum PlayableCharacters { Pilot }
+public static class PlayerStats { public enum StatType { FixtureDefault } }
+public sealed class StatModifier
+{
+    public enum ModifyMethod { ADDITIVE, MULTIPLICATIVE }
+    public PlayerStats.StatType statToBoost;
+    public ModifyMethod modifyType;
+    public float amount;
+    public bool isMeatBunBuff;
+}
+public static class BaseShopController
+{
+    public static MidGameStaticShopData GetStaticShopDataForMidGameSave()
+    { throw new NotSupportedException("No native shop capture in save-slot fixture."); }
+}
+public class PlayerItem : PickupObject { }
+public class MetronomeItem : PassiveItem
+{
+    public void MidGameSerialize(List<object> data) { throw new NotSupportedException("No native item capture."); }
+    public void MidGameDeserialize(List<object> data) { throw new NotSupportedException("No native item restore."); }
+}
+public static class PickupObjectDatabase
+{
+    public static PickupObject GetById(int id) { return null; } // Fixture supplies no native items.
+}
+#endif
 
 public static class SaveManager
 {
@@ -90,13 +243,11 @@ public sealed class FixtureTransform { public UnityEngine.Vector2 position; }
 public sealed class FixtureConsumables
 {
     public int Currency;
-#if RECOVERY_SAVE_SLOT_METADATA_CLOCK
     public int KeyBullets
     {
         get { throw new NotSupportedException("Native key mirror is not a compile-only operation."); }
         set { throw new NotSupportedException("Native key mirror is not a compile-only operation."); }
     }
-#endif
 }
 public sealed class PlayerController
 {
@@ -107,6 +258,9 @@ public sealed class PlayerController
     public FixtureConsumables carriedConsumables = new FixtureConsumables();
     public readonly List<PassiveItem> passiveItems = new List<PassiveItem>();
     public PlayableCharacters characterIdentity;
+#if !RECOVERY_SAVE_SLOT_METADATA_CLOCK
+    public void ClearInputOverride(string key) { throw new NotSupportedException("No native player input lock."); }
+#endif
 }
 public sealed class GameManager
 {
@@ -122,6 +276,11 @@ public sealed class GameManager
     public bool IsFoyer { get { throw new NotSupportedException("Metadata-only GameManager"); } }
     public bool IsLoadingLevel { get { throw new NotSupportedException("Metadata-only GameManager"); } }
     public bool IsSelectingCharacter { get { throw new NotSupportedException("Metadata-only GameManager"); } }
+#else
+    public enum GameType { COOP_2_PLAYER }
+    public GameType CurrentGameType { get { throw new NotSupportedException("No native foyer selection."); } }
+    public bool IsFoyer { get { return false; } }
+    public bool IsLoadingLevel { get { return false; } }
 #endif
     public int LastShortcutFloorLoaded;
     public string InjectedFlowPath;
@@ -134,7 +293,16 @@ public sealed class GameManager
             Dungeonator.DungeonData.Direction.EAST, Dungeonator.DungeonData.Direction.WEST };
     }
 }
-namespace Dungeonator { public class DungeonData { public enum Direction { NORTH, NORTHEAST, EAST, SOUTHEAST, SOUTH, SOUTHWEST, WEST, NORTHWEST } } }
+namespace Dungeonator
+{
+    public class DungeonData
+    {
+        public enum Direction { NORTH, NORTHEAST, EAST, SOUTHEAST, SOUTH, SOUTHWEST, WEST, NORTHWEST }
+#if !RECOVERY_SAVE_SLOT_METADATA_CLOCK
+        public List<RoomHandler> rooms;
+#endif
+    }
+}
 public sealed class PixelCollider : FixtureCollider { }
 public struct IntVector2
 {
@@ -197,32 +365,19 @@ namespace EtgMultiplayer
         private const int PickupSpawnLength = 16;
         private const byte MsgPickupDrop = 2;
         private const int RecoveryHandshakeVitalsOffset = 40;
-#if RECOVERY_SAVE_SLOT_METADATA_CLOCK
         private const int RecoveryHandshakeTailOffset = 96, RecoveryHandshakeSize = 124;
-#else
-        private const int RecoveryHandshakeTailOffset = 96, RecoveryHandshakeNonceOffset = 108, RecoveryHandshakeSize = 124;
-#endif
-        private bool recoveryRuntimeEnabled = true, IsClient, listenFailed, hosting, sessionStarted;
+        private bool recoveryRuntimeEnabled = true, IsClient, listenFailed;
         private string recoveryDirectory, clientRecoveryPath, recoveryError = "";
         private SaveManager.SaveSlot? recoverySaveSlot;
-#if RECOVERY_SAVE_SLOT_METADATA_CLOCK
         private Guid participantId = Guid.NewGuid(), runBranchId;
-#else
-        private Guid participantId = Guid.NewGuid(), runBranchId, clientHostTransfer;
-#endif
         private Guid fixtureHost = Guid.NewGuid();
         private string hostCheckpointPath;
         private object crestConversation;
-#if !RECOVERY_SAVE_SLOT_METADATA_CLOCK
-        private bool localSessionLeftNatively;
-#endif
         private bool nativeSessionExitTeardownPending;
         private bool clientHostResumeRequired, clientHostResumePrepared, clientHostResumeApplied, clientHostSelectingCharacter;
-        private uint sessionEpoch;
-        private int hostSeed, hostFloorCounter, myFloor = 1;
+        private int hostSeed;
         private float startLoadTimer, followLoadTimer;
         private bool pendingStartSeen;
-        private byte mySlot = 1;
         private CheckpointNativeContext checkpointGenerationContext;
         private CheckpointReceiver clientHostReceiver;
         private ClientRecoveryJournal availableClientJournal;
@@ -230,10 +385,7 @@ namespace EtgMultiplayer
         private bool clientRecoveryArkFactoryReset, localCloneWaiting;
         private uint clientGunSoulRecoverySequence;
         private bool clientRecoveryCompletionActive;
-#if !RECOVERY_SAVE_SLOT_METADATA_CLOCK
-        private bool clientJournalRestoreActive;
-        private readonly Dictionary<PlayerController, object> clientJournalRestores = new Dictionary<PlayerController, object>();
-#endif
+
         private readonly Dictionary<PlayerController, object> clientRecoveryCompletions = new Dictionary<PlayerController, object>();
         private bool HasManualPeer;
         private PeerHandle manualPeer = new PeerHandle {
@@ -250,7 +402,6 @@ namespace EtgMultiplayer
         private PlayerVitals localVitals = FixtureVitals(3);
         private uint nextHitSequence = 1;
         private int nextDropId = 1;
-        private Guid runId = Guid.NewGuid();
         private readonly HashSet<int> completedPickupGrants = new HashSet<int>();
         private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
         private WalletApplication fixtureWallet = new WalletApplication { BranchId = Guid.NewGuid() };
@@ -260,22 +411,78 @@ namespace EtgMultiplayer
         private byte[] incomingCheckpoint;
         private string lastWritePath;
         private readonly Dictionary<string, byte[]> memoryFiles = new Dictionary<string, byte[]>();
+        private readonly Dictionary<string, byte[]> legacyFiles = new Dictionary<string, byte[]>();
+        // The file port never accesses disk. Keep legacy sentinels separate so
+        // the scenarios can detect unintended copies or writes.
+        private static class File
+        {
+            internal static bool Exists(string path)
+            {
+                return Instance.memoryFiles.ContainsKey(path) || Instance.legacyFiles.ContainsKey(path);
+            }
+
+            private static Dictionary<string, byte[]> Storage(string path)
+            {
+                return Instance.legacyFiles.ContainsKey(path) ? Instance.legacyFiles : Instance.memoryFiles;
+            }
+
+            private static byte[] ReadExisting(Dictionary<string, byte[]> files, string path)
+            {
+                byte[] bytes;
+                if (!files.TryGetValue(path, out bytes))
+                    throw new FileNotFoundException("Missing in-memory fixture file.", path);
+                return bytes;
+            }
+
+            internal static void Replace(string source, string destination, string backup)
+            {
+                var from = Storage(source);
+                var to = Storage(destination);
+                byte[] next = ReadExisting(from, source);
+                byte[] previous = ReadExisting(to, destination);
+                if (source == destination || (backup != null && (backup == source || backup == destination)))
+                    throw new IOException("Fixture replace paths must be distinct.");
+                if (backup != null) Storage(backup)[backup] = previous;
+                to[destination] = next;
+                from.Remove(source);
+            }
+
+            internal static void Move(string source, string destination)
+            {
+                var from = Storage(source);
+                byte[] next = ReadExisting(from, source);
+                if (Exists(destination)) throw new IOException("Fixture move destination already exists.");
+                Instance.memoryFiles.Add(destination, next);
+                from.Remove(source);
+            }
+        }
 
         private static PlayerVitals FixtureVitals(float health)
         {
             return new PlayerVitals { sequence = 1, health = health, maximum = health, hitboxSize = new UnityEngine.Vector2(1f, 1f) };
         }
 #if !RECOVERY_SAVE_SLOT_METADATA_CLOCK
-        private sealed class PendingDrop { public byte[] packet; public bool rejected; }
-#endif
-#if !RECOVERY_SAVE_SLOT_METADATA_CLOCK
-        private sealed class WalletApplication
+        // Keep the production worker, queue, completion and retry logic. Never bind its sink to the OS.
+        private static readonly RecoveryFileWriter recoveryFileWriter = new RecoveryFileWriter(WriteRecoveryFile);
+
+        // No physical transport is installed. Keep host selection and packet/coalescer policy real.
+        private ITransport udpTransport { get { return null; } }
+        private sealed class OfflineSteamListener { public Func<string, bool> Authorize; }
+        private OfflineSteamListener steamTransport { get { return null; } }
+        private void InstallSteamTransport() { throw new NotSupportedException("No Steam installation in save-slot fixture."); }
+        private ITransport SelectedSteamTransportInstance() { return null; }
+        private bool BeginSteamHostListener(out string error) { error = "No Steam listener in save-slot fixture."; return false; }
+        private bool IsSteamControlPeer(string id) { return false; }
+
+        // Full has no foyer scene. The production joined/left hooks still reset their real state.
+        private static FoyerCharacterSelectFlag FindCultistFoyerFlag() { return null; }
+        private sealed class CultistFoyerSelectionAdapter
         {
-            public Guid BranchId;
-            public ulong InMemoryAppliedCommit;
-            public long InMemoryAppliedEarned;
-            public uint WalletRevision;
+            internal bool PrepareForNormalSelection(Foyer foyer, bool online) { throw new NotSupportedException("No native foyer adapter."); }
+            internal void RequestRestoreForOffline(Foyer foyer) { throw new NotSupportedException("No native foyer adapter."); }
         }
+        private static CultistFoyerSelectionAdapter GetOrAddCultistAdapter(FoyerCharacterSelectFlag flag)
+        { throw new NotSupportedException("No native foyer adapter."); }
 #endif
         private sealed class CoopLife
         {
@@ -300,6 +507,9 @@ namespace EtgMultiplayer
         }
 #endif
 
+        // The recovery fixture must never emit live packets or access the native HUD.
+        private bool BroadcastWorldPacket(byte[] packet) { throw new NotSupportedException("No world transport in save-slot fixture."); }
+        private void DoorLog(string channel, string message) { throw new NotSupportedException("No native key mirror in save-slot fixture."); }
         private void LogBoth(string message) { }
         private void SetRecoveryError(string message) { recoveryError = message; }
         private void ReleaseRecoveryProtection() { releases++; }
@@ -324,9 +534,6 @@ namespace EtgMultiplayer
         private void ValidateClientRecoveryAssets(ClientRecoveryJournal journal) { applications++; }
         private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory,
             GunSoulRecovery gunSoul = null) { inventoryApplications++; }
-        private void RequireClientInventoryPreparation(ClientRecoveryJournal journal, PlayerController player) { }
-        private bool ClientInventoryPreparationMatches(ClientInventoryPreparation prepared, ClientRecoveryJournal journal,
-            PlayerController player) { return true; }
         private static bool ParseConnectTarget(string text, int port, out System.Net.IPEndPoint endpoint)
         {
             endpoint = null;
@@ -338,9 +545,6 @@ namespace EtgMultiplayer
         {
             id = 0; position = new UnityEngine.Vector2(); return new PickupState();
         }
-#if !RECOVERY_SAVE_SLOT_METADATA_CLOCK
-        private Guid ParticipantForSlot(int slot) { return slot == 0 ? fixtureHost : participantId; }
-#endif
         private bool ReceiveCheckpointChunk(ref CheckpointReceiver receiver, byte[] packet)
         {
             receiver = new CheckpointReceiver { bytes = incomingCheckpoint }; return true;
@@ -407,10 +611,22 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
             Instance = plugin;
+            plugin.SeedSessionAuthority(slot: 1, floor: 1);
+            // The fixture has no native pickups. Build its real, empty catalog rather than claiming a stock installation.
+            plugin.pickupWireMap = CompatPickupWireMap.Build(new List<PickupObject>(), new CompatPickupCatalog());
             plugin.wireAdmission.BeginHost(Guid.NewGuid());
             BepInEx.Paths.ConfigPath = Path.Combine(root, "fixture-config");
             plugin.recoveryDirectory = BepInEx.Paths.ConfigPath;
             return plugin;
+        }
+        private void EnterFixtureClientRun(uint epoch, int floor)
+        {
+            // Seed the host and seat that a completed join would have published, without opening a transport.
+            IsClient = HasManualPeer = true;
+            remotePlayers[0] = new Peer { assignedSlot = 0, participantId = fixtureHost, hasIdentity = true };
+            wireAdmission.AcceptClient(Guid.NewGuid());
+            SeedSessionAuthority(started: true, host: false, slot: 1, floor: floor, epoch: epoch);
+            runIdentityHello.BindGameplayRun(this);
         }
         private CheckpointPlayer SavedPlayer(Guid owner, byte seat, SaveManager.SaveSlot saveSlot)
         {
@@ -434,6 +650,9 @@ namespace EtgMultiplayer
                 checkpoint.stats[1] = new PlayerRunStats { participantId = participantId, slot = 1 };
                 checkpoint.lives[1] = new CoopLife { identity = participantId };
             }
+            // A checkpoint carries a frozen floor, not the lobby preset (which has no seat count).
+            checkpoint.DifficultyRules.ActiveFloorPlayerCount = (byte)checkpoint.players.Count;
+            checkpoint.floor.difficultyRules = checkpoint.DifficultyRules;
             return checkpoint;
         }
         private HostCheckpoint RatCheckpoint(SaveManager.SaveSlot saveSlot)
@@ -459,8 +678,10 @@ namespace EtgMultiplayer
         }
         private void SeedCurrent(SaveManager.SaveSlot saveSlot)
         {
+            Console.WriteLine("SAVE_SLOT_STEP seed-host slot=" + saveSlot);
             memoryFiles[RecoverySlotPath("host", saveSlot)] = PackRecoveryFile(1,
                 EncodeHostCheckpoint(SavedCheckpoint(saveSlot, saveSlot, false)));
+            Console.WriteLine("SAVE_SLOT_STEP seed-client slot=" + saveSlot);
             memoryFiles[RecoverySlotPath("client", saveSlot)] = PackRecoveryFile(2,
                 EncodeClientJournal(SavedJournal(saveSlot)));
         }
@@ -480,6 +701,14 @@ namespace EtgMultiplayer
             if (!value) failures++;
             if (!caseNames.Add(name)) throw new InvalidOperationException("Duplicate fixture case: " + name);
             Console.WriteLine((value ? "PASS " : "FAIL ") + name);
+        }
+        private static void CorruptNativeSlot(byte[] body, int offsetAfterHeader)
+        {
+            using (BinaryReader reader = new BinaryReader(new MemoryStream(body, false)))
+            {
+                RecoveryPickupRefs.ReadHeader(reader);
+                body[(int)reader.BaseStream.Position + offsetAfterHeader] = 4;
+            }
         }
         private static bool RejectsHostCheckpoint(Action encode)
         {
@@ -574,10 +803,16 @@ namespace EtgMultiplayer
             plugin.InitializeRecovery();
             Check(plugin.fileReads == 0 && plugin.recoverySaveSlot == null, "initialization-waits-for-native-load");
             plugin.SeedCurrent(SaveManager.SaveSlot.B);
+            Console.WriteLine("SAVE_SLOT_STEP construct-harmony");
             Harmony harmony = new Harmony("etgm.tests.save-slot");
+            Console.WriteLine("SAVE_SLOT_STEP install-host-checkpoint-hooks");
             plugin.InstallHostCheckpointHooks(harmony);
             GameStatsManager.SelectedSlot = SaveManager.SaveSlot.B;
+            Console.WriteLine("SAVE_SLOT_STEP invoke-load-b");
             GameStatsManager.Load();
+            if (plugin.availableHostCheckpoint == null || plugin.availableClientJournal == null)
+                Console.Error.WriteLine("SAVE_SLOT_LOAD slot={0} hostError={1} clientError={2}",
+                    plugin.recoverySaveSlot, plugin.hostCheckpointError, plugin.recoveryError);
             Check(plugin.recoverySaveSlot == SaveManager.SaveSlot.B && plugin.availableHostCheckpoint != null
                 && plugin.availableClientJournal != null, "load-postfix-selects-initial-b-slot");
             int reads = plugin.fileReads, releases = plugin.releases;
@@ -601,14 +836,11 @@ namespace EtgMultiplayer
             plugin.checkpointHandoff.HoldClientRestore(restoredNative);
             PlayerController native = new PlayerController();
             plugin.checkpointNativeRestores[native] = plugin.activeCheckpointNativeRestore;
-#if RECOVERY_SAVE_SLOT_METADATA_CLOCK
             var attemptsField = plugin.clientJournalRestores.GetType().GetField("attempts",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
             ((Dictionary<PlayerController, ClientJournalRestore>)attemptsField.GetValue(plugin.clientJournalRestores))
                 .Add(native, new ClientJournalRestore());
-#else
-            plugin.clientJournalRestores[native] = new object();
-#endif
+            plugin.clientJournalRestoreGuard.Enter();
             plugin.clientRecoveryCompletions[native] = new object();
             plugin.lastClientJournalBytes = new byte[] { 1 };
             plugin.clientRecoveryGate.BindValidatedHandshake(new ClientRecoveryHandshake());
@@ -618,17 +850,13 @@ namespace EtgMultiplayer
                 && plugin.continuingHostCheckpoint == null && plugin.clientHostCheckpoint == null
                 && plugin.availableClientJournal == null && plugin.pendingClientJournal == null,
                 "changed-slot-removes-old-available-and-pending-records");
-#if RECOVERY_SAVE_SLOT_METADATA_CLOCK
             ClientJournalRestore retiredJournal;
-#endif
             Check(plugin.hostCheckpointBarrier == null && plugin.clientCheckpointBarrier == null
                 && plugin.activeCheckpointNativeRestore == null && plugin.hostCheckpointNativeRestore == null
                 && plugin.clientCheckpointNativeRestore == null && plugin.checkpointNativeRestores.Count == 0
-#if RECOVERY_SAVE_SLOT_METADATA_CLOCK
                 && !plugin.clientJournalRestores.TryGetValue(native, out retiredJournal)
-#else
-                && plugin.clientJournalRestores.Count == 0
-#endif
+                && ((System.Collections.IDictionary)attemptsField.GetValue(plugin.clientJournalRestores)).Count == 0
+                && !plugin.clientJournalRestoreActive
                 && plugin.clientRecoveryCompletions.Count == 0
                 && plugin.lastClientJournalBytes == null && plugin.clientInventoryPreparation == null
                 && plugin.clientRecoveryHandshake == null && !plugin.checkpointRelease.IsReleasedClientCheckpoint(releasedClientId),
@@ -643,14 +871,15 @@ namespace EtgMultiplayer
             Check(retainedHost != null && retainedClient != null && plugin.availableHostCheckpoint == retainedHost
                 && plugin.availableClientJournal == retainedClient,
                 "returning-to-original-slot-retains-own-continue-records");
+            plugin.EnterFixtureClientRun(100, 2);
             plugin.PrepareClientRecovery(plugin.manualPeer);
-            Check(plugin.pendingClientJournal == plugin.availableClientJournal,
+            Check(plugin.pendingClientJournal != null && plugin.pendingClientJournal == plugin.availableClientJournal,
                 "same-slot-journal-admitted-for-current-host-connection");
             plugin.clientRecoveryGate.RequireJournalRecovery();
-            plugin.sessionEpoch = 100;
-            plugin.myFloor = 2;
-            plugin.currentFloorDescriptor = new FloorDescriptor { epoch = 100, generation = 1, seed = 42, nextIndex = 1, scene = "tt_castle" };
-            Check(plugin.PrepareRecoveryForFloorLoad() && plugin.inventoryApplications == 1
+            plugin.currentFloorDescriptor = new FloorDescriptor { epoch = 100, generation = 2, seed = 42, nextIndex = 1, scene = "tt_castle" };
+            bool prepared = plugin.PrepareRecoveryForFloorLoad();
+            if (!prepared) Console.Error.WriteLine("SAVE_SLOT_PREPARE slot={0} floor={1} error={2}", plugin.mySlot, plugin.myFloor, plugin.recoveryError);
+            Check(prepared && plugin.inventoryApplications == 1
                 && plugin.clientRecoveryInventoryPrepared, "same-slot-journal-prepares-inventory-before-floor-load");
             harmony.UnpatchSelf();
 
@@ -670,11 +899,13 @@ namespace EtgMultiplayer
                 CheckpointPlayer captured = plugin.CaptureCheckpointPlayer(false);
                 Check(captured.nativeSaveSlot == saveSlot && captured.slot == 0,
                     "production-checkpoint-capture-uses-current-native-slot-" + saveSlot);
-                plugin.IsClient = plugin.sessionStarted = true;
+                plugin.EnterFixtureClientRun(100, 1);
                 ClientRecoveryJournal capturedJournal = plugin.CaptureClientJournal();
                 Check(capturedJournal.nativeSaveSlot == saveSlot && capturedJournal.slot == 1,
                     "production-client-capture-uses-current-native-slot-" + saveSlot);
-                plugin.IsClient = plugin.sessionStarted = false;
+                plugin.IsClient = false;
+                plugin.ClearManualPeer();
+                plugin.sessionAuthority.LeaveSessionFlags();
                 CheckpointPlayer saved = plugin.SavedPlayer(plugin.participantId, 2, saveSlot);
                 CheckpointPlayer decoded = DecodeCheckpointPlayer(EncodeCheckpointPlayer(saved));
                 Check(decoded != null && decoded.slot == 2 && decoded.identity == plugin.participantId
@@ -686,10 +917,10 @@ namespace EtgMultiplayer
                     && restored.identity == plugin.participantId, "client-journal-codec-retains-native-slot-" + saveSlot);
             }
             byte[] badPlayer = EncodeCheckpointPlayer(plugin.SavedPlayer(plugin.participantId, 1, SaveManager.SaveSlot.A));
-            badPlayer[17] = 4;
+            CorruptNativeSlot(badPlayer, 16 + 1); // Player identity, then seat.
             Check(DecodeCheckpointPlayer(badPlayer) == null, "checkpoint-player-rejects-out-of-range-native-slot");
             byte[] badJournal = EncodeClientJournal(plugin.SavedJournal(SaveManager.SaveSlot.A));
-            badJournal[33] = 4;
+            CorruptNativeSlot(badJournal, 16 + 16 + 1); // Participant, host, then seat.
             Check(DecodeClientJournal(badJournal) == null, "client-journal-rejects-out-of-range-native-slot");
 
             byte[] payload = new byte[] { 7, 8, 9 };
@@ -699,7 +930,8 @@ namespace EtgMultiplayer
             HostCheckpoint ratRoundTrip = DecodeHostCheckpoint(ratBytes);
             Check(ratRoundTrip != null && ratRoundTrip.floor.scene == ResourcefulRatScene
                 && ratRoundTrip.floor.ratSolution != null && ratRoundTrip.floor.ratSolution.Length == 6
-                && ratRoundTrip.floor.ratSolution[0] == 0 && ratRoundTrip.floor.ratSolution[5] == 6,
+                && ratRoundTrip.floor.ratSolution[0] == 0 && ratRoundTrip.floor.ratSolution[5] == 6
+                && RatSolutionMatches(rat.floor.ratSolution, ratRoundTrip.floor.ratSolution),
                 "checkpoint-roundtrip-retains-rat-solution");
             rat.floor.ratSolution = null;
             Check(RejectsHostCheckpoint(delegate { EncodeHostCheckpoint(rat); }),
@@ -712,6 +944,7 @@ namespace EtgMultiplayer
             using (MemoryStream stream = new MemoryStream(ratBytes))
             using (BinaryReader reader = new BinaryReader(stream))
             {
+                RecoveryPickupRefs.ReadHeader(reader);
                 reader.ReadBytes(16); reader.ReadBytes(16); reader.ReadInt64();
                 reader.ReadByte(); reader.ReadUInt32(); reader.ReadInt32(); reader.ReadUInt32();
                 reader.ReadBytes(16); reader.ReadUInt64(); reader.ReadInt64();
@@ -733,13 +966,17 @@ namespace EtgMultiplayer
             plugin.RefreshRecoverySaveSlot();
             Check(plugin.availableClientJournal == null && plugin.recoveryError.Contains("原槽") && plugin.applications == 0,
                 "client-file-mismatched-slot-rejected-before-admission");
+            plugin.EnterFixtureClientRun(100, 2);
             plugin.PrepareClientRecovery(plugin.manualPeer);
             plugin.clientRecoveryGate.RequireJournalRecovery();
             Check(!plugin.PrepareRecoveryForFloorLoad() && plugin.inventoryApplications == 0
                 && plugin.pendingClientJournal == null, "mismatched-client-record-cannot-reach-inventory-preparation");
+            plugin = CreateFixture(root);
+            plugin.RefreshRecoverySaveSlot();
             plugin.checkpointHandoff.OfferCheckpoint(plugin.SavedCheckpoint(SaveManager.SaveSlot.A, SaveManager.SaveSlot.A, false));
             plugin.memoryFiles[plugin.hostCheckpointPath] = PackRecoveryFile(1, EncodeHostCheckpoint(plugin.availableHostCheckpoint));
-            Check(!plugin.BeginHostContinuation() && plugin.hostCheckpointError.Contains("原槽") && plugin.applications == 0,
+            Check(!plugin.BeginHostContinuation() && plugin.hostCheckpointError.Contains("原槽") && plugin.applications == 0
+                && plugin.lastWritePath == null,
                 "host-continue-mismatched-slot-rejected-before-assets-or-write");
             plugin.EndHostCheckpoint();
             Check(plugin.lastWritePath == plugin.RecoverySlotPath("host", SaveManager.SaveSlot.A)
@@ -750,13 +987,21 @@ namespace EtgMultiplayer
             SaveManager.CurrentSaveSlot = SaveManager.SaveSlot.A;
             plugin.SeedCurrent(SaveManager.SaveSlot.A);
             plugin.RefreshRecoverySaveSlot();
-            Check(plugin.BeginHostContinuation() && plugin.hostContinuationPending && plugin.applications == 1,
+            // A nonzero host wallet distinguishes a real legacy import from an empty ledger.
+            plugin.availableHostCheckpoint.players[0].inventory.keys = 4;
+            plugin.memoryFiles[plugin.hostCheckpointPath] = PackRecoveryFile(1, EncodeHostCheckpoint(plugin.availableHostCheckpoint));
+            bool continued = plugin.BeginHostContinuation();
+            if (!continued) Console.Error.WriteLine("SAVE_SLOT_CONTINUE error={0}", plugin.hostCheckpointError);
+            Check(continued && plugin.hostContinuationPending && plugin.applications == 1
+                && plugin.runId != Guid.Empty && plugin.sharedKeyLedger.RunId == plugin.runId
+                && plugin.sharedKeyLedger.SharedKeyCount == 4
+                && plugin.sharedKeyLedger.FloorGeneration == plugin.continuingHostCheckpoint.floor.generation,
                 "same-slot-host-continue-keeps-existing-continuation");
 
             plugin = CreateFixture(root);
             HostCheckpoint remote = plugin.SavedCheckpoint(SaveManager.SaveSlot.A, SaveManager.SaveSlot.B, true);
             plugin.currentFloorDescriptor = remote.floor;
-            plugin.sessionEpoch = remote.epoch;
+            plugin.EnterFixtureClientRun(remote.epoch, remote.floor.generation);
             plugin.clientHostResumeRequired = true;
             plugin.incomingCheckpoint = EncodeHostCheckpoint(remote);
             SaveManager.CurrentSaveSlot = SaveManager.SaveSlot.B;
@@ -772,7 +1017,7 @@ namespace EtgMultiplayer
             plugin = CreateFixture(root);
             HostCheckpoint ratRemote = plugin.RatRemoteCheckpoint(SaveManager.SaveSlot.A, SaveManager.SaveSlot.B);
             plugin.currentFloorDescriptor = ratRemote.floor;
-            plugin.sessionEpoch = ratRemote.epoch;
+            plugin.EnterFixtureClientRun(ratRemote.epoch, ratRemote.floor.generation);
             plugin.clientHostResumeRequired = true;
             plugin.incomingCheckpoint = EncodeHostCheckpoint(ratRemote);
             SaveManager.CurrentSaveSlot = SaveManager.SaveSlot.B;
@@ -782,25 +1027,27 @@ namespace EtgMultiplayer
                 "reconnect-checkpoint-restores-the-same-rat-solution");
             plugin.checkpointHandoff.DiscardClientCheckpoint();
             plugin.incomingCheckpoint = EncodeHostCheckpoint(ratRemote);
-            plugin.currentFloorDescriptor = plugin.RatCheckpoint(SaveManager.SaveSlot.B).floor;
+            // Keep the two-player floor rules identical, so only the route answer differs.
+            plugin.currentFloorDescriptor = plugin.RatRemoteCheckpoint(SaveManager.SaveSlot.A, SaveManager.SaveSlot.B).floor;
             plugin.currentFloorDescriptor.ratSolution[4] = 4;
             plugin.HandleHostRestoreChunk(plugin.RestorePacket(ratRemote));
             Check(plugin.clientHostCheckpoint == null && plugin.recoveryError.Contains("match"),
                 "reconnect-checkpoint-rejects-a-different-rat-solution");
             plugin = CreateFixture(root);
             string recoveryRoot = Path.Combine(root, "fixture-config", "EtgMultiplayerRecovery");
-            Directory.CreateDirectory(recoveryRoot);
+
             string oldHostPath = Path.Combine(recoveryRoot, "host-" + plugin.participantId.ToString("N") + ".bin");
             string oldClientPath = Path.Combine(recoveryRoot, "client-" + plugin.participantId.ToString("N") + ".bin");
-            File.WriteAllBytes(oldHostPath, payload);
-            File.WriteAllBytes(oldClientPath, payload);
+            plugin.legacyFiles.Add(oldHostPath, (byte[])payload.Clone());
+            plugin.legacyFiles.Add(oldClientPath, (byte[])payload.Clone());
             SaveManager.CurrentSaveSlot = SaveManager.SaveSlot.C;
             plugin.InitializeRecovery();
             Check(plugin.availableHostCheckpoint == null && plugin.availableClientJournal == null
                 && plugin.hostCheckpointError.Contains("不会自动迁移") && plugin.recoveryError.Contains("不会自动迁移"),
                 "old-unscoped-paths-explain-no-migration-without-admission");
-            Check(File.ReadAllBytes(oldHostPath).Length == payload.Length
-                && File.ReadAllBytes(oldClientPath).Length == payload.Length && plugin.memoryFiles.Count == 0,
+            Check(Convert.ToBase64String(plugin.legacyFiles[oldHostPath]) == Convert.ToBase64String(payload)
+                && Convert.ToBase64String(plugin.legacyFiles[oldClientPath]) == Convert.ToBase64String(payload)
+                && plugin.legacyFiles.Count == 2 && plugin.memoryFiles.Count == 0,
                 "old-unscoped-fixture-files-are-not-rewritten-or-copied");
             Console.WriteLine("SAVE-SLOT checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
@@ -810,5 +1057,23 @@ namespace EtgMultiplayer
 
 public static class RecoverySaveSlotTests
 {
-    public static int Main(string[] args) { return EtgMultiplayer.EtgMultiplayerPlugin.RunSaveSlotCases(args[0]); }
+    public static int Main(string[] args)
+    {
+        try { return EtgMultiplayer.EtgMultiplayerPlugin.RunSaveSlotCases(args[0]); }
+        catch (Exception error)
+        {
+            // The CLR's default Exception.ToString() can fail while resolving a stack frame.
+            for (Exception cause = error; cause != null; cause = cause.InnerException)
+            {
+                Console.Error.WriteLine("SAVE_SLOT_EXCEPTION " + cause.GetType().FullName);
+                FileNotFoundException missing = cause as FileNotFoundException;
+                if (missing != null) Console.Error.WriteLine("File: " + missing.FileName);
+                try { Console.Error.WriteLine(cause.Message); }
+                catch (Exception format) { Console.Error.WriteLine("Message unavailable: " + format.GetType().FullName); }
+                try { Console.Error.WriteLine(cause.StackTrace); }
+                catch (Exception format) { Console.Error.WriteLine("Stack unavailable: " + format.GetType().FullName); }
+            }
+            return 2;
+        }
+    }
 }

@@ -20,17 +20,20 @@ $fields = @(
     'hitHistories deferredHostHitQueues deferredHostHitCount deferredHostHitCursor rosterAnnouncements'
     'DropReceiptWindowSize dropReceiptWindows pickupOutcomes pickupOutcomeCapacityGate LobbyReconnectHoldSeconds'
     'lobbyHolds lobbyHoldMask lobbyHoldSeconds lobbyMembership lobbyReadiness lobbyNames lobbyReturning lobbyRemovedIdentities lobbyRemovedSteamIds'
+    'foyerLobbyEvents lobbyBroadcastAt lobbyCountdownAt lobbyAcknowledgedRequests MsgLobbyState lobbyStartId lobbyConfigRevision lobbySteamOriginMask'
 ) -split ' '
 $methods = @(
     'RunCleanupStepIsolated RunSlotCleanupIsolated ClearTransientRevivals ClearClientLinkEffects ClearClientLinkPresentation ClearRetiredSlotVisuals PrepareCoopFloorLoad ResetCoopSession ClearBossRevival ResetBossMetaRewardDedup SetLifePhase LifeIsDown GetCoopLife'
     'SetLocalDowned SetLocalLifePhase SetLocalRecoveryStart SetLocalAliveAndClearRecoveryStart CancelRescueChannel PublishRescueCancellation'
     'TickPeerMaintenance EffectivePeerTimeout RemovePeerAndRetire DiscardConnectionWork DiscardHostHitQueue RemoveRemotePlayer'
     'DropConnection CloseHostPeer HandlePeerLeaveRequest ReleaseDepartedSeat ParticipantSlotReserved ParticipantForSlot'
-    'TryHoldLobbySeat UpdateLobbyHolds ReleaseLobbyHold RemoveLobbyMember FindAbsentHostSeat ReleaseAbsentHostSeat'
+    'TryHoldLobbySeat UpdateLobbyHolds ReleaseLobbyHold ClearLobbyHoldAndResend PublishLobbyHoldChange RemoveLobbyMember FindAbsentHostSeat ReleaseAbsentHostSeat'
+    'NoteLobbyEvent ResetLobbyReadiness SendLobbyState SendLobbyStateTo CopyFoyerLobbyWire'
 ) -split ' '
 $product = New-TestProjection -Index $index -MemberIds @(
-    foreach ($p in 'localRescueSequence','localDownAnchor','coopProtectedPlayer','coopProtectedPlayerId','victorySettlementRequested','bossRevival','pendingTransportRecovery','lobbyMembers','lobbyEpoch','lobbyStage','localMidRunGhostWaiting','localCloneWaiting','clonePreparationPending','teamCloneSlot','localGhostSpeed') { "P:$owner.$p" }
-    foreach ($nested in 'CoopLife','RescueChannel','HitHistory','DeferredHostHitQueue','PickupOutcome','DropReceiptWindow','SharedKeyChimeClaim','BossRevivalInvocationCore','VictorySettlementRequestGateCore','CloneFloorPreparationCore','TeamCloneWaitSlotCore','CoinAttractSnapshotFrameCore') {
+    foreach ($p in 'localRescueSequence','localDownAnchor','coopProtectedPlayer','coopProtectedPlayerId','victorySettlementRequested','bossRevival','pendingTransportRecovery','lobbyMembers','lobbyEpoch','lobbyRevision','lobbyReady','lobbyFoyerMask','lobbyStage','localMidRunGhostWaiting','localCloneWaiting','clonePreparationPending','teamCloneSlot','localGhostSpeed') { "P:$owner.$p" }
+    "M:$owner.WriteFoyerLobbyWire(System.Byte[],System.Int32,System.UInt32)"
+    foreach ($nested in 'FoyerLobbyWireBits','CoopLife','RescueChannel','HitHistory','DeferredHostHitQueue','PickupOutcome','DropReceiptWindow','SharedKeyChimeClaim','BossRevivalInvocationCore','VictorySettlementRequestGateCore','CloneFloorPreparationCore','TeamCloneWaitSlotCore','CoinAttractSnapshotFrameCore') {
         "T:$owner.$nested"
     }
     "P:$owner.localDowned", "P:$owner.localLifePhase", "P:$owner.localRecoveryStart"
@@ -72,7 +75,7 @@ function Slice-CoopMembers($type, [string]$members) {
 }
 $hostCores = @(
     'internal struct ParticipantIdentityPort {'
-    Slice-CoopMembers "$owner.ParticipantIdentityPort" 'F:owner M:#ctor(EtgMultiplayer.EtgMultiplayerPlugin) P:sessionStarted P:IsClient P:mySlot P:participantId P:participants P:remotePlayers'
+    Slice-CoopMembers "$owner.ParticipantIdentityPort" 'F:owner M:#ctor(EtgMultiplayer.EtgMultiplayerPlugin) P:sessionStarted P:IsClient P:mySlot P:participantId P:participants P:remotePlayers M:ClearLobbyHoldAndResend(System.Int32)'
     '}'
     foreach ($core in 'CoopLifeReplicationCore','CoopRecoveryInteractionCore','RosterAnnouncementLedgerCore','FoyerLobbyMembershipCore','SessionAdmissionTransitionsCore','PickupOutcomeCapacityGateCore') {
         (Get-TestMember -Index $index -Id "T:EtgMultiplayer.$core").Source
@@ -86,7 +89,7 @@ $hostCores = @(
     '} private sealed class HeartbeatIdentityAnnouncementCore {'
     Slice-CoopMembers "$owner.HeartbeatIdentityAnnouncementCore" 'F:lastSentIdentity M:TryGetForReplay(System.Byte@)'
     '} private sealed class LobbyReadinessCore {'
-    Slice-CoopMembers 'EtgMultiplayer.LobbyReadinessCore' 'F:lobbyStage P:Stage M:LeaveFoyer(System.Int32) M:RetainMembers(System.Byte)'
+    Slice-CoopMembers 'EtgMultiplayer.LobbyReadinessCore' 'F:lobbyStage F:lobbyReadyPending P:Stage P:Ready P:FoyerMask M:LeaveFoyer(System.Int32) M:RetainMembers(System.Byte) M:InvalidateReadiness M:ApplyReadyVote(System.Byte,System.Boolean) M:EnterFoyer(System.Byte)'
     '} private static class SendCoalesceFlow { internal sealed class State {'
     Slice-CoopMembers 'EtgMultiplayer.SendCoalesceFlow.State' 'F:pendingTransportRecovery F:broadcastSends M:#ctor(System.Int32)'
     '} }'
@@ -108,6 +111,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Net;
+using System.Text;
 using EtgMultiplayer;
 
 using Stage556 = EtgMultiplayer.EtgMultiplayerPlugin;
@@ -242,18 +246,35 @@ public sealed class EtgMultiplayerPlugin
     int heroSacrificeSlot = -1;
     byte[] BuildSlotAssignment(Peer p) { return null; }
     byte[] BuildIdentityPacket(int slot, byte character, Guid id) { return null; }
-    void SendTo(byte[] packet, PeerHandle h) {}
+    byte[] targetedLobbyState;
+    void SendTo(byte[] packet, PeerHandle h) { if (packet != null && packet[4] == MsgLobbyState) targetedLobbyState = packet; }
     void BroadcastRoster() {}
-    void BroadcastPacket(byte[] packet) {}
+    readonly List<byte[]> lobbyBroadcasts = new List<byte[]>();
+    void BroadcastPacket(byte[] packet) {
+        if (packet != null && packet[4] == MsgLobbyState) lobbyBroadcasts.Add(packet);
+    }
     void BroadcastSessionState() {}
     bool LocalFoyerReady() { return true; }
     bool IsSteamPeerHandle(PeerHandle h) { return false; }
     string SteamIdOfPeer(PeerHandle h) { return ""; }
     string MenuText(string en, string zh) { return en; }
     void QueueLobbyRemoval(Guid id, Guid attempt, PeerHandle h, int slot, bool done) { removalQueued++; }
-    void NoteLobbyEvent(string text) {}
-    void ResetLobbyReadiness() {}
-    void SendLobbyState() {}
+    // Capture the actual lobby packet at the transport seam; unrelated engine/format fields stay inert.
+    const byte ProtocolRevision = 255, lobbyRules = 0;
+    const string localPlayerName = "";
+    bool SteamHasLobby;
+    object lobbyDifficulty;
+    static class DifficultyRulesWire { public static void Write(byte[] p, int offset, object rules) {} }
+    struct Vector3 { public static Vector3 zero; }
+    static class Mathf {
+        public static int CeilToInt(float x) { return (int)Math.Ceiling(x); }
+        public static int Clamp(int x, int min, int max) { return Math.Min(max, Math.Max(min, x)); }
+    }
+    static class SteamRoomText { public static string Clean(string name, int limit) { return name; } }
+    void WritePacketHeader(byte[] p, byte type, int slot, Vector3 pos, int a, int b, int c) { p[4] = type; }
+    byte ConnectedLobbySteamOriginMask() { return 0; }
+    void ResetFoyerRushEntry() {}
+    void SetSteamRoomJoinable(bool open, string reason) {}
     byte ConnectedLobbyMembers() { return 1; }
     class Wait { public int Slot; public void Clear(Stage556 host) { Slot = 0; } }
     Wait reconnectWait = new Wait();
@@ -479,13 +500,24 @@ public sealed class EtgMultiplayerPlugin
         Time.unscaledTime = 100;
         var h = new Stage556(); h.lobbyMembership.BeginHostEpoch(1,0); h.SeedSessionAuthority(started:false);
         var a = h.Seat(1); var handle = a.handle;
+        h.lobbyMembership.ReconcileMembers(3); h.lobbyReadiness.EnterFoyer(3);
+        h.lobbyNames[1] = "guest"; h.DirtyLobbyReadiness();
         a.lastRx = 7.75f; h.TickPeerMaintenance(.25f);
         h.Retired(a, handle); h.Retained(a);
         Check(!a.handle.IsValid && h.lobbyHolds[1] == 130f && h.lobbyHoldMask == 2 && h.steamReleases == 0, "30s lobby hold");
+        h.ExpectHoldSnapshot(1, 3, 3, 2, 30, 0, "P2 lost connection; seat held 30s");
         Time.unscaledTime = 129.9f; h.UpdateLobbyHolds();
+        h.SendLobbyStateTo(handle);
+        Check(h.lobbyBroadcasts.Count == 1 && h.targetedLobbyState[140] == 2 && h.targetedLobbyState[141] == 1
+            && h.ParticipantForSlot(1) == a.participantId, "last fraction rounds up without an expiry event");
+        h.DirtyLobbyReadiness();
         Check(h.participants.ContainsKey(a.participantId) && h.steamReleases == 0, "hold before deadline");
         Time.unscaledTime = 130f; h.UpdateLobbyHolds();
         Check(h.lobbyHolds.Count == 0 && h.steamReleases == 1 && h.participants.Count == 0, "hold expires");
+        h.ExpectHoldSnapshot(2, 5, 1, 0, 0, 0, "P2 reconnect window expired");
+        Check(h.lobbyFoyerMask == 1 && !h.lobbyNames.ContainsKey(1), "expiry releases foyer slot and name");
+        h.UpdateLobbyHolds();
+        Check(h.steamReleases == 1 && h.lobbyBroadcasts.Count == 2 && h.lobbyRevision == 5, "expiry fires only once");
         h = new Stage556(); h.lobbyMembership.BeginHostEpoch(1,0); h.SeedSessionAuthority(started:false); a = h.Seat(1);
         h.RemoveLobbyMember(1, Guid.NewGuid());
         Check(h.peers.Count == 1 && h.removalQueued == 0, "identity mismatch");
@@ -496,6 +528,48 @@ public sealed class EtgMultiplayerPlugin
         var history = h.hitHistories[a]; a.lastRx = 7.75f; h.TickPeerMaintenance(.25f);
         Check(h.participants.Count == 0 && h.steamReleases == 1 && history.queued.Count == 0
             && !h.hitHistories.ContainsKey(a) && h.peerSeatsReleased == 0, "unheld pre-lobby route");
+    }
+    void DirtyLobbyReadiness() {
+        lobbyReadiness.ApplyReadyVote(2, true); lobbyAcknowledgedRequests[1] = 42;
+    }
+    void ExpectHoldSnapshot(int count, uint rev, byte members, byte mask, byte first, byte second, string message) {
+        Check(lobbyBroadcasts.Count == count, "one immediate broadcast: " + message);
+        byte[] p = lobbyBroadcasts[count - 1];
+        Check(p.Length == 184 && p[6] == members && BitConverter.ToUInt32(p,12) == rev && lobbyRevision == rev
+            && p[16] == 0 && p[17] == 0 && BitConverter.ToUInt32(p,128) == 0
+            && p[140] == mask && p[141] == first && p[142] == second, "published post-reset wire state: " + message);
+        Check(foyerLobbyEvents[foyerLobbyEvents.Count - 1] == message, "seat event: " + message);
+    }
+    static void LobbyReclaim() {
+        Time.unscaledTime = 200;
+        var h = new Stage556(); h.lobbyMembership.BeginHostEpoch(8,0); h.SeedSessionAuthority(started:false);
+        h.lobbyMembership.ReconcileMembers(3); h.lobbyReadiness.EnterFoyer(3);
+        var peer = h.Seat(1); Guid identity = peer.participantId;
+        peer.lastRx = 7.75f; h.TickPeerMaintenance(.25f);
+        Time.unscaledTime = 229.9f; h.UpdateLobbyHolds(); h.DirtyLobbyReadiness();
+        Check(!h.ClearLobbyHoldAndResend(2) && !h.TryHoldLobbySeat(peer.handle, peer) && h.lobbyBroadcasts.Count == 1
+            && h.lobbyRevision == 3 && h.lobbyReady == 2, "missing or duplicate hold leaves readiness and send count untouched");
+        var returning = h.participants[identity];
+        new ParticipantIdentityPort(h).ClearLobbyHoldAndResend(returning.assignedSlot);
+        h.ExpectHoldSnapshot(2, 5, 3, 0, 0, 0, "P2 reconnected");
+        Check(returning == peer && h.ParticipantForSlot(1) == identity && h.lobbyFoyerMask == 3
+            && h.lobbyHolds.Count == 0 && h.steamReleases == 0, "same identity keeps original seat");
+        Time.unscaledTime = 230; h.UpdateLobbyHolds();
+        Check(!h.ClearLobbyHoldAndResend(1) && h.lobbyBroadcasts.Count == 2 && h.lobbyRevision == 5
+            && h.participants.ContainsKey(identity), "reclaim cannot be published or expired twice");
+    }
+    static void LobbyMultipleExpiry() {
+        Time.unscaledTime = 10;
+        var h = new Stage556(); h.lobbyMembership.BeginHostEpoch(1,0); h.SeedSessionAuthority(started:false);
+        h.lobbyMembership.ReconcileMembers(7);
+        var a = h.Seat(1); var b = h.Seat(2);
+        a.lastRx = b.lastRx = 7.75f; h.TickPeerMaintenance(.25f);
+        Check(h.lobbyBroadcasts.Count == 2 && h.lobbyHoldMask == 6, "two independent reserves");
+        Time.unscaledTime = 40; h.UpdateLobbyHolds();
+        Check(h.lobbyBroadcasts.Count == 4 && h.steamReleases == 2 && h.participants.Count == 0, "two releases, two sends");
+        byte[] first = h.lobbyBroadcasts[2], last = h.lobbyBroadcasts[3];
+        Check((first[140] == 2 || first[140] == 4) && first[6] == (1 | first[140]) && last[140] == 0 && last[6] == 1
+            && BitConverter.ToUInt32(first,12) == 7 && BitConverter.ToUInt32(last,12) == 9, "each expiry sends its own seat transition");
     }
     static void Client() {
         var c = new Stage556 { IsClient=true }; c.midRunGhostWait.BeginHostDirectedWait(); c.rosterAnnouncements.AcceptRoster();
@@ -551,7 +625,8 @@ public sealed class EtgMultiplayerPlugin
         Group("floor", Floor); Group("session", Session); Group("timeout", Timeout); Group("leave", Leave);
         Group("session StopCoroutine/Dispose", SessionFailure);
         Group("empty-slot isolation", EmptySlotFailure);
-        Group("lobby", Lobby); Group("client", Client); Group("hot", HotPaths);
+        Group("lobby", Lobby); Group("lobby reclaim", LobbyReclaim); Group("lobby multiple expiry", LobbyMultipleExpiry);
+        Group("client", Client); Group("hot", HotPaths);
         Console.WriteLine("STAGE5_5_6 checks=" + checks + " failures=" + failures + "; C#5 in-memory; native=false");
         if (failures != 0) throw new Exception("Cleanup and leave contract failures: " + failures);
     }

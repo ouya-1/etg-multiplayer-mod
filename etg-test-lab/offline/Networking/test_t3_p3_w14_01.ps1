@@ -1,6 +1,40 @@
 #requires -Version 7.0
 # Offline C# 5: compile the production byte views, copy owners and selected packet entry in memory.
+param(
+    [ValidateSet('None','Alloc4096','ShapeWhole',IgnoreCase=$false)][string]$NegativeControl='None',
+    [string]$ChildDll, [switch]$ChildMemory
+)
 $ErrorActionPreference = 'Stop'
+$isControl = $NegativeControl -cne 'None'
+$hasDll = $PSBoundParameters.ContainsKey('ChildDll')
+$hasMemory = $PSBoundParameters.ContainsKey('ChildMemory')
+if ($hasDll -or $hasMemory) {
+    # This process reopens only the emitted image; it never indexes or compiles sources.
+    $s=$null
+    try {
+        if ($isControl) {
+            if (!$ChildMemory -or $hasDll) { throw 'A negative-control child requires -ChildMemory only.' }
+        } elseif ($hasMemory -or [string]::IsNullOrWhiteSpace($ChildDll)) {
+            throw 'A normal child requires -ChildDll only.'
+        }
+        if ($isControl) {
+            $s=[IO.MemoryStream]::new([Convert]::FromBase64String([Console]::In.ReadToEnd()))
+        } else {
+            $s=[IO.File]::Open($ChildDll,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        }
+        $asm=[Runtime.Loader.AssemblyLoadContext]::Default.LoadFromStream($s)
+        if (!$asm.GetName().Name.StartsWith(('W14Borrow_'+$NegativeControl+'_'),[StringComparison]::Ordinal)) {
+            throw 'Candidate image and child control do not match.'
+        }
+        $m=$asm.GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true).GetMethod('VerifyPacketInput')
+        [Console]::WriteLine("childPID=$PID runtime=$([Environment]::Version) image=$($asm.ManifestModule.ModuleVersionId)")
+        [Console]::WriteLine([string]$m.Invoke($null,$null))
+        exit 0
+    } catch {
+        [Console]::Error.WriteLine($_.Exception.GetBaseException().ToString())
+        exit 1
+    } finally { if ($s) { $s.Dispose() } }
+}
 $src = Join-Path (([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))) 'src'
 Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
 $parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
@@ -24,10 +58,8 @@ function Text-Members($owner, [string[]]$names) {
 $inputNs = Read-Namespace 'Networking/EtgMultiplayerPacketInput.cs'
 $inputType = Member $inputNs PacketInput
 $world = Member (Read-Namespace 'World/EtgMultiplayerEnvironmentRequests.cs') EtgMultiplayerPlugin
-$port = Member $world PacketInputAccess
 if ($inputNs.Name.ToString() -cne 'EtgMultiplayer' -or $inputNs.Members.Count -ne 1 -or
-    ($inputType.Modifiers.Text -join ' ') -cne 'internal static' -or $inputType.Members.Count -ne 2 -or
-    $port.Members.Count -ne 2) { throw 'Expected standalone PacketInput and a two-method plugin bridge' }
+    ($inputType.Modifiers.Text -join ' ') -cne 'internal static') { throw 'Expected standalone PacketInput' }
 
 $validation = Member (Read-Namespace 'Gameplay/ItemsAndOther/Items/EtgMultiplayerActiveEffectFeedback.cs') EtgMultiplayerPlugin
 $runtime = Member (Read-Namespace 'Runtime/EtgMultiplayerMod.cs') EtgMultiplayerPlugin
@@ -63,21 +95,20 @@ $code = @(
     Text-Members $wire @('DatagramBudget','EnvelopeSize','MaxInnerPayload','MsgPlayerPoseBatch','MsgEnemyHitBatch')
     '} public partial class EtgMultiplayerPlugin {'
     (Member $world PacketEntry).ToString()
-    $port.ToString()
     'internal static class PacketValidationValues {'
     Text-Members (Member $validation PacketValidationValues) @('Magic')
     '}'
     Text-Members $runtime @('Magic','IsCompletePacket')
-    Text-Members $validation @('CompletePacketScratch','CopyPacket','IsCompletePacket','IsCompletePacketCore',
+    Text-Members $validation @('IsCompletePacket','IsCompletePacketCore',
         'TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore')
     'internal static class PlayerPacketAccess {'
     Text-Members (Member $validation PlayerPacketAccess) @('PoseBatch','PoseBatchSlice')
     '}'
 @'
     private static int checks;
-    private static byte[] seen;
+    private static byte[] seen; private static int decoderCalls;
     // Observation point, not the pose decoder. Everything up to this call comes from production.
-    private static bool ValidatePlayerPoseBatchPacket(byte[] data) { seen=data; return data.Length<=WireProtocol.MaxInnerPayload; }
+    private static bool ValidatePlayerPoseBatchPacket(byte[] data) { decoderCalls++;seen=data; return data.Length<=WireProtocol.MaxInnerPayload; }
     private static void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }
     private static byte[] Pattern(int n, int seed) {
         byte[] a=new byte[n]; for (int i=0;i<n;i++) a[i]=(byte)((seed+17*i)&255); return a;
@@ -86,6 +117,64 @@ $code = @(
         if (actual==null || actual.Length!=length) return false;
         for (int i=0;i<length;i++) if (actual[i]!=carrier[offset+i]) return false;
         return true;
+    }
+    struct Input {
+        internal byte[] carrier, expected;
+        internal int start, count;
+        internal byte marker;
+    }
+    struct Stats { internal int calls, handled, accepted, decoder, refs, markers; internal long bytes; }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining |
+        (System.Runtime.CompilerServices.MethodImplOptions)512)]
+    private static Stats MeasureBorrowed(int mode, Input[] rows, int iterations) {
+        Stats result=new Stats();
+        int startCalls=decoderCalls;
+        long first=GC.GetAllocatedBytesForCurrentThread();
+        for(int i=0;i<iterations;i++) {
+            Input p=rows[i & (rows.Length-1)];
+            byte[] actual;
+            bool handled=true, valid=true;
+            if(mode==0) actual=PacketInput.Exact(p.carrier,p.start,p.count);
+            else {
+                seen=null;
+                handled=mode==1 ? TryValidatePacketRange(p.carrier,p.start,p.count,out valid)
+                    : TryValidatePacketShape(p.carrier,p.start,p.count,WireProtocol.MsgPlayerPoseBatch,out valid);
+                actual=seen;
+            }
+            result.calls++;
+            if(handled) result.handled++;
+            if(handled && valid) result.accepted++;
+            if(actual==null || actual.Length!=p.count || Object.ReferenceEquals(actual,p.carrier) ||
+                !Object.ReferenceEquals(actual,p.expected)) result.refs++;
+            if(actual==null || actual.Length!=p.count || actual[p.count-1]!=p.marker) result.markers++;
+        }
+        long last=GC.GetAllocatedBytesForCurrentThread();
+        result.bytes=last-first;
+        result.decoder=decoderCalls-startCalls;
+        return result;
+    }
+    private static void Window(int mode) {
+        Input[] rows=new Input[mode==0 ? 4 : 8];
+        for(int i=0;i<rows.Length;i++) {
+            int count=(i&1)==0 ? (mode==0 ? 9 : 8) : (mode==0 ? WireProtocol.DatagramBudget : WireProtocol.MaxInnerPayload);
+            int start=mode==0 || i>=4 ? 3 : 0;
+            byte marker=(byte)((i&2)==0 ? 31 : 99);
+            byte[] carrier=Pattern(start+count+(start==0 ? 0 : 2),marker);
+            BitConverter.GetBytes(Magic).CopyTo(carrier,start); carrier[start+4]=WireProtocol.MsgPlayerPoseBatch;
+            carrier[start+count-1]=marker;
+            rows[i]=new Input {carrier=carrier,start=start,count=count,marker=marker,
+                expected=PacketInput.BorrowCopy(carrier,start,count)};
+            if(i>=2) Check(Object.ReferenceEquals(rows[i].expected,rows[i&1].expected),"same length preheat");
+        }
+        Check(!Object.ReferenceEquals(rows[0].expected,rows[1].expected),"distinct slots");
+        Stats warm=MeasureBorrowed(mode,rows,512);
+        Check(warm.calls==512 && warm.handled==512 && warm.accepted==512 && warm.decoder==(mode==0?0:512)
+            && warm.refs==0 && warm.markers==0,"warm acceptance and reference "+mode);
+        Stats s=MeasureBorrowed(mode,rows,8192);
+        Console.WriteLine("mode={0} lengths={1}/{2} warmPerLength=256 calls={3} handled={4} accepted={5} decoder={6} wrongRefs={7} stale={8} bytes={9}",
+            mode,rows[0].count,rows[1].count,s.calls,s.handled,s.accepted,s.decoder,s.refs,s.markers,s.bytes);
+        Check(s.calls==8192 && s.handled==8192 && s.accepted==8192 && s.decoder==(mode==0?0:8192)
+            && s.refs==0 && s.markers==0 && s.bytes==0,"borrow measurement "+mode);
     }
     public static string VerifyPacketInput() {
         checks=0;
@@ -151,10 +240,298 @@ $code = @(
                 (allowed ? Bytes(seen,padded,3,n) && Object.ReferenceEquals(seen,PacketInput.Exact(padded,3,n)) : seen==null),
                 "padded pose uses the existing bounded scratch "+n);
         }
+        for(int mode=0;mode<3;mode++) Window(mode);
         return String.Format("checks={0} datagramBudget={1} poseBudget={2}",checks,budget,maxPose);
     }
 } }
 '@
 ) -join [Environment]::NewLine
-Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+'
-"T3-P3-W14-01 PASS $([EtgMultiplayer.EtgMultiplayerPlugin]::VerifyPacketInput()); in-memory C# 5, no game or network."
+# Compile without loading the candidate into the compiler's runspace.
+$refs=[Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
+foreach ($path in ([AppContext]::GetData('TRUSTED_PLATFORM_ASSEMBLIES') -split [IO.Path]::PathSeparator)) {
+    if ($path) { $refs.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($path)) }
+}
+# Windows-only secure workspace; fail closed on unverified paths/volumes.
+if (-not $IsWindows) { throw 'W14-01 requires Windows local NTFS handle identity.' }
+$EtgmFsSource = @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
+
+public static class EtgmFixtureFs
+{
+    const uint Attr = 0x80, Delete = 0x10000, ShareRead = 1;
+    const uint OpenExisting = 3, BackupSemantics = 0x02000000, NoFollow = 0x00200000;
+    const uint Directory = 0x10, Reparse = 0x400;
+    [StructLayout(LayoutKind.Sequential)]
+    struct Info {
+        public uint Attributes;
+        public FILETIME Created, Accessed, Written;
+        public uint Serial, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+    static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security,
+        uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+    static extern bool CreateDirectoryW(string path, IntPtr security);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle handle, out Info info);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+    static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder path, uint capacity, uint flags);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+    static extern bool GetVolumeInformationByHandleW(SafeFileHandle h, IntPtr name, uint nameSize,
+        out uint serial, out uint maxComponent, out uint fsFlags, StringBuilder fs, uint fsSize);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle h, int kind, ref byte value, uint size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct UN { public ushort Length, Capacity; public IntPtr Buffer; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct OA { public int Length; public IntPtr Root, Name; public uint Attributes; public IntPtr Security, Qos; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct IOS { public IntPtr Status; public UIntPtr Information; }
+    [DllImport("ntdll.dll")]
+    static extern int NtCreateFile(out SafeFileHandle result, uint access, ref OA oa, out IOS io,
+        IntPtr allocation, uint attributes, uint share, uint disposition, uint options, IntPtr ea, uint eaBytes);
+    [DllImport("ntdll.dll")] static extern uint RtlNtStatusToDosError(int status);
+
+    // Single relative leaf; FILE_CREATE is the native CreateNew disposition.
+    public static SafeFileHandle Leaf(SafeFileHandle parent, string name, bool dir, bool create)
+    {
+        if (!Regex.IsMatch(name, dir ? @"\Aw14-[a-f0-9]{32}\z" : @"\A[a-f0-9]{32}\.dll\z"))
+            throw new IOException("Invalid fixture leaf.");
+        IntPtr buf=IntPtr.Zero, str=IntPtr.Zero; bool live=false;
+        try {
+            parent.DangerousAddRef(ref live);
+            ushort n=checked((ushort)(name.Length*2));
+            buf=Marshal.StringToHGlobalUni(name);
+            var un=new UN { Length=n, Capacity=(ushort)(n+2), Buffer=buf };
+            str=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(UN))); Marshal.StructureToPtr(un,str,false);
+            var oa=new OA { Length=Marshal.SizeOf(typeof(OA)), Root=parent.DangerousGetHandle(), Name=str, Attributes=64 };
+            IOS io; SafeFileHandle h;
+            uint access=dir ? 0x001100A3u : (create ? 0xC0110000u : 0x80100000u);
+            int status=NtCreateFile(out h,access,ref oa,out io,IntPtr.Zero,0,create ? 1u : 7u,
+                create ? 2u : 1u,0x00200020u | (dir ? 1u : 0x40u),IntPtr.Zero,0);
+            if (status<0) { if (h!=null) h.Dispose(); throw new Win32Exception((int)RtlNtStatusToDosError(status)); }
+            if (h==null || h.IsInvalid || io.Information.ToUInt64()!=(create ? 2UL : 1UL)) {
+                if (h!=null) h.Dispose(); throw new IOException("Unverified create/open disposition; retain path.");
+            }
+            return h;
+        } finally {
+            if(str!=IntPtr.Zero) Marshal.FreeHGlobal(str);
+            if(buf!=IntPtr.Zero) Marshal.FreeHGlobal(buf);
+            if(live) parent.DangerousRelease();
+        }
+    }
+    static Win32Exception Last() { return new Win32Exception(Marshal.GetLastWin32Error()); }
+    public static string Normalize(string p)
+    {
+        if (p == null || !Regex.IsMatch(p, @"^[A-Za-z]:[\\/]") || p.IndexOf(':',2) >= 0)
+            throw new IOException("Only an absolute local drive path is admitted.");
+        p = p.Replace('/','\\').TrimEnd('\\');
+        if (p.Length == 2) p += "\\";
+        foreach (string part in p.Substring(3).Split('\\')) {
+            if (part.Length == 0 && p.Length == 3) continue;
+            if (part.Length == 0 || part.EndsWith(".", StringComparison.Ordinal) ||
+                part.EndsWith(" ", StringComparison.Ordinal) ||
+                part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                throw new IOException("Ambiguous local path component.");
+        }
+        return Path.GetFullPath(p);
+    }
+    public static SafeFileHandle Open(string path, bool forDelete)
+    {
+        var h = CreateFileW(@"\\?\" + path, Attr | (forDelete ? Delete : 0u), ShareRead,
+            IntPtr.Zero, OpenExisting, BackupSemantics | NoFollow, IntPtr.Zero);
+        if (!h.IsInvalid) return h;
+        var e = Last(); h.Dispose(); throw e;
+    }
+    public static void MakeExclusiveDirectory(string path)
+    {
+        if (!CreateDirectoryW(@"\\?\" + path, IntPtr.Zero)) throw Last(); // Never adopt an existing name.
+    }
+    static string NativeName(SafeFileHandle h)
+    {
+        var b = new StringBuilder(32768);
+        uint n = GetFinalPathNameByHandleW(h,b,(uint)b.Capacity,1); // VOLUME_NAME_GUID, normalized name.
+        if (n == 0) throw Last();
+        if (n >= (uint)b.Capacity) throw new IOException("Unverified final path length.");
+        return b.ToString();
+    }
+    public static string LocalRoot(SafeFileHandle h, string drive)
+    {
+        if (new DriveInfo(drive).DriveType != DriveType.Fixed)
+            throw new IOException("Fixed local drive required.");
+        string s = NativeName(h);
+        if (!Regex.IsMatch(s, @"^\\\\\?\\Volume\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}\\$",
+                            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            throw new IOException("Drive lookup is not a proven physical volume root.");
+        uint serial, max, flags; var fs = new StringBuilder(32);
+        if (!GetVolumeInformationByHandleW(h,IntPtr.Zero,0,out serial,out max,out flags,fs,(uint)fs.Capacity))
+            throw Last();
+        if (!String.Equals(fs.ToString(),"NTFS",StringComparison.OrdinalIgnoreCase))
+            throw new IOException("This identity contract admits only NTFS.");
+        return s;
+    }
+    public static string Verify(SafeFileHandle h, bool directory, string expectedNative)
+    {
+        Info i;
+        if (!GetFileInformationByHandle(h,out i)) throw Last();
+        if ((i.Attributes & Reparse) != 0 || ((i.Attributes & Directory) != 0) != directory ||
+            i.Serial == 0 || (i.IndexHigh | i.IndexLow) == 0 ||
+            !String.Equals(NativeName(h),expectedNative,StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Unverified no-follow path, kind, or identity.");
+        return i.Serial.ToString("X8") + ":" + i.IndexHigh.ToString("X8") + i.IndexLow.ToString("X8");
+    }
+    public static void MarkDelete(SafeFileHandle h)
+    {
+        byte yes = 1;
+        if (!SetFileInformationByHandle(h,4,ref yes,1)) throw Last(); // FileDispositionInfo; no recursive cleanup.
+    }
+}
+'@
+Add-Type -TypeDefinition $EtgmFsSource -CompilerOptions '/langversion:5'
+
+function Close-Captured($h, $errors, [string]$label) {
+    if ($null -ne $h) {
+        try { $h.Dispose() } catch { $errors.Add("$($label): $($_.Exception.Message)") }
+    }
+}
+function Pin-FixtureChain([string]$path) {
+    $path = [EtgmFixtureFs]::Normalize($path)
+    $pins = [Collections.Generic.List[object]]::new()
+    $ids = [Collections.Generic.List[string]]::new()
+    try {
+        $prefix = $path.Substring(0,3)
+        $h = [EtgmFixtureFs]::Open($prefix,$false); $pins.Add($h)
+        $volume = [EtgmFixtureFs]::LocalRoot($h,$prefix)
+        $ids.Add([EtgmFixtureFs]::Verify($h,$true,$volume))
+        if ($path.Length -gt 3) {
+            foreach ($part in $path.Substring(3).Split([char]92)) {
+                $prefix = [IO.Path]::Combine($prefix,$part)
+                $h = [EtgmFixtureFs]::Open($prefix,$false); $pins.Add($h)
+                $id = [EtgmFixtureFs]::Verify($h,$true,($volume + $prefix.Substring(3)))
+                if ($id.Substring(0,9) -cne $ids[0].Substring(0,9)) { throw "Unexpected volume: $prefix" }
+                $ids.Add($id)
+            }
+        }
+        [pscustomobject]@{ Path=$path; Volume=$volume; Pins=$pins; Ids=$ids }
+    } catch {
+        $suppressed = [Collections.Generic.List[string]]::new()
+        for ($i=$pins.Count-1;$i -ge 0;$i--) { Close-Captured $pins[$i] $suppressed $path }
+        foreach ($detail in $suppressed) { try { [Console]::Error.WriteLine($detail) } catch {} }
+        throw
+    }
+}
+function Replace-Unique([string]$source,[string]$from,[string]$to) {
+    $k=$source.IndexOf($from,[StringComparison]::Ordinal)
+    if ($k -lt 0 -or $k -ne $source.LastIndexOf($from,[StringComparison]::Ordinal)) { throw "Non-unique mutation anchor: $from" }
+    $source.Remove($k,$from.Length).Insert($k,$to)
+}
+$arm='Stats s=MeasureBorrowed(mode,rows,8192);'
+if ($NegativeControl -ceq 'Alloc4096') {
+    $at='internal static byte[] BorrowCopy('
+    $code=Replace-Unique $code $at ('internal static int Countdown; internal static byte[] Escaped; '+$at)
+    $at='if (buffers == null)'
+    $code=Replace-Unique $code $at ('if (Countdown > 0 && --Countdown == 0) Escaped = new byte[64]; '+$at)
+    $code=Replace-Unique $code $arm ('if (mode==0) PacketInput.Countdown=4096; '+$arm)
+} elseif ($NegativeControl -ceq 'ShapeWhole') {
+    $at='internal static byte[] BorrowCopy('
+    $code=Replace-Unique $code $at ('internal static bool Armed; internal static bool Take() { if(!Armed) return false; Armed=false; return true; } '+$at)
+    $at='&& Port.PoseBatchSlice(data, offset, length)'
+    $code=Replace-Unique $code $at '&& (entry==PacketEntry.Shape && offset==0 && length==data.Length && PacketInput.Take() ? Port.PoseBatch(data) : Port.PoseBatchSlice(data, offset, length))'
+    $code=Replace-Unique $code $arm ('if (mode==2) PacketInput.Armed=true; '+$arm)
+} elseif ($isControl) {
+    throw "No mutation selected for $NegativeControl."
+}
+$trees=[Microsoft.CodeAnalysis.SyntaxTree[]]@([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code,$parse))
+$options=[Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary).
+    WithOptimizationLevel([Microsoft.CodeAnalysis.OptimizationLevel]::Release)
+$comp=[Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create(('W14Borrow_'+$NegativeControl+'_'+[guid]::NewGuid().ToString('N')),$trees,$refs,$options)
+function Emit-Checked($stream) {
+    $res=$comp.Emit($stream)
+    if (!$res.Success -or $stream.Length -le 0) { throw ("Release emit failed: "+($res.Diagnostics -join [Environment]::NewLine)) }
+}
+$script:childGone=$true
+function Invoke-CandidateChild([string]$dll,[byte[]]$image,$cleanupErrors) {
+    if ((($null -ne $image) -ne $isControl) -or ([string]::IsNullOrEmpty($dll) -ne $isControl)) {
+        throw 'Measurement input does not match the selected control.'
+    }
+    $p=[Diagnostics.Process]::new()
+    try {
+        $p.StartInfo.FileName=[Environment]::ProcessPath
+        $p.StartInfo.UseShellExecute=$false
+        $p.StartInfo.RedirectStandardOutput=$true; $p.StartInfo.RedirectStandardError=$true
+        foreach($a in '-NoLogo','-NoProfile','-NonInteractive','-File',$PSCommandPath){$p.StartInfo.ArgumentList.Add($a)}
+        $p.StartInfo.ArgumentList.Add('-NegativeControl'); $p.StartInfo.ArgumentList.Add($NegativeControl)
+        if($isControl) {
+            $p.StartInfo.RedirectStandardInput=$true
+            $p.StartInfo.ArgumentList.Add('-ChildMemory')
+        } else { $p.StartInfo.ArgumentList.Add('-ChildDll'); $p.StartInfo.ArgumentList.Add($dll) }
+        if (!$p.Start()) { throw 'No measurement child started.' }
+        $script:childGone=$false
+        $out=$p.StandardOutput.ReadToEndAsync(); $err=$p.StandardError.ReadToEndAsync()
+        if($isControl) { $p.StandardInput.Write([Convert]::ToBase64String($image)); $p.StandardInput.Close() }
+        $p.WaitForExit(); $script:childGone=$true; $rc=$p.ExitCode
+        $stdout=$out.GetAwaiter().GetResult(); $stderr=$err.GetAwaiter().GetResult()
+        [Console]::Out.Write($stdout); [Console]::Error.Write($stderr)
+        [Console]::WriteLine("childPID=$($p.Id) childExit=$rc stderrChars=$($stderr.Length) control=$NegativeControl")
+        return $rc
+    } finally { Close-Captured $p $cleanupErrors 'measurement process' }
+}
+$errors=[Collections.Generic.List[string]]::new()
+$repo=$temp=$directory=$file=$readHandle=$stream=$reopen=$null
+$dirId=$fileId=$primary=$null; $rc=0
+try {
+    if ($isControl) {
+        $mem=[IO.MemoryStream]::new()
+        try { Emit-Checked $mem; $rc=Invoke-CandidateChild '' ($mem.ToArray()) $errors }
+        finally { Close-Captured $mem $errors 'in-memory image' }
+    } else {
+        $repo=Pin-FixtureChain ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))
+        $temp=Pin-FixtureChain $env:TEMP
+        if (($repo.Volume -ieq $temp.Volume) -ne ($repo.Ids[0].Substring(0,9) -ceq $temp.Ids[0].Substring(0,9)) -or
+            $temp.Ids -ccontains $repo.Ids[$repo.Ids.Count-1]) { throw 'TEMP is in the worktree or volume identity is ambiguous.' }
+        $dirName='w14-'+[guid]::NewGuid().ToString('N'); $leaf=[guid]::NewGuid().ToString('N')+'.dll'
+        $case=[IO.Path]::Combine($temp.Path,$dirName); $dirNt=$temp.Volume+$case.Substring(3); $dllNt=$dirNt+'\'+$leaf
+        $directory=[EtgmFixtureFs]::Leaf($temp.Pins[$temp.Pins.Count-1],$dirName,$true,$true)
+        $dirId=[EtgmFixtureFs]::Verify($directory,$true,$dirNt)
+        $file=[EtgmFixtureFs]::Leaf($directory,$leaf,$false,$true)
+        $stream=[IO.FileStream]::new($file,[IO.FileAccess]::ReadWrite)
+        $fileId=[EtgmFixtureFs]::Verify($stream.SafeFileHandle,$false,$dllNt)
+        Emit-Checked $stream; $stream.Flush($true)
+        $readHandle=[EtgmFixtureFs]::Leaf($directory,$leaf,$false,$false)
+        $reopen=[IO.FileStream]::new($readHandle,[IO.FileAccess]::Read)
+        if([EtgmFixtureFs]::Verify($reopen.SafeFileHandle,$false,$dllNt) -cne $fileId -or $reopen.Length -ne $stream.Length) {
+            throw 'Reopened candidate identity/length mismatch.'
+        }
+        [Console]::WriteLine("parentPID=$PID C#5 Release bytes=$($stream.Length) created/reopened=$fileId")
+        $rc=Invoke-CandidateChild $dllNt $null $errors
+    }
+} catch { $primary=$_ } finally {
+    Close-Captured $reopen $errors 'reader'; Close-Captured $readHandle $errors 'reopen handle'
+    if ($file) {
+        try {
+            if (!$script:childGone -or !$fileId -or [EtgmFixtureFs]::Verify($file,$false,$dllNt) -cne $fileId) { throw 'identity/child completion unproved' }
+            [EtgmFixtureFs]::MarkDelete($file)
+        } catch { $errors.Add("retained $($dllNt): $($_.Exception.Message)") }
+    }
+    Close-Captured $stream $errors 'writer'; Close-Captured $file $errors 'creation handle'
+    if ($directory) {
+        try {
+            if (!$script:childGone -or !$dirId -or [EtgmFixtureFs]::Verify($directory,$true,$dirNt) -cne $dirId) { throw 'identity/child completion unproved' }
+            [EtgmFixtureFs]::MarkDelete($directory)
+        } catch { $errors.Add("retained $($case): $($_.Exception.Message)") }
+    }
+    Close-Captured $directory $errors 'directory'
+    foreach($chain in @($temp,$repo)){if($chain){for($i=$chain.Pins.Count-1;$i -ge 0;$i--){Close-Captured $chain.Pins[$i] $errors $chain.Path}}}
+    foreach($msg in $errors){try{[Console]::Error.WriteLine("Fixture cleanup: $msg")}catch{}}
+}
+if($primary){throw $primary}
+if($rc -ne 0){exit $rc}
+if($errors.Count){exit 1}

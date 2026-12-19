@@ -70,6 +70,18 @@ namespace EtgMultiplayer
             activeEffectsState.activeUseLedger.RecordDamageEvents(activeEffectsState.damageCreditLedgerEvents);
         }
 
+        private void PrepareActiveEffectsForNewMidRunSeat(int slot)
+        {
+            if (activeEffectsState.damageCreditJoinWorld != activeEffectsState.activeItemAnswerGeneration)
+            {
+                Array.Clear(activeEffectsState.damageCreditJoinTotals, 0, activeEffectsState.damageCreditJoinTotals.Length);
+                activeEffectsState.damageCreditJoinWorld = activeEffectsState.activeItemAnswerGeneration;
+            }
+            activeEffectsState.damageCreditJoinTotals[slot] = activeEffectsState.damageCreditLedgerTotal;
+            activeEffectsState.activeUseLedger.RetireCredit(1 << slot);
+            RetireActiveItemAnswersForRebind(slot, Guid.Empty);
+        }
+
         // One cumulative update per recipient per interval. For a new mid-floor seat the
         // same 0x5F total starts at admission, so losing its first packet cannot lose the cut.
         private void TickDamageCreditLedger()
@@ -688,11 +700,6 @@ namespace EtgMultiplayer
             global::EtgMultiplayer.ActiveItemProtocolFlow.HandleActiveItemUsed(this, packet);
         }
 
-        private void MarkActiveItemRetired(int slot, uint ordinal)
-        {
-            global::EtgMultiplayer.ActiveItemProtocolFlow.MarkActiveItemRetired(this, slot, ordinal);
-        }
-
         // Bridge only data and operations still private to the host; do not expose its mutable state.
         internal static class PlayerPacketAccess
         {
@@ -727,7 +734,7 @@ namespace EtgMultiplayer
 
             internal static bool PoseBatchSlice(byte[] data, int offset, int length)
             {
-                return ValidatePlayerPoseBatchPacket(global::EtgMultiplayer.EtgMultiplayerPlugin.CompletePacketScratch.Copy(data, offset, length));
+                return ValidatePlayerPoseBatchPacket(global::EtgMultiplayer.PacketInput.BorrowCopy(data, offset, length));
             }
 
             internal static bool Name(byte[] data, int offset, int length)
@@ -946,20 +953,6 @@ namespace EtgMultiplayer
             internal static bool FreezeHit(byte[] data, int offset, int length)
             {
                 return FreezeHitPacketValid(data, offset, length);
-            }
-        }
-
-        private static class CompletePacketScratch
-        {
-            [ThreadStatic] private static byte[][] buffers;
-
-            internal static byte[] Copy(byte[] data, int offset, int length)
-            {
-                if (buffers == null) buffers = new byte[WireProtocol.DatagramBudget + 1][];
-                byte[] scratch = buffers[length];
-                if (scratch == null) scratch = buffers[length] = new byte[length];
-                Buffer.BlockCopy(data, offset, scratch, 0, length);
-                return scratch;
             }
         }
 

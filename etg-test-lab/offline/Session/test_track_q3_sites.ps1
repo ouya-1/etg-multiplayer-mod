@@ -206,11 +206,17 @@ function Expand-Phase2DrillConsumer([string]$text,[string]$unit,[string]$livePat
     $live -join [char]10
 }
 
-# Generate the expected W19 flow from the pinned pre-extraction consumer. Compare
-# the whole live unit (not just the drill branch) and check both sides of each port.
-function Check-W19Authority([string]$old,[string]$live) {
+# Generate the W19 Drill oracle from the pinned consumer; check both sides of the
+# ports and the real admission entry independently of the historical substitutions.
+function Check-W19Authority([string]$old,[string]$live,[string]$admissionBase) {
     function Parse([string]$s) { [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s).GetRoot() }
-    function Tokens([string]$s) { ([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens($s).Text -join [char]31) }
+    # A member inherits the containing file's preprocessor state. Never re-lex its text.
+    function NodeTokens([Microsoft.CodeAnalysis.SyntaxNode]$node) { $node.DescendantTokens().Text -join [char]31 }
+    function LiteralTokens([string]$s) {
+        # Fixed, directive-free snippets only. ParseTokens adds EOF; member tokens do not.
+        $eof = [int][Microsoft.CodeAnalysis.CSharp.SyntaxKind]::EndOfFileToken
+        @([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens($s) | Where-Object { $_.RawKind -ne $eof }).Text -join [char]31
+    }
     $legacy = (Parse $old).Members[0].Members[0]
     $ports = (Parse ([IO.File]::ReadAllText($hostPath))).Members[0].Members[0].Members
     function Port([string]$n) {
@@ -219,7 +225,7 @@ function Check-W19Authority([string]$old,[string]$live) {
         $hits[0]
     }
     function Check-Port([string]$name, [string]$expected) {
-        if ((Tokens (Port $name).ToString()) -cne (Tokens $expected)) { throw "Changed W19 host port: $name" }
+        if ((NodeTokens (Port $name)) -cne (LiteralTokens $expected)) { throw "Changed W19 host port: $name" }
     }
     $getters = @{
         AuthorityState=@('EtgMultiplayerActiveEffectsState','activeEffectsState'); AuthorityVerboseLogs=@('bool','verboseLogs');
@@ -248,14 +254,14 @@ function Check-W19Authority([string]$old,[string]$live) {
         })
     }
     foreach ($target in 'IsManagedActiveProfile','RetireCheeseWheelSlot','LogBoth','TrySendWorldPacketToPeer','BuildActiveItemUsedPacket',
-        'MarkActiveItemRetired','SendActiveItemUsed','IsFinite','ReadActiveItem','HandleActiveItemAnswerConfirmation',
+        'SendActiveItemUsed','IsFinite','ReadActiveItem','HandleActiveItemAnswerConfirmation',
         'HandleActiveItemShieldEndRequest','HandleActiveItemCheeseEndRequest','TryCoopPosition','PickTeleporterDestination',
         'SummonEntityPrefab','RopeRefusalReason','ResolveRopeDestination','ExecuteAuthoritativeActiveProfile') {
         $n = 'Authority' + $target
         $p = Port $n
         $prefix = if ($p.ReturnType.ToString() -cne 'void') {'return '} else {''}
         if ($p.Modifiers.ToString() -cne 'internal' -or
-            (Tokens $p.Body.ToString()) -cne (Tokens ("{" + $prefix + $target + '(' + ((CallArgs $p) -join ',') + ');}'))) { throw "Wrong authority forwarding: $n" }
+            (NodeTokens $p.Body) -cne (LiteralTokens ("{" + $prefix + $target + '(' + ((CallArgs $p) -join ',') + ');}'))) { throw "Wrong authority forwarding: $n" }
         $replace[$target] = "host.$n"
     }
     $values = Port AuthorityValues
@@ -286,7 +292,7 @@ function Check-W19Authority([string]$old,[string]$live) {
         $prefix = if ($m.ReturnType.ToString() -cne 'void') { 'return ' } else { '' }
         $stub = @($ports | Where-Object { $_.Identifier.Text -ceq $name -and $_.ParameterList.ToString() -ceq $m.ParameterList.ToString() })
         $want = $sig + '{' + $prefix + 'ActiveItemAuthorityFlow.' + $name + '(' + ($call -join ',') + ');}'
-        if ($stub.Count -ne 1 -or (Tokens $stub[0].ToString()) -cne (Tokens $want)) { throw "Invalid authority stub: $name" }
+        if ($stub.Count -ne 1 -or (NodeTokens $stub[0]) -cne (LiteralTokens $want)) { throw "Invalid authority stub: $name" }
         $newSig = $sig -creplace '^private (static )?', 'internal static '
         if ($name -cin $instance) { $newSig = $newSig.Replace("$name(", "$name(EtgMultiplayerPlugin host, ") }
         $body = $m.Body.ToString()
@@ -328,13 +334,134 @@ if (host.AuthorityDrillRunning(room))
         $body = $body.Replace($before.Replace("`r",''),$after.Replace("`r",''))
         $expected = $expected.Replace($m.ToString(), $newSig + $body)
     }
-    if ($live.Trim() -cne $expected.Trim()) {
-        $a=$live.Trim() -split [char]10; $b=$expected.Trim() -split [char]10
-        for ($j=0;$j -lt [Math]::Min($a.Count,$b.Count);$j++) {
-            if ($a[$j] -cne $b[$j]) { throw "W19 authority line $($j+1): expected [$($b[$j])] actual [$($a[$j])]" }
-        }
-        throw "W19 authority line count: $($a.Count) vs $($b.Count)"
+    function DrillSite([string]$source) {
+        $unit = Parse $source
+        $ns = @($unit.Members | Where-Object { $_.Name.ToString() -ceq 'EtgMultiplayer' })
+        $flow = @($ns.Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ActiveItemAuthorityFlow'
+        })
+        $entry = @($flow.Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'HandleActiveItemUse'
+        })
+        if ($ns.Count -ne 1 -or $flow.Count -ne 1 -or $entry.Count -ne 1 -or !$entry[0].Body -or $entry[0].ContainsDiagnostics) { throw 'Wrong Drill entry' }
+        $m = $entry[0]
+        $signature = @($m.DescendantTokens() | Where-Object { $_.SpanStart -lt $m.Body.SpanStart })
+        if (($signature.Text -join [char]31) -cne (LiteralTokens 'internal static void HandleActiveItemUse(EtgMultiplayerPlugin host, byte[] packet, PeerHandle source)')) { throw 'Wrong Drill signature' }
+        $blocks = @($unit.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+            (NodeTokens $_.Condition) -ceq (LiteralTokens 'profile == V.ActiveProfileDrill')
+        })
+        if ($blocks.Count -ne 1 -or ![object]::ReferenceEquals($blocks[0].Parent,$m.Body)) { throw 'Drill is not a direct admission statement' }
+        [pscustomobject]@{ Method=$m; Branch=$blocks[0] }
     }
+    # Compare executable admission order, not a whole stale partial. Only these
+    # two retirement expressions changed in this method; rewrite the pinned side.
+    $oracle = NodeTokens (DrillSite $admissionBase).Method
+    foreach ($pair in @(
+        @('uint watermark; if (host.AuthorityState.activeItemWatermarks.TryGetValue(connection.assignedSlot, out watermark) && ordinal <= watermark && (ActiveEffectRetirementRules.IsOutside(watermark - ordinal) || ActiveEffectRetirementRules.IsMarked(host.AuthorityState.activeItemRetiredBits[connection.assignedSlot], watermark - ordinal)))',
+          'if (host.AuthorityState.IsActiveItemRetired(connection.assignedSlot, ordinal))'),
+        @('host.AuthorityMarkActiveItemRetired(connection.assignedSlot, ordinal);','host.AuthorityState.MarkActiveItemRetired(connection.assignedSlot, ordinal);')
+    )) {
+        # Both pinned deltas are interior sequences; match and preserve both token boundaries.
+        $from = [string][char]31 + (LiteralTokens $pair[0]) + [char]31
+        $to = [string][char]31 + (LiteralTokens $pair[1]) + [char]31
+        $p = $oracle.IndexOf($from,[StringComparison]::Ordinal)
+        if ($p -lt 0 -or $p -ne $oracle.LastIndexOf($from,[StringComparison]::Ordinal)) { throw 'Ambiguous retirement delta in pinned admission' }
+        $oracle = $oracle.Remove($p,$from.Length).Insert($p,$to)
+    }
+    $historicalBranch = NodeTokens (DrillSite $expected).Branch
+    # Bind in the real source namespace, not a stub that silently omits competing
+    # types or partials. The guard's tree is replaced only by each in-memory control.
+    $authorityPath = $all.get_Item('EtgMultiplayerActiveEffectAuthority.cs')
+    $contextTrees = [Microsoft.CodeAnalysis.SyntaxTree[]]@(foreach ($path in $all.Values) {
+        if ($path -cne $authorityPath) {
+            [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path),
+                [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default, $path)
+        }
+    })
+    $context = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('DrillAdmission').AddSyntaxTrees($contextTrees).
+        AddReferences([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile([object].Assembly.Location))
+    function Assert-DrillAdmission([string]$source) {
+        $site = DrillSite $source
+        if ((NodeTokens $site.Branch) -cne $historicalBranch) { throw 'Drill admission/ownership changed' }
+        if ((NodeTokens $site.Method) -cne $oracle) { throw 'Drill admission flow/order changed' }
+        $tree = [Microsoft.CodeAnalysis.SyntaxNode].GetProperty('SyntaxTree',[Reflection.BindingFlags]'Public,NonPublic,Instance').GetValue($site.Method)
+        $comp = $context.AddSyntaxTrees([Microsoft.CodeAnalysis.SyntaxTree[]]@($tree))
+        $model = $comp.GetSemanticModel($tree)
+        $rhs = $site.Branch.Condition.Right
+        $ct = [Threading.CancellationToken]::None
+        $field = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetSymbolInfo($model,$rhs,$ct).Symbol
+        if ($field -isnot [Microsoft.CodeAnalysis.IFieldSymbol] -or
+            ![Microsoft.CodeAnalysis.IFieldSymbol].GetProperty('IsConst').GetValue($field) -or
+            ![Microsoft.CodeAnalysis.IFieldSymbol].GetProperty('HasConstantValue').GetValue($field)) { throw 'Unresolved Drill profile constant' }
+        $alias = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetAliasInfo($model,$rhs.Expression,$ct)
+        if (!$alias) { throw 'Drill V is shadowed or not a using alias' }
+        $target = [Microsoft.CodeAnalysis.IAliasSymbol].GetProperty('Target').GetValue($alias)
+        $owner = $comp.GetTypeByMetadataName('EtgMultiplayer.EtgMultiplayerPlugin+AuthorityValues')
+        $eq = [Microsoft.CodeAnalysis.SymbolEqualityComparer]::Default
+        if (!$owner -or !$eq.Equals($target,$owner) -or
+            !$eq.Equals([Microsoft.CodeAnalysis.ISymbol].GetProperty('ContainingType').GetValue($field),$owner)) { throw 'Wrong Drill V alias target' }
+        # Roslyn sometimes returns a symbol even for duplicate declarations. Check
+        # uniqueness in the nearest actual scope, not all using statements in the file.
+        for ($scope=$site.Method.Parent.Parent; $scope; $scope=$scope.Parent) {
+            $decls = @($scope.Usings | Where-Object { $_.Alias.Name.Identifier.ValueText -ceq 'V' })
+            if ($decls.Count) { break }
+        }
+        if (!$scope -or $decls.Count -ne 1) { throw 'Missing or ambiguous scoped Drill V alias' }
+        $reach = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::AnalyzeControlFlow($model,$site.Branch,$site.Branch)
+        if (!$reach.Succeeded -or !$reach.StartPointIsReachable) { throw 'Unreachable Drill admission' }
+        $site
+    }
+    $site = Assert-DrillAdmission $live
+    $b = $site.Branch; $m = $site.Method
+    $text = $b.ToString()
+    $empty = $m.ToString().Substring(0,$m.Body.SpanStart-$m.SpanStart) + '{ return; }'
+    $decoy = $m.ToString().Remove($m.Identifier.SpanStart-$m.SpanStart,$m.Identifier.Span.Length).Insert($m.Identifier.SpanStart-$m.SpanStart,'UnusedAdmission')
+    $next = $m.Body.Statements[$m.Body.Statements.IndexOf($b)+1]
+    # One source pair, differing only by a file-local #define. A non-Drill use
+    # still reaches the real guard, so unconditional CFG reachability alone is insufficient.
+    $symbol = 'ETGM_Q3_DRILL_EARLY_RETURN'
+    if ($live.Contains($symbol)) { throw 'Q3 control symbol already present' }
+    $conditional = "#if $symbol`n            if (V.ActiveProfileDrill == profile) return;`n#endif`n            "
+    $withoutDefine = $live.Insert($b.SpanStart,$conditional)
+    $null = Assert-DrillAdmission $withoutDefine
+    $withDefine = "#define $symbol`n" + $withoutDefine
+    # Both new mutants retain the whole active admission method byte-for-byte.
+    # Give the decoy the complete const surface; only its Drill value differs.
+    $fields = foreach ($f in $values.Members) {
+        $id = $f.Declaration.Variables[0].Identifier.Text
+        $value = "global::EtgMultiplayer.EtgMultiplayerPlugin.AuthorityValues.$id"
+        if ($id -ceq 'ActiveProfileDrill') { $value += ' + 1' }
+        "internal const $($f.Declaration.Type) $id = $value;"
+    }
+    $members = $fields -join [char]10
+    $ns = $m.Parent.Parent
+    $aliasPos = $ns.OpenBraceToken.Span.End
+    $goodAlias = [char]10 + 'using V = global::EtgMultiplayer.EtgMultiplayerPlugin.AuthorityValues;' + [char]10
+    $badAlias = [char]10 + 'using V = global::EtgMultiplayer.Q3OtherValues;' + [char]10
+    $withDecoy = $live.Insert($ns.CloseBraceToken.SpanStart,[char]10 + "internal static class Q3OtherValues { $members }" + [char]10)
+    $null = Assert-DrillAdmission ($withDecoy.Insert($aliasPos,$goodAlias))
+    $wrong = $withDecoy.Insert($aliasPos,$badAlias)
+    $shadow = $live.Insert($m.Parent.OpenBraceToken.Span.End, [char]10 + "private static class V { $members }" + [char]10)
+    $controls = @(
+        @{ name='dead-wrapper'; source=$live.Remove($b.SpanStart,$b.Span.Length).Insert($b.SpanStart,'if (false) { '+$text+' }'); reason='Drill is not a direct admission statement' },
+        @{ name='uncalled-method'; source=$live.Remove($m.SpanStart,$m.Span.Length).Insert($m.SpanStart,$empty+[char]10+$decoy); reason='Drill is not a direct admission statement' },
+        @{ name='early-return'; source=$live.Insert($b.SpanStart,'return; '); reason='Drill admission flow/order changed' },
+        @{ name='late-guard'; source=$live.Insert($next.Span.End,[char]10+$text).Remove($b.SpanStart,$b.Span.Length); reason='Drill admission flow/order changed' },
+        @{ name='file-define-drill-early-return'; source=$withDefine; reason='Drill admission flow/order changed' },
+        @{ name='namespace-wrong-V-alias'; source=$wrong; reason='Wrong Drill V alias target' },
+        @{ name='class-V-shadows-alias'; source=$shadow; reason='Drill V is shadowed or not a using alias' }
+    )
+    foreach ($control in $controls) {
+        try { $null = Assert-DrillAdmission $control.source } catch {
+            if ($_.Exception.Message -cne $control.reason) { throw }
+            Write-Output "Q3_DRILL_MUTATION rejected=$($control.name) reason=$($control.reason)"
+            continue
+        }
+        throw "Drill admission mutant escaped: $($control.name)"
+    }
+    Write-Output "Q3_DRILL_FILE_DEFINE absent=accepted present=rejected"
+    Write-Output "Q3_DRILL_ADMISSION reachable=1 mutationsRejected=$($controls.Count)"
 }
 
 # Inverse only the allowed substitutions. This pins all rejection predicates, both
@@ -347,7 +474,9 @@ for ($i=0;$i -lt 4;$i++) {
         $rel = [IO.Path]::GetRelativePath($root,$paths[$i]).Replace('\','/')
         $phase2 = (git --no-optional-locks --no-lazy-fetch -C $root show "2d0b72778:$rel") -join [char]10
         if ($LASTEXITCODE) { throw 'Missing pre-W19 authority source' }
-        Check-W19Authority $phase2 $now
+        $admissionBase = (git --no-optional-locks --no-lazy-fetch --no-replace-objects -c protocol.allow=never -C $root show --no-ext-diff --no-textconv "484a96cba0d692b3baad109fe11030446872edde:$rel") -join [char]10
+        if ($LASTEXITCODE -ne 0 -or !$admissionBase) { throw 'Missing pinned admission witness' }
+        Check-W19Authority $phase2 $now $admissionBase
         $now = $phase2
     }
     if ($names[$i] -ceq 'ActiveEffectWorld') {

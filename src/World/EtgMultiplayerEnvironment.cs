@@ -1036,10 +1036,7 @@ namespace EtgMultiplayer
 
         private void TickEnvironmentConvergence()
         {
-            RefreshTerminalPeers();
-            int peerCount = 0;
-            for (int i = 1; i < environmentState.terminalPeers.Length; i++)
-                if (environmentState.terminalPeers[i] != null) peerCount++;
+            int peerCount = RefreshTerminalPeers();
             if (environmentState.scannedAudience != environmentState.terminalAudience || environmentState.scannedPeerCount != peerCount)
             {
                 environmentState.scannedAudience = environmentState.terminalAudience;
@@ -1108,7 +1105,7 @@ namespace EtgMultiplayer
                 EnvironmentState state = environmentState.environmentStates.Take();
                 if (state.ledger != environmentState.environmentStates) continue;
                 bool terminal = IsReceiptTerminal(state);
-                if (terminal && AllTerminalPeersApplied(state)) continue;
+                if (terminal && environmentState.AllTerminalPeersApplied(state)) continue;
                 environmentState.environmentStates.Retain(state);
                 if (state.kind == EnvironmentMinor && state.destroyed && HasCapturedKickableBreak(state.id))
                 {
@@ -1269,8 +1266,7 @@ namespace EtgMultiplayer
                 environmentState.environmentKindWarm[i] = false;
                 environmentState.environmentKindNextRebuildAt[i] = 0f;
             }
-            Array.Clear(environmentState.terminalPeers, 0, environmentState.terminalPeers.Length);
-            environmentState.replayQueue.ClearTerminalAudience();
+            environmentState.ClearTerminalAudience();
             environmentState.environmentStates.Clear();
             environmentState.pendingEnvironmentStates.Clear();
             ClearTrapLookupCaches();

@@ -963,28 +963,5 @@ namespace EtgMultiplayer
             }
         }
 
-        internal static void MarkActiveItemRetired(EtgMultiplayerPlugin host, int slot, uint ordinal)
-        {
-            EtgMultiplayerActiveEffectsState state = host.AuthorityState;
-            uint watermark;
-            if (!state.activeItemWatermarks.TryGetValue(slot, out watermark))
-            {
-                state.activeItemWatermarks[slot] = ordinal;
-                state.activeItemRetiredBits[slot] = 1UL;
-                return;
-            }
-            ulong retired = state.activeItemRetiredBits[slot];
-            if (ordinal > watermark)
-            {
-                uint advance = ordinal - watermark;
-                state.activeItemRetiredBits[slot] = ActiveEffectRetirementRules.Advance(retired, advance);
-                state.activeItemWatermarks[slot] = ordinal;
-            }
-            else
-            {
-                uint age = watermark - ordinal;
-                if (!ActiveEffectRetirementRules.IsOutside(age)) state.activeItemRetiredBits[slot] = ActiveEffectRetirementRules.Mark(retired, age);
-            }
-        }
     }
 }

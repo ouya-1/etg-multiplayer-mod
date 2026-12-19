@@ -116,6 +116,9 @@ using System.Text;
 namespace EtgMultiplayer {
 $($packetInput.Usings)
 $($packetInput.Source)
+internal static class PacketValidationDispatcher {
+$(Member $cur 'M:EtgMultiplayer.PacketValidationDispatcher.CopyPacket(System.Byte[],System.Int32,System.Int32)')
+}
 }
 namespace EtgMultiplayer {
 $aliases
@@ -126,8 +129,6 @@ public partial class EtgMultiplayerPlugin {
 $($plugin -join ' ')
 $($methods -join [char]10)
 $(Member $cur "T:$owner.PacketEntry")
-$(Member $cur $packetInput.BridgeId)
-$(Member $cur "T:$owner.CompletePacketScratch")
 internal static class ActorPacketAccess { $($portMembers -join [char]10) }
 static bool IsFinite(float n) { return !float.IsNaN(n) && !float.IsInfinity(n); }
 static bool OldWhole(byte[] data) { switch(data[4]) { $($wholeRows -join [char]10) default:throw new Exception(); } }

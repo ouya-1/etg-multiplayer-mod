@@ -10,9 +10,18 @@ if ($TicketOnly) {
     # No checkout or scratch files: overlay the ticket files and their C5 codec on the pre-wave sources.
     $layout = 'ticket-only'
     $index = New-PacketDomainIndex -Baseline $base
-    foreach ($relative in 'src/Networking/EtgMultiplayerPacketSession.cs','src/Session/EtgMultiplayerMidRunJoin.cs') {
-        $path = Join-Path $repo $relative
-        $patch = New-TestInputIndex -SourceFiles @($path)
+    $ticket = 'bab2465414daf27c99142ac1583d73d9fa8e1a92'
+    $hostSource = 'src/Session/EtgMultiplayerMidRunJoin.cs'
+    foreach ($relative in 'src/Networking/EtgMultiplayerPacketSession.cs',$hostSource) {
+        if ($relative -ceq $hostSource) {
+            # W14 added only SessionPacketAccess here. Its unqualified Exact binds to the pre-wave nested PacketInput.
+            $blob = $ticket + ':' + $relative
+            $lines = git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -C $repo show --no-textconv --no-ext-diff $blob
+            if ($LASTEXITCODE) { throw "Missing local W14 host port: $blob" }
+            $patch = New-TestInputIndex -VirtualSource @(@{Path=$blob; Text=($lines -join [Environment]::NewLine)})
+        } else {
+            $patch = New-TestInputIndex -SourceFiles @(Join-Path $repo $relative)
+        }
         $old = @($index.Compilation.SyntaxTrees | Where-Object FilePath -CEQ ($base + ':' + $relative))
         if ($old.Count -ne 1) { throw "Missing pre-wave source: $relative" }
         $new = $patch.Compilation.SyntaxTrees[0]
@@ -106,7 +115,7 @@ $fields = @($constants) + @(
     'FoyerShortcutRequestKind','FoyerShortcutAnimateFlag','FoyerShortcutDirRightFlag','FoyerShortcutBossRushPaidFlag','FoyerShortcutHasTargetFlag'
 )
 $ids = @($fields | ForEach-Object { "F:$plugin.$_" }) + @(
-    "T:$plugin.PacketEntry","T:$plugin.CompletePacketScratch",$port.Id,
+    "T:$plugin.PacketEntry",$port.Id,
     "M:$plugin.CopyPacket(System.Byte[],System.Int32,System.Int32)","M:$plugin.ReadParticipantId(System.Byte[],System.Int32)",
     "M:$plugin.IsCompleteIdentityPacket(System.Byte[])","M:$plugin.IsCompleteCheckpointPacket(System.Byte[])",
     "T:$plugin.FoyerShortcutWire"
@@ -114,11 +123,11 @@ $ids = @($fields | ForEach-Object { "F:$plugin.$_" }) + @(
 # W14 also moves PacketInput. Compile the real adapter at its actual location, never a stub.
 $inputNamespace = ''
 if ($index.Compilation.GetTypeByMetadataName('EtgMultiplayer.PacketInput')) {
-    $ids += "T:$plugin.PacketInputAccess"
+    # The standalone adapter owns its full bounded-borrow path.
     if (!$TicketOnly) { $ids += "F:$plugin.ScoreboardRowSize" }
     $inputNamespace = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketInput').Node.Parent.ToString()
 } else {
-    $ids += "T:$plugin.PacketInput"
+    $ids += "T:$plugin.PacketInput","T:$plugin.CompletePacketScratch"
 }
 $wire = 'Revision','CompatibilityRevision','Magic','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgWorldEnvelope',
     'ScopeControl','ScopeRun','ScopeFloor','ScopeUnknown','RunScopedTypes','ControlScopedTypes'

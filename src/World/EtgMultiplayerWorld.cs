@@ -698,7 +698,7 @@ namespace EtgMultiplayer
                 || type == InstantSlowWire.Message
                 || type == CoopPastDuelWire.Message
                 || type == MsgPlayerViewport || type == MsgTableFlip || type == MsgEnvironmentState
-                || type == MsgGenAuthority
+                || type == GenerationAuthorityWire.MsgGenAuthority
                 // R10（计划 13.5 交互尸体，§13 属 R10）：尸体运动是**楼层状态**（作者在这一层建的尸体），
                 // 和隔壁的环境状态同类，所以走世界载荷白名单、作用域取默认的 floor。
                 || type == MsgCorpseState

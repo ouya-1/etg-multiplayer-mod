@@ -140,7 +140,7 @@ function Project-Player($index, [string]$space) {
     $fields += @($opcodes | ForEach-Object { $cases.Whole[$_].Name } | Where-Object { $_ -cmatch '^Msg' })
     $ids = @($fields | ForEach-Object { "F:$owner.$_" })
     (New-TestProjection -Index $index -MemberIds $ids).Code
-    (Get-TestMember -Index $index -Id "T:$owner.CompletePacketScratch").Source
+    if ($legacy) { (Get-TestMember -Index $index -Id "T:$owner.CompletePacketScratch").Source }
     $methods = @('CopyPacket','ValidatePlayerPoseBatchPacket','IsFinite',
         'IsCompletePlayerViewportSlice','IsCompletePlayerNamePacketSlice','HuntProgressPacketValidSlice',
         'EnemyKillProgressPacketValidSlice','BossFlagProgressPacketValidSlice','UsesCurrentBossProgressCharacter')
@@ -164,7 +164,7 @@ function Project-Player($index, [string]$space) {
     }
     if ($legacy) { Project-Legacy }
     else {
-        foreach ($id in "T:$owner.PacketEntry",$packetInput.BridgeId,"T:$owner.PlayerPacketAccess","T:$owner.PacketValidationValues") {
+        foreach ($id in "T:$owner.PacketEntry","T:$owner.PlayerPacketAccess","T:$owner.PacketValidationValues") {
             (Get-TestMember -Index $index -Id $id).Source
         }
     }
@@ -178,7 +178,10 @@ function Project-Player($index, [string]$space) {
         byte opcode = data[offset + 4];
         byte[] slot = null;
         if (opcode == WireProtocol.MsgPlayerPoseBatch && length <= WireProtocol.DatagramBudget)
-            slot = CompletePacketScratch.Copy(new byte[length], 0, length);
+'@
+    if ($legacy) { '            slot = CompletePacketScratch.Copy(new byte[length], 0, length);' }
+    else { '            slot = PacketInput.BorrowCopy(new byte[length], 0, length);' }
+    @'
         bool handled, valid;
 '@
     if ($legacy) {

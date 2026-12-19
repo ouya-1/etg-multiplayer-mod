@@ -70,7 +70,9 @@ function Slice($text,$pattern){
 }
 $feedback=ReadItem 'Feedback'
 $effects=ReadItem 's'
-$methods=Slice $feedback '(?ms)^        private void RecordDamageCredit\(.*?private void TickDamageCreditLedger\(\).*?^        \}'
+$methods = @(foreach ($method in 'RecordDamageCredit','TickDamageCreditLedger','PrepareActiveEffectsForNewMidRunSeat') {
+    Slice $feedback ('(?ms)^        private void ' + $method + '\(.*?^        \}')
+}) -join [Environment]::NewLine
 $diagnostic=Slice $feedback '(?ms)^        internal struct DamageCreditDiagnostic.*?^        \}'
 $word=Slice $effects '(?ms)^        \[StructLayout\([^\r\n]*\s*private struct ActiveEffectWord.*?^        \}'
 $interval=Slice $effects 'private const float ActiveDamageCreditInterval = [^;]+;'
@@ -120,6 +122,11 @@ $methods
     class Peer {public int assignedSlot=1; public int lastRx=0;}
     Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     enum SendResult {Sent,BufferConsumed}
+    int answerRetirements;
+    void RetireActiveItemAnswersForRebind(int slot, Guid id) {
+        Check(slot==1 && id==Guid.Empty && damageCreditJoinTotals[slot]==damageCreditLedgerTotal, "answer retirement follows live cut");
+        answerRetirements++;
+    }
     void LogBoth(string s) {}
     void NoteUntoleratedDrop(Peer p, byte tag, string label) {}
     Guid ParticipantForSlot(int slot) {return Guid.Empty;}
@@ -145,15 +152,18 @@ $methods
         Time.unscaledTime=1; TickDamageCreditLedger();
         Check(damageCreditSequence==1,"no clean zero send");
         peers.Add(new PeerHandle(),new Peer());
-        damageCreditJoinWorld=activeItemAnswerGeneration;
-        damageCreditJoinTotals[1]=damageCreditLedgerTotal;
+        RecordDamageCredit(3,false); // Not yet sent at the true admission cut.
+        PrepareActiveEffectsForNewMidRunSeat(1);
+        Check(answerRetirements==1 && damageCreditSentTotal==100 && damageCreditJoinTotals[1]==103, "cut uses live total");
         RecordDamageCredit(7,false); TickDamageCreditLedger();
         Check(damageCreditDirtySlots==2 && direct==0 && damageCreditSequence==2,"retained");
         sendable=true; Time.unscaledTime=1.1f; TickDamageCreditLedger();
         Check(damageCreditSequence==2 && direct==0,"retry throttled");
         Time.unscaledTime=1.2f; TickDamageCreditLedger();
         Check(direct==1 && damageCreditDirtySlots==0 && damageCreditSequence==3 && activeItemDamageCreditAmount==0 &&
-            BitConverter.ToSingle(p,12)==7 && BitConverter.ToInt32(p,16)==201,"dirty zero delta, per-seat cut");
+            BitConverter.ToSingle(p,12)==7 && BitConverter.ToInt32(p,16)==202,"dirty zero delta, per-seat cut");
+        Time.unscaledTime=2; TickDamageCreditLedger();
+        Check(direct==1 && damageCreditSequence==3 && answerRetirements==1,"no resend when accepted and no new credit");
     }
     static void Check(bool ok,string label){if(!ok)throw new System.Exception(label);}
     static void Empty(LedgerCheck s){

@@ -22,26 +22,35 @@ $hostSource=ReadSource 'src/World/EtgMultiplayerEnvironmentRequests.cs'
 $dispatch=ReadSource 'src/Networking/EtgMultiplayerPacketValidation.cs'
 if($new -match 'partial class EtgMultiplayerPlugin' -or $new -notmatch 'internal static class WorldPacketShapePolicy' -or $hostSource -notmatch 'return WorldPacketShapePolicy.TryValidate\(data, offset, length, opcode, entry, out valid\);'){throw 'Policy boundary'}
 if($dispatch -notmatch '(?s)PacketPlayer.TryValidate.*PacketActors.TryValidate.*CombatPacketRules.TryValidate.*PacketWorld.TryValidate.*PacketEconomy.TryValidate.*PacketSession.TryValidate'){throw 'Domain ownership order'}
-foreach($name in 'TryValidate','IsCompleteEnvironmentStateSlice','IsCompleteTableFlipSlice','IsCompleteCustomChestSlice'){
+# Keep the position of the 0xAE label and compare everything outside that one arm.
+function OtherArms([string]$body,[string]$label){
+ $pattern='(?ms)^ *case '+[regex]::Escape($label)+':.*?(?=^ *case |^ *default:)'
+ if(([regex]::Matches($body,$pattern)).Count -ne 1){throw "Expected one arm for $label"}
+ [regex]::Replace($body,$pattern,'case 0xAE: ')
+}
+foreach($name in 'IsCompleteEnvironmentStateSlice','IsCompleteTableFlipSlice','IsCompleteCustomChestSlice'){
  if((Canon (Method $new $name)) -cne (Canon (Method $old $name))){throw "Historical behavior differs: $name"}
 }
 $method=Method $new TryValidate
+if((Canon (OtherArms $method 'GenerationAuthorityWire.MsgGenAuthority')) -cne
+   (Canon (OtherArms (Method $old TryValidate) 'MsgGenAuthority'))){throw 'Historical behavior differs outside 0xAE'}
 if(([regex]::Matches($method,'(?m)^\s*case ')).Count -ne 39){throw 'Expected 39 ownership labels'}
 foreach($m in [regex]::Matches($new,'\bPort\.(\w+)')){
  $n=$m.Groups[1].Value
  if($hostSource -notmatch ('\bEtgMultiplayerPlugin\.'+$n+'\b')){throw "Bad host alias: $n"}
 }
-foreach($anchor in 'return CopyPacket(data, offset, length);','return CompletePacketScratch.Copy(data, offset, length);','internal enum PacketEntry { Whole, Slice, Shape }'){
- if(!$hostSource.Contains($anchor)){throw 'Lost copy/entry bridge'}
-}
+if(!$hostSource.Contains('internal enum PacketEntry { Whole, Slice, Shape }')){throw 'Missing packet entry'}
 # Project only the exercised switch arms and the real custom-chest branch.
 # Unrelated native adapters are outside this offline runtime check.
-$method=[regex]::Replace($method,'(?ms)^ *case (?!Port.Msg(?:GoopOps|EnvironmentState|FloorDescriptor|WorldEnvelope):).*?(?=^ *case |^ *default:)','')
+$method=[regex]::Replace($method,'(?ms)^ *case (?!(?:Port\.Msg(?:GoopOps|EnvironmentState|FloorDescriptor|WorldEnvelope)|GenerationAuthorityWire\.MsgGenAuthority):).*?(?=^ *case |^ *default:)','')
+$genWire=ReadSource 'src/Networking/EtgMultiplayerGenerationAuthorityWire.cs'
 $envMethod=Method $new IsCompleteEnvironmentStateSlice
 $envMethod=$envMethod.Substring(0,$envMethod.IndexOf('if (data.Length >= RatTrapdoorWire'))+'throw new Exception("unexpected native route"); }'
 $chest=Method $new IsCompleteCustomChestSlice
 $goop=ReadSource 'src/Networking/EtgMultiplayerGoopWire.cs'
 $slice=ReadSource 'src/Networking/EtgMultiplayerPacketSlice.cs'
+. (Join-Path $root 'etg-test-lab/contracts/PacketDomainProjection.ps1')
+$copy=(Get-TestMember -Index (New-PacketDomainIndex) -Id 'M:EtgMultiplayer.PacketValidationDispatcher.CopyPacket(System.Byte[],System.Int32,System.Int32)').Source
 $inputReal=ReadSource 'src/Networking/EtgMultiplayerPacketInput.cs'
 $protocol=ReadSource 'src/Networking/EtgMultiplayerProtocol.cs'
 $rev=[regex]::Match($protocol,'public const byte Revision = [0-9]+;').Value
@@ -53,9 +62,8 @@ using Port = EtgMultiplayer.W17Port;
 using PacketEntry = EtgMultiplayerPlugin.PacketEntry;
 public class EtgMultiplayerPlugin {
  internal enum PacketEntry {Whole, Slice, Shape}
- internal static class PacketInputAccess{
- internal static byte[] CopyOwned(byte[] b,int o,int n){throw new Exception("owned");}
- internal static byte[] CopyScratch(byte[] b,int o,int n){byte[] a=new byte[n];Buffer.BlockCopy(b,o,a,0,n);return a;} }}
+ }
+internal static class PacketValidationDispatcher { $copy }
 public static class WireProtocol { $rev $magic public const int DatagramBudget=1200;}
 internal static class CompatChestReconnectWire {internal const byte EnvironmentKind=23; internal const int Header=48;}
 internal static class CompatCustomChestWire {internal const int Header=40,MaxKeyBytes=128;}
@@ -91,15 +99,19 @@ public static int Run(){
  b[p+12]=1;b[p+22]=GoopWire.OpForceClearCell;Check(b,true,true,false,false);
  Buffer.BlockCopy(BitConverter.GetBytes(4097f),0,b,p+23,4);Check(b,true,false,false,true);
  b=new byte[8];b[4]=11;Check(b,true,true,true,false);b[4]=15;Check(b,true,true,true,false);b[4]=0;Check(b,false,false,false,false);
+ b=new byte[57];Buffer.BlockCopy(BitConverter.GetBytes(WireProtocol.Magic),0,b,0,4);
+ b[4]=0xAE;b[7]=WireProtocol.Revision;b[8]=1;b[12]=1;b[16]=1;
+ Check(b,true,true,false,false);b[12]=0;Check(b,true,false,false,false);b[12]=1;
+ Array.Resize(ref b,56);Check(b,true,false,false,false);
  return checks;
 }
 }
 }
 "@
 # Put all using directives ahead of the namespace declarations.
-$all=@($goop,$slice,$inputReal,$fixture) -join [char]10
+$all=@($goop,$slice,$inputReal,$genWire,$fixture) -join [char]10
 $headers=[regex]::Matches($all,'(?m)^using [\w.]+;\s*$') | ForEach-Object {$_.Value.Trim()} | Sort-Object -Unique
 $all=($headers -join [char]10)+[char]10+[regex]::Replace($all,'(?m)^using [\w.]+;\s*$','')
 Add-Type -TypeDefinition $all -CompilerOptions '/langversion:5','/warn:0'
 $count=[EtgMultiplayer.W17Spec]::Run()
-"PASS W17-01: 39 labels and four validator bodies match the pinned control; $count runtime checks, offsets 0/9."
+"PASS W17-01: 39 ownership labels, non-0xAE switch text and three helper bodies match the pinned control; $count runtime checks including real 0xAE Whole/Slice/Shape, offsets 0/9."

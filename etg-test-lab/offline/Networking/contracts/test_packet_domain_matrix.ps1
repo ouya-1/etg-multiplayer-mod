@@ -109,7 +109,7 @@ function Test-InputAdapters($Index, $section) {
     # Use the production adapter, scratch, copy, slice and budget, with no game references.
     $type = 'EtgMultiplayer.EtgMultiplayerPlugin'
     $members = New-TestProjection -Index $Index -MemberIds @(
-        "T:$type.PacketEntry", "T:$type.PacketInputAccess", "T:$type.CompletePacketScratch",
+        "T:$type.PacketEntry",
         "M:$type.CopyPacket(System.Byte[],System.Int32,System.Int32)"
     )
     $slice = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketSlice'

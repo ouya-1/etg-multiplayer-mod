@@ -330,8 +330,52 @@ namespace EtgMultiplayer
         // goop of the same item), so "the last request" is not one packet - measured as a dedupe
         // assertion that sent the wrong profile's bytes 100 times and counted zero replays.
         internal readonly byte[][] lastActiveItemRequestByProfile = new byte[16][];
-        internal readonly Dictionary<int, uint> activeItemWatermarks = new Dictionary<int, uint>();
-        internal readonly Dictionary<int, ulong> activeItemRetiredBits = new Dictionary<int, ulong>();
+        private readonly Dictionary<int, uint> activeItemWatermarks = new Dictionary<int, uint>();
+        private readonly Dictionary<int, ulong> activeItemRetiredBits = new Dictionary<int, ulong>();
+
+        internal void MarkActiveItemRetired(int slot, uint ordinal)
+        {
+            uint watermark;
+            if (!activeItemWatermarks.TryGetValue(slot, out watermark))
+            {
+                activeItemWatermarks[slot] = ordinal;
+                activeItemRetiredBits[slot] = 1UL;
+                return;
+            }
+            ulong retired = activeItemRetiredBits[slot];
+            if (ordinal > watermark)
+            {
+                uint advance = ordinal - watermark;
+                activeItemRetiredBits[slot] = ActiveEffectRetirementRules.Advance(retired, advance);
+                activeItemWatermarks[slot] = ordinal;
+            }
+            else
+            {
+                uint age = watermark - ordinal;
+                if (!ActiveEffectRetirementRules.IsOutside(age)) activeItemRetiredBits[slot] = ActiveEffectRetirementRules.Mark(retired, age);
+            }
+        }
+
+        internal bool IsActiveItemRetired(int slot, uint ordinal)
+        {
+            uint watermark;
+            if (!activeItemWatermarks.TryGetValue(slot, out watermark) || ordinal > watermark) return false;
+            uint age = watermark - ordinal;
+            return ActiveEffectRetirementRules.IsOutside(age) || ActiveEffectRetirementRules.IsMarked(activeItemRetiredBits[slot], age);
+        }
+
+        internal void ClearActiveItemRetirementForSlot(int slot)
+        {
+            activeItemWatermarks.Remove(slot);
+            activeItemRetiredBits.Remove(slot);
+        }
+
+        internal void ClearActiveItemRetirement()
+        {
+            activeItemWatermarks.Clear();
+            activeItemRetiredBits.Clear();
+        }
+
         internal readonly Dictionary<Guid, Dictionary<uint, EtgMultiplayerPlugin.ActiveItemAnswer>> activeItemAnswers =
             new Dictionary<Guid, Dictionary<uint, EtgMultiplayerPlugin.ActiveItemAnswer>>();
         internal readonly Dictionary<Guid, Queue<uint>> activeItemAnswerOrder =

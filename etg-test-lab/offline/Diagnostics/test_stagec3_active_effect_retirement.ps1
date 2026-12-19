@@ -169,51 +169,49 @@ $fields = foreach ($name in 'activeItemWatermarks','activeItemRetiredBits','acti
     if ($hits.Count -ne 1) { throw "Expected actual retirement field $name" }
     $hits[0].ToString()
 }
-$mark = (Find-Method $protocol.Members MarkActiveItemRetired).ToString().
-    Replace('internal static void MarkActiveItemRetired(EtgMultiplayerPlugin host,','private void MarkActiveItemRetired(').
-    Replace('EtgMultiplayerActiveEffectsState state = host.AuthorityState;','').Replace('state.','')
+$mark = (Find-Method $state.Members MarkActiveItemRetired).ToString()
+$query = (Find-Method $state.Members IsActiveItemRetired).ToString()
+$slotClear = (Find-Method $state.Members ClearActiveItemRetirementForSlot).ToString()
+$worldClear = (Find-Method $state.Members ClearActiveItemRetirement).ToString()
 $handle = Find-Method $authority.Members HandleActiveItemUse
 $condition = @($handle.DescendantNodes() | Where-Object {
-    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString().Contains('ActiveEffectRetirementRules.IsMarked')
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+    $_.Condition.ToString() -ceq 'host.AuthorityState.IsActiveItemRetired(connection.assignedSlot, ordinal)'
 })
-if ($condition.Count -ne 1) { throw 'Expected one unproven replay condition' }
-$reject = $condition[0].Condition.ToString().Replace('connection.assignedSlot','slot').Replace('host.AuthorityState.','')
+if ($condition.Count -ne 1) { throw 'Expected one live unproven replay query' }
+# Bind the actual world reset to its per-host owner; it must execute before the generation changes.
 function Select-RetirementClears($compilation,$hostNode,$stateNode,$ownership) {
     $method = Find-Method $hostNode.Members ClearActiveItemState
-    if (!$method.Body -or $method.Identifier.ValueText -cne 'ClearActiveItemState' -or $method.ParameterList.Parameters.Count -ne 0 -or
-        $method.Modifiers.ToString() -cne 'private' -or $method.ReturnType.ToString() -cne 'void') { throw 'Expected actual retirement reset entry' }
     $model = $compilation.GetSemanticModel((Bound-Tree $hostNode))
     $stateModel = $compilation.GetSemanticModel((Bound-Tree $stateNode))
-    $dictionaryDefinition = $compilation.GetTypeByMetadataName(('System.Collections.Generic.Dictionary'+[char]96+'2'))
-    $invocations = @($method.Body.DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.Name.Identifier.ValueText -ceq 'Clear'
-    })
-    $previous = -1
-    foreach ($name in 'activeItemWatermarks','activeItemRetiredBits') {
-        $fields = @($stateNode.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
-        if ($fields.Count -ne 1 -or $fields[0].Declaration.Variables.Count -ne 1) { throw "Missing real retirement dictionary: $name" }
-        $dictionary = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetDeclaredSymbol($stateModel,$fields[0].Declaration.Variables[0],$cancel)
-        $calls = @($invocations | Where-Object { Same-Symbol (Read-Symbol $model $_.Expression.Expression) $dictionary })
-        if ($calls.Count -ne 1) { throw "Expected one real retirement dictionary Clear: $name" }
-        $call = $calls[0]
-        $receiver = $call.Expression.Expression.Expression
-        $callee = Read-Symbol $model $call
-        $statement = $call.Parent
-        if ($statement -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -or
-            ![object]::ReferenceEquals($statement.Parent,$method.Body) -or $call.ArgumentList.Arguments.Count -ne 0 -or
-            !(Test-ThisFieldAccess $receiver) -or !(Same-Symbol (Read-Symbol $model $receiver) $ownership.Field) -or
-            $null -eq $callee -or $callee.Name -cne 'Clear' -or $callee.Parameters.Length -ne 0 -or
-            !$dictionary.IsReadOnly -or !(Same-Symbol $callee.ContainingType $dictionary.Type) -or
-            !(Same-Symbol $callee.ContainingType.OriginalDefinition $dictionaryDefinition)) {
-            throw "Retirement dictionary Clear is not an unconditional owner call: $name"
-        }
-        $flow = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::AnalyzeControlFlow($model,$statement)
-        $prefixFlow = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::AnalyzeControlFlow($model,$method.Body.Statements[0],$statement)
-        if (!$flow.Succeeded -or !$flow.StartPointIsReachable -or !$prefixFlow.Succeeded -or $prefixFlow.ExitPoints.Length -ne 0 -or
-            $statement.SpanStart -le $previous) { throw "Retirement dictionary Clear is unreachable, bypassed, or reordered: $name" }
-        $previous = $statement.SpanStart
-        $statement
+    $command = Find-Method $stateNode.Members ClearActiveItemRetirement
+    $symbol = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetDeclaredSymbol($stateModel,$command,$cancel)
+    $calls = @($method.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and (Same-Symbol (Read-Symbol $model $_) $symbol) })
+    $generation = @($method.Body.Statements | Where-Object { $_.ToString() -ceq 'activeEffectsState.activeItemAnswerGeneration++;' })
+    if ($calls.Count -ne 1 -or $generation.Count -ne 1) { throw 'Expected one world reset and generation advance' }
+    $call=$calls[0]; $statement=$call.Parent
+    if ($statement -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -or
+        ![object]::ReferenceEquals($statement.Parent,$method.Body) -or $statement.SpanStart -gt $generation[0].SpanStart -or
+        !(Same-Symbol (Read-Symbol $model $call.Expression.Expression) $ownership.Field)) {
+        throw 'Retirement dictionary Clear is not an unconditional owner call'
     }
+    $flow=[Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::AnalyzeControlFlow($model,$method.Body.Statements[0],$statement)
+    if (!$flow.Succeeded -or !$flow.EndPointIsReachable -or $flow.ExitPoints.Length) { throw 'Bypassed world retirement reset' }
+    $clearStarts = [Collections.Generic.HashSet[int]]::new()
+    foreach ($name in 'activeItemWatermarks','activeItemRetiredBits') {
+        $field = @($stateNode.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+        if ($field.Count -ne 1 -or $field[0].Modifiers.Text -cnotcontains 'private' -or $field[0].Modifiers.Text -cnotcontains 'readonly' -or $field[0].Modifiers.Text -ccontains 'static') { throw "Wrong retirement dictionary owner: $name" }
+        $dict=[Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetDeclaredSymbol($stateModel,$field[0].Declaration.Variables[0],$cancel)
+        $clears=@($command.Body.Statements | Where-Object { $_.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.Expression.Name.Identifier.ValueText -ceq 'Clear' -and (Same-Symbol (Read-Symbol $stateModel $_.Expression.Expression.Expression) $dict) })
+        if ($clears.Count -ne 1 -or $clears[0].Expression.ArgumentList.Arguments.Count -ne 0) { throw "Expected live owner dictionary clear: $name" }
+        $reach = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::AnalyzeControlFlow($stateModel,$command.Body.Statements[0],$clears[0])
+        if (!$reach.Succeeded -or !$reach.EndPointIsReachable -or $reach.ExitPoints.Length) { throw "Bypassed owner dictionary clear: $name" }
+        [void]$clearStarts.Add($clears[0].SpanStart)
+    }
+    # Both bound calls must be the straight-line prefix. This also excludes a
+    # throw, diverging loop or side-effectful call not represented as an ExitPoint.
+    if (!$clearStarts.Contains($command.Body.Statements[0].SpanStart) -or !$clearStarts.Contains($command.Body.Statements[1].SpanStart)) { throw 'Owner clears are not a straight-line prefix' }
+    $statement
 }
 $rebind = (Find-Method $authority.Members RetireActiveItemAnswersForRebind).ToString().
     Replace('internal static void RetireActiveItemAnswersForRebind(EtgMultiplayerPlugin host,','private void RetireActiveItemAnswersForRebind(').
@@ -227,18 +225,28 @@ $retSpan = $ownedState.Return.Span
 $fakeGetter = Plugin ($accessCode.Remove($retSpan.Start,$retSpan.Length).Insert($retSpan.Start,'/* return activeEffectsState; */ return null;'))
 $hostCode = (Bound-Tree $hostDecl).GetText($cancel).ToString()
 $from = $clearStatements[0].SpanStart
-$length = $clearStatements[1].Span.End - $from
+$length = $clearStatements[0].Span.Length
 $wrongBranch = Plugin ($hostCode.Remove($from,$length).Insert($from,
-    'if (activeEffectsState.activeItemWatermarks.Count == 0) { ' + $hostCode.Substring($from,$length) + ' }'))
+    'if (activeEffectsState == null) { ' + $hostCode.Substring($from,$length) + ' }'))
+$stateCode = (Bound-Tree $state).GetText($cancel).ToString()
+$ownerClear = Find-Method $state.Members ClearActiveItemRetirement
+function ThirdSeatPoison($position,[string]$field) {
+    $unit = Tree ($stateCode.Insert($position,"if ($field.ContainsKey(3)) return; "))
+    $hits = @($unit.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerActiveEffectsState' })
+    if ($hits.Count -ne 1) { throw 'Missing mutated state owner' }
+    $hits[0]
+}
 $structuralControls = @(
-    @{ name='comment-masks-wrong-owner'; reason='Retirement commands lost the active item state owner'; access=$fakeGetter; host=$hostDecl },
-    @{ name='clears-only-in-wrong-branch'; reason='Retirement dictionary Clear is not an unconditional owner call'; access=$access; host=$wrongBranch }
+    @{ name='comment-masks-wrong-owner'; reason='Retirement commands lost the active item state owner'; access=$fakeGetter; host=$hostDecl; state=$state },
+    @{ name='clears-only-in-wrong-branch'; reason='Retirement dictionary Clear is not an unconditional owner call'; access=$access; host=$wrongBranch; state=$state },
+    @{ name='seat3-before-first-clear'; reason='Bypassed owner dictionary clear: activeItemWatermarks'; access=$access; host=$hostDecl; state=(ThirdSeatPoison $ownerClear.Body.Statements[0].SpanStart 'activeItemWatermarks') },
+    @{ name='seat3-between-clears'; reason='Bypassed owner dictionary clear: activeItemRetiredBits'; access=$access; host=$hostDecl; state=(ThirdSeatPoison $ownerClear.Body.Statements[1].SpanStart 'activeItemRetiredBits') }
 )
 foreach ($control in $structuralControls) {
     try {
-        $check = New-RetirementCompilation $control.host $control.access $state
+        $check = New-RetirementCompilation $control.host $control.access $control.state
         $stateCheck = Assert-RetirementOwner $check $control.host $control.access
-        $null = Select-RetirementClears $check $control.host $state $stateCheck
+        $null = Select-RetirementClears $check $control.host $control.state $stateCheck
     } catch {
         if (!$_.Exception.Message.Contains($control.reason)) { throw }
         Write-Output "C3_MUTATION rejected=$($control.name)"
@@ -262,10 +270,10 @@ $($fields -join [char]10)
     void ClearActiveItemNextAllowedForSlot(int slot) {}
     void LogBoth(string text) {}
     $mark
-    bool Reject(int slot,uint ordinal) {
-        uint watermark;
-        return $reject;
-    }
+    $query
+    $slotClear
+    $worldClear
+    bool Reject(int slot,uint ordinal) { return IsActiveItemRetired(slot, ordinal); }
     $rebind
     void Clear() { $clear }
     int checks;
@@ -296,8 +304,19 @@ $($fields -join [char]10)
         Check(Reject(1,0), "same slot starts a fresh namespace");
         RetireActiveItemAnswersForRebind(1,Guid.Empty);
         Check(!Reject(1,0) && Reject(2,uint.MaxValue), "release clears the selected slot");
+        MarkActiveItemRetired(3,17);
+        Check(Reject(3,17), "third seat retirement is live before world reset");
         Clear();
         Check(!Reject(1,0) && !Reject(2,uint.MaxValue), "floor full clear");
+        Check(!Reject(3,17) && activeItemWatermarks.Count==0 && activeItemRetiredBits.Count==0, "third seat and both dictionaries fully cleared");
+        var allocated=(Func<long>)Delegate.CreateDelegate(typeof(Func<long>),typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread"));
+        for(uint i=0;i<256;i++) { MarkActiveItemRetired(1,i); Reject(1,i); }
+        long start=allocated();
+        for(uint i=256;i<10256;i++) { MarkActiveItemRetired(1,i); if(!Reject(1,i)) throw new Exception("warm mark/query"); }
+        long bytes=allocated()-start;
+        Check(bytes==0,"warm mark/query allocated "+bytes);
+        Console.WriteLine("C3_HOT 10000 mark/query bytes="+bytes);
+        Clear();
         var random = new Random(2500);
         var truth = new HashSet<uint>();
         uint top = 0;

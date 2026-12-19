@@ -198,7 +198,6 @@ namespace EtgMultiplayer
             internal int LocalFloor { get { return owner.myFloor; } }
             internal bool RecoveryPending { get { return owner.clientRecoveryRequired || owner.clientHostResumeRequired; } }
             internal bool ExplicitFloorPending { get { return !owner.ExplicitFloorRecoveryReady() && !owner.ClientFloorEstablished(); } }
-            internal EtgMultiplayer.EtgMultiplayerActiveEffectsState Effects { get { return owner.activeEffectsState; } }
             internal int HostFloor { get { return owner.hostFloorCounter; } }
             internal System.Collections.Generic.Dictionary<int, EtgMultiplayerPlugin.Peer> Peers { get { return owner.remotePlayers; } }
             internal System.Guid LocalId { get { return owner.participantId; } }
@@ -212,7 +211,7 @@ namespace EtgMultiplayer
             internal void LogBoth(string message) { owner.LogBoth(message); }
             internal void Cleanup(string domain, System.Action action) { owner.RunCleanupStepIsolated("midrun", domain, action); }
             internal System.Guid ParticipantForSlot(int slot) { return owner.ParticipantForSlot(slot); }
-            internal void RetireActiveItemAnswersForRebind(int slot, System.Guid participant) { owner.RetireActiveItemAnswersForRebind(slot, participant); }
+            internal void PrepareActiveEffectsForNewMidRunSeat(int slot) { owner.PrepareActiveEffectsForNewMidRunSeat(slot); }
             internal bool LocalVitalsReady() { return owner.LocalVitalsReady(); }
             internal int OccupiedRunSeats() { return owner.OccupiedRunSeats(); }
             internal bool CoopSlotConnected(int slot) { return owner.CoopSlotConnected(slot); }

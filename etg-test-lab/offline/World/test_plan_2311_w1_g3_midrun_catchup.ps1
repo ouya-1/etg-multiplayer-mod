@@ -19,7 +19,7 @@ function Method([string]$name) {
 # Bind the moved flow to the same offline engine and host-port doubles.
 function ProjectFlow([string]$body) {
     $body = $body -creplace '\(Port port, ', '(' -creplace '\(Port port\)', '()' -creplace '\(port, ', '(' -creplace '\(port\)', '()'
-    $ports = @{ CatchUp='midRunCatchUpState'; Run='runId'; IsClient='IsClient'; Hosting='hosting'; SessionStarted='sessionStarted'; SettlementPending='settlementPending'; SettlementFinalized='settlementFinalized'; HostFloor='hostFloorCounter'; Effects='activeEffectsState'; Peers='remotePlayers'; GetLife='GetCoopLife'; RequestBroadcast='coopLifeReplication.RequestBroadcast'; Cleanup='RunMidRunCleanup' }
+    $ports = @{ CatchUp='midRunCatchUpState'; Run='runId'; IsClient='IsClient'; Hosting='hosting'; SessionStarted='sessionStarted'; SettlementPending='settlementPending'; SettlementFinalized='settlementFinalized'; HostFloor='hostFloorCounter'; Peers='remotePlayers'; GetLife='GetCoopLife'; RequestBroadcast='coopLifeReplication.RequestBroadcast'; Cleanup='RunMidRunCleanup' }
     foreach ($name in $ports.Keys) { $body = $body -creplace ('\bport\.' + $name + '\b'), $ports[$name] }
     $body -creplace '(?m)^        internal void', '        private void' -creplace '\bport\.', '' -creplace '\bEtgMultiplayerPlugin\.MaxPeers\b', 'MaxPeers' -creplace '\bPort\.Finite\b', 'IsFinite' -creplace '\bPort\.', '' -creplace 'life\.SetPhase\(', 'SetLifePhase(life, '
 }
@@ -39,9 +39,10 @@ $fields = @(
 ) -join [Environment]::NewLine
 # Bind moved members by declaring type; do not reimplement the dirty mask or reset rules.
 . (Join-Path $root 'tools/test_input_index.ps1')
-$index = New-TestInputIndex -SourceFiles @(foreach ($unit in 'MidRunJoinWarpIntentCore','ActiveUseLedgerCore','CoopLifeReplicationCore') {
+$index = New-TestInputIndex -SourceFiles @(foreach ($unit in 'MidRunJoinWarpIntentCore','ActiveUseLedgerCore','CoopLifeReplicationCore','ActiveEffectFeedback') {
     Resolve-EtgmSrc $root "EtgMultiplayer${unit}.cs"
 })
+$prepareCredit = (Get-TestMember -Index $index -Id 'M:EtgMultiplayer.EtgMultiplayerPlugin.PrepareActiveEffectsForNewMidRunSeat(System.Int32)').Source
 $warp = 'EtgMultiplayer.MidRunJoinWarpIntentCore'
 $warpReset = New-TestProjection -Index $index -Prefix 'internal sealed class MidRunJoinWarpIntentCore {' -Suffix '}' -MemberIds @(
     "F:$warp.clientHotJoinWarpPending", "F:$warp.clientHotJoinWarpFloor", "M:$warp.Reset"
@@ -76,6 +77,7 @@ void RunMidRunCleanup(string domain, Action action) { RunCleanupStepIsolated("mi
 $($broadcast.Code)
 $($isolator[0].Value)
 $($methods -join "`n")
+$prepareCredit
 $grant
         grants++;
     }
@@ -142,7 +144,15 @@ $grant
     bool MidRunJoinAllowedInCurrentScene() { return true; }
     bool SteamIsHostSide() { return false; }
     void SetSteamRoomJoinable(bool b, string phase) {}
-    void RetireActiveItemAnswersForRebind(int slot, Guid id) {}
+    int answerRetirements;
+    bool preparedBeforeRetirement;
+    void RetireActiveItemAnswersForRebind(int slot, Guid id) {
+        answerRetirements++;
+        preparedBeforeRetirement = id == Guid.Empty && midRunCatchUpState.IsPending(slot)
+            && activeEffectsState.damageCreditJoinWorld == activeEffectsState.activeItemAnswerGeneration
+            && activeEffectsState.damageCreditJoinTotals[slot] == activeEffectsState.damageCreditLedgerTotal
+            && (activeEffectsState.damageCreditDirtySlots & (1 << slot)) == 0;
+    }
     int logFaults;
     void LogBoth(string text) {
         if (failLog) { logFaults++; throw new Exception("injected log"); }
@@ -257,7 +267,30 @@ $grant
             && !midRunCatchUpState.HasGranted(participant, 1), "unlock/log faults cannot skip reset");
         GameManager.Instance = new GameManager();
     }
+    void CreditCuts() {
+        var other = new Probe();
+        NoteMidRunJoinAdmitted(0); NoteMidRunJoinAdmitted(MaxPeers + 1);
+        Check(answerRetirements == 0 && activeEffectsState.damageCreditDirtySlots == 14, "out-of-range does not mutate credit");
+        activeEffectsState.damageCreditJoinTotals[2] = 123f;
+        NoteMidRunJoinAdmitted(1);
+        Check(answerRetirements == 1 && preparedBeforeRetirement && activeEffectsState.damageCreditJoinTotals[2] == 0f
+            && activeEffectsState.damageCreditDirtySlots == 12, "new world clears old cuts; retirement last for admitted seat");
+        activeEffectsState.damageCreditLedgerTotal = 55f;
+        NoteMidRunJoinAdmitted(2);
+        Check(answerRetirements == 2 && preparedBeforeRetirement && activeEffectsState.damageCreditJoinTotals[1] == 42f
+            && activeEffectsState.damageCreditJoinTotals[2] == 55f && activeEffectsState.damageCreditDirtySlots == 8,
+            "same world preserves other cuts and pending credit");
+        activeEffectsState.activeItemAnswerGeneration++;
+        NoteMidRunJoinAdmitted(3);
+        Check(answerRetirements == 3 && preparedBeforeRetirement && activeEffectsState.damageCreditJoinTotals[1] == 0f
+            && activeEffectsState.damageCreditJoinTotals[2] == 0f && activeEffectsState.damageCreditJoinTotals[3] == 55f
+            && activeEffectsState.damageCreditDirtySlots == 0, "new generation starts a new cut");
+        Check(other.answerRetirements == 0 && other.activeEffectsState.damageCreditJoinWorld == -1
+            && other.activeEffectsState.damageCreditJoinTotals[3] == 0f && other.activeEffectsState.damageCreditDirtySlots == 14,
+            "credit cuts do not escape the plugin instance");
+    }
     public static int Run() {
+        new Probe().CreditCuts();
         new Probe().FirstBinding();
         new Probe().CrossRun();
         new Probe().UnlockFault(true, false, true);

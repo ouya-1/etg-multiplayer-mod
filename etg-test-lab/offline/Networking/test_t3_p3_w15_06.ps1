@@ -131,7 +131,6 @@ $code = @(
     public partial class EtgMultiplayerPlugin {
 '@
     if (!$namespaceEntry) { $entryDecl }
-    (Get-TestMember -Index $index -Id $inputView.BridgeId).Source
     'internal struct PlayerShotLeasePort {'
     $shotValues = foreach ($name in 'WireMagic','Ends','Shots','Peers','Revision','Records') {
         Get-TestMember -Index $index -Id "F:$hostType.PlayerShotLeasePort.$name"
@@ -148,7 +147,6 @@ $code = @(
     '}'
     'internal static class PacketWorld { internal static bool TryValidate(byte[] d,int o,int n,byte op,W15Entry e,out bool v) { return W15Late.TryValidate(d,o,n,op,e,out v); } }'
     (Get-TestMember -Index $index -Id "T:$hostType.CombatPacketAccess").Source
-    (Get-TestMember -Index $index -Id "T:$hostType.CompletePacketScratch").Source
     # Never let the pre-move comparison type satisfy a broken production call to PacketCombat.
     $oldCombat.WithIdentifier([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::Identifier('W15PriorCombat')).ToString()
     foreach ($f in ($fields.Trim() -split '\s+')) { (Get-TestMember -Index $index -Id "F:$hostType.$f").Source }

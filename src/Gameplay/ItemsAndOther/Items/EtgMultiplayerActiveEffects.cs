@@ -553,8 +553,7 @@ namespace EtgMultiplayer
             activeEffectsState.activeItemResendScratch.Clear();
             activeEffectsState.activeItemPending.Clear();
             activeEffectsState.activeItemLate.Clear();
-            activeEffectsState.activeItemWatermarks.Clear();
-            activeEffectsState.activeItemRetiredBits.Clear();
+            activeEffectsState.ClearActiveItemRetirement();
             activeEffectsState.cheeseWheelLeases.Clear();
             // Answers do not survive the floor/session they described: a replayed answer from a
             // previous generation would name a destination that no longer exists.

@@ -82,8 +82,7 @@ namespace EtgMultiplayer
                     host.AuthorityState.activeItemAnswers.Remove(bound);
                     host.AuthorityState.activeItemAnswerOrder.Remove(bound);
                 }
-                host.AuthorityState.activeItemWatermarks.Remove(slot);
-                host.AuthorityState.activeItemRetiredBits.Remove(slot);
+                host.AuthorityState.ClearActiveItemRetirementForSlot(slot);
                 host.AuthorityState.activeItemShieldUntil.Remove(slot);
                 host.AuthorityRetireCheeseWheelSlot(slot);
                 ClearActiveItemSlotReceipts(host, slot);
@@ -387,7 +386,7 @@ namespace EtgMultiplayer
             // Keep the rejection retired without treating unseen lower ordinals as executed.
             if (!unknown && result == V.ActiveItemResultRejected
                 && reason >= V.ActiveItemReasonUnknownItem && reason <= V.ActiveItemReasonProfile)
-                host.AuthorityMarkActiveItemRetired(slot, ordinal);
+                host.AuthorityState.MarkActiveItemRetired(slot, ordinal);
             Queue<uint> order;
             if (!host.AuthorityState.activeItemAnswerOrder.TryGetValue(incarnation, out order))
             {
@@ -505,10 +504,7 @@ namespace EtgMultiplayer
                 SendActiveItemAnswerToConsumers(host, recorded, ordinal, true, true);
                 return;
             }
-            uint watermark;
-            if (host.AuthorityState.activeItemWatermarks.TryGetValue(connection.assignedSlot, out watermark) && ordinal <= watermark
-                && (ActiveEffectRetirementRules.IsOutside(watermark - ordinal)
-                    || ActiveEffectRetirementRules.IsMarked(host.AuthorityState.activeItemRetiredBits[connection.assignedSlot], watermark - ordinal)))
+            if (host.AuthorityState.IsActiveItemRetired(connection.assignedSlot, ordinal))
             {
                 host.AuthorityState.activeItemUseUnprovenReplay++;
                 host.AuthorityState.activeItemResendTrace.RecordUnprovenReplay(ordinal, connection.assignedSlot);
@@ -727,7 +723,7 @@ namespace EtgMultiplayer
                     return;
                 }
             }
-            host.AuthorityMarkActiveItemRetired(connection.assignedSlot, ordinal);
+            host.AuthorityState.MarkActiveItemRetired(connection.assignedSlot, ordinal);
             // Reserve before callbacks. Revival and corpse blast can still prove
             // they did nothing if an earlier use took the last target.
             host.AuthorityState.activeItemNextAllowed[rateKey] = Time.unscaledTime + V.ActiveItemMinInterval;

@@ -174,7 +174,7 @@ try {
         'EtgMultiplayerPickupState.cs' = @('EquipmentKind','PickupState','PickupStateMinimum','MaxPickupStateBytes',
             'PickupStateEncodedSize','TryMetronomeLayout','TryMetronomeGun','EncodePickupState','EncodePickupStateCore','DecodePickupState','DecodePickupStateCore')
         'EtgMultiplayerSessionAuthorityAccess.cs' = @('pickupWireMap','wireAdmission','wireSessionId','EnsureWireSession',
-            'wireSessionHolders','originBindings','localIncarnationId','connectionNonce','DeriveGuid','ReadParticipantId','runIdentityHello')
+            'wireSessionHolders','originBindings','localIncarnationId','connectionNonce','DeriveGuid','ReadParticipantId','runIdentityHello','runId','ParticipantForSlot')
         'EtgMultiplayerSteamBridge.cs' = @('steamLobby','SteamHasLobby','SteamIsHostSide','OwnSteamIdValue',
             'SteamIdText','cachedOwnSteamId','cachedOwnSteamIdText')
         'EtgMultiplayerModNetworkHeartbeat.cs' = @('boundPort','requestedSteamBackend','SelectedSteamBackendKind','UseHybridHostTransport','connectionState','link','linkError')
@@ -196,7 +196,8 @@ try {
         'EtgMultiplayerModSessionFloorBridge.cs' = @('ResetLocalSessionState')
         'EtgMultiplayerReconnect.cs' = @('InitializeRecovery','RecoverySaveSlotLoadedPostfix','RecoverySlotPath',
             'RefreshRecoverySaveSlot','PrepareClientRecovery','ClearClientInventoryPreparation',
-            'RetireClientInventoryPreparation','ClientInventoryPreparationOwnerMatches','PrepareRecoveryForFloorLoad','ClientRecoveryHandshake',
+            'RetireClientInventoryPreparation','ClientInventoryPreparationOwnerMatches','ClientInventoryPreparationMatches',
+            'RequireClientInventoryPreparation','PrepareRecoveryForFloorLoad','ClientRecoveryHandshake',
             'clientInventoryPreparationInFlight','clientRecoveryReloadRequired','bufferedClientJournal','recoveryFlagSearchFoyer',
             'recoveryFlagSearchJournal','recoveryFlagSearchAt','connectionProcessId','RotateConnectionProcessId','failedClientRecoveryWrites',
             'TryLoadBufferedClientJournal','LoadBufferedClientJournal','TryMatchCrossTransportClientJournal')
@@ -241,10 +242,12 @@ try {
         'EtgMultiplayerNpcGunPayment.cs' = @('RecoveryKindNpcHost','NpcHostJournalFormat','ValidateNpcTradeEquipment',
             'EncodeNpcTradeEquipment','DecodeNpcTradeEquipment','WriteNpcTradeJournal','ReadNpcTradeJournal','NpcGunPayment')
     }
-    # Real listener and installation methods belong only to the compile-only projection.
-    # A fixture run must not enter the Steam adapters or the native bridge.
-    if ($CompileOnly) {
-        $members['EtgMultiplayerDeathSummaryRegistry.cs'] += @('settlementDisplay','settlementPending')
+    # The executable and the metadata gate exercise the same managed owners. Only
+    # the metadata gate binds real Steam, UDP, and native scene adapters.
+    function Add-SaveSlotRuntimeMembers {
+        if ($CompileOnly) {
+            $members['EtgMultiplayerDeathSummaryRegistry.cs'] += @('settlementDisplay','settlementPending')
+        }
         $members['EtgMultiplayerHeartStorageDrops.cs'] = @('HeartStorageDropSource','IsHeartStorageDrop',
             'heartLastNativeWithdrawTxn','HeartStorageDropOrigin','heartStorageDropSources','heartStoragePaidDrops','pendingHeartStorageDropSpawns')
         $members['EtgMultiplayerHeartStorage.cs'] = @('HeartStorageAuthorityEnabled','heartHalfHearts','heartTransactions',
@@ -264,13 +267,19 @@ try {
         $members['EtgMultiplayerSession.cs'] = @('rosterAnnouncements','remotePlayers','lastRosterEpoch',
             'StampSessionOffer','HelloBoundVisualPages','BoundSessionLayoutMask','nativeLeaveSendsBlocked')
         $members['EtgMultiplayerFloors.cs'] += @('clientLoadingFloor','floorArrival')
-        $members['EtgMultiplayerPastScene.cs'] = @('hostSeqTransitionPackets','pastSceneArk','hostEndingWatchdogActive')
+        $members['EtgMultiplayerPastScene.cs'] = @('hostSeqTransitionPackets')
+        if ($CompileOnly) { $members['EtgMultiplayerPastScene.cs'] += @('pastSceneArk','hostEndingWatchdogActive') }
         $members['EtgMultiplayerMod.cs'] += @('lastFollowedFloor','BuildPacket','WritePacketHeader','Magic','PacketSize',
             'MsgSlotAssign','localSessionLeftNatively','packetsOut')
         $members['EtgMultiplayerReconnect.cs'] += @('CompleteClientRecoveryWrite','RetryFailedClientRecoveryWrite','ReconnectTailState',
             'reconnectTailState','clientRecoveryDirty','clientRecoveryWrites','RecoveryHandshakeNonceOffset','ClientRecoveryHandshakeMatches',
             'ClientRecoveryHandshakeCurrent','RecoveryHandshakeOwnerReady')
-        $members['EtgMultiplayerRecoveryState.cs'] += @('recoveryFileWriter','WriteRecoveryFileCore')
+        if ($CompileOnly) {
+            $members['EtgMultiplayerRecoveryState.cs'] += @('recoveryFileWriter','WriteRecoveryFileCore')
+        } else {
+            # No native input lock exists in this fixture, but its owning cleanup is still real.
+            $members['EtgMultiplayerSequentialPasts.cs'] += @('seqPastInputLocked','ReleaseSequentialPastInputLockOnly')
+        }
         $members['EtgMultiplayerHostContinuation.cs'] += 'clientHostTransfer'
         $members['EtgMultiplayerCurrency.cs'] += @('currencyState','IncomePersistRetrySeconds','IncomePersistMaxAttempts','AckDurable',
             'MsgCoinGrantAck','CoinGrantAckPacketSize','CoinNativeWords')
@@ -278,18 +287,22 @@ try {
         $members['EtgMultiplayerBlanks.cs'] += 'CurrentBranchId'
         $members['EtgMultiplayerCoinAttract.cs'] = @('SendIncomeAck','CurrencyClaims','CoinAttractLocalState','coinAttractLocalState')
         $members['EtgMultiplayerCultistSelection.cs'] = @('OnCultistSessionJoinedInFoyer','OnCultistSessionLeftInFoyer',
-            'cultistOnlineFoyerApplied','cultistOnlineFoyerInstance','FindCultistFoyerFlag','GetOrAddCultistAdapter',
-            'cachedCultistFoyerFlag','activeCharacterSelectIteratorRef','TryInsertCultistIntoActiveCharacterSelect','IsOnlineCultistSelectionActive')
-        $members['EtgMultiplayerSteamBridge.cs'] += @('BeginSteamHostListener','steamSocketsRoomPolicy',
-            'steamSocketsNative','steamSocketsContextToken','steamSocketsFailure','SteamSocketsVirtualPort',
-            'steamSocketsOperation','SteamSocketsBackendReady','steamBridgeState')
-        $members['EtgMultiplayerHostContinuation.cs'] += @('steamBackendTransportSlots','steamTransport',
-            'steamSocketsTransport','InstallSteamTransport','SelectedSteamTransportInstance')
-        $members['EtgMultiplayerModNetworkHeartbeat.cs'] += @('ActiveSteamTransportCapability','TransportKind','TransportName',
-            'hostTransportSelection','sessionUdp','udpTransport','boundReceiveTransport','activeTransport','peers','connectionGenerationCounter')
+            'cultistOnlineFoyerApplied','cultistOnlineFoyerInstance')
+        if ($CompileOnly) {
+            $members['EtgMultiplayerCultistSelection.cs'] += @('FindCultistFoyerFlag','GetOrAddCultistAdapter',
+                'cachedCultistFoyerFlag','activeCharacterSelectIteratorRef','TryInsertCultistIntoActiveCharacterSelect','IsOnlineCultistSelectionActive')
+            $members['EtgMultiplayerSteamBridge.cs'] += @('BeginSteamHostListener','steamSocketsRoomPolicy',
+                'steamSocketsNative','steamSocketsContextToken','steamSocketsFailure','SteamSocketsVirtualPort',
+                'steamSocketsOperation','SteamSocketsBackendReady','steamBridgeState')
+            $members['EtgMultiplayerHostContinuation.cs'] += @('steamBackendTransportSlots','steamTransport',
+                'steamSocketsTransport','InstallSteamTransport','SelectedSteamTransportInstance')
+            $members['EtgMultiplayerModNetworkHeartbeat.cs'] += @('ActiveSteamTransportCapability','TransportName','sessionUdp','udpTransport')
+            $members['EtgMultiplayerFoyerBossRush.cs'] = @('steamDirectory','IsSteamControlPeer')
+            $members['EtgMultiplayerSteamBridge.cs'] += 'steamLobbyId'
+        }
+        $members['EtgMultiplayerModNetworkHeartbeat.cs'] += @('TransportKind','hostTransportSelection',
+            'boundReceiveTransport','activeTransport','peers','connectionGenerationCounter')
         $members['EtgMultiplayerChallengeRoomTransport.cs'] = @('receiveFlow','ClearDeferredDatagrams','sendFlow','stateCoalescer','SendTo','TrySendTo')
-        $members['EtgMultiplayerFoyerBossRush.cs'] = @('steamDirectory','IsSteamControlPeer')
-        $members['EtgMultiplayerSteamBridge.cs'] += 'steamLobbyId'
         $members['EtgMultiplayerFoyerLobby.cs'] += @('lobbyRemovedSteamIds','lobbyReturning','lobbyReadiness','lobbyStage','lobbyHolds','LobbySeatHeld')
         $members['EtgMultiplayerSessionAuthorityAccess.cs'] += 'OccupiedRunSeats'
         $members['EtgMultiplayerBlankBossCap.cs'] = @('blankBossCap','pendingBlankBossCap','BlankBossCapTailState',
@@ -299,10 +312,12 @@ try {
         $members['EtgMultiplayerPerfSwitches.cs'] = @('NotePeerTrace')
         $members['EtgMultiplayerModNetworkHeartbeat.cs'] += @('LinkTraceEntry','LinkTraceSize')
         $members['EtgMultiplayerModEnemyLifecycle.cs'] = @('enemyReplicaAdmission')
-        $members['EtgMultiplayerGhostEquipment.cs'] += @('midRunGhostWait','MidRunJoin','MidRunPort','MidRunJoinAllowedInCurrentScene')
-        $members['EtgMultiplayerFloors.cs'] += 'hostFloorLoading'
-        $members['EtgMultiplayerMinigameAuthority.cs'] = @('minigameAuthority','minigameRuntime','parallelPunchoutLocal',
-            'parallelPunchoutActiveSessionId','IsParallelPunchoutActive')
+        if ($CompileOnly) {
+            $members['EtgMultiplayerGhostEquipment.cs'] += @('midRunGhostWait','MidRunJoin','MidRunPort','MidRunJoinAllowedInCurrentScene')
+            $members['EtgMultiplayerFloors.cs'] += 'hostFloorLoading'
+            $members['EtgMultiplayerMinigameAuthority.cs'] = @('minigameAuthority','minigameRuntime','parallelPunchoutLocal',
+                'parallelPunchoutActiveSessionId','IsParallelPunchoutActive')
+        }
         $members['EtgMultiplayerLifecycle.cs'] = @('coopLifeReplication')
         $members['EtgMultiplayerDifficultyScaling.cs'] += @('checkpointCodecAndState','ApplyContinuationRunDifficulty')
         $members['EtgMultiplayerRecoveryCompletion.cs'] += @('DurableActiveItemOrdinal','CaptureActiveItemOrdinalReservation')
@@ -310,20 +325,20 @@ try {
         $members['EtgMultiplayerWorldLoot.cs'] = @('personalSlotSeenPickups')
         $members['EtgMultiplayerPersonalLootDedup.cs'] = @('recordedSlotEquipment','RecordPersonalSlotEquipmentText','coinNamespaceInstall','StampCoinPacket')
     }
-    if ($CompileOnly) {
-        $members['EtgMultiplayerSharedKeys.cs'] = @('sharedKeyLedger','sharedKeyRun','sharedKeyFloor',
-            'sharedKeyVersion','sharedKeyMirrorApplying','sharedKeyTransactionIds','SharedKeyTransactionIdCore',
-            'SharedKeysActive','ApplySharedKeyMirror','ClearSharedKeyFloorState','ResetSharedKeysForNewRun',
-            'ImportSharedKeyCheckpoint','SharedKeySnapshot','BroadcastSharedKeySnapshot','SharedKeysLocalState',
-            'sharedKeysLocalState','SharedKeyCastle','SharedKeyStock','SharedKeyOrder','SharedKeyLease',
-            'sharedKeyOrders','sharedKeyLeases','sharedKeyReplaying','SharedKeyCheckStock','SharedKeyAvailability')
-        $members['EtgMultiplayerShrines.cs'] = @('SharedShrineKeys','sharedKeyShrines','shrineRollContext','ShrineSharedKeyRollContextCore')
-        $members['EtgMultiplayerDifficultyScaling.cs'] += @('runFloorDifficulty','activeFloorDifficultyRules','GetActiveFloorDifficultyRules')
-        $members['EtgMultiplayerSessionAuthorityAccess.cs'] += @('RecoveryIdentityMatches','ParticipantForSlot')
-        $members['EtgMultiplayerModSessionFloorBridge.cs'] += @('ModSessionFloorBridgeTailState','modSessionFloorBridgeTailState',
-            'clientJournalRestores','clientJournalRestoreGuard','clientJournalRestoreActive','ClientJournalRestoreCommitted')
-        $members['EtgMultiplayerTeleporterEye.cs'] = @('TeleporterPositionTicket')
-    }
+    Add-SaveSlotRuntimeMembers
+    # Reset and host checkpoint import both use the live ledger, including the pre-405 wallet migration.
+    $members['EtgMultiplayerSharedKeys.cs'] = @('sharedKeyLedger','sharedKeyRun','sharedKeyFloor',
+        'sharedKeyVersion','sharedKeyMirrorApplying','sharedKeyTransactionIds','SharedKeyTransactionIdCore',
+        'SharedKeysActive','ApplySharedKeyMirror','ClearSharedKeyFloorState','ResetSharedKeysForNewRun',
+        'ImportSharedKeyCheckpoint','SharedKeySnapshot','BroadcastSharedKeySnapshot','SharedKeysLocalState',
+        'sharedKeysLocalState','SharedKeyCastle','SharedKeyStock','SharedKeyOrder','SharedKeyLease',
+        'sharedKeyOrders','sharedKeyLeases','sharedKeyReplaying','SharedKeyCheckStock','SharedKeyAvailability')
+    $members['EtgMultiplayerShrines.cs'] = @('SharedShrineKeys','sharedKeyShrines','shrineRollContext','ShrineSharedKeyRollContextCore')
+    $members['EtgMultiplayerDifficultyScaling.cs'] += @('runFloorDifficulty','activeFloorDifficultyRules','GetActiveFloorDifficultyRules')
+    $members['EtgMultiplayerSessionAuthorityAccess.cs'] += 'RecoveryIdentityMatches'
+    $members['EtgMultiplayerModSessionFloorBridge.cs'] += @('ModSessionFloorBridgeTailState','modSessionFloorBridgeTailState',
+        'clientJournalRestores','clientJournalRestoreGuard','clientJournalRestoreActive','ClientJournalRestoreCommitted')
+    $members['EtgMultiplayerTeleporterEye.cs'] = @('TeleporterPositionTicket')
     # Compile the genuine codec owners as separate units, with their namespace aliases intact.
     $units = @(
         'EtgMultiplayerHostCheckpointState.cs','EtgMultiplayerRecoveryJournal.cs',
@@ -352,6 +367,14 @@ try {
             'EtgMultiplayerCultistSelectionRules.cs','EtgMultiplayerPastSceneWire.cs','EtgMultiplayerIncomeBaselinePersistenceCore.cs',
             'EtgMultiplayerPastSceneVisual.cs','EtgMultiplayerSceneAssetCache.cs',
             'EtgMultiplayerHeartStorageWire.cs','EtgMultiplayerFloorArrivalHandoffCore.cs')
+    } else {
+        # No UDP, Steam, native scene adapter, or disk writer sink is linked to this executable.
+        $units += @('EtgMultiplayerTransport.cs','EtgMultiplayerTransportPolicy.cs','EtgMultiplayerHybridTransport.cs',
+            'EtgMultiplayerHostTransportSelectionCore.cs','EtgMultiplayerStateCoalesce.cs','EtgMultiplayerPacketSlice.cs',
+            'EtgMultiplayerBlankBossCapCore.cs','EtgMultiplayerLobbyReadinessCore.cs','EtgMultiplayerRecoveryFileWriter.cs',
+            'EtgMultiplayerIdentityRosterCore.cs','EtgMultiplayerRosterAnnouncementLedgerCore.cs','EtgMultiplayerCultistSelectionRules.cs',
+            'EtgMultiplayerIncomeBaselinePersistenceCore.cs','EtgMultiplayerSceneAssetCache.cs','EtgMultiplayerHeartStorageWire.cs',
+            'EtgMultiplayerFloorArrivalHandoffCore.cs')
     }
     function UnitPath([string]$leaf) {
         if ($sources[$leaf].Count -ne 1) { throw "Expected one production codec unit: $leaf" }
@@ -365,8 +388,7 @@ try {
     $crestOwner = @(OwnerNodes 'EtgMultiplayerCrestOffering.cs' | Where-Object { $_.Identifier.ValueText -ceq 'CrestOfferingCoordinator' })
     $crestBase = @($crestOwner.Members | Where-Object { $_.Identifier.ValueText -ceq 'RecoverySnapshot' })
     if ($crestOwner.Count -ne 1 -or $crestBase.Count -ne 1) { throw 'Expected real CrestOfferingCoordinator.RecoverySnapshot' }
-    $crestNames = @('RecoverySnapshot','Transaction','CaptureTransactions')
-    if ($CompileOnly) { $crestNames += 'RestoreTransactions' }
+    $crestNames = @('RecoverySnapshot','Transaction','CaptureTransactions','RestoreTransactions')
     $crestMembers = @(foreach ($name in $crestNames) {
         $node = @($crestOwner[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name })
         if ($node.Count -ne 1) { throw "Missing CrestOfferingCoordinator.$name" }
@@ -408,16 +430,14 @@ try {
         }
         'internal sealed class ParticipantIdentityFlow {'
         DirectMembers $identityOwner[0] @('DeriveGuid','BeginWireSession','EnsureWireSession','ReadParticipantId')
-        if ($CompileOnly) { DirectMembers $identityOwner[0] @('OccupiedRunSeats','ParticipantSlotReserved','LocalOriginBinding','EnsureLocalIncarnation','ProtocolRevision','MsgHello','RecoveryIdentityMatches','ParticipantForSlot') }
+        DirectMembers $identityOwner[0] @('OccupiedRunSeats','ParticipantSlotReserved','LocalOriginBinding','EnsureLocalIncarnation','ProtocolRevision','MsgHello','RecoveryIdentityMatches','ParticipantForSlot')
         '}'
         $identityProtocol
         'public partial class EtgMultiplayerPlugin { internal struct ParticipantIdentityPort {'
         DirectMembers $identityPort[0] @('owner','ParticipantIdentityPort','wireSessionId','ResetGoopWireSession','wireAdmission',
             'participantId','boundPort','wireSessionHolders','originBindings','localIncarnationId','connectionNonce','LogBoth')
-        if ($CompileOnly) {
-            DirectMembers $identityPort[0] @('sessionStarted','participants','peers','MaxPeers','LobbySeatHeld',
-                'IsClient','localOriginBinding','remotePlayers','runId','sessionEpoch','mySlot','hosting')
-        }
+        DirectMembers $identityPort[0] @('sessionStarted','participants','peers','MaxPeers','LobbySeatHeld',
+            'IsClient','localOriginBinding','remotePlayers','runId','sessionEpoch','mySlot','hosting')
         '} } }'
     ) -join [Environment]::NewLine)
     # Project the state actually reset by EnsureWireSession, not a second state
@@ -442,9 +462,7 @@ try {
     $ownerProjection += [Environment]::NewLine + (@(
         'namespace EtgMultiplayer { internal static class EnvelopeCodec {'
         DirectMembers (CodecOwner 'EtgMultiplayerProtocol.cs' 'EnvelopeCodec') @('ReadGuid')
-        if ($CompileOnly) {
-            DirectMembers (CodecOwner 'EtgMultiplayerProtocol.cs' 'EnvelopeCodec') @('cachedWireSessionId','wireSessionIdBytes','Write','WriteInto')
-        }
+        DirectMembers (CodecOwner 'EtgMultiplayerProtocol.cs' 'EnvelopeCodec') @('cachedWireSessionId','wireSessionIdBytes','Write','WriteInto')
         '}'
         (CodecOwner 'EtgMultiplayerFoyerLobby.cs' 'LobbyRuleSnapshotCore').ToString()
         (CodecOwner 'EtgMultiplayerDeferredRewardLedger.cs' 'DeferredRewardDeliveryState').ToString()
@@ -487,14 +505,11 @@ try {
         $appliedReceipt.WithMembers($appliedReceipt.Members.Remove($buildApplied[0])).ToString()
         DirectMembers $goopReceipts @('hostGoopBaselineId','goopBaselineAppliedReceipt','ResetHostSession','ForgetApplied')
         '}'
-        if (!$CompileOnly) {
-            (CodecOwner 'EtgMultiplayerTransport.cs' 'SteamBackendKind').ToString()
-            (CodecOwner 'EtgMultiplayerTransport.cs' 'PeerHandle').ToString()
-        }
         (CodecOwner 'EtgMultiplayerNpcShopRecovery.cs' 'NpcShopBelloState').ToString()
         '}'
     ) -join [Environment]::NewLine)
-    if ($CompileOnly) {
+    function Get-SaveSlotRuntimeOwners {
+        $ownerProjection = ''
         $pastOwner = CodecOwner 'EtgMultiplayerSequentialPasts.cs' 'EtgMultiplayerPlugin'
         $pastScope = @($pastOwner.Members | Where-Object { $_.Identifier.ValueText -ceq 'SeqPastSuppressionScope' })
         $pickupOwner = CodecOwner 'EtgMultiplayerPickups.cs' 'EtgMultiplayerPlugin'
@@ -510,7 +525,9 @@ try {
             # Only game-operation boundaries stand in here; compile mode does not execute any of them.
             'private void DestroyGroundPickup(PickupObject pickup, string reason, DebrisObject debris) { throw new InvalidOperationException("Native pickup destruction is not an offline operation."); }'
             'private void StopCoroutine(UnityEngine.Coroutine task) { throw new InvalidOperationException("Native coroutine stop is not an offline operation."); }'
-            'private void ReleaseSequentialPastInputLockOnly() { throw new InvalidOperationException("Native input release is not an offline operation."); }'
+            if ($CompileOnly) {
+                'private void ReleaseSequentialPastInputLockOnly() { throw new InvalidOperationException("Native input release is not an offline operation."); }'
+            }
             '} }'
         ) -join [Environment]::NewLine)
         $identityAccessOwner = CodecOwner 'EtgMultiplayerSessionAuthorityAccess.cs' 'EtgMultiplayerPlugin'
@@ -565,9 +582,11 @@ try {
             '} } }'
             # This real adapter consumes native Foyer event delegates. Its parameter's
             # PlayerController must be the installed metadata type, not the save-slot fixture.
-            'namespace EtgMultiplayer { using PlayerController = InstalledGame::PlayerController; using GameManager = InstalledGame::GameManager;'
-            (CodecOwner 'EtgMultiplayerCultistSelection.cs' 'CultistFoyerSelectionAdapter').ToString()
-            '}'
+            if ($CompileOnly) {
+                'namespace EtgMultiplayer { using PlayerController = InstalledGame::PlayerController; using GameManager = InstalledGame::GameManager;'
+                (CodecOwner 'EtgMultiplayerCultistSelection.cs' 'CultistFoyerSelectionAdapter').ToString()
+                '}'
+            }
         ) -join [Environment]::NewLine)
         $claimOwner = CodecOwner 'EtgMultiplayerCoinAttract.cs' 'EtgMultiplayerPlugin'
         $claimPort = @($claimOwner.Members | Where-Object { $_.Identifier.ValueText -ceq 'CurrencyClaimPort' })
@@ -618,11 +637,13 @@ try {
             $binding | ForEach-Object ToString
             '} }'
         ) -join [Environment]::NewLine)
-        $ghostHost = CodecOwner 'EtgMultiplayerGhostEquipment.cs' 'EtgMultiplayerPlugin'
-        $minigameHost = CodecOwner 'EtgMultiplayerMinigameAuthority.cs' 'EtgMultiplayerPlugin'
-        $miniState = @($minigameHost.Members | Where-Object {$_.Identifier.ValueText -ceq 'MinigameRuntimeState'})
-        $joinOwner = @($ghostHost.Members | Where-Object {$_.Identifier.ValueText -ceq 'MidRunGhostWaitFlagCore'})
-        $joinPort = @($ghostHost.Members | Where-Object {$_.Identifier.ValueText -ceq 'MidRunJoinPort'})
+        if ($CompileOnly) {
+            $ghostHost = CodecOwner 'EtgMultiplayerGhostEquipment.cs' 'EtgMultiplayerPlugin'
+            $minigameHost = CodecOwner 'EtgMultiplayerMinigameAuthority.cs' 'EtgMultiplayerPlugin'
+            $miniState = @($minigameHost.Members | Where-Object {$_.Identifier.ValueText -ceq 'MinigameRuntimeState'})
+            $joinOwner = @($ghostHost.Members | Where-Object {$_.Identifier.ValueText -ceq 'MidRunGhostWaitFlagCore'})
+            $joinPort = @($ghostHost.Members | Where-Object {$_.Identifier.ValueText -ceq 'MidRunJoinPort'})
+        }
         $sendOwner = CodecOwner 'EtgMultiplayerModSendCoalesce.cs' 'SendCoalesceFlow'
         $sendState = @($sendOwner.Members | Where-Object {$_.Identifier.ValueText -ceq 'State'})
         $sendPort = @($sendOwner.Members | Where-Object {$_.Identifier.ValueText -ceq 'IPort'})
@@ -636,18 +657,23 @@ try {
             @($sendBindings.Identifier.ValueText | Sort-Object -Unique).Count -ne $sendPortNames.Count) {
             throw 'Expected concrete run send port members'
         }
-        if ($miniState.Count -ne 1 -or $joinOwner.Count -ne 1 -or $joinPort.Count -ne 1 -or $sendState.Count -ne 1) {
+        if (($CompileOnly -and ($miniState.Count -ne 1 -or $joinOwner.Count -ne 1 -or $joinPort.Count -ne 1)) -or $sendState.Count -ne 1) {
             throw 'Expected the live mid-run, minigame and send ownership declarations'
         }
         $ownerProjection += [Environment]::NewLine + (@(
-            'namespace EtgMultiplayer { using Port=EtgMultiplayerPlugin.MidRunJoinPort; using Peer=EtgMultiplayerPlugin.Peer;'
+            'namespace EtgMultiplayer { using Peer=EtgMultiplayerPlugin.Peer;'
+            if ($CompileOnly) { 'using Port=EtgMultiplayerPlugin.MidRunJoinPort;' }
             'public static class DifficultyBossRegistry {'
             DirectMembers (CodecOwner 'EtgMultiplayerDifficultyBoss.cs' 'DifficultyBossRegistry') @('IsAllowedCombatTileset')
-            '} public static class MidRunJoinRules {'
-            DirectMembers (CodecOwner 'EtgMultiplayerMidRunJoin.cs' 'MidRunJoinRules') @('IsForbiddenMidRunScene')
-            '} internal sealed class MidRunJoinFlow {'
-            DirectMembers (CodecOwner 'EtgMultiplayerMidRunJoin.cs' 'MidRunJoinFlow') @('allowMidRunJoin','MidRunJoinAllowedInCurrentScene')
-            '} internal sealed class CoopLifeReplicationCore {'
+            '}'
+            if ($CompileOnly) {
+                'public static class MidRunJoinRules {'
+                DirectMembers (CodecOwner 'EtgMultiplayerMidRunJoin.cs' 'MidRunJoinRules') @('IsForbiddenMidRunScene')
+                '} internal sealed class MidRunJoinFlow {'
+                DirectMembers (CodecOwner 'EtgMultiplayerMidRunJoin.cs' 'MidRunJoinFlow') @('allowMidRunJoin','MidRunJoinAllowedInCurrentScene')
+                '}'
+            }
+            'internal sealed class CoopLifeReplicationCore {'
             DirectMembers (CodecOwner 'EtgMultiplayerCoopLifeReplicationCore.cs' 'CoopLifeReplicationCore') @('coopLifeRevision','BeginHostContinuation')
             '} internal sealed class EtgMultiplayerActiveEffectsState {'
             DirectMembers (CodecOwner 'EtgMultiplayerActiveEffectsState.cs' 'EtgMultiplayerActiveEffectsState') @('activeUseLedger',
@@ -666,15 +692,26 @@ try {
             DirectMembers $sendOwner @('TrySendTo','BeginAttempt','HasDestination','RejectSendTo','RecordAccepted','CompleteSendTo')
             '} public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {'
             $sendBindings | ForEach-Object ToString
-            'private sealed class MidRunGhostWaitFlagCore {'
-            DirectMembers $joinOwner[0] @('Flow')
-            '} internal struct MidRunJoinPort {'
-            DirectMembers $joinPort[0] @('owner','MidRunJoinPort','SessionStarted','CheckpointPending','CurrentFloor',
-                'InArk','PunchoutActive','Ending','FloorLoading','SettlementPending','SettlementFinalized')
-            '} private sealed class MinigameRuntimeState {'
-            DirectMembers $miniState[0] @('parallelPunchoutState','parallelPunchoutClientFinished')
-            '} } }'
+            if ($CompileOnly) {
+                'private sealed class MidRunGhostWaitFlagCore {'
+                DirectMembers $joinOwner[0] @('Flow')
+                '} internal struct MidRunJoinPort {'
+                DirectMembers $joinPort[0] @('owner','MidRunJoinPort','SessionStarted','CheckpointPending','CurrentFloor',
+                    'InArk','PunchoutActive','Ending','FloorLoading','SettlementPending','SettlementFinalized')
+                '} private sealed class MinigameRuntimeState {'
+                DirectMembers $miniState[0] @('parallelPunchoutState','parallelPunchoutClientFinished')
+                '}'
+            }
+            '} }'
         ) -join [Environment]::NewLine)
+        if (!$CompileOnly) {
+            $ownerProjection += [Environment]::NewLine + (@(
+                'namespace EtgMultiplayer { internal static class PastSceneVisual {'
+                DirectMembers (CodecOwner 'EtgMultiplayerPastSceneVisual.cs' 'PastSceneVisual') @('pastSceneShaders','missingShaders','missingShaderOwners','ClearShaderCache')
+                '} }'
+            ) -join [Environment]::NewLine)
+            return $ownerProjection
+        }
         $steamHost = CodecOwner 'EtgMultiplayerSteamBridge.cs' 'EtgMultiplayerPlugin'
         $bridgeState = @($steamHost.Members | Where-Object { $_.Identifier.ValueText -ceq 'SteamBridgeState' })
         if ($bridgeState.Count -ne 1) { throw 'Expected Steam bridge state owner' }
@@ -711,7 +748,9 @@ try {
             DirectMembers $bridgeState[0] @('steamSocketsFaulted')
             '} } }'
         ) -join [Environment]::NewLine)
+        $ownerProjection
     }
+    $ownerProjection += Get-SaveSlotRuntimeOwners
     $transfers = @(OwnerNodes 'EtgMultiplayerCheckpointTransfer.cs' | Where-Object { $_.Identifier.ValueText -ceq 'CheckpointTransferFlow' })
     $transHost = @(OwnerNodes 'EtgMultiplayerRoomAdmission.cs' | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
     $transPort = @($transHost.Members | Where-Object { $_.Identifier.ValueText -ceq 'CheckpointTransferAccess' })
@@ -741,22 +780,8 @@ try {
         }
         '}'
     ) -join [Environment]::NewLine
-    $catalog = @(OwnerNodes 'EtgMultiplayerCompatPickups.cs' | Where-Object { $_.Identifier.ValueText -ceq 'CompatPickupCatalog' })
-    if ($catalog.Count -ne 1) { throw 'Expected real CompatPickupCatalog' }
-    $ownerProjection += [Environment]::NewLine + $keyProjection + [Environment]::NewLine +
-        'namespace EtgMultiplayer {' + $catalog[0].ToString() + '}'
-    if ($CompileOnly) {
-        $bridgeOwner = CodecOwner 'EtgMultiplayerModSessionFloorBridge.cs' 'EtgMultiplayerPlugin'
-        $restorePort = @($bridgeOwner.Members | Where-Object {$_.Identifier.ValueText -ceq 'RecoveryCommitPort'})
-        $restoreReceipt = @($bridgeOwner.Members | Where-Object {$_.Identifier.ValueText -ceq 'ClientJournalRestore'})
-        if ($restorePort.Count -ne 1 -or $restoreReceipt.Count -ne 1) { throw 'Expected exact journal port and receipt' }
-        $commitHost = CodecOwner 'EtgMultiplayerRecoveryCommit.cs' 'IRecoveryCommitHost'
-        $commit = CodecOwner 'EtgMultiplayerRecoveryCommit.cs' 'RecoveryCommitCoordinator'
-        $receiptConstructors = @($restoreReceipt[0].Members | Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax]})
-        if ($receiptConstructors.Count -ne 2) { throw 'Expected both production journal receipt constructors' }
-        $commitPortMembers = @('Floor','FollowedFloor','Loading','Descriptor','Encode','Identified')
-        $ownerProjection += [Environment]::NewLine + (@(
-            'namespace EtgMultiplayer {'
+    $keyProjection += [Environment]::NewLine + (@(
+        'namespace EtgMultiplayer {'
             (CodecOwner 'EtgMultiplayerSharedKeys.cs' 'SharedKeyBottleBook').ToString()
             foreach ($name in 'SharedKeyPacket','SharedKeyWire') {
                 $node = @($keyTypes | Where-Object {$_.Identifier.ValueText -ceq $name})
@@ -767,6 +792,26 @@ try {
             'internal static class DoorLockWire {'
             DirectMembers (CodecOwner 'EtgMultiplayerDoorLockWire.cs' 'DoorLockWire') @('MsgDoorLockRequest','MsgDoorLockState')
             '}'
+        if (!$CompileOnly) { (CodecOwner 'EtgMultiplayerProtocol.cs' 'WireProtocol').ToString() }
+        '}'
+    ) -join [Environment]::NewLine)
+    $catalog = @(OwnerNodes 'EtgMultiplayerCompatPickups.cs' | Where-Object { $_.Identifier.ValueText -ceq 'CompatPickupCatalog' })
+    if ($catalog.Count -ne 1) { throw 'Expected real CompatPickupCatalog' }
+    $ownerProjection += [Environment]::NewLine + $keyProjection + [Environment]::NewLine +
+        'namespace EtgMultiplayer {' + $catalog[0].ToString() + '}'
+    # The handshake checks the actual journal receipt, not a stand-in for a completed write.
+    function Get-SaveSlotCommitProjection {
+        $bridgeOwner = CodecOwner 'EtgMultiplayerModSessionFloorBridge.cs' 'EtgMultiplayerPlugin'
+        $restorePort = @($bridgeOwner.Members | Where-Object {$_.Identifier.ValueText -ceq 'RecoveryCommitPort'})
+        $restoreReceipt = @($bridgeOwner.Members | Where-Object {$_.Identifier.ValueText -ceq 'ClientJournalRestore'})
+        if ($restorePort.Count -ne 1 -or $restoreReceipt.Count -ne 1) { throw 'Expected exact journal port and receipt' }
+        $commitHost = CodecOwner 'EtgMultiplayerRecoveryCommit.cs' 'IRecoveryCommitHost'
+        $commit = CodecOwner 'EtgMultiplayerRecoveryCommit.cs' 'RecoveryCommitCoordinator'
+        $receiptConstructors = @($restoreReceipt[0].Members | Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax]})
+        if ($receiptConstructors.Count -ne 2) { throw 'Expected both production journal receipt constructors' }
+        $commitPortMembers = @('Floor','FollowedFloor','Loading','Descriptor','Encode','Identified')
+        [Environment]::NewLine + (@(
+            'namespace EtgMultiplayer {'
             (CodecOwner 'EtgMultiplayerRecoveryCommit.cs' 'RecoveryCommitReceipt').ToString()
             $commitHost.ToString().Split('{')[0] + '{'
             DirectMembers $commitHost $commitPortMembers
@@ -782,12 +827,10 @@ try {
             $restorePort[0].ToString().Split('{')[0] + '{'
             DirectMembers $restorePort[0] ($commitPortMembers + @('plugin','RecoveryCommitPort','OwnerCurrent'))
             '}'
-            # This compile-only projection stops at external live effects. It has no successful emulation.
-            'private bool BroadcastWorldPacket(byte[] packet) { throw new NotSupportedException("World delivery requires live transport."); }'
-            'private void DoorLog(string channel, string message) { throw new NotSupportedException("Door logging requires live presentation."); }'
             '} }'
         ) -join [Environment]::NewLine)
     }
+    $ownerProjection += Get-SaveSlotCommitProjection
     $declarations = [Collections.Generic.List[string]]::new()
 
     $locations = [Collections.Generic.List[object]]::new()
@@ -823,11 +866,12 @@ try {
         }
     }
     $generated = 'using System; using System.Collections; using System.Collections.Generic; using System.Globalization; using System.IO; using System.Net; using System.Text; '
-    $fixtureConsumablesAlias = ''
+    $fixtureConsumablesAlias = 'using PlayerConsumables = global::FixtureConsumables; '
     if ($CompileOnly) {
         $generated = 'extern alias InstalledGame; ' + $generated +
             'using Steamworks; using System.Diagnostics; using HutongGames.PlayMaker; using HutongGames.PlayMaker.Actions; '
-        $fixtureConsumablesAlias = 'using PlayerConsumables = global::FixtureConsumables; '
+    } else {
+        $generated += 'using Steamworks; using System.Diagnostics; '
     }
     $generated += 'using System.Security.Cryptography; using System.Reflection; using UnityEngine; using BepInEx; using HarmonyLib; using EtgMultiplayerMod; using EtgMultiplayer; using Dungeonator; '
     $generated += 'namespace EtgMultiplayer { ' + $fixtureConsumablesAlias + 'public partial class EtgMultiplayerPlugin {' + "`n"
@@ -842,26 +886,8 @@ try {
             Copy-Item -LiteralPath (Join-Path $coreDirectory $library) -Destination (Join-Path $Out $library)
         }
     }
-    # Adapt only the generated fixture copy. Keep slot/floor defaults and all cases,
-    # but stage them on the same authority that the projected product reads.
+    # The fixture stages the projected authority directly; compile the exact same source in both modes.
     $fixtureSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../../offline/Session/RecoverySaveSlotTests.cs'))
-    $setup = [ordered]@{
-        'private bool recoveryRuntimeEnabled = true, IsClient, listenFailed, hosting, sessionStarted;' = 'private bool recoveryRuntimeEnabled = true, IsClient, listenFailed;'
-        'private uint sessionEpoch;' = ''
-        'private int hostSeed, hostFloorCounter, myFloor = 1;' = 'private int hostSeed;'
-        'private byte mySlot = 1;' = ''
-        'EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();' = 'EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin(); plugin.SeedSessionAuthority(slot:1, floor:1);'
-        'plugin.sessionEpoch = 100;' = 'plugin.SeedSessionAuthority(epoch:100);'
-        'plugin.myFloor = 2;' = 'plugin.SeedSessionAuthority(floor:2);'
-        'plugin.IsClient = plugin.sessionStarted = true;' = 'plugin.IsClient = true; plugin.SeedSessionAuthority(started:true);'
-        'plugin.IsClient = plugin.sessionStarted = false;' = 'plugin.IsClient = false; plugin.SeedSessionAuthority(started:false);'
-        'plugin.sessionEpoch = remote.epoch;' = 'plugin.SeedSessionAuthority(epoch:remote.epoch);'
-        'plugin.sessionEpoch = ratRemote.epoch;' = 'plugin.SeedSessionAuthority(epoch:ratRemote.epoch);'
-    }
-    foreach ($old in $setup.Keys) {
-        if (!$fixtureSource.Contains($old)) { throw "Missing save-slot fixture setup: $old" }
-        $fixtureSource = $fixtureSource.Replace($old, $setup[$old])
-    }
     $fixture = Join-Path $Out 'RecoverySaveSlotTests.cs'
     [IO.File]::WriteAllText($fixture, $fixtureSource, [Text.UTF8Encoding]::new($false))
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -938,10 +964,13 @@ try {
         Write-Output 'PASS SAVE_SLOT COMPILE_ONLY compilerExit=0 fixtureExecuted=false Harmony=false'
         return
     }
-    $result.harmonyExecution = $true
-    $result.nativeDetourExecution = $true
     $output = @(& $executable $Out 2>&1)
     $result.testExit = $LASTEXITCODE
+    # Reaching the exe is not proof that Harmony ran. Null means an attempted stage was interrupted or unconfirmed.
+    $result.harmonyExecution = if ($output -ccontains 'SAVE_SLOT_STEP install-host-checkpoint-hooks') { $true }
+        elseif ($output -ccontains 'SAVE_SLOT_STEP construct-harmony') { $null } else { $false }
+    $result.nativeDetourExecution = if ($output -ccontains 'PASS load-postfix-selects-initial-b-slot') { $true }
+        elseif ($output -ccontains 'SAVE_SLOT_STEP install-host-checkpoint-hooks') { $null } else { $false }
     $output | Set-Content -LiteralPath (Join-Path $Out 'test.log') -Encoding utf8NoBOM
     $result.checks = @($output | Where-Object { $_ -match '^(PASS|FAIL) ' }).Count
     $result.failures = @($output | Where-Object { $_ -match '^FAIL ' })

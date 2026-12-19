@@ -1,5 +1,6 @@
 #requires -Version 7.0
 # #2645: no game assemblies, no on-disk compilation.
+param([switch]$MutateNameRevision)
 $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot '../../../src'
 $libs = 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp' | ForEach-Object { Join-Path $PSHOME "$_.dll" }
@@ -101,15 +102,11 @@ foreach ($file in $files) {
     $readiness = $members.Where({ ($_.Declaration -and $_.Declaration.Variables[0].Identifier.ValueText -ceq 'lobbyReadiness') -or $_.Identifier.ValueText -ceq 'lobbyStage' }) -join [Environment]::NewLine
     $tick = $members.Where({ $_.Identifier.ValueText -ceq 'TickFoyerLobby' })[0].Body.Statements
     $reset = $members.Where({ $_.Identifier.ValueText -ceq 'ResetFoyerLobby' })[0].Body.Statements
-    $calls = $members.Where({ $_.Body }).ForEach({
-        $method = $_
-        foreach ($match in [regex]::Matches($method.Body.ToString(),'lobbyMembership\.AdvanceRevision\(\);')) {
-            $method.Identifier.ValueText
-        }
-    })
-    if (($calls -join ',') -cne ('TryHoldLobbySeat,ClearLobbyHold,ReleaseLobbyHold,ResetLobbyReadiness,' +
-        'SetOwnLobbyReady,AcceptLobbyReady,AcceptLobbyName,AcceptFoyerReady,CancelLobbyStart,RequestLobbyStart,' +
-        'TickFoyerLobby,TickFoyerLobby,TickFoyerLobby,TickFoyerLobby')) { throw 'revision sites' }
+    $rename = $members.Where({ $_.Identifier.ValueText -ceq 'AcceptLobbyName' })[0].ToString()
+    $actions = $members.Where({ $_.Identifier.ValueText -cin 'SetOwnLobbyReady','CancelLobbyStart','AcceptLobbyReady','AcceptFoyerReady','RequestLobbyStart','FirstConflictSlot','LobbyMissingMembers' })
+    $hostTick = $tick.Where({ $_.Condition -and $_.Condition.ToString() -ceq 'hosting && !IsClient' })[0].Statement
+    $ruleState = $root.Members[0].Members.Where({ $_.Identifier.ValueText -ceq 'LobbyRuleSnapshotCore' })[0]
+    $holdChange = $members.Where({ $_.Identifier.ValueText -ceq 'PublishLobbyHoldChange' })[0]
 }
 # Compile the current tick body and its production port forwards; only external room transport/presentation are fixtures.
 $teamSyntax=[LobbyAudit]::Parse([IO.File]::ReadAllText($team))
@@ -150,18 +147,37 @@ if (($steps -join '') -cne ('lobbyMembership.ClearVersion();lobbyMembership.Clea
 $client = @($tick | ForEach-Object { $_.ToString() } | Where-Object {
     $_.StartsWith('if (IsClient && !sessionStarted && lobbyEpoch') -or $_.StartsWith('if (IsClient && Time.unscaledTime >= lobbyNameAt') })
 if ($client.Count -ne 2) { throw 'client branches' }
+# Negative control affects only the in-memory projection of the name handler.
+if ($MutateNameRevision) {
+    $mutant = $rename.Replace('lobbyMembership.AdvanceRevision();','')
+    if ($mutant -ceq $rename) { throw 'missing rename mutation target' }
+    $rename = $mutant
+}
+$textRoot = [LobbyAudit]::Parse([IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerSteamDirectory.cs')))
+$clean = $textRoot.Members[0].Members.Where({ $_.Identifier.ValueText -ceq 'SteamRoomText' })[0]
+$rulesRoot = [LobbyAudit]::Parse([IO.File]::ReadAllText((Join-Path $src 'Session/EtgMultiplayerLobbyRules.cs')))
+$rules = $rulesRoot.Members[0].Members[0]
 $fixture = @"
 using System;
 using System.Globalization;
+using System.Text;
+using System.Collections.Generic;
 $([IO.File]::ReadAllText($core))
 $([IO.File]::ReadAllText((Join-Path $dir 'Traversal/EtgMultiplayerLobbyReadinessCore.cs')))
 $([IO.File]::ReadAllText((Join-Path $src 'Session/EtgMultiplayerDifficultyRules.cs')) -replace '(?m)^using System.Globalization;\r?\n','')
 namespace EtgMultiplayer {
+$clean
+$rules
+$ruleState
 public sealed class LobbyProbe {
     $($facade -join [Environment]::NewLine)
     $teamTick
     $readiness
     $ready
+    $holdChange
+    $rename
+    $($actions -join [Environment]::NewLine)
+    void HostTickArm() { if (hosting && !IsClient) $hostTick }
     void FoyerClient() { $($client -join [Environment]::NewLine) }
     void Reset() { $($steps -join [Environment]::NewLine) }
 "@ + @'
@@ -181,16 +197,73 @@ public sealed class LobbyProbe {
     bool TeamRoomOpen() { return true; }
     bool TeamHostDisconnected() { return link == LinkState.Connecting; }
     bool SteamIsHostSide() { return true; }
-    void SetSteamRoomJoinable(bool open, string where) { joined++; }
+    bool SetSteamRoomJoinable(bool open, string where) { joined++; return true; }
     byte ConnectedLobbyMembers() { return mask; }
     static string MenuText(string a, string b) { return a; }
     void CloseTeamRoom(string why, bool leave) { closed++; }
     void LeaveMultiplayerToMainMenu() { closed++; }
     void SetLinkError(string why) {}
     void SendOwnLobbyName() { names++; }
-    void SendLobbyState() {}
+    string holdTrace;
+    void ObserveHold(string step) {
+        if (holdTrace != null) holdTrace += step + ":" + lobbyRevision + ":" + lobbyReadiness.Ready + ":" + lobbyAcknowledgedRequests[1] + ";";
+    }
+    void NoteLobbyEvent(string message) { ObserveHold(message); }
+    void SendLobbyState() {
+        broadcasts++; sentRevision = lobbyRevision; lobbyNames.TryGetValue(1, out sentName);
+        sentReady = lobbyReadiness.Ready; sentStage = lobbyStage;
+        ObserveHold("send");
+    }
+    int broadcasts, directed, shortcuts;
+    uint sentRevision, lobbyRequestId, lobbyConfigRevision = 1, lobbyStartId, rejectedConfigRevision = 0;
+    string sentName, lobbyStartRefusal = "";
+    byte sentReady, sentStage, assembled, lobbyConflictMask;
+    bool HasManualPeer = true, lobbyReadyDesired, lobbyReturning, lobbyStartSuppressed = false, foyerRushFrozen = false;
+    float foyerReadyEpochDiagnosticAt, lobbyReadyEpochDiagnosticAt, lobbyStartDiagnosticAt, lobbyRequestAt, lobbyPrepareAt, lobbyCountdownAt;
+    int rejectedBalance = 0;
+    const int MaxPeers = 3; const float PeerTimeout = 8;
+    struct PeerHandle {}
+    sealed class Peer { public int assignedSlot; public bool contentVerified; public float lastRx = 0; }
+    sealed class Tail { internal readonly float[] lobbyNameRequestTimes = new float[4]; }
+    readonly Tail foyerLobbyTailState = new Tail();
+    readonly float[] lobbyReadyRequestTimes = new float[4];
+    readonly Dictionary<int,string> lobbyNames = new Dictionary<int,string>();
+    readonly Dictionary<PeerHandle,Peer> peers = new Dictionary<PeerHandle,Peer>();
+    readonly byte[] lobbyCharacterMask = new byte[4];
+    readonly LobbyRuleSnapshotCore lobbyRuleSnapshot = new LobbyRuleSnapshotCore();
+    byte lobbyRules { get { return lobbyRuleSnapshot.Rules; } }
+    byte lobbyReady { get { return lobbyReadiness.Ready; } }
+    byte lobbyAcks { get { return lobbyReadiness.Acks; } }
+    byte lobbyFoyerMask { get { return lobbyReadiness.FoyerMask; } }
+    bool LocalFoyerReady() { return true; }
+    bool LobbyAdmissionsClear() { return true; }
+    bool LobbyCharactersKnown() { return true; }
+    bool LobbyBindingsValid() { return true; }
+    bool LobbyExclusiveWorkClear() { return !lobbyReturning; }
+    byte FoyerAssemblyMask() { return assembled; }
+    void CollectLobbyCharacterMask() {}
+    void NoteMemberMaskChange(byte a, byte b) {}
+    void FreezeFoyerRushEntry() {}
+    void SendLobbyReadyRequest() {}
+    void LogBoth(string text) {}
+    void SendLobbyStateTo(PeerHandle from) { directed++; }
+    void SendFoyerShortcutStateToPeer(Peer peer) { shortcuts++; }
+    // Unused UI, stats and game-start ports are outside this offline observation.
+    enum TrackedStats { META_CURRENCY }
+    static class GameStatsManager { public static readonly StatPort Instance = new StatPort(); }
+    sealed class StatPort { public float GetPlayerStatValue(TrackedStats stat) { throw new NotSupportedException(); } }
+    void ShowLayoutNotice(string notice, float seconds) { throw new NotSupportedException(); }
+    bool CommitLobbyChallengeStart() { throw new NotSupportedException(); }
+    void BroadcastSessionState() { throw new NotSupportedException(); }
+    LobbyProbe foyerRushSelection { get { return this; } }
+    LobbyProbe Value { get { return this; } }
+    bool IsBossRush { get { return false; } }
+    bool IsSuperBossRush { get { return false; } }
+    LobbyProbe foyerRushElevator { get { return this; } }
+    object TriggerShortcut() { throw new NotSupportedException(); }
+    void StartCoroutine(object flow) { throw new NotSupportedException(); }
     void UpdateLobbyHolds() {}
-    void ResetFoyerRushEntry() {}
+    void ResetFoyerRushEntry() { ObserveHold("reset"); }
 
     static int checks;
     static void Check(bool ok, string why) {
@@ -201,7 +274,44 @@ public sealed class LobbyProbe {
         return p.lobbyEpoch == 0 && p.lobbyRevision == 0 && p.lobbyMembers == 0
             && p.lastPublishedLobbyHoldMask == 0 && p.lobbyHostLostAt == -1 && p.lobbyNameAt == 0;
     }
+    static void CheckHostPublication() {
+        var p = new LobbyProbe(); p.hosting = true; p.unscaledTime = 1;
+        var from = new PeerHandle();
+        p.peers.Add(from, new Peer { assignedSlot=1, contentVerified=true });
+        p.lobbyMembership.BeginHostEpoch(7, 0); p.lobbyMembership.ReconcileMembers(3); p.mask=3;
+        p.lobbyNames[1]="Old"; byte[] name = { 0,0,0,0,0xa8,1,3,255,78,101,119 };
+        p.AcceptLobbyName(name, from);
+        Check(p.lobbyNames[1]=="New" && p.lobbyRevision==2 && p.broadcasts==1
+            && p.sentRevision==2 && p.sentName=="New", "rename must publish new name at revision +1 exactly once");
+        p.unscaledTime=2; p.AcceptLobbyName(name,from);
+        Check(p.lobbyRevision==2 && p.broadcasts==1 && p.lobbyNames[1]=="New", "identical name after throttle interval must stay silent");
+        p.lobbyReadiness.OpenHostFoyer();
+        var packet=new byte[24]; Array.Copy(BitConverter.GetBytes(p.lobbyEpoch),0,packet,8,4);
+        p.AcceptFoyerReady(packet,from); p.AcceptFoyerReady(packet,from);
+        Check(p.lobbyFoyerMask==3 && p.lobbyRevision==3 && p.broadcasts==2 && p.shortcuts==1, "arrived seat published only once");
+        p.SetOwnLobbyReady(true);
+        Check(p.lobbyRevision==4 && p.broadcasts==3 && p.sentReady==1 && p.sentRevision==4, "host vote published");
+        packet[6]=1; packet[12]=1; packet[16]=1; p.AcceptLobbyReady(packet,from);
+        Check(p.lobbyRevision==5 && p.broadcasts==4 && p.sentRevision==5 && p.sentReady==3 && p.lobbyAcknowledgedRequests[1]==1, "peer vote published");
+        p.unscaledTime=3; p.AcceptLobbyReady(packet,from);
+        Check(p.lobbyRevision==5 && p.broadcasts==4 && p.directed==1, "repeat vote ACK without revision or broadcast");
+        p.assembled=3; p.RequestLobbyStart();
+        Check(p.lobbyRevision==6 && p.broadcasts==5 && p.sentRevision==6 && p.sentStage==1, "prepare published");
+        p.lobbyReadiness.AcknowledgePreparation(1);
+        p.lobbyBroadcastAt=99; p.HostTickArm();
+        Check(p.lobbyRevision==7 && p.broadcasts==6 && p.sentRevision==7 && p.sentStage==2, "countdown published");
+        p.CancelLobbyStart(); p.CancelLobbyStart();
+        Check(p.lobbyRevision==8 && p.broadcasts==7 && p.sentRevision==8 && p.sentStage==0, "cancel once, idle cancel silent");
+        p.lobbyRuleSnapshot.ToggleSameCharacter(); p.lobbyCharacterMask[0]=p.lobbyCharacterMask[1]=1;
+        p.assembled=1; p.HostTickArm();
+        Check(p.lobbyRevision==9 && p.sentRevision==9 && p.sentReady==1 && p.broadcasts==8, "conflict revocation published");
+        p.lobbyBroadcastAt=99; p.assembled=3; p.HostTickArm();
+        Check(p.lobbyRevision==10 && p.sentRevision==10 && p.sentReady==3 && p.broadcasts==9, "assembly change published");
+        p.lobbyBroadcastAt=99; p.lobbyReturning=true; p.HostTickArm(); p.HostTickArm();
+        Check(!p.lobbyReturning && p.lobbyRevision==11 && p.broadcasts==9, "return eligibility advances once without forced publication");
+    }
     public static int Run() {
+        CheckHostPublication();
         var h = new LobbyProbe();
         var c = new LobbyProbe();
         var owner = h.lobbyMembership;
@@ -225,9 +335,13 @@ public sealed class LobbyProbe {
         Check(h.lobbyRevision == 2 && h.lastPublishedLobbyHoldMask == 2 && h.joined == 2, "only holds");
         owner.ReleaseExpiredSeat(1);
         Check(h.lobbyMembers == 13 && h.lobbyRevision == 2, "expired seat only");
-        h.ResetLobbyReadiness();
-        owner.AdvanceRevision();
-        Check(h.lobbyRevision == 4, "release and readiness increments");
+        h.lobbyReadiness.ApplyReadyVote(2, true);
+        h.lobbyAcknowledgedRequests[1] = 8;
+        h.holdTrace = "";
+        h.PublishLobbyHoldChange("expired");
+        Check(h.lobbyRevision == 4 && h.holdTrace == "expired:2:2:8;reset:2:2:8;send:4:0:0;",
+            "event before readiness reset; immediate broadcast after readiness and both revisions");
+        h.holdTrace = null;
         owner.BeginHostLoss(5);
         owner.FoyerNameSent(7);
         Check(Fresh(c), "independent instance");
@@ -271,4 +385,4 @@ public sealed class LobbyProbe {
 '@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0414'
 $count = [EtgMultiplayer.LobbyProbe]::Run()
-Write-Output "PASS T3-P2-W2-04 src=$($files.Count) private=6 externalWrites=0 ref/out=0 negative=6 revisionSites=14 C#5=$count"
+Write-Output "PASS T3-P2-W2-04 src=$($files.Count) private=6 externalWrites=0 ref/out=0 negative=6 holdRevisionDelta=2 C#5=$count"

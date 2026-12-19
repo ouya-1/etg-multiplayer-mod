@@ -15,9 +15,12 @@ function Parse([string]$s) {
 }
 $f = Parse $flow
 $h = Parse $hostText
-function Method($tree,[string]$name) {
+$state = Parse ([IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/ItemsAndOther/Items/EtgMultiplayerActiveEffectsState.cs')))
+$peers = Parse ([IO.File]::ReadAllText((Join-Path $root 'src/Session/EtgMultiplayerModNetworkHeartbeat.cs')))
+function Method($tree,[string]$name,[switch]$AsNode) {
     $found = @($tree.DescendantNodes() | Where-Object { $_.GetType().Name -eq 'MethodDeclarationSyntax' -and $_.Identifier.ValueText -ceq $name })
     if ($found.Count -ne 1) {throw "Method $name found $($found.Count)"}
+    if ($AsNode) { return $found[0] }
     return $found[0].ToString()
 }
 if ($flow -match 'partial class EtgMultiplayerPlugin' -or $flow -notmatch 'internal static class ActiveItemAuthorityFlow') { throw 'owner' }
@@ -77,7 +80,20 @@ public static class W19AuthorityCases {
 "@
 Add-Type -TypeDefinition $src -CompilerOptions '/langversion:5','/warn:0'
 [W19AuthorityCases]::Run()
-$use = Method $f HandleActiveItemUse
+$useNode = Method $f HandleActiveItemUse -AsNode
+$use = $useNode.ToString()
+# Only a real, unconditional command on the authenticated slot marks the dispatch boundary.
+$expected = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseStatement('host.AuthorityState.MarkActiveItemRetired(connection.assignedSlot, ordinal);')
+$mark = @($useNode.Body.Statements | Where-Object { [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::AreEquivalent($_,$expected,$false) })
+if ($mark.Count -ne 1) { throw 'Missing or duplicated admission retirement command' }
+$treeProperty = [Microsoft.CodeAnalysis.SyntaxNode].GetProperty('SyntaxTree')
+$trees = [Microsoft.CodeAnalysis.SyntaxTree[]]@($treeProperty.GetValue($f),$treeProperty.GetValue($h),$treeProperty.GetValue($state),$treeProperty.GetValue($peers))
+$bcl = [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile([object].Assembly.Location)
+$binding = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('W19Admission').AddSyntaxTrees($trees).AddReferences($bcl)
+$command = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetSymbolInfo($binding.GetSemanticModel($trees[0]),$mark[0].Expression,[Threading.CancellationToken]::None).Symbol
+$owner = $binding.GetTypeByMetadataName('EtgMultiplayer.EtgMultiplayerActiveEffectsState')
+if (!$command -or $command.IsStatic -or ![Microsoft.CodeAnalysis.SymbolEqualityComparer]::Default.Equals($command.ContainingType,$owner)) { throw 'Wrong admission retirement owner' }
+$markOffset = $mark[0].SpanStart - $useNode.SpanStart
 $send = Method $f SendActiveItemAnswerToConsumers
 function Assert-Ordered([string]$s, [string[]]$parts) {
     $idx=0
@@ -87,7 +103,8 @@ function Assert-Ordered([string]$s, [string[]]$parts) {
         $idx=$hit+$part.Length
     }
 }
-Assert-Ordered $use @('!host.AuthorityPeers.TryGetValue(source, out connection)','packet[5] != connection.assignedSlot','RecordInvalidUse();','return;','if (recorded != null)','AnswerActiveItemDeferred(host, connection','SendActiveItemAnswerToConsumers(host, recorded, ordinal, true, true);','return;','if (!EnsureActiveItemAnswerRoom','AnswerActiveItemDeferred(host, connection','host.AuthorityMarkActiveItemRetired','host.AuthorityExecuteAuthoritativeActiveProfile')
+Assert-Ordered ($use.Substring(0,$markOffset)) @('!host.AuthorityPeers.TryGetValue(source, out connection)','packet[5] != connection.assignedSlot','RecordInvalidUse();','return;','if (recorded != null)','AnswerActiveItemDeferred(host, connection','SendActiveItemAnswerToConsumers(host, recorded, ordinal, true, true);','return;','if (!EnsureActiveItemAnswerRoom','AnswerActiveItemDeferred(host, connection')
+Assert-Ordered ($use.Substring($markOffset + $mark[0].Span.Length)) @('host.AuthorityExecuteAuthoritativeActiveProfile')
 Assert-Ordered $send @('entry.consumerIncarnations.TryGetValue','peer.incarnationId != boundConsumer','continue;','(entry.unknown || ownerOnly) && peer.assignedSlot != entry.ownerSlot','Spend(entry, peer.assignedSlot, ownerOnly)','Charge.Duplicate) continue;','host.AuthorityTrySendWorldPacketToPeer(entry.packet, pair.Key)')
 if ($send.Contains('ExecuteAuthoritativeActiveProfile') -or [regex]::Matches($use,'host\.AuthorityExecuteAuthoritativeActiveProfile\(').Count -ne 1) { throw 'resend may execute twice' }
 Write-Output 'PASS W19-11 C#5 parse + actual resend budget, identity, reserve, slot rebind, distinguished replies; unauthorized/duplicate dispatch ordering checked.'

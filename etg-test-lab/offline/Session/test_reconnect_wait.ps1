@@ -80,7 +80,7 @@ function Get-B09PacketProjection($Index, [hashtable]$Targets, [switch]$WholeOnly
                         $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
                     })
                     if ($found.Count -ne 1) { throw "Missing or ambiguous session port member: $name" }
-                    $found[0].ToString()
+                    $found[0].ToString().Replace('global::EtgMultiplayer.PacketInput.','PacketInput.')
                 }
                 '}'
             }
@@ -95,12 +95,12 @@ function Get-B09PacketProjection($Index, [hashtable]$Targets, [switch]$WholeOnly
         $standalone = $Index.Compilation.GetTypeByMetadataName('EtgMultiplayer.PacketInput')
         $inputOwner = if ($standalone) { 'EtgMultiplayer.PacketInput' } else { "$type+PacketInput" }
         $pieces += 'private static class PacketInput {'
+        if ($standalone -and $ControlSlice) {
+            $pieces += (Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.PacketInput.buffers').Source
+            $inputMethods += 'BorrowCopy'
+        }
         foreach ($name in $inputMethods) {
             $pieces += (Get-TestMember -Index $Index -TypeName $inputOwner -Kind Method -Name $name).Source
-        }
-        if ($standalone -and $ControlSlice) {
-            $inputPort = (Get-TestMember -Index $Index -Id "T:$type.PacketInputAccess").Node
-            $pieces += $inputPort.WithIdentifier([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::Identifier('Port')).ToString()
         }
         $pieces += '}'
     }
@@ -169,7 +169,12 @@ private static bool TryValidatePacketShape(byte[] data,int offset,int length,byt
         $pending = [Collections.Generic.Queue[object]]::new()
         if (!$RangeOnly) { $pending.Enqueue($entry.Whole) }
         if (!$WholeOnly) { $pending.Enqueue($entry.Range) }
-        if ($ControlSlice) { $pending.Enqueue($entry.Slice) }
+        if ($ControlSlice) {
+            $pending.Enqueue($entry.Slice)
+            if ($standalone) {
+                $pending.Enqueue((Get-TestMember -Index $Index -Id 'M:EtgMultiplayer.PacketValidationDispatcher.CopyPacket(System.Byte[],System.Int32,System.Int32)'))
+            }
+        }
         $seen = @{}
         $dispatcher = 'EtgMultiplayer.PacketValidationDispatcher'
         $dispatchMethods = @()

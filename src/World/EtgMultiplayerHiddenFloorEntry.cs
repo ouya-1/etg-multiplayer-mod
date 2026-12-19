@@ -127,7 +127,6 @@ namespace EtgMultiplayer
             internal BepInEx.Configuration.ConfigFile Config { get { return owner.Config; } }
             internal const int MaxPeers = EtgMultiplayerPlugin.MaxPeers;
             internal const float PeerTimeout = EtgMultiplayerPlugin.PeerTimeout;
-            internal const byte CoinPhaseGrounded = EtgMultiplayerPlugin.CoinPhaseGrounded;
 
             internal struct PickupEnumerator
             {
@@ -140,6 +139,11 @@ namespace EtgMultiplayer
 
             internal PickupEnumerator Pickups { get { return new PickupEnumerator(owner); } }
             internal void ClearScratchPickups() { owner.pitSweepTransaction.scratchSweepPickups.Clear(); }
+            internal void ClearSweepScratch()
+            {
+                ClearScratchPickups();
+                owner.pitSweepTransaction.scratchSweepCoins.Clear();
+            }
             internal void AddScratchPickup(object item) { owner.pitSweepTransaction.scratchSweepPickups.Add((NetPickup)item); }
             internal int ScratchPickupCount { get { return owner.pitSweepTransaction.scratchSweepPickups.Count; } }
             internal object ScratchPickupAt(int index) { return owner.pitSweepTransaction.scratchSweepPickups[index]; }
@@ -182,8 +186,11 @@ namespace EtgMultiplayer
             internal void FlushPendingParallelPunchoutLedgerForPitSweep(int floor, System.Func<int, int, bool> f) { owner.FlushPendingParallelPunchoutLedgerForPitSweep(floor, f); }
             internal bool CreditSharedKeyPickup(int id, KeyBulletPickup p) { return owner.CreditSharedKeyPickup(id, p); }
             internal bool TryAcquireSharedPickup(object s, PickupObject p, PlayerController c) { return owner.TryAcquireSharedPickup((PickupState)s, p, c); }
-            internal void GrantPersonalCoinReturn(WorldCoin c, byte slot, uint id, PeerHandle peer) { owner.GrantPersonalCoinReturn(c, slot, id, peer); }
-            internal void GrantTeamIncome(WorldCoin c, byte slot, uint id, PeerHandle peer) { owner.GrantTeamIncome(c, slot, id, peer); }
+            internal int SweepFloorCoins(int floorGen, ref int skipped)
+            {
+                return owner.CurrencyClaims.SweepFloorCoins(new CurrencyClaimPort(owner), floorGen,
+                    owner.pitSweepTransaction.scratchSweepCoins, ref skipped);
+            }
             internal void NotifyHostPickupClaimedForRatTheft(object e, byte slot) { owner.NotifyHostPickupClaimedForRatTheft((NetPickup)e, slot); }
             internal void CommitHostPickup(object e, byte slot) { owner.CommitHostPickup((NetPickup)e, slot); }
             internal bool HasHostPickupCapacity(int count) { return owner.HasHostPickupCapacity(count); }
@@ -198,7 +205,6 @@ namespace EtgMultiplayer
             internal bool clonePreparationPending { get { return owner.clonePreparationPending; } }
             internal DeferredRewardLedger parallelPunchoutRewardLedger { get { return owner.parallelPunchoutRewardLedger; } }
             internal System.Collections.Generic.Dictionary<PeerHandle, Peer> peers { get { return owner.peers; } }
-            internal EtgMultiplayerCurrencyState currencyState { get { return owner.currencyState; } }
             internal System.Guid participantId { get { return owner.participantId; } }
             internal CompatPickupWireMap pickupWireMap { get { return owner.pickupWireMap; } }
             internal bool droppingGunSoulIntoPile { get { return owner.droppingGunSoulIntoPile; } }
@@ -207,7 +213,6 @@ namespace EtgMultiplayer
             internal uint lastPitSweepEpoch { get { return owner.pitSweepTransaction.lastPitSweepEpoch; } set { owner.pitSweepTransaction.lastPitSweepEpoch = value; } }
             internal int lastPitSweepFloor { get { return owner.pitSweepTransaction.lastPitSweepFloor; } set { owner.pitSweepTransaction.lastPitSweepFloor = value; } }
             internal bool pitSweepInProgress { get { return owner.pitSweepTransaction.pitSweepInProgress; } set { owner.pitSweepTransaction.pitSweepInProgress = value; } }
-            internal System.Collections.Generic.List<WorldCoin> scratchSweepCoins { get { return owner.pitSweepTransaction.scratchSweepCoins; } }
             internal DeferredRewardLedger pitSweepCarryoverLedger { get { return owner.pitSweepTransaction.pitSweepCarryoverLedger; } }
             internal System.Collections.Generic.HashSet<int> ratCollapseRelocatedRooms { get { return owner.pitSweepTransaction.ratCollapseRelocatedRooms; } }
             internal PendingFloorSweepReport pendingFloorSweepReport { get { return owner.pitSweepTransaction.pendingFloorSweepReport; } }

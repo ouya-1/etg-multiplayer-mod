@@ -97,13 +97,12 @@ function Get-PacketDomainValidator($Index, [string]$Domain) {
     $member
 }
 
-# Standalone PacketInput keeps its lexical alias; the storage bridge is still a host member.
+# Keep the standalone owner and its lexical namespace imports together.
 function Get-PacketInputProjection($Index) {
     $inputType = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketInput'
     [pscustomobject]@{
         Usings = $inputType.Node.Parent.Usings.ToString()
         Source = $inputType.Source
-        BridgeId = 'T:EtgMultiplayer.EtgMultiplayerPlugin.PacketInputAccess'
     }
 }
 

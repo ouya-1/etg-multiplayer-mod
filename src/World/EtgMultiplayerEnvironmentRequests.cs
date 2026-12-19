@@ -15,19 +15,6 @@ namespace EtgMultiplayer
         // Entry is a caller decision: even an exact array can arrive through Slice.
         internal enum PacketEntry { Whole, Slice, Shape }
 
-        internal static class PacketInputAccess
-        {
-            internal static byte[] CopyOwned(byte[] data, int offset, int length)
-            {
-                return CopyPacket(data, offset, length);
-            }
-
-            internal static byte[] CopyScratch(byte[] data, int offset, int length)
-            {
-                return CompletePacketScratch.Copy(data, offset, length);
-            }
-        }
-
         internal static class PacketWorld
         {
             internal static bool TryValidate(byte[] data, int offset, int length, byte opcode, PacketEntry entry,
@@ -74,7 +61,6 @@ namespace EtgMultiplayer
             internal const byte MsgCorpseBlastFx = EtgMultiplayerPlugin.MsgCorpseBlastFx;
             internal const byte MsgMineCartRequest = EtgMultiplayerPlugin.MsgMineCartRequest;
             internal const byte MsgMineCartState = EtgMultiplayerPlugin.MsgMineCartState;
-            internal const byte MsgGenAuthority = EtgMultiplayerPlugin.MsgGenAuthority;
             internal const byte MineCartOpBoard = EtgMultiplayerPlugin.MineCartOpBoard;
             internal const byte MineCartOpPose = EtgMultiplayerPlugin.MineCartOpPose;
             internal const byte MineCartKindState = EtgMultiplayerPlugin.MineCartKindState;
@@ -96,11 +82,6 @@ namespace EtgMultiplayer
             internal static void LogGoopOpsAreaOutOfRange(string source, byte kind, ulong opId, float ax, float ay, int length)
             {
                 EtgMultiplayerPlugin.LogGoopOpsAreaOutOfRange(source, kind, opId, ax, ay, length);
-            }
-
-            internal static bool IsCompleteGenAuthorityPacketRange(byte[] data, int offset, int length)
-            {
-                return EtgMultiplayerPlugin.IsCompleteGenAuthorityPacketRange(data, offset, length);
             }
 
             internal static bool IsNpcPersonalVariantPacketSlice(PacketSlice packet)
@@ -568,21 +549,6 @@ namespace EtgMultiplayer
                     + " nodes=" + (mover.Path != null && mover.Path.nodes != null ? mover.Path.nodes.Count : 0));
             }
         }
-        internal sealed class EnvironmentReceipts
-        {
-            internal const int SlotCount = MaxPeers + 1;
-            public Peer owner;
-            public uint binding;
-            public Guid attempt;
-            public bool recovering, active;
-            public readonly Dictionary<int, long> applied = new Dictionary<int, long>();
-        }
-
-        private static long TerminalStamp(byte kind, byte status, uint revision)
-        {
-            return EnvironmentRefactorRules.TerminalStamp(kind, status, revision);
-        }
-
         private static bool IsReceiptTerminal(byte kind, byte status)
         {
             // Triggered traps may repeat; the host additionally checks terminalTrigger on the state.
@@ -601,59 +567,30 @@ namespace EtgMultiplayer
                 && (state.kind != EnvironmentTrap || state.terminalTrigger);
         }
 
-        private void RefreshTerminalPeers()
+        private int RefreshTerminalPeers()
         {
-            for (int i = 1; i < environmentState.terminalPeers.Length; i++)
-                if (environmentState.terminalPeers[i] != null) environmentState.terminalPeers[i].active = false;
+            int seenSlots = 0;
             foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
             {
                 Peer peer = pair.Value;
                 int slot = peer.assignedSlot;
                 if (slot <= 0 || slot > MaxPeers || peer.lastRx >= PeerTimeout || !PeerSendable(pair.Key)) continue;
-                EnvironmentReceipts entry = environmentState.terminalPeers[slot];
-                bool recovering = peer.recoveryRequired || peer.hostResumeRequired;
-                if (entry == null || entry.owner != peer || entry.binding != peer.originBinding
-                    || entry.attempt != peer.admissionAttempt || entry.recovering != recovering)
-                {
-                    environmentState.terminalPeers[slot] = entry = new EnvironmentReceipts { owner = peer, binding = peer.originBinding,
-                        attempt = peer.admissionAttempt, recovering = recovering };
-                    environmentState.replayQueue.TerminalPeerChanged();
-                }
-                entry.active = true;
+                environmentState.ObserveTerminalPeer(peer);
+                seenSlots |= 1 << slot;
             }
-            for (int i = 1; i < environmentState.terminalPeers.Length; i++)
-                if (environmentState.terminalPeers[i] != null && !environmentState.terminalPeers[i].active) environmentState.terminalPeers[i] = null;
-        }
-
-        private bool AllTerminalPeersApplied(EnvironmentState state)
-        {
-            long stamp = TerminalStamp(state.kind, state.lastStatus, state.revision);
-            bool any = false;
-            for (int i = 1; i < environmentState.terminalPeers.Length; i++)
-            {
-                EnvironmentReceipts entry = environmentState.terminalPeers[i];
-                if (entry == null) continue;
-                long confirmed;
-                if (entry.recovering || !entry.applied.TryGetValue(state.id, out confirmed) || confirmed != stamp)
-                    return false;
-                any = true;
-            }
-            return any;
+            return environmentState.FinishTerminalRefresh(seenSlots);
         }
 
         private void HandleTerminalReceipt(byte[] packet, Peer connection)
         {
             int slot = connection.assignedSlot;
             if (slot <= 0 || slot > MaxPeers || packet[5] != slot) return;
-            EnvironmentReceipts entry = environmentState.terminalPeers[slot];
-            if (entry == null || entry.owner != connection || entry.binding != connection.originBinding
-                || entry.attempt != connection.admissionAttempt || entry.recovering) return;
             EnvironmentState state;
             int id = BitConverter.ToInt32(packet, 8);
             if (!environmentState.environmentStates.TryGetValue(id, out state) || !IsReceiptTerminal(state)
                 || state.revision != BitConverter.ToUInt32(packet, 12)
                 || state.kind != packet[26] || state.lastStatus != packet[27]) return;
-            entry.applied[id] = TerminalStamp(state.kind, state.lastStatus, state.revision);
+            environmentState.RecordTerminalReceipt(connection, id, EnvironmentRefactorRules.TerminalStamp(state.kind, state.lastStatus, state.revision));
         }
 
         private void ConfirmEnvironmentApplied(byte[] packet)
@@ -842,8 +779,7 @@ namespace EtgMultiplayer
         // Drops a departing connection's queued environment requests.
         private void DiscardHostEnvironmentQueue(Peer connection)
         {
-            for (int i = 1; i < environmentState.terminalPeers.Length; i++)
-                if (environmentState.terminalPeers[i] != null && environmentState.terminalPeers[i].owner == connection) environmentState.terminalPeers[i] = null;
+            environmentState.ForgetTerminalPeer(connection);
             cursePotReportLedgers.Remove(connection);
             for (int i = environmentState.pendingHostEnvironmentRequests.Count - 1; i >= 0; i--)
             {

@@ -26,7 +26,7 @@ $ns=Unit EtgMultiplayerPacketValidation.cs
 $service=Member $ns PacketValidationDispatcher
 if($ns.Members.Count -ne 1 -or ($service.Modifiers.Text -join ' ') -cne 'internal static'){throw 'Dispatcher must be standalone'}
 $hostSrc=Member (Unit EtgMultiplayerActiveEffectFeedback.cs) EtgMultiplayerPlugin
-foreach($shim in 'PlayerPacketAccess','ActorPacketAccess','CombatPacketAccess','EconomyPacketAccess','CompletePacketScratch'){[void](Member $hostSrc $shim)}
+foreach($shim in 'PlayerPacketAccess','ActorPacketAccess','CombatPacketAccess','EconomyPacketAccess'){[void](Member $hostSrc $shim)}
 # For a concrete integration path use the actual player-domain superhot cases.
 $player=Member (Unit EtgMultiplayerPacketPlayer.cs) PacketPlayer
 $realMethod=Member $player TryValidate

@@ -171,11 +171,7 @@ namespace EtgMultiplayer
         // ================= 快照分片下发（MsgGenAuthority 0xAE，host→all，floor scope） =================
         // floor scope 由 `WireProtocol.ScopeOf` 对未列出类型的默认分支给出，**无需改协议表**。
         // 分片/重组与 MsgCheckpoint 同款（digest 全量校验 + 位图去重 + 循环重发应对丢包）。
-        // 布局：[0..3]magic [4]0xAE [5]0(host) [6]flags [7]ProtocolRevision [8..11]floor
-        //       [12..15]epoch [16..19]totalSize [20..23]offset [24..55]digest(SHA256,32B) [56..]payload。
-        private const byte MsgGenAuthority = 0xAE;
-        private const int GenAuthorityHeaderSize = 56;
-        private const int GenAuthorityChunkBytes = 1100; // floor envelope inner 上限 1164 - 56 header，留余量
+        // 固定分片头和线长由 GenerationAuthorityWire 定义。
 
         // 主机：本层快照的轮发状态。
         private byte[] hostGenAuthorityBytes;
@@ -277,7 +273,7 @@ namespace EtgMultiplayer
                 {
                     SendResult result = TrySendWorldPacketToPeer(BuildGenAuthorityPacket(state.cursor), entry.Key);
                     if (result != SendResult.Sent && result != SendResult.BufferConsumed) break;
-                    state.cursor += GenAuthorityChunkBytes;
+                    state.cursor += GenerationAuthorityWire.ChunkBytes;
                     if (state.cursor >= hostGenAuthorityBytes.Length)
                     {
                         state.cursor = 0;
@@ -307,109 +303,63 @@ namespace EtgMultiplayer
             if (!waiting) return;
             if (Time.unscaledTime < generationAuthorityTailState.hostGenAuthorityNextSend) return;
             generationAuthorityTailState.hostGenAuthorityNextSend = Time.unscaledTime + 0.1f;
-            int chunks = (hostGenAuthorityBytes.Length + GenAuthorityChunkBytes - 1) / GenAuthorityChunkBytes;
+            int chunks = (hostGenAuthorityBytes.Length + GenerationAuthorityWire.ChunkBytes - 1) / GenerationAuthorityWire.ChunkBytes;
             int budget = Math.Min(24, chunks);
             for (int i = 0; i < budget; i++)
             {
                 BroadcastWorldPacket(BuildGenAuthorityPacket(generationAuthorityTailState.hostGenAuthorityCursor));
-                generationAuthorityTailState.hostGenAuthorityCursor += GenAuthorityChunkBytes;
+                generationAuthorityTailState.hostGenAuthorityCursor += GenerationAuthorityWire.ChunkBytes;
                 if (generationAuthorityTailState.hostGenAuthorityCursor >= hostGenAuthorityBytes.Length) generationAuthorityTailState.hostGenAuthorityCursor = 0;
-            }
-        }
-
-        [StructLayout(LayoutKind.Explicit)]
-        private struct GenAuthorityPacketBytes
-        {
-            [FieldOffset(0)] internal uint U;
-            [FieldOffset(0)] internal int I;
-            [FieldOffset(0)] private byte b0;
-            [FieldOffset(1)] private byte b1;
-            [FieldOffset(2)] private byte b2;
-            [FieldOffset(3)] private byte b3;
-
-            internal void Write4(byte[] packet, int offset)
-            {
-                packet[offset] = b0;
-                packet[offset + 1] = b1;
-                packet[offset + 2] = b2;
-                packet[offset + 3] = b3;
             }
         }
 
         private byte[] BuildGenAuthorityPacket(int offset)
         {
-            int count = Math.Min(GenAuthorityChunkBytes, hostGenAuthorityBytes.Length - offset);
-            byte[] packet = new byte[GenAuthorityHeaderSize + count];
-            new GenAuthorityPacketBytes { U = Magic }.Write4(packet, 0);
-            packet[4] = MsgGenAuthority;
-            packet[5] = 0;
-            packet[6] = 0;
-            packet[7] = ProtocolRevision;
-            new GenAuthorityPacketBytes { I = hostGenAuthorityFloor }.Write4(packet, 8);
-            new GenAuthorityPacketBytes { U = hostGenAuthorityEpoch }.Write4(packet, 12);
-            new GenAuthorityPacketBytes { I = hostGenAuthorityBytes.Length }.Write4(packet, 16);
-            new GenAuthorityPacketBytes { I = offset }.Write4(packet, 20);
-            Array.Copy(hostGenAuthorityDigest, 0, packet, 24, 32);
-            Array.Copy(hostGenAuthorityBytes, offset, packet, GenAuthorityHeaderSize, count);
+            int count = Math.Min(GenerationAuthorityWire.ChunkBytes, hostGenAuthorityBytes.Length - offset);
+            byte[] packet = new byte[GenerationAuthorityWire.HeaderSize + count];
+            GenerationAuthorityWire.WriteHeader(packet, hostGenAuthorityFloor, hostGenAuthorityEpoch,
+                hostGenAuthorityBytes.Length, offset, hostGenAuthorityDigest);
+            Array.Copy(hostGenAuthorityBytes, offset, packet, GenerationAuthorityWire.HeaderSize, count);
             return packet;
-        }
-
-        private static bool IsCompleteGenAuthorityPacket(byte[] packet)
-        {
-            return IsCompleteGenAuthorityPacketRange(packet, 0, packet == null ? 0 : packet.Length);
-        }
-
-        private static bool IsCompleteGenAuthorityPacketRange(byte[] packet, int packetOffset, int packetLength)
-        {
-            if (packet == null || packetLength < GenAuthorityHeaderSize
-                || BitConverter.ToUInt32(packet, packetOffset + 0) != Magic || packet[packetOffset + 4] != MsgGenAuthority
-                || packet[packetOffset + 5] != 0 || packet[packetOffset + 6] != 0 || packet[packetOffset + 7] != ProtocolRevision) return false;
-            int floor = BitConverter.ToInt32(packet, packetOffset + 8);
-            uint epoch = BitConverter.ToUInt32(packet, packetOffset + 12);
-            int total = BitConverter.ToInt32(packet, packetOffset + 16);
-            int offset = BitConverter.ToInt32(packet, packetOffset + 20);
-            return floor > 0 && floor <= ushort.MaxValue && epoch != 0u
-                && total > 0 && total <= (1 << 20) && offset >= 0 && offset < total
-                && offset % GenAuthorityChunkBytes == 0
-                && packetLength == GenAuthorityHeaderSize + Math.Min(GenAuthorityChunkBytes, total - offset);
         }
 
         // 客户端收到一片：按 offset+位图重组，收齐并校验 digest 后装入覆盖表。
         private void HandleGenAuthorityChunk(byte[] packet)
         {
-            if (!IsClient || !IsCompleteGenAuthorityPacket(packet)) return;
-            int floor = BitConverter.ToInt32(packet, 8);
-            uint epoch = BitConverter.ToUInt32(packet, 12);
-            int total = BitConverter.ToInt32(packet, 16);
-            int offset = BitConverter.ToInt32(packet, 20);
+            GenerationAuthorityWire.Header header;
+            if (!IsClient || !GenerationAuthorityWire.TryReadHeaderRange(packet, 0, packet == null ? 0 : packet.Length, out header)) return;
+            int floor = header.Floor, total = header.Total, offset = header.Offset;
+            uint epoch = header.Epoch;
             if (epoch != sessionEpoch || currentFloorDescriptor == null
                 || floor != currentFloorDescriptor.generation) return;
             if (clientGenAuthFloor != floor || clientGenAuthBytes == null || clientGenAuthBytes.Length != total
                 || clientGenAuthEpoch != epoch)
             {
                 clientGenAuthBytes = new byte[total];
-                clientGenAuthDigest = new byte[32];
-                clientGenAuthChunks = new bool[(total + GenAuthorityChunkBytes - 1) / GenAuthorityChunkBytes];
+                clientGenAuthDigest = new byte[GenerationAuthorityWire.DigestSize];
+                clientGenAuthChunks = new bool[(total + GenerationAuthorityWire.ChunkBytes - 1) / GenerationAuthorityWire.ChunkBytes];
                 clientGenAuthReceived = 0;
                 clientGenAuthFloor = floor;
                 clientGenAuthEpoch = epoch;
                 clientGenAuthComplete = false;
                 clientGenAuthFirstChunkAt = Time.unscaledTime;
-                Array.Copy(packet, 24, clientGenAuthDigest, 0, 32);
+                Array.Copy(packet, GenerationAuthorityWire.DigestOffset, clientGenAuthDigest, 0, GenerationAuthorityWire.DigestSize);
                 LogBoth("GENAUTH-RECEIVE floor=" + floor + " bytes=" + total);
             }
-            for (int i = 0; i < 32; i++) if (clientGenAuthDigest[i] != packet[24 + i]) return;
-            int index = offset / GenAuthorityChunkBytes;
+            for (int i = 0; i < GenerationAuthorityWire.DigestSize; i++)
+                if (clientGenAuthDigest[i] != packet[GenerationAuthorityWire.DigestOffset + i]) return;
+            int index = offset / GenerationAuthorityWire.ChunkBytes;
+            int count = packet.Length - GenerationAuthorityWire.HeaderSize;
             if (!clientGenAuthChunks[index])
             {
-                Array.Copy(packet, GenAuthorityHeaderSize, clientGenAuthBytes, offset, packet.Length - GenAuthorityHeaderSize);
+                Array.Copy(packet, GenerationAuthorityWire.HeaderSize, clientGenAuthBytes, offset, count);
                 clientGenAuthChunks[index] = true;
                 clientGenAuthReceived++;
             }
             else
             {
-                for (int i = 0; i < packet.Length - GenAuthorityHeaderSize; i++)
-                    if (clientGenAuthBytes[offset + i] != packet[GenAuthorityHeaderSize + i]) return;
+                for (int i = 0; i < count; i++)
+                    if (clientGenAuthBytes[offset + i] != packet[GenerationAuthorityWire.HeaderSize + i]) return;
             }
             if (clientGenAuthComplete || clientGenAuthReceived != clientGenAuthChunks.Length) return;
             byte[] digest = ComputeGenAuthSha256(clientGenAuthBytes);

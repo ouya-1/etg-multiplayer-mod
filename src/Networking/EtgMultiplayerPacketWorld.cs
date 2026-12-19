@@ -132,8 +132,9 @@ namespace EtgMultiplayer
                 case MapTeleportWire.MsgMapTeleportVerdict:
                     valid = MapTeleportWire.IsVerdictSlice(packet, WireProtocol.Revision);
                     return true;
-                case Port.MsgGenAuthority:
-                    valid = Port.IsCompleteGenAuthorityPacketRange(data, offset, length);
+                case GenerationAuthorityWire.MsgGenAuthority:
+                    GenerationAuthorityWire.Header generation;
+                    valid = GenerationAuthorityWire.TryReadHeaderRange(data, offset, length, out generation);
                     return true;
                 case RoomLightingWire.Message:
                     valid = RoomLightingWire.ValidRange(data, offset, length, WireProtocol.Revision);

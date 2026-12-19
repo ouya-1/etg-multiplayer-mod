@@ -177,6 +177,9 @@ Assert-TrackCoreBodies $audit 'EtgMultiplayer.EnvironmentReplayQueueCore' @{
     ClearHostQueue='pendingHostEnvironmentCount=0;pendingHostEnvironmentCursor=0;'; ClearTerminalAudience='terminalAudience=0;'
     ClearFloorReplay='replayingTableFlip=false;playerTableFlipSource=null;replayingEnvironment=false;replayingChestFuse=false;'
 }
+Assert-TrackCoreBodies $audit 'EtgMultiplayer.EtgMultiplayerEnvironmentState' @{
+    ClearTerminalAudience='System.Array.Clear(terminalPeers,0,terminalPeers.Length);replayQueue.ClearTerminalAudience();'
+}
 $interval = Get-TestMember -Index $audit -TypeName 'EtgMultiplayer.EnvironmentTableReplayCore' -Kind Field -Name 'TablePushReportInterval'
 if ($interval.Source -cne 'private const float TablePushReportInterval = 0.1f;') { throw 'Changed table push interval' }
 Assert-TrackCoreBodies $audit 'EtgMultiplayer.EnvironmentTableReplayCore' @{
@@ -204,6 +207,27 @@ $hooks = foreach ($path in $paths) {
     $after += Count-Fields $plugin
     $leaf=[IO.Path]::GetFileName($path)
     if ($leaf -ceq 'EtgMultiplayerEnvironment.cs') {
+        # Reverse only the three unrelated terminal-receipt caller edits; no integration history is required.
+        $s = ConvertFrom-TrackCallerMoves $s @'
+         {
+-            RefreshTerminalPeers();
+-            int peerCount = 0;
+-            for (int i = 1; i < environmentState.terminalPeers.Length; i++)
+-                if (environmentState.terminalPeers[i] != null) peerCount++;
++            int peerCount = RefreshTerminalPeers();
+             if (environmentState.scannedAudience != environmentState.terminalAudience || environmentState.scannedPeerCount != peerCount)
+@@
+                 bool terminal = IsReceiptTerminal(state);
+-                if (terminal && AllTerminalPeersApplied(state)) continue;
++                if (terminal && environmentState.AllTerminalPeersApplied(state)) continue;
+                 environmentState.environmentStates.Retain(state);
+@@
+             }
+-            Array.Clear(environmentState.terminalPeers, 0, environmentState.terminalPeers.Length);
+-            environmentState.replayQueue.ClearTerminalAudience();
++            environmentState.ClearTerminalAudience();
+             environmentState.environmentStates.Clear();
+'@
         # Exactly three unrelated caller moves: the tutorial owner, hanging field, and extra trap reset.
         # Both sides are fixed historical blobs, never HEAD; require each entire live hunk exactly once.
         $pinned = git --no-optional-locks -C $root diff --no-ext-diff --no-textconv --no-color -U1 "236ddfded70d3a7d16c8f041347d8d9d39b925ad:$path" "53747c4af228bde4b0094274b124a6658ddeb8fd:$path"

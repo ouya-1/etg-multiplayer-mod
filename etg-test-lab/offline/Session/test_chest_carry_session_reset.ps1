@@ -60,7 +60,7 @@ $environmentNames = @(
     'DrainEnvironmentReplays', 'ChestOpenPrefix', 'ChestOpenPostfix', 'OpenChestForClient',
     'TryReplayChestOpen', 'EnvironmentRequestAnswersWithoutWork', 'ReplyEnvironmentTerminalState',
     'ApplyEnvironmentRequest', 'MajorBreakPrefix', 'MajorBreakPostfix', 'ClampMajorBreakDirection',
-    'environmentState', 'EnvironmentLedger', 'EnvironmentDue', 'EnvironmentReceipts', 'EnvironmentAppliedReceipt',
+    'environmentState', 'EnvironmentLedger', 'EnvironmentDue', 'EnvironmentAppliedReceipt',
     'ClientEnvironmentRequest', 'PendingEnvironmentRequest', 'HostEnvironmentQueue', 'FrozenEnvironmentId',
     'ChestKeyEscrow', 'EnvironmentSendBurst', 'PendingEnvironmentSendsCapacity', 'EnvironmentSnapshotReplayMaxBackoffSeconds',
     'EnvironmentSourceState', 'EnvironmentSourceHostRequest', 'EnvironmentReplaysPerFrame', 'ResetEnvironmentScanBudget',
@@ -76,6 +76,13 @@ $environmentNames = @(
 # Preserve both the nested EnvironmentState type and the environmentState owner field.
 $members = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
 foreach ($name in $environmentNames) { $members[$name] = (Read-Member $environmentType $name).ToString() }
+# The full EnvironmentState source below owns its private receipt storage. Give it the
+# production peer type/fields it consumes, alongside the fields exercised by chest carry.
+$peer = Read-Type 'EtgMultiplayerModNetworkHeartbeat.cs' 'Peer'
+$peerFields = foreach ($name in 'assignedSlot','loadedFloor','handle','environmentLedger','originBinding',
+    'admissionAttempt','recoveryRequired','hostResumeRequired') { (Read-Member $peer $name).ToString() }
+$members['Peer'] = $peer.ToString().Substring(0,$peer.OpenBraceToken.Span.End - $peer.SpanStart) +
+    ($peerFields -join [Environment]::NewLine) + '}'
 # Project only the plugin compatibility members whose production implementations moved to TrapAndFuseRules.
 $trapRules = Read-Type 'EtgMultiplayerTrapAndFuseRules.cs' 'TrapAndFuseRules'
 foreach ($rule in $trapRules.Members) {
@@ -100,7 +107,7 @@ foreach ($name in @(
 $project = [ordered]@{
     SessionAuthorityAccess = 'sessionAuthority','mySlot','sessionEpoch','wireSessionId','wireAdmission','runIdentityHello','runId'
     ModNetworkHeartbeat = 'connectionState','link'
-    Mod = 'NextSessionEpoch','peerFloorMismatchSince','sessionFloorFollow','hostSeed'
+    Mod = 'NextSessionEpoch','peerFloorMismatchSince','sessionFloorFollow','hostSeed','MaxPeers'
     ChallengeRoomTransport = 'sendFlow','stateCoalescer'
     PersonalGunSelect = 'personalGunSelectSources'
     GhostEquipment = 'hostCommittedRecoveryJournals'
@@ -183,6 +190,7 @@ if ($NegativeControl -ne 'none') {
 }
 $fixture = Replace-Once ([IO.File]::ReadAllText((Join-Path $PSScriptRoot '../World/ChestSourceRetirementTests.cs'))) `
     'public class GameManager' 'public partial class GameManager'
+$fixture = Replace-Once $fixture 'private const int MaxPeers = 3, EnvironmentPacketSize' 'private const int EnvironmentPacketSize'
 # The shared session harness predates ConnectionStateCore. Use its production enum and link accessor.
 $session = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ChestCarrySessionResetTests.cs'))
 $session = Replace-Once $session 'private enum LinkState { Idle, Listening }' ''
