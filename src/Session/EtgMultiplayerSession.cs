@@ -304,7 +304,7 @@ namespace EtgMultiplayer
                 complete = false;
             else
             {
-                data = owned ? wireData : CopyPacket(wireData, offset, count);
+                data = owned ? wireData : PacketInput.CopyOwned(wireData, offset, count);
                 complete = IsCompletePacket(data);
             }
             if (!complete || !from.IsValid)

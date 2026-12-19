@@ -62,7 +62,7 @@ function Exact-R12Member([string]$file,[string]$type,[string]$name,[switch]$Synt
     if ($Syntax) { return $members[0] }
     $members[0].ToString() + [Environment]::NewLine
 }
-$inputs='Blanks','Protocol','ReliableStream','EffectProfiles','ProjectileWire','TeamEntryWire',
+$inputs='Blanks','Protocol','PacketInput','PacketSlice','ReliableStream','EffectProfiles','ProjectileWire','TeamEntryWire',
     'CompatCatalogHello','CompatWireMap','CompatPickups','CompatDiscovery' | ForEach-Object {Source $_}
 $inputs += Source PoseBufferSlot
 $inputs += Source EffectAttributionState

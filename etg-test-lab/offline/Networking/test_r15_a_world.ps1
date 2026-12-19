@@ -65,7 +65,7 @@ $targetStart = $targets.IndexOf('private readonly List<AIActor> playerProjectile
 $targetEnd = $targets.LastIndexOf('    }', [StringComparison]::Ordinal)
 if ($targetStart -lt 0 -or $targetEnd -le $targetStart) { throw 'Player projectile target projection bounds' }
 $inputs = foreach ($name in 'Protocol','ReliableStream','Transport','TransportPolicy','StateCoalesce',
-        'PacketSlice','ProjectileWire','GhostShotWire',
+        'PacketInput','PacketSlice','ProjectileWire','GhostShotWire',
         'EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','BossRoomViewLeaseCore') {
     $path = Resolve-N3Source "$repo/src" "EtgMultiplayer$name.cs"
     Plain $path
@@ -368,7 +368,6 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
         valid=GhostShotWire.ValidateShapeSlice(new PacketSlice(data,start,n),ProtocolRevision);return true;
     }
     static bool ValidateEnemyHitBatchAckRange(byte[] p,int s,int n){throw new NotSupportedException();}
-    static byte[] CopyPacket(byte[] p,int s,int n){var c=new byte[n];Buffer.BlockCopy(p,s,c,0,n);return c;}
     static bool IsCompletePacket(byte[] p){throw new NotSupportedException();}
     void DispatchStateCoalescedBatch(byte[] data,PeerHandle h,bool c,int n){throw new NotSupportedException();}
     void ApplyEnvelopedRemotePose(byte[] data,PeerHandle h,WireEnvelope e){throw new NotSupportedException();}
@@ -438,7 +437,7 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
     SendResult Capture(PeerHandle h,TransportSendPolicy policy,byte[] p,int offset,int count){
         datagrams++;
         if(p[offset+WireProtocol.EnvelopeSize+4]==0xE3)records+=BitConverter.ToUInt16(p,offset+WireProtocol.EnvelopeSize+6);
-        if(!counting)sent.Add(CopyPacket(p,offset,count));
+        if(!counting)sent.Add(PacketInput.CopyOwned(p,offset,count));
         if(onCapture!=null){Action callback=onCapture;onCapture=null;callback();}
         return SendResult.Sent;
     }
@@ -460,7 +459,7 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
         WireEnvelope env;string err;
         Check(EnvelopeCodec.TryRead(packet,packet.Length,out env,out err) && env.Scope==WireProtocol.ScopeFloor
             && env.Floor==3 && env.WireSessionId==session && env.SessionEpoch==5,"envelope");
-        byte[] p=CopyPacket(packet,env.InnerOffset,env.InnerLength);
+        byte[] p=PacketInput.CopyOwned(packet,env.InnerOffset,env.InnerLength);
         Check(GhostShotWire.ValidateShape(p,ProtocolRevision),"wire shape");
         return p;
     }

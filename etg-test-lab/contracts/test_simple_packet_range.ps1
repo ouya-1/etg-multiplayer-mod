@@ -275,7 +275,6 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
     $entries = Get-PacketEntryMembers $Index
     $entryCode = @($entries.Whole.Source,$entries.Slice.Source,$entries.Range.Source,$entries.Shape.Source)
     $entryCode += (Get-TestMember -Index $Index -TypeName $plugin -Kind Method -Name IsCompletePacketCore).Source
-    $entryCode += 'private static byte[] CopyPacket(byte[] d, int o, int n) { throw new InvalidOperationException("CopyPacket touched"); }'
     $entryCode += 'private static class CompletePacketScratch { public static byte[] Copy(byte[] d, int o, int n) { throw new InvalidOperationException("Scratch touched"); } }'
     $hostMembers.AddRange([string[]]$entryCode)
     foreach ($name in 'PacketEntry','PacketWorld') { $hostMembers.Add((Get-TestMember -Index $Index -Id "T:$plugin.$name").Source) }
@@ -287,7 +286,10 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
 
     $dispatcher = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketValidationDispatcher'
     $dispatchMethods = @('IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore')
-    $dispatchMethods += @($StagePredicates | Where-Object { $_ })
+    $playerRules = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PlayerPacketRules'
+    $playerPredicates = @($StagePredicates | Where-Object { $_ -and $_ -cin $playerRules.Node.Members.Identifier.ValueText })
+    $dispatchMethods += @($StagePredicates | Where-Object { $_ -and $_ -cnotin $playerPredicates })
+    if ($playerPredicates) { $scopes.Add((Join-B08Scope '' @(New-B08Type $playerRules $playerPredicates))) }
     $dispatcherBody = @(New-B08Type $dispatcher $dispatchMethods)
     $map = @(Get-PacketDomainMap)
     $expected = @($map.TypeName | Sort-Object -Unique | ForEach-Object { ($_.Split('+')[-1] -replace '^PacketCombat$','CombatPacketRules') + '.TryValidate' })
@@ -336,7 +338,10 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
     }
     foreach ($predicate in $StagePredicates) { if (!$stageSeen[$predicate]) { throw "Projected domain bypasses $predicate" } }
     $port = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketInput'
-    $packetInput = @(New-B08Type $port @('Slice'))
+    $packetInput = @('internal static class PacketInput {'
+        Get-B08Nodes $port @('Slice')
+        'internal static byte[] CopyOwned(byte[] data, int offset, int length) { throw new InvalidOperationException("Owned copy touched"); }'
+        '}')
     $scopes.Add((Join-B08Scope '' $packetInput))
     $confined = [ordered]@{
         ProjectileDescriptorCatalog=@('MsgTemplateCatalogRequest','RequestSize')

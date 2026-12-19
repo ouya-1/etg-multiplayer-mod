@@ -1,7 +1,4 @@
 using System;
-// Before PacketInput moves to this namespace, Exact is reached through the host port.
-// The compilation-unit alias lets the namespace's PacketInput take over when present.
-using PacketInput = EtgMultiplayer.EtgMultiplayerPlugin.SessionPacketAccess;
 
 namespace EtgMultiplayer
 {

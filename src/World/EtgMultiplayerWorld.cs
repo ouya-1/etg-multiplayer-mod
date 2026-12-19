@@ -878,7 +878,7 @@ namespace EtgMultiplayer
                 return StateFrameCoalesceWire.TryUnpackSlices(data, innerOffset, innerLength, slices, out batchCount);
             bool valid;
             if (TryValidatePacketRange(data, innerOffset, innerLength, out valid)) return valid;
-            ownedInner = CopyPacket(data, innerOffset, innerLength);
+            ownedInner = PacketInput.CopyOwned(data, innerOffset, innerLength);
             return IsCompletePacket(ownedInner);
         }
         // Two main-thread slots: synchronous pose dispatch and wire fan-out can overlap.
@@ -1213,7 +1213,7 @@ namespace EtgMultiplayer
                     finally { slot.Return(inner); }
                     return;
                 }
-                else inner = CopyPacket(packet, innerOffset, innerLength);
+                else inner = PacketInput.CopyOwned(packet, innerOffset, innerLength);
             }
             if (IsClient) DispatchClientWorldPacket(inner, source);
             else HandleClientWorldPacket(inner, source);

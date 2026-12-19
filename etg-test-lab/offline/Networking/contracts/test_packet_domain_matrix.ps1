@@ -108,13 +108,10 @@ namespace EtgMultiplayer {
 function Test-InputAdapters($Index, $section) {
     # Use the production adapter, scratch, copy, slice and budget, with no game references.
     $type = 'EtgMultiplayer.EtgMultiplayerPlugin'
-    $members = New-TestProjection -Index $Index -MemberIds @(
-        "T:$type.PacketEntry",
-        "M:$type.CopyPacket(System.Byte[],System.Int32,System.Int32)"
-    )
+    $entry = Get-TestMember -Index $Index -Id "T:$type.PacketEntry"
+    $playerRules = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PlayerPacketRules'
     $slice = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketSlice'
     $packetInput = Get-PacketInputProjection $Index
-    $dispatchCopy = Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.PacketValidationDispatcher' -Kind Method -Name CopyPacket
     $wire = New-TestProjection -Index $Index -MemberIds @(
         'F:EtgMultiplayer.WireProtocol.DatagramBudget', 'F:EtgMultiplayer.WireProtocol.EnvelopeSize',
         'F:EtgMultiplayer.WireProtocol.MaxInnerPayload', 'F:EtgMultiplayer.WireProtocol.Revision',
@@ -131,14 +128,14 @@ using System.Runtime.InteropServices;
 namespace EtgMultiplayer {
 $($packetInput.Usings)
 $($packetInput.Source)
+$($playerRules.Source)
 internal static class ParticipantIdentityFlow { $($identityRevision.Source) }
-internal static class PacketValidationDispatcher { $($dispatchCopy.Source) }
 $($slice.Source)
 $($health.Source)
 $($projectile.Source)
 public static class WireProtocol { $($wire.Code) }
-public partial class EtgMultiplayerPlugin {
-$($members.Code)
+public static class PacketAdapterChecks {
+$($entry.Source)
     $($revision.Source)
     private static bool ActorsC2(byte[] data, int offset, int length, byte opcode, out bool valid) {
         switch (opcode) {
@@ -217,6 +214,23 @@ $($members.Code)
         byte[] large = PacketInput.Exact(b, 17, n + 1);
         Check(large.Length == n + 1 && large[0] == 201 && large[n] == b[n + 17], "large slice copy");
         Check(large != PacketInput.Exact(b, 17, n + 1), "no large scratch");
+        byte[] owned = PacketInput.CopyOwned(b, 17, 4);
+        b[17] = 42;
+        Check(owned != shifted && owned[0] == 201 && PacketInput.Exact(b, 17, 4)[0] == 42 && owned[0] == 201,
+            "owned bytes survive source and scratch reuse");
+        Check(PacketInput.CopyOwned(owned, 0, owned.Length) != owned, "even an exact owned copy is distinct");
+        Check(PlayerPacketRules.IsCompleteRunStatsPacket(548, 2, ProtocolRevision, 268, 4)
+            && !PlayerPacketRules.IsCompleteRunStatsPacket(548, 2, ProtocolRevision, 268, 1), "run stats limit");
+        Check(PlayerPacketRules.IsCompleteSpectrePhasePacket(24, ProtocolRevision, 24)
+            && !PlayerPacketRules.IsCompleteSpectrePhasePacket(25, ProtocolRevision, 24), "spectre exact size");
+        Check(!PlayerPacketRules.IsCompleteVitals0x34Packet(125, 104)
+            && PlayerPacketRules.IsCompleteVitals0x35Packet(125, 1, 104), "only snapshots allow a tail");
+        byte[] frame = new byte[31];
+        frame[10] = ProtocolRevision;
+        frame[11] = 1;
+        frame[22] = 128;
+        Check(PlayerPacketRules.IsCompleteSuperhotPacket(frame, 3, 24, false, 24)
+            && !PlayerPacketRules.IsCompleteSuperhotPacket(frame, 3, 24, true, 24), "signed count only on reports");
         TestHealth();
         Console.WriteLine(passed);
     }
@@ -235,8 +249,8 @@ $($members.Code)
         & $csc.FullName /nologo /noconfig /langversion:5 /target:exe "/out:$exe" $src
         if ($LASTEXITCODE) { throw "C# 5 adapter compilation exit $LASTEXITCODE" }
         $count = & $exe
-        if ($LASTEXITCODE -or $count -ne '70') { throw "Adapter exit $LASTEXITCODE checks=$count" }
-        Write-Host "PASS adapters 9 + C2 61 = $count; C2 warm=8192 allocated=0B (.NET Framework csc /langversion:5)"
+        if ($LASTEXITCODE -or $count -ne '76') { throw "Adapter exit $LASTEXITCODE checks=$count" }
+        Write-Host "PASS input, player rules and C2 without plugin or dispatcher: $count; C2 warm=8192 allocated=0B (.NET Framework csc /langversion:5)"
     } finally {
         $env:TEMP,$env:TMP = $previous
         foreach ($path in $src,$exe) { if (Test-Path -LiteralPath $path) { (Get-TestInputPlainItem $path).Delete() } }

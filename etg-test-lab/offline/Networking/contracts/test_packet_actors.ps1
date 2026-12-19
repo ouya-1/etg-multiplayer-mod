@@ -22,7 +22,7 @@ foreach ($c in $cases) {
         $want="if (entry==PacketEntry.Whole) { valid=$whole; return true; }"+$want
     }
     # Match the same private host operations through the actor port, keeping arguments and branch order.
-    $want = $want.Replace('ProtocolRevision','WireProtocol.Revision').Replace('PacketInput.','Port.')
+    $want = $want.Replace('ProtocolRevision','WireProtocol.Revision')
     $want = $want.Replace('IsCompleteBossState(','Port.BossState(').Replace('IsCompleteEnemySpawn(','Port.EnemySpawn(')
     $want = $want.Replace('ValidateEnemyShardBurst(','Port.ShardBurst(').Replace('ValidEnemyStatusPacketSlice(','Port.EnemyStatus(')
     $want = $want -creplace '\b(BossAssemblyPacketSize|PacketSize)\b','Port.$1'
@@ -79,7 +79,6 @@ $portType="$owner.ActorPacketAccess"
 # All private operations must still call their original implementation, with the original arguments.
 $bridge=Get-TestMember -Index $cur -Id "T:$portType"
 $expectedCalls=@{
-    Exact='global::EtgMultiplayer.PacketInput.Exact(data,offset,length)'; Slice='global::EtgMultiplayer.PacketInput.Slice(data,offset,length)'
     EnemySpawn='IsCompleteEnemySpawn(data,offset,length)'; BossState='IsCompleteBossState(length,count,revision)'
     ShardBurst='ValidateEnemyShardBurst(data,revision,offset,length)'; EnemyStatus='ValidEnemyStatusPacketSlice(slice)'
 }
@@ -104,7 +103,7 @@ if ($fields -ne 16 -or $expectedCalls.Count) {throw 'Incomplete actor port'}
 $portMembers=foreach($n in 'MsgEnemyRemove','MsgEnemySpawn','MsgEnemyRequest','MsgEnemyDeath','MsgBossState') {
     Member $cur "F:$portType.$n"
 }
-$portMembers+=foreach($sig in 'Exact(System.Byte[],System.Int32,System.Int32)','EnemySpawn(System.Byte[],System.Int32,System.Int32)','BossState(System.Int32,System.Int32,System.Byte)') {
+$portMembers+=foreach($sig in 'EnemySpawn(System.Byte[],System.Int32,System.Int32)','BossState(System.Int32,System.Int32,System.Byte)') {
     Member $cur "M:$portType.$sig"
 }
 $packetInput=Get-PacketInputProjection $cur
@@ -116,9 +115,6 @@ using System.Text;
 namespace EtgMultiplayer {
 $($packetInput.Usings)
 $($packetInput.Source)
-internal static class PacketValidationDispatcher {
-$(Member $cur 'M:EtgMultiplayer.PacketValidationDispatcher.CopyPacket(System.Byte[],System.Int32,System.Int32)')
-}
 }
 namespace EtgMultiplayer {
 $aliases

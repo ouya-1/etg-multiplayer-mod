@@ -57,6 +57,7 @@ $worldSource=$worldNs.WithMembers($members.Add($projectedWorld)).ToString()
 $code=@(
     'using System;'
     $ns.ToString()
+    (Unit EtgMultiplayerPlayerPacketRules.cs).ToString()
     $worldSource
     'namespace EtgMultiplayer {'
     (Member (Unit EtgMultiplayerPacketSlice.cs) PacketSlice).ToString()
@@ -82,7 +83,7 @@ $code=@(
     Source EtgMultiplayerVitals.cs EtgMultiplayerPlugin @('VitalsRecordSize','VitalsEquipBytes')
     Source EtgMultiplayerSuperhot.cs EtgMultiplayerPlugin @('MsgSuperhotReport','MsgSuperhotState')
     'internal static class PlayerPacketAccess {'
-    foreach($cn in 'MsgSuperhotReport','MsgSuperhotState'){(Member (Member $hostSrc PlayerPacketAccess) $cn).ToString()}
+    foreach($cn in 'MsgSuperhotReport','MsgSuperhotState','PacketSize'){(Member (Member $hostSrc PlayerPacketAccess) $cn).ToString()}
     '}'
     (Member $hostSrc PacketValidationValues).ToString()
     foreach($name in 'IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','IsCompleteProjectileRemoveRange'){
@@ -120,8 +121,8 @@ $code=@(
         Check(!TryReadPacketOpcode(pad,off,7,out op)&&!TryReadPacketOpcode(pad,-1,8,out op)&&!TryReadPacketOpcode(pad,off,100,out op),"bounds");
         a[0]^=1;Check(TryValidatePacketRange(a,0,24,out valid)&&!valid&&calls==0,"magic rejected before ownership");
         Put(pad,off+8,BitConverter.GetBytes((uint)1));pad[off+6]=1;pad[off+7]=ProtocolRevision;Put(pad,off+12,BitConverter.GetBytes(0.5f));
-        Check(PacketValidationDispatcher.IsCompleteSuperhotPacket(pad,off,24,MsgSuperhotReport),"finite");
-        Put(pad,off+12,BitConverter.GetBytes(float.NaN));Check(!PacketValidationDispatcher.IsCompleteSuperhotPacket(pad,off,24,MsgSuperhotReport),"nonfinite");
+        Check(PlayerPacketRules.IsCompleteSuperhotPacket(pad,off,24,true,PacketSize),"finite");
+        Put(pad,off+12,BitConverter.GetBytes(float.NaN));Check(!PlayerPacketRules.IsCompleteSuperhotPacket(pad,off,24,true,PacketSize),"nonfinite");
         pad[off+6]=1;pad[off+7]=0;Check(IsCompleteProjectileRemoveRange(pad,off,12),"flags clear");pad[off+7]=1;Check(!IsCompleteProjectileRemoveRange(pad,off,12),"flags set");
         // A real player packet, evaluated through its unchanged production case.
         a[0]^=1;a[4]=MsgSuperhotReport;a[6]=1;a[7]=ProtocolRevision;Put(a,8,BitConverter.GetBytes((uint)1));

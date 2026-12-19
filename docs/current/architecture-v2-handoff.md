@@ -1,6 +1,21 @@
-# Architecture V2 正式收口与交接（2026-12-20）
+# Architecture V2：协议校验独立化与交接（2026-12-20）
 
-**结论：Architecture V2 已达到具有实际维护价值的自然收口状态，停止机械 Wave 4 拆分。** 两位独立 Dot 终评（`v2_closeout_eval_a.md`、`v2_closeout_eval_b.md`）一致裁决 `CONDITIONAL_GO`，所附全部最终离线门禁均已在全新独立验证树 `C:\workbase\etg-wt-verify-v2-final`（`01686bb18f3f5a6da72f694a4ca10d77909b8a2d`）上实跑通过（**0 FAIL / 0 NEW_BLOCKED**）。仅离线验证，未启动游戏/Steam/Unity/Wwise，未部署，未用 WINDOW。
+## 当前：Phase B 进行中，非整体收口
+
+基线 `main@3a76ea6b8`，PR #3177。此前两份 `CONDITIONAL_GO` 仅作 Wave1–3+D10 的阶段评估，不替代原始 V2 单向依赖和业务局部化目标。仅离线，未实机、部署或用 WINDOW。
+
+- #3175 `cf009cb94`：`PacketInput` 统一按需借用与独占复制。Session 的非自有输入、World 的命中批次准备和普通内包交付按原条件取得独占副本。`PlayerPacketRules` 接管 RunStats、Spectre、Vitals 两种格式与 Superhot，长度参数由现有所有者提供，不复制协议常量。快照允许尾字节；报告有符号计数与状态节拍不同。
+- #3176 `46f2e78d7`：角色与经济包的 14+6 处取包改为直达 `PacketInput`，移除玩法端口中无消费者的 `Slice/Exact` 及历史 Session 别名。Cecil 对照前一笔，三个 `TryValidate` 只有这 20 处调用目标改变，Session 本来已直达。wire255、compat410 不变。
+- 集成树 `C:\workbase\etg-wt-verify-packet-3176`，日志 `C:\workbase\etg-v2-packet-core`。BuildOnly、Harmony（30 项既有例外）、Core 11/11、程序集包范围 123 项通过。C# 5 独立夹具无插件、无分派器运行两个生产单元；玩家 47 操作码 86,464 次历史对照无差异。额外两版实际 DLL 对照 26 操作码、87,048 组，归属与有效性无差异；经济随机组没有合法样本，另用六种合法构造与截短、超长对照两版 108 项通过。独立代理静审服务 503，未取得意见，不把本地静核算独审。
+- Roslyn 复算 954 个产品文件，0 错误。对 `3a76ea6b8`，指向插件及其嵌套类型的跨顶层调用位置 2,934→2,913，最大类型调用环 119→118；分析性排除插件后由 5 降至 2，剩余兼容注册与难度目录两对。静态调用图不涵盖全部反射、委托与虚派发，不作完成率。
+
+**下一步**：从实际 `origin/main` 接续。七个校验模块在内存排除插件后仍有 22 条直接插件类型解析错误；Cecil 还有 37 处直接调用插件或嵌套端口（不含常量引用）。先区分真实业务依赖和纯格式规则：分派器仍经 `EnvironmentRequests.PacketWorld` 到 `WorldPacketShapePolicy`，`PacketEntry` 仍嵌套；Boss、Room、EnemySpawn、ProjectileRemove 经玩法端口回到分派器。处理入口和规则时一并切换测试到真实持有者，保留包归属、0x39 推迟、ACK、错误/偏移、借用身份与热路负控。以无插件编译和真实行为判定完整协议层独立；不能因两个单元通过就宣称全层完成。再按真实收益处理世界消息、会话生命周期、大厅 UI 和复杂业务，不按 partial 开新波次。
+
+两次独立 `Affected` 分别传入 32、36 条实际修改路径，均扩大至全部 759 项，均为 **707 PASS / 0 FAIL / 52 BLOCKED**（exit 1），无超时、缺项或提前跳过；与 `01686bb18` 的 Full 逐 ID 状态相同，未另跑 Full。修改的 25 个测试中 23 通过，R13A、R18A 仅适配新入口，仍未准入。开发树首轮 R23A 与五个 Stage3 投影遗漏 `CopyOwned` 的编译失败保留在日志，修正后专项及集成通过。
+
+`C:\workbase\etg-v2-packet-core` 保留日志和验证输出；开发临时目录清理被环境保护拒绝，未绕过。两棵验证树保留原始 JSON、产物与对照输入；没有手动清理 `local/` 或其他会话工作树。
+
+以下为此前 Wave1–3+D10 检查点，门禁不外推到新提交。
 
 ## 1. 基线与集成范围
 

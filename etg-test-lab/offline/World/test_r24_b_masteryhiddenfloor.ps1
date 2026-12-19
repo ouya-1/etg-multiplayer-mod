@@ -326,7 +326,6 @@ namespace EtgMultiplayer {
         'private static bool TryReadWorldPayload(','private static bool TryPrepareWorldEnvelope(',
         'private void DispatchWorldEnvelope(','private bool AdmitWorldEnvelope(',
         'private void DeliverWorldInner(') { Member World $signature }
-    Member PacketValidation 'internal static byte[] CopyPacket('
     # B02 is namespace-level now; the two labels and validation call still go through the real bridge.
     $b02 = Get-PacketDomainValidator $index 'B02'
     if ($b02.Node.Parent.Identifier.ValueText -cne 'PacketPlayer' -or

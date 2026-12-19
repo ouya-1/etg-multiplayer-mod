@@ -103,7 +103,7 @@ $parts=@(
     (Slice $r 'private void QueuePlayerRageFaceEvent(' 'private static PlayerRageFaceWire.Frame Capture')
     (Slice $r 'private void HandlePlayerRageFaceUplink(' "`n    }")
 )
-$units=foreach($name in 'Protocol','PacketSlice','ProjectileWire','CompanionsWire','BabyDragunWire','Playout','SampleHistory','BabyDragun','EnemyReplicaAdmissionRuntimeCore') {
+$units=foreach($name in 'Protocol','PacketInput','PacketSlice','ProjectileWire','CompanionsWire','BabyDragunWire','Playout','SampleHistory','BabyDragun','EnemyReplicaAdmissionRuntimeCore') {
     $raw=Product $name
     if ($name -eq 'Protocol') { $raw=(Slice $raw 'namespace EtgMultiplayer' 'public sealed class RemotePoseGate')+'}' }
     $raw.Substring($raw.IndexOf('namespace EtgMultiplayer'))
@@ -317,7 +317,7 @@ $tests=@'
             var packet=h.last[2];
             Check(EnvelopeCodec.TryRead(packet,packet.Length,out e,out error) && e.OriginBindingId==88 &&
                 e.Floor==5 && e.InnerLength==p.Length,"relay retains origin");
-            var inner=CopyPacket(packet,e.InnerOffset,e.InnerLength);
+            var inner=PacketInput.CopyOwned(packet,e.InnerOffset,e.InnerLength);
             Check(PlayerRageFaceWire.Valid(inner,255) && c.ReceivePlayerRageFace(inner),"observer accepts");
             c.TickPlayerRageFace();
         }

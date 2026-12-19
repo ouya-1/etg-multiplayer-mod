@@ -19,12 +19,19 @@ namespace EtgMultiplayer
             return new PacketSlice(data, offset, length);
         }
 
+        internal static byte[] CopyOwned(byte[] data, int offset, int length)
+        {
+            byte[] owned = new byte[length];
+            System.Buffer.BlockCopy(data, offset, owned, 0, length);
+            return owned;
+        }
+
         // Prechecked range, synchronous validation only: scratch must not escape.
         // The pose batch (0x0A) keeps its own budget and unconditional slice copy.
         internal static byte[] Exact(byte[] data, int offset, int length)
         {
             if (offset == 0 && length == data.Length) return data;
-            if (length > WireProtocol.DatagramBudget) return PacketValidationDispatcher.CopyPacket(data, offset, length);
+            if (length > WireProtocol.DatagramBudget) return CopyOwned(data, offset, length);
             return BorrowCopy(data, offset, length);
         }
     }

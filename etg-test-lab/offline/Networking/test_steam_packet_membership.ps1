@@ -96,7 +96,6 @@ try {
         $names = @('SteamDirectory', 'SteamBridge', 'SteamLobby', 'SteamParticipantBindings', 'Transport',
             'LobbyRules', 'Mod', 'Identity', 'FoyerLobby', 'Protocol', 'ProjectileDescriptor')
         $projectCurrent = $label -eq 'candidate' -and !$HistoricalMembership
-        if ($label -eq 'candidate') { $names += 'PacketValidation' }
         if ($projectCurrent) { $names += 'FoyerBossRush','SteamRoomDirectoryVisibilityCore' }
         foreach ($name in $names) {
             $file = 'src/EtgMultiplayer' + $name + '.cs'
@@ -142,11 +141,6 @@ try {
                 $pieces.Add((Get-Node $directory 'MethodDeclarationSyntax' $name).ToString())
             }
             $pieces.Add('}')
-        }
-        if ($label -eq 'candidate') {
-            $packetDispatcher = Get-Node $trees.PacketValidation 'ClassDeclarationSyntax' 'PacketValidationDispatcher'
-            $pieces.Add('internal static class PacketValidationDispatcher { ' +
-                (Get-Node $packetDispatcher 'MethodDeclarationSyntax' 'CopyPacket' 3).ToString() + ' }')
         }
         $pieces.Add('public partial class EtgMultiplayerPlugin {')
         if ($projectCurrent) {
@@ -246,7 +240,6 @@ try {
             foreach ($name in 'MsgLeaveSession','PacketSize','MsgWorldEnvelope') {
                 $pieces.Add((Get-TestMember -Index $index -Id "F:$ownerType.$name").Source)
             }
-            $pieces.Add((Get-TestMember -Index $index -TypeName $ownerType -Kind Method -Name CopyPacket).Source)
             $pieces.Add('private static bool IsCompleteWorldEnvelopeRange(byte[] d,int i,int n){throw new Exception("unexpected world envelope");}')
             $pieces.Add((Get-B09PacketProjection $index @{ B01=$control + 'MsgLeaveSession' } -ControlSlice))
         }

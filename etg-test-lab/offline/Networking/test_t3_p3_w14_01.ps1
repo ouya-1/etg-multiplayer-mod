@@ -89,7 +89,7 @@ $code = @(
     'internal static class CombatPacketRules { internal static bool TryValidate(byte[] d,int o,int n,byte op,bool whole,bool shape,out bool v){ throw new Exception("Not a pose entry"); } }'
     'internal static class PacketValidationDispatcher {'
     Text-Members (Member (Read-Namespace 'Networking/EtgMultiplayerPacketValidation.cs') PacketValidationDispatcher) @(
-        'CopyPacket','IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore')
+        'IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore')
     '}'
     'internal static class WireProtocol {'
     Text-Members $wire @('DatagramBudget','EnvelopeSize','MaxInnerPayload','MsgPlayerPoseBatch','MsgEnemyHitBatch')

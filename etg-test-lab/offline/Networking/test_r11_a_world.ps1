@@ -19,7 +19,7 @@ function Get-T3Members([string]$Unit, [string]$Ids, [string]$Owner='EtgMultiplay
 }
 . (Join-Path $PSScriptRoot '../../support/t3/World/R11A.ps1')
 ${function:Get-T3Members} = $sharedMembers
-$inputs += 'GoopBaselineReceiptCore','WireSessionAdmissionIdentityCore','SessionAdmissionTransitionsCore',
+$inputs += 'PacketInput','GoopBaselineReceiptCore','WireSessionAdmissionIdentityCore','SessionAdmissionTransitionsCore',
     'CoopRecoveryInteractionCore','FloorReadyCore','FloorArrivalHandoffCore','MidRunJoinWarpIntentCore','LobbyRules' |
     ForEach-Object { Get-T3Path $_ }
 $r11Admission += @(
@@ -282,9 +282,6 @@ $cs += @'
     void ApplyEnvelopedRemotePose(byte[] p,PeerHandle h,WireEnvelope e){throw Other();}
     void DispatchStateCoalescedBatch(byte[] p,PeerHandle h,bool c,int n){throw Other();}
     void DispatchClientWorldPacket(byte[] p,PeerHandle h){throw Other();}
-    static byte[] CopyPacket(byte[] p,int offset,int n){
-        byte[] copy=new byte[n];Buffer.BlockCopy(p,offset,copy,0,n);return copy;
-    }
     class Ready {public bool ready=true; public string StageName; public bool AllowGameplayRequest(){return ready;}}
     Ready recoveryReadiness=new Ready();
     void Receive(byte[] data,PeerHandle from){

@@ -63,11 +63,6 @@ namespace EtgMultiplayer
             internal const int SettlementProtocolOffset = EtgMultiplayerPlugin.SettlementProtocolOffset;
             internal const int SettlementAckSize = EtgMultiplayerPlugin.SettlementAckSize;
 
-            internal static byte[] Exact(byte[] data, int offset, int length)
-            {
-                return EtgMultiplayer.PacketInput.Exact(data, offset, length);
-            }
-
             internal static bool Identity(byte[] packet)
             {
                 return IsCompleteIdentityPacket(packet);

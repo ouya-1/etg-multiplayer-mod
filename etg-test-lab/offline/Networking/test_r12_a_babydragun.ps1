@@ -32,7 +32,7 @@ if (!$c.Contains('harmony.Patch(AccessTools.Method(typeof(EtgMultiplayerPlugin),
     !$w.Contains('private void HandleClientWorldPacket(byte[] packet, PeerHandle source)')) {
     throw 'Missing production route or signature'
 }
-$wire = foreach ($name in 'Protocol','PacketSlice','ProjectileWire','CompanionsWire','BabyDragunWire','Playout','SampleHistory','BabyDragun') {
+$wire = foreach ($name in 'Protocol','PacketInput','PacketSlice','ProjectileWire','CompanionsWire','BabyDragunWire','Playout','SampleHistory','BabyDragun') {
     $raw = Product $name
     if ($name -eq 'Protocol') { $raw=(Slice $raw 'namespace EtgMultiplayer' 'public sealed class RemotePoseGate') + '}' }
     $raw.Substring($raw.IndexOf('namespace EtgMultiplayer'))
@@ -276,7 +276,6 @@ namespace EtgMultiplayer {
         void DispatchStateCoalescedBatch(byte[] p,PeerHandle src,bool client,int count){throw new Exception();}
         bool CanBorrowEnvelopeInner(byte type){return false;}
         byte[] BorrowEnvelopeInnerBuffer(int n){throw new Exception();}
-        static byte[] CopyPacket(byte[] p,int at,int n){byte[] r=new byte[n];Buffer.BlockCopy(p,at,r,0,n);return r;}
         void DispatchClientWorldPacket(byte[] p,PeerHandle src){HandleBabyDragun(p);}
         void HandleClientWorldPacket(byte[] p,PeerHandle src){
             Peer q;

@@ -725,6 +725,9 @@ namespace EtgMultiplayer
             internal const int PlayerStatePacketSize = EtgMultiplayerPlugin.PlayerStatePacketSize;
             internal const int WeaponFooterOffset = EtgMultiplayerPlugin.WeaponFooterOffset;
             internal const int CoopLifeRecordSize = EtgMultiplayerPlugin.CoopLifeRecordSize;
+            internal const int StatsMaxRecordsPerPacket = EtgMultiplayerPlugin.StatsMaxRecordsPerPacket;
+            internal const int StatsRecordSize = EtgMultiplayerPlugin.StatsRecordSize;
+            internal const int VitalsRecordSize = EtgMultiplayerPlugin.VitalsRecordSize;
             internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
 
             internal static bool PoseBatch(byte[] data)
@@ -821,11 +824,6 @@ namespace EtgMultiplayer
             internal const int MagnificenceStateSize = EtgMultiplayerPlugin.MagnificenceStateSize;
             internal const int MagnificencePickupSize = EtgMultiplayerPlugin.MagnificencePickupSize;
 
-            internal static PacketSlice Slice(byte[] data, int offset, int length)
-            {
-                return global::EtgMultiplayer.PacketInput.Slice(data, offset, length);
-            }
-
             internal static bool Finite(float value)
             {
                 return IsFinite(value);
@@ -851,16 +849,6 @@ namespace EtgMultiplayer
             internal const byte MsgLotJState = EtgMultiplayerPlugin.MsgLotJState;
             internal const int BossAssemblyPacketSize = EtgMultiplayerPlugin.BossAssemblyPacketSize;
             internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
-
-            internal static byte[] Exact(byte[] data, int offset, int length)
-            {
-                return global::EtgMultiplayer.PacketInput.Exact(data, offset, length);
-            }
-
-            internal static PacketSlice Slice(byte[] data, int offset, int length)
-            {
-                return global::EtgMultiplayer.PacketInput.Slice(data, offset, length);
-            }
 
             internal static bool EnemySpawn(byte[] data, int offset, int length)
             {
@@ -962,11 +950,7 @@ namespace EtgMultiplayer
             internal const byte ProtocolRevision = EtgMultiplayerPlugin.ProtocolRevision;
             internal const int BossRecordSize = EtgMultiplayerPlugin.BossRecordSize;
             internal const int RoomRecordSize = EtgMultiplayerPlugin.RoomRecordSize;
-            internal const int StatsMaxRecordsPerPacket = EtgMultiplayerPlugin.StatsMaxRecordsPerPacket;
-            internal const int StatsRecordSize = EtgMultiplayerPlugin.StatsRecordSize;
             internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
-            internal const int VitalsRecordSize = EtgMultiplayerPlugin.VitalsRecordSize;
-            internal const byte MsgSuperhotReport = EtgMultiplayerPlugin.MsgSuperhotReport;
 
             internal static bool IsFinite(float value)
             {
@@ -982,11 +966,6 @@ namespace EtgMultiplayer
         private static bool IsCompletePacketCore(byte[] data, int offset, int length, PacketEntry entry)
         {
             return global::EtgMultiplayer.PacketValidationDispatcher.IsCompletePacketCore(data, offset, length, entry);
-        }
-
-        private static byte[] CopyPacket(byte[] data, int offset, int length)
-        {
-            return global::EtgMultiplayer.PacketValidationDispatcher.CopyPacket(data, offset, length);
         }
 
         private static bool TryReadPacketOpcode(byte[] data, int offset, int length, out byte opcode)

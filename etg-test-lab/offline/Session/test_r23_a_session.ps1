@@ -308,7 +308,6 @@ namespace EtgMultiplayer {
         'private static bool TryReadWorldPayload(','private static bool TryPrepareWorldEnvelope(',
         'private void DispatchWorldEnvelope(','private bool AdmitWorldEnvelope(',
         'private void DeliverWorldInner(') { Member World $signature }
-    R23Node ActiveEffectFeedback EtgMultiplayerPlugin CopyPacket
     $playerPort = R23Node ActiveEffectFeedback EtgMultiplayerPlugin PlayerPacketAccess -Syntax
     'private static class Port {'
     foreach ($name in 'MsgPlayerState','PlayerStatePacketSize','WeaponFooterOffset','MsgBossFlagProgress',
@@ -665,9 +664,6 @@ namespace EtgMultiplayer {
     'internal static byte[] FixtureHello(EtgMultiplayerPlugin.ParticipantIdentityPort port){uint content=LocalContentFingerprint(port);'
     Part Identity 'byte[] packet = new byte[ContentManifest.HelloSize +' 'port.SendTo(packet, port.manualPeer);'
     'return packet;} } }'
-    'namespace EtgMultiplayer { internal static class PacketValidationDispatcher {'
-    R23Node PacketValidation PacketValidationDispatcher CopyPacket
-    '} }'
     # This fixture has always passed transport rejection/completion through its sink.
     # Project the real send flow and host port without adding unrelated native endpoints.
     'namespace EtgMultiplayer { internal static class SendCoalesceFlow { internal interface IPort {'
