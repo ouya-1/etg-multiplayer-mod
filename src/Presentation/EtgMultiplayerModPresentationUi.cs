@@ -1294,9 +1294,7 @@ namespace EtgMultiplayer
                 if (GUILayout.Button(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Clear Session", "清空会话"),
                     UiTheme.PanelDangerButton ?? GUI.skin.button))
                 {
-                    host.ClearPeerState();
-                    host.ClearEnemies();
-                    host.sessionAuthority.ReleaseSlot();
+                    host.ClearSessionFromMenu();
                     host.LogBoth("Peer table cleared.");
                 }
                 if (GUILayout.Button(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Loopback Test", "自测回环")) && !host.listenFailed)

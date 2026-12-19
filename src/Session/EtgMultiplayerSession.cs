@@ -1538,6 +1538,13 @@ namespace EtgMultiplayer
             if (ghost != null) UnityEngine.Object.Destroy(ghost);
         }
 
+        private void ClearSessionFromMenu()
+        {
+            ClearPeerState();
+            ClearEnemies();
+            sessionAuthority.ReleaseSlot();
+        }
+
         private void ClearPeerState()
         {
             retiredAssignmentWires.Clear();

@@ -1330,6 +1330,14 @@
       "review": "Checks animation playback recovery after freezing, rewinding and waking replica roots."
     },
     {
+      "path": "offline/Session/test_session_authority_acceptance.ps1",
+      "capabilities": [
+        "offline",
+        "source"
+      ],
+      "review": "Checks the real authority guard against in-memory access, write, escape and reflection mutants without executing them."
+    },
+    {
       "path": "offline/Session/test_session_authority_connection.ps1",
       "capabilities": [
         "offline",
