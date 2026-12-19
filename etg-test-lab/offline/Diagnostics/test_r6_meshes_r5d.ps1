@@ -40,7 +40,25 @@ $unity = $unity.Replace('public void MarkDynamic()', @'
     public void GetColors(List<Color32> c) { c.Clear(); foreach(Color32 p in colors32) c.Add(p); }
     public void MarkDynamic()
 '@)
+$shadow = ReadSource (Join-Path $src 'Presentation/EtgMultiplayerShadowPlayer.cs')
+$weapons = ReadSource (Join-Path $src 'Gameplay/ItemsAndOther/Weapons/EtgMultiplayerWeapons.cs')
+$world = ReadSource (Join-Path $src 'World/EtgMultiplayerWorld.cs')
+$recovery = Join-Path $src 'World/EtgMultiplayerEnemyReplicaRecoveryCore.cs'
+CheckPath $recovery
+function ExactDeclaration([string]$source,[string]$pattern) {
+    $matches = [regex]::Matches($source,$pattern)
+    if ($matches.Count -ne 1) { throw "Expected one production declaration: $pattern" }
+    $matches[0].Value
+}
 $paths = @(
+    ExactDeclaration $weapons '(?m)^        internal const ushort NoRemoteGun = [^;]+;'
+    ExactDeclaration $world '(?m)^        private readonly EnemyReplicaRecoveryCore enemyReplicaRecovery = [^;]+;'
+    ExactDeclaration $shadow '(?m)^        private static readonly List<BeamController> shadowDeadBeamsScratch\s*=\s*[^;]+;'
+    ExactDeclaration $shadow '(?m)^        private readonly Dictionary<ulong, HashSet<uint>> primaryBeamMeshes\s*=\s*[^;]+;'
+    ExactDeclaration $shadow '(?ms)^        private struct HiddenShadowPrimaryBeam\s*\{.*?^        \}'
+    ExactDeclaration $shadow '(?m)^        private static readonly Dictionary<BeamController, HiddenShadowPrimaryBeam> hiddenShadowPrimaryBeams\s*=\s*[^;]+;'
+    ExactDeclaration $shadow '(?ms)^        private void ReleasePrimaryBeamMesh\(ref ulong group, uint meshId\)\s*\{.*?^        \}'
+    ExactDeclaration $shadow '(?ms)^        private static void RestoreShadowPrimaryBeam\(BeamController beam\)\s*\{.*?^        \}'
     Slice $m 'private const byte MsgPlayerMesh' 'private static void EnsureMeshShaderProps'
     Slice $m 'private byte[] RentPacketBuffer' 'private void InstallPlayerMeshHooks'
     Slice $m 'private static tk2dBaseSprite ResolveBeamMainSprite' 'public static void LocalBeamStarted'
@@ -49,11 +67,11 @@ $paths = @(
     Slice $m 'private void CaptureLocalPlayerMeshInternal' 'private int ResolveLocalBeamGunId('
     Slice $m 'private static readonly FieldInfo StraightReflection' 'private static bool SpriteDefMatchesFrameUv'
     Slice $m 'private void OnGenericBeamDirty' 'private void ApplyPlayerMeshVisual'
-    Slice $m 'private void RelayPlayerMeshPacket' "`n    }`n}"
+    Slice $m 'private void RelayPlayerMeshPacket' 'internal struct RemoteSecondarySample'
     Slice $shots 'private static ulong PlayerShotKey' 'private static tk2dBaseSprite PlayerShotSprite'
     Slice $f 'private sealed class NetworkProjectile' 'private bool GhostWantsShip()'
     Slice $f 'private static byte[] MakeRawGenericBeamPacket' 'private static int totalChecks'
-    Slice $r2 'private static void Require(' 'private void SendWorldPacket('
+    (Slice $r2 'private static void Require(' 'private void SendWorldPacket(').Replace('private enum PeerHandle', 'internal enum PeerHandle')
     Slice $r2 'private struct TransportSendPolicy' 'private int batches;'
 ) -join [Environment]::NewLine
 # Reuse the R4 Unity boundary and relay probes as C# text, never invoke the other script.
@@ -251,7 +269,7 @@ try {
     CheckPath $out
     $env:TEMP = $env:TMP = $out
     [IO.File]::WriteAllText($source, $unity + $body.Replace('/*PATHS*/',$paths))
-    & $csc /nologo /noconfig /langversion:5 /optimize+ /nowarn:0649,0169,0414 /define:R2_STRESS /r:System.dll /r:System.Core.dll "/out:$exe" $source $packet $relay
+    & $csc /nologo /noconfig /langversion:5 /optimize+ /nowarn:0649,0169,0414 /define:R2_STRESS /r:System.dll /r:System.Core.dll "/out:$exe" $source $packet $relay $recovery
     if ($LASTEXITCODE -ne 0) { throw 'R6 compilation failed' }
     CheckPath $exe
     & $exe

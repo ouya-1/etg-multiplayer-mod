@@ -6012,6 +6012,16 @@
         "compiler"
       ],
       "review": "Checks WF-3 orbital follower upgrade ownership across 14 scenarios, 775 checks, 7 golden pages, and 2x10000 zero-allocation warm ticks (managed fixture)."
+    },
+    {
+      "path": "offline/Diagnostics/test_r6_meshes_r5d.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks mesh leasing, 17 FPS tick pacing, 255+2 interleaving, and 8192-iteration zero-allocation borrow and straight-generic send paths in private scratch."
     }
   ]
 }
