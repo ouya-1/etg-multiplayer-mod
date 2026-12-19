@@ -10,7 +10,7 @@ $ErrorActionPreference='Stop'
 $lab=$PSScriptRoot; $repo=Split-Path -Parent $lab
 # GameRoot is accepted for dispatcher compatibility; offline suites never use an installation.
 $domains=@('Networking','Session','World','Gameplay','Presentation','Diagnostics')
-$deps=@{Networking=@('Networking','Session','World');Session=@('Session','Networking','World');World=@('World','Gameplay','Session','Networking');Gameplay=@('Gameplay','Presentation','Networking','World');Presentation=@('Presentation','Gameplay');Diagnostics=@('Diagnostics')}
+$deps=@{Networking=@('Networking','Session','World');Session=@('Session','Networking','World');World=@('World','Gameplay','Session','Networking');Gameplay=@('Gameplay','Presentation','Networking','World');Presentation=@('Presentation','Gameplay','World');Diagnostics=@('Diagnostics')}
 $core=@('stage1_6_harmony_patch_inventory','stage6_16_build_source_discovery','opcode_reachability','protocol_revision_sync','packet_allocation','coin_packet_alloc','aliveset_contracts','version_badge','input_index_self','simple_packet_range','gc_pacer_disabled')|%{"contracts/test_$_.ps1"}
 function Assert-PlainPath([string]$p){
     if ($p.StartsWith('\\')) { throw "Network paths are not offline inputs: $p" }
