@@ -5945,6 +5945,16 @@
         "compiler"
       ],
       "review": "Checks SettlementScoreboard wire encoding, ACK/Ready exact parity against pinned local baseline, bounds, and 8192-iteration zero-allocation writer path in memory."
+    },
+    {
+      "path": "offline/Presentation/test_r15_b_blackholepresentat.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks black-hole presentation and canonical cheese visual projections, identity admission, detach and seven 8192-iteration zero-allocation warm paths."
     }
   ]
 }

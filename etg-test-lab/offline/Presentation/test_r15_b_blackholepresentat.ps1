@@ -41,7 +41,7 @@ function Member($name,$signature) {
     $m[0].Value
 }
 $a = ReadFile (Join-Path $PSScriptRoot '../../offline/Networking/test_r13_a_blackholepresentat.ps1')
-$b = ReadFile (Join-Path $PSScriptRoot 'test_r13_b_playercheese.ps1')
+$b = ReadFile (Join-Path $PSScriptRoot '../../offline/Presentation/test_r13_b_playercheese.ps1')
 $peer = Slice (Source Transport) 'public struct PeerHandle : IEquatable<PeerHandle>' '// 计划 §5.4'
 $world = Source World
 $holes = @(
@@ -50,10 +50,10 @@ $holes = @(
     $peer
     Get-B09Wire403
     'public partial class EtgMultiplayerPlugin {'
-    Member PlayerShotLease 'private Peer PlayerShotPeer('
+    Member BigShotgun 'private Peer PlayerShotPeer('
     Member Blanks 'private Peer FindPeerBySlot('
     Member PlayerShots 'private static ulong PlayerShotKey('
-    Member PacketValidation 'private static byte[] CopyPacket('
+    Member PacketValidation 'internal static byte[] CopyPacket('
     Member World 'private bool IsWorldSessionEnvelopeReady('
     Member World 'private ushort CurrentWorldFloor('
     Member World 'private bool TryWrapWorldPacketInto('
@@ -70,7 +70,14 @@ $holes = @(
     'static class DoorLockWire {' + ([regex]::Match((Source DoorLockWire), 'public const byte MsgDoorLockRequest\s*=\s*0xA0;').Value) + '}'
     'static class SharedKeyWire {' + ([regex]::Match((Source SharedKeysCore), 'public const int Size\s*=\s*104;').Value) + '}'
     Slice (Source Combat) 'private readonly EtgMultiplayerEffectAttributionState effectAttributionState' 'private void ResetEffectAttributionScope('
-    Slice (Source Projectiles) 'private readonly EtgMultiplayerProjectilesState projectilesState' '// ---'
+    $projectileHosts = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source Projectiles)).GetRoot().Members.Members |
+        Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+    $projectileOwner = @($projectileHosts.Members | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+        $_.Declaration.Variables.Identifier.ValueText -ccontains 'projectilesState'
+    })
+    if ($projectileOwner.Count -ne 1) { throw 'Missing real per-owner projectiles state' }
+    $projectileOwner[0].ToString()
     'internal sealed class EtgMultiplayerProjectilesState {'
     Slice (Source ProjectilesState) 'internal readonly Dictionary<Projectile, uint> remoteProjectileIds' 'internal readonly Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile> pendingProjectiles'
     '}'
@@ -199,6 +206,23 @@ $stages = (Member Mod 'private void TickFrameReceive(') + (Member Mod 'private v
 $order = [regex]::Matches($stages,'\b(?:PumpReceive\(\)|TickGhosts\(dt\)|TickPlayerCheese\(\));').Value -join ' '
 if ($order -cne 'PumpReceive(); TickGhosts(dt); TickPlayerCheese();') { throw "Update changed: $order" }
 $id = Source IdentityAnnouncements
+$identityHost = Source SessionAuthorityAccess
+$ui = Source ModPresentationUi
+$uiNodes = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($ui).GetRoot().Members.Members |
+    Where-Object { $_.Identifier.ValueText -ceq 'NetworkPresentationUi' })
+if ($uiNodes.Count -ne 1) { throw 'Missing current NetworkPresentationUi owner' }
+function GhostBody([string]$name) {
+    $methods = @($uiNodes[0].Members | Where-Object {
+        $_.Identifier.ValueText -ceq $name -and $_.ParameterList.Parameters[0].Type.ToString() -ceq 'EtgMultiplayerPlugin.NetworkUiHost' })
+    if ($methods.Count -ne 1) { throw "Missing true NetworkPresentationUi.$name" }
+    # The existing fixture owns the projected state and rendering seams; execute
+    # the real foreign-owner body with only the typed receiver seam flattened.
+    $text = $methods[0].ToString().Replace('EtgMultiplayerPlugin.NetworkUiHost host, ', '').
+        Replace('EtgMultiplayerPlugin.NetworkUiHost host', '').Replace('EtgMultiplayerPlugin.NetworkUiHost.', '').Replace('host.','')
+    $text = $text -creplace '\b(ClearGhosts|PeerFloorMismatchSeconds|GhostWantsShip|MakeGhost|DriveGhostAnimation|PeerSlotForKey)\(host,?\s*', '$1('
+    if ($text -cmatch '\bhost\b') { throw "Unbound UI port in $name" }
+    $text
+}
 $cheese = @(
     $stubs
     'namespace EtgMultiplayer {'
@@ -206,23 +230,29 @@ $cheese = @(
     Get-B09Wire403
     Slice (Source Protocol) 'public static class WireProtocol' '// Immutable identity of one host'
     'internal sealed class EtgMultiplayerActiveEffectsState {' + (Slice (Source ActiveEffectsState) 'internal readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses' 'internal readonly List<int> cheeseEatSlotScratch') + '}'
+    Slice $id 'internal sealed class IdentityAnnouncementCursor' 'internal static bool EnsureNamespace'
+    Slice $id 'private static bool ContextCurrent' 'private static bool Newer'
+    (Slice $id 'private static bool Current' 'internal static void Retire') + '}'
     'public partial class EtgMultiplayerPlugin {'
-    Slice $id 'private sealed class IdentityAnnouncementCursor' 'private void ResetIdentityAnnouncements('
-    Slice $id 'private bool IdentityAnnouncementContextCurrent' 'private bool IdentityAnnouncementNewer'
-    Slice $id 'private bool IdentityAnnouncementCurrent' 'private void RetireRemoteIdentity'
-    (Slice $b 'const int MaxPeers=3;' 'static void Routes()').Replace('class Peer {','class Peer : Pose {')
+    Slice $identityHost 'private readonly IdentityAnnouncementAdmission.State' 'private void ResetIdentityAnnouncements'
+    Slice $identityHost 'private bool RemoteIdentityAdmitted' 'private void RetireRemoteIdentity'
+    Slice $identityHost 'internal struct IdentityAnnouncementAccess' 'internal const uint PacketMagic'
+    (Slice $identityHost 'internal IdentityAnnouncementAdmission.State State' 'internal uint RosterRevision') + '}'
+    (Slice $b 'internal const int MaxPeers=3;' 'static void Routes()').Replace('internal sealed class Peer {','internal sealed class Peer : Pose {')
     Slice (Source Mod) 'private const float EnemyOutageHoldSlack' '// #366: an enemy'
     Slice (Source Session) 'private const float PeerTimeout' 'private const float FloorLoadPeerTimeout'
     Member Mod 'internal static bool ReplicaHeldByOutage('
     Member Mod 'private bool RemotePoseFresh('
     Slice (Source Mod) 'private readonly Dictionary<int, float> peerFloorMismatchSince' 'private readonly Dictionary<int, GhostCostume>'
-    Slice (Source ModPresentationUi) 'private const float GhostFloorMismatchGraceSeconds' 'private sealed class GhostCostume'
-    Member ModPresentationUi 'private int PeerSlotForKey('
-    Member ModPresentationUi 'private bool GhostWantsShip('
+    Slice $ui 'internal const float GhostFloorMismatchGraceSeconds' 'internal float PeerFloorMismatchSeconds'
+    GhostBody PeerFloorMismatchSeconds
+    GhostBody TickGhosts
+    GhostBody PeerSlotForKey
+    GhostBody GhostWantsShip
     "void Frame(float dt) { $order }"
 @'
     const int FlagFlipX=1;
-    class Pose {
+    internal class Pose {
         public byte charIdentity,presOverrideAnimKind,remoteOverrideAnimKind;
         public int presClip,presFrame,presClipFlags,presGunId,clipIndex,clipFrame,clipFlags;
         public bool flipX,presFlip,presGunPlayed;
@@ -231,8 +261,8 @@ $cheese = @(
         public Vector2 presGunOffset,smoothVel;
         public History history=new History(),playoutHistory=new History(),poseGate=new History(),playoutClock=new History();
     }
-    struct PlayoutFrame { public byte overrideAnimKind; public int clip,flags,frame,gunId; public float sprX,gunAngle,gunOffsetX,gunOffsetY; }
-    class History {
+    internal struct PlayoutFrame { public byte overrideAnimKind; public int clip,flags,frame,gunId; public float sprX,gunAngle,gunOffsetX,gunOffsetY; }
+    internal class History {
         public bool Started,HasPoseSeq;
         public int Count;
         public History Watermark {get{return this;}}
@@ -379,7 +409,7 @@ $cheese = @(
 function Probe($name,$code,$files) {
     $units = foreach ($f in $files) { Unit $f }
     $fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
-    $dir = Join-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../offline/Networking'))) ('.r15b-'+[guid]::NewGuid().ToString('N'))
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ('etgm-r15b-'+[guid]::NewGuid().ToString('N'))
     $cs = Join-Path $dir "$name.cs"
     $exe = Join-Path $dir "$name.exe"
     $temp,$tmp = $env:TEMP,$env:TMP
