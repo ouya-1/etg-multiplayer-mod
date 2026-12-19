@@ -6003,6 +6003,15 @@
         "scratch"
       ],
       "review": "Checks R4 ContentManifest 64/80 B shape contracts, current 79 B trailer truncation rejection, and pinned local pre-#790 40 B positive baseline with --no-lazy-fetch (51 cases)."
+    },
+    {
+      "path": "offline/Diagnostics/test_wf3_orbital_owner_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks WF-3 orbital follower upgrade ownership across 14 scenarios, 775 checks, 7 golden pages, and 2x10000 zero-allocation warm ticks (managed fixture)."
     }
   ]
 }

@@ -103,7 +103,8 @@ public class OrbitalProbe {
     class Gun : PickupObject {}
     class PlayerOrbitalItem : PassiveItem {
         public PlayerOrbital OrbitalPrefab;
-        public GameObject UpgradeOrbitalPrefab;
+        public PlayerOrbitalFollower OrbitalFollowerPrefab;
+        public GameObject UpgradeOrbitalPrefab, UpgradeOrbitalFollowerPrefab;
         GameObject m_extantOrbital;
         bool m_synergyUpgradeActive;
         public bool HasUpgradeSynergy;
@@ -326,6 +327,10 @@ public class OrbitalProbe {
     }
     public static string Run() {
         PlayerOrbital a = new PlayerOrbital(), b = new PlayerOrbital(), c = new PlayerOrbital();
+        PlayerOrbitalItem upgrade = new PlayerOrbitalItem { UpgradeOrbitalPrefab = a.gameObject, UpgradeOrbitalFollowerPrefab = b.gameObject };
+        Check(CompanionItemPrefab(upgrade, CompanionKindOrbitalUpgrade) == a.gameObject, "upgrade orbital takes priority over follower");
+        upgrade.UpgradeOrbitalPrefab = null;
+        Check(CompanionItemPrefab(upgrade, CompanionKindOrbitalUpgrade) == b.gameObject, "upgrade uses the exact follower GameObject");
         PlayerOrbital x = new PlayerOrbital(), y = new PlayerOrbital(), z = new PlayerOrbital();
         PlayerOrbital absent = new PlayerOrbital(), mimic = new PlayerOrbital(), multi = new PlayerOrbital();
         PassiveItem live = new PassiveItem { PickupObjectId = 11 }, template = new PassiveItem();
