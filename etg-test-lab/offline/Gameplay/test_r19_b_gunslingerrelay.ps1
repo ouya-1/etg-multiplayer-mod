@@ -3,7 +3,9 @@
 # Native restart, transport, stats persistence and Unity objects are stand-ins.
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))) 'src'
-Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+foreach ($dll in 'Microsoft.CodeAnalysis.dll','Microsoft.CodeAnalysis.CSharp.dll') {
+    Add-Type -Path (Join-Path $PSHOME $dll)
+}
 
 . (Join-Path $PSScriptRoot '../../offline/Session/test_reconnect_wait.ps1') -B09Projection
 . (Join-Path $PSScriptRoot '../../offline/Gameplay/helpers/GameplayOfflineCompilation.ps1')
@@ -16,12 +18,13 @@ function SourceType($file, $name = 'EtgMultiplayerPlugin') {
     $hit[0]
 }
 function Pick($type, [string[]]$names) {
+    $seen = [Collections.Generic.HashSet[int]]::new()
     foreach ($name in $names) {
         $hit = @($type.Members | Where-Object {
             $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
         })
         if ($hit.Count -ne 1) { throw "Expected one $name" }
-        $hit[0].ToString()
+        if ($seen.Add($hit[0].SpanStart)) { $hit[0].ToString() }
     }
 }
 
@@ -31,9 +34,21 @@ $service = (SourceType GunPresentation RemoteGunPresentationService).ToString().
     Replace('private sealed class RemoteGunPresentation', 'internal sealed class RemoteGunPresentation').
     Replace('private readonly Dictionary<int, RemoteGunPresentation> remoteGunPresentations',
         'internal readonly Dictionary<int, RemoteGunPresentation> remoteGunPresentations')
+$cfg = [int]$env:GIT_CONFIG_COUNT
+$offline = [ordered]@{ "GIT_CONFIG_KEY_$cfg"='protocol.allow'; "GIT_CONFIG_VALUE_$cfg"='never'; GIT_CONFIG_COUNT=[string]($cfg+1) }
+$saved = @{}
+try {
+    foreach ($name in $offline.Keys) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name,$offline[$name])
+    }
+    $wire403 = Get-B09Wire403
+} finally {
+    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name,$saved[$name]) }
+}
 $protocol = SourceType Protocol WireProtocol
 $types = @(
-    Get-B09Wire403
+    $wire403
     $service
     (SourceType RosterAnnouncementLedgerCore RosterAnnouncementLedgerCore).ToString()
     'internal sealed class WeaponOperationReplayCore {'
@@ -42,10 +57,29 @@ $types = @(
     'internal sealed class EtgMultiplayerWeaponsState {'
     Pick (SourceType WeaponsState EtgMultiplayerWeaponsState) @('operationReplay','remoteGunVisualsDisposed','remoteGunVfxRetire',
         'remoteGunVisuals','remoteGunOperations','remoteSecondaryGunVisuals','remoteSecondarySamples',
-        'scratchGunSlots','scratchSecondaryGunSlots','scratchChargeSlots','remoteChargeStates','gunVisualResources')
+        'scratchGunSlots','scratchSecondaryGunSlots','scratchChargeSlots','remoteChargeStates','gunVisualResources',
+        'remoteSecondaryVisualsDisposed','remoteSecondaryRetired','remoteChargeRetires','remoteChargeLastRetire')
+    '}'
+    # Extract real ownership/cleanup with the minimum engine-facing surface.
+    'internal sealed class RemoteWeaponVisualRuntime {'
+    $visual = SourceType WeaponRemoteVisual RemoteWeaponVisualRuntime
+    foreach ($member in (Pick $visual @('gunPresentation','DescribeRemoteGunPresentation','DisposeRemoteGunVisual',
+        'DisposeRemoteSecondaryGunVisual','PruneRemoteGunVisuals','ReleaseRemoteCharge','RetireRemoteCharge'))) {
+        $member.Replace('private readonly RemoteGunPresentationService gunPresentation',
+            'internal readonly RemoteGunPresentationService gunPresentation').
+            Replace('private void DisposeRemoteGunVisual(', 'internal void DisposeRemoteGunVisual(')
+    }
+    '}'
+    'internal static class RemoteGunOperationPlayback {'
+    Pick (SourceType WeaponRemoteOperation RemoteGunOperationPlayback) 'PruneRemoteGunOperations'
     '}'
     (SourceType CoordinatedRestartFlagsCore CoordinatedRestartFlagsCore).ToString()
     (SourceType IdentityRosterCore IdentityRosterCore).ToString()
+    (SourceType IdentityAnnouncements IdentityAnnouncementCursor).ToString()
+    'internal static class IdentityAnnouncementAdmission {'
+    Pick (SourceType IdentityAnnouncements IdentityAnnouncementAdmission) @('State','IdentityAnnouncementSequenceCore',
+        'ContextCurrent','Current','Admitted')
+    '}'
     (SourceType Protocol WireSessionKey).ToString()
     (SourceType Transport PeerHandle).ToString()
     (SourceType PacketSlice PacketSlice).ToString()
@@ -61,13 +95,36 @@ $members = @(
             }
         }
     }
-    Pick (SourceType IdentityAnnouncements) @('IdentityAnnouncementCursor','identityAnnouncements','retiredIdentityBindings',
-        'identityRosterCore','IdentityAnnouncementContextCurrent','IdentityAnnouncementCurrent','RemoteIdentityAdmitted')
-    Pick (SourceType WeaponDescriptorWire) @('WeaponOwnerForSlot','WeaponDescriptorOriginCurrent','RemoteWeaponDescriptor')
-    Pick (SourceType WeaponRemoteVisual) @('DisposeRemoteGunVisual','PruneRemoteGunVisuals','RemoteGunVisual',
-        'gunPresentation','Run','Verbose','OwnerForSlot','OriginCurrent','ResolveGun','SignedAngle','Log',
-        'TickRemoteGunPresentation','RetireAllRemoteGunPresentations','DescribeRemoteGunPresentation')
-    Pick (SourceType WeaponRemoteOperation) 'PruneRemoteGunOperations'
+    Pick (SourceType SessionAuthorityAccess) @('identityAdmission','identityAnnouncements','retiredIdentityBindings',
+        'identityRosterCore','RemoteIdentityAdmitted')
+    'internal struct IdentityAnnouncementAccess {'
+    $access = @((SourceType SessionAuthorityAccess).Members | Where-Object { $_.Identifier.ValueText -ceq 'IdentityAnnouncementAccess' })
+    if ($access.Count -ne 1) { throw 'Expected real IdentityAnnouncementAccess' }
+    Pick $access[0] @('owner','IdentityAnnouncementAccess','State','Wire','Epoch','Client','Hosting','LocalSlot',
+        'LocalBinding','Host','Peers','Players','Announcements','RosterEpoch')
+    '}'
+    Pick (SourceType PlayerMeshes) @('WeaponOwnerForSlot','WeaponDescriptorOriginCurrent','RemoteWeaponDescriptor')
+    $contact = SourceType ShooterContactCue
+    Pick $contact @('remoteWeaponVisuals','RemoteVisualPort','Run','Verbose','OwnerForSlot','OriginCurrent',
+        'ResolveGun','SignedAngle','Log','DescribeRemoteGunPresentation','PruneRemoteGunVisuals','RemoteGunVisual',
+        'GunVisualResource','RemoteChargeLevel','RemoteChargeState')
+    'internal struct RemoteWeaponVisualPort {'
+    $visualPort = @($contact.Members | Where-Object { $_.Identifier.ValueText -ceq 'RemoteWeaponVisualPort' })
+    if ($visualPort.Count -ne 1) { throw 'Expected one production visual port' }
+    Pick $visualPort[0] @('owner','RemoteWeaponVisualPort','FirePhase','State','Presentation','TryGetGhost','PruneOperations')
+    '}'
+    $shotgun = SourceType BigShotgun
+    Pick $shotgun @('RemotePlayback','PruneRemoteGunOperations')
+    'internal struct RemoteGunPlaybackHost {'
+    $hostPort = @($shotgun.Members | Where-Object { $_.Identifier.ValueText -ceq 'RemoteGunPlaybackHost' })
+    if ($hostPort.Count -ne 1) { throw 'Expected one production playback port' }
+    Pick $hostPort[0] @('plugin','RemoteGunPlaybackHost','State','Session','Epoch','Owner','HasGhost')
+    '}'
+    'internal sealed class RemoteGunOperation {'
+    $operation = @($shotgun.Members | Where-Object { $_.Identifier.ValueText -ceq 'RemoteGunOperation' })
+    if ($operation.Count -ne 1) { throw 'Expected one production operation record' }
+    Pick $operation[0] @('owner','wireSession','epoch','originBinding')
+    '}'
     Pick (SourceType Weapons) @('NoRemoteGun','PhaseIdle','PhaseFire','WeaponDescriptorKindGun','FlagFireCaptured','weaponsState')
 )
 $flags = [regex]::Matches(($members -join ' '), '\bGungeonFlags\.(\w+)') |
@@ -79,13 +136,19 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using UnityEngine;
 using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
+using Access = EtgMultiplayer.EtgMultiplayerPlugin.IdentityAnnouncementAccess;
+using Port = EtgMultiplayer.EtgMultiplayerPlugin.RemoteWeaponVisualPort;
+using Host = EtgMultiplayer.EtgMultiplayerPlugin.RemoteGunPlaybackHost;
+using RemoteGunOperation = EtgMultiplayer.EtgMultiplayerPlugin.RemoteGunOperation;
+using RemoteChargeState = EtgMultiplayer.EtgMultiplayerPlugin.RemoteChargeState;
+using RemoteChargeLevel = EtgMultiplayer.EtgMultiplayerPlugin.RemoteChargeLevel;
 using RemoteWeaponDescriptor = EtgMultiplayer.EtgMultiplayerPlugin.RemoteWeaponDescriptor;
 using RemoteGunVisual = EtgMultiplayer.EtgMultiplayerPlugin.RemoteGunVisual;
 using GunVisualResource = EtgMultiplayer.EtgMultiplayerPlugin.GunVisualResource;
 namespace UnityEngine {
     public sealed class Coroutine {}
     public static class Time { public static float unscaledTime; }
-    public class Object { public static void Destroy(GameObject go){} }
+    public class Object { public static void Destroy(GameObject go){go.destroyed=true;} }
     public struct Vector2 {
         public float x,y;
         public static Vector2 zero;
@@ -96,7 +159,7 @@ namespace UnityEngine {
         public Vector3(float a,float b,float c){ x=a;y=b;z=c; }
     }
     public class Transform { public Vector3 position; }
-    public class GameObject { public Transform transform=new Transform(); }
+    public class GameObject { public Transform transform=new Transform(); public bool activeSelf=true,destroyed; public void SetActive(bool value){activeSelf=value;} }
 }
 namespace EtgMultiplayer {
     public enum CharacterSpecificGungeonFlags { CLEARED_BULLET_HELL, KILLED_PAST, KILLED_PAST_ALTERNATE_COSTUME }
@@ -136,6 +199,7 @@ namespace EtgMultiplayer {
     }
     class Renderer { public bool enabled; }
     class tk2dBaseSprite { public Renderer renderer; }
+    class tk2dSpriteCollectionData {}
     enum VFXPoolType { None,Active }
     class VFXComplex { public object[] effects; }
     class VFXPool {
@@ -159,7 +223,8 @@ $fixture = @'
         static EtgMultiplayerPlugin Instance;
         const byte ProtocolRevision=WireProtocol.Revision;
         const uint Magic=0x4D475445;
-        const int MaxPeers=3,PeerTimeout=20;
+        internal const int MaxPeers=3;
+        const int PeerTimeout=20;
         bool hosting=true,sessionStarted=true,IsClient,verboseLogs;
         readonly CoordinatedRestartFlagsCore restartFlags=new CoordinatedRestartFlagsCore();
         bool coordinatedRestart {get{return restartFlags.IsCoordinatingRestart;}}
@@ -196,13 +261,11 @@ $fixture = @'
             Check(RemoteIdentityAdmitted(slot,source.originBinding,player),"original character admitted");
         }
         readonly Dictionary<int,GameObject> ghosts = new Dictionary<int,GameObject>();
-        internal class GunVisualResource { public Gun nativeGun=new Gun(); }
-        internal class RemoteGunOperation { public Peer owner; public Guid wireSession; public uint epoch,originBinding; }
-        internal class RemoteChargeState {}
+
         internal class RemoteSecondarySample {}
         int myFloor=1,hostFloorCounter=1;
-        void ReleaseRemoteCharge(int s,string r){}
-        void DisposeRemoteSecondaryGunVisual(int s,string r){}
+        // Native child/charge object effects pass through the real visual cleanup.
+
         float BrakeAngle180(float value){return value;}
         GunVisualResource ResolveGunVisual(ushort gun){return weaponsState.gunVisualResources[gun];}
 
@@ -405,14 +468,19 @@ $fixture = @'
             const ushort gun=5;
             peer.remoteGunId=gun;peer.remotePhase=PhaseFire;peer.remoteOperationId=op;peer.remoteOperationFlags=flags;
             remotePlayers[1]=peer;
-            if(!weaponsState.gunVisualResources.ContainsKey(gun))weaponsState.gunVisualResources.Add(gun,new GunVisualResource());
+            if(!weaponsState.gunVisualResources.ContainsKey(gun))weaponsState.gunVisualResources.Add(gun,new GunVisualResource { nativeGun=new Gun() });
             RemoteWeaponDescriptor d=new RemoteWeaponDescriptor {owner=peer,wireSession=wireSessionId,
                 originBinding=peer.originBinding,epoch=sessionEpoch,floor=hostFloorCounter,
                 present=true,kind=WeaponDescriptorKindGun,gunId=gun};
             GameObject body=ghosts[1]=new GameObject();
             return weaponsState.remoteGunVisuals[1]=new RemoteGunVisual {go=new GameObject(),body=body,origin=d,gunId=gun};
         }
-        void Present(Peer peer,RemoteGunVisual v){TickRemoteGunPresentation(1,peer,v.origin,v);}
+        RemoteGunPresentationService gunPresentation { get { return remoteWeaponVisuals.gunPresentation; } }
+        void Present(Peer peer,RemoteGunVisual v){
+            gunPresentation.Tick(RemoteVisualPort.Presentation,1,peer,v.origin,v,weaponsState.gunVisualResources,Port.FirePhase,Port.CapturedFire);
+        }
+        void DisposeRemoteGunVisual(int slot,string reason){remoteWeaponVisuals.DisposeRemoteGunVisual(RemoteVisualPort,slot,reason);}
+        void RetireAllRemoteGunPresentations(string reason){gunPresentation.RetireAll(RemoteVisualPort.Presentation,reason);}
         static void Presentation(){
             EtgMultiplayerPlugin h=new EtgMultiplayerPlugin();
             Peer a=h.Join(1,7);
@@ -430,7 +498,7 @@ $fixture = @'
             a.remoteOperationId=99;a.remotePhase=PhaseIdle;h.Present(a,v);
             Check(first.active && first.staleOperations==1 && pool.destroys==0,"late stop cannot retire");
             h.DisposeRemoteGunVisual(1,"no-descriptor");h.PruneRemoteGunVisuals();
-            Check(!first.active && pool.destroys==1 && ReferenceEquals(first,h.gunPresentation.remoteGunPresentations[1]),"same owner keeps ordering");
+            Check(!first.active && pool.destroys==1 && v.go.destroyed && ReferenceEquals(first,h.gunPresentation.remoteGunPresentations[1]),"same owner keeps ordering, native visual retired");
             v=h.Attach(a,1,1);h.Present(a,v);
             Check(first.staleOperations==2 && !first.active,"same owner stale start after temporary teardown");
             a.remoteOperationId=100;a.remoteOperationFlags=0;h.Present(a,v);
@@ -454,7 +522,14 @@ $fixture = @'
             h.Present(b,current);Check(third.starts==1 && third.active,"late previous binding ignored");
             h.ghosts.Clear();h.PruneRemoteGunVisuals();
             Check(!third.active && ReferenceEquals(third,h.gunPresentation.remoteGunPresentations[1]),"temporary ghost loss");
+            // The visual is already retired; only the operation sweep can remove this lease.
+            h.ghosts[1]=new GameObject();
+            var liveOperation=new RemoteGunOperation {owner=b,wireSession=h.wireSessionId,epoch=h.sessionEpoch,originBinding=b.originBinding};
+            h.weaponsState.remoteGunOperations[1]=liveOperation;
+            h.PruneRemoteGunVisuals();
+            Check(ReferenceEquals(liveOperation,h.weaponsState.remoteGunOperations[1]),"live operation without visual retained");
             h.remotePlayers.Remove(1);h.PruneRemoteGunVisuals();
+            Check(!h.weaponsState.remoteGunOperations.ContainsKey(1),"orphan operation pruned without visual");
             Check(h.gunPresentation.remoteGunPresentations.Count==0,"prune orphan without any visual");
             rebound=h.Attach(b,100,1);h.Present(b,rebound);h.remotePlayers.Remove(1);
             h.DisposeRemoteGunVisual(1,"body-gone");
@@ -472,7 +547,15 @@ $fixture = @'
         }
 
         const int N=8192;
+        static Func<long> AllocationCounter(){
+            var method=typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread",Type.EmptyTypes);
+            Check(method!=null,"allocation counter required");
+            var read=(Func<long>)Delegate.CreateDelegate(typeof(Func<long>),method);
+            read();
+            return read;
+        }
         static void PresentationLogs(){
+            var allocated=AllocationCounter();
             Time.unscaledTime=0;
             var h=new EtgMultiplayerPlugin(); Peer p=h.Join(1,7);
             RemoteGunVisual v=h.Attach(p,100,1);h.Present(p,v);
@@ -482,10 +565,10 @@ $fixture = @'
                 h.verboseLogs=mode==1;
                 long before=0;
                 for(int i=-256;i<N;i++){
-                    if(i==0)before=GC.GetAllocatedBytesForCurrentThread();
+                    if(i==0)before=allocated();
                     h.Present(p,v);
                 }
-                long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
+                long bytes=allocated()-before;
                 Check(bytes==0 && h.muzzleLogs==mode,"stale logging disabled/throttled allocation="+bytes);
             }
             Time.unscaledTime=4.99f;h.Present(p,v);Check(h.muzzleLogs==1 && pool.destroys==0,"log cooldown");
@@ -501,15 +584,16 @@ $fixture = @'
             h.Queue(33);
             EtgMultiplayerPlugin retry=new EtgMultiplayerPlugin();
             retry.Join(1,7);retry.PublishBossFlagProgress((int)TrackedStats.META_CURRENCY,3);
+            var allocated=AllocationCounter();
             long baseline=0;int sends=0;
             for(int i=-2048;i<N;i++){
-                if(i==0){sends=retry.sends;baseline=GC.GetAllocatedBytesForCurrentThread();}
+                if(i==0){sends=retry.sends;baseline=allocated();}
                 Time.unscaledTime=(i+2048)*.0002f;
                 h.TickBossFlagProgress();h.TickGunslingerRelay();
                 h.Present(p,v);h.PruneRemoteGunVisuals();
                 Time.unscaledTime=(i+2049)*.5f;retry.TickBossFlagProgress();
             }
-            long bytes=GC.GetAllocatedBytesForCurrentThread()-baseline;
+            long bytes=allocated()-baseline;
             Check(retry.sends-sends==N && h.sessions==0 && h.gunslingerRelayPending,"warm retry and wait exercised");
             Check(h.gunPresentation.remoteGunPresentations[1].duplicateStarts==N+2048 && h.gunPresentation.remoteGunPresentations[1].starts==1,
                 "warm presentation exercised");
@@ -525,23 +609,4 @@ $fixture = @'
 '@
 
 $program = @($stubs, ('public enum GungeonFlags { '+ ($flags -join ',') +' }')) + $types + @($fixture) + $members + @('}', '}')
-$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$work = Join-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../offline/Networking'))) ('.r19b-' + [Guid]::NewGuid().ToString('N'))
-$cs = Join-Path $work 'R19B.cs'
-$dll = Join-Path $work 'R19B.dll'
-$oldTemp,$oldTmp = $env:TEMP,$env:TMP
-$null = New-Item -ItemType Directory -Path $work
-try {
-    $env:TEMP = $env:TMP = $work
-    [IO.File]::WriteAllLines($cs,[string[]]$program,[Text.UTF8Encoding]::new($true))
-    & $csc /noconfig /nologo /utf8output /langversion:5 /target:library /optimize+ /r:System.dll /r:System.Core.dll '/nowarn:0649,0414,0169' "/out:$dll" $cs $byLeaf.get_Item("EtgMultiplayerDifficultyRules.cs")
-    if ($LASTEXITCODE -ne 0) { throw "C# 5 compile failed: $LASTEXITCODE" }
-    $asm = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
-    $asm.GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true)::Run()
-}
-finally {
-    $env:TEMP,$env:TMP = $oldTemp,$oldTmp
-    [IO.File]::Delete($cs)
-    [IO.File]::Delete($dll)
-    [IO.Directory]::Delete($work)
-}
+Invoke-H2Fixture R19B ($program -join [Environment]::NewLine) @($byLeaf.get_Item("EtgMultiplayerDifficultyRules.cs")) -Library

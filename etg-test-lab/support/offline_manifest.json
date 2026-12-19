@@ -6239,6 +6239,15 @@
         "compiler"
       ],
       "review": "Aggregates Track H2 session/audio/goop (R23A, R23B, R24A, R28B) plus pinned 169d3f88 Goop wrong-layer and premature-consume red controls (--no-lazy-fetch, protocol.allow=never). Promoted from contracts-pending; W15-12 consumer switched to canonical-first."
+    },
+    {
+      "path": "offline/Gameplay/test_r19_b_gunslingerrelay.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks R19-B Gunslinger relay RemoteWeaponVisualRuntime Dispose/Prune, ShooterContactCue, BigShotgun, active-without-visual retention, orphan pruning, 104 checks, 3x8192 zero-allocation rounds, pinned ad05db88 255/403, and current 255/410 (--no-lazy-fetch, protocol.allow=never). Promoted from contracts-pending."
     }
   ]
 }
