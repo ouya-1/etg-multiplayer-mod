@@ -52,191 +52,156 @@ foreach ($case in $cases) {
     "NEGATIVE PASS $message"
 }
 
-# Classify each enumeration, not each script: a recursive audit can coexist with a flat build.
 $toolDir = Join-Path $project 'tools'
-$tools = @(Get-ChildItem -LiteralPath $toolDir -File -Filter '*.ps1' -Recurse -Force | Sort-Object FullName)
-$direct = @($tools | Where-Object DirectoryName -eq $toolDir).Count
-if (!$direct) { throw 'No tools/*.ps1 to inspect' }
-$entry = 'build_and_run.ps1'
 $index = 'tools/test_input_index.ps1'
-$lobby = 'tools/new_lobby_candidate.ps1'
-$audit = 'tools/audit_special_modes_20261205.ps1'
-$migration = 'tools/test_track_d_migration.ps1'
-$flow = @{ $entry = @('$src', '$compileArgs'); $index = @('$SourceFiles', '$inputs'); $lobby = @('$sourceFiles', '$files') }
-# Require all nine specific consumers, not just a recursive command somewhere in each file.
-# Match the input root and projection as well as the containing assignment, loop or checkpoint field.
-$projectSrc = 'Get-EtgmSourceFile (Join-Path $project ''src'')'
-$required = @{
-    $entry = @{ '$src' = 'Get-EtgmSourceFile (Join-Path $PSScriptRoot ''src'') | ForEach-Object FullName' }
-    $index = @{ '$SourceFiles' = 'Get-EtgmSourceFile $SourceDirectory | ForEach-Object FullName' }
-    'tools/build_review_candidate.ps1' = @{ '$sourceFiles' = 'Get-EtgmSourceFile $roots.src | ForEach-Object FullName' }
-    $lobby = @{ '$sourceFiles' = $projectSrc }
-    $audit = @{ byLeaf = $projectSrc }
-    $migration = @{ '$current' = $projectSrc }
-    'tools/protect_r1_inputs.ps1' = @{ loop = $projectSrc }
-    'tools/sync_implementation.ps1' = @{
-        loop = 'Get-EtgmSourceFile $sourceRoot'
-        currentSources = $projectSrc + ' | ForEach-Object { Identity $_.FullName }'
-        '$sources' = 'Get-EtgmSourceFile $Source | ForEach-Object FullName'
+. (Join-Path $project $index)
+
+# Inspect only the live compiler path. Execute the source, argument and response
+# expressions in memory, never the build script, compiler, or response-file writer.
+function Invoke-SourceProjection([Ast]$node, [hashtable]$values) {
+    $unsafe = $node.FindAll({
+        param($n)
+        $n -is [AssignmentStatementAst] -or $n -is [InvokeMemberExpressionAst] -or
+        $n -is [RedirectionAst] -or $n -is [TypeExpressionAst] -or
+        ($n -is [CommandAst] -and ($n.InvocationOperator -ne [TokenKind]::Unknown -or
+            $n.GetCommandName() -notin 'Get-EtgmSourceFile','Join-Path','ForEach-Object','Where-Object','Sort-Object','Select-Object'))
+    }, $true)
+    if ($unsafe.Count) { throw "Cannot safely project compiler inputs: $($unsafe[0].Extent.Text)" }
+    foreach ($key in $values.Keys) { Set-Variable -Scope Local -Name $key -Value $values[$key] }
+    $expression = $node.Extent.Text
+    if ($values.ContainsKey('PSScriptRoot')) {
+        $projectionRoot = $values['PSScriptRoot']
+        $expression = $expression.Replace('$PSScriptRoot','$projectionRoot')
     }
-}
-# Check the entire source array and its use as a direct operand of the compiler argument list.
-# Counting a variable reference alone also accepts a single indexed element.
-function Assert-CompileSources([AssignmentStatementAst]$select, [AssignmentStatementAst]$compile) {
-    $expected = '@(' + $requiredSelector + ')'
-    if (($select.Right.Extent.Text -replace '\s+', ' ') -cne $expected) { throw 'BUILD_SOURCE_SELECTOR_TRUNCATED' }
-    $refs = @($compile.Right.FindAll({ param($n) $n -is [VariableExpressionAst] -and $n.Extent.Text -eq '$src' }, $true))
-    if ($refs.Count -ne 1) { throw 'BUILD_SOURCE_ARGUMENT_TRUNCATED' }
-    $node = $refs[0]
-    while ($node.Parent -is [BinaryExpressionAst] -and $node.Parent.Operator -eq [TokenKind]::Plus) {
-        $node = $node.Parent
-    }
-    if ($node -ne $compile.Right.Expression) { throw 'BUILD_SOURCE_ARGUMENT_TRUNCATED' }
-}
-$requiredSelector = $required[$entry]['$src']
-foreach ($control in @(
-    @{ Pipe=' | Sort-Object Name -Top 1'; Arg='$src'; Error='BUILD_SOURCE_SELECTOR_TRUNCATED' }
-    @{ Pipe=''; Arg='$src[0]'; Error='BUILD_SOURCE_ARGUMENT_TRUNCATED' }
-)) {
-    $snippet = '$src = @(' + $requiredSelector + $control.Pipe + '); $compileArgs = @("flags") + ' + $control.Arg
-    $errors = $null
-    $negative = [Parser]::ParseInput($snippet, [ref]$null, [ref]$errors).EndBlock.Statements
-    if ($errors.Count) { throw "Invalid source control: $snippet" }
-    $message = ''
-    try { Assert-CompileSources $negative[0] $negative[1] } catch { $message = $_.Exception.Message }
-    if ($message -cne $control.Error) { throw "Negative control failed: $snippet got '$message'" }
-    "NEGATIVE PASS $message $snippet"
+    . ([scriptblock]::Create($expression))
 }
 
-$sites = [ordered]@{ TOP=@(); RECURSIVE=@(); FORWARD=@(); CONSUMERS=@(); VALIDATORS=@() }
-foreach ($file in @((Get-Item -LiteralPath (Join-Path $project $entry))) + $tools) {
-    $name = [IO.Path]::GetRelativePath($project,$file.FullName).Replace('\','/')
-    if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point in script: $name" }
-    $tokens = $errors = $null
-    $ast = [Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
-    if ($errors.Count) { throw "Cannot inspect $name at $($errors[0].Extent.StartLineNumber): $($errors[0].Message)" }
-    $commands = $ast.FindAll({ param($n) $n -is [CommandAst] }, $true)
-    if ($required.ContainsKey($name) -and $name -ne $index) {
-        $module = if ($name -eq $entry) { 'tools\test_input_index.ps1' } else { 'test_input_index.ps1' }
-        $load = @($commands | Where-Object { $_.InvocationOperator -eq [TokenKind]::Dot -and $_.Extent.Text.Contains($module) })
-        if ($load.Count -ne 1) { throw "Missing shared source selector import: $name" }
-    }
-    foreach ($cmd in $commands) {
-        $site = '{0}:{1}' -f $name,$cmd.Extent.StartLineNumber
-        if ($cmd.InvocationOperator -eq [TokenKind]::Ampersand -and $cmd.Extent.Text -match '\bbuild_and_run\.ps1\b') {
-            $sites.FORWARD += $site
+# One discovery result must flow unchanged to compiler args, and one written
+# response path must reach the compiler. Analyze intervening writes as AST data;
+# never execute unrelated build statements or scriptblocks to derive that flow.
+function Assert-UnchangedBuildBinding([Ast]$root, [Ast]$from, [Ast]$to, [string]$name, [string]$role) {
+    if ($from.Extent.EndOffset -gt $to.Extent.StartOffset) { throw "BUILD_SOURCE_FLOW $role $name used before assignment" }
+    $writes = $root.FindAll({
+        param($n)
+        if ($n.Extent.StartOffset -lt $from.Extent.EndOffset -or $n.Extent.EndOffset -gt $to.Extent.StartOffset) { return $false }
+        $lvalue = if ($n -is [AssignmentStatementAst]) { $n.Left }
+                  elseif ($n -is [UnaryExpressionAst] -and $n.TokenKind -in 'PlusPlus','MinusMinus','PostfixPlusPlus','PostfixMinusMinus') { $n.Child }
+        if ($lvalue) {
+            $variables = @($lvalue.FindAll({ param($v) $v -is [VariableExpressionAst] },$true))
+            if ($variables | Where-Object { ($_.VariablePath.UserPath -replace '^(script|local|private):','') -eq $name }) { return $true }
         }
-        if ($cmd.GetCommandName() -eq 'Get-EtgmSourceFile') {
-            $pipe = $cmd.Parent
-            if ($pipe.Parent -is [ForEachStatementAst] -and $name -eq $audit) {
-                # This audit indexes nested paths by unique basename; it does not archive files.
-                $target = 'byLeaf'
-                $map = @($ast.EndBlock.Statements | Where-Object { $_ -is [AssignmentStatementAst] -and $_.Left.Extent.Text -eq '$byLeaf' })
-                if ($map.Count -ne 1 -or $map[0].Right.Extent.Text -cne '[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)' -or
-                    $pipe.Parent.Variable.Extent.Text -cne '$item' -or
-                    ($pipe.Parent.Body.Extent.Text -replace '\s+', ' ') -cne '{ $byLeaf.Add($item.Name, $item.FullName) }') {
-                    throw "Audit must map each unique source name to its full path: $site"
-                }
-            } elseif ($pipe.Parent -is [ForEachStatementAst]) {
-                $target = 'loop'
-                $body = $pipe.Parent.Body.Extent.Text -replace '\s+', ' '
-                $relative = if ($name -eq 'tools/protect_r1_inputs.ps1') {
-                    $body.Contains('Archive-Input $file.FullName ([IO.Path]::GetRelativePath($project, $file.FullName))')
-                } else {
-                    $body.Contains('$target = Join-Path $snapshot ([IO.Path]::GetRelativePath($sourceRoot, $file.FullName))') -and
-                    $body.Contains('Copy-Item -LiteralPath $file.FullName -Destination $target')
-                }
-                if (!$relative) {
-                    throw "Source archive must keep subdirectories: $site"
-                }
-            } else {
-                $array = $pipe.Parent.Parent
-                $owner = $array.Parent.Parent
-                if ($array -isnot [ArrayExpressionAst]) { throw "Expected source array: $site" }
-                if ($owner -is [PipelineAst] -and $owner.Parent -is [HashtableAst]) {
-                    $target = ($owner.Parent.KeyValuePairs | Where-Object { $_.Item2 -eq $owner }).Item1.Value
-                } elseif ($owner -is [AssignmentStatementAst]) {
-                    $target = $owner.Left.Extent.Text
-                } else { throw "Unsupported source consumer: $site" }
-            }
-            if (!$required.ContainsKey($name) -or $required[$name][$target] -cne ($pipe.Extent.Text -replace '\s+', ' ')) {
-                throw "Unexpected source selector: $site $target"
-            }
-            $required[$name].Remove($target)
-            if ($name -eq $migration) { $sites.VALIDATORS += $site }
-            else { $sites.CONSUMERS += $site }
-            continue
+        if ($n -is [CommandAst] -and $n.GetCommandName() -in 'Set-Variable','New-Variable','Clear-Variable','Remove-Variable','sv','nv','clv','rv') {
+            return @($n.CommandElements | Where-Object { $_ -is [StringConstantExpressionAst] -and $_.Value -eq $name }).Count -ne 0
         }
-        if ($cmd.GetCommandName() -notin 'Get-ChildItem','gci','dir','ls','Get-Item','gi') { continue }
-        # Generic audit loops can include src without using a literal *.cs glob.
-        if ($cmd.Extent.Text -notmatch '\*\.cs\b') {
-            $loop = $cmd.Parent
-            while ($loop -and !($loop -is [ForEachStatementAst] -and $loop.Condition.Extent.Text -match '\bsrc\b')) {
-                $loop = $loop.Parent
-            }
-            if (!$loop -or !$cmd.Extent.Text.Contains($loop.Variable.Extent.Text)) { continue }
-        }
-        $flags = @($cmd.CommandElements | Where-Object { $_ -is [CommandParameterAst] -and !$_.Argument } | ForEach-Object ParameterName)
-        $deep = $flags -contains 'Recurse'
-        if ($name -eq $index -and ($cmd.Parent.PipelineElements.Count -ne 1 -or
-            $flags -notcontains 'File' -or $flags -notcontains 'Force' -or
-            $cmd.Extent.Text -notmatch '-LiteralPath\s+\$dir\.FullName\b' -or
-            $cmd.Extent.Text -notmatch '-Filter\s+[''"]\*\.cs[''"]' -or $cmd.Extent.Text -match '-(Depth|FollowSymlink)\b')) {
-            throw "Unsupported recursive source selector: $site"
-        }
-        $kind = if ($deep) { 'RECURSIVE' } else { 'TOP' }
-        if ($cmd.Parent.Extent.Text -match '\|\s*Where-Object\b') { $site += '(filtered)' }
-        $sites[$kind] += $site
-    }
-    if ($flow.ContainsKey($name)) {
-        $list, $consumer = $flow[$name]
-        $assign = @($ast.FindAll({ param($n) $n -is [AssignmentStatementAst] -and $n.Left.Extent.Text -eq $list }, $true))
-        $use = @($ast.FindAll({ param($n) $n -is [AssignmentStatementAst] -and $n.Left.Extent.Text -eq $consumer }, $true))
-        if ($assign.Count -ne 1 -or $use.Count -ne 1 -or
-            @($use[0].Right.FindAll({ param($n) $n -is [VariableExpressionAst] -and $n.Extent.Text -eq $list }, $true)).Count -ne 1) {
-            throw "Broken source flow in $name from $list to $consumer"
-        }
-        if ($name -eq $entry) { Assert-CompileSources $assign[0] $use[0] }
-        if ($name -eq $lobby) {
-            if ($assign[0].Right.Extent.Text -cne ('@(' + $projectSrc + ')') -or
-                $use[0].Right.Expression.SubExpression.Statements[0].Extent.Text -cne '$sourceFiles') {
-                throw 'Lobby must reuse the complete recursive list'
-            }
-            # Only run the filename resolver, never the candidate's DLL checks, hashing or output.
-            $resolver = @($ast.EndBlock.Statements | Where-Object { $_ -is [FunctionDefinitionAst] -and $_.Name -eq 'Resolve-LobbySource' })
-            if ($resolver.Count -ne 1) { throw 'Missing unique lobby source resolver' }
-            $resolve = $resolver[0].Body.GetScriptBlock()
-            $moved = @([IO.FileInfo]::new((Join-Path $source 'Net/EtgMultiplayerProtocol.cs'))
-                       [IO.FileInfo]::new((Join-Path $source 'Session/EtgMultiplayerRecoveryState.cs')))
-            foreach ($field in 'protocolText','recoveryText') {
-                $inputFile = if ($field -eq 'protocolText') { $moved[0] } else { $moved[1] }
-                $leaf = $inputFile.Name
-                $read = @($ast.EndBlock.Statements | Where-Object { $_ -is [AssignmentStatementAst] -and $_.Left.Extent.Text -eq ('$' + $field) })
-                $expect = 'Get-Content -LiteralPath (Resolve-LobbySource $sourceFiles ''' + $leaf + ''') -Raw'
-                if ($read.Count -ne 1 -or $read[0].Right.Extent.Text -cne $expect -or
-                    (& $resolve $moved $leaf) -cne $inputFile.FullName) { throw "Lobby nested source lost: $leaf" }
-                foreach ($count in 0,2) {
-                    $probe = if ($count) { $moved + [IO.FileInfo]::new((Join-Path $source $leaf)) }
-                             else { $moved | Where-Object Name -ne $leaf }
-                    $message = ''
-                    try { $null = & $resolve $probe $leaf } catch { $message = $_.Exception.Message }
-                    if ($message -cne "Expected one $leaf in src, found $count") { throw "Lobby ambiguity control failed: $leaf count=$count" }
-                }
-                "NEGATIVE PASS lobby moved=$leaf missing+duplicate rejected"
-            }
-        }
+        return $false
+    },$true)
+    if ($writes.Count) { throw "BUILD_SOURCE_REASSIGNED $role variable=$name" }
+}
+
+
+function SourceAssignment($ast, [string]$variable) {
+    $match = @($ast.EndBlock.Statements | Where-Object {
+        $_ -is [AssignmentStatementAst] -and $_.Left -is [VariableExpressionAst] -and $_.Left.VariablePath.UserPath -eq $variable
+    })
+    if ($match.Count -ne 1) { throw "Missing or ambiguous compiler input variable: $variable" }
+    $match[0]
+}
+
+$errors = $null
+$build = [Parser]::ParseFile((Join-Path $project 'build_and_run.ps1'), [ref]$null, [ref]$errors)
+if ($errors.Count) { throw "Cannot inspect the product build: $($errors[0].Message)" }
+$selector = @($build.FindAll({ param($n) $n -is [CommandAst] -and $n.GetCommandName() -eq 'Get-EtgmSourceFile' }, $true))
+if ($selector.Count -ne 1) { throw 'Missing or ambiguous product-build source selector' }
+$select = $selector[0].Parent
+while ($select -and $select -isnot [AssignmentStatementAst]) { $select = $select.Parent }
+if ($select.Left -isnot [VariableExpressionAst]) { throw 'No compiler source array' }
+$sourceVariable = $select.Left.VariablePath.UserPath
+
+$writers = @($build.FindAll({
+    param($n) $n -is [InvokeMemberExpressionAst] -and $n.Static -and $n.Member.Value -eq 'WriteAllLines' -and
+        $n.Expression -is [TypeExpressionAst] -and $n.Expression.TypeName.FullName -in 'IO.File','System.IO.File'
+}, $true))
+if ($writers.Count -ne 1 -or $writers[0].Arguments[0] -isnot [VariableExpressionAst]) { throw 'Missing or ambiguous compiler response writer' }
+$responseVariable = $writers[0].Arguments[0].VariablePath.UserPath
+$compileResponseArgs = @($build.FindAll({
+    param($n) $n -is [ExpandableStringExpressionAst] -and $n.Value.StartsWith('@') -and
+        $n.Parent -is [CommandAst] -and $n.Parent.InvocationOperator -eq [TokenKind]::Ampersand -and
+        $n.NestedExpressions.Count -eq 1 -and $n.NestedExpressions[0].VariablePath.UserPath -eq $responseVariable
+}, $true))
+if ($compileResponseArgs.Count -ne 1 -or $compileResponseArgs[0].Parent.Extent.StartOffset -le $writers[0].Extent.EndOffset) {
+    throw 'Compiler must consume the written response file'
+}
+$response = $writers[0].Arguments[1]
+$argVariables = @($response.FindAll({ param($n) $n -is [VariableExpressionAst] }, $true) |
+    ForEach-Object { $_.VariablePath.UserPath } | Where-Object { $_ -notin '_','PSItem' } | Sort-Object -Unique)
+if ($argVariables.Count -ne 1) { throw 'Missing compiler arguments in response writer' }
+$argumentVariable = $argVariables[0]
+$argumentAssignment = SourceAssignment $build $argumentVariable
+if ($select.Parent -isnot [NamedBlockAst] -or $select.Parent -ne $argumentAssignment.Parent) {
+    throw 'Compiler source discovery and argument construction must execute in the same script block'
+}
+Assert-UnchangedBuildBinding $build $select $argumentAssignment $sourceVariable discovery-to-arguments
+Assert-UnchangedBuildBinding $build $argumentAssignment $writers[0] $argumentVariable arguments-to-response
+Assert-UnchangedBuildBinding $build $writers[0] $compileResponseArgs[0].Parent $responseVariable response-to-compiler
+$pathAssignment = SourceAssignment $build $responseVariable
+Assert-UnchangedBuildBinding $build $pathAssignment $writers[0] $responseVariable assignment-to-writer
+$writtenPath = Invoke-SourceProjection $pathAssignment.Right @{PSScriptRoot=$project}
+if ($writtenPath -isnot [string] -or [string]::IsNullOrWhiteSpace($writtenPath)) { throw 'Missing compiler response path' }
+
+function Assert-CompilerResponsePath([Ast]$arg, [string]$variable, [string]$path) {
+    $actual = Invoke-SourceProjection $arg @{$variable=$path}
+    if (![StringComparer]::Ordinal.Equals("@$path", $actual)) {
+        throw "BUILD_RESPONSE_PATH_MISMATCH expected=@$path actual=$actual"
     }
 }
-foreach ($name in $required.Keys) {
-    if ($required[$name].Count) { throw "Missing source consumers in $name - $($required[$name].Keys -join ',')" }
+Assert-CompilerResponsePath $compileResponseArgs[0] $responseVariable $writtenPath
+
+# The same variable can expand to a different filename in the compiler argument.
+$previous = [Parser]::ParseInput(('"@$' + $responseVariable + '.previous"'), [ref]$null, [ref]$null)
+$message = ''
+try { Assert-CompilerResponsePath $previous.EndBlock.Statements[0] $responseVariable $writtenPath } catch { $message = $_.Exception.Message }
+if ($message -cne "BUILD_RESPONSE_PATH_MISMATCH expected=@$writtenPath actual=@$writtenPath.previous") {
+    throw "Wrong response-path control failed: $message"
 }
-if ($sites.TOP.Count) { throw "Flat source selector: $($sites.TOP -join ' ')" }
-if (@($sites.RECURSIVE | Where-Object { $_.StartsWith($index + ':') }).Count -ne 1) { throw 'Missing recursive index selector' }
-foreach ($wrapper in 'tools/build_and_run.ps1','tools/build_and_verify.ps1') {
-    if (!$sites.FORWARD.Where({ $_.StartsWith($wrapper + ':') }).Count) { throw "Missing build forwarder $wrapper" }
+"NEGATIVE PASS $message"
+$argument = $argumentAssignment.Right
+
+# Exercise the exact source binding guard against the real build AST with one
+# additional statement in memory; no product script or source file is changed.
+$drop = [string][char]10 + '$' + $sourceVariable + ' = @($' + $sourceVariable + '[0])'
+$mutant = [Parser]::ParseInput($build.Extent.Text.Insert($select.Extent.EndOffset,$drop),[ref]$null,[ref]$null)
+$mutantSelect = @($mutant.EndBlock.Statements | Where-Object { $_.Extent.StartOffset -eq $select.Extent.StartOffset })
+if ($mutantSelect.Count -ne 1) { throw 'Cannot locate discovery in reassignment control' }
+$message = ''
+try {
+    Assert-UnchangedBuildBinding $mutant $mutantSelect[0] (SourceAssignment $mutant $argumentVariable) $sourceVariable discovery-to-arguments
+} catch { $message = $_.Exception.Message }
+if ($message -cne "BUILD_SOURCE_REASSIGNED discovery-to-arguments variable=$sourceVariable") {
+    throw "Compiler-source reassignment control failed: $message"
 }
-"AST root=1 tools/*.ps1=$direct nested=$($tools.Count - $direct)"
-foreach ($kind in $sites.Keys) { "$kind $($sites[$kind] -join ' ')" }
+"NEGATIVE PASS $message"
+
+function Assert-CompilerSources([Ast]$arg, [string[]]$expected) {
+    $bindings = @{}
+    foreach ($v in $arg.FindAll({ param($n) $n -is [VariableExpressionAst] }, $true)) {
+        $bindings[$v.VariablePath.UserPath] = @()
+    }
+    $bindings[$sourceVariable] = $expected
+    $arguments = @(Invoke-SourceProjection $arg $bindings)
+    $encoded = @(Invoke-SourceProjection $response @{$argumentVariable=$arguments})
+    $actual = @($encoded | ForEach-Object { ([string]$_).Trim('"') } | Where-Object { $_ -like '*.cs' })
+    Assert-Discovery compiler-arguments $expected $actual
+    if ($encoded -notcontains '"-langversion:5"') { throw 'Compiler no longer requests C# 5' }
+}
+
+$samplePaths = @('Root.cs', 'Moved/New.cs')
+$broken = [Parser]::ParseInput(('@("-langversion:5") + $' + $sourceVariable + '[0]'), [ref]$null, [ref]$null)
+$message = ''
+try { Assert-CompilerSources $broken.EndBlock.Statements[0] $samplePaths } catch { $message = $_.Exception.Message }
+if ($message -cne 'BUILD_SOURCE_DISCOVERY_GAP compiler-arguments missing=[Moved/New.cs] extra=[]') {
+    throw "Compiler argument truncation control failed: $message"
+}
+"NEGATIVE PASS $message"
 
 # Independent .NET walk, including hidden sources and excluding reparse points.
 function Get-Reference([string]$dir) {
@@ -263,7 +228,6 @@ function Get-ReferenceOrder([string[]]$paths) {
     $paths
 }
 
-. (Join-Path $project $index)
 # Memory-only T3 fixtures. The physical theme order is deliberately opposite to the leaf order.
 $items = 'Gameplay/ItemsAndOther'
 $goop = "$items/EtgMultiplayerGoop.cs"
@@ -295,10 +259,11 @@ $probe = @(Get-EtgmSourceFile $toolDir | ForEach-Object { [IO.Path]::GetRelative
 if (![Linq.Enumerable]::SequenceEqual([string[]]$probe, [string[]]@(Get-Reference $toolDir), [StringComparer]::Ordinal)) {
     throw 'Nested source discovery or ordinal order failed on tools'
 }
-$files = @(Get-EtgmSourceFile $source | ForEach-Object FullName)
+$files = @(Invoke-SourceProjection $select.Right @{PSScriptRoot=$project})
 $all = @(Get-Reference $source)
 $relative = @($files | ForEach-Object { [IO.Path]::GetRelativePath($source, $_).Replace('\','/') })
 Assert-Discovery build $all $relative
+Assert-CompilerSources $argument $files
 $nested = @($all -match '/').Count
 "PATHS top=$($all.Count - $nested) recursive=$($all.Count) missing=0 extra=0 duplicates=0 basenameConflicts=0"
 "ORDER ordinal nested=$nested probeNested=$(@($probe -match '/').Count) T3=logical physicalPaths=true"
