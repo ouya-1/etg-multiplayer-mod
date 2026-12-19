@@ -1,30 +1,30 @@
-# #3158 测试治理接力（2026-12-19 18:21，2/4）
+# #3158 测试治理接力（2026-12-19 19:10，准入收口完成 / 最终全量 `Full` 在跑）
 
-## 目标与验收口径
+## 目标与验收口径（最新用户决策）
 
 - **纯迁移过程检查允许直接退役，只保留具有独立长期回归价值的测试。不设最低保留比例，不要求所有历史测试重新通过。**
-- 退役须经独立 Dot 复核确认不丢覆盖，不统计为通过；严禁退役 `#3159`、`#3160`、`#3161`、`EtgMultiplayerCorpsePresentation.cs:457`、`t3_p2_w7_02`（`GunSoul Reset.cs:314`）、有效回归或重要负控。
+- **不再全面深剥已正常通过的 `MIXED` 测试**：当前能跑通且有真实行为价值的 `MIXED` 暂时保留并准入；剩余历史布局断言留待 Architecture V2 修改对应模块时同步治理。
+- 在收口条件真实满足后，允许按正常 PR 流程合并 `main`、核实同步、更新并关闭 `#3158`；**禁止本会话启动 Architecture V2 产品重构或改 `src/`**。
 
-## 当前现场
+## 当前现场（`ecabb1c99` 已推送并过 `gitea_sync.py check`）
 
-- **开发分支 `refactor/unify-test-lab` 已推送至 `7a7ce9bd3`（新增多批独立复核集成，均过 `gitea_sync.py check`）**：
-  - 本段（`2623803fc` 之后）新增：`8f6acea9a` `c5_projectile_partition`（待准入）、`9808e8df1` `2367_boss_f1_f3`、`1f40125af` `r2_batch1_goop_recovery`、`b80a689d5` `r2_batch2_boss_past_music`、`2091468b0` `birth_group_policy`、`53f5e929e` `w15_12` 脱离 `H2`、`af2481936` `2367_lobby`/`run` TEMP 隔离、`7a7ce9bd3` `c6_currency_partition`（44/44 + 3/3 负控）、`fec76fced` `stage4_3` 承接 `w6_06` 双 Harmony 钩与 ABI。
-  - 已正式退役（`RETIRE`，非 `PASS`）：`Diagnostics/restored/test_track_h4_player_shot_ends.ps1`（`2623803fc`）。
-  - 待独占 `offline_manifest.json` 准入（已独立过审 **7** 项）：`R19C`、`G2 #24/#25`、`udp2363`、`active_item_authority`、`beam2365`、`c2_weapons_split`、`c5_projectile_partition`。
-- **全实验室价值审查已 100% 完成（831 项）**：`offline/` 756/756 + `contracts/` 11/11 + `contracts-pending/` 14/14 + `restored-companions/` 13/13 + `support/` 24/24 + `probes/` 13/13。
-- **4 项条件合并（`APPROVE_MERGE`）收口进度**：
-  - `H2`：`w15_12` 已脱离并入库（`53f5e929e`）；`R28B` 已自动内置 `-BeforeR28B` 负控（58/58 + 8,192 0 B，`w44-r28b`，待独立复核后即可退役 `H2`）。
-  - `H3`：`packet_allocation` 默认并入 `-SupplementOnly`（`w43_d3_fix_core_b_v2` 在修，过审后即可退役 `H3`）。
-  - `Q1`：`L2` 两实例隔离补强中（`w43_d3_fix_l2q1_two_inst` 在修，过审后即可退役 `Q1`）。
-  - `w6_06`：`stage4_3` 已入库（`fec76fced`）；`run_offline.ps1:13` 补 `Gameplay→World` 依赖（`w46-ro` 就绪，过审后即可退役 `w6_06`）。
-- **三账号持续 3+3+3=9 路（统一 1500s，未改网关/路由，未用 dots4/5）**：
-  - `dots/dot`（`task-1110` `w45_dots1`）：`core16` 诊断码 `HARMONY_TYPE_CONTEXT_DRIFT`、`i8` 构造器独立 `new Loot`、`p1` Heart 双活实例计数。
-  - `dots3/dot`（`task-1099` `w43_dots3`）：`Core A/B v2`（5 项精确漏检 + `packet_allocation` 并入 `-SupplementOnly`）、`L2` 两实例隔离。
-  - `dots2/dot`：`w46_dots2`（`run_offline.ps1` `Gameplay→World`、`t3_fast.ps1` 57 路由+自测、`enemy_shard_fx`/`corpse_blast`/`hot_wire_writers`）建树中（`task-1119`）。
-- **待复核与已定位边界**：`R31B playershots` 已跑通 9/9（8,192×20 均 0 B，非产品缺陷，待复核）；`R34B corpses`、`R4 beams` 在 `w30-net410` 已 exit 0（待剥离复核）；其余未登记 `net_410`/`gp_410b`/`flush`/`projmot` 如实保留为夹具待修（不伪造 PASS）。`t3_fast.ps1` 查出 57 错路由 + 6 真缺文件（`F3`/`I5`/`L5`/`M1`/`N4`/`P2`）。`#3159`、`#3160`、`#3161`、`EtgMultiplayerCorpsePresentation.cs:457`、`t3_p2_w7_02`（`Reset.cs:314`）及 7+ 外部输入 `BLOCKED` 全部保留。产品冻结 `34fe8d50f`，`main=origin/main=547049867`。未实机、未用 WINDOW、禁改产品、禁合入 `main`、禁关 `#3158`。
+- **代码候选基线**：`ecabb1c99`（产品仍冻结于 `34fe8d50f`，`main=origin/main=547049867`）。
+- **核心门禁与结构收口**：
+  - `Core` **11/11** 全部独立过审并实跑通过（含 `Stage1.6`、`Stage6.16`、`input_index_self`、`opcode_reachability` 等式对称修复）。
+  - `etg-test-lab/` 为唯一正式测试根，旧 `tests/` 已删；4 处旧 `tests/` 活消费者（`FakeBridgeExports.cs`、两处 `OfflineFixture.ps1`、`run_game_relay.py:288`）与 `build_managed_host.ps1` 10 条路径均已修复并过审（`4ea19344d`、`ecabb1c99`）。
+  - 从 `34fe8d50f` 原字节恢复遗漏的 `etg-test-lab/support/steam-pair/SteamPairTests.cs` 与 `QueueStatsFreshnessTests.cs`（`ecabb1c99`）。
+  - `run_offline.ps1:13` 已补 `Gameplay→World`（`23da02c6c`）与 `Presentation→World`（`12a166590`）；`N→G`/`S→G` 盲加膨胀 +61%，留待 V2 按精准映射维护。
+  - 已正式退役 **`RETIRE` 4 项（不计 `PASS`）**：`H4`（`2623803fc`）、`H2`（`78cc5ea18`）、`w6_06`（`23da02c6c`）、`Q1`（`09512402f`，同时移除 `L2 :496–511` 供体适配）。`H3` 经 `w58` 裁定 `KEEP`（因 `packet_allocation` 缺 heartbeat 文件时跳过复用与脏尾清零）。
+  - 清单净数 **691**（`bb9841a02` 追加 7 项、`09512402f` 删 `Q1` 增 `K3`）。全部 `752` 个 `offline/test_*.ps1` 严格闭合：`691`（清单）+ `5`（按名过滤）+ `56`（未登记，逐项归类零缺口）。
+- **已独立建票的 6 项真实产品/ABI 缺陷（保留失败，不退役）**：
+  - `#3159` `CacheCensus` 漏报三持有者；`#3160` Goop `Applied` 重发 240 B；`#3161` 空席位清理闭包 9.4 MB。
+  - `#3162` `CorpsePresentation.cs:457` UI 可变权限核心逃逸（`test_session_state_sites.ps1`、`test_session_authority_acceptance.ps1`）。
+  - `#3163` `GunSoulReset.cs:314` 暴露可变服务（注：`t3_p2_w7_02.ps1:79` 首错是只读 `Sequence`）。
+  - `#3164` `SteamBridge.cs:97`（`65876ba60`）`steamUnexpectedPeers` 由 `public long` 字段改为只读属性，`15→14`（注：`test_track_j1_state.ps1:37` 先报 48≠51）。
+- **最终冻结候选全量验证正在执行**：干净 detached 树 `C:\workbase\etg-wt-ag3158-final-cand`（`ecabb1c99`，`ETGM_TEST_TEMP_OUTPUT=1`，独占仓外 `TEMP=C:\workbase\etg-tmp-ag3158-final`）正在运行 `tools/build_and_verify.ps1 -GameRoot "C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon"` + 显式 `Core` + `Affected` 样本（`task-1496`）。
 
 ## 下一步
 
-1. 派发 `w46_dots2` 与 `w45`/`w43`/`w44-r28b` 独立复核。
-2. 过审后串行集成 `Core` 全部 10 项、`i8`、`p1`、`R28B`、`L2`、`run_offline.ps1`、`t3_fast.ps1`，并同步执行 **`H2`/`H3`/`Q1`/`w6_06` 正式退役 + `offline_manifest.json` 准入 7+ 过审新项**。
-3. 视情况再收口高价值剩余 `REPAIR`/`MIXED`，随即转入 **最终冻结候选独立干净树验证**（`BuildOnly`、publicized、Harmony DLL、Stage1.6/6.16、`Core`/`Affected`/`Full`、4 安装检查与 17 项程序集契约）。
+1. 收回 `task-1496` 实测结果（`BuildOnly`、`publicized`、`Harmony`、4 安装检查、17 `game-dll`、`Full` JSON、`Core`、`Affected`）。
+2. 将 `Full` 全部非 `PASS` 项按 7 类分桶（Infra/投影/迁移断言/产品缺陷/外部输入/原生依赖/未解释新回归），若发现真实基础设施或新回归立即派 Dot 修复复验。
+3. 更新 `architecture-v2-handoff.md`、`NEXT_GOAL.md`（≤4 KiB）、`PROJECT_STATUS.md`（≤8 KiB）覆盖全部 10 项交接内容，经 PR + 复核 + `gitea_sync.py check` 合入 `main`，核实本地与远端一致，更新并关闭 `#3158` 后立即停止。
