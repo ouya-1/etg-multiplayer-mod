@@ -32,7 +32,26 @@ function Member($text, $start) {
     $m[0].Value
 }
 function Consts($text, $names) {
-    [regex]::Matches($text, '(?m)^        (?:public|private) const \w+ (?:'+$names+') = [^;]+;') | ForEach-Object Value
+    [regex]::Matches($text, '(?m)^        (?:public|internal|private) const \w+ (?:'+$names+') = [^;]+;') | ForEach-Object Value
+}
+# Select declarations from the actual owner, not neighboring lines of a merged partial.
+$unitTypes = @{}
+function Pick($unit, $owner, [string]$names) {
+    $key = "$unit/$owner"
+    if (-not $unitTypes.ContainsKey($key)) {
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source $unit)).GetRoot()
+        $types = @($tree.Members.Members | Where-Object { $_.Identifier.ValueText -ceq $owner })
+        if ($tree.ContainsDiagnostics -or $types.Count -ne 1) { throw "Expected one valid type: $key" }
+        $unitTypes[$key] = $types[0]
+    }
+    foreach ($name in $names.Split(' ',[StringSplitOptions]::RemoveEmptyEntries)) {
+        $hit = @($unitTypes[$key].Members | Where-Object {
+            $_.Identifier.ValueText -ceq $name -or
+            ($_.Declaration -and @($_.Declaration.Variables.Identifier.ValueText) -ccontains $name)
+        })
+        if ($hit.Count -ne 1) { throw "Expected one declaration: $key.$name; found $($hit.Count)" }
+        $hit[0].ToString()
+    }
 }
 $terrain = ReadFile (Join-Path $PSScriptRoot 'test_r29_a_goopnativeadapter.ps1')
 $items = ReadFile (Join-Path $PSScriptRoot '../Gameplay/test_r29_b_playerexplosiondam.ps1')
@@ -43,6 +62,7 @@ $g = & (Join-Path $PSScriptRoot '../../../tools/extract_product_members.ps1') -S
 $wire = Resolve-EtgmSrc $root 'EtgMultiplayerGoopWire.cs'
 Plain $wire
 $code = @(
+    'using Peer=EtgMultiplayer.EtgMultiplayerPlugin.Peer; using ActiveItemAnswer=EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemAnswer; using PendingActiveItemRequest=EtgMultiplayer.EtgMultiplayerPlugin.PendingActiveItemRequest; using PendingActiveUseBatch=EtgMultiplayer.EtgMultiplayerPlugin.PendingActiveUseBatch; using CombatHitScopeCore=EtgMultiplayer.EtgMultiplayerPlugin.CombatHitScopeCore; using V=EtgMultiplayer.EtgMultiplayerPlugin.AuthorityValues; using Limits=EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemProtocolLimits; using ValidationValues=EtgMultiplayer.EtgMultiplayerPlugin.PacketValidationValues;'
     Span $items 'using System;' '    public static class Object {'
 @'
     public static class Object {
@@ -51,7 +71,18 @@ $code = @(
         public static void Destroy(GameObject g){destroys++;}
     }
 '@
-    Span $items '    public static class Time {' 'static class WireProtocol {'
+    Span $items '    public static class Time {' 'internal static class FreezeResources {'
+    'internal sealed class EtgMultiplayerGoopState {'
+    Pick GoopState EtgMultiplayerGoopState 'Capture goopClock goopRestoredBurns goopDefinitions goopBaselineUnknownLogged'
+    '} internal sealed class GoopCaptureReplayCore {'
+    Pick GoopCaptureReplayCore GoopCaptureReplayCore 'goopUnknownDefinitions goopRestoredBurnId RestoredBurnId RestoreBurns RejectUnknownDefinition'
+    '} internal sealed class EtgMultiplayerActiveEffectsState {'
+    Pick ActiveEffectsState EtgMultiplayerActiveEffectsState 'activeItemUseSent activeItemUseExecuted activeItemUseReplays activeItemUseUnknown activeItemUseDeferred activeItemUseConflicts activeItemUseDeferredAnswers activeItemAnswerWouldBlock activeItemAnswerReacks activeItemAnswerStaleIdentity activeItemPresentationPlayed activeItemCorpseBlastAccepted corpseBlastScratch corpseBlastPoints corpseBlastFlags corpseBlastDirections corpseBlastSynergyBullets corpseBlastSynergyShieldMissing corpseBlastSynergyUnattributed corpseBlastSynergyBulletsPresented corpseBlastFxSent'
+    Pick ActiveEffectsState EtgMultiplayerActiveEffectsState 'activeUseLedger activeItemResendTrace activeItemUseLast activeItemUseLastUnknown activeItemUseLastReject activeItemUseLastReplay activeItemUseOrdinal activeItemUseInFlightBatch activeItemPending activeItemRestoredOrdinal lastActiveItemRequestByProfile activeItemWatermarks activeItemRetiredBits activeItemAnswers activeItemAnswerOrder activeItemAnswerIncarnation activeItemAckPackets activeItemAckOrder activeItemAnswerGeneration activeItemNextAllowed'
+    '} internal sealed class ActiveUseLedgerCore {'
+    Pick ActiveUseLedgerCore ActiveUseLedgerCore 'activeItemUseLast activeItemUseOrdinal activeItemUseInvalid activeItemStrikeSuppressed activeItemUseInFlightBatch lastActiveItemRequestPacket UseLast UseOrdinal UseInFlightBatch BeginBatch EndBatch NextOrdinal RecordInvalidUse RecordSuppressedStrike RecordUse RecordRequest'
+    '}'
+    (Source ActiveItemResendTraceCore).Substring((Source ActiveItemResendTraceCore).IndexOf('    internal sealed class ActiveItemResendTraceCore')).TrimEnd().TrimEnd('}').TrimEnd()
     'static class WireProtocol {'
     Consts (Source Protocol) 'Revision|CompatibilityRevision|Magic'
     '}'
@@ -76,17 +107,16 @@ static class Exploder {
         if((failMask & (1<<i))!=0) throw new InvalidOperationException("primary "+i);
     }
 }
-public class EtgMultiplayerPlugin {
+public partial class EtgMultiplayerPlugin {
     static EtgMultiplayerPlugin Instance;
     const byte ProtocolRevision=WireProtocol.Revision;
     const uint Magic=WireProtocol.Magic;
-    class Peer { public int assignedSlot; public Guid incarnationId,participantId; public uint originBinding; }
+    internal class Peer { public int assignedSlot; public Guid incarnationId,participantId; public uint originBinding; }
     readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     readonly Dictionary<Guid,Peer> participants=new Dictionary<Guid,Peer>();
     bool hosting,IsClient,sessionStarted=true,verboseLogs;
     byte mySlot;
-    int manualPeer=1,applyingEffectSlot=-1;
-    string applyingEffectCause="none";
+    int manualPeer=1;
     bool HasManualPeer {get{return IsClient;}}
     void LogBoth(string message){}
     static bool IsFinite(float x){return !float.IsNaN(x) && !float.IsInfinity(x);}
@@ -98,59 +128,89 @@ public class EtgMultiplayerPlugin {
     foreach ($p in 'private struct GoopCutSample','private static float GoopAgeCountdown(', 'private float GoopBaselineElapsed(',
         'private static float GoopDecodeCountdown(', 'private bool GoopWireCellToNative(') {Member $b $p}
     foreach ($p in 'internal struct GoopTickClock','internal static float SanitizeGoopFadePeriod(','internal static bool IsFiniteGoopCell(') {Member $g $p}
-    'struct GoopTransformTiming {'
+    'internal struct GoopTransformTiming {'
     Span $g '            public struct Burn' '            public static bool HasBurnAtOrAfter'
     '}'
 @'
-    uint clientGoopBaselineId=1,clientGoopBaselineBeginTick,clientGoopBaselineSnapshotTick,goopRestoredBurnId;
+    uint clientGoopBaselineId=1,clientGoopBaselineBeginTick,clientGoopBaselineSnapshotTick;
     float clientGoopBaselineSampleAt,clientGoopBaselineExtraAge;
-    int goopBaselineUnknownLogged,goopUnknownDefinitions;
-    GoopTickClock goopClock;
-    readonly Dictionary<IntVector2,GoopTransformTiming.Burn> goopRestoredBurns=new Dictionary<IntVector2,GoopTransformTiming.Burn>();
-    readonly List<GoopDefinition> goopDefinitions=new List<GoopDefinition>();
-    GoopDefinition GoopDefinitionByIndexForClaim(ushort i){return goopDefinitions[i];}
+    GoopDefinition GoopDefinitionByIndexForClaim(ushort i){return goopState.goopDefinitions[i];}
     void RequestGoopReplay(string s){throw new Exception(s);}
 '@
     # Profile 11 only. Keep real request, cached result, replay and client settlement branches.
     Span $a '        private const byte MsgActiveItemUse =' '        private const byte ActiveItemRequestFlagsCheeseEnded'
-    Consts $a 'ActiveItemRequestFlagsCheeseEnded|MsgCorpseBlastFx|CorpseBlast\w+|ActiveItemRequestFlagsOffset|ActiveItemResult\w+|ActiveItemReason\w+|ActiveItemRequestFlagsReceipt|ActiveItemReceiptRejected|ActiveItemAnswerResendInterval|ActiveItemResendQuota|ActiveItemMinInterval|ActiveItemRetryInterval|ActiveItemGiveUpSeconds'
+    Consts $a 'ActiveItemAnswerCapacityPerSlot|ActiveItemAckCapacityPerSlot|ActiveItemRequestFlagsCheeseEnded|MsgCorpseBlastFx|CorpseBlast\w+|ActiveItemRequestFlagsOffset|ActiveItemResult\w+|ActiveItemReason\w+|ActiveItemRequestFlagsReceipt|ActiveItemReceiptRejected|ActiveItemAnswerResendInterval|ActiveItemResendQuota|ActiveItemMinInterval|ActiveItemRetryInterval|ActiveItemGiveUpSeconds'
     Consts (Source ActiveShield) 'ActiveItemRequestFlagsShieldEnded'
     Consts (Source FriendshipCookie) 'ActiveProfileRevive'
-    Span $a '        private long activeItemUseSent,' '        private float activeItemHealAmountLast'
-    Span $a '        private long activeItemCorpseBlastAccepted' '        private long activeItemSummonAnnounced'
-    Span $a '        private string activeItemUseLast =' '        private void RestoreActiveItemOrdinal('
-    Span $a '        private sealed class ActiveItemAnswer' '        private void ClearActiveItemSlotReceipts('
-    Span $a '        private sealed class PendingActiveItemRequest' '        private void SendActiveItemRequest('
-    Span $a '        private readonly List<PendingActiveItemRequest> activeItemPending' '        private void InstallActiveItemHooks('
-    Span $a '        private void RememberActiveItemAnswer(' '        // The two answers that carry no outcome'
-    foreach ($p in 'private void CollectCorpseBlastTargets(', 'private int ExplodeCorpsesInRoom(', 'private void SendCorpseBlastFx(',
-        'public static bool ActiveItemCorpseBlastPrefix(', 'private bool AnyCorpseInUserRoom(', 'private PlayerController LocalOwnerForActiveItem(',
-        'public static void ActiveItemUsePostfix(', 'private void RejectActiveItemUse(', 'private void ReportActiveItemUnknown(',
-        'private void MarkActiveItemRetired(', 'private Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(',
-        'private bool EnsureActiveItemAnswerRoom(', 'private void PruneActiveItemAnswerOrder(', 'private static bool ActiveProfileHasSharedHalf(',
-        'private byte[] BuildActiveItemRequest(', 'private byte[] BuildActiveItemUsedPacket(', 'private void SendActiveItemReceipt(',
-        'private byte[] ActiveItemAckLookup(', 'private bool RememberActiveItemAck(', 'private void RollbackRejectedActiveItem(',
-        'private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect,') {Member $a $p}
-    '[StructLayout(LayoutKind.Explicit)]'
-    Member (Source Combat) 'private struct StatsBytes'
-    $execute = Member $a 'private Vector2 ExecuteAuthoritativeActiveProfile('
-    Span $execute '        private Vector2 ExecuteAuthoritativeActiveProfile(' '                if (profile == ActiveProfileDrill)'
-    $execute.Substring($execute.IndexOf('            if (profile == ActiveProfileCorpseBlast)'))
-    $handle = Member $a 'private void HandleActiveItemUse('
-    Span $handle '        private void HandleActiveItemUse(' '            if ((requestFlags & ActiveItemRequestFlagsReceipt)'
-    Span $handle '            Dictionary<uint, ActiveItemAnswer> answers =' '            if (HandleActiveItemShieldEndRequest'
-    Span $handle '            ActiveItemAnswer recorded;' '            CheeseWheelLease lease;'
-    '            Vector2 origin=Vector2.zero,effectPoint=point;'
-    Span $handle '            long rateKey = ActiveItemRateKey(' '            Func<byte> roomEffect = null;'
-    '            Func<byte> roomEffect=null;'
-    Span $handle '            MarkActiveItemRetired(connection.assignedSlot, ordinal);' '            if (profile == ActiveProfileEscape)'
-    '        }'
-    $receive = Member $a 'private void HandleActiveItemUsed('
-    Span $receive '        private void HandleActiveItemUsed(' '            if (HandleActiveItemShieldEndResult'
-    Span $receive '            bool ordinaryRejection =' '            // Shared answers reach other peers'
-    Span $receive '            bool ackPending = false;' '                // A first answer can also arrive'
-    '            } if(ackPending && ackOwnerSlot==mySlot) SendActiveItemReceipt(ackFrom,1); }'
-    Span $items '    readonly Dictionary<uint,TeleporterUse> teleporterUses' '    // The stub explosion'
+    Pick Goop EtgMultiplayerPlugin 'goopState'
+    Pick GoopNativeAdapter EtgMultiplayerPlugin 'GoopCellComparer'
+    Pick ActiveEffects EtgMultiplayerPlugin 'activeEffectsState'
+    Pick ItemSustainedTxns EtgMultiplayerPlugin 'ActiveItemAnswer'
+    Pick ActiveEffectFeedback EtgMultiplayerPlugin 'PendingActiveItemRequest PendingActiveUseBatch'
+    # Keep host-facing production ports and their current domain bodies. The external
+    # inventory/transport and unrelated profiles are the same boundaries as in R29.
+    Pick ActiveEffectNativeHooks EtgMultiplayerPlugin 'ActiveItemCorpseBlastPrefix ActiveItemUsePostfix RollbackRejectedActiveItem'
+    Pick ActiveEffects EtgMultiplayerPlugin 'AnyCorpseInUserRoom LocalOwnerForActiveItem ExplodeCorpsesInRoom ExecuteAuthoritativeActiveProfile ActiveWorldTeleporters ActiveWorldHitScope ActiveWorldSendRequest ActiveWorldWireId ActiveWorldBroadcast ActiveWorldRevive ActiveWorldWrite32 ActiveWorldWriteDirection ActiveWorldWritePosition'
+    Member (Source ActiveEffects) 'private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect,'
+    Pick ItemSustainedTxns EtgMultiplayerPlugin 'HandleActiveItemUse AuthorityState AuthorityPeerView AuthorityPeers AuthorityIsClient AuthorityHosting AuthoritySessionStarted AuthorityIsManagedActiveProfile AuthorityLogBoth AuthorityIsFinite AuthorityReadActiveItem AuthorityPendingTeleporterResult AuthorityBuildActiveItemUsedPacket AuthorityMarkActiveItemRetired AuthorityVerboseLogs AuthorityExecuteAuthoritativeActiveProfile'
+    Pick ActiveEffectFeedback EtgMultiplayerPlugin 'BuildActiveItemRequest BuildActiveItemUsedPacket HandleActiveItemUsed MarkActiveItemRetired ProtocolRollback ProtocolSlot ProtocolHasHost ProtocolSendToHost ProtocolDrillEntered ProtocolRestoreEscape ProtocolForgetEscape'
+    Pick ActiveEffectFeedback EtgMultiplayerPlugin 'PutActiveItemFields'
+    $w=Source ActiveEffectWorld
+    $au=Source ActiveEffectAuthority
+    $pr=Source ActiveEffectProtocol
+    $flows = @(
+        '} internal static class ActiveItemWorldFlow {'
+        foreach($p in 'internal static PlayerController LocalOwnerForActiveItem(', 'internal static bool AnyCorpseInUserRoom(', 'internal static void CollectCorpseBlastTargets(', 'internal static int ExplodeCorpsesInRoom(', 'internal static void SendCorpseBlastFx(', 'internal static uint SubmitActiveProfile(EtgMultiplayerPlugin host, PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect,'){ Member $w $p }
+        'static void FireCorpseSynergyBullet(EtgMultiplayerActiveEffectsState state,CorpseExplodeActiveItem item,Vector2 at,Vector2 dir,PlayerController pc){throw new Exception("unexpected projectile boundary");}'
+        $execute=Member $w 'internal static Vector2 ExecuteAuthoritativeActiveProfile('
+        Span $execute '        internal static Vector2 ExecuteAuthoritativeActiveProfile(' '                if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileDrill)'
+        $tail='            if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileCorpseBlast)'
+        if(!$execute.Contains($tail)){throw 'missing corpse branch'}
+        $execute.Substring($execute.IndexOf($tail))
+        '} static class ActiveItemAuthorityFlow {'
+        foreach($p in 'internal static long ActiveItemRateKey(', 'internal static Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(', 'internal static bool EnsureActiveItemAnswerRoom(', 'internal static void PruneActiveItemAnswerOrder(', 'internal static bool ActiveProfileHasSharedHalf(', 'internal static void RejectActiveItemUse(', 'internal static void ReportActiveItemUnknown('){Member $au $p}
+        Span $au '        internal static void RememberActiveItemAnswer(' '        // The two answers that carry no outcome'
+        'static void RetireActiveItemAnswersForRebind(EtgMultiplayerPlugin h,int slot,Guid id){h.RetireActiveItemAnswersForRebind(slot,id);} static void SendActiveItemAnswerToConsumers(EtgMultiplayerPlugin h,ActiveItemAnswer a,uint ord,bool retry=false,bool only=false){h.SendActiveItemAnswerToConsumers(a,ord,retry,only);} static void AnswerActiveItemDeferred(EtgMultiplayerPlugin h,Peer p,int i,uint o,byte b,Vector2 v){h.AnswerActiveItemDeferred(p,i,o,b,v);} static void AnswerActiveItemIndeterminate(EtgMultiplayerPlugin h,Peer p,int i,uint o,byte b,Vector2 v){h.AnswerActiveItemIndeterminate(p,i,o,b,v);}'
+        $handle=Member $au 'internal static void HandleActiveItemUse('
+        Span $handle '        internal static void HandleActiveItemUse(' '            if ((requestFlags & V.ActiveItemRequestFlagsReceipt)'
+        Span $handle '            Dictionary<uint, ActiveItemAnswer> answers =' '            if (host.AuthorityHandleActiveItemShieldEndRequest'
+        Span $handle '            ActiveItemAnswer recorded;' '            CheeseWheelLease lease;'
+        '            Vector2 origin=Vector2.zero,effectPoint=point;'
+        Span $handle '            long rateKey = ActiveItemRateKey(' '            Func<byte> roomEffect = null;'
+        '            Func<byte> roomEffect=null;'
+        Span $handle '            host.AuthorityMarkActiveItemRetired(connection.assignedSlot, ordinal);' '            if (profile == V.ActiveProfileEscape)'
+        '} } static class ActiveItemProtocolFlow {'
+        Pick ActiveEffectProtocol ActiveItemProtocolFlow 'Capture Begin Supersede Settle'
+        'internal static bool EncodeLineAim(Vector2 v,out byte f,out byte l){throw new NotSupportedException();} internal static bool ResolveLineAim(byte f,byte l,Vector2 p,Vector2 o,out Vector2 a){throw new NotSupportedException();}'
+        foreach($p in 'internal static byte[] BuildActiveItemRequest(', 'internal static byte[] BuildActiveItemUsedPacket(', 'internal static void SendActiveItemReceipt(', 'internal static byte[] ActiveItemAckLookup(', 'internal static bool RememberActiveItemAck(', 'internal static void MarkActiveItemRetired('){Member $pr $p}
+        'static int ActiveItemWireId(EtgMultiplayerPlugin h,int id){return h.ActiveItemWireId(id);} static PlayerItem ReadActiveItem(EtgMultiplayerPlugin h,int id){return h.ReadActiveItem(id);}'
+        $receive=Member $pr 'internal static void HandleActiveItemUsed('
+        Span $receive '        internal static void HandleActiveItemUsed(' '            if (host.ProtocolHandledEnd('
+        Span $receive '            bool ordinaryRejection =' '            // Shared answers reach other peers'
+        Span $receive '            bool ackPending = false;' '                // A first answer can also arrive'
+        '            } if(ackPending && ackOwnerSlot==host.ProtocolSlot) SendActiveItemReceipt(host,ackFrom,1); } }'
+    ) -join [Environment]::NewLine
+    $flows
+    'public partial class EtgMultiplayerPlugin {'
+    Pick Combat EtgMultiplayerPlugin 'StatsBytes'
+    'internal class TeleporterUse { public PlayerItem Item; }'
+    foreach($type in 'AuthorityValues','ActiveWorldValues','ActiveItemProtocolLimits'){
+        $alias=@{AuthorityValues='V';ActiveWorldValues='ActiveWorldValues';ActiveItemProtocolLimits='Limits'}[$type]
+        $unit=@{AuthorityValues='ItemSustainedTxns';ActiveWorldValues='ActiveEffects';ActiveItemProtocolLimits='ActiveEffectFeedback'}[$type]
+        $names=@([regex]::Matches($flows,('\b(?:'+$alias+'|'+$type+')\.(\w+)'))|% {$_.Groups[1].Value}|Sort-Object -Unique)
+        "internal static class $type {"
+        $parent=Pick $unit EtgMultiplayerPlugin $type
+        foreach($name in $names){$m=[regex]::Match($parent,('internal const \w+ '+$name+' = [^;]+;'));if(!$m.Success){throw "Missing $type.$name"};$m.Value}
+        '}'
+    }
+    'internal static class EconomyPacketAccess {internal const byte MsgActiveItemUsed=EtgMultiplayerPlugin.MsgActiveItemUsed;} internal static class PacketValidationValues {internal static bool IsFinite(float v){return EtgMultiplayerPlugin.IsFinite(v);}}'
+    'internal sealed class CombatHitScopeCore {'
+    Pick CombatHitScopeCore CombatHitScopeCore 'applyingEffectSlot applyingEffectCause EffectFrame CaptureEffect BeginEffect DescribeEffect RestoreEffect'
+    '} readonly CombatHitScopeCore combatHitScope=new CombatHitScopeCore();'
+
+    $edges=Span $items '    readonly Dictionary<uint,TeleporterUse> teleporterUses' '    // The stub explosion'
+    # Allow namespace-level services to reach the existing fixture I/O boundaries.
+    $edges -creplace '(?m)^    (void (?:RetireActiveItemAnswersForRebind|SendActiveItemAnswerToConsumers|AnswerActiveItemDeferred|AnswerActiveItemIndeterminate)|int ActiveItemWireId|PlayerItem ReadActiveItem)\(', '    internal $1(' -creplace '(?m)^    short QuantiseCorpse','    static short QuantiseCorpse'
     Span $items '    static GameObject Corpse(' '    static void Contest()'
 @'
     const int Iterations=8192;
@@ -172,7 +232,7 @@ public class EtgMultiplayerPlugin {
         return wire;
     }
     void Freeze(){
-        goopDefinitions.Add(manager.goopDefinition);
+        goopState.goopDefinitions.Add(manager.goopDefinition);
         sample=new GoopCutSample {sampleTick=100,wire=GoopNativeLightToWire(new GoopNativeLightCell{
             occupied=true,isFrozen=true,remainingFreezeTimer=3f,remainingLifespan=1.1f},0)};
         // Native 1211-44: spent freeze starts the fade. UVs and neighboring
@@ -239,26 +299,26 @@ public class EtgMultiplayerPlugin {
         byte[] result=h.Apply(use);
         string label=" count="+targets+" mask="+mask+" fxThrow="+throwFx;
         Check(Exploder.calls==targets && SpawnManager.attempts==targets && UnityEngine.Object.destroys==(mask==5?1:0)
-            && registry.Count==2 && registry[0]==other && registry[1]==missing && h.corpseBlastScratch.Count==0,"cleanup"+label);
-        Check(h.applyingEffectSlot==-1 && h.applyingEffectCause=="none" && h.activeItemCorpseBlastExploded==expected,"count and scope"+label);
+            && registry.Count==2 && registry[0]==other && registry[1]==missing && h.activeEffectsState.corpseBlastScratch.Count==0,"cleanup"+label);
+        Check(h.combatHitScope.CaptureEffect().Slot==-1 && h.combatHitScope.CaptureEffect().Cause=="none" && h.activeEffectsState.activeItemCorpseBlastExploded==expected,"count and scope"+label);
         bool unknown=mask!=0 || throwFx;
         bool success=targets!=0 && !unknown;
-        Check(h.sends==(success?1:0) && h.corpseBlastFxSent==(success?targets:0)
+        Check(h.sends==(success?1:0) && h.activeEffectsState.corpseBlastFxSent==(success?targets:0)
             && (success?h.fx[6]==targets:h.fx==null),"FX"+label);
         if(mask!=0){
-            Check(h.corpseBlastPoints.Count==0 && h.corpseBlastFlags.Count==0 && h.corpseBlastDirections.Count==0,"discard incomplete FX"+label);
-            Check(h.activeItemUseLastUnknown.Contains((targets-expected)+" target(s)") && h.activeItemUseLastUnknown.Contains("primary "),
+            Check(h.activeEffectsState.corpseBlastPoints.Count==0 && h.activeEffectsState.corpseBlastFlags.Count==0 && h.activeEffectsState.corpseBlastDirections.Count==0,"discard incomplete FX"+label);
+            Check(h.activeEffectsState.activeItemUseLastUnknown.Contains((targets-expected)+" target(s)") && h.activeEffectsState.activeItemUseLastUnknown.Contains("primary "),
                 "aggregate primary failures"+label);
         }
         Check(result[5]==(success?ActiveItemResultExecuted:ActiveItemResultRejected)
             && result[6]==(unknown?ActiveItemReasonIndeterminate:success?ActiveItemReasonNone:ActiveItemReasonProfile)
-            && h.activeItemUseUnknown==(unknown?1:0) && h.activeItemUseExecuted==(success?1:0)
-            && h.activeItemCorpseBlastAccepted==(success?1:0) && h.activeItemUseRejected==(targets==0?1:0)
-            && h.activeItemUseAccepted==(targets==0?0:1) && h.activeItemNextAllowed.Count==(targets==0?0:1),"terminal"+label);
+            && h.activeEffectsState.activeItemUseUnknown==(unknown?1:0) && h.activeEffectsState.activeItemUseExecuted==(success?1:0)
+            && h.activeEffectsState.activeItemCorpseBlastAccepted==(success?1:0) && h.activeEffectsState.activeItemUseRejected==(targets==0?1:0)
+            && h.activeEffectsState.activeItemUseAccepted==(targets==0?0:1) && h.activeEffectsState.activeItemNextAllowed.Count==(targets==0?0:1),"terminal"+label);
         registry.Add(Corpse(player.CurrentRoom));Time.unscaledTime+=1f;
         Check(h.Apply(use)==result && registry.Count==3 && Exploder.calls==targets && h.sends==(success?1:0),"cached replay"+label);
         c.Receive(result);c.Receive(result);
-        Check(c.activeItemPending.Count==0 && c.activeItemAnswerReacks==1 && c.receipt[6]==(unknown?2:success?1:3)
+        Check(c.activeEffectsState.activeItemPending.Count==0 && c.activeEffectsState.activeItemAnswerReacks==1 && c.receipt[6]==(unknown?2:success?1:3)
             && c.template.numberOfUses==(targets==0?3:2) && c.template.CurrentDamageCooldown==(targets==0?0:120)
             && c.template.CurrentRoomCooldown==(targets==0?0:3) && c.template.CurrentTimeCooldown==(targets==0?0:8),"refund only no-op"+label);
     }
@@ -280,8 +340,8 @@ public class EtgMultiplayerPlugin {
             start=GC.GetAllocatedBytesForCurrentThread();
             for(int i=0;i<Iterations;i++){
                 registry.Add(target);
-                if(ExplodeCorpsesInRoom(template,Vector2.zero,1,0)==1 && corpseBlastPoints.Count==1
-                    && ExplodeCorpsesInRoom(template,Vector2.zero,1,0)==0 && corpseBlastPoints.Count==0)good++;
+                if(ExplodeCorpsesInRoom(template,Vector2.zero,1,0)==1 && activeEffectsState.corpseBlastPoints.Count==1
+                    && ExplodeCorpsesInRoom(template,Vector2.zero,1,0)==0 && activeEffectsState.corpseBlastPoints.Count==0)good++;
             }
             long core=GC.GetAllocatedBytesForCurrentThread()-start;
             Check(good==2*Iterations && Exploder.calls-attempted==Iterations && SpawnManager.attempts-despawns==Iterations,"warm witnesses");

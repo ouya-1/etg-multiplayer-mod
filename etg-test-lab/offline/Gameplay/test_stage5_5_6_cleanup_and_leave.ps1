@@ -2,7 +2,105 @@
 # #2450 / #2451. Run in a fresh pwsh. In-memory C# 5 slices; no game, transport or disk output.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../../support/t3/Life/Sources.ps1')
-. (Join-Path $PSScriptRoot '../../support/t3/Life/CleanupAndLeave.ps1')
+$authority = Get-LifeAuthority
+$files = 'Lifecycle BossRevival HeroSacrifice Session Mod ModNetworkHeartbeat ModSendCoalesce ModProtocolIngress Transport Identity Combat Pickups FoyerLobby HostContinuation DifficultyRewards SessionAuthorityAccess NativeEnemyObstacles ChallengeRoomTransport CoopLifeReplicationCore CoopProtectionManager CoopRecoveryInteractionCore RosterAnnouncementLedgerCore FoyerLobbyMembershipCore LobbyReadinessCore PickupOutcomeCapacityGateCore SessionAdmissionTransitionsCore GhostEquipment GhostForm GhostDamage GhostShots Clone Vitals CoinAttract MidRunJoin RecoveryCompletion'
+$index = New-TestInputIndex -SourceFiles @(foreach ($file in $files.Split(' ')) {
+    Get-LifePath $file
+})
+$owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$fields = @(
+    'LifePhaseAlive LifePhaseDowned LifePhaseReviving LifePhaseCancelled LifePhaseReviveCommitted LifePhaseRecovering'
+    'LifeReasonNone LifeReasonFloorLoad LifeReasonRescuerLost LifeProfileNone LifeProfileDowned LifeProfileReviving LifeProfileRecovering'
+    'coopLives rescueChannels rescueSequences coopLifeReplication receivedCoopLifeRevision hasCoopLifeRevision'
+    'coopRecoveryInteraction rescueSendTimer localLifeState connectionState localRecoveryVitals ghostShotReceiveSequence midRunGhostWait'
+    'coopProtection wipeHoldSeconds gameOverRequested victorySettlementGate cloneFloorPreparation teamCloneWaitSlot'
+    'bossRevivalInvocation bossNativeRevival bossRevivalAborted'
+    'bossMetaRewardDedup MaxPeers PeerTimeout FloorLoadPeerTimeout peers participants remotePlayers sendFlow'
+    'peerSeatsReleased peerLeaveRequests heartbeatIdentity coinAttractSnapshot sessionAdmission'
+    'hitHistories deferredHostHitQueues deferredHostHitCount deferredHostHitCursor rosterAnnouncements'
+    'DropReceiptWindowSize dropReceiptWindows pickupOutcomes pickupOutcomeCapacityGate LobbyReconnectHoldSeconds'
+    'lobbyHolds lobbyHoldMask lobbyHoldSeconds lobbyMembership lobbyReadiness lobbyNames lobbyReturning lobbyRemovedIdentities lobbyRemovedSteamIds'
+) -split ' '
+$methods = @(
+    'RunCleanupStepIsolated ClearTransientRevivals ClearClientLinkEffects ClearClientLinkPresentation ClearRetiredSlotVisuals PrepareCoopFloorLoad ResetCoopSession ClearBossRevival ResetBossMetaRewardDedup SetLifePhase LifeIsDown GetCoopLife'
+    'SetLocalDowned SetLocalLifePhase SetLocalRecoveryStart SetLocalAliveAndClearRecoveryStart CancelRescueChannel PublishRescueCancellation'
+    'TickPeerMaintenance EffectivePeerTimeout RemovePeerAndRetire DiscardConnectionWork DiscardHostHitQueue RemoveRemotePlayer'
+    'DropConnection CloseHostPeer HandlePeerLeaveRequest ReleaseDepartedSeat ParticipantSlotReserved ParticipantForSlot'
+    'TryHoldLobbySeat UpdateLobbyHolds ReleaseLobbyHold RemoveLobbyMember FindAbsentHostSeat ReleaseAbsentHostSeat'
+) -split ' '
+$product = New-TestProjection -Index $index -MemberIds @(
+    foreach ($p in 'localRescueSequence','localDownAnchor','coopProtectedPlayer','coopProtectedPlayerId','victorySettlementRequested','bossRevival','pendingTransportRecovery','lobbyMembers','lobbyEpoch','lobbyStage','localMidRunGhostWaiting','localCloneWaiting','clonePreparationPending','teamCloneSlot','localGhostSpeed') { "P:$owner.$p" }
+    foreach ($nested in 'CoopLife','RescueChannel','HitHistory','DeferredHostHitQueue','PickupOutcome','DropReceiptWindow','SharedKeyChimeClaim','BossRevivalInvocationCore','VictorySettlementRequestGateCore','CloneFloorPreparationCore','TeamCloneWaitSlotCore','CoinAttractSnapshotFrameCore') {
+        "T:$owner.$nested"
+    }
+    "P:$owner.localDowned", "P:$owner.localLifePhase", "P:$owner.localRecoveryStart"
+    foreach ($field in $fields) { "F:$owner.$field" }
+    foreach ($method in $methods) { (Get-TestMember -Index $index -TypeName $owner -Kind Method -Name $method).Id }
+)
+$peerFields = @(
+    'handle participantId incarnationId admissionAttempt assignedSlot contentVerified hasIdentity charIdentity lastRx originBinding'
+    'lastSentStamp lastPeerStamp rttMs lastRttSampleAt nextPingAt rttEchoMisses loadedFloor floorReplayedFloor hostResumeRequired'
+    'drillRoomReplayCursor drillRoomAcknowledgedCursor drillRoomRetryAt drillRoomReplayCut drillRoomReplayStarted'
+    'layoutFloor layoutHash layoutJudgedFloor genAuthoritySend transportRecoveryPending blankLedger environmentLedger environmentInFlight lastDropOperation'
+) -split ' '
+$peer = New-TestProjection -Index $index -MemberIds @(foreach ($field in $peerFields) { "F:$owner.Peer.$field" })
+
+# Keep unobserved native presentation and transport endpoints explicit and inert.
+$seams = @(
+    'void ClearClientDisconnectExtras(string phase) {}'
+    foreach ($name in ('ResetRatMazeRecoveryBaseline BeginGunSoulWorldRecovery ReleaseDrillRoomsOnDisconnect ClearBossAssemblies ' +
+        'ClearPastScene ClearPingSnapshot ClearPlayerShotState ClearCoopPastDuel ClearSuperhotClock ClearNetworkChallengeRooms ' +
+        'ClearRoomChallengePlaceables ClearAuthoredAudioPlayback EndPersonalBook HandoffPersonalPause ClearGhosts ResetMapTeleportPending ' +
+        'EndClientBossIntro ClearBossDeathView ResetCameraZoomLeases ClearBossMusicState ClearTreadnaughtPresentation ' +
+        'ClearPendingEnemyHits').Split(' ')) { "void $name() {}" }
+    foreach ($name in ('ClearCompanionPetSlot ClearPlayerBurnBurstSlot ClearPlayerCosmicSlot ClearCompatPersistentVisualSlot ' +
+        'ClearPlayerBattleStandardSlot ClearPlayerRageFaceSlot ClearPlayerJetpackSlot ClearGunLightSlot ClearTalkingGunSlot ' +
+        'ClearBlackHolePresentationSlot ClearInstantSingleVisualSlot ClearCompatProjectileImpactVfxSlot ClearCompatAttachedVfxSlot ' +
+        'ClearCompatWorldPointVfxSlot CleanupSlotFromAllMineCarts ClearPlayerCigaretteSlot ClearPlayerDownwellAfterImageSlot ' +
+        'ClearSlotVitalsEquipment RemoveBelloParticipant RemoveDoctorParticipant ReleaseGhostCorpse ReleaseMinimapMarker InvalidatePingSlot ' +
+        'RemoveRemoteTarget ReleasePresentation DestroyShadowPeer RetirePlayerCheeseGhost RetirePlayerCardboardGhost ReleaseGhostMinimapForSlot'
+    ).Split(' ')) { "void $name(int slot) {}" }
+) -join [Environment]::NewLine
+# Bind the actual owners and host forwarders; native endpoints remain explicit seams.
+function Slice-CoopMembers($type, [string]$members) {
+    $ids = foreach ($spec in $members.Split(' ')) {
+        $kind,$name = $spec.Split(':',2)
+        "$($kind):$type.$name"
+    }
+    (New-TestProjection -Index $index -MemberIds $ids).Code
+}
+$hostCores = @(
+    'internal struct ParticipantIdentityPort {'
+    Slice-CoopMembers "$owner.ParticipantIdentityPort" 'F:owner M:#ctor(EtgMultiplayer.EtgMultiplayerPlugin) P:sessionStarted P:IsClient P:mySlot P:participantId P:participants P:remotePlayers'
+    '}'
+    foreach ($core in 'CoopLifeReplicationCore','CoopRecoveryInteractionCore','RosterAnnouncementLedgerCore','FoyerLobbyMembershipCore','SessionAdmissionTransitionsCore','PickupOutcomeCapacityGateCore') {
+        (Get-TestMember -Index $index -Id "T:EtgMultiplayer.$core").Source
+    }
+    'private sealed class CoopProtectionManager {'
+    Slice-CoopMembers 'EtgMultiplayer.CoopProtectionManager' 'F:coopProtectedPlayer F:coopProtectedPlayerId P:Player P:PlayerId M:ClearIdentity'
+    '} private sealed class LocalRecoveryVitalsCore {'
+    Slice-CoopMembers "$owner.LocalRecoveryVitalsCore" 'F:localGhostSpeed P:GhostSpeed M:ClearGhostSpeed'
+    '} private sealed class MidRunGhostWaitFlagCore {'
+    Slice-CoopMembers "$owner.MidRunGhostWaitFlagCore" 'F:Flow P:Waiting M:BeginHostDirectedWait M:EndWait'
+    '} private sealed class HeartbeatIdentityAnnouncementCore {'
+    Slice-CoopMembers "$owner.HeartbeatIdentityAnnouncementCore" 'F:lastSentIdentity M:TryGetForReplay(System.Byte@)'
+    '} private sealed class LobbyReadinessCore {'
+    Slice-CoopMembers 'EtgMultiplayer.LobbyReadinessCore' 'F:lobbyStage P:Stage M:LeaveFoyer(System.Int32) M:RetainMembers(System.Byte)'
+    '} private static class SendCoalesceFlow { internal sealed class State {'
+    Slice-CoopMembers 'EtgMultiplayer.SendCoalesceFlow.State' 'F:pendingTransportRecovery F:broadcastSends M:#ctor(System.Int32)'
+    '} }'
+) -join [Environment]::NewLine
+$outer = @(
+    (New-TestProjection -Index $index -MemberIds 'T:EtgMultiplayer.CoopRevivalKind','T:EtgMultiplayer.PeerHandle','T:EtgMultiplayer.DisconnectReason').Code
+    'internal static class GhostShotReplication { internal sealed class GhostShotReceiveSequenceCore {'
+    Slice-CoopMembers 'EtgMultiplayer.GhostShotReplication.GhostShotReceiveSequenceCore' 'F:receivedGhostShotSequence P:Current M:ResetForNewRun'
+    '} }'
+    'internal static class ParticipantIdentityFlow {'
+    Slice-CoopMembers 'EtgMultiplayer.ParticipantIdentityFlow' 'M:ParticipantSlotReserved(EtgMultiplayer.EtgMultiplayerPlugin.ParticipantIdentityPort,System.Int32) M:ParticipantForSlot(EtgMultiplayer.EtgMultiplayerPlugin.ParticipantIdentityPort,System.Int32)'
+    '} internal sealed class MidRunJoinFlow {'
+    Slice-CoopMembers 'EtgMultiplayer.MidRunJoinFlow' 'F:localMidRunGhostWaiting P:Waiting M:BeginHostDirectedWait M:EndWait'
+    '}'
+) -join [Environment]::NewLine
 
 $fixture = @'
 using System;
@@ -11,13 +109,17 @@ using System.Collections.Generic;
 using System.Net;
 using EtgMultiplayer;
 
-public sealed class Stage556
+using Stage556 = EtgMultiplayer.EtgMultiplayerPlugin;
+using GhostShotReceiveSequenceCore = EtgMultiplayer.GhostShotReplication.GhostShotReceiveSequenceCore;
+namespace EtgMultiplayer {
+/* OWNERS */
+public sealed class EtgMultiplayerPlugin
 {
     /* PRODUCT */
-    sealed class Peer { /* PEER */ }
+    internal sealed class Peer { /* PEER */ }
 
     // Native, rendering and network dependencies are seams. Observe the cleanup calls, not Unity outcomes.
-    struct Vector2 { public float x; public static Vector2 zero; }
+    internal struct Vector2 { public float x; public static Vector2 zero; }
     struct Color { public static Color white; }
     class Health { public bool IsDead; }
     class PlayerController { public bool IsGhost; public Health healthHaver = new Health(); }
@@ -29,11 +131,11 @@ public sealed class Stage556
     }
     static class Time { public static float unscaledTime; }
     static class Dungeonator { public static class Dungeon { public static bool IsGenerating; } }
-    bool IsClient, localMidRunGhostWaiting, localCloneWaiting, clonePreparationPending, settlement;
-    int preparedCloneFloor, floorWork, restored, healed, pastQueue, ghostIcons;
-    byte teamCloneSlot, localCloneSlot;
-    float localGhostSpeed;
-    uint receivedGhostShotSequence;
+    bool IsClient, settlement;
+    int floorWork, restored, healed, pastQueue, ghostIcons;
+    class SteamSocketSend {}
+    IEnumerator RunBossRevival(PlayerController player) { return new Routine(); }
+    uint receivedGhostShotSequence { get { return ghostShotReceiveSequence.Current; } }
     HashSet<int> coopSignals = new HashSet<int>(), ghostExploredRooms = new HashSet<int>();
     const int AllFloorWork = (1 << 12) - 1;
     sealed class Routine : IEnumerator, IDisposable {
@@ -66,7 +168,7 @@ public sealed class Stage556
     void ResetSettlement() { settlement = false; }
     void RestoreCoopPlayer(bool heal) {
         restored++; if (heal) healed++;
-        coopProtectedPlayer = null; SetLocalDowned(false);
+        coopProtection.ClearIdentity(); SetLocalDowned(false);
     }
     void RestoreCoopPlayerNative(PlayerController p, bool heal, bool own, bool prevent, bool collisions, Color c, Action validate) {
         p.IsGhost = false; restored++; if (heal) healed++;
@@ -76,9 +178,9 @@ public sealed class Stage556
     struct DeferredHostHit {}
     class PickupState {}
     class PickupObject {}
-    class GenAuthoritySendState {}
-    class TransactionLedger : HashSet<int> {}
-    class EnvironmentTransactionLedger : HashSet<int> {}
+    internal class GenAuthoritySendState {}
+    internal class TransactionLedger : HashSet<int> {}
+    internal class EnvironmentTransactionLedger : HashSet<int> {}
     static class WireProtocol { public static uint OriginKey(uint b) { return b; } }
     static class TransactionDomains { public const int Blank = 1; }
     class Routes {
@@ -115,7 +217,9 @@ public sealed class Stage556
     void CaptureDrillParticipantPosition(Peer p) {}
     void ForgetDeathAckForSlot(int slot) {}
     void DumpLinkLedger(Peer p, string reason) {}
-    void LogBoth(string text) {}
+    void LogBoth(string text) {
+        if (text.StartsWith("Cleanup failed phase=", StringComparison.Ordinal)) Console.WriteLine(text);
+    }
     void TickLobbyRemovals() {}
     void FlushRelayedPlayerPoseBatches() {}
     bool TickRemoteLeave() { return false; }
@@ -123,7 +227,7 @@ public sealed class Stage556
     float followLoadTimer = -1;
     object clientLoadingFloor, gunSoulReset;
     Guid admissionAttemptId, wireSessionId, participantId = Guid.NewGuid();
-    int heroSacrificeSlot = -1, coinAttractSnapshotFrame;
+    int heroSacrificeSlot = -1;
     byte[] BuildSlotAssignment(Peer p) { return null; }
     byte[] BuildIdentityPacket(int slot, byte character, Guid id) { return null; }
     void SendTo(byte[] packet, PeerHandle h) {}
@@ -157,7 +261,7 @@ public sealed class Stage556
     Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
     void ClearRemotePlayers() { remotePlayers.Clear(); }
     void HandleSteamClientPeerTimeout() { steamTimeouts++; }
-    void ResetMidRunJoinState(bool preserveLocalGhostWait) { if (!preserveLocalGhostWait) localMidRunGhostWaiting = false; }
+    void ResetMidRunJoinState(bool preserveLocalGhostWait) { if (!preserveLocalGhostWait) midRunGhostWait.EndWait(); }
     void RetireRemoteIdentity(int slot, Peer p) {}
     void RetirePlayerShotPeer(Peer p) {}
     void ReleaseLocalCartRole(PlayerController p) {}
@@ -165,29 +269,35 @@ public sealed class Stage556
     void ResetHeartStorageSlot(byte slot) {}
     /* SEAMS */
 
-    static int checks;
+    static System.Reflection.FieldInfo StateField(object owner, string name) { return owner.GetType().GetField(name,System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic); }
+    static T Read<T>(object owner, string name) { return (T)StateField(owner,name).GetValue(owner); }
+    static void Seed(object owner, string name, object value) { StateField(owner,name).SetValue(owner,value); }
+    static int checks, failures;
     static void Check(bool ok, string name) {
-        if (!ok) throw new Exception("FAIL " + name);
         checks++;
+        if (!ok) { failures++; Console.WriteLine("FAIL " + name); }
     }
     static void Group(string name, Action run) {
-        int before = checks; run();
-        Console.WriteLine("PASS " + name + " checks=" + (checks-before));
+        int before = checks, failedBefore = failures;
+        try { run(); }
+        catch (Exception error) { failures++; Console.WriteLine("FAIL " + name + ": " + error); }
+        Console.WriteLine((failures == failedBefore ? "PASS " : "FAIL ") + name + " checks=" + (checks-before) + " failures=" + (failures-failedBefore));
     }
-    Stage556() {
-        SeedSessionAuthority(started:true, host:true, hostFloor:3); peerAnnounceTimer = 20f;
-        pickupOutcomes[1] = new PickupOutcome(); pickupOutcomeCapacityBlocked = true;
+    EtgMultiplayerPlugin() {
+        SeedSessionAuthority(started:true, host:true, hostFloor:3); Seed(rosterAnnouncements, "peerAnnounceTimer", 20f);
+        pickupOutcomes[1] = new PickupOutcome(); pickupOutcomeCapacityGate.RememberFailedReclaim();
     }
     CoopLife DirtyFloor() {
-        bossRevival = new Routine();
+        bossRevivalInvocation.BindAndCreateRoutine(this, new PlayerController());
         floorWork = AllFloorWork; coopSignals.Add(1); ghostExploredRooms.Add(1);
-        localDownAnchor.x = localGhostSpeed = wipeHoldSeconds = coopLifeSendTimer = 1;
+        coopLifeReplication.AnchorDownedPlayerAt(new Vector2 { x=1 }); coopLifeReplication.RestartBroadcastInterval();
+        Seed(localRecoveryVitals, "localGhostSpeed", 1f); wipeHoldSeconds = 1f;
         SetLocalRecoveryStart(1);
-        localRescueTarget = 1; rescueChannels[0] = new RescueChannel { target=1 };
-        rescueSequences[0] = 23; localRescueSequence = 33; rescueSendTimer = .05f;
-        coopLifeRevision = 40; receivedCoopLifeRevision = 37; hasCoopLifeRevision = true;
-        receivedGhostShotSequence = 51; preparedCloneFloor = 3; teamCloneSlot = localCloneSlot = 2;
-        gameOverRequested = victorySettlementRequested = suppressWipeDeathAnimation = settlement = true;
+        coopRecoveryInteraction.TryBeginRescuePulse(1); rescueChannels[0] = new RescueChannel { target=1 };
+        rescueSequences[0] = 23; coopLifeReplication.ResumeRescueSequence(33); rescueSendTimer = .05f;
+        for (int i=0; i<40; i++) coopLifeReplication.NextPacketRevision(); receivedCoopLifeRevision = 37; hasCoopLifeRevision = true;
+        Seed(ghostShotReceiveSequence, "receivedGhostShotSequence", 51u); cloneFloorPreparation.RecordSelection(3,2); teamCloneWaitSlot.SelectWaitingSlot(1);
+        gameOverRequested = settlement = true; victorySettlementGate.TryRequest(); coopLifeReplication.BeginSettlementKneel();
         bossMetaRewardDedup.Add("boss"); pastQueue = ghostIcons = 1;
         CoopLife life = GetCoopLife(1);
         life.identity = Guid.NewGuid(); life.deaths = 3; life.revivedDeaths = 1; life.lifeRevision = 10;
@@ -198,8 +308,8 @@ public sealed class Stage556
     }
     void CheckTransient() {
         Check(floorWork == 0 && coopSignals.Count == 0 && ghostExploredRooms.Count == 0, "floor collaborators");
-        Check(localDownAnchor.x == 0 && localGhostSpeed == 0 && wipeHoldSeconds == 0 && coopLifeSendTimer == 0, "timers");
-        Check(rescueChannels.Count == 0 && localRescueTarget == -1 && localRecoveryStart == 0, "rescue");
+        Check(localDownAnchor.x == 0 && localGhostSpeed == 0 && wipeHoldSeconds == 0 && Read<float>(coopLifeReplication, "coopLifeSendTimer") == 0, "timers");
+        Check(rescueChannels.Count == 0 && Read<int>(coopRecoveryInteraction, "localRescueTarget") == -1 && localRecoveryStart == 0, "rescue");
     }
     static void Floor() {
         var h = new Stage556();
@@ -211,14 +321,14 @@ public sealed class Stage556
             && l.lifeRevision == 11 && l.revival == CoopRevivalKind.Ordinary, "host receipt");
         Check(l.anchorFloor == 4 && l.anchor.x == 0 && l.progress == 0 && l.rescuer == -1 && !l.committedPublished
             && l.episodeTicks == 0 && l.recoveryStart == 0 && l.ghostSpeed == 0, "end old episode");
-        Check(h.coopLifeRevision == 40 && h.receivedCoopLifeRevision == 37 && h.hasCoopLifeRevision
+        Check(Read<uint>(h.coopLifeReplication, "coopLifeRevision") == 40 && h.receivedCoopLifeRevision == 37 && h.hasCoopLifeRevision
             && h.rescueSequences[0] == 23 && h.localRescueSequence == 33 && h.receivedGhostShotSequence == 51, "retain watermarks");
         Check(h.bossMetaRewardDedup.Contains("boss") && h.settlement && h.gameOverRequested && h.victorySettlementRequested
-            && h.suppressWipeDeathAnimation && h.pastQueue == 1 && h.ghostIcons == 1 && h.preparedCloneFloor == 3
-            && h.cloneCancels == 0 && h.localCloneSlot == 2 && h.teamCloneSlot == 2, "no session-only cleanup");
+            && h.coopLifeReplication.WipeDeathAnimationSuppressed && h.pastQueue == 1 && h.ghostIcons == 1 && h.cloneFloorPreparation.HasPreparedFloor(3)
+            && h.cloneCancels == 0 && h.cloneFloorPreparation.OwnsCloneSlot(2) && h.teamCloneSlot == 2, "no session-only cleanup");
         h.PrepareCoopFloorLoad(4);
         Check(l.lifeRevision == 11 && h.restored == 0, "second load is not a new revival");
-        var c = new Stage556 { IsClient=true, localMidRunGhostWaiting=true };
+        var c = new Stage556 { IsClient=true }; c.midRunGhostWait.BeginHostDirectedWait();
         c.SetLocalDowned(true);
         c.SeedSessionAuthority(host:false);
         l = c.DirtyFloor();
@@ -227,21 +337,22 @@ public sealed class Stage556
         Check(!c.localMidRunGhostWaiting && !c.localDowned && c.restored == 1 && c.healed == 0, "wait ends without healing");
     }
     static void Session() {
-        var h = new Stage556 { localMidRunGhostWaiting=true,
-            localCloneWaiting=true, clonePreparationPending=true, coopProtectedPlayerId=2, coopProtectedPlayer=new PlayerController() };
+        var h = new Stage556(); h.midRunGhostWait.BeginHostDirectedWait();
+        h.teamCloneWaitSlot.RequestLocalClone(); h.cloneFloorPreparation.BeginPending();
+        Seed(h.coopProtection, "coopProtectedPlayer", new PlayerController()); Seed(h.coopProtection, "coopProtectedPlayerId", 2);
         h.SetLocalDowned(true); h.SetLocalLifePhase(LifePhaseDowned);
         var old = h.DirtyFloor();
         for (int i=0; i<2; ++i) {
             h.ResetCoopSession();
             h.CheckTransient();
-            Check(h.coopLives.Count == 0 && h.rescueSequences.Count == 0 && h.coopLifeRevision == 0
+            Check(h.coopLives.Count == 0 && h.rescueSequences.Count == 0 && Read<uint>(h.coopLifeReplication, "coopLifeRevision") == 0
                 && h.receivedCoopLifeRevision == 0 && !h.hasCoopLifeRevision && h.localRescueSequence == 0
                 && h.receivedGhostShotSequence == 0 && h.rescueSendTimer == 0, "run records");
             Check(!h.localMidRunGhostWaiting && h.coopProtectedPlayer == null && h.coopProtectedPlayerId == 0
                 && !h.localDowned && h.localLifePhase == LifePhaseAlive, "body and wait state");
-            Check(!h.localCloneWaiting && !h.clonePreparationPending && h.preparedCloneFloor == -1
-                && h.teamCloneSlot == 0 && h.localCloneSlot == 0, "clone reset");
-            Check(!h.settlement && !h.gameOverRequested && !h.victorySettlementRequested && !h.suppressWipeDeathAnimation
+            Check(!h.localCloneWaiting && !h.clonePreparationPending && h.cloneFloorPreparation.HasPreparedFloor(-1)
+                && h.teamCloneSlot == 0 && h.cloneFloorPreparation.OwnsCloneSlot(0), "clone reset");
+            Check(!h.settlement && !h.gameOverRequested && !h.victorySettlementRequested && !h.coopLifeReplication.WipeDeathAnimationSuppressed
                 && h.bossMetaRewardDedup.Count == 0 && h.pastQueue == 0 && h.ghostIcons == 0, "run collaborators");
             Check(old.lifeRevision == 10 && old.revivedDeaths == 1 && h.restored == 1 && h.healed == 0, "no floor receipt or double restore");
         }
@@ -258,10 +369,12 @@ public sealed class Stage556
             if (stop) routine.stopError = fault; else routine.disposeError = fault;
             Exception caught = null;
             try { h.ResetCoopSession(); } catch (InvalidOperationException e) { caught = e; }
+            Console.WriteLine("FAULT {0}: propagated={1} detached={2} floorMask={3} lives={4} watermark={5} settlement={6}",
+                fault.Message, caught == fault, h.bossRevival == null, h.floorWork, h.coopLives.Count, h.receivedGhostShotSequence, h.settlement);
             Check(caught == fault && h.bossRevival == null && !h.bossRevivalAborted, "propagate " + fault.Message);
             Check(h.bossMetaRewardDedup.Count == 0 && h.cloneCancels == 1 && h.pastQueue == 0, "pre-floor session cleanup");
             Check(h.coopSignals.Count == 0 && h.floorWork == (stop ? AllFloorWork : AllFloorWork - 1)
-                && h.coopLives[1] == old && h.receivedGhostShotSequence == 51 && h.settlement, "abort at boss cleanup");
+                && h.coopLives[1] == old && h.receivedGhostShotSequence == 51 && h.settlement, "abort at boss cleanup: " + fault.Message);
         }
     }
 
@@ -314,7 +427,7 @@ public sealed class Stage556
         Guid id = p.participantId; int s = p.assignedSlot;
         Check(peerSeatsReleased == 1 && steamReleases == 1 && !participants.ContainsKey(id) && !ParticipantSlotReserved(s)
             && !remotePlayers.ContainsKey(s) && !hitHistories.ContainsKey(p), "release once");
-        Check(!dropReceiptWindows.ContainsKey(id) && p.lastDropOperation == 0 && !pickupOutcomeCapacityBlocked
+        Check(!dropReceiptWindows.ContainsKey(id) && p.lastDropOperation == 0 && !pickupOutcomeCapacityGate.IsBlocked
             && !pickupOutcomes[1].beneficiaries.Contains(id) && !pickupOutcomes[1].acknowledged.Contains(id), "forget receipts");
         Check(!playerVitals.Contains(s) && !statsSlotOwners.Contains(s) && !statsTable.Contains(s)
             && !statsLastSentRevision.Contains(id) && !curseBySlot.Contains(s) && !finalReadyVitals.Contains(s)
@@ -349,7 +462,7 @@ public sealed class Stage556
     }
     static void Lobby() {
         Time.unscaledTime = 100;
-        var h = new Stage556 { lobbyEpoch=1 }; h.SeedSessionAuthority(started:false);
+        var h = new Stage556(); h.lobbyMembership.BeginHostEpoch(1,0); h.SeedSessionAuthority(started:false);
         var a = h.Seat(1); var handle = a.handle;
         a.lastRx = 7.75f; h.TickPeerMaintenance(.25f);
         h.Retired(a, handle); h.Retained(a);
@@ -358,7 +471,7 @@ public sealed class Stage556
         Check(h.participants.ContainsKey(a.participantId) && h.steamReleases == 0, "hold before deadline");
         Time.unscaledTime = 130f; h.UpdateLobbyHolds();
         Check(h.lobbyHolds.Count == 0 && h.steamReleases == 1 && h.participants.Count == 0, "hold expires");
-        h = new Stage556 { lobbyEpoch=1 }; h.SeedSessionAuthority(started:false); a = h.Seat(1);
+        h = new Stage556(); h.lobbyMembership.BeginHostEpoch(1,0); h.SeedSessionAuthority(started:false); a = h.Seat(1);
         h.RemoveLobbyMember(1, Guid.NewGuid());
         Check(h.peers.Count == 1 && h.removalQueued == 0, "identity mismatch");
         h.RemoveLobbyMember(1, a.participantId);
@@ -370,20 +483,20 @@ public sealed class Stage556
             && !h.hitHistories.ContainsKey(a) && h.peerSeatsReleased == 0, "unheld pre-lobby route");
     }
     static void Client() {
-        var c = new Stage556 { IsClient=true, localMidRunGhostWaiting=true, hasRosterRevision=true };
+        var c = new Stage556 { IsClient=true }; c.midRunGhostWait.BeginHostDirectedWait(); c.rosterAnnouncements.AcceptRoster();
         c.SeedSessionAuthority(host:false, slot:1);
         var host = c.Seat(0); c.coopSignals.Add(2); host.lastRx = 7.75f;
         c.TickPeerMaintenance(.25f);
         c.Retired(host, host.handle);
-        Check(c.mySlot == 0 && c.steamTimeouts == 1 && !c.hasRosterRevision && c.localMidRunGhostWaiting
+        Check(c.mySlot == 0 && c.steamTimeouts == 1 && !c.rosterAnnouncements.HasReceivedRoster && c.localMidRunGhostWaiting
             && c.coopSignals.Count == 0 && c.remotePlayers.Count == 0 && c.peerSeatsReleased == 0, "client reconnect");
     }
     static void HotPaths() {
         var h = new Stage556(); var a = h.Seat(1);
         h.rescueChannels[0] = new RescueChannel { target=2 }; h.rescueChannels[1] = new RescueChannel { target=3 };
         h.rescueChannels[2] = new RescueChannel { target=1 }; h.rescueChannels[3] = new RescueChannel { target=2 };
-        h.localRescueTarget = 2; h.RemoveRemotePlayer(2);
-        Check(h.localRescueTarget == -1 && h.rescueChannels.Count == 1 && h.rescueChannels[1].target == 3, "cancel only matching channels");
+        h.coopRecoveryInteraction.TryBeginRescuePulse(2); h.RemoveRemotePlayer(2);
+        Check(Read<int>(h.coopRecoveryInteraction, "localRescueTarget") == -1 && h.rescueChannels.Count == 1 && h.rescueChannels[1].target == 3, "cancel only matching channels");
         for (int i=0; i<256; ++i) { h.TickPeerMaintenance(.0001f); h.RemoveRemotePlayer(2); }
         long start = GC.GetAllocatedBytesForCurrentThread();
         for (int i=0; i<8192; ++i) h.TickPeerMaintenance(.0001f);
@@ -398,14 +511,16 @@ public sealed class Stage556
         Group("floor", Floor); Group("session", Session); Group("timeout", Timeout); Group("leave", Leave);
         Group("session StopCoroutine/Dispose", SessionFailure);
         Group("lobby", Lobby); Group("client", Client); Group("hot", HotPaths);
-        Console.WriteLine("STAGE5_5_6 checks=" + checks + " failures=0; C#5 in-memory; native=false");
+        Console.WriteLine("STAGE5_5_6 checks=" + checks + " failures=" + failures + "; C#5 in-memory; native=false");
+        if (failures != 0) throw new Exception("Cleanup and leave contract failures: " + failures);
     }
 }
+}
 '@
-$projected = $product.Code + [Environment]::NewLine + $authority.Members
-$code = $fixture.Replace('/* PRODUCT */',$projected).Replace('/* PEER */',$peer.Code).Replace('/* SEAMS */',$seams) +
+$projected = $product.Code + [Environment]::NewLine + $authority.Members + [Environment]::NewLine + $hostCores
+$code = $fixture.Replace('/* OWNERS */',$outer).Replace('/* PRODUCT */',$projected).Replace('/* PEER */',$peer.Code).Replace('/* SEAMS */',$seams) +
     [Environment]::NewLine + $authority.Core
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath LocalLifeState))
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath ConnectionStateCore))
 Add-Type -TypeDefinition $code -CompilerOptions ($product.CompilerOptions + '/nowarn:0649,0414,0169')
-[Stage556]::Run()
+[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
