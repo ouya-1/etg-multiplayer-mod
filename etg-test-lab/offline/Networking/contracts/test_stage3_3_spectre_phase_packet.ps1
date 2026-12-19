@@ -26,10 +26,23 @@ $spectres = Get-Plugin Spectres
 $cases = @('MsgSpectrePhase')
 $helpers = @('IsCompleteSpectrePhasePacket')
 $fields = $cases + @('Magic','MsgWorldEnvelope','MsgPlayerState','PacketSize')
-$whitelist = Get-Method $world IsWorldPayload
-$allowed = foreach ($case in $cases) {
-    if ($whitelist -cnotmatch "\btype == $case\b") { throw "Missing world payload $case" }
-    "type == $case"
+# Execute the current world ingress predicate. Fold only compiler-bound wire constants
+# here so the fixture does not have to load unrelated game-side owners.
+$worldIndex = New-PacketDomainIndex
+$worldGate = Get-TestMember -Index $worldIndex -Id 'M:EtgMultiplayer.EtgMultiplayerPlugin.IsWorldPayload(System.Byte)'
+$tree = @($worldIndex.Compilation.SyntaxTrees | Where-Object { $_.FilePath -ceq $worldGate.Path })[0]
+$model = $worldIndex.Compilation.GetSemanticModel([Microsoft.CodeAnalysis.SyntaxTree]$tree)
+$worldIngress = $worldGate.Source
+$references = $worldGate.Node.DescendantNodes() | Where-Object {
+    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -or
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]) -and
+    $_.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax]
+} | Sort-Object { $_.Span.Start } -Descending
+foreach ($reference in $references) {
+    $value = $model.GetConstantValue($reference, [Threading.CancellationToken]::None)
+    if (!$value.HasValue -or $value.Value -isnot [byte]) { continue }
+    $start = $reference.Span.Start - $worldGate.Start
+    $worldIngress = $worldIngress.Remove($start, $reference.Span.Length).Insert($start, "((byte)$($value.Value))")
 }
 $code = @(
     'using System; using System.Text; using System.Collections.Generic; namespace EtgMultiplayer {'
@@ -43,7 +56,6 @@ $code = @(
     Get-Method $world IsCompleteWorldEnvelopeRange
     Get-Method $world TryReadWorldPayload
     Get-Method $world TryPrepareWorldEnvelope
-    "private static bool IsWorldPayload(byte type) { return $($allowed -join ' || '); }"
     Get-Method (Get-Plugin Combat) IsFinite
     Get-Method (Get-Plugin NativeEnemyPlacement) HandleSpectrePhase
     'private static class SpectrePhaseFlow {'
@@ -212,5 +224,7 @@ public static void Run()
 '@
 ) -join [Environment]::NewLine
 $code = Complete-B08StageUnit $code 'Stage33SpectrePhase' @(0x81,0x0F) @($helpers)
+# Append the bound gate after assembling the unchanged shared domain projection.
+$code += [Environment]::NewLine + "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { $worldIngress } }"
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+'
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()

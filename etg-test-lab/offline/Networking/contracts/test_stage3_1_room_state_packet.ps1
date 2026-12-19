@@ -20,7 +20,24 @@ $packet = (Get-Types ActiveEffectFeedback | Where-Object { $_.Identifier.ValueTe
 $world = (Get-Types World | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Members
 $rooms = (Get-Types Rooms | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Members
 $coalesce = (Get-Types StateCoalesce | Where-Object { $_.Identifier.ValueText -ceq 'StateFrameCoalesceWire' }).Members
-if ((Get-Method $world IsWorldPayload) -notmatch '\btype == MsgRoomState\b') { throw 'RoomState not in world payloads' }
+# Execute the current world ingress predicate. Fold only compiler-bound wire constants
+# here so the fixture does not have to load unrelated game-side owners.
+$worldIndex = New-PacketDomainIndex
+$worldGate = Get-TestMember -Index $worldIndex -Id 'M:EtgMultiplayer.EtgMultiplayerPlugin.IsWorldPayload(System.Byte)'
+$tree = @($worldIndex.Compilation.SyntaxTrees | Where-Object { $_.FilePath -ceq $worldGate.Path })[0]
+$model = $worldIndex.Compilation.GetSemanticModel([Microsoft.CodeAnalysis.SyntaxTree]$tree)
+$worldIngress = $worldGate.Source
+$references = $worldGate.Node.DescendantNodes() | Where-Object {
+    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -or
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]) -and
+    $_.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax]
+} | Sort-Object { $_.Span.Start } -Descending
+foreach ($reference in $references) {
+    $value = $model.GetConstantValue($reference, [Threading.CancellationToken]::None)
+    if (!$value.HasValue -or $value.Value -isnot [byte]) { continue }
+    $start = $reference.Span.Start - $worldGate.Start
+    $worldIngress = $worldIngress.Remove($start, $reference.Span.Length).Insert($start, "((byte)$($value.Value))")
+}
 
 $code = @(
     'using System; using System.Text; using System.Collections.Generic; namespace EtgMultiplayer {'
@@ -42,7 +59,6 @@ $code = @(
     public static bool TryUnpackSlices(byte[] d, int o, int n, CoalescedSubPacket[] s, out int count)
     { throw new InvalidOperationException("Unexpected coalesced batch"); }
 }
-private static bool IsWorldPayload(byte type) { return type == MsgRoomState; }
 private static bool ValidateEnemyHitBatchAckRange(byte[] d, int o, int n)
 { throw new InvalidOperationException("Unexpected batch ACK"); }
 
@@ -163,5 +179,7 @@ public static void Run()
 '@
 ) -join [Environment]::NewLine
 $code = Complete-B08StageUnit $code 'Stage31RoomState' @(0x74,0x0F) @('IsCompleteRoomStatePacket')
+# Append the bound gate after assembling the unchanged shared domain projection.
+$code += [Environment]::NewLine + "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { $worldIngress } }"
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+'
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
