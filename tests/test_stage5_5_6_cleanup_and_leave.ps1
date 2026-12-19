@@ -450,7 +450,7 @@ $seams = @(
         'ClearPlayerBattleStandardSlot ClearPlayerRageFaceSlot ClearPlayerJetpackSlot ClearGunLightSlot ClearTalkingGunSlot ' +
         'ClearBlackHolePresentationSlot ClearInstantSingleVisualSlot ClearCompatProjectileImpactVfxSlot ClearCompatAttachedVfxSlot ' +
         'ClearCompatWorldPointVfxSlot CleanupSlotFromAllMineCarts ClearPlayerCigaretteSlot ClearPlayerDownwellAfterImageSlot ' +
-        'ClearSlotVitalsEquipment RemoveBelloParticipant RemoveDoctorParticipant ReleaseGhostCorpse ReleaseMinimapMarker InvalidatePingSlot ' +
+        'ClearSlotVitalsEquipment ReleasePersonalLootSlot RemoveBelloParticipant RemoveDoctorParticipant ReleaseGhostCorpse ReleaseMinimapMarker InvalidatePingSlot ' +
         'RemoveRemoteTarget ReleasePresentation DestroyShadowPeer RetirePlayerCheeseGhost RetirePlayerCardboardGhost ReleaseGhostMinimapForSlot'
     ).Split(' ')) { "void $name(int slot) {}" }
 ) -join [Environment]::NewLine

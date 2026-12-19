@@ -9,7 +9,7 @@ try {
     $slice = Join-Path $run.Scratch 'StateHotPaths.cs'
     & (Join-Path $project 'tools/extract_product_members.ps1') -Source $source -Out $slice -Members @{
         'EtgMultiplayerMod.cs' = @('Magic', 'MaxPeers')
-        'EtgMultiplayerEnvironment.cs' = @('EnvironmentState', 'EnvironmentLedger', 'EnvironmentDue',
+        'EtgMultiplayerEnvironment.cs' = @('EnvironmentBroken', 'ChestFuseDuration', 'EnvironmentState', 'EnvironmentLedger', 'EnvironmentDue',
             'EnvironmentPacketSize', 'TableFlipPacketSize',
             'MsgEnvironmentState', 'MsgEnvironmentAck', 'MsgTableFlip', 'EnvironmentMajor', 'EnvironmentDamaged',
             'EnvironmentTrap', 'EnvironmentTrapRequest', 'EnvironmentFlipRequest', 'EnvironmentFlipDirectionOffset',
@@ -17,6 +17,7 @@ try {
             'EnvironmentAckUnknown', 'EnvironmentRequestTotalTimeout', 'tablePendingPushRevisions',
             'BuildEnvironmentRequestPacket', 'BuildEnvironmentTrapRequestPacket', 'BuildEnvironmentFlipRequestPacket',
             'BuildEnvironmentStatePacket', 'SendEnvironmentAck', 'SendTablePushReport')
+        'EtgMultiplayerTrapAndFuseRules.cs' = @('EnvironmentChestFuseLit')
         'EtgMultiplayerChestCarrySource.cs' = @('EnvironmentChestCarried')
         'EtgMultiplayerBossRewardChest.cs' = @('BossRewardChestPacketSize')
         'EtgMultiplayerCombat.cs' = @('IsFinite')
@@ -24,8 +25,8 @@ try {
             'playerVitals', 'vitalsSnapshotIncoming', 'vitalsEquipment', 'hasReceivedVitals', 'receivedVitalsRevision',
             'ReadVitalsCore', 'WriteVitalsCore', 'ReadVitalsNetworkRecord', 'AssembleVitalsEquipment',
             'ClearSlotVitalsEquipment', 'HandleVitalsSnapshot')
-        'EtgMultiplayerWorldLoot.cs' = @('personalSlotSeenPickups')
-        'EtgMultiplayerPersonalLootDedup.cs' = @('recordedSlotEquipment', 'RecordPersonalSlotEquipmentText', 'ResetPersonalLootRunHistory')
+        'EtgMultiplayerWorldLoot.cs' = @('personalSlotSeenPickups', 'personalRewardRolls')
+        'EtgMultiplayerPersonalLootDedup.cs' = @('recordedSlotEquipment', 'RecordPersonalSlotEquipmentText', 'ResetPersonalLootRunHistory', 'ReleasePersonalLootSlot')
         'EtgMultiplayerCompanions.cs' = @('RelayCompanionPacket')
     }
     $sources = @($slice, (Join-Path $PSScriptRoot 'StateHotPathsTests.cs'))

@@ -10,6 +10,11 @@ namespace UnityEngine
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
         public float sqrMagnitude { get { return x * x + y * y; } }
     }
+    public static class BraveTime { public static float ScaledTimeSinceStartup = 10f; }
+    public static class Mathf
+    {
+        public static float Clamp(float value, float min, float max) { return Math.Max(min, Math.Min(value, max)); }
+    }
     public static class Time { public static float unscaledTime = 10f; }
 }
 
@@ -130,6 +135,15 @@ namespace EtgMultiplayer
             VitalsEquipmentWire.Write(snapshot, 12 + VitalsCoreSize, "44,45", 2, 0);
             HandleVitalsSnapshot(snapshot);
             Check(personalSlotSeenPickups[2].Contains(44) && personalSlotSeenPickups[2].Contains(1008), "history preserved");
+            personalRewardRolls["chest"] = new Dictionary<int, int> { { 1, 10 }, { 2, 20 } };
+            personalRewardRolls["boss"] = new Dictionary<int, int> { { 2, 30 } };
+            ClearSlotVitalsEquipment(2);
+            ReleasePersonalLootSlot(2);
+            Check(!personalSlotSeenPickups.ContainsKey(2) && personalSlotSeenPickups[1].Contains(1008), "release seen pickups");
+            Check(!personalRewardRolls["chest"].ContainsKey(2) && !personalRewardRolls["boss"].ContainsKey(2)
+                && personalRewardRolls["chest"][1] == 10, "release only departed seat rolls");
+            RecordPersonalSlotEquipmentText(2, "44,45");
+            Check(personalSlotSeenPickups[2].SetEquals(new[] { 44, 45 }), "fresh history for reused slot");
             ResetPersonalLootRunHistory();
             RecordPersonalSlotEquipmentText(2, "44,45");
             Check(personalSlotSeenPickups[2].SetEquals(new[] { 44, 45 }), "restore after reset");

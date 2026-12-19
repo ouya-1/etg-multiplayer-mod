@@ -268,6 +268,7 @@ private readonly ShrineFixture shrineLedger = new ShrineFixture();
 private readonly Dictionary<Guid,int> dropReceiptWindows = new Dictionary<Guid,int>();
 private void RetireActiveItemAnswersForRebind(int slot, Guid identity) {}
 private void ResetHeartStorageSlot(byte slot) {}
+private void ReleasePersonalLootSlot(int slot) {}
 private void ClearSlotVitalsEquipment(int slot) {}
 private struct CoopLife {
     public uint lifeRevision;
