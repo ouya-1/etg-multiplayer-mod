@@ -6,20 +6,14 @@ try {
     [Console]::SetOut([IO.TextWriter]::Null)
     . (Join-Path $PSScriptRoot '../../offline/Gameplay/test_r3_active_remaining_sync.ps1')
 } finally { [Console]::SetOut($stdout) }
-if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 403;') {
+if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 410;') {
     throw 'Unexpected protocol revision'
 }
-$raw = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerActiveEffects.cs')
-$tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($raw, $cs5)
-$plugin = $tree.GetRoot().DescendantNodes() | Where-Object {
-    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
-}
-foreach ($name in 'SendCheeseWheelLeaseEnd','HasActiveHostCheeseLease') {
-    $member = @($plugin.Members | Where-Object {
-        $_.Identifier.ValueText -ceq $name -or ($_.Declaration -and $_.Declaration.Variables.Identifier.ValueText -ccontains $name)
-    })
-    if ($member.Count -ne 1) { throw "Expected one $name" }
-    $spans += $member[0].ToString()
+# The shared projection now already binds these two exact World forwarders.
+foreach($name in 'SendCheeseWheelLeaseEnd','HasActiveHostCheeseLease'){
+    $signature='\b'+[regex]::Escape($name)+'\('
+    $owners=@($spans | Where-Object { $_ -match ('(?m)^private (?:void|bool) '+$signature) })
+    if($owners.Count -ne 1){throw "Expected one real shared host member: $name"}
 }
 # Trigger a terminal unknown at the native effect boundary, as in R5.
 Boundary '{ lines++; Calls++; A=start; B=end; lastRadius=radius; }' '{ throw new InvalidOperationException(); }'
@@ -47,6 +41,7 @@ $cases = @'
     {
         var c=new EtgMultiplayerPlugin();
         c.TestConfigureClient(1);
+        c.FixtureMapItems(51,62,447);
         Time.unscaledTime=0;
         return c;
     }
@@ -54,6 +49,7 @@ $cases = @'
     {
         var h=new EtgMultiplayerPlugin();
         h.TestConfigureHost(1,"60000001-1111-1111-1111-111111111111");
+        h.FixtureMapItems(51,62,447);
         h.TestCoopPosition(1,0,0);
         return h;
     }
@@ -256,12 +252,9 @@ $cases = @'
         Cheese();
         Replays();
         Check(allocated==0,"waiter and skipped replay polling allocated "+allocated);
-        Console.WriteLine("SUMMARY checks="+checks+" failures=0 allocatedBytes="+allocated+" wire=255 compat=403 nativeUnityExecution=false");
+        Console.WriteLine("SUMMARY checks="+checks+" failures=0 allocatedBytes="+allocated+" wire=255 compat=410 nativeUnityExecution=false");
     }
-}}}
+}}
 '@
-$code = 'namespace R6 { using System.Reflection;using System.Runtime.InteropServices;' + [Environment]::NewLine +
-    $stub + [Environment]::NewLine + $native + [Environment]::NewLine +
-    ($spans -join [Environment]::NewLine) + [Environment]::NewLine + $cases
-Add-Type -TypeDefinition $code -CompilerOptions @('/langversion:5','/define:ACTIVE_ITEM_AUTHORITY_BOUNDARY;ACTIVE_ITEM_RETIREMENT_WINDOW','/nowarn:0649,0169,0414')
-[R6.EtgMultiplayer.EtgMultiplayerPlugin]::RunR6()
+$code=(Project-ActiveFixture $stub $cases ($spans -join [Environment]::NewLine))+[Environment]::NewLine+$radialTree.GetRoot().Members[0].ToString()
+Invoke-ActiveFixtureCase $code RunR6

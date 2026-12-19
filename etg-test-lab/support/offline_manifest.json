@@ -6257,6 +6257,15 @@
         "compiler"
       ],
       "review": "Checks W12-02 GunSoulResetHost.BonfireRoom/ClearPlayerAndBonfire ownership across 951 source files (1 raw field, 0 external accesses, 4 owner sites, 0 mutable escapes), 5 negatives, 54 runtime checks, and pinned 6ce821e50 Harmony node equivalence (--no-lazy-fetch, protocol.allow=never). Promoted from contracts-pending."
+    },
+    {
+      "path": "offline/Gameplay/test_r6_active_r5d.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks R6 Active FIFO/age/quota retry, queued/deferred Cheese end, stale end non-closure, floor/rebind/epoch, WouldBlock/coalescing, and 205 checks with 0 B warm replay (depends on R3 Active unified send-seam projection). Promoted from contracts-pending."
     }
   ]
 }

@@ -116,6 +116,15 @@ foreach ($pair in $manifest[0].KeyValuePairs) {
         param($v) $v -is [Management.Automation.Language.StringConstantExpressionAst]
     }, $true) | ForEach-Object { $_.Value } | Where-Object { $_ -notin '?ActiveItemWireId','?ReadActiveItem' })
 }
+$members['EtgMultiplayerMod.cs'] = @($members['EtgMultiplayerMod.cs'] | Where-Object { $_ -cne 'verboseLogs' })
+$members['EtgMultiplayerPerfSwitches.cs'] = @('verboseLogs')
+$members['EtgMultiplayerCombat.cs'] += @('combatHitScope','HitTicket','PendingEnemyHit','StatsBytes')
+$members['EtgMultiplayerDrillParticipants.cs'] = @('drillRequest')
+$members['EtgMultiplayerNativeCorpseCapture.cs'] = @('CorpsePositionScale','QuantiseCorpsePosition','QuantiseCorpseDirection')
+$members['EtgMultiplayerEnvironment.cs'] = @('EnvironmentTableSpawn')
+$members['EtgMultiplayerActiveEffects.cs'] += @('MsgCorpseBlastFx','CorpseBlastFxHeader','CorpseBlastFxPointSize',
+    'CorpseBlastFxFlagBullet','CorpseBlastFxFlagShield','CorpseBlastRequestShoot','CorpseBlastRequestShield','CorpseBlastFxMaxPoints',
+    'ActiveItemShieldBlockRadius','SummonEntityPrefab','RopeRefusalReason','ResolveRopeDestination')
 $members['EtgMultiplayerActiveEffects.cs'] += @(
     'ActiveAimArmPrefix','ActiveAimCancelPrefix','ActiveAimChangedPostfix','ActiveAimReticlePostfix',
     'ActiveItemGoopLinePrefix','ActiveItemRadialControlPrefix','ActiveItemStrikePrefix','ActiveItemGoopCirclePrefix',
@@ -142,35 +151,123 @@ $protocol = Get-Content -Raw -LiteralPath $byLeaf['EtgMultiplayerProtocol.cs']
 if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 410;') {
     throw 'wire pin'
 }
-$spans = foreach ($name in $members.Keys) {
-    if ($name -notmatch '^EtgMultiplayer\w+\.cs$') { throw "Unexpected source $name" }
-    $raw = Get-Content -Raw -LiteralPath $byLeaf[$name]
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($raw, $cs5)
-    $type = if ($name -eq 'EtgMultiplayerMasteryHiddenFloorRules.cs') {'MasteryHiddenFloorRules'} else {'EtgMultiplayerPlugin'}
-    $decl = @($tree.GetRoot().DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -eq $type
-    })
-    if ($type -eq 'MasteryHiddenFloorRules') { 'private static class MasteryHiddenFloorRules {' }
-    $seen = @{}
-    foreach ($key in $members[$name]) {
-        $id = $key.TrimStart('?')
-        $nodes = @($decl.Members | Where-Object {
-            $_.Identifier.ValueText -ceq $id -or ($_.Declaration -and $_.Declaration.Variables.Identifier.ValueText -ccontains $id)
-        })
-        if (!$nodes.Count -and !$key.StartsWith('?')) { throw "Missing $name $key" }
-        foreach ($node in $nodes) {
-            if (!$seen[$node.SpanStart]) { $seen[$node.SpanStart]=$true; $node.ToString() }
+# Build the current authority projection from the real split hosts and state owner.
+$stateLeaf='EtgMultiplayerActiveEffectsState.cs'
+$splitLeaves=@('EtgMultiplayerActiveEffects.cs','EtgMultiplayerActiveEffectFeedback.cs',
+    'EtgMultiplayerActiveEffectNativeHooks.cs','EtgMultiplayerItemSustainedTxns.cs')
+function ActiveType([string]$file,[string]$type) {
+    $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($byLeaf[$file]),$cs5)
+    $hits=@($tree.GetRoot().Members.Members | Where-Object {$_.Identifier.ValueText -ceq $type})
+    if(!$hits.Count -or ($hits.Count -ne 1 -and $file -cne 'EtgMultiplayerMod.cs') -or
+        @($hits | Where-Object ContainsDiagnostics).Count){throw "Expected real $type in $file"}
+    $hits
+}
+function ActiveNames($node) {
+    if($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]){
+        $node.Declaration.Variables.Identifier.ValueText
+    } else { $node.Identifier.ValueText }
+}
+$stateType=ActiveType $stateLeaf EtgMultiplayerActiveEffectsState
+$stateNames=@($stateType.Members|ForEach-Object { ActiveNames $_ })
+$domainMembers=@($members['EtgMultiplayerActiveEffects.cs'])
+$members.Remove('EtgMultiplayerActiveEffects.cs')
+$ports=@(foreach($leaf in $splitLeaves){
+    $actual=ActiveType $leaf EtgMultiplayerPlugin
+    foreach($m in $actual.Members){
+        $ids=@(ActiveNames $m)
+        if($ids -cmatch '^(Authority|Protocol|ActiveWorld)' -or
+            @($ids | Where-Object {$_ -cin @('activeEffectsState','DamageCreditDiagnostic','SummonedEntity',
+                'ActiveItemProtocolLimits','PutActiveItemFields','PendingCheeseEatGraceSeconds','PendingCheeseEatSlotCapacity',
+                'SendCheeseWheelLeaseEnd','HasActiveHostCheeseLease')}).Count){
+            [pscustomobject]@{Owner=$leaf;Node=$m}
         }
     }
-    if ($type -eq 'MasteryHiddenFloorRules') { '}' }
-    if ($name -eq 'EtgMultiplayerRoomDamageControlSummons.cs') {
-        $zone = ($decl.Members | Where-Object { $_.Identifier.ValueText -eq 'ApplyRadialSlowInterfaceTrapPrefix' }).ToString()
-        if ($zone -notmatch 'RadialSlowCompositionHelper\.ComposeRadialSlow\(actor,\s*__instance\.RadialSlowZoneProgram' -or $zone -match 'actor.CenterPosition') {
-            throw 'Initial room actors must subscribe without a one-time distance filter'
+})
+$knownInternal=@('lastActiveItemRequestPacket','damageCreditNextSendAt','damageCreditSkipLogAt')
+$missing=[Collections.Generic.List[string]]::new()
+$spans=@(foreach($name in @($members.Keys)+@('@Split')){
+    if($name -eq '@Split'){
+        $hosts=@(foreach($leaf in $splitLeaves){ActiveType $leaf EtgMultiplayerPlugin})
+        $seen=@{}
+        foreach($m in $ports){
+            $key=$m.Owner+':'+$m.Node.SpanStart
+            if(!$seen.ContainsKey($key)){$seen[$key]=$true;$m.Node.ToString()}
         }
+        foreach($old in $domainMembers){
+            $id=$old.TrimStart('?')
+            if($id -cin $stateNames -or $id -cin $knownInternal){continue}
+            $nodes=@(foreach($i in 0..($hosts.Count-1)){
+                foreach($m in $hosts[$i].Members){if($id -cin @(ActiveNames $m)){[pscustomobject]@{Owner=$splitLeaves[$i];Node=$m}}}
+            })
+            if(!$nodes.Count -and !$old.StartsWith('?')){$missing.Add($id)}
+            foreach($m in $nodes){
+                $key=$m.Owner+':'+$m.Node.SpanStart
+                if(!$seen.ContainsKey($key)){$seen[$key]=$true;$m.Node.ToString()}
+            }
+        }
+        continue
+    }
+    $type=if($name -eq 'EtgMultiplayerMasteryHiddenFloorRules.cs'){'MasteryHiddenFloorRules'}else{'EtgMultiplayerPlugin'}
+    $decl=@(ActiveType $name $type)
+    if($type -eq 'MasteryHiddenFloorRules'){'private static class MasteryHiddenFloorRules {'}
+    $seen=@{}
+    foreach($old in $members[$name]){
+        $id=$old.TrimStart('?')
+        $nodes=@($decl.Members|Where-Object {$id -cin @(ActiveNames $_)})
+        if(!$nodes.Count -and !$old.StartsWith('?')){$missing.Add("$name/$id")}
+        foreach($m in $nodes){if(!$seen.ContainsKey($m.SpanStart)){$seen[$m.SpanStart]=$true;$m.ToString()}}
+    }
+    if($type -eq 'MasteryHiddenFloorRules'){'}'}
+    if($name -eq 'EtgMultiplayerRoomDamageControlSummons.cs'){
+        $zone=($decl.Members|Where-Object {$_.Identifier.ValueText -ceq 'ApplyRadialSlowInterfaceTrapPrefix'}).ToString()
+        if($zone -notmatch 'RadialSlowCompositionHelper\.ComposeRadialSlow\(actor,\s*__instance\.RadialSlowZoneProgram' -or
+            $zone -match 'actor.CenterPosition'){throw 'Initial room actors must subscribe without a one-time distance filter'}
+    }
+})
+if($missing.Count){throw ('Unbound real active-item members: '+($missing -join ', '))}
+$feedback=ActiveType 'EtgMultiplayerActiveEffectFeedback.cs' EtgMultiplayerPlugin
+$packetValues=@($feedback.Members|Where-Object {$_.Identifier.ValueText -ceq 'PacketValidationValues'})
+$finite=@($packetValues.Members|Where-Object {$_.Identifier.ValueText -ceq 'IsFinite'})
+$economy=@($feedback.Members|Where-Object {$_.Identifier.ValueText -ceq 'EconomyPacketAccess'})
+$economyValues=@($economy.Members|Where-Object {$_.Declaration.Variables.Identifier.ValueText -cin @('MsgActiveItemUse','MsgActiveItemUsed')})
+$wireType=ActiveType 'EtgMultiplayerProtocol.cs' WireProtocol
+$magic=@($wireType.Members|Where-Object {$_.Declaration.Variables.Identifier.ValueText -ceq 'Magic'})
+$corpse=ActiveType 'EtgMultiplayerCorpses.cs' CorpseReplication
+$quantise=@($corpse.Members|Where-Object {$_.Identifier.ValueText -cin @('QuantiseCorpsePosition','QuantiseCorpseDirection')})
+if($packetValues.Count -ne 1 -or $finite.Count -ne 1 -or $economy.Count -ne 1 -or
+    $economyValues.Count -ne 2 -or $magic.Count -ne 1 -or $quantise.Count -ne 2){throw 'Unbound real active validation/corpse wire boundary'}
+$map=ActiveType 'EtgMultiplayerCompatWireMap.cs' CompatPickupWireMap
+$mapFields=@($map.Members|Where-Object { @((ActiveNames $_)|Where-Object {
+    $_ -cin 'toWire','fromWire','localGuns','ToWirePickupId','FromWirePickupId'
+}).Count })
+if($mapFields.Count -ne 5){throw 'Missing real pickup mapping implementation'}
+$extraTypes=@"
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+namespace EtgMultiplayer {
+    internal static class WireProtocol { $($magic[0].ToString()) }
+    internal sealed partial class CompatPickupWireMap {
+        $($mapFields -join [Environment]::NewLine)
+        // This fixture models identical catalogs with explicitly registered synthetic IDs.
+        internal void AddFixturePickup(int id) { toWire.Add(id,id); fromWire.Add(id,id); }
+    }
+    internal sealed class CorpseReplication { $($quantise -join [Environment]::NewLine) }
+    public partial class EtgMultiplayerPlugin {
+        internal static class PacketValidationValues { $($finite[0].ToString()) }
+        internal static class EconomyPacketAccess { $($economyValues -join [Environment]::NewLine) }
     }
 }
-
+"@
+$activeLogic=@(
+    $extraTypes
+    [IO.File]::ReadAllText($byLeaf[$stateLeaf])
+    @('EtgMultiplayerActiveUseLedgerCore.cs','EtgMultiplayerActiveItemResendTraceCore.cs',
+        'EtgMultiplayerActiveEffectRetirementRules.cs','EtgMultiplayerActiveEffectAuthority.cs',
+        'EtgMultiplayerActiveEffectProtocol.cs','EtgMultiplayerActiveEffectWorld.cs','EtgMultiplayerCombatHitScopeCore.cs',
+        'EtgMultiplayerDrillRequestCore.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerPacketSlice.cs') |
+        ForEach-Object {[IO.File]::ReadAllText($byLeaf[$_])}
+)
 # Extend only the native boundaries, never the extracted product methods. The fixture's old
 # profile table is retained to simulate a host which has not implemented the room-target profile.
 $stub = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'ActiveItemAuthorityTests.cs')).Replace([string][char]13,'')
@@ -179,6 +276,40 @@ function Boundary([string]$old,[string]$new) {
     if ($stub.IndexOf($old) -lt 0 -or $stub.IndexOf($old) -ne $stub.LastIndexOf($old)) { throw "Fixture anchor: $old" }
     Set-Variable -Scope 1 -Name stub -Value $stub.Replace($old,$new)
 }
+# Match live stand-in visibility only; never edit or widen production declarations.
+Boundary 'private sealed class Peer' 'internal sealed class Peer'
+Boundary 'private void StartCoroutine(' 'internal void StartCoroutine('
+Boundary 'private void RunWithFriendlyGoopAuthor(' 'internal void RunWithFriendlyGoopAuthor('
+Boundary 'private int applyingEffectSlot;' ''
+Boundary 'private string applyingEffectCause = "none";' ''
+Boundary 'pendingEscapeFrom = null;' 'activeEffectsState.activeUseLedger.ClearEscape();'
+Boundary 'pendingEscapeTo = null;' 'if (activeEffectsState.pendingEscapeFrom != null || activeEffectsState.pendingEscapeTo != null) throw new InvalidOperationException("Escape reset failed");'
+Boundary 'if (packet != null && packet.Length > ActiveItemRequestFlagsOffset && packet[4] == MsgActiveItemUse' @'
+RecordFixtureActiveDispatch(packet);
+            if (packet != null && packet.Length > ActiveItemRequestFlagsOffset && packet[4] == MsgActiveItemUse
+'@
+Boundary 'return lastActiveItemRequestPacket;' 'return ReadFixtureLastDispatchedActivePacket();'
+Boundary 'private const string EnvironmentTableSpawn = "env-table";' ''
+Boundary 'private string TableId(FlippableCover cover) { return "table-" + cover.name; }' 'private static int TableId(FlippableCover cover) { return cover.name.GetHashCode(); }'
+Boundary 'public static int RoundToInt(float value)' 'public static int Clamp(int value,int minimum,int maximum){return Math.Max(minimum,Math.Min(maximum,value));} public static int RoundToInt(float value)'
+Boundary 'public bool IsShop;' 'public bool IsShop, IsWildWestEntrance; public Transform hierarchyParent; public AIActor GetNearestEnemy(Vector2 p,out float d){d=float.PositiveInfinity;return null;}'
+Boundary 'public bool RequireEnemiesInRoom;' 'public GameObject objectToSpawn; public bool RequireEnemiesInRoom;'
+Boundary 'public class CorpseExplodeActiveItem : PlayerItem { public' 'public class CorpseExplodeActiveItem : PlayerItem { public GameObject ShieldForCrisisStoneSynergy; public T GetComponent<T>() where T:class {return gameObject.GetComponent<T>();} public'
+Boundary 'Vector2 ignore)' 'Vector2 ignore, Action onComplete=null, bool ignoreQueues=false)'
+Boundary 'public int assignedSlot;' 'public int assignedSlot; public uint originBinding; public FixtureEnvironmentLedger environmentLedger;'
+Boundary 'HELLGEON, CATHEDRALGEON' 'HELLGEON, CATHEDRALGEON, RATGEON'
+# These current business decisions are compiled from the real world flow; do not
+# leave a historical implementation of the same entry point in the native fixture.
+foreach($stale in 'SummonEntityPrefab','RopeRefusalReason','ResolveRopeDestination'){
+    $matches=[regex]::Matches($stub,"(?ms)^        private (?:static )?(?:GameObject|string|RoomHandler) "+$stale+"\([^\r\n]*?(?:\r?\n        \{.*?^        \}| \{[^\r\n]*\})")
+    if($matches.Count -ne 1){throw "Expected one stale authority shim: $stale"}
+    $stub=$stub.Replace($matches[0].Value,'')
+}
+Boundary 'public enum RoomCategory { NORMAL, REWARD }' 'public enum RoomCategory { NORMAL, REWARD, BOSS }'
+Boundary 'public enum EscapeSealedRoomStyle { TELEPORTER }' 'public enum EscapeSealedRoomStyle { TELEPORTER, ESCAPE_SPIN }'
+Boundary 'public Transform parent;' 'public Transform parent; public T[] GetComponentsInChildren<T>(bool includeInactive){return new T[0];}'
+Boundary 'public class DungeonData' 'public class DungeonData : ActiveFixtureDungeon'
+Boundary 'public class PlayerController' 'public class PlayerController : ActiveFixtureActor'
 Boundary '/*REVISION*/137' '255'
 Boundary 'public enum EscapeSealedRoomStyle' 'public bool IsGhost; public Transform transform = new Transform(); public RoomHandler CurrentRoom; public enum EscapeSealedRoomStyle'
 Boundary 'public bool consumable;' 'public PlayerController LastOwner; public bool IsCurrentlyActive, IsOnCooldown, consumable; public float m_activeElapsed; public bool CanBeUsed(PlayerController p){return true;}'
@@ -213,6 +344,36 @@ $stub = $stub -replace '#if INSTALLED_PICKUP_FIXTURE\s+TeleporterPrototypeItem i
 # Keep the real eligibility function for current peers, and route the simulated legacy peer
 # to its older profile table without changing the production handler.
 $native = @'
+namespace HarmonyLib { public static class ActiveFixtureVectorAPI {
+    public static IntVector2 IntXY(this Vector3 p){return new IntVector2((int)p.x,(int)p.y);}
+    public static RoomHandler GetAbsoluteRoom(this Vector3 p) {
+        return GameManager.HasInstance&&GameManager.Instance.Dungeon!=null?
+            GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(p.IntXY()):null;
+    }
+}
+public class ActiveFixtureDungeon { public RoomHandler Entrance; }
+public class ActiveFixtureActor { public string ActorName; public SpeculativeRigidbody specRigidbody; }
+public class FixtureEnvironmentLedger:Dictionary<uint,byte> { public void Update(uint id,byte state){this[id]=state;} }
+public class Projectile {
+    public bool collidesWithPlayer,collidesWithEnemies;
+    public readonly Transform transform=new Transform();
+    public SpeculativeRigidbody specRigidbody;
+    public T GetComponent<T>() where T:class{return null;}
+    public T GetComponentInChildren<T>(bool b) where T:class{return null;}
+    public void SetOwnerSafe(PlayerController p,string n){throw new NotSupportedException("native projectile owner");}
+    public void SetNewShooter(SpeculativeRigidbody body){throw new NotSupportedException("native projectile shooter");}
+    public void DieInAir(){throw new NotSupportedException("native projectile destruction");}
+}
+public class AIBulletBank { public GameObject CreateProjectileFromBank(Vector3 at,float d,string n){throw new NotSupportedException("native bullet bank");} }
+public sealed class SpeculativeRigidbody { public bool CollideWithTileMap; public void AddCollisionLayerIgnoreOverride(int mask){throw new NotSupportedException("native collision");} }
+public enum CollisionLayer { EnemyBulletBlocker }
+public static class CollisionMask { public static int LayerToMask(CollisionLayer layer){return 1 << (int)layer;} }
+public static class BraveMathCollege { public static float Atan2Degrees(Vector2 dir){return (float)(Math.Atan2(dir.y,dir.x)*180/Math.PI);} }
+public static class AccessTools {
+    public static MethodInfo Method(Type t,string n) { return t.GetMethod(n, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic); }
+    public static FieldInfo Field(Type t,string n) { return t.GetField(n, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic); }
+} }
+public sealed class PunchoutGunController {}
 public class Journal { public Journal journalData { get{return this;} } public string PrimaryDisplayName; }
 public enum VectorConversions { Floor }
 public enum CoreDamageTypes { None }
@@ -232,9 +393,12 @@ public class WandOfWonderItem : PlayerItem {
 }
 public class Table { public GameObject SelectByWeight(){return new GameObject();} }
 public static class LootEngine { public static int drops; public static void SpawnItem(GameObject g,Vector2 at,Vector2 v,float f){drops++;} }
-public static class SpawnManager { public static void SpawnVFX(GameObject g,Vector2 at,Quaternion q){} }
+public static class SpawnManager {
+    public static void SpawnVFX(GameObject g,Vector2 at,Quaternion q){}
+    public static void Despawn(GameObject g){ UnityEngine.Object.Destroy(g); }
+}
 public class EnemyDatabaseEntry { public bool isNormalEnemy,isInBossTab; public T GetPrefab<T>() where T:new(){return new T();} }
-public class EnemyDatabase { public static EnemyDatabase Instance=new EnemyDatabase(); public List<EnemyDatabaseEntry> Entries=new List<EnemyDatabaseEntry>(); }
+public class EnemyDatabase { public static AIActor GetOrLoadByGuid(string id){throw new NotSupportedException("native enemy lookup");} public static EnemyDatabase Instance=new EnemyDatabase(); public List<EnemyDatabaseEntry> Entries=new List<EnemyDatabaseEntry>(); }
 public class AffectEnemiesInRadiusItem : PlayerItem {}
 public class tk2dBaseSprite { public Transform transform=new Transform(); public Vector2 WorldCenter { get{return transform.position;} } }
 public class RoutineSink {
@@ -249,27 +413,93 @@ public class Body { public object PrimaryPixelCollider=new object(); public Vect
 public class MajorBreakable : RoutineSink { public Body specRigidbody=new Body(); public BehaviorSpeculator behaviorSpeculator=new BehaviorSpeculator(); }
 public class AIAnimator {public float FpsScale;}
 public class BaseShopController : RoutineSink {
+    public Transform transform=new Transform();
     public GameObject shopkeepFSM=new GameObject();
     public bool WasCaughtStealing;
     public Vector2 CenterPosition;
     public void SetCapableOfBeingStolenFrom(bool x,string key){applied++;}
 }
 public static class StaticReferenceManager {
+    public static readonly List<GameObject> AllCorpses=new List<GameObject>();
     public static List<ProjectileTrapController> AllProjectileTraps=new List<ProjectileTrapController>();
     public static List<ForgeHammerController> AllForgeHammers=new List<ForgeHammerController>();
     public static List<MajorBreakable> AllMajorBreakables=new List<MajorBreakable>();
     public static List<BaseShopController> AllShops=new List<BaseShopController>();
 }
+public static class ActiveFixtureVectorAPI {
+    public static IntVector2 IntXY(this Vector3 p){return new IntVector2((int)p.x,(int)p.y);}
+    public static RoomHandler GetAbsoluteRoom(this Vector3 p) {
+        return GameManager.HasInstance&&GameManager.Instance.Dungeon!=null?
+            GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(p.IntXY()):null;
+    }
+}
+public class ActiveFixtureDungeon { public RoomHandler Entrance; }
+public class ActiveFixtureActor { public string ActorName; public SpeculativeRigidbody specRigidbody; }
+public class FixtureEnvironmentLedger:Dictionary<uint,byte> { public void Update(uint id,byte state){this[id]=state;} }
+public class Projectile {
+    public bool collidesWithPlayer,collidesWithEnemies;
+    public readonly Transform transform=new Transform();
+    public SpeculativeRigidbody specRigidbody;
+    public T GetComponent<T>() where T:class{return null;}
+    public T GetComponentInChildren<T>(bool b) where T:class{return null;}
+    public void SetOwnerSafe(PlayerController p,string n){throw new NotSupportedException("native projectile owner");}
+    public void SetNewShooter(SpeculativeRigidbody body){throw new NotSupportedException("native projectile shooter");}
+    public void DieInAir(){throw new NotSupportedException("native projectile destruction");}
+}
+public class AIBulletBank { public GameObject CreateProjectileFromBank(Vector3 at,float d,string n){throw new NotSupportedException("native bullet bank");} }
+public sealed class SpeculativeRigidbody { public bool CollideWithTileMap; public void AddCollisionLayerIgnoreOverride(int mask){throw new NotSupportedException("native collision");} }
+public enum CollisionLayer { EnemyBulletBlocker }
+public static class CollisionMask { public static int LayerToMask(CollisionLayer layer){return 1 << (int)layer;} }
+public static class BraveMathCollege { public static float Atan2Degrees(Vector2 dir){return (float)(Math.Atan2(dir.y,dir.x)*180/Math.PI);} }
 public static class AccessTools {
     public static MethodInfo Method(Type t,string n){return t.GetMethod(n);}
     public static FieldInfo Field(Type t,string n){return t.GetField(n);}
 }
 namespace EtgMultiplayer {
 public partial class EtgMultiplayerPlugin {
+    // Opaque native projectile identity; no game object or effect is constructed by the offline seam.
+    internal sealed class NetworkProjectile { internal Projectile projectile; }
+    internal sealed class PendingEnvironmentRequest { internal uint txn; internal bool trapDeferredToExternalQueue; }
+    private sealed class ActiveFixtureEnvironment { internal PendingEnvironmentRequest resolvingEnvironmentTrap; }
+    private readonly ActiveFixtureEnvironment environmentState=new ActiveFixtureEnvironment();
+    private readonly CompatPickupWireMap pickupWireMap=new CompatPickupWireMap();
+    private byte[] fixtureLastActiveDispatch;
+    private int fixtureActiveDispatchSequence;
+    private static readonly FieldInfo FixtureLedgerPacketField=typeof(ActiveUseLedgerCore).GetField(
+        "lastActiveItemRequestPacket",BindingFlags.Instance | BindingFlags.NonPublic);
+    private void RecordFixtureActiveDispatch(byte[] packet) {
+        if (packet==null || packet.Length<=ActiveItemRequestFlagsOffset || packet[4]!=MsgActiveItemUse) return;
+        // One observer, before receipt/ordinary stream classification. An unsent cache entry
+        // never reaches this boundary. Copy the packet here; do not follow transient buffers.
+        fixtureLastActiveDispatch=(byte[])packet.Clone();
+        fixtureActiveDispatchSequence++;
+    }
+    private byte[] ReadFixtureLedgerPacket() {
+        if(FixtureLedgerPacketField==null)throw new InvalidOperationException("Real active-item ledger snapshot missing");
+        return (byte[])FixtureLedgerPacketField.GetValue(activeEffectsState.activeUseLedger);
+    }
+    private byte[] ReadFixtureLastDispatchedActivePacket() {
+        byte[] actual=ReadFixtureLedgerPacket();
+        if (!StructuralComparisons.StructuralEqualityComparer.Equals(fixtureLastActiveDispatch,actual))
+            throw new InvalidOperationException("Active request/ACK snapshot differs from latest transport dispatch #"+fixtureActiveDispatchSequence);
+        return fixtureLastActiveDispatch==null ? null : (byte[])fixtureLastActiveDispatch.Clone();
+    }
+    private void FixtureMapItems(params int[] ids) {
+        foreach(int id in ids) pickupWireMap.AddFixturePickup(id);
+    }
+
+    private bool RemoteIdentityAdmitted(int slot,uint binding,Peer peer){return peer!=null&&peer.assignedSlot==slot&&peer.originBinding==binding;}
+    internal static void EscapeWorldReset(RoomHandler room,PlayerController.EscapeSealedRoomStyle style){room.ResetPredefinedRoomLikeDarkSouls();}
+    internal static System.Collections.ObjectModel.ReadOnlyCollection<Projectile> EscapeWorldProjectiles(RoomHandler room,PlayerController.EscapeSealedRoomStyle style){
+        throw new NotSupportedException("native room projectile inventory is outside this fixture");
+    }
+    private void RetireHostProjectileAfterNativeDeath(uint id){projectilesState.hostProjectiles.Remove(id);}
+    private sealed class ActiveFixtureProjectiles { internal readonly Dictionary<uint,NetworkProjectile> hostProjectiles=new Dictionary<uint,NetworkProjectile>(); }
+    private readonly ActiveFixtureProjectiles projectilesState=new ActiveFixtureProjectiles();
     private enum ClientGameplayReadiness { Ready }
     private ClientGameplayReadiness clientGameplayReadiness=ClientGameplayReadiness.Ready;
     private int clientReadinessBlockMask=0;
-    private int ActiveItemWireId(int id){return id;}
+    private int ActiveItemWireId(int id){return ActiveItemProtocolFlow.ActiveItemWireId(this,id);}
     private PlayerItem ReadActiveItem(int id){
         PlayerItem item=PickupObjectDatabase.GetById(id) as PlayerItem;
         // This test's old peer resolves the pickup, but does not know the new capability.
@@ -299,9 +529,48 @@ $checks = @'
         Instance=c; // fixture advances host coroutines in this same process
         Assert(c.TestPendingCount==0 && h.TestConfirmed==before+1,"owner receipt settles");
     }
+    private static void VerifyFixtureTransportHistory() {
+        var client=new EtgMultiplayerPlugin();
+        client.TestConfigureClient(2);
+        client.FixtureMapItems(447);
+        var item=new HealPlayerItem {PickupObjectId=447, HealsBothPlayers=true};
+        uint ordinal=client.TestSubmit(item,ActiveProfileHeal,Vector2.zero,false);
+        byte[] ordinary=client.TestLastRequestBytes;
+        Assert(ordinal!=0 && client.fixtureActiveDispatchSequence==1 && client.TestSentRequests==1 && client.TestSentReceipts==0 &&
+            ordinary!=null && (ordinary[26]&0x80)==0 && BitConverter.ToUInt32(ordinary,12)==ordinal,
+            "last ordinary request observed on the transport");
+        var pending=new PendingActiveItemRequest {itemId=447, ordinal=ordinal, profile=ActiveProfileHeal, point=Vector2.zero};
+        ActiveItemProtocolFlow.SendActiveItemReceipt(client,pending,0);
+        byte[] first=client.TestLastRequestBytes;
+        Assert(client.fixtureActiveDispatchSequence==2 && client.TestSentReceipts==1 && client.TestSentRequests==1 &&
+            first!=null && first[6]==0 && (first[26]&0x80)!=0 && BitConverter.ToUInt32(first,12)==ordinal,
+            "first actual ACK follows the request without polluting ordinary indexing");
+        first[6]=99;
+        Assert(client.TestLastRequestBytes[6]==0 && client.TestSentReceiptPacket(0)[6]==0,
+            "reading or modifying a snapshot cannot change the observed send or ACK");
+        // The real cache drops a second receipt for this ordinal before the transport call.
+        // Its newly prepared bytes may appear in the real diagnostic ledger but not as a sent packet.
+        ActiveItemProtocolFlow.SendActiveItemReceipt(client,pending,1);
+        Assert(client.fixtureActiveDispatchSequence==2 && client.TestSentReceipts==1 &&
+            client.fixtureLastActiveDispatch[6]==0 && client.ReadFixtureLedgerPacket()[6]==1,
+            "unsent cached ACK does not replace last real dispatch");
+        bool rejected=false;
+        try { byte[] ignored=client.TestLastRequestBytes; }
+        catch(InvalidOperationException error){rejected=error.Message.Contains("latest transport dispatch");}
+        Assert(rejected,"divergent unsent snapshot cannot be replayed as actual dispatch");
+        uint later=client.TestSubmit(item,ActiveProfileHeal,Vector2.zero,false);
+        byte[] current=client.TestLastRequestBytes;
+        Assert(later>ordinal && client.fixtureActiveDispatchSequence==3 && client.TestSentRequests==2 && client.TestSentReceipts==1 &&
+            (current[26]&0x80)==0 && BitConverter.ToUInt32(current,12)==later &&
+            StructuralComparisons.StructuralEqualityComparer.Equals(ordinary,client.TestSentRequestPacket(0)),
+            "next ordinary request becomes latest without mutating the earlier send");
+        Console.WriteLine("PASS actual dispatch chronology: request, ACK, cache-only negative, next request");
+    }
     public static void RunR3() {
+        VerifyFixtureTransportHistory();
         var c=new EtgMultiplayerPlugin(); var h=new EtgMultiplayerPlugin();
         c.TestConfigureClient(2); Instance=c;
+        c.FixtureMapItems(51,52,53,54,55);h.FixtureMapItems(51,52,53,54,55);
         h.TestConfigureHost(2,"11223344-1111-1111-1111-111111111111");
         h.TestCoopPosition(2,0,0);
         var room=new RoomHandler(); var owner=new PlayerController {CurrentRoom=new RoomHandler()};
@@ -483,10 +752,50 @@ $checks = @'
     }
 }}
 '@
-$code = 'using System.Reflection;using System.Runtime.InteropServices;' + [Environment]::NewLine +
-    $stub + [Environment]::NewLine + $native + [Environment]::NewLine +
-    ($spans -join [Environment]::NewLine) + [Environment]::NewLine + $checks
-$radialTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($radialText,$cs5)
-$code += [Environment]::NewLine + $radialTree.GetRoot().Members[0].ToString()
-Add-Type -TypeDefinition $code -CompilerOptions @('/langversion:5','/define:ACTIVE_ITEM_AUTHORITY_BOUNDARY;ACTIVE_ITEM_RETIREMENT_WINDOW;RADIAL_SLOW_COMPOSITION_HELPER','/nowarn:0649,0169,0414')
-[EtgMultiplayer.EtgMultiplayerPlugin]::RunR3()
+$symbols=[string[]]@('ACTIVE_ITEM_AUTHORITY_BOUNDARY','ACTIVE_ITEM_RETIREMENT_WINDOW','RADIAL_SLOW_COMPOSITION_HELPER')
+$opts=$cs5.WithPreprocessorSymbols($symbols)
+function Project-ActiveFixture([string]$support,[string]$tests,[string]$production) {
+    $fixturePrefix='using System.Reflection;using System.Runtime.InteropServices;'+[Environment]::NewLine+
+        $support+[Environment]::NewLine+$native+[Environment]::NewLine
+    $productEnd=$fixturePrefix.Length+$production.Length
+    $whole=$fixturePrefix+$production+[Environment]::NewLine+$tests
+    $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($whole,$opts)
+    if($tree.GetRoot().ContainsDiagnostics){throw 'Invalid combined active fixture syntax'}
+    $positions=[Collections.Generic.List[int]]::new()
+    foreach($type in $tree.GetRoot().Members.Members | Where-Object {$_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'}){
+        foreach($id in $type.DescendantNodes()){
+            if($id -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] -or
+                $id.Identifier.ValueText -cnotin $stateNames -or
+                ($id.SpanStart -ge $fixturePrefix.Length -and $id.SpanStart -lt $productEnd)){continue}
+            if($id.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and
+                $id.Parent.Name -eq $id -and $id.Parent.Expression.ToString() -cmatch '(^|\.)activeEffectsState$'){continue}
+            $positions.Add($id.SpanStart)
+        }
+    }
+    $result=[Text.StringBuilder]::new($whole)
+    for($i=$positions.Count-1;$i -ge 0;$i--){[void]$result.Insert($positions[$i],'activeEffectsState.')}
+    $result.ToString()
+}
+$radialTree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($radialText,$cs5)
+$code=(Project-ActiveFixture $stub $checks ($spans -join [Environment]::NewLine))+[Environment]::NewLine+$radialTree.GetRoot().Members[0].ToString()
+function Invoke-ActiveFixtureCase([string]$code,[string]$caseName){
+$refs=[Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
+foreach($path in ([AppContext]::GetData('TRUSTED_PLATFORM_ASSEMBLIES') -split [IO.Path]::PathSeparator)){
+    if($path){$refs.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($path))}
+}
+$parts=[Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
+$parts.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code,$opts,($caseName+'Fixture.cs')))
+foreach($unit in $activeLogic){$parts.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($unit,$opts))}
+$options=[Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary).
+    WithOptimizationLevel([Microsoft.CodeAnalysis.OptimizationLevel]::Release)
+$comp=[Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create(('Active_'+$caseName+'_'+[guid]::NewGuid().ToString('N')),$parts,$refs,$options)
+$stream=[IO.MemoryStream]::new()
+try{
+    $emit=$comp.Emit($stream)
+    $errors=@($emit.Diagnostics|Where-Object Severity -eq Error)
+    if(!$emit.Success){throw ("$caseName C#5 compile errors="+$errors.Count+": "+(($errors|ForEach-Object { $_.Id+' '+$_.Location.GetLineSpan().Path+':'+($_.Location.GetLineSpan().StartLinePosition.Line+1)+' '+$_.GetMessage([Globalization.CultureInfo]::InvariantCulture) }) -join [Environment]::NewLine))}
+    $asm=[Reflection.Assembly]::Load($stream.ToArray())
+    $asm.GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true).GetMethod($caseName).Invoke($null,@())
+}finally{$stream.Dispose()}
+}
+Invoke-ActiveFixtureCase $code RunR3
