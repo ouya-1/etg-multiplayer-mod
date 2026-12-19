@@ -3,7 +3,7 @@ $project = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $project ('build\heartbeat-pose-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $run
 $sources = @{}
-foreach ($file in @('Session', 'Mod', 'FoyerGate', 'Exits', 'Combat')) {
+foreach ($file in @('Session', 'Mod', 'ModPresentationUi', 'FoyerGate', 'Exits', 'Combat')) {
     $sources[$file] = [IO.File]::ReadAllText((Join-Path $project "src\EtgMultiplayer$file.cs"))
 }
 
@@ -42,7 +42,7 @@ foreach ($entry in @(
     @('Mod', 'MsgHeartbeat'), @('Mod', 'MsgIdentity'),
     @('Mod', 'HeartbeatDatagramCountSize'), @('Mod', 'HeartbeatPingSize'),
     @('Mod', 'HeartbeatPingTableSize'), @('Mod', 'FlagFlipX'),
-    @('Mod', 'FlagBodyHidden'), @('Mod', 'FlagStealthed'), @('Mod', 'FlagAltCostume'), @('Mod', 'FlagMetalSkin'),
+    @('Mod', 'FlagBodyHidden'), @('Mod', 'FlagStealthed'), @('Mod', 'FlagAltCostume'), @('Mod', 'FlagMetalSkin'), @('Mod', 'FlagPetting'),
     @('Session', 'MaxLobbyCharacterIdentity'), @('Exits', 'ExitGateRadius'),
     @('Mod', 'EnemyOutageHoldSlack'), @('Mod', 'EnemyOutageRecoveryGrace'), @('Session', 'PeerTimeout')
 )) {
@@ -51,7 +51,7 @@ foreach ($entry in @(
     if ($matches.Count -ne 1) { throw "Constant extraction mismatch: $($entry[1])" }
     $pieces.Add($matches[0].Value)
 }
-$fresh = [regex]::Matches((Get-ProductMethod 'Mod' 'TickGhosts'), 'bool fresh = ([^;]+);')
+$fresh = [regex]::Matches((Get-ProductMethod 'ModPresentationUi' 'TickGhosts'), 'bool fresh = ([^;]+);')
 if ($fresh.Count -ne 1) { throw 'Ghost freshness extraction mismatch.' }
 $pieces.Add('private bool GhostFresh(Peer p) { return ' + $fresh[0].Groups[1].Value + '; }')
 $pieces.Add('} }')
@@ -60,12 +60,15 @@ $fixture = Join-Path $PSScriptRoot 'HeartbeatPoseTests.cs'
 $rules = Join-Path $project 'src\EtgMultiplayerLobbyRules.cs'
 $transport = Join-Path $project 'src\EtgMultiplayerTransport.cs'
 
+$protocol = Join-Path $project 'src\EtgMultiplayerProtocol.cs'
+$stream = Join-Path $project 'src\EtgMultiplayerReliableStream.cs'
+
 function Invoke-Probe([string]$name, [string]$text) {
     $extracted = Join-Path $run "$name.generated.cs"
     [IO.File]::WriteAllText($extracted, $text)
     $exe = Join-Path $run "$name.exe"
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -codepage:65001 `
-        -langversion:5 "-out:$exe" $extracted $fixture $rules $transport | Out-Host
+        -langversion:5 "-out:$exe" $extracted $fixture $rules $transport $protocol $stream | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Heartbeat test compilation failed: $name" }
     $output = & $exe
     $exitCode = $LASTEXITCODE
@@ -76,8 +79,8 @@ function Invoke-Probe([string]$name, [string]$text) {
     return $exitCode
 }
 
-$inputs = @($fixture, $rules, $transport, $PSCommandPath)
-$inputs += @('Session','Mod','FoyerGate','Exits','Combat') |
+$inputs = @($fixture, $rules, $transport, $protocol, $stream, $PSCommandPath)
+$inputs += @('Session','Mod','ModPresentationUi','FoyerGate','Exits','Combat') |
     ForEach-Object { Join-Path $project "src\EtgMultiplayer$_.cs" }
 $inputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-paths.json') -Encoding UTF8
 if ((Invoke-Probe 'product' $probe) -ne 0) { throw "Heartbeat pose regression failed: $run" }

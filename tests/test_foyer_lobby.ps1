@@ -33,6 +33,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Lobby navigation test compilation failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Lobby navigation checks failed.' }
 
 $mod = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerMod.cs') -Raw
+$bridge = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerModSessionFloorBridge.cs') -Raw
+$heartbeat = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerModNetworkHeartbeat.cs') -Raw
 $session = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerSession.cs') -Raw
 $foyer = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerFoyerGate.cs') -Raw
 $lobby = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerFoyerLobby.cs') -Raw
@@ -44,7 +46,7 @@ $identity = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerIden
 $steam = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerSteamDirectory.cs') -Raw
 $build = Get-Content -LiteralPath (Join-Path $project 'build_and_run.ps1') -Raw
 foreach ($check in @(
-    @($mod, 'internal void OnSessionStartPressed\(\)\s*\{\s*RequestLobbyStart\(\)'),
+    @($bridge, 'internal void OnSessionStartPressed\(\)\s*\{\s*RequestLobbyStart\(\)'),
     @($mod, 'TickFoyerLobby\(dt\)'),
     @($mod, 'DrawLobbyLoadNotice\(\)'),
     @($mod, 'FoyerLobbyRules\.ValidateShape\(data, ProtocolRevision\)'),
@@ -93,7 +95,7 @@ foreach ($check in @(
     @($lobby, 'NoteLobbyEvent\('),
     @($lobby, 'private void HideFoyerLobby\(\)\s*\{\s*ReleaseFoyerLobbyInput\(\);'),
     @($identity, 'ClearLobbyHoldAndResend\(peer\.assignedSlot\)'),
-    @($mod, '!LobbySeatHeld\(s\)'),
+    @($heartbeat, '!LobbySeatHeld\(s\)'),
     @($session, 'MaxLobbyCharacterIdentity'),
     @($session, 'RejectReasonProtocol'),
     @($identity, 'protocolMismatchRejects\+\+'),
