@@ -404,7 +404,49 @@ if (!$BeforeR28B) {
     function Get-H2GoopUnitMembers($Index, [string]$Unit, [switch]$NamespaceTypes) {
         & $legacyGoopUnits $Index $Unit -NamespaceTypes:($NamespaceTypes -or $Unit -ceq 'GoopCaptureReplayCore')
     }
+    # Follow the used production methods into the owning flow and its actual value port.
+    function Project-GoopFlow($flowUnit,$flowName,$portUnit,$portName) {
+        $flow = @(Get-H2GoopUnitMembers $byLeaf $flowUnit -NamespaceTypes | Where-Object Identifier -ne $null |
+            Where-Object { $_.Identifier.ValueText -ceq $flowName })
+        $portTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+            [IO.File]::ReadAllText($byLeaf.get_Item("EtgMultiplayer$portUnit.cs")),$options).GetRoot()
+        $port = @($portTree.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' } |
+            ForEach-Object Members | Where-Object { $_.Identifier.ValueText -ceq $portName })
+        if ($flow.Count -ne 1 -or $port.Count -ne 1) { throw "Missing exact $flowName / $portName owner" }
+        $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($hit in [regex]::Matches(($selected -join ' '),"\b$flowName\.(\w+)")) { $null=$names.Add($hit.Groups[1].Value) }
+        $chosen = [Collections.Generic.HashSet[int]]::new()
+        do {
+            $count = $chosen.Count
+            foreach ($node in $flow[0].Members) {
+                if ($node.Identifier.ValueText -and $names.Contains($node.Identifier.ValueText) -and $chosen.Add($node.SpanStart)) {
+                    foreach ($token in $node.DescendantTokens()) { $null=$names.Add($token.ValueText) }
+                }
+            }
+        } while ($chosen.Count -gt $count)
+        if (!$chosen.Count) { throw "No used production methods in $flowName" }
+        $body = ($flow[0].Members | Where-Object { $chosen.Contains($_.SpanStart) }) -join [Environment]::NewLine
+        $portUses = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($hit in [regex]::Matches($body,'\b(?:Port|port)\.(\w+)')) { $null=$portUses.Add($hit.Groups[1].Value) }
+        $p = $port[0].Members | Where-Object {
+            $id = $_.Identifier.ValueText
+            ($id -and ($id -ceq $portName -or $portUses.Contains($id))) -or
+                ($_.Declaration -and (
+                    ($_.Declaration.Type.ToString() -ceq 'EtgMultiplayerPlugin' -and $_.Modifiers.Text -ccontains 'readonly') -or
+                    @($_.Declaration.Variables | Where-Object { $portUses.Contains($_.Identifier.ValueText) }).Count))
+        }
+        $adapter = ($p -join [Environment]::NewLine).Replace('EtgMultiplayerGoopState','EtgMultiplayerPlugin')
+        $body = $body.Replace('EtgMultiplayerGoopState','EtgMultiplayerPlugin').Replace('Port port',"$portName port").Replace('Port.',"$portName.")
+        $selected.Add("private struct $portName { $adapter }")
+        $selected.Add("private static class $flowName { $body }")
+    }
+    Project-GoopFlow GoopRecovery GoopRecoveryFlow GoopReplayApply GoopRecoveryPort
+    Project-GoopFlow GoopLiveJournal GoopLiveJournalPolicy GoopCausality GoopLiveJournalPort
     foreach ($piece in Get-H2GoopCores $byLeaf ($fixture + ($selected -join [Environment]::NewLine))) { $selected.Add($piece) }
+    $fixture = $fixture.Replace('const int MaxPeers = 3, GoopBaselinePhaseIdle = 0, GoopBaselinePhaseInstalling = 3, GoopBaselinePhaseCommitting = 4;',
+        'const int MaxPeers = 3; const byte GoopBaselinePhaseIdle = 0, GoopBaselinePhaseInstalling = 3, GoopBaselinePhaseCommitting = 4;').
+        Replace('int GoopTransferFloor = 1, sessionEpoch = 1, myFloor = 1, clientGoopBaselinePhase, manualPeer;',
+        'int GoopTransferFloor = 1, myFloor = 1, manualPeer; uint sessionEpoch = 1; byte clientGoopBaselinePhase;')
     $selected.Add('private EtgMultiplayerPlugin goopState { get { return this; } }')
 }
 $refs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
