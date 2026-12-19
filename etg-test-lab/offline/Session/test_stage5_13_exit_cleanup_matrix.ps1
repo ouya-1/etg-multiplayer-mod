@@ -86,12 +86,16 @@ $cores = @(
 
 $helloCore = CoreSlice RunIdentityHelloStateCore RunIdentityHelloStateCore
 $hostSelector = CoreSlice HostTransportSelectionCore HostTransportSelectionCore 'activeTransportKind Kind SelectUdp'
-$bindingRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Get-LifePath HostTransportSelectionCore))).GetRoot()
-$bindingPort = @($bindingRoot.Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'IHostTransportBinding' })
-if ($bindingPort.Count -ne 1) { throw 'Missing selector binding port' }
-$heart = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Get-LifePath ModNetworkHeartbeat))).GetRoot()
-$bindingMembers = @($heart.Members[0].Members[0].Members | Where-Object { $_.ExplicitInterfaceSpecifier -and $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'IHostTransportBinding' } | ForEach-Object ToString)
-if ($bindingMembers.Count -ne 3) { throw 'Missing selector binding implementation' }
+# Resolve interface dispatch by symbol, independent of namespace/type order or explicit spelling.
+$bindings = New-TestInputIndex -SourceFiles @((Get-LifePath HostTransportSelectionCore), (Get-LifePath ModNetworkHeartbeat))
+$contract = $bindings.Compilation.GetTypeByMetadataName('EtgMultiplayer.IHostTransportBinding')
+$implementation = $bindings.Compilation.GetTypeByMetadataName('EtgMultiplayer.EtgMultiplayerPlugin')
+$bindingPort = (Get-TestMember -Index $bindings -Id 'T:EtgMultiplayer.IHostTransportBinding').Source
+$bindingMembers = foreach ($property in [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers',[type[]]@()).Invoke($contract,@()) | Where-Object Kind -eq Property) {
+    $member = [Microsoft.CodeAnalysis.ITypeSymbol].GetMethod('FindImplementationForInterfaceMember').Invoke($implementation,[object[]]@($property.psobject.BaseObject))
+    if (!$member) { throw "No implementation of $property" }
+    (Get-TestMember -Index $bindings -Id ([Microsoft.CodeAnalysis.DocumentationCommentId]::CreateDeclarationId($member))).Source
+}
 
 $fixture = @'
 using System;
@@ -642,7 +646,7 @@ $projected = $cores + [Environment]::NewLine + $product.Code + [Environment]::Ne
 $restartHost = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Get-LifePath FoyerGate))).GetRoot()
 $restartPort = @($restartHost.Members[0].Members.Members | Where-Object { $_.ExplicitInterfaceSpecifier -and $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'FoyerRestartCoordinator.IPort' })
 $projected += [Environment]::NewLine + (($restartPort | ForEach-Object ToString) -join [Environment]::NewLine)
-$code = $fixture.Replace('/* BINDING_PORT */', $bindingPort[0].ToString()).Replace('/* HOST_SELECTOR */', $hostSelector).Replace('/* HELLO_CORE */', $helloCore).
+$code = $fixture.Replace('/* BINDING_PORT */', $bindingPort).Replace('/* HOST_SELECTOR */', $hostSelector).Replace('/* HELLO_CORE */', $helloCore).
     Replace('/* BINDING_MEMBERS */', ($bindingMembers -join [Environment]::NewLine)).Replace('/* PRODUCT */', $projected) + [Environment]::NewLine + $authority.Core + [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath SteamNoticeCore))
 $code = $code.Replace('/* PENDING_LEAVE */', (@(
     CoreSlice SessionLeave PendingRemoteLeave
