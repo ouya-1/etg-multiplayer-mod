@@ -94,6 +94,13 @@ foreach ($path in $boss,$body) {
     $after=CountFields (Plugin (Parse $comparison))
     if ($path -ceq $boss) {
         if ($before -ne 52 -or $after -ne 50) { throw 'Bosses count' }
+        # Only these two adjacent declarations in the frozen Bosses file became wire aliases.
+        $bossLines=$expected.Split([char]10)
+        if ($bossLines[12] -cne '        private const byte MsgBossState = 0x70;' -or
+            $bossLines[13] -cne '        private const int BossRecordSize = 104;') { throw 'Unexpected frozen Bosses wire declarations' }
+        $bossLines[12]='        private const byte MsgBossState = ActorPacketWire.MsgBossState;'
+        $bossLines[13]='        private const int BossRecordSize = ActorPacketWire.BossRecordSize;'
+        $expected=$bossLines -join [char]10
         $expected=$expected -creplace 'private bool clientMeduziIntroStarted;\n        private AIActor clientMeduziIntroActor;\n        private int clientMeduziIntroId;', $owner
         $expected=$expected.Replace('clientMeduziIntroStarted && clientMeduziIntroId == frame.id','meduziIntroCore.Matches(frame.id)')
         $expected=$expected.Replace('clientMeduziIntroActor != actor','meduziIntroCore.Actor != actor')
