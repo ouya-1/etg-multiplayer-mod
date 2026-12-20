@@ -1,8 +1,8 @@
 # 当前项目状态
 
-## 当前阶段：Architecture V2 维护场景复核（仅离线）
+## 当前阶段：Architecture V2 隔离双开部分通过
 
-**总表 #3232，接 #3267**：#3265/#3266 收回同伴收发方向与拾取登记；#3268 结算切换共用一次名单，左右页不再双写。#3242 核实大厅布局、Goop 安装；真实新增消息、共享资源、Boss 表现未证。wire255/compat410 不变。构建、Harmony、2096、Core 通过；Affected 首轮 709/1/52，集成 710/0/52（未准入退出 1）。[场景与门禁](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
+**[#3270 实机与门禁](architecture-v2-handoff.md)**：PR #3269 产品 wire255/compat410，隔离同机 UDP。headless 原 12 组按场景 11 过，另测金币通过。#3271 滚桶 headless、desktop 均 FAIL；#3272 Goop 加测 6 绿、4 缺证，608 超时整组 RED。23 对退出零残留。仅改测试与文档，Affected 710/0/52（未准入退出 1）。未部署、未用 WINDOW，不代表 Steam 或异地。#3232 仍 7/10；#3242 仍缺真实新增消息、共享资源、Boss 表现。
 
 ## 发行与现场记录
 

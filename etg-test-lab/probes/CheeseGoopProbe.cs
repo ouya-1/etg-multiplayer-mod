@@ -18,7 +18,11 @@ public sealed partial class RuntimeDiffProbe
         if (labScenario != "gun_goop") return;
         Install("gun_goop", delegate {
             Type t = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
-            if (role == "host") Patch(AccessTools.Method(t,"GoopAppend"),null,"GroundPublished");
+            if (role == "host")
+            {
+                Type journal = t.Assembly.GetType("EtgMultiplayer.GoopLiveJournalPolicy", true);
+                Patch(AccessTools.Method(journal,"Append"),null,"GroundPublished");
+            }
             else Patch(AccessTools.Method(t,"ApplyGoopOp"),null,"GroundReplayed");
             groundInstalled = true;
         });

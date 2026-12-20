@@ -1183,7 +1183,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             "PairNativeBefore", "PairNativeAfter");
         Patch(AccessTools.Method(typeof(ShrineBenefit), "ApplyBenefit", new[] { typeof(PlayerController) }),
             "PairNativeBefore", "PairNativeAfter");
-        Patch(AccessTools.Method(mod, "EndShrineNative"), null, "PairNativeEnd");
+        Type transactions = mod.Assembly.GetType("EtgMultiplayer.ShrineTransactionCoordinator", true);
+        Patch(AccessTools.Method(transactions, "EndShrineNative"), null, "PairNativeEnd");
         shrinePairReady = true;
         Add("shrine_pair_sweep_probe_ready", "{\"ok\":true}");
     }
@@ -1407,12 +1408,12 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
 
     // One invocation can execute several SPECIFIC_ITEM benefits. Report their measured
     // deltas together, never infer a reward from a Reserved or Granted packet.
-    public static void PairNativeEnd(object __0)
+    public static void PairNativeEnd(object __1)
     {
         var p = active;
         if (p == null || p.npc == null) return;
         ShrineApplication a = p.npc.application;
-        if (a == null || !ReferenceEquals(a.invocation, __0)) return;
+        if (a == null || !ReferenceEquals(a.invocation, __1)) return;
         p.npc.application = null;
         if (a.modifiers != 0 || a.stones != 0)
             p.Add("shrine_effect", a.identity + ",\"effect\":\"benefit\",\"calls\":" + Num(a.calls)
@@ -1878,7 +1879,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         Type mod = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
         if (mod == null) throw new MissingMemberException("EtgMultiplayerPlugin");
         Patch(AccessTools.Method(mod, "TrySendWorldPacketToPeer"), null, "SSTrySend");
-        Patch(AccessTools.Method(mod, "ApplyIncomeCommit"), "SSCreditBefore", "SSCreditAfter");
+        Type claims = mod.Assembly.GetType("EtgMultiplayer.CurrencyClaimCoordinator", true);
+        Patch(AccessTools.Method(claims, "ApplyIncomeCommit"), "SSCreditBefore", "SSCreditAfter");
         if (role == "host")
         {
             Patch(AccessTools.Method(mod, "HandleShrineUsePacket"), "SSUseBefore", "SSUseAfter");
@@ -1889,7 +1891,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             Patch(AccessTools.Method(mod, "SendRunPacket"), null, "SSSend");
             Patch(AccessTools.Method(mod, "HandleSellControl"), null, "SSReceivedAck");
             Patch(AccessTools.Method(mod, "HandlePickupAck"), null, "SSReceivedAck");
-            Patch(AccessTools.Method(mod, "RegisterHostWorldCoin"), null, "SSRegisterCoin");
+            Type presentation = mod.Assembly.GetType("EtgMultiplayer.WorldCoinPresentation", true);
+            Patch(AccessTools.Method(presentation, "RegisterHostWorldCoin"), null, "SSRegisterCoin");
             Patch(AccessTools.Method(typeof(LootEngine), "SpawnCurrency",
                 new Type[] { typeof(Vector2), typeof(int), typeof(bool) }), "SSSpawnBefore", "SSSpawnAfter");
             Patch(AccessTools.Method(typeof(SellCellController), "AttemptSellItem",
@@ -2195,42 +2198,43 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     }
     public static void SSSpawnAfter(bool __state) { if (__state) saleSpawnDepth--; }
 
-    public static void SSRegisterCoin(object __instance, CurrencyPickup __0)
+    public static void SSRegisterCoin(object __0, CurrencyPickup __1)
     {
         ShrineSaleTrace t = SSActive();
-        if (t == null || saleSpawnDepth == 0 || __0 == null || __0.IsMetaCurrency) return;
+        if (t == null || saleSpawnDepth == 0 || __1 == null || __1.IsMetaCurrency) return;
         try
         {
-            object currency = StateOwner(__instance, "currencyState");
-            object entry = ((IDictionary)GateField(currency, "coinIdByObject"))[__0.GetInstanceID()];
+            object currency = PickupField(__0, "State");
+            object entry = ((IDictionary)GateField(currency, "coinIdByObject"))[__1.GetInstanceID()];
             if (!(entry is uint) || !t.coins.Add((uint)entry)) return;
-            active.Add("sale_coin", "{\"coinId\":" + Num((uint)entry) + ",\"value\":" + Num(__0.currencyValue) + "}");
+            active.Add("sale_coin", "{\"coinId\":" + Num((uint)entry) + ",\"value\":" + Num(__1.currencyValue) + "}");
         }
         catch (Exception e) { active.Warn("shrine_sell_coin", e); }
     }
 
-    static long IncomeApplied(object mod)
+    static long IncomeApplied(object port)
     {
-        return (long)GateField(StateOwner(mod, "currencyState"), "incomeAppliedDelta");
+        object progress = GateField(PickupField(port, "State"), "coinIncomeProgress");
+        return (long)PickupField(progress, "IncomeAppliedDelta");
     }
 
-    public static void SSCreditBefore(object __instance, out long __state)
+    public static void SSCreditBefore(object __0, out long __state)
     {
         ShrineSaleTrace t = SSActive();
         __state = Int64.MinValue;
         if (t == null || t.operation <= 0) return;
-        try { __state = IncomeApplied(__instance); }
+        try { __state = IncomeApplied(__0); }
         catch (Exception e) { active.Warn("shrine_sell_credit_before", e); }
     }
 
-    public static void SSCreditAfter(object __instance, object __0, long __state, bool __runOriginal)
+    public static void SSCreditAfter(object __0, object __1, long __state, bool __runOriginal)
     {
         ShrineSaleTrace t = SSActive();
         if (t == null || __state == Int64.MinValue || !__runOriginal) return;
         try
         {
-            uint coin = (uint)PickupField(__0, "CoinId");
-            long delta = IncomeApplied(__instance) - __state;
+            uint coin = (uint)PickupField(__1, "CoinId");
+            long delta = IncomeApplied(__0) - __state;
             if (coin == 0 || delta <= 0 || (active.role == "host" && !t.coins.Contains(coin))) return;
             active.Add("sale_credit", "{\"coinId\":" + Num(coin) + ",\"delta\":" + Num(delta) + "}");
         }
@@ -2460,7 +2464,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         if (role == "host")
         {
             Patch(AccessTools.Method(mod, "CommitHostPickup"), "PickupCommitBefore", "PickupCommit");
-            Patch(AccessTools.Method(mod, "FinishCoin"), "CoinCommitBefore", "CoinCommit");
+            Type claims = mod.Assembly.GetType("EtgMultiplayer.CurrencyClaimCoordinator", true);
+            Patch(AccessTools.Method(claims, "FinishCoin"), "CoinCommitBefore", "CoinCommit");
             Patch(AccessTools.Method(mod, "CreateOwnedSharedPickup"), null, "PickupCopy");
             MethodInfo materialize = AccessTools.Method(mod, "MaterializePersonalLoot");
             if (materialize == null) throw new MissingMethodException("MaterializePersonalLoot");
@@ -2550,23 +2555,23 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         catch (Exception e) { p.Warn("pickup_commit", e); }
     }
 
-    public static void CoinCommitBefore(object __0, out bool __state)
+    public static void CoinCommitBefore(object __1, out bool __state)
     {
         __state = false;
-        try { __state = __0 != null && (byte)PickupField(__0, "phase") == 1; }
+        try { __state = __1 != null && (byte)PickupField(__1, "phase") == 1; }
         catch (Exception e) { if (active != null) active.Warn("pickup_commit", e); }
     }
 
-    public static void CoinCommit(object __0, ulong __2, bool __state, bool __runOriginal)
+    public static void CoinCommit(object __1, ulong __3, bool __state, bool __runOriginal)
     {
         var p = active;
-        if (p == null || !__runOriginal || !__state || __0 == null) return;
+        if (p == null || !__runOriginal || !__state || __1 == null) return;
         try
         {
-            if ((byte)PickupField(__0, "phase") == 3)
-                p.Add("pickup_commit", "{\"domain\":\"coin\",\"netId\":" + Num((uint)PickupField(__0, "coinId"))
-                    + ",\"slot\":" + Num((byte)PickupField(__0, "collectorSlot"))
-                    + ",\"commitSeq\":" + __2.ToString(CultureInfo.InvariantCulture) + "}");
+            if ((byte)PickupField(__1, "phase") == 3)
+                p.Add("pickup_commit", "{\"domain\":\"coin\",\"netId\":" + Num((uint)PickupField(__1, "coinId"))
+                    + ",\"slot\":" + Num((byte)PickupField(__1, "collectorSlot"))
+                    + ",\"commitSeq\":" + __3.ToString(CultureInfo.InvariantCulture) + "}");
         }
         catch (Exception e) { p.Warn("pickup_commit", e); }
     }

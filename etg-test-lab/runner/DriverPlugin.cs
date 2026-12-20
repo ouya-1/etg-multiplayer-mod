@@ -1041,7 +1041,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         GameManager gm = GameManager.Instance;
         PlayerController p = gm.PrimaryPlayer;
         string sequence = role == "host" ? "foyerRestartSequence" : "appliedFoyerRestartSequence";
-        return ",\"sequence\":" + Member(mod, sequence) + ",\"epoch\":" + Member(mod, "sessionEpoch")
+        return ",\"sequence\":" + Member(Member(mod, "foyerRestartState"), sequence) + ",\"epoch\":" + Member(mod, "sessionEpoch")
             + ",\"hostFloor\":" + Member(mod, "hostFloorCounter") + ",\"myFloor\":" + Member(mod, "myFloor")
             + ",\"members\":" + Member(mod, "lobbyMembers") + ",\"foyerMask\":" + Member(mod, "lobbyFoyerMask")
             + ",\"input\":" + (p == null ? "null" : Quote(p.CurrentInputState.ToString()))
@@ -1238,8 +1238,9 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                 double retry = SynNow + 0.10;
                 while (SynNow < retry) yield return null;
             }
-            long grants = (long)Member(mod, "mapTeleportGranted"), executed = (long)Member(mod, "mapTeleportExecuted");
-            long sent = (long)Member(mod, "mapTeleportRequestsSent");
+            object mapTail = Member(mod, "mapTeleportTail");
+            long grants = (long)Member(mapTail, "mapTeleportGranted"), executed = (long)Member(mapTail, "mapTeleportExecuted");
+            long sent = (long)Member(mapTail, "mapTeleportRequestsSent");
             foreach (object tick in NpcBarrier("refactor-map", pad)) yield return tick;
             refactorWait = "map grant, native arrival and stable paired room";
             refactorAction = true;
@@ -1253,7 +1254,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             {
                 // The host authorizes the client, but travels locally through the native path.
                 refactorWait = "host grant of client map request";
-                while ((long)Member(mod, "mapTeleportGranted") == grants) yield return null;
+                while ((long)Member(mapTail, "mapTeleportGranted") == grants) yield return null;
                 refactorWait = "host native arrival and stable paired room";
                 if (p.CurrentRoom != origin) throw new TimeoutException("host left entrance before dispatch");
                 p.AttemptTeleportToRoom(target);
@@ -1262,8 +1263,8 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             object[] pose = { remote, Vector2.zero };
             while (true)
             {
-                bool arrived = host ? (long)Member(mod, "mapTeleportGranted") > grants
-                    : (long)Member(mod, "mapTeleportExecuted") > executed && Member(mod, "mapTeleportArrival") == null
+                bool arrived = host ? (long)Member(mapTail, "mapTeleportGranted") > grants
+                    : (long)Member(mapTail, "mapTeleportExecuted") > executed && Member(mod, "mapTeleportArrival") == null
                         && (uint)Member(Member(mod, "mapTeleportRequest"), "Id") == 0;
                 if (!arrived || !RefactorAlive(mod, p) || p.CurrentRoom != target || !(bool)ArenaCall(mod, "TryCoopPosition", pose)
                     || ((Vector2)pose[1]).GetAbsoluteRoom() != target || !RefactorDwellIdle(mod)) stable = -1;
@@ -1273,14 +1274,15 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             }
             RefactorEvent("map_arrived", ",\"target\":" + Quote(pad) + ",\"local\":" + Quote(SSRoomKey(p.CurrentRoom))
                 + ",\"peer\":" + Quote(SSRoomKey(((Vector2)pose[1]).GetAbsoluteRoom())) + ",\"stableMs\":" + (int)((SynNow - stable) * 1000)
-                + ",\"grants\":" + ((long)Member(mod, "mapTeleportGranted") - grants) + ",\"executed\":" + ((long)Member(mod, "mapTeleportExecuted") - executed)
-                + ",\"requests\":" + ((long)Member(mod, "mapTeleportRequestsSent") - sent) + ",\"dwellIdle\":" + (RefactorDwellIdle(mod) ? "true" : "false"));
+                + ",\"grants\":" + ((long)Member(mapTail, "mapTeleportGranted") - grants) + ",\"executed\":" + ((long)Member(mapTail, "mapTeleportExecuted") - executed)
+                + ",\"requests\":" + ((long)Member(mapTail, "mapTeleportRequestsSent") - sent) + ",\"dwellIdle\":" + (RefactorDwellIdle(mod) ? "true" : "false"));
             Mark("refactor_arrived", pad);
         }
         else if (refactorCase == "exit_foyer_cleanup")
         {
             string sequence = host ? "foyerRestartSequence" : "appliedFoyerRestartSequence";
-            byte before = (byte)Member(mod, sequence);
+            object restartState = Member(mod, "foyerRestartState");
+            byte before = (byte)Member(restartState, sequence);
             RefactorEvent("foyer_before", ",\"sequence\":" + before + ",\"epoch\":" + epoch);
             foreach (object tick in NpcBarrier("refactor-exit", receipt)) yield return tick;
             refactorWait = "coordinated 0x83 foyer, run retirement and input release";
@@ -1298,14 +1300,14 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                     || (bool)Member(mod, "sessionStarted")
                     || (uint)Member(mod, "sessionEpoch") != 0 || Member(mod, "currentFloorDescriptor") != null
                     || (int)Member(mod, "hostFloorCounter") != 0 || (int)Member(mod, "myFloor") != 0
-                    || (byte)Member(mod, sequence) == before || (byte)Member(mod, "lobbyMembers") != 3
+                    || (byte)Member(restartState, sequence) == before || (byte)Member(mod, "lobbyMembers") != 3
                     || (byte)Member(mod, "lobbyFoyerMask") != 3) stable = -1;
                 else if (stable < 0) stable = SynNow;
                 else if (SynNow - stable >= 1.0) break;
                 yield return null;
             }
             RefactorEvent("foyer_clean", RefactorFoyerState(mod) + ",\"stableMs\":" + (int)((SynNow - stable) * 1000));
-            Mark("refactor_foyer_clean", "restart=" + Member(mod, sequence));
+            Mark("refactor_foyer_clean", "restart=" + Member(restartState, sequence));
             yield break;
         }
         else throw new TimeoutException("unknown refactor case");
@@ -2555,7 +2557,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
     bool PairSpent(NpcFixture f)
     {
         if (role == "host") return ((ShrineUseLedger)Member(f.mod, "shrineLedger")).IsSpent(f.id);
-        object state = ((IDictionary)Member(f.mod, "appliedSpentShrineStates"))[f.id];
+        object state = ((IDictionary)Member(Member(f.mod, "shrineTransactionsTail"), "appliedSpentShrineStates"))[f.id];
         return state != null && (bool)Member(state, "stateDone");
     }
 
@@ -2688,7 +2690,8 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             if (f.id <= 0 || f.id == previousId || !(bool)AccessTools.Method(typeof(EtgMultiplayerPlugin), "UseShrineAuthority")
                 .Invoke(f.mod, new object[] { shrine })) throw new TimeoutException("Extra shrine authority/identity unavailable.");
             f.fields += ",\"shrineId\":" + f.id + ",\"shrine\":" + Quote(name) + ",\"actorRole\":" + Quote(actor);
-            while (Time.unscaledTime < (float)Member(f.mod, "shrineScanAgainAt")) yield return null;
+            object dispatch = Member(f.mod, "shrineDispatch");
+            while (Time.unscaledTime < (float)Member(dispatch, "shrineScanAgainAt")) yield return null;
             EmitEvent("shrine_fixture", f.fields + f.Location() + ",\"authority\":true,\"reusable\":" + SynBool(shrine.CanBeReused)
                 + ",\"costCount\":" + shrine.Costs.Count + ",\"benefitCount\":" + shrine.Benefits.Count + "}");
             if (ammo && mine)
@@ -2708,7 +2711,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             }
             int preparedAmmo = guns.Sum(g => g.CurrentAmmo);
             ShrineUseLedger ledger = (ShrineUseLedger)Member(f.mod, "shrineLedger");
-            long grants = ledger.Grants, effects = Convert.ToInt64(Member(f.mod, "shrineEffectsRun"), Invariant);
+            long grants = ledger.Grants, effects = (long)Member(dispatch, "EffectsRun");
             int nativeUses = (int)Member(shrine, "m_useCount");
             foreach (object tick in NpcBarrier(f.tag + "-extra-armed", f.fields)) yield return tick;
             if (actor == "client")
@@ -2743,7 +2746,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             // Keep this case incomplete until the separate item/identity observation exists.
             EmitEvent("shrine_stage", f.fields + ",\"phase\":\"extra_terminal\",\"nativeUses\":"
                 + ((int)Member(shrine, "m_useCount") - nativeUses) + ",\"effects\":"
-                + (Convert.ToInt64(Member(f.mod, "shrineEffectsRun"), Invariant) - effects)
+                + ((long)Member(dispatch, "EffectsRun") - effects)
                 + ",\"spent\":" + SynBool(PairSpent(f)) + ",\"wallet\":" + p.carriedConsumables.Currency
                 + ",\"ammoDelta\":" + ammoDelta + ",\"curseDelta\":" + PickupNum(curseDelta)
                 + ",\"diceUsesDelta\":" + PickupNum(diceDelta) + "}");
@@ -2835,7 +2838,8 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                     + ",\"rewardItemId\":" + shrine.Benefits[0].targetItemID + ",\"rewardCount\":" + rewards;
             }
             // A miss arms a scan cooldown. Do not start a second fixture while the old index is still hot.
-            while (Time.unscaledTime < (float)Member(f.mod, "shrineScanAgainAt")) yield return null;
+            object dispatch = Member(f.mod, "shrineDispatch");
+            while (Time.unscaledTime < (float)Member(dispatch, "shrineScanAgainAt")) yield return null;
             EmitEvent("shrine_fixture", data + "}");
             foreach (object wait in PairStage(f, shrine, "initial")) yield return wait;
             foreach (object wait in NpcClientRange(f, shrine, shrine.specRigidbody)) yield return wait;
@@ -4928,9 +4932,8 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         }
         else
         {
-            FieldInfo next = AccessTools.Field(typeof(EtgMultiplayerPlugin), "sharedKeyNextTx");
-            long txn = checked((long)next.GetValue(mod) + 1);
-            next.SetValue(mod, txn);
+            object ids = Member(mod, "sharedKeyTransactionIds");
+            long txn = (long)AccessTools.Method(ids.GetType(), "Allocate").Invoke(ids, null);
             if (!ledger.TryCreditDirect((Guid)Member(mod, "participantId"), txn, balance - from, SharedKeyReason.Direct))
                 throw new TimeoutException("Could not grant fixture keys");
             AccessTools.Method(typeof(EtgMultiplayerPlugin), "BroadcastSharedKeySnapshot").Invoke(mod, null);

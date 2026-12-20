@@ -215,7 +215,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Compile ProbeBackgroundDesktop failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Compile ProbeSaveIsolationPatcher failed' }
 
 $driverSources = @(Get-ChildItem -LiteralPath (Join-Path $labRoot 'runner') -Filter '*.cs' | Sort-Object Name | ForEach-Object { $_.FullName })
-$probeSources  = @(Get-ChildItem -LiteralPath (Join-Path $labRoot 'probes') -Filter '*.cs' | Sort-Object Name | ForEach-Object { $_.FullName })
+$probeSources = foreach ($source in 'CheeseGoopProbe.cs','ChestVolleyProbe.cs','PerfOutlineProbe.cs','RuntimeDiffProbe.cs') {
+    Join-Path $labRoot "probes\$source"
+}
 Compile-ModPlugin $driverSources $driverDll $true
 Compile-ModPlugin $probeSources $probeDll $false
 
