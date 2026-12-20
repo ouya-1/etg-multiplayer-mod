@@ -2,7 +2,7 @@
 
 ## 当前阶段：Architecture V2 维护场景复核（仅离线）
 
-**基于 #3223**：#3224 合并 Meduzi 电弧状态，主机仅记去重半径；#3225 把 0xCC 待重放包改为值快照。只动表现与 Wire 两个产品单元。56 B、wire255/compat410 和 Harmony 不变。构建、2608 对绑定、2096 669/669、Core 11/11 通过；Affected 709 PASS / 0 FAIL / 52 BLOCKED，仅新增一项通过。仅证既有 Boss 表现局部修改，原五场景未整体达标。#84、#332、#916 原结论不变。[门禁与后续](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
+**基于 #3226**：#3227 Boss 空响 0xFF 直接读写，预热同遭遇收包投影零分配；#3228 大厅底栏与角标共用几何，27 组对照一致。wire255/compat410、Harmony 不变。构建、2608 对绑定、2096 669/669、Core 11/11 通过；Affected 710 PASS / 0 FAIL / 52 BLOCKED，仅新增 BBC1 通过。原五场景未整体达标，新增消息、共享资源与 Boss 表现仍待真实需求。[门禁与后续](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
 
 ## 发行与现场记录
 

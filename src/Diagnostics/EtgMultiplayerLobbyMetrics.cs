@@ -8,6 +8,10 @@ namespace EtgMultiplayer
         internal const float LobbyMargin = 32f, LobbyGap = 16f;
         internal const float LobbyRow = 44f, LobbyAction = 48f;
         internal const float LobbyHeader = 90f, LobbyFooter = 86f;
+        internal const float LobbyPrimaryWidth = 288f, LobbySecondaryWidth = 260f;
+        internal const float LobbyPrimaryInset = LobbyMargin + LobbyPrimaryWidth;
+        internal const float LobbyCopyWidth = 216f, LobbyLanCopyWidth = 230f;
+        internal const float LobbyLanCopyX = LobbyMargin + LobbyCopyWidth + LobbyGap;
         internal const float LobbyMaxRailShare = 0.42f;
 
         // 右侧留出整个版本串和时钟；标签首帧还没测量，先留 340 屏幕像素。
@@ -44,13 +48,12 @@ namespace EtgMultiplayer
         }
 
         // 原生货币栏占用右上角或版本串过宽时，底栏保留的备用区。
-        // 左侧操作在 x=494 前结束，右侧主操作从 w-320 起。
         internal static Rect LobbyBadgeSlot(float designWidth, float designHeight, float screenScale)
         {
-            const float left = 506f;
-            float right = designWidth - 336f;
-            return new Rect(left * screenScale, (designHeight - 86f) * screenScale,
-                Mathf.Max(0f, right - left) * screenScale, 86f * screenScale);
+            float left = Mathf.Max(LobbyMargin + LobbySecondaryWidth, LobbyLanCopyX + LobbyLanCopyWidth) + 12f;
+            float right = designWidth - (LobbyPrimaryInset + LobbyGap);
+            return new Rect(left * screenScale, (designHeight - LobbyFooter) * screenScale,
+                Mathf.Max(0f, right - left) * screenScale, LobbyFooter * screenScale);
         }
     }
 

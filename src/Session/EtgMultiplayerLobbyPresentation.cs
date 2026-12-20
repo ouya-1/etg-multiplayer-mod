@@ -574,14 +574,15 @@ namespace EtgMultiplayer
                 : create ? host.Create : choose ? host.Host : join ? host.Connect : null;
             if (primary != null)
             {
-                LobbyPlace(primary, w - LobbyMetrics.LobbyMargin - 288, page.FooterY, 288, LobbyMetrics.LobbyAction, s);
+                LobbyPlace(primary, w - LobbyMetrics.LobbyPrimaryInset, page.FooterY,
+                    LobbyMetrics.LobbyPrimaryWidth, LobbyMetrics.LobbyAction, s);
                 LobbyActionStyle(primary, ButtonKind.Primary, create || choose ? "browser_create"
                     : browser ? "browser_join" : null, true);
             }
             if (browser)
             {
                 RoomIdButton.Text = host.Text("JOIN BY ID / IP", "房间号 / IP 加入");
-                LobbyPlace(RoomIdButton, LobbyMetrics.LobbyMargin, page.FooterY, 260, LobbyMetrics.LobbyAction, s);
+                LobbyPlace(RoomIdButton, LobbyMetrics.LobbyMargin, page.FooterY, LobbyMetrics.LobbySecondaryWidth, LobbyMetrics.LobbyAction, s);
                 LobbyActionStyle(RoomIdButton, ButtonKind.Secondary, "browser_join", true);
                 host.LayoutBrowser(page, headerRight, screen, s);
                 host.UpdateBrowser();
@@ -625,7 +626,7 @@ namespace EtgMultiplayer
                 menuFieldTitle.Text = host.Text("DIRECT / RESUME", "直连与续档");
                 host.Host.Text = host.Text("HOST ROOM", "创建房间");
                 host.Join.Text = host.Text("JOIN BY ID / IP", "房间号 / IP 加入");
-                LobbyPlace(host.Join, LobbyMetrics.LobbyMargin, page.FooterY, 260, LobbyMetrics.LobbyAction, s);
+                LobbyPlace(host.Join, LobbyMetrics.LobbyMargin, page.FooterY, LobbyMetrics.LobbySecondaryWidth, LobbyMetrics.LobbyAction, s);
                 LobbyActionStyle(host.Join, ButtonKind.Secondary, "browser_join", true);
                 menuFacts.Text = host.Text(
                     "Host for Steam friends and LAN players. Without Steam, LAN only.\nChoose Create Room in the browser to set visibility.",

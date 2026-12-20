@@ -2704,6 +2704,15 @@
       "review": "Run EnemyHitPoolTests, not projection-only; packet Whole and Shape routes plus mutations."
     },
     {
+      "path": "offline/Networking/contracts/test_blank_boss_cap_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "In-memory BBC1 production frame, payload, encounter replay and warm receive allocation checks. No game or network."
+    },
+    {
       "path": "offline/Networking/contracts/test_blank_capability_wire.ps1",
       "capabilities": [
         "offline",

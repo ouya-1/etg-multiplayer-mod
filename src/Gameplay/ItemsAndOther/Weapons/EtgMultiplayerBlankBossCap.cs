@@ -253,11 +253,10 @@ namespace EtgMultiplayer
 
         private byte[] BuildBlankBossCapPacket(Guid playerId)
         {
-            byte[] data = new byte[8 + BlankBossCapWire.WireByteLength];
+            byte[] data = BlankBossCapWire.Encode(blankBossCap.CreatePacket(playerId), 8);
             WriteBlankBits(data, 0, Magic);
             data[4] = blankBossCapTailState.blankBossCapOpcode;
             data[7] = ProtocolRevision;
-            BlankBossCapWire.Encode(blankBossCap.CreatePacket(playerId)).CopyTo(data, 8);
             return data;
         }
 
@@ -281,13 +280,9 @@ namespace EtgMultiplayer
         // ETGM header. Accept exactly one bounded payload, including nonzero slices.
         private bool TryHandleBlankBossCapPacketFromHost(byte[] data, int offset, int length)
         {
-            if (!IsClient || !sessionStarted || participantId == Guid.Empty || runId == Guid.Empty
-                || myFloor <= 0 || data == null || length != BlankBossCapWire.WireByteLength
-                || offset < 0 || offset > data.Length - length) return false;
-            byte[] payload = new byte[length];
-            Buffer.BlockCopy(data, offset, payload, 0, length);
             BlankBossCapPacket packet;
-            if (!BlankBossCapWire.TryDecode(payload, out packet) || packet.RunId != runId
+            if (!IsClient || !sessionStarted || participantId == Guid.Empty || runId == Guid.Empty || myFloor <= 0
+                || !BlankBossCapWire.TryDecode(data, offset, length, out packet) || packet.RunId != runId
                 || packet.FloorGeneration != myFloor || (packet.Active && packet.PerPlayerCap != BlankBossFloorCap()))
                 return false;
             ResetBlankBossCapForNewFloor(myFloor);
