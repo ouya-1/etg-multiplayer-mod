@@ -61,6 +61,33 @@ namespace EtgMultiplayer
             return Finite(F32(data, packetOffset + 16), 1f) && F32(data, packetOffset + 16) >= 0f
                 && Finite(F32(data, packetOffset + 24), 10000f) && U32(data, packetOffset + 28) == 0;
         }
+        internal struct ProjectileVisual
+        {
+            internal uint Id, Sequence;
+            internal byte Kind, Reset;
+            internal float OffsetOrCenterX, CenterY, Velocity, Radius, StartAngle, EndAngle;
+        }
+
+        internal static bool TryReadProjectile(byte[] data, byte revision, out ProjectileVisual visual)
+        {
+            visual = new ProjectileVisual();
+            if (!ValidProjectile(data, revision)) return false;
+            visual.Sequence = U32(data, 8);
+            visual.Id = U32(data, 12);
+            visual.Kind = data[16];
+            visual.Reset = data[17];
+            visual.OffsetOrCenterX = F32(data, 20);
+            if (visual.Kind == ProjectileArc)
+            {
+                visual.CenterY = F32(data, 24);
+                visual.Velocity = F32(data, 28);
+                visual.Radius = F32(data, 32);
+                visual.StartAngle = F32(data, 36);
+                visual.EndAngle = F32(data, 40);
+            }
+            return true;
+        }
+
         public static bool ValidProjectile(byte[] data, byte revision)
         {
             return ValidProjectileRange(data, 0, data == null ? 0 : data.Length, revision);

@@ -4294,6 +4294,15 @@
       "review": "Audio negotiation and retransmission"
     },
     {
+      "path": "offline/Presentation/test_meduzi_projectile_replay.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Meduzi 0xCC capture, value ownership, replay and retirement. In-memory C# 5 with native and transport stubs."
+    },
+    {
       "path": "offline/Presentation/test_plan_2311_w3_g2_pending_vfx_and_index_bench.ps1",
       "capabilities": [
         "offline",

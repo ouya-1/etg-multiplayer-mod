@@ -103,13 +103,13 @@ namespace EtgMultiplayer
 
         const byte ProtocolRevision = 255, MsgMeduziProjectileVisual = MeduziPresentationWire.ProjectileMessage;
         uint meduziSequence = 0xabcdef00;
-        Dictionary<uint, byte[]> meduziProjectileLatest = new Dictionary<uint, byte[]>();
-        void BroadcastWorldPacket(byte[] packet) {}
+        byte[] broadcast;
+        void BroadcastWorldPacket(byte[] packet) { broadcast = packet; }
         void LogBoth(string text) {}
         public byte[] Meduzi(byte kind)
         {
             SendMeduziProjectileVisual(0x87654321, kind, (byte)(2 - kind), -2f, 3f, 4.5f, 6f, -90f, 180f, .5f);
-            return meduziProjectileLatest[0x87654321];
+            return broadcast;
         }
         // SEND_METHOD
     }
@@ -132,8 +132,9 @@ foreach ($version in 'Before','After') {
             $start = $body.IndexOf('private void SendMeduziProjectileVisual(')
             $end = $body.IndexOf('private void HandleMeduziProjectileVisual(')
             if ($start -lt 0 -or $end -le $start) { throw 'Sender boundaries changed' }
-            $hostFixture = $fixture
-            if ($version -eq 'After') {
+            if ($version -eq 'Before') {
+                $hostFixture = $fixture.Replace('byte[] broadcast;', 'byte[] broadcast; Dictionary<uint, byte[]> meduziProjectileLatest = new Dictionary<uint, byte[]>();')
+            } else {
                 $visuals = Get-Content -Raw -LiteralPath (Resolve-CurrentSource 'EtgMultiplayerMeduziVisuals.cs')
                 $seq = [regex]::Match($visuals,'(?s)private sealed class MeduziEventSequenceCore\b.*?private readonly MeduziEventSequenceCore meduziEventSequenceCore = new MeduziEventSequenceCore\(\);')
                 if (!$seq.Success -or !$seq.Value.Contains('private uint lastMeduziEventSequence;')) {throw 'Meduzi sequence owner'}
