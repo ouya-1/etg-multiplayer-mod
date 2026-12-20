@@ -893,11 +893,6 @@ namespace EtgMultiplayer
             return global::EtgMultiplayer.PacketValidationDispatcher.IsCompletePacketCore(data, offset, length, entry);
         }
 
-        private static bool TryValidatePacketRange(byte[] data, int offset, int length, out bool valid)
-        {
-            return global::EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketRange(data, offset, length, out valid);
-        }
-
         private static bool TryValidatePacketShape(byte[] data, int offset, int length, byte opcode, out bool valid)
         {
             return global::EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketShape(data, offset, length, opcode, out valid);

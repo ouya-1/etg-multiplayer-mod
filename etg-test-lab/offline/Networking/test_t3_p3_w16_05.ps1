@@ -83,7 +83,7 @@ $code=@(
     foreach($cn in 'MsgSuperhotReport','MsgSuperhotState','PacketSize'){(Member (Member $hostSrc PlayerPacketAccess) $cn).ToString()}
     '}'
     Source EtgMultiplayerPacketCombat.cs CombatPacketRules @('IsCompleteProjectileRemoveRange','IsFinite')
-    foreach($name in 'IsCompletePacket','IsCompletePacketCore','TryValidatePacketRange','TryValidatePacketShape'){
+    foreach($name in 'IsCompletePacket','IsCompletePacketCore','TryValidatePacketShape'){
         (Member $hostSrc $name).ToString()
     }
 @'
@@ -111,12 +111,12 @@ $code=@(
             Check(TryValidatePacketShape(pad,off,24,n,out valid)&&valid==(okay!=0)&&seen==trace&&calls==n&&mode==PacketEntry.Shape,"shape ownership");
         }
         a[4]=0;seen=calls=0;
-        Check(!TryValidatePacketRange(a,0,24,out valid)&&!valid&&seen==123456,"unowned zero");
+        Check(!PacketValidationDispatcher.TryValidatePacketRange(a,0,24,out valid)&&!valid&&seen==123456,"unowned zero");
         a[4]=WireProtocol.MsgEnemyHitBatch;seen=calls=0;
-        Check(!TryValidatePacketRange(a,0,24,out valid)&&!valid&&calls==0,"batch deferred before dispatch");
+        Check(!PacketValidationDispatcher.TryValidatePacketRange(a,0,24,out valid)&&!valid&&calls==0,"batch deferred before dispatch");
         Check(!PacketValidationDispatcher.TryReadPacketOpcode(null,0,8,out op)&&op==0,"null");
         Check(!PacketValidationDispatcher.TryReadPacketOpcode(pad,off,7,out op)&&!PacketValidationDispatcher.TryReadPacketOpcode(pad,-1,8,out op)&&!PacketValidationDispatcher.TryReadPacketOpcode(pad,off,100,out op),"bounds");
-        a[0]^=1;Check(TryValidatePacketRange(a,0,24,out valid)&&!valid&&calls==0,"magic rejected before ownership");
+        a[0]^=1;Check(PacketValidationDispatcher.TryValidatePacketRange(a,0,24,out valid)&&!valid&&calls==0,"magic rejected before ownership");
         Put(pad,off+8,BitConverter.GetBytes((uint)1));pad[off+6]=1;pad[off+7]=ProtocolRevision;Put(pad,off+12,BitConverter.GetBytes(0.5f));
         Check(PlayerPacketRules.IsCompleteSuperhotPacket(pad,off,24,true,PacketSize),"finite");
         Put(pad,off+12,BitConverter.GetBytes(float.NaN));Check(!PlayerPacketRules.IsCompleteSuperhotPacket(pad,off,24,true,PacketSize),"nonfinite");

@@ -600,226 +600,7 @@ namespace EtgMultiplayer
         }
         private static bool IsWorldPayload(byte type)
         {
-            return type == MsgHuntProgress || type == MsgHuntProgressAck
-                || type == MsgEnemyKillProgress || type == MsgEnemyKillProgressAck
-                || type == MsgBossFlagProgress || type == MsgBossFlagProgressAck
-                || type == MsgEnemySnap || type == MsgEnemySpawn || type == MsgEnemyRemove
-                || type == MsgEnemyDeath
-                // W-1：死亡流水位回报（client→host，floor；加法型，Revision 65 批次）。
-                || type == DeathStreamWire.MsgDeathAck
-                || type == MsgRoomSeal || type == MsgEnemyRequest || type == MsgEnemyHit
-                || type == WireProtocol.MsgEnemyHitBatch || type == WireProtocol.MsgEnemyHitBatchAck
-                || type == WireProtocol.MsgPlayerPoseBatch
-                || type == ProjectileDescriptorWire.MsgEnemyTerminalDefinition
-                || type == ProjectileDescriptorCatalog.MsgTemplateCatalog
-                || type == ProjectileDescriptorCatalog.MsgTemplateCatalogRequest
-                || type == MsgEnemyHitAck || type == MsgRunStats || type == MsgProjectileSnapshot
-                || type == MsgProjectileRemove || type == MsgProjectileContact || type == MsgProjectileContactAck
-                || type == ProjectileDestroyAudioWire.Message
-                || type == MsgVitalsReport || type == MsgVitalsSnapshot
-                || type == MsgSuperhotReport || type == MsgSuperhotState
-                || type == MsgSpiceState
-                || type == MsgCloverReport
-                || type == MsgPickupDrop || type == MsgPickupSpawn
-                || type == MsgSellPickup || type == MsgSellControl || type == RatTheftVisualWire.Message
-                || type == MsgPickupClaim || type == MsgPickupRemove || type == MsgSettlement
-                || type == MsgPickupAck || type == MsgPickupDropAck || type == MsgPickupReject
-                || type == MsgNpcTradeRequest || type == MsgNpcTradeReply
-                || type == CrestOfferingWire.Message
-                || type == MsgPickupRetract
-                || type == MsgCoopLife || type == MsgRescuePulse
-                || type == GunSoulResetWire.Message || type == GunSoulResetWire.AckMessage || type == GunSoulResetWire.BonfireMessage
-                || type == MsgSettlementAck || type == MsgFinalStatsReady
-                || type == MsgBossState || type == BossDialogueWire.Message || type == BossPartsWire.MsgBossParts || type == BossChildrenWire.MsgBossChildren
-                || type == MinigameAuthorityWire.Message
-                || type == MeduziPresentationWire.StateMessage || type == MeduziPresentationWire.EventMessage
-                || type == MeduziPresentationWire.ProjectileMessage || type == MeduziPresentationWire.AnimationMessage
-                || type == BossDeathViewWire.MsgBossDeathView || type == PastSceneWire.Message || type == PastSceneWire.MsgPastSceneControl
-                || type == BossMusicWire.Message || type == EnemyLaserWire.MsgEnemyLaser
-                || type == BossActorVisualWire.Message
-                || type == LichCosmicWire.Message
-                || type == EnemyVfxWire.Message
-                || type == ReinforcementVfxWire.Message
-                || type == EnemyChildAnimatorWire.Message
-                || type == DaggerReticleWire.Message
-                || type == TreadnaughtPresentationWire.Message
-                || type == BeholsterChargeWire.Message || type == EnemyExplosionWire.Message || type == CompatExploderVfxWire.Message || type == StatueEyeWire.Message
-                || type == FuselierTrapWire.Message
-                || type == BabyDragunWire.Message || type == BabyDragunWire.MsgBabyDragunPose
-                || type == GullOutroWire.Message
-                || type == RoomLightingWire.Message
-                || type == BashelliskDeathWire.Message
-                || type == MimicBeamWire.Message
-                || type == DragunIntroWire.Message
-                || type == MineFlayerTrailWire.Message
-                || type == CannonbalrogSmokeWire.Message
-                || type == DemonWallDeathWire.Message
-                || type == HelicopterDeathWire.Message
-                || type == MovingHazardWire.Message
-                || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
-                || type == PlayerImpactAudioWire.Message
-                || type == CoopSignalWire.Message
-                || type == ConsumablePickupVfxWire.Message
-                // #639：玩家着火跨阈值红径向爆点（楼层作用域的一次性表现事件）。少了这一行，
-                // 包会在 IsCompleteWorldEnvelope 这一关被静默丢掉。
-                || type == PlayerBurnBurstWire.Message
-                // #640/#647：玩家道具一次性 poof（楼层作用域的表现事件）。少了这一行，
-                // 包会在 IsCompleteWorldEnvelope 这一关被静默丢掉。
-                || type == PlayerItemPoofWire.Message
-                || type == CompatAttachedVfxWire.Message
-                // PR17：固定世界坐标一次性物品特效（0x3F，楼层作用域）。
-                || type == CompatWorldPointVfxWire.Message
-                || type == PlayerDustWire.Message
-                // #642：可踢物 Interact 音效（楼层作用域的一次性事件）。
-                || type == KickableKickAudioWire.Message
-                // #643：玩家围巾的持续网格（楼层作用域的表现状态）。
-                || type == ScarfMeshWire.Message
-                || type == PlayerCheeseWire.Message
-                || type == PlayerCardboardWire.Message
-                || type == MsgCompatProjectileImpactVfx
-                || type == MsgPlayerCigaretteState || type == MsgPlayerCigaretteEvent
-                || type == MsgPlayerDownwellAfterImageState || type == MsgPlayerDownwellAfterImageEvent
-                || type == MsgPlayerCosmic || type == MsgCompatPersistentVisual || type == MsgPlayerBattleStandardState
-                || type == MsgPlayerRageFaceState || type == MsgPlayerRageFaceEvent || type == MsgPlayerJetpackState
-                || type == MsgGunLightState
-                || type == StateFrameCoalesceWire.Message
-                || type == MsgTalkingGunState
-                || type == MsgBlackHoleState || type == MsgBlackHoleEnd
-                || type == MsgInstantSingleVisual
-                || type == MeduziCorpseWire.Message
-                || type == MsgPlayerArmorDrop
-                || type == ProjectileReflectionTransportWire.Message
-                || type == MsgRocketState || type == MsgRocketEnd || type == MsgRocketAck
-                || type == MsgRoomState || type == DrillRoomWire.Message || type == MsgBossAssembly || type == MsgBossAssemblyAck
-                || type == DoorLordSceneWire.Message
-                || type == MsgPickupShare || type == MsgPickupShareResult
-                || type == MsgPlayerShots || type == MsgPlayerShotEnds || type == MsgPlayerMesh || type == MsgPlayerMeshEnds
-                || type == BigShotgunWire.Message
-                || type == InstantSlowWire.Message
-                || type == CoopPastDuelWire.Message
-                || type == MsgPlayerViewport || type == MsgTableFlip || type == MsgEnvironmentState
-                || type == GenerationAuthorityWire.MsgGenAuthority
-                // R10（计划 13.5 交互尸体，§13 属 R10）：尸体运动是**楼层状态**（作者在这一层建的尸体），
-                // 和隔壁的环境状态同类，所以走世界载荷白名单、作用域取默认的 floor。
-                || type == MsgCorpseState
-                || type == MsgCorpseRemove
-                // 客户端上行的那一脚同样走世界载荷白名单（方向反过来，作用域还是 floor）。
-                || type == MsgCorpseKick
-                // 爆炸表现也走同一份白名单（主机 → 所有端，作用域还是 floor）。
-                || type == MsgCorpseBlastFx
-                // 敌人状态表现（毒/火/冻/魅惑的覆盖色）同样是楼层状态。
-                || type == MsgEnemyStatus
-                // #240：敌人血量的实例级镜像（主机 → 全体）也是楼层状态。少了这一行，
-                // 包会在 `IsCompleteWorldEnvelope` 这一关被静默丢掉（与 0x8E/0x8F 同一种坑）。
-                || type == EnemyHealthWire.Message
-                // #207：SnakeGuy 的 vfx 子物体相位（主机 → 全体）同样是楼层状态。少了这一行，
-                // 包会在 `IsCompleteWorldEnvelope` 这一关被静默丢掉（与 0x8E/0x8F 同一种坑）。
-                || type == EnemyChildAnimWire.Message
-                // #203：Tarnisher 的 vfx/shadow 独立子物体相位（主机 → 全体）同样是楼层状态。
-                // 少了这一行，包会在 `IsCompleteWorldEnvelope` 这一关被静默丢掉。
-                || type == EnemySubPartsWire.Message
-                // #77：子弹王侍从的一次性事件（权杖落地 / 掉帽子，主机 → 全体）同为楼层状态。
-                // 少了这一行，包会在 IsCompleteWorldEnvelope 这一关被静默丢掉，客机永远看不到权杖落地。
-                || type == BulletKingToadieWire.Message
-                // #193：DynamiteGuy 的 vfx/spark 独立子物体相位（主机 → 全体）同样是楼层状态。
-                // 少了这一行，包会在 IsCompleteWorldEnvelope 这一关被静默丢掉。
-                || type == EnemyChildPoseWire.Message
-                // #196：CoalGuy eyes 的独立子物体相位（主机 → 全体）同样是楼层状态。
-                || type == EnemyChildAnimationWire.Message
-                // #205：Mouser 死亡碎片簇事实包（主机 → 全体）也是楼层状态；少了这一行，
-                // 包会在 IsCompleteWorldEnvelope 这一关被静默丢掉（旧端本来就不认识它）。
-                || type == MsgEnemyShardBurst
-                // #1459：敌人变形一次性事件（主机 → 全体，floor 作用域）。
-                || type == EnemyTransmogrifyWire.Message
-                // #370：死亡附属物事实（头盔/debris launcher）同样是楼层状态；少了这一行，
-                // 包会在 IsCompleteWorldEnvelope 这一关被静默丢掉。
-                || type == EnemyDeathDropWire.Message
-                // #371：形态状态同样是楼层状态（这一层的这一具现在是什么形态）。
-                || type == EnemyFormWire.Message
-                || type == StatusCrystalsWire.Message
-                || type == ChallengeRoomWire.Message
-                || type == NpcOxSourceWire.Message
-                || type == AdrenalineWire.Message
-                || type == ChallengeCircleWire.Message
-                || type == ChallengeFriendlyFireWire.Message
-                || type == ForgeHammerWire.Message
-                || type == GripMasterBanishWire.Message
-                || type == BelloReactionWire.Message
-                || type == NpcDoctorWire.Message
-                || type == NpcTutorialWire.Message
-                || type == GhostShotWire.MsgGhostShotIntent
-                || type == GhostShotWire.MsgGhostShotState
-                || type == GhostShotWire.MsgGhostShotEnd
-                // P5-10：Magnificence 的两个包都是楼层作用域的（状态整份 / 累计量上报）。
-                // 少了这一行，两个包都会在 `IsCompleteWorldEnvelope` 这一关被静默丢掉。
-                || type == MsgMagnificenceState || type == MsgMagnificencePickup
-                // P5-26：Jammed 的判定与整层集合也都是楼层作用域的（敌人与它的 Jam 位都在某个房间里）。
-                || type == MsgJammedAssign || type == MsgJammedState
-                // P5-5：LotJ 的存在位（主机 → 全体）与触发上报（客户端 → 主机）同样归楼层作用域
-                // （"这一层有没有他"就是楼层状态）。少了这一行，两个包都会在
-                // `IsCompleteWorldEnvelope` 这一关被静默丢掉。
-                || type == MsgLotJState || type == MsgLotJPulse
-                // P5-6：属性上报与主机镜像快照都是楼层状态（"这个人在这一层的属性"）。
-                // 少了这一行，两个包都会在 `IsCompleteWorldEnvelope` 这一关被静默丢掉。
-                || type == PlayerStatsWire.MsgPlayerStats
-                || type == PlayerStatsWire.MsgPlayerStatsSnapshot
-                // P5-19：宝箱传送器的三条消息都是楼层状态（缓存箱的落点在这一层）。
-                || type == ChestCarryWire.MsgChestCarry || type == ChestCarryWire.MsgChestCarryAck
-                || type == ChestCarryWire.MsgChestCarryRemove
-                // P5-19①（Revision 65）：地图点选传送的请求（上行）与裁决（下行），均为楼层状态。
-                || type == MapTeleportWire.MsgMapTeleportRequest
-                || type == MapTeleportWire.MsgMapTeleportVerdict
-                // P5-12/P5-13：同伴/Guon 的两条消息（run 作用域，但一样要过世界载荷白名单——
-                // 白名单判的是"能不能进世界信封"，与 run/floor 的分野是两件事）。
-                || type == CompanionsWire.MsgState || type == CompanionsWire.MsgEnds
-                || type == CompanionPetWire.Message
-                // 门锁：请求（客户端→主机）与权威状态（主机→全体）都是楼层状态。
-                || type == DoorLockWire.MsgDoorLockRequest || type == DoorLockWire.MsgDoorLockState
-                // P5-7：神龛的使用请求与权威状态都是楼层状态（神龛就在这一层）。
-                || type == ShrineRules.MsgUse || type == ShrineRules.MsgState
-                // P5-11：生命分配器的权威表、存入与取出（分配器与地面心都在这一层）。
-                || type == EtgMultiplayerHeartStorageWire.MsgStorage
-                || type == EtgMultiplayerHeartStorageWire.MsgDeposit
-                || type == EtgMultiplayerHeartStorageWire.MsgWithdraw
-                || type == MsgBlankUsed || type == MsgBlankAck || type == MsgBlankBossCap || type == MsgEnvironmentAck
-                // R9.2 (plan 12.3): the first active-item profile's submission and its answer are
-                // floor state like the blank family next to them - both carry the aim point in the
-                // floor the use happened in.
-                || type == MsgActiveItemUse || type == MsgActiveItemUsed
-                // R9.13/R9.14: the credited damage ledger rides the same envelope.  Without this entry
-                // the envelope gate refuses it before any handler sees it (measured: the datagrams were
-                // delivered to every peer by the proxy and dropped here in silence).
-                || type == MsgDamageCredit
-                || type == MsgWeaponDescriptor || type == MsgWeaponDescriptorRequest
-                // D27：矿车契约的两条消息是**楼层状态**（车与乘员都在某个房间里），
-                // 作用域取默认的 floor。少了这一条，信封闸门会在任何处理函数看到它们之前整包丢掉。
-                || type == MsgMineCartRequest || type == MsgMineCartState
-                || type == MsgSpectrePhase || type == MsgPlayerName
-                // Floor-scoped coin traffic: the world coin itself, a claim on it,
-                // its answer, the adopt that binds a held copy and its no-income
-                // terminal states (R3).  The run-scoped coin types
-                // (grant/ack/ledger/baseline) ride the same
-                // envelope and must be listed here too: the envelope gate
-                // checks this list, not the scope registry.
-                // accepts only world payloads, and the run-vs-floor scoping
-                // happens below by the zeroed floor field.
-                // MsgCoinAnnounce was missing here even though the C batch
-                // shipped it: a client's announcement therefore failed the
-                // completeness check and never reached the host handler, and no
-                // run noticed because no run had ever exercised the announce
-                // path (the R3-C08 layer guard caught it).
-                || type == MsgCoinSpawn || type == MsgCoinClaim || type == MsgCoinRemove
-                || type == MsgCoinAnnounce
-                || type == MsgCoinAdopt || type == MsgCoinResult
-                || type == MsgCoinGrant || type == MsgCoinGrantAck || type == MsgCoinLedger
-                || type == MsgCoinBaseline
-                || type == PersonalCoinRules.MsgCoinPersonalCredit
-                // Goop primitives, the negotiated definition table, journal
-                // requests and the cell baseline are all floor state (G/R4).
-                || type == MsgGoopOps || type == MsgGoopRequest
-                || type == MsgGoopDefinitions || type == MsgGoopBaselineBegin
-                || type == MsgGoopChunk || type == MsgGoopBaselineEnd
-                || type == MsgGoopBaselineApplied;
+            return type != MsgPlayerState && WorldEnvelopeReceiver.Accepts(type, WireProtocol.ScopeOf(type));
         }
         // R3 遗留③（P0-2）：这里曾经是**第二份手写的 run 名单**，与 `WireProtocol.RunScopedTypes`
         // 是两处副本 —— 真源只有注册表一份（协议注释写明"单一表决定通道合法性"），副本在
@@ -832,53 +613,14 @@ namespace EtgMultiplayer
         {
             return WireProtocol.ScopeOf(type) == WireProtocol.ScopeRun;
         }
-        private static bool IsCompleteWorldEnvelope(byte[] data)
-        {
-            return data != null && IsCompleteWorldEnvelopeRange(data, 0, data.Length);
-        }
-
-        private static bool IsCompleteWorldEnvelopeRange(byte[] data, int offset, int length)
-        {
-            WireEnvelope envelope;
-            byte innerType;
-            if (!TryReadWorldPayload(data, offset, length, out envelope, out innerType)) return false;
-            int innerOffset = envelope.InnerOffset, innerLength = envelope.InnerLength;
-            if (ShotRecordLayout.IsPackedAt(data, innerOffset, innerLength, innerType))
-                return ShotRecordLayout.IsCompleteAt(data, innerOffset, innerLength, innerType);
-            if (innerType == WireProtocol.MsgEnemyHitBatchAck)
-                return ValidateEnemyHitBatchAckRange(data, innerOffset, innerLength);
-            bool valid;
-            return TryValidatePacketRange(data, innerOffset, innerLength, out valid) && valid;
-        }
-
-        private static bool TryReadWorldPayload(byte[] data, int offset, int length, out WireEnvelope envelope, out byte innerType)
-        {
-            innerType = 0;
-            string error;
-            if (!EnvelopeCodec.TryRead(data, offset, length, out envelope, out error)) return false;
-            innerType = data[envelope.InnerOffset + 4];
-            return IsWorldPayload(innerType) || innerType == MsgPlayerState;
-        }
-
         private static bool TryPrepareWorldEnvelope(byte[] data, int offset, int length,
             StateFrameCoalesceWire.CoalescedSubPacket[] slices, out WireEnvelope envelope, out byte[] ownedInner,
             out int batchCount)
         {
             ownedInner = null;
-            batchCount = 0;
-            byte innerType;
-            if (!TryReadWorldPayload(data, offset, length, out envelope, out innerType)) return false;
-            int innerOffset = envelope.InnerOffset;
-            int innerLength = envelope.InnerLength;
-            if (ShotRecordLayout.IsPackedAt(data, innerOffset, innerLength, innerType))
-                return ShotRecordLayout.IsCompleteAt(data, innerOffset, innerLength, innerType);
-            if (innerType == WireProtocol.MsgEnemyHitBatchAck)
-                return ValidateEnemyHitBatchAckRange(data, innerOffset, innerLength);
-            if (innerType == StateFrameCoalesceWire.Message && slices != null)
-                return StateFrameCoalesceWire.TryUnpackSlices(data, innerOffset, innerLength, slices, out batchCount);
-            bool valid;
-            if (TryValidatePacketRange(data, innerOffset, innerLength, out valid)) return valid;
-            ownedInner = PacketInput.CopyOwned(data, innerOffset, innerLength);
+            WorldEnvelopeStatus status = WorldEnvelopeReceiver.Read(data, offset, length, slices, out envelope, out batchCount);
+            if (status != WorldEnvelopeStatus.NeedsOwnedInner) return status == WorldEnvelopeStatus.Complete;
+            ownedInner = PacketInput.CopyOwned(data, envelope.InnerOffset, envelope.InnerLength);
             return IsCompletePacket(ownedInner);
         }
         // Two main-thread slots: synchronous pose dispatch and wire fan-out can overlap.
@@ -903,9 +645,7 @@ namespace EtgMultiplayer
                 || inner.Length > WireProtocol.MaxInnerPayload
                 || destination.Length != WireProtocol.EnvelopeSize + inner.Length)
                 throw new ArgumentException("Invalid exact-size world buffer");
-            byte scope = WireProtocol.ScopeOf(inner.Length > 4 ? inner[4] : (byte)0);
-            if (scope != WireProtocol.ScopeRun && scope != WireProtocol.ScopeFloor) scope = WireProtocol.ScopeFloor;
-            EnvelopeCodec.WriteInto(destination, inner, scope, CurrentWorldFloor(),
+            EnvelopeCodec.WriteInto(destination, inner, WireProtocol.WorldEnvelopeScope(inner), CurrentWorldFloor(),
                 sessionEpoch, wireSessionId, LocalOriginBinding());
             return true;
         }
@@ -915,10 +655,9 @@ namespace EtgMultiplayer
             // 没开会话时**不能裸发**：裸包在 `HandleWorldEnvelope` 那一关一定被拒
             // （它拿不到 epoch/wire session 去比对），于是内容静默消失、计数还留在原地。
             // 会话没开就干脆不发，让上层按自己的节奏重试。
-            if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty) return null;
-            byte scope = WireProtocol.ScopeOf(inner.Length > 4 ? inner[4] : (byte)0);
-            if (scope != WireProtocol.ScopeRun && scope != WireProtocol.ScopeFloor) scope = WireProtocol.ScopeFloor;
-            ushort floor = (ushort)(IsClient ? myFloor : hostFloorCounter);
+            if (!IsWorldSessionEnvelopeReady()) return null;
+            byte scope = WireProtocol.WorldEnvelopeScope(inner);
+            ushort floor = CurrentWorldFloor();
             if (synchronous) return EnvelopeCodec.RentForSend(inner, scope, floor, sessionEpoch, wireSessionId, LocalOriginBinding());
             return WrapWithScope(inner, floor, scope);
         }

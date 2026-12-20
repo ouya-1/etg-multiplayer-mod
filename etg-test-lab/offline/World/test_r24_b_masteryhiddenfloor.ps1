@@ -76,7 +76,6 @@ function Require($unit,$text) {
 Require Session 'HandleSessionHello(data, from);'
 Require Session 'if (type == MsgSlotAssign && !TryAdmitSlotAssignment(data)) return;'
 Require Session 'complete = TryPrepareWorldEnvelope(wireData, offset, count, coalescedUnpackScratch,'
-Require World '|| type == MsgBossFlagProgress || type == MsgBossFlagProgressAck'
 if ((Member World 'private static bool CanBorrowEnvelopeInner(') -match 'MsgBossFlagProgress|0xE9|0xEA') {
     throw 'E9/EA must not share the unleased receive buffer across callbacks'
 }
@@ -263,7 +262,6 @@ namespace EtgMultiplayer {
         void ApplyEnvelopedRemotePose(byte[] d,PeerHandle h,WireEnvelope e){throw new Exception();}
         void DispatchStateCoalescedBatch(byte[] d,PeerHandle h,bool client,int n){throw new Exception();}
         static bool ValidateEnemyHitBatchAckRange(byte[] d,int i,int n){throw new Exception();}
-        static bool IsWorldPayload(byte type){return type==MsgBossFlagProgress||type==MsgBossFlagProgressAck;}
         static bool IsCompletePacket(byte[] d){throw new Exception("unexpected array fallback");}
         static bool CanBorrowEnvelopeInner(byte type){return false;}
         byte[] BorrowEnvelopeInnerBuffer(int n){throw new Exception();}
@@ -324,7 +322,7 @@ namespace EtgMultiplayer {
     Part World 'private readonly PoseBufferSlot poseReceiveBuffer' 'private byte[] WrapWithScope('
     foreach ($signature in 'private byte[] WrapWithScope(','private byte[] WrapWorldPacket(',
         'private bool IsWorldSessionEnvelopeReady(','private ushort CurrentWorldFloor(','private void SendWorldPacket(',
-        'private static bool TryReadWorldPayload(','private static bool TryPrepareWorldEnvelope(',
+        'private static bool TryPrepareWorldEnvelope(',
         'private void DispatchWorldEnvelope(','private bool AdmitWorldEnvelope(',
         'private void DeliverWorldInner(') { Member World $signature }
     # B02 is namespace-level now; the two labels and validation call still go through the real bridge.
@@ -341,6 +339,9 @@ namespace EtgMultiplayer {
     }
     (Get-TestMember -Index $index -Id "M:$owner.PlayerPacketAccess.BossFlagProgress(EtgMultiplayer.PacketSlice)").Source
     '}'
+    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.WorldEnvelopeStatus').Source
+    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.WorldEnvelopeReceiver').Source
+    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EnemyHitBatchAckWire').Source
     Get-B09PacketProjection $index @{ B02='Port.MsgBossFlagProgress','Port.MsgBossFlagProgressAck' } -RangeOnly
     Member Mod 'private static byte[] BuildPacket('
     Member Mod 'private static void WritePacketHeader('

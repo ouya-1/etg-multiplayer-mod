@@ -21,9 +21,9 @@ namespace EtgMultiplayer
                     if (entry == PacketEntry.Shape) return false;
                     valid = CompatCustomFloorWire.IsCompletePacket(whole ? data : PacketInput.Exact(data, offset, length));
                     return true;
-                case Port.MsgWorldEnvelope:
+                case WireProtocol.MsgWorldEnvelope:
                     if (entry == PacketEntry.Shape) return false;
-                    valid = Port.IsCompleteWorldEnvelopeRange(data, offset, length);
+                    valid = WorldEnvelopeReceiver.IsComplete(data, offset, length);
                     return true;
                 case Port.MsgFloorReady:
                 case Port.MsgRoomSeal:

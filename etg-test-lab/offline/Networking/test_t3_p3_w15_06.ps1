@@ -152,7 +152,7 @@ $code = @(
     (Get-TestMember -Index $oldIndex -TypeName $hostType -Kind Method -Name FreezeHitPacketValid).Source
     foreach ($m in 'IsFinite','IsCompletePlayerShotPacket',
         'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice',
-        'IsCompletePacketCore','TryValidatePacketRange','TryValidatePacketShape') {
+        'IsCompletePacketCore','TryValidatePacketShape') {
         (HostMethod $m).Source
     }
     (Get-TestMember -Index $oldIndex -TypeName $hostType -Kind Method -Name ValidateEnemyHitBatchAckRange).Source
@@ -184,7 +184,7 @@ $code = @(
         foreach(int layout in new int[]{0,1,2}) {
             int o=layout==2?7:0, n=p.Length; byte[] d=layout==0?p:Pad(p,o);
             Check(IsCompletePacket(d,o,n)==expect,"exact/padded complete slice",op);
-            bool valid,handled=TryValidatePacketRange(d,o,n,out valid);
+            bool valid,handled=PacketValidationDispatcher.TryValidatePacketRange(d,o,n,out valid);
             Check(handled==(owned && !batch) && valid==(!batch && expect),"range ownership/validity",op);
             handled=TryValidatePacketShape(d,o,n,op,out valid);
             Check(handled==(owned && !batch && !ack) && valid==(!batch && !ack && expect),"shape ownership/validity",op);
@@ -226,7 +226,7 @@ $code = @(
         for(int i=-8192;i<32768;i++) {
             if(i==0) start=GC.GetAllocatedBytesForCurrentThread();
             if(!PacketValidationDispatcher.TryValidatePacketCore(b,7,batch.Length,0x39,PacketEntry.Slice,out valid) || !valid ||
-               !TryValidatePacketRange(a,7,22,out valid) || !valid ||
+               !PacketValidationDispatcher.TryValidatePacketRange(a,7,22,out valid) || !valid ||
                !TryValidatePacketShape(m,7,104,0xBA,out valid) || !valid)
                 throw new Exception("borrowed hot path changed outcome");
         }

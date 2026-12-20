@@ -339,7 +339,6 @@ $entries = Get-PacketEntryMembers $current
 $paths = @{
     Whole = 'returnIsCompletePacketCore(data,0,data==null?0:data.Length,PacketEntry.Whole);'
     Slice = 'returnglobal::EtgMultiplayer.PacketValidationDispatcher.IsCompletePacket(data,offset,length);'
-    Range = 'returnglobal::EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketRange(data,offset,length,outvalid);'
     Shape = 'returnglobal::EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketShape(data,offset,length,opcode,outvalid);'
 }
 foreach ($key in $paths.Keys) {

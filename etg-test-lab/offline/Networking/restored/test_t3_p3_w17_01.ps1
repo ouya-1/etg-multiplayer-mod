@@ -26,13 +26,14 @@ function OtherArms([string]$body,[string]$label){
  if(([regex]::Matches($body,$pattern)).Count -ne 1){throw "Expected one arm for $label"}
  [regex]::Replace($body,$pattern,'case 0xAE: ')
 }
-# Only rebind the three moved callees in the candidate for the pinned text check.
 # The executable projection below invokes the real wire implementations.
 function CurrentCanon($s) {
  foreach ($name in 'MsgGoopOps','MsgGoopRequest','MsgGoopDefinitions','MsgGoopBaselineBegin','MsgGoopChunk','MsgGoopBaselineEnd','MsgGoopBaselineApplied') {
      $s=$s.Replace("case GoopWire.${name}:","case ${name}:")
  }
  Canon ($s.Replace('BigShotgunWire.ValidRequestSlice(', 'ValidBigShotgunRequestSlice(').
+     Replace('WireProtocol.MsgWorldEnvelope:', 'MsgWorldEnvelope:').
+     Replace('WorldEnvelopeReceiver.IsComplete(', 'IsCompleteWorldEnvelopeRange(').
      Replace('CompatCustomFloorWire.IsCompletePacket(', 'IsFloorDescriptorPacket(').
      Replace('NpcPersonalVariantWire.Recognizes(', 'IsNpcPersonalVariantPacketSlice(').
      Replace('NpcPersonalVariantWire.IsValid(', 'ValidNpcPersonalVariantPacketSlice('))
@@ -51,7 +52,7 @@ foreach($m in [regex]::Matches($new,'\bPort\.(\w+)')){
 $entry=[regex]::Match((ReadSource 'src/Networking/PacketEntry.cs'),'internal enum PacketEntry\s*\{[^}]+\}').Value
 # Project the exercised switch arms and the full environment decision tree.
 # The unused native request adapter is a throwing sentinel, never a validity oracle.
-$method=[regex]::Replace($method,'(?ms)^ *case (?!(?:GoopWire\.MsgGoopOps|Port\.Msg(?:EnvironmentState|FloorDescriptor|WorldEnvelope)|GenerationAuthorityWire\.MsgGenAuthority):).*?(?=^ *case |^ *default:)','')
+$method=[regex]::Replace($method,'(?ms)^ *case (?!(?:GoopWire\.MsgGoopOps|Port\.Msg(?:EnvironmentState|FloorDescriptor)|WireProtocol\.MsgWorldEnvelope|GenerationAuthorityWire\.MsgGenAuthority):).*?(?=^ *case |^ *default:)','')
 $genWire=ReadSource 'src/Networking/EtgMultiplayerGenerationAuthorityWire.cs'
 $envMethod=Method $new IsCompleteEnvironmentStateSlice
 $chest=Method $new IsCompleteCustomChestSlice
@@ -73,14 +74,14 @@ $entry
 internal static class CompatChestReconnectWire {internal const byte EnvironmentKind=23; internal const int Header=48;}
 internal static class CompatCustomChestWire {internal const int Header=40,MaxKeyBytes=128;}
 internal static class W17Port {
- internal const byte MsgFloorDescriptor=11,MsgWorldEnvelope=15,MsgEnvironmentState=125,MsgGoopOps=GoopWire.MsgGoopOps;
+ internal const byte MsgFloorDescriptor=11,MsgEnvironmentState=125,MsgGoopOps=GoopWire.MsgGoopOps;
  internal static int Logs;
  internal const int BossRewardChestPacketSize=50;
  internal const byte EnvironmentChest=5,BigShotgunEnvironmentKind=18;
 // BigShotgun requests use the real pure wire rule.
- internal static bool IsCompleteWorldEnvelopeRange(byte[] b,int o,int n){return b[o+4]==15;}
  internal static void LogGoopOpsAreaOutOfRange(string s,byte k,ulong id,float x,float y,int n){if(s!="wire-range")throw new Exception("source");Logs++;}
 }
+internal static class WorldEnvelopeReceiver { internal static bool IsComplete(byte[] b,int o,int n){return b[o+4]==15;} }
 public static class W17Spec {
 $method
 $envMethod

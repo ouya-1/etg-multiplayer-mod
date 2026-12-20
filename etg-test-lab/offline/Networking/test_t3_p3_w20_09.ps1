@@ -41,7 +41,7 @@ $tele=Owner EtgMultiplayerTeleporterPrototype.cs
 $vs=FindMember $tx AuthorityValues
 $ports='PlayerPacketAccess EconomyPacketAccess ActorPacketAccess CombatPacketAccess PacketValidationValues'.Split(' ')
 foreach($p in $ports){[void](FindMember $f $p)}
-$entries='IsCompletePacket','TryValidatePacketRange','TryValidatePacketShape'
+$entries='IsCompletePacket','TryValidatePacketShape'
 foreach($name in $entries){
     $m=FindMember $f $name
     $callee=$m.Body.Statements[0].Expression.Expression.ToString()
@@ -177,7 +177,7 @@ namespace EtgMultiplayer {
         foreach(byte[] msg in new byte[][]{first,answer}){
             for(int off=0;off<=8;off++){
                 byte[] arena=new byte[28+off+4];Buffer.BlockCopy(msg,0,arena,off,28);bool valid;byte op;
-                Check(IsCompletePacket(arena,off,28) && TryValidatePacketRange(arena,off,28,out valid) && valid,"valid slice");
+                Check(IsCompletePacket(arena,off,28) && PacketValidationDispatcher.TryValidatePacketRange(arena,off,28,out valid) && valid,"valid slice");
                 Check(PacketValidationDispatcher.TryReadPacketOpcode(arena,off,28,out op) && op==msg[4] && TryValidatePacketShape(arena,off,28,op,out valid) && valid,"shape and opcode");
                 Check(!IsCompletePacket(arena,off,27) && !IsCompletePacket(arena,off,29),"wrong length");
                 arena[off+7]^=1;Check(!IsCompletePacket(arena,off,28),"wrong revision");arena[off+7]^=1;

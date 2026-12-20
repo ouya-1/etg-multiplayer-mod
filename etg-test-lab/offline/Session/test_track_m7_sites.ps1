@@ -170,7 +170,14 @@ namespace EtgMultiplayer {
     $core
     $(Node 'T:EtgMultiplayer.PeerHandle')
     $(Node 'T:EtgMultiplayer.WireEnvelope')
-    static class WireProtocol { public $(ByteConst 'EtgMultiplayer.WireProtocol' 'MsgPlayerPoseBatch') }
+    $(Node 'T:EtgMultiplayer.WireProtocol')
+    $(Node 'T:EtgMultiplayer.ChannelId')
+    $(Node 'T:EtgMultiplayer.DeliveryKind')
+    $(Node 'T:EtgMultiplayer.TransportLane')
+    $(Node 'T:EtgMultiplayer.TransportPolicySource')
+    $(Node 'T:EtgMultiplayer.TransportOpcodePolicy')
+    $(Node 'T:EtgMultiplayer.EtgMultiplayerTransportPolicy')
+    static class WorldEnvelopeReceiver { $(Method 'EtgMultiplayer.WorldEnvelopeReceiver' Accepts) }
     class ProtocolIngressRoutes { internal int misses; $entry $progressRoute $familyRoute $batch }
     class DatagramReceiveFlow {
         $(Node "T:$flow.PendingDatagramDelayCore")

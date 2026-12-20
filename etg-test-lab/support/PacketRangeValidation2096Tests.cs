@@ -265,8 +265,34 @@ public static class PacketRangeValidation2096Tests
         Measure(ranged, copyControl, spectreDatagram, allocated);
         Measure(ranged, copyControl, batchDatagram, allocated);
 
-        Func<byte[], bool> pure = (Func<byte[], bool>)plugin.GetMethod("IsCompleteWorldEnvelope", StaticMembers)
-            .CreateDelegate(typeof(Func<byte[], bool>));
+        Type receiver = assembly.GetType("EtgMultiplayer.WorldEnvelopeReceiver", true);
+        var validateEnvelope = (Func<byte[], int, int, bool>)receiver.GetMethod("IsComplete", StaticMembers)
+            .CreateDelegate(typeof(Func<byte[], int, int, bool>));
+        Func<byte[], bool> pure = data => validateEnvelope(data, 0, data.Length);
+        var isWorld = (Func<byte, bool>)plugin.GetMethod("IsWorldPayload", StaticMembers).CreateDelegate(typeof(Func<byte, bool>));
+        var sendScope = (Func<byte[], byte>)scopeOf.DeclaringType.GetMethod("WorldEnvelopeScope", StaticMembers)
+            .CreateDelegate(typeof(Func<byte[], byte>));
+        byte[] outsideWorld = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x7E, 0x83,
+            0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xC5 };
+        byte[] runScoped = { 0x1C, 0x20, 0x21, 0x22, 0x42, 0x44, 0x45, 0x4B, 0x50, 0x53, 0x54, 0x55,
+            0x56, 0x5A, 0x5C, 0x60, 0x62, 0x63, 0x6C, 0x9E, 0x9F, 0xB3, 0xB4, 0xCF, 0xE5, 0xE6, 0xE7,
+            0xE8, 0xE9, 0xEA, 0xEB, 0xF5, 0xFA };
+        for (int length = 0; length <= 4; length++)
+            Check(sendScope(new byte[length]) == 2, "short world send defaults to floor");
+        for (int value = 0; value <= byte.MaxValue; value++)
+        {
+            byte opcode = (byte)value;
+            Check(isWorld(opcode) == (Array.IndexOf(outsideWorld, opcode) < 0), "bare world payload " + value);
+            int expectedScope = Array.IndexOf(runScoped, opcode) >= 0 ? 1 : 2;
+            Check(sendScope(new byte[] { 0, 0, 0, 0, opcode }) == expectedScope
+                && sendScope(Packet(opcode, 8, revision)) == expectedScope, "world send scope " + value);
+        }
+        foreach (byte[] rejected in new[] { wrap(Packet(0, 8, revision)), wrap(Packet(2, 24, revision)), wrap(Packet(4, 24, revision)),
+            Changed(spectreDatagram, EnvelopeSize + 4, 0x0F), Changed(spectreDatagram, 5, 1) })
+        {
+            Check(!pure(rejected) && !whole(rejected), "control, reserved, nested or wrong scope");
+            Check(Prepare(prepare, Embed(rejected), rejected.Length, slices, false)[5] == null, "reject before ownership");
+        }
         byte[] hits = Packet(0x39, 8 + 2 * 33, revision);
         hits[5] = 1;
         hits[6] = 2;

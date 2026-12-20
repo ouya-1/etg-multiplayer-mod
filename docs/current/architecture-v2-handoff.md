@@ -1,6 +1,25 @@
-# Architecture V2：协议校验独立化与交接（2026-12-20）
+# Architecture V2：第二阶段实施与交接（2026-12-20）
 
-## 当前：Phase B 已收口（非整个 V2 完成，待用户拍板 Phase C–F）
+## 第二阶段：按维护收益逐批推进
+
+1. **C1 世界封套收发**（`main@b4835751d`）：同一内包的两种发送缓冲共用作用域；Networking 统一 `0x0F` 纯校验与接收准备，消除 PacketWorld → EnvironmentRequests → World → 玩法校验桥。实测基线 256 个值中，已注册、非控制且非单姿态恰为 231 个 World 载荷；基于注册与作用域判定，新增消息无需再改 World 长名单。**C2** 仅在有重复策略时继续收敛来源准入或租约；不改写业务路由表。
+2. **D 会话**：先核实断连/重绑的实际清理点与 `SessionCleanupRoute`，再处理换层/销毁。复用 `SessionAuthorityCore`，每个清理动作仅一个生产所有者，保留各路径顺序、保留态与身份退休，不做通用 Reset。
+3. **E 大厅**：从 `LobbyBoardPresentation` 难度提交链切入，按现行调用复核原 19 方法环；动作交 Session，正常刷新读展示态，布局改动不牵动传输、业务不回调重建控件。
+4. **F 单纵切**：优先 Goop 组装→安装→报告，与采集/发送窗口隔离，沿用现有回执和水位规则；收齐不等于安装，成功报告后才推进。若边界成本过高，改选 ArmorDrop 单闭环，不并铺。
+
+**C1 写集与护栏**：`Networking` 的协议作用域、封套读取与 PacketWorld；`World` 的封装/准备及 EnvironmentRequests 旧桥，按实际消费者处理验证入口；仅联动实验室投影、2096 和三份当前文档。发送保持无会话拒发、单播/广播/结果语义及归还；准入保持 epoch→wire→楼层（含 0x20）、来源/席位、姿态与 origin 顺序；接收区别 Whole/Slice/Shape、packed、合包、0x39 独占和 0x3A 借用。上下行不绕过真实入口，尤其 `HandleWorldPacket(byte[], PeerHandle)` 两个 Harmony 前缀前捕获 ACK，嵌套/抛错 `finally` 恢复上下文和缓冲。wire255/compat410 不变。
+
+**止损**：比较同类改动涉及的无关宿主、重复规则、测试投影与 ABI 成本；净收益不足就停，连续两批仅转发必停。保留旧失败和未准入，不以文件数、静审或合并代替验收。
+
+### C1 #3207：World 0x0F（基线 #3206）
+
+- `WireProtocol.WorldEnvelopeScope` 集中同步/保留包与调用者缓冲的作用域。`WorldEnvelopeReceiver` 复用 `EnvelopeCodec` 的作用域核验与传输注册表，区分拒绝、直接完整、需独占内包；仅准备阶段为后者复制并校验 Whole。单姿态可封装但不归裸 World；0x00 在复制前拒绝。既有 `AdmitWorldEnvelope`、上下行调度、合包回投和 ACK 租约不动。
+- `PacketWorld` 宿主方法调用 2→1（Goop 限流诊断）；删除环境请求及主动道具宿主上的死桥。产品 6 路径 +57/−282，未新增接口。五份 Stage3 不再按语法折叠白名单，共用真实接收器；B03 旧对照仍独立。投影改动面仍大，不为搬出已有正确入口继续扩切。
+- `C:\workbase\etg-v2-pc-envelope`：基线/候选 DLL 的 256 个操作码在裸包、内包归属和发送作用域上无差异。BuildOnly、Harmony（30 项既有例外，`LifeOrbHitAckPrefix`、`PunchoutHitAckPrefix` 均指向原入口）、Core 11/11 通过。独立产品静审 GO；测试初审指出作用域期望同源及未覆盖无归属码，改为固定 33 个 run 值并补短包、0x00 负控，复审 GO。
+- 2096 增补后一次同进程编译报区间分配断言失败，保留 `2096-r2.log`；预编译后 3 个干净进程及原入口复跑均 669 项通过，实测热路 0 B，未放宽门限。W17 旧调用名比对失败已适配复跑；#539 旧名单解析与缺 ACK Wire 的编译失败已补真实投影，`-NormalSourceCompileOnly` 通过且独立静审 GO，缺外部输入的完整运行仍阻塞。上述两个 support 专项独立于离线清单。
+- `pc-affected.json`：37 路径扩大到全域，**708 PASS / 0 FAIL / 52 BLOCKED**（exit 1，超时、缺项、提前跳过均 0）；与 `pb-batch8-affected.json` 逐 ID 状态无差异，52 项均未准入、未执行，含改动的 R29C/R34B/R36B。后补第 38 路径 #539 属独立编译专项，不改变选集。ACK 前缀抛错、三层嵌套、借用恢复及 W22 上下行对照通过。仅离线，未实机、部署或用 WINDOW。
+
+## Phase B 已收口（非整个 V2 完成）
 
 此前两份 `CONDITIONAL_GO` 仅作 Wave1–3+D10 的阶段评估，不替代原始 V2 单向依赖和业务局部化目标。以下协议改动均仅离线，未实机、部署或用 WINDOW；wire255、compat410 不变。
 

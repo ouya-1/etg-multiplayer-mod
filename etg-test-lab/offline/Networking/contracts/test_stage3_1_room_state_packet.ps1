@@ -18,26 +18,6 @@ function Get-Method($members, [string]$name) {
 $mod = (Get-Types Mod | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Members
 $world = (Get-Types World | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Members
 $rooms = (Get-Types Rooms | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Members
-$coalesce = (Get-Types StateCoalesce | Where-Object { $_.Identifier.ValueText -ceq 'StateFrameCoalesceWire' }).Members
-# Execute the current world ingress predicate. Fold only compiler-bound wire constants
-# here so the fixture does not have to load unrelated game-side owners.
-$worldIndex = New-PacketDomainIndex
-$worldGate = Get-TestMember -Index $worldIndex -Id 'M:EtgMultiplayer.EtgMultiplayerPlugin.IsWorldPayload(System.Byte)'
-$tree = @($worldIndex.Compilation.SyntaxTrees | Where-Object { $_.FilePath -ceq $worldGate.Path })[0]
-$model = $worldIndex.Compilation.GetSemanticModel([Microsoft.CodeAnalysis.SyntaxTree]$tree)
-$worldIngress = $worldGate.Source
-$references = $worldGate.Node.DescendantNodes() | Where-Object {
-    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -or
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]) -and
-    $_.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax]
-} | Sort-Object { $_.Span.Start } -Descending
-foreach ($reference in $references) {
-    $value = $model.GetConstantValue($reference, [Threading.CancellationToken]::None)
-    if (!$value.HasValue -or $value.Value -isnot [byte]) { continue }
-    $start = $reference.Span.Start - $worldGate.Start
-    $worldIngress = $worldIngress.Remove($start, $reference.Span.Length).Insert($start, "((byte)$($value.Value))")
-}
-
 $code = @(
     'using System; using System.Text; using System.Collections.Generic; namespace EtgMultiplayer {'
     Get-Types Protocol | Where-Object { $_.Identifier.ValueText -cin 'WireProtocol','WireEnvelope','ShotRecordLayout','EnvelopeCodec' } |
@@ -45,19 +25,8 @@ $code = @(
     'public static class Stage31RoomState {'
     @($mod; $rooms; $world) | Where-Object { $_.Declaration.Variables.Identifier.ValueText -cin 'Magic','MsgRoomState','RoomRecordSize','MsgWorldEnvelope','MsgPlayerState' } |
         ForEach-Object { $_.ToString() }
-    Get-Method $world IsCompleteWorldEnvelope
-    Get-Method $world IsCompleteWorldEnvelopeRange
-    Get-Method $world TryReadWorldPayload
     Get-Method $world TryPrepareWorldEnvelope
-    'private static class StateFrameCoalesceWire {'
-    $coalesce | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ceq 'Message' } | ForEach-Object { $_.ToString() }
 @'
-    public struct CoalescedSubPacket {}
-    public static bool TryUnpackSlices(byte[] d, int o, int n, CoalescedSubPacket[] s, out int count)
-    { throw new InvalidOperationException("Unexpected coalesced batch"); }
-}
-private static bool ValidateEnemyHitBatchAckRange(byte[] d, int o, int n)
-{ throw new InvalidOperationException("Unexpected batch ACK"); }
 
 // Fail even if a fallback reuses a previously warmed buffer.
 private static class CompletePacketScratch
@@ -176,7 +145,5 @@ public static void Run()
 '@
 ) -join [Environment]::NewLine
 $code = Complete-B08StageUnit $code 'Stage31RoomState' @(0x74,0x0F) @('IsCompleteRoomStatePacket')
-# Append the bound gate after assembling the unchanged shared domain projection.
-$code += [Environment]::NewLine + "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { $worldIngress } }"
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+'
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()

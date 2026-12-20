@@ -203,7 +203,9 @@ private static bool TryValidatePacketShape(byte[] data,int offset,int length,byt
             }
         }
         if ($dispatchMethods.Count) {
-            # Preserve both the plugin forwarding call and its actual dispatcher body.
+            if (!$WholeOnly -and $entry.Range.Node.Parent.Identifier.ValueText -ceq 'PacketValidationDispatcher') {
+                $pieces += 'private static bool TryValidatePacketRange(byte[] data,int offset,int length,out bool valid) { return PacketValidationDispatcher.TryValidatePacketRange(data,offset,length,out valid); }'
+            }
             $pieces += 'private static class PacketValidationDispatcher {'
             $wire = New-TestProjection -Index $Index -MemberIds 'F:EtgMultiplayer.WireProtocol.Magic','F:EtgMultiplayer.WireProtocol.MsgEnemyHitBatch'
             $pieces += "private static class WireProtocol { $($wire.Code) }"
