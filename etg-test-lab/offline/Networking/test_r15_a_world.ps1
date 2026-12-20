@@ -42,6 +42,7 @@ $mod = (Source Mod) + [Environment]::NewLine + (Source ModEnemyLifecycle) + [Env
 $session = Source Session
 . (Join-Path $repo 'tools/test_input_index.ps1')
 $coalesceIndex = New-TestInputIndex -SourceFiles @(
+    Resolve-N3Source "$repo/src" 'WorldEnvelopeReceiver.cs'
     foreach ($name in 'ModSendCoalesce','ChallengeRoomTransport','ModNetworkHeartbeat','Transport','Mod') {
         Resolve-N3Source "$repo/src" "EtgMultiplayer$name.cs"
     }
@@ -65,7 +66,7 @@ $targetStart = $targets.IndexOf('private readonly List<AIActor> playerProjectile
 $targetEnd = $targets.LastIndexOf('    }', [StringComparison]::Ordinal)
 if ($targetStart -lt 0 -or $targetEnd -le $targetStart) { throw 'Player projectile target projection bounds' }
 $inputs = foreach ($name in 'Protocol','ReliableStream','Transport','TransportPolicy','StateCoalesce',
-        'PacketInput','PacketSlice','ProjectileWire','GhostShotWire',
+        'PacketInput','PacketSlice','ProjectileWire','GhostShotWire','EnemyHitBatchAckWire',
         'EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','BossRoomViewLeaseCore') {
     $path = Resolve-N3Source "$repo/src" "EtgMultiplayer$name.cs"
     Plain $path
@@ -92,7 +93,8 @@ $members = @(
     Slice $world 'private List<AIActor> RentReplicaTargetList(' '// Managed identity remains stable'
     Slice $world 'private sealed class EnemyActorIdentity' 'private void BuryEnemyId('
     Block $world 'private bool TryGetClientWorldSender('
-    Block $world 'private static bool TryReadWorldPayload('
+    (Get-TestMember -Index $coalesceIndex -Id 'T:EtgMultiplayer.WorldEnvelopeStatus').Source
+    (Get-TestMember -Index $coalesceIndex -Id 'T:EtgMultiplayer.WorldEnvelopeReceiver').Source
     Block $world 'private static bool TryPrepareWorldEnvelope('
     Block $world 'private void HandleWorldEnvelope('
     Slice (Source BossFlagProgress) 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
@@ -363,11 +365,11 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
     void ViewportGateRejected(string a,string b){}
     void TraceFloorTransitionPacket(byte op,FloorPacketTraceGate stage){}
     void ProfileInvalidPacket(byte type){}
-    static bool IsWorldPayload(byte op){return op>=0xE2 && op<=0xE4;}
-    static bool TryValidatePacketRange(byte[] data,int start,int n,out bool valid){
+    static class PacketValidationDispatcher {
+    internal static bool TryValidatePacketRange(byte[] data,int start,int n,out bool valid){
         valid=GhostShotWire.ValidateShapeSlice(new PacketSlice(data,start,n),ProtocolRevision);return true;
     }
-    static bool ValidateEnemyHitBatchAckRange(byte[] p,int s,int n){throw new NotSupportedException();}
+    }
     static bool IsCompletePacket(byte[] p){throw new NotSupportedException();}
     void DispatchStateCoalescedBatch(byte[] data,PeerHandle h,bool c,int n){throw new NotSupportedException();}
     void ApplyEnvelopedRemotePose(byte[] data,PeerHandle h,WireEnvelope e){throw new NotSupportedException();}

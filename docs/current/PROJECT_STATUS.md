@@ -2,7 +2,7 @@
 
 ## 当前阶段：Architecture V2 进行中（仅离线）
 
-**Phase B 收口完成（非整个 V2 完成）**：PR #3177–#3205 及 `#3203`（`FreezeHitWire`，`Combat` 调用 `2→0`）已合入；`Validation`/`Actors`/`Economy` 全 `0/0/0/0`（无插件编译过），七域合计 `11/4/6/151`（自 `0d5e164c8` 的 `14/6/29/242`）。BuildOnly/Harmony/2096/Core 11/11 过，Affected 708/0/52（0 差异）。待用户拍板 Phase C–F。见[交接](architecture-v2-handoff.md)。未实机或用 WINDOW。
+**Phase C 首切 #3207**（基于 #3206）：World 统一发送作用域，纯校验与准备共用 `WorldEnvelopeReceiver`，删除 231 项重复名单。PacketWorld 宿主调用 2→1，保留 Goop 诊断。wire255/compat410 不变。构建、Harmony、2096 复跑及 Core 11/11 通过，Affected 708/0/52，逐项无差异。[规划、失败及复测](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
 
 ## 发行与现场记录
 

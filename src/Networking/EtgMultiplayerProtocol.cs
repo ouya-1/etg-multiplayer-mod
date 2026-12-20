@@ -849,6 +849,10 @@ namespace EtgMultiplayer
                 if (ControlScopedTypes[i] == innerType) return ScopeControl;
             return ScopeFloor;
         }
+        internal static byte WorldEnvelopeScope(byte[] inner)
+        {
+            return inner.Length > 4 && IsRunScopedType(inner[4]) ? ScopeRun : ScopeFloor;
+        }
         public static bool IsKnownScope(byte scope)
         {
             return scope == ScopeControl || scope == ScopeRun || scope == ScopeFloor;

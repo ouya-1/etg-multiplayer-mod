@@ -201,6 +201,7 @@ public partial class EtgMultiplayerPlugin {
 '@
     Member $world 'private byte[] WrapWithScope('
     Member $world 'private byte[] WrapWorldPacket('
+    Member $world 'private bool IsWorldSessionEnvelopeReady('
     Member $world 'private ushort CurrentWorldFloor('
     Member $world 'private SendResult TrySendWorldPacketToPeer('
     Member $vfx 'private sealed class EnemyVfxDyingBody'

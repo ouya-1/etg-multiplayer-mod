@@ -120,7 +120,7 @@ $code = @(
     Text-Members (Member (Read-Namespace 'Gameplay/ItemsAndOther/Weapons/EtgMultiplayerWeapons.cs') EtgMultiplayerPlugin) @('WeaponSecondaryBlockSize','WeaponFooterSize')
     Text-Members (Member (Read-Namespace 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerGhostExploration.cs') EtgMultiplayerPlugin) @('DeathPresentationSize')
     Text-Members $validation @('IsCompletePacket','IsCompletePacketCore',
-        'TryValidatePacketRange','TryValidatePacketShape')
+        'TryValidatePacketShape')
     'internal static class PlayerPacketAccess {'
     Text-Members (Member $validation PlayerPacketAccess) @('PlayerStatePacketSize')
     '}'
@@ -174,7 +174,7 @@ $code = @(
             if(mode==0) actual=PacketInput.Exact(p.carrier,p.start,p.count);
             else {
                 PoseProbe.Seen=null; PoseProbe.Borrowed=null;
-                handled=mode==1 || mode==3 ? TryValidatePacketRange(p.carrier,p.start,p.count,out valid)
+                handled=mode==1 || mode==3 ? PacketValidationDispatcher.TryValidatePacketRange(p.carrier,p.start,p.count,out valid)
                     : TryValidatePacketShape(p.carrier,p.start,p.count,WireProtocol.MsgPlayerPoseBatch,out valid);
                 actual=PoseProbe.Seen;
                 if(!Object.ReferenceEquals(PoseProbe.Borrowed,actual)) result.borrowRefs++;
@@ -229,13 +229,13 @@ $code = @(
         PoseProbe.Reset(slot);
         Check(IsCompletePacket(frame,0,n)==accepted && Observed(frame,0,n,slot,false,within),"exact Slice "+label);
         PoseProbe.Reset(slot);
-        Check(TryValidatePacketRange(frame,0,n,out valid) && valid==accepted && Observed(frame,0,n,slot,false,within),"exact range "+label);
+        Check(PacketValidationDispatcher.TryValidatePacketRange(frame,0,n,out valid) && valid==accepted && Observed(frame,0,n,slot,false,within),"exact range "+label);
         PoseProbe.Reset(slot);
         Check(TryValidatePacketShape(frame,0,n,frame[4],out valid) && valid==accepted && Observed(frame,0,n,slot,false,within),"exact Shape "+label);
         PoseProbe.Reset(slot);
         Check(IsCompletePacket(padded,3,n)==accepted && Observed(padded,3,n,slot,false,within),"padded Slice "+label);
         PoseProbe.Reset(slot);
-        Check(TryValidatePacketRange(padded,3,n,out valid) && valid==accepted && Observed(padded,3,n,slot,false,within),"padded range "+label);
+        Check(PacketValidationDispatcher.TryValidatePacketRange(padded,3,n,out valid) && valid==accepted && Observed(padded,3,n,slot,false,within),"padded range "+label);
         PoseProbe.Reset(slot);
         Check(TryValidatePacketShape(padded,3,n,frame[4],out valid) && valid==accepted && Observed(padded,3,n,slot,false,within),"padded Shape "+label);
     }

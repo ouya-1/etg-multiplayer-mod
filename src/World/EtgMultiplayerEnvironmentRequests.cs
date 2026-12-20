@@ -30,7 +30,6 @@ namespace EtgMultiplayer
             internal const int MineCartCapacity = EtgMultiplayerPlugin.MineCartCapacity;
             internal const int BossRewardChestPacketSize = EtgMultiplayerPlugin.BossRewardChestPacketSize;
             internal const byte MsgFloorDescriptor = EtgMultiplayerPlugin.MsgFloorDescriptor;
-            internal const byte MsgWorldEnvelope = EtgMultiplayerPlugin.MsgWorldEnvelope;
             internal const byte MsgFloorReady = EtgMultiplayerPlugin.MsgFloorReady;
             internal const byte MsgRoomSeal = EtgMultiplayerPlugin.MsgRoomSeal;
             internal const byte MsgGoopOps = EtgMultiplayerPlugin.MsgGoopOps;
@@ -57,11 +56,6 @@ namespace EtgMultiplayer
             internal const byte EnvironmentAckBusy = EtgMultiplayerPlugin.EnvironmentAckBusy;
             internal const byte BigShotgunEnvironmentKind = EtgMultiplayerPlugin.BigShotgunEnvironmentKind;
             internal const byte EnvironmentChest = EtgMultiplayerPlugin.EnvironmentChest;
-
-            internal static bool IsCompleteWorldEnvelopeRange(byte[] data, int offset, int length)
-            {
-                return EtgMultiplayerPlugin.IsCompleteWorldEnvelopeRange(data, offset, length);
-            }
 
             internal static void LogGoopOpsAreaOutOfRange(string source, byte kind, ulong opId, float ax, float ay, int length)
             {

@@ -200,7 +200,7 @@ $code = @(
     '}'
     Project ModNetworkHeartbeat 'PeerSendable'
     Bound-Policy ((Get-TestMember -Index $index -TypeName EtgMultiplayer.EtgMultiplayerPlugin -Kind Method -Name CanBorrowEnvelopeInner).Node)
-    Project World 'WrapWorldPacket WrapWithScope'
+    Project World 'WrapWorldPacket WrapWithScope IsWorldSessionEnvelopeReady CurrentWorldFloor'
     $authority.Members
     ProjectCore SessionFloorFollowStateCore @('localSessionLeftNatively','LeftNatively','SilenceNativeLeave')
     ProjectCore FloorArrivalHandoffCore @('nativeFloorLoadDepth','NativeLoadDepth','EnterNativeLoad')

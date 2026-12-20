@@ -143,13 +143,13 @@ function Get-PacketRevisionOwner($Index) {
 function Get-PacketEntryMembers($Index) {
     $method = @{ Index=$Index; TypeName='EtgMultiplayer.EtgMultiplayerPlugin'; Kind='Method' }
     $range = 'System.Byte[]','System.Int32','System.Int32'
+    $rangeOwner = if ($Index.Compilation.GetTypeByMetadataName('EtgMultiplayer.PacketValidationDispatcher')) { 'EtgMultiplayer.PacketValidationDispatcher' } else { $method.TypeName }
     $prepare = $range + @('EtgMultiplayer.StateFrameCoalesceWire.CoalescedSubPacket[]','EtgMultiplayer.WireEnvelope','System.Byte[]','System.Int32')
     [ordered]@{
         Whole = Get-TestMember @method -Name IsCompletePacket -ParameterTypes 'System.Byte[]'
         Slice = Get-TestMember @method -Name IsCompletePacket -ParameterTypes $range
-        Range = Get-TestMember @method -Name TryValidatePacketRange -ParameterTypes ($range + 'System.Boolean') -RefKinds None,None,None,Out
+        Range = Get-TestMember -Index $Index -TypeName $rangeOwner -Kind Method -Name TryValidatePacketRange -ParameterTypes ($range + 'System.Boolean') -RefKinds None,None,None,Out
         Shape = Get-TestMember @method -Name TryValidatePacketShape -ParameterTypes ($range + 'System.Byte' + 'System.Boolean') -RefKinds None,None,None,None,Out
-        Envelope = Get-TestMember @method -Name IsCompleteWorldEnvelopeRange -ParameterTypes $range
         Prepare = Get-TestMember @method -Name TryPrepareWorldEnvelope -ParameterTypes $prepare -RefKinds None,None,None,None,Out,Out,Out
     }
 }

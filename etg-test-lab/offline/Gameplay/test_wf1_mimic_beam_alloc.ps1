@@ -35,6 +35,7 @@ $members = @(
     Between $ownership 'internal void BufferWorldPacket(' 'private sealed class GunSoulResetPlan'
     '}'
     Between $world 'private byte[] WrapWorldPacket(' '// A pose is floor state'
+    Between $world 'private ushort CurrentWorldFloor(' 'private bool BroadcastWorldPacket('
     Between $world 'private bool BroadcastWorldPacket(' 'private void SendWorldPacket('
 ) -join [Environment]::NewLine
 $envelope = @(
@@ -56,7 +57,7 @@ using Frame = MimicBeamWire.Frame;
 
 static class WireProtocol {
     PROTOCOL_CONSTANTS
-    public static byte ScopeOf(byte type) { return ScopeFloor; }
+    public static byte WorldEnvelopeScope(byte[] inner) { return ScopeFloor; }
 }
 static class EnvelopeCodec {
     ENVELOPE_MEMBERS

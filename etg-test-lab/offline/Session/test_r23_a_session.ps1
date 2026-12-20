@@ -61,9 +61,8 @@ Require ModProtocolIngress 'else if \(type == WireProtocol.MsgPlayerPoseBatch\)\
 Require ModProtocolIngress 'if \(port\.IsClient\) port\.DispatchBossFlagProgress\(data\);'
 Require Floors 'networkRestartLockedPlayer = gm.PrimaryPlayer;[\s\S]*currentFloorDescriptor = floor;[\s\S]*?if \(newSession\) RefreshBossFlagProgressRun\(\);'
 Require Floors 'bool boundVisuals = pagedVisuals && packet\[7\] == BoundVisualReady;'
-Require World '\|\| type == WireProtocol.MsgPlayerPoseBatch'
 Require World '\|\| innerType == WireProtocol.MsgPlayerPoseBatch'
-$units = 'Protocol','ReliableStream','CompatCatalogHello','TeamEntryWire','CompatPersistentVisual',
+$units = 'Protocol','TransportPolicy','EnemyHitBatchAckWire','ReliableStream','CompatCatalogHello','TeamEntryWire','CompatPersistentVisual',
     'PoseBufferSlot','PlayerPoseBatchWire','PacketInput','PacketSlice','ProjectileWire','RoomFootprintWire','SampleHistory',
     'Playout','WorkScheduler','BaselineTransfer','GoopWire','DifficultyRules','DoorLockWire','SharedKeysCore','IdentityRosterCore',
     'CoordinatedRestartFlagsCore','EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','WireSessionAdmissionIdentityCore',
@@ -100,6 +99,8 @@ namespace EtgMultiplayer {
     (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.WeaponRefactorRules').Source
     Member Transport 'public struct PeerHandle' 4
     Member Transport 'public enum SendResult' 4
+    Member Transport 'public enum ChannelId' 4
+    Member Transport 'public enum DeliveryKind' 4
     Member ProjectileDescriptor 'public static class ContentManifest' 4
     'public enum GungeonFlags { '+ ($flags -join ',') +' }'
 @'
@@ -238,10 +239,8 @@ namespace EtgMultiplayer {
         void ViewportGateRejected(string a,string b){}
         bool TryGetClientWorldSender(PeerHandle h,byte type,out Peer p){throw new Exception();}
         void DispatchStateCoalescedBatch(byte[] d,PeerHandle h,bool client,int n){throw new Exception();}
-        static bool ValidateEnemyHitBatchAckRange(byte[] d,int offset,int n){throw new Exception();}
         bool TryCoalesceWorldSend(byte[] d,PeerHandle h){return false;}
         void SendWrappedPoseForOrigin(byte[] b,ushort floor,uint binding,PeerHandle h){throw new Exception();}
-        static bool IsWorldPayload(byte op){return op==WireProtocol.MsgPlayerPoseBatch||op==MsgBossFlagProgress||op==MsgBossFlagProgressAck;}
         static bool CanBorrowEnvelopeInner(byte op){return op==WireProtocol.MsgPlayerPoseBatch;}
         readonly byte[][] envelopeBorrowBuffers=new byte[WireProtocol.MaxInnerPayload+1][];
         void DispatchClientWorldPacket(byte[] data,PeerHandle source){
@@ -305,10 +304,11 @@ namespace EtgMultiplayer {
     foreach ($signature in 'private byte[] WrapWithScope(','private byte[] WrapWorldPacket(',
         'private bool IsWorldSessionEnvelopeReady(','private ushort CurrentWorldFloor(',
         'private void SendWorldPacket(','private SendResult TrySendWorldPacketToPeer(',
-        'private byte[] BorrowEnvelopeInnerBuffer(','private static bool IsCompleteWorldEnvelopeRange(',
-        'private static bool TryReadWorldPayload(','private static bool TryPrepareWorldEnvelope(',
+        'private byte[] BorrowEnvelopeInnerBuffer(','private static bool TryPrepareWorldEnvelope(',
         'private void DispatchWorldEnvelope(','private bool AdmitWorldEnvelope(',
         'private void DeliverWorldInner(') { Member World $signature }
+    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.WorldEnvelopeStatus').Source
+    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.WorldEnvelopeReceiver').Source
     $playerPort = R23Node ActiveEffectFeedback EtgMultiplayerPlugin PlayerPacketAccess -Syntax
     'private static class Port {'
     foreach ($name in 'MsgPlayerState','PlayerStatePacketSize','WeaponFooterOffset','MsgBossFlagProgress',
@@ -452,9 +452,9 @@ namespace EtgMultiplayer {
                 &&PlayerPoseBatchWire.Origin(raw,8)==a.originBinding
                 &&PlayerPoseBatchWire.Origin(raw,14+PlayerStatePacketSize)==b.originBinding,"entry bindings");
             byte[] offset=new byte[batch.Length+6];Array.Copy(batch,0,offset,3,batch.Length);
-            Check(IsCompleteWorldEnvelopeRange(offset,3,batch.Length),"batch range");
+            Check(WorldEnvelopeReceiver.IsComplete(offset,3,batch.Length),"batch range");
             offset[3+WorldEnvelopeSize+6]=1;
-            Check(!IsCompleteWorldEnvelopeRange(offset,3,batch.Length),"unchanged structural checks");
+            Check(!WorldEnvelopeReceiver.IsComplete(offset,3,batch.Length),"unchanged structural checks");
             c.Receive(batch,a.handle);c.myFloor=2;c.Receive(batch,c.manualPeer);c.myFloor=1;
             c.sessionEpoch++;c.Receive(batch,c.manualPeer);c.sessionEpoch--;
             Check(c.envSrcMismatch==1&&c.envelopeFloorRejects==1&&c.envelopeSessionRejects==1&&!c.remotePlayers[2].hasPos,"source, floor, epoch gates");

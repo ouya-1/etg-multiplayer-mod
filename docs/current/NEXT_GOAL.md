@@ -1,9 +1,9 @@
 # 当前开发顺序
 
-## Architecture V2 进行中：协议校验独立化（仅离线）
+## Architecture V2 第二阶段：世界消息（仅离线）
 
-1. [交接与门禁](architecture-v2-handoff.md)：**Phase B（协议校验独立化）已完成收口，非整个 V2 完成**（PR #3177–#3205 及本批 `#3203` 已合入）：`Validation`/`Actors`/`Economy` 全 `0/0/0/0` 且无插件实编通过（`Economy` 28 文件纯 BCL、`Actors` 60 文件+6 Managed DLL）；`Combat` 调用 `0`（留 `Unstoppable` 等真实常量），余 `Session:1`、`World:2`、`Player:3` 六处明确宿主边界。待用户基于 Phase A+B 验收简报拍板 Phase C–F 优先级。
-2. 保留 Whole/Slice/Shape、命中批次与 ACK、借用生命周期和 Harmony；再按收益处理 World 消息、会话与大厅 UI、Goop 安装。不开机械 Wave4。#3054/#3060/#3081/#3082/#3083/#3090 按已证子范围维护，#3132–3157 不整批关闭。
+1. [规划与门禁](architecture-v2-handoff.md)：Phase B 已在 #3206 收口。C1 #3207 统一 World 封套发送作用域与收包判定，改用现有注册表，保留会话/楼层/来源、ACK 嵌套借用和真实 Harmony 入口。wire255/compat410 不变。
+2. 下一步仅在有独立收益时继续 C2 来源准入或租约，否则转 D 断连/重绑清理，再 E 大厅、F Goop 安装单纵切。不开机械 Wave4。#3054/#3060/#3081/#3082/#3083/#3090 按已证子范围维护，#3132–3157 不整批关闭。
 3. `d40` 既存问题：Pit Sweep 回收报告与实际入账不一致、新席重复退役诊断。历史失败和未准入阻塞分列。未实机、部署或用 WINDOW。
 
 ## 既有检查点

@@ -273,7 +273,7 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
     }
 
     $entries = Get-PacketEntryMembers $Index
-    $entryCode = @($entries.Whole.Source,$entries.Slice.Source,$entries.Range.Source,$entries.Shape.Source)
+    $entryCode = @($entries.Whole.Source,$entries.Slice.Source,$entries.Shape.Source)
     $entryCode += (Get-TestMember -Index $Index -TypeName $plugin -Kind Method -Name IsCompletePacketCore).Source
     $entryCode += 'private static class CompletePacketScratch { public static byte[] Copy(byte[] d, int o, int n) { throw new InvalidOperationException("Scratch touched"); } }'
     $hostMembers.AddRange([string[]]$entryCode)
@@ -293,6 +293,11 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
     $expected = @($map.TypeName | Sort-Object -Unique | ForEach-Object { ($_.Split('+')[-1] -replace '^PacketCombat$','CombatPacketRules' -replace '^PacketWorld$','WorldPacketShapePolicy') + '.TryValidate' })
     Assert-B08Calls ($dispatcherBody -join [Environment]::NewLine) $expected
     $scopes.Add((Join-B08Scope $dispatcher.Node.Parent.Usings.ToString() $dispatcherBody))
+    if (0x0F -in $Codes) {
+        $envelopeTypes = 'WorldEnvelopeStatus','WorldEnvelopeReceiver','EnemyHitBatchAckWire','StateFrameCoalesceWire',
+            'ChannelId','DeliveryKind','TransportLane','TransportPolicySource','TransportOpcodePolicy','EtgMultiplayerTransportPolicy'
+        $scopes.Add((Join-B08Scope '' @($envelopeTypes | ForEach-Object { (Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$_").Source })))
+    }
 
     $stageSeen = @{}
     $calls = foreach ($domain in ($map | Group-Object Domain)) {

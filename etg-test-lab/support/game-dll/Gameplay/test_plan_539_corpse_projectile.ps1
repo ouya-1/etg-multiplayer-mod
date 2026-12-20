@@ -267,26 +267,9 @@ $terminalStorage539 = (Members539 $beholsterLeaf 'EtgMultiplayerPlugin.NetworkPr
 $accessLeaf539 = 'EtgMultiplayerSessionAuthorityAccess.cs'
 $heartbeatLeaf539 = 'EtgMultiplayerModNetworkHeartbeat.cs'
 $worldLeaf539 = 'EtgMultiplayerWorld.cs'
-$worldMember539 = Members539 $worldLeaf539 $pluginType @('IsWorldPayload')
-# HitBatchEnabled asks about only these two opcodes. Project its two direct
-# admission operands, not a test-only approval or the unrelated world routes.
-$worldPredicate539 = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($worldMember539)
-if ($worldPredicate539.Body.Statements.Count -ne 1 -or $worldPredicate539.Body.Statements[0].Kind().ToString() -cne 'ReturnStatement') {
-    throw 'World membership projection did not find a single production return'
-}
-$worldOperands539 = $worldPredicate539.Body.Statements[0].Expression
-$hitAdmission539 = @()
-while ($worldOperands539.Kind().ToString() -ceq 'LogicalOrExpression') {
-    $right = $worldOperands539.Right
-    if ($right.Kind().ToString() -ceq 'EqualsExpression' -and $right.Left.ToString() -ceq 'type' -and
-            $right.Right.ToString() -cin @('WireProtocol.MsgEnemyHitBatch','WireProtocol.MsgEnemyHitBatchAck')) {
-        $hitAdmission539 += $right.ToString()
-    }
-    $worldOperands539 = $worldOperands539.Left
-}
-if (@($hitAdmission539 | Sort-Object -Unique).Count -ne 2 -or $hitAdmission539.Count -ne 2) {
-    throw 'World membership projection lost the exact hit/ACK operands'
-}
+$transportEnums539 = (Root539 'EtgMultiplayerTransport.cs').Members.Members | Where-Object {
+    $_.Identifier.ValueText -cin 'ChannelId','DeliveryKind'
+} | ForEach-Object ToString
 $identityPort539 = (Members539 $accessLeaf539 'EtgMultiplayerPlugin.ParticipantIdentityPort' @('owner','ParticipantIdentityPort',
     'participantId','wireSessionId','localIncarnationId','connectionNonce','localOriginBinding','IsClient','originBindings')) -join [Environment]::NewLine
 $identityFlow539 = (Members539 'EtgMultiplayerIdentity.cs' 'ParticipantIdentityFlow' @('LocalOriginBinding','EnsureLocalIncarnation','DeriveGuid')) -join [Environment]::NewLine
@@ -303,10 +286,13 @@ $parts = @(
     Members539 $accessLeaf539 $pluginType @('sessionAuthority','sessionStarted','hosting','hostFloorCounter','mySlot','myFloor','sessionEpoch',
         'participantId','localIncarnationId','connectionNonce','localOriginBinding','originBindings','wireAdmission','wireSessionId','LocalOriginBinding')
     Members539 $heartbeatLeaf539 $pluginType @('IsClient','HasManualPeer','manualPeer')
-    Members539 $worldLeaf539 $pluginType @('IsWorldSessionEnvelopeReady')
-    Members539 'EtgMultiplayerMod.cs' $pluginType @('PacketSize','Magic','BuildPacket','WritePacketHeader')
+    Members539 $worldLeaf539 $pluginType @('IsWorldSessionEnvelopeReady','IsWorldPayload')
+    Members539 'EtgMultiplayerMod.cs' $pluginType @('PacketSize','Magic','BuildPacket','WritePacketHeader','MsgPlayerState')
     "private const byte ProtocolRevision = WireProtocol.Revision;"
-    "private static bool IsWorldPayload(byte type) { return $($hitAdmission539 -join ' || '); }"
+    'static class WorldEnvelopeReceiver {'
+    Members539 'WorldEnvelopeReceiver.cs' 'WorldEnvelopeReceiver' @('Accepts')
+    '}'
+    (Owners539 'EtgMultiplayerEnemyHitBatchAckWire.cs' 'EnemyHitBatchAckWire').ToString()
     Members539 $pluginLeaf $pluginType @('MsgProjectileSnapshot','MsgProjectileRemove','ProjectileHeaderSize','ProjectileSourceOffset',
         'ProjectileRecordSize','MaxProjectileSnapshotRecords','PendingProjectileExpirySeconds','RemoteProjectileExpirySeconds','TrapOwnerFamily')
     Members539 $captureLeaf $pluginType @('CorpseCollectionKey','CaptureCorpseProjectile','DiscardCorpseProjectile','HasValidCorpseSpriteFrame',
@@ -317,7 +303,8 @@ $parts = @(
     (MemberNode539 'EtgMultiplayerProjectileTrapBridge.cs' $pluginType TrapBulletHash 'NetworkProjectile').ToString()
     'static class WireProtocol {'
     Members539 'EtgMultiplayerProtocol.cs' 'WireProtocol' @('BasePacketSize','Magic','Revision','EnvelopeSize','DatagramBudget','MaxInnerPayload',
-        'MsgEnemyHitBatch','MsgEnemyHitBatchAck')
+        'MsgEnemyHitBatch','MsgEnemyHitBatchAck','MsgWorldEnvelope','RunScopedTypes','ControlScopedTypes',
+        'ScopeOf','ScopeFloor','ScopeControl','ScopeRun','ScopeUnknown')
     '} static class BirthGroupPolicy {'
     Members539 'EtgMultiplayerBirthGroupPolicy.cs' 'BirthGroupPolicy' @('MessageTypeProjectile')
     '}'
@@ -367,7 +354,9 @@ using ProjectileCaptureLedgerCore = EtgMultiplayer.EtgMultiplayerPlugin.Projecti
 $($combatHitScope539.Substring($combatHitScope539.IndexOf('namespace EtgMultiplayer')))
 $($w.Substring($w.IndexOf('namespace EtgMultiplayer')))
 $($d.Substring($d.IndexOf('namespace EtgMultiplayer')))
+$(Read-Repo 'EtgMultiplayerTransportPolicy.cs')
 namespace EtgMultiplayer {
+$($transportEnums539 -join [Environment]::NewLine)
 internal sealed class SessionAuthorityCore { $($sessionCore539 -join [Environment]::NewLine) }
 internal static class WireSessionAdmissionIdentityCore { $wireState539 }
 internal static class ParticipantIdentityFlow { $identityFlow539 }

@@ -266,11 +266,11 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
     if ($Legacy) { $members += "T:$plugin.CompletePacketScratch","F:$plugin.hit32" }
     $methods = @(
         'IsFinite','FreezeHitPacketValid','IsCompletePlayerShotPacket',
-        'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice','ValidateEnemyHitBatchAckRange','TryReadWorldPayload',
-        'IsCompleteWorldEnvelopeRange','TryPrepareWorldEnvelope','TryValidatePacketRange'
+        'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice','TryPrepareWorldEnvelope'
     )
     if ($Legacy) {
-        $methods += 'CopyPacket','DevolverHitPacketValid','IsCompleteLowEnemyHit','ValidateEnemyHitBatchAckPacket',
+        $methods += 'ValidateEnemyHitBatchAckRange','TryReadWorldPayload','IsCompleteWorldEnvelopeRange','TryValidatePacketRange',
+            'CopyPacket','DevolverHitPacketValid','IsCompleteLowEnemyHit','ValidateEnemyHitBatchAckPacket',
             'IsCompleteRocketPacket','IsCompletePlayerMesh','IsCompleteProjectileRemoveRange',
             'ReadBatchHit','ValidHitHeader','ValidateEnemyHitBatchPacket'
     } else {
@@ -291,18 +291,16 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
     foreach ($name in $methods) { $members += (Get-TestMember @query -Name $name).Id }
     (New-TestProjection -Index $Index -MemberIds $members).Code
 
-    # IsWorldPayload is a disjunction of opcode tests. Retain its actual B03 and
-    # aggregate terms, and verify all 42 are present before using the envelopes.
-    $world = Get-TestMember @query -Name IsWorldPayload
-    $names = $labels + 'StateFrameCoalesceWire.Message'
-    $tests = @($world.Node.Body.DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax] -and
-        $_.OperatorToken.Text -eq '==' -and $_.Left.ToString() -ceq 'type' -and $_.Right.ToString() -cin $names
-    } | ForEach-Object { $_.ToString() })
-    if (($tests | Sort-Object -Unique).Count -ne 43) { throw 'Unexpected world payload whitelist' }
-    'private static bool IsWorldPayload(byte type) { return ' + ($tests -join ' || ') + '; }'
-
     if ($Legacy) {
+        $world = Get-TestMember @query -Name IsWorldPayload
+        $names = $labels + 'StateFrameCoalesceWire.Message'
+        $tests = @($world.Node.Body.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax] -and
+            $_.OperatorToken.Text -eq '==' -and $_.Left.ToString() -ceq 'type' -and $_.Right.ToString() -cin $names
+        } | ForEach-Object { $_.ToString() })
+        if (($tests | Sort-Object -Unique).Count -ne 43) { throw 'Unexpected world payload whitelist' }
+        'private static bool IsWorldPayload(byte type) { return ' + ($tests -join ' || ') + '; }'
+
         Select-CombatSwitch $routes.Members.Whole $routes.Whole
         $routes.Members.Slice.Source
         Select-CombatSwitch $routes.Members.Shape $routes.Shape
@@ -317,6 +315,8 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         # The plugin entry points now forward to the namespace-level dispatcher.
         # Nest its selected real members beside the domain projections, so their
         # names resolve without exposing test-only entry points to production.
+        (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.WorldEnvelopeStatus').Source
+        (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.WorldEnvelopeReceiver').Source
         'private static class PacketValidationDispatcher {'
         foreach ($name in 'IsCompletePacket','IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore') {
             (Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.PacketValidationDispatcher' -Kind Method -Name $name).Source
@@ -341,7 +341,8 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         }
 '@
     }
-    @'
+    $pure = if ($Legacy) { 'IsCompleteWorldEnvelopeRange' } else { 'WorldEnvelopeReceiver.IsComplete' }
+    @"
         internal static bool Shape(byte[] d, int o, int n, out bool valid)
         {
             return TryValidatePacketShape(d, o, n, d[o + 4], out valid);
@@ -352,7 +353,7 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
             WireEnvelope envelope;
             int count;
             var parts = new StateFrameCoalesceWire.CoalescedSubPacket[2];
-            bool pure = IsCompleteWorldEnvelopeRange(d, o, n);
+            bool pure = $pure(d, o, n);
             bool prepared = TryPrepareWorldEnvelope(d, o, n, parts, out envelope, out owned, out count);
             for (int i = 0; prepared && i < count; i++)
             {
@@ -364,7 +365,7 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         }
     }
 }
-'@
+"@
 }
 
 $prefix = @'

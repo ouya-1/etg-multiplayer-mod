@@ -189,9 +189,8 @@ foreach ($i in 0..3) {
         $guarded -ne @(0,0,1,1)[$i]) { throw "Unsafe reset site: $i" }
 }
 if (!$session.Contains('DispatchClientWorldPacket(data, from)') -or
-    !$world.Contains('DispatchClientWorldPacket(inner, source)') -or
-    !$world.Contains('type == WireProtocol.MsgEnemyHitBatch || type == WireProtocol.MsgEnemyHitBatchAck')) {
-    throw 'ACK dispatch or batch whitelist missing'
+    !$world.Contains('DispatchClientWorldPacket(inner, source)')) {
+    throw 'ACK dispatch missing'
 }
 $wire = @(
     One (Source EnemyHitBatchAckWire) '(?ms)^    internal static class EnemyHitBatchAckWire\r?\n    \{.*?^    \}'
