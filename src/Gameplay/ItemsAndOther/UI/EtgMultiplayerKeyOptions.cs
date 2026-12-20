@@ -112,6 +112,22 @@ namespace EtgMultiplayer
                 : DropInfoToggleKey;
         }
 
+        private void CommitRebindKey(int target, KeyCode pressed)
+        {
+            if (pressed == KeyCode.None || pressed == KeyCode.Escape) return;
+            if (target == 0) cfgToggleKey.Value = pressed;
+            else if (target == 1) cfgShareKey.Value = pressed;
+            else if (target == 2) cfgInviteKey.Value = pressed;
+            else if (target == 3) cfgPickupCycleKey.Value = pressed;
+            else if (target == 4) cfgDropInfoToggleKey.Value = pressed;
+            else return;
+            try { Config.Save(); }
+            catch (Exception error) { LogBoth("保存按键设置失败: " + error.Message); }
+            LogBoth("按键已更新: " + MultiplayerKeyLabel(target) + " = " + pressed);
+            RefreshKeyConflicts();
+            ShowKeyConflict(target);
+        }
+
         private void TickKeyConflictNotice()
         {
             if (keyConflictRescanClock.IsDue(Time.unscaledTime)) RefreshKeyConflicts();

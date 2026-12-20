@@ -117,6 +117,15 @@ namespace EtgMultiplayer
         private void DrawRescueHints() { PlayerNamePresentation.DrawRescueHints(new PlayerNamePort(this)); }
         private void DrawCenteredHint(string text, Color color) { PlayerNamePresentation.DrawCenteredHint(new PlayerNamePort(this), text, color); }
 
+        private void SetPlayerHighlights(bool self, bool team)
+        {
+            if (self == cfgHighlightSelf.Value && team == HighlightTeammates) return;
+            if (self != cfgHighlightSelf.Value) cfgHighlightSelf.Value = self;
+            if (team != HighlightTeammates) cfgHighlightTeammates.Value = team;
+            try { Config.Save(); }
+            catch (Exception error) { LogBoth("保存高亮开关失败: " + error.Message); }
+        }
+
         private bool HighlightTeammates
         {
             get { return cfgHighlightTeammates == null || cfgHighlightTeammates.Value; }

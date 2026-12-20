@@ -133,13 +133,13 @@ namespace EtgMultiplayer
                     }
                     if (go != null)
                     {
-                        float interval = 1f / Mathf.Max(host.cfgSendRateHz.Value, 1f);
+                        float interval = 1f / Mathf.Max(host.SendRateHz, 1f);
                         Vector3 target = Vector3.zero;
                         bool played = false;
                         p.presGunPlayed = false;
                         // 2026-10-27 播放缓冲：有发送端时间轴就按「现在 - 自适应延迟」插值（身体与动画同一时刻），
                         // 没有（旧端/裸姿态/刚换命名空间）才回到旧的最新样本外推。
-                        if (host.cfgRemotePlayout.Value && p.playoutClock.Started && p.playoutHistory.Count >= 2)
+                        if (host.RemotePlayout && p.playoutClock.Started && p.playoutHistory.Count >= 2)
                         {
                             float px, py;
                             PlayoutFrame shown;
@@ -172,7 +172,7 @@ namespace EtgMultiplayer
                             p.presFlip = p.flipX;
                             p.presSprX = p.sprLocalX;
                             target = EtgMultiplayerPlugin.NetworkUiHost.InterpEntityHistory(p.history, p.prevNetPos, p.netPos, p.lastPoseRenderTime, interval);
-                            if (host.cfgRemotePlayerArrivalExtrapolation.Value && p.poseGate.Watermark.HasPoseSeq && p.history.Count >= 2)
+                            if (host.RemotePlayerArrivalExtrapolation && p.poseGate.Watermark.HasPoseSeq && p.history.Count >= 2)
                             {
                                 float x, y, vx, vy;
                                 if (p.history.TrySampleFromAge(Time.unscaledTime - p.poseUpdatedAt, out x, out y, out vx, out vy))
@@ -1101,24 +1101,6 @@ namespace EtgMultiplayer
             return true;
         }
 
-        // Applies a key rebinding and persists it.  Split out of the OnGUI
-        // handler so tests can drive it without synthetic input.
-        internal void CommitRebindKey(EtgMultiplayerPlugin.NetworkUiHost host, int target, KeyCode pressed)
-        {
-            if (pressed == KeyCode.None || pressed == KeyCode.Escape) return;
-            if (target == 0) host.cfgToggleKey.Value = pressed;
-            else if (target == 1) host.cfgShareKey.Value = pressed;
-            else if (target == 2) host.cfgInviteKey.Value = pressed;
-            else if (target == 3) host.cfgPickupCycleKey.Value = pressed;
-            else if (target == 4) host.cfgDropInfoToggleKey.Value = pressed;
-            else return;
-            try { host.Config.Save(); }
-            catch (Exception e) { host.LogBoth("保存按键设置失败: " + e.Message); }
-            host.LogBoth("按键已更新: " + EtgMultiplayerPlugin.NetworkUiHost.MultiplayerKeyLabel(target) + " = " + pressed);
-            host.RefreshKeyConflicts();
-            host.ShowKeyConflict(target);
-        }
-
         internal bool panelDiagnosticsOpen;
 
         internal static bool PanelToggle(bool selected, string label)
@@ -1157,7 +1139,7 @@ namespace EtgMultiplayer
                 GUILayout.Label(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Steam Room: ", "Steam 房间: ") + host.SteamRoomSummary());
                 string roster = host.SteamRosterText();
                 if (!string.IsNullOrEmpty(roster)) GUILayout.Label(roster);
-                if (GUILayout.Button(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Invite Steam Friends (", "邀请 Steam 好友 (") + host.cfgInviteKey.Value + ")", GUILayout.Height(26)))
+                if (GUILayout.Button(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Invite Steam Friends (", "邀请 Steam 好友 (") + host.InviteKey + ")", GUILayout.Height(26)))
                 {
                     host.SteamInviteFromGame();
                 }
@@ -1247,15 +1229,9 @@ namespace EtgMultiplayer
             bool nextDropInfoOn = PanelToggle(dropInfoOn,
                 EtgMultiplayerPlugin.NetworkUiHost.MenuText("Left Info Panel (" + host.DropInfoToggleKey + ")", "左侧图鉴面板 (" + host.DropInfoToggleKey + ")"));
             if (nextDropInfoOn != dropInfoOn) host.SetDropInfoPanelEnabled(nextDropInfoOn);
-            bool self = PanelToggle(host.cfgHighlightSelf.Value, EtgMultiplayerPlugin.NetworkUiHost.MenuText("Local Player Highlight", "角色高亮（自己）"));
+            bool self = PanelToggle(host.HighlightSelf, EtgMultiplayerPlugin.NetworkUiHost.MenuText("Local Player Highlight", "角色高亮（自己）"));
             bool team = PanelToggle(host.HighlightTeammates, EtgMultiplayerPlugin.NetworkUiHost.MenuText("Teammate Highlight", "队友高亮"));
-            if (self != host.cfgHighlightSelf.Value || team != host.HighlightTeammates)
-            {
-                if (self != host.cfgHighlightSelf.Value) host.cfgHighlightSelf.Value = self;
-                if (team != host.HighlightTeammates) host.cfgHighlightTeammates.Value = team;
-                try { host.Config.Save(); }
-                catch (Exception e) { host.LogBoth("保存高亮开关失败: " + e.Message); }
-            }
+            host.SetPlayerHighlights(self, team);
             if (GUILayout.Button(panelDiagnosticsOpen
                 ? EtgMultiplayerPlugin.NetworkUiHost.MenuText("[-] Diagnostics", "[-] 收起诊断")
                 : EtgMultiplayerPlugin.NetworkUiHost.MenuText("[+] Diagnostics", "[+] 展开诊断"), GUILayout.Height(26)))
@@ -1309,8 +1285,8 @@ namespace EtgMultiplayer
                 GUILayout.EndHorizontal();
                 GUILayout.Space(4);
                 GUILayout.Label(EtgMultiplayerPlugin.NetworkUiHost.MenuText(
-                    "Host must allow UDP " + host.boundPort + " (clients need no port forwarding). Press " + host.cfgToggleKey.Value + " to toggle panel.",
-                    "主机需放行 UDP " + host.boundPort + "(玩家无需公网)。按 " + host.cfgToggleKey.Value + " 开关面板。"));
+                    "Host must allow UDP " + host.boundPort + " (clients need no port forwarding). Press " + host.PanelKey + " to toggle panel.",
+                    "主机需放行 UDP " + host.boundPort + "(玩家无需公网)。按 " + host.PanelKey + " 开关面板。"));
             }
             GUILayout.EndScrollView();
             GUILayout.EndVertical();

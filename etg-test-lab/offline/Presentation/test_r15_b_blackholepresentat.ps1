@@ -274,9 +274,8 @@ $cheese = @(
         public bool Sample(float time,out float x,out float y,out PlayoutFrame f,out bool e){throw new Exception();}
         public bool TrySampleFromAge(float age,out float x,out float y,out float vx,out float vy){throw new Exception();}
     }
-    class Option<T> { public T Value; }
-    Option<float> cfgSendRateHz=new Option<float>{Value=60};
-    Option<bool> cfgRemotePlayout=new Option<bool>(),cfgRemotePlayerArrivalExtrapolation=new Option<bool>();
+    float SendRateHz=60;
+    bool RemotePlayout,RemotePlayerArrivalExtrapolation;
     int playoutLegacyFrames,playoutExtrapolatedFrames,playoutInterpolatedFrames;
     bool lastLocalValid=true,gameOverRequested,settlementPending,settlementFinalized,pastSceneActive,pastSceneIsPilot;
     float sinceLastRx,lastDownlinkGap,lastDownlinkGapEndedAt=-100f;

@@ -280,8 +280,12 @@ public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
     One $present '^        internal readonly PlayerOutlineColdFrameMarkerCore playerOutlineColdFrameMarker = [^;]+;'
     'void BindHighlights(){'
     One $mod 'cfgHighlightSelf = Config.Bind\(.*?cfgHighlightTeammates = Config.Bind\(.*?;'
-    '} void Panel(){'
-    (One (Methods $ui DrawPanel) 'bool self = PanelToggle.*?^            \}') -creplace '\bhost\.', '' -creplace 'EtgMultiplayerPlugin\.NetworkUiHost\.MenuText', 'MenuText'
+    '}'
+    Methods $nameHost SetPlayerHighlights
+    'internal struct NetworkUiHost {'
+    Slice (Unit 'EtgMultiplayerCorpsePresentation.cs') NetworkUiHost 'owner NetworkUiHost HighlightSelf HighlightTeammates SetPlayerHighlights'
+    '} void Panel(){ var host=new NetworkUiHost(this);'
+    (One (Methods $ui DrawPanel) 'bool self = PanelToggle.*?host\.SetPlayerHighlights\(.*?;') -creplace 'EtgMultiplayerPlugin\.NetworkUiHost\.MenuText', 'MenuText'
     '}'
 @'
     static readonly Dictionary<tk2dSpriteAnimationClip,LoopFrames> loopCache=new Dictionary<tk2dSpriteAnimationClip,LoopFrames>();
@@ -488,7 +492,11 @@ public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
         return GC.GetAllocatedBytesForCurrentThread()-start;
     }
 
-    class Setting { public bool Value; }
+    class Setting {
+        bool value;
+        public int writes;
+        public bool Value { get { return value; } set { writes++; this.value=value; } }
+    }
     class Preferences {
         public int saves;
         readonly Dictionary<string,Setting> entries=new Dictionary<string,Setting>();
@@ -545,7 +553,10 @@ public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
         RemotePresentation view=new RemotePresentation();
         foreach(int bits in new int[]{0,1,2,3,1,3}){
             selfInput=(bits&1)!=0;teamInput=(bits&2)!=0;
+            int selfWrites=cfgHighlightSelf.writes+(selfInput!=cfgHighlightSelf.Value?1:0);
+            int teamWrites=cfgHighlightTeammates.writes+(teamInput!=cfgHighlightTeammates.Value?1:0);
             int before=Config.saves;Panel();Panel();BindHighlights();
+            Check(cfgHighlightSelf.writes==selfWrites && cfgHighlightTeammates.writes==teamWrites,"only changed switches written");
             Check(Config.saves==before+1 && cfgHighlightSelf.Value==selfInput &&
                 HighlightTeammates==teamInput,"save only changes");
             TickLocalOutline(); ApplyPresentation(1,body.gameObject,peer,view,true,false,false,false);

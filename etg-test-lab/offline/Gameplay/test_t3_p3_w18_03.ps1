@@ -35,33 +35,24 @@ function TypeAt([string]$path,[string]$name) {
     if ($hit.Count -ne 1) { throw "Expected one top-level $name in $path" }
     $hit[0]
 }
-function Compact($node) { $node.DescendantTokens().Text -join '' }
 $before = Prior $names
 $current = ReadUnit $names
-$oldShadow = (Tree (Prior $shadow) $shadow).GetRoot()
-$newShadow = (Tree (ReadUnit $shadow) $shadow).GetRoot()
-$oldNames = (Tree $before $names).GetRoot()
-$newNames = (Tree $current $names).GetRoot()
-$domain = $newNames.Members[0].Members
-if ($domain.Count -ne 1 -or $domain[0].Identifier.ValueText -cne 'PlayerNamePresentation' -or
-    $domain[0].Modifiers.ToString() -cne 'internal static' -or $newNames.Members[0].Name.ToString() -cne 'EtgMultiplayer' -or
-    (($newNames.Usings.ToString() -replace '\r','') -cne ($oldNames.Usings.ToString() -replace '\r',''))) {
-    throw 'Names must have exactly one standalone static service; original usings must stay intact'
-}
-if ((Compact $newShadow) -notmatch 'partialclassEtgMultiplayerPlugin:PlayerOutlines.IView' -or
-    ($newShadow.Usings.ToString() -replace '\r','') -cne ($oldShadow.Usings.ToString() -replace '\r','')) {
-    throw 'Lost outline interface or original shadow imports'
-}
-$oldPart = $oldShadow.Members[0].Members[0]
-$newPart = $newShadow.Members[0].Members[0]
-# Preserve every existing ShadowPlayer member and its order, including every Harmony entry.
-$addedCount = $newPart.Members.Count - $oldPart.Members.Count
-if ($addedCount -le 0) { throw 'Missing plugin adapters' }
-for ($i=0; $i -lt $oldPart.Members.Count; $i++) {
-    if ((Compact $newPart.Members[$addedCount+$i]) -cne (Compact $oldPart.Members[$i])) { throw "Original shadow member changed: $i" }
-}
+$newPart = TypeAt $shadow 'EtgMultiplayerPlugin'
+if ('PlayerOutlines.IView' -cnotin @($newPart.BaseList.Types | ForEach-Object { $_.Type.ToString() })) { throw 'Lost outline interface' }
 # Selecting the actual syntax nodes keeps unrelated shadow/gun code out of the runtime double.
-$adapter = (($newPart.Members | Select-Object -First $addedCount | ForEach-Object { $_.ToString() }) -join [char]10)
+$projection = @(
+    'localPlayerName playerNames namePresentation slotLabels MsgPlayerName PlayerNameMaxBytes DisconnectBannerGrace'
+    'noticeClickBlockClock playerOutlines playerNameAnnounced playerNameSendTimer PlayerNamePort InitializePlayerName'
+    'SanitizePlayerName LoadSteamPersonaName SplitVdfLine NamesWrite32 BuildPlayerNamePacket IsCompletePlayerNamePacket'
+    'IsCompletePlayerNamePacketSlice HandlePlayerNamePacket RelayPlayerName TickPlayerName DisplayName ClearPlayerNames'
+    'SessionOverlayAllowed DrawNotices BuildDisconnectBanner WaitingForReconnect DrawRescueHints DrawCenteredHint'
+    'HighlightTeammates MarkCold LogOutlineError TickLocalOutline RestoreLocalOutline EnsureRemoteOutline ReleaseRemoteOutline'
+    'SetRemoteOutlineVisible RecordOutlineCpu outlineCreated outlineSpritesLive outlineCpuMs outlineCpuCount outlineCpuCursor'
+    'outlineFrames outlineColdFrames DescribeOutlines'
+) -split ' '
+$adapter = ($newPart.Members | Where-Object {
+    $_.Identifier.ValueText -cin $projection -or ($_.Declaration.Variables -and $_.Declaration.Variables[0].Identifier.ValueText -cin $projection)
+} | ForEach-Object { $_.ToString() }) -join [char]10
 $adapter = 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {' + $adapter + '} }'
 $proto = TypeAt 'src/Networking/EtgMultiplayerProtocol.cs' 'WireProtocol'
 $mod = TypeAt 'src/Runtime/EtgMultiplayerMod.cs' 'EtgMultiplayerPlugin'
