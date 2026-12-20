@@ -64,6 +64,9 @@ public static class SteamBoardAudit2667
     {
         var files=Directory.GetFiles(src,"*.cs",SearchOption.AllDirectories); ClassDeclarationSyntax core=null,panel=null,menu=null,session=null,join=null,navigation=null;
         FieldDeclarationSyntax holder=null; int copies=0, arrayWrites=0, scalarWrites=0;
+        MethodDeclarationSyntax preview=null;
+        EnumDeclarationSyntax origin=null;
+        NamespaceDeclarationSyntax metrics=null;
         foreach(var f in files)
         {
             var root=CSharpSyntaxTree.ParseText(File.ReadAllText(f),options,f).GetRoot();
@@ -72,6 +75,9 @@ public static class SteamBoardAudit2667
             if(c!=null) { Check(core==null,"duplicate core"); core=c; }
             if(Path.GetFileName(f)=="EtgMultiplayerLobbyPanel.cs") panel=cs.Single(x=>x.Identifier.ValueText=="LobbyBoardPresentation");
             if(Path.GetFileName(f)=="EtgMultiplayerMenu.cs") menu=cs.Single(x=>x.Identifier.ValueText=="EtgMultiplayerPlugin");
+            if(Path.GetFileName(f)=="EtgMultiplayerSteamBridge.cs") preview=root.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(node=>node.Identifier.ValueText=="SteamLobbyBoardEntries");
+            if(Path.GetFileName(f)=="EtgMultiplayerHybridTransport.cs") origin=root.DescendantNodes().OfType<EnumDeclarationSyntax>().Single(node=>node.Identifier.ValueText=="PeerTransportOrigin");
+            if(Path.GetFileName(f)=="EtgMultiplayerLobbyMetrics.cs") metrics=root.DescendantNodes().OfType<NamespaceDeclarationSyntax>().Single();
             var steam=cs.SingleOrDefault(x=>x.Identifier.ValueText=="SteamLobbySession"); if(steam!=null) session=steam;
             var j=cs.SingleOrDefault(x=>x.Identifier.ValueText=="NetworkMenuJoinViewCore"); if(j!=null) join=j;
             var nav=cs.SingleOrDefault(x=>x.Identifier.ValueText=="FoyerLobbyNavigationCore"); if(nav!=null) navigation=nav;
@@ -128,8 +134,11 @@ public static class SteamBoardAudit2667
         summary="src="+files.Length+" fields=6->1 owner (net -5); core=6 private; writes=12 fields+4 slots all inside; external reads/writes/ref/out/arrayEscapes=0; negatives=6; capacity="+cap.Declaration.Variables.Single().Initializer.Value;
         // Keep the production cache outside the projection; place the join view where it lives in this checkout.
         bool peerJoin=join.Parent is NamespaceDeclarationSyntax;
-        return "namespace EtgMultiplayer {\nclass SteamLobbySession {"+cap+"}\n"+core+"\n"+navigation+"\n"+(peerJoin?join.ToString():"")+
-            "\npublic class SteamBoardProjection2667 {\n"+holder+"\n"+(peerJoin?"":join.ToString())+"\n"+BoardFixture(build.ToString().Replace("internal void EnsureSteamBoardControls(LobbyBoardPort boardPort)","private void EnsureSteamBoardControls()"))+"\n"+clear;
+        var entry=panel.SyntaxTree.GetRoot().DescendantNodes().OfType<StructDeclarationSyntax>().Single(node=>node.Identifier.ValueText=="LobbyBoardEntry");
+        var member=session.SyntaxTree.GetRoot().DescendantNodes().OfType<StructDeclarationSyntax>().Single(node=>node.Identifier.ValueText=="SteamRosterMember");
+        return metrics+"\nnamespace EtgMultiplayer {\nclass SteamLobbySession {"+cap+"}\n"+origin+"\n"+entry+"\n"+member+"\n"+core+"\n"+navigation+"\n"+(peerJoin?join.ToString():"")+
+            "\npublic class SteamBoardProjection2667 {\n"+holder+"\n"+(peerJoin?"":join.ToString())+"\n"+BoardFixture(build.ToString().Replace("internal void EnsureSteamBoardControls(LobbyBoardPort boardPort)","private void EnsureSteamBoardControls()"))+"\n"+clear+
+            "\n"+preview+"\n"+M(panel,"TickSteamBoardPage")+"\n"+M(panel,"LayoutSteamBoard")+"\n"+M(panel,"BoardSubtitle")+"\n"+M(panel,"UpdateSteamBoardSlots");
     }
 }
 '@
@@ -139,23 +148,39 @@ $stubs = @'
 using System;
 using System.Reflection;
 using System.Collections.Generic;
-class Widget { public string name; public bool IsVisible, WordWrap, IsInteractive, CanFocus; public Vector2 Size; }
+using LobbyBoardPort = EtgMultiplayer.SteamBoardProjection2667;
+struct Color { public static Color white; public static implicit operator Color(int value){return new Color();} }
+class Widget { public string name, Text; public bool IsVisible, IsEnabled, WordWrap, IsInteractive, CanFocus; public Vector2 Size; public Vector3 RelativePosition; public Color Color; }
 class dfLabel : Widget { public TextAlignment TextAlignment; public dfVerticalAlignment VerticalAlignment; }
-class dfTextureSprite : Widget {}
+class dfTextureSprite : Widget {public object Texture;}
 class dfButton : Widget {}
 class MainMenuFoyerController {}
 class dfPanel { public object gameObject {get {return this;}} public T AddControl<T>() where T:new(){return new T();} }
-struct Vector2 { public Vector2(float x,float y){} }
-enum TextAlignment {Center} enum dfVerticalAlignment {Middle}
+struct Vector2 { public float y; public Vector2(float width,float height){y=height;} }
+struct Vector3 { public Vector3(float left,float top,float depth){} }
+struct Rect { public Rect(float left,float top,float width,float height){} }
+enum TextAlignment {Center,Left} enum dfVerticalAlignment {Middle}
+enum LobbyButtonKind {Danger,Secondary} enum LobbyCheckState {Pending,Checked,Unchecked}
+enum KeyCode {None,F7,F8}
+static class Input { public static KeyCode pressed; public static bool GetKeyDown(KeyCode key){return key==pressed;} }
+static class Screen { public const int height=720; }
+static class Mathf {
+    public static int Max(int left,int right){return Math.Max(left,right);}
+    public static int Min(int left,int right){return Math.Min(left,right);}
+    public static float Max(float left,float right){return Math.Max(left,right);}
+    public static float Min(float left,float right){return Math.Min(left,right);}
+}
+static class SteamRoster { public static string CleanName(string text){return text;} public static string FitDisplayWidth(string text,int limit){return text;} }
+static class FoyerLobbyRules { public static bool FriendlyGoopDamageAllowed(int rules){return false;} }
 class Texture2D { public static readonly object whiteTexture=new object(); }
-class UiTheme { public const int Border=1,SurfaceRaised=2,Sky=3; }
-class LobbyFrame { public dfTextureSprite Fill=new dfTextureSprite(); }
+class UiTheme { public const int Border=1,SurfaceRaised=2,Sky=3,Brass=4,Surface=5,Line=6,Backdrop=7; public static int WithAlpha(int color,float alpha){return color;} }
+class LobbyFrame { public bool HasValue=true; public dfTextureSprite Fill=new dfTextureSprite(); }
 class ClipboardBridge { public static bool SetText(string s){return true;} }
 class Time { public const float unscaledTime=1; }
 namespace UnityEngine { class Object { public static void Destroy(object o){} } }
 '@
 $fixture = @'
-    class State { public LobbyFrame[] steamBoardCards; public dfTextureSprite[] steamBoardSlotStrip,steamBoardChipBg; public dfLabel[] steamBoardChipText; public float lanCopyFeedbackUntil; }
+    class State { public LobbyFrame[] steamBoardCards; public dfTextureSprite[] steamBoardSlotStrip,steamBoardChipBg; public dfLabel[] steamBoardChipText; public float lanCopyFeedbackUntil; public bool steamBoardUsingFallback; }
     class Chrome { public void ClearForRebuild(){} }
     class Tail {public object networkInputMaterial;}
     class Steam {public string CurrentLobbyId="0";}
@@ -179,7 +204,34 @@ $fixture = @'
         Check((bool)Field("steamBoardControlsBuilt")==built && steamBoardCache.Notice==null && !steamBoardCache.HasSlots,"empty/guard");
         foreach(var f in buffers)Check(Slots(f)==null,"buffer default "+f);
     }
-    bool TeamRoomOpen(){return true;} void ScanFoyerLanAddresses(){} void CloseNativeNetworkMenu(bool x){}
+    bool TeamRoomOpen(){return true;} void CloseNativeNetworkMenu(bool x){}
+    const int MaxPeers=3,LobbyMuted=1,LobbyGreen=2,LobbyInk=3,LobbyCoral=4;
+    class Flag { public bool Value,Ready,Editable; }
+    class Roster { public List<SteamRosterMember> steamRosterMembers=new List<SteamRosterMember>(); }
+    Flag cfgDebugFakeJoin=new Flag(),Difficulty=new Flag(); Roster steamBridgeState=new Roster();
+    int lobbyRules,steamBoardFakeCount,reads; float teamLeaveConfirmUntil;
+    bool UsesUdpTransport,hosting,teamEntryCommitted,allowMidRunJoin,foyerLanScanned;
+    dfButton networkSteamStartButton=new dfButton(),networkSteamHostButton=new dfButton(),networkSteamJoinButton=new dfButton(),
+        networkSteamPublicButton=new dfButton(),networkSteamFriendsButton=new dfButton(),networkFriendlyGoopButton=new dfButton(),networkMidRunJoinButton=new dfButton();
+    dfButton networkSteamCopyButton {get{return networkMenuJoinView.CopyButton;}}
+    dfLabel networkSteamStatus=new dfLabel(),networkSteamMembers=new dfLabel(),menuVisibilityTitle=new dfLabel(),menuGateCaption=new dfLabel();
+    LobbyFrame menuDetailFrame=new LobbyFrame(); dfTextureSprite menuDivider=new dfTextureSprite();
+    void ScanFoyerLanAddresses(){if(foyerLanScanned)return; foyerLanScanned=true;foyerLanAddresses.AddRange(new[]{"lan-a","lan-b"});}
+    void EnsureSteamBoardControls(LobbyBoardPort port){port.EnsureSteamBoardControls();}
+    void TickRuleCard(LobbyBoardPort port){} void LayoutRuleCard(LobbyBoardPort port,float width,float height,float scale){}
+    string TeamRoomNoticeText(){return "";} bool LobbyAdmissionsClear(){return true;}
+    bool SteamIsHostSide(){return hosting;} bool SteamVisibilityChangeAvailable(){return true;}
+    void SetVisibilitySegments(bool enabled){} void SetLobbyCheck(dfButton button,LobbyCheckState state,string text,bool enabled){}
+    void LobbyActionStyle(dfButton button,LobbyButtonKind kind,string icon){} Texture2D LobbySprite(string icon,bool browser){return null;}
+    static void LobbyPlace(Widget widget,float left,float top,float width,float height,float scale){}
+    static void LobbyPlaceRaw(Widget widget,float left,float top,float width,float height){}
+    static void LobbyPlaceFrame(LobbyFrame frame,float left,float top,float width,float height,float scale){}
+    static void LobbyHeading(dfLabel label,int pixels){} static void LobbyLabelStyle(dfLabel label,int pixels){}
+    static int SlotColor(int slot){return slot;} static float LobbyLine(float scale){return scale;}
+    static void LobbyFrameColors(LobbyFrame frame,int edge,int fill){}
+    static string MenuText(string english,string chinese){return english;} static string FitLobbyLabel(dfLabel label,string text){return text;}
+    LobbyBoardEntry[] rows;
+    LobbyBoardEntry[] TeamRoomEntries(){reads++;return SteamHasLobby ? SteamLobbyBoardEntries() : rows;}
     void ClearBrowserPresentation(){ Empty(false); }
     dfLabel CreateNetworkMenuLabel(string n) {
         if(n=="EtgmTeamNotice"){
@@ -191,7 +243,7 @@ $fixture = @'
     void BeforeSlots() {Check(steamBoardCache.Notice!=null && !steamBoardCache.Notice.IsVisible && !steamBoardCache.HasSlots,"notice before buttons and slot allocation");}
     dfButton CreateNetworkMenuButton(string n,Action onClick){BeforeSlots();return new dfButton();}
     void EnsureMidRunJoinButton(){BeforeSlots();} void EnsureRuleCard(){BeforeSlots();}
-    void LobbyShowFrame(LobbyFrame f,bool v) {f.Fill.IsVisible=v;}
+    static void LobbyShowFrame(LobbyFrame f,bool v) {f.Fill.IsVisible=v;}
     dfTextureSprite LobbyImage(dfPanel p,string n,object tex,int color){return new dfTextureSprite{name=n};}
     LobbyFrame LobbyMakeFrame(dfPanel p,string n,int border,int fill,bool active){
         int i=frames++ % SteamLobbySession.Capacity;
@@ -212,6 +264,40 @@ $fixture = @'
         Check(!steamBoardCache.Notice.IsVisible,"notice hidden");
         foreach(var f in buffers)foreach(Widget w in Slots(f))Check(!w.IsVisible,"controls hidden");
     }
+    void Refresh(KeyCode key,string status,string secondRole,bool tick){
+        reads=0; Input.pressed=key;
+        if(tick)TickSteamBoardPage(this);
+        LayoutSteamBoard(this,new LobbyLayout(1280,720),1280,new Vector2(1280,720),1);
+        Check(reads==1 && networkSteamStatus.Text==status && steamBoardCache.RoleAt(1).Text==secondRole,
+            key+" reads="+reads+" status="+networkSteamStatus.Text+" role="+steamBoardCache.RoleAt(1).Text);
+    }
+    void RosterCases(){
+        hosting=SteamHasLobby=UsesUdpTransport=cfgDebugFakeJoin.Value=true;
+        steamLobby.CurrentLobbyId="42";boundPort=1234;
+        steamBridgeState.steamRosterMembers.Add(new SteamRosterMember{Name="Host",IsOwner=true,IsSelf=true});
+        const string hybrid="Steam+LAN · Room 42 · lan-a:1234  ";
+        Refresh(KeyCode.F7,hybrid+"2/4 · Mid-Run:OFF","PLAYER",true);
+        Check(steamBoardCache.NameAt(1).Text=="GUEST 1" && networkLanSwitchButton.IsVisible,"preview and NIC available immediately");
+        Refresh(KeyCode.F8,hybrid+"1/4 · Mid-Run:OFF","OPEN SEAT",true);
+        UsesUdpTransport=false;allowMidRunJoin=true;
+        Refresh(KeyCode.F7,"ROOM 42  2/4 · Mid-Run:ON","PLAYER",true);
+        cfgDebugFakeJoin.Value=false;
+        Refresh(KeyCode.None,"ROOM 42  1/4 · Mid-Run:ON","OPEN SEAT",true);
+        SteamHasLobby=false;foyerLanAddresses.Clear();foyerLanScanned=false;
+        Refresh(KeyCode.None,"LAN lan-a:1234  0/4 · Mid-Run:ON","OPEN SEAT",true);
+        Check(networkSteamHostButton.IsEnabled && !networkLanSwitchButton.IsVisible,"LAN switch availability on first refresh");
+        hosting=false;IsClient=true;ipField="server";
+        rows=new[]{new LobbyBoardEntry{Present=true,Host=true,Origin=PeerTransportOrigin.Steam},
+            new LobbyBoardEntry{Present=true,Name="Guest",Reconnecting=true,Origin=PeerTransportOrigin.Lan}};
+        Refresh(KeyCode.None,"HOST server  2/4","PLAYER · LAN · RECONNECTING",true);
+        Check(lobbyPanelState.steamBoardChipText[1].IsVisible && steamBoardCache.NameAt(1).Text=="Guest","held card");
+        rows=new[]{rows[0],default(LobbyBoardEntry),new LobbyBoardEntry{Present=true,Self=true,Name="Local",Origin=PeerTransportOrigin.Steam}};
+        Refresh(KeyCode.None,"HOST server  2/4","OPEN SEAT",false);
+        Check(!lobbyPanelState.steamBoardChipText[1].IsVisible && steamBoardCache.RoleAt(2).Text=="PLAYER · YOU · Steam","standalone layout replaces held card");
+        rows=null;
+        Refresh(KeyCode.None,"HOST server  0/4","OPEN SEAT",false);
+        Check(steamBoardCache.RoleAt(2).Text=="OPEN SEAT","standalone layout clears old roster");
+    }
     public static int Run(){
         var a=new SteamBoardProjection2667(); var b=new SteamBoardProjection2667(); a.Empty(false);b.Empty(false);
         a.EnsureSteamBoardControls();a.Empty(false);a.Check(a.builds==0,"null panel");
@@ -222,7 +308,7 @@ $fixture = @'
         a.EnsureSteamBoardControls();a.VerifySlots();var oldNotice=a.steamBoardCache.Notice;var old=new Array[4];
         for(int i=0;i<4;i++)old[i]=a.Slots(buffers[i]);
         a.EnsureSteamBoardControls();a.Check(a.builds==2 && a.frames==SteamLobbySession.Capacity && a.steamBoardCache.Notice==oldNotice,"one build");
-        b.networkMenu=new dfPanel();b.EnsureSteamBoardControls();b.VerifySlots();
+        b.networkMenu=new dfPanel();b.EnsureSteamBoardControls();b.VerifySlots();b.RosterCases();
         for(int i=0;i<4;i++)a.Check(a.Slots(buffers[i])!=b.Slots(buffers[i]),"no shared array");
         a.ClearNativeNetworkMenu();a.Empty(false);b.VerifySlots();
         a.networkMenu=new dfPanel();a.EnsureSteamBoardControls();a.VerifySlots();a.Check(a.steamBoardCache.Notice!=oldNotice,"fresh notice");
@@ -234,4 +320,4 @@ $fixture = @'
 '@
 Add-Type -TypeDefinition ($stubs + [Environment]::NewLine + $members + [Environment]::NewLine + $fixture) -CompilerOptions '/langversion:5','/nowarn:0414,0649,0169,1701,1702'
 $checks = [EtgMultiplayer.SteamBoardProjection2667]::Run()
-Write-Output ("PASS T3-P2-W4-02 #2667: {0}; strict C#5 production cache/build/teardown checks={1}" -f $summary,$checks)
+Write-Output ("PASS T3-P2-W4-02 #2667: {0}; strict C#5 production cache/build/roster/teardown checks={1}" -f $summary,$checks)
