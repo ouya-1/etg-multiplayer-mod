@@ -596,21 +596,15 @@ namespace EtgMultiplayer
                     object redropState = port.CopyState(port.EntryState(entry));
                     Guid redropOwner = port.EntryOwner(entry);
                     Vector2 targetPos = RatCollapseDropPosition(dropPos, relocated + punchoutFlushed);
+                    int replacementId = port.TakePickupNetId();
                     try
                     {
-                        port.CommitHostPickup(entry, 255);
-                        object spawned = port.CreateOwnedSharedPickup(port.TakePickupNetId(), redropState, targetPos, redropOwner);
-                        if (spawned != null)
-                        {
-                            port.PublishPickupDefinition(spawned);
-                            relocated++;
-                        }
-                        else
-                        {
-                            skipped++;
-                        }
+                        object spawned = port.CreateOwnedSharedPickup(replacementId, redropState, targetPos, redropOwner, entry);
+                        if (spawned != null) port.PublishPickupDefinition(spawned);
                     }
-                    catch (Exception) { skipped++; }
+                    catch (Exception ex) { port.LogBoth("RAT-COLLAPSE-REDROP net=" + port.EntryNetId(entry) + " error=" + ex.Message); }
+                    if (port.IsPickupTracked(replacementId)) relocated++;
+                    else skipped++;
                 }
             }
             finally

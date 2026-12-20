@@ -1183,11 +1183,11 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private bool HasHostPickupCapacity(int needed = 1)
+        private bool HasHostPickupCapacity(int needed = 1, bool replacing = false)
         {
             if (IsClient) return true;
             if (needed < 1) needed = 1;
-            if (netPickupsById.Count >= PickupSpawnCapacity) return false;
+            if (!replacing && netPickupsById.Count >= PickupSpawnCapacity) return false;
             if (netPickupsById.Count + pickupOutcomes.Count + needed <= PickupOutstandingCapacity) return true;
             if (pickupOutcomeCapacityGate.IsBlocked) return false;
             while (netPickupsById.Count + pickupOutcomes.Count + needed > PickupOutstandingCapacity)
@@ -1411,9 +1411,9 @@ namespace EtgMultiplayer
             if (!keepGroundObject) DestroyGroundPickup(entry.pickup, "unregister-private");
         }
 
-        private NetPickup CreateOwnedSharedPickup(int id, PickupState state, Vector2 position, Guid owner)
+        private NetPickup CreateOwnedSharedPickup(int id, PickupState state, Vector2 position, Guid owner, NetPickup replacing = null)
         {
-            if (!HasHostPickupCapacity()) return null;
+            if (!HasHostPickupCapacity(replacing: replacing != null)) return null;
             PickupObject source = PickupObjectDatabase.GetById(state.pickupId);
             // V-3b 诊断：Master Round 的个人复制体在客户端这一层被静默丢弃时，必须留下原因。
             bool masteryShare = GameManager.HasInstance && GameManager.Instance.Dungeon != null
@@ -1469,6 +1469,16 @@ namespace EtgMultiplayer
                 entry.pendingGroundAlignment = false;
                 if (entry.hiddenDropRenderers != null) DetachPickupInteraction(entry.pickup);
             };
+            if (replacing != null)
+            {
+                try { CommitHostPickup(replacing, 255); }
+                catch (Exception ex) { LogBoth("PICKUP-REPLACE retire=" + replacing.netId + " error=" + ex.Message); }
+                if (netPickupsById.ContainsKey(replacing.netId))
+                {
+                    DestroyGroundPickup(pickup, "world-superseded", debris);
+                    return null;
+                }
+            }
             TrackPickup(entry);
             if (IsClient && GameManager.HasInstance && GameManager.Instance.Dungeon != null
                 && GameManager.Instance.Dungeon.data != null)
