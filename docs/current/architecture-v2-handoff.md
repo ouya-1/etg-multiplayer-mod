@@ -1,6 +1,22 @@
 # Architecture V2：维护场景与交接（2026-12-20）
 
-## 当前批次：#3238 L3，个人金币返还（接 PR #3246，`main@a9075b114`）
+## 当前批次：#3239 M1，World 发送契约（接 PR #3248，`main@cc9130f48`）
+
+**#3249 路径选择**。只补测试和维护依据，不动产品，不把 `SendResult`、广播布尔值或业务 ACK 相互替换。以下为本轮 BuildOnly DLL 对插件方法的 `call/callvirt` 位置数，不是文件数、运行频率或送达率。
+
+| 入口 | 使用条件与结果 | 生产消费方和例外 |
+| --- | --- | --- |
+| `BroadcastWorldPacket`（188） | `true` 仅指路径接手。主机枪魂已开启世界且阶段 <3 时先复制缓存，重置和回执除外。其余未开会话、零 epoch 或空 wire ID 计拒绝并返回 `false`。合包可在零目标时返回 `true`。 | `DrainEnemyRemovalResends` 先更新重试时间，接手才扣剩余次数；不能推断 SDK 已收。 |
+| `SendWorldPacket`（179，另有售卖委托取址） | 普通单播无结果。先过会话门，合包接手则等刷新，不接手则同步封套直发。 | `SendGhostShotIntent` 是不可合包的 E2；`RequestTemplateCatalog` 由业务侧按 0.25 秒节流。 |
+| `TrySendWorldPacketToPeer`（31） | 不合包，也不处理 Blank ACK。无会话计拒绝并返回 `NotConnected`；否则返回传输结果。 | Goop 基线和目录有片时按 `Sent/BufferConsumed` 推进，非所有调用者都消费结果。Goop 尝试后结算工作量，探测另记；`WouldBlock` 保留当前片，本帧不忙重试。 |
+| 专用来源与租期 | 普通单播内的 Blank ACK 仅在目标存在且席位相符时用请求方完整 binding 和当前层，不符不回落。`SendWrappedPoseForOrigin`（6）和 `RelayWrappedPoseForOrigin`（16）同步租借、`finally` 归还。 | `SendLocalPose`（1）跨目标共租；RageFace 重试用 `WrapPoseForOrigin`（1）自有封套，已封装则直接重发。Pose 缺 wire ID、Run 会话未就绪可走内包，不是 World 的降级路径。 |
+
+- **证据**：对照 `callgraph-c3bcecbdb/task_b/il-edges.tsv` 与本轮 Cecil 只读结果，表内入口位置总数分别未变；编译器生成的协程编号变化不算调用增减。售卖 `ldftn` 不当一次实际发送，同名端口、动态目标与反射不计。此非 M5 全部依赖复算，不能据此宣称 World 入向减少。
+- **行为**：准入 R15A 将普通单播替身换为实际发送分支，复用生产封套和合包器。E3 同一缓冲区依次广播 16、单播 17，源再写 18，刷新仍各一份；结果单播立即返回阻塞或接受。另核无目标、三种会话拒绝、枪魂缓存副本与阶段、重置/回执排除、ACK 错席与缺席。E3 用于对比分路，不声称线上 E3 走全部入口。独立静审语义 GO，测试首审要求保留意外直发失败和区分两份序号，修正后复核 GO；20 个内存变体均触发行为失败。未就绪时直发不等于队列满；传输、Unity 为替身，未测 SDK、送达或实机时序。
+- **门禁**：BuildOnly 未部署，wire255/compat410 未改；Harmony 按角色、原方法、补丁与基线逐对核 2608 对一致，含 `HandleWorldPacket` 上的 LifeOrb/Punchout 两个前缀，0 错误、30 既有 AUDITED。2096 669/669；Core 11/11。4 路径 Affected 710 PASS / 0 FAIL / 52 BLOCKED（未准入，退出 1），762 项逐 ID 与 #3248 一致，未缺项、超时或提前终止。R15A 1020 项，另核回退漏发及重复入队均被检出。证据 `C:\workbase\etg-v2-m1-results` 和本轮 `etg-test-lab/runs/offline/v2-m1-*.json`。未启动游戏、部署或用 WINDOW。
+- **下一步 M2 #3250**：`PublishDescriptorCatalog` → `ServiceCatalogBroadcast` 按全局游标逐片预留预算，未消费广播布尔值；`HandleTemplateCatalogRequest` 按 handle 续传、按席位计公平性，首片直接尝试，后续预留，空片跳过不计实发。离线投影发现重发、清层只清游标，旧等待可使新请求延期。两者已共享构片，不能仅因计时代码相似就合并，也不预判现场缺陷。M3 保留不同层的来源、会话、楼层和业务资格；M4 未发生真实新增，M5 另核。总表 #3232 仍开放。
+
+## #3238 L3，个人金币返还（接 PR #3246，`main@a9075b114`）
 
 - **#3247 入口与反例**：`CurrencyPickupPrefix` 和 `HandleCoinClaim` 进入返还，`TickCurrency` 驱动补发。主机接纳客机声明时记录 `announcedBy` 与原席位；主动退席允许复用席位。旧版领取投影中，先换人、原主换席、补发时旧席换人均会错找收款人；答复、撤币广播、首发返还三个抛错点都会留下已退币但未挂账的状态。换分支清账对照正常。以上为注入条件，不是现场复现。
 - **改动**：`CurrencyClaimCoordinator` 负责个人币首发、补发和 ACK，复用现有待确认表。已知原身份就只找该玩家的有效连接；无身份来源才按席位首次解析，仍未知不入账。同分支断连保留，重绑定按本人当前席位重建 35 B 包，席位未变复用；保持 0.35 s 间隔，超过 120 次用 3 s，换分支退役。主机本地、延后或远端挂账先于领取答复、撤币广播和信用发送；修正 #3219 时保留的先发送后登记顺序，不重写扫层报告。登记不是送达，原生飞行、团队账本与协议未改。

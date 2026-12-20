@@ -43,7 +43,7 @@ $session = Source Session
 . (Join-Path $repo 'tools/test_input_index.ps1')
 $coalesceIndex = New-TestInputIndex -SourceFiles @(
     Resolve-N3Source "$repo/src" 'WorldEnvelopeReceiver.cs'
-    foreach ($name in 'ModSendCoalesce','ChallengeRoomTransport','ModNetworkHeartbeat','Transport','Mod') {
+    foreach ($name in 'ModSendCoalesce','ChallengeRoomTransport','ModNetworkHeartbeat','Transport','Mod','Blanks') {
         Resolve-N3Source "$repo/src" "EtgMultiplayer$name.cs"
     }
 )
@@ -52,7 +52,7 @@ $flowMembers = @(
     foreach ($name in 'State','IPort') {
         (Get-TestMember -Index $coalesceIndex -Id "T:$sendFlow.$name").Source
     }
-    foreach ($name in 'TryCoalesceWorldBroadcast','IsLiveSeat','TrySendTo','BeginAttempt',
+    foreach ($name in 'TryCoalesceWorldBroadcast','TryCoalesceWorldSend','IsLiveSeat','TrySendTo','BeginAttempt',
         'HasDestination','RejectSendTo','RecordAccepted','CompleteSendTo') {
         (Get-TestMember -Index $coalesceIndex -TypeName $sendFlow -Kind Method -Name $name).Source
     }
@@ -66,7 +66,7 @@ $targetStart = $targets.IndexOf('private readonly List<AIActor> playerProjectile
 $targetEnd = $targets.LastIndexOf('    }', [StringComparison]::Ordinal)
 if ($targetStart -lt 0 -or $targetEnd -le $targetStart) { throw 'Player projectile target projection bounds' }
 $inputs = foreach ($name in 'Protocol','ReliableStream','Transport','TransportPolicy','StateCoalesce',
-        'PacketInput','PacketSlice','ProjectileWire','GhostShotWire','EnemyHitBatchAckWire',
+        'PacketInput','PacketSlice','ProjectileWire','GhostShotWire','EnemyHitBatchAckWire','GunSoulResetWire',
         'EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','BossRoomViewLeaseCore') {
     $path = Resolve-N3Source "$repo/src" "EtgMultiplayer$name.cs"
     Plain $path
@@ -115,7 +115,13 @@ $members = @(
     Block $world 'private byte[] WrapWorldPacket('
     Block $world 'private ushort CurrentWorldFloor('
     Block $world 'private bool BroadcastWorldPacket('
-    (Get-TestMember -Index $coalesceIndex -TypeName 'EtgMultiplayer.EtgMultiplayerPlugin' -Kind Method -Name TryCoalesceWorldBroadcast).Source
+    Block $world 'private void SendWorldPacket('
+    Block $world 'private SendResult TrySendWorldPacketToPeer('
+    Block $world 'private SendResult SendWrappedPoseForOrigin('
+    foreach ($name in 'TryCoalesceWorldBroadcast','TryCoalesceWorldSend','SendTo') {
+        (Get-TestMember -Index $coalesceIndex -TypeName 'EtgMultiplayer.EtgMultiplayerPlugin' -Kind Method -Name $name).Source
+    }
+    (Get-TestMember -Index $coalesceIndex -TypeName 'EtgMultiplayer.EtgMultiplayerPlugin' -Kind Field -Name MsgBlankAck).Source
     (Get-TestMember -Index $coalesceIndex -TypeName 'EtgMultiplayer.EtgMultiplayerPlugin' -Kind Field -Name MaxPeers).Source
     Slice $ghostHost 'internal sealed class GhostShotState' 'internal Color GhostShotColor'
     Slice $ghostHost 'internal bool GhostShotVitalsReady(' 'internal void BindGhostShotCollision('
@@ -378,7 +384,6 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
         else if(p[4]==0xE4)HandleGhostShotEnd(p);
         else throw new Exception("unexpected client opcode");
     }
-    class GunSoulResetWire {public const byte Message=0x70,AckMessage=0x71;}
     class Reset {
         public bool worldStarted=true;
         public Reset frame {get{return this;}}
@@ -433,10 +438,18 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
     Action onCapture;
     int datagrams,records;
     readonly List<byte[]> sent=new List<byte[]>();
-    void SendWorldPacket(byte[] p,PeerHandle h){sent.Add(WrapWorldPacket(p));}
+    PeerHandle lastTarget;
+    byte expectedDirectOpcode;
+    SendResult directResult=SendResult.Sent;
+    SendResult TrySendTo(byte[] packet,PeerHandle target){
+        if(expectedDirectOpcode==0 || packet[WireProtocol.EnvelopeSize+4]!=expectedDirectOpcode)
+            throw new Exception("unexpected direct send");
+        Capture(target,new TransportSendPolicy(),packet,0,packet.Length);
+        return directResult;
+    }
     void BroadcastPacket(byte[] p){Capture(sender,new TransportSendPolicy(),p,0,p.Length);}
-    void SendTo(byte[] p,PeerHandle h){throw new Exception("unexpected fallback");}
     SendResult Capture(PeerHandle h,TransportSendPolicy policy,byte[] p,int offset,int count){
+        lastTarget=h;
         datagrams++;
         if(p[offset+WireProtocol.EnvelopeSize+4]==0xE3)records+=BitConverter.ToUInt16(p,offset+WireProtocol.EnvelopeSize+6);
         if(!counting)sent.Add(PacketInput.CopyOwned(p,offset,count));
@@ -466,6 +479,95 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
         return p;
     }
     void Receive(byte[] p){HandleWorldEnvelope(p,sender);}
+    void SendRoutes(){
+        var state=GhostShotWire.BuildState(ProtocolRevision,16,new List<GhostShotFrame>{
+            new GhostShotFrame{Id=5,Slot=1,Episode=1,RequestSequence=2}});
+        var target=new PeerHandle{id=8};
+        Check(BroadcastWorldPacket(state) && datagrams==0,"broadcast accepted before transport");
+        state[8]=17;
+        SendWorldPacket(state,sender);
+        Check(datagrams==0,"ordinary unicast waits for frame flush");
+        expectedDirectOpcode=GhostShotWire.MsgGhostShotState;
+        foreach(SendResult result in new[]{SendResult.WouldBlock,SendResult.BufferConsumed}){
+            directResult=result;
+            int before=datagrams;
+            Check(TrySendWorldPacketToPeer(state,target)==result && datagrams==before+1 && lastTarget.Equals(target),
+                "result path bypasses coalescing and preserves transport feedback");
+            Check(BitConverter.ToUInt32(Inner(sent[before]),8)==17
+                && BitConverter.ToUInt32(sent[before],WireProtocol.OffsetOriginBinding)==99,"direct sample and local origin");
+        }
+        expectedDirectOpcode=0;
+        state[8]=18;
+        Flush();
+        WireEnvelope envelope;string error;int count;
+        Check(datagrams==3 && lastTarget.Equals(sender) && EnvelopeCodec.TryRead(sent[2],sent[2].Length,out envelope,out error)
+            && envelope.OriginBindingId==99 && envelope.Floor==3 && envelope.SessionEpoch==5 && envelope.WireSessionId==session
+            && StateFrameCoalesceWire.TryUnpackSlices(sent[2],envelope.InnerOffset,envelope.InnerLength,coalescedUnpackScratch,out count)
+            && count==2 && BitConverter.ToUInt32(sent[2],coalescedUnpackScratch[0].Offset+8)==16
+            && BitConverter.ToUInt32(sent[2],coalescedUnpackScratch[1].Offset+8)==17,"queued samples own their bytes");
+        peers.Clear();
+        Check(BroadcastWorldPacket(state),"no recipient is not a session rejection");
+        Flush();
+        Check(datagrams==3,"broadcast acceptance does not imply delivery");
+        peers.Add(target,remote);
+        SendWorldPacket(state,target);
+        Flush();
+        Check(datagrams==4 && lastTarget.Equals(target) && BitConverter.ToUInt32(Inner(sent[3]),8)==18,
+            "ordinary unicast uses requested peer, not manual peer");
+        TransportReady=false;
+        expectedDirectOpcode=GhostShotWire.MsgGhostShotState;
+        SendWorldPacket(state,target);
+        Check(datagrams==5 && lastTarget.Equals(target) && BitConverter.ToUInt32(Inner(sent[4]),8)==18,
+            "unavailable coalescer falls back to one direct attempt");
+        Flush();
+        Check(datagrams==5,"direct fallback did not also enqueue");
+    }
+    void SendAdmission(){
+        byte[] state=GhostShotWire.BuildState(ProtocolRevision,23,new List<GhostShotFrame>{
+            new GhostShotFrame{Id=7,Slot=1,Episode=1,RequestSequence=3}});
+        byte[] ack=new byte[16];
+        ProjectileWire.WriteUInt32(ack,0,WireProtocol.Magic);
+        ack[4]=MsgBlankAck;ack[5]=1;ack[6]=1;ack[7]=ProtocolRevision;ack[8]=7;
+        for(int missing=0;missing<3;missing++){
+            sessionStarted=missing!=0;sessionEpoch=missing==1?0u:5u;wireSessionId=missing==2?Guid.Empty:session;
+            Check(!BroadcastWorldPacket(state),"no session rejects broadcast");
+            SendWorldPacket(state,sender);
+            SendWorldPacket(ack,sender);
+            Check(TrySendWorldPacketToPeer(state,sender)==SendResult.NotConnected,"no session result");
+            Flush();
+            Check(datagrams==0 && enemyReplicaRecovery.NoSessionDrops==4*(missing+1),"no queued or bare fallback");
+        }
+        gunSoulReset=new Reset{phase=2};
+        Check(BroadcastWorldPacket(state),"reset owns broadcasts before session gate");
+        state[8]=24;
+        var reset=new GunSoulResetWire.Frame{phase=2,sequence=1,members=1,participant=localVitals.identity};
+        byte[] receipt=new byte[12];
+        ProjectileWire.WriteUInt32(receipt,0,WireProtocol.Magic);
+        receipt[4]=GunSoulResetWire.AckMessage;receipt[5]=2;receipt[7]=ProtocolRevision;receipt[8]=1;
+        Check(!BroadcastWorldPacket(GunSoulResetWire.Encode(reset,ProtocolRevision)) && !BroadcastWorldPacket(receipt)
+            && gunSoulReset.worldPackets.Count==1 && gunSoulReset.worldPackets[0][8]==23
+            && enemyReplicaRecovery.NoSessionDrops==14,"reset and receipt bypass deferred state");
+        gunSoulReset.phase=3;
+        Check(!BroadcastWorldPacket(state) && gunSoulReset.worldPackets.Count==1,"phase three restores session gate");
+        wireSessionId=session;
+        var requester=new PeerHandle{id=9};
+        peers.Clear();
+        peers.Add(requester,remote);
+        remote.originBinding=0x81000065u;
+        myFloor=9;
+        expectedDirectOpcode=MsgBlankAck;
+        SendWorldPacket(ack,requester);
+        WireEnvelope envelope;string error;
+        Check(datagrams==1 && lastTarget.Equals(requester) && EnvelopeCodec.TryRead(sent[0],sent[0].Length,out envelope,out error)
+            && envelope.OriginBindingId==remote.originBinding && envelope.Scope==WireProtocol.ScopeFloor && envelope.Floor==3
+            && sent[0][envelope.InnerOffset+4]==MsgBlankAck && sent[0][envelope.InnerOffset+8]==7,"ACK echoes full requester binding");
+        remote.assignedSlot=2;
+        SendWorldPacket(ack,requester);
+        peers.Clear();
+        SendWorldPacket(ack,requester);
+        Flush();
+        Check(datagrams==1 && gunSoulReset.worldPackets.Count==1,"wrong or missing requester never falls back");
+    }
     void Reconnect(){
         byte[] old=Intent(11,20);
         remote.lastRx=7;
@@ -575,9 +677,11 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
         int prior=datagrams;Tick(.005f);
         Check(ghostShotState.ghostShots.Count==0 && datagrams==prior+3,"expiry immediately emits ends, not state");
         BraveTime.DeltaTime=0;
-        var client=new EtgMultiplayerPlugin{IsClient=true,hosting=false,mySlot=1,localDowned=true};
+        var client=new EtgMultiplayerPlugin{IsClient=true,hosting=false,mySlot=1,localDowned=true,
+            expectedDirectOpcode=GhostShotWire.MsgGhostShotIntent};
         client.Tick(.01f);client.Tick(.01f);
-        Check(client.sent.Count==1 && Inner(client.sent[0])[4]==0xE2 && client.physical==0,"client sends only intent");
+        Check(client.sent.Count==1 && client.lastTarget.Equals(client.manualPeer) && Inner(client.sent[0])[4]==0xE2
+            && BitConverter.ToUInt32(client.sent[0],WireProtocol.OffsetOriginBinding)==11 && client.physical==0,"client sends only intent");
         gunSoulReset=new Reset();Receive(Intent(11,2));Tick(.01f);
         uint seq=ghostShotState.ghostShotSampleSequence;Tick(.06f);
         Check(gunSoulReset.worldPackets.Count==2 && !ReferenceEquals(gunSoulReset.worldPackets[0],gunSoulReset.worldPackets[1])
@@ -834,6 +938,8 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
     public static int Main(){
         try{
             Wire();
+            new EtgMultiplayerPlugin().SendRoutes();
+            new EtgMultiplayerPlugin().SendAdmission();
             new EtgMultiplayerPlugin().Reconnect();
             foreach(int k in new int[]{1,17,18,32,33,65})new EtgMultiplayerPlugin().Burst(k);
             new EtgMultiplayerPlugin().DuringFlush();
