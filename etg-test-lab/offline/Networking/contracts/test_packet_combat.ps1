@@ -1,6 +1,28 @@
 #requires -Version 7.0
-param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline = '68f9f7f9')
+param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline = '68f9f7f9', [switch]$EnemyHitBatchAckWireOnly)
 $ErrorActionPreference = 'Stop'
+function Test-EnemyHitBatchAckWire {
+    $net=Join-Path $PSScriptRoot '../../../../src/Networking'
+    $inputs=@(Join-Path $PSScriptRoot 'EnemyHitBatchAckWireTests.cs')
+    foreach ($unit in 'EnemyHitBatchAckWire','Protocol','ReliableStream') { $inputs+=Join-Path $net "EtgMultiplayer$unit.cs" }
+    $dir=Join-Path ([IO.Path]::GetTempPath()) ('ack-wire-'+[guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($dir)
+    $oldTemp,$oldTmp=$env:TEMP,$env:TMP
+    $exe=Join-Path $dir 'Ack.exe'
+    try {
+        $env:TEMP=$env:TMP=$dir
+        & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /langversion:5 /optimize+ /target:exe "/out:$exe" @inputs
+        if ($LASTEXITCODE) {throw "ACK C#5 compile failed: $LASTEXITCODE"}
+        & $exe
+        if ($LASTEXITCODE) {throw "ACK wire checks failed: $LASTEXITCODE"}
+    } finally {
+        $env:TEMP,$env:TMP=$oldTemp,$oldTmp
+        if ([IO.File]::Exists($exe)) { [IO.File]::Delete($exe) }
+        [IO.Directory]::Delete($dir)
+    }
+}
+Test-EnemyHitBatchAckWire
+if ($EnemyHitBatchAckWireOnly) {return}
 . (Join-Path $PSScriptRoot '../../../contracts/PacketDomainProjection.ps1')
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
 $commit = git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -C $root rev-parse --verify "$Baseline^{commit}"
@@ -62,6 +84,7 @@ function Get-CombatProjection($Index, [bool]$Legacy) {
         $packetInput.Usings
         (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketEntry').Source
         $packetInput.Source
+        (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.EnemyHitBatchAckWire').Source
         '}'
         # Both files use the alias Port for different bridges. Preserve its lexical scope.
         'namespace After {'

@@ -194,6 +194,7 @@ if (!$session.Contains('DispatchClientWorldPacket(data, from)') -or
     throw 'ACK dispatch or batch whitelist missing'
 }
 $wire = @(
+    One (Source EnemyHitBatchAckWire) '(?ms)^    internal static class EnemyHitBatchAckWire\r?\n    \{.*?^    \}'
     foreach ($name in 'WireProtocol','WireEnvelope','EnvelopeCodec') {
         One $protocol "(?ms)^    public (?:static class|struct) $name\r?\n    \{.*?^    \}"
     }

@@ -50,7 +50,7 @@ namespace EtgMultiplayer
                 case Port.MsgCoinResult:
                     valid = IsCoin(data, offset, length, Port.CoinResultPacketSize);
                     break;
-                case Port.MsgCoinBaseline:
+                case CoinBaselineWire.Message:
                     valid = CoinBaselineWire.ValidateSlice(PacketInput.Slice(data, offset, length));
                     break;
 
@@ -125,8 +125,8 @@ namespace EtgMultiplayer
                 case ChestCarryWire.MsgChestCarryRemove:
                     valid = ChestCarryWire.ValidateCarryRemoveSlice(PacketInput.Slice(data, offset, length));
                     break;
-                case Port.MsgNpcTradeRequest:
-                case Port.MsgNpcTradeReply:
+                case NpcTradeWire.Request:
+                case NpcTradeWire.Reply:
                     valid = NpcTradeWire.CompleteRange(data, offset, length);
                     break;
                 case BelloReactionWire.Message:

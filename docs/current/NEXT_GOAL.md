@@ -2,7 +2,7 @@
 
 ## Architecture V2 进行中：协议校验独立化（仅离线）
 
-1. [交接与门禁](architecture-v2-handoff.md)：Wave1–3+D10 与 PR #3177/#3180/#3184 已合入；本轮 #3182–3183 完成 `Jammed`/`LotJ` 规则外迁、W4 隔离（#3181）与 `PacketActors` 零插件引用（59 文件 + 6 真实 Managed DLL 无插件编译过），`PacketEconomy` 方法调用 3→0。其余四域仍依赖插件，Phase B 未完。下一步并行推进 `0x3A` `EnemyHitBatchAckWire` 与 `PacketEconomy` 常量复用。
+1. [交接与门禁](architecture-v2-handoff.md)：Wave1–3+D10 与 PR #3177/#3180/#3184/#3185 已合入；本批 #3186 完成 `0x3A EnemyHitBatchAckWire`（`PacketCombat` 调用 6→5），#3187 完成 `PacketEconomy` 三处常量直引 `CoinBaselineWire`/`NpcTradeWire`（宿主常量 64→61）。并行推进 `PacketSession`（#3188）、`PacketWorld`（#3189）、`PacketPlayer`（#3190）首片。其余域待续，Phase B 未完。
 2. 保留 Whole/Slice/Shape、命中批次与 ACK、借用生命周期和 Harmony；再按收益处理 World 消息、会话与大厅 UI、Goop 安装。不开机械 Wave4。#3054/#3060/#3081/#3082/#3083/#3090 按已证子范围维护，#3132–3157 不整批关闭。
 3. `d40` 既存问题：Pit Sweep 回收报告与实际入账不一致、新席重复退役诊断。历史失败和未准入阻塞分列。未实机、部署或用 WINDOW。
 

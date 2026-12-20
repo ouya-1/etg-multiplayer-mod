@@ -57,7 +57,7 @@ namespace EtgMultiplayer
                     return true;
                 case WireProtocol.MsgEnemyHitBatchAck:
                     if (shape) break;
-                    valid = Port.HitBatchAck(data, offset, length);
+                    valid = EnemyHitBatchAckWire.ValidRange(data, offset, length);
                     return true;
                 case CompatAttachedVfxWire.Message:
                     valid = CompatAttachedVfxWire.ValidateRange(data, offset, length, WireProtocol.Revision);

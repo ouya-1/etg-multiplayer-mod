@@ -67,7 +67,10 @@ $findCounted
     int a,b; EnemyState x,y;
     Check(Old(h,out a,out x)==TryFindEnemy(h,out b,out y) && a==b && x==y);
  }
- class WireProtocol { public const int MaxInnerPayload=1164; public const byte MsgEnemyHitBatch=57, MsgEnemyHitBatchAck=58; }
+ static class WireProtocol {
+$(foreach ($n in 'Magic','Revision','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgEnemyHitBatch','MsgEnemyHitBatchAck') { (Get-TestMember -Index $packetIndex -Id "F:EtgMultiplayer.WireProtocol.$n").Source })
+ }
+$((Get-TestMember -Index $packetIndex -Id 'T:EtgMultiplayer.EnemyHitBatchAckWire').Source)
  class Peer { public uint originBinding=9; }
  public struct PeerHandle { public int id; public bool Equals(PeerHandle other){return id==other.id;} }
  public class PunchoutGunController {}
@@ -88,7 +91,7 @@ $hitScope
  $flush
  enum DamageCategory { Unstoppable=5 }
  const int MaxPeers=3, WorldEnvelopeSize=36;
- const byte mySlot=1, ProtocolRevision=255, MsgEnemyHit=32, MsgEnemyHitAck=33, EnemyHitNativePlayerSword=128,
+ const byte mySlot=1, ProtocolRevision=WireProtocol.Revision, MsgEnemyHit=32, MsgEnemyHitAck=33, EnemyHitNativePlayerSword=128,
  EnemyHitInstantSingle=60, EnemyHitDevolver=40, EnemyHitFreeze=44, EnemyHitWolf=48, EnemyHitNativePlayerExplosion=4, EnemyHitNativeBlueGuon=52;
  $((Get-TestMember -Index $packetIndex -Id 'F:EtgMultiplayer.EtgMultiplayerPlugin.Magic').Source)
  PeerHandle manualPeer=new PeerHandle {id=1};

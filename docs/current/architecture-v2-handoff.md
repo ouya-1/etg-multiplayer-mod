@@ -4,6 +4,13 @@
 
 此前两份 `CONDITIONAL_GO` 仅作 Wave1–3+D10 的阶段评估，不替代原始 V2 单向依赖和业务局部化目标。以下协议改动均仅离线，未实机、部署或用 WINDOW；wire255、compat410 不变。
 
+### `0x3A EnemyHitBatchAckWire` 与 `PacketEconomy` 三处常量直引（基线 `main@1b9800995`，#3186/#3187）
+
+- **#3186**：新增 `src/Networking/EtgMultiplayerEnemyHitBatchAckWire.cs`（纯 BCL / C# 5 / 真实 `WireProtocol`，无静态可变状态/Unity/插件）；`PacketCombat:60` 与 `Combat:1463` 共用同一谓词，保留 `Combat:1456`/`1461` 入口、`MaxHitAckRecords` 容量别名、`0x39` 纯拒/prepare 独占/借用与 `DamageCategory.Unstoppable` 映射；仅删 `ActiveEffectFeedback` 失活的 `HitBatchAck` 函数桥（`PacketCombat` 直接调用 `6→5`，方法种类 `5→4`）。同步 `test_packet_combat.ps1`（含 `-EnemyHitBatchAckWireOnly` 独立 C# 5 编译与 116 项/65,536 次 `0 B`）、`W15-06`、`P3B04`（改为真协议常量与 `internal struct HitTicket`）等投影。
+  - 注：`test_r29_b_playerexplosiondam.ps1` 在未改动 `1b9800995` 基线已复现既有故障 `Missing or ambiguous member: private Guid EnsureLocalIncarnation(`（退出 1）；`test_r36_a_combat.ps1` 当前侧 69 项 `0 B` 通过，冻结旧侧保持不动。
+- **#3187**：`EtgMultiplayerPacketEconomy.cs:53,128-129` 原地改用 `CoinBaselineWire.Message`、`NpcTradeWire.Request`、`NpcTradeWire.Reply`（宿主常量读取 `64→61`，保留 `ActiveEffectFeedback` 与 `ModProtocolIngress` 既有消费）。
+- **独立静审与门禁（`C:\workbase\etg-v2-phaseb-batch1`）**：未参与编写的 Dot 静审（`pb_batch1_review`）结论 `GO`。`BuildOnly` exit 0、`Harmony` exit 0、`packet_range_2096` exit 0（`132/0`）、`ACK-only` exit 0、`test_packet_economy.ps1` exit 0、`Core` 11/11 exit 0；`Affected`（16 条变更路径，`MaxParallel 4`、`TimeoutSeconds 180`）**707 PASS / 0 FAIL / 0 TIMEOUT / 0 MISSING / 52 BLOCKED / 0 NOT_RUN_FAILFAST**，与 `phaseb-actors-final-affected.json` 逐 ID **0 差异**。
+
 ### `Jammed`/`LotJ` 规则外迁与 `PacketActors` 零插件引用（基线 `main@0d5e164c8`，#3182/#3183）
 
 - **前置 #3181（PR #3184 → `0d5e164c8`）**：`test_wave4_w4_wire_alloc.ps1` 改为 Framework `csc` 预编译临时 DLL + 干净子 `pwsh` 加载并补齐 `~v` 第二缓冲/重写断言（显式保留主退出码与异常、逐项非递归清理）。连续 24/24 全过（96/96 `0 B`），注入 `new byte[64]` 正控精准捕获 `8800000 B`；`Affected`（`Diagnostics + Core`）87/0/0。原 `final\affected.log` 与 `final-r2` 失败证据原样保留。

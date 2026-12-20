@@ -103,7 +103,7 @@ $callbackRules = @(
     }
 ) -join [Environment]::NewLine
 $constants = @(
-    foreach ($name in 'Revision','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgEnemyHitBatchAck') {
+    foreach ($name in 'Magic','Revision','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgEnemyHitBatchAck') {
         Extract $wire $name -field
     }
 ) -join [Environment]::NewLine
@@ -122,6 +122,7 @@ public sealed class EtgMultiplayerPlugin
     static class WireProtocol {
 $constants
     }
+    $([regex]::Match((Read-UniqueCallbackSource 'EtgMultiplayerEnemyHitBatchAckWire.cs'),'(?ms)^    internal static class EnemyHitBatchAckWire\r?\n    \{.*?^    \}').Value)
     const byte ProtocolRevision = WireProtocol.Revision;
     const int WorldEnvelopeSize = WireProtocol.EnvelopeSize;
     static bool IsFinite(float x) { return !float.IsNaN(x) && !float.IsInfinity(x); }

@@ -113,6 +113,9 @@ $code = @(
         }
         '}'
     }
+    $ack = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EnemyHitBatchAckWire'
+    $range = Get-TestMember -Index $index -TypeName EtgMultiplayer.EnemyHitBatchAckWire -Kind Method -Name ValidRange
+    $ack.Source.Replace($range.Source,(Observe $range 'W15Visits.Ack=data; W15Visits.Offset=offset; W15Visits.Length=length;'))
     $beamSource
     @'
     static class W15Visits {
@@ -146,7 +149,7 @@ $code = @(
         'IsCompletePacketCore','TryValidatePacketRange','TryValidatePacketShape') {
         (HostMethod $m).Source
     }
-    Observe (HostMethod ValidateEnemyHitBatchAckRange) 'W15Visits.Ack=data; W15Visits.Offset=offset; W15Visits.Length=length;'
+    (Get-TestMember -Index $oldIndex -TypeName $hostType -Kind Method -Name ValidateEnemyHitBatchAckRange).Source
     $entry.Whole.Source
     $entry.Slice.Source
     ('static readonly byte[] Owners = new byte[] {' + ($ops -join ',') + '};')

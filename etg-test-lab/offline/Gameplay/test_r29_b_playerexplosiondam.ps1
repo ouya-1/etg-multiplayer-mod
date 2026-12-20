@@ -205,6 +205,11 @@ Span $x '        private static PlayerExplosionSource CapturePlayerExplosionSour
 foreach ($prefix in 'public static void ApplyPlayerExplosionDamage(', 'private bool ShouldHoldPlayerExplosionHit(',
     'private bool HoldPlayerExplosionHit(', 'public static Exception PlayerExplosionMoveNextFinalizer(',
     'public static void ApplyPlayerExplosionFreeze(') { Member $x $prefix }
+'internal static class EnemyHitBatchAckWire {'
+$cap = [regex]::Match((Source EnemyHitBatchAckWire),'(?m)^        internal const int MaxRecords = [^;]+;')
+if (!$cap.Success) {throw 'Missing wire record capacity'}
+$cap.Value
+'}'
 Span $c '        private const int HitCapacity =' '        // Allowance for this frame'
 Consts $c 'EnemyHitCorpse|EnemyHitGlitter|MsgEnemyHit'
 Consts $f 'EnemyHitFreeze'

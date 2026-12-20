@@ -880,11 +880,6 @@ namespace EtgMultiplayer
             internal const int BlankCapabilityIdsOffset = EtgMultiplayerPlugin.BlankCapabilityIdsOffset;
             internal const uint Magic = EtgMultiplayerPlugin.Magic;
 
-            internal static bool HitBatchAck(byte[] data, int offset, int length)
-            {
-                return ValidateEnemyHitBatchAckRange(data, offset, length);
-            }
-
             internal static bool Rocket(PacketSlice packet)
             {
                 return IsCompleteRocketPacketSlice(packet);

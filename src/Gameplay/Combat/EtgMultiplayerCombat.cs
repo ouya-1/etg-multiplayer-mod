@@ -742,7 +742,7 @@ namespace EtgMultiplayer
         }
 
         private const int HitCapacity = 512;
-        private const int MaxHitAckRecords = 64;
+        private const int MaxHitAckRecords = EnemyHitBatchAckWire.MaxRecords;
         private const int MaxHitAckDepth = 32;
 
         // One native collision spans HandleDamage, then HandleHitEffectsEnemy.
@@ -1460,16 +1460,7 @@ namespace EtgMultiplayer
 
         private static bool ValidateEnemyHitBatchAckRange(byte[] data, int offset, int length)
         {
-            if (data == null || offset < 0 || length < 8 || length > WireProtocol.MaxInnerPayload
-                || offset > data.Length - length || BitConverter.ToUInt32(data, offset) != Magic
-                || data[offset + 4] != WireProtocol.MsgEnemyHitBatchAck || data[offset + 5] != 0
-                || data[offset + 7] != ProtocolRevision) return false;
-            int count = data[offset + 6];
-            if (count == 0 || count > MaxHitAckRecords || length != 8 + 14 * count) return false;
-            for (int p = offset + 8; p < offset + length; p += 14)
-                if (BitConverter.ToUInt32(data, p) == 0 || !IsFinite(BitConverter.ToSingle(data, p + 4))
-                    || !IsFinite(BitConverter.ToSingle(data, p + 8))) return false;
-            return true;
+            return EnemyHitBatchAckWire.ValidRange(data, offset, length);
         }
 
         private readonly byte[] hitAckScratch = new byte[24];

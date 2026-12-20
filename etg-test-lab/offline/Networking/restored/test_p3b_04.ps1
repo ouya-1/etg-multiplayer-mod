@@ -6,6 +6,7 @@ $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
 $routes = Join-Path $root 'src/Runtime/EtgDomainRoutes.cs'
 $core = Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerCombatHitScopeCore.cs'
+$ackInputs = @('EnemyHitBatchAckWire','Protocol','ReliableStream' | ForEach-Object { Join-Path $root "src/Networking/EtgMultiplayer$_.cs" })
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $opts = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 function TypeNode($path, $name) {
@@ -53,11 +54,10 @@ PEER_DECL
 public partial class EtgMultiplayerPlugin : IEtgWorldPacketRoute {
     ROUTE_METHODS
     ORIGINAL_METHODS
-    private static class WireProtocol { public const byte MsgEnemyHitBatchAck=0x3A; public const int MaxInnerPayload=1164; }
-    private const int MaxHitAckDepth=32, MaxHitAckRecords=64;
-    private const byte MsgEnemyHitAck=0x21, ProtocolRevision=17;
-    private const uint Magic=0x42;
-    private struct HitTicket { internal uint Seq; }
+    private const int MaxHitAckDepth=32, MaxHitAckRecords=EnemyHitBatchAckWire.MaxRecords;
+    private const byte MsgEnemyHitAck=0x21, ProtocolRevision=WireProtocol.Revision;
+    private const uint Magic=WireProtocol.Magic;
+    internal struct HitTicket { internal uint Seq; }
     private readonly CombatHitScopeCore combatHitScope=new CombatHitScopeCore();
     private static HitTicket CaptureHitAck(uint seq) { return new HitTicket { Seq=seq }; }
     private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
@@ -97,7 +97,7 @@ public partial class EtgMultiplayerPlugin : IEtgWorldPacketRoute {
     }
     private static void Fill(byte[] data,bool batch,byte sequence) {
         Array.Clear(data,0,data.Length);
-        data[0]=(byte)Magic; data[4]=batch ? WireProtocol.MsgEnemyHitBatchAck : MsgEnemyHitAck;
+        BitConverter.GetBytes(Magic).CopyTo(data,0); data[4]=batch ? WireProtocol.MsgEnemyHitBatchAck : MsgEnemyHitAck;
         data[6]=1; data[7]=ProtocolRevision; data[8]=sequence;
     }
     private void Nested(bool batch,bool throwing) {
@@ -150,7 +150,7 @@ try {
     $env:TEMP=$scratch; $env:TMP=$scratch
     function Exercise($label,$source,$expected) {
         [IO.File]::WriteAllText($cs,$source)
-        & $csc /nologo /langversion:5 /optimize+ /warnaserror+ "/out:$exe" $routes $core $cs
+        & $csc /nologo /langversion:5 /optimize+ /warnaserror+ "/out:$exe" $routes $core @ackInputs $cs
         if ($LASTEXITCODE) { throw "$label did not compile: $LASTEXITCODE" }
         $output = (& $exe 2>&1 | Out-String).Trim()
         $ec = $LASTEXITCODE

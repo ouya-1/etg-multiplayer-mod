@@ -40,6 +40,7 @@ namespace EtgMultiplayer {
 static class WireProtocol {
 $constants
 }
+$([regex]::Match((Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerEnemyHitBatchAckWire.cs')),'(?ms)^    internal static class EnemyHitBatchAckWire\r?\n    \{.*?^    \}').Value)
 $wire
 struct Vector2 {
     public float x,y;

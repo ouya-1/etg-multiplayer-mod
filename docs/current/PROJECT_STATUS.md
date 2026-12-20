@@ -2,7 +2,7 @@
 
 ## 当前阶段：Architecture V2 进行中（仅离线）
 
-Wave1–3+D10 后，PR #3177/#3180/#3184（含 #3181 W4 预编译隔离）已合入。本批（#3182/#3183）迁出 `Jammed`/`LotJ` 规则，`PacketActors` 达成零插件引用并通过 59 文件 + 6 真实 Managed DLL 无插件编译，`PacketEconomy` 调用 3→0；余四域待解耦。BuildOnly、Harmony、Core 11/11 过，Affected 707/0/52（0 差异）。见[交接](architecture-v2-handoff.md)。未实机或用 WINDOW。
+Wave1–3+D10 与 PR #3177/#3180/#3184/#3185 已合入（`PacketActors` 零插件引用、`PacketEconomy` 调用 3→0）。本批（#3186/#3187）抽出 `0x3A EnemyHitBatchAckWire`（`PacketCombat` 调用 6→5）并让 `PacketEconomy` 直引 `CoinBaselineWire`/`NpcTradeWire`（常量 64→61）。BuildOnly、Harmony、2096（132/0）、Core 11/11 过，Affected 707/0/52（0 差异）。见[交接](architecture-v2-handoff.md)。未实机或用 WINDOW。
 
 ## 发行与现场记录
 
