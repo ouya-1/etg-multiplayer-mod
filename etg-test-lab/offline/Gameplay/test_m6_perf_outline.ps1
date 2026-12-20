@@ -222,6 +222,7 @@ public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
     }
 '@
     'static class WireProtocol {'
+    One $protocol '^        internal const int MaxPeers = [^;]+;'
     One $protocol '^        public const byte Revision = \d+;'
     One $protocol '^        public const uint Magic = [^;]+;'
     '} internal static class ShotRecordLayout {'

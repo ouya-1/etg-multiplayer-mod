@@ -114,6 +114,8 @@ Parts $core @('remoteGunOperationResets','OperationResets','CancelSkips','Record
 '} internal sealed class EtgMultiplayerWeaponsState {'
 Parts $state @('operationReplay','remoteGunOperations','remoteReloadOrigins','remoteSecondarySamples','scratchGunSlots',
     'remoteGunDescriptors','remoteGunOperationSegments','remoteGunReloadWindows','remoteReloadLogs','remoteReloadLogAt','remoteReloadShells')
+'} internal static class WireProtocol {'
+Parts (Syntax 'Networking/EtgMultiplayerProtocol.cs') @('MaxPeers')
 '} public partial class EtgMultiplayerPlugin {'
 Parts $weap @('NoRemoteGun','PhaseFire','PhaseIdle','RemoteGunFireSampleWindow','RemoteReloadLogLimit','RemoteReloadLogSeconds',
     'WeaponDescriptorKindGun','FlagFireCaptured','FlagFinalPool','FlagCriticalPool','weaponsState')

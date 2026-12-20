@@ -56,7 +56,7 @@ function Const([string]$rel,[string]$name) {
     $m[0].Value.Trim()
 }
 $wireProtocol = 'namespace EtgMultiplayer { public static class WireProtocol {' +
-    ((@('Revision','Magic','CompatibilityRevision') | ForEach-Object { Const 'src/Networking/EtgMultiplayerProtocol.cs' $_ }) -join ' ') + '}}'
+    ((@('Revision','Magic','CompatibilityRevision','MaxPeers') | ForEach-Object { Const 'src/Networking/EtgMultiplayerProtocol.cs' $_ }) -join ' ') + '}}'
 $pluginConstants = @(
     (Const 'src/Runtime/EtgMultiplayerMod.cs' 'MaxPeers')
     (Const ($weapons + 'EtgMultiplayerWeapons.cs') 'NoRemoteGun')

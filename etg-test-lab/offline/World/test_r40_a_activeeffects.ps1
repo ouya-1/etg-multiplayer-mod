@@ -45,6 +45,7 @@ using ActiveItemAnswer = EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemAnswer;
 using PendingActiveItemRequest = EtgMultiplayer.EtgMultiplayerPlugin.PendingActiveItemRequest;
 using V = EtgMultiplayer.EtgMultiplayerPlugin.AuthorityValues;
 using Limits = EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemProtocolLimits;
+$([IO.File]::ReadAllText($leaves['ActiveItemWire.cs']))
 namespace UnityEngine { class Vector2 { public static Vector2 zero; public float x,y; public int ToIntVector2(){return 1;} } }
 namespace EtgMultiplayer {
 class Time {public static float unscaledTime;}
@@ -64,7 +65,7 @@ class Projectile {public void DieInAir(){}}
 struct PeerHandle {}
 class Map {public int ToWirePickupId(int id){return id+1;}}
 static class ParticipantIdentityFlow { $(Members Identity ParticipantIdentityFlow ProtocolRevision) }
-static class WireProtocol { $(Members Protocol WireProtocol Revision) }
+static class WireProtocol { $(Members Protocol WireProtocol Revision,MaxPeers) }
 class ActiveUseLedgerCore { $(Members ActiveUseLedgerCore ActiveUseLedgerCore lastActiveItemRequestPacket,RecordRequest) }
 class EtgMultiplayerActiveEffectsState {
  $(Members ActiveEffectsState EtgMultiplayerActiveEffectsState activeItemAnswerGeneration,activeItemAnswers,activeItemAnswerOrder,activeItemAnswerIncarnation,activeItemEscapeWorldHalves,activeItemEscapeProjectilesCleared,activeItemRopeWorldHalves,activeItemAnswerEvicted,activeItemAckPackets,activeItemAckOrder,activeItemAckReclaims,activeItemAnswerConfirmationsSent,activeUseLedger,lastActiveItemRequestByProfile)

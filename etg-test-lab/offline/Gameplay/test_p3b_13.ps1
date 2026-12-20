@@ -12,7 +12,8 @@ function Extract($p,$pattern) {
 $session = 'src/Session/EtgMultiplayerSession.cs'
 $role = Extract $session '(?ms)^        private sealed class SessionRoleView : IEtgSessionRoleView.*?^        \}'
 $factory = Extract $session '(?m)^        private IEtgSessionRoleView CreateSessionRoleView\(\) \{[^\r\n]+'
-$max = Extract 'src/Runtime/EtgMultiplayerMod.cs' 'internal const int MaxPeers = \d+;'
+$max = Extract 'src/Runtime/EtgMultiplayerMod.cs' 'internal const int MaxPeers = WireProtocol\.MaxPeers;'
+$wireMax = Extract 'src/Networking/EtgMultiplayerProtocol.cs' 'internal const int MaxPeers = 3;'
 $pos = Extract 'src/Networking/EtgMultiplayerStatsWire.cs' 'public const int EnemyProjectileSpeedPosition = \d+;'
 $fixture = @'
 using System;
@@ -29,6 +30,7 @@ namespace HarmonyLib {
     }
 }
 namespace EtgMultiplayer {
+    static class WireProtocol { /*WIRE_MAX*/ }
     static class PlayerStatsWire { /*POSITION*/ }
     public partial class EtgMultiplayerPlugin {
         /*MAX*/
@@ -109,7 +111,7 @@ namespace EtgMultiplayer {
     }
 }
 '@
-$fixture = $fixture.Replace('/*MAX*/',$max).Replace('/*POSITION*/',$pos).Replace('/*ROLE*/',$role).Replace('/*FACTORY*/',$factory)
+$fixture = $fixture.Replace('/*MAX*/',$max).Replace('/*WIRE_MAX*/',$wireMax).Replace('/*POSITION*/',$pos).Replace('/*ROLE*/',$role).Replace('/*FACTORY*/',$factory)
 # Compile the production speed path, not the unrelated projectile-birth service that now shares its file.
 Add-Type -Path (Join-Path $PSHOME Microsoft.CodeAnalysis.dll)
 Add-Type -Path (Join-Path $PSHOME Microsoft.CodeAnalysis.CSharp.dll)

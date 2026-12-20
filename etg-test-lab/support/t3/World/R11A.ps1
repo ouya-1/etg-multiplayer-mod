@@ -2,6 +2,7 @@
 $inputs = 'Protocol','ReliableStream','TransactionLedger','GoopWire','PacketSlice','BaselineTransfer',
     'WorkScheduler','TeamEntryWire','CompatCatalogHello','ProjectileWire','PoseBufferSlot',
     'SessionAuthorityCore','ConnectionStateCore','ClientRecoveryGateCore' | ForEach-Object { Get-T3Path $_ }
+$inputs += Source-File 'EnvironmentWire.cs'
 $r11Handle = Get-T3Members Transport PeerHandle ''
 $r11Admission = @(
     Get-T3Members Identity 'IdentityWireBits MsgHello HelloRequesterBoundBlankAck ReadParticipantId

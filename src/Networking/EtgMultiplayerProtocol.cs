@@ -730,6 +730,7 @@ namespace EtgMultiplayer
         // Compatibility 409: Iron Key (pickup 147) now settles through the team key ledger.
         // v0.410.0: M6 client goop intents; reject 409 in Hello and SlotAssign before entry.
         public const int CompatibilityRevision = 410;
+        internal const int MaxPeers = 3;
         internal const int BasePacketSize = 24;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;

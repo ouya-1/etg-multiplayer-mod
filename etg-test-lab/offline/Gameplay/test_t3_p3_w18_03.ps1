@@ -84,7 +84,7 @@ $pluginDependencies = @(
     (Member $access 'Name').ToString()
     '}'
 )
-$constants = (('Revision','CompatibilityRevision','Magic' | ForEach-Object { (Member $proto $_).ToString() }) -join [char]10)
+$constants = (('Revision','CompatibilityRevision','Magic','MaxPeers' | ForEach-Object { (Member $proto $_).ToString() }) -join [char]10)
 $shared = @(
     'using UnityEngine; namespace EtgMultiplayer { internal static class TeamHudPresentation {' + (Member $hud 'SlotColor').ToString() + '} }'
     'namespace EtgMultiplayer { public static class WireProtocol {' + $constants + '} internal sealed class ParticipantIdentityFlow { ' +

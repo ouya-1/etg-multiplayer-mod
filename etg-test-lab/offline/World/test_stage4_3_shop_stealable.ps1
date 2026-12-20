@@ -66,6 +66,7 @@ if ($constants.Count -ne 4) { throw 'Missing production environment constants' }
 $fields = ($constants | ForEach-Object Value) -join [Environment]::NewLine
 $code = @"
 $shop
+$([IO.File]::ReadAllText((Join-Path $src 'Networking/EnvironmentWire.cs')))
 namespace UnityEngine {
     public struct Vector2 {
         public float x,y;

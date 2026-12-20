@@ -219,7 +219,7 @@ $cs += @'
     const float ProjectileSnapshotInterval = 0.05f;
     readonly byte[] playerShotBatchBuffer = new byte[1024];
     long playerShotProductionSendFailures, playerShotProductionWouldBlock, playerShotEndsSent;
-    static class WireProtocol { public const int ScopeFloor = 1; }
+    static class WireProtocol { public const int ScopeFloor = 1; /*WIRE_MAX_PEERS*/ }
     static class EnvelopeCodec {
         public static byte[] RentForSend(byte[] a, int n, int scope, ushort floor, uint epoch, Guid session, uint binding) {
             Check(n == PlayerShotHeaderSize + 4 * a[6], "wire size");
@@ -347,5 +347,6 @@ $cs += 'internal static class WireProtocol {' + [Environment]::NewLine
 foreach ($pin in 'Magic','Revision') { $cs += (Get-TestMember -Index $index -TypeName $wire -Kind Field -Name $pin).Source + [Environment]::NewLine }
 $cs += '} }' + [Environment]::NewLine
 $cs += [Environment]::NewLine + [IO.File]::ReadAllText((SourcePath 'PlayerShotLifecycleCountersCore'))
+$cs = $cs.Replace('/*WIRE_MAX_PEERS*/',(Get-TestMember -Index $index -TypeName $wire -Kind Field -Name MaxPeers).Source)
 Add-Type -TypeDefinition $cs -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649,0169,0414'
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()

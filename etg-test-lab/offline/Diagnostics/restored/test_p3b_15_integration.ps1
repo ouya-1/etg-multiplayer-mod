@@ -231,7 +231,7 @@ $leaves = @(
     (Unit ChallengeReveal PersonalChallengeRevealPolicy)
 )
 $wire = Unit Protocol WireProtocol
-$wireParts = foreach ($name in 'Magic','DatagramBudget','EnvelopeSize','MaxInnerPayload') { Field $wire $name }
+$wireParts = foreach ($name in 'Magic','DatagramBudget','EnvelopeSize','MaxInnerPayload','MaxPeers') { Field $wire $name }
 $stat = Field (Unit StatsWire PlayerStatsWire) EnemyProjectileSpeedPosition
 $first = (Member Mod Awake).Body.Statements[0]
 

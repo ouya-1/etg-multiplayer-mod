@@ -48,7 +48,7 @@ foreach($m in [regex]::Matches($new,'\bPort\.(\w+)')){
  $n=$m.Groups[1].Value
  if($hostSource -notmatch ('\bEtgMultiplayerPlugin\.'+$n+'\b')){throw "Bad host alias: $n"}
 }
-$entry=[regex]::Match($dispatch,'internal enum PacketEntry\s*\{[^}]+\}').Value
+$entry=[regex]::Match((ReadSource 'src/Networking/PacketEntry.cs'),'internal enum PacketEntry\s*\{[^}]+\}').Value
 # Project the exercised switch arms and the full environment decision tree.
 # The unused native request adapter is a throwing sentinel, never a validity oracle.
 $method=[regex]::Replace($method,'(?ms)^ *case (?!(?:GoopWire\.MsgGoopOps|Port\.Msg(?:EnvironmentState|FloorDescriptor|WorldEnvelope)|GenerationAuthorityWire\.MsgGenAuthority):).*?(?=^ *case |^ *default:)','')

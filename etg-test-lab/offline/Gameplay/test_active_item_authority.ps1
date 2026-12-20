@@ -913,15 +913,28 @@ try {
             'i914-single-refusal-hole-executes', 'i914-single-refusal-pending-converges',
             'i914-deferred-hole-executes', 'i914-deferred-pending-converges',
             'i914-age63-hole-executes', 'i914-reclaimed-neighbor-hole-still-executes')
+        # Use the semantic values of the current host aliases; old source trees keep their literal pins.
+        $hasS3Wire = $byLeaf.ContainsKey('ActiveItemWire.cs')
+        if ($hasS3Wire) {
+            $pinIndex = New-TestInputIndex -SourceFiles @($modSource,$product,$protocolSource,$byLeaf.get_Item('ActiveItemWire.cs'))
+            function Get-S3Pin([string]$name,[string]$rhs) {
+                $id = "F:EtgMultiplayer.EtgMultiplayerPlugin.$name"
+                $decl = Get-TestMember -Index $pinIndex -Id $id
+                if ($decl.Node.Declaration.Variables[0].Initializer.Value.ToString() -cne $rhs) { throw "Unexpected wire owner: $name" }
+                $field = [Microsoft.CodeAnalysis.IFieldSymbol][Microsoft.CodeAnalysis.DocumentationCommentId]::GetFirstSymbolForDeclarationId($id,$pinIndex.Compilation)
+                if (!$field.HasConstantValue) { throw "Unbound wire constant: $name" }
+                $field.ConstantValue
+            }
+        }
         $pins = [ordered]@{
-            msgActiveItemUsed = if ($productText -match 'const byte MsgActiveItemUsed = (0x[0-9A-Fa-f]+)') { $Matches[1] } else { 'MISSING' }
-            msgActiveItemUse = if ($productText -match 'const byte MsgActiveItemUse = (0x[0-9A-Fa-f]+)') { $Matches[1] } else { 'MISSING' }
-            datagramSize = if ($productText -match 'const int ActiveItemUseDatagramSize = (\d+)') { [int]$Matches[1] } else { -1 }
+            msgActiveItemUsed = if ($hasS3Wire) { '0x{0:X2}' -f (Get-S3Pin MsgActiveItemUsed ActiveItemWire.Used) } elseif ($productText -match 'const byte MsgActiveItemUsed = (0x[0-9A-Fa-f]+)') { $Matches[1] } else { 'MISSING' }
+            msgActiveItemUse = if ($hasS3Wire) { '0x{0:X2}' -f (Get-S3Pin MsgActiveItemUse ActiveItemWire.Use) } elseif ($productText -match 'const byte MsgActiveItemUse = (0x[0-9A-Fa-f]+)') { $Matches[1] } else { 'MISSING' }
+            datagramSize = if ($hasS3Wire) { Get-S3Pin ActiveItemUseDatagramSize ActiveItemWire.DatagramSize } elseif ($productText -match 'const int ActiveItemUseDatagramSize = (\d+)') { [int]$Matches[1] } else { -1 }
             profileOffset = if ($productText -match 'const int ActiveItemProfileOffset = (\d+)') { [int]$Matches[1] } else { -1 }
             flagsOffset = if ($productText -match 'const int ActiveItemRequestFlagsOffset = (\d+)') { [int]$Matches[1] } else { -1 }
             retryQuota = if ($productText -match 'const int ActiveItemRetryQuota = (\d+)') { [int]$Matches[1] } else { -1 }
             resendQuota = if ($productText -match 'const int ActiveItemResendQuota = (\d+)') { [int]$Matches[1] } else { -1 }
-            maxPeers = if ($modText -match 'const int MaxPeers = (\d+)') { [int]$Matches[1] } else { -1 }
+            maxPeers = if ($hasS3Wire) { Get-S3Pin MaxPeers WireProtocol.MaxPeers } elseif ($modText -match 'const int MaxPeers = (\d+)') { [int]$Matches[1] } else { -1 }
             stateFields = $stateFields.Count
             stateProperties = $stateProperties.Count
             stateMembers = $stateMemberCount

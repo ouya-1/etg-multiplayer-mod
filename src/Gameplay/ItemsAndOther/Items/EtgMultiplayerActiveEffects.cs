@@ -93,10 +93,10 @@ namespace EtgMultiplayer
         // each owner applies is still the game's own sum (a batch of positive credits is the same
         // arithmetic as applying them one by one, both clamped at zero).
         private const float ActiveDamageCreditInterval = 0.2f;
-        private const byte MsgActiveItemUse = 0x5B;
-        private const byte MsgActiveItemUsed = 0x5E;
-        private const byte MsgDamageCredit = 0x5F;
-        internal const int ActiveItemUseDatagramSize = 28;
+        private const byte MsgActiveItemUse = ActiveItemWire.Use;
+        private const byte MsgActiveItemUsed = ActiveItemWire.Used;
+        private const byte MsgDamageCredit = ActiveItemWire.DamageCredit;
+        internal const int ActiveItemUseDatagramSize = ActiveItemWire.DatagramSize;
 
         [StructLayout(LayoutKind.Explicit)]
         private struct ActiveEffectWord

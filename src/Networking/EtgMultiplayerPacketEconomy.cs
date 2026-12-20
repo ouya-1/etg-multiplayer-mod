@@ -2,8 +2,6 @@ using System;
 
 namespace EtgMultiplayer
 {
-    using Port = EtgMultiplayerPlugin.EconomyPacketAccess;
-
     internal static class PacketEconomy
     {
         // The caller has checked the header and range. All economy opcodes have
@@ -70,20 +68,20 @@ namespace EtgMultiplayer
                 case PickupWire.Retract:
                     valid = length == WireProtocol.BasePacketSize;
                     break;
-                case Port.MsgActiveItemUse:
-                case Port.MsgActiveItemUsed:
-                case Port.MsgDamageCredit:
-                    valid = length == EtgMultiplayerPlugin.ActiveItemUseDatagramSize && data[offset + 7] == WireProtocol.Revision;
+                case ActiveItemWire.Use:
+                case ActiveItemWire.Used:
+                case ActiveItemWire.DamageCredit:
+                    valid = length == ActiveItemWire.DatagramSize && data[offset + 7] == WireProtocol.Revision;
                     break;
-                case Port.MsgCloverReport:
-                    valid = length == 12 && data[offset + 5] > 0 && data[offset + 5] <= EtgMultiplayerPlugin.MaxPeers
-                        && (data[offset + 6] & ~Port.RewardPassiveHoldingMask) == 0
+                case CloverWire.Message:
+                    valid = length == 12 && data[offset + 5] > 0 && data[offset + 5] <= WireProtocol.MaxPeers
+                        && (data[offset + 6] & ~CloverWire.HoldingMask) == 0
                         && data[offset + 7] == WireProtocol.Revision && BitConverter.ToUInt32(data, offset + 8) != 0;
                     break;
-                case Port.MsgSellPickup:
+                case SellWire.Pickup:
                     valid = IsSellPickup(data, offset, length);
                     break;
-                case Port.MsgSellControl:
+                case SellWire.Control:
                     valid = IsSellControl(data, offset, length);
                     break;
 
@@ -97,12 +95,12 @@ namespace EtgMultiplayer
                     NpcTutorialKill tutorial;
                     valid = NpcTutorialWire.TryReadRange(data, offset, length, WireProtocol.Revision, out tutorial);
                     break;
-                case Port.MsgMagnificenceState:
-                    valid = length == Port.MagnificenceStateSize && data[offset + 7] == WireProtocol.Revision
+                case MagnificenceWire.State:
+                    valid = length == MagnificenceWire.StateSize && data[offset + 7] == WireProtocol.Revision
                         && data[offset + 5] != 0;
                     break;
-                case Port.MsgMagnificencePickup:
-                    valid = length == Port.MagnificencePickupSize && data[offset + 7] == WireProtocol.Revision
+                case MagnificenceWire.Pickup:
+                    valid = length == MagnificenceWire.PickupSize && data[offset + 7] == WireProtocol.Revision
                         && data[offset + 5] != 0;
                     break;
                 case ShrineRules.MsgUse:
@@ -133,8 +131,8 @@ namespace EtgMultiplayer
                     // Both legacy entry points check only the outer length interval.
                     valid = length >= BelloReactionWire.FiringSize && length <= BelloReactionWire.MaxPacketSize;
                     break;
-                case Port.MsgSpiceState:
-                    valid = length == 12 && data[offset + 5] <= EtgMultiplayerPlugin.MaxPeers && data[offset + 6] <= 4
+                case SpiceWire.Message:
+                    valid = length == 12 && data[offset + 5] <= WireProtocol.MaxPeers && data[offset + 6] <= 4
                         && data[offset + 7] == WireProtocol.Revision && BitConverter.ToUInt32(data, offset + 8) != 0;
                     break;
                 default:
@@ -166,11 +164,11 @@ namespace EtgMultiplayer
 
         private static bool IsSellPickup(byte[] data, int offset, int length)
         {
-            if (length < PickupWire.SpawnLength + Port.SellPickupTailSize || data[offset + 7] != WireProtocol.Revision
+            if (length < PickupWire.SpawnLength + SellWire.PickupTailSize || data[offset + 7] != WireProtocol.Revision
                 || data[offset + 22] != 0 || data[offset + 23] != 0) return false;
             int size = BitConverter.ToUInt16(data, offset + 20);
             if (size < PickupWire.StateMinimum || size > PickupWire.MaxPickupStateBytes
-                || length != PickupWire.HeaderSize + size + Port.SellPickupTailSize) return false;
+                || length != PickupWire.HeaderSize + size + SellWire.PickupTailSize) return false;
             int tail = offset + PickupWire.HeaderSize + size;
             if (BitConverter.ToUInt32(data, tail) == 0) return false;
             float scale = BitConverter.ToSingle(data, tail + 4);
@@ -183,10 +181,10 @@ namespace EtgMultiplayer
                 || BitConverter.ToInt32(data, offset + 8) <= 0) return false;
             byte kind = data[offset + 6];
             uint stage = BitConverter.ToUInt32(data, offset + 12);
-            if (kind == Port.SellBeginAck) return length == 24 && stage == 1;
-            if (kind == Port.SellPitAck) return length == 24 && stage >= 1 && stage <= 3;
-            if (kind != Port.SellPitStage || length != 40 || stage < 1 || stage > 3
-                || data[offset + 24] != Port.EnvironmentTriggered || data[offset + 25] != Port.EnvironmentSellPit) return false;
+            if (kind == SellWire.BeginAck) return length == 24 && stage == 1;
+            if (kind == SellWire.PitAck) return length == 24 && stage >= 1 && stage <= 3;
+            if (kind != SellWire.PitStage || length != 40 || stage < 1 || stage > 3
+                || data[offset + 24] != EnvironmentWire.Triggered || data[offset + 25] != EnvironmentWire.SellPit) return false;
             float phase = BitConverter.ToSingle(data, offset + 28);
             return IsFinite(BitConverter.ToSingle(data, offset + 16)) && IsFinite(BitConverter.ToSingle(data, offset + 20))
                 && (phase == 1f || phase == 2f || phase == 3f);

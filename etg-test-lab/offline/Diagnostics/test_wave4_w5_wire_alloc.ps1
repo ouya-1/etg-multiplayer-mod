@@ -73,6 +73,8 @@ try {
     $source = @"
 using System;
 using System.Runtime.InteropServices;
+using SpiceWire = EtgMultiplayer.SpiceWire;
+$([IO.File]::ReadAllText((Resolve-EtgmSrc 'SpiceWire.cs')))
 public static class WireProtocol { public const uint Magic = 0xDEADBEEF; }
 public struct Sample { public byte[] Packet; public int watchCount; public float movementRatio; }
 $(Fixture Before)

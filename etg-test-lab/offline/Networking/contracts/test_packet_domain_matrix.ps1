@@ -131,9 +131,8 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 #if DISPATCH
 $($dispatcher.Node.Parent.ToString())
-#else
-namespace EtgMultiplayer { $($entry.Source) }
 #endif
+namespace EtgMultiplayer { $($entry.Source) }
 namespace EtgMultiplayer {
 $($packetInput.Usings)
 #if DISPATCH

@@ -30,11 +30,11 @@ namespace EtgMultiplayer
             }
         }
 
-        private const byte MsgSellControl = 0x64;
-        private const byte SellBeginAck = 1, SellPitStage = 2, SellPitAck = 3;
-        private const byte MsgSellPickup = 0x5D;
-        private const byte EnvironmentSellPit = 16;
-        private const int SellPickupTailSize = 8;
+        private const byte MsgSellControl = SellWire.Control;
+        private const byte SellBeginAck = SellWire.BeginAck, SellPitStage = SellWire.PitStage, SellPitAck = SellWire.PitAck;
+        private const byte MsgSellPickup = SellWire.Pickup;
+        private const byte EnvironmentSellPit = EnvironmentWire.SellPit;
+        private const int SellPickupTailSize = SellWire.PickupTailSize;
         private static readonly FieldInfo SellPitExploded = AccessTools.Field(typeof(SellCellController), "m_isExploded");
 
         private sealed class SellPickupPresentation

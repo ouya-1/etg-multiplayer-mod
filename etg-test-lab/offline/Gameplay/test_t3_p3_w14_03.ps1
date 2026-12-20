@@ -104,7 +104,7 @@ $ids = @($fields | ForEach-Object { "F:$plugin.$_" }) + @(
     "T:$plugin.FoyerShortcutWire"
 )
 $inputNamespace = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketInput').Node.Parent.ToString()
-$wire = 'Revision','CompatibilityRevision','Magic','BasePacketSize','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgWorldEnvelope',
+$wire = 'Revision','CompatibilityRevision','Magic','BasePacketSize','MaxPeers','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgWorldEnvelope',
     'ScopeControl','ScopeRun','ScopeFloor','ScopeUnknown','RunScopedTypes','ControlScopedTypes'
 # Resolve the real private header writer with only Unity's value type substituted.
 $vector3 = 'namespace UnityEngine { public struct Vector3 { public float x,y,z; public static Vector3 zero { get { return default(Vector3); } } } }'

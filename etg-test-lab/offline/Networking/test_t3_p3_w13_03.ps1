@@ -58,6 +58,7 @@ $maxPeers = One ($mod.DescendantNodes().Where({ $_.Kind().ToString() -ceq 'Field
 $protocol = Read-Root 'src/Networking/EtgMultiplayerProtocol.cs'
 $wireType = One ($protocol.DescendantNodes().Where({ $_.Kind().ToString() -ceq 'ClassDeclaration' -and $_.Identifier.ValueText -ceq 'WireProtocol' })) 'wire type'
 $revision = One ($wireType.Members.Where({$_.Kind().ToString() -ceq 'FieldDeclaration' -and $_.Declaration.Variables[0].Identifier.ValueText -ceq 'Revision'})) 'wire revision'
+$wireMax = One ($wireType.Members.Where({$_.Kind().ToString() -ceq 'FieldDeclaration' -and $_.Declaration.Variables[0].Identifier.ValueText -ceq 'MaxPeers'})) 'wire peer limit'
 $fixture = @"
 using System;
 using System.Collections.Generic;
@@ -65,7 +66,7 @@ using UnityEngine;
 $unity
 $akResult
 namespace EtgMultiplayer {
-    static class WireProtocol { $revision }
+    static class WireProtocol { $revision $wireMax }
     public partial class EtgMultiplayerPlugin : $port {
         $maxPeers
         $markDecl

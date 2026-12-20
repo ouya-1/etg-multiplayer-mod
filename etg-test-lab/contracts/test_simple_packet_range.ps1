@@ -249,7 +249,7 @@ function Get-SimpleUnit($Index, [string]$code, [switch]$Historical) {
 # bodies; only erase out-of-cohort opcode branches and isolate Unity-free inputs.
 function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$StagePredicates) {
     $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
-    $portTypes = @{B01='SessionPacketAccess';B02='PlayerPacketAccess';B03='CombatPacketAccess';B05='WorldPacketAccess';B06='EconomyPacketAccess'}
+    $portTypes = @{B01='SessionPacketAccess';B02='PlayerPacketAccess';B03='CombatPacketAccess';B05='WorldPacketAccess'}
     $hostMembers = [Collections.Generic.List[string]]::new()
     $scopes = [Collections.Generic.List[string]]::new()
     function Get-B08Nodes($Owner, [string[]]$Names) {
@@ -357,7 +357,7 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
         $owner = Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$key"
         $scopes.Add((Join-B08Scope 'using System.Runtime.InteropServices;' @(New-B08Type $owner $confined[$key])))
     }
-    foreach ($name in 'WireProtocol','CoinWire','PickupWire','ActorPacketWire','EnemyHealthWire','PacketSlice','ReliableTransactionReceiver','RocketPacketWire') {
+    foreach ($name in 'WireProtocol','CoinWire','PickupWire','ActiveItemWire','CloverWire','SellWire','EnvironmentWire','MagnificenceWire','SpiceWire','ActorPacketWire','EnemyHealthWire','PacketSlice','ReliableTransactionReceiver','RocketPacketWire') {
         $owner = Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$name"
         $scopes.Add((Join-B08Scope '' @($owner.Node.Parent.Members | ForEach-Object ToString)))
     }

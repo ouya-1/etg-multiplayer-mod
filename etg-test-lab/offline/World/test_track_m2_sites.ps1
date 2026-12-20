@@ -171,7 +171,7 @@ $phase2=@{
 +            tableReplay.ResetPushClocks();
 '@
 }
-$audit=New-TestInputIndex -SourceFiles @('EtgMultiplayerEnvironmentState.cs','EtgMultiplayerEnvironmentTableReplayCore.cs','EtgMultiplayerTableRage.cs','EtgMultiplayerChestRevival.cs','EtgMultiplayerHangingInteraction.cs','EtgMultiplayerEnvironmentExtraTrapCache.cs' | ForEach-Object { $byLeaf.get_Item($_) })
+$audit=New-TestInputIndex -SourceFiles @('EnvironmentWire.cs','EtgMultiplayerEnvironmentState.cs','EtgMultiplayerEnvironmentTableReplayCore.cs','EtgMultiplayerTableRage.cs','EtgMultiplayerChestRevival.cs','EtgMultiplayerHangingInteraction.cs','EtgMultiplayerEnvironmentExtraTrapCache.cs' | ForEach-Object { $byLeaf.get_Item($_) })
 Assert-TrackCoreBodies $audit 'EtgMultiplayer.EnvironmentReplayQueueCore' @{
     BeginTableReplay='replayingTableFlip=true;'; EndTableReplay='replayingTableFlip=previous;'; BeginEnvironmentTick='environmentReplaysThisFrame=1;'
     ClearHostQueue='pendingHostEnvironmentCount=0;pendingHostEnvironmentCursor=0;'; ClearTerminalAudience='terminalAudience=0;'
@@ -207,6 +207,12 @@ $hooks = foreach ($path in $paths) {
     $after += Count-Fields $plugin
     $leaf=[IO.Path]::GetFileName($path)
     if ($leaf -ceq 'EtgMultiplayerEnvironment.cs') {
+        $trigger = Get-TestMember -Index $audit -Id 'F:EtgMultiplayer.EnvironmentWire.Triggered'
+        if ($trigger.Node.Declaration.Variables[0].Initializer.Value.ToString() -cne '5') { throw 'Changed triggered wire value' }
+        $s = ConvertFrom-TrackCallerMoves $s @'
+-        private const byte EnvironmentTriggered = 5;
++        private const byte EnvironmentTriggered = EnvironmentWire.Triggered;
+'@
         # Reverse only the three unrelated terminal-receipt caller edits; no integration history is required.
         $s = ConvertFrom-TrackCallerMoves $s @'
          {

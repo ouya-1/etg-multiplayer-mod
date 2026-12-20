@@ -163,6 +163,7 @@ $projection = @"
 using System;
 using System.Collections.Generic;
 using PeerHandle = System.Int32;
+$([IO.File]::ReadAllText((Join-Path $root 'src/Networking/ActiveItemWire.cs')))
 namespace EtgMultiplayer {
 using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
 using ActiveItemAnswer = EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemAnswer;

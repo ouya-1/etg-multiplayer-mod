@@ -61,6 +61,9 @@ $product = @(
         ghostFormPlayer ghostSavedChargedColor ghostSavedShaderFlag localGhostSpeed'
     Take HeroSacrifice $null CoopRevivalKind
     Take Mod 'Magic MaxPeers'
+    'static class WireProtocol {'
+    Take Protocol 'MaxPeers' WireProtocol
+    '}'
     (Take CoopLifeReplicationCore $null CoopLifeReplicationCore).Replace('internal sealed class','private sealed class')
     Take Vitals 'PlayerVitals LocalVitalsCheckpointCore localVitalsCheckpoint localVitals localRecoveryVitals vitalsSendTimer LocalVitalsReady'
     Take-CoreSlice Vitals LocalRecoveryVitalsCore 'vitalsSendTimer localGhostSpeed localGunSoulWaiting ReportCountdown GhostSpeed ClearGhostSpeed ClearGunSoulWait RequestImmediateReport'

@@ -2,9 +2,6 @@ using System;
 
 namespace EtgMultiplayer
 {
-    // Entry is a caller decision: even an exact array can arrive through Slice.
-    internal enum PacketEntry { Whole, Slice, Shape }
-
     internal static class PacketValidationDispatcher
     {
         internal static bool IsCompletePacket(byte[] data, int offset, int length)

@@ -152,6 +152,7 @@ $source = @(
     'using System; using System.Collections.Generic; using System.Runtime.InteropServices; namespace EtgMultiplayer {'
     'static class WireProtocol {'
     (Member 'F:EtgMultiplayer.WireProtocol.Revision').Source
+    (Member 'F:EtgMultiplayer.WireProtocol.MaxPeers').Source
     '} internal sealed class ParticipantIdentityFlow {'
     (Member 'F:EtgMultiplayer.ParticipantIdentityFlow.ProtocolRevision').Source
     '} internal sealed class EtgMultiplayerWeaponsState {'

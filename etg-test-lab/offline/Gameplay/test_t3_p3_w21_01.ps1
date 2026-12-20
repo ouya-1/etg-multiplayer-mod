@@ -15,7 +15,8 @@ $paths = @(
     'src/Networking/EtgMultiplayerPastSceneWire.cs',
     'src/Session/EtgMultiplayerModNetworkHeartbeat.cs',
     'src/Presentation/EtgMultiplayerPlayout.cs',
-    'src/Runtime/EtgMultiplayerMod.cs'
+    'src/Runtime/EtgMultiplayerMod.cs',
+    'src/Networking/EtgMultiplayerProtocol.cs'
 ) | ForEach-Object { Join-Path $root $_ }
 $trees = @((New-TestInputIndex -SourceFiles $paths).Compilation.SyntaxTrees)
 function Member($node,[string]$name) {
@@ -102,6 +103,7 @@ namespace EtgMultiplayer {
             return 8L * ++reads;
         }
     }
+    internal static class WireProtocol { $((Member (Member $trees[9].GetRoot().Members[0] 'WireProtocol') 'MaxPeers').ToString()) }
     public static class PastSceneWire { $flags }
     public static class PlayoutFrame { $unknown }
     internal static class ProjectileWire {

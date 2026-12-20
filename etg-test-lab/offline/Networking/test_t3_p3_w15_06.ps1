@@ -89,6 +89,7 @@ $code = @(
     # Reuse the production dispatcher methods, including routing order and packet guards.
     # Only untested domains are replaced; never infer behavior for their owned opcodes.
     $dispatcher.Node.Parent.ToString()
+    "namespace EtgMultiplayer { $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketEntry').Source) }"
     "namespace EtgMultiplayer { $($inputView.Usings) $($inputView.Source) }"
     "namespace EtgMultiplayer { using Port = $hostType.PlayerShotLeasePort; internal static class PlayerShotLeasePolicy {"
     (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.PlayerShotLeasePolicy.PlayerShotHeaderSize').Source

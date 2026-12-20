@@ -126,6 +126,7 @@ if ($spiceOwner.Count -ne 1) { throw 'Expected the production Spice owner' }
 $code = @(
     'using System; using System.Collections.Generic; using System.Net; using System.Runtime.InteropServices; using System.Text; using System.Globalization; using System.Reflection;'
     'namespace EtgMultiplayer {'
+    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.SpiceWire').Source
     Block $protocol 'public static class WireProtocol' 4
     Block $protocol 'public sealed class OriginBindingTable' 4
     Block $protocol 'public struct WireEnvelope' 4

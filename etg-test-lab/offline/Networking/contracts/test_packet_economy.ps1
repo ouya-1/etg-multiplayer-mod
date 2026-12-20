@@ -87,7 +87,7 @@ function Get-EconomySource($Index, [string]$Side, $Methods) {
         foreach ($using in $domain.Node.Parent.Usings) { $using.ToString() }
         (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketEntry').Source
         Get-PacketRevisionOwner $Index
-        foreach ($owner in 'CoinWire','PickupWire') {
+        foreach ($owner in 'CoinWire','PickupWire','ActiveItemWire','CloverWire','SellWire','EnvironmentWire','MagnificenceWire','SpiceWire') {
             (Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$owner").Source
         }
         $domain.Source
@@ -96,7 +96,7 @@ function Get-EconomySource($Index, [string]$Side, $Methods) {
         '}'
     }
     'public static class WireProtocol {'
-    if ($Side -ceq 'Candidate') { (Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.WireProtocol.BasePacketSize').Source }
+    if ($Side -ceq 'Candidate') { foreach ($field in 'BasePacketSize','MaxPeers') { (Get-TestMember -Index $Index -Id "F:EtgMultiplayer.WireProtocol.$field").Source } }
     $wireIds = 'Revision','Magic','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgWorldEnvelope' |
         ForEach-Object { "F:EtgMultiplayer.WireProtocol.$_" }
     (New-TestProjection -Index $Index -MemberIds $wireIds).Code
@@ -109,6 +109,7 @@ function Get-EconomySource($Index, [string]$Side, $Methods) {
         'M:EtgMultiplayer.NpcTradeWire.Complete(System.Byte[])',
         'M:EtgMultiplayer.NpcTradeWire.CompleteRange(System.Byte[],System.Int32,System.Int32)'
     (New-TestProjection -Index $Index -MemberIds $tradeIds).Code
+    if ($Side -ceq 'Candidate') { '} }'; return }
     '} public partial class EtgMultiplayerPlugin {'
     if ($Side -ceq 'Candidate') {
         $fields = @([regex]::Matches(((@($domain.Source) + @($Methods)) -join $nl),'\bEtgMultiplayerPlugin\.(\w+)') |
@@ -155,7 +156,7 @@ $current = @(
     foreach ($name in $used) { (Get-TestMember -Index $after -Id "F:$plugin.EconomyPacketAccess.$name").Source }
     '}'
 )
-$newCode = ((Get-EconomySource $after Candidate $current) -join $nl).Replace('global::EtgMultiplayer.', 'global::Candidate.EtgMultiplayer.')
+$newCode = ((Get-EconomySource $after Candidate @()) -join $nl).Replace('global::EtgMultiplayer.', 'global::Candidate.EtgMultiplayer.')
 $after = $null
 
 $fixture = @'

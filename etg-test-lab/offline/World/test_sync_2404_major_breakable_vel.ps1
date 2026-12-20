@@ -49,6 +49,7 @@ $production = @(
 $program = @'
 using System;
 using System.Collections.Generic;
+using EnvironmentWire = EtgMultiplayer.EnvironmentWire;
 
 class EtgMultiplayerPlugin
 {
@@ -275,7 +276,7 @@ $oldTemp, $oldTmp = $env:TEMP, $env:TMP
 try {
     $env:TEMP = $env:TMP = $tmp
     [IO.File]::WriteAllText($cs, $program, [Text.Encoding]::UTF8)
-    & $csc /nologo /noconfig /langversion:5 /target:exe /r:System.dll /r:System.Core.dll '/nowarn:0649,0414,0169' "/out:$exe" $cs
+    & $csc /nologo /noconfig /langversion:5 /target:exe /r:System.dll /r:System.Core.dll '/nowarn:0649,0414,0169' "/out:$exe" $cs (Join-Path $PSScriptRoot '../../../src/Networking/EnvironmentWire.cs')
     if ($LASTEXITCODE -ne 0) { throw "csc failed: $LASTEXITCODE" }
     & $exe
     if ($LASTEXITCODE -ne 0) { throw "Regression failed: $LASTEXITCODE" }

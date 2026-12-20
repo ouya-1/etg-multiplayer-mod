@@ -1,8 +1,14 @@
 # Architecture V2：协议校验独立化与交接（2026-12-20）
 
-## 当前：Phase B 进行中，非整体收口
+## 当前：Phase B 收口冲刺中，非整体完成
 
 此前两份 `CONDITIONAL_GO` 仅作 Wave1–3+D10 的阶段评估，不替代原始 V2 单向依赖和业务局部化目标。以下协议改动均仅离线，未实机、部署或用 WINDOW；wire255、compat410 不变。
+
+### `PacketEconomy` S3 零插件收口与 28 文件纯 BCL 编译（基线 `main@bbcaac7cc`，#3199）
+
+- **#3199**：原样迁出 `src/Networking/PacketEntry.cs`（从 `EtgMultiplayerPacketValidation.cs:6` 移除原声明）；在 `WireProtocol` 新增唯一 `internal const int MaxPeers = 3`（`Mod.cs:282` 反向别名，未改 `wire255`/`compat410`）；新增 6 份纯 BCL/C# 5 Wire（`ActiveItemWire`、`CloverWire`、`SellWire`、`EnvironmentWire`、`MagnificenceWire`、`SpiceWire`），6 个宿主保留同名/类型/可见性反向别名，未碰 `ActiveEffectFeedback`/`ModProtocolIngress`/`ActiveEffectProtocol`/`SellDelivery`/`ItemSustainedTxns`。`EtgMultiplayerPacketEconomy.cs` 达成 **`EtgMultiplayerPlugin`/`Port`/宿主调用/宿主常量 = `0/0/0/0`**。
+- **独立 28 文件无插件实编（`pb_econ3_recheck_28dll`）**：Framework64 `csc /noconfig /nostdlib+ /langversion:5` 编译 28 份完整生产 `.cs` `exit 0`（`PacketEconomy.S3.dll`, 102,912 B）；`Mono.Cecil` PE 核验 `AssemblyRef=3`（仅 `mscorlib`/`System`/`System.Core`）、`TypeDef=114`、`TypeRef=64`、`EtgMultiplayer.PacketEconomy=1 TypeDef`，`EtgMultiplayerPlugin`/`EconomyPacketAccess`/`Port`/`UnityEngine` 全 **`0 TypeDef / 0 TypeRef`**。
+- **独立静审与门禁（`C:\workbase\etg-v2-phaseb-batch7`）**：`pb_econ3_review` 产品静态通过、`pb_b7_union_review`（6 处集成并集）`GO`。`BuildOnly`/`Harmony`/`2096`/`Core 11/11` 全 0；`Affected`（760 项）为 `707 PASS / 1 FAIL / 52 BLOCKED`，唯一失败为 `offline/World/test_sync_2403_chest_fuse_time.ps1` 缺 `EnvironmentWire`（`CS0103`），补入真实 `EnvironmentWire.cs` 后与 `R40B`/`M6`/`R26A` 复跑均 `exit 0`；未登记的 `Q8`/`R22B`/`R26B` 在 `8a63be1b2` 基线已同错。
 
 ### `PacketCombat` S3：`PlayerShotShapeWire` 与原位直引 `CompatBeamMeshWire`（基线 `main@61aa006fb`，#3200）
 

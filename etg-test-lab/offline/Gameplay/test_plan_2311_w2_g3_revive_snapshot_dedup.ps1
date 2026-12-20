@@ -219,7 +219,7 @@ public sealed class ReviveSnapshot2311
     }
 }
 '@
-$holder = 'internal sealed class HostCheckpointCodecAndState {' + $difficultyStorage.Code + '}'
+$holder = 'internal static class WireProtocol {' + (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.WireProtocol.MaxPeers').Source + '}' + 'internal sealed class HostCheckpointCodecAndState {' + $difficultyStorage.Code + '}'
 $production = $members.Code.Replace('EtgMultiplayer.HostCheckpointCodecAndState','HostCheckpointCodecAndState')
 $code = $harness.Replace('/* shared */', $shared.Code + [Environment]::NewLine + $holder).Replace('/* production */', $production)
 Add-Type -TypeDefinition $code -CompilerOptions $members.CompilerOptions

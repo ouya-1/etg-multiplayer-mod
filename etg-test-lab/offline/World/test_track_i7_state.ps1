@@ -8,7 +8,7 @@ $files = @(
     'World/EtgMultiplayerRooms.cs','World/EtgMultiplayerRoomMusic.cs','World/EtgMultiplayerRoomPresentation.cs',
     'World/EtgMultiplayerRoomLighting.cs','World/EtgMultiplayerRoomLightingVisual.cs','World/EtgMultiplayerDoorLordScene.cs',
     'World/EtgMultiplayerNpcShopRecovery.cs','Diagnostics/EtgMultiplayerPerfSwitches.cs',
-    'Presentation/EtgMultiplayerCameraZoom.cs','Runtime/EtgMultiplayerMod.cs'
+    'Presentation/EtgMultiplayerCameraZoom.cs','Runtime/EtgMultiplayerMod.cs','Networking/EtgMultiplayerProtocol.cs'
 ) | ForEach-Object { Join-Path $repo "src/$_" }
 $index = New-TestInputIndex -SourceFiles $files
 function I7Source([string]$type, [string[]]$members) {
@@ -54,6 +54,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 namespace I7Candidate {
+static class WireProtocol { $(I7Source 'WireProtocol' @('MaxPeers')) }
 namespace UnityEngine { public static class Random { public struct State {} } }
 struct PeerHandle {} struct Vector2 {}
 class Dungeon {} class RoomHandler {} class PlayerController {} class Component {} class AIActor {}

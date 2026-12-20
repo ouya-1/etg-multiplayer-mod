@@ -103,7 +103,7 @@ $callbackRules = @(
     }
 ) -join [Environment]::NewLine
 $constants = @(
-    foreach ($name in 'Magic','Revision','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgEnemyHitBatchAck') {
+    foreach ($name in 'Magic','Revision','MaxPeers','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgEnemyHitBatchAck') {
         Extract $wire $name -field
     }
 ) -join [Environment]::NewLine

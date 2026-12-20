@@ -87,6 +87,7 @@ $units = 'Protocol','ReliableStream','PacketSlice','ProjectileWire','CompatCatal
     'PoseBufferSlot','DifficultyRules','DoorLockWire','SharedKeysCore','IdentityRosterCore',
     'CoordinatedRestartFlagsCore','EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','WireSessionAdmissionIdentityCore','RosterAnnouncementLedgerCore','TransportPolicy' |
     ForEach-Object { Unit $_ }
+$units += $byLeaf.get_Item('SellWire.cs')
 $flags = [regex]::Matches((Source BossFlagProgress),'\bGungeonFlags\.(\w+)') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 $code = @(

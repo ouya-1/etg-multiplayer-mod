@@ -24,11 +24,11 @@ namespace EtgMultiplayer
             }
         }
 
-        private const byte MsgCloverReport = 0x5C;
-        private const byte CloverHoldingFlag = 1;
-        private const byte ChestFriendshipHoldingFlag = 2;
-        private const byte BankBagHoldingFlag = 4;
-        private const byte RewardPassiveHoldingMask = CloverHoldingFlag | ChestFriendshipHoldingFlag | BankBagHoldingFlag;
+        private const byte MsgCloverReport = CloverWire.Message;
+        private const byte CloverHoldingFlag = CloverWire.CloverHoldingFlag;
+        private const byte ChestFriendshipHoldingFlag = CloverWire.ChestFriendshipHoldingFlag;
+        private const byte BankBagHoldingFlag = CloverWire.BankBagHoldingFlag;
+        private const byte RewardPassiveHoldingMask = CloverWire.HoldingMask;
         private readonly CloverGenerationReportCore cloverGenerationReport = new CloverGenerationReportCore();
         private bool generationRemoteClover { get { return cloverGenerationReport.RemoteForGeneration; } }
 

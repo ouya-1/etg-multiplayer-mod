@@ -31,7 +31,7 @@ namespace EtgMultiplayer
 
         }
 
-        private const byte MsgSpiceState = 0xEB;
+        private const byte MsgSpiceState = SpiceWire.Message;
         private const string GenerationSpiceKey = "P:Spice";
         private readonly SpiceStageSyncCore spiceStageSync = new SpiceStageSyncCore();
         private readonly GenerationSpiceStageCore generationSpice = new GenerationSpiceStageCore();

@@ -81,7 +81,8 @@ public class $name {
 }
 Push-Location (Join-Path $PSScriptRoot '../../../..')
 try {
-    $code = "using System; using System.Text; using System.Runtime.InteropServices; static class WireProtocol { internal const uint Magic=0xf0123456u; }"
+    $code = "using System; using System.Text; using System.Runtime.InteropServices; using CloverWire=EtgMultiplayer.CloverWire; using SellWire=EtgMultiplayer.SellWire; static class WireProtocol { internal const uint Magic=0xf0123456u; }"
+    $code += [IO.File]::ReadAllText((Resolve-EtgmSrc 'CloverWire.cs')) + [IO.File]::ReadAllText((Resolve-EtgmSrc 'SellWire.cs'))
     $code += Fixture Before
     $code += Fixture After
 } finally { Pop-Location }

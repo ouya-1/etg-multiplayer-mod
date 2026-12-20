@@ -82,7 +82,7 @@ $real = @(
     'using System; using System.Collections.Generic; using System.Net; using UnityEngine; namespace EtgMultiplayer {'
     (Type-Node ((Tree (Source ($net+'EtgMultiplayerTransport.cs'))).GetRoot()) 'PeerHandle').ToString()
     'public static class WireProtocol {'
-    Part ($net+'EtgMultiplayerProtocol.cs') 'WireProtocol' @('Revision')
+    Part ($net+'EtgMultiplayerProtocol.cs') 'WireProtocol' @('Revision','MaxPeers')
     '} internal sealed class ParticipantIdentityFlow {'
     Part $identityFlow 'ParticipantIdentityFlow' @('ProtocolRevision')
     '} internal static class ProjectileWire {'

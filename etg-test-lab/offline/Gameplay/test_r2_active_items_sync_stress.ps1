@@ -151,7 +151,8 @@ if ($Source) {
     if ($economy.Count -ne 1 -or $economyConstants.Count -ne 2 -or $magic.Count -ne 1 -or $quantise.Count -ne 2) { throw 'Unexpected packet or corpse helper owner' }
     [IO.File]::AppendAllText($Out, @"
 namespace EtgMultiplayer {
-    internal static class WireProtocol { $($magic[0].ToString()) }
+    $((Get-R2Class (Resolve-EtgmSrc $repo 'ActiveItemWire.cs') 'ActiveItemWire').ToString())
+    internal static class WireProtocol { $($magic[0].ToString()) $(@($wire.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ceq 'MaxPeers' })[0].ToString()) }
     internal sealed class CorpseReplication { $($quantise -join [Environment]::NewLine) }
     public partial class EtgMultiplayerPlugin {
         internal static class PacketValidationValues { $($finite[0].ToString()) }
@@ -163,67 +164,11 @@ namespace EtgMultiplayer {
 }
 
 function Invoke-R2AuthorityStress {
-    $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+    # The shared runner now discovers the split owners and owns the native-fixture projections.
+    # Run its real SyncStress mode without duplicating source, fixture edits or protected cleanup.
     $authority = Join-Path $PSScriptRoot 'test_active_item_authority.ps1'
-    $runner = [IO.File]::ReadAllText($authority)
-    function Bind-Once([string]$body, [string]$old, [string]$new) {
-        if ($body.IndexOf($old,[StringComparison]::Ordinal) -lt 0 -or $body.IndexOf($old,[StringComparison]::Ordinal) -ne $body.LastIndexOf($old,[StringComparison]::Ordinal)) { throw "Shared fixture binding is absent or ambiguous: $old" }
-        $body.Replace($old,$new)
-    }
-    # These are input bindings only. All existing pins, runner controls, C# checks,
-    # compiler flags, failure propagation and protected scratch cleanup stay untouched.
-    $runner = Bind-Once $runner '$productText = & (Join-Path $PSScriptRoot ''../tools/extract_product_members.ps1'')' '$productText = & $extractor'
-    $runner = Bind-Once $runner '$memberText = [IO.File]::ReadAllText($members)' '$memberText = [IO.File]::ReadAllText($members) + [Environment]::NewLine + (& $extractor -Source $sourceRoot -PinView)'
-    $runner = Bind-Once $runner '$arguments += $stateCores' '$arguments += $stateCores; $arguments += $byLeaf.get_Item("EtgMultiplayerActiveEffectAuthority.cs"); $arguments += $byLeaf.get_Item("EtgMultiplayerActiveEffectProtocol.cs"); $arguments += $byLeaf.get_Item("EtgMultiplayerActiveEffectWorld.cs")'
-    $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ActiveItemAuthorityTests.cs'))
-    $fixture = Bind-Once $fixture 'private sealed class Peer' 'internal sealed class Peer'
-    $fixture = Bind-Once $fixture 'private const string EnvironmentTableSpawn = "env-table";' ''
-    $fixture = Bind-Once $fixture 'private string TableId(FlippableCover cover) { return "table-" + cover.name; }' 'private static int TableId(FlippableCover cover) { return 1; }'
-
-    # Update the shared fixture's game/session seams without changing any scenarios.
-    $fixture = Bind-Once $fixture 'private void RunWithFriendlyGoopAuthor(' 'internal void RunWithFriendlyGoopAuthor('
-    $fixture = Bind-Once $fixture 'private void StartCoroutine(' 'internal void StartCoroutine('
-    $fixture = Bind-Once $fixture 'public bool consumable;' 'public PlayerController LastOwner; public bool consumable;'
-    $fixture = Bind-Once $fixture 'public bool IsOrange;' 'public bool IsOrange, HealsBothPlayers, HasHealingSynergy, DoesRevive, ProvidesTemporaryDamageBuff;'
-    $fixture = Bind-Once $fixture 'public float EffectRadius = 5f' 'public float EffectTime; public float EffectRadius = 5f'
-    $fixture = Bind-Once $fixture 'public class SpawnObjectPlayerItem : PlayerItem' 'public class SpawnObjectPlayerItem : FixtureSummon'
-    $fixture = Bind-Once $fixture 'public class CorpseExplodeActiveItem : PlayerItem {' 'public class CorpseExplodeActiveItem : PlayerItem { public GameObject ShieldForCrisisStoneSynergy; public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }'
-    $fixture = Bind-Once $fixture 'public enum EscapeSealedRoomStyle { TELEPORTER }' 'public enum EscapeSealedRoomStyle { TELEPORTER, ESCAPE_SPIN }'
-    $fixture = Bind-Once $fixture 'HELLGEON, CATHEDRALGEON' 'HELLGEON, CATHEDRALGEON, RATGEON'
-    $fixture = Bind-Once $fixture 'RoomCategory { NORMAL, REWARD }' 'RoomCategory { NORMAL, REWARD, BOSS }'
-    $fixture = Bind-Once $fixture 'public bool IsShop;' 'public bool IsShop, IsWildWestEntrance; public Transform hierarchyParent; public AIActor GetNearestEnemy(Vector2 at, out float distance) { distance = -1f; return null; }'
-    $fixture = Bind-Once $fixture 'public class DungeonData' 'public class DungeonData : FixtureDungeonEntrance'
-    $fixture = Bind-Once $fixture 'public class PlayerController' 'public class PlayerController : FixturePlayerWorld'
-    $fixture = Bind-Once $fixture 'public Transform parent;' 'public Transform parent; public T[] GetComponentsInChildren<T>(bool includeInactive) { return new T[0]; }'
-    $fixture = Bind-Once $fixture 'public static int RoundToInt(float value)' 'public static int Clamp(int value, int minimum, int maximum) { return Math.Max(minimum, Math.Min(maximum, value)); } public static int RoundToInt(float value)'
-    $fixture = Bind-Once $fixture 'public int assignedSlot;' 'public int assignedSlot; public uint originBinding; public FixtureEnvironmentLedger environmentLedger;'
-    $fixture = Bind-Once $fixture 'Vector2 ignore)' 'Vector2 ignore, Action onComplete = null, bool ignoreQueues = false)'
-    # The standalone production type can use the same Peer as the transport double.
-    # Use an exclusive GUID staging directory, and unlink only the five known files.
-    $stage = Join-Path ([IO.Path]::GetTempPath()) ('etgm-r2-authority-view-' + [Guid]::NewGuid().ToString('N'))
-    $plain = Get-Item -LiteralPath ([IO.Path]::GetTempPath())
-    for ($p=$plain; $p; $p=$p.Parent) { if ($p.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked fixture temp path' } }
-    $null = New-Item -ItemType Directory -Path $stage
-    $testDir = Join-Path $stage 'tests'
-    $toolDir = Join-Path $stage 'tools'
-    $staged = @((Join-Path $testDir 'test_active_item_authority.ps1'),(Join-Path $testDir 'ActiveItemAuthorityTests.cs'),
-        (Join-Path $testDir 'test_r2_active_items_sync_stress.ps1'),(Join-Path $testDir 'CompatConsumableTypes.cs'),(Join-Path $toolDir 'test_input_index.ps1'))
-    try {
-        $null = New-Item -ItemType Directory -Path $testDir,$toolDir
-        [IO.File]::WriteAllText($staged[0],$runner)
-        [IO.File]::WriteAllText($staged[1],$fixture)
-        [IO.File]::Copy($PSCommandPath,$staged[2])
-        [IO.File]::Copy((Join-Path $PSScriptRoot '../../support/CompatConsumableTypes.cs'),$staged[3])
-        [IO.File]::Copy((Join-Path $repo 'tools/test_input_index.ps1'),$staged[4])
-        & $staged[0] -SyncStress -NoMutation -Label 'sync-stress' -SourceDirectory (Join-Path $repo 'src') -ExtractorPath $PSCommandPath
-        if ($LASTEXITCODE -ne 0) { throw "C# stress runner exit $LASTEXITCODE" }
-    } finally {
-        foreach ($d in $stage,$testDir,$toolDir) {
-            if ([IO.Directory]::Exists($d) -and ((Get-Item -LiteralPath $d -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Linked fixture directory: $d" }
-        }
-        foreach ($file in $staged) { [IO.File]::Delete($file) }
-        foreach ($d in $testDir,$toolDir,$stage) { if ([IO.Directory]::Exists($d)) { [IO.Directory]::Delete($d) } }
-    }
+    & $authority -SyncStress -NoMutation -Label 'sync-stress'
+    if ($LASTEXITCODE -ne 0) { throw "C# stress runner exit $LASTEXITCODE" }
 }
 
 # Use the same unmodified Roslyn product spans, .NET Framework /langversion:5 compiler,

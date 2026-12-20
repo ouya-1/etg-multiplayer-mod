@@ -121,7 +121,7 @@ function Get-HitBatchProjection($Index) {
         'private static class PacketInput {'
         (Get-TestMember -Index $Index -TypeName EtgMultiplayer.PacketInput -Kind Method -Name Slice).Source
         '} private static class WireProtocol {'
-        foreach ($name in 'Magic','Revision','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgEnemyHitBatch') {
+        foreach ($name in 'Magic','Revision','MaxPeers','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgEnemyHitBatch') {
             (Get-TestMember -Index $Index -Id "F:EtgMultiplayer.WireProtocol.$name").Source
         }
         '} private static class Port {'

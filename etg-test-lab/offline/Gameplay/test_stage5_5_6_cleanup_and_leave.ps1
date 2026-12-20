@@ -191,7 +191,7 @@ public sealed class EtgMultiplayerPlugin
     internal class GenAuthoritySendState {}
     internal class TransactionLedger : HashSet<int> {}
     internal class EnvironmentTransactionLedger : HashSet<int> {}
-    static class WireProtocol { public static uint OriginKey(uint b) { return b; } }
+    static class WireProtocol { public static uint OriginKey(uint b) { return b; } /*WIRE_MAX_PEERS*/ }
     static class TransactionDomains { public const int Blank = 1; }
     class Routes {
         public HashSet<PeerHandle> staged = new HashSet<PeerHandle>(), baselines = new HashSet<PeerHandle>();
@@ -638,5 +638,7 @@ $code = $fixture.Replace('/* OWNERS */',$outer).Replace('/* PRODUCT */',$project
     [Environment]::NewLine + $authority.Core
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath LocalLifeState))
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath ConnectionStateCore))
+$wireIndex = New-TestInputIndex -SourceFiles (Get-LifePath Protocol)
+$code = $code.Replace('/*WIRE_MAX_PEERS*/',(Get-TestMember -Index $wireIndex -Id 'F:EtgMultiplayer.WireProtocol.MaxPeers').Source)
 Add-Type -TypeDefinition $code -CompilerOptions ($product.CompilerOptions + '/nowarn:0649,0414,0169')
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()

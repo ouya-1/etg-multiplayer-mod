@@ -15,6 +15,7 @@ function Resolve-Source([string]$leaf) {
     $found[0].FullName
 }
 $files = @{
+    environmentWire = 'EnvironmentWire.cs'
     reconnectHost = 'EtgMultiplayerShrineChestResults.cs'; customHost = 'EtgMultiplayerTruthChest.cs'
     protocol = 'EtgMultiplayerProtocol.cs'
     env = 'EtgMultiplayerEnvironment.cs'; views = 'EtgMultiplayerEnvironmentReplayViews.cs'
@@ -125,7 +126,7 @@ $chest = @(
 )
 $envFixture = $trees.envTest.ToString().Replace('replayingCoopChestBreak, replayingChestFuse, replayingEnvironment, verboseLogs','replayingCoopChestBreak, verboseLogs').Replace('private int environmentColumnRegressions;', 'private long environmentColumnRegressions { get { return replayQueue.ColumnRegressions; } } private bool replayingChestFuse { get { return replayQueue.ReplayingChestFuse; } } private bool replayingEnvironment { get { return replayQueue.ReplayingEnvironment; } }')
 $trees.envTest = Parse-M6 $envFixture $files.envTest
-Run-M6 'Chest' @('fuse','wire','reconnect','custom','reconnectTest','envTest') $chest 'using Dungeonator;'
+Run-M6 'Chest' @('fuse','wire','reconnect','custom','reconnectTest','envTest','environmentWire') $chest 'using Dungeonator;'
 # Compile the actual header declaration on its standalone policy, and the constant bridge on the plugin.
 $header = Members-M6 lease 'PlayerShotHeaderSize' 'PlayerShotLeasePolicy'
 $shapeHeader = Members-M6 shotShape 'HeaderSize' 'PlayerShotShapeWire'

@@ -46,6 +46,9 @@ $peer = One (Owner 'Session/EtgMultiplayerModNetworkHeartbeat.cs') Peer
 $parts = @(
     'using System; using System.Collections.Generic; using System.Globalization; using UnityEngine; namespace EtgMultiplayer {'
     (One $proto WireSessionKey).ToString()
+    'internal static class WireProtocol {'
+    Members (One $proto WireProtocol) 'MaxPeers'
+    '}'
     'internal static class WeaponDescriptorFlow {'
     Members (Owner 'Networking/EtgMultiplayerWeaponDescriptorWire.cs' WeaponDescriptorFlow) 'CollectionHash'
     '} internal static class RemoteGunOperationPlayback {'

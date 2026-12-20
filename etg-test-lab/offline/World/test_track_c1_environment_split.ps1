@@ -211,7 +211,7 @@ $suffix = @'
 }
 }
 '@
-$code = @($prefix) + $constants + $surface + @($suffix,$rules,([IO.File]::ReadAllText($fuse).Replace('using System;','')))
+$code = @($prefix) + $constants + $surface + @($suffix,$rules,([IO.File]::ReadAllText((Resolve-EtgmSrc 'EnvironmentWire.cs'))),([IO.File]::ReadAllText($fuse).Replace('using System;','')))
 Add-Type -TypeDefinition ($code -join [Environment]::NewLine) -CompilerOptions '/langversion:5','/warn:0'
 [EtgMultiplayer.C1EnvironmentFixture]::Run()
 "C1_INTEGRITY PASS checks=$checks members=$($source.Count) files=7 harmonySites=$($currentSites.Count)"

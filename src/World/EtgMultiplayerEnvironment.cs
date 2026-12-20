@@ -88,7 +88,7 @@ namespace EtgMultiplayer
         private const byte EnvironmentSpawned = 2;
         private const byte EnvironmentOpened = 3;
         private const byte EnvironmentDamaged = 4;
-        private const byte EnvironmentTriggered = 5;
+        private const byte EnvironmentTriggered = EnvironmentWire.Triggered;
         // Client -> host only (R9.9b): "my own trigger flipped this table, decide it authoritatively".
         // The status space is part of the environment packet's meaning, which is why this slice carries
         // its own protocol revision: an older host would ignore the status and the client's flip would

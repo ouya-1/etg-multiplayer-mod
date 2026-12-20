@@ -305,10 +305,19 @@ function Fixture($src,$name) {
     # ownership/bounds probe; the allocation figure includes this fixture buffer.
     $creditBuffer = if ($name -eq 'Current') { 'byte[] damageCreditSend = new byte[size];' }
     $constants = foreach ($id in 'ActiveItemUseDatagramSize','ActiveItemProfileOffset','ActiveItemRequestFlagsOffset') {
-        Extract $src "(?:private|internal) const int $id = \d+;"
+        if ($name -ceq 'Current' -and $id -ceq 'ActiveItemUseDatagramSize') {
+            Extract $src '(?:private|internal) const int ActiveItemUseDatagramSize = ActiveItemWire\.DatagramSize;'
+        } else {
+            Extract $src "(?:private|internal) const int $id = \d+;"
+        }
     }
     $opcodes = foreach ($id in 'MsgActiveItemUse','MsgActiveItemUsed','MsgDamageCredit') {
-        Extract $src "(?:private|internal) const byte $id = 0x[0-9A-Fa-f]+;"
+        if ($name -ceq 'Current') {
+            $ownerField = @{ MsgActiveItemUse='Use'; MsgActiveItemUsed='Used'; MsgDamageCredit='DamageCredit' }[$id]
+            Extract $src "(?:private|internal) const byte $id = ActiveItemWire\.$ownerField;"
+        } else {
+            Extract $src "(?:private|internal) const byte $id = 0x[0-9A-Fa-f]+;"
+        }
     }
     # Vary the fixed array size only for synthetic boundary probes.
     $request,$answer,$credit = @($request,$answer,$credit) -replace 'new byte\[ActiveItemUseDatagramSize\]', 'new byte[size]'
@@ -360,7 +369,8 @@ $checkLatest
 "@
 }
 
-$code = "using System; using System.Runtime.InteropServices;`n" + (Fixture $before Baseline) + (Fixture $after Current) + @'
+$activeWire = [IO.File]::ReadAllText((Join-Path $source 'Networking/ActiveItemWire.cs'))
+$code = "using System; using System.Runtime.InteropServices; using ActiveItemWire=EtgMultiplayer.ActiveItemWire;`n" + $activeWire + "`n" + (Fixture $before Baseline) + (Fixture $after Current) + @'
 public static class CompareActive {
     delegate byte[] Build(int k,int n,int id,uint bits,float x,float y,byte profile);
     static void Equal(byte[] a,byte[] b) {

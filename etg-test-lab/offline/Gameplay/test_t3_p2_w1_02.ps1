@@ -89,6 +89,8 @@ $code=@"
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using ActiveItemWire=EtgMultiplayer.ActiveItemWire;
+$([IO.File]::ReadAllText((Join-Path $src 'Networking/ActiveItemWire.cs')))
 public class LedgerCheck {
 $body
 $diagnostic

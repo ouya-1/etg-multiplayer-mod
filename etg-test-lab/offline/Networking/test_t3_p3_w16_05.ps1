@@ -57,6 +57,7 @@ $worldSource=$worldNs.WithMembers($members.Add($projectedWorld)).ToString()
 $code=@(
     'using System;'
     $ns.ToString()
+    (Unit PacketEntry.cs).ToString()
     (Unit EtgMultiplayerPlayerPacketRules.cs).ToString()
     $worldSource
     'namespace EtgMultiplayer {'

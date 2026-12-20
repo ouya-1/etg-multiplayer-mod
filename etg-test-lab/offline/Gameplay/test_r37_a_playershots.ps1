@@ -50,6 +50,7 @@ public sealed class EtgMultiplayerPlugin {
 $cs += (Get-TestMember -Index $index -TypeName $wire -Kind Field -Name Revision).Source
 $cs += (Get-TestMember -Index $index -TypeName $wire -Kind Field -Name CompatibilityRevision).Source
 $cs += (Get-TestMember -Index $index -TypeName $plugin -Kind Field -Name PluginVersion).Source
+$cs += 'static class WireProtocol {' + (Get-TestMember -Index $index -TypeName $wire -Kind Field -Name MaxPeers).Source + '}'
 $cs += (Get-TestMember -Index $index -TypeName $plugin -Kind Field -Name MaxPeers).Source
 $cs += (Get-TestMember -Index $index -TypeName $plugin -Kind Field -Name Magic).Source
 $cs += (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.PlayerShotProductionFlow.PlayerShotProductionCapacity').Source

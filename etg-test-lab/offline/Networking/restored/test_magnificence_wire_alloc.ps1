@@ -46,6 +46,7 @@ $($parts -join "`n")
 $code = @'
 using System;
 using System.Globalization;
+using MagnificenceWire=EtgMultiplayer.MagnificenceWire;
 using System.Runtime.InteropServices;
 
 public static class Mathf {
@@ -121,6 +122,7 @@ public static class MagnificenceWireTest {
     }
 }
 '@
+$code += [IO.File]::ReadAllText((Resolve-EtgmSrc ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))) 'MagnificenceWire.cs'))
 $code += "`n" + (Extract $baseline Original) + "`n" + (Extract $current Updated)
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5'
 [MagnificenceWireTest]::Run()

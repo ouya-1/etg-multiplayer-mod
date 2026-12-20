@@ -50,12 +50,14 @@ foreach($name in $entries){
 # Exercise the actual economy switch branch, not a test copy of its length/revision rule.
 $economy=Owner EtgMultiplayerPacketEconomy.cs PacketEconomy
 $sw=(FindMember $economy TryValidate).Body.Statements[0]
-$case=@($sw.Sections|Where-Object {($_.Labels|ForEach-Object ToString) -ccontains 'case Port.MsgActiveItemUse:'})
+$case=@($sw.Sections|Where-Object {($_.Labels|ForEach-Object ToString) -ccontains 'case ActiveItemWire.Use:'})
 if($case.Count -ne 1){throw 'Missing canonical active-item cases'}
 $types=@(
     ($pu.Usings | ForEach-Object ToString)
     'using System.Collections; using System.Runtime.InteropServices; using Dungeonator;'
     (Unit EtgMultiplayerPacketValidation.cs).Members[0].ToString()
+    (Unit PacketEntry.cs).Members[0].ToString()
+    (Unit ActiveItemWire.cs).Members[0].ToString()
     (Unit EtgMultiplayerActiveUseLedgerCore.cs).Members[0].ToString()
     (Unit EtgMultiplayerActiveEffectRetirementRules.cs).Members[0].ToString()
     @'
@@ -89,7 +91,7 @@ namespace EtgMultiplayer {
     Members (Owner EtgMultiplayerCompatWireMap.cs CompatPickupWireMap) 'toWire fromWire localGuns ToWirePickupId FromWirePickupId'
     'internal void Map(int local,int wire){toWire[local]=wire;fromWire[wire]=local;} }'
     'internal static class WireProtocol {'
-    Members (Owner EtgMultiplayerProtocol.cs WireProtocol) 'BasePacketSize Magic Revision MaxInnerPayload DatagramBudget EnvelopeSize MsgEnemyHitBatch'
+    Members (Owner EtgMultiplayerProtocol.cs WireProtocol) 'MaxPeers BasePacketSize Magic Revision MaxInnerPayload DatagramBudget EnvelopeSize MsgEnemyHitBatch'
     '} internal sealed class ParticipantIdentityFlow {'
     Members (Owner EtgMultiplayerIdentity.cs ParticipantIdentityFlow) 'ProtocolRevision'
     '} internal struct PeerHandle { internal int key; } internal enum SendResult { Sent }'
@@ -226,7 +228,7 @@ namespace EtgMultiplayer {
         "internal static class $n { internal static bool TryValidate(byte[] d,int o,int n,byte k,PacketEntry e,out bool valid){valid=false;return false;} }"
     }
     'internal static class CombatPacketRules {internal static bool TryValidate(byte[] d,int o,int n,byte k,bool w,bool s,out bool valid){valid=false;return false;}} }'
-    'namespace EtgMultiplayer {using Port=EtgMultiplayerPlugin.EconomyPacketAccess;internal static class PacketEconomy {internal static bool TryValidate(byte[] data,int offset,int length,byte opcode,PacketEntry entry,out bool valid){switch(opcode){'
+    'namespace EtgMultiplayer {internal static class PacketEconomy {internal static bool TryValidate(byte[] data,int offset,int length,byte opcode,PacketEntry entry,out bool valid){switch(opcode){'
     $case[0].ToString()
     'default:valid=false;return false;}return true;}}}'
 ) -join [Environment]::NewLine

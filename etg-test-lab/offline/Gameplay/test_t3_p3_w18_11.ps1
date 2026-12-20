@@ -66,6 +66,7 @@ $caps = Type-Of 'src/Runtime/EtgMultiplayerMod.cs' 'EtgMultiplayerPlugin' 'MaxPe
 $binding = @"
 using System; using System.Collections.Generic; using UnityEngine;
 namespace EtgMultiplayer {
+internal static class WireProtocol { $(Members (Type-Of 'src/Networking/EtgMultiplayerProtocol.cs' 'WireProtocol') @('MaxPeers')) }
 internal sealed class EtgMultiplayerWeaponsState { $(Members $state @('remoteGunVisuals','gunVfxDropped','gunVfxLogs')) }
 public partial class EtgMultiplayerPlugin {
 $(Members $caps @('MaxPeers'))

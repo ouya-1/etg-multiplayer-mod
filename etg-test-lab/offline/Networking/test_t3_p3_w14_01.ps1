@@ -109,7 +109,7 @@ $code = @(
     foreach ($other in 'PacketActors','WorldPacketShapePolicy','PacketEconomy','PacketSession') {
         "using $other = EtgMultiplayer.UnusedDomain;"
     }
-    (Member $dispatch PacketEntry).ToString()
+    (Member (Read-Namespace 'Networking/PacketEntry.cs') PacketEntry).ToString()
     'internal static class UnusedDomain { internal static bool TryValidate(byte[] d,int o,int n,byte op,PacketEntry e,out bool v){ throw new Exception("Not a pose entry"); } }'
     'internal static class CombatPacketRules { internal static bool TryValidate(byte[] d,int o,int n,byte op,bool whole,bool shape,out bool v){ throw new Exception("Not a pose entry"); } }'
     (Member $dispatch PacketValidationDispatcher).ToString()

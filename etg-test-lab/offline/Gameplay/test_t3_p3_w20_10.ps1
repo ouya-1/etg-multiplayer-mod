@@ -158,7 +158,7 @@ namespace EtgMultiplayer {
  $(Pick $authority 'TryPeerBySlot' ActiveItemAuthorityFlow)
  }
  internal sealed class ParticipantIdentityFlow { $(Pick ($S+'EtgMultiplayerIdentity.cs') 'ProtocolRevision' ParticipantIdentityFlow) }
- public static class WireProtocol { $(Pick ($N+'EtgMultiplayerProtocol.cs') 'Revision Magic' WireProtocol) }
+ public static class WireProtocol { $(Pick ($N+'EtgMultiplayerProtocol.cs') 'Revision Magic MaxPeers' WireProtocol) }
  public struct PeerHandle : IEquatable<PeerHandle> {
  public int id; public bool Equals(PeerHandle other) { return id == other.id; }
  public override bool Equals(object o) { return o is PeerHandle && Equals((PeerHandle)o); }
@@ -426,7 +426,7 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
 }}
 '@
 $trees=[Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
-foreach ($rel in @($entry,$hostFile,($I+'EtgMultiplayerActiveEffectsState.cs'),($I+'EtgMultiplayerActiveEffectRetirementRules.cs'),($I+'EtgMultiplayerActiveUseLedgerCore.cs'),($I+'EtgMultiplayerActiveItemResendTraceCore.cs'),($C+'EtgMultiplayerCombatHitScopeCore.cs'),($S+'EtgMultiplayerSessionAuthorityCore.cs'),(($T+'EtgMultiplayerDrillRequestCore.cs')),'src/Gameplay/ItemsAndOther/Economy/EtgMultiplayerTransactionLedger.cs')) {
+foreach ($rel in @($entry,$hostFile,($N+'ActiveItemWire.cs'),($I+'EtgMultiplayerActiveEffectsState.cs'),($I+'EtgMultiplayerActiveEffectRetirementRules.cs'),($I+'EtgMultiplayerActiveUseLedgerCore.cs'),($I+'EtgMultiplayerActiveItemResendTraceCore.cs'),($C+'EtgMultiplayerCombatHitScopeCore.cs'),($S+'EtgMultiplayerSessionAuthorityCore.cs'),(($T+'EtgMultiplayerDrillRequestCore.cs')),'src/Gameplay/ItemsAndOther/Economy/EtgMultiplayerTransactionLedger.cs')) {
     $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source $rel),$options,$rel))
 }
 foreach ($s in @($projection,$game,$checks,$protocolPiece)) { $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s,$options)) }

@@ -246,7 +246,8 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 namespace EtgMultiplayer {
-    internal static class WireProtocol { $($magic[0].ToString()) }
+    $((ActiveType 'ActiveItemWire.cs' ActiveItemWire).ToString())
+    internal static class WireProtocol { $($magic[0].ToString()) $(@($wireType.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ceq 'MaxPeers' })[0].ToString()) }
     internal sealed partial class CompatPickupWireMap {
         $($mapFields -join [Environment]::NewLine)
         // This fixture models identical catalogs with explicitly registered synthetic IDs.

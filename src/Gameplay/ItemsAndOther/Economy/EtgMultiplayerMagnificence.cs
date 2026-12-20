@@ -64,10 +64,10 @@ namespace EtgMultiplayer
     //     落后就每 0.5 秒重发一次；重复的包在主机侧是幂等的（delta = sum − 已采纳，重复即 0）。
     public partial class EtgMultiplayerPlugin
     {
-        private const byte MsgMagnificenceState = 0x8E;   // host -> clients（楼层作用域）
-        private const byte MsgMagnificencePickup = 0x8F;  // client -> host（楼层作用域）
-        private const int MagnificenceStateSize = 44;
-        private const int MagnificencePickupSize = 24;
+        private const byte MsgMagnificenceState = MagnificenceWire.State;   // host -> clients（楼层作用域）
+        private const byte MsgMagnificencePickup = MagnificenceWire.Pickup;  // client -> host（楼层作用域）
+        private const int MagnificenceStateSize = MagnificenceWire.StateSize;
+        private const int MagnificencePickupSize = MagnificenceWire.PickupSize;
         private const int MagnificenceSlots = MaxPeers + 1;
         // 主机心跳：即使什么都没变也重播一次，晚加入/刚重连的客户端因此不需要单独的"补发"路径。
         private const float MagnificenceBroadcastInterval = 0.5f;

@@ -55,6 +55,7 @@ $harness = @"
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using EnvironmentWire = EtgMultiplayer.EnvironmentWire;
 class EtgMultiplayerPlugin
 {
     $members
@@ -267,7 +268,7 @@ $exe = Join-Path $dir 'Fuse.exe'
 $null = New-Item -ItemType Directory -Path $dir
 try {
     [IO.File]::WriteAllText($cs, $harness, [Text.Encoding]::UTF8)
-    & $csc /nologo /langversion:5 /nowarn:0649 /target:exe "/out:$exe" $cs
+    & $csc /nologo /langversion:5 /nowarn:0649 /target:exe "/out:$exe" $cs (Join-Path $PSScriptRoot '../../../src/Networking/EnvironmentWire.cs')
     if ($LASTEXITCODE) { throw "csc failed: $LASTEXITCODE" }
     & $exe
     if ($LASTEXITCODE) { throw "Fuse regression failed: $LASTEXITCODE" }

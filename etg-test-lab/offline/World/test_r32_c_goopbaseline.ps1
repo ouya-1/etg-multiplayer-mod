@@ -84,7 +84,7 @@ $code = @(
     '}'
     (Source ActiveItemResendTraceCore).Substring((Source ActiveItemResendTraceCore).IndexOf('    internal sealed class ActiveItemResendTraceCore')).TrimEnd().TrimEnd('}').TrimEnd()
     'static class WireProtocol {'
-    Consts (Source Protocol) 'Revision|CompatibilityRevision|Magic'
+    Consts (Source Protocol) 'Revision|CompatibilityRevision|Magic|MaxPeers'
     '}'
     Span $items 'public class GameManager {' 'static class SpawnManager'
     Span $items 'enum CustomSynergyType' 'public enum CoreDamageTypes'
@@ -384,7 +384,7 @@ try {
     $env:TMP=$env:TEMP=$dir
     [IO.File]::WriteAllText($cs,$code)
     Plain $cs
-    & "$fw\csc.exe" /nologo /noconfig /utf8output /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $wire (Resolve-EtgmSrc $root 'EtgMultiplayerGoopReplayTimingRules.cs') (Resolve-EtgmSrc $root 'EtgMultiplayerActiveEffectRetirementRules.cs')
+    & "$fw\csc.exe" /nologo /noconfig /utf8output /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $wire (Resolve-EtgmSrc $root 'ActiveItemWire.cs') (Resolve-EtgmSrc $root 'EtgMultiplayerGoopReplayTimingRules.cs') (Resolve-EtgmSrc $root 'EtgMultiplayerActiveEffectRetirementRules.cs')
     if ($LASTEXITCODE) {throw "R32C compile failed: $LASTEXITCODE"}
     Plain $exe
     & $exe

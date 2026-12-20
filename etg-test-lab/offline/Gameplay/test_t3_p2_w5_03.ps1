@@ -235,6 +235,7 @@ $parts['EtgMultiplayerProjectileWire'].ToString()
 ($parts['EtgMultiplayerHeroSacrifice'].Members | Where-Object { $_ -is [EnumDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'CoopRevivalKind' }).ToString()
 'internal static class WireProtocol {'
 (MethodText 'EtgMultiplayerProtocol' 'BasePacketSize')
+(MethodText 'EtgMultiplayerProtocol' 'MaxPeers')
 '}'
 'public sealed class CoopLifeProbe {'
 (MethodText $rec 'coopRecoveryInteraction')
