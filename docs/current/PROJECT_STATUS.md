@@ -1,8 +1,8 @@
 # 当前项目状态
 
-## 当前阶段：Architecture V2 第二阶段收口（仅离线）
+## 当前阶段：Architecture V2 维护场景复核（仅离线）
 
-**基于 #3208**：C2 无重复策略不拆。D #3209 接通四类会话清理；E #3210 难度交权威提交、热加入不反调布局；F #3211 Goop 安装按实写和覆盖判定，首报本地发送被接受后才发布水位，不等于对端收到。wire255/compat410 不变。构建、Harmony、Core 11/11 通过；2096 两次分配断言失败，原入口复测 669/669。Affected 708 PASS / 0 FAIL / 52 BLOCKED，与 C1 逐项一致。[集成门禁、失败与复测](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
+**基于 #3212**：#3213 分离入站、合包与八族适配；#3214 去掉 Actor/Economy 道具桥，统一卖坑校验；#3215 收回 28 个 setter；#3216 统一 Marine 掉盔判序。五角色 1280 组分发对照通过。wire255/compat410、Harmony 不变。#3217 前移夹具编译后 2096 三次 669/669。构建、Harmony、Core 11/11 通过；Affected 708 PASS / 0 FAIL / 52 BLOCKED，逐项同基线。大厅和 World 仍集中。[剩余计划、失败与复测](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
 
 ## 发行与现场记录
 

@@ -52,10 +52,9 @@ public static class W804Audit
                 ((NamespaceDeclarationSyntax)parent.Parent).Name.ToString()=="EtgMultiplayer";
             if(file==A && pluginType) {
                 var gate=cls.Members.OfType<FieldDeclarationSyntax>().Single(f=>f.Declaration.Variables.Any(v=>v.Identifier.ValueText=="armorDropSequenceGate"));
-                Check(Flat(gate)=="privatereadonlyArmorDropSequenceGateCorearmorDropSequenceGate=newArmorDropSequenceGateCore();","armor seen holder");
                 Model.Add(gate.ToString());
             }
-            if(file==A && nestedPlugin && name=="ArmorDropSequenceGateCore" && cls.TypeParameterList==null) {
+            if(file==A && name=="ArmorDropSequenceGateCore") {
                 Model.Add(cls.ToString());
             }
             if(file==V && pluginType) {
@@ -264,12 +263,12 @@ $model += @'
         a.AcceptPlayerVitals(1,Report(2,3,"C"));Check(a.vitalsRevision==3 && b.vitalsRevision==0,"advance/isolation");
         a.settlementFinalized=true;a.AcceptPlayerVitals(1,Report(3,4,"D"));Check(a.vitalsRevision==3,"finalized rejects");
         a.old=initial; a.vitalsLocalState.selfEquipCachedText="old";a.vitalsLocalState.vitalsReportPage=3;a.vitalsLocalState.vitalsSnapshotPage=2;
-        Check(a.armorDropSequenceGate.TryMarkSeen(99,0) && !a.armorDropSequenceGate.TryMarkSeen(99,99)
-            && b.armorDropSequenceGate.TryMarkSeen(99,0),"armor replay gate seeded independently");
+        Check(a.armorDropSequenceGate.ShouldReplay(99,2,1) && !a.armorDropSequenceGate.ShouldReplay(99,2,1)
+            && b.armorDropSequenceGate.ShouldReplay(99,2,1),"armor replay gate seeded independently");
         Check(a.localRecoveryVitals.TakeReportTick(0f) && a.localRecoveryVitals.ReportCountdown>0f, "report timer seeded");
         a.ResetVitalsSession();
-        Check(a.armorDropSequenceGate.TryMarkSeen(1,99) && !a.armorDropSequenceGate.TryMarkSeen(1,1)
-            && !b.armorDropSequenceGate.TryMarkSeen(99,99),"only the reset owner accepts the next armor sequence");
+        Check(a.armorDropSequenceGate.ShouldReplay(1,2,1) && !a.armorDropSequenceGate.ShouldReplay(1,2,1)
+            && !b.armorDropSequenceGate.ShouldReplay(99,2,1),"only the reset owner accepts the next armor sequence");
         Check(a.localRecoveryVitals.ReportCountdown==0f,"reset requests immediate vitals report");
         Check(String.Join(",",a.trace)=="slots:old:3,incoming:old:3,equipment:old:3,scratch:new:3,ids:new:3,pending:new:0,contacts:new:0,curse:new:0,stats:new:0,meters:new:0","reset observable order");
         Check(a.vitalsRevision==0 && a.localVitals.sequence==0 && !Object.ReferenceEquals(initial,a.localVitals) && a.playerVitals.Count==0,"session drops old reference");

@@ -85,7 +85,7 @@ namespace EtgMultiplayer
 
         private static bool IsCompleteSellControlPacket(byte[] packet)
         {
-            return SellDeliveryChannel.IsCompleteSellControlPacket(packet);
+            return PacketEconomy.IsSellControl(packet, 0, packet.Length);
         }
 
         private void SendSellControlAck(byte kind, int id, uint revision)

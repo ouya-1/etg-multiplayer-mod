@@ -43,12 +43,15 @@ static class WireProtocol {
                 $code += '}'
             }
             SellDelivery {
+                foreach ($wire in 'SellWire','EnvironmentWire') {
+                    $code += Extract (Get-Content -Raw -LiteralPath (Resolve-EtgmSrc "$wire.cs")) "internal static class $wire.*?^    }"
+                }
                 # Extract the three packet-writing blocks without networking or game state.
                 $code += @'
 static class Sell {
     const uint Magic = WireProtocol.Magic;
-    const byte MsgSellControl=100, ProtocolRevision=255, SellPitStage=2,
-        EnvironmentTriggered=1, EnvironmentSellPit=5;
+    const byte MsgSellControl=SellWire.Control, ProtocolRevision=255, SellPitStage=SellWire.PitStage,
+        EnvironmentTriggered=EnvironmentWire.Triggered, EnvironmentSellPit=EnvironmentWire.SellPit;
     struct Point { public float x,y; }
     struct State { public int id; public uint revision; public Point position; public float hitPoints; }
 '@

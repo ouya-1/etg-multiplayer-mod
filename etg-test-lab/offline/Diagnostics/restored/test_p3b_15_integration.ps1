@@ -17,7 +17,7 @@ $groups = [ordered]@{
     Runtime = 'EtgPluginContext EtgDomainRoutes Mod'
     Session = 'Session Lifecycle ModNetworkHeartbeat Reconnect ConnectionStateCore SessionAuthorityAccess SessionAuthorityCore DifficultyModes'
     World = 'World Floors Rooms ChallengeSnapshotClockCore NativeEnemyObstacles'
-    Networking = 'Transport ModProtocolIngress StateCoalesce Protocol ChallengeRoomTransport ChallengeRoomWire PacketSlice StatsWire ActorPacketWire'
+    Networking = 'Transport ModProtocolIngress IngressAdapter StateCoalesce Protocol ChallengeRoomTransport ChallengeRoomWire PacketSlice StatsWire ActorPacketWire'
     'Gameplay/Combat' = 'ModEnemyLifecycle Combat CombatHitScopeCore EnemyProjectileSpeed'
     'Gameplay/ItemsAndOther/Quest' = 'ChallengeReveal'
     Diagnostics = 'RoomVisibilityCountersCore RoomVisibilityDiagnostics'
@@ -171,21 +171,16 @@ $portParts = @(Ports World IEtgWorldPacketRoute 4) + @(Ports ModEnemyLifecycle I
 Ordered 'B04 envelope' (Member World DispatchWorldEnvelope) @('if (!AdmitWorldEnvelope(', 'worldReplayOrigin.AdmitWorldEnvelope(', '!source.Equals(manualPeer)', 'return;', 'DeliverWorldInner(')
 Ordered 'B04 ACK lease' (Member World DispatchClientWorldPacket) @('++hitReceiveDepth;', 'try', 'HandleWorldPacket(data, from);', 'finally', 'combatHitScope.RestoreAck(previous);', '--hitReceiveDepth;')
 Ordered 'B05 native enable' (Member ModEnemyLifecycle EnemyEnableHook) @('inst.ObserveOldKingActor(__instance);','inst.RenewAuthoredAudioEnemyLease(__instance);','inst.OnEnemyEnabled(__instance);')
-Ordered 'C06 ingress' (Member ModProtocolIngress HandleWorldPacket) @('type == WorldKeys.MsgFloorDescriptor','port.AcceptFloorDescriptor(data);','type == SessionKeys.MsgSessionStart || type == SessionKeys.MsgFloorSync','HandleStateCoalescedBatch(port, data, from, true);',
+Ordered 'C06 ingress' (Member ModProtocolIngress HandleWorldPacket) @('port.TryHandleControl(type, data)','HandleStateCoalescedBatch(port, data, from, true);',
     'TryDownProgressAndActors(', 'TryDownProjectilesAndEconomy(', 'TryDownBossEffects(', 'TryDownPlayerPresentation(', 'TryDownSceneAndRoom(', 'TryDownActionsAndCorpses(', 'TryDownEnemyAndChallenge(', 'TryDownRunAndEquipment(')
 Ordered 'C06 coalesced' (Member ModProtocolIngress HandleStateCoalescedBatch) @('if (!StateFrameCoalesceWire.TryUnpackSlices(', 'return;', 'DispatchStateCoalescedBatch(port, data, source, clientReceiving, count);')
-$spawn = @((Member ModProtocolIngress TryDownProgressAndActors).DescendantNodes() | Where-Object { $_ -is [IfStatementSyntax] -and (Tokens $_.Condition) -ceq (Lex 'type == ActorKeys.MsgEnemySpawn') })
+$ingressPort = Member IngressAdapter ProtocolIngressPort
+Ordered 'C06 control' (One $ingressPort.Members TryHandleControl) @('type == MsgFloorDescriptor','owner.AcceptFloorDescriptor(data);','type == MsgSessionStart || type == MsgFloorSync')
+$spawn = @((One $ingressPort.Members TryDownProgressAndActors).DescendantNodes() | Where-Object { $_ -is [IfStatementSyntax] -and (Tokens $_.Condition) -ceq (Lex 'type == ActorPacketWire.MsgEnemySpawn') })
 if ($spawn.Count -ne 1) { throw 'STRUCT C06/spawn branch' }
 $spawn = $spawn[0]
-$ingressOwners = @($trees.NativeEnemyObstacles.GetRoot().Members.Members | Where-Object {
-    $_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and
-    @($_.Members | Where-Object { $_ -is [StructDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ProtocolIngressPort' }).Count -eq 1
-})
-if ($ingressOwners.Count -ne 1) { throw 'Expected one plugin partial owning ProtocolIngressPort' }
-$ingressPort = One $ingressOwners[0].Members ProtocolIngressPort
-$spawnPort = One $ingressPort.Members ProgressAndActorsPort
-$spawnPortParts = @((Field $spawnPort owner)) + @(foreach ($name in 'ProgressAndActorsPort','IsClient','SpawnEnemy') { One $spawnPort.Members $name })
-$spawnCode = "private struct ProgressAndActorsPort {" + ($spawnPortParts -join [Environment]::NewLine) + '}'
+$spawnPortParts = @((Field $ingressPort owner)) + @(foreach ($name in 'ProtocolIngressPort','SpawnEnemy') { One $ingressPort.Members $name })
+$spawnCode = "private struct ProtocolIngressPort {" + ($spawnPortParts -join [Environment]::NewLine) + "public bool Dispatch(byte type,byte[] data){ if ($($spawn.Condition)) $($spawn.Statement) return false; }}"
 $enemySpawnOpcode = Field (Unit Mod) MsgEnemySpawn
 $actors = Member Mod TickFrameActors
 $tick = 'domainRoutes.TickEnemy(dt);'
@@ -278,9 +273,8 @@ internal sealed class EtgMultiplayerPlugin : IEtgWorldPacketRoute, IEtgEnemyLife
     void Cold(){ $first }
     void ActorSlot(float dt){ $($tickSlot[0]) }
     $enemySpawnOpcode
-    static class ActorKeys { internal const byte MsgEnemySpawn=EtgMultiplayerPlugin.MsgEnemySpawn; }
     $spawnCode
-    bool SpawnSlot(byte type,byte[] data){ var port=new ProgressAndActorsPort(this); if ($($spawn.Condition)) $($spawn.Statement) return false; }
+    bool SpawnSlot(byte type,byte[] data){ return new ProtocolIngressPort(this).Dispatch(type,data); }
 
     enum LinkState { Idle, Connected }
     LinkState link; bool hosting, HasManualPeer, sessionStarted, recoveryRuntimeEnabled;

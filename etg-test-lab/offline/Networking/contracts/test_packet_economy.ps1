@@ -149,13 +149,6 @@ $after = New-PacketDomainIndex
 $validator = Get-PacketDomainValidator $after B06
 $actual = @(Get-PacketOuterCases $after $validator | ForEach-Object Opcode | Sort-Object)
 if (($actual -join ',') -ne ($ops -join ',')) { throw 'PacketEconomy owner set mismatch' }
-$current = @(
-    'internal static class EconomyPacketAccess {'
-    $used = [regex]::Matches((Get-TestMember -Index $after -Id 'T:EtgMultiplayer.PacketEconomy').Source,'\bPort\.(\w+)') |
-        ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
-    foreach ($name in $used) { (Get-TestMember -Index $after -Id "F:$plugin.EconomyPacketAccess.$name").Source }
-    '}'
-)
 $newCode = ((Get-EconomySource $after Candidate @()) -join $nl).Replace('global::EtgMultiplayer.', 'global::Candidate.EtgMultiplayer.')
 $after = $null
 

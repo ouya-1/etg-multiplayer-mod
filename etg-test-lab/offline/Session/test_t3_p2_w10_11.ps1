@@ -1,126 +1,166 @@
-# Strict C#5 source ownership audit and in-memory projection of the real gate, handler and reset boundary.
-$ErrorActionPreference='Stop'
-Set-StrictMode -Version Latest
-$src=(Resolve-Path (Join-Path $PSScriptRoot '../../../src')).Path
-$files=@(Get-ChildItem -LiteralPath $src -Recurse -Force -File -Filter '*.cs')
-$opt=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-$armor='Gameplay/ItemsAndOther/Loot/EtgMultiplayerPlayerArmorDrop.cs'
-$vitals='Gameplay/ItemsAndOther/Coop/EtgMultiplayerVitals.cs'
-$pieces=@{}; $counts=@{decl=0;raw=0;accept=0;reset=0;type=0}
-function Audit($r,$path,$c){
- foreach($t in $r.DescendantTokens()){
-  $n=$t.ValueText
-  if($n -cnotin 'armorDropSequenceGate','ArmorDropSequenceGateCore','hasPlayerArmorDropSequence'){continue}
-  $p=$t.Parent
-  if($n -ceq 'hasPlayerArmorDropSequence'){
-   $cl=$p;while($null -ne $cl -and $cl.GetType().Name -ne 'ClassDeclarationSyntax'){$cl=$cl.Parent}
-   if($path -cne $armor -or $null -eq $cl -or $cl.Identifier.ValueText -cne 'ArmorDropSequenceGateCore'){throw 'outside backing access (write/read/ref/out)'}
-   $c.raw++;continue
-  }
-  if($n -ceq 'ArmorDropSequenceGateCore'){
-   if($path -cne $armor){throw 'outside Core use'}
-   if($p.GetType().Name -eq 'ClassDeclarationSyntax'){
-    if($p.Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or ($p.Modifiers.Text -join ' ') -cne 'private sealed' -or $p.Members.Count -ne 3 -or ($p.Members[0].DescendantTokens().Text -join '') -cne 'privateboolhasPlayerArmorDropSequence;'){throw 'Core shape'}
-    $pieces.Core=$p.ToString()
-   }else{
-    $f=$p;while($null -ne $f -and $f.GetType().Name -ne 'FieldDeclarationSyntax'){$f=$f.Parent}
-    if($null -eq $f -or $f.Declaration.Variables[0].Identifier.ValueText -cne 'armorDropSequenceGate'){throw 'extra Core alias'}
-   }
-   $c.type++;continue
-  }
-  if($p.GetType().Name -eq 'VariableDeclaratorSyntax'){
-   $f=$p.Parent.Parent
-   if($path -cne $armor -or ($f.DescendantTokens().Text -join '') -cne 'privatereadonlyArmorDropSequenceGateCorearmorDropSequenceGate=newArmorDropSequenceGateCore();'){throw 'invalid owner'}
-   $pieces.Owner=$f.ToString();$c.decl++;continue
-  }
-  $a=$p.Parent
-  if($a.GetType().Name -ne 'MemberAccessExpressionSyntax' -or $a.Expression.SpanStart -ne $p.SpanStart -or $a.Parent.GetType().Name -ne 'InvocationExpressionSyntax'){throw 'owner escape/write/ref/out'}
-  $m=$a;while($null -ne $m -and $m.GetType().Name -ne 'MethodDeclarationSyntax'){$m=$m.Parent}
-  if($null -eq $m){throw 'owner outside method'}
-  if($path -ceq $armor -and $m.Identifier.ValueText -ceq 'HandlePlayerArmorDrop' -and $a.Name.Identifier.ValueText -ceq 'TryMarkSeen'){$c.accept++;continue}
-  if($path -ceq $vitals -and $m.Identifier.ValueText -ceq 'ResetVitalsSession' -and $a.Name.Identifier.ValueText -ceq 'ResetSeen'){$c.reset++;continue}
-  throw 'unexpected owner call'
- }
+$ErrorActionPreference = 'Stop'
+$root = Join-Path $PSScriptRoot '../../..'
+. (Join-Path $root 'tools/test_input_index.ps1')
+$index = New-TestInputIndex -SourceFiles @(foreach ($path in @(
+    'Gameplay/ItemsAndOther/Loot/EtgMultiplayerPlayerArmorDrop.cs',
+    'Gameplay/ItemsAndOther/Coop/EtgMultiplayerVitals.cs',
+    'Session/EtgMultiplayerModNetworkHeartbeat.cs',
+    'Networking/EtgMultiplayerPlayerArmorDropWire.cs',
+    'Networking/EtgMultiplayerProtocol.cs'
+)) { Join-Path $root "src/$path" })
+$plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+function Member([string]$id) { (Get-TestMember -Index $index -Id $id).Node }
+$gate = Member "F:$plugin.armorDropSequenceGate"
+$trigger = @($gate.Parent.Members | Where-Object { $_.Identifier.ValueText -ceq 'PlayerArmorDropTrigger' })
+if ($trigger.Count -ne 1) { throw 'Expected one physical trigger' }
+$wire = Member 'T:EtgMultiplayer.PlayerArmorDropWire'
+$encode = foreach ($name in 'Message','Size','NativeWord','Build','Read') {
+    $wire.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name }
 }
-foreach($file in $files){
- $s=[IO.File]::ReadAllText($file.FullName);$tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s,$opt);$r=$tree.GetRoot()
- if($r.ContainsDiagnostics){foreach($d in $tree.GetDiagnostics()){if($d.Severity -eq 'Error'){throw "$($file.Name): $d"}}}
- $path=[IO.Path]::GetRelativePath($src,$file.FullName).Replace('\','/')
- if($s -cmatch 'armorDropSequenceGate|ArmorDropSequenceGateCore|hasPlayerArmorDropSequence|\\[uU]'){Audit $r $path $counts}
- if($path -cnotin $armor,$vitals,'Networking/EtgMultiplayerPlayerArmorDropWire.cs'){continue}
- foreach($n in $r.DescendantNodes()){
-  $kind=$n.GetType().Name
-  if($kind -eq 'StructDeclarationSyntax' -and $n.Identifier.ValueText -ceq 'PlayerArmorDropEvent'){$pieces.Event=$n.ToString()}
-  if($kind -eq 'FieldDeclarationSyntax' -and $n.Declaration.Variables[0].Identifier.ValueText -ceq 'playerArmorDropSequence'){$pieces.Seq=$n.ToString()}
-  if($kind -ne 'MethodDeclarationSyntax'){continue}
-  switch -CaseSensitive ($n.Identifier.ValueText){
-   'Read' {if($path -ceq 'Networking/EtgMultiplayerPlayerArmorDropWire.cs'){$pieces.Read=$n.ToString()}}
-   'HandlePlayerArmorDrop' {$pieces.Handle=$n.ToString()}
-   'ResetVitalsSession' {
-    $ss=@($n.Body.Statements);for($i=1;$i -lt $ss.Count-2;$i++){
-     if(($ss[$i].DescendantTokens().Text -join '') -cne 'armorDropSequenceGate.ResetSeen();'){continue}
-     if(($ss[$i-1].DescendantTokens().Text -join '') -cne 'hasReceivedVitals=false;' -or ($ss[$i+1].DescendantTokens().Text -join '') -cne 'vitalsBroadcastTimer=0f;' -or
-        ($ss[$i+2].DescendantTokens().Text -join '') -cne 'localRecoveryVitals.RequestImmediateReport();'){throw 'reset order'}
-     $pieces.Reset=($ss[$i-1].ToString(),$ss[$i].ToString(),$ss[$i+1].ToString(),$ss[$i+2].ToString() -join [Environment]::NewLine)
+$reset = (Member "M:$plugin.ResetVitalsSession").Body.Statements
+$start = [array]::IndexOf([string[]]@($reset | ForEach-Object ToString),'hasReceivedVitals = false;')
+if ($start -lt 0) { throw 'Missing vitals reset' }
+$report = foreach ($name in 'vitalsSendTimer','ReportCountdown','RequestImmediateReport','TakeReportTick') {
+    (Member "T:$plugin.LocalRecoveryVitalsCore").Members | Where-Object {
+        $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
     }
-   }
-  }
- }
 }
-if($counts.decl -ne 1 -or $counts.raw -ne 4 -or $counts.type -ne 3 -or $counts.accept -ne 1 -or $counts.reset -ne 1 -or $pieces.Count -ne 7){throw "audit counts: $($counts | Out-String) pieces=$($pieces.Keys)"}
-$h=$pieces.Handle -replace '\s',''
-if($h -cnotlike '*if(!armorDropSequenceGate.TryMarkSeen(value.Sequence,playerArmorDropSeenSequence))return;playerArmorDropSeenSequence=value.Sequence;if(value.Slot!=mySlot)ReplayPlayerArmorDrop(value);*'){throw 'handler order'}
-$neg=0
-foreach($code in 'hasPlayerArmorDropSequence=true;','F(ref hasPlayerArmorDropSequence);','F(out (hasPlayerArmorDropSequence));','F(armorDropSequenceGate);','armorDropSequenceGate=null;'){
- $r=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText("class X {void F(){ $code }}",$opt).GetRoot()
- try{Audit $r 'negative.cs' @{}}catch{if($_.Exception.Message -notmatch 'outside backing|owner escape'){throw};$neg++;continue};throw "missed: $code"
-}
-$vr=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $src $vitals)),$opt).GetRoot()
-$report=@($vr.DescendantNodes() | Where-Object { $_.GetType().Name -eq 'ClassDeclarationSyntax' -and $_.Identifier.ValueText -ceq 'LocalRecoveryVitalsCore' })
-if($report.Count -ne 1){throw 'local recovery vitals owner'}
-$reportMembers=@(foreach($name in 'vitalsSendTimer','ReportCountdown','RequestImmediateReport','TakeReportTick'){
- $hit=@($report[0].Members | Where-Object { if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { $_.Declaration.Variables.Identifier.ValueText -ccontains $name } elseif ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]) { $_.Identifier.ValueText -ceq $name } })
- if($hit.Count -ne 1){throw "local recovery vitals owner: $name"}
- $hit[0].ToString()
-})
-$model=@"
+$model = @"
 using System;
 using System.Reflection;
-$($pieces.Event)
-static class PlayerArmorDropWire { $($pieces.Read) }
-public class Rig {
-$($pieces.Core)
-$($pieces.Owner)
-$($pieces.Seq)
-$($pieces.Handle)
-byte mySlot=1; bool hasReceivedVitals=true; float vitalsBroadcastTimer=3;
-sealed class LocalRecoveryVitalsCore {
- $($reportMembers -join [Environment]::NewLine)
-}
-readonly LocalRecoveryVitalsCore localRecoveryVitals = new LocalRecoveryVitalsCore();
-float vitalsSendTimer { get { return localRecoveryVitals.ReportCountdown; } }
-void Reset(){ $($pieces.Reset) }
-bool Seen(){return (bool)typeof(ArmorDropSequenceGateCore).GetField("hasPlayerArmorDropSequence",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(armorDropSequenceGate);}
-int replays; byte replaySlot; bool fail;
-void ReplayPlayerArmorDrop(PlayerArmorDropEvent e){Check(Seen() && playerArmorDropSeenSequence==e.Sequence,"commit before replay");replays++;replaySlot=e.Slot;if(fail)throw new InvalidOperationException();}
-void Receive(uint seq,byte slot){byte[] b=new byte[32];b[5]=slot;BitConverter.GetBytes(seq).CopyTo(b,8);HandlePlayerArmorDrop(b);}
-static int assertions;static void Check(bool b,string s){if(!b)throw new Exception(s);assertions++;}
-public static int Run(){
- Rig a=new Rig(),b=new Rig();Check(!a.Seen()&&!b.Seen()&&a.playerArmorDropSeenSequence==0&&b.playerArmorDropSeenSequence==0&&!Object.ReferenceEquals(a.armorDropSequenceGate,b.armorDropSequenceGate),"defaults/isolation");
- a.Receive(0xFFFFFFFEu,1);Check(a.Seen()&&a.playerArmorDropSeenSequence==0xFFFFFFFEu&&a.replays==0&&!b.Seen(),"first own seat recorded, no replay");
- a.Receive(0xFFFFFFFEu,2);a.Receive(0xFFFFFFFDu,2);a.Receive(0x7FFFFFFEu,2);Check(a.replays==0&&a.playerArmorDropSeenSequence==0xFFFFFFFEu,"duplicate/backward/half-range");
- a.Receive(1,2);Check(a.replays==1&&a.replaySlot==2&&a.playerArmorDropSeenSequence==1,"uint wrap forward");a.Receive(0xFFFFFFFFu,2);Check(a.replays==1&&a.playerArmorDropSeenSequence==1,"old across wrap");
- a.Receive(0x80000000u,3);Check(a.replays==2&&a.playerArmorDropSeenSequence==0x80000000u,"maximum positive delta");
- b.Receive(10,2);a.playerArmorDropSequence=71;Check(a.localRecoveryVitals.TakeReportTick(0f) && a.vitalsSendTimer>0f,"active reporting timer");a.Reset();Check(!a.Seen()&&a.playerArmorDropSeenSequence==0x80000000u&&a.playerArmorDropSequence==71&&!a.hasReceivedVitals&&a.vitalsSendTimer==0&&a.vitalsBroadcastTimer==0,"reset flag only");Check(b.Seen()&&b.playerArmorDropSeenSequence==10&&b.replays==1,"other instance unchanged");
- a.Receive(0x80000000u,2);Check(a.replays==3&&a.Seen(),"same previous accepted after reset");a.Reset();a.Receive(5,2);Check(a.replays==4&&a.playerArmorDropSeenSequence==5,"new session lower seq");
- a.fail=true;bool threw=false;try{a.Receive(6,2);}catch(InvalidOperationException){threw=true;}Check(threw&&a.replays==5&&a.Seen()&&a.playerArmorDropSeenSequence==6,"throw leaves accepted seq");a.Receive(6,2);Check(a.replays==5,"throw does not enable replay");
- return assertions;
-}
+using System.Runtime.InteropServices;
+$(Member 'T:EtgMultiplayer.ArmorDropSequenceGateCore')
+$(Member 'T:EtgMultiplayer.PlayerArmorDropEvent')
+static class WireProtocol { $(Member 'F:EtgMultiplayer.WireProtocol.Magic') }
+static class PlayerArmorDropWire { $($encode -join [Environment]::NewLine) }
+public class EtgMultiplayerPlugin {
+    const byte ProtocolRevision = 255;
+    $gate
+    sealed class Peer { $(Member "F:$plugin.Peer.assignedSlot") $(Member "F:$plugin.Peer.armorDrops") }
+    $($trigger[0])
+    $(Member "M:$plugin.HandlePlayerArmorDropUplink(System.Byte[],${plugin}.Peer)")
+    $(Member "M:$plugin.HandlePlayerArmorDrop(System.Byte[])")
+    sealed class LocalRecoveryVitalsCore { $($report -join [Environment]::NewLine) }
+    readonly LocalRecoveryVitalsCore localRecoveryVitals = new LocalRecoveryVitalsCore();
+    bool hasReceivedVitals = true;
+    float vitalsBroadcastTimer = 3;
+    void Reset() { $($reset[$start..($start+3)] -join [Environment]::NewLine) }
+
+    public struct Vector3 { public float x,y,z; }
+    public class DebrisObject {
+        public Vector3 position;
+        public DebrisObject transform { get { return this; } }
+        public float angularVelocity;
+        public void Trigger(Vector3 force, float height, float spin) { angularVelocity=spin; }
+    }
+    public class GameObject { public PlayerController GetComponent<T>() { return GameManager.Instance.PrimaryPlayer; } }
+    public enum PlayableCharacters { Soldier }
+    public class PlayerController {
+        public PlayableCharacters characterIdentity;
+        public GameObject lostAllArmorAltVfx = new GameObject();
+    }
+    class GameManager {
+        internal static GameManager Instance = new GameManager();
+        internal PlayerController PrimaryPlayer = new PlayerController();
+    }
+    static class BraveResources { internal static object Load(string name) { return new GameObject(); } }
+    static EtgMultiplayerPlugin Instance;
+    bool LocalVitalsReady() { return true; }
+    bool IsClient;
+    byte mySlot = 1;
+    int manualPeer = 42;
+    byte[] sent;
+    int broadcasts, replays;
+    bool failReplay;
+    PlayerArmorDropEvent replay;
+    void SendWorldPacket(byte[] packet,int target) { Check(target==42,"wrong host"); sent=packet; }
+    void BroadcastWorldPacket(byte[] packet) { sent=packet; broadcasts++; }
+    void ReplayPlayerArmorDrop(PlayerArmorDropEvent value) {
+        if (!IsClient) Check(sent!=null && PlayerArmorDropWire.Read(sent).Sequence==value.Sequence,"broadcast before replay");
+        replays++;
+        replay=value;
+        if (failReplay) throw new InvalidOperationException();
+    }
+    static byte[] Packet(uint sequence,byte slot) {
+        return PlayerArmorDropWire.Build(new PlayerArmorDropEvent { Sequence=sequence, Slot=slot },ProtocolRevision);
+    }
+    void Receive(uint sequence,byte slot) { HandlePlayerArmorDrop(Packet(sequence,slot)); }
+    void Drop() {
+        Instance=this;
+        var player=GameManager.Instance.PrimaryPlayer;
+        PlayerArmorDropTrigger(new DebrisObject(),new Vector3(),3,7,player.lostAllArmorAltVfx,player);
+    }
+    static int assertions;
+    static void Check(bool ok,string message) { if(!ok)throw new Exception(message); assertions++; }
+    const BindingFlags PrivateInstance=BindingFlags.NonPublic|BindingFlags.Instance;
+    uint History() {
+        object receiver=typeof(ArmorDropSequenceGateCore).GetField("downstream",PrivateInstance).GetValue(armorDropSequenceGate);
+        return (uint)receiver.GetType().GetField("previous",PrivateInstance).GetValue(receiver);
+    }
+    public static int Run() {
+        foreach (var owner in new[] { typeof(ArmorDropSequenceGateCore),typeof(ArmorDropSequenceGateCore.Receiver) }) {
+            foreach (var field in owner.GetFields(PrivateInstance|BindingFlags.Public|BindingFlags.Static))
+                Check(field.IsPrivate && !field.IsStatic,"shared or exposed sequence storage");
+        }
+        var client=new EtgMultiplayerPlugin { IsClient=true };
+        var other=new EtgMultiplayerPlugin { IsClient=true };
+        var host=new EtgMultiplayerPlugin();
+        var first=new Peer { assignedSlot=1 };
+        var second=new Peer { assignedSlot=2 };
+        client.Drop();
+        var local=PlayerArmorDropWire.Read(client.sent);
+        Check(client.broadcasts==0 && local.Slot==1 && local.Sequence==1 && local.Alternate && local.Spin==7,"local event after trigger");
+        host.Drop();
+        Check(host.broadcasts==1 && PlayerArmorDropWire.Read(host.sent).Slot==0 && PlayerArmorDropWire.Read(host.sent).Sequence==1,"host event");
+        host.HandlePlayerArmorDropUplink(client.sent,second);
+        Check(host.broadcasts==1 && host.replays==0,"wrong seat");
+        host.HandlePlayerArmorDropUplink(client.sent,first);
+        Check(host.broadcasts==2 && host.replays==1 && host.replay.Sequence==2 && host.replay.Alternate && host.replay.Spin==7,"global relay sequence");
+        host.HandlePlayerArmorDropUplink(client.sent,first);
+        host.HandlePlayerArmorDropUplink(Packet(0x80000001u,1),first);
+        host.HandlePlayerArmorDropUplink(Packet(uint.MaxValue,1),first);
+        Check(host.broadcasts==2 && host.replays==1,"duplicate, half-range, stale");
+        host.HandlePlayerArmorDropUplink(Packet(1,2),second);
+        Check(host.replay.Sequence==3 && host.replay.Slot==2,"per-connection admission and rejected slot did not advance");
+        host.HandlePlayerArmorDropUplink(Packet(uint.MaxValue,1),new Peer { assignedSlot=1 });
+        Check(host.replay.Sequence==4,"replacement accepts first");
+        host.failReplay=true;
+        bool hostThrew=false;
+        try { host.HandlePlayerArmorDropUplink(Packet(2,1),first); } catch(InvalidOperationException) { hostThrew=true; }
+        host.HandlePlayerArmorDropUplink(Packet(2,1),first);
+        Check(hostThrew && host.broadcasts==5 && host.replays==4,"throw cannot reopen relay");
+        client.Receive(0xfffffffeu,1);
+        client.Receive(0xfffffffeu,2); client.Receive(0xfffffffdu,2); client.Receive(0x7ffffffeu,2);
+        Check(client.replays==0,"own seat recorded; duplicate, backward, half-range rejected");
+        client.Receive(1,2); client.Receive(uint.MaxValue,2);
+        Check(client.replays==1 && client.replay.Slot==2 && client.replay.Sequence==1,"forward wrap and late packet");
+        client.Receive(0x80000000u,3);
+        Check(client.replays==2,"maximum positive delta");
+        other.Receive(10,2);
+        Check(client.localRecoveryVitals.TakeReportTick(0f) && client.localRecoveryVitals.ReportCountdown>0f,"active timer");
+        Check(client.History()==0x80000000u,"accepted history");
+        client.Reset();
+        Check(client.History()==0x80000000u,"reset preserves history");
+        Check(!client.hasReceivedVitals && client.vitalsBroadcastTimer==0 && client.localRecoveryVitals.ReportCountdown==0,"vitals reset");
+        other.Receive(10,2);
+        Check(other.replays==1,"isolated reset");
+        client.Receive(0x80000000u,2); client.Reset(); client.Receive(5,2);
+        Check(client.replays==4,"same and lower first after reset");
+        client.Drop();
+        Check(PlayerArmorDropWire.Read(client.sent).Sequence==2,"reset retains outgoing");
+        client.failReplay=true;
+        bool threw=false;
+        try { client.Receive(6,2); } catch(InvalidOperationException) { threw=true; }
+        client.Receive(6,2);
+        Check(threw && client.replays==5,"throw cannot reopen accepted event");
+        typeof(ArmorDropSequenceGateCore).GetField("outgoing",PrivateInstance).SetValue(host.armorDropSequenceGate,uint.MaxValue);
+        host.Drop();
+        Check(PlayerArmorDropWire.Read(host.sent).Sequence==1,"skip zero");
+        return assertions;
+    }
 }
 "@
-$tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($model,$opt)
-$refs=[Microsoft.CodeAnalysis.MetadataReference[]]@([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile([object].Assembly.Location))
-$options=[Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary).WithOverflowChecks($true)
-$comp=[Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('W1011_'+[guid]::NewGuid().ToString('N'),[Microsoft.CodeAnalysis.SyntaxTree[]]@($tree),$refs,$options)
-$stream=[IO.MemoryStream]::new();try{$out=$comp.Emit($stream);if(!$out.Success){throw ($out.Diagnostics -join [Environment]::NewLine)};$checks=[Reflection.Assembly]::Load($stream.ToArray()).GetType('Rig').GetMethod('Run').Invoke($null,$null)}finally{$stream.Dispose()}
-Write-Output "PASS W10-11 trees=$($files.Count) owners=1 handlerCalls=1 resetCalls=1 rawOutsideReads=0 rawOutsideWrites=0 refOut=0 escapes=0 negatives=$neg CSharp5Checks=$checks"
+$types = Add-Type -TypeDefinition $model -CompilerOptions '/langversion:5','/checked+','/nowarn:0649' -PassThru
+$entry = $types | Where-Object Name -ceq 'EtgMultiplayerPlugin'
+$checks = $entry::Run()
+"PASS ArmorDrop C#5 checks=$checks; real trigger body, codec, relay, receive and vitals reset; native=false"

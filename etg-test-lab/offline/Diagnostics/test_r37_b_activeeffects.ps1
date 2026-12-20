@@ -30,7 +30,7 @@ if($flags -match 'if \(!unknown' -or !$flags.Contains('answer.packet[ActiveItemR
 $gate=(Span 'internal static void HandleActiveItemUsed(EtgMultiplayerPlugin host, byte[] packet)' 'PlayerItem item = ReadActiveItem' $protocol).
     Replace('internal static void HandleActiveItemUsed(EtgMultiplayerPlugin host, byte[] packet)','private void HandleActiveItemUsed(byte[] packet)').
     Replace('EtgMultiplayerActiveEffectsState state = host.AuthorityState;', 'R37B host = this; State state = host.AuthorityState;').
-    Replace('EtgMultiplayerPlugin.EconomyPacketAccess.','').Replace('V.','').Replace('ValidationValues.','')
+    Replace('ActiveItemWire.Used','MsgActiveItemUsed').Replace('V.','').Replace('ValidationValues.','')
 $dup=(Span 'if (replayedReceipt != null)' 'if (oldOwnResult) return;' $protocol).Replace('V.','').Replace('Limits.','')
 $dup=$dup.Substring(0,$dup.LastIndexOf('}'))
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"

@@ -118,7 +118,6 @@ $protocolNames=''
 if ($lifted) {
     $protocolNames = @"
         internal static class PacketValidationValues { $(Pick $feedback IsFinite PacketValidationValues) }
-        internal static class EconomyPacketAccess { $(Pick $feedback MsgActiveItemUsed EconomyPacketAccess) }
 "@
     $protocolPiece = @"
 $((Tree $proto).Usings.ToString())

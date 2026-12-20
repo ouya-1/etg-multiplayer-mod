@@ -299,21 +299,18 @@ namespace EtgMultiplayer {
     # Project the live ProtocolIngressRoutes prefix, adapting only its port calls
     # to this fixture's established counters and unrelated-handler failure sinks.
     $ingress = (Get-TestMember -Index $index -Id ('T:EtgMultiplayer.ProtocolIngressRoutes')).Node
-    $ingressHost = Source NativeEnemyObstacles
+    $ingressHost = Source IngressAdapter
     foreach ($pin in 'ingressRoutes.HandleWorldPacket(', 'owner.DispatchBossFlagProgress(data);',
         'owner.hwpChunkEntered++','owner.hwpStatsEntered++') {
         if (!$ingressHost.Contains($pin)) { throw "Missing protocol ingress port: $pin" }
     }
     if (@($ingress.Members | Where-Object { $_.Identifier.ValueText -ceq 'HandleWorldPacket' }).Count -ne 1) { throw 'Expected current ingress owner' }
-    (Part ModProtocolIngress 'internal void HandleWorldPacket(Port port, ' 'if (TryDownProjectilesAndEconomy(').
-        Replace('Port port, ', '').Replace('WorldKeys.','').Replace('PlayerKeys.','').Replace('SessionKeys.','').
-        Replace('port.CountChunkEntry();','hwpChunkEntered++;').Replace('port.CountStatsEntry();','hwpStatsEntered++;').
-        Replace('HandleStateCoalescedBatch(port, ', 'HandleStateCoalescedBatch(').
-        Replace('TryDownProgressAndActors(port.ProgressAndActors, ', 'TryDownProgressAndActors(').Replace('port.','')
+    (Member IngressAdapter 'public bool TryHandleControl(' 12).Replace('GoopWire.MsgGoopChunk','MsgGoopChunk').Replace('owner.','')
+    (Part ModProtocolIngress 'internal void HandleWorldPacket<Port>(' 'if (port.TryDownProjectilesAndEconomy(').
+        Replace('<Port>', '').Replace('Port port, ', '').Replace('where Port : struct, IPort','').
+        Replace('HandleStateCoalescedBatch(port, ', 'HandleStateCoalescedBatch(').Replace('port.','')
     'throw new Exception("E9 missed progress dispatch");}'
-    (Part ModProtocolIngress 'private static bool TryDownProgressAndActors(' 'else if (type == ActorKeys.MsgEnemySnap)').
-        Replace('private static bool','private bool').Replace('Port.ProgressAndActorsPort port, ', '').
-        Replace('PlayerKeys.','').Replace('port.','')
+    (Part IngressAdapter 'public bool TryDownProgressAndActors(' 'else if (type == EnemySnapWire.Message)').Replace('owner.','')
     'throw new Exception("E9 missed boss flag branch");}'
     Part World 'private void HandleClientWorldPacket(' 'if (connection.recoveryRequired'
     'throw new Exception("ACK reached gameplay dispatch");}'

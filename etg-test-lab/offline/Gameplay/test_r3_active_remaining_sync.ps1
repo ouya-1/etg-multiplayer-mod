@@ -228,14 +228,11 @@ if($missing.Count){throw ('Unbound real active-item members: '+($missing -join '
 $feedback=ActiveType 'EtgMultiplayerActiveEffectFeedback.cs' EtgMultiplayerPlugin
 $packetValues=@($feedback.Members|Where-Object {$_.Identifier.ValueText -ceq 'PacketValidationValues'})
 $finite=@($packetValues.Members|Where-Object {$_.Identifier.ValueText -ceq 'IsFinite'})
-$economy=@($feedback.Members|Where-Object {$_.Identifier.ValueText -ceq 'EconomyPacketAccess'})
-$economyValues=@($economy.Members|Where-Object {$_.Declaration.Variables.Identifier.ValueText -cin @('MsgActiveItemUse','MsgActiveItemUsed')})
 $wireType=ActiveType 'EtgMultiplayerProtocol.cs' WireProtocol
 $magic=@($wireType.Members|Where-Object {$_.Declaration.Variables.Identifier.ValueText -ceq 'Magic'})
 $corpse=ActiveType 'EtgMultiplayerCorpses.cs' CorpseReplication
 $quantise=@($corpse.Members|Where-Object {$_.Identifier.ValueText -cin @('QuantiseCorpsePosition','QuantiseCorpseDirection')})
-if($packetValues.Count -ne 1 -or $finite.Count -ne 1 -or $economy.Count -ne 1 -or
-    $economyValues.Count -ne 2 -or $magic.Count -ne 1 -or $quantise.Count -ne 2){throw 'Unbound real active validation/corpse wire boundary'}
+if($packetValues.Count -ne 1 -or $finite.Count -ne 1 -or $magic.Count -ne 1 -or $quantise.Count -ne 2){throw 'Unbound real active validation/corpse wire boundary'}
 $map=ActiveType 'EtgMultiplayerCompatWireMap.cs' CompatPickupWireMap
 $mapFields=@($map.Members|Where-Object { @((ActiveNames $_)|Where-Object {
     $_ -cin 'toWire','fromWire','localGuns','ToWirePickupId','FromWirePickupId'
@@ -256,7 +253,6 @@ namespace EtgMultiplayer {
     internal sealed class CorpseReplication { $($quantise -join [Environment]::NewLine) }
     public partial class EtgMultiplayerPlugin {
         internal static class PacketValidationValues { $($finite[0].ToString()) }
-        internal static class EconomyPacketAccess { $($economyValues -join [Environment]::NewLine) }
     }
 }
 "@

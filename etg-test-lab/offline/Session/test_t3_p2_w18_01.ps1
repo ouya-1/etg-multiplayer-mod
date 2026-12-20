@@ -171,10 +171,10 @@ public sealed class W1801Audit : CSharpSyntaxWalker
         var reopenCall = routes["AcceptLobbyRemoval/ReopenMenuAfterLeave"];
         var rejectPort = PortProjection(rejectCommand, "ProtocolIngressPort");
         var reopenPort = PortProjection(reopenCommand, "SteamDirectoryHost");
-        Need(Flat(Method(rejectCommand).Body) == "{owner.sessionAdmission.RecordEnvelopeReject();owner.ProfileInvalidPacket(global::EtgMultiplayer.StateFrameCoalesceWire.Message);}", "batch reject must count before profiling on its owner");
+        Need(Flat(Method(rejectCommand).Body) == "{owner.sessionAdmission.RecordEnvelopeReject();owner.ProfileInvalidPacket(StateFrameCoalesceWire.Message);}", "batch reject must count before profiling on its owner");
         Need(Flat(Method(reopenCommand).Body) == "{owner.sessionAdmission.RequestMenuReopenAfterLeave();}", "menu request must reach its owner exactly once");
         Need(TypeOf(rejectCall).Identifier.ValueText == "ProtocolIngressRoutes" && Method(rejectCall).ParameterList.Parameters.Any(p => Flat(p) == "Portport")
-            && rejectCall.Ancestors().OfType<NamespaceDeclarationSyntax>().First().Usings.Any(u => Flat(u) == "usingPort=EtgMultiplayerPlugin.ProtocolIngressPort;"), "batch reject on wrong port");
+            && TypeOf(rejectCommand).BaseList.Types.Any(t => Flat(t) == "ProtocolIngressRoutes.IPort"), "batch reject on wrong port");
         Need(TypeOf(reopenCall).Identifier.ValueText == "SteamDirectoryCoordinator" && TypeOf(reopenCall).Members.OfType<FieldDeclarationSyntax>().Any(f => Flat(f) == "privatereadonlyEtgMultiplayerPlugin.SteamDirectoryHostport;"), "menu reopen on wrong port");
         var removalGuard = Guard(reopenCall,"GameManager.HasInstance");
         var set = Method(At("SetManualPeer","BeginAdmissionAttempt"));

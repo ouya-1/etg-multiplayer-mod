@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $root = ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))
 $exitFile = 'src/Networking/EtgMultiplayerModProtocolIngress.cs'
-$hostFile = 'src/World/EtgMultiplayerNativeEnemyObstacles.cs'
+$hostFile = 'src/Networking/EtgMultiplayerIngressAdapter.cs'
 $serviceFile = 'src/Networking/EtgMultiplayerPacketWorld.cs'
 $worldFile = 'src/World/EtgMultiplayerWorld.cs'
 $baseline = '482c1432bffd7eaccc80d90e00412cb94ef2818b'
@@ -37,13 +37,14 @@ function CodeOnly([string]$s) { $s -replace '(?m)//[^\n]*','' }
 $old = Original $exitFile
 $new = Source $exitFile
 $hostNow = Source $hostFile
-$beforeHost = (Tree (Original $hostFile)).GetRoot()
+$partsNow = One ((Tree (Source 'src/World/EtgMultiplayerNativeEnemyObstacles.cs')).GetRoot().Members | Where-Object {
+    $_.Members.Members.Identifier.Text -ccontains 'HandleEnemySubParts'
+}) 'enemy subparts receiver'
 $afterHost = (Tree $hostNow).GetRoot()
 $oldOwner = (Tree $old).GetRoot().Members[0].Members[0]
 $domain = (Tree $new).GetRoot().Members[0].Members
 if ($domain.Count -ne 1 -or $domain[0].Identifier.Text -cne 'ProtocolIngressRoutes' -or
     $domain[0].Modifiers.ToString() -cne 'internal sealed') { throw 'Ingress is not a standalone sealed route owner' }
-Same $beforeHost.Usings.ToString() $afterHost.Usings.ToString() 'host usings'
 $serviceNow = Source $serviceFile
 if ($serviceNow -match '\bpartial\s+class\s+EtgMultiplayerPlugin\b') {
     throw 'PacketWorld still declares a plugin partial'
@@ -58,13 +59,6 @@ $offlineHost = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($host
 if ($offlineHost.DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.Text -ceq 'HandleWorldPacket'
 }) { throw 'Relocated protocol adapter leaked into the difficulty-offline build' }
-function Fields($n) { @($n.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
-    $_.Modifiers.ToString() -notmatch '\b(static|const)\b' } | ForEach-Object { $_.Declaration.Variables.Identifier.Text }) }
-Same ((Fields $oldOwner) -join ',') (((Fields $adapter) -replace '^ingressRoutes$','ingressState') -join ',') 'direct plugin fields'
-foreach ($name in 'EnemySubPartsState','EnemySubPartsPort') {
-    $plain=(Member $adapter $name).ToString().Replace('global::EtgMultiplayer.EnemySubParts.','').Replace('System.Collections.Generic.','')
-    Same (Member $oldOwner $name).ToString() $plain "$name access and type layout"
-}
 $entry=Member $adapter 'HandleWorldPacket'
 if ($entry.Modifiers.ToString() -cne 'private' -or $entry.ReturnType.ToString() -cne 'void' -or
     $entry.ParameterList.ToString() -cne '(byte[] data, PeerHandle from)') { throw 'Changed Harmony-original method' }
@@ -78,7 +72,7 @@ foreach ($f in 'src/Gameplay/ItemsAndOther/Items/EtgMultiplayerActiveEffects.cs'
     }
 }
 $order=@('ProgressAndActors','ProjectilesAndEconomy','BossEffects','PlayerPresentation','SceneAndRoom','ActionsAndCorpses','EnemyAndChallenge','RunAndEquipment')
-$ordered=@([regex]::Matches((Member $domain[0] 'HandleWorldPacket').Body.ToString(),'if \(TryDown(\w+)\(') | ForEach-Object {$_.Groups[1].Value})
+$ordered=@([regex]::Matches((Member $domain[0] 'HandleWorldPacket').Body.ToString(),'port\.TryDown(\w+)\(') | ForEach-Object {$_.Groups[1].Value})
 Same ($order -join ',') ($ordered -join ',') 'downstream priority'
 
 # Resolve actual constant values and callback signatures from the checkout. No hand-authored opcode table.
@@ -136,10 +130,6 @@ function Constant([string]$owner,[string]$field,[bool]$required) {
     }
     if ($required) { throw "Cannot bind protocol constant $owner.$field" }
 }
-$aliases=@{}
-foreach($m in [regex]::Matches($new,'using (\w+) = EtgMultiplayerPlugin\.(\w+);')) {
-    $aliases[$m.Groups[1].Value]='EtgMultiplayerPlugin+'+$m.Groups[2].Value
-}
 $oldRoutes=(Member $oldOwner 'HandleWorldPacket').ToString()+[char]10+
     (($oldOwner.Members | Where-Object {$_.Identifier.Text -clike 'TryDown*'} | ForEach-Object {$_.ToString()}) -join [char]10)
 # Supply the old entry's private constant only to the pinned Before assembly.
@@ -155,10 +145,9 @@ foreach($m in [regex]::Matches((CodeOnly $oldRoutes),'(?<![.\w])(Msg\w+|Protocol
     if($m.Value -ceq 'MsgGenAuthority'){continue}
     Constant 'EtgMultiplayerPlugin' $m.Value $true
 }
-foreach($m in [regex]::Matches((CodeOnly ($oldRoutes+$new)),'(?<![.\w])([A-Z]\w+)\.(\w+)\b')){
+foreach($m in [regex]::Matches((CodeOnly ($oldRoutes+$new+$hostNow)),'(?<![.\w])([A-Z]\w+)\.(\w+)\b')){
     $cls=$m.Groups[1].Value; $field=$m.Groups[2].Value
-    if ($aliases.ContainsKey($cls)) {$cls=$aliases[$cls]}
-    if ($cls -eq 'StateFrameCoalesceWire') {continue}
+    if ($cls -in 'StateFrameCoalesceWire','PacketEntry') {continue}
     Constant $cls $field $false
 }
 foreach($n in 'Revision','Magic','MaxInnerPayload','MsgWorldEnvelope','ScopeUnknown','ScopeRun','ScopeFloor','ScopeControl','CompatibilityRevision'){
@@ -218,6 +207,16 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 namespace EtgMultiplayer {
+internal enum PacketEntry { Whole }
+internal static class PacketValidationDispatcher {
+    internal static bool TryValidatePacketShape(byte[] data,int offset,int count,byte tag,out bool valid){
+        return EtgMultiplayerPlugin.TryValidatePacketShape(data,offset,count,tag,out valid);
+    }
+    internal static bool IsCompletePacketCore(byte[] data,int offset,int count,PacketEntry entry){
+        if(offset!=0 || count!=data.Length || entry!=PacketEntry.Whole) throw new Exception("wrong fallback range");
+        return EtgMultiplayerPlugin.IsCompletePacket(data);
+    }
+}
 internal sealed class AIActor {}
 internal sealed class GripMasterBanishEvent {}
 internal interface IEtgEnemyLifecycleRoute { void SpawnEnemy(byte[] data); }
@@ -257,12 +256,12 @@ public partial class EtgMultiplayerPlugin:IEtgEnemyLifecycleRoute {
     void ProfileCoalescedChild(byte opcode,long t){events.Add("profile:"+opcode+":"+t);}
     // Two real range validators supply the admitted and truncated typed children. A deliberately
     // unowned shape exercises the whole-packet fallback contract, not the full shape matrix.
-    static bool TryValidatePacketShape(byte[] d,int offset,int n,byte tag,out bool valid){
+    internal static bool TryValidatePacketShape(byte[] d,int offset,int n,byte tag,out bool valid){
         if(tag==MsgBossState){valid=IsCompleteBossState(n,d[offset+6],d[offset+7]);return true;}
         if(tag==MsgRoomState){valid=IsCompleteRoomStatePacket(n,d[offset+6],d[offset+7]);return true;}
         valid=false;return false;
     }
-    static bool IsCompletePacket(byte[] d){return d.Length==12&&d[5]!=0xee;}
+    internal static bool IsCompletePacket(byte[] d){return d.Length==12&&d[5]!=0xee;}
     readonly List<string> events=new List<string>(); readonly List<byte[]> buffers=new List<byte[]>();
     internal void Mark(string name,byte[] d,int tag){events.Add(name+":"+tag+":"+(d==null?"-":(d[4]+":"+d.Length+":"+d[d.Length-1])));if(d!=null)buffers.Add(d);}
     void HandleClientWorldPacket(byte[] d,PeerHandle from){Mark("up",d,from.id);}
@@ -377,7 +376,7 @@ function Compile([string]$tag,[string[]]$parts) {
 $shared=@($projected,$common,(Source 'src/Networking/EtgMultiplayerIngressState.cs'),(Source 'src/Networking/EtgMultiplayerGoopIngressCountersCore.cs'),
     (Source 'src/Networking/EtgMultiplayerTransportPolicy.cs'))
 $ref=Compile 'Before' ($shared+@($old,$legacyGenFixture))
-$now=Compile 'After' ($shared+@($new,('using System; namespace EtgMultiplayer {'+$adapter.ToString()+'}')))
+$now=Compile 'After' ($shared+@($new,$hostNow,('using System; '+$partsNow.ToString())))
 $before=$ref::AllRoutes();$after=$now::AllRoutes()
 if($before.Length -ne 1280 -or $after.Length -ne $before.Length){throw 'Incomplete role/byte matrix'}
 for($i=0;$i -lt $before.Length;$i++){if($before[$i] -cne $after[$i]){throw "Route mismatch case $i : $($before[$i]) vs $($after[$i])"}}

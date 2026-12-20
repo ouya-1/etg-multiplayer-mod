@@ -524,7 +524,7 @@ namespace EtgMultiplayer
             internal global::System.Collections.Generic.Dictionary<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity> authoredAudioEmitterIds { get { return Plugin.authoredAudioEmitterIds; } }
             internal global::System.Collections.Generic.Dictionary<object, AuthoredAudioLeaseIdentity> authoredAudioGunOwnerIds { get { return Plugin.authoredAudioGunOwnerIds; } }
             internal global::System.Collections.Generic.Dictionary<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity> authoredAudioGunEmitterIds { get { return Plugin.authoredAudioGunEmitterIds; } }
-            internal bool authoredAudioSackEnabled { get { return Plugin.authoredAudioSackEnabled; } set { Plugin.authoredAudioSackEnabled = value; } }
+            internal bool authoredAudioSackEnabled { get { return Plugin.authoredAudioSackEnabled; } }
             internal global::EtgMultiplayer.AuthoredAudioDeliveryInbox authoredAudioInbox { get { return Plugin.authoredAudioInbox; } }
             internal AuthoredAudioBaselineDebtCore authoredAudioBaselineDebt { get { return Plugin.authoredAudioBaselineDebt; } }
             internal bool authoredAudioHostDeliveryBusy { get { return Plugin.authoredAudioHostDeliveryBusy; } set { Plugin.authoredAudioHostDeliveryBusy = value; } }

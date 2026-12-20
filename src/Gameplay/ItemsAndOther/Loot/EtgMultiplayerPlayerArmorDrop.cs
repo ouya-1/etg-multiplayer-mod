@@ -7,29 +7,45 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class ArmorDropSequenceGateCore
     {
-        private const byte MsgPlayerArmorDrop = PlayerArmorDropWire.Message;
-        private uint playerArmorDropSequence, playerArmorDropSeenSequence;
-        private readonly ArmorDropSequenceGateCore armorDropSequenceGate = new ArmorDropSequenceGateCore();
+        private uint outgoing;
+        private Receiver downstream;
 
-        private sealed class ArmorDropSequenceGateCore
+        internal struct Receiver
         {
-            private bool hasPlayerArmorDropSequence;
+            private bool seen;
+            private uint previous;
 
-            public bool TryMarkSeen(uint sequence, uint previous)
+            internal bool TryAccept(uint sequence)
             {
-                if (hasPlayerArmorDropSequence && unchecked((int)(sequence - previous)) <= 0)
-                    return false;
-                hasPlayerArmorDropSequence = true;
+                if (seen && unchecked((int)(sequence - previous)) <= 0) return false;
+                seen = true;
+                previous = sequence;
                 return true;
             }
 
-            public void ResetSeen()
-            {
-                hasPlayerArmorDropSequence = false;
-            }
+            internal void ResetSeen() { seen = false; }
         }
+
+        internal uint NextSequence()
+        {
+            outgoing = outgoing == uint.MaxValue ? 1u : outgoing + 1u;
+            return outgoing;
+        }
+
+        internal bool ShouldReplay(uint sequence, int slot, int localSlot)
+        {
+            return downstream.TryAccept(sequence) && slot != localSlot;
+        }
+
+        internal void ResetSeen() { downstream.ResetSeen(); }
+    }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgPlayerArmorDrop = PlayerArmorDropWire.Message;
+        private readonly ArmorDropSequenceGateCore armorDropSequenceGate = new ArmorDropSequenceGateCore();
 
         public static IEnumerable<CodeInstruction> PlayerArmorDropTranspiler(
             IEnumerable<CodeInstruction> instructions, ILGenerator generator)
@@ -71,10 +87,9 @@ namespace EtgMultiplayer
                 || player.characterIdentity != PlayableCharacters.Soldier) return;
             PlayerController marine = ((GameObject)BraveResources.Load("PlayerMarine")).GetComponent<PlayerController>();
             Vector3 position = debris.transform.position;
-            if (++plugin.playerArmorDropSequence == 0) ++plugin.playerArmorDropSequence;
             PlayerArmorDropEvent value = new PlayerArmorDropEvent {
                 Slot = plugin.IsClient ? plugin.mySlot : (byte)0,
-                Alternate = prefab == marine.lostAllArmorAltVfx, Sequence = plugin.playerArmorDropSequence,
+                Alternate = prefab == marine.lostAllArmorAltVfx, Sequence = plugin.armorDropSequenceGate.NextSequence(),
                 X = position.x, Y = position.y, Z = position.z, Height = height, Spin = debris.angularVelocity
             };
             byte[] packet = PlayerArmorDropWire.Build(value, ProtocolRevision);
@@ -85,12 +100,8 @@ namespace EtgMultiplayer
         private void HandlePlayerArmorDropUplink(byte[] packet, Peer connection)
         {
             PlayerArmorDropEvent value = PlayerArmorDropWire.Read(packet);
-            if (value.Slot != connection.assignedSlot || (connection.hasArmorDropSequence
-                && unchecked((int)(value.Sequence - connection.armorDropSequence)) <= 0)) return;
-            connection.hasArmorDropSequence = true;
-            connection.armorDropSequence = value.Sequence;
-            if (++playerArmorDropSequence == 0) ++playerArmorDropSequence;
-            value.Sequence = playerArmorDropSequence;
+            if (value.Slot != connection.assignedSlot || !connection.armorDrops.TryAccept(value.Sequence)) return;
+            value.Sequence = armorDropSequenceGate.NextSequence();
             BroadcastWorldPacket(PlayerArmorDropWire.Build(value, ProtocolRevision));
             ReplayPlayerArmorDrop(value);
         }
@@ -98,10 +109,7 @@ namespace EtgMultiplayer
         private void HandlePlayerArmorDrop(byte[] packet)
         {
             PlayerArmorDropEvent value = PlayerArmorDropWire.Read(packet);
-            if (!armorDropSequenceGate.TryMarkSeen(value.Sequence, playerArmorDropSeenSequence))
-                return;
-            playerArmorDropSeenSequence = value.Sequence;
-            if (value.Slot != mySlot) ReplayPlayerArmorDrop(value);
+            if (armorDropSequenceGate.ShouldReplay(value.Sequence, value.Slot, mySlot)) ReplayPlayerArmorDrop(value);
         }
 
         private static void ReplayPlayerArmorDrop(PlayerArmorDropEvent value)

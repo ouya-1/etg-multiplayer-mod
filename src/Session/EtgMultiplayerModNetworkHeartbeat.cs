@@ -67,8 +67,7 @@ namespace EtgMultiplayer
             public CheckpointSender hostResumeSender;
             public int lastDropOperation;
             public uint highestPlayerShotId, highestPlayerMeshId;
-            public uint armorDropSequence;
-            public bool hasArmorDropSequence;
+            public ArmorDropSequenceGateCore.Receiver armorDrops;
             public PlayerViewport viewport;
             public byte claimedSlot;     // what the peer sends in its packets
             public int assignedSlot;     // host view: slot granted to this peer

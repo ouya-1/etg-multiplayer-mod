@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../../support/t3/Life/Sources.ps1')
 $authority = Get-LifeAuthority
 $files = 'Lifecycle BossRevival HeroSacrifice Session Mod ModNetworkHeartbeat ModSendCoalesce ModProtocolIngress Transport Identity Combat Pickups FoyerLobby HostContinuation DifficultyRewards SessionAuthorityAccess NativeEnemyObstacles ChallengeRoomTransport CoopLifeReplicationCore CoopProtectionManager CoopRecoveryInteractionCore RosterAnnouncementLedgerCore FoyerLobbyMembershipCore LobbyReadinessCore PickupOutcomeCapacityGateCore SessionAdmissionTransitionsCore GhostEquipment GhostForm GhostDamage GhostShots Clone Vitals CoinAttract MidRunJoin RecoveryCompletion'
+$files += ' IngressAdapter'
 $index = New-TestInputIndex -SourceFiles @(foreach ($file in $files.Split(' ')) {
     Get-LifePath $file
 })

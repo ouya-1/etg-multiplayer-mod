@@ -580,7 +580,7 @@ namespace EtgMultiplayer
             if (wireId < 0) return null;
             byte[] packet = new byte[V.ActiveItemUseDatagramSize];
             EtgMultiplayerPlugin.PutActiveItemFields(packet, wireId, ordinal, point);
-            packet[4] = EtgMultiplayerPlugin.EconomyPacketAccess.MsgActiveItemUsed;
+            packet[4] = ActiveItemWire.Used;
             packet[5] = result;
             packet[6] = reason;
             packet[7] = V.ProtocolRevision;
@@ -600,7 +600,7 @@ namespace EtgMultiplayer
             if (!host.AuthoritySessionStarted || !host.AuthorityIsClient || packet == null || packet.Length != V.ActiveItemUseDatagramSize) return;
             // Do not settle a pending use (or run a special result) on an invalid answer.
             float x = BitConverter.ToSingle(packet, 16), y = BitConverter.ToSingle(packet, 20);
-            if (packet[4] != EtgMultiplayerPlugin.EconomyPacketAccess.MsgActiveItemUsed || packet[7] != V.ProtocolRevision
+            if (packet[4] != ActiveItemWire.Used || packet[7] != V.ProtocolRevision
                 || packet[25] > V.MaxPeers || (packet[25] == 0 && packet[V.ActiveItemProfileOffset] != V.ActiveProfileHeal)
                 || BitConverter.ToUInt32(packet, 12) == 0 || !ValidationValues.IsFinite(x) || !ValidationValues.IsFinite(y)
                 || (packet[5] == V.ActiveItemResultExecuted ? packet[6] != V.ActiveItemReasonNone

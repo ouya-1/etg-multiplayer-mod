@@ -175,7 +175,7 @@ namespace EtgMultiplayer
             return IsFinite(scale) && scale >= 0f && scale <= 1f;
         }
 
-        private static bool IsSellControl(byte[] data, int offset, int length)
+        internal static bool IsSellControl(byte[] data, int offset, int length)
         {
             if (length < 24 || data[offset + 7] != WireProtocol.Revision
                 || BitConverter.ToInt32(data, offset + 8) <= 0) return false;
