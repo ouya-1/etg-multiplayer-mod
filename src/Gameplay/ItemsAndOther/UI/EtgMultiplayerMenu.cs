@@ -285,7 +285,6 @@ namespace EtgMultiplayer
             internal int boundPort { get { return owner.boundPort; } }
             internal BepInEx.Configuration.ConfigEntry<bool> cfgDebugFakeJoin { get { return owner.cfgDebugFakeJoin; } }
             internal System.Collections.Generic.List<string> foyerLanAddresses { get { return owner.foyerLanAddresses; } }
-            internal bool foyerLanScanned { get { return owner.foyerLanScanned; } }
             internal EtgMultiplayer.FoyerLobbyNavigationCore foyerLobbySelection { get { return owner.foyerLobbySelection; } }
             internal static UnityEngine.Color32 LobbyCoral { get { return EtgMultiplayer.EtgMultiplayerPlugin.LobbyCoral; } }
             internal static UnityEngine.Color32 LobbyGreen { get { return EtgMultiplayer.EtgMultiplayerPlugin.LobbyGreen; } }
@@ -407,9 +406,7 @@ namespace EtgMultiplayer
         private void HideSteamBoardControls() { lobbyPanelState.Presentation.HideSteamBoardControls(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this)); }
         private void TickSteamBoardPage() { lobbyPanelState.Presentation.TickSteamBoardPage(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this)); }
         private void LayoutSteamBoard(EtgMultiplayer.LobbyLayout page, float w, UnityEngine.Vector2 screen, float s) { lobbyPanelState.Presentation.LayoutSteamBoard(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), page, w, screen, s); }
-        private void UpdateSteamBoardSlots(EtgMultiplayer.LobbyLayout page, float s) { lobbyPanelState.Presentation.UpdateSteamBoardSlots(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), page, s); }
         private string SteamBoardFallbackText(EtgMultiplayer.LobbyBoardEntry[] entries) { return lobbyPanelState.Presentation.SteamBoardFallbackText(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), entries); }
-        private string BoardSubtitle() { return lobbyPanelState.Presentation.BoardSubtitle(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this)); }
         private enum NetworkMenuView { Closed, Choose, Steam, SteamCreate, SteamBrowser, Join, Connecting }
         private readonly NetworkMenuJoinViewCore networkMenuJoinView = new NetworkMenuJoinViewCore();
         private readonly LobbyNavigation networkLobbyNavigation = new LobbyNavigation();

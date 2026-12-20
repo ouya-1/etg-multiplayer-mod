@@ -26,7 +26,34 @@ try {
                 'ToggleLobbyDifficultyFlag','TryCommitHostLobbyDifficulty','CommitLobbyRuleChange','ToggleAllowMidRunJoin')
         } | ForEach-Object { $_.ToString() }
     }
-    [IO.File]::WriteAllText($actions, "namespace EtgMultiplayer { partial class LobbyActions { $($members -join "`n") } }")
+    $menu = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerMenu.cs'))).GetRoot()
+    $port = $menu.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.StructDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'LobbyBoardPort'
+    }
+    $bindings = $port.Members | Where-Object {
+        $_.Declaration.Variables.Identifier.ValueText -ccontains 'owner' -or $_.Identifier.ValueText -cin @(
+            'LobbyBoardPort','lobbyPanelState','DifficultyView','Difficulty','CreateNetworkMenuButton','LayoutMenuPresentation','ApplyRuleDraft')
+    } | ForEach-Object { $_.ToString() }
+    $panel = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerLobbyPanel.cs'))).GetRoot()
+    $methods = $panel.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] }
+    $dialog = $methods | Where-Object {
+        $_.Identifier.ValueText -cin 'OpenRuleDialog','ApplyRuleDraft','CloseRuleDialog','RefreshGuestDraft'
+    } | ForEach-Object { $_.ToString() }
+    $clicks = $methods | Where-Object { $_.Identifier.ValueText -cin 'EnsureRuleCard','EnsureRuleDialog' } |
+        ForEach-Object { $_.Body.Statements } | Where-Object {
+            $_.Expression.Left.Name.Identifier.ValueText -cin 'ruleCustom','ruleApply','ruleCancel'
+        } | ForEach-Object { $_.ToString() }
+    if ($clicks.Count -ne 3) { throw 'Missing rule button registrations' }
+    [IO.File]::WriteAllText($actions, @"
+namespace EtgMultiplayer {
+    partial class EtgMultiplayerPlugin {
+        $($members -join "`n")
+        internal struct LobbyBoardPort { $($bindings -join "`n") }
+        $($dialog -join "`n")
+        void RegisterRuleButtons(LobbyBoardPort boardPort) { $($clicks -join "`n") }
+    }
+}
+"@)
     $sources = @(
         (Resolve-EtgmSrc 'EtgMultiplayerDifficultyRules.cs')
         (Resolve-EtgmSrc 'EtgMultiplayerDifficultyWire.cs')

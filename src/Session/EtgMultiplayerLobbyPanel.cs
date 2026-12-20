@@ -541,6 +541,7 @@ namespace EtgMultiplayer
             if (!boardPort.TeamRoomOpen()) return;
             EnsureSteamBoardControls(boardPort);
             TickRuleCard(boardPort);
+            boardPort.ScanFoyerLanAddresses();
             bool dualStackHost = !boardPort.IsClient && boardPort.SteamHasLobby && boardPort.UsesUdpTransport;
             if (boardPort.networkSteamCopyButton != null)
                 boardPort.networkSteamCopyButton.Text = Time.unscaledTime < boardPort.steamBoardCopyFeedbackUntil
@@ -555,15 +556,12 @@ namespace EtgMultiplayer
             }
             if (boardPort.networkLanSwitchButton != null)
             {
-                if (dualStackHost && !boardPort.foyerLanScanned) boardPort.ScanFoyerLanAddresses();
                 bool showSwitch = dualStackHost && boardPort.foyerLanAddresses.Count > 1;
                 boardPort.networkLanSwitchButton.IsVisible = showSwitch;
                 boardPort.networkLanSwitchButton.IsEnabled = showSwitch;
                 boardPort.networkLanSwitchButton.Text = LobbyBoardPort.MenuText("NIC (", "网卡 (")
                     + (boardPort.foyerLanIndex + 1) + "/" + Mathf.Max(1, boardPort.foyerLanAddresses.Count) + ")";
             }
-            // 状态行每帧跟着名单走（成员进出/假人开关都会改变人数，切页时只刷一次不够）。
-            if (boardPort.networkSteamStatus != null) boardPort.networkSteamStatus.Text = BoardSubtitle(boardPort);
             boardPort.steamBoardCache.Notice.Text = boardPort.TeamRoomNoticeText();
             boardPort.steamBoardCache.Notice.IsVisible = boardPort.steamBoardCache.Notice.Text.Length > 0;
             // 单设备预览：只有配置文件显式打开 Debug.SteamBoardFakeJoin 才响应（默认关）。
@@ -630,6 +628,8 @@ namespace EtgMultiplayer
             }
             LobbyBoardPort.LobbyPlaceRaw(boardPort.menuDivider, x * s, 267 * s, width * s, LobbyBoardPort.LobbyLine(s));
             LayoutRuleCard(boardPort, page.Width, page.Height, s);
+            LobbyBoardEntry[] entries = boardPort.TeamRoomEntries();
+            if (boardPort.networkSteamStatus != null) boardPort.networkSteamStatus.Text = BoardSubtitle(boardPort, entries);
             LobbyBoardPort.LobbyPlace(boardPort.networkSteamStatus, x, 510, width, 44, s);
             LobbyBoardPort.LobbyLabelStyle(boardPort.networkSteamStatus, 16);
             boardPort.networkSteamStatus.WordWrap = true;
@@ -644,7 +644,7 @@ namespace EtgMultiplayer
             LobbyBoardPort.LobbyPlace(boardPort.menuGateCaption, rightX, 118, rightWidth, 32, s);
             boardPort.menuGateCaption.Text = LobbyBoardPort.MenuText("SQUAD", "小队席位");
             LobbyBoardPort.LobbyHeading(boardPort.menuGateCaption, 22);
-            UpdateSteamBoardSlots(boardPort, page, s);
+            UpdateSteamBoardSlots(boardPort, page, s, entries);
             float toolsY = page.Bottom - LobbyMetrics.LobbyGap - LobbyMetrics.LobbyRow;
             float inviteWidth = boardPort.networkLanSwitchButton.IsVisible ? (rightWidth - LobbyMetrics.LobbyGap) / 2 : rightWidth;
             LobbyBoardPort.LobbyPlace(boardPort.networkSteamHostButton, rightX, toolsY, inviteWidth, LobbyMetrics.LobbyRow, s);
@@ -667,10 +667,9 @@ namespace EtgMultiplayer
         }
 
         // 右卡四席按卡片宽度伸缩，最下方为邀请 / 网卡操作保留一行。
-        internal void UpdateSteamBoardSlots(LobbyBoardPort boardPort, LobbyLayout page, float s)
+        private static void UpdateSteamBoardSlots(LobbyBoardPort boardPort, LobbyLayout page, float s, LobbyBoardEntry[] entries)
         {
             if (boardPort.networkMenu == null || !boardPort.steamBoardCache.HasSlots) return;
-            LobbyBoardEntry[] entries = boardPort.TeamRoomEntries();
             boardPort.lobbyPanelState.steamBoardUsingFallback = false;
             if (boardPort.networkSteamMembers != null) boardPort.networkSteamMembers.IsVisible = false;
             float cellW = (page.RightWidth - 2 * LobbyMetrics.LobbyGap) * s;
@@ -786,14 +785,12 @@ namespace EtgMultiplayer
         }
 
         // 状态行：显示双通道连接信息、人数与中途加入状态。
-        internal string BoardSubtitle(LobbyBoardPort boardPort)
+        private static string BoardSubtitle(LobbyBoardPort boardPort, LobbyBoardEntry[] entries)
         {
-            LobbyBoardEntry[] entries = boardPort.TeamRoomEntries();
             int present = 0;
             if (entries != null)
                 for (int i = 0; i < entries.Length; i++)
                     if (entries[i].Present) present++;
-            boardPort.ScanFoyerLanAddresses();
             string lanText = (boardPort.foyerLanAddresses.Count > 0 ? boardPort.foyerLanAddresses[boardPort.foyerLanIndex] : "--") + ":" + boardPort.boundPort;
             string head;
             if (boardPort.SteamHasLobby && !boardPort.IsClient && boardPort.UsesUdpTransport)
