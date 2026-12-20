@@ -95,5 +95,6 @@ public static class StraightFixture {
 }
 }
 '@
-Add-Type -TypeDefinition ($codec + [Environment]::NewLine + $fixture.Replace('GATE_HERE',$gate)) -CompilerOptions '/langversion:5'
+$slice = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerPacketSlice.cs')
+Add-Type -TypeDefinition ($codec + [Environment]::NewLine + $slice.Substring($slice.IndexOf('namespace EtgMultiplayer')) + [Environment]::NewLine + $fixture.Replace('GATE_HERE',$gate)) -CompilerOptions '/langversion:5'
 [EtgMultiplayer.StraightFixture]::Run()

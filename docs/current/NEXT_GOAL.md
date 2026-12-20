@@ -2,7 +2,7 @@
 
 ## Architecture V2 进行中：协议校验独立化（仅离线）
 
-1. [交接与门禁](architecture-v2-handoff.md)：PR #3177/#3180/#3184/#3185/#3191/#3194/#3198/#3201 已合入；本批 #3197 收口 `PacketSession` S2（`FoyerShortcutShapeWire` C5 + `IdentityAnnouncementWire` 56B，调用 `3→1`）。在途 `#3199`（Economy S3 `0/0/0/0`，独审中）、`#3200`（Combat S3 `4→2`），随后评估 `FreezeHitWire` 尾段并复算 Phase A+B 依赖图。
+1. [交接与门禁](architecture-v2-handoff.md)：PR #3177/#3180/#3184/#3185/#3191/#3194/#3198/#3201/#3202 已合入；本批 #3200 收口 `PacketCombat` S3（`PlayerShotShapeWire` 0x77/78 + 原位直引 `CompatBeamMeshWire` 0x79，调用 `4→2`）。下一步合并 `#3199`（Economy S3 `0/0/0/0`）并做 `#3203`（`FreezeHitWire` 尾段），随后复算 Phase A+B 依赖图并汇报验收。
 2. 保留 Whole/Slice/Shape、命中批次与 ACK、借用生命周期和 Harmony；再按收益处理 World 消息、会话与大厅 UI、Goop 安装。不开机械 Wave4。#3054/#3060/#3081/#3082/#3083/#3090 按已证子范围维护，#3132–3157 不整批关闭。
 3. `d40` 既存问题：Pit Sweep 回收报告与实际入账不一致、新席重复退役诊断。历史失败和未准入阻塞分列。未实机、部署或用 WINDOW。
 

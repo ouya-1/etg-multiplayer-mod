@@ -74,6 +74,9 @@ $leaseMembers = Pieces $lease @('PlayerShotHeaderSize','PlayerShotSourceOffset',
     'BuildPlayerShotEndsPacket','SourceMillisNow')
 $parts = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 $parts.Add($flow)
+$parts.Add((Source 'src/Networking/PlayerShotShapeWire.cs'))
+$wireFields = Pieces (Body (Source 'src/Networking/EtgMultiplayerProtocol.cs') WireProtocol) @('Magic','Revision')
+$parts.Add((Tree ('namespace EtgMultiplayer { public static partial class WireProtocol {' + ($wireFields -join [char]10) + [char]10 + '} }') 'ShotWirePins.cs'))
 $parts.Add((Source "$weapons/EtgMultiplayerPlayerShotLease.cs"))
 $parts.Add((Source 'src/Networking/EtgMultiplayerProjectileWire.cs'))
 $parts.Add((Source 'src/Networking/EtgMultiplayerCompatShotShellWire.cs'))
@@ -119,7 +122,7 @@ namespace EtgMultiplayer {
         public override bool Equals(object other) { return other is PeerHandle && Equals((PeerHandle)other); }
     }
     public enum SendResult { Sent, WouldBlock, NotConnected, Failed }
-    public static class WireProtocol { public const byte ScopeFloor=2; }
+    public static partial class WireProtocol { public const byte ScopeFloor=2; }
     // Transport seam: capture precisely the inner payload and the declared length, not a Steam or envelope test.
     public static class EnvelopeCodec {
         public static int Rented, Returned, Length; public static ushort Floor; public static Guid Session; public static uint Epoch, Binding;

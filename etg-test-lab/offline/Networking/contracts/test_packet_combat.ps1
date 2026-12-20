@@ -1,9 +1,10 @@
 #requires -Version 7.0
 param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline = '68f9f7f9', [switch]$EnemyHitBatchAckWireOnly)
 $ErrorActionPreference = 'Stop'
-function Test-PureCombatWire([string]$test, [string[]]$units) {
+function Test-PureCombatWire([string]$test, [string[]]$units, [string]$generatedSource) {
     $net=Join-Path $PSScriptRoot '../../../../src/Networking'
-    $inputs=@(Join-Path $PSScriptRoot ($test+'Tests.cs'))
+    $inputs=@()
+    if (!$generatedSource) { $inputs+=Join-Path $PSScriptRoot ($test+'Tests.cs') }
     foreach ($unit in $units) { $inputs+=Join-Path $net $unit }
     $dir=Join-Path ([IO.Path]::GetTempPath()) ('ack-wire-'+[guid]::NewGuid().ToString('N'))
     [void][IO.Directory]::CreateDirectory($dir)
@@ -11,6 +12,11 @@ function Test-PureCombatWire([string]$test, [string[]]$units) {
     $exe=Join-Path $dir 'Ack.exe'
     try {
         $env:TEMP=$env:TMP=$dir
+        if ($generatedSource) {
+            $src=Join-Path $dir ($test+'Tests.cs')
+            [IO.File]::WriteAllText($src,$generatedSource)
+            $inputs+=$src
+        }
         & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /langversion:5 /optimize+ /target:exe "/out:$exe" @inputs
         if ($LASTEXITCODE) {throw "$test C#5 compile failed: $LASTEXITCODE"}
         & $exe
@@ -18,6 +24,7 @@ function Test-PureCombatWire([string]$test, [string[]]$units) {
     } finally {
         $env:TEMP,$env:TMP=$oldTemp,$oldTmp
         if ([IO.File]::Exists($exe)) { [IO.File]::Delete($exe) }
+        if ($generatedSource -and [IO.File]::Exists($src)) { [IO.File]::Delete($src) }
         [IO.Directory]::Delete($dir)
     }
 }
@@ -40,6 +47,82 @@ $labels = foreach ($op in $ops) {
     $row.Name
 }
 $now = New-PacketDomainIndex
+# Compile the real mesh-wire declaration, not its pickup-map/scene file, with the complete
+# protocol, reliable stream, slice and shot wire. No host aliases, fake enums or game assemblies.
+$meshType=(Get-TestMember -Index $now -Id 'T:EtgMultiplayer.CompatBeamMeshWire').Source
+$pure=@'
+using System;
+using System.Collections.Generic;
+namespace EtgMultiplayer {
+internal static class ShotMeshBytes {
+    static int checks;
+    static void Check(bool actual, bool expected, string what) {
+        if (actual!=expected) throw new Exception("Shot/mesh shape: "+what);
+        checks++;
+    }
+    static byte[] Data(int op,int offset,int len,int count) {
+        byte[] d=new byte[offset+len+9];
+        for(int i=0;i<d.Length;i++) d[i]=0xA5;
+        BitConverter.GetBytes(WireProtocol.Magic).CopyTo(d,offset);
+        d[offset+4]=(byte)op; d[offset+5]=0; d[offset+6]=(byte)count; d[offset+7]=255;
+        return d;
+    }
+    static void Word(byte[] d,int at,int value) { BitConverter.GetBytes(value).CopyTo(d,at); }
+    static void Half(byte[] d,int at,int value) { BitConverter.GetBytes((ushort)value).CopyTo(d,at); }
+    static bool Shot(byte[] d,bool end,int o,int n,int peers) {
+        return PlayerShotShapeWire.IsComplete(d,end,o,n,peers);
+    }
+    static bool Mesh(byte[] d,int o,int n) {
+        return CompatBeamMeshWire.IsCompleteShape(new PacketSlice(d,o,n),WireProtocol.Revision);
+    }
+    public static int Main() {
+        Check(Shot(null,false,0,-1,3),false,"null");
+        foreach(int o in new int[]{0,17}) {
+            foreach(bool end in new bool[]{false,true}) {
+                int limit=end?240:20, stride=end?4:52, opcode=end?0x78:0x77;
+                foreach(int count in new int[]{0,1,limit,limit+1}) {
+                    int n=24+stride*count; byte[] d=Data(opcode,o,n,count);
+                    Word(d,o+8,1); Word(d,o+12,0); Word(d,o+16,1);
+                    bool within=count>=1 && count<=limit;
+                    foreach(int slot in new int[]{0,2,3,4}) {
+                        d[o+5]=(byte)slot;
+                        foreach(int peers in new int[]{2,3}) Check(Shot(d,end,o,n,peers),within && slot<=peers,"slot/count");
+                    }
+                    d[o+5]=0; Check(Shot(d,!end,o,n,3),false,"wrong opcode");
+                    Check(Shot(d,end,o,n-1,3),false,"truncated"); Check(Shot(d,end,o,n+1,3),false,"trailing");
+                    if(!within) continue;
+                    d[o]^=1; Check(Shot(d,end,o,n,3),false,"magic"); d[o]^=1;
+                    d[o+7]=254; Check(Shot(d,end,o,n,3),false,"revision"); d[o+7]=255;
+                    Word(d,o+8,0); Check(Shot(d,end,o,n,3),false,"zero sequence"); Word(d,o+8,-1);
+                    Word(d,o+12,-1); Check(Shot(d,end,o,n,3),false,"negative floor"); Word(d,o+12,1);
+                    Word(d,o+16,0); Check(Shot(d,end,o,n,3),false,"zero binding"); Word(d,o+16,-1);
+                    Word(d,o+20,-1); Check(Shot(d,end,o,n,3),true,"opaque source/record");
+                }
+            }
+            byte[] packed=Data(0x77,o,78,0x82); Word(packed,o+12,0); Half(packed,o+76,0);
+            Check(Shot(packed,false,o,78,3),false,"ordinary packed");
+            Check(ShotRecordLayout.IsCompleteAt(packed,o,78,0x77),true,"world packed");
+            foreach(int kind in new int[]{0,2,3,4,255}) {
+                // count, total, start, declared length, expected non-straight result
+                int[,] cases={{1,0,0,80,0},{4,4,0,120,1},{72,76,0,1072,1},{4,76,72,120,1},
+                    {32,2048,2016,512,1},{4,2048,2016,120,0},{4,2052,2048,120,0},{4,76,71,120,0},
+                    {4,76,76,120,0},{4,8,0,120,0},{3,3,0,106,0},{0,0,0,64,0},{76,76,0,1128,0},{4,4,0,121,0}};
+                for(int i=0;i<cases.GetLength(0);i++) {
+                    int n=cases[i,3]; byte[] d=Data(0x79,o,n,cases[i,0]); d[o+20]=(byte)kind;
+                    Half(d,o+26,cases[i,1]); Half(d,o+28,cases[i,2]);
+                    Check(Mesh(d,o,n),kind==4 ? n==80 && cases[i,0]==1 : cases[i,4]==1,"generic/straight geometry");
+                    d[o+7]=254; Check(Mesh(d,o,n),false,"mesh revision");
+                    Check(Mesh(d,o,63),false,"short header");
+                }
+            }
+        }
+        Console.WriteLine("Plugin-free C#5 shot/mesh bytes PASS: "+checks+" decisions (padded offsets 0/17)");
+        return 0;
+    }
+}
+}
+'@
+Test-PureCombatWire 'ShotMesh' (@('PlayerShotShapeWire.cs','EtgMultiplayerPacketSlice.cs') + $protocolUnits) ($pure + [Environment]::NewLine + "namespace EtgMultiplayer { $meshType }")
 $combatRules = Get-TestMember -Index $now -Id 'T:EtgMultiplayer.CombatPacketRules'
 $validator = Get-TestMember -Index $now -TypeName 'EtgMultiplayer.CombatPacketRules' -Kind Method -Name TryValidate `
     -ParameterTypes System.Byte[],System.Int32,System.Int32,System.Byte,System.Boolean,System.Boolean,System.Boolean `
@@ -88,6 +171,7 @@ function Get-CombatProjection($Index, [bool]$Legacy) {
         $packetInput.Source
         (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.EnemyHitBatchAckWire').Source
         (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.RocketPacketWire').Source
+        (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PlayerShotShapeWire').Source
         '}'
         # Both files use the alias Port for different bridges. Preserve its lexical scope.
         'namespace After {'

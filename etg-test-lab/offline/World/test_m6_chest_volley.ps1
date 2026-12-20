@@ -26,7 +26,7 @@ $files = @{
     shadow = 'EtgMultiplayerShadowPlayer.cs'
     shots = 'EtgMultiplayerPlayerShots.cs'
     pulse = 'EtgMultiplayerPlayerMeshes.cs'; lease = 'EtgMultiplayerPlayerShotLease.cs'
-    leaseHost = 'EtgMultiplayerBigShotgun.cs'
+    leaseHost = 'EtgMultiplayerBigShotgun.cs'; shotShape = 'PlayerShotShapeWire.cs'
     wire = 'EtgMultiplayerProjectileWire.cs'; reconnectTest = 'etg-test-lab/offline/Session/CompatChestReconnectTests.cs'
     envTest = 'etg-test-lab/offline/World/EnvironmentTerminalReplayTests.cs'; volleyTest = 'etg-test-lab/offline/Networking/PlayerShotRelayTests.cs'
 }
@@ -128,7 +128,8 @@ $trees.envTest = Parse-M6 $envFixture $files.envTest
 Run-M6 'Chest' @('fuse','wire','reconnect','custom','reconnectTest','envTest') $chest 'using Dungeonator;'
 # Compile the actual header declaration on its standalone policy, and the constant bridge on the plugin.
 $header = Members-M6 lease 'PlayerShotHeaderSize' 'PlayerShotLeasePolicy'
-$trees.leaseHeader = Parse-M6 "namespace EtgMultiplayer { internal static class PlayerShotLeasePolicy { $header } }" 'LeaseHeader.cs'
+$shapeHeader = Members-M6 shotShape 'HeaderSize' 'PlayerShotShapeWire'
+$trees.leaseHeader = Parse-M6 "namespace EtgMultiplayer { internal static class PlayerShotShapeWire { $shapeHeader } internal static class PlayerShotLeasePolicy { $header } }" 'LeaseHeader.cs'
 $headerBridge = Members-M6 leaseHost 'PlayerShotHeaderSize'
 if (($headerBridge -replace '\s','') -cne 'privateconstintPlayerShotHeaderSize=PlayerShotLeasePolicy.PlayerShotHeaderSize;') { throw 'Unexpected player-shot header bridge' }
 $volley = @(

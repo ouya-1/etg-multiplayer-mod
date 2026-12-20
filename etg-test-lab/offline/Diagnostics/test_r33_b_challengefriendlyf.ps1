@@ -58,7 +58,7 @@ function Compile($name,$source,[string[]]$units=@()) {
     $cs = Join-Path $scratch "$name.cs"
     $dll = Join-Path $scratch "$name.dll"
     $extra = foreach ($unit in $units) {
-        $path = UnitPath $unit
+        $path = if ($unit -like 'src/*') { Join-Path $root $unit } else { UnitPath $unit }
         Plain $path
         $path
     }
@@ -386,7 +386,7 @@ public class Projectile : Component
 }
 '@
     )
-    Compile Friendly $code @('PacketSlice','PlayerShotLease','PlayerShotProduction','ProjectileMotion','PlayerShotLifecycleCountersCore','SourceClockDiagnosticsCore','ProjectileWire','CompatShotShellWire','AllocA1Pilot')
+    Compile Friendly $code @('PacketSlice','src/Networking/PlayerShotShapeWire.cs','PlayerShotLease','PlayerShotProduction','ProjectileMotion','PlayerShotLifecycleCountersCore','SourceClockDiagnosticsCore','ProjectileWire','CompatShotShellWire','AllocA1Pilot')
 }
 
 function Reflection {

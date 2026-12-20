@@ -38,7 +38,7 @@ static class ProjectileWire { WRITE }
 static class SourceClock { TO_MILLIS IS_NEWER }
 class EtgMultiplayerPlugin {
     public const uint Magic=0x4D475445;
-    public const byte ProtocolRevision=135,MsgPlayerShots=0x77,MsgPlayerShotEnds=0x78;
+    public const byte ProtocolRevision=WireProtocol.Revision,MsgPlayerShots=0x77,MsgPlayerShotEnds=0x78;
     public const int MaxPeers=3,PlayerShotRecordSize=52;
     internal class Peer { internal int assignedSlot; internal uint originBinding; internal bool recoveryRequired,transportRecoveryPending; }
     LEASE
@@ -91,6 +91,15 @@ public static class W1903Tests {
 '@
 $fixture=$fixture.Replace('LEASE',(Member $hostNodes PlayerShotOwnerLease ClassDeclarationSyntax)).Replace('PORT',(Member $hostNodes PlayerShotLeasePort StructDeclarationSyntax)).Replace('CLOCK',(Member $hostNodes PlayerShotSourceClockCore ClassDeclarationSyntax))
 $fixture=$fixture.Replace('WRITE',(Member $wire WriteUInt32 MethodDeclarationSyntax)).Replace('TO_MILLIS',(Member $motion ToMillis MethodDeclarationSyntax)).Replace('IS_NEWER',(Member $motion IsNewer MethodDeclarationSyntax))
-Add-Type -TypeDefinition ($leaf+[Environment]::NewLine+$fixture) -CompilerOptions '/langversion:5'
+$shape = Member (Nodes ([IO.File]::ReadAllText((Resolve-Path 'src/Networking/PlayerShotShapeWire.cs')))) PlayerShotShapeWire ClassDeclarationSyntax
+$protocolNodes = Nodes ([IO.File]::ReadAllText((Resolve-Path 'src/Networking/EtgMultiplayerProtocol.cs')))
+$protocol = @($protocolNodes | Where-Object { $_.GetType().Name -eq 'ClassDeclarationSyntax' -and $_.Identifier.ValueText -ceq 'WireProtocol' })
+$pins = foreach ($name in 'Magic','Revision') {
+    $field = @($protocol.Members | Where-Object { $name -cin $_.Declaration.Variables.Identifier.ValueText })
+    if ($field.Count -ne 1) { throw "Missing WireProtocol.$name" }
+    $field[0].ToString()
+}
+$product = 'namespace EtgMultiplayer { static class WireProtocol {' + ($pins -join [char]10) + [char]10 + '}' + $shape + '}'
+Add-Type -TypeDefinition ($leaf+[Environment]::NewLine+$product+[Environment]::NewLine+$fixture) -CompilerOptions '/langversion:5'
 [EtgMultiplayer.W1903Tests]::Run()
 Write-Output 'W19-03 PASS: C#5 policy/native port projection; leases, native retirement order, 24B header + source at 20, clock wrap, optional defaults and diagnostics anchors.'

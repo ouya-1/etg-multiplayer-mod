@@ -44,7 +44,7 @@ function Observe($member, [string]$statement) {
     $member.Source.Insert($member.Node.Body.OpenBraceToken.Span.End - $member.Start, $statement)
 }
 $types = @'
-WireProtocol PacketSlice ShotRecordLayout EnvelopeCodec WireEnvelope ProjectileWire RocketPacketWire
+WireProtocol PacketSlice ShotRecordLayout EnvelopeCodec WireEnvelope ProjectileWire RocketPacketWire PlayerShotShapeWire
 StateFrameCoalesceWire ChannelId DeliveryKind TransportLane TransportPolicySource TransportOpcodePolicy EtgMultiplayerTransportPolicy
 ProjectileResourceKey ProjectileDescriptorWire ProjectileDescriptorWire2 ProjectileDescriptorCatalog
 InstantSlowWire InstantSlowFrame ICompatAttachedVfxResolver CompatAttachedVfxWire

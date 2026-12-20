@@ -85,6 +85,20 @@ namespace EtgMultiplayer
         public const int MaxPacketBytes = HeaderSize + ChunkVertices * VertexSize;
         public const int VertexPendingBytes = 24;
 
+        // Common 0x79 shape; non-beam mesh kinds are valid here too.
+        internal static bool IsCompleteShape(PacketSlice packet, byte revision)
+        {
+            if (packet.Length < HeaderSize || packet[7] != revision) return false;
+            if (packet[20] == StraightBeamKind)
+                return packet.Length == StraightBytes && packet[6] == 1;
+            int count = packet[6], total = packet.ReadUInt16(26), start = packet.ReadUInt16(28);
+            return count > 0 && count <= ChunkVertices && count % 4 == 0
+                && total > 0 && total <= MaxVertices && total % 4 == 0
+                && start < total && start % ChunkVertices == 0
+                && count == Math.Min(ChunkVertices, total - start)
+                && packet.Length == HeaderSize + count * VertexSize;
+        }
+
         public const int MaxLocalMeshes = 128;
         public const int MaxActiveBeams = 3 * MaxLocalMeshes;
         public const int MaxPendingFrames = MaxActiveBeams;

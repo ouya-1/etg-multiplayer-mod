@@ -91,10 +91,10 @@ namespace EtgMultiplayer
                     return true;
                 case Port.MsgPlayerShots:
                 case Port.MsgPlayerShotEnds:
-                    valid = Port.PlayerShots(data, opcode == Port.MsgPlayerShotEnds, offset, length);
+                    valid = PlayerShotShapeWire.IsComplete(data, opcode == Port.MsgPlayerShotEnds, offset, length, Port.MaxPeers);
                     return true;
                 case Port.MsgPlayerMesh:
-                    valid = Port.PlayerMesh(PacketInput.Slice(data, offset, length));
+                    valid = CompatBeamMeshWire.IsCompleteShape(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
                 case Port.MsgPlayerMeshEnds:
                     int count = data[offset + 6];

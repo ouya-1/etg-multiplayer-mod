@@ -200,6 +200,14 @@ $cs += Slice $lease 'using Lease =' 'namespace EtgMultiplayer'
 $cs += Slice $lease 'internal static class PlayerShotLeasePolicy' 'internal static void RetirePlayerShotPeer('
 $cs += '}'
 $cs += '}'
+# Include the production shape and its wire pins; keep per-row instrumentation in its namespace.
+$shapeIndex = New-TestInputIndex -SourceFiles @((Get-TestInputPlainItem $sourcePaths['PlayerShotShapeWire.cs']).FullName)
+$cs += [Environment]::NewLine + 'namespace EtgMultiplayer {' + [Environment]::NewLine
+$cs += 'using BitConverter = EtgMultiplayer.EtgMultiplayerPlugin.BitConverter;' + [Environment]::NewLine
+$cs += (Get-TestMember -Index $shapeIndex -Id 'T:EtgMultiplayer.PlayerShotShapeWire').Source + [Environment]::NewLine
+$cs += 'internal static class WireProtocol {' + [Environment]::NewLine
+foreach ($pin in 'Magic','Revision') { $cs += (Get-TestMember -Index $index -TypeName $wire -Kind Field -Name $pin).Source + [Environment]::NewLine }
+$cs += '} }' + [Environment]::NewLine
 $cs += [Environment]::NewLine + [IO.File]::ReadAllText((SourcePath 'PlayerShotLifecycleCountersCore'))
 Add-Type -TypeDefinition $cs -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649,0169,0414'
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()

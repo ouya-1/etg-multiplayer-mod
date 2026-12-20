@@ -45,10 +45,10 @@ namespace EtgMultiplayer
 
         private const byte MsgPlayerMesh = 0x79;
         private const byte MsgPlayerMeshEnds = 0x7A;
-        private const int PlayerMeshHeaderSize = 64;
-        private const int PlayerMeshVertexSize = 14;
-        private const int PlayerMeshChunkVertices = 72;
-        private const int MaxPlayerMeshVertices = 2048;
+        private const int PlayerMeshHeaderSize = CompatBeamMeshWire.HeaderSize;
+        private const int PlayerMeshVertexSize = CompatBeamMeshWire.VertexSize;
+        private const int PlayerMeshChunkVertices = CompatBeamMeshWire.ChunkVertices;
+        private const int MaxPlayerMeshVertices = CompatBeamMeshWire.MaxVertices;
         private readonly SteamSocketSend[] meshChunkSends = new SteamSocketSend[
             (MaxPlayerMeshVertices + PlayerMeshChunkVertices - 1) / PlayerMeshChunkVertices];
         // SubmitReadySends borrows all buffers through the synchronous batch and its retries.
@@ -963,15 +963,7 @@ namespace EtgMultiplayer
 
         private static bool IsCompletePlayerMeshSlice(PacketSlice packet)
         {
-            if (packet.Length < PlayerMeshHeaderSize || packet[7] != ProtocolRevision) return false;
-            if (packet[20] == CompatBeamMeshWire.StraightBeamKind)
-                return packet.Length == CompatBeamMeshWire.StraightBytes && packet[6] == 1;
-            int count = packet[6], total = packet.ReadUInt16(26), start = packet.ReadUInt16(28);
-            return count > 0 && count <= PlayerMeshChunkVertices && count % 4 == 0
-                && total > 0 && total <= MaxPlayerMeshVertices && total % 4 == 0
-                && start < total && start % PlayerMeshChunkVertices == 0
-                && count == Math.Min(PlayerMeshChunkVertices, total - start)
-                && packet.Length == PlayerMeshHeaderSize + count * PlayerMeshVertexSize;
+            return CompatBeamMeshWire.IsCompleteShape(packet, ProtocolRevision);
         }
 
         private tk2dTiledSprite ResolveDefaultChainLightningVfxSprite()

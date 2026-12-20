@@ -76,6 +76,9 @@ $leaseMembers = Pieces $lease @('PlayerShotHeaderSize','PlayerShotSourceOffset',
     'BuildPlayerShotEndsPacket','SourceMillisNow')
 $parts = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 $parts.Add($flow)
+$parts.Add((Source 'src/Networking/PlayerShotShapeWire.cs'))
+$wireFields = Pieces (Body (Source 'src/Networking/EtgMultiplayerProtocol.cs') WireProtocol) @('Magic','Revision')
+$parts.Add((Tree ('namespace EtgMultiplayer { public static partial class WireProtocol {' + ($wireFields -join [char]10) + [char]10 + '} }') 'ShotWirePins.cs'))
 $parts.Add((Source "$weapons/EtgMultiplayerPlayerShotLease.cs"))
 $parts.Add((Source 'src/Networking/EtgMultiplayerProjectileWire.cs'))
 $parts.Add((Source 'src/Networking/EtgMultiplayerCompatShotShellWire.cs'))
@@ -120,8 +123,6 @@ $clock=Body $clockTree SourceClock
 $oldClock=[regex]::Match($fixture,'(?s)internal static class SourceClock \{.*?\}\s*\}').Value
 if(!$oldClock){throw 'Source clock fixture boundary missing'}
 $fixture=$fixture.Replace($oldClock,('internal static class SourceClock {' + ((Pieces $clock @('ToMillis','ToSeconds')) -join [char]10) + '}'))
-$wireProto=Body (Source 'src/Networking/EtgMultiplayerProtocol.cs') WireProtocol
-$fixture=$fixture.Replace('public const byte ScopeFloor=2;', ('public const byte ScopeFloor=2; ' + (Pieces $wireProto @('Magic'))))
 $fixture=$fixture.Replace('public static void ReturnAfterSend(byte[] packet)', 'public static byte[] Write(byte[] packet,byte scope,ushort f,uint e,Guid id,uint b) { Length=packet.Length; return packet; } public static void ReturnAfterSend(byte[] packet)')
 # The shared in-memory fixture only checks binding. Model an explicit result
 # from identity admission instead and leave all acceptance decisions to production.

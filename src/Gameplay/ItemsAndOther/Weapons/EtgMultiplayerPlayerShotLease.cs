@@ -9,21 +9,11 @@ namespace EtgMultiplayer
 {
     internal static class PlayerShotLeasePolicy
     {
-        internal const int PlayerShotHeaderSize = 24, PlayerShotSourceOffset = 20;
+        internal const int PlayerShotHeaderSize = PlayerShotShapeWire.HeaderSize, PlayerShotSourceOffset = PlayerShotShapeWire.SourceOffset;
 
         internal static bool IsCompletePlayerShotPacket(byte[] data, bool ending, int offset = 0, int length = -1)
         {
-            if (data == null) return false;
-            if (length < 0) length = data.Length - offset;
-            return length >= PlayerShotHeaderSize
-                && BitConverter.ToUInt32(data, offset) == Port.WireMagic
-                && data[offset + 4] == (ending ? Port.Ends : Port.Shots)
-                && data[offset + 5] <= Port.Peers && data[offset + 6] > 0 && data[offset + 6] <= (ending ? 240 : 20)
-                && data[offset + 7] == Port.Revision
-                && length == PlayerShotHeaderSize + data[offset + 6] * (ending ? 4 : Port.Records)
-                && BitConverter.ToUInt32(data, offset + 8) != 0
-                && BitConverter.ToInt32(data, offset + 12) >= 0
-                && BitConverter.ToUInt32(data, offset + 16) != 0;
+            return PlayerShotShapeWire.IsComplete(data, ending, offset, length, Port.Peers);
         }
 
         internal static bool PlayerShotOwnerContextCurrent(Port p, Lease lease)

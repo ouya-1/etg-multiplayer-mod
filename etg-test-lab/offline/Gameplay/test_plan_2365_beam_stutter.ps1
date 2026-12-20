@@ -14,6 +14,8 @@ CheckPath $src
 $relay = Join-Path $src 'Gameplay/ItemsAndOther/Runtime/EtgMultiplayerCompatBeamRelay.cs'
 $meshes = Join-Path $src 'Presentation/EtgMultiplayerPlayerMeshes.cs'
 $proto = Join-Path $src 'Networking/EtgMultiplayerProtocol.cs'
+$packetSlice = Join-Path $src 'Networking/EtgMultiplayerPacketSlice.cs'
+CheckPath $packetSlice
 CheckPath $relay
 CheckPath $meshes
 CheckPath $proto
@@ -338,7 +340,7 @@ try {
     $env:TEMP = $scratch
     $env:TMP = $scratch
     [IO.File]::WriteAllText($source, $fixture.Replace('/*PATHS*/',$paths), [Text.Encoding]::UTF8)
-    & $csc /nologo /noconfig /langversion:5 /optimize+ /nowarn:0649,0169,0414 /r:System.dll /r:System.Core.dll "/out:$exe" $source $relay
+    & $csc /nologo /noconfig /langversion:5 /optimize+ /nowarn:0649,0169,0414 /r:System.dll /r:System.Core.dll "/out:$exe" $source $relay $packetSlice
     if ($LASTEXITCODE -ne 0) { throw 'Beam regression compilation failed' }
     CheckPath $exe
     & $exe

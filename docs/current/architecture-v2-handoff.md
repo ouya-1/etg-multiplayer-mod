@@ -4,6 +4,12 @@
 
 此前两份 `CONDITIONAL_GO` 仅作 Wave1–3+D10 的阶段评估，不替代原始 V2 单向依赖和业务局部化目标。以下协议改动均仅离线，未实机、部署或用 WINDOW；wire255、compat410 不变。
 
+### `PacketCombat` S3：`PlayerShotShapeWire` 与原位直引 `CompatBeamMeshWire`（基线 `main@61aa006fb`，#3200）
+
+- **#3200**：新增纯 BCL/C# 5 `src/Networking/PlayerShotShapeWire.cs`（`0x77/0x78` 普通包谓词与头/记录常量，由宿主显式传 `Port.MaxPeers`，高位 packed `0x77` 仍仅外封套放行），`PlayerShotLease` 与 `PacketCombat` 共用（`BigShotgun:509` 与 `PlayerShots` 业务不动）；在既有 `CompatBeamMeshWire`（`EtgMultiplayerCompatBeamRelay.cs:89-101`）原位新增纯通用形状谓词，`PlayerMeshes` 与 `PacketCombat` 共用（未搬整文件、未改 `:142+`、不套严光束解码）；删除 `ActiveEffectFeedback` 失活的 `PlayerShots`/`PlayerMesh` 两个方法桥（`PacketCombat` 直接调用 `4→2`，仅余 `FreezeHit×2`；因显式传 `Port.MaxPeers`，非调用 `Port` 读取口径 `43→44`）。
+- 同步 13 处当前侧投影（含 `B03` 新增无插件 C# 5 对照、`W15-06`、`R33B`、`W1-G5`/`W2-G2`、`R37/39/40B`、`W20-12`、`2365`/`W3-G5`、`W19-03`、`M6`），未新增未准入 `.ps1`。
+- **独立静审与门禁（`C:\workbase\etg-v2-phaseb-batch6`）**：`pb_combat3_review` 结论 `GO`。`BuildOnly`/`Harmony`/`2096`/`Core 11/11` 全 0；`Affected`（19 条变更路径）**708 PASS / 0 FAIL / 0 TIMEOUT / 0 MISSING / 52 BLOCKED / 0 NOT_RUN_FAILFAST**，较 `pb-batch5-affected.json` 逐 ID **0 差异**。
+
 ### `PacketSession` S2：`FoyerShortcutShapeWire` 与 `IdentityAnnouncementWire`（基线 `main@98a8d1040`，#3197）
 
 - **#3197**：新增纯 BCL/C# 5 `src/Networking/FoyerShortcutShapeWire.cs`（C5 request=24/dir 1..2、state=max(24,12+targetLen)、targetLen≤64）与 `src/Networking/IdentityAnnouncementWire.cs`（56B 单一所有者，复用 Magic/Revision/`EnvelopeCodec.ReadGuid`，显式传 `maxPeers`/`maxCharacter` 3/254）。`FoyerShortcutWire`、`IdentityAnnouncements`（`Size` 改反向别名）、`SessionAuthorityAccess`（保留文件头 `using` 与 `ParticipantIdentityFlow` 原方法体）及 `PacketSession` 共用；删除 `GhostEquipment` 失活 `Identity` 包装（调用 `3→1`，仅余 `Checkpoint`）。
