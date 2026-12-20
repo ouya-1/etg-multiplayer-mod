@@ -71,12 +71,37 @@ $pose = @($switch.Sections | Where-Object { $_.Labels[0].Value -and $_.Labels[0]
 $otherwise = @($switch.Sections | Where-Object { $_.Labels[0].Kind().ToString() -ceq 'DefaultSwitchLabel' })
 if ($pose.Count -ne 1 -or $otherwise.Count -ne 1) { throw 'Missing pose or default section' }
 
+# Observe the actual decoder input and BorrowCopy return in the emitted fixture only.
+# Leave the dispatcher, size checks, decode predicates and copying implementation intact.
+$codec = Member (Read-Namespace 'Networking/EtgMultiplayerPlayerPoseBatchWire.cs') PlayerPoseBatchWire
+$validMethod = Member $codec Valid
+$codecText = $codec.ToString().Insert($validMethod.Body.OpenBraceToken.Span.End - $codec.SpanStart,
+    ' PoseProbe.Seen=b; PoseProbe.DecoderCalls++; ')
+$borrow = Member $inputType BorrowCopy
+$ret = $borrow.Body.Statements[-1]
+if ($ret.Kind().ToString() -ne 'ReturnStatement' -or $ret.Expression.ToString() -cne 'scratch') { throw 'BorrowCopy return observation drift' }
+$inputText = $inputNs.ToString().Insert($ret.SpanStart - $inputNs.SpanStart,
+    'PoseProbe.Borrowed=scratch; PoseProbe.BorrowCalls++; ')
 $code = @(
     'using System; using System.Threading;'
-    $inputNs.ToString()
+    $inputText
     (Read-Namespace 'Networking/EtgMultiplayerPacketSlice.cs').ToString()
     'namespace EtgMultiplayer {'
     $playerNs.Usings | ForEach-Object ToString
+    'internal static class PoseProbe {
+        [ThreadStatic] internal static byte[] Seen, Borrowed;
+        [ThreadStatic] internal static int DecoderCalls, BorrowCalls;
+        internal static void Reset(byte[] slot) {
+            Seen=Borrowed=null; DecoderCalls=BorrowCalls=0;
+            if(slot!=null) Array.Clear(slot,0,slot.Length);
+        }
+    }'
+    $codecText
+    'public static class RoomFootprintWire {'
+    Text-Members (Member (Read-Namespace 'Networking/EtgMultiplayerRoomFootprintWire.cs') RoomFootprintWire) @('Size')
+    '} internal sealed class PlayerPresentationRuntime {'
+    Text-Members (Member (Read-Namespace 'Presentation/EtgMultiplayerPlayerPresentation.cs') PlayerPresentationRuntime) @('DeathPresentationSize')
+    '}'
     'internal static class PacketPlayer {'
     $method.ToString().Replace($switch.ToString(), "switch (opcode) { $($pose[0]) $($otherwise[0]) }")
     '} }'
@@ -89,19 +114,38 @@ $code = @(
     'internal static class CombatPacketRules { internal static bool TryValidate(byte[] d,int o,int n,byte op,bool whole,bool shape,out bool v){ throw new Exception("Not a pose entry"); } }'
     (Member $dispatch PacketValidationDispatcher).ToString()
     'internal static class WireProtocol {'
-    Text-Members $wire @('Magic','DatagramBudget','EnvelopeSize','MaxInnerPayload','MsgPlayerPoseBatch','MsgEnemyHitBatch')
+    Text-Members $wire @('Magic','Revision','BasePacketSize','DatagramBudget','EnvelopeSize','MaxInnerPayload','MsgPlayerPoseBatch','MsgEnemyHitBatch')
     '} public partial class EtgMultiplayerPlugin {'
-    Text-Members $runtime @('Magic','IsCompletePacket')
+    Text-Members $runtime @('Magic','IsCompletePacket','PacketSize','PlayerStatePacketSize')
+    Text-Members (Member (Read-Namespace 'Gameplay/ItemsAndOther/Weapons/EtgMultiplayerWeapons.cs') EtgMultiplayerPlugin) @('WeaponSecondaryBlockSize','WeaponFooterSize')
+    Text-Members (Member (Read-Namespace 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerGhostExploration.cs') EtgMultiplayerPlugin) @('DeathPresentationSize')
     Text-Members $validation @('IsCompletePacket','IsCompletePacketCore',
         'TryValidatePacketRange','TryValidatePacketShape')
     'internal static class PlayerPacketAccess {'
-    Text-Members (Member $validation PlayerPacketAccess) @('PoseBatch','PoseBatchSlice')
+    Text-Members (Member $validation PlayerPacketAccess) @('PlayerStatePacketSize')
     '}'
 @'
     private static int checks;
-    private static byte[] seen; private static int decoderCalls;
-    // Observation point, not the pose decoder. Everything up to this call comes from production.
-    private static bool ValidatePlayerPoseBatchPacket(byte[] data) { decoderCalls++;seen=data; return data.Length<=WireProtocol.MaxInnerPayload; }
+    private static byte[] Batch(int count, byte marker) {
+        int size=PlayerPacketAccess.PlayerStatePacketSize;
+        byte[][] poses=new byte[count][]; uint[] origins=new uint[count];
+        for(int i=0;i<count;i++) {
+            byte[] pose=Pattern(size,17+i); BitConverter.GetBytes(Magic).CopyTo(pose,0);
+            pose[4]=1; pose[size-1]=marker; poses[i]=pose; origins[i]=(uint)i+1;
+        }
+        byte[] frame=new byte[PlayerPoseBatchWire.Header+count*(PlayerPoseBatchWire.Prefix+size)];
+        if(!PlayerPoseBatchWire.TryEncodeBatch(frame,poses,origins,count,size)) throw new Exception("production pose encoder rejected seed");
+        return frame;
+    }
+    // Slice and Shape must reuse this exact slot, even when their carrier already is exact.
+    // Do not call Exact after validation: it could overwrite the evidence being checked.
+    private static bool Observed(byte[] carrier,int offset,int count,byte[] slot,bool whole,bool within) {
+        if(whole) return PoseProbe.DecoderCalls==1 && Object.ReferenceEquals(PoseProbe.Seen,carrier)
+            && PoseProbe.BorrowCalls==0 && PoseProbe.Borrowed==null;
+        if(!within) return PoseProbe.DecoderCalls==0 && PoseProbe.Seen==null && PoseProbe.BorrowCalls==0 && PoseProbe.Borrowed==null;
+        return PoseProbe.DecoderCalls==1 && PoseProbe.BorrowCalls==1 && Object.ReferenceEquals(slot,PoseProbe.Seen)
+            && Object.ReferenceEquals(slot,PoseProbe.Borrowed) && !Object.ReferenceEquals(slot,carrier) && Bytes(slot,carrier,offset,count);
+    }
     private static void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }
     private static byte[] Pattern(int n, int seed) {
         byte[] a=new byte[n]; for (int i=0;i<n;i++) a[i]=(byte)((seed+17*i)&255); return a;
@@ -116,12 +160,12 @@ $code = @(
         internal int start, count;
         internal byte marker;
     }
-    struct Stats { internal int calls, handled, accepted, decoder, refs, markers; internal long bytes; }
+    struct Stats { internal int calls, handled, accepted, decoder, borrows, refs, borrowRefs, markers; internal long bytes; }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining |
         (System.Runtime.CompilerServices.MethodImplOptions)512)]
     private static Stats MeasureBorrowed(int mode, Input[] rows, int iterations) {
         Stats result=new Stats();
-        int startCalls=decoderCalls;
+        int startCalls=PoseProbe.DecoderCalls, startBorrows=PoseProbe.BorrowCalls;
         long first=GC.GetAllocatedBytesForCurrentThread();
         for(int i=0;i<iterations;i++) {
             Input p=rows[i & (rows.Length-1)];
@@ -129,10 +173,11 @@ $code = @(
             bool handled=true, valid=true;
             if(mode==0) actual=PacketInput.Exact(p.carrier,p.start,p.count);
             else {
-                seen=null;
-                handled=mode==1 ? TryValidatePacketRange(p.carrier,p.start,p.count,out valid)
+                PoseProbe.Seen=null; PoseProbe.Borrowed=null;
+                handled=mode==1 || mode==3 ? TryValidatePacketRange(p.carrier,p.start,p.count,out valid)
                     : TryValidatePacketShape(p.carrier,p.start,p.count,WireProtocol.MsgPlayerPoseBatch,out valid);
-                actual=seen;
+                actual=PoseProbe.Seen;
+                if(!Object.ReferenceEquals(PoseProbe.Borrowed,actual)) result.borrowRefs++;
             }
             result.calls++;
             if(handled) result.handled++;
@@ -143,31 +188,56 @@ $code = @(
         }
         long last=GC.GetAllocatedBytesForCurrentThread();
         result.bytes=last-first;
-        result.decoder=decoderCalls-startCalls;
+        result.decoder=PoseProbe.DecoderCalls-startCalls;
+        result.borrows=PoseProbe.BorrowCalls-startBorrows;
         return result;
     }
     private static void Window(int mode) {
         Input[] rows=new Input[mode==0 ? 4 : 8];
         for(int i=0;i<rows.Length;i++) {
-            int count=(i&1)==0 ? (mode==0 ? 9 : 8) : (mode==0 ? WireProtocol.DatagramBudget : WireProtocol.MaxInnerPayload);
-            int start=mode==0 || i>=4 ? 3 : 0;
             byte marker=(byte)((i&2)==0 ? 31 : 99);
-            byte[] carrier=Pattern(start+count+(start==0 ? 0 : 2),marker);
-            BitConverter.GetBytes(Magic).CopyTo(carrier,start); carrier[start+4]=WireProtocol.MsgPlayerPoseBatch;
-            carrier[start+count-1]=marker;
+            byte[] frame;
+            if(mode==1 || mode==2) frame=Batch((i&1)==0 ? 1 : 4,marker);
+            else {
+                int n=(i&1)==0 ? (mode==0 ? 9 : 8) : (mode==0 ? WireProtocol.DatagramBudget : WireProtocol.MaxInnerPayload);
+                frame=Pattern(n,marker); BitConverter.GetBytes(Magic).CopyTo(frame,0); frame[4]=WireProtocol.MsgPlayerPoseBatch;
+                frame[n-1]=marker;
+            }
+            int count=frame.Length, start=mode==0 || i>=4 ? 3 : 0;
+            byte[] carrier=start==0 ? frame : new byte[start+count+2];
+            if(start!=0) Buffer.BlockCopy(frame,0,carrier,start,count);
             rows[i]=new Input {carrier=carrier,start=start,count=count,marker=marker,
                 expected=PacketInput.BorrowCopy(carrier,start,count)};
             if(i>=2) Check(Object.ReferenceEquals(rows[i].expected,rows[i&1].expected),"same length preheat");
         }
         Check(!Object.ReferenceEquals(rows[0].expected,rows[1].expected),"distinct slots");
         Stats warm=MeasureBorrowed(mode,rows,512);
-        Check(warm.calls==512 && warm.handled==512 && warm.accepted==512 && warm.decoder==(mode==0?0:512)
-            && warm.refs==0 && warm.markers==0,"warm acceptance and reference "+mode);
+        Check(warm.calls==512 && warm.handled==512 && warm.accepted==(mode>=3?0:512) && warm.decoder==(mode==0?0:512)
+            && warm.borrows==512 && warm.refs==0 && warm.borrowRefs==0 && warm.markers==0,"warm acceptance and reference "+mode);
         Stats s=MeasureBorrowed(mode,rows,8192);
-        Console.WriteLine("mode={0} lengths={1}/{2} warmPerLength=256 calls={3} handled={4} accepted={5} decoder={6} wrongRefs={7} stale={8} bytes={9}",
-            mode,rows[0].count,rows[1].count,s.calls,s.handled,s.accepted,s.decoder,s.refs,s.markers,s.bytes);
-        Check(s.calls==8192 && s.handled==8192 && s.accepted==8192 && s.decoder==(mode==0?0:8192)
-            && s.refs==0 && s.markers==0 && s.bytes==0,"borrow measurement "+mode);
+        Console.WriteLine("mode={0} lengths={1}/{2} warmPerLength=256 calls={3} handled={4} accepted={5} decoder={6} wrongRefs={7} stale={8} bytes={9} borrows={10} wrongBorrowRefs={11}",
+            mode,rows[0].count,rows[1].count,s.calls,s.handled,s.accepted,s.decoder,s.refs,s.markers,s.bytes,s.borrows,s.borrowRefs);
+        Check(s.calls==8192 && s.handled==8192 && s.accepted==(mode>=3?0:8192) && s.decoder==(mode==0?0:8192)
+            && s.borrows==8192 && s.refs==0 && s.borrowRefs==0 && s.markers==0 && s.bytes==0,"borrow measurement "+mode);
+    }
+    private static void ProbeFrame(byte[] frame,bool accepted,string label) {
+        int n=frame.Length; bool within=n<=WireProtocol.MaxInnerPayload, valid;
+        byte[] padded=new byte[n+5]; Buffer.BlockCopy(frame,0,padded,3,n);
+        byte[] slot=within ? PacketInput.BorrowCopy(new byte[n],0,n) : null;
+        PoseProbe.Reset(slot);
+        Check(IsCompletePacket(frame)==accepted && Observed(frame,0,n,slot,true,within),"whole "+label);
+        PoseProbe.Reset(slot);
+        Check(IsCompletePacket(frame,0,n)==accepted && Observed(frame,0,n,slot,false,within),"exact Slice "+label);
+        PoseProbe.Reset(slot);
+        Check(TryValidatePacketRange(frame,0,n,out valid) && valid==accepted && Observed(frame,0,n,slot,false,within),"exact range "+label);
+        PoseProbe.Reset(slot);
+        Check(TryValidatePacketShape(frame,0,n,frame[4],out valid) && valid==accepted && Observed(frame,0,n,slot,false,within),"exact Shape "+label);
+        PoseProbe.Reset(slot);
+        Check(IsCompletePacket(padded,3,n)==accepted && Observed(padded,3,n,slot,false,within),"padded Slice "+label);
+        PoseProbe.Reset(slot);
+        Check(TryValidatePacketRange(padded,3,n,out valid) && valid==accepted && Observed(padded,3,n,slot,false,within),"padded range "+label);
+        PoseProbe.Reset(slot);
+        Check(TryValidatePacketShape(padded,3,n,frame[4],out valid) && valid==accepted && Observed(padded,3,n,slot,false,within),"padded Shape "+label);
     }
     public static string VerifyPacketInput() {
         checks=0;
@@ -212,29 +282,34 @@ $code = @(
 
         Check(String.Join(",",Enum.GetNames(typeof(PacketEntry)))=="Whole,Slice,Shape" &&
             (int)PacketEntry.Whole==0 && (int)PacketEntry.Slice==1 && (int)PacketEntry.Shape==2,"existing entry aliases and ordering");
-        foreach(int n in new int[]{8,maxPose,maxPose+1}) {
+        Check(PlayerPacketAccess.PlayerStatePacketSize==96,"current production pose size");
+        int[] lengths={110,212,314,416};
+        for(int k=1;k<=4;k++) {
+            byte[] good=Batch(k,23); int n=good.Length;
+            Check(n==lengths[k-1],"production batch length "+k);
+            ProbeFrame(good,true,"valid "+k+"/"+n);
+            byte[] bad=(byte[])good.Clone();
+            bad[7]^=1; ProbeFrame(bad,false,"revision "+k);
+            bad=(byte[])good.Clone(); bad[5]=1; ProbeFrame(bad,false,"flags "+k);
+            bad=(byte[])good.Clone(); bad[6]=0; ProbeFrame(bad,false,"zero count "+k);
+            bad[6]=5; ProbeFrame(bad,false,"excess count "+k);
+            int p=n-(PlayerPoseBatchWire.Prefix+PlayerPacketAccess.PlayerStatePacketSize);
+            bad=(byte[])good.Clone(); Array.Clear(bad,p,4); ProbeFrame(bad,false,"last origin "+k);
+            bad=(byte[])good.Clone(); bad[p+4]^=1; ProbeFrame(bad,false,"last inner size "+k);
+            bad=(byte[])good.Clone(); bad[p+PlayerPoseBatchWire.Prefix]^=1; ProbeFrame(bad,false,"last inner magic "+k);
+            bad=(byte[])good.Clone(); bad[p+PlayerPoseBatchWire.Prefix+4]^=1; ProbeFrame(bad,false,"last inner opcode "+k);
+            foreach(int delta in new int[]{-1,1}) {
+                bad=(byte[])good.Clone(); Array.Resize(ref bad,n+delta); ProbeFrame(bad,false,"length "+(n+delta));
+            }
+        }
+        foreach(int n in new int[]{8,maxPose,maxPose+1,budget+1}) {
             byte[] frame=Pattern(n,23);
             BitConverter.GetBytes(Magic).CopyTo(frame,0); frame[4]=WireProtocol.MsgPlayerPoseBatch;
-            byte[] padded=new byte[n+5]; Buffer.BlockCopy(frame,0,padded,3,n);
-            bool allowed=n<=maxPose, valid;
-            seen=null;
-            Check(IsCompletePacket(frame)==allowed && Object.ReferenceEquals(seen,frame),"whole pose goes straight to decoder "+n);
-            seen=null;
-            Check(IsCompletePacket(frame,0,n)==allowed &&
-                (allowed ? Bytes(seen,frame,0,n) && !Object.ReferenceEquals(seen,frame) : seen==null),"Slice must not infer Whole from exact array "+n);
-            seen=null;
-            Check(TryValidatePacketRange(frame,0,n,out valid) && valid==allowed &&
-                (allowed ? Bytes(seen,frame,0,n) && !Object.ReferenceEquals(seen,frame) : seen==null),"range retains slice copy and budget "+n);
-            seen=null;
-            Check(TryValidatePacketShape(frame,0,n,frame[4],out valid) && valid==allowed &&
-                (allowed ? Bytes(seen,frame,0,n) && !Object.ReferenceEquals(seen,frame) : seen==null),"Shape must copy even exact array "+n);
-            seen=null;
-            Check(IsCompletePacket(padded,3,n)==allowed &&
-                (allowed ? Bytes(seen,padded,3,n) && Object.ReferenceEquals(seen,PacketInput.Exact(padded,3,n)) : seen==null),
-                "padded pose uses the existing bounded scratch "+n);
+            ProbeFrame(frame,false,"synthetic/budget "+n);
         }
-        for(int mode=0;mode<3;mode++) Window(mode);
-        return String.Format("checks={0} datagramBudget={1} poseBudget={2}",checks,budget,maxPose);
+        for(int mode=0;mode<5;mode++) Window(mode);
+        return String.Format("checks={0} datagramBudget={1} poseBudget={2} poseSize={3} validLengths={4}",
+            checks,budget,maxPose,PlayerPacketAccess.PlayerStatePacketSize,String.Join(",",lengths));
     }
 } }
 '@
@@ -436,8 +511,8 @@ if ($NegativeControl -ceq 'Alloc4096') {
 } elseif ($NegativeControl -ceq 'ShapeWhole') {
     $at='internal static byte[] BorrowCopy('
     $code=Replace-Unique $code $at ('internal static bool Armed; internal static bool Take() { if(!Armed) return false; Armed=false; return true; } '+$at)
-    $at='&& Port.PoseBatchSlice(data, offset, length)'
-    $code=Replace-Unique $code $at '&& (entry==PacketEntry.Shape && offset==0 && length==data.Length && PacketInput.Take() ? Port.PoseBatch(data) : Port.PoseBatchSlice(data, offset, length))'
+    $at='PacketInput.BorrowCopy(data, offset, length), playerStatePacketSize'
+    $code=Replace-Unique $code $at '(entry==PacketEntry.Shape && offset==0 && length==data.Length && PacketInput.Take() ? data : PacketInput.BorrowCopy(data, offset, length)), playerStatePacketSize'
     $code=Replace-Unique $code $arm ('if (mode==2) PacketInput.Armed=true; '+$arm)
 } elseif ($isControl) {
     throw "No mutation selected for $NegativeControl."

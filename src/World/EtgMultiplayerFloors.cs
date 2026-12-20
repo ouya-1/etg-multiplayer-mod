@@ -1153,11 +1153,6 @@ namespace EtgMultiplayer
             return packet;
         }
 
-        private static bool IsFloorDescriptorPacket(byte[] data)
-        {
-            return CompatCustomFloorWire.IsCompletePacket(data);
-        }
-
         private void AcceptFloorDescriptor(byte[] packet)
         {
             if (!CompatCustomFloorWire.IsCompletePacket(packet)) return;

@@ -19,7 +19,7 @@ namespace EtgMultiplayer
             {
                 case Port.MsgFloorDescriptor:
                     if (entry == PacketEntry.Shape) return false;
-                    valid = Port.IsFloorDescriptorPacket(whole ? data : PacketInput.Exact(data, offset, length));
+                    valid = CompatCustomFloorWire.IsCompletePacket(whole ? data : PacketInput.Exact(data, offset, length));
                     return true;
                 case Port.MsgWorldEnvelope:
                     if (entry == PacketEntry.Shape) return false;
@@ -196,7 +196,7 @@ namespace EtgMultiplayer
                 return RatTrapdoorWire.ValidSlice(data, WireProtocol.Revision);
             if (data.Length == RatBossRoomWire.Size && data[25] == RatBossRoomWire.EnvironmentKind)
                 return RatBossRoomWire.ValidSlice(data, WireProtocol.Magic, WireProtocol.Revision);
-            return Port.IsNpcPersonalVariantPacketSlice(data) ? Port.ValidNpcPersonalVariantPacketSlice(data)
+            return NpcPersonalVariantWire.Recognizes(data) ? NpcPersonalVariantWire.IsValid(data)
                 : (data.Length == 40 || data.Length == Port.BossRewardChestPacketSize
                     && data[25] == Port.EnvironmentChest && (data[27] & 8) != 0) && data[7] == WireProtocol.Revision
                 && (data[25] != TorchWire.EnvironmentKind || TorchWire.ValidSlice(data, WireProtocol.Revision))

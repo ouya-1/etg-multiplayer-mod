@@ -4,6 +4,13 @@
 
 此前两份 `CONDITIONAL_GO` 仅作 Wave1–3+D10 的阶段评估，不替代原始 V2 单向依赖和业务局部化目标。以下协议改动均仅离线，未实机、部署或用 WINDOW；wire255、compat410 不变。
 
+### `PacketSession` / `PacketWorld` / `PacketPlayer` 首片（基线 `main@5fa30e95b`，#3188/#3189/#3190）
+
+- **#3188（`PacketSession` S1）**：4 处 `PacketSize` 改引 `WireProtocol.BasePacketSize`，2 处 `ReadParticipantId` 改引 `EnvelopeCodec.ReadGuid`（保持长度短路与非授权语义），删除 `EtgMultiplayerGhostEquipment` 失活的 `ReadParticipantId` 包装（调用 `5→3`，宿主常量 `34→30`）。同步 `test_reconnect_wait.ps1` 的 `B09` 真实 `BasePacketSize` 与 `ReadGuid` 投影（兼修 `test_steam_packet_membership.ps1`）。
+- **#3189（`PacketWorld` S1）**：`FloorDescriptor` 复用 `CompatCustomFloorWire.IsCompletePacket`；新增纯 BCL/C# 5 `NpcPersonalVariantWire.cs` 分离识别与有效性（`40B/kind16` 认领但无效不落入普通分支），`NpcPersonalRewards` 两个 `byte[]` 入口共用；删除 `EnvironmentRequests` 3 个失活方法桥与 `Floors` 死包装（调用 `6→3`）。新增 `test_npc_personal_variant_wire.ps1`（14,419 项对照、131,072 次 `0 B`）并准入 `offline_manifest.json`（`696→697`）。注：后续可收敛 `NpcPersonalVariantWire` 内 4 个 `private const` 与宿主同源。
+- **#3190（`PacketPlayer` S1）**：3 处 `PacketSize` 改引 `WireProtocol.BasePacketSize`，`PoseBatch` Whole/Slice 直调 `PlayerPoseBatchWire.Valid`（Slice/Shape 保持 `MaxInnerPayload` 短路与 `BorrowCopy` 借拷语义，调用 `7→5`，常量 `33→31`）；同步 `test_t3_p3_w14_01.ps1`（生产 96B 尺寸、110/212/314/416B 样本、407 checks + 2 负控）与 `test_r23_a_session.ps1`（排除遮蔽真实 `PacketInput.BorrowCopy` 的嵌套子集）。
+- **独立静审与门禁（`C:\workbase\etg-v2-phaseb-batch2` / `batch2-r2`）**：`pb_s1_sw_review`（`#3188`/`#3189`）与 `pb_play1_review`（`#3190`）均为 `GO`。`BuildOnly` exit 0、`Harmony` exit 0、`packet_range_2096` exit 0、`Core` 11/11 exit 0；`Affected`（15 条变更路径）**708 PASS / 0 FAIL / 0 TIMEOUT / 0 MISSING / 52 BLOCKED / 0 NOT_RUN_FAILFAST**，较 `pb-batch1-affected.json` 唯一变化为新增 `test_npc_personal_variant_wire.ps1` `None -> PASS`。
+
 ### `0x3A EnemyHitBatchAckWire` 与 `PacketEconomy` 三处常量直引（基线 `main@1b9800995`，#3186/#3187）
 
 - **#3186**：新增 `src/Networking/EtgMultiplayerEnemyHitBatchAckWire.cs`（纯 BCL / C# 5 / 真实 `WireProtocol`，无静态可变状态/Unity/插件）；`PacketCombat:60` 与 `Combat:1463` 共用同一谓词，保留 `Combat:1456`/`1461` 入口、`MaxHitAckRecords` 容量别名、`0x39` 纯拒/prepare 独占/借用与 `DamageCategory.Unstoppable` 映射；仅删 `ActiveEffectFeedback` 失活的 `HitBatchAck` 函数桥（`PacketCombat` 直接调用 `6→5`，方法种类 `5→4`）。同步 `test_packet_combat.ps1`（含 `-EnemyHitBatchAckWireOnly` 独立 C# 5 编译与 116 项/65,536 次 `0 B`）、`W15-06`、`P3B04`（改为真协议常量与 `internal struct HitTicket`）等投影。

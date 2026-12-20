@@ -68,7 +68,8 @@ function Get-B09PacketProjection($Index, [hashtable]$Targets, [switch]$WholeOnly
                 # inside this one domain from exactly the production port members it still calls.
                 if ($id -ceq 'B01') {
                     $revision = (Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.WireProtocol.Revision').Source
-                    "private static class WireProtocol { $revision }"
+                    $basePacketSize = (Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.WireProtocol.BasePacketSize').Source
+                    "private static class WireProtocol { $revision $basePacketSize }"
                     (Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.PacketSession.ProtocolRevision').Source
                 }
                 $port = (Get-TestMember -Index $Index -Id "T:$type.$access").Node
@@ -551,7 +552,8 @@ $identityPort = New-TestProjection -Index $index -Prefix 'internal struct Partic
     "P:$type.ParticipantIdentityPort.sessionStarted"
 )
 $wireProtocol = New-TestProjection -Index $index -Prefix 'internal static class WireProtocol {' -Suffix '}' -MemberIds 'F:EtgMultiplayer.WireProtocol.BasePacketSize'
-$shared = New-TestProjection -Index $index -Prefix 'using System.Globalization; using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer; using PlayerController = EtgMultiplayer.EtgMultiplayerPlugin.PlayerController; using GameManager = EtgMultiplayer.EtgMultiplayerPlugin.GameManager; using Port = EtgMultiplayer.EtgMultiplayerPlugin.MidRunJoinPort;' -Suffix ((@($wireProtocol.Code, $terminalPhase.Code, $admission.Code, $nameView.Code, $midRun.Code, $checkpointDifficulty.Code, $scoreboard.Code, $identityFlow.Code)) -join [Environment]::NewLine) -MemberIds @(
+$envelopeCodec = New-TestProjection -Index $index -Prefix 'internal static class EnvelopeCodec {' -Suffix '}' -MemberIds 'M:EtgMultiplayer.EnvelopeCodec.ReadGuid(System.Byte[],System.Int32)'
+$shared = New-TestProjection -Index $index -Prefix 'using System.Globalization; using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer; using PlayerController = EtgMultiplayer.EtgMultiplayerPlugin.PlayerController; using GameManager = EtgMultiplayer.EtgMultiplayerPlugin.GameManager; using Port = EtgMultiplayer.EtgMultiplayerPlugin.MidRunJoinPort;' -Suffix ((@($wireProtocol.Code, $envelopeCodec.Code, $terminalPhase.Code, $admission.Code, $nameView.Code, $midRun.Code, $checkpointDifficulty.Code, $scoreboard.Code, $identityFlow.Code)) -join [Environment]::NewLine) -MemberIds @(
     'T:EtgMultiplayer.IdentityAnnouncementCursor'
     'T:EtgMultiplayer.ReconnectWait'
     'T:EtgMultiplayer.CoopRecoveryInteractionCore'

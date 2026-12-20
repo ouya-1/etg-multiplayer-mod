@@ -2,7 +2,7 @@
 
 ## 当前阶段：Architecture V2 进行中（仅离线）
 
-Wave1–3+D10 与 PR #3177/#3180/#3184/#3185 已合入（`PacketActors` 零插件引用、`PacketEconomy` 调用 3→0）。本批（#3186/#3187）抽出 `0x3A EnemyHitBatchAckWire`（`PacketCombat` 调用 6→5）并让 `PacketEconomy` 直引 `CoinBaselineWire`/`NpcTradeWire`（常量 64→61）。BuildOnly、Harmony、2096（132/0）、Core 11/11 过，Affected 707/0/52（0 差异）。见[交接](architecture-v2-handoff.md)。未实机或用 WINDOW。
+PR #3177/#3180/#3184/#3185/#3191 已合入；本批（#3188–3190）推进 `PacketSession` S1（5→3/34→30）、`PacketWorld` S1（6→3，新增 `NpcPersonalVariantWire`）与 `PacketPlayer` S1（7→5/33→31）。BuildOnly/Harmony/2096/Core 11/11 过，Affected 708/0/52（新增 1 PASS，0 回归）。见[交接](architecture-v2-handoff.md)。未实机或用 WINDOW。
 
 ## 发行与现场记录
 

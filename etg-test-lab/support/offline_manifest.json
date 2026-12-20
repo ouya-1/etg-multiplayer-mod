@@ -2724,6 +2724,16 @@
       "review": "Verified offline pass during #3158 Batch 6 closeout."
     },
     {
+      "path": "offline/Networking/contracts/test_npc_personal_variant_wire.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "BCL-only NPC variant wire parity with frozen predicates and current byte adapters; isolated scratch, no transport."
+    },
+    {
       "path": "offline/Networking/contracts/test_packet_actors.ps1",
       "capabilities": [
         "offline",

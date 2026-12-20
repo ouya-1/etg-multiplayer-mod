@@ -72,11 +72,6 @@ namespace EtgMultiplayer
             {
                 return IsCompleteCheckpointPacket(packet);
             }
-
-            internal static System.Guid ReadParticipantId(byte[] data, int offset)
-            {
-                return EtgMultiplayerPlugin.ReadParticipantId(data, offset);
-            }
         }
 
         internal enum ClientGameplayReadiness

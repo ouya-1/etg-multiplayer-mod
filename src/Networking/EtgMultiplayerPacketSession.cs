@@ -22,7 +22,7 @@ namespace EtgMultiplayer
                 case Port.MsgRestartFoyer:
                     if (entry == PacketEntry.Shape) return false;
                     // Both the original heartbeat and its extended counter tail are legal.
-                    valid = length >= Port.PacketSize;
+                    valid = length >= WireProtocol.BasePacketSize;
                     break;
                 case Port.MsgSlotAssign:
                     if (entry == PacketEntry.Shape) return false;
@@ -37,17 +37,17 @@ namespace EtgMultiplayer
                     break;
                 case Port.MsgRoster:
                     if (entry == PacketEntry.Shape) return false;
-                    valid = length == Port.PacketSize + 16 && data[offset + 5] == 0
+                    valid = length == WireProtocol.BasePacketSize + 16 && data[offset + 5] == 0
                         && data[offset + 7] == ProtocolRevision && (data[offset + 6] & 1) != 0
                         && (data[offset + 6] & 0xF0) == 0 && data[offset + 16] <= EtgMultiplayerPlugin.MaxPeers
-                        && Port.ReadParticipantId(data, offset + 24) != Guid.Empty;
+                        && EnvelopeCodec.ReadGuid(data, offset + 24) != Guid.Empty;
                     break;
                 case Port.MsgReject:
                     if (entry == PacketEntry.Shape) return false;
                     valid = data[offset + 6] == Port.RejectReasonRemoved
                         ? length == 40 && data[offset + 7] == ProtocolRevision && data[offset + 5] == 0
-                            && Port.ReadParticipantId(data, offset + 24) != Guid.Empty
-                        : length == Port.PacketSize;
+                            && EnvelopeCodec.ReadGuid(data, offset + 24) != Guid.Empty
+                        : length == WireProtocol.BasePacketSize;
                     break;
                 case Port.MsgHello:
                     if (entry == PacketEntry.Shape) return false;
@@ -91,7 +91,7 @@ namespace EtgMultiplayer
                     valid = length == Port.SettlementAckSize && data[offset + 7] == ProtocolRevision;
                     break;
                 case Port.MsgFinalStatsReady:
-                    valid = length == Port.PacketSize;
+                    valid = length == WireProtocol.BasePacketSize;
                     break;
                 case Port.MsgFoyerShortcutSync:
                     valid = FoyerShortcutWire.IsComplete(data, offset, length);

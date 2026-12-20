@@ -58,11 +58,6 @@ namespace EtgMultiplayer
             internal const byte BigShotgunEnvironmentKind = EtgMultiplayerPlugin.BigShotgunEnvironmentKind;
             internal const byte EnvironmentChest = EtgMultiplayerPlugin.EnvironmentChest;
 
-            internal static bool IsFloorDescriptorPacket(byte[] data)
-            {
-                return EtgMultiplayerPlugin.IsFloorDescriptorPacket(data);
-            }
-
             internal static bool IsCompleteWorldEnvelopeRange(byte[] data, int offset, int length)
             {
                 return EtgMultiplayerPlugin.IsCompleteWorldEnvelopeRange(data, offset, length);
@@ -71,16 +66,6 @@ namespace EtgMultiplayer
             internal static void LogGoopOpsAreaOutOfRange(string source, byte kind, ulong opId, float ax, float ay, int length)
             {
                 EtgMultiplayerPlugin.LogGoopOpsAreaOutOfRange(source, kind, opId, ax, ay, length);
-            }
-
-            internal static bool IsNpcPersonalVariantPacketSlice(PacketSlice packet)
-            {
-                return EtgMultiplayerPlugin.IsNpcPersonalVariantPacketSlice(packet);
-            }
-
-            internal static bool ValidNpcPersonalVariantPacketSlice(PacketSlice packet)
-            {
-                return EtgMultiplayerPlugin.ValidNpcPersonalVariantPacketSlice(packet);
             }
 
             internal static bool ValidBigShotgunRequestSlice(PacketSlice packet, byte revision)

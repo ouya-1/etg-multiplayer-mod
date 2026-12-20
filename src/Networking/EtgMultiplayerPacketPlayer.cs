@@ -15,11 +15,12 @@ namespace EtgMultiplayer
                         && RoomFootprintWire.TryReadAt(data, offset, length, out footprint);
                     return true;
                 case WireProtocol.MsgPlayerPoseBatch:
+                    const int playerStatePacketSize = Port.PlayerStatePacketSize;
                     // Slice and Shape copy even an exact array, but never beyond the inner budget.
                     valid = entry == PacketEntry.Whole
-                        ? Port.PoseBatch(data)
+                        ? PlayerPoseBatchWire.Valid(data, playerStatePacketSize)
                         : length <= WireProtocol.MaxInnerPayload
-                            && Port.PoseBatchSlice(data, offset, length);
+                            && PlayerPoseBatchWire.Valid(PacketInput.BorrowCopy(data, offset, length), playerStatePacketSize);
                     return true;
                 case Port.MsgWeaponDescriptor:
                     valid = length == EtgMultiplayerPlugin.WeaponDescriptorSize && data[offset + 6] == WireProtocol.Revision
@@ -68,7 +69,7 @@ namespace EtgMultiplayer
                     valid = data[offset + 6] == 4 && length == 16 + 4 * Port.CoopLifeRecordSize;
                     return true;
                 case Port.MsgRescuePulse:
-                    valid = length == Port.PacketSize;
+                    valid = length == WireProtocol.BasePacketSize;
                     return true;
                 case PlayerCheeseWire.Message:
                     valid = PlayerCheeseWire.ValidRange(data, offset, length, WireProtocol.Revision);
@@ -84,7 +85,7 @@ namespace EtgMultiplayer
                     valid = Port.Viewport(new PacketSlice(data, offset, length));
                     return true;
                 case Port.MsgSpectrePhase:
-                    valid = PlayerPacketRules.IsCompleteSpectrePhasePacket(length, data[offset + 7], Port.PacketSize);
+                    valid = PlayerPacketRules.IsCompleteSpectrePhasePacket(length, data[offset + 7], WireProtocol.BasePacketSize);
                     return true;
                 case Port.MsgPlayerName:
                     valid = Port.Name(data, offset, length);
@@ -111,7 +112,7 @@ namespace EtgMultiplayer
                 case Port.MsgSuperhotState:
                 case Port.MsgSuperhotReport:
                     valid = PlayerPacketRules.IsCompleteSuperhotPacket(data, offset, length,
-                        opcode == Port.MsgSuperhotReport, Port.PacketSize);
+                        opcode == Port.MsgSuperhotReport, WireProtocol.BasePacketSize);
                     return true;
                 case ScarfMeshWire.Message:
                     valid = ScarfMeshWire.ValidateRange(data, offset, length, WireProtocol.Revision);

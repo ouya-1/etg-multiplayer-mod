@@ -317,7 +317,14 @@ namespace EtgMultiplayer {
         $decl[0].ToString()
     }
     '}'
-    Get-B09PacketProjection $index @{ B02='Port.MsgPlayerState','WireProtocol.MsgPlayerPoseBatch','Port.MsgBossFlagProgress','Port.MsgBossFlagProgressAck' }
+    $projection = Get-B09PacketProjection $index @{ B02='Port.MsgPlayerState','WireProtocol.MsgPlayerPoseBatch','Port.MsgBossFlagProgress','Port.MsgBossFlagProgressAck' }
+    # R23 compiles the complete production PacketInput.cs in $units. Do not let
+    # B09's fixture-local subset shadow that owner inside the live B02 validator.
+    $scope = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText("class R23Projection {`n$projection`n}").GetRoot().Members[0]
+    foreach ($member in $scope.Members) {
+        if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $member.Identifier.ValueText -ceq 'PacketInput') { continue }
+        $member.ToFullString()
+    }
 
     # Use the live 410 pre-seat gate and port while keeping fixture-only native seams.
     R23Node SessionAuthorityAccess EtgMultiplayerPlugin ReadParticipantId
