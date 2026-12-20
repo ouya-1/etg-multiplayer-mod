@@ -63,12 +63,14 @@ public static class W410Audit
         var body=((BlockSyntax)reject.Statement).Statements;
         var refusal=body.SkipWhile(s=>!Tokens(s).StartsWith("uintrefusedBaselineId=")).ToArray();
         if(refusal.Length!=7 || Tokens(refusal.Last())!="return;")throw new Exception("refusal projection boundary");
-        var success=m.Body.Statements.SkipWhile(s=>!Tokens(s).Contains("baselineReceipts.RecordApplied("))
+        var success=m.Body.Statements.SkipWhile(s=>!Tokens(s).Contains("newGoopBaselineReceiptCore.AppliedReceipt("))
             .TakeWhile(s=>!Tokens(s).StartsWith("goopState.Capture.ResetRepairStalls(")).ToArray();
         if(success.Length==0 || Tokens(success.Last())!="PublishGoopBaselineCut(clientGoopBaselineOpCut);")throw new Exception("success projection boundary");
-        Order(m,"if(!claimInstalled)","QueueOrSendGoopBaselineRefusal(","AbandonGoopBaselineAssembly();","RequestGoopBaseline(","return;","baselineReceipts.RecordApplied(","goopBaselineAppliedPeer=manualPeer;","goopBaselineAppliedEpoch=(uint)sessionEpoch;","goopBaselineReplyAt=","SendWorldPacket(","goopBaselineAppliedReports++;","PublishGoopBaselineCut(");
+        Order(m,"if(!claimInstalled)","QueueOrSendGoopBaselineRefusal(","AbandonGoopBaselineAssembly();","RequestGoopBaseline(","return;","TrySendWorldPacketToPeer(","baselineReceipts.RecordApplied(","goopBaselineAppliedPeer=manualPeer;","goopBaselineAppliedEpoch=(uint)sessionEpoch;","goopBaselineReplyAt=","goopBaselineAppliedReports++;","PublishGoopBaselineCut(","MarkGoopBaselineVerified(");
+        var ledger=b.DescendantNodes().OfType<StructDeclarationSyntax>().Single(t=>t.Identifier.ValueText=="GoopBaselineInstallation");
+        var budget=b.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(t=>t.Identifier.ValueText=="GoopBaselineBudgetMath");
         var replies=b.DescendantNodes().OfType<FieldDeclarationSyntax>().Single(f=>f.Declaration.Variables.Any(v=>v.Identifier.ValueText=="goopBaselineReplyBuffers"));
-        return owner.ToString()+"\n"+replies.ToString()+"\n"+string.Join("\n",new[]{"HandleGoopBaselineBegin","HandleGoopBaselineEnd","ClearPendingGoopBaselineRefusal","QueueOrSendGoopBaselineRefusal","FlushPendingGoopBaselineRefusal"}.Select(n=>Method(b,n).ToString()))+
+        return ledger.ToString()+"\n"+budget.ToString()+"\n"+owner.ToString()+"\n"+replies.ToString()+"\n"+string.Join("\n",new[]{"HandleGoopBaselineBegin","HandleGoopBaselineEnd","ClearPendingGoopBaselineRefusal","QueueOrSendGoopBaselineRefusal","FlushPendingGoopBaselineRefusal"}.Select(n=>Method(b,n).ToString()))+
             "\n"+Method(g,"ClearGoopBaselineFloorState")+"\n"+Method(g,"ResetGoopWireSession")+
             "\nvoid Report(bool claimInstalled) { if(!claimInstalled){\n"+string.Join("\n",refusal.Select(s=>s.ToString()))+
             "}\n"+string.Join("\n",success.Select(s=>s.ToString()))+"}";
@@ -113,7 +115,8 @@ public class W410Probe {
         goopBaselineSentAggregates=new List<uint>(),goopBaselineSentOrder=new List<uint>();
     int myFloor=2,manualPeer=8,sessionEpoch=3,goopBaselineAppliedPeer,clientGoopBaselineFloor,clientGoopBaselineChunks,
         goopBaselineInstallStallLogged=0,GoopInstallQueued=0,goopBaselineShapeRejects,goopBaselineRepeatsIgnored,goopBaselineBackpressureRejects,
-        goopBaselineStaleDrops,goopBaselineAppliedReports,goopBaselineApplied,goopBaselineRefusedReports,clientGoopBaselineInstallExpected=13;
+        goopBaselineStaleDrops,goopBaselineAppliedReports,goopBaselineApplied,goopBaselineRefusedReports;
+    GoopBaselineInstallation installation;
     uint clientGoopBaselineId,clientGoopBaselineBeginTick,clientGoopBaselineSnapshotTick,clientGoopBaselineDecodedCells,clientGoopBaselineHash,
         clientGoopBaselineReceivedCells,goopBaselineKeepForId,pendingGoopBaselineEndId,goopBaselineAppliedEpoch,pendingGoopBaselineRefuseId,pendingGoopBaselineRefuseHash;
     ushort pendingGoopBaselineRefuseFloor;
@@ -121,7 +124,7 @@ public class W410Probe {
     float clientGoopBaselineSampleAt,clientGoopBaselineAt,clientGoopBaselineExtraAge,goopBaselineProgressAt,goopBaselineReplyAt;
     bool IsClient=true,HasManualPeer=true,sessionStarted=true,ready=true,goopBaselineClaimRefused;
     byte[] pendingGoopBaselineEndPacket; byte clientGoopBaselinePhase; object goopBaselineKeep;
-    enum SendResult {Sent,BufferConsumed,WouldBlock}
+    enum SendResult {Sent,BufferConsumed,WouldBlock,NotConnected,Failed}
     SendResult outcome=SendResult.Sent;
     int sent,published, refused, requests;
     byte[] sentPacket;
@@ -135,9 +138,16 @@ public class W410Probe {
             (uint)sessionEpoch==goopBaselineAppliedEpoch && goopBaselineReplyAt>Time.unscaledTime,"send after metadata");
         sent++; sentPacket=p;
     }
-    SendResult TrySendWorldPacketToPeer(byte[] p,int peer) { Check(GoopWire.ReadInt32(p,12)==-1,"refusal wire"); refused++; return outcome; }
-    void PublishGoopBaselineCut(ulong cut){Check(sent>0 && goopBaselineAppliedReports>0,"publish after send"); published++;}
-    void RequestGoopBaseline(string reason){Check(goopBaselineClaimRefused,"refusal before request");requests++;}
+    SendResult TrySendWorldPacketToPeer(byte[] packet,int peer) {
+        if(GoopWire.ReadInt32(packet,12)==-1) refused++;
+        else {
+            Check(!baselineReceipts.LastApplied.HasValue && manualPeer==peer,"first offer precedes receipt");
+            if(outcome==SendResult.Sent || outcome==SendResult.BufferConsumed){ sent++;sentPacket=packet; }
+        }
+        return outcome;
+    }
+    void PublishGoopBaselineCut(ulong cut){Check(sent>0 && goopBaselineAppliedReports>0 && baselineReceipts.LastApplied.HasValue,"publish after send"); published++;}
+    void RequestGoopBaseline(string reason){Check(goopBaselineClaimRefused || reason=="baseline-report","refusal or report failure before request");requests++;}
     static int checks; static void Check(bool ok,string label){if(!ok)throw new Exception(label);checks++;}
     void Begin(uint id,uint tick=17,ulong def=9,int chunks=0,ulong cut=0) {
         HandleGoopBaselineBegin(GoopWire.BuildBaselineBegin(id,tick,chunks,def,chunks,ProtocolRevision,cut));
@@ -146,11 +156,11 @@ public class W410Probe {
         var a=baselineReceipts; var b=new W410Probe().baselineReceipts;
         Check(a.HostCutId==0 && a.NewestClientId==0 && !a.LastApplied.HasValue,"defaults");
         Check(a.OpenHostCut()==1 && a.OpenHostCut()==2 && a.HostCutId==2,"pre-increment");
-        a.RecordApplied(7,2,31,42,255);
+        a.RecordApplied(new GoopBaselineReceiptCore.AppliedReceipt(7,2,31,42,255));
         Begin(8,17,8); Check(a.NewestClientId==0 && a.LastApplied.HasValue,"rejected definition keeps receipt");
         Begin(8,17,9,1); Check(a.NewestClientId==0 && a.LastApplied.HasValue,"missing table");
         Begin(8); Check(a.NewestClientId==8 && !a.LastApplied.HasValue,"accepted replaces");
-        a.RecordApplied(8,2,13,42,255);
+        a.RecordApplied(new GoopBaselineReceiptCore.AppliedReceipt(8,2,13,42,255));
         Begin(7); Check(a.NewestClientId==8 && a.LastApplied.HasValue && goopBaselineStaleDrops==1,"stale");
         Begin(8); Check(a.LastApplied.HasValue,"duplicate does not clear");
         Begin(8,19);Check(a.LastApplied.HasValue && a.NewestClientId==8,"changed shape");
@@ -159,7 +169,24 @@ public class W410Probe {
         Check(a.NewestClientId==9 && !a.LastApplied.HasValue && clientGoopBaselineSampleAt==3,"accepted first stamp");
         clientGoopBaselinePhase=GoopBaselinePhaseInstalling; goopBaselineInstallStallLogged=1;
         BraveTime.ScaledTimeSinceStartup=5; Begin(9); Check(clientGoopBaselineSampleAt==3,"retry keeps stamp");
-        clientGoopBaselineHash=42; Report(true);
+        clientGoopBaselineHash=42;
+        installation=new GoopBaselineInstallation(9,13,0);
+        long cap;
+        installation.RecordBatch(13,13); installation.Covered=13;
+        Check(installation.Installed(9,9,13,out cap) && !installation.Installed(8,9,13,out cap)
+            && !installation.Installed(9,8,13,out cap),"assembly, claim and install identity");
+        installation.MissingManager=true;
+        Check(!installation.Installed(9,9,13,out cap),"missing manager rejects complete count");
+        installation.MissingManager=false;
+        foreach(var error in new[]{SendResult.NotConnected,SendResult.Failed}) {
+            var failed=new W410Probe { installation=installation,clientGoopBaselineId=9,clientGoopBaselineHash=42,outcome=error };
+            failed.Report(true);
+            Check(failed.sent==0 && failed.published==0 && !failed.baselineReceipts.LastApplied.HasValue
+                && failed.clientGoopBaselineId==0 && failed.requests==1 && failed.goopBaselineAppliedReports==0,"failed offer returns to repair");
+        }
+        outcome=SendResult.WouldBlock; Report(true);
+        Check(sent==0 && published==0 && !a.LastApplied.HasValue && clientGoopBaselineId==9 && requests==0,"backpressure holds report");
+        outcome=SendResult.Sent; Report(true);
         Check(published==1 && sent==1 && goopBaselineReplyBuffers.Count==4 && a.LastApplied.HasValue,"applied");
         var expected=GoopWire.BuildBaselineApplied(9,2,13,42,255);
         Check(System.Linq.Enumerable.SequenceEqual(expected,sentPacket),"first wire");
@@ -178,16 +205,16 @@ public class W410Probe {
         ready=false; FlushPendingGoopBaselineRefusal();Check(refused==1 && a.LastApplied.HasValue,"unready hold");
         ready=true; outcome=SendResult.BufferConsumed; FlushPendingGoopBaselineRefusal();
         Check(refused==2 && pendingGoopBaselineRefuseId==0 && !a.LastApplied.HasValue && goopBaselineRefusedReports==1,"clear after refusal");
-        a.RecordApplied(9,2,13,42,255); ClearGoopBaselineFloorState();
+        a.RecordApplied(new GoopBaselineReceiptCore.AppliedReceipt(9,2,13,42,255)); ClearGoopBaselineFloorState();
         Check(a.NewestClientId==0 && !a.LastApplied.HasValue && a.HostCutId==2,"floor only");
-        a.AcceptBegin(32); a.RecordApplied(32,2,5,3,255); ResetGoopWireSession();
+        a.AcceptBegin(32); a.RecordApplied(new GoopBaselineReceiptCore.AppliedReceipt(32,2,5,3,255)); ResetGoopWireSession();
         Check(a.HostCutId==0 && !a.LastApplied.HasValue && a.NewestClientId==32 && a.OpenHostCut()==1,"wire session only");
         Check(b.HostCutId==0 && b.NewestClientId==0 && !b.LastApplied.HasValue,"isolated");
         byte[] previous=sentPacket;
         var oldSpares=new HashSet<byte[]>(goopBaselineReplyBuffers);
         Check(goopBaselineReplyBuffers.Count==3 && oldSpares.Count==3 && !oldSpares.Contains(previous),"old round has three unsent slots");
         int beforeNew=sent;
-        clientGoopBaselineId=33; clientGoopBaselineHash=71; clientGoopBaselineInstallExpected=27;
+        clientGoopBaselineId=33; clientGoopBaselineHash=71; installation=new GoopBaselineInstallation(33,27,0);
         Report(true);
         var next=GoopWire.BuildBaselineApplied(33,2,27,71,255);
         Check(goopBaselineReplyBuffers.Count==4 && !Object.ReferenceEquals(previous,sentPacket) &&

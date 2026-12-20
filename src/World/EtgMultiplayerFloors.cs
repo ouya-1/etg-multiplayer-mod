@@ -1066,8 +1066,7 @@ namespace EtgMultiplayer
             PrepareCoopFloorLoad(floor.generation);
             ResetLayoutForHostFloor();
             restartFlags.BeginHostFloor();
-            ClearEnemies();
-            ResetMapTeleportPending();
+            domainRoutes.Cleanup(EtgCleanupReason.FloorTransition);
             currentFloorDescriptor = floor;
             ApplyAuthoritativeFloorDifficulty(floor.difficultyRules);
             teamCloneWaitSlot.ReleaseTeamSlot();
@@ -1406,8 +1405,7 @@ namespace EtgMultiplayer
                 networkRestartLockedPlayer.SetInputOverride("etgm-network-restart");
                 networkRestartInputHeld = true;
             }
-            ClearEnemies();
-            ResetMapTeleportPending();
+            domainRoutes.Cleanup(EtgCleanupReason.FloorTransition);
             currentFloorDescriptor = floor;
             ApplyAuthoritativeFloorDifficulty(floor.difficultyRules);
             // Capture the outgoing character while the restart input lock still owns it.

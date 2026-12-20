@@ -61,7 +61,7 @@ $fixture += @'
     int blocked, attempts, packets;
     SendResult SendFixture(byte[] packet, PeerHandle h) {
         target=h; attempts++;
-        if(h.id==blocked) return SendResult.WouldBlock;
+        if(blocked!=0 && h.id==blocked) return SendResult.WouldBlock;
         sent.Add(packet); return SendResult.Sent;
     }
     EtgMultiplayerPlugin good, late;

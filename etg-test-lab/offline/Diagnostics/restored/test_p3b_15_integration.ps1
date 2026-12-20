@@ -193,8 +193,8 @@ Ordered 'C07 tick' $actors @("ghostMark = ProfileGhostBegin(); $tick ProfileGhos
 $tickSlot = @($actors.Body.Statements | Where-Object { (Tokens $_) -ceq (Lex $tick) })
 if ($tickSlot.Count -ne 1) { throw 'STRUCT C07/tick count' }
 $destroy = Member Mod OnDestroy
-Ordered 'C07 direct destruction' $destroy @('ClearGhosts(); ClearEnemies(); ClearShadowPlayers(); stateCoalescer.Clear();')
-if ((Tokens $destroy).Contains('domainRoutes')) { throw 'STRUCT C07/duplicate cleanup path' }
+Ordered 'C07 destruction' $destroy @('ClearNativeNetworkMenu(); domainRoutes.Cleanup(EtgCleanupReason.Destroy); DrawSmoothing.ClearAll();')
+if ((Tokens $destroy) -match 'ClearGhosts|ClearEnemies|ClearShadowPlayers|stateCoalescer') { throw 'STRUCT C07/duplicate cleanup path' }
 'PASS hubs: Session / World / ModEnemyLifecycle / ModProtocolIngress / Mod; native admission, ACK scope, dispatch order and lifecycle slots.'
 
 Ordered D08 (Member RoomVisibilityDiagnostics TickRoomVisibilityDiagnostic) @('if (!RoomVisibilityDiagnosticsEnabled) return;', 'RoomVisibilityDiagnosticReport.FormatRing(', 'RoomVisibilityDiagnosticReport.Write(this,', 'roomVisTail.roomVisDiagRing.Clear();', 'roomVisCounters.ResetWindow();')

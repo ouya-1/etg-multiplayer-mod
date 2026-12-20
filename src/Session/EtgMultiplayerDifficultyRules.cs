@@ -111,6 +111,14 @@ namespace EtgMultiplayer
             return CreateNormal();
         }
 
+        internal RunDifficultyRules WithLobbyPreset(DifficultyPresetId preset)
+        {
+            RunDifficultyRules result = CreatePreset(preset);
+            result.ChallengeMode = ChallengeMode;
+            result.Flags |= (byte)(Flags & (FlagRainbow | FlagTurbo | FlagBlessedHint));
+            return result;
+        }
+
         public bool HasFlag(byte bit)
         {
             return (Flags & bit) != 0;

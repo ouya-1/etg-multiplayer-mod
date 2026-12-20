@@ -64,7 +64,7 @@ GoopNativeCellState GoopNativeCellExists GoopNativeRemoveCell GoopReplayCellAdd 
 '@
     Pick $units.GoopBaseline @'
 GoopCutSample GoopAgeCountdown GoopBaselineElapsed GoopBaselineClaimDeadline GoopWireCellToNative GoopDecodeCountdown
-GoopBaselineChunk GoopBaselineBudgetMath GoopBaselineCommitStep
+GoopBaselineChunk GoopBaselineBudgetMath GoopBaselineInstallation GoopBaselineCommitStep
 GoopDefinitionByIndexForClaim GoopManagerForClaim GoopInstallQueued EnqueueGoopInstall CompactGoopInstallQueue GoopBaselineDrainStep
 '@
     Pick $units.Goop @'

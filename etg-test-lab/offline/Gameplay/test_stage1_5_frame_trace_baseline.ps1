@@ -206,9 +206,10 @@ public static class Stage15FrameTrace
             "if:" + Writer + " OwnedAudioEmitter.DestroyPools UnityEngine.SceneManagement.SceneManager.sceneLoaded-=RecoveryChallengeSceneLoaded " +
             "try:AllocRecorderFlush:\"destroy\" Application.logMessageReceived-=CaptureNativeFloorError ReleaseNetworkPanelInputLock " +
             "CloseCrestConversation TickNpcResponses TickNpcConversationLocks ClearGoopBaselineSender try:SteamSessionTeardown(\"plugin-destroy\") " +
-            "DisposeFoyerLobbyUi ClearMinimapDockTooltipCache ClearSettlementIconCache ClearNativeNetworkMenu ClearGhosts ClearEnemies " +
-            "ClearShadowPlayers stateCoalescer.Clear DrawSmoothing.ClearAll sessionUdp.Close " +
+            "DisposeFoyerLobbyUi ClearMinimapDockTooltipCache ClearSettlementIconCache ClearNativeNetworkMenu domainRoutes.Cleanup " +
+            "DrawSmoothing.ClearAll sessionUdp.Close " +
             "DumpFrameSeries CloseFileLog Log.LogInfo", true);
+        Require(destroy.Statements.Any(step => Tokens(step) == "domainRoutes.Cleanup(EtgCleanupReason.Destroy);"), "wrong destroy route");
         Trace("destroy writer", Branch(destroy, Writer), "ShutdownRecoveryWriter", true);
         var attempts = destroy.Statements.OfType<TryStatementSyntax>().ToArray();
         Trace("destroy recorder", attempts[0].Block, "AllocRecorderFlush:\"destroy\"", true);

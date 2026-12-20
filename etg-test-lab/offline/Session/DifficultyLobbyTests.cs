@@ -3,6 +3,88 @@ using System;
 namespace EtgMultiplayer
 {
     // #2367 M1: compile with the real, Unity-free rules and codec.
+    partial class LobbyActions
+    {
+        enum NetworkMenuView { Steam }
+        NetworkMenuView networkMenuView = NetworkMenuView.Steam;
+        bool hosting = true, IsClient, SteamHasLobby = true;
+        bool teamEntryCommitted = false, lobbyReturning = false, hostContinuationPending = false;
+        object continuingHostCheckpoint = null;
+        int lobbyEpoch = 1, lobbyStage, lobbyConfigRevision;
+        readonly LobbyReadinessCore lobbyReadiness = new LobbyReadinessCore();
+        RunDifficultyRules lobbyDifficulty { get { return lobbyReadiness.Difficulty; } }
+        bool lobbyDifficultyKnown { get { return lobbyReadiness.DifficultyKnown; } }
+        bool TeamRoomOpen() { return true; }
+        string trace = "";
+        void ResetLobbyReadiness() { trace += "reset "; lobbyReadiness.InvalidateReadiness(); }
+        void SendLobbyState() { trace += "send "; }
+        void TickSteamRoomPublication() { trace += "publish "; }
+        void SaveLocalHostDifficultyPreference(RunDifficultyRules rules)
+        {
+            if (!rules.Equals(lobbyDifficulty)) throw new Exception("stale preference");
+            trace += "save ";
+        }
+
+        bool allowMidRunJoin = true;
+        internal class Port
+        {
+            internal bool IsClient, Hosting, PreHostMenu, SteamHasLobby, SessionStarted;
+            internal string Trace = "";
+            internal bool SteamIsHostSide() { return Hosting; }
+            internal void LogBoth(string message) { Trace += "toggle "; }
+            internal void SetSteamRoomJoinable(bool open, string phase) { Trace += open + ":" + phase + " "; }
+        }
+
+        internal void Exercise(Action<bool,string> check)
+        {
+            RunDifficultyRules custom = RunDifficultyRules.CreateNormal();
+            custom.MobHpBps = 15500;
+            custom.ChallengeMode = 2;
+            custom.Flags |= RunDifficultyRules.FlagRainbow | RunDifficultyRules.FlagTurbo | RunDifficultyRules.FlagBlessedHint;
+            lobbyReadiness.AcceptDifficulty(custom.NormalizedForLobby());
+            lobbyReadiness.ApplyReadyVote(2, true);
+            IsClient = true;
+            ChangeRulePreset(1);
+            ToggleLobbyDifficultyFlag(RunDifficultyRules.FlagElites);
+            check(!TryCommitHostLobbyDifficulty(custom, true) && trace == "", "guest writes rejected");
+            IsClient = false;
+            lobbyStage = 1;
+            ChangeRulePreset(-1);
+            lobbyStage = 0;
+            var invalid = custom;
+            invalid.ChallengeMode = 3;
+            check(!TryCommitHostLobbyDifficulty(invalid, true) && trace == "" && lobbyConfigRevision == 0, "departing and invalid edits");
+            check(lobbyDifficulty.Equals(custom.NormalizedForLobby()) && lobbyReadiness.Ready == 2, "rejection preserves rules and votes");
+            ChangeRulePreset(-1);
+            check(lobbyReadiness.Ready == 0 && lobbyDifficulty.ClassifyPreset() == DifficultyPresetId.Hell && lobbyDifficulty.ChallengeMode == 2
+                && (lobbyDifficulty.Flags & 0x70) == 0x70 && trace == "reset send publish ", "custom previous retains modes");
+            trace = "";
+            check(TryCommitHostLobbyDifficulty(lobbyDifficulty, true) && trace == "save " && lobbyConfigRevision == 1, "unchanged draft only persists");
+            trace = "";
+            check(TryCommitHostLobbyDifficulty(custom, true) && trace == "reset send publish save ", "publish before persist");
+            SteamHasLobby = false;
+            trace = "";
+            ChangeRulePreset(1);
+            check(lobbyDifficulty.ClassifyPreset() == DifficultyPresetId.Normal && trace == "reset send ", "custom next without steam");
+            bool previous = lobbyDifficulty.HasFlag(RunDifficultyRules.FlagElites);
+            ToggleLobbyDifficultyFlag(RunDifficultyRules.FlagElites);
+            check(lobbyDifficulty.HasFlag(RunDifficultyRules.FlagElites) != previous && lobbyConfigRevision == 4, "flag uses latest state");
+
+            var port = new Port { IsClient = true, PreHostMenu = true };
+            ToggleAllowMidRunJoin(port);
+            check(allowMidRunJoin && port.Trace == "", "client cannot edit join policy");
+            port.IsClient = false;
+            ToggleAllowMidRunJoin(port);
+            check(!allowMidRunJoin && port.Trace == "toggle ", "setup toggles without publication");
+            port.PreHostMenu = false;
+            port.Hosting = port.SteamHasLobby = true;
+            ToggleAllowMidRunJoin(port);
+            port.SessionStarted = true;
+            ToggleAllowMidRunJoin(port);
+            check(!allowMidRunJoin && port.Trace == "toggle toggle True:lobby toggle False:in_run ", "publish current phase without layout");
+        }
+    }
+
     internal static class DifficultyLobbyTests
     {
         private static int checks, failures;
@@ -225,6 +307,7 @@ namespace EtgMultiplayer
             Scaling();
             Rewards();
             Wire();
+            new LobbyActions().Exercise(Check);
             Console.WriteLine("DIFFICULTY_LOBBY checks={0} passed={1} failed={2}", checks, checks - failures, failures);
             return failures == 0 ? 0 : 1;
         }

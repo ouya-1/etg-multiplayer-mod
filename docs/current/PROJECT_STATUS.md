@@ -1,8 +1,8 @@
 # 当前项目状态
 
-## 当前阶段：Architecture V2 进行中（仅离线）
+## 当前阶段：Architecture V2 第二阶段收口（仅离线）
 
-**Phase C 首切 #3207**（基于 #3206）：World 统一发送作用域，纯校验与准备共用 `WorldEnvelopeReceiver`，删除 231 项重复名单。PacketWorld 宿主调用 2→1，保留 Goop 诊断。wire255/compat410 不变。构建、Harmony、2096 复跑及 Core 11/11 通过，Affected 708/0/52，逐项无差异。[规划、失败及复测](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
+**基于 #3208**：C2 无重复策略不拆。D #3209 接通四类会话清理；E #3210 难度交权威提交、热加入不反调布局；F #3211 Goop 安装按实写和覆盖判定，首报本地发送被接受后才发布水位，不等于对端收到。wire255/compat410 不变。构建、Harmony、Core 11/11 通过；2096 两次分配断言失败，原入口复测 669/669。Affected 708 PASS / 0 FAIL / 52 BLOCKED，与 C1 逐项一致。[集成门禁、失败与复测](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
 
 ## 发行与现场记录
 

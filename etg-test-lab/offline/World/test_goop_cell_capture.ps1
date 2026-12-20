@@ -440,7 +440,7 @@ if ($NativeTransformSource) {
     [IO.File]::WriteAllText($native, $NativeTransformSource)
     $arguments += '/define:GOOP_TRANSFORM_TIMERS', $native
     # Use the same offline credit ledger as the recovery suite. No sockets or Unity.
-    foreach ($component in 'Protocol', 'ReliableStream', 'Transport', 'TransportPolicy', 'WorkScheduler', 'BaselineTransfer') {
+    foreach ($component in 'Protocol', 'ReliableStream', 'Transport', 'TransportPolicy', 'WorkScheduler', 'BaselineTransfer', 'GoopBaselineReceiptCore', 'GoopRepairWatermarkCore') {
         $arguments += Resolve-EtgmSrc $source "EtgMultiplayer$component.cs"
     }
 }

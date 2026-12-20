@@ -48,12 +48,16 @@ $badgeTick = Statement 'versionBadgeTailState.TickHudCorner();'
 $expect.Awake = Once $expect.Awake (Statement 'BeginVersionBadgeIdentity(typeof(EtgMultiplayerPlugin).Assembly.Location);') $badgeBegin
 $expect.Update = Once $expect.Update (Statement 'TickHudCorner();') $badgeTick
 $expect.TickFrameActors = Once $expect.TickFrameActors (Statement 'TickEnemySync(dt);') $tick
-# OnDestroy remains direct: both historical lifecycle contracts pin this complete callback.
+$destroy = Statement 'domainRoutes.Cleanup(EtgCleanupReason.Destroy);'
+$expect.OnDestroy = Once $expect.OnDestroy $destroyDirect $destroy
 $field = @($now.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'domainRoutes' })
 if ($field.Count -ne 1) { throw 'Expected one per-instance binding declaration' }
 $expect.Field = 'private EtgDomainRouteBinding domainRoutes ;'
 $actual.Field = Tokens $field[0]
-if (@($now.DescendantTokens() | Where-Object ValueText -ceq domainRoutes).Count -ne 3) { throw 'Unexpected additional Mod binding use' }
+foreach ($member in $now.Members) {
+    if ($member -eq $field[0] -or $member.Identifier.ValueText -cin 'Awake','TickFrameActors','OnDestroy') { continue }
+    if ($member.DescendantTokens().ValueText -ccontains 'domainRoutes') { throw 'Unexpected Mod binding use outside lifecycle slots' }
+}
 $cleanupType = Member $session 'SessionCleanupRoute'
 # Require the same receiver at every step, not just the same method names.
 $expect.DestroyAdapter = '{ owner . ' + $destroyDirect.Replace('; ','; owner . ') + ' }'
@@ -73,7 +77,7 @@ Negative TickFrameActors $tick "$tick $tick"
 Negative TickFrameActors $tick (Statement 'domainRoutes.TickEnemy(0f);')
 $mark = Statement 'ghostMark = ProfileGhostBegin();'
 Negative TickFrameActors "$mark $tick" "$tick $mark"
-Negative OnDestroy $destroyDirect (Statement 'domainRoutes.Cleanup(EtgCleanupReason.Destroy);')
+Negative OnDestroy $destroy "$destroy $destroyDirect"
 Negative DestroyAdapter 'owner . ClearGhosts ( ) ; owner . ClearEnemies ( ) ;' 'owner . ClearEnemies ( ) ; owner . ClearGhosts ( ) ;'
 Negative Awake $badgeBegin (Statement 'VersionBadge.BeginVersionBadgeIdentity(null);')
 Negative Update $badgeTick (Statement 'VersionBadge.TickHudCorner();')
@@ -86,11 +90,8 @@ if ($slot.Count -ne 1) { throw 'Expected one enemy slot' }
 $i = $slot[0]
 $tickSlot = @($statements[$i-1].ToString(),$statements[$i].ToString(),$statements[$i+1].ToString()) -join [Environment]::NewLine
 $ds = (Member $now 'OnDestroy').Body.Statements
-$starts = @(for ($k=0; $k -lt $ds.Count; $k++) { if ((Tokens $ds[$k]) -ceq (Statement 'ClearGhosts();')) { $k } })
-if ($starts.Count -ne 1) { throw 'Expected one direct destroy segment' }
-$k = $starts[0]; $direct = @($ds[$k],$ds[$k+1],$ds[$k+2],$ds[$k+3])
-if ((($direct | ForEach-Object { Tokens $_ }) -join ' ') -cne $destroyDirect) { throw 'Incorrect direct destroy segment' }
-$destroySlot = ($direct | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
+$destroySlot = @($ds | Where-Object { (Tokens $_) -ceq $destroy })
+if ($destroySlot.Count -ne 1) { throw 'Expected one bound destroy segment' }
 $enemyPort = @($enemy.Members | Where-Object { $_.ExplicitInterfaceSpecifier -and $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'IEtgEnemyLifecycleRoute' })
 $worldPort = @($world.Members | Where-Object { $_.ExplicitInterfaceSpecifier -and $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'IEtgWorldPacketRoute' })
 if ($enemyPort.Count -ne 4 -or $worldPort.Count -ne 4) { throw 'Missing explicit typed adapter' }
@@ -152,13 +153,10 @@ internal sealed class EtgMultiplayerPlugin : IEtgEnemyLifecycleRoute, IEtgWorldP
         long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
         Check(bytes==0 && a.begins==108193 && a.ends==a.begins && b.ends==1,"warm dispatch");
         a.DestroySlot(); Check(a.cleanupStep==4 && b.cleanupStep==0,"wrong cleanup owner");
-        b.domainRoutes.Cleanup(EtgCleanupReason.Destroy);
+        b.DestroySlot();
         Check(b.cleanupStep==4 && a.cleanupStep==4,"bound cleanup equivalent, not an extra production pass");
         b.cleanupStep=0; b.faultAt=2;
         try { b.DestroySlot(); throw new Exception("native fault swallowed"); }
-        catch(ApplicationException e) { Check(e.Message=="native" && b.cleanupStep==2 && a.cleanupStep==4,"direct fault boundary"); }
-        b.cleanupStep=0;
-        try { b.domainRoutes.Cleanup(EtgCleanupReason.Destroy); throw new Exception("adapter fault swallowed"); }
         catch(ApplicationException e) { Check(e.Message=="native" && b.cleanupStep==2 && a.cleanupStep==4,"adapter fault boundary"); }
         Console.WriteLine("Framework64 C#5: two cold bindings, native owner/order/fault isolation; 100000 warmed tick+profiler dispatches, "+bytes+" B.");
     }

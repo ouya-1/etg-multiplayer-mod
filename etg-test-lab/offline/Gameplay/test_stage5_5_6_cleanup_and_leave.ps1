@@ -634,6 +634,7 @@ public sealed class EtgMultiplayerPlugin
 }
 '@
 $projected = $product.Code + [Environment]::NewLine + $authority.Members + [Environment]::NewLine + $hostCores
+$projected = Expand-SessionCleanup $projected ([IO.File]::ReadAllText((Get-LifePath Session)))
 $code = $fixture.Replace('/* OWNERS */',$outer).Replace('/* PRODUCT */',$projected).Replace('/* PEER */',$peer.Code).Replace('/* SEAMS */',$seams) +
     [Environment]::NewLine + $authority.Core
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath LocalLifeState))

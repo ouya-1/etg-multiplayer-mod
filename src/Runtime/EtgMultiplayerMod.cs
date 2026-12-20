@@ -1986,10 +1986,7 @@ namespace EtgMultiplayer
             ClearMinimapDockTooltipCache();
             ClearSettlementIconCache();
             ClearNativeNetworkMenu();
-            ClearGhosts();
-            ClearEnemies();
-            ClearShadowPlayers();
-            stateCoalescer.Clear();
+            domainRoutes.Cleanup(EtgCleanupReason.Destroy);
             DrawSmoothing.ClearAll();
             // R12：关闭走 adapter（它负责释放 socket 与句柄映射）。
             sessionUdp.Close();

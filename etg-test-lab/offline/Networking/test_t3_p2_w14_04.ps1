@@ -108,7 +108,7 @@ $timeout=Method $bridge 'HandleSteamClientPeerTimeout'
 $close=Method $bridge 'CloseSteamTransportSessions'
 $uninstall=Method $bridge 'UninstallSteamBridge'
 Ordered $first @('ev.RemoteSteamId==0UL||!steamSocketsTransport.IsPeerConnected(ev.Peer)','ev.RemoteSteamId!=steamSocketsAttemptHost','lobbyHost!=ev.RemoteSteamId','steamSocketsFlow.CompleteOnce(','if(recovering)','RebindSteamClientForReconnect(target,ev.RemoteSteamId)','if(ReconnectCurrentClient(target))return;','SetManualPeer(target);steamSocketsBoundHost=ev.RemoteSteamId;steamBoundPeerHandle.Bind(target);','connectionState.SetLinkWithError')
-Ordered $reb @('!target.IsValid','steamSocketsBoundHost==0UL||steamSocketsBoundHost!=host','!steamSocketsTransport.IsPeerConnected(target)','!steamSocketsTransport.TryGetSteamId(target,outactualHost)||actualHost!=host)returnfalse;','PeerHandleold=manualPeer;','FlushRecoveryWrites();SetManualPeer(target);steamBoundPeerHandle.Bind(target);DropDeferredPacketsFrom(old);','ResetCurrentClientForReconnect();elseResetUnstartedClientForRebind();')
+Ordered $reb @('!target.IsValid','steamSocketsBoundHost==0UL||steamSocketsBoundHost!=host','!steamSocketsTransport.IsPeerConnected(target)','!steamSocketsTransport.TryGetSteamId(target,outactualHost)||actualHost!=host)returnfalse;','PeerHandleold=manualPeer;','FlushRecoveryWrites();SetManualPeer(target);steamBoundPeerHandle.Bind(target);DropDeferredPacketsFrom(old);','domainRoutes.Cleanup(EtgCleanupReason.Rebind);')
 Ordered $event @('ev.OperationGeneration!=steamSocketsOperation','if(mine)','LogBoth("Steam sockets peer "','if(SteamIsHostSide())','if(IsClient&&steamBoundPeerHandle.Matches(ev.Peer))NoteSteamBoundPeerDisconnected(ev);')
 Ordered $disc @('NoteSessionFailure("sockets-bound-peer-closed");steamBoundPeerHandle.Clear();','SetSinceLastRx(PeerTimeout);','SetLinkWithError(LinkState.Connecting,"");','LogBoth("Steam sockets bound peer lost: peer="')
 Ordered $timeout @('SelectedSteamBackendKind()==SteamBackendKind.Sockets','steamBoundPeerHandle.Clear();if(activeTransport!=null)activeTransport.Close(manualPeer,DisconnectReason.Timeout);','NoteSessionFailure("peer-timeout")')
@@ -187,6 +187,8 @@ public static string Run(){
 }
 }}
 "@
+. (Join-Path $PSScriptRoot '../Session/session_authority_projection.ps1')
+$src = Expand-SessionCleanup $src ([IO.File]::ReadAllText((Join-Path $root 'src/Session/EtgMultiplayerSession.cs')))
 Add-Type -TypeDefinition $src -CompilerOptions @('/langversion:5','/warn:0')
 $checks=[W1404.Probe]::Run()
 Write-Output "PASS W14-04 src=$($files.Count) owner=1 rawFields=1 coreExternalRawWrites=0 ref/out=0 escapes=0 externalReaders=0 allowedSites=7 negatives=$neg C#5=$checks"

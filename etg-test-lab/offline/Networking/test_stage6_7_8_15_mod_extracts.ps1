@@ -495,6 +495,7 @@ $packetCodes = @($heartbeat.Opcode)
 # Join the current packet dispatcher's independently owned types to the Stage 6 harness.
 # Both projections intentionally share the same plugin and the same wire definitions.
 $packetSource = Complete-B08StageUnit 'namespace EtgMultiplayer { class Stage6Fixture {} }' Stage6Fixture $packetCodes @()
+$code = Expand-SessionCleanup $code ([IO.File]::ReadAllText((Join-Path $src 'Session/EtgMultiplayerSession.cs')))
 $stageRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code).GetRoot()
 $stageTypes = @($stageRoot.Members.Members | Where-Object Identifier)
 $stageFields = @($stageTypes | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' } |

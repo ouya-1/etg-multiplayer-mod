@@ -322,15 +322,25 @@ namespace EtgMultiplayer
             internal float steamBoardCopyFeedbackUntil { get { return owner.steamBoardCopyFeedbackUntil; } set { owner.steamBoardCopyFeedbackUntil = value; } }
             internal int steamBoardFakeCount { get { return owner.steamBoardFakeCount; } set { owner.steamBoardFakeCount = value; } }
             internal EtgMultiplayer.SteamLobbySession steamLobby { get { return owner.steamLobby; } }
-            internal bool CanLocalHostEditLobbyDifficulty() { return owner.CanLocalHostEditLobbyDifficulty(); }
+            internal struct DifficultyView
+            {
+                internal readonly RunDifficultyRules Rules;
+                internal readonly bool Ready, Editable;
+
+                internal DifficultyView(EtgMultiplayerPlugin plugin)
+                {
+                    Rules = plugin.lobbyDifficulty;
+                    Ready = plugin.lobbyDifficultyKnown;
+                    Editable = plugin.CanLocalHostEditLobbyDifficulty();
+                }
+            }
+
+            internal DifficultyView Difficulty { get { return new DifficultyView(owner); } }
             internal dfButton CreateNetworkMenuButton(string name, MouseEventHandler action) { return owner.CreateNetworkMenuButton(name, action); }
             internal dfLabel CreateNetworkMenuLabel(string name) { return owner.CreateNetworkMenuLabel(name); }
             internal static string FitLobbyLabel(dfLabel label, string value) { return EtgMultiplayer.EtgMultiplayerPlugin.FitLobbyLabel(label, value); }
             internal string FormatDifficultyPresetLabel(byte presetCode) { return owner.FormatDifficultyPresetLabel(presetCode); }
-            internal byte GetAuthoritativeLobbyDifficultyPresetCode() { return owner.GetAuthoritativeLobbyDifficultyPresetCode(); }
-            internal EtgMultiplayer.RunDifficultyRules GetAuthoritativeLobbyDifficultyRules() { return owner.GetAuthoritativeLobbyDifficultyRules(); }
             internal int GetLobbyPreviewPlayerCount() { return owner.GetLobbyPreviewPlayerCount(); }
-            internal bool HasReceivedAuthoritativeLobbyDifficulty() { return owner.HasReceivedAuthoritativeLobbyDifficulty(); }
             internal void LayoutMenuPresentation() { owner.LayoutMenuPresentation(); }
             internal void LobbyActionStyle(dfButton button, EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.ButtonKind kind, string sprite = null, bool browser = false, bool iconOnly = false) { owner.LobbyActionStyle(button, (LobbyButtonKind)kind, sprite, browser, iconOnly); }
             internal bool LobbyAdmissionsClear() { return owner.LobbyAdmissionsClear(); }
@@ -358,8 +368,9 @@ namespace EtgMultiplayer
             internal bool TeamRoomOpen() { return owner.TeamRoomOpen(); }
             internal void ToggleAllowMidRunJoin() { owner.ToggleAllowMidRunJoin(); }
             internal void ToggleFriendlyGoopDamageRule() { owner.ToggleFriendlyGoopDamageRule(); }
-            internal bool TryCommitHostLobbyDifficulty(EtgMultiplayer.RunDifficultyRules nextRules, bool persistPreference) { return owner.TryCommitHostLobbyDifficulty(nextRules, persistPreference); }
-            internal bool TryCommitHostLobbyDifficulty(EtgMultiplayer.RunDifficultyRules nextRules) { return owner.TryCommitHostLobbyDifficulty(nextRules); }
+            internal void ChangeRulePreset(int direction) { owner.ChangeRulePreset(direction); }
+            internal void ToggleLobbyDifficultyFlag(byte bit) { owner.ToggleLobbyDifficultyFlag(bit); }
+            internal bool ApplyRuleDraft(RunDifficultyRules draft) { return owner.TryCommitHostLobbyDifficulty(draft, true); }
             internal int foyerLanIndex { get { return owner.foyerLanIndex; } }
             internal bool hosting { get { return owner.hosting; } }
             internal string ipField { get { return owner.ipField; } }
@@ -378,8 +389,6 @@ namespace EtgMultiplayer
         }
 
         private bool SteamBoardActive() { return lobbyPanelState.Presentation.SteamBoardActive(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this)); }
-        private static EtgMultiplayer.RunDifficultyRules RuleTemplate(EtgMultiplayer.DifficultyPresetId id, EtgMultiplayer.RunDifficultyRules source) { return EtgMultiplayer.LobbyBoardPresentation.RuleTemplate(id, source); }
-        private void ChangeRulePreset(int direction) { lobbyPanelState.Presentation.ChangeRulePreset(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), direction); }
         private void EnsureRuleCard() { lobbyPanelState.Presentation.EnsureRuleCard(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this)); }
         private void ShowRuleCard(bool show) { lobbyPanelState.Presentation.ShowRuleCard(new EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort(this), show); }
         private static string RuleHpPreview(EtgMultiplayer.RunDifficultyRules rules, int n) { return EtgMultiplayer.LobbyBoardPresentation.RuleHpPreview(rules, n); }

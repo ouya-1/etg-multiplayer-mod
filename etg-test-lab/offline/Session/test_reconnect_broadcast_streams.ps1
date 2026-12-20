@@ -276,6 +276,7 @@ namespace EtgMultiplayer { internal static class TeamRoomEntryFlow {' + (Read-Me
     $result.projections = @('ClearEnemiesStreamCleanup: original direct ClearBlankTransactions then ClearDeathDescriptorResends calls; other enemy cleanup excluded.')
     $product = "using System; using System.Collections.Generic; using System.Text; using System.Net; using System.Net.Sockets; using System.Runtime.InteropServices; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
         ($declarations -join "`n") + "`n} }`n" + $authority.Core
+    $product = Expand-SessionCleanup $product ([IO.File]::ReadAllText((Resolve-N3Source $source 'EtgMultiplayerSession.cs')))
     # Only the scratch copies change: seed one real authority, retain every stream assertion.
     $native = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../support/ReconnectBroadcastStreamNativeStubs.cs'))
     $native = $native.Replace('private sealed class ReceivedPacket', 'internal sealed class ReceivedPacket').

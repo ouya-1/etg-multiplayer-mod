@@ -152,7 +152,6 @@ namespace EtgMultiplayer
                 string phase = port.SessionStarted ? "in_run" : "lobby";
                 port.SetSteamRoomJoinable(!port.SessionStarted, phase);
             }
-            if (port.MenuVisible) port.LayoutMenuPresentation();
         }
 
         internal void ResetMidRunJoinState(Port port, bool preserveLocalGhostWait = false)

@@ -304,9 +304,9 @@ namespace EtgMultiplayer {
             other.Counts(0,0,0,0,0);
 
             var receipts = new GoopBaselineReceiptCore();
-            receipts.RecordApplied(0x11223344u, 0x5566, 0x1738495A, 0xB3C4D5E6u, 0xA7);
+            receipts.RecordApplied(new GoopBaselineReceiptCore.AppliedReceipt(0x11223344u, 0x5566, 0x1738495A, 0xB3C4D5E6u, 0xA7));
             var snapshot = receipts.LastApplied.Value;
-            receipts.RecordApplied(1, 2, 3, 4, 5); // Serializing the old snapshot must not read the new state.
+            receipts.RecordApplied(new GoopBaselineReceiptCore.AppliedReceipt(1, 2, 3, 4, 5)); // Serializing the old snapshot must not read the new state.
             byte[] packet = snapshot.BuildPacket(new byte[GoopWire.BaselineAppliedSize]);
             Check(packet[6] == 0x44 && packet[7] == 0x33 && packet[8] == 0x22 && packet[9] == 0x11, "receipt ID bytes");
             Check(packet[10] == 0x66 && packet[11] == 0x55, "receipt floor bytes");

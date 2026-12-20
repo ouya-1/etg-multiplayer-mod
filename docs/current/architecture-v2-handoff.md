@@ -1,6 +1,17 @@
 # Architecture V2：第二阶段实施与交接（2026-12-20）
 
-## 第二阶段：按维护收益逐批推进
+## 第二阶段收口：基线 `main@1b0a2b93a`（#3208）
+
+- **C2 不建票**：`TryGetClientWorldSender` 已统管主机普通包/合包的来源、席位和绑定；客机 host 链、姿态中继、业务附加条件语义不同。ACK 前缀前捕获及嵌套恢复、Boss 临时槽归还各有一个所有者，不能把不同租约合并成通用池。保留 C1 与真实 Harmony 目标。
+- **D #3209**：`Awake` 原绑定的 `SessionCleanupRoute` 替换五个直接片段：断连仅在保留幽灵等待后清客机表现，随后 `SessionAuthorityCore` 退席；Sockets 验主、换绑及丢旧包后择一重置；主客两处换层先清敌再取消传送，之后发布描述符；销毁在菜单与平滑清理之间按 ghosts→enemies→shadows→coalescer 执行。原生卸载、断连故障隔离、重绑 journal 与会话重置仍各归原主。同句柄重连不换绑，保留刷盘后直接进入局内恢复，避免再选一次分支。
+- **E #3210**：难度提交本身不回调布局。预设、勾选从当前权威值计算，草稿和直接切换共用 `WithLobbyPreset`，只在提交点归一化；主机门、无变化时仅按需保存、变更后重置投票→发快照→按需发布 Steam→按需持久化不变。面板按刷新读取只读值；实际反向边是 `EnsureMidRunJoinButton` 点击→`MidRunJoinFlow.ToggleAllowMidRunJoin`→布局，已删尾端回调和端口；选择/创建/大厅继续由 `TickNativeNetworkMenu` 正常刷新。未重算或宣称消除所有历史 19 方法环。保留 `LayoutRuleCard(float,float,float)` 和挑战后缀。
+- **F #3211**：组装转安装时建立单快照 `GoopBaselineInstallation`；旧 seen/written 同增，统一为实际写入数；短写、缺管理器、同 ID、覆盖、过期和移除上限仍参与判定。旧 `void` 首报不能辨发送结果，改用已有结果路径。`WouldBlock` 留在 Report，不重装、不消耗缓冲；其他非接受结果放弃并走既有补请求；仅 `Sent/BufferConsumed` 后登记 `GoopBaselineReceiptCore`、发布 cut、写入 verified。沿用重复 End、修复水位、换层屏障及 bounded history；只证本地接受，不代表 SDK 对端收到。未改主机采集、发送窗口或 wire。
+- **独立静审与专项**：`C:\workbase\etg-v2-def-results`。D/E 初审指出同句柄重判风险和拒绝态缺证；收窄同句柄并补拒绝时规则、投票不变的负控。Dot D/E 复审、F 产品静审在所附范围 GO，不替代运行。D 测试初审指出 Mod 额外调用和重绑丢旧包后插入写入的缺口；按允许入口和相邻顺序修复，复审 GO，P3B-03/07/15 通过。大厅 200/200，W22-04 真实 DLL 通过。F 测试复核指出 `BufferConsumed` 后重发缺证；R8A 补两次背压→接受→到期匹配 End 重发，核包字段、报告数、安装次数与水位，228/228；R12C 136/136。W4-10 覆盖拒绝、补请求和重发不重复发布。暖路 R8A、R12C 和 R36C 实测 0 B。
+- **失败与退役**：阶段投影曾缺路由/误用嵌套类型名，修复后复跑。首轮 Affected 702 PASS / 6 FAIL / 52 BLOCKED。Stage1.5 直调预期、Stage5.5/6 和跨会话金币清理投影、M7 旧回执签名、R12C 共用夹具文本提取均已适配；I6 仅退役迁移计数及重复回执布局，保留预热、隔离、清理及独立回执负控。六项专项复跑通过，退役本身不计通过。#255 变换计时器未准入，缺独立树外部输入，不当已验。
+- **集成门禁**：BuildOnly 未部署，Harmony 通过（30 项既有 AUDITED，`HandleWorldPacket` 两前缀与 `LayoutRuleCard` 后缀仍指向真实入口）。2096 首跑通过，重建后原入口两次报区间分配断言失败，保留 `2096-final.log`、`2096-final-r2.log`，原因未定。未改用例或门限；预编译夹具三次独立进程和全域结束后原入口单跑 `2096-quiet.log` 均 669/669，两条区间热路均 0 B，复制负控非零。Core 11/11；Affected 覆盖全部 48 路径，708 PASS / 0 FAIL / 52 BLOCKED（均未准入，退出 1），无超时、缺项或跳过，与 C1 全部 760 个 ID 和状态一致。仅离线，未用 WINDOW。
+- 12 个产品路径净减 43 行，改动投影已多于产品路径。真正收益是去重所有权、删除业务→布局反调、修复未接受即推进；进一步搬运现有调度只会增加投影和宿主成本，至此停止，不开启 ArmorDrop 或机械 Wave4。旧整文件票、历史失败和缺证保持原状；不代表整个 V2 或实机完成。
+
+## 第二阶段原规划与边界
 
 1. **C1 世界封套收发**（`main@b4835751d`）：同一内包的两种发送缓冲共用作用域；Networking 统一 `0x0F` 纯校验与接收准备，消除 PacketWorld → EnvironmentRequests → World → 玩法校验桥。实测基线 256 个值中，已注册、非控制且非单姿态恰为 231 个 World 载荷；基于注册与作用域判定，新增消息无需再改 World 长名单。**C2** 仅在有重复策略时继续收敛来源准入或租约；不改写业务路由表。
 2. **D 会话**：先核实断连/重绑的实际清理点与 `SessionCleanupRoute`，再处理换层/销毁。复用 `SessionAuthorityCore`，每个清理动作仅一个生产所有者，保留各路径顺序、保留态与身份退休，不做通用 Reset。

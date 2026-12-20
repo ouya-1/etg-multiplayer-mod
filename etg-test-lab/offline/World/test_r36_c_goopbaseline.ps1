@@ -71,7 +71,7 @@ GoopInstallQueued EnqueueGoopInstall CompactGoopInstallQueue DropSupersededGoopI
 GoopBaselineResetCommit GoopBaselineReleaseClaim GoopBaselineBeginCommit GoopBaselineCommitStep
 GoopBaselineCompleteCommit GoopBaselineManifestSweepStep GoopBaselineManifestSweepNextManager
 GoopBaselineDrainStep GoopBaselineSweepStep GoopBaselineSweepComplete GoopBaselineCoverStep
-GoopBaselineReportStep GoopBaselineBudgetMath ResetGoopBaselineInstallLedger
+GoopBaselineReportStep GoopBaselineBudgetMath GoopBaselineInstallation ResetGoopBaselineInstallLedger
 MarkGoopBaselineVerified AbandonGoopBaselineAssembly QueueOrSendGoopBaselineRefusal
 FlushPendingGoopBaselineRefusal ClearPendingGoopBaselineRefusal
 ObserveShooterContact TriggerLocalPredictedEnemyFlash ReceiveEnemyFlashSequence
@@ -238,7 +238,10 @@ class EtgMultiplayerPlugin {
     byte[] sent,refusal;
     bool IsWorldSessionEnvelopeReady(){return true;}
     enum SendResult {WouldBlock,Sent,BufferConsumed}
-    SendResult TrySendWorldPacketToPeer(byte[] p,PeerHandle h){refusal=p;return SendResult.Sent;}
+    SendResult TrySendWorldPacketToPeer(byte[] p,PeerHandle h){
+        if(GoopWire.ReadInt32(p,12)==GoopWire.BaselineRefusedCells)refusal=p;else sent=p;
+        return SendResult.Sent;
+    }
     void SendWorldPacket(byte[] p,PeerHandle h){sent=p;}
     static int checks,failures;
     static void Check(bool ok,string name){
@@ -498,4 +501,9 @@ class EtgMultiplayerPlugin {
 ) -join [Environment]::NewLine
 $validation=if($Before){'ValidEnemyStatusPacket(frame)'}else{'EnemyStatusWire.Validate(new PacketSlice(frame))'}
 $code=$code.Replace('STATUS_FRAME_VALIDATION',$validation)
+if (!$Before) {
+    $code=$code.Replace('clientGoopBaselineInstallWritten','installation.Written').Replace('clientGoopBaselineInstallDropped','installation.Dropped').
+        Replace('goopBaselineClaimCovered','installation.Covered').Replace('goopBaselineClaimAcceptedRemoved','installation.Removed').
+        Replace('goopBaselineClaimAcceptedExpired','installation.Expired')
+}
 Invoke-H2Fixture R36C $code @($wire,$byLeaf.get_Item('EtgMultiplayerGoopReplayTimingRules.cs'),$byLeaf.get_Item('EtgMultiplayerGoopBaselineReceiptCore.cs'))

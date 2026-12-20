@@ -12,7 +12,7 @@ function Order($body, [string[]]$steps) {
 }
 foreach ($body in @($drop,$reset)) {
     Order $body @('ClearTransientRevivals(cleanupPhase);','ClearClientLinkEffects(cleanupPhase);',
-        'ResetMidRunJoinState(', 'ClearClientLinkPresentation(cleanupPhase);','sessionAuthority.ReleaseSlot();',
+        'ResetMidRunJoinState(', $(if ($body -ceq $drop) { 'domainRoutes.Cleanup(EtgCleanupReason.Disconnect);' } else { 'ClearClientLinkPresentation(cleanupPhase);' }),'sessionAuthority.ReleaseSlot();',
         '"ClearPendingEnemyHits"', 'rosterAnnouncements.InvalidateReceivedRoster();', 'connectionState.SetLinkWithError(LinkState.Connecting,')
     if ($body -match 'ClearPeerState\(|PrepareClientRecovery\(|ClearBossRevival\(|ResetMapTeleportPending\(') { throw 'Broad reset or duplicate cleanup' }
 }
@@ -87,7 +87,7 @@ public sealed class CleanupCloseoutProbe {
         diagnostic = message;
         throw new Exception("logger also failed");
     }
-    $($methods -join [Environment]::NewLine)
+    $(Expand-SessionCleanup ($methods -join [Environment]::NewLine) $session)
     $($stubs -join [Environment]::NewLine)
     class PlayerController { public bool IsGhost; public Action<string> ClearInputOverride; }
     class GameManager {
