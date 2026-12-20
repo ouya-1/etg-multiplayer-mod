@@ -136,14 +136,7 @@ namespace EtgMultiplayer
 
         private static bool ValidBigShotgunRequestSlice(PacketSlice packet, byte revision)
         {
-            return packet.Length == EnvironmentPacketSize
-                && packet.ReadUInt32(0) == Magic && packet[4] == MsgEnvironmentState
-                && packet[5] >= 1 && packet[5] <= 3 && packet[6] == 0 && packet[7] == revision
-                && packet.ReadInt32(8) >= 0 && packet.ReadInt32(8) <= ushort.MaxValue
-                && packet.ReadUInt32(12) != 0 && IsFinite(packet.ReadSingle(16))
-                && IsFinite(packet.ReadSingle(20)) && packet[24] == EnvironmentTrapRequest
-                && packet[25] == BigShotgunEnvironmentKind && packet[26] == 0 && packet[27] == 0
-                && IsFinite(packet.ReadSingle(36));
+            return BigShotgunWire.ValidRequestSlice(packet, revision);
         }
 
         private bool CurrentBigShotgunOwner(PendingEnvironmentRequest request, Peer connection)

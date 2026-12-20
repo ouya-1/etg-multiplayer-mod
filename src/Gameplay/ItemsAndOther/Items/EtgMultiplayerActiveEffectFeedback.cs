@@ -745,16 +745,6 @@ namespace EtgMultiplayer
                 return Instance != null && IsCompletePlayerNamePacketSlice(new global::EtgMultiplayer.PacketSlice(data, offset, length));
             }
 
-            internal static bool Viewport(PacketSlice packet)
-            {
-                return IsCompletePlayerViewportSlice(packet);
-            }
-
-            internal static bool HuntProgress(PacketSlice packet)
-            {
-                return HuntProgressPacketValidSlice(packet);
-            }
-
             internal static bool EnemyKillProgress(PacketSlice packet)
             {
                 return EnemyKillProgressPacketValidSlice(packet);

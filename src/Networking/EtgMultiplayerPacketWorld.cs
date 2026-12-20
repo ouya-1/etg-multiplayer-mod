@@ -29,7 +29,7 @@ namespace EtgMultiplayer
                 case Port.MsgRoomSeal:
                     valid = length >= Port.PacketSize;
                     return true;
-                case Port.MsgGoopOps:
+                case GoopWire.MsgGoopOps:
                     if (whole)
                     {
                         valid = GoopWire.ValidateShape(data, WireProtocol.Revision);
@@ -44,26 +44,26 @@ namespace EtgMultiplayer
                     if (!valid && opsError == GoopWireError.AreaOutOfRange)
                         Port.LogGoopOpsAreaOutOfRange("wire-range", failedKind, failedOpId, failedAx, failedAy, length);
                     return true;
-                case Port.MsgGoopRequest:
+                case GoopWire.MsgGoopRequest:
                     GoopWireError requestError;
                     valid = length == GoopWire.RequestSize
                         ? GoopWire.ValidateRequestRange(data, offset, length, WireProtocol.Revision, out requestError)
                         : GoopWire.GunRequestValid(data, offset, length, WireProtocol.Revision);
                     return true;
-                case Port.MsgGoopDefinitions:
+                case GoopWire.MsgGoopDefinitions:
                     valid = GoopWire.ValidateDefinitionsShape(data, offset, length, WireProtocol.Revision);
                     return true;
-                case Port.MsgGoopBaselineBegin:
+                case GoopWire.MsgGoopBaselineBegin:
                     uint baseline, tick;
                     int chunks;
                     GoopWireError beginError;
                     valid = GoopWire.ValidateBaselineBeginRange(data, offset, length, WireProtocol.Revision,
                         out baseline, out tick, out chunks, out beginError);
                     return true;
-                case Port.MsgGoopChunk:
+                case GoopWire.MsgGoopChunk:
                     valid = GoopWire.ValidateChunkShape(data, offset, length, WireProtocol.Revision);
                     return true;
-                case Port.MsgGoopBaselineEnd:
+                case GoopWire.MsgGoopBaselineEnd:
                     GoopWireError endError;
                     valid = length == GoopWire.BaselineEndSize && GoopWire.ValidateBaselineEndRange(data, offset, length,
                         WireProtocol.Revision, packet.ReadUInt32(6), packet.ReadUInt32(10), out endError);
@@ -86,7 +86,7 @@ namespace EtgMultiplayer
                 case Port.MsgEnvironmentAck:
                     valid = length == 40 && revision == WireProtocol.Revision && count <= Port.EnvironmentAckBusy;
                     return true;
-                case Port.MsgGoopBaselineApplied:
+                case GoopWire.MsgGoopBaselineApplied:
                     uint baselineId, aggregate;
                     ushort floor;
                     int cells;
@@ -202,7 +202,7 @@ namespace EtgMultiplayer
                 && (data[25] != TorchWire.EnvironmentKind || TorchWire.ValidSlice(data, WireProtocol.Revision))
                 && (data[25] != DemonFaceWaterWire.EnvironmentKind || DemonFaceWaterWire.ValidSlice(data, WireProtocol.Revision))
                 && (data[25] != NpcBlocknerWire.EnvironmentKind || NpcBlocknerWire.ValidSlice(data, WireProtocol.Revision))
-                && (data[25] != Port.BigShotgunEnvironmentKind || Port.ValidBigShotgunRequestSlice(data, WireProtocol.Revision))
+                && (data[25] != Port.BigShotgunEnvironmentKind || BigShotgunWire.ValidRequestSlice(data, WireProtocol.Revision))
                 && (data[25] != CrestDoorWire.EnvironmentKind
                     || CrestDoorWire.IsCompletePacketSlice(data, WireProtocol.Magic, WireProtocol.Revision));
         }

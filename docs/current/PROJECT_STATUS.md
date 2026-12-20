@@ -2,7 +2,7 @@
 
 ## 当前阶段：Architecture V2 进行中（仅离线）
 
-PR #3177/#3180/#3184/#3185/#3191/#3194 已合入；本批（#3192/#3193）拆出 `CoinWire`/`PickupWire`（`PacketEconomy` 常量 `61→22`）与 `RocketPacketWire`（`PacketCombat` 调用 `5→4`、常量 `46→43`）。BuildOnly/Harmony/2096/Core 11/11/K2 过，Affected 708/0/52（0 差异）。见[交接](architecture-v2-handoff.md)。未实机或用 WINDOW。
+PR #3177/#3180/#3184/#3185/#3191/#3194/#3198 已合入；本批（#3195/#3196）收口 `PacketWorld` S2（调用 3→2、常量 48→41）与 `PacketPlayer` S2（5→3）。BuildOnly/Harmony/2096/Core 11/11 过；Affected 630/2/52（两处同进程 `Add-Type` 抖动，单跑均 `0 B` 过，详见交接）。未实机或用 WINDOW。
 
 ## 发行与现场记录
 

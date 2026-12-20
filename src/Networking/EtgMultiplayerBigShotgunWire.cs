@@ -18,6 +18,24 @@ namespace EtgMultiplayer
         internal const byte Message = 0x6E;
         internal const int Size = 88;
 
+        // Environment request (0x7D/kind 18), distinct from the 0x6E presentation frame.
+        internal static bool ValidRequestSlice(PacketSlice packet, byte revision)
+        {
+            return packet.Length == 40
+                && packet.ReadUInt32(0) == WireProtocol.Magic && packet[4] == 0x7D
+                && packet[5] >= 1 && packet[5] <= 3 && packet[6] == 0 && packet[7] == revision
+                && packet.ReadInt32(8) >= 0 && packet.ReadInt32(8) <= ushort.MaxValue
+                && packet.ReadUInt32(12) != 0 && IsFinite(packet.ReadSingle(16))
+                && IsFinite(packet.ReadSingle(20)) && packet[24] == 6
+                && packet[25] == 18 && packet[26] == 0 && packet[27] == 0
+                && IsFinite(packet.ReadSingle(36));
+        }
+
+        private static bool IsFinite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
         [StructLayout(LayoutKind.Explicit)]
         private struct NativeWord
         {

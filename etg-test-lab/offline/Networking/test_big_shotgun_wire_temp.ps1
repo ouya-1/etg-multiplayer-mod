@@ -94,6 +94,7 @@ try {
     $fixture = $fixture.Replace('255', $revision.Groups[1].Value)
     $sources = @()
     $sources += Write-Generated 'ProtocolStub.cs' ('namespace EtgMultiplayer { internal static class WireProtocol { public const uint Magic = ' + $magic.Groups[1].Value + '; } }')
+    $sources += (Resolve-EtgmSrc $project 'EtgMultiplayerPacketSlice.cs')
     $sources += Write-Generated 'Wire.cs' $wire
     $sources += Write-Generated 'Fixture.cs' $fixture
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'

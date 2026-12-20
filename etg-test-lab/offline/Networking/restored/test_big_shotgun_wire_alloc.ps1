@@ -13,6 +13,8 @@ $file = 'EtgMultiplayerBigShotgunWire.cs'
 $old = (git -C $root show "273e062c:src/$file") -join [Environment]::NewLine
 if ($LASTEXITCODE -ne 0) { throw 'Missing baseline 273e062c' }
 $new = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root $file)
+$slice = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerPacketSlice.cs')
+$new += [Environment]::NewLine + $slice.Replace('using System;', '')
 if ([regex]::Matches($old, 'BitConverter\.GetBytes').Count -ne 17 -or $new.Contains('BitConverter.GetBytes')) {
     throw 'Unexpected GetBytes count'
 }

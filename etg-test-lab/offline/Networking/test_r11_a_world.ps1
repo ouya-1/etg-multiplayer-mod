@@ -19,7 +19,7 @@ function Get-T3Members([string]$Unit, [string]$Ids, [string]$Owner='EtgMultiplay
 }
 . (Join-Path $PSScriptRoot '../../support/t3/World/R11A.ps1')
 ${function:Get-T3Members} = $sharedMembers
-$inputs += 'PacketInput','GoopBaselineReceiptCore','WireSessionAdmissionIdentityCore','SessionAdmissionTransitionsCore',
+$inputs += 'BigShotgunWire','PacketInput','GoopBaselineReceiptCore','WireSessionAdmissionIdentityCore','SessionAdmissionTransitionsCore',
     'CoopRecoveryInteractionCore','FloorReadyCore','FloorArrivalHandoffCore','MidRunJoinWarpIntentCore','LobbyRules' |
     ForEach-Object { Get-T3Path $_ }
 $r11Admission += @(

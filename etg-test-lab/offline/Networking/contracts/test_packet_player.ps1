@@ -11,6 +11,99 @@ if ($opcodes.Count -ne 47) { throw 'Expected 47 B02 opcodes' }
 $old = New-PacketDomainIndex -Baseline $Baseline
 $cases = Get-PacketLegacyCases $old
 $live = New-PacketDomainIndex
+# Compile the two extracted predicates without any plugin or game type. Use the
+# pre-refactor predicates as the byte oracle, including on shifted carriers.
+$wireFields = foreach ($field in 'Magic','Revision') {
+    (Get-TestMember -Index $live -TypeName EtgMultiplayer.WireProtocol -Kind Field -Name $field).Source
+}
+$frozenFields = foreach ($field in 'PlayerViewportSize','MaxPeers','ProtocolRevision','MsgHuntProgressAck') {
+    (Get-TestMember -Index $old -TypeName $owner -Kind Field -Name $field).Source
+}
+$frozenMethods = foreach ($method in 'IsCompletePlayerViewportSlice','HuntProgressPacketValidSlice') {
+    (Get-TestMember -Index $old -TypeName $owner -Kind Method -Name $method).Source
+}
+$rulesUnit = @"
+using System;
+namespace PurePlayerShapeGate {
+internal static class WireProtocol { $($wireFields -join [Environment]::NewLine) }
+$((Get-TestMember -Index $live -Id 'T:EtgMultiplayer.PacketSlice').Source)
+$((Get-TestMember -Index $live -Id 'T:EtgMultiplayer.PlayerPacketRules').Source)
+internal static class Prior {
+$($frozenFields -join [Environment]::NewLine)
+$($frozenMethods -join [Environment]::NewLine)
+internal static bool Valid(PacketSlice s, bool view) {
+    return view ? IsCompletePlayerViewportSlice(s) : HuntProgressPacketValidSlice(s);
+}
+}
+public static class Probe {
+    const int Offset = 11;
+    static int checks;
+    static bool Valid(PacketSlice s, bool view) {
+        return view ? PlayerPacketRules.IsCompletePlayerViewportSlice(s,3) : PlayerPacketRules.HuntProgressPacketValidSlice(s,0xE6);
+    }
+    static void Check(PacketSlice s, bool view, bool expected) {
+        if (Prior.Valid(s,view) != expected || Valid(s,view) != expected) throw new Exception("shape parity " + checks);
+        checks++;
+    }
+    static byte[] Frame(int n, byte op) {
+        byte[] p=new byte[Offset+n+13];
+        for (int i=0;i<p.Length;i++) p[i]=0xA5;
+        Array.Clear(p,Offset,n); BitConverter.GetBytes(WireProtocol.Magic).CopyTo(p,Offset);
+        p[Offset+4]=op; p[Offset+7]=WireProtocol.Revision;
+        return p;
+    }
+    static void Float(byte[] p, int at, float x) { BitConverter.GetBytes(x).CopyTo(p,Offset+at); }
+    public static string Run() {
+        checks=0;
+        byte[] p=Frame(44,0x7B);
+        PacketSlice v=new PacketSlice(p,Offset,44);
+        p[Offset+5]=1; p[Offset+16]=1; Float(p,36,1f); Float(p,40,256f);
+        Check(v,true,true);
+        for(byte i=0;i<=4;i++) {p[Offset+5]=i; Check(v,true,i>=1 && i<=3);}
+        p[Offset+5]=3; p[Offset+16]=0; Check(v,true,false); p[Offset+8]=1; Check(v,true,true);
+        p[Offset+6]=1; Check(v,true,false); p[Offset+6]=0;
+        p[Offset+7]--; Check(v,true,false); p[Offset+7]++;
+        foreach(float x in new float[]{0.999f,1f,256f,256.01f,float.NaN,float.PositiveInfinity,float.NegativeInfinity}) {
+            Float(p,36,x); Check(v,true,x==1f || x==256f);
+            Float(p,36,1f); Float(p,40,x); Check(v,true,x==1f || x==256f); Float(p,40,256f);
+        }
+        Float(p,28,-1000000f); Float(p,36,-999999f); Check(v,true,true);
+        Float(p,28,-1000001f); Check(v,true,false);
+        Float(p,28,999999f); Float(p,36,1000000f); Check(v,true,true);
+        Float(p,36,1000001f); Check(v,true,false); Float(p,36,1000000f);
+        Check(new PacketSlice(p,Offset,43),true,false); Check(new PacketSlice(p,Offset,45),true,false);
+        PacketSlice[] shapes = new PacketSlice[3]; int at=0;
+        foreach(int n in new int[]{12,16,48}) {
+            byte[] h=Frame(n,(byte)(n==12?0xE6:0xE5)); PacketSlice s=new PacketSlice(h,Offset,n);
+            shapes[at++]=s; h[Offset+6]=(byte)(n==16?1:0); h[Offset+8]=1;
+            if(n!=12) h[Offset+12]=1;
+            if(n==48) for(int i=16;i<48;i++) h[Offset+i]=(byte)'a';
+            Check(s,false,true); Check(new PacketSlice(h,Offset,n-1),false,false); Check(new PacketSlice(h,Offset,n+1),false,false);
+            h[Offset+5]=1; Check(s,false,false); h[Offset+5]=0;
+            h[Offset+7]--; Check(s,false,false); h[Offset+7]++;
+            h[Offset+8]=0; Check(s,false,false); h[Offset+8]=1;
+            if(n!=12) { h[Offset+12]=0; Check(s,false,false); h[Offset+12]=1; }
+            byte k=h[Offset+6]; h[Offset+6]=2; Check(s,false,false);
+            h[Offset+6]=(byte)(k==0?1:0); Check(s,false,false); h[Offset+6]=k;
+            if(n==48) for(int i=16;i<48;i++) {
+                for(int c=0;c<=255;c++) {h[Offset+i]=(byte)c; Check(s,false,c>=48&&c<=57 || c>=97&&c<=102);}
+                h[Offset+i]=(byte)'a';
+            }
+        }
+        int count=0;
+        for(int i=0;i<1000;i++) if(Valid(v,true) && Valid(shapes[i%3],false)) count++;
+        GC.GetAllocatedBytesForCurrentThread();
+        long start=GC.GetAllocatedBytesForCurrentThread();
+        for(int i=0;i<30000;i++) if(Valid(v,true) && Valid(shapes[i%3],false)) count++;
+        long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
+        if(count!=31000 || bytes!=0) throw new Exception("hot loop count="+count+" bytes="+bytes);
+        return "Viewport/Hunt C#5 plugin-free: "+checks+" frozen/expected parity checks; 30000 warmed pairs, "+bytes+" B";
+    }
+} }
+"@
+Add-Type -TypeDefinition $rulesUnit -CompilerOptions '/langversion:5'
+[PurePlayerShapeGate.Probe]::Run()
+
 $validator = Get-PacketDomainValidator $live B02
 $actual = @(Get-PacketOuterCases $live $validator)
 if ($actual.Count -ne 47 -or (Compare-Object $opcodes $actual.Opcode)) { throw 'B02 ownership changed' }

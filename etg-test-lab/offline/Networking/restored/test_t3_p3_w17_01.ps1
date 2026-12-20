@@ -29,7 +29,11 @@ function OtherArms([string]$body,[string]$label){
 # Only rebind the three moved callees in the candidate for the pinned text check.
 # The executable projection below invokes the real wire implementations.
 function CurrentCanon($s) {
- Canon ($s.Replace('CompatCustomFloorWire.IsCompletePacket(', 'IsFloorDescriptorPacket(').
+ foreach ($name in 'MsgGoopOps','MsgGoopRequest','MsgGoopDefinitions','MsgGoopBaselineBegin','MsgGoopChunk','MsgGoopBaselineEnd','MsgGoopBaselineApplied') {
+     $s=$s.Replace("case GoopWire.${name}:","case ${name}:")
+ }
+ Canon ($s.Replace('BigShotgunWire.ValidRequestSlice(', 'ValidBigShotgunRequestSlice(').
+     Replace('CompatCustomFloorWire.IsCompletePacket(', 'IsFloorDescriptorPacket(').
      Replace('NpcPersonalVariantWire.Recognizes(', 'IsNpcPersonalVariantPacketSlice(').
      Replace('NpcPersonalVariantWire.IsValid(', 'ValidNpcPersonalVariantPacketSlice('))
 }
@@ -47,7 +51,7 @@ foreach($m in [regex]::Matches($new,'\bPort\.(\w+)')){
 $entry=[regex]::Match($dispatch,'internal enum PacketEntry\s*\{[^}]+\}').Value
 # Project the exercised switch arms and the full environment decision tree.
 # The unused native request adapter is a throwing sentinel, never a validity oracle.
-$method=[regex]::Replace($method,'(?ms)^ *case (?!(?:Port\.Msg(?:GoopOps|EnvironmentState|FloorDescriptor|WorldEnvelope)|GenerationAuthorityWire\.MsgGenAuthority):).*?(?=^ *case |^ *default:)','')
+$method=[regex]::Replace($method,'(?ms)^ *case (?!(?:GoopWire\.MsgGoopOps|Port\.Msg(?:EnvironmentState|FloorDescriptor|WorldEnvelope)|GenerationAuthorityWire\.MsgGenAuthority):).*?(?=^ *case |^ *default:)','')
 $genWire=ReadSource 'src/Networking/EtgMultiplayerGenerationAuthorityWire.cs'
 $envMethod=Method $new IsCompleteEnvironmentStateSlice
 $chest=Method $new IsCompleteCustomChestSlice
@@ -58,7 +62,7 @@ $protocol=ReadSource 'src/Networking/EtgMultiplayerProtocol.cs'
 $reliable=ReadSource 'src/Networking/EtgMultiplayerReliableStream.cs'
 $floor=ReadSource 'src/Gameplay/ItemsAndOther/Traversal/EtgMultiplayerCompatCustomFloor.cs'
 $variant=ReadSource 'src/Networking/NpcPersonalVariantWire.cs'
-$environmentWires = @('RatTrapdoor','RatBossRooms','Torch','DemonFaceWater','NpcBlockner','Crest') | ForEach-Object {
+$environmentWires = @('RatTrapdoor','RatBossRooms','Torch','DemonFaceWater','NpcBlockner','Crest','BigShotgun') | ForEach-Object {
  ReadSource "src/Networking/EtgMultiplayer$($_)Wire.cs"
 }
 $fixture=@"
@@ -73,7 +77,7 @@ internal static class W17Port {
  internal static int Logs;
  internal const int BossRewardChestPacketSize=50;
  internal const byte EnvironmentChest=5,BigShotgunEnvironmentKind=18;
- internal static bool ValidBigShotgunRequestSlice(PacketSlice unused,byte revision){throw new Exception("unexpected host request");}
+// BigShotgun requests use the real pure wire rule.
  internal static bool IsCompleteWorldEnvelopeRange(byte[] b,int o,int n){return b[o+4]==15;}
  internal static void LogGoopOpsAreaOutOfRange(string s,byte k,ulong id,float x,float y,int n){if(s!="wire-range")throw new Exception("source");Logs++;}
 }
@@ -129,6 +133,9 @@ public static int Run(){
  Check(b,true,true,false,false);b[25]=16;Check(b,true,false,false,false);
  Array.Resize(ref b,54);b[8]=1;b[12]=1;b[24]=4;Check(b,true,true,false,false);
  b[52]=1;Check(b,true,false,false,false);Array.Resize(ref b,56);Check(b,true,true,false,false);CheckWarm(b,true);
+ b=new byte[40];Buffer.BlockCopy(BitConverter.GetBytes(WireProtocol.Magic),0,b,0,4);
+ b[4]=125;b[5]=1;b[7]=WireProtocol.Revision;b[12]=1;b[24]=6;b[25]=18;
+ Check(b,true,true,false,false);b[26]=1;Check(b,true,false,false,false);
  b=new byte[57];Buffer.BlockCopy(BitConverter.GetBytes(WireProtocol.Magic),0,b,0,4);
  b[4]=0xAE;b[7]=WireProtocol.Revision;b[8]=1;b[12]=1;b[16]=1;
  Check(b,true,true,false,false);b[12]=0;Check(b,true,false,false,false);b[12]=1;

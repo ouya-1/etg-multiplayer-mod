@@ -107,6 +107,7 @@ $visual=@(foreach($m in $visualHost.Members) {
 })
 if(!$visual.Count){throw 'Current BigShotgun visual send closure missing'}
 $visual += Pieces $visualHost @('BigShotgunVisualSend','bigShotgunVisualSends','bigShotgunSendKeys','bigShotgunSending')
+$parts.Add((Source 'src/Networking/EtgMultiplayerPacketSlice.cs'))
 $parts.Add((Source 'src/Networking/EtgMultiplayerBigShotgunWire.cs'))
 $parts.Add((Tree ("using System;" + [char]10 + "using System.Collections.Generic;" + [char]10 +
     "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {" + ($visual -join [char]10) + "} }") 'VisualBridge.cs'))

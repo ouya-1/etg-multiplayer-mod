@@ -4,6 +4,12 @@
 
 此前两份 `CONDITIONAL_GO` 仅作 Wave1–3+D10 的阶段评估，不替代原始 V2 单向依赖和业务局部化目标。以下协议改动均仅离线，未实机、部署或用 WINDOW；wire255、compat410 不变。
 
+### `PacketWorld` S2 与 `PacketPlayer` S2（基线 `main@8a63be1b2`，#3195/#3196）
+
+- **#3195（`PacketWorld` S2）**：`EtgMultiplayerBigShotgunWire.cs` 新增纯 BCL/C# 5 `ValidRequestSlice`（`0x7D/kind18`，与 `0x6E/88B` 演出帧严格分离），`BigShotgun` 原入口共用，删除 `EnvironmentRequests` 失活 `ValidBigShotgunRequestSlice` 包装（调用 `3→2`）；`PacketWorld` 7 处 Goop opcode 直引 `GoopWire` 既有常量（宿主常量 `48→41`，保留 `ModProtocolIngress` 活别名）。`test_packet_world.ps1` 内嵌 52 例字节对照（65,536×`0 B`）。
+- **#3196（`PacketPlayer` S2）**：`EtgMultiplayerPlayerPacketRules.cs` 新增纯 BCL/C# 5 `Viewport`（`0x7B/44B`）与 `HuntProgress`（`0xE5/E6`）谓词，`EnemyViews`、`HuntProgress` 原入口共用；删除 `ActiveEffectFeedback` 两个失活方法桥（调用 `5→3`），保留 `Name` 在线门、`Kill`/`Boss` 动态白名单与 `:833` 注释。`test_packet_player.ps1` 内嵌 8,248 项无插件 C# 5 对照（30,000 对 `0 B`），同步 `test_track_i9_state.ps1`。
+- **独立静审与门禁（`C:\workbase\etg-v2-phaseb-batch4`）**：`pb_world2_review`（`#3195`）与 `pb_play2_review`（`#3196`）均 `GO`。`BuildOnly`/`Harmony`/`2096`/`Core 11/11` 全 0；`Affected`（17 变更路径，684 项未触及 `Diagnostics`）为 `630 PASS / 2 FAIL / 52 BLOCKED`，两处失败均属同进程 `Add-Type` 分配抖动（`#3171`/`#3181` 同类：`test_packet_player.ps1` `5752 B`、`test_track_v8_w1_mimicbeam_wire.ps1` `16711680 -> 16713160 B`），同工作树独立复跑均 `exit 0`（`0 B` / `16711680==16711680 B`）。
+
 ### `CoinWire`/`PickupWire` 与 `RocketPacketWire`（基线 `main@d0cca20e7`，#3192/#3193）
 
 - **#3192（`PacketEconomy` S2）**：新增纯 BCL/C# 5 `src/Networking/CoinWire.cs`（9 opcode + 9 bodySize，不含 `0x4B`）与 `src/Networking/PickupWire.cs`（10 opcode + 4 布局常量），`PacketEconomy` 复用两者与 `WireProtocol.BasePacketSize`（宿主常量读取 `61→22`）；五个宿主保留同名/类型/可见性反向别名；未碰 `ActiveEffectFeedback`/`ModProtocolIngress`/`Protocol`。独立 C# 5 编译仅引用 `mscorlib`。同步 17 个当前侧投影（含扫 696 manifest 补出的 7 项），41/41 实跑通过。

@@ -12,6 +12,58 @@ function Resolve-CurrentSource([string]$leaf) {
 }
 $base=New-PacketDomainIndex -Baseline $Baseline
 $now=New-PacketDomainIndex
+# Project exact production types and protocol constants; no game or plugin in this unit.
+$requestUnit = @(
+    'using System; using System.Runtime.InteropServices; namespace EtgMultiplayer {'
+    foreach ($type in 'PacketSlice','BigShotgunFrame','BigShotgunWire') { (Get-TestMember -Index $now -Id "T:EtgMultiplayer.$type").Source }
+    'internal static class WireProtocol {'
+    foreach ($name in 'Magic','Revision') { (Get-TestMember -Index $now -Id "F:EtgMultiplayer.WireProtocol.$name").Source }
+    '}'
+    @'
+public static class BigShotgunRequestWireTests
+{
+    public static void Run()
+    {
+        int checks=0;
+        int[] at = {0,4,5,5,5,6,7,8,8,8,12,16,16,20,20,24,25,26,27,36,36,28};
+        int[] value = {0,0x6E,0,3,4,1,0,-1,65535,65536,0,0x7FC00000,0x7F800000,
+            unchecked((int)0xFF800000),0x7FC00000,5,17,1,1,0x7F800000,0x7FC00000,123};
+        bool[] valid = {false,false,false,true,false,false,false,false,true,false,false,false,false,
+            false,false,false,false,false,false,false,false,true};
+        foreach (int offset in new int[] {0,11}) {
+            byte[] b=new byte[offset+88];
+            Buffer.BlockCopy(BitConverter.GetBytes(WireProtocol.Magic),0,b,offset,4);
+            b[offset+4]=0x7D; b[offset+5]=1; b[offset+7]=WireProtocol.Revision;
+            b[offset+12]=1; b[offset+24]=6; b[offset+25]=18;
+            foreach(int n in new int[] {39,40,41,88}) {
+                if(BigShotgunWire.ValidRequestSlice(new PacketSlice(b,offset,n),WireProtocol.Revision)!=(n==40))
+                    throw new Exception("request length "+n);
+                checks++;
+            }
+            for(int i=0;i<at.Length;i++) {
+                byte[] c=(byte[])b.Clone(); int p=at[i];
+                if(p==0 || p==8 || p==12 || p==16 || p==20 || p==36)
+                    Buffer.BlockCopy(BitConverter.GetBytes(value[i]),0,c,offset+p,4);
+                else c[offset+p]=(byte)value[i];
+                if(BigShotgunWire.ValidRequestSlice(new PacketSlice(c,offset,40),WireProtocol.Revision)!=valid[i])
+                    throw new Exception("request vector "+i);
+                checks++;
+            }
+            PacketSlice slice=new PacketSlice(b,offset,40);
+            int hits=0; for(int i=0;i<8192;i++) if(BigShotgunWire.ValidRequestSlice(slice,WireProtocol.Revision)) hits++;
+            long start=GC.GetAllocatedBytesForCurrentThread();
+            for(int i=0;i<65536;i++) if(BigShotgunWire.ValidRequestSlice(slice,WireProtocol.Revision)) hits++;
+            long delta=GC.GetAllocatedBytesForCurrentThread()-start;
+            if(hits!=73728 || delta!=0) throw new Exception("request hits="+hits+" bytes="+delta);
+        }
+        Console.WriteLine("BigShotgun request C#5 no-plugin checks="+checks+" offsets=0/11 65536 calls/offset 0B");
+    }
+}
+'@
+    '}'
+) -join [Environment]::NewLine
+Add-Type -TypeDefinition $requestUnit -CompilerOptions '/langversion:5','/optimize+'
+[EtgMultiplayer.BigShotgunRequestWireTests]::Run()
 $legacy=Get-PacketLegacyCases $base
 $validator=Get-PacketDomainValidator $now B05
 $policyType='EtgMultiplayer.WorldPacketShapePolicy'

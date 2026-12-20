@@ -82,7 +82,7 @@ namespace EtgMultiplayer
                     valid = PlayerCigaretteWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
                 case Port.MsgPlayerViewport:
-                    valid = Port.Viewport(new PacketSlice(data, offset, length));
+                    valid = PlayerPacketRules.IsCompletePlayerViewportSlice(new PacketSlice(data, offset, length), EtgMultiplayerPlugin.MaxPeers);
                     return true;
                 case Port.MsgSpectrePhase:
                     valid = PlayerPacketRules.IsCompleteSpectrePhasePacket(length, data[offset + 7], WireProtocol.BasePacketSize);
@@ -125,7 +125,7 @@ namespace EtgMultiplayer
                     return true;
                 case Port.MsgHuntProgress:
                 case Port.MsgHuntProgressAck:
-                    valid = Port.HuntProgress(new PacketSlice(data, offset, length));
+                    valid = PlayerPacketRules.HuntProgressPacketValidSlice(new PacketSlice(data, offset, length), Port.MsgHuntProgressAck);
                     return true;
                 case Port.MsgEnemyKillProgress:
                 case Port.MsgEnemyKillProgressAck:

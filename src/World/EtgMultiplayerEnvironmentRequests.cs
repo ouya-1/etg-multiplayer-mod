@@ -68,10 +68,6 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin.LogGoopOpsAreaOutOfRange(source, kind, opId, ax, ay, length);
             }
 
-            internal static bool ValidBigShotgunRequestSlice(PacketSlice packet, byte revision)
-            {
-                return EtgMultiplayerPlugin.ValidBigShotgunRequestSlice(packet, revision);
-            }
         }
 
         // Drains queued host-side request applications, up to two per frame,

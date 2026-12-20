@@ -12,7 +12,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte MsgPlayerViewport = 0x7B;
-        private const int PlayerViewportSize = 44;
+        private const int PlayerViewportSize = PlayerPacketRules.ViewportPacketSize;
 
         private sealed class EnemyViewsState
         {
@@ -88,16 +88,7 @@ namespace EtgMultiplayer
 
         private static bool IsCompletePlayerViewportSlice(PacketSlice packet)
         {
-            if (packet.Length != PlayerViewportSize || packet[5] == 0 || packet[5] > MaxPeers
-                || packet[6] != 0 || packet[7] != ProtocolRevision
-                || (packet.ReadUInt64(8) == 0 && packet.ReadUInt64(16) == 0))
-                return false;
-            float xMin = packet.ReadSingle(28), yMin = packet.ReadSingle(32);
-            float xMax = packet.ReadSingle(36), yMax = packet.ReadSingle(40);
-            float width = xMax - xMin, height = yMax - yMin;
-            return Math.Abs(xMin) <= 1000000f && Math.Abs(yMin) <= 1000000f
-                && Math.Abs(xMax) <= 1000000f && Math.Abs(yMax) <= 1000000f
-                && width >= 1f && width <= 256f && height >= 1f && height <= 256f;
+            return PlayerPacketRules.IsCompletePlayerViewportSlice(packet, MaxPeers);
         }
 
         private void TickPlayerViewport(float dt)
