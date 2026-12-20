@@ -1418,6 +1418,7 @@ namespace EtgMultiplayer
                 coinAttractSnapshot.Invalidate();
                 if (!IsClient && connection.assignedSlot > 0)
                 {
+                    RetireCatalogTransfer(connection.handle, connection.assignedSlot);
                     RunCleanupStepIsolated(phase, "CleanupSlotFromAllMineCarts", delegate { CleanupSlotFromAllMineCarts(connection.assignedSlot); });
                     goopPeerSentDefFingerprints.Remove(connection.assignedSlot);
                 }

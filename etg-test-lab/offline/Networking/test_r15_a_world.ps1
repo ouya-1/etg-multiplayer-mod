@@ -67,7 +67,8 @@ $targetEnd = $targets.LastIndexOf('    }', [StringComparison]::Ordinal)
 if ($targetStart -lt 0 -or $targetEnd -le $targetStart) { throw 'Player projectile target projection bounds' }
 $inputs = foreach ($name in 'Protocol','ReliableStream','Transport','TransportPolicy','StateCoalesce',
         'PacketInput','PacketSlice','ProjectileWire','GhostShotWire','EnemyHitBatchAckWire','GunSoulResetWire',
-        'EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','BossRoomViewLeaseCore') {
+        'EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','BossRoomViewLeaseCore',
+        'ProjectileDescriptor','ProjectileCatalogAssemblyCore','WorkScheduler') {
     $path = Resolve-N3Source "$repo/src" "EtgMultiplayer$name.cs"
     Plain $path
     $path
@@ -105,11 +106,14 @@ $members = @(
     Block $world 'private byte[] BorrowEnvelopeInnerBuffer('
     Slice $world 'private static bool CanBorrowEnvelopeInner(' '|| innerType == MsgVitalsReport'
     '; }'
-    # Keep the actual admission, recovery barriers and E2 branch. No other gameplay routes.
     Slice $world 'private void HandleClientWorldPacket(' 'if (TryUpBeforeRecovery('
     Slice $world 'if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)' '// A matching route consumes'
+    Slice $world 'if (packet[4] == ProjectileDescriptorCatalog.MsgTemplateCatalogRequest)' 'else if (packet[4] == MsgEnemyHit)'
     Slice $world 'if (packet[4] == GhostShotWire.MsgGhostShotIntent)' '// P5-12/P5-13'
     '}'
+    Slice $world 'private readonly List<ProjectileDescriptorWire2> descriptorCatalog' 'private uint CatalogIdFor('
+    Block $world 'private byte[] BuildCatalogChunk('
+    Block $world 'private void HandleTemplateCatalogRequest('
     Block $world 'private bool IsWorldSessionEnvelopeReady('
     Block $world 'private byte[] WrapWithScope('
     Block $world 'private byte[] WrapWorldPacket('
@@ -323,7 +327,7 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
     void HandleEnemyRemove(byte[] p){}
     class EnemyState {public bool hasSampleSeq,clientTerminal,deathObserved,inactive,gone,hittable;public ushort wireId;public AIActor actor;public int floor;}
     readonly Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
-    internal class Peer { public int assignedSlot=1; public uint originBinding=11,datagramsSentTo;
+    internal class Peer { public PeerHandle handle; public int assignedSlot=1; public uint originBinding=11,datagramsSentTo;
         public float lastRx,lastTxAt; public bool recoveryRequired,transportRecoveryPending; }
     readonly Peer remote=new Peer();
     static readonly PeerHandle sender=new PeerHandle{id=7};
@@ -355,6 +359,10 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
     class FlippableCover {}
     uint currentEnvelopeBinding {get{return worldReplayOrigin.EnvelopeBinding;}set{worldReplayOrigin.AdmitWorldEnvelope(value);}}
     readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore();
+    const uint Magic=WireProtocol.Magic;
+    readonly FrameWorkGovernor workGovernor=new FrameWorkGovernor();
+    readonly System.Diagnostics.Stopwatch profileClock=System.Diagnostics.Stopwatch.StartNew();
+    static double ProfileSeconds(long ticks){return (double)ticks/System.Diagnostics.Stopwatch.Frequency;}
     readonly BossRoomViewLeaseCore bossRoomViewLease=new BossRoomViewLeaseCore();
     readonly SessionAdmissionTransitionsCore sessionAdmission=new SessionAdmissionTransitionsCore();
     uint sessionEpoch=5;
@@ -372,8 +380,11 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
     void TraceFloorTransitionPacket(byte op,FloorPacketTraceGate stage){}
     void ProfileInvalidPacket(byte type){}
     static class PacketValidationDispatcher {
-    internal static bool TryValidatePacketRange(byte[] data,int start,int n,out bool valid){
-        valid=GhostShotWire.ValidateShapeSlice(new PacketSlice(data,start,n),ProtocolRevision);return true;
+    internal static bool TryValidatePacketRange(byte[] data,int offset,int length,out bool valid){
+        switch(data[offset+4]){
+            __CATALOG_SHAPE__
+            default: valid=GhostShotWire.ValidateShapeSlice(new PacketSlice(data,offset,length),ProtocolRevision);return true;
+        }
     }
     }
     static bool IsCompletePacket(byte[] p){throw new NotSupportedException();}
@@ -460,6 +471,7 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
     void Tick(float dt){Time.frameCount++;TickGhostShots(dt);Flush();}
     EtgMultiplayerPlugin(){
         Instance=this;coopLives.Add(0,localVitals);coopLives.Add(1,new CoopLife());
+        remote.handle=sender;
         peers.Add(sender,remote);
     }
     __MEMBERS__
@@ -567,6 +579,47 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
         SendWorldPacket(ack,requester);
         Flush();
         Check(datagrams==1 && gunSoulReset.worldPackets.Count==1,"wrong or missing requester never falls back");
+    }
+    void CatalogAdmission(){
+        for(int index=0;index<=ProjectileDescriptorCatalog.MaxEntriesPerChunk;index++)
+            descriptorCatalog.Add(new ProjectileDescriptorWire2{guid="resource",template=(ushort)index});
+        projectileCatalogAssembly.PublishCatalog(descriptorCatalog);
+        expectedDirectOpcode=ProjectileDescriptorCatalog.MsgTemplateCatalog;
+        byte[] request=ProjectileDescriptorCatalog.BuildCatalogRequest(Magic,ProtocolRevision,3,0);
+        byte[] current=EnvelopeCodec.Write(request,WireProtocol.ScopeFloor,3,5,session,remote.originBinding);
+        remote.lastRx=7;
+        HandleWorldEnvelope(current,new PeerHandle{id=404});
+        remote.assignedSlot=0;Receive(current);remote.assignedSlot=1;
+        sessionStarted=false;Receive(current);sessionStarted=true;
+        Receive(EnvelopeCodec.Write(request,WireProtocol.ScopeFloor,3,4,session,11));
+        Receive(EnvelopeCodec.Write(request,WireProtocol.ScopeFloor,3,5,Guid.NewGuid(),11));
+        Receive(EnvelopeCodec.Write(request,WireProtocol.ScopeFloor,2,5,session,11));
+        Receive(EnvelopeCodec.Write(request,WireProtocol.ScopeRun,3,5,session,11));
+        Check(remote.lastRx==7 && datagrams==0 && catalogRequestsReceived==0,"catalog transport, seat, session, scope and floor");
+        remote.recoveryRequired=true;Receive(current);remote.recoveryRequired=false;
+        recoveryReadiness.allowed=false;Receive(current);recoveryReadiness.allowed=true;
+        Check(datagrams==0 && catalogRequestsReceived==0,"catalog waits for peer and gameplay recovery");
+        Receive(current);
+        Check(datagrams==1 && lastTarget.Equals(sender) && sent[0][WireProtocol.EnvelopeSize+8]==0,
+            "current request starts with part zero without a frame reservation");
+        Receive(current);
+        Check(datagrams==2 && sent[1][WireProtocol.EnvelopeSize+8]==1 && catalogStreamsCompleted==1,"current request resumes");
+        remote.originBinding=0x8100000bu;
+        remote.lastRx=6;
+        Receive(current);
+        Check(remote.lastRx==6 && datagrams==2 && catalogRequestsReceived==2,"late catalog request cannot start the replacement's transfer");
+        remote.originBinding=0;
+        Receive(EnvelopeCodec.Write(request,WireProtocol.ScopeFloor,3,5,session,0));
+        Check(remote.lastRx==6 && datagrams==2,"unbound catalog sender");
+        remote.originBinding=0x8100000bu;
+        byte[] replacement=EnvelopeCodec.Write(request,WireProtocol.ScopeFloor,3,5,session,remote.originBinding);
+        Receive(replacement);
+        remote.lastRx=4;Receive(current);
+        Check(datagrams==3 && sent[2][WireProtocol.EnvelopeSize+8]==0 && remote.lastRx==4,
+            "old binding cannot spend the new transfer's next part");
+        Receive(replacement);
+        Check(datagrams==4 && sent[3][WireProtocol.EnvelopeSize+8]==1 && catalogStreamsCompleted==2 && remote.lastRx==0,
+            "replacement binding resumes its own transfer");
     }
     void Reconnect(){
         byte[] old=Intent(11,20);
@@ -940,6 +993,7 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
             Wire();
             new EtgMultiplayerPlugin().SendRoutes();
             new EtgMultiplayerPlugin().SendAdmission();
+            new EtgMultiplayerPlugin().CatalogAdmission();
             new EtgMultiplayerPlugin().Reconnect();
             foreach(int k in new int[]{1,17,18,32,33,65})new EtgMultiplayerPlugin().Burst(k);
             new EtgMultiplayerPlugin().DuringFlush();
@@ -955,7 +1009,8 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
     }
 }}
 '@
-$code = @($fixture.Replace('__MEMBERS__',($members -join [Environment]::NewLine)), $coalesceCode, $ghostCode, $replicaCode)
+$catalogShape = Slice (Source PacketCombat) 'case ProjectileDescriptorCatalog.MsgTemplateCatalogRequest:' 'case ProjectileDescriptorCatalog.MsgTemplateCatalog:'
+$code = @($fixture.Replace('__CATALOG_SHAPE__',$catalogShape).Replace('__MEMBERS__',($members -join [Environment]::NewLine)), $coalesceCode, $ghostCode, $replicaCode)
 foreach ($file in $inputs) { $code += [IO.File]::ReadAllText($file) }
 function Invoke-R15Fixture([string[]]$code, [string]$main) {
     # Keep N3's source trees, System.* reference filter, MainTypeName and Release settings.

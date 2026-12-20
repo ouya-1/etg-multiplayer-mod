@@ -157,7 +157,7 @@ public static class CatalogAudit2696
         string[] keepFields = { "descriptorCatalog", Holder, "catalogRejects", "worldCache", "catalogSendCursor",
             "catalogSendDeferred", "catalogStreamsCompleted", "catalogChunksSent" };
         string[] keepMethods = { "PublishDescriptorCatalog","CatalogIdFor","ClearCatalogSendCursors","BuildCatalogChunk","HandleTemplateCatalogChunk","RequestTemplateCatalog","TickCatalogRequests",
-            "ServiceCatalogBroadcast", "HandleTemplateCatalogRequest" };
+            "ServiceCatalogBroadcast", "HandleTemplateCatalogRequest", "RetireCatalogTransfer" };
         List<string> members = new List<string> { One<ClassDeclarationSyntax>(world,"WorldCacheState").ToString(),
             world.Members.OfType<PropertyDeclarationSyntax>().Single(IsFacade).ToString() };
         members.AddRange(world.Members.OfType<FieldDeclarationSyntax>().Where(f => f.Declaration.Variables.Any(v => keepFields.Contains(v.Identifier.ValueText))).Select(f => f.ToString()));

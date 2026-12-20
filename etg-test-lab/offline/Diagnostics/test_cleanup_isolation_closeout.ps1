@@ -156,6 +156,7 @@ public sealed class CleanupCloseoutProbe {
     void DiscardHostEnvironmentQueue(Peer p) { Step("env" + p.assignedSlot); }
     void DiscardHostBlankQueue(Peer p) { Step("blank" + p.assignedSlot); }
     void ForgetDeathAckForSlot(int slot) { Step("death" + slot); }
+    void RetireCatalogTransfer(PeerHandle handle, int slot) { Step("catalog" + slot); }
     void CleanupSlotFromAllMineCarts(int slot) { Step("cart" + slot); }
     void ReleaseLocalCartRole(PlayerController player) { Step("localCart"); }
     void ReleasePeerOrigin(Peer p) { Step("origin" + p.assignedSlot); p.originBinding = 0; }
@@ -174,7 +175,7 @@ public sealed class CleanupCloseoutProbe {
     string Retire(int slot, bool client) {
         string order = client ? "" : "drill" + slot + " ";
         foreach (string step in ("hits env blank stream death $slots").Split(' ')) order += step + slot + " ";
-        return order + (client ? "localCart" : "cart" + slot) + " origin" + slot + " pose" + slot;
+        return order + (client ? "localCart" : "catalog" + slot + " cart" + slot) + " origin" + slot + " pose" + slot;
     }
     void PeerCases() {
         lobbyReadiness.AcceptHostSnapshot(0,0,0,255);

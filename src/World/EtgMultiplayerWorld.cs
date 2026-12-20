@@ -1047,7 +1047,8 @@ namespace EtgMultiplayer
             // Shared keys put 'K', not the slot, in byte 5. Authenticate the binding here;
             // the ledger handler checks participant, floor and transaction after the recovery gates.
             bool keyRequest = opcode == DoorLockWire.MsgDoorLockRequest && packet != null && packet.Length == SharedKeyWire.Size;
-            if ((checkOwner || corpseInput || keyRequest || opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied
+            bool catalogRequest = opcode == 0x16;
+            if ((checkOwner || corpseInput || keyRequest || catalogRequest || opcode == MsgActiveItemUse || opcode == MsgGoopBaselineApplied
                 || opcode == 0xE2 /* MsgGhostShotIntent */ || opcode == 0xEB /* MsgSpiceState */)
                 && (currentEnvelopeBinding == 0u || currentEnvelopeBinding != connection.originBinding)) return false;
             connection.lastRx = 0f;
@@ -1950,6 +1951,11 @@ namespace EtgMultiplayer
             for (int slot = 1; slot <= MaxPeers; slot++)
                 workGovernor.ClearStreamWaiting(FrameWorkGovernor.WorkClassBulk, slot);
         }
+        private void RetireCatalogTransfer(PeerHandle handle, int slot)
+        {
+            catalogSendCursor.Remove(handle);
+            workGovernor.ClearStreamWaiting(FrameWorkGovernor.WorkClassBulk, slot);
+        }
         private long catalogChunksReceived, catalogRejects;
         private long catalogChunksSent, catalogRequestsReceived;
         private uint CatalogIdFor(string guid, ushort template, byte kind, byte module, byte variant)
@@ -2117,9 +2123,7 @@ namespace EtgMultiplayer
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             if (start >= descriptorCatalog.Count)
             {
-                catalogSendCursor.Remove(connection.handle);
-                // The transfer's stream is done: its age must not keep escalating.
-                workGovernor.ClearStreamWaiting(FrameWorkGovernor.WorkClassBulk, peerStream);
+                RetireCatalogTransfer(connection.handle, peerStream);
                 catalogStreamsCompleted++;
             }
             else catalogSendCursor[connection.handle] = start;
