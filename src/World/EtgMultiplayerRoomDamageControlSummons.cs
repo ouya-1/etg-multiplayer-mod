@@ -176,12 +176,7 @@ namespace EtgMultiplayer
         private static bool ApplyBombCompanionAppTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
             uint txn, PeerHandle source, Vector2 position, byte direction)
         {
-            if (__instance == null || !MasteryHiddenFloorRules.IsBombCompanionAppTrapRequest(
-                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
-                direction, BombCompanionAppTrapAction))
-            {
-                return true;
-            }
+            if (!MatchesHostTrapAction(__instance, direction, BombCompanionAppTrapAction)) return true;
             Peer remote;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
@@ -237,12 +232,7 @@ namespace EtgMultiplayer
         private static bool ApplyIronCoinTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
             uint txn, PeerHandle source, Vector2 position, byte direction)
         {
-            if (__instance == null || !MasteryHiddenFloorRules.IsIronCoinTrapRequest(
-                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
-                direction, IronCoinTrapAction))
-            {
-                return true;
-            }
+            if (!MatchesHostTrapAction(__instance, direction, IronCoinTrapAction)) return true;
             Peer remote;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
@@ -397,12 +387,7 @@ namespace EtgMultiplayer
         private static bool ApplyYellowChamberTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
             uint txn, PeerHandle source, Vector2 position, byte direction)
         {
-            if (__instance == null || !MasteryHiddenFloorRules.IsYellowChamberTrapRequest(
-                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
-                direction, YellowChamberCharmTrapAction))
-            {
-                return true;
-            }
+            if (!MatchesHostTrapAction(__instance, direction, YellowChamberCharmTrapAction)) return true;
             Peer remote;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
@@ -724,12 +709,7 @@ namespace EtgMultiplayer
         private static bool ApplyChaffGrenadeTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
             uint txn, PeerHandle source, Vector2 position, byte direction)
         {
-            if (__instance == null || !MasteryHiddenFloorRules.IsChaffGrenadeTrapRequest(
-                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
-                direction, ChaffGrenadeTrapAction))
-            {
-                return true;
-            }
+            if (!MatchesHostTrapAction(__instance, direction, ChaffGrenadeTrapAction)) return true;
             Peer remote;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
@@ -1171,12 +1151,7 @@ namespace EtgMultiplayer
         private static bool ApplyBracketKeyTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
             uint txn, PeerHandle source, Vector2 position, byte direction)
         {
-            if (__instance == null || !MasteryHiddenFloorRules.IsBracketKeyTrapRequest(
-                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
-                direction, BracketKeyTrapAction))
-            {
-                return true;
-            }
+            if (!MatchesHostTrapAction(__instance, direction, BracketKeyTrapAction)) return true;
             Peer remote;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
@@ -1291,12 +1266,7 @@ namespace EtgMultiplayer
         private static bool ApplyRadialCharmTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
             uint txn, PeerHandle source, Vector2 position, byte direction)
         {
-            if (__instance == null || !MasteryHiddenFloorRules.IsRadialCharmTrapRequest(
-                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
-                direction, RadialCharmTrapAction))
-            {
-                return true;
-            }
+            if (!MatchesHostTrapAction(__instance, direction, RadialCharmTrapAction)) return true;
             Peer remote;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
@@ -1372,12 +1342,7 @@ namespace EtgMultiplayer
         private static bool ApplyShrinkEnemiesTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
             uint txn, PeerHandle source, Vector2 position, byte direction)
         {
-            if (__instance == null || !MasteryHiddenFloorRules.IsShrinkEnemiesTrapRequest(
-                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
-                direction, ShrinkEnemiesTrapAction))
-            {
-                return true;
-            }
+            if (!MatchesHostTrapAction(__instance, direction, ShrinkEnemiesTrapAction)) return true;
             Peer remote;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
@@ -1617,12 +1582,7 @@ namespace EtgMultiplayer
         private static bool ApplyCatThroneCharmTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
             uint txn, PeerHandle source, Vector2 position, byte direction)
         {
-            if (__instance == null || !MasteryHiddenFloorRules.IsCatThroneCharmTrapRequest(
-                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
-                direction, CatThroneCharmTrapAction))
-            {
-                return true;
-            }
+            if (!MatchesHostTrapAction(__instance, direction, CatThroneCharmTrapAction)) return true;
             Peer remote;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null

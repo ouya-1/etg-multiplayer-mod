@@ -17,6 +17,7 @@ function Resolve-EtgmSrc([string]$fileName) {
 }
 
 $hooks = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerRoomDamageControlSummons.cs')))
+$requests = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerEnvironmentRequests.cs')))
 $authority = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerClientItemAuthority.cs')))
 $rules = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerMasteryHiddenFloorRules.cs')))
 $wire = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs')))
@@ -28,26 +29,21 @@ function Extract($source, $pattern) {
     $hits[0].Value
 }
 $action = Extract $hooks 'private const byte BracketKeyTrapAction = 0xEF;'
-$pickup = Extract $rules 'public const int BracketKeyPickupId = 439;'
+$guard = Extract $requests '^        private static bool MatchesHostTrapAction\(.*?^        \}'
 [void](Extract $authority '^        private static bool ClientItemAuthorityPrefix\(\).*?^        \}')
 $production = foreach ($name in 'BracketKeyDamagePrefix','ClientBracketKeyDoEffectPrefix','ClientBracketKeyDoEffectFinalizer','ApplyBracketKeyTrapPrefix') {
     Extract $hooks ("^        private static (?:bool|void) $name\(" + '.*?^        \}')
-}
-$logic = foreach ($name in 'IsBracketKeyTrapRequest','ShouldClearReinforcementsForBracketKey') {
-    Extract $rules ("^        public static bool $name\(" + '.*?^        \}')
 }
 $code = @"
 using System;
 using System.Collections.Generic;
 using System.Reflection;
 $authority
+$rules
 namespace EtgMultiplayer {
-class MasteryHiddenFloorRules {
-    $pickup
-    $($logic -join [Environment]::NewLine)
-}
 public partial class EtgMultiplayerPlugin {
     $action
+    $guard
     $($production -join [Environment]::NewLine)
 "@ + @'
 
@@ -244,6 +240,7 @@ public partial class EtgMultiplayerPlugin {
         cases++;
     }
     public static string Run() {
+        if (!object.Equals(MasteryHiddenFloorRules.BracketKeyPickupId,439)) throw new Exception("Bracket Key pickup ID");
         foreach(string s in new[]{"ordinary","boss","layers only","disabled","armor"}) Host(s,EnvironmentAckApplied);
         foreach(string s in new[]{"boss empty","blocked clear","no field","immune","no list","filtered",
             "no db","no prefab","wrong type","wrong id","missing room","missing area","invalid cell",

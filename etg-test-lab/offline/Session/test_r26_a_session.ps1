@@ -13,9 +13,6 @@ function Plain($p) {
 Plain $PSCommandPath
 . (Join-Path $PSScriptRoot '../../support/t3/Session/HighLockSources.ps1') (Join-Path $repo 'src')
 . (Join-Path $PSScriptRoot '../../support/t3/Session/R26A.ps1') -VerifyWalletCut
-if ((Source Identity) -notmatch 'if \(port\.sessionStarted && isGenuinelyNewSeat\)\s*\{\s*port\.NoteMidRunJoinAdmitted\(assignedSlot\);') {
-    throw 'A rebind must not rebase the seat'
-}
 if ((Source Reconnect) -notmatch 'if \(applyingRecovery \|\| activeEffectsState\.applyingDamageCredit') { throw 'Reentrant save gate' }
 $code = @(
 @'
@@ -489,6 +486,7 @@ namespace EtgMultiplayer {
         static void Admission(){
             var h=Host();Time.unscaledTime=1;h.RecordDamageCredit(300,false);
             h.NoteMidRunJoinAdmitted(2);
+            Check(h.activeItemAnswerSlotRebinds==1,"new seat preparation retires its previous answers once");
             h.RecordDamageCredit(5,false);h.TickDamageCreditLedger();
             Check(BitConverter.ToSingle(h.outbox[1],12)==305&&BitConverter.ToSingle(h.outbox[2],12)==5,
                 "first damage is relative to admission, not the first received packet");

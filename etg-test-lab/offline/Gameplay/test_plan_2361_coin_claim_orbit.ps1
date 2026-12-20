@@ -51,6 +51,7 @@ using System;
 using System.Collections.Generic;
 using Dungeonator;
 using WorldCoin = EtgMultiplayer.EtgMultiplayerPlugin.WorldCoin;
+using PendingPersonalCoinCredit = EtgMultiplayer.EtgMultiplayerPlugin.PendingPersonalCoinCredit;
 using CoinWords = EtgMultiplayer.EtgMultiplayerPlugin.CoinNativeWords;
 using Port = EtgMultiplayer.EtgMultiplayerPlugin.WorldCoinViewPort;
 namespace Dungeonator { class RoomHandler {} }
@@ -83,6 +84,7 @@ class DebrisObject { public bool Static=true; }
 class Body { public Vector2 Velocity; public void Reinitialize() {} }
 class PickupMover { public bool enabled=true; public Body specRigidbody=new Body(); }
 class CurrencyPickup {
+    public int PickupObjectId;
     public int GetInstanceID() { return GetHashCode(); }
     public Vector3 position; public bool PreventPickup;
     public CurrencyPickup transform { get { return this; } }
@@ -90,14 +92,18 @@ class CurrencyPickup {
     public Body specRigidbody=new Body();
     public T GetComponent<T>() where T:class { return null; }
 }
-class PlayerController { public Vector2 CenterPosition; }
+class GameObject {}
+class Consumables { public int Currency; }
+class PlayerController { public Vector2 CenterPosition; public GameObject gameObject; public Consumables carriedConsumables=new Consumables(); }
 class GameManager {
+    public static bool HasInstance { get { return Instance!=null; } }
     public static GameManager Instance=new GameManager();
     public PlayerController PrimaryPlayer=new PlayerController();
 }
 static class Time { public static float unscaledTime; public static int frameCount; }
 struct PeerHandle { public bool IsValid; }
 class Peer {
+    public Guid participantId = Guid.NewGuid();
     public int assignedSlot, floor=8, originBinding; public Guid incarnationId=Guid.NewGuid();
     public PeerHandle handle=new PeerHandle { IsValid=true };
     public bool hasPos=true; public float poseUpdatedAt;
@@ -130,9 +136,13 @@ public partial class EtgMultiplayerPlugin {
     void LogBoth(string message) {}
     void RecordCoinClaimAccepted(uint a,uint b,Vector2 c,Vector2 d,float e,int f) {}
     void HostAnnounceCoinRemoval(uint id) {}
-    void GrantPersonalCoinReturn(WorldCoin c,byte s,uint id,PeerHandle p) { throw new Exception("personal"); }
+    Peer FindPeerBySlot(int slot) { Peer peer; remotePlayers.TryGetValue(slot,out peer); return peer; }
+    static string CoinPickupEventName(int id) { return "coin"; }
+    void TryPlayCoinAudio(string name,GameObject target) {}
+    void SendRunPacket(byte[] packet,PeerHandle target) { sent.Add(packet); }
     void TryRolloverHostCoins() {}
-    void StartCoinFlight(uint c,byte s) {}
+    bool failFlight;
+    void StartCoinFlight(uint c,byte s) { if(failFlight) throw new InvalidOperationException("flight"); }
     void RegisterPendingIncomeCommit(IncomeCommit c,byte[] b) {}
     Guid IncomeBranch() { return currencyState.incomeLedger.BranchId; }
     bool AcceptCoinPacket(ref byte[] p, Peer c=null, bool acknowledgement=false) { return true; }
@@ -140,7 +150,8 @@ public partial class EtgMultiplayerPlugin {
     List<byte[]> sent=new List<byte[]>();
     void SendWorldPacket(byte[] p, PeerHandle target) { sent.Add(p); }
     void BroadcastWorldPacket(byte[] p) { sent.Add(p); }
-    void BroadcastRunPacket(byte[] p) { sent.Add(p); }
+    bool failBroadcast;
+    void BroadcastRunPacket(byte[] p) { if(failBroadcast) throw new InvalidOperationException("broadcast"); sent.Add(p); }
     int applied;
     void ApplyIncomeCommit(IncomeCommit c,bool host) { applied++; }
     void DestroyCoinReplica(uint id) { currencyState.worldCoins.Remove(id); }
@@ -163,7 +174,7 @@ $viewPortMembers = 'owner','WorldCoinViewPort','State','IsClient','Hosting','Hos
     'CoinSpawnPacketSize','CoinPhaseGrounded','CoinWirePoseDeadZoneSq','CoinSpawnResendSeconds',
     'CoinSpawnResendWindowSeconds','CoinSpawnResendBudget','MoveRestingReplica'
 $claimNames = @('BeginLocalCoinClaim','HandleCoinClaim','HandleCoinResult','ReleaseRejectedCoinClaim',
-    'RecordAndSendClaimAnswer','GrantTeamIncome','FinishCoin','BuildCoinResult','BuildClaimAnswer')
+    'RecordAndSendClaimAnswer','GrantTeamIncome','GrantPersonalCoinReturn','SweepFloorCoins','FinishCoin','BuildCoinResult','BuildClaimAnswer')
 $claimBody = Project-Type $claims $claimNames
 $claimPortMembers = @(
     'owner','CurrencyClaimPort'
@@ -180,7 +191,6 @@ $claimPort = Project-Type (OwnedMember $attract CurrencyClaimPort -Node) $claimP
 $claimPort = $claimPort.Insert($claimPort.LastIndexOf('}'), @'
     internal bool ShouldLogForFixture() { return owner.ShouldLogCoinClaim(); }
     internal void LogAcceptedForFixture(uint a,uint b,Vector2 c,Vector2 d,float e,int f) { owner.RecordCoinClaimAccepted(a,b,c,d,e,f); }
-    internal void PersonalForFixture(WorldCoin c,byte s,uint id,PeerHandle h) { owner.GrantPersonalCoinReturn(c,s,id,h); }
     internal void ApplyForFixture(IncomeCommit c,bool h) { owner.ApplyIncomeCommit(c,h); }
     internal void RegisterForFixture(IncomeCommit c,byte[] b) { owner.RegisterPendingIncomeCommit(c,b); }
 '@)
@@ -188,13 +198,12 @@ $claimBody = ($claimBody -creplace '\bPort\b','EtgMultiplayerPlugin.CurrencyClai
 $claimBody = $claimBody.Insert($claimBody.LastIndexOf('}'), @'
     bool ShouldLogCoinClaim(EtgMultiplayerPlugin.CurrencyClaimPort p) { return p.ShouldLogForFixture(); }
     void RecordCoinClaimAccepted(EtgMultiplayerPlugin.CurrencyClaimPort p, uint a,uint b,Vector2 c,Vector2 d,float e,int f) { p.LogAcceptedForFixture(a,b,c,d,e,f); }
-    void GrantPersonalCoinReturn(EtgMultiplayerPlugin.CurrencyClaimPort p, WorldCoin c,byte s,uint id,PeerHandle h) { p.PersonalForFixture(c,s,id,h); }
     void ApplyIncomeCommit(EtgMultiplayerPlugin.CurrencyClaimPort p, IncomeCommit c,bool h) { p.ApplyForFixture(c,h); }
     void RegisterPendingIncomeCommit(EtgMultiplayerPlugin.CurrencyClaimPort p, IncomeCommit c,byte[] b) { p.RegisterForFixture(c,b); }
 '@)
 $parts = @(
     $source
-    foreach ($name in 'currencyState','WorldCoin','CoinFlight','CoinNativeWords','NextCoinClaimId','OnNativeMetaPickup',
+    foreach ($name in 'currencyState','WorldCoin','CoinFlight','CoinNativeWords','PendingPersonalCoinCredit','NextCoinClaimId','OnNativeMetaPickup',
             'CoinWirePose','BuildCoinClaim','BuildCoinSpawn','BuildCoinGrant') { OwnedMember $currency $name }
     foreach ($name in 'CurrencyClaims','BeginLocalCoinClaim','HandleCoinClaim','HandleCoinResult','GrantTeamIncome') {
         OwnedMember $attract $name
@@ -468,8 +477,78 @@ $fixture = @'
         client.HandleCoinSpawn(host.sent[4]);
         Check(client.currencyState.worldCoins.Count==0 && client.applied==0,"late pose revived or credited coin");
     }
+    void CheckSweep(int expected, int expectedSkips) {
+        int skipped=0;
+        int actual=CurrencyClaims.SweepFloorCoins(new CurrencyClaimPort(this),8,new List<WorldCoin>(),ref skipped);
+        Check(actual==expected && skipped==expectedSkips,"sweep expected "+expected+"/"+expectedSkips+" got "+actual+"/"+skipped);
+    }
+    static void SweepCredits() {
+        var team=new EtgMultiplayerPlugin { hosting=true };
+        team.AddCoin(entry);
+        team.CheckSweep(5,0);
+        var duplicate=new WorldCoin { coinId=2067,sourceEventId=2066,amount=5,phase=CoinPhaseGrounded,floor=8 };
+        team.currencyState.worldCoins.Add(2067,duplicate);
+        team.CheckSweep(0,0);
+        Check(team.currencyState.coinTerminals.IsTerminal(2067) && team.currencyState.incomeLedger.TotalCommitted==5 && team.applied==1,"paid origin retired without new grant");
+        team.failFlight=true;
+        team.currencyState.worldCoins.Add(2068,new WorldCoin { coinId=2068,sourceEventId=2066,amount=5,phase=CoinPhaseGrounded,floor=8 });
+        team.CheckSweep(0,1);
+        Check(team.currencyState.worldCoins.ContainsKey(2068) && team.applied==1,"interrupted duplicate removal not reported as finished");
+        var fault=new EtgMultiplayerPlugin { hosting=true, failBroadcast=true };
+        fault.AddCoin(entry);
+        fault.CheckSweep(5,0);
+        fault.CheckSweep(0,0);
+        Check(fault.currencyState.incomeLedger.TotalCommitted==5 && fault.applied==1 && fault.sent.Count==0,"post-commit broadcast failure");
+        var history=new EtgMultiplayerPlugin { hosting=true };
+        for(uint id=1;id<=IncomeLedger.SourceHistoryCapacity;id++) {
+            IncomeCommit prior;
+            Check(history.currencyState.incomeLedger.TryCommit(1,id,0,new CoinOrigin(id+10000,0),1,out prior),"seed income history");
+        }
+        history.AddCoin(entry);
+        history.CheckSweep(0,1);
+        Check(history.currencyState.incomeLedger.HistoryHolds==1 && history.applied==0 && history.currencyState.worldCoins.Count==1,"unpaid history hold");
+        var full=new EtgMultiplayerPlugin { hosting=true };
+        for (uint id=1;id<=CoinTerminalLedger.Capacity;id++)
+            Check(full.currencyState.coinTerminals.MarkGrounded(id,0),"fill terminal ledger");
+        var held=new WorldCoin { coinId=9000,sourceEventId=9000,amount=5,phase=CoinPhaseGrounded,floor=8 };
+        full.currencyState.worldCoins.Add(held.coinId,held);
+        full.CheckSweep(0,1);
+        held.personalOwnerSlot=0;
+        full.CheckSweep(0,1);
+        Check(full.currencyState.coinIncomeProgress.CoinTerminalCapacityHolds==2 && full.currencyState.worldCoins.Count==1 && full.applied==0,"held coins not recovered");
+        var local=new EtgMultiplayerPlugin { hosting=true };
+        var coin=local.AddCoin(entry); coin.personalOwnerSlot=0; coin.amount=10001;
+        var player=GameManager.Instance.PrimaryPlayer;
+        int before=player.carriedConsumables.Currency;
+        local.CheckSweep(10000,0);
+        Check(player.carriedConsumables.Currency==before+10000,"report clamped wallet credit");
+        var deferred=new EtgMultiplayerPlugin { hosting=true };
+        deferred.AddCoin(entry).personalOwnerSlot=0;
+        GameManager.Instance.PrimaryPlayer=null;
+        deferred.CheckSweep(5,0);
+        GameManager.Instance.PrimaryPlayer=player;
+        Check(deferred.currencyState.coinIncomeProgress.HostDeferredPersonalCurrency==5,"deferred local credit");
+        var missing=new EtgMultiplayerPlugin { hosting=true };
+        missing.AddCoin(entry).personalOwnerSlot=2;
+        missing.CheckSweep(0,1);
+        Check(missing.currencyState.pendingPersonalCoinCredits.Count==0 && missing.currencyState.personalCoinsReturned==0,"unknown recipient not credited");
+        var remote=new EtgMultiplayerPlugin { hosting=true };
+        var returned=remote.AddCoin(entry); returned.personalOwnerSlot=2; returned.announcedBy=Guid.NewGuid();
+        remote.CheckSweep(5,0);
+        remote.CheckSweep(0,0);
+        Check(remote.currencyState.pendingPersonalCoinCredits[2066].amount==5 && remote.sent.Count==0 && remote.currencyState.personalCoinsReturned==1,"known absent recipient registered once, not delivered");
+        var online=new EtgMultiplayerPlugin { hosting=true };
+        online.remotePlayers[2]=new Peer { assignedSlot=2 };
+        online.AddCoin(entry).personalOwnerSlot=2;
+        online.CheckSweep(5,0);
+        var pending=online.currencyState.pendingPersonalCoinCredits[2066];
+        Check(online.sent.Count==1 && pending.packet==online.sent[0] && pending.attempts==1 && pending.amount==5
+            && pending.ownerParticipantId==online.remotePlayers[2].participantId,"online credit sent and pending acknowledgement");
+    }
     public static int Main() {
         try {
+            SweepCredits();
+            Console.WriteLine("PASS sweep credits: team, duplicate, capacity, personal clamp, deferral and pending recipient");
             Sample(1,3,129.4f,134.3f,59.2f,58.7f,.02f);
             Sample(6,3,129.4f,134.3f,81.8f,80.9f,.02f);
             Sample(11,3,129.4f,134.3f,83.2f,82.3f,0);
@@ -497,8 +576,6 @@ $fixture = @'
     }
 } }
 '@
-# Behavior stays on its namespace owner. The two throwing Unity-only branches remain
-# negative controls: none of these cases may fabricate a personal coin or a new replica.
 $standalone = @(
     $claimBody
     Project-Type $durability @('CommitContentHash')
@@ -514,10 +591,10 @@ $standalone = @(
         'coinIdByObject','metaCoinsCollectedNative','coinSpawnResendIds','worldCoins','clientClaims','coinTerminals',
         'coinClaims','incomeLedger','coinFlights','coinClaimDuplicatesAnswered','coinClaimsReceived','coinClaimStalePoseAccepts',
         'coinCollectRejects','coinClaimLateAccepts','metaCoinClaimsServed','coinClaimRejects','coinClaimTerminalRejects',
-        'coinClaimGoneRejects','coinTerminalStaleRejects','coinSpawnResends','coinClaimMismatched')
+        'coinClaimGoneRejects','coinTerminalStaleRejects','coinSpawnResends','coinClaimMismatched','pendingPersonalCoinCredits','personalCoinsReturned')
     (Owner IncomeBaselineGateCore EtgMultiplayerCurrencyState).ToString()
     foreach ($name in 'CoinRegistrationCore','CoinIncomeProgressCore','CoinAnnounceRingRules') { (Owner $name $name).ToString() }
-    Project-Type (Owner PersonalCoinRules PersonalCoinRules) @('SequenceMask','ShouldAttractToRemote') 'public static float ResolveLifespanSeconds(float cached) { throw new Exception("personal spawn"); }'
+    Project-Type (Owner PersonalCoinRules PersonalCoinRules) @('SequenceMask','ShouldAttractToRemote','BuildPacket','WriteUInt16','WriteUInt32','PacketSize','SubTypeCredit','MsgCoinPersonalCredit') 'public static float ResolveLifespanSeconds(float cached) { throw new Exception("personal spawn"); }'
     Project-Type (Owner MetaCoinRules MetaCoinRules) @('ShouldAllowHostSpawnResend','ShouldSuppressClientMetaReplica')
 )
 $fixture += "`nnamespace EtgMultiplayer {`n" + ($standalone -join "`n") + "`n}`n"

@@ -538,7 +538,8 @@ namespace EtgMultiplayer
             // During an active run:
             // 1) Refuse new seats if host disabled mid-run join.
             // 2) Hold new seats until the initial load gate finishes (lobbyGameplayBegun).
-            if (port.sessionStarted && isGenuinelyNewSeat)
+            bool newMidRunSeat = port.sessionStarted && isGenuinelyNewSeat;
+            if (newMidRunSeat)
             {
                 if (!port.MidRunJoinAllowedInCurrentScene() || (port.lobbyLoadMembers != 0 && !port.lobbyGameplayBegun))
                 {
@@ -589,7 +590,7 @@ namespace EtgMultiplayer
             {
                 port.ReleaseSteamParticipant(identity);
             }
-            if (port.sessionStarted && isGenuinelyNewSeat)
+            if (newMidRunSeat)
             {
                 port.NoteMidRunJoinAdmitted(assignedSlot);
             }
@@ -623,7 +624,7 @@ namespace EtgMultiplayer
                 if (assignedSlot > 0)
                 {
                     port.MarkHostChestCarriesAwaitingRebind(assignedSlot);
-                    port.RetireActiveItemAnswersForRebind(assignedSlot, Guid.Empty);
+                    if (!newMidRunSeat) port.RetireActiveItemAnswersForRebind(assignedSlot, Guid.Empty);
                     port.ForceRetirePlayerShotSlot(assignedSlot);
                 }
             }

@@ -356,12 +356,7 @@ namespace EtgMultiplayer
         private static bool ApplyFireplaceExtinguishTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
             uint txn, PeerHandle source, Vector2 position, byte direction)
         {
-            if (__instance == null || !MasteryHiddenFloorRules.IsFireplaceExtinguishTrapRequest(
-                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
-                direction, FireplaceExtinguishTrapAction))
-            {
-                return true;
-            }
+            if (!MatchesHostTrapAction(__instance, direction, FireplaceExtinguishTrapAction)) return true;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
             {
@@ -462,12 +457,7 @@ namespace EtgMultiplayer
         private static bool ApplyChestFuseExtinguishTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
             uint txn, PeerHandle source, Vector2 position, byte direction)
         {
-            if (__instance == null || !MasteryHiddenFloorRules.IsChestFuseExtinguishTrapRequest(
-                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
-                direction, ChestFuseExtinguishTrapAction))
-            {
-                return true;
-            }
+            if (!MatchesHostTrapAction(__instance, direction, ChestFuseExtinguishTrapAction)) return true;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
             {
@@ -791,12 +781,7 @@ namespace EtgMultiplayer
         private static bool ApplyTableTechStunTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
             uint txn, PeerHandle source, Vector2 position, byte direction)
         {
-            if (__instance == null || !MasteryHiddenFloorRules.IsTableTechStunTrapRequest(
-                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
-                direction, TableTechStunTrapAction))
-            {
-                return true;
-            }
+            if (!MatchesHostTrapAction(__instance, direction, TableTechStunTrapAction)) return true;
             Peer remote;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null

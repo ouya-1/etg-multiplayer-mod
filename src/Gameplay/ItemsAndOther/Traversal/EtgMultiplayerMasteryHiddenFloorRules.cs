@@ -320,13 +320,18 @@ namespace EtgMultiplayer
             return isClient && sessionActive && !replayingFireplace && fireStillLit;
         }
 
+        internal static bool MatchesHostTrapAction(bool isHost, bool sessionActive, byte action, byte expectedAction)
+        {
+            return isHost && sessionActive && action == expectedAction;
+        }
+
         public static bool IsFireplaceExtinguishTrapRequest(
             bool isHost,
             bool sessionActive,
             byte direction,
             byte expectedDirection)
         {
-            return isHost && sessionActive && direction == expectedDirection;
+            return MatchesHostTrapAction(isHost, sessionActive, direction, expectedDirection);
         }
 
         public static bool ShouldWakeBelloForRemoteFiring(
@@ -363,7 +368,7 @@ namespace EtgMultiplayer
             byte direction,
             byte expectedDirection)
         {
-            return isHost && sessionActive && direction == expectedDirection;
+            return MatchesHostTrapAction(isHost, sessionActive, direction, expectedDirection);
         }
 
         public static bool ShouldCreditClientMineCartKill(
@@ -879,7 +884,7 @@ namespace EtgMultiplayer
             byte direction,
             byte expectedAction)
         {
-            return activeRole && sessionActive && direction == expectedAction;
+            return MatchesHostTrapAction(activeRole, sessionActive, direction, expectedAction);
         }
 
         public static bool ShouldReplayMagazineRackTrap(
@@ -911,7 +916,7 @@ namespace EtgMultiplayer
             byte direction,
             byte expectedAction)
         {
-            return isHost && sessionActive && direction == expectedAction;
+            return MatchesHostTrapAction(isHost, sessionActive, direction, expectedAction);
         }
 
         public static bool ShouldSendClientIronCoinRequest(
@@ -928,7 +933,7 @@ namespace EtgMultiplayer
             byte direction,
             byte expectedAction)
         {
-            return isHost && sessionActive && direction == expectedAction;
+            return MatchesHostTrapAction(isHost, sessionActive, direction, expectedAction);
         }
 
         public static bool ShouldSendClientYellowChamberRequest(
@@ -947,7 +952,7 @@ namespace EtgMultiplayer
             byte action,
             byte expectedAction)
         {
-            return isAuthoritativeHost && sessionActive && action == expectedAction;
+            return MatchesHostTrapAction(isAuthoritativeHost, sessionActive, action, expectedAction);
         }
 
         public static bool ShouldEatRemoteYellowChamberEnemy(
@@ -1037,7 +1042,7 @@ namespace EtgMultiplayer
             byte action,
             byte expectedAction)
         {
-            return isAuthoritativeHost && sessionActive && action == expectedAction;
+            return MatchesHostTrapAction(isAuthoritativeHost, sessionActive, action, expectedAction);
         }
 
         public static bool ShouldSendClientTableTechHeatRequest(
@@ -1078,7 +1083,7 @@ namespace EtgMultiplayer
             byte action,
             byte expectedAction)
         {
-            return isAuthoritativeHost && sessionActive && action == expectedAction;
+            return MatchesHostTrapAction(isAuthoritativeHost, sessionActive, action, expectedAction);
         }
 
         public static bool ShouldAllowClientEmptyBottleSoulUse(
@@ -1118,7 +1123,7 @@ namespace EtgMultiplayer
             byte action,
             byte expectedAction)
         {
-            return isAuthoritativeHost && sessionActive && action == expectedAction;
+            return MatchesHostTrapAction(isAuthoritativeHost, sessionActive, action, expectedAction);
         }
 
         public static bool ShouldClearReinforcementsForBracketKey(
@@ -1143,7 +1148,7 @@ namespace EtgMultiplayer
             byte action,
             byte expectedAction)
         {
-            return isAuthoritativeHost && sessionActive && action == expectedAction;
+            return MatchesHostTrapAction(isAuthoritativeHost, sessionActive, action, expectedAction);
         }
 
         public static bool ShouldSendClientShrinkEnemiesRequest(
@@ -1160,7 +1165,7 @@ namespace EtgMultiplayer
             byte action,
             byte expectedAction)
         {
-            return isAuthoritativeHost && sessionActive && action == expectedAction;
+            return MatchesHostTrapAction(isAuthoritativeHost, sessionActive, action, expectedAction);
         }
 
         public static bool ShouldAllowClientSpawnObjectWithEnemiesUse(
@@ -1262,7 +1267,7 @@ namespace EtgMultiplayer
             byte action,
             byte expectedAction)
         {
-            return isAuthoritativeHost && sessionActive && action == expectedAction;
+            return MatchesHostTrapAction(isAuthoritativeHost, sessionActive, action, expectedAction);
         }
 
         public static bool ShouldSendClientAuraSynergyRequest(
@@ -1344,7 +1349,7 @@ namespace EtgMultiplayer
             byte action,
             byte expectedAction)
         {
-            return isAuthoritativeHost && sessionActive && action == expectedAction;
+            return MatchesHostTrapAction(isAuthoritativeHost, sessionActive, action, expectedAction);
         }
 
         public static bool ShouldSendClientSingleEnemyStatusRequest(

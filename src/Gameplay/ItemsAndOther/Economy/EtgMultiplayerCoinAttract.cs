@@ -400,8 +400,16 @@ namespace EtgMultiplayer
         private void BeginLocalCoinClaim(WorldCoin coin, PlayerController player) { CurrencyClaims.BeginLocalCoinClaim(new CurrencyClaimPort(this), coin, player); }
         private void HandleCoinClaim(byte[] packet, Peer connection) { CurrencyClaims.HandleCoinClaim(new CurrencyClaimPort(this), packet, connection); }
         private void HandleCoinResult(byte[] packet) { CurrencyClaims.HandleCoinResult(new CurrencyClaimPort(this), packet); }
-        private void GrantTeamIncome(WorldCoin coin, byte collectorSlot, uint claimId, PeerHandle claimant) { CurrencyClaims.GrantTeamIncome(new CurrencyClaimPort(this), coin, collectorSlot, claimId, claimant); }
-        private void GrantPersonalCoinReturn(WorldCoin coin, byte collectorSlot, uint claimId, PeerHandle claimant) { CurrencyClaims.GrantPersonalCoinReturn(new CurrencyClaimPort(this), coin, collectorSlot, claimId, claimant); }
+        private void GrantTeamIncome(WorldCoin coin, byte collectorSlot, uint claimId, PeerHandle claimant)
+        {
+            int? credited;
+            CurrencyClaims.GrantTeamIncome(new CurrencyClaimPort(this), coin, collectorSlot, claimId, claimant, out credited);
+        }
+        private void GrantPersonalCoinReturn(WorldCoin coin, byte collectorSlot, uint claimId, PeerHandle claimant)
+        {
+            int? credited;
+            CurrencyClaims.GrantPersonalCoinReturn(new CurrencyClaimPort(this), coin, collectorSlot, claimId, claimant, out credited);
+        }
         private void HandleCoinPersonalCredit(byte[] packet, Peer connection) { CurrencyClaims.HandleCoinPersonalCredit(new CurrencyClaimPort(this), packet, connection); }
         private void ApplyIncomeCommit(IncomeCommit commit, bool hostSide) { CurrencyClaims.ApplyIncomeCommit(new CurrencyClaimPort(this), commit, hostSide); }
         private void HoldCoinGrant() { CurrencyClaims.HoldCoinGrant(new CurrencyClaimPort(this)); }

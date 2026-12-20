@@ -291,15 +291,19 @@ $cs += @'
         internal class Hybrid { public void ForgetPeer(PeerHandle h){} }
         Hybrid hybridHostTransport,activeTransport;
         uint LocalContentFingerprint(){return 35u;} void NoteContentDeferral(string s){}
-        bool IsSteamPeerHandle(PeerHandle h){return false;} string SteamIdOfPeer(PeerHandle h){return "";}
+        bool steamPeer;
+        byte rejectReason;
+        bool IsSteamPeerHandle(PeerHandle h){return steamPeer;} string SteamIdOfPeer(PeerHandle h){return "";}
         void QueueLobbyRemoval(Guid g,Guid a,PeerHandle h,int s,bool b){}
         bool MidRunJoinAllowedInCurrentScene(){return true;} int NextFreeSlot(){return 1;}
-        bool BindSteamParticipant(PeerHandle h,Guid g,int s){return true;}
-        void ReleaseSteamParticipant(Guid g){} void NoteMidRunJoinAdmitted(int s){}
+        bool BindSteamParticipant(PeerHandle h,Guid g,int s){return false;}
+        int newSeats, rebinds, chestRebinds, shotRetirements, refused;
+        void ReleaseSteamParticipant(Guid g){} void NoteMidRunJoinAdmitted(int s){Check(s==1,"new seat"); newSeats++;}
         void CloseHostPeer(PeerHandle h,string reason){} void RemovePeerAndRetire(PeerHandle h){peers.Remove(h);}
         void DiscardConnectionWork(Peer p){ReleasePeerOrigin(p);}
-        void CaptureDrillParticipantPosition(Peer p){} void MarkHostChestCarriesAwaitingRebind(int s){}
-        void RetireActiveItemAnswersForRebind(int s,Guid id){} void ForceRetirePlayerShotSlot(int s){}
+        void CaptureDrillParticipantPosition(Peer p){} void MarkHostChestCarriesAwaitingRebind(int s){chestRebinds++;}
+        void RetireActiveItemAnswersForRebind(int s,Guid id){Check(s==1 && id==Guid.Empty,"rebind target"); rebinds++;}
+        void ForceRetirePlayerShotSlot(int s){shotRetirements++;}
         bool HostAllowsNoJournalFallback(Guid g){return false;} void RemoveRemotePlayer(int s){}
         void ClearLobbyHoldAndResend(int s){} void BroadcastRoster(){} void EnsureWireSession(){}
         uint LocalOriginBinding(){return localOriginBinding;}
@@ -323,6 +327,7 @@ $cs += @'
         void BroadcastPacket(byte[] packet){Capture(packet,ref statePacket);}
         SendResult SendTo(byte[] packet, PeerHandle target) {
             if(packet[4]==MsgSlotAssign){assignment=packet;return SendResult.Sent;}
+            if(packet[4]==MsgReject){refused++;rejectReason=packet[6];return SendResult.Sent;}
             sendBinding=Capture(packet,ref sent); sends++;
             if(onSend!=null) onSend();
             return SendResult.Sent;
@@ -345,7 +350,7 @@ $cs += @'
             c.ResetHeartStorageSession();
             return c;
         }
-        static Peer Attach(EtgMultiplayerPlugin h,EtgMultiplayerPlugin c,Guid process) {
+        static byte[] Hello(EtgMultiplayerPlugin c,Guid process) {
             byte[] hello=new byte[ContentManifest.HelloSize+CompatCatalogHello.TrailerBytes];
             hello[4]=ParticipantIdentityFlow.MsgHello; hello[6]=ProtocolRevision; hello[7]=15;
             c.participantId.ToByteArray().CopyTo(hello,8);
@@ -354,6 +359,10 @@ $cs += @'
             IdentityWireBits.Write(hello,ContentManifest.HelloFingerprintOffset,c.LocalContentFingerprint());
             IdentityWireBits.Write(hello,ContentManifest.HelloCompatibilityOffset,WireProtocol.CompatibilityRevision);
             CompatCatalogHello.Write(hello,ContentManifest.HelloSize,c.pickupWireMap.CatalogStamp,c.pickupWireMap.LayoutStamp);
+            return hello;
+        }
+        static Peer Attach(EtgMultiplayerPlugin h,EtgMultiplayerPlugin c,Guid process) {
+            byte[] hello=Hello(c,process);
             Peer old;
             if(h.peers.TryGetValue(c.manualPeer,out old)) old.lastRx=PeerTimeout;
             h.assignment=null;
@@ -393,6 +402,29 @@ $cs += @'
         }
         static void Drop(EtgMultiplayerPlugin h,EtgMultiplayerPlugin c) {
             Instance=h; h.currentEnvelopeBinding=c.sendBinding; h.HandlePickupDrop(c.sent,c.manualPeer);
+        }
+        static void AdmissionOwnership() {
+            var host=Host(); var client=Client(host,Guid.NewGuid()); var process=Guid.NewGuid();
+            byte[] hello=Hello(client,process);
+            var unbound=Host(); unbound.steamPeer=true;
+            unbound.HandleParticipantHello(hello,client.manualPeer);
+            Check(unbound.steamUnexpectedPeers==1 && unbound.refused==1 && unbound.rejectReason==RejectReasonContentManifest
+                && unbound.newSeats==0 && unbound.rebinds==0 && unbound.peers.Count==0,"unbound Steam peer rejected once before admission");
+            host.lobbyLoadMembers=1;
+            host.HandleParticipantHello(hello,client.manualPeer);
+            Check(host.refused==1 && host.steamUnexpectedPeers==0 && host.newSeats==0 && host.rebinds==0 && host.peers.Count==0,"refused hello untouched");
+            host.lobbyGameplayBegun=true;
+            host.HandleParticipantHello(hello,client.manualPeer);
+            Check(host.newSeats==1 && host.rebinds==0 && host.chestRebinds==1 && host.shotRetirements==1,"new seat owns answer retirement");
+            host.HandleParticipantHello(hello,client.manualPeer);
+            Check(host.newSeats==1 && host.rebinds==0 && host.chestRebinds==1 && host.shotRetirements==1,"duplicate hello");
+            host.HandleParticipantHello(Hello(client,process),client.manualPeer);
+            Check(host.newSeats==1 && host.rebinds==1 && host.chestRebinds==2 && host.shotRetirements==2,"new attempt keeps seat cut");
+            Attach(host,client,Guid.NewGuid());
+            Check(host.newSeats==1 && host.rebinds==2,"retained seat reconnect");
+            var lobby=Host(); lobby.sessionStarted=false;
+            lobby.HandleParticipantHello(hello,client.manualPeer);
+            Check(lobby.newSeats==0 && lobby.rebinds==1,"lobby admission has no mid-run preparation");
         }
         static void Restart() {
             Guid who=Guid.NewGuid(),a=Guid.NewGuid(),b=Guid.NewGuid();
@@ -610,7 +642,7 @@ $cs += @'
         }
         public static string Run() {
             Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"protocol");
-            Restart(); SharedReceiptChannel(); long bytes=Loss(); Bounds();
+            AdmissionOwnership(); Restart(); SharedReceiptChannel(); long bytes=Loss(); Bounds();
             return "R22A PASS checks="+checks+" failures=0 warmIterations=8192 allocatedBytes="+bytes+
                 " wire=255 compat=410 coldBudget=4 debtCap=255 nativeUnityExecution=false";
         }
