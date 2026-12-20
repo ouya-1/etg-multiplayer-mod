@@ -1110,22 +1110,13 @@ namespace EtgMultiplayer
             entry.claimed = true;
             if (shared != null && slot == 0) NoteSharedKeyCollected();
             NotifyHostPickupClaimedForRatTheft(entry, slot);
-            if (participantId != Guid.Empty) outcome.beneficiaries.Add(participantId);
-            foreach (Peer participant in participants.Values)
-                if (participant.assignedSlot > 0 && participant.participantId != Guid.Empty)
-                    outcome.beneficiaries.Add(participant.participantId);
-            foreach (Peer peer in peers.Values)
-                if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout && peer.participantId != Guid.Empty)
-                    outcome.beneficiaries.Add(peer.participantId);
-            pickupOutcomes[entry.netId] = outcome;
-            pickupOutcomeCapacityGate.InvalidateFailedReclaim();
+            RecordHostPickupOutcome(entry.netId, outcome);
             if (slot == 0) pickupAcquisitions.Remove(entry.state);
             if (slot != 0 && slot <= MaxPeers && entry.state.pickupId == 600) ApplySpreadAmmoTeammateShare();
             CommitNpcRewardPickup(entry.pickup);
             UnregisterPickup(entry, slot == 0 && shared == null);
             if (slot == 0 && shared != null) PlaySharedGroundKeyPickupChime();
-            foreach (Peer peer in peers.Values)
-                if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout) SendPickupOutcomePacket(outcome.packet, peer);
+            BroadcastPickupOutcome(outcome);
             if (slot <= MaxPeers) CommitRainbowChoice(entry);
             LogBoth("Pickup committed " + entry.netId + " winner=" + slot
                 + " item=" + entry.pickupObjectId + " floor=" + hostFloorCounter);
@@ -1165,6 +1156,17 @@ namespace EtgMultiplayer
             outcome.slot = slot;
             outcome.winner = winner;
             outcome.packet = packet;
+            outcome.beneficiaries.Add(winner);
+            RecordHostPickupOutcome(netId, outcome);
+            RecordHostPickupCommittedBossRush(slot, state);
+            BroadcastPickupOutcome(outcome);
+            LogBoth("Pickup direct-granted " + netId + " winner=" + slot
+                + " item=" + state.pickupId + " floor=" + hostFloorCounter);
+            return true;
+        }
+
+        private void RecordHostPickupOutcome(int netId, PickupOutcome outcome)
+        {
             if (participantId != Guid.Empty) outcome.beneficiaries.Add(participantId);
             foreach (Peer participant in participants.Values)
                 if (participant.assignedSlot > 0 && participant.participantId != Guid.Empty)
@@ -1172,15 +1174,14 @@ namespace EtgMultiplayer
             foreach (Peer peer in peers.Values)
                 if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout && peer.participantId != Guid.Empty)
                     outcome.beneficiaries.Add(peer.participantId);
-            outcome.beneficiaries.Add(winner);
             pickupOutcomes[netId] = outcome;
             pickupOutcomeCapacityGate.InvalidateFailedReclaim();
-            RecordHostPickupCommittedBossRush(slot, state);
+        }
+
+        private void BroadcastPickupOutcome(PickupOutcome outcome)
+        {
             foreach (Peer peer in peers.Values)
                 if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout) SendPickupOutcomePacket(outcome.packet, peer);
-            LogBoth("Pickup direct-granted " + netId + " winner=" + slot
-                + " item=" + state.pickupId + " floor=" + hostFloorCounter);
-            return true;
         }
 
         private bool HasHostPickupCapacity(int needed = 1, bool replacing = false)

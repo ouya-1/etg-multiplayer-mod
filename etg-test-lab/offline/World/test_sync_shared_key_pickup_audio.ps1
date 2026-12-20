@@ -21,10 +21,12 @@ if ([regex]::Matches($pickups, '\bPlaySharedGroundKeyPickupChime\(').Count -ne 2
     throw 'Expected one chime helper and only the two ground-pickup call sites.'
 }
 $unit = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerPickupOutcomeCapacityGateCore.cs'))
+$identity = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerPickupGrantAndIdentityCore.cs'))
 $gate = [regex]::Matches($unit, '(?ms)^    internal sealed class PickupOutcomeCapacityGateCore\s*\{.*?^    \}')
 if ($gate.Count -ne 1) { throw 'Expected exactly one production capacity gate' }
 $production = @(
-    foreach ($name in 'CommitHostPickup', 'FinishClientPickupOutcome', 'HandlePickupReject', 'RememberSharedKeyChimeClaim',
+    foreach ($name in 'CommitHostPickup', 'CommitDirectHostPickup', 'FinishClientPickupOutcome', 'HandlePickupReject', 'RememberSharedKeyChimeClaim',
+        'RecordHostPickupOutcome', 'BroadcastPickupOutcome',
         'IsCurrentSharedKeyChimeClaim', 'ClearDeferredPickupOutcomes', 'AcknowledgeDurablePickupGrants') { Method $pickups $name }
     foreach ($name in 'IsOrdinarySharedKey', 'OrdinarySharedKey', 'NoteSharedKeyCollected',
         'PlaySharedGroundKeyPickupChime', 'CreditSharedKeyPickup', 'ApplySharedKeyMirror') { Method $keys $name }
@@ -34,12 +36,14 @@ using System;
 using System.Collections.Generic;
 using EtgMultiplayer;
 $unit
+$($identity.Substring($identity.IndexOf('namespace EtgMultiplayer')))
 public sealed class SharedGroundKeyChimeFixture
 {
     const byte MaxPeers = 3, MsgPickupRemove = 1;
     const int NpcJailKeyId = 392;
     const float PeerTimeout = 5;
-    struct PeerHandle {}
+    struct PeerHandle { public int id; }
+    struct Vector2 {}
     sealed class Peer { public int assignedSlot = 1; public float lastRx = 0; public Guid participantId = Guid.Empty; }
     sealed class GameObject {}
     sealed class PlayerConsumables { public int KeyBullets = 1; }
@@ -76,7 +80,10 @@ public sealed class SharedGroundKeyChimeFixture
     }
     class PickupObject { public int PickupObjectId; }
     sealed class KeyBulletPickup : PickupObject { public int numberKeyBullets = 1; public bool IsRatKey; }
-    sealed class PickupState { public int pickupId; public int kind = 4; public float[] extra = new float[1]; }
+    sealed class PickupState {
+        public int pickupId; public int kind = 4; public float[] extra = new float[1];
+        public PickupState CopyForAcquisition() { return (PickupState)MemberwiseClone(); }
+    }
     struct SharedKeyChimeClaim {
         public PlayerController collector;
         public int scene, floor;
@@ -136,6 +143,16 @@ $(Method $core 'TryCreditPickup')
     readonly Guid participantId = Guid.NewGuid(), remote = Guid.NewGuid();
     bool SharedKeysActive = true, sharedKeyMirrorApplying, ready = true;
     readonly PickupOutcomeCapacityGateCore pickupOutcomeCapacityGate = new PickupOutcomeCapacityGateCore();
+    readonly PickupGrantAndIdentityCore pickupGrantAndIdentity = new PickupGrantAndIdentityCore();
+    bool capacity = true;
+    bool HasHostPickupCapacity() { return capacity; }
+    PickupState CapturePickupState(PickupObject item) { return new PickupState { pickupId = item.PickupObjectId }; }
+    int directRecords;
+    void RecordHostPickupCommittedBossRush(byte slot, PickupState state) {
+        Check(pickupOutcomes.ContainsKey(1) && pickupOutcomes[1].state == state && pickupOutcomes[1].slot == slot && !pickupOutcomeCapacityGate.IsBlocked,
+            "direct result registered before boss accounting");
+        directRecords++;
+    }
     SharedGroundKeyChimeFixture() { pickupOutcomeCapacityGate.RememberFailedReclaim(); }
     bool localDowned = false, settlementPending = false, settlementFinalized = false;
     int sharedKeyBalance = 1, hostFloorCounter = 1, myFloor = 1, mySlot = 1, pickupOutcomeWaits, retired, native;
@@ -150,7 +167,12 @@ $(Method $core 'TryCreditPickup')
     void ApplySpreadAmmoTeammateShare() {}
     void CommitNpcRewardPickup(PickupObject pick) {}
     void UnregisterPickup(NetPickup entry, bool keep) { retired++; }
-    void SendPickupOutcomePacket(byte[] bytes, Peer peer) {}
+    readonly List<Peer> recipients = new List<Peer>();
+    void SendPickupOutcomePacket(byte[] bytes, Peer peer) {
+        Check(pickupOutcomes.ContainsKey(1) && pickupOutcomes[1].packet == bytes && !pickupOutcomeCapacityGate.IsBlocked && (directRecords == 1 || retired == 1),
+            "register, retire or account, then send");
+        recipients.Add(peer);
+    }
     void CommitRainbowChoice(NetPickup entry) {}
     bool LocalVitalsReady() { return true; }
     bool TryAcquireSharedPickup(PickupState state, PickupObject pick, PlayerController player) { native++; return true; }
@@ -198,6 +220,36 @@ $production
         Expect(0, label + " settlement/ACK");
     }
     public static void Run() {
+        foreach (bool direct in new[] { false, true }) {
+            var host = Fresh(); host.IsClient = false;
+            Guid reserved = Guid.NewGuid(), live = Guid.NewGuid();
+            host.participants[1] = new Peer { participantId = reserved, lastRx = PeerTimeout };
+            host.participants[2] = new Peer { assignedSlot = 0, participantId = Guid.NewGuid() };
+            var online = new Peer { assignedSlot = 2, participantId = live };
+            var anonymous = new Peer { assignedSlot = 3 };
+            host.peers[new PeerHandle { id = 1 }] = online;
+            host.peers[new PeerHandle { id = 2 }] = anonymous;
+            host.peers[new PeerHandle { id = 3 }] = new Peer { participantId = Guid.NewGuid(), lastRx = PeerTimeout };
+            host.peers[new PeerHandle { id = 4 }] = new Peer { participantId = Guid.NewGuid(), assignedSlot = 0 };
+            var expected = new HashSet<Guid> { host.participantId, reserved, live };
+            if (direct) {
+                host.capacity = false;
+                Check(!host.CommitDirectHostPickup(Key(67), 1, new Vector2()) && host.pickupOutcomes.Count == 0
+                    && host.pickupOutcomeCapacityGate.IsBlocked && host.recipients.Count == 0, "capacity denial leaves no outcome");
+                host.capacity = true;
+                Check(host.CommitDirectHostPickup(Key(67), 1, new Vector2()), "direct key grant");
+                expected.Add(host.remote);
+            } else host.CommitHostPickup(Entry(1, 67), 1);
+            Check(host.pickupOutcomes[1].beneficiaries.SetEquals(expected) && host.pickupOutcomes[1].winner == host.remote,
+                "reserved, live and local identities; direct winner guaranteed independently of roster");
+            Check(host.recipients.Count == 2 && host.recipients.Contains(online) && host.recipients.Contains(anonymous),
+                "active recipients differ from durable beneficiaries");
+            Check(host.sharedKeyLedger.Version == 1 && host.directRecords == (direct ? 1 : 0), "single credit and direct accounting");
+            Expect(0, direct ? "direct grant" : "ground remote claim");
+        }
+        var refused = Fresh(); refused.IsClient = false; refused.ready = false;
+        Check(!refused.CommitDirectHostPickup(Key(67), 1, new Vector2()) && refused.pickupOutcomes.Count == 0
+            && refused.pickupOutcomeCapacityGate.IsBlocked && refused.directRecords == 0, "credit denial cannot register a direct grant");
         foreach (int type in new int[] { 67, 147 }) {
             var host = Fresh();
             var entry = Entry(1, type);
