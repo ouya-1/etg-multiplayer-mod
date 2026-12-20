@@ -727,36 +727,7 @@ namespace EtgMultiplayer
             }
 
             if (hosting && currencyState.pendingPersonalCoinCredits.Count > 0)
-            {
-                Guid currentBranch = IncomeBranch();
-                List<uint> retiredCredits = null;
-                foreach (KeyValuePair<uint, PendingPersonalCoinCredit> pair in currencyState.pendingPersonalCoinCredits)
-                {
-                    PendingPersonalCoinCredit credit = pair.Value;
-                    if (!credit.branch.Equals(currentBranch))
-                    {
-                        if (retiredCredits == null) retiredCredits = new List<uint>();
-                        retiredCredits.Add(pair.Key);
-                        continue;
-                    }
-                    Peer ownerPeer = FindPeerForPersonalCredit(credit);
-                    if (ownerPeer == null) continue; // Retain across disconnect/reconnect on same branch
-                    if (ownerPeer.assignedSlot != credit.ownerSlot && ownerPeer.assignedSlot > 0)
-                    {
-                        credit.ownerSlot = ownerPeer.assignedSlot;
-                        credit.packet = PersonalCoinRules.BuildPacket(Magic, ProtocolRevision,
-                            PersonalCoinRules.SubTypeCredit, (byte)credit.ownerSlot, credit.collectorSlot,
-                            credit.branch, credit.coinId, credit.revision, credit.amount);
-                    }
-                    if (now < credit.nextRetryAt) continue;
-                    credit.attempts++;
-                    credit.nextRetryAt = now + (credit.attempts > CoinDeliveryAttemptBudget
-                        ? CoinDeliverySlowRetrySeconds : CoinClaimRetrySeconds);
-                    SendRunPacket(credit.packet, ownerPeer.handle);
-                }
-                if (retiredCredits != null)
-                    for (int i = 0; i < retiredCredits.Count; i++) currencyState.pendingPersonalCoinCredits.Remove(retiredCredits[i]);
-            }
+                CurrencyClaims.TickPersonalCoinCredits(new CurrencyClaimPort(this), now);
 
             if (currencyState.worldCoins.Count > 0)
             {

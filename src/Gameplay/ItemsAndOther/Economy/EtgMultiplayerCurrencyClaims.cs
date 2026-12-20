@@ -743,17 +743,11 @@ namespace EtgMultiplayer
                 return;
             }
             FinishCoin(port, coin, collectorSlot, 0UL);
-            if (claimId != 0u)
-                RecordAndSendClaimAnswer(port, new CoinClaimResult {
-                    ClaimId = claimId, CoinId = coin.coinId, Outcome = CoinClaimOutcome.Accepted,
-                    ResultRevision = coin.revision, Amount = coin.amount,
-                    CommitSeq = 0UL, CumulativeEarned = 0L,
-                    SourceEventId = coin.sourceEventId, Ordinal = coin.ordinal }, claimant);
-            port.HostAnnounceCoinRemoval(coin.coinId);
             int ownerSlot = coin.personalOwnerSlot;
             int amount = Mathf.Clamp(coin.amount, 0, 10000);
-            if (amount == 0) return;
-            if (ownerSlot == 0)
+            PendingPersonalCoinCredit pending = null;
+            Peer recipient = null;
+            if (amount > 0 && ownerSlot == 0)
             {
                 PlayerController hostPlayer = GameManager.HasInstance && GameManager.Instance != null
                     ? GameManager.Instance.PrimaryPlayer : null;
@@ -761,7 +755,6 @@ namespace EtgMultiplayer
                 {
                     hostPlayer.carriedConsumables.Currency += amount;
                     credited = amount;
-                    port.State.personalCoinsReturned++;
                     // The owner credit, not the flight target, owns the personal cue.
                     try
                     {
@@ -775,35 +768,37 @@ namespace EtgMultiplayer
                 {
                     port.State.coinIncomeProgress.DeferPersonalCurrency(amount);
                     credited = amount;
-                    port.State.personalCoinsReturned++;
                 }
             }
-            else if (ownerSlot > 0)
+            else if (amount > 0 && ownerSlot > 0)
             {
-                Peer ownerPeer = port.FindPeerBySlot(ownerSlot);
-                Guid ownerParticipant = ownerPeer != null ? ownerPeer.participantId : coin.announcedBy;
-                if (ownerPeer == null && ownerParticipant == Guid.Empty) return;
-                Guid branch = port.IncomeBranch();
-                byte[] pkt = PersonalCoinRules.BuildPacket(Port.Magic, Port.ProtocolRevision,
-                    PersonalCoinRules.SubTypeCredit, (byte)ownerSlot, collectorSlot,
-                    branch, coin.coinId, coin.revision, amount);
-                if (ownerPeer != null) port.SendRunPacket(pkt, ownerPeer.handle);
-                PendingPersonalCoinCredit pending = new PendingPersonalCoinCredit();
-                pending.branch = branch;
-                pending.coinId = coin.coinId;
-                pending.revision = coin.revision;
-                pending.ownerSlot = ownerSlot;
-                pending.collectorSlot = collectorSlot;
-                pending.ownerParticipantId = ownerParticipant;
-                pending.amount = amount;
-                pending.packet = pkt;
-                pending.nextRetryAt = Time.unscaledTime + Port.CoinClaimRetrySeconds;
-                pending.attempts = ownerPeer != null ? 1 : 0;
-                port.State.pendingPersonalCoinCredits[coin.coinId] = pending;
-                credited = amount;
-                port.State.personalCoinsReturned++;
+                pending = new PendingPersonalCoinCredit {
+                    branch = port.IncomeBranch(), coinId = coin.coinId, revision = coin.revision,
+                    ownerSlot = ownerSlot, ownerParticipantId = coin.announcedBy, collectorSlot = collectorSlot,
+                    amount = amount, nextRetryAt = Time.unscaledTime + Port.CoinClaimRetrySeconds
+                };
+                recipient = PreparePersonalCredit(port, pending);
+                if (pending.ownerParticipantId != Guid.Empty)
+                {
+                    port.State.pendingPersonalCoinCredits[coin.coinId] = pending;
+                    credited = amount;
+                    ownerSlot = pending.ownerSlot;
+                }
             }
-            else return;
+            if (credited.HasValue) port.State.personalCoinsReturned++;
+            if (claimId != 0u)
+                RecordAndSendClaimAnswer(port, new CoinClaimResult {
+                    ClaimId = claimId, CoinId = coin.coinId, Outcome = CoinClaimOutcome.Accepted,
+                    ResultRevision = coin.revision, Amount = coin.amount,
+                    CommitSeq = 0UL, CumulativeEarned = 0L,
+                    SourceEventId = coin.sourceEventId, Ordinal = coin.ordinal }, claimant);
+            port.HostAnnounceCoinRemoval(coin.coinId);
+            if (!credited.HasValue) return;
+            if (recipient != null)
+            {
+                pending.attempts++;
+                port.SendRunPacket(pending.packet, recipient.handle);
+            }
             port.LogBoth("Personal coin " + coin.coinId + " returned: +" + amount
                 + " to slot" + ownerSlot + " (collected by slot" + collectorSlot + ")");
         }
@@ -847,8 +842,7 @@ namespace EtgMultiplayer
                 if (port.State.pendingPersonalCoinCredits.TryGetValue(coinId, out pending)
                     && pending.revision == revision
                     && pending.branch.Equals(branch)
-                    && (pending.ownerParticipantId == Guid.Empty
-                        || pending.ownerParticipantId.Equals(connection.participantId)))
+                    && pending.ownerParticipantId == connection.participantId)
                 {
                     port.State.pendingPersonalCoinCredits.Remove(coinId);
                 }
@@ -1140,18 +1134,50 @@ namespace EtgMultiplayer
             port.SendRunPacket(port.StampCoinPacket(packet), port.ManualPeer);
         }
 
-        internal Peer FindPeerForPersonalCredit(Port port, PendingPersonalCoinCredit credit)
+        private Peer PreparePersonalCredit(Port port, PendingPersonalCoinCredit credit)
         {
-            if (credit.ownerParticipantId != Guid.Empty)
+            foreach (Peer peer in port.Peers.Values)
             {
-                foreach (Peer peer in port.Peers.Values)
+                if (peer == null || peer.assignedSlot <= 0 || peer.lastRx >= Port.PeerTimeout
+                    || peer.participantId == Guid.Empty) continue;
+                if (credit.ownerParticipantId == Guid.Empty ? peer.assignedSlot != credit.ownerSlot
+                    : peer.participantId != credit.ownerParticipantId) continue;
+                if (credit.packet == null || peer.assignedSlot != credit.ownerSlot)
                 {
-                    if (peer != null && peer.assignedSlot > 0 && peer.lastRx < Port.PeerTimeout
-                        && peer.participantId.Equals(credit.ownerParticipantId))
-                        return peer;
+                    credit.ownerParticipantId = peer.participantId;
+                    credit.ownerSlot = peer.assignedSlot;
+                    credit.packet = PersonalCoinRules.BuildPacket(Port.Magic, Port.ProtocolRevision,
+                        PersonalCoinRules.SubTypeCredit, (byte)credit.ownerSlot, credit.collectorSlot,
+                        credit.branch, credit.coinId, credit.revision, credit.amount);
                 }
+                return peer;
             }
-            return port.FindPeerBySlot(credit.ownerSlot);
+            return null;
+        }
+
+        internal void TickPersonalCoinCredits(Port port, float now)
+        {
+            Guid currentBranch = port.IncomeBranch();
+            List<uint> retiredCredits = null;
+            foreach (KeyValuePair<uint, PendingPersonalCoinCredit> pair in port.State.pendingPersonalCoinCredits)
+            {
+                PendingPersonalCoinCredit credit = pair.Value;
+                if (credit.branch != currentBranch)
+                {
+                    if (retiredCredits == null) retiredCredits = new List<uint>();
+                    retiredCredits.Add(pair.Key);
+                    continue;
+                }
+                if (now < credit.nextRetryAt) continue;
+                Peer recipient = PreparePersonalCredit(port, credit);
+                if (recipient == null) continue;
+                credit.attempts++;
+                credit.nextRetryAt = now + (credit.attempts > Port.CoinDeliveryAttemptBudget
+                    ? Port.CoinDeliverySlowRetrySeconds : Port.CoinClaimRetrySeconds);
+                port.SendRunPacket(credit.packet, recipient.handle);
+            }
+            if (retiredCredits != null)
+                foreach (uint id in retiredCredits) port.State.pendingPersonalCoinCredits.Remove(id);
         }
     }
 }

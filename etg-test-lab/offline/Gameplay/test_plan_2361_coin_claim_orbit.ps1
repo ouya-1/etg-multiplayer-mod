@@ -106,7 +106,7 @@ class Peer {
     public Guid participantId = Guid.NewGuid();
     public int assignedSlot, floor=8, originBinding; public Guid incarnationId=Guid.NewGuid();
     public PeerHandle handle=new PeerHandle { IsValid=true };
-    public bool hasPos=true; public float poseUpdatedAt;
+    public bool hasPos=true; public float poseUpdatedAt, lastRx;
     public Vector2 lastPos,netPos; public RoomHandler remoteOccupiedRoom;
 }
 static class BankBagItem { public static float cachedCoinLifespan; }
@@ -132,11 +132,11 @@ public partial class EtgMultiplayerPlugin {
     PeerHandle manualPeer;
     RecoveryReadiness recoveryReadiness=new RecoveryReadiness();
     Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
+    Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     bool ShouldLogCoinClaim() { return false; }
     void LogBoth(string message) {}
     void RecordCoinClaimAccepted(uint a,uint b,Vector2 c,Vector2 d,float e,int f) {}
     void HostAnnounceCoinRemoval(uint id) {}
-    Peer FindPeerBySlot(int slot) { Peer peer; remotePlayers.TryGetValue(slot,out peer); return peer; }
     static string CoinPickupEventName(int id) { return "coin"; }
     void TryPlayCoinAudio(string name,GameObject target) {}
     void SendRunPacket(byte[] packet,PeerHandle target) { sent.Add(packet); }
@@ -174,7 +174,7 @@ $viewPortMembers = 'owner','WorldCoinViewPort','State','IsClient','Hosting','Hos
     'CoinSpawnPacketSize','CoinPhaseGrounded','CoinWirePoseDeadZoneSq','CoinSpawnResendSeconds',
     'CoinSpawnResendWindowSeconds','CoinSpawnResendBudget','MoveRestingReplica'
 $claimNames = @('BeginLocalCoinClaim','HandleCoinClaim','HandleCoinResult','ReleaseRejectedCoinClaim',
-    'RecordAndSendClaimAnswer','GrantTeamIncome','GrantPersonalCoinReturn','SweepFloorCoins','FinishCoin','BuildCoinResult','BuildClaimAnswer')
+    'RecordAndSendClaimAnswer','GrantTeamIncome','GrantPersonalCoinReturn','PreparePersonalCredit','SweepFloorCoins','FinishCoin','BuildCoinResult','BuildClaimAnswer')
 $claimBody = Project-Type $claims $claimNames
 $claimPortMembers = @(
     'owner','CurrencyClaimPort'
@@ -203,6 +203,7 @@ $claimBody = $claimBody.Insert($claimBody.LastIndexOf('}'), @'
 '@)
 $parts = @(
     $source
+    OwnedMember (Owner Session EtgMultiplayerPlugin) PeerTimeout
     foreach ($name in 'currencyState','WorldCoin','CoinFlight','CoinNativeWords','PendingPersonalCoinCredit','NextCoinClaimId','OnNativeMetaPickup',
             'CoinWirePose','BuildCoinClaim','BuildCoinSpawn','BuildCoinGrant') { OwnedMember $currency $name }
     foreach ($name in 'CurrencyClaims','BeginLocalCoinClaim','HandleCoinClaim','HandleCoinResult','GrantTeamIncome') {
@@ -539,6 +540,7 @@ $fixture = @'
         Check(remote.currencyState.pendingPersonalCoinCredits[2066].amount==5 && remote.sent.Count==0 && remote.currencyState.personalCoinsReturned==1,"known absent recipient registered once, not delivered");
         var online=new EtgMultiplayerPlugin { hosting=true };
         online.remotePlayers[2]=new Peer { assignedSlot=2 };
+        online.peers.Add(online.remotePlayers[2].handle,online.remotePlayers[2]);
         online.AddCoin(entry).personalOwnerSlot=2;
         online.CheckSweep(5,0);
         var pending=online.currencyState.pendingPersonalCoinCredits[2066];
