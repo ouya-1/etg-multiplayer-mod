@@ -93,6 +93,7 @@ $code = @(
     (Parse-Unit SessionUdpTransportOwnerCore).Members.Members | ForEach-Object ToString
     (Parse-Unit HostTransportSelectionCore).Members.Members | ForEach-Object ToString
     (Parse-Unit LocalPoseRefsCore).Members.Members | ForEach-Object ToString
+    (Parse-Unit PlayerArmorDrop).Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'ArmorDropSequenceGateCore' } | ForEach-Object ToString
     'internal static class GoopWire {'
     Select-Code GoopWire 'MsgGoopBaselineBegin MsgGoopChunk MsgGoopOps MsgGoopRequest MsgGoopBaselineApplied'
     '} internal sealed class DatagramReceiveFlow {'

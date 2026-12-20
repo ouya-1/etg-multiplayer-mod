@@ -2,7 +2,7 @@
 
 ## 当前阶段：Architecture V2 维护场景复核（仅离线）
 
-**基于 #3212**：#3213 分离入站顺序、合包与八族游戏适配；#3214 去掉道具宿主 Actor/Economy 桥，统一卖坑校验；#3215 删除 28 个无消费者 setter。五角色 1280 组分发对照通过。wire255/compat410、Harmony 接入不变。静态反向位置减少不代表运行环消失，大厅和 World 仍集中。[剩余计划、失败与复测](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
+**基于 #3212**：#3213 分离入站、合包与八族适配；#3214 去掉 Actor/Economy 道具桥，统一卖坑校验；#3215 收回 28 个 setter；#3216 统一 Marine 掉盔判序。五角色 1280 组分发对照通过。wire255/compat410、Harmony 不变。#3217 前移夹具编译后 2096 三次 669/669。构建、Harmony、Core 11/11 通过；Affected 708 PASS / 0 FAIL / 52 BLOCKED，逐项同基线。大厅和 World 仍集中。[剩余计划、失败与复测](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
 
 ## 发行与现场记录
 
