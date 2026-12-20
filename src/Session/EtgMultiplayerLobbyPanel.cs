@@ -33,31 +33,14 @@ namespace EtgMultiplayer
                 && boardPort.TeamRoomOpen();
         }
 
-        internal static RunDifficultyRules RuleTemplate(DifficultyPresetId id, RunDifficultyRules source)
-        {
-            RunDifficultyRules result = RunDifficultyRules.CreatePreset(id);
-            result.ChallengeMode = source.ChallengeMode;
-            result.Flags |= (byte)(source.Flags & (RunDifficultyRules.FlagRainbow |
-                RunDifficultyRules.FlagTurbo | RunDifficultyRules.FlagBlessedHint));
-            return result;
-        }
-
-        internal void ChangeRulePreset(LobbyBoardPort boardPort, int direction)
-        {
-            int current = boardPort.GetAuthoritativeLobbyDifficultyPresetCode();
-            int index = current == (int)DifficultyPresetId.Custom ? (direction < 0 ? 2 : 0)
-                : (current + direction + 3) % 3;
-            boardPort.TryCommitHostLobbyDifficulty(RuleTemplate((DifficultyPresetId)index, boardPort.GetAuthoritativeLobbyDifficultyRules()));
-        }
-
         internal void EnsureRuleCard(LobbyBoardPort boardPort)
         {
             boardPort.ruleCard = LobbyBoardPort.LobbyMakeFrame(boardPort.networkMenu, "EtgmDungeonRules", UiTheme.Border, UiTheme.Band, true);
             boardPort.lobbyPanelState.ruleTitle = boardPort.CreateNetworkMenuLabel("EtgmRuleTitle");
             boardPort.lobbyPanelState.rulePlayers = boardPort.CreateNetworkMenuLabel("EtgmRulePlayers");
             boardPort.lobbyPanelState.rulePlayers.TextAlignment = TextAlignment.Right;
-            boardPort.lobbyPanelState.rulePrevious = boardPort.CreateNetworkMenuButton("EtgmRulePrevious", delegate { ChangeRulePreset(boardPort, -1); });
-            boardPort.lobbyPanelState.ruleNext = boardPort.CreateNetworkMenuButton("EtgmRuleNext", delegate { ChangeRulePreset(boardPort, 1); });
+            boardPort.lobbyPanelState.rulePrevious = boardPort.CreateNetworkMenuButton("EtgmRulePrevious", delegate { boardPort.ChangeRulePreset(-1); });
+            boardPort.lobbyPanelState.ruleNext = boardPort.CreateNetworkMenuButton("EtgmRuleNext", delegate { boardPort.ChangeRulePreset(1); });
             boardPort.lobbyPanelState.rulePrevious.Text = "<";
             boardPort.lobbyPanelState.ruleNext.Text = ">";
             boardPort.lobbyPanelState.rulePreset = boardPort.CreateNetworkMenuLabel("EtgmRulePreset");
@@ -70,9 +53,7 @@ namespace EtgMultiplayer
                 byte bit = boardPort.ruleBits[i];
                 boardPort.lobbyPanelState.ruleChecks[i] = boardPort.CreateNetworkMenuButton("EtgmRuleCheck" + i, delegate
                 {
-                    RunDifficultyRules rules = boardPort.GetAuthoritativeLobbyDifficultyRules();
-                    rules.SetFlag(bit, !rules.HasFlag(bit));
-                    boardPort.TryCommitHostLobbyDifficulty(rules.NormalizedForLobby());
+                    boardPort.ToggleLobbyDifficultyFlag(bit);
                 });
             }
             boardPort.networkLobbyNavigation.BoardAnchor = boardPort.networkSteamStartButton;
@@ -113,10 +94,11 @@ namespace EtgMultiplayer
         internal void TickRuleCard(LobbyBoardPort boardPort)
         {
             ShowRuleCard(boardPort, true);
-            bool ready = boardPort.HasReceivedAuthoritativeLobbyDifficulty();
-            bool edit = boardPort.CanLocalHostEditLobbyDifficulty();
+            var difficulty = boardPort.Difficulty;
+            bool ready = difficulty.Ready;
+            bool edit = difficulty.Editable;
             int n = boardPort.GetLobbyPreviewPlayerCount();
-            RunDifficultyRules r = boardPort.GetAuthoritativeLobbyDifficultyRules();
+            RunDifficultyRules r = difficulty.Rules;
             string sync = LobbyBoardPort.MenuText("Syncing...", "同步中...");
             boardPort.lobbyPanelState.ruleTitle.Text = LobbyBoardPort.MenuText("ROOM SETTINGS", "房间设置");
             boardPort.lobbyPanelState.rulePlayers.Text = n + LobbyBoardPort.MenuText(" / 4 players", " / 4 人");
@@ -161,17 +143,15 @@ namespace EtgMultiplayer
             boardPort.LobbyActionStyle(boardPort.lobbyPanelState.rulePrevious, LobbyButtonKind.Secondary);
             boardPort.LobbyActionStyle(boardPort.lobbyPanelState.ruleNext, LobbyButtonKind.Secondary);
             boardPort.LobbyActionStyle(boardPort.lobbyPanelState.ruleCustom, LobbyButtonKind.Secondary);
-            bool ready = boardPort.HasReceivedAuthoritativeLobbyDifficulty();
-            bool edit = boardPort.CanLocalHostEditLobbyDifficulty();
-            RunDifficultyRules rules = boardPort.GetAuthoritativeLobbyDifficultyRules();
+            var difficulty = boardPort.Difficulty;
             float cell = (width - 2 * LobbyMetrics.LobbyGap) / 3;
             for (int i = 0; i < boardPort.lobbyPanelState.ruleChecks.Length; i++)
             {
                 LobbyBoardPort.LobbyPlace(boardPort.lobbyPanelState.ruleChecks[i], x + i * (cell + LobbyMetrics.LobbyGap), 328, cell, LobbyMetrics.LobbyRow, s);
-                boardPort.SetLobbyCheck(boardPort.lobbyPanelState.ruleChecks[i], !ready ? LobbyCheckState.Pending :
-                    rules.HasFlag(boardPort.ruleBits[i]) ? LobbyCheckState.Checked : LobbyCheckState.Unchecked,
+                boardPort.SetLobbyCheck(boardPort.lobbyPanelState.ruleChecks[i], !difficulty.Ready ? LobbyCheckState.Pending :
+                    difficulty.Rules.HasFlag(boardPort.ruleBits[i]) ? LobbyCheckState.Checked : LobbyCheckState.Unchecked,
                     i == 0 ? LobbyBoardPort.MenuText("Scaling", "人数平衡") : i == 1 ? LobbyBoardPort.MenuText("Boss boost", "强化 Boss")
-                    : LobbyBoardPort.MenuText("Elites", "精英敌人"), edit);
+                    : LobbyBoardPort.MenuText("Elites", "精英敌人"), difficulty.Editable);
             }
             LobbyBoardPort.LobbyPlace(boardPort.menuFieldTitle, x, 386, 180, 28, s);
             LobbyBoardPort.LobbyHeading(boardPort.menuFieldTitle, 18);
@@ -335,11 +315,11 @@ namespace EtgMultiplayer
                 boardPort.lobbyPanelState.ruleLoads[i] = RuleDialogButton(boardPort, "Load" + i, delegate
                 {
                     boardPort.lobbyPanelState.ruleTemplate = preset;
-                    boardPort.lobbyPanelState.ruleDraft = RuleTemplate(preset, boardPort.lobbyPanelState.ruleDraft);
+                    boardPort.lobbyPanelState.ruleDraft = boardPort.lobbyPanelState.ruleDraft.WithLobbyPreset(preset);
                 });
                 order.Add(boardPort.lobbyPanelState.ruleLoads[i]);
             }
-            boardPort.lobbyPanelState.ruleReset = RuleDialogButton(boardPort, "Reset", delegate { boardPort.lobbyPanelState.ruleDraft = RuleTemplate(boardPort.lobbyPanelState.ruleTemplate, boardPort.lobbyPanelState.ruleDraft); });
+            boardPort.lobbyPanelState.ruleReset = RuleDialogButton(boardPort, "Reset", delegate { boardPort.lobbyPanelState.ruleDraft = boardPort.lobbyPanelState.ruleDraft.WithLobbyPreset(boardPort.lobbyPanelState.ruleTemplate); });
             boardPort.lobbyPanelState.ruleCancel = RuleDialogButton(boardPort, "Cancel", delegate { CloseRuleDialog(boardPort, true); });
             boardPort.lobbyPanelState.ruleApply = RuleDialogButton(boardPort, "Apply", delegate { ApplyRuleDraft(boardPort); });
             LobbyBoardPort.LobbyButtonStyle(boardPort.lobbyPanelState.ruleApply, boardPort.networkAddressInput.Atlas, "input-fill", LobbyButtonKind.Primary);
@@ -360,9 +340,10 @@ namespace EtgMultiplayer
 
         internal void LayoutRuleDialog(LobbyBoardPort boardPort, float w, float h, float s)
         {
-            bool edit = boardPort.CanLocalHostEditLobbyDifficulty();
-            bool ready = boardPort.HasReceivedAuthoritativeLobbyDifficulty();
-            RefreshGuestDraft(boardPort, edit);
+            var difficulty = boardPort.Difficulty;
+            bool edit = difficulty.Editable;
+            bool ready = difficulty.Ready;
+            RefreshGuestDraft(boardPort, difficulty);
             LobbyBoardPort.LobbyPlace(boardPort.lobbyPanelState.ruleDialog, (w - 960) / 2, (h - 540) / 2, 960, 540, s);
             LobbyBoardPort.LobbyPlaceFrame(boardPort.lobbyPanelState.ruleDialogFrame, 0, 0, 960, 540, s);
             boardPort.lobbyPanelState.ruleTabs[0].Text = LobbyBoardPort.MenuText("Players & HP", "人数与生命");
@@ -636,9 +617,10 @@ namespace EtgMultiplayer
             }
             boardPort.networkFriendlyGoopButton.IsVisible = true;
             LobbyBoardPort.LobbyPlace(boardPort.networkFriendlyGoopButton, x, 214, half, LobbyMetrics.LobbyRow, s);
-            boardPort.SetLobbyCheck(boardPort.networkFriendlyGoopButton, !boardPort.HasReceivedAuthoritativeLobbyDifficulty() ? LobbyCheckState.Pending
+            var difficulty = boardPort.Difficulty;
+            boardPort.SetLobbyCheck(boardPort.networkFriendlyGoopButton, !difficulty.Ready ? LobbyCheckState.Pending
                 : FoyerLobbyRules.FriendlyGoopDamageAllowed(boardPort.lobbyRules) ? LobbyCheckState.Checked : LobbyCheckState.Unchecked,
-                LobbyBoardPort.MenuText("Friendly goop damage", "友方火毒伤害"), boardPort.CanLocalHostEditLobbyDifficulty());
+                LobbyBoardPort.MenuText("Friendly goop damage", "友方火毒伤害"), difficulty.Editable);
             boardPort.networkMidRunJoinButton.IsVisible = !boardPort.IsClient && (boardPort.hosting || boardPort.SteamIsHostSide());
             if (boardPort.networkMidRunJoinButton.IsVisible)
             {
@@ -828,7 +810,7 @@ namespace EtgMultiplayer
 
         internal void OpenRuleDialog(LobbyBoardPort boardPort)
         {
-            boardPort.lobbyPanelState.ruleDraft = boardPort.GetAuthoritativeLobbyDifficultyRules();
+            boardPort.lobbyPanelState.ruleDraft = boardPort.Difficulty.Rules;
             boardPort.lobbyPanelState.ruleTemplate = boardPort.lobbyPanelState.ruleDraft.ClassifyPreset();
             if (boardPort.lobbyPanelState.ruleTemplate == DifficultyPresetId.Custom) boardPort.lobbyPanelState.ruleTemplate = DifficultyPresetId.Normal;
             boardPort.lobbyPanelState.rulePage = 0;
@@ -841,12 +823,12 @@ namespace EtgMultiplayer
 
         internal void ApplyRuleDraft(LobbyBoardPort boardPort)
         {
-            if (boardPort.TryCommitHostLobbyDifficulty(boardPort.lobbyPanelState.ruleDraft.NormalizedForLobby(), true)) CloseRuleDialog(boardPort, true);
+            if (boardPort.ApplyRuleDraft(boardPort.lobbyPanelState.ruleDraft)) CloseRuleDialog(boardPort, true);
         }
 
-        internal void RefreshGuestDraft(LobbyBoardPort boardPort, bool edit)
+        internal void RefreshGuestDraft(LobbyBoardPort boardPort, LobbyBoardPort.DifficultyView difficulty)
         {
-            if (!edit) boardPort.lobbyPanelState.ruleDraft = boardPort.GetAuthoritativeLobbyDifficultyRules();
+            if (!difficulty.Editable) boardPort.lobbyPanelState.ruleDraft = difficulty.Rules;
         }
     }
 }

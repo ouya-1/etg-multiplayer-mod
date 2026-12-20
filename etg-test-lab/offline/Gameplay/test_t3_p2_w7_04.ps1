@@ -134,7 +134,7 @@ public static class W704Audit
     public static string HostStep()
     {
         var ss=Methods["BeginHostFloor"].Body.Statements; int i=ss.IndexOf(ss.Single(s=>Text(s)=="restartFlags.BeginHostFloor();"));
-        Check(Text(ss[i-1])=="ResetLayoutForHostFloor();" && Text(ss[i+1])=="ClearEnemies();","host reset order");
+        Check(Text(ss[i-1])=="ResetLayoutForHostFloor();" && Text(ss[i+1])=="domainRoutes.Cleanup(EtgCleanupReason.FloorTransition);","host reset order");
         return ss[i].ToString();
     }
     public static void Verify()

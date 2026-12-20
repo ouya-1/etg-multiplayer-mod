@@ -26,7 +26,7 @@ $exit = Get-Content -Raw -LiteralPath 'src/Session/EtgMultiplayerLobbyPanel.cs'
 $hostSource = Get-Content -Raw -LiteralPath 'src/Gameplay/ItemsAndOther/UI/EtgMultiplayerMenu.cs'
 if ($exit -match 'partial\s+class\s+EtgMultiplayerPlugin' -or $exit -notmatch 'internal sealed class LobbyBoardPresentation') { throw 'The board service is not standalone.' }
 if ($exit -notmatch 'steamBoardCache\.TryBeginBuild\(boardPort\.networkMenu\)' -or $hostSource -notmatch 'steamBoardCache\.ClearForRebuild\(\)') { throw 'The board no longer uses the original build and invalidation paths.' }
-if ($hostSource -notmatch 'return owner\.TryCommitHostLobbyDifficulty\(nextRules, persistPreference\);') { throw 'Apply no longer routes through the host authority check.' }
+if ($hostSource -notmatch 'return owner\.TryCommitHostLobbyDifficulty\(draft, true\);') { throw 'Apply no longer commits with persistence.' }
 $authoritySource = Get-Content -Raw -LiteralPath 'src/Gameplay/ItemsAndOther/Traversal/EtgMultiplayerFoyerLobby.cs'
 if ($authoritySource -notmatch 'TryCommitHostLobbyDifficulty\(RunDifficultyRules nextRules, bool persistPreference\)\s*\{\s*if\s*\(!CanLocalHostEditLobbyDifficulty\(\)\)\s*return false;') {
     throw 'Production commit no longer rejects guests before writing.'
@@ -66,7 +66,6 @@ namespace EtgMultiplayer {
     internal struct RunDifficultyRules {
         internal int Marker;
         internal DifficultyPresetId ClassifyPreset() { return Marker == 0 ? DifficultyPresetId.Normal : DifficultyPresetId.Custom; }
-        internal RunDifficultyRules NormalizedForLobby() { return this; }
     }
     internal sealed class PanelState {
         internal RunDifficultyRules ruleDraft, Authoritative;
@@ -80,11 +79,11 @@ namespace EtgMultiplayer {
     internal struct LobbyBoardPort {
         internal readonly PanelState lobbyPanelState;
         internal LobbyBoardPort(PanelState state) { lobbyPanelState = state; }
-        internal RunDifficultyRules GetAuthoritativeLobbyDifficultyRules() { return lobbyPanelState.Authoritative; }
+        internal struct DifficultyView { internal RunDifficultyRules Rules; internal bool Editable; }
+        internal DifficultyView Difficulty { get { return new DifficultyView { Rules = lobbyPanelState.Authoritative, Editable = lobbyPanelState.CanEdit }; } }
         internal void LayoutMenuPresentation() { lobbyPanelState.Layouts++; }
-        internal bool TryCommitHostLobbyDifficulty(RunDifficultyRules rules, bool persistPreference) {
+        internal bool ApplyRuleDraft(RunDifficultyRules rules) {
             if (!lobbyPanelState.CanEdit) return false;
-            if (!persistPreference) throw new Exception("Apply lost preference persistence.");
             lobbyPanelState.Writes++;
             lobbyPanelState.Authoritative = rules;
             return true;
@@ -128,7 +127,7 @@ $testClose = @'
                 state.ruleCustom.FocusCount == 2 && state.ruleTabs[0].FocusCount == 2, "Dialog focus or stack leaked.");
             service.OpenRuleDialog(port);
             state.ruleDraft = new RunDifficultyRules { Marker = 14 };
-            service.RefreshGuestDraft(port, true);
+            service.RefreshGuestDraft(port, port.Difficulty);
             Check(state.ruleDraft.Marker == 14, "Authoritative refresh overwrote the host draft.");
             service.ApplyRuleDraft(port);
             Check(state.Writes == 1 && state.Authoritative.Marker == 14 && !state.ruleDialog.IsVisible, "Host apply did not commit and close.");
@@ -137,7 +136,7 @@ $testClose = @'
             var guestPort = new LobbyBoardPort(guest);
             service.OpenRuleDialog(guestPort);
             guest.Authoritative = new RunDifficultyRules { Marker = 21 };
-            service.RefreshGuestDraft(guestPort, false);
+            service.RefreshGuestDraft(guestPort, guestPort.Difficulty);
             Check(guest.ruleDraft.Marker == 21 && guest.Writes == 0, "Guest did not read the updated rule.");
             guest.ruleDraft = new RunDifficultyRules { Marker = 31 };
             service.ApplyRuleDraft(guestPort);

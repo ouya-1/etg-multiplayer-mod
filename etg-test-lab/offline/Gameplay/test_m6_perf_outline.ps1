@@ -59,7 +59,8 @@ $protocol = Unit 'EtgMultiplayerProtocol.cs'
 foreach ($file in 'EtgMultiplayerTeamEntryWire.cs',
     'EtgMultiplayerIdentity.cs') { $null = Unit $file }
 if (!(Methods $ui ClearGhosts).Contains('RestoreLocalOutline();') -or
-    !(Methods $mod OnDestroy).Contains('ClearGhosts();') -or
+    !(Methods $mod OnDestroy).Contains('domainRoutes.Cleanup(EtgCleanupReason.Destroy);') -or
+    !(Slice (Unit 'EtgMultiplayerSession.cs') SessionCleanupRoute OnDestroy).Contains('owner.ClearGhosts();') -or
     !(Methods $capture OnNetworkProjectileDestroyed).Contains('RemoveHostProjectile(id);') -or
     !(Methods $all ClearProjectileState).Contains('ClearBirthGroupState();') -or
     !(Methods $capture RegisterHostProjectile).Contains('state.loopBlocked = null;') -or

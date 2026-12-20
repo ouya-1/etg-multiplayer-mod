@@ -39,11 +39,9 @@ namespace EtgMultiplayer
         internal void ResetHostSession() { hostGoopBaselineId = 0; }
         internal void ForgetApplied() { goopBaselineAppliedReceipt = null; }
 
-        internal AppliedReceipt RecordApplied(uint id, ushort floor, int cells, uint hash, byte revision)
+        internal void RecordApplied(AppliedReceipt receipt)
         {
-            var receipt = new AppliedReceipt(id, floor, cells, hash, revision);
             goopBaselineAppliedReceipt = receipt;
-            return receipt;
         }
     }
 }

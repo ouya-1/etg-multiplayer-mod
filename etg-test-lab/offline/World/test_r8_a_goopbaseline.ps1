@@ -37,7 +37,7 @@ GoopNativeAddRefresh GoopReadAddRefresh GoopReplayCellAdd GoopCellCreation
 GoopNativeRestoreBatch GoopNativeChunkKey MarkGoopCellDirty GoopLiveCoverage
 GoopCausalAddPrefix GoopHasNewerCellCreation
 GoopClientRemoveCellWritePrefix GoopClientRemoveListPrefix GoopClientRemoveListFinalizer IsClientGoopBaselineInstalling
-GoopBaselineChunk PendingGoopChunkPacket GoopBaselineBudgetMath GoopInstallQueued GoopBaselineElapsed GoopBaselinePin
+GoopBaselineChunk PendingGoopChunkPacket GoopBaselineBudgetMath GoopBaselineInstallation GoopInstallQueued GoopBaselineElapsed GoopBaselinePin
 GoopBaselineClaimDeadline GoopAgeCountdown GoopDecodeCountdown GoopWireCellToNative GoopDefinitionByIndexForClaim
 GoopManagerForClaim GoopBaselineChunkReady ReadGoopBaselineId HandleGoopBaselineBegin HandleGoopBaselineEnd
 ProcessGoopBaselineEndNow TickGoopBaselineInstall GoopBaselineBeginCommit GoopBaselineCommitStep GoopBaselineCompleteCommit
@@ -60,7 +60,7 @@ GoopCellAuthorityHost GoopCellCaptureGate GoopRecord GoopRecordCell GoopPublishA
 GoopTickClock goopHostTick SanitizeGoopFadePeriod IsGoopIgniteKind IsGoopTransformKind GoopTransformLifespanSeconds
 NoteGoopUnjournaledMutation NoteGoopCutManagerMutation BuildGoopOps RemainingTicks
 '@ -split '\s+'
-if ($BeforeR8A) { $members = $members -cne 'GoopLiveCoverage' }
+if ($BeforeR8A) { $members = $members -cne 'GoopLiveCoverage' -cne 'GoopBaselineInstallation' }
 else { $members = @($members | Where-Object { $_ -cnotin 'GoopCellCreation','GoopHasNewerCellCreation' }) + 'FriendlyGoopReplayGuardCore' }
 $fixture = @'
 using System;
@@ -182,7 +182,14 @@ public partial class EtgMultiplayerPlugin {
     bool PeerSendable(PeerHandle peer){ return true; }
     readonly List<byte[]> sent=new List<byte[]>();
     void SendWorldPacket(byte[] packet,PeerHandle h) { sent.Add(packet); }
-    SendResult TrySendWorldPacketToPeer(byte[] packet,PeerHandle h) { sent.Add(packet); return SendResult.Sent; }
+    SendResult reportOutcome = SendResult.Sent;
+    SendResult TrySendWorldPacketToPeer(byte[] packet,PeerHandle h) {
+        if(reportOutcome!=SendResult.Sent) {
+            if(reportOutcome==SendResult.BufferConsumed) sent.Add(packet);
+            return reportOutcome;
+        }
+        sent.Add(packet); return SendResult.Sent;
+    }
     void LogBoth(string s) {}
     void EnqueueGoopLogLine(string s) {}
     void GoopBaselineLogInstallSamples() {}
@@ -236,6 +243,19 @@ public partial class EtgMultiplayerPlugin {
             var part=new GoopBaselineChunk { partCount=1, partCells=new[] {new List<GoopCellRecord> {
                 new GoopCellRecord { remainingLife=500, strength=255 } }} };
             p.GoopBaselineBeginCommit(123u,new List<GoopBaselineChunk> {part},1);
+#if !BEFORE_R8A
+            if(mode==0) {
+                p.reportOutcome=SendResult.WouldBlock;
+                p.TickGoopBaselineInstall();
+                Check(p.goopBaselineInstallStage==GoopBaselineStageReport && p.sent.Count==0 && p.installation.Written==1
+                    && !p.baselineReceipts.LastApplied.HasValue && p.clientGoopBaselineVerifiedIds.Count==0
+                    && p.appliedGoopOpPrefix==0 && p.goopBaselineAppliedReports==0,"blocked report holds install without publishing");
+                p.TickGoopBaselineInstall();
+                Check(p.installation.Written==1 && p.goopBaselineReplyBuffers.Count==BaselineTransferTracker.MaxEndProbes+1,
+                    "retry neither rewrites cells nor spends buffers");
+                p.reportOutcome=SendResult.BufferConsumed;
+            }
+#endif
             p.TickGoopBaselineInstall();
             Check(m.authorized && other.authorized && other.removes==1,"both sweeps authorized");
             Check(!p.applyingNetworkGoop && !p.goopNativeInstalling && p.goopCellReplayGuard==0 && !GoopClientRemoveCellWritePrefix(),
@@ -249,6 +269,16 @@ public partial class EtgMultiplayerPlugin {
             Check(p.clientGoopBaselineVerifiedIds.Contains(1)==(mode==0) && p.goopBaselineAppliedReports==(mode==0?1:0)
                 && p.appliedGoopOpPrefix==(mode==0?9UL:0UL),"only confirmed absence publishes cut");
             Check(p.goopBaselineClaim==null && !IsClientGoopBaselineInstalling(p) && p.goopBaselineClaimRefused==(mode!=0),"no orphaned install");
+#if !BEFORE_R8A
+            if(mode==0) {
+                Time.unscaledTime+=GoopReplayRequestSeconds;
+                p.HandleGoopBaselineEnd(GoopWire.BuildBaselineEnd(1,123u,ProtocolRevision));
+                Check(p.sent.Count==2 && GoopWire.ValidateBaselineApplied(p.sent[1],ProtocolRevision,out id,out floor,out cells,out hash,out error)
+                    && id==1 && floor==1 && cells==1 && hash==123 && p.goopBaselineAppliedReports==2
+                    && p.goopBaselineApplied==1 && p.appliedGoopOpPrefix==9 && other.removes==1,
+                    "consumed first offer retains replayable receipt without reinstalling or advancing the cut");
+            }
+#endif
             if(mode!=0) {
                 Check(p.goopBaselineRequested && p.goopRepairPending,"repair after blocked extra");
                 p.Begin(2,0);
@@ -272,7 +302,7 @@ public partial class EtgMultiplayerPlugin {
             if(!key.Equals(cell)) { a.m_goopedCells.Remove(key); break; }
         }
         q.GoopBaselineSweepStep();
-        Check(a.m_goopedCells.Count==1 && a.m_goopedCells.ContainsKey(cell) && q.clientGoopBaselineInstallDropped==0
+        Check(a.m_goopedCells.Count==1 && a.m_goopedCells.ContainsKey(cell) && q.installation.Dropped==0
             && q.goopBaselineSweepRemoves==GoopBaselineSweepRemovesPerStep+2,"inter-slice absence not double counted");
     }
     static void LostEnd() {
@@ -673,6 +703,7 @@ try {
     CheckPath $dir
     $env:TEMP=$env:TMP=$dir
     if ($BeforeR8A) {
+        $fixture = $fixture.Replace('q.installation.Dropped','q.clientGoopBaselineInstallDropped')
         [IO.File]::WriteAllText($beforeRegistry,(Before 'CompatCustomGoop'))
         $units[-1]=$beforeRegistry
         $units += '/define:BEFORE_R8A'

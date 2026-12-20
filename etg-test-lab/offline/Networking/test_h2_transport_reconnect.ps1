@@ -249,6 +249,8 @@ $($hello[0].Value)
 } }
 "@
 
+. (Join-Path $PSScriptRoot '../Session/session_authority_projection.ps1')
+$product = Expand-SessionCleanup $product $session
 $controls = @(
     @{ name = 'candidate'; expected = 'PASS BUG-11/30/31/32' },
     @{ name = 'skip-ping-cleanup'; before = 'ClearPingSnapshot();'; after = ''; owner = 'ResetCurrentClientForReconnect'; expected = 'FAIL bug11-world-cleanup' },

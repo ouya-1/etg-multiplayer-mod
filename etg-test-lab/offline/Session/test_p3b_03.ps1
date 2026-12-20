@@ -18,11 +18,18 @@ $heartbeat = Unit 'Session/EtgMultiplayerModNetworkHeartbeat.cs'
 $reconnect = Unit 'Session/EtgMultiplayerReconnect.cs'
 $floors = Unit 'World/EtgMultiplayerFloors.cs'
 $mod = Unit 'Runtime/EtgMultiplayerMod.cs'
-# Pin the old, eligible call slots. A route is a replacement, never an extra pass.
-if ((Method $session 'DropConnection') -cnotmatch '(?s)if \(IsClient\).*?cleanupPhase = "disconnect".*?ClearClientLinkPresentation\(cleanupPhase\);\s*sessionAuthority.ReleaseSlot\(\);') { throw 'Disconnect slot moved' }
-if ($reconnect -cnotmatch 'DropDeferredPacketsFrom\(old\);\s*if \(sessionStarted && recoveryRuntimeEnabled\) ResetCurrentClientForReconnect\(\);\s*else ResetUnstartedClientForRebind\(\);') { throw 'Rebind slot moved' }
-if ([regex]::Matches($floors,'ClearEnemies\(\);\s*ResetMapTeleportPending\(\);\s*currentFloorDescriptor = floor;').Count -ne 2) { throw 'Floor slots moved' }
-if ((Method $mod 'OnDestroy') -cnotmatch 'ClearGhosts\(\);\s*ClearEnemies\(\);\s*ClearShadowPlayers\(\);\s*stateCoalescer.Clear\(\);') { throw 'Destroy slot moved' }
+function Check-Slot($unit, $name, $reason, $before, $after, $direct) {
+    $body = Slice $unit ("(?ms)^        private (?:void|bool) $name\([^\r\n]*\)\r?\n        \{(?<body>.*?)^        \}")
+    $call = [regex]::Escape("domainRoutes.Cleanup(EtgCleanupReason.$reason);")
+    if ([regex]::Matches($body,$call).Count -ne 1 -or $body -cmatch $direct -or
+        $body -cnotmatch "(?s)$before\s*$call\s*$after") { throw "Missing, duplicated or misplaced $reason in $name" }
+}
+Check-Slot $session DropConnection Disconnect 'if \(IsClient\).*?cleanupPhase = "disconnect".*?preserveLocalGhostWait: true\);\s*\}\);' 'sessionAuthority\.ReleaseSlot\(\);' 'ClearClientLinkPresentation\('
+Check-Slot $reconnect RebindSteamClientForReconnect Rebind 'DropDeferredPacketsFrom\(old\);' 'return true;' 'Reset(CurrentClientForReconnect|UnstartedClientForRebind)\('
+foreach ($entry in 'BeginHostFloor','ApplyRecoveryFloor') {
+    Check-Slot $floors $entry FloorTransition 'PrepareCoopFloorLoad\(.*?' 'currentFloorDescriptor = floor;' '(ClearEnemies|ResetMapTeleportPending)\('
+}
+Check-Slot $mod OnDestroy Destroy 'ClearNativeNetworkMenu\(\);' 'DrawSmoothing\.ClearAll\(\);' '(ClearGhosts|ClearEnemies|ClearShadowPlayers|stateCoalescer.Clear)\('
 $caps = Slice $session '(?ms)^#if !ETGM_DIFFICULTY_OFFLINE_TEST\r?\n(?<body>.*?CreateSessionRoleView\(\).*?)^#endif'
 $role = Slice $heartbeat '(?ms)^(?<body>        private bool IsClient\s*\{.*?^        \})'
 $link = Slice $heartbeat '(?m)^(?<body>        private LinkState link \{[^\r\n]*\})'

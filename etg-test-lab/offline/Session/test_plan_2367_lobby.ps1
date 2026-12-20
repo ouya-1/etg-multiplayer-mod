@@ -16,9 +16,22 @@ $null = New-Item -ItemType Directory -Path $out
 try {
     $exe = Join-Path $out 'DifficultyLobbyTests.exe'
     $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    $actions = Join-Path $out 'LobbyActions.cs'
+    $members = foreach ($unit in 'FoyerLobby','MidRunJoin') {
+        $path = Resolve-EtgmSrc "EtgMultiplayer$unit.cs"
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path)).GetRoot()
+        $tree.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -cin @(
+                'CanLocalHostEditLobbyDifficulty','GetAuthoritativeLobbyDifficultyPresetCode','ChangeRulePreset',
+                'ToggleLobbyDifficultyFlag','TryCommitHostLobbyDifficulty','CommitLobbyRuleChange','ToggleAllowMidRunJoin')
+        } | ForEach-Object { $_.ToString() }
+    }
+    [IO.File]::WriteAllText($actions, "namespace EtgMultiplayer { partial class LobbyActions { $($members -join "`n") } }")
     $sources = @(
         (Resolve-EtgmSrc 'EtgMultiplayerDifficultyRules.cs')
         (Resolve-EtgmSrc 'EtgMultiplayerDifficultyWire.cs')
+        (Resolve-EtgmSrc 'EtgMultiplayerLobbyReadinessCore.cs')
+        $actions
         (Join-Path $PSScriptRoot 'DifficultyLobbyTests.cs')
     )
     & $csc /nologo /codepage:65001 /langversion:5 /target:exe "/out:$exe" @sources

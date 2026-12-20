@@ -240,6 +240,10 @@ $extracted = foreach ($file in $members.Keys) {
         if (!$IndexOnly -and $name -eq 'rejectedCoinObjects' -and $node.Count -eq 0) { continue }
         if ($node.Count -ne 1) { throw "Expected one $file.$name, found $($node.Count)" }
         $text = $node[0].ToString()
+        if ($name -ceq 'ApplyRecoveryFloor' -and $text.Contains('domainRoutes.Cleanup(')) {
+            . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
+            $text = Expand-SessionCleanup $text (Read-Product EtgMultiplayerSession)
+        }
         if ($currentCoinFlow -and $node[0].Parent.Identifier.ValueText -ceq 'EtgMultiplayerCurrencyState' -and $node[0].Declaration) {
             # Legacy harness names must address the same per-instance storage as the production ports.
             $text = 'private ' + $node[0].Declaration.Type + ' ' + $name + ' { get { return currencyState.' + $name + '; } }'

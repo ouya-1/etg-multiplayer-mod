@@ -1417,8 +1417,7 @@ namespace EtgMultiplayer
             steamBoundPeerHandle.Bind(target);
             DropDeferredPacketsFrom(old);
 
-            if (sessionStarted && recoveryRuntimeEnabled) ResetCurrentClientForReconnect();
-            else ResetUnstartedClientForRebind();
+            domainRoutes.Cleanup(EtgCleanupReason.Rebind);
             return true;
         }
 

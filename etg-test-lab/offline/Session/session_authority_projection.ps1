@@ -2,6 +2,20 @@
 # Compile the actual authority core/aliases into each isolated fixture, not six substitute fields.
 . (Join-Path $PSScriptRoot '../../../tools/test_input_index.ps1')
 
+function Expand-SessionCleanup([string]$Product, [string]$Session) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($Session).GetRoot()
+    $route = $tree.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'SessionCleanupRoute' }
+    foreach ($reason in 'Disconnect','Rebind','FloorTransition','Destroy') {
+        $call = "domainRoutes.Cleanup(EtgCleanupReason.$reason);"
+        if (!$Product.Contains($call)) { continue }
+        $method = @($route.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq "On$reason" })
+        if ($method.Count -ne 1) { throw "Missing cleanup action for $reason" }
+        $body = $method[0].Body.ToString().Replace('owner.', 'this.')
+        $Product = $Product.Replace($call, "((System.Action)delegate $body).Invoke();")
+    }
+    $Product
+}
+
 function Get-SessionAuthorityProjection([string]$SourceDirectory) {
     $files = @(foreach ($unit in 'Core','Access') { Join-Path $SourceDirectory "EtgMultiplayerSessionAuthority$unit.cs" })
     $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'

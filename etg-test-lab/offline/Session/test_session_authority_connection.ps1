@@ -87,7 +87,7 @@ Assert-Order Reconnect.ReconnectCurrentClient @(
 )
 Assert-Order Reconnect.RebindSteamClientForReconnect @(
     'actualHost!=host)returnfalse;', 'FlushRecoveryWrites();SetManualPeer(target);steamBoundPeerHandle.Bind(target);DropDeferredPacketsFrom(old);'
-    'if(sessionStarted&&recoveryRuntimeEnabled)ResetCurrentClientForReconnect();elseResetUnstartedClientForRebind();'
+    'domainRoutes.Cleanup(EtgCleanupReason.Rebind);returntrue;'
 )
 Assert-Order Session.ApplyAdmittedSlot @(
     'sessionChanged=AcceptWireSession(announcedSession);', 'if(bindingChanged)localOriginBinding=announcedBinding;'
@@ -104,16 +104,16 @@ Assert-Order Lifecycle.ClearClientLinkPresentation @(
     'ClearClientDisconnectExtras(phase);'
     'RunCleanupStepIsolated(phase,"ClearTreadnaughtPresentation",ClearTreadnaughtPresentation);}'
 )
-$detach = 'ClearClientLinkPresentation(cleanupPhase);sessionAuthority.ReleaseSlot();RunCleanupStepIsolated(cleanupPhase,"ClearPendingEnemyHits",ClearPendingEnemyHits);rosterAnnouncements.InvalidateReceivedRoster();'
+$detach = 'sessionAuthority.ReleaseSlot();RunCleanupStepIsolated(cleanupPhase,"ClearPendingEnemyHits",ClearPendingEnemyHits);rosterAnnouncements.InvalidateReceivedRoster();'
 Assert-Order Session.DropConnection @(
     'if(IsClient){conststringcleanupPhase="disconnect";'
     'RunCleanupStepIsolated(cleanupPhase,"ResetMidRunJoinState",delegate{ResetMidRunJoinState(preserveLocalGhostWait:true);});'
-    $detach, 'connectionState.SetLinkWithError(LinkState.Connecting,"Host timed out; reconnecting.");'
+    ('domainRoutes.Cleanup(EtgCleanupReason.Disconnect);' + $detach), 'connectionState.SetLinkWithError(LinkState.Connecting,"Host timed out; reconnecting.");'
 )
 Assert-Order Reconnect.ResetCurrentClientForReconnect @(
     'conststringcleanupPhase="reconnect";'
     'RunCleanupStepIsolated(cleanupPhase,"ClearClientInventoryPreparation",delegate{ClearClientInventoryPreparation();});'
-    'clientRecoveryGate.InvalidateHandshake();', $detach, 'connectionState.SetLinkWithError(LinkState.Connecting,"");', 'ProtectForRecovery();'
+    'clientRecoveryGate.InvalidateHandshake();', ('ClearClientLinkPresentation(cleanupPhase);' + $detach), 'connectionState.SetLinkWithError(LinkState.Connecting,"");', 'ProtectForRecovery();'
 )
 Assert-Order Reconnect.ResetUnstartedClientForRebind @(
     'ClearGhosts();ResetMapTeleportPending();sessionAuthority.ReleaseSlot();rosterAnnouncements.InvalidateReceivedRoster();'

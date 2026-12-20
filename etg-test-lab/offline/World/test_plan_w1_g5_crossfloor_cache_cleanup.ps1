@@ -60,9 +60,12 @@ function Direct($body, $call) {
 $clear = @(Body ClearEnemies)
 $null = Direct $clear 'ClearMasteryAndHiddenFloorState();'
 $null = Direct $clear 'ClearProjectileState();'
-foreach ($method in 'BeginHostFloor','ApplyRecoveryFloor','ResetLocalSessionState') {
-    $null = Direct @(Body $method) 'ClearEnemies();'
+foreach ($method in 'BeginHostFloor','ApplyRecoveryFloor') {
+    $null = Direct @(Body $method) 'domainRoutes.Cleanup(EtgCleanupReason.FloorTransition);'
 }
+$transition = Get-TestMember -Index $index -TypeName "$owner+SessionCleanupRoute" -Kind Method -Name OnFloorTransition
+$null = Direct $transition.Node.Body.Statements 'owner.ClearEnemies();'
+$null = Direct @(Body ResetLocalSessionState) 'ClearEnemies();'
 $session = @(Body AcceptSessionControl)
 foreach ($guard in 'newSession','!newSession && floor > myFloor') {
     $branch = @($session | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq $guard })

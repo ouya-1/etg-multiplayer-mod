@@ -570,6 +570,11 @@ namespace EtgMultiplayer
         private readonly PeerHandle manualPeer = new PeerHandle { id = 1 };
         private byte[] fixtureReport;
         private void SendWorldPacket(byte[] packet, PeerHandle peer) { fixtureReport = packet; }
+        private SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle peer)
+        {
+            fixtureReport = packet;
+            return SendResult.Sent;
+        }
         private void QueueOrSendGoopBaselineRefusal(uint id, ushort floor, uint hash)
         { throw new Exception("unexpected baseline refusal"); }
         private void GoopBaselineLogInstallSamples() { }

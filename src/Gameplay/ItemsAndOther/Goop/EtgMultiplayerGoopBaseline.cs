@@ -294,27 +294,42 @@ namespace EtgMultiplayer
         // S3-01/S3-04: the receive state machine and the install ledger.  A live snapshot is
         // either still assembling (waiting for parts, or for the end marker that carries the
         // aggregate) or installing the cells it claimed.  The ledger records what this
-        // snapshot promised, how many cells the queue handed to the native adapter and how
-        // many the adapter confirmed writing, so the Applied report can only be sent once the
-        // whole snapshot is accounted for.  `clientGoopBaselineInstallId` is what keeps a
-        // newer snapshot's cells from being credited to an older install, and the phase is
-        // what the watchdog reports (a zero-entry dictionary is not "nothing to do").
+        // snapshot promised and how many cells the adapter confirmed writing.
         private const byte GoopBaselinePhaseIdle = 0;
         private const byte GoopBaselinePhaseAwaitingParts = 1;
         private const byte GoopBaselinePhaseAwaitingEnd = 2;
         private const byte GoopBaselinePhaseInstalling = 3;
         private byte clientGoopBaselinePhase;
-        private uint clientGoopBaselineInstallId;
-        private long clientGoopBaselineInstallExpected;
-        private long clientGoopBaselineInstallSeen;
-        private long clientGoopBaselineInstallWritten;
-        private long clientGoopBaselineInstallDropped;
-        // S3-01: the claim's installable position set (the queue's own set for this
-        // snapshot) and how many of those positions the native map actually holds when the
-        // queue drained.  This pair - not the write counter and not the queue depth - is what
-        // the Applied gate compares.
-        private long clientGoopBaselineInstallWanted;
-        private long clientGoopBaselineInstallCovered;
+        private GoopBaselineInstallation installation;
+
+        private struct GoopBaselineInstallation
+        {
+            internal readonly uint Id;
+            internal readonly long Expected;
+            internal long Written, Dropped, Covered, Expired, Removed;
+            internal bool MissingManager;
+
+            internal GoopBaselineInstallation(uint id, long expected, long dropped) : this()
+            {
+                Id = id;
+                Expected = expected;
+                Dropped = dropped;
+            }
+
+            internal void RecordBatch(int requested, int written)
+            {
+                Written += written;
+                Dropped += requested - written;
+            }
+
+            internal bool Installed(uint activeId, uint claimId, long wanted, out long removalCap)
+            {
+                removalCap = GoopBaselineBudgetMath.RemovedCap(wanted);
+                return Id == activeId && Id == claimId && Dropped == 0 && Written >= Expected
+                    && !MissingManager && Removed <= removalCap && Covered + Expired + Removed == wanted;
+            }
+        }
+
         private long goopBaselineInstallTimeouts;
         private long goopBaselineInstallStallLogged;
         // S3-01: the "this claim has already said why it is not reporting" flag for the drop
@@ -508,13 +523,7 @@ namespace EtgMultiplayer
         private Dictionary<DeadlyDeadlyGoopManager, Dictionary<IntVector2, float>> goopBaselineClaim;
         private uint goopBaselineClaimId;
         private long goopBaselineClaimWanted;
-        private long goopBaselineClaimCovered;
-        private long goopBaselineClaimAcceptedExpired;
-        // Only a cell actually written and subsequently removed can use the
-        // dynamic-removal allowance. Native add refusals fail the claim.
-        private long goopBaselineClaimAcceptedRemoved;
         private long goopBaselineClaimRemovalsLogged;
-        private bool goopBaselineClaimRemovalCapExceeded;
         // R5: the first install of a process pays the JIT cost of Commit conversion and the
         // adapter restore path in a normal gameplay frame (N2: claim1 frame 6997, 6.11 ms with
         // batches=0).  Warm those paths once in the earliest loading/pending-start window.
@@ -527,7 +536,6 @@ namespace EtgMultiplayer
         private float goopBaselineClaimFirstWriteAt;
         private float goopBaselineClaimLastWriteAt;
         private bool goopBaselineClaimRefused;
-        private bool goopBaselineClaimManagerMissing;
         private long goopBaselineClaimHolesLogged;
         private string goopBaselineClaimHoleSample = string.Empty;
 
@@ -657,23 +665,6 @@ namespace EtgMultiplayer
             {
                 long percent = wanted * 2 / 100;
                 return percent > 8 ? percent : 8;
-            }
-
-            internal static bool CoverageComplete(long covered, long acceptedExpired,
-                long acceptedRemoved, long wanted)
-            {
-                return covered + acceptedExpired + acceptedRemoved == wanted;
-            }
-
-            internal static bool ClaimInstalled(bool sameId, long dropped, long seen, long expected,
-                long covered, long acceptedExpired, long acceptedRemoved, long wanted,
-                bool managerMissing)
-            {
-                // Every requested write must succeed. Only later losses can
-                // be explained by natural expiry or the dynamic-removal cap.
-                return sameId && dropped == 0 && seen >= expected && !managerMissing
-                    && acceptedRemoved <= RemovedCap(wanted)
-                    && CoverageComplete(covered, acceptedExpired, acceptedRemoved, wanted);
             }
 
             internal static long MinTicksUpperBound(long cells, int minCellsPerTick)
@@ -1980,13 +1971,7 @@ namespace EtgMultiplayer
         // to a newer one (and a newer snapshot's cells can never finish an older claim).
         private void ResetGoopBaselineInstallLedger()
         {
-            clientGoopBaselineInstallId = 0;
-            clientGoopBaselineInstallExpected = 0;
-            clientGoopBaselineInstallSeen = 0;
-            clientGoopBaselineInstallWritten = 0;
-            clientGoopBaselineInstallDropped = 0;
-            clientGoopBaselineInstallWanted = 0;
-            clientGoopBaselineInstallCovered = 0;
+            installation = default(GoopBaselineInstallation);
             goopBaselineInstallStallLogged = 0;
             goopBaselineInstallDropLogged = 0;
         }
@@ -2986,18 +2971,13 @@ namespace EtgMultiplayer
             goopBaselineClaim = null;
             goopBaselineClaimId = 0;
             goopBaselineClaimWanted = 0;
-            goopBaselineClaimCovered = 0;
-            goopBaselineClaimAcceptedExpired = 0;
-            goopBaselineClaimAcceptedRemoved = 0;
             goopBaselineClaimRemovalsLogged = 0;
-            goopBaselineClaimRemovalCapExceeded = false;
             goopBaselineClaimUnexplained = 0;
             goopBaselineClaimTicks = 0;
             goopBaselineClaimFirstWriteAt = 0f;
             goopBaselineClaimLastWriteAt = 0f;
             goopBaselineClaimPeakMs = 0f;
             goopBaselineClaimRefused = false;
-            goopBaselineClaimManagerMissing = false;
             goopBaselineClaimHolesLogged = 0;
             goopBaselineClaimHoleSample = string.Empty;
             goopBaselineKeep = null;
@@ -3219,13 +3199,7 @@ namespace EtgMultiplayer
             // "already verified" history only after install *and* report, so a repeated Begin
             // of an unresolved snapshot is processed again instead of being ignored as done.
             clientGoopBaselinePhase = GoopBaselinePhaseInstalling;
-            clientGoopBaselineInstallId = clientGoopBaselineId;
-            clientGoopBaselineInstallExpected = claimed;
-            clientGoopBaselineInstallSeen = 0;
-            clientGoopBaselineInstallWritten = 0;
-            clientGoopBaselineInstallDropped = dropped;
-            clientGoopBaselineInstallWanted = goopBaselineClaimWanted;
-            clientGoopBaselineInstallCovered = 0;
+            installation = new GoopBaselineInstallation(clientGoopBaselineId, claimed, dropped);
             goopBaselineInstallStallLogged = 0;
             goopBaselineManifestSweepIndex = 0;
             goopBaselineInstallStage = GoopBaselineStageManifestSweep;
@@ -3281,7 +3255,7 @@ namespace EtgMultiplayer
             // N6: when the cap coincides with the last key, finish the manager first (terminal
             // verify + state clear) and only then hand the frame back.
             var map = GoopNativeCells(manager);
-            if (map == null || map.Count != 0) clientGoopBaselineInstallDropped++;
+            if (map == null || map.Count != 0) installation.Dropped++;
             goopBaselineManifestSweepManager = null;
             goopBaselineManifestSweepKeys = null;
             goopBaselineManifestSweepKeyIndex = 0;
@@ -3301,7 +3275,7 @@ namespace EtgMultiplayer
                 DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(definition);
                 if (manager == null)
                 {
-                    clientGoopBaselineInstallDropped++;
+                    installation.Dropped++;
                     continue;
                 }
                 if (goopBaselineClaim != null && goopBaselineClaim.ContainsKey(manager)) continue;
@@ -3328,8 +3302,7 @@ namespace EtgMultiplayer
                 DeadlyDeadlyGoopManager manager = GoopManagerForClaim(pair.Value.definitionIndex);
                 if (manager == null)
                 {
-                    if (goopBaselineClaimId == clientGoopBaselineInstallId)
-                        clientGoopBaselineInstallDropped++;
+                    if (goopBaselineClaimId == installation.Id) installation.Dropped++;
                     continue;
                 }
                 Dictionary<IntVector2, GoopNativeCell> batch;
@@ -3348,7 +3321,7 @@ namespace EtgMultiplayer
                 Dictionary<IntVector2, float> claimed;
                 if (!goopBaselineClaim.TryGetValue(manager, out claimed))
                 {
-                    clientGoopBaselineInstallDropped += batch.Count;
+                    installation.Dropped += batch.Count;
                     batch.Clear();
                     continue;
                 }
@@ -3362,15 +3335,13 @@ namespace EtgMultiplayer
                 }
                 finally { goopState.Capture.ExitReplay(previousApplying); }
                 installed += written;
-                clientGoopBaselineInstallSeen += written;
-                clientGoopBaselineInstallWritten += written;
-                clientGoopBaselineInstallDropped += batch.Count - written;
+                installation.RecordBatch(batch.Count, written);
                 goopBaselineTickBatches++;
                 goopBaselineTickDrainCells += batch.Count;
                 if (written != 0)
                 {
                     float writeAt = BraveTime.ScaledTimeSinceStartup;
-                    if (clientGoopBaselineInstallWritten == written) goopBaselineClaimFirstWriteAt = writeAt;
+                    if (installation.Written == written) goopBaselineClaimFirstWriteAt = writeAt;
                     goopBaselineClaimLastWriteAt = writeAt;
                 }
                 var verifyMap = GoopNativeCells(manager);
@@ -3463,7 +3434,7 @@ namespace EtgMultiplayer
                     }
                     // Cover reads only wanted cells. A surviving extra must independently
                     // fail the install, never consume the accepted-removed allowance.
-                    clientGoopBaselineInstallDropped++;
+                    installation.Dropped++;
                     goopBaselineSweepKeyIndex = goopBaselineSweepKeyList.Count;
                 }
                 if (goopBaselineSweepKeyIndex >= goopBaselineSweepKeyList.Count)
@@ -3534,7 +3505,7 @@ namespace EtgMultiplayer
                 if (map == null)
                 {
                     // A destroyed manager is a real hole, never a natural expiry (plan 4.5).
-                    goopBaselineClaimManagerMissing = true;
+                    installation.MissingManager = true;
                     goopBaselineCoverCells = null;
                     continue;
                 }
@@ -3555,17 +3526,17 @@ namespace EtgMultiplayer
                     }
                     if (map.ContainsKey(cell))
                     {
-                        goopBaselineClaimCovered++;
+                        installation.Covered++;
                         continue;
                     }
                     if (GoopBaselineBudgetMath.Expired(now, expireAt, GoopBaselineExpiryMarginSeconds))
                     {
-                        goopBaselineClaimAcceptedExpired++;
+                        installation.Expired++;
                         continue;
                     }
                     // A written cell vanished before its deadline. Only these
                     // post-write losses count against the bounded allowance.
-                    goopBaselineClaimAcceptedRemoved++;
+                    installation.Removed++;
                     if (goopBaselineClaimRemovalsLogged < GoopBaselineRemovalSampleLogs)
                     {
                         goopBaselineClaimRemovalsLogged++;
@@ -3595,18 +3566,9 @@ namespace EtgMultiplayer
         // further install ticks until a new Begin; an empty queue is not success.
         private void GoopBaselineReportStep()
         {
-            bool sameId = goopBaselineClaimId == clientGoopBaselineId
-                && goopBaselineClaimId == clientGoopBaselineInstallId;
-            long removalCap = GoopBaselineBudgetMath.RemovedCap(goopBaselineClaimWanted);
-            goopBaselineClaimRemovalCapExceeded = goopBaselineClaimAcceptedRemoved > removalCap;
-            bool claimInstalled = GoopBaselineBudgetMath.ClaimInstalled(sameId,
-                clientGoopBaselineInstallDropped, clientGoopBaselineInstallSeen,
-                clientGoopBaselineInstallExpected, goopBaselineClaimCovered,
-                goopBaselineClaimAcceptedExpired, goopBaselineClaimAcceptedRemoved,
-                goopBaselineClaimWanted, goopBaselineClaimManagerMissing);
-            clientGoopBaselineInstallWanted = goopBaselineClaimWanted;
-            clientGoopBaselineInstallCovered = goopBaselineClaimCovered
-                + goopBaselineClaimAcceptedExpired + goopBaselineClaimAcceptedRemoved;
+            long removalCap;
+            bool claimInstalled = installation.Installed(clientGoopBaselineId, goopBaselineClaimId,
+                goopBaselineClaimWanted, out removalCap);
             float writeWindow = goopBaselineClaimLastWriteAt - goopBaselineClaimFirstWriteAt;
             if (writeWindow > goopBaselineExpiryWindowMax) goopBaselineExpiryWindowMax = writeWindow;
             if (!claimInstalled)
@@ -3616,15 +3578,15 @@ namespace EtgMultiplayer
                     goopBaselineInstallStallLogged++;
                     goopBaselineInstallTimeouts++;
                     LogBoth("Goop baseline " + clientGoopBaselineId + " not installed: expected="
-                        + clientGoopBaselineInstallExpected + " seen=" + clientGoopBaselineInstallSeen
-                        + " written=" + clientGoopBaselineInstallWritten + " dropped="
-                        + clientGoopBaselineInstallDropped + " wanted=" + goopBaselineClaimWanted
-                        + " covered=" + goopBaselineClaimCovered + " accepted-expired="
-                        + goopBaselineClaimAcceptedExpired + " accepted-removed="
-                        + goopBaselineClaimAcceptedRemoved + " cap=" + removalCap
-                        + (goopBaselineClaimRemovalCapExceeded ? " reason=removal-cap-exceeded" : "")
+                        + installation.Expected + " seen=" + installation.Written
+                        + " written=" + installation.Written + " dropped="
+                        + installation.Dropped + " wanted=" + goopBaselineClaimWanted
+                        + " covered=" + installation.Covered + " accepted-expired="
+                        + installation.Expired + " accepted-removed="
+                        + installation.Removed + " cap=" + removalCap
+                        + (installation.Removed > removalCap ? " reason=removal-cap-exceeded" : "")
                         + " unexplained=" + goopBaselineClaimUnexplained
-                        + " missing-manager=" + goopBaselineClaimManagerMissing
+                        + " missing-manager=" + installation.MissingManager
                         + (goopBaselineClaimHoleSample.Length == 0 ? "" : " hole=" + goopBaselineClaimHoleSample)
                         + " (not reporting it)");
                 }
@@ -3640,16 +3602,23 @@ namespace EtgMultiplayer
                 RequestGoopBaseline("baseline-install");
                 return;
             }
-            // The baseline is published: report it so the host knows this receiver is at the
-            // snapshot, and only then accept live deltas.
-            var receipt = baselineReceipts.RecordApplied(clientGoopBaselineId, (ushort)myFloor,
-                (int)clientGoopBaselineInstallExpected, clientGoopBaselineHash, ProtocolRevision);
+            var receipt = new GoopBaselineReceiptCore.AppliedReceipt(clientGoopBaselineId, (ushort)myFloor,
+                (int)installation.Expected, clientGoopBaselineHash, ProtocolRevision);
+            while (goopBaselineReplyBuffers.Count <= BaselineTransferTracker.MaxEndProbes)
+                goopBaselineReplyBuffers.Push(new byte[GoopWire.BaselineAppliedSize]);
+            SendResult result = TrySendWorldPacketToPeer(receipt.BuildPacket(goopBaselineReplyBuffers.Peek()), manualPeer);
+            if (result == SendResult.WouldBlock) return;
+            if (result != SendResult.Sent && result != SendResult.BufferConsumed)
+            {
+                AbandonGoopBaselineAssembly();
+                RequestGoopBaseline("baseline-report");
+                return;
+            }
+            goopBaselineReplyBuffers.Pop();
+            baselineReceipts.RecordApplied(receipt);
             goopBaselineAppliedPeer = manualPeer;
             goopBaselineAppliedEpoch = (uint)sessionEpoch;
             goopBaselineReplyAt = Time.unscaledTime + GoopReplayRequestSeconds;
-            while (goopBaselineReplyBuffers.Count <= BaselineTransferTracker.MaxEndProbes)
-                goopBaselineReplyBuffers.Push(new byte[GoopWire.BaselineAppliedSize]);
-            SendWorldPacket(receipt.BuildPacket(goopBaselineReplyBuffers.Pop()), manualPeer);
             goopBaselineApplied++;
             goopBaselineAppliedReports++;
             clientGoopBaselineHash = 0;
@@ -3657,15 +3626,15 @@ namespace EtgMultiplayer
             // The snapshot is the receiver's new ground truth, so the stall counter that drove the
             // escalation starts over with it (the replay bookkeeping has just been abandoned).
             goopState.Capture.ResetRepairStalls();
-            goopBaselineAcceptedExpiredTotal += goopBaselineClaimAcceptedExpired;
-            goopBaselineAcceptedRemovedTotal += goopBaselineClaimAcceptedRemoved;
+            goopBaselineAcceptedExpiredTotal += installation.Expired;
+            goopBaselineAcceptedRemovedTotal += installation.Removed;
             GoopBaselineLogInstallSamples();
             // F1 (minilead R1-fix): "cells" is THIS claim's cell count (the old cumulative
             // counter is kept as cum=), and peak= is this claim's peak install frame.  The
             // ticket already had one misread of the cumulative as a single snapshot (7257).
             LogBoth("Goop baseline " + clientGoopBaselineId + " applied: cells=" + goopBaselineClaimWanted
-                + " accepted-expired=" + goopBaselineClaimAcceptedExpired
-                + " accepted-removed=" + goopBaselineClaimAcceptedRemoved + " cap=" + removalCap
+                + " accepted-expired=" + installation.Expired
+                + " accepted-removed=" + installation.Removed + " cap=" + removalCap
                 + " ticks=" + goopBaselineClaimTicks
                 + " peak=" + goopBaselineClaimPeakMs.ToString("F1") + "ms"
                 + " window=" + writeWindow.ToString("F3") + "s"
@@ -4013,7 +3982,7 @@ namespace EtgMultiplayer
                 // these removals (they used to ride the legacy authoritative batch); :msk/:msr do.
                 + ":msk" + goopBaselineManifestSweepKeysScanned + ":msr" + goopBaselineManifestSweepRemoved
                 + ":eg" + goopBaselineAcceptedExpiredTotal + ":ew" + goopBaselineExpiryWindowMax.ToString("F3")
-                + ":er" + goopBaselineClaimAcceptedRemoved + ":ers" + goopBaselineAcceptedRemovedTotal
+                + ":er" + installation.Removed + ":ers" + goopBaselineAcceptedRemovedTotal
                 + ":eq" + goopBaselineClaimWanted + ":eqm" + goopBaselineClaimMaxTicks
                 + ":swk" + goopBaselineSweepKeys + ":swr" + goopBaselineSweepRemoves
                 + ":swm" + goopBaselineSweepMapPeak

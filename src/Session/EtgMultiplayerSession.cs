@@ -1638,7 +1638,7 @@ namespace EtgMultiplayer
                 RunCleanupStepIsolated(cleanupPhase, "ClearRemotePlayers", delegate { ClearRemotePlayers(); });
                 // A link drop retains the local ghost waiter and the journal for authenticated rebind.
                 RunCleanupStepIsolated(cleanupPhase, "ResetMidRunJoinState", delegate { ResetMidRunJoinState(preserveLocalGhostWait: true); });
-                ClearClientLinkPresentation(cleanupPhase);
+                domainRoutes.Cleanup(EtgCleanupReason.Disconnect);
                 sessionAuthority.ReleaseSlot();
                 RunCleanupStepIsolated(cleanupPhase, "ClearPendingEnemyHits", ClearPendingEnemyHits);
                 rosterAnnouncements.InvalidateReceivedRoster();

@@ -385,19 +385,9 @@ namespace EtgMultiplayer
             Array.Clear(lobbyAcknowledgedRequests, 0, lobbyAcknowledgedRequests.Length);
         }
 
-        internal RunDifficultyRules GetAuthoritativeLobbyDifficultyRules()
-        {
-            return lobbyDifficulty;
-        }
-
         internal byte GetAuthoritativeLobbyDifficultyPresetCode()
         {
             return lobbyDifficultyKnown ? lobbyDifficulty.PresetId : (byte)255;
-        }
-
-        internal bool HasReceivedAuthoritativeLobbyDifficulty()
-        {
-            return lobbyDifficultyKnown;
         }
 
         internal bool CanLocalHostEditLobbyDifficulty()
@@ -424,9 +414,19 @@ namespace EtgMultiplayer
             }
         }
 
-        internal bool TryCommitHostLobbyDifficulty(RunDifficultyRules nextRules)
+        private void ChangeRulePreset(int direction)
         {
-            return TryCommitHostLobbyDifficulty(nextRules, false);
+            int current = GetAuthoritativeLobbyDifficultyPresetCode();
+            int index = current == (int)DifficultyPresetId.Custom ? (direction < 0 ? 2 : 0)
+                : (current + direction + 3) % 3;
+            TryCommitHostLobbyDifficulty(lobbyDifficulty.WithLobbyPreset((DifficultyPresetId)index), false);
+        }
+
+        private void ToggleLobbyDifficultyFlag(byte bit)
+        {
+            RunDifficultyRules rules = lobbyDifficulty;
+            rules.SetFlag(bit, !rules.HasFlag(bit));
+            TryCommitHostLobbyDifficulty(rules, false);
         }
 
         private bool TryCommitHostLobbyDifficulty(RunDifficultyRules nextRules, bool persistPreference)
@@ -848,7 +848,7 @@ namespace EtgMultiplayer
                     {
                         RunDifficultyRules next = p.lobbyDifficulty;
                         next.ChallengeMode = mode;
-                        p.TryCommitHostLobbyDifficulty(next);
+                        p.TryCommitHostLobbyDifficulty(next, false);
                     });
                     button.TextAlignment = TextAlignment.Center;
                     p.networkLobbyNavigation.BoardActions.Add(button);

@@ -87,7 +87,7 @@ GoopInstallQueued EnqueueGoopInstall CompactGoopInstallQueue DropSupersededGoopI
 GoopBaselineResetCommit GoopBaselineReleaseClaim GoopBaselineBeginCommit GoopBaselineCommitStep
 GoopBaselineCompleteCommit GoopBaselineManifestSweepStep GoopBaselineManifestSweepNextManager
 GoopBaselineDrainStep GoopBaselineSweepStep GoopBaselineSweepComplete GoopBaselineCoverStep
-GoopBaselineReportStep GoopBaselineBudgetMath ResetGoopBaselineInstallLedger
+GoopBaselineReportStep GoopBaselineBudgetMath GoopBaselineInstallation ResetGoopBaselineInstallLedger
 MarkGoopBaselineVerified AbandonGoopBaselineAssembly
 '@ -split '\s+'
 $parts = @('Goop','GoopBaseline','GoopNativeAdapter','GoopFriendly')
@@ -266,6 +266,8 @@ $scenario=@(
     void ClearGoopChunkInboundQueue(){}
     void GoopBaselineLogInstallSamples(){}
     void SendWorldPacket(byte[] p, PeerHandle target){sent=p;}
+    enum SendResult {Sent,BufferConsumed,WouldBlock}
+    SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle target){sent=packet;return SendResult.Sent;}
     void BroadcastWorldPacket(byte[] p){sent=p;broadcasts++;}
     void QueueOrSendGoopBaselineRefusal(uint id,ushort floor,uint hash){
         refusal=GoopWire.BuildBaselineRefused(id,floor,hash,ProtocolRevision);
@@ -547,7 +549,10 @@ $scenario=@(
 $units = @($wire,$byLeaf.get_Item('EtgMultiplayerGoopReplayTimingRules.cs'))
 if (!$Before) {
     # Only the fixture's journal setup and read-only observations change names.
-    $scenario = $scenario.Replace('opId=nextGoopOpId++','opId=Capture.AllocateOpId()').
+    $scenario = $scenario.Replace('clientGoopBaselineInstallSeen==count-1 && ','').
+        Replace('clientGoopBaselineInstallWritten','installation.Written').Replace('clientGoopBaselineInstallDropped','installation.Dropped').
+        Replace('goopBaselineClaimAcceptedRemoved','installation.Removed').Replace('goopBaselineClaimAcceptedExpired','installation.Expired').
+        Replace('opId=nextGoopOpId++','opId=Capture.AllocateOpId()').
         Replace('.goopCutApplied','.Capture.CutApplied').Replace('.goopProactiveCutPending','.Capture.ProactiveCutPending').
         Replace('.goopLiveDebtPending','.Capture.LiveDebtPending').Replace('.goopBaselineTailPending','.Repair.TailPending')
     $code += [Environment]::NewLine + ((Get-H2GoopCores $byLeaf ($code + $scenario)) -join [Environment]::NewLine)

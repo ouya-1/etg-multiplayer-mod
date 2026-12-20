@@ -302,6 +302,7 @@ public sealed class Stage578 {
 $noops = 'ResetRatMazeRecoveryBaseline BeginGunSoulWorldRecovery ClearBossRevival ClearChestRevival ClearCookieRevival ReleaseDrillRoomsOnDisconnect ClearBossAssemblies ClearHeroSacrifice ClearPastScene CancelLocalClone ClearPingSnapshot ClearPlayerShotState ClearCoopPastDuel ClearSuperhotClock ClearNetworkChallengeRooms ClearRoomChallengePlaceables ClearGhostCorpses ClearAuthoredAudioPlayback EndPersonalBook HandoffPersonalPause ClearGhosts ClearRemotePlayers ResetMapTeleportPending EndClientBossIntro ClearBossDeathView ResetCameraZoomLeases ClearBossMusicState ClearTreadnaughtPresentation ClearPendingEnemyHits ResetLobbyReadiness' -split ' '
 $noopCode = ($noops | ForEach-Object {"void $_() {}"}) -join [char]10
 $projected = $cores + [Environment]::NewLine + $projection.Code + [Environment]::NewLine + $authority.Members
+$projected = Expand-SessionCleanup $projected ([IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerSession.cs')))
 $gate = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerClientRecoveryGateCore.cs'))
 $code = $fixture.Replace('/* RECOVERY GATE */', $gate).Replace('/* PRODUCT */', $projected).Replace('/* NOOPS */', $noopCode) +
     [Environment]::NewLine + $authority.Core

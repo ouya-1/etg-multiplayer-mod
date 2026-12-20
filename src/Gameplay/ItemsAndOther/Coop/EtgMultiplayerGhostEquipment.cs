@@ -172,7 +172,6 @@ namespace EtgMultiplayer
             internal bool SettlementFinalized { get { return owner.settlementFinalized; } }
             internal bool PreHostMenu { get { return owner.networkMenuView == NetworkMenuView.SteamCreate || owner.networkMenuView == NetworkMenuView.Choose; } }
             internal bool SteamHasLobby { get { return owner.SteamHasLobby; } }
-            internal bool MenuVisible { get { return owner.networkMenu != null && owner.networkMenu.IsVisible; } }
             internal System.Guid Run { get { return owner.runId; } }
             internal System.Collections.Generic.HashSet<System.Guid> Journals { get { return owner.hostCommittedRecoveryJournals; } }
             internal EtgMultiplayer.EtgMultiplayerMidRunCatchUpState CatchUp { get { return owner.midRunCatchUpState; } }
@@ -192,7 +191,6 @@ namespace EtgMultiplayer
 
             internal bool SteamIsHostSide() { return owner.SteamIsHostSide(); }
             internal void SetSteamRoomJoinable(bool joinable, string phase) { owner.SetSteamRoomJoinable(joinable, phase); }
-            internal void LayoutMenuPresentation() { owner.LayoutMenuPresentation(); }
             internal void LogBoth(string message) { owner.LogBoth(message); }
             internal void Cleanup(string domain, System.Action action) { owner.RunCleanupStepIsolated("midrun", domain, action); }
             internal System.Guid ParticipantForSlot(int slot) { return owner.ParticipantForSlot(slot); }

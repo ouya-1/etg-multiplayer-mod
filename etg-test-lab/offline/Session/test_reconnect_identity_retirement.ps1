@@ -215,7 +215,9 @@ try {
     if (!$SourceRevision) { foreach ($field in 'Magic','BasePacketSize','MaxPeers') { $null = $generated.AppendLine((Read-Member (Read-Type 'EtgMultiplayerProtocol.cs' 'WireProtocol') $field)) } }
     $null = $generated.AppendLine('} }')
     $generatedPath = Join-Path $outputRoot 'ProductMembers.cs'
-    [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))
+    $product = $generated.ToString()
+    if ($product.Contains('domainRoutes.Cleanup(')) { $product = Expand-SessionCleanup $product (Read-Product 'EtgMultiplayerSession.cs') }
+    [IO.File]::WriteAllText($generatedPath, $product, [Text.UTF8Encoding]::new($false))
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $executable = Join-Path $outputRoot 'ReconnectIdentityRetirementTests.exe'
     $fixturePath = Join-Path $PSScriptRoot 'ReconnectIdentityRetirementTests.cs'
