@@ -31,16 +31,11 @@ namespace EtgMultiplayer
             public int chunkX, chunkY, roomId;
             public uint revision;
             public ushort partCount;
-            public int cellCount;                       // raster slots (16x16)
-            public byte[][] partBytes;                  // sender side
-            public List<GoopCellRecord>[] partCells;    // receiver side
-            public bool[] received;
+            public List<GoopCellRecord>[] partCells;
             // R1 (plan §4.3): the receiver's expanded per-part hash, computed once when the
             // part arrives so HandleGoopBaselineEnd only folds cached values.  Local cache,
             // not a wire field.
             public uint[] partHashes;
-            public bool decoded;
-            public List<GoopCellRecord> cells;
         }
 
         private readonly GoopBaselineReceiptCore baselineReceipts = new GoopBaselineReceiptCore();
@@ -478,7 +473,6 @@ namespace EtgMultiplayer
         // Cut-local revisions include native mutations that have no journal ID.
         private readonly Dictionary<DeadlyDeadlyGoopManager, ulong> goopCutManagerRevision =
             new Dictionary<DeadlyDeadlyGoopManager, ulong>();
-        private Dictionary<long, GoopBaselineChunk> goopCutChunks;
         private Dictionary<long, List<GoopCellRecord>> goopCutChunkCells;
         private Dictionary<long, List<IntVector2>> goopCutChunkPositions;
         private int goopCutTotalCells;
@@ -1059,7 +1053,6 @@ namespace EtgMultiplayer
                 goopCutManagerPositions.Add(new List<IntVector2>());
                 goopCutManagerChunkKeys.Add(new List<long>());
             }
-            goopCutChunks = new Dictionary<long, GoopBaselineChunk>();
             goopCutChunkCells = new Dictionary<long, List<GoopCellRecord>>();
             goopCutChunkPositions = new Dictionary<long, List<IntVector2>>();
             goopCutTotalCells = 0;
@@ -1303,16 +1296,9 @@ namespace EtgMultiplayer
                     List<GoopCellRecord> chunkCells;
                     if (!goopCutChunkCells.TryGetValue(key, out chunkCells))
                     {
-                        int roomId, chunkX, chunkY;
-                        GoopBaselineChunkKeyParts(key, out roomId, out chunkX, out chunkY);
                         chunkCells = new List<GoopCellRecord>();
                         goopCutChunkCells[key] = chunkCells;
                         goopCutChunkPositions[key] = new List<IntVector2>();
-                        GoopBaselineChunk chunkState = new GoopBaselineChunk();
-                        chunkState.roomId = roomId;
-                        chunkState.chunkX = chunkX;
-                        chunkState.chunkY = chunkY;
-                        goopCutChunks[key] = chunkState;
                         // Invert only the room bits: room descending, biased
                         // x then y ascending. No final whole-map key sort.
                         goopCutOrder.Add(unchecked((ulong)key) ^ (ulong.MaxValue << 42), key);
@@ -1369,12 +1355,12 @@ namespace EtgMultiplayer
             goopCutCursor.MoveNext();
             long key = goopCutCursor.Current.Value;
             goopCutOrderIndex++;
-            GoopBaselineChunk chunk = goopCutChunks[key];
+            int roomId, chunkX, chunkY;
+            GoopBaselineChunkKeyParts(key, out roomId, out chunkX, out chunkY);
             List<GoopCellRecord> cells = goopCutChunkCells[key];
             List<IntVector2> positions = goopCutChunkPositions[key];
             SortCells(cells, positions);
-            int occupied;
-            List<GoopCellRecord> raster = BuildChunkRaster(chunk, cells, positions, out occupied);
+            List<GoopCellRecord> raster = BuildChunkRaster(chunkX, chunkY, cells, positions);
             int encodedBytes;
             List<byte[]> parts = EncodeCellParts(raster, out encodedBytes);
             goopCutEncodedBytes += encodedBytes;
@@ -1385,13 +1371,9 @@ namespace EtgMultiplayer
                 AbandonGoopBaselineCut("decoded-overflow");
                 return true;
             }
-            chunk.partCount = (ushort)parts.Count;
-            chunk.partBytes = parts.ToArray();
-            chunk.received = new bool[parts.Count];
-            chunk.cellCount = raster.Count;
             GoopChunkHash hash = new GoopChunkHash();
-            hash.chunkX = chunk.chunkX;
-            hash.chunkY = chunk.chunkY;
+            hash.chunkX = chunkX;
+            hash.chunkY = chunkY;
             hash.revision = GoopBaselinePinTag | goopCutSnapshotTick;
             int partOffset = 0;
             for (int p = 0; p < parts.Count; p++)
@@ -1409,10 +1391,8 @@ namespace EtgMultiplayer
                 goopCutHashes.Add(hash);
                 // R6-P12: each part datagram declares ITS OWN decoded cell count.
                 goopCutDatagrams.Add(GoopWire.BuildChunk(goopCutId, (ushort)p, (ushort)parts.Count,
-                    chunk.chunkX, chunk.chunkY, hash.revision, chunk.roomId, partCells.Count, parts[p], ProtocolRevision));
+                    chunkX, chunkY, hash.revision, roomId, partCells.Count, parts[p], ProtocolRevision));
             }
-            chunk.partBytes = null;   // the datagrams own the bytes now
-            goopCutChunks[key] = chunk;
             goopCutEncodeMs += (Time.realtimeSinceStartup - started) * 1000f;
             return true;
         }
@@ -1594,7 +1574,6 @@ namespace EtgMultiplayer
             goopCutManagerCells = null;
             goopCutManagerPositions = null;
             goopCutManagerChunkKeys = null;
-            goopCutChunks = null;
             goopCutChunkCells = null;
             goopCutChunkPositions = null;
             goopCutOrder = null;
@@ -1726,8 +1705,8 @@ namespace EtgMultiplayer
 
         // Each definition owns a full 16x16 layer. Empty slots preserve position;
         // layers preserve overlapping native managers without last-writer data loss.
-        private static List<GoopCellRecord> BuildChunkRaster(GoopBaselineChunk chunk,
-            List<GoopCellRecord> cells, List<IntVector2> positions, out int occupied)
+        private static List<GoopCellRecord> BuildChunkRaster(int chunkX, int chunkY,
+            List<GoopCellRecord> cells, List<IntVector2> positions)
         {
             int side = GoopBaselineChunkCells;
             // R3 (plan §4.4 ⑤): both buffers are reused across chunks; the raster is consumed
@@ -1746,15 +1725,13 @@ namespace EtgMultiplayer
                 empty.stateFlags = GoopCellFlags.EmptySlot;
                 raster.Add(empty);
             }
-            occupied = 0;
             for (int i = 0; i < cells.Count; i++)
             {
-                int slotX = positions[i].x - (chunk.chunkX << 4);
-                int slotY = positions[i].y - (chunk.chunkY << 4);
+                int slotX = positions[i].x - (chunkX << 4);
+                int slotY = positions[i].y - (chunkY << 4);
                 if (slotX < 0 || slotY < 0 || slotX >= side || slotY >= side) continue;
                 int layer = definitions.IndexOf(cells[i].definitionIndex);
                 raster[layer * side * side + slotY * side + slotX] = cells[i];
-                occupied++;
             }
             return raster;
         }
@@ -1791,14 +1768,6 @@ namespace EtgMultiplayer
                 goopBaselinePartCellCounts.Add(currentCells);
             }
             return parts;
-        }
-
-        private static List<GoopCellRecord> CellsOfPart(byte[] payload)
-        {
-            List<GoopCellRecord> cells;
-            GoopWireError error;
-            if (!GoopWire.TryDecodeCells(payload, 0, payload.Length, out cells, out error)) return new List<GoopCellRecord>();
-            return cells;
         }
 
         private static bool SameCell(GoopCellRecord a, GoopCellRecord b)
@@ -1984,6 +1953,16 @@ namespace EtgMultiplayer
             goopChunkInboundQueue.Clear();
             pendingGoopBaselineEndPacket = null;
             pendingGoopBaselineEndId = 0;
+        }
+
+        private bool RetireGoopBaselineIfFloorChanged()
+        {
+            if (clientGoopBaselineFloor == myFloor) return false;
+            goopBaselineFloorBarrier++;
+            AbandonGoopBaselineAssembly();
+            clientGoopBaselineFloor = myFloor;
+            RequestGoopReplay("baseline-floor");
+            return true;
         }
 
         private void AbandonGoopBaselineAssembly()
@@ -2422,52 +2401,17 @@ namespace EtgMultiplayer
                 goopBaselineStaleDrops++;
                 return;
             }
-            // P4 / plan 10.4 floor barrier: the announced baseline was cut for the floor this receiver
-            // was on when it arrived.  If the floor changed while its parts were in flight, the parts
-            // describe a floor that is no longer current, so the assembly is dropped and the current
-            // floor's baseline is requested instead.  `clientGoopBaselineFloor` was captured at Begin
-            // for exactly this comparison - before P4 it was written and never read.  Clearing the
-            // announced id is what keeps the remaining parts of the old baseline out of the assembly
-            // (they land in the stale counter) and makes the old baseline's End return silently
-            // instead of being counted as an aggregate mismatch.
-            if (clientGoopBaselineFloor != myFloor)
-            {
-                goopBaselineFloorBarrier++;
-                // S3-01/S3-04: the barrier drops the assembly *including* its phase and
-                // install ledger - a block cut for another floor must not keep a live
-                // Applied claim, and the watchdog must not treat it as pending progress.
-                AbandonGoopBaselineAssembly();
-                clientGoopBaselineFloor = myFloor;
-                RequestGoopReplay("baseline-floor");
-                return;
-            }
+            if (RetireGoopBaselineIfFloorChanged()) return;
             long key = GoopBaselineChunkKey(chunk.roomId, chunk.chunkX, chunk.chunkY);
             GoopBaselineChunk entry;
-            if (!clientGoopBaselineParts.TryGetValue(key, out entry))
-            {
-                if (clientGoopBaselineParts.Count >= clientGoopBaselineChunks)
-                {
-                    goopBaselineShapeRejects++;
-                    return;
-                }
-                entry = new GoopBaselineChunk();
-                entry.chunkX = chunk.chunkX;
-                entry.chunkY = chunk.chunkY;
-                entry.roomId = chunk.roomId;
-                entry.revision = chunk.revision;
-                entry.partCount = chunk.partCount;
-                entry.partCells = new List<GoopCellRecord>[chunk.partCount];
-                entry.received = new bool[chunk.partCount];
-                entry.partHashes = new uint[chunk.partCount];
-                clientGoopBaselineParts[key] = entry;
-            }
-            if (entry.revision != chunk.revision)
+            bool existing = clientGoopBaselineParts.TryGetValue(key, out entry);
+            if (existing && entry.revision != chunk.revision)
             {
                 goopBaselineShapeRejects++;
                 return;
             }
-            if (entry.partCount != chunk.partCount || chunk.partIndex >= entry.partCount
-                || entry.received[chunk.partIndex])
+            if (existing && (entry.partCount != chunk.partCount || chunk.partIndex >= entry.partCount
+                || entry.partCells[chunk.partIndex] != null))
             {
                 // R6-P12: this guard was the last silent return - 128 chunk datagrams
                 // reached the handler, 4 were accepted, and 0 were counted as stale or
@@ -2485,13 +2429,25 @@ namespace EtgMultiplayer
             }
             // ValidateChunk already checked the declared count, the payload hash and
             // the decoding, so the cells kept here are the host's exact records.
-            if ((ulong)clientGoopBaselineReceivedCells + (uint)cells.Count > clientGoopBaselineDecodedCells)
+            if ((!existing && clientGoopBaselineParts.Count >= clientGoopBaselineChunks)
+                || (ulong)clientGoopBaselineReceivedCells + (uint)cells.Count > clientGoopBaselineDecodedCells)
             {
                 goopBaselineShapeRejects++;
                 return;
             }
+            if (!existing)
+            {
+                entry = new GoopBaselineChunk();
+                entry.chunkX = chunk.chunkX;
+                entry.chunkY = chunk.chunkY;
+                entry.roomId = chunk.roomId;
+                entry.revision = chunk.revision;
+                entry.partCount = chunk.partCount;
+                entry.partCells = new List<GoopCellRecord>[chunk.partCount];
+                entry.partHashes = new uint[chunk.partCount];
+                clientGoopBaselineParts.Add(key, entry);
+            }
             entry.partCells[chunk.partIndex] = cells;
-            entry.received[chunk.partIndex] = true;
             // R1 (plan §4.3): HashCells already ran once inside ValidateChunk's payload check;
             // this is the receiver's expanded projection of the same cells, cached here so the
             // End handler and every later aggregate pass never re-hash a part again.
@@ -2509,7 +2465,7 @@ namespace EtgMultiplayer
 
         private bool GoopBaselineChunkReady(GoopBaselineChunk chunk)
         {
-            for (int i = 0; i < chunk.partCount; i++) if (!chunk.received[i]) return false;
+            for (int i = 0; i < chunk.partCount; i++) if (chunk.partCells[i] == null) return false;
             return true;
         }
 
@@ -2539,7 +2495,6 @@ namespace EtgMultiplayer
             {
                 pendingGoopBaselineEndPacket = packet;
                 pendingGoopBaselineEndId = baselineId;
-                goopBaselineProgressAt = Time.unscaledTime;
                 return;
             }
             ProcessGoopBaselineEndNow(packet);
@@ -2560,19 +2515,7 @@ namespace EtgMultiplayer
                 return;
             }
             if (baselineId != clientGoopBaselineId || clientGoopBaselineId == 0) return;
-            // P4 / plan 10.4: the same floor barrier as the chunk path, for the case where the very
-            // next datagram of a superseded snapshot is its End.  Counted once per floor change
-            // because the field is re-baselined here.
-            if (clientGoopBaselineFloor != myFloor)
-            {
-                goopBaselineFloorBarrier++;
-                // S3-01/S3-04: same barrier and same reasoning as the chunk path - the
-                // abandoned assembly takes its phase and install ledger with it.
-                AbandonGoopBaselineAssembly();
-                clientGoopBaselineFloor = myFloor;
-                RequestGoopReplay("baseline-floor");
-                return;
-            }
+            if (RetireGoopBaselineIfFloorChanged()) return;
             // R1 (plan §4.3): the End handler's work is constant in the cell count - it only
             // folds the per-part hashes HandleGoopChunk already cached, checks the aggregate and
             // the declared size, and parks the verified block in Committing.  The per-cell
@@ -2807,14 +2750,7 @@ namespace EtgMultiplayer
                 && clientGoopBaselinePhase != GoopBaselinePhaseInstalling) return;
             // P4 floor barrier on the tick path: a block cut for another floor must never be
             // installed, and Committing/Drain state dies with the assembly (plan N5 6).
-            if (clientGoopBaselineId != 0 && clientGoopBaselineFloor != myFloor)
-            {
-                goopBaselineFloorBarrier++;
-                AbandonGoopBaselineAssembly();
-                clientGoopBaselineFloor = myFloor;
-                RequestGoopReplay("baseline-floor");
-                return;
-            }
+            if (clientGoopBaselineId != 0 && RetireGoopBaselineIfFloorChanged()) return;
             if (goopBaselineInstallStage == GoopBaselineStageIdle) return;
             float started = Time.realtimeSinceStartup;
             goopBaselineInstallTickStarted = started;

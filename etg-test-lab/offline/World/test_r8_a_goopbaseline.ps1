@@ -44,7 +44,7 @@ ProcessGoopBaselineEndNow TickGoopBaselineInstall GoopBaselineBeginCommit GoopBa
 GoopBaselineManifestSweepStep GoopBaselineManifestSweepNextManager GoopBaselineDrainStep GoopBaselineSweepStep
 GoopBaselineSweepComplete GoopBaselineCoverStep GoopBaselineReportStep MarkGoopBaselineVerified PublishGoopBaselineCut
 EnqueueGoopInstall CompactGoopInstallQueue DropSupersededGoopInstall GoopBaselineResetCommit GoopBaselineReleaseClaim
-ResetGoopBaselineInstallLedger AbandonGoopBaselineAssembly ClearGoopBaselineFloorState ClearGoopChunkInboundQueue
+ResetGoopBaselineInstallLedger RetireGoopBaselineIfFloorChanged AbandonGoopBaselineAssembly ClearGoopBaselineFloorState ClearGoopChunkInboundQueue
 QueueOrSendGoopBaselineRefusal FlushPendingGoopBaselineRefusal ClearPendingGoopBaselineRefusal
 TickGoopBaselineWatchdog TickGoopRepair GoopRepairSettled GoopBaselineWantAllowed RequestGoopReplay RequestGoopBaseline
 GoopCut MinGoopUnresolved GoopDefinitionWant NoteGoopDefinitionNeed GoopHostRequestWork HandleGoopRequest
@@ -60,7 +60,7 @@ GoopCellAuthorityHost GoopCellCaptureGate GoopRecord GoopRecordCell GoopPublishA
 GoopTickClock goopHostTick SanitizeGoopFadePeriod IsGoopIgniteKind IsGoopTransformKind GoopTransformLifespanSeconds
 NoteGoopUnjournaledMutation NoteGoopCutManagerMutation BuildGoopOps RemainingTicks
 '@ -split '\s+'
-if ($BeforeR8A) { $members = $members -cne 'GoopLiveCoverage' -cne 'GoopBaselineInstallation' }
+if ($BeforeR8A) { $members = $members -cne 'GoopLiveCoverage' -cne 'GoopBaselineInstallation' -cne 'RetireGoopBaselineIfFloorChanged' }
 else { $members = @($members | Where-Object { $_ -cnotin 'GoopCellCreation','GoopHasNewerCellCreation' }) + 'FriendlyGoopReplayGuardCore' }
 $fixture = @'
 using System;
@@ -250,6 +250,9 @@ public partial class EtgMultiplayerPlugin {
                 Check(p.goopBaselineInstallStage==GoopBaselineStageReport && p.sent.Count==0 && p.installation.Written==1
                     && !p.baselineReceipts.LastApplied.HasValue && p.clientGoopBaselineVerifiedIds.Count==0
                     && p.appliedGoopOpPrefix==0 && p.goopBaselineAppliedReports==0,"blocked report holds install without publishing");
+                p.RequestGoopBaseline("gap"); Time.unscaledTime+=4; p.TickGoopRepair();
+                Check(p.sent.Count==0 && p.goopBaselineRequested && p.appliedGoopOpPrefix==0
+                    && !p.baselineReceipts.LastApplied.HasValue,"blocked report suppresses pending baseline requests and publication");
                 p.TickGoopBaselineInstall();
                 Check(p.installation.Written==1 && p.goopBaselineReplyBuffers.Count==BaselineTransferTracker.MaxEndProbes+1,
                     "retry neither rewrites cells nor spends buffers");

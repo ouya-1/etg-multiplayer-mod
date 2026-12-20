@@ -722,14 +722,14 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<long, GoopBaselineChunk> pair in clientGoopBaselineParts)
             {
                 bool whole = true;
-                bool[] received = pair.Value.received;
-                for (int i = 0; i < received.Length; i++)
+                List<GoopCellRecord>[] parts = pair.Value.partCells;
+                for (int i = 0; i < parts.Length; i++)
                 {
-                    if (received[i]) continue;
+                    if (parts[i] != null) continue;
                     whole = false;
                     missingParts++;
                     if (sample == "none")
-                        sample = pair.Key + "#" + i + "/" + received.Length;
+                        sample = pair.Key + "#" + i + "/" + parts.Length;
                 }
                 if (whole) completeChunks++;
             }
