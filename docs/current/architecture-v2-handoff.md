@@ -4,6 +4,12 @@
 
 此前两份 `CONDITIONAL_GO` 仅作 Wave1–3+D10 的阶段评估，不替代原始 V2 单向依赖和业务局部化目标。以下协议改动均仅离线，未实机、部署或用 WINDOW；wire255、compat410 不变。
 
+### `CoinWire`/`PickupWire` 与 `RocketPacketWire`（基线 `main@d0cca20e7`，#3192/#3193）
+
+- **#3192（`PacketEconomy` S2）**：新增纯 BCL/C# 5 `src/Networking/CoinWire.cs`（9 opcode + 9 bodySize，不含 `0x4B`）与 `src/Networking/PickupWire.cs`（10 opcode + 4 布局常量），`PacketEconomy` 复用两者与 `WireProtocol.BasePacketSize`（宿主常量读取 `61→22`）；五个宿主保留同名/类型/可见性反向别名；未碰 `ActiveEffectFeedback`/`ModProtocolIngress`/`Protocol`。独立 C# 5 编译仅引用 `mscorlib`。同步 17 个当前侧投影（含扫 696 manifest 补出的 7 项），41/41 实跑通过。
+- **#3193（`PacketCombat` S2）**：新增纯 BCL/C# 5 `src/Networking/RocketPacketWire.cs`（`0x71/0x72` 判形与 4 常量），`PacketCombat`（调用 `5→4`、常量 `46→43`）与 `RocketSync` 共用，保留 `0x73`（24B 不验 rev）/解码/缓存/ACK，删除 `ActiveEffectFeedback` 失活 `Rocket` 桥。同步 `B03`（含 `RocketPacketWireTests.cs` 1,000 例/65,536×`0 B`）、`R11B`、`W15-06`、`B08`、`B07`、`K2`（`RocketSync` 无条件校验双侧接线 + 内存回退负控）。
+- **独立静审与门禁（`C:\workbase\etg-v2-phaseb-batch3`）**：`pb_econ2_re_review`（`#3192`）与 `pb_combat2_k2_tighten`（`#3193`）均 `GO`。`BuildOnly`/`Harmony`/`2096`/`Core 11/11` 全 0；`Affected`（35 条变更路径）**708 PASS / 0 FAIL / 0 TIMEOUT / 0 MISSING / 52 BLOCKED / 0 NOT_RUN_FAILFAST**，较 `pb-batch2-r2-affected.json` 逐 ID **0 差异**；K2 收紧后复跑 `exit 0`（66 checks）。
+
 ### `PacketSession` / `PacketWorld` / `PacketPlayer` 首片（基线 `main@5fa30e95b`，#3188/#3189/#3190）
 
 - **#3188（`PacketSession` S1）**：4 处 `PacketSize` 改引 `WireProtocol.BasePacketSize`，2 处 `ReadParticipantId` 改引 `EnvelopeCodec.ReadGuid`（保持长度短路与非授权语义），删除 `EtgMultiplayerGhostEquipment` 失活的 `ReadParticipantId` 包装（调用 `5→3`，宿主常量 `34→30`）。同步 `test_reconnect_wait.ps1` 的 `B09` 真实 `BasePacketSize` 与 `ReadGuid` 投影（兼修 `test_steam_packet_membership.ps1`）。

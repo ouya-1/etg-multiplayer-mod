@@ -10,8 +10,8 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private const int MaxPickupStateBytes = 900;
-        private const int PickupStateMinimum = 31;
+        private const int MaxPickupStateBytes = PickupWire.MaxPickupStateBytes;
+        private const int PickupStateMinimum = PickupWire.StateMinimum;
         private static readonly FieldInfo PassivePickedThisRun = typeof(PassiveItem).GetField(
             "m_pickedUpThisRun", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo ActivePickedThisRun = typeof(PlayerItem).GetField(

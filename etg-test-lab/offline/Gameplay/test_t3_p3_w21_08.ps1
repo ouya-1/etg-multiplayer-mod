@@ -59,6 +59,8 @@ $currencyConstants = 'CoinClaimPacketSize CoinGrantPacketSize CoinGrantAckPacket
 $code = @(
     'using System; using System.Net; using System.Collections.Generic; using System.Reflection; using System.Runtime.InteropServices; using UnityEngine; using Dungeonator; using HarmonyLib;'
     'namespace BepInEx { }'
+    (Unit CoinWire.cs).Members[0].ToString()
+    (Unit PickupWire.cs).Members[0].ToString()
     (Unit EtgMultiplayerIncome.cs).Members[0].ToString()
     (Unit EtgMultiplayerPersonalCoinRules.cs).Members[0].ToString()
     (Unit EtgMultiplayerCurrencyPacketAdapters.cs).Members[0].ToString()

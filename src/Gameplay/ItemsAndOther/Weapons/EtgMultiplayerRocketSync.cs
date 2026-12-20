@@ -10,10 +10,10 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private const byte MsgRocketState = 0x71;
-        private const byte MsgRocketEnd = 0x72;
-        private const byte MsgRocketAck = 0x73;
-        private const int RocketHeaderSize = 80;
+        private const byte MsgRocketState = RocketPacketWire.State;
+        private const byte MsgRocketEnd = RocketPacketWire.End;
+        private const byte MsgRocketAck = RocketPacketWire.Ack;
+        private const int RocketHeaderSize = RocketPacketWire.HeaderSize;
         private static readonly UTF8Encoding RocketUtf8 = new UTF8Encoding(false, true);
         private static readonly Func<SkyRocket, SkyRocket.SkyRocketState> RocketNativeState = RocketGetter<SkyRocket.SkyRocketState>("m_state");
         private static readonly Func<SkyRocket, float> RocketNativeTimer = RocketGetter<float>("m_timer");
@@ -342,10 +342,7 @@ namespace EtgMultiplayer
 
         private static bool IsCompleteRocketPacketSlice(PacketSlice packet)
         {
-            return packet.Length >= RocketHeaderSize && packet[7] == ProtocolRevision
-                && packet.ReadUInt16(68) > 0 && packet.ReadUInt16(68) <= 96
-                && (packet.ReadUInt16(70) == 0 || packet.ReadUInt16(70) == 32)
-                && packet.Length == RocketHeaderSize + packet.ReadUInt16(68) + packet.ReadUInt16(70);
+            return RocketPacketWire.IsComplete(packet, ProtocolRevision);
         }
 
         private static bool ReadRocketPacket(byte[] packet, RocketVisual previous, out RocketFrame frame)

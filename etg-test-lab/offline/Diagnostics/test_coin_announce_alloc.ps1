@@ -40,6 +40,8 @@ $ring = Slice $rules 'internal static class CoinAnnounceRingRules' ([char]10 + '
 $builder = (Slice $runtime 'internal static byte[] BuildCoinAnnounce(' 'internal static void RecordHostRecentTeamMint(').Replace('internal static byte[]','private byte[]').Replace('Port port, ','').Replace('Port.Put','CoinNativeWords.').Replace('Port.','').Replace('port.StampCoinPacket','StampCoinPacket').Replace('port.currencyState.coinIncomeProgress.MinUnadoptedCoinToken','minUnadoptedCoinToken').Replace('port.currencyState.coinIncomeProgress.NextCoinAnnounceToken','nextCoinAnnounceToken').Replace('RecomputeMinUnadoptedCoinToken(port)','RecomputeMinUnadoptedCoinToken()')
 $code = @"
 using System;
+using EtgMultiplayer;
+$(Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Join-Path $root 'src') 'CoinWire.cs'))
 public class CoinAnnounceCheck {
     const uint Magic = 0x4D475445;
     const byte ProtocolRevision = 255;

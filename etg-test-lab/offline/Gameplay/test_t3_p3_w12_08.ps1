@@ -3,7 +3,8 @@ $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $source=[IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerSharing.cs'))
 $adapter=[IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/ItemsAndOther/Economy/EtgMultiplayerCurrencyClaims.cs'))
-foreach($pin in @('MsgPickupShare = 0x58','MsgPickupShareResult = 0x59','BuildPickupControl(MsgPickupShare, p.Id(entry))','BuildPickupControl(MsgPickupShareResult, id)','BitConverter.ToInt32(packet, 8)','result[12] = accepted ? (byte)1 : (byte)0','PickupSharingService.WithinRadius((position - p.Position(entry)).sqrMagnitude)','PickupSharingService.Request<T, P>(p, p.Id(entry))','PickupSharingService.Authorize<T, P>(p, id, peer.participantId, peer.assignedSlot)')) {
+$wire=[IO.File]::ReadAllText((Join-Path $root 'src/Networking/PickupWire.cs'))
+foreach($pin in @('internal const byte MsgPickupShare = PickupWire.Share;','internal const byte MsgPickupShareResult = PickupWire.ShareResult;','BuildPickupControl(MsgPickupShare, p.Id(entry))','BuildPickupControl(MsgPickupShareResult, id)','BitConverter.ToInt32(packet, 8)','result[12] = accepted ? (byte)1 : (byte)0','PickupSharingService.WithinRadius((position - p.Position(entry)).sqrMagnitude)','PickupSharingService.Request<T, P>(p, p.Id(entry))','PickupSharingService.Authorize<T, P>(p, id, peer.participantId, peer.assignedSlot)')) {
  if(!$adapter.Contains($pin)){throw "Missing adapter contract: $pin"}
 }
 $hostAdapter=[IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/ItemsAndOther/Economy/EtgMultiplayerCoinAttract.cs'))
@@ -47,6 +48,7 @@ namespace EtgMultiplayer {
  public static class ShareW1208Test {
   static int count; static void Need(bool b,string tag){if(!b)throw new Exception(tag);count++;}
   public static int Run(){
+   Need(PickupWire.Share == 0x58 && PickupWire.ShareResult == 0x59,"sharing opcodes");
    var w=new World(); var p=new ShareWorld{w=w}; var e=new Item{owner=w.local,id=7,x=2.5f};w.items.Add(e.id,e);
    Need(PickupSharingService.Request<Item,ShareWorld>(p,7)&&e.pending&&w.sends==1&&e.owner==w.local,"request does not publish");
    Need(PickupSharingService.Request<Item,ShareWorld>(p,7)&&w.sends==1,"repeated request does not resend");
@@ -70,5 +72,5 @@ namespace EtgMultiplayer {
  }
 }
 '@
-Add-Type -CompilerOptions '/langversion:5','/nowarn:0649,0414' -TypeDefinition ($source + [Environment]::NewLine + $fixture)
+Add-Type -CompilerOptions '/langversion:5','/nowarn:0649,0414' -TypeDefinition (($source,$wire,$fixture) -join [Environment]::NewLine)
 "PASS W12-08 C#5 checks=$([EtgMultiplayer.ShareW1208Test]::Run())"

@@ -20,8 +20,8 @@ namespace EtgMultiplayer
     // existing session, claim, wallet and delivery stores for every operation.
     internal sealed class CurrencyClaimCoordinator
     {
-        internal const byte MsgPickupShare = 0x58;
-        internal const byte MsgPickupShareResult = 0x59;
+        internal const byte MsgPickupShare = PickupWire.Share;
+        internal const byte MsgPickupShareResult = PickupWire.ShareResult;
         internal readonly HashSet<int> PublishedPickupIds = new HashSet<int>();
         internal readonly PickupShareInputLatchCore InputLatch = new PickupShareInputLatchCore();
         internal long PickupSharesCommitted { get; private set; }

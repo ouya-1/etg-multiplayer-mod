@@ -23,52 +23,52 @@ namespace EtgMultiplayer
                     valid = RatTheftVisualWire.IsCompletePacket(data, offset, length, WireProtocol.Revision);
                     break;
 
-                case Port.MsgCoinSpawn:
-                    valid = IsCoin(data, offset, length, Port.CoinSpawnPacketSize);
+                case CoinWire.Spawn:
+                    valid = IsCoin(data, offset, length, CoinWire.SpawnBodySize);
                     break;
-                case Port.MsgCoinClaim:
-                    valid = IsCoin(data, offset, length, Port.CoinClaimPacketSize);
+                case CoinWire.Claim:
+                    valid = IsCoin(data, offset, length, CoinWire.ClaimBodySize);
                     break;
-                case Port.MsgCoinGrant:
-                    valid = IsCoin(data, offset, length, Port.CoinGrantPacketSize);
+                case CoinWire.Grant:
+                    valid = IsCoin(data, offset, length, CoinWire.GrantBodySize);
                     break;
-                case Port.MsgCoinRemove:
-                    valid = IsCoin(data, offset, length, Port.CoinRemovePacketSize);
+                case CoinWire.Remove:
+                    valid = IsCoin(data, offset, length, CoinWire.RemoveBodySize);
                     break;
-                case Port.MsgCoinGrantAck:
-                    valid = IsCoin(data, offset, length, Port.CoinGrantAckPacketSize);
+                case CoinWire.GrantAck:
+                    valid = IsCoin(data, offset, length, CoinWire.GrantAckBodySize);
                     break;
-                case Port.MsgCoinLedger:
-                    valid = IsCoin(data, offset, length, Port.CoinLedgerPacketSize);
+                case CoinWire.Ledger:
+                    valid = IsCoin(data, offset, length, CoinWire.LedgerBodySize);
                     break;
-                case Port.MsgCoinAnnounce:
-                    valid = IsCoin(data, offset, length, Port.CoinAnnouncePacketSize);
+                case CoinWire.Announce:
+                    valid = IsCoin(data, offset, length, CoinWire.AnnounceBodySize);
                     break;
-                case Port.MsgCoinAdopt:
-                    valid = IsCoin(data, offset, length, Port.CoinAdoptPacketSize);
+                case CoinWire.Adopt:
+                    valid = IsCoin(data, offset, length, CoinWire.AdoptBodySize);
                     break;
-                case Port.MsgCoinResult:
-                    valid = IsCoin(data, offset, length, Port.CoinResultPacketSize);
+                case CoinWire.Result:
+                    valid = IsCoin(data, offset, length, CoinWire.ResultBodySize);
                     break;
                 case CoinBaselineWire.Message:
                     valid = CoinBaselineWire.ValidateSlice(PacketInput.Slice(data, offset, length));
                     break;
 
-                case Port.MsgPickupDrop:
-                case Port.MsgPickupSpawn:
-                case Port.MsgPickupRemove:
+                case PickupWire.Drop:
+                case PickupWire.Spawn:
+                case PickupWire.Remove:
                     valid = IsPickupState(data, offset, length, opcode);
                     break;
                 // Pickup control and sharing use the ordinary fixed-size record,
                 // not the independent NPC trade request/reply format.
-                case Port.MsgPickupClaim:
-                case Port.MsgPickupAck:
-                case Port.MsgPickupDropAck:
-                case Port.MsgPickupReject:
-                case Port.MsgPickupShare:
-                case Port.MsgPickupShareResult:
-                case Port.MsgPickupRetract:
-                    valid = length == Port.PacketSize;
+                case PickupWire.Claim:
+                case PickupWire.Ack:
+                case PickupWire.DropAck:
+                case PickupWire.Reject:
+                case PickupWire.Share:
+                case PickupWire.ShareResult:
+                case PickupWire.Retract:
+                    valid = length == WireProtocol.BasePacketSize;
                     break;
                 case Port.MsgActiveItemUse:
                 case Port.MsgActiveItemUsed:
@@ -152,11 +152,11 @@ namespace EtgMultiplayer
 
         private static bool IsPickupState(byte[] data, int offset, int length, byte opcode)
         {
-            if (length < Port.PickupSpawnLength || data[offset + 7] != WireProtocol.Revision) return false;
-            if (opcode != Port.MsgPickupSpawn && data[offset + 23] != 0
-                && !(opcode == Port.MsgPickupRemove && data[offset + 22] == 255 && data[offset + 23] == 1)) return false;
+            if (length < PickupWire.SpawnLength || data[offset + 7] != WireProtocol.Revision) return false;
+            if (opcode != PickupWire.Spawn && data[offset + 23] != 0
+                && !(opcode == PickupWire.Remove && data[offset + 22] == 255 && data[offset + 23] == 1)) return false;
             int size = BitConverter.ToUInt16(data, offset + 20);
-            return size <= Port.MaxPickupStateBytes && length == Port.PickupHeaderSize + size;
+            return size <= PickupWire.MaxPickupStateBytes && length == PickupWire.HeaderSize + size;
         }
 
         private static bool IsFinite(float value)
@@ -166,12 +166,12 @@ namespace EtgMultiplayer
 
         private static bool IsSellPickup(byte[] data, int offset, int length)
         {
-            if (length < Port.PickupSpawnLength + Port.SellPickupTailSize || data[offset + 7] != WireProtocol.Revision
+            if (length < PickupWire.SpawnLength + Port.SellPickupTailSize || data[offset + 7] != WireProtocol.Revision
                 || data[offset + 22] != 0 || data[offset + 23] != 0) return false;
             int size = BitConverter.ToUInt16(data, offset + 20);
-            if (size < Port.PickupStateMinimum || size > Port.MaxPickupStateBytes
-                || length != Port.PickupHeaderSize + size + Port.SellPickupTailSize) return false;
-            int tail = offset + Port.PickupHeaderSize + size;
+            if (size < PickupWire.StateMinimum || size > PickupWire.MaxPickupStateBytes
+                || length != PickupWire.HeaderSize + size + Port.SellPickupTailSize) return false;
+            int tail = offset + PickupWire.HeaderSize + size;
             if (BitConverter.ToUInt32(data, tail) == 0) return false;
             float scale = BitConverter.ToSingle(data, tail + 4);
             return IsFinite(scale) && scale >= 0f && scale <= 1f;

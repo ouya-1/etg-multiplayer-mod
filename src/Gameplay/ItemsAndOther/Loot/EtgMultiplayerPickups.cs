@@ -11,22 +11,22 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private const byte MsgPickupDrop = 0x50;
-        private const byte MsgPickupSpawn = 0x51;
-        private const byte MsgPickupClaim = 0x52;
-        private const byte MsgPickupRemove = 0x53;
-        private const byte MsgPickupAck = 0x55;
-        private const byte MsgPickupDropAck = 0x56;
-        private const byte MsgPickupReject = 0x57;
+        private const byte MsgPickupDrop = PickupWire.Drop;
+        private const byte MsgPickupSpawn = PickupWire.Spawn;
+        private const byte MsgPickupClaim = PickupWire.Claim;
+        private const byte MsgPickupRemove = PickupWire.Remove;
+        private const byte MsgPickupAck = PickupWire.Ack;
+        private const byte MsgPickupDropAck = PickupWire.DropAck;
+        private const byte MsgPickupReject = PickupWire.Reject;
         // Protocol 28: the client that announced a drop says the drop is gone again.  A gun whose
         // throw returns to its thrower (or any drop the local game takes back) is that player's own
         // object again, so the shared copy the host already made for it is a phantom - a second gun
         // of the same id lying in a world where the thrower is holding it.  Without this message the
         // only options were destroying the player's own object (the harm this replaced) or leaving
         // the phantom in place, and both were measured.
-        private const byte MsgPickupRetract = 0x5A;
-        private const int PickupHeaderSize = 40;
-        private const int PickupSpawnLength = PickupHeaderSize + PickupStateMinimum;
+        private const byte MsgPickupRetract = PickupWire.Retract;
+        private const int PickupHeaderSize = PickupWire.HeaderSize;
+        private const int PickupSpawnLength = PickupWire.SpawnLength;
         private const int PickupDropLength = PickupSpawnLength;
         private const int PickupRemoveLength = PickupSpawnLength;
         private const int PickupClaimLength = PacketSize;

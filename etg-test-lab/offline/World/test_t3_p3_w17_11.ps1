@@ -75,7 +75,7 @@ $realOwner = @(
 ) -join [Environment]::NewLine
 $key = (Top 'Networking/EtgMultiplayerProtocol.cs' WireSessionKey).ToString()
 $realTrees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
-foreach ($file in @("$economy/EtgMultiplayerIncome.cs","$economy/EtgMultiplayerCoinIncomeProgressCore.cs",
+foreach ($file in @('Networking/CoinWire.cs',"$economy/EtgMultiplayerIncome.cs","$economy/EtgMultiplayerCoinIncomeProgressCore.cs",
     "$economy/EtgMultiplayerMetaCoinRules.cs","$economy/EtgMultiplayerPersonalCoinRules.cs","$economy/EtgMultiplayerCoinRegistrationCore.cs",
     "$economy/EtgMultiplayerCoinAnnounceRingRules.cs","$economy/EtgMultiplayerIncomeBaselineGateCore.cs",
     "$loot/EtgMultiplayerSharedPickupSpawnScopeCore.cs",'Session/EtgMultiplayerSessionAuthorityCore.cs')) {

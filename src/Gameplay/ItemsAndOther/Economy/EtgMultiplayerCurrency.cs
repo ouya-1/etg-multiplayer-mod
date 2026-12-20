@@ -51,32 +51,32 @@ namespace EtgMultiplayer
     {
         private readonly EtgMultiplayerCurrencyState currencyState = new EtgMultiplayerCurrencyState();
 
-        private const byte MsgCoinSpawn = 0x40;
-        private const byte MsgCoinClaim = 0x41;
-        private const byte MsgCoinGrant = 0x42;
-        private const byte MsgCoinRemove = 0x43;
-        private const byte MsgCoinGrantAck = 0x44;
-        private const byte MsgCoinLedger = 0x45;
-        private const byte MsgCoinAnnounce = 0x46;
-        private const byte MsgCoinAdopt = 0x47;
+        private const byte MsgCoinSpawn = CoinWire.Spawn;
+        private const byte MsgCoinClaim = CoinWire.Claim;
+        private const byte MsgCoinGrant = CoinWire.Grant;
+        private const byte MsgCoinRemove = CoinWire.Remove;
+        private const byte MsgCoinGrantAck = CoinWire.GrantAck;
+        private const byte MsgCoinLedger = CoinWire.Ledger;
+        private const byte MsgCoinAnnounce = CoinWire.Announce;
+        private const byte MsgCoinAdopt = CoinWire.Adopt;
         // 0x4A/0x4B are the first ids free after the coin block: 0x48/0x49 are
         // the G-batch goop messages, and a collision here would be a silently
         // misrouted payload.
-        private const byte MsgCoinResult = 0x4A;
+        private const byte MsgCoinResult = CoinWire.Result;
         private const byte MsgCoinBaseline = 0x4B;
 
         // Exact sizes, derived from the field lists above: no padding, because
         // IsCompletePacket validates the length exactly and a declared size
         // larger than the fields would silently accept trailing garbage.
-        private const int CoinSpawnPacketSize = 38;
-        private const int CoinClaimPacketSize = 22;
-        private const int CoinGrantPacketSize = 65;
-        private const int CoinRemovePacketSize = 15;
-        private const int CoinGrantAckPacketSize = 51;
-        private const int CoinLedgerPacketSize = 65;
-        private const int CoinAnnouncePacketSize = 38;
-        private const int CoinAdoptPacketSize = 22;
-        private const int CoinResultPacketSize = 37;
+        private const int CoinSpawnPacketSize = CoinWire.SpawnBodySize;
+        private const int CoinClaimPacketSize = CoinWire.ClaimBodySize;
+        private const int CoinGrantPacketSize = CoinWire.GrantBodySize;
+        private const int CoinRemovePacketSize = CoinWire.RemoveBodySize;
+        private const int CoinGrantAckPacketSize = CoinWire.GrantAckBodySize;
+        private const int CoinLedgerPacketSize = CoinWire.LedgerBodySize;
+        private const int CoinAnnouncePacketSize = CoinWire.AnnounceBodySize;
+        private const int CoinAdoptPacketSize = CoinWire.AdoptBodySize;
+        private const int CoinResultPacketSize = CoinWire.ResultBodySize;
         private const int CoinBaselineTerminalSize = 9;
         private const int CoinBaselineCoinSize = 36;
 

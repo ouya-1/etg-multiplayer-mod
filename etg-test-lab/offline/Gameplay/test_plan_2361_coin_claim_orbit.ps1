@@ -521,6 +521,7 @@ $standalone = @(
     Project-Type (Owner MetaCoinRules MetaCoinRules) @('ShouldAllowHostSpawnResend','ShouldSuppressClientMetaReplica')
 )
 $fixture += "`nnamespace EtgMultiplayer {`n" + ($standalone -join "`n") + "`n}`n"
+$fixture += [Environment]::NewLine + [IO.File]::ReadAllText((Join-Path $root 'src/Networking/CoinWire.cs'))
 $income = Read-Source Income
 if ($InMemory) {
     $incomeBody=$income.Substring($income.IndexOf('namespace EtgMultiplayer'))

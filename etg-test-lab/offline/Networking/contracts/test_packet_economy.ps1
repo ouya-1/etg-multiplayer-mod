@@ -87,12 +87,9 @@ function Get-EconomySource($Index, [string]$Side, $Methods) {
         foreach ($using in $domain.Node.Parent.Usings) { $using.ToString() }
         (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketEntry').Source
         Get-PacketRevisionOwner $Index
-        'internal sealed class CurrencyClaimCoordinator {'
-        (New-TestProjection -Index $Index -MemberIds @(
-            'F:EtgMultiplayer.CurrencyClaimCoordinator.MsgPickupShare'
-            'F:EtgMultiplayer.CurrencyClaimCoordinator.MsgPickupShareResult'
-        )).Code
-        '}'
+        foreach ($owner in 'CoinWire','PickupWire') {
+            (Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$owner").Source
+        }
         $domain.Source
         'internal static class PacketInput {'
         (Get-TestMember -Index $Index -Id 'M:EtgMultiplayer.PacketInput.Slice(System.Byte[],System.Int32,System.Int32)').Source
@@ -113,17 +110,24 @@ function Get-EconomySource($Index, [string]$Side, $Methods) {
         'M:EtgMultiplayer.NpcTradeWire.CompleteRange(System.Byte[],System.Int32,System.Int32)'
     (New-TestProjection -Index $Index -MemberIds $tradeIds).Code
     '} public partial class EtgMultiplayerPlugin {'
-    $fields = @(
-        $labels | Where-Object { $_ -notmatch '\.' }
-        'Magic','ProtocolRevision','PacketSize','MaxPeers','ActiveItemUseDatagramSize',
-        'CloverHoldingFlag','ChestFriendshipHoldingFlag','BankBagHoldingFlag','RewardPassiveHoldingMask',
-        'MaxPickupStateBytes','PickupHeaderSize','PickupSpawnLength','PickupStateMinimum','SellPickupTailSize',
-        'EnvironmentTriggered','EnvironmentSellPit','SellBeginAck','SellPitStage','SellPitAck',
-        'MagnificenceStateSize','MagnificencePickupSize'
-        'Spawn','Claim','Grant','Remove','GrantAck','Ledger','Announce','Adopt','Result' |
-            ForEach-Object { "Coin$($_)PacketSize" }
-    )
-    $ids = @($fields | ForEach-Object { "F:$plugin.$_" }) + "M:$plugin.IsFinite(System.Single)"
+    if ($Side -ceq 'Candidate') {
+        $fields = @([regex]::Matches(((@($domain.Source) + @($Methods)) -join $nl),'\bEtgMultiplayerPlugin\.(\w+)') |
+            ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne 'IsFinite' } | Sort-Object -Unique)
+        $fields += 'CloverHoldingFlag','ChestFriendshipHoldingFlag','BankBagHoldingFlag'
+    } else {
+        $fields = @(
+            $labels | Where-Object { $_ -notmatch '\.' }
+            'Magic','ProtocolRevision','PacketSize','MaxPeers','ActiveItemUseDatagramSize',
+            'CloverHoldingFlag','ChestFriendshipHoldingFlag','BankBagHoldingFlag','RewardPassiveHoldingMask',
+            'MaxPickupStateBytes','PickupHeaderSize','PickupSpawnLength','PickupStateMinimum','SellPickupTailSize',
+            'EnvironmentTriggered','EnvironmentSellPit','SellBeginAck','SellPitStage','SellPitAck',
+            'MagnificenceStateSize','MagnificencePickupSize'
+            'Spawn','Claim','Grant','Remove','GrantAck','Ledger','Announce','Adopt','Result' |
+                ForEach-Object { "Coin$($_)PacketSize" }
+        )
+    }
+    $ids = @($fields | ForEach-Object { "F:$plugin.$_" })
+    if ($Side -cne 'Candidate') { $ids += "M:$plugin.IsFinite(System.Single)" }
     (New-TestProjection -Index $Index -MemberIds $ids).Code
     $Methods
     '} }'
@@ -145,7 +149,11 @@ $validator = Get-PacketDomainValidator $after B06
 $actual = @(Get-PacketOuterCases $after $validator | ForEach-Object Opcode | Sort-Object)
 if (($actual -join ',') -ne ($ops -join ',')) { throw 'PacketEconomy owner set mismatch' }
 $current = @(
-    (Get-TestMember -Index $after -Id "T:$plugin.EconomyPacketAccess").Source
+    'internal static class EconomyPacketAccess {'
+    $used = [regex]::Matches((Get-TestMember -Index $after -Id 'T:EtgMultiplayer.PacketEconomy').Source,'\bPort\.(\w+)') |
+        ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
+    foreach ($name in $used) { (Get-TestMember -Index $after -Id "F:$plugin.EconomyPacketAccess.$name").Source }
+    '}'
 )
 $newCode = ((Get-EconomySource $after Candidate $current) -join $nl).Replace('global::EtgMultiplayer.', 'global::Candidate.EtgMultiplayer.')
 $after = $null

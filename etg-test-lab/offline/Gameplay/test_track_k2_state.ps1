@@ -180,6 +180,47 @@ function Gull-K2View([string]$source) {
     Same $extra.Sig $adjacent 'Meduzi/BossDeath have no extra direct state'
     Plugin ('namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($merged -join [Environment]::NewLine) + '} }')
 }
+# Reassemble only the five declarations moved by the Rocket packet slice.
+# Validate both sides of the handoff before substituting the untouched K2 oracle.
+function Get-RocketK2Rewrites($Old, $Current) {
+    $wire = Get-K2Type ([IO.File]::ReadAllText((Resolve-CurrentSource 'RocketPacketWire.cs'))) 'RocketPacketWire'
+    Same $wire.Parent.Name.ToString() 'EtgMultiplayer' 'K2 Rocket wire namespace'
+    Same $wire.ToString() @'
+internal static class RocketPacketWire
+{
+    internal const byte State = 0x71;
+    internal const byte End = 0x72;
+    internal const byte Ack = 0x73;
+    internal const int HeaderSize = 80;
+    internal static bool IsComplete(PacketSlice packet, byte revision)
+    {
+        if (packet.Length < HeaderSize || packet[7] != revision) return false;
+        int nameLength = packet.ReadUInt16(68), guidLength = packet.ReadUInt16(70);
+        return nameLength > 0 && nameLength <= 96 && (guidLength == 0 || guidLength == 32)
+            && packet.Length == HeaderSize + nameLength + guidLength;
+    }
+}
+'@ 'K2 Rocket wire constants/predicate'
+    $rewrites = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    $rewrites.Add('private const byte MsgRocketState = RocketPacketWire.State;','private const byte MsgRocketState = 0x71;')
+    $rewrites.Add('private const byte MsgRocketEnd = RocketPacketWire.End;','private const byte MsgRocketEnd = 0x72;')
+    $rewrites.Add('private const byte MsgRocketAck = RocketPacketWire.Ack;','private const byte MsgRocketAck = 0x73;')
+    $rewrites.Add('private const int RocketHeaderSize = RocketPacketWire.HeaderSize;','private const int RocketHeaderSize = 80;')
+    $original = @($Old.Members.Where({ $_.Identifier.ValueText -ceq 'IsCompleteRocketPacketSlice' }))
+    if ($original.Count -ne 1) { throw 'K2 Rocket frozen predicate missing or duplicated' }
+    $delegate = @'
+private static bool IsCompleteRocketPacketSlice(PacketSlice packet)
+        {
+            return RocketPacketWire.IsComplete(packet, ProtocolRevision);
+        }
+'@
+    $rewrites.Add(($delegate -replace '\r',''), ($original[0].ToString() -replace '\r',''))
+    $matched = @($Current.Members | ForEach-Object { $_.ToString() -replace '\r','' } |
+        Where-Object { $rewrites.ContainsKey($_) } | Sort-Object -Unique -CaseSensitive)
+    if ($matched.Count -ne $rewrites.Count) { throw 'K2 Rocket aliases or thin delegate changed' }
+    $rewrites
+}
+
 $keep = [ordered]@{
     GuideDeathReplay='guideEndingReplay guideEndingMoveNextDepth guideEndingCompleted'
     ConvictDeathReplay='convictEndingReplay convictEndingMoveNextDepth convictEndingCompleted'
@@ -240,8 +281,12 @@ foreach ($name in $keep.Keys) {
     Same ($nested.Sig -creplace '^internal ','private ') $transfer.Sig "$name type/init/readonly"
     Same ([array]::IndexOf(@($a.Name),$transfer[0].Name)) ([array]::IndexOf(@($b.Name),$owner)) "$name owner position"
     $original = $old.Members | Where-Object { $_ -notin $a.Node } | ForEach-Object { $_.ToString() }
+    $rocketRewrites = if ($name -ceq 'RocketSync') {
+        Get-RocketK2Rewrites $old $new
+    }
     $restored = $new.Members | Where-Object { $_ -notin $physical.Node -and $_ -ne $tail -and $_ -notin $extra } | ForEach-Object {
         $body = $_.ToString().Replace("$owner.",'').Replace("`r",'')
+        if ($rocketRewrites -and $rocketRewrites.ContainsKey($body)) { $body = $rocketRewrites[$body] }
         # W4 #2867-2878 renamed the anchor service. Pin the exact current call; only
         # its spelling changes in the historical K2 projection (no argument or branch changes).
         if ($name -ceq 'TalkingGun' -and $_.Identifier.ValueText -ceq 'TickTalkingGun') {

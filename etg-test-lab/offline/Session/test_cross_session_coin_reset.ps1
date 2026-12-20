@@ -322,6 +322,7 @@ $units = @('EtgMultiplayerCoinBaselineWire','EtgMultiplayerIncome','EtgMultiplay
 if ($files.ContainsKey('EtgMultiplayerDifficultyRules')) { $units += Read-Product EtgMultiplayerDifficultyRules; $units += Read-Product EtgMultiplayerDifficultyWire }
 if ($units[0].Contains('PacketSlice')) { $units += Read-Product 'EtgMultiplayerPacketSlice' }
 $units += $projectionUnits
+if (!$SourceRevision) { $units += Read-Product CoinWire }
 if ($currentCoinFlow) {
     function Product([string]$name) { Read-Product ('EtgMultiplayer' + $name) }
     $fixture = $coinFixture.Replace('private sealed class Peer {', 'internal sealed class Peer {').

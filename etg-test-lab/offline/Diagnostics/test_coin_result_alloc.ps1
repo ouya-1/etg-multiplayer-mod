@@ -36,6 +36,8 @@ $coin = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplaye
 $stampMethod += Slice $coin 'internal static class CoinNativeWords' 'private void HandleCoinLedger('
 $code = @"
 using System;
+using EtgMultiplayer;
+$(Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Join-Path $root 'src') 'CoinWire.cs'))
 public class CoinResultCheck {
     const uint Magic = 0x4D475445;
     const byte ProtocolRevision = 255;

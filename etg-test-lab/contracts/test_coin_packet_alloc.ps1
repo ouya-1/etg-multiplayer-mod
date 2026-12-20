@@ -82,6 +82,7 @@ if($CurrentBodyOnly){
     $codec=(Source CurrencyPacketAdapters $false).Replace('using UnityEngine;','')
     $code=@(
         'using System; using System.IO;'
+        (Get-Content -Raw -LiteralPath (Resolve-CurrentSource 'CoinWire.cs'))
         $codec.Replace('using System;','')
         'namespace EtgMultiplayer {'
         (Slice (Source Income $false) 'public struct IncomeCommit' 'public CoinOrigin Origin { get { return new CoinOrigin(SourceEventId, Ordinal); } }')
@@ -212,8 +213,11 @@ function Builders($name) {
 '@
 }
 $code = @(
-    'using System;'
+    'using System; using CoinWire = AllocationComparison.EtgMultiplayer.CoinWire;'
     (Slice (Source Income $false) 'public struct IncomeCommit' 'public CoinOrigin Origin { get { return new CoinOrigin(SourceEventId, Ordinal); } }')
+    '}'
+    'namespace AllocationComparison {'
+    (Get-Content -Raw -LiteralPath (Resolve-CurrentSource 'CoinWire.cs'))
     '}'
     Builders Before
     Builders After

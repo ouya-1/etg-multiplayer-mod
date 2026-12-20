@@ -32,7 +32,7 @@ $consts=[regex]::Matches($port,'internal const (\w+) (\w+) = EtgMultiplayerPlugi
     $m=[regex]::Match($currency,"const (?:int|byte|float|uint) $n\s*=\s*[^;]+;")
     if (!$m.Success) {throw "missing constant $n"};$m.Value
 }
-$code=$leaf+@"
+$code=$leaf+[Environment]::NewLine+(ReadSrc CoinWire)+[Environment]::NewLine+@"
 namespace UnityEngine {
  public class Object { public static void Destroy(object o) {} }
  public class Renderer{} public class GameObject {public bool activeInHierarchy=true;}

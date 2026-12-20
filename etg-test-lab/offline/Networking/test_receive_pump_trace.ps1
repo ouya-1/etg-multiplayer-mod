@@ -16,8 +16,7 @@ $oldPaths = @(git --no-optional-locks -C $repo ls-tree -r --name-only $commit --
 if ($LASTEXITCODE) { throw "Unable to enumerate $commit" }
 $oldLayout = !($oldPaths -like '*/EtgMultiplayerReceiveLatencyCore.cs')
 $newFiles = @(Get-ChildItem -LiteralPath (Join-Path $repo 'src') -Recurse -File -Force -Filter '*.cs')
-function Unit($name) {
-    $leaf = "EtgMultiplayer$name.cs"
+function Unit($name, $leaf = "EtgMultiplayer$name.cs") {
     if (!$revision) {
         $files = $newFiles.Where({ $_.Name -ceq $leaf })
         if ($files.Count -ne 1 -or $files[0].LinkType) { throw "Expected one regular $leaf under src" }
@@ -53,6 +52,12 @@ function Wire($name, $fields = 'Message', $file = $name) {
 
 function Dependencies {
     'using System; using System.Collections.Generic; using System.Diagnostics; using System.Net.Sockets;'
+    # Keep PacketSlice's file-level using before the projected namespaces.
+    # The current MsgRocketEnd aliases the wire constant; Before owns its literal.
+    if (!$revision) {
+        Unit PacketSlice
+        Unit RocketPacketWire 'RocketPacketWire.cs'
+    }
     if (!$revision -or !$oldLayout) { Unit ReceiveLatencyCore }
     'namespace EtgMultiplayer {'
     Wire WireProtocol 'MsgWorldEnvelope MsgEnemyTransmogrify DatagramBudget EnvelopeSize' Protocol

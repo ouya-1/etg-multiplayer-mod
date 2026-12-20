@@ -687,4 +687,5 @@ $cs += @'
     }
 }
 '@
+$files += Join-Path $root 'src/Networking/PickupWire.cs'
 Invoke-H2Fixture R24A $cs $files

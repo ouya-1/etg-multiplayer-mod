@@ -82,11 +82,11 @@ namespace EtgMultiplayer
                 case BigShotgunWire.Message:
                     valid = BigShotgunWire.ValidRange(data, offset, length, WireProtocol.Revision);
                     return true;
-                case Port.MsgRocketState:
-                case Port.MsgRocketEnd:
-                    valid = Port.Rocket(PacketInput.Slice(data, offset, length));
+                case RocketPacketWire.State:
+                case RocketPacketWire.End:
+                    valid = RocketPacketWire.IsComplete(PacketInput.Slice(data, offset, length), WireProtocol.Revision);
                     return true;
-                case Port.MsgRocketAck:
+                case RocketPacketWire.Ack:
                     valid = length == Port.PacketSize;
                     return true;
                 case Port.MsgPlayerShots:

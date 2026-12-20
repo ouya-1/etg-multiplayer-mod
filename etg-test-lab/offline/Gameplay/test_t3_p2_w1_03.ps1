@@ -198,6 +198,7 @@ $types = foreach ($name in 'WorldCoin','CoinFlight','AnnouncedCoin','HostRecentT
 $rules = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CoinAnnounceRingRules').Source
 function Projection([string[]]$ids) { (New-TestProjection -Index $index -MemberIds $ids).Code }
 $cores = @(
+    Projection 'T:EtgMultiplayer.CoinWire'
     Projection 'T:EtgMultiplayer.CoinIncomeProgressCore'
     'internal static class PersonalCoinRules {'
     Projection 'F:EtgMultiplayer.PersonalCoinRules.SequenceMask'

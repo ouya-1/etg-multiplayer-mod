@@ -25,6 +25,7 @@ $transfer = foreach ($name in 'CoinBaselineDelivery','coinBaselineSnapshots','co
     $found[0].ToString()
 }
 $fixture = $fixture.Replace('private sealed class Peer {', 'internal sealed class Peer {')
+$units += Read-Product CoinWire
 $units += $projectionUnits
 $units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($transfer -join [char]10) + '}}'
 function FloorMembers([string]$File, [string]$Type, [string[]]$Names) {

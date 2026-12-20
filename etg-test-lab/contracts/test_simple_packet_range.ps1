@@ -345,7 +345,6 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
     $confined = [ordered]@{
         ProjectileDescriptorCatalog=@('MsgTemplateCatalogRequest','RequestSize')
         GunSoulResetWire=@('AckMessage','BonfireMessage')
-        CurrencyClaimCoordinator=@('MsgPickupShare','MsgPickupShareResult')
         ParticipantIdentityFlow=@('ProtocolRevision')
         ProjectileWire=@('FloatBits','WriteUInt16','WriteUInt32','WriteSingle')
         DeathStreamWire=@('MsgEnemyDeath','DeathHeaderSize','DeathRecordSize','StreamSeqSize','MsgDeathAck','AckSize')
@@ -359,7 +358,7 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
         $owner = Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$key"
         $scopes.Add((Join-B08Scope 'using System.Runtime.InteropServices;' @(New-B08Type $owner $confined[$key])))
     }
-    foreach ($name in 'WireProtocol','ActorPacketWire','EnemyHealthWire','PacketSlice','ReliableTransactionReceiver') {
+    foreach ($name in 'WireProtocol','CoinWire','PickupWire','ActorPacketWire','EnemyHealthWire','PacketSlice','ReliableTransactionReceiver','RocketPacketWire') {
         $owner = Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$name"
         $scopes.Add((Join-B08Scope '' @($owner.Node.Parent.Members | ForEach-Object ToString)))
     }

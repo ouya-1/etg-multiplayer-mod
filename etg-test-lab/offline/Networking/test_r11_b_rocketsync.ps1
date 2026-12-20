@@ -16,7 +16,7 @@ function Get-RocketInput([string]$leaf) {
     $file.FullName
 }
 $inputs = @('EtgMultiplayerRocketSync.cs', 'EtgMultiplayerSceneAssetCache.cs',
-    'EtgMultiplayerPacketSlice.cs', 'EtgMultiplayerProjectileWire.cs') | ForEach-Object { Get-RocketInput $_ }
+    'EtgMultiplayerPacketSlice.cs', 'EtgMultiplayerProjectileWire.cs', 'RocketPacketWire.cs') | ForEach-Object { Get-RocketInput $_ }
 $protocol = Get-RocketInput 'EtgMultiplayerProtocol.cs'
 $wire = [IO.File]::ReadAllText($protocol)
 if ($wire -notmatch 'const byte Revision = 255;' -or $wire -notmatch 'const int CompatibilityRevision = 410;') {

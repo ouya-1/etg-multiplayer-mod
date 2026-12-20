@@ -383,8 +383,8 @@ namespace EtgMultiplayer
         private System.Collections.Generic.HashSet<int> publishedPickupIds { get { return CurrencyClaims.PublishedPickupIds; } }
         private global::EtgMultiplayer.CurrencyClaimCoordinator.PickupShareInputLatchCore pickupShareInputLatch { get { return CurrencyClaims.InputLatch; } }
         private bool shareKeyConsumed { get { return CurrencyClaims.InputLatch.IsConsumed; } }
-        private const byte MsgPickupShare = global::EtgMultiplayer.CurrencyClaimCoordinator.MsgPickupShare;
-        private const byte MsgPickupShareResult = global::EtgMultiplayer.CurrencyClaimCoordinator.MsgPickupShareResult;
+        private const byte MsgPickupShare = PickupWire.Share;
+        private const byte MsgPickupShareResult = PickupWire.ShareResult;
 
         private static bool ReadShareKey(bool pressedThisFrame) { return global::EtgMultiplayer.CurrencyClaimCoordinator.ReadShareKey(pressedThisFrame); }
         private static bool IsSecretRoom(RoomHandler room) { return global::EtgMultiplayer.PickupSharingService.IsSecretRoom(room); }

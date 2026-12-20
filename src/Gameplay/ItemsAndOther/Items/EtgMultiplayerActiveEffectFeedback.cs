@@ -880,11 +880,6 @@ namespace EtgMultiplayer
             internal const int BlankCapabilityIdsOffset = EtgMultiplayerPlugin.BlankCapabilityIdsOffset;
             internal const uint Magic = EtgMultiplayerPlugin.Magic;
 
-            internal static bool Rocket(PacketSlice packet)
-            {
-                return IsCompleteRocketPacketSlice(packet);
-            }
-
             internal static bool PlayerShots(byte[] data, bool ending, int offset, int length)
             {
                 return IsCompletePlayerShotPacket(data, ending, offset, length);

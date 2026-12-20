@@ -31,7 +31,9 @@ function Variant($name, $s) {
     } elseif ($count -ne 11) { throw 'Unexpected baseline' }
     $message = Slice $s 'private static byte\[\] BuildPickupMessage\('
     $control = Slice $s 'private static byte\[\] BuildPickupControl\('
-    $header = [regex]::Match($s,'private const int PickupHeaderSize = \d+;').Value
+    $header = if ($name -eq 'After') {
+        [regex]::Match($s,'private const int PickupHeaderSize = [^;]+;').Value
+    } else { [regex]::Match($s,'private const int PickupHeaderSize = \d+;').Value }
     $extra = @($s.Replace($message,'').Replace($control,'') -split "`n" |
         Where-Object { $_ -match 'Array\.Copy\(BitConverter.GetBytes\(|PickupWireBytes\.Write\(' })
     if ($extra.Count -ne 5) { throw 'Unexpected inline write count' }
@@ -132,6 +134,7 @@ public static class PickupChecks {
     }
 }
 '@
-$code = @('using System;', (Variant Before $old), (Variant After $new), $checks) -join "`n"
+$pickupWire = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Join-Path $PSScriptRoot '../../../..') 'PickupWire.cs')
+$code = @('using System; using EtgMultiplayer;', $pickupWire, (Variant Before $old), (Variant After $new), $checks) -join "`n"
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+'
 [PickupChecks]::Check()

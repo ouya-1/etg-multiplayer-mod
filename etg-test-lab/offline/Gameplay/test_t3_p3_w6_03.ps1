@@ -64,6 +64,7 @@ $decls = @(
 ) -join [Environment]::NewLine
 $catalog = Members (Source 'Gameplay/ItemsAndOther/Loot/EtgMultiplayerCompatPickups.cs') 'CompatPickupCatalog' @('MaxKeyBytes','byKey','byId','Register','TryGetKey')
 $units = @(
+    if (!$Baseline) { Source 'Networking/PickupWire.cs' }
     $codec
     $refsSource
     Source 'Networking/EtgMultiplayerCompatWireMap.cs'
