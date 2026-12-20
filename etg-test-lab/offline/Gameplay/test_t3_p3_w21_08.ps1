@@ -47,6 +47,8 @@ if (($direct -join ' ') -cne $oldFields) { throw "New host field or state mirror
 $claimsField = Member (Member $hc CoinAttractLocalState) Claims
 if (!($claimsField.Modifiers.ValueText -ccontains 'readonly')) { throw 'Per-instance service is not readonly' }
 $cu = Owner EtgMultiplayerCurrency.cs
+$personalTick = @((Member $cu TickCurrency).Body.Statements | Where-Object { $_.ToString().Contains('TickPersonalCoinCredits(') })
+if ($personalTick.Count -ne 1) { throw 'Expected one personal credit retry block' }
 $state = Owner EtgMultiplayerCurrencyState.cs EtgMultiplayerCurrencyState
 $pick = Owner EtgMultiplayerPickups.cs
 $rec = Owner EtgMultiplayerRecoveryCompletion.cs
@@ -90,6 +92,8 @@ $code = @(
     Members (Owner EtgMultiplayerSessionAuthorityAccess.cs) ProtocolRevision
     Members (Owner EtgMultiplayerSession.cs) PeerTimeout
     Members $cu "$currencyConstants currencyState WorldCoin PendingIncomeCommit PendingPersonalCoinCredit CoinNativeWords BuildCoinClaim BuildCoinSpawn BuildCoinGrant CoinWirePose NextCoinClaimId"
+    Members $cu 'CoinDeliveryAttemptBudget CoinDeliverySlowRetrySeconds'
+    "private void RetryCredits(float now) { $($personalTick[0].ToString()) }"
     Members (Owner EtgMultiplayerCombat.cs) 'StatsBytes IsFinite'
     Members $rec 'LocalWallet WalletFor IncomeBranch IncomeApplicationReady CommitContentHash PutIncomeWord32 PutIncomeWord64'
     Members $pick 'NetPickup MsgPickupSpawn PickupWireBytes BuildPickupControl netPickupsById netPickupsByObject pickupOutcomes'
@@ -137,7 +141,11 @@ $code = @(
         byte[] bytes=new byte[40];bytes[4]=type;Array.Copy(BitConverter.GetBytes(id),0,bytes,8,4);return bytes;
     }
     private void LogBoth(string s){}
-    private void SendWorldPacket(byte[] bytes,PeerHandle target){sent.Add(new KeyValuePair<PeerHandle,byte[]>(target,bytes));}
+    private byte failMessage;
+    private void SendWorldPacket(byte[] bytes,PeerHandle target){
+        if(failMessage!=0 && bytes[4]==failMessage)throw new InvalidOperationException("injected send");
+        sent.Add(new KeyValuePair<PeerHandle,byte[]>(target,bytes));
+    }
     private void SendRunPacket(byte[] bytes,PeerHandle target){SendWorldPacket(bytes,target);}
     private void BroadcastRunPacket(byte[] bytes){SendWorldPacket(bytes,default(PeerHandle));}
     private bool AcceptCoinPacket(ref byte[] bytes,Peer peer=null,bool acknowledgement=false){
@@ -148,7 +156,7 @@ $code = @(
     private void ResetCoinPickupLatch(CurrencyPickup coin){}
     private void DestroyCoinReplica(uint id){currencyState.worldCoins.Remove(id);}
     private void StartCoinFlight(uint id,byte slot){flights++;}
-    private void HostAnnounceCoinRemoval(uint id){removals++;}
+    private void HostAnnounceCoinRemoval(uint id){removals++;if(failRemoval)throw new InvalidOperationException("injected removal");}
     private CurrencyPickup CoinPickupFromWire(ushort id){return new CurrencyPickup();}
     private static string CoinPickupEventName(int id){return "coin";}
     private string PersonalCoinPickupEventName(uint id,uint revision,byte slot,int amount){return "personal";}
@@ -156,7 +164,6 @@ $code = @(
     private void RequestIncomeBaseline(string reason){}
     private void SendIncomeBaseline(Peer peer,string reason){}
     private void RequestIncomePersist(){persistRequests++;}
-    private Peer FindPeerBySlot(int slot){Peer p;return remotePlayers.TryGetValue(slot,out p)?p:null;}
 
     private void Activate(){Instance=this;GameManager.Instance=scene;}
     private static EtgMultiplayerPlugin Endpoint(int slot,Guid run){
@@ -199,6 +206,128 @@ $code = @(
     private static int checks, negative;
     private static void Check(bool ok,string name){if(!ok)throw new Exception(name);checks++;}
     private static void Reject(bool ok,string name){Check(ok,name);negative++;}
+    private bool failRemoval;
+    private static void PersonalReturnCases(Guid run){
+        foreach(string scenario in new[]{"replaced","retry","answer","removal","credit","moved","branch","rebind"})
+            PersonalReturn(run,scenario);
+        var host=Endpoint(0,run);
+        var collector=host.Attach(Endpoint(1,run));
+        Move(collector,9,3);
+        host.Coin(31,6,0,9,9,false);
+        host.failRemoval=true;
+        byte[] request=host.BuildCoinClaim(31,CoinClaimIdNamespace.Compose(1,51),new Vector2(9,0));
+        bool failed=false;
+        try{host.Claim(collector,request);}catch(InvalidOperationException error){failed=error.Message=="injected removal";}
+        host.failRemoval=false;
+        host.Claim(collector,request);
+        Check(failed && host.Money==6 && host.currencyState.personalCoinsReturned==1 && host.currencyState.incomeLedger.CommitSeq==0
+              && host.currencyState.pendingPersonalCoinCredits.Count==0,"host return before failed removal, no double credit");
+    }
+    private static void PersonalReturn(Guid run,string scenario){
+        var host=Endpoint(0,run);
+        var rescuer=Endpoint(1,run);
+        var owner=Endpoint(2,run);
+        var occupant=Endpoint(2,run);
+        occupant.participantId=Guid.NewGuid();
+        Peer collector=host.Attach(rescuer);
+        Move(collector,9,3);
+        WorldCoin coin=host.Coin(21,5,2,9,9,false);
+        coin.announcedBy=owner.participantId;
+        coin.announced=true;
+        bool absent=scenario=="replaced" || scenario=="retry" || scenario=="moved";
+        Peer recipient=absent?null:host.Attach(owner);
+        if(scenario=="replaced" || scenario=="moved")host.Attach(occupant);
+        if(scenario=="moved"){owner.mySlot=3;recipient=host.Attach(owner);}
+        byte[] request=host.BuildCoinClaim(21,CoinClaimIdNamespace.Compose(1,50),new Vector2(9,0));
+        const byte personal=PersonalCoinRules.MsgCoinPersonalCredit;
+        if(scenario=="answer")host.failMessage=MsgCoinResult;
+        if(scenario=="credit")host.failMessage=personal;
+        host.failRemoval=scenario=="removal";
+        bool injected=false;
+        try{host.Claim(collector,request);}
+        catch(InvalidOperationException error){if(!error.Message.StartsWith("injected"))throw;injected=true;}
+        Check(injected==(host.failMessage!=0 || host.failRemoval),scenario+": fault reached");
+        host.failRemoval=false;host.failMessage=0;
+        Check(host.currencyState.coinTerminals.IsTerminal(21) && !host.currencyState.worldCoins.ContainsKey(21)
+              && host.currencyState.pendingPersonalCoinCredits.ContainsKey(21),scenario+": terminal has a pending return");
+        PendingPersonalCoinCredit pending=host.currencyState.pendingPersonalCoinCredits[21];
+        Reject(pending.ownerParticipantId==owner.participantId && host.Money==0 && host.currencyState.incomeLedger.CommitSeq==0
+               && host.Sent(personal)==(recipient!=null && !injected?1:0),scenario+": first send belongs to original participant only");
+        host.Claim(collector,request);
+        Reject(host.currencyState.personalCoinsReturned==1 && host.flights==1 && host.Last(MsgCoinResult,collector.handle.id)[14]==CoinClaimOutcome.Accepted,
+               scenario+": duplicate receipt never pays again");
+        if(scenario=="branch"){
+            byte[] oldCredit=host.Last(personal,recipient.handle.id);
+            owner.Activate();owner.HandleCoinPersonalCredit(oldCredit,null);
+            byte[] oldAck=owner.Last(personal,owner.manualPeer.id);
+            host.Activate();
+            host.currencyState.incomeLedger.Reset(Guid.NewGuid());
+            host.branch=host.currencyState.incomeLedger.BranchId;
+            host.currencyState.incomeBaselinePersistence.AdoptAuthoritativeBranch(host.branch);
+            host.RetryCredits(pending.nextRetryAt);
+            Reject(host.currencyState.pendingPersonalCoinCredits.Count==0 && host.Sent(personal)==1,"different branch retires without retry");
+            var next=Endpoint(0,host.branch);
+            var sameOwner=Endpoint(2,host.branch);
+            Peer current=next.Attach(sameOwner);
+            WorldCoin reused=next.Coin(21,5,2,9,9,false);
+            reused.announcedBy=owner.participantId;
+            next.Activate();next.GrantPersonalCoinReturn(reused,1,0,default(PeerHandle));
+            byte[] currentCredit=next.Last(personal,current.handle.id);
+            Check(reused.revision==pending.revision && current.participantId==owner.participantId,"same coin and owner on a new branch");
+            sameOwner.Activate();sameOwner.HandleCoinPersonalCredit(oldCredit,null);
+            Reject(sameOwner.Money==0 && sameOwner.Sent(personal)==0,"old branch cannot credit or acknowledge");
+            next.Activate();next.HandleCoinPersonalCredit(oldAck,current);
+            Reject(next.currencyState.pendingPersonalCoinCredits.ContainsKey(21),"old ACK cannot retire a reused coin id");
+            sameOwner.Activate();sameOwner.HandleCoinPersonalCredit(currentCredit,null);
+            next.Activate();next.HandleCoinPersonalCredit(sameOwner.Last(personal,sameOwner.manualPeer.id),current);
+            Check(sameOwner.Money==5 && next.currencyState.pendingPersonalCoinCredits.Count==0,"new branch pays and retires normally");
+            return;
+        }
+        if(scenario=="retry")host.Attach(occupant);
+        if(recipient==null){
+            host.RetryCredits(pending.nextRetryAt);
+            Reject(host.Sent(personal)==0 && pending.attempts==0,scenario+": never retry to replacement");
+            owner.mySlot=3;
+            recipient=host.Attach(owner);
+        }
+        int sends=host.Sent(personal);
+        if(sends>0){
+            byte[] first=host.Last(personal,recipient.handle.id);
+            Check(first[7]==owner.mySlot,"first packet follows current seat");
+            owner.Activate();owner.HandleCoinPersonalCredit(first,null);host.Activate();
+        }
+        float due=pending.nextRetryAt;
+        if(scenario=="rebind"){
+            recipient.lastRx=PeerTimeout;
+            host.RetryCredits(due);
+            Reject(host.Sent(personal)==sends && pending.attempts==1,"stale contact is not a retry");
+            host.peers.Remove(recipient.handle);host.remotePlayers.Remove(2);
+            host.Attach(occupant);
+            host.RetryCredits(due);
+            Reject(host.Sent(personal)==sends && pending.attempts==1,"unacknowledged credit not redirected to reused seat");
+            owner.mySlot=3;recipient=host.Attach(owner);
+            pending.attempts=CoinDeliveryAttemptBudget-1;
+        }
+        host.RetryCredits(due-.001f);
+        Reject(host.Sent(personal)==sends,"not before deadline");
+        host.RetryCredits(due);
+        byte[] credit=host.Last(personal,recipient.handle.id);
+        Check(host.Sent(personal)==sends+1 && credit[7]==owner.mySlot && credit[8]==collector.assignedSlot
+              && pending.nextRetryAt==due+CoinClaimRetrySeconds,scenario+": due retry follows owner");
+        if(scenario=="rebind"){
+            host.HandleCoinPersonalCredit(owner.Last(personal,owner.manualPeer.id),recipient);
+            Reject(host.currencyState.pendingPersonalCoinCredits.ContainsKey(21),"same participant's ACK for old seat cannot retire new seat");
+            due=pending.nextRetryAt;
+            host.RetryCredits(due);
+            Check(host.Sent(personal)==sends+2 && pending.nextRetryAt==due+CoinDeliverySlowRetrySeconds
+                  && ReferenceEquals(credit,host.Last(personal,recipient.handle.id)),"same seat reuses credit and backs off after budget");
+        }
+        owner.Activate();owner.HandleCoinPersonalCredit(credit,null);owner.HandleCoinPersonalCredit(credit,null);
+        byte[] ack=owner.Last(personal,owner.manualPeer.id);
+        host.Activate();host.HandleCoinPersonalCredit(ack,recipient);
+        Check(owner.Money==5 && host.Money==0 && rescuer.Money==0 && host.currencyState.pendingPersonalCoinCredits.Count==0,
+              scenario+": one wallet, one return, ACK retires");
+    }
     public static string RunW2108(){
         Guid run=new Guid("d2ac907a-34cc-4b6e-b83d-1021b96ff552");Time.unscaledTime=12f;
         EtgMultiplayerPlugin h=Endpoint(0,run),a=Endpoint(1,run),b=Endpoint(2,run);
@@ -294,7 +423,8 @@ $code = @(
         h.Claim(pb,h.BuildCoinClaim(4,CoinClaimIdNamespace.Compose(2,34),new Vector2(100,0)));
         Check(h.Last(MsgCoinResult,pb.handle.id)[14]==CoinClaimOutcome.Accepted&&h.Money==9&&!h.currencyState.coinTerminals.IsTerminal(4)
               &&h.currencyState.metaCoinClaimsServed==1,"meta receipt remains personal and nonterminal");
-        return checks+" checks ("+negative+" negative), 1 host / 2 clients; 24/22/37/65/51/35-byte inner bodies; wire 255 / compat 410";
+        PersonalReturnCases(run);
+        return checks+" checks ("+negative+" negative); 24/22/37/65/51/35-byte inner bodies; wire 255 / compat 410";
     }
 }
 internal sealed class RecoveryReadiness {internal bool GameplayAllowed;internal void CancelInstall(string reason){GameplayAllowed=false;}}

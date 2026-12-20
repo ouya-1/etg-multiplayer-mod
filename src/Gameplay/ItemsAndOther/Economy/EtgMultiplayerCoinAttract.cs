@@ -417,7 +417,6 @@ namespace EtgMultiplayer
         private byte WalletAckState() { return CurrencyClaims.WalletAckState(new CurrencyClaimPort(this)); }
         private void HandleCoinGrantAck(byte[] packet, Peer connection) { CurrencyClaims.HandleCoinGrantAck(new CurrencyClaimPort(this), packet, connection); }
         private void SendIncomeAck(ulong commitSeq, byte state) { CurrencyClaims.SendIncomeAck(new CurrencyClaimPort(this), commitSeq, state); }
-        private Peer FindPeerForPersonalCredit(PendingPersonalCoinCredit credit) { return CurrencyClaims.FindPeerForPersonalCredit(new CurrencyClaimPort(this), credit); }
 
         // Native pickup/peer access only. This adapter deliberately does not touch the coin claim ledger.
         private struct SharingPort : global::EtgMultiplayer.CurrencyClaimCoordinator.PickupPort<NetPickup>
@@ -530,7 +529,6 @@ namespace EtgMultiplayer
             internal CurrencyPickup CoinPickupFromWire(ushort id) { return owner.CoinPickupFromWire(id); }
             internal void TryPlayCoinAudio(string name, GameObject target) { owner.TryPlayCoinAudio(name, target); }
             internal string PersonalCoinPickupEventName(uint id, uint revision, byte ownerSlot, int amount) { return owner.PersonalCoinPickupEventName(id, revision, ownerSlot, amount); }
-            internal Peer FindPeerBySlot(int slot) { return owner.FindPeerBySlot(slot); }
             internal static bool IsFinite(float value) { return EtgMultiplayerPlugin.IsFinite(value); }
             internal static RoomHandler CoinAttractRoomAt(Vector2 point) { return EtgMultiplayerPlugin.CoinAttractRoomAt(point); }
             internal static void ReleaseHostCoinAttract(WorldCoin coin, float now) { EtgMultiplayerPlugin.ReleaseHostCoinAttract(coin, now); }
@@ -546,6 +544,8 @@ namespace EtgMultiplayer
             internal const float PeerTimeout = EtgMultiplayerPlugin.PeerTimeout;
             internal const float CoinClaimSlowRetrySeconds = EtgMultiplayerPlugin.CoinClaimSlowRetrySeconds;
             internal const float CoinClaimRetrySeconds = EtgMultiplayerPlugin.CoinClaimRetrySeconds;
+            internal const int CoinDeliveryAttemptBudget = EtgMultiplayerPlugin.CoinDeliveryAttemptBudget;
+            internal const float CoinDeliverySlowRetrySeconds = EtgMultiplayerPlugin.CoinDeliverySlowRetrySeconds;
             internal const float CoinRejectedTouchRetrySeconds = EtgMultiplayerPlugin.CoinRejectedTouchRetrySeconds;
             internal const float CoinClaimPoseFreshSeconds = EtgMultiplayerPlugin.CoinClaimPoseFreshSeconds;
             internal const float CoinClaimMaxDistanceSq = EtgMultiplayerPlugin.CoinClaimMaxDistanceSq;
