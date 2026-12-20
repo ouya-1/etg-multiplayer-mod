@@ -1183,7 +1183,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             "PairNativeBefore", "PairNativeAfter");
         Patch(AccessTools.Method(typeof(ShrineBenefit), "ApplyBenefit", new[] { typeof(PlayerController) }),
             "PairNativeBefore", "PairNativeAfter");
-        Patch(AccessTools.Method(mod, "EndShrineNative"), null, "PairNativeEnd");
+        Type transactions = mod.Assembly.GetType("EtgMultiplayer.ShrineTransactionCoordinator", true);
+        Patch(AccessTools.Method(transactions, "EndShrineNative"), null, "PairNativeEnd");
         shrinePairReady = true;
         Add("shrine_pair_sweep_probe_ready", "{\"ok\":true}");
     }
@@ -1407,12 +1408,12 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
 
     // One invocation can execute several SPECIFIC_ITEM benefits. Report their measured
     // deltas together, never infer a reward from a Reserved or Granted packet.
-    public static void PairNativeEnd(object __0)
+    public static void PairNativeEnd(object __1)
     {
         var p = active;
         if (p == null || p.npc == null) return;
         ShrineApplication a = p.npc.application;
-        if (a == null || !ReferenceEquals(a.invocation, __0)) return;
+        if (a == null || !ReferenceEquals(a.invocation, __1)) return;
         p.npc.application = null;
         if (a.modifiers != 0 || a.stones != 0)
             p.Add("shrine_effect", a.identity + ",\"effect\":\"benefit\",\"calls\":" + Num(a.calls)
@@ -1889,7 +1890,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             Patch(AccessTools.Method(mod, "SendRunPacket"), null, "SSSend");
             Patch(AccessTools.Method(mod, "HandleSellControl"), null, "SSReceivedAck");
             Patch(AccessTools.Method(mod, "HandlePickupAck"), null, "SSReceivedAck");
-            Patch(AccessTools.Method(mod, "RegisterHostWorldCoin"), null, "SSRegisterCoin");
+            Type presentation = mod.Assembly.GetType("EtgMultiplayer.WorldCoinPresentation", true);
+            Patch(AccessTools.Method(presentation, "RegisterHostWorldCoin"), null, "SSRegisterCoin");
             Patch(AccessTools.Method(typeof(LootEngine), "SpawnCurrency",
                 new Type[] { typeof(Vector2), typeof(int), typeof(bool) }), "SSSpawnBefore", "SSSpawnAfter");
             Patch(AccessTools.Method(typeof(SellCellController), "AttemptSellItem",
@@ -2195,23 +2197,24 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     }
     public static void SSSpawnAfter(bool __state) { if (__state) saleSpawnDepth--; }
 
-    public static void SSRegisterCoin(object __instance, CurrencyPickup __0)
+    public static void SSRegisterCoin(object __0, CurrencyPickup __1)
     {
         ShrineSaleTrace t = SSActive();
-        if (t == null || saleSpawnDepth == 0 || __0 == null || __0.IsMetaCurrency) return;
+        if (t == null || saleSpawnDepth == 0 || __1 == null || __1.IsMetaCurrency) return;
         try
         {
-            object currency = StateOwner(__instance, "currencyState");
-            object entry = ((IDictionary)GateField(currency, "coinIdByObject"))[__0.GetInstanceID()];
+            object currency = PickupField(__0, "State");
+            object entry = ((IDictionary)GateField(currency, "coinIdByObject"))[__1.GetInstanceID()];
             if (!(entry is uint) || !t.coins.Add((uint)entry)) return;
-            active.Add("sale_coin", "{\"coinId\":" + Num((uint)entry) + ",\"value\":" + Num(__0.currencyValue) + "}");
+            active.Add("sale_coin", "{\"coinId\":" + Num((uint)entry) + ",\"value\":" + Num(__1.currencyValue) + "}");
         }
         catch (Exception e) { active.Warn("shrine_sell_coin", e); }
     }
 
     static long IncomeApplied(object mod)
     {
-        return (long)GateField(StateOwner(mod, "currencyState"), "incomeAppliedDelta");
+        object progress = GateField(StateOwner(mod, "currencyState"), "coinIncomeProgress");
+        return (long)PickupField(progress, "IncomeAppliedDelta");
     }
 
     public static void SSCreditBefore(object __instance, out long __state)

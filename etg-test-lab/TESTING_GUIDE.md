@@ -167,6 +167,8 @@ L0 普通扫描：0 无 FAIL 或 UNKNOWN，1 有 FAIL，2 仍有 UNKNOWN，3 扫
 
 启动器使用 .NET Framework C# 5 编译器，将 Driver 和 Probe 即时编译到 `%TEMP%\etg-test-lab-<guid>\bin`。host 和 client 分别使用隔离的 BepInEx、配置和存档。结束时启动器清理本次启动的进程，并检查残留。
 
+双开探针仅编译 `probes/` 下的 `RuntimeDiffProbe.cs`、`CheeseGoopProbe.cs`、`ChestVolleyProbe.cs`、`PerfOutlineProbe.cs`，不混入独立离线探针。新增双开分部需同步更新编译输入。迁移后核对实际调用点与参数位置：仍能反射到旧方法不代表业务会经过它。`desktop` 不套用 `headless` 的日志豁免；双端退出 0 或 `scenario_done` 不代替比较器或专项报告。
+
 同一 TEMP 使用 `etg-test-lab.lock`，独占句柄内记录 PID；拒绝并发，无持有者的旧文件可重新独占，finally 释放。运行时仅用临时 GUID 目录，双端单独验预加载器标记、BepInEx、save、save-legacy；异常记 driver_error 并退出 99。此检查不能证明 Awake 之前的所有 I/O。候选限仓库内，`run.json.modSha256` 来自两端共用的候选快照。输出只接受 `runs` 直属的新建或空目录，不走重解析点。
 
 校验输出目录后以 `FileMode.CreateNew`、`FileShare.None` 原子创建 `.lab-claim`，再检查无其他内容。句柄持有至最外层清理，文件留存运行 ID；即使中途失败也不要复用该目录。含同名文件、非空或认领冲突时改用新目录。Unity 日志先写各端临时目录，日志、事件及 JSON 归档均不覆盖已有文件。编译准备后、主机启动前再次查询 `EtG`，发现已有进程或查询异常即停止，不结束其他会话。不同 TEMP 之间仍须串行调度，目录认领不是全机进程锁。

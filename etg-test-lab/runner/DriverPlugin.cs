@@ -4932,9 +4932,8 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         }
         else
         {
-            FieldInfo next = AccessTools.Field(typeof(EtgMultiplayerPlugin), "sharedKeyNextTx");
-            long txn = checked((long)next.GetValue(mod) + 1);
-            next.SetValue(mod, txn);
+            object ids = Member(mod, "sharedKeyTransactionIds");
+            long txn = (long)AccessTools.Method(ids.GetType(), "Allocate").Invoke(ids, null);
             if (!ledger.TryCreditDirect((Guid)Member(mod, "participantId"), txn, balance - from, SharedKeyReason.Direct))
                 throw new TimeoutException("Could not grant fixture keys");
             AccessTools.Method(typeof(EtgMultiplayerPlugin), "BroadcastSharedKeySnapshot").Invoke(mod, null);
