@@ -14,6 +14,12 @@ namespace EtgMultiplayer
             internal byte Kind, Owner, Petter;
             internal uint OwnerBinding, PetterBinding, Companion, Sequence;
             internal Vector2 BodyOffset, HitboxOffset;
+
+            internal bool OwnerReply { get { return Kind == Started || Kind == Ended; } }
+            internal byte SenderSlot { get { return OwnerReply ? Owner : Petter; } }
+            internal uint SenderBinding { get { return OwnerReply ? OwnerBinding : PetterBinding; } }
+            internal byte RecipientSlot { get { return OwnerReply ? Petter : Owner; } }
+            internal uint RecipientBinding { get { return OwnerReply ? PetterBinding : OwnerBinding; } }
         }
 
         internal static byte[] Build(Frame frame, byte revision)

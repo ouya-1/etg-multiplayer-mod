@@ -197,42 +197,34 @@ namespace EtgMultiplayer
         private void HandleCompanionPetUplink(byte[] packet, Peer connection)
         {
             CompanionPetWire.Frame frame = CompanionPetWire.ReadValidated(packet);
-            bool ownerReply = frame.Kind == CompanionPetWire.Started || frame.Kind == CompanionPetWire.Ended;
-            if ((ownerReply ? frame.Owner : frame.Petter) != connection.assignedSlot
-                || (ownerReply ? frame.OwnerBinding : frame.PetterBinding) != connection.originBinding
+            if (frame.SenderSlot != connection.assignedSlot || frame.SenderBinding != connection.originBinding
                 || currentEnvelopeBinding != connection.originBinding) return;
             RouteCompanionPet(packet, frame);
         }
 
         private void RouteCompanionPet(byte[] packet, CompanionPetWire.Frame frame)
         {
-            bool ownerReply = frame.Kind == CompanionPetWire.Started || frame.Kind == CompanionPetWire.Ended;
-            byte target = ownerReply ? frame.Petter : frame.Owner;
-            uint binding = ownerReply ? frame.PetterBinding : frame.OwnerBinding;
-            if (target == 0)
+            if (frame.RecipientSlot == 0)
             {
-                if (binding == LocalOriginBinding()) ApplyCompanionPet(frame);
+                if (frame.RecipientBinding == LocalOriginBinding()) ApplyCompanionPet(frame);
                 return;
             }
-            Peer peer = FindPeerBySlot(target);
-            if (peer != null && peer.originBinding == binding)
-                SendWrappedPoseForOrigin(packet, (ushort)hostFloorCounter,
-                    ownerReply ? frame.OwnerBinding : frame.PetterBinding, peer.handle);
+            Peer peer = FindPeerBySlot(frame.RecipientSlot);
+            if (peer != null && peer.originBinding == frame.RecipientBinding)
+                SendWrappedPoseForOrigin(packet, (ushort)hostFloorCounter, frame.SenderBinding, peer.handle);
         }
 
         private void HandleCompanionPet(byte[] packet)
         {
             CompanionPetWire.Frame frame = CompanionPetWire.ReadValidated(packet);
-            bool ownerReply = frame.Kind == CompanionPetWire.Started || frame.Kind == CompanionPetWire.Ended;
-            if ((ownerReply ? frame.Petter : frame.Owner) != mySlot
-                || (ownerReply ? frame.PetterBinding : frame.OwnerBinding) != LocalOriginBinding()
-                || (ownerReply ? frame.OwnerBinding : frame.PetterBinding) != currentEnvelopeBinding) return;
+            if (frame.RecipientSlot != mySlot || frame.RecipientBinding != LocalOriginBinding()
+                || frame.SenderBinding != currentEnvelopeBinding) return;
             ApplyCompanionPet(frame);
         }
 
         private void ApplyCompanionPet(CompanionPetWire.Frame frame)
         {
-            if (frame.Kind == CompanionPetWire.Started || frame.Kind == CompanionPetWire.Ended)
+            if (frame.OwnerReply)
             {
                 LocalCompanionPet local = companionPetting.localCompanionPet;
                 if (local == null || local.Frame.Sequence != frame.Sequence || local.Frame.OwnerBinding != frame.OwnerBinding
