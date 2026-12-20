@@ -17,7 +17,7 @@
 旧图至 M2 少一处 Currency → `SendRunPacket`、多一处 World → `ClearStreamWaiting`，不等于少一次业务发送。本批只新增 Session → World 的目录退役调用，两文件原已互调。`BroadcastWorldPacket`、`SendWorldPacket`、`TrySendWorldPacketToPeer` 分别有 122/83/23 个外部调用文件（184/170/30 个位置）。原审计的 171/113/86 并未整体下降；静态图不计字段读写、委托取址或反射，接口目标不等于最终执行者，也不代表频次。真实收益是避免旧代干扰及集中退役规则，不造统一网络服务。
 
 - **门禁**：BuildOnly 未部署，wire255/compat410 不变。Harmony 按角色、原方法和补丁逐对核 2608 对一致，含 `HandleWorldPacket` 的两个 Hit ACK 前缀，0 错、30 既有 AUDITED；2096 669/669，Core 11/11。首次 Affected 709/1/52，仅诊断清理投影缺退役调用（CS0103）；补上主客机清理轨迹后，按 10 路径重跑 710 PASS / 0 FAIL / 52 BLOCKED（未准入，退出 1），762 项逐 ID 与 M2 相同，无超时、缺项或提前终止。
-- **证据**：`C:\workbase\etg-v2-m3-results`、本轮 `etg-test-lab/runs/offline/v2-m3-*.json` 保留反例、首轮失败与重跑结果。已清本轮构建副本、临时目录和冗余日志。Dot 两项初稿静审首轮超时，保留在途输入，未计独立通过；最终共享退役由本轮核源码、IL 与行为。未启动游戏、部署或用 WINDOW。
+- **静审与证据**：Dot 自动切换后，归属和行为两项初稿片段静审均无阻塞，不覆盖最终共享退役。按初审提示复核源码和 IL：仅共用撤销游标与等待，不以游标命中为前提，首请求发完也能清等待；断连不计完成。反例及实跑结果来自本轮，不是静审验收。`C:\workbase\etg-v2-m3-results`、本轮 `etg-test-lab/runs/offline/v2-m3-*.json` 保留静审、反例、首轮失败与重跑结果。已清本轮构建副本、临时目录和冗余日志。未启动游戏、部署或用 WINDOW。
 - **下一步**：M4 未发生真实新消息，保留未勾；#3239、#3232 仍开放。接 #3240 N1：`BoardSubtitle` 和 `UpdateSteamBoardSlots` 各调 `TeamRoomEntries()`；先核同次刷新能否共享名单，区分独立布局、保座与 Steam/LAN 混合席位，不把规则预览人数等同于展示人数。保留 #3228 与委托注册，不预设必须拆分。
 
 ## #3239 M2，模板目录续传调度（接 PR #3251，`main@ee07accbd`）
