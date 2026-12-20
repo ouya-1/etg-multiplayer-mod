@@ -1123,14 +1123,6 @@ namespace EtgMultiplayer
             }
         }
 
-        private void PublishMineFlayerTrailCapture(MineFlayerTrailCapture capture)
-        {
-            if (IsClient || !hosting || !sessionStarted || capture.floor != hostFloorCounter
-                || !MineFlayerTrailHostScope()) return;
-            if (!MineFlayerTrailTransport.Publish(mineFlayerTrailPending, capture.id, capture))
-                MineFlayerTrailCaptureFailed("Mine Flayer trail pending capacity");
-        }
-
         private void HandleMineFlayerTrail(byte[] data)
         {
             if (!IsClient || !sessionStarted || !CanCreateEnemyDummies()) return;

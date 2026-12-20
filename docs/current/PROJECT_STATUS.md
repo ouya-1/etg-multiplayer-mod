@@ -2,7 +2,7 @@
 
 ## 当前阶段：Architecture V2 维护场景复核（仅离线）
 
-**基于 #3226**：#3227 Boss 空响 0xFF 直接读写，预热同遭遇收包投影零分配；#3228 大厅底栏与角标共用几何，27 组对照一致。wire255/compat410、Harmony 不变。构建、2608 对绑定、2096 669/669、Core 11/11 通过；Affected 710 PASS / 0 FAIL / 52 BLOCKED，仅新增 BBC1 通过。原五场景未整体达标，新增消息、共享资源与 Boss 表现仍待真实需求。[门禁与后续](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
+**基于 #3229**：#3230 夺心魔拖尾主机待发、重绑与清理归同一实例状态，14 个变体均被拒。wire255/compat410、Harmony 不变。构建、2608 对绑定、2096 669/669、Core 11/11 通过；Affected 710 PASS / 0 FAIL / 52 BLOCKED，762 项状态不变。原五场景未整体达标，新增消息、共享资源和 Boss 表现仍待真实需求。#3090 保持开放。[门禁与后续](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
 
 ## 发行与现场记录
 

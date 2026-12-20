@@ -28,12 +28,6 @@ $relocated = @{
     SpecialBosses = @{
         Core = 'SpecialBossReplicaFlow'; Adapter = 'EtgMultiplayerBossWall.cs'; Prior = @('bossWallCursor')
     }
-    MineFlayerTrailHost = @{
-        Core = 'MineFlayerTrailHostPump'; Adapter = 'EtgMultiplayerBossChildren.cs'
-        Prior = 'bossChildren','bossChildrenFrames','bossChildrenRetirements','bossChildrenExpired',
-            'bossChildrenSampleScratch','bossChildCollectionKeys','bossChildrenEncodeScratch',
-            'bossChildrenSequence','bossChildrenRejectedLogs'
-    }
     MovingHazards = @{
         Core = 'MovingHazardReplication'; Adapter = 'EtgMultiplayerMovingHazardPhysics.cs'
         Prior = 'movingHazardCorrections','movingHazardNodeWaits','movingHazardRemoteWaits','movingHazardNodeWaitSequence'
@@ -401,8 +395,8 @@ public sealed class TrackI6Check {
         h.helicopterSequence = uint.MaxValue;
         Check(a.NextHelicopterSequence() == 1, "sequence wrap");
         var m = a.mineFlayerTrailHostState;
-        m.mineFlayerTrailBound = true; m.mineFlayerTrailEpoch = 6; m.mineFlayerTrailQueued.Add(2);
-        m.mineFlayerTrailWorld = new object(); m.mineFlayerTrailHostClock = 7;
+        m.Bound = true; m.Epoch = 6; m.mineFlayerTrailQueued.Add(2);
+        m.World = new object(); m.Clock = 7; m.Pending.Add(2,new MineFlayerTrailCapture());
         var f = a.fuselierTrapsState;
         f.fuselierTrapOwners.Add(1,new FuselierTrapOwner()); f.fuselierTrapRetryKeys.Add(1);
         f.fuselierTrapRoomKnown = true; f.fuselierTrapRetryCursor = 4; f.fuselierTrapSequence = 42;
@@ -453,8 +447,8 @@ public sealed class TrackI6Check {
                 arenaBody.MovementRestrictor == a.ClientDemonWallMovementRestrictor, "real restrictor unbinding");
             Check(h.helicopterCaptures.Count == 0 && h.helicopterEnded.Count == 0 &&
                 h.helicopterCaptureGeneration == i && a.retired == 1, "helicopter generation");
-            Check(!m.mineFlayerTrailBound && m.mineFlayerTrailEpoch == 0 && m.mineFlayerTrailQueued.Count == 0 &&
-                m.mineFlayerTrailWorld == null && m.mineFlayerTrailHostClock == 0 && m.mineFlayerTrailSender.clears == i,
+            Check(!m.Bound && m.Epoch == 0 && m.mineFlayerTrailQueued.Count == 0 && m.Pending.Count == 0 &&
+                m.World == null && m.Clock == 0 && m.Sender.clears == i,
                 "trail reset");
             Check(f.fuselierTrapOwners.Count == 0 && f.fuselierTrapRetryKeys.Count == 0 &&
                 !f.fuselierTrapRoomKnown && f.fuselierTrapRetryCursor == 0 && f.fuselierTrapSequence == 42 && a.sent == 1,
