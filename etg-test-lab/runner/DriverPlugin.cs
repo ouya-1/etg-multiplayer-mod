@@ -2557,7 +2557,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
     bool PairSpent(NpcFixture f)
     {
         if (role == "host") return ((ShrineUseLedger)Member(f.mod, "shrineLedger")).IsSpent(f.id);
-        object state = ((IDictionary)Member(f.mod, "appliedSpentShrineStates"))[f.id];
+        object state = ((IDictionary)Member(Member(f.mod, "shrineTransactionsTail"), "appliedSpentShrineStates"))[f.id];
         return state != null && (bool)Member(state, "stateDone");
     }
 
@@ -2690,7 +2690,8 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             if (f.id <= 0 || f.id == previousId || !(bool)AccessTools.Method(typeof(EtgMultiplayerPlugin), "UseShrineAuthority")
                 .Invoke(f.mod, new object[] { shrine })) throw new TimeoutException("Extra shrine authority/identity unavailable.");
             f.fields += ",\"shrineId\":" + f.id + ",\"shrine\":" + Quote(name) + ",\"actorRole\":" + Quote(actor);
-            while (Time.unscaledTime < (float)Member(f.mod, "shrineScanAgainAt")) yield return null;
+            object dispatch = Member(f.mod, "shrineDispatch");
+            while (Time.unscaledTime < (float)Member(dispatch, "shrineScanAgainAt")) yield return null;
             EmitEvent("shrine_fixture", f.fields + f.Location() + ",\"authority\":true,\"reusable\":" + SynBool(shrine.CanBeReused)
                 + ",\"costCount\":" + shrine.Costs.Count + ",\"benefitCount\":" + shrine.Benefits.Count + "}");
             if (ammo && mine)
@@ -2710,7 +2711,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             }
             int preparedAmmo = guns.Sum(g => g.CurrentAmmo);
             ShrineUseLedger ledger = (ShrineUseLedger)Member(f.mod, "shrineLedger");
-            long grants = ledger.Grants, effects = Convert.ToInt64(Member(f.mod, "shrineEffectsRun"), Invariant);
+            long grants = ledger.Grants, effects = (long)Member(dispatch, "EffectsRun");
             int nativeUses = (int)Member(shrine, "m_useCount");
             foreach (object tick in NpcBarrier(f.tag + "-extra-armed", f.fields)) yield return tick;
             if (actor == "client")
@@ -2745,7 +2746,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             // Keep this case incomplete until the separate item/identity observation exists.
             EmitEvent("shrine_stage", f.fields + ",\"phase\":\"extra_terminal\",\"nativeUses\":"
                 + ((int)Member(shrine, "m_useCount") - nativeUses) + ",\"effects\":"
-                + (Convert.ToInt64(Member(f.mod, "shrineEffectsRun"), Invariant) - effects)
+                + ((long)Member(dispatch, "EffectsRun") - effects)
                 + ",\"spent\":" + SynBool(PairSpent(f)) + ",\"wallet\":" + p.carriedConsumables.Currency
                 + ",\"ammoDelta\":" + ammoDelta + ",\"curseDelta\":" + PickupNum(curseDelta)
                 + ",\"diceUsesDelta\":" + PickupNum(diceDelta) + "}");
@@ -2837,7 +2838,8 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                     + ",\"rewardItemId\":" + shrine.Benefits[0].targetItemID + ",\"rewardCount\":" + rewards;
             }
             // A miss arms a scan cooldown. Do not start a second fixture while the old index is still hot.
-            while (Time.unscaledTime < (float)Member(f.mod, "shrineScanAgainAt")) yield return null;
+            object dispatch = Member(f.mod, "shrineDispatch");
+            while (Time.unscaledTime < (float)Member(dispatch, "shrineScanAgainAt")) yield return null;
             EmitEvent("shrine_fixture", data + "}");
             foreach (object wait in PairStage(f, shrine, "initial")) yield return wait;
             foreach (object wait in NpcClientRange(f, shrine, shrine.specRigidbody)) yield return wait;

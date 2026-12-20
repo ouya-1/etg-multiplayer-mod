@@ -2460,7 +2460,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         if (role == "host")
         {
             Patch(AccessTools.Method(mod, "CommitHostPickup"), "PickupCommitBefore", "PickupCommit");
-            Patch(AccessTools.Method(mod, "FinishCoin"), "CoinCommitBefore", "CoinCommit");
+            Type claims = mod.Assembly.GetType("EtgMultiplayer.CurrencyClaimCoordinator", true);
+            Patch(AccessTools.Method(claims, "FinishCoin"), "CoinCommitBefore", "CoinCommit");
             Patch(AccessTools.Method(mod, "CreateOwnedSharedPickup"), null, "PickupCopy");
             MethodInfo materialize = AccessTools.Method(mod, "MaterializePersonalLoot");
             if (materialize == null) throw new MissingMethodException("MaterializePersonalLoot");
@@ -2550,23 +2551,23 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         catch (Exception e) { p.Warn("pickup_commit", e); }
     }
 
-    public static void CoinCommitBefore(object __0, out bool __state)
+    public static void CoinCommitBefore(object __1, out bool __state)
     {
         __state = false;
-        try { __state = __0 != null && (byte)PickupField(__0, "phase") == 1; }
+        try { __state = __1 != null && (byte)PickupField(__1, "phase") == 1; }
         catch (Exception e) { if (active != null) active.Warn("pickup_commit", e); }
     }
 
-    public static void CoinCommit(object __0, ulong __2, bool __state, bool __runOriginal)
+    public static void CoinCommit(object __1, ulong __3, bool __state, bool __runOriginal)
     {
         var p = active;
-        if (p == null || !__runOriginal || !__state || __0 == null) return;
+        if (p == null || !__runOriginal || !__state || __1 == null) return;
         try
         {
-            if ((byte)PickupField(__0, "phase") == 3)
-                p.Add("pickup_commit", "{\"domain\":\"coin\",\"netId\":" + Num((uint)PickupField(__0, "coinId"))
-                    + ",\"slot\":" + Num((byte)PickupField(__0, "collectorSlot"))
-                    + ",\"commitSeq\":" + __2.ToString(CultureInfo.InvariantCulture) + "}");
+            if ((byte)PickupField(__1, "phase") == 3)
+                p.Add("pickup_commit", "{\"domain\":\"coin\",\"netId\":" + Num((uint)PickupField(__1, "coinId"))
+                    + ",\"slot\":" + Num((byte)PickupField(__1, "collectorSlot"))
+                    + ",\"commitSeq\":" + __3.ToString(CultureInfo.InvariantCulture) + "}");
         }
         catch (Exception e) { p.Warn("pickup_commit", e); }
     }
