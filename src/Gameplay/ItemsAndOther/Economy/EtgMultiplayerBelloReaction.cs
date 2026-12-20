@@ -437,8 +437,11 @@ namespace EtgMultiplayer
                     animator.SetFrame(animationFrame, false);
                 }
             }
-            foreach (PlayerController player in GameManager.Instance.AllPlayers)
-                if (player != null) player.ForceRefreshInteractable = true;
+            if (state != frame.State)
+            {
+                foreach (PlayerController player in GameManager.Instance.AllPlayers)
+                    if (player != null) player.ForceRefreshInteractable = true;
+            }
         }
 
         private static bool BelloTargetRigidbodyPrefix(BehaviorSpeculator __instance, ref SpeculativeRigidbody __result)

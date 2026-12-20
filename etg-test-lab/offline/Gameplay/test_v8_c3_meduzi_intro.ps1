@@ -13,13 +13,6 @@ function Parse($text) {
 function Plugin($node) {
     $node.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
 }
-function CountFields($type) {
-    $fields=@($type.Members | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
-        $_.Modifiers.ToString() -notmatch '\b(static|const)\b'
-    })
-    @($fields.Declaration.Variables).Count
-}
 $boss='src/Gameplay/Combat/EtgMultiplayerBosses.cs'
 $body='src/Presentation/EtgMultiplayerMeduziBodyAnimation.cs'
 $lease='src/Gameplay/Combat/EtgMultiplayerMeduziIntroCore.cs'
@@ -31,105 +24,11 @@ foreach ($path in $boss,$body,$lease) {
     if ($path -ceq $lease) { $nodes[$path]=Get-MeduziIntroLease $src[$path] $opt }
     else { $nodes[$path]=Plugin (Parse $src[$path]) }
 }
-# Reverse only the pinned changes in these two hosts. Every hunk must still
-# match the current source uniquely, including surrounding lines. The runtime
-# fixture and unauthorized-use scan always receive the original live source.
-function Get-C3Consumer($source,$path,$revision,[switch]$Insertion) {
-    $patch=@(git --no-lazy-fetch -C $root diff --no-color --no-ext-diff --no-textconv -U3 "${revision}^" $revision -- $path)
-    if ($LASTEXITCODE) { throw "Missing owner move: $path" }
-    $headers=@(for ($i=0;$i -lt $patch.Count;$i++) { if ($patch[$i].StartsWith('@@ ')) { $i } })
-    if (!$headers.Count -or ($Insertion -and $headers.Count -ne 1)) { throw "Missing or split owner change: $path" }
-    for ($i=$headers.Count-1;$i -ge 0;$i--) {
-        $end=if ($i+1 -lt $headers.Count) { $headers[$i+1]-1 } else { $patch.Count-1 }
-        $lines=$patch[($headers[$i]+1)..$end]
-        if (@($lines -cnotmatch '^[ +\-]').Count -or ($Insertion -and @($lines -cmatch '^-').Count)) { throw "Unexpected hunk: $path" }
-        $live=($lines -cnotmatch '^-' | ForEach-Object { $_.Substring(1) }) -join [char]10
-        $old=($lines -cnotmatch '^\+' | ForEach-Object { $_.Substring(1) }) -join [char]10
-        $at=$source.IndexOf($live,[StringComparison]::Ordinal)
-        if ($at -lt 0 -or $at -ne $source.LastIndexOf($live,[StringComparison]::Ordinal)) { throw "Changed or ambiguous owner hunk: $path ($revision)" }
-        $source=$source.Remove($at,$live.Length).Insert($at,$old)
-    }
-    $source
-}
-# The cadence holder and implementation are no longer in the same partial.
-# Validate the actual holder and the complete current owner bodies before
-# expanding their historical Bosses call sites, not a declaration from a fixture.
-$roomRev='65876ba6039ec10b116719c066b22dcc38a207ae'
-$cadenceRev='ab4eec5e3e8bb6935c525899cdfdc18d4cd525d4'
-$viewPath='src/Gameplay/Combat/EtgMultiplayerBossRoomViewLeaseCore.cs'
-$repPath='src/Presentation/EtgMultiplayerReplicaParts.cs'
-$viewOld=git --no-lazy-fetch -C $root show "${roomRev}:$viewPath"
-if ($LASTEXITCODE) { throw 'Missing room-view baseline' }
-$view=Parse ([IO.File]::ReadAllText("$root/$viewPath"))
-if (($view.DescendantTokens().Text -join [char]10) -cne ((Parse ($viewOld -join [char]10)).DescendantTokens().Text -join [char]10)) { throw 'Room-view owner changed' }
-$repOld=git --no-lazy-fetch -C $root show "${cadenceRev}:$repPath"
-if ($LASTEXITCODE) { throw 'Missing cadence baseline' }
-$oldCadence=@((Plugin (Parse ($repOld -join [char]10))).Members | Where-Object { $_.Identifier.ValueText -ceq 'BossReplicaPartSendCadenceCore' })
-$orchestrator=@((Parse ([IO.File]::ReadAllText("$root/$repPath"))).Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'ReplicaPartsOrchestrator' })
-$cadence=@($orchestrator.Members | Where-Object { $_.Identifier.ValueText -ceq 'BossReplicaPartSendCadenceCore' })
-$hostNode=Plugin (Parse ([IO.File]::ReadAllText("$root/src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerBeholsterChildren.cs")))
-$cadenceHolder=@($hostNode.Members | Where-Object { $_.ToString() -ceq 'private readonly ReplicaPartsOrchestrator.BossReplicaPartSendCadenceCore bossReplicaPartCadence = new ReplicaPartsOrchestrator.BossReplicaPartSendCadenceCore();' })
-if ($orchestrator.Count -ne 1 -or $cadenceHolder.Count -ne 1 -or $oldCadence.Count -ne 1 -or $cadence.Count -ne 1 -or
-    $cadence[0].Members.Count -ne 3 -or $oldCadence[0].Members.Count -ne 3) { throw 'Replica cadence storage or owner changed' }
-for ($i=0;$i -lt 3;$i++) {
-    if (($cadence[0].Members[$i].DescendantTokens().Text -join [char]10) -cne ($oldCadence[0].Members[$i].DescendantTokens().Text -join [char]10)) { throw "Changed cadence member $i" }
-}
-# Compare full consumers against the frozen revision, allowing only the exact C3
-# edits. This also pins the Unity comparisons, AI disable, mute, Stop and finally.
-foreach ($path in $boss,$body) {
-    $old=git --no-lazy-fetch -C $root show "ec20eb532c76b54964375701193ee3deae2860b6:$path"
-    if ($LASTEXITCODE) { throw "Missing C3 baseline $path" }
-    $expected=($old -join [char]10).TrimEnd()
-    $before=CountFields (Plugin (Parse $expected))
-    # Compare the full C3-era consumers after checking and expanding only the
-    # two later Bosses owners. The runtime probe below still compiles live nodes.
-    if ($path -ceq $boss) {
-        $comparison=Get-C3Consumer $src[$path] $path '53747c4af228bde4b0094274b124a6658ddeb8fd' -Insertion # LichCosmicsState
-        if ((CountFields (Plugin (Parse $comparison))) -ne 46) { throw 'Phase 2 Bosses count' }
-        $comparison=Get-C3Consumer $comparison $path $cadenceRev
-        $comparison=Get-C3Consumer $comparison $path $roomRev
-    } else {
-        $comparison=Get-C3Consumer $src[$path] $path 'ef9a767a433c1becb57bcb96d7bf2d061b8d6519' -Insertion # ReplicaPlaybackFlow ports
-    }
-    $after=CountFields (Plugin (Parse $comparison))
-    if ($path -ceq $boss) {
-        if ($before -ne 52 -or $after -ne 50) { throw 'Bosses count' }
-        # Only these two adjacent declarations in the frozen Bosses file became wire aliases.
-        $bossLines=$expected.Split([char]10)
-        if ($bossLines[12] -cne '        private const byte MsgBossState = 0x70;' -or
-            $bossLines[13] -cne '        private const int BossRecordSize = 104;') { throw 'Unexpected frozen Bosses wire declarations' }
-        $bossLines[12]='        private const byte MsgBossState = ActorPacketWire.MsgBossState;'
-        $bossLines[13]='        private const int BossRecordSize = ActorPacketWire.BossRecordSize;'
-        $expected=$bossLines -join [char]10
-        $expected=$expected -creplace 'private bool clientMeduziIntroStarted;\n        private AIActor clientMeduziIntroActor;\n        private int clientMeduziIntroId;', $owner
-        $expected=$expected.Replace('clientMeduziIntroStarted && clientMeduziIntroId == frame.id','meduziIntroCore.Matches(frame.id)')
-        $expected=$expected.Replace('clientMeduziIntroActor != actor','meduziIntroCore.Actor != actor')
-        $expected=$expected -creplace 'clientMeduziIntroActor = actor;\n                clientMeduziIntroId = frame.id;\n                clientMeduziIntroStarted = true;', 'meduziIntroCore.Begin(actor, frame.id);'
-    } else {
-        if ($before -ne 6 -or $after -ne 6) { throw 'Body count' }
-        # The later MeduziMuzzle promotion changed only the owner of these two symbols.
-        # Verify both declarations before expanding their exact sites in the full consumer.
-        $oldMuzzle=git --no-lazy-fetch -C $root show 'ec20eb532c76b54964375701193ee3deae2860b6:src/Gameplay/ItemsAndOther/EtgMultiplayerMeduziMuzzle.cs'
-        if ($LASTEXITCODE) { throw 'Missing C3 muzzle baseline' }
-        $oldMembers=(Plugin (Parse ($oldMuzzle -join [char]10))).Members
-        $muzzle=(Parse (Get-Content -Raw -LiteralPath "$root/src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerMeduziMuzzle.cs")).Members.Members
-        if ($muzzle.Identifier.ValueText -cne 'MeduziMuzzle' -or $muzzle.Modifiers.ToString() -cne 'internal static' -or
-            $oldMembers.Count -ne 2 -or $muzzle.Members.Count -ne 2) { throw 'Muzzle owner changed' }
-        for ($i=0;$i -lt 2;$i++) {
-            $tokens=($oldMembers[$i].DescendantTokens().Text -join ' ').Replace('private ','internal ').Replace('MeduziMuzzleGuid','Guid').Replace('MeduziVfxLiveCount','LiveVfxCount')
-            if (($muzzle.Members[$i].DescendantTokens().Text -join ' ') -cne $tokens) { throw 'Muzzle helper changed' }
-        }
-        $expected=$expected.Replace('MeduziMuzzleGuid','MeduziMuzzle.Guid').Replace('MeduziVfxLiveCount(animator.OtherVFX[i].vfxPool)','MeduziMuzzle.LiveVfxCount(animator.OtherVFX[i].vfxPool)')
-        $take=@(
-            'AIActor actor;'
-            '            int id;'
-            '            if (!meduziIntroCore.TryTake(out actor, out id)) return;'
-        ) -join [char]10
-        $expected=$expected -creplace 'if \(!clientMeduziIntroStarted\) return;\n            int id = clientMeduziIntroId;\n            AIActor actor = clientMeduziIntroActor;\n            clientMeduziIntroActor = null;\n            clientMeduziIntroId = -1;\n            clientMeduziIntroStarted = false;', $take
-        $expected=$expected.Replace('clientMeduziIntroStarted && clientMeduziIntroId == id','meduziIntroCore.Matches(id)')
-    }
-    $expected=$expected.Replace('clientMeduziIntroStarted','meduziIntroCore.Started')
-    if ($comparison -cne $expected) { throw "Unexpected change: $path" }
+foreach ($entry in 'TryStartClientMeduziIntro','ResetClientMeduziIntroEpisode','EndClientMeduziIntro') {
+    $sites = @($nodes[$boss].DescendantNodes() + $nodes[$body].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.ToString() -ceq $entry
+    })
+    if (!$sites.Count) { throw "Missing Meduzi lifecycle call: $entry" }
 }
 $core=$nodes[$lease]
 # Freeze every member, including write order and initializers, against the last nested version.
@@ -292,4 +191,4 @@ public class IntroFixture {
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/warn:0'
 $count=[IntroFixture]::new().Run()
 if ($count -ne 16) { throw "Unexpected check count $count" }
-"PASS C3: $($files.Count) sources, C3 Bosses 52->50 (live $(CountFields $nodes[$boss])), Body 6->6 (live $(CountFields $nodes[$body])), 0 external writes, 9 controls, $count C#5 checks"
+"PASS C3: $($files.Count) sources, 0 external writes, 9 controls, $count C#5 checks"

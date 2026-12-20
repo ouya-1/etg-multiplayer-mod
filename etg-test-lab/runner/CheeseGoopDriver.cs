@@ -85,6 +85,7 @@ public sealed partial class EtgLabDriver
         {
             int serial = (int)PickupProbe("GroundActivity"), converted = 0;
             double since = SynNow;
+            double reportAt = since;
             float sim = BraveTime.ScaledTimeSinceStartup;
             while (true)
             {
@@ -100,6 +101,18 @@ public sealed partial class EtgLabDriver
                 bool stable = field == null ? GoopDry(mod, state, p)
                     : count > 0 && count == converted && (int)Member(Member(state, "goopFloodPool"), "active") == 0
                         && (byte)Member(mod, "clientGoopBaselinePhase") == 0;
+                if (field != null && SynNow >= reportAt)
+                {
+                    reportAt = SynNow + .25;
+                    EmitEvent("goop_settle", "{\"barrier\":" + Quote(tag) + ",\"round\":" + round + ",\"cells\":" + count
+                        + ",\"pending\":" + ((ICollection)Member(state, "pendingGoopOps")).Count
+                        + ",\"unresolved\":" + ((ICollection)Member(state, "goopUnresolvedOpIds")).Count
+                        + ",\"snapshot\":" + SynBool((bool)Member(capture, "SnapshotRequired"))
+                        + ",\"phase\":" + Member(mod, "clientGoopBaselinePhase")
+                        + ",\"flood\":" + Member(Member(state, "goopFloodPool"), "active")
+                        + ",\"serial\":" + now + ",\"quietMs\":" + (int)((SynNow - since) * 1000)
+                        + ",\"cut\":" + (role == "host" ? (ulong)Member(state, "nextGoopOpId") - 1UL : (uint)cut.Invoke(mod, null)) + "}");
+                }
                 if (!stable || !drained || now != serial)
                 {
                     converted = count;

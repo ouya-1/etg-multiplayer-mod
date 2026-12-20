@@ -110,6 +110,7 @@ $recorder = @'
 using System;
 using System.Collections.Generic;
 public sealed class BadgeFrameProbe {
+    static class GameManager { public static bool HasInstance; }
     readonly List<string> draws = new List<string>();
     void Record(string name) { draws.Add(name); }
     class Port {
@@ -133,6 +134,10 @@ public sealed class BadgeFrameProbe {
     class Mathf { public static float Min(float a,float b){return Math.Min(a,b);} }
     string MenuText(string a,string b){return a;} void DrawPanel(int id){Record("window");}
     public static void Verify() {
+        var preloader=new BadgeFrameProbe();
+        preloader.Frame();
+        if(preloader.draws.Count!=0) throw new Exception("HUD invoked before game initialization");
+        GameManager.HasInstance=true;
         for(int mask=0;mask<32;mask++) {
             var h=new BadgeFrameProbe(); h.settlementVisible=(mask&1)!=0; h.blocking=(mask&2)!=0;
             h.panelOpen=(mask&4)!=0; h.reconnect=(mask&8)!=0;

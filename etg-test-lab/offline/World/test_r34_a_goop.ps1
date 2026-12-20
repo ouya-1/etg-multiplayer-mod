@@ -310,6 +310,14 @@ $scenario=@(
         HandleGoopBaselineApplied(GoopWire.BuildBaselineApplied(id,floor,2,hash,ProtocolRevision),peer.handle);
     }
     static void Gap(){
+        var burst=new EtgMultiplayerPlugin();var requester=burst.Connect(1);
+        Time.unscaledTime=8;
+        burst.Journal(577);burst.HandleGoopRequest(Ask(64),requester);
+        Check(!burst.GoopBaselineCutSelect() && burst.goopHostRequests[1].hasBaseline,"burst discarded request");
+        Time.unscaledTime=8.375f;
+        Check(!burst.GoopBaselineCutSelect() && burst.cuts==0,"burst deadline early");
+        Time.unscaledTime=8.5f;
+        Check(burst.GoopBaselineCutSelect() && burst.goopCutRequesterPeer==requester && burst.cuts==1,"scaled pause starved cut");
         var h=new EtgMultiplayerPlugin();var p=h.Connect(1);var q=h.Connect(2);
         h.Journal(577);
         var c=new EtgMultiplayerPlugin();
@@ -321,6 +329,7 @@ $scenario=@(
         h.TickGoopResend();h.TickGoopPostBurstConvergence();h.PrepareGoopLiveBatch();
         Check(h.broadcasts==0 && !h.goopProactiveCutPending && h.goopLiveCoverage[1].debtThrough==65
             && h.goopLiveCoverage[2].debtThrough==0 && h.goopLiveDebtPending && c.GoopCut()==64,"eviction is not expiry");
+        BraveTime.ScaledTimeSinceStartup+=1.5f;
         Time.unscaledTime=11.5f;h.PrepareGoopLiveBatch();
         Check(h.GoopBaselineCutSelect() && h.goopCutRequesterPeer==p && h.goopCutFresh && h.cuts==1,"quiet retry");
         h.ClearGoopHostRequestSlots();h.goopCutStage=GoopCutStageIdle;

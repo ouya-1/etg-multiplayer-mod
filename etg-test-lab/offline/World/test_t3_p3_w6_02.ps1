@@ -83,12 +83,13 @@ namespace UnityEngine
         public static float Min(float a,float b) { return System.Math.Min(a,b); } public static float Clamp(float a,float l,float h) { return Min(Max(a,l),h); }
     }
     public struct Color { public int seat; }
-    public enum TextAnchor { MiddleCenter } public enum EventType { Layout,Repaint } public enum KeyCode { H,T }
+    public enum TextAnchor { MiddleCenter } public enum EventType { Layout,Repaint } public enum KeyCode { H,T,JoystickButton0,JoystickButton1,Joystick8Button19 }
     public class Event { public static Event current=new Event(); public EventType type; }
     public static class Input {
         public static Vector3 mousePosition; public static bool h,down,held,up;
-        public static bool GetKeyDown(KeyCode k) { return k==KeyCode.H?h:down; } public static bool GetKey(KeyCode k) { return k==KeyCode.T && held; }
-        public static bool GetKeyUp(KeyCode k) { return k==KeyCode.T && up; }
+        public static KeyCode ping,wheel;
+        public static bool GetKeyDown(KeyCode k) { return k==ping?h:k==wheel && down; } public static bool GetKey(KeyCode k) { return k==wheel && held; }
+        public static bool GetKeyUp(KeyCode k) { return k==wheel && up; }
     }
     public static class Screen { public const int width=1000,height=800; } public static class Application { public static bool isFocused; }
     public struct Ray { public Vector3 origin,direction; public Vector3 GetPoint(float t) { return new Vector3(origin.x+t*direction.x,origin.y+t*direction.y,origin.z+t*direction.z); } }
@@ -132,7 +133,8 @@ public static class GridFixture {
 }
 public sealed class tk2dBaseSprite { public Renderer renderer=new Renderer(); }
 public enum PlayerInputState { AllInput,OnlyMovement }
-public sealed class PlayerController { public Dungeonator.RoomHandler CurrentRoom=new Dungeonator.RoomHandler(); public PlayerInputState CurrentInputState; public Transform gunAttachPoint=new Transform(); }
+public sealed class PlayerController { public Vector2 unadjustedAimPoint; public Dungeonator.RoomHandler CurrentRoom=new Dungeonator.RoomHandler(); public PlayerInputState CurrentInputState; public Transform gunAttachPoint=new Transform(); }
+public sealed class BraveInput { public BraveInput ActiveActions { get { return this; } } public BraveInput Aim { get { return this; } } public Vector2 Vector; }
 public sealed class MainCameraController { public Camera Camera=new Camera(); }
 public static class StringTableManager { public enum GungeonSupportedLanguages { ENGLISH,CHINESE } }
 public sealed class GameManager {
@@ -198,6 +200,10 @@ namespace EtgMultiplayer
         private readonly Vector2?[] pings=new Vector2?[4]; private readonly byte?[] phrases=new byte?[4];
         private int scaleReads,partyReads,pingReads,phraseReads,pingSends,phraseSends,lastPhrase;
         private Vector2 sent;
+        private sealed class Binding { internal KeyCode Value; }
+        private readonly Binding cfgSignalWheelKey=new Binding{Value=KeyCode.T}, cfgPingKey=new Binding{Value=KeyCode.H};
+        private readonly BraveInput controller=new BraveInput();
+        private bool TryGetBraveInput(PlayerController player,out BraveInput input) { input=controller;return true; }
         private bool TryGetCoopPing(int slot,out float x,out float y) { pingReads|=1<<slot;Vector2 v=pings[slot].GetValueOrDefault();x=v.x;y=v.y;return pings[slot].HasValue; }
         private bool TryGetCoopPhrase(int slot,out byte id) { phraseReads|=1<<slot;id=phrases[slot].GetValueOrDefault();return phrases[slot].HasValue; }
         private void SendCoopPing(float x,float y) { pingSends++;sent=new Vector2(x,y); }
@@ -220,6 +226,7 @@ namespace EtgMultiplayer
             GameManager.IsBossIntro=false; GameManager.Options.CurrentLanguage=StringTableManager.GungeonSupportedLanguages.ENGLISH;
             AmmonomiconController.Instance=null;GameUIRoot.Instance=null;dfGUIManager.ActiveControl=null;
             Application.isFocused=true; Input.mousePosition=new Vector2(500,400);Input.h=Input.down=Input.held=Input.up=false;
+            Input.ping=KeyCode.H;Input.wheel=KeyCode.T;
             Event.current.type=EventType.Repaint;GeometryUtility.builds=GeometryUtility.tests=GridFixture.queries=0;
             GridFixture.fallback=new RoomHandler();UiTheme.marks.Clear();return p;
         }
@@ -274,7 +281,7 @@ namespace EtgMultiplayer
             Check(p.pingReads==15 && p.phraseReads==15 && GeometryUtility.builds==1,"world iterates all four seats; repaint independent of input focus");
             Check(UiTheme.Count("frame")==1 && At(UiTheme.At("frame",0).rect.center,600,325) && UiTheme.At("frame",0).color.seat==3,"world projection color and y-flip");
             Check(UiTheme.Count("chip","P3")==1 && UiTheme.Count("chip","P4")==1 && UiTheme.Count("chip","Help me")==1,"world labels and speech");
-            Check(UiTheme.Count("hint","H to ping cursor · Hold T for phrases")==1,"world hint");
+            Check(UiTheme.Count("hint","H to ping · Hold T for phrases")==1,"world hint");
             cam.depth=-1;p.Draw();Check(UiTheme.Count("frame")==0 && UiTheme.Count("chip","Help me")==1,"behind-camera ping only rejected");
             p=Fresh(false);Minimap.Instance=null;Input.h=true;p.Tick();Check(p.pingSends==1,"no minimap still admits world");
         }
@@ -312,6 +319,24 @@ namespace EtgMultiplayer
                 Check(p.phraseSends==0 && UiTheme.Count("panel")==0,"wheel cancellation on lost input/view/map/key "+i);
             }
             p=Fresh(true);Input.down=Input.held=Input.h=true;p.Tick();p.Draw();Check(p.pingSends==1 && UiTheme.Count("panel")==0,"T does not intercept map H");
+            var pad=Fresh(false);pad.Draw();
+            pad.cfgSignalWheelKey.Value=KeyCode.JoystickButton0;pad.cfgPingKey.Value=KeyCode.JoystickButton1;
+            Input.h=true;pad.Tick();Check(pad.pingSends==0,"old key inactive");
+            Input.ping=KeyCode.JoystickButton1;Input.wheel=KeyCode.JoystickButton0;
+            GameManager.Instance.PrimaryPlayer.unadjustedAimPoint=new Vector2(9,5);pad.Tick();pad.Draw();
+            Check(pad.pingSends==1 && At(pad.sent,9,5) && UiTheme.Count("hint","JoystickButton1 to ping · Hold JoystickButton0 for phrases")==1,"controller target and hint refresh");
+            Input.h=false;
+            for(int sector=0;sector<8;sector++) {
+                Input.down=Input.held=true;Input.up=false;pad.Tick();
+                double angle=sector*Math.PI/3;
+                pad.controller.Vector=new Vector2((float)Math.Sin(angle),(float)Math.Cos(angle));
+                Input.down=false;pad.Tick();Input.held=false;Input.up=true;
+                if(sector>=6)pad.controller.Vector=new Vector2(0,sector==6?.39f:0);
+                pad.Tick();Check(pad.phraseSends==Math.Min(6,sector+1) && pad.lastPhrase==Math.Min(5,sector),"stick direction, dead zone and return to center");
+            }
+            pad=Fresh(true);Input.ping=pad.cfgPingKey.Value=KeyCode.JoystickButton1;Input.h=true;Input.mousePosition=Vector2.zero;
+            pad.Tick();Check(pad.pingSends==1 && At(pad.sent,2,1),"controller map center");
+            GameManager.Instance.Dungeon.data.cell.parentRoom.RevealedOnMap=false;pad.Tick();Check(pad.pingSends==1,"controller honors map visibility");
         }
         private static void Bearings() {
             var p=Fresh(false);for(int s=1;s<4;s++)p.PeerAt(s);p.Draw();

@@ -179,9 +179,11 @@ namespace EtgMultiplayer
         public RunDifficultyRules NormalizedForLobby()
         {
             RunDifficultyRules r = this;
-            r.PresetId = (byte)ClassifyPreset();
-            r.ShellBudgetBps = (ushort)(10000 + 1000 * EvaluateRewardTier());
+            if (InSteps(r.MobShotSpeedBps, 8000, 12000)) r.MobShotSpeedBps = 10000;
+            if (InSteps(r.BossIntervalBps, 10500, 12000)) r.BossIntervalBps = 10000;
             r.BossShotSpeedBps = 10000;
+            r.PresetId = (byte)r.ClassifyPreset();
+            r.ShellBudgetBps = (ushort)(10000 + 1000 * r.EvaluateRewardTier());
             r.ActiveFloorPlayerCount = 0;
             return r;
         }

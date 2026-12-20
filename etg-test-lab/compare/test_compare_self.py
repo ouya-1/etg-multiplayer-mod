@@ -241,6 +241,16 @@ class CompareSelf(unittest.TestCase):
         self.assertIn({"role": "host", "seq": 3, "type": "driver_milestone"}, report["evidence"])
         self.case(1, custom={"host": [lobby], "client": [lobby, ("driver_milestone", {"stage": "scenario_failed"})]})
 
+    def test_bound_break_trace(self):
+        for status, position, destroyed in ((0, 1, -42), (1, 1.1, -42), (2, 1, 42)):
+            peer = kickable(end="broken")
+            peer[-2:-2] = [
+                ("barrel_motion", {"phase": "break", "objectId": -42, "x": 1, "y": 4, "vy": 3}),
+                ("barrel_motion", {"phase": "update", "objectId": -42, "x": position, "y": 4}),
+                ("barrel_destroyed", {"objectId": destroyed}),
+            ]
+            self.case(status, "kickable", {"host": kickable(101, "broken"), "client": peer})
+
     def test_kickable_identity(self):
         for status, extra in ((2, {"room": "elsewhere"}), (2, {"floor": 2}), (0, {})):
             peer = kickable()

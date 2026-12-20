@@ -10,6 +10,10 @@ namespace EtgMultiplayer
             bool TryGetView(out Camera camera, out Minimap map);
             float HudScale();
             int LocalSlot { get; }
+            KeyCode WheelKey { get; }
+            KeyCode PingKey { get; }
+            Vector2 AimStick { get; }
+            Vector2 ControllerAimPoint { get; }
             Vector3 AimPlanePoint { get; }
             bool MapPointVisible(Vector2 world);
             bool TryGetBearingCenter(int slot, Plane[] frustum, out Vector3 center);
@@ -33,6 +37,14 @@ namespace EtgMultiplayer
         private bool wheelOpen, moved;
         private Vector2 openingMouse;
         private int selected;
+        private KeyCode hintWheel, hintPing;
+        private bool hintChinese;
+        private string mapHint, wheelHint, playHint;
+
+        private static bool ControllerKey(KeyCode key)
+        {
+            return key >= KeyCode.JoystickButton0 && key <= KeyCode.Joystick8Button19;
+        }
 
         internal CoopCommsHud(int maxPeers, float mapWorldScale)
         {
@@ -45,9 +57,10 @@ namespace EtgMultiplayer
             Camera camera;
             Minimap map;
             if (!Application.isFocused || !context.TryGetView(out camera, out map)) { wheelOpen = false; return; }
+            KeyCode wheel = context.WheelKey, ping = context.PingKey;
             Vector2 mouse = Input.mousePosition;
             if (map != null) wheelOpen = false;
-            else if (Input.GetKeyDown(KeyCode.T))
+            else if (Input.GetKeyDown(wheel))
             {
                 wheelOpen = true;
                 selected = -1;
@@ -56,37 +69,46 @@ namespace EtgMultiplayer
             }
             if (wheelOpen)
             {
-                float scale = context.HudScale();
-                if ((mouse - openingMouse).sqrMagnitude >= 16f * scale * scale) moved = true;
-                Vector2 direction = mouse - camera.pixelRect.center;
                 selected = -1;
-                if (moved)
+                if (ControllerKey(wheel))
                 {
-                    Vector2 pointer = new Vector2(direction.x, -direction.y);
-                    selected = direction.sqrMagnitude > 24f * 24f * scale * scale ? Sector(direction, English.Length) : -1;
-                    for (int i = -1; i < English.Length; i++)
-                        if (WheelCard(i, Vector2.zero, scale).Contains(pointer)) { selected = i; break; }
+                    Vector2 aim = context.AimStick;
+                    if (aim.sqrMagnitude >= .16f) selected = Sector(aim, English.Length);
                 }
-                if (Input.GetKeyUp(KeyCode.T))
+                else
+                {
+                    float scale = context.HudScale();
+                    if ((mouse - openingMouse).sqrMagnitude >= 16f * scale * scale) moved = true;
+                    if (moved)
+                    {
+                        Vector2 direction = mouse - camera.pixelRect.center;
+                        Vector2 pointer = new Vector2(direction.x, -direction.y);
+                        if (direction.sqrMagnitude > 24f * 24f * scale * scale) selected = Sector(direction, English.Length);
+                        for (int index = -1; index < English.Length; index++)
+                            if (WheelCard(index, Vector2.zero, scale).Contains(pointer)) { selected = index; break; }
+                    }
+                }
+                if (Input.GetKeyUp(wheel))
                 {
                     wheelOpen = false;
                     if (selected >= 0) context.SendPhrase((byte)selected);
                 }
-                else if (!Input.GetKey(KeyCode.T)) wheelOpen = false;
+                else if (!Input.GetKey(wheel)) wheelOpen = false;
                 return;
             }
-            if (!Input.GetKeyDown(KeyCode.H)) return;
+            if (!Input.GetKeyDown(ping)) return;
             Vector2 world;
             if (map != null)
             {
                 // Minimap.CheckIconsNearCursor: remove the letterbox, then correct the fixed
                 // 16:9 map texture for the game aspect, before casting through pan/zoom.
-                Vector2 uv = BraveUtility.GetMinimapViewportPosition(mouse);
+                Vector2 uv = ControllerKey(ping) ? new Vector2(.5f, .5f) : (Vector2)BraveUtility.GetMinimapViewportPosition(mouse);
                 if (!MapSurface.Contains(uv)) return;
                 uv.x = .5f + (uv.x - .5f) * (BraveCameraUtility.ASPECT / MapTextureAspect);
                 world = ((Vector2)camera.ViewportPointToRay(uv).origin - (Vector2)map.transform.position) / mapWorldScale;
                 if (!context.MapPointVisible(world)) return;
             }
+            else if (ControllerKey(ping)) world = context.ControllerAimPoint;
             else
             {
                 if (!camera.pixelRect.Contains(mouse)) return;
@@ -154,9 +176,20 @@ namespace EtgMultiplayer
                 UiTheme.Chip(new Rect(row.x + 29f * scale, row.y, row.width - 29f * scale, row.height), phrases[phrase], font, UiTheme.Band, UiTheme.Ink);
             }
             if (wheelOpen && map == null) DrawWheel(hud.center, scale, phrases, zh);
-            string hint = map != null ? (zh ? "鼠标指向地图 · H 标点" : "Point at the map · H to ping")
-                : wheelOpen ? (zh ? "移向短语，松 T 发送；移回中心松开取消" : "Point to a phrase and release T · Center to cancel")
-                : (zh ? "H 标记鼠标位置 · 按住 T 打开短语轮盘" : "H to ping cursor · Hold T for phrases");
+            if (playHint == null || hintWheel != context.WheelKey || hintPing != context.PingKey || hintChinese != zh)
+            {
+                hintWheel = context.WheelKey;
+                hintPing = context.PingKey;
+                hintChinese = zh;
+                mapHint = ControllerKey(hintPing)
+                    ? (zh ? hintPing + " 标记地图中心" : hintPing + " to ping map center")
+                    : (zh ? "鼠标指向地图 · " + hintPing + " 标点" : "Point at the map · " + hintPing + " to ping");
+                wheelHint = ControllerKey(hintWheel)
+                    ? (zh ? "右摇杆选择，松键发送，回中取消" : "Aim stick to select · Release to send · Center to cancel")
+                    : (zh ? "移向短语，松 " + hintWheel + " 发送；移回中心松开取消" : "Point to a phrase and release " + hintWheel + " · Center to cancel");
+                playHint = zh ? hintPing + " 标点 · 按住 " + hintWheel + " 打开短语轮盘" : hintPing + " to ping · Hold " + hintWheel + " for phrases";
+            }
+            string hint = map != null ? mapHint : wheelOpen ? wheelHint : playHint;
             float width = Mathf.Min(405f * scale, hud.width);
             UiTheme.ShadowedLabel(new Rect(hud.center.x - width / 2f, hud.yMax - (map == null ? 30f * scale : hud.height * .16f),
                 width, 21f * scale), hint, font, UiTheme.Ink, TextAnchor.MiddleCenter, false, scale);

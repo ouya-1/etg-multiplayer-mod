@@ -1452,6 +1452,7 @@ namespace EtgMultiplayer
                     if (!corpseShadersPrewarmed && sessionStarted && !gm.IsFoyer
                         && gm.Dungeon != null && !Dungeonator.Dungeon.IsGenerating) PrewarmCorpseShaders();
                     TickEnemyGhosts(dt);
+                    RefreshReplicaAimTargets(gm.PrimaryPlayer);
                     TickEnemyDeathPresentations();
                 }
             }
@@ -1837,7 +1838,10 @@ namespace EtgMultiplayer
                     if (pa != null && pa.CurrentClip != null && pa.Library != null && pa.Library.clips != null)
                     {
                         clipIdx = ResolveHostClipIndex(state, pa.Library, pa.CurrentClip);
-                        frameIdx = (byte)Mathf.Clamp(pa.CurrentFrame, 0, 255);
+                        int frame = pa.CurrentFrame;
+                        if (pa.CurrentClip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once && !pa.Playing
+                            && frame > 0 && frame == pa.CurrentClip.frames.Length) frame--;
+                        frameIdx = (byte)Mathf.Clamp(frame, 0, 255);
                         clipFps = pa.ClipFps;
                     }
                 }
@@ -2737,6 +2741,7 @@ namespace EtgMultiplayer
 
         private void ClearEnemies()
         {
+            RefreshReplicaAimTargets(null);
             ClearEnemyDummiesRoomCache();
             localPoseRefs.ClearRefs();
             DrawSmoothing.ClearAll();

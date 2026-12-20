@@ -101,6 +101,8 @@ namespace EtgMultiplayer
                 case 1: return MenuText("Share Loadout", "装备公开");
                 case 2: return MenuText("Invite Friends", "邀请好友");
                 case 3: return MenuText("Cycle Drop", "切换掉落物");
+                case 5: return MenuText("Quick Signals", "快捷信号");
+                case 6: return MenuText("Ping", "标点");
                 default: return MenuText("Toggle Info Panel", "左侧图鉴开关");
             }
         }
@@ -109,7 +111,7 @@ namespace EtgMultiplayer
         {
             return target == 0 ? cfgToggleKey.Value : target == 1 ? cfgShareKey.Value
                 : target == 2 ? cfgInviteKey.Value : target == 3 ? cfgPickupCycleKey.Value
-                : DropInfoToggleKey;
+                : target == 5 ? cfgSignalWheelKey.Value : target == 6 ? cfgPingKey.Value : DropInfoToggleKey;
         }
 
         private void CommitRebindKey(int target, KeyCode pressed)
@@ -120,6 +122,8 @@ namespace EtgMultiplayer
             else if (target == 2) cfgInviteKey.Value = pressed;
             else if (target == 3) cfgPickupCycleKey.Value = pressed;
             else if (target == 4) cfgDropInfoToggleKey.Value = pressed;
+            else if (target == 5) cfgSignalWheelKey.Value = pressed;
+            else if (target == 6) cfgPingKey.Value = pressed;
             else return;
             try { Config.Save(); }
             catch (Exception error) { LogBoth("保存按键设置失败: " + error.Message); }
@@ -149,8 +153,7 @@ namespace EtgMultiplayer
         // committed through CommitRebindKey and persisted to the config.
         private sealed class KeyOptionsTailState
         {
-            internal KeyboardBindingMenuOption multiplayerKeyPanelRow, multiplayerKeyShareRow;
-            internal KeyboardBindingMenuOption multiplayerKeyInviteRow, multiplayerKeyCycleRow, multiplayerKeyDropInfoRow;
+            internal readonly KeyboardBindingMenuOption[] rows = new KeyboardBindingMenuOption[KeyConflictDisplayState.RowNames.Length];
             internal float nativeRebindArmedAt;
             internal bool multiplayerKeyRowsPending;
         }
@@ -193,8 +196,7 @@ namespace EtgMultiplayer
 
         private void RemoveMultiplayerKeyRows()
         {
-            foreach (KeyboardBindingMenuOption row in new[] { keyOptionsTailState.multiplayerKeyPanelRow, keyOptionsTailState.multiplayerKeyShareRow,
-                keyOptionsTailState.multiplayerKeyInviteRow, keyOptionsTailState.multiplayerKeyCycleRow, keyOptionsTailState.multiplayerKeyDropInfoRow })
+            foreach (KeyboardBindingMenuOption row in keyOptionsTailState.rows)
             {
                 if (row == null) continue;
                 // These rows are not in the native m_keyboardBindingLines list,
@@ -205,8 +207,7 @@ namespace EtgMultiplayer
                 row.gameObject.SetActive(false);
                 UnityEngine.Object.Destroy(row.gameObject);
             }
-            keyOptionsTailState.multiplayerKeyPanelRow = keyOptionsTailState.multiplayerKeyShareRow = keyOptionsTailState.multiplayerKeyInviteRow
-                = keyOptionsTailState.multiplayerKeyCycleRow = keyOptionsTailState.multiplayerKeyDropInfoRow = null;
+            Array.Clear(keyOptionsTailState.rows, 0, keyOptionsTailState.rows.Length);
             nativeRebindTarget = -1;
         }
 
@@ -233,7 +234,7 @@ namespace EtgMultiplayer
         public void AddMultiplayerKeyBindingRows(FullOptionsMenuController options)
         {
             if (options == null || options.TabKeyboardBindings == null) return;
-            if (keyOptionsTailState.multiplayerKeyPanelRow != null)
+            if (keyOptionsTailState.rows[0] != null)
             {
                 RefreshMultiplayerKeyRows();
                 LinkMultiplayerKeyRows(options);
@@ -272,21 +273,15 @@ namespace EtgMultiplayer
             for (int i = 0; i < existing.Length; i++)
                 if (existing[i] != null) previous = existing[i];
 
-            keyOptionsTailState.multiplayerKeyPanelRow = BuildMultiplayerKeyRow(parent, prefab,
-                "EtgmKeyBindingRow_panel", MultiplayerKeyRowLabel(0), 0, previous);
-            keyOptionsTailState.multiplayerKeyShareRow = BuildMultiplayerKeyRow(parent, prefab,
-                "EtgmKeyBindingRow_share", MultiplayerKeyRowLabel(1), 1, keyOptionsTailState.multiplayerKeyPanelRow);
-            // R13.2：开局之后的邀请入口（计划 16.2 第 4 条）。房主常常是进了前厅才去叫好友，
-            // 所以这个键必须能在对局里按，并且和其它两个键一样可以在原生设置里改。
-            keyOptionsTailState.multiplayerKeyInviteRow = BuildMultiplayerKeyRow(parent, prefab,
-                "EtgmKeyBindingRow_invite", MultiplayerKeyRowLabel(2), 2, keyOptionsTailState.multiplayerKeyShareRow);
-            keyOptionsTailState.multiplayerKeyCycleRow = BuildMultiplayerKeyRow(parent, prefab,
-                "EtgmKeyBindingRow_cycle", MultiplayerKeyRowLabel(3), 3, keyOptionsTailState.multiplayerKeyInviteRow);
-            keyOptionsTailState.multiplayerKeyDropInfoRow = BuildMultiplayerKeyRow(parent, prefab,
-                "EtgmKeyBindingRow_dropinfo", MultiplayerKeyRowLabel(4), 4, keyOptionsTailState.multiplayerKeyCycleRow);
+            for (int target = 0; target < keyOptionsTailState.rows.Length; target++)
+            {
+                previous = BuildMultiplayerKeyRow(parent, prefab, "EtgmKeyBindingRow_" + KeyConflictDisplayState.RowNames[target],
+                    MultiplayerKeyRowLabel(target), target, previous);
+                keyOptionsTailState.rows[target] = previous;
+            }
             RefreshMultiplayerKeyRows();
             LinkMultiplayerKeyRows(options);
-            LogBoth("Multiplayer key rows added to the native options menu: panel, share, invite, pickup cycle, info panel.");
+            LogBoth("Multiplayer key rows added to the native options menu: " + keyOptionsTailState.rows.Length);
         }
 
         private static string MultiplayerKeyRowLabel(int target)
@@ -297,28 +292,30 @@ namespace EtgMultiplayer
                 case 1: return MenuText("Share Loadout (Co-op)", "装备公开（联机）");
                 case 2: return MenuText("Invite Friends (Steam)", "邀请好友（Steam）");
                 case 3: return MenuText("Cycle Drop (Co-op)", "切换掉落物（联机）");
+                case 5: return MenuText("Quick Signals (Co-op)", "快捷信号（联机）");
+                case 6: return MenuText("Ping (Co-op)", "标点（联机）");
                 default: return MenuText("Toggle Info Panel (Co-op)", "左侧图鉴开关（联机）");
             }
         }
 
         private void LinkMultiplayerKeyRows(FullOptionsMenuController options)
         {
+            KeyboardBindingMenuOption[] rows = keyOptionsTailState.rows;
             KeyboardBindingMenuOption previous = null;
             foreach (KeyboardBindingMenuOption row in options.TabKeyboardBindings.GetComponentsInChildren<KeyboardBindingMenuOption>(true))
-                if (row != null && row != keyOptionsTailState.multiplayerKeyPanelRow && row != keyOptionsTailState.multiplayerKeyShareRow
-                    && row != keyOptionsTailState.multiplayerKeyInviteRow && row != keyOptionsTailState.multiplayerKeyCycleRow
-                    && row != keyOptionsTailState.multiplayerKeyDropInfoRow)
+                if (row != null && Array.IndexOf(rows, row) < 0)
                     previous = row;
             if (previous != null)
             {
-                previous.KeyButton.GetComponent<UIKeyControls>().down = keyOptionsTailState.multiplayerKeyPanelRow.KeyButton;
-                previous.AltKeyButton.GetComponent<UIKeyControls>().down = keyOptionsTailState.multiplayerKeyPanelRow.KeyButton;
-                keyOptionsTailState.multiplayerKeyPanelRow.KeyButton.GetComponent<UIKeyControls>().up = previous.KeyButton;
+                previous.KeyButton.GetComponent<UIKeyControls>().down = rows[0].KeyButton;
+                previous.AltKeyButton.GetComponent<UIKeyControls>().down = rows[0].KeyButton;
+                rows[0].KeyButton.GetComponent<UIKeyControls>().up = previous.KeyButton;
             }
-            keyOptionsTailState.multiplayerKeyDropInfoRow.KeyButton.GetComponent<UIKeyControls>().down = options.PrimaryConfirmButton;
-            options.PrimaryConfirmButton.GetComponent<UIKeyControls>().up = keyOptionsTailState.multiplayerKeyDropInfoRow.KeyButton;
-            options.PrimaryCancelButton.GetComponent<UIKeyControls>().up = keyOptionsTailState.multiplayerKeyDropInfoRow.KeyButton;
-            options.PrimaryResetDefaultsButton.GetComponent<UIKeyControls>().up = keyOptionsTailState.multiplayerKeyDropInfoRow.KeyButton;
+            var last = rows[rows.Length - 1].KeyButton;
+            last.GetComponent<UIKeyControls>().down = options.PrimaryConfirmButton;
+            options.PrimaryConfirmButton.GetComponent<UIKeyControls>().up = last;
+            options.PrimaryCancelButton.GetComponent<UIKeyControls>().up = last;
+            options.PrimaryResetDefaultsButton.GetComponent<UIKeyControls>().up = last;
         }
 
         private KeyboardBindingMenuOption BuildMultiplayerKeyRow(dfControl parent, GameObject prefab,
@@ -411,40 +408,12 @@ namespace EtgMultiplayer
 
         private void RefreshMultiplayerKeyRows()
         {
-            if (keyOptionsTailState.multiplayerKeyPanelRow != null)
+            for (int target = 0; target < keyOptionsTailState.rows.Length; target++)
             {
-                if (keyOptionsTailState.multiplayerKeyPanelRow.CommandLabel != null)
-                    keyOptionsTailState.multiplayerKeyPanelRow.CommandLabel.Text = MultiplayerKeyRowLabel(0);
-                if (keyOptionsTailState.multiplayerKeyPanelRow.KeyButton != null)
-                    keyOptionsTailState.multiplayerKeyPanelRow.KeyButton.Text = cfgToggleKey.Value.ToString();
-            }
-            if (keyOptionsTailState.multiplayerKeyShareRow != null)
-            {
-                if (keyOptionsTailState.multiplayerKeyShareRow.CommandLabel != null)
-                    keyOptionsTailState.multiplayerKeyShareRow.CommandLabel.Text = MultiplayerKeyRowLabel(1);
-                if (keyOptionsTailState.multiplayerKeyShareRow.KeyButton != null)
-                    keyOptionsTailState.multiplayerKeyShareRow.KeyButton.Text = cfgShareKey.Value.ToString();
-            }
-            if (keyOptionsTailState.multiplayerKeyInviteRow != null)
-            {
-                if (keyOptionsTailState.multiplayerKeyInviteRow.CommandLabel != null)
-                    keyOptionsTailState.multiplayerKeyInviteRow.CommandLabel.Text = MultiplayerKeyRowLabel(2);
-                if (keyOptionsTailState.multiplayerKeyInviteRow.KeyButton != null)
-                    keyOptionsTailState.multiplayerKeyInviteRow.KeyButton.Text = cfgInviteKey.Value.ToString();
-            }
-            if (keyOptionsTailState.multiplayerKeyCycleRow != null)
-            {
-                if (keyOptionsTailState.multiplayerKeyCycleRow.CommandLabel != null)
-                    keyOptionsTailState.multiplayerKeyCycleRow.CommandLabel.Text = MultiplayerKeyRowLabel(3);
-                if (keyOptionsTailState.multiplayerKeyCycleRow.KeyButton != null)
-                    keyOptionsTailState.multiplayerKeyCycleRow.KeyButton.Text = cfgPickupCycleKey.Value.ToString();
-            }
-            if (keyOptionsTailState.multiplayerKeyDropInfoRow != null)
-            {
-                if (keyOptionsTailState.multiplayerKeyDropInfoRow.CommandLabel != null)
-                    keyOptionsTailState.multiplayerKeyDropInfoRow.CommandLabel.Text = MultiplayerKeyRowLabel(4);
-                if (keyOptionsTailState.multiplayerKeyDropInfoRow.KeyButton != null)
-                    keyOptionsTailState.multiplayerKeyDropInfoRow.KeyButton.Text = DropInfoToggleKey.ToString();
+                KeyboardBindingMenuOption row = keyOptionsTailState.rows[target];
+                if (row == null) continue;
+                if (row.CommandLabel != null) row.CommandLabel.Text = MultiplayerKeyRowLabel(target);
+                if (row.KeyButton != null) row.KeyButton.Text = MultiplayerKey(target).ToString();
             }
         }
     }

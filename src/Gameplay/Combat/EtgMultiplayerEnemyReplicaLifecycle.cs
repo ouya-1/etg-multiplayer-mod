@@ -55,6 +55,39 @@ namespace EtgMultiplayer
 
         private int replicaMovementDepth;
 
+        private Dungeonator.RoomHandler replicaAimRoom;
+        private readonly List<AIActor> ownedAimTargets = new List<AIActor>();
+        private readonly List<AIActor> candidateAimTargets = new List<AIActor>();
+
+        private void RefreshReplicaAimTargets(PlayerController player)
+        {
+            BraveInput input;
+            Dungeonator.RoomHandler room = player != null && TryGetBraveInput(player, out input) && !input.IsKeyboardAndMouse()
+                ? player.CurrentRoom : null;
+            if (room != replicaAimRoom)
+            {
+                foreach (AIActor actor in ownedAimTargets) replicaAimRoom.DeregisterAutoAimTarget(actor);
+                ownedAimTargets.Clear();
+                replicaAimRoom = room;
+            }
+            if (room == null) return;
+            PlayerReplicaRoomTargets(room, candidateAimTargets);
+            for (int index = ownedAimTargets.Count - 1; index >= 0; index--)
+            {
+                AIActor actor = ownedAimTargets[index];
+                if (candidateAimTargets.Contains(actor) && enemyStatesByActor[actor].visible) continue;
+                room.DeregisterAutoAimTarget(actor);
+                ownedAimTargets.RemoveAt(index);
+            }
+            foreach (AIActor actor in candidateAimTargets)
+            {
+                if (!enemyStatesByActor[actor].visible || room.GetAutoAimTargets().Contains(actor)) continue;
+                room.RegisterAutoAimTarget(actor);
+                ownedAimTargets.Add(actor);
+            }
+            candidateAimTargets.Clear();
+        }
+
         private static void BeginReplicaMovement(EtgMultiplayerPlugin __instance)
         {
             __instance.replicaMovementDepth++;

@@ -331,6 +331,24 @@ def compare(root, requested, protected, noise=None):
                            and p["objectId"] == oid, role)
             calls = [e for e in calls if spawn["seq"] < e["seq"] < end["seq"] and here(e)]
             require(calls, "missing bound kickable deregistration for " + role)
+            motion = select("barrel_motion", role=role)
+            if motion and terminal == "broken":
+                breaks = [event for event in motion if event["payload"].get("phase") == "break"]
+                destroyed = select("barrel_destroyed", role=role)
+                if (len(breaks) != 1 or len(destroyed) != 1 or not here(destroyed[0])
+                        or destroyed[0]["payload"].get("objectId") != oid
+                        or not kick["seq"] < breaks[0]["seq"] < destroyed[0]["seq"] < end["seq"]):
+                    raise Invalid("missing ordered bound break and destruction for " + role)
+                origin = breaks[0]["payload"]
+                for event in motion:
+                    data = event["payload"]
+                    if (not here(event) or data.get("objectId") != oid or event["seq"] >= destroyed[0]["seq"]
+                            or any(type(data.get(axis)) not in (float, int) or not math.isfinite(data[axis])
+                                   for axis in ("x", "y"))):
+                        raise Invalid("invalid bound motion trace for " + role)
+                    if event["seq"] > breaks[0]["seq"] and math.hypot(
+                            data["x"] - origin["x"], data["y"] - origin["y"]) > .02:
+                        return "FAIL", scenario, "kickable moved after break", [event_ref(event)]
             rolling, stopped = [], False
             for snap in select("kickable_snapshot", role=role):
                 if snap["seq"] <= kick["seq"] or not here(snap):

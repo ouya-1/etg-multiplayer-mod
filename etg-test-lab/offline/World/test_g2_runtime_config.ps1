@@ -58,6 +58,8 @@ cfgDropInfoEnabled = "UI", "DropInfoEnabled", true
 cfgHighlightSelf = "UI", "HighlightSelf", false
 cfgHighlightTeammates = "UI", "HighlightTeammates", true
 cfgDropInfoToggleKey = "UI", "DropInfoToggleKey", KeyCode.F8
+cfgSignalWheelKey = "UI", "SignalWheelKey", KeyCode.T
+cfgPingKey = "UI", "PingKey", KeyCode.H
 cfgTeamHudDock = "UI", "TeamHudDock", "TopLeft"
 cfgTeamHudOffsetX = "UI", "TeamHudOffsetX", 0f
 cfgTeamHudOffsetY = "UI", "TeamHudOffsetY", 0f
@@ -135,7 +137,7 @@ namespace BepInEx.Configuration
 }
 namespace EtgMultiplayer
 {
-    enum KeyCode { F9, F, V, F10, F8 }
+    enum KeyCode { F9, F, V, F10, F8, T, H }
     class ConfigDescription { public ConfigDescription(string text, object limits) {} }
     class AcceptableValueList<T> { public AcceptableValueList(params T[] list) {} }
     class AcceptableValueRange<T> { public AcceptableValueRange(T min, T max) {} }
@@ -162,6 +164,7 @@ namespace EtgMultiplayer
             return value != "";
         }
         internal static RunDifficultyRules CreateNormal() { return new RunDifficultyRules { Text = "normal" }; }
+        internal RunDifficultyRules NormalizedForLobby() { return new RunDifficultyRules { Text = "normalized:" + Text }; }
         internal string ToConfigString() { return Text; }
     }
     public class EtgMultiplayerPlugin
@@ -206,7 +209,7 @@ namespace EtgMultiplayer
         {
             Config.Invert = invert;
             BindStartupConfig();
-            Check(Config.Entries.Count == 28 && steamSocketsRoomPolicy != null, "startup bindings");
+            Check(Config.Entries.Count == 30 && steamSocketsRoomPolicy != null, "startup bindings");
             Check(FrameSeriesEnabled == invert && ShrineAuthorityEnabled != invert &&
                 HeartStorageAuthorityEnabled != invert && doorLockSyncEnabled != invert &&
                 chestCarryAuthorityEnabled != invert, "immediate switches");
@@ -235,7 +238,7 @@ namespace EtgMultiplayer
             Check(LoadLocalHostDifficultyPreference().Text == "normal", "empty preference fallback");
             SaveLocalHostDifficultyPreference(new RunDifficultyRules { Text = "custom" });
             Check(((ConfigEntry<string>)Config.Entries["HostDifficultyV1"]).Stored == "custom" &&
-                LoadLocalHostDifficultyPreference().Text == "custom", "host preference write-through");
+                LoadLocalHostDifficultyPreference().Text == "normalized:custom", "normalize on read without rewriting the stored preference");
             Expect("get:HostDifficultyV1 set:HostDifficultyV1 get:HostDifficultyV1");
         }
     }
@@ -243,4 +246,4 @@ namespace EtgMultiplayer
 "@
 [EtgMultiplayer.EtgMultiplayerPlugin]::new().Run($false)
 [EtgMultiplayer.EtgMultiplayerPlugin]::new().Run($true)
-'G2 PASS Roslyn C#5 in-memory: config-owner=1 entries=8 binds=28 switches=5 overrides=3 writes=2 cases=defaults/inverted'
+'G2 PASS Roslyn C#5 in-memory: config-owner=1 entries=8 binds=30 switches=5 overrides=3 writes=2 cases=defaults/inverted'

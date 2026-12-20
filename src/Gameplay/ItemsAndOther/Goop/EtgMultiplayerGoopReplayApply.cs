@@ -259,6 +259,7 @@ namespace EtgMultiplayer
 
         private void DrainReceivedGoopOps()
         {
+            if (goopState.Capture.SnapshotRequired || clientGoopBaselinePhase != GoopBaselinePhaseIdle) return;
             int managers = StaticReferenceManager.AllGoops != null ? StaticReferenceManager.AllGoops.Count : 0;
             float now = BraveTime.ScaledTimeSinceStartup;
             for (int index = 0; index < GoopReceiveOpsPerFrame && goopState.pendingGoopOps.Count != 0; index++)

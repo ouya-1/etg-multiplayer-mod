@@ -226,6 +226,10 @@ namespace UnityEngine {
 }
 namespace Dungeonator {
     public class RoomHandler {
+        readonly List<AIActor> aim=new List<AIActor>();
+        public List<AIActor> GetAutoAimTargets(){return aim;}
+        public void RegisterAutoAimTarget(AIActor actor){aim.Add(actor);}
+        public void DeregisterAutoAimTarget(AIActor actor){aim.Remove(actor);}
         public enum ActiveEnemyType {All}
         public class Area {public IntVector2 basePosition;}
         public Area area=new Area();
@@ -288,12 +292,15 @@ public class SpeculativeRigidbody { public bool CollideWithOthers; public object
     public Vector2 GetUnitCenter(ColliderType t){return UnitCenter;}
 }
 public class PlayerController {
+    public RoomHandler CurrentRoom;
     public bool IsGhost=true,AcceptingNonMotionInput=true,SuppressThisClick;
     public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody();
     private Vector3 DetermineAimPointInWorld(){return new Vector3(1,2,0);}
 }
 public static class GungeonActions {public enum GungeonActionType {Shoot}}
 public class BraveInput {
+    public bool keyboard;
+    public bool IsKeyboardAndMouse(){return keyboard;}
     public BraveInput ActiveActions,ShootAction;
     public bool IsPressed;
     public void ConsumeButtonUp(GungeonActions.GungeonActionType t){}
@@ -325,7 +332,7 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
     void TickEnemyGhosts(float dt){}
     bool ApplyPendingEnemyPoseAfterSpawn(){return false;}
     void HandleEnemyRemove(byte[] p){}
-    class EnemyState {public bool hasSampleSeq,clientTerminal,deathObserved,inactive,gone,hittable;public ushort wireId;public AIActor actor;public int floor;}
+    class EnemyState {public bool visible=true,hasSampleSeq,clientTerminal,deathObserved,inactive,gone,hittable;public ushort wireId;public AIActor actor;public int floor;}
     readonly Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
     internal class Peer { public PeerHandle handle; public int assignedSlot=1; public uint originBinding=11,datagramsSentTo;
         public float lastRx,lastTxAt; public bool recoveryRequired,transportRecoveryPending; }
@@ -817,6 +824,22 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
         var second=new List<AIActor>();
         Check(ReferenceEquals(PlayerReplicaRoomTargets(a,second),second),"caller-owned output");
         Expect(Query(b),z);Expect(second,x,y);
+        var player=new PlayerController{CurrentRoom=a};
+        a.RegisterAutoAimTarget(n);
+        input.keyboard=true;RefreshReplicaAimTargets(player);Expect(a.GetAutoAimTargets(),n);
+        input.keyboard=false;RefreshReplicaAimTargets(player);RefreshReplicaAimTargets(player);
+        Expect(a.GetAutoAimTargets(),n,x,y);Expect(a.native,n);
+        enemyStates[1].visible=false;enemyStates[2].hittable=false;
+        RefreshReplicaAimTargets(player);Expect(a.GetAutoAimTargets(),n);
+        enemyStates[1].visible=true;enemyStates[2].hittable=true;
+        RefreshReplicaAimTargets(player);Expect(a.GetAutoAimTargets(),n,x,y);
+        player.CurrentRoom=b;RefreshReplicaAimTargets(player);
+        Expect(a.GetAutoAimTargets(),n);Expect(b.GetAutoAimTargets(),z);
+        enemyStates[3].deathObserved=true;RefreshReplicaAimTargets(player);Expect(b.GetAutoAimTargets());
+        enemyStates[3].deathObserved=false;RefreshReplicaAimTargets(player);
+        input.keyboard=true;RefreshReplicaAimTargets(player);Expect(b.GetAutoAimTargets());
+        input.keyboard=false;player.CurrentRoom=a;RefreshReplicaAimTargets(player);
+        RefreshReplicaAimTargets(null);Expect(a.GetAutoAimTargets(),n);Expect(a.native,n);
         Expect(PlayerMeleeRoomTargets(a,RoomHandler.ActiveEnemyType.All,gun),x,y);
         Expect(PlayerProjectileChainRoomTargets(a,RoomHandler.ActiveEnemyType.All,projectile,
             new SpeculativeRigidbody{UnitCenter=z.CenterPosition}),z);
@@ -940,6 +963,10 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
         IsClient=true;hosting=false;
         for(int i=0;i<64;i++)Bind(i+1,i%2==0?1:11);
         var left=a;var right=b;
+        var controller=new PlayerController{CurrentRoom=left};
+        Measure("controller replica targets",delegate{RefreshReplicaAimTargets(controller);});
+        Check(left.GetAutoAimTargets().Count==32,"one aim entry per same-room replica");
+        RefreshReplicaAimTargets(null);
         long visits=0;
         Measure("cached mixed-room queries",delegate{visits+=Query(left).Count+Query(right).Count;});
         Check(visits==(N+Warm)*64,"nonempty room hits");

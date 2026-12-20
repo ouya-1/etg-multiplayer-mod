@@ -148,6 +148,7 @@ public sealed class EtgMultiplayerPlugin {
     )
     '}'
     Member (Src Session) ReleaseDepartedSeat
+    Member (Src PersonalLootDedup) ReleasePersonalLootSlot
     Part $f 'private const byte EnemyHitFreeze' 'private sealed class FreezeHitAction'
     Part $f 'public static void FreezeHitActorDestroyedPrefix(' 'public static void FreezeHitDamagePrefix('
     if($oldHost){Part $t 'private int applyingHealthHitSlot' 'private void InstallHealthEffectHooks('}
@@ -337,6 +338,8 @@ public sealed class EtgMultiplayerPlugin {
     int peerSeatsReleased;
     bool CoopSlotConnected(int slot){return slot==0||remotePlayers.ContainsKey(slot);}
     void ClearSlotVitalsEquipment(int slot){}
+    readonly Dictionary<string, Dictionary<int,int>> personalRewardRolls = new Dictionary<string, Dictionary<int,int>>();
+    readonly Dictionary<int, HashSet<int>> personalSlotSeenPickups = new Dictionary<int, HashSet<int>>();
     void ReleaseSteamParticipant(Guid id){}
     void ReleaseGhostMinimapForSlot(int slot){}
     void RetireActiveItemAnswersForRebind(int slot,Guid id){}
@@ -389,7 +392,14 @@ public sealed class EtgMultiplayerPlugin {
         var peer=peers[Route(slot)];
         DiscardHostHitQueue(peer);
         peers.Remove(Route(slot));remotePlayers.Remove(slot);
+        personalSlotSeenPickups[slot]=new HashSet<int>{77};
+        personalSlotSeenPickups[0]=new HashSet<int>{88};
+        personalRewardRolls["boss"]=new Dictionary<int,int>{{slot,77},{0,88}};
+        personalRewardRolls["chest"]=new Dictionary<int,int>{{slot,66}};
         ReleaseDepartedSeat(peer,"fixture");
+        if(personalSlotSeenPickups.ContainsKey(slot) || personalRewardRolls["boss"].ContainsKey(slot)
+            || personalRewardRolls["chest"].ContainsKey(slot) || !personalSlotSeenPickups[0].Contains(88)
+            || personalRewardRolls["boss"][0]!=88) throw new Exception("departed loot isolation");
     }
     HealthHaver Spawn(int id,float hp){
         var e=new EnemyState{wireId=id};enemyStates[id]=e;

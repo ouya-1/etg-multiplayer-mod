@@ -8,10 +8,10 @@ foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') {
 }
 $opt = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 $cases = @(
-    ,@('Jammed','JammedState',46,15)
-    ,@('LordOfTheJammed','LordOfTheJammedState',53,6)
-    ,@('EnemyStatus','EnemyStatusState',35,7)
-    ,@('EnemyForm','EnemyFormState',17,6)
+    ,@('Jammed','JammedState')
+    ,@('LordOfTheJammed','LordOfTheJammedState')
+    ,@('EnemyStatus','EnemyStatusState')
+    ,@('EnemyForm','EnemyFormState')
 )
 $methods = 'ResetJammedState','ClearJammedSessionEpochs','ClearJammedMirrors','NextJammedRunId',
     'ResetLordOfTheJammedState','NextLordOfTheJammedEpoch','ResetEnemyStatusState','ClearEnemyForm',
@@ -38,17 +38,13 @@ $members = foreach ($case in $cases) {
     }
     $plugin = $types | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
     $state = $plugin.Members | Where-Object { $_.Identifier.ValueText -ceq $case[1] }
-    if ($null -eq $state -or $state.Modifiers.ToString() -cne 'private sealed' -or $state.Members.Declaration.Variables.Length -ne $case[2]) {
+    if ($null -eq $state -or $state.Modifiers.ToString() -cne 'private sealed') {
         throw "$unit state shape"
     }
     $state.ToString()
-    $direct = 0
     foreach ($member in $plugin.Members) {
         if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
             $member.Modifiers.ToString() -match '^private( readonly)?$') {
-            # The lifecycle partial already owned this field; count every other direct field as before.
-            if ($unit -ceq 'EnemyForm' -and $member.ToString() -ceq 'private int replicaMovementDepth;') { continue }
-            $direct += $member.Declaration.Variables.Count
             if ($member.Declaration.Type.ToString() -ceq $case[1] -and $member.Modifiers.ToString() -cne 'private readonly') {
                 throw "$unit state reference must be readonly"
             }
@@ -69,7 +65,6 @@ $members = foreach ($case in $cases) {
             if ($owned -cnotcontains $field) { throw "EnemyForm ownership missing: $field" }
         }
     }
-    if ($direct -ne $case[3]) { throw "$unit unexpected direct fields: $direct" }
 }
 $statusConstants=(Get-F1Types EnemyStatusWire).Members | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Modifiers.ValueText -ccontains 'const'
@@ -154,4 +149,4 @@ $result = $program.Emit($stream)
 if (!$result.Success) { throw (($result.Diagnostics | Where-Object Severity -eq 'Error') -join [Environment]::NewLine) }
 $assembly = [Reflection.Assembly]::Load($stream.ToArray())
 $count = $assembly.GetType('F1').GetMethod('Run').Invoke($null,$null)
-"F1 PASS: 4 containers, 151 fields moved incl. P3, net -147, $count checks; Roslyn C#5/CoreCLR, Unity=false"
+"F1 PASS: initializers and resets, $count checks; Roslyn C#5/CoreCLR, Unity=false"

@@ -323,6 +323,7 @@ namespace EtgMultiplayer
         private ConfigEntry<bool> cfgDropInfoEnabled;
         private ConfigEntry<bool> cfgHighlightSelf, cfgHighlightTeammates;
         private ConfigEntry<KeyCode> cfgDropInfoToggleKey;
+        private ConfigEntry<KeyCode> cfgSignalWheelKey, cfgPingKey;
         private ConfigEntry<string> cfgTeamHudDock;
         private ConfigEntry<float> cfgTeamHudOffsetX;
         private ConfigEntry<float> cfgTeamHudOffsetY;
@@ -516,6 +517,8 @@ namespace EtgMultiplayer
                 "Show slot-coloured outlines on remote teammates.");
             cfgDropInfoToggleKey = Config.Bind("UI", "DropInfoToggleKey", KeyCode.F8,
                 "Key to toggle the left-side drop & NPC info panel.");
+            cfgSignalWheelKey = Config.Bind("UI", "SignalWheelKey", KeyCode.T, "Hold for co-op signals, release to send.");
+            cfgPingKey = Config.Bind("UI", "PingKey", KeyCode.H, "Ping the cursor, controller aim point or map center.");
             cfgTeamHudDock = Config.Bind("UI", "TeamHudDock", "TopLeft",
                 new ConfigDescription("Corner where the co-op team status HUD docks (TopLeft, TopRight, BottomLeft, BottomRight).",
                     new AcceptableValueList<string>("TopLeft", "TopRight", "BottomLeft", "BottomRight")));
@@ -1021,7 +1024,7 @@ namespace EtgMultiplayer
         {
             RunDifficultyRules rules;
             return RunDifficultyRules.TryParseConfigString(runtimeConfig.HostDifficultyV1.Value, out rules)
-                ? rules : RunDifficultyRules.CreateNormal();
+                ? rules.NormalizedForLobby() : RunDifficultyRules.CreateNormal();
         }
 
         private void SaveLocalHostDifficultyPreference(RunDifficultyRules rules)
@@ -1885,6 +1888,18 @@ namespace EtgMultiplayer
         }
 
         float CoopCommsHud.IContext.HudScale() { return HudScale(); }
+        KeyCode CoopCommsHud.IContext.WheelKey { get { return cfgSignalWheelKey.Value; } }
+        KeyCode CoopCommsHud.IContext.PingKey { get { return cfgPingKey.Value; } }
+        Vector2 CoopCommsHud.IContext.ControllerAimPoint { get { return GameManager.Instance.PrimaryPlayer.unadjustedAimPoint; } }
+        Vector2 CoopCommsHud.IContext.AimStick
+        {
+            get
+            {
+                BraveInput input;
+                return TryGetBraveInput(GameManager.Instance.PrimaryPlayer, out input) && input.ActiveActions != null
+                    && input.ActiveActions.Aim != null ? input.ActiveActions.Aim.Vector : Vector2.zero;
+            }
+        }
         int CoopCommsHud.IContext.LocalSlot { get { return IsClient ? mySlot : 0; } }
         Vector3 CoopCommsHud.IContext.AimPlanePoint { get { return GameManager.Instance.PrimaryPlayer.gunAttachPoint.position; } }
         Color CoopCommsHud.IContext.SlotColor(int slot) { return SlotColor(slot); }
@@ -1898,6 +1913,7 @@ namespace EtgMultiplayer
 
         private void OnGUI()
         {
+            if (!GameManager.HasInstance) return;
             DrawSystemClock();
             bool suppressCombatHud = (seqPastOverlayPhase == SeqPastOverlayPhase.Opaque) && !settlementVisible;
             if (!suppressCombatHud)

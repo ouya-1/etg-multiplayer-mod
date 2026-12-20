@@ -280,10 +280,12 @@ class EtgMultiplayerPlugin {
         c.Receive(GoopWire.BuildSettleMarkers(514,1,2,0,ProtocolRevision));
         for(int i=1;i<=512;i+=14) c.Receive(GoopWire.BuildSettleMarkers((ulong)i,Math.Min(14,513-i),(uint)i+2,0,ProtocolRevision));
         c.TickGoopRepair();
-        Check(c.goopUnresolvedOpIds.Count==0 && c.goopUnresolvedAsks.Count==0 && c.GoopCut()==512 &&
-            c.repair!=null && c.repair[12]==GoopWire.RequestWantBaseline,"settling tracked holes hid dropped ID");
+        Check(c.goopUnresolvedOpIds.Count==512 && c.pendingGoopOps.Count==512 && c.GoopCut()==0 &&
+            c.goopSnapshotRequired && c.repair!=null && c.repair[12]==GoopWire.RequestWantBaseline,
+            "queued settlements crossed the snapshot barrier or hid the dropped ID");
         c.PublishGoopBaselineCut(514); c.Receive(h.BuildGoopOps(h.goopJournal,0,1,120,true));
-        Check(c.GoopCut()==514 && !c.goopSnapshotRequired && c.clears==0 && c.goopReplayDuplicates==1,"baseline cut not authoritative");
+        Check(c.GoopCut()==514 && !c.goopSnapshotRequired && c.clears==0 && c.goopReplayDuplicates==1 &&
+            c.goopUnresolvedOpIds.Count==0 && c.goopUnresolvedAsks.Count==0 && c.pendingGoopOps.Count==0,"baseline cut not authoritative");
         c=new EtgMultiplayerPlugin();
         for(ulong id=1;id<=512;id++) c.NoteGoopUnresolved(id,true);
         c.NoteGoopUnresolved(200,true);

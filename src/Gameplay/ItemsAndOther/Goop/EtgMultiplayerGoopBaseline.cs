@@ -191,6 +191,7 @@ namespace EtgMultiplayer
         // Throttle snapshot generation globally; opening the existing snapshot for another
         // peer does not move this timestamp.
         private float goopBaselineServedAt = -1000f;
+        private float goopBurstCutDeadline = -1f;
         private const float GoopBaselineServedWindowSeconds = 2f;
         private int goopBaselineLastFloor;
         // The host's goop datagram counter when the cached snapshot was taken.  The cache may only
@@ -1013,6 +1014,14 @@ namespace EtgMultiplayer
                 ConsumeGoopHostRequest(slot, true, false);
                 return;
             }
+            var journal = goopState.goopJournal;
+            if (journal.Count >= GoopJournalCapacity
+                && BraveTime.ScaledTimeSinceStartup - journal[journal.Count - GoopJournalCapacity].recordedAt < .2f)
+            {
+                if (goopBurstCutDeadline < 0f) goopBurstCutDeadline = now + .5f;
+                if (now < goopBurstCutDeadline) return;
+            }
+            goopBurstCutDeadline = -1f;
             goopBaselineServedAt = now;
             goopCutStage = GoopCutStageCollect;
             goopCutId = baselineReceipts.OpenHostCut();
@@ -1902,6 +1911,7 @@ namespace EtgMultiplayer
             goopBaselineLastAt = -1000f;
             goopBaselineLastHasTimers = false;
             goopBaselineServedAt = -1000f;
+            goopBurstCutDeadline = -1f;
             // #256: a teardown must not leave a half-read cut, a request slot or a pending table
             // behind; the next session starts from Idle.
             if (goopCutStage != GoopCutStageIdle) AbandonGoopBaselineCut("clear-sender");
