@@ -142,13 +142,11 @@ if ($Source) {
     $valueOwner = @($fb.Members | Where-Object { $_.Identifier.ValueText -ceq 'PacketValidationValues' })
     $finite = @($valueOwner[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'IsFinite' })
     if ($valueOwner.Count -ne 1 -or $finite.Count -ne 1) { throw 'Ambiguous finite-value validation port' }
-    $economy = @($fb.Members | Where-Object { $_.Identifier.ValueText -ceq 'EconomyPacketAccess' })
-    $economyConstants = @($economy[0].Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -cin @('MsgActiveItemUse','MsgActiveItemUsed') })
     $wire = Get-R2Class (Resolve-EtgmSrc $repo 'EtgMultiplayerProtocol.cs') 'WireProtocol'
     $magic = @($wire.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ceq 'Magic' })
     $corpse = Get-R2Class (Resolve-EtgmSrc $repo 'EtgMultiplayerCorpses.cs') 'CorpseReplication'
     $quantise = @($corpse.Members | Where-Object { $_.Identifier.ValueText -cin @('QuantiseCorpsePosition','QuantiseCorpseDirection') })
-    if ($economy.Count -ne 1 -or $economyConstants.Count -ne 2 -or $magic.Count -ne 1 -or $quantise.Count -ne 2) { throw 'Unexpected packet or corpse helper owner' }
+    if ($magic.Count -ne 1 -or $quantise.Count -ne 2) { throw 'Unexpected packet or corpse helper owner' }
     [IO.File]::AppendAllText($Out, @"
 namespace EtgMultiplayer {
     $((Get-R2Class (Resolve-EtgmSrc $repo 'ActiveItemWire.cs') 'ActiveItemWire').ToString())
@@ -156,7 +154,6 @@ namespace EtgMultiplayer {
     internal sealed class CorpseReplication { $($quantise -join [Environment]::NewLine) }
     public partial class EtgMultiplayerPlugin {
         internal static class PacketValidationValues { $($finite[0].ToString()) }
-        internal static class EconomyPacketAccess { $($economyConstants -join [Environment]::NewLine) }
     }
 }
 "@)

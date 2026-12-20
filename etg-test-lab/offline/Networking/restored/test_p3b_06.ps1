@@ -16,7 +16,7 @@ function Pick($node, $kind, $name) {
 }
 $ingress = Unit 'src/Networking/EtgMultiplayerModProtocolIngress.cs'
 $enemy = Unit 'src/Gameplay/Combat/EtgMultiplayerModEnemyLifecycle.cs'
-$ingressHost = Unit 'src/World/EtgMultiplayerNativeEnemyObstacles.cs'
+$ingressHost = Unit 'src/Networking/EtgMultiplayerIngressAdapter.cs'
 $ingressStateFile = Join-Path $root 'src/Networking/EtgMultiplayerIngressState.cs'
 
 $wire = Unit 'src/Networking/EtgMultiplayerStateCoalesce.cs'
@@ -25,29 +25,23 @@ $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 # Keep the production routing and borrow loops. The fixture flattens value
 # ports onto its local owner so counters and native/transport seams remain local.
 function Project-Ingress([string]$method) {
-    $method = $method -creplace '\bPort(?:\.ProgressAndActorsPort)? port,\s*',''
-    $method = $method -creplace '\bport(?:\.[A-Z]\w*)?,\s*(?=(?:type|data)\b)',''
-    $method = $method -creplace '\b(?:ActorKeys|CombatKeys|PlayerKeys|SessionKeys|WorldKeys)\.',''
-    $method = $method.Replace('port.CountChunkEntry()', 'hwpChunkEntered++').
-        Replace('port.CountStatsEntry()', 'hwpStatsEntered++').
-        Replace('port.CountStatsDispatch()', 'runStatsDispatchReached++').
-        Replace('port.CountEnemyRemoveArrival()', 'enemyRemoveArrivals++').
-        Replace('port.EnemyRemoveArrivals', 'enemyRemoveArrivals').
-        Replace('port.Log(', 'LogBoth(').
+    $method = $method.Replace('<Port>(Port port, ', '(').Replace(' where Port : struct, IPort','').
+        Replace('(port, data,', '(data,').Replace('owner.','').
+        Replace('ActorPacketWire.','').Replace('DeathStreamWire.','').Replace('EnemySnapWire.Message','MsgEnemySnap').
+        Replace('GoopWire.MsgGoopChunk','MsgGoopChunk').Replace('PacketValidationDispatcher.TryValidatePacketShape','TryValidatePacketShape').
+        Replace('PacketValidationDispatcher.IsCompletePacketCore(sub, 0, sub.Length, PacketEntry.Whole)','IsCompletePacket(sub)').
         Replace('port.RejectBatch();', 'sessionAdmission.RecordEnvelopeReject(); ProfileInvalidPacket(StateFrameCoalesceWire.Message);').
         Replace('port.ProfileEnabled', 'profileEnabled').
         Replace('port.ElapsedTicks', 'profileClock.ElapsedTicks').
-        Replace('port.SpawnEnemy(', 'RouteFixtureSpawnEnemy(').
+        Replace('SpawnEnemy(data);', 'RouteFixtureSpawnEnemy(data);').
         Replace('UnpackScratch', 'coalescedUnpackScratch')
-    $method = $method -creplace '\b(?:Port|port)\.',''
-    $method.Replace('private static bool TryDownProgressAndActors', 'private bool TryDownProgressAndActors')
+    $method.Replace('port.','')
 }
-$progressPort = Pick $ingressHost StructDeclaration ProgressAndActorsPort
-$progressTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($progressPort,$opt).GetRoot()
-$spawn = Pick $progressTree MethodDeclaration SpawnEnemy
-$spawn = $spawn.Replace('internal void SpawnEnemy(', 'private void RouteFixtureSpawnEnemy(') -creplace '\bowner\b','this'
+$spawn = Pick $ingressHost MethodDeclaration SpawnEnemy
+$spawn = $spawn.Replace('private void SpawnEnemy(', 'private void RouteFixtureSpawnEnemy(') -creplace '\bowner\b','this'
 $members = @(
-    foreach ($name in 'HandleWorldPacket','TryDownProgressAndActors','HandleStateCoalescedBatch','DispatchStateCoalescedBatch') {
+    foreach ($name in 'TryHandleControl','TryDownProgressAndActors') { Project-Ingress (Pick $ingressHost MethodDeclaration $name) }
+    foreach ($name in 'HandleWorldPacket','HandleStateCoalescedBatch','DispatchStateCoalescedBatch') {
         Project-Ingress (Pick $ingress MethodDeclaration $name)
     }
     $spawn

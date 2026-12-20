@@ -242,9 +242,6 @@ $r26Members = @(
     'internal static class ActiveWorldValues {'
     Get-R26Nested ActiveEffects ActiveWorldValues 'ActiveItemGiveUpSeconds ActiveItemHealKeyCapacity'
     '}'
-    'internal static class EconomyPacketAccess {'
-    Get-R26Nested ActiveEffects EconomyPacketAccess MsgActiveItemUsed
-    '}'
     'internal static class PacketValidationValues {'
     Get-R26Nested ActiveEffects PacketValidationValues IsFinite
     '}'

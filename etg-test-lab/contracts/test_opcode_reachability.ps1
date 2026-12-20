@@ -5,7 +5,7 @@ Roslyn reads byte constants; dispatch and policy checks retain their bounded sou
 Every opcode declared as `const byte Msg*`, `Message`, `AckMessage` or `BonfireMessage` is a message type that must be
 dispatched by one of the three packet chains:
 
-  * EtgMultiplayerModProtocolIngress.cs -> HandleWorldPacket(byte[], PeerHandle)          (client receiving)
+  * EtgMultiplayerIngressAdapter.cs -> ProtocolIngressRoutes -> bound port (client receiving)
   * EtgMultiplayerWorld.cs   -> HandleClientWorldPacket(byte[], PeerHandle)    (host receiving)
   * EtgMultiplayerSession.cs -> control domain (hello / roster / slot / floor / heartbeat)
 
@@ -167,7 +167,7 @@ function Get-AuditSource {
 }
 
 $Script:DispatchSpecs = @(
-    @{ file='EtgMultiplayerModProtocolIngress.cs'; root='HandleWorldPacket'; owner='ProtocolIngressRoutes'; argc=3 }
+    @{ file='EtgMultiplayerModProtocolIngress.cs'; root='HandleWorldPacket'; owner='ProtocolIngressRoutes'; argc=3; adapter='EtgMultiplayerIngressAdapter.cs' }
     @{ file='EtgMultiplayerWorld.cs'; root='HandleClientWorldPacket'; owner='EtgMultiplayerPlugin'; argc=2 }
     @{ file='EtgMultiplayerSession.cs'; root='' }
 )
@@ -177,7 +177,8 @@ function Test-OpcodeArmHandoff($arm) {
     foreach ($node in $arm.DescendantNodesAndSelf()) {
         if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax]) {
             if ($node.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -or
-                $node.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax]) { return $true }
+                ($node.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax] -and
+                 $node.Expression.OperatorToken.Text -eq '=')) { return $true }
         }
         if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax] -and
             $node.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]) { return $true }
@@ -257,7 +258,7 @@ function Get-OpcodeShadowSpans($node, $blocked, $map, $model) {
         if ($key -and $blocked.ContainsKey($key)) { $part.Span }
     }
 }
-function Get-OpcodeRouteBodies($Spec, $Tree, $Model = $null) {
+function Get-OpcodeRouteBodies($Spec, $Tree, $Model = $null, $AdapterTree = $null) {
     if (!$Spec.root) { return }
     $methods = @($Tree.GetRoot().DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
@@ -269,6 +270,20 @@ function Get-OpcodeRouteBodies($Spec, $Tree, $Model = $null) {
     $root = @($methods | Where-Object { $_.Identifier.ValueText -ceq $Spec.root })
     if ($root.Count -ne 1 -or !$root[0].Body -or $root[0].ParameterList.Parameters.Count -ne $Spec.argc) {
         throw "DISPATCH_ROUTE_ROOT $($Spec.file)::$($Spec.root) matches=$($root.Count)"
+    }
+    if ($AdapterTree) {
+        $adapterModel = $Script:SemanticModelMethod.Invoke($Model.Compilation, [object[]]@($AdapterTree, $false))
+        $entry = @($AdapterTree.GetRoot().DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+            $_.Identifier.ValueText -ceq $Spec.root -and $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
+        })
+        if ($entry.Count -ne 1) { throw 'Expected one physical ingress entry' }
+        $invocation = $entry[0].Body.Statements[0].Expression
+        $bound = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetSymbolInfo($adapterModel,$invocation,[Threading.CancellationToken]::None).Symbol
+        if (!$bound -or $bound.OriginalDefinition.DeclaringSyntaxReferences[0].SyntaxTree -ne $Tree -or $bound.Name -cne $Spec.root) {
+            throw 'Physical ingress does not invoke the audited dispatcher'
+        }
+        $implementation = $bound.TypeArguments[0]
     }
 
     $routes = [Collections.Generic.List[object]]::new()
@@ -285,15 +300,6 @@ function Get-OpcodeRouteBodies($Spec, $Tree, $Model = $null) {
             if ($body -is [Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax] -and $body.Statements.Count -eq 1) {
                 $body = $body.Statements[0]
             }
-            if ($body -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
-                $body.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.PostfixUnaryExpressionSyntax] -and
-                $body.Expression.OperatorToken.ValueText -eq '++' -or
-                $body -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
-                $body.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
-                $body.Expression.Expression.ToString() -cin @('port.CountChunkEntry','port.CountStatsEntry')) {
-                # Entry counters are not dispatch evidence for GoopChunk or RunStats.
-                $ignored.Add($line.Condition.Span)
-            }
             if ($line.Else -or $body -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax] -or $body.Expression) {
                 continue
             }
@@ -301,33 +307,46 @@ function Get-OpcodeRouteBodies($Spec, $Tree, $Model = $null) {
             $call = $line.Expression # A final unconditional call also consumes the route.
         }
         if ($call -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
-            $call.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]) {
-            $name = $call.Expression.Identifier.ValueText
+            ($call.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] -or
+             ($AdapterTree -and $call.Expression.Expression.ToString() -ceq $root[0].ParameterList.Parameters[0].Identifier.ValueText))) {
             $argsAtSite = $call.ArgumentList.Arguments
-            $matches = @($methods | Where-Object { $_.Identifier.ValueText -ceq $name -and $_.ParameterList.Parameters.Count -eq $argsAtSite.Count })
-            if ($matches.Count -ne 1) { throw "DISPATCH_ROUTE_TARGET $($Spec.file)::$name matches=$($matches.Count)" }
-            $method = $matches[0]
+            $helperModel = $Model
+            $file = $Spec.file
+            if ($call.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax]) {
+                $contract = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetSymbolInfo($Model,$call,[Threading.CancellationToken]::None).Symbol
+                $target = $implementation.FindImplementationForInterfaceMember($contract)
+                if (!$target -or $target.DeclaringSyntaxReferences[0].SyntaxTree -ne $AdapterTree) { throw "DISPATCH_ROUTE_TARGET $call" }
+                $method = $target.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None)
+                $name = $method.Identifier.ValueText
+                $helperModel = $adapterModel
+                $file = $Spec.adapter
+            } else {
+                $name = $call.Expression.Identifier.ValueText
+                $matches = @($methods | Where-Object { $_.Identifier.ValueText -ceq $name -and $_.ParameterList.Parameters.Count -eq $argsAtSite.Count })
+                if ($matches.Count -ne 1) { throw "DISPATCH_ROUTE_TARGET $($Spec.file)::$name matches=$($matches.Count)" }
+                $method = $matches[0]
+            }
             if (!$method.Body) { throw "DISPATCH_ROUTE_TARGET $($Spec.file)::$name has no body" }
             $map = @{}
             for ($j = 0; $j -lt $argsAtSite.Count; $j++) {
                 $map[$method.ParameterList.Parameters[$j].Identifier.ValueText] = $argsAtSite[$j].Expression.ToString()
             }
-            $routes.Add([pscustomobject]@{ label=$name; body=$method.Body; helper=$true
-                ignored=@(Get-OpcodeFilterSpans $method.Body) + @(Get-OpcodeShadowSpans $method.Body $blocked $map $Model) })
+            $routes.Add([pscustomobject]@{ label=$name; body=$method.Body; helper=$true; file=$file
+                ignored=@(Get-OpcodeFilterSpans $method.Body) + @(Get-OpcodeShadowSpans $method.Body $blocked $map $helperModel) })
             $steps = $method.Body.Statements
             if ($steps.Count -eq 1 -and $steps[0] -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax]) {
-                foreach ($key in Get-OpcodeExitKeys $steps[0].Expression $map $Model) { $blocked[$key] = $true }
+                foreach ($key in Get-OpcodeExitKeys $steps[0].Expression $map $helperModel) { $blocked[$key] = $true }
             } elseif ($steps.Count -ge 1 -and $steps[0] -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax]) {
                 $yes = $steps[0].Statement
                 if ($yes -is [Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax] -and $yes.Statements.Count -eq 1) { $yes = $yes.Statements[0] }
                 if ($yes -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax] -and $yes.Expression) {
                     if ($yes.Expression.ToString() -ceq 'true') {
-                        foreach ($key in Get-OpcodeExitKeys $steps[0].Condition $map $Model) { $blocked[$key] = $true }
+                        foreach ($key in Get-OpcodeExitKeys $steps[0].Condition $map $helperModel) { $blocked[$key] = $true }
                     } elseif ($yes.Expression.ToString() -ceq 'false' -and !$steps[0].Else -and $steps.Count -eq 2 -and
                         $steps[1] -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax] -and
                         $steps[1].Expression -and $steps[1].Expression.ToString() -ceq 'true') {
                         # The filter is true only on the opposite of this early false return.
-                        foreach ($key in Get-OpcodeExitKeys $steps[0].Condition $map $Model $false) { $blocked[$key] = $true }
+                        foreach ($key in Get-OpcodeExitKeys $steps[0].Condition $map $helperModel $false) { $blocked[$key] = $true }
                     }
                 }
             }
@@ -420,23 +439,24 @@ function Invoke-OpcodeReachabilityCheck {
         }
     }
 
-    # Follow only explicit reachable same-file helpers, not the full Mod/World classes.
     $domains = New-Object 'System.Collections.Generic.List[object]'
     foreach ($spec in $Script:DispatchSpecs) {
         if (-not $docs.ContainsKey($spec.file)) { throw ("dispatch chain file not found under " + $Root + ": " + $spec.file) }
         $doc = $docs[$spec.file]
         $bodies = if ($spec.root) {
                 $routeModel = $Script:SemanticModelMethod.Invoke($compilation, [object[]]@($doc.tree, $false))
-                Get-OpcodeRouteBodies $spec $doc.tree $routeModel
+                $adapterTree = if ($spec.ContainsKey('adapter')) { $docs[$spec.adapter].tree }
+                Get-OpcodeRouteBodies $spec $doc.tree $routeModel $adapterTree
             }
             else { [pscustomobject]@{ label='control-domain (whole file)'; body=$doc.tree.GetRoot(); ignored=@(); helper=$false } }
         foreach ($body in $bodies) {
+            $source = if ($body.helper) { $docs[$body.file] } else { $doc }
             $start = $body.body.Span.Start
             $end = $body.body.Span.End - 1
             $domains.Add([pscustomobject]@{
-                file=$spec.file; label=$body.label; start=$start; end=$end
-                startLine=(Get-LineNumber $doc.lines $start); endLine=(Get-LineNumber $doc.lines $end)
-                ignored=$body.ignored; helper=$body.helper
+                file=$source.name; label=$body.label; start=$start; end=$end
+                startLine=(Get-LineNumber $source.lines $start); endLine=(Get-LineNumber $source.lines $end)
+                ignored=$body.ignored; helper=$body.helper; statements=$body.body
             })
         }
     }
@@ -453,6 +473,20 @@ function Invoke-OpcodeReachabilityCheck {
             }
         }
         $before = $tokenCount
+        $model = $Script:SemanticModelMethod.Invoke($compilation,[object[]]@($doc.tree,$false))
+        foreach ($condition in $domain.statements.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax] -and $_.OperatorToken.Text -eq '==' -and
+            $_.Left.ToString() -ceq 'type' -and $_.Right -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax]
+        }) {
+            if ($Script:TokenPattern.IsMatch($condition.ToString()) -or @($domain.ignored | Where-Object { $_.Contains($condition.SpanStart) }).Count) { continue }
+            $constant = $model.GetConstantValue($condition.Right, [Threading.CancellationToken]::None)
+            if (!$constant.HasValue -or $constant.Value -isnot [byte]) { continue }
+            $value = [int]$constant.Value
+            if (!$evidence.ContainsKey($value)) { $evidence[$value] = [Collections.Generic.List[object]]::new() }
+            $tokenCount++
+            $evidence[$value].Add([pscustomobject]@{file=$domain.file; line=(Get-LineNumber $doc.lines $condition.SpanStart)
+                symbol=$condition.Right.Name.ToString(); reference=$condition.Right.ToString(); isAlias=$false})
+        }
         foreach ($m in $Script:TokenPattern.Matches($text)) {
             $absolute = $domain.start + $m.Index
             if (@($domain.ignored | Where-Object { $_.Contains($absolute) }).Count) { continue }
@@ -464,6 +498,11 @@ function Invoke-OpcodeReachabilityCheck {
                 $qualifier -cne 'MeduziPresentationWire') { $tokenCount--; continue }
             $reference = if ($qualifier) { $qualifier + '.' + $m.Groups[2].Value } else { $m.Groups[2].Value }
             $contextClass = Get-EnclosingClass $doc.ranges $absolute $doc.defaultClass
+            if (!$qualifier -and $domain.helper) {
+                $node = $doc.tree.GetRoot().FindToken(($domain.start + $m.Groups[2].Index),$false).Parent
+                $binding = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetSymbolInfo($model,$node,[Threading.CancellationToken]::None).Symbol
+                if ($binding) { $contextClass = $binding.ContainingType.Name }
+            }
             $key = Get-OpcodeSymbolKey -Symbols $symbols -ContextClass $contextClass -Reference $reference
             $isAlias = ($null -ne $key) -and ($symbols[$key].kind -ne 'literal')
             $site = [pscustomobject]@{
@@ -1075,17 +1114,19 @@ $failures = $baseline.unreachable.Count + $baseline.unresolvedAliases.Count + $b
 $discardFixture = @'
 namespace EtgMultiplayer {
     public static class CoreBRouteProof {
-        const byte MsgDiscarded = 17, MsgHandled = 18;
-        static int discarded = 0, handled;
+        const byte MsgDiscarded = 17, MsgHandled = 18, MsgCounterOnly = 19;
+        static int discarded = 0, handled, counted;
         static bool Filter(byte v) { __FILTER_BODY__ }
         static void Handle() { handled++; }
+        static void Discard() { discarded++; }
         static bool Handoff(byte type) {
-            if (type == MsgDiscarded) { discarded += 1; return true; }
+            if (type == MsgDiscarded) { Discard(); return true; }
             if (type == MsgHandled) { Handle(); return true; }
+            if (type == MsgCounterOnly) { counted += 1; return true; }
             return false;
         }
         static void Receive(byte type) { if (Filter(type)) return; if (Handoff(type)) return; }
-        public static int[] Check() { Receive(17); Receive(18); return new[] { discarded, handled }; }
+        public static int[] Check() { Receive(17); Receive(18); Receive(19); return new[] { discarded, handled, counted }; }
     }
 }
 '@
@@ -1105,16 +1146,15 @@ try {
         $proof = Invoke-OpcodeReachabilityCheck -Root $srcRoot -Overrides @{$fixtureName=$variant}
         $compiled = Add-Type -TypeDefinition $variant -PassThru | Where-Object Name -ceq $fixtureType
         $counts = $compiled::Check()
-        if ($counts[0] -ne 0 -or $counts[1] -ne 1 -or $proof.unreachable.Count -ne 1 -or
-            $proof.unreachable[0].value -ne 17 -or !$proof.evidence.ContainsKey(18)) {
-            throw "OPCODE_ROUTE_FILTER_CONTROL $($case.name) escaped: discarded 17 must be unreachable and 18 reachable"
+        if (($counts -join ',') -ne '0,1,1' -or ($proof.unreachable.value -join ',') -ne '17,19' -or !$proof.evidence.ContainsKey(18)) {
+            throw "OPCODE_ROUTE_FILTER_CONTROL $($case.name) escaped: discarded 17 and counter 19 must be unreachable and 18 reachable"
         }
     }
 } finally {
     $Script:DispatchSpecs = $specsBefore
     $Script:AuditFiles = $filesBefore
 }
-'OPCODE_ROUTE_FILTER_CONTROL PASS 17 handled=0 unreachable; 18 handled=1 reachable'
+'OPCODE_ROUTE_FILTER_CONTROL PASS 17 handled=0 unreachable; 18 handled=1 reachable; 19 counter-only unreachable'
 if ($SelfTest) {
     $fixtureName = 'OpcodeParserFixture.cs'
     if ($Script:AuditFiles.ContainsKey($fixtureName)) { throw 'self-test fixture would shadow a product source' }
@@ -1191,6 +1231,13 @@ internal static class OpcodeParserFixture {
         Write-Output ('OPCODE_REACHABILITY_ROUTE_SELFTEST ' + $mutation.label + ' caught=' + $caught)
         if (-not $caught) { $failures++ }
     }
+    $ingress = $Script:DispatchSpecs[0]
+    $source = Get-AuditSource $srcRoot $ingress.file @{}
+    $detached = [regex]::Replace($source, 'if \(port\.TryDown\w+\([^;]+?\)\) return;', '')
+    $result = Invoke-OpcodeReachabilityCheck -Root $srcRoot -Overrides @{ $ingress.file = $detached }
+    $caught = $result.unreachable.Count -gt 0 -and !$result.unresolvedTokens.Count
+    Write-Output "OPCODE_REACHABILITY_ROUTE_SELFTEST detached-port caught=$caught"
+    if (!$caught) { $failures++ }
     # One complete, single-line else-if branch is removed in memory, never from the worktree.
     $target = $null
     $targetSite = $null

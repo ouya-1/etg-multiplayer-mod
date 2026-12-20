@@ -203,7 +203,7 @@ public partial class EtgMultiplayerPlugin {
         foreach($name in $names){$m=[regex]::Match($parent,('internal const \w+ '+$name+' = [^;]+;'));if(!$m.Success){throw "Missing $type.$name"};$m.Value}
         '}'
     }
-    'internal static class EconomyPacketAccess {internal const byte MsgActiveItemUsed=EtgMultiplayerPlugin.MsgActiveItemUsed;} internal static class PacketValidationValues {internal static bool IsFinite(float v){return EtgMultiplayerPlugin.IsFinite(v);}}'
+    'internal static class PacketValidationValues {internal static bool IsFinite(float v){return EtgMultiplayerPlugin.IsFinite(v);}}'
     'internal sealed class CombatHitScopeCore {'
     Pick CombatHitScopeCore CombatHitScopeCore 'applyingEffectSlot applyingEffectCause EffectFrame CaptureEffect BeginEffect DescribeEffect RestoreEffect'
     '} readonly CombatHitScopeCore combatHitScope=new CombatHitScopeCore();'

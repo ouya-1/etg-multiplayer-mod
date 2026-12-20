@@ -56,7 +56,7 @@ $roomTick = Section (Pick $rooms TickNetworkRooms) 'private void TickNetworkRoom
 if ($update -cnotmatch '(?s)TickFrameReceive\(\);.*TickGunSoulReset\(\);.*FramePlan\.RunGameplay\(this, dt\);' -or
     !(Pick $mod FramePlan).Contains('plugin.TickFrameStateAndRooms(dt);') -or
     !(Pick $mod TickFrameStateAndRooms).Contains('TickNetworkRooms(dt);') -or
-    !(Source ModProtocolIngress).ToString().Contains('if (IsClient) DispatchBossFlagProgress(data);')) { throw 'Update/dispatch route changed' }
+    !(Source IngressAdapter).ToString().Contains('if (owner.IsClient) owner.DispatchBossFlagProgress(data);')) { throw 'Update/dispatch route changed' }
 $drill = Source DrillRooms
 $drillTick = Pick $drill TickDrillRooms
 # Keep host send budget/retry/recovery filters. Extract the host branch

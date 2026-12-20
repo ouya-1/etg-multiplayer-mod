@@ -4,15 +4,11 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 using EnvironmentState = EtgMultiplayer.EtgMultiplayerPlugin.EnvironmentState;
 using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
-using Wire = EtgMultiplayer.EtgMultiplayerPlugin.EconomyPacketAccess;
 
 namespace EtgMultiplayer
 {
     internal sealed class SellDeliveryChannel
     {
-        private const byte MsgSellControl = Wire.MsgSellControl, SellBeginAck = Wire.SellBeginAck,
-            SellPitStage = Wire.SellPitStage, SellPitAck = Wire.SellPitAck;
-        private const byte EnvironmentTriggered = Wire.EnvironmentTriggered, EnvironmentSellPit = Wire.EnvironmentSellPit;
         private const byte ProtocolRevision = WireProtocol.Revision;
         private const uint Magic = WireProtocol.Magic;
 
@@ -51,19 +47,6 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, SellPitDelivery> sellPitDeliveries = new Dictionary<int, SellPitDelivery>();
         private readonly Dictionary<int, SellPitReplay> sellPitReplays = new Dictionary<int, SellPitReplay>();
-
-        internal static bool IsCompleteSellControlPacket(byte[] packet)
-        {
-            if (packet.Length < 24 || packet[7] != ProtocolRevision || BitConverter.ToInt32(packet, 8) <= 0) return false;
-            uint revision = BitConverter.ToUInt32(packet, 12);
-            if (packet[6] == SellBeginAck) return packet.Length == 24 && revision == 1;
-            if (packet[6] == SellPitAck) return packet.Length == 24 && revision >= 1 && revision <= 3;
-            if (packet[6] != SellPitStage || packet.Length != 40 || revision < 1 || revision > 3
-                || packet[24] != EnvironmentTriggered || packet[25] != EnvironmentSellPit) return false;
-            float phase = BitConverter.ToSingle(packet, 28);
-            return Wire.Finite(BitConverter.ToSingle(packet, 16)) && Wire.Finite(BitConverter.ToSingle(packet, 20))
-                && (phase == 1f || phase == 2f || phase == 3f);
-        }
 
         [StructLayout(LayoutKind.Explicit)]
         private struct SellDeliveryWord
@@ -111,7 +94,7 @@ namespace EtgMultiplayer
             }
             if (revision <= replay.revision)
             {
-                if (!replay.awaitingAck) SendSellControlAck(SellPitAck, id, replay.revision);
+                if (!replay.awaitingAck) SendSellControlAck(SellWire.PitAck, id, replay.revision);
                 return;
             }
             replay.pending[revision] = packet;
@@ -160,15 +143,15 @@ namespace EtgMultiplayer
             }
             byte[] packet = new byte[40];
             new SellDeliveryWord { UInt = unchecked((uint)Magic) }.Write(packet, 0);
-            packet[4] = MsgSellControl;
-            packet[6] = SellPitStage;
+            packet[4] = SellWire.Control;
+            packet[6] = SellWire.PitStage;
             packet[7] = ProtocolRevision;
             new SellDeliveryWord { Int = state.id }.Write(packet, 8);
             new SellDeliveryWord { UInt = state.revision }.Write(packet, 12);
             new SellDeliveryWord { Float = state.position.x }.Write(packet, 16);
             new SellDeliveryWord { Float = state.position.y }.Write(packet, 20);
-            packet[24] = EnvironmentTriggered;
-            packet[25] = EnvironmentSellPit;
+            packet[24] = EnvironmentWire.Triggered;
+            packet[25] = EnvironmentWire.SellPit;
             new SellDeliveryWord { Float = state.hitPoints }.Write(packet, 28);
             delivery.stages.Add(packet);
             delivery.nextSend = 0f;
@@ -213,7 +196,7 @@ namespace EtgMultiplayer
                 {
                     replay.hold -= BraveTime.DeltaTime;
                     if (replay.hold > 0f) continue;
-                    SendSellControlAck(SellPitAck, pair.Key, replay.revision);
+                    SendSellControlAck(SellWire.PitAck, pair.Key, replay.revision);
                     replay.awaitingAck = false;
                 }
                 byte[] packet;

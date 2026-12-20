@@ -85,14 +85,6 @@ foreach ($id in $guardIds) {
 # Keep the real port types, storage, constructors, accessors and observed callbacks.
 # An unrelated terminal game callback must not be reached by any probe packet.
 $unexpected = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseStatement('throw new InvalidOperationException("unexpected ingress callback");')
-function PortPart($type,$names,$nested=@(),[switch]$stubCallbacks) {
-    $members = @(foreach ($m in $type.Members) {
-        if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -or
-            $m -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax] -or $m.Identifier.ValueText -cin $names) { $m }
-        elseif ($stubCallbacks -and $m -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { Body $m @($unexpected) }
-    }) + $nested
-    $type.WithMembers([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::List[Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax]([Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax[]]$members))
-}
 function Body($method,$statements) {
     $method.WithBody($method.Body.WithStatements([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::List[Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax]([Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax[]]$statements)))
 }
@@ -118,9 +110,25 @@ function BoundBytes($type,$name) {
     $code.ToString()
 }
 $goop = 'MsgGoopBaselineBegin','MsgGoopChunk','MsgGoopBaselineEnd'
-$progress = PortPart (Node "T:$port.ProgressAndActorsPort") ('IsClient','EnemyRemoveArrivals','HandleEnemySnap') -stubCallbacks
-$family = PortPart (Node "T:$port.ProjectilesAndEconomyPort") ('IsClient','Hosting','CountChunkDispatch','HandleGoopBaselineBegin','HandleGoopChunk','HandleGoopBaselineEnd') -stubCallbacks
-$ports = PortPart (Node "T:$port") ('CountChunkEntry','CountStatsEntry','AcceptFloorDescriptor','ProgressAndActors','ProjectilesAndEconomy') @($progress,$family)
+$ports = @(
+    'internal struct ProtocolIngressPort {'
+    (Node "T:$port").Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -or $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax] } | ForEach-Object ToString
+    BoundBytes "$plugin+ProtocolIngressPort" TryHandleControl
+    foreach ($name in 'TryDownProgressAndActors','TryDownProjectilesAndEconomy') {
+        $method = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration((BoundBytes "$plugin+ProtocolIngressPort" $name))
+        $source = $method.ToString()
+        $branches = $method.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString().StartsWith('type ==')
+        } | Sort-Object SpanStart -Descending
+        foreach ($branch in $branches) {
+            if (Uses $branch.Statement @('HandleEnemySnap','HandleGoopBaselineBegin','HandleGoopChunk','HandleGoopBaselineEnd')) { continue }
+            $start = $branch.Statement.SpanStart - $method.SpanStart
+            $source = $source.Remove($start,$branch.Statement.Span.Length).Insert($start,$unexpected.ToString())
+        }
+        $source
+    }
+    '}'
+) -join [Environment]::NewLine
 $entry = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration((BoundBytes $routes HandleWorldPacket))
 # Take the continuous entry prefix in production order, not just the named Goop statements.
 $prefix = @(foreach ($s in $entry.Body.Statements) {
@@ -128,8 +136,6 @@ $prefix = @(foreach ($s in $entry.Body.Statements) {
     if (Uses $s @('TryDownProjectilesAndEconomy')) { break }
 })
 $entry = Body $entry ($prefix + [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseStatement('misses++;'))
-$progressRoute = BoundBytes $routes TryDownProgressAndActors
-$familyRoute = BoundBytes $routes TryDownProjectilesAndEconomy
 $batch = Body (Method $routes HandleStateCoalescedBatch) @($unexpected)
 $gates = (Method $plugin RouteClientSession).Body.Statements | Where-Object { Uses $_ @('srcMismatch','DispatchWorldEnvelope','unwrappedWorldDrops') }
 $chunk = (Method $plugin HandleGoopChunk).Body.Statements | Where-Object { Uses $_ @('clientGoopBaselinePhase','goopChunkHandlerSeen') }
@@ -178,7 +184,7 @@ namespace EtgMultiplayer {
     $(Node 'T:EtgMultiplayer.TransportOpcodePolicy')
     $(Node 'T:EtgMultiplayer.EtgMultiplayerTransportPolicy')
     static class WorldEnvelopeReceiver { $(Method 'EtgMultiplayer.WorldEnvelopeReceiver' Accepts) }
-    class ProtocolIngressRoutes { internal int misses; $entry $progressRoute $familyRoute $batch }
+    class ProtocolIngressRoutes { internal int misses; $($entry.ToString().Replace('<Port>', '').Replace(' where Port : struct, IPort','')) $($batch.ToString().Replace('<Port>', '').Replace(' where Port : struct, IPort','')) }
     class DatagramReceiveFlow {
         $(Node "T:$flow.PendingDatagramDelayCore")
         $(Node "F:$flow.pendingDatagramDelay")
@@ -201,7 +207,6 @@ namespace EtgMultiplayer {
         const int batchCount = 5;
         byte[] beginPacket, endPacket, chunkPacket, enemyPacket;
         long hwpStatsEntered;
-        int enemyRemoveArrivals = 0;
         bool hosting { get { return !client; } }
         bool client = true, sessionStarted = true;
         uint sessionEpoch = 1;

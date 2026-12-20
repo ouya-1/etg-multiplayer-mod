@@ -39,8 +39,6 @@ $tx=Owner EtgMultiplayerItemSustainedTxns.cs
 $items=Owner EtgMultiplayerActiveEffects.cs
 $tele=Owner EtgMultiplayerTeleporterPrototype.cs
 $vs=FindMember $tx AuthorityValues
-$ports='PlayerPacketAccess EconomyPacketAccess ActorPacketAccess CombatPacketAccess PacketValidationValues'.Split(' ')
-foreach($p in $ports){[void](FindMember $f $p)}
 $entries='IsCompletePacket','TryValidatePacketShape'
 foreach($name in $entries){
     $m=FindMember $f $name
@@ -107,8 +105,6 @@ namespace EtgMultiplayer {
     Members $tx 'ActiveItemAnswer AuthorityState AuthorityPeerView AuthorityPeers AuthorityParticipants AuthorityVerboseLogs AuthorityIsClient AuthoritySessionStarted AuthorityHosting AuthorityLogBoth AuthorityTrySendWorldPacketToPeer'
     'internal static class AuthorityValues {'
     Members $vs 'ActiveItemAnswerResendInterval ActiveProfileGoopLine ActiveItemUseDatagramSize MsgActiveItemUse ProtocolRevision ActiveItemProfileOffset ActiveItemRequestFlagsOffset ActiveItemRequestFlagsReceipt ActiveProfileEscape ActiveProfileHeal ActiveItemResultRejected ActiveItemReasonUnknownItem ActiveItemReasonProfile ActiveItemResultExecuted MaxPeers ActiveItemReasonNone ActiveItemReasonIndeterminate ActiveProfileDrill ActiveItemReasonDeferred ActiveProfileSummon ActiveProfileRoomObject ActiveProfileEscapeRope ActiveProfileStrike TeleporterDestinationMask TeleporterRoom'
-    '} internal static class EconomyPacketAccess {'
-    Members (FindMember $f EconomyPacketAccess) 'MsgActiveItemUse MsgActiveItemUsed MsgDamageCredit'
     '}'
     Members $tele 'TeleporterUse teleporterUses teleporterFlashApplied TeleporterFlash TeleporterRoom TeleporterDestinationMask'
     Members (Owner EtgMultiplayerActiveShield.cs) 'ActiveItemRequestFlagsShieldEnded'

@@ -5,7 +5,7 @@ $src = Join-Path ((Join-Path $PSScriptRoot '../../..')) 'src'
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
 $authority = Get-SessionAuthorityProjection (Join-Path $src Session)
 $units = 'Menu','SteamBridge','Session','Reconnect','ModPresentationUi'
-$index = New-TestInputIndex -SourceFiles @(foreach ($unit in $units + @('CorpsePresentation','ModProtocolIngress','SessionAuthorityCore','SessionAuthorityAccess','Lifecycle','ModNetworkHeartbeat','ConnectionStateCore','SessionAdmissionTransitionsCore','CoopRecoveryInteractionCore','HostContinuation','ClientRecoveryGateCore','RecoveryCompletion','MidRunJoinWarpIntentCore','FloorReadyCore','FloorArrivalHandoffCore','LobbyRules','Mod')) {
+$index = New-TestInputIndex -SourceFiles @(foreach ($unit in $units + @('CorpsePresentation','ModProtocolIngress','IngressAdapter','SessionAuthorityCore','SessionAuthorityAccess','Lifecycle','ModNetworkHeartbeat','ConnectionStateCore','SessionAdmissionTransitionsCore','CoopRecoveryInteractionCore','HostContinuation','ClientRecoveryGateCore','RecoveryCompletion','MidRunJoinWarpIntentCore','FloorReadyCore','FloorArrivalHandoffCore','LobbyRules','Mod')) {
     (Get-ChildItem $src -Recurse -File -Filter "EtgMultiplayer$unit.cs").FullName
 })
 $names = 'sessionStarted','hosting','hostFloorCounter','mySlot','myFloor','sessionEpoch'
@@ -14,7 +14,7 @@ $methods = @{}
 $commands = 0
 foreach ($tree in $index.Compilation.SyntaxTrees) {
     $unit = [IO.Path]::GetFileNameWithoutExtension($tree.FilePath).Substring('EtgMultiplayer'.Length)
-    if ($unit -notin $units -and $unit -notin 'ModProtocolIngress','Lifecycle') { continue }
+    if ($unit -notin $units -and $unit -notin 'ModProtocolIngress','IngressAdapter','Lifecycle') { continue }
     $nodes = $tree.GetRoot().DescendantNodes()
     foreach ($method in [Linq.Enumerable]::OfType[Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]($nodes)) {
         $key = "$unit.$($method.Identifier.ValueText)"
@@ -129,7 +129,10 @@ Assert-Order Session.AcceptSessionControl @(
     'sessionFloorFollow.AcceptFloorSeed(seed);sessionAuthority.PublishClientFloor(floor);InvalidateRemoteFloorPosition();','InitializeSeed(seed);sessionFloorFollow.ScheduleFollowRetry();'
 )
 Assert-Order ModProtocolIngress.HandleWorldPacket @(
-    'if(type==WorldKeys.MsgFloorDescriptor){port.AcceptFloorDescriptor(data);return;}if(type==SessionKeys.MsgSessionStart||type==SessionKeys.MsgFloorSync){return;}'
+    'if(port.TryHandleControl(type,data))return;', 'if(type==StateFrameCoalesceWire.Message)'
+)
+Assert-Order IngressAdapter.TryHandleControl @(
+    'if(type==MsgFloorDescriptor){owner.AcceptFloorDescriptor(data);returntrue;}returntype==MsgSessionStart||type==MsgFloorSync;'
 )
 "PASS A5 syntax: checks=$checks files=5 directWrites=0 commands=$commands (C# 5; legacy dispatch disabled)"
 

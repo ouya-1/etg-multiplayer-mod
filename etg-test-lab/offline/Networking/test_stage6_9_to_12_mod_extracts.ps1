@@ -19,7 +19,7 @@ function Parse-Unit($name, $opt = $options) {
 $owners = @{ModSendCoalesce='SendCoalesceFlow'; ModProtocolIngress='ProtocolIngressRoutes'; ModReceivePump='DatagramReceiveFlow'; PacketValidation='PacketValidationDispatcher'; Identity='ParticipantIdentityFlow'; CheckpointTransfer='CheckpointTransferFlow'}
 $unitsToCompile = 'Mod','ModSendCoalesce','ModProtocolIngress','ModSessionFloorBridge','ModEnemyLifecycle'
 $units = @{}
-foreach ($unit in ($unitsToCompile + @('ChallengeRoomTransport','NativeEnemyObstacles','ModNetworkHeartbeat','ModReceivePump','World','Session','Identity','PacketValidation','Floors','Combat','CheckpointTransfer'))) {
+foreach ($unit in ($unitsToCompile + @('ChallengeRoomTransport','IngressAdapter','ModNetworkHeartbeat','ModReceivePump','World','Session','Identity','PacketValidation','Floors','Combat','CheckpointTransfer'))) {
     $owner = if ($owners.ContainsKey($unit)) { $owners[$unit] } else { 'EtgMultiplayerPlugin' }
     $types = @((Parse-Unit $unit).Members | Where-Object { $_.Name.ToString() -ceq 'EtgMultiplayer' } |
         ForEach-Object Members | Where-Object { $_.Identifier.ValueText -ceq $owner })
@@ -34,9 +34,9 @@ foreach ($unit in ($unitsToCompile + @('ChallengeRoomTransport','NativeEnemyObst
 }
 $contracts = [ordered]@{
     ChallengeRoomTransport = 'SendTo'
-    NativeEnemyObstacles = 'CurrentConsumableHost'
+    IngressAdapter = 'CurrentConsumableHost'
     ModSendCoalesce = 'TrySendTo RejectSendTo CompleteSendTo BroadcastPacket SubmitReadySends TryCoalesceWorldBroadcast TryCoalesceWorldSend FlushStateCoalescer CompleteCoalescedBatchItem ProcessTransportRecovery'
-    ModProtocolIngress = 'HandleWorldPacket HandleStateCoalescedBatch DispatchStateCoalescedBatch TryDownProgressAndActors TryDownProjectilesAndEconomy TryDownBossEffects TryDownPlayerPresentation TryDownSceneAndRoom TryDownActionsAndCorpses TryDownEnemyAndChallenge TryDownRunAndEquipment'
+    ModProtocolIngress = 'HandleWorldPacket HandleStateCoalescedBatch DispatchStateCoalescedBatch'
     ModSessionFloorBridge = 'NativeBreachReturnSignal LoadNextLevelHook LoadNextLevelPostfix OnBeforeLoadNextLevel OnAfterLoadNextLevel CheckClientPlayerReadyForFloorLoad OnClientFloorNativeReady InitializeSeed DerivedSeed StartSession TickSession TickRecoveryBarrier TickNativeSessionExit TickNativeSessionExitTeardown ResetLocalSessionState'
     ModEnemyLifecycle = 'EnemyState EnemySample EnemyEnableHook EnemyErasePrefix OnEnemyEnabled HandleEnemySpawn MaterializeEnemySpawn HealthHaverFinalizeDeathPostfix CaptureFinalizedDeath HandleEnemyRemove AssembleHostDeath BroadcastEnemySnap SampleAndFilterEnemySnapshots BroadcastEnemySnapshotChunk ApplyEnemySpawnDefinitionPosition ApplyEnemySnapSample ApplyEnemyTerminal DrainDeathDescriptorResends DrainEnemyRemovalResends TickEnemySync TickEnemyGhosts ClearEnemies'
 }
@@ -47,6 +47,10 @@ foreach ($unit in $contracts.Keys) {
         if ($selected.Count -ne 1 -or $members.ContainsKey($name)) { throw "Missing or duplicate contract: $unit.$name" }
         $members[$name] = $selected[0]
     }
+}
+$port = $units.IngressAdapter | Where-Object { $_.Identifier.ValueText -ceq 'ProtocolIngressPort' }
+foreach ($method in $port.Members | Where-Object { $_.Identifier.ValueText -clike 'TryDown*' }) {
+    $members[$method.Identifier.ValueText] = $method
 }
 function Check-Order($name, [string[]]$steps) {
     # Discard comments and whitespace, not branches or call arguments.
@@ -73,9 +77,9 @@ Check-OwnerBody LobbyReadinessCore EnterSession '{lobbyStage=0;lobbyAcks=0;lobby
 Check-OwnerBody SessionAdmissionTransitionsCore BeginHostFloorLoad '{followingHostLoad=true;}'
 Check-OwnerBody SessionAdmissionTransitionsCore EndHostFloorLoad '{followingHostLoad=false;}'
 Check-Order SubmitReadySends 'batch.TrySendBatch','if(continueSkipped&&item.Result==SendResult.NotAttempted)','port.Send','CompleteSendTo','finally{Array.Clear'
-Check-Order TryDownActionsAndCorpses 'if(type==WireProtocol.MsgBlankBossCap)','if(port.CurrentConsumableHost(from)&&data.Length==8+BlankBossCapWire.WireByteLength)','port.TryHandleBlankBossCapPacketFromHost(data,8,BlankBossCapWire.WireByteLength)'
-Check-Order TryDownRunAndEquipment 'if(data.Length==SharedKeyWire.Size)','if(port.CurrentConsumableHost(from))port.TryHandleSharedKeyPacketFromHost','elseif(port.IsClient&&data.Length==DoorLockWire.StateSize)'
-Check-Order DispatchStateCoalescedBatch 'TryValidatePacketShape','if(validated&&!valid)continue;','validated&&Port.CanBorrowEnvelopeInner(slice.Opcode)','Buffer.BlockCopy','if(!validated&&!Port.IsCompletePacket(sub))continue;','if(clientReceiving)port.DispatchClientWorldPacket(sub,source);elseport.HandleClientWorldPacket(sub,source);'
+Check-Order TryDownActionsAndCorpses 'if(type==WireProtocol.MsgBlankBossCap)','if(owner.CurrentConsumableHost(from)&&data.Length==8+BlankBossCapWire.WireByteLength)','owner.TryHandleBlankBossCapPacketFromHost(data,8,BlankBossCapWire.WireByteLength)'
+Check-Order TryDownRunAndEquipment 'if(data.Length==SharedKeyWire.Size)','if(owner.CurrentConsumableHost(from))owner.TryHandleSharedKeyPacketFromHost','elseif(owner.IsClient&&data.Length==DoorLockWire.StateSize)'
+Check-Order DispatchStateCoalescedBatch 'TryValidatePacketShape','if(validated&&!valid)continue;','validated&&port.CanBorrowEnvelopeInner(slice.Opcode)','Buffer.BlockCopy','if(!validated&&!PacketValidationDispatcher.IsCompletePacketCore(sub,0,sub.Length,PacketEntry.Whole))continue;','if(clientReceiving)port.DispatchClientWorldPacket(sub,source);elseport.HandleClientWorldPacket(sub,source);'
 Check-Order StartSession 'sessionFloorFollow.AdoptHostSeed(baseSeed);','sessionAuthority.InstallEpoch(NextSessionEpoch(sessionEpoch,unchecked((uint)Environment.TickCount)));','EnsureWireSession','BeginRecoveryBarrier','TickRecoveryBarrier','ResetParticipantRun','ResetFloorDescriptors','LockOrGetFloorDifficulty','sessionAuthority.ResetHostFloorCounter();','ResetSharedKeysForNewRun();','ResetBlankBossCapForNewRun();','EnsureHostDeathHooks();','sessionAuthority.PublishSessionStart();','lobbyReadiness.EnterSession();','sessionAuthority.ResetLocalFloor();','ResetHeartStorageSession();','DerivedSeed(hostSeed,1)','InitializeForRunWithSeed(seed)'
 Check-Order TickRecoveryBarrier 'RecoveryStage.Disposed','RecoveryNamespaceMatches','RecoveryStage.LoadingFloor','BeginStaging','BeginInstalling','TryPublish','RecoveryStage.CatchingUp','Evaluate'
 Check-Order TickSession 'TickGenAuthorityBroadcast','TickExplicitFloor(dt);','sessionAdmission.BeginHostFloorLoad();','gm.LoadNextLevel();','finally{sessionAdmission.EndHostFloorLoad();}','InitializeSeed(sessionSeedCache)'
@@ -115,9 +119,6 @@ function Bound-Policy($node) {
     }
     $text
 }
-$routes = (Parse-Unit ModProtocolIngress).Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'ProtocolIngressRoutes' }
-$port = $units.NativeEnemyObstacles | Where-Object { $_.Identifier.ValueText -ceq 'ProtocolIngressPort' }
-$aliases = $routes.Parent.Usings | Where-Object { [string]$_.Alias.Name -cin 'Port','WorldKeys','PlayerKeys','SessionKeys' } | ForEach-Object ToString
 function Project($unit, $spec) {
     $names = $spec.Split(' ')
     $seen = @()
@@ -165,15 +166,7 @@ $code = @(
     '}'
     '} namespace EtgMultiplayer {'
     'using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer; using Time = EtgMultiplayer.EtgMultiplayerPlugin.Time;'
-    $aliases
-    'internal sealed class ProtocolIngressRoutes {'
-    Project ModProtocolIngress 'ingressState UnpackScratch HandleWorldPacket HandleStateCoalescedBatch DispatchStateCoalescedBatch'
-    # Keep family probes at the same boundary as the original isolated routing-order check.
-    foreach ($fn in $routes.Members | Where-Object { $_.Identifier.ValueText -clike 'TryDown*' }) {
-        $argsList=@($fn.ParameterList.Parameters | Select-Object -Skip 1 | ForEach-Object { $_.Identifier.ValueText })
-        $fn.ToString().Replace($fn.Body.ToString(), ('{ return port.Probe('+($argsList -join ',')+'); }'))
-    }
-    '}'
+    (Parse-Unit ModProtocolIngress).Members.Members | ForEach-Object ToString
     'public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {'
     foreach ($m in $units.ChallengeRoomTransport) {
         if ([string]$m.ExplicitInterfaceSpecifier.Name -ceq 'SendCoalesceFlow.IPort') {
@@ -183,16 +176,14 @@ $code = @(
             } else { $m.ToString() }
         }
     }
-    'internal struct ProtocolIngressPort {'
+    'internal struct ProtocolIngressPort : ProtocolIngressRoutes.IPort {'
     foreach ($m in $port.Members) {
-        if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.StructDeclarationSyntax]) {
-            $family=$m.Identifier.ValueText -creplace 'Port$',''
-            $fn=$routes.Members | Where-Object { $_.Identifier.ValueText -ceq ('TryDown'+$family) }
-            $pars=@($fn.ParameterList.Parameters | Select-Object -Skip 1)
-            ('internal struct '+$m.Identifier.ValueText+' {')
-            $m.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax] -or 'owner' -cin $_.Declaration.Variables.Identifier.ValueText } | ForEach-Object ToString
-            ('internal bool Probe('+(@($pars|ForEach-Object ToString) -join ',')+') { return owner.TryDown'+$family+'('+(@($pars|ForEach-Object {$_.Identifier.ValueText}) -join ',')+'); } }')
-        } else { $m.ToString() }
+        if ($m.Identifier.ValueText -clike 'TryDown*') {
+            $argsList=$m.ParameterList.Parameters.Identifier.ValueText -join ','
+            $m.ToString().Replace($m.Body.ToString(), ('{ return owner.'+$m.Identifier.ValueText+'('+$argsList+'); }'))
+        } elseif ($m.Modifiers.ValueText -cnotcontains 'private' -or $m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+            $m.ToString().Replace('GoopWire.MsgGoopChunk', 'MsgGoopChunk')
+        }
     }
     '}'
     'internal static class ReceiveOpcode {'
@@ -214,7 +205,7 @@ $code = @(
     Project Combat 'MsgRunStats'
     Project Floors 'MsgFloorDescriptor'
     Project ChallengeRoomTransport 'sendFlow sendAttempts sendWouldBlock sendDropped sendNotAttempted sendErrors sendNotConnected sendInvalidPackets sendUnknownOpcodes packetsOutDroppedNoTransport sendBulkPaused stateCoalescer SendTo TrySendTo RejectSendTo CompleteSendTo SubmitReadySends TryCoalesceWorldSend FlushStateCoalescer EnsureCoalesceDelegates SendCoalescedSliceTo CompleteCoalescedBatchItem CompleteCoalescedSliceSend'
-    Project NativeEnemyObstacles 'hwpChunkEntered runStatsDispatchReached ingressRoutes coalescedUnpackScratch CurrentConsumableHost HandleWorldPacket HandleStateCoalescedBatch DispatchStateCoalescedBatch'
+    Project IngressAdapter 'hwpChunkEntered runStatsDispatchReached ingressRoutes coalescedUnpackScratch CurrentConsumableHost HandleWorldPacket HandleStateCoalescedBatch DispatchStateCoalescedBatch'
     Project ModSessionFloorBridge 'SeedFloorStride DerivedSeed NativeBreachReturnSignal LoadNextLevelHook LoadNextLevelPostfix InitializeSeed OnBeforeLoadNextLevel TickNativeSessionExit'
     Project ModEnemyLifecycle 'EnemyState EnemySample EnemyIdleRefreshInterval enemySnapBatchSeq enemyReplicaAdmission enemySnapshotBuffers snapChunksSent ResolveHostClipIndex SampleAndFilterEnemySnapshots PackEnemySnapshotChunkCount BroadcastEnemySnapshotChunk NextEnemySnapSeq IsEnemySampleNewer ApplyEnemySpawnDefinitionPosition ApplyEnemySnapSample ApplyEnemyTerminal ReplicaBodyResyncEpsilon PendingDeathResend pendingEnemyRemovals recentEnemyRemovals enemyRemovalResendsSent RecentEnemyRemovalSeconds EnemyRemovalResendInterval EnemyRemovalResendCount DrainEnemyRemovalResends ReplayRecentDeathDescriptors deathDescriptorRecoveryReplays'
 @'
@@ -583,21 +574,6 @@ $stageRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code).
 $stageTypes = @($stageRoot.Members.Members | Where-Object Identifier)
 $stageFields = @($stageTypes | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' } |
     ForEach-Object Members | ForEach-Object { $_.Declaration.Variables.Identifier.ValueText } | Where-Object { $_ })
-# The shared dispatcher projects only the keys of selected validation arms. Add actual
-# key declarations used by the outer routing method to those very same alias targets.
-foreach ($entry in @(@('WorldPacketAccess','MsgGoopChunk','MsgFloorDescriptor'),@('PlayerPacketAccess','MsgRunStats'),@('SessionPacketAccess','MsgSessionStart','MsgFloorSync'))) {
-    $nodes=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($packetSource).GetRoot().DescendantNodes()
-    $keyType=@($nodes | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $entry[0] })
-    if ($keyType.Count -ne 1) { throw "Missing packet keys $($entry[0])" }
-    $kt=$keyType[0];$original=(Get-TestMember -Index $index -Id ('T:EtgMultiplayer.EtgMultiplayerPlugin.'+$entry[0])).Node
-    foreach ($key in $entry[1..($entry.Count-1)]) {
-        if ($key -cnotin @($kt.Members | ForEach-Object { $_.Declaration.Variables.Identifier.ValueText })) {
-            $field=@($original.Members|Where-Object {$key -cin $_.Declaration.Variables.Identifier.ValueText})
-            if ($field.Count -ne 1) { throw "Missing packet key $key" }
-            $packetSource=$packetSource.Insert($kt.OpenBraceToken.Span.End,$field[0].ToString())
-        }
-    }
-}
 $packetRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($packetSource).GetRoot()
 $omit = foreach ($type in $packetRoot.Members.Members) {
     if ($type.Identifier.ValueText -ceq 'EtgMultiplayerPlugin') {

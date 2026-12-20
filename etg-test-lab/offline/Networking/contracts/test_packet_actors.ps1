@@ -120,18 +120,6 @@ $plugin=foreach($n in 'ProtocolRevision','MsgEnemySnap','MsgEnemyRemove','MsgEne
 $methods=foreach($sig in 'IsCompleteBossState(System.Int32,System.Int32,System.Byte)','IsCompleteEnemySpawn(System.Byte[],System.Int32,System.Int32)','IsCompleteSimpleEnemyRemove(System.Byte[],System.Int32,System.Int32,System.Int32)','IsCompleteSimpleEnemyHealth(System.Byte[],System.Int32,System.Int32,System.Int32,System.Byte)','ValidateEnemyShardBurst(System.Byte[],System.Byte,System.Int32,System.Int32)','CopyPacket(System.Byte[],System.Int32,System.Int32)') {
     (Member $old "M:$owner.$sig").Replace('EnemyHealthWire.','LegacyEnemyHealthWire.')
 }
-# Ingress still consumes these aliases; none are injected into the candidate fixture.
-$bridge=Get-TestMember -Index $cur -Id "T:$owner.ActorPacketAccess"
-foreach($member in $bridge.Node.Members) {
-    if ($member -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
-        throw "Unexpected nonconstant ingress bridge member: $member"
-    }
-    $field=$member.Declaration.Variables[0]
-    if ('const' -notin $member.Modifiers.ValueText -or $member.Declaration.Variables.Count -ne 1 -or
-        $field.Initializer.Value.ToString() -cne ('EtgMultiplayerPlugin.'+$field.Identifier.ValueText)) {
-        throw "ActorPacketAccess must alias the original constant: $field"
-    }
-}
 $packetInput=Get-PacketInputProjection $cur
 $program=@"
 using System;
