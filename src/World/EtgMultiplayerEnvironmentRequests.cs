@@ -870,6 +870,12 @@ namespace EtgMultiplayer
             return EnvironmentAckApplied;
         }
 
+        private static bool MatchesHostTrapAction(EtgMultiplayerPlugin instance, byte action, byte expectedAction)
+        {
+            return instance != null && MasteryHiddenFloorRules.MatchesHostTrapAction(
+                !instance.IsClient && instance.hosting, instance.sessionStarted, action, expectedAction);
+        }
+
         private bool TryApplyQueuedEnvironmentTrapRequest(PendingEnvironmentRequest request, EnvironmentTransactionLedger ledger)
         {
             float now = Time.unscaledTime;

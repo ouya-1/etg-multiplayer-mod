@@ -368,12 +368,7 @@ namespace EtgMultiplayer
         private static bool ApplyBlastBootsTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
             uint txn, PeerHandle source, Vector2 position, byte direction)
         {
-            if (__instance == null || !MasteryHiddenFloorRules.IsBlastBootsTrapRequest(
-                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
-                direction, BlastBootsExplosionTrapAction))
-            {
-                return true;
-            }
+            if (!MatchesHostTrapAction(__instance, direction, BlastBootsExplosionTrapAction)) return true;
             Peer remote;
             if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
                 || !remote.hasPos || remote.floor != __instance.hostFloorCounter

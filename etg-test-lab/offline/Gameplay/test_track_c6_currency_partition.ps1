@@ -67,7 +67,7 @@ function Assert-C6Text([string]$actual, [string]$expected, [string]$contract) {
 function Assert-C6Call($node, [string]$name, [string]$arguments, [int]$count = 1) {
     $found = @($node.DescendantNodes() | Where-Object {
         $_ -is [InvocationExpressionSyntax] -and $_.Expression.ToString() -ceq $name -and
-        ($_.ArgumentList.ToString() -creplace '\s+','') -ceq ($arguments -creplace '\s+','')
+        ($_.ArgumentList.ToString() -creplace '\bout\s+\w+','out _' -creplace '\s+','') -ceq ($arguments -creplace '\s+','')
     })
     if ($found.Count -ne $count) {
         throw "C6 $($node.Identifier): expected $count actual $name$arguments calls; found $($found.Count)"
@@ -101,7 +101,7 @@ $claimOwner = 'CurrencyClaimCoordinator'
 $claimPort = 'CurrencyClaimPort'
 $claimCalls = [ordered]@{
     BeginLocalCoinClaim = 'coin,player'; HandleCoinClaim = 'packet,connection'; HandleCoinResult = 'packet'
-    GrantTeamIncome = 'coin,collectorSlot,claimId,claimant'; GrantPersonalCoinReturn = 'coin,collectorSlot,claimId,claimant'
+    GrantTeamIncome = 'coin,collectorSlot,claimId,claimant,out _'; GrantPersonalCoinReturn = 'coin,collectorSlot,claimId,claimant,out _'
     HandleCoinPersonalCredit = 'packet,connection'; ApplyIncomeCommit = 'commit,hostSide'; HoldCoinGrant = ''
     HandleCoinGrant = 'packet'; WalletAckState = ''; HandleCoinGrantAck = 'packet,connection'; SendIncomeAck = 'commitSeq,state'
 }

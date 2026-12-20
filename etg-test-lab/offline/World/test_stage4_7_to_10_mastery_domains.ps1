@@ -47,21 +47,48 @@ foreach($name in 'KeepBelloActiveForRemotePlayerPrefix','PotFairyPreventLonelySu
     $null = Member $remote $name
 }
 $members = @(
+    Member (Source EnvironmentRequests) MatchesHostTrapAction
     foreach($name in 'FindSleepingEnvTarget','FindSleepingHangingPostfix') { Member $sleep $name }
     foreach($name in 'MirrorProjectileCollisionPrefix','ClientChestFuseTimeoutPrefix') { Member $envSource $name }
     foreach($name in 'HostChestMimicPrefirePrefix','HostChestMimicPrefirePostfix') { Member $chests $name }
     foreach($name in 'CountRemotePeersHoldingAnyPickupId','ResetRemoteGlobalStatPassivesOnHost','ReconcileRemoteGlobalStatPassivesOnHost') { Member $remote $name }
 ) -join [Environment]::NewLine
-$ruleMembers = @(
-    foreach($name in 'ShouldWakeSleepingTargetOnHost','ShouldSuppressRemoteMirrorCollision','ShouldPublishMimicPrefireAchievement',
-        'EquipTextContainsPickupId','ComputeRemoteMultiplierDelta','ComputeStackedReductionFactor') { Member $rules $name }
-) -join [Environment]::NewLine
+$trapHosts = @($envSource; Source RoomDamageControlSummons; Source HitCallbacksRoomItems; Source EnvActionSendSynergies) -join "`n"
+$actions = [ordered]@{
+    FireplaceExtinguish=0xFE; ChestFuseExtinguish=0xFD; MagazineRack=0xF7; BombCompanionApp=0xF6
+    IronCoin=0xF5; YellowChamber=0xF4; TableTechStun=0xF3; ChaffGrenade=0xF0; BracketKey=0xEF
+    RadialCharm=0xEE; ShrinkEnemies=0xED; CatThroneCharm=0xEC; BlastBoots=0xE9
+}
+$actionConstants = [regex]::Matches($trapHosts,'private const byte \w+TrapAction\s*=\s*[^;]+;').Value -join "`n"
+$guards = foreach ($key in $actions.Keys) {
+    $prefix = Member $trapHosts "Apply${key}TrapPrefix"
+    $guard = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($prefix).Body.Statements[0]
+    "static bool PassThrough$key(EtgMultiplayerPlugin __instance, byte direction) { $guard return false; }"
+}
+$guardChecks = foreach ($key in $actions.Keys) {
+    "CheckTrap(PassThrough$key, $($actions[$key]), `"$key`");"
+}
 $code = @"
 using System;
 using System.Collections.Generic;
+using EtgMultiplayer;
+$rules
 public sealed class EtgMultiplayerPlugin {
-    static class MasteryHiddenFloorRules {
-$ruleMembers
+$actionConstants
+$($guards -join "`n")
+    static void CheckTrap(Func<EtgMultiplayerPlugin,byte,bool> passThrough, byte expected, string name) {
+        var host = new EtgMultiplayerPlugin();
+        for (int role=0; role<8; role++) {
+            host.IsClient=(role & 1)!=0;
+            host.hosting=(role & 2)!=0;
+            host.sessionStarted=(role & 4)!=0;
+            for (int action=0; action<=byte.MaxValue; action++) {
+                if (passThrough(host,(byte)action) != (role!=6 || action!=expected))
+                    throw new Exception(name+" role="+role+" action="+action);
+                checks++;
+            }
+        }
+        Check(passThrough(null,expected),name+" null instance");
     }
     struct Vector2 {public float x;public float sqrMagnitude{get{return x*x;}}
         public static Vector2 operator -(Vector2 a,Vector2 b){return new Vector2{x=a.x-b.x};}}
@@ -115,6 +142,7 @@ $members
     static void Check(bool ok,string label){if(!ok)throw new Exception(label);checks++;}
     static bool Near(float a,float b){return Math.Abs(a-b)<.0001f;}
     public static void ValidateStage4710(){
+$($guardChecks -join "`n")
         var plugin=Instance=new EtgMultiplayerPlugin();
         var first=new HangingObjectController{id=7};
         first.transform.position=new Vector2{x=2f};candidates=new[]{first};

@@ -186,10 +186,10 @@ namespace EtgMultiplayer
         sealed class CurrencyClaimCoordinator
         {
             $coinSweep
-            void GrantPersonalCoinReturn(CurrencyClaimPort port, WorldCoin coin, byte slot, uint id, PeerHandle peer)
-            { port.owner.RecordCoinGrant("personal", coin, slot, id, peer); }
-            void GrantTeamIncome(CurrencyClaimPort port, WorldCoin coin, byte slot, uint id, PeerHandle peer)
-            { port.owner.RecordCoinGrant("team", coin, slot, id, peer); }
+            void GrantPersonalCoinReturn(CurrencyClaimPort port, WorldCoin coin, byte slot, uint id, PeerHandle peer, out int? credited)
+            { port.owner.RecordCoinGrant("personal", coin, slot, id, peer); credited=coin.amount; }
+            void GrantTeamIncome(CurrencyClaimPort port, WorldCoin coin, byte slot, uint id, PeerHandle peer, out int? credited)
+            { port.owner.RecordCoinGrant("team", coin, slot, id, peer); credited=coin.amount > 0 ? (int?)coin.amount : null; }
         }
         readonly List<string> coinGrants = new List<string>();
         Action<WorldCoin> onCoinGrant;
@@ -506,15 +506,15 @@ namespace EtgMultiplayer
             FloorSweep(7);
             Check(coinGrants.SequenceEqual(new[] {"team:1:0", "personal:2:2", "team:5:0", "team:6:0"}),
                 "snapshot survives dictionary mutation; recheck later terminal/phase; failed grant does not stop iteration");
-            Check(pitSweepTransaction.pendingFloorSweepReport.coins == 13
+            Check(pitSweepTransaction.pendingFloorSweepReport.coins == 12
                 && pitSweepTransaction.pendingFloorSweepReport.totalItems == 1
-                && sweepReports == 1 && sweepLog.EndsWith(" skipped=2", StringComparison.Ordinal),
-                "routing, amount fallback and one report; Meta and throwing grant are the only skips");
+                && sweepReports == 1 && sweepLog.EndsWith(" skipped=3", StringComparison.Ordinal),
+                "only credits count; meta, throwing grant and rejected zero amount skipped");
             Check(ReferenceEquals(scratch, pitSweepTransaction.scratchSweepCoins) && scratch.Count == 0
                 && scratch.Capacity == 64 && pitSweepTransaction.scratchSweepPickups.Count == 0
                 && floorSweepSilentDepth == 0 && !pitSweepTransaction.pitSweepInProgress, "same scratch, cleared by transaction finally");
             FloorSweep(7);
-            Check(coinGrants.Count == 4 && sweepReports == 1 && pitSweepTransaction.pendingFloorSweepReport.coins == 13,
+            Check(coinGrants.Count == 4 && sweepReports == 1 && pitSweepTransaction.pendingFloorSweepReport.coins == 12,
                 "same floor does not repeat credit or report");
         }
         public static string Run()
