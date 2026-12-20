@@ -33,6 +33,10 @@ $authority = TypeNode (Source 'MinigameAuthority') 'EtgMultiplayerPlugin'
 $hostSource = Source 'HiddenFloorEntry'
 $hostNode = TypeNode $hostSource 'EtgMultiplayerPlugin'
 $flow = TypeNode (Source 'PitSweep') 'PitSweepFlow'
+$pickups = TypeNode (Source 'Pickups') 'EtgMultiplayerPlugin'
+$state = TypeNode (Source 'PickupState') 'EtgMultiplayerPlugin'
+$protocol = (Members (TypeNode (Source 'Protocol') 'WireProtocol') @('Revision','Magic','MaxPeers')) -join [Environment]::NewLine
+$mapFlags = (Members (TypeNode (Source 'CompatWireMap') 'CompatPickupWireMap') @('GroundExternalGunLinkFlag','GroundExternalIdFlag','FirstExternal')) -join [Environment]::NewLine
 $limits = Extract (Source 'MinigameAuthorityWire') '^        public const byte MaxParallelKeys = \d+;\s+public const int MaxParallelRewards = \d+;'
 $flowMembers = (Members $flow @('PitSweepImmediateQuota','PitSweepDeferredPerFrame','PitSweepCarryoverMaxFloors',
     'RatCollapseDropPosition','TryRedropRatPunchoutEntry','TryRedropRatPunchoutPickup','RelocateRatPhaseCollapseLoot',
@@ -46,15 +50,23 @@ $members = @(
         'RelocateRatPhaseCollapseLoot','TryCommitPitSweepOnce','TryRedropRatPunchoutEntry','TryDeliverPitSweepCarryoverEntry','TickPitSweepCarryover')
     Members $authority @('TickPendingParallelPunchoutLoot','LogParallelPunchoutDeferred','DeliverParallelPunchoutEntry',
         'TryDeliverParallelPunchoutSlots','FlushPendingParallelPunchoutLedgerForPitSweep','SpawnParallelPunchoutLootEntry')
+    Members (TypeNode (Source 'RatBossRooms') 'EtgMultiplayerPlugin') @('HostRatBossRoomPitfallPostfix','HostMechRoomRewardPitfallPostfix')
+    Members $pickups @('CommitHostPickup','CreateOwnedSharedPickup','pickupOutcomes','pickupOutcomeCapacityGate',
+        'PickupSpawnCapacity','PickupOutstandingCapacity','HasHostPickupCapacity','MsgPickupRemove','PickupHeaderSize','PickupWireBytes','BuildPickupMessage')
+    Members $state @('PickupStateMinimum','MaxPickupStateBytes','PickupStateEncodedSize','EncodePickupStateCore')
 ) -join [Environment]::NewLine
 
 $code = @"
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text;
 using EtgMultiplayerPlugin = EtgMultiplayer.F1RatPitSweep;
 using EtgMultiplayerCurrencyState = EtgMultiplayer.F1RatPitSweep.CurrencyState;
 using Port = EtgMultiplayer.F1RatPitSweep.PitSweepPort;
 $ledger
+$(Get-Content -LiteralPath (Join-Path $src 'Networking/PickupWire.cs') -Raw)
+$((Source 'PickupOutcomeCapacityGateCore'))
 $($pickupIdentity.Substring($pickupIdentity.IndexOf('namespace EtgMultiplayer')))
 
 namespace UnityEngine
@@ -66,6 +78,7 @@ namespace UnityEngine
         public Vector2(float a, float b) { x = a; y = b; }
         public static Vector2 operator +(Vector2 a, Vector2 b) { return new Vector2(a.x + b.x, a.y + b.y); }
         public int ToIntVector2(int mode) { return (int)x; }
+        public RoomHandler GetAbsoluteRoom() { return EtgMultiplayerPlugin.RoomAt((int)x); }
     }
     public struct Vector3
     {
@@ -86,32 +99,38 @@ namespace Dungeonator
         public static IntVector2 One = new IntVector2(), Zero = new IntVector2();
         public int key;
         public static implicit operator IntVector2(int key) { return new IntVector2 { key = key }; }
-        public Vector2 ToCenterVector2() { return new Vector2(100, 100); }
+        public Vector2 ToCenterVector2() { return key == 2 ? new Vector2(2, 2) : new Vector2(100, 100); }
     }
     public class RoomHandler
     {
         public RoomHandler area { get { return this; } }
+        public RoomHandler TargetPitfallRoom;
         public IntVector2 basePosition;
         public Vector2 UnitCenter;
-        public IntVector2 GetBestRewardLocation(IntVector2 size) { return IntVector2.One; }
+        public IntVector2 GetBestRewardLocation(IntVector2 size) { return basePosition; }
     }
 }
 namespace EtgMultiplayer
 {
     static class MinigameAuthorityWire { $limits }
+    static class WireProtocol { $protocol }
     static class GlobalItemIds { public const int RatKey = 727; }
     static class VectorConversions { public const int Floor = 0; }
 
-    public class F1RatPitSweep
+    public partial class F1RatPitSweep
     {
+#pragma warning disable 0649
+        $(Members $pickups @('PickupOutcome'))
+        $(Members $state @('PickupState'))
+#pragma warning restore 0649
         $members
+        internal partial class CompatPickupWireMap { $mapFlags }
         internal struct PitSweepPort { $portMembers }
         sealed class PitSweepState { internal readonly PitSweepFlow Flow = new PitSweepFlow(); }
         readonly PitSweepState pitSweep = new PitSweepState();
         sealed class PitSweepFlow
         {
             $flowMembers
-            // The scenarios have no excluded floor, remote player, or eligible ground recipient.
             bool IsPitSweepExcludedFloor(Port port, FloorDescriptor floor, string scene) { return false; }
             bool IsPickupExcludedFromSweep(Port port, object entry) { return false; }
             bool SelectPitSweepRecipient(Port port, object entry, PlayerController host, bool allow, out byte slot, out Guid target)
@@ -129,7 +148,7 @@ namespace EtgMultiplayer
         }
 
 
-        const int Key = GlobalItemIds.RatKey, MaxPeers = 4, CoinPhaseGrounded = 1;
+        const int Key = GlobalItemIds.RatKey, MaxPeers = WireProtocol.MaxPeers, CoinPhaseGrounded = 1;
         RoomHandler parallelPunchoutLastWakeRoom;
         Func<DeferredRewardEntry, bool> parallelPunchoutDeliverDelegate;
         Action<string> parallelPunchoutLogDelegate;
@@ -159,7 +178,7 @@ namespace EtgMultiplayer
             public uint coinId = 0;
             public bool isMeta = false;
         }
-        internal struct PeerHandle {}
+        internal struct PeerHandle { public int id; }
         internal class CoinTerminals
         {
             internal readonly HashSet<uint> Done = new HashSet<uint>();
@@ -171,7 +190,6 @@ namespace EtgMultiplayer
             public readonly Dictionary<uint, WorldCoin> worldCoins = new Dictionary<uint, WorldCoin>();
         }
         readonly CurrencyState currencyState = new CurrencyState();
-        // Rat keys and all test reward IDs are outside the ordinary shared-key pool.
         internal class KeyBulletPickup : PickupObject {}
         static bool IsOrdinarySharedKey(PickupObject p) { return p != null && (p.id == 67 || p.id == 147); }
         bool CreditSharedKeyPickup(int netId, KeyBulletPickup p) { throw new Exception("unexpected ordinary key"); }
@@ -201,9 +219,8 @@ namespace EtgMultiplayer
         }
         readonly Dictionary<int, int> activeHostRatThefts = new Dictionary<int, int>();
         void NotifyHostPickupClaimedForRatTheft(NetPickup p, int slot) {}
-        bool HasHostPickupCapacity(int count) { return true; }
 
-        internal class Peer { public Guid participantId = Guid.Empty; public int assignedSlot = 0; }
+        internal class Peer { public Guid participantId = Guid.Empty; public int assignedSlot = 0; public float lastRx = 0; }
         readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
 
         bool CommitDirectHostPickup(PickupObject p, byte slot, Vector2 pos) { return false; }
@@ -222,24 +239,24 @@ namespace EtgMultiplayer
             public static GameManager Instance = new GameManager();
             public GameManager Dungeon { get { return this; } }
             public GameManager data { get { return this; } }
+            public int BossMasteryTokenItemId = -1;
             public PlayerController PrimaryPlayer = new PlayerController();
             public PlayerController BestActivePlayer { get { return PrimaryPlayer; } }
             public bool IsPaused = false, IsFoyer = false;
-            public RoomHandler GetAbsoluteRoomFromPosition(int x) { return current.reward; }
+            public RoomHandler GetAbsoluteRoomFromPosition(int x) { return RoomAt(x); }
         }
         internal class PickupObject
         {
             public int id;
+            public int ammo;
+            public bool IsBeingSold = false;
+            public void SetActive(bool active) {}
+            public T GetComponent<T>() where T : class { return this as T; }
             public bool IsBeingEyedByRat = false;
             public Vector2 position;
             public PickupObject gameObject { get { return this; } }
             public PickupObject transform { get { return this; } }
             public string EncounterNameOrDisplayName { get { return id.ToString(); } }
-        }
-        class PickupState
-        {
-            public int pickupId;
-            public PickupState CopyForAcquisition() { return this; }
         }
         class NetPickup
         {
@@ -248,6 +265,11 @@ namespace EtgMultiplayer
             public PickupObject pickup;
             public PickupState state;
             public Guid owner;
+            public Vector2 position = Vector2.zero;
+            public int pickupObjectId;
+            public DebrisObject debris;
+            public bool pendingGroundAlignment;
+            public object hiddenDropRenderers = null;
         }
         static class PickupObjectDatabase
         {
@@ -259,11 +281,18 @@ namespace EtgMultiplayer
         }
         static class LootEngine
         {
-            public static object SpawnItem(PickupObject p, Vector2 pos, Vector2 dir, float speed, params bool[] flags)
+            public static DebrisObject SpawnItem(PickupObject p, Vector2 pos, Vector2 dir, float speed,
+                bool invalidUntilGrounded = false, bool doDefaultItemPoof = true, bool disableHeightBoost = false)
             {
-                if (current.nativeFails.Contains(p.id)) return null;
+                current.spawnCalls++;
+                if (current.pickupsLocalState.spawn.active)
+                {
+                    if (p.id == current.throws) throw new InvalidOperationException("simulated shared failure");
+                    if (current.sharedFails.Contains(p.id)) return null;
+                }
+                else if (current.nativeFails.Contains(p.id)) return null;
                 current.RecordDrop(p.id, pos);
-                return p;
+                return new DebrisObject { pickup = new PickupObject { id = p.id, position = pos } };
             }
         }
         void RecordDrop(int id, Vector2 pos)
@@ -273,25 +302,22 @@ namespace EtgMultiplayer
         }
         static PickupState CapturePickupState(PickupObject p)
         {
-            return current.captureFails == p.id ? null : new PickupState { pickupId = p.id };
+            if (current.captureFails == p.id) return null;
+            var state = new PickupState { pickupId = p.id, ammo = p.ammo, kind = 1 };
+            state.extra.Add(p.ammo);
+            return state;
         }
-        NetPickup CreateOwnedSharedPickup(int n, PickupState state, Vector2 pos, Guid owner)
+        void PublishPickupDefinition(NetPickup p)
         {
-            int id = state.pickupId;
-            if (id == throws) throw new InvalidOperationException("simulated shared failure");
-            if (sharedFails.Contains(id)) return null;
-            RecordDrop(id, pos);
-            NetPickup entry = new NetPickup { state = state, owner = owner, pickup = new PickupObject { id = id, position = pos } };
-            netPickupsById.Add(n, entry);
-            return entry;
+            published.Add(p.state.pickupId);
+            if (failPublication) throw new InvalidOperationException("publishing replacement");
         }
-        void PublishPickupDefinition(NetPickup p) { published.Add(p.state.pickupId); }
         static int NetworkRoomKey(IntVector2 pos) { return pos.key; }
-        void CommitHostPickup(NetPickup p, int slot) { p.claimed = true; }
         int sweepReports;
         string sweepLog;
         void LogBoth(string message)
         {
+            if (message.StartsWith("RAT-COLLAPSE-REDROP ", StringComparison.Ordinal)) collapseLog = message;
             if (message.StartsWith("FLOOR-PIT-SWEEP ", StringComparison.Ordinal))
             {
                 sweepReports++;
@@ -328,13 +354,14 @@ namespace EtgMultiplayer
             F1RatPitSweep f = new F1RatPitSweep();
             DeferredRewardEntry e = f.Add(keys, items, mask);
             f.Collapse();
-            Check(f.attempts.SequenceEqual(expected) && f.drops.SequenceEqual(expected)
+            int attemptsBeforeReplay = f.attempts.Count;
+            Check(f.drops.SequenceEqual(expected)
                 && f.published.SequenceEqual(expected) && f.offTarget == 0, label + ": destination IDs");
             Check(e.deliveredMask == expectedMask && e.state == DeferredRewardDeliveryState.Spawned
                 && f.parallelPunchoutRewardLedger.PendingCount == 0, label + ": completed slots");
             f.Collapse();
             f.FloorSweep(7);
-            Check(f.attempts.SequenceEqual(expected) && f.drops.SequenceEqual(expected) && f.acquired.Count == 0
+            Check(f.attempts.Count == attemptsBeforeReplay && f.drops.SequenceEqual(expected) && f.acquired.Count == 0
                 && f.pitSweepTransaction.pitSweepCarryoverLedger.PendingCount == 0 && floorSweepSilentDepth == 0, label + ": replay");
         }
         void Retry()
@@ -347,8 +374,9 @@ namespace EtgMultiplayer
             Check(drops.SequenceEqual(new int[] {21,25}) && published.SequenceEqual(new int[] {21}),
                 "native success and failed fallback");
             Check(e.deliveredMask == 0x441 && e.state == DeferredRewardDeliveryState.Pending, "failed slots not committed");
+            int attemptsBeforeReplay = attempts.Count;
             Collapse();
-            Check(attempts.Count == 6, "same-room guard even when pending");
+            Check(attempts.Count == attemptsBeforeReplay, "same-room guard even when pending");
             parallelPunchoutRewardLedger.Tick(7, 1f, DeliverParallelPunchoutEntry, null);
             Check(e.deliveredMask == 0x441 && e.attempts == 1 && drops.Count == 2, "failed retry still pending");
             throws = missing = -1;
@@ -537,10 +565,12 @@ namespace EtgMultiplayer
             new F1RatPitSweep().RejectedCarryover();
             new F1RatPitSweep().Guards();
             new F1RatPitSweep().FloorCoins();
-            return "PASS #2359 F1: 16 Rat Punchout pit-sweep scenarios + 1 projected coin sweep (C# 5)";
+            CollapseGroundCases();
+            return "PASS pit sweep: Rat collapse ground pickup handoff, Punchout and coin projections (C# 5)";
         }
     }
 }
+$(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'RatCollapseGroundTests.cs') -Raw -Encoding UTF8)
 "@
 
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5'

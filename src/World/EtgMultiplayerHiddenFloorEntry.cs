@@ -155,6 +155,7 @@ namespace EtgMultiplayer
             internal System.Guid EntryOwner(object e) { return ((NetPickup)e).owner; }
             internal bool EntryClaimed(object e) { return ((NetPickup)e).claimed; }
             internal int EntryNetId(object e) { return ((NetPickup)e).netId; }
+            internal bool IsPickupTracked(int netId) { return owner.netPickupsById.ContainsKey(netId); }
             internal object CopyState(object s) { return ((PickupState)s).CopyForAcquisition(); }
             internal int StatePickupId(object s) { return ((PickupState)s).pickupId; }
             internal int StateKind(object s) { return ((PickupState)s).kind; }
@@ -194,7 +195,10 @@ namespace EtgMultiplayer
             internal void NotifyHostPickupClaimedForRatTheft(object e, byte slot) { owner.NotifyHostPickupClaimedForRatTheft((NetPickup)e, slot); }
             internal void CommitHostPickup(object e, byte slot) { owner.CommitHostPickup((NetPickup)e, slot); }
             internal bool HasHostPickupCapacity(int count) { return owner.HasHostPickupCapacity(count); }
-            internal object CreateOwnedSharedPickup(int id, object s, UnityEngine.Vector2 p, System.Guid g) { return owner.CreateOwnedSharedPickup(id, (PickupState)s, p, g); }
+            internal object CreateOwnedSharedPickup(int id, object state, UnityEngine.Vector2 position, System.Guid recipient, object replacing = null)
+            {
+                return owner.CreateOwnedSharedPickup(id, (PickupState)state, position, recipient, (NetPickup)replacing);
+            }
             internal void PublishPickupDefinition(object e) { owner.PublishPickupDefinition((NetPickup)e); }
             internal bool CommitDirectHostPickup(PickupObject p, byte slot, UnityEngine.Vector2 pos) { return owner.CommitDirectHostPickup(p, slot, pos); }
             internal bool IsHostOrClientLoading() { return owner.IsHostOrClientLoading(); }
