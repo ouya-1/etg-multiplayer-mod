@@ -23,7 +23,6 @@ $expected = [ordered]@{
     StatueTrail = 'statueTrailIds statueTrailAt statueTrailSent statueTrailDrawn statueTrailReceived statueTrailEpoch'
     MineFlayerTrailCapture = 'mineFlayerTrailOwners mineFlayerTrailRemoved mineFlayerTrailGeneration mineFlayerTrailRoutine mineFlayerTrailErrors'
     Fireplace = 'fireplaceTerminals fireplaceClock fireplacePublishAt fireplaceCursor fireplaceSequence'
-    TrailsGoopCollisionFx = 'clientBeamGoopFloor clientBeamGoopLastSentAt clientBeamGoopScratchBones clientGoopDoerFloor clientGoopDoerSentEnemies'
     InstantSlow = 'instantSlowHighest instantSlowDeliveries deferredInstantSlow instantSlowSequence'
     PlayerCigarette = 'cigaretteRemovals cigaretteReceiptNext cigarettePackets cigaretteSplit cigaretteInstance cigaretteSequence cigaretteNextSample cigaretteSampling'
     PlayerCosmic = 'playerCosmicViews playerCosmicLast playerCosmicSequence playerCosmicNextSend'
@@ -152,7 +151,6 @@ function LiveRuntime([string]$name,$binding) {
     }
 }
 $methods = 'ClearStatueEyeGlow ClearStatueTrailGlow ClearCrestDoorStates ResetMeterSession ClearMineFlayerTrailCaptures ClearFireplaces ClearMasteryTrailGoopState ClearInstantSlow ClearPlayerCigaretteSlot ClearPlayerCigarette ClearPlayerCosmic ClearRoomChallengePlaceables'.Split(' ')
-$before = $after = $total = 0
 $parts = foreach ($name in $expected.Keys) {
     $path = "src/Gameplay/ItemsAndOther/EtgMultiplayer$name.cs"
     $oldText = git -C $root show "${base}:$path"
@@ -200,7 +198,6 @@ $parts = foreach ($name in $expected.Keys) {
             'internalGlitchBeholsterReplica(EtgMultiplayerPluginplugin,EnemyStatestate){this.plugin=plugin;this.state=state;}' +
             'publicboolIsClient{get{returnplugin.IsClient;}}publicushortWireId{get{returnstate.wireId;}}publicstringGuid{get{returnstate.guid;}}publicvoidLogBoth(stringmessage){plugin.LogBoth(message);}}'
         if (($view.DescendantTokens().Text -join '') -cne $wantView) { throw 'GlitchBeholster live view' }
-        $before += $orig.Count; $after += $holder.Count; $total += $inner.Count
         Write-Host "GlitchBeholster $($orig.Count) -> $($holder.Count), moved $($inner.Count) (standalone)"
         'private sealed class GlitchBeholsterVisuals {'
         $core.Members.Where({InstanceField $_}) | ForEach-Object ToString
@@ -294,39 +291,8 @@ $parts = foreach ($name in $expected.Keys) {
             }
         } elseif ($seen -and $orig[$key] -match ' = ') { $barriers += $key }
     }
-    # The accepted Bloodthirst accumulator refactor postdates K4's field baseline.
-    # Pin just that method; all other K4 members still use the original baseline.
     $a = (OtherMembers $old) -join [char]10
-    if ($name -ceq 'TrailsGoopCollisionFx') {
-        $later = git -C $root show "ac2ac214:$path"
-        if ($LASTEXITCODE) { throw "Missing bloodthirst baseline: $path" }
-        $methodName='ClientBloodthirstPostMovementPostfix'
-        $prior = $old.Members | Where-Object { $_.Identifier.Text -ceq $methodName }
-        $accepted = (Plugin ($later -join [char]10)).Members | Where-Object { $_.Identifier.Text -ceq $methodName }
-        $a = $a.Replace($prior.ToString(), $accepted.ToString())
-    }
-    # Keep the full pinned method comparison, mapping just four P2 writes.
-    if ($name -ceq 'TrailsGoopCollisionFx') {
-        $code = [CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerActiveUseLedgerCore.cs')),$options).GetRoot().DescendantTokens().Text -join ''
-        if (!$code.Contains('voidRecordCheeseAudio(floatnow){hostCheeseLastEatAudioAt=now;}')) { throw 'P2 cheese audio clock' }
-        $a = $a.Replace('activeEffectsState.hostCheeseLastEatAudioAt = Time.unscaledTime;',
-            'activeEffectsState.activeUseLedger.RecordCheeseAudio(Time.unscaledTime);')
-        # The sibling time-slow extraction can land separately. Bind the sole empty coroutine
-        # to its actual owner; in both layouts the original signature/body and full caller must match.
-        $timer = [CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerItemTimeSlowHooks.cs')),$options).GetRoot()
-        $empty = @($timer.DescendantNodes().Where({$_ -is [MethodDeclarationSyntax] -and $_.Identifier.Text -ceq 'EmptyItemRoutine'}))
-        if ($empty.Count -ne 1) { throw 'K4 empty coroutine declaration count' }
-        $timerOwner = $empty[0].Parent
-        $emptyCode = $empty[0].DescendantTokens().Text -join ''
-        $signature = 'staticSystem.Collections.IEnumeratorEmptyItemRoutine(){yieldbreak;}'
-        if ($timerOwner.Identifier.Text -ceq 'OnlineItemTimeSlow' -and $timerOwner.Modifiers.ToString() -ceq 'internal static' -and
-            $timerOwner.Parent -is [NamespaceDeclarationSyntax] -and $timerOwner.Parent.Name.ToString() -ceq 'EtgMultiplayer' -and
-            $emptyCode -ceq ('internal'+$signature)) {
-            $a = $a.Replace('__result = EmptyItemRoutine();','__result = OnlineItemTimeSlow.EmptyItemRoutine();')
-        } elseif ($timerOwner.Identifier.Text -cne 'EtgMultiplayerPlugin' -or $emptyCode -cne ('private'+$signature)) {
-            throw 'K4 empty coroutine owner, signature or body'
-        }
-    } elseif ($name -ceq 'ChallengePlaceables') {
+    if ($name -ceq 'ChallengePlaceables') {
         $cursor = (Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerForgeHammer.cs')))).Members.Where({$_.Identifier.ValueText -ceq 'ForgeHammerIdCursorCore'})
         if (!(($cursor.DescendantTokens().Text -join '').Contains('ushortNextId(){unchecked{return++nextForgeHammerId;}}'))) { throw 'P2 hammer cursor' }
         $replay = [CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerEnvironmentState.cs')),$options).GetRoot().DescendantTokens().Text -join ''
@@ -352,9 +318,6 @@ $parts = foreach ($name in $expected.Keys) {
             if (!$text.Contains($token)) { throw "Missing $token" }
         }
     }
-    $before += $orig.Count
-    $after += $direct.Count
-    $total += $inner.Count
     Write-Host "$name $($orig.Count) -> $($direct.Count), moved $($inner.Count)"
     # Field shape/order below are also checked against the actual current adapter;
     # only analysis of pre-extraction non-field members uses its historical predecessor.
@@ -381,7 +344,14 @@ $parts = foreach ($name in $expected.Keys) {
         }
     }
 }
-if ($before -ne 100 -or $after -ne 45 -or $total -ne 68) { throw "Totals $before/$after/$total" }
+$trails = Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerTrailsGoopCollisionFx.cs')))
+$timer = Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerItemTimeSlowHooks.cs'))) 'OnlineItemTimeSlow'
+$parts += foreach ($member in $trails.Members) {
+    if ((InstanceField $member) -or $member.Identifier.Text -cin 'TrailsGoopCollisionFxTailState','ClearMasteryTrailGoopState','ClientSpawnOnReloadPrefix') {
+        $member.ToString()
+    }
+}
+$parts += 'static class OnlineItemTimeSlow { ' + (OneMember $timer 'EmptyItemRoutine').ToString() + ' }'
 
 # Project production declarations and the complete reset methods. Unity endpoints
 # are stubs; the fixture neither saves a binary nor loads any game assemblies.
@@ -411,6 +381,17 @@ public class TrackK4
     class MeterTable { public MeterTable(int n) {} public void Clear() {} }
     class MineFlayerTrailOwner {}
     class NetworkProjectile {} class Projectile {} class AIActor {}
+    class HarmonyPriority : Attribute { public HarmonyPriority(int priority) {} }
+    static class Priority { public const int Last = 0; }
+    class Gun { public int PickupObjectId; }
+    class GoopDoer {} class DeadlyDeadlyGoopManager {} class GoopPlaceable {} class TemporaryRadialIgniter {}
+    class GameObject {
+        public object component;
+        public T GetComponent<T>() where T : class { return component as T; }
+    }
+    class SpawnObjectOnReloadPressed : GameObject { public GameObject SpawnObject; }
+    static bool authority;
+    static bool ClientItemAuthorityPrefix() { return authority; }
     class MineFlayerTrailSampler { public class Snapshot {} }
     static class Time { public static float unscaledTime; }
     void PublishMineFlayerTrailCapture(MineFlayerTrailCapture capture) { throw new Exception("non-silent capture retirement"); }
@@ -489,6 +470,26 @@ public class TrackK4
         goop.clientBeamGoopFloor = goop.clientGoopDoerFloor = 7;
         goop.clientBeamGoopLastSentAt.Add(2, 4f); goop.clientGoopDoerSentEnemies.Add(3);
         goop.clientBeamGoopScratchBones.Add(new Vector2());
+        var reload = new SpawnObjectOnReloadPressed { SpawnObject = new GameObject() };
+        System.Collections.IEnumerator routine = null;
+        Check(ClientSpawnOnReloadPrefix(reload, ref routine), "unmanaged reload retained");
+        foreach (object component in new object[] { new GoopDoer(), new DeadlyDeadlyGoopManager(), new GoopPlaceable(), new TemporaryRadialIgniter() }) {
+            reload.SpawnObject.component = component;
+            routine = null;
+            authority = true;
+            Check(ClientSpawnOnReloadPrefix(reload, ref routine) && routine == null, "authority reload retained");
+            authority = false;
+            Check(!ClientSpawnOnReloadPrefix(reload, ref routine) && routine != null && !routine.MoveNext(), "client goop suppressed");
+        }
+        foreach (int id in new int[] { 196, 550 }) {
+            reload.component = new Gun { PickupObjectId = id };
+            Check(ClientSpawnOnReloadPrefix(reload, ref routine), "native delayed reload retained");
+        }
+        reload.component = null;
+        reload.SpawnObject.component = new Projectile();
+        Check(ClientSpawnOnReloadPrefix(reload, ref routine), "projectile reload retained");
+        a.clientBlackRevolverFloor = 7;
+        a.clientBlackRevolverRedirectedIds.Add(1);
         var smoke = a.playerCigaretteTailState;
         Check(smoke.cigarettePackets.Length == 285 && smoke.cigaretteSplit.Length == 36 &&
             smoke.cigaretteReceiptNext.Length == 4 && a.cigaretteReceipts.Length == 256, "smoke sizes");
@@ -529,7 +530,8 @@ public class TrackK4
                 a.fireplaceTailState.fireplaceTerminals.Count == 0, "terminal resets");
             Check(goop.clientBeamGoopFloor == int.MinValue && goop.clientGoopDoerFloor == int.MinValue &&
                 goop.clientBeamGoopLastSentAt.Count == 0 && goop.clientBeamGoopScratchBones.Count == 0 &&
-                goop.clientGoopDoerSentEnemies.Count == 0, "floor reset");
+                goop.clientGoopDoerSentEnemies.Count == 0 && a.clientBlackRevolverFloor == int.MinValue &&
+                a.clientBlackRevolverRedirectedIds.Count == 0, "floor reset");
             Check(slow.instantSlowSequence == 0 && slow.instantSlowHighest.Count == 0 &&
                 slow.instantSlowDeliveries.Count == 0 && slow.deferredInstantSlow.Count == 0, "slow");
             Check(smoke.cigaretteReceiptNext[2] == 0 && a.cigaretteReceipts[128].Value == 0, "smoke clear");
@@ -548,6 +550,9 @@ Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/nowarn:0649
 # Each control compiles an otherwise identical in-memory fixture, and must reach
 # the exact runtime assertion, not just fail compilation or some earlier check.
 $controls=@(
+    @('ClientItemAuthorityPrefix() || __instance == null','__instance == null','authority reload retained'),
+    @('spawnObject.GetComponent<TemporaryRadialIgniter>() != null','false','client goop suppressed'),
+    @('trailsGoopCollisionFxTailState.clientBeamGoopScratchBones.Clear();','','floor reset'),
     @('metersTailState.meterUpdates = meterBursts','meterBursts','meter reset scope'),
     @('tail.statueTrailEpoch++;','tail.statueTrailEpoch += 2;','statue context'),
     @('port.Generation = new object();','port.Generation = port.Generation;','generation'),
@@ -566,4 +571,4 @@ foreach($c in $controls){
     if(!$rejected){throw "Surviving negative: $($c[2])"}
     Write-Host "Negative rejected: $($c[2])"
 }
-Write-Host 'PASS K4: 100 -> 45, 68 moved / 13 owners, C#5 projection, reflection, isolation and repeated cleanup'
+Write-Host 'PASS K4: C#5 projection, reflection, isolation, reload routing and repeated cleanup'

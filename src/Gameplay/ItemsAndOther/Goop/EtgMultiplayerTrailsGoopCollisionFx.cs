@@ -1019,7 +1019,7 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private void TryExecuteHostCheeseEat(int id, int slot, uint txn, PeerHandle source, bool allowPendingGrace)
+        private byte TryExecuteHostCheeseEat(int id, int slot, bool allowPendingGrace)
         {
             Peer remote;
             EnemyState state;
@@ -1028,28 +1028,11 @@ namespace EtgMultiplayer
                 || !enemyStates.TryGetValue(id, out state) || state == null
                 || state.floor != hostFloorCounter || state.actor == null
                 || activeEffectsState.cheeseConsumedEnemies.Contains(id)
-                || ((Vector2)remote.netPos - (Vector2)state.actor.CenterPosition).sqrMagnitude > 4096f)
-            {
-                SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
-                if (!allowPendingGrace) UpdateHostEnvironmentLedger(slot, txn, EnvironmentAckUnknown);
-                return;
-            }
-            if (!IsActorEligibleForCheeseEat(state.actor, false))
-            {
-                SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
-                if (!allowPendingGrace) UpdateHostEnvironmentLedger(slot, txn, EnvironmentAckUnknown);
-                return;
-            }
+                || ((Vector2)remote.netPos - (Vector2)state.actor.CenterPosition).sqrMagnitude > 4096f
+                || !IsActorEligibleForCheeseEat(state.actor, false))
+                return EnvironmentAckUnknown;
             if (!HasActiveHostCheeseLease(slot))
-            {
-                if (allowPendingGrace && TryEnqueuePendingCheeseEat(slot, id, txn, source))
-                {
-                    return;
-                }
-                SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
-                if (!allowPendingGrace) UpdateHostEnvironmentLedger(slot, txn, EnvironmentAckUnknown);
-                return;
-            }
+                return allowPendingGrace ? EnvironmentAckBusy : EnvironmentAckUnknown;
             activeEffectsState.cheeseConsumedEnemies.Add(id);
             int prevSlot = BeginEffectAttributionScope(slot);
             try
@@ -1064,8 +1047,7 @@ namespace EtgMultiplayer
             {
                 EndEffectAttributionScope(prevSlot);
             }
-            SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
-            if (!allowPendingGrace) UpdateHostEnvironmentLedger(slot, txn, EnvironmentAckApplied);
+            return EnvironmentAckApplied;
         }
 
         private static bool ApplyCheeseWheelEatEnemyTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
@@ -1077,7 +1059,13 @@ namespace EtgMultiplayer
             {
                 return true;
             }
-            __instance.TryExecuteHostCheeseEat(id, slot, txn, source, true);
+            byte status = __instance.TryExecuteHostCheeseEat(id, slot, true);
+            if (status == EnvironmentAckBusy)
+            {
+                if (__instance.TryEnqueuePendingCheeseEat(slot, id, txn, source)) return false;
+                status = EnvironmentAckUnknown;
+            }
+            __instance.SendEnvironmentAck(source, status, txn, id, 0f);
             return false;
         }
 

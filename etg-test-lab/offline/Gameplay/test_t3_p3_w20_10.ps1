@@ -64,15 +64,23 @@ $lifted = (Source $proto) -match 'class ActiveItemProtocolFlow\b'
 $protocolHost = if ($lifted) { $feedback } else { $proto }
 $tele = $T+'EtgMultiplayerTeleporterPrototype.cs'
 $env = $W+'EtgMultiplayerEnvironment.cs'
+$requests = $W+'EtgMultiplayerEnvironmentRequests.cs'
+$envState = $W+'EtgMultiplayerEnvironmentState.cs'
+$trail = 'src/Gameplay/ItemsAndOther/Goop/EtgMultiplayerTrailsGoopCollisionFx.cs'
+$mechanisms = 'src/Gameplay/ItemsAndOther/Environment/'
 $corpse = 'src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerCorpses.cs'
 $corpseHost = 'src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerNativeCorpseCapture.cs'
 $combat = $C+'EtgMultiplayerCombat.cs'
 $proj = $C+'EtgMultiplayerProjectiles.cs'
+$floorCleanup = (Node ($C+'EtgMultiplayerModEnemyLifecycle.cs') EtgMultiplayerPlugin ClearEnemies).Body.Statements |
+    Where-Object { $_.Expression.Expression.Identifier.ValueText -in 'ClearActiveItemState','ClearCheeseWheelLeaseState' }
+$connectionCleanup = (Node ($S+'EtgMultiplayerSession.cs') EtgMultiplayerPlugin DiscardConnectionWork).Body.Statements |
+    ForEach-Object { $_.Block.Statements } | Where-Object { [string]$_.Expression -in 'DiscardHostEnvironmentQueue(connection)','connection.environmentLedger.Clear()','connection.environmentInFlight = 0' }
 $actual = @(
     Pick $session 'sessionAuthority sessionStarted hosting hostFloorCounter mySlot sessionEpoch'
-    Pick $peers 'IsClient'
+    Pick $peers 'IsClient connectionGenerationCounter'
     Pick ($S+'EtgMultiplayerSession.cs') 'remotePlayers'
-    Pick $items 'ActiveItemAnswer AuthorityValues AuthorityPeerView AuthorityPeers AuthorityState AuthorityIsClient AuthorityHosting AuthoritySessionStarted AuthoritySessionEpoch AuthorityPendingTeleporterResult AuthorityLogBoth AuthorityBuildActiveItemUsedPacket AuthorityIsFinite AuthorityReadActiveItem AuthorityTryCoopPosition'
+    Pick $items 'ActiveItemAnswer AuthorityValues AuthorityPeerView AuthorityPeers AuthorityState AuthorityIsClient AuthorityHosting AuthoritySessionStarted AuthoritySessionEpoch AuthorityPendingTeleporterResult AuthorityLogBoth AuthorityBuildActiveItemUsedPacket AuthorityIsFinite AuthorityReadActiveItem AuthorityTryCoopPosition AuthorityRetireCheeseWheelSlot AuthorityClearFlash RetireActiveItemAnswersForRebind'
     Pick $protocolHost 'PendingActiveItemRequest PendingActiveUseBatch BuildActiveItemUsedPacket'
     if ($lifted) { Pick $feedback 'PutActiveItemFields ActiveItemProtocolLimits' }
     Pick $tele 'TeleporterSynergy TeleporterRoom TeleporterNone TeleporterEye TeleporterNextFloor TeleporterSewer TeleporterCathedral TeleporterFlash TeleporterDestinationMask TeleporterHalfCooldown TeleporterPrototypeResultLatchCore teleporterResultLatch pendingTeleporterResult teleporterFlashApplied TeleporterUse teleporterUses teleporterApplyingUse'
@@ -80,7 +88,17 @@ $actual = @(
     Pick ($I+'EtgMultiplayerActiveEffectFeedback.cs') 'DamageCreditDiagnostic DeliverOrbHit'
     Pick 'src/Gameplay/ItemsAndOther/Coop/EtgMultiplayerFriendshipCookie.cs' 'ActiveProfileRevive'
     Pick $corpseHost 'CorpsePositionScale QuantiseCorpsePosition QuantiseCorpseDirection'
-    Pick $env 'EnvironmentTableSpawn EnvironmentAckUnknown environmentState'
+    Pick $env 'EnvironmentTableSpawn EnvironmentAckUnknown environmentState EnvironmentPacketSize EnvironmentTrapRequest EnvironmentTrap EnvironmentFlipDirectionOffset EnvironmentRequestTotalTimeout EnvironmentAckApplied EnvironmentAckBusy MsgEnvironmentAck MsgEnvironmentState EnvironmentLedgerRetryable EnvironmentAppliedReceipt EnvironmentMinor EnvironmentChest EnvironmentDamaged EnvironmentFlipRequest EnvironmentMajor PendingEnvironmentRequest HostEnvironmentQueue PendingHostRequestCapacity PendingHostRequestPerConnection HostEnvironmentRequestsPerFrame TrapIndexRefreshSeconds trapIndexRefreshAt EnvironmentReplaysPerFrame'
+    Pick $requests 'BuildEnvironmentTrapRequestPacket HandleEnvironmentRequest TickHostEnvironmentRequests HostEnvironmentQueueFor DiscardHostEnvironmentQueue TryApplyQueuedEnvironmentTrapRequest SendEnvironmentAck EnvironmentReplayEpisodeExhausted'
+    Pick $env 'EnvironmentReplayMaxAttempts EnvironmentReplayAttemptWindowSeconds EnvironmentReplayDrainPerFrame'
+    Pick $trail 'CheeseWheelEatEnemyTrapAction ApplyCheeseWheelEatEnemyTrapPrefix TryExecuteHostCheeseEat IsActorEligibleForCheeseEat'
+    Pick $combat 'effectAttributionState applyingEffectAttributionSlot BeginEffectAttributionScope EndEffectAttributionScope'
+    Pick ($C+'EtgMultiplayerModEnemyLifecycle.cs') enemyStates
+    Pick ($mechanisms+'EtgMultiplayerCursePots.cs') EnvironmentCursePot
+    Pick ($mechanisms+'EtgMultiplayerFireplace.cs') FireplacePositionWaitSeconds
+    Pick 'src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerTruthChest.cs' EnvironmentTruthChestUnsealed
+    Pick 'src/Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBigShotgun.cs' BigShotgunEnvironmentKind
+    Pick 'src/Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBlanks.cs' environmentAttribution
     Pick $combat 'StatsBytes combatHitScope IsFinite PendingEnemyHit HitTicket'
     Pick $proj 'projectilesState'
     Pick ($T+'EtgMultiplayerDrillParticipants.cs') 'drillRequest'
@@ -91,9 +109,9 @@ $actual = @(
     Double $protocolHost ActiveItemWireId 'return localId;'
     Double $protocolHost ReadActiveItem 'return dbItem;'
     Double ($W+'EtgMultiplayerWorld.cs') BroadcastWorldPacket 'broadcasts.Add(packet); return true;' -parameterTypes 'byte[]'
-    Double ($W+'EtgMultiplayerWorld.cs') SendWorldPacket 'answers.Add(packet);' -parameterTypes 'byte[],PeerHandle'
+    Double ($W+'EtgMultiplayerWorld.cs') SendWorldPacket 'answers.Add(packet); targets.Add(target);' -parameterTypes 'byte[],PeerHandle'
     Double 'src/Gameplay/ItemsAndOther/Coop/EtgMultiplayerFriendshipCookie.cs' ExecuteCookieRevival
-    Double ($T+'EtgMultiplayerDrillParticipants.cs') StartRequestedDrill
+    Double ($T+'EtgMultiplayerDrillParticipants.cs') StartRequestedDrill 'drillCalls++; drillTemplate=template; drillChest=chest; drillSlot=combatHitScope.CaptureEffect().Slot;'
     Double ($T+'EtgMultiplayerDrillRooms.cs') InstallDrillRoomHooks
     Double ($I+'EtgMultiplayerActiveShield.cs') ApplyActiveItemShieldWindow
     Double ($T+'EtgMultiplayerTeleporterEye.cs') CreateTeleporterEyeRoom
@@ -105,8 +123,17 @@ $actual = @(
     Double ($S+'EtgMultiplayerLifecycle.cs') TryCoopPosition 'position = seatPosition; return true;'
     Double $session RemoteIdentityAdmitted 'return admitted && player.originBinding == binding;'
     Double ($C+'EtgMultiplayerProjectileNativeCapture.cs') RetireHostProjectileAfterNativeDeath 'projectilesState.hostProjectiles.Remove(id);'
-    Double 'src/Gameplay/ItemsAndOther/Goop/EtgMultiplayerTrailsGoopCollisionFx.cs' TryExecuteHostCheeseEat 'eaten.Add(id);'
-    Double ($W+'EtgMultiplayerEnvironmentRequests.cs') SendEnvironmentAck 'acks.Add(txn);'
+    Double $requests ApplyEnvironmentTrapRequest 'if (ApplyCheeseWheelEatEnemyTrapPrefix(this,id,slot,txn,source,position,direction)) throw new NotSupportedException();'
+    foreach ($method in 'HandleTerminalReceipt','ReplyEnvironmentTerminalState','ApplyEnvironmentRequest','ApplyHangingInteractionRequest') { Double $requests $method }
+    Double ($W+'EtgMultiplayerKickable.cs') ApplyKickableRequest
+    Double ($W+'EtgMultiplayerNpcBlockner.cs') ApplyNpcBlocknerRequest
+    Double ($C+'EtgMultiplayerRatTrapdoor.cs') ApplyRatTrapdoorRequest
+    Double ($mechanisms+'EtgMultiplayerFireplace.cs') ApplyFireplaceRequest
+    Double ($mechanisms+'EtgMultiplayerTorch.cs') ApplyTorchRequest
+    Double ($mechanisms+'EtgMultiplayerDemonFaceWater.cs') ApplyDemonFaceWaterRequest
+    Double 'src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerTruthChest.cs' ApplyTruthChestRequest
+    Double 'src/Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBigShotgun.cs' ApplyBigShotgunRequest
+    Double 'src/Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBigShotgun.cs' CurrentBigShotgunOwner
     Double 'src/Gameplay/ItemsAndOther/Goop/EtgMultiplayerGoopFriendly.cs' RunWithFriendlyGoopAuthor 'action();'
     Double ($T+'EtgMultiplayerCrestConversation.cs') EscapeWorldReset 'room.resets++; if (room.afterReset != null) room.afterReset();' -parameterTypes 'Dungeonator.RoomHandler,PlayerController.EscapeSealedRoomStyle'
     Double ($T+'EtgMultiplayerCrestConversation.cs') EscapeWorldProjectiles 'room.sweeps++; return room.projectiles.AsReadOnly();' -parameterTypes 'Dungeonator.RoomHandler,PlayerController.EscapeSealedRoomStyle'
@@ -132,42 +159,51 @@ $authorityPeerAlias = @((Tree $authority).Usings | Where-Object { $_.Alias.Name.
 if ($authorityPeerAlias.Count -ne 1) { throw 'Missing or ambiguous production authority Peer alias' }
 $projection = @"
 using System; using System.Collections; using System.Collections.Generic; using System.Collections.ObjectModel;
-using System.Net; using Dungeonator; using HarmonyLib; using UnityEngine;
+using System.Net; using System.Runtime.InteropServices; using Dungeonator; using HarmonyLib; using UnityEngine;
 $($authorityPeerAlias[0].ToString())
 namespace EtgMultiplayer {
  public partial class EtgMultiplayerPlugin {
  $($actual -join [Environment]::NewLine)
+ private void ClearEnemies() { $($floorCleanup -join [Environment]::NewLine) }
+ private void DiscardConnectionWork(Peer connection) { $($connectionCleanup -join [Environment]::NewLine) }
  $protocolNames
  private bool HasManualPeer, clientRecoveryRequired, admitted = true;
  private readonly Dictionary<PeerHandle,Peer> peers = new Dictionary<PeerHandle,Peer>();
  private Vector2 seatPosition; private PlayerItem dbItem; private int sentRequests;
- private List<string> logs = new List<string>(); private List<int> eaten = new List<int>(); private List<uint> acks = new List<uint>();
+ private int drillCalls, drillSlot; private PaydayDrillItem drillTemplate; private Chest drillChest;
+ private List<string> logs = new List<string>(); private List<PeerHandle> targets = new List<PeerHandle>();
  private List<byte[]> broadcasts = new List<byte[]>(), answers = new List<byte[]>();
  public void StartCoroutine(IEnumerator routine) { routine.MoveNext(); }
  internal sealed class Peer {
- $(Pick $peers 'assignedSlot originBinding incarnationId environmentLedger' Peer)
+ $(Pick $peers 'assignedSlot originBinding incarnationId environmentLedger handle participantId connectionGeneration environmentInFlight hasPos netPos floor' Peer)
  }
- internal sealed class PendingEnvironmentRequest { $(Pick $env 'txn trapDeferredToExternalQueue' PendingEnvironmentRequest) }
+ private sealed class EnemyState { $(Pick ($C+'EtgMultiplayerModEnemyLifecycle.cs') 'actor floor' EnemyState) }
  internal sealed partial class NetworkProjectile { $(Pick $proj 'projectile' NetworkProjectile) }
  }
  internal sealed class CorpseReplication {
  $(Pick $corpse 'QuantiseCorpsePosition QuantiseCorpseDirection' CorpseReplication)
  }
  internal static class ActiveItemAuthorityFlow {
- $(Pick $authority 'TryPeerBySlot' ActiveItemAuthorityFlow)
+ $(Pick $authority 'TryPeerBySlot ClearActiveItemSlotReceipts ClearActiveItemNextAllowedForSlot RetireActiveItemAnswersForRebind' ActiveItemAuthorityFlow)
  }
+ internal static class ProjectileWire { $(Pick ($N+'EtgMultiplayerProjectileWire.cs') 'FloatBits WriteUInt32 WriteSingle' ProjectileWire) }
+ internal static class MasteryHiddenFloorRules { $(Pick ($T+'EtgMultiplayerMasteryHiddenFloorRules.cs') 'CanCheeseWheelEatEnemy IsCheeseWheelEatEnemyTrapRequest' MasteryHiddenFloorRules) }
+ internal static class HangingInteractionPolicy { $(Pick ($mechanisms+'EtgMultiplayerHangingInteraction.cs') RequestStatus HangingInteractionPolicy) }
  internal sealed class ParticipantIdentityFlow { $(Pick ($S+'EtgMultiplayerIdentity.cs') 'ProtocolRevision' ParticipantIdentityFlow) }
  public static class WireProtocol { $(Pick ($N+'EtgMultiplayerProtocol.cs') 'Revision Magic MaxPeers' WireProtocol) }
  public struct PeerHandle : IEquatable<PeerHandle> {
- public int id; public bool Equals(PeerHandle other) { return id == other.id; }
+ public int id; public bool IsValid { get { return id != 0; } } public bool Equals(PeerHandle other) { return id == other.id; }
  public override bool Equals(object o) { return o is PeerHandle && Equals((PeerHandle)o); }
  public override int GetHashCode() { return id; }
  }
  internal sealed class EtgMultiplayerProjectilesState {
  $(Pick ($C+'EtgMultiplayerProjectilesState.cs') 'hostProjectiles' EtgMultiplayerProjectilesState)
  }
+ $((Tree $envState).DescendantNodes().Where({ $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EnvironmentReplayQueueCore' })[0].ToString())
  internal sealed class EtgMultiplayerEnvironmentState {
- $(Pick ($W+'EtgMultiplayerEnvironmentState.cs') 'resolvingEnvironmentTrap' EtgMultiplayerEnvironmentState)
+ $(Pick $envState 'resolvingEnvironmentTrap replayQueue pendingHostEnvironmentRequests pendingHostEnvironmentCount pendingHostEnvironmentCursor environmentRequestsDeferred environmentRequestDuplicates environmentAcksSent environmentQueueRejects environmentTerminalAtAdmission environmentRequestsStale' EtgMultiplayerEnvironmentState)
+ $(Pick $envState 'pendingEnvironmentReplayAttempts pendingEnvironmentReplayFirstAt' EtgMultiplayerEnvironmentState)
+ internal void ForgetTerminalPeer(EtgMultiplayerPlugin.Peer peer) {}
  }
 }
 "@
@@ -255,7 +291,7 @@ public class PlayerController : Component {
 }
 public class PlayerStats {public enum StatType {Health} public void RecalculateStats(PlayerController p){}}
 public class StatModifier {public enum ModifyMethod {ADDITIVE} public float amount; public ModifyMethod modifyType; public PlayerStats.StatType statToBoost;}
-public class HealthHaver {public bool IsAlive=true,IsDead; public float healed; public void ApplyHealing(float amount){healed+=amount;}}
+public class HealthHaver {public bool IsAlive=true,IsDead,IsVulnerable=true,IsBoss,IsSubboss; public float healed; public void ApplyHealing(float amount){healed+=amount;}}
 public class PlayerItem : Component {public PlayerController LastOwner; public int PickupObjectId,numberOfUses,CurrentRoomCooldown; public float CurrentTimeCooldown,CurrentDamageCooldown; public bool consumable; public void DidDamage(PlayerController p,float f){}}
 public class EmptyBottleItem:PlayerItem {} public class WandOfWonderItem:PlayerItem {} public class PaydayDrillItem:PlayerItem {} public class TeleporterPrototypeItem:PlayerItem {} public class EscapeRopeItem:PlayerItem {}
 public class HealPlayerItem:PlayerItem {public float healingAmount; public bool HealsBothPlayers,HasHealingSynergy,DoesRevive,ProvidesTemporaryDamageBuff,IsOrange;}
@@ -266,7 +302,14 @@ public class ActiveShieldItem:PlayerItem {public float MaxShieldTime;} public cl
 public class SpawnObjectPlayerItem:PlayerItem {public bool IsCigarettes,IsKageBunshinItem,SpawnRadialCopies,HasOverrideSynergyItem,RequireEnemiesInRoom; public string enemyGuidToSpawn;public GameObject objectToSpawn;public float tossForce;}
 public class FoldingTableItem:PlayerItem {public GameObject TableToSpawn;} public class CorpseExplodeActiveItem:PlayerItem {public ExplosionData CorpseExplosionData; public GameObject ShieldForCrisisStoneSynergy;}
 public class ExplosionData {public GameObject effect;public float damage;}
-public class AIActor:Component {public string EnemyGuid;public Vector2 CenterPosition;}
+public class AIActor:Component {
+ public string EnemyGuid; public Vector2 CenterPosition; public HealthHaver healthHaver=new HealthHaver();
+ public bool IsNormalEnemy=true,IsGone,IsHarmlessEnemy,CanTargetPlayers=true;
+ public GungeonFlags FlagToSetOnDeath; public object CompanionOwner; public Action erase; public bool silent;
+ public void EraseFromExistenceWithRewards(bool muted){silent=muted;erase();}
+}
+public class CompanionController {}
+public class KeyBulletManController {public int rewards; public void ForceHandleRewards(){rewards++;}}
 public static class EnemyDatabase {public static AIActor GetOrLoadByGuid(string id){return null;}}
 public class tk2dBaseSprite:Component {public Vector2 WorldCenter;}
 public class Projectile:Component {public bool collidesWithPlayer,collidesWithEnemies; public int deaths; public SpeculativeRigidbody specRigidbody;
@@ -284,7 +327,7 @@ public class DeadlyDeadlyGoopManager {public static DeadlyDeadlyGoopManager GetG
  public void TimedAddGoopCircle(Vector2 p,float radius,float t){} public void TimedAddGoopLine(Vector2 a,Vector2 b,float radius,float t){}
 }
 public class PortableTurretController {public float maxDuration;} public class FlippableCover:Component {} public class BaseShopController:Component {}
-public enum GungeonFlags {ITEMSPECIFIC_YELLOW_CHAMBER} public class GameStatsManager {public static GameStatsManager Instance=new GameStatsManager(); public void SetFlag(GungeonFlags g,bool b){}}
+public enum GungeonFlags {ITEMSPECIFIC_YELLOW_CHAMBER,BOSSKILLED_DEMONWALL} public class GameStatsManager {public static GameStatsManager Instance=new GameStatsManager(); public void SetFlag(GungeonFlags g,bool b){}}
 public static class AkSoundEngine {public static void PostEvent(string s,GameObject go){}}
 public class RadialSlowInterface {} public class InstantlyDamageAllProjectile {} public class LifeOrbGunModifier {} public class Chest {}
 '@
@@ -360,24 +403,20 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
   Check(!a.HostRopeWorldHalf(from,to,1,15).MoveNext() && from.resets==1 && from.sweeps==0 && bullet.deaths==0,"owner changed inside reset callback");
   from.afterReset=null;a.remotePlayers[1].originBinding=11;
   Check(!a.HostRopeWorldHalf(from,to,1,16).MoveNext() && from.resets==2 && from.sweeps==1 && bullet.deaths==1 && a.activeEffectsState.activeItemRopeWorldHalves==1,"current arrival clears once");
-  // The same txn or enemy is a single deferred eat, not a second callback.
   PeerHandle source=new PeerHandle{id=1}; CheeseWheelItem cheese=new CheeseWheelItem{PickupObjectId=51,duration=2};
-  Time.unscaledTime=20; a.environmentState.resolvingEnvironmentTrap=new PendingEnvironmentRequest{txn=101};
-  Check(a.TryEnqueuePendingCheeseEat(1,20,101,source) && a.environmentState.resolvingEnvironmentTrap.trapDeferredToExternalQueue,"defer new txn");
-  a.environmentState.resolvingEnvironmentTrap.trapDeferredToExternalQueue=false;
-  Check(a.TryEnqueuePendingCheeseEat(1,88,101,source) && a.environmentState.resolvingEnvironmentTrap.trapDeferredToExternalQueue,"duplicate txn");
-  Check(a.TryEnqueuePendingCheeseEat(1,20,102,source) && a.activeEffectsState.pendingCheeseEatsBySlot[1].Count==1,"duplicate enemy");
-  Check(other.TryEnqueuePendingCheeseEat(1,20,101,source),"independent queue same key");
-  Check(a.Execute(cheese,ActiveProfileCheeseWheel,29,origin) && a.eaten.Count==1 && a.eaten[0]==20,"start flushes exactly once");
-  a.TickPendingCheeseEats();Check(a.eaten.Count==1 && a.activeEffectsState.pendingCheeseEatsBySlot.Count==0 && other.activeEffectsState.pendingCheeseEatsBySlot.Count==1,"no replay or shared queue");
+  CheckCheeseTransactions(cheese);
+  CheckEnvironmentScheduling();
+  var drill = new PaydayDrillItem(); var chest = new Chest();
+  a.drillRequest.SelectChest(chest);
+  other.drillRequest.SelectChest(new Chest());
+  Check(a.Execute(drill,ActiveProfileDrill,28,origin) && a.drillCalls==1 && a.drillSlot==1 && a.drillTemplate==drill
+      && a.drillChest==chest && a.combatHitScope.CaptureEffect().Slot==-1 && other.drillCalls==0,"drill uses selected chest in owner scope");
+  Time.unscaledTime=20;
+  Check(a.Execute(cheese,ActiveProfileCheeseWheel,29,origin),"cheese start");
   Check(a.HasActiveHostCheeseLease(1) && !other.HasActiveHostCheeseLease(1),"lease isolation");
   float expires=a.activeEffectsState.cheeseWheelLeases[1].expiresAt; Time.unscaledTime=expires;
   Check(a.HasActiveHostCheeseLease(1),"lease inclusive boundary");Time.unscaledTime=expires+.001f;Check(!a.HasActiveHostCheeseLease(1),"lease expiry");
-  Peer otherOwner=other.Seat(id,33);otherOwner.environmentLedger.Admit(101,1);other.TickPendingCheeseEats();
-  Check(other.eaten.Count==0 && other.acks.Count==1 && other.acks[0]==101 && otherOwner.environmentLedger.StatusOf(101)==EnvironmentAckUnknown && other.activeEffectsState.pendingCheeseEatsBySlot.Count==0,"expired eat returns unknown once");
-  Time.unscaledTime=30; Check(a.TryEnqueuePendingCheeseEat(1,40,202,source),"old epoch queue");
-  a.sessionAuthority.InstallEpoch(6);a.Execute(cheese,ActiveProfileCheeseWheel,30,origin);
-  Check(a.eaten.Count==1 && a.acks.Count==1 && a.acks[0]==202 && a.HasActiveHostCheeseLease(1),"old queued item cannot cross epoch");
+  Time.unscaledTime=30;
   Check(a.HandleActiveItemCheeseEndRequest(1,source,cheese,33,ActiveProfileCheeseWheel,ActiveItemRequestFlagsCheeseEnded,origin),"cheese end handled");
   byte[] end=a.answers[a.answers.Count-1];
   Check(end.Length==28 && end[4]==0x5E && end[5]==1 && end[25]==1 && end[26]==0x40 && BitConverter.ToUInt32(end,12)==33u,"real end reply layout");
@@ -389,9 +428,6 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
   Check(other.Execute(cheese,ActiveProfileCheeseWheel,8,origin),"second host lease"); a.ClearCheeseWheelLeaseState();
   Check(!a.HasActiveHostCheeseLease(1) && other.HasActiveHostCheeseLease(1),"reset affects one host"); other.RetireCheeseWheelSlot(1);
   Check(!other.HasActiveHostCheeseLease(1),"seat retired");
-  for(int i=0;i<PendingCheeseEatSlotCapacity;i++) Check(a.TryEnqueuePendingCheeseEat(1,90+i,(uint)(400+i),source),"fits queue capacity");
-  Check(!a.TryEnqueuePendingCheeseEat(1,200,550,source) && a.activeEffectsState.pendingCheeseEatsBySlot[1].Count==8,"ninth refused");
-  a.ClearCheeseWheelLeaseState();
   SpawnObjectPlayerItem spawn=new SpawnObjectPlayerItem{PickupObjectId=200};
   Check(!a.Execute(spawn,ActiveProfileSummon,40,origin),"summon without room or prefab refused");
   GameObject prefab=new GameObject{name="turret"};prefab.parts[typeof(AIActor)]=new AIActor{EnemyGuid="native"};
@@ -426,6 +462,12 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
 '@
 $trees=[Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 foreach ($rel in @($entry,$hostFile,($N+'ActiveItemWire.cs'),($I+'EtgMultiplayerActiveEffectsState.cs'),($I+'EtgMultiplayerActiveEffectRetirementRules.cs'),($I+'EtgMultiplayerActiveUseLedgerCore.cs'),($I+'EtgMultiplayerActiveItemResendTraceCore.cs'),($C+'EtgMultiplayerCombatHitScopeCore.cs'),($S+'EtgMultiplayerSessionAuthorityCore.cs'),(($T+'EtgMultiplayerDrillRequestCore.cs')),'src/Gameplay/ItemsAndOther/Economy/EtgMultiplayerTransactionLedger.cs')) {
+    $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source $rel),$options,$rel))
+}
+$wireUnits = foreach ($unit in 'PacketSlice','CrestWire','CrestOfferingWire','FireplaceWire','KickableWire','NpcBlocknerWire','RatMazeWire','RatTrapdoorWire','TorchWire','DemonFaceWaterWire') {
+    $N+'EtgMultiplayer'+$unit+'.cs'
+}
+foreach ($rel in $wireUnits + @(($C+'EtgMultiplayerEffectAttributionState.cs'),($mechanisms+'EtgMultiplayerEnvironmentAttributionCore.cs'),'etg-test-lab/offline/Gameplay/CheeseEatTransactionTests.cs')) {
     $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source $rel),$options,$rel))
 }
 foreach ($s in @($projection,$game,$checks,$protocolPiece)) { $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s,$options)) }

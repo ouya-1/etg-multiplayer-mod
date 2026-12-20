@@ -138,6 +138,8 @@ $members=@(
     Member $orbit ApplySackKnightPoisonTrapPrefix
     Member $trail IsActorEligibleForCheeseEat
     Member $trail TryExecuteHostCheeseEat
+    Member $trail ApplyCheeseWheelEatEnemyTrapPrefix
+    One $trail '(?m)^        private const byte CheeseWheelEatEnemyTrapAction = [^;]+;'
     Member $trail ClientBlackRevolverRedirectPrefix
     Member $status ClientBeamTransmogScopeFinalizer
     foreach($n in 'ClientBulletClearScopeFinalizer','ClientBlinkBulletClearPostfix','ClientProjectileTargetsScopeFinalizer','ClientSharkExplosiveCaptureFinalizer','ClientTigerMaybeEatPrefix'){Member $bullet $n}
@@ -146,7 +148,7 @@ $members=@(
     Member $main TickMasteryAndHiddenFloor
 ) -join [Environment]::NewLine
 $gates=@(
-    foreach($n in 'ShouldFlushAuraAccumulatedDamage','IsSackKnightPoisonTrapRequest','CanCheeseWheelEatEnemy','ShouldSendClientBlackRevolverRedirectRequest'){Member $rules $n}
+    foreach($n in 'ShouldFlushAuraAccumulatedDamage','IsSackKnightPoisonTrapRequest','CanCheeseWheelEatEnemy','IsCheeseWheelEatEnemyTrapRequest','ShouldSendClientBlackRevolverRedirectRequest'){Member $rules $n}
 ) -join [Environment]::NewLine
 $cheese = New-TestProjection -Index $index -MemberIds @(
     'F:EtgMultiplayer.ActiveUseLedgerCore.hostCheeseLastEatAudioAt','P:EtgMultiplayer.ActiveUseLedgerCore.HostCheeseLastEatAudioAt',
@@ -229,7 +231,7 @@ $gates
  static GameActorHealthEffect ResolveSackKnightPoisonEffect(){return new GameActorHealthEffect();}
  bool IsCoopDown(int slot){return false;}
  void SendEnvironmentAck(PeerHandle s,byte ack,uint txn,int id,float aux){lastAck=ack;acks++;}
- void UpdateHostEnvironmentLedger(int slot,uint txn,byte ack){}
+ const byte EnvironmentAckBusy=4;
  bool HasActiveHostCheeseLease(int slot){return true;}
  bool TryEnqueuePendingCheeseEat(int slot,int id,uint txn,PeerHandle source){return false;}
  bool SendCustomEnvironmentTrapRequest(int id,Vector2 position,byte dir){sends++;return true;}
@@ -263,9 +265,9 @@ $members
    catch(InvalidOperationException){threw=true;}
    Check(threw&&p.statusDamageScope.HealthHitSlot==9,"poison restores previous owner even if native ApplyEffect throws");
    actor.healthHaver.CanCurrentlyBeKilled=false;
-   p.TryExecuteHostCheeseEat(7,1,4,new PeerHandle(),false);
+   ApplyCheeseWheelEatEnemyTrapPrefix(p,7,1,4,new PeerHandle(),Vector2.zero,CheeseWheelEatEnemyTrapAction);
    Check(actor.erases==1&&p.lastAck==EnvironmentAckApplied&&p.applyingEffectAttributionSlot==11,"Cheese awards once and restores attribution");
-   p.TryExecuteHostCheeseEat(7,1,5,new PeerHandle(),false);
+   ApplyCheeseWheelEatEnemyTrapPrefix(p,7,1,5,new PeerHandle(),Vector2.zero,CheeseWheelEatEnemyTrapAction);
    Check(actor.erases==1&&p.lastAck==EnvironmentAckUnknown&&p.acks==2,"repeated Cheese target does not erase again");
 
    p.IsClient=true;var pr=new Projectile{Owner=new GameActor()};p.remoteProjectileIds.Add(pr,123);

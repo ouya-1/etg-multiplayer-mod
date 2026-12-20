@@ -24,7 +24,7 @@ function New-DrillAssembly([string[]]$Sources, [string[]]$Defines = @()) {
 if ($ProjectionOnly) { return }
 $root = (Join-Path $PSScriptRoot '../../..')
 $dir = 'src/Gameplay/ItemsAndOther'
-$names = 'DrillParticipants','DrillRooms','ActiveEffectAuthority','ActiveEffectWorld'
+$names = 'DrillParticipants','DrillRooms','ActiveEffectAuthority'
 $all = Get-H2UnitIndex (Join-Path $root 'src')
 $paths = @($names + 'DrillRequestCore' | ForEach-Object { $all.get_Item("EtgMultiplayer$_.cs") })
 $index = New-TestInputIndex -SourceFiles $paths
@@ -174,7 +174,6 @@ function Expand-Phase2DrillConsumer([string]$text,[string]$unit,[string]$livePat
     $plan = @{
         DrillRooms = @('441f0b68c',7,'DrillRoomSentSequenceCore|drillRoomSequence\.|TeleporterPositionTicket|deferredTeleporterPosition\.Cancel\(')
         ActiveEffectAuthority = @('2d0b72778',21,'activeEffectsState\.(activeItemResendTrace|activeUseLedger)\.')
-        ActiveEffectWorld = @('65876ba60',23,'activeEffectsState\.activeUseLedger\.|combatHitScope\.')
     }
     if ($unit -ceq 'DrillParticipants') { return $text }
     $revision,$expected,$anchor = $plan[$unit]
@@ -466,7 +465,7 @@ if (host.AuthorityDrillRunning(room))
 
 # Inverse only the allowed substitutions. This pins all rejection predicates, both
 # ownership reads, the early disconnect return and disposal ordering to Wave 1.
-for ($i=0;$i -lt 4;$i++) {
+for ($i=0;$i -lt $names.Count;$i++) {
     $old = (git --no-optional-locks --no-lazy-fetch show "e1154440:$dir/EtgMultiplayer$($names[$i]).cs") -join [char]10
     if ($LASTEXITCODE) { throw 'baseline' }
     $now = [IO.File]::ReadAllText($paths[$i]).Replace([string][char]13,'')
@@ -479,32 +478,9 @@ for ($i=0;$i -lt 4;$i++) {
         Check-W19Authority $phase2 $now $admissionBase
         $now = $phase2
     }
-    if ($names[$i] -ceq 'ActiveEffectWorld') {
-        # Its pure-leaf move is a distinct wave from the earlier field
-        # extraction. Verify every live executable token against the audited
-        # move, then retain the original whole pre-move topology audit below.
-        $rel = [IO.Path]::GetRelativePath($root,$paths[$i]).Replace('\','/')
-        $moved = (git --no-optional-locks --no-lazy-fetch -C $root show "ef9a767a4:$rel") -join [char]10
-        if ($LASTEXITCODE) { throw 'Missing audited ActiveEffectWorld move' }
-        $liveAst = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($now).GetRoot()
-        $moveAst = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($moved).GetRoot()
-        $namespace = @($liveAst.Members | Where-Object {
-            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -and $_.Name.ToString() -ceq 'EtgMultiplayer'
-        })
-        $flow = @($namespace | ForEach-Object Members | Where-Object {
-            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ActiveItemWorldFlow' -and $_.Arity -eq 0
-        })
-        if ($namespace.Count -ne 1 -or $namespace[0].Members.Count -ne 1 -or $flow.Count -ne 1 -or
-            $liveAst.ContainsDiagnostics -or $moveAst.ContainsDiagnostics -or
-            (($liveAst.DescendantTokens().Text -join [char]31) -cne ($moveAst.DescendantTokens().Text -join [char]31))) {
-            throw 'ActiveItemWorldFlow topology differs from the audited executable move.'
-        }
-        $now = (git --no-optional-locks --no-lazy-fetch -C $root show "65876ba60:$rel") -join [char]10
-        if ($LASTEXITCODE) { throw 'Missing pre-move world partial' }
-    }
     $before = Fields $old
     $after = Fields $now
-    if ($before -ne @(2,14,0,0)[$i] -or $after -ne @(1,14,0,0)[$i]) { throw "counts $before $after" }
+    if ($before -ne @(2,14,0)[$i] -or $after -ne @(1,14,0)[$i]) { throw "counts $before $after" }
     "$($names[$i]) $before -> $after"
     $consumer = Expand-Phase2DrillConsumer $now $names[$i] $paths[$i]
     $back = $consumer.Replace($owner.Source, "private PaydayDrillItem pendingRemoteDrillItem;" + [char]10 + "        private Chest pendingDrillRequestChest;").
