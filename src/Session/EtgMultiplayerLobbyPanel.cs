@@ -655,11 +655,13 @@ namespace EtgMultiplayer
                 LobbyBoardPort.LobbyPlace(boardPort.networkLanSwitchButton, rightX + inviteWidth + LobbyMetrics.LobbyGap, toolsY, inviteWidth, LobbyMetrics.LobbyRow, s);
                 boardPort.LobbyActionStyle(boardPort.networkLanSwitchButton, LobbyButtonKind.Secondary, "icon_ip");
             }
-            LobbyBoardPort.LobbyPlace(boardPort.networkSteamCopyButton, LobbyMetrics.LobbyMargin, page.FooterY, 216, LobbyMetrics.LobbyAction, s);
+            LobbyBoardPort.LobbyPlace(boardPort.networkSteamCopyButton, LobbyMetrics.LobbyMargin, page.FooterY,
+                LobbyMetrics.LobbyCopyWidth, LobbyMetrics.LobbyAction, s);
             boardPort.LobbyActionStyle(boardPort.networkSteamCopyButton, LobbyButtonKind.Secondary, "icon_copy");
             if (boardPort.networkLanCopyButton.IsVisible)
             {
-                LobbyBoardPort.LobbyPlace(boardPort.networkLanCopyButton, LobbyMetrics.LobbyMargin + 216 + LobbyMetrics.LobbyGap, page.FooterY, 230, LobbyMetrics.LobbyAction, s);
+                LobbyBoardPort.LobbyPlace(boardPort.networkLanCopyButton, LobbyMetrics.LobbyLanCopyX, page.FooterY,
+                    LobbyMetrics.LobbyLanCopyWidth, LobbyMetrics.LobbyAction, s);
                 boardPort.LobbyActionStyle(boardPort.networkLanCopyButton, LobbyButtonKind.Secondary, "icon_ip");
             }
         }

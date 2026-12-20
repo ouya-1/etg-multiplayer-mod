@@ -68,8 +68,9 @@ namespace EtgMultiplayer
                 Check(LobbyMetrics.LobbyTopActionY(scale) + 44f <= 90f, "tiny screens stay inside the band at " + scale);
             Check(LobbyMetrics.LobbyTopActionY(0f) == 22f && LobbyMetrics.LobbyTopActionY(-1f) == 22f, "unknown scale keeps y=22");
 
-            // 角标空位：左侧按钮组最宽到设计 x=494（复制 36..226 + 邀请 244..494），右侧主按钮从 w-324 起；
-            // 换成屏幕像素后必须夹在两者之间、放得下 218 像素宽的角标，且覆盖角标那一行（屏幕高-24..-6）。
+            Rect standard = LobbyMetrics.LobbyBadgeSlot(1280f, 720f, 1f);
+            Check(standard.x == 506f && standard.x + standard.width == 944f && standard.y == 634f &&
+                standard.height == 86f && page.Width - LobbyMetrics.LobbyPrimaryInset == 960f, "1280x720 badge and primary position");
             foreach (int[] size in new int[][] { new int[] { 960, 540 }, new int[] { 1280, 720 }, new int[] { 1366, 768 },
                 new int[] { 1920, 1080 }, new int[] { 1024, 768 }, new int[] { 1680, 1050 }, new int[] { 2560, 1080 },
                 new int[] { 3840, 2160 } })
@@ -79,8 +80,16 @@ namespace EtgMultiplayer
                 float w = W / scale, h = H / scale;
                 Rect slot = LobbyMetrics.LobbyBadgeSlot(w, h, scale);
                 string label = " at " + size[0] + "x" + size[1];
-                Check(slot.x >= 494f * scale + 1f && slot.x + slot.width <= (w - 324f) * scale - 1f,
-                    "badge slot between the bottom buttons" + label);
+                float copyRight = LobbyMetrics.LobbyMargin + LobbyMetrics.LobbyCopyWidth;
+                float groupRight = Math.Max(LobbyMetrics.LobbyMargin + LobbyMetrics.LobbySecondaryWidth,
+                    LobbyMetrics.LobbyLanCopyX + LobbyMetrics.LobbyLanCopyWidth);
+                float primaryLeft = w - LobbyMetrics.LobbyMargin - LobbyMetrics.LobbyPrimaryWidth;
+                Check(LobbyMetrics.LobbyLanCopyX - copyRight == LobbyMetrics.LobbyGap, "copy buttons separated" + label);
+                Check(Math.Abs(slot.x / scale - groupRight - 12f) < 0.001f &&
+                    Math.Abs(primaryLeft - (slot.x + slot.width) / scale - LobbyMetrics.LobbyGap) < 0.001f,
+                    "badge keeps clearance from both action groups" + label);
+                Check(Math.Abs(slot.height / scale - LobbyMetrics.LobbyFooter) < 0.001f &&
+                    Math.Abs(slot.y + slot.height - H) < 0.001f, "badge uses the full footer band" + label);
                 Check(slot.width >= 218f, "badge slot fits the badge" + label + " (" + slot.width + ")");
                 Check(slot.y <= H - 6f - 18f && slot.y + slot.height >= H - 6f, "badge slot covers the badge row" + label);
             }

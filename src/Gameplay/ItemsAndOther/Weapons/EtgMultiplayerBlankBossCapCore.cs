@@ -202,38 +202,49 @@ namespace EtgMultiplayer
 
         public static byte[] Encode(BlankBossCapPacket packet)
         {
+            return Encode(packet, 0);
+        }
+
+        internal static byte[] Encode(BlankBossCapPacket packet, int offset)
+        {
             if (!IsValid(packet)) throw new ArgumentException("Invalid boss blank packet", "packet");
-            byte[] data = new byte[WireByteLength];
-            data[0] = (byte)'B';
-            data[1] = (byte)'B';
-            data[2] = (byte)'C';
-            data[3] = (byte)'1';
-            data[4] = Version;
-            if (packet.Active) data[5] |= ActiveFlag;
-            if (packet.IsSnapshot) data[5] |= SnapshotFlag;
-            data[6] = (byte)packet.PerPlayerCap;
-            packet.RunId.ToByteArray().CopyTo(data, 8);
-            WriteInt32(data, 24, packet.FloorGeneration);
-            WriteInt32(data, 28, packet.EncounterId);
-            packet.PlayerId.ToByteArray().CopyTo(data, 32);
-            WriteInt32(data, 48, packet.UsedCount);
+            byte[] data = new byte[offset + WireByteLength];
+            data[offset] = (byte)'B';
+            data[offset + 1] = (byte)'B';
+            data[offset + 2] = (byte)'C';
+            data[offset + 3] = (byte)'1';
+            data[offset + 4] = Version;
+            if (packet.Active) data[offset + 5] |= ActiveFlag;
+            if (packet.IsSnapshot) data[offset + 5] |= SnapshotFlag;
+            data[offset + 6] = (byte)packet.PerPlayerCap;
+            packet.RunId.ToByteArray().CopyTo(data, offset + 8);
+            WriteInt32(data, offset + 24, packet.FloorGeneration);
+            WriteInt32(data, offset + 28, packet.EncounterId);
+            packet.PlayerId.ToByteArray().CopyTo(data, offset + 32);
+            WriteInt32(data, offset + 48, packet.UsedCount);
             return data;
         }
 
         public static bool TryDecode(byte[] data, out BlankBossCapPacket packet)
         {
+            return TryDecode(data, 0, data == null ? 0 : data.Length, out packet);
+        }
+
+        internal static bool TryDecode(byte[] data, int offset, int length, out BlankBossCapPacket packet)
+        {
             packet = new BlankBossCapPacket();
-            if (data == null || data.Length != WireByteLength
-                || data[0] != 'B' || data[1] != 'B' || data[2] != 'C' || data[3] != '1'
-                || data[4] != Version || (data[5] & ~(ActiveFlag | SnapshotFlag)) != 0 || data[7] != 0)
+            if (data == null || length != WireByteLength || offset < 0 || offset > data.Length - length
+                || data[offset] != 'B' || data[offset + 1] != 'B' || data[offset + 2] != 'C' || data[offset + 3] != '1'
+                || data[offset + 4] != Version || (data[offset + 5] & ~(ActiveFlag | SnapshotFlag)) != 0
+                || data[offset + 7] != 0)
                 return false;
             BlankBossCapPacket value = new BlankBossCapPacket
             {
-                Active = (data[5] & ActiveFlag) != 0,
-                IsSnapshot = (data[5] & SnapshotFlag) != 0,
-                PerPlayerCap = data[6], RunId = ReadGuid(data, 8),
-                FloorGeneration = ReadInt32(data, 24), EncounterId = ReadInt32(data, 28),
-                PlayerId = ReadGuid(data, 32), UsedCount = ReadInt32(data, 48)
+                Active = (data[offset + 5] & ActiveFlag) != 0,
+                IsSnapshot = (data[offset + 5] & SnapshotFlag) != 0,
+                PerPlayerCap = data[offset + 6], RunId = ReadGuid(data, offset + 8),
+                FloorGeneration = ReadInt32(data, offset + 24), EncounterId = ReadInt32(data, offset + 28),
+                PlayerId = ReadGuid(data, offset + 32), UsedCount = ReadInt32(data, offset + 48)
             };
             if (!IsValid(value)) return false;
             packet = value;
@@ -242,9 +253,11 @@ namespace EtgMultiplayer
 
         private static Guid ReadGuid(byte[] data, int offset)
         {
-            byte[] bytes = new byte[16];
-            Buffer.BlockCopy(data, offset, bytes, 0, 16);
-            return new Guid(bytes);
+            return new Guid(ReadInt32(data, offset),
+                unchecked((short)(data[offset + 4] | data[offset + 5] << 8)),
+                unchecked((short)(data[offset + 6] | data[offset + 7] << 8)),
+                data[offset + 8], data[offset + 9], data[offset + 10], data[offset + 11],
+                data[offset + 12], data[offset + 13], data[offset + 14], data[offset + 15]);
         }
 
         private static void WriteInt32(byte[] data, int offset, int value)
