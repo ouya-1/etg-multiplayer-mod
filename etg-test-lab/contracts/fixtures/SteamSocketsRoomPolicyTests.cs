@@ -324,7 +324,14 @@ namespace EtgMultiplayer
             using (var p = new EtgMultiplayerPlugin(true)) {
                 // Leave the old lobby state, then use the product creation entry and its real publication callback.
                 p.steamLobby.Leave("create public instead");
+                Require(!p.BeginSteamHostLobby("room", SteamRoomVisibility.Unselected)
+                    && !p.BeginSteamHostLobby("", SteamRoomVisibility.Public)
+                    && p.steamLobby.Phase == SteamLobbyPhase.Idle && SteamMatchmaking.ActiveRoom == SteamMatchmaking.Room,
+                    "visibility and name must be selected before creation");
                 Require(p.BeginSteamHostLobby("public test", SteamRoomVisibility.Public), "can request a new public lobby");
+                Require(!p.BeginSteamHostLobby("second", SteamRoomVisibility.Friends)
+                    && p.steamLobby.Phase == SteamLobbyPhase.CreatingLobby && SteamMatchmaking.Type == ELobbyType.k_ELobbyTypePublic,
+                    "a pending creation cannot be replaced by another submit");
                 CallResult<LobbyCreated_t>.Pending(new LobbyCreated_t { m_eResult = EResult.k_EResultOK, m_ulSteamIDLobby = SteamMatchmaking.ActiveRoom }, false);
                 Require(p.steamLobbyId.m_SteamID != SteamMatchmaking.Room && p.steamLobbyId.m_SteamID == SteamMatchmaking.ActiveRoom
                     && SteamMatchmaking.Type == ELobbyType.k_ELobbyTypePublic && SteamMatchmaking.Data["etgm_visibility"] == "public"
