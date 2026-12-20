@@ -112,6 +112,7 @@ public sealed class EtgMultiplayerPlugin {
     foreach ($name in 'DispatchClientWorldPacket','BorrowEnvelopeInnerBuffer','IsWorldSessionEnvelopeReady',
           'TryWrapWorldPacketInto','CurrentWorldFloor','WrapWorldPacket','WrapWithScope','SendWorldPacket') {Member $world $name}
     Part $c 'private const byte MsgEnemyHit =' 'private const byte MsgRunStats'
+    if ($oldClient -and !$oldHost) { (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.FreezeHitWire').Source }
     if (!$oldClient) {
         (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EnemyHitBatchAckWire').Source
         Get-HitBatchProjection $index

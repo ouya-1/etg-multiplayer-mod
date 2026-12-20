@@ -2,7 +2,7 @@
 
 ## 当前阶段：Architecture V2 进行中（仅离线）
 
-PR #3177–#3204 已合入；本批（#3199）收口 `PacketEconomy` S3（`0/0/0/0`、28 文件纯 BCL 编译/PE 零插件引用）。BuildOnly/Harmony/2096/Core 11/11 过；Affected `707/1/52`，唯一失败 `sync_2403` 已补 `EnvironmentWire` 单跑过。余 `#3203`（`FreezeHitWire`，GO）。见[交接](architecture-v2-handoff.md)。未实机或用 WINDOW。
+**Phase B 收口完成（非整个 V2 完成）**：PR #3177–#3205 及 `#3203`（`FreezeHitWire`，`Combat` 调用 `2→0`）已合入；`Validation`/`Actors`/`Economy` 全 `0/0/0/0`（无插件编译过），七域合计 `11/4/6/151`（自 `0d5e164c8` 的 `14/6/29/242`）。BuildOnly/Harmony/2096/Core 11/11 过，Affected 708/0/52（0 差异）。待用户拍板 Phase C–F。见[交接](architecture-v2-handoff.md)。未实机或用 WINDOW。
 
 ## 发行与现场记录
 

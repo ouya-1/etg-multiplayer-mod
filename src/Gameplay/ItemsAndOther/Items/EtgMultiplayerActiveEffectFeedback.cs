@@ -869,11 +869,6 @@ namespace EtgMultiplayer
             internal const int BlankCapabilityCountOffset = EtgMultiplayerPlugin.BlankCapabilityCountOffset;
             internal const int BlankCapabilityIdsOffset = EtgMultiplayerPlugin.BlankCapabilityIdsOffset;
             internal const uint Magic = EtgMultiplayerPlugin.Magic;
-
-            internal static bool FreezeHit(byte[] data, int offset, int length)
-            {
-                return FreezeHitPacketValid(data, offset, length);
-            }
         }
 
         internal static class PacketValidationValues

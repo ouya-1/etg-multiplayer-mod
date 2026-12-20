@@ -20,7 +20,10 @@ $oldRules = git --no-lazy-fetch -C $root show 'bab2465414daf27c99142ac1583d73d9f
 if ($LASTEXITCODE) { throw 'Missing W15 projectile predicate' }
 $oldHits = git --no-lazy-fetch -C $root show 'bab2465414daf27c99142ac1583d73d9fa8e1a92:src/Gameplay/Combat/EtgMultiplayerCombat.cs'
 if ($LASTEXITCODE) { throw 'Missing W15 hit predicates' }
+$oldFreeze = git --no-lazy-fetch -C $root show 'bab2465414daf27c99142ac1583d73d9fa8e1a92:src/Gameplay/ItemsAndOther/Items/EtgMultiplayerFreezeHits.cs'
+if ($LASTEXITCODE) { throw 'Missing W15 frozen freeze predicate' }
 $oldIndex = New-TestInputIndex -VirtualSource @(
+    @{ Path='freeze.cs'; Text=($oldFreeze -join [Environment]::NewLine) }
     @{ Path='before.cs'; Text=($oldRules -join [Environment]::NewLine) }
     @{ Path='hits.cs'; Text=($oldHits -join [Environment]::NewLine) }
 )
@@ -44,7 +47,7 @@ function Observe($member, [string]$statement) {
     $member.Source.Insert($member.Node.Body.OpenBraceToken.Span.End - $member.Start, $statement)
 }
 $types = @'
-WireProtocol PacketSlice ShotRecordLayout EnvelopeCodec WireEnvelope ProjectileWire RocketPacketWire PlayerShotShapeWire
+WireProtocol PacketSlice ShotRecordLayout EnvelopeCodec WireEnvelope ProjectileWire RocketPacketWire PlayerShotShapeWire FreezeHitWire
 StateFrameCoalesceWire ChannelId DeliveryKind TransportLane TransportPolicySource TransportOpcodePolicy EtgMultiplayerTransportPolicy
 ProjectileResourceKey ProjectileDescriptorWire ProjectileDescriptorWire2 ProjectileDescriptorCatalog
 InstantSlowWire InstantSlowFrame ICompatAttachedVfxResolver CompatAttachedVfxWire
@@ -58,7 +61,7 @@ GhostShotWire ChallengeFriendlyFireWire
 '@
 $fields = @'
 ProtocolRevision MaxPeers Magic PacketSize PlayerShotHeaderSize PlayerShotRecordSize PlayerMeshHeaderSize
-PlayerMeshChunkVertices MaxPlayerMeshVertices PlayerMeshVertexSize RocketHeaderSize DirectGunStatus hit32 MaxHitAckRecords
+PlayerMeshChunkVertices MaxPlayerMeshVertices PlayerMeshVertexSize RocketHeaderSize hit32 MaxHitAckRecords
 BlankDatagramSize BlankCapabilityCountOffset BlankCapabilityIdsOffset
 MsgEnemyHit MsgEnemyHitAck MsgProjectileContact MsgProjectileContactAck MsgBlackHoleState MsgBlackHoleEnd
 MsgProjectileSnapshot MsgProjectileRemove MsgInstantSingleVisual MsgCompatProjectileImpactVfx MsgCompatPersistentVisual
@@ -145,7 +148,9 @@ $code = @(
     # Never let the pre-move comparison type satisfy a broken production call to PacketCombat.
     $oldCombat.WithIdentifier([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::Identifier('W15PriorCombat')).ToString()
     foreach ($f in ($fields.Trim() -split '\s+')) { (Get-TestMember -Index $index -Id "F:$hostType.$f").Source }
-    foreach ($m in 'IsFinite','FreezeHitPacketValid','IsCompletePlayerShotPacket',
+    (Get-TestMember -Index $oldIndex -Id "F:$hostType.DirectGunStatus").Source
+    (Get-TestMember -Index $oldIndex -TypeName $hostType -Kind Method -Name FreezeHitPacketValid).Source
+    foreach ($m in 'IsFinite','IsCompletePlayerShotPacket',
         'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice',
         'IsCompletePacketCore','TryValidatePacketRange','TryValidatePacketShape') {
         (HostMethod $m).Source

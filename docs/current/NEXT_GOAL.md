@@ -2,7 +2,7 @@
 
 ## Architecture V2 进行中：协议校验独立化（仅离线）
 
-1. [交接与门禁](architecture-v2-handoff.md)：PR #3177/#3180/#3184/#3185/#3191/#3194/#3198/#3201/#3202/#3204 已合入；本批 #3199 收口 `PacketEconomy` S3（`0/0/0/0` + 28 文件仅 BCL 编译 + `Mono.Cecil` 零插件引用）。仅余最后一棒 `#3203`（`FreezeHitWire`，已获独审 `GO`，完成后 `PacketCombat` 调用 `2→0`），随后复算 Phase A+B 依赖图并汇报验收。
+1. [交接与门禁](architecture-v2-handoff.md)：**Phase B（协议校验独立化）已完成收口，非整个 V2 完成**（PR #3177–#3205 及本批 `#3203` 已合入）：`Validation`/`Actors`/`Economy` 全 `0/0/0/0` 且无插件实编通过（`Economy` 28 文件纯 BCL、`Actors` 60 文件+6 Managed DLL）；`Combat` 调用 `0`（留 `Unstoppable` 等真实常量），余 `Session:1`、`World:2`、`Player:3` 六处明确宿主边界。待用户基于 Phase A+B 验收简报拍板 Phase C–F 优先级。
 2. 保留 Whole/Slice/Shape、命中批次与 ACK、借用生命周期和 Harmony；再按收益处理 World 消息、会话与大厅 UI、Goop 安装。不开机械 Wave4。#3054/#3060/#3081/#3082/#3083/#3090 按已证子范围维护，#3132–3157 不整批关闭。
 3. `d40` 既存问题：Pit Sweep 回收报告与实际入账不一致、新席重复退役诊断。历史失败和未准入阻塞分列。未实机、部署或用 WINDOW。
 

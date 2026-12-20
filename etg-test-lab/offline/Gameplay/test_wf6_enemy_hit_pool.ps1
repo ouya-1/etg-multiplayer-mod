@@ -141,7 +141,7 @@ function Get-B10CombatProjection($index, [int]$opcode) {
         $handler = Get-TestMember -Index $index -TypeName $rules -Kind Method -Name IsCompleteEnemyHit -ParameterTypes 'System.Byte[]','System.Int32','System.Int32'
         ($handler.Source.Replace('IsCompleteEnemyHit(', 'IsCompleteLowEnemyHit(').
             Replace('PacketInput.Slice(data, offset, length)', 'new PacketSlice(data, offset, length)').
-            Replace('Port.FreezeHit(', 'FreezeHitPacketValid(').Replace('Port.EnemyHit','EnemyHit'))
+            Replace('Port.EnemyHit','EnemyHit'))
     }
     [pscustomobject]@{Whole=$selected[0].Section; Shape=$selected[0].Section; Hit=$hit; Domain=$true; RouteNegatives=$routeNegatives}
 }

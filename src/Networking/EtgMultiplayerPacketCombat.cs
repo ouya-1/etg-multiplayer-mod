@@ -217,9 +217,9 @@ namespace EtgMultiplayer
                         && packet[33] == 0 && packet[34] == 0 && packet[35] == 0);
                 case Port.EnemyHitNativePlayerExplosion:
                     return length == 32 || (length == 52 && packet[32] == 1
-                        && Port.FreezeHit(data, offset, length));
+                        && FreezeHitWire.IsValid(data, offset, length));
                 case Port.EnemyHitFreeze:
-                    return Port.FreezeHit(data, offset, length);
+                    return FreezeHitWire.IsValid(data, offset, length);
                 case Port.EnemyHitDevolver:
                     return length >= 48 && length <= WireProtocol.MaxInnerPayload && (length - 32) % 16 == 0;
                 default:

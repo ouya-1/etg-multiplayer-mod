@@ -1,8 +1,14 @@
 # Architecture V2：协议校验独立化与交接（2026-12-20）
 
-## 当前：Phase B 收口冲刺中，非整体完成
+## 当前：Phase B 已收口（非整个 V2 完成，待用户拍板 Phase C–F）
 
 此前两份 `CONDITIONAL_GO` 仅作 Wave1–3+D10 的阶段评估，不替代原始 V2 单向依赖和业务局部化目标。以下协议改动均仅离线，未实机、部署或用 WINDOW；wire255、compat410 不变。
+
+### `PacketCombat` S4：`FreezeHitWire` 与 Phase B 收口（基线 `main@d502ee0f3`，#3203）
+
+- **#3203**：新增纯 BCL/C# 5 `src/Networking/FreezeHitWire.cs`（`32+20n, n>=1, <=WireProtocol.MaxInnerPayload, kind 0..7/9`，保留各 kind 保留位与 `IsNaN/IsInfinity`），`FreezeHits.FreezeHitPacketValid` 薄委托、`DirectGunStatus=9` 反向别名；`PacketCombat:220,222` 改调 `FreezeHitWire`（直接宿主调用 **`2→0`**，保留 `Wolf kind 8`、`Explosion kind 1`、`0x39` Shape/prepare、`0x3A` 借用、8 个 hit flag 与 `Port.MaxDamageCategory=(int)DamageCategory.Unstoppable`）；删除 `ActiveEffectFeedback` 失活 `FreezeHit` 方法桥。同步 `PacketDomainProjection.ps1`、`R36A`、`WF6`、`B03`（5,403 例独立对照）、`W15-06`（独立冻结 `bab24654`）。独立 Framework64 C# 5 编译仅引用 `mscorlib`/`System` `exit 0`。
+- **独立静审与门禁（`C:\workbase\etg-v2-phaseb-batch8`）**：`pb_combat4_review` 结论 `GO`。`BuildOnly`/`Harmony`/`2096`/`Core 11/11` 全 0；`Affected`（9 条变更路径）**708 PASS / 0 FAIL / 0 TIMEOUT / 0 MISSING / 52 BLOCKED / 0 NOT_RUN_FAILFAST**，较 `pb-batch6-affected.json` 逐 ID **0 差异**。
+- **Phase B 收口边界（保留合理宿主边界，不再为常量清零硬拆）**：`PacketValidation`/`PacketActors`/`PacketEconomy` 全 `0/0/0/0`（无插件编译已过）；`PacketCombat` 调用 `0`（余 `Unstoppable` 等 44 处常量读取）；`PacketSession` 余 `1` 调用（`0x0E Checkpoint` 政策传输）；`PacketWorld` 余 `2` 调用（`0x0F WorldEnvelope` 跨域递归、`0x48 Goop` 限流诊断日志）；`PacketPlayer` 余 `3` 调用（`0x82 Name` 在线门、`0xE7/E8 Kill` 与 `0xE9/EA Boss` 动态白名单）。
 
 ### `PacketEconomy` S3 零插件收口与 28 文件纯 BCL 编译（基线 `main@bbcaac7cc`，#3199）
 

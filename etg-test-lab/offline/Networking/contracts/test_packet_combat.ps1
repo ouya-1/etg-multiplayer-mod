@@ -46,6 +46,40 @@ $labels = foreach ($op in $ops) {
     if (!$row -or ([bool]$routes.Shape[$op] -ne ($op -notin 0x39,0x3A))) { throw "Missing baseline route $op" }
     $row.Name
 }
+$frozenTail = (Get-TestMember -Index $old -TypeName $plugin -Kind Method -Name FreezeHitPacketValid).Source
+$frozenFinite = (Get-TestMember -Index $old -TypeName $plugin -Kind Method -Name IsFinite).Source
+$frozenKind = (Get-TestMember -Index $old -Id "F:$plugin.DirectGunStatus").Source
+$freezeBytes = @'
+using System;
+namespace EtgMultiplayer {
+internal static class FreezeBytes {
+    static int checks;
+    static void Compare(byte[] b,int start,int length) {
+        if (FreezeHitWire.IsValid(b,start,length)!=FreezeHitPacketValid(b,start,length))
+            throw new Exception("Freeze tail mismatch at " + start + "/" + length);
+        checks++;
+    }
+    public static int Main() {
+        Compare(null,0,-1);
+        foreach (int o in new int[]{0,13}) {
+            byte[] b = new byte[o+1200+8];
+            for (int n=0;n<=1200;n++) Compare(b,o,n);
+            foreach (int k in new int[]{0,1,2,3,4,5,6,7,8,9,10,255}) {
+                Array.Clear(b,0,b.Length); b[o+32]=(byte)k; Compare(b,o,52);
+                for (int j=1;j<20;j++) foreach (byte x in new byte[]{1,3,6,7,128,255}) {
+                    b[o+32+j]=x; Compare(b,o,52); b[o+32+j]=0;
+                }
+                foreach (int j in new int[]{8,12}) foreach (float x in new float[]{-1f,float.NaN,float.PositiveInfinity,float.NegativeInfinity}) {
+                    BitConverter.GetBytes(x).CopyTo(b,o+32+j); Compare(b,o,52);
+                    Array.Clear(b,o+32+j,4);
+                }
+                b[o+52]=(byte)k; Compare(b,o,72); b[o+52]=8; Compare(b,o,72);
+            }
+        }
+        Console.WriteLine("Plugin-free FreezeHit tail: " + checks + " byte comparisons against frozen predicate"); return 0;
+    }
+'@
+Test-PureCombatWire 'FreezeHitWire' (@('FreezeHitWire.cs') + $protocolUnits) ($freezeBytes + [Environment]::NewLine + $frozenKind + [Environment]::NewLine + $frozenFinite + [Environment]::NewLine + $frozenTail + [Environment]::NewLine + '} }')
 $now = New-PacketDomainIndex
 # Compile the real mesh-wire declaration, not its pickup-map/scene file, with the complete
 # protocol, reliable stream, slice and shot wire. No host aliases, fake enums or game assemblies.
@@ -172,6 +206,7 @@ function Get-CombatProjection($Index, [bool]$Legacy) {
         (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.EnemyHitBatchAckWire').Source
         (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.RocketPacketWire').Source
         (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PlayerShotShapeWire').Source
+        (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.FreezeHitWire').Source
         '}'
         # Both files use the alias Port for different bridges. Preserve its lexical scope.
         'namespace After {'

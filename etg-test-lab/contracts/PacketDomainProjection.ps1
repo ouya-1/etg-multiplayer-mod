@@ -113,6 +113,7 @@ function Get-HitBatchProjection($Index) {
     $constants = 'MsgEnemyHit','MaxPeers','EnemyHitInstantSingle','EnemyHitBlackHoleNova','EnemyHitNativeBlueGuon',
         'EnemyHitWolf','EnemyHitNativePlayerExplosion','EnemyHitFreeze','EnemyHitDevolver','EnemyHitNativePlayerSword'
     $parts = @(
+        (Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.FreezeHitWire').Source
         'private static class CombatPacketRules {'
         foreach ($name in 'ValidateEnemyHitBatchPacket','IsCompleteEnemyHit','IsFinite') {
             (Get-TestMember -Index $Index -TypeName $rules -Kind Method -Name $name).Source
@@ -129,9 +130,6 @@ function Get-HitBatchProjection($Index) {
             (Get-TestMember -Index $Index -Id "F:$plugin.$name").Source.Replace('private const','internal const')
         }
         (Get-TestMember -Index $Index -Id "F:$plugin.CombatPacketAccess.MaxDamageCategory").Source
-        (Get-TestMember -Index $Index -Id "F:$plugin.DirectGunStatus").Source
-        (Get-TestMember -Index $Index -TypeName "$plugin+CombatPacketAccess" -Kind Method -Name FreezeHit).Source
-        (Get-TestMember -Index $Index -TypeName $plugin -Kind Method -Name FreezeHitPacketValid).Source
         '} }'
     )
     $parts -join [Environment]::NewLine
