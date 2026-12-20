@@ -62,6 +62,7 @@ $rows = @($create.Body.Statements | Where-Object {
 })
 if ($rows.Count -ne 2) { throw 'Row creation/selection not found' }
 Project $menu $p @('NetworkMenuView','networkMenuView','networkMainMenu','networkMenu','networkMenuJoinView','networkAddressInput',
+    'networkMenuBackFrame','connectionFromBrowser','browserCreatingRoom','BackFromNetworkMenu',
     'networkSteamStatus','networkSteamCreateButton','networkSteamRoomRows','networkSteamRoomNameInput','MenuText','joinClock',
     'ApplyNetworkMenuTextScale','CreateNetworkMenuButton','CreateNetworkMenuLabel','PanelDesignWidth','PanelDesignHeight',
     'PanelLayoutScale','CloseNativeNetworkMenu','ClearNativeNetworkMenu') ("private void MountRows() {" + (($rows | ForEach-Object ToString) -join [Environment]::NewLine) + "}")
@@ -130,7 +131,7 @@ namespace UnityEngine {
     public struct Vector3 { public float x,y,z; public Vector3(float x,float y,float z) {this.x=x;this.y=y;this.z=z;} }
     public struct Rect { public Rect(float x,float y,float w,float h) {} }
     public class RectOffset { public int left,right,top,bottom; public RectOffset(int l,int r,int t,int b) {left=l;right=r;top=t;bottom=b;} }
-    public static class Time { public static float unscaledTime; }
+    public static class Time { public static float unscaledTime; public static int frameCount; }
     public static class Screen { public static int height=720; }
     public static class Mathf {
         public static int Clamp(int i,int lo,int hi) { return Math.Min(hi,Math.Max(lo,i)); }
@@ -231,6 +232,29 @@ namespace EtgMultiplayer {
         public EtgMultiplayerPlugin() { steamDirectory = new SteamDirectoryCoordinator(new SteamDirectoryHost(this)); }
         private bool BeginSteamJoinLobby(string id) {accepted++;acceptedId=id;return true;}
         private void SetNetworkMenuView(NetworkMenuView v) {networkMenuView=v;}
+        private enum SteamLobbyPhase { Idle, CreatingLobby }
+        private sealed class Lobby { internal SteamLobbyPhase Phase; }
+        private readonly Lobby steamLobby = new Lobby();
+        private int cancellations;
+        private void LeaveSteamLobby(string reason) {
+            Check(reason=="create-cancel" && networkMenuView==NetworkMenuView.SteamCreate,"cancel before changing view");
+            cancellations++;
+        }
+        private bool TeamRoomOpen() {return true;}
+        private void LeaveTeamRoom() {throw new Exception("unexpected team leave");}
+        private void CancelPendingMenuJoin() {throw new Exception("unexpected connection teardown");}
+        private void CancelCreation() {
+            foreach(bool browser in new[]{false,true}) foreach(bool creating in new[]{false,true}) {
+                Time.frameCount++;
+                networkMenuView=NetworkMenuView.SteamCreate;
+                browserCreatingRoom=browser;
+                steamLobby.Phase=creating ? SteamLobbyPhase.CreatingLobby : SteamLobbyPhase.Idle;
+                int before=cancellations;
+                BackFromNetworkMenu(); BackFromNetworkMenu();
+                Check(cancellations==before+(creating?1:0),"only cancel an in-flight creation once");
+                Check(networkMenuView==(browser?NetworkMenuView.SteamBrowser:NetworkMenuView.Steam),"return to source once per frame");
+            }
+        }
 
         private int checks;
         private void Check(bool value,string label) { checks++; if(!value)throw new Exception(label); }
@@ -326,8 +350,16 @@ namespace EtgMultiplayer {
             var c=browserControls; var state=browserUiDisplayState; steamDirectory.FixtureSetStale();
             networkSteamRoomRows[1].Press(); UpdateBrowser();
             Check(state.browserSelectedId=="4" && networkSteamStatus.Text.Contains("12:34:56 (may be out of date)"),"stale note does not imply admission");
-            steamDirectory.FixtureSetBusy(true);UpdateBrowser();Check(!browserJoin.IsEnabled && !browserJoin.Press(),"busy suppresses input");steamDirectory.FixtureSetBusy(false);
-            steamAvailabilityReason=SteamGameBridge.InstallFailure;UpdateBrowser();
+            int priorRequests=SteamMatchmaking.Requests.Count;
+            steamDirectory.FixtureSetBusy(true);
+            Check(browserJoin.Press() && directoryJoinTarget=="" && SteamMatchmaking.Requests.Count==priorRequests,
+                "refresh started before repaint: do not verify the cached room");
+            UpdateBrowser();Check(!browserJoin.IsEnabled && !browserJoin.Press(),"busy suppresses input");
+            steamDirectory.FixtureSetBusy(false);UpdateBrowser();
+            steamAvailabilityReason=SteamGameBridge.InstallFailure;
+            Check(browserJoin.Press() && directoryJoinTarget=="" && SteamMatchmaking.Requests.Count==priorRequests,
+                "repair required before repaint: do not start a verification");
+            UpdateBrowser();
             Check(!browserJoin.IsEnabled && state.browserEmptyLabel.Text=="repair" && !networkSteamRoomRows[0].IsVisible,"repair suppresses rows and join");
             steamAvailabilityReason=""; UpdateBrowser();
             int before=SteamMatchmaking.Requests.Count; browserJoin.Press(); UpdateBrowser();
@@ -367,7 +399,7 @@ namespace EtgMultiplayer {
                 var root=typeof(EtgMultiplayerPlugin).GetField("browserUiDisplayState",BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.DeclaredOnly);
                 a.Check(root.FieldType.FullName=="EtgMultiplayer.EtgMultiplayerPlugin+BrowserUiDisplayState" &&
                     root.FieldType.GetField("browserFiltered",BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.DeclaredOnly)!=null,"cache census nested root and declared leaf");
-                a.PageAndFilter(); a.VerifyAndRelease();
+                a.PageAndFilter(); a.VerifyAndRelease(); a.CancelCreation();
                 a.Check(b.browserControls.Page==0 && b.browserControls.Search==null && b.browserUiDisplayState.browserSelectedId=="" &&
                     b.browserUiDisplayState.browserFiltered.Count==0 && a.browserUiDisplayState.browserFiltered!=b.browserUiDisplayState.browserFiltered,"plugin instances isolated");
                 return "PASS W17-09 checks="+a.checks+"; C# 5 production UI, native adapters/menu/validation; dfGUI/clock/Steam doubles";

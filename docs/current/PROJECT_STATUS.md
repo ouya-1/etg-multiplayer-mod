@@ -2,7 +2,7 @@
 
 ## 当前阶段：Architecture V2 维护场景复核（仅离线）
 
-**总表 #3232，接 #3255**：#3240 N1 / #3256 大厅人数和席位卡共用本次布局名单；N2 / #3257 仅补规则提交与焦点联测。wire255/compat410、2608 对绑定不变。构建、2096、Core 11/11 通过；Affected 710 PASS / 0 FAIL / 52 BLOCKED（未准入，退出 1），762 项不变。下一步 N3 核浏览与建房。L4/L5、M4 等真实增量；Boss 表现仍缺证。[门禁与后续](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
+**总表 #3232，接 #3258**：#3240 N3 / #3259 浏览点击复用展示资格，N4 / #3260 面板不再写配置。wire255/compat410 不变。构建、Harmony、2096、Core 通过；修正两处投影后 Affected 710/0/52（未准入退出 1）。旧未准入 ReplaceStopSession 单跑编译失败。接 #3241 O Goop、#3242 P 五场景。L4/L5、M4 等真实增量；新增 Boss 表现仍缺证。[门禁与后续](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
 
 ## 发行与现场记录
 

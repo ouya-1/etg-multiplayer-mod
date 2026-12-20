@@ -318,9 +318,6 @@ namespace EtgMultiplayer
         private bool TryConsumeNetworkPanelEscape()
         { return networkPresentationUi.TryConsumeNetworkPanelEscape(new NetworkUiHost(this)); }
 
-        private void CommitRebindKey(int target, global::UnityEngine.KeyCode pressed)
-        { networkPresentationUi.CommitRebindKey(new NetworkUiHost(this), target, pressed); }
-
         private bool panelDiagnosticsOpen { get { return networkPresentationUi.panelDiagnosticsOpen; } }
 
         private static bool PanelToggle(bool selected, string label)
@@ -336,23 +333,17 @@ namespace EtgMultiplayer
             internal bool OverlayVisible { get { return owner.seqPastOverlayPhase != SeqPastOverlayPhase.Hidden; } }
             internal bool IsDowned(int slot) { CoopLife life; return owner.coopLives.TryGetValue(slot, out life) && life.downed; }
 
-            internal global::BepInEx.Configuration.ConfigFile Config { get { return owner.Config; } }
             internal static void ApplyGhostShipRotation(global::EtgMultiplayer.EtgMultiplayerPlugin.Peer p, global::tk2dBaseSprite shipSpr, bool isDodgeRolling) { EtgMultiplayerPlugin.ApplyGhostShipRotation(p, shipSpr, isDodgeRolling); }
             internal bool BeginClientConnection(string address) { return owner.BeginClientConnection(address); }
             internal void BeginUnifiedHostSession(string source) { owner.BeginUnifiedHostSession(source); }
             internal int boundPort { get { return owner.boundPort; } }
             internal static byte[] BuildPlayerStatePacket(byte slot, global::UnityEngine.Vector3 pos, byte flags, byte clipIdx, byte frameIdx, byte sprX, ushort floor, uint seq, uint sourceTick, byte[] buffer = null) { return EtgMultiplayerPlugin.BuildPlayerStatePacket(slot, pos, flags, clipIdx, frameIdx, sprX, floor, seq, sourceTick, buffer); }
             internal void CancelLobbyStart() { owner.CancelLobbyStart(); }
-            internal global::BepInEx.Configuration.ConfigEntry<global::UnityEngine.KeyCode> cfgDropInfoToggleKey { get { return owner.cfgDropInfoToggleKey; } }
-            internal global::BepInEx.Configuration.ConfigEntry<bool> cfgHighlightSelf { get { return owner.cfgHighlightSelf; } }
-            internal global::BepInEx.Configuration.ConfigEntry<bool> cfgHighlightTeammates { get { return owner.cfgHighlightTeammates; } }
-            internal global::BepInEx.Configuration.ConfigEntry<global::UnityEngine.KeyCode> cfgInviteKey { get { return owner.cfgInviteKey; } }
-            internal global::BepInEx.Configuration.ConfigEntry<global::UnityEngine.KeyCode> cfgPickupCycleKey { get { return owner.cfgPickupCycleKey; } }
-            internal global::BepInEx.Configuration.ConfigEntry<bool> cfgRemotePlayerArrivalExtrapolation { get { return owner.cfgRemotePlayerArrivalExtrapolation; } }
-            internal global::BepInEx.Configuration.ConfigEntry<bool> cfgRemotePlayout { get { return owner.cfgRemotePlayout; } }
-            internal global::BepInEx.Configuration.ConfigEntry<float> cfgSendRateHz { get { return owner.cfgSendRateHz; } }
-            internal global::BepInEx.Configuration.ConfigEntry<global::UnityEngine.KeyCode> cfgShareKey { get { return owner.cfgShareKey; } }
-            internal global::BepInEx.Configuration.ConfigEntry<global::UnityEngine.KeyCode> cfgToggleKey { get { return owner.cfgToggleKey; } }
+            internal global::UnityEngine.KeyCode InviteKey { get { return owner.cfgInviteKey.Value; } }
+            internal global::UnityEngine.KeyCode PanelKey { get { return owner.cfgToggleKey.Value; } }
+            internal bool RemotePlayerArrivalExtrapolation { get { return owner.cfgRemotePlayerArrivalExtrapolation.Value; } }
+            internal bool RemotePlayout { get { return owner.cfgRemotePlayout.Value; } }
+            internal float SendRateHz { get { return owner.cfgSendRateHz.Value; } }
             internal void ClearGhostCorpses() { owner.ClearGhostCorpses(); }
             internal void ClearGhostMinimapIcons() { owner.ClearGhostMinimapIcons(); }
             internal void ClearGhostShots(int slot = -1) { owner.ClearGhostShots(slot); }
@@ -386,7 +377,9 @@ namespace EtgMultiplayer
             internal float ghostShipLogAt { get { return owner.ghostShipLogAt; } set { owner.ghostShipLogAt = value; } }
             internal global::System.Collections.Generic.HashSet<int> ghostShips { get { return owner.ghostShips; } }
             internal bool HasManualPeer { get { return owner.HasManualPeer; } }
+            internal bool HighlightSelf { get { return owner.cfgHighlightSelf.Value; } }
             internal bool HighlightTeammates { get { return owner.HighlightTeammates; } }
+            internal void SetPlayerHighlights(bool self, bool team) { owner.SetPlayerHighlights(self, team); }
             internal bool hostContinuationPending { get { return owner.hostContinuationPending; } }
             internal int hostFloorCounter { get { return owner.hostFloorCounter; } }
             internal bool hosting { get { return owner.hosting; } }
@@ -417,7 +410,6 @@ namespace EtgMultiplayer
             internal static string MenuText(string english, string chinese) { return EtgMultiplayerPlugin.MenuText(english, chinese); }
             internal global::System.Collections.Generic.Dictionary<int, bool> metalSkinLast { get { return owner.metalSkinLast; } }
             internal global::System.Collections.Generic.Dictionary<int, global::UnityEngine.Shader> metalSkinOriginalShader { get { return owner.metalSkinOriginalShader; } }
-            internal static string MultiplayerKeyLabel(int target) { return EtgMultiplayerPlugin.MultiplayerKeyLabel(target); }
             internal int myFloor { get { return owner.myFloor; } }
             internal byte mySlot { get { return owner.mySlot; } }
             internal int nativeRebindTarget { get { return owner.nativeRebindTarget; } }
@@ -435,7 +427,6 @@ namespace EtgMultiplayer
             internal static int PoseClipIndexByName(global::tk2dSpriteAnimationClip[] clips, string name) { return EtgMultiplayerPlugin.PoseClipIndexByName(clips, name); }
             internal global::EtgMultiplayer.RemotePresentation PresentationFor(int slot) { return owner.PresentationFor(slot); }
             internal void PruneRemoteGunVisuals() { owner.PruneRemoteGunVisuals(); }
-            internal void RefreshKeyConflicts() { owner.RefreshKeyConflicts(); }
             internal void ReleaseAllScarfMesh() { owner.ReleaseAllScarfMesh(); }
             internal void ReleaseMinimapMarkers() { owner.ReleaseMinimapMarkers(); }
             internal void ReleasePresentation(int slot) { owner.ReleasePresentation(slot); }
@@ -461,7 +452,6 @@ namespace EtgMultiplayer
             internal bool settlementPending { get { return owner.settlementPending; } }
             internal global::System.Collections.Generic.Dictionary<int, global::UnityEngine.Texture> shipPalettes { get { return owner.shipPalettes; } }
             internal global::System.Collections.Generic.Dictionary<int, global::UnityEngine.Shader> shipShaders { get { return owner.shipShaders; } }
-            internal void ShowKeyConflict(int target) { owner.ShowKeyConflict(target); }
             internal static global::UnityEngine.Color SlotColor(int slot) { return EtgMultiplayerPlugin.SlotColor(slot); }
             internal bool SteamHasLobby { get { return owner.SteamHasLobby; } }
             internal bool SteamInviteFromGame() { return owner.SteamInviteFromGame(); }

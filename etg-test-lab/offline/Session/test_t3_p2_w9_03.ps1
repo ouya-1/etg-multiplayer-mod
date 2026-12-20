@@ -328,6 +328,8 @@ public static class W903Audit
         return owner + "\n" + getter + "\n" + panel + "\n" + PluginMember(roots[recovery], "coopRecoveryInteraction") +
             "\n" + PluginMember(roots[cultist], "clientTeamEntryGranted") + "\n" + Method(roots[net], "ParseConnectTarget") +
             "\n" + begin + "\n" + mutated + "\n" + swapped + "\n" + Method(roots[key], "TickNativeKeyRebind") +
+            "\n" + Method(roots[key], "CommitRebindKey") + "\n" + Method(roots[key], "MultiplayerKey") +
+            "\n" + Method(roots[key], "MultiplayerKeyLabel") +
             "\n" + PluginMember(roots[menu], "NetworkMenuView") +
             "\n" + boardForwarder + "\n" + noRuleForward +
             "\n" + Slice(menuTick, "TickNativeNetworkMenu", menuSlice) +
@@ -355,7 +357,7 @@ $core = [IO.File]::ReadAllText((Join-Path $src 'Runtime/EtgMultiplayerLobbyPanel
 $fixture = @'
     readonly SessionAdmissionTransitionsCore sessionAdmission = new SessionAdmissionTransitionsCore();
     readonly RunIdentityHelloStateCore runIdentityHello = new RunIdentityHelloStateCore();
-    internal enum KeyCode { None, Escape, Space, Mouse0=100, Mouse6=106 }
+    internal enum KeyCode { None, Escape, Space, Tab, Return, Home, End, Mouse0=100, Mouse6=106 }
     internal static class Time { internal static int frameCount; internal static float unscaledTime; }
     internal static class Input {
         internal static KeyCode pressed; internal static int reads;
@@ -443,7 +445,42 @@ $fixture = @'
         return rules==rulesBefore+1 && backs==backsBefore && lobbyPanelInput.WasEscapeConsumed(Time.frameCount);
     }
     void SyncNetworkPanelInputLock() { Check(!panelOpen && lobbyPanelInput.WasEscapeConsumed(Time.frameCount),"close then mark before syncing"); syncs++; }
-    void CommitRebindKey(int t,KeyCode k) {} void RefreshMultiplayerKeyRows() {}
+    sealed class Binding { internal KeyCode Value; }
+    sealed class Preferences { internal Action Save; }
+    readonly Binding cfgToggleKey=new Binding(), cfgShareKey=new Binding(), cfgInviteKey=new Binding(),
+        cfgPickupCycleKey=new Binding(), cfgDropInfoToggleKey=new Binding();
+    readonly Preferences Config=new Preferences();
+    KeyCode DropInfoToggleKey { get { return cfgDropInfoToggleKey.Value; } }
+    void RefreshKeyConflicts() { Mark("refresh"); }
+    void ShowKeyConflict(int target) { Mark("show"+target); }
+    void RefreshMultiplayerKeyRows() { Mark("rows"); }
+    void RebindKeys() {
+        var bindings=new[]{ cfgToggleKey,cfgShareKey,cfgInviteKey,cfgPickupCycleKey,cfgDropInfoToggleKey };
+        var keys=new[]{ KeyCode.Space,KeyCode.Tab,KeyCode.Return,KeyCode.Home,KeyCode.End };
+        lobbyPanelInput.AcceptPanelEdit("");
+        CommitRebindKey(0,KeyCode.None); CommitRebindKey(1,KeyCode.Escape);
+        CommitRebindKey(-1,KeyCode.Home); CommitRebindKey(5,KeyCode.End);
+        Check(events.Count==0 && Array.TrueForAll(bindings,entry=>entry.Value==KeyCode.None),"ignored keys and invalid targets");
+        multiplayerOptionsMenu.clearing=delegate { Mark("close"); };
+        for(int target=0;target<keys.Length;target++) {
+            events.Clear(); nativeRebindTarget=target;
+            Config.Save=delegate {
+                Check(bindings[target].Value==keys[target],"write before saving");
+                Mark("save");
+                if(target==3)throw new InvalidOperationException("offline save failure");
+            };
+            Time.unscaledTime=0.1f; Input.pressed=keys[target]; TickNativeKeyRebind();
+            Time.unscaledTime=0.25f; Input.pressed=KeyCode.Mouse0; TickNativeKeyRebind();
+            Check(nativeRebindTarget==target && events.Count==0,"arming interval and mouse ignored");
+            Input.pressed=keys[target]; TickNativeKeyRebind();
+            string expected="save=,"+(target==3?"log=,":"")+"log=,refresh=,show"+target+"=,rows=,close=";
+            Check(nativeRebindTarget==-1 && string.Join(",",events)==expected,"save, report, refresh, show, update rows and close");
+            for(int index=0;index<keys.Length;index++) {
+                KeyCode value=index<=target?keys[index]:KeyCode.None;
+                Check(bindings[index].Value==value && MultiplayerKey(index)==value,"only selected binding changes");
+            }
+        }
+    }
     static string MenuText(string english,string chinese) { return english; }
     bool UseUdpTransport() { return udpAllowed; } bool ReconnectCurrentClient(PeerHandle h) { return same; }
     void LeaveNetworkSession(string reason,bool notify) { Mark("leave"); } void ClearPeersAndEnemiesForEntry() { Mark("clear"); }
@@ -557,6 +594,7 @@ $fixture = @'
         Input.pressed=KeyCode.Escape;
         keyboard.TickNativeNetworkMenu();
         Check(keyboard.BlockedBoardBack(0,0), "keyboard Escape also blocks same-frame Back on the real menu route");
+        new EtgMultiplayerPlugin().RebindKeys();
         return checks;
     }
 '@

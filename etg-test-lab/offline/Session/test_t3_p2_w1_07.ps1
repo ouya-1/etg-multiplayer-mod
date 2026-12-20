@@ -84,14 +84,14 @@ $keep = @(
         if ($m -ne $chromeField -and $m -ne $chromeMethod) { $m.ToString() }
     }
     '}'
-    foreach ($name in 'SelectedBrowserRoom','BrowserFilterDue','RefreshBrowserFilter','SelectBrowserRow') {
+    foreach ($name in 'SelectedBrowserRoom','CanVerifyRoom','BrowserFilterDue','RefreshBrowserFilter','SelectBrowserRow') {
         $member = (One-BrowserMember $service $name).ToString()
         if ($name -in 'BrowserFilterDue','RefreshBrowserFilter') { $member.Replace('private static','internal static') } else { $member }
     }
     '}'
     foreach ($name in 'BrowserUiDisplayState','browserControls','browserUiDisplayState','browserJoin','SelectBrowserRow') { (One-BrowserMember $hostPart $name).ToString() }
     'internal struct RoomBrowserHost {'
-    foreach ($name in 'owner','RoomBrowserHost','Display','Menu','Template','InputAtlas','RoomRows','Rooms','Revision','OnlyJoinable','OnlyCompatible','Nearby','RequestDirectory','VerifyRoom','Now','Button','Label','Sprite','StyleInput') {
+    foreach ($name in 'owner','RoomBrowserHost','Display','Menu','Template','InputAtlas','RoomRows','Rooms','Revision','OnlyJoinable','OnlyCompatible','Nearby','Busy','Validating','NeedsRepair','RequestDirectory','VerifyRoom','Now','Button','Label','Sprite','StyleInput') {
         (One-BrowserMember $port $name).ToString()
     }
     '}'
@@ -153,6 +153,9 @@ public class EtgMultiplayerPlugin {
     NetworkAddressTextbox networkAddressInput = new NetworkAddressTextbox();
     dfButton[] networkSteamRoomRows = { new dfButton(), new dfButton(), new dfButton(), new dfButton(), new dfButton() };
     bool directoryOnlyJoinable, directoryOnlyCompatible, directoryNearby;
+    bool directoryBusy;
+    string directoryJoinTarget="", steamAvailabilityReason="";
+    static class SteamGameBridge { public const string InstallFailure="repair"; }
     uint directoryRevision;
     List<SteamRoomListing> directoryRooms = new List<SteamRoomListing>();
     string joined;
@@ -208,7 +211,9 @@ public class EtgMultiplayerPlugin {
         Check(!x.FilterDirty && !a.BrowserFilterDue(), "applied");
         x.Previous.Click(); Check(x.Page==0,"lower");
         x.Next.Click(); x.Next.Click(); x.Next.Click(); Check(x.Page==2,"last partial");
-        a.SelectBrowserRow(0); x.Join.Click(); Check(a.joined=="10","join selected");
+        a.SelectBrowserRow(0);
+        a.directoryJoinTarget="9"; x.Join.Click(); Check(a.joined==null,"existing verification retains its target");
+        a.directoryJoinTarget=""; x.Join.Click(); Check(a.joined=="10","join selected");
         a.directoryRooms.RemoveAt(10); a.directoryRevision++; a.RefreshBrowserFilter(); x.Next.Click();
         Check(x.Page==1 && a.browserUiDisplayState.browserFilterRevision==1,"exact page clamp");
         var old = x.IconAt(0);

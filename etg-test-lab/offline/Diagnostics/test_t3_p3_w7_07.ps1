@@ -7,7 +7,6 @@ function Get-W707Projection([string]$Root) {
     $opts=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
     $folder='src/Gameplay/ItemsAndOther/UI'
     $file="$folder/EtgMultiplayerKeyConflictNotice.cs"
-    $optfile="$folder/EtgMultiplayerKeyOptions.cs"
     $rev='6ff46b50b82ef087f1e2825ac5c23fb5f4532dbd'
     function Parse707([string]$s) {
         $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s,$opts)
@@ -56,21 +55,8 @@ function Get-W707Projection([string]$Root) {
         ResetForLanguageChange='internalvoidResetForLanguageChange(){keyConflictRescanClock.ResetForLanguageChange();}'
     }
     foreach($name in $wiring.Keys){if((Token707 (Member707 $live $name)) -cne $wiring[$name]){throw "state entry $name"}}
-    $originalOpts=git --no-optional-locks -C $Root show ("${rev}:"+$optfile)
-    if($LASTEXITCODE -ne 0){throw 'Cannot read pinned W7 options'}
-    $oldUI=(Parse707 ($originalOpts -join [char]10)).Members[0].Members[0]
-    # Every original KeyOptions member, including Harmony installer, handlers, and call order.
-    $optsAdded=@($expect.Keys)+@('keyConflictDisplay','MultiplayerKeyLabel','MultiplayerKey','TickKeyConflictNotice')
-    $kept=@($ui.Members | Where-Object { $id=if($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]){$_.Declaration.Variables[0].Identifier.Text}else{$_.Identifier.Text}; $id -cnotin $optsAdded })
-    if($kept.Count -ne $oldUI.Members.Count){throw 'KeyOptions member count'}
-    for($i=0;$i -lt $kept.Count;$i++){
-        $body=$kept[$i].ToString()
-        if($kept[$i].Identifier.ValueText -ceq 'OnMultiplayerKeyRowClicked'){
-            if([regex]::Matches($body,'keyConflictDisplay\.ConflictAt\(target\)').Count -ne 2){throw 'Modal read wiring'}
-            $body=$body.Replace('keyConflictDisplay.ConflictAt(target)','multiplayerKeyConflicts[target]')
-        }
-        if($body.Replace([string][char]13,'') -cne $oldUI.Members[$i].ToString()){throw "KeyOptions member $i"}
-    }
+    $click=Member707 $ui 'OnMultiplayerKeyRowClicked'
+    if([regex]::Matches($click.ToString(),'keyConflictDisplay\.ConflictAt\(target\)').Count -ne 2){throw 'Modal read wiring'}
     $all=$historic
     $nExpected=0
     foreach($old in @($before.Members) | Sort-Object {$_.Span.Start} -Descending){
@@ -186,4 +172,4 @@ namespace EtgMultiplayer {
 '@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5'
 $count=[EtgMultiplayer.W707Run]::Run()
-"PASS W7-07 C#5 exact pre/post methods, original options/Harmony and six adapters; real scan/matcher/notice runtime checks=$count, two instances."
+"PASS W7-07 C#5 conflict methods, modal read and six adapters; real scan/matcher/notice runtime checks=$count, two instances."

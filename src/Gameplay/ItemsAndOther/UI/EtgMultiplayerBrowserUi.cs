@@ -120,7 +120,7 @@ namespace EtgMultiplayer
                     delegate
                     {
                         SteamRoomListing selected = SelectedBrowserRoom(host.Display);
-                        if (selected != null && selected.Joinable) host.VerifyRoom(selected.Id);
+                        if (CanVerifyRoom(host, selected)) host.VerifyRoom(selected.Id);
                     });
                 browserDetails = host.Label("EtgmBrowserDetails");
                 browserDetails.ProcessMarkup = false;
@@ -196,6 +196,11 @@ namespace EtgMultiplayer
             foreach (SteamRoomListing room in state.browserFiltered)
                 if (room.Id == state.browserSelectedId) return room;
             return null;
+        }
+
+        private static bool CanVerifyRoom(RoomBrowserNative host, SteamRoomListing selected)
+        {
+            return selected != null && selected.Joinable && !host.NeedsRepair && !host.Busy && !host.Validating;
         }
 
         // Heading and cells share each boundary; no separately rounded column widths.
@@ -420,9 +425,8 @@ namespace EtgMultiplayer
                     + RoomBrowserNative.Text("Mode     ", "模式  ") + BrowserModeText(selected) + "\n"
                     + (english ? "Predicted ping: " : "预测延迟：") + selected.PingText(english) + "\n"
                     + RoomBrowserNative.VersionText(selected, english);
-            bool validating = host.Validating;
-            controls.Join.IsEnabled = !repair && selected != null && selected.Joinable && !host.Busy && !validating;
-            controls.Join.Text = validating ? RoomBrowserNative.Text("VERIFYING...", "验证房间...") : RoomBrowserNative.Text("JOIN SELECTED", "加入房间");
+            controls.Join.IsEnabled = CanVerifyRoom(host, selected);
+            controls.Join.Text = host.Validating ? RoomBrowserNative.Text("VERIFYING...", "验证房间...") : RoomBrowserNative.Text("JOIN SELECTED", "加入房间");
             controls.Previous.Text = "<";
             controls.Next.Text = ">";
             controls.Previous.IsEnabled = controls.Page > 0;
