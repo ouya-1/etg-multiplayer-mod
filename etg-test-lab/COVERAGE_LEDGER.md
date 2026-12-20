@@ -162,6 +162,20 @@
 - **版本边界**：本批 4 项协同与此前 `#147` 的双端加载日志为 `0.408.0`；本批 Forge、Bullet Hell、敌人、`#600` 和木箱怪均为 `0.409.0`。这些是同版本双开，不是混版拒绝实测。
 - **敌人副本过期清理**：`src/EtgMultiplayerMod.cs` 的 `TickEnemyGhosts` 对已采样且未终止的副本，以最近收包、创建和解除停放时间的最大值判断超时，不改真实收包时间。停放过且尚未收到首个姿态的非终态副本继续等待，避免预载阶段体刚恢复就被旧缓存时间戳误删。
 
+### Architecture V2：#3270 隔离双开复验（2026-12-20 至 21）
+
+主线 `7f062e76e`，0.410.0，wire255/compat410。同机 UDP，seed 892748981。`etgm-v2-live` 树 `etg-test-lab/runs/` 保留原始 `run.json`、双端事件、日志及各自判定。共 23 对（22 headless、1 desktop），逐次原判 **5 PASS、7 GREEN、4 FAIL、4 RED、3 YELLOW**。均见双端预加载补丁、候选加载、大厅同步、退出 0 和零残留；不把退出码或 headless 日志豁免当成无错误。另有一次混编独立探针导致的编译失败，未启动游戏，不计对数。
+
+原 #2474 的 12 组 headless 按场景去重 **11 过、1 失败**。表内短名指 `v2_3270_` 后缀，四专项用 `20261220_` 后的时间定位。报告取 `result.json`、`*_summary.json` 或 `gun_goop_report.json`，不合并不同运行的事件。
+
+| 范围 | 本次归档与判定 |
+|---|---|
+| 大厅、滚桶 | `foyer` PASS；`kickable` FAIL，客机破碎后仍报 rolling。另测 `desktop` D3D11 同场景 FAIL，主客错误记录 38/32，详见 #3271。 |
+| 重构四专项 | `234610` 挂点、`234738` 复活、`235326` 传送、`235459` 返厅 PASS。`234912`、`235040` 旧反射 FAIL 保留。 |
+| 锁箱、同伴、拾取 | `chest_key_sweep` 普通锁箱、`companion_sweep` 乌龟/便携炮塔、`pickup_sweep` 67/147/727 双端六阶段均 GREEN。另测 `coin` 68 双端两阶段 GREEN，提交序号 1、2。 |
+| 商店、神龛、卖坑 | `shop_txn` 两种钥匙交易、`shrine_native` YV/玻璃、`sell_credit` 净化/卖坑均 GREEN；卖坑两端四笔 5+5+1+5。`shop_sweep` 旧发号 RED；`shrine_pair_sweep`、`shrine_sell_sweep`、`sell_coin` 缺原生效果、出币或逐币入账证据 YELLOW 保留。烟测不外推全目录。 |
+| 另测枪械 Goop | `gun_goop` 旧状态读取、`goop_capture` 旧发布挂点及静默失败、`goop_journal` 608 主机等待客机超时均 RED。末次 384/132/333 双向 6 GREEN，608 主机未完成、其余 3 未运行，4 YELLOW。#3272 继续跟踪，不代完整快照验收。 |
+
 ### 11. #2419–#2473 重构收尾实机验证
 
 - **候选与验收工具分开记账。** 12 份归档的 `run.json.modSha256` 均为候选 `aa4c5213` 的 `4016E1550BBC329C663CDC7BB94D18667285192224D476B15217F5549EF63219`，双端 BepInEx 均加载 `0.409.0`；部署事件另证实 `com.local.etg.multiplayer`、wire `255`、compat `409`。`dc9b1c4a` 引入验证套件，`585c4f83` 加强分析和夹具，本节是文档收尾记录；它们不是此表的运行候选，也不表示用这些提交另验了 DLL。
