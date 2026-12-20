@@ -1879,7 +1879,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         Type mod = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
         if (mod == null) throw new MissingMemberException("EtgMultiplayerPlugin");
         Patch(AccessTools.Method(mod, "TrySendWorldPacketToPeer"), null, "SSTrySend");
-        Patch(AccessTools.Method(mod, "ApplyIncomeCommit"), "SSCreditBefore", "SSCreditAfter");
+        Type claims = mod.Assembly.GetType("EtgMultiplayer.CurrencyClaimCoordinator", true);
+        Patch(AccessTools.Method(claims, "ApplyIncomeCommit"), "SSCreditBefore", "SSCreditAfter");
         if (role == "host")
         {
             Patch(AccessTools.Method(mod, "HandleShrineUsePacket"), "SSUseBefore", "SSUseAfter");
@@ -2211,29 +2212,29 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         catch (Exception e) { active.Warn("shrine_sell_coin", e); }
     }
 
-    static long IncomeApplied(object mod)
+    static long IncomeApplied(object port)
     {
-        object progress = GateField(StateOwner(mod, "currencyState"), "coinIncomeProgress");
+        object progress = GateField(PickupField(port, "State"), "coinIncomeProgress");
         return (long)PickupField(progress, "IncomeAppliedDelta");
     }
 
-    public static void SSCreditBefore(object __instance, out long __state)
+    public static void SSCreditBefore(object __0, out long __state)
     {
         ShrineSaleTrace t = SSActive();
         __state = Int64.MinValue;
         if (t == null || t.operation <= 0) return;
-        try { __state = IncomeApplied(__instance); }
+        try { __state = IncomeApplied(__0); }
         catch (Exception e) { active.Warn("shrine_sell_credit_before", e); }
     }
 
-    public static void SSCreditAfter(object __instance, object __0, long __state, bool __runOriginal)
+    public static void SSCreditAfter(object __0, object __1, long __state, bool __runOriginal)
     {
         ShrineSaleTrace t = SSActive();
         if (t == null || __state == Int64.MinValue || !__runOriginal) return;
         try
         {
-            uint coin = (uint)PickupField(__0, "CoinId");
-            long delta = IncomeApplied(__instance) - __state;
+            uint coin = (uint)PickupField(__1, "CoinId");
+            long delta = IncomeApplied(__0) - __state;
             if (coin == 0 || delta <= 0 || (active.role == "host" && !t.coins.Contains(coin))) return;
             active.Add("sale_credit", "{\"coinId\":" + Num(coin) + ",\"delta\":" + Num(delta) + "}");
         }
