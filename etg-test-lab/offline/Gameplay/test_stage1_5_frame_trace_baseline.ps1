@@ -324,7 +324,7 @@ public static class Stage15FrameTrace
             direct.IndexOf("chestCarryAuthorityEnabled=runtimeConfig.ChestCarryAuthority.Value") + 1 ==
                 direct.IndexOf("InitRoomVisibilityDiagnostics"), "Startup config placement");
         Require(flat.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c =>
-            Tokens(c.Expression) == "Config.Bind") == 28, "Startup Config.Bind count");
+            Tokens(c.Expression) == "Config.Bind") == 30, "Startup Config.Bind count");
         return flat;
     }
 

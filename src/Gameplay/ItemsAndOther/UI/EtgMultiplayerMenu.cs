@@ -198,7 +198,7 @@ namespace EtgMultiplayer
             public bool steamBoardUsingFallback;
 
             public EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.Frame ruleDialogFrame;
-            public dfLabel ruleTitle, rulePlayers, rulePreset, ruleSummary, rulePreview, ruleDraftPreview;
+            public dfLabel ruleTitle, rulePlayers, rulePreset, ruleSummary, rulePreview, ruleDraftPreview, ruleAttackHint;
             public dfButton rulePrevious, ruleNext, ruleCustom, ruleCancel, ruleApply, ruleReset;
             public readonly dfButton[] ruleChecks = new dfButton[3], ruleTabs = new dfButton[4],
                 ruleLoads = new dfButton[3], ruleMinus = new dfButton[6], rulePlus = new dfButton[6];

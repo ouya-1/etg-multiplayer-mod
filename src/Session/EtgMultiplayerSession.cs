@@ -1882,6 +1882,7 @@ namespace EtgMultiplayer
                 statsLastSentRevision.Remove(identity);
                 playerVitals.Remove(slot);
                 ClearSlotVitalsEquipment(slot);
+                ReleasePersonalLootSlot(slot);
                 statsTable.Remove(slot);
                 curseBySlot.Remove(slot);
                 coopLives[slot] = new CoopLife { lifeRevision = GetCoopLife(slot).lifeRevision + 1u };

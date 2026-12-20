@@ -162,6 +162,22 @@
 - **版本边界**：本批 4 项协同与此前 `#147` 的双端加载日志为 `0.408.0`；本批 Forge、Bullet Hell、敌人、`#600` 和木箱怪均为 `0.409.0`。这些是同版本双开，不是混版拒绝实测。
 - **敌人副本过期清理**：`src/EtgMultiplayerMod.cs` 的 `TickEnemyGhosts` 对已采样且未终止的副本，以最近收包、创建和解除停放时间的最大值判断超时，不改真实收包时间。停放过且尚未收到首个姿态的非终态副本继续等待，避免预载阶段体刚恢复就被旧缓存时间戳误删。
 
+### Architecture V2：#3271、#3272、#3274–#3277（2026-12-21）
+
+`etgm-v2-fixes/etg-test-lab/runs/`，同机隔离 UDP，除特别说明外 headless；滚桶、前厅、Goop、商店 seed 892748981。前次结果不改写，未用 WINDOW。`accept_` 为集成候选，`base_` 为加观测的修复前对照。
+
+**最终受影响场景**（`final_`，真实进程、受控输入）：滚桶 `headless` PASS；`pad` 普通敌人 GREEN，12/12 原生辅助生效，退役无自有登记；`pillars` 四柱 GREEN，wire 46–49 各端各 5 个可见样本，四体均退役；`shop` 丢首个确认后 4/4 GREEN，同一普通钥匙交易收到两次回执，待单清空、余额和版本仅增加一次；`goop` 10/10 GREEN，608 主机发起 506 格、1877/5237 applied，客机发起 490 格、2048/2048 applied，均 0 stale。以终态判收敛，快照覆盖不算逐条应用。五组后仅将房间类型写为全名以保持源码 Harmony 清单，未据此重开旧场景。
+
+本轮共 29 对（24 headless、5 D3D11），全部双端退出 0、无 runnerError、无残留。包含修复前和返工中的非绿组，不按进程计通过率。桌面原生错误和墙王整根残留仍按原判失败。
+
+- `base_headless` 静止但保留滚动片段，旧判 INVALID；`base_desktop` 爆炸帧仍报滚动，后续位置不变。`burst_headless`、`guard_headless` PASS；`base`、`burst`、`hud`、`guard` 各自的 `_desktop` 仍 FAIL。`accept_headless` PASS：网络桶 859399114，主客各一次已注册注销，踢后 12/13 个滚动样本，破碎→销毁分别帧 6203→6223、2475→2501，破后均固定 (82.5,74)，终点后零滚动。`accept_foyer` PASS。
+- `accept_desktop` D3D11 **FAIL**：同一网络桶，主客实例 −99544/−93074，各一次已注册注销、8 个踢后滚动样本，破碎→销毁帧 5243→5254、1673→1688；破后各自固定 (82.5,70.6875)，终点后零滚动。两端完成场景，原比较器先拒绝错误记录，未过滤。`guard_desktop` 主客 19/16 条 Unity 错误中 GameManager 创建仍由 DrawNotices 引发。移至 OnGUI 总入口后不再从插件绘制触发，消失的是同步 loaded bank；余 18/15 条各有相邻、同帧、同文 BepInEx 镜像，非 66 个独立问题。
+- 逐类栈：桌面 XInputInterface32 位数冲突来自 InControl 检测；异步音频来自 FoyerPreloader；中局存档检查 VerifyAndLoadMidgameSave、前厅 StartupFoyerChecks、NONE 标志 MassiveSaveFlagSwitchboard、图鉴 EnsureExistence；Brent 为 FoyerAlternateGunShrineController.Start，材质 `_StencilVal` 为 PlayerController.UpdateStencilVal。种子来自 GameManager 初始化及设置（含受控开局调用），退出存档诊断来自 OnApplicationQuit，未改游戏 DLL、素材或存档。此归因不是原版无 Mod 对照，桌面整体验收未过。
+- `base_goop` RED：608_host 等待超时。`burst_goop` 有 4 项因诊断误占 caseId 而缺证，不转绿；`hud_goop` 9 绿 1 红，608_host 重复应用。`integrated_goop`、`accept_goop` 各 10/10 GREEN：384 干控、132、333、608、196 主客全覆盖。后者 608_host 静默期间两端各自 476 格、cut 9052、pending/unresolved/flood 均零，无待快照；终态按原分析器，未用两条异步监测记录冒充同帧比较。
+- `integrated_shop` 正常购买、`accept_shop` 设 `ETG_LAB_SHOP_DROP_CREDIT=1`，均 4/4 GREEN。仅测试驱动丢弃首份普通钥匙 Committed；同交易两次实收，待单清空，客机余额 1→2、版本 0→1，未重复入账。余额不足、个人货架、Flynt 同跑。
+- `accept_boss_`、修正 Harmony 二参 ABI 后 `abi_boss_` 各跑墓穴两个原生房。`3f11bbbc` 四柱均 GREEN，四体分别配对；`f3b04a06` 墙王均 RED。后者主机 wire 51、对象 −115168 已退网和注销，`wall_terminal` 实测 AIActor、HealthHaver、BehaviorSpeculator 都已销毁，根仍 active 且无三组件，客机整根销毁。核原生死亡协程销毁的正是三组件；不豁免旧严格终点。受控入场、原生伤害与退场不代表自然通关、胜利或画面验收。
+- 手柄：`ETG_LAB_PAD_AIM=1` 配合 `sweep/run_enemy_sweep.ps1 -Guids 01972dee89fc4404a5c408d50007dad5`。同一客机有效副本，注入 InControl 右摇杆，按每帧实际目标中心比较原生方法在辅助关/开时的输出，未直接写瞄准点。`pad_base` 登记 0、开关均偏约 5°；`pad_aim` 登记 1、开启后 ≤0.020°，退役 0。两者整组仍 RED：主机出生切待机时各一次 INVALID_ROOT_POSE。`pad_terminal` 与 `final_pad` 整组 GREEN：主机 Once 停播原始游标 4，实际第 3 帧（从 0 起），贴图 363、同图集。最终 12/12 个样本各自满足摇杆有效、非键鼠、唯一目标、关 >1° 且开 <1°；实测关 5.01188°–5.01865°，开 0°–0.01979°，退役登记 0。未验物理手柄、光束武器、异地或真实 Steam。
+
 ### Architecture V2：#3270 隔离双开复验（2026-12-20 至 21）
 
 主线 `7f062e76e`，0.410.0，wire255/compat410。同机 UDP，seed 892748981。`etgm-v2-live` 树 `etg-test-lab/runs/` 保留原始 `run.json`、双端事件、日志及各自判定。共 23 对（22 headless、1 desktop），逐次原判 **5 PASS、7 GREEN、4 FAIL、4 RED、3 YELLOW**。均见双端预加载补丁、候选加载、大厅同步、退出 0 和零残留；不把退出码或 headless 日志豁免当成无错误。另有一次混编独立探针导致的编译失败，未启动游戏，不计对数。

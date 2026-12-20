@@ -8,6 +8,8 @@ $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $owners = 'KeyOptions','Menu','FoyerLobby','PersonalPause','LayoutBarrier','GenerationTrace','CompatChestReconnect','HuntProgress','GenerationAuthority'
 $parts=@()
 $checks=@()
+$rowNames = (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.KeyConflictDisplayState.RowNames').Source
+$parts += "internal static class KeyConflictDisplayState { $rowNames }"
 foreach ($name in $owners) {
     $type = $name+'TailState'
     $owner = $type.Substring(0,1).ToLowerInvariant()+$type.Substring(1)
@@ -118,6 +120,8 @@ public class EtgMultiplayerPlugin : ChestReconnectSnapshotFlow.IPort {
         EtgMultiplayerPlugin a = new EtgMultiplayerPlugin(), b = new EtgMultiplayerPlugin();
         // OWNERS
         Check(a.menuTailState.reopenNetworkMenuAt == -1f && a.menuTailState.addressClipboardFrame == -1);
+        Check(a.keyOptionsTailState.rows.Length == KeyConflictDisplayState.RowNames.Length &&
+            !Object.ReferenceEquals(a.keyOptionsTailState.rows,b.keyOptionsTailState.rows));
         Check(a.personalPauseTailState.personalPauseClosedFrame == -1);
         a.networkPresentationUi.hudClock.CheckPair(b.networkPresentationUi.hudClock);
         FoyerLobbyTailState ui = a.foyerLobbyTailState;

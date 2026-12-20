@@ -125,6 +125,47 @@ internal static class SharedKeysTests
 
 #if ETGM_SHARED_KEY_SETTLEMENT_TEST
     // Include src/EtgMultiplayerSharedKeys.cs too for the Unity-free runtime decisions.
+    private static void ShopReconnect()
+    {
+        SharedKeyPacket request = new SharedKeyPacket {
+            MessageCode = SharedKeyWire.Request, RunId = A, FloorGeneration = 1, PlayerId = B,
+            Reason = SharedKeyReason.ShopPurchase, Category = SharedKeyCategory.Shop,
+            Phase = SharedKeyPhase.Credit, TargetId = 19, Draw = 2, StockGeneration = 3, Amount = 1, TxId = 51
+        };
+        SharedKeyPacket retry;
+        Check(SharedKeyWire.TryDecode(SharedKeyWire.Encode(request), out retry) && retry.Equals(request), "purchase roundtrip");
+        Check(!SharedKeySettlement.Expired(retry, A, 1, B, false, 45f, 5f), "credit survives reconnect");
+        Check(SharedKeySettlement.Expired(retry, B, 1, B, false, 45f, 5f)
+            && SharedKeySettlement.Expired(retry, A, 2, B, false, 45f, 5f)
+            && SharedKeySettlement.Expired(retry, A, 1, A, false, 45f, 5f), "retry scoped to run, floor and buyer");
+        SharedKeyLedger ledger = new SharedKeyLedger();
+        ledger.ResetForNewRun(A, 0);
+        Check(!ledger.HasShopPurchase(retry), "unverified new sale");
+        Check(ledger.TryCreditShopPurchase(B, 19, 2, 3, 1), "verified sale");
+        long version = ledger.Version;
+        Check(ledger.HasShopPurchase(retry) && ledger.Version == version && ledger.SharedKeyCount == 1,
+            "lost reply acknowledged without granting twice");
+        SharedKeyLedger restored = new SharedKeyLedger();
+        restored.ImportCheckpoint(ledger.ExportCheckpoint());
+        Check(restored.HasShopPurchase(retry), "purchase survives checkpoint");
+        SharedKeyPacket other = retry; other.PlayerId = A;
+        Check(!restored.HasShopPurchase(other), "different buyer");
+        other = retry; other.StockGeneration++;
+        Check(!restored.HasShopPurchase(other), "different stock generation");
+        other = retry; other.TargetId += 1L << 32;
+        Check(!restored.HasShopPurchase(other), "no shop ID truncation");
+        other = retry; other.Draw++;
+        Check(!restored.HasShopPurchase(other), "different slot");
+        restored.AdvanceFloor(2);
+        Check(!restored.HasShopPurchase(retry), "new floor clears receipts");
+        other = retry; other.Amount = 2;
+        Check(!SharedKeySettlement.ShopCredit(other), "invalid credit");
+        other = retry; other.Category = SharedKeyCategory.Direct; other.Reason = SharedKeyReason.Direct;
+        Check(SharedKeySettlement.Expired(other, A, 1, B, false, 45f, 5f), "bottle still times out");
+        other = retry; other.Phase = SharedKeyPhase.Reserve; other.Category = SharedKeyCategory.Lock;
+        Check(SharedKeySettlement.Expired(other, A, 1, B, false, 5f, 5f), "Flynt reservation still expires");
+    }
+
     private static void Settlement()
     {
         Check(SharedKeySettlement.CurrentFloor(3, 3, 3, 3), "peer loaded floor");
@@ -374,6 +415,7 @@ internal static class SharedKeysTests
         Credits();
         ShopAndBottleReceipts();
 #if ETGM_SHARED_KEY_SETTLEMENT_TEST
+        ShopReconnect();
         Settlement();
 #endif
         Spend();

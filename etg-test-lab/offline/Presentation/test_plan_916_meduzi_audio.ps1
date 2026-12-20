@@ -187,6 +187,7 @@ public class Plan916Plugin : IHost {
     void ReleaseBossCombatViewLease(GameManager gm,bool a){} void DestroyBossIntroActors(int id){}
     void ApplyBossRoomPitTiles(object room,bool on){}
     void ClearDragunHeadFocus(){} HashSet<int> clientBossFocus=new HashSet<int>();
+    HashSet<int> bossIntroMotions=new HashSet<int>();
     void ClearSilentBossIntros(){} void ClearHostBossState(){} void ResetTerminalCoordination(){}
     void ClearPastScene(){} void ClearClientPilotPastPlay(){} void ClearBossDeathView(){} void ClearBossChildren(){}
     void ClearGunonReplays(){} void ClearGuideReplays(){} void ClearConvictReplays(){} void ClearHelicopterDeaths(){}
@@ -309,7 +310,9 @@ public class Plan916Plugin : IHost {
         Require(other.spriteAnimator.MuteAudio && gm.PreventPausing && gm.input=="etgm-boss-intro"
             && GameManager.IsBossIntro && zoom,"reset preconditions");
         int stops=root.stops; root.throwStop=true;
+        bossIntroMotions.Add(1);
         ClearBossState();
+        Require(bossIntroMotions.Count==0,"boss intro motion cleanup");
         Require(root.stops==stops+1 && !root.MuteAudio && !root.ignoreTimeScale
             && !other.spriteAnimator.MuteAudio && !meduziIntroCore.Started,"throwing stop leaked lease");
         Require(!clientBossIntro && !gm.PreventPausing && gm.input==null && !GameManager.IsBossIntro && !zoom

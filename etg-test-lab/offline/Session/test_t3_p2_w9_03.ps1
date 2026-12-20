@@ -357,7 +357,7 @@ $core = [IO.File]::ReadAllText((Join-Path $src 'Runtime/EtgMultiplayerLobbyPanel
 $fixture = @'
     readonly SessionAdmissionTransitionsCore sessionAdmission = new SessionAdmissionTransitionsCore();
     readonly RunIdentityHelloStateCore runIdentityHello = new RunIdentityHelloStateCore();
-    internal enum KeyCode { None, Escape, Space, Tab, Return, Home, End, Mouse0=100, Mouse6=106 }
+    internal enum KeyCode { None, Escape, Space, Tab, Return, Home, End, T, H, Mouse0=100, Mouse6=106 }
     internal static class Time { internal static int frameCount; internal static float unscaledTime; }
     internal static class Input {
         internal static KeyCode pressed; internal static int reads;
@@ -448,18 +448,18 @@ $fixture = @'
     sealed class Binding { internal KeyCode Value; }
     sealed class Preferences { internal Action Save; }
     readonly Binding cfgToggleKey=new Binding(), cfgShareKey=new Binding(), cfgInviteKey=new Binding(),
-        cfgPickupCycleKey=new Binding(), cfgDropInfoToggleKey=new Binding();
+        cfgPickupCycleKey=new Binding(), cfgDropInfoToggleKey=new Binding(), cfgSignalWheelKey=new Binding(), cfgPingKey=new Binding();
     readonly Preferences Config=new Preferences();
     KeyCode DropInfoToggleKey { get { return cfgDropInfoToggleKey.Value; } }
     void RefreshKeyConflicts() { Mark("refresh"); }
     void ShowKeyConflict(int target) { Mark("show"+target); }
     void RefreshMultiplayerKeyRows() { Mark("rows"); }
     void RebindKeys() {
-        var bindings=new[]{ cfgToggleKey,cfgShareKey,cfgInviteKey,cfgPickupCycleKey,cfgDropInfoToggleKey };
-        var keys=new[]{ KeyCode.Space,KeyCode.Tab,KeyCode.Return,KeyCode.Home,KeyCode.End };
+        var bindings=new[]{ cfgToggleKey,cfgShareKey,cfgInviteKey,cfgPickupCycleKey,cfgDropInfoToggleKey,cfgSignalWheelKey,cfgPingKey };
+        var keys=new[]{ KeyCode.Space,KeyCode.Tab,KeyCode.Return,KeyCode.Home,KeyCode.End,KeyCode.T,KeyCode.H };
         lobbyPanelInput.AcceptPanelEdit("");
         CommitRebindKey(0,KeyCode.None); CommitRebindKey(1,KeyCode.Escape);
-        CommitRebindKey(-1,KeyCode.Home); CommitRebindKey(5,KeyCode.End);
+        CommitRebindKey(-1,KeyCode.Home); CommitRebindKey(7,KeyCode.End);
         Check(events.Count==0 && Array.TrueForAll(bindings,entry=>entry.Value==KeyCode.None),"ignored keys and invalid targets");
         multiplayerOptionsMenu.clearing=delegate { Mark("close"); };
         for(int target=0;target<keys.Length;target++) {

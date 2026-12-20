@@ -134,6 +134,9 @@ public static class BelloAllocationTest
     }
 }
 '@
+$reactions = [IO.File]::ReadAllText((Resolve-EtgmSrc $root 'EtgMultiplayerBelloReaction.cs'))
+$apply = [regex]::Match($reactions, '(?ms)^        private void ApplyBelloReaction\(.*?^        \}').Value
+if (!$apply) { throw 'Missing ApplyBelloReaction' }
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"
 $check
 namespace Baseline {
@@ -143,7 +146,86 @@ $fixture
 namespace Working {
 $after
 $fixture
+namespace EtgMultiplayer {
+    public class BelloReplay {
+        class PlayerController {
+            public object CurrentRoom=new object(),gameObject=new object();
+            public bool ForceRefreshInteractable;
+            public enum EscapeSealedRoomStyle { TELEPORTER }
+            public void EscapeRoom(EscapeSealedRoomStyle style,bool force) {}
+        }
+        class GameManager {
+            public static GameManager Instance=new GameManager();
+            public PlayerController[] AllPlayers={new PlayerController(),null,new PlayerController()};
+            public PlayerController BestActivePlayer { get { return AllPlayers[0]; } }
+        }
+        static class AkSoundEngine { public static void PostEvent(string name,object target) {} }
+        class Component {
+            public bool enabled;
+            public float FacingDirection;
+            public void SendEvent(string name) {}
+            public void SetActive(bool active) {}
+            public void InterruptAndDisable() {}
+        }
+        class BaseShopController {
+            public BelloShopState State;
+            public int Hits=0;
+            public static bool Empty=false;
+            public Component shopkeepFSM=new Component(),cat=new Component();
+            public void SetState(BelloShopState state) { State=state; }
+            public void LockItems() {}
+        }
+        class tk2dSpriteAnimationClip { public int[] frames=new int[8]; }
+        class tk2dSpriteAnimator : Component {
+            public tk2dSpriteAnimationClip CurrentClip=new tk2dSpriteAnimationClip();
+            public tk2dSpriteAnimationClip GetClipByName(string name) { return CurrentClip; }
+            public void Play(tk2dSpriteAnimationClip clip,float start,float end,bool loop) {}
+            public int frame;
+            public void SetFrame(int value,bool play) { frame=value; }
+        }
+        static class Mathf { public static int Min(int left,int right) { return Math.Min(left,right); } }
+        class Keeper {
+            public bool IsTalking=false,IsInteractable;
+            public Component aiAnimator=new Component(),behaviorSpeculator=new Component();
+            public tk2dSpriteAnimator spriteAnimator=new tk2dSpriteAnimator();
+        }
+        class BelloBinding {
+            public object Room=new object();
+            public Keeper Keeper=new Keeper();
+            public bool PresentationOwned,TeleportApplied;
+            public uint AppliedSequence;
+            public BaseShopController Shop=new BaseShopController();
+        }
+        static BelloShopState ReadBelloState(BaseShopController shop) { return shop.State; }
+        static readonly System.Reflection.FieldInfo belloStateField=typeof(BaseShopController).GetField("State"),
+            belloHitCountField=typeof(BaseShopController).GetField("Hits"),belloEmptyField=typeof(BaseShopController).GetField("Empty");
+        static readonly System.Reflection.MethodInfo belloStateSetter=typeof(BaseShopController).GetMethod("SetState"),
+            belloLockItemsMethod=typeof(BaseShopController).GetMethod("LockItems");
+$apply
+        public void Run() {
+            var binding=new BelloBinding();var players=GameManager.Instance.AllPlayers;
+            var frame=new BelloReactionFrame { Shop=1, Clip="idle", HitCount=1, Interactable=true };
+            for(uint seq=1;seq<=30;seq++) {
+                frame.Sequence=seq;frame.Facing=seq;frame.AnimationFrame=(ushort)(seq%8);
+                if(seq==11) { frame.State=BelloShopState.GunDrawn;frame.HitCount=2; }
+                if(seq==21) { frame.State=BelloShopState.Hostile;frame.HitCount=3;frame.Interactable=false; }
+                players[0].ForceRefreshInteractable=false;players[2].ForceRefreshInteractable=seq==13;
+                ApplyBelloReaction(binding,frame);
+                bool transition=seq==11 || seq==21;
+                if(players[0].ForceRefreshInteractable!=transition || players[2].ForceRefreshInteractable!=(transition || seq==13))
+                    throw new Exception("unexpected label refresh at "+seq);
+                if(binding.AppliedSequence!=seq || binding.Shop.State!=frame.State || binding.Shop.Hits!=frame.HitCount
+                    || binding.Keeper.spriteAnimator.frame!=frame.AnimationFrame || binding.Keeper.aiAnimator.FacingDirection!=seq
+                    || binding.Keeper.IsInteractable!=frame.Interactable) throw new Exception("reaction lost at "+seq);
+            }
+        }
+    }
+}
+namespace HutongGames.PlayMaker.Actions {
+    static class EndConversation { public static void ForceEndConversation(object keeper) {} }
+}
 }
 "@
 [BelloAllocationTest]::Run()
+[Working.EtgMultiplayer.BelloReplay]::new().Run()
 'PASS'

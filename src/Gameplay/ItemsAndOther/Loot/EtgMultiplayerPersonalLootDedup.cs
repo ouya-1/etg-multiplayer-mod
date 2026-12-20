@@ -259,6 +259,12 @@ namespace EtgMultiplayer
             Array.Clear(recordedSlotEquipment, 0, recordedSlotEquipment.Length);
         }
 
+        private void ReleasePersonalLootSlot(int slot)
+        {
+            personalSlotSeenPickups.Remove(slot);
+            foreach (var rewards in personalRewardRolls.Values) rewards.Remove(slot);
+        }
+
         private void RecordPersonalSlotEquipmentText(int slot, string equipText)
         {
             if (slot < 0 || slot > MaxPeers || string.IsNullOrEmpty(equipText)) return;

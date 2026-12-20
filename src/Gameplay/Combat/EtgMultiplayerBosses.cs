@@ -34,6 +34,7 @@ namespace EtgMultiplayer
         private static readonly FieldInfo GullIntroPhase = AccessTools.Field(typeof(GatlingGullIntroDoer), "m_currentPhase");
         private static readonly FieldInfo GullIntroGun = AccessTools.Field(typeof(GatlingGullIntroDoer), "gunObject");
         private readonly Dictionary<int, BossFrame> bossFrames = new Dictionary<int, BossFrame>();
+        private readonly Dictionary<int, BossIntroMotion> bossIntroMotions = new Dictionary<int, BossIntroMotion>();
         private readonly Dictionary<int, BossFrame> incomingBossFrames = new Dictionary<int, BossFrame>();
         private readonly Dictionary<int, tk2dSprite> bossIntroSprites = new Dictionary<int, tk2dSprite>();
         private readonly Dictionary<int, tk2dSprite> bossIntroGuns = new Dictionary<int, tk2dSprite>();
@@ -261,6 +262,62 @@ namespace EtgMultiplayer
                 + "/sendNoBar:" + bossesState.bossSendSkipNoBar + "/sendDead:" + bossesState.bossSendSkipDead
                 + "/sendNoRoom:" + bossesState.bossSendSkipNoRoom + "/sendNoSprite:" + bossesState.bossSendSkipNoSprite
                 + "/sendPass:" + bossesState.bossSendAcceptedTogether;
+        }
+
+        private sealed class BossIntroMotion
+        {
+            private const float BlendSeconds = .1f;
+            private const float MaxGapSeconds = .25f;
+            private const float MaxStepSquared = 16f;
+            private BossFrame target;
+            private float started, zoomStart, heightStart;
+            private Vector2 cameraStart, offsetStart;
+            private Vector3 spriteStart;
+            internal Vector2 camera, offset;
+            internal Vector3 sprite;
+            internal float zoom, height;
+
+            internal void Sample(BossFrame frame, float now)
+            {
+                if (!ReferenceEquals(target, frame))
+                {
+                    bool continuous = target != null && target.id == frame.id && target.room == frame.room
+                        && target.phase == frame.phase && target.hostManualCamera == frame.hostManualCamera
+                        && now >= started && now - started <= MaxGapSeconds;
+                    if (continuous && now - started < BlendSeconds && target.flags == frame.flags
+                        && target.camera == frame.camera && target.zoomCurrent == frame.zoomCurrent
+                        && target.spriteOffset == frame.spriteOffset && target.introHeight == frame.introHeight
+                        && (target.introPosition - frame.introPosition).sqrMagnitude == 0f)
+                    {
+                        target = frame;
+                        Evaluate(now);
+                        return;
+                    }
+                    if (continuous) Evaluate(now);
+                    bool pan = continuous && (frame.camera - camera).sqrMagnitude <= MaxStepSquared;
+                    cameraStart = pan ? camera : frame.camera;
+                    zoomStart = pan ? zoom : frame.zoomCurrent;
+                    offsetStart = continuous && (frame.spriteOffset - offset).sqrMagnitude <= MaxStepSquared
+                        ? offset : frame.spriteOffset;
+                    bool move = continuous && ((target.flags ^ frame.flags) & (8 | 16 | BossIntroFlagDummySource)) == 0
+                        && (frame.introPosition - sprite).sqrMagnitude <= MaxStepSquared;
+                    spriteStart = move ? sprite : frame.introPosition;
+                    heightStart = move ? height : frame.introHeight;
+                    started = now;
+                    target = frame;
+                }
+                Evaluate(now);
+            }
+
+            private void Evaluate(float now)
+            {
+                float progress = Mathf.Clamp01((now - started) / BlendSeconds);
+                camera = Vector2.Lerp(cameraStart, target.camera, progress);
+                zoom = Mathf.Lerp(zoomStart, target.zoomCurrent, progress);
+                offset = Vector2.Lerp(offsetStart, target.spriteOffset, progress);
+                sprite = Vector3.Lerp(spriteStart, target.introPosition, progress);
+                height = Mathf.Lerp(heightStart, target.introHeight, progress);
+            }
         }
 
         private sealed class BossFrame
@@ -1044,6 +1101,7 @@ namespace EtgMultiplayer
             List<HealthHaver> visible = bossesState.bossScratchVisible; visible.Clear();
             List<long> signature = bossScratchSignature; signature.Clear();
             BossFrame running = null;
+            BossIntroMotion runningMotion = null;
             PortraitSlideSettings runningPortrait = null;
             // #317 E8：肖像相位不能再用 bit3 判 Gull（bit3 语义改后非 Gull 入场期也会置位）；
             // 用组件判定保持 Gull=12、其它=3 的既有行为。
@@ -1060,6 +1118,14 @@ namespace EtgMultiplayer
                         continue;
                     }
                     AIActor actor = state.actor;
+                    BossIntroMotion motion = null;
+                    if ((frame.flags & 1) != 0)
+                    {
+                        if (!bossIntroMotions.TryGetValue(frame.id, out motion))
+                            bossIntroMotions.Add(frame.id, motion = new BossIntroMotion());
+                        motion.Sample(frame, Time.unscaledTime);
+                    }
+                    else if (bossIntroMotions.Count != 0) bossIntroMotions.Remove(frame.id);
                     // #242：boss prefab 带 invisibleUntilAwaken，而副本没有原生 Awaken 流程 ⇒ 它的
                     // AIActor.State 永远是 ActorState.Inactive ⇒ AIActor.OnEnable 把 IsGone 置 true
                     // （decompiled/AIActor.cs:2062-2065）、renderer 关掉、刚体不碰人。
@@ -1122,7 +1188,8 @@ namespace EtgMultiplayer
                         if (!ReferenceEquals(actor.sprite.transform, actor.transform))
                         {
                             Vector3 local = actor.sprite.transform.localPosition;
-                            local.x = frame.spriteOffset.x; local.y = frame.spriteOffset.y;
+                            Vector2 offset = motion == null ? frame.spriteOffset : motion.offset;
+                            local.x = offset.x; local.y = offset.y;
                             actor.sprite.transform.localPosition = local;
                         }
                         else bossesState.bossRootPinsSkipped++;
@@ -1148,6 +1215,7 @@ namespace EtgMultiplayer
                     if ((frame.flags & 1) != 0)
                     {
                         running = frame;
+                        runningMotion = motion;
                         runningPortrait = BossPortraitSettings(actor, player.CurrentRoom);
                         runningGull = actor.GetComponent<GatlingGullIntroDoer>() != null;
                     }
@@ -1183,14 +1251,14 @@ namespace EtgMultiplayer
             if (running != null)
             {
                 BeginClientBossIntro();
-                gm.MainCameraController.OverridePosition = running.camera.ToVector3ZUp(-10f);
+                gm.MainCameraController.OverridePosition = runningMotion.camera.ToVector3ZUp(-10f);
                 // 镜头缩放：按客机自身外部缩放基准叠乘相对倍率，通过中心化租约管理还原。
                 ApplyZoomLeaseRelative(ZoomLeaseBossIntro, gm.MainCameraController,
-                    running.zoomTarget, running.zoomCurrent, true, false);
+                    running.zoomTarget, runningMotion.zoom, true, false);
                 // #95 N3：`BOSS-LOOP` 是 1 秒节流，覆盖不了入场那几百毫秒的窗口，于是
                 // 「客机 zoomMax=1 而主机 zoomAtCallback=0.66」分不清是采样粒度还是写回缺口。
                 // 这里只在**写进去的值变化**时记一条（有界 32 条），把实际写回的读数固定下来。
-                ReportBossZoomWrite(running.id, running.zoomTarget, running.zoomCurrent);
+                ReportBossZoomWrite(running.id, running.zoomTarget, runningMotion.zoom);
                 int portraitPhase = runningGull ? 12 : 3;
                 if (running.phase == portraitPhase && (!runningGull || running.gullExecutedPhase == portraitPhase)
                     && runningPortrait != null
@@ -1291,8 +1359,9 @@ namespace EtgMultiplayer
             }
             if (frame.introSprite < sprite.Collection.spriteDefinitions.Length) sprite.SetSprite(frame.introSprite);
             sprite.renderer.enabled = (frame.flags & 16) != 0;
-            sprite.transform.position = frame.introPosition;
-            sprite.HeightOffGround = frame.introHeight;
+            BossIntroMotion motion = bossIntroMotions[frame.id];
+            sprite.transform.position = motion.sprite;
+            sprite.HeightOffGround = motion.height;
             sprite.UpdateZDepth();
             tk2dSprite gun;
             if ((frame.flags & 32) != 0 && (!bossIntroGuns.TryGetValue(frame.id, out gun) || gun == null))
@@ -1996,6 +2065,7 @@ namespace EtgMultiplayer
 
         private void EndClientBossIntro()
         {
+            if (bossIntroMotions.Count != 0) bossIntroMotions.Clear();
             if (!clientBossIntro) return;
             clientBossIntro = false;
             if (bossesState.clientOldKingIntroStarted)

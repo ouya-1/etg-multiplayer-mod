@@ -514,14 +514,22 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         {
             if (player == null || player.CurrentRoom != targetRoom || Floor() != 1 || gm.IsLoadingLevel)
                 throw new InvalidOperationException("Left the bound barrel room during observation.");
-            if (barrel == null || boundBreak)
+            if (barrel == null)
             {
                 if (!boundBreak || !moved)
                     throw new InvalidOperationException("Barrel lost without observed post-kick break.");
+                EmitEvent("barrel_destroyed", "{\"objectId\":" + localObjectId + "}");
                 FinishBarrel("broken");
                 return;
             }
+            TraceBarrel("update");
             Vector2 p = barrel.transform.position;
+            if (boundBreak)
+            {
+                if ((p - lastAt).sqrMagnitude > .0004f)
+                    throw new InvalidOperationException("Bound barrel moved after break.");
+                return;
+            }
             double now = watch.Elapsed.TotalSeconds;
             if ((p - lastAt).sqrMagnitude > .0004f) { lastAt = p; lastMotion = now; }
             if (!moved && (p - barrelAt).sqrMagnitude > .04f)
@@ -537,7 +545,23 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         // Both native Break overloads signal this before destroying the object.
         if (step == 8 && moved && ReferenceEquals(source, barrelMinor) && source.IsBroken
             && watch.Elapsed.TotalSeconds - lastMotion < 1.5)
+        {
             boundBreak = true;
+            lastAt = barrel.transform.position;
+            TraceBarrel("break");
+        }
+    }
+
+    void TraceBarrel(string phaseName)
+    {
+        Vector2 position = barrel.transform.position;
+        Vector2 velocity = barrel.specRigidbody == null ? Vector2.zero : barrel.specRigidbody.Velocity;
+        var clip = barrel.spriteAnimator == null ? null : barrel.spriteAnimator.CurrentClip;
+        EmitEvent("barrel_motion", "{\"objectId\":" + localObjectId + ",\"phase\":" + Quote(phaseName)
+            + ",\"broken\":" + SynBool(boundBreak) + ",\"x\":" + PickupNum(position.x) + ",\"y\":" + PickupNum(position.y)
+            + ",\"vx\":" + PickupNum(velocity.x) + ",\"vy\":" + PickupNum(velocity.y)
+            + ",\"playing\":" + SynBool(clip != null && barrel.spriteAnimator.Playing)
+            + ",\"clip\":" + Quote(clip == null ? "" : clip.name) + "}");
     }
 
     void PairEnd(string result)
@@ -4995,6 +5019,21 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         return null;
     }
 
+    static long droppedShopCredit;
+    static int receivedShopCredits;
+
+    public static bool LoseFirstShopCredit(byte[] __0, int __1, int __2, ref bool __result)
+    {
+        SharedKeyPacket packet;
+        if (!SharedKeyWire.TryDecode(__0, __1, __2, out packet) || packet.MessageCode != SharedKeyWire.State
+            || packet.Reason != SharedKeyReason.ShopPurchase || packet.Category != SharedKeyCategory.Shop
+            || packet.Phase != SharedKeyPhase.Committed) return true;
+        if (receivedShopCredits == 0) droppedShopCredit = packet.TxId;
+        if (packet.TxId != droppedShopCredit || ++receivedShopCredits != 1) return true;
+        __result = true;
+        return false;
+    }
+
     IEnumerable ShopCases(EtgMultiplayerPlugin mod, PlayerController p)
     {
         string[] tags = { "shop_insuff_shells", "shop_buy_dedup", "shop_key_buy", "shop_flynt_keypay" };
@@ -5018,9 +5057,16 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         int savedCurrency = p.carriedConsumables.Currency, savedKeys = -1;
         float savedArmor = p.healthHaver.Armor;
         bool savedShop = f.room.IsShop;
+        Harmony lostReply = null;
         sweepDeadline = SynNow + 20;
         try
         {
+            if (!host && Env("SHOP_DROP_CREDIT") == "1" && selected.Contains("shop_key_buy"))
+            {
+                lostReply = new Harmony("etg.testlab.driver.lost-credit");
+                lostReply.Patch(AccessTools.Method(mod.GetType(), "TryHandleSharedKeyPacketFromHost"),
+                    prefix: new HarmonyMethod(typeof(EtgLabDriver), "LoseFirstShopCredit"));
+            }
             SSSafeRoom(p, f.room);
             if (f.room != GameManager.Instance.Dungeon.data.Entrance || p.HealthAndArmorSwapped
                 || GameManager.Instance.SecondaryPlayer != null || p.carriedConsumables.InfiniteKeys)
@@ -5167,6 +5213,13 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                 }
                 foreach (object wait in NpcBarrier(f.tag + "-after", f.tag)) yield return wait;
                 ShopSnapshot(f, shelf, "after");
+                if (i == 2 && lostReply != null)
+                {
+                    bool cleared = ((IDictionary)Member(mod, "sharedKeyOrders")).Count == 0;
+                    EmitEvent("credit_retry", "{\"tx\":" + droppedShopCredit + ",\"receipts\":" + receivedShopCredits
+                        + ",\"cleared\":" + SynBool(cleared) + "}");
+                    good &= droppedShopCredit != 0 && receivedShopCredits >= 2 && cleared;
+                }
                 int change = i == 2 ? 1 : i == 3 ? -1 : 0;
                 int expectCash = !host && (i == 1 || i == 2) ? 0 : startCash;
                 good &= p.carriedConsumables.Currency == expectCash
@@ -5196,6 +5249,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         }
         finally
         {
+            if (lostReply != null) lostReply.UnpatchSelf();
             Release();
             p.carriedConsumables.Currency = savedCurrency;
             if (!p.healthHaver.IsDead) p.healthHaver.Armor = savedArmor;
@@ -6057,6 +6111,11 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             && (clip.wrapMode != tk2dSpriteAnimationClip.WrapMode.LoopSection
                 || (clip.loopStart >= 0 && clip.loopStart < clip.frames.Length));
         int f = legal ? animator.CurrentFrame : -1;
+        if (legal && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once && !animator.Playing && f == clip.frames.Length)
+        {
+            fields += ",\"terminalCursor\":" + f;
+            f--;
+        }
         bool valid = legal && f >= 0 && f < clip.frames.Length && clip.frames[f] != null;
         fields += ",\"visible\":" + SynBool(visible) + ",\"inLibrary\":" + SynBool(inLibrary)
             + ",\"simMs\":" + (long)(BraveTime.ScaledTimeSinceStartup * 1000f)
@@ -7860,6 +7919,59 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         return true;
     }
 
+    IEnumerable ObserveControllerAim(PlayerController player, AIActor actor, int wire)
+    {
+        var input = BraveInput.GetInstanceForPlayer(player.PlayerIDX);
+        var axes = AccessTools.Method(typeof(InControl.TwoAxisInputControl), "UpdateWithAxes");
+        var aim = AccessTools.Method(typeof(PlayerController), "DetermineAimPointInWorld", Type.EmptyTypes);
+        var target = (IAutoAimTarget)actor;
+        var actions = input.ActiveActions;
+        int corrected = 0;
+        Action<ulong, float> drive = delegate(ulong tick, float delta)
+        {
+            if (actor == null || !target.IsValid) return;
+            Vector2 direction = target.AimCenter - player.specRigidbody.HitboxPixelCollider.UnitCenter;
+            float angle = Mathf.Atan2(direction.y, direction.x) + .09f;
+            axes.Invoke(actions.Aim, new object[] { Mathf.Cos(angle), Mathf.Sin(angle), tick, delta });
+        };
+        InControl.InputManager.OnUpdate += drive;
+        try
+        {
+            for (int frame = 0; frame < 12 && actor != null; frame++)
+            {
+                yield return null;
+                if (actor == null) break;
+                var room = player.CurrentRoom;
+                var targets = room.GetAutoAimTargets();
+                Vector2 origin = player.specRigidbody.HitboxPixelCollider.UnitCenter;
+                Vector2 direction = target.AimCenter - origin;
+                float strength = GameManager.Options.controllerAimAssistMultiplier;
+                Vector2 off;
+                try
+                {
+                    GameManager.Options.controllerAimAssistMultiplier = 0;
+                    off = (Vector3)aim.Invoke(player, null);
+                }
+                finally { GameManager.Options.controllerAimAssistMultiplier = strength; }
+                Vector2 result = (Vector3)aim.Invoke(player, null);
+                int registered = targets.Count(entry => ReferenceEquals(entry, actor));
+                float unassisted = Vector2.Angle(direction, off - origin);
+                float assisted = Vector2.Angle(direction, result - origin);
+                if (!input.IsKeyboardAndMouse() && actions.Aim.Vector.sqrMagnitude > .5f && target.IsValid
+                    && registered == 1 && unassisted > 1f && assisted < 1f) corrected++;
+                EmitEvent("pad_aim", "{\"wire\":" + wire + ",\"objectId\":" + actor.GetInstanceID()
+                    + ",\"count\":" + registered
+                    + ",\"kbm\":" + SynBool(input.IsKeyboardAndMouse()) + ",\"valid\":" + SynBool(target.IsValid)
+                    + ",\"strength\":" + PickupNum(strength) + ",\"stick\":" + PickupNum(actions.Aim.Vector.magnitude)
+                    + ",\"off\":" + PickupNum(unassisted)
+                    + ",\"raw\":" + PickupNum(Vector2.Angle(direction, (Vector2)player.unadjustedAimPoint - origin))
+                    + ",\"assisted\":" + PickupNum(assisted) + "}");
+            }
+            if (corrected != 12) throw new InvalidOperationException("Controller aim correction not confirmed on all 12 samples");
+        }
+        finally { InControl.InputManager.OnUpdate -= drive; }
+    }
+
     IEnumerator EnemyCases(EtgMultiplayerPlugin mod, PlayerController p)
     {
         string raw = Env("ENEMY_GUIDS") ?? "";
@@ -7997,6 +8109,11 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                             yield return null;
                         }
                     }
+                    if (Env("PAD_AIM") == "1")
+                    {
+                        if (!matched || replica == null) throw new InvalidOperationException("Controller target missing");
+                        foreach (object wait in ObserveControllerAim(p, replica, wire)) yield return wait;
+                    }
                     OwnFile("enemy-sampled-" + f, guid);
                     if (marine && hostSpawned)
                         OwnFile("enemy-marine-proof-" + f, guid + (seen && matched && proof.visible ? ":ok" : ":unverified"));
@@ -8005,6 +8122,12 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                     while (wire >= 0 && SynNow < retireStart + 4.0 && (states.Contains(wire) || replica != null))
                         yield return null;
                     bool wireRetired = wire >= 0 && !states.Contains(wire), objectDestroyed = seen && replica == null;
+                    if (Env("PAD_AIM") == "1" && matched)
+                    {
+                        int remaining = room.GetAutoAimTargets().Count(entry => ReferenceEquals(entry, replica));
+                        EmitEvent("pad_retire", "{\"wire\":" + wire + ",\"remaining\":" + remaining + "}");
+                        if (remaining != 0) throw new InvalidOperationException("Controller retained retired actor");
+                    }
                     bool unregistered = seen && EnemyRoomUnregistered(room, replica);
                     if (wireRetired && objectDestroyed && unregistered)
                         retireMs = (long)((SynNow - retireStart) * 1000.0);

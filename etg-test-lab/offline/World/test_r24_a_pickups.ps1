@@ -283,6 +283,7 @@ $cs += @'
         void RetirePlayerShotPeer(Peer p){}
         bool HostAllowsNoJournalFallback(Guid g){return false;} void RemoveRemotePlayer(int s){}
         void ClearLobbyHoldAndResend(int s){} void BroadcastRoster(){} void EnsureWireSession(){}
+        void ReleasePersonalLootSlot(int slot){}
         void ClearSlotVitalsEquipment(int s){} void ReleaseGhostMinimapForSlot(int s){} void InvalidatePingSlot(int s){}
         HashSet<int> statsSlotOwners=new HashSet<int>(),playerVitals=new HashSet<int>(),statsTable=new HashSet<int>(),
             curseBySlot=new HashSet<int>(),rescueSequences=new HashSet<int>(),finalReadyVitals=new HashSet<int>();

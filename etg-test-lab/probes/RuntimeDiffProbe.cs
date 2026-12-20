@@ -530,6 +530,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     // never enumerate arbitrary scene actors (in particular, quarantined natives).
     sealed class ArenaBody
     {
+        internal HealthHaver health;
+        internal BehaviorSpeculator behavior;
         internal int wire, generation, objectId, ordinal, samples;
         internal uint epoch;
         internal string resource, fields;
@@ -612,6 +614,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 && (ushort)PickupField(__1, "wireId") == __0 && (int)PickupField(__1, "floor") == gen
                 && (bool)PickupField(__instance, "IsClient") == (p.role == "client");
             var b = new ArenaBody { wire = __0, state = __1, actor = a, resource = resource,
+                health = a.healthHaver, behavior = a.behaviorSpeculator,
                 root = replica ? marker.gameObject : a.gameObject,
                 generation = gen, epoch = (uint)PickupField(__instance, "sessionEpoch"), objectId = a.GetInstanceID() };
             b.fields = "{\"resource\":" + Quote(resource) + ",\"wireId\":" + Num(__0) + ",\"objectId\":" + Num(b.objectId)
@@ -754,6 +757,12 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                     bool destroyed = b.root == null && b.actor == null;
                     bool inactive = b.root != null && !b.root.activeInHierarchy;
                     b.retired = b.removed && gone && unregistered && destroyed;
+                    if (finish && host && b.resource == "f3b04a067a65492f8b279130323b41f0")
+                        Add("wall_terminal", b.fields + ",\"actorGone\":" + Yes(b.actor == null)
+                            + ",\"healthGone\":" + Yes(b.health == null) + ",\"behaviorGone\":" + Yes(b.behavior == null)
+                            + ",\"rootGone\":" + Yes(b.root == null) + ",\"rootActive\":" + Yes(b.root != null && b.root.activeInHierarchy)
+                            + ",\"hasCombatComponent\":" + Yes(b.root != null && (b.root.GetComponent<AIActor>() != null
+                                || b.root.GetComponent<HealthHaver>() != null || b.root.GetComponent<BehaviorSpeculator>() != null)) + "}");
                     if (b.retired || finish)
                         Add("boss_arena_probe_retire", b.fields + ",\"wireRetired\":" + Yes(b.removed && gone)
                             + ",\"objectDestroyed\":" + Yes(destroyed) + ",\"objectInactive\":" + Yes(inactive)
@@ -3848,7 +3857,11 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     void UnityLog(string message, string stack, LogType type)
     {
         if (type == LogType.Error || type == LogType.Exception || type == LogType.Assert)
+        {
+            if (string.IsNullOrEmpty(stack) && Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "kickable")
+                stack = Environment.StackTrace;
             Add("unity_error", "{\"level\":" + Quote(type.ToString()) + ",\"message\":" + Quote(message) + ",\"stack\":" + Quote(stack) + "}");
+        }
     }
 
     const BindingFlags InstanceFields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -4425,7 +4438,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         try
         {
             object a = animator == null ? null : Read(animator, c);
-            if (a != null && (clip == null || Read(clip, a) != null) && rolling != null)
+            if (a != null && ((tk2dSpriteAnimator)a).Playing && (clip == null || Read(clip, a) != null) && rolling != null)
                 animRolling = (bool)rolling.Invoke(c, null);
         }
         catch (Exception) { }

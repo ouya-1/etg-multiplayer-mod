@@ -474,9 +474,9 @@ $code = @(
     class Transform { public Vector3 position; }
     class Renderer { public bool enabled=true; }
     class tk2dBaseSprite { public bool FlipX; public Renderer renderer=new Renderer(); public GameObject gameObject=new GameObject(); public int spriteId; public float HeightOffGround; }
-    class tk2dSpriteAnimationClip {}
+    class tk2dSpriteAnimationClip { public enum WrapMode { Loop,Once } public WrapMode wrapMode;public object[] frames; }
     class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
-    class tk2dSpriteAnimator { public GameObject gameObject; public tk2dSpriteAnimationClip CurrentClip; public tk2dSpriteAnimation Library; public int CurrentFrame; public float ClipFps; }
+    class tk2dSpriteAnimator { public GameObject gameObject; public tk2dSpriteAnimationClip CurrentClip; public tk2dSpriteAnimation Library; public int CurrentFrame; public float ClipFps; public bool Playing; }
     class AIBeamShooter {}
     class NetworkEnemyReplica { public bool engaged; }
     class SpeculativeRigidbody { public bool CollideWithOthers=true, CollideWithTileMap=true, enabled=true; public Vector2 Velocity=new Vector2 {x=2}; }
@@ -525,6 +525,16 @@ $code = @(
             BitConverter.ToInt16(captured,16)==-60 && state.sampleSeq==1 && BitConverter.ToUInt32(captured,8)==1, "snapshot layout and wrap");
         while (alive.Count<116) alive.Add(alive[0]);
         Check(PackEnemySnapshotChunkCount(alive,0)==115 && PackEnemySnapshotChunkCount(alive,115)==1,"1164-byte inner budget");
+        var once=new tk2dSpriteAnimationClip { wrapMode=tk2dSpriteAnimationClip.WrapMode.Once,frames=new object[4] };
+        state.animator=new tk2dSpriteAnimator { CurrentClip=once,CurrentFrame=4,gameObject=state.actor.gameObject,
+            Library=new tk2dSpriteAnimation {clips=new[]{once}} };
+        changed.Clear();SampleAndFilterEnemySnapshots(alive,changed);
+        Check(state.hostSnapFrame==3,"stopped Once cursor uses displayed last frame");
+        Time.unscaledTime+=.41f;state.animator.Playing=true;changed.Clear();SampleAndFilterEnemySnapshots(alive,changed);
+        Check(state.hostSnapFrame==4,"playing out of range remains detectable");
+        Time.unscaledTime+=.41f;state.animator.Playing=false;once.wrapMode=tk2dSpriteAnimationClip.WrapMode.Loop;
+        changed.Clear();SampleAndFilterEnemySnapshots(alive,changed);
+        Check(state.hostSnapFrame==4,"not a Once endpoint");
         ApplyEnemySpawnDefinitionPosition(state,new Vector3(2,3,4),8);
         var sample=new EnemySample { seq=7, x=8, y=9, hittable=true, engaged=true };
         Check(ApplyEnemySnapSample(state,sample,2) && state.net.z==4 && state.positionSeq==8,"newer spawn coordinates win");

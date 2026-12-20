@@ -63,7 +63,7 @@ $seams = @(
         'ClearBlackHolePresentationSlot ClearInstantSingleVisualSlot ClearCompatProjectileImpactVfxSlot ClearCompatAttachedVfxSlot ' +
         'ClearCompatWorldPointVfxSlot CleanupSlotFromAllMineCarts ClearPlayerCigaretteSlot ClearPlayerDownwellAfterImageSlot'
     ).Split(' ')) { "void $name(int slot) { if (slotStep != null) slotStep(`"$name`", slot); }" }
-    foreach ($name in ('ClearSlotVitalsEquipment RemoveBelloParticipant RemoveDoctorParticipant ReleaseGhostCorpse ReleaseMinimapMarker InvalidatePingSlot ' +
+    foreach ($name in ('ClearSlotVitalsEquipment ReleasePersonalLootSlot RemoveBelloParticipant RemoveDoctorParticipant ReleaseGhostCorpse ReleaseMinimapMarker InvalidatePingSlot ' +
         'RemoveRemoteTarget ReleasePresentation DestroyShadowPeer RetirePlayerCheeseGhost RetirePlayerCardboardGhost ReleaseGhostMinimapForSlot'
     ).Split(' ')) { "void $name(int slot) {}" }
 ) -join [Environment]::NewLine

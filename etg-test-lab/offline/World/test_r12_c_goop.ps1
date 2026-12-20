@@ -107,12 +107,20 @@ $fixture += @'
         return sent[0];
     }
     static EtgMultiplayerPlugin Burst() {
-        Time.unscaledTime=10;
+        Time.unscaledTime=9.75f;
         var h=New(true); var a=h.AddPeer(1); h.AddPeer(2); var d=h.AddPeer(3);
         h.Produce(1600);
         Check(h.goopCutStage==GoopCutStageIdle && h.goopBatch.Count==1024 && h.goopDeferredLiveFrom==1025
             && h.goopJournal[0].opId==1041,"exact R9A spill");
         h.SendGoopBaseline(null);
+#if !CONTROL
+        Check(h.goopBaselineLastDatagrams.Count==0 && h.GoopBaselineCutHasPendingWork(),"burst cut not deferred");
+        Time.unscaledTime+=.125f;
+        h.DriveGoopBaselineCutToCompletion();
+        Check(h.goopBaselineLastDatagrams.Count==0 && h.GoopBaselineCutHasPendingWork(),"burst deadline moved early");
+        Time.unscaledTime+=.125f;
+        h.DriveGoopBaselineCutToCompletion();
+#endif
         var block=h.goopBaselineLastDatagrams;
         Check(block.Count==2 && GoopWire.ReadUInt64(block[0],28)==1600,"cut includes burst");
         h.FinishSending();
@@ -395,6 +403,9 @@ $fixture += @'
         Time.unscaledTime=50;
         var h=New(true); var a=h.AddPeer(1); var b=h.AddPeer(2);
         h.Produce(1600); h.TickGoop(); h.TickGoopBaselineCutImpl(true);
+        Check(h.baselineTransfers.ActiveCount==0 && h.GoopBaselineCutHasPendingWork(),"cut before burst settled");
+        Time.unscaledTime+=.25f;
+        h.TickGoopBaselineCutImpl(true);
         var t=h.baselineTransfers;
         BaselineTransferTracker.Transfer x,y;
         t.TryGet(1,out x); t.TryGet(2,out y);

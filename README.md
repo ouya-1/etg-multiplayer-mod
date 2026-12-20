@@ -64,6 +64,16 @@
 - **提示缺桥或旧桥：** 退出游戏。已有 BepInEx 的安装，从 v0.383.0 插件升级包把 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 一起复制到 `BepInEx/plugins/`。确认 `etgm_native/` 里同时有 `etgm_steamnet_bridge.dll` 和 `etgm_steamnet_bridge.dll.build.txt`，然后重启。全新安装用 v0.383.0 整包，解压到含 `EtG.exe` 的目录。不要只补文本文件，也不要用 378 或其他版本的旧桥。
 - **确需旧后端：** 全队退出游戏，在 Steam → 属性 → 启动选项填写 `-etgm-steam-backend p2p`，再重开**非公开房**（`t=p2p1`）。删除该选项并重启即可回到 Sockets。游戏不会因缺桥、连不上或掉线而自动改用 P2P；选择 IP/UDP 是另一个独立入口。旧 `sns1`、`sns2` 和 `p2p1` 房不能混连，能在浏览器看见不表示能加入。
 
+## 集合与队内信号 / Assembly and signals
+
+普通大厅里，全队到地牢入口集合，不用按 F7/F8 准备。默认 F8 开关左侧信息栏；F7/F8 模拟人数仅用于调试。按住 T 选择短语，松开发送，回中取消；H 标点。可在原生键位设置中改绑。绑定手柄按钮时用右摇杆选短语，标点取瞄准点，展开地图时取地图中心。
+
+In a normal lobby, gather at the dungeon entrance. F7/F8 are not ready buttons. F8 toggles the info panel by default; simulated player counts are debug-only. Hold T to select a phrase, release to send, or return to center to cancel. Press H to ping. Rebind these controls in the game's key settings. With controller buttons bound, use the right stick to select phrases and ping your aim point or the center of the expanded map.
+
+手柄辅助瞄准沿用原生选项。客机也能瞄准本房间里已出现、可命中的同步敌人。想调整吸附强度或光束辅助，请用游戏自带的设置。
+
+Controller aim assist uses the game's settings for strength and beam weapons. On clients, visible, hittable replicas in your room are now eligible for the same aim assist.
+
 ## 新会话入口
 
 工作目录是游戏安装目录下的 `multiplayer_mod`；Gitea私有仓库为上面的发布页所属仓库。

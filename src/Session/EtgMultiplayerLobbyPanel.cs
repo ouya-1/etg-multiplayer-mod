@@ -235,11 +235,8 @@ namespace EtgMultiplayer
                     new RuleStep("Mob attack rate", "小怪攻击频率", 7500, 15000, 500, RuleUnit.Percent,
                         delegate { return boardPort.lobbyPanelState.ruleDraft.MobAttackRateBps; },
                         delegate(int v) { boardPort.lobbyPanelState.ruleDraft.MobAttackRateBps = (ushort)v; }),
-                    new RuleStep("Mob shot speed", "小怪弹速", 8000, 12000, 500, RuleUnit.Percent,
-                        delegate { return boardPort.lobbyPanelState.ruleDraft.MobShotSpeedBps; },
-                        delegate(int v) { boardPort.lobbyPanelState.ruleDraft.MobShotSpeedBps = (ushort)v; }),
-                    new RuleStep("Boss attack interval", "Boss 攻击间隔", 8000, 12000, 500, RuleUnit.Percent,
-                        delegate { return boardPort.lobbyPanelState.ruleDraft.BossIntervalBps; },
+                    new RuleStep("Enhanced boss attack interval", "强化 Boss 攻击间隔", 8000, 10000, 500, RuleUnit.Percent,
+                        delegate { return Math.Min(10000, (int)boardPort.lobbyPanelState.ruleDraft.BossIntervalBps); },
                         delegate(int v) { boardPort.lobbyPanelState.ruleDraft.BossIntervalBps = (ushort)v; }),
                     new RuleStep("Enhanced bosses", "强化 Boss", 0, 1, 1, RuleUnit.Switch,
                         delegate { return boardPort.lobbyPanelState.ruleDraft.HasFlag(RunDifficultyRules.FlagEnhancedBoss) ? 1 : 0; },
@@ -307,6 +304,8 @@ namespace EtgMultiplayer
                 order.Add(boardPort.lobbyPanelState.ruleMinus[i]);
                 order.Add(boardPort.lobbyPanelState.rulePlus[i]);
             }
+            boardPort.lobbyPanelState.ruleAttackHint = RuleDialogLabel(boardPort, "AttackHint");
+            boardPort.lobbyPanelState.ruleAttackHint.Color = LobbyBoardPort.LobbySky;
             boardPort.lobbyPanelState.ruleDraftPreview = RuleDialogLabel(boardPort, "DraftPreview");
             boardPort.lobbyPanelState.ruleDraftPreview.Color = LobbyBoardPort.LobbySky;
             for (int i = 0; i < boardPort.lobbyPanelState.ruleLoads.Length; i++)
@@ -379,6 +378,15 @@ namespace EtgMultiplayer
                 if (focusMinus) boardPort.lobbyPanelState.ruleMinus[i].Focus();
             }
             int n = boardPort.GetLobbyPreviewPlayerCount();
+            dfLabel hint = boardPort.lobbyPanelState.ruleAttackHint;
+            hint.IsVisible = boardPort.lobbyPanelState.rulePage == 1;
+            if (hint.IsVisible)
+            {
+                LobbyBoardPort.LobbyPlace(hint, 36, 282, 888, 90, s);
+                hint.Text = LobbyBoardPort.MenuText(
+                    "Mob shot speed is fixed.\nBoss intervals are unchanged in Turbo or Challenge mode.",
+                    "小怪弹速不可调。\n加速或挑战模式下，强化 Boss 攻击间隔不生效。");
+            }
             LobbyBoardPort.LobbyPlace(boardPort.lobbyPanelState.ruleDraftPreview, 36, 382, 888, 66, s);
             DifficultyPresetId draftPreset = boardPort.lobbyPanelState.ruleDraft.ClassifyPreset();
             boardPort.lobbyPanelState.ruleDraftPreview.Text = !ready ? LobbyBoardPort.MenuText("Syncing...", "同步中...") :
