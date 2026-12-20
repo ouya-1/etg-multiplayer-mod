@@ -3,7 +3,7 @@ using System;
 namespace EtgMultiplayer
 {
     // #2367 M1: compile with the real, Unity-free rules and codec.
-    partial class LobbyActions
+    partial class EtgMultiplayerPlugin
     {
         enum NetworkMenuView { Steam }
         NetworkMenuView networkMenuView = NetworkMenuView.Steam;
@@ -17,12 +17,101 @@ namespace EtgMultiplayer
         bool TeamRoomOpen() { return true; }
         string trace = "";
         void ResetLobbyReadiness() { trace += "reset "; lobbyReadiness.InvalidateReadiness(); }
-        void SendLobbyState() { trace += "send "; }
+        RunDifficultyRules sentRules;
+        int sentReady, sentRevision;
+        void SendLobbyState()
+        {
+            sentRules = lobbyDifficulty;
+            sentReady = lobbyReadiness.Ready;
+            sentRevision = lobbyConfigRevision;
+            trace += "send ";
+        }
         void TickSteamRoomPublication() { trace += "publish "; }
         void SaveLocalHostDifficultyPreference(RunDifficultyRules rules)
         {
             if (!rules.Equals(lobbyDifficulty)) throw new Exception("stale preference");
             trace += "save ";
+        }
+
+        internal delegate void MouseEventHandler();
+        internal class dfButton
+        {
+            internal MouseEventHandler Click;
+            internal Action Focus;
+        }
+        internal class Dialog
+        {
+            internal bool IsVisible;
+            internal void BringToFront() { }
+        }
+        internal class LobbyPanelState
+        {
+            internal RunDifficultyRules ruleDraft;
+            internal DifficultyPresetId ruleTemplate;
+            internal int rulePage;
+            internal readonly Dialog ruleDialog = new Dialog();
+            internal dfButton ruleCustom, ruleApply, ruleCancel;
+            internal readonly dfButton[] ruleTabs = { new dfButton() };
+        }
+        class ModalStack
+        {
+            internal Dialog current;
+            internal Action<string> Record;
+            internal void PushModal(Dialog dialog) { current = dialog; Record("push "); }
+            internal Dialog GetModalControl() { return current; }
+            internal void PopModal() { current = null; Record("pop "); }
+        }
+        readonly ModalStack dfGUIManager = new ModalStack();
+        readonly LobbyPanelState lobbyPanelState = new LobbyPanelState();
+        dfButton CreateNetworkMenuButton(string name, MouseEventHandler click) { return new dfButton { Click = click }; }
+        dfButton RuleDialogButton(LobbyBoardPort port, string name, MouseEventHandler click) { return new dfButton { Click = click }; }
+        void LayoutMenuPresentation() { trace += "layout "; }
+
+        internal void ExerciseDialog(Action<bool,string> check)
+        {
+            var port = new LobbyBoardPort(this);
+            var panel = lobbyPanelState;
+            RegisterRuleButtons(port);
+            dfGUIManager.Record = step => trace += step;
+            panel.ruleTabs[0].Focus = delegate { trace += "tab "; };
+            panel.ruleCustom.Focus = delegate {
+                check(dfGUIManager.current == null && !panel.ruleDialog.IsVisible && panel.ruleDraft.Equals(default(RunDifficultyRules)),
+                    "return focus only after dismiss and clear");
+                trace += "focus ";
+            };
+            RunDifficultyRules normal = RunDifficultyRules.CreateNormal();
+            RunDifficultyRules hard = RunDifficultyRules.CreateHard();
+            lobbyReadiness.AcceptDifficulty(normal);
+            lobbyReadiness.ApplyReadyVote(2, true);
+            panel.ruleCustom.Click();
+            check(trace == "push layout tab " && panel.ruleDraft.Equals(normal) && dfGUIManager.current == panel.ruleDialog
+                && panel.ruleDialog.IsVisible, "open authoritative draft then layout before focus");
+            panel.ruleDraft = hard;
+            RefreshGuestDraft(port, port.Difficulty);
+            trace = "";
+            panel.ruleApply.Click();
+            check(trace == "reset send publish save pop focus " && sentRules.Equals(hard) && sentReady == 0 && sentRevision == 1,
+                "changed draft sends committed rules before publish, save and dismissal");
+            lobbyReadiness.ApplyReadyVote(2, true);
+            trace = "";
+            panel.ruleCustom.Click();
+            panel.ruleApply.Click();
+            check(trace == "push layout tab save pop focus " && lobbyReadiness.Ready == 2 && lobbyConfigRevision == 1,
+                "unchanged draft persists without a new snapshot or vote reset");
+            panel.ruleCustom.Click();
+            panel.ruleDraft = normal;
+            IsClient = true;
+            trace = "";
+            panel.ruleApply.Click();
+            check(trace == "" && panel.ruleDialog.IsVisible && dfGUIManager.current == panel.ruleDialog && panel.ruleDraft.Equals(normal),
+                "authority lost before click keeps draft and modal without writes or focus");
+            RefreshGuestDraft(port, port.Difficulty);
+            check(panel.ruleDraft.Equals(hard), "guest refresh uses latest host settings");
+            IsClient = false;
+            panel.ruleDraft = normal;
+            panel.ruleCancel.Click();
+            check(trace == "pop focus " && lobbyDifficulty.Equals(hard) && lobbyReadiness.Ready == 2 && lobbyConfigRevision == 1,
+                "cancel discards local edit without saving or sending");
         }
 
         bool allowMidRunJoin = true;
@@ -307,7 +396,8 @@ namespace EtgMultiplayer
             Scaling();
             Rewards();
             Wire();
-            new LobbyActions().Exercise(Check);
+            new EtgMultiplayerPlugin().Exercise(Check);
+            new EtgMultiplayerPlugin().ExerciseDialog(Check);
             Console.WriteLine("DIFFICULTY_LOBBY checks={0} passed={1} failed={2}", checks, checks - failures, failures);
             return failures == 0 ? 0 : 1;
         }
