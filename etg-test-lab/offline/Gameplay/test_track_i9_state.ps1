@@ -11,7 +11,6 @@ $plan = [ordered]@{
     EnemyChildAnimation = 24,14
     EnemyChildPose = 23,12
     CameraZoom = 11,10
-    MeduziProjectileVisuals = 10,9
     EnemyViews = 10,8
     Hud = 14,9
     PlayerPresentation = 25,10
@@ -206,12 +205,6 @@ foreach ($name in $plan.Keys) {
                 'maxPeers','MaxPeers').Replace('WireProtocol.Revision','ProtocolRevision')
             $method = $adapter[0].ToString()
             $methods[1] = $methods[1].Replace($method,$method.Replace($adapter[0].Body.ToString(),$body))
-        }
-        'MeduziProjectileVisuals' {
-            $seq = (New-TestInputIndex -SourceFiles @((Join-Path $repo 'src/Presentation/EtgMultiplayerMeduziVisuals.cs'))).Compilation.SyntaxTrees[0].GetRoot().DescendantTokens().Text -join ''
-            if (!$seq.Contains('uintNext(){returnunchecked(++lastMeduziEventSequence);}') -or
-                !$seq.Contains('uintCurrent{get{returnlastMeduziEventSequence;}}')) { throw 'Meduzi wrapping sequence' }
-            $methods[0] = $methods[0].Replace('++meduziSequence','meduziEventSequenceCore.Next()')
         }
         'PlayerPresentation' {
             $methods[0] = $methods[0].Replace('!outlineCreatedThisFrame','!playerOutlineColdFrameMarker.IsMarked').Replace(
