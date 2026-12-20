@@ -86,11 +86,14 @@ Add-Result 'C1' ($compatDecls.Count -eq 1 -and $compatibility -gt $revision) ('c
 $identityText = Read-Text $identityPath
 $identityHostText = Read-Text $identityHostPath
 $announcementText = Read-Text $announcementPath
+$announcementWireText = Read-Text (Join-Path $sourceRoot 'Networking/IdentityAnnouncementWire.cs')
+$modText = Read-Text (Join-Path $sourceRoot 'Runtime/EtgMultiplayerMod.cs') # MaxPeers for overload binding
 
 function Test-IdentityRevision([string]$wire, [int]$expected, [int]$expectedCompatibility) {
     $index = New-TestInputIndex -VirtualSource @(
         @{ Path='wire.cs'; Text=$wire }, @{ Path='identity.cs'; Text=$identityText },
-        @{ Path='host.cs'; Text=$identityHostText }, @{ Path='announcement.cs'; Text=$announcementText })
+        @{ Path='host.cs'; Text=$identityHostText }, @{ Path='announcement.cs'; Text=$announcementText },
+        @{ Path='IdentityAnnouncementWire.cs'; Text=$announcementWireText }, @{ Path='mod.cs'; Text=$modText })
     # Select the actual declarations by scope. Unrelated transport parameter types
     # need not be bound to evaluate the protocol constants at their use sites.
     function Consumer([string]$file, [string]$owner, [string]$name) {
@@ -105,7 +108,25 @@ function Test-IdentityRevision([string]$wire, [int]$expected, [int]$expectedComp
     $hello = Consumer identity.cs ParticipantIdentityFlow TickParticipantHello
     $admit = Consumer identity.cs ParticipantIdentityFlow HandleParticipantHello
     $identity = Consumer announcement.cs IdentityAnnouncementAdmission IsCompletePacket
-    if (!$hello -or !$admit -or !$identity) { return 'missing or ambiguous Hello/announcement consumer declaration' }
+    $leaf = Consumer IdentityAnnouncementWire.cs IdentityAnnouncementWire IsCompletePacket
+    if (!$hello -or !$admit -or !$identity -or !$leaf) { return 'missing or ambiguous Hello/announcement consumer declaration' }
+    $stmts = $identity.Body.Statements
+    if ($stmts.Count -ne 1 -or $stmts[0] -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax]) {
+        return 'announcement admission must return the wire result directly'
+    }
+    $call = $stmts[0].Expression
+    if ($call -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -or
+        (($call.ArgumentList.Arguments | ForEach-Object { $_.ToString() }) -join ',') -cne 'packet,Access.IdentityMessage,EtgMultiplayerPlugin.MaxPeers,Access.MaxCharacter') {
+        return 'wrong announcement admission forwarder/arguments'
+    }
+    $cancel = [Threading.CancellationToken]::None
+    $callModel = $index.Compilation.GetSemanticModel($call.GetLocation().SourceTree)
+    $target = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetSymbolInfo($callModel,$call,$cancel).Symbol
+    $leafModel = $index.Compilation.GetSemanticModel($leaf.GetLocation().SourceTree)
+    $wanted = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetDeclaredSymbol($leafModel,$leaf,$cancel)
+    if (!$target -or !$wanted -or ![Microsoft.CodeAnalysis.SymbolEqualityComparer]::Default.Equals($target,$wanted)) {
+        return 'announcement admission does not bind to IdentityAnnouncementWire.IsCompletePacket'
+    }
     $invocation = [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]
     $binary = [Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax]
     $send = @($hello.DescendantNodes() | Where-Object { $_ -is $invocation -and
@@ -114,7 +135,7 @@ function Test-IdentityRevision([string]$wire, [int]$expected, [int]$expectedComp
         ForEach-Object { $_.ArgumentList.Arguments[3].Expression })
     $recv = @($admit.DescendantNodes() | Where-Object { $_ -is $binary -and
         $_.OperatorToken.Text -ceq '!=' -and $_.Left.ToString() -cmatch '^packet\[\s*6\s*\]$' } | ForEach-Object Right)
-    $announcement = @($identity.DescendantNodes() | Where-Object { $_ -is $binary -and
+    $announcement = @($leaf.DescendantNodes() | Where-Object { $_ -is $binary -and
         $_.OperatorToken.Text -ceq '==' -and $_.Left.ToString() -cmatch '^packet\[\s*7\s*\]$' } | ForEach-Object Right)
     $sendCompatibility = @($hello.DescendantNodes() | Where-Object { $_ -is $invocation -and
         $_.Expression.ToString() -cmatch '(?:^|\.)IdentityWireBits\.Write$' -and $_.ArgumentList.Arguments.Count -eq 3 -and
@@ -138,9 +159,7 @@ function Test-IdentityRevision([string]$wire, [int]$expected, [int]$expectedComp
     foreach ($use in $uses) {
         if ($use.Nodes.Count -ne 1) { return "$($use.Name) expected exactly one consumer, found $($use.Nodes.Count)" }
         $expr = $use.Nodes[0]
-        $treeName = if ($use.Name -ceq 'announcement-byte-admit') { 'announcement.cs' } else { 'identity.cs' }
-        $tree = @($index.Compilation.SyntaxTrees | Where-Object FilePath -ceq $treeName)[0]
-        $model = $index.Compilation.GetSemanticModel($tree)
+        $model = $index.Compilation.GetSemanticModel($expr.GetLocation().SourceTree)
         $value = $model.GetConstantValue($expr,[Threading.CancellationToken]::None)
         if (!$value.HasValue -or $value.Value -ne $use.Expected) {
             $found = if ($value.HasValue) { $value.Value } else { '<unresolved>' }

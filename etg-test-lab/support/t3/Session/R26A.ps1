@@ -122,6 +122,7 @@ $recoveryGateCode
 }
 . (Join-Path $PSScriptRoot 'RecoveryHandshake.ps1')
 $r26Inputs = 'IdentityRosterCore','IdentityAnnouncements','RecoveryJournal','RecoveryCommit','RecoveryRecordRefs','RecoveryPickupRefs','CompatEquipmentRefs','MidRunJoinWarpIntentCore','ConnectionStateCore','MidRunCatchUpState','ActiveUseLedgerCore','RosterAnnouncementLedgerCore','SessionAdmissionTransitionsCore','PickupGrantAndIdentityCore' | ForEach-Object { Get-T3Path $_ }
+$r26Inputs += Source-File 'IdentityAnnouncementWire.cs'
 $r26Guid = Get-T3Members Protocol ReadGuid EnvelopeCodec
 $reconnectType = Get-T3Owner Reconnect EtgMultiplayerPlugin
 # The fixture omits unrelated native members, but uses the production flow and port bodies.
@@ -131,7 +132,7 @@ function Get-R26Nested($unit, $type, [string]$names) {
 }
 $r26Namespace = @(
     'internal static class WireProtocol {'
-    Get-T3Members Protocol BasePacketSize WireProtocol
+    Get-T3Members Protocol 'Magic Revision BasePacketSize' WireProtocol
     '}'
     Get-T3Members Transport PeerHandle ''
     'internal sealed partial class CompatPickupWireMap {'

@@ -80,6 +80,11 @@ $files=@($entries|Where-Object {!$_.PSIsContainer -and $_.Extension -ieq '.cs'})
 foreach($f in $files){Scan ([IO.Path]::GetRelativePath($src,$f.FullName).Replace('\','/')) ([IO.File]::ReadAllText($f.FullName))}
 Need ($counts['admissionSequenceUses'] -eq 3 -and $counts[$raw] -eq 6 -and $counts[$owner] -eq 4 -and $counts[$type] -eq 5 -and !$counts[$legacy]) 'unexpected source identifier counts'
 $svc=$plugins[$a]; $na=$plugins[$b]; $ni=$plugins[$i]
+$wirePath=Join-Path $src 'Networking/IdentityAnnouncementWire.cs'
+$wireNode=[CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($wirePath),$opts).GetRoot().Members[0].Members[0]
+$wireReader=Member $wireNode IsCompletePacket
+$wireParams = ($wireReader.ParameterList.DescendantTokens() | Where-Object { $_.Text.Length } | ForEach-Object Text) -join ' '
+Need ($wireParams -ceq '( byte [ ] packet , byte message , int maxPeers , int maxCharacter )') "wire parameter list/order: $wireParams"
 $state=Member $svc State
 $core=Member $svc $type
 $decl=@($state.Members|Where-Object {$_ -is [FieldDeclarationSyntax] -and $_.Declaration.Type.ToString() -ceq $type})
@@ -116,8 +121,9 @@ foreach($key in $hashes.Keys){
     }elseif($key -ceq 'EnsureIdentityAnnouncementNamespace'){
         $flat=$flat.Replace('return IdentityAnnouncementAdmission . EnsureNamespace ( identityAdmission , wireSessionId , rosterAnnouncements ) ;',('if ( wireSessionId == Guid . Empty ) return false ; if ( identityAnnouncementWire == wireSessionId ) return true ; '+$body.Replace('WIRE','wireSessionId')+' return true ;'))
     }elseif($key -ceq 'IsCompleteIdentityPacket'){
-        $impl=(Tok (Member $svc IsCompletePacket).Body).Replace(' Size',' IdentityAnnouncementSize').Replace('Access . PacketMagic','Magic').Replace('Access . IdentityMessage','MsgIdentity').Replace('EtgMultiplayerPlugin . MaxPeers','MaxPeers').Replace('Access . MaxCharacter','MaxLobbyCharacterIdentity').Replace('Access . Revision','ProtocolRevision').Replace('Access . ReadId','ReadParticipantId')
-        $flat=$flat.Replace('{ return IdentityAnnouncementAdmission . IsCompletePacket ( packet ) ; }',$impl)
+        Need ((Tok (Member $svc IsCompletePacket).Body) -ceq '{ return IdentityAnnouncementWire . IsCompletePacket ( packet , Access . IdentityMessage , EtgMultiplayerPlugin . MaxPeers , Access . MaxCharacter ) ; }') 'admission uses the production wire and its host limits'
+        $impl=(Tok (Member $wireNode IsCompletePacket).Body).Replace(' Size',' IdentityAnnouncementSize').Replace('WireProtocol . Magic','Magic').Replace(' == message',' == MsgIdentity').Replace('maxPeers','MaxPeers').Replace('maxCharacter','MaxLobbyCharacterIdentity').Replace('WireProtocol . Revision','ProtocolRevision').Replace('EnvelopeCodec . ReadGuid','ReadParticipantId')
+        $flat=$flat.Replace('{ return IdentityAnnouncementWire . IsCompletePacket ( packet , MsgIdentity , MaxPeers , MaxLobbyCharacterIdentity ) ; }',$impl)
     }elseif($key -ceq 'HandleIdentityAnnouncement'){
         $impl=(Tok (Member $svc Handle).Body).Replace('Accept ( live ,','AcceptIdentityAnnouncement (').Replace('live . Client','IsClient').Replace('live . Build','BuildIdentityPacket').Replace('Current ( live ,','IdentityAnnouncementCurrent (').Replace('live . Peers','peers').Replace('Access . Timeout','PeerTimeout').Replace('live . Send','SendTo')
         $flat=$flat.Replace('{ IdentityAnnouncementAdmission . Handle ( new IdentityAnnouncementAccess ( this ) , packet , from ) ; }',$impl)
@@ -154,6 +160,7 @@ public class EtgMultiplayerPlugin {
     byte[] BuildPacket(byte tag,byte s,Vector3 v,byte ch){if(throwBuild)throw new InvalidOperationException("early");return new byte[]{0,0,0,0,tag,s,ch,0};}
 '@
 $size=@($na.Members|Where-Object {$_ -is [FieldDeclarationSyntax] -and $_.Declaration.Variables[0].Identifier.ValueText -ceq 'IdentityAnnouncementSize'})[0]
+$cs += [Environment]::NewLine + 'internal static class IdentityAnnouncementWire { ' + (Field $wireNode Size).ToString() + ' }'
 $cs += [Environment]::NewLine + 'internal static class IdentityAnnouncementAdmission {' + [Environment]::NewLine
 foreach($n in @((Field $svc Size),$state,$core,(Member $svc EnsureNamespace))){$cs += $n.ToString()+[Environment]::NewLine}
 $cs += '}'+[Environment]::NewLine

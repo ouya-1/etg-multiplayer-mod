@@ -51,10 +51,10 @@ $producer = @(
 )
 $domain = [IO.File]::ReadAllText((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.IdentityAnnouncementAdmission').Path)
 $models = @(
-    foreach ($name in 'SessionAuthorityCore','RosterAnnouncementLedgerCore','IdentityRosterCore','OriginBindingTable') {
+    foreach ($name in 'IdentityAnnouncementWire','SessionAuthorityCore','RosterAnnouncementLedgerCore','IdentityRosterCore','OriginBindingTable') {
         Member-Source "T:EtgMultiplayer.$name"
     }
-    "public static class WireProtocol { $(Member-Source 'F:EtgMultiplayer.WireProtocol.Revision') }"
+    "public static class WireProtocol { $(Member-Source 'F:EtgMultiplayer.WireProtocol.Magic') $(Member-Source 'F:EtgMultiplayer.WireProtocol.Revision') }"
     "public static class EnvelopeCodec { $(Method-Source 'EtgMultiplayer.EnvelopeCodec' 'ReadGuid') }"
     "internal sealed class ParticipantIdentityFlow { $($producer -join [char]10) }"
 )

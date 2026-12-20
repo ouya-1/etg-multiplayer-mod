@@ -181,6 +181,9 @@ $cs += Part Protocol 'public static class WireProtocol' '// Immutable identity o
 $cs += Part Transport 'public struct PeerHandle : IEquatable<PeerHandle>' '// 计划 §5.4：**进程级**'
 $cs += 'internal sealed class EtgMultiplayerActiveEffectsState {' + (Part ActiveEffectsState 'internal readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses' 'internal readonly List<int> cheeseEatSlotScratch') + '}'
 # Keep the namespace-level admission state and the live identity gates from production.
+# This fixture exercises admission state, not the packet validator. Project just the size it references.
+$wireNode = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Unit 'IdentityAnnouncementWire'))).GetRoot().Members[0].Members[0]
+$cs += 'internal static class IdentityAnnouncementWire { ' + ($wireNode.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ceq 'Size' }).ToString() + ' }'
 $cs += Part IdentityAnnouncements 'internal sealed class IdentityAnnouncementCursor' 'internal static bool EnsureNamespace'
 $cs += Part IdentityAnnouncements 'private static bool ContextCurrent' 'private static bool Newer'
 $cs += (Part IdentityAnnouncements 'private static bool Current' 'internal static void Retire') + '}'

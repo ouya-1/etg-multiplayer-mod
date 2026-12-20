@@ -36,7 +36,7 @@ namespace EtgMultiplayer
 
         private static bool IsCompleteIdentityPacket(byte[] packet)
         {
-            return IdentityAnnouncementAdmission.IsCompletePacket(packet);
+            return IdentityAnnouncementWire.IsCompletePacket(packet, MsgIdentity, MaxPeers, MaxLobbyCharacterIdentity);
         }
 
         private bool RemoteIdentityAdmitted(int slot, uint binding, Peer player)

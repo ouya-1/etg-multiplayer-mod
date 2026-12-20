@@ -59,6 +59,27 @@ $beforeFoyer = New-TestProjection -Index $beforeIndex -MemberIds @(
     "M:$plugin.IsCompleteFoyerShortcutPacket(System.Byte[],System.Int32,System.Int32)"
 )
 
+# Give the historical 0x06 reader a private copy of its complete frozen dependency chain.
+$oldIdentityInputs = foreach ($path in 'src/Session/EtgMultiplayerIdentityAnnouncements.cs',
+    'src/Session/EtgMultiplayerIdentity.cs','src/Runtime/EtgMultiplayerMod.cs',
+    'src/Session/EtgMultiplayerSession.cs','src/Networking/EtgMultiplayerProtocol.cs') {
+    $old = git --no-pager --no-optional-locks --no-lazy-fetch -C $repo show --no-textconv --no-ext-diff ($base + ':' + $path)
+    if ($LASTEXITCODE) { throw "Missing local pre-extraction identity input: $path" }
+    @{Path=$path; Text=($old -join [Environment]::NewLine)}
+}
+$oldIdentityIndex = New-TestInputIndex -VirtualSource $oldIdentityInputs
+$oldIdentityIds = @('IdentityAnnouncementSize','Magic','MsgIdentity','MaxPeers','MaxLobbyCharacterIdentity','ProtocolRevision' |
+    ForEach-Object { "F:$plugin.$_" }) + @("M:$plugin.IsCompleteIdentityPacket(System.Byte[])","M:$plugin.ReadParticipantId(System.Byte[],System.Int32)")
+$beforeIdentity = @(
+    'private static class FrozenIdentity {'
+    (New-TestProjection -Index $oldIdentityIndex -MemberIds $oldIdentityIds).Code
+    'private static class WireProtocol {'
+    (Get-TestMember -Index $oldIdentityIndex -Id 'F:EtgMultiplayer.WireProtocol.Revision').Source
+    '} private static class EnvelopeCodec {'
+    (Get-TestMember -Index $oldIdentityIndex -Id 'M:EtgMultiplayer.EnvelopeCodec.ReadGuid(System.Byte[],System.Int32)').Source
+    '} internal static bool Valid(byte[] packet) { return IsCompleteIdentityPacket(packet); } }'
+    'private static bool IsCompleteIdentityPacket(byte[] packet) { return FrozenIdentity.Valid(packet); }'
+)
 $port = Get-TestMember -Index $index -Id "T:$plugin.SessionPacketAccess"
 $constants = foreach ($field in $port.Node.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] }) {
     foreach ($v in $field.Declaration.Variables) {
@@ -79,7 +100,7 @@ $fields = @($constants) + @(
 $ids = @($fields | ForEach-Object { "F:$plugin.$_" }) + @(
     $port.Id,"F:$plugin.ScoreboardRowSize",
     "M:$plugin.ReadParticipantId(System.Byte[],System.Int32)",
-    "M:$plugin.IsCompleteIdentityPacket(System.Byte[])","M:$plugin.IsCompleteCheckpointPacket(System.Byte[])",
+    "M:$plugin.IsCompleteCheckpointPacket(System.Byte[])",
     "T:$plugin.FoyerShortcutWire"
 )
 $inputNamespace = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketInput').Node.Parent.ToString()
@@ -150,7 +171,7 @@ $code = @(
     '} public static class EnvelopeCodec {'
     (Get-TestMember -Index $index -Id 'M:EtgMultiplayer.EnvelopeCodec.ReadGuid(System.Byte[],System.Int32)').Source
     '}'
-    foreach ($name in 'ProjectileWire','PacketSlice','TeamEntryWire','FoyerLobbyRules','CheckpointDeflate','CoopSignal','CoopSignalKind','CoopSignalWire',
+    foreach ($name in 'FoyerShortcutShapeWire','IdentityAnnouncementWire','ProjectileWire','PacketSlice','TeamEntryWire','FoyerLobbyRules','CheckpointDeflate','CoopSignal','CoopSignalKind','CoopSignalWire',
         'ChannelId','DeliveryKind','TransportLane','TransportPolicySource','TransportOpcodePolicy','EtgMultiplayerTransportPolicy','StateFrameCoalesceWire') {
         (Get-TestMember -Index $index -Id "T:EtgMultiplayer.$name").Source
     }
@@ -165,6 +186,7 @@ $code = @(
         "F:$access.MaxCharacter","F:$access.Revision","M:$access.ReadId(System.Byte[],System.Int32)")).Code
     '}'
     $beforeFoyer.Code
+    $beforeIdentity
     (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name WritePacketHeader).Source
     (New-TestProjection -Index $index -MemberIds $ids).Code
     'internal static bool Before(byte[] b,int o,int n,PacketEntry e,out bool v) { return PacketSession.TryValidate(b,o,n,b[o+4],e,out v); }'

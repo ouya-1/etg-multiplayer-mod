@@ -4,6 +4,12 @@
 
 此前两份 `CONDITIONAL_GO` 仅作 Wave1–3+D10 的阶段评估，不替代原始 V2 单向依赖和业务局部化目标。以下协议改动均仅离线，未实机、部署或用 WINDOW；wire255、compat410 不变。
 
+### `PacketSession` S2：`FoyerShortcutShapeWire` 与 `IdentityAnnouncementWire`（基线 `main@98a8d1040`，#3197）
+
+- **#3197**：新增纯 BCL/C# 5 `src/Networking/FoyerShortcutShapeWire.cs`（C5 request=24/dir 1..2、state=max(24,12+targetLen)、targetLen≤64）与 `src/Networking/IdentityAnnouncementWire.cs`（56B 单一所有者，复用 Magic/Revision/`EnvelopeCodec.ReadGuid`，显式传 `maxPeers`/`maxCharacter` 3/254）。`FoyerShortcutWire`、`IdentityAnnouncements`（`Size` 改反向别名）、`SessionAuthorityAccess`（保留文件头 `using` 与 `ParticipantIdentityFlow` 原方法体）及 `PacketSession` 共用；删除 `GhostEquipment` 失活 `Identity` 包装（调用 `3→1`，仅余 `Checkpoint`）。
+- 同步 11 处当前侧投影：`test_t3_p3_w14_03.ps1`（0x06 Before 独立加载 `af12e686` 冻结 reader）、`test_protocol_revision_sync.ps1`（严格绑定转发目标及 `IdentityAnnouncementWire.cs:14`）、`test_t3_p2_w12_08.ps1`（锁定 4 形参顺序 + 5 原哈希）、`test_r28_a_reconnect.ps1`（全路径直传，保留防链接检查；`Missing Identity.ProtocolRevision` 为 `d0cca20e` 既有故障）、`R26A` 等。两个新叶片独立 Framework64 C# 5 编译仅引用 `mscorlib`/`System`。
+- **独立静审与门禁（`C:\workbase\etg-v2-phaseb-batch5`）**：`pb_sess2_re_review` 结论 `GO`（4/4 审查阻断全闭）。`BuildOnly`/`Harmony`/`2096`/`Core 11/11` 全 0；`Affected`（18 条变更路径）**708 PASS / 0 FAIL / 0 TIMEOUT / 0 MISSING / 52 BLOCKED / 0 NOT_RUN_FAILFAST**，较 `pb-batch3-affected.json` 逐 ID **0 差异**。
+
 ### `PacketWorld` S2 与 `PacketPlayer` S2（基线 `main@8a63be1b2`，#3195/#3196）
 
 - **#3195（`PacketWorld` S2）**：`EtgMultiplayerBigShotgunWire.cs` 新增纯 BCL/C# 5 `ValidRequestSlice`（`0x7D/kind18`，与 `0x6E/88B` 演出帧严格分离），`BigShotgun` 原入口共用，删除 `EnvironmentRequests` 失活 `ValidBigShotgunRequestSlice` 包装（调用 `3→2`）；`PacketWorld` 7 处 Goop opcode 直引 `GoopWire` 既有常量（宿主常量 `48→41`，保留 `ModProtocolIngress` 活别名）。`test_packet_world.ps1` 内嵌 52 例字节对照（65,536×`0 B`）。

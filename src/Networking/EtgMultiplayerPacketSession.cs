@@ -2,7 +2,6 @@ using System;
 
 namespace EtgMultiplayer
 {
-    using FoyerShortcutWire = EtgMultiplayerPlugin.FoyerShortcutWire;
     using Port = EtgMultiplayerPlugin.SessionPacketAccess;
 
     internal static class PacketSession
@@ -33,7 +32,8 @@ namespace EtgMultiplayer
                     return entry != PacketEntry.Shape;
                 case Port.MsgIdentity:
                     if (entry == PacketEntry.Shape) return false;
-                    valid = Port.Identity(PacketInput.Exact(data, offset, length));
+                    valid = IdentityAnnouncementWire.IsCompletePacket(PacketInput.Exact(data, offset, length),
+                        Port.MsgIdentity, EtgMultiplayerPlugin.MaxPeers, EtgMultiplayerPlugin.IdentityAnnouncementAccess.MaxCharacter);
                     break;
                 case Port.MsgRoster:
                     if (entry == PacketEntry.Shape) return false;
@@ -94,7 +94,7 @@ namespace EtgMultiplayer
                     valid = length == WireProtocol.BasePacketSize;
                     break;
                 case Port.MsgFoyerShortcutSync:
-                    valid = FoyerShortcutWire.IsComplete(data, offset, length);
+                    valid = FoyerShortcutShapeWire.IsComplete(data, offset, length);
                     break;
                 default:
                     return false;

@@ -19,7 +19,7 @@ namespace EtgMultiplayer
 
     internal static class IdentityAnnouncementAdmission
     {
-        internal const int Size = 56;
+        internal const int Size = IdentityAnnouncementWire.Size;
 
         internal sealed class State
         {
@@ -69,13 +69,7 @@ namespace EtgMultiplayer
 
         internal static bool IsCompletePacket(byte[] packet)
         {
-            return packet != null && packet.Length == Size
-                && BitConverter.ToUInt32(packet, 0) == Access.PacketMagic && packet[4] == Access.IdentityMessage
-                && packet[5] <= EtgMultiplayerPlugin.MaxPeers && packet[6] <= Access.MaxCharacter
-                && packet[7] == Access.Revision && Access.ReadId(packet, 8) != Guid.Empty
-                && BitConverter.ToUInt32(packet, 24) != 0u
-                && Access.ReadId(packet, 28) != Guid.Empty
-                && BitConverter.ToUInt32(packet, 48) != 0u;
+            return IdentityAnnouncementWire.IsCompletePacket(packet, Access.IdentityMessage, EtgMultiplayerPlugin.MaxPeers, Access.MaxCharacter);
         }
 
         private static bool ContextCurrent(Access live, IdentityAnnouncementCursor cursor)

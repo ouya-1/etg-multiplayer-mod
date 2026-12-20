@@ -78,11 +78,11 @@ function Pick($name,[string[]]$names,$class='EtgMultiplayerPlugin') {
         foreach($n in $nodes){$n.ToString()}
     }
 }
-function Run-CS($name,$body,[string[]]$units=@()) {
+function Run-CS($name,$body,[string[]]$paths=@()) {
     $framework=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
     $cs=Join-Path $scratch "$name.cs"
     $exe=Join-Path $scratch "$name.exe"
-    $extra=@(foreach($u in $units){$path=UnitPath $u; Plain $path; $path})
+    $extra=@(foreach($path in $paths){Plain $path; $path})
     [IO.File]::WriteAllText($cs,($body -join [Environment]::NewLine),[Text.UTF8Encoding]::new($true))
     Plain $cs
     & "$framework\csc.exe" /nologo /noconfig /target:exe /langversion:5 /optimize+ /utf8output /codepage:65001 /nowarn:0649,0414,0169,0162,0660,0661,0219 "/r:$framework\System.dll" "/r:$framework\System.Core.dll" "/out:$exe" $cs @extra
@@ -217,7 +217,7 @@ function Session-Probe {
 }
 '@
     )
-    Run-CS Session $code @($r26Inputs | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_).Substring('EtgMultiplayer'.Length) })
+    Run-CS Session $code $r26Inputs
 }
 
 function Hands-Probe {
@@ -382,7 +382,7 @@ function Hands-Probe {
 }
 '@
     )
-    Run-CS Hands $code @('Protocol','ReliableStream','WeaponRefactorRules')
+    Run-CS Hands $code @('Protocol','ReliableStream','WeaponRefactorRules' | ForEach-Object { UnitPath $_ })
 }
 
 function Meshes-Probe {
@@ -430,7 +430,7 @@ function Meshes-Probe {
 }
 '@
     )
-    Run-CS Meshes $code @('PacketSlice','CompatBeamRelay','EnemyReplicaRecoveryCore','PlayerShotLifecycleCountersCore')
+    Run-CS Meshes $code @('PacketSlice','CompatBeamRelay','EnemyReplicaRecoveryCore','PlayerShotLifecycleCountersCore' | ForEach-Object { UnitPath $_ })
 }
 
 function Reflections-Probe {

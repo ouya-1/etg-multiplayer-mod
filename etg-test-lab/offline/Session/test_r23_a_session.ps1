@@ -68,6 +68,7 @@ $units = 'Protocol','ReliableStream','CompatCatalogHello','TeamEntryWire','Compa
     'Playout','WorkScheduler','BaselineTransfer','GoopWire','DifficultyRules','DoorLockWire','SharedKeysCore','IdentityRosterCore',
     'CoordinatedRestartFlagsCore','EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','WireSessionAdmissionIdentityCore',
     'RosterAnnouncementLedgerCore','IdentityAnnouncements','ConnectionStateCore' | ForEach-Object { Unit $_ }
+$units += $byLeaf.get_Item('IdentityAnnouncementWire.cs')
 $flags = [regex]::Matches((ReadUnit BossFlagProgress),'\bGungeonFlags\.(\w+)') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 $code = @(

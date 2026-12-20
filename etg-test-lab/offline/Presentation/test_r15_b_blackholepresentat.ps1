@@ -232,6 +232,8 @@ $cheese = @(
     Get-B09Wire403
     Slice (Source Protocol) 'public static class WireProtocol' '// Immutable identity of one host'
     'internal sealed class EtgMultiplayerActiveEffectsState {' + (Slice (Source ActiveEffectsState) 'internal readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses' 'internal readonly List<int> cheeseEatSlotScratch') + '}'
+    $wireNode = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((ReadFile (Unit 'IdentityAnnouncementWire'))).GetRoot().Members[0].Members[0]
+    'internal static class IdentityAnnouncementWire { ' + ($wireNode.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ceq 'Size' }).ToString() + ' }'
     Slice $id 'internal sealed class IdentityAnnouncementCursor' 'internal static bool EnsureNamespace'
     Slice $id 'private static bool ContextCurrent' 'private static bool Newer'
     (Slice $id 'private static bool Current' 'internal static void Retire') + '}'

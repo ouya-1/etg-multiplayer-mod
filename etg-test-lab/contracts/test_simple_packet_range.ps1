@@ -278,9 +278,8 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
     $entryCode += 'private static class CompletePacketScratch { public static byte[] Copy(byte[] d, int o, int n) { throw new InvalidOperationException("Scratch touched"); } }'
     $hostMembers.AddRange([string[]]$entryCode)
     $scopes.Add((Join-B08Scope '' @((Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketEntry').Source)))
-    # PacketSession aliases the nested wire type; keep its real validator and lexical constants.
-    $foyerWire = Get-TestMember -Index $Index -Id "T:$plugin.FoyerShortcutWire"
-    $hostMembers.AddRange([string[]]@(New-B08Type $foyerWire @('KindState','MaxTargetBytes','IsComplete')))
+    # Project the actual current C5 shape once; the frozen oracle has its own reader.
+    $scopes.Add((Join-B08Scope '' @((Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.FoyerShortcutShapeWire').Source)))
     $hostMembers.Add((Get-TestMember -Index $Index -TypeName $plugin -Kind Method -Name IsFinite).Source)
     if ($StagePredicates) { $hostMembers.Add((Get-TestMember -Index $Index -Id "T:$plugin.PacketValidationValues").Source) }
 

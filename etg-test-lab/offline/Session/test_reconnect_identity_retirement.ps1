@@ -212,7 +212,7 @@ try {
     $null = $generated.AppendLine('internal enum SteamBackendKind { Sockets }')
     $null = $generated.AppendLine('public static class WireProtocol {')
     $null = $generated.AppendLine((Read-Member (Read-Type 'EtgMultiplayerProtocol.cs' 'WireProtocol') 'Revision'))
-    if (!$SourceRevision) { $null = $generated.AppendLine((Read-Member (Read-Type 'EtgMultiplayerProtocol.cs' 'WireProtocol') 'BasePacketSize')) }
+    if (!$SourceRevision) { foreach ($field in 'Magic','BasePacketSize') { $null = $generated.AppendLine((Read-Member (Read-Type 'EtgMultiplayerProtocol.cs' 'WireProtocol') $field)) } }
     $null = $generated.AppendLine('} }')
     $generatedPath = Join-Path $outputRoot 'ProductMembers.cs'
     [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))
@@ -251,7 +251,9 @@ try {
         [IO.File]::WriteAllText($fixturePath, $fixture)
     }
     $sources = @($generatedPath, $fixturePath)
-    foreach ($file in @('EtgMultiplayerIdentityAnnouncements.cs', 'EtgMultiplayerProjectileWire.cs')) {
+    $sourceFiles = @('EtgMultiplayerIdentityAnnouncements.cs', 'EtgMultiplayerProjectileWire.cs')
+    if (!$SourceRevision) { $sourceFiles += 'IdentityAnnouncementWire.cs' }
+    foreach ($file in $sourceFiles) {
         $path = Join-Path $outputRoot $file
         [IO.File]::WriteAllText($path, (Read-Product $file), [Text.UTF8Encoding]::new($false))
         $sources += $path
@@ -273,7 +275,7 @@ try {
 } finally {
     $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $outputRoot 'result.json') -Encoding utf8NoBOM
     if ($temporaryOutput) {
-        $owned = 'ProductMembers.cs','ReconnectIdentityFixture.cs','ReconnectIdentityRetirementTests.exe','EtgMultiplayerIdentityAnnouncements.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerSessionAuthorityCore.cs','EtgMultiplayerSessionAuthorityAccess.cs','compile.log','run.log','result.json'
+        $owned = 'ProductMembers.cs','ReconnectIdentityFixture.cs','ReconnectIdentityRetirementTests.exe','EtgMultiplayerIdentityAnnouncements.cs','EtgMultiplayerProjectileWire.cs','IdentityAnnouncementWire.cs','EtgMultiplayerSessionAuthorityCore.cs','EtgMultiplayerSessionAuthorityAccess.cs','compile.log','run.log','result.json'
         foreach ($file in Get-ChildItem -LiteralPath $outputRoot -Force) {
             if ($file.PSIsContainer -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint -or $file.Name -cnotin $owned) { throw "Unexpected fixture output $file" }
             [IO.File]::Delete($file.FullName)

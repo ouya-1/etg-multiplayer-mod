@@ -2,7 +2,7 @@
 
 ## 当前阶段：Architecture V2 进行中（仅离线）
 
-PR #3177/#3180/#3184/#3185/#3191/#3194/#3198 已合入；本批（#3195/#3196）收口 `PacketWorld` S2（调用 3→2、常量 48→41）与 `PacketPlayer` S2（5→3）。BuildOnly/Harmony/2096/Core 11/11 过；Affected 630/2/52（两处同进程 `Add-Type` 抖动，单跑均 `0 B` 过，详见交接）。未实机或用 WINDOW。
+PR #3177/#3180/#3184/#3185/#3191/#3194/#3198/#3201 已合入；本批（#3197）收口 `PacketSession` S2（C5 + Identity 56B，调用 `3→1`）。BuildOnly/Harmony/2096/Core 11/11 过，Affected 708/0/52（0 差异）。`#3199`（Economy S3 `0/0/0/0`）与 `#3200`（Combat S3 `4→2`）待合。见[交接](architecture-v2-handoff.md)。未实机或用 WINDOW。
 
 ## 发行与现场记录
 
