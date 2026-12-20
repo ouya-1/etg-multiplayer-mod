@@ -52,6 +52,7 @@ $members = @(
         'TryDeliverParallelPunchoutSlots','FlushPendingParallelPunchoutLedgerForPitSweep','SpawnParallelPunchoutLootEntry')
     Members (TypeNode (Source 'RatBossRooms') 'EtgMultiplayerPlugin') @('HostRatBossRoomPitfallPostfix','HostMechRoomRewardPitfallPostfix')
     Members $pickups @('CommitHostPickup','CreateOwnedSharedPickup','pickupOutcomes','pickupOutcomeCapacityGate',
+        'RecordHostPickupOutcome','BroadcastPickupOutcome',
         'PickupSpawnCapacity','PickupOutstandingCapacity','HasHostPickupCapacity','MsgPickupRemove','PickupHeaderSize','PickupWireBytes','BuildPickupMessage')
     Members $state @('PickupStateMinimum','MaxPickupStateBytes','PickupStateEncodedSize','EncodePickupStateCore')
 ) -join [Environment]::NewLine

@@ -55,6 +55,7 @@ $w=Product World
 $j=Product PlayerJetpack
 $b=Product PlayerBattleStandard
 $r=Product PlayerRageFace
+$petting=Product CompanionPetting
 # The shared engine literal can contain either the old fields or the migrated facades.
 # In both layouts Baby Dragun and the envelope dispatcher use the actual product owners.
 if ($fixture.Contains('binding=77,currentEnvelopeBinding;')) {
@@ -66,6 +67,10 @@ if ($fixture.Contains('localSessionLeftNatively,spawningDummy,')) {
     $fixture += 'readonly EnemyReplicaAdmissionRuntimeCore enemyReplicaAdmission=new EnemyReplicaAdmissionRuntimeCore(); bool spawningDummy {get{return enemyReplicaAdmission.IsSpawningDummy;}}'
 }
 $parts=@(
+    (Block $petting 'private void HandleCompanionPetUplink(')
+    (Block $petting 'private void RouteCompanionPet(')
+    (Block $petting 'private void HandleCompanionPet(')
+    (Block $petting 'private void SendCompanionPet(')
     (Block (Product Blanks) 'private sealed class WorldReplayOriginContextCore')
     (Block (Product ModReplicaPlayback) 'internal static bool IsReplicaLoopSectionStartValid(')
     (Block $w 'private bool AdmitWorldEnvelope(')
@@ -103,7 +108,7 @@ $parts=@(
     (Slice $r 'private void QueuePlayerRageFaceEvent(' 'private static PlayerRageFaceWire.Frame Capture')
     (Slice $r 'private void HandlePlayerRageFaceUplink(' "`n    }")
 )
-$units=foreach($name in 'Protocol','PacketInput','PacketSlice','ProjectileWire','CompanionsWire','BabyDragunWire','Playout','SampleHistory','BabyDragun','EnemyReplicaAdmissionRuntimeCore') {
+$units=foreach($name in 'Protocol','PacketInput','PacketSlice','ProjectileWire','CompanionsWire','CompanionPetWire','BabyDragunWire','Playout','SampleHistory','BabyDragun','EnemyReplicaAdmissionRuntimeCore') {
     $raw=Product $name
     if ($name -eq 'Protocol') { $raw=(Slice $raw 'namespace EtgMultiplayer' 'public sealed class RemotePoseGate')+'}' }
     $raw.Substring($raw.IndexOf('namespace EtgMultiplayer'))
@@ -180,6 +185,52 @@ partial class tk2dBaseSprite {
 '@
 
 $tests=@'
+        CompanionPetWire.Frame appliedPet;
+        void ApplyCompanionPet(CompanionPetWire.Frame frame){appliedPet=frame;}
+        static void PetRoutes(){
+            var frame=new CompanionPetWire.Frame{Companion=9,Sequence=11};
+            foreach(byte kind in new[]{CompanionPetWire.Request,CompanionPetWire.Started,CompanionPetWire.Stop,CompanionPetWire.Ended}) {
+                bool reply=kind==CompanionPetWire.Started || kind==CompanionPetWire.Ended;
+                frame.Kind=kind;frame.Owner=1;frame.OwnerBinding=88;frame.Petter=2;frame.PetterBinding=99;
+                var host=new EtgMultiplayerPlugin();
+                var owner=host.Connect(1,88);var petter=host.Connect(2,99);
+                var sender=reply?owner:petter;var receiver=reply?petter:owner;
+                byte[] packet=CompanionPetWire.Build(frame,255);
+                Check(CompanionPetWire.Valid(packet,255),"valid pet message");
+                host.worldReplayOrigin.AdmitWorldEnvelope(sender.originBinding);
+                host.HandleCompanionPetUplink(packet,receiver);
+                sender.assignedSlot++;host.HandleCompanionPetUplink(packet,sender);sender.assignedSlot--;
+                sender.originBinding++;host.worldReplayOrigin.AdmitWorldEnvelope(sender.originBinding);
+                host.HandleCompanionPetUplink(packet,sender);sender.originBinding--;
+                host.HandleCompanionPetUplink(packet,sender);
+                host.worldReplayOrigin.AdmitWorldEnvelope(sender.originBinding);
+                receiver.originBinding++;host.HandleCompanionPetUplink(packet,sender);receiver.originBinding--;
+                Check(host.sends[1]==0 && host.sends[2]==0 && host.appliedPet==null,"wrong peer, stale sender, envelope or recipient");
+                host.HandleCompanionPetUplink(packet,sender);
+                byte[] wrapped=host.last[receiver.assignedSlot];WireEnvelope envelope;string error;
+                Check(host.sends[sender.assignedSlot]==0 && host.sends[receiver.assignedSlot]==1,"only intended recipient");
+                if(!EnvelopeCodec.TryRead(wrapped,wrapped.Length,out envelope,out error))throw new Exception(error);
+                Check(envelope.OriginBindingId==sender.originBinding && envelope.Floor==5,"retain actual sender on relay");
+                byte[] inner=PacketInput.CopyOwned(wrapped,envelope.InnerOffset,envelope.InnerLength);
+                var client=Client((byte)receiver.assignedSlot,receiver.originBinding);
+                client.worldReplayOrigin.AdmitWorldEnvelope(sender.originBinding+1);client.HandleCompanionPet(inner);
+                client.worldReplayOrigin.AdmitWorldEnvelope(sender.originBinding);
+                client.binding++;client.HandleCompanionPet(inner);client.binding--;
+                client.mySlot=0;client.HandleCompanionPet(inner);client.mySlot=(byte)receiver.assignedSlot;
+                Check(client.appliedPet==null,"wrong local seat, binding or origin");
+                client.HandleCompanionPet(inner);
+                Check(client.appliedPet!=null && client.appliedPet.Kind==kind && client.appliedPet.Sequence==11,"matching downlink applied");
+                if(reply){frame.Petter=0;frame.PetterBinding=77;}else{frame.Owner=0;frame.OwnerBinding=77;}
+                packet=CompanionPetWire.Build(frame,255);
+                host.binding++;host.HandleCompanionPetUplink(packet,sender);host.binding--;
+                Check(host.appliedPet==null,"stale host recipient");
+                host.HandleCompanionPetUplink(packet,sender);
+                Check(host.appliedPet!=null && host.appliedPet.Kind==kind,"host recipient applies locally");
+                frame.Kind=reply?CompanionPetWire.Stop:CompanionPetWire.Ended;
+                host.SendCompanionPet(frame);
+                Check(host.sends[sender.assignedSlot]==1 && host.sends[receiver.assignedSlot]==1,"changed kind reverses direction immediately");
+            }
+        }
         static byte[] Empty(uint seq,uint origin=88){
             return Header(false,seq,0,CompanionsWire.StateHeader,1,origin);
         }
@@ -417,7 +468,7 @@ $tests=@'
             GameManager.Instance.Dungeon.room.enemies.Add(ai);
             prefab=Baby(20);
             PickupObjectDatabase.item=new PlayerOrbitalItem{OrbitalPrefab=prefab.GetComponent<PlayerOrbital>()};
-            NoBaby();Equipment(false);Equipment(true);Rage();Warm();
+            PetRoutes();NoBaby();Equipment(false);Equipment(true);Rage();Warm();
             Console.WriteLine("PASS R14A checks={0} failures=0 wire=255 compat=410 offline=true",checks);
         }
         public static int Main(){
