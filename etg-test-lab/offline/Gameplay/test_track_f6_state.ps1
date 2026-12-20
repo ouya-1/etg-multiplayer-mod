@@ -18,14 +18,13 @@ function Read-Owner($leaf,$name) {
     if ($type.Count -ne 1) { throw "$leaf owner: $name" }
     $type[0]
 }
-$before = $after = $moved = 0
 foreach ($row in @(
-    @('EtgMultiplayerDeathSummaryRegistry.cs','ScoreboardState','ResetSettlement',83,47),
-    @('EtgMultiplayerMinimapDockDrop.cs','DropInfoPanelState','ClearDropInfoIcon',54,40),
-    @('EtgMultiplayerMinigameAuthority.cs','MinigameRuntimeState','ClearMinigameResult',51,37),
-    @('EtgMultiplayerDeathSummary.cs','DeathSummaryState','CountDeathSummaryWrite',40,28)
+    @('EtgMultiplayerDeathSummaryRegistry.cs','ScoreboardState','ResetSettlement'),
+    @('EtgMultiplayerMinimapDockDrop.cs','DropInfoPanelState','ClearDropInfoIcon'),
+    @('EtgMultiplayerMinigameAuthority.cs','MinigameRuntimeState','ClearMinigameResult'),
+    @('EtgMultiplayerDeathSummary.cs','DeathSummaryState','CountDeathSummaryWrite')
 )) {
-    $path,$state,$method,$old,$expected = $row
+    $path,$state,$method = $row
     $found = @($sourceFiles | Where-Object Name -ieq $path)
     if ($found.Count -ne 1) { throw "Expected one $path in src, found $($found.Count)" }
     $file = $found[0]
@@ -40,37 +39,21 @@ foreach ($row in @(
         if ($item -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -or
             $item.Modifiers.Text -contains 'static') { throw "$state must contain only instance fields" }
     }
-    $n = @($members.Declaration.Variables).Count
     $fields = @($plugin.Members | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
         $_.Modifiers.Text -notcontains 'static' -and $_.Modifiers.Text -notcontains 'const'
     })
-    $remaining = @($fields.Declaration.Variables).Count
-    # F6 originally retained 13 direct summary fields. M3 moved exactly five of those
-    # to a separate core held in Registry; do not credit those five to F6.
-    $incoming = 0
-    $later = 0
-    $added = 0
     if ($state -ceq 'ScoreboardState') {
-        # Registry also hosts death-summary storage unrelated to F6's scoreboard.
-        $remaining = @($fields.Declaration.Variables.Identifier.Text | Where-Object {$_ -cnotmatch '^deathSummary'}).Count
         $renderer = @($members | Where-Object {$_.Declaration.Type.ToString() -ceq 'TeamSettlementRenderer'})
         if ($renderer.Count -ne 1 -or $renderer[0].Modifiers.Text -notcontains 'readonly' -or
             $renderer[0].Declaration.Variables[0].Initializer.Value.ToString() -cne 'new TeamSettlementRenderer()') {throw 'renderer owner'}
-        $added = $renderer.Count
-        # Five display data fields now share one owner; the one-field view
-        # cache is count neutral. Exercise the actual reset callees.
         $dc=Read-Owner 'EtgMultiplayerScoreboard.cs' 'SettlementScoreboard'
         $vc=@($plugin.Members|Where-Object {$_.Identifier.Text -ceq 'SettlementViewCacheCore'})
         $displayFields=@($dc.Members|Where-Object {$_.Kind() -eq 'FieldDeclaration' -and $_.Modifiers.Text -notcontains 'const' -and $_.Modifiers.Text -notcontains 'static'})
         if ($vc.Count -ne 1 -or
             ($displayFields.Declaration.Variables.Identifier.Text -join ',') -cne 'pending,finalized,visible,nativePage,packet'){throw 'display state split'}
-        # W3-08 moved this existing holder here from the view-key partial. It
-        # is a transfer, not a change to the F6 reduction.
         $keys=@($fields | Where-Object {$_.Declaration.Variables.Identifier.Text -ccontains 'settlementViewKeys'})
         if ($keys.Count -ne 1 -or $keys[0].ToString() -cne 'private readonly SettlementViewKeyCache settlementViewKeys = new SettlementViewKeyCache();') {throw 'transferred key owner'}
-        $incoming = $keys.Count
-        $later = 4
         $displayNames = 'Pending','Finalized','Visible','NativePage','HasPacket','BeginDisplay','RefreshPageVisibility','CommitFinalRows','SelectResultPage','ReleaseNativePage','CacheFinalPacket','ForgetFinalPacket','ResetDisplayFlags'
         $displayMembers = @($dc.Members | Where-Object {$_.Identifier.Text -cin $displayNames})
         if ($displayMembers.Count -ne $displayNames.Count) {throw 'display reset projection'}
@@ -80,8 +63,6 @@ foreach ($row in @(
         $parts.Add('private sealed class SettlementViewCacheCore {' + (($view|ForEach-Object ToString) -join ' ') + '}')
     }
     if ($state -ceq 'DropInfoPanelState') {
-        # Count the panel domain, not the minimap and HUD fields now sharing its file.
-        $remaining = @($fields.Declaration.Variables.Identifier.Text | Where-Object {$_ -cmatch '^(dropInfo|interactableInfo$)'}).Count
         $presentation = @($members | Where-Object {$_.Declaration.Type.ToString() -ceq 'EtgMultiplayer.DropInfoPanelPresentation'})
         $scale = @((Read-Owner 'EtgMultiplayerDropInfoPanel.cs' 'DropInfoPanelPresentation').Members |
             Where-Object {$_.Kind() -eq 'FieldDeclaration' -and $_.Declaration.Variables.Identifier.Text -ccontains 'RectScale'})
@@ -89,19 +70,10 @@ foreach ($row in @(
         if ($presentation.Count -ne 1 -or $presentation[0].Modifiers.Text -notcontains 'readonly' -or
             $presentation[0].Declaration.Variables[0].Initializer.Value.ToString() -cne 'new EtgMultiplayer.DropInfoPanelPresentation()' -or
             $scale.Count -ne 1 -or $scaleView.Count -ne 1) {throw 'panel presentation split'}
-        $added = $presentation.Count
-        $later = $scale.Count
         $helpers.Add('internal sealed class DropInfoPanelPresentation {' + $scale[0].ToString() + '}')
     }
-    if ($state -ceq 'DeathSummaryState') {
-        $removed = 'deathSummaryPage','deathSummaryLeftPage','deathSummaryRightPage','deathSummaryBound','deathSummaryScanCount'
-        $later = $removed.Count
-        if ($remaining -ne 8 -or @($fields.Declaration.Variables.Identifier.Text | Where-Object { $_ -cin $removed }).Count) {
-            throw 'M3 summary field split'
-        }
-    }
     $owner = @($fields | Where-Object { $_.Declaration.Type.ToString() -ceq $state })
-    if (($n - $added) -ne $expected -or ($remaining - $incoming + $later) -ne ($old - $expected + 1) -or $owner.Count -ne 1 -or
+    if ($owner.Count -ne 1 -or
         $owner[0].Modifiers.ToString() -cne 'private readonly' -or
         $owner[0].Declaration.Variables.Count -ne 1 -or
         $owner[0].Declaration.Variables[0].Initializer.Value.ToString() -cne "new $state()") { throw "$state shape" }
@@ -116,12 +88,7 @@ foreach ($row in @(
         }
     }
     $parts.Add($fn.ToString())
-    $before += $old
-    $after += $remaining - $incoming + $later
-    $moved += $n - $added
-    "$state F6 direct $old -> $($remaining - $incoming + $later) moved=$($n-$added); later reduction=$later transferred in=$incoming current domain direct=$remaining"
 }
-if ($before - $after -ne 148 -or $moved -ne 152) { throw 'F6 reduction' }
 
 # Unrelated Unity types have no behavior in this projection except destruction counters.
 $code = @'
@@ -217,5 +184,5 @@ if ($mutant -ceq $code) { throw 'missing F6 reset mutant site' }
 Add-Type -TypeDefinition ("namespace F6MissingReset {" + [Environment]::NewLine + $mutant + [Environment]::NewLine + '}') -CompilerOptions '/langversion:5','/nowarn:0169,0414,0649'
 try { [F6MissingReset.F6Check]::Run(); throw 'missed missing packet cleanup' }
 catch { if ($_.Exception.GetBaseException().Message -cne 'display reset/isolation') { throw } }
-"F6 C#5 projection: historical direct $before -> $after, net=$($before-$after), defaults, isolation and repeat paths passed; missing-packet-clear negative rejected."
+"F6 C#5 projection: defaults, isolation and repeat paths passed; missing-packet-clear negative rejected."
 

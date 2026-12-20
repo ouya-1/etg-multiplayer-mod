@@ -27,7 +27,6 @@ namespace EtgMultiplayer
         private sealed class DeathSummaryState
         {
             internal int deathSummarySlot = -1;
-            internal bool deathSummarySwitchPolling;
             internal AmmonomiconDeathPageController deathSummaryAppliedPage;
             internal AmmonomiconPageRenderer deathSummaryRightRenderer;
             internal AmmonomiconDeathPageController deathSummaryRightPageOwner;
@@ -167,26 +166,6 @@ namespace EtgMultiplayer
         //     `GameManager.AllPlayers`（动态枚举场上所有 `PlayerController`，四开时就是 4 个）
         //     用 `AddSpriteToPage` 把每个人的枪/主动/被动摆上去。**"切换队友"就发生在这里**：
         //     我们记下每一个格子属于谁，按选中的人显隐。
-        private void PollDeathSummarySwitchInput()
-        {
-            if (deathSummaryPages.Page == null || !deathSummaryPages.Page.gameObject.activeInHierarchy) return;
-            if (AmmonomiconController.HasInstance && AmmonomiconController.Instance != null
-                && (AmmonomiconController.Instance.IsOpening
-                    || AmmonomiconController.Instance.IsClosing
-                    || AmmonomiconController.Instance.HandlingQueuedUnlocks))
-            {
-                return;
-            }
-            if (UnityEngine.Input.GetKeyDown(KeyCode.LeftArrow) || UnityEngine.Input.GetKeyDown(KeyCode.A))
-            {
-                HandleDeathSummarySwitch(-1);
-            }
-            else if (UnityEngine.Input.GetKeyDown(KeyCode.RightArrow) || UnityEngine.Input.GetKeyDown(KeyCode.D))
-            {
-                HandleDeathSummarySwitch(1);
-            }
-        }
-
         private void ApplyDeathSummary()
         {
             if (deathSummaryPages.Left == null && deathSummaryPages.Right == null) return;
@@ -200,34 +179,31 @@ namespace EtgMultiplayer
             if (slots.Count == 0) { deathSummaryReport = "no-slots"; return; }
             int localSlot = SettlementFlowRules.ResolveLocalSlot(IsClient, mySlot);
             deathSummaryState.deathSummarySlot = SettlementFlowRules.ResolveDefaultSummarySlot(slots, deathSummaryState.deathSummarySlot, localSlot);
-            if (!deathSummaryState.deathSummarySwitchPolling)
-            {
-                deathSummaryState.deathSummarySwitchPolling = true;
-                try { PollDeathSummarySwitchInput(); }
-                finally { deathSummaryState.deathSummarySwitchPolling = false; }
-            }
-            int slot = SettlementFlowRules.ResolveDefaultSummarySlot(slots, deathSummaryState.deathSummarySlot, localSlot);
+            bool switched = PollDeathSummarySwitchInput(slots);
+            int slot = deathSummaryState.deathSummarySlot;
             if (slot < 0) return;
-            deathSummaryState.deathSummarySlot = slot;
             PlayerRunStats stats = DeathSummaryStats(slot);
-            if (stats == null) { deathSummaryReport = "no-stats slot=" + slot; return; }
-
-            string kills = BuildDeathSummaryCounters(slots, true);
-            string deaths = BuildDeathSummaryCounters(slots, false);
-            string who = slot.ToString(CultureInfo.InvariantCulture) + "/"
-                + stats.character.ToString(CultureInfo.InvariantCulture);
-            try
+            if (stats == null) deathSummaryReport = "no-stats slot=" + slot;
+            else
             {
-                // 两页都写：左页的数字与右页的装备归属是同一件事的两半。
-                if (deathSummaryPages.Left != null)
-                    ApplyDeathSummaryNumbersPage(deathSummaryPages.Left, stats, who, slots, kills, deaths);
-                if (deathSummaryPages.Right != null)
-                    ApplyDeathSummaryEquipmentPage(deathSummaryPages.Right, stats, who, slots);
+                string kills = BuildDeathSummaryCounters(slots, true);
+                string deaths = BuildDeathSummaryCounters(slots, false);
+                string who = slot.ToString(CultureInfo.InvariantCulture) + "/"
+                    + stats.character.ToString(CultureInfo.InvariantCulture);
+                try
+                {
+                    // 两页都写：左页的数字与右页的装备归属是同一件事的两半。
+                    if (deathSummaryPages.Left != null)
+                        ApplyDeathSummaryNumbersPage(deathSummaryPages.Left, stats, who, slots, kills, deaths);
+                    if (deathSummaryPages.Right != null)
+                        ApplyDeathSummaryEquipmentPage(deathSummaryPages.Right, stats, who, slots);
+                }
+                catch (Exception ex)
+                {
+                    deathSummaryReport = "apply-failed: " + ex.GetType().Name + " " + ex.Message;
+                }
             }
-            catch (Exception ex)
-            {
-                deathSummaryReport = "apply-failed: " + ex.GetType().Name + " " + ex.Message;
-            }
+            if (switched) LogBoth("DSLOT-AFTER now=" + slot + " report=" + deathSummaryReport);
         }
 
         // 单独放在书页上沿，不把长模式名挤进原版楼层纸带；换队友、翻页共用冻结视图。
@@ -506,25 +482,26 @@ namespace EtgMultiplayer
         }
 
         // 切换队友：结算页开着时按左右方向键。返回真表示这一下按键被本功能吃掉了。
-        private bool HandleDeathSummarySwitch(int direction)
+        private bool PollDeathSummarySwitchInput(List<int> slots)
         {
-            LogBoth("DSLOT-ENTER dir=" + direction + " page=" + (deathSummaryPages.Page == null ? "null" : "ok")
-                + " slot=" + deathSummaryState.deathSummarySlot + " slots=" + deathSummarySlots);
-            if (deathSummaryPages.Page == null) return false;
-            List<int> slots = DeathSummarySlots();
+            if (deathSummaryPages.Page == null || !deathSummaryPages.Page.gameObject.activeInHierarchy) return false;
+            if (AmmonomiconController.HasInstance && AmmonomiconController.Instance != null
+                && (AmmonomiconController.Instance.IsOpening
+                    || AmmonomiconController.Instance.IsClosing
+                    || AmmonomiconController.Instance.HandlingQueuedUnlocks)) return false;
+            int direction;
+            if (UnityEngine.Input.GetKeyDown(KeyCode.LeftArrow) || UnityEngine.Input.GetKeyDown(KeyCode.A)) direction = -1;
+            else if (UnityEngine.Input.GetKeyDown(KeyCode.RightArrow) || UnityEngine.Input.GetKeyDown(KeyCode.D)) direction = 1;
+            else return false;
+            LogBoth("DSLOT-ENTER dir=" + direction + " page=ok slot=" + deathSummaryState.deathSummarySlot + " slots=" + slots.Count);
             if (slots.Count <= 1) return false;
             int wasSlot = deathSummaryState.deathSummarySlot;
-            int nextSlot = SettlementFlowRules.ComputeNextSummarySlot(slots, deathSummaryState.deathSummarySlot, direction);
+            int nextSlot = SettlementFlowRules.ComputeNextSummarySlot(slots, wasSlot, direction);
             if (nextSlot < 0) return false;
             deathSummaryState.deathSummarySlot = nextSlot;
             deathSummarySwitches++;
             LogBoth("DSLOT-SWITCH dir=" + direction + " slots=[" + string.Join(",", SlotStrings(slots))
                 + "] was=" + wasSlot + " now=" + deathSummaryState.deathSummarySlot);
-            bool previousPolling = deathSummaryState.deathSummarySwitchPolling;
-            deathSummaryState.deathSummarySwitchPolling = true;
-            try { ApplyDeathSummary(); }
-            finally { deathSummaryState.deathSummarySwitchPolling = previousPolling; }
-            LogBoth("DSLOT-AFTER now=" + deathSummaryState.deathSummarySlot + " report=" + deathSummaryReport);
             return true;
         }
 
