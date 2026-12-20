@@ -79,6 +79,7 @@ public sealed partial class EtgLabDriver
     IEnumerable GoopQuiet(EtgMultiplayerPlugin mod, PlayerController p, string tag, string field = null)
     {
         object state = Member(mod, "goopState");
+        object capture = Member(state, "Capture");
         var cut = typeof(EtgMultiplayerPlugin).GetMethod("GoopCut", Instance);
         for (int round = 0; ; ++round)
         {
@@ -90,10 +91,10 @@ public sealed partial class EtgLabDriver
                 CheckSyn(SynNow < sweepDeadline, tag + ": goop did not settle");
                 bool drained = role == "host"
                     ? ((ICollection)Member(state, "goopBatch")).Count == 0
-                        && (ulong)Member(state, "goopDeferredLiveFrom") == 0 && !(bool)Member(state, "goopReplayJobActive")
+                        && (ulong)Member(capture, "DeferredLiveFrom") == 0 && !(bool)Member(state, "goopReplayJobActive")
                     : ((ICollection)Member(state, "pendingGoopOps")).Count == 0
                         && ((ICollection)Member(state, "goopUnresolvedOpIds")).Count == 0
-                        && !(bool)Member(state, "goopSnapshotRequired");
+                        && !(bool)Member(capture, "SnapshotRequired");
                 int now = (int)PickupProbe("GroundActivity");
                 int count = field == null ? 0 : GoopConverted(field);
                 bool stable = field == null ? GoopDry(mod, state, p)
