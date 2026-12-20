@@ -1947,6 +1947,8 @@ namespace EtgMultiplayer
         private void ClearCatalogSendCursors()
         {
             catalogSendCursor.Clear();
+            for (int slot = 1; slot <= MaxPeers; slot++)
+                workGovernor.ClearStreamWaiting(FrameWorkGovernor.WorkClassBulk, slot);
         }
         private long catalogChunksReceived, catalogRejects;
         private long catalogChunksSent, catalogRequestsReceived;

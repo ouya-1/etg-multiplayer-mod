@@ -154,20 +154,26 @@ public static class CatalogAudit2696
         var anchor = reset.Single(s => Flat(s) == ordering[0]);
         var slice = reset.Skip(reset.IndexOf(anchor)).Take(ordering.Length).ToArray();
         Need(slice.Select(Flat).SequenceEqual(ordering) && reset.Count(s => Flat(s) == ordering[2]) == 1, "projectile reset order / unique command");
-        string[] keepFields = { "descriptorCatalog", Holder, "catalogRejects", "worldCache", "catalogSendCursor" };
-        string[] keepMethods = { "PublishDescriptorCatalog","CatalogIdFor","ClearCatalogSendCursors","BuildCatalogChunk","HandleTemplateCatalogChunk","RequestTemplateCatalog","TickCatalogRequests" };
+        string[] keepFields = { "descriptorCatalog", Holder, "catalogRejects", "worldCache", "catalogSendCursor",
+            "catalogSendDeferred", "catalogStreamsCompleted", "catalogChunksSent" };
+        string[] keepMethods = { "PublishDescriptorCatalog","CatalogIdFor","ClearCatalogSendCursors","BuildCatalogChunk","HandleTemplateCatalogChunk","RequestTemplateCatalog","TickCatalogRequests",
+            "ServiceCatalogBroadcast", "HandleTemplateCatalogRequest" };
         List<string> members = new List<string> { One<ClassDeclarationSyntax>(world,"WorldCacheState").ToString(),
             world.Members.OfType<PropertyDeclarationSyntax>().Single(IsFacade).ToString() };
         members.AddRange(world.Members.OfType<FieldDeclarationSyntax>().Where(f => f.Declaration.Variables.Any(v => keepFields.Contains(v.Identifier.ValueText))).Select(f => f.ToString()));
-        members.AddRange(keepMethods.Select(s => Method(world,s).ToString()));
+        members.AddRange(keepMethods.Select(s => Method(world,s).ToString().Replace(
+            "(System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency)", "nowMs")));
         // Execute the original contiguous reset statements. Test-only observations *between*
         // them expose the ordering without substituting any operation, list, cursor or core.
         members.Add("void RunResetSlice(Action<int> observe) {\n" + string.Join("\n",slice.Select((s,i) => s.ToString() + " observe(" + (i+1) + ");")) + "\n}");
         var desc = Read(Path.Combine(src,"Gameplay/Combat/EtgMultiplayerProjectileDescriptor.cs"));
         var wire = One<ClassDeclarationSyntax>(Read(Path.Combine(src,"Networking/EtgMultiplayerProtocol.cs")), "WireProtocol");
-        support = string.Join("\n", new SyntaxNode[] { core, One<StructDeclarationSyntax>(desc,"ProjectileResourceKey"), One<StructDeclarationSyntax>(desc,"ProjectileDescriptorWire2"), One<ClassDeclarationSyntax>(desc,"ProjectileDescriptorCatalog") }.Select(n => n.ToString()))
+        var transport = Read(Path.Combine(src,"Networking/EtgMultiplayerTransport.cs"));
+        support = string.Join("\n", new SyntaxNode[] { core, One<StructDeclarationSyntax>(desc,"ProjectileResourceKey"), One<StructDeclarationSyntax>(desc,"ProjectileDescriptorWire2"), One<ClassDeclarationSyntax>(desc,"ProjectileDescriptorCatalog"),
+            One<ClassDeclarationSyntax>(Read(Path.Combine(src,"Runtime/EtgMultiplayerWorkScheduler.cs")), "FrameWorkGovernor"),
+            One<StructDeclarationSyntax>(transport,"PeerHandle"), transport.DescendantNodes().OfType<EnumDeclarationSyntax>().Single(item => item.Identifier.ValueText == "SendResult") }.Select(n => n.ToString()))
             + "\nstatic class WireProtocol {\n" + string.Join("\n",wire.Members.OfType<FieldDeclarationSyntax>()
-                .Where(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText == "Revision" || v.Identifier.ValueText == "Magic" || v.Identifier.ValueText == "CompatibilityRevision")).Select(f => f.ToString())) + "\n}";
+                .Where(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText == "Revision" || v.Identifier.ValueText == "Magic" || v.Identifier.ValueText == "CompatibilityRevision" || v.Identifier.ValueText == "MaxPeers")).Select(f => f.ToString())) + "\n}";
         report = "src=" + files.Length + " privateFields=2 holder=1 externalWrites=0 ref/out=0 mutableEscapes=0 readonlyFacades=" + facades + " scalarReads=" + scalarReads + " negativeControls=" + negatives.Length;
         return string.Join("\n", members);
     }
@@ -179,6 +185,7 @@ $fixture = @'
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Reflection;
 using System.Text;
 namespace CatalogProjection2696
@@ -187,7 +194,14 @@ namespace CatalogProjection2696
     public class EtgMultiplayerPlugin
     {
         /* product members */
-        struct PeerHandle {}
+        class Peer { public int assignedSlot; public PeerHandle handle; }
+        const int MaxPeers = WireProtocol.MaxPeers;
+        readonly FrameWorkGovernor workGovernor = new FrameWorkGovernor();
+        readonly System.Diagnostics.Stopwatch profileClock = new System.Diagnostics.Stopwatch();
+        double nowMs = 1000;
+        static double ProfileSeconds(long ticks) { return 0; }
+        readonly List<string> attempts = new List<string>();
+        SendResult response;
         const byte ProtocolRevision = WireProtocol.Revision;
         const uint Magic = WireProtocol.Magic;
         int myFloor = 7, hostFloorCounter = 7;
@@ -203,11 +217,67 @@ namespace CatalogProjection2696
         static uint Finger(params ProjectileDescriptorWire2[] rows) { return ProjectileDescriptorCatalog.Fingerprint(rows); }
         static byte[] Chunk(int floor, int part, int parts, int count, uint fp, params ProjectileDescriptorWire2[] rows)
         { return ProjectileDescriptorCatalog.BuildCatalogChunk(Magic, ProtocolRevision, (ushort)floor, part, parts, count, fp, rows, 0, rows.Length); }
-        void ServiceCatalogBroadcast()
+        bool BroadcastWorldPacket(byte[] packet)
         {
-            Check(worldCache.catalogBroadcastPending && worldCache.catalogBroadcastCursor == 0 && catalogSendCursor.Count == 0, "publish before broadcast");
+            Check(worldCache.catalogBroadcastPending && worldCache.catalogBroadcastCursor == packet[8] * ProjectileDescriptorCatalog.MaxEntriesPerChunk && catalogSendCursor.Count == 0, "publish before broadcast");
             Check(descriptorCatalogFingerprint == ProjectileDescriptorCatalog.Fingerprint(descriptorCatalog), "broadcast sees published fingerprint");
             broadcasts++;
+            return true;
+        }
+        SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle target)
+        {
+            Check(BitConverter.ToUInt32(packet,12) == descriptorCatalogFingerprint, "reply uses current catalog");
+            attempts.Add(target.id + ":" + packet[8]);
+            return response;
+        }
+        void CatalogWaiting(bool changeFloor)
+        {
+            const int bulk = FrameWorkGovernor.WorkClassBulk, baseline = FrameWorkGovernor.WorkClassBaseline;
+            var first = new Peer { assignedSlot = MaxPeers, handle = new PeerHandle { id = 41 } };
+            var second = new Peer { assignedSlot = 1, handle = new PeerHandle { id = 52 } };
+            for (int index = 0; index <= ProjectileDescriptorCatalog.MaxEntriesPerChunk; index++)
+                CatalogIdFor("resource", (ushort)index, 0, 0, 0);
+            hosting = true;
+            byte[] request = ProjectileDescriptorCatalog.BuildCatalogRequest(Magic, ProtocolRevision, 7, 0);
+            workGovernor.BeginFrame(nowMs);
+            workGovernor.NoteStreamWaiting(baseline,first.assignedSlot,nowMs);
+            response = SendResult.WouldBlock;
+            HandleTemplateCatalogRequest(request,first);
+            workGovernor.EndFrame(nowMs + 1,1);
+            nowMs += 100;
+            workGovernor.BeginFrame(nowMs);
+            response = SendResult.BufferConsumed;
+            HandleTemplateCatalogRequest(request,second);
+            Check(attempts.SequenceEqual(new[]{"41:0","52:0"}) && workGovernor.StreamDeferred(bulk,1) == 1,
+                "live older request takes priority after the new request's first part");
+            workGovernor.EndFrame(nowMs + 1,1);
+            nowMs += 10;
+            if (changeFloor) RunResetSlice(delegate(int stage) {});
+            else CatalogIdFor("new",0,0,0,0);
+            Check(workGovernor.StreamWaitMs(baseline,first.assignedSlot,nowMs) == 110, "Goop wait survives catalog retirement");
+            Check(catalogSendCursor.Count == 0 && workGovernor.StreamWaitMs(bulk,first.assignedSlot,nowMs) == 0
+                && workGovernor.StreamWaitMs(bulk,second.assignedSlot,nowMs) == 0,
+                changeFloor ? "floor reset retires old waits" : "new catalog retires old waits");
+            if (changeFloor) return;
+            Check(broadcasts == 0, "broadcast cannot spend outside an open frame");
+            workGovernor.BeginFrame(nowMs);
+            attempts.Clear();
+            HandleTemplateCatalogRequest(request,second);
+            Check(attempts.SequenceEqual(new[]{"52:0","52:1"}) && catalogStreamsCompleted == 1, "next request restarts and finishes without stale priority");
+            ServiceCatalogBroadcast();
+            Check(broadcasts == 2, "deferred broadcast resumes with both parts");
+            workGovernor.EndFrame(nowMs + 1,1);
+            nowMs += 10;
+            response = SendResult.Sent;
+            attempts.Clear();
+            HandleTemplateCatalogRequest(request,first);
+            Check(attempts.SequenceEqual(new[]{"41:0"}), "first part bypasses reservation, second waits");
+            workGovernor.BeginFrame(nowMs);
+            response = SendResult.WouldBlock;
+            HandleTemplateCatalogRequest(request,first);
+            response = SendResult.Sent;
+            HandleTemplateCatalogRequest(request,first);
+            Check(attempts.SequenceEqual(new[]{"41:0","41:1","41:1"}) && catalogStreamsCompleted == 2, "blocked part retries without restarting");
         }
         // A memory sink, not a peer. The real RequestTemplateCatalog still serializes the request.
         void SendWorldPacket(byte[] request, PeerHandle unused)
@@ -233,6 +303,8 @@ namespace CatalogProjection2696
         }
         public static int Run()
         {
+            new EtgMultiplayerPlugin().CatalogWaiting(false);
+            new EtgMultiplayerPlugin().CatalogWaiting(true);
             Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 410, "unchanged catalog wire revision");
             Check(typeof(ProjectileCatalogAssemblyCore).DeclaringType == null && typeof(ProjectileCatalogAssemblyCore).IsSealed &&
                 typeof(ProjectileCatalogAssemblyCore).IsNotPublic, "projected namespace-level internal sealed core");
@@ -245,6 +317,7 @@ namespace CatalogProjection2696
             a.CatalogIdFor(spare.guid,spare.template,0,0,0);
             Check(a.descriptorCatalogFingerprint == prior && a.broadcasts == 0, "host-local publish precedes hosting guard");
             a.hosting = true; a.catalogSendCursor[new PeerHandle()] = 5;
+            a.workGovernor.BeginFrame(a.nowMs);
             a.CatalogIdFor(low.guid,low.template,0,0,0); a.CatalogIdFor(low.guid,low.template,0,0,0);
             uint hostFp = Finger(low,spare);
             Check(a.broadcasts == 1 && a.descriptorCatalogFingerprint == hostFp && a.descriptorCatalog.Count == 2, "host sorted growth and duplicate");
