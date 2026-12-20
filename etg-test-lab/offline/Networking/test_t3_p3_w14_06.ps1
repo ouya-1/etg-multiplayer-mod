@@ -1,16 +1,9 @@
 #requires -Version 7.0
-# W14-06: exercise the frozen and extracted host through their actual private entry points.
 # No files emitted. Native time, game state, transport receipts and governor admission are controlled.
 $ErrorActionPreference = 'Stop'
 $root = ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))
 $path = 'src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerMineFlayerTrailHost.cs'
-$base = 'af12e68697c68fd1a7972e2fa01c7e9df9ecf9db'
 function Read-Source([string]$p) { [IO.File]::ReadAllText((Join-Path $root $p)) }
-function Frozen([string]$p) {
-    $lines = git --no-optional-locks -C $root show ($base + ':' + $p)
-    if ($LASTEXITCODE) { throw "Missing W14 baseline input: $base $p" }
-    $lines -join [char]10
-}
 Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
@@ -28,42 +21,10 @@ function Node($parent, [string]$name) {
 function TypeNode([string]$s, [string]$name) { Node ((Parse $s).Members[0]) $name }
 function Members($owner, $names) { foreach ($name in $names) { (Node $owner $name).ToString() } }
 
-$old = (Frozen $path).Replace('public partial class EtgMultiplayerPlugin','public partial class BeforePlugin')
 $domain = Read-Source $path
-$file = (Parse $domain).Members[0]
-$pump = Node $file 'MineFlayerTrailHostPump'
-if ($file.Name.ToString() -cne 'EtgMultiplayer' -or $file.Members.Count -ne 1 -or
-    $pump.Modifiers.ToString() -cne 'internal static') { throw 'Host.cs must contain only the namespace-level pump' }
-$boss = TypeNode (Read-Source 'src/Gameplay/Combat/EtgMultiplayerBossChildren.cs') 'EtgMultiplayerPlugin'
-$box = Node $boss 'MineFlayerTrailHostState'
-$oldHost = TypeNode $old 'BeforePlugin'
-$oldBox = Node $oldHost 'MineFlayerTrailHostState'
-$bossBefore = Frozen 'src/Gameplay/Combat/EtgMultiplayerBossChildren.cs'
-function InstanceFields($owner) {
-    foreach ($f in $owner.Members) {
-        if ($f -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
-            $f.Modifiers.Text -notcontains 'static' -and $f.Modifiers.Text -notcontains 'const') { $f.ToString() }
-    }
-}
-$oldBoss = TypeNode $bossBefore 'EtgMultiplayerPlugin'
-$oldFields = @(InstanceFields $oldBoss) + @(InstanceFields $oldHost)
-$newFields = @(InstanceFields $boss)
-if ((($oldFields | Sort-Object -CaseSensitive) -join '|') -cne
-    (($newFields | Sort-Object -CaseSensitive) -join '|')) { throw 'Direct plugin instance storage changed' }
-# Verify all census field declarations, ordering, visibility and initializers at the retained owner.
-if ($box.Modifiers.ToString() -cne 'private sealed' -or
-    (($box.Members | ForEach-Object ToString) -join '|') -cne (($oldBox.Members | ForEach-Object ToString) -join '|') -or
-    @($box.Members.Declaration.Variables).Count -ne 13) { throw 'Mine Flayer census storage drift' }
-$bindings = Members $boss @('MineFlayerTrailHostState','mineFlayerTrailHostState','mineFlayerTrailPending',
-    'MineFlayerTrailHostScope','MineFlayerTrailScopeMatches','MineFlayerTrailPumpPort','TickMineFlayerTrailSender',
-    'SendMineFlayerTrailPacket','ClearMineFlayerTrailSender')
 $enemy = 'src/Gameplay/ItemsAndOther/Enemies/'
 $capPath = $enemy+'EtgMultiplayerMineFlayerTrailCapture.cs'
-$visualPath = 'src/Presentation/EtgMultiplayerEnemyVisuals.cs'
 $capNames = @('MineFlayerTrailCapture','CanCaptureMineFlayerTrails')
-$oldCap = TypeNode (Frozen $capPath) 'EtgMultiplayerPlugin'
-$oldVisual = TypeNode (Frozen $visualPath) 'EtgMultiplayerPlugin'
-$oldCommon = @(Members $oldCap $capNames) + @((Node $oldVisual 'PublishMineFlayerTrailCapture').ToString())
 
 # W15 keeps the concrete record private on the host; its real fields now live on the loop's base type.
 $capUnit = Parse (Read-Source $capPath)
@@ -73,9 +34,7 @@ $netAlias = @($capUnit.Usings | Where-Object { $_.Alias -and $_.Alias.Name.Ident
 if ($netAlias.Count -ne 1 -or $loop.Modifiers.ToString() -cne 'internal static' -or
     $record.Modifiers.ToString() -cne 'internal abstract') { throw 'Missing standalone capture loop record or projectile alias' }
 $cap = TypeNode (Read-Source ($enemy+'EtgMultiplayerHelicopterSnow.cs')) 'EtgMultiplayerPlugin'
-$visual = TypeNode (Read-Source 'src/Presentation/EtgMultiplayerWeaponNativeVfx.cs') 'EtgMultiplayerPlugin'
-$common = @(Members $cap $capNames) + @((Node $visual 'PublishMineFlayerTrailCapture').ToString())
-$publish = Node (TypeNode (Read-Source 'src/Networking/EtgMultiplayerMineFlayerTrailTransport.cs') 'MineFlayerTrailTransport') 'Publish'
+$common = @(Members $cap $capNames)
 $sampler = TypeNode (Read-Source ($enemy+'EtgMultiplayerMineFlayerTrailSampler.cs')) 'MineFlayerTrailSampler'
 $samples = @($sampler.Members | Where-Object { $_.Identifier.Text -cin 'Snapshot','Finite','Valid' -or
     $_.Declaration.Variables.Identifier.Text -ccontains 'MaxVertices' } | ForEach-Object ToString)
@@ -125,7 +84,7 @@ namespace EtgMultiplayer {
 '@
 
 $cases = @'
-public partial class PLUGIN {
+public partial class EtgMultiplayerPlugin {
     private const float PeerTimeout=5f;
     private const byte ProtocolRevision=WireProtocol.Revision;
     private sealed class Peer { public int assignedSlot; public float lastRx; }
@@ -134,14 +93,18 @@ public partial class PLUGIN {
     private readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     private FrameWorkGovernor workGovernor;
     private readonly List<Attempt> attempts=new List<Attempt>();
-    private int hostFloorCounter, checks, clears, logs;
+    private int hostFloorCounter, checks, clears, logs, blockedPeer;
     private bool IsClient, hosting, sessionStarted, ready, throwSend, throwLog;
     private Guid wireSessionId;
     private uint sessionEpoch;
     private SendResult result;
     private bool CanCreateEnemyDummies(){return ready;}
     private void ClearMineFlayerTrailCaptures(){clears++;}
-    private void MineFlayerTrailCaptureFailed(object error){throw new Exception("unexpected publish failure: "+error);}
+    private int capacityErrors;
+    private void MineFlayerTrailCaptureFailed(object error){
+        Check((string)error=="Mine Flayer trail pending capacity","wrong publish failure");
+        capacityErrors++;
+    }
     private void LogBoth(string message){
         if(!message.StartsWith("Mine Flayer trail send failed:"))throw new Exception("wrong diagnostic");
         logs++; if(throwLog)throw new Exception("logger fault");
@@ -154,17 +117,17 @@ public partial class PLUGIN {
         attempts.Add(new Attempt{id=h.ProjectileId,sequence=h.Sequence,end=h.Ended,peer=peer.id,length=packet.Length,
             x=h.Ended ? 0 : BitConverter.ToSingle(packet,MineFlayerTrailWire.HeaderSize)});
         if(throwSend)throw new InvalidOperationException("transport fault");
-        return result;
+        return peer.id==blockedPeer ? SendResult.WouldBlock : result;
     }
     void Check(bool ok,string why){if(!ok)throw new Exception(GetType().Name+": "+why);checks++;}
     void PeerAt(int id,int slot,float rx){peers.Add(new PeerHandle{id=id},new Peer{assignedSlot=slot,lastRx=rx});}
     void Fresh(){
-        ClearMineFlayerTrailSender(); peers.Clear(); attempts.Clear(); clears=logs=0;
+        ClearMineFlayerTrailSender(); peers.Clear(); attempts.Clear(); clears=logs=capacityErrors=blockedPeer=0;
         workGovernor=new FrameWorkGovernor(); GameManager.Instance=new GameManager{Dungeon=new object()};
         wireSessionId=new Guid("11111111-1111-1111-1111-111111111111"); sessionEpoch=7; hostFloorCounter=4;
         ready=hosting=sessionStarted=true; IsClient=throwSend=throwLog=false; result=SendResult.Sent;
         PeerAt(42,1,0); Time.unscaledTime=0; TickMineFlayerTrailSender();
-        Check(MineFlayerTrailHostScope() && !mineFlayerTrailHostState.mineFlayerTrailPumped &&
+        Check(mineFlayerTrailHostState.Bound && !mineFlayerTrailHostState.Pumped &&
             workGovernor.Enters==0,"idle binding must not spend the governor frame");
     }
     static MineFlayerTrailSampler.Snapshot Mesh(uint seq) {
@@ -187,20 +150,20 @@ public partial class PLUGIN {
     void Ordering(){
         Fresh(); PeerAt(2,0,0);PeerAt(3,4,0);PeerAt(4,1,PeerTimeout);
         result=SendResult.WouldBlock; Stage(10,1,false,0);var old=Stage(20,1,false,0);Next(0);
-        Check(attempts.Count==1 && mineFlayerTrailPending.Count==0 && mineFlayerTrailHostState.mineFlayerTrailSender.HasPending,
+        Check(attempts.Count==1 && mineFlayerTrailHostState.Pending.Count==0 && mineFlayerTrailHostState.Sender.HasPending,
             "seed unsent old geometry");
         old.frame.Positions[0].x=999;
-        var cached=mineFlayerTrailHostState.mineFlayerTrailSend;
+        var cached=mineFlayerTrailHostState.Send;
         var replacement=Stage(20,2,false,.01f);Stage(10,2,true,.01f);attempts.Clear();
         result=SendResult.Sent;Time.unscaledTime=.01f;TickMineFlayerTrailSender();
-        Check(workGovernor.Enters==1 && attempts.Count==0 && mineFlayerTrailPending.Count==2,"same governor frame serviced twice");
+        Check(workGovernor.Enters==1 && attempts.Count==0 && mineFlayerTrailHostState.Pending.Count==2,"same governor frame serviced twice");
         Next(.01f);
         Check(attempts.Count==2 && Saw(10,2,true) && Saw(20,1,false) && !Saw(10,1,false) && !Saw(20,2,false),
             "End did not cancel old flight / old geometry not served before replacement");
-        Check(mineFlayerTrailPending.Count==0 && mineFlayerTrailHostState.mineFlayerTrailSender.HasPending,"replacement lost");
+        Check(mineFlayerTrailHostState.Pending.Count==0 && mineFlayerTrailHostState.Sender.HasPending,"replacement lost");
         replacement.frame.Positions[0].x=888;attempts.Clear();Next(.02f);
         Check(attempts.Count==1 && Saw(20,2,false),"send of owned replacement encoding");
-        Check(Object.ReferenceEquals(cached,mineFlayerTrailHostState.mineFlayerTrailSend) &&
+        Check(Object.ReferenceEquals(cached,mineFlayerTrailHostState.Send) &&
             mineFlayerTrailHostState.mineFlayerTrailPeers.Count==1,"delegate reuse / peer eligibility");
         Balanced();
     }
@@ -209,33 +172,33 @@ public partial class PLUGIN {
         var c=Stage(5,1,false,.15f);
         foreach(float bad in new float[]{.14f,float.NaN,float.PositiveInfinity}){
             Next(bad);
-            Check(attempts.Count==0 && workGovernor.Enters==0 && mineFlayerTrailHostState.mineFlayerTrailHostClock==.15f &&
-                Object.ReferenceEquals(mineFlayerTrailPending[5],c),"backward or nonfinite host clock consumed work");
+            Check(attempts.Count==0 && workGovernor.Enters==0 && mineFlayerTrailHostState.Clock==.15f &&
+                Object.ReferenceEquals(mineFlayerTrailHostState.Pending[5],c),"backward or nonfinite host clock consumed work");
         }
         Next(.15f);Check(Saw(5,1,false),"equal monotone host clock should resume");
         Fresh();Stage(1,1,true,0);Stage(2,1,false,float.NaN);Stage(3,1,false,float.NegativeInfinity);
         Stage(4,1,false,.25f);Stage(5,1,false,.00001f);Stage(6,1,false,.20f).floor--;
         Next(MineFlayerTrailSender.SendSeconds);
-        Check(attempts.Count==1 && Saw(5,1,false) && mineFlayerTrailPending.Count==0 &&
+        Check(attempts.Count==1 && Saw(5,1,false) && mineFlayerTrailHostState.Pending.Count==0 &&
             workGovernor.Grants==2,"age at threshold, just under, nonfinite, future or wrong floor");
         Balanced();
     }
     void Budgets(){
         Fresh();var c=Stage(16,1,false,0);workGovernor.Budget=0;Next(.01f);
-        Check(Object.ReferenceEquals(mineFlayerTrailPending[16],c) && attempts.Count==0 &&
+        Check(Object.ReferenceEquals(mineFlayerTrailHostState.Pending[16],c) && attempts.Count==0 &&
             workGovernor.Defers==1 && workGovernor.Grants==0,"denied encoding consumed capture");
         workGovernor.Budget=1;Next(.02f);
-        Check(mineFlayerTrailPending.Count==0 && attempts.Count==0 && mineFlayerTrailHostState.mineFlayerTrailSender.HasPending &&
+        Check(mineFlayerTrailHostState.Pending.Count==0 && attempts.Count==0 && mineFlayerTrailHostState.Sender.HasPending &&
             workGovernor.Defers==2 && workGovernor.Grants==1,"denied send lost in-flight packet");
         workGovernor.Budget=1;Next(.03f);
-        Check(Saw(16,1,false) && workGovernor.Grants==2 && !mineFlayerTrailHostState.mineFlayerTrailSender.HasPending,"retry exact pending flight");
+        Check(Saw(16,1,false) && workGovernor.Grants==2 && !mineFlayerTrailHostState.Sender.HasPending,"retry exact pending flight");
         Balanced();
         Fresh();peers.Clear();PeerAt(2,1,PeerTimeout);c=Stage(21,1,false,.01f);Next(.01f);
-        Check(mineFlayerTrailPending.Count==1 && Object.ReferenceEquals(mineFlayerTrailPending[21],c) &&
+        Check(mineFlayerTrailHostState.Pending.Count==1 && Object.ReferenceEquals(mineFlayerTrailHostState.Pending[21],c) &&
             workGovernor.Grants==0,"no eligible peers consumed work");
         PeerAt(42,3,PeerTimeout-.001f);Next(.02f);Check(attempts.Count==1 && Saw(21,1,false),"late eligible peer");
         Fresh();PeerAt(2,1,0);PeerAt(3,2,0);PeerAt(4,3,0);Stage(22,1,false,0);Next(0);
-        Check(!mineFlayerTrailHostState.mineFlayerTrailBound && mineFlayerTrailPending.Count==0 &&
+        Check(!mineFlayerTrailHostState.Bound && mineFlayerTrailHostState.Pending.Count==0 &&
             workGovernor.Enters==0 && clears==0,"invalid peer set clears sender before governor");
     }
     void Scopes(){
@@ -243,12 +206,11 @@ public partial class PLUGIN {
             Fresh();result=SendResult.WouldBlock;Stage(30,5,false,0);Next(.1f);Stage(31,1,false,.1f);attempts.Clear();
             if(k==0)GameManager.Instance.Dungeon=new object();if(k==1)sessionEpoch++;
             if(k==2)wireSessionId=new Guid("22222222-2222-2222-2222-222222222222");if(k==3)hostFloorCounter++;
-            Check(!MineFlayerTrailHostScope(),"old scope still visible");
-            Stage(32,1,false,.1f);Check(!mineFlayerTrailPending.ContainsKey(32),"out-of-scope Publish");
-            Next(.09f);Check(clears==0 && mineFlayerTrailHostState.mineFlayerTrailSender.Count==1,"rewound clock rebound world early");
+            Stage(32,1,false,.1f);Check(!mineFlayerTrailHostState.Pending.ContainsKey(32),"out-of-scope Publish");
+            Next(.09f);Check(clears==0 && mineFlayerTrailHostState.Sender.Count==1,"rewound clock rebound world early");
             Next(.11f);
-            Check(clears==1 && MineFlayerTrailHostScope() && attempts.Count==0 && mineFlayerTrailPending.Count==0 &&
-                mineFlayerTrailHostState.mineFlayerTrailSender.Count==0 && !mineFlayerTrailHostState.mineFlayerTrailPumped,
+            Check(clears==1 && mineFlayerTrailHostState.Bound && attempts.Count==0 && mineFlayerTrailHostState.Pending.Count==0 &&
+                mineFlayerTrailHostState.Sender.Count==0 && !mineFlayerTrailHostState.Pumped,
                 "changed scope retained old owners");
             result=SendResult.Sent;Stage(30,1,false,.11f);TickMineFlayerTrailSender();
             Check(Saw(30,1,false),"new scope rejected reused owner ID and sequence");Balanced();
@@ -258,32 +220,99 @@ public partial class PLUGIN {
             if(k==0)IsClient=true;if(k==1)hosting=false;if(k==2)sessionStarted=false;if(k==3)ready=false;
             if(k==4)GameManager.Instance=null;if(k==5)GameManager.Instance.IsLoadingLevel=true;
             if(k==6)GameManager.Instance.Dungeon=null;if(k==7)sessionEpoch=0;if(k==8)wireSessionId=Guid.Empty;
+            Stage(42,1,false,0);Check(!mineFlayerTrailHostState.Pending.ContainsKey(42),"invalid host accepted a sample "+k);
             Next(.01f);Next(.02f);
-            Check(clears==1 && !mineFlayerTrailHostState.mineFlayerTrailBound && mineFlayerTrailPending.Count==0 &&
-                mineFlayerTrailHostState.mineFlayerTrailSender.Count==0 && workGovernor.Enters==1,"invalid host scope "+k);
+            Check(clears==1 && !mineFlayerTrailHostState.Bound && mineFlayerTrailHostState.Pending.Count==0 &&
+                mineFlayerTrailHostState.Sender.Count==0 && workGovernor.Enters==1,"invalid host scope "+k);
         }
     }
+    void Capacity(){
+        Fresh();
+        var pending=mineFlayerTrailHostState.Pending;
+        for(uint id=1;id<=256;id++)Stage(id,1,false,0);
+        Check(pending.Count==256 && capacityErrors==0,"pending capacity");
+        Stage(257,1,false,0);
+        Check(!pending.ContainsKey(257) && pending.Count==256 && capacityErrors==1,"full queue admitted a new ID");
+        var end=Stage(1,2,true,0);
+        Check(Object.ReferenceEquals(pending[1],end) && capacityErrors==1,"full queue lost terminal replacement");
+        Next(0);
+        Check(Saw(1,2,true) && !Saw(1,1,false),"full queue sent stale geometry");
+        Balanced();
+        ClearMineFlayerTrailSender();
+        Stage(258,1,false,0);
+        Check(pending.Count==0 && mineFlayerTrailHostState.Sender.Count==0,"unbound queue accepted new capture");
+    }
+    void TerminalRetry(){
+        Fresh();result=SendResult.WouldBlock;
+        Stage(71,1,false,0);Next(0);
+        Check(attempts.Count==1 && Saw(71,1,false),"seed blocked geometry");
+        attempts.Clear();Stage(72,1,false,.01f);Stage(71,2,true,.01f);
+        workGovernor.Budget=2;Next(.01f);
+        Check(attempts.Count==1 && Saw(71,2,true) && mineFlayerTrailHostState.Pending.Count==1 &&
+            mineFlayerTrailHostState.Pending.ContainsKey(72),
+            "terminal did not preempt old geometry and new encoding");
+        result=SendResult.Sent;workGovernor.Budget=1;attempts.Clear();Next(.02f);
+        Check(attempts.Count==1 && Saw(71,2,true),"blocked terminal not retried first");
+        attempts.Clear();workGovernor.Budget=8;Next(.03f);Next(.04f);
+        Check(attempts.Count==1 && Saw(72,1,false),"duplicate terminal, revived geometry or lost other ID");
+        Balanced();
+    }
+    void PeerChange(){
+        Fresh();PeerAt(43,2,0);blockedPeer=43;
+        Stage(51,1,false,0);Next(0);
+        Check(attempts.Count==2 && Saw(51,1,false) && attempts.Exists(entry=>entry.peer==43 && entry.sequence==1) &&
+            mineFlayerTrailHostState.Sender.HasPending,"second peer has blocked flight");
+        blockedPeer=0;
+        var second=new PeerHandle{id=43};
+        peers[second].lastRx=PeerTimeout;attempts.Clear();Stage(51,2,false,.01f);Next(.01f);
+        Check(attempts.Count==1 && Saw(51,2,false),"peer timeout must not interrupt other peer");
+        peers.Remove(second);attempts.Clear();Next(.02f);
+        Check(attempts.Count==0,"removed peer still served");
+        PeerAt(43,2,0);Next(.03f);Next(.04f);
+        Check(attempts.Count==1 && attempts[0].peer==43 && attempts[0].id==51 && attempts[0].sequence==2 && clears==0,
+            "rejoining peer did not exclusively receive latest geometry once");
+        attempts.Clear();peers.Remove(second);Next(.05f);
+        PeerAt(43,2,0);Next(.06f);Next(.07f);
+        Check(attempts.Count==1 && attempts[0].peer==43 && attempts[0].id==51 && attempts[0].sequence==2,
+            "rejoined peer inherited receipt for unchanged geometry");
+        attempts.Clear();peers.Remove(second);Next(.08f);
+        PeerAt(43,2,0);Next(.22f);
+        Check(attempts.Count==0,"expired geometry delivered on rejoin");
+        Balanced();
+    }
+    void FloorTerminals(){
+        Fresh();result=SendResult.WouldBlock;Stage(81,2,true,0);Next(0);
+        Check(Saw(81,2,true) && mineFlayerTrailHostState.Sender.HasPending,"seed blocked terminal");
+        var old=Stage(82,2,true,.01f);
+        Check(Object.ReferenceEquals(mineFlayerTrailHostState.Pending[82],old),"seed pending terminal");
+        attempts.Clear();hostFloorCounter++;result=SendResult.Sent;Next(.01f);
+        Check(clears==1 && attempts.Count==0 && mineFlayerTrailHostState.Pending.Count==0 &&
+            !mineFlayerTrailHostState.Sender.HasPending,"old terminals crossed floor");
+        PublishMineFlayerTrailCapture(old);
+        Check(mineFlayerTrailHostState.Pending.Count==0,"late old floor capture staged after rebind");
+        Stage(81,1,false,.02f);Stage(82,1,false,.02f);Next(.02f);
+        Check(attempts.Count==2 && Saw(81,1,false) && Saw(82,1,false),"new floor inherited closed owners");
+        Balanced();
+    }
     void ErrorsAndOwnership(){
-        Fresh();var other=new PLUGIN();
+        Fresh();var other=new EtgMultiplayerPlugin();
         var f=GetType().GetField("mineFlayerTrailHostState",BindingFlags.Instance|BindingFlags.NonPublic);
-        var map=GetType().GetField("mineFlayerTrailPending",BindingFlags.Instance|BindingFlags.NonPublic);
         Check(f.IsPrivate && f.IsInitOnly && f.FieldType.IsNestedPrivate && f.FieldType.FullName==GetType().FullName+"+MineFlayerTrailHostState" &&
-            map.IsPrivate && map.IsInitOnly && map.FieldType==typeof(Dictionary<uint,MineFlayerTrailCapture>) &&
-            typeof(MineFlayerTrailCapture).IsNestedPrivate,"census field identity and private capture dictionary");
-        Check(other.mineFlayerTrailHostState!=mineFlayerTrailHostState && other.mineFlayerTrailPending!=mineFlayerTrailPending &&
-            other.mineFlayerTrailHostState.mineFlayerTrailSender!=mineFlayerTrailHostState.mineFlayerTrailSender &&
+            typeof(MineFlayerTrailCapture).IsNestedPrivate,"census field identity and private capture");
+        Check(other.mineFlayerTrailHostState!=mineFlayerTrailHostState && other.mineFlayerTrailHostState.Pending!=mineFlayerTrailHostState.Pending &&
+            other.mineFlayerTrailHostState.Sender!=mineFlayerTrailHostState.Sender &&
             other.mineFlayerTrailHostState.mineFlayerTrailQueued!=mineFlayerTrailHostState.mineFlayerTrailQueued &&
             other.mineFlayerTrailHostState.mineFlayerTrailPeers!=mineFlayerTrailHostState.mineFlayerTrailPeers,"mutable storage shared across plugins");
         throwSend=throwLog=true;
         for(uint i=0;i<10;i++){Stage(50+i,1,false,0);Next(.01f);}
-        Check(logs==8 && workGovernor.Grants==20 && workGovernor.Settles==20 && mineFlayerTrailHostState.mineFlayerTrailHostErrors==10 &&
-            mineFlayerTrailPending.Count==0 && mineFlayerTrailHostState.mineFlayerTrailSender.AbortedFlights==10,"exception cleanup and capped failures");
-        Balanced();var callback=mineFlayerTrailHostState.mineFlayerTrailSend;
+        Check(logs==8 && workGovernor.Grants==20 && workGovernor.Settles==20 && mineFlayerTrailHostState.Errors==10 &&
+            mineFlayerTrailHostState.Pending.Count==0 && mineFlayerTrailHostState.Sender.AbortedFlights==10,"exception cleanup and capped failures");
+        Balanced();var callback=mineFlayerTrailHostState.Send;
         ClearMineFlayerTrailSender();
-        Check(!mineFlayerTrailHostState.mineFlayerTrailPumped && mineFlayerTrailHostState.mineFlayerTrailHostErrors==0 &&
-            mineFlayerTrailHostState.mineFlayerTrailWorld==null && mineFlayerTrailHostState.mineFlayerTrailSession==Guid.Empty &&
-            mineFlayerTrailHostState.mineFlayerTrailEpoch==0 && mineFlayerTrailHostState.mineFlayerTrailHostClock==0 &&
-            mineFlayerTrailHostState.mineFlayerTrailSender.Count==0 && Object.ReferenceEquals(callback,mineFlayerTrailHostState.mineFlayerTrailSend),
+        Check(!mineFlayerTrailHostState.Pumped && mineFlayerTrailHostState.Errors==0 &&
+            mineFlayerTrailHostState.World==null && mineFlayerTrailHostState.Session==Guid.Empty &&
+            mineFlayerTrailHostState.Epoch==0 && mineFlayerTrailHostState.Clock==0 &&
+            mineFlayerTrailHostState.Sender.Count==0 && Object.ReferenceEquals(callback,mineFlayerTrailHostState.Send),
             "clear state without replacing the per-instance callback");
     }
     void DeniedHotPath(){
@@ -292,10 +321,13 @@ public partial class PLUGIN {
         long before=GC.GetAllocatedBytesForCurrentThread();
         for(int i=0;i<16384;i++)Next(.01f);
         long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
-        Check(bytes==0 && Object.ReferenceEquals(mineFlayerTrailPending[100],c) && workGovernor.Defers==20480,"denied hot path: allocated="+bytes);
+        Check(bytes==0 && Object.ReferenceEquals(mineFlayerTrailHostState.Pending[100],c) && workGovernor.Defers==20480,"denied hot path: allocated="+bytes);
         Balanced();
     }
-    public int Verify(){Ordering();Clocks();Budgets();Scopes();ErrorsAndOwnership();DeniedHotPath();return checks;}
+    public int Verify(){
+        Ordering();Clocks();Budgets();Scopes();Capacity();TerminalRetry();PeerChange();FloorTerminals();
+        ErrorsAndOwnership();DeniedHotPath();return checks;
+    }
 }
 '@
 # Inject a failing generic frame projection *inside* its admitted reservation.
@@ -337,7 +369,7 @@ public static class W14ProjectionCases {
     }
 }
 '@
-$units = @($wire,$sender,$old,$domain) | ForEach-Object { $_ -creplace '(?m)^using [\w.]+;\r?\n','' }
+$units = @($wire,$sender,$domain) | ForEach-Object { $_ -creplace '(?m)^using [\w.]+;\r?\n','' }
 $source = @"
 using System;
 using System.Net;
@@ -352,19 +384,13 @@ namespace EtgMultiplayer {
     $($handles -join [Environment]::NewLine)
     public static class WireProtocol { $($constants -join [Environment]::NewLine) }
     public sealed class MineFlayerTrailSampler { $($samples -join [Environment]::NewLine) }
-    internal static class MineFlayerTrailTransport { $publish }
     internal static class MineFlayerTrailCaptureLoop { $record }
-    public partial class BeforePlugin { $($oldCommon -join [Environment]::NewLine) }
-    public partial class EtgMultiplayerPlugin { $($bindings -join [Environment]::NewLine)
-        $($common -join [Environment]::NewLine) }
-    $($cases.Replace('PLUGIN','BeforePlugin'))
-    $($cases.Replace('PLUGIN','EtgMultiplayerPlugin'))
+    public partial class EtgMultiplayerPlugin { $($common -join [Environment]::NewLine) }
+    $cases
     $projectionCases
 }
 "@
 Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649'
-$before = [EtgMultiplayer.BeforePlugin]::new().Verify()
 $after = [EtgMultiplayer.EtgMultiplayerPlugin]::new().Verify()
-if ($before -ne $after) { throw "Unequal host coverage: before=$before after=$after" }
 $extra = [EtgMultiplayer.W14ProjectionCases]::Verify()
-"W14-06 PASS: C#5 baseline=$before candidate=$after projection=$extra; 16384 denied ticks each 0 B; actual sender/wire 0xBC End 32 B, four vertices 176 B; governor, transport and Unity simulated"
+"W14-06 PASS: C#5 host=$after projection=$extra; 16384 denied ticks 0 B; actual sender/wire 0xBC End 32 B, four vertices 176 B; governor, transport and Unity simulated"

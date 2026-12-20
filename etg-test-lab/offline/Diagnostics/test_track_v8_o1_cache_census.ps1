@@ -179,8 +179,10 @@ $additional = @{
     'roomPresentationState.roomEventsLogged' = 'HashSet'
 }
 $coverage = $before.Leaves + $additional
-foreach ($leaf in $before.Leaves.Keys -clike 'meduziVisualsState.*') { $coverage.Remove($leaf) }
-foreach ($leaf in $after.Leaves.Keys -clike 'meduziVisualsState.*') { $coverage.Add($leaf, $after.Leaves[$leaf]) }
+foreach ($group in 'meduziVisualsState','mineFlayerTrailHostState') {
+    foreach ($leaf in $before.Leaves.Keys -clike "$group.*") { $coverage.Remove($leaf) }
+    foreach ($leaf in $after.Leaves.Keys -clike "$group.*") { $coverage.Add($leaf, $after.Leaves[$leaf]) }
+}
 for ($i=0; $i -lt $keys.Count; $i++) {
     $name = $keys[$i]
     $expectedType = ExpectedHolderType $name

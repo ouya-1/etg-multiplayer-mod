@@ -151,7 +151,7 @@ function Read-VisualsProjection([string]$text) {
     foreach($n in $bind.Keys){F4Equal $bind[$n] (F4Flat (F4One ($box.Members|Where-Object {(F4Name $_) -ceq $n}) $n)) $n}
     F4Equal 'internalreadonlyMineFlayerTrailTransport.StatemineFlayerTrails=newMineFlayerTrailTransport.State();' (F4Flat (F4One ($box.Members|Where-Object {(F4Name $_) -ceq 'mineFlayerTrails'}) 'per-instance trail state')) 'per-instance trail state'
     foreach ($signature in @(
-        'internalstructMineFlayerTrailPort','privatevoidPublishMineFlayerTrailCapture(MineFlayerTrailCapturecapture)',
+        'internalstructMineFlayerTrailPort',
         'privatevoidHandleMineFlayerTrail(byte[]data)','privatevoidTickMineFlayerTrailStreams()',
         'privatevoidRetireMineFlayerTrail(uintid)','privatevoidClearMineFlayerTrailStreams()'
     )) {

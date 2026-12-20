@@ -23,14 +23,6 @@ namespace EtgMultiplayer
             internal int Errors;
         }
 
-        internal static bool Publish<T>(Dictionary<uint, T> pending, uint id, T capture)
-        {
-            if (!pending.ContainsKey(id) && pending.Count >= 256) return false;
-            // Ended captures release native references but survive map removal here.
-            pending[id] = capture;
-            return true;
-        }
-
         // Only called after the common host/session/floor envelope gate.
         internal static void Receive(State client, EtgMultiplayerPlugin.MineFlayerTrailPort port, byte revision, byte[] data)
         {
