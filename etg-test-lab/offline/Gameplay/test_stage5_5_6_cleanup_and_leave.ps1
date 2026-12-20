@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../../support/t3/Life/Sources.ps1')
 $authority = Get-LifeAuthority
 $files = 'Lifecycle BossRevival HeroSacrifice Session Mod ModNetworkHeartbeat ModSendCoalesce ModProtocolIngress Transport Identity Combat Pickups FoyerLobby HostContinuation DifficultyRewards SessionAuthorityAccess NativeEnemyObstacles ChallengeRoomTransport CoopLifeReplicationCore CoopProtectionManager CoopRecoveryInteractionCore RosterAnnouncementLedgerCore FoyerLobbyMembershipCore LobbyReadinessCore PickupOutcomeCapacityGateCore SessionAdmissionTransitionsCore GhostEquipment GhostForm GhostDamage GhostShots Clone Vitals CoinAttract MidRunJoin RecoveryCompletion'
-$files += ' IngressAdapter'
+$files += ' IngressAdapter World Profiler WorkScheduler'
 $index = New-TestInputIndex -SourceFiles @(foreach ($file in $files.Split(' ')) {
     Get-LifePath $file
 })
@@ -18,6 +18,7 @@ $fields = @(
     'bossRevivalInvocation bossNativeRevival bossRevivalAborted'
     'bossMetaRewardDedup MaxPeers PeerTimeout FloorLoadPeerTimeout peers participants remotePlayers sendFlow'
     'peerSeatsReleased peerLeaveRequests heartbeatIdentity coinAttractSnapshot sessionAdmission'
+    'catalogSendCursor workGovernor'
     'hitHistories deferredHostHitQueues deferredHostHitCount deferredHostHitCursor rosterAnnouncements'
     'DropReceiptWindowSize dropReceiptWindows pickupOutcomes pickupOutcomeCapacityGate LobbyReconnectHoldSeconds'
     'lobbyHolds lobbyHoldMask lobbyHoldSeconds lobbyMembership lobbyReadiness lobbyNames lobbyReturning lobbyRemovedIdentities lobbyRemovedSteamIds'
@@ -26,7 +27,7 @@ $fields = @(
 $methods = @(
     'RunCleanupStepIsolated RunSlotCleanupIsolated ClearTransientRevivals ClearClientLinkEffects ClearClientLinkPresentation ClearRetiredSlotVisuals PrepareCoopFloorLoad ResetCoopSession ClearBossRevival ResetBossMetaRewardDedup SetLifePhase LifeIsDown GetCoopLife'
     'SetLocalDowned SetLocalLifePhase SetLocalRecoveryStart SetLocalAliveAndClearRecoveryStart CancelRescueChannel PublishRescueCancellation'
-    'TickPeerMaintenance EffectivePeerTimeout RemovePeerAndRetire DiscardConnectionWork DiscardHostHitQueue RemoveRemotePlayer'
+    'TickPeerMaintenance EffectivePeerTimeout RemovePeerAndRetire DiscardConnectionWork DiscardHostHitQueue RetireCatalogTransfer RemoveRemotePlayer'
     'DropConnection CloseHostPeer HandlePeerLeaveRequest ReleaseDepartedSeat ParticipantSlotReserved ParticipantForSlot'
     'TryHoldLobbySeat UpdateLobbyHolds ReleaseLobbyHold ClearLobbyHoldAndResend PublishLobbyHoldChange RemoveLobbyMember FindAbsentHostSeat ReleaseAbsentHostSeat'
     'NoteLobbyEvent ResetLobbyReadiness SendLobbyState SendLobbyStateTo CopyFoyerLobbyWire'
@@ -96,7 +97,7 @@ $hostCores = @(
     '} }'
 ) -join [Environment]::NewLine
 $outer = @(
-    (New-TestProjection -Index $index -MemberIds 'T:EtgMultiplayer.CoopRevivalKind','T:EtgMultiplayer.PeerHandle','T:EtgMultiplayer.DisconnectReason').Code
+    (New-TestProjection -Index $index -MemberIds 'T:EtgMultiplayer.CoopRevivalKind','T:EtgMultiplayer.PeerHandle','T:EtgMultiplayer.DisconnectReason','T:EtgMultiplayer.FrameWorkGovernor').Code
     'internal static class GhostShotReplication { internal sealed class GhostShotReceiveSequenceCore {'
     Slice-CoopMembers 'EtgMultiplayer.GhostShotReplication.GhostShotReceiveSequenceCore' 'F:receivedGhostShotSequence P:Current M:ResetForNewRun'
     '} }'
@@ -474,8 +475,18 @@ public sealed class EtgMultiplayerPlugin
     static void Timeout() {
         var h = new Stage556();
         var a = h.Seat(1); var b = h.Seat(2);
+        const int bulk = FrameWorkGovernor.WorkClassBulk;
+        h.catalogSendCursor[a.handle] = 16;
+        h.catalogSendCursor[b.handle] = 32;
+        h.workGovernor.NoteStreamWaiting(bulk, a.assignedSlot, 100);
+        h.workGovernor.NoteStreamWaiting(bulk, b.assignedSlot, 125);
         a.lastRx = 7.75f; a.hostResumeRequired = true; h.TickPeerMaintenance(.25f);
         h.Retired(a, a.handle); h.Retained(a); h.Retained(b);
+        Check(!h.catalogSendCursor.ContainsKey(a.handle) && h.workGovernor.StreamWaitMs(bulk, 1, 200) == 0,
+            "retained seat cannot carry a retired catalog cursor or wait");
+        int cursor;
+        Check(h.catalogSendCursor.TryGetValue(b.handle, out cursor) && cursor == 32 && h.workGovernor.StreamWaitMs(bulk, 2, 200) == 75,
+            "other connection retains its own catalog progress and priority");
         Check(h.ParticipantSlotReserved(1) && !h.remotePlayers.ContainsKey(1) && h.steamReleases == 0
             && h.peerSeatsReleased == 0 && h.activeTransport.reason == DisconnectReason.Timeout, "run timeout reserves");
         Check(h.deferredHostHitCount == 1 && h.deferredHostHitQueues[0].connection == b && h.hitHistories[b].queued.Count == 1
@@ -490,11 +501,16 @@ public sealed class EtgMultiplayerPlugin
     static void Leave() {
         var h = new Stage556();
         var a = h.Seat(1); var b = h.Seat(2);
+        h.catalogSendCursor[a.handle] = 16;
+        h.workGovernor.NoteStreamWaiting(FrameWorkGovernor.WorkClassBulk, a.assignedSlot, 100);
         h.HandlePeerLeaveRequest(a.handle); h.HandlePeerLeaveRequest(a.handle);
         h.Retired(a, a.handle); h.Released(a); h.Retained(b);
         Check(h.activeTransport.closed == 1 && h.activeTransport.reason == DisconnectReason.LocalClose
             && h.deferredHostHitCount == 1 && h.deferredHostHitQueues[0].connection == b, "explicit leave");
         var next = h.Seat(1);
+        Check(next.handle.Equals(a.handle) && !h.catalogSendCursor.ContainsKey(next.handle)
+            && h.workGovernor.StreamWaitMs(FrameWorkGovernor.WorkClassBulk, next.assignedSlot, 200) == 0,
+            "same handle and seat start without the previous occupant's catalog transfer");
         Check(h.ParticipantForSlot(1) == next.participantId && next.participantId != a.participantId, "seat reusable");
     }
     static void Lobby() {

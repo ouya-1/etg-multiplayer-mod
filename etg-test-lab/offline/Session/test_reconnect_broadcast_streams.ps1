@@ -45,6 +45,8 @@ function Read-Member($Type, [string]$Name) {
     return $found[0]
 }
 $specifications = [ordered]@{
+    'EtgMultiplayerWorld.cs' = @('catalogSendCursor','RetireCatalogTransfer')
+    'EtgMultiplayerProfiler.cs' = @('workGovernor')
     'EtgMultiplayerSteamBridge.cs' = @('steamNoticeCore','steamBoundPeerHandle','SteamBoundPeerHandleCore')
     'EtgMultiplayerFoyerBossRush.cs' = @('admissionAttemptId')
     'EtgMultiplayerSessionAuthorityAccess.cs' = @('runIdentityHello')
@@ -356,7 +358,7 @@ namespace EtgMultiplayer { internal static class TeamRoomEntryFlow {' + (Read-Me
         'otherRequest[5] = (byte)other.assignedSlot; plugin.worldReplayOrigin.AdmitWorldEnvelope(other.originBinding);').
         Replace('currentEnvelopeBinding = 91;', 'worldReplayOrigin.AdmitWorldEnvelope(91);')
     $code = @($product,$receiveCode,$deathCode,$helloCode,$leaveCode,$native,$fixture)
-    foreach ($name in 'EtgMultiplayerSteamNoticeCore.cs','EtgMultiplayerConnectionStateCore.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerDeathStreamWire.cs','EtgMultiplayerProjectileWire.cs',
+    foreach ($name in 'EtgMultiplayerWorkScheduler.cs','EtgMultiplayerSteamNoticeCore.cs','EtgMultiplayerConnectionStateCore.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerDeathStreamWire.cs','EtgMultiplayerProjectileWire.cs',
         'EtgMultiplayerClientRecoveryGateCore.cs','EtgMultiplayerRosterAnnouncementLedgerCore.cs',
         'EtgMultiplayerSessionAdmissionTransitionsCore.cs','EtgMultiplayerLobbyPanelInputSessionCore.cs') {
         $code += [IO.File]::ReadAllText((Resolve-N3Source $source $name))
