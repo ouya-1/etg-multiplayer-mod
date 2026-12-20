@@ -132,6 +132,178 @@ $fixture += @'
         return h;
     }
 #if !CONTROL
+    static void AssemblyProgress() {
+        Time.unscaledTime=1;
+        var client=New(false);
+        client.GoopDefinitionIndexFor(new DeadlyDeadlyGoopManager().goopDefinition);
+        var record=new GoopCellRecord {remainingLife=80};
+        byte[] payload=GoopWire.EncodeCellRun(record,1);
+        client.Begin(1,1);
+        client.HandleGoopChunk(GoopWire.BuildChunk(1,0,1,7,0,0,0,2,GoopWire.EncodeCellRun(record,2),ProtocolRevision));
+        client.TickGoopBaselineDrain();
+        Check(client.goopBaselineShapeRejects==1 && client.clientGoopBaselineParts.Count==0
+            && client.clientGoopBaselineReceivedCells==0,"rejected chunk consumes no space");
+        var valid=GoopWire.BuildChunk(1,0,1,0,0,0,0,1,payload,ProtocolRevision);
+        client.HandleGoopChunk(valid); client.TickGoopBaselineDrain();
+        Check(client.clientGoopBaselinePhase==GoopBaselinePhaseAwaitingEnd && client.clientGoopBaselineReceivedCells==1,
+            "valid key fits after oversized part");
+        client.HandleGoopBaselineEnd(GoopWire.BuildBaselineEnd(1,123u,ProtocolRevision));
+        Check(client.goopBaselineAggregateRejects==1 && client.clientGoopBaselineReceivedCells==0
+            && client.clientGoopBaselinePhase==GoopBaselinePhaseAwaitingParts,"bad aggregate permits clean retry");
+        client.HandleGoopBaselineBegin(GoopWire.BuildBaselineBegin(2,3,1,client.GoopDefinitionTableFingerprint(),2,ProtocolRevision));
+        long rejected=client.goopBaselineShapeRejects;
+        client.HandleGoopChunk(GoopWire.BuildChunk(2,1,2,0,0,0,0,1,payload,ProtocolRevision));
+        client.TickGoopBaselineDrain();
+        Check(client.DescribeGoopBaselineAssembly().Contains(":bmount1:bwhole0:bmiss1:bsample"+GoopBaselineChunkKey(0,0,0)+"#0/2"),
+            "diagnostic identifies the missing first part");
+        client.HandleGoopChunk(GoopWire.BuildChunk(2,0,1,7,0,0,0,1,payload,ProtocolRevision));
+        client.HandleGoopChunk(GoopWire.BuildChunk(2,0,2,0,0,1,0,1,payload,ProtocolRevision));
+        client.HandleGoopChunk(GoopWire.BuildChunk(2,0,1,0,0,0,0,1,payload,ProtocolRevision));
+        client.HandleGoopChunk(GoopWire.BuildChunk(2,0,2,0,0,0,0,1,payload,ProtocolRevision));
+        for(int frame=0;frame<5 && client.goopChunkInboundQueue.Count>0;frame++)client.TickGoopBaselineDrain();
+        Check(client.goopBaselineShapeRejects==rejected+2 && client.goopChunkPartCountMismatch==1
+            && client.clientGoopBaselineParts.Count==1 && client.clientGoopBaselineReceivedCells==2
+            && client.clientGoopBaselinePhase==GoopBaselinePhaseAwaitingEnd
+            && client.DescribeGoopBaselineAssembly().Contains(":bmount1:bwhole1:bmiss0:bsamplenone"),
+            "full key budget accepts only matching missing part");
+
+        client=New(false);
+        client.GoopDefinitionIndexFor(new DeadlyDeadlyGoopManager().goopDefinition);
+        client.Begin(2,2);
+        var first=GoopWire.BuildChunk(2,0,1,0,0,0,0,1,payload,ProtocolRevision);
+        var second=GoopWire.BuildChunk(2,0,1,-1,2,0,1,1,payload,ProtocolRevision);
+        uint hash=GoopWire.HashCells(new List<GoopCellRecord>{record});
+        uint aggregate=GoopWire.AggregateChunkHash(new List<GoopChunkHash>{
+            new GoopChunkHash{chunkX=-1,chunkY=2,partCount=1,payloadHash=hash},
+            new GoopChunkHash{partCount=1,payloadHash=hash}});
+        var end=GoopWire.BuildBaselineEnd(2,aggregate,ProtocolRevision);
+        client.HandleGoopChunk(valid); client.HandleGoopChunk(first); client.TickGoopBaselineDrain();
+        Check(client.goopBaselineStaleDrops==1 && client.clientGoopBaselineReceivedCells==1,"old block cannot contribute");
+        for(int round=1;round<=3;round++) {
+            Time.unscaledTime+=1;
+            client.HandleGoopChunk(first); client.HandleGoopBaselineEnd(end);
+            client.TickGoopRepair(); client.TickGoopBaselineDrain();
+            Check(client.clientGoopBaselinePhase==GoopBaselinePhaseAwaitingParts && client.goopBaselineClaimId==0
+                && client.goopChunkDuplicateParts==round && client.goopBaselineMissingChunks==round,"early End never commits missing chunk");
+            Check(client.goopBaselineRequested==(round==3) && client.goopBaselineAssemblyTimeouts==(round==3?1:0),
+                "duplicate part and End do not postpone watchdog");
+        }
+        Check(client.sent.Count==1 && client.sent[0][12]==GoopWire.RequestWantBaseline,"watchdog requests a replacement once");
+        client.HandleGoopChunk(second); client.TickGoopBaselineDrain();
+        Check(client.clientGoopBaselinePhase==GoopBaselinePhaseAwaitingEnd,"late part needs the matching End");
+        client.HandleGoopBaselineEnd(GoopWire.BuildBaselineEnd(1,aggregate,ProtocolRevision));
+        Check(client.goopBaselineClaimId==0,"stale End cannot commit");
+        client.HandleGoopBaselineEnd(end); client.HandleGoopBaselineEnd(end);
+        Check(client.clientGoopBaselinePhase==GoopBaselinePhaseCommitting && client.goopBaselineClaimId==2
+            && client.goopBaselineCommitDecodedCells==2 && client.goopBaselineCommitChunks[0].roomId==1,
+            "reordered blocks commit in sender order after matching End");
+        Time.unscaledTime+=4; client.TickGoopRepair();
+        Check(client.sent.Count==1 && client.appliedGoopOpPrefix==0 && !client.baselineReceipts.LastApplied.HasValue,
+            "no re-request or cut while committing");
+    }
+
+    static void AssemblyFloor() {
+        var record=new GoopCellRecord {remainingLife=80};
+        var packet=GoopWire.BuildChunk(1,0,1,0,0,0,0,1,GoopWire.EncodeCellRun(record,1),ProtocolRevision);
+        var end=GoopWire.BuildBaselineEnd(1,123u,ProtocolRevision);
+        foreach(bool queued in new[]{false,true}) {
+            var client=New(false);
+            client.GoopDefinitionIndexFor(new DeadlyDeadlyGoopManager().goopDefinition);
+            client.Begin(1,1);
+            client.HandleGoopChunk(packet);
+            if(queued) {
+                client.HandleGoopBaselineEnd(end);
+                Check(IsClientGoopBaselineInstalling(client),"pending queue blocks native cleanup");
+            } else {
+                client.TickGoopBaselineDrain();
+                Check(!IsClientGoopBaselineInstalling(client) && client.clientGoopBaselinePhase==GoopBaselinePhaseAwaitingEnd,
+                    "native cleanup is not gated by waiting for End alone");
+            }
+            client.myFloor++;
+            client.HandleGoopBaselineEnd(GoopWire.BuildBaselineEnd(2,123u,ProtocolRevision));
+            Check(client.clientGoopBaselineId==1 && client.goopBaselineFloorBarrier==0,"foreign End cannot abandon current id");
+            if(queued)client.TickGoopBaselineDrain(); else client.HandleGoopBaselineEnd(end);
+            client.HandleGoopBaselineEnd(end); client.TickGoopBaselineDrain(); client.TickGoopBaselineInstall();
+            Check(client.goopBaselineFloorBarrier==1 && client.clientGoopBaselinePhase==GoopBaselinePhaseIdle
+                && client.clientGoopBaselineId==0 && client.clientGoopBaselineReceivedCells==0 && client.clientGoopBaselineParts.Count==0
+                && !IsClientGoopBaselineInstalling(client) && client.goopBaselineClaimId==0 && client.goopRepairPending
+                && !client.baselineReceipts.LastApplied.HasValue && client.sent.Count==0,"floor barrier retires queue, End and parts once");
+        }
+    }
+
+    static void EncodedCut() {
+        Time.unscaledTime=1;
+        var host=New(true);
+        var manager=new DeadlyDeadlyGoopManager();
+        StaticReferenceManager.AllGoops=new List<DeadlyDeadlyGoopManager>{manager};
+        host.GoopDefinitionIndexFor(manager.goopDefinition);
+        host.goopCutId=3; host.goopCutFloor=1; host.goopCutDefFingerprint=host.GoopDefinitionTableFingerprint();
+        host.BeginGoopCutStaging(); host.goopCutManagerReadDone[0]=true; host.goopCutStage=GoopCutStagePrepare;
+        const int count=20000;
+        for(int index=count-1;index>=0;index--) {
+            int column=index%200-100, row=index/200-50;
+            host.goopCutManagerCells[0].Add(new GoopCutSample {sampleTick=host.goopHostTick,
+                wire=new GoopCellRecord {remainingLife=(ushort)(100+index)}});
+            host.goopCutManagerPositions[0].Add(new IntVector2(column,row));
+            host.goopCutManagerChunkKeys[0].Add(GoopBaselineChunkKey((column>>4)&3,column>>4,row>>4));
+        }
+        host.goopCutTotalCells=count;
+        int slices=0, prepared=0;
+        while(host.goopCutStage==GoopCutStagePrepare && slices++<200) {
+            host.GoopBaselineCutPrepareStep();
+            int next=host.goopCutManagerIndex==0?host.goopCutManagerKeyIndex:count;
+            if(next-prepared>128)throw new Exception("prepare slice exceeded 128 cells");
+            prepared=next;
+        }
+        Check(prepared==count && slices==157 && host.goopCutStage==GoopCutStageEncode,"20k cells prepared in 128-cell slices");
+        int room=int.MaxValue, previousX=0, previousY=0, chunks=0, occupied=0;
+        bool ordered=true, contents=true, multiPart=false;
+        while(host.goopCutStage==GoopCutStageEncode && chunks<200) {
+            int first=host.goopCutDatagrams.Count;
+            host.GoopBaselineCutEncodeStep();
+            if(host.goopCutStage!=GoopCutStageEncode)break;
+            chunks++;
+            int parts=host.goopCutDatagrams.Count-first, slot=0;
+            multiPart |= parts>1;
+            for(int part=0;part<parts;part++) {
+                GoopChunkWire chunk; List<GoopCellRecord> cells; GoopWireError error;
+                if(!GoopWire.ValidateChunk(host.goopCutDatagrams[first+part],ProtocolRevision,3,1,out chunk,out cells,out error))
+                    throw new Exception("encoded chunk: "+error);
+                if(part==0) {
+                    ordered &= room>chunk.roomId || (room==chunk.roomId && (chunk.chunkX>previousX ||
+                        (chunk.chunkX==previousX && chunk.chunkY>previousY)));
+                    room=chunk.roomId; previousX=chunk.chunkX; previousY=chunk.chunkY;
+                }
+                ordered &= room==(chunk.chunkX&3) && room==chunk.roomId && chunk.chunkX==previousX && chunk.chunkY==previousY
+                    && chunk.partIndex==part && chunk.partCount==parts && chunk.revision==(GoopBaselinePinTag|host.goopCutSnapshotTick);
+                foreach(var record in cells) {
+                    int column=chunk.chunkX*16+slot%16, row=chunk.chunkY*16+slot/16;
+                    slot++;
+                    if((record.stateFlags&GoopCellFlags.EmptySlot)!=0)continue;
+                    occupied++;
+                    contents &= record.remainingLife==100+(row+50)*200+column+100;
+                }
+            }
+            contents &= slot==256;
+        }
+        Check(ordered && chunks==112 && multiPart && host.goopCutStage==GoopCutStageFinalize,"ordered room and signed coordinates, bounded parts");
+        Check(contents && occupied==count,"wire slots retain the original cells");
+        var client=New(false);
+        client.GoopDefinitionIndexFor(manager.goopDefinition);
+        client.HandleGoopBaselineBegin(host.BuildGoopCutBegin());
+        for(int index=host.goopCutDatagrams.Count-1;index>=0;index--)client.HandleGoopChunk(host.goopCutDatagrams[index]);
+        client.HandleGoopBaselineEnd(GoopWire.BuildBaselineEnd(3,GoopWire.AggregateChunkHash(host.goopCutHashes),ProtocolRevision));
+        int frames=0;
+        while(client.goopChunkInboundQueue.Count>0 && frames++<host.goopCutDatagrams.Count) {
+            int before=client.goopChunkInboundQueue.Count;
+            client.TickGoopBaselineDrain();
+            if(before-client.goopChunkInboundQueue.Count>6)throw new Exception("playing drain budget exceeded");
+        }
+        Check(frames>1 && client.clientGoopBaselinePhase==GoopBaselinePhaseCommitting && client.goopBaselineCommitChunks.Count==chunks
+            && client.goopBaselineCommitDecodedCells==chunks*256 && client.sent.Count==0,"reversed wire cut drains before deferred End, no early receipt");
+        StaticReferenceManager.AllGoops=null;
+    }
+
     static void LostApplied() {
         var h=Burst(); var c=h.late; var t=h.baselineTransfers; var peer=h.FindPeerBySlot(2);
         var end=h.goopBaselineLastDatagrams[1]; uint hash=GoopWire.ReadBaselineEndAggregate(end);
@@ -296,7 +468,7 @@ $fixture += @'
         return failures==2 && h.live==1024 && h.goopDeferredLiveFrom==1025 && h.good.GoopCut()==1600 ? 0:1;
 #else
         Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"current wire");
-        LostApplied(); QuietFloor(); CutAndRefusal(); Barriers();
+        AssemblyProgress(); AssemblyFloor(); EncodedCut(); LostApplied(); QuietFloor(); CutAndRefusal(); Barriers();
         long bytes=Warm();
         Console.WriteLine("R12C checks={0} failures={1} warm=8192 allocatedBytes={2} wire={3} compat={4} nativeUnityExecution=false network=false",
             checks,failures,bytes,ProtocolRevision,WireProtocol.CompatibilityRevision);
@@ -374,7 +546,7 @@ if (!$BeforeR12C) {
     $members = @($members | Where-Object { $_ -cnotin 'BeginWireSession','AcceptWireSession' }) + 'FriendlyGoopReplayGuardCore'
     # Only plugin fragments here; the catalog and recovery flow have their own namespace types.
     $parts += 'GoopCaptureHooks','GoopReplayApply','GunGoopIntent'
-    $members += 'GunGoopWindow','CreateWatermarkPacket','PublishWatermark'
+    $members += 'GunGoopWindow','CreateWatermarkPacket','PublishWatermark','DescribeGoopBaselineAssembly'
     $pump = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Source 'ModReceivePump')),$cs5).GetRoot()
     $peak = @($pump.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ReceivePumpBacklogPeakCore' })
     $peakOwner = @($pump.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Declaration.Variables.Identifier.ValueText -ccontains 'receivePumpBacklogPeakCore' })

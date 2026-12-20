@@ -119,7 +119,7 @@ $fixture = @(
         'goopCutAllGoops', 'goopCutManagers', 'goopCutManagerIndex', 'goopCutManagerKeys',
         'goopCutManagerKeyIndex', 'goopCutManagerCurrentWm', 'goopCutManagerReadDone', 'goopCutManagerWmStart',
         'goopCutManagerRetries', 'goopCutManagerCells', 'goopCutManagerPositions', 'goopCutManagerChunkKeys',
-        'goopCutManagerRevision', 'goopCutChunks', 'goopCutChunkCells', 'goopCutChunkPositions', 'goopCutTotalCells',
+        'goopCutManagerRevision', 'goopCutChunkCells', 'goopCutChunkPositions', 'goopCutTotalCells',
         'goopCutOrder', 'goopCutOrderIndex', 'goopCutHashes', 'goopCutDatagrams', 'goopCutDecodedCells',
         'goopCutEncodedBytes', 'goopCutCollectMs', 'goopCutJobs', 'goopCutRetryAbandons')
     # Exercise real selection, the served window, per-peer transfer credit and receipts.
@@ -156,7 +156,7 @@ $fixture = @(
         'GoopBaselinePhaseInstalling', 'GoopBaselinePhaseCommitting')
     Receiver-Members 'EtgMultiplayerGoopBaseline.cs' @(
         'ReadGoopBaselineId', 'ProcessGoopChunkNow', 'ProcessGoopBaselineEndNow', 'GoopBaselineChunkReady',
-        'GoopBaselineAllChunksReady', 'AbandonGoopBaselineAssembly', 'MarkGoopBaselineVerified',
+        'GoopBaselineAllChunksReady', 'RetireGoopBaselineIfFloorChanged', 'AbandonGoopBaselineAssembly', 'MarkGoopBaselineVerified',
         'goopBaselineFloorBarrier', 'goopBaselineChunksReceived', 'goopBaselineMissingChunks',
         'goopChunkPartCountMismatch', 'goopChunkPartIndexReject', 'goopChunkDuplicateParts', 'goopChunkGuardSample',
         'GoopBaselineBeginCommit', 'GoopBaselineCommitStep', 'GoopBaselineCompleteCommit', 'GoopBaselineBudgetMath',

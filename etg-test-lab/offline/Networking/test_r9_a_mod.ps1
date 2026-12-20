@@ -346,10 +346,11 @@ $fixture += @'
             int first=h.goopCutDatagrams.Count;
             h.GoopBaselineCutEncodeStep();
             if(h.goopCutStage!=GoopCutStageEncode)break;
-            var chunk=h.goopCutChunks[h.goopCutCursor.Current.Value];
+            GoopChunkWire chunk; List<GoopCellRecord> cells; GoopWireError error;
+            if(h.goopCutDatagrams.Count==first || !GoopWire.ValidateChunk(h.goopCutDatagrams[first],ProtocolRevision,
+                h.goopCutId,0,out chunk,out cells,out error))throw new Exception("missing or invalid encoded chunk");
             sorted &= room>chunk.roomId || (room==chunk.roomId &&
                 (chunk.chunkX>xprev || (chunk.chunkX==xprev && chunk.chunkY>yprev)));
-            sorted &= h.goopCutDatagrams.Count>first;
             room=chunk.roomId; xprev=chunk.chunkX; yprev=chunk.chunkY;
         }
         Check(sorted && h.goopCutOrderIndex>80 && h.goopCutStage==GoopCutStageFinalize,
