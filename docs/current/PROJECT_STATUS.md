@@ -2,7 +2,7 @@
 
 ## 当前阶段：Architecture V2 维护场景复核（仅离线）
 
-**总表 #3232，接 #3258**：#3240 N3 / #3259 浏览点击复用展示资格，N4 / #3260 面板不再写配置。wire255/compat410 不变。构建、Harmony、2096、Core 通过；修正两处投影后 Affected 710/0/52（未准入退出 1）。旧未准入 ReplaceStopSession 单跑编译失败。接 #3241 O Goop、#3242 P 五场景。L4/L5、M4 等真实增量；新增 Boss 表现仍缺证。[门禁与后续](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
+**总表 #3232，接 #3264**：#3241 O / #3261–#3263 修复 Goop 组装占位和看门狗进度，统一跨层退役，移除主机编码对接收态的依赖。wire255/compat410 不变。构建、Harmony、2096、Core 通过；Affected 710/0/52（未准入退出 1）。P 复核接 #3265/#3266。不拿既有消息、资源和 Boss 表现代替真实新增。[门禁与后续](architecture-v2-handoff.md)。未实机、部署或用 WINDOW。
 
 ## 发行与现场记录
 
