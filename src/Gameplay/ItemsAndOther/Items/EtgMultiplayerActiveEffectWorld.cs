@@ -671,7 +671,7 @@ namespace EtgMultiplayer
                 lease.sessionEpoch = host.AuthoritySessionEpoch;
                 lease.ordinal = ordinal;
                 lease.expiresAt = Time.unscaledTime + leaseSeconds;
-                FlushPendingCheeseEatsForSlot(host, slot, lease);
+                DrainPendingCheeseEats(host, slot, Time.unscaledTime, true);
                 return point;
             }
             // Profile 6: the heal's own "every player" rule, applied here to the host's own body (the
@@ -1402,15 +1402,6 @@ namespace EtgMultiplayer
                 && Time.unscaledTime <= lease.expiresAt;
         }
 
-        internal static void UpdateHostEnvironmentLedger(EtgMultiplayerPlugin host, int slot, uint txn, byte status)
-        {
-            EtgMultiplayerPlugin.Peer peer;
-            if (ActiveItemAuthorityFlow.TryPeerBySlot(host, slot, out peer) && peer != null && peer.environmentLedger != null)
-            {
-                peer.environmentLedger.Update(txn, status);
-            }
-        }
-
         internal static bool TryEnqueuePendingCheeseEat(EtgMultiplayerPlugin host, int slot, int enemyId, uint txn, PeerHandle source)
         {
             EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
@@ -1422,12 +1413,8 @@ namespace EtgMultiplayer
             }
             for (int i = 0; i < list.Count; i++)
             {
-                if (list[i].txn == txn || list[i].enemyId == enemyId)
-                {
-                    if (host.ActiveWorldResolvingTrap != null && host.ActiveWorldResolvingTrap.txn == txn)
-                        host.ActiveWorldResolvingTrap.trapDeferredToExternalQueue = true;
-                    return true;
-                }
+                if (list[i].txn == txn) return list[i].source.Equals(source);
+                if (list[i].enemyId == enemyId) return false;
             }
             if (list.Count >= EtgMultiplayerPlugin.ActiveWorldValues.PendingCheeseEatSlotCapacity) return false;
             list.Add(new EtgMultiplayerPlugin.PendingCheeseEatRequest {
@@ -1437,32 +1424,31 @@ namespace EtgMultiplayer
                 expiresAt = Time.unscaledTime + EtgMultiplayerPlugin.ActiveWorldValues.PendingCheeseEatGraceSeconds,
                 epoch = host.AuthoritySessionEpoch
             });
-            if (host.ActiveWorldResolvingTrap != null && host.ActiveWorldResolvingTrap.txn == txn)
-                host.ActiveWorldResolvingTrap.trapDeferredToExternalQueue = true;
             return true;
         }
 
-        internal static void FlushPendingCheeseEatsForSlot(EtgMultiplayerPlugin host, int slot, EtgMultiplayerPlugin.CheeseWheelLease lease)
+        private static void DrainPendingCheeseEats(EtgMultiplayerPlugin host, int slot, float now, bool flush)
         {
             EtgMultiplayerActiveEffectsState activeEffectsState = host.AuthorityState;
             List<EtgMultiplayerPlugin.PendingCheeseEatRequest> list;
             if (!activeEffectsState.pendingCheeseEatsBySlot.TryGetValue(slot, out list)) return;
-            activeEffectsState.pendingCheeseEatsBySlot.Remove(slot);
-            if (list == null || list.Count == 0) return;
-            float now = Time.unscaledTime;
-            for (int i = 0; i < list.Count; i++)
+            if (flush) activeEffectsState.pendingCheeseEatsBySlot.Remove(slot);
+            bool hasLease = HasActiveHostCheeseLease(host, slot);
+            int step = flush ? 1 : -1;
+            for (int index = flush ? 0 : list.Count - 1; index >= 0 && index < list.Count; index += step)
             {
-                EtgMultiplayerPlugin.PendingCheeseEatRequest req = list[i];
-                if (req.epoch == host.AuthoritySessionEpoch && now <= req.expiresAt && lease != null && now <= lease.expiresAt)
-                {
-                    host.ActiveWorldEat(req.enemyId, slot, req.txn, req.source, false);
-                }
-                else
-                {
-                    host.ActiveWorldAck(req.source, EtgMultiplayerPlugin.ActiveWorldValues.EnvironmentAckUnknown, req.txn, req.enemyId, 0f);
-                    UpdateHostEnvironmentLedger(host, slot, req.txn, EtgMultiplayerPlugin.ActiveWorldValues.EnvironmentAckUnknown);
-                }
+                EtgMultiplayerPlugin.PendingCheeseEatRequest req = list[index];
+                bool current = req.epoch == host.AuthoritySessionEpoch && now <= req.expiresAt;
+                if (!flush && current && !hasLease) continue;
+                if (!flush) list.RemoveAt(index);
+                EtgMultiplayerPlugin.Peer peer;
+                if (!host.AuthorityPeers.TryGetValue(req.source, out peer) || peer.assignedSlot != slot) continue;
+                byte status = current && hasLease ? host.ActiveWorldEat(req.enemyId, slot)
+                    : EtgMultiplayerPlugin.ActiveWorldValues.EnvironmentAckUnknown;
+                host.ActiveWorldAck(req.source, status, req.txn, req.enemyId, 0f);
+                peer.environmentLedger.Update(req.txn, status);
             }
+            if (!flush && list.Count == 0) activeEffectsState.pendingCheeseEatsBySlot.Remove(slot);
         }
 
         internal static void TickPendingCheeseEats(EtgMultiplayerPlugin host)
@@ -1472,29 +1458,8 @@ namespace EtgMultiplayer
             activeEffectsState.cheeseEatSlotScratch.Clear();
             foreach (int slot in activeEffectsState.pendingCheeseEatsBySlot.Keys) activeEffectsState.cheeseEatSlotScratch.Add(slot);
             float now = Time.unscaledTime;
-            for (int s = 0; s < activeEffectsState.cheeseEatSlotScratch.Count; s++)
-            {
-                int slot = activeEffectsState.cheeseEatSlotScratch[s];
-                List<EtgMultiplayerPlugin.PendingCheeseEatRequest> list;
-                if (!activeEffectsState.pendingCheeseEatsBySlot.TryGetValue(slot, out list) || list == null) continue;
-                bool hasLease = HasActiveHostCheeseLease(host, slot);
-                for (int i = list.Count - 1; i >= 0; i--)
-                {
-                    EtgMultiplayerPlugin.PendingCheeseEatRequest req = list[i];
-                    if (req.epoch != host.AuthoritySessionEpoch || now > req.expiresAt)
-                    {
-                        list.RemoveAt(i);
-                        host.ActiveWorldAck(req.source, EtgMultiplayerPlugin.ActiveWorldValues.EnvironmentAckUnknown, req.txn, req.enemyId, 0f);
-                        UpdateHostEnvironmentLedger(host, slot, req.txn, EtgMultiplayerPlugin.ActiveWorldValues.EnvironmentAckUnknown);
-                    }
-                    else if (hasLease)
-                    {
-                        list.RemoveAt(i);
-                        host.ActiveWorldEat(req.enemyId, slot, req.txn, req.source, false);
-                    }
-                }
-                if (list.Count == 0) activeEffectsState.pendingCheeseEatsBySlot.Remove(slot);
-            }
+            foreach (int slot in activeEffectsState.cheeseEatSlotScratch)
+                DrainPendingCheeseEats(host, slot, now, false);
         }
     }
 }

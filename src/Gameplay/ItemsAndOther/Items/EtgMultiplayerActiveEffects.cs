@@ -674,7 +674,6 @@ namespace EtgMultiplayer
         internal Dictionary<uint, TeleporterUse> ActiveWorldTeleporters { get { return teleporterUses; } }
         internal TeleporterUse ActiveWorldApplyingTeleporter { set { teleporterApplyingUse = value; } }
         internal Dictionary<uint, NetworkProjectile> ActiveWorldProjectiles { get { return projectilesState.hostProjectiles; } }
-        internal PendingEnvironmentRequest ActiveWorldResolvingTrap { get { return environmentState.resolvingEnvironmentTrap; } }
 
         internal void ActiveWorldSendRequest(PendingActiveItemRequest request) { SendActiveItemRequest(request); }
         internal int ActiveWorldWireId(int id) { return ActiveItemWireId(id); }
@@ -695,7 +694,7 @@ namespace EtgMultiplayer
         internal bool ActiveWorldIdentityAdmitted(int slot, uint binding, Peer pose) { return RemoteIdentityAdmitted(slot, binding, pose); }
         internal void ActiveWorldRetireProjectile(uint id) { RetireHostProjectileAfterNativeDeath(id); }
         internal void ActiveWorldSend(byte[] packet, PeerHandle source) { SendWorldPacket(packet, source); }
-        internal void ActiveWorldEat(int id, int slot, uint txn, PeerHandle source, bool allowGrace) { TryExecuteHostCheeseEat(id, slot, txn, source, allowGrace); }
+        internal byte ActiveWorldEat(int id, int slot) { return TryExecuteHostCheeseEat(id, slot, false); }
         internal void ActiveWorldAck(PeerHandle source, byte status, uint txn, int id, float applied) { SendEnvironmentAck(source, status, txn, id, applied); }
 
         internal static void ActiveWorldWrite32(byte[] packet, int at, uint value)
@@ -896,19 +895,13 @@ namespace EtgMultiplayer
             return global::EtgMultiplayer.ActiveItemWorldFlow.HasActiveHostCheeseLease(this, slot);
         }
 
-        private void UpdateHostEnvironmentLedger(int slot, uint txn, byte status)
-        {
-            global::EtgMultiplayer.ActiveItemWorldFlow.UpdateHostEnvironmentLedger(this, slot, txn, status);
-        }
-
         private bool TryEnqueuePendingCheeseEat(int slot, int enemyId, uint txn, PeerHandle source)
         {
-            return global::EtgMultiplayer.ActiveItemWorldFlow.TryEnqueuePendingCheeseEat(this, slot, enemyId, txn, source);
-        }
-
-        private void FlushPendingCheeseEatsForSlot(int slot, CheeseWheelLease lease)
-        {
-            global::EtgMultiplayer.ActiveItemWorldFlow.FlushPendingCheeseEatsForSlot(this, slot, lease);
+            if (!ActiveItemWorldFlow.TryEnqueuePendingCheeseEat(this, slot, enemyId, txn, source)) return false;
+            PendingEnvironmentRequest request = environmentState.resolvingEnvironmentTrap;
+            if (request != null && request.txn == txn && request.source.Equals(source))
+                request.trapDeferredToExternalQueue = true;
+            return true;
         }
 
         private void TickPendingCheeseEats()

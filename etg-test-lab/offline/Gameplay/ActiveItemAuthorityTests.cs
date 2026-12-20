@@ -569,8 +569,7 @@ namespace EtgMultiplayer
         private uint sessionEpoch = 1;
         private const byte EnvironmentAckUnknown = 2;
         private void SendEnvironmentAck(PeerHandle target, byte status, uint txn, int id, float value) { }
-        private void UpdateHostEnvironmentLedger(int slot, uint txn, byte status) { }
-        private void TryExecuteHostCheeseEat(int id, int slot, uint txn, PeerHandle source, bool allowPendingGrace) { }
+        private byte TryExecuteHostCheeseEat(int id, int slot, bool allowPendingGrace) { throw new NotSupportedException(); }
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         // Drill world/member state is an explicit boundary. None of the authority cases starts a Drill.

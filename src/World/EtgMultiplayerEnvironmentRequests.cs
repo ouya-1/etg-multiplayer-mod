@@ -740,6 +740,7 @@ namespace EtgMultiplayer
         {
             environmentState.ForgetTerminalPeer(connection);
             cursePotReportLedgers.Remove(connection);
+            activeEffectsState.pendingCheeseEatsBySlot.Remove(connection.assignedSlot);
             for (int i = environmentState.pendingHostEnvironmentRequests.Count - 1; i >= 0; i--)
             {
                 if (environmentState.pendingHostEnvironmentRequests[i].connection != connection) continue;

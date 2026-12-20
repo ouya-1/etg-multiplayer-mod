@@ -765,7 +765,7 @@ try {
                 'ActiveProfileShield', 'ActiveProfileCorpseBlast', 'ActiveProfileCheeseWheel',
                 'ActiveItemRequestFlagsCheeseEnded', 'CheeseWheelLeaseSlackSeconds',
                 'CheeseWheelLease', 'PendingCheeseEatRequest', 'cheeseWheelLeases', 'pendingCheeseEatsBySlot',
-                'HandleActiveItemCheeseEndRequest', 'HandleActiveItemCheeseEndResult', 'FlushPendingCheeseEatsForSlot',
+                'HandleActiveItemCheeseEndRequest', 'HandleActiveItemCheeseEndResult',
                 'RetireCheeseWheelSlot',
                 'activeItemRateKeyScratch', 'ClearActiveItemNextAllowedForSlot',
                 'activeItemGoopCircleAccepted', 'activeItemRadialControlAccepted', 'activeItemShieldAccepted',
