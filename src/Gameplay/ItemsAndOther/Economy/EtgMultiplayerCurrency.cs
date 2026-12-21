@@ -385,14 +385,7 @@ namespace EtgMultiplayer
 
         // ---- pickup interception ----
 
-        // Install once at Unity startup, before the first Update; do not change
-        // GameManager's room-occupancy answer for any other consumer.
-        private void Start()
-        {
-            TryInstallStartupHook("CurrencyPickup.Update", () => new Harmony(PluginGuid).Patch(
-                AccessTools.DeclaredMethod(typeof(CurrencyPickup), "Update"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CoinRoomOccupancyTranspiler")));
-        }
+
 
         private static IEnumerable<CodeInstruction> CoinRoomOccupancyTranspiler(IEnumerable<CodeInstruction> instructions)
         {

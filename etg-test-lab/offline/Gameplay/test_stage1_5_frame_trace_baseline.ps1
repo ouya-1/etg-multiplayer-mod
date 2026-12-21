@@ -314,10 +314,10 @@ public static class Stage15FrameTrace
             Step(group.Block.Statements.Last()) == "Log.LogInfo", "Awake Harmony owner, calls and success log");
         var expanded = Expand(group.Block, methods, install);
         Require(expanded.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c =>
-            Tokens(c.Expression) == "TryInstallStartupHook") == 72, "Awake grouped hook count");
+            Tokens(c.Expression) == "TryInstallStartupHook") == 73, "Awake grouped hook count");
         var flat = Expand(body.ReplaceNode(group, group.WithBlock(expanded)), methods, "BindStartupConfig");
         Require(flat.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c =>
-            Tokens(c.Expression) == "TryInstallStartupHook") == 74, "Awake total hook count");
+            Tokens(c.Expression) == "TryInstallStartupHook") == 75, "Awake total hook count");
         var direct = flat.Statements.Select(Step).ToList();
         int first = direct.IndexOf("steamSocketsRoomPolicy=newSteamSocketsRoomPolicy(Config)");
         Require(first > 0 && direct[first-1] == "Application.runInBackground=true" &&

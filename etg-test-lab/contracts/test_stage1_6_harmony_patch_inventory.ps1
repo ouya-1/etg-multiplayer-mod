@@ -1704,26 +1704,299 @@ public static partial class Stage16PatchInventory
         throw new InvalidOperationException("same-named Actor import swap escaped");
     }
 
+    static string ReplaceOnce(string text,string target,string replacement,string label)
+    {
+        int index=text.IndexOf(target,StringComparison.Ordinal);
+        Require(index>=0 && text.IndexOf(target,index+target.Length,StringComparison.Ordinal)<0,
+            "Reviewed hook anchor mismatch: "+label);
+        return text.Substring(0,index)+replacement+text.Substring(index+target.Length);
+    }
+
     static void IncludeReviewedRoomHooks(Dictionary<string,CompilationUnitSyntax> reference)
     {
-        const string views="Presentation/EtgMultiplayerEnemyViews.cs", environment="World/EtgMultiplayerEnvironment.cs";
+        const string views="Presentation/EtgMultiplayerEnemyViews.cs", environment="World/EtgMultiplayerEnvironment.cs",
+            envNative="World/EtgMultiplayerEnvironmentNativeHooks.cs", envRequests="World/EtgMultiplayerEnvironmentRequests.cs",
+            currency="Gameplay/ItemsAndOther/Economy/EtgMultiplayerCurrency.cs", pickups="Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickups.cs",
+            challenge="Gameplay/ItemsAndOther/Quest/EtgMultiplayerChallengeConsumers.cs",
+            bossDeath="Gameplay/Combat/EtgMultiplayerBossDeathRoomHooks.cs",
+            worldLoot="World/EtgMultiplayerWorldLoot.cs", hitCallbacks="Gameplay/Combat/EtgMultiplayerHitCallbacksRoomItems.cs",
+            masteryTrap="World/EtgMultiplayerMasteryTrapAndReplayHooks.cs",
+            masteryStatus="Gameplay/Combat/EtgMultiplayerMasteryStatusAndCollisionHooks.cs",
+            killSynergy="Gameplay/Combat/EtgMultiplayerStatusMorphKillSynergies.cs",
+            roomMusic="World/EtgMultiplayerRoomMusic.cs",
+            playerExplosion="Gameplay/ItemsAndOther/Items/EtgMultiplayerPlayerExplosionDamage.cs",
+            modFile="Runtime/EtgMultiplayerMod.cs",
+            bossTarget="Gameplay/ItemsAndOther/Enemies/EtgMultiplayerBossRoomTargeting.cs";
+
         const string viewAnchor="LogBoth(\"Remote gameplay viewport and scoped native enemy teleport hooks installed.\");";
-        const string breakAnchor="MethodInfo majorBreak =";
-        string movement=reference[views].ToFullString().Replace(viewAnchor,
+        string movement=ReplaceOnce(reference[views].ToFullString(),viewAnchor,
             @"harmony.Patch(AccessTools.Method(typeof(MoveErraticallyBehavior), ""Upkeep""),
-                postfix: new HarmonyMethod(hooks.GetMethod(""ErraticMovementViewportPostfix"")));"+viewAnchor)
-            .Replace("public static void EnemyViewportPrefix(",
+                postfix: new HarmonyMethod(hooks.GetMethod(""ErraticMovementViewportPostfix"")));
+            HarmonyMethod enterCenter = new HarmonyMethod(hooks.GetMethod(""RoomEnterCenterTranspiler""));
+            harmony.Patch(AccessTools.Method(typeof(AIActor), ""OnPlayerEntered"", new Type[] { typeof(PlayerController) }),
+                transpiler: enterCenter);
+            harmony.Patch(AccessTools.Method(typeof(AIActor), ""TeleportSomewhere"", new Type[] { typeof(IntVector2?), typeof(bool) }),
+                transpiler: enterCenter);"+viewAnchor,views+".hooks");
+        movement=ReplaceOnce(movement,"public static void EnemyViewportPrefix(",
             @"public static void ErraticMovementViewportPostfix(MoveErraticallyBehavior __instance, bool __runOriginal,
                 AIActor ___m_aiActor, ref IntVector2 ___m_cachedCameraBottomLeft, ref IntVector2 ___m_cachedCameraBottomRight) {}
-            public static void EnemyViewportPrefix(");
-        string minor=reference[environment].ToFullString().Replace(breakAnchor,
-            @"harmony.Patch(AccessTools.Method(typeof(MinorBreakable), ""HandleSynergies""),
-                transpiler: new HarmonyMethod(hooks.GetMethod(""MinorBlankTranspiler"")));"+breakAnchor)
-            .Replace("private void InstallEnvironmentHooks(",
-            @"public static IEnumerable<CodeInstruction> MinorBlankTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
-            private void InstallEnvironmentHooks(");
+            public static IEnumerable<CodeInstruction> RoomEnterCenterTranspiler(IEnumerable<CodeInstruction> original) { return original; }
+            public static void EnemyViewportPrefix(",views+".handlers");
         reference[views]=Parse(views,movement);
+
+        string minor=ReplaceOnce(reference[environment].ToFullString(),"MethodInfo majorBreak =",
+            @"harmony.Patch(AccessTools.Method(typeof(MinorBreakable), ""HandleSynergies""),
+                transpiler: new HarmonyMethod(hooks.GetMethod(""MinorBlankTranspiler"")));MethodInfo majorBreak =",environment+".minor");
+        minor=ReplaceOnce(minor,"postfix: new HarmonyMethod(hooks.GetMethod(\"BabyDragunJailUpdatePostfix\")));",
+            @"postfix: new HarmonyMethod(hooks.GetMethod(""BabyDragunJailUpdatePostfix"")));
+            foreach (string name in new[] { ""EatCorpse"", ""HandleSoldItem"" })
+            {
+                MethodInfo feed = AccessTools.Method(typeof(BabyDragunJailController), name);
+                harmony.Patch(AccessTools.EnumeratorMoveNext(feed),
+                    transpiler: new HarmonyMethod(hooks, ""BabyDragunRewardTranspiler""));
+                harmony.Patch(feed, prefix: new HarmonyMethod(hooks, ""BabyDragunFeedPrefix""));
+            }",environment+".dragun");
+        minor=ReplaceOnce(minor,"LogBoth(\"Environment hooks applied: breakables, tables and chests are host-authoritative.\");",
+            @"foreach (MethodInfo origin in new[] { AccessTools.Method(typeof(PlayerController), ""ForceBlank""),
+                AccessTools.Method(typeof(TableFlipItem), ""InternalForceBlank""), AccessTools.Method(typeof(SilencerItem), ""DoEffect""),
+                AccessTools.Method(typeof(EtgMultiplayerPlugin), ""ExecuteBlankEffect"") })
+                harmony.Patch(origin, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""ModuleBlankOriginIL""));
+            harmony.Patch(AccessTools.Method(typeof(SilencerInstance), ""OnDestroy""),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""ForgetModuleBlank""));
+            harmony.Patch(AccessTools.Method(typeof(SilencerInstance), ""DestroyBulletsInRange""),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""ModuleBlankRangeIL""));
+            LogBoth(""Environment hooks applied: breakables, tables and chests are host-authoritative."");",environment+".blank");
+        minor=ReplaceOnce(minor,"private void InstallEnvironmentHooks(",
+            @"public static IEnumerable<CodeInstruction> MinorBlankTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+            private void InstallEnvironmentHooks(",environment+".handler");
         reference[environment]=Parse(environment,minor);
+
+        string envNativeText=ReplaceOnce(reference[envNative].ToFullString(),"public partial class EtgMultiplayerPlugin\n    {",
+            @"public partial class EtgMultiplayerPlugin
+    {
+        public static void BabyDragunFeedPrefix(BabyDragunJailController __instance, Component __0) {}
+        public static IEnumerable<CodeInstruction> BabyDragunRewardTranspiler(IEnumerable<CodeInstruction> instructions,
+            MethodBase __originalMethod) { return instructions; }",envNative+".handlers");
+        envNativeText=ReplaceOnce(envNativeText,"ProjectileTrapRescueGuardPrefix(ProjectileTrapController __instance)",
+            "ProjectileTrapRescueGuardPrefix(ProjectileTrapController __instance, SpeculativeRigidbody __0)",envNative+".trap");
+        reference[envNative]=Parse(envNative,envNativeText);
+
+        const string trapBridge="Gameplay/Combat/EtgMultiplayerProjectileTrapBridge.cs", blanks="Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBlanks.cs";
+        reference[trapBridge]=Parse(trapBridge,ReplaceOnce(reference[trapBridge].ToFullString(),
+            "ProjectileTrapFirePostfix(bool __state)",
+            "ProjectileTrapFirePostfix(ProjectileTrapController __instance, bool __state, bool __runOriginal)",trapBridge+".postfix"));
+
+        string blanksText=ReplaceOnce(reference[blanks].ToFullString(),
+            "bool authoritative, BlankEffectSpec capability = null,",
+            "bool authoritative, BlankEffectProfiles.BlankEffectSpec capability = null,",blanks+".spec");
+        blanksText=ReplaceOnce(blanksText,
+            "BlankNativeDamageTranspiler(IEnumerable<CodeInstruction> instructions)",
+            "BlankNativeDamageTranspiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)",blanks+".transpiler");
+        reference[blanks]=Parse(blanks,blanksText);
+        const string effectProfiles="Gameplay/ItemsAndOther/Items/EtgMultiplayerEffectProfiles.cs";
+        reference[effectProfiles]=Parse(effectProfiles,"namespace EtgMultiplayer { internal static class BlankEffectProfiles { internal sealed class BlankEffectSpec {} } }");
+
+        reference[envRequests]=Parse(envRequests,ReplaceOnce(reference[envRequests].ToFullString(),"public partial class EtgMultiplayerPlugin\n    {",
+            @"public partial class EtgMultiplayerPlugin
+    {
+        private static void ForgetModuleBlank(SilencerInstance __instance) {}
+        private static IEnumerable<CodeInstruction> ModuleBlankOriginIL(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        private static IEnumerable<CodeInstruction> ModuleBlankRangeIL(IEnumerable<CodeInstruction> instructions) { return instructions; }",envRequests+".handlers"));
+
+        string curText=ReplaceOnce(reference[currency].ToFullString(),"using System.Text;",
+            "using System.Reflection;\nusing System.Reflection.Emit;\nusing System.Text;\nusing Dungeonator;\nusing HarmonyLib;",currency+".usings");
+        curText=ReplaceOnce(curText,"public partial class EtgMultiplayerPlugin\n    {",
+            @"public partial class EtgMultiplayerPlugin
+    {
+        private static IEnumerable<CodeInstruction> CoinRoomOccupancyTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }",currency+".handler");
+        reference[currency]=Parse(currency,curText);
+
+        reference[pickups]=Parse(pickups,ReplaceOnce(reference[pickups].ToFullString(),
+            "LogBoth(\"Reliable shared-equipment hooks applied: \" + count + \" concrete pickup methods.\");",
+            @"harmony.Patch(AccessTools.DeclaredMethod(typeof(CurrencyPickup), ""Update""),
+                transpiler: new HarmonyMethod(hooks, ""CoinRoomOccupancyTranspiler""));
+            LogBoth(""Reliable shared-equipment hooks applied: "" + count + "" concrete pickup methods."");",pickups+".coin"));
+
+        string chalText=ReplaceOnce(reference[challenge].ToFullString(),"using System.Reflection;",
+            "using System.Reflection;\nusing System.Reflection.Emit;",challenge+".using");
+        chalText=ReplaceOnce(chalText,"harmony.Patch(AccessTools.Method(typeof(PoisonTrailChallengeModifier), \"Update\"),",
+            @"InstallBossDeathRoomHooks(harmony);
+            foreach (MethodInfo method in new[] {
+                AccessTools.Method(typeof(PoisonTrailChallengeModifier), ""DoGoop""),
+                AccessTools.Method(typeof(SkyRocketChallengeModifier), ""Update""),
+                AccessTools.Method(typeof(SkyRocketChallengeModifier), ""FireRocket"") })
+                harmony.Patch(method, transpiler: new HarmonyMethod(hooks, ""ChallengeDeathCamTranspiler""));
+            harmony.Patch(AccessTools.Method(typeof(PoisonTrailChallengeModifier), ""Update""),",challenge+".hooks");
+        chalText=ReplaceOnce(chalText,"private void InstallRoomChallengeConsumerHooks(",
+            @"private static IEnumerable<CodeInstruction> ChallengeDeathCamTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        private void InstallRoomChallengeConsumerHooks(",challenge+".handler");
+        reference[challenge]=Parse(challenge,chalText);
+
+        reference[bossDeath]=Parse(bossDeath,@"using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private static void InstallBossDeathRoomHooks(Harmony harmony)
+        {
+            Type hooks = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(AccessTools.Method(typeof(GameUIRoot), ""TriggerBossKillCam""),
+                transpiler: new HarmonyMethod(hooks, ""BossDeathRoomClearTranspiler""));
+            harmony.Patch(AccessTools.Method(typeof(BossKillCam), ""TriggerSequence""),
+                prefix: new HarmonyMethod(hooks, ""CaptureBossDeathRoom""),
+                transpiler: new HarmonyMethod(hooks, ""DeathCamAudienceTranspiler""));
+            foreach (string name in new[] { ""InvariantUpdate"", ""EndSequence"", ""ForceCancelSequence"" })
+                harmony.Patch(AccessTools.Method(typeof(BossKillCam), name),
+                    prefix: new HarmonyMethod(hooks, ""RefreshBossDeathAudience""),
+                    transpiler: new HarmonyMethod(hooks, ""DeathCamAudienceTranspiler""));
+            harmony.Patch(AccessTools.Method(typeof(BossKillCam), ""OnDestroy""),
+                prefix: new HarmonyMethod(hooks, ""ReleaseBossDeathRoom""));
+            harmony.Patch(AccessTools.Method(typeof(BossKillCam), ""InvariantUpdate""),
+                transpiler: new HarmonyMethod(hooks, ""BossDeathRoomClearTranspiler""));
+            harmony.Patch(AccessTools.Method(typeof(BossKillCam), ""KillAllEnemies""),
+                prefix: new HarmonyMethod(hooks, ""BossDeathRoomEnemiesPrefix""));
+        }
+        private static void CaptureBossDeathRoom(BossKillCam __instance, SpeculativeRigidbody bossSRB) {}
+        private static void ReleaseBossDeathRoom(BossKillCam __instance) {}
+        private static void RefreshBossDeathAudience(BossKillCam __instance) {}
+        private static IEnumerable<CodeInstruction> DeathCamAudienceTranspiler(IEnumerable<CodeInstruction> instructions,
+            ILGenerator generator) { return instructions; }
+        private static IEnumerable<CodeInstruction> BossDeathRoomClearTranspiler(
+            IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod) { return instructions; }
+        private static bool BossDeathRoomEnemiesPrefix(BossKillCam __instance) { return true; }
+    }
+}");
+
+        string lootText=ReplaceOnce(reference[worldLoot].ToFullString(),"MethodInfo challengeFinalCleared =",
+            @"harmony.Patch(AccessTools.Method(typeof(LootEngine), ""DoAmmoClipCheck"", new Type[] { typeof(float) }),
+                transpiler: new HarmonyMethod(hooks, ""RoomAmmoEligibilityTranspiler""));
+            MethodInfo challengeFinalCleared =",worldLoot+".ammo");
+        lootText=ReplaceOnce(lootText,"public partial class EtgMultiplayerPlugin\n    {",
+            @"public partial class EtgMultiplayerPlugin
+    {
+        public static IEnumerable<CodeInstruction> RoomAmmoEligibilityTranspiler(IEnumerable<CodeInstruction> original) { return original; }",worldLoot+".handler");
+        reference[worldLoot]=Parse(worldLoot,lootText);
+
+        reference[hitCallbacks]=Parse(hitCallbacks,ReplaceOnce(reference[hitCallbacks].ToFullString(),"public partial class EtgMultiplayerPlugin\n    {",
+            @"public partial class EtgMultiplayerPlugin
+    {
+        private static void MagazineRackDestroyedPostfix(MagazineRack __instance) {}
+        private static System.Collections.Generic.IEnumerable<CodeInstruction> MagazineRackKeyTranspiler(
+            System.Collections.Generic.IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod) { return instructions; }
+        private static void InstallMagazineRackOverrideHooks(Harmony harmony)
+        {
+            var key = new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""MagazineRackKeyTranspiler"");
+            foreach (string name in new[] { ""Update"", ""LateUpdate"", ""OnDestroy"" })
+                harmony.Patch(AccessTools.Method(typeof(MagazineRack), name, Type.EmptyTypes), transpiler: key,
+                    postfix: name == ""OnDestroy""
+                        ? new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""MagazineRackDestroyedPostfix"") : null);
+        }",hitCallbacks+".rack"));
+
+        reference[masteryTrap]=Parse(masteryTrap,ReplaceOnce(reference[masteryTrap].ToFullString(),
+            "MethodInfo magRackEffect =",
+            "InstallMagazineRackOverrideHooks(harmony);\n            MethodInfo magRackEffect =",masteryTrap+".rack"));
+
+        string msText=ReplaceOnce(reference[masteryStatus].ToFullString(),
+            @"MethodInfo onKillSynergyHit = AccessTools.Method(
+                typeof(OnKilledEnemySynergyProcessor),
+                ""HandleHitEnemy"",
+                new Type[] { typeof(Projectile), typeof(SpeculativeRigidbody), typeof(bool) });
+            if (onKillSynergyHit != null)
+            {
+                harmony.Patch(onKillSynergyHit, postfix: new HarmonyMethod(hooks, ""ClientOnKilledSynergyHitPostfix""));
+            }",
+            @"InstallScopedTeamSynergyHooks(harmony);
+            harmony.Patch(AccessTools.Method(typeof(Projectile), ""OnRigidbodyCollision""),
+                prefix: new HarmonyMethod(typeof(KillSynergyCollision), ""Prefix""),
+                finalizer: new HarmonyMethod(typeof(KillSynergyCollision), ""Finalizer""));
+            harmony.Patch(AccessTools.Method(typeof(OnKilledEnemySynergyProcessor), ""HandleHitEnemy""),
+                postfix: new HarmonyMethod(hooks, ""ClientOnKilledSynergyHitPostfix""));",masteryStatus+".kill");
+        msText=ReplaceOnce(msText,"private void InstallMasteryStatusAndCollisionHooks(",
+            @"private static void InstallScopedTeamSynergyHooks(Harmony harmony)
+        {
+            HarmonyMethod replace = new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""ScopedTeamSynergyCalls"");
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(TableFlipItem), ""HandleHeatEffectsCR"")), transpiler: replace);
+            harmony.Patch(AccessTools.Method(typeof(TableFlipItem), ""HandleRadialIndicator""), transpiler: replace);
+            harmony.Patch(AccessTools.Method(typeof(GoopDefinitionModificationSynergyProcessor), ""Awake""), transpiler: replace);
+            harmony.Patch(AccessTools.Method(typeof(BurningHandModifier), ""HandleProjectileMod""), transpiler: replace);
+            harmony.Patch(AccessTools.Method(typeof(AmmoThresholdTransformation), ""GetAmmoPercentage""), transpiler: replace);
+        }
+        private static System.Collections.Generic.IEnumerable<CodeInstruction> ScopedTeamSynergyCalls(
+            System.Collections.Generic.IEnumerable<CodeInstruction> instructions) { return instructions; }
+        private void InstallMasteryStatusAndCollisionHooks(",masteryStatus+".scoped");
+        reference[masteryStatus]=Parse(masteryStatus,msText);
+
+        reference[killSynergy]=Parse(killSynergy,ReplaceOnce(reference[killSynergy].ToFullString(),"public partial class EtgMultiplayerPlugin\n    {",
+            @"public partial class EtgMultiplayerPlugin
+    {
+        private sealed class KillSynergyCollision
+        {
+            public static void Prefix(Projectile __instance, CollisionData __0, out KillSynergyCollision __state) { __state = null; }
+            public static void Finalizer(KillSynergyCollision __state) {}
+        }",killSynergy+".collision"));
+
+        string musicText=ReplaceOnce(reference[roomMusic].ToFullString(),"clientRoomMusicHooksReady = true;",
+            @"harmony.Patch(AccessTools.Method(typeof(RoomHandler), ""DeregisterEnemy"", new[] { typeof(AIActor), typeof(bool) }),
+                    transpiler: new HarmonyMethod(hooks, ""RoomClearedConsumersTranspiler""));
+                clientRoomMusicHooksReady = true;",roomMusic+".clear");
+        musicText=ReplaceOnce(musicText,"public partial class EtgMultiplayerPlugin\n    {",
+            @"public partial class EtgMultiplayerPlugin
+    {
+        private static IEnumerable<CodeInstruction> RoomClearedConsumersTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }",roomMusic+".handler");
+        reference[roomMusic]=Parse(roomMusic,musicText);
+
+        string expText=ReplaceOnce(reference[playerExplosion].ToFullString(),"using HarmonyLib;",
+            "using Dungeonator;\nusing HarmonyLib;",playerExplosion+".using");
+        expText=ReplaceOnce(expText,"catch (Exception error) { LogBoth(\"Player explosion iterator hook failed: \" + error.Message); }",
+            @"catch (Exception error) { LogBoth(""Player explosion iterator hook failed: "" + error.Message); }
+            harmony.Patch(AccessTools.Method(typeof(MinorBreakable), ""Break"", new Type[] { typeof(Vector2) }),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""DirectionalBreakRoomTranspiler""));",playerExplosion+".hook");
+        expText=ReplaceOnce(expText,"PlayerExplosionDamageTranspiler(IEnumerable<CodeInstruction> original)",
+            "PlayerExplosionDamageTranspiler(IEnumerable<CodeInstruction> original, MethodBase __originalMethod)",playerExplosion+".sig");
+        expText=ReplaceOnce(expText,"public partial class EtgMultiplayerPlugin\n    {",
+            @"public partial class EtgMultiplayerPlugin
+    {
+        private static IEnumerable<CodeInstruction> DirectionalBreakRoomTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }",playerExplosion+".handler");
+        reference[playerExplosion]=Parse(playerExplosion,expText);
+
+        reference[modFile]=Parse(modFile,ReplaceOnce(reference[modFile].ToFullString(),"try { InstallTargetHooks(h); }",
+            "TryInstallStartupHook(\"InstallBossRoomTargetingHooks\", () => InstallBossRoomTargetingHooks(h));\n            try { InstallTargetHooks(h); }",modFile+".bossTarget"));
+
+        reference[bossTarget]=Parse(bossTarget,@"using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private void InstallBossRoomTargetingHooks(Harmony h)
+        {
+            var priest = new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""PriestWallRoomTranspiler"");
+            h.Patch(AccessTools.Method(typeof(HighPriestMergoBehavior), ""ShootWallBulletScript""), transpiler: priest);
+            h.Patch(AccessTools.Method(typeof(HighPriestSimpleMergoBehavior), ""ShootWallBulletScript""), transpiler: priest);
+            var statue = new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""StatueRoomTargetTranspiler"");
+            h.Patch(AccessTools.Method(typeof(BossStatueController), ""Update""), transpiler: statue);
+            h.Patch(AccessTools.Method(typeof(BossStatuesStompBehavior), ""InitPositions""), transpiler: statue);
+            h.Patch(AccessTools.Method(typeof(BossStatuesStompBehavior), ""UpdatePositions""), transpiler: statue);
+        }
+        private static IEnumerable<CodeInstruction> PriestWallRoomTranspiler(IEnumerable<CodeInstruction> original,
+            ILGenerator generator, MethodBase __originalMethod) { return original; }
+        private static IEnumerable<CodeInstruction> StatueRoomTargetTranspiler(IEnumerable<CodeInstruction> original,
+            MethodBase __originalMethod) { return original; }
+    }
+}");
     }
 
     static void ContractGate(IDictionary<string,CompilationUnitSyntax> roots,Dictionary<string,string> pinned,string startupError)
@@ -1763,7 +2036,7 @@ public static partial class Stage16PatchInventory
         bool baselineAudit=AuditBoth("pinned",expected), candidateAudit=AuditBoth("candidate",actual);
         foreach(string row in actual.Errors)Console.WriteLine("WIRING-DIAGNOSTIC "+row);
         foreach(string row in actual.HardErrors)Console.WriteLine("WIRING-ERROR "+row);
-        Console.WriteLine("PINNED {0} + reviewed #3281/#3285 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
+        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
             commit,expected.Rows.Count,expected.Errors.Count,actual.Rows.Count,missing.Length,extra.Length,same);
         Console.WriteLine("SOURCE INVENTORY reached={0}, expandedPatchCalls={1}, roleRows={2} [prefix/postfix/transpiler/finalizer/ilmanipulator={3}]; unresolvedPhysicalSites={4}, distinctDiagnostics={5}, externalNameOnlySelectors={6}, negativesRejected={7}",
             actual.Reach,actual.Instances,actual.Rows.Count,string.Join("/",actual.RoleCounts.Skip(1)),actual.OpenSites,actual.Errors.Count,actual.ExternalNameOnly,negatives);

@@ -47,6 +47,10 @@ $badgeBegin = Statement 'VersionBadge.BeginVersionBadgeIdentity(typeof(EtgMultip
 $badgeTick = Statement 'versionBadgeTailState.TickHudCorner();'
 $expect.Awake = Once $expect.Awake (Statement 'BeginVersionBadgeIdentity(typeof(EtgMultiplayerPlugin).Assembly.Location);') $badgeBegin
 $expect.Update = Once $expect.Update (Statement 'TickHudCorner();') $badgeTick
+# #3305 adds one isolated Boss-room targeting hook before the existing target installer.
+$targets = Statement 'try { InstallTargetHooks(h); } catch (Exception e) { LogBoth("Target hooks failed: " + e); }'
+$bossRoom = Statement 'TryInstallStartupHook("InstallBossRoomTargetingHooks", () => InstallBossRoomTargetingHooks(h));'
+$expect.InstallStartupCombatHooks = Once $expect.InstallStartupCombatHooks $targets ($bossRoom + ' ' + $targets)
 $expect.TickFrameActors = Once $expect.TickFrameActors (Statement 'TickEnemySync(dt);') $tick
 $destroy = Statement 'domainRoutes.Cleanup(EtgCleanupReason.Destroy);'
 $expect.OnDestroy = Once $expect.OnDestroy $destroyDirect $destroy
@@ -71,6 +75,7 @@ function Negative($key,$from,$to) {
     try { Verify $bad } catch { if ($_.Exception.Message -ceq "drift:$key") { return }; throw }
     throw "Negative accepted: $key"
 }
+Negative InstallStartupCombatHooks ($bossRoom + ' ') ''
 Negative Field 'private Etg' 'private static Etg'
 Negative Awake $bind "$bind $bind"
 Negative TickFrameActors $tick "$tick $tick"
@@ -81,7 +86,7 @@ Negative OnDestroy $destroy "$destroy $destroyDirect"
 Negative DestroyAdapter 'owner . ClearGhosts ( ) ; owner . ClearEnemies ( ) ;' 'owner . ClearEnemies ( ) ; owner . ClearGhosts ( ) ;'
 Negative Awake $badgeBegin (Statement 'VersionBadge.BeginVersionBadgeIdentity(null);')
 Negative Update $badgeTick (Statement 'VersionBadge.TickHudCorner();')
-Write-Output "Pinned C#5 lifecycle: $($frozen.Count) unchanged/explicitly relocated members, 9 negatives"
+Write-Output "Pinned C#5 lifecycle: $($frozen.Count) unchanged/explicitly relocated members, 10 negatives"
 
 $awakeSlot = (Member $now 'Awake').Body.Statements[0].ToString()
 $statements = (Member $now 'TickFrameActors').Body.Statements

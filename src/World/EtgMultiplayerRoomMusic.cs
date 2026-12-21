@@ -163,7 +163,7 @@ namespace EtgMultiplayer
                 LogBoth("Client room music native notification hooks installed.");
             }
             catch (Exception error) { LogBoth("Client room music hooks unavailable: " + error.Message); }
-            InstallMagazineRackOverrideHooks(harmony);
+
         }
 
         // Preserve the native reinforcement checks and the ordering of clear events.

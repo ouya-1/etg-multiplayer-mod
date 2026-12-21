@@ -198,6 +198,7 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(tableTimeSlow, prefix: new HarmonyMethod(hooks, "TableFlipSuppressOnlineTimeSlowPrefix"));
             }
+            InstallMagazineRackOverrideHooks(harmony);
             MethodInfo magRackEffect = AccessTools.Method(typeof(MagazineRackItem), "DoEffect",
                 new Type[] { typeof(PlayerController) });
             if (magRackEffect != null)
