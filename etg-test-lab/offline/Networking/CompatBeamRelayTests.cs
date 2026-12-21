@@ -451,6 +451,7 @@ public class ProjectileModule
     public bool IsDuctTapeModule, isExternalAddedModule;
     public List<Projectile> projectiles = new List<Projectile>();
     public Projectile finalProjectile;
+    public bool usesOptionalFinalProjectile;
     public List<ChargeProjectile> chargeProjectiles;
     public ProjectileVolleyData finalVolley;
 }
@@ -487,7 +488,7 @@ public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 
 public class Gun : PickupObject
 {
-    public bool IsHeroSword;
+    public bool IsHeroSword, IsTrickGun;
     public int GetInstanceID() { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this); }
     public Gun Original;
     public Projectile LastProjectile { get; set; }
@@ -582,6 +583,7 @@ namespace EtgMultiplayer
         }
 
         public static EtgMultiplayerPlugin Instance;
+        internal bool IsLocalTrickGunAlternate(Gun gun) { throw new InvalidOperationException("unexpected trick gun in beam fixture"); }
         private const uint Magic = 0x4554474Du;
         private const byte ProtocolRevision = 5;
         private const int MaxPeers = 3;

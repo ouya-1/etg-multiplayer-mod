@@ -167,7 +167,7 @@ namespace EtgMultiplayer
         // discharge before the first setter: a modified base module belongs on 0x77
         // just like its clones. A one-element modifiedVolley alone is not evidence:
         // PlayerStats builds one even for a plain, unmodified single-module gun.
-        private static bool CanShadowDirectShot(Gun gun, Gun stock, ProjectileModule module)
+        private static bool CanShadowDirectShot(Gun gun, Gun stock, ProjectileModule module, bool alternate)
         {
             if (stock == null || gun.IsHeroSword || module.IsDuctTapeModule || module.isExternalAddedModule
                 || module.CloneSourceIndex >= 0 || module.mirror
@@ -176,13 +176,33 @@ namespace EtgMultiplayer
             ProjectileVolleyData live = gun.Volley;
             if (live != null && (live.projectiles.Count != 1 || live.projectiles[0] != module)) return false;
             if (live == null && gun.singleModule != module) return false;
-            ProjectileVolleyData original = stock.RawSourceVolley;
+            // Select the same prefab form as the receiver's descriptor bit.
+            ProjectileVolleyData original = alternate && stock.IsTrickGun ? stock.alternateVolley : stock.RawSourceVolley;
             if (original != null && original.projectiles.Count != 1) return false;
             ProjectileModule basis = original == null ? stock.singleModule : original.projectiles[0];
-            return basis != null && basis.shootStyle == module.shootStyle && !basis.mirror
-                && basis.angleFromAim == module.angleFromAim && basis.angleVariance == module.angleVariance
-                && basis.alternateAngle == module.alternateAngle && basis.inverted == module.inverted
-                && basis.positionOffset == module.positionOffset;
+            if (basis == null || basis.shootStyle != module.shootStyle || basis.mirror
+                || basis.angleFromAim != module.angleFromAim || basis.angleVariance != module.angleVariance
+                || basis.alternateAngle != module.alternateAngle || basis.inverted != module.inverted
+                || basis.positionOffset != module.positionOffset) return false;
+            // The receiver runs its own module selector. Neither its RNG nor its
+            // ordered/final-shot cursor is part of the discharge pulse.
+            Projectile template = SingleShadowTemplate(module);
+            return template != null && (basis == module || template == SingleShadowTemplate(basis));
+        }
+
+        private static Projectile SingleShadowTemplate(ProjectileModule module)
+        {
+            Projectile template = null;
+            if (module.projectiles == null) return null;
+            for (int i = 0; i < module.projectiles.Count; i++)
+            {
+                Projectile p = module.projectiles[i];
+                if (p == null) return null;
+                if (template != null && template != p) return null;
+                template = p;
+            }
+            if (module.usesOptionalFinalProjectile && (module.finalProjectile == null || module.finalProjectile != template)) return null;
+            return template;
         }
 
         // Owner fills PossibleSourceGun from CurrentGun even for an item-spawned shot.
@@ -207,7 +227,8 @@ namespace EtgMultiplayer
                 // but never skip a real projectile (including final/reload volleys).
                 plugin.firedShotSources[lastProj] = EncodeForcedRelaySource(source);
                 if (!plugin.ShadowPlayerGunsEnabled || plugin.pickupWireMap == null
-                    || !CanShadowDirectShot(gun, plugin.pickupWireMap.ShadowGun(source), module)
+                    || !CanShadowDirectShot(gun, plugin.pickupWireMap.ShadowGun(source), module,
+                        gun.IsTrickGun && plugin.IsLocalTrickGunAlternate(gun))
                     || plugin.NeedsSynergyRelay(gun, player, lastProj, source)) return;
                 if (gun == player.CurrentGun) plugin.weaponsState.primaryShot.Begin(gun, lastProj);
                 else if (gun == player.CurrentSecondaryGun) plugin.weaponsState.secondaryShot.Begin(gun, lastProj);
