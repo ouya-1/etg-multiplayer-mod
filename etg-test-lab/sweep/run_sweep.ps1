@@ -7,6 +7,9 @@ param(
     [ValidateRange(1,500)][int]$ShardSize = 10,
     [ValidateRange(1,3600)][int]$TimeoutPerShardSec = 360,
     [ValidateSet('Both','Host','Client')][string]$Directions = 'Both',
+    [switch]$Gunslinger,
+    [switch]$ShotTrace,
+    [ValidateSet('headless','desktop')][string]$Mode = 'headless',
     [string]$CandidateDll = '',
     [int]$Seed = 892748981,
     [string]$OutDir = ''
@@ -56,5 +59,8 @@ if ([IO.Path]::GetDirectoryName($OutDir) -ine $runs -or
 $driveArgs = @('--sweep-dir',$OutDir,'--drive','--candidate',$CandidateDll,
                '--ids',($numbers -join ','),'--seed',$Seed,'--size',$ShardSize,
                '--timeout',$TimeoutPerShardSec,'--directions',$Directions.ToLowerInvariant())
+$driveArgs += @('--mode',$Mode)
+if ($Gunslinger) { $driveArgs += '--gunslinger' }
+if ($ShotTrace) { $driveArgs += '--shot-trace' }
 & python -I -S -B $analyzer @driveArgs
 exit $LASTEXITCODE

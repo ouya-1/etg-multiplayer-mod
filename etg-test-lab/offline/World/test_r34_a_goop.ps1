@@ -532,10 +532,28 @@ $scenario=@(
             }
         }
     }
+    void LivePressure(){
+        for(int index=0;index<200;index++)goopBatch.Add(new GoopOp{tick=1});
+        Check(GoopLiveBudget(128)==2,"regular live rate");
+        Check(GoopLiveBudget(200)==4,"initial burst stays paced");
+        Capture.RecordBatchSent(56);
+        Check(GoopLiveBudget(144)==4,"single-tick backlog stays paced");
+        goopBatch[120].tick=2;
+        Check(GoopLiveBudget(144)==4,"ordinary multi-tick backlog stays paced");
+        goopBatch[120].op=GoopWire.OpElectrifyLine;
+        Check(GoopLiveBudget(144)==8,"electric live backlog drains");
+        Check(GoopLiveBudget(65)==8,"electric live batch avoids a second frame");
+        goopReplayJobActive=true;
+        Check(GoopLiveBudget(144)==2,"replay takes priority");
+        goopReplayJobActive=false;
+        goopHostRequests[1].hasReplay=true;
+        Check(GoopLiveBudget(144)==2,"queued replay takes priority");
+    }
     static int Main(){
         try{
             goopNativeAdapterReady=true;
             Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"revision");
+            new EtgMultiplayerPlugin().LivePressure();
             Gap();Roll();
             int gap=failures;
             for(int mode=0;mode<=6;mode++)new EtgMultiplayerPlugin().Install(mode);

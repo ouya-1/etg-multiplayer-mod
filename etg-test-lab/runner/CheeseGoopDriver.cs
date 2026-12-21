@@ -150,9 +150,16 @@ public sealed partial class EtgLabDriver
     {
         foreach (object tick in ReadClientSlot(mod)) yield return null;
         InstallSweepGuard();
+        if (Env("GOOP_HOLD") == "1")
+        {
+            float beforeArmor = p.healthHaver.Armor;
+            p.healthHaver.Armor += 20f;
+            EmitEvent("hold_setup", "{\"armorBefore\":" + beforeArmor + ",\"armorAfter\":" + p.healthHaver.Armor + "}");
+        }
         foreach (int test in new int[] {384, 132, 333, 608, 196})
         foreach (string actor in new string[] {"host","client"})
         {
+            bool sustained = test == 608 && Env("GOOP_HOLD") == "1";
             sweepDeadline = SynNow + 30;
             bool local = actor == role;
             int id = test == 132 ? 384 : test;
@@ -186,12 +193,41 @@ public sealed partial class EtgLabDriver
                 try
                 {
                     Gun.AttackResult ar = gun.Attack();
-                    due = SynNow + .65;
-                    while (SynNow < due) { gun.ContinueAttack(); yield return null; }
+                    double pressed = SynNow;
+                    due = pressed + (sustained ? 6 : .65);
+                    int sample = 1;
+                    while (SynNow < due)
+                    {
+                        gun.ContinueAttack();
+                        if (sustained && sample <= 11 && SynNow >= pressed + .5 * sample)
+                        {
+                            HoldSample(mod, tag, sample, gun.IsFiring);
+                            OwnFile(tag + ".sample." + sample, tag);
+                            ++sample;
+                        }
+                        yield return null;
+                    }
+                    if (sustained)
+                    {
+                        int acknowledged = 0;
+                        for (int index = 1; index <= 11; ++index)
+                            if (PickupRead(tag + ".seen." + index) == tag) ++acknowledged;
+                        EmitEvent("hold_release", "{\"holdId\":" + Quote(tag) + ",\"seen\":" + acknowledged
+                            + ",\"heldMs\":" + (int)((SynNow - pressed) * 1000) + "}");
+                    }
                     gun.CeaseAttack(true);
                     EmitEvent("goop_fire",head + ",\"fired\":" + SynBool(ar == Gun.AttackResult.Success) + "}");
                 }
                 finally { sweepHoldGun = null; }
+            }
+            else if (sustained && !local)
+            {
+                for (int index = 1; index <= 11; ++index)
+                {
+                    while (PickupRead(tag + ".sample." + index) == null) yield return null;
+                    HoldSample(mod, tag, index, false);
+                    OwnFile(tag + ".seen." + index, tag);
+                }
             }
             foreach (object tick in RegressionBarrier(tag+".stop")) yield return null;
             due = SynNow + .60;
@@ -234,5 +270,27 @@ public sealed partial class EtgLabDriver
             foreach (object tick in RegressionBarrier(tag+".end")) yield return null;
         }
         foreach (object tick in GoopQuiet(mod, p, "goop_final")) yield return null;
+    }
+
+    void HoldSample(EtgMultiplayerPlugin mod, string tag, int index, bool firing)
+    {
+        if ((index == 3 || index == 9) && PeerFile("capture.test")) StartCoroutine(CaptureView(tag + "_" + index));
+        object state = Member(mod, "goopState");
+        object capture = Member(state, "Capture");
+        int water = 0, electric = 0;
+        foreach (var manager in StaticReferenceManager.AllGoops)
+        {
+            if (manager == null || manager.goopDefinition == null
+                || manager.goopDefinition.name.IndexOf("water", StringComparison.OrdinalIgnoreCase) < 0) continue;
+            var cells = (IDictionary)Member(manager, "m_goopedCells");
+            water += cells.Count;
+            foreach (object cell in cells.Values) if ((bool)Member(cell, "IsElectrified")) ++electric;
+        }
+        EmitEvent("hold_ground", "{\"holdId\":" + Quote(tag) + ",\"sample\":" + index + ",\"firing\":" + SynBool(firing)
+            + ",\"water\":" + water + ",\"electric\":" + electric + ",\"ops\":" + PickupProbe("GroundActivity")
+            + ",\"batch\":" + ((ICollection)Member(state, "goopBatch")).Count
+            + ",\"pending\":" + ((ICollection)Member(state, "pendingGoopOps")).Count
+            + ",\"snapshot\":" + SynBool((bool)Member(capture, "SnapshotRequired"))
+            + ",\"phase\":" + Member(mod, "clientGoopBaselinePhase") + "}");
     }
 }

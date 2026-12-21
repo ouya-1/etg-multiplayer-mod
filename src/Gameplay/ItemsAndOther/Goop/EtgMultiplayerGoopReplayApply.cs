@@ -262,10 +262,13 @@ namespace EtgMultiplayer
             if (goopState.Capture.SnapshotRequired || clientGoopBaselinePhase != GoopBaselinePhaseIdle) return;
             int managers = StaticReferenceManager.AllGoops != null ? StaticReferenceManager.AllGoops.Count : 0;
             float now = BraveTime.ScaledTimeSinceStartup;
-            for (int index = 0; index < GoopReceiveOpsPerFrame && goopState.pendingGoopOps.Count != 0; index++)
+            int budget = GoopReceiveOpsPerFrame;
+            for (int index = 0; index < budget && goopState.pendingGoopOps.Count != 0; index++)
             {
+                if (index >= GoopReceiveOpsPerFrame && goopState.pendingGoopOps.Peek().replay) break;
                 PendingGoopOp pending = goopState.pendingGoopOps.Dequeue();
                 GoopOpWire op = pending.op;
+                if (!pending.replay && op.kind == GoopWire.OpElectrifyLine) budget = GoopReceiveOpsPerFrame * 4;
                 // A live op is a single unreliable datagram: an op id beyond the
                 // next expected one means the datagram(s) in between were lost.
                 // Those ids are recorded as unresolved, and the cut they produce is

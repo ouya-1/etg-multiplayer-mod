@@ -1,5 +1,17 @@
 # EtgMultiplayerMod 自动化测试覆盖进度台账
 
+## 2026-12-21 逐弹和持续通电（#3315、#3316）
+
+同机隔离、未用 WINDOW；以下目录均相对本轮独立树 `etg-test-lab/runs/`（本机归档 `C:/workbase/etg-guns410-results/runs/`）。完整门禁与局部观测分列，原始报告不改写。
+
+- `sweep/run_sweep.ps1 -Ids '130,387,6,404,339,621,59' -Directions Both -Gunslinger -ShotTrace -Mode desktop`：`slinger_observe_gun_sweep` 修前 0x77 主发 7/17、客发 5/15 被相机看到（各 10 个 layer 10 从未可见，59 反向未执行）；`slinger_layer_gun_sweep` 修后 14 个方向完成，17/17、15/15 均见，59 反向走 shadow。七张客机主发截图均有弹体，不保证副弹材质、拖尾、数量或宽度逐帧一致。桌面总判 RED：含原生启动/材质等错误，387 冻结副弹没有原生精灵、404 两个鱼弹用模板 7，不能冒充同枪模板；59 两个 wire 先后用同一视觉实例（3072–3077、3078–3086），保留复用告警。旧检查点路径失败及探针崩溃不作产品证据。
+- `sweep/run_gun_goop.ps1 -Sustained`：隔离双方各加 20 甲，仍受伤；只延长 608 两方向至 6 秒，每 0.5 秒请求并核实松手前 11 次回执，两端各自核在场带电水，不作跨帧等量判定。原 `hold_full_before` 主发掉电，`hold_live` 无头十项及两组持射过，停火后主发 698、客发 722 格；`hold_desktop` 两方向 608 持射及停火过，截图 3/9 可查，后续 196 主发 5 秒内未静默，客发未验，整批 RED。未放宽静默或错误判据。
+
+- `pilot_layer_gun_sweep` 飞行员/陆战队员无头双向 6 GREEN、387 RED（两端各 2 个 wire 均到，只有 1 个原枪模板见证）。`slinger_headless_gun_sweep` 枪手/悖论同样 14 个方向，5 次 `select_idle` 缺片段经两个日志入口触发 10 个否决，整批 RED。`short_live` 原短射双向十项 GREEN。持射复算额外拒绝同帧补采和跨越下一次请求、松手屏障；用同机单调时钟与明确采样号，不作近邻配对。地面初始清空和水类型验收沿用原门禁。修前掉电仍 RED。
+- `all379_layer_gun_sweep` 在 8 弓自动装填止步。按原生 `CeaseAttack` 单发条件允许装填中断静默计数，仍须装填结束后三次清空和尾段无复发。`all379_reload_gun_sweep` 弓两方向均见装填结束、静默成立；前 15 把完成双向流程，10 数量缺证。16 Yari 主发 8 枚，客机 8 个 0x77 见证，8 秒后主端仍有可绘制物、客端仍有 5 个 0x77，未获静默。未强杀，16 反向和本批其余 363 把未执行，整表 379 YELLOW，不等于全测或 379 项产品错误。#3317 续查。
+
+## 既有无头记录
+
 > 基准目录：`etg-test-lab/catalog/catalog.json`（SHA-256 `0e28c35beeb1fc3f9494f2635b35424e5d50a039b8bbb529013c39411ae1f52e`）
 > 下列实测均为无头 Host + Client 双开；本次按 `runs/` 现有清单、双端事件和报告核对，未重新启动游戏。`hostExit=0`、`clientExit=0`、`RESIDUAL_ETG=0` 且 `runnerError` 为空只说明运行正常。用例与整批分别记账；历史复算单列，不覆盖原报告。无头证据不代表画面、听感或完整剧情验收。
 
