@@ -162,6 +162,22 @@
 - **版本边界**：本批 4 项协同与此前 `#147` 的双端加载日志为 `0.408.0`；本批 Forge、Bullet Hell、敌人、`#600` 和木箱怪均为 `0.409.0`。这些是同版本双开，不是混版拒绝实测。
 - **敌人副本过期清理**：`src/EtgMultiplayerMod.cs` 的 `TickEnemyGhosts` 对已采样且未终止的副本，以最近收包、创建和解除停放时间的最大值判断超时，不改真实收包时间。停放过且尚未收到首个姿态的非终态副本继续等待，避免预载阶段体刚恢复就被旧缓存时间戳误删。
 
+### #3290：定时墙面机关弹体重复（2026-12-21）
+
+`etgm-trap-sync/etg-test-lab/runs/`，基线 `fab356529` 与修后独立构建。同机 UDP 隔离，`ETG_LAB_PROJECTILE_TRAP=1`，`run_e2e_duo.ps1 -Scenario enemy_sweep -Seed 892748981 -TimeoutSec 210 -SkipCompare`，显式候选、模式与独占目录。`python -I -B -X utf8 sweep/analyze_projectile_traps.py [--baseline] runs/<目录>`，旧版用 `--baseline` 要求实际复现。仅一层入口同房，两端按相同房间格原生放置两只 `Forge_Face_ShootsEast`，原生 Timer 间隔 1 秒，持续 9 秒后停夹具机关，再等 4 秒让弹体自然结束。未改伤害、弹速、网络或玩家位置。
+
+STRICT 按网络 ID 核主机原生归属、两端活动渲染器、资源字段和水平弹道。客机另查 `TrapOwner` 对应本次机关、无网络映射、渲染器和刚体都启用的本地弹；连续观察到时记录同一客机帧同弹道的网络副本 ID 及两实例坐标，证明共存而非推断两者属于同一发。未用 WINDOW，不比较两端时钟或宣称逐帧坐标一致。
+
+| 运行 | 主机发射 / 客机匹配 | 客机额外本地弹 / 同帧共存实例 | 客机抑制 | 主/客日志错误 |
+|---|---:|---:|---:|---:|
+| `trap_before_d3d` 旧桌面 | 18 / 18 | 18 / 18 | 0 | 36 / 30 |
+| `trap_fixed_headless` 修后无头 | 18 / 18 | 0 / 0 | 18 | 0 / 0 |
+| `trap_fixed_desktop` 修后桌面 | 18 / 18 | 0 / 0 | 18 | 36 / 30 |
+
+旧桌面客机帧 961，同道位置 (112.77507,194.5625) 与网络弹 1 (112.375,194.5625)。以上双端 `scenario_done`、退出 0、弹体与进程无残留。初次 `trap_baseline` 无头已见 18 个额外可碰撞实例，未逐对记录同帧位置；补观测时 `trap_before_desktop` 首次夹具字典调用编译失败，未启动。桌面全日志仍非绿。未实测命中扣血、异房、其他机关、资源缺失、弱网或 Steam 四人；不把弹体结果当作所有机关、特效或像素通过。
+
+`offline/World/test_sync_2394_trap_reset.ps1` 增补生产采集与结算方法投影：单机、主机登记一次、客机无近期炮塔仍消除定时弹、解析失败放行、接触触发和炮塔双条件、主机远端邻房推进。旧桌面实测由正常检查拒绝；另在修后证据的内存副本中验证缺弹、错号、重复、错道、资源不符、来源不符、未收尾、未抑制以及无重叠却判旧版复现，9 项均拒绝。
+
 ### #3288：战利品（605 Loot Bag）受击钱包（2026-12-21）
 
 `etgm-loot-check/etg-test-lab/runs/`，基线 `be0728571` 独立构建。同机隔离 UDP，`ETG_LAB_LOOT_BAG=1`，`run_e2e_duo.ps1 -Scenario enemy_sweep -Seed 892748981 -TimeoutSec 260 -SkipCompare`，显式候选、模式和独占目录。`python -I -B -X utf8 sweep/analyze_loot_bag.py runs/<目录>`，机制与 `sweep_gates.read_role` 原始错误分列。

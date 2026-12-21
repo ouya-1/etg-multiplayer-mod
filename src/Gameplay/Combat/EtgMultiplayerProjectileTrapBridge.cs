@@ -380,8 +380,6 @@ namespace EtgMultiplayer
             return bank.gameObject == reaper.gameObject || bank.transform.IsChildOf(reaper.transform);
         }
 
-        // #73：机关模块弹的 host 捕获上下文。TriggerTrap 前缀只在 host 的会话里置位；后缀登记并清零；
-        // 上下文带帧号，跨帧即视为陈旧（异常路径残留），SpawnProjectile 后缀会先在第一行返回。
         public static void ProjectileTrapFirePrefix(out bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -437,30 +435,6 @@ namespace EtgMultiplayer
             if (!sessionStarted) return;
             Projectile projectile = created.GetComponent<Projectile>();
             if (projectile == null) return;
-            if (IsClient)
-            {
-                // #2293: 主机侧现已为远端客机唤醒 ProjectileTrapController 并广播模块弹，
-                // 客机侧须与 HandleTrapBankProjectile 对齐走 fail-open 抑制，防止双份不同步弹幕。
-                bool authorityOpen = Time.unscaledTime - projectilesState.trapAuthoritySeenAt <= TrapAuthorityWindowSeconds;
-                uint localHash = TrapBulletResourceHash(prefab);
-                bool resolvable = localHash != 0u && LookupTrapBulletPrefab(localHash) != null;
-                if (!resolvable && localHash != 0u && EnsureTrapBulletIndex())
-                    resolvable = LookupTrapBulletPrefab(localHash) != null;
-                if (!TrapSuppressionAllowed(authorityOpen, resolvable))
-                {
-                    if (authorityOpen) projectilesState.clientTrapSuppressSkipped++;
-                    return;
-                }
-                projectilesState.clientTrapSuppressed++;
-                if (projectile.specRigidbody != null) projectile.specRigidbody.enabled = false;
-                UnityEngine.Object.Destroy(created);
-                TrapAuthorityLog("client-suppress", "ProjectileTrap module shot suppressed on this end ("
-                    + prefab.name + "): the host owns this bullet, suppress=" + projectilesState.clientTrapSuppressed
-                    + " replicaTotal=" + projectilesState.clientTrapReplicas + " skip=" + projectilesState.clientTrapSuppressSkipped
-                    + " hash=" + localHash);
-                return;
-            }
-            if (!hosting) return;
             // 内容指纹取 SpawnProjectile 的 prefab 实参：spawn 出的 clone 名带 "(Clone)"，
             // 与客户端索引里的 prefab 名不一致（TrapBulletResourceHash 吃 prefab.name）。
             uint hash = TrapBulletResourceHash(prefab);
@@ -472,7 +446,7 @@ namespace EtgMultiplayer
 
         private void RegisterProjectileTrapModuleShots()
         {
-            if (!sessionStarted || !hosting || IsClient)
+            if (!sessionStarted || (!hosting && !IsClient))
             {
                 projectilesState.captureLedger.EndTrapShot();
                 projectilesState.trapModuleShotSpawns.Clear();
@@ -486,6 +460,27 @@ namespace EtgMultiplayer
                 if (projectile == null) continue;
                 uint hash = projectilesState.trapModuleShotHashes[i];
                 if (hash == 0u) continue;
+                if (IsClient)
+                {
+                    ProjectileTrapController trap = projectile.TrapOwner;
+                    bool hostDriven = (trap != null && trap.triggerMethod == BasicTrapController.TriggerMethod.Timer)
+                        || Time.unscaledTime - projectilesState.trapAuthoritySeenAt <= TrapAuthorityWindowSeconds;
+                    bool resolvable = LookupTrapBulletPrefab(hash) != null
+                        || (EnsureTrapBulletIndex() && LookupTrapBulletPrefab(hash) != null);
+                    if (!TrapSuppressionAllowed(hostDriven, resolvable))
+                    {
+                        if (hostDriven) projectilesState.clientTrapSuppressSkipped++;
+                        continue;
+                    }
+                    projectilesState.clientTrapSuppressed++;
+                    if (projectile.specRigidbody != null) projectile.specRigidbody.enabled = false;
+                    UnityEngine.Object.Destroy(projectile.gameObject);
+                    TrapAuthorityLog("client-suppress", "ProjectileTrap module shot suppressed on this end ("
+                        + projectilesState.trapModuleShotPrefabs[i].name + "): the host owns this bullet, suppress="
+                        + projectilesState.clientTrapSuppressed + " replicaTotal=" + projectilesState.clientTrapReplicas
+                        + " skip=" + projectilesState.clientTrapSuppressSkipped + " hash=" + hash);
+                    continue;
+                }
                 projectilesState.hostTrapShots++;
                 projectilesState.hostTrapModuleShots++;
                 TrapAuthorityLog("host-shot", "ProjectileTrap module shot authored by the host ("
