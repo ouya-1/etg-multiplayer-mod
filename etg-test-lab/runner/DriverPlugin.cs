@@ -7340,6 +7340,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                 string route = Env("BAT_ROUTE");
                 string charm = Env("ROOM_CHARM");
                 if (!String.IsNullOrEmpty(Env("ENEMY_GUIDS"))) enemyRun = EnemyCases(mod, p);
+                else if (Env("MINOR_BLANK") == "1") enemyRun = ObserveMinorBlank(mod, p);
                 else if (!String.IsNullOrEmpty(charm)) enemyRun = ObserveRoomCharm(mod, p, charm);
                 else enemyRun = String.IsNullOrEmpty(route) ? EnemyCases(mod, p) : ObserveBatRoute(mod, p, route);
             }

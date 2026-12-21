@@ -746,6 +746,8 @@ namespace EtgMultiplayer
             if (minorBreakDirection != null)
                 harmony.Patch(minorBreakDirection, prefix: new HarmonyMethod(hooks.GetMethod("MinorBreakPrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("MinorBreakPostfix")));
+            harmony.Patch(AccessTools.Method(typeof(MinorBreakable), "HandleSynergies"),
+                transpiler: new HarmonyMethod(hooks.GetMethod("MinorBlankTranspiler")));
             MethodInfo majorBreak = AccessTools.Method(typeof(MajorBreakable), "Break",
                 new Type[] { typeof(Vector2) });
             if (majorBreak != null)

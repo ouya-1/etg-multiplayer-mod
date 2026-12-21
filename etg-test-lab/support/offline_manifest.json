@@ -1347,6 +1347,11 @@
       "review": "Reuses R3 in-memory production projection; checks aim receipts, delayed charges, teleporter retries and rebinding, FIFO pressure, reflection during shield sweep, zero warm allocation."
     },
     {
+      "path": "offline/Gameplay/test_remote_room_authority.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Executes live movement viewport and minor blank decisions with scoped peer inputs, negative controls and warmed allocation measurements."
+    },
+    {
       "path": "offline/Gameplay/test_round2_offline_contract.ps1",
       "capabilities": [
         "offline",

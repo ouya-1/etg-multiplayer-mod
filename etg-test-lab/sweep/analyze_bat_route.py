@@ -1,5 +1,6 @@
 """Report observed Bullat animation transitions and exact snapshot matches, not a desktop verdict."""
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 import sys
@@ -56,7 +57,16 @@ def observe(root, role):
         previous = event
     if not idle or not advances:
         raise ValueError(f'{role}: no observed idle animation progress')
-    return identity, poses, dict(room=events[0]['room'], idle=idle, inView=in_view, entries=entries,
+    motion = dict(start=[first['x'], first['y']], clips=Counter(row['payload'].get('clip', 'unbound') for row in events))
+    if role == 'host':
+        states = [row['payload'] for row in events if row['payload'].get('clip') == 'idle' and row['payload']['visible']]
+        bounds = [row['payload'] for row in rows if row['type'] == 'bat_ai' and 'expectedMin' in row['payload']]
+        motion.update(paths=sum(state['hasPath'] for state in states), speed=max(state['velocity'] for state in states),
+                      moving=sum(state['hasPath'] and state['engaged'] and not state['preventMovement']
+                                 and state['velocity'] > 0 and state['targetDistance'] is not None for state in states),
+                      remoteBoundsChanges=len(bounds), matchingChanges=sum(
+                          state['min'] == state['expectedMin'] and state['max'] == state['expectedMax'] for state in bounds))
+    return identity, poses, dict(motion, room=events[0]['room'], idle=idle, inView=in_view, entries=entries,
                                  changes=advances, jumps=jumps, samples=len(poses), logErrors=len(errors))
 
 
@@ -76,6 +86,12 @@ def compare(root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--require-motion', action='store_true')
     parser.add_argument('runs', nargs='+', type=Path)
-    for directory in parser.parse_args().runs:
-        print(json.dumps(compare(directory), ensure_ascii=False))
+    args = parser.parse_args()
+    for directory in args.runs:
+        result = compare(directory)
+        print(json.dumps(result, ensure_ascii=False))
+        if args.require_motion and (result['mismatches'] or result['distinctXY'] < 2 or not result['host']['moving']
+                or (result['binding'][0] != 'same' and not result['host']['matchingChanges'])):
+            raise SystemExit(f'{directory}: no confirmed movement or disagreeing snapshots')

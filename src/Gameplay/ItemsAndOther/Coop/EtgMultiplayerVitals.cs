@@ -166,6 +166,7 @@ namespace EtgMultiplayer
             // 显式写 `packet[offset + 3] = 0`，所以**长度不变**、旧包那一字节为 0 ⇒ 读作"无状态"，
             // 正是缺省语义。写侧必须掩掉保留位（`MeterWire.Mask`）。
             public byte statusBits;
+            public byte minorBlankCount;
             public float lastPacket;
         }
 
@@ -412,11 +413,13 @@ namespace EtgMultiplayer
                 // P5-25②：5 个 meter 状态位（燃烧/中毒/诅咒罐/石化/愤怒）与生命/Curse 走同一次
                 // 采集与同一次变更检测。潜行不在其中（它已经在 PLAYER_STATE 的 flags 位上了）。
                 byte statusBits = CollectLocalMeterBits();
+                byte minorBlankCount = IsClient && (flags & 1) == 0
+                    ? (byte)Math.Min(100, player.CountActiveBonusSynergies(CustomSynergyType.MINOR_BLANKABLES)) : (byte)0;
                 if (localVitals.sequence == 0 || localVitals.health != health.GetCurrentHealth()
                     || localVitals.maximum != health.GetMaxHealth() || localVitals.armor != health.Armor
                     || localVitals.flags != flags || localVitals.hitboxOffset != offset
                     || localVitals.hitboxSize != size || localVitals.curse != curse
-                    || localVitals.statusBits != statusBits)
+                    || localVitals.statusBits != statusBits || localVitals.minorBlankCount != minorBlankCount)
                 {
                     localVitals.health = health.GetCurrentHealth();
                     localVitals.maximum = health.GetMaxHealth();
@@ -428,6 +431,7 @@ namespace EtgMultiplayer
                     // P5-25②：5 个 meter 位与生命/Curse 一起进同一份变更检测 ⇒ 状态一变就把
                     // 上报提前，不需要为表现层再开一条周期通道。
                     localVitals.statusBits = statusBits;
+                    localVitals.minorBlankCount = minorBlankCount;
                     localVitals.sequence++;
                     localRecoveryVitals.RequestImmediateReport();
                 }
@@ -459,7 +463,7 @@ namespace EtgMultiplayer
         // 生命/Curse 上报包（本机槽位）的**唯一**组包点：`TickPlayerVitals` 每 0.2s 发的那一条，
         // 与离线自检（`VitalsReportForTest`，见 `build/probe-curse-*`）走的是同一段代码 ——
         // 探针逐字节读到的就是线上发出去的，布局不存在第二份拷贝。
-        // 包体：`0..3` magic | `4` = 0x34（MsgVitalsReport）| `5` = 槽位 | `6..7` 保留 |
+        // 包体：`0..3` magic | `4` = 0x34（MsgVitalsReport）| `5` = 槽位 | `6` = 易碎物空白弹协同数 | `7` 保留 |
         //       `8..` 一条定长记录（`WriteVitalsRecord`，Curse 在记录内偏移 2 的线格式空洞里），
         //       记录尾再携带本次倒地的固定 HitBox 中心 x/y（8 字节）及冻结幽灵速度（4 字节）。
         private byte[] BuildVitalsReportPacket(int slot)
@@ -468,6 +472,7 @@ namespace EtgMultiplayer
             ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgVitalsReport;
             packet[5] = (byte)slot;
+            packet[6] = localVitals.minorBlankCount;
             // 本机自己那一槽：发送前把装备读成当下的真实值（只有本机读得到自己的背包）。
             string equipment = SelfEquipText();
             if (equipment != null && (localVitals.equipmentRevision == 0 || localVitals.equipText != equipment))
@@ -492,6 +497,7 @@ namespace EtgMultiplayer
             if (!IsFinite(ghostSpeed) || ghostSpeed < 0f) return;
             PlayerVitals incoming = ReadVitalsNetworkRecord(packet, 8, slot);
             if (incoming == null) return;
+            incoming.minorBlankCount = packet[6];
             AssembleVitalsEquipment(slot, incoming);
             PlayerVitals previous;
             playerVitals.TryGetValue(slot, out previous);
@@ -846,6 +852,7 @@ namespace EtgMultiplayer
                     {
                         NotePlayerCurse(slot, incoming.curse);
                         NotePlayerMeters(slot, incoming.statusBits);
+                        previous.minorBlankCount = incoming.minorBlankCount;
                         previous.lastPacket = incoming.lastPacket;
                         if (incoming.equipmentComplete || !string.IsNullOrEmpty(incoming.equipText))
                         {
