@@ -1621,8 +1621,14 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         PickupProbe("BeginGunGate", tag, id, slot, local, sweepGun);
         bool baseline = true, valid = true;
         int epoch = 0;
+        int? originalFunds = null;
         try
         {
+            if (local && sweepGun.RequiresFundsToShoot)
+            {
+                originalFunds = p.carriedConsumables.Currency;
+                p.carriedConsumables.Currency = sweepGun.CurrencyCostPerShot;
+            }
             foreach (object tick in RegressionBarrier(tag + ".equipped")) yield return null;
             // A continuous root is captured on the first real fire edge. Let the
             // receiving primary hand bind before releasing the existing armed barrier.
@@ -1689,6 +1695,8 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                     && (id != 621 || sweepGun.GetChargeFraction() >= 1f));
                 int beforeRelease = localBirths;
                 bool released = sweepGun.CeaseAttack(ready);
+                if (originalFunds.HasValue)
+                    sweepNote += ";funds=" + sweepGun.CurrencyCostPerShot + "->" + p.carriedConsumables.Currency;
                 autoReload = sweepFired && module != null && module.GetModNumberOfShotsInClip(sweepGun.CurrentOwner) == 1;
                 if (capture && charged) StartCoroutine(CaptureView(tag));
                 string release = "";
@@ -1846,6 +1854,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         finally
         {
             sweepHoldGun = null;
+            if (originalFunds.HasValue) p.carriedConsumables.Currency = originalFunds.Value;
             PickupProbe("EndGunGate");
             if (local && sweepGun != null)
             {
