@@ -199,6 +199,8 @@ $wire = @(
     }
 ) -join [Environment]::NewLine
 $members = @(
+    'private sealed class KillSynergyCollision { [ThreadStatic] internal static KillSynergyCollision current; internal int enemy; internal HitTicket hit; }'
+    Method (Source StatusMorphKillSynergies) NoteKillSynergyHitPublished
     foreach ($name in 'MsgEnemyHit','MsgEnemyHitAck','pendingEnemyHits','pendingEnemyHitsDroppedNoSession',
              'EnemyHitGlitter','EnemyHitCorpse') { Field $combat $name }
     Section $combat '        private const int HitCapacity =' '        // Allowance for this frame'

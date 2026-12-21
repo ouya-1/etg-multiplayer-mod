@@ -167,6 +167,8 @@ namespace UnityEngine
         public static int Min(int a, int b) { return Math.Min(a,b); }
         public static float Max(float a, float b) { return Math.Max(a,b); }
     }
+    public class Component { public Transform transform = new Transform(); }
+    public class Transform { public Vector3 position; }
     public class Object { public static void Destroy(GameObject go) {} }
     public class GameObject {
         public static bool FailSetup;
@@ -177,12 +179,21 @@ namespace UnityEngine
         }
     }
 }
+namespace Dungeonator { public class RoomHandler {} }
+namespace Brave.BulletScript { public class Bullet { public bool EndOnBlank { get; set; } } }
+public class BulletScriptSource : UnityEngine.Component {}
+public static class BlankRoomFixture {
+    public static Dungeonator.RoomHandler Room;
+    public static Dungeonator.RoomHandler GetAbsoluteRoom(this Vector2 p) { return Room; }
+    public static Dungeonator.RoomHandler GetAbsoluteRoom(this Vector3 p) { return Room; }
+}
 public class SpeculativeRigidbody {}
 public class BraveBehaviour { public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody(); }
 public class GameActor : BraveBehaviour {}
 public class Health { public bool IsDead; }
 public enum CustomSynergyType { ELDER_BLANK_BULLETS }
 public class PlayerController : GameActor {
+    public Dungeonator.RoomHandler CurrentRoom;
     public List<PassiveItem> passiveItems = new List<PassiveItem>();
     public Health healthHaver = new Health();
     public bool IsGhost, elder;
@@ -217,7 +228,7 @@ public class BlankModificationItem : PassiveItem {
 public static class PickupObjectDatabase {
     public static object GetById(int id) { return new BlankModificationItem { PickupObjectId = id, BlankReflectsEnemyBullets = id == 5 }; }
 }
-public class Projectile { public GameActor Owner; public bool ImmuneToBlanks, collidesWithPlayer = true, collidesWithEnemies; }
+public class Projectile : UnityEngine.Component { public GameActor Owner; public bool ImmuneToBlanks, collidesWithPlayer = true, collidesWithEnemies; }
 public class StaticReferenceManager {}
 public class PassiveReflectItem {
     public static void ReflectBullet(Projectile p, bool r, GameActor a, float s, float t, float d, float f) {}

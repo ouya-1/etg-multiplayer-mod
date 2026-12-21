@@ -385,6 +385,17 @@ foreach ($unit in $plan.Keys) {
         }
     }
     if ($unit -ceq 'WorldLoot') {
+        # Strip only the reviewed fractional-curse extension, with its original context unique.
+        $text = $text.Replace([string][char]13,'')
+        $baseCurse = '                    if (plugin.curseBySlot.TryGetValue(slot, out curse)) value += curse;'
+        $fullCurse = $baseCurse + "`n" + (@(
+            '                    PlayerVitals vitals;'
+            '                    if (plugin.playerVitals.TryGetValue(slot, out vitals) && vitals != null)'
+            '                        value += vitals.curseHundredths * 0.01f;'
+        ) -join "`n")
+        if ([regex]::Matches($text,[regex]::Escape($fullCurse)).Count -ne 1) { throw 'B2 fractional curse handoff drift' }
+        $text = $text.Replace($fullCurse,$baseCurse)
+        $text = Get-BeforeMove $repo $path $text 'd6d4b3aa9' 'dff5688b01590b5dc948d98ccfa9363ef05e50fe'
         # W5 moved the rainbow registration/selection boundary; undo its two pinned hunks first.
         $text = Get-BeforeMove $repo $path $text 'd6d4b3aa9^' 'd6d4b3aa9'
     }

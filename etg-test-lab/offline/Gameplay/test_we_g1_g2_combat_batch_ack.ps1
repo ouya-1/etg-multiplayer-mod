@@ -175,7 +175,7 @@ $callbackRules
     }
     void TryCreditClientBloodthirstKill(PlayerController player, int id) { }
     void TryTriggerClientKatanaChainExplosion(PlayerController player, HealthHaver target) { }
-    void TryTriggerClientOnKilledSynergy(PlayerController player, HealthHaver target, int id) { }
+    void TryTriggerClientOnKilledSynergy(PlayerController player, HealthHaver target, int id, HitTicket sourceHit) { }
     class Gun {
         public int PickupObjectId = LifeOrbGunId;
         public T GetComponent<T>() where T : new() { return new T(); }
