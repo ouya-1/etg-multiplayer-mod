@@ -101,6 +101,7 @@ Members Weapons @(
 )
 Members ShadowPlayer @(
     'shadowProjectiles','shadowEntityTransforms','shadowBeams','shadowBeamSourceGunIds',
+    'localTrickGunAlternate','GunRawVolleyField','LocalGunFinishReloadPostfix','IsLocalTrickGunAlternate',
     'shadowDiscardTrailsScratch','shadowDiscardRenderersScratch','IsShadowProjectile','ShadowProjectileOwnerSet',
     'ShouldDiscardShadowProjectile','NeutralizeShadowProjectile','RetireSpentShadowProjectile','ForgetShadowProjectile'
 )
@@ -136,7 +137,11 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
         public static FieldInfo Field(Type type,string name){return type.GetField(name,BindingFlags.Instance|BindingFlags.NonPublic);}
     }
     static class Time {public static float unscaledTime;public static int frameCount;}
-    bool IsLocalTrickGunAlternate(Gun gun){return false;}
+    public sealed class ProjectileVolleyData {}
+    static class PickupObjectDatabase {
+        public static Gun stock;
+        public static Gun GetById(int id){return stock!=null && id==stock.PickupObjectId ? stock : null;}
+    }
     public class Transform {
         public Transform parent;
         public bool IsChildOf(Transform root){return this==root;}
@@ -235,7 +240,13 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
         public GameActor CurrentOwner;
         public bool IsFiring,IsCharging,IsReloading,IsHeroSword,IsPreppedForThrow,DidTransformGunThisFrame,IsTrickGun;
         public Animator spriteAnimator;
-        public string reloadAnimation;
+        public string reloadAnimation,alternateReloadAnimation,shootAnimation,alternateShootAnimation;
+        public ProjectileVolleyData alternateVolley;
+        private ProjectileVolleyData rawVolley;
+        private static int nextId;
+        private readonly int instanceId=++nextId;
+        public int GetInstanceID(){return instanceId;}
+        public void SetRaw(ProjectileVolleyData value){rawVolley=value;}
         public bool preventRotation, usesContinuousMuzzleFlash;
         public Transform muzzleOffset=new Transform(), barrelOffset, reloadOffset=new Transform();
         internal VFXPool muzzleFlashEffects, finalMuzzleFlashEffects=new VFXPool(), CriticalMuzzleFlashEffects=new VFXPool();
@@ -779,17 +790,62 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
         Console.WriteLine("warmup=20000 cycles=100000 pooledRoots=400000 allocated={0} B (CoreCLR, native stubs)",bytes);
         Check(bytes==0,"steady allocations");
     }
+    void TrickGunForms() {
+        var baseVolley=new ProjectileVolleyData();var altVolley=new ProjectileVolleyData();
+        var unknown=new ProjectileVolleyData();
+        var prefab=new Gun {IsTrickGun=true,alternateVolley=altVolley,reloadAnimation="pulse",alternateReloadAnimation="pulse",
+            shootAnimation="baseFire",alternateShootAnimation="altFire"};
+        PickupObjectDatabase.stock=prefab;
+        var a=new Gun{IsTrickGun=true,reloadAnimation="pulse",shootAnimation="altFire"};
+        var b=new Gun{IsTrickGun=true,reloadAnimation="pulse",shootAnimation="altFire"};
+        var pc=new PlayerController{CurrentGun=a,CurrentSecondaryGun=b};
+        a.CurrentOwner=b.CurrentOwner=pc;
+        b.SetRaw(altVolley);
+        Check((GunStateFlags(a,pc,false)&64)==0 && (GunStateFlags(b,pc,true)&64)!=0,"null base and distinct alternate across hands");
+        a.SetRaw(altVolley);Check((GunStateFlags(a,pc,false)&64)!=0,"base to alternate");
+        a.SetRaw(null);Check((GunStateFlags(a,pc,false)&64)==0,"alternate to null base");
+        prefab.SetRaw(baseVolley);a.SetRaw(baseVolley);
+        Check(!IsLocalTrickGunAlternate(a),"nonnull stock reference wins over animation");
+        a.SetRaw(unknown);
+        Check(IsLocalTrickGunAlternate(a),"distinct shoot animation can identify alternate");
+        a.shootAnimation="baseFire";Check(!IsLocalTrickGunAlternate(a),"distinct shoot identifies base");
+        prefab.reloadAnimation="baseReload";prefab.alternateReloadAnimation="altReload";a.reloadAnimation="altReload";
+        Check(IsLocalTrickGunAlternate(a),"distinct reload identifies alternate");
+        a.reloadAnimation="baseReload";Check(!IsLocalTrickGunAlternate(a),"distinct reload identifies base");
+        prefab.reloadAnimation=prefab.alternateReloadAnimation=a.reloadAnimation="same";
+        prefab.shootAnimation=prefab.alternateShootAnimation=a.shootAnimation="same";
+        // With no reload history and no distinguishing animation, only the raw volley can set bit 64.
+        a.SetRaw(baseVolley);
+        Check((GunStateFlags(a,pc,false)&64)==0,"same names: distinct base raw clears bit 64");
+        a.SetRaw(altVolley);
+        Check((GunStateFlags(a,pc,false)&64)!=0,"same names: distinct alternate raw sets bit 64");
+        // A raw reference shared by both stock forms cannot override a distinguishing shoot animation.
+        prefab.alternateVolley=baseVolley;a.SetRaw(baseVolley);
+        prefab.alternateShootAnimation=a.shootAnimation="uniqueAlt";
+        Check((GunStateFlags(a,pc,false)&64)!=0,"shared raw defers to alternate animation");
+        prefab.alternateVolley=altVolley;a.SetRaw(unknown);
+        prefab.alternateShootAnimation=a.shootAnimation="same";
+        b.SetRaw(unknown);b.reloadAnimation=b.shootAnimation="same";
+        Check(!IsLocalTrickGunAlternate(a),"indistinguishable names do not imply alternate");
+        LocalGunFinishReloadPostfix(a,true);Check(!IsLocalTrickGunAlternate(a),"silent reload does not flip");
+        LocalGunFinishReloadPostfix(a,false);
+        Check(IsLocalTrickGunAlternate(a) && !IsLocalTrickGunAlternate(b),"reload parity belongs to instance not pickup ID");
+        LocalGunFinishReloadPostfix(a,true);Check(IsLocalTrickGunAlternate(a),"silent reload preserves alternate");
+        LocalGunFinishReloadPostfix(a,false);Check(!IsLocalTrickGunAlternate(a),"actual second reload restores base");
+        PickupObjectDatabase.stock=null;
+    }
     public static void RunBlockedLoop() {
         Instance=new EtgMultiplayerPlugin();Instance.BlockedLoop();
     }
     public static void Run() {
         Instance=new EtgMultiplayerPlugin();
+        int beforeForms=checks;Instance.TrickGunForms();int forms=checks-beforeForms;
         Instance.Muzzles();
         RunBlockedLoop();
         Instance=new EtgMultiplayerPlugin();Instance.MissedLoopStart();int vfx=checks;
         Instance.SilentRetirement();Instance.Shots();int shots=checks-vfx;
         Instance=new EtgMultiplayerPlugin();Instance.Warm();
-        Console.WriteLine("PASS assertions={0} muzzle={1} shots={2} steady={3} failed=0 C#5 offline",checks,vfx,shots,checks-vfx-shots);
+        Console.WriteLine("PASS assertions={0} muzzle={1} shots={2} steady={3} failed=0 C#5 offline; trickForms={4}",checks,vfx-forms,shots,checks-vfx-shots,forms);
     }
 }
 }

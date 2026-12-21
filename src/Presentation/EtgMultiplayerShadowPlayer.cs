@@ -1102,21 +1102,31 @@ namespace EtgMultiplayer
             Gun prefab = PickupObjectDatabase.GetById(gun.PickupObjectId) as Gun;
             if (prefab != null)
             {
-                if (GunRawVolleyField != null && prefab.alternateVolley != null)
+                if (GunRawVolleyField != null)
                 {
                     ProjectileVolleyData raw = GunRawVolleyField.GetValue(gun) as ProjectileVolleyData;
-                    if (raw != null)
+                    ProjectileVolleyData prefabRaw = GunRawVolleyField.GetValue(prefab) as ProjectileVolleyData;
+                    // A single-module form can have a null raw volley; it is still a distinct stock form.
+                    if (!ReferenceEquals(prefabRaw, prefab.alternateVolley))
                     {
+                        if (ReferenceEquals(raw, prefabRaw)) return false;
                         if (ReferenceEquals(raw, prefab.alternateVolley)) return true;
-                        ProjectileVolleyData prefabRaw = GunRawVolleyField.GetValue(prefab) as ProjectileVolleyData;
-                        if (prefabRaw != null && ReferenceEquals(raw, prefabRaw)) return false;
                     }
                 }
-                if (!string.IsNullOrEmpty(prefab.alternateReloadAnimation))
+                if (!string.IsNullOrEmpty(gun.reloadAnimation)
+                    && !string.Equals(prefab.reloadAnimation, prefab.alternateReloadAnimation, StringComparison.Ordinal))
                 {
                     if (string.Equals(gun.reloadAnimation, prefab.alternateReloadAnimation, StringComparison.Ordinal))
                         return true;
                     if (string.Equals(gun.reloadAnimation, prefab.reloadAnimation, StringComparison.Ordinal))
+                        return false;
+                }
+                if (!string.IsNullOrEmpty(gun.shootAnimation)
+                    && !string.Equals(prefab.shootAnimation, prefab.alternateShootAnimation, StringComparison.Ordinal))
+                {
+                    if (string.Equals(gun.shootAnimation, prefab.alternateShootAnimation, StringComparison.Ordinal))
+                        return true;
+                    if (string.Equals(gun.shootAnimation, prefab.shootAnimation, StringComparison.Ordinal))
                         return false;
                 }
             }
