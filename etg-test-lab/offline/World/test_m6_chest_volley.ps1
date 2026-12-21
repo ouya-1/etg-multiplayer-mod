@@ -137,10 +137,10 @@ $trees.leaseHeader = Parse-M6 "namespace EtgMultiplayer { internal static class 
 $headerBridge = Members-M6 leaseHost 'PlayerShotHeaderSize'
 if (($headerBridge -replace '\s','') -cne 'privateconstintPlayerShotHeaderSize=PlayerShotLeasePolicy.PlayerShotHeaderSize;') { throw 'Unexpected player-shot header bridge' }
 $volley = @(
-    Members-M6 guns 'firedShotSources EncodeForcedRelaySource DecodeShotSourceId IsShadowEligibleSource CanShadowDirectShot RememberFiredShot ConfirmDirectShadowShot ForgetFiredShot PlayerShotSourceId ShadowDrawsPlayerShot'
+    Members-M6 guns 'firedShotSources EncodeForcedRelaySource DecodeShotSourceId IsShadowEligibleSource CanShadowDirectShot SingleShadowTemplate RememberFiredShot ConfirmDirectShadowShot ForgetFiredShot PlayerShotSourceId ShadowDrawsPlayerShot'
     Members-M6 weapons 'ShadowShotHand PhaseIdle PhaseFire PhaseSlash ShadowShotBit'
     Members-M6 pulse 'ShadowShotPulse'
-    Members-M6 shadow 'ShadowPlayerGunsEnabled TakeShadowShot'
+    Members-M6 shadow 'ShadowPlayerGunsEnabled TakeShadowShot IsLocalTrickGunAlternate localTrickGunAlternate'
     Members-M6 shots 'BuildPlayerShotPacket MsgPlayerShots MsgPlayerShotEnds PlayerShotRecordSize PlayerShotDerivedVisual CloneShotSource820'
     $headerBridge
 )

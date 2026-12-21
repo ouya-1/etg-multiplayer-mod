@@ -120,6 +120,7 @@ class EtgMultiplayerPlugin {
     const byte ProtocolRevision=WireProtocol.Revision;
     static EtgMultiplayerPlugin Instance;
     bool IsClient, perfP2Patched, ShadowPlayerGunsEnabled=true, sessionStarted=true;
+    bool IsLocalTrickGunAlternate(Gun gun) { throw new Exception("unexpected trick gun in mesh fixture"); }
     byte mySlot=1;
     int myFloor=1, hostFloorCounter=1, spawningRemoteProjectileReplica;
     uint currentEnvelopeBinding=1;

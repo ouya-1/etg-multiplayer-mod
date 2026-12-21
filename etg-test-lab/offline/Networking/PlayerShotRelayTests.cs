@@ -708,11 +708,31 @@ namespace EtgMultiplayer
 {
     public class PlayerController { public Gun CurrentGun, CurrentSecondaryGun; }
     public class PlayerSpaceshipController : PlayerController {}
-    public class Projectile { public PlayerController Owner; public bool special; }
+    public class Projectile
+    {
+        public PlayerController Owner;
+        public bool special, destroyed;
+        public static bool operator ==(Projectile a, Projectile b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (ReferenceEquals(a, null)) return b.destroyed;
+            if (ReferenceEquals(b, null)) return a.destroyed;
+            return false;
+        }
+        public static bool operator !=(Projectile a, Projectile b) { return !(a == b); }
+        public override bool Equals(object other) { return ReferenceEquals(this, other); }
+        public override int GetHashCode() { return base.GetHashCode(); }
+    }
     public class ProjectileModule
     {
         public enum ShootStyle { SemiAutomatic, Automatic, Beam, Charged, Burst }
+        public enum ProjectileSequenceStyle { Random, Ordered }
         public ShootStyle shootStyle;
+        public ProjectileSequenceStyle sequenceStyle;
+        public static readonly Projectile Plain = new Projectile();
+        public List<Projectile> projectiles = new List<Projectile> { Plain };
+        public bool usesOptionalFinalProjectile;
+        public Projectile finalProjectile;
         public bool IsDuctTapeModule, isExternalAddedModule, mirror, inverted, alternateAngle;
         public int CloneSourceIndex = -1;
         public float angleFromAim, angleVariance, positionOffset;
@@ -722,11 +742,18 @@ namespace EtgMultiplayer
     {
         public PlayerController CurrentOwner;
         public int PickupObjectId = 38;
-        public bool IsHeroSword;
+        public bool IsHeroSword, IsTrickGun;
+        public string reloadAnimation, alternateReloadAnimation, shootAnimation, alternateShootAnimation;
+        public int GetInstanceID() { return GetHashCode(); }
         public ProjectileModule singleModule = new ProjectileModule();
         public ProjectileModule DefaultModule { get { return Volley == null ? singleModule : Volley.projectiles[0]; } }
-        public ProjectileVolleyData Volley, RawSourceVolley;
+        public ProjectileVolleyData Volley, RawSourceVolley, alternateVolley;
         public Projectile LastProjectile;
+    }
+    static class PickupObjectDatabase
+    {
+        public static Gun stock;
+        public static Gun GetById(int id) { return stock; }
     }
     static class AllocA1Pilot
     {
@@ -744,6 +771,7 @@ namespace EtgMultiplayer
     {
         private static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true;
+        private static readonly System.Reflection.FieldInfo GunRawVolleyField = typeof(Gun).GetField("RawSourceVolley");
         private class Toggle { public bool Value = true; }
         private readonly Toggle cfgShadowPlayerGuns = new Toggle();
         private bool coopPastDuelActive;
@@ -788,18 +816,125 @@ namespace EtgMultiplayer
             if (!ok) throw new InvalidOperationException("volley: " + message);
             checks++;
         }
-        private bool Fire(Gun gun, ProjectileModule module, bool special)
+        private bool Fire(Gun gun, ProjectileModule module, bool special, int expectedSource = 38)
         {
             Projectile p = new Projectile { Owner = gun.CurrentOwner, special = special };
             gun.LastProjectile = p;
             RememberFiredShot(gun, module);
             ConfirmDirectShadowShot(p);
             bool shadow = ShadowDrawsPlayerShot(p.Owner, p);
-            Check(PlayerShotSourceId(p) == (module.IsDuctTapeModule || module.isExternalAddedModule ? -1 : 38),
+            Check(PlayerShotSourceId(p) == (module.IsDuctTapeModule || module.isExternalAddedModule ? -1 : expectedSource),
                 "source ownership");
             ForgetFiredShot(p);
             Check(!firedShotSources.ContainsKey(p), "pool boundary");
             return shadow;
+        }
+        private void TemplateRoute(Gun gun, bool direct, string label, int expectedSource = 38)
+        {
+            Time.frameCount++;
+            bool skip77 = Fire(gun, gun.DefaultModule, false, expectedSource);
+            Check(skip77 == direct, "relay route: " + label);
+            ushort op = 0, last = 0;
+            byte state = weaponsState.primaryShot.Sample(gun, PhaseFire, ref op, op);
+            Check(TakeShadowShot(state, op, ref last) == direct, "direct pulse: " + label);
+            Check(!TakeShadowShot(state, op, ref last), "duplicate pulse: " + label);
+            if (!skip77) {
+                var rows = new List<PlayerShot> { new PlayerShot { ownerLease = localPlayerShotOwner } };
+                byte[] wire = BuildPlayerShotPacket(rows, 0, 1, 5);
+                Check(wire[4] == 0x77 && wire[6] == 1, "one authoritative row: " + label);
+            }
+        }
+        private void CandidateRoutes(Gun gun)
+        {
+            Projectile a = ProjectileModule.Plain, b = new Projectile();
+            ProjectileModule live = gun.singleModule, stock = pickupWireMap.stock.singleModule;
+            TemplateRoute(gun, true, "one template");
+            live.projectiles.Add(b); stock.projectiles.Add(b);
+            TemplateRoute(gun, false, "mixed random");
+            live.sequenceStyle = stock.sequenceStyle = ProjectileModule.ProjectileSequenceStyle.Ordered;
+            TemplateRoute(gun, false, "mixed ordered");
+            live.projectiles[1] = a;
+            TemplateRoute(gun, false, "stock alone has alternatives");
+            stock.projectiles[1] = a;
+            TemplateRoute(gun, true, "aliased slots");
+            live.projectiles.RemoveAt(1);
+            stock.projectiles.RemoveAt(1);
+            live.projectiles.Add(null);
+            TemplateRoute(gun, false, "live has a null slot");
+            stock.projectiles.Add(null);
+            TemplateRoute(gun, false, "both have a null slot");
+            live.projectiles.RemoveAt(1);
+            TemplateRoute(gun, false, "stock has a null slot");
+            stock.projectiles[1] = new Projectile { destroyed = true };
+            TemplateRoute(gun, false, "destroyed stock slot is Unity null");
+            stock.projectiles.RemoveAt(1);
+            live.finalProjectile = b;
+            TemplateRoute(gun, true, "disabled final");
+            live.usesOptionalFinalProjectile = true;
+            TemplateRoute(gun, false, "different final");
+            live.finalProjectile = null;
+            TemplateRoute(gun, false, "enabled null final");
+            live.finalProjectile = new Projectile { destroyed = true };
+            TemplateRoute(gun, false, "destroyed final is Unity null");
+            live.finalProjectile = a;
+            TemplateRoute(gun, true, "identical final");
+            stock.usesOptionalFinalProjectile = true; stock.finalProjectile = b;
+            TemplateRoute(gun, false, "different stock final");
+            stock.finalProjectile = null;
+            TemplateRoute(gun, false, "enabled null stock final");
+            stock.usesOptionalFinalProjectile = false;
+            live.projectiles = new List<Projectile> { b }; live.usesOptionalFinalProjectile = false;
+            TemplateRoute(gun, false, "distinct live and stock singleton");
+            live.projectiles.Clear();
+            TemplateRoute(gun, false, "no effective template");
+            live.projectiles.Add(a);
+            Gun prefab = PickupObjectDatabase.stock = pickupWireMap.stock;
+            prefab.IsTrickGun = gun.IsTrickGun = true;
+            prefab.reloadAnimation = gun.reloadAnimation = "base";
+            prefab.alternateReloadAnimation = "alt";
+            ProjectileModule alternate = new ProjectileModule { projectiles = new List<Projectile> { b, a } };
+            prefab.alternateVolley = new ProjectileVolleyData();
+            prefab.alternateVolley.projectiles.Add(alternate);
+            TemplateRoute(gun, true, "base singleton ignores distinct alternate candidates");
+            gun.RawSourceVolley = prefab.alternateVolley;
+            gun.Volley = new ProjectileVolleyData();
+            gun.Volley.projectiles.Add(new ProjectileModule { projectiles = new List<Projectile> { a } });
+            TemplateRoute(gun, false, "active mixed alternate must reject even if live matches base");
+            gun.DefaultModule.projectiles[0] = b;
+            alternate.projectiles.RemoveAt(1);
+            TemplateRoute(gun, true, "alternate singleton uses alternate not base stock");
+            gun.RawSourceVolley = gun.Volley = null;
+
+            // #519: both forms use the same reload clip; a null raw volley is a real base form.
+            prefab.PickupObjectId = gun.PickupObjectId = 519;
+            prefab.RawSourceVolley = gun.RawSourceVolley = null;
+            gun.Volley = null;
+            prefab.reloadAnimation = prefab.alternateReloadAnimation = gun.reloadAnimation = "combine_riflepulse";
+            prefab.shootAnimation = gun.shootAnimation = "combine_fire";
+            prefab.alternateShootAnimation = "combine_riflepulse_fire";
+            alternate.projectiles = new List<Projectile> { b, a };
+            Check(!IsLocalTrickGunAlternate(gun), "519 null raw selects base despite shared reload");
+            TemplateRoute(gun, true, "519 base singleton A", 519);
+
+            gun.RawSourceVolley = prefab.alternateVolley;
+            gun.shootAnimation = prefab.alternateShootAnimation;
+            gun.Volley = new ProjectileVolleyData();
+            gun.Volley.projectiles.Add(new ProjectileModule { projectiles = new List<Projectile> { a } });
+            Check(IsLocalTrickGunAlternate(gun), "519 mixed alternate selected");
+            TemplateRoute(gun, false, "519 live A cannot stand in for mixed alternate B/A", 519);
+
+            alternate.projectiles.RemoveAt(1);
+            gun.DefaultModule.projectiles[0] = b;
+            Check(IsLocalTrickGunAlternate(gun), "519 singleton alternate still selected");
+            TemplateRoute(gun, true, "519 matching alternate B", 519);
+
+            gun.RawSourceVolley = gun.Volley = null;
+            gun.shootAnimation = prefab.shootAnimation;
+            Check(!IsLocalTrickGunAlternate(gun), "519 restoring null raw selects base again");
+            TemplateRoute(gun, true, "519 back to base A", 519);
+            prefab.PickupObjectId = gun.PickupObjectId = 38;
+            prefab.IsTrickGun = gun.IsTrickGun = false;
+            Time.frameCount++;
         }
         private void Volley(int item, params float[] angles)
         {
@@ -850,6 +985,7 @@ namespace EtgMultiplayer
             Gun a = owner.CurrentGun = new Gun { CurrentOwner = owner };
             Gun b = owner.CurrentSecondaryGun = new Gun { CurrentOwner = owner };
             ushort opA = 0, opB = 0, lastA = 0, lastB = 0;
+            plugin.CandidateRoutes(a);
             plugin.cfgShadowPlayerGuns.Value = false;
             Check(!plugin.Fire(a, a.singleModule, false), "disabled local shadow always relays");
             plugin.cfgShadowPlayerGuns.Value = true;
