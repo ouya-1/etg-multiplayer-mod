@@ -2,8 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using BepInEx;
+using Dungeonator;
+using HarmonyLib;
 using UnityEngine;
 
 namespace EtgMultiplayer
@@ -380,6 +384,40 @@ namespace EtgMultiplayer
         }
 
         // ---- pickup interception ----
+
+        // Install once at Unity startup, before the first Update; do not change
+        // GameManager's room-occupancy answer for any other consumer.
+        private void Start()
+        {
+            TryInstallStartupHook("CurrencyPickup.Update", () => new Harmony(PluginGuid).Patch(
+                AccessTools.DeclaredMethod(typeof(CurrencyPickup), "Update"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CoinRoomOccupancyTranspiler")));
+        }
+
+        private static IEnumerable<CodeInstruction> CoinRoomOccupancyTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo native = AccessTools.Method(typeof(GameManager), "IsAnyPlayerInRoom", new Type[] { typeof(RoomHandler) });
+            MethodInfo occupied = AccessTools.Method(typeof(EtgMultiplayerPlugin), "CoinRoomOccupied");
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (instruction.Calls(native))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = occupied;
+                }
+                yield return instruction;
+            }
+        }
+
+        private static bool CoinRoomOccupied(GameManager gm, RoomHandler room)
+        {
+            if (gm.IsAnyPlayerInRoom(room)) return true;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (room == null || plugin == null || !plugin.sessionStarted || !plugin.IsClient) return false;
+            foreach (Peer peer in plugin.remotePlayers.Values)
+                if (plugin.ResolveRemoteRoom(peer) == room) return true;
+            return false;
+        }
 
         // Runs before CurrencyPickup.Pickup.  Networked team coins never take the
         // native credit path (the native code pays one local wallet and destroys
