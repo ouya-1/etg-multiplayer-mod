@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using Dungeonator;
 using HarmonyLib;
 using Pathfinding;
@@ -33,10 +34,7 @@ namespace EtgMultiplayer
             public Vector2 Velocity;
         }
 
-        private static readonly Action<PoisonTrailChallengeModifier, Vector2> RoomChallengeDoPoisonGoop =
-            (Action<PoisonTrailChallengeModifier, Vector2>)Delegate.CreateDelegate(
-                typeof(Action<PoisonTrailChallengeModifier, Vector2>),
-                AccessTools.Method(typeof(PoisonTrailChallengeModifier), "DoGoop"));
+
         private static readonly Action<ZoneControlChallengeModifier, tk2dSpriteAnimator, bool> RoomChallengeZoneAnimation =
             (Action<ZoneControlChallengeModifier, tk2dSpriteAnimator, bool>)Delegate.CreateDelegate(
                 typeof(Action<ZoneControlChallengeModifier, tk2dSpriteAnimator, bool>),
@@ -59,6 +57,12 @@ namespace EtgMultiplayer
         private void InstallRoomChallengeConsumerHooks(Harmony harmony)
         {
             Type hooks = typeof(EtgMultiplayerPlugin);
+            InstallBossDeathRoomHooks(harmony);
+            foreach (MethodInfo method in new[] {
+                AccessTools.Method(typeof(PoisonTrailChallengeModifier), "DoGoop"),
+                AccessTools.Method(typeof(SkyRocketChallengeModifier), "Update"),
+                AccessTools.Method(typeof(SkyRocketChallengeModifier), "FireRocket") })
+                harmony.Patch(method, transpiler: new HarmonyMethod(hooks, "ChallengeDeathCamTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(PoisonTrailChallengeModifier), "Update"),
                 prefix: new HarmonyMethod(hooks, "RoomChallengePoisonTrailUpdatePrefix") { priority = Priority.Last });
             harmony.Patch(AccessTools.Method(typeof(FlameTrapChallengeModifier), "Start"),
@@ -88,6 +92,34 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(hooks, "RoomChallengeBreakableDestroyPrefix") { priority = Priority.Last });
         }
 
+        private static bool DeathCamBlocksChallengeRoom(RoomHandler room)
+        {
+            return BossKillCam.BossDeathCamRunning && (Instance == null || !Instance.sessionStarted
+                || Instance.scopedDeathCam == null || Instance.scopedDeathRoom == null
+                || room == null || Instance.scopedDeathRoom == room);
+        }
+
+        private static bool DeathCamBlocksChallenge(ChallengeModifier modifier)
+        {
+            ChallengeRoomGroup group = ChallengeGroupFor(modifier);
+            return DeathCamBlocksChallengeRoom(group != null ? group.Room : null);
+        }
+
+        private static IEnumerable<CodeInstruction> ChallengeDeathCamTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            FieldInfo flag = AccessTools.Field(typeof(BossKillCam), "BossDeathCamRunning");
+            foreach (CodeInstruction ins in instructions)
+            {
+                if (ins.opcode == OpCodes.Ldsfld && Equals(ins.operand, flag))
+                {
+                    yield return new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(ins).MoveBlocksFrom(ins);
+                    ins.opcode = OpCodes.Call;
+                    ins.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "DeathCamBlocksChallenge");
+                }
+                yield return ins;
+            }
+        }
+
         public static bool RoomChallengePoisonTrailUpdatePrefix(PoisonTrailChallengeModifier __instance,
             float ___MaxSmoothSpeed, bool __runOriginal)
         {
@@ -104,7 +136,8 @@ namespace EtgMultiplayer
                 }
                 point.Point = Vector2.SmoothDamp(point.Point, participant.Body.UnitCenter, ref point.Velocity,
                     __instance.DampSmoothTime, ___MaxSmoothSpeed, Time.deltaTime);
-                RoomChallengeDoPoisonGoop(__instance, point.Point);
+                if (!DeathCamBlocksChallengeRoom(group.Room))
+                    DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(__instance.Goop).AddGoopCircle(point.Point, __instance.GoopRadius);
             }
             return false;
         }
@@ -167,7 +200,7 @@ namespace EtgMultiplayer
         {
             ChallengeRoomGroup group = ChallengeGroupFor(__instance);
             if (group == null) return true;
-            if (!__runOriginal || Instance.IsClient || BossKillCam.BossDeathCamRunning
+            if (!__runOriginal || Instance.IsClient || DeathCamBlocksChallengeRoom(group.Room)
                 || GameManager.Instance.PreventPausing || group.Participants.Count == 0) return false;
             ChallengeParticipant target = group.Participants[UnityEngine.Random.Range(0, group.Participants.Count)];
             SkyRocket rocket = SpawnManager.SpawnProjectile(__instance.Rocket, Vector3.zero, Quaternion.identity).GetComponent<SkyRocket>();
