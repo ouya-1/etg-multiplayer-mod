@@ -84,6 +84,12 @@ function Friendly {
         (Part $stub 'public enum ChannelId' 'private static bool ProjectileMatches(')
     $head = $head.Replace('private sealed class Peer','internal sealed class Peer').Replace('private sealed class NetworkProjectile','internal sealed class NetworkProjectile')
     $head = $head -replace '(?m)^ +private void (ChallengeFriendlyFireVisualEnded|TickChallengeFriendlyFire|ClearChallengeFriendlyFire)\(.*$',''
+    # Reuse the offline Unity geometry types consumed by the real frame sampler.
+    $render = Read 'etg-test-lab/offline/Gameplay/PlayerShotProductionTests.cs'
+    $head = $head.Replace('public class Renderer { public bool enabled = true; }',
+        (Part $render 'public class Renderer : Component' '    public class Collection'))
+    $head = $head.Replace('public T[] GetComponentsInChildren<T>(bool inactive)',
+        'public void GetComponentsInChildren<T>(bool inactive,List<T> result) where T:class { result.Clear(); } public T[] GetComponentsInChildren<T>(bool inactive)')
     $head = $head.Replace('public class Collection {','public class Collection { public int GetInstanceID() { return GetHashCode(); }')
     $head = $head.Replace('public struct Vector2' + [char]10 + '    {',@'
     public struct Vector2 {

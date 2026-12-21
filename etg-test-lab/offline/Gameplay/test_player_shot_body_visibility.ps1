@@ -46,7 +46,7 @@ $cs+=@'
         sealed class ReplaySpriteMesh { public void Reset() {} }
         sealed class Pools { public Stack<tk2dSprite> teammateShotVisualPool=new Stack<tk2dSprite>(), neutralShotVisualPool=new Stack<tk2dSprite>(); }
         Pools rocketSyncTailState=new Pools();
-        static class CompatShotShell { public static tk2dSprite CreateNeutral(string name){return new tk2dSprite();} }
+
         void EnqueueDeferredShotDestroy(GameObject go){throw new Exception("unexpected destruction");}
         sealed class Children : Projectile {
             public readonly List<Renderer> children = new List<Renderer>();
@@ -73,7 +73,7 @@ $cs+=@'
         public static int RunVisibility() {
             var p=new Children(); p.sprite=null; p.transform.position=new Vector3(1,2,3);
             var plugin=new EtgMultiplayerPlugin(); var shot=plugin.AcquireTeammateShot(null,0);
-            shot.frame.id=27; shot.frame.template=ushort.MaxValue; shot.frame.projectile=p; shot.shell=true;
+            shot.frame.id=27; shot.frame.kind=CompatShotShell.Kind; shot.frame.template=ushort.MaxValue; shot.frame.projectile=p; shot.shell=true;
             var pooled=plugin.AcquireNeutralTeammateShotVisual("first"); shot.neutralVisual=true;
             ReadLocalPlayerShot(shot);
             Check(shot.frame.flags==0 && shot.frame.template==ushort.MaxValue && shot.frame.id==27 && shot.frame.position.y==2,"rendererless identity and pose");
@@ -106,12 +106,12 @@ $cs+=@'
             trail.positionCount=2;
             p.sprite=new tk2dBaseSprite { Collection=new Collection() }; p.sprite.renderer.enabled=false; p.sprite.FlipX=true;
             ReadLocalPlayerShot(shot); Check(shot.frame.flags==3,"hidden primary, drawable sibling, flip preserved");
-            shot.frame.template=38; shot.shell=false; int n=p.scans;
+            shot.frame.kind=2; shot.frame.template=38; shot.shell=false; int n=p.scans;
             ReadLocalPlayerShot(shot); Check(shot.frame.flags==2 && p.scans==n,"known hidden main ignores independent live trail");
             p.sprite.renderer.enabled=true; ReadLocalPlayerShot(shot); Check(shot.frame.flags==3 && p.scans==n,"known visible main");
             p.sprite.renderer.gameObject.activeInHierarchy=false; ReadLocalPlayerShot(shot); Check(shot.frame.flags==2 && p.scans==n,"known inactive main");
             p.sprite.renderer.enabled=false; p.sprite.renderer.gameObject.activeInHierarchy=true;
-            shot.frame.template=ushort.MaxValue; shot.shell=true;
+            shot.frame.kind=CompatShotShell.Kind; shot.frame.template=ushort.MaxValue; shot.shell=true;
             p.children.Clear(); ReadLocalPlayerShot(shot);
             Check(shot.frame.flags==2,"no drawable sibling; keep flip");
             var line=new LineRenderer(); p.children.Add(line); line.positionCount=1; ReadLocalPlayerShot(shot); Check(shot.frame.flags==2,"one line point");
@@ -150,6 +150,8 @@ $cs+=@'
 }
 namespace UnityEngine.SceneManagement { public enum Scene { Main } public static class SceneManager { public static Scene GetActiveScene(){return Scene.Main;} } }
 '@
+$cs += Read (Join-Path $root 'src/Networking/EtgMultiplayerCompatShotShellWire.cs')
+$cs += 'namespace EtgMultiplayer { internal static partial class CompatShotShell { public static tk2dSprite CreateNeutral(string name){return new tk2dSprite();} } }'
 Add-Type -TypeDefinition $cs -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 $count=[EtgMultiplayer.EtgMultiplayerPlugin]::RunVisibility()
 Write-Host "PASS: $count source-sampling/receiver checks (modeled Unity; no game)"
