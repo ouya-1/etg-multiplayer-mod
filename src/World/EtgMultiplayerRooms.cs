@@ -637,7 +637,12 @@ namespace EtgMultiplayer
                 {
                     // Forward native events, but never retarget local physics,
                     // player room/body/camera-cell, or position to a remote room.
-                    InvokeRemoteRoomEntered(pair.Value, gm.PrimaryPlayer);
+                    Vector2? previousCenter = remoteRoomEnterCenter;
+                    Peer entrant;
+                    remoteRoomEnterCenter = remotePlayers.TryGetValue(pair.Key, out entrant) && entrant.hasPos
+                        ? (Vector2?)((Vector2)entrant.netPos) : null;
+                    try { InvokeRemoteRoomEntered(pair.Value, gm.PrimaryPlayer); }
+                    finally { remoteRoomEnterCenter = previousCenter; }
                     remoteRoomEntries++;
                     LogBoth("Remote slot " + pair.Key + " entered " + pair.Value.GetRoomName());
                 }

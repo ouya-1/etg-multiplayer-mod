@@ -736,6 +736,7 @@ namespace EtgMultiplayer
             catch (Exception e) { LogBoth("Rocket hooks failed: " + e); }
             try { InstallVitalsHooks(h); InstallEnemyProjectileSpeedHooks(h); }
             catch (Exception e) { LogBoth("Vitals hooks failed: " + e); }
+            TryInstallStartupHook("InstallBossRoomTargetingHooks", () => InstallBossRoomTargetingHooks(h));
             try { InstallTargetHooks(h); }
             catch (Exception e) { LogBoth("Target hooks failed: " + e); }
         }

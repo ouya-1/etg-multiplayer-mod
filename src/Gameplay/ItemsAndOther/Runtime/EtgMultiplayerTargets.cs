@@ -119,7 +119,7 @@ namespace EtgMultiplayer
                     || plugin.ResolveRemoteRoom(peer) != room) continue;
                 candidates.Add(pair.Value);
             }
-            if (candidates.Count <= 1) return;
+            if (candidates.Count == 0) return;
             Array targetData = RatBeamsTargetDataField.GetValue(__instance) as Array;
             if (targetData == null) return;
             for (int i = 0; i < targetData.Length; i++)
@@ -127,8 +127,8 @@ namespace EtgMultiplayer
                 object entry = targetData.GetValue(i);
                 if (entry == null) continue;
                 if ((bool)RatBeamHasFixedTargetField.GetValue(entry)) continue;
-                if (RatBeamTargetRigidbodyField.GetValue(entry) == null) continue;
-                SpeculativeRigidbody chosen = candidates[UnityEngine.Random.Range(0, candidates.Count)];
+                SpeculativeRigidbody chosen = candidates.Count == 1 ? candidates[0]
+                    : candidates[UnityEngine.Random.Range(0, candidates.Count)];
                 RatBeamTargetRigidbodyField.SetValue(entry, chosen);
                 targetData.SetValue(entry, i);
             }
