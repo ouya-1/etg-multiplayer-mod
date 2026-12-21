@@ -81,7 +81,7 @@ namespace EtgMultiplayer
             PublishEnvironmentState(state, EnvironmentTriggered, state.switchDirection);
         }
 
-        private void PublishTrapTriggered(Component trap)
+        private void PublishTrapTriggered(Component trap, uint moduleShotHash = 0)
         {
             if (trap == null || !sessionStarted || IsClient) return;
             int id = EnvironmentId(EnvironmentTrap, trap);
@@ -94,6 +94,8 @@ namespace EtgMultiplayer
             }
             state.kind = EnvironmentTrap;
             state.position = trap.transform.position;
+            state.moduleShotHash = moduleShotHash;
+            if (trap is ProjectileTrapController) state.moduleTriggerFrame = Time.frameCount;
             state.revision++;
             if (state.revision == 0) state.revision = 1;
             if (verboseLogs)

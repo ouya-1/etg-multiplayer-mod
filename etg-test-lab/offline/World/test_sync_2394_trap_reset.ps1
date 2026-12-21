@@ -20,7 +20,7 @@ $regular = Read-Member 'EtgMultiplayerEnvironmentNativeHooks.cs' 'private bool I
 $trapBridge = 'EtgMultiplayerProjectileTrapBridge.cs'
 $suppression = Read-Member $trapBridge 'internal static bool TrapSuppressionAllowed('
 $capture = Read-Member $trapBridge 'private void NoteProjectileTrapModuleSpawn('
-$register = Read-Member $trapBridge 'private void RegisterProjectileTrapModuleShots('
+$register = Read-Member $trapBridge 'private uint RegisterProjectileTrapModuleShots('
 
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"
 using System;
@@ -78,6 +78,7 @@ public class ShotState
     public List<Projectile> trapModuleShotSpawns = new List<Projectile>();
     public List<GameObject> trapModuleShotPrefabs = new List<GameObject>();
     public List<uint> trapModuleShotHashes = new List<uint>();
+    public Dictionary<Projectile,uint> hostProjectileIds = new Dictionary<Projectile,uint>();
     public float trapAuthoritySeenAt;
     public int hostTrapShots, hostTrapModuleShots, clientTrapSuppressSkipped, clientTrapSuppressed, clientTrapReplicas;
 }
@@ -110,8 +111,9 @@ $register
     {
         Check(published == null && shot.TrapOwner != null && owner == 65535 && resource == 17, "host publishes once after binding");
         published = shot;
+        projectilesState.hostProjectileIds.Add(shot, 1);
     }
-    private void Fire(ProjectileTrapController trap, bool resolved, bool recentBank, bool suppress)
+    private void Fire(ProjectileTrapController trap, bool resolved, bool recentBank, bool suppress, ProjectileTrapController replay = null, uint hash = 0)
     {
         projectilesState = new ShotState { trapAuthoritySeenAt = recentBank ? Time.unscaledTime : 0 };
         var prefab = new Projectile();
@@ -119,7 +121,7 @@ $register
         var shot = new Projectile();
         NoteProjectileTrapModuleSpawn(prefab.gameObject, shot.gameObject);
         shot.TrapOwner = trap;
-        RegisterProjectileTrapModuleShots();
+        RegisterProjectileTrapModuleShots(replay, hash);
         Check(shot.gameObject.Destroyed == suppress && shot.specRigidbody.enabled != suppress, "timer authority or local fallback");
         Check(published == (hosting ? shot : null) && projectilesState.clientTrapSuppressed == (suppress ? 1 : 0), "one owner");
     }
@@ -175,7 +177,11 @@ $register
         receiver.Fire(timed, false, true, false);
         var contact = new ProjectileTrapController { triggerMethod = BasicTrapController.TriggerMethod.SpecRigidbody };
         receiver.Fire(contact, true, false, false);
-        receiver.Fire(contact, true, true, true);
+        receiver.Fire(contact, true, true, false);
+        receiver.Fire(contact, true, false, true, contact, 17);
+        receiver.Fire(contact, true, true, false, timed, 17);
+        receiver.Fire(contact, true, true, false, contact, 0);
+        receiver.Fire(contact, false, false, false, contact, 17);
         receiver.Fire(contact, false, true, false);
         Check(!TrapSuppressionAllowed(false, true) && !TrapSuppressionAllowed(true, false)
             && TrapSuppressionAllowed(true, true), "bank requires both authority and prefab");

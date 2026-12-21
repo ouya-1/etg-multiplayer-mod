@@ -380,6 +380,9 @@ namespace EtgMultiplayer
             return bank.gameObject == reaper.gameObject || bank.transform.IsChildOf(reaper.transform);
         }
 
+        private ProjectileTrapController replayingModuleTrap;
+        private uint replayingModuleHash;
+
         public static void ProjectileTrapFirePrefix(out bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -388,12 +391,16 @@ namespace EtgMultiplayer
             plugin.projectilesState.captureLedger.BeginTrapShot();
         }
 
-        public static void ProjectileTrapFirePostfix(bool __state)
+        public static void ProjectileTrapFirePostfix(ProjectileTrapController __instance, bool __state, bool __runOriginal)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
             if (!__state) return;
-            plugin.RegisterProjectileTrapModuleShots();
+            uint hash = plugin.RegisterProjectileTrapModuleShots(plugin.replayingModuleTrap, plugin.replayingModuleHash);
+            if (__runOriginal && plugin.hosting && !plugin.IsClient
+                && __instance.triggerMethod != BasicTrapController.TriggerMethod.Timer
+                && !plugin.challengeFlameTraps.ContainsKey(__instance))
+                plugin.PublishTrapTriggered(__instance, hash);
         }
 
         public static Exception ProjectileTrapFireFinalizer(bool __state, Exception __exception)
@@ -444,15 +451,16 @@ namespace EtgMultiplayer
             projectilesState.trapModuleShotHashes.Add(hash);
         }
 
-        private void RegisterProjectileTrapModuleShots()
+        private uint RegisterProjectileTrapModuleShots(ProjectileTrapController replayed = null, uint authoredHash = 0)
         {
+            uint registeredHash = 0;
             if (!sessionStarted || (!hosting && !IsClient))
             {
                 projectilesState.captureLedger.EndTrapShot();
                 projectilesState.trapModuleShotSpawns.Clear();
                 projectilesState.trapModuleShotPrefabs.Clear();
                 projectilesState.trapModuleShotHashes.Clear();
-                return;
+                return 0;
             }
             for (int i = 0; i < projectilesState.trapModuleShotSpawns.Count; i++)
             {
@@ -463,10 +471,11 @@ namespace EtgMultiplayer
                 if (IsClient)
                 {
                     ProjectileTrapController trap = projectile.TrapOwner;
-                    bool hostDriven = (trap != null && trap.triggerMethod == BasicTrapController.TriggerMethod.Timer)
-                        || Time.unscaledTime - projectilesState.trapAuthoritySeenAt <= TrapAuthorityWindowSeconds;
-                    bool resolvable = LookupTrapBulletPrefab(hash) != null
-                        || (EnsureTrapBulletIndex() && LookupTrapBulletPrefab(hash) != null);
+                    bool timer = trap != null && trap.triggerMethod == BasicTrapController.TriggerMethod.Timer;
+                    bool hostDriven = timer || (trap != null && trap == replayed && authoredHash != 0);
+                    uint replicaHash = timer ? hash : authoredHash;
+                    bool resolvable = hostDriven && (LookupTrapBulletPrefab(replicaHash) != null
+                        || (EnsureTrapBulletIndex() && LookupTrapBulletPrefab(replicaHash) != null));
                     if (!TrapSuppressionAllowed(hostDriven, resolvable))
                     {
                         if (hostDriven) projectilesState.clientTrapSuppressSkipped++;
@@ -490,11 +499,13 @@ namespace EtgMultiplayer
                 // 这样首次广播读到的是 overrideProjectileData 生效后的 baseData。
                 RegisterHostProjectile(projectile, TrapOwnerFamily, 0,
                     (ushort)hash, (byte)(hash >> 16), (byte)(hash >> 24));
+                if (projectilesState.hostProjectileIds.ContainsKey(projectile)) registeredHash = hash;
             }
             projectilesState.captureLedger.EndTrapShot();
             projectilesState.trapModuleShotSpawns.Clear();
             projectilesState.trapModuleShotPrefabs.Clear();
             projectilesState.trapModuleShotHashes.Clear();
+            return registeredHash;
         }
 
         // 抑制决策（**纯函数，可离线判**）：只有"主机在打（窗口内）"**且**"本端索引能解析这一发"
