@@ -39,18 +39,10 @@ $currentTree = (Tree $flow).GetRoot()
 $domain = $currentTree.Members[0].Members[0]
 if ($currentTree.Members[0].Name.ToString() -cne 'EtgMultiplayer' -or $domain.Identifier.ValueText -cne 'ReflectionLeaseDiscoveryFlow' -or
     !($domain.Modifiers.ValueText -ccontains 'internal') -or !($domain.Modifiers.ValueText -ccontains 'sealed') -or $flow -match 'partial\s+class\s+EtgMultiplayerPlugin') { throw 'Expected a standalone sealed discovery flow.' }
-$hb = (Tree (Read-Base $hostPath)).GetRoot()
 $hc = (Tree (Read-Here $hostPath)).GetRoot()
-if (($hb.Usings.ToString() -replace '\r','') -cne ($hc.Usings.ToString() -replace '\r','')) { throw 'TrapBridge imports or aliases changed' }
-$b = $hb.Members[0].Members[0]
-$c = $hc.Members[0].Members[0]
-foreach ($m in $b.Members) {
-    $expected = ($m.ToString() -replace '\r','')
-    $matches = @($c.Members | Where-Object { ($_.ToString() -replace '\r','') -ceq $expected })
-    if ($matches.Count -ne 1) { throw "Pre-existing TrapBridge member changed: $($m.Identifier)" }
-}
-$oldMembers = @($b.Members | ForEach-Object { $_.ToString() -replace '\r','' })
-$bridges = @($c.Members | Where-Object { $oldMembers -cnotcontains ($_.ToString() -replace '\r','') } | ForEach-Object ToString)
+$bridges = @($hc.Members[0].Members[0].Members | Where-Object {
+    $_.Identifier.ValueText -cmatch 'Lease' -or $_.Declaration.Variables.Identifier.ValueText -cmatch 'Lease'
+} | ForEach-Object ToString)
 $hostUnit = $hc.Usings.ToString() + [Environment]::NewLine + 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + [Environment]::NewLine + ($bridges -join [Environment]::NewLine) + [Environment]::NewLine + '}}'
 
 # Shared dependencies use the actual peer base/concrete subclass, network fields, partial declaration

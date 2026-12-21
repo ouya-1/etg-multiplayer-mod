@@ -209,9 +209,6 @@ namespace EtgMultiplayer
         // #73：ProjectileTrapController 的机关弹走它自己的 ProjectileModule，Owner=null 且没有
         // AIBulletBank，既到不了 EnemyBankProjectileCreated 也过不了 CaptureEnemyProjectile；它的
         // TriggerTrap 会同步调 SpawnManager.SpawnProjectile（decompiled/ProjectileTrapController.cs:33-58）。
-        // 因此在这个入口置 host 上下文，用同一次调用内的 spawn 后缀捕获真实对象，再复用既有
-        // TrapOwnerFamily 通道（kind=0 + 内容指纹）登记广播；客户端索引追加同一模块的弹 prefab。
-        // 不改 kind/接收校验/0x30/0x31/Revision，也不做客户端本地抑制（D6 修订）。
         internal readonly List<Projectile> trapModuleShotSpawns = new List<Projectile>();
         internal readonly List<GameObject> trapModuleShotPrefabs = new List<GameObject>();
         internal readonly List<uint> trapModuleShotHashes = new List<uint>();
