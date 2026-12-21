@@ -148,6 +148,61 @@ namespace EtgMultiplayer
             }
         }
 
+        // The native methods all use one override literal. Keep their radius,
+        // ammo snapshots and restoration logic, but give each online rack its own key.
+        private static readonly System.Collections.Generic.Dictionary<int, string> rackOverrideKeys =
+            new System.Collections.Generic.Dictionary<int, string>();
+
+        private static string MagazineRackOverrideKey(MagazineRack rack)
+        {
+            int id = rack.GetInstanceID();
+            string key;
+            if (!rackOverrideKeys.TryGetValue(id, out key))
+            {
+                key = Instance != null && Instance.sessionStarted
+                    ? "MagazineRack:" + id.ToString(System.Globalization.CultureInfo.InvariantCulture) : "MagazineRack";
+                rackOverrideKeys.Add(id, key);
+            }
+            return key;
+        }
+
+        private static void MagazineRackDestroyedPostfix(MagazineRack __instance)
+        {
+            rackOverrideKeys.Remove(__instance.GetInstanceID());
+        }
+
+        private static System.Collections.Generic.IEnumerable<CodeInstruction> MagazineRackKeyTranspiler(
+            System.Collections.Generic.IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod)
+        {
+            MethodInfo key = AccessTools.Method(typeof(EtgMultiplayerPlugin), "MagazineRackOverrideKey");
+            int count = 0;
+            foreach (CodeInstruction original in instructions)
+            {
+                if (original.opcode != OpCodes.Ldstr || !Equals(original.operand, "MagazineRack"))
+                {
+                    yield return original;
+                    continue;
+                }
+                CodeInstruction rack = new CodeInstruction(original);
+                rack.opcode = OpCodes.Ldarg_0;
+                rack.operand = null;
+                yield return rack;
+                yield return new CodeInstruction(OpCodes.Call, key);
+                count++;
+            }
+            int expected = __originalMethod.Name == "Update" ? 4 : (__originalMethod.Name == "LateUpdate" ? 1 : 2);
+            if (count != expected) throw new InvalidOperationException("MagazineRack override sites: " + count);
+        }
+
+        private static void InstallMagazineRackOverrideHooks(Harmony harmony)
+        {
+            var key = new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MagazineRackKeyTranspiler");
+            foreach (string name in new[] { "Update", "LateUpdate", "OnDestroy" })
+                harmony.Patch(AccessTools.Method(typeof(MagazineRack), name, Type.EmptyTypes), transpiler: key,
+                    postfix: name == "OnDestroy"
+                        ? new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MagazineRackDestroyedPostfix") : null);
+        }
+
         private static GameObject ResolveMagazineRackPrefab()
         {
             if (cachedMagazineRackPrefab != null) return cachedMagazineRackPrefab;

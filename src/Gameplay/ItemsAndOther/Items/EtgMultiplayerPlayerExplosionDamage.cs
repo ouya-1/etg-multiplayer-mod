@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
+using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
 
@@ -44,6 +45,80 @@ namespace EtgMultiplayer
                 harmony.Patch(iterator, postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionIteratorPostfix"));
             }
             catch (Exception error) { LogBoth("Player explosion iterator hook failed: " + error.Message); }
+
+            harmony.Patch(AccessTools.Method(typeof(MinorBreakable), "Break", new Type[] { typeof(Vector2) }),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DirectionalBreakRoomTranspiler"));
+        }
+
+        private static RoomHandler EnvironmentalEventRoom(GameManager gm, Vector3 position)
+        {
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return null;
+            var data = gm.Dungeon.data;
+            IntVector2 cell = position.IntXY(VectorConversions.Floor);
+            return data.CheckInBoundsAndValid(cell) ? data.GetAbsoluteRoomFromPosition(cell) : null;
+        }
+
+        private static bool UseEnvironmentalEventRoom()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin != null && plugin.sessionStarted && (plugin.hosting || plugin.IsClient);
+        }
+
+        private static float ExplosionClearDuration(float nativeDuration, Vector3 center)
+        {
+            if (!UseEnvironmentalEventRoom()) return nativeDuration;
+            RoomHandler room = EnvironmentalEventRoom(GameManager.Instance, center);
+            if (room == null || room.area == null) return nativeDuration;
+            return room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS ? 0.035f : 0.2f;
+        }
+
+        // Only the two PrimaryPlayer.CurrentRoom reads before this overload's NPC event.
+        private static IEnumerable<CodeInstruction> DirectionalBreakRoomTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = new List<CodeInstruction>(instructions);
+            MethodInfo player = AccessTools.PropertyGetter(typeof(GameManager), "PrimaryPlayer");
+            MethodInfo current = AccessTools.PropertyGetter(typeof(PlayerController), "CurrentRoom");
+            MethodInfo broadcast = AccessTools.Method(typeof(GameManager), "BroadcastRoomTalkDoerFsmEvent");
+            MethodInfo room = AccessTools.Method(typeof(EtgMultiplayerPlugin), "DirectionalBreakRoom");
+            MethodInfo send = AccessTools.Method(typeof(EtgMultiplayerPlugin), "SendDirectionalBreakEvent");
+            int reads = 0;
+            bool routed = false;
+            for (int i = 0; i < code.Count; i++)
+            {
+                if (!routed && i + 1 < code.Count && code[i].Calls(player) && code[i + 1].Calls(current))
+                {
+                    yield return new CodeInstruction(code[i]) { opcode = OpCodes.Ldarg_0, operand = null };
+                    yield return new CodeInstruction(code[++i]) { opcode = OpCodes.Call, operand = room };
+                    reads++;
+                }
+                else if (i > 0 && code[i].Calls(broadcast) && code[i - 1].opcode == OpCodes.Ldstr
+                    && (string)code[i - 1].operand == "playerBrokeShit")
+                {
+                    yield return new CodeInstruction(code[i]) { opcode = OpCodes.Ldarg_0, operand = null };
+                    yield return new CodeInstruction(OpCodes.Call, send);
+                    routed = true;
+                }
+                else yield return code[i];
+            }
+            if (reads != 2 || !routed) throw new InvalidOperationException("MinorBreakable.Break(Vector2) room event shape changed");
+        }
+
+        private static RoomHandler DirectionalBreakRoom(GameManager gm, MinorBreakable broken)
+        {
+            return UseEnvironmentalEventRoom() ? EnvironmentalEventRoom(gm, broken.transform.position) : gm.PrimaryPlayer.CurrentRoom;
+        }
+
+        private static void SendDirectionalBreakEvent(string eventName, MinorBreakable broken)
+        {
+            if (!UseEnvironmentalEventRoom()) { GameManager.BroadcastRoomTalkDoerFsmEvent(eventName); return; }
+            RoomHandler room = EnvironmentalEventRoom(GameManager.Instance, broken.transform.position);
+            if (room == null) return;
+            var npcs = StaticReferenceManager.AllNpcs;
+            for (int i = 0; i < npcs.Count; i++)
+            {
+                TalkDoerLite npc = npcs[i];
+                if (npc && npc.ParentRoom == room) npc.SendPlaymakerEvent(eventName);
+            }
         }
 
         private void PatchPlayerExplosionSource(Harmony harmony, Type owner, string name)
@@ -163,7 +238,8 @@ namespace EtgMultiplayer
                 && GameManager.HasInstance && source.player == GameManager.Instance.PrimaryPlayer;
         }
 
-        public static IEnumerable<CodeInstruction> PlayerExplosionDamageTranspiler(IEnumerable<CodeInstruction> original)
+        public static IEnumerable<CodeInstruction> PlayerExplosionDamageTranspiler(IEnumerable<CodeInstruction> original,
+            MethodBase __originalMethod)
         {
             MethodInfo engaged = AccessTools.PropertyGetter(typeof(AIActor), "HasBeenEngaged");
             MethodInfo damage = AccessTools.Method(typeof(HealthHaver), "ApplyDamage", new Type[] {
@@ -173,9 +249,22 @@ namespace EtgMultiplayer
             MethodInfo applyDamage = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ApplyPlayerExplosionDamage");
             MethodInfo effect = AccessTools.Method(typeof(GameActor), "ApplyEffect");
             MethodInfo applyEffect = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ApplyPlayerExplosionFreeze");
+            MethodInfo clear = AccessTools.Method(typeof(Exploder), "HandleBulletDeletionFrames");
+            FieldInfo center = AccessTools.Field(__originalMethod.DeclaringType, "position");
+            MethodInfo duration = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ExplosionClearDuration");
+            int clearCalls = 0;
             foreach (CodeInstruction instruction in original)
             {
-                if (instruction.Calls(engaged))
+                if (instruction.Calls(clear))
+                {
+                    // The final argument is vanilla's duration: retain it as fallback, not as the network room.
+                    yield return new CodeInstruction(instruction) { opcode = OpCodes.Ldarg_0, operand = null };
+                    yield return new CodeInstruction(OpCodes.Ldfld, center);
+                    yield return new CodeInstruction(OpCodes.Call, duration);
+                    yield return new CodeInstruction(instruction.opcode, instruction.operand);
+                    clearCalls++;
+                }
+                else if (instruction.Calls(engaged))
                     yield return new CodeInstruction(instruction) { opcode = OpCodes.Call, operand = readEngaged };
                 else if (instruction.Calls(damage))
                     yield return new CodeInstruction(instruction) { opcode = OpCodes.Call, operand = applyDamage };
@@ -183,6 +272,7 @@ namespace EtgMultiplayer
                     yield return new CodeInstruction(instruction) { opcode = OpCodes.Call, operand = applyEffect };
                 else yield return instruction;
             }
+            if (clearCalls != 1) throw new InvalidOperationException("Exploder.HandleExplosion bullet deletion call changed");
         }
 
         public static bool PlayerExplosionEnemyEngaged(AIActor actor)
