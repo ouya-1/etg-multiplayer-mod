@@ -537,14 +537,40 @@ namespace EtgMultiplayer
                 + (silencerItemEffect != null ? " + SilencerItem.DoEffect" : "") + ").");
         }
 
-        public static IEnumerable<CodeInstruction> BlankNativeDamageTranspiler(IEnumerable<CodeInstruction> instructions)
+        public static IEnumerable<CodeInstruction> BlankNativeDamageTranspiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
         {
             MethodInfo radialDamage = AccessTools.Method(typeof(Exploder), "DoRadialDamage");
+            FieldInfo sources = AccessTools.Field(typeof(StaticReferenceManager), "AllBulletScriptSources");
+            MethodInfo sourceItem = AccessTools.PropertyGetter(typeof(List<BulletScriptSource>), "Item");
+            MethodInfo projectileItem = AccessTools.PropertyGetter(typeof(System.Collections.ObjectModel.ReadOnlyCollection<Projectile>), "Item");
+            MethodInfo endOnBlank = AccessTools.PropertyGetter(typeof(Brave.BulletScript.Bullet), "EndOnBlank");
+            LocalBuilder room = generator.DeclareLocal(typeof(Dungeonator.RoomHandler));
+            LocalBuilder target = generator.DeclareLocal(typeof(UnityEngine.Component));
             foreach (CodeInstruction instruction in instructions)
             {
                 if (!instruction.Calls(radialDamage))
                 {
                     yield return instruction;
+                    if (instruction.opcode == OpCodes.Ldsfld && Equals(instruction.operand, sources))
+                    {
+                        // Inside the >10 radius branch only. Keep the native list on the stack.
+                        yield return new CodeInstruction(OpCodes.Ldarg_1); // centerPoint, including remote replay
+                        yield return new CodeInstruction(OpCodes.Ldarg_S, (byte)12); // user
+                        yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "BlankEndRoom"));
+                        yield return new CodeInstruction(OpCodes.Stloc, room);
+                    }
+                    else if (instruction.Calls(sourceItem) || instruction.Calls(projectileItem))
+                    {
+                        yield return new CodeInstruction(OpCodes.Dup);
+                        yield return new CodeInstruction(OpCodes.Stloc, target);
+                    }
+                    else if (instruction.Calls(endOnBlank))
+                    {
+                        // Refine the original bool before its branch, including the custom callback.
+                        yield return new CodeInstruction(OpCodes.Ldloc, target);
+                        yield return new CodeInstruction(OpCodes.Ldloc, room);
+                        yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "BlankEndInRoom"));
+                    }
                     continue;
                 }
                 CodeInstruction silencer = new CodeInstruction(OpCodes.Ldarg_0);
@@ -554,6 +580,19 @@ namespace EtgMultiplayer
                 yield return new CodeInstruction(OpCodes.Call,
                     AccessTools.Method(typeof(EtgMultiplayerPlugin), "ApplyBlankRadialDamage"));
             }
+        }
+
+        private static Dungeonator.RoomHandler BlankEndRoom(Vector2 center, PlayerController user)
+        {
+            if (Instance == null || !Instance.sessionStarted) return null;
+            return center.GetAbsoluteRoom() ?? (user != null ? user.CurrentRoom : null);
+        }
+
+        private static bool BlankEndInRoom(bool endOnBlank, UnityEngine.Component target, Dungeonator.RoomHandler room)
+        {
+            if (!endOnBlank) return false;
+            if (room == null) return Instance == null || !Instance.sessionStarted;
+            return target != null && target.transform.position.GetAbsoluteRoom() == room;
         }
 
         public static IEnumerable<CodeInstruction> BlankAdditionalAmmoTranspiler(IEnumerable<CodeInstruction> instructions)
