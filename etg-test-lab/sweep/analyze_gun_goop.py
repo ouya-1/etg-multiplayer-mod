@@ -139,11 +139,43 @@ def grade(streams, test, actor):
     return "GREEN",f"{len(laid)} cells, {len(ops['client'])}/{len(ops['host'])} applied, {stale} stale"
 
 
+def grade_hold(streams, actor):
+    tag = "goop_608_" + actor
+    samples = {}
+    ticks = {}
+    for role in ROLES:
+        rows = [event for event in streams[role] if event["payload"].get("holdId") == tag]
+        ticks[role] = [event for event in rows if event["type"] == "hold_ground"]
+        samples[role] = [event["payload"] for event in ticks[role]]
+        if [sample.get("sample") for sample in samples[role]] != list(range(1, 12)):
+            return "YELLOW", "incomplete during-fire observations: " + role
+        if any(left["frame"] >= right["frame"] for left, right in zip(ticks[role], ticks[role][1:])):
+            return "YELLOW", "repeated or reversed observation frame: " + role
+        if role == actor:
+            if rows[-1]["type"] != "hold_release" or not 6000 <= rows[-1]["payload"].get("heldMs", 0) <= 10000:
+                return "YELLOW", "unverified release"
+            if rows[-1]["payload"].get("seen") != 11:
+                return "YELLOW", "peer sampling not acknowledged before release"
+            release = rows[-1]
+    peer = "client" if actor == "host" else "host"
+    for sent, seen, following in zip(ticks[actor], ticks[peer], ticks[actor][1:] + [release]):
+        if not sent["tMonoMs"] <= seen["tMonoMs"] < following["tMonoMs"]:
+            return "YELLOW", "observation outside its request/release barriers"
+    for role in (actor, peer):
+        for sample in samples[role]:
+            if role == actor and sample.get("firing") is not True:
+                return "YELLOW", "native firing interrupted at sample %s" % sample["sample"]
+            if not 0 < sample.get("electric", 0) <= sample.get("water", 0):
+                return ("INVALID" if role == actor else "RED"), "no electrified water on %s at sample %s" % (role, sample["sample"])
+    return "GREEN", "11 acknowledged observations with electrified water before release"
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--run-dir",type=Path,required=True)
     p.add_argument("--launcher-exit",type=int)
     p.add_argument("--seed",type=int)
+    p.add_argument("--sustained",action="store_true")
     a=p.parse_args()
     d=a.run_dir
     rows,results={},{}
@@ -157,6 +189,8 @@ def main():
     for n in GROUND:
         for r in ROLES:
             results[f"{n}_{r}"]=grade(rows,n,r)
+            if a.sustained and n == 608:
+                results[f"hold_{r}"]=grade_hold(rows,r)
     worst=max((v[0] for v in results.values()),key=RANK.index)
     report=json.dumps(dict(status=worst,cases=results),indent=2)
     print(report)

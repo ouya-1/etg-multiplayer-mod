@@ -941,6 +941,22 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Host();
             DeadlyDeadlyGoopManager m = DeadlyDeadlyGoopManager.Current;
+            var seed = new GoopCell { remainingLifespan = 10f };
+            m.cells.Add(new IntVector2(0, 0), seed);
+            seed.IsElectrified = true;
+            seed.remainingElectrifiedTime = m.goopDefinition.electrifiedTime;
+            m.ElectrifyGoopCircle(new Vector2(0f, 0f), 2f);
+            Check(CountKind(GoopWire.OpElectrifyCircle) == 0, "full-electric-seed-no-refresh");
+            seed.neighborGoopData[0] = new GoopCell { goopPosition = new IntVector2(1, 0), remainingLifespan = 10f };
+            m.cells.Add(seed.neighborGoopData[0].goopPosition, seed.neighborGoopData[0]);
+            m.ElectrifyGoopCircle(new Vector2(0f, 0f), 2f);
+            Check(CountKind(GoopWire.OpElectrifyCircle) == 1, "full-electric-seed-propagates-to-new-neighbor");
+            seed.neighborGoopData[0] = null;
+            seed.remainingElectrifiedTime -= 0.005f;
+            m.ElectrifyGoopCircle(new Vector2(0f, 0f), 2f);
+            Check(CountKind(GoopWire.OpElectrifyCircle) == 2, "electric-seed-refresh-preserves-small-delta");
+            plugin = Host();
+            m = DeadlyDeadlyGoopManager.Current;
             m.AddGoopedPosition(new IntVector2(2, 2), 1f, false, -1, -1);
             plugin.goopBatch.Clear();
             plugin.goopJournal.Clear();

@@ -865,6 +865,20 @@ namespace EtgMultiplayer
                         : kind == GoopWire.OpFreezeCircle
                             ? !before.isFrozen || before.remainingFreezeTimer != definition.freezeLifespan
                             : !before.isFrozen && before.remainingLifespan >= definition.fadePeriod;
+                    if (kind == GoopWire.OpElectrifyCircle && changes && before.isElectrified
+                        && before.remainingElectrifiedTime == definition.electrifiedTime)
+                    {
+                        changes = false;
+                        var neighbors = cells[new IntVector2(cellX, cellY)].neighborGoopData;
+                        for (int index = 0; index < neighbors.Length; ++index)
+                        {
+                            var neighbor = neighbors[index];
+                            if (neighbor == null || (neighbor.IsElectrified
+                                && neighbor.remainingElectrifiedTime >= definition.electrifiedTime - 0.01f)) continue;
+                            changes = true;
+                            break;
+                        }
+                    }
                     if (changes) plugin.goopState.Capture.NoteTransformChange();
                     if (changes || kind == GoopWire.OpElectrifyCircle) return;
                 }

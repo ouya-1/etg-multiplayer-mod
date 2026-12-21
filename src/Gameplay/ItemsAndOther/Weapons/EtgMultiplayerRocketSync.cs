@@ -633,7 +633,8 @@ namespace EtgMultiplayer
                 }
                 GameObject go = pooled.gameObject;
                 go.name = name;
-                go.layer = source.gameObject.layer;
+                int layer = source.gameObject.layer;
+                go.layer = layer == 28 || pooled.allowDefaultLayer || (layer >= 13 && layer <= 26) ? layer : 22;
                 bool hadOverride = pooled.usesOverrideMaterial;
                 pooled.usesOverrideMaterial = false;
                 pooled.FlipX = false;

@@ -38,8 +38,6 @@ namespace EtgMultiplayer
         private const byte MsgGoopBaselineApplied = GoopWire.MsgGoopBaselineApplied;
 
         private const int GoopJournalCapacity = 512;
-        // Two live datagrams normally. Under pressure live may borrow the
-        // two replay slots only when no journal replay is due.
         private const int GoopLiveDatagramsPerFrame = 2;
         private const int GoopLiveLimit = 2 * GoopJournalCapacity;
         // The journal prunes in runs when it exceeds the capacity by this many ops (GoopRecord).

@@ -1,7 +1,7 @@
 from copy import deepcopy
 from analyze_item_sweep import cheese,quantity
-from analyze_gun_goop import GROUND,grade,ROLES
-from analyze_sweep import witness_count,loop_closed
+from analyze_gun_goop import GROUND,grade,grade_hold,ROLES
+from analyze_sweep import witness_count,loop_closed,shot_path
 
 def fixture(n,a,batches=None):
     streams={}
@@ -156,4 +156,31 @@ for pid,n in ((241,3),(287,2)):
     assert quantity(pid,{}, {})[0]=="YELLOW"
 rows=[dict(type=t,seq=i,payload=dict(caseId="x",op=op,playingId=3,emitterId=4,eventName="play_loop")) for i,(t,op) in enumerate([("case_begin",""),("audio_event","post"),("audio_event","stop_id"),("case_end","")])]
 assert loop_closed(rows,"x") and not loop_closed(rows[:2],"x") and not loop_closed([],"x")
+for actor in ROLES:
+    peer = "client" if actor == "host" else "host"
+    tag = "goop_608_" + actor
+    hold = {role: [dict(type="hold_ground", frame=index, tMonoMs=index*500+int(role!=actor), payload=dict(holdId=tag, sample=index, firing=role==actor,
+                    water=12, electric=10)) for index in range(1,12)] for role in ROLES}
+    hold[actor].append(dict(type="hold_release", tMonoMs=6010, payload=dict(holdId=tag, heldMs=6010, seen=11)))
+    assert grade_hold(hold, actor)[0] == "GREEN"
+    delayed = deepcopy(hold)
+    delayed[peer][0]["frame"] = 2
+    assert grade_hold(delayed, actor)[0] == "YELLOW"
+    delayed[peer][0].update(frame=1, tMonoMs=1000)
+    assert grade_hold(delayed, actor)[0] == "YELLOW"
+    hold[peer][5]["payload"]["electric"] = 0
+    assert grade_hold(hold, actor)[0] == "RED"
+    hold[actor][-1]["payload"]["seen"] = 10
+    assert grade_hold(hold, actor)[0] == "YELLOW"
+    visual = dict(caseId="test", wire=3, layer=10, drawing=True, alpha=255, seenByCamera=False)
+    shots = {actor: [dict(type="shot_native", payload=dict(caseId="test", instance=4)),
+                     dict(type="shot_capture", payload=dict(caseId="test", instance=4, wire=3, template=130)),
+                     dict(type="shot_sent", payload=dict(caseId="test", wire=3))],
+             peer: [dict(type="shot_visual", payload=visual)]}
+    assert not shot_path(shots, "test", actor)[0]["drawn"]
+    visual.update(layer=22, seenByCamera=True)
+    assert shot_path(shots, "test", actor)[0]["drawn"]
+    visual["wire"] = 4
+    paths = shot_path(shots, "test", actor)
+    assert len(paths) == 2 and not paths[0]["drawn"] and not paths[1]["native"]
 print(f"PASS cheese, quantity, audio, ten legacy ground fixtures and {checks} fenced ground checks")

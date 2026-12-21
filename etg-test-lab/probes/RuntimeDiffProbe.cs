@@ -3281,7 +3281,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     readonly HashSet<int> gateLive = new HashSet<int>();
     readonly HashSet<int> gateDrawn = new HashSet<int>();
 
-    bool GateMatches(int id) { return gateId == id || (gateId == 545 && id == 544); }
+    bool GateMatches(int id) { return gateId == id || (gateId == 545 && id == 544) || (gateId == 59 && id == 699); }
 
     public static void BeginGunGate(string tag, int id, int slot, bool local, Gun gun)
     {
@@ -3298,13 +3298,47 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         p.gateRenderers.Clear();
         p.gateFlash.Clear();
         p.syncSeen.Clear();
+        p.tracedSent.Clear();
+        p.tracedBirth.Clear();
     }
 
     public static void SetItemObserverSlot(int slot) { active.remoteSlot = slot; }
     public static void GunGateFire() { active.gateArmed = true; }
     public static void GunGateBirth(Projectile shot)
     {
-        if (active != null && active.gateArmed && shot != null) active.gateProjectiles.Add(shot);
+        if (active == null || !active.gateArmed || shot == null) return;
+        active.gateProjectiles.Add(shot);
+        if (active.traceShotPath)
+            active.Add("shot_native", "{\"caseId\":" + Quote(active.gateCase) + ",\"instance\":" + shot.GetInstanceID()
+                + ",\"name\":" + Quote(shot.name) + ",\"gun\":" + active.gateGun.PickupObjectId
+                + ",\"sprite\":" + Yes(shot.sprite != null) + ",\"drawing\":" + Yes(shot.sprite != null && Visible(shot.sprite.renderer)) + "}");
+    }
+
+    bool traceShotPath;
+    readonly HashSet<uint> tracedSent = new HashSet<uint>();
+    readonly HashSet<uint> tracedBirth = new HashSet<uint>();
+
+    void TraceProduction(object mod)
+    {
+        foreach (object entry in ((IDictionary)GateField(mod, "playerShotProduction")).Values)
+        {
+            object shot = GateField(GateField(entry, "Local"), "value");
+            if (shot == null) continue;
+            object frame = sf.GetValue(shot);
+            uint wire = (uint)si.GetValue(frame);
+            if (tracedSent.Contains(wire)) continue;
+            var projectile = GateField(frame, "projectile") as Projectile;
+            if (tracedBirth.Add(wire))
+                Add("shot_capture", "{\"caseId\":" + Quote(gateCase) + ",\"wire\":" + wire
+                    + ",\"instance\":" + (projectile == null ? "null" : Num(projectile.GetInstanceID()))
+                    + ",\"template\":" + SyncGun(mod, (ushort)st.GetValue(frame)) + ",\"sprite\":" + GateField(frame, "spriteId")
+                    + ",\"flags\":" + GateField(frame, "flags") + ",\"position\":" + Quote(GateField(frame, "position").ToString()) + "}");
+            if ((int)GateField(entry, "targetCount") == 1 && (bool)GateField(GateField(entry, "target0"), "birthSent"))
+            {
+                tracedSent.Add(wire);
+                Add("shot_sent", "{\"caseId\":" + Quote(gateCase) + ",\"wire\":" + wire + "}");
+            }
+        }
     }
 
     public static void EndGunGate()
@@ -3414,6 +3448,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         if (!syncReady || syncModInst == null) return new int[9];
         object mod = Read(syncModInst, null);
         gateLive.Clear();
+        if (traceShotPath && gateArmed && gateLocal) TraceProduction(mod);
         gateDrawn.Clear();
         int shadow = 0, wire = 0, mesh = 0, hidden = 0, flashes = 0, example = 0;
         foreach (Projectile s in StaticReferenceManager.AllProjectiles) WatchShot(s);
@@ -3435,6 +3470,17 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                     throw new InvalidOperationException("shot77 binding");
                 tk2dSprite s = sv.GetValue(row.Value) as tk2dSprite;
                 Renderer r = s == null ? null : s.renderer;
+                if (traceShotPath && gateArmed && r != null)
+                {
+                    var material = r.sharedMaterial;
+                    Add("shot_visual", "{\"caseId\":" + Quote(gateCase) + ",\"wire\":" + (uint)k
+                        + ",\"template\":" + SyncGun(mod, (ushort)st.GetValue(f)) + ",\"shell\":" + Yes((bool)ss.GetValue(row.Value))
+                        + ",\"layer\":" + s.gameObject.layer + ",\"sprite\":" + s.spriteId + ",\"alpha\":" + (int)(255 * s.color.a)
+                        + ",\"shader\":" + Quote(material == null ? "" : material.shader.name) + ",\"drawing\":" + Yes(Visible(r))
+                        + ",\"seenByCamera\":" + Yes(r.isVisible) + ",\"bounds\":" + Quote(r.bounds.ToString())
+                        + ",\"position\":" + Quote(s.transform.position.ToString()) + ",\"scale\":" + Quote(s.scale.ToString())
+                        + ",\"collection\":" + Quote(s.Collection.name) + ",\"visual\":" + s.GetInstanceID() + "}");
+                }
                 WatchRenderer(r);
                 if (Visible(r)) wire++;
                 else if ((bool)sa.GetValue(row.Value)) wire++;
@@ -3515,7 +3561,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 + ",\"epoch\":" + Num(epoch) + ",\"alive\":" + Num(live) + ",\"drawable\":" + Num(gateDrawn.Count)
                 + ",\"muzzle\":" + Num(flashes) + ",\"muzzleFlag\":" + Yes(lit) + ",\"continuous\":" + Yes(continuous)
                 + ",\"muzzleSeen\":" + Yes(gateFlashSeen) + ",\"gunBound\":" + Yes(gateGun != null)
-                + (gateLocal && gateId == 21 && gateGun != null ? ",\"reloading\":" + Yes(gateGun.IsReloading) : "")
+                + (gateLocal && gateGun != null ? ",\"reloading\":" + Yes(gateGun.IsReloading) : "")
                 + ",\"viewBound\":" + Yes(viewBound) + ",\"operationId\":" + Num(operation)
                 + ",\"muzzleClaims\":" + Num(claims) + ",\"sourceShot\":" + Num(gateSourceShot)
                 + ",\"shadow\":" + Num(shadow) + ",\"shot77\":" + Num(wire) + ",\"mesh79\":" + Num(mesh)
@@ -3573,6 +3619,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         Patch(drive, "SyncBefore", "SyncAfter");
         Patch(tick, null, "SyncShot");
         Patch(mesh, null, "SyncMesh");
+        traceShotPath = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "gun_sweep"
+            && File.Exists(Path.Combine(Environment.GetEnvironmentVariable("ETG_LAB_OUT_DIR"), "shot-trace.test"));
         Type drv = AccessTools.TypeByName("EtgLabDriver");
         MethodInfo emitEv = drv == null ? null : AccessTools.Method(drv, "EmitEvent", new[] { typeof(string), typeof(string) });
         if ((synMode || itemMode) && emitEv == null) throw new MissingMethodException("EtgLabDriver.EmitEvent");

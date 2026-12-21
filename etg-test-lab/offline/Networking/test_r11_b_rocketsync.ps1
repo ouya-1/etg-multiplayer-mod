@@ -134,7 +134,7 @@ public class tk2dBaseSprite : UnityEngine.Object
     public Renderer renderer=new Renderer();
     public CollectionStub Collection=new CollectionStub();
     public int spriteId, color;
-    public bool usesOverrideMaterial,IsPerpendicular,independentOrientation,ignoresTiltworldDepth,
+    public bool allowDefaultLayer,usesOverrideMaterial,IsPerpendicular,independentOrientation,ignoresTiltworldDepth,
         depthUsesTrimmedBounds,FlipX,FlipY;
     public float HeightOffGround,AdditionalFlatForwardPercentage,AdditionalPerpForwardPercentage;
 }
@@ -143,7 +143,7 @@ public class tk2dSprite : tk2dBaseSprite
     public Vector3 scale;
     public static tk2dSprite AddComponent(GameObject go,CollectionStub c,int id)
     { return new tk2dSprite { gameObject=go, Collection=c, spriteId=id }; }
-    public T GetComponent<T>() where T:class { return null; }
+    public T GetComponent<T>() where T:class { return gameObject.GetComponent<T>(); }
     public void SetSprite(CollectionStub c,int id) { Collection=c; spriteId=id; }
     public void SetSprite(int id) { spriteId=id; }
     public void ForceBuild() {}
@@ -649,6 +649,20 @@ namespace EtgMultiplayer
 
         public static string Run()
         {
+            var plugin=new EtgMultiplayerPlugin();
+            var teammate=new tk2dSprite();
+            teammate.gameObject.component=new MeshFilter();
+            var source=new tk2dBaseSprite();
+            foreach(int layer in new[]{10,13,26,27,28,22,10}) {
+                plugin.rocketSyncTailState.teammateShotVisualPool.Push(teammate);
+                source.gameObject.layer=layer;
+                var reused=plugin.AcquireTeammateShotVisual(source,"shot");
+                Check(ReferenceEquals(reused,teammate) && reused.renderer.enabled,"reacquire pooled sprite");
+                Check(reused.gameObject.layer==(layer==10 || layer==27 ? 22 : layer),"reused projectile layer");
+            }
+            teammate.allowDefaultLayer=true;
+            plugin.rocketSyncTailState.teammateShotVisualPool.Push(teammate);
+            Check(plugin.AcquireTeammateShotVisual(source,"shot").gameObject.layer==10,"allowed default layer");
             Codec(); Host(); Client(); Missing();
             long bytes=Warm();
             return "R11B PASS checks="+checks+" failures=0 warmIterations=8192 allocatedBytes="+bytes+

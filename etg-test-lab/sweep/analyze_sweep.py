@@ -104,7 +104,7 @@ def checkpoint(d, ids):
 
 
 def valid_run(r, cfg):
-    return (r.get("scenario") == "gun_sweep" and r.get("mode") == "headless"
+    return (r.get("scenario") == "gun_sweep" and r.get("mode") == cfg.get("mode", "headless")
             and r.get("seed") == cfg["seed"]
             and str(r.get("modSha256", "")).lower() == cfg["sha256"])
 
@@ -149,7 +149,8 @@ def drive(root, args):
     if LAB.parent not in candidate.parents:
         raise ValueError("candidate outside mod repository")
     cfg = dict(ids=ids, seed=args.seed, sha256=digest(candidate),
-               size=args.size, timeout=args.timeout, directions=args.directions, gateVersion=2)
+               size=args.size, timeout=args.timeout, directions=args.directions, gateVersion=2,
+               mode=args.mode, gunslinger=args.gunslinger, trace=args.shot_trace)
     root.mkdir(parents=True, exist_ok=True)
     sp = root / "sweep_state.json"
     # .sweep.lock may survive an interrupted initial acquisition; it is never evidence.
@@ -199,11 +200,14 @@ def drive(root, args):
             env = os.environ.copy()
             env["ETG_LAB_SWEEP_IDS"] = ",".join(map(str, a["ids"]))
             env["ETG_LAB_SWEEP_DIRECTIONS"] = args.directions
-            env["ETG_LAB_SWEEP_CHECKPOINT"] = str(stage / "checkpoint.json")
             cmd = ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(LAB / "run_e2e_duo.ps1"),
-                   "-Scenario", "gun_sweep", "-Mode", "headless", "-SkipCompare",
+                   "-Scenario", "gun_sweep", "-Mode", args.mode, "-SkipCompare",
                    "-CandidateDll", str(candidate), "-Seed", str(args.seed),
                    "-OutDir", str(stage), "-TimeoutSec", str(args.timeout)]
+            if args.gunslinger:
+                cmd.append("-Gunslinger")
+            if args.shot_trace:
+                cmd.append("-ShotTrace")
             start = time.monotonic()
             with (root / (a["dir"] + ".launcher.log")).open("xb") as log:
                 proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=log)
@@ -290,6 +294,26 @@ def witness_count(streams, tag, actor):
     unique={p.get("entityId") for p in hits}
     if len(unique)!=len(hits) or len(unique)!=births[-1]["births"]: return "RED"
     return "GREEN"
+
+
+def shot_path(streams, tag, actor):
+    peer = "client" if actor == "host" else "host"
+    def events(role, kind):
+        return [row["payload"] for row in streams[role] if row["type"] == kind and row["payload"].get("caseId") == tag]
+    native = {row["instance"] for row in events(actor, "shot_native")}
+    sent = {row["wire"] for row in events(actor, "shot_sent")}
+    visuals = collections.defaultdict(list)
+    for row in events(peer, "shot_visual"):
+        visuals[row["wire"]].append(row)
+    captures = {shot["wire"]: shot for shot in events(actor, "shot_capture")}
+    paths = []
+    for wire in sorted(captures.keys() | sent | visuals.keys()):
+        shot = captures.get(wire, {})
+        rows = visuals[wire]
+        paths.append(dict(wire=wire, native=shot.get("instance") in native, template=shot.get("template"), sent=wire in sent,
+                          observations=len(rows), layers=sorted({row["layer"] for row in rows}),
+                          drawn=any(row["drawing"] and row["alpha"] > 0 and row["seenByCamera"] for row in rows)))
+    return paths
 
 
 def loop_closed(rows,tag):
@@ -430,6 +454,17 @@ def analyze(root, state):
                     issue(i, "YELLOW", "DUPLICATE_COMPLETION", shard)
             for actor in actors:
                 leg = grade_projectile_tail(streams, i, actor)
+                if cfg.get("trace"):
+                    paths = shot_path(streams, leg["caseId"], actor)
+                    leg["shot77Path"] = paths
+                    if not paths and leg["witness"].get("hit", {}).get("route") == "shot77":
+                        issue(i, "YELLOW", "SHOT_TRACE_MISSING", shard, actor)
+                    for path in paths:
+                        if not path["native"] or not path["sent"] or not path["observations"]:
+                            issue(i, "YELLOW", "SHOT_TRACE_INCOMPLETE", shard, actor, detail=str(path["wire"]))
+                        elif cfg["mode"] == "desktop" and not path["drawn"]:
+                            issue(i, "RED" if path["observations"] > 1 else "YELLOW", "SHOT_NOT_SEEN_BY_CAMERA",
+                                  shard, actor, detail=str(path["wire"]))
                 item.setdefault("legs", []).append(dict(leg, shard=shard))
                 for problem in leg["issues"]:
                     code = problem["detail"].split()[0]
@@ -508,6 +543,9 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--sweep-dir", required=True, type=Path)
     p.add_argument("--drive", action="store_true")
+    p.add_argument("--mode", choices=("headless", "desktop"), default="headless")
+    p.add_argument("--gunslinger", action="store_true")
+    p.add_argument("--shot-trace", action="store_true")
     p.add_argument("--candidate")
     p.add_argument("--ids")
     p.add_argument("--seed", type=int, default=892748981)

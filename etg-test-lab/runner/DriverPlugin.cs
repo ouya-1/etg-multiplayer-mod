@@ -354,13 +354,22 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         {
             MainMenuFoyerController menu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
             if (menu == null || !(bool)Member(menu, "Initialized")) return;
+            if (GunslingerTest)
+            {
+                GameStatsManager.Instance.SetFlag(GungeonFlags.GUNSLINGER_UNLOCKED, true);
+                GameStatsManager.Instance.SetFlag(GungeonFlags.FLAG_EEVEE_UNLOCKED, true);
+                var stats = GameStatsManager.Instance.m_characterStats;
+                if (!stats.ContainsKey(PlayableCharacters.Pilot)) stats.Add(PlayableCharacters.Pilot, new GameStats());
+                stats[PlayableCharacters.Pilot].IncrementStat(TrackedStats.META_CURRENCY, 12f);
+            }
             typeof(MainMenuFoyerController).GetMethod("NewGameInternal", Instance).Invoke(menu, null);
             step = 1; Mark("new_game", role); return;
         }
         if (step == 1)
         {
             if (Foyer.Instance == null || Foyer.Instance.CurrentSelectedCharacterFlag == null) return;
-            string wanted = role == "host" ? "PlayerRogue" : "PlayerMarine";
+            string wanted = GunslingerTest ? (role == "host" ? "PlayerGunslinger" : "PlayerEevee")
+                : (role == "host" ? "PlayerRogue" : "PlayerMarine");
             foreach (FoyerCharacterSelectFlag flag in UnityEngine.Object.FindObjectsOfType<FoyerCharacterSelectFlag>())
             {
                 if (flag.CharacterPrefabPath != wanted || flag.IsAlternateCostume || !flag.CanBeSelected()) continue;
@@ -371,8 +380,9 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         }
         if (step == 2)
         {
-            if (player == null || player.IsInputOverridden
-                || player.characterIdentity != (role == "host" ? PlayableCharacters.Pilot : PlayableCharacters.Soldier)) return;
+            PlayableCharacters expected = GunslingerTest ? (role == "host" ? PlayableCharacters.Gunslinger : PlayableCharacters.Eevee)
+                : (role == "host" ? PlayableCharacters.Pilot : PlayableCharacters.Soldier);
+            if (player == null || player.IsInputOverridden || player.characterIdentity != expected) return;
             if (role == "host")
             {
                 if (!(bool)Member(mod, "hosting")) return;
@@ -1339,15 +1349,24 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             || !RefactorAlive(mod, p)) throw new TimeoutException("lost live floor pair");
     }
 
-    // Insert inside EtgLabDriver. Add "gun_sweep" to Awake's scenario list.
-    // At step 6, after both floor barriers and role validation:
-    // if (scenario == "gun_sweep") { GunSweep(mod, player); return; }
-    //
-    // Runner: set ETG_LAB_SWEEP_IDS and ETG_LAB_SWEEP_CHECKPOINT for both roles.
-    // For a persistent <OutDir>\checkpoint.json, after claiming the empty OutDir:
-    // Write-NewEvidence (Join-Path $tempRun 'sweep-output.txt') $OutDir
-    // This marker must be written by the runner, never inferred from user input.
-    // Alternatively use <shared>\checkpoint.json and preserve it before cleanup.
+    bool GunslingerTest { get { return scenario == "gun_sweep" && PeerFile("gunslinger.test"); } }
+
+    IEnumerator CaptureView(string label)
+    {
+        if (scenario == "gun_sweep" && !label.EndsWith("_" + role)) yield return new WaitForSecondsRealtime(.09f);
+        yield return new WaitForEndOfFrame();
+        var image = ScreenCapture.CaptureScreenshotAsTexture(1);
+        try
+        {
+            using (var stream = File.Open(Path.Combine(output, "view_" + label + ".png"), FileMode.CreateNew))
+            {
+                byte[] data = image.EncodeToPNG();
+                stream.Write(data, 0, data.Length);
+            }
+            EmitEvent("view_frame", "{\"label\":" + Quote(label) + ",\"frame\":" + Time.frameCount + "}");
+        }
+        finally { UnityEngine.Object.Destroy(image); }
+    }
 
     int[] sweepIds;
     int sweepIndex;
@@ -1403,31 +1422,8 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             ids[i] = id; // ID 0 is valid.
         }
 
-        string path = Env("SWEEP_CHECKPOINT");
-        if (String.IsNullOrEmpty(path) || !Regex.IsMatch(path, @"^[A-Za-z]:[\\/]"))
-            throw new InvalidOperationException("Absolute sweep checkpoint required.");
-        path = Path.GetFullPath(path);
-        string dir = Path.GetDirectoryName(path);
-        if (Path.GetFileName(path) != "checkpoint.json")
-            throw new InvalidOperationException("Unexpected checkpoint filename.");
-
         RequirePath(shared, shared);
-        if (!String.Equals(dir, shared, StringComparison.OrdinalIgnoreCase))
-        {
-            string marker = Path.Combine(shared, "sweep-output.txt");
-            RequirePath(marker, marker);
-            string claimed = Path.GetFullPath(File.ReadAllText(marker).Trim());
-            string runs = Path.GetFullPath(Path.Combine(Application.dataPath,
-                @"..\multiplayer_mod\etg-test-lab\runs"));
-            if (!String.Equals(dir, claimed, StringComparison.OrdinalIgnoreCase)
-                || !String.Equals(Path.GetDirectoryName(dir), runs, StringComparison.OrdinalIgnoreCase)
-                || !Regex.IsMatch(Path.GetFileName(dir), @"^[A-Za-z0-9_-][A-Za-z0-9_.-]*[A-Za-z0-9_-]$")
-                || !File.Exists(Path.Combine(dir, ".lab-claim")))
-                throw new InvalidOperationException("Checkpoint outside claimed run.");
-            for (string p = dir; !String.IsNullOrEmpty(p); p = Path.GetDirectoryName(p))
-                if ((File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0)
-                    throw new InvalidOperationException("Redirected checkpoint directory.");
-        }
+        string path = Path.Combine(shared, "checkpoint.json");
 
         if (role == "host" && (File.Exists(path) || Directory.Exists(path)))
             throw new InvalidOperationException("Refusing to reuse a checkpoint.");
@@ -1496,9 +1492,13 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             if (id != sweepGun.PickupObjectId || (sweepEffective >= 0 && sweepEffective != id))
             {
                 ArmoredGunModifier a = sweepGun.GetComponent<ArmoredGunModifier>();
-                if (sweepGun.PickupObjectId != 545 || id != 544
+                var transform = sweepGun.GetComponent<TransformGunSynergyProcessor>();
+                bool rifle = sweepGun.PickupObjectId == 59 && id == 699 && (sweepEffective == -1 || sweepEffective == id)
+                    && transform != null && transform.NonSynergyGunId == 59 && transform.SynergyGunId == id
+                    && owner.HasActiveBonusSynergy(transform.SynergyToCheck);
+                if (!rifle && (sweepGun.PickupObjectId != 545 || id != 544
                     || (sweepEffective >= 0 && sweepEffective != 545 && sweepEffective != 544)
-                    || a == null || a.ArmoredId != 545 || a.UnarmoredId != 544)
+                    || a == null || a.ArmoredId != 545 || a.UnarmoredId != 544))
                     throw new InvalidOperationException("eff_mismatch:" + sweepGun.PickupObjectId + ":" + sweepEffective + "->" + id);
             }
             sweepEffective = id;
@@ -1599,7 +1599,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             + ",\"actor\":" + Quote(actor) + ",\"actorSlot\":" + slot + ",\"clientSlot\":" + clientLabSlot
             + ",\"index\":" + sweepIndex + ",\"total\":" + sweepIds.Length
             + ",\"roomKey\":" + Quote(SSRoomKey(p.CurrentRoom)) + ",\"run\":" + Quote(Env("RUN_ID"));
-        EmitEvent(regression ? "gun_begin" : "case_begin", fields + "}");
+        EmitEvent(regression ? "gun_begin" : "case_begin", fields + ",\"character\":" + Quote(p.characterIdentity.ToString()) + "}");
         sweepGun = null;
         sweepNote = "";
         sweepFired = false;
@@ -1642,6 +1642,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             if (boundSamples < 3 || !valid) throw new TimeoutException("Unbound gun census: " + tag);
             EmitEvent("gun_armed", fields + ",\"baseline\":" + SynBool(baseline) + "}");
             PickupProbe("GunGateFire");
+            bool capture = PeerFile("capture.test");
             foreach (object tick in RegressionBarrier(tag + ".armed")) yield return null;
             bool autoReload = false;
             if (local)
@@ -1651,7 +1652,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                 bool charged = module != null && module.shootStyle == ProjectileModule.ShootStyle.Charged;
                 // BSG charges on BraveTime, not the driver's wall clock. The cap is a
                 // watchdog; only a native ready tier can authorize the release.
-                if (bsg) hold = 8;
+                if (bsg || id == 621) hold = 8;
                 else if (charged)
                 {
                     hold = 1.4;
@@ -1666,11 +1667,17 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                 double pressed = SynNow;
                 sweepNote = "Attack=" + sweepGun.Attack();
                 due = pressed + hold;
-                while (SynNow < due && (!bsg || !sweepGun.HasChargedProjectileReady))
+                while (SynNow < due && (!bsg || !sweepGun.HasChargedProjectileReady)
+                    && (id != 621 || !sweepGun.HasChargedProjectileReady || sweepGun.GetChargeFraction() < 1f))
                 {
                     sweepGun.ContinueAttack();
                     bool log = SynNow >= sample;
                     var b = Census("fire", 0, log);
+                    if (capture && !charged && SynNow - pressed >= .12)
+                    {
+                        StartCoroutine(CaptureView(tag));
+                        capture = false;
+                    }
                     if (log) sample = SynNow + .1;
                     valid &= b[3] == 1;
                     if (module != null && module.shootStyle == ProjectileModule.ShootStyle.Beam
@@ -1678,14 +1685,16 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                     yield return null;
                 }
                 // Keep idle input suppressed. Do not force a reload, switch or clear effects.
-                bool ready = !bsg || (charged && sweepGun.HasChargedProjectileReady);
+                bool ready = (!bsg && id != 621) || (charged && sweepGun.HasChargedProjectileReady
+                    && (id != 621 || sweepGun.GetChargeFraction() >= 1f));
                 int beforeRelease = localBirths;
                 bool released = sweepGun.CeaseAttack(ready);
+                autoReload = sweepFired && module != null && module.GetModNumberOfShotsInClip(sweepGun.CurrentOwner) == 1;
+                if (capture && charged) StartCoroutine(CaptureView(tag));
                 string release = "";
-                if (bsg)
+                if (bsg || id == 621)
                 {
                     valid &= ready && released && beforeRelease == 0 && localBirths > 0;
-                    autoReload = sweepGun.ClipCapacity == 1;
                     release = ",\"chargeReady\":" + SynBool(ready) + ",\"released\":" + SynBool(released)
                         + ",\"heldMs\":" + (int)((SynNow - pressed) * 1000) + ",\"clipCapacity\":" + sweepGun.ClipCapacity
                         + ",\"beforeRelease\":" + beforeRelease;
@@ -1696,7 +1705,13 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             else while (!SweepSignal(tag + ".stop", tag))
             {
                 bool log = SynNow >= sample;
-                valid &= Census("fire", 0, log)[3] == 1;
+                var flight = Census("fire", 0, log);
+                valid &= flight[3] == 1;
+                if (capture && flight[8] > 0 && !log)
+                {
+                    StartCoroutine(CaptureView(tag));
+                    capture = false;
+                }
                 if (log) sample = SynNow + .1;
                 yield return null;
             }
@@ -1719,8 +1734,6 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                         CheckSyn(OwnsSweepGun(p) && p.CurrentGun == sweepGun, "Owner switched before quiet");
                         bool log = SynNow >= sample;
                         var c = Census("settle", epoch, log);
-                        // A one-shot BSG schedules its own reload on CeaseAttack.
-                        // It interrupts the quiet streak, not the integrity of the entire leg.
                         bool reloading = sweepGun.IsReloading;
                         reloadSeen |= reloading;
                         valid &= c[3] == 1 && (!reloading || autoReload);
@@ -1762,6 +1775,11 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                     {
                         bool log = SynNow >= sample;
                         var c = Census("drain", epoch, log);
+                        if (capture && c[8] > 0)
+                        {
+                            StartCoroutine(CaptureView(tag));
+                            capture = false;
+                        }
                         valid &= c[3] == 1;
                         if (bsg && epoch == 1 && log && c[2] != 0 && c[8] > 0) bsgDrawn = true;
                         if (log) sample = SynNow + .1;

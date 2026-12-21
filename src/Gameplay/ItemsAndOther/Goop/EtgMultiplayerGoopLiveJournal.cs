@@ -188,16 +188,19 @@ namespace EtgMultiplayer
 
         internal static int Budget(EtgMultiplayerGoopState goopState, int pending)
         {
-            if (pending <= Port.JournalCapacity / 4 || goopState.goopReplayJobActive
+            if (pending <= Port.DatagramsPerFrame * GoopWire.MaxOpsPerMessage || goopState.goopReplayJobActive
                 || goopState.goopResendQueue.Count != 0) return Port.DatagramsPerFrame;
             for (int i = 1; i < goopState.goopHostRequests.Length; i++)
                 if (goopState.goopHostRequests[i].hasReplay)
                     return Port.DatagramsPerFrame;
-            return Port.DatagramsPerFrame + 2;
+            const int electricBudget = Port.DatagramsPerFrame * 4;
+            int start = goopState.Capture.BatchSent;
+            int end = start + Math.Min(pending, electricBudget * GoopWire.MaxOpsPerMessage);
+            for (int index = start; index < end; ++index)
+                if (goopState.goopBatch[index].op == GoopWire.OpElectrifyLine) return electricBudget;
+            return pending > Port.JournalCapacity / 4 ? Port.DatagramsPerFrame + 2 : Port.DatagramsPerFrame;
         }
 
-        // Ops keep capture order. The live and resend lanes together never
-        // schedule more than four 14-record datagrams in a frame.
         internal static void Tick(Port port)
         {
             EtgMultiplayerGoopState goopState = port.State;

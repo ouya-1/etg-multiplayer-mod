@@ -400,7 +400,7 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     if not stop or stop["payload"].get("fired") is not True or ending[actor].get("fired") is not True:
         warn("NO_LOCAL_FIRE", actor)
     resolved = ending[actor].get("effectivePickupObjectId")
-    if resolved != gun and (gun, resolved) != (545, 544):
+    if resolved != gun and (gun, resolved) not in ((545, 544), (59, 699)):
         warn("EFFECTIVE_ID", actor)
     hits = [r for r in by_role[peer] if r["type"] == "client_sync_witness"]
     muzzle_routes = ("muzzle_lease", "muzzle_beam")
@@ -423,7 +423,7 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                 or (q.get("route") in muzzle_routes and
                     (gun not in (177, 345) or type(q.get("handId")) is not int or not q["handId"]
                      or not integral(q.get("operationId"), 1) or q["operationId"] > 65535))
-                or (resolved != gun and q.get("route") != "shadow_projectile")
+                or (resolved != gun and q.get("route") != ("shot77" if gun == 59 else "shadow_projectile"))
                 or not all(type(q.get(k)) is int and q[k] != 0 for k in ("entityId", "visualId"))
                 or (armed[peer] and hit["seq"] <= armed[peer]["seq"])):
             warn("WRONG_REMOTE_WITNESS", peer, hit, True)
@@ -449,6 +449,10 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                 and armed[actor]["seq"] < stop["seq"] < settle[-3]["seq"] < settle[-1]["seq"] < quiet["seq"]
                 and span(settle[-3], settle[-1]) >= 198 and all(clear(x, False) for x in settle[-3:])
                 and all(clear(x, False) for x in samples(actor, "owner_wait", epoch)))
+    if quiet and quiet["payload"].get("reloadSeen") is True:
+        owner_ok = (owner_ok and quiet["payload"].get("reloading") is False
+                    and all(row["payload"].get("reloading") is False
+                            for row in settle[-3:] + samples(actor, "owner_wait", epoch)))
     if gun == 21:
         release = stop["payload"] if stop else {}
         if stop:

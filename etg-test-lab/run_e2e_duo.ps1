@@ -14,6 +14,8 @@ param(
     [ValidateRange(1,3600)][int]$TimeoutSec = 150,
     [string]$OutDir = '',
     [switch]$SkipCompare,
+    [switch]$Gunslinger,
+    [switch]$ShotTrace,
     [string]$PickupIds = '',
     [string]$ShopCases = '',
     [string]$BossArenaMode = '',
@@ -190,6 +192,7 @@ function Compile-ModPlugin([string[]]$CsPaths, [string]$OutDll, [bool]$RefMod) {
         "/out:$OutDll",
         "/r:$managed\mscorlib.dll","/r:$managed\System.dll","/r:$managed\System.Core.dll",
         "/r:$managed\UnityEngine.dll","/r:$managed\UnityEngine.CoreModule.dll",
+        "/r:$managed\UnityEngine.ScreenCaptureModule.dll","/r:$managed\UnityEngine.ImageConversionModule.dll",
         "/r:$managed\Assembly-CSharp.dll","/r:$managed\Assembly-CSharp-firstpass.dll",
         "/r:$bepCore\BepInEx.dll","/r:$bepCore\0Harmony.dll"
     )
@@ -247,6 +250,15 @@ function New-RoleRuntime([string]$RoleName) {
 if ($Scenario -in @('gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep','shrine_pair_sweep','chest_key_sweep','shop_sweep','boss_arena_sweep','companion_sweep','refactor_live_verify')) { Write-NewEvidence (Join-Path $tempRun 'sweep-output.txt') $OutDir }
 $hostRt = New-RoleRuntime 'host'
 $cliRt  = New-RoleRuntime 'client'
+if ($Scenario -eq 'gun_sweep') {
+    if ($Gunslinger) { Write-NewEvidence (Join-Path $tempRun 'gunslinger.test') $runId }
+    if ($ShotTrace) {
+        foreach ($runtime in $hostRt, $cliRt) { Write-NewEvidence (Join-Path $runtime.Rt 'shot-trace.test') $runId }
+    }
+}
+if ($Mode -eq 'desktop' -and $Scenario -in 'gun_sweep','gun_goop') {
+    Write-NewEvidence (Join-Path $tempRun 'capture.test') $runId
+}
 
 $hostPort = 28101
 $cliPort  = 28102
@@ -342,8 +354,19 @@ try {
         Start-Sleep -Milliseconds 100
     } while ($true)
     Assert-LocalPath $OutDir
+    $checkpoint = Join-Path $tempRun 'checkpoint.json'
+    if ($Scenario -eq 'gun_sweep' -and (Test-Path -LiteralPath $checkpoint -PathType Leaf)) {
+        Assert-LocalPath $checkpoint
+        [IO.File]::Copy($checkpoint, (Join-Path $OutDir 'checkpoint.json'), $false)
+    }
     foreach ($roleName in 'host', 'client') {
         $rt = if ($roleName -eq 'host') { $hostRt } else { $cliRt }
+        if ($Mode -eq 'desktop' -and $Scenario -in 'gun_sweep','gun_goop') {
+            foreach ($image in Get-ChildItem -LiteralPath $rt.Rt -Filter 'view_*.png' -File) {
+                Assert-LocalPath $image.FullName
+                [IO.File]::Copy($image.FullName, (Join-Path $OutDir "$roleName.$($image.Name)"), $false)
+            }
+        }
         $sources = @{ 'events.ndjson' = $rt.Events; 'driver.json' = $rt.State; 'BepInEx.log' = $rt.BepLog; 'unity.log' = $rt.UnityLog }
         foreach ($suffix in $sources.Keys) {
             if (Test-Path -LiteralPath $sources[$suffix] -PathType Leaf) {
