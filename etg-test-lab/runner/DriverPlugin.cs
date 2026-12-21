@@ -1585,11 +1585,47 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         return (int[])PickupProbe("GunGateCensus", phase, epoch, publish);
     }
 
+    readonly Dictionary<int, BeamController> caseBeamObjects = new Dictionary<int, BeamController>();
+
+    void SampleCaseBeams(PlayerController p, string fields, HashSet<int> liveBeamIds, HashSet<int> nextBeamIds,
+                         ref int beamBirths, ref int beamPeak)
+    {
+        nextBeamIds.Clear();
+        if (sweepGun.ActiveBeams != null)
+            foreach (var entry in sweepGun.ActiveBeams)
+                if (entry.beam != null && entry.beam.gameObject.activeInHierarchy
+                    && ReferenceEquals(entry.beam.Owner, p) && ReferenceEquals(entry.beam.Gun, sweepGun))
+                {
+                    nextBeamIds.Add(entry.beam.GetInstanceID());
+                    caseBeamObjects[entry.beam.GetInstanceID()] = entry.beam;
+                }
+        foreach (int id in liveBeamIds)
+        {
+            BeamController beam;
+            if (caseBeamObjects.TryGetValue(id, out beam) && beam != null && beam.gameObject.activeInHierarchy
+                && ReferenceEquals(beam.Owner, p) && ReferenceEquals(beam.Gun, sweepGun)) nextBeamIds.Add(id);
+            else caseBeamObjects.Remove(id);
+        }
+        foreach (int id in liveBeamIds)
+            if (!nextBeamIds.Contains(id)) EmitEvent("beam_leave", fields + ",\"instance\":" + id + "}");
+        foreach (int id in nextBeamIds)
+            if (!liveBeamIds.Contains(id))
+            {
+                beamBirths++;
+                sweepFired = true;
+                EmitEvent("beam_enter", fields + ",\"instance\":" + id + "}");
+            }
+        beamPeak = Math.Max(beamPeak, nextBeamIds.Count);
+        liveBeamIds.Clear();
+        liveBeamIds.UnionWith(nextBeamIds);
+    }
+
     IEnumerable GunLeg(PlayerController p, string actor, bool regression)
     {
         bool local = role == actor;
         int id = sweepIds[sweepIndex], slot = actor == "host" ? 0 : clientLabSlot;
-        bool needMuzzle = id == 177 || id == 345;
+        Gun definition = PickupObjectDatabase.GetById(id) as Gun;
+        bool needMuzzle = definition != null && definition.usesContinuousMuzzleFlash;
         bool bsg = id == 21;
         double start = SynNow;
         // Both roles budget for charge and two possible quiet epochs, not a longer peer tail.
@@ -1607,7 +1643,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         localBirths = 0;
         if (local)
         {
-            Gun prefab = PickupObjectDatabase.GetById(id) as Gun;
+            Gun prefab = definition;
             sweepInventory = p.inventory;
             sweepOriginal = sweepInventory.AllGuns.ToArray();
             CheckSyn(prefab != null && prefab.PickupObjectId == id && !sweepInventory.ContainsGun(id)
@@ -1646,11 +1682,15 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                 yield return null;
             } while ((SynNow < baselineEnd || boundSamples < 3) && SynNow < due && valid);
             if (boundSamples < 3 || !valid) throw new TimeoutException("Unbound gun census: " + tag);
-            EmitEvent("gun_armed", fields + ",\"baseline\":" + SynBool(baseline) + "}");
+            EmitEvent("gun_armed", fields + ",\"continuous\":" + SynBool(local ? sweepGun.usesContinuousMuzzleFlash : needMuzzle) + ",\"baseline\":" + SynBool(baseline) + "}");
             PickupProbe("GunGateFire");
             bool capture = PeerFile("capture.test");
             foreach (object tick in RegressionBarrier(tag + ".armed")) yield return null;
             bool autoReload = false;
+            caseBeamObjects.Clear();
+            var liveBeamIds = new HashSet<int>();
+            var nextBeamIds = new HashSet<int>();
+            int beamBirths = 0, beamPeak = 0;
             if (local)
             {
                 double hold = needMuzzle ? 1.15 : .45;
@@ -1686,8 +1726,8 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                     }
                     if (log) sample = SynNow + .1;
                     valid &= b[3] == 1;
-                    if (module != null && module.shootStyle == ProjectileModule.ShootStyle.Beam
-                        && sweepGun.ActiveBeams != null && sweepGun.ActiveBeams.Count > 0 && b[0] > 0) sweepFired = true;
+                    SampleCaseBeams(p, fields, liveBeamIds, nextBeamIds, ref beamBirths, ref beamPeak);
+                    if (liveBeamIds.Count > 0 && b[0] > 0) sweepFired = true;
                     yield return null;
                 }
                 // Keep idle input suppressed. Do not force a reload, switch or clear effects.
@@ -1695,6 +1735,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                     && (id != 621 || sweepGun.GetChargeFraction() >= 1f));
                 int beforeRelease = localBirths;
                 bool released = sweepGun.CeaseAttack(ready);
+                SampleCaseBeams(p, fields, liveBeamIds, nextBeamIds, ref beamBirths, ref beamPeak);
                 if (originalFunds.HasValue)
                     sweepNote += ";funds=" + sweepGun.CurrencyCostPerShot + "->" + p.carriedConsumables.Currency;
                 autoReload = sweepFired && module != null && module.GetModNumberOfShotsInClip(sweepGun.CurrentOwner) == 1;
@@ -1707,7 +1748,9 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                         + ",\"heldMs\":" + (int)((SynNow - pressed) * 1000) + ",\"clipCapacity\":" + sweepGun.ClipCapacity
                         + ",\"beforeRelease\":" + beforeRelease;
                 }
-                EmitEvent("gun_stop", fields + ",\"fired\":" + SynBool(sweepFired) + ",\"births\":" + localBirths + release + "}");
+                SampleCaseBeams(p, fields, liveBeamIds, nextBeamIds, ref beamBirths, ref beamPeak);
+                EmitEvent("gun_stop", fields + ",\"fired\":" + SynBool(sweepFired) + ",\"births\":" + localBirths
+                    + ",\"beamBirths\":" + beamBirths + ",\"beamCount\":" + beamPeak + release + "}");
                 OwnFile(tag + ".stop", tag);
             }
             else while (!SweepSignal(tag + ".stop", tag))
@@ -1733,7 +1776,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                 string result;
                 if (local)
                 {
-                    int zeros = 0, births = localBirths;
+                    int zeros = 0, births = localBirths, observedBeams = beamBirths;
                     bool reloadSeen = false;
                     due = SynNow + (bsg ? 12 : 8);
                     sample = SynNow + .1;
@@ -1742,18 +1785,20 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                         CheckSyn(OwnsSweepGun(p) && p.CurrentGun == sweepGun, "Owner switched before quiet");
                         bool log = SynNow >= sample;
                         var c = Census("settle", epoch, log);
+                        SampleCaseBeams(p, fields, liveBeamIds, nextBeamIds, ref beamBirths, ref beamPeak);
                         bool reloading = sweepGun.IsReloading;
                         reloadSeen |= reloading;
                         valid &= c[3] == 1 && (!reloading || autoReload);
-                        if (reloading || c[0] != 0 || births != localBirths) zeros = 0;
+                        if (reloading || c[0] != 0 || births != localBirths || liveBeamIds.Count != 0 || observedBeams != beamBirths) zeros = 0;
                         else if (log) zeros++;
                         births = localBirths;
+                        observedBeams = beamBirths;
                         if (log) sample = SynNow + .1;
                         if (zeros < 3) yield return null;
                     }
                     bool quiet = zeros == 3 && valid && baseline && sweepFired;
                     EmitEvent(quiet ? "owner_quiet" : "owner_unproven", fields + ",\"epoch\":" + epoch
-                        + ",\"births\":" + births + ",\"zeros\":" + zeros + ",\"valid\":" + SynBool(valid)
+                        + ",\"births\":" + births + ",\"beamBirths\":" + beamBirths + ",\"beamCount\":" + beamPeak + ",\"zeros\":" + zeros + ",\"valid\":" + SynBool(valid)
                         + ",\"reloadSeen\":" + SynBool(reloadSeen) + ",\"reloading\":" + SynBool(sweepGun.IsReloading) + "}");
                     OwnFile(key + ".quiet", quiet ? "quiet" : "unproven");
                     bool revoked = false;
@@ -1761,9 +1806,10 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                     {
                         bool log = SynNow >= sample;
                         var c = Census("owner_wait", epoch, log);
+                        SampleCaseBeams(p, fields, liveBeamIds, nextBeamIds, ref beamBirths, ref beamPeak);
                         if (log) sample = SynNow + .1;
                         valid &= c[3] == 1;
-                        revoked |= c[0] != 0 || births != localBirths || sweepGun.IsReloading;
+                        revoked |= c[0] != 0 || births != localBirths || sweepGun.IsReloading || liveBeamIds.Count != 0 || observedBeams != beamBirths;
                         CheckSyn(OwnsSweepGun(p) && p.CurrentGun == sweepGun, "Owner switched during tail");
                         result = PickupRead(key + ".tail");
                         if (result == null) yield return null;

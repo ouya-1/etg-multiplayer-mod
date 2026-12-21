@@ -39,6 +39,9 @@ def direction(streams, gun, actor):
     stop = last(actor, "gun_stop")
     ending = last(actor, "case_end")
     fired = stop.get("fired") is True and ending.get("fired") is True
+    if stop.get("fired") is False and ending.get("fired") is True:
+        from sweep_gates import grade_projectile_tail
+        fired = grade_projectile_tail(streams, gun, actor)["witness"]["finalFire"]
     hits = payloads(peer, "client_sync_witness")
     shots = [hit for hit in hits if hit.get("route") not in ("muzzle_lease", "muzzle_beam")]
     native = payloads(actor, "shot_native")
