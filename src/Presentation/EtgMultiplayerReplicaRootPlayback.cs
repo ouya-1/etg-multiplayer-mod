@@ -69,7 +69,15 @@ namespace EtgMultiplayer
 
         internal void ObserveVisibility(bool visible)
         {
-            if (visible && !inView) checkOnWake = true;
+            if (visible && !inView && !checkOnWake)
+            {
+                var clip = animator.CurrentClip;
+                int current = animator.Playing && clip != null && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Loop
+                    ? EnemyChildPlayback.ReadFrame(animator) : -1;
+                var frame = current >= 0 ? clip.frames[current] : null;
+                checkOnWake = frame == null || frame.spriteId != actor.sprite.spriteId
+                    || frame.spriteCollection != actor.sprite.Collection;
+            }
             inView = visible;
         }
 

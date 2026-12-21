@@ -48,6 +48,24 @@ $code = @(
     Expect(a.enabled&&a.CurrentFrame==0&&s.actor.sprite.spriteId==0,"animator wake");
     s.rootPlayback.Restore();
  }
+ void CameraEdge(){
+    Start(6);
+    s.frameIndex=4;
+    int seeks=a.seeks;
+    foreach(int local in new[]{4,5,0,1,2,3,4,5}){
+        s.rootPlayback.ObserveVisibility(false);
+        a.clipTime=a.previous=s.actor.sprite.spriteId=local;
+        s.rootPlayback.ObserveVisibility(true);Step();
+        Expect(a.CurrentFrame==local&&s.actor.sprite.spriteId==local&&a.seeks==seeks,
+            "camera edge rewound healthy loop to stale snapshot");
+    }
+    s.rootPlayback.ObserveVisibility(false);
+    s.actor.sprite.Collection=new tk2dSpriteCollectionData();
+    s.rootPlayback.ObserveVisibility(true);Step();
+    Expect(a.CurrentFrame==4&&s.actor.sprite.Collection==c.frames[4].spriteCollection,
+        "camera re-entry missed damaged atlas");
+    s.rootPlayback.Restore();
+ }
  void Stalls(int n){
     Start(n);
     for(int i=0;i<40;i++){s.frameIndex=(byte)(1+(i/10)%(n-1));Step();}
@@ -146,7 +164,7 @@ $code = @(
  }
  public static string Verify(){
     var test=new Probe();
-    test.PingPong();test.Stalls(2);
+    test.CameraEdge();test.PingPong();test.Stalls(2);
     foreach(int n in new[]{4,6,8,13,16}){test.Reentry(n);test.Stalls(n);}
     test.Holds();
     return "BULLAT_SHORT_LOOP PASS checks="+test.checks+" failures=0 C#5 in-memory, native=false";

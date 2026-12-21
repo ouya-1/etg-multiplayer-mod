@@ -7335,7 +7335,12 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         {
             CheckSyn((bool)Member(mod, "sessionStarted") && p != null && p.CurrentRoom != null,
                 "Lost enemy_sweep session");
-            if (enemyRun == null) enemyRun = EnemyCases(mod, p);
+            if (enemyRun == null)
+            {
+                string route = Env("BAT_ROUTE");
+                enemyRun = String.IsNullOrEmpty(route) || !String.IsNullOrEmpty(Env("ENEMY_GUIDS"))
+                    ? EnemyCases(mod, p) : ObserveBatRoute(mod, p, route);
+            }
             if (!enemyRun.MoveNext()) Done();
         }
         catch (Exception e)
