@@ -473,11 +473,17 @@ namespace EtgMultiplayer
             bool held = PassiveItem.IsFlagSetAtAll(flagType);
             EtgMultiplayerPlugin plugin = Instance;
             if (held || plugin == null || !plugin.sessionStarted || !plugin.hosting || plugin.IsClient) return held;
+            HashSet<int> owned = flagType == typeof(ChamberOfEvilItem) ? new HashSet<int>() : null;
             foreach (Peer peer in plugin.peers.Values)
-                if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout && !peer.recoveryRequired
-                    && !peer.transportRecoveryPending
-                    && ((flagType == typeof(AmazingChestAheadItem) && peer.hasChestFriendship)
-                        || (flagType == typeof(BankBagItem) && peer.hasBankBag))) return true;
+            {
+                if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout || peer.recoveryRequired || peer.transportRecoveryPending) continue;
+                if ((flagType == typeof(AmazingChestAheadItem) && peer.hasChestFriendship)
+                    || (flagType == typeof(BankBagItem) && peer.hasBankBag)) return true;
+                if (owned != null && !peer.hostResumeRequired) plugin.CollectPersonalSlotOwnedIds(peer.assignedSlot, owned);
+            }
+            if (owned != null)
+                foreach (int id in owned)
+                    if (PickupObjectDatabase.GetById(id) is ChamberOfEvilItem) return true;
             return false;
         }
 
@@ -496,7 +502,8 @@ namespace EtgMultiplayer
                     Type operandType = instructions[index - 2].operand as Type;
                     if (operandType != null
                         && (typeof(BankBagItem).IsAssignableFrom(operandType)
-                            || typeof(AmazingChestAheadItem).IsAssignableFrom(operandType)))
+                            || typeof(AmazingChestAheadItem).IsAssignableFrom(operandType)
+                            || operandType == typeof(ChamberOfEvilItem)))
                     {
                         instructions[index].operand = replacement;
                     }
@@ -548,8 +555,16 @@ namespace EtgMultiplayer
             for (int slot = 1; slot <= MaxPeers; slot++)
             {
                 if (!plugin.CoopSlotConnected(slot)) continue;
-                float[] values = plugin.statsTable.ValuesFor(slot);
-                if (values != null) value += values[4];
+                if (stat == PlayerStats.StatType.Curse)
+                {
+                    byte curse;
+                    if (plugin.curseBySlot.TryGetValue(slot, out curse)) value += curse;
+                }
+                else
+                {
+                    float[] values = plugin.statsTable.ValuesFor(slot);
+                    if (values != null) value += values[4];
+                }
             }
             return value;
         }
@@ -561,7 +576,9 @@ namespace EtgMultiplayer
             MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "RoomRewardCoolness");
             List<CodeInstruction> instructions = new List<CodeInstruction>(original);
             for (int index = 1; index < instructions.Count; index++)
-                if (instructions[index].Calls(getter) && instructions[index - 1].opcode == OpCodes.Ldc_I4_4)
+                if (instructions[index].Calls(getter) && (instructions[index - 1].opcode == OpCodes.Ldc_I4_4
+                    || (instructions[index - 1].opcode == OpCodes.Ldc_I4_S
+                        && Convert.ToInt32(instructions[index - 1].operand) == (int)PlayerStats.StatType.Curse)))
                 {
                     instructions[index].opcode = OpCodes.Call;
                     instructions[index].operand = replacement;
