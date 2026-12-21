@@ -3320,7 +3320,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         if (active == null || !active.gateArmed || shot == null) return;
         active.gateProjectiles.Add(shot);
         int borrow;
-        active.gateBorrow.TryGetValue(shot, out borrow);
+        if (!active.gateBorrow.TryGetValue(shot, out borrow)) { borrow = ++active.nextBorrow; active.gateBorrow[shot] = borrow; }
         foreach (var trail in shot.GetComponentsInChildren<TrailController>(true))
         {
             active.gateBoundTrails.Remove(trail);
@@ -3791,7 +3791,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         {
             MethodInfo spawn = AccessTools.Method(typeof(Projectile), "OnSpawned", Type.EmptyTypes);
             MethodInfo end = AccessTools.Method(typeof(Projectile), "OnDespawned", Type.EmptyTypes);
-            MethodInfo capture = AccessTools.Method(t, "CapturePlayerShotNative");
+            MethodInfo capture = SyncMethod(t, "CaptureLocalPlayerShot", typeof(void), false, typeof(Projectile));
             if (spawn != null && end != null && capture != null)
             {
                 Patch(spawn, "GatePoolSpawn", null); Patch(end, "GatePoolEnd", null);

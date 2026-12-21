@@ -71,6 +71,7 @@ $nativeMembers = Pieces $native @(
     'DecidePlayerShotSend','ClassifyShotDecision','PlayerShotAppearanceChanged','PlayerShotModelColorKey',
     'PlayerShotCorrectionThreshold','PlayerShotVelocityChanged','ShotVelocityDeltaExceeded','PlayerShotAngleDelta',
     'ResetTeammateShot','PlayerShotKey','BuildPlayerShotPacket','CaptureLocalPlayerShot','CapturePlayerShotNative','PlayerShotCaptureCurrent',
+    'playerShotBodyRenderers','PlayerShotHasIndexedMesh','PlayerShotRendererHasGeometry',
     'ReadLocalPlayerShot','ForgetLocalPlayerShot','PlayerShotOwnerChanging','playerShotFramesSent','playerShotReplayFramesSent','playerShotModelCreated','playerShotModelScanTicks'
 )
 $leaseMembers = Pieces $lease @('PlayerShotHeaderSize','PlayerShotSourceOffset','PlayerShotOwnerLease','playerShotOwners','playerShotLifetime',
@@ -88,6 +89,13 @@ $parts.Add((Source 'src/Networking/EtgMultiplayerCompatShotShellWire.cs'))
 $parts.Add((Source 'src/Gameplay/Combat/EtgMultiplayerPlayerShotLifecycleCountersCore.cs'))
 $members = @($bridge) + @($nativeMembers) + @($leaseMembers)
 $parts.Add((Tree ("using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n} }") 'ProductionBridgesAndCapture.cs'))
+
+# Reuse the managed Unity renderer model; keep the real production visibility predicates.
+$renderFixture = Source 'etg-test-lab/offline/Gameplay/PlayerShotProductionTests.cs'
+$renderTypes = foreach ($type in @('Component','Renderer','Mesh','MeshFilter','MeshRenderer','SkinnedMeshRenderer','LineRenderer','TrailRenderer','ParticleSystem','ParticleSystemRenderMode','ParticleSystemRenderer')) {
+    (Body $renderFixture $type).ToString()
+}
+$parts.Add((Tree ("using System.Collections.Generic; namespace UnityEngine {" + ($renderTypes -join [char]10) + "}") 'UnityRenderFixture.cs'))
 
 $fixturePath = Join-Path $PSScriptRoot '../Networking/test_t3_p3_w20_12.ps1'
 $tokens = $parseErrors = $null
@@ -108,7 +116,7 @@ $fixture = $fixture.Replace('public struct Vector2 {', 'public struct Vector2 { 
 $fixture = $fixture.Replace('public class Transform {', 'public class Transform { public Vector3 eulerAngles,lossyScale=new Vector3{x=1,y=1,z=1};')
 $fixture = $fixture.Replace('public static class Mathf {', 'public static class Mathf { public static int Clamp(int x,int lo,int hi){return Math.Max(lo,Math.Min(hi,x));}')
 $fixture = $fixture.Replace('public static class Time {', 'public static class Time { public static float timeScale=1;')
-$fixture = $fixture.Replace('public class Projectile {', 'public static class BraveTime {public static float DeltaTime=.06f;} public static class Color {public static Color32 white=new Color32{r=255,g=255,b=255,a=255};} public class Body {public Vector2 Velocity;} public class Renderer {public bool enabled=true;} public class Projectile { public Body specRigidbody=new Body(); public bool HasDefaultTint; public Color32 DefaultTintColor; public tk2dBaseSprite child;')
+$fixture = $fixture.Replace('public class Projectile {', 'public static class BraveTime {public static float DeltaTime=.06f;} public static class Color {public static Color32 white=new Color32{r=255,g=255,b=255,a=255};} public class Body {public Vector2 Velocity;} public class Projectile { public void GetComponentsInChildren<T>(bool inactive,List<T> result) where T:class { result.Clear(); var body=child==null?null:child.renderer; if(body is T && (inactive || body.gameObject.activeInHierarchy)) result.Add(body as T); } public Body specRigidbody=new Body(); public bool HasDefaultTint; public Color32 DefaultTintColor; public tk2dBaseSprite child;')
 $fixture = $fixture.Replace('public class tk2dBaseSprite {','public class tk2dBaseSprite {public int spriteId=331; public bool FlipX,FlipY,IsPerpendicular;public float HeightOffGround;public Renderer renderer=new Renderer();public Vector2 scale=Vector2.one; public Color32 color;')
 $fixture = $fixture.Replace('PlayerShotSprite(Projectile proj){return null;}','PlayerShotSprite(Projectile proj){return proj.child;}')
 $fixture = $fixture.Replace('DescribePlayerShot(Projectile proj){return null;}','DescribePlayerShot(Projectile proj){return proj.child==null?null:new NetworkProjectile{kind=2,template=38};}')
