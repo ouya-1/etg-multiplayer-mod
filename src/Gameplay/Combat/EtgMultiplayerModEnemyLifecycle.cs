@@ -216,6 +216,7 @@ namespace EtgMultiplayer
             public bool gone;
             public bool inactive;
             public bool engaged;
+            public bool sniperWolfChecked;
             // Authority-side weapon visibility (enemy-pose flag bits 3-4, negative
             // polarity: set = the authority is not drawing it).  False means "no
             // information" as well as "not hidden", which is exactly what the
@@ -2641,6 +2642,12 @@ namespace EtgMultiplayer
                 }
                 if (st.lastPacket < -50f) continue; // no snapshot yet
                 ApplyEnemyPresence(st);
+                if (st.engaged && !st.sniperWolfChecked && !st.inactive && !st.gone)
+                {
+                    st.sniperWolfChecked = true;
+                    if (st.actor.IdentifierForEffects == AIActor.EnemyTypeIdentifier.SNIPER_TYPE)
+                        SendSniperWolfOnEngagement(st);
+                }
                 Vector3 target = InterpEnemyHistory(st, interval);
                 Vector3 cur = st.actor.transform.position;
                 float distSq = (cur - target).sqrMagnitude;

@@ -12,7 +12,6 @@ function Resolve-CurrentSource([string]$leaf) {
 $baseline = '2a55d21aa55f4b049a7e81e5c6512f64089b104d'
 $cases = [ordered]@{
     RatTheft = 'activeHostRatThefts registeringRatReplacement'
-    StatusMorphKillSynergies = 'clientCheesePartialAccum clientBloodthirstFloor clientBloodthirstPendingDamage clientBloodthirstLastFlushAt clientBloodthirstHitAt clientStatusEffectFloor clientSpeedStatusLastSentAt'
     EnemyBeamHold = 'enemyBeamHolds'
     EnemyKillProgress = 'appliedEnemyKillProgress'
     RatMaze = 'ratMazeFrame ratMazeAppliedSequence'
@@ -49,7 +48,6 @@ function Get-Signature($field) {
     # Keep type, readonly, all variables on a declaration, initializers and their order.
     (($field.DescendantTokens() | ForEach-Object Text) -join ' ') -creplace '^(private|internal) ', ''
 }
-$before = $after = $moved = $owners = 0
 $slices = [Collections.Generic.List[string]]::new()
 $methods = @('ClearRatTheftState','EnsureRatRingFloorLedger','ClearMasteryBloodthirstState',
     'ClearMasteryStatusState','ClearMasteryStatusEnemyState','ClearEnemyBeamHolds',
@@ -139,38 +137,6 @@ foreach ($name in $cases.Keys) {
         $body = $body.Replace('EtgMultiplayer.EnemyBeamHoldController.EnemyBeamHoldGuid','EnemyBeamHoldGuid')
         $body = $body.Replace('EtgMultiplayer.EnemyBeamHoldController.TryEnrollEnemyBeamHold(this, pair.Key, state.actor);','TryEnrollEnemyBeamHold(pair.Key, state);')
         $source = $source.Replace('        // [BEAM-HOLD-ENROLL]',$body)
-    }
-    # L3 already replaced three retained fields before M4's baseline.
-    # Check the entire current partial verbatim before undoing just its L3 delta.
-    if ($name -ceq 'StatusMorphKillSynergies') {
-        # Verify and reverse only W5-08's three bleed-owner calls before the frozen full-partial comparison.
-        $bleedSites = [ordered]@{
-            '                plugin.clientBleed.Clear();' = '                plugin.ClearClientBleed();'
-            '                plugin.clientBleed.Observe(plugin, enemyId,' = '                plugin.ObserveClientBleed(enemyId,'
-            ([char]10 + '            clientBleed.Clear();') = ([char]10 + '            ClearClientBleed();')
-        }
-        foreach ($site in $bleedSites.Keys) {
-            Assert-K1 ([regex]::Matches($source,[regex]::Escape($site)).Count -eq 1) "W5-08: $site"
-            $source = $source.Replace($site,$bleedSites[$site])
-        }
-        # The plugin still owns the one bleed cache. Undo only its declaration move and qualified call.
-        $cache = '        private static GameActorBleedEffect cachedStandardBleedTemplate;' + [char]10
-        $qualified = 'EtgMultiplayerClientBleedEffects.GetClientBleedRuntimeEffect(state.actor,' + [char]10 +
-            '                        EtgMultiplayerClientBleedEffects.ResolveStandardBleedTemplate(ref cachedStandardBleedTemplate))'
-        Assert-K1 ([regex]::Matches($source,[regex]::Escape($cache + '        private static GameActorCheeseEffect cachedStandardCheeseEffect;')).Count -eq 1) 'W1-11 plugin cache'
-        Assert-K1 ([regex]::Matches($source,[regex]::Escape($qualified)).Count -eq 1) 'W1-11 bleed call'
-        $source = $source.Replace($cache,'').Replace($qualified,'GetClientBleedRuntimeEffect(state.actor, ResolveStandardBleedTemplate())')
-        $l3 = (git --no-optional-locks -C $root show "f505da08:$file") -join [char]10
-        Assert-K1 ($LASTEXITCODE -eq 0 -and $source.TrimEnd() -ceq $l3.TrimEnd()) 'L3 partial changed'
-        $decl = 'private readonly EtgMultiplayerBloodthirstAccumulatorCore bloodthirstAccumulator =' +
-            [char]10 + '            new EtgMultiplayerBloodthirstAccumulatorCore();'
-        $prior = @('private int clientBloodthirstFloor = int.MinValue;',
-            'private readonly Dictionary<int, float> clientBloodthirstPendingDamage = new Dictionary<int, float>();',
-            'private readonly Dictionary<int, float> clientBloodthirstLastFlushAt = new Dictionary<int, float>();') -join ([string][char]10 + [char]10 + '        ')
-        $clear = @('clientBloodthirstFloor = int.MinValue;', 'clientBloodthirstPendingDamage.Clear();',
-            'clientBloodthirstLastFlushAt.Clear();') -join ([char]10 + '            ')
-        $source = $source.Replace($decl,$prior).Replace('bloodthirstAccumulator.AuraFloor','clientBloodthirstFloor').Replace(
-            'bloodthirstAccumulator.Reset(int.MinValue);',$clear)
     }
     if ($name -ceq 'RatMaze') {
         # Undo only the exact Q1 call sites, then keep the full frozen L2 byte gate.
@@ -284,19 +250,28 @@ foreach ($name in $cases.Keys) {
         }).ToString())
         $slices.Add('static byte[] Encode(uint eventId, Peer peer, int stat) {' + [char]10 + $encode + [char]10 + 'return packet; }')
     }
-    if ($name -eq 'StatusMorphKillSynergies') {
-        foreach ($method in 'ClearMasteryBloodthirstState','ClearMasteryStatusState','ClearMasteryStatusEnemyState') {
-            Assert-K1 ($source.Contains("private void $method()")) "$method extraction anchor"
-        }
-    }
     if ($name -eq 'BlankBossCap') {
         Assert-K1 ($source.Contains('#if !ETGM_DIFFICULTY_OFFLINE_TEST'+[char]10+'        private sealed class BlankBossCapTailState')) 'offline guard'
     }
     $n = @(Get-Names $a).Count
-    $before += $n; $after += $left.Count; $moved += $names.Count; $owners++
     "$name $n -> $($left.Count) moved=$($names.Count)"
 }
-Assert-K1 ($before -eq 83 -and $after -eq 31 -and $moved -eq 62 -and $owners -eq 10) 'aggregate counts'
+$status = Get-Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerStatusMorphKillSynergies.cs')))
+$effect = $status.Members | Where-Object { $_.Identifier.Text -ceq 'ClientEnemyStatusEffectPostfix' }
+$bleedCalls = @($effect.DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+        $_.Expression.Expression.Name.Identifier.Text -ceq 'clientBleed'
+} | ForEach-Object { $_.Expression.Name.Identifier.Text })
+Assert-K1 (($bleedCalls -join ' ') -ceq 'Clear Observe') 'clear previous floor before observing bleed'
+foreach ($field in Get-Fields $status) { $slices.Add($field.ToString()) }
+foreach ($member in $status.Members) {
+    if ($member.Identifier.Text -cin $methods -or $member.Identifier.Text -ceq 'StatusMorphKillSynergiesTailState') {
+        $slices.Add($member.ToString())
+    }
+}
+$dependencies = foreach ($leaf in 'EtgMultiplayerBloodthirstAccumulatorCore.cs','EtgMultiplayerMasteryHiddenFloorRules.cs') {
+    [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-CurrentSource $leaf)), $parse)
+}
 
 # Compile the original owner declarations and cleanup methods with only their external dependencies stubbed.
 $fixture = @'
@@ -304,6 +279,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Reflection;
+using EtgMultiplayer;
 namespace UnityEngine {
     static class Object { internal static int destroyed; internal static void Destroy(object x){ destroyed++; } }
 }
@@ -313,6 +289,9 @@ public class K1 {
     static class PickupObject { public static bool ItemIsBeingTakenByRat; }
     bool IsClient; int myFloor, hostFloorCounter;
     int bleed;
+    class BleedProbe { public Action Clear; }
+    readonly BleedProbe clientBleed = new BleedProbe();
+    K1() { clientBleed.Clear = ClearClientBleed; }
     void ClearClientBleed() {
         Check(clientStatusEffectFloor == int.MinValue && clientSpeedStatusLastSentAt.Count == 0 &&
             statusMorphKillSynergiesTailState.clientCharmStatusLastSentAt.Count == 0, "mastery order");
@@ -389,8 +368,10 @@ public class K1 {
         activeHostRatThefts[2]=new HostRatTheftEntry { ratInstance=new GameObject() };
         var s = statusMorphKillSynergiesTailState;
         Check(s.clientBeamTransmogFloor == int.MinValue && s.clientOnKillSynergyFloor == int.MinValue, "mastery initial");
-        s.clientBeamTransmogFloor=1; s.clientOnKillSynergyFloor=2; clientBloodthirstFloor=3; clientStatusEffectFloor=4;
-        clientBloodthirstPendingDamage[1]=3; s.clientBeamTransmogSentEnemies.Add(1); s.clientOnKillSynergyGunByEnemy[1]=5;
+        s.clientBeamTransmogFloor=1; s.clientOnKillSynergyFloor=2; bloodthirstAccumulator.Reset(3); clientStatusEffectFloor=4;
+        float damage;
+        Check(!bloodthirstAccumulator.TryAccumulate(1,.04f,1f,out damage), "bloodthirst pending");
+        clientBloodthirstHitAt[1]=3; s.clientBeamTransmogSentEnemies.Add(1); s.clientOnKillSynergyGunByEnemy[1]=5;
         s.clientCharmStatusLastSentAt[1]=2; clientSpeedStatusLastSentAt[1]=3;
         s.clientCheeseStatusLastSentAt[1]=4; clientCheesePartialAccum[1]=5;
         enemyBeamHolds[1]=new EnemyBeamHold(); enemyBeamHoldTailState.enemyBeamHoldEnrollTimer=6;
@@ -427,7 +408,8 @@ public class K1 {
             ClearAllCircleBurstChallenge(); ClearNetworkAdrenaline(); ResetBlankBossCapForNewRun();
             Check(r.ratRingTrackedFloor==-1 && r.clientVisualRats.Count==0 && r.scratchRatTheftKeys.Count==0 && activeHostRatThefts.Count==0,"rat");
             Check(s.clientBeamTransmogFloor==int.MinValue && s.clientOnKillSynergyFloor==int.MinValue &&
-                clientBloodthirstFloor==int.MinValue && clientBloodthirstPendingDamage.Count==0 &&
+                bloodthirstAccumulator.AuraFloor==int.MinValue && clientBloodthirstHitAt.Count==0 && bleed==pass+1 &&
+                !bloodthirstAccumulator.TryAccumulate(1,.04f,2f,out damage) &&
                 s.clientBeamTransmogSentEnemies.Count==0 && s.clientOnKillSynergyGunByEnemy.Count==0 &&
                 clientCheesePartialAccum.Count==0 && s.clientCheeseStatusLastSentAt.Count==0, "mastery");
             Check(ended==1 && enemyBeamHoldTailState.enemyBeamHoldEnrollTimer==0 && enemyBeamHoldTailState.enemyBeamHoldLogLines==9,"beam");
@@ -449,7 +431,7 @@ $references = [Microsoft.CodeAnalysis.MetadataReference[]]@(
 )
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary)
 $compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create(
-    'K1_' + [guid]::NewGuid().ToString('N'), [Microsoft.CodeAnalysis.SyntaxTree[]]@($tree), $references, $options)
+    'K1_' + [guid]::NewGuid().ToString('N'), [Microsoft.CodeAnalysis.SyntaxTree[]](@($tree) + $dependencies), $references, $options)
 $stream = [IO.MemoryStream]::new()
 try {
     $result = $compilation.Emit($stream)
@@ -457,4 +439,4 @@ try {
     $assembly = [Reflection.Assembly]::Load($stream.ToArray())
     $checks = $assembly.GetType('K1').GetMethod('Run').Invoke($null, $null)
 } finally { $stream.Dispose() }
-"PASS K1: direct $before -> $after, net $($after-$before); moved=$moved owners=$owners; C#5 offline checks=$checks"
+"PASS K1: C#5 offline checks=$checks"

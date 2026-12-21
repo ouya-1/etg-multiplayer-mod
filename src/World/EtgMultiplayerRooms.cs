@@ -786,15 +786,22 @@ namespace EtgMultiplayer
             }
         }
 
-        private static int LiveRoomClearEnemies(RoomHandler room)
+        private int LiveRoomClearEnemies(RoomHandler room)
         {
             List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
             if (enemies == null) return 0;
             int live = 0;
+            HashSet<int> firstWave = null;
             for (int i = 0; i < enemies.Count; i++)
             {
                 AIActor actor = enemies[i];
                 if (actor == null || actor.IsGone || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
+                if (live == 0 && !IsClient)
+                {
+                    if (roomItemFloors.EnterYellowChamberFloor(hostFloorCounter)) remoteYellowChamberCharmed.Clear();
+                    firstWave = roomItemFloors.BeginYellowChamberWave(NetworkRoomKey(room.area.basePosition));
+                }
+                if (firstWave != null && !actor.IsInReinforcementLayer) firstWave.Add(actor.GetInstanceID());
                 live++;
             }
             return live;
