@@ -838,7 +838,7 @@ namespace EtgMultiplayer
             }
             int count;
             bool hasSynergy = !plugin.IsCoopDown(plugin.mySlot)
-                && PlayerController.AnyoneHasActiveBonusSynergy(CustomSynergyType.HIDDEN_TECH_FLARE, out count);
+                && ScopedTeamSynergy(CustomSynergyType.HIDDEN_TECH_FLARE, out count);
             plugin.SendEnvironmentTrapRequest(__0.transform,
                 hasSynergy ? TableTechHeatSynergyTrapAction : TableTechHeatTrapAction);
         }
@@ -863,7 +863,8 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            hasSynergy |= __instance.TeamHasTableHeatSynergy(slot, gm);
+            int teamCount;
+            hasSynergy |= ScopedTeamSynergy(CustomSynergyType.HIDDEN_TECH_FLARE, out teamCount);
             TableFlipItem prefab = ResolveTableFlipPrefab(false, true);
             if (prefab != null && (prefab.TableHeatEffect != null || prefab.TableHeatSynergyEffect != null))
             {
@@ -871,48 +872,6 @@ namespace EtgMultiplayer
                     gm.Dungeon, position, prefab, hasSynergy, slot));
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
-            return false;
-        }
-
-        private bool TeamHasTableHeatSynergy(int sender, GameManager gm)
-        {
-            int count;
-            if (!IsCoopDown(0) && PlayerController.AnyoneHasActiveBonusSynergy(CustomSynergyType.HIDDEN_TECH_FLARE, out count)) return true;
-            if (gm.SynergyManager == null || gm.SynergyManager.synergies == null) return false;
-            // Only combine ingredients within one living seat, never across inventories.
-            foreach (Peer peer in peers.Values)
-            {
-                int slot = peer.assignedSlot;
-                PlayerVitals vitals;
-                Peer body;
-                if (slot <= 0 || slot == sender || peer.lastRx >= PeerTimeout || peer.recoveryRequired
-                    || peer.hostResumeRequired || peer.transportRecoveryPending || IsSlotDownOrDeadForMastery(slot)
-                    || !remotePlayers.TryGetValue(slot, out body) || !playerVitals.TryGetValue(slot, out vitals)
-                    || vitals == null || Time.unscaledTime - vitals.lastPacket > 3f || string.IsNullOrEmpty(vitals.equipText)) continue;
-                HashSet<int> items = new HashSet<int>();
-                PersonalLootDedupRules.ParseEquipmentIds(vitals.equipText, items);
-                foreach (AdvancedSynergyEntry entry in gm.SynergyManager.synergies)
-                {
-                    if (entry == null || entry.bonusSynergies == null || !entry.bonusSynergies.Contains(CustomSynergyType.HIDDEN_TECH_FLARE)
-                        || entry.ActivationStatus == SynergyEntry.SynergyActivation.INACTIVE
-                        || entry.ActivationStatus == SynergyEntry.SynergyActivation.DEMO) continue;
-                    bool gunGate = entry.MandatoryGunIDs.Count > 0 || (entry.RequiresAtLeastOneGunAndOneItem && entry.OptionalGunIDs.Count > 0);
-                    if (gunGate && !entry.ActiveWhenGunUnequipped && !entry.MandatoryGunIDs.Contains(body.remoteGunId)
-                        && !entry.OptionalGunIDs.Contains(body.remoteGunId)) continue;
-                    int mg = System.Linq.Enumerable.Count(entry.MandatoryGunIDs, items.Contains), mi = System.Linq.Enumerable.Count(entry.MandatoryItemIDs, items.Contains);
-                    int og = System.Linq.Enumerable.Count(entry.OptionalGunIDs, items.Contains), oi = System.Linq.Enumerable.Count(entry.OptionalItemIDs, items.Contains);
-                    bool complete = !entry.IgnoreLichEyeBullets && System.Linq.Enumerable.Any(items, id => PickupObjectDatabase.GetById(id) is SynergyCompletionItem);
-                    bool mixed = entry.MandatoryItemIDs.Count > 0 && entry.MandatoryGunIDs.Count == 0 && entry.OptionalGunIDs.Count > 0 && entry.OptionalItemIDs.Count == 0;
-                    if (complete && ((entry.MandatoryGunIDs.Count > 0 && mg > 0) || (mixed && og > 0))) { mg++; mi++; }
-                    if (mg < entry.MandatoryGunIDs.Count || mi < entry.MandatoryItemIDs.Count) continue;
-                    int guns = entry.MandatoryGunIDs.Count + og, heldItems = entry.MandatoryItemIDs.Count + oi;
-                    if (complete && guns > 0 && (entry.MandatoryGunIDs.Count > 0 || mixed || entry.RequiresAtLeastOneGunAndOneItem))
-                    { guns++; heldItems++; }
-                    if (entry.RequiresAtLeastOneGunAndOneItem && entry.MandatoryGunIDs.Count + entry.OptionalGunIDs.Count > 0
-                        && entry.MandatoryItemIDs.Count + entry.OptionalItemIDs.Count > 0 && (guns == 0 || heldItems == 0)) continue;
-                    if (guns + heldItems >= Mathf.Max(2, entry.NumberObjectsRequired)) return true;
-                }
-            }
             return false;
         }
 

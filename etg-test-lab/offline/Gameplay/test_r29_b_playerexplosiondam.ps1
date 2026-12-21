@@ -218,6 +218,8 @@ Member $d 'private sealed class DevolverHit'
 Member $d 'private void FinishHeldHits('
 Member $f 'private sealed class FreezeHitAction'
 Member $f 'private static byte[] BuildFreezeHitPacket('
+'private sealed class KillSynergyCollision { [ThreadStatic] internal static KillSynergyCollision current; internal int enemy; internal HitTicket hit; }'
+Member (Source StatusMorphKillSynergies) 'private static void NoteKillSynergyHitPublished('
 Member (Source World) 'private bool IsWorldSessionEnvelopeReady('
 foreach ($prefix in 'private static bool IsFinite(', 'private bool ActiveHit(', 'private static uint EncodeEnemyHitEffects(',
     'private void QueueEnemyHit(', 'private sealed class DamageObservation', 'private sealed class NativeCombatOwner',

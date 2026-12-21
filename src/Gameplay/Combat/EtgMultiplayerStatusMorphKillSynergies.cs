@@ -769,15 +769,14 @@ namespace EtgMultiplayer
                     current = new KillSynergyCollision { projectile = __instance, enemy = id };
             }
 
-            public static void Published(PendingEnemyHit hit)
-            {
-                if (current == null || current.hit.owner != null || hit.poolIndex < 0 || hit.packet != hit.envelope68
-                    || (hit.payload32[6] & 0xfc) != 0 || BitConverter.ToUInt16(hit.payload32, 8) != current.enemy
-                    || BitConverter.ToUInt32(hit.payload32, 12) != hit.sequence) return;
-                current.hit = new HitTicket(hit);
-            }
-
             public static void Finalizer(KillSynergyCollision __state) { current = __state; }
+        }
+
+        private static void NoteKillSynergyHitPublished(int enemyId, HitTicket ticket)
+        {
+            KillSynergyCollision binding = KillSynergyCollision.current;
+            if (binding != null && binding.enemy == enemyId && binding.hit.owner == null
+                && ticket.owner.poolIndex >= 0) binding.hit = ticket;
         }
 
         private static void ClientOnKilledSynergyHitPostfix(OnKilledEnemySynergyProcessor __instance,

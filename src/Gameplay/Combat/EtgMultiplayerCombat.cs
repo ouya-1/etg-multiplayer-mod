@@ -1430,6 +1430,7 @@ namespace EtgMultiplayer
                     && !HoldDevolverHit(id, packet, ticket)) return;
                 PublishHit(pending);
                 published = true;
+                if (kind == 0) NoteKillSynergyHitPublished(id, ticket);
                 if (nativePlayerDamageFlags == 0 && currentSharkHit != null
                     && currentSharkHit.enemyId == id && currentSharkHit.ticket.owner == null)
                     currentSharkHit.ticket = ticket;

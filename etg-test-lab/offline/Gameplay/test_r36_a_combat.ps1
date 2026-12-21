@@ -126,6 +126,10 @@ public sealed class EtgMultiplayerPlugin {
     Part $h 'private int hostHitBudget =' '// ShaderProjModifier.Start'
     Part $h 'private const int EnemyHitGlitter =' 'private void InstallCombatHooks('
     Part $h 'public static void NetworkDamagePostfix(' 'private void ConfigureEnemyHitCollider('
+    if ($c.Contains('NoteKillSynergyHitPublished(')) {
+        'private sealed class KillSynergyCollision { [ThreadStatic] internal static KillSynergyCollision current; internal int enemy; internal HitTicket hit; }'
+        Member (Src StatusMorphKillSynergies) NoteKillSynergyHitPublished
+    }
     Part $c 'private void QueueEnemyHit(' 'private struct CollectedHitAck'
     Part $h 'private struct CollectedHitAck' 'private void FlushInitialHits('
     Part $c 'private void FlushInitialHits(' 'private string RemoteHitSource('
@@ -288,6 +292,7 @@ public sealed class EtgMultiplayerPlugin {
     void TryCreditClientBloodthirstKill(PlayerController p,int id){fatalCallbacks++;}
     void TryTriggerClientKatanaChainExplosion(PlayerController p,HealthHaver health){}
     void TryTriggerClientOnKilledSynergy(PlayerController p,HealthHaver health,int id){}
+    void TryTriggerClientOnKilledSynergy(PlayerController p,HealthHaver health,int id,HitTicket sourceHit){}
     static class ProjectileWire {
         public static void WriteUInt32(byte[] d,int i,uint n){WriteCombatUInt32(d,i,n);}
         public static void WriteUInt16(byte[] d,int i,ushort n){WriteCombatUInt16(d,i,n);}

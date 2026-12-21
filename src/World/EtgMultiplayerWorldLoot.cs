@@ -559,6 +559,9 @@ namespace EtgMultiplayer
                 {
                     byte curse;
                     if (plugin.curseBySlot.TryGetValue(slot, out curse)) value += curse;
+                    PlayerVitals vitals;
+                    if (plugin.playerVitals.TryGetValue(slot, out vitals) && vitals != null)
+                        value += vitals.curseHundredths * 0.01f;
                 }
                 else
                 {
