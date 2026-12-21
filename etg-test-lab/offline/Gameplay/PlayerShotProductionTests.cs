@@ -83,6 +83,7 @@ namespace UnityEngine
         public virtual T GetComponentInChildren<T>(bool inactive) where T : class { return null; }
         public T[] GetComponents<T>() where T : class { return new T[0]; }
         public T[] GetComponentsInChildren<T>(bool inactive) where T : class { return new T[0]; }
+        public virtual void GetComponentsInChildren<T>(bool inactive, List<T> result) where T : class { result.Clear(); }
     }
     public static class Object
     {
@@ -90,7 +91,32 @@ namespace UnityEngine
         { if (value != null) { value.destroys++; value.destroyed = true; value.activeInHierarchy = false; } }
     }
     public class Collider { public bool enabled = true; }
-    public class Renderer { public bool enabled = true; }
+    public class Renderer : Component
+    {
+        public bool enabled = true;
+        public Component localComponent, secondComponent;
+        public override T GetComponent<T>() { return localComponent as T ?? secondComponent as T; }
+    }
+    public class Mesh
+    {
+        public int vertexCount;
+        public uint[] indexCounts = new uint[0];
+        public int subMeshCount { get { return indexCounts.Length; } }
+        public uint GetIndexCount(int submesh) { return indexCounts[submesh]; }
+    }
+    public class MeshFilter : Component { public Mesh sharedMesh; }
+    public class MeshRenderer : Renderer { }
+    public class SkinnedMeshRenderer : Renderer { public Mesh sharedMesh; }
+    public class LineRenderer : Renderer { public int positionCount; }
+    public class TrailRenderer : Renderer { public int positionCount; }
+    public class ParticleSystem : Component
+    {
+        public struct TrailModule { public bool enabled; }
+        public int particleCount;
+        public TrailModule trails;
+    }
+    public enum ParticleSystemRenderMode { Billboard, None }
+    public class ParticleSystemRenderer : Renderer { public ParticleSystemRenderMode renderMode; }
     public class Collection { public string name = "fixture-collection"; public int[] spriteDefinitions = new int[8]; }
     public class tk2dBaseSprite : Component
     {

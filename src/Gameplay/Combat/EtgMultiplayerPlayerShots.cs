@@ -15,6 +15,7 @@ namespace EtgMultiplayer
         private const byte PlayerShotTerminalReplay = 0x10;
         private const byte PlayerShotDerivedVisual = 0x40; // visual projectile, not an independent gun discharge
         private const int CloneShotSource820 = int.MinValue;
+        private static readonly List<Renderer> playerShotBodyRenderers = new List<Renderer>(32);
         private readonly Dictionary<Projectile, PlayerShot> localPlayerShots = new Dictionary<Projectile, PlayerShot>(PlayerShotLocalCapacity);
         private const int TeammateShotCapacity = 1024;
         private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>(TeammateShotCapacity);
@@ -956,7 +957,7 @@ namespace EtgMultiplayer
                 position = root.position;
                 angle = root.eulerAngles.z;
                 scale = root.lossyScale;
-                flags = 1;
+                flags = 0;
                 spriteId = 0;
                 height = 0f;
                 color = projectile.HasDefaultTint ? projectile.DefaultTintColor : Color.white;
@@ -968,10 +969,31 @@ namespace EtgMultiplayer
                 angle = sprite.transform.eulerAngles.z;
                 Vector3 worldScale = sprite.transform.lossyScale;
                 scale = new Vector2(sprite.scale.x * worldScale.x, sprite.scale.y * worldScale.y);
-                flags = (byte)((sprite.renderer.enabled ? 1 : 0) | (sprite.FlipX ? 2 : 0)
+                flags = (byte)((sprite.FlipX ? 2 : 0)
                     | (sprite.FlipY ? 4 : 0) | (sprite.IsPerpendicular ? 8 : 0));
                 height = sprite.HeightOffGround;
                 color = sprite.color;
+            }
+            // A known template replays its primary art, not an independent trail or particle effect.
+            Renderer primary = sprite != null ? sprite.renderer : null;
+            bool hasSprite = primary != null && sprite.Collection != null;
+            if (hasSprite && primary.enabled && primary.gameObject.activeInHierarchy
+                && (shot.frame.template != NoRemoteGun || PlayerShotRendererHasGeometry(primary)))
+                flags |= 1;
+            else if (!hasSprite || shot.frame.template == NoRemoteGun)
+            {
+                try
+                {
+                    projectile.GetComponentsInChildren<Renderer>(false, playerShotBodyRenderers);
+                    foreach (Renderer body in playerShotBodyRenderers)
+                    {
+                        if (body == null || !body.enabled || !body.gameObject.activeInHierarchy) continue;
+                        if (!PlayerShotRendererHasGeometry(body)) continue;
+                        flags |= 1;
+                        break;
+                    }
+                }
+                finally { playerShotBodyRenderers.Clear(); }
             }
             NetworkProjectile frame = shot.frame;
             if ((frame.flags & PlayerShotTerminalReplay) != 0) return;
@@ -986,6 +1008,37 @@ namespace EtgMultiplayer
             frame.flags = flags;
             shot.height = height;
             shot.color = color;
+        }
+
+        private static bool PlayerShotHasIndexedMesh(Mesh mesh)
+        {
+            if (mesh == null || mesh.vertexCount == 0) return false;
+            int count = mesh.subMeshCount;
+            for (int i = 0; i < count; i++)
+                if (mesh.GetIndexCount(i) > 0) return true;
+            return false;
+        }
+
+        private static bool PlayerShotRendererHasGeometry(Renderer body)
+        {
+            if (body is MeshRenderer)
+            {
+                // A tk2d collection/id describes possible art, not this renderer's current mesh.
+                MeshFilter filter = body.GetComponent<MeshFilter>();
+                return PlayerShotHasIndexedMesh(filter != null ? filter.sharedMesh : null);
+            }
+            if (body is SkinnedMeshRenderer) return PlayerShotHasIndexedMesh(((SkinnedMeshRenderer)body).sharedMesh);
+            if (body is LineRenderer) return ((LineRenderer)body).positionCount >= 2;
+            if (body is TrailRenderer) return ((TrailRenderer)body).positionCount >= 2;
+            ParticleSystemRenderer psr = body as ParticleSystemRenderer;
+            if (psr != null)
+            {
+                ParticleSystem particles = psr.GetComponent<ParticleSystem>();
+                return particles != null && particles.particleCount > 0
+                    && (psr.renderMode != ParticleSystemRenderMode.None || particles.trails.enabled);
+            }
+            // Unknown renderer types have no cheap common geometry query.
+            return true;
         }
 
         // #246：sourceMillis 是这一批记录的源采样时刻（同一采样 tick 的条目才可同批；见 Production 分组）。
