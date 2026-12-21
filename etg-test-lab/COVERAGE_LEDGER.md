@@ -162,6 +162,29 @@
 - **版本边界**：本批 4 项协同与此前 `#147` 的双端加载日志为 `0.408.0`；本批 Forge、Bullet Hell、敌人、`#600` 和木箱怪均为 `0.409.0`。这些是同版本双开，不是混版拒绝实测。
 - **敌人副本过期清理**：`src/EtgMultiplayerMod.cs` 的 `TickEnemyGhosts` 对已采样且未终止的副本，以最近收包、创建和解除停放时间的最大值判断超时，不改真实收包时间。停放过且尚未收到首个姿态的非终态副本继续等待，避免预载阶段体刚恢复就被旧缓存时间戳误删。
 
+### #3281、#3285：分房寻路与易碎物空白弹（2026-12-21）
+
+`etgm-room-ai/etg-test-lab/runs/`，旧版 `f61a4977b` 及本轮独立树构建；同机 UDP，`run_e2e_duo.ps1 -Scenario enemy_sweep -Seed 892748981 -TimeoutSec 200 -SkipCompare`，显式候选及独占目录。按原有 `ETG_LAB_BAT_ROUTE` 行走分房，受控原生生成，不改 AI。`python -I -B -X utf8 sweep/analyze_bat_route.py --require-motion runs/<目录>`；STRICT 同楼层、房间基址、GUID、wire、非零 sample 且客机 positionSeq 等于 sample，核网络坐标、片段和帧号，不判插值。未用 WINDOW。
+
+| 运行 / 行走者 | 出生点 | 主机待机有路径 / 采样、实际移动、最高速 | 严格配对 / 不同坐标 | 主客 charge 采样 |
+|---|---|---|---|---|
+| base_away 旧无头 host | 125.25,187.5625 | 0/431、0、0 | 13/1 | 122/119 |
+| final_away 无头 host | 125.25,187.5625 | 336/414、335、4 | 75/70 | 122/121 |
+| final_same 无头 same | 124.25,196.5625 | 153/249、152、4 | 39/33 | 122/123 |
+| final_reverse 无头 client | 124.25,178.5625 | 8/80、7、4 | 4/2 | 未见，短样本 |
+| final_near 桌面 host-near | 124.25,196.5625 | 79/106、74、4 | 45/39 | 47/48 |
+
+旧无头已进 charge 却原地不动，运动负控不能只看攻击。主机实际缓存 Y 上界 182；新版同点从未初始化的 (0,0) 转为 (103,190)–(131,205)，符合目标视口。四组 163 对无差，双端均无待机回跳；桌面客机可见 106 帧。离线投影覆盖原生值保留、失效视口和切换；未人工改变全局相机。初版分析器遇未绑定样本缺 clip 报错，改为单列而非当作待机。中间候选 `ai_away` 33 对无差，不并入最终数字。
+
+**易碎物**：不设敌人列表和路线变量，设 `ETG_LAB_MINOR_BLANK=1`。主机走到邻房，原生默认罐受控复制，客机用原枪各射一次，按两端相同环境 ID 与 `OnBreakContext` 核破坏。驱动只在原随机调用返回后读取抽样值与计数，原值原样入栈，不强制概率。`python -I -B -X utf8 sweep/analyze_minor_blank.py [--baseline] runs/<目录>`。依次无协同、客机独持、双持、主机独持，原生激活实测用 152+321，未持时移除 321。下列 0 指没掷骰，正数是该次唯一抽样的计数。
+
+- `base_minor` 旧无头：主机 0/0/1/1，客机 0/1/1/0；双持同一罐 1648588627 实际各抽一次。`minor_away`（中间候选）、`minor_both`、`minor_down` 修后主机 0/1/2/1，客机均 0，逐个客机射击成功、主客同 ID 均实破。
+- 追加 `ETG_LAB_MINOR_BLANK_BURST=both` 或 `down`，每批 12 个原生罐，至真命中或 32 批止。仅此段为主机调用原生 `Break()`，不是客机射击；观察 `TriggerSilencer` 而非伪造特效。`minor_both` 双持 132 次，0.0119912643 命中 2% 而非 1%，主机原生 ForceBlank 一次，双方 (122.71875,200.3125) 各一。`minor_down` 正常伤害倒地主机后仍持有但不贡献，324 次均按客机一份，0.0047099595 命中；主机权威执行不借幽灵 ForceBlank，双方 (119.71875,200.8125) 各一。半径均 25，客机不破墙、不再抽样；不据样本量推断随机分布。未实测壁链或混版。
+
+- `minor_desktop` 桌面同样 0/1/2/1，客机 0。`--require-requests` 核主机实际 `ApplyEnvironmentRequest`：客机独持、双持分别为槽 1 事务 2、3，均同 ID 且 Applied；无持有亦 Applied。主机独持罐只确认实破和抽样，无对应 Applied，另三条不同 ID 不配对。#509 手动路径静核原生 `Interact` → `TriggerFallInteracted` 清回调后落下，无 `Break` 调用。
+
+七组最终专项均双方 `scenario_done`、进程退出 0、无残留。五组无头按 `read_role` 错误 0，两个桌面运行各有主 36、客 30 条诊断（包括镜像），不豁免为全绿。另 `final_minor` 启动时主机驱动状态文件被占用，客机未启动，无效样本单列。未部署、未验真实 Steam 或异地四人。
+
 ### #3282、#3283：分房入战魅惑（2026-12-21）
 
 `etgm-split-charms/etg-test-lab/runs/`。同机隔离 UDP，`run_e2e_duo.ps1 -Scenario enemy_sweep -Seed 892748981 -TimeoutSec 200 -SkipCompare`，显式候选与各自独占目录。无 `ETG_LAB_ENEMY_GUIDS`，使用下表 `ETG_LAB_ROOM_CHARM`。`python -I -B -X utf8 sweep/analyze_room_charm.py runs/<目录>` 按同次运行、楼层、房间基址及相同 wire 对照双方实际绑定和生命周期终点，主机另核敌我目标、客机核染色和不可瞄准玩家；不判断跨端帧差，未用 WINDOW。退出码只表专项，日志错误另列。

@@ -339,6 +339,56 @@ namespace EtgMultiplayer
             return !shadow && hit.minorBreakable.OnlyBrokenByCode;
         }
 
+        public static IEnumerable<CodeInstruction> MinorBlankTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo query = AccessTools.Method(typeof(PlayerController), "AnyoneHasActiveBonusSynergy",
+                new[] { typeof(CustomSynergyType), typeof(int).MakeByRefType() });
+            MethodInfo blank = AccessTools.Method(typeof(PlayerController), "ForceBlank");
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (instruction.Calls(query)) instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "MinorBlankSynergy");
+                else if (instruction.Calls(blank))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ExecuteMinorBlank");
+                }
+                yield return instruction;
+            }
+        }
+
+        private static bool MinorBlankSynergy(CustomSynergyType synergy, out int count)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || synergy != CustomSynergyType.MINOR_BLANKABLES)
+                return PlayerController.AnyoneHasActiveBonusSynergy(synergy, out count);
+            count = 0;
+            if (plugin.IsClient) return false;
+            if (!plugin.IsCoopDown(0)) PlayerController.AnyoneHasActiveBonusSynergy(synergy, out count);
+            foreach (Peer peer in plugin.peers.Values)
+            {
+                PlayerVitals vitals;
+                if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout && !peer.recoveryRequired
+                    && !peer.transportRecoveryPending && !peer.hostResumeRequired
+                    && plugin.playerVitals.TryGetValue(peer.assignedSlot, out vitals) && vitals.minorBlankCount > 0
+                    && Time.unscaledTime - vitals.lastPacket <= 3f && !plugin.IsCoopDown(peer.assignedSlot))
+                    count += vitals.minorBlankCount;
+            }
+            return count > 0;
+        }
+
+        private static void ExecuteMinorBlank(PlayerController player, float radius, float duration, bool silent,
+            bool breaksWalls, Vector2? center, bool breaksObjects, float force)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.hosting || !plugin.IsCoopDown(0))
+            {
+                player.ForceBlank(radius, duration, silent, breaksWalls, center, breaksObjects, force);
+                return;
+            }
+            if (ExecuteBlankEffect(center.Value, radius, duration, silent, breaksWalls, breaksObjects, true) == BlankEffectOutcome.Executed)
+                plugin.BroadcastBlankRelay(center.Value, radius, duration, silent, breaksWalls, breaksObjects, 0);
+        }
+
         public static bool MinorBreakPrefix(MinorBreakable __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;

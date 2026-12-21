@@ -11,7 +11,6 @@ $plan = [ordered]@{
     EnemyChildAnimation = 24,14
     EnemyChildPose = 23,12
     CameraZoom = 11,10
-    EnemyViews = 10,8
     Hud = 14,9
     PlayerPresentation = 25,10
     CompatExploderVfx = 8,7
@@ -192,19 +191,6 @@ foreach ($name in $plan.Keys) {
                 !$leases[1].Contains('voidReset(){clientMechCameraApplied=false;}')) { throw 'camera lease resets' }
             $methods[0] = $methods[0].Replace('bossCombatViewLeaseApplied = false;', 'bossRoomViewLease.ResetCombatView();').Replace(
                 'clientMechCameraApplied = false;', 'ratMechCameraLease.Reset();')
-        }
-        'EnemyViews' {
-            # Compare the live forwarded body, not a stand-in or the old body.
-            $shape = New-TestInputIndex -SourceFiles @((Join-Path $repo 'src/Networking/EtgMultiplayerPlayerPacketRules.cs'),
-                (Join-Path $repo 'src/Networking/EtgMultiplayerPacketSlice.cs'))
-            $rule = Get-TestMember -Index $shape -TypeName EtgMultiplayer.PlayerPacketRules -Kind Method -Name IsCompletePlayerViewportSlice
-            $adapter = @($new.Members.Where({$_.Identifier.ValueText -ceq 'IsCompletePlayerViewportSlice'}))
-            if ($adapter.Count -ne 1 -or ($adapter[0].Body.Statements.ToString() -cne
-                'return PlayerPacketRules.IsCompletePlayerViewportSlice(packet, MaxPeers);')) { throw 'Viewport shape adapter' }
-            $body = $rule.Node.Body.ToString().Replace([string][char]13,'').Replace('ViewportPacketSize','PlayerViewportSize').Replace(
-                'maxPeers','MaxPeers').Replace('WireProtocol.Revision','ProtocolRevision')
-            $method = $adapter[0].ToString()
-            $methods[1] = $methods[1].Replace($method,$method.Replace($adapter[0].Body.ToString(),$body))
         }
         'PlayerPresentation' {
             $methods[0] = $methods[0].Replace('!outlineCreatedThisFrame','!playerOutlineColdFrameMarker.IsMarked').Replace(

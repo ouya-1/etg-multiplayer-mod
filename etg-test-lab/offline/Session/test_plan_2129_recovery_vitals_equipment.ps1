@@ -40,7 +40,7 @@ $(Get-MemberSource $commit 'private static bool RecoveryVitalsSame(PlayerVitals 
     public static void Run()
     {
         PlayerVitals live = new PlayerVitals {
-            sequence = 43, flags = 3, health = 3.5f, maximum = 5, armor = 2,
+            sequence = 43, flags = 3, health = 3.5f, maximum = 5, armor = 2, minorBlankCount = 0,
             damageTaken = 1.5, armorLost = 1, deaths = 2, curse = 5, statusBits = 4,
             hitboxOffset = new Vector2 { x = 1, y = 2 }, hitboxSize = new Vector2 { x = 3, y = 4 },
             lastPacket = 7.5f, equipText = "12,45,101", equipmentRevision = 19, equipmentComplete = true,

@@ -262,6 +262,14 @@ $model += @'
         Check(a.vitalsRevision==2,"stale/regression/null unchanged");
         a.AcceptPlayerVitals(1,Report(2,3,"C"));Check(a.vitalsRevision==3 && b.vitalsRevision==0,"advance/isolation");
         a.settlementFinalized=true;a.AcceptPlayerVitals(1,Report(3,4,"D"));Check(a.vitalsRevision==3,"finalized rejects");
+        var team = new W804Projection();
+        PlayerVitals active = Report(2,3,"C"); active.minorBlankCount = 1;
+        team.AcceptPlayerVitals(1,active);
+        team.AcceptPlayerVitals(1,Report(1,3,"C"));
+        Check(team.playerVitals[1].minorBlankCount==1,"old report cleared active synergy");
+        team.AcceptPlayerVitals(1,Report(3,3,"C"));
+        team.AcceptPlayerVitals(1,active);
+        Check(team.playerVitals[1].minorBlankCount==0,"old report revived dropped synergy");
         a.old=initial; a.vitalsLocalState.selfEquipCachedText="old";a.vitalsLocalState.vitalsReportPage=3;a.vitalsLocalState.vitalsSnapshotPage=2;
         Check(a.armorDropSequenceGate.ShouldReplay(99,2,1) && !a.armorDropSequenceGate.ShouldReplay(99,2,1)
             && b.armorDropSequenceGate.ShouldReplay(99,2,1),"armor replay gate seeded independently");

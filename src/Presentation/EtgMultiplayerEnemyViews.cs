@@ -411,7 +411,21 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(hooks.GetMethod("RemoteTeleportReadyPrefix")));
             harmony.Patch(AccessTools.Method(typeof(ShelletonRespawnController), "Reposition"),
                 transpiler: new HarmonyMethod(hooks.GetMethod("EnemyTeleportBodyTranspiler")));
+            harmony.Patch(AccessTools.Method(typeof(MoveErraticallyBehavior), "Upkeep"),
+                postfix: new HarmonyMethod(hooks.GetMethod("ErraticMovementViewportPostfix")));
             LogBoth("Remote gameplay viewport and scoped native enemy teleport hooks installed.");
+        }
+
+        public static void ErraticMovementViewportPostfix(MoveErraticallyBehavior __instance, bool __runOriginal,
+            AIActor ___m_aiActor, ref IntVector2 ___m_cachedCameraBottomLeft, ref IntVector2 ___m_cachedCameraBottomRight)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!__runOriginal || !__instance.StayOnScreen || plugin == null || !plugin.hosting
+                || !plugin.sessionStarted || ___m_aiActor == null) return;
+            Rect bounds;
+            if (!plugin.TryRemoteViewport(___m_aiActor.TargetRigidbody, out bounds)) return;
+            ___m_cachedCameraBottomLeft = bounds.min.ToIntVector2(VectorConversions.Ceil);
+            ___m_cachedCameraBottomRight = bounds.max.ToIntVector2(VectorConversions.Floor) - IntVector2.One;
         }
 
         public static void EnemyViewportPrefix(object __instance, ref object __state)

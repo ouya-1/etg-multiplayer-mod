@@ -92,6 +92,7 @@ public sealed partial class EtgLabDriver
             + ",\"arena\":" + Quote(room.GetRoomName()) + ",\"arenaBase\":" + Quote(room.area.basePosition.ToString());
         var movement = host ? actor.behaviorSpeculator.MovementBehaviors.OfType<MoveErraticallyBehavior>().FirstOrDefault() : null;
         if (host) CheckSyn(movement != null, "Missing Bullat movement behavior");
+        var viewport = HarmonyLib.AccessTools.Method(mod.GetType(), "TryRemoteViewport");
         string previousBounds = null;
         double end = SynNow + 5;
         while (SynNow < end && actor != null && actor.healthHaver != null && !actor.healthHaver.IsDead)
@@ -103,6 +104,13 @@ public sealed partial class EtgLabDriver
             {
                 string bounds = ",\"min\":" + Quote(Member(movement, "m_cachedCameraBottomLeft").ToString())
                     + ",\"max\":" + Quote(Member(movement, "m_cachedCameraBottomRight").ToString());
+                object[] query = { actor.TargetRigidbody, null };
+                if ((bool)viewport.Invoke(mod, query))
+                {
+                    var view = (Rect)query[1];
+                    bounds += ",\"expectedMin\":" + Quote(view.min.ToIntVector2(VectorConversions.Ceil).ToString())
+                        + ",\"expectedMax\":" + Quote((view.max.ToIntVector2(VectorConversions.Floor) - IntVector2.One).ToString());
+                }
                 if (bounds != previousBounds)
                 {
                     EmitEvent("bat_ai", fields + bounds + ",\"stayOnScreen\":" + SynBool(movement.StayOnScreen)

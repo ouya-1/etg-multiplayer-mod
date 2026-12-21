@@ -95,12 +95,13 @@ function PatchSites($method) {
     } | ForEach-Object { ($_.ToString() -replace '\s+',' ') })
 }
 $hooks = Method $rootMembers 'InstallEnvironmentHooks' 1
-Check ([regex]::Matches($hooks.ToString(), '\bharmony\.Patch\(').Count -eq 71) '71 production Harmony registrations including terminal chest spawn'
 $pinnedSites = @(PatchSites (Method $before 'InstallEnvironmentHooks' 1))
 $currentSites = @(PatchSites $hooks)
 $extra = @($currentSites | Where-Object { $_ -match 'AccessTools\.Method\(typeof\(Chest\), "SpawnBehavior_CR"\),\s*postfix: new HarmonyMethod\(hooks, "ChestTerminalSpawnPostfix"\)' })
 Check ($extra.Count -eq 1) 'verified new chest terminal callback'
-$historicSites = @($currentSites | Where-Object { $_ -cne $extra[0] })
+$minor = @($currentSites | Where-Object { $_ -match 'AccessTools\.Method\(typeof\(MinorBreakable\), "HandleSynergies"\),\s*transpiler: new HarmonyMethod\(hooks.GetMethod\("MinorBlankTranspiler"\)\)' })
+Check ($minor.Count -eq 1) 'minor synergy query only at native HandleSynergies'
+$historicSites = @($currentSites | Where-Object { $_ -cne $extra[0] -and $_ -cne $minor[0] })
 Check (($pinnedSites -join [char]10) -ceq ($historicSites -join [char]10)) 'Harmony targets, hook ABI and order'
 $null = Method $rootMembers 'TickEnvironment' 1
 $null = Method $rootMembers 'TickEnvironmentConvergence' 0

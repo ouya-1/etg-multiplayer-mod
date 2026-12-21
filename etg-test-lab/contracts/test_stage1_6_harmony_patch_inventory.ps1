@@ -1704,6 +1704,28 @@ public static partial class Stage16PatchInventory
         throw new InvalidOperationException("same-named Actor import swap escaped");
     }
 
+    static void IncludeReviewedRoomHooks(Dictionary<string,CompilationUnitSyntax> reference)
+    {
+        const string views="Presentation/EtgMultiplayerEnemyViews.cs", environment="World/EtgMultiplayerEnvironment.cs";
+        const string viewAnchor="LogBoth(\"Remote gameplay viewport and scoped native enemy teleport hooks installed.\");";
+        const string breakAnchor="MethodInfo majorBreak =";
+        string movement=reference[views].ToFullString().Replace(viewAnchor,
+            @"harmony.Patch(AccessTools.Method(typeof(MoveErraticallyBehavior), ""Upkeep""),
+                postfix: new HarmonyMethod(hooks.GetMethod(""ErraticMovementViewportPostfix"")));"+viewAnchor)
+            .Replace("public static void EnemyViewportPrefix(",
+            @"public static void ErraticMovementViewportPostfix(MoveErraticallyBehavior __instance, bool __runOriginal,
+                AIActor ___m_aiActor, ref IntVector2 ___m_cachedCameraBottomLeft, ref IntVector2 ___m_cachedCameraBottomRight) {}
+            public static void EnemyViewportPrefix(");
+        string minor=reference[environment].ToFullString().Replace(breakAnchor,
+            @"harmony.Patch(AccessTools.Method(typeof(MinorBreakable), ""HandleSynergies""),
+                transpiler: new HarmonyMethod(hooks.GetMethod(""MinorBlankTranspiler"")));"+breakAnchor)
+            .Replace("private void InstallEnvironmentHooks(",
+            @"public static IEnumerable<CodeInstruction> MinorBlankTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+            private void InstallEnvironmentHooks(");
+        reference[views]=Parse(views,movement);
+        reference[environment]=Parse(environment,minor);
+    }
+
     static void ContractGate(IDictionary<string,CompilationUnitSyntax> roots,Dictionary<string,string> pinned,string startupError)
     {
         int negatives=ContractControls();
@@ -1717,6 +1739,7 @@ public static partial class Stage16PatchInventory
         // the working tree. Compare complete ordered records, never two totals.
         const string commit="b57e3718231dd762876c1db361d9f23c96f45a0c";
         var referenceRoots=pinned.ToDictionary(p=>p.Key,p=>Parse(p.Key,p.Value),StringComparer.Ordinal);
+        IncludeReviewedRoomHooks(referenceRoots);
         var expected=new Wiring(referenceRoots,Gates);
         SwapProductionFinders(referenceRoots,expected);
         negatives++;
@@ -1740,7 +1763,7 @@ public static partial class Stage16PatchInventory
         bool baselineAudit=AuditBoth("pinned",expected), candidateAudit=AuditBoth("candidate",actual);
         foreach(string row in actual.Errors)Console.WriteLine("WIRING-DIAGNOSTIC "+row);
         foreach(string row in actual.HardErrors)Console.WriteLine("WIRING-ERROR "+row);
-        Console.WriteLine("PINNED {0} rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
+        Console.WriteLine("PINNED {0} + reviewed #3281/#3285 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
             commit,expected.Rows.Count,expected.Errors.Count,actual.Rows.Count,missing.Length,extra.Length,same);
         Console.WriteLine("SOURCE INVENTORY reached={0}, expandedPatchCalls={1}, roleRows={2} [prefix/postfix/transpiler/finalizer/ilmanipulator={3}]; unresolvedPhysicalSites={4}, distinctDiagnostics={5}, externalNameOnlySelectors={6}, negativesRejected={7}",
             actual.Reach,actual.Instances,actual.Rows.Count,string.Join("/",actual.RoleCounts.Skip(1)),actual.OpenSites,actual.Errors.Count,actual.ExternalNameOnly,negatives);
