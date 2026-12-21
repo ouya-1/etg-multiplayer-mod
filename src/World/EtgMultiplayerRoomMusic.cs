@@ -157,10 +157,69 @@ namespace EtgMultiplayer
                         transpiler: new HarmonyMethod(hooks.GetMethod("RoomMusicEnemiesTranspiler")),
                         postfix: new HarmonyMethod(hooks.GetMethod("RoomMusicNotifiedPostfix")));
                 }
+                harmony.Patch(AccessTools.Method(typeof(RoomHandler), "DeregisterEnemy", new[] { typeof(AIActor), typeof(bool) }),
+                    transpiler: new HarmonyMethod(hooks, "RoomClearedConsumersTranspiler"));
                 clientRoomMusicHooksReady = true;
                 LogBoth("Client room music native notification hooks installed.");
             }
             catch (Exception error) { LogBoth("Client room music hooks unavailable: " + error.Message); }
+            InstallMagazineRackOverrideHooks(harmony);
+        }
+
+        // Preserve the native reinforcement checks and the ordering of clear events.
+        private static IEnumerable<CodeInstruction> RoomClearedConsumersTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo music = AccessTools.Method(typeof(DungeonFloorMusicController), "NotifyCurrentRoomEnemiesCleared", Type.EmptyTypes);
+            MethodInfo talk = AccessTools.Method(typeof(GameManager), "BroadcastRoomTalkDoerFsmEvent", new[] { typeof(string) });
+            MethodInfo musicHere = AccessTools.Method(typeof(EtgMultiplayerPlugin), "NotifyMusicForClearedRoom");
+            MethodInfo talkHere = AccessTools.Method(typeof(EtgMultiplayerPlugin), "NotifyNpcsInClearedRoom");
+            int musicSites = 0, talkSites = 0;
+            CodeInstruction previous = null;
+            foreach (CodeInstruction original in instructions)
+            {
+                MethodInfo replacement = null;
+                if (original.Calls(music)) { replacement = musicHere; musicSites++; }
+                else if (original.Calls(talk) && previous != null && previous.opcode == OpCodes.Ldstr
+                    && Equals(previous.operand, "roomCleared")) { replacement = talkHere; talkSites++; }
+                previous = original;
+                if (replacement == null) { yield return original; continue; }
+                CodeInstruction room = new CodeInstruction(original);
+                room.opcode = OpCodes.Ldarg_0;
+                room.operand = null;
+                yield return room;
+                yield return new CodeInstruction(OpCodes.Call, replacement);
+            }
+            if (musicSites != 1 || talkSites != 1) throw new InvalidOperationException("Unexpected DeregisterEnemy clear sites.");
+        }
+
+        private static void NotifyMusicForClearedRoom(DungeonFloorMusicController music, RoomHandler room)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted)
+            {
+                PlayerController local = GameManager.Instance.PrimaryPlayer;
+                if (local == null || local.CurrentRoom != room) return;
+            }
+            music.NotifyCurrentRoomEnemiesCleared();
+        }
+
+        private static void NotifyNpcsInClearedRoom(string eventName, RoomHandler room)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted)
+            {
+                GameManager.BroadcastRoomTalkDoerFsmEvent(eventName);
+                return;
+            }
+            // Remote Blockner already gets this event from its dedicated postfix.
+            PlayerController nativePlayer = GameManager.Instance.BestActivePlayer;
+            bool remote = nativePlayer == null || nativePlayer.CurrentRoom != room;
+            for (int i = 0; i < StaticReferenceManager.AllNpcs.Count; i++)
+            {
+                TalkDoerLite npc = StaticReferenceManager.AllNpcs[i];
+                if (npc && npc.ParentRoom == room && (!remote || plugin.BindNpcBlockner(npc) == null))
+                    npc.SendPlaymakerEvent(eventName);
+            }
         }
 
         // Replace only the music controller's query. Gameplay callers, native
