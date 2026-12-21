@@ -22,7 +22,12 @@ function WireRows([string[]]$Units,[string]$Pattern) {
             $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $_.Body
         })) {
             # Preserve the original write-selection contract; compare order within each real member, not file placement.
-            $rows=@($method.Body.ToString() -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ -cmatch $Pattern })
+            $patternForMethod=$Pattern
+            if ($method.Identifier.ValueText -ceq 'RequestModuleTrap') {
+                # The blank-origin flag is the only conditional inline packet write in this request.
+                $patternForMethod += '|^if\s*\(.*\)\s*packet\[\d+\]\s*='
+            }
+            $rows=@($method.Body.ToString() -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ -cmatch $patternForMethod })
             if($rows.Count){$byMethod.Add(('{0}/{1}' -f $method.Identifier.ValueText,$method.ParameterList.Parameters.Count),$rows)}
         }
     }
@@ -52,6 +57,13 @@ $extension=@(
 foreach($contract in @(@{Expected=$oldPackets;Pattern=$packetPattern},@{Expected=$oldWithReceipts;Pattern=$combinedPattern})){
     $expected=$contract.Expected
     $rows=$expected['BuildEnvironmentStatePacket/3']
+    $hp=[Array]::IndexOf($rows,'ProjectileWire.WriteSingle(packet, 28, state.hitPoints);')
+    if($hp -lt 0){throw 'Historical hit-point write missing'}
+    $rows=@($rows[0..$hp])+'ProjectileWire.WriteUInt32(packet, 36, state.moduleShotHash);'+@($rows[($hp+1)..($rows.Count-1)])
+    $ack=$expected['SendEnvironmentAck/7']
+    if(!$expected.Remove('SendEnvironmentAck/7')){throw 'Historical ACK missing'}
+    $expected.Add('SendEnvironmentAck/8',[string[]]($ack+'ProjectileWire.WriteUInt32(packet, 32, moduleRevision);'))
+    $expected.Add('RequestModuleTrap/2',[string[]]@('packet[27] = 1; // a deferred native module trigger (including revision zero)','if (moduleBlankTarget == trap) packet[36] = 1;','ProjectileWire.WriteUInt32(packet, 32, last.revision);'))
     $insert=[Array]::IndexOf($rows,'ProjectileWire.WriteUInt32(packet, 32, unchecked((uint)state.tableSourceWire));')
     if($insert -le 0){throw 'Historical table source write missing'}
     $expected['BuildEnvironmentStatePacket/3']=@($rows[0..($insert-1)])+$extension+@($rows[$insert..($rows.Count-1)])
@@ -63,7 +75,7 @@ foreach($contract in @(@{Expected=$oldPackets;Pattern=$packetPattern},@{Expected
     }
 }
 if(!($actual['BuildEnvironmentStatePacket/3'] -ccontains 'ProjectileWire.WriteUInt16(packet, 44, birth.flags);') -or
-   !($actual['SendEnvironmentAck/7'] -ccontains 'ProjectileWire.WriteUInt32(packet, 21, unchecked((uint)resolvedId));')){throw 'offsets'}
+   !($actual['SendEnvironmentAck/8'] -ccontains 'ProjectileWire.WriteUInt32(packet, 21, unchecked((uint)resolvedId));')){throw 'offsets'}
 $statue=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerStatueTrail.cs')
 $oldKing=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerOldKingPresentation.cs')
 foreach($token in 'used.Clear();','foreach (uint key in view.trails.Keys)','statueTrailPendingIds.AddRange(statueTrailPending.Keys);'){

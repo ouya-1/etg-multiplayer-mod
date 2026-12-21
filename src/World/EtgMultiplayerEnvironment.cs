@@ -853,6 +853,16 @@ namespace EtgMultiplayer
                     prefix: new HarmonyMethod(hooks.GetMethod("BreakableColumnCollisionPrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("BreakableColumnCollisionPostfix")));
             else LogBoth("Column hook target missing: BreakableColumn.OnPreRigidbodyCollision");
+            // Mark only silencers whose source already has a host-side blank relay.
+            // Kept after PitTrapBeginStateRescuePrefix so ReviewedReflection #13 ordinal stays unchanged.
+            foreach (MethodInfo origin in new[] { AccessTools.Method(typeof(PlayerController), "ForceBlank"),
+                AccessTools.Method(typeof(TableFlipItem), "InternalForceBlank"), AccessTools.Method(typeof(SilencerItem), "DoEffect"),
+                AccessTools.Method(typeof(EtgMultiplayerPlugin), "ExecuteBlankEffect") })
+                harmony.Patch(origin, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ModuleBlankOriginIL"));
+            harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "OnDestroy"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ForgetModuleBlank"));
+            harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "DestroyBulletsInRange"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ModuleBlankRangeIL"));
             LogBoth("Environment hooks applied: breakables, tables and chests are host-authoritative.");
         }
 

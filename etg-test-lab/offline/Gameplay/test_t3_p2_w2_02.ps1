@@ -94,7 +94,8 @@ Ordered 'ProjectileCaptureLedgerCore' @('void ResetLateCreateAttempts()', 'proje
 Ordered 'Projectiles' @('void ClearProjectileState()', 'ResetRemovalEvents();','captureLedger.ResetLateCreateAttempts();', 'ResetLateCreateEvents();','enemyBulletTemplates.Clear();','ownerResourceKeys.Clear();','ResetOwnerIndex();','captureLedger.ResetTrapIndex();','ResetTrapAuthority();','cartTurretAimLogAt.Clear();','ResetTemplates();','projectileSendTimer = 0f;')
 Ordered 'ProjectileReplicaLifecycle' @('if (CreateRemoteProjectile(port, state))','lateCreateProjectileIds.Remove(state.id)) port.State.RecordLateCreateRecovery();','ownerResourceKeys[state.owner] = candidate;', 'SampleOwnerIndex();','RecordCreateTombstoneSkip();','clientTrapModuleReplicas++;','else','ObserveTrapAuthority();','if (!known) port.State.RecordUnknownRemoval();','RecordUnknownRemoval();','RecordLateCreateExpiry();','RecordLateCreateExpiry();','void RefreshResourceTelemetry(Port port)', 'ReferencedResourceKeys(port, out liveRefs, out pendingRefs);','SampleTemplates(liveRefs, pendingRefs);','SampleOwnerIndex();')
 $bridge=[IO.File]::ReadAllText($base+'ProjectileTrapBridge.cs')
-Check ([regex]::Matches($bridge,'Time\.unscaledTime - projectilesState\.trapAuthoritySeenAt <= TrapAuthorityWindowSeconds').Count -eq 3) 'bridge window'
+Check ([regex]::Matches($bridge,'Time\.unscaledTime - projectilesState\.trapAuthoritySeenAt <= TrapAuthorityWindowSeconds').Count -eq 2) 'only bank suppression and telemetry use the turret window'
+Ordered 'ProjectileTrapBridge' @('void HandleTrapBankProjectile(', 'bool authorityOpen = Time.unscaledTime - projectilesState.trapAuthoritySeenAt <= TrapAuthorityWindowSeconds;', 'TrapSuppressionAllowed(authorityOpen, resolvable)', 'uint RegisterProjectileTrapModuleShots(', 'trap == replayed && authoredHash != 0', 'TrapSuppressionAllowed(hostDriven, resolvable)', 'void LogTrapAuthority()', 'Time.unscaledTime - projectilesState.trapAuthoritySeenAt <= TrapAuthorityWindowSeconds ? 1 : 0')
 $lifecycle=[IO.File]::ReadAllText($base+'ProjectileReplicaLifecycle.cs')
 $refresh=@((Parse $lifecycle).GetRoot().DescendantNodes() | Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'RefreshResourceTelemetry' -and $_.ParameterList.Parameters.Count -eq 1})
 Check ($refresh.Count -eq 1) 'unique port-based resource telemetry'
@@ -152,4 +153,4 @@ public class Metrics02 {
 "@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5'
 [Metrics02]::Run()
-"PASS T3-P2-W2-02 Roslyn=$($files.Count) stateFields=$direct fields=9 getters=9 externalWrites=0 ref/out=0 negatives=6 C#5 defaults isolation events trap bridge=3 snapshots ordered-reset"
+"PASS T3-P2-W2-02 Roslyn=$($files.Count) stateFields=$direct fields=9 getters=9 externalWrites=0 ref/out=0 negatives=6 C#5 defaults isolation events trap bridge=2 turret windows, module replay checked separately; snapshots ordered-reset"

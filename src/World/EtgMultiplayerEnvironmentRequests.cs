@@ -774,7 +774,7 @@ namespace EtgMultiplayer
         }
 
         private void SendEnvironmentAck(PeerHandle source, byte status, uint txn, int id, float applied,
-            byte rejectReason = 0, int resolvedId = 0)
+            byte rejectReason = 0, int resolvedId = 0, uint moduleRevision = 0)
         {
             if (source.IsValid == false) return;
             PendingEnvironmentRequest request = environmentState.resolvingEnvironmentTrap;
@@ -794,6 +794,7 @@ namespace EtgMultiplayer
             ProjectileWire.WriteSingle(packet, 16, applied);
             packet[20] = rejectReason;
             ProjectileWire.WriteUInt32(packet, 21, unchecked((uint)resolvedId));
+            ProjectileWire.WriteUInt32(packet, 32, moduleRevision);
             SendWorldPacket(packet, source);
             environmentState.environmentAcksSent++;
         }
@@ -965,8 +966,12 @@ namespace EtgMultiplayer
             }
             Peer remote;
             float maxDistSq = (mineSwitch != null || flamePipe != null || bridge != null || secretSwitch != null) ? 1600f : 64f;
+            bool module = trap is ProjectileTrapController && trap.triggerMethod != BasicTrapController.TriggerMethod.Timer;
+            bool blank = module && trap.triggerOnBlank && packet[27] == 1 && packet[36] == 1;
+            Vector2 targetPoint = blank ? trap.CenterPoint() : (Vector2)target.transform.position;
             if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
-                || ((Vector2)remote.netPos - (Vector2)target.transform.position).sqrMagnitude > maxDistSq)
+                || (module ? !ModuleBlankInRange(blank, ((Vector2)remote.netPos - targetPoint).sqrMagnitude)
+                    : ((Vector2)remote.netPos - targetPoint).sqrMagnitude > maxDistSq))
             {
                 SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return;
@@ -980,7 +985,12 @@ namespace EtgMultiplayer
                     EnvironmentState last;
                     if (!(trap is ProjectileTrapController) || trap.triggerMethod == BasicTrapController.TriggerMethod.Timer
                         || !environmentState.environmentStates.TryGetValue(id, out last)
-                        || last.revision == BitConverter.ToUInt32(packet, 32)) trap.Trigger();
+                        || ModuleRequestIsCurrent(last.revision, packet)) trap.Trigger();
+                    else if (packet[27] == 1)
+                    {
+                        SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f, moduleRevision: last.revision);
+                        return;
+                    }
                 }
                 else if (crushDoor != null && TryStartCrushDoor(crushDoor)) PublishTrapTriggered(crushDoor);
                 else if (mineSwitch != null)
@@ -1329,6 +1339,70 @@ namespace EtgMultiplayer
         }
 
         // Defer only a dispatched trigger. Coalesce repeated footprint/blank callbacks for that object.
+        private static readonly HashSet<SilencerInstance> relayedModuleBlanks = new HashSet<SilencerInstance>();
+
+        private static void ForgetModuleBlank(SilencerInstance __instance) { relayedModuleBlanks.Remove(__instance); }
+        private static BasicTrapController moduleBlankTarget;
+
+        private static IEnumerable<CodeInstruction> ModuleBlankOriginIL(IEnumerable<CodeInstruction> instructions)
+        {
+            foreach (CodeInstruction instruction in instructions)
+            {
+                yield return instruction;
+                MethodInfo m = instruction.operand as MethodInfo;
+                if (m != null && m.DeclaringType == typeof(GameObject) && m.Name == "AddComponent"
+                    && m.ReturnType == typeof(SilencerInstance))
+                {
+                    yield return new CodeInstruction(OpCodes.Dup);
+                    yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "MarkRelayedModuleBlank"));
+                }
+            }
+        }
+
+        private static void MarkRelayedModuleBlank(SilencerInstance silencer)
+        {
+            EtgMultiplayerPlugin p = Instance;
+            if (p != null && p.IsClient && p.sessionStarted) relayedModuleBlanks.Add(silencer);
+        }
+
+        private static IEnumerable<CodeInstruction> ModuleBlankRangeIL(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo trigger = AccessTools.Method(typeof(BasicTrapController), "Trigger", Type.EmptyTypes);
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (instruction.Calls(trigger))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "TriggerModuleFromBlank");
+                }
+                yield return instruction;
+            }
+        }
+
+        private static void TriggerModuleFromBlank(BasicTrapController trap)
+        {
+            EtgMultiplayerPlugin p = Instance;
+            if (p == null || !p.IsClient || !p.sessionStarted || !p.TransportReady || !p.HasManualPeer
+                || !(trap is ProjectileTrapController) || trap.triggerMethod == BasicTrapController.TriggerMethod.Timer
+                || p.challengeFlameTraps.ContainsKey(trap)) { trap.Trigger(); return; }
+            if (activeHandleSilenceInstance != null && relayedModuleBlanks.Contains(activeHandleSilenceInstance))
+                return; // The host runs this same expanding blank. Do not issue a second trap transaction.
+            BasicTrapController previous = moduleBlankTarget;
+            moduleBlankTarget = trap;
+            try { trap.Trigger(); }
+            finally { moduleBlankTarget = previous; }
+        }
+
+        private static bool ModuleRequestIsCurrent(uint hostRevision, byte[] request)
+        {
+            return hostRevision == BitConverter.ToUInt32(request, 32);
+        }
+
+        private static bool ModuleBlankInRange(bool blank, float distanceSq)
+        {
+            return blank ? distanceSq < 625f : distanceSq <= 64f;
+        }
+
         private bool RequestModuleTrap(ProjectileTrapController trap, SpeculativeRigidbody actor)
         {
             if (!TransportReady || !HasManualPeer) return false;
@@ -1344,6 +1418,7 @@ namespace EtgMultiplayer
             uint txn = ResolveEnvironmentTransaction();
             byte[] packet = BuildEnvironmentTrapRequestPacket(id, pos, txn);
             packet[27] = 1; // a deferred native module trigger (including revision zero)
+            if (moduleBlankTarget == trap) packet[36] = 1;
             EnvironmentState last;
             if (environmentState.environmentStates.TryGetValue(id, out last))
                 ProjectileWire.WriteUInt32(packet, 32, last.revision);
@@ -1570,6 +1645,24 @@ namespace EtgMultiplayer
             environmentState.pendingEnvironmentRequests[txn] = pending;
         }
 
+        private void ApplyModuleRevisionAck(ClientEnvironmentRequest pending, byte[] ack)
+        {
+            uint revision = BitConverter.ToUInt32(ack, 32);
+            if (revision == 0 || ack[6] != EnvironmentAckApplied || pending.packet[27] != 1
+                || pending.packet[24] != EnvironmentTrapRequest || pending.packet[25] != EnvironmentTrap
+                || pending.id != BitConverter.ToInt32(ack, 12)) return;
+            EnvironmentState state;
+            if (environmentState.environmentStates.TryGetValue(pending.id, out state))
+            {
+                if (state.kind != EnvironmentTrap || unchecked((int)(revision - state.revision)) <= 0) return;
+                ClearPendingEnvironmentReplay(pending.id);
+                state.revision = revision;
+            }
+            else environmentState.environmentStates[pending.id] = new EnvironmentState {
+                id = pending.id, kind = EnvironmentTrap, revision = revision,
+                position = new Vector2(BitConverter.ToSingle(pending.packet, 16), BitConverter.ToSingle(pending.packet, 20)) };
+        }
+
         private void HandleEnvironmentAck(byte[] packet)
         {
             if (!IsClient || packet.Length < EnvironmentPacketSize || packet[7] != ProtocolRevision) return;
@@ -1581,6 +1674,7 @@ namespace EtgMultiplayer
             ClientEnvironmentRequest pending;
             if (status == EnvironmentAckBusy) return;
             if (!environmentState.pendingEnvironmentRequests.TryGetValue(txn, out pending)) return;
+            ApplyModuleRevisionAck(pending, packet);
             environmentState.pendingEnvironmentRequests.Remove(txn);
             environmentState.pendingUnlockedChestOpens.Remove(pending.id);
             if (resolvedId > 0) environmentState.pendingUnlockedChestOpens.Remove(resolvedId);

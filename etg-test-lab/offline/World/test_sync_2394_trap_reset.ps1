@@ -22,6 +22,11 @@ $suppression = Read-Member $trapBridge 'internal static bool TrapSuppressionAllo
 $capture = Read-Member $trapBridge 'private void NoteProjectileTrapModuleSpawn('
 $register = Read-Member $trapBridge 'private uint RegisterProjectileTrapModuleShots('
 
+$req = 'EtgMultiplayerEnvironmentRequests.cs'
+$ack = Read-Member $req 'private void ApplyModuleRevisionAck('
+$current = Read-Member $req 'private static bool ModuleRequestIsCurrent('
+$range = Read-Member $req 'private static bool ModuleBlankInRange('
+$blankTrigger = Read-Member $req 'private static void TriggerModuleFromBlank('
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"
 using System;
 using System.Collections.Generic;
@@ -41,6 +46,11 @@ public class BasicTrapController
     public void Trigger() { if (m_state == State.Ready) { m_state = State.Triggered; Triggers++; } }
     public void AdvanceFixtureState() { if (m_state != State.Ready) m_state = (State)(((int)m_state + 1) % 4); }
 }
+public class SilencerInstance {}
+public struct Vector2 { public Vector2(float x, float y) {} }
+public class ClientEnvironmentRequest { public int id; public byte[] packet; }
+public class EnvironmentState { public int id; public byte kind; public uint revision; public Vector2 position; }
+public class EnvironmentStore { public Dictionary<int,EnvironmentState> environmentStates = new Dictionary<int,EnvironmentState>(); }
 public class PitTrapController : BasicTrapController {}
 public class ProjectileTrapController : BasicTrapController {}
 public class Body { public bool enabled = true; }
@@ -98,6 +108,18 @@ $gate
 $suppression
 $capture
 $register
+    private const byte EnvironmentAckApplied=1, EnvironmentTrapRequest=3, EnvironmentTrap=6;
+    private EnvironmentStore environmentState = new EnvironmentStore();
+    private int cleared;
+    private void ClearPendingEnvironmentReplay(int id) { cleared++; }
+    private bool TransportReady=true, HasManualPeer=true;
+    private static BasicTrapController moduleBlankTarget;
+    private static SilencerInstance activeHandleSilenceInstance;
+    private static HashSet<SilencerInstance> relayedModuleBlanks = new HashSet<SilencerInstance>();
+$ack
+$current
+$range
+$blankTrigger
     private const int TrapOwnerFamily = 65535;
     private const float TrapAuthorityWindowSeconds = .8f;
     private bool hosting;
@@ -168,6 +190,29 @@ $register
             Check(RoomChallengeTrapNearRoom(game, room, projectile) == !Instance.IsClient, "remote timer advances on host");
             Instance.remotePlayers.Clear();
         }
+        // Drop host revision 7; first request receives a reliable cursor, not a replay.
+        var p = Instance;
+        var request = new ClientEnvironmentRequest { id=9, packet=new byte[40] };
+        request.packet[24]=EnvironmentTrapRequest; request.packet[25]=EnvironmentTrap; request.packet[27]=1;
+        var ack = new byte[40]; ack[6]=EnvironmentAckApplied;
+        BitConverter.GetBytes(9).CopyTo(ack,12); BitConverter.GetBytes(7u).CopyTo(ack,32);
+        var hostTrap=new ProjectileTrapController();
+        if (ModuleRequestIsCurrent(7,request.packet)) hostTrap.Trigger(); else p.ApplyModuleRevisionAck(request,ack);
+        Check(p.environmentState.environmentStates[9].revision==7 && hostTrap.Triggers==0, "lost EL state: correction without shot");
+        BitConverter.GetBytes(p.environmentState.environmentStates[9].revision).CopyTo(request.packet,32);
+        if (ModuleRequestIsCurrent(7,request.packet)) hostTrap.Trigger();
+        Check(hostTrap.Triggers==1, "next request accepted once");
+        p.environmentState.environmentStates[9].revision=8; p.ApplyModuleRevisionAck(request,ack);
+        Check(p.environmentState.environmentStates[9].revision==8 && p.cleared==0, "late correction cannot clear newer replay");
+        var blankTrap=new ProjectileTrapController();
+        activeHandleSilenceInstance=new SilencerInstance(); relayedModuleBlanks.Add(activeHandleSilenceInstance);
+        Check(ModuleBlankInRange(true,400f) && !ModuleBlankInRange(false,400f) && ModuleBlankInRange(false,64f)
+            && !ModuleBlankInRange(true,625f), "20-unit blank, 8-unit contact, strict native radius");
+        p.IsClient=true; TriggerModuleFromBlank(blankTrap); Check(blankTrap.Triggers==0,"no competing client transaction");
+        p.IsClient=false; TriggerModuleFromBlank(blankTrap); Check(blankTrap.Triggers==1,"one host blank trigger");
+        activeHandleSilenceInstance=null; p.IsClient=true;
+        var independent=new ProjectileTrapController(); TriggerModuleFromBlank(independent);
+        Check(independent.Triggers==1 && moduleBlankTarget==null,"non-relayed blank retains trigger and unwinds scope");
         var timed = new ProjectileTrapController { triggerMethod = BasicTrapController.TriggerMethod.Timer };
         new EtgMultiplayerPlugin().Fire(timed, true, false, false);
         new EtgMultiplayerPlugin { sessionStarted = true, hosting = true }.Fire(timed, true, false, false);

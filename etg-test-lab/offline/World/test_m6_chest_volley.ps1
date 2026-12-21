@@ -125,6 +125,9 @@ $chest = @(
     Members-M6 scene 'ChestTerminalSpawnPostfix GuardChestSpawn ChestBreakAnimation ChestClip ChestView StopChestIdle TrackChestEnd RepairChestView RepairTerminalChests ReplayRetiredChestCarry TryReplayBrokenChest TryReplayChestOpen TryReplayChestFuse'
 )
 $envFixture = $trees.envTest.ToString().Replace('replayingCoopChestBreak, replayingChestFuse, replayingEnvironment, verboseLogs','replayingCoopChestBreak, verboseLogs').Replace('private int environmentColumnRegressions;', 'private long environmentColumnRegressions { get { return replayQueue.ColumnRegressions; } } private bool replayingChestFuse { get { return replayQueue.ReplayingChestFuse; } } private bool replayingEnvironment { get { return replayQueue.ReplayingEnvironment; } }')
+$anchor = 'public uint revision, chestCarryToken;'
+if ([regex]::Matches($envFixture,[regex]::Escape($anchor)).Count -ne 1) { throw 'Ambiguous chest fixture state' }
+$envFixture = $envFixture.Replace($anchor, $anchor + ' public uint moduleShotHash;')
 $trees.envTest = Parse-M6 $envFixture $files.envTest
 Run-M6 'Chest' @('fuse','wire','reconnect','custom','reconnectTest','envTest','environmentWire') $chest 'using Dungeonator;'
 # Compile the actual header declaration on its standalone policy, and the constant bridge on the plugin.

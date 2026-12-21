@@ -229,6 +229,7 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
 "@
     }
     $texts = @($slice) + @(foreach ($path in $sources) { [IO.File]::ReadAllText($path) })
+    if ($mode -ceq 'candidate') { $texts = @(Add-C1FloorTrapInputs $texts $source) }
     $fixture = $null
     Write-Output "TRAP-INDEX $mode"
     Invoke-TrapIndexFixture $texts $defines $mode ([ref]$fixture)
