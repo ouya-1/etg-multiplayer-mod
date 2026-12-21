@@ -50,13 +50,15 @@ def gun_leg(role, gun, actor):
                                    continuous=not bsg, muzzleSeen=phase != "base" and not bsg)
     for _ in range(3):
         yield snapshot("base", 0)
-    yield "gun_armed", dict(p, baseline=True)
+    yield "gun_armed", dict(p, baseline=True, continuous=not bsg)
     # Match the BSG failure shape: empty hold, single release, overlapping
     # automatic reload and flight, then three fresh owner zeros.
     for _ in range(17 if bsg else 1):
         yield snapshot("fire", 0, 0 if bsg else 1)
     if actor == role:
         if bsg:
+            yield "shot_native", dict(caseId=case, gun=gun, instance=101, borrowGen=1)
+            yield "shot_source_wire", dict(caseId=case, instance=101, wire=1, borrowGen=1)
             yield "gun_stop", dict(p, fired=True, births=1, chargeReady=True, released=True,
                                    heldMs=1800, beforeRelease=0, clipCapacity=1)
             for i in range(35):

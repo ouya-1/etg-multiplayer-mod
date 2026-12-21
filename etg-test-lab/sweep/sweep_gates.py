@@ -318,6 +318,160 @@ def po_load(directory, scenario):
     return run, rows, starts, issues
 
 
+def visual_occupation(owner, peer, hits, gun):
+    """Use one role's frames; bridge roles only by wire, never by Unity id or clock."""
+    from collections import defaultdict
+    intervals, expected = {}, defaultdict(set)
+    source, borrow, bindings = {}, defaultdict(set), defaultdict(set)
+    births = defaultdict(int)
+    for row in owner:
+        p = row["payload"]
+        if row["type"] == "shot_native" and p.get("gun") == gun and integral(p.get("borrowGen"), 1):
+            births[p.get("instance"), p["borrowGen"]] += 1
+    faults = set()
+    for row in owner:
+        p = row["payload"]
+        if row["type"] not in ("shot_source_wire", "shot_capture"):
+            continue
+        inst, wire, gen = p.get("instance"), p.get("wire"), p.get("borrowGen")
+        if type(inst) is not int or not inst or not integral(wire, 1) or not integral(gen, 1) or births[inst, gen] != 1:
+            faults.add("SOURCE_GEN_UNPROVEN")
+            continue
+        bindings[wire].add((inst, gen))
+    for wire, candidates in bindings.items():
+        if len(candidates) != 1:
+            faults.add("SOURCE_GEN_UNPROVEN")
+            continue
+        source[wire] = next(iter(candidates))
+        borrow[source[wire]].add(wire)
+    if any(len(wires) > 1 for wires in borrow.values()):
+        faults.add("CONCURRENT_SOURCE_WIRES")
+    retires = {(row["payload"].get("wire"), row["payload"].get("visual")): row["seq"]
+               for row in peer if row["type"] == "shot_visual_retired" and "seq" in row}
+    for row in hits:
+        p = row["payload"]
+        if p.get("route") == "shot77" and type(p.get("visualId")) is int and type(p.get("entityId")) is int:
+            expected[p["visualId"]].add(p["entityId"])
+            if p["entityId"] not in source:
+                faults.update(("SHOT_CAPTURE_UNPROVEN", "SOURCE_GEN_UNPROVEN"))
+    for row in peer:
+        p = row["payload"]
+        if row["type"] != "shot_visual" or (p.get("template") != gun and p.get("wire") not in source) or p.get("drawing") is not True:
+            continue
+        wire, visual, frame = p.get("wire"), p.get("visual"), row.get("frame")
+        if not integral(wire, 1) or type(visual) is not int or not visual or not integral(frame):
+            continue
+        order = row.get("seq", frame)
+        bounds = intervals.setdefault((wire, visual), [order, order, frame, frame])
+        bounds[1], bounds[3] = order, frame
+        expected[visual].add(wire)
+    for visual, wires in expected.items():
+        if len(wires) < 2:
+            continue
+        if any((w, visual) not in intervals for w in wires):
+            faults.add("VISUAL_REUSE_INTERVAL_UNPROVEN")
+        ordered = sorted((intervals[w,visual],w) for w in wires if (w,visual) in intervals)
+        for i, (old, w) in enumerate(ordered):
+            for new, _ in ordered[i + 1:]:
+                if old[1] < retires.get((w,visual), -1) < new[0]:
+                    continue
+                if old[3] >= new[2]:
+                    faults.add("CONCURRENT_VISUAL_WIRES")
+                else:
+                    faults.add("VISUAL_REUSE_INTERVAL_UNPROVEN")
+    # A collection of equal IDs across kinds cannot be exonerated by shot77-only observations.
+    shared = defaultdict(set)
+    for row in hits:
+        p = row["payload"]
+        if p.get("route") not in ("muzzle_lease", "muzzle_beam"):
+            shared[p.get("visualId")].add((p.get("route"), p.get("entityId")))
+    if any(len(keys) > 1 and any(route != "shot77" for route, _ in keys) for keys in shared.values()):
+        faults.add("VISUAL_REUSE_INTERVAL_UNPROVEN")
+    return sorted(faults)
+
+
+BEAM_ROUTES = {"shadow_beam", "mesh79_primary"}
+
+
+def beam_witness(q):
+    return q.get("route") in BEAM_ROUTES or (q.get("route") == "mesh79_generic" and q.get("primary") is True)
+
+
+def beam_history(rows, stop, quiet):
+    live, births, peak = set(), 0, 0
+    for r in rows:
+        if r is quiet or r is stop:
+            p = r["payload"]
+            if (not integral(p.get("beamBirths", 0)) or not integral(p.get("beamCount", 0))
+                    or (p.get("beamBirths", 0), p.get("beamCount", 0)) != (births, peak)
+                    or (r is quiet and live)):
+                return False
+            if r is quiet:
+                return True
+        if r["type"] in ("beam_enter", "beam_leave"):
+            inst = r["payload"].get("instance")
+            if (type(inst) is not int or not inst or not stop or not all(
+                    r["payload"].get(k) == stop["payload"].get(k) for k in
+                    ("caseId", "actor", "pickupObjectId", "actorSlot", "run", "roomKey"))):
+                return False
+            if r["type"] == "beam_enter":
+                if inst in live:
+                    return False
+                live.add(inst)
+                births += 1
+                peak = max(peak, len(live))
+            elif inst in live:
+                live.remove(inst)
+            else:
+                return False
+    return False
+
+
+def final_fire(rows, stop, quiet, ending, owner_ok):
+    if not stop or ending.get("fired") is not True:
+        return False
+    if stop["payload"].get("fired") is True:
+        return True
+    if not owner_ok or not quiet:
+        return False
+    enter = [r for r in rows if r["type"] == "beam_enter" and stop["seq"] < r["seq"] < quiet["seq"]]
+    leave = [r for r in rows if r["type"] == "beam_leave" and stop["seq"] < r["seq"] < quiet["seq"]]
+    settle = [r for r in rows if r["type"] == "shot_census" and r["payload"].get("phase") == "settle"
+              and r["payload"].get("epoch") == quiet["payload"].get("epoch") and r["seq"] < quiet["seq"]]
+    # A leave can follow the census in the same update (the driver samples the beams second).
+    zero_window = (len(settle) >= 3 and leave and (leave[-1]["seq"] < settle[-3]["seq"] or
+                   integral(leave[-1].get("frame")) and leave[-1]["frame"] == settle[-3].get("frame")))
+    return bool(stop["payload"].get("fired") is False and enter and zero_window
+                and quiet["payload"].get("valid") is True
+                and integral(quiet["payload"].get("beamBirths"), 1)
+                and stop["payload"].get("beamBirths") == 0
+                and stop["seq"] < quiet["seq"] and beam_history(rows, stop, quiet))
+
+
+def trail_ownership(owner, peer, gun, slot):
+    """Bridge local birth to receiver by (slot, wire, part), never by a shared Unity id."""
+    born, links, ended, at = set(), set(), {}, {}
+    for r in owner:
+        q = r["payload"]
+        if r["type"] == "shot_native" and q.get("gun") == gun:
+            born.add(q.get("instance"))
+        if (r["type"] == "owned_trail_sample" and type(q.get("sourceShot")) is int
+                and q["sourceShot"] in born and q.get("ownerSlot") == slot and q.get("ownerVerified") is True
+                and integral(q.get("wire"), 1) and integral(q.get("part"))):
+            links.add((q["wire"], q["part"]))
+    for r in peer:
+        q = r["payload"]
+        if r["type"] == "mesh_end" and q.get("ownerSlot") == slot:
+            ended.setdefault(q.get("wire"), r["seq"])
+    for r in peer:
+        q = r["payload"]
+        key = q.get("key"), q.get("part")
+        if (r["type"] == "mesh_view" and q.get("ownerSlot") == slot and q.get("drawing") is True
+                and q.get("primary") is False and key in links and ended.get(key[0], -1) > r["seq"]):
+            at.setdefault((r.get("frame"), q.get("phase")), set()).add(key)
+    return at
+
+
 def grade_projectile_tail(rows, gun, actor, *, regression=False):
     tag = f"gun_{gun}_{actor}"
     peer = "client" if actor == "host" else "host"
@@ -397,8 +551,6 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     if any(e["type"] in ("gun_stop", "owner_quiet") for e in by_role[peer]) or ending[peer].get("fired") is True:
         warn("OWNER_ON_OBSERVER", peer, red=True)
     stop = only(actor, "gun_stop")
-    if not stop or stop["payload"].get("fired") is not True or ending[actor].get("fired") is not True:
-        warn("NO_LOCAL_FIRE", actor)
     resolved = ending[actor].get("effectivePickupObjectId")
     if resolved != gun and (gun, resolved) not in ((545, 544), (59, 699)):
         warn("EFFECTIVE_ID", actor)
@@ -416,12 +568,20 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                 **{k: max((x["payload"][k] for x in group if integral(x["payload"].get(k))), default=None)
                    for k in ("shadow", "drawable", "muzzle", "shot77", "mesh79")})
     expected_slot = 0 if actor == "host" else identity.get(actor, (None, None, None))[2]
+    declaration = armed[actor]["payload"].get("continuous") if armed[actor] else None
+    owner_bound = [x["payload"] for x in by_role[actor] if x["type"] == "shot_census" and x["payload"].get("phase") in ("fire", "settle")]
+    continuous = declaration is True
+    if continuous and (not all(any(x.get("phase") == phase for x in owner_bound) for phase in ("fire", "settle"))
+                       or not all(x.get("gunBound") is True and x.get("continuous") is True for x in owner_bound)):
+        warn("CONTINUOUS_OWNER_BINDING_UNPROVEN", actor)
+    if muzzle_hits and not continuous:
+        warn("CONTINUOUS_CAPABILITY_UNPROVEN", actor)
     for hit in hits:
         q = hit["payload"]
         if (q.get("version") != 2 or q.get("remoteSlot") != expected_slot or q.get("pickupObjectId") != resolved
                 or q.get("route") not in ("shadow_projectile", "shadow_beam", "shot77", "mesh79_generic", "mesh79_primary") + muzzle_routes
                 or (q.get("route") in muzzle_routes and
-                    (gun not in (177, 345) or type(q.get("handId")) is not int or not q["handId"]
+                    (not continuous or type(q.get("handId")) is not int or not q["handId"]
                      or not integral(q.get("operationId"), 1) or q["operationId"] > 65535))
                 or (resolved != gun and q.get("route") != ("shot77" if gun == 59 else "shadow_projectile"))
                 or not all(type(q.get(k)) is int and q[k] != 0 for k in ("entityId", "visualId"))
@@ -482,13 +642,16 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             warn("POST_RELEASE_PRESENTATION_UNPROVEN", peer)
         if tail_end and tail_end["payload"].get("presented") is not True:
             warn("UNPROVEN_REMOTE_GATE", peer)
+    proof["finalFire"] = final_fire(by_role[actor], stop, quiet, ending[actor], owner_ok)
+    if not proof["finalFire"]:
+        warn("NO_LOCAL_FIRE", actor)
     if not owner_ok:
         warn("OWNER_QUIET_UNPROVEN", actor)
     if decision[actor] and quiet and decision[actor]["seq"] <= quiet["seq"]:
         warn("OWNER_DECISION_ORDER", actor, quiet, True)
-    if gun in (177, 345):
-        if not any(x["payload"].get("continuous") is True and x["payload"].get("muzzleSeen") is True
-                   for x in settle):
+    if continuous:
+        if not (any(x.get("muzzleSeen") is True and integral(x.get("muzzle"), 1) for x in owner_bound if x.get("phase") == "fire")
+                and any(x["payload"].get("continuous") is True and x["payload"].get("muzzleSeen") is True for x in settle)):
             warn("CONTINUOUS_MUZZLE_NOT_EXERCISED", actor)
         end_sample = final[-1]["payload"] if final else {}
         if not all(end_sample.get(k) is True for k in ("gunBound", "continuous")):
@@ -543,11 +706,12 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
         visuals.add(q["visualId"])
     # The probe retains one sourceShot for a non-drawing stream, not one per
     # birth. A lease alongside discrete shots (e.g. #345) never excuses a gap.
-    non_drawing = gun in (177, 345) and not seen and all(
+    non_drawing = continuous and bool(flight) and not seen and all(
         x["payload"].get(k) == 0 for x in flight for k in ("drawable", "shot77", "mesh79"))
     if non_drawing and "sourceShot" in proof:
         seen.add(("shadow_projectile", proof["sourceShot"]["entityId"]))
-    lease_only = non_drawing and leased
+    lease_only = (non_drawing and leased and "sourceShot" in proof and "muzzle" in proof
+                  and all(x["payload"].get("gunBound") is True and x["payload"].get("continuous") is True for x in flight))
     proof["conservation"] = {"mode": "muzzle_lease" if lease_only else "per_entity",
                              "ownerBirths": births, "stopBirths": at_stop,
                              "remoteEntities": len(seen), "remoteVisuals": len(visuals)}
@@ -555,18 +719,49 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
         warn("OWNER_BIRTHS_UNVERIFIED", actor, quiet)
     if tail_end and tail_end["payload"].get("presented") is False:
         warn("PRESENTATION_REJECTED", peer)
-    if not integral(births, 1) or not integral(at_stop) or not fire:
+    beam_births = quiet["payload"].get("beamBirths", 0) if quiet else 0
+    beam_peak = quiet["payload"].get("beamCount", 0) if quiet else 0
+    beams = len({(q.get("route"), q.get("entityId")) for q in (r["payload"] for r in hits) if beam_witness(q)})
+    if quiet and not beam_history(by_role[actor], stop, quiet):
+        warn("BEAM_EVENT_MISMATCH", actor, red=True)
+    proof["conservation"].update(beamBirths=beam_births, beamCount=beam_peak, remoteBeams=beams)
+    if not integral(beam_births) or not integral(beam_peak) or beam_peak > beam_births:
+        warn("BEAM_LIFETIME_UNPROVEN", actor)
+    elif beam_births or beams:
+        if not stop or not 0 < beam_peak <= beam_births:
+            warn("BEAM_LIFETIME_UNPROVEN", actor)
+        if beams != beam_births:
+            warn("BEAM_COUNT_MISMATCH", peer, red=True)
+    if not integral(births) or not (births or beam_births) or not integral(at_stop) or not fire:
         warn("SHOT_COUNT_UNPROVEN", actor)
     elif at_stop > births:
         warn("OWNER_BIRTH_COUNT_RESET", actor, quiet, True)
-    elif not lease_only and len(seen) != births:
-        warn("SHOT_COUNT_MISMATCH", peer, red=bool(seen) or "sourceShot" in proof)
-    elif visuals and len(visuals) < births:
-        warn("REUSED_OR_DUPLICATE_REMOTE_VISUAL", peer)
-    if integral(births, 1):
+    elif not lease_only and len(seen) - beams != births:
+        warn("SHOT_COUNT_MISMATCH", peer, red=(bool(seen) or "sourceShot" in proof) and not (non_drawing and leased))
+    occupation = visual_occupation(by_role[actor], by_role[peer], hits, resolved)
+    for issue in occupation:
+        warn(issue, peer, red=issue.startswith("CONCURRENT_"))
+    if integral(births) and integral(beam_births):
+        subordinate = trail_ownership(by_role[actor], by_role[peer], resolved, expected_slot)
+        primary = {q.get("entityId") for q in (r["payload"] for r in hits)
+                   if q.get("route") in ("mesh79_generic", "mesh79_primary") and beam_witness(q)}
+        samples_primary = {}
+        for r in by_role[peer]:
+            q = r["payload"]
+            if (r["type"] == "mesh_view" and q.get("ownerSlot") == expected_slot and q.get("primary") is True
+                    and q.get("drawing") is True and q.get("key") in primary):
+                samples_primary.setdefault((r.get("frame"),q.get("phase")),set()).add(q["key"])
         for row in flight:
-            counts = [row["payload"].get(k) for k in ("shadow", "shot77", "mesh79")]
-            if all(integral(n) for n in counts) and sum(counts) > births:
+            p = row["payload"]
+            counts = [p.get(k) for k in ("shadow", "shot77", "mesh79")]
+            if not all(integral(n) for n in counts):
+                continue
+            certified = len(subordinate.get((row.get("frame"), p.get("phase")), ()))
+            # Only a causally verified primary beam can use the beam budget.
+            if not births and not beam_births and not counts[2]:
+                continue  # no emission proof: preserve SHOT_COUNT_UNPROVEN rather than invent a birth
+            beam_budget = min(beam_births, len(samples_primary.get((row.get("frame"), p.get("phase")), ())))
+            if sum(counts) - min(counts[2], certified + beam_budget) > births:
                 warn("REMOTE_PEAK_EXCEEDS_BIRTHS", peer, row, True)
                 break
     valid_tail = (tail_start and tail_end and len(final) == 1 and armed[peer]

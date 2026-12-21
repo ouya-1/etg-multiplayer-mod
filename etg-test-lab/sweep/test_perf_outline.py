@@ -453,7 +453,7 @@ class PairTests(unittest.TestCase):
                 heap(fake, count)
 
 
-def gun_rows(actor="host", births=2, hits=2):
+def gun_rows(actor="host", births=2, hits=2, provenance=True):
     rows = {}
     for role in gates.ROLES:
         local = role == actor
@@ -477,6 +477,10 @@ def gun_rows(actor="host", births=2, hits=2):
         add("gun_armed", baseline=True)
         sample("fire", 0, hits)
         if local:
+            if provenance:
+                for i in range(min(births, hits)):
+                    add("shot_native", instance=101+i, borrowGen=1, gun=10, sprite=True)
+                    add("shot_source_wire", instance=101+i, borrowGen=1, wire=1+i)
             add("gun_stop", fired=True, births=births)
             for _ in range(3):
                 sample("settle")
@@ -511,7 +515,7 @@ class ConservationTests(unittest.TestCase):
         self.assertEqual(partial["fired"], 0)
 
     def test_coverage_separates_wire_visual_and_witness(self):
-        rows = gun_rows("client", births=2, hits=1)
+        rows = gun_rows("client", births=2, hits=1, provenance=False)
         for wire in (1, 2):
             tag = "gun_10_client"
             rows["client"].extend([

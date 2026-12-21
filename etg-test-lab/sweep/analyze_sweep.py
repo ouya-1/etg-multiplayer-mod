@@ -18,7 +18,7 @@ LAB = Path(__file__).resolve().parent.parent
 RUNS = LAB / "runs"
 ROLES = ("host", "client")
 sys.path.insert(0, str(LAB / "sweep"))
-from sweep_gates import read_role, strict_json, validate_duo, grade_projectile_tail
+from sweep_gates import read_role, strict_json, validate_duo, grade_projectile_tail, beam_witness, beam_history
 
 
 def integer(x):
@@ -289,10 +289,18 @@ def witness_count(streams, tag, actor):
         return [e["payload"] for e in streams[r] if e["type"]==t and e["payload"].get("caseId")==tag]
     births=pick(actor,"owner_quiet")
     hits=[p for p in pick(peer,"client_sync_witness") if p.get("route") not in ("muzzle_lease","muzzle_beam")]
-    if not births or not integer(births[-1].get("births")) or not births[-1]["births"] or not hits:
-        return "YELLOW"
-    unique={p.get("entityId") for p in hits}
-    if len(unique)!=len(hits) or len(unique)!=births[-1]["births"]: return "RED"
+    if not births or not integer(births[-1].get("births")): return "YELLOW"
+    bullets, beams = births[-1]["births"], births[-1].get("beamBirths", 0)
+    if not integer(beams) or not bullets + beams: return "YELLOW"
+    owner = [e for e in streams[actor] if e["payload"].get("caseId") == tag]
+    quiet = next(e for e in reversed(owner) if e["type"] == "owner_quiet")
+    stop = next((e for e in owner if e["type"] == "gun_stop"), None)
+    if not beam_history(owner, stop, quiet): return "RED"
+    beam_hits = [p for p in hits if beam_witness(p)]
+    if beams != len(beam_hits): return "RED"
+    if not hits: return "YELLOW"
+    unique = {(p.get("route"), p.get("entityId")) for p in hits}
+    if len(unique) != len(hits) or len(hits) - len(beam_hits) != bullets: return "RED"
     return "GREEN"
 
 
