@@ -58,6 +58,7 @@ namespace EtgMultiplayer
                 return;
             }
             pending.confirmedCallbacksObserved = true;
+            HitTicket sourceHit = new HitTicket(pending);
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController local = gm != null ? gm.PrimaryPlayer : null;
             if (local == null || local.IsGhost) return;
@@ -129,7 +130,7 @@ namespace EtgMultiplayer
             {
                 __instance.TryCreditClientBloodthirstKill(local, id);
                 __instance.TryTriggerClientKatanaChainExplosion(local, target);
-                __instance.TryTriggerClientOnKilledSynergy(local, target, id);
+                __instance.TryTriggerClientOnKilledSynergy(local, target, id, sourceHit);
                 try
                 {
                     Action<PlayerController> onKilled = PlayerOnKilledEnemyField != null

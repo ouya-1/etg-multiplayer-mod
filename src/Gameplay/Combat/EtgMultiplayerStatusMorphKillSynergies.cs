@@ -61,9 +61,7 @@ namespace EtgMultiplayer
             internal readonly Dictionary<int, float> clientCheeseStatusLastSentAt = new Dictionary<int, float>();
             internal int clientBeamTransmogFloor = int.MinValue;
             internal readonly HashSet<int> clientBeamTransmogSentEnemies = new HashSet<int>();
-            internal int clientOnKillSynergyFloor = int.MinValue;
-            internal readonly Dictionary<int, int> clientOnKillSynergyGunByEnemy = new Dictionary<int, int>();
-            internal readonly Dictionary<int, float> clientOnKillSynergyAtByEnemy = new Dictionary<int, float>();
+            internal readonly KillSynergyCollision[] kills = new KillSynergyCollision[HitCapacity];
         }
 
         private readonly StatusMorphKillSynergiesTailState statusMorphKillSynergiesTailState = new StatusMorphKillSynergiesTailState();
@@ -747,97 +745,71 @@ namespace EtgMultiplayer
             }
         }
 
-        private static void ClientOnKilledSynergyHitPostfix(
-            OnKilledEnemySynergyProcessor __instance,
-            Projectile __0,
-            SpeculativeRigidbody __1,
-            bool __2)
+        // One native collision spans the damage publication and the projectile's OnHitEnemy delegates.
+        private sealed class KillSynergyCollision
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || __instance == null || __0 == null || __1 == null || __1.aiActor == null
-                || __1.aiActor.healthHaver == null)
+            [ThreadStatic] internal static KillSynergyCollision current;
+            internal Projectile projectile;
+            internal int enemy;
+            internal HitTicket hit;
+            internal Gun gun;
+            internal OnKilledEnemySynergyProcessor processor;
+            internal float at;
+
+            public static void Prefix(Projectile __instance, CollisionData __0, out KillSynergyCollision __state)
             {
-                return;
+                __state = current;
+                current = null;
+                EtgMultiplayerPlugin p = Instance;
+                if (p == null || !p.IsClient || !p.sessionStarted || __0 == null || __0.OtherRigidbody == null
+                    || __instance.GetComponent<OnKilledEnemySynergyProcessor>() == null) return;
+                int id;
+                EnemyState enemy;
+                if (p.TryFindEnemy(__0.OtherRigidbody.healthHaver, out id, out enemy))
+                    current = new KillSynergyCollision { projectile = __instance, enemy = id };
             }
-            Gun sourceGun = __0.PossibleSourceGun;
-            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            bool isLocal = primary != null && sourceGun != null && sourceGun.CurrentOwner == primary;
-            bool hasSynergy = isLocal && sourceGun.OwnerHasSynergy(__instance.SynergyToCheck);
-            int enemyId = 0;
-            EnemyState enemy;
-            if (plugin.TryFindEnemy(__1.aiActor.healthHaver, out enemyId, out enemy) && enemy.floor != plugin.myFloor)
+
+            public static void Published(PendingEnemyHit hit)
             {
-                enemyId = 0;
+                if (current == null || current.hit.owner != null || hit.poolIndex < 0 || hit.packet != hit.envelope68
+                    || (hit.payload32[6] & 0xfc) != 0 || BitConverter.ToUInt16(hit.payload32, 8) != current.enemy
+                    || BitConverter.ToUInt32(hit.payload32, 12) != hit.sequence) return;
+                current.hit = new HitTicket(hit);
             }
-            int gunId = sourceGun != null ? sourceGun.PickupObjectId : 0;
-            if (!MasteryHiddenFloorRules.ShouldRecordClientOnKilledSynergyHit(
-                plugin.IsClient,
-                plugin.sessionStarted,
-                isLocal,
-                __2,
-                __instance.TriggersEvenOnJustDamagedEnemy,
-                hasSynergy,
-                enemyId,
-                gunId))
-            {
-                return;
-            }
-            if (plugin.statusMorphKillSynergiesTailState.clientOnKillSynergyFloor != plugin.myFloor)
-            {
-                plugin.statusMorphKillSynergiesTailState.clientOnKillSynergyFloor = plugin.myFloor;
-                plugin.statusMorphKillSynergiesTailState.clientOnKillSynergyGunByEnemy.Clear();
-                plugin.statusMorphKillSynergiesTailState.clientOnKillSynergyAtByEnemy.Clear();
-            }
-            plugin.statusMorphKillSynergiesTailState.clientOnKillSynergyGunByEnemy[enemyId] = gunId;
-            plugin.statusMorphKillSynergiesTailState.clientOnKillSynergyAtByEnemy[enemyId] = Time.unscaledTime;
+
+            public static void Finalizer(KillSynergyCollision __state) { current = __state; }
         }
 
-        private static OnKilledEnemySynergyProcessor FindOnKilledSynergyInModule(ProjectileModule mod)
+        private static void ClientOnKilledSynergyHitPostfix(OnKilledEnemySynergyProcessor __instance,
+            Projectile __0, SpeculativeRigidbody __1, bool __2)
         {
-            if (mod == null || mod.projectiles == null) return null;
-            for (int i = 0; i < mod.projectiles.Count; i++)
-            {
-                Projectile p = mod.projectiles[i];
-                if (p == null) continue;
-                OnKilledEnemySynergyProcessor proc = p.GetComponent<OnKilledEnemySynergyProcessor>();
-                if (proc != null && !proc.TriggersEvenOnJustDamagedEnemy) return proc;
-            }
-            return null;
+            KillSynergyCollision binding = KillSynergyCollision.current;
+            EtgMultiplayerPlugin p = Instance;
+            PendingEnemyHit hit;
+            if (binding == null || binding.projectile != __0 || !p.IsCurrentHit(binding.hit, out hit)) return;
+            Gun gun = __0.PossibleSourceGun;
+            PlayerController local = GameManager.Instance.PrimaryPlayer;
+            if (gun == null || !MasteryHiddenFloorRules.ShouldRecordClientOnKilledSynergyHit(
+                p.IsClient, p.sessionStarted, local != null && gun.CurrentOwner == local, __2,
+                __instance.TriggersEvenOnJustDamagedEnemy, gun.OwnerHasSynergy(__instance.SynergyToCheck),
+                binding.enemy, gun.PickupObjectId)) return;
+            binding.gun = gun;
+            binding.processor = __instance; // Managed configuration survives the projectile's native destruction.
+            binding.at = Time.unscaledTime;
+            p.statusMorphKillSynergiesTailState.kills[hit.poolIndex] = binding;
         }
 
-        private void TryTriggerClientOnKilledSynergy(PlayerController local, HealthHaver target, int enemyId)
+        private void TryTriggerClientOnKilledSynergy(PlayerController local, HealthHaver target, int enemyId, HitTicket sourceHit)
         {
-            if (local == null || enemyId <= 0 || statusMorphKillSynergiesTailState.clientOnKillSynergyFloor != myFloor) return;
-            int gunId;
-            float hitAt;
-            if (!statusMorphKillSynergiesTailState.clientOnKillSynergyGunByEnemy.TryGetValue(enemyId, out gunId)
-                || !statusMorphKillSynergiesTailState.clientOnKillSynergyAtByEnemy.TryGetValue(enemyId, out hitAt))
-            {
-                return;
-            }
-            statusMorphKillSynergiesTailState.clientOnKillSynergyGunByEnemy.Remove(enemyId);
-            statusMorphKillSynergiesTailState.clientOnKillSynergyAtByEnemy.Remove(enemyId);
-            if (local.inventory == null || local.inventory.AllGuns == null) return;
-            Gun gun = null;
-            for (int i = 0; i < local.inventory.AllGuns.Count; i++)
-            {
-                if (local.inventory.AllGuns[i] != null && local.inventory.AllGuns[i].PickupObjectId == gunId)
-                {
-                    gun = local.inventory.AllGuns[i];
-                    break;
-                }
-            }
-            if (gun == null) return;
-            OnKilledEnemySynergyProcessor proc = FindOnKilledSynergyInModule(gun.DefaultModule);
-            if (proc == null && gun.Volley != null && gun.Volley.projectiles != null)
-            {
-                for (int j = 0; j < gun.Volley.projectiles.Count; j++)
-                {
-                    proc = FindOnKilledSynergyInModule(gun.Volley.projectiles[j]);
-                    if (proc != null) break;
-                }
-            }
-            if (proc == null || !gun.OwnerHasSynergy(proc.SynergyToCheck)) return;
+            PendingEnemyHit pending = sourceHit.owner;
+            if (pending.poolIndex < 0) return;
+            KillSynergyCollision binding = statusMorphKillSynergiesTailState.kills[pending.poolIndex];
+            if (binding == null || binding.enemy != enemyId || binding.hit.sequence != sourceHit.sequence
+                || binding.hit.generation != sourceHit.generation || binding.hit.lease != sourceHit.lease) return;
+            statusMorphKillSynergiesTailState.kills[pending.poolIndex] = null;
+            OnKilledEnemySynergyProcessor proc = binding.processor;
+            if (binding.gun == null || binding.gun.CurrentOwner != local || !binding.gun.OwnerHasSynergy(proc.SynergyToCheck)) return;
+            float hitAt = binding.at;
             float lastActive = OnKilledSynergyLastActiveTimeField != null
                 ? (float)OnKilledSynergyLastActiveTimeField.GetValue(null) : -999f;
             if (!MasteryHiddenFloorRules.ShouldTriggerClientOnKilledSynergy(
@@ -891,9 +863,7 @@ namespace EtgMultiplayer
         {
             statusMorphKillSynergiesTailState.clientBeamTransmogFloor = int.MinValue;
             statusMorphKillSynergiesTailState.clientBeamTransmogSentEnemies.Clear();
-            statusMorphKillSynergiesTailState.clientOnKillSynergyFloor = int.MinValue;
-            statusMorphKillSynergiesTailState.clientOnKillSynergyGunByEnemy.Clear();
-            statusMorphKillSynergiesTailState.clientOnKillSynergyAtByEnemy.Clear();
+            Array.Clear(statusMorphKillSynergiesTailState.kills, 0, HitCapacity);
         }
     }
 }
