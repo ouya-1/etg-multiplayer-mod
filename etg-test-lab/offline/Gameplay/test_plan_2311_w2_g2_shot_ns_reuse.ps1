@@ -1,6 +1,9 @@
 #requires -Version 7.0
 # Actual host/typed port, pool, wire and standalone lease policy; only the managed
 # Unity and transport boundary is shared with the W20-12 in-memory fixture.
+param([switch]$RestoreDetachedForget,
+      [ValidateSet('None','StaleFinalRoot','ReadReusedRoot','StaleLocalTime','ResampleRelayTime')]
+      [string]$Mutation='None') # In-memory negative controls only.
 $ErrorActionPreference = 'Stop'
 $root = ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
@@ -68,7 +71,7 @@ $nativeMembers = Pieces $native @(
     'DecidePlayerShotSend','ClassifyShotDecision','PlayerShotAppearanceChanged','PlayerShotModelColorKey',
     'PlayerShotCorrectionThreshold','PlayerShotVelocityChanged','ShotVelocityDeltaExceeded','PlayerShotAngleDelta',
     'ResetTeammateShot','PlayerShotKey','BuildPlayerShotPacket','CaptureLocalPlayerShot','CapturePlayerShotNative','PlayerShotCaptureCurrent',
-    'ForgetLocalPlayerShot','PlayerShotOwnerChanging','playerShotFramesSent','playerShotReplayFramesSent','playerShotModelCreated','playerShotModelScanTicks'
+    'ReadLocalPlayerShot','ForgetLocalPlayerShot','PlayerShotOwnerChanging','playerShotFramesSent','playerShotReplayFramesSent','playerShotModelCreated','playerShotModelScanTicks'
 )
 $leaseMembers = Pieces $lease @('PlayerShotHeaderSize','PlayerShotSourceOffset','PlayerShotOwnerLease','playerShotOwners','playerShotLifetime',
     'playerShotSourceClock','localPlayerShotOwner','PlayerShotSourceClockCore','ShotLeasePort','PlayerShotLeasePort','PlayerShotPeer',
@@ -95,14 +98,45 @@ $literal = @($fixtureAst.EndBlock.Statements | Where-Object {
 if ($parseErrors.Count -or $literal.Count -ne 1 -or
     $literal[0].Right.Expression.StringConstantType -ne 'SingleQuotedHereString') { throw 'Missing unique offline Unity/transport fixture data' }
 $fixture = $literal[0].Right.Expression.Value
+# #3320-A: exercise the real frame sampler and capture/production flow. The managed
+# boundary exposes a detachable child, readable body pose, and one catalog template.
+$begin = $fixture.IndexOf('private static void ReadLocalPlayerShot(')
+$end = $fixture.IndexOf('private static bool IsFinite(', $begin)
+if ($begin -lt 0 -or $end -lt 0) { throw 'Missing fixture-only frame reader' }
+$fixture = $fixture.Remove($begin,$end-$begin)
+$fixture = $fixture.Replace('public struct Vector2 {', 'public struct Vector2 { public Vector2(float a,float b){x=a;y=b;} public static Vector2 operator *(Vector2 v,float f){return new Vector2(v.x*f,v.y*f);} public static implicit operator Vector2(Vector3 v){return new Vector2(v.x,v.y);}')
+$fixture = $fixture.Replace('public class Transform {', 'public class Transform { public Vector3 eulerAngles,lossyScale=new Vector3{x=1,y=1,z=1};')
+$fixture = $fixture.Replace('public static class Mathf {', 'public static class Mathf { public static int Clamp(int x,int lo,int hi){return Math.Max(lo,Math.Min(hi,x));}')
+$fixture = $fixture.Replace('public static class Time {', 'public static class Time { public static float timeScale=1;')
+$fixture = $fixture.Replace('public class Projectile {', 'public static class BraveTime {public static float DeltaTime=.06f;} public static class Color {public static Color32 white=new Color32{r=255,g=255,b=255,a=255};} public class Body {public Vector2 Velocity;} public class Renderer {public bool enabled=true;} public class Projectile { public Body specRigidbody=new Body(); public bool HasDefaultTint; public Color32 DefaultTintColor; public tk2dBaseSprite child;')
+$fixture = $fixture.Replace('public class tk2dBaseSprite {','public class tk2dBaseSprite {public int spriteId=331; public bool FlipX,FlipY,IsPerpendicular;public float HeightOffGround;public Renderer renderer=new Renderer();public Vector2 scale=Vector2.one; public Color32 color;')
+$fixture = $fixture.Replace('PlayerShotSprite(Projectile proj){return null;}','PlayerShotSprite(Projectile proj){return proj.child;}')
+$fixture = $fixture.Replace('DescribePlayerShot(Projectile proj){return null;}','DescribePlayerShot(Projectile proj){return proj.child==null?null:new NetworkProjectile{kind=2,template=38};}')
 
 # Keep the actual encoder and observe only entries into it.
 $build = @(Pieces (Body $flow PlayerShotProductionFlow) @('BuildPlayerShotProductionBatch'))
 if ($build.Count -ne 1) { throw 'Missing real production encoder' }
 $probe = $build[0].Insert($build[0].IndexOf('{') + 1, ' EtgMultiplayerPlugin.G2NoteBuild();')
 $flowText = $flow.GetRoot().ToFullString()
+if ($RestoreDetachedForget) {
+    $guard = 'if (projectile == null || !projectile.gameObject.activeInHierarchy)'
+    if ([regex]::Matches($flowText,[regex]::Escape($guard)).Count -ne 1) { throw 'Ambiguous detach negative-control site' }
+    $flowText = $flowText.Replace($guard,'if (projectile == null || !projectile.gameObject.activeInHierarchy || (entry.Local.frame.kind != CompatShotShell.Kind && Port.Sprite(projectile) == null))')
+}
 if ([regex]::Matches($flowText,[regex]::Escape($build[0])).Count -ne 1) { throw 'Ambiguous encoder instrumentation' }
-$parts[0] = Tree ($flowText.Replace($build[0],$probe)) 'ProductionWithEncodeObservation.cs'
+$flowText=$flowText.Replace($build[0],$probe)
+if ($Mutation -ne 'None') {
+    # Match unique producer statements, never the fixture expectations.
+    $from,$to = switch ($Mutation) {
+        'StaleFinalRoot' { 'Vector3 position = sprite != null ? sprite.transform.position : projectile.transform.position;', 'Vector3 position = sprite != null ? sprite.transform.position : (shot.frame.kind == CompatShotShell.Kind ? projectile.transform.position : shot.frame.position);' }
+        'ReadReusedRoot' { 'if (captureFinalPosition && projectile != null && projectile.Owner == entry.context.player', 'if (projectile != null && projectile.Owner == entry.context.player' }
+        'StaleLocalTime' { '                    entry.sampleMillis = Port.SourceMillisNow();', '                    /* leave previous local sampleMillis */' }
+        'ResampleRelayTime' { 'Port.WriteHeader(packet, Port.MsgPlayerShots, entries.Count, first.owner, first.relaySequence, first.sampleMillis);', 'Port.WriteHeader(packet, Port.MsgPlayerShots, entries.Count, first.owner, first.relaySequence, Port.SourceMillisNow());' }
+    }
+    if ([regex]::Matches($flowText,[regex]::Escape($from)).Count -ne 1) { throw "Ambiguous $Mutation control site" }
+    $flowText=$flowText.Replace($from,$to)
+}
+$parts[0] = Tree $flowText 'ProductionWithEncodeObservation.cs'
 $visualHost=Body (Source 'src/Presentation/EtgMultiplayerBigShotgunPresentation.cs') EtgMultiplayerPlugin
 $visual=@(foreach($m in $visualHost.Members) {
     if($m.SpanStart -ge (@($visualHost.Members|Where-Object {$_.Identifier.ValueText -ceq 'FlushBigShotgunVisualSends'})[0]).SpanStart -and
@@ -165,6 +199,9 @@ public partial class EtgMultiplayerPlugin {
         return (T)typeof(PlayerShotProductionFlow).GetField(name,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic).GetValue(ShotProduction);
     }
     static EtgMultiplayerPlugin SetupG2(){
+        // The first fanout scan samples live shots at 1234 ms (two 60 ms steps).
+        // Detached visuals no longer enter terminal replay with their seed timestamp.
+        Time.unscaledTime=1.114f;
         var h=new EtgMultiplayerPlugin();
         for(int i=0;i<=MaxPeers;i++)h.Join(i);
         h.manualPeer=h.remotePlayers[0].handle;h.Step();h.sent.Clear();h.handles.Clear();builds=0;
@@ -200,7 +237,7 @@ public partial class EtgMultiplayerPlugin {
                 var add=typeof(PlayerShotProductionFlow).GetMethod("AddPlayerShotProduction",BindingFlags.Instance|BindingFlags.NonPublic);
                 Check((bool)add.Invoke(ShotProduction,new object[]{new PlayerShotProductionPort(this),e}),"publish relay");
             }
-            e.sampleMillis=1234;e.relaySequence=42;productionPool.Unpin(e.Ticket);
+            e.sampleMillis=relay?876u:765u;e.relaySequence=42;productionPool.Unpin(e.Ticket);
         }
     }
     void Flush() {
@@ -311,7 +348,7 @@ public partial class EtgMultiplayerPlugin {
             byte[] data = sent[i];
             Check(data[6] == (count | (count > 1 ? 128 : 0)) && data[4] == MsgPlayerShots, "packed flag / count");
             Check(BitConverter.ToUInt32(data, 8) == (relay ? 42u : (i == 0 ? uint.MaxValue : (uint)i)) &&
-                BitConverter.ToUInt32(data, 20) == 1234, "recipient sequence / sample");
+                BitConverter.ToUInt32(data, 20) == (relay ? 876u : 1234u), "recipient sequence / sample");
             Check(data.Length == sent[0].Length && data.Length == (count == 1 ? 76 : 78 + (count - 1) * 4), "packet length");
             for (int k = 24; k < data.Length; k++) Check(data[k] == sent[0][k], "body mismatch");
         }
@@ -375,7 +412,103 @@ public partial class EtgMultiplayerPlugin {
         for (int i = 3; i < 5; i++)
             Check(sent[i][6] == 1 && BitConverter.ToUInt32(sent[i], 12) == 11, "survivor received stale pose");
     }
+    void DetachedTerminal(bool destroy) {
+        var a=Make(false);
+        a.child=new tk2dTiledSprite {FlipX=true, HeightOffGround=3,scale=new Vector2(2,3),
+            color=new Color32{r=19,a=137}};
+        a.child.transform.eulerAngles=new Vector3{z=31};
+        a.child.transform.position=new Vector3{x=1};
+        CaptureLocalPlayerShot(a);
+        var old=localPlayerShots[a]; uint id=old.frame.id;
+        var ticket=playerShotProduction[PlayerShotKey(0,id)].Ticket;
+        Check(old.frame.kind==2 && old.frame.angle==31 && old.frame.spriteId==331,"captured original sprite pose");
+        a.child=null; a.transform.position=new Vector3{x=1}; a.transform.eulerAngles=new Vector3{z=47};
+        a.specRigidbody.Velocity=new Vector2(4,5);
+        Flush();
+        Check(old.frame.position.x==1 && old.frame.angle==47 && old.frame.velocity.y==5 &&
+            old.frame.scale.x==2 && old.frame.scale.y==3 && old.color.a==137,"last detached live sample");
+        sent.Clear(); handles.Clear();
+        // No intervening scan. For destroy this is the last movement of the old borrow;
+        // for reuse the same root now holds the next borrow's transform.
+        a.transform.position=new Vector3{x=9}; a.transform.eulerAngles=new Vector3{z=83};
+        ForgetLocalPlayerShot(a,destroy);
+        float expected=destroy?9:1;
+        Check(ticket.entry.ended && !localPlayerShots.ContainsKey(a) && old.frame.position.x==expected,
+            destroy?"destroy did not latch detached final root x=9":"reuse read newborn root instead of old x=1");
+        Flush();
+        var poses=new HashSet<int>();
+        for(int i=0;i<sent.Count;i++) {
+            var w=sent[i];
+            Check(w.Length==76 && w[4]==0x77 && w[6]==1 && BitConverter.ToUInt32(w,24)==id &&
+                BitConverter.ToUInt16(w,28)==38 && w[32]==2 && w[33]==0x13 && BitConverter.ToUInt16(w,34)==331 &&
+                BitConverter.ToSingle(w,36)==expected && BitConverter.ToSingle(w,48)==0 && BitConverter.ToSingle(w,52)==0 &&
+                BitConverter.ToSingle(w,56)==47 && BitConverter.ToSingle(w,60)==2 && BitConverter.ToSingle(w,64)==3 &&
+                BitConverter.ToSingle(w,68)==3 && w[72]==19 && w[75]==137, "terminal replay wire pose/art");
+            poses.Add(handles[i]);
+        }
+        Check(poses.SetEquals(new int[]{1,2,3}),"terminal replay sent to each original recipient");
+        uint next=0;
+        if(!destroy) { CaptureLocalPlayerShot(a); next=localPlayerShots[a].frame.id; Check(next!=id,"newborn must have a new ID"); }
+        sent.Clear(); handles.Clear();
+        for(int i=0;i<8;i++) Step();
+        var ends=new HashSet<int>();
+        for(int i=0;i<sent.Count;i++) if(sent[i][4]==0x78) {
+            Check(sent[i].Length==28 && sent[i][6]==1 && BitConverter.ToUInt32(sent[i],24)==id,
+                "end belongs only to the old ID");
+            ends.Add(handles[i]);
+        }
+        Check(ends.SetEquals(new int[]{1,2,3}) && !ticket.Matches(this),"old ID ended after replay");
+        if(!destroy) Check(localPlayerShots[a].frame.id==next,"end retired new borrow");
+    }
+    void DetachedBorrow() {
+        var a=Make(false); var b=Make(false);
+        a.child=new tk2dTiledSprite {FlipX=true,HeightOffGround=3,color=new Color32{r=19}};
+        b.child=new tk2dTiledSprite();
+        StaticReferenceManager.AllProjectiles.Clear();
+        try {
+            // Reentrant capture legitimately queues a; an immediate postprocess callback can
+            // publish it before that candidate drains. The scanner sees the same instance too.
+            PlayerShotProductionContext ctx;
+            Check(BeginPlayerShotCapture(b,out ctx),"hold capture gate");
+            try { CaptureLocalPlayerShot(a); } finally { shotCapture.Exit(); }
+            Check(G2Get<Dictionary<Projectile,byte>>("queuedPlayerShotCaptures").ContainsKey(a),"actually deferred");
+            CaptureLocalPlayerShot(a);
+            var first=localPlayerShots[a]; uint id=first.frame.id;
+            var ticket=playerShotProduction[PlayerShotKey(0,id)].Ticket;
+            Check(first.frame.kind==2 && first.frame.spriteId==331 && first.frame.template==38,"initial sprite capture");
+            StaticReferenceManager.AllProjectiles.Add(a);
+            a.child=null; a.specRigidbody.Velocity=new Vector2(4,5);
+            for(int i=0;i<24;i++) {
+                a.transform.position=new Vector3{x=i+1}; CaptureLocalPlayerShot(a); Step();
+                Check(G2Id==id && localPlayerShots.Count==1 && ReferenceEquals(first,localPlayerShots[a])
+                    && playerShotProduction.Count==1 && !ticket.entry.ended, "duplicate borrow frame "+i);
+                Check(first.frame.position.x==i+1 && first.frame.velocity.y==5 && first.frame.spriteId==331
+                    && first.frame.template==38 && first.frame.flags==3 && first.height==3 && first.color.r==19,
+                    "detached pose/art frame "+i);
+            }
+            Check(G2Get<Dictionary<Projectile,byte>>("queuedPlayerShotCaptures").Count==0,"candidate drained");
+            foreach(var wire in sent) Check(wire[4]==0x77 && wire[6]==1 && BitConverter.ToUInt32(wire,24)==id
+                && BitConverter.ToUInt16(wire,28)==38 && wire[32]==2 && BitConverter.ToUInt16(wire,34)==331,"single sprite stream on wire");
+            Check(sent.Count>0,"pose actually sent");
+            CaptureLocalPlayerShot(b); Check(localPlayerShots[b].frame.id!=id && localPlayerShots[b].frame.template==38,"separate object same template");
+            ForgetLocalPlayerShot(a,false); // Same boundary called by NetworkProjectileReused.
+            Check(ticket.entry.ended && pendingPlayerShotReplays.Count==1 && !localPlayerShots.ContainsKey(a),"return starts terminal replay");
+            CaptureLocalPlayerShot(a); var next=localPlayerShots[a];
+            Check(next.frame.id!=id && next.frame.kind==CompatShotShell.Kind,"same ref genuinely reborrowed without sprite");
+            RemoveLocalPlayerShotMapping(ticket); Check(ReferenceEquals(next,localPlayerShots[a]),"stale cleanup removed newborn");
+            for(int i=0;i<8;i++) Step();
+            Check(!ticket.Matches(this) && ReferenceEquals(next,localPlayerShots[a]),"terminal expiry removed newborn");
+            Check(sent.Exists(delegate(byte[] wire){return wire[4]==0x78 && BitConverter.ToUInt32(wire,24)==id;}),"real end sent for old ID");
+            hostFloorCounter++; Check(G2Prepare() && localPlayerShots.Count==0 && playerShotProduction.Count==0 && G2Id==0,"floor clears borrow");
+            CaptureLocalPlayerShot(a); Check(localPlayerShots[a].frame.id==1,"new floor permits same object");
+            sessionStarted=false; ClearPlayerShotProduction();
+            Check(localPlayerShots.Count==0 && playerShotProduction.Count==0 && playerShotProductionContext==null,"disconnect cleanup");
+        } finally { StaticReferenceManager.AllProjectiles.Clear(); }
+    }
     public static string Run() {
+        SetupG2().DetachedBorrow();
+        SetupG2().DetachedTerminal(true);
+        SetupG2().DetachedTerminal(false);
         SetupG2().VisualPoseReplaced();
         SetupG2().VisualTargetRemoval();
         SetupG2().ResetChecks();

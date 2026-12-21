@@ -878,13 +878,11 @@ namespace EtgMultiplayer
                 try
                 {
                     tk2dBaseSprite sprite = Port.Sprite(projectile);
-                    if (sprite != null || shot.frame.kind == CompatShotShell.Kind)
-                    {
-                        Vector3 position = sprite != null ? sprite.transform.position : projectile.transform.position;
-                        if (Port.Finite(position.x) && Port.Finite(position.y) && Port.Finite(position.z)
-                            && position.sqrMagnitude <= 1e10f && ticket.Matches(p) && !entry.ended
-                            && PlayerShotProductionEntryCurrent(p, entry)) shot.frame.position = position;
-                    }
+                    // Destruction is still this borrow; detached art does not invalidate its root pose.
+                    Vector3 position = sprite != null ? sprite.transform.position : projectile.transform.position;
+                    if (Port.Finite(position.x) && Port.Finite(position.y) && Port.Finite(position.z)
+                        && position.sqrMagnitude <= 1e10f && ticket.Matches(p) && !entry.ended
+                        && PlayerShotProductionEntryCurrent(p, entry)) shot.frame.position = position;
                 }
                 catch (Exception error) { p.Drop("terminal-position", error.Message); }
             }
@@ -1091,8 +1089,9 @@ namespace EtgMultiplayer
                     RetireLocalPlayerShotWithoutReplay(p, ticket, now);
                     return UpdatePlayerShotDeliveries(p, ticket, now);
                 }
-                if (projectile == null || !projectile.gameObject.activeInHierarchy
-                    || (entry.Local.frame.kind != CompatShotShell.Kind && Port.Sprite(projectile) == null))
+                // A visual child can reparent to VFX while the same native borrow is still active.
+                // Keep its existing mapping; only a real lifecycle boundary ends this stream.
+                if (projectile == null || !projectile.gameObject.activeInHierarchy)
                 {
                     if (ticket.Matches(p) && !entry.ended) p.Forget(projectile);
                 }

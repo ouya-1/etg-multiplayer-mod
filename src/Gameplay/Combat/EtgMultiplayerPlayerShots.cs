@@ -977,8 +977,11 @@ namespace EtgMultiplayer
             if ((frame.flags & PlayerShotTerminalReplay) != 0) return;
             frame.velocity = velocity;
             frame.position = position;
-            frame.spriteId = spriteId;
             frame.angle = angle;
+            // Sprite-less shells use the root appearance. A bound sprite shot whose child
+            // detached uses the root pose but keeps the last sampled art, never sprite 0.
+            if (sprite == null && frame.kind != CompatShotShell.Kind) return;
+            frame.spriteId = spriteId;
             frame.scale = scale;
             frame.flags = flags;
             shot.height = height;
