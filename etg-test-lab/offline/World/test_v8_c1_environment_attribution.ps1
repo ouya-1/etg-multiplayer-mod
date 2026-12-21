@@ -4,7 +4,30 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
 $c1Options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+# Adapter for the same two floor/index fixture units used by both entry points.
+# Keep the extracted product methods unchanged; take their new predicates from production.
+function Add-C1FloorTrapInputs([string[]]$Texts, [string]$SourceRoot) {
+    $basic = 'public class BasicTrapController : BraveBehaviour {'
+    $state = 'private sealed class EnvironmentState { public bool destroyed; }'
+    if (@($Texts | Where-Object { $_.Contains($basic) }).Count -ne 1 -or
+        @($Texts | Where-Object { $_.Contains($state) }).Count -ne 1) { throw 'Missing or ambiguous floor trap fixture units' }
+    foreach ($unit in $Texts) {
+        $unit.Replace($basic, 'public class ProjectileTrapController : BasicTrapController {} ' + $basic +
+            ' public enum TriggerMethod { Timer, Other } public TriggerMethod triggerMethod; public bool triggerOnBlank; public UnityEngine.Vector2 CenterPoint() { return transform.position; }').Replace($state,
+            'private sealed class EnvironmentState { public bool destroyed; public uint revision; }')
+    }
+    $requests = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironmentRequests.cs'))
+    $rules = Get-C1Members $requests @('ModuleBlankInRange','ModuleRequestIsCurrent')
+    'using System; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($rules -join [Environment]::NewLine) + '} }'
+}
 function New-C1Assembly([string[]]$Texts, [string[]]$Defines = @(), [string]$Main = '') {
+    if ($Main -ceq 'EtgMultiplayer.ChestCarrySessionResetEntry') {
+        $bridge = [IO.File]::ReadAllText((Get-C1Source $SourceDirectory 'EtgMultiplayerProjectileTrapBridge.cs'))
+        $fields = Get-C1Members $bridge @('replayingModuleTrap','replayingModuleHash')
+        $Texts += 'public class ProjectileTrapController : BasicTrapController {} namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($fields -join [Environment]::NewLine) + '} }'
+    } elseif (@($Texts | Where-Object { $_.Contains('public class BasicTrapController : BraveBehaviour {') }).Count -eq 1) {
+        $Texts = @(Add-C1FloorTrapInputs $Texts $source)
+    }
     $options = $c1Options.WithPreprocessorSymbols($Defines)
     $trees = [Microsoft.CodeAnalysis.SyntaxTree[]]@(foreach ($s in $Texts) {
         [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s, $options)

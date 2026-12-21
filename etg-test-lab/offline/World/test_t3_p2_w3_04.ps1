@@ -123,7 +123,7 @@ Ordered $sync @('BeginScan();','try','RescanEnemyProjectiles();','finally { proj
 Ordered $native @('NeedsRemoveFlush(frame)', 'FlushPlainProjectileRemoves();',
     'QueuePlainRemove(frame, id, projectilesState.scratchPlainRemoveIds)', 'FlushPlainProjectileRemoves();')
 Ordered $trap @('BeginTrapShot();','ProjectileTrapFireFinalizer(', 'EndTrapShot();','TrapShotStale','EndTrapShot();',
-    'void RegisterProjectileTrapModuleShots()', 'EndTrapShot();','RegisterHostProjectile(', 'EndTrapShot();',
+    'uint RegisterProjectileTrapModuleShots(ProjectileTrapController replayed = null, uint authoredHash = 0)', 'EndTrapShot();','RegisterHostProjectile(', 'EndTrapShot();',
     'TrapIndexCoolingDown', 'EnvironmentScanAllowed()', 'BeginTrapIndexScan(', 'FinishTrapIndexScan(', 'SuppressTrapLog();','LogBoth(', 'ClearSuppressedLogs();')
 foreach ($route in $birth,$snapshot) {
     Check ($route.Contains('ProjectileWire.WriteUInt32(packet, 8, projectilesState.captureLedger.NextSequence());') -and

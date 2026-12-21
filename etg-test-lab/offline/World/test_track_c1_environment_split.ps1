@@ -101,7 +101,28 @@ $extra = @($currentSites | Where-Object { $_ -match 'AccessTools\.Method\(typeof
 Check ($extra.Count -eq 1) 'verified new chest terminal callback'
 $minor = @($currentSites | Where-Object { $_ -match 'AccessTools\.Method\(typeof\(MinorBreakable\), "HandleSynergies"\),\s*transpiler: new HarmonyMethod\(hooks.GetMethod\("MinorBlankTranspiler"\)\)' })
 Check ($minor.Count -eq 1) 'minor synergy query only at native HandleSynergies'
-$historicSites = @($currentSites | Where-Object { $_ -cne $extra[0] -and $_ -cne $minor[0] })
+$moduleSites = @(
+    'harmony.Patch(origin, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ModuleBlankOriginIL"))'
+    'harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "OnDestroy"), postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ForgetModuleBlank"))'
+    'harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "DestroyBulletsInRange"), transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ModuleBlankRangeIL"))'
+)
+Check ((@($currentSites | Where-Object { $moduleSites -ccontains $_ }) -join [char]10) -ceq ($moduleSites -join [char]10)) 'exact module blank callbacks and order'
+$originLoop = @($hooks.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForEachStatementSyntax] -and $_.Identifier.ValueText -ceq 'origin' })
+Check ($originLoop.Count -eq 1 -and ($originLoop[0].Expression.ToString() -replace '\s+',' ') -ceq 'new[] { AccessTools.Method(typeof(PlayerController), "ForceBlank"), AccessTools.Method(typeof(TableFlipItem), "InternalForceBlank"), AccessTools.Method(typeof(SilencerItem), "DoEffect"), AccessTools.Method(typeof(EtgMultiplayerPlugin), "ExecuteBlankEffect") }' -and ($originLoop[0].Statement.ToString() -replace '\s+',' ') -ceq ($moduleSites[0]+';')) 'exact four module blank relay origins'
+$historicSites = @($currentSites | Where-Object { $_ -cne $extra[0] -and $_ -cne $minor[0] -and $moduleSites -cnotcontains $_ })
+# The specified merged baseline already contains two BabyDragun feed registrations.
+# Pin the entire baseline sequence first, not a wildcard exception for its extra hooks.
+$basePath = Resolve-EtgmSrc 'EtgMultiplayerEnvironment.cs' 'dff5688b0'
+$baseText = @(git --no-optional-locks --no-lazy-fetch -C $repo show ('dff5688b0:'+$basePath))
+Check ($LASTEXITCODE -eq 0) 'merged baseline installer'
+$baseMembers = @(Members (Parse ($baseText -join [char]10) $basePath))
+$baseSites = @(PatchSites (Method $baseMembers 'InstallEnvironmentHooks' 1))
+$withoutModule = @($currentSites | Where-Object { $moduleSites -cnotcontains $_ })
+Check (($withoutModule -join [char]10) -ceq ($baseSites -join [char]10)) 'entire merged baseline hook ABI and order'
+$feedSites = @('harmony.Patch(feed, prefix: new HarmonyMethod(hooks, "BabyDragunFeedPrefix"))',
+    'harmony.Patch(AccessTools.EnumeratorMoveNext(feed), transpiler: new HarmonyMethod(hooks, "BabyDragunRewardTranspiler"))')
+foreach ($site in $feedSites) { Check (@($baseSites -ceq $site).Count -eq 1) 'baseline feed hook identity' }
+$historicSites = @($historicSites | Where-Object { $feedSites -cnotcontains $_ })
 Check (($pinnedSites -join [char]10) -ceq ($historicSites -join [char]10)) 'Harmony targets, hook ABI and order'
 $null = Method $rootMembers 'TickEnvironment' 1
 $null = Method $rootMembers 'TickEnvironmentConvergence' 0
