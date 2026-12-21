@@ -3314,7 +3314,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 + ",\"sprite\":" + Yes(shot.sprite != null) + ",\"drawing\":" + Yes(shot.sprite != null && Visible(shot.sprite.renderer)) + "}");
     }
 
-    bool traceShotPath;
+    bool traceShotPath, traceNativeView;
     readonly HashSet<uint> tracedSent = new HashSet<uint>();
     readonly HashSet<uint> tracedBirth = new HashSet<uint>();
 
@@ -3410,7 +3410,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 TrackFlash(fx, hand, bound ? operation : 0, "muzzle_lease");
             }
         }
-        var beam = ((IDictionary)GateField(mod, "remoteGunPresentations"))[remoteSlot];
+        object presentation = GateField(GateField(mod, "remoteWeaponVisuals"), "gunPresentation");
+        var beam = ((IDictionary)GateField(presentation, "remoteGunPresentations"))[remoteSlot];
         if (beam != null && (ushort)GateField(beam, "gunId") == gateGun.PickupObjectId
             && (bool)GateField(beam, "active"))
         {
@@ -3434,6 +3435,28 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         if (r != null) gateRenderers.Add(r);
     }
 
+    void TraceNativeView(Component source, string phase)
+    {
+        var missile = source as RobotechProjectile;
+        string fields = "{\"caseId\":" + Quote(gateCase) + ",\"phase\":" + Quote(phase)
+            + ",\"instance\":" + Num(source.GetInstanceID()) + ",\"kind\":" + Quote(source.GetType().Name)
+            + ",\"object\":" + Num(source.gameObject.GetInstanceID()) + ",\"position\":" + Quote(source.transform.position.ToString());
+        if (missile != null)
+            fields += ",\"mode\":" + Quote(GateField(missile, "m_mode").ToString())
+                + ",\"hasTarget\":" + Yes(GateField(missile, "m_currentTarget") != null)
+                + ",\"distance\":" + missile.GetElapsedDistance().ToString(CultureInfo.InvariantCulture)
+                + ",\"range\":" + missile.baseData.range.ToString(CultureInfo.InvariantCulture);
+        var renderers = source.GetComponentsInChildren<Renderer>();
+        if (renderers.Length == 0) Add("shot_view", fields + ",\"renderer\":null}");
+        foreach (Renderer renderer in renderers)
+        {
+            var material = renderer.sharedMaterial;
+            Add("shot_view", fields + ",\"renderer\":" + Num(renderer.GetInstanceID()) + ",\"type\":" + Quote(renderer.GetType().Name)
+                + ",\"layer\":" + Num(renderer.gameObject.layer) + ",\"drawing\":" + Yes(Visible(renderer))
+                + ",\"seenByCamera\":" + Yes(renderer.isVisible) + ",\"shader\":" + Quote(material == null ? "" : material.shader.name) + "}");
+        }
+    }
+
     // Called by the Driver every update, with no witness cap. A wire key is
     // (slot << 32) | id, not an id. Counts are local, not cross-process IDs.
     public static int[] GunGateCensus(string phase, int epoch, bool publish)
@@ -3451,6 +3474,10 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         if (traceShotPath && gateArmed && gateLocal) TraceProduction(mod);
         gateDrawn.Clear();
         int shadow = 0, wire = 0, mesh = 0, hidden = 0, flashes = 0, example = 0;
+        bool traceView = traceNativeView && gateArmed && publish;
+        if (traceView && gateLocal && gateGun != null && gateGun.ActiveBeams != null)
+            foreach (var module in gateGun.ActiveBeams)
+                if (module.beam != null) TraceNativeView(module.beam, phase);
         foreach (Projectile s in StaticReferenceManager.AllProjectiles) WatchShot(s);
         // Reconcile active orphans, even if both the native registry and sync table have already forgotten one.
         if (publish) foreach (Projectile s in UnityEngine.Object.FindObjectsOfType<Projectile>()) WatchShot(s);
@@ -3460,7 +3487,10 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             foreach (BeamController b in (IEnumerable)GateField(mod, "shadowBeams"))
                 if (b != null && b.gameObject.activeInHierarchy && gateOwner != null
                     && (ReferenceEquals(b.Owner, gateOwner) || ReferenceEquals(b.Gun, gateGun)))
+                {
                     gateLive.Add(b.gameObject.GetInstanceID());
+                    if (traceView) TraceNativeView(b, phase);
+                }
             foreach (DictionaryEntry row in (IDictionary)GateField(mod, "teammateShots"))
             {
                 ulong k = (ulong)row.Key;
@@ -3490,6 +3520,15 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             {
                 if ((int)((ulong)row.Key >> 32) != remoteSlot) continue;
                 Renderer r = GateField(row.Value, "renderer") as Renderer;
+                if (traceView && r != null)
+                {
+                    object frame = GateField(row.Value, "frame");
+                    Add("mesh_view", "{\"caseId\":" + Quote(gateCase) + ",\"phase\":" + Quote(phase)
+                        + ",\"key\":" + Num((uint)(ulong)row.Key) + ",\"part\":" + GateField(frame, "part")
+                        + ",\"vertices\":" + GateField(frame, "vertexCount") + ",\"generation\":" + GateField(row.Value, "generation")
+                        + ",\"renderer\":" + Num(r.GetInstanceID()) + ",\"drawing\":" + Yes(Visible(r))
+                        + ",\"seenByCamera\":" + Yes(r.isVisible) + ",\"bounds\":" + Quote(r.bounds.ToString()) + "}");
+                }
                 WatchRenderer(r);
                 if (Visible(r)) mesh++;
             }
@@ -3504,6 +3543,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         {
             if (s == null || !s.gameObject.activeInHierarchy) continue;
             if (s.Owner != null && gateOwner != null && !ReferenceEquals(s.Owner, gateOwner)) continue;
+            if (traceView) TraceNativeView(s, phase);
             gateLive.Add(s.gameObject.GetInstanceID());
             if (s.sprite != null) WatchRenderer(s.sprite.renderer);
             if (!gateLocal)
@@ -3621,6 +3661,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         Patch(mesh, null, "SyncMesh");
         traceShotPath = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "gun_sweep"
             && File.Exists(Path.Combine(Environment.GetEnvironmentVariable("ETG_LAB_OUT_DIR"), "shot-trace.test"));
+        traceNativeView = traceShotPath && File.Exists(Path.Combine(Path.GetDirectoryName(Environment.GetEnvironmentVariable("ETG_LAB_OUT_DIR")), "capture.test"));
         Type drv = AccessTools.TypeByName("EtgLabDriver");
         MethodInfo emitEv = drv == null ? null : AccessTools.Method(drv, "EmitEvent", new[] { typeof(string), typeof(string) });
         if ((synMode || itemMode) && emitEv == null) throw new MissingMethodException("EtgLabDriver.EmitEvent");

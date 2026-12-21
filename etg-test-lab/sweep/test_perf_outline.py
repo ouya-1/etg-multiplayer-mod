@@ -14,6 +14,7 @@ import analyze_frame_timing_pair as pair
 import analyze_highlight as highlight
 import analyze_old_king_perf as king
 import analyze_play_stutter as stutter
+import gun_coverage
 import sweep_gates as gates
 import test_regression_5bugs as reg5
 
@@ -497,6 +498,38 @@ def gun_rows(actor="host", births=2, hits=2):
 
 
 class ConservationTests(unittest.TestCase):
+    def test_coverage_does_not_fill_missing_legs(self):
+        rows = gun_rows()
+        self.assertIsNone(gun_coverage.direction(rows, 10, "client"))
+        self.assertIsNone(gun_coverage.direction(rows, 11, "host"))
+        self.assertEqual(gun_coverage.direction(rows, 10, "host")["ended"], 1)
+        rows["client"].pop()
+        self.assertEqual(gun_coverage.direction(rows, 10, "host")["ended"], 0)
+        rows["host"].pop()
+        partial = gun_coverage.direction(rows, 10, "host")
+        self.assertTrue(partial["fireAtStop"])
+        self.assertEqual(partial["fired"], 0)
+
+    def test_coverage_separates_wire_visual_and_witness(self):
+        rows = gun_rows("client", births=2, hits=1)
+        for wire in (1, 2):
+            tag = "gun_10_client"
+            rows["client"].extend([
+                dict(type="shot_native", payload=dict(caseId=tag, instance=-wire, sprite=wire == 1)),
+                dict(type="shot_capture", payload=dict(caseId=tag, wire=wire, instance=-wire, template=10 if wire == 1 else -1)),
+                dict(type="shot_sent", payload=dict(caseId=tag, wire=wire))])
+            rows["host"].append(dict(type="shot_visual", frame=wire, payload=dict(caseId=tag, wire=wire,
+                visual=100, shell=wire == 2, drawing=True, alpha=255, seenByCamera=False, layer=22, shader="test")))
+        evidence = gun_coverage.direction(rows, 10, "client")
+        self.assertEqual((evidence["witnesses"], evidence["linked77"], evidence["camera77"]), (1, 2, 0))
+        self.assertEqual((evidence["noSprite"], evidence["shell77"], evidence["templates"]), (1, 1, "-1|10"))
+        self.assertEqual((evidence["reusedVisuals"], evidence["overlappingSpans"]), (1, 0))
+        rows["host"][-1]["frame"] = 1
+        rows["client"][-1]["payload"]["wire"] = 3
+        evidence = gun_coverage.direction(rows, 10, "client")
+        self.assertEqual((evidence["linked77"], evidence["overlappingSpans"]), (1, 1))
+        self.assertEqual((evidence["unobserved77"], evidence["unpaired77"]), ("3", "2"))
+
     def leased(self, actor="host", births=21, gun=177):
         rows = {r: reg5.numbered(r, [("client_sync_capability", reg5.READY), *reg5.gun_leg(r, gun, actor)])
                 for r in gates.ROLES}
