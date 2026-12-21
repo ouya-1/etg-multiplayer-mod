@@ -783,6 +783,8 @@ namespace EtgMultiplayer
                 | (birth != null ? 8 : 0));
             ProjectileWire.WriteSingle(packet, 28, state.hitPoints);
             if (direction != 0) packet[EnvironmentFlipDirectionOffset] = direction;
+            if (state.kind == EnvironmentTrap && status == EnvironmentTriggered)
+                ProjectileWire.WriteUInt32(packet, 36, state.moduleShotHash);
             if (state.kind == EnvironmentChest && status == EnvironmentChestCarried)
             {
                 packet[EnvironmentFlipDirectionOffset] = state.chestCarrySlot;
@@ -1150,12 +1152,19 @@ namespace EtgMultiplayer
                     try
                     {
                         environmentState.replayQueue.BeginTrapReplay();
+                        replayingModuleTrap = trap as ProjectileTrapController;
+                        replayingModuleHash = BitConverter.ToUInt32(packet, 36);
                         if (action == 2 && ChallengeTrapSetState != null && ChallengeTrapPhase != null)
                             ChallengeTrapSetState.Invoke(trap, new object[] { Enum.ToObject(ChallengeTrapPhase.FieldType, 0) });
                         trap.Trigger();
                         return true;
                     }
-                    finally { environmentState.replayQueue.EndTrapReplay(); }
+                    finally
+                    {
+                        replayingModuleTrap = null;
+                        replayingModuleHash = 0;
+                        environmentState.replayQueue.EndTrapReplay();
+                    }
                 }
                 HangingObjectController hanging = FindHanging(id, position);
                 if (hanging != null)

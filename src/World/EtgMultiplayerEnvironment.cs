@@ -177,6 +177,8 @@ namespace EtgMultiplayer
             public Vector2? majorBreakDirection;
             public int tableSourceWire;
             public FlippableCover tablePrefab;
+            public uint moduleShotHash;
+            public int moduleTriggerFrame = -1;
             public float lastPublished;
             public float convergenceUntil;
             public uint convergenceRevision;

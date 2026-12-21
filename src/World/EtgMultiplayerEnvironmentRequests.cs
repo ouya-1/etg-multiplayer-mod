@@ -974,7 +974,14 @@ namespace EtgMultiplayer
             try
             {
                 // The native Ready guard makes a duplicate harmless, so no extra dedup is needed.
-                if (trap != null) trap.Trigger();
+                if (trap != null)
+                {
+                    // Ready may already have been restored after an independent host trigger.
+                    EnvironmentState last;
+                    if (!(trap is ProjectileTrapController) || trap.triggerMethod == BasicTrapController.TriggerMethod.Timer
+                        || !environmentState.environmentStates.TryGetValue(id, out last)
+                        || last.revision == BitConverter.ToUInt32(packet, 32)) trap.Trigger();
+                }
                 else if (crushDoor != null && TryStartCrushDoor(crushDoor)) PublishTrapTriggered(crushDoor);
                 else if (mineSwitch != null)
                 {
@@ -1321,6 +1328,51 @@ namespace EtgMultiplayer
             DispatchEnvironmentRequest(packet, id, txn);
         }
 
+        // Defer only a dispatched trigger. Coalesce repeated footprint/blank callbacks for that object.
+        private bool RequestModuleTrap(ProjectileTrapController trap, SpeculativeRigidbody actor)
+        {
+            if (!TransportReady || !HasManualPeer) return false;
+            int id = EnvironmentId(EnvironmentTrap, trap);
+            Vector2 pos = trap.transform.position;
+            if (id <= 0 || !IsFinite(pos.x) || !IsFinite(pos.y)) return false;
+            foreach (ClientEnvironmentRequest pending in environmentState.pendingEnvironmentRequests.Values)
+                if (pending.id == id && pending.packet[24] == EnvironmentTrapRequest && pending.packet[27] == 1)
+                    return true;
+            foreach (byte[] queued in environmentState.pendingEnvironmentSends)
+                if (queued[24] == EnvironmentTrapRequest && queued[27] == 1 && BitConverter.ToInt32(queued, 8) == id)
+                    return true;
+            uint txn = ResolveEnvironmentTransaction();
+            byte[] packet = BuildEnvironmentTrapRequestPacket(id, pos, txn);
+            packet[27] = 1; // a deferred native module trigger (including revision zero)
+            EnvironmentState last;
+            if (environmentState.environmentStates.TryGetValue(id, out last))
+                ProjectileWire.WriteUInt32(packet, 32, last.revision);
+            DispatchEnvironmentRequest(packet, id, txn);
+            if (!environmentState.pendingEnvironmentRequests.ContainsKey(txn)
+                && !environmentState.pendingEnvironmentSends.Contains(packet)) return false;
+            // Trigger(null) on replay cannot deliver the local native contact damage.
+            if (actor != null && trap.damageMethod == BasicTrapController.DamageMethod.OnTrigger) trap.Damage(actor);
+            return true;
+        }
+
+        // A definite host miss is not a takeover. Do not manufacture a second shot on an ambiguous timeout.
+        private void ReplayRejectedModuleTrigger(ClientEnvironmentRequest pending)
+        {
+            byte[] packet = pending.packet;
+            if (packet[24] != EnvironmentTrapRequest || packet[25] != EnvironmentTrap || packet[27] != 1
+                || packet[EnvironmentFlipDirectionOffset] != 0) return;
+            EnvironmentState last;
+            if (environmentState.environmentStates.TryGetValue(pending.id, out last)
+                && last.revision != BitConverter.ToUInt32(packet, 32)) return;
+            ProjectileTrapController trap = FindTrap(pending.id, new Vector2(BitConverter.ToSingle(packet, 16),
+                BitConverter.ToSingle(packet, 20))) as ProjectileTrapController;
+            if (trap == null || trap.triggerMethod == BasicTrapController.TriggerMethod.Timer) return;
+            replayingModuleTrap = trap;
+            replayingModuleHash = 0;
+            try { trap.Trigger(); }
+            finally { replayingModuleTrap = null; }
+        }
+
         private byte[] BuildEnvironmentTrapRequestPacket(int id, Vector2 position, uint txn, byte direction = 0)
         {
             byte[] packet = new byte[EnvironmentPacketSize];
@@ -1549,6 +1601,7 @@ namespace EtgMultiplayer
             }
             // Unknown: the host does not know the object and has no terminal
             // record.  Fail the request now instead of retrying to the deadline.
+            ReplayRejectedModuleTrigger(pending);
             ClearPredictedCheeseEat(pending.packet, pending.id);
             RecordKnownUnknownBreakable(pending.packet, pending.id);
             environmentState.environmentRequestUnknown++;

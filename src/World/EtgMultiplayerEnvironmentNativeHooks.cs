@@ -124,7 +124,7 @@ namespace EtgMultiplayer
             return true;
         }
 
-        public static bool ProjectileTrapRescueGuardPrefix(ProjectileTrapController __instance)
+        public static bool ProjectileTrapRescueGuardPrefix(ProjectileTrapController __instance, SpeculativeRigidbody __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
@@ -136,7 +136,19 @@ namespace EtgMultiplayer
             Vector2 dir = DungeonData.GetIntVector2FromDirection(__instance.shootDirection).ToVector2();
             if (plugin.IsSegmentNearDownedTeammate(origin, origin + dir * 24f))
                 return false;
-            return true;
+            if (__instance.triggerMethod == BasicTrapController.TriggerMethod.Timer
+                || plugin.challengeFlameTraps.ContainsKey(__instance)) return true;
+            // The derived implementation shoots even if its base rejects a busy trigger.
+            if (__instance.m_state != BasicTrapController.State.Ready || __instance.m_disabledTimer > 0f)
+                return false;
+            PlayerController actor = __0 != null ? __0.gameActor as PlayerController : null;
+            if (actor != null && (IsNetworkGhost(actor) || plugin.IsPointNearDownedTeammate(__0.UnitCenter)))
+                return false;
+            if (plugin.IsClient && plugin.replayingModuleTrap != __instance)
+                return !plugin.RequestModuleTrap(__instance, __0);
+            EnvironmentState last;
+            return !plugin.hosting || !plugin.environmentState.environmentStates.TryGetValue(
+                EnvironmentId(EnvironmentTrap, __instance), out last) || last.moduleTriggerFrame != Time.frameCount;
         }
 
         public static bool PitTrapBeginStateRescuePrefix(PitTrapController __instance, object __0)
