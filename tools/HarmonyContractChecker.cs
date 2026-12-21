@@ -13,6 +13,7 @@ internal static class HarmonyContractChecker
         public string Category;
         public string Location;
         public string Message;
+        public Site Registration;
     }
 
     private static readonly HashSet<string> SpecialHarmonyParams = new HashSet<string>(StringComparer.Ordinal)
@@ -202,7 +203,6 @@ internal static class HarmonyContractChecker
             {"InstallProjectileReflectionCallerHooks","176C120A68F699909FA5B4D7346A9C3677D6BD6265508F1E98370D8F796A7131"},
             {"PatchProjectileReflectionCaller","B0D6DAE5A4DB1FD32221C08F44B3C76DE9D893791A0A296D530FB3A516BCFD36"},
             {"InstallDevolverHooks","801B4A03421DE85B6E0BFC4D9255992763B87CE9C9EFC4F906C3F42133A2B821"},
-            {"InstallPickupHooks","1386AF779778B42F1834BBB8875DCC6FCFE65F36B59B54B5D20188BB5AA69140"},
             {"InstallPlayerMeshHooks","05736F48C4B64EBD19F737A3ACFFEBEFAD62CC7F342B6D12D86E41D6A6CE77CC"},
             {"InstallShadowPlayerHooks","56F2DBB32FF1A70FE3BDB851D4E91BD80C34A62004633125C1E931E31CDA5CA3"},
             {"CollectConcreteBeamControllerTypes","59BF544CDA4A9A12174FED1009DE51802254752E0300D7B8DF846C8ED4A83B08"},
@@ -224,9 +224,13 @@ internal static class HarmonyContractChecker
         private const string BeamStartRole=" | roles: postfix "+V+P+"::LocalBeamStarted(BeamController)[__instance:0]";
         private const string BeamEndRole=" | roles: prefix "+V+P+"::LocalBeamDestroying(BeamController)[__instance:0]";
         private const string PickupRole=" | roles: prefix "+B+P+"::EquipmentPickupPrefix(PickupObject,PlayerController)[__instance:0,__0:0]";
+        private static string LookupEvidence(string owner,string name,string signature,int flags,string roles)
+        {
+            return "original: lookup operands: owner="+owner+", name="+name+", signature="+signature+", flags="+flags+roles;
+        }
         private void Dynamic(string loc,string owner,string name,string signature,int flags,string roles,params string[] refs)
         {
-            Pin(Unresolved,loc,"original: lookup operands: owner="+owner+", name="+name+", signature="+signature+", flags="+flags+roles,refs);
+            Pin(Unresolved,loc,LookupEvidence(owner,name,signature,flags,roles),refs);
         }
         private void State(string target,string[] labels,string[] types,params string[] refs)
         {
@@ -247,7 +251,6 @@ internal static class HarmonyContractChecker
                 foreach(string src in new[]{"array element: "+scan,partial}) Dynamic(At(mesh,pair[1]),src,pair[0],"null",62,pair[0]=="Start"?BeamStartRole:BeamEndRole,mesh,collect);
             foreach(string name in new[]{"Update","LateUpdatePosition","FrameUpdate","HandleBeamFrame"})
                 foreach(string src in new[]{"array element: "+scan,partial}) Dynamic(At(shadow,"047C"),src,name,"null",62,BeamEnterRoles,shadow,collect);
-            Dynamic(At("InstallPickupHooks","03E1"),"array element: runtime Assembly.GetTypes(Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null)","Pickup","[PlayerController]",54,PickupRole,"InstallPickupHooks");
 
             // Known optional probes on this game image: no zero-arg Update on either
             // sprite, no declared FrameUpdate on these two beams, and all three declared
@@ -280,6 +283,59 @@ internal static class HarmonyContractChecker
                 cy+" finalizer "+E+P+"::NpcMuncherCycleMoveFinalizer(System.Object,System.Boolean,System.Exception)",pr+" prefix "+V+P+"::NpcMuncherPersonalRewardPrefix(System.Object,"+scope+"&)",
                 pr+" finalizer "+E+P+"::NpcMuncherPersonalRewardFinalizer(System.Exception,"+scope+")"},new[]{obj,obj,owned,owned},cycle,personal,reward);
         }
+        private static bool PickupSelector(Site site)
+        {
+            var families=new HashSet<string>(StringComparer.Ordinal) {
+                "Gun","PassiveItem","PlayerItem","HealthPickup","AmmoPickup","KeyBulletPickup","CurrencyPickup",
+                "NPCCellKeyItem","RobotArmItem","RobotArmBalloonsItem","FragileGunItemPiece","SimplePuzzleItem" };
+            var il=site.M.Body.Instructions.Take(site.I).Where(ins=>ins.OpCode!=OpCodes.Nop).ToList();
+            int lookup=il.FindLastIndex(ins=>ins.OpCode==OpCodes.Ldstr && Equals(ins.Operand,"Pickup"));
+            const int familyTestSize=5;
+            int receiver=lookup-1, first=receiver-familyTestSize*families.Count;
+            if(first<2 || il[first-2].OpCode!=OpCodes.Ldelem_Ref) return false;
+            int? type=TryGetLdlocIndex(il[receiver]);
+            if(!type.HasValue || TryGetStlocIndex(il[first-1])!=type) return false;
+            var skip=il[receiver-1].Operand as Instruction;
+            if(skip==null || skip.Offset<=site.M.Body.Instructions[site.I].Offset) return false;
+            for(int index=first;index<receiver;index+=familyTestSize)
+            {
+                var family=il[index].Operand as TypeReference;
+                if(il[index].OpCode!=OpCodes.Ldtoken || family==null || family.Scope.Name!="Assembly-CSharp"
+                    || !families.Remove(family.FullName) || TryGetLdlocIndex(il[index+2])!=type
+                    || !Calls(il[index+1],"System.Type System.Type::GetTypeFromHandle(System.RuntimeTypeHandle)")
+                    || !Calls(il[index+3],"System.Boolean System.Type::IsAssignableFrom(System.Type)")) return false;
+                var branch=il[index+4];
+                if(index+familyTestSize==receiver) {
+                    if(branch.OpCode!=OpCodes.Brfalse && branch.OpCode!=OpCodes.Brfalse_S) return false;
+                } else if((branch.OpCode!=OpCodes.Brtrue && branch.OpCode!=OpCodes.Brtrue_S) || branch.Operand!=il[receiver]) return false;
+            }
+            for(int index=lookup;index+6<il.Count;++index)
+            {
+                if(!Calls(il[index],"System.Reflection.MethodInfo System.Type::GetMethod(System.String,System.Reflection.BindingFlags,System.Reflection.Binder,System.Type[],System.Reflection.ParameterModifier[])")) continue;
+                int? target=TryGetStlocIndex(il[index+1]);
+                return target.HasValue && TryGetLdlocIndex(il[index+2])==target && TryGetLdlocIndex(il[index+4])==target
+                    && (il[index+3].OpCode==OpCodes.Brfalse || il[index+3].OpCode==OpCodes.Brfalse_S) && il[index+3].Operand==skip
+                    && Calls(il[index+5],"System.Boolean System.Reflection.MethodBase::get_IsAbstract()")
+                    && (il[index+6].OpCode==OpCodes.Brtrue || il[index+6].OpCode==OpCodes.Brtrue_S) && il[index+6].Operand==skip;
+            }
+            return false;
+        }
+        private static bool Calls(Instruction instruction,string signature)
+        {
+            var method=instruction.Operand as MethodReference;
+            return (instruction.OpCode==OpCodes.Call || instruction.OpCode==OpCodes.Callvirt) && method!=null && method.FullName==signature;
+        }
+        private static void AuditPickup(List<Issue> issues)
+        {
+            const string installer=V+P+"::InstallPickupHooks("+H+")";
+            string lookup=LookupEvidence("array element: runtime Assembly.GetTypes(Assembly-CSharp, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null)",
+                "Pickup","[PlayerController]",54,PickupRole);
+            var matches=issues.Where(issue=>issue.Category==Unresolved && issue.Message==lookup && issue.Registration!=null
+                && issue.Registration.M.FullName==installer && issue.Location==issue.Registration.Label).ToArray();
+            if(matches.Length==1 && PickupSelector(matches[0].Registration)) matches[0].Severity="BASELINE";
+            else issues.Add(new Issue{Severity="ERROR",Category="AuditedBaselineMismatch",Location=installer,
+                Message="Expected one guarded equipment selector: "+lookup});
+        }
         private static string Seal(MethodDefinition m)
         {
             var lines=new List<string>{m.FullName};lines.AddRange(m.Body.Variables.Select(v=>v.VariableType.FullName));
@@ -290,6 +346,7 @@ internal static class HarmonyContractChecker
         }
         internal void Apply(TypeDefinition plugin,List<Issue> issues)
         {
+            AuditPickup(issues);
             var valid=new Dictionary<string,bool>();
             foreach(var seal in seals)
             {
@@ -1042,9 +1099,9 @@ internal static class HarmonyContractChecker
         {
             Flow f; if (!flows.TryGetValue(m,out f)) flows[m]=f=new Flow(m); return f;
         }
-        private void Issue(string cat,string loc,string msg)
+        private void Issue(string cat,string loc,string msg,Site registration=null)
         {
-            if (seenIssues.Add(cat+"|"+loc+"|"+msg)) issues.Add(new Issue{Severity="ERROR",Category=cat,Location=loc,Message=msg});
+            if (seenIssues.Add(cat+"|"+loc+"|"+msg)) issues.Add(new Issue{Severity="ERROR",Category=cat,Location=loc,Message=msg,Registration=registration});
         }
         private List<object> From(Frame f,int i,int depth)
         {
@@ -1946,7 +2003,7 @@ internal static class HarmonyContractChecker
                         reachableContext=true;
                         string context=s.Label+(chain.Count!=0?" <- "+string.Join(" <- ",chain.Select(c=>c.Label)):"");
                         if (targets.Count==0 || handlers.All(OnlyNull)) {Gap(s,"call","empty target/handler set");gap=true;}
-                        foreach(var x in targets.Where(v=>!(v is MethodDefinition))) {Issue("ContractUnresolved",context,"original: "+Describe(x)+RoleEvidence(handlers));gap=true;}
+                        foreach(var x in targets.Where(v=>!(v is MethodDefinition))) {Issue("ContractUnresolved",context,"original: "+Describe(x)+RoleEvidence(handlers),s);gap=true;}
                         for(int r=0;r<handlers.Length;++r)
                         {
                             string role=Roles[r];var patch=handlers[r];
