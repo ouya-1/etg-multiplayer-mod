@@ -761,6 +761,90 @@ namespace EtgMultiplayer
             return false;
         }
 
+        // Capture the accepted feed, not every debris object scanned by Update. The grant
+        // runs after the native animation; players may have changed rooms in the meantime.
+        public static void BabyDragunFeedPrefix(BabyDragunJailController __instance, Component __0)
+        {
+            EtgMultiplayerPlugin p = Instance;
+            if (p == null || !p.sessionStarted || p.IsClient) return;
+            int id = __instance.GetInstanceID();
+            int previous;
+            if (p.environmentState.hostBabyDragunFeeder.TryGetValue(id, out previous) && previous == -2) return;
+            PickupObject item = __0 as PickupObject;
+            NetPickup entry;
+            Guid owner = item != null && p.netPickupsByObject.TryGetValue(item.GetInstanceID(), out entry)
+                && (entry.state.flags & 1) != 0 ? entry.owner : Guid.Empty;
+            RoomHandler room = __instance.m_room;
+            PlayerController host = GameManager.Instance.PrimaryPlayer;
+            int seat = -1;
+            if (room != null)
+            {
+                if ((owner == Guid.Empty || owner == p.participantId) && host != null && !host.IsGhost
+                    && !host.healthHaver.IsDead && !p.localDowned && host.CurrentRoom == room) seat = 0;
+                foreach (KeyValuePair<int, Peer> pair in p.remotePlayers)
+                {
+                    if ((owner != Guid.Empty && owner != pair.Value.participantId)
+                        || p.ResolveRemoteRoom(pair.Value) != room) continue;
+                    if (seat >= 0) { seat = -1; break; }
+                    seat = pair.Key;
+                }
+            }
+            p.environmentState.hostBabyDragunFeeder[id] = seat;
+        }
+
+        public static IEnumerable<CodeInstruction> BabyDragunRewardTranspiler(IEnumerable<CodeInstruction> instructions,
+            MethodBase __originalMethod)
+        {
+            FieldInfo jail = Array.Find(__originalMethod.DeclaringType.GetFields(BindingFlags.Instance
+                | BindingFlags.Public | BindingFlags.NonPublic), f => f.FieldType == typeof(BabyDragunJailController));
+            MethodInfo grant = AccessTools.Method(typeof(LootEngine), "GivePrefabToPlayer",
+                new[] { typeof(GameObject), typeof(PlayerController) });
+            MethodInfo route = AccessTools.Method(typeof(EtgMultiplayerPlugin), "GiveBabyDragunReward");
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (!instruction.Calls(grant)) { yield return instruction; continue; }
+                CodeInstruction load = new CodeInstruction(OpCodes.Ldarg_0);
+                load.labels.AddRange(instruction.labels);
+                instruction.labels.Clear();
+                yield return load;
+                yield return new CodeInstruction(OpCodes.Ldfld, jail);
+                instruction.operand = route;
+                yield return instruction;
+            }
+        }
+
+        private static void GiveBabyDragunReward(GameObject prefab, PlayerController native, BabyDragunJailController jail)
+        {
+            EtgMultiplayerPlugin p = Instance;
+            if (p == null || !p.sessionStarted) { LootEngine.GivePrefabToPlayer(prefab, native); return; }
+            if (p.IsClient) return;
+            int id = jail.GetInstanceID(), seat;
+            bool known = p.environmentState.hostBabyDragunFeeder.TryGetValue(id, out seat);
+            if (known && seat == -2) return;
+            p.environmentState.hostBabyDragunFeeder[id] = -2; // consume once across both native coroutines
+            if (known && seat == 0 && native != null && native == GameManager.Instance.PrimaryPlayer
+                && !native.healthHaver.IsDead && !native.IsGhost && !p.localDowned && native.CurrentRoom == jail.m_room)
+                LootEngine.GivePrefabToPlayer(prefab, native);
+            else
+                p.StartCoroutine(p.SpawnBabyDragunReward(prefab, jail.CagedBabyDragun.WorldCenter, p.sessionEpoch, p.hostFloorCounter));
+        }
+
+        private System.Collections.IEnumerator SpawnBabyDragunReward(GameObject prefab, Vector2 position, uint epoch, int floor)
+        {
+            // The generic world-loot observer makes a personal copy per participant.
+            // Use the existing public ground definition/claim path instead: one net ID, one winner.
+            while (sessionStarted && !IsClient && sessionEpoch == epoch && hostFloorCounter == floor)
+            {
+                if (!HasHostPickupCapacity()) { yield return null; continue; }
+                PickupState state = CapturePickupState(prefab.GetComponent<PickupObject>());
+                NetPickup created = state == null ? null : CreateOwnedSharedPickup(
+                    pickupGrantAndIdentity.TakePickupNetId(), state, position, Guid.Empty);
+                if (created != null) PublishPickupDefinition(created);
+                else LogBoth("Baby Dragun reward: unable to register the public pickup in its jail room.");
+                yield break;
+            }
+        }
+
         public static void BabyDragunJailUpdatePostfix(BabyDragunJailController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -783,6 +867,9 @@ namespace EtgMultiplayer
             int eaten = __instance.m_itemsEaten;
             if (eaten >= __instance.RequiredItems)
                 plugin.PublishBabyDragunJailState(__instance, eaten, true);
+            int key = __instance.GetInstanceID();
+            plugin.environmentState.hostBabyDragunFeeder.Remove(key);
+            plugin.environmentState.hostBabyDragunEatenPublished.Remove(key);
         }
 
         public static bool SimpleSecretSwitchInteractPrefix(SimpleSecretRoomTrigger __instance, PlayerController __0, out bool __state)

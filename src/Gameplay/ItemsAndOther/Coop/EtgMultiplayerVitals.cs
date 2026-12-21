@@ -167,6 +167,7 @@ namespace EtgMultiplayer
             // 正是缺省语义。写侧必须掩掉保留位（`MeterWire.Mask`）。
             public byte statusBits;
             public byte minorBlankCount;
+            public bool hasFiniteAmmoGun; // 0x34 only: the reporting owner's runtime gun eligibility.
             public float lastPacket;
         }
 
@@ -463,7 +464,7 @@ namespace EtgMultiplayer
         // 生命/Curse 上报包（本机槽位）的**唯一**组包点：`TickPlayerVitals` 每 0.2s 发的那一条，
         // 与离线自检（`VitalsReportForTest`，见 `build/probe-curse-*`）走的是同一段代码 ——
         // 探针逐字节读到的就是线上发出去的，布局不存在第二份拷贝。
-        // 包体：`0..3` magic | `4` = 0x34（MsgVitalsReport）| `5` = 槽位 | `6` = 易碎物空白弹协同数 | `7` 保留 |
+        // 包体：`0..3` magic | `4` = 0x34（MsgVitalsReport）| `5` = 槽位 | `6` = 易碎物空白弹协同数 | `7` bit0 = 持有有限弹药枪，其余位保留 |
         //       `8..` 一条定长记录（`WriteVitalsRecord`，Curse 在记录内偏移 2 的线格式空洞里），
         //       记录尾再携带本次倒地的固定 HitBox 中心 x/y（8 字节）及冻结幽灵速度（4 字节）。
         private byte[] BuildVitalsReportPacket(int slot)
@@ -474,7 +475,14 @@ namespace EtgMultiplayer
             packet[5] = (byte)slot;
             packet[6] = localVitals.minorBlankCount;
             // 本机自己那一槽：发送前把装备读成当下的真实值（只有本机读得到自己的背包）。
-            string equipment = SelfEquipText();
+            bool hasFiniteAmmoGun;
+            string equipment = SelfEquipText(out hasFiniteAmmoGun);
+            if (equipment != null && localVitals.hasFiniteAmmoGun != hasFiniteAmmoGun)
+            {
+                localVitals.hasFiniteAmmoGun = hasFiniteAmmoGun;
+                localVitals.sequence++; // An older inventory report must not revive the previous flag.
+            }
+            packet[7] = (byte)(localVitals.hasFiniteAmmoGun ? 1 : 0);
             if (equipment != null && (localVitals.equipmentRevision == 0 || localVitals.equipText != equipment))
             {
                 localVitals.equipText = equipment;
@@ -498,6 +506,7 @@ namespace EtgMultiplayer
             PlayerVitals incoming = ReadVitalsNetworkRecord(packet, 8, slot);
             if (incoming == null) return;
             incoming.minorBlankCount = packet[6];
+            incoming.hasFiniteAmmoGun = (packet[7] & 1) != 0;
             AssembleVitalsEquipment(slot, incoming);
             PlayerVitals previous;
             playerVitals.TryGetValue(slot, out previous);
@@ -633,8 +642,9 @@ namespace EtgMultiplayer
 
         // 这一端自己那件装备的 id 串。主机上报 slot 0（它自己），客户端上报 `mySlot`。
         // 直接读本机的 `PlayerController`——这是**本端唯一权威的一份**。
-        private string SelfEquipText()
+        private string SelfEquipText(out bool hasFiniteAmmoGun)
         {
+            hasFiniteAmmoGun = false;
             try
             {
                 GameManager gm = GameManager.Instance;
@@ -647,7 +657,10 @@ namespace EtgMultiplayer
                 for (int i = 0; i < player.inventory.AllGuns.Count; i++)
                 {
                     Gun gun = player.inventory.AllGuns[i];
-                    if (gun == null || gun.PickupObjectId <= 0) continue;
+                    if (gun == null) continue;
+                    // The prefab ID cannot represent an instance or owner InfiniteAmmo override.
+                    if (!gun.InfiniteAmmo) hasFiniteAmmoGun = true;
+                    if (gun.PickupObjectId <= 0) continue;
                     if (!items.Contains(gun.PickupObjectId)) items.Add(gun.PickupObjectId);
                 }
                 for (int i = 0; i < player.activeItems.Count; i++)
@@ -853,6 +866,7 @@ namespace EtgMultiplayer
                         NotePlayerCurse(slot, incoming.curse);
                         NotePlayerMeters(slot, incoming.statusBits);
                         previous.minorBlankCount = incoming.minorBlankCount;
+                        previous.hasFiniteAmmoGun = incoming.hasFiniteAmmoGun;
                         previous.lastPacket = incoming.lastPacket;
                         if (incoming.equipmentComplete || !string.IsNullOrEmpty(incoming.equipText))
                         {

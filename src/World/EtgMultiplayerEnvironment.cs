@@ -648,6 +648,13 @@ namespace EtgMultiplayer
                 harmony.Patch(babyDragunUpdate,
                     prefix: new HarmonyMethod(hooks.GetMethod("BabyDragunJailUpdatePrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("BabyDragunJailUpdatePostfix")));
+            foreach (string name in new[] { "EatCorpse", "HandleSoldItem" })
+            {
+                MethodInfo feed = AccessTools.Method(typeof(BabyDragunJailController), name);
+                harmony.Patch(AccessTools.EnumeratorMoveNext(feed),
+                    transpiler: new HarmonyMethod(hooks, "BabyDragunRewardTranspiler"));
+                harmony.Patch(feed, prefix: new HarmonyMethod(hooks, "BabyDragunFeedPrefix"));
+            }
             MethodInfo babyDragunDestroy = AccessTools.Method(typeof(BabyDragunJailController), "OnDestroy");
             if (babyDragunDestroy != null)
                 harmony.Patch(babyDragunDestroy, prefix: new HarmonyMethod(hooks.GetMethod("BabyDragunJailDestroyPrefix")));
@@ -1281,6 +1288,7 @@ namespace EtgMultiplayer
             environmentState.flamePipeRequestAt.Clear();
             environmentState.alarmMushroomRequestAt.Clear();
             environmentState.hostBabyDragunEatenPublished.Clear();
+            environmentState.hostBabyDragunFeeder.Clear();
             environmentState.invisibleBridgeGeneration.Clear();
             environmentState.invisibleBridgeRequestAt.Clear();
             environmentState.environmentSnapshotTimer = 0f;

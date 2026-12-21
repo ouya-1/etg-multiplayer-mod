@@ -411,6 +411,8 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(hooks, "WorldRewardPassiveTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(RoomHandler), "HandleRoomClearReward"),
                 transpiler: new HarmonyMethod(hooks, "RoomClearRewardChestTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(LootEngine), "DoAmmoClipCheck", new Type[] { typeof(float) }),
+                transpiler: new HarmonyMethod(hooks, "RoomAmmoEligibilityTranspiler"));
             MethodInfo challengeFinalCleared = AccessTools.Method(typeof(ChallengeShrineController), "HandleFinalEnemiesCleared");
             if (challengeFinalCleared != null)
                 harmony.Patch(challengeFinalCleared,
@@ -501,6 +503,40 @@ namespace EtgMultiplayer
                 }
             }
             return instructions;
+        }
+
+        // Seed only the native eligibility accumulator; the original loop can still set it to one.
+        // Chance modifiers, null-AllPlayers behavior and Unity's single roll stay in LootEngine.
+        public static IEnumerable<CodeInstruction> RoomAmmoEligibilityTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            List<CodeInstruction> code = new List<CodeInstruction>(original);
+            MethodInfo players = AccessTools.PropertyGetter(typeof(GameManager), "AllPlayers");
+            for (int i = 2; i < code.Count; i++)
+                if (code[i - 2].Calls(players)
+                    && (code[i - 1].opcode == OpCodes.Brfalse || code[i - 1].opcode == OpCodes.Brfalse_S)
+                    && code[i].opcode == OpCodes.Ldc_R4 && (float)code[i].operand == 0f)
+                {
+                    code[i].opcode = OpCodes.Call;
+                    code[i].operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "RemoteAmmoEligibility");
+                    return code;
+                }
+            throw new InvalidOperationException("DoAmmoClipCheck(float): finite-ammo accumulator not found");
+        }
+
+        public static float RemoteAmmoEligibility()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.hosting || plugin.IsClient) return 0f;
+            foreach (Peer peer in plugin.peers.Values)
+            {
+                PlayerVitals vitals;
+                if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout && !peer.recoveryRequired
+                    && !peer.hostResumeRequired && !peer.transportRecoveryPending
+                    && plugin.playerVitals.TryGetValue(peer.assignedSlot, out vitals)
+                    && vitals.hasFiniteAmmoGun && Time.unscaledTime - vitals.lastPacket <= 3f)
+                    return 1f;
+            }
+            return 0f;
         }
 
         public static float RoomRewardCoolness(PlayerStats stats, PlayerStats.StatType stat)
