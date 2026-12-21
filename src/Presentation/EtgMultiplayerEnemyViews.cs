@@ -386,6 +386,43 @@ namespace EtgMultiplayer
             return (point - playerPoint).sqrMagnitude > EnemyReplicaParkRadius * EnemyReplicaParkRadius;
         }
 
+        [ThreadStatic] private static Vector2? remoteRoomEnterCenter;
+
+        // Change only the primary player's measured center in these two native methods.
+        // Ordinary or genuinely nested local OnEntered calls do not own the active token.
+        public static Vector2 RoomEnterPlayerCenter(Vector2 nativeCenter, AIActor actor)
+        {
+            EtgMultiplayerPlugin p = Instance;
+            return remoteRoomEnterCenter.HasValue && p != null && p.sessionStarted && !p.IsClient
+                && p.remoteRoomEntryScope.ShouldSkipPhysics(actor.ParentRoom, GameManager.Instance.PrimaryPlayer)
+                ? remoteRoomEnterCenter.Value : nativeCenter;
+        }
+
+        public static IEnumerable<CodeInstruction> RoomEnterCenterTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            List<CodeInstruction> body = new List<CodeInstruction>(original);
+            MethodInfo primary = AccessTools.PropertyGetter(typeof(GameManager), "PrimaryPlayer");
+            MethodInfo rigidbody = AccessTools.PropertyGetter(typeof(BraveBehaviour), "specRigidbody");
+            MethodInfo center = AccessTools.PropertyGetter(typeof(SpeculativeRigidbody), "UnitCenter");
+            int match = -1;
+            for (int i = 2; i + 1 < body.Count; i++)
+            {
+                if (!Equals(body[i].operand, center) || !Equals(body[i - 1].operand, rigidbody)) continue;
+                // OnPlayerEntered reads PrimaryPlayer inline; TeleportSomewhere saves its
+                // center into the validator closure. Do not replace actor/other-player centers.
+                FieldInfo captured = body[i + 1].operand as FieldInfo;
+                if (!Equals(body[i - 2].operand, primary)
+                    && !(body[i + 1].opcode == OpCodes.Stfld && captured != null
+                        && captured.Name == "playerPosition" && captured.DeclaringType.DeclaringType == typeof(AIActor))) continue;
+                if (match != -1) throw new InvalidOperationException("Ambiguous AIActor room-entry center");
+                match = i;
+            }
+            if (match < 0) throw new InvalidOperationException("Missing AIActor room-entry center");
+            body.InsertRange(match + 1, new CodeInstruction[] { new CodeInstruction(OpCodes.Ldarg_0),
+                new CodeInstruction(OpCodes.Call, typeof(EtgMultiplayerPlugin).GetMethod("RoomEnterPlayerCenter")) });
+            return body;
+        }
+
         private void InstallEnemyViewportHooks(Harmony harmony)
         {
             Type hooks = typeof(EtgMultiplayerPlugin);
@@ -413,6 +450,11 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(hooks.GetMethod("EnemyTeleportBodyTranspiler")));
             harmony.Patch(AccessTools.Method(typeof(MoveErraticallyBehavior), "Upkeep"),
                 postfix: new HarmonyMethod(hooks.GetMethod("ErraticMovementViewportPostfix")));
+            HarmonyMethod enterCenter = new HarmonyMethod(hooks.GetMethod("RoomEnterCenterTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(AIActor), "OnPlayerEntered", new Type[] { typeof(PlayerController) }),
+                transpiler: enterCenter);
+            harmony.Patch(AccessTools.Method(typeof(AIActor), "TeleportSomewhere", new Type[] { typeof(IntVector2?), typeof(bool) }),
+                transpiler: enterCenter);
             LogBoth("Remote gameplay viewport and scoped native enemy teleport hooks installed.");
         }
 
