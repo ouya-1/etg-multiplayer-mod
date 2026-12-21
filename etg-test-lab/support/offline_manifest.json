@@ -1188,6 +1188,15 @@
       "review": "Checks player-impact token bounds and encoding."
     },
     {
+      "path": "offline/Gameplay/test_player_shot_body_visibility.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises projected source sampling and receiver visibility, including child renderers and pooled shell reuse."
+    },
+    {
       "path": "offline/Gameplay/test_projectile_reflection_lease_discovery.ps1",
       "capabilities": [
         "offline",
