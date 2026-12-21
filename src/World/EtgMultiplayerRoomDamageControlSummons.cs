@@ -374,10 +374,11 @@ namespace EtgMultiplayer
             PlayerController owner = __instance != null && YellowChamberPlayerField != null
                 ? YellowChamberPlayerField.GetValue(__instance) as PlayerController : null;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            bool valid = __instance != null && owner != null && owner == primary && owner.CurrentRoom != null;
-            float roll = valid ? UnityEngine.Random.value : 1f;
-            if (valid && MasteryHiddenFloorRules.ShouldSendClientYellowChamberRequest(
-                plugin.IsClient, plugin.sessionStarted, true, roll, __instance.ChanceToHappen))
+            if (owner == null || owner != primary || owner.CurrentRoom == null) return false;
+            plugin.roomItemFloors.EnterYellowChamberFloor(plugin.myFloor);
+            if (plugin.roomItemFloors.TryYellowChamberRoom(NetworkRoomKey(owner.CurrentRoom.area.basePosition), plugin.mySlot)
+                && MasteryHiddenFloorRules.ShouldSendClientYellowChamberRequest(
+                    plugin.IsClient, plugin.sessionStarted, true, UnityEngine.Random.value, __instance.ChanceToHappen))
             {
                 plugin.SendEnvironmentTrapRequest(owner.transform, YellowChamberCharmTrapAction);
             }
@@ -397,20 +398,27 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
+            RoomHandler room = RemoteRoomAt(remote, gm.Dungeon);
+            if (room == null || position.GetAbsoluteRoom() != room)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
             if (__instance.roomItemFloors.EnterYellowChamberFloor(__instance.hostFloorCounter))
             {
                 __instance.remoteYellowChamberCharmed.Clear();
             }
             AIActor existing;
-            if (__instance.remoteYellowChamberCharmed.TryGetValue(slot, out existing)
-                && existing != null && existing.healthHaver != null && existing.healthHaver.IsAlive)
+            int roomKey = NetworkRoomKey(room.area.basePosition);
+            if (!__instance.roomItemFloors.TryYellowChamberRoom(roomKey, slot)
+                || (__instance.remoteYellowChamberCharmed.TryGetValue(slot, out existing)
+                    && existing != null && existing.healthHaver != null && existing.healthHaver.IsAlive))
             {
                 __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
                 return false;
             }
             YellowChamberItem prefab = ResolveYellowChamberPrefab();
-            RoomHandler room = RemoteRoomAt(remote, gm.Dungeon);
-            if (prefab != null && prefab.CharmEffect != null && room != null)
+            if (prefab != null && prefab.CharmEffect != null)
             {
                 List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
                 if (enemies != null)
@@ -420,7 +428,9 @@ namespace EtgMultiplayer
                     {
                         AIActor actor = enemies[i];
                         if (actor == null || !actor.IsNormalEnemy || actor.healthHaver == null
-                            || actor.healthHaver.IsBoss || actor.IsHarmlessEnemy || actor.IgnoreForRoomClear)
+                            || actor.healthHaver.IsBoss || actor.IsHarmlessEnemy || actor.IgnoreForRoomClear
+                            || actor.IsGone || actor.healthHaver.IsDead
+                            || !__instance.roomItemFloors.InYellowChamberWave(roomKey, actor.GetInstanceID()))
                         {
                             continue;
                         }
@@ -474,6 +484,7 @@ namespace EtgMultiplayer
                 GameObject vfx = (prefab != null && prefab.EraseVFX != null)
                     ? enemy.PlayEffectOnActor(prefab.EraseVFX, new Vector3(0f, -1f, 0f), false) : null;
                 tk2dSpriteAnimator vfxAnimator = vfx != null ? vfx.GetComponent<tk2dSpriteAnimator>() : null;
+                if (vfxAnimator != null) vfxAnimator.alwaysUpdateOffscreen = true;
                 if (prefab != null && YellowChamberDelayedDestroyMethod != null)
                 {
                     enemy.StartCoroutine((System.Collections.IEnumerator)YellowChamberDelayedDestroyMethod.Invoke(

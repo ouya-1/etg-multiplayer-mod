@@ -21,6 +21,7 @@ $envSource = Source EnvMechanisms
 $chests = Source ChestMimicPassives
 $remote = Source RemoteOccupancyPassives
 $rules = Source MasteryHiddenFloorRules
+$status = Source StatusMorphKillSynergies
 $entry = Member $root InstallMasteryAndHiddenFloorHooks
 if ([regex]::Matches($entry,'(?m)^            InstallMasterySceneHooks\(harmony, hooks\);').Count -ne 1) {
     throw 'Expected one direct Scene installer call'
@@ -48,12 +49,17 @@ foreach($name in 'KeepBelloActiveForRemotePlayerPrefix','PotFairyPreventLonelySu
 }
 $members = @(
     Member (Source EnvironmentRequests) MatchesHostTrapAction
+    Member (Source Rooms) LiveRoomClearEnemies
+    Member (Source RoomDamageControlSummons) ApplyYellowChamberTrapPrefix
+    Member (Source RoomDamageControlSummons) ClientYellowChamberEnteredCombatPrefix
+    Member $status SendSniperWolfOnEngagement
+    Member $status ApplyClientCharmStatusTrapPrefix
     foreach($name in 'FindSleepingEnvTarget','FindSleepingHangingPostfix') { Member $sleep $name }
     foreach($name in 'MirrorProjectileCollisionPrefix','ClientChestFuseTimeoutPrefix') { Member $envSource $name }
     foreach($name in 'HostChestMimicPrefirePrefix','HostChestMimicPrefirePostfix') { Member $chests $name }
     foreach($name in 'CountRemotePeersHoldingAnyPickupId','ResetRemoteGlobalStatPassivesOnHost','ReconcileRemoteGlobalStatPassivesOnHost') { Member $remote $name }
 ) -join [Environment]::NewLine
-$trapHosts = @($envSource; Source RoomDamageControlSummons; Source HitCallbacksRoomItems; Source EnvActionSendSynergies) -join "`n"
+$trapHosts = @($envSource; Source RoomDamageControlSummons; Source HitCallbacksRoomItems; Source EnvActionSendSynergies; $status) -join "`n"
 $actions = [ordered]@{
     FireplaceExtinguish=0xFE; ChestFuseExtinguish=0xFD; MagazineRack=0xF7; BombCompanionApp=0xF6
     IronCoin=0xF5; YellowChamber=0xF4; TableTechStun=0xF3; ChaffGrenade=0xF0; BracketKey=0xEF
@@ -73,7 +79,9 @@ using System;
 using System.Collections.Generic;
 using EtgMultiplayer;
 $rules
-public sealed class EtgMultiplayerPlugin {
+$(Source RoomItemFloorSentinelsCore)
+$(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'RoomCharmTests.cs'))
+public sealed partial class EtgMultiplayerPlugin {
 $actionConstants
 $($guards -join "`n")
     static void CheckTrap(Func<EtgMultiplayerPlugin,byte,bool> passThrough, byte expected, string name) {
@@ -90,15 +98,15 @@ $($guards -join "`n")
         }
         Check(passThrough(null,expected),name+" null instance");
     }
-    struct Vector2 {public float x;public float sqrMagnitude{get{return x*x;}}
+    struct Vector2 {public float x;public RoomHandler room;public RoomHandler GetAbsoluteRoom(){return room;}public float sqrMagnitude{get{return x*x;}}
         public static Vector2 operator -(Vector2 a,Vector2 b){return new Vector2{x=a.x-b.x};}}
     sealed class Scene {public bool IsValid(){return true;}}
     sealed class Obj {public Scene scene=new Scene();}
     sealed class Transform {public Vector2 position;}
     class Component {public Obj gameObject=new Obj();public Transform transform=new Transform();public int id;}
     sealed class HangingObjectController : Component {}
-    sealed class Dungeon {public object data=new object();}
-    sealed class GameManager {public static bool HasInstance=true;public static GameManager Instance=new GameManager();public Dungeon Dungeon=new Dungeon();}
+    sealed class Dungeon {public object data=new object(); public Settings sharedSettingsPrefab=new Settings();}
+    sealed class GameManager {public static bool HasInstance=true;public static GameManager Instance=new GameManager();public Dungeon Dungeon=new Dungeon();public PlayerController PrimaryPlayer=new PlayerController();}
     sealed class Projectile {public static float BaseEnemyBulletSpeedMultiplier=1.2f;}
     sealed class Body {public Projectile projectile;}
     sealed class CollisionData { public Body OtherRigidbody; }
@@ -110,7 +118,6 @@ $($guards -join "`n")
     sealed class GundromedaStrain { public float percentageHealthReduction=.1f; }
     sealed class EnemyBulletSpeedItem { public float percentageSpeedReduction=.25f; }
     sealed class PlayerVitals {public string equipText;}
-    static class AIActor {public static float HealthModifier=2f;}
     enum Achievement { PREFIRE_ON_MIMIC }
     static EtgMultiplayerPlugin Instance;
     const byte EnvironmentTrap=6;
@@ -142,6 +149,7 @@ $members
     static void Check(bool ok,string label){if(!ok)throw new Exception(label);checks++;}
     static bool Near(float a,float b){return Math.Abs(a-b)<.0001f;}
     public static void ValidateStage4710(){
+        CheckRoomCharms();
 $($guardChecks -join "`n")
         var plugin=Instance=new EtgMultiplayerPlugin();
         var first=new HangingObjectController{id=7};

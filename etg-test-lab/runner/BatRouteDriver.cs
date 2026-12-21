@@ -40,7 +40,7 @@ public sealed partial class EtgLabDriver
         throw new InvalidOperationException("No floor route beyond entrance");
     }
 
-    IEnumerator ObserveBatRoute(EtgMultiplayerPlugin mod, PlayerController player, string route)
+    IEnumerable WalkSplitRoute(PlayerController player, string route)
     {
         string traveler = route == "host-near" ? "host" : route;
         CheckSyn(traveler == "same" || traveler == "host" || traveler == "client", "Unknown bat route");
@@ -71,6 +71,13 @@ public sealed partial class EtgLabDriver
         CheckSyn(local != null && (local != entrance) == (role == traveler), "Wrong player room after walk");
         OwnFile("bat-pos-" + role, SSPosition(player.CenterPosition));
         foreach (object tick in RegressionBarrier("bat-positioned")) yield return null;
+    }
+
+    IEnumerator ObserveBatRoute(EtgMultiplayerPlugin mod, PlayerController player, string route)
+    {
+        foreach (object tick in WalkSplitRoute(player, route)) yield return null;
+        var dungeon = GameManager.Instance.Dungeon;
+        RoomHandler local = player.CurrentRoom;
         bool host = role == "host";
         Vector2 peer = SSParsePosition(PickupRead("bat-pos-" + (host ? "client" : "host")));
         var room = host ? dungeon.GetRoomFromPosition(peer.ToIntVector2(VectorConversions.Floor)) : local;

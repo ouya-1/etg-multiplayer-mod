@@ -162,6 +162,22 @@
 - **版本边界**：本批 4 项协同与此前 `#147` 的双端加载日志为 `0.408.0`；本批 Forge、Bullet Hell、敌人、`#600` 和木箱怪均为 `0.409.0`。这些是同版本双开，不是混版拒绝实测。
 - **敌人副本过期清理**：`src/EtgMultiplayerMod.cs` 的 `TickEnemyGhosts` 对已采样且未终止的副本，以最近收包、创建和解除停放时间的最大值判断超时，不改真实收包时间。停放过且尚未收到首个姿态的非终态副本继续等待，避免预载阶段体刚恢复就被旧缓存时间戳误删。
 
+### #3282、#3283：分房入战魅惑（2026-12-21）
+
+`etgm-split-charms/etg-test-lab/runs/`。同机隔离 UDP，`run_e2e_duo.ps1 -Scenario enemy_sweep -Seed 892748981 -TimeoutSec 200 -SkipCompare`，显式候选与各自独占目录。无 `ETG_LAB_ENEMY_GUIDS`，使用下表 `ETG_LAB_ROOM_CHARM`。`python -I -B -X utf8 sweep/analyze_room_charm.py runs/<目录>` 按同次运行、楼层、房间基址及相同 wire 对照双方实际绑定和生命周期终点，主机另核敌我目标、客机核染色和不可瞄准玩家；不判断跨端帧差，未用 WINDOW。退出码只表专项，日志错误另列。
+
+| 运行 | 场景 | 观测 |
+|---|---|---|
+| `base_yellow` | desktop / yellow，旧版 | 客机射击 54，主机触手只见 001；53 清房后两端仍在，二次入战另魅惑 56。分析报错。 |
+| `duo_yellow`、`head_yellow` | desktop、headless / yellow | 分别魅惑 53、54；客机持 49 原生射击另一只。主机帧 5498、7181 见 010，下一帧对应实体消失；客机对应副本也消失。客机第二次入战，55、56 在两端均仍敌对。 |
+| `base_sniper`、`duo_sniper` | desktop / sniper | 仅持 49 时 53 敌对，追加狼 492 后原生协同激活，新狙击手 55 旧版仍敌对、修后主机转向敌人，客机同步；53 不追溯，普通弹人不魅惑。 |
+| `walk_sniper` | desktop / sniper-entry | 主机留入口，邻房 119,165 两只生成时未参战；客机持 49+492 从入口走到 Castle_AG&D_Room_040，53 参战后两端魅惑、54 未魅惑。 |
+| `head_sniper-stowed` | headless / sniper-stowed | 同持狼，当前枪 86 时协同假、53 敌对；切回 49 后协同真，只有新狙击手 55 被魅惑。 |
+
+除步行进房组外，主机走到邻房，客机留入口，主机在入口原生生成两批怪。黄色膛室 570 仅在实验室固定触发概率为 1，第二批为受控同房再入战，不冒充关卡原生增援层；离线生产片段另核首批后增援、失败不重掷、同槽新事务、跨房、无合格组合、换层和会话重置、狙击手身份与普通魅惑隔离。全程不传送、强开门、强杀或免伤。桌面每对原错误 36/30，按 #3278 保留 FAIL；无头两对按现役规则日志错误 0/0。`fixed_yellow` 启动期主机驱动文件被占用，未成对，单列无效。所有运行无残留游戏进程。非 Steam、异地四端、像素、概率、任意楼层或掉线重连验收。
+
+分析器分别拒绝旧版两组。另做 10 项负控：缺吞噬帧、目标残留、第二批误魅惑、缺二次入战、缺客机、错绑定、缺协同、主机目标阵营未改、收枪对照缺狼，以及未成对启动。只在内存中变更判据输入，原证据未改写。
+
 ### #3280、#3281：普通 Bullat 分房、回拨与原生寻路（2026-12-21）
 
 `etgm-bat-split/etg-test-lab/runs/`。同机隔离 UDP，seed 892748981，玩家到第一层后用移动输入沿地面格走出入口房，不传送过门、不强杀。主机在客机所在房原生生成 Bullat，不替换其行为。用独立输出目录调用 `run_e2e_duo.ps1 -Scenario enemy_sweep -Mode desktop -SkipCompare -TimeoutSec 200`，不设 `ETG_LAB_ENEMY_GUIDS`，只设进程变量 `ETG_LAB_BAT_ROUTE`：`same` 同房，`host` 主机离房，`client` 客机离房，`host-near` 主机离房且选点优先靠客机。`python -I -B -X utf8 sweep/analyze_bat_route.py runs/<目录>` 输出观测数据，非桌面总判据。

@@ -39,7 +39,6 @@ function ResetBody($name, $owner = 'EtgMultiplayer.EtgMultiplayerPlugin') {
 }
 $coreResets = @{
     'magazineRackReplay.Reset();' = 'MagazineRackReplayFloorCore','Reset'
-    'roomItemFloors.ResetYellowChamberFloor();' = 'RoomItemFloorSentinelsCore','ResetYellowChamberFloor'
     'roomItemFloors.ResetClientAuraFloor();' = 'RoomItemFloorSentinelsCore','ResetClientAuraFloor'
     'emergencyCrateSendGate.Reset();' = 'EtgMultiplayerPlugin.EmergencyCrateClientSendGateCore','Reset'
 }
@@ -108,7 +107,7 @@ clientMimicChestBrokenIds.Clear();
 localMagazineRackIds.Clear();
 replayedMagazineRackFloor = int.MinValue;
 replayedMagazineRackIds.Clear();
-remoteYellowChamberFloor = int.MinValue;
+roomItemFloors.ResetYellowChamberFloor();
 remoteYellowChamberCharmed.Clear();
 remoteYellowChamberSlotsScratch.Clear();
 clientAuraFloor = int.MinValue;
@@ -127,11 +126,11 @@ ClearMasteryStatusState();
 clientEmergencyCrateNextSentAt = 0f;
 ClearMasteryStatusEnemyState();
 "@ -split '\r?\n'
-if ($expanded.Count -ne $expected.Count) { throw "Expected 39 reset statements; found $($expanded.Count)" }
+if ($expanded.Count -ne $expected.Count) { throw "Expected $($expected.Count) reset statements; found $($expanded.Count)" }
 for ($i=0; $i -lt $expected.Count; $i++) {
     if ($expanded[$i] -cne $expected[$i]) { throw "Reset #$($i+1): expected $($expected[$i]), got $($expanded[$i])" }
 }
-'PASS Mastery reset: 39 ordered statements'
+"PASS Mastery reset: $($expanded.Count) ordered statements"
 $null=One (Member $status ClearMasteryStatusState) '(?s)clientSpeedStatusLastSentAt\.Clear\(\);.*?clientBleed\.Clear\(\);.*?clientCheesePartialAccum\.Clear\(\);'
 $members=@(
     Member $orbit AccumulateAndFlushReplicaAuraDamage

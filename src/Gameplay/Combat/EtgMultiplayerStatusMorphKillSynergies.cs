@@ -34,6 +34,8 @@ namespace EtgMultiplayer
 
         private const byte ClientCharmStatusTrapAction = 0xC3;
 
+        private const byte SniperWolfTrapAction = 0xB3;
+
         private const byte ClientSpeedStatusTrapAction = 0xC2;
 
         private const byte ClientBeamTransmogTrapAction = 0xC1;
@@ -336,12 +338,22 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private void SendSniperWolfOnEngagement(EnemyState state)
+        {
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            if (IsLivingLocalRoomOccupant(player) && player.CurrentRoom != null
+                && player.CurrentRoom == state.net.GetAbsoluteRoom()
+                && player.HasActiveBonusSynergy(CustomSynergyType.SNIPER_WOLF))
+                SendCustomEnvironmentTrapRequest(state.wireId + 1, state.net, SniperWolfTrapAction);
+        }
+
         private static bool ApplyClientCharmStatusTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
             uint txn, PeerHandle source, Vector2 position, byte direction)
         {
+            bool sniperWolf = direction == SniperWolfTrapAction;
             if (__instance == null || !MasteryHiddenFloorRules.IsClientCharmStatusTrapRequest(
                 !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
-                direction, ClientCharmStatusTrapAction, id))
+                direction, sniperWolf ? SniperWolfTrapAction : ClientCharmStatusTrapAction, id))
             {
                 return true;
             }
@@ -349,7 +361,7 @@ namespace EtgMultiplayer
             EnemyState state;
             if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
                 || !remote.hasPos || remote.floor != __instance.hostFloorCounter
-                || !__instance.enemyStates.TryGetValue(id, out state) || state == null
+                || !__instance.enemyStates.TryGetValue(sniperWolf ? id - 1 : id, out state) || state == null
                 || state.floor != __instance.hostFloorCounter || state.actor == null
                 || !state.actor.IsNormalEnemy || state.actor.IsHarmlessEnemy
                 || state.actor.healthHaver == null || state.actor.healthHaver.IsDead
@@ -358,7 +370,21 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            GameActorCharmEffect charm = ResolveStandardCharmEffect();
+            GameActorCharmEffect charm;
+            if (sniperWolf)
+            {
+                Dungeon dungeon = GameManager.Instance.Dungeon;
+                RoomHandler room = state.actor.ParentRoom;
+                if (state.actor.IdentifierForEffects != AIActor.EnemyTypeIdentifier.SNIPER_TYPE
+                    || !state.actor.HasBeenEngaged || state.actor.IsGone || room == null
+                    || RemoteRoomAt(remote, dungeon) != room || position.GetAbsoluteRoom() != room)
+                {
+                    __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                    return false;
+                }
+                charm = dungeon.sharedSettingsPrefab.DefaultPermanentCharmEffect;
+            }
+            else charm = ResolveStandardCharmEffect();
             if (charm != null) state.actor.ApplyEffect(charm);
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
