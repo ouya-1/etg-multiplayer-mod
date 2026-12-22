@@ -202,11 +202,19 @@ def observed_hold(test,actor):
         for k in (("append","broadcast") if role=="host" else ("enqueued","applied")): first[k]=dict(op)
         if role=="client" and material in ("water","napalm"):
             first["applyBefore"]=dict(op,definition=asset,canIgnite=material=="napalm",canElectrify=material=="water",cells=[[4,5,False,True],[4,6,False,True]])
+        if role=="client" and material=="water":
+            first["applyBefore"]["chargedBefore"]=[]
+            first["electricChanged"]=dict(cell,beforeElectric=False,afterElectric=True,**{"async":False})
         if actor=="client": first["intentAccepted" if role=="host" else "intentSendCall"]=intent
         for i in range(1,12):
             defs=[] if material is None else [dict(definition=asset,defIndex=2,sourceDefinition=True,cells=[[4,5+j,material=="napalm",material=="water",False,rid] for j in range(i+1)],drawableChunks=1)]
             p=dict(holdId=tag,sample=i,room="room",cut=100,slot=h["slot"],actor=actor,session="session",
                    epoch=3,floor=1,pairBinding=12,observed=True,firing=role==actor,synergy132=material=="napalm",
+                   appliedCut=100+i,snapshot=False,cameraPresent=True,graphicsDevice="Direct3D11",
+                   gunMatches=True if role==actor else None,isFiring=True if role==actor else None,
+                   sourceGunId=384 if test==132 else test,currentGunId=(384 if test==132 else test) if role==actor else -1,
+                   shotCount=i if role==actor else -1,ammo=100-i if role==actor else -1,
+                   clip=20-i if role==actor else -1,onCooldown=False if role==actor else None,
                    defs=defs,first=deepcopy(first) if material else {},pending=0,pendingOldestMs=0,unsent=0,
                    definitionMisses=0,phase=0,sentGoopBytes=60*i,admittedGoopBytes=60*i)
             rows.append(dict(type="hold_ground",frame=i,tMonoMs=i*500+int(role!=actor),payload=p))
@@ -220,6 +228,7 @@ def hold_expect(data,actor,test,status):
     got=grade_hold(data,actor,test)
     assert got[0]==status,(actor,test,got,status)
     s5checks+=1
+    return got[1]
 for actor in ROLES:
     peer="client" if actor=="host" else "host"
     for n in (384,132,333,608):
@@ -311,6 +320,31 @@ for actor in ROLES:
                     p["defs"].append(other)
                     if r==peer: marks["drawableChunk"].update(defIndex=3,renderer=-300)
         hold_expect(d,actor,132,want)
+    # A real native write is independent of a mesh dirty callback. A later flood
+    # must carry the original op and definition; already-charged observations
+    # and an identical final total never certify a transition.
+    for mode,want in (("direct-no-dirty","GREEN"),("later-same-flood","GREEN"),
+                      ("already-charged-only","YELLOW"),("wrong-write-op","RED"),
+                      ("wrong-write-definition","RED")):
+        d=observed_hold(608,actor)
+        for e in d["client"]:
+            if e["type"]!="hold_ground": continue
+            marks=e["payload"]["first"]; changed=marks["electricChanged"]
+            if mode in ("direct-no-dirty","later-same-flood","already-charged-only"):
+                marks.pop("dirty")
+            if mode=="later-same-flood":
+                e["frame"]+=1
+                changed.update(frame=2,**{"async":True})
+                marks["nativeCell"]=changed.copy()
+                marks["electricAsync"]=changed.copy()
+                marks["drawableChunk"]["frame"]=2
+            if mode=="already-charged-only":
+                marks["applyBefore"]["chargedBefore"]=[[4,5],[4,6]]
+                marks["electricAlreadyCharged"]=dict(changed,beforeElectric=True)
+                del marks["electricChanged"],marks["nativeCell"]
+            if mode=="wrong-write-op": changed["opId"]+=1
+            if mode=="wrong-write-definition": changed["defIndex"]+=1
+        hold_expect(d,actor,608,want)
     # Native 0.25-grid transform bounds at (1,1.25), radius 0.5: [2,6) x [3,7).
     # Each candidate exists unfrozen and active before apply and on both peers
     # throughout the hold. Only the observed conversion flag changes.
@@ -379,6 +413,42 @@ for actor in ROLES:
             d=observed_hold(132,actor)
             d[peer][2]["payload"]["first"][k]=value
             hold_expect(d,actor,132,"RED")
+# A request/receipt is not a shared simulation cut. Preserve the exact first delta,
+# then require full convergence on a shared cut before the bounded deadline.
+for actor in ROLES:
+    d=observed_hold(333,actor)
+    h=d["host"][2]["payload"]; h["appliedCut"]+=1
+    g=h["defs"][0]; g["cells"].append([9,10,False,False,False,g["cells"][0][5]])
+    hold_expect(d,actor,333,"GREEN")
+    first=grade_hold(d,actor,333)[1]["result"]["cutComparison"]["firstDifference"]
+    assert first["sample"]==1 and first["cuts"]=={"host":102,"client":101}
+    assert (first["hostOnly"],first["clientOnly"])==(1,0)
+    for e in d["host"][3:7]:
+        g=e["payload"]["defs"][0]; g["cells"].append([9,10,False,False,False,g["cells"][0][5]])
+    hold_expect(d,actor,333,"RED")  # eventually equal, but outside the permitted bound
+    for bad in ("wrong-gun","initial-shot-only","isFiring-only"):
+        d=observed_hold(384,actor)
+        for e in d[actor]:
+            if e["type"]!="hold_ground": continue
+            q=e["payload"]
+            if bad=="wrong-gun": q.update(gunMatches=False,currentGunId=196)
+            elif bad=="initial-shot-only": q["shotCount"]=1
+            else: q["shotCount"]=0
+        hold_expect(d,actor,384,"INVALID")
+    d=observed_hold(333,actor)
+    for role in ROLES:
+        for e in d[role]:
+            if e["type"]!="hold_ground": continue
+            q=e["payload"]; q.update(graphicsDevice="NullDevice",cameraPresent=False)
+            q["first"].pop("drawableChunk")
+            g=q["defs"][0]; g["drawableChunks"]=0
+            for row in g["cells"]: row[5]=0
+    hold_expect(d,actor,333,"YELLOW")
+    ends=grade_hold(d,actor,333)[1]["endpoints"]
+    for role in ROLES:
+        assert ends[role][0]["native"]==2 and ends[role][0]["converted"]==2
+        assert ends[role][0]["transparentTriangles"]==0 and "NullDevice" in ends[role][0]["presentation"]
+
 # CLI uses this exact dispatcher. Explicit legacy runs only the old 608 pair;
 # the current/default contract never interprets missing modern telemetry as old.
 old={r:[] for r in ROLES}
@@ -393,5 +463,123 @@ for actor in ROLES:
 assert all(v[0]=="GREEN" for v in hold_cases(old,"legacy-608").values())
 assert not all(v[0]=="GREEN" for v in hold_cases(old,"v2").values())
 assert hold_cases(observed_hold(608,"host"),"legacy-608")["hold_schema"][0]=="RED"
+# #333: paired transfer and committed install close only the missing prefix covered by that cut.
+def snapshot_case(actor,received=(101,103),refused_duplicate=False):
+    pub=[[k,11,3,k,2,True] for k in (101,102,103)]
+    replay=[pub[k-101][:] for k in received]
+    if refused_duplicate: replay.insert(1,pub[0][:-1]+[False])
+    case=fixture(333,actor,dict(host=pub,client=replay))
+    for role in ROLES:
+        case[role][0]["payload"].update(session="s",epoch=1,floor=1,clientSlot=1,pairBinding=12)
+        idx=next(i for i,e in enumerate(case[role]) if e["type"]=="goop_grid" and e["payload"]["phase"]=="laid")
+        event=dict(type="goop_snapshot",payload=dict(caseId=f"goop_333_{actor}",
+            phase="offer" if role=="host" else "installed",baselineId=7,opCut=102,aggregate=555,
+            session="s",epoch=1,floor=1,receiver=1,binding=12))
+        case[role].insert(idx,event)
+    return case
+
+for snap_actor in ROLES:
+    for dup in (False,True):
+        d=snapshot_case(snap_actor,refused_duplicate=dup)
+        expect(d,333,snap_actor,"GREEN")
+        detail=grade(d,333,snap_actor)[1]
+        assert "2/3 applied" in detail and "1 snapshot-covered (cut=102)" in detail
+    expect(snapshot_case(snap_actor,(101,)),333,snap_actor,"RED")  # 103 is beyond the matched cut
+    for attr,val in (("baselineId",8),("aggregate",556),("opCut",103),("binding",13),
+                     ("caseId","goop_333_other"),("floor",2),("phase","offer")):
+        d=snapshot_case(snap_actor)
+        next(e for e in d["client"] if e["type"]=="goop_snapshot")["payload"][attr]=val
+        expect(d,333,snap_actor,"RED")
+    for side in ROLES:
+        d=snapshot_case(snap_actor); row=next(e for e in d[side] if e["type"]=="goop_snapshot")
+        d[side].remove(row); expect(d,333,snap_actor,"RED")
+        d[side].insert(1,row); expect(d,333,snap_actor,"RED")  # before this role's base sample
+    d=snapshot_case(snap_actor)
+    payload(d,"client","grid","after")["cells"][0][1]+=1
+    expect(d,333,snap_actor,"RED")  # matching receipts cannot discharge a final map difference
+for actor in ROLES:
+    # R2 snapshot: neither endpoint may populate its independent window from a receipt.
+    for bad in ("missing-session","wrong-slot","epoch","floor","pairBinding","clientSlot","foreign-session"):
+        d=snapshot_case(actor)
+        for r in ROLES:
+            head=d[r][0]["payload"]; z=next(e["payload"] for e in d[r] if e["type"]=="goop_snapshot")
+            if bad in ("missing-session","foreign-session"): z["session"]="UNRELATED"
+            if bad=="missing-session": del head["session"]
+            if bad=="wrong-slot": z["receiver"]=3
+            if bad in ("epoch","floor","pairBinding","clientSlot"): del head[bad]
+        expect(d,333,actor,"RED")
+    for n in (333,608):
+        d=observed_hold(n,actor)
+        for r in ROLES:
+            for e in d[r]:
+                if e["type"]=="hold_ground": e["payload"]["appliedCut"]=100
+        hold_expect(d,actor,n,"RED")
+    # Real post-write convergence: first H102/C101 (second water cell still uncharged on client).
+    d=observed_hold(608,actor); d["host"][2]["payload"]["appliedCut"]=102
+    d["client"][2]["payload"]["defs"][0]["cells"][1][3]=False
+    hold_expect(d,actor,608,"GREEN")
+    fd=grade_hold(d,actor,608)[1]["result"]["cutComparison"]["firstDifference"]
+    assert fd["sample"]==1 and fd["cuts"]=={"host":102,"client":101}
+    assert fd["cells"]==[dict(definition="Water Goop",defIndex=2,x=4,y=6,
+                              hostFlags=[False,True,False],clientFlags=[False,False,False])]
+    # Even an equal full map fails if its eligible seed remains unconverted.
+    for r in ROLES: d[r][3]["payload"]["defs"][0]["cells"][1][3]=False
+    hold_expect(d,actor,608,"RED")
+    failed=grade_hold(d,actor,608)[1]["result"]
+    assert failed["sample"]==2 and failed["cutComparison"]["firstDifference"]==fd
+    d=observed_hold(333,actor); d["client"][2]["payload"]["defs"][0]["cells"][1][2]=True
+    hold_expect(d,actor,333,"GREEN")
+    fd=grade_hold(d,actor,333)[1]["result"]["cutComparison"]["firstDifference"]
+    assert fd["hostOnly"]==fd["clientOnly"]==fd["convertedHostOnly"]==fd["convertedClientOnly"]==0
+    assert fd["cells"]==[dict(definition="Blood Goop",defIndex=2,x=4,y=6,
+                              hostFlags=[False,False,False],clientFlags=[True,False,False])]
+    for mode,want in (("null-clear","YELLOW"),("desktop-clear","RED"),("missing-camera","YELLOW"),
+                      ("missing-device","YELLOW"),("both-missing","YELLOW")):
+        d=observed_hold(333,actor)
+        for r in ROLES:
+            for e in d[r]:
+                if e["type"]!="hold_ground": continue
+                q=e["payload"]
+                if mode in ("missing-camera","both-missing"): del q["cameraPresent"]
+                if mode in ("missing-device","both-missing"): del q["graphicsDevice"]
+                if mode in ("null-clear","desktop-clear"):
+                    if mode=="null-clear": q["graphicsDevice"]="NullDevice"
+                    q["first"].pop("drawableChunk"); g=q["defs"][0]; g["drawableChunks"]=0
+                    g["transparentCells"]=[row[:2] for row in g["cells"]]
+                    for row in g["cells"]: row[5]=0
+        hold_expect(d,actor,333,want)
+        if mode=="null-clear":
+            eps=grade_hold(d,actor,333)[1]["endpoints"]
+            assert all(eps[r][0]["camera"] is True and eps[r][0]["cpuTransparentCells"]==2 and
+                       eps[r][0]["desktopPixelsObserved"] is False and
+                       "no desktop pixels" in eps[r][0]["presentation"] for r in ROLES)
+    # #333: the dirty/native cell is CPU-transparent; the neighbouring cell
+    # owns the only positive draw marker. Change only one endpoint's device.
+    for side in ROLES:
+        other="client" if side=="host" else "host"
+        for device,want in (("NullDevice","YELLOW"),("Direct3D11","RED")):
+            d=observed_hold(333,actor)
+            for e in d[side]:
+                if e["type"]!="hold_ground": continue
+                q=e["payload"]; q["graphicsDevice"]=device
+                g=q["defs"][0]; g["cells"][0][5]=0; g["transparentCells"]=[[4,5]]
+                q["first"]["drawableChunk"]["cellY"]=6
+            detail=hold_expect(d,actor,333,want)
+            ep=detail["endpoints"][side][0]; opposite=detail["endpoints"][other][0]
+            assert (ep["native"],ep["converted"],ep["cpuTransparentCells"],ep["drawn"])==(2,2,1,1)
+            assert (opposite["cpuTransparentCells"],opposite["drawn"],opposite["device"])==(0,2,"Direct3D11")
+            assert ep["desktopPixelsObserved"] is False
+            if device=="NullDevice":
+                assert "no desktop pixels" in ep["presentation"]
+            else:
+                assert detail["result"]=="readable transparent target mesh; not a desktop pixel observation"
+    # Paired with the existing later-same-flood positive: only the delayed visit is absent.
+    d=observed_hold(608,actor)
+    for e in d["client"]:
+        if e["type"]!="hold_ground": continue
+        marks=e["payload"]["first"]; e["frame"]+=1
+        changed=marks["electricChanged"]; changed.update(frame=2,**{"async":True})
+        marks["nativeCell"]=changed.copy(); marks.pop("dirty"); marks["drawableChunk"]["frame"]=2
+    hold_expect(d,actor,608,"YELLOW")
 print("PASS %d sustained hold checks"%s5checks)
 print(f"PASS cheese, quantity, audio, ten legacy ground fixtures and {checks} fenced ground checks")
