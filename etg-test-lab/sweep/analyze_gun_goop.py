@@ -16,10 +16,11 @@ RANK = ["GREEN","YELLOW","INVALID","RED"]
 def grade(streams, test, actor):
     tag = f"goop_{test}_{actor}"
     grids, ops, ids = {}, {}, []
+    snapshots = {r:set() for r in ROLES}
     stale = 0
     for role in ROLES:
         rows = [(e["type"],e["payload"]) for e in streams[role] if e["payload"].get("caseId")==tag]
-        tags = [t for t,p in rows if t not in ("goop_op","goop_ops")]
+        tags = [t for t,p in rows if t not in ("goop_op","goop_ops","goop_snapshot")]
         expected = ["goop_begin","goop_grid"]
         if role == actor:
             expected.append("goop_fire")
@@ -53,6 +54,22 @@ def grade(streams, test, actor):
                         or type(p.get("reload"))!=bool):
                     return "INVALID","reload key"
                 pressed = True
+            if t=="goop_snapshot":
+                if (test!=333 or not fenced or "base" not in grids[role] or "after" in grids[role]
+                        or p.get("phase")!=("offer" if role=="host" else "installed")):
+                    return "RED","snapshot outside fenced #333 transfer"
+                fields=("session","epoch","floor","receiver","binding","baselineId","aggregate","opCut")
+                sig=tuple(p.get(k) for k in fields)
+                session,epoch,floor,receiver,binding,bid,aggregate,opcut=sig
+                if (not isinstance(session,str) or not session.strip("0-") or
+                    any(type(n)!=int or n<=0 for n in (epoch,floor,receiver,binding,bid)) or receiver>3 or
+                    type(aggregate)!=int or not 0<=aggregate<=0xffffffff or type(opcut)!=int or opcut<0 or
+                    (actor=="client" and receiver!=head.get("slot")) or
+                    any(type(head.get(k))!=type(v) or head[k]!=v for k,v in (
+                        ("session",session),("epoch",epoch),("floor",floor),
+                        ("clientSlot",receiver),("pairBinding",binding)))):
+                    return "RED","snapshot transfer identity"
+                snapshots[role].add(sig)
             if t in ("goop_op","goop_ops"):
                 if "base" not in grids[role] or "after" in grids[role]:
                     return "RED","operation outside samples"
@@ -124,20 +141,31 @@ def grade(streams, test, actor):
     if test==196 and any(v[0] for v in laid.values()): return "RED","burn before key"
     if test in (132,196,608) and not any(after[k][int(test==608)] for k in laid.keys() & after.keys()):
         return "RED","missing conversion"
-    if not all(ops.values()): return "YELLOW","missing applied operation"
-    # Only the water flood can converge via fewer applied transforms than publications.
-    # All attempts still have to match host id/kind/definition/coordinates above.
-    if test!=608 and ops["host"]!=ops["client"]: return "RED","replay mismatch"
+    # Full laid/after maps have already matched. A matched, in-window offer AND committed
+    # install covers state through its cut, not a successful per-operation callback.
+    missing=ops["host"].keys()-ops["client"].keys()
+    covered_cut=0
+    if test==333 and fenced and missing:
+        last=max(ops["host"],default=cut)
+        covered_cut=max((s[-1] for s in snapshots["host"] & snapshots["client"]
+                         if cut<s[-1]<=last),default=0)
+        if not covered_cut or any(k>covered_cut for k in missing):
+            return "RED","replay gap outside a verified snapshot cut"
+    if not ops["host"] or not ops["client"] and not covered_cut: return "YELLOW","missing applied operation"
+    # Water retains its historical flood rule; non-water gaps require the above #333 evidence.
+    if test!=608 and missing and not covered_cut: return "RED","replay mismatch"
     if fenced or ops["host"]!=ops["client"]:
         created = {i for kind,i,x,y in ops["client"].values() if kind in (0,1,2,3,11)}
-        if not created: return "RED","missing applied creation"
+        snap_creation=covered_cut and any(ops["host"][k][0] in (0,1,2,3,11) for k in missing)
+        if not created and not snap_creation: return "RED","missing applied creation"
         if test in (608,196):
             # #196's native key path is IgniteGoopsLine; a later spreading cell
             # (kind 13) alone cannot prove that the key caused ignition.
             kinds = (7,10) if test==608 else (8,)
             if not any(kind in kinds and i in created for kind,i,x,y in ops["client"].values()):
                 return "RED","missing applied conversion"
-    return "GREEN",f"{len(laid)} cells, {len(ops['client'])}/{len(ops['host'])} applied, {stale} stale"
+    path=f", {len(missing)} snapshot-covered (cut={covered_cut})" if covered_cut else ""
+    return "GREEN",f"{len(laid)} cells, {len(ops['client'])}/{len(ops['host'])} applied, {stale} stale{path}"
 
 
 def grade_hold(streams, actor, test=None):
@@ -164,7 +192,9 @@ def grade_hold(streams, actor, test=None):
         if not sent["tMonoMs"] <= seen["tMonoMs"] < following["tMonoMs"]:
             return "YELLOW", "observation outside its request/release barriers"
     if test is not None:
-        return sustained_evidence(streams, samples, ticks, actor, peer, tag, GROUND[test])
+        status, detail = sustained_evidence(streams, samples, ticks, actor, peer, tag, GROUND[test])
+        # Native counts and presentation evidence belong to each endpoint, even on a failed gate.
+        return status, {"result":detail, "endpoints":{r:hold_endpoint(samples[r], GROUND[test]) for r in ROLES}}
     for role in (actor, peer):
         for sample in samples[role]:
             if role == actor and sample.get("firing") is not True:
@@ -172,6 +202,80 @@ def grade_hold(streams, actor, test=None):
             if not 0 < sample.get("electric", 0) <= sample.get("water", 0):
                 return ("INVALID" if role == actor else "RED"), "no electrified water on %s at sample %s" % (role, sample["sample"])
     return "GREEN", "11 acknowledged observations with electrified water before release"
+
+
+def presentation_device(sample):
+    device=sample.get("graphicsDevice")
+    if not isinstance(device,str) or not device.strip() or device.strip().lower() in ("unknown","none"):
+        return "graphics device unavailable"
+    if device.strip().lower() in ("null","nulldevice","null device"): return "NullDevice; no desktop pixels"
+    if sample.get("cameraPresent") is not True: return "camera unavailable"
+    return None
+
+
+def hold_endpoint(samples, material):
+    evidence=[]
+    for sample in samples:
+        native=target=drawn=clear=0
+        for definition in sample.get("defs") or []:
+            for row in definition.get("cells") or []:
+                if not isinstance(row,list) or len(row)!=6: continue
+                native+=1
+                active=material=="blood" or material=="water" and row[3] or material=="napalm" and row[2]
+                target+=bool(active); drawn+=bool(active and row[5])
+            clear+=len(definition.get("transparentCells") or [])
+        device=sample.get("graphicsDevice")
+        unavailable=presentation_device(sample)
+        reason=("probe unavailable" if sample.get("observed") is not True else
+                "no native target" if not target else
+                unavailable if unavailable else
+                "readable transparent triangles, not pixel evidence" if clear else
+                "no positive camera/mesh witness" if not drawn else
+                "partial mesh witness" if drawn<target else "target mesh witnessed; pixels not measured")
+        evidence.append(dict(sample=sample.get("sample"),appliedCut=sample.get("appliedCut"),
+                             native=native,converted=target,drawn=drawn,transparentTriangles=clear,presentation=reason,
+                             cpuTransparentCells=clear,desktopPixelsObserved=False,
+                             camera=sample.get("cameraPresent"),device=device,
+                             gun={k:sample.get(k) for k in ("gunMatches","sourceGunId","currentGunId","isFiring",
+                                                           "shotCount","ammo","clip","onCooldown")}))
+    return evidence
+
+
+def compare_hold_cuts(samples,ticks,states):
+    # A receipt synchronizes the request, not the simulation. Only an equal current cut
+    # on both sides can close a divergent pair. Never hide the first observed delta.
+    first=None; unresolved=None; unmatched=False; matched=0
+    last={r:-1 for r in ROLES}
+    for i,(h,c) in enumerate(zip(states["host"],states["client"])):
+        cuts={r:samples[r][i].get("appliedCut") for r in ROLES}
+        if any(type(k)!=int or k<samples[r][i]["cut"] or k<last[r] for r,k in cuts.items()):
+            return "YELLOW",dict(reason="missing or regressed applied cut",sample=i+1,firstDifference=first)
+        append=samples["host"][i].get("first",{}).get("append",{})
+        if type(append.get("opId"))==int and cuts["host"]<append["opId"]:
+            return "RED",dict(reason="host journal cut predates observed append",sample=i+1,
+                              cuts=cuts,append=append["opId"],firstDifference=first)
+        last=cuts
+        aligned=(cuts["host"]==cuts["client"] and all(samples[r][i].get("phase")==0 and
+                  samples[r][i].get("snapshot") is False for r in ROLES))
+        same=h[3]==c[3]
+        now=max(ticks[r][i]["tMonoMs"] for r in ROLES)
+        if not same and first is None:
+            hm={k:f for k,*f in h[3]}; cm={k:f for k,*f in c[3]}
+            first=dict(sample=i+1,cuts=cuts,
+                       cells=[dict(definition=k[0],defIndex=k[1],x=k[2],y=k[3],
+                                   hostFlags=hm.get(k),clientFlags=cm.get(k))
+                              for k in sorted(hm.keys()|cm.keys()) if hm.get(k)!=cm.get(k)],
+                       hostOnly=len(h[0]-c[0]),clientOnly=len(c[0]-h[0]),
+                       convertedHostOnly=len(h[1]-c[1]),convertedClientOnly=len(c[1]-h[1]))
+        if unresolved is not None and (i-unresolved[0]>2 or now-unresolved[1]>1100):
+            return "RED",dict(reason="native difference exceeded two samples/1100 ms",firstDifference=first,sample=i+1)
+        if not same and unresolved is None: unresolved=(i,now)
+        if same and aligned:
+            matched+=1; unresolved=None
+        unmatched=not aligned
+    if unresolved is not None: return "RED",dict(reason="native difference did not converge before release",firstDifference=first)
+    if not matched or unmatched: return "YELLOW",dict(reason="no final equal applied cut",firstDifference=first)
+    return "GREEN",dict(matchedCuts=matched,firstDifference=first,maxWaitSamples=2,maxWaitMs=1100)
 
 
 def _single(value):
@@ -260,7 +364,14 @@ def sustained_evidence(streams, samples, ticks, actor, peer, tag, material):
             if s.get("observed") is not True or not isinstance(s.get("defs"),list): return "YELLOW","missing hold probe"
             if role==actor and (s.get("firing") is not True or s.get("synergy132") is not (material=="napalm")):
                 return "INVALID","actor firing/synergy"
-            cells=set(); converted=set(); visual=set()
+            if material is None and role==actor:
+                old=samples[role][j-1].get("shotCount") if j else 0
+                if (s.get("gunMatches") is not True or s.get("sourceGunId")!=384 or s.get("currentGunId")!=384
+                        or s.get("isFiring") is not True
+                        or type(old)!=int or type(s.get("shotCount"))!=int or s["shotCount"]<=old
+                        or type(s.get("ammo"))!=int or type(s.get("clip"))!=int or type(s.get("onCooldown"))!=bool):
+                    return "INVALID","dry control: no verified same-gun native emission in interval %d"%(j+1)
+            cells=set(); converted=set(); visual=set(); flags=set()
             this_frame=ticks[role][j]["frame"]
             for d in s["defs"]:
                 name=d.get("definition"); idx=d.get("defIndex")
@@ -283,11 +394,13 @@ def sustained_evidence(streams, samples, ticks, actor, peer, tag, material):
                     key=(name,idx,x,y)
                     if (type(x)!=int or type(y)!=int or any(type(q)!=bool for q in (burn,charge,frozen))
                         or type(renderer)!=int or key in cells or frozen): return "RED","invalid cell/flags"
-                    cells.add(key); known_cells.add(key)
+                    cells.add(key); known_cells.add(key); flags.add((key,burn,charge,frozen))
                     native_coords.add((x,y))
                     target=material=="blood" or material=="napalm" and burn or material=="water" and charge
                     if target: converted.add(key)
-                    if (x,y) in clear and (target or renderer): return "RED","readable transparent target or contradictory renderer"
+                    if (x,y) in clear and renderer: return "RED","contradictory CPU mesh evidence"
+                    if (x,y) in clear and target and presentation_device(s) is None:
+                        return "RED","readable transparent target mesh; not a desktop pixel observation"
                     if renderer:
                         renders.add(renderer); known_draws.add((this_frame,name,idx,x,y,renderer))
                         if target: visual.add(key)
@@ -295,9 +408,9 @@ def sustained_evidence(streams, samples, ticks, actor, peer, tag, material):
                 if type(d.get("drawableChunks"))!=int or d["drawableChunks"]!=len(renders):
                     return "RED","inconsistent per-cell chunk count"
             if material and not cells: return ("INVALID" if role==actor else "RED"),"no live state"
-            if material and (not converted or visual!=converted):
-                unproved="unreadable/out-of-camera converted cells: "+role
-            same_samples[role].append((cells,converted,visual))
+            if material and (not converted or visual!=converted or presentation_device(s) is not None):
+                unproved="camera/mesh presentation unproved; see both endpoints"
+            same_samples[role].append((cells,converted,visual,flags))
             first=s.get("first")
             if not isinstance(first,dict): return "YELLOW","missing stage telemetry"
             if material is None and first: return "RED","dry control generated goop activity"
@@ -305,7 +418,7 @@ def sustained_evidence(streams, samples, ticks, actor, peer, tag, material):
                 if (not isinstance(mark,dict) or type(mark.get("frame"))!=int or
                     not start<=mark["frame"]<=this_frame or k in phases and mark!=phases[k]):
                     return "RED","invalid or mutable first stage "+k
-                if k in ("nativeCell","dirty","drawableChunk"):
+                if k in ("nativeCell","dirty","drawableChunk","electricChanged","electricAsync","electricAlreadyCharged"):
                     name=mark.get("definition"); x=mark.get("cellX"); y=mark.get("cellY")
                     if type(mark.get('defIndex'))!=int or type(x)!=int or type(y)!=int or (name,mark['defIndex'],x,y) not in known_cells:
                         return "RED","unbound native cell "+k
@@ -316,7 +429,8 @@ def sustained_evidence(streams, samples, ticks, actor, peer, tag, material):
         required=(["append","broadcast"] if role=="host" else ["enqueued","applied"])
         if actor=="client": required.append("intentAccepted" if role=="host" else "intentSendCall")
         if material:
-            for k in ["nativeCell","dirty","drawableChunk"]+required:
+            visual_stages=["drawableChunk"] if role=="client" and material=="water" else ["nativeCell","dirty","drawableChunk"]
+            for k in visual_stages+required:
                 if not isinstance(phases.get(k),dict):
                     if k=="drawableChunk" and unproved: continue
                     return "YELLOW","first unproved stage %s/%s"%(role,k)
@@ -347,15 +461,18 @@ def sustained_evidence(streams, samples, ticks, actor, peer, tag, material):
         pre=c.get("applyBefore")
         signature=("opId","defIndex","kind","x","y","bx","by","cx")
         for stage in ("dirty","nativeCell"):
-            z=c[stage]
-            if z.get("opId")!=chain[3]["opId"] or not chain[2]["frame"]<=z["frame"]<=chain[3]["frame"]:
+            z=c.get(stage)
+            if material=="water" and z is None: continue
+            delayed=material=="water" and z.get("async") is True
+            if (z.get("opId")!=chain[3]["opId"] or z["frame"]<chain[2]["frame"] or
+                    (z["frame"]<chain[3]["frame"] if delayed else z["frame"]>chain[3]["frame"])):
                 return "RED","client witness outside operation: "+stage
         expected=set()
         if material in ("napalm","water"):
             op=chain[3]; modes=(5,8,13) if material=="napalm" else (7,10)
             if pre is None or op["kind"] not in modes:
                 unproved="missing native conversion prerequisites"
-            elif any(pre.get(k)!=op[k] for k in signature) or not chain[2]["frame"]<=pre["frame"]<=min(c["dirty"]["frame"],c["nativeCell"]["frame"]):
+            elif any(pre.get(k)!=op[k] for k in signature) or not chain[2]["frame"]<=pre["frame"]<=min([op["frame"]]+[c[k]["frame"] for k in ("dirty","nativeCell") if k in c]):
                 return "RED","pre-apply observation belongs to another operation"
             elif (not isinstance(pre.get("definition"),str) or pre["definition"].casefold() not in names[material] or
                   pre.get("canIgnite" if material=="napalm" else "canElectrify") is not True or not isinstance(pre.get("cells"),list)):
@@ -370,39 +487,99 @@ def sustained_evidence(streams, samples, ticks, actor, peer, tag, material):
                     key=(pre["definition"],op["defIndex"],row[0],row[1])
                     if not row[2] and row[3] and op_supports(op,key): expected.add(key)
                 if not expected: unproved="no verified convertible native cell"
-        for i,((ac,at,av),(bc,bt,bv)) in enumerate(zip(same_samples[actor],same_samples[peer]),1):
-            if at!=bt: return "RED","converted footprints differ at sample %d"%i
-            if ac!=bc: unproved="native footprint not aligned at sample %d"%i
+                if material=="water":
+                    charged=pre.get("chargedBefore")
+                    if charged is None: unproved="missing pre-apply electric state"
+                    elif not isinstance(charged,list) or any(not isinstance(x,list) or len(x)!=2 or
+                            any(type(y)!=int for y in x) or tuple(x) not in before for x in charged):
+                        return "RED","invalid pre-charged coordinates"
+                    else:
+                        charged={tuple(x) for x in charged}
+                        for k in ("electricChanged","electricAsync","electricAlreadyCharged"):
+                            z=c.get(k)
+                            if z is None: continue
+                            pos=(z["cellX"],z["cellY"]); key=(z["definition"],z["defIndex"],*pos)
+                            delayed=z.get("async")
+                            if (z.get("opId")!=op["opId"] or z["defIndex"]!=op["defIndex"] or z["definition"]!=pre["definition"]
+                                    or type(delayed)!=bool or type(z.get("beforeElectric"))!=bool or type(z.get("afterElectric"))!=bool
+                                    or (z["frame"]<op["frame"] if delayed else not pre["frame"]<=z["frame"]<=op["frame"])):
+                                return "RED","foreign or mistimed native electric witness: "+k
+                            if k=="electricAsync" and not delayed: return "RED","not an asynchronous electric visit"
+                            if k=="electricAlreadyCharged" and not (z["beforeElectric"] and z["afterElectric"]):
+                                return "RED","incorrect already-charged witness"
+                            if k=="electricChanged":
+                                if z["beforeElectric"] or not z["afterElectric"]: return "RED","not a native electric transition"
+                                if pos in charged or key not in expected:
+                                    unproved="transition not a new eligible seed of this operation"
+                                native=c.get("nativeCell")
+                                if native is None or any(native.get(f)!=z.get(f) for f in ("opId","frame","definition","defIndex","cellX","cellY")):
+                                    return "RED","electric write and native witness disagree"
+                        changed=c.get("electricChanged")
+                        if changed is None: unproved="no attributable uncharged-to-charged write"
+                        elif changed["async"]:
+                            visit=c.get("electricAsync")
+                            if visit is None: unproved="delayed write lacks attributable electricAsync visit"
+                            elif visit["frame"]>changed["frame"]: return "RED","async visit follows first delayed write"
+                        diagnostics["electric"]={"prechargedInShape":sum(k[2:] in charged for k in expected),
+                            "eligibleInShape":len(expected),"write":c.get("electricChanged"),
+                            "async":c.get("electricAsync"),"alreadyCharged":c.get("electricAlreadyCharged"),"dirty":c.get("dirty")}
+
+        if material in ("blood","water"):
+            cut_status,cut_detail=compare_hold_cuts(samples,ticks,same_samples)
+            diagnostics["cutComparison"]=cut_detail
+            if cut_status!="GREEN": return cut_status,cut_detail
+        else:
+            for i,((ac,at,av,_),(bc,bt,bv,_)) in enumerate(zip(same_samples[actor],same_samples[peer]),1):
+                if at!=bt: return "RED","converted footprints differ at sample %d"%i
+                if ac!=bc: unproved="native footprint not aligned at sample %d"%i
         for role in ROLES:
             f=diagnostics[role]["first"]
             op=f["append" if role=="host" else "applied"]
             if expected:
-                after=next((j for j,e in enumerate(ticks[role]) if e["frame"]>=op["frame"]),None)
+                when=op["frame"]
+                if role=="client" and material=="water": when=max(when,c.get("electricChanged",op)["frame"])
+                if material=="water":
+                    # A local first sample may still lead or trail the other endpoint. Check
+                    # the first shared, settled, post-write cut with the identical FULL map.
+                    after=next((j for j,(hs,cs) in enumerate(zip(samples["host"],samples["client"]))
+                        if ticks["host"][j]["frame"]>=h["append"]["frame"] and
+                        ticks["client"][j]["frame"]>=max(c["applied"]["frame"],c.get("electricChanged",c["applied"])["frame"])
+                        and hs["appliedCut"]==cs["appliedCut"]>=op["opId"] and
+                        all(s.get("phase")==0 and s.get("snapshot") is False for s in (hs,cs)) and
+                        same_samples["host"][j][3]==same_samples["client"][j][3]),None)
+                else:
+                    after=next((j for j,e in enumerate(ticks[role]) if e["frame"]>=when),None)
                 if after is None: unproved="no post-operation sample"
                 elif not expected <= same_samples[role][after][1]:
+                    if material=="water":
+                        return "RED",dict(reason="eligible native cells not converted: "+role,
+                                          sample=after+1,cutComparison=diagnostics["cutComparison"])
                     return "RED","eligible native cells not converted: "+role
             # Use the actual presentation frame, never the union of cells seen in this run.
             shown=f.get("drawableChunk")
             if shown is None: continue  # no positive draw witness => unproved above
             idx=next((j for j,e in enumerate(ticks[role]) if e["frame"]==shown["frame"]),None)
             if idx is None: return "RED","no matching presentation sample"
-            _,target,visible=same_samples[role][idx]
-            if shown["frame"]<max(op["frame"],f["dirty"]["frame"],f["nativeCell"]["frame"]):
+            _,target,visible,_=same_samples[role][idx]
+            can_judge_presentation=presentation_device(samples[role][idx]) is None
+            cell_stages=[k for k in ("dirty","drawableChunk","nativeCell") if k in f]
+            if shown["frame"]<max([op["frame"]]+[f[k]["frame"] for k in cell_stages if k!="drawableChunk"]):
                 return "RED","presentation precedes operation/native witnesses"
-            for stage in ("dirty","drawableChunk","nativeCell"):
+            for stage in cell_stages:
                 z=f[stage]
                 key=(z["definition"],z["defIndex"],z["cellX"],z["cellY"])
                 if key not in target or not op_supports(op,key):
                     return "RED","stage outside converted operation footprint: "+role+"/"+stage
-                if key not in visible:
-                    # There IS a positive renderer marker; do not let some other
-                    # cell discharge the obligation for the claimed dirty/native witness.
+                # CPU geometry on a headless endpoint can identify the renderer
+                # for its own cell, but cannot establish a presentation failure.
+                if can_judge_presentation and key not in visible:
                     return "RED","presentation marker borrowed from another cell: "+stage
         if actor=="client":
             keys=("intentSeq","binding","slot","floor","x","y")
             if any(k not in c["intentSendCall"] or c["intentSendCall"][k]!=h["intentAccepted"].get(k) for k in keys):
                 return "YELLOW","first intent not matched to acceptance"
-    return ("YELLOW",unproved) if unproved else ("GREEN",diagnostics)
+    if unproved: diagnostics["unproved"]=unproved
+    return ("YELLOW" if unproved else "GREEN"),diagnostics
 
 
 def hold_cases(rows,version):
