@@ -324,8 +324,11 @@ def _derived_births(owner, peer, tag, slot, gun, direct_count, armed, quiet, war
 
     roots, parents, children = Counter(), {}, defaultdict(list)
     edges = [r for r in owner if r["type"] == "shot_derived"]
+    candidates = [r for r in peer if r["type"] == "shot77_candidate"]
     if not edges:
-        return set(), {}, {}
+        if candidates:
+            warn("DERIVED_RELAY_UNPROVEN", red=True)
+        return set(), {}, {}, []
     scoped = lambda p: (p.get("caseId") == tag and
                         ("actorSlot" not in p or type(p["actorSlot"]) is int and p["actorSlot"] == slot))
     boundaries = [r for r in owner if r["type"] in ("case_begin", "gun_begin")]
@@ -385,21 +388,64 @@ def _derived_births(owner, peer, tag, slot, gun, direct_count, armed, quiet, war
         warn("INVALID_DERIVED_EDGE", red=True)
         warn("DERIVED_PARENT_UNPROVEN", red=True)
     extra = derived - roots.keys()
-    binds, inverse = defaultdict(set), defaultdict(set)
+    binds, inverse, templates = defaultdict(set), defaultdict(set), defaultdict(set)
+    sent = {r["payload"].get("wire") for r in owner if r["type"] == "shot_sent" and scoped(r["payload"])
+            and _same_birth_scope(r, armed, slot) and end and armed["seq"] < r["seq"] < end["seq"]}
     for r in owner:
         p = r["payload"]
         if r["type"] not in ("shot_capture", "shot_source_wire"):
             continue
         k, w = (p.get("instance"), p.get("borrowGen")), p.get("wire")
         if (scoped(p) and _same_birth_scope(r, armed, slot) and integral(w, 1)
-                and (k in derived or roots[k] == 1)):
+                and end and armed["seq"] < r["seq"] < end["seq"]):
+            if r["type"] == "shot_capture":
+                # PublishFrozen may follow the child callback; its envelope and payload
+                # still name the SAME original owner frame, never the receiver clock.
+                native = p.get("nativeFrame")
+                if (not integral(native) or native != r["frame"]
+                        or not armed["frame"] <= native <= end["frame"]):
+                    warn("INVALID_DERIVED_CAPTURE", row=r, red=True)
+                    continue
+                templates[w].add(p.get("template"))
             binds[w].add(k)
             inverse[k].add(w)
     extra_wires = {w for w, keys in binds.items() if len(keys) == 1
                    for k in keys if k in extra and len(inverse[k]) == 1}
-    hits = {p["entityId"] for r in peer if r["type"] == "client_sync_witness"
-            and (p := r["payload"]).get("route") == "shot77" and p.get("remoteSlot") == slot
-            and p.get("pickupObjectId") == gun and p.get("entityId") in extra_wires}
+    begin = next((r for r in peer if r["type"] == "gun_armed"), None)
+    tail = next((r for r in peer if r["type"] == "tail_begin"), None)
+    if not (begin and armed and armed.get("room") and begin.get("room") == armed["room"]):
+        warn("DERIVED_ROOM_UNPROVEN", red=True)
+        return derived, extra, {}, []
+
+    def active(r):
+        return (tail and begin["seq"] < r["seq"] < tail["seq"]
+                and _same_birth_scope(r, begin, slot) and scoped(r["payload"]))
+    retire = {}
+    for r in peer:
+        if r["type"] == "shot_visual_retired" and _same_birth_scope(r, begin, slot):
+            retire.setdefault(r["payload"].get("wire"), r["seq"])
+    # The leg admits formal shot77 frames before either entity or derived-peak accounting.
+    formal = {p["entityId"]: p["visualId"] for r in peer if r["type"] == "client_sync_witness" and active(r)
+              and (p := r["payload"]).get("route") == "shot77" and p.get("remoteSlot") == slot
+              and p.get("pickupObjectId") == gun and p.get("entityId") in extra_wires
+              and r["seq"] < retire.get(p["entityId"], float("inf"))}
+    if any(templates[w] != {gun} for w in formal):
+        warn("CONFLICTING_DERIVED_TEMPLATE", red=True)
+    hits = dict(formal)
+    candidate_frames = {}
+    accepted = []
+    for row in candidates:
+        p = row["payload"]
+        w, tpl, vis = p["wire"], p["template"], p["visual"]
+        if (not active(row) or p["remoteSlot"] != slot or tpl == gun or w not in extra_wires
+                or w not in sent or templates[w] != {tpl} or w in hits
+                or not begin["frame"] <= row["frame"] <= tail["frame"]
+                or row["seq"] >= retire.get(w, float("inf"))):
+            warn("INVALID_DERIVED_CANDIDATE", row=row, red=True)
+            continue
+        hits[w] = vis
+        candidate_frames[w] = row["frame"]
+        accepted.append(row)
     if len(hits) != len(extra):
         warn("DERIVED_RELAY_UNPROVEN", red=True)
     # A new child is not a blanket credit for an unrelated census peak.
@@ -407,20 +453,26 @@ def _derived_births(owner, peer, tag, slot, gun, direct_count, armed, quiet, war
     per_frame = defaultdict(set)
     census_phases = defaultdict(set)
     for r in peer:
-        if r["type"] == "shot_census":
+        if r["type"] == "shot_census" and active(r):
             census_phases[r["frame"]].add(r["payload"].get("phase"))
     for r in peer:
         p = r["payload"]
-        if (r["type"] != "shot_visual" or p.get("drawing") is not True or p.get("wire") not in hits
-                or not scoped(p) or any(k in p and (type(p[k]) is not int or p[k] != slot)
-                                         for k in ("slot", "remoteSlot", "ownerSlot"))):
+        if r["type"] != "shot_visual" or p.get("drawing") is not True or p.get("wire") not in hits:
             continue
         phases = census_phases[r["frame"]]
+        w = p["wire"]
+        if (not active(r) or r["seq"] >= retire.get(w, float("inf")) or p.get("visual") != hits[w]
+                or not integral(p.get("template")) or templates[w] != {p["template"]}
+                or not begin["frame"] <= r["frame"] <= tail["frame"]
+                or (w not in formal and (r["frame"] < candidate_frames[w]
+                    or p.get("phase") not in ("fire", "drain") or p.get("phase") not in phases))):
+            warn("INVALID_DERIVED_DRAW", row=r, red=True)
+            continue
         if "phase" in p:
             per_frame[r["frame"], p["phase"]].add(p["wire"])
         elif len(phases) == 1:
             per_frame[r["frame"], next(iter(phases))].add(p["wire"])
-    return derived, extra, per_frame
+    return derived, extra, per_frame, accepted
 
 
 def _same_birth_scope(row, boundary, slot):
@@ -1307,7 +1359,8 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                 or span(base[0], base[-1]) < 198
                 or not all(clear(x, True) and x["seq"] < armed[role]["seq"] for x in base)):
             warn("UNCLEAN_OR_MISSING_BASELINE", role)
-    if len(identity) == 2 and identity["host"] != identity["client"]:
+    if len(identity) == 2 and (identity["host"] != identity["client"] or
+            (all(armed.values()) and armed["host"].get("room") != armed["client"].get("room"))):
         warn("GUN_PAIR_MISMATCH", red=True)
     if by_role[actor] and any(e["type"] in ("client_sync_witness", "tail_end") for e in by_role[actor]):
         warn("OBSERVER_ON_OWNER", actor, red=True)
@@ -1317,6 +1370,18 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     resolved = ending[actor].get("effectivePickupObjectId")
     if resolved != gun and (gun, resolved) not in ((545, 544), (59, 699)):
         warn("EFFECTIVE_ID", actor)
+    if any(r["type"] == "shot_derived" for r in by_role[actor]):
+        # Gate once, before hits, conservation and the derived-wire draw ledger diverge.
+        tail_boundary = next((r for r in by_role[peer] if r["type"] == "tail_begin"), None)
+        admitted = []
+        for r in by_role[peer]:
+            if (r["type"] == "client_sync_witness" and r["payload"].get("route") == "shot77"
+                    and (not armed[peer] or not tail_boundary
+                         or not armed[peer]["frame"] <= r["frame"] <= tail_boundary["frame"])):
+                warn("INVALID_DERIVED_WITNESS_FRAME", peer, r, True)
+                continue
+            admitted.append(r)
+        by_role[peer] = admitted
     hits = [r for r in by_role[peer] if r["type"] == "client_sync_witness"]
     muzzle_routes = ("muzzle_lease", "muzzle_beam")
     muzzle_hits = [r for r in hits if r["payload"].get("route") in muzzle_routes]
@@ -1333,6 +1398,8 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     expected_slot = 0 if actor == "host" else identity.get(actor, (None, None, None))[2]
     declaration = armed[actor]["payload"].get("continuous") if armed[actor] else None
     owner_bound = [x["payload"] for x in by_role[actor] if x["type"] == "shot_census" and x["payload"].get("phase") in ("fire", "settle")]
+    # A positive owner binding is a reason to check, not a flash or a lease.
+    bound_continuous = any(q.get("gunBound") is True and q.get("continuous") is True for q in owner_bound)
     # Peer declarations and baseline samples are type-checked, not activity.
     # Missing/null capability is unknown; numbers never count as booleans.
     valid_muzzle_fields = True
@@ -1345,7 +1412,8 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                 valid_muzzle_fields = False
             if row["type"] != "shot_census":
                 continue
-            if any(q.get(k) is not None and type(q[k]) is not bool for k in ("continuous", "muzzleSeen")):
+            if (("gunBound" in q and type(q["gunBound"]) is not bool)
+                    or any(q.get(k) is not None and type(q[k]) is not bool for k in ("continuous", "muzzleSeen"))):
                 warn("INVALID_MUZZLE_CENSUS", role, row)
                 valid_muzzle_fields = False
             if q.get("phase") != "base" and (q.get("muzzleSeen") is True or integral(q.get("muzzle"), 1)):
@@ -1355,19 +1423,29 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     cap = armed[actor]["payload"] if armed[actor] else {}
     cap_keys = ("muzzleSpawnable", "muzzlePoolType", "muzzleEffectCount")
     pools = ("None", "Single", "All", "RandomGroups", "SequentialGroups")
-    states = []
-    verified_pool = False
-    for q in [cap] + owner_bound:
-        if not any(k in q for k in cap_keys): continue  # legacy trace; no exemption by absence
+    states, stop_states, pool_phases = [], [], []
+    stop_cap = stop["payload"] if stop else {}
+    check_binding = declaration is True or bound_continuous or observed_muzzle
+    for q in [cap, *owner_bound, stop_cap]:
+        driver = q is cap or q is stop_cap
+        if not any(k in q for k in cap_keys) and "muzzleSpawnableReason" not in q:
+            continue  # legacy trace; omission isn't proof of an empty pool
         spawn, pool, effects = (q.get(k) for k in cap_keys)
         known = (all(k in q for k in cap_keys) and type(spawn) is bool and pool in pools
                  and integral(effects) and effects < 2**31 and spawn == (effects > 0)
                  and not (spawn and pool == "None"))
-        verified_pool |= known
-        # Driver emits boolean+reason only; only actual Probe pool/count data
-        # can certify the empty-pool exemption. Neither source overrides null.
-        if ("muzzlePoolType" not in q and "muzzleEffectCount" not in q and type(spawn) is bool
-                and q.get("muzzleSpawnableReason") == ("authored_drawable_prefab" if spawn else "current_pools_explicitly_empty")):
+        # A noncontinuous owner also emits an explicit unknown at stop (Driver MuzzleFields).
+        if (q is stop_cap and not check_binding and spawn is None and "muzzlePoolType" not in q
+                and "muzzleEffectCount" not in q and q.get("muzzleSpawnableReason") == "no_complete_current_pool_proof"):
+            continue
+        # A compact Driver declaration needs corroboration from both Probe phases.
+        reason = ("authored_drawable_prefab" if spawn is True else "current_pools_explicitly_empty"
+                  if spawn is False else "no_complete_current_pool_proof")
+        if "muzzleSpawnableReason" in q and q["muzzleSpawnableReason"] != reason:
+            warn("MUZZLE_CAPABILITY_CONFLICT", actor, red=True)
+            known = False
+        elif (driver and type(spawn) is bool and "muzzlePoolType" not in q
+              and "muzzleEffectCount" not in q and q.get("muzzleSpawnableReason") == reason):
             known = True
         if not known:
             malformed = ((spawn is not None and type(spawn) is not bool)
@@ -1378,19 +1456,26 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             legacy_null = all(k in q and q[k] is None for k in cap_keys)
             if malformed or spawn is not None:
                 warn("INVALID_MUZZLE_CAPABILITY", actor, red=True)
-            elif not legacy_null or declaration is not False or observed_muzzle:
+            elif not legacy_null or declaration is not False or observed_muzzle or bound_continuous:
                 warn("MUZZLE_CAPABILITY_UNPROVEN", actor)
-        states.append(spawn if known else None)
-    if not states and (declaration is True or observed_muzzle):
+        if known and not driver:
+            pool_phases.append(q["phase"])
+        (stop_states if q is stop_cap else states).append(spawn if known else None)
+    if not states and check_binding:
         warn("MUZZLE_CAPABILITY_UNPROVEN", actor)
-    if (False in states and (True in states or observed_muzzle)):
+    # Stop can contradict earlier declarations, but cannot prove coverage or presentation.
+    states.extend(stop_states)
+    if False in states and (True in states or observed_muzzle):
         warn("MUZZLE_CAPABILITY_CONFLICT", actor, red=True)
-    no_root = verified_pool and cap.get("muzzleSpawnable") is False and bool(states) and all(x is False for x in states) and not observed_muzzle
-    check_muzzle = (declaration is True and not no_root) or observed_muzzle
-    if observed_muzzle and declaration is not True:
+    verified_pool = len(pool_phases) == len(owner_bound) and set(pool_phases) == {"fire", "settle"}
+    if continuous and cap.get("muzzleSpawnable") is False and not verified_pool:
+        warn("MUZZLE_CAPABILITY_UNPROVEN", actor)
+    no_root = (continuous and verified_pool and cap.get("muzzleSpawnable") is False
+               and all(x is False for x in states) and not observed_muzzle)
+    check_muzzle = check_binding and not no_root
+    if check_binding and declaration is not True:
         warn("CONTINUOUS_CAPABILITY_CONFLICT" if declaration is False else "CONTINUOUS_CAPABILITY_UNPROVEN",
              actor, red=declaration is False)
-    check_binding = declaration is True or observed_muzzle
     if check_binding and (not all(any(x.get("phase") == phase for x in owner_bound) for phase in ("fire", "settle"))
                          or not all(x.get("gunBound") is True and x.get("continuous") is True
                                     and x.get("pickupObjectId", gun) == gun
@@ -1515,16 +1600,22 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     # never an alternative to the per-entity evidence. Unity ids are role-local.
     births = quiet["payload"].get("births") if quiet else None
     direct_births = births
-    derived, extra, derived_frames = _derived_births(by_role[actor], by_role[peer], tag, expected_slot,
+    derived, extra, derived_frames, candidate_hits = _derived_births(by_role[actor], by_role[peer], tag, expected_slot,
                                                       resolved, direct_births, armed[actor], quiet, warn)
     proof["verifiedDerivedBirths"] = sorted(derived)
+    if candidate_hits:
+        proof["verifiedDerivedCandidates"] = [{k: r["payload"][k] for k in ("wire", "visual", "template")}
+                                              for r in candidate_hits]
     if integral(births):
         births += len(extra)
     at_stop = stop["payload"].get("births") if stop else None
     seen = set()
     visuals = set()
+    # Only promote verified child mappings to count evidence, never to gateSeen or muzzle/beam credit.
+    derived_hits = [dict(r, payload=dict(route="shot77", entityId=r["payload"]["wire"],
+                                         visualId=r["payload"]["visual"])) for r in candidate_hits]
     first_tail = next((r for r in by_role[peer] if r["type"] == "tail_begin"), None)
-    for hit in hits:
+    for hit in hits + derived_hits:
         q = hit["payload"]
         if first_tail and hit["seq"] >= first_tail["seq"]:
             warn("LATE_REMOTE_WITNESS", peer, hit, True)
@@ -1629,7 +1720,7 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             route, wire = beam_alias[q["entityId"]]
             hit = dict(hit, payload=dict(q, route=route, entityId=wire))
         occupation_hits.append(hit)
-    occupation = visual_occupation(count_rows[actor], count_rows[peer], occupation_hits, resolved, derived)
+    occupation = visual_occupation(count_rows[actor], count_rows[peer], occupation_hits + derived_hits, resolved, derived)
     for issue in occupation:
         warn(issue, peer, red=issue.startswith("CONCURRENT_"))
     if integral(births) and integral(beam_births):
@@ -2198,6 +2289,13 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                 flag("BEAM_PART_RECEIVER_UNPROVEN" if kind == "shadow_beam_derived" else "INVALID_BEAM_SCOPE", role + " " + kind)
             if kind == "mesh_source_wire" and active_case == tag and p.get("caseId") != tag:
                 flag("INVALID_MESH_SOURCE_SCOPE", role + " mesh_source_wire")
+            if kind == "shot77_candidate" and (active_case == tag or p.get("caseId") == tag):
+                if (role == actor or active_case != tag or p.get("caseId") != tag
+                        or not integral(r.get("frame")) or not integral(p.get("remoteSlot"))
+                        or not integral(p.get("wire"), 1) or p["wire"] >= 2**32
+                        or not integral(p.get("template")) or p["template"] >= 65535
+                        or not _body_id(p.get("visual")) or not -(2**31) <= p["visual"] < 2**31):
+                    flag("INVALID_DERIVED_CANDIDATE", role)
             if p.get("caseId") != tag and kind != "client_sync_capability":
                 continue
             # Compare only genuine sequence numbers, including those of case
