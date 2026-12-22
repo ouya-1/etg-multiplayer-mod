@@ -82,7 +82,7 @@ if ((Member World 'private static bool CanBorrowEnvelopeInner(') -match 'MsgBoss
 # Project the actual ingress and pre-recovery branches below; an unrelated occurrence is not a route.
 Require Floors 'networkRestartLockedPlayer = gm.PrimaryPlayer;'
 Require Floors 'if (newSession) RefreshBossFlagProgressRun();'
-$units = 'Protocol','ReliableStream','PacketSlice','ProjectileWire','CompatCatalogHello','TeamEntryWire',
+$units = 'Protocol','ReliableStream','PacketSlice','ProjectileWire','AuthoredAudioDelivery','CompatCatalogHello','TeamEntryWire',
     'PoseBufferSlot','DifficultyRules','DoorLockWire','SharedKeysCore','IdentityRosterCore',
     'CoordinatedRestartFlagsCore','EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','WireSessionAdmissionIdentityCore','RosterAnnouncementLedgerCore','TransportPolicy' |
     ForEach-Object { Unit $_ }
@@ -287,8 +287,8 @@ namespace EtgMultiplayer {
     foreach ($type in 'CrestOfferingCommand','DrillRoomOperation') {
         (Get-TestMember -Index $index -Id "T:EtgMultiplayer.$type").Source
     }
-    foreach ($type in 'CrestOfferingWire','AuthoredAudioDeliveryWire','GunSoulResetWire','DrillRoomWire') {
-        $field = if ($type -in 'AuthoredAudioDeliveryWire','GunSoulResetWire') { 'AckMessage' } else { 'Message' }
+    foreach ($type in 'CrestOfferingWire','GunSoulResetWire','DrillRoomWire') {
+        $field = if ($type -eq 'GunSoulResetWire') { 'AckMessage' } else { 'Message' }
         "static class $type {"
         (Get-TestMember -Index $index -Id "F:EtgMultiplayer.$type.$field").Source
         '}'

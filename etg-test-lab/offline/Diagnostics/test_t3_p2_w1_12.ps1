@@ -168,8 +168,9 @@ $prepTokens = Capture-Tokens (Member PreparePlayerShotProduction)
 $nativeTokens = Capture-Tokens (Member CapturePlayerShotNative)
 if (!$prepTokens.Contains('if(playerShotIdNamespace.valid&&!SamePlayerShotIdNamespace(playerShotIdNamespace,context))p.Lifecycle.BeginNewIdNamespace();') -or
     (Capture-Tokens (Member ClearPlayerShotProduction)).Contains('BeginNewIdNamespace(') -or
-    !$nativeTokens.Contains('shot.frame.id=playerShotLifecycleCounters.AllocateShotId();') -or
-    !$nativeTokens.Contains('if(!shotCapture.CheckNextId(playerShotLifecycleCounters.CurrentId))return;')) {
+    !$nativeTokens.Contains('uintreservedAudioWire=ProjectileAudioReservedWire(projectile);') -or
+    !$nativeTokens.Contains('shot.frame.id=reservedAudioWire!=0?reservedAudioWire:playerShotLifecycleCounters.AllocateShotId();') -or
+    !$nativeTokens.Contains('if(reservedAudioWire==0&&!shotCapture.CheckNextId(playerShotLifecycleCounters.CurrentId))return;')) {
     throw 'ID exhaustion, namespace reset or native allocation ownership changed'
 }
 'W1-12 source gates: real ID owner and port; seven capture escape negatives rejected'
@@ -262,6 +263,8 @@ public sealed class EtgMultiplayerPlugin
         public bool activeInHierarchy = true;
         public T GetComponent<T>() where T:class { return null; }
     }
+    uint ProjectileAudioReservedWire(Projectile p) { return 0; }
+    void ProjectileAudioBirth(Projectile p,uint shot) {}
     internal class Peer {
         public int handle, assignedSlot;
         public uint originBinding, connectionGeneration;

@@ -198,6 +198,13 @@ function CurrentType($file,$id) {
     if ($members.Count -ne 1) { throw "Expected one $id in $file" }
     $members[0]
 }
+$deliveryFile = 'src/Presentation/EtgMultiplayerAuthoredAudioDelivery.cs'
+$wire = CurrentType $deliveryFile AuthoredAudioDeliveryWire
+$frame = @($wire.Members.Where({$_.Identifier.ValueText -ceq 'Frame'}))
+$wireKinds = @($wire.Members.Where({'Event' -cin $_.Declaration.Variables.Identifier.ValueText -or 'ProjectileSite' -cin $_.Declaration.Variables.Identifier.ValueText}))
+if ($frame.Count -ne 1 -or $wireKinds.Count -ne 2) { throw 'Expected delivery Frame and both opcode groups' }
+$trace = CurrentType $deliveryFile Site7AudioTrace
+$plugins.K7Inbox = CurrentType $deliveryFile AuthoredAudioDeliveryInbox
 $roomReport = CurrentType 'src/Diagnostics/EtgMultiplayerRoomVisibilityDiagnostics.cs' RoomVisibilityDiagnosticReport
 $sink = CurrentType 'src/Runtime/EtgPluginContext.cs' IEtgDiagnosticsSink
 $plugins.GunFlow = CurrentType 'src/Presentation/EtgMultiplayerGunChildPresentation.cs' RemoteGunChildFlow
@@ -225,13 +232,14 @@ $product = @(
     Slice AuthoredAudioCapture 'private AuthoredAudioObservation[] authoredAudioObservations;' 'private static MethodInfo AuthoredAudioSite('
     Slice AuthoredAudioCapture 'private static void AuthoredAudioGunPostPrefix(' '// Install/probe diagnostics'
     Slice AuthoredAudioCapture 'private bool AuthoredAudioGunObservationValid(' 'public static IEnumerable<CodeInstruction>'
-    Methods AuthoredAudioCapture CaptureAuthoredAudioOrigin,ClearAuthoredAudioCapture
+    Methods AuthoredAudioCapture CaptureAuthoredAudioOrigin,ClearProjectileAudioScope,ClearAuthoredAudioCapture
     $markerDeclaration
     ($plugins.AuthoredAudioCapture.Members.Where({$_.Declaration.Variables.Identifier.ValueText -ceq 'authoredPlayback'})[0]).ToString()
     $hostPorts
     Methods AuthoredAudioCapture TickAuthoredAudioPlayback,ClearAuthoredAudioPlayback
     Methods RoomVisibilityDiagnostics LogBoth
-    Slice AuthoredAudioPlayerImpactCapture 'private const int PlayerImpactStreamLimit' 'private void PlayerImpactAudioInstall('
+    # #3342/#3349 inserted a separate Site7 lifecycle before the installer; keep the original K7 fields.
+    Slice AuthoredAudioPlayerImpactCapture 'private const int PlayerImpactStreamLimit' 'private sealed class ProjectileAudioBorrow'
     Methods AuthoredAudioPlayerImpactCapture PlayerImpactRefreshOrigin,PlayerImpactClearCaptureState,PlayerImpactCaptureImpact,PlayerImpactStreamFor,PlayerImpactEvictStream,PlayerImpactTickCapture
     Slice GullIntroPresentation 'private readonly Dictionary<GatlingGullIntroDoer, byte>' 'private static IEnumerable<CodeInstruction>'
     Methods GullIntroPresentation FinishGullIntroPresentation,ClearGullIntroPresentation,GullIntroLogError
@@ -257,7 +265,9 @@ namespace UnityEngine
     {
         public static Action<Object> onDestroy;
         public static void Destroy(Object o) { if (onDestroy != null) onDestroy(o); }
+        public static void Destroy(Object o, float delay) { throw new NotSupportedException("Site7 delayed destruction outside K7"); }
     }
+    class AkGameObj : Component {}
     class Component : Object { public GameObject gameObject = new GameObject(); }
     class MonoBehaviour : Component {}
     class GameObject : Object
@@ -331,20 +341,16 @@ class AuthoredAudioJournal<T>
 namespace EtgMultiplayer {
 static class AuthoredAudioDeliveryWire
 {
-    public const byte Event=1, Switch=5, End=3, Position=2;
-    public struct Frame
-    {
-        public ulong EmitterLease, OwnerLease, Sequence;
-        public ushort OwnerId;
-        public byte Kind, Site, OwnerSlot;
-        public string Name, Guid;
-        public float X, Y, Z;
-    }
+    __WIRE_TYPES__
+    public static bool TryInspect(byte[] packet, byte revision, out Frame frame) { throw new NotSupportedException("Site7 packet tracing outside K7"); }
     public static Frame input;
     public static bool TryRead(byte[] packet, byte revision, out Frame frame) { frame=input; return true; }
 }
 class AuthoredAudioDeliveryInbox
 {
+    internal Site7AudioTrace Site7;
+    readonly Queue<byte[]> playbackPrefix=new Queue<byte[]>();
+    __RETIRE_PLAYBACK__
     public ulong Stream = 1;
     public bool Retire(ulong stream, ulong sequence) { return true; }
     public bool TryBorrowHead(out byte[] packet) { packet=null; return false; }
@@ -357,7 +363,8 @@ static class AkSoundEngine
     public static bool IsInitialized() { return initialized; }
     public static Action onPost, onStop;
     public static int posts, stops, unregisters;
-    public static void PostEvent(string name, GameObject go) { posts++; if (onPost != null) onPost(); }
+    public static uint PostEvent(string name, GameObject go) { posts++; if (onPost != null) onPost(); return (uint)posts; }
+    public static void StopPlayingID(uint id) { throw new NotSupportedException("Site7 playing ID outside K7"); }
     public static void StopAll(GameObject go) { stops++; if (onStop != null) onStop(); }
     public static AKRESULT RegisterGameObj(GameObject go) { return AKRESULT.AK_Success; }
     public static AKRESULT UnregisterGameObj(GameObject go) { unregisters++; return AKRESULT.AK_Success; }
@@ -393,6 +400,9 @@ public partial class EtgMultiplayerPlugin : TickSectionObserver.ITiming, TickSec
     class AuthoredAudioUplinkEndpoint { internal AuthoredAudioUplinkLane lane; }
     readonly Dictionary<int, AuthoredAudioUplinkEndpoint> authoredAudioUplinks = new Dictionary<int, AuthoredAudioUplinkEndpoint>();
 
+    class Peer { internal uint originBinding; }
+    readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
+    bool RemoteIdentityAdmitted(int slot, uint binding, Peer peer) { throw new NotSupportedException("K7 has no remote peers"); }
     bool EnsureAuthoredAudioDeliveryScope() { return true; }
     int ReinforcementAudioDisposition(AuthoredAudioDeliveryWire.Frame f) { return 0; }
     List<int> bossIntroPhaseSeen = new List<int>();
@@ -714,11 +724,12 @@ try {
     $env:ETGM_TICK_WORLD = $env:ETGM_TICK_ALLOC = '1'
     $env:ETGM_TICK_DETAIL_LINES = '400'
     $cs = $cs.Replace('__EMITTER_NAMESPACE__',$emitterNamespace.ToString()).Replace('__MARKER_DECLARATION__',$markerDeclaration)
+    $cs = $cs.Replace('__WIRE_TYPES__', ((@($wireKinds)+$frame | ForEach-Object ToString) -join [Environment]::NewLine)).Replace('__RETIRE_PLAYBACK__',(Methods K7Inbox RetirePlayback))
     $upEmitter = CurrentType 'src/Presentation/EtgMultiplayerAuthoredAudioPlayback.cs' AuthoredAudioUplinkEmitter
     $upLane = CurrentType 'src/Presentation/EtgMultiplayerAuthoredAudioPlayback.cs' AuthoredAudioUplinkLane
     $runtimeCode = "namespace EtgMultiplayer { $upEmitter $upLane internal sealed class AuthoredAudioPlaybackRuntime { " + ($runtimeMembers -join [Environment]::NewLine) + [Environment]::NewLine + $playbackChecks + " } }"
     $gunCode = "namespace EtgMultiplayer { internal static class RemoteGunChildFlow { $gunLogSeconds $gunRecord $gunMethods } }"
-    $diagnosticsCode = "namespace EtgMultiplayer { $sink $roomReport }"
+    $diagnosticsCode = "namespace EtgMultiplayer { $sink $roomReport $trace }"
     $tickCode = "namespace EtgMultiplayer { $tickObserver }" + [Environment]::NewLine +
         "namespace EtgMultiplayer { internal static class FloorTransitionTrace { $($floorState[0]) } }"
     Add-Type -TypeDefinition ($cs.Replace('__PRODUCT__',$product) + [Environment]::NewLine + $counterSource + [Environment]::NewLine + $tickCode + [Environment]::NewLine + $runtimeCode + [Environment]::NewLine + $gunCode + [Environment]::NewLine + $diagnosticsCode) -CompilerOptions '/langversion:5','/optimize+','/warn:0'
