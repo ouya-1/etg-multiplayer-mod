@@ -76,7 +76,7 @@ namespace EtgMultiplayer
         }
         private struct ProjectileAudioPost
         {
-            internal Projectile projectile; internal object scope; internal int slot; internal uint binding;
+            internal Projectile projectile; internal object scope; internal int slot; internal uint binding; internal long ticket;
             internal AuthoredAudioDeliveryWire.Frame frame;
         }
         private readonly Stack<List<AuthoredAudioDeliveryWire.Frame>> projectileAudioPendingPool=new Stack<List<AuthoredAudioDeliveryWire.Frame>>();
@@ -106,22 +106,48 @@ namespace EtgMultiplayer
                 slot=(byte)(IsClient?mySlot:0), createdAt=Time.frameCount };
             projectileAudioBorrows.Add(p,b); return b;
         }
+        private static long projectileDetailTicket;
+        private static void SourceEvidence(ProjectileAnimationCall call,string name,GameObject emitter,Projectile root,
+            AuthoredAudioDeliveryWire.Frame f,long ticket,string why,uint id) {
+            var mod=Instance;if(mod==null || !mod.authoredAudioTransportState.site7.Detailed)return;
+            try {
+                f.Name=name;f.OwnerSlot=(byte)(mod.IsClient?mod.mySlot:0);
+                string detail="call="+ticket+" wrap="+call.active+" depth="+authoredAudioNativePlaybackDepth+"/"+playerImpactNativePlaybackDepth+
+                    " animator="+(call.animator==null?0:call.animator.GetInstanceID())+" emitter="+(emitter==null?0:emitter.GetInstanceID())+
+                    " root="+(root==null?0:root.GetInstanceID())+" owner="+(root==null||root.Owner==null?0:root.Owner.GetInstanceID())+" "+why;
+                mod.authoredAudioTransportState.site7.Detail(!mod.IsClient,f,"ProjectileAudioSource/Before",id,0,detail);
+            } catch(Exception) {}
+        }
         private static void ProjectileAudioBefore(string __0, GameObject __1, bool __runOriginal, out ProjectileAudioPost __state)
         {
             __state=default(ProjectileAudioPost);
-            string impactToken;
-            if (!__runOriginal || authoredAudioNativePlaybackDepth!=0 || playerImpactNativePlaybackDepth!=0 ||
-                Instance==null || string.IsNullOrEmpty(__0) || __0.Length>256 || PlayerImpactAudioWire.TryExtractToken(__0,out impactToken)) return;
+            ProjectileAnimationCall call=projectileAnimationCall;
+            if(call.active) projectileAnimationCall.consumed=true; // consume before any guard or callback
+            if(Instance==null)return;
+            if(Instance.authoredAudioTransportState.site7.Detailed)__state.ticket=++projectileDetailTicket;
+            string impactToken;Projectile p=null;string why=null;
             try {
-                Projectile p=ProjectileAudioSource(__1);
-                if(p==null) return;
+                if(!__runOriginal)why="skipped";
+                else if(playerImpactNativePlaybackDepth!=0)why="impact-replay";
+                else if(call.active && (!call.eligible || call.consumed || call.depth!=authoredAudioNativePlaybackDepth ||
+                    !ReferenceEquals(call.name,__0) || !ReferenceEquals(call.emitter,__1)))why="wrapped-nested-or-mismatch";
+                else if(!call.active && authoredAudioNativePlaybackDepth!=0)why="native-replay";
+                else if(string.IsNullOrEmpty(__0) || __0.Length>256)why="name";
+                else if(PlayerImpactAudioWire.TryExtractToken(__0,out impactToken))why="C9";
+                else if((p=ProjectileAudioSource(__1))==null)why="not-projectile";
+                else if(p.Owner==null || !ReferenceEquals(p.Owner,AuthoredAudioPrimaryPlayer()))why="not-local-owner";
+                else if(IsShadowProjectile(p) || IsShadowPlayer(p.Owner))why="shadow";
+                else if(call.active && (call.animator==null || !ReferenceEquals(p.spriteAnimator,call.animator) ||
+                    !ReferenceEquals(call.animator.AudioBaseObject,__1) || !ReferenceEquals(call.animator.GetComponentInParent<Projectile>(),p)))why="animator-mismatch";
+                else if(!call.active && !ReferenceEquals(p.gameObject,__1))why="unwrapped-child";
+                else if(__1.GetComponent<Gun>()!=null || __1.GetComponent<PlayerController>()!=null)why="gun-or-player-emitter";
+                else if(!__0.StartsWith("Stop_",StringComparison.Ordinal) && !__0.StartsWith("Play_",StringComparison.Ordinal))why="name-shape";
+                if(why!=null)return;
                 bool stop=__0.StartsWith("Stop_",StringComparison.Ordinal);
-                if (!stop && !__0.StartsWith("Play_",StringComparison.Ordinal)) return;
-                if (!ReferenceEquals(p.Owner,AuthoredAudioPrimaryPlayer()) || p.Owner==null) return;
                 var origin=Instance.CaptureAuthoredAudioOrigin();
-                if(origin.plugin==null || (__state.binding=Instance.LocalOriginBinding())==0) return;
+                if(origin.plugin==null || (__state.binding=Instance.LocalOriginBinding())==0){why="scope-or-binding";return;}
                 ProjectileAudioBorrow b; Instance.projectileAudioBorrows.TryGetValue(p,out b);
-                if (b!=null && (b.seq==uint.MaxValue || (b.destroyAt>=0 && __0!=p.onDestroyEventName))) return;
+                if (b!=null && (b.seq==uint.MaxValue || (b.destroyAt>=0 && __0!=p.onDestroyEventName))){why="borrow-retired";return;}
                 bool destroying=(b!=null && b.destroyAt>=0) || (__0==p.onDestroyEventName && __0!=p.additionalStartEventName);
                 Vector3 v=__1.transform.position;
                 __state.frame=new AuthoredAudioDeliveryWire.Frame {
@@ -138,7 +164,8 @@ namespace EtgMultiplayer
                 }
                 __state.slot=Instance.projectileAudioPosts.Count;
                 Instance.projectileAudioPosts.Add(p); __state.projectile=p; __state.scope=origin.lease;
-            } catch (Exception) { __state=default(ProjectileAudioPost); }
+            } catch (Exception) {why="capture-exception";__state=default(ProjectileAudioPost);}
+            finally {if(__state.ticket!=0) SourceEvidence(call,__0,__1,p,__state.frame,__state.ticket,why??"admit",0);}
         }
         private static void ProjectileAudioAfter(uint __result, bool __runOriginal, ProjectileAudioPost __state)
         {
@@ -148,13 +175,22 @@ namespace EtgMultiplayer
             bool current=ReferenceEquals(pending[__state.slot],__state.projectile);
             pending[__state.slot]=null;
             if(__state.slot==pending.Count-1) pending.RemoveAt(__state.slot);
-            if(!current || !__runOriginal || __result==0) return;
+            var trace=Instance.authoredAudioTransportState.site7;
+            if(!current || !__runOriginal || __result==0) {
+                if(trace.Detailed)trace.Detail(!Instance.IsClient,__state.frame,"After",__result,0,"call="+__state.ticket+
+                    (!current?" retired":!__runOriginal?" skipped":" zero-id"));return;
+            }
             try {
-                if(!ReferenceEquals(Instance.CaptureAuthoredAudioOrigin().lease,__state.scope) || Instance.LocalOriginBinding()!=__state.binding) return;
+                if(!ReferenceEquals(Instance.CaptureAuthoredAudioOrigin().lease,__state.scope) || Instance.LocalOriginBinding()!=__state.binding) {
+                    if(trace.Detailed)trace.Detail(!Instance.IsClient,__state.frame,"After",__result,0,"call="+__state.ticket+" scope-or-binding-changed");return;
+                }
                 ProjectileAudioBorrow b=Instance.ProjectileAudioGet(__state.projectile);
-                if(b==null || b.seq==uint.MaxValue) return;
+                if(b==null || b.seq==uint.MaxValue) {
+                    if(trace.Detailed)trace.Detail(!Instance.IsClient,__state.frame,"After",__result,0,"call="+__state.ticket+" borrow-rejected");return;
+                }
                 var f=__state.frame; f.OwnerSlot=b.slot; f.BorrowGen=b.generation; f.SourcePostSeq=++b.seq;
                 f.OwnerLease=b.binding; f.ShotWireId=b.shot;
+                if(trace.Detailed)trace.Detail(!Instance.IsClient,f,"After",__result,0,"call="+__state.ticket+(b.shot==0?" pending-birth":" bound"));
                 Instance.authoredAudioTransportState.site7.Record(!Instance.IsClient,f,Site7AudioTrace.Stage.Captured);
                 b.x=f.X; b.y=f.Y; b.z=f.Z;
                 PlayerShot visual;
@@ -172,6 +208,7 @@ namespace EtgMultiplayer
         private void ProjectileAudioQueue(ProjectileAudioBorrow b, AuthoredAudioDeliveryWire.Frame f)
         {
             f.ShotWireId=b.shot; f.OwnerLease=b.binding;
+            authoredAudioTransportState.site7.Detail(!IsClient,f,"Queue");
             if(!IsClient) {StageProjectileHost(b,f,Time.realtimeSinceStartup);return;}
             if (projectileAudioOutgoing.Count<512 || f.Kind==AuthoredAudioDeliveryWire.End) projectileAudioOutgoing.Enqueue(f);
             else authoredAudioTransportState.site7.Record(false,f,Site7AudioTrace.Stage.Full);

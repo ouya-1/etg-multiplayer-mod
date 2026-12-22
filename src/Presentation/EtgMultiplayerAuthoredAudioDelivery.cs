@@ -337,10 +337,36 @@ namespace EtgMultiplayer
     internal sealed class Site7AudioTrace
     {
         internal enum Stage {Captured,Dequeued,Sent,Acked,Accepted,Played,Invalid,Origin,NoAudience,TargetChanged,Expired,Full,Storage,Playback,Last}
+        // Allocated only while a diagnostic consumer owns a case. Never a delivery queue.
+        private string[] rows;
+        private Func<string> context;
+        private int used, dropped;
+        internal bool Detailed {get{return rows!=null;}}
+        internal void BeginDetails(Func<string> getContext) {context=getContext;rows=new string[2048];used=dropped=0;}
+        internal string[] EndDetails() {
+            if(rows==null)return new string[0];
+            string[] result=new string[used+1];Array.Copy(rows,result,used);result[used]="overflow="+dropped;
+            rows=null;context=null;return result;
+        }
+        internal static string EventLabel(AuthoredAudioDeliveryWire.Frame f) {
+            if(f.Kind==AuthoredAudioDeliveryWire.End)return "End";
+            return f.EventKind==AuthoredAudioDeliveryWire.StartPlay?"StartPlay":
+                f.EventKind==AuthoredAudioDeliveryWire.DestroyPlay?"DestroyPlay":f.EventKind==AuthoredAudioDeliveryWire.StopLoop?"StopLoop":"Unclassified";
+        }
+        internal void Detail(bool down,AuthoredAudioDeliveryWire.Frame f,string stage,uint playing=0,ulong start=0,string why=null) {
+            if(rows==null)return;
+            if(used==rows.Length){if(dropped<int.MaxValue)dropped++;return;}
+            try {string row=(context==null?"":context())+" dir="+(down?(f.OwnerSlot==0?"H2C":"relay"):"C2H")+
+                " slot="+f.OwnerSlot+" binding="+f.OwnerLease+" shot="+f.ShotWireId+" borrow="+f.BorrowGen+" postSeq="+f.SourcePostSeq+
+                " stream:seq="+f.Stream+":"+f.Sequence+" kind="+EventLabel(f)+" eventKind="+f.EventKind+" stage="+stage+
+                " playingId="+playing+" startSeq="+start+" reason="+why+" name="+f.Name;rows[used++]=row;}
+            catch(Exception){dropped++;}
+        }
         private struct Sample {internal long count; internal byte slot; internal uint shot,gen,seq; internal ulong binding,stream,delivery;}
         private readonly Sample[,] samples=new Sample[4,(int)Stage.Last];
         internal void Record(bool down,AuthoredAudioDeliveryWire.Frame f,Stage stage)
         {
+            if(Detailed)Detail(down,f,stage.ToString());
             int d=down?(f.OwnerSlot==0?0:f.OwnerSlot==255?3:2):1,k=(int)stage;
             samples[d,k].count++;samples[d,k].slot=f.OwnerSlot;samples[d,k].shot=f.ShotWireId;
             samples[d,k].gen=f.BorrowGen;samples[d,k].seq=f.SourcePostSeq;samples[d,k].binding=f.OwnerLease;
@@ -348,7 +374,7 @@ namespace EtgMultiplayer
         }
         internal void RecordPacket(bool down,byte[] packet,byte revision,Stage stage) {
             AuthoredAudioDeliveryWire.Frame f;
-            if(!AuthoredAudioDeliveryWire.TryInspect(packet,revision,out f)) {f=default(AuthoredAudioDeliveryWire.Frame);f.OwnerSlot=255;}
+            if(!(Detailed?AuthoredAudioDeliveryWire.TryRead(packet,revision,out f):AuthoredAudioDeliveryWire.TryInspect(packet,revision,out f))) {f=default(AuthoredAudioDeliveryWire.Frame);f.OwnerSlot=255;}
             Record(down,f,stage);
         }
         internal long Count(int direction,Stage stage) {return samples[direction,(int)stage].count;}
@@ -427,7 +453,7 @@ namespace EtgMultiplayer
                 || !AuthoredAudioDeliveryWire.IsDelivery(f.Kind) || f.Stream != Stream || f.Sequence != nextSequence) return false;
             bool site7=f.Site==AuthoredAudioDeliveryWire.ProjectileSite;
             pending.Add(nextSequence++, new Pending { Packet = packet, Projectile = guardProjectiles && site7, Site7=site7 });
-            if(site7 && Site7!=null) Site7.Record(guardProjectiles,f,Site7AudioTrace.Stage.Dequeued);
+            if(site7 && Site7!=null) {if(Site7.Detailed) Site7.RecordPacket(guardProjectiles,packet,Revision,Site7AudioTrace.Stage.Dequeued); else Site7.Record(guardProjectiles,f,Site7AudioTrace.Stage.Dequeued);}
             return true;
         }
         internal bool TrySend(float now, out ulong sequence, out byte[] packet)
@@ -667,7 +693,7 @@ namespace EtgMultiplayer
                     ulong distance = f.Sequence - nextSequence;
                     if (distance != 0 && (!cumulative || distance >= 64 || Count >= Capacity - 1)) return false;
                     packets.Add(f.Sequence, owned ? packet : (byte[])packet.Clone());
-                    if(Site7!=null && f.Site==AuthoredAudioDeliveryWire.ProjectileSite) Site7.Record(preservePlayback,f,Site7AudioTrace.Stage.Accepted);
+                    if(Site7!=null && f.Site==AuthoredAudioDeliveryWire.ProjectileSite) {if(Site7.Detailed) Site7.RecordPacket(preservePlayback,packet,revision,Site7AudioTrace.Stage.Accepted); else Site7.Record(preservePlayback,f,Site7AudioTrace.Stage.Accepted);}
                     sack |= 1UL << (int)distance;
                     while ((sack & 1UL) != 0) { sack >>= 1; nextSequence++; }
                 }

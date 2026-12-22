@@ -160,7 +160,7 @@ $extra+=$ct.Substring($q,$until-$q)+'}'
 $transport=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../../src/Networking/EtgMultiplayerAuthoredAudioTransport.cs'))
 $start=$transport.IndexOf('        private static bool ProjectileAudioFrame(');$end=$transport.IndexOf('        internal void FlushAuthoredAudioAck(',$start)
 $extra+=@'
-internal class PlaybackHarness {
+public class PlaybackHarness {
  internal static readonly List<string> posted=new List<string>(); internal static readonly List<uint> stopped=new List<uint>();
  class AkSoundEngine { public static uint PostEvent(string n,GameObject g){posted.Add(n);return (uint)posted.Count;} public static void StopPlayingID(uint id){stopped.Add(id);} }
  class GameObject {public GameObject(string ignored){} public GameObject transform{get{return this;}} public Vector3 position;public void AddComponent<T>(){}}
@@ -170,6 +170,24 @@ internal class PlaybackHarness {
  public void BeginNative(){} public void EndNative(){} public AuthoredAudioDeliveryInbox Inbox;}
  readonly IHost host=new IHost();
  __LANES__
+ public static int VerifyEvidence(){
+ var x=new PlaybackHarness();var t=new Site7AudioTrace();t.BeginDetails(delegate{return "fixture";});x.host.Inbox=new AuthoredAudioDeliveryInbox{Site7=t};
+ var lane=new ProjectileLane(3,-1);var f=new AuthoredAudioDeliveryWire.Frame{Site=7,Kind=1,EventKind=1,OwnerSlot=0,OwnerLease=77,
+ ShotWireId=9,BorrowGen=4,SourcePostSeq=1,Stream=7,Sequence=1,Name="Play_motor_loop",Guid="Stop_motor_loop"};
+ int pc=posted.Count,sc=stopped.Count;lane.Apply(x.host,f);lane.Apply(x.host,f);f.SourcePostSeq++;f.Sequence++;lane.Apply(x.host,f);
+ f.EventKind=2;f.Guid="projectile";f.Name="Stop_motor_loop";f.SourcePostSeq++;f.Sequence++;lane.Apply(x.host,f);
+ f.EventKind=3;f.Name="Play_destroy";f.SourcePostSeq++;f.Sequence++;lane.Apply(x.host,f);
+ f.Kind=4;f.EventKind=2;f.Name="End";f.SourcePostSeq++;f.Sequence++;lane.Apply(x.host,f);
+ string rows=String.Join("|",t.EndDetails());
+ if(posted.Count-pc!=3||stopped.Count-sc!=2||t.Count(0,Site7AudioTrace.Stage.Played)!=3||
+ !rows.Contains("kind=StartPlay")||!rows.Contains("kind=DestroyPlay")||!rows.Contains("kind=StopLoop")||!rows.Contains("kind=End")||
+ !rows.Contains("stage=StopPlayingID playingId="+(pc+1)+" startSeq=1")||!rows.Contains("stage=StopPlayingID playingId="+(pc+2)+" startSeq=2")||
+ !rows.Contains("stage=PostEvent playingId="+(pc+3)+" startSeq=4")||!rows.Contains("reason=no-match name=End")||
+ !rows.Contains("postSeq=5 stream:seq=7:5 kind=End"))throw new Exception("bad playback evidence: "+rows);
+ t.BeginDetails(null);for(int i=0;i<2050;i++)t.Detail(true,f,"overflow-check");var overflow=t.EndDetails();
+ if(overflow.Length!=2049||overflow[2048]!="overflow=2"||t.Detailed)throw new Exception("unbounded evidence");
+ return 13;
+ }
  internal void Clear(){RefreshProjectileDown(host,true);}
  internal void Tick(AuthoredAudioDeliveryInbox box,Func<int,uint> live){
  host.Inbox=box;host.resolve=live;RefreshProjectileDown(host,false);
@@ -591,11 +609,150 @@ $laneEnd=$text.IndexOf('        private readonly Dictionary<AuthoredAudioUplinkL
 $play=$text.IndexOf('                    if (frame.Site==AuthoredAudioDeliveryWire.ProjectileSite)',$text.IndexOf('internal void TickAuthoredAudioPlayback'))
 $playEnd=$text.IndexOf('                    if (authoredAudioPlaybackHold.ContainsKey',$play)
 $extra=$extra.Replace('__LANES__',$text.Substring($lane,$laneEnd-$lane)).Replace('__PROJECTILE_PLAY__',$text.Substring($play,$playEnd-$play))
+# Project the actual wrapper (both fast paths), one-use token, Source/Before/After, queue and birth.
+$cap=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../../src/Presentation/EtgMultiplayerAuthoredAudioCapture.cs'))
+$c0=$cap.IndexOf('        private struct ProjectileAnimationCall');$c1=$cap.IndexOf('        private static bool IsQuarantinedAuthoredAudioSource',$c0)
+$i0=$ct.IndexOf('        private sealed class ProjectileAudioBorrow');$i1=$ct.IndexOf('        // Audience is frozen',$i0)
+if($c0 -lt 0 -or $c1 -le $c0 -or $i0 -lt 0 -or $i1 -le $i0){throw 'Production wrapper/capture projection missing'}
+$extra+=@'
+public class WrappedCase {
+ public class UnityEngine {public class Object {public int GetInstanceID(){return GetHashCode();}}}
+ public struct Vector3 {public float x,y,z;}
+ public class GameObject:UnityEngine.Object {public object component;public GameObject parent;public Vector3 position;
+ public GameObject transform{get{return this;}} public T GetComponent<T>() where T:class{return component as T;}
+ public T GetComponentInParent<T>() where T:class{return GetComponent<T>()??(parent==null?null:parent.GetComponentInParent<T>());}}
+ public class Gun:UnityEngine.Object {} public class PlayerController:UnityEngine.Object {}
+ public class Projectile:UnityEngine.Object {public bool shadow;public GameObject gameObject=new GameObject(); public UnityEngine.Object Owner;
+ public tk2dSpriteAnimator spriteAnimator; public string additionalStartEventName="Play_motor_loop",onDestroyEventName="Stop_motor_loop";}
+ public class tk2dSpriteAnimator:UnityEngine.Object {public GameObject gameObject,AudioBaseObject;public T GetComponentInParent<T>() where T:class{return gameObject.GetComponentInParent<T>();}}
+ public class EtgMultiplayerPlugin {
+ class AkSoundEngine {internal static uint PostEvent(string n,GameObject e){ProjectileAudioPost state;ProjectileAudioBefore(n,e,run,out state);
+ uint v=run?id:0;if(run)native++;Action inner=callback;callback=null;if(inner!=null)inner();ProjectileAudioAfter(v,run,state);return v;}}
+ static class PlayerImpactAudioWire{public static bool TryExtractToken(string s,out string t){return ImpactContract.TryExtractToken(s,out t);}}
+ static bool IsShadowPlayer(UnityEngine.Object p){return false;}static bool IsShadowProjectile(Projectile p){return p.shadow;}
+ static bool IsQuarantinedAuthoredAudioSource(UnityEngine.Object s){return false;}
+ static int authoredAudioNativePlaybackDepth=0,playerImpactNativePlaybackDepth=0;static bool authoredAudioFastClient,authoredAudioGunHooksReady=false;
+ static void AuthoredAudioBeginNativePlayback(){authoredAudioNativePlaybackDepth++;}static void AuthoredAudioEndNativePlayback(){authoredAudioNativePlaybackDepth--;}
+ class Hook {public void RecordCall(long t){} public ulong NextSequence(){return 1;} public void BeginPost(){}public void EndPost(){}public bool HasPostsInFlight{get{return false;}}}
+ Hook authoredAudioHookSample=new Hook(),authoredAudioPostScope=new Hook();const int AuthoredAudioNameLimit=256;
+ struct AuthoredAudioEnemyOwner {public object state{get{return null;}}}struct AuthoredAudioEmitterOwner{public object lease{get{return null;}}}
+ AuthoredAudioEnemyOwner CaptureAuthoredAudioEnemyOwner(UnityEngine.Object s,int t){return new AuthoredAudioEnemyOwner();}
+ static AuthoredAudioEmitterOwner CaptureAuthoredAudioEmitterOwner(GameObject g){return new AuthoredAudioEmitterOwner();}
+ class AuthoredAudioObservation{} class AuthoredAudioJournal<T>{public void Reserve(ulong s){}public void Cancel(ulong s){}}
+ AuthoredAudioJournal<AuthoredAudioObservation> authoredAudioJournal=null;
+ void ObserveAuthoredAudio(AuthoredAudioOrigin o,string n,GameObject e,UnityEngine.Object s,int t,uint id,AuthoredAudioEnemyOwner a,AuthoredAudioEmitterOwner b,ulong seq){}
+ void AuthoredAudioObserveGunPost(string n,GameObject e){}
+ static PlayerController primary=new PlayerController();static PlayerController AuthoredAudioPrimaryPlayer(){return primary;}
+ struct AuthoredAudioOrigin{public EtgMultiplayerPlugin plugin;public object lease;public uint createdMs;public float x,y,z;public bool positionKnown;}
+ object scope=new object();uint binding=37;uint LocalOriginBinding(){return binding;}AuthoredAudioOrigin CaptureAuthoredAudioOrigin(){return new AuthoredAudioOrigin{plugin=this,lease=scope};}
+ class Stats{public Site7AudioTrace site7=new Site7AudioTrace();}Stats authoredAudioTransportState=new Stats();
+ static class Time{public const int frameCount=1;public const float unscaledTime=1,realtimeSinceStartup=1;}
+ class PlayerShot{public Shot frame=new Shot();}class Shot{public uint id=77;}Dictionary<Projectile,PlayerShot> localPlayerShots=new Dictionary<Projectile,PlayerShot>();
+ PlayerShotLifecycleCountersCore playerShotLifecycleCounters=new PlayerShotLifecycleCountersCore(); bool IsClient;int mySlot=1;
+ List<AuthoredAudioDeliveryWire.Frame> hostQueue=new List<AuthoredAudioDeliveryWire.Frame>();
+ void StageProjectileHost(ProjectileAudioBorrow b,AuthoredAudioDeliveryWire.Frame f,float t){b.audienceFrozen=true;hostQueue.Add(f);}
+ static EtgMultiplayerPlugin Instance;static Action callback;static bool run=true;static uint id=31;static int native;
+ internal static int Verify(){int checks=0;
+ foreach(bool client in new[]{false,true})foreach(bool fast in new[]{false,true})foreach(int site in new[]{1,2}){
+ var m=new EtgMultiplayerPlugin();Instance=m;m.IsClient=client;authoredAudioFastClient=fast;
+ var p=new Projectile{Owner=primary};p.gameObject.component=p;
+ var a=new tk2dSpriteAnimator();a.gameObject=new GameObject{parent=p.gameObject,component=a};a.AudioBaseObject=a.gameObject;p.spriteAnimator=a;
+ var trace=m.authoredAudioTransportState.site7;trace.BeginDetails(delegate{return "fixture";});int d=client?1:0;
+ Action<int,int> step=delegate(int want,int posts){long before=trace.Count(d,Site7AudioTrace.Stage.Captured);int n=native;
+ PostAuthoredAudio("Play_motor_loop",a.AudioBaseObject,a,site);if(trace.Count(d,Site7AudioTrace.Stage.Captured)-before!=want||native-n!=posts)
+ throw new Exception("wrapped capture/client="+client+" fast="+fast+" site="+site+" index="+checks);checks++;};
+ step(1,1);run=false;step(0,0);run=true;id=0;step(0,1);id=31;
+ AuthoredAudioBeginNativePlayback();step(0,1);AuthoredAudioEndNativePlayback();
+ p.Owner=null;step(0,1);p.Owner=primary;p.shadow=true;step(0,1);p.shadow=false;
+ callback=delegate{PostAuthoredAudio("Play_motor_loop",a.AudioBaseObject,a,site);};step(1,2);
+ callback=delegate{AkSoundEngine.PostEvent("Play_motor_loop",a.AudioBaseObject);};step(1,2);
+ callback=delegate{m.binding++;};step(0,1);m.binding--;
+ callback=delegate{m.scope=new object();};object old=m.scope;step(0,1);m.scope=old;
+ p.spriteAnimator=new tk2dSpriteAnimator();step(0,1);p.spriteAnimator=a;
+ long count=trace.Count(d,Site7AudioTrace.Stage.Captured);
+ foreach(object component in new object[]{new Gun(),new PlayerController(),new PlayerController()})
+ AkSoundEngine.PostEvent("Play_environment",new GameObject{component=component});
+ AkSoundEngine.PostEvent("Play_WPN_rocket_impact_01",p.gameObject);
+ if(trace.Count(d,Site7AudioTrace.Stage.Captured)!=count)throw new Exception("negative controls admitted");
+ m.ProjectileAudioBirth(p,77);AkSoundEngine.PostEvent("Stop_motor_loop",p.gameObject);m.ProjectileAudioRetire(p);
+ var frames=client?m.projectileAudioOutgoing.ToArray():m.hostQueue.ToArray();
+ if(frames.Length!=5||frames[0].EventKind!=1||frames[3].EventKind!=2||frames[4].Kind!=4)throw new Exception("root stop/end or duplicate capture");
+ string all=String.Join("|",trace.EndDetails());
+ if(!all.Contains("pending-birth")||!all.Contains("zero-id")||!all.Contains("scope-or-binding-changed")||
+ !all.Contains("stage=After playingId=31")||!all.Contains("kind=End")||!all.Contains("overflow=0"))throw new Exception("missing case evidence "+all);
+ checks+=3;
+ }return checks;}
+'@
+$extra+=$cap.Substring($c0,$c1-$c0)+$ct.Substring($i0,$i1-$i0)+'} public static int Run(){return EtgMultiplayerPlugin.Verify();}}'
+# Exercise the real case-end hook and real 2048-row trace together. Substitute an
+# in-memory destination for disk; a full ordinary queue must not be touched once.
+$probeCode = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../probes/RuntimeDiffProbe.cs'))
+$probeRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($probeCode).GetRoot()
+$probeMembers = ($probeRoot.Members | Where-Object { $_.Identifier.ValueText -ceq 'RuntimeDiffProbe' }).Members
+$sideMethods = foreach ($name in 'TrySite7AudioSummary','Read','Member','ParseJsonString','ParseJsonInt','Num','Quote') {
+    $m = @($probeMembers | Where-Object { $_.Identifier.ValueText -ceq $name })
+    if ($m.Count -ne 1) { throw "Missing or ambiguous probe member: $name" }
+    $m[0].ToString()
+}
+$extra+=@'
+}
+namespace EtgMultiplayer {
+using System.IO;
+using System.Diagnostics;
+using System.Globalization;
+using System.Reflection;
+public class SidecarPressure {
+    static StringBuilder disk = new StringBuilder();
+    static string path = @"C:\fixture\events.ndjson";
+    const BindingFlags InstanceFields = BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
+    bool running=true; string role="host",roomName="test"; int frame=90,floor=1;
+    static UTF8Encoding Utf8=new UTF8Encoding(false);
+    static string EventPath(string dir,string file){return file == path+".site7_summary.ndjson" ? file : null;}
+    class StreamWriter : StringWriter {
+        public StreamWriter(string file,bool append,Encoding enc):base(disk) {
+            if(file!=path+".site7_summary.ndjson" || !append || enc!=Utf8)throw new Exception("wrong detail destination");
+        }
+    }
+    class File {public static void AppendAllText(string file,string data,Encoding enc) {
+        if(file!=path+".site7_summary.ndjson" || enc!=Utf8)throw new Exception("wrong summary destination");
+        disk.Append(data);
+    }}
+    class Logger { public static void LogWarning(string message){throw new Exception(message);} }
+    Queue<int> rows=new Queue<int>(); int dropped;
+    void Add(string kind,string payload){if(rows.Count==8192){dropped++;return;}rows.Enqueue(0);}
+    class State {public Site7AudioTrace site7=new Site7AudioTrace();}
+    class Mod {public State authoredAudioTransportState=new State();}
+    static Mod mod=new Mod();
+    static MemberInfo syncModInst=typeof(SidecarPressure).GetField("mod",BindingFlags.Static|BindingFlags.NonPublic);
+    public static string Run(){
+        var p=new SidecarPressure();for(int i=0;i<8192;i++)p.rows.Enqueue(i);
+        var t=mod.authoredAudioTransportState.site7;t.BeginDetails(null);
+        var f=new AuthoredAudioDeliveryWire.Frame{Site=7,Name=new string('x',1600)+"\"\\\nTAIL"};
+        for(int i=0;i<2050;i++)t.Detail(true,f,"row"+i);
+        disk.Length=0;p.TrySite7AudioSummary("{\"caseId\":\"s7\",\"actorSlot\":2}");
+        if(p.dropped!=0||p.rows.Count!=8192||t.Detailed)throw new Exception("ordinary queue touched or batch not drained");
+        return disk.ToString();
+    }
+'@
+$extra+=($sideMethods -join [Environment]::NewLine)+'}'
 $pre='namespace EtgMultiplayer { internal static class WireProtocol { internal const uint Magic=0x4D475445; internal const int MaxInnerPayload=1164; }'
 $impactClass='internal static class ImpactContract {private const int TokenMax=48;'+$impact.Substring($i,$j-$i)+'}'
 Add-Type -TypeDefinition ($wire+[Environment]::NewLine+$expected+[Environment]::NewLine+$pre+$impactClass+$text.Substring($a,$b-$a)+$fixture+$extra+'}') -CompilerOptions '/langversion:5'
-"PASS $(([EtgMultiplayer.EtgMultiplayerPlugin]::new()).Run()) recovery/eviction/disconnect timelines; $(([EtgMultiplayer.EtgMultiplayerPlugin]::new()).HostRun()) H2C direct/retry/FIFO/expiry/rebind/native-ID timeline; $(([EtgMultiplayer.DeliveryEntry]::new()).Run()) downlink entry checks; $(([EtgMultiplayer.BirthCheck]::new()).Run()) audio-identity and silent-1000 checks; $([EtgMultiplayer.Test]::Run()) production-ledger checks; $([EtgMultiplayer.WirePathTest]::Run()) codec/relay/ledger/C9 checks; native callbacks simulated"
+"PASS $([EtgMultiplayer.WrappedCase]::Run()) wrapped source/evidence checks; $(([EtgMultiplayer.EtgMultiplayerPlugin]::new()).Run()) recovery/eviction/disconnect timelines; $(([EtgMultiplayer.EtgMultiplayerPlugin]::new()).HostRun()) H2C direct/retry/FIFO/expiry/rebind/native-ID timeline; $(([EtgMultiplayer.DeliveryEntry]::new()).Run()) downlink entry checks; $(([EtgMultiplayer.BirthCheck]::new()).Run()) audio-identity and silent-1000 checks; $([EtgMultiplayer.Test]::Run()) production-ledger checks; $([EtgMultiplayer.WirePathTest]::Run()) codec/relay/ledger/C9 checks; $([EtgMultiplayer.PlaybackHarness]::VerifyEvidence()) playback evidence checks; native callbacks simulated"
 
+
+$caseRows = @([EtgMultiplayer.SidecarPressure]::Run().TrimEnd().Split([char]10) | ConvertFrom-Json)
+if ($caseRows.Count -ne 2050) {throw "Wrong sidecar row count: $($caseRows.Count)"}
+for ($k=0;$k -lt 2048;$k++) {
+    $r=$caseRows[$k]
+    if ($r.type -cne 'site7_audio_detail' -or $r.payload.caseId -cne 's7' -or $r.payload.actorSlot -ne 2 -or
+        !$r.payload.detail.Contains("stage=row$k playingId=") -or !$r.payload.detail.EndsWith(('"'+'\'+[char]10+'TAIL'))) {
+        throw "Truncated, misordered or misattributed sidecar detail $k"
+    }
+}
+if ($caseRows[2048].type -cne 'site7_audio_detail' -or $caseRows[2048].payload.detail -cne 'overflow=2' -or
+    $caseRows[2049].type -cne 'site7_audio_summary') {throw 'Final overflow or summary missing'}
+'PASS Site7 sidecar: ordinary=8192 unchanged, details=2048 ordered, overflow=2, summary=1; long escaped tails retained'
 
 # Reuse the World test's C#5 projection of the complete ordinary journal, relay,
 # host playback and inbox. Only the network/Unity boundaries are fixture seams.
