@@ -101,8 +101,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         {
             if (!running) return;
             if (rows.Count == Capacity) { if (dropped < int.MaxValue) dropped++; return; }
-            rows.Enqueue(new Row { stamp = Stopwatch.GetTimestamp(), frame = originalFrame ?? ((type == "shot_capture" || type == "shot_view" || type == "beam_derived" || type == "beam_mesh_bind")
-                && System.Threading.Thread.CurrentThread.ManagedThreadId == audioGameThread ? Time.frameCount : frame), floor = originalFloor ?? floor,
+            rows.Enqueue(new Row { stamp = Stopwatch.GetTimestamp(), frame = originalFrame ?? (type == "shot_native" ? Time.frameCount : ((type == "shot_capture" || type == "shot_view" || type == "beam_derived" || type == "beam_mesh_bind")
+                && System.Threading.Thread.CurrentThread.ManagedThreadId == audioGameThread ? Time.frameCount : frame)), floor = originalFloor ?? floor,
                 room = eventRoom, type = type, payload = payload });
         }
     }
@@ -3362,7 +3362,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             active.TrackTrailBirth(trail, shot, borrow);
         // Join this native birth to the independently observed pool lifetime, even without verbose tracing.
         active.Add("shot_native", "{\"caseId\":" + Quote(active.gateCase) + ",\"instance\":" + shot.GetInstanceID()
-                + ",\"borrowGen\":" + Num(borrow) + ",\"name\":" + Quote(shot.name) + ",\"gun\":" + active.gateGun.PickupObjectId
+                + ",\"borrowGen\":" + Num(borrow) + DistanceField(shot) + ",\"name\":" + Quote(shot.name) + ",\"gun\":" + active.gateGun.PickupObjectId
                 + ",\"sprite\":" + Yes(shot.sprite != null) + ",\"drawing\":" + Yes(shot.sprite != null && Visible(shot.sprite.renderer)) + "}");
         List<uint> wires;
         if (borrow != 0 && active.pendingSource.TryGetValue(borrow, out wires))
@@ -3377,6 +3377,23 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             }
             active.pendingSource.Remove(borrow);
         }
+    }
+
+    // Read optional native fields/properties without writing or inferring a missing value.
+    static object NativeMember(object source, string name)
+    {
+        if (source == null) return null;
+        const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+        try { for (Type t=source.GetType(); t!=null; t=t.BaseType) {
+            var f=t.GetField(name,flags); if(f!=null)return f.GetValue(source);
+            var prop=t.GetProperty(name,flags); if(prop!=null && prop.CanRead && prop.GetIndexParameters().Length==0)return prop.GetValue(source,null);
+        } } catch(Exception) {}
+        return null;
+    }
+    static string DistanceField(Projectile shot)
+    {
+        object v=shot==null ? null : NativeMember(shot,"SkipDistanceElapsedCheck");
+        return ",\"skipDistCheck\":" + (v is bool ? Yes((bool)v) : "null");
     }
 
     bool traceShotPath, traceNativeView;
@@ -3426,7 +3443,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     public static void GatePoolSpawn(Projectile __instance)
     {
         var p = active;
-        if (p != null && p.gateLocal && p.gateArmed && __instance != null)
+        if (p != null && p.gateArmed && __instance != null)
         {
             int prior;
             if (p.gateBorrow.TryGetValue(__instance, out prior))
@@ -3440,7 +3457,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     public static void GatePoolEnd(Projectile __instance)
     {
         var p = active;
-        if (p == null || !p.gateLocal || __instance == null) return;
+        if (p == null || __instance == null) return;
         int gen;
         if (p.gateBorrow.TryGetValue(__instance, out gen))
         {
@@ -3643,12 +3660,14 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     // Before firing no RNG or module state may be advanced to predict a selection.
     // If native HandleShootEffects can substitute another pool, do not call the
     // default pool authoritative. A changed current configuration is re-read at census.
-    string CurrentMuzzleFields(string existing = "")
+    string CurrentMuzzleFields(string existing = "", bool activity = false)
     {
         try
         {
             Gun g = gateGun;
             PlayerController pc = gateOwner as PlayerController;
+            if (gateLocal && g != null && pc != null && ReferenceEquals(pc.CurrentGun,g)
+                && !g.usesContinuousMuzzleFlash && !activity && !gateFlashSeen) return "";
             if (gateLocal && g != null && pc != null && ReferenceEquals(pc.CurrentGun, g)
                 && g.finalMuzzleFlashEffects != null && g.finalMuzzleFlashEffects.type == VFXPoolType.None
                 && g.CriticalMuzzleFlashEffects != null && g.CriticalMuzzleFlashEffects.type == VFXPoolType.None
@@ -3897,9 +3916,9 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             && gateBorrow.TryGetValue(shot, out gen) && gen > 0 ? ",\"borrowGen\":" + Num(gen) : "";
     }
 
-    void TraceNativeView(Component source, string phase, string extra = "")
+    void TraceNativeView(Component source, string phase, int sampleFrame, string extra = "")
     {
-        SampleNativeView(source, phase, extra, value => Add("shot_view", value));
+        SampleNativeView(source, phase, extra, value => Add("shot_view", value, roomName, sampleFrame, floor));
     }
 
     void SampleNativeView(Component source, string phase, string extra, Action<string> emit)
@@ -3908,7 +3927,10 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         string fields = "{\"caseId\":" + Quote(gateCase) + ",\"phase\":" + Quote(phase)
             + ",\"instance\":" + Num(source.GetInstanceID()) + ",\"kind\":" + Quote(source.GetType().Name)
             + ",\"object\":" + Num(source.gameObject.GetInstanceID()) + ",\"position\":" + Quote(source.transform.position.ToString());
+        var beam = source as BeamController;
+        fields += ",\"isBeamController\":" + Yes(beam != null) + DistanceField(source as Projectile ?? (beam == null ? null : beam.projectile));
         fields += ViewBorrowField(source);
+        if (beam != null && !gateLocal) fields += ShadowFields(beam);
         fields += extra;
         if (missile != null)
             fields += ",\"mode\":" + Quote(GateField(missile, "m_mode").ToString())
@@ -3923,7 +3945,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             var material = renderer.sharedMaterial;
             var shader = material == null ? null : material.shader;
             sampled = true;
-            emit(fields + ",\"renderer\":" + Num(renderer.GetInstanceID()) + ",\"type\":" + Quote(renderer.GetType().Name)
+            emit(fields + (beam == null ? "" : ImpactField(beam, renderer) + ReceiverRendererFields(beam, renderer)) + ",\"renderer\":" + Num(renderer.GetInstanceID()) + ",\"type\":" + Quote(renderer.GetType().Name)
                 + ",\"layer\":" + Num(renderer.gameObject.layer) + ",\"drawing\":" + Yes(Visible(renderer))
                 + ",\"seenByCamera\":" + Yes(renderer.isVisible) + ",\"shader\":" + Quote(shader == null ? null : shader.name) + "}");
         }
@@ -4114,9 +4136,15 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         catch (Exception e) { p.SyncFault(e); return new int[9]; }
     }
 
+    void AddCensus(string payload, int sampleFrame)
+    {
+        Add("shot_census", payload + ",\"nativeFrame\":" + Num(sampleFrame) + "}", roomName, sampleFrame, floor);
+    }
+
     int[] Census(string phase, int epoch, bool publish)
     {
         if (!syncReady || syncModInst == null) return new int[9];
+        int sampleFrame = Time.frameCount;
         object mod = Read(syncModInst, null);
         gateLive.Clear();
         if (gateArmed && gateLocal) TraceProduction(mod);
@@ -4127,7 +4155,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         if (gateLocal && gateArmed && gateTrails.Count != 0) ObserveTrails(mod, phase, publish);
         if (traceView && gateLocal && gateGun != null && gateGun.ActiveBeams != null)
             foreach (var module in gateGun.ActiveBeams)
-                if (module.beam != null) TraceNativeView(module.beam, phase);
+                if (module.beam != null) TraceNativeView(module.beam, phase, sampleFrame);
         foreach (Projectile s in StaticReferenceManager.AllProjectiles) WatchShot(s);
         // Reconcile active orphans, even if both the native registry and sync table have already forgotten one.
         if (publish) foreach (Projectile s in UnityEngine.Object.FindObjectsOfType<Projectile>()) WatchShot(s);
@@ -4147,9 +4175,9 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                         Renderer draw = null;
                         foreach (var child in gateBeamChildren) { WatchRenderer(child); if (draw == null && Visible(child)) draw = child; }
                         gateBeamChildren.Clear();
-                        if (draw != null) SyncEmit(gateGun.PickupObjectId, "shadow_beam", b.GetInstanceID(), draw.GetInstanceID());
+                        if (draw != null) SyncEmit(gateGun.PickupObjectId, "shadow_beam", b.GetInstanceID(), draw.GetInstanceID(), proof: ShadowFields(b) + ImpactField(b,draw) + ReceiverRendererFields(b,draw), sampleFrame: sampleFrame);
                     }
-                    if (traceView) TraceNativeView(b, phase);
+                    if (traceView) TraceNativeView(b, phase, sampleFrame);
                 }
             foreach (DictionaryEntry row in (IDictionary)GateField(mod, "teammateShots"))
             {
@@ -4222,7 +4250,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         {
             if (s == null || !s.gameObject.activeInHierarchy) continue;
             if (s.Owner != null && gateOwner != null && !ReferenceEquals(s.Owner, gateOwner)) continue;
-            if (traceView) TraceNativeView(s, phase);
+            if (traceView) TraceNativeView(s, phase, sampleFrame);
             gateLive.Add(s.gameObject.GetInstanceID());
             if (s.sprite != null) WatchRenderer(s.sprite.renderer);
             if (!gateLocal)
@@ -4276,16 +4304,15 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         // Missing visuals can never become a successful zero-vs-zero proof.
         int live = Math.Max(gateLive.Count, Math.Max(wire, mesh));
         if (publish)
-            Add("shot_census", "{\"caseId\":" + Quote(gateCase) + ",\"phase\":" + Quote(phase)
+            AddCensus("{\"caseId\":" + Quote(gateCase) + ",\"phase\":" + Quote(phase)
                 + ",\"epoch\":" + Num(epoch) + ",\"alive\":" + Num(live) + ",\"drawable\":" + Num(gateDrawn.Count)
                 + ",\"muzzle\":" + Num(flashes) + ",\"muzzleFlag\":" + Yes(lit) + ",\"continuous\":" + Yes(continuous)
                 + ",\"muzzleSeen\":" + Yes(gateFlashSeen) + ",\"gunBound\":" + Yes(gateGun != null)
-                + (gateLocal && gateGun != null ? ",\"reloading\":" + Yes(gateGun.IsReloading) + CurrentMuzzleFields() : "")
+                + (gateLocal && gateGun != null ? ",\"reloading\":" + Yes(gateGun.IsReloading) + CurrentMuzzleFields("", flashes > 0 || lit || claims > 0) : "")
                 + ",\"viewBound\":" + Yes(viewBound) + ",\"operationId\":" + Num(operation)
                 + ",\"muzzleClaims\":" + Num(claims) + ",\"sourceShot\":" + Num(gateSourceShot)
                 + ",\"shadow\":" + Num(shadow) + ",\"shot77\":" + Num(wire) + ",\"mesh79\":" + Num(mesh)
-                + ",\"hidden\":" + Num(hidden) + ",\"example\":" + Num(example)
-                + ",\"nativeFrame\":" + Num(Time.frameCount) + "}");
+                + ",\"hidden\":" + Num(hidden) + ",\"example\":" + Num(example), sampleFrame);
         return new[] { live, flashes, gateSeen ? 1 : 0, 1, hidden, gateFlashSeen ? 1 : 0,
             gateSourceShot, viewBound ? 1 : 0, gateDrawn.Count };
     }
@@ -4351,6 +4378,9 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             Patch(AccessTools.Method(registry, "Register"), null, "P3BeamMesh");
             Patch(AccessTools.Method(typeof(BasicBeamController), "CreateReflectedBeam"), null, "P3Reflected");
             Patch(AccessTools.Method(typeof(FireSubBeamSynergyProcessor), "CreateSubBeam", new[] { typeof(Projectile), typeof(Vector2), typeof(Vector2) }), null, "P3SubBeam");
+            Patch(spawn, null, "P3PoolBorn");
+            harmony.Patch(drive, prefix: new HarmonyMethod(typeof(BeamDriveHook), "Before"),
+                finalizer: new HarmonyMethod(typeof(BeamDriveHook), "End"));
             Patch(AccessTools.Method(t, "LocalBeamStarted"), null, "P3BeamStarted");
             Patch(AccessTools.Method(t, "LocalBeamDestroying"), "P3BeamEnd", null);
             var derive = SyncMethod(typeof(SpawnProjModifier), "SpawnProjectile", typeof(void), false,
@@ -4396,7 +4426,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             __1 = __1.Substring(0, __1.Length - 1) + p.CurrentMuzzleFields(__1) + "}";
         if (__0 == "case_begin" || __0 == "gun_begin")
         {
-            p.beamGenerations.Clear(); p.beamEdges.Clear();
+            p.beamGenerations.Clear(); p.shadowBirths.Clear(); p.beamEdges.Clear();
             p.syncCounts.Clear();
             p.syncSeen.Clear();
             p.diagCaseId = ParseJsonInt(__1, "\"pickupObjectId\":");
@@ -4464,7 +4494,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         return id == UInt16.MaxValue ? -1 : id;
     }
 
-    void SyncEmit(int gun, string route, long entity, int visual, int hand = 0, int operation = 0, bool primary = false)
+    void SyncEmit(int gun, string route, long entity, int visual, int hand = 0, int operation = 0, bool primary = false, string proof = "", int? sampleFrame = null)
     {
         if (synMode)
         {
@@ -4494,7 +4524,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         Add("client_sync_witness", "{\"version\":2,\"remoteSlot\":" + Num(remoteSlot) + ",\"caseId\":" + Quote(gateCase)
             + ",\"pickupObjectId\":" + Num(gun) + ",\"route\":" + Quote(route)
             + ",\"entityId\":" + Num(entity) + ",\"visualId\":" + Num(visual) + ",\"primary\":" + Yes(primary)
-            + (hand == 0 ? "" : ",\"handId\":" + Num(hand) + ",\"operationId\":" + Num(operation)) + "}");
+            + (hand == 0 ? "" : ",\"handId\":" + Num(hand) + ",\"operationId\":" + Num(operation)) + proof + "}", roomName, sampleFrame, floor);
     }
 
     public struct SyncState { internal bool valid, beam; internal Projectile previous; internal int id; }
@@ -5031,7 +5061,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         }
     }
 
-    sealed class BeamEdge { internal int Parent, Child, Pg, Cg, Epoch; }
+    sealed class BeamEdge { internal int Parent, Child, Pg, Cg, Epoch, BirthOperationId; internal bool Shadow; internal BeamController ParentBeam; }
     readonly Dictionary<BeamController,int> beamGenerations = new Dictionary<BeamController,int>();
     readonly Dictionary<BeamController, BeamEdge> beamEdges = new Dictionary<BeamController, BeamEdge>();
     bool BeamScope(BeamController b)
@@ -5039,28 +5069,115 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         return gateLocal && gateArmed && b != null && b.projectile != null
             && GateOwnerMatches(b.projectile) && ReferenceEquals(b.Owner, gateOwner);
     }
+    static string ImpactField(BeamController beam, Renderer sampled)
+    {
+        object value=NativeMember(beam,"ImpactRenderer");
+        Renderer impact=value as Renderer;
+        // Some engines expose the impact sprite/object, not the Renderer itself.
+        if (impact==null && value!=null) impact=NativeMember(value,"renderer") as Renderer;
+        return ",\"isImpactRenderer\":" + (sampled==null || impact==null ? "null" : Yes(ReferenceEquals(impact,sampled)));
+    }
+    string ReceiverRendererFields(BeamController beam, Renderer draw)
+    {
+        if(gateLocal || beam==null || draw==null || beam.transform==null || draw.transform==null) return "";
+        if (ReferenceEquals(beam.transform,draw.transform)) return ",\"isChildRenderer\":false";
+        return draw.transform.IsChildOf(beam.transform) ? ",\"isChildRenderer\":true" : "";
+    }
+    struct DriveBirth { internal Gun Gun; internal int Slot, Epoch, Operation; }
+    static class BeamDriveHook
+    {
+        [ThreadStatic] internal static DriveBirth Current;
+        public static void Before(int __0, Gun __2, ushort __10, out DriveBirth __state)
+        {
+            __state=Current; Current=default(DriveBirth);
+            var p=active;
+            if (p!=null && !p.gateLocal && p.gateArmed && __0==p.remoteSlot && __2!=null)
+                Current=new DriveBirth { Gun=__2, Slot=__0, Epoch=p.derivedEpoch, Operation=__10 };
+        }
+        public static void End(DriveBirth __state) { Current=__state; }
+    }
+    struct BeamBirth { internal DriveBirth Drive; internal int Gen; internal Projectile Shot; internal bool VerifiedRoot; }
+    readonly Dictionary<BeamController,BeamBirth> shadowBirths = new Dictionary<BeamController,BeamBirth>();
+    int shadowBirthEpoch = -1;
+    // Postfix of the actual OnSpawned borrow, inside the receiving DriveShadowGun call.
+    // The explicit operation argument belongs to that drive; never sample a hand later.
+    static void P3PoolBorn(Projectile __instance, bool __runOriginal)
+    {
+        var p=active; var d=BeamDriveHook.Current; int gen;
+        if (!__runOriginal || p==null || p.gateLocal || !p.gateArmed || d.Gun==null || d.Slot!=p.remoteSlot
+            || d.Epoch!=p.derivedEpoch || __instance==null || !p.gateBorrow.TryGetValue(__instance,out gen)) return;
+        var beam=__instance.GetComponent<BeamController>();
+        if (beam==null) return;
+        if (p.shadowBirthEpoch!=p.derivedEpoch) { p.shadowBirths.Clear(); p.shadowBirthEpoch=p.derivedEpoch; }
+        BeamBirth prior;
+        if (p.shadowBirths.TryGetValue(beam,out prior) && prior.Gen==gen) return;
+        p.shadowBirths[beam]=new BeamBirth { Drive=d, Gen=gen, Shot=__instance };
+    }
+    bool ShadowScope(BeamController b)
+    {
+        return !gateLocal && gateArmed && b!=null && b.projectile!=null && gateOwner!=null && gateGun!=null
+            && ReferenceEquals(b.Owner,gateOwner) && ReferenceEquals(b.Gun,gateGun) && GateOwnerMatches(b.projectile);
+    }
+    int FrozenBeamOperation(BeamController beam,int gen)
+    {
+        BeamEdge e; BeamBirth b;
+        if (beamEdges.TryGetValue(beam,out e) && e.Shadow && e.Epoch==derivedEpoch && e.Cg==gen)
+            return e.BirthOperationId; // Inherit even unknown; the child's drive is never an alternative.
+        if (!shadowBirths.TryGetValue(beam,out b) || b.Gen!=gen || b.Drive.Epoch!=derivedEpoch
+            || b.Drive.Slot!=remoteSlot || !ReferenceEquals(b.Shot,beam.projectile) || !ReferenceEquals(b.Drive.Gun,gateGun)) return 0;
+        // A root must really be a beam of the gun driven by that operation, not a bystander spawned inside the call.
+        if (b.VerifiedRoot) return b.Drive.Operation;
+        if (gateGun.ActiveBeams!=null)
+            foreach (var data in gateGun.ActiveBeams) if (data!=null && ReferenceEquals(data.beam,beam))
+            { b.VerifiedRoot=true; shadowBirths[beam]=b; return b.Drive.Operation; }
+        return 0;
+    }
+    bool ShadowParentCurrent(BeamEdge e)
+    {
+        int pg;
+        return ShadowScope(e.ParentBeam) && gateBorrow.TryGetValue(e.ParentBeam.projectile,out pg) && pg==e.Pg;
+    }
+    string ShadowFields(BeamController child)
+    {
+        BeamEdge e; int cg;
+        if(!ShadowScope(child) || !gateBorrow.TryGetValue(child.projectile,out cg) || cg<=0)return "";
+        int op=FrozenBeamOperation(child,cg);
+        string basis=(op>0 ? ",\"operationId\":"+Num(op) : "")+",\"beamInstance\":"+Num(child.GetInstanceID())+",\"borrowGen\":"+Num(cg);
+        if(!beamEdges.TryGetValue(child,out e) || !e.Shadow || e.Epoch!=derivedEpoch || e.Cg!=cg || !ShadowParentCurrent(e))return basis;
+        return basis+",\"parentInstance\":"+Num(e.Parent)+",\"parentBorrowGen\":"+Num(e.Pg)
+            +",\"childInstance\":"+Num(e.Child)+",\"childBorrowGen\":"+Num(cg);
+    }
     static void P3BeamStarted(BeamController __0)
     {
         var p = active;
         if (p != null && p.BeamScope(__0) && ReferenceEquals(__0.Gun, p.gateGun))
             p.beamGenerations[__0] = p.ObserveNativeBorrow(__0.projectile);
+        else if (p!=null && p.ShadowScope(__0))
+        {
+            int gen;
+            if (p.gateBorrow.TryGetValue(__0.projectile,out gen)) p.FrozenBeamOperation(__0,gen);
+        }
     }
     void EmitBeamEdge(BeamEdge e, string why)
     {
-        Add("beam_derived", "{\"event\":\"beam_derived\",\"case\":" + Quote(gateCase) + ",\"slot\":" + Num(gateSlot)
-            + ",\"frame\":" + Num(Time.frameCount) + ",\"floor\":" + Num(floor) + ",\"room\":" + Quote(roomName)
+        int at=Time.frameCount;
+        string eventName=e.Shadow ? "shadow_beam_derived" : "beam_derived";
+        Add(eventName, "{\"event\":"+Quote(eventName)+(e.BirthOperationId>0 ? ",\"operationId\":"+Num(e.BirthOperationId) : "")+",\"case\":" + Quote(gateCase) + ",\"slot\":" + Num(gateSlot)
+            + ",\"frame\":" + Num(at) + ",\"floor\":" + Num(floor) + ",\"room\":" + Quote(roomName)
             + ",\"parentInstance\":" + Num(e.Parent) + ",\"parentBorrowGen\":" + Num(e.Pg)
-            + ",\"childInstance\":" + Num(e.Child) + ",\"childBorrowGen\":" + Num(e.Cg) + ",\"reason\":" + Quote(why) + "}");
+            + ",\"childInstance\":" + Num(e.Child) + ",\"childBorrowGen\":" + Num(e.Cg) + ",\"reason\":" + Quote(why) + "}", roomName, at, floor);
     }
     void BeamFactory(BeamController parent, BeamController child, string why)
     {
-        if (!BeamScope(parent) || !BeamScope(child) || parent == child || parent.projectile == child.projectile) return;
+        if (gateLocal ? (!BeamScope(parent) || !BeamScope(child)) :
+            (why!="reflected_birth" || !ShadowScope(parent) || !ShadowScope(child))) return;
+        if (parent == child || parent.projectile == child.projectile) return;
         int pg;
         if (!gateBorrow.TryGetValue(parent.projectile, out pg) || pg <= 0 || !ReferenceEquals(parent.Gun, gateGun)) return;
         int cg = ObserveNativeBorrow(child.projectile);
         BeamEdge prior;
         if (cg == pg || (beamEdges.TryGetValue(child, out prior) && prior.Epoch == derivedEpoch && prior.Cg == cg)) return;
-        var e = new BeamEdge { Parent=parent.GetInstanceID(), Child=child.GetInstanceID(), Pg=pg, Cg=cg, Epoch=derivedEpoch };
+        var e = new BeamEdge { Parent=parent.GetInstanceID(), Child=child.GetInstanceID(), Pg=pg, Cg=cg, Epoch=derivedEpoch, Shadow=!gateLocal, BirthOperationId=gateLocal ? 0 : FrozenBeamOperation(parent,pg), ParentBeam=parent };
         beamGenerations[child]=cg; beamEdges[child]=e; EmitBeamEdge(e,why);
     }
     static void P3Reflected(BasicBeamController __instance, BasicBeamController __result, bool __runOriginal)
@@ -5076,10 +5193,11 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     {
         var p=active; BeamEdge e; int cg;
         if (p == null || __0 == null) return;
-        p.beamGenerations.Remove(__0);
+        p.beamGenerations.Remove(__0); p.shadowBirths.Remove(__0);
         if (!p.beamEdges.TryGetValue(__0,out e)) return;
+        bool valid=!e.Shadow || (p.ShadowScope(__0) && p.ShadowParentCurrent(e));
         p.beamEdges.Remove(__0);
-        if (p.gateArmed && e.Epoch == p.derivedEpoch && __0.projectile != null
+        if (valid && p.gateArmed && e.Epoch == p.derivedEpoch && __0.projectile != null
             && p.gateBorrow.TryGetValue(__0.projectile,out cg) && cg == e.Cg) p.EmitBeamEdge(e,"destroying");
     }
     static void P3BeamMesh(object __instance, MeshFilter __0, object __1, bool __runOriginal)
@@ -5111,7 +5229,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             if (wire==0 || !p.UniqueMeshWire(live,__0,wire)) return;
             p.Add("beam_mesh_bind","{\"event\":\"beam_mesh_bind\",\"case\":"+Quote(p.gateCase)+",\"slot\":"+Num(p.gateSlot)
                 +",\"frame\":"+Num(Time.frameCount)+",\"beamInstance\":"+Num(beam.GetInstanceID())+",\"beamBorrowGen\":"+Num(gen)
-                +",\"partRole\":"+Quote(role)+",\"renderer\":"+Num(sprite.renderer.GetInstanceID())+",\"meshWire\":"+Num(wire)
+                +ImpactField(beam,sprite.renderer)+",\"partRole\":"+Quote(role)+",\"renderer\":"+Num(sprite.renderer.GetInstanceID())+",\"meshWire\":"+Num(wire)
                 +",\"part\":"+Num(Convert.ToInt32(GateField(f,"part")))+"}");
         } catch(Exception e) { p.Warn("beam_mesh_bind",e); }
     }
