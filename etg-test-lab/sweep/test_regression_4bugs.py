@@ -243,6 +243,262 @@ def cli(root, kind, raw, mode, code):
                         for x in rows), (kind, mode, rows[:1]))
 
 
+def check_s6(root):
+    import analyze_sweep as az
+    from gun_coverage import check_veto_index, observations
+    ids = list(range(720, 730))
+    shard = "shard_" + "a" * 32
+    folder = root / shard
+    folder.mkdir()
+    roles = ("host", "client")
+    native = NATIVE_MESSAGES[2]
+    clip = "Unable to find clip '' in library"
+    cfg = dict(ids=ids, mode="desktop", seed=123, sha256="abc", directions="both", trace=False, gunslinger=False)
+    attempt = dict(dir=shard, ids=ids, completedIds=ids, settled=True, residual=0, exitCode=0)
+    def put(name, obj):
+        (folder / name).write_text(json.dumps(obj), encoding="utf-8")
+    put("checkpoint.json", dict(completedIds=ids, directions="both", leg="client", lastStage="done"))
+    def fixture(role, change):
+        rr = []
+        def add(kind, **p):
+            rr.append(dict(type=kind, role=role, seq=len(rr)+1, payload=p, floor=1,
+                           room="castle", frame=len(rr)+100*(role=="client"), tMonoMs=len(rr)+1))
+        def pair(msg, early=False, mutate=None):
+            add("bepinex_error", message=msg)
+            add("unity_error", message=msg, stack="", level="Error")
+            for row in rr[-2:]:
+                row.update(floor=-1 if early else 1, room=None if early else "castle",
+                           frame=rr[-2]["frame"], tMonoMs=rr[-2]["tMonoMs"])
+            if mutate == "one_ms":
+                rr[-1]["tMonoMs"] += 1
+            if mutate == "other_room":
+                rr[-1]["room"] = "adjacent"
+            if mutate == "same_source":
+                rr[-1]["type"], rr[-1]["payload"] = "bepinex_error", {"message": msg}
+            if mutate == "time_reversed":
+                rr[-1]["tMonoMs"] -= 1
+            if mutate == "two_ms":
+                rr[-1]["tMonoMs"] += 2
+            if mutate in ("late_frame", "late_clock"):
+                for row in rr[-2:]:
+                    row["frame" if mutate == "late_frame" else "tMonoMs"] += 10000
+            if mutate == "forge":
+                rr[-1]["frame"] += 1
+            if mutate in ("Fatal", "Assert"):
+                rr[-1]["payload"]["level"] = mutate
+            if mutate == "stack":
+                rr[-1]["payload"]["stack"] = "at Runtime.Call()"
+        add("driver_milestone", stage="driver_started", detail="gun_sweep")
+        add("probe_awake")
+        if role == "host" and change not in ("729", "historical_non_veto"):
+            pair(NATIVE_MESSAGES[1] if change == "steam" else native, True, change)
+        if not (role == "client" and change == "no_lobby"):
+            add("driver_milestone", stage="lobby_synced", detail="memberMask=3 foyerMask=3")
+        add("driver_milestone", stage="floor1_loaded", detail="CASTLEGEON seed=123")
+        for i, gun in enumerate(ids):
+            for actor in roles:
+                p = dict(run="r", actor=actor, pickupObjectId=gun, index=i, total=len(ids), caseId=f"gun_{gun}_{actor}")
+                add("case_begin", **p)
+                if gun == 729 and role == actor:
+                    if change == "729":
+                        for _ in range(11):
+                            pair(clip)
+                        add("neutral")  # can exchange with begin without moving or renumbering errors
+                    elif change == "late":
+                        pair(native)
+                if not (change == "missing_end" and role == "client" and i == 0):
+                    add("case_end", status="ok", **dict(p, run="other" if change=="wrong_run" and role=="client" else "r"))
+        if change == "dependency" and role == "client":
+            add("driver_error", message="controller input dependency failed")
+        add("driver_milestone", stage="scenario_done", detail="gun_sweep")
+        if change == "seq_gap" and role == "host":
+            rr[-1]["seq"] += 1
+        return rr
+    for change in ("729", "startup", "steam", "late", "forge", "stack", "Fatal", "Assert",
+                   "missing_end", "wrong_run", "seq_gap", "no_lobby", "peer_exit", "free_text",
+                   "dependency", "wrong_receipt", "one_ms", "other_room", "same_source",
+                   "time_reversed", "two_ms", "late_frame", "late_clock", "historical_non_veto"):
+        cfg["mode"] = "headless" if change == "729" else "desktop"
+        run = manifest("gun_sweep")
+        run.update(mode=cfg["mode"], modSha256="abc")
+        if change == "peer_exit":
+            run["roles"]["client"]["exitCode"] = 1
+        if change == "wrong_receipt":
+            run["roles"]["host"]["eventsFile"] = "client.events.ndjson"
+        put("run.json", run)
+        for role in roles:
+            rows = fixture(role, change)
+            (folder / (role+".events.ndjson")).write_text("".join(json.dumps(r)+"\n" for r in rows), encoding="utf-8")
+            (folder / (role+".unity.log")).write_text(native if change=="free_text" and role=="host" else "normal", encoding="utf-8")
+            (folder / (role+".BepInEx.log")).write_text("normal", encoding="utf-8")
+        state = dict(config=cfg, attempts=[attempt])
+        az.write(root / "sweep_state.json", state)
+        az.analyze(root, state)
+        report = az.read(root / "sweep_report.json")
+        orig = report["rawVetoIndex"]
+        expect(len(orig) == report["summary"]["rawVetoCount"], change)
+        for role in roles:
+            _, errs = az.read_role(folder, role)
+            check_veto_index(report, shard, role, errs)
+        if change == "729":
+            expect(len(orig) == len(report["caseIssues"]) == 44 and all(
+                e["bucket"]=="caseIssues" and e["gun"]==729 and e["caseId"]=="gun_729_"+e["role"]
+                and e["mirrorSeq"] and e["seq"]==e["line"] and clip in e["raw"] for e in orig), change)
+            expect(all(sum(i["code"]=="DUO_VETO" for i in c["issues"]) ==
+                       (44 if c["id"]==729 else 0) for c in report["cases"]), change)
+            def reject_export(why):
+                try:
+                    list(observations([root]))
+                except ValueError as error:
+                    expect("attribution disagrees" in str(error), (why, str(error)))
+                else:
+                    raise AssertionError(why)
+            good = list(observations([root]))
+            expect(len(good)==20 and all(("DUO_VETO" in g["issues"]) == (g["id"]==729)
+                                         for g in good), "source replay agrees with correct export")
+            for change_field in ("color", "caseId"):
+                forged = deepcopy(report)
+                c = next(c for c in forged["cases"] if c["id"] == 729)
+                if change_field == "color":
+                    c["color"] = "GREEN"
+                else:
+                    for leg in c["legs"]:
+                        leg["caseId"] = "gun_728_" + leg["actor"]
+                az.write(root / "sweep_report.json", forged)
+                reject_export("changed #729 " + change_field + " with intact evidence index")
+            az.write(root / "sweep_report.json", report)
+            src = folder / "host.events.ndjson"
+            original = src.read_bytes()
+            rows = [json.loads(line) for line in original.splitlines()]
+            start = next(i for i,r in enumerate(rows) if r["type"]=="case_begin" and
+                         r["payload"]["caseId"]=="gun_729_host")
+            later = next(r for r in rows[start:] if r["type"]=="neutral")
+            for key in ("type","payload"):
+                rows[start][key], later[key] = later[key], rows[start][key]
+            src.write_text("".join(json.dumps(r)+"\n" for r in rows), encoding="utf-8")
+            reject_export("moved source window with unchanged error rows")
+            _, moved = az.build_report(root, state)
+            expect(sum(e["bucket"]=="shardIssues" for e in moved["rawVetoIndex"])==22 and
+                   len(moved["caseIssues"])==22, "replay moves only 22 host records")
+            src.write_bytes(original)
+            forged = deepcopy(report)
+            forged["startupDiagnostics"] = [dict(rawIndex=n, shard=shard, role=e["role"], seq=e["seq"],
+                                                code="STARTUP_ENVIRONMENT_WARNING", color="YELLOW", detail=e["detail"])
+                                            for n,e in enumerate(forged["rawVetoIndex"])]
+            for e in forged["rawVetoIndex"]:
+                e.update(bucket="startupDiagnostics", caseId=None, gun=None)
+            forged["summary"]["startupWarnings"] = 44
+            forged["caseIssues"] = []
+            for c in forged["cases"]:
+                c["issues"] = [i for i in c["issues"] if "rawIndex" not in i]
+            az.write(root / "sweep_report.json", forged)
+            reject_export("44 case vetoes forged as startup warnings with consistent references")
+            for field, value in (("code","HIDDEN"), ("color","YELLOW")):
+                forged = deepcopy(report)
+                for ref in forged["caseIssues"] + [i for c in forged["cases"] for i in c["issues"]]:
+                    if ref.get("rawIndex")==0:
+                        ref[field] = value
+                az.write(root / "sweep_report.json", forged)
+                reject_export("forged " + field)
+            az.write(root / "sweep_report.json", report)
+            report["rawVetoIndex"][0]["raw"] += "tampered"
+            try:
+                check_veto_index(report, shard, "host", az.read_role(folder, "host")[1])
+            except ValueError:
+                expect(True, "coverage rejects changed evidence even with identical counts")
+            else:
+                raise AssertionError("coverage accepted a changed raw record")
+        elif change == "historical_non_veto":
+            # Same raw windows, no veto. A later version changed non-veto
+            # gates; it is not evidence that the historical GREEN was altered.
+            assert not orig and report["cases"][0]["color"] != "GREEN"
+            legacy = deepcopy(report)
+            for key in ("rawVetoIndex", "startupDiagnostics", "caseIssues"):
+                del legacy[key]
+            for key in ("rawVetoCount", "startupWarnings"):
+                del legacy["summary"][key]
+            c = legacy["cases"][0]
+            c.update(color="GREEN", issues=[])
+            for leg in c["legs"]:
+                leg.update(status="GREEN", issues=[])
+            az.write(root / "sweep_report.json", legacy)
+            rows = [r for r in observations([root]) if r["id"] == c["id"]]
+            expect(len(rows) == 2 and all(r["caseColor"] == r["tail"] == "GREEN" for r in rows),
+                   "historical non-veto GREEN survives a newer non-veto grading rule")
+        elif change in ("startup", "steam", "one_ms"):
+            expect(all(e["mirrorSeq"] is not None for e in orig), change)
+            expect(len(orig)==len(report["startupDiagnostics"])==2 and
+                   report["summary"]["verdict"]!="GREEN", change)
+        elif change == "free_text":
+            expect(not report["startupDiagnostics"] and len(report["shardIssues"]) >= 3 and
+                   all(e["bucket"]=="shardIssues" for e in orig), "unplaced same signature blocks early pair")
+            expect(any(e["kind"]=="text" and e["bucket"]=="shardIssues" and
+                       e["line"]==1 and e["raw"]==native for e in orig), change)
+            def save_and_export(forged, reject):
+                az.write(root / "sweep_report.json", forged)
+                try:
+                    rows = list(observations([root]))
+                except ValueError as ex:
+                    expect(reject and reject in str(ex), (reject, str(ex)))
+                else:
+                    expect(not reject and len(rows) == 20 and
+                           {(r["id"], r["actor"]) for r in rows} == {(g, a) for g in ids for a in roles} and
+                           all("DUO_VETO" in r["shardIssues"] and r["caseColor"] == "RED" for r in rows), reject)
+            # An otherwise internally consistent new report must not omit a text veto.
+            missing = deepcopy(report)
+            n = next(n for n,e in enumerate(orig) if e["kind"] == "text")
+            missing["rawVetoIndex"].pop(n)
+            missing["summary"]["rawVetoCount"] -= 1
+            for issues in [missing["shardIssues"]] + [c["issues"] for c in missing["cases"]]:
+                issues[:] = [i for i in issues if i.get("rawIndex") != n]
+            save_and_export(missing, "attribution disagrees")
+            no_index = deepcopy(report)
+            del no_index["rawVetoIndex"]
+            save_and_export(no_index, "missing rawVetoIndex")
+            # Historical format: two mirrored event errors; the unlocated Unity
+            # text signature was not matched by the historical FAULT predicate.
+            legacy = deepcopy(report)
+            for field in ("rawVetoIndex", "startupDiagnostics", "caseIssues"):
+                del legacy[field]
+            for field in ("rawVetoCount", "startupWarnings"):
+                del legacy["summary"][field]
+            for issues in [legacy["shardIssues"]] + [c["issues"] for c in legacy["cases"]]:
+                issues[:] = [i for i in issues if i.get("rawIndex") != n]
+                for i in issues:
+                    if "rawIndex" in i:
+                        del i["rawIndex"], i["caseId"]
+                        i["seq"] = None
+            legacy["summary"]["shardIssues"] = len(legacy["shardIssues"])
+            save_and_export(legacy, None)
+            forged_tail = deepcopy(legacy)
+            for leg in forged_tail["cases"][0]["legs"]:
+                assert leg["issues"] and leg["status"] != "GREEN"
+                leg["status"] = "GREEN"
+            save_and_export(forged_tail, "inconsistent legacy leg status")
+            stripped = deepcopy(legacy)
+            stripped["cases"][0].update(attempts=[], issues=[], color="GREEN")
+            save_and_export(stripped, "case attempts disagree")
+            # Restoring membership cannot excuse even ONE missing inherited row.
+            stripped = deepcopy(legacy)
+            victim = stripped["cases"][0]["issues"]
+            victim.remove(next(i for i in victim if i["code"] == "DUO_VETO"))
+            save_and_export(stripped, "unreported legacy veto")
+            corrupt = deepcopy(legacy)
+            for issues in [corrupt["shardIssues"]] + [c["issues"] for c in corrupt["cases"]]:
+                next(i for i in issues if i["code"] == "DUO_VETO")["detail"] += " altered"
+            save_and_export(corrupt, "unreported legacy veto")
+            az.write(root / "sweep_report.json", report)
+        else:
+            expect(not report["startupDiagnostics"] and len(orig)>=2 and
+                   all(e["bucket"] in ("caseIssues", "shardIssues") for e in orig), change)
+            if change in ("forge","other_room","same_source","time_reversed","two_ms"):
+                expect(all(e["mirrorSeq"] is None for e in orig), change)
+            if change in ("late_frame","late_clock"):
+                expect(len(orig)==2 and all(e["mirrorSeq"] and e["bucket"]=="shardIssues" for e in orig), change)
+            if change=="late":
+                expect(sum(e["bucket"]=="caseIssues" and e["gun"]==729 for e in orig)==4, change)
+
+
 def main():
     sample = {r: stream(r, suite(r)) for r in reg.ROLES}
 
@@ -298,6 +554,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="etg-reg4-offline-") as tmp:
         root = Path(tmp)
         check_diagnostics(root)
+        check_s6(root)
         for kind in ("item", "enemy", "synergy", "pickup", "regression"):
             raw = sample if kind in ("pickup", "regression") else {r: stream(r, other_suite(kind, r)) for r in reg.ROLES}
             for mode in ("ok", "native", "badline", "event", "unity", "BepInEx"):
