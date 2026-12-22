@@ -391,6 +391,7 @@ try {
             }
         }
         $sources = @{ 'events.ndjson' = $rt.Events; 'driver.json' = $rt.State; 'BepInEx.log' = $rt.BepLog; 'unity.log' = $rt.UnityLog }
+        $sources['site7_summary.ndjson'] = $rt.Events + '.site7_summary.ndjson'
         foreach ($suffix in $sources.Keys) {
             if (Test-Path -LiteralPath $sources[$suffix] -PathType Leaf) {
                 [IO.File]::Copy($sources[$suffix], (Join-Path $OutDir "$roleName.$suffix"), $false)
