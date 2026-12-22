@@ -828,13 +828,14 @@ namespace EtgMultiplayer
             ApplyPlayerShotRange(projectile);
             if (ShadowDrawsPlayerShot(GameManager.Instance.PrimaryPlayer, projectile))
             {
+                ProjectileAudioBirth(projectile,0);
                 TrackCoopPastDuelShadowProjectile(projectile);
                 return;
             }
             // Beams are carried by the mesh channel (0x79/0x7A) on purpose, so they are skipped
             // here to avoid drawing the same thing twice - counted so "why is my shot missing
             // from 0x77" is answerable.
-            if (projectile.GetComponent<BeamController>() != null) { playerShotBeamSkipped++; return; }
+            if (projectile.GetComponent<BeamController>() != null) { ProjectileAudioBirth(projectile,0); playerShotBeamSkipped++; return; }
             tk2dBaseSprite sprite = PlayerShotSprite(projectile);
             // Preserve the actual template when a charge sprite is still being initialized.
             if (sprite != null && sprite.Collection == null) { playerShotNotReady++; return; }
@@ -847,8 +848,9 @@ namespace EtgMultiplayer
             // teammates.  The receiver draws the source sprite's frame through its own
             // tk2dSprite (not a tiled stretch), so the same collection is a valid source.
             if (sprite is tk2dTiledSprite) playerShotTiledCaptured++;
-            if (!shotCapture.CheckNextId(playerShotLifecycleCounters.CurrentId)) return;
-            var entry = productionPool.Reserve(PlayerShotKey(context.slot, playerShotLifecycleCounters.CurrentId + 1u), true);
+            uint reservedAudioWire=ProjectileAudioReservedWire(projectile);
+            if (reservedAudioWire==0 && !shotCapture.CheckNextId(playerShotLifecycleCounters.CurrentId)) return;
+            var entry = productionPool.Reserve(PlayerShotKey(context.slot, reservedAudioWire!=0 ? reservedAudioWire : playerShotLifecycleCounters.CurrentId + 1u), true);
             if (entry == null) { shotCapture.RecordCapacityDrop(); return; }
             var ticket = entry.Ticket;
             bool keep = false;
@@ -856,7 +858,7 @@ namespace EtgMultiplayer
             {
                 PlayerShot shot = entry.local;
                 shot.ownerLease = owner;
-                shot.frame.id = playerShotLifecycleCounters.AllocateShotId();
+                shot.frame.id = reservedAudioWire!=0 ? reservedAudioWire : playerShotLifecycleCounters.AllocateShotId();
                 shot.frame.projectile = projectile;
                 int source;
                 shot.derivedVisual = firedShotSources.TryGetValue(projectile, out source) && source == CloneShotSource820;
@@ -887,6 +889,7 @@ namespace EtgMultiplayer
                 ShotMakeLog(true, shot.frame);
                 if (!ticket.Matches(this) || !PlayerShotProductionEntryCurrent(entry)) return;
                 keep = true;
+                ProjectileAudioBirth(projectile, shot.frame.id);
                 playerShotLifecycleCounters.WakeSnapshots();
             }
             finally

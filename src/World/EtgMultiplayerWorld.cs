@@ -1292,7 +1292,7 @@ namespace EtgMultiplayer
             // ACK below), not a gameplay commit: handle before the recovery/readiness gates.
             if (packet[4] == MsgGoopBaselineApplied) { HandleGoopBaselineApplied(packet, source); return true; }
             // Receiver storage ACKs do not authorize gameplay or complete recovery.
-            if (packet[4] == AuthoredAudioDeliveryWire.AckMessage)
+            if (packet[4] == AuthoredAudioDeliveryWire.AckMessage && AuthoredAudioDeliveryWire.IsStorageAck(packet, ProtocolRevision))
             { HandleAuthoredAudioDeliveryAck(packet, connection); return true; }
             if (packet[4] == MsgSellControl)
             {
@@ -1320,7 +1320,7 @@ namespace EtgMultiplayer
         {
             // #220：客机的枪/duck 音频上行（0xBF）按 gameplay 口径过上面的 recovery/ready 门；
             // 恢复期这里拒收，客机 sender 会重试（不绕过门，也不回 ACK）。
-            if (packet[4] == AuthoredAudioDeliveryWire.Message)
+            if (packet[4] == AuthoredAudioDeliveryWire.Message || AuthoredAudioDeliveryWire.IsProjectileEnd(packet, ProtocolRevision))
             { HandleAuthoredAudioUplink(packet, connection); return true; }
             if (packet[4] == CrestOfferingWire.Message)
             { HandleCrestOfferingPacket(packet, source); return true; }

@@ -214,6 +214,7 @@ namespace EtgMultiplayer
             ForgetShadowProjectile(__instance);
             if (Instance == null) return;
             // Retire this borrow's source, including the forced-relay sentinel.
+            Instance.ProjectileAudioRetire(__instance);
             Instance.firedShotSources.Remove(__instance);
             if (__instance != null)
             {
@@ -513,6 +514,7 @@ namespace EtgMultiplayer
 
         private void OnNetworkProjectileDestroyed(Projectile projectile)
         {
+            ProjectileAudioDestroyGrace(projectile);
             // Player post-processing can uncap a shot before capture decides not to watch it.
             RestoreProjectileRange(projectile);
             projectilesState.unresolvedEnemyProjectiles.Remove(projectile);

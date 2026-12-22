@@ -26,6 +26,8 @@ namespace EtgMultiplayer
 
         private void ResetIdentityAnnouncements()
         {
+            retiredProjectileOrigins.Clear(); retiredProjectileOrder.Clear();
+            retiredProjectileWire=System.Guid.Empty; retiredProjectileEpoch=0;
             identityAdmission.Reset(System.Guid.Empty, rosterAnnouncements);
         }
 
@@ -44,9 +46,34 @@ namespace EtgMultiplayer
             return IdentityAnnouncementAdmission.Admitted(new IdentityAnnouncementAccess(this), slot, binding, player);
         }
 
+        // Record exact, admitted departures: the roster watermark alone also spans IDs from other slots.
+        private readonly System.Collections.Generic.HashSet<ulong> retiredProjectileOrigins=new System.Collections.Generic.HashSet<ulong>();
+        private readonly System.Collections.Generic.Queue<ulong> retiredProjectileOrder=new System.Collections.Generic.Queue<ulong>();
+        static partial void CheckProjectileRecipient(Peer peer,float timeout,ref bool ready)
+        { ready=peer!=null && peer.assignedSlot>0 && peer.contentVerified && !peer.recoveryRequired && !peer.transportRecoveryPending && peer.lastRx<timeout; }
+        private System.Guid retiredProjectileWire;
+        private uint retiredProjectileEpoch;
+        partial void LookupRetiredProjectile(int slot,ulong binding,ref bool retired)
+        {
+            retired = IsClient && slot>=0 && slot<=MaxPeers && slot!=mySlot && binding!=0 && binding<=uint.MaxValue
+                && retiredProjectileWire==wireSessionId && retiredProjectileEpoch==sessionEpoch
+                && retiredProjectileOrigins.Contains(((ulong)(uint)slot<<32)|binding);
+        }
         private void RetireRemoteIdentity(int slot, Peer expected)
         {
+            uint prior = slot>=0 && slot<retiredIdentityBindings.Length ? retiredIdentityBindings[slot] : 0;
             IdentityAnnouncementAdmission.Retire(new IdentityAnnouncementAccess(this), slot, expected);
+            if (!IsClient || slot<0 || slot>=retiredIdentityBindings.Length || retiredIdentityBindings[slot]==prior) return;
+            var cursor=identityAnnouncements[slot];
+            if(cursor==null || cursor.wire!=wireSessionId || cursor.epoch!=sessionEpoch || cursor.binding!=retiredIdentityBindings[slot]) return;
+            if(retiredProjectileWire!=wireSessionId || retiredProjectileEpoch!=sessionEpoch)
+            { retiredProjectileOrigins.Clear(); retiredProjectileOrder.Clear(); retiredProjectileWire=wireSessionId; retiredProjectileEpoch=sessionEpoch; }
+            ulong key=((ulong)(uint)slot<<32)|cursor.binding;
+            if (retiredProjectileOrigins.Add(key)) {
+                retiredProjectileOrder.Enqueue(key);
+                if (retiredProjectileOrder.Count>AuthoredAudioDeliverySender.Capacity)
+                    retiredProjectileOrigins.Remove(retiredProjectileOrder.Dequeue());
+            }
         }
 
         private void HandleIdentityAnnouncement(byte[] packet, PeerHandle from)

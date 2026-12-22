@@ -25,6 +25,190 @@ namespace EtgMultiplayer
 
     internal sealed class AuthoredAudioPlaybackRuntime
     {
+        // Site7 playback ledger. Only a positively identified borrow can admit a post.
+        // A projectile wire is monotone within its slot/scope, never a Unity instance ID.
+        internal sealed class ProjectileAudioLedger
+        {
+            private const int Window = 2048, ActiveLimit = 256, LoopLimit = 64;
+            private sealed class Borrow
+            {
+                internal ulong generation, newest, seen;
+                internal bool ended;
+                internal readonly Dictionary<ulong,string> stopNames = new Dictionary<ulong,string>();
+                internal readonly Dictionary<ulong, uint> loops = new Dictionary<ulong, uint>();
+            }
+            private readonly List<ulong> stopIds=new List<ulong>();
+            private readonly Dictionary<ulong, Borrow> active = new Dictionary<ulong, Borrow>();
+            private readonly uint[,] retired = new uint[4, Window];
+            private readonly uint[] high = new uint[4];
+            private static ulong Key(int slot, uint shot) { return ((ulong)slot << 32) | shot; }
+            private readonly int localSlot, endpointSlot;
+            // Downlink: endpointSlot=-1 (host may relay another source).
+            // Host uplink: bind this ledger to the authenticated connection slot.
+            internal ProjectileAudioLedger(int localSlot, int endpointSlot)
+            {
+                if (localSlot < 0 || localSlot > 3 || endpointSlot < -1 || endpointSlot > 3 ||
+                    endpointSlot == localSlot) throw new ArgumentOutOfRangeException("endpointSlot");
+                this.localSlot = localSlot; this.endpointSlot = endpointSlot;
+            }
+            private bool Valid(int slot, uint shot)
+            {
+                return slot >= 0 && slot < 4 && shot != 0 && slot != localSlot &&
+                    (endpointSlot < 0 || slot == endpointSlot);
+            }
+            private bool Closed(int slot, uint shot)
+            {
+                return retired[slot, shot % Window] == shot || (shot <= high[slot] && high[slot] - shot >= Window);
+            }
+            internal bool Bind(int slot, uint shot, ulong generation)
+            {
+                if (!Valid(slot, shot) || generation == 0) return false;
+                ulong key = Key(slot, shot); Borrow b;
+                if (active.TryGetValue(key, out b)) return b.generation == generation;
+                if (Closed(slot, shot) || active.Count >= ActiveLimit) return false;
+                active.Add(key, new Borrow { generation = generation }); return true;
+            }
+            private static bool Reserve(Borrow b, ulong sequence)
+            {
+                if (sequence == 0) return false;
+                if (sequence > b.newest)
+                {
+                    ulong distance = sequence - b.newest;
+                    b.seen = (distance >= 64 ? 0UL : b.seen << (int)distance) | 1UL;
+                    b.newest = sequence; return true;
+                }
+                ulong back = b.newest - sequence;
+                if (back >= 64 || (b.seen & (1UL << (int)back)) != 0) return false;
+                b.seen |= 1UL << (int)back; return true;
+            }
+            // One-shots (including the destruction Play) are never stopped by End.
+            // Reserve before entering Wwise: reentrant delivery cannot duplicate a post.
+            internal bool Post(int slot, uint shot, ulong generation, ulong sequence, bool sustained,
+                Func<uint> nativePost, Action<uint> nativeStop, string stopName=null)
+            {
+                Borrow b;
+                if (!Valid(slot, shot) || nativePost == null || nativeStop == null ||
+                    !active.TryGetValue(Key(slot, shot), out b) || generation != b.generation ||
+                    (sustained && b.loops.Count >= LoopLimit) || !Reserve(b, sequence)) return false;
+                if (sustained) { b.loops.Add(sequence, 0); if (stopName != null) b.stopNames[sequence]=stopName; }
+                uint playing;
+                try { playing = nativePost(); }
+                catch { if (sustained) { b.loops.Remove(sequence); b.stopNames.Remove(sequence); } throw; }
+                if (sustained)
+                {
+                    if (playing == 0) { b.loops.Remove(sequence); b.stopNames.Remove(sequence); }
+                    else if (b.ended || !b.loops.ContainsKey(sequence)) nativeStop(playing);
+                    else b.loops[sequence] = playing;
+                }
+                return playing != 0;
+            }
+            internal bool Stop(int slot, uint shot, ulong generation, ulong targetSequence, Action<uint> nativeStop)
+            {
+                Borrow b; uint playing;
+                if (!Valid(slot, shot) || nativeStop == null || !active.TryGetValue(Key(slot, shot), out b)
+                    || generation != b.generation || !b.loops.TryGetValue(targetSequence, out playing)) return false;
+                b.loops.Remove(targetSequence); b.stopNames.Remove(targetSequence);
+                if (playing != 0) nativeStop(playing);
+                return true;
+            }
+            internal bool Dispatch(AuthoredAudioDeliveryWire.Frame f, Func<uint> post, Action<uint> stop)
+            {
+                int slot=f.OwnerSlot; uint shot=f.ShotWireId, gen=f.BorrowGen;
+                if(f.Kind==AuthoredAudioDeliveryWire.End) return End(slot,shot,gen,stop);
+                if(f.Kind!=AuthoredAudioDeliveryWire.Event || !Bind(slot,shot,gen)) return false;
+                if(f.EventKind==AuthoredAudioDeliveryWire.StopLoop) {
+                    Borrow b=active[Key(slot,shot)];
+                    if(!Reserve(b,f.SourcePostSeq)) return false;
+                    // Detach the original matches before callbacks can re-enter this ledger.
+                    int first=stopIds.Count;
+                    try {
+                        foreach(var pair in b.stopNames) if(pair.Value==f.Name) stopIds.Add(pair.Key);
+                        int limit=stopIds.Count;
+                        for(int i=first;i<limit;i++) Stop(slot,shot,gen,stopIds[i],stop);
+                    } finally { stopIds.RemoveRange(first,stopIds.Count-first); }
+                    return true;
+                }
+                bool sustained=f.EventKind==AuthoredAudioDeliveryWire.StartPlay &&
+                    f.Guid!=null && f.Guid.StartsWith("Stop_",StringComparison.Ordinal);
+                return Post(slot,shot,gen,f.SourcePostSeq,sustained,post,stop,sustained?f.Guid:null);
+            }
+            // End is admitted only by the caller's authenticated scope. An unknown wire
+            // can be buried before Bind. Colliding older End never erases a newer tombstone.
+            internal bool End(int slot, uint shot, ulong generation, Action<uint> nativeStop)
+            {
+                if (!Valid(slot, shot) || generation == 0 || nativeStop == null) return false;
+                ulong key = Key(slot, shot); Borrow b;
+                if (active.TryGetValue(key, out b) && b.generation != generation) return false;
+                uint index = shot % Window;
+                if (retired[slot, index] < shot) retired[slot, index] = shot;
+                if (high[slot] < shot) high[slot] = shot;
+                if (b != null)
+                {
+                    active.Remove(key); b.ended = true;
+                    foreach (uint id in b.loops.Values) if (id != 0) nativeStop(id);
+                }
+                return true;
+            }
+            internal void Reset(Action<uint> nativeStop)
+            {
+                if (active.Count == 0) { Array.Clear(retired, 0, retired.Length); Array.Clear(high, 0, high.Length); return; }
+                Borrow[] old = new Borrow[active.Count]; active.Values.CopyTo(old, 0);
+                active.Clear(); Array.Clear(retired, 0, retired.Length); Array.Clear(high, 0, high.Length);
+                foreach (Borrow b in old) b.ended = true;
+                foreach (Borrow b in old) foreach (uint id in b.loops.Values) if (id != 0) nativeStop(id);
+            }
+        }
+        // End Site7 ledger
+        private sealed class ProjectileLane
+        {
+            internal readonly ProjectileAudioLedger ledger;
+            internal readonly Dictionary<ulong,GameObject> emitters = new Dictionary<ulong,GameObject>();
+            private readonly Func<uint> postCurrent;
+            private static readonly Action<uint> stopCurrent=Stop;
+            private IHost postingHost;
+            private AuthoredAudioDeliveryWire.Frame postingFrame;
+            internal ProjectileLane(int local,int endpoint) { ledger=new ProjectileAudioLedger(local,endpoint); postCurrent=PostCurrent; }
+            private static void Stop(uint id) { AkSoundEngine.StopPlayingID(id); }
+            private uint PostCurrent()
+            {
+                    var f=postingFrame; var host=postingHost;
+                    ulong key=((ulong)f.OwnerSlot<<32)|f.ShotWireId;
+                    GameObject g;
+                    if (!emitters.TryGetValue(key,out g) || g==null) {
+                        g=new GameObject("EtgmProjectileAudio"); g.transform.position=new Vector3(f.X,f.Y,f.Z);
+                        g.AddComponent<AkGameObj>(); emitters[key]=g;
+                    }
+                    g.transform.position=new Vector3(f.X,f.Y,f.Z);
+                    host.BeginNative(); try { return AkSoundEngine.PostEvent(f.Name,g); } finally { host.EndNative(); }
+            }
+            internal void Apply(IHost host,AuthoredAudioDeliveryWire.Frame f)
+            {
+                ulong key=((ulong)f.OwnerSlot<<32)|f.ShotWireId;
+                var oldFrame=postingFrame; var oldHost=postingHost;
+                bool accepted;
+                try { postingFrame=f; postingHost=host; accepted=ledger.Dispatch(f,postCurrent,stopCurrent); }
+                finally { postingFrame=oldFrame; postingHost=oldHost; }
+                if(accepted && f.Kind==AuthoredAudioDeliveryWire.End) {
+                    GameObject g;if(emitters.TryGetValue(key,out g)) { emitters.Remove(key); UnityEngine.Object.Destroy(g,5f); }
+                }
+            }
+            internal void Clear() {
+                ledger.Reset(Stop); foreach(GameObject g in emitters.Values) if(g!=null) UnityEngine.Object.Destroy(g,5f);
+                emitters.Clear();
+            }
+        }
+        private readonly ProjectileLane[] projectileDown=new ProjectileLane[4];
+        private readonly uint[] projectileOrigins=new uint[4];
+        private void RefreshProjectileDown(IHost host,bool reset) {
+            for(int k=0;k<4;k++) {
+                uint binding=reset?0:host.ProjectileBinding(k);
+                if(projectileDown[k]!=null && (reset || projectileOrigins[k]!=binding)) {
+                    projectileDown[k].Clear(); projectileDown[k]=null;
+                }
+                projectileOrigins[k]=binding;
+            }
+        }
+        private readonly Dictionary<AuthoredAudioUplinkLane,ProjectileLane> projectileUp=new Dictionary<AuthoredAudioUplinkLane,ProjectileLane>();
         internal interface IHost
         {
             bool EnsureScope();
@@ -35,6 +219,7 @@ namespace EtgMultiplayer
             void Baseline();
             int Disposition(AuthoredAudioDeliveryWire.Frame frame);
             int LocalSlot();
+            uint ProjectileBinding(int slot);
             void Mark(GameObject target, bool value);
             void BeginNative();
             void EndNative();
@@ -205,6 +390,7 @@ namespace EtgMultiplayer
 
         internal void ClearAuthoredAudioPlayback(IHost host)
         {
+            RefreshProjectileDown(host,true);
             authoredAudioPlaybackLease = new object();
             while (authoredAudioPlaybackIdle.Count != 0)
                 UnityEngine.Object.Destroy(authoredAudioPlaybackIdle.Pop());
@@ -276,8 +462,7 @@ namespace EtgMultiplayer
         {
             return host.EnsureScope() && host.Client
                 && host.Current
-                && object.ReferenceEquals(lease, authoredAudioPlaybackLease)
-                && host.Inbox.Stream == stream;
+                && object.ReferenceEquals(lease, authoredAudioPlaybackLease); // Same-scope rollover retains live playback.
         }
 
         // Counts consecutive local attempts on the current head frame; any head progress
@@ -294,7 +479,7 @@ namespace EtgMultiplayer
 
         private bool ConsumeAuthoredAudioPlayback(IHost host, ulong stream, AuthoredAudioDeliveryWire.Frame frame, bool held)
         {
-            if (!held) return host.Inbox.Retire(stream, frame.Sequence);
+            if (!held) return host.Inbox.RetirePlayback(frame);
             // Once a held frame is consumed, an indeterminate native call that follows must never
             // put it back: the marker is what keeps PostEvent from being replayed.
             if (audioPlaybackTail.authoredAudioPlaybackHeldPacket != null) audioPlaybackTail.authoredAudioPlaybackOneShotExpiry.Remove(audioPlaybackTail.authoredAudioPlaybackHeldPacket);
@@ -313,7 +498,7 @@ namespace EtgMultiplayer
         private bool HoldAuthoredAudioPlayback(IHost host, ulong stream, AuthoredAudioDeliveryWire.Frame frame, byte[] packet)
         {
             if (authoredAudioPlaybackHeld >= AuthoredAudioPlaybackHoldLimit) return false;
-            if (!host.Inbox.Retire(stream, frame.Sequence)) return false;
+            if (!host.Inbox.RetirePlayback(frame)) return false;
             List<byte[]> frames;
             if (!authoredAudioPlaybackHold.TryGetValue(frame.EmitterLease, out frames))
             {
@@ -662,6 +847,7 @@ namespace EtgMultiplayer
             ulong attempted = 0;
             try
             {
+                RefreshProjectileDown(host,false);
                 PruneExpiredAuthoredAudioOneShots();
                 for (int i = 0; i < AuthoredAudioPlaybackBudget; i++)
                 {
@@ -670,6 +856,13 @@ namespace EtgMultiplayer
                     AuthoredAudioDeliveryWire.Frame frame;
                     if (!AuthoredAudioDeliveryWire.TryRead(packet, host.Revision, out frame)) break;
                     attempted = frame.Sequence;
+                    if (frame.Site==AuthoredAudioDeliveryWire.ProjectileSite) {
+                        if(!host.Inbox.RetirePlayback(frame)) break;
+                        int source=frame.OwnerSlot;
+                        if(source==host.LocalSlot() || projectileOrigins[source]==0 || frame.OwnerLease!=projectileOrigins[source]) continue;
+                        if(projectileDown[source]==null) projectileDown[source]=new ProjectileLane(host.LocalSlot(),-1);
+                        projectileDown[source].Apply(host,frame); continue;
+                    }
                     if (authoredAudioPlaybackHold.ContainsKey(frame.EmitterLease))
                     {
                         // This emitter's held frames come first: every later frame of that lease,
@@ -802,6 +995,8 @@ namespace EtgMultiplayer
         internal void ClearAuthoredAudioUplinkLane(IHost host, AuthoredAudioUplinkLane lane)
         {
             if (lane == null) return;
+            ProjectileLane active;
+            if(projectileUp.TryGetValue(lane,out active)) { projectileUp.Remove(lane); active.Clear(); }
             foreach (AuthoredAudioUplinkEmitter emitter in lane.emitters.Values)
             {
                 if (emitter.duckLowered) AuthoredAudioUplinkDuckRecover(host, lane, ref emitter.duckLowered);
@@ -825,6 +1020,13 @@ namespace EtgMultiplayer
             {
                 // The relay already excludes the source peer; this is the structural second fence.
                 if (frame.OwnerSlot == (byte)host.LocalSlot()) { consumed = true; return true; }
+                if(frame.Site==AuthoredAudioDeliveryWire.ProjectileSite) {
+                    consumed=true;
+                    if(frame.OwnerSlot!=slot) return true;
+                    ProjectileLane active;
+                    if(!projectileUp.TryGetValue(lane,out active)) projectileUp.Add(lane,active=new ProjectileLane(host.LocalSlot(),slot));
+                    active.Apply(host,frame); return true;
+                }
                 AuthoredAudioUplinkEmitter emitter;
                 if (!lane.emitters.TryGetValue(frame.EmitterLease, out emitter))
                 {
