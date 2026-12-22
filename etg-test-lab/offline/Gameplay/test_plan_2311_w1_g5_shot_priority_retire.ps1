@@ -77,13 +77,16 @@ $leaseMembers = Pieces $lease @('PlayerShotHeaderSize','PlayerShotSourceOffset',
 $parts = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 $parts.Add($flow)
 $parts.Add((Source 'src/Networking/PlayerShotShapeWire.cs'))
-$wireFields = Pieces (Body (Source 'src/Networking/EtgMultiplayerProtocol.cs') WireProtocol) @('Magic','Revision')
+$wireFields = Pieces (Body (Source 'src/Networking/EtgMultiplayerProtocol.cs') WireProtocol) @('Magic','Revision','DatagramBudget','EnvelopeSize','MaxInnerPayload')
 $parts.Add((Tree ('namespace EtgMultiplayer { public static partial class WireProtocol {' + ($wireFields -join [char]10) + [char]10 + '} }') 'ShotWirePins.cs'))
 $parts.Add((Source "$weapons/EtgMultiplayerPlayerShotLease.cs"))
 $parts.Add((Source 'src/Networking/EtgMultiplayerProjectileWire.cs'))
 $parts.Add((Source 'src/Networking/EtgMultiplayerCompatShotShellWire.cs'))
 $parts.Add((Source 'src/Gameplay/Combat/EtgMultiplayerPlayerShotLifecycleCountersCore.cs'))
-$members = @($bridge) + @($nativeMembers) + @($leaseMembers)
+$parts.Add((Source 'src/Presentation/EtgMultiplayerAuthoredAudioDelivery.cs'))
+$audioMembers = Pieces (Body (Source 'src/Presentation/EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs') EtgMultiplayerPlugin) @(
+    'ProjectileAudioBorrow','projectileAudioBorrows','projectileAudioPendingPool','ProjectileAudioBirth','ProjectileAudioReservedWire')
+$members = @($bridge) + @($nativeMembers) + @($leaseMembers) + @($audioMembers)
 $parts.Add((Tree ("using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n} }") 'ProductionBridgesAndCapture.cs'))
 
 $remove = @(Pieces (Body $flow PlayerShotProductionFlow) @('RemovePlayerShotProduction'))
@@ -156,9 +159,6 @@ using System.Reflection;
 using UnityEngine;
 namespace EtgMultiplayer {
     public partial class EtgMultiplayerPlugin {
-        // These gameplay shots have no authored-audio borrow (the real Site7 no-entry path).
-        private uint ProjectileAudioReservedWire(Projectile p) { return 0; }
-        private void ProjectileAudioBirth(Projectile p, uint shot) { }
         private readonly List<string> g5Trace = new List<string>();
         private readonly List<string> g5Violations = new List<string>();
         private readonly HashSet<int> g5RelayPoses = new HashSet<int>(), g5RelayEnds = new HashSet<int>();
