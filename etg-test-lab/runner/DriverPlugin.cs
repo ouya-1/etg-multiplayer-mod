@@ -186,6 +186,12 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             Application.runInBackground = true;
             Foyer.DoIntroSequence = false;
             InstallHeadlessGuards();
+            if (scenario == "gun_sweep" || (scenario == "pickup_sweep" && Env("REGRESSION_5BUGS") == "1"))
+            {
+                var h = new Harmony("etg.testlab.driver.native-starters");
+                h.Patch(AccessTools.Method(typeof(PlayerController), "InitializeInventory"),
+                    transpiler: new HarmonyMethod(typeof(EtgLabDriver), "BindNativeStarterGrant"));
+            }
             if (scenario == "boss_arena_sweep") InstallArenaHooks();
             Mark("driver_started", scenario);
         }
@@ -982,6 +988,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
     void OnApplicationQuit() { FlushProbe(); }
     void OnDestroy()
     {
+        try { StopSweepIterator(); } catch (Exception ex) { Logger.LogError(ex); }
         StopEnemyIterator();
         StopGunP4();
         if (pickupRun != null) StopPickupIterator();
@@ -1002,6 +1009,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
     void Failed(Exception error)
     {
         finished = true;
+        try { StopSweepIterator(); } catch (Exception ex) { Logger.LogError(ex); }
         StopEnemyIterator();
         Release();
         Logger.LogError(error);
@@ -1370,6 +1378,269 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         finally { UnityEngine.Object.Destroy(image); }
     }
 
+    // Replace only the native InitializeInventory grant call, not general inventory additions.
+    // If a game update changes its IL, refuse the binding rather than sampling a later bag.
+    static IEnumerable<CodeInstruction> BindNativeStarterGrant(IEnumerable<CodeInstruction> instructions)
+    {
+        var add = AccessTools.Method(typeof(GunInventory), "AddGunToInventory", new Type[] { typeof(Gun), typeof(bool) });
+        var wrapper = AccessTools.Method(typeof(EtgLabDriver), "GrantNativeStarter");
+        var code = instructions.ToList();
+        var sites = code.Where(i => (i.opcode == System.Reflection.Emit.OpCodes.Callvirt || i.opcode == System.Reflection.Emit.OpCodes.Call)
+            && Equals(i.operand, add)).ToArray();
+        CheckSyn(add != null && wrapper != null && sites.Length == 1, "Unknown native starter grant site");
+        sites[0].opcode = System.Reflection.Emit.OpCodes.Call; sites[0].operand = wrapper;
+        return code;
+    }
+    sealed class StarterLoadout
+    {
+        internal PlayerController Player;
+        internal GunInventory Inventory;
+        internal int[] Declared;
+        internal readonly List<Gun> Guns = new List<Gun>();
+        internal readonly List<int> Ids = new List<int>();
+        bool valid;
+        internal StarterLoadout(PlayerController p, GunInventory inv)
+        {
+            Player = p; Inventory = inv;
+            var ids = p.UsingAlternateStartingGuns ? p.startingAlternateGunIds : p.startingGunIds;
+            Declared = ids == null ? new int[0] : ids.ToArray();
+            valid = ReferenceEquals(inv.Owner, p) && ReferenceEquals(p.inventory, inv) && inv.AllGuns.Count == 0;
+        }
+        internal void Record(Gun prefab, Gun granted, int before)
+        {
+            int i = Guns.Count;
+            valid = valid && i == before && i < Declared.Length && prefab != null && granted != null
+                && !ReferenceEquals(prefab, granted) && prefab.PickupObjectId == Declared[i]
+                && granted.PickupObjectId == Declared[i] && ReferenceEquals(granted.CurrentOwner, Player)
+                && Inventory.AllGuns.Count == i + 1 && ReferenceEquals(Inventory.AllGuns[i], granted)
+                && !Guns.Where((g,n) => !ReferenceEquals(g, Inventory.AllGuns[n])).Any();
+            Guns.Add(granted); Ids.Add(granted == null ? -1 : granted.PickupObjectId);
+        }
+        internal bool Proves(PlayerController p, Gun gun, int pos, int id)
+        {
+            return valid && Guns.Count == Declared.Length && ReferenceEquals(p, Player) && ReferenceEquals(p.inventory, Inventory)
+                && pos >= 0 && pos < Guns.Count && ReferenceEquals(Guns[pos], gun) && Ids[pos] == id
+                && Declared[pos] == id && Ids.Count(x => x == id) == 1;
+        }
+    }
+    static readonly Dictionary<GunInventory, StarterLoadout> nativeStarters = new Dictionary<GunInventory, StarterLoadout>();
+    static Gun GrantNativeStarter(GunInventory inv, Gun prefab, bool active)
+    {
+        PlayerController p = inv.Owner as PlayerController;
+        StarterLoadout anchor = null;
+        if (p != null && !nativeStarters.TryGetValue(inv, out anchor))
+            nativeStarters.Add(inv, anchor = new StarterLoadout(p, inv));
+        int before = inv.AllGuns.Count;
+        Gun granted = inv.AddGunToInventory(prefab, active);
+        if (anchor != null) anchor.Record(prefab, granted, before);
+        return granted;
+    }
+    static StarterLoadout GrantedStarters(PlayerController p)
+    {
+        StarterLoadout found;
+        return p != null && p.inventory != null && nativeStarters.TryGetValue(p.inventory, out found) ? found : null;
+    }
+
+    sealed class SweepFixture
+    {
+        internal Gun[] Bag;
+        internal Gun Gun, Prior;
+        internal bool Borrow;
+        GunInventory inv;
+        PlayerController owner;
+        int id, actorSlot, index, priorSlot, ammo, clip;
+        bool cloneVerified;
+        sealed class ClipModule
+        {
+            internal ProjectileModule Module;
+            internal ModuleShootData Data;
+            internal int Shots;
+            internal bool NeedsReload;
+        }
+        ClipModule[] savedModules;
+        // Native ClipShotsRemaining cannot restore needsReload, and a volley's modules
+        // need not have identical counters. Only borrow a fully mapped fixed layout.
+        static ProjectileModule[] ClipLayout(Gun g)
+        {
+            if (g.RequiresFundsToShoot || g.modifiedFinalVolley != null || g.OptionalReloadVolley != null || g.IsTrickGun || g.alternateVolley != null) return null;
+            var volley = g.Volley;
+            if (volley != null && (volley.ModulesAreTiers || volley.projectiles == null || volley.projectiles.Count == 0)) return null;
+            var modules = volley == null ? new[] { g.singleModule } : volley.projectiles.ToArray();
+            var map = g.RuntimeModuleData;
+            if (map == null || map.Count != modules.Length || modules[0] == null
+                || !ReferenceEquals(modules[0], g.DefaultModule)) return null;
+            for (int i = 0; i < modules.Length; ++i)
+            {
+                var m = modules[i];
+                ModuleShootData data;
+                if (m == null || !map.TryGetValue(m, out data) || data == null
+                    || !map.Keys.Any(k => ReferenceEquals(k, m))) return null;
+                for (int j = 0; j < i; ++j)
+                    if (ReferenceEquals(modules[j], m) || ReferenceEquals(map[modules[j]], data)) return null;
+            }
+            return modules;
+        }
+        static ClipModule[] SnapshotModules(Gun g)
+        {
+            var modules = ClipLayout(g);
+            CheckSyn(modules != null, "Unrestorable starter module layout");
+            return modules.Select(m => {
+                var d = g.RuntimeModuleData[m];
+                CheckSyn(!d.onCooldown, "Starter module already on native cooldown");
+                return new ClipModule { Module = m, Data = d, Shots = d.numberShotsFired, NeedsReload = d.needsReload };
+            }).ToArray();
+        }
+        // The native clip getter writes to numberShotsFired when it clamps to ammo.
+        // Observe the same value without changing the very state we are verifying.
+        static int ObserveClip(Gun g)
+        {
+            var m = g.DefaultModule;
+            int capacity = m.GetModNumberOfShotsInClip(g.CurrentOwner);
+            return capacity > 0 ? Math.Min(g.ammo, capacity - g.RuntimeModuleData[m].numberShotsFired) : g.ammo;
+        }
+        bool ModulesOffCooldown() { return savedModules.All(m => !m.Data.onCooldown); }
+        bool ModulesMatch(bool checkValues)
+        {
+            var modules = ClipLayout(Gun);
+            if (modules == null || savedModules == null || modules.Length != savedModules.Length) return false;
+            for (int i = 0; i < modules.Length; ++i)
+            {
+                var saved = savedModules[i];
+                if (!ReferenceEquals(modules[i], saved.Module) || !ReferenceEquals(Gun.RuntimeModuleData[modules[i]], saved.Data)
+                    || (checkValues && (saved.Data.numberShotsFired != saved.Shots || saved.Data.needsReload != saved.NeedsReload))) return false;
+            }
+            return true;
+        }
+        Action<Projectile> observer;
+        internal void Watch(Action<Projectile> handler)
+        {
+            var previousObservers = Gun.PostProcessProjectile;
+            CheckSyn(handler != null && (previousObservers == null || !previousObservers.GetInvocationList().Contains(handler)), "Fixture observer already attached");
+            Gun.PostProcessProjectile += handler; observer = handler;
+        }
+        internal void Unwatch()
+        {
+            if (observer == null) return;
+            Gun.PostProcessProjectile -= observer;
+            CheckSyn(Gun.PostProcessProjectile == null || !Gun.PostProcessProjectile.GetInvocationList().Contains(observer),
+                "Fixture observer still attached");
+            observer = null;
+        }
+        internal static void Cleanup(params Action[] steps)
+        {
+            var errors = new List<string>();
+            foreach (var step in steps) try { step(); } catch (Exception e) { errors.Add(e.GetType().Name + ": " + e.Message); }
+            if (errors.Count != 0) throw new InvalidOperationException(string.Join("; ", errors.ToArray()));
+        }
+        static int Slot(Gun[] bag, Gun g) { return Array.FindIndex(bag, x => ReferenceEquals(x, g)); }
+        bool SameBag()
+        {
+            return ReferenceEquals(owner.inventory, inv) && Bag.Length == inv.AllGuns.Count
+                && !Bag.Where((g,i) => !ReferenceEquals(g, inv.AllGuns[i])).Any();
+        }
+        bool Unique()
+        {
+            return Gun != null && Gun.PickupObjectId == id && ReferenceEquals(Gun.CurrentOwner, owner)
+                && inv.AllGuns.Count(g => g != null && g.PickupObjectId == id) == 1
+                && inv.AllGuns.Any(g => ReferenceEquals(g, Gun));
+        }
+        internal void Acquire(StarterLoadout start, PlayerController p, Gun prefab, int requested, int expectedSlot, int liveSlot)
+        {
+            id = requested; owner = p; inv = p.inventory; actorSlot = expectedSlot;
+            CheckSyn(prefab != null && prefab.PickupObjectId == id, "Invalid gun prefab " + id);
+            CheckSyn(expectedSlot == liveSlot, "Wrong actor slot");
+            CheckSyn(ReferenceEquals(inv.Owner, p), "Wrong inventory owner");
+            Bag = inv.AllGuns.ToArray(); Prior = p.CurrentGun; priorSlot = Slot(Bag, Prior);
+            var matches = Bag.Where(g => g != null && g.PickupObjectId == id).ToArray();
+            CheckSyn(matches.Length <= 1, "Duplicate owned gun " + id);
+            if (matches.Length == 1)
+            {
+                var candidate = matches[0]; index = Slot(Bag, candidate);
+                CheckSyn(ReferenceEquals(candidate.CurrentOwner, p), "Wrong candidate owner");
+                if (start != null && start.Guns.Any(g => ReferenceEquals(g, candidate)))
+                    CheckSyn(start.Guns.FindIndex(g => ReferenceEquals(g, candidate)) == index, "Starter bag slot drift");
+                CheckSyn(!ReferenceEquals(candidate, prefab) && start != null && start.Proves(p, candidate, index, id), "Owned gun is not the unique original starter " + id);
+                CheckSyn(ReferenceEquals(Prior, candidate) && priorSlot == index && ReferenceEquals(Prior.CurrentOwner, p)
+                    && !inv.DualWielding && !candidate.IsReloading && !candidate.IsCharging && !candidate.IsFiring
+                    && !candidate.RequiresFundsToShoot, "Unrestorable starter state");
+            }
+            CheckSyn(inv.maxGuns <= 0 || inv.GunCountModified < inv.maxGuns, "No free gun slot " + id);
+            if (matches.Length == 0)
+            {
+                CheckSyn((Bag.Length == 0 && ReferenceEquals(Prior, null)) || (priorSlot >= 0
+                    && ReferenceEquals(Prior.CurrentOwner, owner) && !inv.DualWielding), "Unverified prior selection");
+                Gun = inv.AddGunToInventory(prefab, true);
+                cloneVerified = Gun != null && !ReferenceEquals(Gun, prefab) && Slot(Bag, Gun) < 0 && Unique();
+                CheckSyn(cloneVerified && ReferenceEquals(p.CurrentGun, Gun), "Unverified equipped clone " + id);
+            }
+            else
+            {
+                savedModules = SnapshotModules(matches[0]); // fail before publishing or mutating the borrowed gun
+                ammo = matches[0].ammo; clip = ObserveClip(matches[0]);
+                Borrow = true; Gun = matches[0];
+                CheckSyn(Unique() && SameBag() && ReferenceEquals(p.CurrentGun, Gun), "Unverified equipped starter " + id);
+            }
+        }
+        internal void Release(int liveSlot)
+        {
+            if (ReferenceEquals(Gun, null)) return;
+            CheckSyn(liveSlot == actorSlot && ReferenceEquals(owner.inventory, inv) && ReferenceEquals(inv.Owner, owner)
+                && Unique(), "Refusing unverified fixture cleanup");
+            if (!Borrow)
+            {
+                CheckSyn(cloneVerified && Slot(Bag, Gun) < 0 && inv.AllGuns.Count == Bag.Length + 1
+                    && ReferenceEquals(inv.AllGuns[Bag.Length], Gun)
+                    && !Bag.Where((g,i) => !ReferenceEquals(g, inv.AllGuns[i])).Any(), "Clone layout changed before destruction");
+                inv.DestroyGun(Gun);
+                CheckSyn(SameBag(), "Clone destruction changed original bag");
+                RestoreSelection();
+                CheckSyn(Restored(), "Clone prior selection not restored");
+                return;
+            }
+            CheckSyn(SameBag() && ReferenceEquals(inv.AllGuns[index], Gun)
+                && ReferenceEquals(inv.AllGuns[priorSlot], Prior) && ReferenceEquals(Prior.CurrentOwner, owner),
+                "Borrowed starter layout changed");
+            CheckSyn(ModulesMatch(false), "Borrowed starter module layout changed");
+            if (Gun.IsFiring || Gun.IsCharging) Gun.CeaseAttack(false);
+            // Native FinishReload detaches the reload callback and clears m_isReloading;
+            // HandleReload checks that flag before finishing, so it cannot rewrite the restored clip.
+            if (Gun.IsReloading) Gun.ForceImmediateReload(true);
+            CheckSyn(!Gun.IsReloading && !Gun.IsFiring && !Gun.IsCharging, "Starter not idle before ammo restoration");
+            RestoreSelection();
+            CheckSyn(ModulesMatch(false), "Borrowed starter module layout changed during cleanup");
+            Gun.ammo = ammo;
+            foreach (var saved in savedModules)
+            {
+                saved.Data.numberShotsFired = saved.Shots;
+                saved.Data.needsReload = saved.NeedsReload;
+            }
+            // The native coroutine owns onCooldown. Even on abort, restore the inventory,
+            // but do not certify readiness until every original module has settled.
+            CheckSyn(ModulesOffCooldown(), "Native starter module cooldown still active; restoration not verified");
+            CheckSyn(Restored(), "Borrowed starter not restored");
+        }
+        void RestoreSelection()
+        {
+            var active = owner.CurrentGun;
+            if (!ReferenceEquals(active, Prior))
+            {
+                int activeSlot = Slot(Bag, active);
+                CheckSyn(active != null && activeSlot >= 0 && ReferenceEquals(active.CurrentOwner, owner)
+                    && !inv.DualWielding && !active.IsReloading && !active.IsCharging && !active.IsFiring,
+                    "Cannot restore selection from unverified active gun");
+                inv.ChangeGun(priorSlot - activeSlot);
+                CheckSyn(ReferenceEquals(owner.CurrentGun, Prior), "Original gun selection not restored");
+            }
+        }
+        internal bool Restored()
+        {
+            return observer == null && SameBag() && ReferenceEquals(owner.CurrentGun, Prior)
+                && (priorSlot < 0 ? Bag.Length == 0 : ReferenceEquals(inv.AllGuns[priorSlot], Prior) && ReferenceEquals(Prior.CurrentOwner, owner)) && (!Borrow || (Unique() && !inv.DualWielding && ReferenceEquals(owner.CurrentGun, Prior)
+                && ReferenceEquals(Prior.CurrentOwner, owner) && ModulesMatch(true) && ModulesOffCooldown() && Gun.ammo == ammo && ObserveClip(Gun) == clip
+                && !Gun.IsReloading && !Gun.IsCharging && !Gun.IsFiring));
+        }
+    }
+
     int[] sweepIds;
     int sweepIndex;
     double sweepDeadline;
@@ -1546,6 +1817,12 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         CheckSyn(clientLabSlot > 0 && clientLabSlot < 255, "No assigned client slot");
     }
 
+    void StopSweepIterator()
+    {
+        IDisposable current = gunRun as IDisposable;
+        gunRun = null;
+        if (current != null) current.Dispose();
+    }
     void GunSweep(EtgMultiplayerPlugin mod, PlayerController player)
     {
         if (gunRun == null)
@@ -1867,20 +2144,8 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         sweepFired = false;
         sweepEffective = -1;
         localBirths = 0;
-        if (local)
-        {
-            Gun prefab = definition;
-            sweepInventory = p.inventory;
-            sweepOriginal = sweepInventory.AllGuns.ToArray();
-            CheckSyn(prefab != null && prefab.PickupObjectId == id && !sweepInventory.ContainsGun(id)
-                && (sweepInventory.maxGuns <= 0 || sweepInventory.GunCountModified < sweepInventory.maxGuns),
-                "Need a free clone slot and unowned gun " + tag);
-            sweepGun = sweepInventory.AddGunToInventory(prefab, true);
-            CheckSyn(sweepGun != null && sweepGun != prefab && OwnsSweepGun(p) && p.CurrentGun == sweepGun,
-                "Unverified equipped clone " + tag);
-            sweepGun.PostProcessProjectile += SweepProjectile;
-        }
-        PickupProbe("BeginGunGate", tag, id, slot, local, sweepGun);
+        var fixture = new SweepFixture();
+        bool gateBegan = false;
         bool? muzzleSpawnable = null;
         bool rootObserved = false;
         Func<string, int, bool, int[]> observe = delegate(string phase, int e, bool publish)
@@ -1894,6 +2159,17 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         int? originalFunds = null;
         try
         {
+            if (local)
+            {
+                int liveSlot = role == "host" ? 0 : (byte)Member(EtgMultiplayerPlugin.Instance, "mySlot");
+                fixture.Acquire(GrantedStarters(p), p, definition, id, slot, liveSlot);
+                sweepInventory = p.inventory; sweepGun = fixture.Gun;
+                // All prior references except the independently proven starter remain forbidden.
+                sweepOriginal = fixture.Borrow ? fixture.Bag.Where(g => !ReferenceEquals(g, sweepGun)).ToArray() : fixture.Bag;
+                CheckSyn(OwnsSweepGun(p), "Unverified fixture owner " + tag);
+                fixture.Watch(SweepProjectile);
+            }
+            PickupProbe("BeginGunGate", tag, id, slot, local, sweepGun); gateBegan = true;
             if (local && sweepGun.RequiresFundsToShoot)
             {
                 originalFunds = p.carriedConsumables.Currency;
@@ -2262,17 +2538,14 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         finally
         {
             sweepHoldGun = null;
-            if (originalFunds.HasValue) p.carriedConsumables.Currency = originalFunds.Value;
-            PickupProbe("EndGunGate");
-            if (local && sweepGun != null)
-            {
-                CheckSyn(OwnsSweepGun(p), "Refusing unverified cleanup");
-                sweepGun.PostProcessProjectile -= SweepProjectile;
-                sweepInventory.DestroyGun(sweepGun);
-            }
+            SweepFixture.Cleanup(
+                delegate { fixture.Unwatch(); },
+                delegate { if (originalFunds.HasValue) p.carriedConsumables.Currency = originalFunds.Value; },
+                delegate { if (gateBegan) PickupProbe("EndGunGate"); },
+                delegate { if (local) fixture.Release(role == "host" ? 0 : (byte)Member(EtgMultiplayerPlugin.Instance, "mySlot")); });
         }
         yield return null;
-        bool clean = !local || (sweepGun == null && p.inventory == sweepInventory && sweepInventory.AllGuns.SequenceEqual(sweepOriginal));
+        bool clean = !local || (fixture.Restored() && (fixture.Borrow || sweepGun == null));
         EmitEvent(regression ? "gun_end" : "case_end", fields + ",\"status\":" + Quote(clean ? "ok" : "error")
             + ",\"fired\":" + SynBool(local && sweepFired) + ",\"cleaned\":" + SynBool(clean)
             + ",\"effectivePickupObjectId\":" + (sweepEffective == -1 ? id : sweepEffective)
