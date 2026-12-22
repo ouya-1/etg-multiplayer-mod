@@ -11,6 +11,7 @@ $parts=@(
  (Section '    public static void BeginGunGate(' '    public static void SetItemObserverSlot')
  (Section '    public static void GunGateBirth(' '    bool traceShotPath')
  (Section '    bool GateOwnerMatches(' '    // Product capture can run')
+ (Section '    public static void GatePoolSpawn(' '    static uint GateMappedWire(')
  (Section '    public static void EndGunGate()' '    static bool Visible')
  (Section '    readonly List<int> trailIndices' '    // Called by the Driver every update')
 )
@@ -52,7 +53,8 @@ public class TrailController:Obj{
     public T GetComponent<T>() where T:class{return typeof(T)==typeof(MeshFilter)?filter as T:renderer as T;}
 }
 public class Projectile:Obj{
-    public readonly Xform transform=new Xform(); public GameActor Owner;public Gun PossibleSourceGun;
+    public readonly Xform transform=new Xform(); public readonly GO gameObject=new GO();
+    public GameActor Owner;public Gun PossibleSourceGun;
     public TrailController[] children;public Sprite sprite;public string name="test";
     public T[] GetComponentsInChildren<T>(bool include){return (T[])(object)children;}
 }
@@ -102,6 +104,36 @@ $post=@'
         }
         EndGunGate();EndGunGate();
         return p.rows.FindAll(x=>x.StartsWith("owned_trail_")).ToArray();
+    }
+    public static string[] Binding(string mode){
+        var p=active=new ProbeTrail3328();var own=new GameActor();var gun=new Gun{CurrentOwner=own};
+        BeginGunGate("binding",77,2,true,gun);p.gateArmed=true;
+        var tr=new TrailController{id=331};var a=new Projectile{id=221,Owner=own,children=new[]{tr}};
+        GatePoolSpawn(a);GunGateBirth(a);
+        var m=new Mod();var row=new Row{projectile=a,frame=new Frame{shot=new Shot{id=13},part=2}};
+        m.localPlayerMeshes[tr.filter]=row;
+        if(mode!="never")p.ObserveTrails(m,"trust",false);
+        if(mode=="owner-lost") {a.Owner=null;a.gameObject.activeInHierarchy=false;}
+        else if(mode=="unknown-owner") a.Owner=null;
+        else if(mode=="unknown-gen") p.gateBorrow.Remove(a); // Simulate one failed lookup, not a pool-end hook.
+        else if(mode=="no-observer") p.gateOwner=null;
+        else if(mode!="dual-live") {GatePoolEnd(a);a.Owner=null;}
+        if(mode=="reborrow" || mode=="new-claim"){
+            a.Owner=own;a.children=mode=="new-claim"?new[]{tr}:new TrailController[0];
+            GatePoolSpawn(a);GunGateBirth(a);
+        }
+        if(mode=="other" || mode=="dual-live" || mode=="dual-after"){
+            var b=new Projectile{id=222,Owner=own,children=mode=="other"?new TrailController[0]:new[]{tr}};
+            GatePoolSpawn(b);GunGateBirth(b);if(mode=="other")row.projectile=b;
+        }
+        if(mode=="wire")row.frame.shot.id=27;
+        if(mode=="part")row.frame.part=9;
+        if(mode=="filter"){m.localPlayerMeshes.Clear();tr.filter=new MeshFilter{id=301};m.localPlayerMeshes[tr.filter]=row;}
+        if(mode=="row")m.localPlayerMeshes[tr.filter]=new Row{projectile=a,frame=row.frame};
+        if(mode=="null-source")row.projectile=null;
+        if(mode=="missing")m.localPlayerMeshes.Clear();
+        p.ObserveTrails(m,"now",true);
+        return p.rows.FindAll(x=>x.StartsWith("owned_trail_sample ")).ToArray();
     }
     public static int Run(){
         var p=active=new ProbeTrail3328();var own=new GameActor();var g=new Gun{CurrentOwner=own};
@@ -180,4 +212,37 @@ foreach($mode in 'missing','changed','late','end','end-live'){
         Verify ($t.currentWire -eq $cw -and $t.currentPart -eq $cp -and $t.borrowGen -eq $q.borrowGen) "$mode current vs frozen binding collapsed"
     }
 }
-"PASS $($n+$extra) checks (production birth, trail observation, terminal, Begin/End, deferred binding payloads)"
+# Verify the real birth/spawn/end hooks, frozen chronological evidence, and emitted JSON.
+$matrix=@(
+    'pool retained 0 1 0 1','reborrow retained 0 1 1 1','owner-lost retained 1 1 0 1',
+    'never conflict 0 1 0 0','unknown-owner conflict 1 1 0 1','no-observer conflict 1 1 0 1',
+    'unknown-gen conflict 0 1 1 1','other conflict 0 0 1 1','dual-live conflict 1 1 1 1',
+    'dual-after conflict 0 1 0 1','new-claim conflict 0 1 1 1',
+    'wire conflict 0 1 0 1','part conflict 0 1 0 1','filter conflict 0 1 0 0',
+    'row conflict 0 1 0 1','null-source conflict 0 0 0 1','missing missing 0 0 0 1'
+)
+foreach($line in $matrix){
+    $mode,$state,$g,$s,$o,$f=$line -split ' '
+    $rows=@([ProbeTrail3328]::Binding($mode) | ForEach-Object { ($_ -split ' ',2)[1] | ConvertFrom-Json -AsHashtable })
+    $nrows=if($mode -eq 'never'){1}else{2}
+    Verify ($rows.Count -eq $nrows) "$mode sample count"
+    if($nrows -eq 2){
+        $prior=$rows[0]
+        Verify ($prior.phase -ceq 'trust' -and $prior.bindingState -ceq 'verified' -and $prior.ownerVerified -is [bool] -and $prior.ownerVerified -and $prior.sameGen -and $prior.sourceMatch -and $prior.ownerMatch -and $prior.filterMatch) "$mode prior trusted binding"
+    }
+    $q=$rows[-1]
+    Verify ($q.phase -ceq 'now' -and $q.bindingState -ceq $state -and $q.ownerVerified -is [bool] -and !$q.ownerVerified -and $q.wire -eq 0 -and $q.part -eq -1) "$mode state/false ownership sentinel"
+    foreach($k in 'sameGen','sourceMatch','ownerMatch','filterMatch'){
+        $v=@{sameGen=$g;sourceMatch=$s;ownerMatch=$o;filterMatch=$f}[$k]
+        Verify ($q[$k] -is [bool] -and $q[$k] -eq ($v -ceq '1')) "$mode diagnostic $k"
+    }
+    if($mode -ne 'never'){
+        Verify ($q.boundWire -eq 13 -and $q.boundPart -eq 2 -and $q.boundFilter -eq 301 -and $q.sourceShot -eq 221 -and $q.trail -eq 331 -and $q.borrowGen -eq $prior.borrowGen) "$mode original binding overwritten"
+    }else{
+        Verify ($q.boundWire -eq 0 -and $q.boundPart -eq -1 -and $q.boundFilter -eq 0) 'never trusted must not freeze'
+    }
+    $cw=if($mode -eq 'missing'){0}elseif($mode -eq 'wire'){27}else{13}
+    $cp=if($mode -eq 'missing'){-1}elseif($mode -eq 'part'){9}else{2}
+    Verify ($q.currentWire -eq $cw -and $q.currentPart -eq $cp -and $q.currentFilter -eq 301) "$mode current vs frozen fields"
+}
+"PASS $($n+$extra) checks (production birth, pool hooks, trail observation, terminal, Begin/End, deferred binding payloads; $($matrix.Count) binding scenarios)"

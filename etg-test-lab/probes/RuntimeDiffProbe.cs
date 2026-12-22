@@ -3284,6 +3284,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         internal uint Wire;
         internal Projectile Source;
         internal MeshFilter Filter;
+        internal object Capture;
+        internal Dictionary<Projectile, int> OtherBirths;
         internal bool HadIndices, TerminalSent;
     }
     readonly Dictionary<TrailController, TrailWitness> gateTrails = new Dictionary<TrailController, TrailWitness>();
@@ -3291,7 +3293,19 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     void TrackTrailBirth(TrailController trail, Projectile source, int gen)
     {
         // The observed component, not its possibly pooled source, owns this witness.
-        if (trail == null || gateTrails.ContainsKey(trail)) return;
+        if (trail == null) return;
+        TrailWitness prior;
+        if (gateTrails.TryGetValue(trail, out prior))
+        {
+            // A detached old trail is not claimed merely because its source was reused.
+            // A second native birth actually observing this component is independent evidence.
+            if (!ReferenceEquals(prior.Source, source) || (gen > 0 && gen != prior.Gen))
+            {
+                if (prior.OtherBirths == null) prior.OtherBirths = new Dictionary<Projectile, int>();
+                prior.OtherBirths[source] = gen;
+            }
+            return;
+        }
         gateTrails.Add(trail, new TrailWitness { Case = gateCase, Slot = gateSlot, TrailId = trail.GetInstanceID(),
             Source = source, SourceId = source.GetInstanceID(), Gen = gen });
     }
@@ -3692,14 +3706,32 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             uint wire = shot == null ? 0 : (uint)GateField(shot, "id");
             int part = frame == null ? -1 : Convert.ToInt32(GateField(frame, "part"));
             Projectile source = captured == null ? null : GateField(captured, "projectile") as Projectile;
-            int gen;
+            int gen = 0;
             bool sameGen = w.Gen > 0 && w.Source != null && gateBorrow.TryGetValue(w.Source, out gen) && gen == w.Gen;
-            bool verified = sameGen && source != null && ReferenceEquals(source, w.Source) && gateOwner != null
-                && ReferenceEquals(source.Owner, gateOwner) && wire != 0 && part >= 0;
-            bool firstBinding = verified && w.Wire == 0;
+            bool sourceMatch = !ReferenceEquals(source, null) && ReferenceEquals(source, w.Source);
+            bool ownerMatch = source != null && gateOwner != null && ReferenceEquals(source.Owner, gateOwner);
+            bool competing = false;
+            if (w.OtherBirths != null)
+                foreach (var other in w.OtherBirths)
+                {
+                    int live;
+                    if (other.Key != null && other.Key.gameObject.activeInHierarchy
+                        && (other.Value == 0 || (gateBorrow.TryGetValue(other.Key, out live) && live == other.Value)))
+                    { competing = true; break; }
+                }
+            bool current = sameGen && sourceMatch && ownerMatch && !competing && filter != null && wire != 0 && part >= 0;
+            bool firstBinding = current && w.Capture == null;
             if (firstBinding)
-            { w.Wire = wire; w.Part = part; w.Filter = filter; w.FilterId = filter.GetInstanceID(); }
-            verified = verified && w.Wire == wire && w.Part == part && ReferenceEquals(w.Filter, filter);
+            { w.Capture = captured; w.Wire = wire; w.Part = part; w.Filter = filter; w.FilterId = filter.GetInstanceID(); }
+            bool filterMatch = filter != null && ReferenceEquals(w.Filter, filter);
+            bool frozen = w.Capture != null && ReferenceEquals(w.Capture, captured) && filterMatch
+                && w.Wire == wire && w.Part == part;
+            bool verified = current && frozen;
+            // Only GatePoolEnd removes a native birth within this case. A missing lookup alone is not departure.
+            bool departed = sourceMatch && (source == null || gen > w.Gen
+                || (!sameGen && w.Gen > 0 && !nativeBorrow.Contains(w.Gen))
+                || (gateOwner != null && ReferenceEquals(source.Owner, null) && !source.gameObject.activeInHierarchy));
+            bool retained = frozen && !competing && (!sameGen || !ownerMatch) && departed;
             if (indices > 0 && w.Wire != 0 && ReferenceEquals(w.Filter, filter)) w.HadIndices = true;
             if (w.Terminal == null)
             {
@@ -3707,13 +3739,16 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 else if (TrailFinished(trail, w, filter, indices, sameGen)) w.Terminal = "indices_exhausted";
             }
             if (!publish && !firstBinding && w.Terminal == null) continue;
-            string state = captured == null ? "missing" : verified ? "verified" : "conflict";
+            string state = captured == null ? "missing" : verified ? "verified" : retained ? "retained" : "conflict";
             string fields = "{\"caseId\":" + Quote(w.Case) + ",\"phase\":" + Quote(phase) + ",\"ownerSlot\":" + Num(w.Slot)
                 + ",\"observedFrame\":" + Num(Time.frameCount)
                 + ",\"sourceShot\":" + Num(w.SourceId) + ",\"trail\":" + Num(w.TrailId) + ",\"borrowGen\":" + Num(w.Gen)
                 + ",\"boundFilter\":" + Num(w.FilterId) + ",\"boundWire\":" + Num(w.Wire) + ",\"boundPart\":" + Num(w.Part)
                 + ",\"currentFilter\":" + Num(filter == null ? 0 : filter.GetInstanceID()) + ",\"currentWire\":" + Num(wire)
-                + ",\"currentPart\":" + Num(part) + ",\"bindingState\":" + Quote(state) + ",\"effectiveIndices\":" + Num(indices);
+                + ",\"currentPart\":" + Num(part) + ",\"bindingState\":" + Quote(state)
+                + ",\"sameGen\":" + Yes(sameGen) + ",\"sourceMatch\":" + Yes(sourceMatch)
+                + ",\"ownerMatch\":" + Yes(ownerMatch) + ",\"filterMatch\":" + Yes(filterMatch)
+                + ",\"effectiveIndices\":" + Num(indices);
             if (w.Terminal != null)
             {
                 w.TerminalPayload = fields + ",\"wire\":" + Num(w.Wire) + ",\"part\":" + Num(w.Part)

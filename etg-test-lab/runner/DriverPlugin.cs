@@ -1585,6 +1585,107 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         return (int[])PickupProbe("GunGateCensus", phase, epoch, publish);
     }
 
+    // Source and observer live in different processes. A retained birth record alone is
+    // not an extension permit: recheck the same detached component after the peer deadline.
+    static object TrailProbe(string tag, int slot)
+    {
+        var p = AccessTools.TypeByName("RuntimeDiffProbe").GetField("active", Static).GetValue(null);
+        return (string)Member(p, "gateCase") == tag && (int)Member(p, "gateSlot") == slot ? p : null;
+    }
+    static string LiveSourceTrail(string tag, int slot, out object witness)
+    {
+        witness = null;
+        try
+        {
+            object p = TrailProbe(tag, slot);
+            if (!(bool)Member(p, "gateLocal")) return null;
+            string key = null;
+            foreach (DictionaryEntry row in (IDictionary)Member(p, "gateTrails"))
+            {
+                var t = row.Key as TrailController;
+                object w = row.Value;
+                if (t == null || !t.gameObject.activeInHierarchy || Member(w, "Terminal") != null) continue;
+                var f = t.GetComponent<MeshFilter>(); var r = t.GetComponent<Renderer>();
+                var s = Member(w, "Source") as Projectile;
+                int born = (int)Member(w, "Gen");
+                if ((string)Member(w, "Case") != tag || (int)Member(w, "Slot") != slot || born <= 0
+                    || (int)Member(w, "TrailId") != t.GetInstanceID() || !(bool)Member(w, "HadIndices")
+                    || f == null || !ReferenceEquals(f, Member(w, "Filter")) || f.GetInstanceID() != (int)Member(w, "FilterId")
+                    || r == null || !r.enabled || (s != null && t.transform.IsChildOf(s.transform))) continue;
+                uint wire = (uint)Member(w, "Wire"); int part = (int)Member(w, "Part");
+                if (wire == 0 || part < 0 || (int)p.GetType().GetMethod("EffectiveTrailIndices", Instance)
+                    .Invoke(p, new object[] { f.sharedMesh }) <= 0) continue;
+                object capture = ((IDictionary)Member(EtgMultiplayerPlugin.Instance, "localPlayerMeshes"))[f];
+                if (capture == null || !ReferenceEquals(capture, Member(w, "Capture"))) return null;
+                object frame = Member(capture, "frame");
+                if ((uint)Member(Member(frame, "shot"), "id") != wire || Convert.ToInt32(Member(frame, "part")) != part) return null;
+                var source = Member(capture, "projectile") as Projectile;
+                if (ReferenceEquals(source, null) || !ReferenceEquals(source, s)
+                    || (source != null && source.GetInstanceID() != (int)Member(w, "SourceId"))) return null;
+                // Mirror the Probe's current verified/retained distinction, not just its birth record.
+                var borrows = (Dictionary<Projectile, int>)Member(p, "gateBorrow");
+                var others = (Dictionary<Projectile, int>)Member(w, "OtherBirths");
+                if (others != null)
+                    foreach (var other in others)
+                    {
+                        int live;
+                        if (other.Key != null && other.Key.gameObject.activeInHierarchy
+                            && (other.Value == 0 || (borrows.TryGetValue(other.Key, out live) && live == other.Value))) return null;
+                    }
+                var owner = Member(p, "gateOwner") as GameActor;
+                int gen = 0;
+                bool sameGen = s != null && borrows.TryGetValue(s, out gen) && gen == born;
+                bool ownerMatch = source != null && owner != null && ReferenceEquals(source.Owner, owner);
+                bool verified = sameGen && ownerMatch;
+                bool retained = (!sameGen || !ownerMatch) && (source == null || gen > born
+                    || (!sameGen && !((HashSet<int>)Member(p, "nativeBorrow")).Contains(born))
+                    || (owner != null && ReferenceEquals(source.Owner, null) && !source.gameObject.activeInHierarchy));
+                if (!verified && !retained) return null;
+                if (key != null) return null; // ambiguous: keep the original verdict
+                key = wire + ":" + part; witness = w;
+            }
+            return key;
+        }
+        catch (Exception) { witness = null; return null; }
+    }
+    static bool TrailTerminal(object w)
+    {
+        try { return w != null && Member(w, "Terminal") != null && (bool)Member(w, "TerminalSent"); }
+        catch (Exception) { return false; }
+    }
+    // Reject simultaneous shot, beam, hidden, muzzle or unbound residuals, even when
+    // the census maximum happens to be one. End must follow this exact observed mesh.
+    static string SolePeerTrail(string tag, int slot, int[] c, out ulong meshKey, out int visual)
+    {
+        meshKey = 0; visual = 0;
+        try
+        {
+            if (c[3] != 1 || c[0] != 1 || c[1] != 0 || c[4] != 0 || c[8] != 1) return null;
+            object p = TrailProbe(tag, slot), mod = EtgMultiplayerPlugin.Instance;
+            foreach (object k in ((IDictionary)Member(mod, "teammateShots")).Keys) if ((int)((ulong)k >> 32) == slot) return null;
+            object beams = Member(mod, "genericBeamReceiver");
+            if (beams != null) foreach (object k in ((IDictionary)Member(beams, "active")).Keys) if ((int)((ulong)k >> 32) == slot) return null;
+            string found = null;
+            foreach (DictionaryEntry row in (IDictionary)Member(mod, "teammateMeshes"))
+            {
+                ulong k = (ulong)row.Key;
+                if ((int)(k >> 32) != slot) continue;
+                var r = Member(row.Value, "renderer") as Renderer;
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                if (found != null || !((HashSet<int>)Member(p, "gateLive")).SetEquals(new[] { r.gameObject.GetInstanceID() })
+                    || ((HashSet<ulong>)Member(p, "gateMeshEnds")).Contains(k)) return null;
+                meshKey = k; visual = r.GetInstanceID(); found = (uint)k + ":" + Convert.ToInt32(Member(Member(row.Value, "frame"), "part"));
+            }
+            return found;
+        }
+        catch (Exception) { return null; }
+    }
+    static bool PeerTrailEnded(string tag, int slot, ulong key)
+    {
+        try { return ((HashSet<ulong>)Member(TrailProbe(tag, slot), "gateMeshEnds")).Contains(key); }
+        catch (Exception) { return false; }
+    }
+
     readonly Dictionary<int, BeamController> caseBeamObjects = new Dictionary<int, BeamController>();
 
     void SampleCaseBeams(PlayerController p, string fields, HashSet<int> liveBeamIds, HashSet<int> nextBeamIds,
@@ -1801,7 +1902,9 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                         + ",\"births\":" + births + ",\"beamBirths\":" + beamBirths + ",\"beamCount\":" + beamPeak + ",\"zeros\":" + zeros + ",\"valid\":" + SynBool(valid)
                         + ",\"reloadSeen\":" + SynBool(reloadSeen) + ",\"reloading\":" + SynBool(sweepGun.IsReloading) + "}");
                     OwnFile(key + ".quiet", quiet ? "quiet" : "unproven");
-                    bool revoked = false;
+                    bool revoked = false, trailOffered = false, trailAnswered = false, trailTerminal = false;
+                    object trailAccepted = null, offeredWitness = null;
+                    string acceptedKey = null;
                     do
                     {
                         bool log = SynNow >= sample;
@@ -1811,6 +1914,28 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                         valid &= c[3] == 1;
                         revoked |= c[0] != 0 || births != localBirths || sweepGun.IsReloading || liveBeamIds.Count != 0 || observedBeams != beamBirths;
                         CheckSyn(OwnsSweepGun(p) && p.CurrentGun == sweepGun, "Owner switched during tail");
+                        if (log && quiet && valid && !revoked && !trailTerminal)
+                        {
+                            if (!trailAnswered)
+                            {
+                                object current; string live = LiveSourceTrail(tag, slot, out current);
+                                if (live != null && !trailOffered) { offeredWitness = current; OwnFile(key + ".trail-offer", live); trailOffered = true; }
+                                string request = trailOffered ? PickupRead(key + ".trail-check") : null;
+                                if (request != null)
+                                {
+                                    // Fresh post-deadline check; a previously terminal source never grants extra time.
+                                    trailAccepted = live == request && ReferenceEquals(current, offeredWitness) ? current : null;
+                                    acceptedKey = trailAccepted == null ? null : live;
+                                    OwnFile(key + ".trail-allow", acceptedKey ?? "none");
+                                    trailAnswered = true;
+                                }
+                            }
+                        }
+                        if (!trailTerminal && acceptedKey != null && TrailTerminal(trailAccepted))
+                        {
+                            OwnFile(key + ".trail-end", acceptedKey);
+                            trailTerminal = true;
+                        }
                         result = PickupRead(key + ".tail");
                         if (result == null) yield return null;
                     } while (result == null);
@@ -1861,26 +1986,83 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                             if (log) sample = SynNow + .1;
                             yield return null;
                         }
-                        var last = Census("final", epoch, true);
+                        bool offered = PeerFile(key + ".trail-offer");
+                        var last = offered ? Census("tail", epoch, true) : null;
                         int ms = (int)((SynNow - at) * 1000), simMs = (int)((BraveTime.ScaledTimeSinceStartup - sim) * 1000);
+                        bool tailExtendedForSourceTrail = false, proofComplete = false;
+                        double trailDeadline = at + 6.0, retiredAt = -1;
+                        ulong meshKey = 0; int visual = 0; string candidate = null;
+                        if (offered && valid && baseline && last[3] == 1 && ms >= 2000 && simMs >= 800 && last[0] > 0)
+                            candidate = SolePeerTrail(tag, slot, last, out meshKey, out visual);
+                        bool freezeResidual = candidate != null && PickupRead(key + ".trail-offer") == candidate;
+                        if (freezeResidual)
+                        {
+                            EmitEvent("source_trail_checkpoint", fields + ",\"epoch\":" + epoch + ",\"realMs\":" + ms + ",\"alive\":" + last[0] + "}");
+                            OwnFile(key + ".trail-check", candidate);
+                            string answer = null;
+                            double handshake = Math.Min(at + 6.0, SynNow + .35);
+                            while (SynNow < handshake && (answer = PickupRead(key + ".trail-allow")) == null)
+                            {
+                                yield return null;
+                                var wait = Census("tail", epoch, true);
+                                ulong waitKey; int waitVisual;
+                                if (SolePeerTrail(tag, slot, wait, out waitKey, out waitVisual) != candidate || waitKey != meshKey || waitVisual != visual) break;
+                            }
+                            if (answer == candidate && SynNow < at + 6.0)
+                            {
+                                tailExtendedForSourceTrail = true;
+                                double clearAt = -1;
+                                zeros = 0; sample = 0;
+                                while (SynNow < trailDeadline)
+                                {
+                                    // The owner's terminal is independent of whether the receiver still draws.
+                                    if (retiredAt < 0 && PickupRead(key + ".trail-end") == candidate)
+                                    {
+                                        retiredAt = SynNow;
+                                        trailDeadline = Math.Min(trailDeadline, retiredAt + .5);
+                                    }
+                                    bool log = SynNow >= sample;
+                                    last = Census("tail", epoch, log);
+                                    valid &= last[3] == 1;
+                                    if (!valid || last[1] != 0 || last[4] != 0) break;
+                                    if (last[0] > 0)
+                                    {
+                                        ulong current; int currentVisual;
+                                        if (clearAt >= 0 || SolePeerTrail(tag, slot, last, out current, out currentVisual) != candidate || current != meshKey || currentVisual != visual) break;
+                                        zeros = 0;
+                                    }
+                                    else if (retiredAt >= 0 && PeerTrailEnded(tag, slot, meshKey))
+                                    {
+                                        if (clearAt < 0) clearAt = SynNow;
+                                        if (log) zeros++;
+                                        if (zeros >= 3 && SynNow - clearAt >= .15 && SynNow + .15 < trailDeadline) { proofComplete = true; break; }
+                                    }
+                                    if (log) sample = SynNow + .1;
+                                    yield return null;
+                                }
+                            }
+                        }
+                        last = Census("final", epoch, true);
+                        ms = (int)((SynNow - at) * 1000); simMs = (int)((BraveTime.ScaledTimeSinceStartup - sim) * 1000);
                         bool eligible = valid && last[3] == 1 && baseline && ms >= 2000 && simMs >= 800;
                         // Invisible native shots can prove life, never presentation.
                         // These two legs must also have a drawable, bound remote muzzle.
                         bool presented = needMuzzle
                             ? last[7] != 0 && witness[5] != 0 && (witness[2] != 0 || witness[6] != 0)
                             : bsg ? bsgDrawn : last[2] != 0;
-                        if (eligible && (last[0] > 0 || last[1] > 0)) result = "residual";
+                        if (eligible && (last[0] > 0 || last[1] > 0 || (freezeResidual && (!proofComplete || SynNow + .15 >= trailDeadline)))) result = "residual";
                         else if (eligible && presented && last[4] == 0 && zeros >= 3) result = "clear";
                         EmitEvent("tail_end", fields + ",\"epoch\":" + epoch + ",\"alive\":" + last[0]
                             + ",\"muzzle\":" + last[1] + ",\"zeros\":" + zeros + ",\"realMs\":" + ms
                             + ",\"simMs\":" + simMs + ",\"valid\":" + SynBool(eligible)
-                            + ",\"presented\":" + SynBool(presented) + "}");
+                            + ",\"presented\":" + SynBool(presented) + ",\"tailExtendedForSourceTrail\":" + SynBool(tailExtendedForSourceTrail) + "}");
                         // Freeze the deadline result first. A resurrection before cleanup
                         // invalidates a clear sample; a late disappearance cannot undo RED.
                         double guard = SynNow + .15;
                         while (result == "clear" && SynNow < guard)
                         {
                             yield return null;
+                            if (tailExtendedForSourceTrail && SynNow >= trailDeadline) { result = "residual"; break; }
                             var late = Census("late", epoch, true);
                             if (late[0] > 0 || late[1] > 0) result = "residual";
                             else if (late[3] == 0 || late[4] != 0 || (needMuzzle && late[7] == 0))
