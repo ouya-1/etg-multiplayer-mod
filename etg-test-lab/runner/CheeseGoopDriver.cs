@@ -180,7 +180,9 @@ public sealed partial class EtgLabDriver
             }
             foreach (object tick in GoopQuiet(mod, p, tag)) yield return null;
             head += ",\"cut\":" + goopCut.ToString(Invariant);
-            if (sustained) head += ",\"holdSchema\":2,\"floor\":" + Floor() + ",\"epoch\":" + Member(mod,"sessionEpoch")
+            if (sustained) head += ",\"holdSchema\":2";
+            if (sustained || test == 333) head += ",\"clientSlot\":" + clientLabSlot
+                + ",\"floor\":" + Floor() + ",\"epoch\":" + Member(mod,"sessionEpoch")
                 + ",\"session\":" + Quote(Member(mod,"wireSessionId").ToString()) + ",\"pairBinding\":" + GoopPairBinding(mod);
             double due;
             bool valid = !local || (gun != null && gun == p.CurrentGun && !before.Contains(gun)
@@ -194,6 +196,12 @@ public sealed partial class EtgLabDriver
             if (local && valid)
             {
                 sweepHoldGun = gun;
+                int shotCount = 0;
+                Action<Projectile> shot = delegate(Projectile projectile) {
+                    if (projectile != null && ReferenceEquals(p.CurrentGun, gun)
+                        && ReferenceEquals(gun.CurrentOwner, p)) ++shotCount;
+                };
+                if (sustained) gun.PostProcessProjectile += shot;
                 try
                 {
                     Gun.AttackResult ar = gun.Attack();
@@ -205,7 +213,7 @@ public sealed partial class EtgLabDriver
                         gun.ContinueAttack();
                         if (sustained && sample <= 11 && SynNow >= pressed + .5 * sample)
                         {
-                            HoldSample(mod, p, tag, actor, sample, gun == p.CurrentGun && gun.IsFiring, gun, test == 132);
+                            HoldSample(mod, p, tag, actor, sample, gun, test == 132, shotCount);
                             OwnFile(tag + ".sample." + sample, tag);
                             ++sample;
                         }
@@ -222,14 +230,18 @@ public sealed partial class EtgLabDriver
                     gun.CeaseAttack(true);
                     EmitEvent("goop_fire",head + ",\"fired\":" + SynBool(ar == Gun.AttackResult.Success) + "}");
                 }
-                finally { sweepHoldGun = null; }
+                finally
+                {
+                    if (sustained) gun.PostProcessProjectile -= shot;
+                    sweepHoldGun = null;
+                }
             }
             else if (sustained && !local)
             {
                 for (int index = 1; index <= 11; ++index)
                 {
                     while (PickupRead(tag + ".sample." + index) == null) yield return null;
-                    HoldSample(mod, p, tag, actor, index, false, PickupObjectDatabase.GetById(id) as Gun, test == 132);
+                    HoldSample(mod, p, tag, actor, index, PickupObjectDatabase.GetById(id) as Gun, test == 132, -1);
                     OwnFile(tag + ".seen." + index, tag);
                 }
             }
@@ -283,7 +295,16 @@ public sealed partial class EtgLabDriver
         return peer==null ? 0u : (uint)Member(peer,"originBinding");
     }
 
-    void HoldSample(EtgMultiplayerPlugin mod, PlayerController p, string tag, string actor, int index, bool firing, Gun sourceGun, bool synergyWindow)
+    // Sample the actual journal head, not the dry barrier or an allocated but unappended ID.
+    // GoopCut on the receiver excludes unresolved holes and a still-uninstalled snapshot.
+    ulong HoldAppliedCut(EtgMultiplayerPlugin mod, object state)
+    {
+        if (role == "client") return (uint)typeof(EtgMultiplayerPlugin).GetMethod("GoopCut", Instance).Invoke(mod, null);
+        var journal = (IList)Member(state, "goopJournal");
+        return journal.Count == 0 ? 0UL : (ulong)Member(journal[journal.Count - 1], "opId");
+    }
+
+    void HoldSample(EtgMultiplayerPlugin mod, PlayerController p, string tag, string actor, int index, Gun sourceGun, bool synergyWindow, int shotCount)
     {
         if ((index == 3 || index == 9) && PeerFile("capture.test")) StartCoroutine(CaptureView(tag + "_" + index));
         object state = Member(mod, "goopState");
@@ -293,6 +314,23 @@ public sealed partial class EtgLabDriver
         var pending = (ICollection)Member(state,"pendingGoopOps");
         float age = 0;
         foreach (object next in pending) { age = BraveTime.ScaledTimeSinceStartup - (float)Member(next,"admittedAt"); break; }
+        // Unity's ClipShotsRemaining getter can clamp by writing to numberShotsFired.
+        // Read the same counters directly; sampling must never change the gun being observed.
+        bool local = actor == role;
+        bool sameGun = local && sourceGun != null && ReferenceEquals(sourceGun, p.CurrentGun);
+        bool isFiring = local && sourceGun != null && sourceGun.IsFiring;
+        int clip = -1; string cooldown = "null";
+        if (local && sourceGun != null && sourceGun.DefaultModule != null && sourceGun.RuntimeModuleData != null)
+        {
+            ModuleShootData data;
+            if (sourceGun.RuntimeModuleData.TryGetValue(sourceGun.DefaultModule, out data) && data != null)
+            {
+                int capacity = sourceGun.DefaultModule.GetModNumberOfShotsInClip(sourceGun.CurrentOwner);
+                clip = capacity > 0 ? Math.Min(sourceGun.ammo, capacity - data.numberShotsFired) : sourceGun.ammo;
+                cooldown = SynBool(data.onCooldown);
+            }
+        }
+        ulong appliedCut = HoldAppliedCut(mod, state);
         string observation = (string)PickupProbe("GroundHoldObservation",tag,sourceGun,synergyWindow,Member(state,"goopDefinitions"));
         int backlog = ((ICollection)Member(state,"goopBatch")).Count - (int)Member(capture,"BatchSent");
         foreach (var manager in StaticReferenceManager.AllGoops)
@@ -303,7 +341,13 @@ public sealed partial class EtgLabDriver
             water += cells.Count;
             foreach (object cell in cells.Values) if ((bool)Member(cell, "IsElectrified")) ++electric;
         }
-        EmitEvent("hold_ground", "{\"holdId\":" + Quote(tag) + ",\"sample\":" + index + ",\"firing\":" + SynBool(firing)
+        EmitEvent("hold_ground", "{\"holdId\":" + Quote(tag) + ",\"sample\":" + index + ",\"firing\":" + SynBool(sameGun && isFiring)
+            + ",\"appliedCut\":" + appliedCut + ",\"gunMatches\":" + (local ? SynBool(sameGun) : "null")
+            + ",\"sourceGunId\":" + (sourceGun == null ? -1 : sourceGun.PickupObjectId)
+            + ",\"currentGunId\":" + (!local || p.CurrentGun == null ? -1 : p.CurrentGun.PickupObjectId)
+            + ",\"isFiring\":" + (local ? SynBool(isFiring) : "null") + ",\"shotCount\":" + shotCount
+            + ",\"ammo\":" + (!local || sourceGun == null ? -1 : sourceGun.CurrentAmmo)
+            + ",\"clip\":" + clip + ",\"onCooldown\":" + cooldown
             + ",\"session\":" + Quote(Member(mod,"wireSessionId").ToString()) + ",\"epoch\":" + Member(mod,"sessionEpoch")
             + ",\"floor\":" + Floor() + ",\"room\":" + Quote(SSRoomKey(p.CurrentRoom)) + ",\"cut\":" + goopCut
             + ",\"actor\":" + Quote(actor) + ",\"slot\":" + (actor == "host" ? 0 : clientLabSlot)

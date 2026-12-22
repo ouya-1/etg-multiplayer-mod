@@ -38,6 +38,72 @@ public sealed partial class RuntimeDiffProbe
     static string holdTransform;
     static ulong holdQueuedOp;
     static Dictionary<string,string> trialGround;
+    static DeadlyDeadlyGoopManager holdElectricManager;
+    static int holdElectricDefinition;
+    struct ElectricVisit
+    {
+        public DeadlyDeadlyGoopManager.GoopPositionData cell;
+        public bool before, delayed;
+        public ulong op;
+    }
+    // A coroutine can resume after ApplyGoopOp has returned. A matching position or
+    // time is NOT ownership: the active native flood must carry this op and manager.
+    static bool ElectricScope(DeadlyDeadlyGoopManager manager,out bool delayed)
+    {
+        delayed=false;
+        if(groundCase==null || holdTransform!="electric" || holdQueuedOp==0 ||
+            holdGoopState==null || active.role!="client" || !ReferenceEquals(manager,holdElectricManager) ||
+            holdRegistry==null || holdElectricDefinition<0 || holdElectricDefinition>=holdRegistry.Count ||
+            !ReferenceEquals(holdRegistry[holdElectricDefinition],manager.goopDefinition)) return false;
+        bool direct=trialGround!=null && (bool)GroundRead(holdGoopState,"applyingNetworkGoop") &&
+            (ulong)GroundRead(GroundRead(holdGoopState,"Causality"),"OpId")==holdQueuedOp;
+        object flood=GroundRead(holdGoopState,"goopTransformFlood");
+        if(flood==null) return direct;
+        object timing=GroundRead(flood,"timing");
+        if(timing==null || (ulong)GroundRead(timing,"opId")!=holdQueuedOp ||
+            !ReferenceEquals(GroundRead(timing,"manager"),manager) ||
+            (int)GroundRead(timing,"generation")!=(int)GroundRead(holdGoopState,"goopTransformGeneration")) return false;
+        delayed=!direct;
+        return direct || holdFirst.ContainsKey("applied");
+    }
+    static void ElectricMark(string name,string fields,bool delayed)
+    {
+        var target=delayed ? holdFirst : trialGround;
+        if(target!=null && !target.ContainsKey(name))
+            target.Add(name,"{\"frame\":"+UnityEngine.Time.frameCount+fields+"}");
+    }
+    static string ElectricFields(DeadlyDeadlyGoopManager m,IntVector2 pos,bool delayed)
+    {
+        return ",\"opId\":"+holdQueuedOp+",\"definition\":"+Quote(m.goopDefinition.name)+
+            ",\"defIndex\":"+holdElectricDefinition+",\"cellX\":"+pos.x+",\"cellY\":"+pos.y+",\"async\":"+Yes(delayed);
+    }
+    static void GroundBeforeElectric(DeadlyDeadlyGoopManager __instance,IntVector2 __0,out ElectricVisit __state)
+    {
+        __state=default(ElectricVisit);
+        bool delayed;
+        if(!ElectricScope(__instance,out delayed)) return;
+        var map=(IDictionary)GroundRead(__instance,"m_goopedCells");
+        var data=map==null ? null : map[__0] as DeadlyDeadlyGoopManager.GoopPositionData;
+        if(data==null) return;
+        __state.cell=data; __state.before=data.IsElectrified; __state.delayed=delayed; __state.op=holdQueuedOp;
+    }
+    static void GroundAfterElectric(DeadlyDeadlyGoopManager __instance,IntVector2 __0,ElectricVisit __state,bool __runOriginal)
+    {
+        if(!__runOriginal || __state.cell==null || __state.op!=holdQueuedOp) return;
+        bool delayed;
+        if(!ElectricScope(__instance,out delayed) || delayed!=__state.delayed) return;
+        var map=(IDictionary)GroundRead(__instance,"m_goopedCells");
+        if(map==null || !ReferenceEquals(map[__0],__state.cell)) return;
+        bool after=__state.cell.IsElectrified;
+        string fields=ElectricFields(__instance,__0,delayed)+",\"beforeElectric\":"+Yes(__state.before)+",\"afterElectric\":"+Yes(after);
+        if(!__state.before && after)
+        {
+            ElectricMark("electricChanged",fields,delayed);
+            ElectricMark("nativeCell",fields,delayed);
+        }
+        if(__state.before && after) ElectricMark("electricAlreadyCharged",fields,delayed);
+        if(delayed) ElectricMark("electricAsync",fields,true);
+    }
     static void GroundHoldArm(object state,string transform)
     {
         holdGoopState=state;
@@ -114,6 +180,14 @@ public sealed partial class RuntimeDiffProbe
     static void GroundDirty(DeadlyDeadlyGoopManager __instance,IntVector2 __0,bool __runOriginal)
     {
         if (groundCase==null || !__runOriginal || __instance.goopDefinition==null) return;
+        if(holdTransform=="electric" && active.role=="client")
+        {
+            // SetDirty is a presentation signal, not proof of a charge transition.
+            bool delayed;
+            if(!holdFirst.ContainsKey("dirty") && ElectricScope(__instance,out delayed))
+                ElectricMark("dirty",ElectricFields(__instance,__0,delayed),delayed);
+            return;
+        }
         if (holdRegistry==null || (holdFirst.ContainsKey("nativeCell") && holdFirst.ContainsKey("dirty"))) return;
         int index=holdRegistry.IndexOf(__instance.goopDefinition);
         if(index<0) return;
@@ -148,9 +222,11 @@ public sealed partial class RuntimeDiffProbe
         foreach(var m in StaticReferenceManager.AllGoops)
             if(m!=null && def!=null && m.goopDefinition==def) { if(found!=null) return; found=m; }
         if(found==null) return;
+        if(holdTransform=="electric") { holdElectricManager=found; holdElectricDefinition=index; }
         var map=(IDictionary)GroundRead(found,"m_goopedCells");
         if(map==null || map.Count>4096) return;
         var rows=new List<string>();
+        var chargedBefore=new List<string>();
         foreach(DictionaryEntry entry in map)
         {
             if(entry.Value==null) return;
@@ -158,11 +234,47 @@ public sealed partial class RuntimeDiffProbe
             float life=(float)GroundRead(entry.Value,"remainingLifespan");
             bool finiteLife=def.usesLifespan || (bool)GroundRead(entry.Value,"lifespanOverridden");
             bool live=!finiteLife || life>def.fadePeriod;
+            if(holdTransform=="electric" && (bool)GroundRead(entry.Value,"IsElectrified"))
+                chargedBefore.Add("["+pos.x+","+pos.y+"]");
             rows.Add("["+pos.x+","+pos.y+","+Yes((bool)GroundRead(entry.Value,"IsFrozen"))+","+Yes(live)+"]");
         }
         trialGround.Add("applyBefore","{\"frame\":"+UnityEngine.Time.frameCount+OpTrace(__0,"kind")+
             ",\"definition\":"+Quote(def.name)+",\"canIgnite\":"+Yes(def.CanBeIgnited)+
-            ",\"canElectrify\":"+Yes(def.CanBeElectrified)+",\"cells\":["+String.Join(",",rows.ToArray())+"]}");
+            ",\"canElectrify\":"+Yes(def.CanBeElectrified)+",\"chargedBefore\":["+String.Join(",",chargedBefore.ToArray())+"],\"cells\":["+String.Join(",",rows.ToArray())+"]}");
+    }
+
+    // These hooks report committed actions, not a request, inferred queue gap, or a quiet frame.
+    static void GroundSnapshot(object mod,string phase,uint id,ulong cut,uint hash,int floor,int receiver,uint binding)
+    {
+        if(groundCase==null || !groundCase.StartsWith("goop_333_",StringComparison.Ordinal)) return;
+        FlushGroundOps();
+        active.Add("goop_snapshot","{\"caseId\":"+Quote(groundCase)+",\"phase\":"+Quote(phase)+
+            ",\"baselineId\":"+id+",\"opCut\":"+cut+",\"aggregate\":"+hash+
+            ",\"session\":"+Quote(GroundRead(mod,"wireSessionId").ToString())+",\"epoch\":"+GroundRead(mod,"sessionEpoch")+
+            ",\"floor\":"+floor+",\"receiver\":"+receiver+",\"binding\":"+binding+"}");
+    }
+    static void GroundBaselineOffered(object __instance,object __0,uint __1,List<byte[]> __2,bool __runOriginal)
+    {
+        if(!__runOriginal || groundCase==null || !groundCase.StartsWith("goop_333_",StringComparison.Ordinal)
+            || __0==null || __2==null || __2.Count<2) return;
+        byte[] begin=__2[0], end=__2[__2.Count-1];
+        if(begin==null || begin.Length!=36 || begin[4]!=0x4d || end==null || end.Length!=14 || end[4]!=0x4f
+            || BitConverter.ToUInt32(begin,6)!=__1 || BitConverter.ToUInt32(end,6)!=__1) return;
+        // Called only after tracker.TryOpen for this exact peer; use the immutable transfer, not a later host cut.
+        GroundSnapshot(__instance,"offer",__1,BitConverter.ToUInt64(begin,28),BitConverter.ToUInt32(end,10),
+            Convert.ToInt32(GroundRead(__instance,"GoopTransferFloor")),Convert.ToInt32(GroundRead(__0,"assignedSlot")),
+            Convert.ToUInt32(GroundRead(__0,"originBinding")));
+    }
+    static void GroundBaselineInstalled(object __instance,uint __0,bool __runOriginal)
+    {
+        if(!__runOriginal || groundCase==null || !groundCase.StartsWith("goop_333_",StringComparison.Ordinal)) return;
+        // MarkGoopBaselineVerified runs only after successful install, sent receipt and PublishGoopBaselineCut.
+        object receipt=GroundRead(GroundRead(__instance,"baselineReceipts"),"LastApplied");
+        if(receipt==null || Convert.ToUInt32(GroundRead(receipt,"BaselineId"))!=__0
+            || Convert.ToUInt32(GroundRead(__instance,"clientGoopBaselineId"))!=__0) return;
+        GroundSnapshot(__instance,"installed",__0,Convert.ToUInt64(GroundRead(__instance,"clientGoopBaselineOpCut")),
+            Convert.ToUInt32(GroundRead(receipt,"AggregateHash")),Convert.ToInt32(GroundRead(receipt,"Floor")),
+            Convert.ToInt32(GroundRead(__instance,"mySlot")),Convert.ToUInt32(GroundRead(__instance,"localOriginBinding")));
     }
 
     partial void InstallCheeseGoopProbe(string labScenario)
@@ -174,13 +286,16 @@ public sealed partial class RuntimeDiffProbe
             {
                 Type journal = t.Assembly.GetType("EtgMultiplayer.GoopLiveJournalPolicy", true);
                 Patch(AccessTools.Method(journal,"Append"),null,"GroundPublished");
+                Patch(AccessTools.Method(t,"NoteGoopChargeTransfer"),null,"GroundBaselineOffered");
                 Patch(AccessTools.Method(t,"HandleGunGoop"),"GroundBeforeAccept","GroundAccepted");
                 Patch(AccessTools.Method(t,"BroadcastWorldPacket",new Type[]{typeof(byte[])}),null,"GroundBroadcast");
             }
             else
             {
+                Patch(AccessTools.Method(typeof(DeadlyDeadlyGoopManager),"ElectrifyCell",new Type[]{typeof(IntVector2)}),"GroundBeforeElectric","GroundAfterElectric");
                 Patch(AccessTools.Method(t,"ApplyGoopOp"),"GroundBeforeReplay","GroundReplayed");
                 Patch(AccessTools.Method(t,"SendWorldPacket"),null,"GroundIntent");
+                Patch(AccessTools.Method(t,"MarkGoopBaselineVerified"),null,"GroundBaselineInstalled");
                 Patch(AccessTools.Method(t,"HandleGoopOps"),"GroundBeforeQueue","GroundQueued");
             }
             Patch(AccessTools.Method(typeof(DeadlyDeadlyGoopManager),"SetDirty", new Type[]{typeof(IntVector2)}),null,"GroundDirty");
@@ -262,6 +377,10 @@ public sealed partial class RuntimeDiffProbe
     static bool HoldsDefinition(Gun gun,bool synergy,GoopDefinition definition)
     {
         if (definition==null || gun==null) return false;
+        // 132 is a catalog entry index, not a CustomSynergyType enum value.
+        var db=GameManager.Instance==null ? null : GameManager.Instance.SynergyManager;
+        var entry=db==null || db.synergies==null || db.synergies.Length<=132 ? null : db.synergies[132];
+        if(synergy && (entry==null || entry.bonusSynergies==null)) return false;
         var modules=gun.Volley==null ? null : gun.Volley.projectiles;
         int count=modules==null ? 1 : modules.Count;
         for(int n=0;n<count;n++)
@@ -272,8 +391,8 @@ public sealed partial class RuntimeDiffProbe
             {
                 if(projectile==null) continue;
                 foreach(var gm in projectile.GetComponents<GoopModifier>())
-                    if(gm.goopDefinition==definition && gm.IsSynergyContingent==synergy &&
-                        (!synergy || (int)gm.RequiredSynergy==132)) return true;
+                    if(ReferenceEquals(gm.goopDefinition,definition) && gm.IsSynergyContingent==synergy &&
+                        (!synergy || entry.bonusSynergies.Contains(gm.RequiredSynergy))) return true;
             }
         }
         return false;
@@ -344,6 +463,7 @@ public sealed partial class RuntimeDiffProbe
             string def=definition==null ? null : definition.name;
             int index=registry==null || definition==null ? -1 : registry.IndexOf(definition);
             var transparent=new HashSet<IntVector2>();
+            // This is CPU mesh/vertex-alpha evidence, including on NullDevice; never desktop pixels.
             var drawn=DrawnCells(m,map,camera,planes,transparent);
             var clearKeys=new List<string>();
             foreach(var cell in transparent) clearKeys.Add("["+cell.x+","+cell.y+"]");
@@ -367,7 +487,9 @@ public sealed partial class RuntimeDiffProbe
         }
         var markers=new List<string>();
         foreach(var kv in holdFirst) markers.Add(Quote(kv.Key)+":"+kv.Value);
-        return ",\"observed\":"+Yes(groundCase==tag && groundInstalled)+",\"defs\":["+String.Join(",",defs.ToArray())
+        return ",\"observed\":"+Yes(groundCase==tag && groundInstalled)+",\"cameraPresent\":"+Yes(camera!=null)
+            +",\"meshEvidence\":\"cpuGeometry\",\"desktopPixelsObserved\":false"
+            +",\"graphicsDevice\":"+Quote(UnityEngine.SystemInfo.graphicsDeviceType.ToString())+",\"defs\":["+String.Join(",",defs.ToArray())
             +"],\"first\":{"+String.Join(",",markers.ToArray())+"},\"sentGoopBytes\":"+holdSentBytes+",\"admittedGoopBytes\":"+holdRecvBytes;
     }
 
@@ -377,6 +499,7 @@ public sealed partial class RuntimeDiffProbe
         {
             groundCase = tag;
             holdFirst.Clear(); holdSentBytes=holdRecvBytes=0; holdRegistry=null; holdGoopState=null; holdTransform=null; holdQueuedOp=0; trialGround=null;
+            holdElectricManager=null; holdElectricDefinition=-1;
             groundTotal = groundApplied = 0;
         }
         FlushGroundOps();
