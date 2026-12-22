@@ -4281,6 +4281,15 @@
       "review": "Restored high-priority P1 offline test verified passing."
     },
     {
+      "path": "offline/Presentation/test_3328_detached_trail_lifetime.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks detached trail handoff, mesh lifetime, and End handling in legacy and P2 paths using in-memory production source projections."
+    },
+    {
       "path": "offline/Presentation/test_authored_audio_delivery_alloc.ps1",
       "capabilities": [
         "offline",

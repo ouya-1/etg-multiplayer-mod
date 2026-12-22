@@ -40,7 +40,8 @@ $paths = @(
     Slice 'private sealed class PlayerMeshFrame' 'private sealed class LocalPlayerMesh'
     Slice 'private static int[] GetSharedPatternIndices' 'private void ReturnSendQueueBuffers'
     Slice 'private static bool ValidQuadPattern' 'private void DiscoverLocalPlayerMeshesFromRegistry'
-    Slice 'private static bool ReadLocalPlayerMesh' 'private int ResolveLocalBeamGunId('
+    # This fixture exercises the geometry reader, not the separate trail-lifetime caller.
+    Slice 'private static bool ReadLocalPlayerMesh' 'private enum LocalMeshRead'
     Slice 'private byte[] BuildPlayerMeshPacket' 'int packetLen = PlayerMeshHeaderSize'
     'throw new Exception("non-beam send"); }'
     Slice 'private void OnGenericBeamDirty' 'if (!IsCompletePlayerMesh(packet))'

@@ -419,7 +419,30 @@ namespace EtgMultiplayer
                 }
             }
 
-            public Projectile projectile;
+            // Original source identity is independent of the (possibly generic) wire header.
+            // Keep a value snapshot: the input is a cached descriptor, not the mesh's identity.
+            private bool hasSource;
+            private int sourceOwner;
+            private byte sourceKind, sourceModule, sourceVariant;
+            private ushort sourceTemplate;
+
+            public void RememberSource(NetworkProjectile source)
+            {
+                hasSource = source != null;
+                if (!hasSource) return; // No trusted descriptor, including on a recycled mesh.
+                sourceOwner = source.owner; sourceKind = source.kind; sourceTemplate = source.template;
+                sourceModule = source.module; sourceVariant = source.variant;
+            }
+
+            public bool MatchesSource(NetworkProjectile source)
+            {
+                return hasSource && source != null && sourceOwner == source.owner
+                    && sourceKind == source.kind && sourceTemplate == source.template
+                    && sourceModule == source.module && sourceVariant == source.variant;
+            }
+
+            public Projectile projectile; // Original Registry owner; never retargeted on reuse.
+            public PlayerTrailSource trail;
             public tk2dBaseSprite sprite;
             public tk2dSpriteCollectionData collection;
             public PlayerMeshFrame frame;
@@ -464,6 +487,13 @@ namespace EtgMultiplayer
 
         private sealed class PlayerTrailSource
         {
+            public TrailController component;
+            public SpeculativeRigidbody originalBody;
+            public MeshFilter filter;
+            public LocalPlayerMesh binding;
+            public uint wire;
+            public byte part;
+            public bool closed;
             public Projectile projectile;
             public NetworkProjectile description;
             // #304 P2: the only sprite memo P2 keeps. The optimized scan resolves the trail's
@@ -903,8 +933,14 @@ namespace EtgMultiplayer
             if (projectile == null || projectile.Owner != GameManager.Instance.PrimaryPlayer || sprite == null || sprite.Collection == null
                 || mod.ShadowDrawsPlayerShot(GameManager.Instance.PrimaryPlayer, projectile)) return;
             NetworkProjectile description = mod.DescribePlayerShot(projectile);
-            if (description != null) mod.localPlayerTrails[__instance] = new PlayerTrailSource {
-                projectile = projectile, description = description };
+            if (description == null || __instance.transform.IsChildOf(projectile.transform)
+                || mod.localPlayerTrails.ContainsKey(__instance)) return;
+            PlayerTrailSource source = new PlayerTrailSource { component = __instance, originalBody = __instance.specRigidbody,
+                projectile = projectile, filter = __instance.GetComponent<MeshFilter>(),
+                description = new NetworkProjectile { kind = description.kind, template = description.template,
+                    module = description.module, variant = description.variant, owner = description.owner } };
+            mod.localPlayerTrails.Add(__instance, source);
+            mod.CaptureRegisteredPlayerTrail(source, __instance.GetComponent<tk2dBaseSprite>());
         }
 
         public static void PlayerChainLightningLinkUpdated(ChainLightningModifier __instance, tk2dTiledSprite ___m_extantLink)
@@ -1227,18 +1263,61 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<TrailController, PlayerTrailSource> pair in scratchTrailSnapshot)
             {
                 if (pair.Key == null) { localPlayerTrails.Remove(pair.Key); continue; }
-                CaptureLocalPlayerMesh(pair.Value.projectile, pair.Key.GetComponent<tk2dBaseSprite>(), ref pair.Value.description);
+                CaptureRegisteredPlayerTrail(pair.Value, pair.Key.GetComponent<tk2dBaseSprite>());
             }
+        }
+
+        private static bool SameTrailBinding(PlayerTrailSource source, MeshFilter filter, LocalPlayerMesh local)
+        {
+            return source != null && !source.closed && ReferenceEquals(source.binding, local)
+                && ReferenceEquals(source.filter, filter) && ReferenceEquals(local.trail, source)
+                && source.wire == local.frame.shot.id && source.part == local.frame.part;
+        }
+
+        private void CaptureRegisteredPlayerTrail(PlayerTrailSource source, tk2dBaseSprite sprite)
+        {
+            if (source.closed || source.wire != 0 || source.component == null || sprite == null
+                || !ReferenceEquals(sprite.gameObject, source.component.gameObject)) return;
+            MeshFilter candidate = sprite.GetComponent<MeshFilter>();
+            if (ReferenceEquals(source.filter, null)) source.filter = candidate; // first view can trail Start
+            if (candidate == null || !ReferenceEquals(source.filter, candidate)) return;
+            LocalPlayerMesh local;
+            if (!localPlayerMeshes.TryGetValue(source.filter, out local))
+            {
+                // The projectile may already be on its next borrow. Only the frozen descriptor
+                // and this component's own view are allowed to choose the original part.
+                NetworkProjectile frozen = source.description;
+                CaptureLocalPlayerMeshInternal(null, sprite, ref frozen, 0, false, false, null, source);
+                if (!localPlayerMeshes.TryGetValue(source.filter, out local)) return;
+            }
+            // ReconcileBeamSprites can register the child before TrailController.Start detaches it.
+            // Never transfer the beam body (including a sub-beam's own body) or an untracked mesh effect.
+            bool beamChild = local.isBeam && local.isSubSprite && !local.frame.primaryBeam && local.trackedBeam != null
+                && !ReferenceEquals(local.trackedBeam.bodySprite, sprite)
+                && ReferenceEquals(local.trackedBeam.projectile, source.projectile)
+                && ReferenceEquals(sprite.GetComponent<TrailController>(), source.component);
+            if (local.trail != null || (local.isBeam && !beamChild) || !ReferenceEquals(local.projectile, source.projectile)
+                || !ReferenceEquals(local.sprite, sprite) || local.collection != sprite.Collection
+                || !local.MatchesSource(source.description))
+                return;
+            // Preserve the admitted part, wire, send state and registry owner; only transfer lifetime.
+            source.binding = local; source.wire = local.frame.shot.id; source.part = local.frame.part;
+            local.trail = source;
+            if (beamChild) { local.trackedBeam = null; local.seenOnBeam = false; }
         }
 
         private void CaptureLocalPlayerMesh(Projectile projectile, tk2dBaseSprite sprite, ref NetworkProjectile description, byte part = 0)
         {
+            PlayerTrailSource registered;
+            TrailController trail = sprite != null ? sprite.GetComponent<TrailController>() : null;
+            if (trail != null && localPlayerTrails.TryGetValue(trail, out registered))
+            { CaptureRegisteredPlayerTrail(registered, sprite); return; }
             bool isBeam = projectile != null && projectile.GetComponent<BeamController>() != null;
             CaptureLocalPlayerMeshInternal(projectile, sprite, ref description, part, isBeam, false, null);
         }
 
         private void CaptureLocalPlayerMeshInternal(Projectile projectile, tk2dBaseSprite sprite, ref NetworkProjectile description,
-            byte part, bool isBeam, bool isSubSprite, TrackedLocalBeam tracked)
+            byte part, bool isBeam, bool isSubSprite, TrackedLocalBeam tracked, PlayerTrailSource registered = null)
         {
             if (sprite == null || !sprite.gameObject.activeInHierarchy || sprite.Collection == null
                 || sprite.renderer == null || !sprite.renderer.enabled) return;
@@ -1250,6 +1329,7 @@ namespace EtgMultiplayer
             LocalPlayerMesh previous;
             if (localPlayerMeshes.TryGetValue(filter, out previous))
             {
+                if (previous.trail != null) return;
                 if (previous.collection == sprite.Collection && previous.projectile == projectile
                     && previous.sprite == sprite && (tracked == null || previous.trackedBeam == tracked))
                 {
@@ -1333,7 +1413,8 @@ namespace EtgMultiplayer
             }
             frame.shot.id = playerMeshIdCursor.AllocateMeshId();
             if (captured == null) captured = new LocalPlayerMesh();
-            captured.projectile = projectile;
+            captured.RememberSource(description);
+            captured.projectile = registered != null ? registered.projectile : projectile;
             captured.sprite = sprite;
             captured.collection = sprite.Collection;
             frame.primaryBeam = primaryBeam;
@@ -1350,7 +1431,7 @@ namespace EtgMultiplayer
             tk2dBaseSprite sprite = local.sprite;
             if (filter == null || sprite == null || !filter.gameObject.activeInHierarchy) return false;
             var meshRenderer = sprite.renderer;
-            if (!meshRenderer.enabled) return false;
+            if (meshRenderer == null || !meshRenderer.enabled) return false;
             Mesh mesh = filter.sharedMesh;
             if (mesh == null || mesh.vertexCount <= 0
                 || mesh.vertexCount % 4 != 0 || mesh.subMeshCount != 1) return false;
@@ -1409,6 +1490,31 @@ namespace EtgMultiplayer
             { frame.flags |= 8; frame.tint = material.GetColor("_TintColor"); }
             frame.vertexCount = activeVertices;
             return true;
+        }
+
+        private enum LocalMeshRead { Readable, Unknown, Terminal }
+
+        private static LocalMeshRead ReadPlayerMeshLifetime(MeshFilter filter, LocalPlayerMesh local)
+        {
+            PlayerTrailSource source = local.trail;
+            if (source == null) return ReadLocalPlayerMesh(filter, local) ? LocalMeshRead.Readable : LocalMeshRead.Terminal;
+            if (!SameTrailBinding(source, filter, local)) return LocalMeshRead.Unknown;
+            if (source.component == null) return LocalMeshRead.Terminal; // Unity destroyed, not a missing view.
+            Mesh view = filter != null ? filter.sharedMesh : null;
+            if (view == null || view.subMeshCount != 1 || view.GetTopology(0) != MeshTopology.Triangles)
+                return LocalMeshRead.Unknown;
+            if (ReadLocalPlayerMesh(filter, local)) return LocalMeshRead.Readable;
+            // Never infer retirement from a pool event, disabled renderer, or raw vertex capacity.
+            // The rigidbody captured at Start must actually be destroyed; until then the native
+            // component can extend again. Unreadable/malformed topology isn't an empty draw.
+            if (source.originalBody != null || filter == null || local.sprite == null || !filter.gameObject.activeInHierarchy
+                || local.sprite.renderer == null || !local.sprite.renderer.enabled) return LocalMeshRead.Unknown;
+            if (view.vertexCount % 4 != 0) return LocalMeshRead.Unknown;
+            view.GetTriangles(playerMeshIndices, 0);
+            if (playerMeshIndices.Count % 6 != 0) return LocalMeshRead.Unknown;
+            for (int i = 0; i < playerMeshIndices.Count; i++)
+                if (playerMeshIndices[i] != 0) return LocalMeshRead.Unknown;
+            return LocalMeshRead.Terminal;
         }
 
         private int ResolveLocalBeamGunId(Projectile projectile)
@@ -2610,6 +2716,7 @@ namespace EtgMultiplayer
             if (!localPlayerMeshes.TryGetValue(filter, out local)) return;
             if (pendingPlayerMeshEnds.Count == 0)
                 playerMeshTimer = Mathf.Min(playerMeshTimer, 0.016f);
+            if (SameTrailBinding(local.trail, filter, local)) { local.trail.closed = true; local.trail.binding = null; }
             pendingPlayerMeshEnds[local.frame.shot.id] = Time.unscaledTime + 1f;
             if (local.queuedBytes > 0)
             {
@@ -2644,7 +2751,9 @@ namespace EtgMultiplayer
             scratchMeshSnapshot.Clear();
             foreach (KeyValuePair<MeshFilter, LocalPlayerMesh> entry in localPlayerMeshes) scratchMeshSnapshot.Add(entry);
             foreach (KeyValuePair<MeshFilter, LocalPlayerMesh> pair in scratchMeshSnapshot)
-                if (pair.Value.projectile == projectile) ForgetLocalPlayerMesh(pair.Key);
+                if (ReferenceEquals(pair.Value.projectile, projectile)
+                    && !(SameTrailBinding(pair.Value.trail, pair.Key, pair.Value) && pair.Value.trail.component != null))
+                    ForgetLocalPlayerMesh(pair.Key);
         }
 
         private bool HandlePlayerMeshEnds(byte[] packet, out PlayerShotOwnerLease lease)
@@ -3034,7 +3143,9 @@ namespace EtgMultiplayer
                             meshTier0Cursor = (meshTier0Cursor + 1) % t0Count;
                             inspected0++;
                         }
-                        if (!ReadLocalPlayerMesh(pair.Key, pair.Value)) { ForgetLocalPlayerMesh(pair.Key); continue; }
+                        LocalMeshRead read = ReadPlayerMeshLifetime(pair.Key, pair.Value);
+                        if (read == LocalMeshRead.Terminal) ForgetLocalPlayerMesh(pair.Key);
+                        if (read != LocalMeshRead.Readable) continue;
                         ApplyLocalMeshTopologyLod(pair.Value, localBeamRegistry.Count);
                         long before = meshFramesStartedThisTick;
                         ServiceLocalPlayerMesh(pair.Value, sequence, ref budget);
