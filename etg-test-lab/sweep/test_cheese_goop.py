@@ -1,6 +1,6 @@
 from copy import deepcopy
 from analyze_item_sweep import cheese,quantity
-from analyze_gun_goop import GROUND,grade,grade_hold,ROLES
+from analyze_gun_goop import GROUND,grade,grade_hold,hold_cases,ROLES
 from analyze_sweep import witness_count,loop_closed,shot_path
 
 def fixture(n,a,batches=None):
@@ -183,4 +183,215 @@ for actor in ROLES:
     visual["wire"] = 4
     paths = shot_path(shots, "test", actor)
     assert len(paths) == 2 and not paths[0]["drawn"] and not paths[1]["native"]
+# New native hold schema. Distinct real sample frames and pre-release peer receipts,
+# not eleven copies of the eventual post-release grid.
+def observed_hold(test,actor):
+    material=GROUND[test]; tag=f"goop_{test}_{actor}"; out={}
+    asset={"blood":"Blood Goop","water":"Water Goop","napalm":"NapalmGoopThatWorks"}.get(material)
+    for role in ROLES:
+        h=dict(caseId=tag,valid=True,roomKey="room",cut=100,slot=int(actor=="client"),actor=actor,
+               session="session",epoch=3,floor=1,pairBinding=12,holdSchema=2)
+        rows=out[role]=[dict(type="goop_begin",frame=0,tMonoMs=0,payload=h)]
+        rows.append(dict(type="hold_open",frame=0,tMonoMs=1,payload=dict(holdId=tag)))
+        rid=-21 if role=="host" else -42
+        op=dict(frame=1,opId=101,defIndex=2,kind={"napalm":5,"water":7}.get(material,0),x=1.,y=1.25,bx=.5,by=0.,cx=0.)
+        intent=dict(frame=1,intentSeq=2,binding=12,slot=1,floor=1,x=4,y=5)
+        cell=dict(frame=1,definition=asset,defIndex=2,cellX=4,cellY=5)
+        if role=="client": cell["opId"]=op["opId"]
+        first={"nativeCell":cell.copy(),"dirty":cell.copy(),"drawableChunk":dict(cell,renderer=rid)}
+        for k in (("append","broadcast") if role=="host" else ("enqueued","applied")): first[k]=dict(op)
+        if role=="client" and material in ("water","napalm"):
+            first["applyBefore"]=dict(op,definition=asset,canIgnite=material=="napalm",canElectrify=material=="water",cells=[[4,5,False,True],[4,6,False,True]])
+        if actor=="client": first["intentAccepted" if role=="host" else "intentSendCall"]=intent
+        for i in range(1,12):
+            defs=[] if material is None else [dict(definition=asset,defIndex=2,sourceDefinition=True,cells=[[4,5+j,material=="napalm",material=="water",False,rid] for j in range(i+1)],drawableChunks=1)]
+            p=dict(holdId=tag,sample=i,room="room",cut=100,slot=h["slot"],actor=actor,session="session",
+                   epoch=3,floor=1,pairBinding=12,observed=True,firing=role==actor,synergy132=material=="napalm",
+                   defs=defs,first=deepcopy(first) if material else {},pending=0,pendingOldestMs=0,unsent=0,
+                   definitionMisses=0,phase=0,sentGoopBytes=60*i,admittedGoopBytes=60*i)
+            rows.append(dict(type="hold_ground",frame=i,tMonoMs=i*500+int(role!=actor),payload=p))
+        if role==actor: rows.append(dict(type="hold_release",frame=15,tMonoMs=6000,payload=dict(holdId=tag,heldMs=6000,seen=11)))
+        rows.append(dict(type="goop_end",frame=16,tMonoMs=6100,payload=h.copy()))
+    return out
+
+s5checks=0
+def hold_expect(data,actor,test,status):
+    global s5checks
+    got=grade_hold(data,actor,test)
+    assert got[0]==status,(actor,test,got,status)
+    s5checks+=1
+for actor in ROLES:
+    peer="client" if actor=="host" else "host"
+    for n in (384,132,333,608):
+        d=observed_hold(n,actor)
+        hold_expect(d,actor,n,"GREEN")
+        d[peer][6]["payload"]["pairBinding"]+=1
+        hold_expect(d,actor,n,"INVALID")
+    d=observed_hold(384,actor)
+    d[peer][2]["payload"]["defs"]=[dict(definition="napalm",cells=[[3,4]],burn=1,charge=0,drawableChunks=1)]
+    hold_expect(d,actor,384,"RED")
+    for key,val,role,status in (("floor",2,peer,"INVALID"),("synergy132",False,actor,"INVALID"),("observed",False,peer,"YELLOW")):
+        d=observed_hold(132,actor); d[role][2]["payload"][key]=val
+        hold_expect(d,actor,132,status)
+    d=observed_hold(333,actor)
+    for e in d[peer]:
+        if e["type"]!="hold_ground": continue
+        p=e["payload"]; p["first"].pop("drawableChunk"); g=p["defs"][0]
+        g["drawableChunks"]=0
+        for row in g["cells"]: row[5]=0  # unreadable/out of view, no transparency observation
+    hold_expect(d,actor,333,"YELLOW")
+    d=observed_hold(608,actor); del d[peer][3]
+    hold_expect(d,actor,608,"YELLOW")
+    d=observed_hold(333,actor); d[peer][4]["payload"]["defs"]=[] # updates only after release cannot pass
+    hold_expect(d,actor,333,"RED")
+    for bad in ("moved","lookalike","wrong-definition","empty","late","wrong-cell","wrong-renderer",
+                "split-chain","wrong-index","only-transparent-converted","drop-version",
+                "peer-partial-conversion","translated-chain","dirty-neighbour","dirty-undrawn-in-shape","one-transparent"):
+        d=observed_hold(132,actor)
+        for r in ROLES:
+            for e in d[r]:
+                p=e["payload"]
+                if e["type"]=="goop_begin" and bad=="drop-version": p.pop("holdSchema")
+                if e["type"]!="hold_ground": continue
+                marks=p["first"]; g=p["defs"][0]
+                if bad=="moved" and r==peer:
+                    for j,v in enumerate(g["cells"]): v[:2]=[900+j,900]
+                    for k in ("nativeCell","dirty","drawableChunk"): marks[k].update(cellX=900,cellY=900)
+                if bad=="lookalike": g["definition"]="not_napalm"
+                if bad=="wrong-definition": g["sourceDefinition"]=False
+                if bad=="empty": marks["nativeCell"]={}
+                if bad=="late": marks["drawableChunk"]["frame"]=99999
+                if bad=="wrong-cell": marks["dirty"]["cellX"]=775
+                if bad=="wrong-renderer": marks["drawableChunk"]["renderer"]=-999
+                if bad=="split-chain":
+                    marks["append" if r=="host" else "applied"].update(opId=234,x=775,y=991)
+                if bad=="wrong-index":
+                    marks["broadcast" if r=="host" else "enqueued"]["defIndex"]=44
+                if bad=="peer-partial-conversion" and r==peer:
+                    for row in g["cells"][1:]: row[2]=False
+                if bad=="translated-chain":
+                    for k in ("append","broadcast") if r=="host" else ("enqueued","applied"):
+                        marks[k].update(x=900.,y=900.)
+                if bad=="dirty-neighbour":
+                    g["cells"].append([5,5,False,False,False,0])
+                    marks["dirty"].update(cellX=5,cellY=5)
+                if bad=="dirty-undrawn-in-shape":
+                    # A wide circle covers both: the *other* converted cell's
+                    # visible triangle cannot back the claimed dirty witness.
+                    for k in ("append","broadcast") if r=="host" else ("enqueued","applied"):
+                        marks[k]["bx"]=1.0
+                    g["cells"].append([5,5,True,False,False,0])
+                    marks["dirty"].update(cellX=5,cellY=5)
+                if bad=="one-transparent" and len(g["cells"])>1:
+                    v=g["cells"][-1]; v[5]=0; g["transparentCells"]=[v[:2]]
+                if bad=="only-transparent-converted":
+                    g["transparentCells"]=[g["cells"][0][:2]]
+                    g["cells"][0][5]=0 # converted but not drawn
+                    for row in g["cells"][1:]: row[2]=False
+                    g["cells"].append([10,10,False,False,False,-11])
+                    g["drawableChunks"]=len({row[5] for row in g["cells"] if row[5]})
+        hold_expect(d,actor,132,"RED")
+    # Both directions: each counterexample retains a matching chain and valid samples.
+    for bad,want in (("shared-partial","RED"),("early-dirty","RED"),("early-nativeCell","RED"),
+                     ("wrong-op","RED"),("same-name-other-index","RED"),("no-before","YELLOW"),
+                     ("unknown-eligibility","YELLOW")):
+        d=observed_hold(132,actor)
+        for r in ROLES:
+            for e in d[r]:
+                if e["type"]!="hold_ground": continue
+                p=e["payload"]; marks=p["first"]; g=p["defs"][0]
+                if bad=="shared-partial": g["cells"][1][2]=False
+                if bad.startswith("early-") and r=="client": marks[bad[6:]]["frame"]=0
+                if bad=="wrong-op" and r=="client": marks["dirty"]["opId"]+=1
+                if bad=="no-before" and r=="client": marks.pop("applyBefore")
+                if bad=="unknown-eligibility" and r=="client": marks["applyBefore"]["canIgnite"]=None
+                if bad=="same-name-other-index":
+                    other=deepcopy(g); other["defIndex"]=3
+                    for row in other["cells"]: row[5]=-300
+                    p["defs"].append(other)
+                    if r==peer: marks["drawableChunk"].update(defIndex=3,renderer=-300)
+        hold_expect(d,actor,132,want)
+    # Native 0.25-grid transform bounds at (1,1.25), radius 0.5: [2,6) x [3,7).
+    # Each candidate exists unfrozen and active before apply and on both peers
+    # throughout the hold. Only the observed conversion flag changes.
+    for test,(gx,gy),converted,want in (
+            (132,(2,3),False,"RED"),(132,(2,3),True,"GREEN"),
+            (132,(6,5),False,"GREEN"),(132,(3,7),False,"GREEN"),
+            (608,(2,3),False,"GREEN"),(608,(2,5),False,"RED"),
+            (608,(2,5),True,"GREEN"),(608,(6,5),False,"GREEN")):
+        d=observed_hold(test,actor)
+        for r in ROLES:
+            for e in d[r]:
+                if e["type"]!="hold_ground": continue
+                p=e["payload"]; g=p["defs"][0]
+                g["cells"].append([gx,gy,test==132 and converted,test==608 and converted,False,g["cells"][0][5]])
+                if r=="client": p["first"]["applyBefore"]["cells"].append([gx,gy,False,True])
+        hold_expect(d,actor,test,want)
+    # Round-trip JSON numbers from native Single. Keep an in-bounds anchor
+    # and vary ONLY the observed burning flag of the eligible edge cell.
+    for center,radius,anchor,edge in ((1.1,.85,4,1),(1.9999999,.5,8,9)):
+        for burning,want in ((False,"RED"),(True,"GREEN")):
+            d=observed_hold(132,actor)
+            for role in ROLES:
+                for e in d[role]:
+                    if e["type"]!="hold_ground": continue
+                    p=e["payload"]; marks=p["first"]; g=p["defs"][0]
+                    rid=g["cells"][0][5]
+                    g["cells"]=[[anchor,5,True,False,False,rid],[edge,5,burning,False,False,rid]]
+                    for k in ("append","broadcast") if role=="host" else ("enqueued","applied","applyBefore"):
+                        marks[k].update(x=center,y=1.25,bx=radius)
+                    for k in ("nativeCell","dirty","drawableChunk"):
+                        marks[k].update(cellX=anchor,cellY=5)
+                    if role=="client":
+                        marks["applyBefore"]["cells"]=[[anchor,5,False,True],[edge,5,False,True]]
+                    if actor=="client":
+                        marks["intentAccepted" if role=="host" else "intentSendCall"]["x"]=anchor
+            hold_expect(d,actor,132,want)
+    # Native creation distance at (4,5) is 0.8000001907 grid units:
+    # radius .2 does not cover it after Single rounding, but .3 does.
+    for radius,want in ((.2,"RED"),(.3,"GREEN")):
+        d=observed_hold(333,actor)
+        for role in ROLES:
+            for e in d[role]:
+                if e["type"]!="hold_ground": continue
+                p=e["payload"]; g=p["defs"][0]
+                g["cells"]=[g["cells"][0]]  # (4,5) is the only observed/drawn cell
+                for k in ("append","broadcast") if role=="host" else ("enqueued","applied"):
+                    p["first"][k].update(kind=0,x=1.2,y=1.25,bx=radius)
+        hold_expect(d,actor,333,want)
+    # Creation shapes belong to blood occupancy; they cannot prove ignition.
+    for shape,status in ((dict(kind=11,x=4,y=5,bx=1),"GREEN"),(dict(kind=11,x=1,y=1),"RED"),
+                         (dict(kind=2,x=.25,y=1.25,bx=2.,by=1.25,cx=.2),"GREEN"),
+                         (dict(kind=2,x=0.,y=0.,bx=2.,by=2.,cx=.02),"RED"),
+                         (dict(kind=0,x=1.5,y=1.75,bx=.5),"RED"),  # corner outside creation disc
+                         (dict(kind=0,x=1.5,y=1.25,bx=.5),"RED"),  # creation excludes exact rim
+                         (dict(kind=1,x=1.,y=1.25,bx=.1,by=1.),"RED"),
+                         (dict(kind=3,x=0.,y=0.,bx=2.,by=2.),"GREEN")):
+        d=observed_hold(333,actor)
+        for r in ROLES:
+            for e in d[r]:
+                if e["type"]=="hold_ground":
+                    for k in ("append","broadcast") if r=="host" else ("enqueued","applied"):
+                        e["payload"]["first"][k].update(shape)
+        hold_expect(d,actor,333,status)
+    for k in ("nativeCell","dirty","drawableChunk"):
+        for value in ({},dict(frame=99999)):
+            d=observed_hold(132,actor)
+            d[peer][2]["payload"]["first"][k]=value
+            hold_expect(d,actor,132,"RED")
+# CLI uses this exact dispatcher. Explicit legacy runs only the old 608 pair;
+# the current/default contract never interprets missing modern telemetry as old.
+old={r:[] for r in ROLES}
+for actor in ROLES:
+    d=observed_hold(608,actor)
+    for r in ROLES:
+        for e in d[r]:
+            if e["type"]=="hold_release": old[r].append(e)
+            if e["type"]=="hold_ground":
+                p=e["payload"]; old[r].append(dict(e,payload=dict(holdId=p["holdId"],sample=p["sample"],
+                    firing=p["firing"],water=12,electric=10)))
+assert all(v[0]=="GREEN" for v in hold_cases(old,"legacy-608").values())
+assert not all(v[0]=="GREEN" for v in hold_cases(old,"v2").values())
+assert hold_cases(observed_hold(608,"host"),"legacy-608")["hold_schema"][0]=="RED"
+print("PASS %d sustained hold checks"%s5checks)
 print(f"PASS cheese, quantity, audio, ten legacy ground fixtures and {checks} fenced ground checks")
