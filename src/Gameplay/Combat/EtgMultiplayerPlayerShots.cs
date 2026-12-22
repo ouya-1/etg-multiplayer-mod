@@ -282,7 +282,15 @@ namespace EtgMultiplayer
         private bool ApplyPlayerShotRange(Projectile p)
         {
             ProjectileData data = p.baseData;
-            if (data != null && data.range >= 0f && !float.IsInfinity(data.range)
+            bool finiteRange = data != null && data.range >= 0f && !float.IsInfinity(data.range);
+            if (finiteRange && p is RobotechProjectile)
+            {
+                // Without a target, native steering can orbit its initial point. Let travel
+                // distance end this borrow; release only the skip bit that we set, not replica range.
+                if (playerShotRangeOverrides.Remove(p)) p.SkipDistanceElapsedCheck = false;
+                return false;
+            }
+            if (finiteRange
                 && (data.range <= ShortPlayerShotRange || (data.UsesCustomAccelerationCurve
                     ? data.AccelerationCurve != null && data.AccelerationCurve.Evaluate(1f) == 0f
                     : data.damping > 0f))
