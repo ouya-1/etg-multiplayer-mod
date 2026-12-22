@@ -285,11 +285,12 @@ def audio_step(pending, p, case, seq):
 
 # The gate has already resolved source/beam aliases, hidden bodies and lease-only
 # evidence. Never re-count raw witnesses here, or infer quantity from leg color.
-_COUNT_ISSUES = frozenset(("SHOT_COUNT_UNPROVEN", "SHOT_COUNT_MISMATCH", "BEAM_COUNT_MISMATCH",
+_COUNT_ISSUES = frozenset(("OWNER_QUIET_UNPROVEN", "SHOT_COUNT_UNPROVEN", "SHOT_COUNT_MISMATCH", "BEAM_COUNT_MISMATCH",
                            "BEAM_EVENT_MISMATCH", "BEAM_LIFETIME_UNPROVEN", "OWNER_BIRTH_COUNT_RESET",
                            "OWNER_BIRTHS_UNVERIFIED", "REMOTE_PEAK_EXCEEDS_BIRTHS",
                            "REMOTE_DRAWABLE_PEAK_EXCEEDS_VISIBLE", "DUPLICATE_REMOTE_WITNESS",
-                           "INVALID_COUNT_IDENTITY"))
+                           "INVALID_COUNT_IDENTITY", "INVALID_BEAM_SCOPE", "INVALID_DERIVED_BEAM", "INVALID_BEAM_PART",
+                           "BEAM_PART_RECEIVER_UNPROVEN", "CONFLICTING_BEAM_PART", "CONFLICTING_BEAM_PART_DRAW"))
 
 
 def hidden_wires(leg):
@@ -368,11 +369,15 @@ def witness_count(streams, tag, actor):
     return quantity_result(grade_projectile_tail(streams, int(match[1]), actor), streams, actor)[0]
 
 
-def shot_path(streams, tag, actor):
+def shot_path(streams, tag, actor, leg=None):
     peer = "client" if actor == "host" else "host"
     def events(role, kind):
         return [row["payload"] for row in streams[role] if row["type"] == kind and row["payload"].get("caseId") == tag]
-    native = {row["instance"] for row in events(actor, "shot_native")}
+    if leg is None:
+        match = re.fullmatch(r"gun_([0-9]+)_(host|client)", tag)
+        leg = grade_projectile_tail(streams, int(match[1]), actor) if match and match[2] == actor else {}
+    native = {(p["instance"], p.get("borrowGen")) for p in events(actor, "shot_native")}
+    derived = set(map(tuple, leg.get("witness", {}).get("verifiedDerivedBirths", ())))
     sent = {row["wire"] for row in events(actor, "shot_sent")}
     visuals = collections.defaultdict(list)
     for row in events(peer, "shot_visual"):
@@ -393,7 +398,8 @@ def shot_path(streams, tag, actor):
     for wire in sorted(expected | captures.keys() | sent | visuals.keys()):
         shot = captures.get(wire, {})
         rows = visuals[wire]
-        paths.append(dict(wire=wire, native=shot.get("instance") in native, template=shot.get("template"), sent=wire in sent,
+        key = shot.get("instance"), shot.get("borrowGen")
+        paths.append(dict(wire=wire, native=key in native or key in derived, template=shot.get("template"), sent=wire in sent,
                           observations=len(rows), layers=sorted({row["layer"] for row in rows}),
                           drawn=any(row["drawing"] and row["alpha"] > 0 and row["seenByCamera"] for row in rows)))
     return paths
@@ -542,7 +548,7 @@ def analyze(root, state):
                     # capture/send/receive path or any independent gate issue.
                     hidden = hidden_wires(leg)
                     try:
-                        paths = shot_path(streams, leg["caseId"], actor)
+                        paths = shot_path(streams, leg["caseId"], actor, leg)
                     except (KeyError, TypeError, ValueError) as ex:
                         paths = []
                         issue(i, "YELLOW", "SHOT_TRACE_INCOMPLETE", shard, actor, detail=ex)

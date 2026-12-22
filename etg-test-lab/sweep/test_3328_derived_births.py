@@ -39,6 +39,19 @@ class Derived(unittest.TestCase):
         c = result["witness"]["conservation"]
         self.assertEqual((4, 5, 9), (c["directBirths"], c["derivedBirths"], c["ownerBirths"]))
 
+    def test_missing_quiet_does_not_erase_lineage_or_certify_retirement(self):
+        r = seed()
+        of(r, "host", "owner_quiet")[0]["type"] = "owner_unproven"
+        z = grade(r)
+        self.assertNotEqual(z["status"], "GREEN")
+        self.assertEqual(len(z["witness"]["verifiedDerivedBirths"]), 5)
+        self.assertIsNone(z["witness"]["conservation"]["ownerBirths"])
+        self.assertIn("OWNER_QUIET_UNPROVEN", str(z["issues"]))
+        for code in ("INVALID_DERIVED_EDGE", "SOURCE_GEN_UNPROVEN", "DIRECT_BIRTHS_UNPROVEN"):
+            self.assertNotIn(code, str(z["issues"]))
+        of(r, "host", "shot_derived")[0]["room"] = "wrong"
+        self.assertIn("INVALID_DERIVED_EDGE", str(grade(r)["issues"]))
+
     def test_missing_relay_or_unknown_substitute(self):
         for swap in (False, True):
             r = seed()

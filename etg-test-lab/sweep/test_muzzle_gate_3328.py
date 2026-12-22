@@ -21,6 +21,15 @@ def census(rows, role, phase):
     return [p for p in ps(rows, role, "shot_census") if p["phase"] == phase]
 
 
+def bound_empty_candidate():
+    rows = gun_rows()
+    for role, phases in (("host", ("fire", "settle")), ("client", ("final",))):
+        for phase in phases:
+            for p in census(rows, role, phase):
+                p.update(gunBound=True, continuous=True)
+    return rows
+
+
 class MuzzleGateTests(unittest.TestCase):
     def grade(self, rows, continuous_fixture=False, actor="host"):
         return grade_projectile_tail(rows, 177 if continuous_fixture else 10, actor,
@@ -34,6 +43,55 @@ class MuzzleGateTests(unittest.TestCase):
         result = self.grade(leased(), True)
         self.assertEqual("GREEN", result["status"], result["issues"])
         self.assertEqual("muzzle_lease", result["witness"]["conservation"]["mode"])
+
+    def test_explicit_empty_standalone_pool_only(self):
+        for value, pool, count, exempt in ((False, "All", 0, True), (False, "None", 0, True),
+                (True, "Single", 1, False), (None, "All", None, False), (None,None,None,False),
+                (True,"None",1,False), (True,"Single",0,False), (False,"RandomGroups",1,False),
+                (False,4,0,False), (False,True,0,False), (False,"All",False,False)):
+            r = bound_empty_candidate()
+            ps(r, "host", "gun_armed")[0].update(continuous=True, muzzleSpawnable=value,
+                                                 muzzlePoolType=pool, muzzleEffectCount=count)
+            z = self.grade(r)
+            self.assertEqual(z["status"] == "GREEN", exempt, z["issues"])
+            if exempt:
+                r["client"] = [x for x in r["client"] if x["type"] != "tail_end"]
+                self.assertNotEqual(self.grade(r)["status"], "GREEN")
+
+    def test_null_capability_is_not_evidence_even_without_muzzle_activity(self):
+        for pool in ("RandomGroups", None):
+            rows = gun_rows()
+            ps(rows,"host","gun_armed")[0].update(muzzleSpawnable=None,muzzlePoolType=pool,muzzleEffectCount=None)
+            self.assert_issue(self.grade(rows), "MUZZLE_CAPABILITY_UNPROVEN")
+
+    def test_census_revokes_empty_pool_exemption(self):
+        rows = gun_rows()
+        ps(rows,"host","gun_armed")[0].update(continuous=True,muzzleSpawnable=False,muzzlePoolType="None",muzzleEffectCount=0)
+        census(rows,"host","fire")[0].update(muzzleSpawnable=True,muzzlePoolType="Single",muzzleEffectCount=1)
+        self.assert_issue(self.grade(rows), "MUZZLE_CAPABILITY_CONFLICT")
+    def test_driver_reason_needs_matching_probe_pool(self):
+        for proved in (False, True):
+            rows = bound_empty_candidate()
+            ps(rows,"host","gun_armed")[0].update(continuous=True,muzzleSpawnable=False,muzzleSpawnableReason="current_pools_explicitly_empty")
+            if proved:
+                for phase in ("fire","settle"):
+                    census(rows,"host",phase)[0].update(muzzleSpawnable=False,muzzlePoolType="SequentialGroups",muzzleEffectCount=0)
+            self.assertEqual(proved,self.grade(rows)["status"] == "GREEN")
+
+    def test_empty_pool_never_waives_source_gun_binding(self):
+        for role, phase, field, wrong in (("host", "fire", "nativeGun", 11),
+                ("host", "settle", "gunBound", False), ("host", "fire", "gunBound", MISSING),
+                ("host", "fire", "continuous", False), ("client", "final", "gunBound", MISSING)):
+            with self.subTest(role=role, phase=phase, field=field, wrong=wrong):
+                rows = bound_empty_candidate()
+                ps(rows, "host", "gun_armed")[0].update(continuous=True, muzzleSpawnable=False,
+                                                        muzzlePoolType="None", muzzleEffectCount=0)
+                target = census(rows, role, phase)[0]
+                if field == "nativeGun": ps(rows, "host", "shot_native")[0]["gun"] = wrong
+                elif wrong is MISSING: target.pop(field)
+                else: target[field] = wrong
+                self.assert_issue(self.grade(rows), "CONTINUOUS_OWNER_BINDING_UNPROVEN" if role == "host"
+                                  else "CONTINUOUS_MUZZLE_UNBOUND")
 
     def test_no_muzzle_evidence(self):
         for value in (MISSING, None, False):
