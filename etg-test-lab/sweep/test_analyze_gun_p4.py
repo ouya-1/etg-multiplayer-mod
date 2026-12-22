@@ -39,6 +39,10 @@ def evidence(which):
                                       type=tag, payload=dict(payload)))
         mark(actor, "p4_fixture_begin", dict(common, observedGunId=456))
         mark(peer, "p4_fixture_begin", common)
+        if which == "non_tk2d":
+            mark(actor, "shot_native", dict(caseId=common["caseId"], gun=456, instance=-82, borrowGen=3))
+            mark(actor, "p4_native_retire", dict(caseId=common["caseId"], actorSlot=slot, role=actor,
+                 side="source", instance=-82, borrowGen=3, observedFrame=47), 47)
         for owner, other in pairs:
             for role, rows in ((actor, owner), (peer, other)):
                 for r in rows:
@@ -50,7 +54,8 @@ def evidence(which):
                              operationId=r[field], observedFrame=frame), frame)
                     mark(role, p4.TAG[which], r, frame)
         for role in p4.ROLES:
-            mark(role, "p4_fixture_end", common)
+            mark(role, "p4_fixture_end", dict(common, nativeBirthCount=1) if
+                 which == "non_tk2d" and role == actor else common)
     for role, rs in streams.items():
         rs.append(dict(role=role, seq=len(rs)+1, type="driver_milestone",
                        payload={"stage": "scenario_done"}))
@@ -71,13 +76,18 @@ def archive(path, case, rows):
 
 class P4Dispatcher(unittest.TestCase):
     def test_raw_native_identity_is_diagnostic_only(self):
-        body = {"caseId": "a", "sourceMatches": True, "actualPrefab": "form", "borrowGen": 3}
-        raw = {"host": [dict(role="host", type="p4_body_sample", payload=body)]}
-        counts = p4.raw_diagnostics(raw)["host"]["a"]
-        self.assertEqual(counts, {"p4_body_sample": 1, "sourcePrefabBorrowSamples": 1})
-        windows, issues = p4.analyze("non_tk2d", RUN, [456], raw)
-        self.assertFalse(windows)
-        self.assertTrue(issues)
+        body = {"caseId": "a", "actor": "host", "sourceMatches": True, "actualPrefab": "form", "borrowGen": 3}
+        for row, expected in (
+            (body, {"p4_body_sample": 1}),
+            (dict(body, side="source"), {"p4_body_sample": 1, "sourcePrefabBorrowSamples": 1}),
+        ):
+            with self.subTest(side=row.get("side")):
+                raw = {"host": [dict(role="host", type="p4_body_sample", payload=row)]}
+                self.assertEqual(p4.raw_diagnostics(raw)["host"]["a"], expected)
+                windows, issues = p4.analyze("non_tk2d", RUN, [456], raw)
+                self.assertFalse(windows)
+                self.assertTrue(issues)
+                self.assertEqual({issue["status"] for issue in issues}, {"UNPROVEN"})
 
     def test_three_independent_dispatches(self):
         for case in p4.TAG:
@@ -88,6 +98,80 @@ class P4Dispatcher(unittest.TestCase):
                 self.assertEqual(rep["status"], "GREEN", rep)
                 self.assertEqual(len(rep["observations"]), 10 if case == "lifecycle" else 2)
                 self.assertIn("UNPROVEN", rep["desktopVisualAndAudibleAcceptance"])
+
+    def test_native_roster_omitted_borrow_is_red(self):
+        rows = evidence("non_tk2d")
+        host = rows["host"]
+        i = next(i for i, e in enumerate(host) if e["type"] == "shot_native")
+        host.insert(i + 1, dict(host[i], payload=dict(host[i]["payload"], borrowGen=4)))
+        end = next(e for e in host if e["type"] == "p4_fixture_end")
+        end["payload"]["nativeBirthCount"] = 2
+        _, issues = p4.analyze("non_tk2d", RUN, [456], rows)
+        self.assertEqual(sorted(x["reason"] for x in issues if x["status"] == "RED"),
+                         ["client: omitted native birth generations [4]", "host: omitted native birth generations [4]"])
+
+    def test_receiver_omits_only_borrow_is_red(self):
+        rows = evidence("non_tk2d")
+        rows["client"] = [e for e in rows["client"] if e["type"] != "p4_non_tk2d" or
+                          e["payload"]["side"] != "peer"]
+        _, issues = p4.analyze("non_tk2d", RUN, [456], rows)
+        self.assertIn({"status": "RED", "reason": "client: omitted native birth generations [3]"}, issues)
+
+    def test_native_retire_must_precede_close_on_actual_generation(self):
+        for change in ({"instance":999}, {"borrowGen":2}, {"observedFrame":46}):
+            rows = evidence("non_tk2d")
+            ret = next(e for e in rows["host"] if e["type"] == "p4_native_retire")
+            ret["payload"].update(change)
+            _, issues = p4.analyze("non_tk2d", RUN, [456], rows)
+            self.assertTrue(any("before verified native retirement" in x["reason"] for x in issues))
+
+    def test_receiver_native_lease_rejects_conflicting_shared_identity(self):
+        for field, wrong in (("actualPrefab", "different clone"), ("sourceBorrowGen", 4)):
+            with self.subTest(field=field):
+                rows = evidence("non_tk2d")
+                lease = next(e["payload"] for e in rows["client"] if e["type"] == "p4_lease_sample")
+                source = next(e["payload"] for e in rows["host"] if e["type"] == "p4_non_tk2d")
+                lease.update(actualPrefab=source["prefab"], sourceBorrowGen=source["borrowGen"], borrowGen=97)
+                reports, issues = p4.analyze("non_tk2d", RUN, [456], rows)
+                self.assertFalse(issues)
+                self.assertEqual([r["status"] for r in reports], ["GREEN", "GREEN"])
+
+                lease[field] = wrong
+                reports, issues = p4.analyze("non_tk2d", RUN, [456], rows)
+                self.assertIn({"status": "UNPROVEN", "reason":
+                    "client: receiver lease " + field + " conflicts with shared borrow identity"}, issues)
+                self.assertEqual({r["identity"][1]: r["status"] for r in reports},
+                                 {"host": "UNPROVEN", "client": "GREEN"})
+
+    def test_receiver_requires_explicit_observed_frame_in_all_schemas(self):
+        for case in p4.TAG:
+            rows = evidence(case)
+            next(e for e in rows["client"] if e["type"] == "p4_lease_sample")["payload"].pop("observedFrame")
+            _, issues = p4.analyze(case, RUN, [456], rows)
+            self.assertTrue(any("receiver witness frame" in x["reason"] for x in issues))
+
+    def test_unverified_birth_roster_never_green(self):
+        for mutation in ("raw_deleted", "close_deleted", "bad_gen"):
+            rows = evidence("non_tk2d")
+            event = next(e for e in rows["host"] if e["type"] == "shot_native")
+            if mutation == "raw_deleted":
+                rows["host"].remove(event)
+            elif mutation == "close_deleted":
+                next(e for e in rows["host"] if e["type"] == "p4_fixture_end")["payload"].pop("nativeBirthCount")
+            else:
+                event["payload"]["borrowGen"] = 0
+            _, issues = p4.analyze("non_tk2d", RUN, [456], rows)
+            self.assertTrue(any(x["status"] == "UNPROVEN" for x in issues), mutation)
+
+    def test_paired_retirements_do_not_prove_presentation(self):
+        rows = evidence("non_tk2d")
+        for role in p4.ROLES:
+            for e in rows[role]:
+                if e["type"] == "p4_non_tk2d":
+                    e["payload"]["body"] = {"complete": False, "terminalFrame": 47}
+        reports, issues = p4.analyze("non_tk2d", RUN, [456], rows)
+        self.assertEqual([r["status"] for r in reports], ["UNPROVEN", "UNPROVEN"])
+        self.assertFalse(issues)
 
     def test_wrong_side_cannot_substitute(self):
         rows = evidence("non_tk2d")

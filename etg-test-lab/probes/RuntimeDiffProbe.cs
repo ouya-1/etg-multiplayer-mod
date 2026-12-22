@@ -3400,7 +3400,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         p.syncSeen.Clear();
         p.tracedSent.Clear();
         p.tracedBirth.Clear(); p.gateBorrow.Clear(); p.captureBorrow.Clear(); p.captureInstance.Clear(); p.nativeBorrow.Clear(); p.pendingSource.Clear();
-        p.confirmedSource.Clear(); p.publishedSource.Clear();
+        p.confirmedSource.Clear(); p.publishedSource.Clear(); p.motionPoisonedGenerations.Clear();
     }
 
     readonly HashSet<int> derivedBirths = new HashSet<int>();
@@ -3460,6 +3460,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     int nextBorrow;
     readonly Dictionary<Projectile,int> gateBorrow = new Dictionary<Projectile,int>();
     readonly Dictionary<uint,int> captureBorrow = new Dictionary<uint,int>(), captureInstance = new Dictionary<uint,int>();
+    Action<int,int> p4CaptureConflict;
     readonly HashSet<uint> confirmedSource = new HashSet<uint>(), publishedSource = new HashSet<uint>();
     readonly HashSet<int> nativeBorrow = new HashSet<int>();
     readonly Dictionary<int,List<uint>> pendingSource = new Dictionary<int,List<uint>>();
@@ -3496,7 +3497,9 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 + ",\"instance\":" + Num(instance) + ",\"borrowGen\":" + Num(gen) + "}");
         return true;
     }
-    public static void GatePoolSpawn(Projectile __instance)
+    public static void GatePoolSpawn(Projectile __instance) { AllocatePoolBorrow(__instance); }
+    readonly HashSet<int> motionPoisonedGenerations = new HashSet<int>();
+    static int AllocatePoolBorrow(Projectile __instance)
     {
         var p = active;
         if (p != null && p.gateArmed && __instance != null)
@@ -3507,8 +3510,11 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 p.ForgetFrozen(prior); // Read its wire list before removing it.
                 p.pendingSource.Remove(prior);
             }
-            p.gateBorrow[__instance] = checked(++p.nextBorrow);
+            int next=checked(++p.nextBorrow);
+            p.gateBorrow[__instance]=next;
+            return next;
         }
+        return 0;
     }
     public static void GatePoolEnd(Projectile __instance)
     {
@@ -3555,6 +3561,9 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             {
                 if (previous != gen || p.captureInstance[wire] != instance)
                 {
+                    if(previous>0) p.motionPoisonedGenerations.Add(previous);
+                    p.motionPoisonedGenerations.Add(gen);
+                    if (p.p4CaptureConflict != null) p.p4CaptureConflict(previous, gen);
                     if (previous != 0) p.publishedSource.Remove(wire); // invalidate an earlier positive publication
                     p.DiscardFrozen(wire); p.confirmedSource.Remove(wire);
                     p.captureBorrow[wire] = 0;
@@ -4492,6 +4501,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         {
             if (s == null || !s.gameObject.activeInHierarchy) continue;
             if (s.Owner != null && gateOwner != null && !ReferenceEquals(s.Owner, gateOwner)) continue;
+            if (motionTrace && gateLocal && publish) SampleMotion(s,mod,phase,sampleFrame);
             if (traceView) TraceNativeView(s, phase, sampleFrame);
             gateLive.Add(s.gameObject.GetInstanceID());
             if (s.sprite != null) WatchRenderer(s.sprite.renderer);
@@ -4570,7 +4580,188 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         internal string Prefab;
         internal GameObject Template;
         internal bool DuringRelease;
-        internal int Gen;
+        internal int Gen, Operation, Instance;
+        internal bool Retired, Native;
+        internal int BirthFrame, EndFrame, NativeBirthFrame = -1;
+        internal List<Dictionary<string, object>> Parts;
+    }
+    // A generator on one endpoint cannot name the other endpoint's pooled object.
+    // Keep a fixture-local history as active projectile references may be reused.
+    readonly List<P4SpawnWitness> p4History = new List<P4SpawnWitness>();
+    P4SpawnWitness p4Pending;
+    string p4Fields, p4Kind;
+    sealed class P4WireLife
+    {
+        internal object Record;
+        internal bool Conflict, Ended, Visible;
+        internal int FirstFrame, EndFrame;
+    }
+    readonly Dictionary<uint, P4WireLife> p4WireLives = new Dictionary<uint, P4WireLife>();
+    readonly HashSet<int> p4PoisonedGenerations = new HashSet<int>();
+    public static void P4Fixture(string fields, string kind)
+    {
+        var p = active;
+        if (p == null) return;
+        p.p4Fields = fields; p.p4Kind = kind; p.p4Pending = null;
+        p.p4History.Clear(); p.p4Prefabs.Clear(); p.p4WireLives.Clear(); p.p4PoisonedGenerations.Clear();
+    }
+
+    // This identity handoff carries no receiver observations. Each endpoint closes
+    // its own window; no equality of process-local instance or generation is assumed.
+    public static void P4OwnerBirth(Projectile shot)
+    {
+        var p = active; P4SpawnWitness b; int gen;
+        if (p != null && p.p4Fields != null && p.gateLocal && p.gateArmed && shot != null
+            && p.GateOwnerMatches(shot) && p.gateBorrow.TryGetValue(shot, out gen) && p.nativeBorrow.Contains(gen)
+            && p.p4Prefabs.TryGetValue(shot, out b) && b.Gen == gen && ReferenceEquals(b.Shot, shot))
+        { b.Native = true; b.NativeBirthFrame = Time.frameCount; }
+    }
+    public static void P4HeldSwing(string clip, int clipFrame, int expectedOperation)
+    {
+        var p = active;
+        if (p == null || p.p4Fields == null || p.p4Kind != "charged_melee" || !p.gateArmed || p.gateGun == null
+            || String.IsNullOrEmpty(clip) || clip != p.gateGun.shootAnimation || clip == p.gateGun.idleAnimation || clipFrame < 0) return;
+        var latest = p.p4History.Where(x => x.Operation > 0 && !x.Retired
+            && (p.gateLocal ? x.DuringRelease && x.Native : expectedOperation == x.Operation)).ToArray();
+        if (latest.Length != 1) return;
+        int at = Time.frameCount;
+        p.Add("p4_melee", p.p4Fields + ",\"gun\":" + Num(p.gateId) + ",\"operationId\":" + Num(latest[0].Operation)
+            + ",\"hand\":\"main\",\"kind\":\"swing\",\"phase\":\"swing\",\"held\":true,\"drawing\":true,\"clip\":" + Quote(clip)
+            + ",\"clipFrame\":" + Num(clipFrame) + ",\"frame\":" + Num(at) + ",\"observedFrame\":" + Num(at) + "}", p.roomName, at);
+    }
+
+    // The confirmed capture table retains the exact instance/generation after
+    // OnDespawned. Resolve here so a short borrow between censuses is not lost.
+    static bool P4ResolveWire(int instance, int gen, Dictionary<uint,int> generations,
+        Dictionary<uint,int> instances, HashSet<uint> confirmed, HashSet<int> poisoned, out uint wire)
+    {
+        wire = 0;
+        if (poisoned.Contains(gen)) return false;
+        foreach (var captured in generations)
+        {
+            if (captured.Value != gen) continue;
+            int obj;
+            if (captured.Key == 0 || wire != 0 || !confirmed.Contains(captured.Key)
+                || !instances.TryGetValue(captured.Key, out obj) || obj != instance) return false;
+            wire = captured.Key;
+        }
+        return true; // Zero only when no capture was observed for this generation.
+    }
+
+    public static string P4BorrowKeys()
+    {
+        var p = active;
+        var keys = new List<string>();
+        if (p == null || !p.p4Trace || !p.gateLocal || p.p4Fields == null) return "";
+        foreach (var b in p.p4History)
+        {
+            if (!b.Native || !b.Retired || String.IsNullOrEmpty(b.Prefab)) continue;
+            uint wire;
+            if (!P4ResolveWire(b.Instance, b.Gen, p.captureBorrow, p.captureInstance,
+                p.confirmedSource, p.p4PoisonedGenerations, out wire)) continue;
+            if (wire == 0 && (b.Operation <= 0 || p.p4History.Count(x => x.Operation == b.Operation) != 1)) continue;
+            keys.Add(Num(b.Gen) + ":" + Num(b.Operation) + ":" + Num(wire) + ":" +
+                Convert.ToBase64String(Encoding.UTF8.GetBytes(b.Prefab)));
+        }
+        return String.Join(";", keys.ToArray());
+    }
+
+    public static void P4CloseBorrows(string keys)
+    {
+        var p = active;
+        if (p == null || !p.p4Trace || !p.gateArmed || p.p4Fields == null || String.IsNullOrEmpty(keys)) return;
+        var all = keys.Split(';');
+        var nativeRows = new List<KeyValuePair<int,string>>();
+        foreach (var key in all)
+        {
+            var s = key.Split(':');
+            int gen, op; uint wire;
+            if (s.Length != 4 || !Int32.TryParse(s[0], out gen) || gen <= 0 || !Int32.TryParse(s[1], out op)
+                || op < 0 || op > 65535 || !UInt32.TryParse(s[2], out wire)) continue;
+            string prefab = Encoding.UTF8.GetString(Convert.FromBase64String(s[3]));
+            P4SpawnWitness b = null;
+            P4WireLife w = null;
+            if (p.gateLocal)
+            {
+                var owners = p.p4History.Where(x => x.Native && x.Retired && x.Gen == gen && x.Prefab == prefab).ToArray();
+                if (owners.Length != 1) continue;
+                b = owners[0];
+            }
+            else if (wire != 0)
+            {
+                if (!p.p4WireLives.TryGetValue(wire, out w) || !w.Ended || w.Conflict) continue;
+            }
+            else if (op > 0 && all.Count(x => x.Split(':')[1] == s[1]) == 1)
+            {
+                var matches = p.p4History.Where(x => x.Operation == op).ToArray();
+                if (matches.Length == 1 && matches[0].Retired && matches[0].Prefab == prefab) b = matches[0];
+            }
+            if (b == null && w == null) continue;
+            int at = Time.frameCount;
+            var evidence = new Dictionary<string, object>();
+            p.P4Context(evidence, "fixture_close");
+            evidence["sourceBorrowGen"] = gen; evidence["operationId"] = op == 0 ? null : (object)op;
+            evidence["sourcePrefab"] = prefab; evidence["sourceWire"] = wire == 0 ? null : (object)wire;
+            evidence["localBorrowGen"] = b == null ? null : (object)b.Gen;
+            evidence["firstFrame"] = b == null ? w.FirstFrame : b.BirthFrame;
+            evidence["terminalFrame"] = b == null ? w.EndFrame : b.EndFrame;
+            evidence["sampledParts"] = b == null ? null : b.Parts;
+            evidence["wireSpriteDrawObserved"] = w == null ? null : (object)w.Visible;
+            p.Add("p4_bound_retirement", P4Json(evidence), p.roomName, at);
+            if (op > 0 && p.p4Kind == "charged_melee" && p.gateLocal && b != null && b.NativeBirthFrame >= 0)
+            {
+                string stem = p.p4Fields + ",\"gun\":" + Num(p.gateId) + ",\"operationId\":" + Num(op)
+                    + ",\"hand\":\"main\",\"instance\":" + Num(b.Instance) + ",\"borrowGen\":" + Num(gen);
+                nativeRows.Add(new KeyValuePair<int,string>(b.NativeBirthFrame, stem + ",\"kind\":\"birth\",\"frame\":" + Num(b.NativeBirthFrame)
+                    + ",\"observedFrame\":" + Num(b.NativeBirthFrame) + "}"));
+                nativeRows.Add(new KeyValuePair<int,string>(b.EndFrame, stem + ",\"kind\":\"retire\",\"frame\":" + Num(b.EndFrame)
+                    + ",\"observedFrame\":" + Num(b.EndFrame) + "}"));
+            }
+            if (op == 0 || p.p4Kind != "non_tk2d") continue;
+            object viewBound = null;
+            if (!p.gateLocal)
+            {
+                var mod = Read(p.syncModInst, null);
+                var m = AccessTools.Method(mod.GetType(), "WeaponOwnerForSlot", new[] { typeof(int) });
+                var peer = m == null ? null : m.Invoke(mod, new object[] { p.remoteSlot });
+                var lease = GunNoSpriteWitness.Capture(p.remoteSlot, peer, StateOwner(mod,"weaponsState"), b == null ? null : b.Prefab, null);
+                if (!object.Equals(lease["operationId"], (ushort)op) || !object.Equals(lease["effectiveGun"], (ushort)p.gateId)) continue;
+                lease["borrowGen"] = b == null ? null : (object)b.Gen;
+                lease["sourceBorrowGen"] = gen;
+                p.P4Context(lease, "fixture_close"); p.Add("p4_lease_sample", P4Json(lease), p.roomName, at);
+                if (object.Equals(lease["handOperation"], (ushort)op) && object.Equals(lease["handGun"], (ushort)p.gateId))
+                    viewBound = lease["drawReady"];
+            }
+            // Identity and terminal are known; uninstrumented channels remain open.
+            evidence["op"] = op; evidence["prefab"] = prefab; evidence["borrowGen"] = gen;
+            evidence["slot"] = p.gateSlot; evidence["viewBound"] = viewBound;
+            evidence["body"] = new Dictionary<string,object> { { "complete", false }, { "terminalFrame", evidence["terminalFrame"] } };
+            evidence.Remove("caseId"); evidence.Remove("actorSlot");
+            p.Add("p4_non_tk2d", p.p4Fields + "," + P4Json(evidence).Substring(1), p.roomName, at);
+        }
+        foreach (var ev in nativeRows.OrderBy(x => x.Key))
+            p.Add("p4_melee", ev.Value, p.roomName, ev.Key);
+    }
+
+    static void P4Confirmed(Gun __0, Projectile __1, bool __result, bool __runOriginal)
+    {
+        var p = active;
+        P4SpawnWitness b;
+        int gen;
+        if (p == null || !p.p4Trace || p.p4Fields == null || !p.gateArmed || !p.gateLocal
+            || !__runOriginal || !__result || !ReferenceEquals(p.gateGun, __0)) return;
+        p.p4Pending = __1 != null && p.GateOwnerMatches(__1) && p.p4Prefabs.TryGetValue(__1, out b)
+            && p.gateBorrow.TryGetValue(__1, out gen) && gen > 0 && gen == b.Gen ? b : null;
+    }
+    static void P4Pulse(Gun __0, ushort __2, byte __result, bool __runOriginal)
+    {
+        var p = active;
+        if (p == null || !p.gateLocal || !ReferenceEquals(p.gateGun, __0)) return;
+        var b = p.p4Pending; p.p4Pending = null;
+        int gen;
+        if (b != null && p.p4Fields != null && p.gateArmed && __runOriginal && (__result & 128) != 0
+            && __2 != 0 && b.Shot != null && p.gateBorrow.TryGetValue(b.Shot, out gen)
+            && gen == b.Gen && p.GateOwnerMatches(b.Shot)) b.Operation = __2;
     }
     readonly Dictionary<Projectile, P4SpawnWitness> p4Prefabs = new Dictionary<Projectile, P4SpawnWitness>();
 
@@ -4589,8 +4780,11 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         var shot = __result.GetComponent<Projectile>();
         if (shot == null) return;
         int gen;
-        p.p4Prefabs[shot] = new P4SpawnWitness { Shot = shot, Prefab = __0.name, Template = __0, DuringRelease = p.p4Releasing,
-            Gen = p.gateLocal && p.gateBorrow.TryGetValue(shot, out gen) ? gen : 0 };
+        if (p.p4Fields == null || !p.gateBorrow.TryGetValue(shot, out gen) || gen <= 0) return;
+        var b = new P4SpawnWitness { Shot = shot, Prefab = __0.name, Template = __0, Instance = shot.GetInstanceID(),
+            DuringRelease = p.p4Releasing, Gen = gen, BirthFrame = Time.frameCount };
+        p.p4Prefabs[shot] = b;
+        p.p4History.Add(b);
     }
 
     static string P4Json(object value)
@@ -4644,16 +4838,25 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             var origin = AccessTools.Method(mod.GetType(), "WeaponDescriptorOriginCurrent");
             witness["descriptorCurrent"] = peer == null || descriptor == null || origin == null ? null
                 : (object)(bool)origin.Invoke(mod, new object[] { peer, descriptor });
-            witness["borrowGen"] = null; // No independent binding for this accepted footer yet.
+            // Only a discharge actually observed in DriveShadowGun, with a unique
+            // native spawn for this accepted operation, supplies the local generation.
+            P4SpawnWitness bound = null;
+            foreach (var b in p4History)
+                if (b.Operation > 0 && object.Equals(witness["operationId"], (ushort)b.Operation)
+                    && object.Equals(witness["effectiveGun"], (ushort)gateId))
+                { if (bound != null) { bound = null; break; } bound = b; }
+            witness["actualPrefab"] = bound == null ? null : bound.Prefab;
+            witness["borrowGen"] = bound == null ? null : (object)bound.Gen;
+            witness["generationScope"] = "receiver-local";
             P4Context(witness, phase);
-            Add("p4_lease_sample", P4Json(witness));
+            Add("p4_lease_sample", P4Json(witness), roomName, Time.frameCount);
         }
         foreach (Projectile shot in gateProjectiles)
         {
             if (shot == null || !shot.gameObject.activeInHierarchy || gateOwner == null
                 || !ReferenceEquals(shot.Owner, gateOwner)) continue;
             int gen;
-            bool known = gateLocal && gateBorrow.TryGetValue(shot, out gen) && gen > 0;
+            bool known = gateBorrow.TryGetValue(shot, out gen) && gen > 0;
             // Scene object names are diagnostics, not prefab identities.
             var row = new Dictionary<string, object>();
             P4Context(row, phase);
@@ -4666,14 +4869,15 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             row["actualPrefab"] = known && p4Prefabs.TryGetValue(shot, out birth)
                 && ReferenceEquals(birth.Shot, shot) && birth.Gen == gateBorrow[shot] ? birth.Prefab : null;
             row["borrowGen"] = known ? (object)gateBorrow[shot] : null;
-            row["operationId"] = null;
+            row["operationId"] = row["actualPrefab"] != null && birth.Operation > 0 ? (object)birth.Operation : null;
             row["sourceMatches"] = gateGun != null && ReferenceEquals(shot.PossibleSourceGun, gateGun);
             if (row["actualPrefab"] != null && (bool)row["sourceMatches"] && birth != null)
             {
-                uint wire = GateMappedWire(mod, shot);
+                uint wire = gateLocal ? GateMappedWire(mod, shot) : 0;
                 int bound;
                 if (wire != 0 && TryPublishBoundSource(wire, shot.GetInstanceID(), out bound) && bound == birth.Gen)
                     row["sourceWire"] = wire;
+                if (gateLocal && nativeBorrow.Contains(birth.Gen)) birth.Native = true;
                 var module = gateGun.DefaultModule;
                 if (birth.DuringRelease && module != null && module.shootStyle == ProjectileModule.ShootStyle.Charged
                     && module.chargeProjectiles != null)
@@ -4706,7 +4910,9 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 parts.Add(part);
             }
             row["parts"] = parts;
-            Add("p4_body_sample", P4Json(row));
+            if (birth != null && row["actualPrefab"] != null && (bool)row["sourceMatches"])
+                birth.Parts = parts;
+            Add("p4_body_sample", P4Json(row), roomName, Time.frameCount);
         }
     }
 
@@ -4717,9 +4923,11 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         __state = null;
         var p = active;
         int gen;
-        if (p == null || !p.p4Trace || !p.gateLocal || !p.gateArmed || __instance == null
-            || !p.gateBorrow.TryGetValue(__instance, out gen) || !p.nativeBorrow.Contains(gen)
-            || !p.GateOwnerMatches(__instance)) return;
+        if (p == null || !p.p4Trace || p.p4Fields == null || !p.gateArmed || __instance == null
+            || !p.gateBorrow.TryGetValue(__instance, out gen) || !p.GateOwnerMatches(__instance)) return;
+        P4SpawnWitness b;
+        if (p.gateLocal && !p.nativeBorrow.Contains(gen)) return;
+        if (!p.gateLocal && (!p.p4Prefabs.TryGetValue(__instance, out b) || b.Gen != gen || b.Operation <= 0)) return;
         __state = new Dictionary<string, object>();
         p.P4Context(__state, "pool_end");
         __state["instance"] = __instance.GetInstanceID();
@@ -4730,7 +4938,172 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     {
         var p = active;
         if (p != null && __runOriginal && __state != null)
-            p.Add("p4_native_retire", P4Json(__state));
+        {
+            int gen = (int)__state["borrowGen"];
+            foreach (var b in p.p4History)
+                if (b.Gen == gen && b.Instance == (int)__state["instance"])
+                { b.Retired = true; b.Native = p.gateLocal; b.EndFrame = (int)__state["observedFrame"]; }
+            p.Add(p.gateLocal ? "p4_native_retire" : "p4_shadow_retire", P4Json(__state),
+                p.roomName, (int)__state["observedFrame"]);
+        }
+    }
+
+    // S4 motion observations never contribute to occupancy, retirement gates or cleanup.
+    sealed class MotionObservation
+    {
+        public int Epoch, Gen, Instance; public string Fields;
+        public Projectile Source; public PathologicalGames.PrefabPool Pool;
+    }
+    bool motionTrace;
+    readonly Dictionary<Projectile,MotionObservation> motionReturned = new Dictionary<Projectile,MotionObservation>();
+    static string MotionValue(object owner, string field)
+    {
+        object x = NativeMember(owner,field);
+        if (x is bool) return Yes((bool)x);
+        if (x is int) return Num((int)x);
+        if (x is float && !Single.IsNaN((float)x) && !Single.IsInfinity((float)x))
+            return ((float)x).ToString("R",CultureInfo.InvariantCulture);
+        return "null";
+    }
+    MotionObservation MotionSnapshot(Projectile s, object mod)
+    {
+        int gen;
+        if (!gateArmed || !gateLocal || s == null || !gateBorrow.TryGetValue(s,out gen) || gen <= 0
+            || !RootedParent(s,gen)) return null;
+        object module=NativeMember(s,"OverrideMotionModule");
+        var orbit=module as OrbitProjectileMotionModule;
+        var momentum=s as MomentumProjectile;
+        BecomeOrbitProjectileModifier orbitModifier=null;
+        bool? modifier=null;
+        try { orbitModifier=s.GetComponent<BecomeOrbitProjectileModifier>(); modifier=orbitModifier!=null; } catch(Exception) {}
+        if (orbit==null && momentum==null && modifier!=true) return null;
+        object data=NativeMember(s,"baseData");
+        object flag=NativeMember(s,"SkipDistanceElapsedCheck");
+        var owned=NativeMember(mod,"playerShotRangeOverrides") as HashSet<Projectile>;
+        bool? member=owned==null ? (bool?)null : owned.Contains(s);
+        string ownership=!(flag is bool) || !member.HasValue || (member.Value && !(bool)flag)
+            ? "unknown" : member.Value ? "mod_override" : "not_mod_override";
+        int id=s.GetInstanceID();
+        string key="{\"caseId\":"+Quote(gateCase)+",\"ownerSlot\":"+Num(gateSlot)+",\"instance\":"+Num(id)
+            +",\"borrowGen\":"+Num(gen)+",\"metadataFrame\":"+Num(Time.frameCount);
+        return new MotionObservation {Epoch=derivedEpoch,Gen=gen,Instance=id,Source=s,Fields=key
+            +",\"projectileType\":"+Quote(s.GetType().FullName)+",\"motionModuleType\":"+Quote(module==null?null:module.GetType().FullName)
+            +",\"normalMoveDespiteOverride\":"+MotionValue(s,"m_usesNormalMoveRegardless")
+            +",\"becomeOrbitModifier\":"+(modifier.HasValue?Yes(modifier.Value):"null")
+            +",\"modifierMinRadius\":"+MotionValue(orbitModifier,"MinRadius")+",\"modifierMaxRadius\":"+MotionValue(orbitModifier,"MaxRadius")
+            +",\"modifierOrbitGroup\":"+MotionValue(orbitModifier,"OrbitGroup")+",\"triggerOnBounce\":"+MotionValue(orbitModifier,"TriggerOnBounce")
+            +",\"orbitLifespan\":"+MotionValue(orbit,"lifespan")+",\"orbiting\":"+MotionValue(orbit,"m_isOrbiting")
+            +",\"orbitGroup\":"+MotionValue(orbit,"OrbitGroup")+",\"minRadius\":"+MotionValue(orbit,"MinRadius")
+            +",\"maxRadius\":"+MotionValue(orbit,"MaxRadius")+",\"usesAlternateOrbitTarget\":"+MotionValue(orbit,"usesAlternateOrbitTarget")
+            +",\"momentum\":"+Yes(momentum!=null)+",\"momentumFraction\":"+MotionValue(momentum,"momentumFraction")
+            +",\"currentSpeed\":"+MotionValue(s,"m_currentSpeed")+",\"baseSpeed\":"+MotionValue(data,"speed")
+            +",\"damping\":"+MotionValue(data,"damping")+",\"elapsed\":"+MotionValue(s,"m_timeElapsed")
+            +",\"distance\":"+MotionValue(s,"m_distanceElapsed")+",\"range\":"+MotionValue(data,"range")
+            +",\"skipDistCheck\":"+(flag is bool?Yes((bool)flag):"null")
+            +",\"rangeOverrideMember\":"+(member.HasValue?Yes(member.Value):"null")+",\"skipDistOwnership\":"+Quote(ownership)};
+    }
+    string MotionFields(MotionObservation row)
+    {
+        uint wire;
+        bool unique=P4ResolveWire(row.Instance,row.Gen,captureBorrow,captureInstance,confirmedSource,motionPoisonedGenerations,out wire);
+        return row.Fields+",\"wire\":"+(unique && wire!=0 ? Num(wire) : "null");
+    }
+    void SampleMotion(Projectile s,object mod,string phase,int at)
+    {
+        var row=MotionSnapshot(s,mod);
+        if(row!=null) Add("shot_native_motion",MotionFields(row)+",\"phase\":"+Quote(phase)+"}",roomName,at,floor);
+    }
+    static class MotionBoundary
+    {
+        static bool Open(RuntimeDiffProbe p,MotionObservation row)
+        { return p!=null && p.gateArmed && p.gateLocal && row!=null && row.Epoch==p.derivedEpoch; }
+        static MotionObservation Snapshot(RuntimeDiffProbe p,Projectile s)
+        { return p==null || !p.gateArmed || !p.gateLocal ? null : p.MotionSnapshot(s,p.syncModInst==null?null:Read(p.syncModInst,null)); }
+        static void Emit(RuntimeDiffProbe p,MotionObservation row,string reason,bool terminal,string transition="")
+        {
+            p.Add("shot_native_motion_boundary",p.MotionFields(row)+transition+",\"reason\":"+Quote(reason)
+                +",\"terminal\":"+Yes(terminal)+"}",p.roomName,Time.frameCount,p.floor);
+        }
+
+        internal static void Before(Projectile __instance,out MotionObservation __state)
+        { __state=Snapshot(active,__instance); }
+        internal static void After(MethodBase __originalMethod,MotionObservation __state,bool __runOriginal)
+        {
+            var p=active;
+            if(!__runOriginal || !Open(p,__state)) return;
+            // HandleDestruction can return with DestroyMode.None: it is not an actual OnDestroy.
+            bool destroyed=__originalMethod.Name=="OnDestroy";
+            Emit(p,__state,destroyed?"component_destroyed":"destruction_callback",destroyed);
+        }
+
+        internal static void BeforeReturn(PathologicalGames.PrefabPool __instance,Transform __0,out MotionObservation __state)
+        {
+            __state=null;
+            if(active==null || !active.gateArmed || !active.gateLocal || __0==null || !__instance.spawned.Contains(__0)
+                || __instance.despawned.Contains(__0)) return;
+            __state=Snapshot(active,__0.GetComponent<Projectile>());
+            if(__state!=null) __state.Pool=__instance;
+        }
+        internal static void AfterReturn(Transform __0,MotionObservation __state,bool __result,bool __runOriginal)
+        {
+            var p=active;
+            if(!__runOriginal || !__result || !Open(p,__state) || __0==null || __0.gameObject.activeSelf
+                || __state.Pool.spawned.Contains(__0) || !__state.Pool.despawned.Contains(__0)) return;
+            var shot=__0.GetComponent<Projectile>();
+            int gen;
+            if(!ReferenceEquals(shot,__state.Source) || (p.gateBorrow.TryGetValue(shot,out gen) && gen!=__state.Gen)) return;
+            p.motionReturned[shot]=__state;
+            Emit(p,__state,"pool_return",true);
+        }
+
+        internal sealed class SpawnCall { public MotionObservation Row; public int Next; public bool Returned; }
+        internal static void BeforeSpawn(Projectile __instance,out SpawnCall __state)
+        {
+            __state=null;
+            var p=active; MotionObservation old;
+            if(p!=null && p.gateArmed && p.gateLocal && __instance!=null)
+            {
+                if(p.motionReturned.TryGetValue(__instance,out old))
+                {
+                    p.motionReturned.Remove(__instance);
+                    int current;
+                    if(Open(p,old) && ReferenceEquals(old.Source,__instance)
+                        && (!p.gateBorrow.TryGetValue(__instance,out current) || current==old.Gen)
+                        && old.Pool.spawned.Contains(__instance.transform) && !old.Pool.despawned.Contains(__instance.transform))
+                        __state=new SpawnCall {Row=old,Returned=true};
+                }
+                if(__state==null && (old=Snapshot(p,__instance))!=null) __state=new SpawnCall {Row=old};
+            }
+            // This call, not a later lookup of a numerically greater generation, supplies Next.
+            int next=AllocatePoolBorrow(__instance);
+            if(__state!=null) __state.Next=next;
+        }
+        internal static void AfterSpawn(Projectile __instance,SpawnCall __state,bool __runOriginal)
+        {
+            var p=active; int current;
+            if(!__runOriginal || __state==null || !Open(p,__state.Row) || __instance==null
+                || !ReferenceEquals(__instance,__state.Row.Source) || __state.Next<=0
+                || !p.gateBorrow.TryGetValue(__instance,out current) || current!=__state.Next) return;
+            var pool=__state.Row.Pool;
+            bool reborrow=__state.Returned && pool.spawned.Contains(__instance.transform) && !pool.despawned.Contains(__instance.transform);
+            Emit(p,__state.Row,reborrow?"reborrow":"spawn_callback",reborrow,",\"nextBorrowGen\":"+Num(__state.Next));
+        }
+    }
+    static void CloseMotionWindow()
+    {
+        var p=active;
+        if(p==null) return;
+        if(p.gateLocal && p.gateArmed)
+        {
+            object mod=p.syncModInst==null?null:Read(p.syncModInst,null);
+            foreach(var s in p.gateProjectiles)
+            {
+                if(s==null || !s.gameObject.activeInHierarchy) continue;
+                var row=p.MotionSnapshot(s,mod);
+                if(row!=null) p.Add("shot_native_motion_window_end",p.MotionFields(row)+",\"reason\":\"fixture_window_closed\",\"terminal\":false}",p.roomName,Time.frameCount,p.floor);
+            }
+        }
+        p.motionReturned.Clear();
     }
 
     void InstallClientSync()
@@ -4751,6 +5124,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         Type t = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
         if (t == null) throw new TypeLoadException("EtgMultiplayerPlugin");
         syncModInst = PluginInstance(t);
+        string motionScenario = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO");
+        motionTrace = motionScenario=="gun_sweep" || motionScenario=="gun_p4";
         syncHoverProxy = t.GetField("companionHoverProxyCreated", BindingFlags.NonPublic | BindingFlags.Instance);
         if (itemMode) BindItemCounters(t);
         Type rig = t.GetNestedType("ShadowPeerRig", BindingFlags.NonPublic);
@@ -4783,7 +5158,21 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             MethodInfo spawn = AccessTools.Method(typeof(Projectile), "OnSpawned", Type.EmptyTypes);
             MethodInfo end = AccessTools.Method(typeof(Projectile), "OnDespawned", Type.EmptyTypes);
             MethodInfo capture = SyncMethod(t, "CaptureLocalPlayerShot", typeof(void), false, typeof(Projectile));
-            Patch(spawn, "GatePoolSpawn", null); Patch(end, "GatePoolEnd", null);
+            if (motionTrace)
+            {
+                harmony.Patch(spawn,prefix:new HarmonyMethod(typeof(MotionBoundary),"BeforeSpawn"){priority=Priority.First},
+                    postfix:new HarmonyMethod(typeof(MotionBoundary),"AfterSpawn"));
+                Patch(end, "GatePoolEnd", null);
+                foreach (var boundary in new[] { AccessTools.Method(typeof(Projectile),"OnDestroy",Type.EmptyTypes),
+                    AccessTools.Method(typeof(Projectile),"HandleDestruction",new[]{typeof(CollisionData),typeof(bool),typeof(bool)}) })
+                    harmony.Patch(boundary,prefix:new HarmonyMethod(typeof(MotionBoundary),"Before"){priority=Priority.First+2},
+                        postfix:new HarmonyMethod(typeof(MotionBoundary),"After"));
+                var returned=AccessTools.Method(typeof(PathologicalGames.PrefabPool),"DespawnInstance",new[]{typeof(Transform),typeof(bool)});
+                harmony.Patch(returned,prefix:new HarmonyMethod(typeof(MotionBoundary),"BeforeReturn"),
+                    postfix:new HarmonyMethod(typeof(MotionBoundary),"AfterReturn"));
+                Patch(AccessTools.Method(typeof(RuntimeDiffProbe),"EndGunGate"),"CloseMotionWindow",null);
+            }
+            else { Patch(spawn, "GatePoolSpawn", null); Patch(end, "GatePoolEnd", null); }
             foreach (string name in new[] { "DoPostProcessProjectile", "CustomPostProcessProjectile" })
                 Patch(AccessTools.Method(typeof(PlayerController), name), "GatePostprocessBefore", null);
             Patch(capture, "GateCaptureBefore", "GateCaptureAfter");
@@ -4825,7 +5214,16 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 new[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion), typeof(bool) });
             if (spawnPrefab == null || spawnPrefab.ReturnType != typeof(GameObject))
                 throw new MissingMethodException("SpawnManager.SpawnProjectile");
+            p4CaptureConflict = (prior, current) =>
+            {
+                if (p4Fields == null) return;
+                if (prior > 0) p4PoisonedGenerations.Add(prior);
+                p4PoisonedGenerations.Add(current);
+            };
             Patch(spawnPrefab, null, "P4SpawnAfter");
+            var handType = t.GetNestedType("ShadowShotHand", BindingFlags.NonPublic);
+            Patch(AccessTools.Method(handType, "Confirm"), null, "P4Confirmed");
+            Patch(AccessTools.Method(handType, "Sample"), null, "P4Pulse");
             harmony.Patch(nativeEnd, prefix: new HarmonyMethod(typeof(RuntimeDiffProbe), "P4RetireBefore")
                 { priority = Priority.First + 1 }, postfix: new HarmonyMethod(typeof(RuntimeDiffProbe), "P4RetireAfter"));
         }
@@ -5101,6 +5499,9 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                         && p.GateOwnerMatches(v) && v.gameObject.activeInHierarchy)
                     {
                         int gen = p.ObserveNativeBorrow(v);
+                        P4SpawnWitness birth;
+                        if (p.p4Trace && p.p4Fields != null && __state.operation > 0 && p.p4Prefabs.TryGetValue(v, out birth)
+                            && birth.Gen == gen && ReferenceEquals(birth.Shot, v)) birth.Operation = __state.operation;
                         if(__state.operation>0) p.Add("chain_shadow_birth","{\"caseId\":"+Quote(p.gateCase)+",\"ownerSlot\":"+Num(p.gateSlot)
                             +",\"instance\":"+Num(v.GetInstanceID())+",\"borrowGen\":"+Num(gen)+",\"operationId\":"+Num(__state.operation)+"}");
                         p.Add("shadow_trail_source", "{\"caseId\":" + Quote(p.gateCase) + ",\"ownerSlot\":" + Num(p.gateSlot)
@@ -5157,7 +5558,13 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                     var evidence = new Dictionary<string, object>();
                     p.P4Context(evidence, "release");
                     evidence["wire"] = __state.wire;
-                    p.Add("p4_receiver_retired", P4Json(evidence));
+                    P4WireLife life;
+                    if (p.p4WireLives.TryGetValue(__state.wire, out life))
+                    {
+                        if (life.Ended || !ReferenceEquals(life.Record, __0)) life.Conflict = true;
+                        else { life.Ended = true; life.EndFrame = Time.frameCount; }
+                    }
+                    p.Add("p4_receiver_retired", P4Json(evidence), p.roomName, Time.frameCount);
                 }
             }
             if (__state.visual != 0 && p.sv.GetValue(__0) as tk2dSprite == null)
@@ -5176,7 +5583,9 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             var f = p.sf.GetValue(__1);
             int mapped = f != null ? p.SyncGun(__instance, (ushort)p.st.GetValue(f)) : -1;
             if (p.diagCaseId >= 0 && mapped >= 0 && p.diagShot77Ids.Count < 8) p.diagShot77Ids.Add(mapped);
-            if (p.p4Trace && p.gateArmed && !p.gateLocal && f != null && mapped == p.gateId
+            // Record the authenticated slot/wire even when its template has no gun
+            // mapping. Only a matching source capture can later attribute this row.
+            if (p.p4Trace && p.p4Fields != null && p.gateArmed && !p.gateLocal && f != null
                 && (int)p.so.GetValue(f) == p.remoteSlot)
             {
                 uint wire = (uint)p.si.GetValue(f);
@@ -5188,9 +5597,17 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                     evidence["wire"] = wire;
                     evidence["wireTemplate"] = (ushort)p.st.GetValue(f);
                     evidence["observedGunId"] = mapped;
+                    P4WireLife life;
+                    if (!p.p4WireLives.TryGetValue(wire, out life))
+                        p.p4WireLives[wire] = life = new P4WireLife { Record = __1, FirstFrame = Time.frameCount };
+                    if (!ReferenceEquals(life.Record, __1) || life.Ended) life.Conflict = true;
+                    var sprite = p.sv.GetValue(__1) as tk2dSprite;
+                    bool drawn = sprite != null && Visible(sprite.renderer) && (bool)p.sp.GetValue(__1) && (bool)p.sa.GetValue(__1);
+                    if (drawn) life.Visible = true;
+                    evidence["spriteDrawing"] = drawn;
                     evidence["visualPrimed"] = (bool)p.sp.GetValue(__1);
                     evidence["appliedVisible"] = (bool)p.sa.GetValue(__1);
-                    p.Add("p4_receiver_wire", P4Json(evidence));
+                    p.Add("p4_receiver_wire", P4Json(evidence), p.roomName, Time.frameCount);
                 }
             }
             if ((bool)p.ss.GetValue(__1) || (bool)p.sn.GetValue(__1) ||

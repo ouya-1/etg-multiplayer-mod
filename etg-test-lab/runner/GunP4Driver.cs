@@ -84,8 +84,7 @@ public sealed partial class EtgLabDriver
                             + ",\"mechanism\":" + Quote(mechanism)
                             + ",\"ammo\":" + equipped.CurrentAmmo + "}");
                         EmitEvent("p4_prereq_missing", fields + ",\"reason\":"
-                            + Quote(mechanism == null ? "equipped fixture does not expose required native mechanism"
-                                : "actual target/controller setup, emitter and independent observation adapters not verified") + "}");
+                            + Quote(P4MechanismPrerequisite(p, equipped)) + "}");
                     }
                 }
                 else EmitEvent("p4_prereq_missing", fields
@@ -94,7 +93,7 @@ public sealed partial class EtgLabDriver
             }
             else
             {
-                foreach (object t in P4Attack(p, actor, tag, fields, id, slot)) yield return t;
+                foreach (object t in P4Attack(mod, p, actor, tag, fields, id, slot)) yield return t;
             }
         }
     }
@@ -110,6 +109,10 @@ public sealed partial class EtgLabDriver
             && sprite.gameObject.activeInHierarchy;
         bool charged = sweepGun.DefaultModule != null
             && sweepGun.DefaultModule.shootStyle == ProjectileModule.ShootStyle.Charged;
+        if (p4Case == "charged_melee" && drawing && anim != null && anim.Playing && clip != null && clip.frames != null
+            && frame >= 0 && frame < clip.frames.Length && clip.frames[frame] != null
+            && clip.frames[frame].spriteCollection == sprite.Collection && clip.frames[frame].spriteId == sprite.spriteId)
+            PickupProbe("P4HeldSwing", clip.name, frame, 0);
         EmitEvent("p4_held_sample", fields + ",\"stage\":" + Quote(stage)
             + ",\"gunInstance\":" + sweepGun.GetInstanceID() + ",\"clip\":" + Quote(clip == null ? null : clip.name)
             + ",\"clipFrame\":" + frame + ",\"drawing\":" + SynBool(drawing)
@@ -125,9 +128,10 @@ public sealed partial class EtgLabDriver
         if (shot == null || sweepGun == null) return;
         localBirths++;
         PickupProbe("GunGateBirth", shot);
+        PickupProbe("P4OwnerBirth", shot);
     }
 
-    IEnumerable P4Attack(PlayerController p, string actor, string tag, string fields, int id, int slot)
+    IEnumerable P4Attack(EtgMultiplayerPlugin mod, PlayerController p, string actor, string tag, string fields, int id, int slot)
     {
         bool local = role == actor, gate = false;
         sweepGun = null;
@@ -174,6 +178,7 @@ public sealed partial class EtgLabDriver
             if (local) fields += ",\"observedGunId\":" + sweepGun.PickupObjectId;
             PickupProbe("BeginGunGate", tag, id, slot, local, sweepGun);
             gate = true;
+            PickupProbe("P4Fixture", fields, p4Case);
             EmitEvent("p4_fixture_begin", fields + ",\"roomKey\":" + Quote(SSRoomKey(p.CurrentRoom)) + "}");
             foreach (object t in NpcBarrier(tag + "-p4-room", SSRoomKey(p.CurrentRoom))) yield return t;
             double until = SynNow + 1.5;
@@ -214,6 +219,11 @@ public sealed partial class EtgLabDriver
                 EmitEvent("p4_native_release", fields + ",\"charged\":" + SynBool(charged)
                     + ",\"chargeReady\":" + SynBool(chargeReady) + ",\"released\":" + SynBool(released)
                     + ",\"birthsBefore\":" + before + ",\"birthsAfter\":" + localBirths + "}");
+                // CanShadowDirectShot rejects Charged before ShadowShotHand.Begin.
+                // The authoritative relay's wire is not a per-release operation ID.
+                if (p4Case == "charged_melee" && charged)
+                    EmitEvent("p4_unproven", fields + ",\"reason\":"
+                        + Quote("Charged 主模块无可用释放 op 接口") + "}");
                 sweepHoldGun = null;
                 OwnFile(tag + ".p4release", tag);
             }
@@ -221,6 +231,7 @@ public sealed partial class EtgLabDriver
                 while (!SweepSignal(tag + ".p4release", tag))
                 {
                     int[] firing = Census("fire", 0, true);
+                    if (p4Case == "charged_melee") P4PeerHeld(mod, fields, slot, id);
                     if (capture && firing[8] > 0) { StartCoroutine(CaptureView(tag)); capture = false; }
                     yield return null;
                 }
@@ -231,16 +242,26 @@ public sealed partial class EtgLabDriver
             {
                 var sample = Census("tail", 1, true);
                 if (local) P4HeldSample(fields, "tail", p);
+                else if (p4Case == "charged_melee") P4PeerHeld(mod, fields, slot, id);
                 if (capture && sample[8] > 0) { StartCoroutine(CaptureView(tag)); capture = false; }
                 yield return null;
             }
             foreach (object t in NpcBarrier(tag + "-p4-tail", tag)) yield return t;
-            EmitEvent("p4_fixture_end", fields + ",\"reason\":\"raw observations only; specialized coverage not attested\"}");
+            string bindingKeys = null;
+            if (local)
+            {
+                bindingKeys = (string)PickupProbe("P4BorrowKeys");
+                OwnFile(tag + ".p4keys", bindingKeys);
+            }
+            else while ((bindingKeys = PickupRead(tag + ".p4keys")) == null) yield return null;
+            PickupProbe("P4CloseBorrows", bindingKeys);
+            EmitEvent("p4_fixture_end", fields + (local && p4Case == "non_tk2d"
+                ? ",\"nativeBirthCount\":" + localBirths.ToString(Invariant) : "") + ",\"reason\":\"raw observations only; specialized coverage not attested\"}");
         }
         finally
         {
             sweepHoldGun = null;
-            try { if (gate) PickupProbe("EndGunGate"); }
+            try { if (gate) { PickupProbe("P4Fixture", null, null); PickupProbe("EndGunGate"); } }
             finally
             {
                 if (funds.HasValue) p.carriedConsumables.Currency = funds.Value;
