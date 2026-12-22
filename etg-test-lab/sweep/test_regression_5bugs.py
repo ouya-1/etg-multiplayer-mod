@@ -346,9 +346,10 @@ def main():
     check("Inconsistent pickup actor slot" in json.dumps(mismatch["issues"]), mismatch["issues"])
     change("client", "reg5_end", None, None, "YELLOW", "client end: expected 1")
     change("client", "client_sync_witness", "gun_177_host", dict(route="muzzle_beam"), "GREEN")
-    for wrong in (dict(handId=0), dict(operationId=0), dict(operationId=65536),
-                  dict(visualId=0), dict(entityId=0), dict(pickupObjectId=345)):
+    for wrong in (dict(handId=0), dict(operationId=0), dict(operationId=65536), dict(pickupObjectId=345)):
         change("client", "client_sync_witness", "gun_177_host", wrong, reason="WRONG_REMOTE_WITNESS")
+    for wrong in (dict(visualId=0), dict(entityId=0)):
+        change("client", "client_sync_witness", "gun_177_host", wrong, reason="INVALID_COUNT_IDENTITY")
     change("host", "client_sync_witness", "gun_21_client", dict(route="muzzle_lease", handId=10, operationId=1),
            reason="WRONG_REMOTE_WITNESS")
     change("client", "client_sync_witness", "gun_177_host", dict(route="shadow_projectile"),
