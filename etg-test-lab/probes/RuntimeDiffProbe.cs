@@ -3880,7 +3880,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         internal object Chain;
         internal bool Sent;
     }
-    Action<MeshFilter, object, Projectile, int, uint, int, bool> trailRegistration = null;
+    private delegate void TrailRegistration(MeshFilter filter, object captured, Projectile source, int gen, uint wire, int part, bool valid);
+    TrailRegistration trailRegistration = null;
     readonly Dictionary<uint,MeshBirth> meshBirths = new Dictionary<uint,MeshBirth>();
     void ClearMeshBirths() { meshBirths.Clear(); chainCandidate=null; }
     // Confirm() is one accepted stock-shadow discharge per sample for this exact hand.
