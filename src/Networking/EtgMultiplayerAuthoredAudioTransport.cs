@@ -138,7 +138,7 @@ namespace EtgMultiplayer
                 { port.authoredAudioBaselineDebt.RequireBaseline(); continue; }
                 port.authoredAudioPeers.Add(pair.Key, new AuthoredAudioPeerDelivery {
                     connection = pair.Value, binding = pair.Value.originBinding,
-                    sender = new AuthoredAudioDeliverySender(++port.authoredAudioTransportState.authoredAudioNextStream, port.ProtocolRevision, port.authoredAudioSackEnabled) });
+                    sender = new AuthoredAudioDeliverySender(++port.authoredAudioTransportState.authoredAudioNextStream, port.ProtocolRevision, port.authoredAudioSackEnabled, true) });
                 port.authoredAudioBaselineDebt.RequireBaseline();
             }
             PruneAuthoredAudioLeaseIdentities(port);
@@ -226,6 +226,17 @@ namespace EtgMultiplayer
             foreach (AuthoredAudioPeerDelivery peer in port.authoredAudioTransportState.authoredAudioSendPeers)
                 for (int i = 0; i < 8; i++)
                 {
+                    AuthoredAudioDeliveryWire.Frame stale;
+                    if (peer.sender.StalledProjectile(out stale)) {
+                        // Only our own validated, immutable pending frame can cause a rollover.
+                        bool present=stale.OwnerSlot==0 && stale.OwnerLease==port.localOriginBinding;
+                        if (stale.OwnerSlot!=0) foreach (var source in port.peers.Values)
+                            if (source.assignedSlot==stale.OwnerSlot && source.originBinding==stale.OwnerLease) {present=true;break;}
+                        if (!present && port.authoredAudioTransportState.authoredAudioNextStream<ulong.MaxValue) {
+                            var fresh=peer.sender.ReopenAfterDeparture(port.authoredAudioTransportState.authoredAudioNextStream+1);
+                            if (fresh!=null) {port.authoredAudioTransportState.authoredAudioNextStream++;peer.sender=fresh;port.authoredAudioBaselineDebt.RequireBaseline();}
+                        }
+                    }
                     if (!TryFlushAuthoredAudioPacket(port, peer.sender, peer.connection.handle, now)) break;
                     if (!EnsureAuthoredAudioDeliveryScope(port) || port.IsClient
                         || !object.ReferenceEquals(scope, port.authoredAudioDeliveryLease)) return;
@@ -454,17 +465,35 @@ namespace EtgMultiplayer
             expiredGuns.Clear();
             expiredGunEmitters.Clear();
         }
+        // Site7 has its own stop/lifetime semantics. It must never use legacy gun emitters.
+        private static bool ProjectileAudioFrame(byte[] packet)
+        {
+            return packet != null && packet.Length >= AuthoredAudioDeliveryWire.EventHeaderSize
+                && packet[58] == AuthoredAudioDeliveryWire.ProjectileSite;
+        }
         internal void HandleAuthoredAudioDelivery(TransportPort port, byte[] packet)
         {
             if (!port.IsClient || !EnsureAuthoredAudioDeliveryScope(port)) return;
             ulong sequence;
+            if (ProjectileAudioFrame(packet)) {
+                AuthoredAudioDeliveryWire.Frame f; Peer origin;
+                if (!AuthoredAudioDeliveryWire.TryInspect(packet,port.ProtocolRevision,out f)) return;
+                bool live=port.remotePlayers.TryGetValue(f.OwnerSlot,out origin) && origin!=null
+                    && AuthoredAudioDeliveryWire.MatchesProjectileOrigin(f,f.OwnerSlot,origin.originBinding)
+                    && port.RemoteIdentityAdmitted(f.OwnerSlot,origin.originBinding,origin);
+                // The authenticated host delivers a previously admitted, now departed source.
+                // Store and ACK normally; playback retires without posting against a new occupant.
+                if(!live && !port.RetiredProjectile(f.OwnerSlot,f.OwnerLease)) return;
+            }
             ulong oldStream = port.authoredAudioInbox.Stream;
             object scope = port.authoredAudioDeliveryLease;
             // Event 0xBF is copied out of the datagram, never a borrowed envelope buffer.
-            if (port.authoredAudioInbox.ReceiveNegotiated(packet, port.ProtocolRevision, port.authoredAudioSackEnabled, out sequence))
+            if (port.authoredAudioInbox.ReceiveNegotiated(packet, port.ProtocolRevision, port.authoredAudioSackEnabled, out sequence, true))
             {
                 ulong acceptedStream = port.authoredAudioInbox.Stream;
-                if (oldStream != port.authoredAudioInbox.Stream) port.ClearAuthoredAudioPlayback();
+                // A same-scope Open is a sequence repair, not a disconnect. Normal playback
+                // refreshes departed bindings without resetting still-live emitters or held frames.
+                if (oldStream != 0 && oldStream != acceptedStream) port.TickAuthoredAudioPlayback();
                 if (EnsureAuthoredAudioDeliveryScope(port) && port.IsClient
                     && object.ReferenceEquals(scope, port.authoredAudioDeliveryLease)
                     && acceptedStream == port.authoredAudioInbox.Stream)
@@ -690,6 +719,13 @@ namespace EtgMultiplayer
         {
             if (!port.hosting || connection == null || !EnsureAuthoredAudioDeliveryScope(port)) return;
             if (connection.assignedSlot <= 0 || connection.assignedSlot > port.AuthoredAudioPeerLimit) return;
+            if (ProjectileAudioFrame(packet)) {
+                AuthoredAudioDeliveryWire.Frame f;
+                Peer actual;
+                if (!port.peers.TryGetValue(connection.handle,out actual) || !object.ReferenceEquals(actual,connection)
+                    || !AuthoredAudioDeliveryWire.TryInspect(packet,port.ProtocolRevision,out f)
+                    || !AuthoredAudioDeliveryWire.MatchesProjectileOrigin(f,connection.assignedSlot,connection.originBinding)) return;
+            }
             AuthoredAudioUplinkEndpoint endpoint;
             if (!port.authoredAudioUplinks.TryGetValue(connection.handle, out endpoint) || !endpoint.Matches(connection))
             {
@@ -845,6 +881,27 @@ namespace EtgMultiplayer
             AuthoredAudioDeliveryWire.Frame frame, out bool relayed)
         {
             relayed = false;
+            if(frame.Site==AuthoredAudioDeliveryWire.ProjectileSite) {
+                if(!AuthoredAudioDeliveryWire.MatchesProjectileOrigin(frame,endpoint.slot,endpoint.binding)) return false;
+                Peer admitted;
+                if(!port.remotePlayers.TryGetValue(endpoint.slot,out admitted) || !port.RemoteIdentityAdmitted(endpoint.slot,endpoint.binding,admitted)) return false;
+                var recipients=port.authoredAudioTransportState.authoredAudioDestinations; recipients.Clear();
+                var bodies=port.authoredAudioTransportState.authoredAudioPackets; bodies.Clear();
+                foreach(var item in port.authoredAudioPeers) {
+                    Peer current; var target=item.Value;
+                    if(item.Key.Equals(endpoint.handle) || !port.peers.TryGetValue(item.Key,out current)
+                        || !object.ReferenceEquals(current,target.connection) || current.originBinding!=target.binding
+                        || current.assignedSlot==endpoint.slot || !EtgMultiplayerPlugin.ProjectileRecipientReady(current,port.PeerTimeout)) continue;
+                    if(!target.sender.CanEnqueue) return false;
+                    var bytes=AuthoredAudioDeliveryWire.RelayProjectile(frame,endpoint.slot,current.assignedSlot,
+                        target.sender.Stream,target.sender.NextSequence,port.ProtocolRevision);
+                    if(bytes==null) return false;
+                    recipients.Add(target); bodies.Add(bytes);
+                }
+                for(int n=0;n<recipients.Count;n++) if(!recipients[n].sender.EnqueueOwned(bodies[n]))
+                    throw new InvalidOperationException("Projectile relay handoff");
+                relayed=true; return true;
+            }
             AuthoredAudioRelayKey key = new AuthoredAudioRelayKey {
                 slot = endpoint.slot, binding = endpoint.binding, owner = frame.OwnerLease, emitter = frame.EmitterLease };
             AuthoredAudioRelayIdentity identity;

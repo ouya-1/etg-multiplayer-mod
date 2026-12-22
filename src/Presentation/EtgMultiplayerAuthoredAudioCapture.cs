@@ -101,6 +101,12 @@ namespace EtgMultiplayer
         EtgMultiplayer.AuthoredAudioDeliveryInbox EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.Inbox { get { return authoredAudioInbox; } }
         void EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.Baseline() { authoredAudioBaselineDebt.RequireBaseline(); }
         int EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.Disposition(EtgMultiplayer.AuthoredAudioDeliveryWire.Frame frame) { return ReinforcementAudioDisposition(frame); }
+        uint EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.ProjectileBinding(int slot)
+        {
+            Peer peer;
+            return remotePlayers.TryGetValue(slot,out peer) && peer!=null && RemoteIdentityAdmitted(slot,peer.originBinding,peer)
+                ? peer.originBinding:0u;
+        }
         int EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.LocalSlot() { return AuthoredAudioPluginLocalSlot(); }
         void EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.Mark(UnityEngine.GameObject target, bool value) { MarkOwnedAudioEmitterRegistered(target, value); }
         void EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost.BeginNative() { AuthoredAudioBeginNativePlayback(); }
@@ -1167,6 +1173,7 @@ namespace EtgMultiplayer
             return copy;
         }
 
+        partial void ClearProjectileAudioScope();
         private void ClearAuthoredAudioCapture()
         {
             authoredAudioJournal.Invalidate();
@@ -1179,6 +1186,7 @@ namespace EtgMultiplayer
             audioCaptureTail.authoredAudioCaptureBinding = 0;
             authoredAudioCaptureWire = Guid.Empty;
             authoredAudioCaptureLease = new object();
+            ClearProjectileAudioScope();
             authoredAudioGunTenures.Clear();
             authoredAudioDuckLowerTenure = null;
         }

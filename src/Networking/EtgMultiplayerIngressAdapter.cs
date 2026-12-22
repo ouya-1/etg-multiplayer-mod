@@ -311,7 +311,7 @@ namespace EtgMultiplayer
 
             public bool TryDownPlayerPresentation(byte type, byte[] data)
             {
-                if (type == AuthoredAudioDeliveryWire.Message) { if (owner.IsClient) owner.HandleAuthoredAudioDelivery(data); return true; }
+                if (type == AuthoredAudioDeliveryWire.Message || AuthoredAudioDeliveryWire.IsProjectileEnd(data, ProtocolRevision)) { if (owner.IsClient) owner.HandleAuthoredAudioDelivery(data); return true; }
                 else if (type == PlayerImpactAudioWire.Message) { if (owner.IsClient) owner.HandlePlayerImpactAudio(data); return true; }
                 // #639：玩家着火跨阈值红径向爆点（主机 → 全体；客机只调原生同一串粒子调用）。
                 else if (type == PlayerBurnBurstWire.Message) { if (owner.IsClient) owner.HandlePlayerBurnBurst(data); return true; }
@@ -346,7 +346,7 @@ namespace EtgMultiplayer
                 else if (type == PlayerArmorDropWire.Message) { if (owner.IsClient) owner.HandlePlayerArmorDrop(data); return true; }
                 else if (type == MovingHazardWire.Message) { if (owner.IsClient) owner.HandleMovingHazards(data); return true; }
                 // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
-                else if (type == AuthoredAudioDeliveryWire.AckMessage) { if (owner.IsClient) owner.HandleAuthoredAudioUplinkAck(data); return true; }
+                else if (type == AuthoredAudioDeliveryWire.AckMessage && AuthoredAudioDeliveryWire.IsStorageAck(data, ProtocolRevision)) { if (owner.IsClient) owner.HandleAuthoredAudioUplinkAck(data); return true; }
                 return false;
             }
 
