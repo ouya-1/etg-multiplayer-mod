@@ -2,7 +2,7 @@ $ErrorActionPreference='Stop'
 $s=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RuntimeDiffProbe.cs'))
 function Part($a,$b){$i=$s.IndexOf($a);$j=$s.IndexOf($b,$i);if($i -lt 0 -or $j -le $i){throw $a};$s.Substring($i,$j-$i)}
 $c=@'
-using System;using System.Collections;using System.Collections.Generic;using System.Reflection;using System.Globalization;
+using System;using System.Linq;using System.Collections;using System.Collections.Generic;using System.Reflection;using System.Globalization;
 public class P3C {
 public class Obj {public bool dead;public int id=55; public int GetInstanceID(){if(dead)throw new Exception("touched destroyed");return id;}
  public static bool operator ==(Obj a,Obj b){bool x=Object.ReferenceEquals(a,null)||a.dead,y=Object.ReferenceEquals(b,null)||b.dead;return x||y?x==y:Object.ReferenceEquals(a,b);}
@@ -27,7 +27,7 @@ public List<string> rows=new List<string>();void Add(string t,string x){rows.Add
 public class BeamController:Component{public Projectile projectile;public object Owner,Gun;public void GetComponentsInChildren<T>(bool inactive,List<T> result){result.AddRange(base.GetComponentsInChildren<T>(inactive));}}
 HashSet<int> gateLive=new HashSet<int>();List<Renderer> gateBeamChildren=new List<Renderer>();
 void WatchRenderer(Renderer r){} void SyncEmit(int gun,string route,long entity,int visual,string proof,int? sampleFrame){rows.Add(route+":"+sampleFrame);}
-public class ProjectileModule{public enum ShootStyle {Charged,Single}; public ShootStyle shootStyle;} public class Volley{public List<object> projectiles;} int remoteSlot=1; bool gateFlashSeen; static object StateOwner(object o,string n){return o;} class Visual {public ushort gunId=7,lastOperationId=9;public bool drawReady=true;public GameObject go=new GameObject();} public class ModuleShootData{public BeamController beam;} public class Gun{public Projectile LastProjectile; public Dictionary<ProjectileModule,ModuleShootData> RuntimeModuleData=new Dictionary<ProjectileModule,ModuleShootData>();public List<ModuleShootData> ActiveBeams=new List<ModuleShootData>(); public bool usesContinuousMuzzleFlash; public VFXPool finalMuzzleFlashEffects,CriticalMuzzleFlashEffects,muzzleFlashEffects; public ProjectileModule DefaultModule; public Volley Volley,modifiedFinalVolley,OptionalReloadVolley;public object CurrentOwner;public int PickupObjectId=7;}
+public class ProjectileModule{public enum ShootStyle {Charged,Single}; public ShootStyle shootStyle;public bool usesOptionalFinalProjectile; public List<Charge> chargeProjectiles; public class Charge{public bool UsesOverrideMuzzleFlashVfxPool;}} public class Volley{public List<object> projectiles;} int remoteSlot=1; bool gateFlashSeen; static object StateOwner(object o,string n){return o;} class Visual {public ushort gunId=7,lastOperationId=9;public bool drawReady=true;public GameObject go=new GameObject();} public class ModuleShootData{public BeamController beam;} public class Gun{public Projectile LastProjectile; public Dictionary<ProjectileModule,ModuleShootData> RuntimeModuleData=new Dictionary<ProjectileModule,ModuleShootData>();public List<ModuleShootData> ActiveBeams=new List<ModuleShootData>(); public bool usesContinuousMuzzleFlash; public VFXPool finalMuzzleFlashEffects,CriticalMuzzleFlashEffects,muzzleFlashEffects; public ProjectileModule DefaultModule; public Volley Volley,modifiedFinalVolley,OptionalReloadVolley,alternateVolley;public object CurrentOwner;public int PickupObjectId=7;}
 public class Sprite{public Renderer renderer;}public class RobotechProjectile:Projectile{public Data baseData=new Data();public int GetElapsedDistance(){return 0;}}
 public class Data{public int range=8;}public class PlayerController{public Gun CurrentGun;}
 public class TrailController{}void TrackTrailBirth(TrailController t,Projectile p,int g){}
@@ -247,6 +247,7 @@ Check(MuzzleFields(pool,flag)==",\"muzzlePoolType\":\"Single\",\"muzzleEffectCou
 Check(MuzzleFields(null,"{\"muzzlePoolType\":\"All\",\"muzzleEffectCount\":3}")==",\"muzzleSpawnable\":null","preserve type/count");
 Check(MuzzleFields(null,"{\"muzzleSpawnable\":false,\"muzzlePoolType\":null,\"muzzleEffectCount\":null}")=="","never replace present");
 Check(MuzzleFields(null,"{\"nested\":{\"muzzleEffectCount\":99},\"other\":\"muzzlePoolType\"}").Contains("\"muzzleEffectCount\":null"),"top level only");
+pool.type=VFXPoolType.Single;pool.effects=null;Check(MuzzleFields(pool).Contains("\"muzzleSpawnable\":null")&&MuzzleFields(pool).Contains("\"muzzleEffectCount\":null"),"missing effects array is not empty");
 pool.type=(VFXPoolType)99;Check(MuzzleFields(pool)==",\"muzzleSpawnable\":null,\"muzzlePoolType\":null,\"muzzleEffectCount\":null","undefined type 99 must be null");}}
 '@
 Add-Type -TypeDefinition $c -CompilerOptions '/langversion:5' -IgnoreWarnings -WarningAction SilentlyContinue
