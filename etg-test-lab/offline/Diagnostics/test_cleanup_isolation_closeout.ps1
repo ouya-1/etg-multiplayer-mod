@@ -33,6 +33,7 @@ Order $discard @('DiscardHostHitQueue(connection);', 'DiscardHostEnvironmentQueu
 Order $drop @('DiscardConnectionWork(old);','hitHistories.Remove(old);')
 $labels = [regex]::Matches($floor,'RunCleanupStepIsolated\(phase, "(\w+)"') | ForEach-Object { $_.Groups[1].Value }
 if (($labels -join ' ') -cne $floorDomains) { throw 'Unprotected or reordered floor domain' }
+$effects = $effects.Replace('ClearGhostCorpses ClearAuthoredAudioPlayback','ClearGhostCorpses ClearAuthoredAudioInbox ClearAuthoredAudioPlayback')
 $extras = 'DisconnectInventory cheese DisconnectMinigame punchout DisconnectCamera mech'
 $expected = "$rev $effects $tail".Replace('ClearBossDeathView', "$extras ClearBossDeathView")
 $floorSteps = $floorDomains.Split(' ') -cmatch '^(Clear|Release)'
@@ -74,6 +75,9 @@ using System.Collections.Generic;
 using EtgMultiplayerPlugin = CleanupCloseoutProbe;
 public sealed class CleanupCloseoutProbe {
     List<string> trace = new List<string>();
+    sealed class CleanupInbox { public Action Clear; }
+    readonly CleanupInbox authoredAudioInbox;
+    public CleanupCloseoutProbe() { authoredAudioInbox=new CleanupInbox {Clear=ClearAuthoredAudioInbox}; }
     string fault, diagnostic;
     void Step(string domain) {
         trace.Add(domain);

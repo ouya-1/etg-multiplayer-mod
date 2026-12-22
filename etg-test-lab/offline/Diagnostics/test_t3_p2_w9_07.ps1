@@ -89,7 +89,7 @@ public static class W907Audit
             "TickAuthoredAudioEmitterLifecycle","TickAuthoredAudioUplinkSend","TrackAuthoredAudioUplinkObservation",
             "TickAuthoredAudioUplinkLifecycle","HandleAuthoredAudioUplink","RetireAuthoredAudioUplink",
             "TickAuthoredAudioUplinkEndpoint","TryRelayAuthoredAudioFrame"};
-        int[] tcounts = {1,1,5,4,3,1,3,1,1,3,1};
+        int[] tcounts = {1,1,6,4,3,1,3,1,1,3,1};
         for (int i=0;i<tnames.Length;i++) Check(Requires(transport,tnames[i],"port."+Slot+".RequireBaseline()")==tcounts[i],tnames[i]);
         string[] pnames = {"DrainAuthoredAudioPlaybackCleanup","ApplyAuthoredAudioPlaybackFrame","TickAuthoredAudioPlayback",
             "DrainAuthoredAudioUplinkLaneCleanup","ApplyAuthoredAudioUplinkHead"};
@@ -101,7 +101,7 @@ public static class W907Audit
         var actual = reset.Body.Statements.Select(s=>Tokens(s).Replace("port.","")).Reverse().Take(tail.Length).Reverse().ToArray();
         Check(actual.SequenceEqual(tail),"debt must follow lease rotation, then precede playback clear");
         var error = Method(playback,pnames[0]).DescendantNodes().OfType<CatchClauseSyntax>().Single();
-        Console.WriteLine("Roslyn src={0}; external reads/writes=0; ref/out=0; mutable escapes=0; negative write/ref/out=3/3; transport marks=24, playback marks=8, source ORs=3",files);
+        Console.WriteLine("Roslyn src={0}; external reads/writes=0; ref/out=0; mutable escapes=0; negative write/ref/out=3/3; transport marks=25, playback marks=8, source ORs=3",files);
         return fixture.Replace("/*CORE*/",core.ToString()+"\n"+slot)
             .Replace("/*RESET*/",reset.ToString().Replace("(TransportPort port)","()").Replace("port.","").Replace("(port)","()"))
             .Replace("/*SEND*/",Method(transport,"TryFlushAuthoredAudioPacket").ToString().Replace("TransportPort port, ","").Replace("internal bool ","private bool ").Replace("port.",""))

@@ -118,6 +118,7 @@ public class SpeculativeRigidbody {
     public List<PixelCollider> PixelColliders=new List<PixelCollider> {new PixelCollider()};
 '@)
     $head = $head.Replace('public class Projectile : Component',@'
+public class RobotechProjectile : Projectile {}
 public class ProjectileData {
     public float range,damping;
     public bool UsesCustomAccelerationCurve;
@@ -149,6 +150,8 @@ public class Projectile : Component
         Pick ProjectileNativeCapture @('ProjectileMatches','RestoreProjectileRange')
         Pick Projectiles 'ReplicaRangeOverride'
         Pick CompatShadowGuns 'firedShotSources'
+        'uint ProjectileAudioReservedWire(Projectile p) { return 0; }'
+        'void ProjectileAudioBirth(Projectile p,uint shot) {}'
         'EtgMultiplayerPlugin projectilesState { get { return this; } }'
         'readonly Dictionary<Projectile,ReplicaRangeOverride> replicaRangeOverrides=new Dictionary<Projectile,ReplicaRangeOverride>();'
         Part $stub 'private static tk2dSprite CreateRocketSprite(' 'private SendResult TrySendTo('

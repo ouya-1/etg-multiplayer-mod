@@ -6,21 +6,23 @@ $wire = Get-Content -Raw (Join-Path $root 'src/Presentation/EtgMultiplayerAuthor
 if ($playback -match 'partial class EtgMultiplayerPlugin' -or $capture -notmatch 'KickableKickAudio\.IHost' -or $capture -notmatch 'readonly EtgMultiplayer.AuthoredAudioPlaybackRuntime authoredPlayback') { throw 'Playback ownership or host bindings changed.' }
 $fixture = @'
 namespace UnityEngine {
- public class Object { public static void Destroy(GameObject g){AkSoundEngine.Trace.Add("destroy");} }
+ public class Object { public static void Destroy(GameObject g,float delay){Destroy(g);} public static void Destroy(GameObject g){AkSoundEngine.Trace.Add("destroy");} }
  public class Transform { public Vector3 position; }
  public struct Vector3 { public Vector3(float x,float y,float z){} }
- public class GameObject : Object { public string name; public Transform transform=new Transform(); public GameObject(string n){name=n;} }
+ public class GameObject : Object { public string name; public Transform transform=new Transform(); public void AddComponent<T>(){} public GameObject(string n){name=n;} }
  public static class Time { public static float unscaledTime; public static int frameCount; }
 }
 public class AIActor { public string EnemySwitchState; }
 public static class EnemyDatabase { public static AIActor GetOrLoadByGuid(string g){return null;} }
 public class GameManager { public static bool HasInstance; public static GameManager Instance; public Player PrimaryPlayer; public class Player {public GameObject gameObject;} }
+public class AkGameObj {}
 public enum AKRESULT { AK_Success, Fail }
 public static class AkSoundEngine {
  public static readonly List<string> Trace=new List<string>(); public static bool RejectPosition;
  public static AKRESULT RegisterGameObj(GameObject o){Trace.Add("reg");return AKRESULT.AK_Success;}
  public static AKRESULT UnregisterGameObj(GameObject o){Trace.Add("unreg");return AKRESULT.AK_Success;}
- public static void PostEvent(string n,GameObject o){Trace.Add("post:"+n);}
+ public static uint PostEvent(string n,GameObject o){Trace.Add("post:"+n);return (uint)Trace.Count;}
+ public static void StopPlayingID(uint id){Trace.Add("stop:"+id);}
  public static void StopAll(GameObject o){Trace.Add("stop");}
  public static AKRESULT SetSwitch(string g,string n,GameObject o){Trace.Add("switch:"+n);return AKRESULT.AK_Success;}
  public static AKRESULT SetObjectPosition(GameObject o,params float[] a){Trace.Add("pos");return RejectPosition?AKRESULT.Fail:AKRESULT.AK_Success;}
@@ -34,7 +36,7 @@ internal class AudioFixtureHost : AuthoredAudioPlaybackRuntime.IHost {
  public bool EnsureScope(){return true;} public bool Client{get{return true;}} public bool Current{get{return current;}}
  public byte Revision{get{return 17;}} public AuthoredAudioDeliveryInbox Inbox{get{return inbox;}}
  public void Baseline(){debts++;} public int Disposition(AuthoredAudioDeliveryWire.Frame f){return disposition;}
- public int LocalSlot(){return 0;} public void Mark(GameObject target,bool registered){}
+ public uint ProjectileBinding(int slot){return 0;} public int LocalSlot(){return 0;} public void Mark(GameObject target,bool registered){}
  public void BeginNative(){} public void EndNative(){}
  public bool SetSwitch(string state,GameObject target){return AkSoundEngine.SetSwitch("WPN_Guns",state,target)==AKRESULT.AK_Success;}
  public GameObject Manager(){return null;} public string LiveSwitch(AuthoredAudioDeliveryWire.Frame f){return "enemy";}

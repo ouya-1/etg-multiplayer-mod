@@ -43,7 +43,7 @@ namespace EtgMultiplayer {
 }
 namespace Dungeonator {static class Dungeon {public static bool IsGenerating;}}
 namespace UnityEngine {
-    public class Object { public static void Destroy(Object value){} }
+    public class Object { public static void Destroy(Object value){} public static void Destroy(Object value,float delay){} }
     public class Component : Object { public GameObject gameObject; }
     public class Transform { public Vector3 position; }
     public class Renderer { public bool enabled; }
@@ -53,6 +53,7 @@ namespace UnityEngine {
         public object component;
         public Transform transform=new Transform();
         public GameObject(string n=""){name=n;}
+        public void AddComponent<T>() where T:new(){component=new T();}
         public T GetComponent<T>() where T:class {return component as T;}
         public T[] GetComponentsInChildren<T>(bool all){return new T[0];}
         public static GameObject FindGameObjectWithTag(string tag){return null;}
@@ -67,8 +68,10 @@ namespace UnityEngine {
     static class Mathf {public static int FloorToInt(float v){return (int)Math.Floor(v);}}
 }
 namespace EtgMultiplayer {
+    class AkGameObj {}
     enum AKRESULT { AK_Success }
     static class AkSoundEngine {
+        public static void StopPlayingID(uint id){throw new InvalidOperationException("unexpected projectile playback");}
         public static void StopAll(GameObject go){go.stops++;}
         public static uint PostEvent(string name,GameObject go){go.posts++;return 1;}
         public static AKRESULT SetSwitch(string group,string value,GameObject go){return AKRESULT.AK_Success;}
@@ -325,6 +328,7 @@ $cs += @'
         }
         class EnemyState {public AIActor actor; public int floor; public object authoredAudioLease; public string guid;}
         Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
+        partial void ClearProjectileAudioScope();
         int ReinforcementAudioDisposition(A.Frame frame){return 0;}
         bool AuthoredAudioEnemyOwnerCurrent(AuthoredAudioEnemyOwner owner,UnityEngine.Object source,int site){return false;}
         static bool AuthoredAudioEmitterOwnerCurrent(AuthoredAudioEmitterOwner owner,GameObject go){return false;}
