@@ -18,7 +18,11 @@ LAB = Path(__file__).resolve().parent.parent
 RUNS = LAB / "runs"
 ROLES = ("host", "client")
 sys.path.insert(0, str(LAB / "sweep"))
-from sweep_gates import beam_witness, read_role, strict_json, validate_duo, grade_projectile_tail
+from functools import partial
+from sweep_gates import (beam_witness, read_role as _read_role, strict_json, validate_duo,
+                         grade_projectile_tail, BOOT_MESSAGES, XINPUT)
+
+read_role = partial(_read_role, structured=True)
 
 
 def integer(x):
@@ -665,7 +669,98 @@ def _legacy_loop_closed(rows,tag):
     return closed and not pending
 
 
-def analyze(root, state):
+def veto_layout(rows, batch, actors, role):
+    """Trust complete, role-local, strictly sequenced and run-bound windows only."""
+    markers = [r for r in rows if r["type"] in ("case_begin", "case_end")]
+    roster = [(i, gun, actor, kind) for i, gun in enumerate(batch) for actor in actors
+              for kind in ("case_begin", "case_end")]
+    if len(markers) != len(roster) or not markers:
+        return None
+    run = markers[0]["payload"].get("run")
+    if not isinstance(run, str) or not run.strip() or any(
+            r.get("role") != role or type(r["seq"]) is not int or r["seq"] != n
+            for n, r in enumerate(rows, 1)):
+        return None
+    windows = []
+    for row, (i, gun, actor, kind) in zip(markers, roster):
+        p = row["payload"]
+        if not (row["type"] == kind and p.get("run") == run and p.get("caseId") == f"gun_{gun}_{actor}"
+                and p.get("actor") == actor and type(p.get("pickupObjectId")) is int
+                and p["pickupObjectId"] == gun and type(p.get("index")) is int and p["index"] == i
+                and type(p.get("total")) is int and p["total"] == len(batch)):
+            return None
+        if kind == "case_begin":
+            begin = row["seq"]
+        else:
+            windows.append((begin, row["seq"], gun, p["caseId"]))
+    def milestone(stage, detail=None):
+        found = [r for r in rows if r["type"] == "driver_milestone" and r["payload"].get("stage") == stage]
+        return found[0]["seq"] if len(found) == 1 and (
+            detail is None or found[0]["payload"].get("detail") == detail) else 0
+    start = milestone("driver_started", "gun_sweep")
+    lobby = milestone("lobby_synced", "memberMask=3 foyerMask=3")
+    floor = milestone("floor1_loaded")
+    ready = (start == 1 and start < lobby < floor < windows[0][0]
+             and windows[-1][1] < milestone("scenario_done", "gun_sweep")
+             and all(r["payload"].get("status") == "ok" for r in markers if r["type"] == "case_end"))
+    if any(r["type"] in ("driver_error", "scenario_failed", "probe_drop", "probe_overflow")
+           or r["payload"].get("stage") in ("driver_error", "scenario_failed") for r in rows):
+        ready = False
+    return run, windows, lobby if ready else 0
+
+
+def startup_clock_order(rows, event, lobby, first_case):
+    # Seq fixes log order. Within THIS process neither native clock may contradict it;
+    # duplicate values are legitimate for callbacks sampled during the same frame/ms.
+    chain = (rows[0], event, rows[lobby - 1], rows[first_case - 1])
+    return all(all(type(row.get(key)) in types and row[key] >= 0 for row in chain)
+               and all(a[key] <= b[key] for a, b in zip(chain, chain[1:]))
+               for key, types in (("frame", (int,)), ("tMonoMs", (int, float))))
+
+
+def veto_buckets(streams, raw, batch, actors, metadata_ok, desktop_ready):
+    """Assign, never remove, a raw veto. Process clocks are never compared."""
+    layouts = {role: veto_layout(streams[role], batch, actors, role) for role in ROLES}
+    trusted = (metadata_ok and all(layouts.values()) and layouts["host"][0] == layouts["client"][0]
+               and not any(e.get("kind") == "invalid" for e in raw))
+    startup = trusted and desktop_ready and all(layouts[r][2] for r in ROLES)
+    provisional, forbidden = [], set()
+    for e in raw:
+        owner, tag, bucket = None, None, "shardIssues"
+        role, seq = e["role"], e.get("seq")
+        signature = None
+        if trusted and e.get("kind") == "event" and seq == e["line"]:
+            row = streams[role][seq - 1]
+            p, (run, windows, lobby) = row["payload"], layouts[role]
+            msg = p.get("message")
+            if isinstance(msg, str):
+                if XINPUT.fullmatch(msg) and msg.endswith("You must recompile your plugin for x64 architecture."):
+                    signature = "XInputInterface32"
+                elif msg in BOOT_MESSAGES and msg.startswith("[Steamworks.NET] SteamAPI_Init() failed."):
+                    signature = "SteamAPI_Init"
+            for a, b, gun, case in windows:
+                if a < seq < b and p.get("caseId", case) == case and p.get("run", run) == run:
+                    owner, tag, bucket = gun, case, "caseIssues"
+                    break
+            if (signature and startup and 1 < seq < lobby and row.get("floor") == -1 and
+                    startup_clock_order(streams[role], row, lobby, windows[0][0]) and
+                    row.get("room") is None and e.get("mirrorSeq") is not None):
+                bucket = "startupDiagnostics"
+            else:
+                # A repeated/failed dependency in a later phase cannot establish harmless startup.
+                forbidden.update(k for k in ("XInputInterface32", "SteamAPI_Init") if k in str(p))
+        elif e.get("kind") == "text":
+            # Free text has no verified phase. It cannot certify a startup-only signature.
+            forbidden.update(k for k in ("XInputInterface32", "SteamAPI_Init") if k in (e.get("raw") or ""))
+        provisional.append((e, bucket, owner, tag, signature))
+    for e, bucket, owner, tag, signature in provisional:
+        if bucket == "startupDiagnostics" and signature in forbidden:
+            bucket = "shardIssues"
+        yield dict(e, run=layouts[e["role"]][0] if trusted else None), bucket, owner, tag
+
+
+def build_report(root, state):
+    """Replay archived evidence without creating or changing the archived reports."""
     cfg, ids = state["config"], state["config"]["ids"]
     if not ids or not all(map(integer, ids)) or len(set(ids)) != len(ids):
         raise ValueError("bad state IDs")
@@ -682,6 +777,8 @@ def analyze(root, state):
                           attempts=[], issues=[])
     global_issues, filtered, signatures, windows = [], collections.Counter(), collections.Counter(), collections.Counter()
 
+    raw_index, startup_diags, case_issues = [], [], []
+
     def issue(i, color, code, shard, role="", seq=None, detail=""):
         norm = re.sub(r"0x[0-9a-f]+|\b\d+\b", "#", str(detail), flags=re.I)
         sig = "|".join((code, role, norm[:140]))
@@ -689,6 +786,7 @@ def analyze(root, state):
         row = dict(color=color, code=code, shard=shard, role=role, seq=seq,
                    detail=str(detail)[:500], signature=sig)
         (global_issues if i is None else records[i]["issues"]).append(row)
+        return row
 
     for a in state["attempts"]:
         d, shard, batch = locate(root, a), a["dir"], a["ids"]
@@ -733,14 +831,16 @@ def analyze(root, state):
         except (OSError, TypeError, ValueError, KeyError, AttributeError) as ex:
             issue(None, "YELLOW", "UNVERIFIED_CHECKPOINT", shard, detail=ex)
 
-        streams = {}
+        streams, raw = {}, []
         expected = [f"gun_{i}_{actor}" for i in batch for actor in actors]
         audio_pairs = {}
         for role in ROLES:
             rows, errors = read_role(d, role)
             streams[role] = rows
-            for err in errors:
-                issue(None, "RED", "DUO_VETO", shard, role, detail=err)
+            if hasattr(errors, "records"):
+                raw.extend(errors.records)
+            else:  # A legacy reader has no line provenance: never infer ownership from an error string.
+                raw.extend(dict(role=role, detail=err, kind="invalid") for err in errors)
             audio_labels = {}
             for tag in expected:
                 evidence = []
@@ -817,7 +917,29 @@ def analyze(root, state):
                         detail += " genericStopSeq=" + str(label["genericStopSeq"])
                     issue(origin, level, code, shard, role, start, detail)
 
-        for veto in validate_duo(r, streams, a.get("exitCode"), "gun_sweep"):
+        duo = validate_duo(r, streams, a.get("exitCode"), "gun_sweep")
+        if raw:
+            verified = bool(r) and not any(x["shard"] == shard and x["code"] in (
+                "UNVERIFIED_CHECKPOINT", "UNVERIFIED_CRASH", "DIRECTION_ORDER", "INCOMPLETE_DIRECTION_ROSTER",
+                "PROBE_AWAKE", "INFRA", "UNSETTLED_OR_RESIDUAL") for x in global_issues)
+            receipts = r.get("roles")
+            verified = verified and isinstance(receipts, dict) and all(
+                isinstance(receipts.get(role), dict) and
+                receipts[role].get("eventsFile", role + ".events.ndjson") == role + ".events.ndjson"
+                for role in ROLES)
+            desktop_ready = r.get("mode") == "desktop" and not duo and done == batch
+            for e, bucket, owner, tag in veto_buckets(streams, raw, batch, actors, verified, desktop_ready):
+                idx = len(raw_index)
+                raw_index.append(dict(e, shard=shard, bucket=bucket, caseId=tag, gun=owner))
+                if bucket == "startupDiagnostics":
+                    startup_diags.append(dict(rawIndex=idx, shard=shard, role=e["role"], seq=e["seq"],
+                                              code="STARTUP_ENVIRONMENT_WARNING", color="YELLOW", detail=e["detail"]))
+                else:
+                    line = issue(owner, "RED", "DUO_VETO", shard, e["role"], e.get("seq"), e["detail"])
+                    line.update(rawIndex=idx, caseId=tag)
+                    if owner is not None:
+                        case_issues.append(line)
+        for veto in duo:
             issue(None, veto["status"], "DUO_GATE", shard, detail=veto["detail"])
         if type(a.get("residual")) is int and a["residual"] > 0:
             issue(None, "RED", "RESIDUAL_ETG", shard)
@@ -898,31 +1020,40 @@ def analyze(root, state):
                   measuredCases=len(timings), medianCaseMs=statistics.median(timings) if timings else None,
                   maxCaseMs=max(timings, default=None))
     red = totals["RED"] or any(x["color"] == "RED" for x in global_issues)
-    yellow = totals["YELLOW"] or global_issues or state.get("blocked")
+    yellow = totals["YELLOW"] or global_issues or startup_diags or state.get("blocked")
     code = 1 if red else 2 if yellow else 0
     summary = dict(verdict=("GREEN", "RED", "YELLOW")[code], total=len(ids),
                    **{k: totals[k] for k in ("GREEN", "RED", "YELLOW")},
-                   shardIssues=len(global_issues), timing=timing)
+                   shardIssues=len(global_issues), rawVetoCount=len(raw_index),
+                   startupWarnings=len(startup_diags), timing=timing)
     report = dict(summary=summary, config=cfg, cases=list(records.values()),
                   signatures=signatures.most_common(), filteredNoise=dict(filtered),
+                  startupDiagnostics=startup_diags, caseIssues=case_issues, rawVetoIndex=raw_index,
                   shardIssues=global_issues, attempts=state["attempts"], blocked=state.get("blocked"))
+    return code, report
+
+
+def analyze(root, state):
+    code, report = build_report(root, state)
+    cfg, summary = report["config"], report["summary"]
+    timing = summary["timing"]
     write(root / "sweep_report.json", report)
 
     def esc(x):
         return str(x or "").replace("|", r"\|").replace("\n", " ").replace("\r", " ")
     md = ["# 枪械巡检", "", f"SHA256: {cfg['sha256']} · Seed: {cfg['seed']}", "",
-          f"总数 {len(ids)}：GREEN {totals['GREEN']} / RED {totals['RED']} / YELLOW {totals['YELLOW']}。",
+          f"总数 {summary['total']}：GREEN {summary['GREEN']} / RED {summary['RED']} / YELLOW {summary['YELLOW']}。",
           f"分片总耗时 {timing['shardSeconds']} 秒；用例耗时中位数 {timing['medianCaseMs']} ms。", "",
           "| ID | 名称 | 状态 | 各方向尾窗 | 分片数 | 耗时 ms | 问题 |", "|---:|---|---|---|---:|---:|---|"]
-    for row in records.values():
+    for row in report["cases"]:
         problems = ", ".join(sorted({x["code"] for x in row["issues"]}))
         sync = ", ".join(f"{leg['actor']}→peer: {leg['status']}" for leg in row.get("legs", [])) or "无证据"
         md.append(f"| {row['id']} | {esc(row['name'])} | {row['color']} | {esc(sync)} | "
                   f"{len(row['attempts'])} | {row.get('elapsedMs', '-')} | {problems} |")
-    md += ["", "## 聚合签名", ""]
-    md.extend(f"- {n} × {esc(sig)}" for sig, n in signatures.most_common())
+    md += ["", f"运行诊断：{summary['rawVetoCount']} 条原始否决记录；{summary['startupWarnings']} 条启动环境告警。", "", "## 聚合签名", ""]
+    md.extend(f"- {n} × {esc(sig)}" for sig, n in report["signatures"])
     md += ["", "## 分片级问题", ""]
-    md.extend(f"- {x['shard']} {x['role']} {x['code']}: {esc(x['detail'])}" for x in global_issues)
+    md.extend(f"- {x['shard']} {x['role']} {x['code']}: {esc(x['detail'])}" for x in report["shardIssues"])
     write(root / "sweep_report.md", "\n".join(md) + "\n")
     return code, summary
 

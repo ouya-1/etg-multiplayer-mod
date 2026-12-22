@@ -132,9 +132,28 @@ def row_error(row):
             bool(FAULT.search(str(row))))
 
 
-def read_role(root, role, *, grade_events=True):
+class RoleErrors(list):
+    """Legacy string list with a lossless, optional one-for-one source index."""
+    def __init__(self):
+        super().__init__()
+        self.records = []
+
+
+def read_role(root, role, *, grade_events=True, structured=False):
     """Check both archived text logs as well as every NDJSON line, even outside a case."""
-    rows, errors = [], []
+    rows, errors = [], RoleErrors() if structured else []
+    originals = {}
+
+    def add(detail, kind, line=None, raw=None, row=None, level=None):
+        errors.append(detail)
+        if structured:
+            row = row or {}
+            errors.records.append(dict(detail=detail, kind=kind, file=src.name, line=line,
+                                       raw=raw, role=role, seq=row.get("seq"), frame=row.get("frame"),
+                                       severity=level or row.get("payload", {}).get("level") or
+                                       ("Error/Fatal" if row.get("type") == "bepinex_error" else "error"),
+                                       event=row.get("type"), mirrorSeq=None))
+
     try:
         run = strict_json(safe(Path(root) / "run.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError, RecursionError):
@@ -154,8 +173,11 @@ def read_role(root, role, *, grade_events=True):
                             if suffix == "BepInEx.log" and noise.log(line, n):
                                 continue
                             match = FAULT.search(line)
+                            if not match and structured and not noise.enabled:
+                                match = re.search(r"XInputInterface32\.dll'.*expected x64 architecture|\[Steamworks\.NET\] SteamAPI_Init\(\) failed\.", line)
                             if match:
-                                errors.append(f"{at}: {match.group()}")
+                                add(f"{at}: {match.group()}", "text", n, line.rstrip("\r\n"),
+                                    level=match.group())
                             continue
                         row = strict_json(line)
                         if not (isinstance(row, dict) and row.get("role") == role and
@@ -163,20 +185,41 @@ def read_role(root, role, *, grade_events=True):
                                 and isinstance(row.get("type"), str) and row["type"].strip()):
                             raise ValueError("invalid event envelope")
                         if row["seq"] != n:
-                            errors.append(f"{at}: unexpected seq={row['seq']}")
+                            add(f"{at}: unexpected seq={row['seq']}", "invalid", n, line.rstrip("\r\n"), row)
+                        if structured and grade_events and row_error(row):
+                            originals[len(rows)] = (n, line.rstrip("\r\n"))
                         rows.append(row)
                     except (ValueError, RecursionError) as exc:
-                        errors.append(f"{at}: invalid input: {exc}")
+                        add(f"{at}: invalid input: {exc}", "invalid", n,
+                            raw.decode("utf-8", errors="backslashreplace").rstrip("\r\n"))
                 if suffix == "events.ndjson":
                     ignored = noise.events(rows)
                     if grade_events:
                         for i, row in enumerate(rows):
                             if i not in ignored and row_error(row):
-                                errors.append(f"{src.name}:{row['seq']}: {row['type']} seq={row['seq']}")
+                                ln, original = originals.get(i, (row["seq"], None))
+                                add(f"{src.name}:{row['seq']}: {row['type']} seq={row['seq']}", "event", ln, original, row)
                 if not present:
-                    errors.append(f"{src.name}: empty evidence")
+                    add(f"{src.name}: empty evidence", "invalid")
         except (OSError, ValueError) as exc:
-            errors.append(f"{src.name}: {exc}")
+            add(f"{src.name}: {exc}", "invalid")
+    if structured:
+        events = {e["line"]: e for e in errors.records if e["kind"] == "event" and e["line"] == e["seq"]}
+        for n, e in events.items():
+            peer = events.get(n + 1)
+            if e["event"] != "bepinex_error" or not peer or peer["event"] != "unity_error":
+                continue
+            a, b = strict_json(e["raw"]), strict_json(peer["raw"])
+            msg = a["payload"].get("message")
+            if (isinstance(msg, str) and set(a) == set(b) == PROBE_FIELDS and
+                    a["payload"] == {"message": msg} and
+                    b["payload"] == {"level": "Error", "message": msg, "stack": ""} and
+                    all(type(x["frame"]) is int and x["frame"] >= 0 and type(x["floor"]) is int and
+                        (x["room"] is None or isinstance(x["room"], str)) and
+                        type(x["tMonoMs"]) in (int, float) and x["tMonoMs"] >= 0 for x in (a, b)) and
+                    all(a[k] == b[k] for k in ("role", "frame", "floor", "room")) and
+                    0 <= b["tMonoMs"] - a["tMonoMs"] <= 1):
+                e["mirrorSeq"], peer["mirrorSeq"] = n + 1, n
     return rows, errors
 
 
