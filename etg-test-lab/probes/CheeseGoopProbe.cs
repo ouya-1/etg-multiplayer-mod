@@ -42,7 +42,7 @@ public sealed partial class RuntimeDiffProbe
     static int holdElectricDefinition;
     struct ElectricVisit
     {
-        public DeadlyDeadlyGoopManager.GoopPositionData cell;
+        public object cell; // Preserve the identity of the game's non-public cell.
         public bool before, delayed;
         public ulong op;
     }
@@ -83,9 +83,9 @@ public sealed partial class RuntimeDiffProbe
         bool delayed;
         if(!ElectricScope(__instance,out delayed)) return;
         var map=(IDictionary)GroundRead(__instance,"m_goopedCells");
-        var data=map==null ? null : map[__0] as DeadlyDeadlyGoopManager.GoopPositionData;
+        object data=map==null ? null : map[__0];
         if(data==null) return;
-        __state.cell=data; __state.before=data.IsElectrified; __state.delayed=delayed; __state.op=holdQueuedOp;
+        __state.cell=data; __state.before=(bool)GroundRead(data,"IsElectrified"); __state.delayed=delayed; __state.op=holdQueuedOp;
     }
     static void GroundAfterElectric(DeadlyDeadlyGoopManager __instance,IntVector2 __0,ElectricVisit __state,bool __runOriginal)
     {
@@ -94,7 +94,7 @@ public sealed partial class RuntimeDiffProbe
         if(!ElectricScope(__instance,out delayed) || delayed!=__state.delayed) return;
         var map=(IDictionary)GroundRead(__instance,"m_goopedCells");
         if(map==null || !ReferenceEquals(map[__0],__state.cell)) return;
-        bool after=__state.cell.IsElectrified;
+        bool after=(bool)GroundRead(__state.cell,"IsElectrified");
         string fields=ElectricFields(__instance,__0,delayed)+",\"beforeElectric\":"+Yes(__state.before)+",\"afterElectric\":"+Yes(after);
         if(!__state.before && after)
         {
