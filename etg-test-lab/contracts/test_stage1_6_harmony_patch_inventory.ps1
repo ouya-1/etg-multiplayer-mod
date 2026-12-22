@@ -2028,6 +2028,15 @@ namespace EtgMultiplayer
         private static void ProjectileAudioAfter(uint __result, bool __runOriginal, ProjectileAudioPost __state) {}
         private void PlayerImpactAudioInstall(",audio+".handlers");
         reference[audio]=Parse(audio,text);
+        // #3361: add the paired pre-detach snapshot at the original Start ordinal.
+        const string meshes="Presentation/EtgMultiplayerPlayerMeshes.cs";
+        text=ReplaceOnce(reference[meshes].ToFullString(),@"postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod(""PlayerTrailStarted""))",
+            @"prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod(""PlayerTrailStarting"")),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod(""PlayerTrailStarted""))",meshes+".trailHook");
+        text=ReplaceOnce(text,"public static void PlayerTrailStarted(TrailController __instance)",
+            @"public static void PlayerTrailStarting(TrailController __instance, bool __runOriginal, out object __state) { __state=null; }
+        public static void PlayerTrailStarted(TrailController __instance, bool __runOriginal, object __state)",meshes+".trailState");
+        reference[meshes]=Parse(meshes,text);
     }
 
     static void ContractGate(IDictionary<string,CompilationUnitSyntax> roots,Dictionary<string,string> pinned,string startupError)

@@ -146,7 +146,7 @@ namespace EtgMultiplayer
             PruneAuthoredAudioLeaseIdentities(port);
             port.authoredAudioBaselineDebt.ObserveSource(port.JournalNeedsBaseline);
             foreach (AuthoredAudioPeerDelivery peer in port.authoredAudioPeers.Values)
-                if (peer.connection.lastRx < port.PeerTimeout) TickAuthoredAudioEmitterLifecycle(port, peer);
+                if (peer.connection.lastRx < port.PeerTimeout) {peer.FlushOrdinary(port.ProtocolRevision);TickAuthoredAudioEmitterLifecycle(port, peer);}
             // Native callbacks can reenter the update loop while an earlier invocation is reserved.
             if (!port.HasPostsInFlight)
                 for (int i = 0; i < 32; i++)
@@ -161,17 +161,14 @@ namespace EtgMultiplayer
                         port.Acknowledge(sequence);
                         continue;
                     }
-                    bool room = true;
                     List<AuthoredAudioPeerDelivery> destinations = port.authoredAudioTransportState.authoredAudioDestinations;
                     destinations.Clear();
                     foreach (AuthoredAudioPeerDelivery peer in port.authoredAudioPeers.Values)
                     {
-                        if (peer.connection.lastRx >= port.PeerTimeout || OutsideAuthoredAudioRange(port, peer.connection, observation.site, observation.frameKind,
+                        if (OutsideAuthoredAudioRange(port, peer.connection, observation.site, observation.frameKind,
                             observation.eventName, observation.x, observation.y)) continue;
                         destinations.Add(peer);
-                        if (!peer.sender.CanEnqueue) room = false;
                     }
-                    if (!room) break;
                     if (destinations.Count == 0) { port.Acknowledge(sequence); continue; }
                     AuthoredAudioDeliveryWire.Frame frame;
                     if (!TryMakeAuthoredAudioDelivery(port, observation, out frame))
@@ -180,10 +177,14 @@ namespace EtgMultiplayer
                         port.Acknowledge(sequence);
                         continue;
                     }
-                    foreach (AuthoredAudioPeerDelivery peer in destinations)
-                        if (!peer.emitters.ContainsKey(frame.EmitterLease)
-                            && peer.emitters.Count >= port.AuthoredAudioPlaybackEmitterLimit) room = false;
-                    if (!room) break;
+                    for(int j=destinations.Count-1;j>=0;j--) {
+                        var peer=destinations[j];
+                        if ((peer.connection.lastRx >= port.PeerTimeout && !AuthoredAudioPeerDelivery.Inverse(frame)) ||
+                            !peer.CanHandoff(frame) || (!peer.emitters.ContainsKey(frame.EmitterLease) &&
+                            peer.emitters.Count >= port.AuthoredAudioPlaybackEmitterLimit)) {
+                            destinations.RemoveAt(j); port.authoredAudioBaselineDebt.RequireBaseline();
+                        }
+                    }
                     // Prepare every destination's immutable bytes before committing any handoff.
                     List<byte[]> packets = port.authoredAudioTransportState.authoredAudioPackets;
                     packets.Clear();
@@ -195,7 +196,7 @@ namespace EtgMultiplayer
                     for (int p = 0; p < destinations.Count; p++)
                     {
                         AuthoredAudioPeerDelivery peer = destinations[p];
-                        if (!peer.sender.EnqueueOwned(packets[p]))
+                        if (!peer.HandoffOrdinary(frame,packets[p]))
                             throw new InvalidOperationException("Authored audio atomic handoff invariant");
                         AuthoredAudioTrackedEmitter tracked;
                         if (!peer.emitters.TryGetValue(frame.EmitterLease, out tracked))
@@ -264,7 +265,6 @@ namespace EtgMultiplayer
             int budget = Math.Min(32, peer.lifecycle.Count);
             for (int i = 0; i < budget; i++)
             {
-                if (!peer.sender.CanEnqueue) break;
                 ulong id = peer.lifecycle.Dequeue();
                 AuthoredAudioTrackedEmitter tracked;
                 if (!peer.emitters.TryGetValue(id, out tracked)) continue;
@@ -337,8 +337,8 @@ namespace EtgMultiplayer
                     // Metadata identifies the last captured event; no event is reposted by these frames.
                     frame.Kind = ended ? AuthoredAudioDeliveryWire.End : AuthoredAudioDeliveryWire.Position;
                     frame.Stream = peer.sender.Stream; frame.Sequence = peer.sender.NextSequence;
-                    if (!peer.sender.EnqueueOwned(AuthoredAudioDeliveryWire.Encode(frame, port.ProtocolRevision)))
-                        throw new InvalidOperationException("Authored audio lifecycle handoff invariant");
+                    if (!peer.HandoffOrdinary(frame, AuthoredAudioDeliveryWire.Encode(frame, port.ProtocolRevision)))
+                    { peer.lifecycle.Enqueue(id); continue; }
                     tracked.frame = frame;
                 }
                 if (ended)
@@ -714,8 +714,9 @@ namespace EtgMultiplayer
         // --- #220 host uplink inbox + relay + local playback -----------------------------------
         internal void ClearAuthoredAudioUplinks(TransportPort port)
         {
-            foreach (AuthoredAudioUplinkEndpoint endpoint in port.authoredAudioUplinks.Values)
-                port.ClearAuthoredAudioUplinkLane(endpoint.lane);
+            foreach (AuthoredAudioUplinkEndpoint endpoint in port.authoredAudioUplinks.Values) {
+                port.RetireProjectileRelay(endpoint);port.ClearAuthoredAudioUplinkLane(endpoint.lane);
+            }
             port.authoredAudioUplinks.Clear();
             port.authoredAudioRelayLeases.Clear();
             port.authoredAudioTransportState.authoredAudioUplinkRoundRobin = 0;
@@ -776,6 +777,7 @@ namespace EtgMultiplayer
         }
         internal void RetireAuthoredAudioRelays(TransportPort port, AuthoredAudioUplinkEndpoint endpoint)
         {
+            port.RetireProjectileRelay(endpoint);
             List<AuthoredAudioRelayKey> owned = port.authoredAudioTransportState.authoredAudioRetiredRelays;
             owned.Clear();
             foreach (KeyValuePair<AuthoredAudioRelayKey, AuthoredAudioRelayIdentity> pair in port.authoredAudioRelayLeases)
@@ -854,7 +856,10 @@ namespace EtgMultiplayer
                 {
                     bool relayed;
                     if (!TryRelayAuthoredAudioFrame(port, endpoint, frame, out relayed)) break;
-                    if (relayed) endpoint.relayed[frame.Sequence] = true;
+                    if (!relayed) { // Valid envelope, stale source identity: retire without relay or host playback.
+                        endpoint.inbox.Retire(endpoint.inbox.Stream, frame.Sequence); processed++; continue;
+                    }
+                    endpoint.relayed[frame.Sequence] = true;
                 }
                 bool consumed;
                 bool held = false;
@@ -892,27 +897,18 @@ namespace EtgMultiplayer
                 if(!AuthoredAudioDeliveryWire.MatchesProjectileOrigin(frame,endpoint.slot,endpoint.binding)) return false;
                 Peer admitted;
                 if(!port.remotePlayers.TryGetValue(endpoint.slot,out admitted) || !port.RemoteIdentityAdmitted(endpoint.slot,endpoint.binding,admitted)) return false;
-                var recipients=port.authoredAudioTransportState.authoredAudioDestinations; recipients.Clear();
-                var bodies=port.authoredAudioTransportState.authoredAudioPackets; bodies.Clear();
-                foreach(var item in port.authoredAudioPeers) {
-                    Peer current; var target=item.Value;
-                    if(item.Key.Equals(endpoint.handle) || !port.peers.TryGetValue(item.Key,out current)
-                        || !object.ReferenceEquals(current,target.connection) || current.originBinding!=target.binding
-                        || current.assignedSlot==endpoint.slot || !EtgMultiplayerPlugin.ProjectileRecipientReady(current,port.PeerTimeout)) continue;
-                    if(!target.sender.CanEnqueue) return false;
-                    var bytes=AuthoredAudioDeliveryWire.RelayProjectile(frame,endpoint.slot,current.assignedSlot,
-                        target.sender.Stream,target.sender.NextSequence,port.ProtocolRevision);
-                    if(bytes==null) return false;
-                    recipients.Add(target); bodies.Add(bytes);
-                }
-                for(int n=0;n<recipients.Count;n++) if(!recipients[n].sender.EnqueueOwned(bodies[n]))
-                    throw new InvalidOperationException("Projectile relay handoff");
-                relayed=true; return true;
+                relayed=port.StageProjectileRelay(endpoint,frame,Time.realtimeSinceStartup); return true;
             }
             AuthoredAudioRelayKey key = new AuthoredAudioRelayKey {
                 slot = endpoint.slot, binding = endpoint.binding, owner = frame.OwnerLease, emitter = frame.EmitterLease };
             AuthoredAudioRelayIdentity identity;
             port.authoredAudioRelayLeases.TryGetValue(key, out identity);
+            // Slot, binding and both source leases select the mapping, but do not identify the gun tenure.
+            // Reject conflicting occupants before handoff can spend another tenure's receiver credit.
+            if (identity != null && (identity.frame.OwnerId != frame.OwnerId || identity.frame.Guid != frame.Guid))
+                return true; // relayed remains false: consume this head, leave Host and every listener untouched.
+            bool inverse = AuthoredAudioPeerDelivery.Inverse(frame);
+            if (inverse && identity == null) { relayed = true; return true; }
             bool lifecycle = frame.Kind == AuthoredAudioDeliveryWire.Position || frame.Kind == AuthoredAudioDeliveryWire.End;
             List<AuthoredAudioPeerDelivery> destinations = port.authoredAudioTransportState.authoredAudioDestinations;
             destinations.Clear();
@@ -922,7 +918,8 @@ namespace EtgMultiplayer
                 Peer current;
                 if (!port.peers.TryGetValue(pair.Key, out current) || !object.ReferenceEquals(current, pair.Value.connection)
                     || current.originBinding != pair.Value.binding || current.assignedSlot <= 0
-                    || current.assignedSlot > port.AuthoredAudioPeerLimit || current.lastRx > port.PeerTimeout) continue;
+                    || current.assignedSlot > port.AuthoredAudioPeerLimit ||
+                    (current.lastRx >= port.PeerTimeout && (!inverse || current.lastRx >= port.SessionPeerTimeout(current)))) continue;
                 // Position/End follow actual delivery, even if the listener has since moved far away.
                 if (lifecycle && (identity == null || !pair.Value.emitters.ContainsKey(identity.emitterLease))) continue;
                 if (OutsideAuthoredAudioRange(port, current, frame.Site, frame.Kind, frame.Name, frame.X, frame.Y)) continue;
@@ -954,11 +951,12 @@ namespace EtgMultiplayer
                 relayed = true;
                 return true;
             }
-            foreach (AuthoredAudioPeerDelivery peer in destinations)
+            for(int j=destinations.Count-1;j>=0;j--)
             {
-                if (!peer.sender.CanEnqueue) return false;
-                if (!peer.emitters.ContainsKey(outFrame.EmitterLease)
-                    && peer.emitters.Count >= port.AuthoredAudioPlaybackEmitterLimit) return false;
+                var peer=destinations[j];
+                if(peer.CanHandoff(outFrame) && (peer.emitters.ContainsKey(outFrame.EmitterLease) ||
+                    peer.emitters.Count<port.AuthoredAudioPlaybackEmitterLimit))continue;
+                destinations.RemoveAt(j);port.authoredAudioBaselineDebt.RequireBaseline();
             }
             List<byte[]> packets = port.authoredAudioTransportState.authoredAudioPackets;
             packets.Clear();
@@ -974,7 +972,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < destinations.Count; i++)
             {
                 AuthoredAudioPeerDelivery peer = destinations[i];
-                if (!peer.sender.EnqueueOwned(packets[i]))
+                if (!peer.HandoffOrdinary(outFrame,packets[i]))
                     throw new InvalidOperationException("Authored audio uplink relay invariant");
                 if (!peer.emitters.ContainsKey(outFrame.EmitterLease))
                     peer.emitters.Add(outFrame.EmitterLease, new AuthoredAudioTrackedEmitter {
@@ -1001,7 +999,7 @@ namespace EtgMultiplayer
             {
                 AuthoredAudioTrackedEmitter tracked;
                 if (!peer.emitters.TryGetValue(identity.emitterLease, out tracked)) continue;
-                if (!peer.sender.CanEnqueue)
+                if (!peer.sender.CanEnqueue && peer.ordinary.Count == 0)
                 {
                     tracked.frame = frame;
                     peer.lifecycle.Enqueue(identity.emitterLease);
@@ -1009,9 +1007,11 @@ namespace EtgMultiplayer
                 }
                 frame.Stream = peer.sender.Stream;
                 frame.Sequence = peer.sender.NextSequence;
-                byte[] packet = AuthoredAudioDeliveryWire.Encode(frame, port.ProtocolRevision);
-                if (packet == null) continue;
-                peer.sender.EnqueueOwned(packet);
+                if (!peer.HandoffOrdinary(frame, AuthoredAudioDeliveryWire.Encode(frame, port.ProtocolRevision))) {
+                    tracked.frame = frame;
+                    peer.lifecycle.Enqueue(identity.emitterLease);
+                    continue;
+                }
                 peer.emitters.Remove(identity.emitterLease);
             }
         }

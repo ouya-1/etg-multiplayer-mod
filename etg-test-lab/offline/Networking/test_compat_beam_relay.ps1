@@ -100,7 +100,7 @@ if (-not $isBaseline) {
         'GetSharedPatternIndices','UploadMeshZeroGc','RentPacketBuffer','ReturnPacketBuffer','ReturnSendQueueBuffers',
         'RentFrameVertexArrays','ReturnFrameVertexArrays','RentPlayerMeshFrame','ReturnPlayerMeshFrame',
         'DiscoverLocalPlayerMeshesFromRegistry','CaptureLocalPlayerMeshInternal',
-        'SameTrailBinding','CaptureRegisteredPlayerTrail',
+        'startingTrails','TrailBorrowCurrent','ProvenTrailBeamChild','SameTrailBinding','CaptureRegisteredPlayerTrail',
         'SamePlayerMeshAssetHeader','SameMeshPayloadHeader',
         'SpriteDefMatchesFrameUv','TryExtractAtlasFromProjectile','EnsureGlobalBeamAtlasIndex',
         'CollectBeamPrefabsFromModule','BeamAtlasMissMatches','ResolveGenericBeamAtlas','ResolveGenericBeamProjectileForDispersal',
@@ -122,6 +122,8 @@ $members = @(
             Get-Members 'EtgMultiplayerShadowPlayer.cs' @('transformedGunTargetIds','EffectiveGunPickupId')
             Get-Members 'EtgMultiplayerPlayerShots.cs' @('CloneShotSource820')
         }
+        Get-Members 'EtgMultiplayerPlayerShots.cs' @('PlayerShot','LinearShotModel','localPlayerShots','PlayerShotTerminalReplay','playerShotBodyRenderers','PlayerShotHasIndexedMesh','PlayerShotRendererHasGeometry','ReadLocalPlayerShot','SameBoundTrailArt','BindRegisteredTrailArt')
+        Get-Members 'EtgMultiplayerPlayerShotProduction.cs' @('PlayerShotLocalCapacity') 'PlayerShotProductionFlow'
         Get-Members 'EtgMultiplayerPlayerMeshes.cs' @('PlayerMeshIdCursorCore','playerMeshIdCursor')
         Get-Members 'EtgMultiplayerWeapons.cs' @('ShadowShotHand')
         Get-Members 'EtgMultiplayerCoopPastDuel.cs' @('coopPastDuelActive')
@@ -153,13 +155,16 @@ $members = @(
 
 if ($R2Stress) {
     if ($isBaseline) { throw 'The stress suite requires current sources' }
-    $members += & (Join-Path $PSScriptRoot '../Gameplay/test_r2_beams_mh_sync_stress.ps1') -EmitMembers
+    $members += Get-Members 'EtgMultiplayerWorld.cs' @('enemyReplicaRecovery')
+    $scopeMethods = (Get-Members 'EtgMultiplayerProtocol.cs' @('WorldEnvelopeScope','IsRunScopedType') 'WireProtocol') -join [Environment]::NewLine
+    $members += (& (Join-Path $PSScriptRoot '../Gameplay/test_r2_beams_mh_sync_stress.ps1') -EmitMembers) | ForEach-Object { $_.Replace('private enum PeerHandle { Source, Recipient }','internal enum PeerHandle { Source, Recipient }').Replace('private static class WireProtocol {', 'private static class WireProtocol {' + [Environment]::NewLine + $scopeMethods) }
 }
 
 $wholeNames = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatDiscovery.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerCompatShadowGuns.cs')
+if ($R2Stress) { $wholeNames += 'EtgMultiplayerEnemyReplicaRecoveryCore.cs' }
 if ($usePacketSlice) { $wholeNames += 'EtgMultiplayerPacketSlice.cs' }
 if (-not $isBaseline) {
-    $wholeNames += 'EtgMultiplayerCompatBeamRelay.cs'
+    $wholeNames += @('EtgMultiplayerCompatBeamRelay.cs','EtgMultiplayerCompatShotShellWire.cs')
 }
 
 $wholeFiles = @()
@@ -180,6 +185,31 @@ if (!$isBaseline) {
     $testTypes = [IO.File]::ReadAllText($fixture)
     $field = 'public SpeculativeRigidbody specRigidbody;'
     if ([regex]::Matches($testTypes,[regex]::Escape($field)).Count -ne 1) { throw 'Expected one TrailController body field' }
+    # Extend only the candidate's engine/port boundary; the historical fixture is unchanged.
+    function Add-CandidateMember([string]$anchor,[string]$extra) {
+        if ([regex]::Matches($script:testTypes,[regex]::Escape($anchor)).Count -ne 1) { throw "Ambiguous candidate boundary: $anchor" }
+        $script:testTypes = $script:testTypes.Replace($anchor, $extra + [Environment]::NewLine + $anchor)
+    }
+    Add-CandidateMember 'public class Transform' 'public enum MeshTopology { Triangles, Lines } public class LineRenderer : Renderer { public int positionCount; } public class SkinnedMeshRenderer : Renderer { public Mesh sharedMesh; } public enum ParticleSystemRenderMode { None, Billboard } public class ParticleSystemRenderer : Renderer { public ParticleSystemRenderMode renderMode; } public class ParticleSystem : Component { public int particleCount; public struct Trails { public bool enabled; } public Trails trails; }'
+    Add-CandidateMember 'public int subMeshCount = 1;' 'public MeshTopology topology = MeshTopology.Triangles; public MeshTopology GetTopology(int i) { if (i!=0) throw new ArgumentOutOfRangeException(); return topology; } public uint GetIndexCount(int i) { if(i!=0)throw new ArgumentOutOfRangeException();return (uint)triangles.Length; }'
+    $testTypes=$testTypes.Replace('public class TrailRenderer : Renderer','public partial class TrailRenderer : Renderer'); Add-CandidateMember 'public class MeshRenderer : Renderer' 'public partial class TrailRenderer {public int positionCount;}'
+    Add-CandidateMember 'public string sortingLayerName' 'public T GetComponent<T>() where T:class { return gameObject==null ? null : gameObject.GetComponent<T>(); }'
+    Add-CandidateMember 'public Vector3 localPosition, position;' 'public Vector3 eulerAngles, lossyScale = new Vector3(1,1,1);'
+    Add-CandidateMember 'public Vector2(float x, float y)' 'public static implicit operator Vector2(Vector3 v){return new Vector2(v.x,v.y);} public static Vector2 operator *(Vector2 v,float f){return new Vector2(v.x*f,v.y*f);}'
+    Add-CandidateMember 'public static int FloorToInt' 'public static int Clamp(int v,int min,int max){return Math.Min(max,Math.Max(min,v));}'
+    Add-CandidateMember 'public static int frameCount = 1;' 'public static float timeScale=1f;'
+    Add-CandidateMember 'public class tk2dSpriteDefinition' 'public class tk2dSprite:tk2dBaseSprite {} public static class BraveTime {public static float DeltaTime=.016f;}'
+    Add-CandidateMember 'public bool FlipX;' 'public bool FlipY,IsPerpendicular; public float HeightOffGround; public Transform transform {get{return gameObject.transform;}} public Vector2 scale=new Vector2(1,1); public TrailController trail;'
+    $testTypes=$testTypes.Replace('return filter as T;', 'return filter as T ?? trail as T;')
+    Add-CandidateMember 'public Action<SpeculativeRigidbody, Vector2, IntVector2> OnPostRigidbodyMovement;' 'public Vector2 Velocity;'
+    Add-CandidateMember 'public Projectile()' 'public bool HasDefaultTint; public Color DefaultTintColor; public SpeculativeRigidbody specRigidbody = null;'
+    Add-CandidateMember 'public ushort template, spriteId;' 'public Projectile projectile; public byte flags; public Vector2 scale,velocity; public float angle;'
+    Add-CandidateMember 'private sealed class NetworkProjectile' @'
+private class ProjectileMotionHistory {} private struct SourceSampleClock {} private class ReplaySpriteMesh {} private class PlayerShotAfterImage {}
+private sealed class BeamScope {public object Lifetime=new object();public Guid Session=Guid.NewGuid();public uint Epoch=1,binding=1;public int Slot,Floor=1;public bool Client,Blocked;public uint LocalBinding(){return binding;}}
+private readonly BeamScope ShotLeasePort=new BeamScope();
+private bool LocalVitalsReady(){return GameManager.Instance!=null && GameManager.Instance.PrimaryPlayer!=null;}
+'@
     [IO.File]::WriteAllText($candidateFixture, $testTypes.Replace($field,
         'public GameObject gameObject { get { return sprite.gameObject; } } ' + $field))
     $fixture = $candidateFixture
