@@ -203,7 +203,7 @@ internal static class HarmonyContractChecker
             {"InstallProjectileReflectionCallerHooks","176C120A68F699909FA5B4D7346A9C3677D6BD6265508F1E98370D8F796A7131"},
             {"PatchProjectileReflectionCaller","B0D6DAE5A4DB1FD32221C08F44B3C76DE9D893791A0A296D530FB3A516BCFD36"},
             {"InstallDevolverHooks","801B4A03421DE85B6E0BFC4D9255992763B87CE9C9EFC4F906C3F42133A2B821"},
-            {"InstallPlayerMeshHooks","05736F48C4B64EBD19F737A3ACFFEBEFAD62CC7F342B6D12D86E41D6A6CE77CC"},
+            {"InstallPlayerMeshHooks","98EFD282BEDDC94963C82F13CDABE9F0FACE7C25C9B9BF5252379057FF07708E"}, // #3379: reviewed TrailController.Start prefix
             {"InstallShadowPlayerHooks","56F2DBB32FF1A70FE3BDB851D4E91BD80C34A62004633125C1E931E31CDA5CA3"},
             {"CollectConcreteBeamControllerTypes","59BF544CDA4A9A12174FED1009DE51802254752E0300D7B8DF846C8ED4A83B08"},
             {"InstallNpcMuncherCycleHooks","01731B6F057B10962C23506CB6904DD97A8956CF973F2D13F9788BACBB0CD4B8"},
@@ -247,7 +247,7 @@ internal static class HarmonyContractChecker
             // offline. The three explicit native beam fallbacks are still checked normally.
             foreach(var pair in new[]{new[]{"Update","030B"},new[]{"LateUpdate","0319"}})
                 foreach(string src in new[]{scan,partial}) Dynamic(At(timer,"00A6",H+",System.Type,System.String")+" <- "+At(timers,pair[1],""),src,pair[0],"[]",62,TimerRoles,timer,timers);
-            foreach(var pair in new[]{new[]{"Start","011D"},new[]{"DestroyBeam","0160"},new[]{"OnDestroy","01A3"}})
+            foreach(var pair in new[]{new[]{"Start","0135"},new[]{"DestroyBeam","0178"},new[]{"OnDestroy","01BB"}})
                 foreach(string src in new[]{"array element: "+scan,partial}) Dynamic(At(mesh,pair[1]),src,pair[0],"null",62,pair[0]=="Start"?BeamStartRole:BeamEndRole,mesh,collect);
             foreach(string name in new[]{"Update","LateUpdatePosition","FrameUpdate","HandleBeamFrame"})
                 foreach(string src in new[]{"array element: "+scan,partial}) Dynamic(At(shadow,"047C"),src,name,"null",62,BeamEnterRoles,shadow,collect);
