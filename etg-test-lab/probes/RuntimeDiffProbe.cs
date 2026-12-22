@@ -4624,6 +4624,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             __1 = __1.Substring(0, __1.Length - 1) + p.CurrentMuzzleFields(__1) + "}";
         if (__0 == "case_begin" || __0 == "gun_begin")
         {
+            p.BeginSite7Details();
             p.beamGenerations.Clear(); p.shadowBirths.Clear(); p.beamEdges.Clear();
             p.syncCounts.Clear();
             p.syncSeen.Clear();
@@ -4667,6 +4668,19 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         }
     }
 
+    void BeginSite7Details()
+    {
+        if(Environment.GetEnvironmentVariable("ETG_LAB_SYNC_DIAG")!="1" && Environment.GetEnvironmentVariable("ETGM_AUDIO_TRACE")!="1")return;
+        try {
+            object mod=Read(syncModInst,null);
+            object state=Read(Member(mod.GetType(),"authoredAudioTransportState"),mod);
+            object trace=Read(Member(state.GetType(),"site7"),state);
+            var wire=Member(mod.GetType(),"wireSessionId");var epoch=Member(mod.GetType(),"sessionEpoch");
+            var context=new Func<string>(delegate{return "frame="+Time.frameCount+" floor="+floor+" epoch="+Read(epoch,mod)+" wire="+Read(wire,mod);});
+            trace.GetType().GetMethod("BeginDetails",InstanceFields).Invoke(trace,new object[]{context});
+        } catch(Exception e){Warn("site7_detail_begin",e);}
+    }
+
     void TrySite7AudioSummary(string endJson)
     {
         try
@@ -4681,14 +4695,38 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             MethodInfo method = trace == null ? null : trace.GetType().GetMethod("Summary", InstanceFields, null, Type.EmptyTypes, null);
             string summary = method != null && method.ReturnType == typeof(string) ? (string)method.Invoke(trace, null) : null;
             if (summary == null) return;
+            string sidecar = EventPath(Path.GetDirectoryName(path), path + ".site7_summary.ndjson");
+            if (sidecar == null) return;
+            MethodInfo drain = trace.GetType().GetMethod("EndDetails", InstanceFields);
+            if (drain != null)
+            {
+                // Case-bound batch (2048 rows plus overflow). Open the sidecar before draining:
+                // even a completely full ordinary event queue must not consume or drop these rows.
+                string prefix = "{\"role\":" + Quote(role) + ",\"tMonoMs\":" + Num((long)(Stopwatch.GetTimestamp() * (1000.0 / Stopwatch.Frequency)))
+                    + ",\"frame\":" + Num(frame) + ",\"floor\":" + Num(floor) + ",\"room\":" + Quote(roomName)
+                    + ",\"type\":\"site7_audio_detail\",\"payload\":{\"caseId\":" + Quote(tag) + ",\"actorSlot\":" + Num(slot) + ",\"detail\":\"";
+                try
+                {
+                    using (var writer = new StreamWriter(sidecar, true, Utf8))
+                    foreach (string row in (string[])drain.Invoke(trace, null))
+                    {
+                        writer.Write(prefix);
+                        for (int i = 0; i < row.Length; i += 1536)
+                        {
+                            string q = Quote(row.Substring(i, Math.Min(1536, row.Length - i)));
+                            writer.Write(q.Substring(1, q.Length - 2));
+                        }
+                        writer.WriteLine("\"}}");
+                    }
+                }
+                catch (IOException e) { Logger.LogWarning("Site7 detail sidecar: " + e.Message); return; }
+            }
             var json = new StringBuilder("{\"case\":").Append(Quote(tag)).Append(",\"slot\":").Append(Num(slot)).Append(",\"summary\":\"");
             for (int i = 0; i < summary.Length; i += 1536) // Quote caps each input at 1536; preserve the full snapshot.
             {
                 string q = Quote(summary.Substring(i, Math.Min(1536, summary.Length - i)));
                 json.Append(q, 1, q.Length - 2);
             }
-            string sidecar = EventPath(Path.GetDirectoryName(path), path + ".site7_summary.ndjson");
-            if (sidecar == null) return;
             File.AppendAllText(sidecar, "{\"role\":" + Quote(role)
                 + ",\"tMonoMs\":" + Num((long)(Stopwatch.GetTimestamp() * (1000.0 / Stopwatch.Frequency)))
                 + ",\"frame\":" + Num(frame) + ",\"floor\":" + Num(floor) + ",\"room\":" + Quote(roomName)

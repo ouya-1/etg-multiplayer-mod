@@ -25,12 +25,14 @@ $owner = Extract 'private struct AuthoredAudioEnemyOwner' 'private struct Author
 $world = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerWorld.cs')
 $hooks = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerAllocHooks.cs')
 $lookup = Get-C1Members $src @('CaptureAuthoredAudioEnemyOwner','TryGetUniqueAudioEnemy')
+$native = Get-C1Members $src @('ProjectileAnimationCall','projectileAnimationCall','authoredAudioNativePlaybackDepth','AuthoredAudioBeginNativePlayback','AuthoredAudioEndNativePlayback','PostAuthoredAudioNative')
 $lookup += Get-C1Members $world @('EnemyActorIdentity','enemyStatesByActor','TryGetEnemyStateByActor')
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"
 using System;
 using System.Collections.Generic;
 namespace AudioG4 {
 public class UnityEngine { public class Object {} }
+class tk2dSpriteAnimator : UnityEngine.Object {}
 class AIActor : UnityEngine.Object { public object CompanionOwner { get; set; } }
 class Transform {}
 public class GameObject {}
@@ -75,6 +77,7 @@ public class EtgMultiplayerPlugin {
     $flag;
     $owner
     $($lookup -join "`n")
+    $($native -join "`n")
     $hook
         throw new Exception("Unexpected slow path");
     }
@@ -115,6 +118,8 @@ public class EtgMultiplayerPlugin {
         Check(p.CaptureAuthoredAudioEnemyOwner(actor, 3).state == null, "reassigned");
         state.actor = actor;
         p.enemyStates.Remove(10);
+        // Restoration must preserve the previous thread-local value, not just clear it.
+        projectileAnimationCall.consumed = true;
         for (int i=0; i<1000; i++) PostAuthoredAudio("test", emitter, actor, 3);
         long start = GC.GetAllocatedBytesForCurrentThread();
         for (int i=0; i<n; i++) {
@@ -123,6 +128,7 @@ public class EtgMultiplayerPlugin {
         }
         long bytes = GC.GetAllocatedBytesForCurrentThread() - start;
         Check(Environment.reads == before && AkSoundEngine.posts == n+1000, "cached flag");
+        Check(projectileAnimationCall.consumed && !projectileAnimationCall.active && authoredAudioNativePlaybackDepth == 0, "restored wrapper context");
         Check(bytes == 0, "allocated bytes: " + bytes);
         return "PASS " + passed + " failed 0; n=" + n + "; env reads (legacy loop -> client): " +
             baseline + " -> " + (Environment.reads-before) + "; client+lookup bytes=" + bytes;

@@ -865,6 +865,34 @@ namespace EtgMultiplayer
                 epoch = sessionEpoch, floor = floor, wire = wireSessionId };
         }
 
+        // One stack-scoped invocation, not a general exception to the replay guard.
+        private struct ProjectileAnimationCall
+        {
+            internal bool active, eligible, consumed;
+            internal string name;
+            internal GameObject emitter;
+            internal tk2dSpriteAnimator animator;
+            internal int depth;
+        }
+        [ThreadStatic] private static ProjectileAnimationCall projectileAnimationCall;
+        private static uint PostAuthoredAudioNative(string name, GameObject emitter, UnityEngine.Object source, int site, bool mark)
+        {
+            ProjectileAnimationCall previous = projectileAnimationCall;
+            bool eligible = !previous.active && authoredAudioNativePlaybackDepth == 0 && (site == 1 || site == 2);
+            if (mark) AuthoredAudioBeginNativePlayback();
+            try
+            {
+                projectileAnimationCall = new ProjectileAnimationCall { active = true, eligible = eligible,
+                    name = name, emitter = emitter, animator = source as tk2dSpriteAnimator, depth = authoredAudioNativePlaybackDepth };
+                return AkSoundEngine.PostEvent(name, emitter);
+            }
+            finally
+            {
+                projectileAnimationCall = previous;
+                if (mark) AuthoredAudioEndNativePlayback();
+            }
+        }
+
         public static uint PostAuthoredAudio(string eventName, GameObject emitter, UnityEngine.Object source, int site)
         {
             // 用户 2026-10-19 观察：怪物砸可破坏物、近距离多弹幕命中角色时会"突然卡一下"。
@@ -883,7 +911,7 @@ namespace EtgMultiplayer
             // "客机受击明显掉帧"。客机只需要原生播放（隔离源仍返回 0）。
             if (plugin != null && plugin.IsClient && authoredAudioFastClient)
             {
-                uint clientPlayingId = AkSoundEngine.PostEvent(eventName, emitter);
+                uint clientPlayingId = PostAuthoredAudioNative(eventName, emitter, source, site, false);
                 plugin.authoredAudioHookSample.RecordCall(System.Diagnostics.Stopwatch.GetTimestamp() - audioHookStart);
                 return clientPlayingId;
             }
@@ -915,9 +943,7 @@ namespace EtgMultiplayer
                 // 调真的 `PostEvent`。全局 enemies-script 捕获（`EnemyScriptAudioPrefix`）看的正是
                 // 那个真调用，所以这里必须标成"已经在站点路径里处理过"，否则同一次事件会被记两条。
                 // 复用的是既有的 `authoredAudioNativePlaybackDepth`（客机重放也用它挡住回环）。
-                AuthoredAudioBeginNativePlayback();
-                try { playingId = AkSoundEngine.PostEvent(eventName, emitter); }
-                finally { AuthoredAudioEndNativePlayback(); }
+                playingId = PostAuthoredAudioNative(eventName, emitter, source, site, true);
                 if (origin.plugin != null) origin.plugin.ObserveAuthoredAudio(origin, eventName, emitter, source, site, playingId, owner, emitterOwner, sequence);
             }
             finally
