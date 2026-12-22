@@ -700,7 +700,11 @@ namespace EtgMultiplayer
             if (frame.Site >= 5 && host.Client && frame.OwnerSlot == host.LocalSlot())
                 return ConsumeAuthoredAudioPlayback(host, stream, frame, held);
             AuthoredAudioPlaybackEmitter emitter;
-            if (!authoredAudioPlaybackEmitters.TryGetValue(frame.EmitterLease, out emitter))
+            bool exists=authoredAudioPlaybackEmitters.TryGetValue(frame.EmitterLease, out emitter);
+            // A mixer restore has global reach: only the gun lease that actually lowered may post it.
+            if (frame.Site==6 && frame.Kind==AuthoredAudioDeliveryWire.Event && frame.Name==AuthoredAudioPlaybackStop
+                && (!exists || !emitter.duckLowered)) return ConsumeAuthoredAudioPlayback(host, stream, frame, held);
+            if (!exists)
             {
                 if (frame.Kind != AuthoredAudioDeliveryWire.Event && frame.Kind != AuthoredAudioDeliveryWire.Switch)
                 {
@@ -1036,7 +1040,16 @@ namespace EtgMultiplayer
                     active.Apply(host,frame); return true;
                 }
                 AuthoredAudioUplinkEmitter emitter;
-                if (!lane.emitters.TryGetValue(frame.EmitterLease, out emitter))
+                bool exists = lane.emitters.TryGetValue(frame.EmitterLease, out emitter);
+                // Stop targets the shared manager. Only this authenticated gun's outstanding Lower can restore it.
+                if (frame.Site == 6 && frame.Kind == AuthoredAudioDeliveryWire.Event && frame.Name == AuthoredAudioPlaybackStop
+                    && (!exists || !emitter.duckLowered || emitter.ownerLease != frame.OwnerLease ||
+                        emitter.ownerId != frame.OwnerId || emitter.guid != frame.Guid))
+                {
+                    consumed = true;
+                    return true;
+                }
+                if (!exists)
                 {
                     if (frame.Kind != AuthoredAudioDeliveryWire.Event && frame.Kind != AuthoredAudioDeliveryWire.Switch)
                     {

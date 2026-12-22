@@ -223,8 +223,10 @@ $reopen=$reopen.Substring(0,$reopen.IndexOf('                    if (!TryFlushAu
 $extra+=@'
 public partial class EtgMultiplayerPlugin {
  internal class Peer { public int loadedFloor=2; public int handle,assignedSlot; public uint originBinding; public bool recoveryRequired=false,transportRecoveryPending=false,contentVerified=true;public float lastRx=0; }
- internal class Dest {public Peer connection;public uint binding;public AuthoredAudioDeliverySender sender;}
- internal class Endpoint {public int handle,slot;public uint binding;}
+ internal class Dest {public Peer connection;public uint binding;public AuthoredAudioDeliverySender sender;
+ const int AuthoredAudioPlaybackEmitterLimit=128;const string AuthoredAudioDuckStop="stop_state_volume_lower_01"; __ARBITER__}
+ internal class Endpoint {public int handle,slot;public uint binding;internal readonly Dictionary<ulong,object> projectileAudience=new Dictionary<ulong,object>();internal readonly uint[] projectileRetired=new uint[512];internal uint projectileHigh;internal object projectileEpoch=new object();public Peer connection;public bool Matches(Peer p){return Object.ReferenceEquals(p,connection)&&p.assignedSlot==slot&&p.originBinding==binding;}}
+ static class Time {public static float realtimeSinceStartup=0;}
  class State {public readonly Site7AudioTrace site7=new Site7AudioTrace();public readonly List<Dest> authoredAudioDestinations=new List<Dest>();public readonly List<byte[]> authoredAudioPackets=new List<byte[]>();public readonly List<Dest> authoredAudioSendPeers=new List<Dest>();public ulong authoredAudioNextStream=7;}
  class Debt { public void RequireBaseline(){} public void ObserveSource(bool need){} }
  readonly Debt authoredAudioBaselineDebt=new Debt();readonly State authoredAudioTransportState=new State();
@@ -245,6 +247,9 @@ public partial class EtgMultiplayerPlugin {
  bool Retired(int slot,ulong b){bool ok=false;LookupRetiredProjectile(slot,b,ref ok);return ok;}
  void Depart(int slot,uint b){identityAnnouncements[slot]=new CursorBox{wire=wireSessionId,epoch=sessionEpoch,binding=b};RetireRemoteIdentity(slot,null);}
  bool Relay(EtgMultiplayerPlugin port,Endpoint endpoint,AuthoredAudioDeliveryWire.Frame frame,out bool relayed){
+    Peer current;if(peers.TryGetValue(endpoint.handle,out current)&&endpoint.connection==null)endpoint.connection=current;
+    bool result=StageRelay(port,endpoint,frame,out relayed); FlushProjectileHost(Time.realtimeSinceStartup);return result;}
+ bool StageRelay(EtgMultiplayerPlugin port,Endpoint endpoint,AuthoredAudioDeliveryWire.Frame frame,out bool relayed){
 __RELAY__ return false;}
  void Reopen(EtgMultiplayerPlugin port,Dest peer){__REOPEN__}
  int AuthoredAudioPeerLimit {get{return MaxPeers;}}
@@ -259,7 +264,7 @@ __RELAY__ return false;}
  uint hostOrigin=77;uint LocalOriginBinding(){return IsClient?localOriginBinding:hostOrigin;}
  partial void ReadProjectileHostBinding(ref uint binding);
  partial void ReadProjectileSessionTimeout(Peer peer,ref float timeout);
- class ProjectileAudioBorrow {internal uint shot;}
+ class ProjectileAudioBorrow {internal uint shot;internal bool audienceFrozen;}
  __HOSTPORT__
  __HOSTMETHODS__
  Dest AddHostTarget(int n,uint binding,bool ready){
@@ -267,7 +272,117 @@ __RELAY__ return false;}
    var d=new Dest{connection=p,binding=binding,sender=new AuthoredAudioDeliverySender((ulong)(20+n),255,false,true){Site7=authoredAudioTransportState.site7}};
    peers[n]=p;authoredAudioPeers[n]=d;return d;
  }
+ void RelayTerminal(int mode){
+    IsClient=false;var source=AddHostTarget(1,37,true);
+    remotePlayers[1]=source.connection;var a=new Endpoint{handle=1,slot=1,binding=37};
+    var dst=AddHostTarget(2,42,true);
+    var client=new EtgMultiplayerPlugin();client.remotePlayers[1]=source.connection;
+    var box=new AuthoredAudioDeliveryInbox();bool r;ulong seq,ack=0;byte[] bytes;
+    var f=new AuthoredAudioDeliveryWire.Frame{Site=7,Kind=1,EventKind=1,Stream=2,Sequence=1,SourcePostSeq=1,
+       OwnerSlot=1,OwnerLease=37,ShotWireId=41,BorrowGen=11,Guid="Stop_relay_loop",Name="Play_relay_loop"};
+    int posts=PlaybackHarness.posted.Count,stops=PlaybackHarness.stopped.Count;
+    Check(Relay(this,a,f,out r)&&r,"stage relay start");FlushProjectileHost(0);
+    for(int i=0;i<2;i++){
+       Check(dst.sender.TryBeginSend(i,out seq,out bytes)&&client.Receive(box,bytes,out ack),"relay open/start");
+       dst.sender.Sent(seq,i,true);Check(dst.sender.Acknowledge(dst.sender.Stream,ack),"relay start ACK");client.TickAuthoredAudioPlayback();}
+    Check(PlaybackHarness.posted.Count==posts+1 && source.sender.Count==0,"one remote start/no echo");
+    var late=AddHostTarget(3,55,true);dst.connection.loadedFloor=1;
+    var end=f;end.Sequence=2;end.SourcePostSeq=2;end.Kind=AuthoredAudioDeliveryWire.End;end.EventKind=AuthoredAudioDeliveryWire.StopLoop;end.Name="End";end.Guid="projectile";
+    var wrong=end;wrong.BorrowGen++;Check(Relay(this,a,wrong,out r)&&!r&&projectileHostPending==0&&dst.sender.Count==0,"wrong borrow cannot claim terminal");
+    wrong=f;wrong.BorrowGen++;Check(Relay(this,a,wrong,out r)&&!r&&late.sender.Count==0,"wrong-generation ordinary Start cannot refreeze audience");
+    wrong=end;wrong.OwnerLease++;Check(!Relay(this,a,wrong,out r)&&!r,"forged source refused");
+    if(mode==1 || mode==9){
+       Check(Relay(this,a,end,out r)&&r,"handoff before quiet");
+       Check(dst.sender.TryBeginSend(2,out seq,out bytes)&&seq==2,"unacked relay terminal");dst.sender.Sent(seq,2,true);
+       dst.connection.lastRx=9;if(mode==9)RetireProjectileRelay(a);FlushProjectileHost(9);MaintainDest();
+       Check(dst.sender.Count==1 && projectileHostPending==0 && !authoredAudioTransportState.authoredAudioSendPeers.Contains(dst),"quiet sender retains handed End");
+    } else {
+       dst.connection.lastRx=9;
+       if(mode==10)RetireProjectileRelay(a);else Check(Relay(this,a,end,out r)&&r,"staged End");FlushProjectileHost(9);
+    Check(late.sender.Count==0 && dst.sender.Count==0 && projectileHostPending==1,"relay: late listener excluded, original End held");
+       if(mode==7){RetireProjectileRelay(a);}
+       else if(mode>=2 && mode<=8){
+          if(mode==2)peers.Remove(2);else if(mode==3)dst.connection.originBinding++;
+          else if(mode==4)AddHostTarget(2,42,true);else if(mode==5)dst.connection.lastRx=30;
+          else if(mode==6){dst.connection.loadedFloor=hostFloorCounter;dst.connection.lastRx=8;}
+          else if(mode==8){source.connection.originBinding++;dst.connection.lastRx=0;}
+          FlushProjectileHost(10);MaintainDest();
+          Check(projectileHostPending==0&&dst.sender.Count==0&&late.sender.Count==0&&PlaybackHarness.stopped.Count==stops,"true departure/rebind/stream replacement discards old terminal");client.audio.Clear();return;
+       }
+    }
+    Check(Relay(this,a,f,out r)&&!r&&late.sender.Count==0,"retired ordinary frame cannot reach late listener");
+    dst.connection.lastRx=0;FlushProjectileHost(10);
+    Check(dst.sender.TryBeginSend(10,out seq,out bytes)&&client.Receive(box,bytes,out ack),"resumed original End");
+    dst.sender.Sent(seq,10,true);client.TickAuthoredAudioPlayback();
+    Check(client.Receive(box,bytes,out ack)&&dst.sender.Acknowledge(dst.sender.Stream,ack),"duplicate stored End");
+    client.TickAuthoredAudioPlayback();Check(PlaybackHarness.stopped.Count==stops+1&&PlaybackHarness.stopped[stops]==(uint)(posts+1),"relay original ID exactly once before cleanup");
+ }
+ void RelayPressure(){
+    IsClient=false;var src=AddHostTarget(1,37,true);remotePlayers[1]=src.connection;
+    var slow=AddHostTarget(2,42,true);var quick=AddHostTarget(3,55,true);
+    var a=new Endpoint{handle=1,slot=1,binding=37,connection=src.connection};
+    var f=new AuthoredAudioDeliveryWire.Frame{Site=7,Kind=1,EventKind=1,Stream=2,Sequence=1,SourcePostSeq=1,
+       OwnerSlot=1,OwnerLease=37,ShotWireId=41,BorrowGen=11,Guid="Stop_pressure",Name="Play_pressure"};
+    bool r;Check(StageRelay(this,a,f,out r)&&r,"freeze both");FlushProjectileHost(0);
+    Check(slow.sender.Count==1&&quick.sender.Count==1,"both got original");
+    slow.connection.recoveryRequired=true;
+    for(int i=0;i<64;i++){f.SourcePostSeq++;Check(StageRelay(this,a,f,out r)&&r,"slow target does not pin uplink");}
+    FlushProjectileHost(0);
+    Check(quick.sender.Count==5 && slow.sender.Count==1,"healthy target makes bounded progress independent of slow target");
+    for(int tick=0;tick<18;tick++)FlushProjectileHost(0);
+    Check(quick.sender.Count==62 && slow.sender.Count==1,"ordinary Site7 cannot monopolize sender");
+    var gun=new AuthoredAudioDeliveryWire.Frame{Kind=1,Site=5,Stream=quick.sender.Stream,Sequence=quick.sender.NextSequence,
+       CaptureSequence=1,OwnerSlot=1,OwnerId=1,OwnerLease=37,EmitterLease=1,Guid="s1:g1:t1",Name="Play_gun"};
+    Check(quick.sender.EnqueueOwned(AuthoredAudioDeliveryWire.Encode(gun,255)),"ordinary Site5 uses its reserved opening");
+    var end=f;end.Kind=AuthoredAudioDeliveryWire.End;end.EventKind=AuthoredAudioDeliveryWire.StopLoop;end.SourcePostSeq++;end.Guid="projectile";end.Name="End";
+    Check(StageRelay(this,a,end,out r)&&r,"full lane keeps debt");
+    FlushProjectileHost(3);FlushProjectileHost(3);FlushProjectileHost(3);
+    Check(projectileHostPending==1&&quick.sender.Count==64&&slow.sender.Count==1,"slow debt survives full ordinary queue and TTL; healthy End took remaining seat");
+    slow.connection.recoveryRequired=false;FlushProjectileHost(4);
+    Check(slow.sender.Count==2&&projectileHostPending==0&&src.sender.Count==0,"both original terminal handoffs, no echo");
+    Time.realtimeSinceStartup=5;
+    for(int i=0;i<512;i++){
+       f.ShotWireId=(uint)(50+i);f.BorrowGen=(uint)(50+i);f.SourcePostSeq=1;
+       Check(StageRelay(this,a,f,out r)&&r,"reserve fresh");FlushProjectileHost(5);
+       // Simulate storage ACK after handoff below without filling shared sender.
+       if(i==0){ulong seq;byte[] bytes;foreach(var d in new Dest[]{quick,slow}){Check(d.sender.TryBeginSend(5,out seq,out bytes)&&seq==0,"open quota lane");d.sender.Sent(seq,5,true);d.sender.Acknowledge(d.sender.Stream,0);}}
+       foreach(var d in new Dest[]{quick,slow}){ulong seq;byte[] bytes;while(d.sender.TryBeginSend(6,out seq,out bytes)){d.sender.Sent(seq,6,true);d.sender.Acknowledge(d.sender.Stream,seq);}}
+    }
+    Time.realtimeSinceStartup=7;f.ShotWireId++;f.BorrowGen++;Check(StageRelay(this,a,f,out r)&&!r,"reject overflow without blocking uplink");FlushProjectileHost(7);
+    Check(quick.sender.Count==0&&slow.sender.Count==0&&projectileHostLanes[2].reserved.Count==512,"terminal quota rejects new, original debt kept");
+    end.ShotWireId=50;end.BorrowGen=50;end.SourcePostSeq=2;
+    Check(StageRelay(this,a,end,out r)&&r,"old End accepted at quota");FlushProjectileHost(7);
+    Check(quick.sender.Count==1&&slow.sender.Count==1,"old End survived quota");Time.realtimeSinceStartup=0;
+ }
+ void OneAckFair(){
+    IsClient=false;var dst=AddHostTarget(2,42,true);var quick=AddHostTarget(3,55,true);
+    var borrow=new ProjectileAudioBorrow{shot=40};
+    var start=new AuthoredAudioDeliveryWire.Frame{Kind=1,Site=7,OwnerSlot=0,OwnerLease=77,SourcePostSeq=1,BorrowGen=8,EventKind=1,Name="Play_fair",Guid="Stop_fair"};
+    Action<Dest,float> drain=delegate(Dest target,float t){ulong n;byte[] p;while(target.sender.TryBeginSend(t,out n,out p)){target.sender.Sent(n,t,true);Check(target.sender.Acknowledge(target.sender.Stream,n),"fair opening");}};
+    StageProjectileHost(borrow,start,0);FlushProjectileHost(0);drain(dst,0);drain(quick,0);
+    var gun=new AuthoredAudioDeliveryWire.Frame{Kind=1,Site=5,Stream=dst.sender.Stream,CaptureSequence=1,OwnerSlot=1,OwnerId=1,OwnerLease=37,EmitterLease=1,Guid="s1:g1:t1",Name="Play_WPN_gun"};
+    for(int i=0;i<128;i++){gun.Sequence=dst.sender.NextSequence;Check(dst.HandoffOrdinary(gun,AuthoredAudioDeliveryWire.Encode(gun,255)),"both layers fill");}
+    Check(dst.sender.Count==64&&dst.ordinary.Count==64,"saturated both layers");
+    var end=start;end.Kind=AuthoredAudioDeliveryWire.End;end.EventKind=AuthoredAudioDeliveryWire.StopLoop;end.Name="End";end.Guid="projectile";end.SourcePostSeq=2;
+    StageProjectileHost(borrow,end,0);
+    int ordinary=0,starts=0,ends=0,healthy=0,firstStart=-1,firstEnd=-1;
+    for(int i=0;i<160;i++){
+       float t=(i+1)*.016f;var next=new ProjectileAudioBorrow{shot=(uint)i+100};StageProjectileHost(next,start,t);
+       ulong n;byte[] p;AuthoredAudioDeliveryWire.Frame read;
+       Check(dst.sender.TryBeginSend(t,out n,out p)&&AuthoredAudioDeliveryWire.TryRead(p,255,out read),"one ACK available");
+       AuthoredAudioDeliveryWire.TryRead(p,255,out read);dst.sender.Sent(n,t,true);Check(dst.sender.Acknowledge(dst.sender.Stream,n),"one ACK");
+       if(i>=64){if(read.Site==5)ordinary++;else if(read.Kind==AuthoredAudioDeliveryWire.End){ends++;if(firstEnd<0)firstEnd=i;}else {starts++;if(firstStart<0)firstStart=i;}}
+       FlushProjectileHost(t);dst.FlushOrdinary(255);gun.Sequence=dst.sender.NextSequence;dst.HandoffOrdinary(gun,AuthoredAudioDeliveryWire.Encode(gun,255));
+       healthy+=quick.sender.Count;drain(quick,t);
+       Check(dst.sender.Count==64,"never batch ACK or drain receiver");
+    }
+    Check(ends==1&&firstEnd>=64&&firstEnd<=66&&firstStart>=64&&firstStart<=68&&starts>=44&&ordinary>=45&&healthy==161,"bounded End/Start/ordinary and healthy flow");
+    Console.WriteLine("single-ACK 160 ticks: ordinary={0} starts={1} ends={2} firstEnd={3} firstStart={4} healthy={5}",ordinary,starts,ends,firstEnd,firstStart,healthy);
+ }
  public int HostRun(){
+    (new EtgMultiplayerPlugin()).OneAckFair();
+    for(int mode=0;mode<=10;mode++)(new EtgMultiplayerPlugin()).RelayTerminal(mode);
+    (new EtgMultiplayerPlugin()).RelayPressure();
     IsClient=false;authoredAudioTransportState.authoredAudioNextStream=30;
     var slow=AddHostTarget(1,21,false);var fast=AddHostTarget(2,22,true);
     var birth=new ProjectileAudioBorrow();var f=new AuthoredAudioDeliveryWire.Frame{Kind=1,Site=7,OwnerSlot=0,OwnerLease=77,SourcePostSeq=1,BorrowGen=8,EventKind=1,Name="Play_site7_loop",Guid="Stop_site7_loop"};
@@ -294,11 +409,14 @@ __RELAY__ return false;}
     Check(authoredAudioTransportState.site7.Count(0,Site7AudioTrace.Stage.Dequeued)==4 && box.Site7.Rejected(0)==3,"destination handoffs and counted rejections");
     peers.Remove(2);peers.Remove(3);slow.connection.recoveryRequired=true;StageProjectileHost(birth,f,5);
     slow.connection.originBinding=500;FlushProjectileHost(5.1f);Check(projectileHostPending==0 && slow.sender.Count==0,"same object rebound");
-    slow.binding=500;StageProjectileHost(birth,f,6);slow.connection.recoveryRequired=false;FlushProjectileHost(8);Check(slow.sender.Count==0 && projectileHostPending==0,"deadline inclusive");
+    slow.binding=500;StageProjectileHost(birth,f,6);Check(projectileHostPending==0,"old borrow excludes rebound target");
+    birth=new ProjectileAudioBorrow{shot=17};f.EventKind=1;f.Name="Play_site7_loop";f.Guid="Stop_site7_loop";
+    StageProjectileHost(birth,f,6);slow.connection.recoveryRequired=false;FlushProjectileHost(8);Check(slow.sender.Count==0 && projectileHostPending==0,"deadline inclusive");
+    birth=new ProjectileAudioBorrow{shot=17};
     slow.connection.recoveryRequired=true;for(int i=0;i<70;i++)StageProjectileHost(birth,f,9);
     Check(projectileHostPending==64 && authoredAudioTransportState.site7.Count(0,Site7AudioTrace.Stage.Full)==6,"bounded pressure");
     peers.Remove(1);FlushProjectileHost(9.1f);Check(projectileHostPending==0 && slow.sender.Count==0,"leave clears pressure");
-    var later=AddHostTarget(1,501,false);
+    var later=AddHostTarget(1,501,false);birth=new ProjectileAudioBorrow{shot=17};
     for(int n=0;n<64;n++)StageProjectileHost(birth,f,10);
     f.SourcePostSeq++;StageProjectileHost(birth,f,12);later.connection.recoveryRequired=false;
     hostOrigin=0;FlushProjectileHost(12);FlushProjectileHost(12);Check(projectileHostPending==1 && later.sender.Count==0,"expire original debt; hold unknown authority");
@@ -391,13 +509,13 @@ __DISCONNECT__
  HandleAuthoredAudioDelivery(this,p);ack=acceptedSequence;return didAck;}
 __RECEIVE_ENTRY__
  public int Run(){
- var dst=new Peer{assignedSlot=3,originBinding=55,recoveryRequired=true};
+ var dst=new Peer{handle=3,assignedSlot=3,originBinding=55,recoveryRequired=true};
  var d=new Dest{connection=dst,binding=55,sender=new AuthoredAudioDeliverySender(7,255,false,true)};peers[3]=dst;authoredAudioPeers[3]=d;
  var a=new Endpoint{handle=1,slot=1,binding=37};var b=new Endpoint{handle=2,slot=2,binding=42};
  var f=new AuthoredAudioDeliveryWire.Frame{Stream=2,Sequence=1,Site=7,Kind=1,OwnerSlot=1,OwnerLease=37,ShotWireId=11,BorrowGen=1,SourcePostSeq=1,Guid="projectile",Name="Play_a",EventKind=1};
  peers[1]=remotePlayers[1]=new Peer{assignedSlot=1,originBinding=37};bool r;
  Check(Relay(this,a,f,out r)&&r&&d.sender.NextSequence==1,"recovering listener was assigned an unseen source");
- remotePlayers.Remove(1);peers.Remove(1);dst.recoveryRequired=false;peers[2]=remotePlayers[2]=new Peer{assignedSlot=2,originBinding=42};
+ remotePlayers.Remove(1);peers.Remove(1);RetireProjectileRelay(a);a=new Endpoint{handle=1,slot=1,binding=37};dst.recoveryRequired=false;peers[2]=remotePlayers[2]=new Peer{handle=2,assignedSlot=2,originBinding=42};
  var g=f;g.OwnerSlot=2;g.OwnerLease=42;g.SourcePostSeq=2;g.Name="Play_b";
  Check(Relay(this,b,g,out r)&&r&&d.sender.NextSequence==2,"ready live source missing");
  var box=new AuthoredAudioDeliveryInbox();ulong seq,ack=0;byte[] bytes,head;
@@ -464,7 +582,10 @@ $extra=$extra.Replace('__DISCONNECT__',$disconnect)
 $h0=$ct.IndexOf('        private sealed class ProjectileHostLane');$h1=$ct.IndexOf('        private void ProjectileAudioTick()',$h0)
 $hostPort=[regex]::Match($ct,'internal uint ProjectileHostBinding\(\)[^\r\n]+').Value
 if($h0 -lt 0 -or $h1 -le $h0 -or !$hostPort){throw 'Host fanout or authority adapter missing'}
-$extra=$extra.Replace('__HOSTPORT__',$hostPort).Replace('__HOSTMETHODS__',$ct.Substring($h0,$h1-$h0).Replace('AuthoredAudioPeerDelivery dst;','Dest dst;'))
+$extra=$extra.Replace('__HOSTPORT__',$hostPort).Replace('__HOSTMETHODS__',$ct.Substring($h0,$h1-$h0).Replace('AuthoredAudioPeerDelivery dst;','Dest dst;').Replace('AuthoredAudioUplinkEndpoint','Endpoint'))
+$arbStart=$ct.IndexOf('            internal readonly Queue<AuthoredAudioDeliveryWire.Frame> ordinary=')
+$arbEnd=$ct.IndexOf('        internal sealed class AuthoredAudioTrackedEmitter',$arbStart)
+$extra=$extra.Replace('__ARBITER__',($ct.Substring($arbStart,$arbEnd-$arbStart) -replace '\s*\}\s*$',''))
 $lane=$text.IndexOf('        private sealed class ProjectileLane')
 $laneEnd=$text.IndexOf('        private readonly Dictionary<AuthoredAudioUplinkLane,ProjectileLane>',$lane)
 $play=$text.IndexOf('                    if (frame.Site==AuthoredAudioDeliveryWire.ProjectileSite)',$text.IndexOf('internal void TickAuthoredAudioPlayback'))
@@ -474,3 +595,204 @@ $pre='namespace EtgMultiplayer { internal static class WireProtocol { internal c
 $impactClass='internal static class ImpactContract {private const int TokenMax=48;'+$impact.Substring($i,$j-$i)+'}'
 Add-Type -TypeDefinition ($wire+[Environment]::NewLine+$expected+[Environment]::NewLine+$pre+$impactClass+$text.Substring($a,$b-$a)+$fixture+$extra+'}') -CompilerOptions '/langversion:5'
 "PASS $(([EtgMultiplayer.EtgMultiplayerPlugin]::new()).Run()) recovery/eviction/disconnect timelines; $(([EtgMultiplayer.EtgMultiplayerPlugin]::new()).HostRun()) H2C direct/retry/FIFO/expiry/rebind/native-ID timeline; $(([EtgMultiplayer.DeliveryEntry]::new()).Run()) downlink entry checks; $(([EtgMultiplayer.BirthCheck]::new()).Run()) audio-identity and silent-1000 checks; $([EtgMultiplayer.Test]::Run()) production-ledger checks; $([EtgMultiplayer.WirePathTest]::Run()) codec/relay/ledger/C9 checks; native callbacks simulated"
+
+
+# Reuse the World test's C#5 projection of the complete ordinary journal, relay,
+# host playback and inbox. Only the network/Unity boundaries are fixture seams.
+& {
+ . (Join-Path $PSScriptRoot '../World/test_r24_a_pickups.ps1') -ProjectionOnly
+ $pressure=@'
+        void RelayDuckTenure(){
+            var c=new EtgMultiplayerPlugin(true);var rx=new EtgMultiplayerPlugin(true);
+            var player=GameManager.Instance.PrimaryPlayer;var manager=GameManager.Instance.gameObject;
+            var oldGun=new Gun{CurrentOwner=player,gameObject=new GameObject()};
+            var gun=new Gun{CurrentOwner=player,gameObject=new GameObject()};
+            Peer a=Attach(c,Guid.NewGuid());
+            var b=new Peer{handle=new PeerHandle{id=2},assignedSlot=2,originBinding=42};
+            peers.Add(b.handle,b);Tick();audio.Clear();var dst=authoredAudioPeers[b.handle];
+            rx.mySlot=(byte)b.assignedSlot;rx.localOriginBinding=b.originBinding;
+            Action<byte[]> receive=delegate(byte[] packet){
+                Instance=rx;rx.HandleAuthoredAudioDelivery(packet);rx.TickAuthoredAudioPlayback();
+                Instance=this;HandleAuthoredAudioDeliveryAck(rx.Only(A.Ack),b);
+            };
+            receive(A.Encode(new A.Frame{Kind=A.Open,Stream=dst.sender.Stream},ProtocolRevision));
+            c.Tick();c.Ack(Accept(a,c.Only(A.Open)));var ep=authoredAudioUplinks[a.handle];
+            Instance=c;player.CurrentGun=oldGun;AuthoredAudioOrigin origin;
+            var old=c.AuthoredAudioTenureForGun(oldGun,out origin);player.CurrentGun=gun;
+            authoredAudioDuckReady=true;
+            Func<string,A.Frame> capture=delegate(string name){
+                Instance=c;AuthoredAudioGunPostPrefix(name,manager,true);c.Tick();A.Frame f;
+                if(!A.TryRead(c.Only(A.Event),ProtocolRevision,out f) || f.Site!=6 || f.Name!=name)
+                    throw new Exception("missing captured Site6 "+name);
+                return f;
+            };
+            Func<A.Frame> deliver=delegate{
+                ulong n;byte[] packet;A.Frame f;
+                if(!dst.sender.TryBeginSend(Time.realtimeSinceStartup,out n,out packet) || !A.TryRead(packet,ProtocolRevision,out f))
+                    throw new Exception("missing B handoff");
+                dst.sender.Sent(n,Time.realtimeSinceStartup,true);receive(packet);return f;
+            };
+            int start=manager.posts;
+            var lower=capture(AuthoredAudioDuckLower);c.Ack(Accept(a,A.Encode(lower,ProtocolRevision)));
+            Check(manager.posts==start+1 && ep.lane.emitters[lower.EmitterLease].duckLowered,"Host lowered once");
+            var rel=deliver();var target=rx.authoredAudioPlaybackEmitters[rel.EmitterLease];
+            Check(rel.Name==AuthoredAudioDuckLower && target.duckLowered && manager.posts==start+2,"B lowered once via relay");
+            var live=capture(AuthoredAudioDuckStop);var stale=live;stale.Guid=old.guid;
+            Check(old.gunId==live.OwnerId && stale.Guid!=live.Guid && A.ValidEvent(stale) &&
+                ep.binding==a.originBinding && live.OwnerSlot==lower.OwnerSlot && live.OwnerId==lower.OwnerId &&
+                live.OwnerLease==lower.OwnerLease && live.EmitterLease==lower.EmitterLease && live.Guid==lower.Guid,
+                "same source binding, slot, gun id and leases; only stale tenure differs");
+            Accept(a,A.Encode(stale,ProtocolRevision));
+            Check(ep.inbox.Count==0 && ep.stalledCount==0 && dst.sender.Count==0 && dst.ordinary.Count==0 &&
+                manager.posts==start+2 && ep.lane.emitters[live.EmitterLease].duckLowered && target.duckLowered,
+                "old tenure retired without host restore, B handoff or change to either Lower");
+            live.Sequence++;live.CaptureSequence++;Accept(a,A.Encode(live,ProtocolRevision));
+            Check(manager.posts==start+3 && manager.lastPosted==AuthoredAudioDuckStop && !ep.lane.emitters[live.EmitterLease].duckLowered &&
+                target.duckLowered,"correct Stop restores Host exactly once before B receives");
+            var end=deliver();
+            Check(end.Guid==live.Guid && end.Name==AuthoredAudioDuckStop && end.EmitterLease==rel.EmitterLease &&
+                manager.posts==start+4 && manager.lastPosted==AuthoredAudioDuckStop && !target.duckLowered &&
+                dst.sender.Count==0 && rx.authoredAudioInbox.Count==0,"correct Stop restores B exactly once");
+            live.Sequence++;live.CaptureSequence++;Accept(a,A.Encode(live,ProtocolRevision));
+            Check(manager.posts==start+4 && dst.sender.Count==0 && dst.ordinary.Count==0 && ep.inbox.Count==0,"repeat Stop restores neither");
+            Console.WriteLine("A->Host->B Site6 same binding/leases/gun, old tenure: stale restores Host=0 B=0 relay=0; correct Host=1 B=1; repeat=0");
+        }
+        void UplinkStops(){
+            var c=new EtgMultiplayerPlugin(true);var player=GameManager.Instance.PrimaryPlayer;
+            var gun=new Gun{CurrentOwner=player,gameObject=new GameObject()};gun.gameObject.component=gun;player.CurrentGun=gun;
+            Peer a=Attach(c,Guid.NewGuid());Tick();audio.Clear();c.Tick();c.Ack(Accept(a,c.Only(A.Open)));
+            c.GunEvent("Play_WPN_gun_shot_01");c.Tick();A.Frame gunFrame;
+            Check(A.TryRead(c.Only(A.Event),ProtocolRevision,out gunFrame),"actual A gun identity");
+            var ep=authoredAudioUplinks[a.handle];ulong seq=0;
+            Action<A.Frame> send=delegate(A.Frame x){x.Sequence=++seq;x.CaptureSequence=seq;Accept(a,A.Encode(x,ProtocolRevision));
+                Check(ep.inbox.Count==0 && ep.stalledCount==0,"actual uplink retired without retry");};
+            var other=gunFrame;other.Site=6;other.Name=AuthoredAudioPlaybackLower;other.EmitterLease+=100;other.OwnerLease+=100;
+            other.Guid="s"+other.OwnerSlot+":g"+other.OwnerId+":t999";
+            var manager=GameManager.Instance.gameObject;int before=manager.posts;
+            send(other);Check(manager.posts==before+1 && ep.lane.emitters[other.EmitterLease].duckLowered,"control gun lowered");
+            var duck=gunFrame;duck.Site=6;duck.Name=AuthoredAudioDuckStop;
+            send(duck);Check(manager.posts==before+1 && ep.lane.emitters.Count==1 && !ep.lane.emitters.ContainsKey(duck.EmitterLease)
+                && ep.lane.emitters[other.EmitterLease].duckLowered,"absent gun: no manager post, allocation or cross-gun restore");
+            send(gunFrame);var target=ep.lane.emitters[gunFrame.EmitterLease];
+            send(duck);Check(manager.posts==before+1 && ep.lane.emitters.Count==2 && !target.duckLowered &&
+                ep.lane.emitters[other.EmitterLease].duckLowered,"existing unlowered gun: no restore");
+            duck.Name=AuthoredAudioPlaybackLower;send(duck);
+            Check(manager.posts==before+2 && manager.lastPosted==AuthoredAudioPlaybackLower && target.duckLowered,"matching Lower on manager");
+            duck.Name=AuthoredAudioDuckStop;var stale=duck;stale.OwnerLease++;send(stale);
+            Check(manager.posts==before+2 && target.duckLowered,"same emitter id, mismatched owner cannot restore");
+            send(duck);Check(manager.posts==before+3 && manager.lastPosted==AuthoredAudioDuckStop && !target.duckLowered,"matching Stop exactly once");
+            send(duck);Check(manager.posts==before+3 && !target.duckLowered && ep.lane.emitters.Count==2 &&
+                ep.lane.emitters[other.EmitterLease].duckLowered,"repeat Stop consumed without disturbing other lease");
+            Console.WriteLine("A->Host Site6 manager Stop posts: absent=0 unlowered=0 stale=0 matched=1 repeat=0; other lease stays lowered");
+        }
+        void Pressure(){
+            var c=new EtgMultiplayerPlugin(true);var player=GameManager.Instance.PrimaryPlayer;
+            var gun=new Gun{CurrentOwner=player,gameObject=new GameObject()};gun.gameObject.component=gun;player.CurrentGun=gun;
+            Peer a=Attach(c,Guid.NewGuid());
+            var b=new Peer{handle=new PeerHandle{id=2},assignedSlot=2,originBinding=42};
+            var q=new Peer{handle=new PeerHandle{id=3},assignedSlot=3,originBinding=55};
+            peers.Add(b.handle,b);peers.Add(q.handle,q);Tick();audio.Clear();
+            var slow=authoredAudioPeers[b.handle];var quick=authoredAudioPeers[q.handle];
+            foreach(var d in authoredAudioPeers.Values)Check(d.sender.Acknowledge(d.sender.Stream,0),"open listener");
+            var f=new A.Frame{Site=7,Kind=A.Event,EventKind=A.StartPlay,OwnerSlot=1,OwnerLease=a.originBinding,
+                Guid="Stop_pressure",Name="Play_pressure",SourcePostSeq=1,BorrowGen=1,ShotWireId=1,Stream=slow.sender.Stream};
+            for(int i=0;i<64;i++){f.Sequence=slow.sender.NextSequence;f.ShotWireId=(uint)(i%62+1);
+                if(i>=62){f.Kind=A.End;f.EventKind=A.StopLoop;f.Name="End";f.Guid="projectile";f.SourcePostSeq=2;}
+                Check(slow.sender.EnqueueOwned(A.Encode(f,ProtocolRevision)),"slow B final two End slots");}
+            c.Tick();c.Ack(Accept(a,c.Only(A.Open)));c.GunEvent("Play_WPN_gun_shot_01");c.Tick();var packet=c.Only(A.Event);
+            c.Ack(Accept(a,packet));var ep=authoredAudioUplinks[a.handle];
+            Check(ep.inbox.Count==0 && ep.lane.emitters.Count==1 && Relay(quick.sender,A.Event).Site==5 && slow.ordinary.Count==1,
+                "full B cannot pin A's Site5 at host or C");
+            A.Frame duck;if(!A.TryRead(packet,ProtocolRevision,out duck))throw new Exception("gun fixture");
+            duck.Sequence++;duck.CaptureSequence++;duck.EmitterLease++;duck.Site=6;duck.Name=AuthoredAudioPlaybackLower;
+            Accept(a,A.Encode(duck,ProtocolRevision));Check(ep.inbox.Count==0 && Relay(quick.sender,A.Event).Site==6 && slow.ordinary.Count==2,
+                "full B cannot pin A's Site6 at host or C");
+            GunEvent();Tick();Time.realtimeSinceStartup+=5;
+            Check(slow.sender.Count==64 && slow.ordinary.Count==3 && Relay(quick.sender,A.Event).OwnerSlot==0,
+                "full B remains online without ACK while real host gun reaches C");
+            audio.Clear();Relay(authoredAudioPeers[a.handle].sender,A.Event);
+            A.Frame play;Check(A.TryRead(packet,ProtocolRevision,out play),"decode real captured gun");
+            ulong seq=duck.Sequence;
+            for(int i=3;i<64;i++){
+                play.Sequence=++seq;play.CaptureSequence=seq;
+                Accept(a,A.Encode(play,ProtocolRevision));
+                Check(Relay(quick.sender,A.Event).Name=="Play_WPN_gun_shot_01","healthy relay while secondary fills");
+            }
+            Check(slow.ordinary.Count==64 && slow.sender.Count==64,"both slow buffers full with no ACK");
+            // Project the Unity ownership boundary, not the transport: use the production shared
+            // reserve/complete journal ahead of a real Host gun callback.
+            for(byte site=1;site<=4;site++){
+                var go=new GameObject();var enemy=new EnemyState{authoredAudioLease=new object(),guid="enemy"};
+                ulong id=authoredAudioPostScope.NextSequence();
+                var ob=new AuthoredAudioObservation{sequence=id,site=site,source=go,emitter=go,positionKnown=true,
+                    eventName="Play_Enemy",owner=new AuthoredAudioEnemyOwner{id=site,site=site,guid="enemy",source=go,
+                    state=enemy,lease=enemy.authoredAudioLease},emitterOwner=new AuthoredAudioEmitterOwner{lease=go,emitter=go}};
+                enemyStates.Add(site,enemy);
+                Check(authoredAudioJournal.Reserve(id)&&authoredAudioJournal.Complete(id,ob),"actual shared journal admission");
+            }
+            GunEvent();Tick();Time.realtimeSinceStartup+=1;audio.Clear();
+            for(byte site=1;site<=5;site++){
+                Check(Relay(quick.sender,A.Event).Site==site && Relay(authoredAudioPeers[a.handle].sender,A.Event).Site==site,
+                    "mixed journal head advances for both healthy listeners");
+            }
+            var lost=duck;lost.EmitterLease=play.EmitterLease;lost.Sequence=++seq;lost.CaptureSequence=seq;
+            Accept(a,A.Encode(lost,ProtocolRevision));Check(Relay(quick.sender,A.Event).Name==lost.Name && slow.ordinary.Count==64,"missed Lower on B's existing Site5 gun, C got it");
+            lost.Name=AuthoredAudioDuckStop;lost.Sequence=++seq;lost.CaptureSequence=seq;
+            Accept(a,A.Encode(lost,ProtocolRevision));Check(Relay(quick.sender,A.Event).Name==lost.Name && slow.ordinary.Count==64,"orphan inverse cannot become B terminal");
+            b.loadedFloor=0;b.lastRx=9;Time.realtimeSinceStartup=9;
+            c.GunEvent("Stop_WPN_gun_loop_01");c.Tick();A.Frame cease;
+            Check(A.TryRead(c.Only(A.Event),ProtocolRevision,out cease) && cease.Name=="Stop_WPN_gun_loop_01" &&
+                cease.OwnerLease==play.OwnerLease && cease.EmitterLease==play.EmitterLease && cease.Guid==play.Guid,"actual captured Cease on same gun tenure");
+            Time.realtimeSinceStartup=9;
+            var noPlay=cease;noPlay.EmitterLease=duck.EmitterLease;noPlay.Sequence=++seq;noPlay.CaptureSequence=seq;
+            Accept(a,A.Encode(noPlay,ProtocolRevision));Check(quick.sender.Count==0 && slow.ordinary.Count==64,"duck-only gun never earned a Site5 Cease");
+            play=cease;play.Sequence=++seq;play.CaptureSequence=seq;
+            Accept(a,A.Encode(play,ProtocolRevision));Check(Relay(quick.sender,A.Event).Name==play.Name,"C gun Stop");
+            play.Sequence=++seq;play.CaptureSequence=seq;Accept(a,A.Encode(play,ProtocolRevision));
+            Check(quick.sender.Count==0 && slow.ordinary.Count==65,"one Cease discharges that firing cycle on B and C");
+            duck.Sequence=++seq;duck.CaptureSequence=seq;duck.Name=AuthoredAudioDuckStop;
+            Accept(a,A.Encode(duck,ProtocolRevision));Check(Relay(quick.sender,A.Event).Name==duck.Name,"C duck restore");
+            play.Sequence=++seq;play.CaptureSequence=seq;play.Kind=A.End;
+            Accept(a,A.Encode(play,ProtocolRevision));Check(Relay(quick.sender,A.End).Site==5,"C End");
+            Check(ep.inbox.Count==0 && slow.ordinary.Count==67 && slow.sender.Count==64,"ingress retired, three ordered debts above full FIFO");
+            Tick();Check(object.ReferenceEquals(slow,authoredAudioPeers[b.handle]) && slow.ordinary.Count==67,"9s loading retains B sender, no handoffs while quiet");
+            b.lastRx=0;b.loadedFloor=hostFloorCounter;Time.realtimeSinceStartup=10;
+            for(int i=0;i<64;i++)Relay(slow.sender,i<62?A.Event:A.End);
+            var got=new List<A.Frame>();
+            while(slow.ordinary.Count!=0){
+                slow.FlushOrdinary(ProtocolRevision);
+                while(slow.sender.Count!=0)got.Add(Relay(slow.sender,got.Count==66?A.End:A.Event));
+            }
+            Check(got.Count==67 && got[64].Name=="Stop_WPN_gun_loop_01" && got[65].Name==AuthoredAudioDuckStop &&
+                got[66].Kind==A.End && got[66].EmitterLease==got[64].EmitterLease,"B ACK recovery preserves order and exact lease");
+            var rx=new EtgMultiplayerPlugin(true);rx.mySlot=2;rx.localOriginBinding=42;
+            rx.HandleAuthoredAudioDelivery(A.Encode(new A.Frame{Kind=A.Open,Stream=81},ProtocolRevision));
+            ulong order=0;
+            Action<A.Frame> pump=delegate(A.Frame x){x.Stream=81;x.Sequence=++order;var bytes=A.Encode(x,ProtocolRevision);
+                rx.HandleAuthoredAudioDelivery(bytes);rx.TickAuthoredAudioPlayback();rx.HandleAuthoredAudioDelivery(bytes);rx.TickAuthoredAudioPlayback();};
+            var manager=GameManager.Instance.gameObject;int before=manager.posts;
+            pump(got[0]);pump(got[1]);var activeGun=rx.authoredAudioPlaybackEmitters[got[0].EmitterLease].gameObject;
+            Check(activeGun.posts==1 && activeGun.lastPosted=="Play_WPN_gun_shot_01" && manager.posts==before+1 && manager.lastPosted==AuthoredAudioPlaybackLower,"real playback posts to gun and manager");
+            var orphan=got[0];orphan.Site=6;orphan.Name=AuthoredAudioDuckStop;pump(orphan);orphan.EmitterLease+=800;pump(orphan);
+            Check(rx.authoredAudioPlaybackEmitters.Count==2 && manager.posts==before+1 && activeGun.posts==1 &&
+                rx.authoredAudioPlaybackEmitters[got[1].EmitterLease].duckLowered,"two orphan stops: zero native calls, no emitter, other duck alive");
+            pump(got[64]);pump(got[65]);pump(got[66]);
+            Check(activeGun.lastPosted=="Stop_WPN_gun_loop_01" && activeGun.posts==2 && manager.lastPosted==AuthoredAudioDuckStop &&
+                manager.posts==before+2 && rx.authoredAudioInbox.Count==0,"real matched restores once despite duplicates; correct native targets");
+            Console.WriteLine("9s grace/10s resume: Play_WPN_gun_shot_01 -> Stop_WPN_gun_loop_01 once; no-Play/repeat Cease=0; Site6 Restore=1 manager, End=1; orphan Restore=0 manager");
+        }
+'@
+ # Bind only the explicit fixture enemy/source and emitter identity at the Unity seam.
+ $cs=$cs.Replace('AuthoredAudioEnemyOwner owner,UnityEngine.Object source,int site){return false;}',
+   'AuthoredAudioEnemyOwner owner,UnityEngine.Object source,int site){return owner.state!=null && owner.site==site && object.ReferenceEquals(owner.state.authoredAudioLease,owner.lease) && object.ReferenceEquals(owner.source,source);}')
+ $cs=$cs.Replace('AuthoredAudioEmitterOwner owner,GameObject go){return false;}',
+   'AuthoredAudioEmitterOwner owner,GameObject go){return go!=null && object.ReferenceEquals(owner.emitter,go) && object.ReferenceEquals(owner.lease,go);}')
+ $cs=$cs.Replace('public int posts, stops;','public int posts, stops; public string lastPosted;').Replace('go.posts++;return 1;','go.lastPosted=name;go.posts++;return 1;')
+ $cs=$cs.Replace('        static void Run(Action test){',([regex]::Match($ct,'partial void ReadProjectileSessionTimeout\(Peer peer,ref float timeout\) \{[^}]+\}').Value)+[Environment]::NewLine+'        static void Run(Action test){')
+ $cs=$cs.Replace('        static void Run(Action test){',$pressure+[Environment]::NewLine+'        static void Run(Action test){')
+ $start=$cs.IndexOf('            Run(delegate {new EtgMultiplayerPlugin().Rejoin(1);});')
+ $stop=$cs.IndexOf('            Console.WriteLine("R24A checks=', $start)
+ if($start -lt 0 -or $stop -lt 0){throw 'ordinary pressure entry not found'}
+ $cs=$cs.Remove($start,$stop-$start).Insert($start,'            Run(delegate {new EtgMultiplayerPlugin().UplinkStops();}); Run(delegate {new EtgMultiplayerPlugin().RelayDuckTenure();}); Run(delegate {new EtgMultiplayerPlugin().Pressure();});'+[Environment]::NewLine)
+ Invoke-H2Fixture Site7OrdinaryPressure $cs $files
+}
