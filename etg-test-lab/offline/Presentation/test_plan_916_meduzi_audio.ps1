@@ -201,7 +201,7 @@ public class Plan916Plugin : IHost {
     $(Part $capture 'private struct AuthoredAudioObservation' 'private sealed class AuthoredAudioGunTenure')
     $(Part $capture 'private struct AuthoredAudioOrigin' 'private static readonly MethodInfo AuthoredAudioNativePost')
     $(Part $capture 'private static void AuthoredAudioBeginNativePlayback' 'public static IEnumerable<CodeInstruction> AuthoredAudioSiteTranspiler')
-    $(Part $capture 'public static uint PostAuthoredAudio' 'private static bool IsQuarantinedAuthoredAudioSource')
+    $(Part $capture 'private struct ProjectileAnimationCall' 'private static bool IsQuarantinedAuthoredAudioSource')
     $(Part $capture 'private static AIActor AuthoredAudioSourceActor' 'private bool AuthoredAudioEnemyOwnerCurrent')
     $(Part $capture 'private void ObserveAuthoredAudio' 'private AuthoredAudioObservation[] CopyAuthoredAudioObservations')
     $(Part $playback 'private bool AuthoredAudioPlaybackPostEvent' 'private bool AuthoredAudioPlaybackSetSwitch')
@@ -212,7 +212,7 @@ public class Plan916Plugin : IHost {
     static bool AuthoredAudioTraceAll(){return false;}
     static bool IsQuarantinedAuthoredAudioSource(UnityEngine.Object o){return false;}
     static bool authoredAudioFastClient,authoredAudioGunHooksReady;
-    static int authoredAudioNativePlaybackDepth;
+    $((Get-C1Members $capture 'authoredAudioNativePlaybackDepth') -join [Environment]::NewLine)
     bool sessionStarted=true;
     int authoredAudioTraceLines,hostFloorCounter=1,authoredAudioRefused;
     const int AuthoredAudioNameLimit=256; const byte AuthoredAudioObservationEvent=1;
@@ -247,6 +247,12 @@ public class Plan916Plugin : IHost {
         for(int i=1;i<=4;i++)PostAuthoredAudio(names[i],e,root,i==4?2:1);
         for(int i=5;i<names.Length;i++)MeduziBankPostEvent(names[i],e,bank);
         Require(string.Join(",",calls.ToArray())==string.Join(",",names) && authoredAudioJournal.Count==names.Length,"single host post + capture");
+        // The real W2 wrapper must restore both TLS slots before replay takes over.
+        foreach (string field in new[]{"projectileAnimationCall","authoredAudioNativePlaybackDepth"}) {
+            var info=typeof(Plan916Plugin).GetField(field,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static);
+            Require(info!=null && info.IsDefined(typeof(ThreadStaticAttribute),false),"missing thread-local "+field);
+        }
+        Require(!projectileAnimationCall.active && authoredAudioNativePlaybackDepth==0,"native scope restored");
         hosting=false; calls.Clear();
         TryStartClientMeduziIntro(frame,a);TryStartClientMeduziIntro(frame,a);
         Require(root.MuteAudio && root.plays==1 && root.ignoreTimeScale,"intro lease");

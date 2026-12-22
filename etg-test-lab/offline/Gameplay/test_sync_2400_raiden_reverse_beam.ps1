@@ -42,6 +42,26 @@ $shots = ReadText (Resolve-EtgmSrc 'EtgMultiplayerPlayerShots.cs')
 $guns = ReadText (Resolve-EtgmSrc 'EtgMultiplayerWeapons.cs')
 $f = ReadText "$PSScriptRoot/../Networking/CompatBeamRelayTests.cs"
 
+# Engine boundary needed by the real W3 shot-body resampling method.
+function Add-BeamMember([string]$anchor,[string]$member) {
+    if ([regex]::Matches($script:f,[regex]::Escape($anchor)).Count -ne 1) { throw "Ambiguous engine member: $anchor" }
+    $script:f = $script:f.Replace($anchor,$member + [Environment]::NewLine + $anchor)
+}
+Add-BeamMember 'public class Transform' 'public class LineRenderer : Renderer { public int positionCount; } public class SkinnedMeshRenderer : Renderer { public Mesh sharedMesh; } public enum ParticleSystemRenderMode { None, Billboard } public class ParticleSystemRenderer : Renderer { public ParticleSystemRenderMode renderMode; } public class ParticleSystem : Component { public int particleCount; public struct Trails { public bool enabled; } public Trails trails; }'
+Add-BeamMember 'public int subMeshCount = 1;' 'public uint GetIndexCount(int i) { if(i!=0)throw new ArgumentOutOfRangeException();return (uint)triangles.Length; }'
+$f=$f.Replace('public class TrailRenderer : Renderer','public partial class TrailRenderer : Renderer'); Add-BeamMember 'public class MeshRenderer : Renderer' 'public partial class TrailRenderer {public int positionCount;}'
+Add-BeamMember 'public string sortingLayerName' 'public T GetComponent<T>() where T:class { return gameObject==null ? null : gameObject.GetComponent<T>(); }'
+Add-BeamMember 'public Vector3 localPosition, position;' 'public Vector3 eulerAngles, lossyScale = new Vector3(1,1,1);'
+Add-BeamMember 'public Vector2(float x, float y)' 'public static implicit operator Vector2(Vector3 v){return new Vector2(v.x,v.y);} public static Vector2 operator *(Vector2 v,float f){return new Vector2(v.x*f,v.y*f);}'
+Add-BeamMember 'public static int FloorToInt' 'public static int Clamp(int v,int min,int max){return Math.Min(max,Math.Max(min,v));}'
+Add-BeamMember 'public static int frameCount = 1;' 'public static float timeScale=1f;'
+Add-BeamMember 'public class tk2dSpriteDefinition' 'public class tk2dSprite:tk2dBaseSprite {} public static class BraveTime {public static float DeltaTime=.016f;}'
+Add-BeamMember 'public bool FlipX;' 'public bool FlipY,IsPerpendicular; public float HeightOffGround; public Transform transform {get{return gameObject.transform;}} public Vector2 scale=new Vector2(1,1); public TrailController trail;'
+$f=$f.Replace('return filter as T;', 'return filter as T ?? trail as T;')
+Add-BeamMember 'public Action<SpeculativeRigidbody, Vector2, IntVector2> OnPostRigidbodyMovement;' 'public Vector2 Velocity;'
+Add-BeamMember 'public Projectile()' 'public bool HasDefaultTint; public Color DefaultTintColor; public SpeculativeRigidbody specRigidbody = null;'
+Add-BeamMember 'public ushort template, spriteId;' 'public Projectile projectile; public byte flags; public Vector2 scale,velocity; public float angle;'
+
 # Extend only the fixture engine: native main sprites, selectable shader properties and mesh reads.
 $engine = Slice $f 'using System;' 'namespace EtgMultiplayer'
 $engine = $engine.Replace('public SpeculativeRigidbody specRigidbody;',
@@ -92,6 +112,19 @@ $paths = @(
         if ($live.Count -ne 1) { throw "Missing or ambiguous live beam weapon adapter: $name" }
         $live[0].Value
     }
+    Slice $m 'private static bool ProvenTrailBeamChild' 'public static void PlayerTrailStarted'
+    Slice $shots 'private static void ReadLocalPlayerShot' '// #246：sourceMillis'
+    ([regex]::Match($shots,'(?ms)^        private sealed class PlayerShot\s*\{.*?^        \}')).Value
+    Slice $shots 'private struct LinearShotModel' 'private static readonly Dictionary<Type, System.Reflection.FieldInfo>'
+    foreach ($field in 'PlayerShotTerminalReplay', 'playerShotBodyRenderers', 'localPlayerShots') {
+        $decl = [regex]::Matches($shots,'(?m)^        private [^\r\n]+ '+$field+' = [^;]+;')
+        if ($decl.Count -ne 1) { throw "Missing or ambiguous shot field: $field" }
+        $decl[0].Value
+    }
+    $capacity = ReadText (Resolve-EtgmSrc 'EtgMultiplayerPlayerShotProduction.cs')
+    $limit = [regex]::Matches($capacity,'internal const int PlayerShotLocalCapacity = [0-9]+;')
+    if ($limit.Count -ne 1) { throw 'Missing actual player shot capacity' }
+    $limit[0].Value
     Slice $shots 'private static ulong PlayerShotKey' 'private NetworkProjectile DescribeGunShot'
     Slice $shots 'private Projectile ResolvePlayerShotPrefab' 'private NetworkProjectile DescribePlayerShot'
     Slice $f 'private sealed class NetworkProjectile' 'internal sealed class Peer'
@@ -108,6 +141,17 @@ class CompatPickupWireMap {
     public object ShadowGun(int id) { return PickupObjectDatabase.GetById(id); }
 }
 class EtgMultiplayerPlugin {
+    // Opaque fields of PlayerShot that the sampled pose path never reads.
+    private class ProjectileMotionHistory {} private struct SourceSampleClock {}
+    private class ReplaySpriteMesh {} private class PlayerShotAfterImage {}
+    // Session/authority port supplied by this two-role offline scene.
+    private sealed class BeamScope {
+        internal readonly object Lifetime=new object(); internal Guid Session=Guid.NewGuid();
+        internal uint Epoch=1,binding=1; internal int Slot,Floor=1; internal bool Client,Blocked;
+        internal uint LocalBinding() { return binding; }
+    }
+    private readonly BeamScope ShotLeasePort=new BeamScope();
+    private bool LocalVitalsReady(){return GameManager.Instance!=null && GameManager.Instance.PrimaryPlayer!=null;}
     const int MaxPeers=3;
     const uint Magic=WireProtocol.Magic;
     const byte ProtocolRevision=WireProtocol.Revision;
@@ -422,7 +466,7 @@ New-Item -ItemType Directory -Path $scratch | Out-Null
 CheckPath $scratch
 try {
     $env:TEMP = $env:TMP = $scratch
-    $body = $engine + $fixture.Replace('/*CONSTANTS*/',$constants).Replace('/*PATHS*/',$paths)
+    $body = $engine + (ReadText (Resolve-EtgmSrc 'EtgMultiplayerCompatShotShellWire.cs')) + $fixture.Replace('/*CONSTANTS*/',$constants).Replace('/*PATHS*/',$paths)
     [IO.File]::WriteAllText($source,$body,[Text.Encoding]::UTF8)
     & $csc /nologo /noconfig /langversion:5 /optimize+ /nowarn:0649,0169,0414 /r:System.dll /r:System.Core.dll "/out:$exe" $source $relay $packet
     if ($LASTEXITCODE) { throw 'Beam 2400 compilation failed' }
