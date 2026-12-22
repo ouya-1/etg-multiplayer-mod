@@ -43,6 +43,10 @@ if ($firstCapture.Count -ne 1) { throw 'Expected exact start of capture-only mem
 $captureMembers = ($captureOwner[0].Members | Where-Object {$_.SpanStart -ge $firstCapture[0].SpanStart} | ForEach-Object ToFullString) -join [Environment]::NewLine
 $transportText = [IO.File]::ReadAllText((Get-TestInputPlainItem ($byLeaf.get_Item('EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs'))).FullName)
 $transportMembers = Section $transportText 'private const int AuthoredAudioPeerLimit' 'private const float PlayerImpactDiagnosticSeconds'
+# Real W1 relay staging, reservations and retirement used by the projected port.
+$transportMembers += (Section $transportText 'private sealed class ProjectileAudioBorrow' 'private struct ProjectileAudioPost') +
+    (Section $transportText 'private sealed class ProjectileHostLane' 'private void StageProjectileHost') +
+    (Section $transportText 'private bool StageProjectileRelay' 'private int projectileHostCursor')
 $transportIndex = New-TestInputIndex -SourceFiles @((Get-TestInputPlainItem ($byLeaf.get_Item('EtgMultiplayerTransport.cs'))).FullName)
 $transportTypes = @('PeerHandle','SendResult' | ForEach-Object {(Get-TestMember -Index $transportIndex -Id "T:EtgMultiplayer.$_").Source}) -join [Environment]::NewLine
 $footprintIndex = New-TestInputIndex -SourceFiles @((Get-TestInputPlainItem ($byLeaf.get_Item('EtgMultiplayerRoomFootprintWire.cs'))).FullName)
@@ -61,6 +65,7 @@ $constants = @(Get-Content -LiteralPath $protocol | Where-Object {
     $_ -cmatch '^\s*public const (byte|uint|int) (Revision|CompatibilityRevision|DatagramBudget|EnvelopeSize|MaxInnerPayload|Magic) = '
 })
 if ($constants.Count -ne 6) { throw 'Expected six WireProtocol fields' }
+$constants += (Get-TestMember -Index (New-TestInputIndex -SourceFiles @($protocol)) -Id 'F:EtgMultiplayer.WireProtocol.MaxPeers').Source
 $fixture = @'
 using System;
 using System.Collections.Generic;
@@ -123,6 +128,7 @@ __CONSTANTS__
     class AIBulletBank : tk2dSpriteAnimator {}
     class GenericIntroDoer : tk2dSpriteAnimator {}
     class NativeEnemyQuarantine : Component {}
+    class Projectile : Component {} // Unity object identity in the real relay ticket.
     class Gun : Component { public object CurrentOwner; public int PickupObjectId=15; }
     class PlayerController : Component { public Gun CurrentGun; }
     class GameManager : Component {
@@ -161,6 +167,7 @@ __INDEX__
         EnemyChildSlotTable EnemyChildTableFor(string guid){return null;}
         static string EnemyChildPath(Transform root,Transform child){return null;}
 
+        const int MaxPeers=WireProtocol.MaxPeers;
         const byte ProtocolRevision=WireProtocol.Revision;
         const int AuthoredAudioPlaybackEmitterLimit=128,AuthoredAudioPlaybackBudget=32,
             AuthoredAudioPlaybackHoldBudget=8,AuthoredAudioPlaybackRetryLimit=16,PeerTimeout=10;
