@@ -8,14 +8,18 @@ public class Obj {public bool dead;public int id=55; public int GetInstanceID(){
  public static bool operator ==(Obj a,Obj b){bool x=Object.ReferenceEquals(a,null)||a.dead,y=Object.ReferenceEquals(b,null)||b.dead;return x||y?x==y:Object.ReferenceEquals(a,b);}
  public static bool operator !=(Obj a,Obj b){return !(a==b);}public override bool Equals(object x){return ReferenceEquals(this,x);}public override int GetHashCode(){return base.GetHashCode();}}
 public class Shader:Obj{public string name{get{if(dead)throw new Exception("dead shader");return "native";}}}
-public class Material:Obj{public Shader shader;}public class Xform{public int position=3; public Xform parent; public bool IsChildOf(Xform other){return ReferenceEquals(parent,other);}}
-public class Component:Obj{public GO gameObject=new GO();public Xform transform=new Xform();public Renderer[] renderers=new Renderer[0];public T[] GetComponentsInChildren<T>(bool b){return typeof(T)==typeof(Renderer)?(T[])(object)renderers:new T[0];}}
-public class Renderer:Component{public Material sharedMaterial;public bool isVisible=true,enabled=true;} public class GameObject:GO{} public class GO:Obj { public bool has,activeInHierarchy=true;public int layer=7; public T[] GetComponentsInChildren<T>(bool inactive){if(!inactive)throw new Exception();return new T[has?1:0];}}
+public class Material:Obj{public Shader shader;}public class PathologicalGames {public class PrefabPool {public List<Xform> spawned=new List<Xform>(),despawned=new List<Xform>();}}
+public class Xform{public int position=3; public Xform parent; public GO gameObject;public Component component;public T GetComponent<T>() where T:class{return component as T;} public bool IsChildOf(Xform other){return ReferenceEquals(parent,other);}}
+public class Component:Obj{public GO gameObject=new GO();public Xform transform=new Xform();public Component(){transform.gameObject=gameObject;transform.component=this;}public Renderer[] renderers=new Renderer[0];public T[] GetComponentsInChildren<T>(bool b){return typeof(T)==typeof(Renderer)?(T[])(object)renderers:new T[0];}}
+public class Renderer:Component{public Material sharedMaterial;public bool isVisible=true,enabled=true;} public class GameObject:GO{} public class GO:Obj { public bool has,activeInHierarchy=true,activeSelf=true;public int layer=7; public T[] GetComponentsInChildren<T>(bool inactive){if(!inactive)throw new Exception();return new T[has?1:0];}}
 public enum VFXPoolType {None,All,SequentialGroups,RandomGroups,Single} public class VFXPool {public VFXPoolType type;public VFXComplex[] effects;} public class VFXComplex {public VFXObject[] effects;} public class VFXObject {public GO effect;}
-public class Projectile:Component{public bool SkipDistanceElapsedCheck;public object Owner;public Gun PossibleSourceGun;public Sprite sprite;public string name="a"; public BeamController beam; public T GetComponent<T>() where T:class{return beam as T;}}
+public class MotionData {public float speed=8,damping=.5f,range=90;}
+public class OrbitProjectileMotionModule {public float lifespan=-1,MinRadius=2,MaxRadius=5;public int OrbitGroup=0;private bool m_isOrbiting=true;public bool usesAlternateOrbitTarget=false;}
+public class BecomeOrbitProjectileModifier:Component{public float MinRadius=2,MaxRadius=9;public int OrbitGroup=15;public bool TriggerOnBounce=true;} public class MomentumProjectile:Projectile {public float momentumFraction=.35f;}
+public class Projectile:Component{public bool SkipDistanceElapsedCheck,m_usesNormalMoveRegardless;public object Owner,OverrideMotionModule,baseData; public float m_currentSpeed=4,m_distanceElapsed,m_timeElapsed;public BecomeOrbitProjectileModifier modifier;public Gun PossibleSourceGun;public Sprite sprite;public string name="a"; public BeamController beam; public T GetComponent<T>() where T:class{return modifier as T ?? beam as T;}}
 static class Time{public static int frameCount=1;}bool owner=true;
 public class F{public uint id=9;public ushort template=7;public int spriteId=13,flags=17,position=8;public Projectile projectile;}
-public class Row{public F frame=new F();}public class Mod{public List<BeamController> shadowBeams=new List<BeamController>();public Hashtable remoteGunVisuals=new Hashtable(); public Hashtable localPlayerShots=new Hashtable();}Mod syncModInst=new Mod();
+public class Row{public F frame=new F();}public class Mod{public HashSet<Projectile> playerShotRangeOverrides=new HashSet<Projectile>();public List<BeamController> shadowBeams=new List<BeamController>();public Hashtable remoteGunVisuals=new Hashtable(); public Hashtable localPlayerShots=new Hashtable();}Mod syncModInst=new Mod();
 FieldInfo sf=typeof(Row).GetField("frame"),si=typeof(F).GetField("id"),st=typeof(F).GetField("template");
 static object Read(object x,object obj){return x;}static object GateField(object x,string n){return x.GetType().GetField(n).GetValue(x);}
 static int SyncGun(object x,ushort t){return t;}string gateCase="case";
@@ -27,7 +31,7 @@ public class ProjectileModule{public enum ShootStyle {Charged,Single}; public Sh
 public class Sprite{public Renderer renderer;}public class RobotechProjectile:Projectile{public Data baseData=new Data();public int GetElapsedDistance(){return 0;}}
 public class Data{public int range=8;}public class PlayerController{public Gun CurrentGun;}
 public class TrailController{}void TrackTrailBirth(TrailController t,Projectile p,int g){}
-HashSet<Projectile> gateProjectiles=new HashSet<Projectile>();
+HashSet<Projectile> gateProjectiles=new HashSet<Projectile>(); HashSet<int> p4PoisonedGenerations=new HashSet<int>();bool RootedParent(Projectile p,int gen){return nativeBorrow.Contains(gen);}
 static bool Visible(Renderer r){return r != null && r.enabled && r.gameObject.activeInHierarchy;}
 void SyncFault(Exception e){throw e;}
 void Add(string t,string x,string room,int at,int fl){rows.Add(t+":"+room+":"+at+":"+fl+":"+x);}
@@ -41,6 +45,8 @@ public class BasicBeamController:BeamController{} public class Variant:BasicBeam
 object gateOwner=new PlayerController();Gun gateGun=new Gun();static P3C active;
 static string Num(long x){return x.ToString();}static string Quote(string x){return x==null?"null":"\""+x+"\"";}static string Yes(bool b){return b?"true":"false";}
 '@
+$c+=((Part '    // S4 motion observations' '    void InstallClientSync()') -creplace '\bRuntimeDiffProbe\b','P3C' -creplace '\bTransform\b','Xform')
+$c+=(Part '    static bool P4ResolveWire(' '    public static string P4BorrowKeys()')
 $c+=(Part '    static string MuzzleFields(' '    void WatchFlash(')
 $c+=(Part '    public static void GunGateBirth(' '    void TraceProduction(')
 $c+=(Part '    string ViewBorrowField(' '    readonly List<int> trailIndices')
@@ -122,7 +128,76 @@ static void P3E(){
  p.ExerciseShadowList("drain",24);p.TraceBoundBeams("drain",24);
  Check(p.syncModInst.shadowBeams.Count==1&&p.rows.Count==0,"original shadow list must reject "+fault);}
 }
-public static void Run(){P3E();Projectile a;Row row;var p=New(out a,out row);var live=new Renderer{id=77,sharedMaterial=new Material{shader=new Shader{dead=true}}};
+static void S4Motion(){
+ Projectile unused;Row fake;var p=New(out unused,out fake);
+ var a=new MomentumProjectile{Owner=p.gateOwner,modifier=new BecomeOrbitProjectileModifier(),SkipDistanceElapsedCheck=true,
+     OverrideMotionModule=new OrbitProjectileMotionModule(),baseData=new MotionData(),m_distanceElapsed=88.5f,m_usesNormalMoveRegardless=true};
+ p.gateProjectiles.Add(a);GatePoolSpawn(a);
+ int gen=p.gateBorrow[a];
+ Check(p.MotionSnapshot(a,p.syncModInst)==null,"unconfirmed source not admitted");
+ p.nativeBorrow.Add(gen);var u=p.MotionSnapshot(a,null);
+ Check(u!=null && p.MotionFields(u).Contains("\"wire\":null")&&u.Fields.Contains("\"skipDistOwnership\":\"unknown\""),"missing wire/set retain genuine native borrow only");
+ p.captureBorrow[71]=gen;p.captureInstance[71]=a.id;p.confirmedSource.Add(71);
+ p.syncModInst.playerShotRangeOverrides.Add(a);p.SampleMotion(a,p.syncModInst,"drain",55);
+ string v=p.rows[p.rows.Count-1];
+ foreach(string part in new[]{"shot_native_motion:r:55","\"borrowGen\":"+gen,"\"wire\":71","OrbitProjectileMotionModule",
+ "\"orbitLifespan\":-1","\"orbiting\":true","\"orbitGroup\":0","\"minRadius\":2","\"maxRadius\":5","\"usesAlternateOrbitTarget\":false",
+ "\"becomeOrbitModifier\":true","\"triggerOnBounce\":true","\"modifierOrbitGroup\":15","\"modifierMaxRadius\":9","\"momentum\":true","\"momentumFraction\":0.35","\"currentSpeed\":4","\"baseSpeed\":8","\"damping\":0.5",
+ "\"distance\":88.5","\"range\":90","\"skipDistCheck\":true","\"normalMoveDespiteOverride\":true","\"rangeOverrideMember\":true","\"skipDistOwnership\":\"mod_override\""})
+ Check(v.Contains(part),"S4 actual field "+part);
+ a.SkipDistanceElapsedCheck=false;var contradiction=p.MotionSnapshot(a,p.syncModInst).Fields;
+ Check(contradiction.Contains("\"skipDistCheck\":false")&&contradiction.Contains("\"rangeOverrideMember\":true")&&contradiction.Contains("\"skipDistOwnership\":\"unknown\""),"contradictory ownership unknown");
+ a.SkipDistanceElapsedCheck=true;a.OverrideMotionModule=null;a.baseData=null;a.modifier=null;p.syncModInst.playerShotRangeOverrides.Clear();
+ var partial=p.MotionSnapshot(a,p.syncModInst).Fields;
+ Check(partial.Contains("\"motionModuleType\":null")&&partial.Contains("\"orbitLifespan\":null")&&partial.Contains("\"baseSpeed\":null")
+    &&partial.Contains("\"becomeOrbitModifier\":false")&&partial.Contains("\"skipDistOwnership\":\"not_mod_override\""),"null is not false/zero/default");
+ Check(MotionValue(new ThrowingField(),"speed")=="null"&&MotionValue(new object(),"speed")=="null","throwing/missing getters");
+ p.captureBorrow[72]=gen;p.captureInstance[72]=a.id;p.confirmedSource.Add(72);
+ Check(p.MotionFields(p.MotionSnapshot(a,p.syncModInst)).Contains("\"wire\":null"),"two wires ambiguous");p.captureBorrow.Remove(72);
+ var death=typeof(MotionCallbacks).GetMethod("HandleDestruction");var destroyed=typeof(MotionCallbacks).GetMethod("OnDestroy");
+ var callback=new MotionCallbacks{mode=MotionCallbacks.DestroyMode.None};MotionObservation saved;MotionBoundary.Before(a,out saved);int count=p.rows.Count;
+ MotionBoundary.After(death,saved,false);Check(p.rows.Count==count,"skipped callback not death");
+ callback.HandleDestruction();MotionBoundary.After(death,saved,true);
+ Check(callback.called && a.gameObject.activeSelf && p.rows[p.rows.Count-1].Contains("\"reason\":\"destruction_callback\",\"terminal\":false"),"DestroyMode.None returned without termination");
+ MotionBoundary.After(destroyed,saved,true);Check(p.rows[p.rows.Count-1].Contains("\"reason\":\"component_destroyed\",\"terminal\":true"),"independent OnDestroy");
+ MotionBoundary.SpawnCall bound;MotionBoundary.BeforeSpawn(a,out bound);MotionBoundary.AfterSpawn(a,bound,true);
+ Check(p.rows[p.rows.Count-1].Contains("\"reason\":\"spawn_callback\",\"terminal\":false")&&!p.motionReturned.ContainsKey(a),"manual OnSpawned without return");
+ gen=p.gateBorrow[a];p.nativeBorrow.Add(gen);p.captureBorrow[71]=gen;
+ var pool=new PathologicalGames.PrefabPool();pool.spawned.Add(a.transform);
+ MotionBoundary.BeforeReturn(pool,a.transform,out saved);GatePoolEnd(a);
+ count=p.rows.Count;MotionBoundary.AfterReturn(a.transform,saved,true,true);
+ Check(p.rows.Count==count&&!p.motionReturned.ContainsKey(a),"OnDespawned alone is not a pool return");
+ pool.spawned.Clear();pool.despawned.Add(a.transform);a.gameObject.activeSelf=false;
+ MotionBoundary.AfterReturn(a.transform,saved,true,true);
+ Check(p.rows[p.rows.Count-1].Contains("\"reason\":\"pool_return\"")&&p.motionReturned.ContainsKey(a),"actual old-gen return");
+ int oldFrame=Time.frameCount;Time.frameCount++;pool.despawned.Clear();pool.spawned.Add(a.transform);a.gameObject.activeSelf=true;
+ MotionBoundary.BeforeSpawn(a,out bound);MotionBoundary.AfterSpawn(a,bound,true);
+ Check(p.rows[p.rows.Count-1].Contains("\"borrowGen\":"+gen+",")&&p.rows[p.rows.Count-1].Contains("\"wire\":71")
+    &&p.rows[p.rows.Count-1].Contains("\"reason\":\"reborrow\"")&&p.rows[p.rows.Count-1].Contains("\"metadataFrame\":"+oldFrame+",")
+    &&p.rows[p.rows.Count-1].Contains("\"nextBorrowGen\":"+p.gateBorrow[a]+",")&&!p.motionReturned.ContainsKey(a),"reborrow retained old identity and observation frame");
+ p.gateProjectiles.Add(a);p.nativeBorrow.Add(p.gateBorrow[a]);MotionBoundary.Before(a,out saved);
+ count=p.rows.Count;CloseMotionWindow();
+ Check(p.rows.Count==count+1&&p.rows[count].StartsWith("shot_native_motion_window_end:")&&p.rows[count].Contains("\"terminal\":false"),"cleanup is an open lifetime, not a death");
+ p.gateArmed=false;MotionBoundary.After(death,saved,true);Check(p.rows.Count==count+1,"post-fixture destruction suppressed");
+ p=New(out unused,out fake);GatePoolSpawn(unused);p.nativeBorrow.Add(p.gateBorrow[unused]);
+ Check(p.MotionSnapshot(unused,p.syncModInst)==null,"unrelated source excluded");
+ unused.modifier=new BecomeOrbitProjectileModifier();
+ Check(p.MotionSnapshot(unused,p.syncModInst).Fields.Contains("\"motionModuleType\":null")&&p.MotionSnapshot(unused,p.syncModInst).Fields.Contains("\"triggerOnBounce\":true"),"modifier present before native orbit");
+ unused.modifier=null;unused.OverrideMotionModule=new OrbitProjectileMotionModule();
+ Check(p.MotionSnapshot(unused,p.syncModInst).Fields.Contains("\"momentum\":false")&&p.MotionSnapshot(unused,p.syncModInst).Fields.Contains("\"orbitLifespan\":-1"),"orbit source without momentum");
+ int first=p.gateBorrow[unused];p.captureBorrow[71]=first;p.captureInstance[71]=unused.id;p.confirmedSource.Add(71);
+ p.captureBorrow[72]=first;p.captureInstance[72]=unused.id;p.confirmedSource.Add(72);
+ var other=new MomentumProjectile{id=83,Owner=p.gateOwner};GatePoolSpawn(other);int second=p.gateBorrow[other];p.nativeBorrow.Add(second);
+ p.captureBorrow[73]=second;p.captureInstance[73]=other.id;p.confirmedSource.Add(73);
+ ulong previous;GateCaptureBefore(p.syncModInst,other,out previous);
+ var conflicting=new Row();conflicting.frame.projectile=other;conflicting.frame.id=71;p.syncModInst.localPlayerShots[other]=conflicting;
+ GateCaptureAfter(p.syncModInst,other,previous,true);
+ Check(p.p4CaptureConflict==null&&p.captureBorrow[71]==0&&p.motionPoisonedGenerations.Contains(first)&&p.motionPoisonedGenerations.Contains(second),"ordinary sweep poisons both generations independently of P4");
+ Check(p.MotionFields(p.MotionSnapshot(unused,p.syncModInst)).Contains("\"wire\":null")&&p.MotionFields(p.MotionSnapshot(other,p.syncModInst)).Contains("\"wire\":null"),"an alternative valid wire cannot mask a poisoned generation");
+}
+class ThrowingField{public float speed {get{throw new Exception();}}}
+class MotionCallbacks{public enum DestroyMode {None} public DestroyMode mode;public bool called;public void HandleDestruction(){called=mode==DestroyMode.None;}public void OnDestroy(){}}
+public static void Run(){S4Motion();P3E();Projectile a;Row row;var p=New(out a,out row);var live=new Renderer{id=77,sharedMaterial=new Material{shader=new Shader{dead=true}}};
 a.renderers=new[]{null,new Renderer{dead=true},live,new Renderer{id=78},new Renderer{id=79,sharedMaterial=new Material()}};
 Register(p,a,row);Check(p.rows.Count==0&&p.frozenCaptures.Count==1,"unconfirmed leaked");
 Time.frameCount=12;live.enabled=false;live.id=88;row.frame.flags=99;a.renderers=new Renderer[0];p.floor=2;p.roomName="later";
@@ -176,6 +251,8 @@ pool.type=(VFXPoolType)99;Check(MuzzleFields(pool)==",\"muzzleSpawnable\":null,\
 '@
 Add-Type -TypeDefinition $c -CompilerOptions '/langversion:5' -IgnoreWarnings -WarningAction SilentlyContinue
 [P3C]::Run()
+foreach($hook in @('if (motionTrace && gateLocal && publish) SampleMotion(s,mod,phase,sampleFrame);','new HarmonyMethod(typeof(MotionBoundary),"BeforeSpawn")','new HarmonyMethod(typeof(MotionBoundary),"AfterSpawn")','typeof(PathologicalGames.PrefabPool),"DespawnInstance"','"EndGunGate"),"CloseMotionWindow",null','typeof(Projectile),"HandleDestruction"')){if(!$s.Contains($hook)){throw "S4 missing hookup: $hook"}}
+'PASS S4 C#5: native module and motion values, null vs false/zero, ownership, exact source generation and wire, native destruction/pool/reborrow versus fixture close.'
 if(!(Part '    public static void SyncDriverEvent(' '    static int ParseJsonInt(').Contains('p.CurrentMuzzleFields(__1)') -or !$s.Contains('Yes(gateGun.IsReloading) + CurrentMuzzleFields("", flashes > 0 || lit || claims > 0)')){throw 'muzzle emit paths'}
 'PASS C#5: first-frame freeze and fake-null; pending list cleared on reborrow; real P3BeamMesh root=main, reflected child=child, extra=extra, ended/stale suppressed; terminal preserved; undefined VFXPoolType(99)=null'
 

@@ -3400,7 +3400,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         p.syncSeen.Clear();
         p.tracedSent.Clear();
         p.tracedBirth.Clear(); p.gateBorrow.Clear(); p.captureBorrow.Clear(); p.captureInstance.Clear(); p.nativeBorrow.Clear(); p.pendingSource.Clear();
-        p.confirmedSource.Clear(); p.publishedSource.Clear();
+        p.confirmedSource.Clear(); p.publishedSource.Clear(); p.motionPoisonedGenerations.Clear();
     }
 
     readonly HashSet<int> derivedBirths = new HashSet<int>();
@@ -3497,7 +3497,9 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 + ",\"instance\":" + Num(instance) + ",\"borrowGen\":" + Num(gen) + "}");
         return true;
     }
-    public static void GatePoolSpawn(Projectile __instance)
+    public static void GatePoolSpawn(Projectile __instance) { AllocatePoolBorrow(__instance); }
+    readonly HashSet<int> motionPoisonedGenerations = new HashSet<int>();
+    static int AllocatePoolBorrow(Projectile __instance)
     {
         var p = active;
         if (p != null && p.gateArmed && __instance != null)
@@ -3508,8 +3510,11 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 p.ForgetFrozen(prior); // Read its wire list before removing it.
                 p.pendingSource.Remove(prior);
             }
-            p.gateBorrow[__instance] = checked(++p.nextBorrow);
+            int next=checked(++p.nextBorrow);
+            p.gateBorrow[__instance]=next;
+            return next;
         }
+        return 0;
     }
     public static void GatePoolEnd(Projectile __instance)
     {
@@ -3556,6 +3561,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             {
                 if (previous != gen || p.captureInstance[wire] != instance)
                 {
+                    if(previous>0) p.motionPoisonedGenerations.Add(previous);
+                    p.motionPoisonedGenerations.Add(gen);
                     if (p.p4CaptureConflict != null) p.p4CaptureConflict(previous, gen);
                     if (previous != 0) p.publishedSource.Remove(wire); // invalidate an earlier positive publication
                     p.DiscardFrozen(wire); p.confirmedSource.Remove(wire);
@@ -4494,6 +4501,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         {
             if (s == null || !s.gameObject.activeInHierarchy) continue;
             if (s.Owner != null && gateOwner != null && !ReferenceEquals(s.Owner, gateOwner)) continue;
+            if (motionTrace && gateLocal && publish) SampleMotion(s,mod,phase,sampleFrame);
             if (traceView) TraceNativeView(s, phase, sampleFrame);
             gateLive.Add(s.gameObject.GetInstanceID());
             if (s.sprite != null) WatchRenderer(s.sprite.renderer);
@@ -4940,6 +4948,164 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         }
     }
 
+    // S4 motion observations never contribute to occupancy, retirement gates or cleanup.
+    sealed class MotionObservation
+    {
+        public int Epoch, Gen, Instance; public string Fields;
+        public Projectile Source; public PathologicalGames.PrefabPool Pool;
+    }
+    bool motionTrace;
+    readonly Dictionary<Projectile,MotionObservation> motionReturned = new Dictionary<Projectile,MotionObservation>();
+    static string MotionValue(object owner, string field)
+    {
+        object x = NativeMember(owner,field);
+        if (x is bool) return Yes((bool)x);
+        if (x is int) return Num((int)x);
+        if (x is float && !Single.IsNaN((float)x) && !Single.IsInfinity((float)x))
+            return ((float)x).ToString("R",CultureInfo.InvariantCulture);
+        return "null";
+    }
+    MotionObservation MotionSnapshot(Projectile s, object mod)
+    {
+        int gen;
+        if (!gateArmed || !gateLocal || s == null || !gateBorrow.TryGetValue(s,out gen) || gen <= 0
+            || !RootedParent(s,gen)) return null;
+        object module=NativeMember(s,"OverrideMotionModule");
+        var orbit=module as OrbitProjectileMotionModule;
+        var momentum=s as MomentumProjectile;
+        BecomeOrbitProjectileModifier orbitModifier=null;
+        bool? modifier=null;
+        try { orbitModifier=s.GetComponent<BecomeOrbitProjectileModifier>(); modifier=orbitModifier!=null; } catch(Exception) {}
+        if (orbit==null && momentum==null && modifier!=true) return null;
+        object data=NativeMember(s,"baseData");
+        object flag=NativeMember(s,"SkipDistanceElapsedCheck");
+        var owned=NativeMember(mod,"playerShotRangeOverrides") as HashSet<Projectile>;
+        bool? member=owned==null ? (bool?)null : owned.Contains(s);
+        string ownership=!(flag is bool) || !member.HasValue || (member.Value && !(bool)flag)
+            ? "unknown" : member.Value ? "mod_override" : "not_mod_override";
+        int id=s.GetInstanceID();
+        string key="{\"caseId\":"+Quote(gateCase)+",\"ownerSlot\":"+Num(gateSlot)+",\"instance\":"+Num(id)
+            +",\"borrowGen\":"+Num(gen)+",\"metadataFrame\":"+Num(Time.frameCount);
+        return new MotionObservation {Epoch=derivedEpoch,Gen=gen,Instance=id,Source=s,Fields=key
+            +",\"projectileType\":"+Quote(s.GetType().FullName)+",\"motionModuleType\":"+Quote(module==null?null:module.GetType().FullName)
+            +",\"normalMoveDespiteOverride\":"+MotionValue(s,"m_usesNormalMoveRegardless")
+            +",\"becomeOrbitModifier\":"+(modifier.HasValue?Yes(modifier.Value):"null")
+            +",\"modifierMinRadius\":"+MotionValue(orbitModifier,"MinRadius")+",\"modifierMaxRadius\":"+MotionValue(orbitModifier,"MaxRadius")
+            +",\"modifierOrbitGroup\":"+MotionValue(orbitModifier,"OrbitGroup")+",\"triggerOnBounce\":"+MotionValue(orbitModifier,"TriggerOnBounce")
+            +",\"orbitLifespan\":"+MotionValue(orbit,"lifespan")+",\"orbiting\":"+MotionValue(orbit,"m_isOrbiting")
+            +",\"orbitGroup\":"+MotionValue(orbit,"OrbitGroup")+",\"minRadius\":"+MotionValue(orbit,"MinRadius")
+            +",\"maxRadius\":"+MotionValue(orbit,"MaxRadius")+",\"usesAlternateOrbitTarget\":"+MotionValue(orbit,"usesAlternateOrbitTarget")
+            +",\"momentum\":"+Yes(momentum!=null)+",\"momentumFraction\":"+MotionValue(momentum,"momentumFraction")
+            +",\"currentSpeed\":"+MotionValue(s,"m_currentSpeed")+",\"baseSpeed\":"+MotionValue(data,"speed")
+            +",\"damping\":"+MotionValue(data,"damping")+",\"elapsed\":"+MotionValue(s,"m_timeElapsed")
+            +",\"distance\":"+MotionValue(s,"m_distanceElapsed")+",\"range\":"+MotionValue(data,"range")
+            +",\"skipDistCheck\":"+(flag is bool?Yes((bool)flag):"null")
+            +",\"rangeOverrideMember\":"+(member.HasValue?Yes(member.Value):"null")+",\"skipDistOwnership\":"+Quote(ownership)};
+    }
+    string MotionFields(MotionObservation row)
+    {
+        uint wire;
+        bool unique=P4ResolveWire(row.Instance,row.Gen,captureBorrow,captureInstance,confirmedSource,motionPoisonedGenerations,out wire);
+        return row.Fields+",\"wire\":"+(unique && wire!=0 ? Num(wire) : "null");
+    }
+    void SampleMotion(Projectile s,object mod,string phase,int at)
+    {
+        var row=MotionSnapshot(s,mod);
+        if(row!=null) Add("shot_native_motion",MotionFields(row)+",\"phase\":"+Quote(phase)+"}",roomName,at,floor);
+    }
+    static class MotionBoundary
+    {
+        static bool Open(RuntimeDiffProbe p,MotionObservation row)
+        { return p!=null && p.gateArmed && p.gateLocal && row!=null && row.Epoch==p.derivedEpoch; }
+        static MotionObservation Snapshot(RuntimeDiffProbe p,Projectile s)
+        { return p==null || !p.gateArmed || !p.gateLocal ? null : p.MotionSnapshot(s,p.syncModInst==null?null:Read(p.syncModInst,null)); }
+        static void Emit(RuntimeDiffProbe p,MotionObservation row,string reason,bool terminal,string transition="")
+        {
+            p.Add("shot_native_motion_boundary",p.MotionFields(row)+transition+",\"reason\":"+Quote(reason)
+                +",\"terminal\":"+Yes(terminal)+"}",p.roomName,Time.frameCount,p.floor);
+        }
+
+        internal static void Before(Projectile __instance,out MotionObservation __state)
+        { __state=Snapshot(active,__instance); }
+        internal static void After(MethodBase __originalMethod,MotionObservation __state,bool __runOriginal)
+        {
+            var p=active;
+            if(!__runOriginal || !Open(p,__state)) return;
+            // HandleDestruction can return with DestroyMode.None: it is not an actual OnDestroy.
+            bool destroyed=__originalMethod.Name=="OnDestroy";
+            Emit(p,__state,destroyed?"component_destroyed":"destruction_callback",destroyed);
+        }
+
+        internal static void BeforeReturn(PathologicalGames.PrefabPool __instance,Transform __0,out MotionObservation __state)
+        {
+            __state=null;
+            if(active==null || !active.gateArmed || !active.gateLocal || __0==null || !__instance.spawned.Contains(__0)
+                || __instance.despawned.Contains(__0)) return;
+            __state=Snapshot(active,__0.GetComponent<Projectile>());
+            if(__state!=null) __state.Pool=__instance;
+        }
+        internal static void AfterReturn(Transform __0,MotionObservation __state,bool __result,bool __runOriginal)
+        {
+            var p=active;
+            if(!__runOriginal || !__result || !Open(p,__state) || __0==null || __0.gameObject.activeSelf
+                || __state.Pool.spawned.Contains(__0) || !__state.Pool.despawned.Contains(__0)) return;
+            var shot=__0.GetComponent<Projectile>();
+            int gen;
+            if(!ReferenceEquals(shot,__state.Source) || (p.gateBorrow.TryGetValue(shot,out gen) && gen!=__state.Gen)) return;
+            p.motionReturned[shot]=__state;
+            Emit(p,__state,"pool_return",true);
+        }
+
+        internal sealed class SpawnCall { public MotionObservation Row; public int Next; public bool Returned; }
+        internal static void BeforeSpawn(Projectile __instance,out SpawnCall __state)
+        {
+            __state=null;
+            var p=active; MotionObservation old;
+            if(p!=null && p.gateArmed && p.gateLocal && __instance!=null)
+            {
+                if(p.motionReturned.TryGetValue(__instance,out old))
+                {
+                    p.motionReturned.Remove(__instance);
+                    int current;
+                    if(Open(p,old) && ReferenceEquals(old.Source,__instance)
+                        && (!p.gateBorrow.TryGetValue(__instance,out current) || current==old.Gen)
+                        && old.Pool.spawned.Contains(__instance.transform) && !old.Pool.despawned.Contains(__instance.transform))
+                        __state=new SpawnCall {Row=old,Returned=true};
+                }
+                if(__state==null && (old=Snapshot(p,__instance))!=null) __state=new SpawnCall {Row=old};
+            }
+            // This call, not a later lookup of a numerically greater generation, supplies Next.
+            int next=AllocatePoolBorrow(__instance);
+            if(__state!=null) __state.Next=next;
+        }
+        internal static void AfterSpawn(Projectile __instance,SpawnCall __state,bool __runOriginal)
+        {
+            var p=active; int current;
+            if(!__runOriginal || __state==null || !Open(p,__state.Row) || __instance==null
+                || !ReferenceEquals(__instance,__state.Row.Source) || __state.Next<=0
+                || !p.gateBorrow.TryGetValue(__instance,out current) || current!=__state.Next) return;
+            var pool=__state.Row.Pool;
+            bool reborrow=__state.Returned && pool.spawned.Contains(__instance.transform) && !pool.despawned.Contains(__instance.transform);
+            Emit(p,__state.Row,reborrow?"reborrow":"spawn_callback",reborrow,",\"nextBorrowGen\":"+Num(__state.Next));
+        }
+    }
+    static void CloseMotionWindow()
+    {
+        var p=active;
+        if(p==null) return;
+        if(p.gateLocal && p.gateArmed)
+        {
+            object mod=p.syncModInst==null?null:Read(p.syncModInst,null);
+            foreach(var s in p.gateProjectiles)
+            {
+                if(s==null || !s.gameObject.activeInHierarchy) continue;
+                var row=p.MotionSnapshot(s,mod);
+                if(row!=null) p.Add("shot_native_motion_window_end",p.MotionFields(row)+",\"reason\":\"fixture_window_closed\",\"terminal\":false}",p.roomName,Time.frameCount,p.floor);
+            }
+        }
+        p.motionReturned.Clear();
+    }
+
     void InstallClientSync()
     {
         if (!synMode && !itemMode)
@@ -4958,6 +5124,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         Type t = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
         if (t == null) throw new TypeLoadException("EtgMultiplayerPlugin");
         syncModInst = PluginInstance(t);
+        string motionScenario = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO");
+        motionTrace = motionScenario=="gun_sweep" || motionScenario=="gun_p4";
         syncHoverProxy = t.GetField("companionHoverProxyCreated", BindingFlags.NonPublic | BindingFlags.Instance);
         if (itemMode) BindItemCounters(t);
         Type rig = t.GetNestedType("ShadowPeerRig", BindingFlags.NonPublic);
@@ -4990,7 +5158,21 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             MethodInfo spawn = AccessTools.Method(typeof(Projectile), "OnSpawned", Type.EmptyTypes);
             MethodInfo end = AccessTools.Method(typeof(Projectile), "OnDespawned", Type.EmptyTypes);
             MethodInfo capture = SyncMethod(t, "CaptureLocalPlayerShot", typeof(void), false, typeof(Projectile));
-            Patch(spawn, "GatePoolSpawn", null); Patch(end, "GatePoolEnd", null);
+            if (motionTrace)
+            {
+                harmony.Patch(spawn,prefix:new HarmonyMethod(typeof(MotionBoundary),"BeforeSpawn"){priority=Priority.First},
+                    postfix:new HarmonyMethod(typeof(MotionBoundary),"AfterSpawn"));
+                Patch(end, "GatePoolEnd", null);
+                foreach (var boundary in new[] { AccessTools.Method(typeof(Projectile),"OnDestroy",Type.EmptyTypes),
+                    AccessTools.Method(typeof(Projectile),"HandleDestruction",new[]{typeof(CollisionData),typeof(bool),typeof(bool)}) })
+                    harmony.Patch(boundary,prefix:new HarmonyMethod(typeof(MotionBoundary),"Before"){priority=Priority.First+2},
+                        postfix:new HarmonyMethod(typeof(MotionBoundary),"After"));
+                var returned=AccessTools.Method(typeof(PathologicalGames.PrefabPool),"DespawnInstance",new[]{typeof(Transform),typeof(bool)});
+                harmony.Patch(returned,prefix:new HarmonyMethod(typeof(MotionBoundary),"BeforeReturn"),
+                    postfix:new HarmonyMethod(typeof(MotionBoundary),"AfterReturn"));
+                Patch(AccessTools.Method(typeof(RuntimeDiffProbe),"EndGunGate"),"CloseMotionWindow",null);
+            }
+            else { Patch(spawn, "GatePoolSpawn", null); Patch(end, "GatePoolEnd", null); }
             foreach (string name in new[] { "DoPostProcessProjectile", "CustomPostProcessProjectile" })
                 Patch(AccessTools.Method(typeof(PlayerController), name), "GatePostprocessBefore", null);
             Patch(capture, "GateCaptureBefore", "GateCaptureAfter");
