@@ -757,6 +757,15 @@
       "review": "Restored high-priority P1 gameplay/world test verified passing offline."
     },
     {
+      "path": "offline/Gameplay/test_3328_robotech_range.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks native Robotech range decisions, override ownership, and pool boundaries using in-memory production source projections."
+    },
+    {
       "path": "offline/Gameplay/test_active_item_authority.ps1",
       "capabilities": [
         "offline",
@@ -4297,6 +4306,15 @@
         "compiler"
       ],
       "review": "Checks detached trail handoff, mesh lifetime, and End handling in legacy and P2 paths using in-memory production source projections."
+    },
+    {
+      "path": "offline/Presentation/test_3328_site7_proj_audio.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks projectile audio capture, ordered delivery, playback identity, and lifecycle recovery with in-memory production projections and simulated native callbacks."
     },
     {
       "path": "offline/Presentation/test_authored_audio_delivery_alloc.ps1",
