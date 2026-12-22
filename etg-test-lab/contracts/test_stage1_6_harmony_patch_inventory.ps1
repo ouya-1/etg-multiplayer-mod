@@ -1999,6 +1999,37 @@ namespace EtgMultiplayer
 }");
     }
 
+    static void IncludeReviewedProjectileHooks(Dictionary<string,CompilationUnitSyntax> reference)
+    {
+        // #3340 (b76a2f633; rev2_p4_impact APPROVE): insert at installer ordinal 1;
+        // the ten existing impact roles and their relative order remain pinned.
+        const string impact="Presentation/EtgMultiplayerCompatProjectileImpactVfx.cs";
+        string text=ReplaceOnce(reference[impact].ToFullString(),"using System.Reflection;",
+            "using System.Reflection;\nusing System.Reflection.Emit;",impact+".using");
+        text=ReplaceOnce(text,"MethodInfo tileImpact =",
+            @"harmony.Patch(AccessTools.Method(typeof(Gun), ""ShootSingleProjectile""),
+                transpiler: new HarmonyMethod(hooks, ""ObserveImpactSourceSpawn""));
+            MethodInfo tileImpact =",impact+".hook");
+        text=ReplaceOnce(text,"private void InstallCompatProjectileImpactVfxHooks(",
+            @"public static IEnumerable<CodeInstruction> ObserveImpactSourceSpawn(IEnumerable<CodeInstruction> input) { return input; }
+        private void InstallCompatProjectileImpactVfxHooks(",impact+".handler");
+        reference[impact]=Parse(impact,text);
+
+        // #3342 (fb2bb6f7a; rev6_p3_site7 APPROVE): two roles on the same
+        // PostEvent(String, GameObject) selection, immediately after its original prefix.
+        const string audio="Presentation/EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs";
+        text=ReplaceOnce(reference[audio].ToFullString(),"playerImpactHooksReady = true;",
+            @"harmony.Patch(post, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""ProjectileAudioBefore""),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""ProjectileAudioAfter""));
+                playerImpactHooksReady = true;",audio+".hooks");
+        text=ReplaceOnce(text,"private void PlayerImpactAudioInstall(",
+            @"private struct ProjectileAudioPost {}
+        private static void ProjectileAudioBefore(string __0, GameObject __1, bool __runOriginal, out ProjectileAudioPost __state) { __state=default(ProjectileAudioPost); }
+        private static void ProjectileAudioAfter(uint __result, bool __runOriginal, ProjectileAudioPost __state) {}
+        private void PlayerImpactAudioInstall(",audio+".handlers");
+        reference[audio]=Parse(audio,text);
+    }
+
     static void ContractGate(IDictionary<string,CompilationUnitSyntax> roots,Dictionary<string,string> pinned,string startupError)
     {
         int negatives=ContractControls();
@@ -2013,6 +2044,7 @@ namespace EtgMultiplayer
         const string commit="b57e3718231dd762876c1db361d9f23c96f45a0c";
         var referenceRoots=pinned.ToDictionary(p=>p.Key,p=>Parse(p.Key,p.Value),StringComparer.Ordinal);
         IncludeReviewedRoomHooks(referenceRoots);
+        IncludeReviewedProjectileHooks(referenceRoots);
         var expected=new Wiring(referenceRoots,Gates);
         SwapProductionFinders(referenceRoots,expected);
         negatives++;
@@ -2036,7 +2068,7 @@ namespace EtgMultiplayer
         bool baselineAudit=AuditBoth("pinned",expected), candidateAudit=AuditBoth("candidate",actual);
         foreach(string row in actual.Errors)Console.WriteLine("WIRING-DIAGNOSTIC "+row);
         foreach(string row in actual.HardErrors)Console.WriteLine("WIRING-ERROR "+row);
-        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
+        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
             commit,expected.Rows.Count,expected.Errors.Count,actual.Rows.Count,missing.Length,extra.Length,same);
         Console.WriteLine("SOURCE INVENTORY reached={0}, expandedPatchCalls={1}, roleRows={2} [prefix/postfix/transpiler/finalizer/ilmanipulator={3}]; unresolvedPhysicalSites={4}, distinctDiagnostics={5}, externalNameOnlySelectors={6}, negativesRejected={7}",
             actual.Reach,actual.Instances,actual.Rows.Count,string.Join("/",actual.RoleCounts.Skip(1)),actual.OpenSites,actual.Errors.Count,actual.ExternalNameOnly,negatives);
