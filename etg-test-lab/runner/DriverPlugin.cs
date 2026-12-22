@@ -149,7 +149,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             if ((role != "host" && role != "client") || !IsRunId(run)
                 || Array.IndexOf(new string[] { "foyer", "kickable", "quarantine", "drill", "bullat", "gun_sweep", "synergy_sweep", "item_sweep", "enemy_sweep", "pickup_sweep", "shrine_sell_sweep",
                     "shrine_pair_sweep", "chest_key_sweep", "shop_sweep", "boss_arena_sweep", "companion_sweep", "refactor_live_verify",
-                    "old_king_perf", "highlight", "gun_goop", "volley" }, scenario) < 0)
+                    "old_king_perf", "highlight", "gun_goop", "gun_p4", "volley" }, scenario) < 0)
                 throw new InvalidOperationException("Invalid role/run/scenario.");
             shared = CheckedPath(Path.Combine(Environment.GetEnvironmentVariable("TEMP"), "etg-test-lab-" + run.ToLowerInvariant()));
             output = Path.Combine(shared, role);
@@ -448,6 +448,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                 if (scenario == "old_king_perf") { RunOldKingPerf(mod, player); return; }
                 if (scenario == "highlight") { RunHighlight(mod, player); return; }
                 if (scenario == "gun_goop") { RunGunGoop(mod, player); return; }
+                if (scenario == "gun_p4") { RunGunP4(mod, player); return; }
                 if (scenario == "volley") { RunVolley(mod, player); return; }
                 if (scenario == "drill") Drill(mod, player);
                 else Enemy(mod, player);
@@ -982,6 +983,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
     void OnDestroy()
     {
         StopEnemyIterator();
+        StopGunP4();
         if (pickupRun != null) StopPickupIterator();
         if (shrineSellRun != null) StopShrineSell();
         if (shopRun != null) StopShop();

@@ -588,6 +588,7 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
         public static bool HasInstance;public static PhysicsEngine Instance;
         public void Deregister(Body b){}
     }
+    class RobotechProjectile : Projectile {}
     public class Projectile {
         public enum ProjectileDestroyMode {Destroy,None}
         public ProjectileDestroyMode DestroyMode;

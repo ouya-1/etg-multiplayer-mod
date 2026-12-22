@@ -7,7 +7,7 @@
     .\run_e2e_duo.ps1 -Scenario kickable
 #>
 param(
-    [ValidateSet('foyer','kickable','quarantine','drill','bullat','gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep','shrine_pair_sweep','chest_key_sweep','shop_sweep','boss_arena_sweep','companion_sweep','refactor_live_verify','old_king_perf','highlight','gun_goop','volley')][string]$Scenario = 'kickable',
+    [ValidateSet('foyer','kickable','quarantine','drill','bullat','gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep','shrine_pair_sweep','chest_key_sweep','shop_sweep','boss_arena_sweep','companion_sweep','refactor_live_verify','old_king_perf','highlight','gun_goop','gun_p4','volley')][string]$Scenario = 'kickable',
     [ValidateSet('headless','desktop')][string]$Mode = 'headless',
     [string]$CandidateDll = '',
     [ValidateRange(1,2147483647)][int]$Seed = 892748981,
@@ -20,7 +20,10 @@ param(
     [string]$ShopCases = '',
     [string]$BossArenaMode = '',
     [string]$BossArenaGuid = '',
-    [string]$CompanionCases = ''
+    [string]$CompanionCases = '',
+    [string]$P4Case = '',
+    [string]$P4Ids = '',
+    [ValidatePattern('^[0-9a-f]{32}$')][string]$P4ClaimId
 )
 $ErrorActionPreference = 'Stop'
 
@@ -66,6 +69,23 @@ if ($Scenario -eq 'pickup_sweep') {
         throw 'Supply 1–64 distinct PickupObjectIds in order.'
     }
 } elseif ($PickupIds) { throw '-PickupIds is only valid for pickup_sweep.' }
+$previousP4Case = $env:ETG_LAB_P4_CASE
+$previousSweepIds = $env:ETG_LAB_SWEEP_IDS
+if ($Scenario -eq 'gun_p4') {
+    if (-not $SkipCompare -or $P4Case -cnotin @('non_tk2d','charged_melee','lifecycle')) {
+        throw 'Select a case through sweep\run_gun_p4.ps1 for P4 analysis.'
+    }
+    $orderedP4Ids = @($P4Ids.Split(',') | ForEach-Object {
+        $id = 0
+        if ($_ -cnotmatch '^(0|[1-9][0-9]{0,9})$' -or -not [int]::TryParse($_, [ref]$id)) {
+            throw "Invalid P4 fixture ID: $_"
+        }
+        $id
+    })
+    if ($orderedP4Ids.Count -gt 64 -or @($orderedP4Ids | Select-Object -Unique).Count -ne $orderedP4Ids.Count) {
+        throw 'Supply 1–64 distinct P4 fixture IDs in order.'
+    }
+} elseif ($P4Case -or $P4Ids) { throw '-P4Case and -P4Ids are only valid for gun_p4.' }
 $previousPickupIds = $env:ETG_LAB_PICKUP_IDS
 $previousShopCases = $env:ETG_LAB_SHOP_CASES
 $previousCompanionCases = $env:ETG_LAB_COMPANION_CASES
@@ -151,6 +171,7 @@ if ([IO.Path]::GetDirectoryName($OutDir) -ne $runs -or [IO.Path]::GetFileName($O
 }
 Assert-LocalPath $OutDir
 if (Test-Path -LiteralPath $OutDir) {
+    if ($Scenario -eq 'gun_p4') { throw 'P4 requires a fresh OutDir.' }
     if (-not [IO.Directory]::Exists($OutDir) -or @(Get-ChildItem -LiteralPath $OutDir -Force).Count) { throw 'OutDir must be empty.' }
 } else { $null = [IO.Directory]::CreateDirectory($OutDir) }
 # Claim the canonical child even across different TEMP roots. Never reclaim an
@@ -164,7 +185,7 @@ Assert-LocalPath $OutDir
 if (@(Get-ChildItem -LiteralPath $OutDir -Force | Where-Object { $_.Name -ne '.lab-claim' }).Count) {
     throw 'OutDir changed during claim; use a new directory.'
 }
-$runId = [guid]::NewGuid().ToString('N')
+$runId = if ($Scenario -eq 'gun_p4' -and $P4ClaimId) { $P4ClaimId } else { [guid]::NewGuid().ToString('N') }
 $receipt = [Text.Encoding]::ASCII.GetBytes($runId)
 $claim.Write($receipt, 0, $receipt.Length)
 $claim.Flush()
@@ -218,7 +239,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Compile ProbeBackgroundDesktop failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Compile ProbeSaveIsolationPatcher failed' }
 
 $driverSources = @(Get-ChildItem -LiteralPath (Join-Path $labRoot 'runner') -Filter '*.cs' | Sort-Object Name | ForEach-Object { $_.FullName })
-$probeSources = foreach ($source in 'CheeseGoopProbe.cs','ChestVolleyProbe.cs','PerfOutlineProbe.cs','RuntimeDiffProbe.cs') {
+$probeSources = foreach ($source in 'CheeseGoopProbe.cs','ChestVolleyProbe.cs','PerfOutlineProbe.cs','GunNoSpriteWitness.cs','RuntimeDiffProbe.cs') {
     Join-Path $labRoot "probes\$source"
 }
 Compile-ModPlugin $driverSources $driverDll $true
@@ -250,13 +271,11 @@ function New-RoleRuntime([string]$RoleName) {
 if ($Scenario -in @('gun_sweep','synergy_sweep','item_sweep','enemy_sweep','pickup_sweep','shrine_sell_sweep','shrine_pair_sweep','chest_key_sweep','shop_sweep','boss_arena_sweep','companion_sweep','refactor_live_verify')) { Write-NewEvidence (Join-Path $tempRun 'sweep-output.txt') $OutDir }
 $hostRt = New-RoleRuntime 'host'
 $cliRt  = New-RoleRuntime 'client'
-if ($Scenario -eq 'gun_sweep') {
-    if ($Gunslinger) { Write-NewEvidence (Join-Path $tempRun 'gunslinger.test') $runId }
-    if ($ShotTrace) {
-        foreach ($runtime in $hostRt, $cliRt) { Write-NewEvidence (Join-Path $runtime.Rt 'shot-trace.test') $runId }
-    }
+if ($Scenario -eq 'gun_sweep' -and $Gunslinger) { Write-NewEvidence (Join-Path $tempRun 'gunslinger.test') $runId }
+if (($Scenario -eq 'gun_sweep' -and $ShotTrace) -or $Scenario -eq 'gun_p4') {
+    foreach ($runtime in $hostRt, $cliRt) { Write-NewEvidence (Join-Path $runtime.Rt 'shot-trace.test') $runId }
 }
-if ($Mode -eq 'desktop' -and $Scenario -in 'gun_sweep','gun_goop') {
+if ($Mode -eq 'desktop' -and $Scenario -in 'gun_sweep','gun_goop','gun_p4') {
     Write-NewEvidence (Join-Path $tempRun 'capture.test') $runId
 }
 
@@ -281,6 +300,10 @@ try {
     $env:ETG_LAB_SCENARIO = $Scenario
     $env:ETG_LAB_SEED = "$Seed"
     $env:ETG_LAB_TIMEOUT_SEC = "$TimeoutSec"
+    if ($Scenario -eq 'gun_p4') {
+        $env:ETG_LAB_P4_CASE = $P4Case
+        $env:ETG_LAB_SWEEP_IDS = $orderedP4Ids -join ','
+    }
     if ($Scenario -eq 'pickup_sweep') { $env:ETG_LAB_PICKUP_IDS = $orderedPickupIds -join ',' }
     if ($Scenario -eq 'shop_sweep') { $env:ETG_LAB_SHOP_CASES = $ShopCases }
     if ($Scenario -eq 'companion_sweep') { $env:ETG_LAB_COMPANION_CASES = $CompanionCases }
@@ -361,7 +384,7 @@ try {
     }
     foreach ($roleName in 'host', 'client') {
         $rt = if ($roleName -eq 'host') { $hostRt } else { $cliRt }
-        if ($Mode -eq 'desktop' -and $Scenario -in 'gun_sweep','gun_goop') {
+        if ($Mode -eq 'desktop' -and $Scenario -in 'gun_sweep','gun_goop','gun_p4') {
             foreach ($image in Get-ChildItem -LiteralPath $rt.Rt -Filter 'view_*.png' -File) {
                 Assert-LocalPath $image.FullName
                 [IO.File]::Copy($image.FullName, (Join-Path $OutDir "$roleName.$($image.Name)"), $false)
@@ -398,6 +421,12 @@ if ($Scenario -eq 'refactor_live_verify') {
     $runObj['refactorCase'] = $env:ETG_LAB_REFACTOR_CASE
     $runObj['timeoutSec'] = $TimeoutSec
 }
+if ($Scenario -eq 'gun_p4') {
+    $runObj['runId'] = $runId
+    $runObj['p4Case'] = $P4Case
+    $runObj['p4Ids'] = $orderedP4Ids
+    $runObj['timeoutSec'] = $TimeoutSec
+}
 if ($Scenario -eq 'pickup_sweep') { $runObj['pickupIds'] = $orderedPickupIds }
 if ($Scenario -eq 'shop_sweep') { $runObj['shopCases'] = $orderedCases }
 if ($Scenario -eq 'companion_sweep') { $runObj['companionCases'] = $selectedCompanions }
@@ -428,6 +457,10 @@ exit 0
 } finally {
     try {
         Remove-Item Env:ETG_LAB_RUN_ID, Env:ETG_LAB_ROLE, Env:ETG_LAB_SCENARIO, Env:ETG_LAB_OUT_DIR, Env:ETG_LAB_EVENTS_FILE, Env:ETG_LAB_DRIVER_STATE_FILE, Env:ETG_LAB_SEED, Env:ETG_LAB_TIMEOUT_SEC -ErrorAction SilentlyContinue
+        if ($Scenario -eq 'gun_p4') {
+            $env:ETG_LAB_P4_CASE = $previousP4Case
+            $env:ETG_LAB_SWEEP_IDS = $previousSweepIds
+        }
         if ($Scenario -eq 'pickup_sweep') {
             if ($null -eq $previousPickupIds) { Remove-Item Env:ETG_LAB_PICKUP_IDS -ErrorAction SilentlyContinue }
             else { $env:ETG_LAB_PICKUP_IDS = $previousPickupIds }

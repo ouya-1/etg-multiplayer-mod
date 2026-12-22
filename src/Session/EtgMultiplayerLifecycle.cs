@@ -2046,6 +2046,8 @@ namespace EtgMultiplayer
             RunCleanupStepIsolated(phase, "ClearNetworkChallengeRooms", ClearNetworkChallengeRooms);
             RunCleanupStepIsolated(phase, "ClearRoomChallengePlaceables", ClearRoomChallengePlaceables);
             RunCleanupStepIsolated(phase, "ClearGhostCorpses", ClearGhostCorpses);
+            // A real link loss must discard storage-ACKed frames, even when the same handle reconnects.
+            RunCleanupStepIsolated(phase, "ClearAuthoredAudioInbox", authoredAudioInbox.Clear);
             RunCleanupStepIsolated(phase, "ClearAuthoredAudioPlayback", ClearAuthoredAudioPlayback);
         }
 
