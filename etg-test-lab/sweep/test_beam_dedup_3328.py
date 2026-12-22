@@ -448,6 +448,162 @@ class BeamDedup(unittest.TestCase):
         self.assertEqual(result["status"], "GREEN", result["issues"])
         c = result["witness"]["conservation"]
         self.assertEqual((1, 1, 1), (c["ownerBeamAliases"], c["remoteBeamAliases"], c["remoteEntities"]))
+    def test_paired_fire_then_projectile_only_drain(self):
+        for change in ({}, {"object": -909}, {"renderer": -888}, {"borrowGen": 2}):
+            with self.subTest(change=change):
+                rows, fire, projectile = leg()
+                projectile["payload"]["borrowGen"] = 1
+                frame = projectile["frame"] + 3
+                copy_sample(rows, "client", projectile, frame, phase="drain", **change)
+                census = next(r for r in rows["client"] if r["payload"] is fire)
+                copy_sample(rows, "client", census, frame, phase="drain", epoch=1)
+                out = self.grade(rows)
+                self.assertEqual(2 if change else 1, out["witness"]["conservation"]["remoteEntities"])
+                self.assertEqual("RED" if change else "GREEN", out["status"], out["issues"])
+
+    def test_invisible_component_is_one_entity_not_a_presentation(self):
+        rows, fire, projectile = leg()
+        for p in ps(rows, "client", "shot_view"):
+            p["drawing"] = False
+        fire["drawable"] = 0
+        # An unpaired drain observation cannot prove the beam ever drew.
+        copy_sample(rows, "client", projectile, projectile["frame"] + 3, phase="drain", drawing=True)
+        out = self.grade(rows)
+        self.assertEqual(1, out["witness"]["conservation"]["remoteEntities"])
+        codes = {i["detail"].split()[0] for i in out["issues"]}
+        self.assertIn("BEAM_PRESENTATION_UNPROVEN", codes)
+        self.assertNotIn("SHOT_COUNT_MISMATCH", codes)
+        self.assertNotIn("REMOTE_PEAK_EXCEEDS_BIRTHS", codes)
+        self.assertNotEqual("GREEN", out["status"])
+
+    def test_projectile_witness_cannot_override_component_kind(self):
+        for fields in ({"kind": "BasicBeamController"}, {"kind": None}, {"isBeamController": True}):
+            with self.subTest(fields=fields):
+                rows, _, projectile = leg()
+                projectile["payload"].update(fields)
+                out = self.grade(rows)
+                self.assertEqual(0, out["witness"]["conservation"]["remoteBeamAliases"])
+                self.assertEqual(2, out["witness"]["conservation"]["remoteEntities"])
+                self.assertEqual("RED", out["status"], out["issues"])
+
+    def test_unpaired_beam_requires_its_own_visible_draw(self):
+        for drawing, drawable in ((False, 0), (False, 1), (True, 0), (True, 1)):
+            with self.subTest(drawing=drawing, drawable=drawable):
+                rows, fire, projectile = leg()
+                rows["client"].remove(projectile)
+                rows["client"].remove(next(r for r in rows["client"]
+                    if r["payload"].get("route") == "shadow_projectile"))
+                beam, = ps(rows, "client", "shot_view")
+                beam["drawing"] = drawing
+                fire.update(shadow=0, drawable=drawable)
+                out = self.grade(rows)
+                self.assertEqual(1, out["witness"]["conservation"]["remoteEntities"])
+                self.assertEqual(bool(drawing and drawable), out["status"] == "GREEN", out["issues"])
+                self.assertEqual(not (drawing and drawable), "BEAM_PRESENTATION_UNPROVEN" in str(out["issues"]))
+
+    def test_unpaired_draw_belongs_to_witness_borrow_and_operation(self):
+        for gen, op in ((7, 13), (8, 14), (7, 14), (8, 13), (None, 13), (7, None)):
+            with self.subTest(gen=gen, op=op):
+                rows, fire, projectile = leg()
+                rows["client"].remove(projectile)
+                rows["client"].remove(next(r for r in rows["client"]
+                    if r["payload"].get("route") == "shadow_projectile"))
+                hit, = ps(rows, "client", "client_sync_witness")
+                hit.update(borrowGen=7, operationId=13)
+                beam = next(r for r in rows["client"] if r["type"] == "shot_view")
+                beam["payload"].update(drawing=False, borrowGen=7, operationId=13)
+                fire.update(drawable=0, shadow=0)
+                frame = beam["frame"] + 1
+                later = copy_sample(rows, "client", beam, frame, phase="drain", drawing=True)
+                for k, v in (("borrowGen", gen), ("operationId", op)):
+                    if v is None: del later["payload"][k]
+                    else: later["payload"][k] = v
+                census = next(r for r in rows["client"] if r["payload"] is fire)
+                copy_sample(rows, "client", census, frame, phase="drain", epoch=1, drawable=1)
+                out = self.grade(rows)
+                matches = (gen, op) == (7, 13)
+                self.assertEqual(matches, out["status"] == "GREEN", out["issues"])
+                self.assertEqual(not matches, "BEAM_PRESENTATION_UNPROVEN" in str(out["issues"]))
+                # Legacy witnesses remain usable only if the local view identity is unambiguous.
+                if gen == 8 or op == 14:
+                    if gen == 8: del hit["borrowGen"]
+                    if op == 14: del hit["operationId"]
+                    self.assertIn("BEAM_PRESENTATION_UNPROVEN", str(self.grade(rows)["issues"]))
+
+    def test_frozen_operation_is_unique_within_witnessed_component_borrow(self):
+        for first, second, other_gen in ((13, 14, 7), (14, 13, 7), (13, 13, 7), (13, 14, 8)):
+            with self.subTest(first=first, second=second, other_gen=other_gen):
+                rows, fire, projectile = leg()
+                rows["client"].remove(projectile)
+                rows["client"].remove(next(r for r in rows["client"]
+                    if r["payload"].get("route") == "shadow_projectile"))
+                hit, = ps(rows, "client", "client_sync_witness")
+                hit.update(borrowGen=7, operationId=13)
+                beam = next(r for r in rows["client"] if r["type"] == "shot_view")
+                beam["payload"].update(borrowGen=7, operationId=first)
+                fire.update(shadow=0, drawable=1)
+                frame = beam["frame"] + int(other_gen != 7)
+                phase = "fire" if other_gen == 7 else "drain"
+                copy_sample(rows, "client", beam, frame, phase=phase, borrowGen=other_gen, operationId=second)
+                if other_gen != 7:
+                    census = next(r for r in rows["client"] if r["payload"] is fire)
+                    copy_sample(rows, "client", census, frame, phase=phase, epoch=1)
+                out = self.grade(rows)
+                conflict = other_gen == 7 and first != second
+                self.assertEqual(conflict, "BEAM_PRESENTATION_UNPROVEN" in str(out["issues"]), out["issues"])
+                self.assertEqual(not conflict, out["status"] == "GREEN", out["issues"])
+
+    def test_same_object_components_need_compatible_known_generations_on_each_end(self):
+        for role, field in (("host", "ownerBeamAliases"), ("client", "remoteBeamAliases")):
+            for gen in (1, 2):
+                with self.subTest(role=role, gen=gen):
+                    rows, _, _ = leg(native_birth=True)
+                    for p in ps(rows, role, "shot_view"):
+                        p["borrowGen"] = 1 if p["kind"] == "Projectile" else gen
+                    out = self.grade(rows)
+                    self.assertEqual(int(gen == 1), out["witness"]["conservation"][field])
+                    self.assertEqual("GREEN" if gen == 1 else "RED", out["status"], out["issues"])
+
+    def test_visible_beam_does_not_cover_another_hidden_beam(self):
+        rows, fire, projectile = leg()
+        for event in ("gun_stop", "owner_quiet"):
+            ps(rows, "host", event)[0].update(beamBirths=2, beamCount=2)
+        add(rows, "host", "gun_stop", "beam_enter", instance=-75)
+        add(rows, "host", "owner_quiet", "beam_leave", instance=-75)
+        add(rows, "client", "tail_begin", "client_sync_witness", version=2, pickupObjectId=10,
+            remoteSlot=0, route="shadow_beam", entityId=-41, visualId=-541)
+        first = next(r for r in rows["client"] if r["payload"].get("instance") == -11)
+        copy_sample(rows, "client", first, projectile["frame"], instance=-41, object=-140,
+                    renderer=-541, drawing=False)
+        out = self.grade(rows)
+        self.assertEqual(2, out["witness"]["conservation"]["remoteEntities"])
+        self.assertNotEqual("GREEN", out["status"])
+        self.assertIn("BEAM_PRESENTATION_UNPROVEN", str(out["issues"]))
+
+    def test_paired_drain_between_paired_fire_and_sparse_drain(self):
+        for change in ({}, {"renderer": -888}, {"object": -111}, {"drawing": False}):
+            with self.subTest(change=change):
+                rows, fire, projectile = leg()
+                beam = next(r for r in rows["client"] if r["payload"].get("instance") == -11)
+                census = next(r for r in rows["client"] if r["payload"] is fire)
+                frame = projectile["frame"]
+                for step in (1, 2):
+                    copy_sample(rows, "client", projectile, frame + step, phase="drain")
+                    if step == 1:
+                        copy_sample(rows, "client", beam, frame + step, phase="drain", **change)
+                    copy_sample(rows, "client", census, frame + step, phase="drain", epoch=1)
+                out = self.grade(rows)
+                self.assertEqual(2 if change else 1, out["witness"]["conservation"]["remoteEntities"])
+                self.assertEqual("RED" if change else "GREEN", out["status"], out["issues"])
+
+    def test_unmatched_independent_renderer_never_discounted(self):
+        for drawing in (False, True):
+            rows, _, projectile = leg()
+            copy_sample(rows, "client", projectile, projectile["frame"], renderer=-888, drawing=drawing)
+            out = self.grade(rows)
+            self.assertEqual(2, out["witness"]["conservation"]["remoteEntities"])
+            self.assertEqual("RED", out["status"])
+
     def test_mesh_and_ordinary(self):
         for route in ("mesh79_primary", "mesh79_generic", "shadow_beam"):
             with self.subTest(route=route):

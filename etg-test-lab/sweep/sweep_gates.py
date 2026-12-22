@@ -664,7 +664,7 @@ def invalid_count_identity(row):
     return False
 
 
-def beam_aliases(rows, hits=(), slot=None, gun=None):
+def beam_aliases(rows, hits=(), slot=None, gun=None, flight=(), factory_ops=None):
     """Prove aliases within one role. A wire is never a Unity instance ID."""
     from collections import Counter, defaultdict
     owner = slot is None
@@ -689,12 +689,17 @@ def beam_aliases(rows, hits=(), slot=None, gun=None):
             mesh_routes[q["entityId"]] = q["route"]
     native = defaultdict(lambda: (set(), set(), set()))
     objects, draws = defaultdict(set), defaultdict(lambda: defaultdict(set))
+    components = defaultdict(lambda: defaultdict(set))
+    generations, kinds = defaultdict(set), defaultdict(set)
     uncertain = set()
     meshes = defaultdict(set)
     # Witnesses are emitted once; retain every draw, including subsequent
     # counterevidence. Equality requires identical observed sample windows.
     mesh_path, native_path = defaultdict(set), defaultdict(set)
     contradicted = set()
+    lit = {(r["frame"], r["payload"]["phase"]) for r in flight if integral(r["payload"].get("drawable"), 1)}
+    lit_views = defaultdict(list)
+    observed_ops = defaultdict(lambda: defaultdict(set))
     for r in rows:
         q = r["payload"]
         at = r.get("frame"), q.get("phase")
@@ -703,10 +708,35 @@ def beam_aliases(rows, hits=(), slot=None, gun=None):
         # Every child renderer is reported. Only a draw can contradict or
         # establish a renderer binding; a hidden sibling is not a second beam.
         drawing = q.get("drawing") is True
+        hit_component = r["type"] == "client_sync_witness" and q.get("route") in ("shadow_beam", "shadow_projectile")
+        if (hit_component or r["type"] in ("shot_native", "beam_enter", "shot_view")) and "borrowGen" in q:
+            inst = q.get("entityId" if hit_component else "instance")
+            if integral(q["borrowGen"], 1):
+                generations[inst].add(q["borrowGen"])
+            else:
+                uncertain.add(inst)
         if r["type"] == "shot_view" and beam_id(q.get("instance")):
             inst = q["instance"]
+            kinds[inst].add(q.get("kind") if isinstance(q.get("kind"), str) else None)
+            if q.get("kind") == "Projectile" and q.get("isBeamController", False) is not False:
+                uncertain.add(inst)
+            if timed and beam_id(q.get("object")):
+                # Physical renderer membership exists even when nothing draws.
+                components[inst][at].add((renderer, q.get("drawing")))
+                if beam_id(renderer) and type(q.get("drawing")) is bool:
+                    bs, ps, _ = native[at, q["object"]]
+                    if beams[inst] == 1 and beam_view(q):
+                        bs.add(("native", inst))
+                    elif q.get("kind") == "Projectile" and (not owner or shots[inst] == 1):
+                        ps.add(inst)
+            elif beam_id(renderer):
+                uncertain.add(inst)
             if inst in beams and not beam_view(q):
                 uncertain.add(inst)
+            if not owner and inst in beams and beam_view(q):
+                op = q.get("operationId", (factory_ops or {}).get(r["seq"]))
+                if integral(op, 1):
+                    observed_ops[inst][q.get("borrowGen")].add(op)
             if beam_id(q.get("object")):
                 objects[inst].add(q["object"])
             else:
@@ -740,16 +770,14 @@ def beam_aliases(rows, hits=(), slot=None, gun=None):
             continue
         draws[inst][at].add(renderer)
         bs, ps, drawn_components = native[at, obj]
-        if beams[inst] == 1 and beam_view(q):
-            bs.add(("native", inst))
-        elif shots[inst] == 1 or (not owner and q.get("kind") == "Projectile"):
-            ps.add(inst)
         # GetComponentsInChildren returns descendant renderers: a mesh renderer
         # seen below a Projectile alone does not identify its native beam.
         if not owner and beam_view(q):
             native_path[inst].add((at, renderer if beam_id(renderer) else None, obj))
             if beam_id(renderer):
                 drawn_components.add(inst)
+                if at in lit:
+                    lit_views[inst, renderer].append(r)
     # Both a native witness and an unwitnessed component observed in shot_view
     # require the same unique, full-window path before joining to a mesh.
     cross = {(("native", inst), m) for inst, observations in native_path.items()
@@ -776,21 +804,73 @@ def beam_aliases(rows, hits=(), slot=None, gun=None):
                 sources[b, p].add(raw[1])
     bc, pc = Counter(b for b, p in pairs), Counter(p for b, p in pairs)
     aliases, samples = set(), defaultdict(set)
+    # Each witnessed beam must itself draw its identified renderer in a
+    # drawable flight census. A sibling, witness, or Projectile is not proof.
+    def matches_draw(h, r):
+        q = r["payload"]
+        inst = h["entityId"]
+        if "borrowGen" not in h and len(generations[inst]) > 1:
+            return False  # An unqualified legacy hit cannot choose a later pool borrow.
+        if "borrowGen" in h:
+            gen = q.get("borrowGen")
+            if not integral(h["borrowGen"], 1) or not integral(gen, 1) or gen != h["borrowGen"]:
+                return False
+        # A frozen operation cannot fork within one component borrow,
+        # even if one row happens to match the witness's own operation.
+        ops = {op for g, values in observed_ops[inst].items()
+               if g is None or "borrowGen" not in h or g == h["borrowGen"] for op in values}
+        if len(ops) > 1:
+            return False
+        if "operationId" in h:
+            # A view without an operation may only cite its independently validated
+            # factory lifetime, never a later same-instance operation or the hit itself.
+            op = q.get("operationId", (factory_ops or {}).get(r["seq"]))
+            if not integral(h["operationId"], 1) or not integral(op, 1) or op > 65535 or op != h["operationId"]:
+                return False
+        return True
+    unseen = {h["seq"] for h in hits if (q := h["payload"]).get("route") == "shadow_beam"
+              and not any(matches_draw(q, r) for r in lit_views[q["entityId"], q["visualId"]])}
     for (b, p), times in pairs.items():
         if bc[b] != 1 or pc[p] != 1 or len(sources[b, p]) != 1:
             continue
         inst, = sources[b, p]
-        # A count discount spans the case, not just the first shared object.
-        # Require stable physical identity and the same actual drawings in
-        # each sampled frame/phase. Never spend credit from one frame in another.
-        if (p in uncertain or inst in uncertain or len(objects[inst]) != 1
-                or objects[inst] != objects[p] or draws[inst] != draws[p]):
+        if (p in uncertain or inst in uncertain or inst == p or len(objects[inst]) != 1
+                or objects[inst] != objects[p] or len(generations[inst] | generations[p]) > 1
+                or any(len(kinds[i]) != 1 for i in (inst, p))):
             continue
+        if b[0] == "mesh":
+            # A separate wire still requires the original full-window shared draw.
+            if not draws[inst] or draws[inst] != draws[p]:
+                continue
+            times = times.intersection(draws[inst])
+            if not times:
+                continue
+        else:
+            beam, projectile = components[inst], components[p]
+            if (not times or set(beam) != times or
+                    any(beam[t] != projectile[t] or len({r for r, _ in beam[t]}) != len(beam[t])
+                        or not all(beam_id(r) and type(d) is bool for r, d in beam[t]) for t in times)
+                    or (not owner and native_draw[inst] not in {r for t in times for r, _ in beam[t]})):
+                continue
+            remaining = projectile.keys() - times
+            if remaining:
+                # Freeze the last paired fire identity, not the phase of the
+                # last dual observation. Check every following drain against it.
+                anchor = max((t for t in times if t[1] == "fire"), default=None)
+                if anchor is None:
+                    continue
+                ids = {r for r, _ in beam[anchor]}
+                follow = remaining | {t for t in times if t != anchor and t[0] >= anchor[0]}
+                if any(t[1] != "drain" or t[0] <= anchor[0] or len(projectile[t]) != len(ids)
+                       or {r for r, _ in projectile[t]} != ids
+                       or any(type(d) is not bool for _, d in projectile[t]) for t in follow):
+                    continue
+            times = times | remaining
         aliases.add(p)
         for at in times:
             samples[at].add((b, p))
     return aliases, samples, {b[1]: (mesh_routes[m[1]], m[1]) for b, m in canon.items()
-                              if b[1] in native_draw}
+                              if b[1] in native_draw}, unseen
 
 
 def beam_matches_case(payload, identity):
@@ -885,12 +965,13 @@ def _shadow_reflections(owner, peer, children, armed, slot, warn):
     """Pair local factory lifetimes first. Unity identities never cross processes."""
     from collections import defaultdict
     if not any(r["type"] == "shadow_beam_derived" for r in peer):
-        return set()
+        return set(), {}
     decision = next((r for r in peer if r["type"] == "gun_decision"), None)
     def bad():
         warn("BEAM_PART_RECEIVER_UNPROVEN", red=True)
-        return set()
+        return set(), {}
     books = []
+    factory_ops = {}
     for side, rows in enumerate((owner, peer)):
         book = {}
         for r in rows:
@@ -976,6 +1057,8 @@ def _shadow_reflections(owner, peer, children, armed, slot, warn):
             stamp = r["frame"],p["phase"],p["renderer"]
             if stamp in views[inst]: return bad()
             views[inst].add(stamp)
+            factory_op = op or source[scope,own][1]
+            if factory_op is not None and factory_ops.setdefault(r["seq"], factory_op) != factory_op: return bad()
         samples, renderers = [], set()
         for inst,gen in (edge[:2],edge[2:]):
             hits = witnesses[inst]
@@ -991,7 +1074,7 @@ def _shadow_reflections(owner, peer, children, armed, slot, warn):
         if not samples[0].intersection(samples[1]): return bad()
         covered.add(child)
         used.add(edge[2:])
-    return covered
+    return covered, factory_ops
 
 
 def _peer_beam_parts(links, rows, hits, armed, slot, warn):
@@ -1497,16 +1580,22 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     # generation to its producer wire/part and its verified receiver draw.
     covered_children = {beam for (wire, _), (beam, role, _) in beam_parts.items()
                         if role == "child" and wire in child_wires}
-    covered_children |= _shadow_reflections(count_rows[actor], count_rows[peer], beam_children,
-                                            armed[peer], expected_slot, warn)
+    reflected, factory_ops = _shadow_reflections(count_rows[actor], count_rows[peer], beam_children,
+                                                armed[peer], expected_slot, warn)
+    covered_children |= reflected
     if covered_children != beam_children:
         warn("BEAM_PART_RECEIVER_UNPROVEN", peer, red=True)
     history = [r for r in by_role[actor] if r["seq"] not in child_leaves]
     if quiet and not beam_history(history, stop, quiet):
         warn("BEAM_EVENT_MISMATCH", actor, red=True)
-    owner_alias, _, _ = beam_aliases(count_rows[actor], gun=resolved) if beam_births else (set(), {}, {})
-    peer_alias, alias_samples, beam_alias = (beam_aliases(count_rows[peer], hits, expected_slot)
-                                              if beams else (set(), {}, {}))
+    owner_alias, _, _, _ = beam_aliases(count_rows[actor], gun=resolved) if beam_births else (set(), {}, {}, set())
+    peer_alias, alias_samples, beam_alias, unseen_beams = (beam_aliases(count_rows[peer], hits, expected_slot,
+                                                                        flight=flight, factory_ops=factory_ops)
+                                                           if beams else (set(), {}, {}, set()))
+    for hit in hits:
+        q = hit["payload"]
+        if q.get("route") == "shadow_beam" and hit["seq"] in unseen_beams:
+            warn("BEAM_PRESENTATION_UNPROVEN", peer, hit)
     if beam_children and quiet and integral(beam_births):
         beam_births += len(beam_children)
         proof["verifiedDerivedBeams"] = sorted(beam_children)
