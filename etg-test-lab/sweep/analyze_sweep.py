@@ -271,7 +271,7 @@ def audio_step(pending, p, case, seq):
         pending[play] = (case, seq, name, emitter)
         return
     stop = name.casefold()
-    if play == 0 or not stop.startswith("stop_"):
+    if play == 0 or not stop.startswith("stop_") or stop == _GENERIC_STOP:
         return
     cue = "play_" + stop[5:]
     hits = [k for k, row in pending.items() if row[2].casefold() == cue]
@@ -405,7 +405,246 @@ def shot_path(streams, tag, actor, leg=None):
     return paths
 
 
-def loop_closed(rows,tag):
+_GENERIC_STOP = "stop_wpn_gun_loop_01"
+_PAIR_MISSING = "AUDIO_LOOP_PAIR_UNPROVEN"
+
+
+def _channel(p, tag, role):
+    # A component witness belongs to this *successful call*, not to an object ID forever.
+    pid, emitter, names = p.get("playingId"), p.get("emitterId"), p.get("emitterComponents")
+    if (p.get("caseId") != tag or p.get("executedOriginal") is not True or
+            type(pid) is not int or not 0 < pid <= 0xffffffff or
+            type(emitter) is not int or not -2**31 <= emitter < 2**31 or not emitter or
+            not isinstance(names, list) or not all(isinstance(v, str) for v in names)):
+        return None
+    components = set(names)
+    if "Projectile" in components or any(n.endswith("Projectile") for n in components):
+        return None
+    markers = components & {"PlayerController", "Gun", "OwnedAudioEmitter"}
+    if markers == {"PlayerController"}:
+        return "env"
+    actor = tag.rpartition("_")[2]
+    if markers == {"Gun"} and (role is None or actor == role in ROLES):
+        return "Gun"
+    if markers == {"OwnedAudioEmitter"} and (role is None or (actor in ROLES and role in ROLES and actor != role)):
+        return "OwnedAudioEmitter"
+    return None
+
+
+def _weapon_cue(name):
+    if not name.startswith("play_wpn_"):
+        return False
+    # A Gun component identifies an emitter, not the purpose of every cue on it.
+    words = {part.rstrip("0123456789") for part in name[9:].split("_")}
+    return (bool(words & {"shot", "fire", "shoot", "firing", "lastshot", "loop"})
+            and not words & {"impact", "collision", "collide", "hit", "volume"})
+
+
+def _filtered_ok(p, tag):
+    # Old filtered rows omit both fields; explicit contrary evidence takes precedence.
+    return ("caseId" not in p or p["caseId"] == tag) and p.get("executedOriginal", True) is True
+
+
+def _copy_change_ok(kind, p, tag):
+    """Only an actual, in-window operation can invalidate a pending raw/copy pair."""
+    if not _filtered_ok(p, tag) or (kind == "audio_post_attempt" and p.get("executedOriginal") is not True):
+        return False
+    op = p.get("op")
+    if op in ("post", "stop_id"):
+        pid = p.get("playingId")
+        if type(pid) is not int or not 0 < pid <= 0xffffffff:
+            return False
+        if op == "post":
+            return isinstance(p.get("eventName"), str) and bool(p["eventName"])
+        if kind != "audio_post_attempt" and "emitterId" in p:
+            em = p["emitterId"]
+            return type(em) is int and -2**31 <= em < 2**31
+    return True
+
+
+def _raw_loop(p):
+    pid, name = p.get("playingId"), p.get("eventName")
+    return (p.get("op") == "post" and p.get("executedOriginal") is True
+            and type(pid) is int and 0 < pid <= 0xffffffff
+            and isinstance(name, str) and "loop" in name.casefold())
+
+
+def _voice_key(e):
+    p = e["payload"]
+    name = p.get("eventName")
+    # Both probe rows serialize the very same argument, not just an equivalent cue.
+    return p.get("playingId"), p.get("emitterId"), name if isinstance(name, str) else None, e.get("frame")
+
+
+def _raw_terminal(p):
+    """Convert a successful raw Stop into the same operation consumed by audio_step."""
+    op, pid, emitter = p.get("op"), p.get("playingId"), p.get("emitterId")
+    if op == "stop_all":
+        if emitter is not None:
+            return None
+    elif op == "stop_all_go":
+        return p if type(emitter) is int and emitter != 0 else None
+    elif op not in ("stop_id", "stop_name") or type(pid) is not int or not 0 < pid <= 0xffffffff:
+        return None
+    elif op == "stop_name":
+        return p if type(emitter) is int and emitter != 0 else None
+    # Raw global and by-ID operations serialize an unused null emitter.
+    return {k: v for k, v in p.items() if k != "emitterId"}
+
+
+def _forget_audio_copy(copies, p, kind):
+    """Only invalidate candidates that the actual Stop would retire."""
+    if not copies:
+        return
+    op, pid = p.get("op"), p.get("playingId")
+    if op in ("post", "stop_id"):
+        copies.pop(pid, None)  # _copy_change_ok checked PID, scope and execution
+    elif op in ("stop_name", "stop_all_go", "stop_all"):
+        if kind == "audio_post_attempt":
+            p = _raw_terminal(p)
+            if p is None:
+                return
+        # Candidates carry the same (name, emitter) as voices. Apply the real ledger
+        # contract, including named Stop's return ID, generic Stop and global scope.
+        survivors = {k: (None, None, key[2], key[1]) for k, (key, _) in copies.items()}
+        audio_step(survivors, p, None, None)
+        for k in copies.keys() - survivors.keys():
+            del copies[k]
+
+
+def _unmirrored_loops(rows):
+    """Both witnesses share a voice; only count the raw start if its copy is absent.
+    The probe emits raw before filtered. A boundary, termination, or new start
+    for that voice invalidates its candidate, including same-frame ID reuse.
+    Attribution is checked separately and never inferred from the PID alone.
+    """
+    unmatched, copies, tag = set(), {}, None
+    for e in rows:
+        k, p = e["type"], e["payload"]
+        if k in ("case_begin", "case_end"):
+            copies.clear()
+            tag = p.get("caseId") if k == "case_begin" else None
+        elif k in ("audio_post_attempt", "audio_event", "audio_stop"):
+            if not _copy_change_ok(k, p, tag):
+                continue
+            pid = p.get("playingId")
+            if (k == "audio_event" and p.get("op") == "post" and type(pid) is int
+                    and type(p.get("emitterId")) is int and -2**31 <= p["emitterId"] < 2**31):
+                candidate = copies.get(pid)
+                if candidate is not None:
+                    raw_key, raw_seq = candidate
+                    key = _voice_key(e)
+                    # The probe serializes null GO as raw null, filtered integer 0.
+                    # Translate only for this mirror comparison, never for ownership or Stop scope.
+                    if (raw_key[1] is None and key[1] == 0 and integer(key[3])
+                            and isinstance(tag, str) and tag.strip()):
+                        key = (key[0], None, key[2], key[3])
+                    if raw_key == key:
+                        unmatched.discard(raw_seq)
+            _forget_audio_copy(copies, p, k)
+            if k == "audio_post_attempt" and _raw_loop(p):
+                # A missing field, bool or float is not a probe object ID (False == 0 in Python).
+                emitter = p.get("emitterId")
+                if (type(emitter) is int and -2**31 <= emitter < 2**31 or
+                        "emitterId" in p and emitter is None and integer(e.get("frame"))):
+                    copies[pid] = _voice_key(e), e["seq"]
+                unmatched.add(e["seq"])
+    return unmatched
+
+
+def case_audio(rows, tag, role=None, evidence=None):
+    """One process, one firing window. Metadata keys are exact filtered start seqs."""
+    active = raw = closed = ended = bad = False
+    pending, original, labels = {}, {}, {}
+    for e in rows:
+        kind, p, seq = e["type"], e["payload"], e["seq"]
+        if kind == "driver_milestone" and p.get("stage") == "scenario_done":
+            break
+        if kind == "case_begin":
+            if active:
+                return _PAIR_MISSING, labels
+            active = p.get("caseId") == tag
+            continue
+        if not active:
+            continue
+        if kind == "case_end":
+            ended = p.get("caseId") == tag
+            break
+        op, pid, em = p.get("op"), p.get("playingId"), p.get("emitterId")
+        name = p.get("eventName")
+        name = name.casefold() if isinstance(name, str) else ""
+        applied = kind in ("audio_post_attempt", "audio_event", "audio_stop") and _copy_change_ok(kind, p, tag)
+        if kind == "audio_event" and op == "post":
+            if not applied:
+                continue
+            # The outer raw attempt precedes its filtered event in the probe. Don't
+            # transfer provenance across playback IDs, objects, frames or windows.
+            candidate = original.pop(pid, None) if type(pid) is int else None
+            if (candidate is not None and integer(e.get("frame"))
+                    and type(em) is int and candidate[0] == _voice_key(e)):
+                labels[seq] = candidate[1]
+            continue
+        if applied:
+            _forget_audio_copy(original, p, kind)
+        if kind in ("audio_event", "audio_stop") and op == "stop_id":
+            if applied and pending.pop(pid, None) is not None:
+                closed = True
+            continue
+        if kind != "audio_post_attempt":
+            continue
+        raw = True
+        if p.get("caseId") != tag or p.get("executedOriginal") is not True:
+            continue
+        if type(pid) is not int or not 0 < pid <= 0xffffffff:
+            continue
+        channel = _channel(p, tag, role)
+        if op == "post":
+            if pid in pending:
+                bad = True
+            if channel == "env" and name.startswith("play_env_"):
+                row = {"channel": channel}
+            elif channel in ("Gun", "OwnedAudioEmitter") and _weapon_cue(name):
+                row = dict(channel=channel, emitter=em, name=name, start=seq, pid=pid)
+                pending[pid] = row
+            else:
+                continue
+            if "loop" in name and integer(e.get("frame")):
+                original[pid] = _voice_key(e), row
+        elif op == "stop_id":
+            if pending.pop(pid, None) is not None:
+                closed = True
+        elif op == "stop_name" and channel in ("Gun", "OwnedAudioEmitter"):
+            for key, row in list(pending.items()):
+                if row["emitter"] != em or row["channel"] != channel:
+                    continue
+                if name == _GENERIC_STOP:
+                    # Stop's own return ID is not the stopped voice. Keep every row.
+                    row["genericStopSeq"] = seq
+                elif (name.startswith("stop_") and "loop" in row["name"] and
+                      row["name"] == "play_" + name[5:]):
+                    del pending[key]
+                    closed = True
+    if not raw:
+        return (None if _legacy_loop_closed(rows, tag) else _PAIR_MISSING), labels
+    if not ended:
+        return _PAIR_MISSING, labels
+    if not bad and closed and not pending:
+        return None, labels
+    if not bad and pending:
+        matched = [r for r in pending.values() if "genericStopSeq" in r]
+        if evidence is not None:
+            evidence.extend(dict(playingId=r["pid"], emitterId=r["emitter"], startSeq=r["start"],
+                                 genericStopSeq=r["genericStopSeq"]) for r in matched)
+        if len(matched) == len(pending):
+            return "AUDIO_GENERIC_STOP_UNPROVEN", labels
+    return _PAIR_MISSING, labels
+
+
+def loop_closed(rows, tag):
+    return case_audio(rows, tag)[0] is None
+
+
+def _legacy_loop_closed(rows,tag):
     active=False
     pending={}
     closed=False
@@ -414,9 +653,12 @@ def loop_closed(rows,tag):
         if e["type"]=="case_begin": active=p.get("caseId")==tag
         elif e["type"]=="case_end" and active: break
         elif active and e["type"] in ("audio_event","audio_stop"):
-            if p.get("op") not in ("post","stop_id","stop_name"): continue
-            if p.get("op")=="post" and (not p.get("emitterId") or "loop" not in str(p.get("eventName")).lower()):
-                continue
+            if p.get("op") not in ("post","stop_id","stop_name") or not _filtered_ok(p, tag): continue
+            if p.get("op") == "post":
+                name = str(p.get("eventName")).casefold()
+                if (not p.get("emitterId") or "loop" not in name or name.startswith("play_env_")
+                        or (name.startswith("play_wpn_") and not _weapon_cue(name))):
+                    continue
             before=len(pending)
             if audio_step(pending,p,tag,e["seq"]): return False
             closed |= len(pending)<before
@@ -493,11 +735,19 @@ def analyze(root, state):
 
         streams = {}
         expected = [f"gun_{i}_{actor}" for i in batch for actor in actors]
+        audio_pairs = {}
         for role in ROLES:
             rows, errors = read_role(d, role)
             streams[role] = rows
             for err in errors:
                 issue(None, "RED", "DUO_VETO", shard, role, detail=err)
+            audio_labels = {}
+            for tag in expected:
+                evidence = []
+                pair, labels = case_audio(rows, tag, role, evidence)
+                audio_pairs[role, tag] = pair, evidence
+                audio_labels.update(labels)
+            raw_only = _unmirrored_loops(rows)
             pending, current, pos = {}, None, 0
             audio = True
             if sum(x["type"] == "probe_awake" for x in rows) != 1:
@@ -517,19 +767,55 @@ def analyze(root, state):
                     else:
                         current = None
                         pos += 1
-                if kind == "audio_event" and audio:
+                if audio and kind in ("audio_event", "audio_stop", "audio_post_attempt"):
+                    tag = expected[pos] if current is not None else None
+                    op = p.get("op")
+                    if op == "post" and tag is not None and "caseId" in p and p["caseId"] != tag:
+                        # Sticky, regardless of which witness contradicts its window or whether it later stops.
+                        issue(current, "RED", "AUDIO_POST_CASE_CONFLICT", shard, role, seq, tag)
+                        continue
+                    if kind == "audio_post_attempt":
+                        pid = p.get("playingId")
+                        if op == "post" and _copy_change_ok(kind, p, tag) and pid in pending:
+                            # Even a one-shot raw post reusing this PID contradicts the old voice's attribution.
+                            # Do not add the one-shot to U6 or close the old voice.
+                            audio_labels.pop(pending[pid][1], None)
+                        if seq in raw_only:
+                            # Unknown emitter cannot justify an ENV/Gun attribution,
+                            # but it cannot erase a successful, nonzero playing ID.
+                            if type(p.get("emitterId")) is not int or not -2**31 <= p["emitterId"] < 2**31:
+                                p = {k: v for k, v in p.items() if k != "emitterId"}
+                        elif not _filtered_ok(p, tag) or p.get("executedOriginal") is not True:
+                            continue
+                        else:
+                            p = _raw_terminal(p)
+                            if p is None:
+                                continue
+                    elif not _filtered_ok(p, tag):
+                        continue
                     problem = audio_step(pending, p, current, seq)
+                    if problem == "DUPLICATE_AUDIO_ID":
+                        # A different start reused an open ID; its previous channel
+                        # must not soften a possible projectile leak.
+                        audio_labels.pop(pending[p["playingId"]][1], None)
                     if problem:
                         issue(None, "YELLOW", problem, shard, role, seq)
-                        audio = False
+                        # A malformed operation cannot erase the rest of this process's evidence.
                 if kind == "driver_milestone" and p.get("stage") == "scenario_done":
                     audio = False
             if pos != len(expected) or current is not None:
                 issue(None, "YELLOW", "INCOMPLETE_DIRECTION_ROSTER", shard, role)
             for play, (origin, start, name, emitter) in pending.items():
                 if origin is not None:
-                    issue(origin, "RED", "U6_UNCLOSED_LOOP", shard, role, start,
-                          f"eventName={name} playingId={play} emitterId={emitter}")
+                    label = audio_labels.get(start, {})
+                    level, code = "RED", "U6_UNCLOSED_LOOP"
+                    detail = f"eventName={name} playingId={play} emitterId={emitter}"
+                    if label.get("channel") == "env":
+                        level, code = "YELLOW", "ENV_LOOP_TAIL_UNPROVEN"
+                    elif records[origin]["isAudioLoop"] is True and "genericStopSeq" in label:
+                        level, code = "YELLOW", "U6_GENERIC_STOP_UNPROVEN"
+                        detail += " genericStopSeq=" + str(label["genericStopSeq"])
+                    issue(origin, level, code, shard, role, start, detail)
 
         for veto in validate_duo(r, streams, a.get("exitCode"), "gun_sweep"):
             issue(None, veto["status"], "DUO_GATE", shard, detail=veto["detail"])
@@ -571,8 +857,13 @@ def analyze(root, state):
                     issue(i, amount, reason, shard, actor)
                 if item["isAudioLoop"] is True:
                     for listener in ROLES:
-                        if not loop_closed(streams[listener],leg["caseId"]):
-                            issue(i,"YELLOW","AUDIO_LOOP_PAIR_UNPROVEN",shard,listener)
+                        pair, evidence = audio_pairs.get((listener, leg["caseId"]), (_PAIR_MISSING, []))
+                        if evidence:
+                            item["legs"][-1].setdefault("audioGenericStop", {})[listener] = evidence
+                            issue(i, "YELLOW", "AUDIO_GENERIC_STOP_UNPROVEN", shard, listener,
+                                  evidence[0]["genericStopSeq"], leg["caseId"] + f" playingId={evidence[0]['playingId']}")
+                        if pair == _PAIR_MISSING:
+                            issue(i, "YELLOW", pair, shard, listener, detail=leg["caseId"])
                 if i in (196,333,384,608):
                     from analyze_gun_goop import grade
                     level,detail=grade(streams,i,actor)
