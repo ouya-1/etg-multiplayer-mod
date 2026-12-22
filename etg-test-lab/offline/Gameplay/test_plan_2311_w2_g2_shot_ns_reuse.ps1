@@ -179,6 +179,9 @@ using System.Reflection;
 using UnityEngine;
 namespace EtgMultiplayer {
 public partial class EtgMultiplayerPlugin {
+    // These gameplay shots have no authored-audio borrow (the real Site7 no-entry path).
+    private uint ProjectileAudioReservedWire(Projectile p) { return 0; }
+    private void ProjectileAudioBirth(Projectile p, uint shot) { }
     static int builds;
     internal static void G2NoteBuild(){builds++;}
     readonly List<byte[]> sent = new List<byte[]>();

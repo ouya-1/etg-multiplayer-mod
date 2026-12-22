@@ -156,6 +156,9 @@ using System.Reflection;
 using UnityEngine;
 namespace EtgMultiplayer {
     public partial class EtgMultiplayerPlugin {
+        // These gameplay shots have no authored-audio borrow (the real Site7 no-entry path).
+        private uint ProjectileAudioReservedWire(Projectile p) { return 0; }
+        private void ProjectileAudioBirth(Projectile p, uint shot) { }
         private readonly List<string> g5Trace = new List<string>();
         private readonly List<string> g5Violations = new List<string>();
         private readonly HashSet<int> g5RelayPoses = new HashSet<int>(), g5RelayEnds = new HashSet<int>();
