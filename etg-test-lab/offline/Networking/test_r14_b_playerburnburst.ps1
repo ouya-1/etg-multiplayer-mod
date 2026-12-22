@@ -78,7 +78,7 @@ $members = @(
     Member $world 'private bool TryGetClientWorldSender('
     $world.Substring($dispatch.SpanStart, $throughEffects[0].Span.End - $dispatch.SpanStart) + '}'
     $effects.ToString()
-    foreach ($name in 'AuthoredAudioDelivery','CrestOffering','CoopSignal','PlayerImpactAudio','ConsumablePickupVfx',
+    foreach ($name in 'CrestOffering','CoopSignal','PlayerImpactAudio','ConsumablePickupVfx',
         'CompatAttachedVfx','CoopPastDuel','CompatWorldPointVfx','CompatExploderVfx') {
         $wire = $name + 'Wire'
         $field = Get-TestMember -Index $wires -Id "F:EtgMultiplayer.$wire.Message"
@@ -87,7 +87,7 @@ $members = @(
 )
 $inputs = @(
     foreach ($name in 'Protocol','Transport','ReliableStream','PacketSlice','DoorLockWire','SharedKeysCore','DifficultyRules',
-        'ProjectileWire','PlayerBurnBurst','PlayerBurnBurstWire',
+        'AuthoredAudioDelivery','ProjectileWire','PlayerBurnBurst','PlayerBurnBurstWire',
         'EnemyReplicaRecoveryCore','PlayerItemPoof','PlayerItemPoofWire','PlayerDownwellAfterImage','PlayerDownwellAfterImageWire') {
         FixtureSource "EtgMultiplayer$name.cs"
     }

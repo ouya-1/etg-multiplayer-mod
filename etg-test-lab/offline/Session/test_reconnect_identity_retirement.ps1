@@ -154,6 +154,11 @@ try {
         if ($specifications.Contains('EtgMultiplayerSteamDirectory.cs')) { $specifications.Remove('EtgMultiplayerSteamDirectory.cs'); $specifications['EtgMultiplayerFoyerBossRush.cs'] = @('admissionAttemptId') }
         if ($currentOwners) { $specifications['EtgMultiplayerSessionAuthorityAccess.cs'] += 'runIdentityHello' }
     }
+    # Project the new Site7 retirement fields only on source revisions that consume them.
+    $projectileRetirement = $standaloneAdmission -and (Read-Member (Read-Type 'EtgMultiplayerSessionAuthorityAccess.cs' 'EtgMultiplayerPlugin') 'RetireRemoteIdentity').Contains('retiredProjectileOrigins')
+    if ($projectileRetirement) {
+        $specifications['EtgMultiplayerSessionAuthorityAccess.cs'] += 'retiredProjectileOrigins','retiredProjectileOrder','retiredProjectileWire','retiredProjectileEpoch'
+    }
     $generated = [Text.StringBuilder]::new()
     $null = $generated.AppendLine('using System; using System.Collections.Generic; using System.Net; using System.Runtime.InteropServices; using UnityEngine;')
     foreach ($unit in $units) {
@@ -162,6 +167,10 @@ try {
         $null = $generated.AppendLine($unitRoot.Members[0].ToString())
     }
     if ($authority) { $null = $generated.AppendLine($authority.Core) }
+    if ($projectileRetirement) {
+        $capacity = Read-Member (Read-Type 'EtgMultiplayerAuthoredAudioDelivery.cs' 'AuthoredAudioDeliverySender') 'Capacity'
+        $null = $generated.AppendLine('namespace EtgMultiplayer { internal static class AuthoredAudioDeliverySender {' + $capacity + '} }')
+    }
     $null = $generated.AppendLine('namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     if ($authority) { $null = $generated.AppendLine($authority.Members) }
     if ($currentOwners) {
@@ -182,6 +191,8 @@ try {
     }
     # Only native cleanup endpoints; retirement and roster logic remain product.
     $null = $generated.AppendLine(@'
+    // Audio packet delivery is outside this identity fixture; retain a clearable per-instance inbox.
+    readonly Queue<byte[]> authoredAudioInbox = new Queue<byte[]>();
     readonly object[] primaryInbox = new object[MaxPeers + 1];
     readonly Dictionary<int, ulong> goopPeerSentDefFingerprints = new Dictionary<int, ulong>();
     int coinAttractSnapshotFrame;

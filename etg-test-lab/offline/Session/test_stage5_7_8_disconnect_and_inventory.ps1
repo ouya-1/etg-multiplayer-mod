@@ -161,6 +161,8 @@ public sealed class Stage578 {
     Dictionary<Guid,object> participants = new Dictionary<Guid,object>();
     HashSet<Peer> hitHistories = new HashSet<Peer>();
     List<int> coopSignals = new List<int>(), pendingDrillRoomEvents = new List<int>();
+    // Only the cleanup endpoint is in this disconnect fixture, not the audio delivery protocol.
+    readonly Queue<byte[]> authoredAudioInbox = new Queue<byte[]>();
     readonly List<string> events = new List<string>();
     int restores, crest, shop, ark;
     Action native;
@@ -222,8 +224,10 @@ public sealed class Stage578 {
         p.pendingClientJournal.version++;
         Check("changed snapshot cannot reuse or replay credential", !p.PrepareRecoveryForFloorLoad() && p.restores == 1);
         var journal = p.pendingClientJournal; var credential = p.clientInventoryPreparation;
+        p.authoredAudioInbox.Enqueue(new byte[1]);
         p.DropConnection(p.manualPeer, new Peer { participantId = p.hostId, assignedSlot = 1 }, "expired");
         Check("detach clears link, input, cameras and handshake; retains journal and ghost wait",
+            p.authoredAudioInbox.Count == 0 &&
             p.events.Contains("discard") && p.events.Contains("timeout") && p.events.Contains("ledger") &&
             p.events[p.events.Count-1].StartsWith("Connection expired:") &&
             p.link == LinkState.Connecting && p.linkError == "Host timed out; reconnecting." &&

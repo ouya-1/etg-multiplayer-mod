@@ -40,9 +40,11 @@ $captureEnd = One ($t.Members.Where({
     $_.Kind().ToString() -ceq 'FieldDeclaration' -and
     $_.Declaration.Variables[0].Identifier.ValueText -ceq 'AuthoredAudioPeerLimit'
 })) 'capture-only section boundary'
+# C9's capture state ends before the independent Site7 projectile-audio adapter.
+$site7 = One ($t.Members.Where({$_.Identifier.ValueText -ceq 'ProjectileAudioBorrow'})) 'site7 capture boundary'
 $capture = ($t.Members.Where({
     $_.SpanStart -lt $captureEnd.SpanStart -and
-    ($_.Kind().ToString() -cin 'ClassDeclaration','StructDeclaration','FieldDeclaration' -or
+    (($_.SpanStart -lt $site7.SpanStart -and $_.Kind().ToString() -cin 'ClassDeclaration','StructDeclaration','FieldDeclaration') -or
     $_.Identifier.ValueText -cin 'PlayerImpactTickCapture','PlayerImpactClearCaptureState','PlayerImpactRefreshOrigin')
 }) | ForEach-Object { $_.ToFullString() }) -join [Environment]::NewLine
 $mark = One ($t.Members.Where({
@@ -59,6 +61,9 @@ $protocol = Read-Root 'src/Networking/EtgMultiplayerProtocol.cs'
 $wireType = One ($protocol.DescendantNodes().Where({ $_.Kind().ToString() -ceq 'ClassDeclaration' -and $_.Identifier.ValueText -ceq 'WireProtocol' })) 'wire type'
 $revision = One ($wireType.Members.Where({$_.Kind().ToString() -ceq 'FieldDeclaration' -and $_.Declaration.Variables[0].Identifier.ValueText -ceq 'Revision'})) 'wire revision'
 $wireMax = One ($wireType.Members.Where({$_.Kind().ToString() -ceq 'FieldDeclaration' -and $_.Declaration.Variables[0].Identifier.ValueText -ceq 'MaxPeers'})) 'wire peer limit'
+$codecFields = foreach ($n in 'Magic','DatagramBudget','EnvelopeSize','MaxInnerPayload') {
+    (One ($wireType.Members.Where({$_.Declaration.Variables.Identifier.ValueText -ccontains $n})) $n).ToString()
+}
 $fixture = @"
 using System;
 using System.Collections.Generic;
@@ -66,8 +71,12 @@ using UnityEngine;
 $unity
 $akResult
 namespace EtgMultiplayer {
-    static class WireProtocol { $revision $wireMax }
+    static class WireProtocol { $revision $wireMax $codecFields }
     public partial class EtgMultiplayerPlugin : $port {
+        // This C9-only fixture never posts Site7 audio; keep the separate tick boundary observable.
+        int site7Ticks; void ProjectileAudioTick() { ++site7Ticks; }
+        sealed class TraceState { internal readonly Site7AudioTrace site7=new Site7AudioTrace(); }
+        readonly TraceState authoredAudioTransportState=new TraceState();
         $maxPeers
         $markDecl
         $mark
@@ -129,7 +138,7 @@ namespace EtgMultiplayer {
         {
             playerImpactHooksReady=true; Time.unscaledTime=1f;
             var p=new EtgMultiplayerPlugin {IsClient=client,hosting=!client,mySlot=slot};
-            p.TickPlayerImpactAudio(0.016f); return p;
+            p.TickPlayerImpactAudio(0.016f); Check(p.site7Ticks==1,"Site7 tick boundary"); return p;
         }
         static byte[] Packet(byte seat,ushort gen,uint id,ushort ord,uint millis,float x,string token,int count)
         {
@@ -280,7 +289,7 @@ namespace EtgMultiplayer {
     }
 }
 '@
-$files = @($domainPath, 'src/Networking/EtgMultiplayerAuthoredAudioPlayerImpactWire.cs',
+$files = @($domainPath, 'src/Presentation/EtgMultiplayerAuthoredAudioDelivery.cs', 'src/Networking/EtgMultiplayerAuthoredAudioPlayerImpactWire.cs',
     'src/Networking/EtgMultiplayerProjectileWire.cs', 'src/Gameplay/ItemsAndOther/Runtime/EtgMultiplayerOwnedAudioEmitter.cs') |
     ForEach-Object { Join-Path $root $_ }
 Invoke-P2Fixture $fixture $files 'EtgMultiplayer.EtgMultiplayerPlugin'

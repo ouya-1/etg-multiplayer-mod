@@ -239,6 +239,8 @@ namespace EtgMultiplayer { internal static class TeamRoomEntryFlow {' + (Read-Me
         $declarations.Add($writer[0].ToString())
     }
     $declarations.Add(@'
+    // Audio delivery is outside this stream fixture; retain an instance-local clearable inbox.
+    private readonly Queue<byte[]> authoredAudioInbox = new Queue<byte[]>();
     private long blankExecutions;
     private sealed class FlippableCover {
         private FlippableCover() { throw new NotSupportedException("Native table replay is outside this fixture"); }

@@ -139,8 +139,10 @@ namespace EtgMultiplayer {
     class SaveManager {public enum SaveSlot{A,B,C,D} public static SaveSlot CurrentSaveSlot=SaveSlot.A;}
 '@
     $r26Namespace
+    ('internal static class AuthoredAudioDeliverySender {' + (Get-T3Members AuthoredAudioDelivery Capacity AuthoredAudioDeliverySender) + '}')
     'public partial class EtgMultiplayerPlugin {'
     $r26Members
+    (Get-T3Members SessionAuthorityAccess 'retiredProjectileOrigins retiredProjectileOrder retiredProjectileWire retiredProjectileEpoch')
 @'
         const byte ProtocolRevision=Revision,MsgIdentity=6,MsgWorldEnvelope=0x7F,MsgPickupDrop=7;
         const int WorldEnvelopeSize=32,PickupSpawnLength=20,VitalsRecordSize=60,PickupGrantJournalCapacity=10000,PickupDropJournalCapacity=256;
