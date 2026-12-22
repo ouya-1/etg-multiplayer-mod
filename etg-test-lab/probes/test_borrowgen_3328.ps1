@@ -50,6 +50,8 @@ public class Probe3328 {
     static string Num(long n) {return n.ToString(System.Globalization.CultureInfo.InvariantCulture);} static string Yes(bool v){return v?"true":"false";}
     static bool Visible(object o){return false;}
     static object GateField(object o, string n) { return o.GetType().GetField(n).GetValue(o); }
+    void TraceBoundCaptureView(Projectile source,uint wire,int gen) {} // Independent component tree is exercised in test_3328_p3c_probe.ps1.
+    void ForgetFrozen(int gen) {} void DiscardFrozen(uint wire) {} void PublishFrozen(Projectile s,uint w,int g) {}
     void SyncFault(Exception e) {throw new Exception("production hook failed", e);}
     List<string> rows = new List<string>();
     void Add(string type,string payload){rows.Add("{\"type\":"+Quote(type)+",\"payload\":"+payload+"}");}
