@@ -19,6 +19,25 @@ def add(rows, role, before, kind, **kw):
     return x
 
 
+def proven_trail(rows, source, gen, wire, trail):
+    # Real probe owner binding and its frozen terminal. The receiver has its own local renderer.
+    frozen = dict(phase="fire", ownerSlot=0, part=2, sourceShot=source, borrowGen=gen, trail=trail,
+                  wire=wire, boundWire=wire, boundPart=2, boundFilter=-800-wire)
+    live = add(rows, "host", "gun_stop", "owned_trail_sample", **frozen, observedFrame=10,
+               ownerVerified=True, currentFilter=-800-wire, currentWire=wire, currentPart=2,
+               bindingState="verified", effectiveIndices=6, vertices=12, drawing=True)
+    return live
+
+
+def trail_end(rows, live):
+    p = live["payload"]
+    frozen = {k:p[k] for k in ("phase", "ownerSlot", "sourceShot", "borrowGen", "trail",
+                                "wire", "part", "boundWire", "boundPart", "boundFilter")}
+    return add(rows, "host", "gun_stop", "owned_trail_terminal", **frozen, observedFrame=12,
+               reason="destroyed", bindingState="missing", currentWire=0, currentPart=-1,
+               currentFilter=0, effectiveIndices=0)
+
+
 def ps(rows, role, kind):
     return [r["payload"] for r in rows[role] if r["type"] == kind]
 
@@ -38,11 +57,16 @@ class Oracles(unittest.TestCase):
         r=gun_rows()
         fire=next(x for x in r["client"] if x["payload"].get("phase")=="fire")
         fire["payload"]["mesh79"]=1
-        add(r,"host","gun_stop","shot_native",instance=21,gun=10)
-        own=add(r,"host","gun_stop","owned_trail_sample",sourceShot=21,wire=31,part=2,ownerSlot=0,ownerVerified=True)
+        own=proven_trail(r,101,1,31,-730)
+        end=trail_end(r,own)
         add(r,"client","tail_begin","mesh_view",ownerSlot=0,key=31,part=2,drawing=True,phase="fire",primary=False)["frame"]=fire["frame"]
         add(r,"client","tail_begin","mesh_end",wire=31,ownerSlot=0)
         self.assertEqual("GREEN",self.grade(r)["status"])
+        own["payload"]["borrowGen"]=end["payload"]["borrowGen"]=99
+        self.assertEqual("RED",self.grade(r)["status"])
+        del own["payload"]["borrowGen"]
+        self.assertEqual("RED",self.grade(r)["status"])
+        own["payload"]["borrowGen"]=end["payload"]["borrowGen"]=1
         own["payload"]["sourceShot"]=99
         self.assertEqual("RED",self.grade(r)["status"])
 

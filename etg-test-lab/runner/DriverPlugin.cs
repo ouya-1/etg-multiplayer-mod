@@ -2019,7 +2019,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                                     if (retiredAt < 0 && PickupRead(key + ".trail-end") == candidate)
                                     {
                                         retiredAt = SynNow;
-                                        trailDeadline = Math.Min(trailDeadline, retiredAt + .5);
+                                        trailDeadline = Math.Min(trailDeadline, retiredAt + 1.0);
                                     }
                                     bool log = SynNow >= sample;
                                     last = Census("tail", epoch, log);

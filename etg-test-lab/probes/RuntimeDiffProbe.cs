@@ -3324,6 +3324,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     {
         var p = active;
         p.gateCase = tag;
+        p.derivedBirths.Clear(); p.derivedEpoch++; p.ClearMeshBirths();
         p.gateId = id;
         p.gateSlot = slot;
         p.gateMeshViews.Clear(); p.gateMeshEnds.Clear();
@@ -3342,6 +3343,9 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         p.tracedBirth.Clear(); p.gateBorrow.Clear(); p.captureBorrow.Clear(); p.captureInstance.Clear(); p.nativeBorrow.Clear(); p.pendingSource.Clear();
         p.confirmedSource.Clear(); p.publishedSource.Clear();
     }
+
+    readonly HashSet<int> derivedBirths = new HashSet<int>();
+    int derivedEpoch;
 
     public static void SetItemObserverSlot(int slot) { active.remoteSlot = slot; }
     public static void GunGateFire() { active.gateArmed = true; }
@@ -3522,6 +3526,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     public static void EndGunGate()
     {
         active.FlushTrailWitnesses();
+        active.ClearMeshBirths();
         active.gateId = -1;
         active.gateCase = null;
         active.gateArmed = false;
@@ -3616,12 +3621,181 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         if (r != null) gateRenderers.Add(r);
     }
 
+    // Stamp the actual 0x79 registry admission. A census alone cannot distinguish
+    // a retained row from a new registration after a pooled projectile is borrowed again.
+    sealed class MeshBirth
+    {
+        internal object Registry, Row;
+        internal Projectile Source;
+        internal MeshFilter Filter;
+        internal int Gen, Part;
+        internal bool Sent;
+    }
+    readonly Dictionary<uint,MeshBirth> meshBirths = new Dictionary<uint,MeshBirth>();
+    void ClearMeshBirths() { meshBirths.Clear(); }
+    bool MeshEpoch(Projectile source, out int gen)
+    {
+        if (!gateBorrow.TryGetValue(source, out gen) || gen <= 0) return false;
+        bool found = false;
+        foreach (var e in gateBorrow)
+            if (e.Value == gen)
+            {
+                if (!ReferenceEquals(e.Key, source)) return false;
+                found = true;
+            }
+        return found;
+    }
+    bool UniqueMeshWire(IDictionary live, MeshFilter filter, uint wire)
+    {
+        foreach (DictionaryEntry entry in live)
+        {
+            if (ReferenceEquals(entry.Key, filter) || entry.Value == null) continue;
+            object f = GateField(entry.Value, "frame");
+            object h = f == null ? null : GateField(f, "shot");
+            if (h != null && (uint)GateField(h, "id") == wire) return false;
+        }
+        return true;
+    }
+    bool MeshOrigin(MeshFilter filter, Projectile source, int gen)
+    {
+        if (source == null || filter == null || gen <= 0 || !GateOwnerMatches(source)) return false;
+        var trail = filter.GetComponent<TrailController>();
+        TrailWitness w;
+        if (trail != null && gateTrails.TryGetValue(trail, out w))
+            return w.Case == gateCase && w.Slot == gateSlot && w.Gen == gen
+                && ReferenceEquals(w.Source, source) && w.OtherBirths == null;
+        return ReferenceEquals(filter.GetComponentInParent<Projectile>(), source);
+    }
+    static void MeshRegistered(object __instance, MeshFilter __0, object __1, bool __runOriginal)
+    {
+        var p = active;
+        if (!__runOriginal || p == null || !p.gateLocal || !p.gateArmed || String.IsNullOrEmpty(p.gateCase)
+            || __0 == null || __1 == null) return;
+        try
+        {
+            if (!ReferenceEquals(((IDictionary)__instance)[__0], __1)) return;
+            object frame = GateField(__1, "frame");
+            object header = frame == null ? null : GateField(frame, "shot");
+            uint wire = header == null ? 0 : (uint)GateField(header, "id");
+            if (wire == 0) return;
+            // A reused mesh wire in this case is ambiguous, even if its new source is ineligible.
+            if (p.meshBirths.ContainsKey(wire)) { p.meshBirths[wire] = null; return; }
+            p.meshBirths.Add(wire, null);
+            var source = GateField(__1, "projectile") as Projectile;
+            int gen, part = Convert.ToInt32(GateField(frame, "part"));
+            if (source == null || source.GetInstanceID() == 0 || __0.GetInstanceID() == 0
+                || !p.MeshEpoch(source, out gen) || !p.MeshOrigin(__0, source, gen)
+                || part < 0 || (bool)GateField(frame, "primaryBeam")) return;
+            p.meshBirths[wire] = new MeshBirth { Registry = __instance, Row = __1, Source = source,
+                Filter = __0, Gen = gen, Part = part };
+        }
+        catch (Exception e) { p.SyncFault(e); }
+    }
+    void ObserveMeshSources(object mod)
+    {
+        if (!gateLocal || !gateArmed || String.IsNullOrEmpty(gateCase) || meshBirths.Count == 0) return;
+        var live = (IDictionary)GateField(mod, "localPlayerMeshes");
+        foreach (var kv in meshBirths)
+        {
+            var b = kv.Value;
+            if (b == null || b.Sent || b.Filter == null || b.Source == null || !ReferenceEquals(live, b.Registry)
+                || !ReferenceEquals(live[b.Filter], b.Row) || !ReferenceEquals(GateField(b.Row, "projectile"), b.Source)) continue;
+            int gen;
+            object f = GateField(b.Row, "frame");
+            object h = f == null ? null : GateField(f, "shot");
+            if (h == null || (bool)GateField(f, "primaryBeam") || Convert.ToInt32(GateField(f, "part")) != b.Part
+                || (uint)GateField(h, "id") != kv.Key || !UniqueMeshWire(live, b.Filter, kv.Key)
+                || !MeshEpoch(b.Source, out gen) || gen != b.Gen || !RootedParent(b.Source, gen)
+                || !MeshOrigin(b.Filter, b.Source, gen)) continue;
+            Add("mesh_source_wire", "{\"caseId\":" + Quote(gateCase) + ",\"actorSlot\":" + Num(gateSlot)
+                + ",\"sourceShot\":" + Num(b.Source.GetInstanceID()) + ",\"borrowGen\":" + Num(gen)
+                + ",\"meshWire\":" + Num(kv.Key) + ",\"part\":" + Num(b.Part) + ",\"filter\":" + Num(b.Filter.GetInstanceID()) + "}");
+            b.Sent = true; // Frozen source/gen/filter/part and case-local unique wire: exact tuple.
+        }
+    }
+
+    sealed class DerivedEdge
+    {
+        internal Projectile Parent, Child;
+        internal int ParentGen, ChildGen, Epoch;
+    }
+    bool RootedParent(Projectile p, int gen)
+    {
+        return derivedBirths.Contains(gen) || (!p.SpawnedFromOtherPlayerProjectile && nativeBorrow.Contains(gen));
+    }
+    // Called only at the unique flagged, freshly instantiated child's native birth, never at census.
+    static DerivedEdge BeginDerived(Projectile parent, Projectile child)
+    {
+        var p = active;
+        int gen;
+        if (p == null || !p.gateLocal || !p.gateArmed || p.gateGun == null || p.gateOwner == null
+            || !ReferenceEquals(p.gateGun.CurrentOwner, p.gateOwner) || parent == null || child == null
+            || ReferenceEquals(parent, child) || !child.SpawnedFromOtherPlayerProjectile
+            || !ReferenceEquals(parent.Owner, p.gateOwner) || !p.gateBorrow.TryGetValue(parent, out gen)
+            || gen <= 0 || !p.RootedParent(parent, gen)) return null;
+        return new DerivedEdge { Parent = parent, Child = child, ParentGen = gen,
+            ChildGen = p.ObserveNativeBorrow(child), Epoch = p.derivedEpoch };
+    }
+    static void FinishDerived(DerivedEdge edge)
+    {
+        var p = active;
+        int pg, cg;
+        if (edge == null || p == null || !p.gateLocal || !p.gateArmed || p.gateGun == null || p.gateOwner == null
+            || !ReferenceEquals(p.gateGun.CurrentOwner, p.gateOwner) || edge.Epoch != p.derivedEpoch
+            || edge.Parent == null || edge.Child == null || !edge.Child.SpawnedFromOtherPlayerProjectile
+            || !ReferenceEquals(edge.Parent.Owner, p.gateOwner) || !ReferenceEquals(edge.Child.Owner, p.gateOwner)
+            || !p.gateBorrow.TryGetValue(edge.Parent, out pg) || pg != edge.ParentGen || pg <= 0
+            || !p.gateBorrow.TryGetValue(edge.Child, out cg) || cg != edge.ChildGen || cg <= 0 || cg == pg
+            || !p.RootedParent(edge.Parent, pg) || !p.derivedBirths.Add(cg)) return;
+        p.Add("shot_derived", "{\"caseId\":" + Quote(p.gateCase) + ",\"actorSlot\":" + Num(p.gateSlot)
+            + ",\"gun\":" + Num(p.gateGun.PickupObjectId) + ",\"parentInstance\":" + Num(edge.Parent.GetInstanceID())
+            + ",\"parentBorrowGen\":" + Num(pg) + ",\"childInstance\":" + Num(edge.Child.GetInstanceID())
+            + ",\"childBorrowGen\":" + Num(cg) + "}");
+    }
+    // The method is void: a postfix has no child result and argument 0 is only the prefab.
+    // Keep the actual flag receiver and the two epochs in an IL local unique to this invocation.
+    static IEnumerable<CodeInstruction> ObserveDerivedSpawn(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
+    {
+        var code = instructions.ToList();
+        var flag = AccessTools.Field(typeof(Projectile), "SpawnedFromOtherPlayerProjectile");
+        var parent = AccessTools.Field(typeof(SpawnProjModifier), "p");
+        var spawn = AccessTools.Method(typeof(SpawnManager), "SpawnProjectile",
+            new[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion), typeof(bool) });
+        int mark = code.FindIndex(x => x.opcode == OpCodes.Stfld && Equals(x.operand, flag));
+        int born = code.FindIndex(x => x.Calls(spawn));
+        if (flag == null || parent == null || born < 1 || mark < born + 3 || code[born-1].opcode != OpCodes.Ldc_I4_1
+            || code.Count(x => x.Calls(spawn)) != 1 || code.Count(x => x.opcode == OpCodes.Stfld && Equals(x.operand, flag)) != 1
+            || !code[mark-2].IsLdloc() || code[mark-1].opcode != OpCodes.Ldc_I4_1
+            || code.Count(x => x.opcode == OpCodes.Ret) != 1 || code.Any(x => x.blocks.Count != 0))
+            throw new InvalidOperationException("SpawnProjModifier.SpawnProjectile: unsupported derived-birth IL");
+        var state = generator.DeclareLocal(typeof(DerivedEdge));
+        var ret = code.Single(x => x.opcode == OpCodes.Ret);
+        var load = new CodeInstruction(OpCodes.Ldloc, state);
+        load.labels.AddRange(ret.labels); ret.labels.Clear();
+        code.InsertRange(code.IndexOf(ret), new[] { load,
+            new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(RuntimeDiffProbe), "FinishDerived")) });
+        code.InsertRange(mark + 1, new[] { new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(OpCodes.Ldfld, parent),
+            new CodeInstruction(code[mark-2].opcode, code[mark-2].operand),
+            new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(RuntimeDiffProbe), "BeginDerived")), new CodeInstruction(OpCodes.Stloc, state) });
+        code.InsertRange(0, new[] { new CodeInstruction(OpCodes.Ldnull), new CodeInstruction(OpCodes.Stloc, state) });
+        return code;
+    }
+
+    string ViewBorrowField(Component source)
+    {
+        var shot = source as Projectile;
+        int gen;
+        return gateLocal && shot != null && gateOwner != null && ReferenceEquals(shot.Owner, gateOwner)
+            && gateBorrow.TryGetValue(shot, out gen) && gen > 0 ? ",\"borrowGen\":" + Num(gen) : "";
+    }
+
     void TraceNativeView(Component source, string phase)
     {
         var missile = source as RobotechProjectile;
         string fields = "{\"caseId\":" + Quote(gateCase) + ",\"phase\":" + Quote(phase)
             + ",\"instance\":" + Num(source.GetInstanceID()) + ",\"kind\":" + Quote(source.GetType().Name)
             + ",\"object\":" + Num(source.gameObject.GetInstanceID()) + ",\"position\":" + Quote(source.transform.position.ToString());
+        fields += ViewBorrowField(source);
         if (missile != null)
             fields += ",\"mode\":" + Quote(GateField(missile, "m_mode").ToString())
                 + ",\"hasTarget\":" + Yes(GateField(missile, "m_currentTarget") != null)
@@ -3779,6 +3953,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         object mod = Read(syncModInst, null);
         gateLive.Clear();
         if (gateArmed && gateLocal) TraceProduction(mod);
+        if (gateArmed && gateLocal) ObserveMeshSources(mod);
         gateDrawn.Clear();
         int shadow = 0, wire = 0, mesh = 0, hidden = 0, flashes = 0, example = 0;
         bool traceView = traceNativeView && gateArmed && publish;
@@ -4002,6 +4177,13 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             foreach (string name in new[] { "DoPostProcessProjectile", "CustomPostProcessProjectile" })
                 Patch(AccessTools.Method(typeof(PlayerController), name), "GatePostprocessBefore", null);
             Patch(capture, "GateCaptureBefore", "GateCaptureAfter");
+            var localMesh = t.GetNestedType("LocalPlayerMesh", BindingFlags.NonPublic);
+            var registry = localMesh == null ? null : localMesh.GetNestedType("Registry", BindingFlags.Public);
+            if (registry == null) throw new TypeLoadException("LocalPlayerMesh.Registry");
+            Patch(AccessTools.Method(registry, "Register"), null, "MeshRegistered");
+            var derive = SyncMethod(typeof(SpawnProjModifier), "SpawnProjectile", typeof(void), false,
+                typeof(Projectile), typeof(Vector3), typeof(float), typeof(SpeculativeRigidbody));
+            harmony.Patch(derive, transpiler: new HarmonyMethod(typeof(RuntimeDiffProbe), "ObserveDerivedSpawn"));
         }
         Patch(drive, "SyncBefore", "SyncAfter");
         Patch(tick, null, "SyncShot");
@@ -4009,7 +4191,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         Patch(mesh, null, "SyncMesh");
         traceShotPath = Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO") == "gun_sweep"
             && File.Exists(Path.Combine(Environment.GetEnvironmentVariable("ETG_LAB_OUT_DIR"), "shot-trace.test"));
-        traceNativeView = traceShotPath && File.Exists(Path.Combine(Path.GetDirectoryName(Environment.GetEnvironmentVariable("ETG_LAB_OUT_DIR")), "capture.test"));
+        traceNativeView = traceShotPath;
         Type drv = AccessTools.TypeByName("EtgLabDriver");
         MethodInfo emitEv = drv == null ? null : AccessTools.Method(drv, "EmitEvent", new[] { typeof(string), typeof(string) });
         if ((synMode || itemMode) && emitEv == null) throw new MissingMethodException("EtgLabDriver.EmitEvent");

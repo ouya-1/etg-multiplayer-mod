@@ -63,6 +63,7 @@ public class Shot{public uint id;} public class Frame{public Shot shot;public by
 public class Row{public Projectile projectile;public Frame frame;}
 public class Mod{public Hashtable localPlayerMeshes=new Hashtable();}
 public class ProbeTrail3328{
+    void ClearMeshBirths(){} // Other projection verifies mesh registry state.
     static ProbeTrail3328 active;int gateId,gateSlot,remoteSlot,gateSourceShot,nextBorrow; string gateCase;
     bool gateArmed,gateLocal,gateSeen,gateFlashSeen;GameActor gateOwner;Gun gateGun;
     Dictionary<Projectile,int> gateBorrow=new Dictionary<Projectile,int>();
