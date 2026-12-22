@@ -382,6 +382,7 @@ namespace EtgMultiplayer
             public SourceSampleClock clock;
             public tk2dSprite visual;
             public bool shell, neutralVisual, derivedVisual;
+            public tk2dBaseSprite sampledTrailArt, boundTrailArt;
             public ReplaySpriteMesh mesh;
             public PlayerShotAfterImage afterImage;
             public float height;
@@ -434,6 +435,7 @@ namespace EtgMultiplayer
 
         private static void ResetTeammateShot(PlayerShot shot, PlayerShotOwnerLease lease, int clockCalibration, bool localOnly = false)
         {
+            shot.sampledTrailArt = shot.boundTrailArt = null;
             shot.productionLease = 0;
             shot.ownerLease = lease;
             if (shot.frame == null) shot.frame = new NetworkProjectile();
@@ -953,6 +955,8 @@ namespace EtgMultiplayer
         {
             Projectile projectile = shot.frame.projectile;
             tk2dBaseSprite sprite = PlayerShotSprite(projectile);
+            // A detached bound child is not a body pose, even when Projectile.sprite still caches it.
+            if (SameBoundTrailArt(shot, sprite)) sprite = null;
             // Finish native reads first. Forget may latch a terminal pose during any of them.
             Vector2 velocity = projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero;
             velocity *= BraveTime.DeltaTime > 0f ? Time.timeScale : 0f;
@@ -999,6 +1003,7 @@ namespace EtgMultiplayer
                     foreach (Renderer body in playerShotBodyRenderers)
                     {
                         if (body == null || !body.enabled || !body.gameObject.activeInHierarchy) continue;
+                        if (shot.boundTrailArt != null && ReferenceEquals(body, shot.boundTrailArt.renderer)) continue;
                         if (!PlayerShotRendererHasGeometry(body)) continue;
                         flags |= 1;
                         break;
@@ -1013,12 +1018,31 @@ namespace EtgMultiplayer
             frame.angle = angle;
             // Sprite-less shells use the root appearance. A bound sprite shot whose child
             // detached uses the root pose but keeps the last sampled art, never sprite 0.
-            if (sprite == null && frame.kind != CompatShotShell.Kind) return;
+            if (sprite == null && frame.kind != CompatShotShell.Kind)
+            {
+                if (SameBoundTrailArt(shot, shot.sampledTrailArt))
+                    frame.flags = (byte)((frame.flags & ~1) | (flags & 1));
+                return;
+            }
+            shot.sampledTrailArt = sprite;
             frame.spriteId = spriteId;
             frame.scale = scale;
             frame.flags = flags;
             shot.height = height;
             shot.color = color;
+        }
+
+        private static bool SameBoundTrailArt(PlayerShot shot, tk2dBaseSprite sampled)
+        {
+            return !ReferenceEquals(shot.boundTrailArt,null) && ReferenceEquals(sampled,shot.boundTrailArt);
+        }
+
+        private static void BindRegisteredTrailArt(PlayerShot shot, tk2dBaseSprite sprite, uint id, ulong lease)
+        {
+            if (id == 0 || shot.frame.id != id || shot.productionLease != lease || shot.shell
+                || !ReferenceEquals(shot.sampledTrailArt, sprite) || (shot.frame.flags & PlayerShotTerminalReplay) != 0) return;
+            shot.boundTrailArt = sprite;
+            ReadLocalPlayerShot(shot);
         }
 
         private static bool PlayerShotHasIndexedMesh(Mesh mesh)

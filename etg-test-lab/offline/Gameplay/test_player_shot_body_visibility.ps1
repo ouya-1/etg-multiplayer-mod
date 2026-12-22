@@ -155,3 +155,49 @@ $cs += 'namespace EtgMultiplayer { internal static partial class CompatShotShell
 Add-Type -TypeDefinition $cs -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 $count=[EtgMultiplayer.EtgMultiplayerPlugin]::RunVisibility()
 Write-Host "PASS: $count source-sampling/receiver checks (modeled Unity; no game)"
+
+# W3: exercise the same compiled sender, receiver and pool.
+$type=[EtgMultiplayer.EtgMultiplayerPlugin]
+$members=[Reflection.BindingFlags]'NonPublic,Public,Static,Instance'
+function Invoke-Method($name,$target,[object[]]$values) {
+    $method=$type.GetMethod($name,$members)
+    if ($null -eq $method) { throw "Production projection missing: $name" }
+    $method.Invoke($target,$values)
+}
+$plugin=[Activator]::CreateInstance($type)
+$native=[Activator]::CreateInstance($type.GetNestedType('Children',[Reflection.BindingFlags]'NonPublic'),$true)
+$shot=Invoke-Method AcquireTeammateShot $plugin @($null,[int]0)
+$sprite=[UnityEngine.tk2dBaseSprite]::new()
+$sprite.Collection=[UnityEngine.Collection]::new()
+$sprite.FlipX=$true
+$native.sprite=$sprite
+$shot.frame.projectile=$native; $shot.frame.kind=2; $shot.frame.template=38
+$shot.frame.id=42; $shot.productionLease=7
+$view=[UnityEngine.tk2dSprite]::new()
+$checks=0
+function Require([bool]$v,$label){ if (!$v) {throw $label}; $script:checks++ }
+Invoke-Method ReadLocalPlayerShot $null @($shot)
+Invoke-Method Apply $null @($shot,$view)
+Require ($view.renderer.enabled -and $shot.frame.flags -eq 3) 'known art not visible before handoff'
+# A drawable sibling exists but is NOT the trail renderer. Stale lease must not bind.
+$f=[UnityEngine.MeshFilter]::new(); $f.sharedMesh=[UnityEngine.Mesh]::new()
+$f.sharedMesh.vertexCount=4; $f.sharedMesh.indexCounts=[uint32[]]@(6)
+$body=[UnityEngine.MeshRenderer]::new(); $body.localComponent=$f
+$native.children.Add($sprite.renderer); $native.children.Add($body)
+Invoke-Method BindRegisteredTrailArt $null @($shot,$sprite,[uint32]42,[uint64]6)
+Require ($null -eq $shot.boundTrailArt) 'stale lease bound'
+Invoke-Method BindRegisteredTrailArt $null @($shot,$sprite,[uint32]42,[uint64]7)
+Invoke-Method Apply $null @($shot,$view)
+Require ([object]::ReferenceEquals($shot.boundTrailArt,$sprite) -and $shot.frame.flags -eq 3 -and $view.renderer.enabled) 'independent indexed mesh hidden'
+$f.sharedMesh.indexCounts=[uint32[]]@(0)
+Invoke-Method ReadLocalPlayerShot $null @($shot)
+Invoke-Method Apply $null @($shot,$view)
+Require ($shot.frame.flags -eq 2 -and !$view.renderer.enabled) 'own trail leaked or flip lost'
+$f.sharedMesh.indexCounts=[uint32[]]@(6)
+Invoke-Method ReadLocalPlayerShot $null @($shot)
+Invoke-Method Apply $null @($shot,$view)
+Require ($shot.frame.flags -eq 3 -and $view.renderer.enabled) 'independent geometry appeared after handoff but not visible'
+Invoke-Method ReleaseTeammateShotToPool $plugin @($shot)
+$again=Invoke-Method AcquireTeammateShot $plugin @($null,[int]0)
+Require ([object]::ReferenceEquals($again,$shot) -and $null -eq $again.sampledTrailArt -and $null -eq $again.boundTrailArt -and $again.frame.flags -eq 0) 'pool retained trail state'
+"PASS W3: $checks bound-trail sender/receiver/pool checks"
