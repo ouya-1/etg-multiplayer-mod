@@ -16,7 +16,7 @@ Dictionary<BeamController,int> beamGenerations=new Dictionary<BeamController,int
 class File{public static bool Exists(string s){return Path.GetFileName(s)=="shot-trace.test";}}
 class Environment{public static string GetEnvironmentVariable(string k){return k=="ETG_LAB_SCENARIO"?"gun_sweep":"out";}}void Config(){
 '@
-$src+=(Part '        traceShotPath = Environment.' '        Type drv =')+'}'+(Part '    int ObserveNativeBorrow(' '    // Product capture')+(Part '    sealed class DerivedEdge' '    // The method is void:')+(Part '    string ViewBorrowField(' '    void TraceNativeView(')
+$src+=(Part '        string traceScenario = Environment.GetEnvironmentVariable(' '        p4Trace = traceShotPath')+'}'+(Part '    int ObserveNativeBorrow(' '    // Product capture')+(Part '    sealed class DerivedEdge' '    // The method is void:')+(Part '    string ViewBorrowField(' '    void TraceNativeView(')
 $src+=(Part '    sealed class MeshBirth' '    sealed class DerivedEdge')+(Part '    bool GateOwnerMatches(' '    int ObserveNativeBorrow(')
 foreach($call in @('p.ClearMeshBirths();','active.ClearMeshBirths();','if (gateArmed && gateLocal) ObserveMeshSources(mod);','Patch(AccessTools.Method(registry, "Register"), null, "MeshRegistered");')){if(!$s.Contains($call)){throw $call}}
 if(!(Part '    public static void BeginGunGate(' '    public static void SetItemObserverSlot').Contains('p.ClearMeshBirths();') -or !(Part '    public static void EndGunGate()' '    static bool Visible').Contains('active.ClearMeshBirths();')){throw 'mesh lifecycle'}
