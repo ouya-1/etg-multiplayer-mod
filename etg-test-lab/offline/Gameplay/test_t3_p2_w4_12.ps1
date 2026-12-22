@@ -159,7 +159,9 @@ using TransportPort = EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioTransport
 namespace EtgMultiplayer {
 internal struct PeerHandle { }
 internal enum SendResult { Sent, Failed, BufferConsumed }
+internal sealed class Site7AudioTrace { }
 internal class AuthoredAudioDeliverySender {
+    internal Site7AudioTrace Site7;
     public AuthoredAudioDeliverySender(ulong stream, byte revision, bool sack) {}
     internal bool accepted;
     internal int completions;
@@ -177,6 +179,7 @@ public class EtgMultiplayerPlugin
     internal class AuthoredAudioTransportState
     {
         internal readonly AuthoredAudioTransport Transport = new AuthoredAudioTransport();
+        internal readonly Site7AudioTrace site7 = new Site7AudioTrace();
         public bool authoredAudioUplinkScopeSet;
         public ulong authoredAudioNextStream;
         public Guid authoredAudioUplinkWire;

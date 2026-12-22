@@ -209,6 +209,9 @@ class Probe {
     HashSet<uint> localProjectileContacts = new HashSet<uint>();
     void StopRemoteProjectilePresentation(uint id, Projectile p, bool native) {}
     static void ForgetShadowProjectile(Projectile p) {}
+    // No Site7 audio borrow in this projectile lifecycle fixture.
+    void ProjectileAudioRetire(Projectile p) {}
+    void ProjectileAudioDestroyGrace(Projectile p) {}
     void RetireProjectileReflectionLease(Projectile p) {}
     void RetireHostProjectileReflection(Projectile p, bool flag) {}
     void ForgetLocalPlayerShot(Projectile p, bool flag = true) {}

@@ -138,6 +138,8 @@ public sealed class EtgMultiplayerPlugin
     }
     static class Time { public static float unscaledTime; }
     static class Dungeonator { public static class Dungeon { public static bool IsGenerating; } }
+    // Local stand-in for the Site7 storage-ACKed inbox at the disconnect boundary.
+    readonly Queue<byte[]> authoredAudioInbox = new Queue<byte[]>();
     bool IsClient, settlement;
     int floorWork, restored, healed, pastQueue, ghostIcons;
     class SteamSocketSend {}

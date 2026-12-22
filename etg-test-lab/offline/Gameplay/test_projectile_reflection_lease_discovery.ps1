@@ -186,6 +186,8 @@ $parts = @(
     Pick (ReflectionUnit Agunim).Members[0] @('IsReflectable')
     '} public partial class EtgMultiplayerPlugin : ReflectionTransportFlow.IPort<EtgMultiplayerPlugin.ReflectionTransportPeer> {'
     @'
+    // This reflection-only fixture installs no Site7 borrow.
+    private void ProjectileAudioRetire(Projectile p) { }
     Dictionary<int,ReflectionTransportPeer> ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Peers { get { return reflectionTransportPeers; } }
     ReflectionTransportFlow.ScopeState ReflectionTransportFlow.IPort<ReflectionTransportPeer>.Scope {
         get { return reflectionTransportScope; } set { reflectionTransportScope = value; }
