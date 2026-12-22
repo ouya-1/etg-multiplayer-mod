@@ -62,9 +62,172 @@ def shared_draw():
     return rows, fire, projection
 
 
+def p3(rows, kind, *, before="gun_stop", **fields):
+    row = add(rows, "host", before, kind)
+    p = dict(event=kind, case="gun_10_host", slot=0, frame=row["frame"], **fields)
+    if kind == "beam_derived":
+        p.update(floor=row["floor"], room=row["room"])
+    row["payload"] = p
+    return row
+
+
+def root_view(rows):
+    row = add(rows, "host", "gun_stop", "shot_view", instance=-71, object=-700, borrowGen=1,
+              renderer=-270, drawing=True, phase="fire")
+    row["payload"]["kind"] = "BasicBeamController"
+    return row
+
+
+def bound_leg():
+    rows, fire, _ = leg("mesh79_primary")
+    root_view(rows)
+    p3(rows, "beam_mesh_bind", beamInstance=-71, beamBorrowGen=1,
+       meshWire=99, part=0, partRole="main", renderer=-270)
+    p3(rows, "beam_mesh_bind", beamInstance=-71, beamBorrowGen=1,
+       meshWire=122, part=3, partRole="extra", renderer=-271)
+    main = next(r for r in rows["client"] if r["type"] == "mesh_view")
+    main["payload"]["vertices"] = 6
+    extra = copy_sample(rows, "client", main, main["frame"], key=122, part=3,
+                        renderer=-811, primary=False, vertices=8)
+    add(rows, "client", "tail_begin", "client_sync_witness", version=2, remoteSlot=0,
+        pickupObjectId=10, route="mesh79_generic", entityId=122, visualId=-811, primary=False)
+    fire.update(mesh79=2, drawable=2)
+    return rows, main, extra
+
+
+def bound_child_leg():
+    rows, main, extra = bound_leg()
+    edge = dict(parentInstance=-71,parentBorrowGen=1,childInstance=-73,childBorrowGen=2)
+    p3(rows,"beam_derived",reason="reflected_birth",**edge)
+    p3(rows,"beam_mesh_bind",beamInstance=-73,beamBorrowGen=2,meshWire=123,part=4,partRole="child",renderer=-901)
+    p3(rows,"beam_derived",before="owner_quiet",reason="destroying",**edge)
+    copy_sample(rows,"client",extra,main["frame"],key=123,part=4,renderer=-902)
+    fire = next(r["payload"] for r in rows["client"] if r["type"] == "shot_census" and r["payload"].get("phase") == "fire")
+    fire.update(mesh79=3,drawable=3)
+    return rows, fire
+
+
 class BeamDedup(unittest.TestCase):
     def grade(self, rows):
         return grade_projectile_tail(rows, 10, "host")
+    def test_derived_beam_requires_root_scope_generation_and_retirement(self):
+        for damage in ("none", "room", "generation", "orphan", "leave", "no_root_gen", "wrong_root_gen",
+                       "conflicting_views", "missing_source_bind", "missing_child_draw"):
+            rows, _, projection = leg()
+            root = root_view(rows)
+            if damage == "no_root_gen": del root["payload"]["borrowGen"]
+            if damage == "wrong_root_gen": root["payload"]["borrowGen"] = 43
+            if damage == "conflicting_views": copy_sample(rows, "host", root, root["frame"], borrowGen=43)
+            edge = dict(parentInstance=-71, parentBorrowGen=1, childInstance=-73, childBorrowGen=2)
+            child = p3(rows, "beam_derived", reason="subbeam_birth", **edge)
+            if damage != "leave":
+                p3(rows, "beam_derived", before="owner_quiet", reason="destroying", **edge)
+            if damage != "missing_source_bind":
+                p3(rows, "beam_mesh_bind", beamInstance=-73, beamBorrowGen=2, meshWire=123, part=4,
+                   partRole="child", renderer=-901)
+            if damage != "missing_child_draw":
+                add(rows, "client", "tail_begin", "mesh_view", key=123, part=4, phase="fire", ownerSlot=0,
+                    primary=False, renderer=-902, vertices=6, drawing=True)["frame"] = projection["frame"]
+            if damage in ("missing_source_bind", "missing_child_draw"):
+                # An unrelated peer beam restores exactly the expected *count*.
+                add(rows, "client", "tail_begin", "client_sync_witness", route="shadow_beam", entityId=-18,
+                    visualId=-502, version=2, remoteSlot=0, pickupObjectId=10)
+            if damage == "room": child["payload"]["room"] = "wrong"
+            if damage == "generation": del child["payload"]["childBorrowGen"]
+            if damage == "orphan": child["payload"]["parentBorrowGen"] = 99
+            z = self.grade(rows)
+            self.assertEqual(z["status"] == "GREEN", damage == "none", z["issues"])
+            if damage != "none":
+                self.assertEqual("RED", z["status"])
+                code = ("BEAM_PART_RECEIVER_UNPROVEN" if damage in ("missing_source_bind", "missing_child_draw")
+                        else "INVALID_DERIVED_BEAM")
+                self.assertIn(code, str(z["issues"]))
+
+    def grade_root_view_at(self, anchor_type, *, after=False):
+        rows, _ = bound_child_leg()
+        host = rows["host"]
+        view, = (r for r in host if r["type"] == "shot_view")
+        anchor = next(r for r in host if r["type"] == anchor_type)
+        host.remove(view)
+        host.insert(host.index(anchor) + int(after), view)
+        view["frame"] = anchor["frame"]
+        for seq, row in enumerate(host, 1):
+            row["seq"] = seq
+        return self.grade(rows)
+
+    def test_root_view_same_frame_before_enter_is_not_evidence(self):
+        z = self.grade_root_view_at("beam_enter")
+        self.assertEqual("RED", z["status"], z["issues"])
+        self.assertIn("INVALID_DERIVED_BEAM", str(z["issues"]))
+        self.assertFalse(z["witness"].get("verifiedDerivedBeams"))
+
+    def test_root_view_same_frame_after_leave_is_not_evidence(self):
+        z = self.grade_root_view_at("beam_leave", after=True)
+        self.assertEqual("RED", z["status"], z["issues"])
+        self.assertIn("INVALID_DERIVED_BEAM", str(z["issues"]))
+        self.assertFalse(z["witness"].get("verifiedDerivedBeams"))
+
+    def test_root_view_after_bind_inside_same_frame_boundary_is_evidence(self):
+        # gun_stop shares the enter frame and follows all bindings; beam_leave is the other edge.
+        for anchor in ("gun_stop", "beam_leave"):
+            with self.subTest(anchor=anchor):
+                z = self.grade_root_view_at(anchor)
+                self.assertEqual("GREEN", z["status"], z["issues"])
+                self.assertEqual([(-73, 2)], z["witness"]["verifiedDerivedBeams"])
+
+    def test_exact_same_frame_draw_is_not_set_deduplicated(self):
+        for which in (1, 2):
+            rows, *views = bound_leg()
+            view = views[which-1]
+            copy_sample(rows, "client", view, view["frame"])
+            z = self.grade(rows)
+            self.assertEqual("RED", z["status"])
+            self.assertIn("CONFLICTING_BEAM_PART_DRAW", str(z["issues"]))
+
+    def test_source_verified_receiver_component_and_draw(self):
+        rows, main, extra = bound_leg()
+        z = self.grade(rows)
+        self.assertEqual("GREEN", z["status"], z["issues"])
+        self.assertEqual(1, z["witness"]["conservation"]["remoteEntities"])
+        fire = next(x["payload"] for x in rows["client"] if x["type"] == "shot_census"
+                    and x["payload"].get("phase") == "fire")
+        fire["mesh79"] += 1
+        self.assertIn("REMOTE_PEAK_EXCEEDS_BIRTHS", str(self.grade(rows)["issues"]))
+
+    def test_unbound_or_orphan_or_missing_receiver_does_not_group(self):
+        for damage in ("source", "receiver", "renderer", "geometry", "conflict", "root", "wrongpart"):
+            with self.subTest(damage=damage):
+                rows, main, extra = bound_leg()
+                b = next(x for x in rows["host"] if x["type"] == "beam_mesh_bind"
+                         and x["payload"]["partRole"] == "extra")
+                if damage == "source": rows["host"].remove(b)
+                if damage == "receiver": rows["client"].remove(extra)
+                if damage == "geometry": extra["payload"]["vertices"] = 0
+                if damage == "renderer": extra["payload"].pop("renderer")
+                if damage == "conflict": b["payload"]["renderer"] = -270
+                if damage == "root": b["payload"]["beamInstance"] = -72
+                if damage == "wrongpart": extra["payload"]["part"] = 2
+                self.assertEqual("RED", self.grade(rows)["status"])
+
+    def test_nonprimary_child_is_one_distinct_derived_entity(self):
+        rows, fire = bound_child_leg()
+        z = self.grade(rows)
+        self.assertEqual("GREEN",z["status"],z["issues"])
+        self.assertEqual((2,2),tuple(z["witness"]["conservation"][k] for k in ("remoteBeams","remoteEntities")))
+        fire["mesh79"] += 1
+        self.assertEqual("RED",self.grade(rows)["status"])
+
+    def test_concurrent_and_cross_frame_draw_divergence(self):
+        for damage in ("duplicate", "fork", "orphan_frame"):
+            rows, main, extra = bound_leg()
+            frame = main["frame"] + (damage != "duplicate")
+            if damage == "fork":
+                copy_sample(rows, "client", main, frame)
+            copy_sample(rows, "client", extra, frame,
+                        renderer=extra["payload"]["renderer"] if damage == "orphan_frame" else -888)
+            z = self.grade(rows)
+            self.assertEqual("RED", z["status"], z["issues"])
+            self.assertGreater(z["witness"]["conservation"]["remoteEntities"], 1)
     def test_same_native_gameobject(self):
         rows, _, _ = leg(native_birth=True)
         result = self.grade(rows)

@@ -147,6 +147,24 @@ def replay(kind, *, residual=0, audio=False, corrupt=None, gun=10, edit_stream=N
 
 
 class Alignment(unittest.TestCase):
+    def test_derived_paths_use_gate_graph_not_capture(self):
+        from test_3328_derived_births import seed, of
+        for damage in ("none", "orphan", "room", "generation", "missing"):
+            rows = seed()
+            row = of(rows, "host", "shot_derived")[0]
+            if damage == "orphan":
+                row["payload"]["parentInstance"] = -999
+            if damage == "room":
+                row["room"] = "elsewhere"
+            if damage == "generation":
+                del row["payload"]["parentBorrowGen"]
+            if damage == "missing":
+                rows["host"].remove(row)
+            for r in of(rows, "client", "shot_visual"):
+                r["payload"].update(layer=1, alpha=1, seenByCamera=True)
+            paths = az.shot_path(rows, "gun_10_host", "host")
+            self.assertEqual(next(p for p in paths if p["wire"] == 5)["native"], damage == "none")
+
     def test_discrete(self):
         self.assertEqual(replay("ordinary"), ("GREEN",set()))
 

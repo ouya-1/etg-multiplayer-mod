@@ -329,12 +329,15 @@ def _derived_births(owner, peer, tag, slot, gun, direct_count, armed, quiet, war
     scoped = lambda p: (p.get("caseId") == tag and
                         ("actorSlot" not in p or type(p["actorSlot"]) is int and p["actorSlot"] == slot))
     boundaries = [r for r in owner if r["type"] in ("case_begin", "gun_begin")]
+    # A missing retirement witness cannot erase already observed, bounded births.
+    end = quiet or next((r for r in owner if r['type'] in ('owner_unproven', 'case_end', 'gun_end')
+                         and scoped(r['payload']) and _same_birth_scope(r, armed, slot)), None)
     by_child_gen = defaultdict(set)
     for r in owner:
         p = r["payload"]
         if (r["type"] == "shot_native" and scoped(p) and p.get("gun") == gun
                 and _body_id(p.get("instance")) and integral(p.get("borrowGen"), 1)
-                and armed and quiet and armed["seq"] < r["seq"] < quiet["seq"]):
+                and armed and end and armed["seq"] < r["seq"] < end["seq"]):
             if (len(boundaries) != 1 or not _same_birth_scope(r, boundaries[0], slot)
                     or not -(2**31) <= p["instance"] < 2**31 or p["borrowGen"] >= 2**31):
                 warn("INVALID_NATIVE_ROOT", row=r, red=True)
@@ -342,14 +345,14 @@ def _derived_births(owner, peer, tag, slot, gun, direct_count, armed, quiet, war
             key = p["instance"], p["borrowGen"]
             roots[key] += 1
             by_child_gen[key[1]].add(key)
-    if len(roots) != direct_count or any(n != 1 for n in roots.values()):
+    if (direct_count is not None and len(roots) != direct_count) or any(n != 1 for n in roots.values()):
         warn("DIRECT_BIRTHS_UNPROVEN", red=True)
     for r in edges:
         p = r["payload"]
         parent = p["parentInstance"], p["parentBorrowGen"]
         child = p["childInstance"], p["childBorrowGen"]
-        if (not scoped(p) or p["gun"] != gun or not armed or not quiet
-                or not armed["seq"] < r["seq"] < quiet["seq"]
+        if (not scoped(p) or p["gun"] != gun or not armed or not end
+                or not armed["seq"] < r["seq"] < end["seq"]
                 or len(boundaries) != 1 or not _same_birth_scope(r, boundaries[0], slot)
                 or parent[0] == child[0] or parent[1] == child[1]):
             warn("INVALID_DERIVED_EDGE", row=r, red=True)
@@ -379,6 +382,7 @@ def _derived_births(owner, peer, tag, slot, gun, direct_count, armed, quiet, war
                 derived.add(child)
                 ready.append(child)
     if len(derived) != len(parents):
+        warn("INVALID_DERIVED_EDGE", red=True)
         warn("DERIVED_PARENT_UNPROVEN", red=True)
     extra = derived - roots.keys()
     binds, inverse = defaultdict(set), defaultdict(set)
@@ -780,6 +784,158 @@ def beam_matches_case(payload, identity):
     return all(payload.get(k) == v for k, v in identity.items())
 
 
+def _beam_lineage(rows, armed, quiet, slot, warn):
+    """Generation-qualified births; a bare renderer, mesh or enter without a generation is not a root."""
+    relevant = [r for r in rows if r["type"] == "beam_derived"]
+    binds = [r for r in rows if r["type"] == "beam_mesh_bind"]
+    if not relevant and not binds:
+        return set(), set(), {}
+    from collections import defaultdict
+    roots, children, live, retired, gens, links = {}, {}, {}, {}, {}, {}
+    ends = set()
+    # The Driver's enter/leave identifies a lifetime, not its generation.
+    # Probe samples may be emitted after a bind in the same lifetime.
+    views = defaultdict(list)
+    leaves = {r["payload"].get("instance"): (r["frame"], r["seq"])
+              for r in rows if r["type"] == "beam_leave"}
+    for r in rows:
+        p = r["payload"]
+        if (r["type"] == "shot_view" and p.get("kind") in ("BasicBeamController", "BeamController")
+                and armed and _same_birth_scope(r, armed, slot) and r["seq"] > armed["seq"]
+                and (quiet is None or r["seq"] < quiet["seq"])):
+            views[p.get("instance")].append((r["frame"], r["seq"], p.get("borrowGen")))
+    def invalid():
+        warn("INVALID_DERIVED_BEAM", red=True)
+        return set(), set(), {}
+    for r in rows:
+        p, t = r["payload"], r["type"]
+        if t not in ("beam_enter", "beam_leave", "beam_derived", "beam_mesh_bind"):
+            continue
+        in_scope = (armed and _same_birth_scope(r, armed, slot) and r["seq"] > armed["seq"]
+                    and (quiet is None or r["seq"] < quiet["seq"]))
+        if not in_scope:
+            return invalid()
+        if t == "beam_enter":
+            i = p["instance"]
+            if i in roots or i in live: return invalid()
+            roots[i] = r["frame"], r["seq"]
+            live[i] = None  # Driver samples instance only, never a generation.
+        elif t == "beam_leave":
+            i = p["instance"]
+            if i not in live or i not in roots: return invalid()
+            del live[i]
+        else:
+            i = p["parentInstance"] if t == "beam_derived" else p["beamInstance"]
+            g = p["parentBorrowGen"] if t == "beam_derived" else p["beamBorrowGen"]
+            if t == "beam_derived" and p["reason"] == "destroying":
+                c = p["childInstance"], p["childBorrowGen"]
+                if children.get(c) != (i,g) or live.get(c[0]) != c[1]: return invalid()
+                del live[c[0]]
+                retired[c] = r["seq"]
+                continue
+            if i in roots:
+                enter_frame, enter_seq = roots[i]
+                leave_frame, leave_seq = leaves.get(i, (float("inf"), float("inf")))
+                # All seq values are from the owner log. A bind is not a lifetime boundary.
+                observed = {gen for frame, seq, gen in views[i]
+                            if enter_frame <= frame <= leave_frame and enter_seq < seq < leave_seq}
+                if observed != {g}: return invalid()
+            if i not in live or live[i] not in (None, g) or gens.get(g, i) != i: return invalid()
+            live[i], gens[g] = g, i
+            if t == "beam_derived":
+                c = p["childInstance"], p["childBorrowGen"]
+                if c[0] in live or c[0] in roots or c in children or c[1] in gens: return invalid()
+                children[c], live[c[0]], gens[c[1]] = (i,g), c[1], c[0]
+                continue
+            part, role = (p["meshWire"], p["part"]), p["partRole"]
+            key = (i,g), role, p["renderer"]
+            if ((role == "main" and i not in roots) or (role == "child" and (i,g) not in children)
+                    or (part in links and links[part] != key)
+                    or any(k != part and (k[0] == part[0] or v[2] == key[2]
+                               or (v[:2] == key[:2] and role != "extra")) for k,v in links.items())):
+                warn("CONFLICTING_BEAM_PART", row=r, red=True)
+                return set(), set(), {}
+            links[part] = key
+    if set(children) != set(retired) or (quiet and live):
+        return invalid()
+    return set(children), ends, links
+
+
+def _peer_beam_parts(links, rows, hits, armed, slot, warn):
+    """Only the emitted wire/part crosses processes. Each peer draw is verified locally."""
+    from collections import defaultdict
+    if not armed:
+        return set(), {}, set()
+    bywire = {k[0]: k for k in links}
+    child_bodies = set()
+    witnesses, samples, path, renderers = (defaultdict(set) for _ in range(4))
+    for h in hits:
+        p = h["payload"]
+        if (p.get("route") in ("mesh79_primary", "mesh79_generic") and p.get("entityId") in bywire
+                and p.get("remoteSlot") == slot and _same_birth_scope(h, armed, slot)):
+            witnesses[p["entityId"]].add((p["route"], p["visualId"], p.get("primary")))
+    bad = False
+    draws = set()
+    beam_wires = set(bywire) | {h["payload"]["entityId"] for h in hits
+                               if beam_witness(h["payload"]) and h["payload"]["route"] != "shadow_beam"}
+    for r in rows:
+        p = r["payload"]
+        if r["type"] != "mesh_view" or p.get("drawing") is not True or p.get("ownerSlot") != slot:
+            continue
+        wire, renderer = p.get("key"), p.get("renderer")
+        at = r["frame"], p.get("phase")
+        if (wire in beam_wires and beam_id(renderer) and integral(p.get("part"))
+                and _same_birth_scope(r, armed, slot) and r["seq"] > armed["seq"]):
+            draw = (r["frame"], wire, p["part"], renderer)
+            if draw in draws:
+                warn("CONFLICTING_BEAM_PART_DRAW", row=r, red=True)
+                bad = True
+            draws.add(draw)
+        if beam_id(renderer):
+            renderers[at,renderer].add((wire,p.get("part")))
+        if wire not in bywire:
+            continue
+        part = wire, p.get("part")
+        if (not _same_birth_scope(r, armed, slot) or r["seq"] <= armed["seq"] or part != bywire[wire]
+                or type(p.get("primary")) is not bool or not beam_id(renderer)
+                or not integral(p.get("vertices"), 1) or not isinstance(at[1], str)):
+            warn("BEAM_PART_RECEIVER_UNPROVEN", row=r, red=True)
+            bad = True
+            continue
+        path[part].add(renderer)
+        samples[at,part].add(renderer)
+        # SyncMesh does not publish a witness for every nonprimary extra,
+        # but a witnessed mesh must bind the exact renderer and role at every draw.
+        role = links[part][1]
+        obs = witnesses[wire]
+        if ((role == "main" and not obs) or len(obs) > 1 or (role != "main" and p["primary"])
+                or any(v != renderer or primary is not p["primary"] for _,v,primary in obs)):
+            warn("BEAM_PART_RECEIVER_UNPROVEN", row=r, red=True)
+            bad = True
+    if any(len(v) != 1 for v in path.values()) or any(
+            len(renderers[at,r]) != 1 for (at,part),rs in samples.items() for r in rs):
+        warn("CONFLICTING_BEAM_PART_DRAW", red=True)
+        bad = True
+    if bad:
+        return set(), {}, set()
+    body = {b: key for key,(b,role,_) in links.items() if role != "extra"}
+    extra_entities, credit = set(), defaultdict(set)
+    for at,key in samples:
+        if links[key][1] == "child":
+            child_bodies.add(key[0])
+            credit[at].add(key)  # distinct verified derived entity; not an extra birth per draw.
+
+    for key,(beam,role,_) in links.items():
+        if role != "extra": continue
+        times = {at for at,k in samples if k == key}
+        if not times or beam not in body or any((at,body[beam]) not in samples for at in times):
+            warn("BEAM_PART_RECEIVER_UNPROVEN", red=True)
+            continue
+        for at in times: credit[at].add(key)
+        extra_entities.update((route,key[0]) for route,_,_ in witnesses[key[0]])
+    return extra_entities, credit, child_bodies
+
+
 def beam_history(rows, stop, quiet):
     identity = {k: stop["payload"].get(k) for k in
                 ("caseId", "actor", "pickupObjectId", "actorSlot", "run", "roomKey")} if stop else {}
@@ -980,13 +1136,47 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                 observed_muzzle = True
     # Malformed evidence vetoes conservation exceptions, never the checks.
     continuous = declaration is True and valid_muzzle_fields
-    check_muzzle = declaration is True or observed_muzzle
+    cap = armed[actor]["payload"] if armed[actor] else {}
+    cap_keys = ("muzzleSpawnable", "muzzlePoolType", "muzzleEffectCount")
+    pools = ("None", "Single", "All", "RandomGroups", "SequentialGroups")
+    states = []
+    verified_pool = False
+    for q in [cap] + owner_bound:
+        if not any(k in q for k in cap_keys): continue  # legacy trace; no exemption by absence
+        spawn, pool, effects = (q.get(k) for k in cap_keys)
+        known = (all(k in q for k in cap_keys) and type(spawn) is bool and pool in pools
+                 and integral(effects) and effects < 2**31 and spawn == (effects > 0)
+                 and not (spawn and pool == "None"))
+        verified_pool |= known
+        # Driver emits boolean+reason only; only actual Probe pool/count data
+        # can certify the empty-pool exemption. Neither source overrides null.
+        if ("muzzlePoolType" not in q and "muzzleEffectCount" not in q and type(spawn) is bool
+                and q.get("muzzleSpawnableReason") == ("authored_drawable_prefab" if spawn else "current_pools_explicitly_empty")):
+            known = True
+        if not known:
+            warn("MUZZLE_CAPABILITY_UNPROVEN" if spawn is None else "INVALID_MUZZLE_CAPABILITY", actor,
+                 red=spawn is not None)
+        states.append(spawn if known else None)
+    if (False in states and (True in states or observed_muzzle)):
+        warn("MUZZLE_CAPABILITY_CONFLICT", actor, red=True)
+    no_root = verified_pool and cap.get("muzzleSpawnable") is False and bool(states) and all(x is False for x in states) and not observed_muzzle
+    check_muzzle = (declaration is True and not no_root) or observed_muzzle
     if observed_muzzle and declaration is not True:
         warn("CONTINUOUS_CAPABILITY_CONFLICT" if declaration is False else "CONTINUOUS_CAPABILITY_UNPROVEN",
              actor, red=declaration is False)
-    if check_muzzle and (not all(any(x.get("phase") == phase for x in owner_bound) for phase in ("fire", "settle"))
-                         or not all(x.get("gunBound") is True and x.get("continuous") is True for x in owner_bound)):
+    check_binding = declaration is True or observed_muzzle
+    if check_binding and (not all(any(x.get("phase") == phase for x in owner_bound) for phase in ("fire", "settle"))
+                         or not all(x.get("gunBound") is True and x.get("continuous") is True
+                                    and x.get("pickupObjectId", gun) == gun
+                                    and x.get("gun", resolved) == resolved for x in owner_bound)):
         warn("CONTINUOUS_OWNER_BINDING_UNPROVEN", actor)
+    # shot_native.gun is emitted from the actual source gun, rather than
+    # the requested case ID. A positive wrong-gun observation vetoes binding.
+    if check_binding:
+        for row in by_role[actor]:
+            if row["type"] == "shot_native" and row["payload"].get("gun") != resolved:
+                warn("CONTINUOUS_OWNER_BINDING_UNPROVEN", actor, row, red=True)
+                break
     for hit in hits:
         q = hit["payload"]
         if (q.get("version") != 2 or q.get("remoteSlot") != expected_slot or q.get("pickupObjectId") != resolved
@@ -1060,13 +1250,13 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
         warn("OWNER_QUIET_UNPROVEN", actor)
     if decision[actor] and quiet and decision[actor]["seq"] <= quiet["seq"]:
         warn("OWNER_DECISION_ORDER", actor, quiet, True)
+    end_sample = final[-1]["payload"] if final else {}
+    if check_binding and not all(end_sample.get(k) is True for k in ("gunBound", "continuous")):
+        warn("CONTINUOUS_MUZZLE_UNBOUND", peer)
     if check_muzzle:
         if not (any(x.get("muzzleSeen") is True and integral(x.get("muzzle"), 1) for x in owner_bound if x.get("phase") == "fire")
                 and any(x["payload"].get("continuous") is True and x["payload"].get("muzzleSeen") is True for x in settle)):
             warn("CONTINUOUS_MUZZLE_NOT_EXERCISED", actor)
-        end_sample = final[-1]["payload"] if final else {}
-        if not all(end_sample.get(k) is True for k in ("gunBound", "continuous")):
-            warn("CONTINUOUS_MUZZLE_UNBOUND", peer)
         # A non-drawing native shot is lifecycle evidence, NOT visual evidence.
         # Require the remote hand's actual drawable effect in addition to the shot.
         if (not muzzle_hits or end_sample.get("muzzleSeen") is not True
@@ -1101,6 +1291,7 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     direct_births = births
     derived, extra, derived_frames = _derived_births(by_role[actor], by_role[peer], tag, expected_slot,
                                                       resolved, direct_births, armed[actor], quiet, warn)
+    proof["verifiedDerivedBirths"] = sorted(derived)
     if integral(births):
         births += len(extra)
     at_stop = stop["payload"].get("births") if stop else None
@@ -1152,15 +1343,28 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             else:
                 count_rows[role].append(r)
     hits = [r for r in count_rows[peer] if r["type"] == "client_sync_witness"]
-    if quiet and not beam_history(by_role[actor], stop, quiet):
+    beam_children, child_leaves, beam_parts = _beam_lineage(count_rows[actor], armed[actor], quiet, expected_slot, warn)
+    part_entities, part_samples, child_wires = _peer_beam_parts(beam_parts, count_rows[peer], hits, armed[peer], expected_slot, warn)
+    # Cardinality alone is not correspondence. Match each individual child
+    # generation to its producer wire/part and its verified receiver draw.
+    covered_children = {beam for (wire, _), (beam, role, _) in beam_parts.items()
+                        if role == "child" and wire in child_wires}
+    if covered_children != beam_children:
+        warn("BEAM_PART_RECEIVER_UNPROVEN", peer, red=True)
+    history = [r for r in by_role[actor] if r["seq"] not in child_leaves]
+    if quiet and not beam_history(history, stop, quiet):
         warn("BEAM_EVENT_MISMATCH", actor, red=True)
     owner_alias, _, _ = beam_aliases(count_rows[actor], gun=resolved) if beam_births else (set(), {}, {})
     peer_alias, alias_samples, beam_alias = (beam_aliases(count_rows[peer], hits, expected_slot)
                                               if beams else (set(), {}, {}))
-    beams -= len(beam_alias)
+    if beam_children and quiet and integral(beam_births):
+        beam_births += len(beam_children)
+        proof["verifiedDerivedBeams"] = sorted(beam_children)
+    beams += len(child_wires) - len(beam_alias)
     witnessed_alias = {p for p in peer_alias if ("shadow_projectile", p) in seen}
     ordinary = births - len(owner_alias) if integral(births) else None
-    entities = len(seen) - len(witnessed_alias) - len(beam_alias)
+    child_hits = {key for key in seen if key[0] == "mesh79_generic" and key[1] in child_wires}
+    entities = len(seen - part_entities - child_hits) + len(child_wires) - len(witnessed_alias) - len(beam_alias)
     proof["conservation"].update(beamBirths=beam_births, beamCount=beam_peak, remoteBeams=beams,
                                  ownerBeamAliases=len(owner_alias), remoteBeamAliases=len(witnessed_alias),
                                  remoteEntities=entities)
@@ -1207,7 +1411,7 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             if not all(integral(n) for n in counts):
                 continue
             at = row["frame"], p.get("phase")
-            certified = len(set(subordinate.get(at, ())) | bound_parts.get(at, set()))
+            certified = len(set(subordinate.get(at, ())) | bound_parts.get(at, set()) | part_samples.get(at, set()))
             # Only a causally verified primary beam can use the beam budget.
             if not births and not beam_births and not counts[2]:
                 continue  # no emission proof: preserve SHOT_COUNT_UNPROVEN rather than invent a birth
@@ -1698,6 +1902,16 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
               "beam_enter": ("instance",), "beam_leave": ("instance",), "shot_census": ("sourceShot",),
               "owned_trail_sample": ("sourceShot", "wire", "part", "ownerSlot"),
               "mesh_view": ("key", "part", "ownerSlot"), "mesh_end": ("wire", "ownerSlot")}
+    # Probe P3C emits case/slot inside the payload; the rest of the gate uses
+    # caseId/actorSlot. Validate the redundant event and envelope before joining.
+    if isinstance(rows, dict):
+        rows = rows.copy()
+        for role in ROLES:
+            if not isinstance(rows.get(role), (list, tuple)): continue
+            rows[role] = [dict(r, payload=dict(r["payload"], caseId=r["payload"].get("case"),
+                                  actorSlot=r["payload"].get("slot")))
+                          if isinstance(r, dict) and isinstance(r.get("payload"), dict)
+                          and r.get("type") in ("beam_derived", "beam_mesh_bind") else r for r in rows[role]]
     common = ("pickupObjectId", "effectivePickupObjectId", "actorSlot", "clientSlot", "index", "total", "epoch")
     reasons = {}  # first evidence per code, in observation order
     unsafe = False
@@ -1741,6 +1955,8 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                 active_case = p.get("caseId")
             elif kind in ("case_end", "gun_end"):
                 active_case = None
+            if kind in ("beam_derived", "beam_mesh_bind") and active_case == tag and p.get("caseId") != tag:
+                flag("INVALID_BEAM_SCOPE", role + " " + kind)
             if kind == "mesh_source_wire" and active_case == tag and p.get("caseId") != tag:
                 flag("INVALID_MESH_SOURCE_SCOPE", role + " mesh_source_wire")
             if p.get("caseId") != tag and kind != "client_sync_capability":
@@ -1766,6 +1982,21 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             if kind == "mesh_view" and "renderer" in p and (p["renderer"] is not None and
                     type(p["renderer"]) is not int):
                 flag("INVALID_MESH_RENDERER", detail)
+            if kind in ("beam_derived", "beam_mesh_bind"):
+                ids = ("parentInstance", "childInstance") if kind == "beam_derived" else ("beamInstance", "renderer")
+                gens = ("parentBorrowGen", "childBorrowGen") if kind == "beam_derived" else ("beamBorrowGen",)
+                if (role != actor or p.get("event") != kind or not integral(p.get("frame")) or p["frame"] != r.get("frame")
+                        or (kind == "beam_derived" and (type(p.get("floor")) is not int or p["floor"] != r.get("floor")
+                            or p.get("room") != r.get("room") or p.get("reason") not in ("subbeam_birth", "reflected_birth", "destroying")))
+                        or not integral(p.get("actorSlot")) or not isinstance(r.get("room"), str)
+                        or not integral(r.get("floor")) or not integral(r.get("frame"))
+                        or any(not beam_id(p.get(k)) or not -(2**31) <= p[k] < 2**31 for k in ids)
+                        or any(not integral(p.get(k), 1) or p[k] >= 2**31 for k in gens)
+                        or (kind == "beam_derived" and (type(p.get("reason")) is not str or not p["reason"].strip()))
+                        or (kind == "beam_mesh_bind" and (p.get("partRole") not in ("main", "extra", "child")
+                            or not integral(p.get("meshWire"), 1) or p["meshWire"] >= 2**32
+                            or not integral(p.get("part")) or p["part"] > 255))):
+                    flag("INVALID_DERIVED_BEAM" if kind == "beam_derived" else "INVALID_BEAM_PART", detail)
             if kind == "shot_derived" and (role != actor or any(
                     type(p.get(k)) is not int or not lo <= p[k] <= 2147483647
                     for k, lo in (("actorSlot", 0), ("gun", 0), ("parentInstance", -2147483648),
