@@ -24,6 +24,9 @@ $methods = foreach ($name in 'HandleAuthoredAudioDelivery','FlushAuthoredAudioAc
     if (!$method) { throw "Missing transport method: $name" }
     $method.Replace('internal void ', 'private void ')
 }
+$projectileGate = [regex]::Match($transport, '(?ms)^        private static bool ProjectileAudioFrame\(byte\[\] packet\).*?^        \}').Value
+if (!$projectileGate) { throw 'Missing production ProjectileAudioFrame' }
+$methods += $projectileGate
 $hostSource = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs')
 $debt = [regex]::Match($hostSource, '(?ms)^        internal sealed class AuthoredAudioBaselineDebtCore\b.*?^        private readonly AuthoredAudioBaselineDebtCore authoredAudioBaselineDebt = [^;]+;')
 if (!$debt.Success) { throw 'Missing authored audio baseline debt owner' }
@@ -48,6 +51,11 @@ internal sealed class AudioEndpoint {
     class Clock { internal int frameCount; }
     readonly Clock Time = new Clock();
     // Project the gameplay-free seam of the extracted transport's port.
+    // This ACK fixture has no admitted or retired projectile sources.
+    sealed class Peer { internal readonly uint originBinding; internal Peer(uint binding) { originBinding=binding; } }
+    sealed class TraceState { internal readonly Site7AudioTrace site7=new Site7AudioTrace(); }
+    readonly TraceState traceState=new TraceState();
+    readonly Dictionary<int,Peer> sources=new Dictionary<int,Peer>();
     struct TransportPort {
         readonly AudioEndpoint endpoint;
         internal TransportPort(AudioEndpoint endpoint) { this.endpoint = endpoint; }
@@ -58,19 +66,23 @@ internal sealed class AudioEndpoint {
         internal bool authoredAudioSackEnabled { get { return endpoint.authoredAudioSackEnabled; } }
         internal AuthoredAudioBaselineDebtCore authoredAudioBaselineDebt { get { return endpoint.authoredAudioBaselineDebt; } }
         internal PeerHandle manualPeer { get { return AudioEndpoint.manualPeer; } }
-        internal void ClearAuthoredAudioPlayback() { endpoint.ClearAuthoredAudioPlayback(); }
+        internal TraceState authoredAudioTransportState { get { return endpoint.traceState; } }
+        internal Dictionary<int,Peer> remotePlayers { get { return endpoint.sources; } }
+        internal bool RemoteIdentityAdmitted(int slot,uint binding,Peer peer) { throw new Exception("unexpected admitted projectile source in ACK fixture"); }
+        internal bool RetiredProjectile(int slot,ulong binding) { return false; } // empty retired roster
+        internal void TickAuthoredAudioPlayback() { } // no playback objects in this endpoint
         internal SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle peer) {
             return endpoint.TrySendWorldPacketToPeer(packet, peer);
         }
     }
     bool EnsureAuthoredAudioDeliveryScope(TransportPort port) { return true; }
-    void ClearAuthoredAudioPlayback() { }
+    // Storage and acknowledgement remain production code; no Unity playback here.
     SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle peer) {
         if (peer!=manualPeer || packet==null || sent!=null) throw new Exception("bad or extra ACK");
         sent=packet; return SendResult.Sent;
     }
     byte[] sent;
-    internal AudioEndpoint(bool enabled) { authoredAudioSackEnabled=enabled; }
+    internal AudioEndpoint(bool enabled) { authoredAudioSackEnabled=enabled; authoredAudioInbox.Site7=traceState.site7; }
     internal byte[] Deliver(byte[] packet, int frame, out bool immediate) {
         sent=null; Time.frameCount=frame;
         var port=new TransportPort(this);

@@ -174,6 +174,11 @@ class EtgMultiplayerPlugin {
     }
     readonly ProjectilePoolState projectilesState=new ProjectilePoolState();
     static void ForgetShadowProjectile(Projectile p) {}
+    int audioRetires;
+    void ProjectileAudioRetire(Projectile p) {
+        if(!ReferenceEquals(p,shot)) throw new Exception("wrong audio borrow retired");
+        audioRetires++; // this mesh fixture never admits an audio emitter
+    }
     void RetireProjectileReflectionLease(Projectile p) {}
     void RetireHostProjectileReflection(Projectile p,bool destroyed) {}
     void ForgetLocalPlayerShot(Projectile p,bool destroyed) {}
@@ -210,6 +215,7 @@ class EtgMultiplayerPlugin {
     readonly ProjectileModule extra=new ProjectileModule { isExternalAddedModule=true };
     readonly MethodInfo spawn=typeof(Projectile).GetMethod("OnSpawned"), despawn=typeof(Projectile).GetMethod("OnDespawned");
     void PoolStep() {
+        int previousAudioRetires=audioRetires;
         RememberFiredShot(gun,extra);
         Check(!ShadowDrawsPlayerShot(player,shot),"external shadow");
         InheritDerivedBeamSource(shot.beam,child.beam,false);
@@ -228,6 +234,7 @@ class EtgMultiplayerPlugin {
         NetworkProjectilePoolBoundary(shot,spawn);
         ForgetFiredShot(child);
         Check(firedShotSources.Count==0,"spawn/forget cleanup");
+        Check(audioRetires==previousAudioRetires+2,"both pool boundaries retire the audio borrow");
     }
     void Pool(Func<long> bytes) {
         Instance=this;

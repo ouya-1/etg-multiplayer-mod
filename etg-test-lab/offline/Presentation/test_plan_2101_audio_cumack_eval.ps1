@@ -62,7 +62,8 @@ public static class AudioEval2101 {
     static int Link(int n, int loss, bool reorder, bool sack, int seed, Stats stats) {
         ulong stream=(ulong)seed;
         Sender tx=new Sender(stream,Rev);
-        Inbox rx=new Inbox();
+        Inbox rx=new Inbox { Site7=new Site7AudioTrace() };
+        tx.Site7=rx.Site7;
         byte[] packet;
         ulong seq;
         // Already-open steady state; handshake is identical and not charged to the burst.
