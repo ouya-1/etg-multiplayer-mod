@@ -61,8 +61,31 @@ class MuzzleGateTests(unittest.TestCase):
     def test_null_capability_is_not_evidence_even_without_muzzle_activity(self):
         for pool in ("RandomGroups", None):
             rows = gun_rows()
-            ps(rows,"host","gun_armed")[0].update(muzzleSpawnable=None,muzzlePoolType=pool,muzzleEffectCount=None)
+            ps(rows,"host","gun_armed")[0].update(continuous=True,muzzleSpawnable=None,muzzlePoolType=pool,muzzleEffectCount=None)
             self.assert_issue(self.grade(rows), "MUZZLE_CAPABILITY_UNPROVEN")
+
+    def test_legacy_null_triplet_is_inapplicable_only_without_activity(self):
+        for activity, malformed in ((False, False),(True,False),(False,True)):
+            rows = gun_rows()
+            samples = [ps(rows,"host","gun_armed")[0], *census(rows,"host","fire"), *census(rows,"host","settle")]
+            for p in samples:
+                p.update(continuous=False,muzzleSpawnable=None,muzzlePoolType=None,muzzleEffectCount=None)
+            if activity: samples[1]["muzzle"] = 1
+            if malformed: samples[1]["muzzleEffectCount"] = False
+            result = self.grade(rows)
+            if activity: self.assert_issue(result, "MUZZLE_CAPABILITY_UNPROVEN")
+            elif malformed: self.assert_issue(result, "INVALID_MUZZLE_CAPABILITY")
+            else: self.assertEqual("GREEN",result["status"],result["issues"])
+
+    def test_partial_null_triplet_and_unknown_declaration(self):
+        for declaration_value, fields in (
+                (False,{"muzzleSpawnable":None}), (False,{"muzzlePoolType":"All"}),
+                (False,{"muzzleSpawnable":None,"muzzlePoolType":"All","muzzleEffectCount":None}),
+                (False,{"muzzlePoolType":"Unknown"}), (False,{"muzzleEffectCount":0}),
+                (None,{"muzzleSpawnable":None,"muzzlePoolType":None,"muzzleEffectCount":None})):
+            rows = gun_rows()
+            ps(rows,"host","gun_armed")[0].update(continuous=declaration_value,**fields)
+            self.assertNotEqual("GREEN",self.grade(rows)["status"],fields)
 
     def test_census_revokes_empty_pool_exemption(self):
         rows = gun_rows()
