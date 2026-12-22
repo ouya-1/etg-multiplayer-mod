@@ -2043,7 +2043,10 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                         double now = SynNow;
                         if (!bsg && priorNative == null && now >= settleStart + 7 && now < due)
                             priorNative = NativePositions(tag, slot, p);
-                        if (now >= due)
+                        // Finish an existing real zero streak; never move the deadline for a disappearance.
+                        bool finishingZeros = now >= due && (zeros == 1 || zeros == 2) && valid && baseline && sweepFired
+                            && now < Math.Min(settleStart + 16, due + 1);
+                        if (now >= due && !finishingZeros)
                         {
                             if (bsg || !valid || !baseline || !sweepFired || priorNative == null || now >= settleStart + 16) break;
                             var current = NativePositions(tag, slot, p);
@@ -2061,11 +2064,12 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                         bool reloading = sweepGun.IsReloading;
                         reloadSeen |= reloading;
                         valid &= c[3] == 1 && (!reloading || autoReload);
-                        if (reloading || c[0] != 0 || births != localBirths || liveBeamIds.Count != 0 || observedBeams != beamBirths) zeros = 0;
+                        if (c[3] != 1 || reloading || c[0] != 0 || births != localBirths || liveBeamIds.Count != 0 || observedBeams != beamBirths) zeros = 0;
                         else if (log) zeros++;
                         births = localBirths;
                         observedBeams = beamBirths;
                         if (log) sample = SynNow + .1;
+                        if (finishingZeros && zeros == 0) break; // revoked even on an unscheduled frame
                         if (zeros < 3) yield return null;
                     }
                     bool quiet = zeros == 3 && valid && baseline && sweepFired;
