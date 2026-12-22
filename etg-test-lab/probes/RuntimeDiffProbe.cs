@@ -4661,8 +4661,39 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 sb.Append("]}");
                 p.Add("client_sync_diag", sb.ToString());
             }
+            p.TrySite7AudioSummary(__1);
             p.diagCaseId = -1;
         }
+    }
+
+    void TrySite7AudioSummary(string endJson)
+    {
+        try
+        {
+            if (!running || String.IsNullOrEmpty(path)) return;
+            string tag = ParseJsonString(endJson, "\"caseId\":");
+            int slot = ParseJsonInt(endJson, "\"actorSlot\":");
+            if (String.IsNullOrEmpty(tag) || slot < 0) return;
+            object mod = Read(syncModInst, null);
+            object state = mod == null ? null : Read(Member(mod.GetType(), "authoredAudioTransportState"), mod);
+            object trace = state == null ? null : Read(Member(state.GetType(), "site7"), state);
+            MethodInfo method = trace == null ? null : trace.GetType().GetMethod("Summary", InstanceFields, null, Type.EmptyTypes, null);
+            string summary = method != null && method.ReturnType == typeof(string) ? (string)method.Invoke(trace, null) : null;
+            if (summary == null) return;
+            var json = new StringBuilder("{\"case\":").Append(Quote(tag)).Append(",\"slot\":").Append(Num(slot)).Append(",\"summary\":\"");
+            for (int i = 0; i < summary.Length; i += 1536) // Quote caps each input at 1536; preserve the full snapshot.
+            {
+                string q = Quote(summary.Substring(i, Math.Min(1536, summary.Length - i)));
+                json.Append(q, 1, q.Length - 2);
+            }
+            string sidecar = EventPath(Path.GetDirectoryName(path), path + ".site7_summary.ndjson");
+            if (sidecar == null) return;
+            File.AppendAllText(sidecar, "{\"role\":" + Quote(role)
+                + ",\"tMonoMs\":" + Num((long)(Stopwatch.GetTimestamp() * (1000.0 / Stopwatch.Frequency)))
+                + ",\"frame\":" + Num(frame) + ",\"floor\":" + Num(floor) + ",\"room\":" + Quote(roomName)
+                + ",\"type\":\"site7_audio_summary\",\"payload\":" + json.Append("\"}").ToString() + "}" + Environment.NewLine, Utf8);
+        }
+        catch (Exception) { } // Optional telemetry must not fault the probe or the driver's case.
     }
 
     static int ParseJsonInt(string json, string key)
