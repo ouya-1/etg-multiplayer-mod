@@ -3,7 +3,7 @@ import unittest
 
 from sweep_gates import grade_projectile_tail, trail_ownership, wire_body_contract
 from test_perf_outline import gun_rows
-from test_oracles_3320 import add, proven_trail, trail_end
+from test_oracles_3320 import add, registered_trail, registered_trail_end
 
 
 def event(kind, **payload):
@@ -228,24 +228,50 @@ class WireBodies(unittest.TestCase):
                         # Duplicate/incomplete evidence cannot clear a clean-looking case.
                         self.assertEqual(grade_projectile_tail(rows, 10, "host")["witness"]["wireBody"]["status"], "YELLOW")
 
+    @staticmethod
+    def add_receiver_trail(rows, wire):
+        fire = next(r for r in rows["client"] if r["payload"].get("phase") == "fire")
+        add(rows, "client", "tail_begin", "mesh_view", ownerSlot=0, key=wire, part=2,
+            drawing=True, phase="fire", primary=False, epoch=0, vertices=48,
+            renderer=-600-wire, generation=8, effectiveIndices=6)["frame"] = fire["frame"]
+        add(rows, "client", "tail_begin", "mesh_end", wire=wire, ownerSlot=0, part=2, epoch=1)
+
     def test_formal_unbound_trail_is_only_diagnostic(self):
         for mixed, rows, source in ((False, gun_rows(), 101), (True, self.mixed(), -100)):
             with self.subTest(mixed=mixed):
                 base = self.check(rows, "GREEN")["witness"]["conservation"]
-                add(rows, "host", "gun_stop", "owned_trail_sample", sourceShot=source,
-                    ownerSlot=0, wire=0, part=-1, ownerVerified=False)
+                native = next(r for r in rows["host"] if r["type"] == "shot_native"
+                              and r["payload"].get("instance") == source)
+                identity = dict(ownerSlot=0, sourceShot=source, borrowGen=native["payload"]["borrowGen"],
+                                trail=-730, trailEpoch=17)
+                f, trail_filter = native["frame"], -831
+                component = dict(identity, birthFrame=f, birthFilter=trail_filter,
+                                 birthRenderer=-1600, bodyRenderer=-1601)
+                add(rows, "host", "gun_stop", "trail_component_birth", **component, observedFrame=f)
+                unbound = dict(identity, wire=0, part=-1, boundWire=0, boundPart=-1, boundFilter=0,
+                               currentWire=0, currentPart=-1, bindingState="missing")
+                for frame in (f, f+1):
+                    add(rows, "host", "gun_stop", "trail_component_frame", **component, observedFrame=frame,
+                        currentFilter=trail_filter, sameFilter=True, effectiveIndices=0,
+                        destroyed=False, captured=False, competing=False, drawing=False)
+                add(rows, "host", "gun_stop", "owned_trail_sample", **unbound, observedFrame=f+1,
+                    phase="fire", ownerVerified=False, currentFilter=trail_filter,
+                    effectiveIndices=0, vertices=48, drawing=False)
+                add(rows, "host", "gun_stop", "trail_component_frame", **component, observedFrame=f+2,
+                    currentFilter=0, sameFilter=False, effectiveIndices=-1, destroyed=True,
+                    captured=False, competing=False, drawing=False)
+                add(rows, "host", "gun_stop", "owned_trail_terminal", **unbound, observedFrame=f+2,
+                    phase="settle", currentFilter=0, effectiveIndices=-1, reason="destroyed")
                 result = self.check(rows, "GREEN")
                 self.assertEqual(result["witness"]["conservation"], base)
                 # Even a remote mesh with its own end and matching frame lacks a
                 # positive source-wire binding. The diagnostic buys no peak budget.
                 fire = next(r for r in rows["client"] if r["payload"].get("phase") == "fire")
                 fire["payload"]["mesh79"] = 2 if mixed else 1
-                add(rows, "client", "tail_begin", "mesh_view", ownerSlot=0, key=31, part=2,
-                    drawing=True, phase="fire", primary=False)["frame"] = fire["frame"]
-                add(rows, "client", "tail_begin", "mesh_end", wire=31, ownerSlot=0)
+                self.add_receiver_trail(rows, 31)
                 self.check(rows, "RED", "REMOTE_PEAK_EXCEEDS_BIRTHS")
 
-    def trail_leg(self, sources, meshes=1):
+    def trail_leg(self, sources, meshes=1, *, distinct_wires=False, distinct_trails=False):
         rows = gun_rows()
         fire = next(r for r in rows["client"] if r["payload"].get("phase") == "fire")
         fire["payload"]["mesh79"] = meshes
@@ -255,12 +281,21 @@ class WireBodies(unittest.TestCase):
         for r in rows["host"]:
             if r["type"] in ("shot_native", "shot_source_wire"):
                 r["payload"]["borrowGen"] = r["payload"]["instance"] - 100
-        live = [proven_trail(rows, src, src-100, 31, -730) for src in sources]
-        for src in dict.fromkeys(sources):
-            trail_end(rows, next(r for r in live if r["payload"]["sourceShot"] == src))
-        add(rows, "client", "tail_begin", "mesh_view", ownerSlot=0, key=31, part=2,
-            drawing=True, phase="fire", primary=False)["frame"] = fire["frame"]
-        add(rows, "client", "tail_begin", "mesh_end", wire=31, ownerSlot=0)
+        live = {}
+        for src in sources:
+            if src in live:
+                # Repeated observations do not create a second birth or registration.
+                sample = {k: v for k, v in live[src]["payload"].items() if k != "caseId"}
+                add(rows, "host", "gun_stop", "owned_trail_sample", **sample)
+            else:
+                wire = 32 if distinct_wires and src == 102 else 31
+                trail = -729 if distinct_trails and src == 102 else -730
+                live[src] = registered_trail(rows, src, src-100, wire, trail)
+        for sample in live.values():
+            registered_trail_end(rows, sample)
+        self.add_receiver_trail(rows, 31)
+        if distinct_wires:
+            self.add_receiver_trail(rows, 32)
         return rows
 
     def test_formal_simultaneous_trail_source_conflict(self):
@@ -279,17 +314,8 @@ class WireBodies(unittest.TestCase):
         self.assertNotIn("REMOTE_PEAK_EXCEEDS_BIRTHS", str(result["issues"]))
 
     def check_two_wire_trail_conflict(self, sources):
-        rows = self.trail_leg(sources, meshes=2)
-        for r in rows["host"]:
-            p = r["payload"]
-            if r["type"] in ("owned_trail_sample", "owned_trail_terminal") and p["sourceShot"] == 102:
-                p.update(wire=32, boundWire=32, boundFilter=-832)
-                if r["type"] == "owned_trail_sample":
-                    p.update(currentWire=32, currentFilter=-832)
+        rows = self.trail_leg(sources, meshes=2, distinct_wires=True)
         fire = next(r for r in rows["client"] if r["payload"].get("phase") == "fire")
-        add(rows, "client", "tail_begin", "mesh_view", ownerSlot=0, key=32, part=2,
-            drawing=True, phase="fire", primary=False)["frame"] = fire["frame"]
-        add(rows, "client", "tail_begin", "mesh_end", wire=32, ownerSlot=0)
         result = self.check(rows, "RED", "CONFLICTING_TRAIL_SOURCE")
         self.assertIn("REMOTE_PEAK_EXCEEDS_BIRTHS", str(result["issues"]))
         credits = trail_ownership(rows["host"], rows["client"], 10, 0)
@@ -305,29 +331,18 @@ class WireBodies(unittest.TestCase):
     def test_formal_trail_conflict_is_scoped(self):
         for independent in ("frame", "tMonoMs", "trail"):
             with self.subTest(independent=independent):
-                rows = self.trail_leg((101, 102))
-                last = [r for r in rows["host"] if r["type"] == "owned_trail_sample"][-1]
-                target = last["payload"] if independent == "trail" else last
-                target[independent] += 1
-                # Distinct physical filters have distinct mesh wires; a receiver key cannot
-                # simultaneously belong to two unrelated source generations.
-                p = last["payload"]
-                p.update(wire=32, boundWire=32, currentWire=32, boundFilter=-832, currentFilter=-832)
-                end = [r["payload"] for r in rows["host"] if r["type"] == "owned_trail_terminal"][-1]
-                end.update(wire=32, boundWire=32, boundFilter=-832, trail=p["trail"])
-                fire = next(r for r in rows["client"] if r["payload"].get("phase") == "fire")
-                fire["payload"]["mesh79"] = 2
-                add(rows, "client", "tail_begin", "mesh_view", ownerSlot=0, key=32, part=2,
-                    drawing=True, phase="fire", primary=False)["frame"] = fire["frame"]
-                add(rows, "client", "tail_begin", "mesh_end", wire=32, ownerSlot=0)
+                # Distinct filters bind distinct mesh wires at registration, not after capture.
+                rows = self.trail_leg((101, 102), meshes=2, distinct_wires=True,
+                                      distinct_trails=independent == "trail")
+                if independent != "trail":
+                    last = [r for r in rows["host"] if r["type"] == "owned_trail_sample"][-1]
+                    last[independent] += 1
                 self.check(rows, "GREEN")
         # A conflict on 31/2 must not cancel a separately bound mesh on 32/2.
         rows = self.trail_leg((101, 102))
-        trail_end(rows, proven_trail(rows, 101, 1, 32, -731))
+        registered_trail_end(rows, registered_trail(rows, 101, 1, 32, -731))
         fire = next(r for r in rows["client"] if r["payload"].get("phase") == "fire")
-        add(rows, "client", "tail_begin", "mesh_view", ownerSlot=0, key=32, part=2,
-            drawing=True, phase="fire", primary=False)["frame"] = fire["frame"]
-        add(rows, "client", "tail_begin", "mesh_end", wire=32, ownerSlot=0)
+        self.add_receiver_trail(rows, 32)
         result = self.check(rows, "RED", "CONFLICTING_TRAIL_SOURCE")
         self.assertNotIn("REMOTE_PEAK_EXCEEDS_BIRTHS", str(result["issues"]))
         fire["payload"]["mesh79"] = 2

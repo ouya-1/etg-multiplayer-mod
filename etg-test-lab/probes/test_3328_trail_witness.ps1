@@ -13,9 +13,12 @@ $parts=@(
  (Section '    bool GateOwnerMatches(' '    // Product capture can run')
  (Section '    public static void GatePoolSpawn(' '    static uint GateMappedWire(')
  (Section '    public static void EndGunGate()' '    static bool Visible')
+ (Section '    static bool Visible(Renderer r)' '    // All census members are fields.')
  (Section '    readonly List<int> trailIndices' '    // Called by the Driver every update')
+ (Section '    sealed class MeshBirth' '    sealed class DerivedEdge')
 )
-if(!$src.Contains('if (gateLocal && gateArmed && gateTrails.Count != 0) ObserveTrails(mod, phase, publish);')){throw 'Missing census call'}
+if(!$src.Contains('if (gateArmed && gateTrails.Count != 0) ObserveTrails(mod, phase, publish);')){throw 'Missing census call'}
+if(!$src.Contains('+ ReceiverTrailGeometry(r) + ",\"seenByCamera\":"')){throw 'Missing receiver row geometry'}
 $pre=@'
 using System;
 using System.Collections;
@@ -36,7 +39,10 @@ public class Xform { public Xform parent; public bool IsChildOf(Xform x){return 
 public class GO {public bool activeInHierarchy=true;}
 public class GameActor : Obj {}
 public class Gun : Obj {public GameActor CurrentOwner;public int PickupObjectId=77;}
-public class Renderer:Obj{public bool enabled=true;}
+public class Renderer:Obj{
+    public bool enabled=true;public readonly GO gameObject=new GO();public MeshFilter filter;
+    public T GetComponent<T>() where T:class {return filter as T;}
+}
 public class Sprite {public Renderer renderer;}
 public enum MeshTopology{Triangles,Lines}
 public class Mesh:Obj {
@@ -45,7 +51,10 @@ public class Mesh:Obj {
     public MeshTopology GetTopology(int n){return topology;}
     public void GetTriangles(List<int> dst,int n){dst.Clear();dst.AddRange(indices);}
 }
-public class MeshFilter:Obj{public Mesh sharedMesh=new Mesh();}
+public class MeshFilter:Obj{public Mesh sharedMesh=new Mesh(); public TrailController trail; public Projectile parent;
+    public T GetComponent<T>() where T:class {return trail as T;}
+    public T GetComponentInParent<T>() where T:class {return parent as T;}
+}
 public class TrailController:Obj{
     public readonly Xform transform=new Xform();public readonly GO gameObject=new GO();
     public Renderer renderer=new Renderer();public MeshFilter filter=new MeshFilter{id=301};
@@ -55,11 +64,11 @@ public class TrailController:Obj{
 public class Projectile:Obj{
     public readonly Xform transform=new Xform(); public readonly GO gameObject=new GO();
     public GameActor Owner;public Gun PossibleSourceGun;
-    public TrailController[] children;public Sprite sprite;public string name="test";
+    public bool SpawnedFromOtherPlayerProjectile;public TrailController[] children;public Sprite sprite;public string name="test";
     public T[] GetComponentsInChildren<T>(bool include){return (T[])(object)children;}
 }
 public static class Time{public static int frameCount=19;}
-public class Shot{public uint id;} public class Frame{public Shot shot;public byte part;}
+public class Shot{public uint id;} public class Frame{public Shot shot;public byte part;public bool primaryBeam;}
 public class Row{public Projectile projectile;public Frame frame;}
 public class Mod{public Hashtable localPlayerMeshes=new Hashtable();}
 public class ProbeTrail3328{
@@ -67,7 +76,12 @@ public class ProbeTrail3328{
     readonly Dictionary<Projectile, P4SpawnWitness> p4Prefabs = new Dictionary<Projectile, P4SpawnWitness>();
     readonly HashSet<int> frozenCaptures=new HashSet<int>(),beamGenerations=new HashSet<int>();
     void ForgetFrozen(int gen){} void PublishFrozen(Projectile s,uint w,int g){}
-    void ClearMeshBirths(){} // Other projection verifies mesh registry state.
+    void SyncFault(Exception e){throw e;}
+    bool RootedParent(Projectile p,int g){return nativeBorrow.Contains(g);}
+    static void Register(Mod m,TrailController t,Row row){
+        t.filter.trail=t;t.filter.parent=row.projectile;m.localPlayerMeshes[t.filter]=row;
+        MeshRegistered(m.localPlayerMeshes,t.filter,row,true);
+    }
     static ProbeTrail3328 active;int gateId,gateSlot,remoteSlot,gateSourceShot,nextBorrow; string gateCase;
     bool gateArmed,gateLocal,gateSeen,gateFlashSeen;GameActor gateOwner;Gun gateGun;
     Dictionary<Projectile,int> gateBorrow=new Dictionary<Projectile,int>();
@@ -77,24 +91,68 @@ public class ProbeTrail3328{
     HashSet<int> gateMeshViews=new HashSet<int>(),gateMeshEnds=new HashSet<int>(),syncSeen=new HashSet<int>(),gateRenderers=new HashSet<int>(),gateFlash=new HashSet<int>();
     HashSet<Projectile> gateProjectiles=new HashSet<Projectile>(); List<string> rows=new List<string>();
     static string Yes(bool b){return b?"true":"false";} static string Num(long x){return x.ToString(System.Globalization.CultureInfo.InvariantCulture);}
-    static string Quote(string x){return "\""+x+"\"";} static bool Visible(Renderer r){return r!=null && r.enabled;}
+    static string Quote(string x){return "\""+x+"\"";}
     static object GateField(object o,string n){return o.GetType().GetField(n).GetValue(o);}
     void Add(string k,string p){rows.Add(k+" "+p);}
     bool TryPublishBoundSource(uint wire,int id,out int gen){throw new Exception("trail fixture cannot confirm a shot wire");}
 '@
 $post=@'
+    public static string[] ReceivingGeometry(){
+        var p=new ProbeTrail3328();
+        var mesh=new Mesh{vertexCount=48};var renderer=new Renderer{id=543,filter=new MeshFilter{sharedMesh=mesh}};
+        string same="{\"drawing\":" + Yes(Visible(renderer)) + ",\"vertices\":" + Num(mesh.vertexCount);
+        string positive=same+p.ReceiverTrailGeometry(renderer)+"}";
+        mesh.indices=new int[12];string padding=same+p.ReceiverTrailGeometry(renderer)+"}";
+        mesh.isReadable=false;string unreadable=same+p.ReceiverTrailGeometry(renderer)+"}";
+        renderer.filter=null;string missing=same+p.ReceiverTrailGeometry(renderer)+"}";
+        return new[]{positive,padding,unreadable,missing};
+    }
+    public static string[] ZeroLifetime(){
+        var p=active=new ProbeTrail3328();var own=new GameActor();var g=new Gun{CurrentOwner=own};
+        BeginGunGate("zero",77,2,true,g);p.gateArmed=true;Time.frameCount=51;
+        var tr=new TrailController{id=-31};var a=new Projectile{id=-22,Owner=own,children=new[]{tr}};
+        tr.filter.sharedMesh.indices=new int[6];GunGateBirth(a);var m=new Mod();
+        p.ObserveTrails(m,"fire",false);Time.frameCount++;tr.filter.sharedMesh.isReadable=false;
+        p.ObserveTrails(m,"fire",false);Time.frameCount++;tr.dead=true;
+        p.ObserveTrails(m,"tail",true);return p.rows.FindAll(x=>x.StartsWith("trail_component_")).ToArray();
+    }
+    public static string[] ShadowEvidence(string mode){
+        var p=active=new ProbeTrail3328();var own=new GameActor();var g=new Gun{CurrentOwner=own};
+        BeginGunGate("shadow",77,2,false,g);p.gateArmed=true;Time.frameCount=70;
+        var tr=new TrailController{id=-31,renderer=new Renderer{id=954}};
+        var body=mode=="alias"?tr.renderer:new Renderer{id=955};
+        var a=new Projectile{id=-22,Owner=own,children=new[]{tr},sprite=new Sprite{renderer=body}};
+        p.TrackTrailBirth(tr,a,1,true);var m=new Mod();var first=tr.filter;
+        if(mode=="filter")tr.filter=new MeshFilter{id=first.id};
+        if(mode=="renderer")tr.renderer=new Renderer{id=954};
+        p.ObserveTrails(m,"fire",false);
+        tr.filter=first;Time.frameCount++;p.ObserveTrails(m,"fire",true);
+        Time.frameCount++;tr.dead=true;p.ObserveTrails(m,"tail",true);
+        return p.rows.FindAll(x=>x.StartsWith("shadow_trail_")).ToArray();
+    }
+    public static string[] Revived(){
+        var p=active=new ProbeTrail3328();var own=new GameActor();var g=new Gun{CurrentOwner=own};
+        BeginGunGate("revived",77,2,true,g);p.gateArmed=true;Time.frameCount=71;
+        var tr=new TrailController{id=-31};var a=new Projectile{id=-22,Owner=own,children=new[]{tr}};
+        GunGateBirth(a);var m=new Mod();var row=new Row{projectile=a,frame=new Frame{shot=new Shot{id=13},part=2}};
+        Register(m,tr,row);GatePoolEnd(a);tr.m_bones.Clear();tr.filter.sharedMesh.indices=new int[6];
+        Time.frameCount++;p.ObserveTrails(m,"zero",false);
+        Time.frameCount++;tr.filter.sharedMesh.indices=new[]{0,1,2,2,3,0};
+        p.ObserveTrails(m,"reappeared",false);Time.frameCount++;p.ObserveTrails(m,"reappeared",true);
+        return p.rows.FindAll(x=>x.StartsWith("owned_trail_terminal ")||x.StartsWith("trail_component_revived ")).ToArray();
+    }
     static int checks;static void Assert(bool v,string m){if(!v)throw new Exception(m);checks++;}
     public static string[] Delayed(string mode){
         var p=active=new ProbeTrail3328();var own=new GameActor();var g=new Gun{CurrentOwner=own};
         BeginGunGate("deferred",77,2,true,g);p.gateArmed=true;
         var tr=new TrailController{id=-31};var a=new Projectile{id=-22,Owner=own,children=new[]{tr}};
-        GunGateBirth(a);
+        Time.frameCount=100;GunGateBirth(a);
         var m=new Mod();var row=new Row{projectile=a,frame=new Frame{shot=new Shot{id=13},part=2}};
         m.localPlayerMeshes[tr.filter]=row;
-        Time.frameCount=101;p.ObserveTrails(m,"first",false);
+        Time.frameCount=101;Register(m,tr,row);p.ObserveTrails(m,"first",false);
         Time.frameCount=102;tr.filter.sharedMesh.vertexCount=8;p.ObserveTrails(m,"later",false);
         var obs=p.rows.FindAll(x=>x.StartsWith("owned_trail_"));
-        if(obs.Count!=0)throw new Exception("unpublished census emitted evidence");
+        if(obs.Count!=1 || !obs[0].Contains("register"))throw new Exception("must verify at admission, not census");
         bool publishLost=mode=="missing"||mode=="changed";
         if(mode=="missing")m.localPlayerMeshes.Clear();
         else {a.Owner=new GameActor();row.frame.shot.id=88;row.frame.part=9;}
@@ -117,7 +175,7 @@ $post=@'
         GatePoolSpawn(a);GunGateBirth(a);
         var m=new Mod();var row=new Row{projectile=a,frame=new Frame{shot=new Shot{id=13},part=2}};
         m.localPlayerMeshes[tr.filter]=row;
-        if(mode!="never")p.ObserveTrails(m,"trust",false);
+        if(mode!="never"){Register(m,tr,row);p.ObserveTrails(m,"trust",false);}
         if(mode=="owner-lost") {a.Owner=null;a.gameObject.activeInHierarchy=false;}
         else if(mode=="unknown-owner") a.Owner=null;
         else if(mode=="unknown-gen") p.gateBorrow.Remove(a); // Simulate one failed lookup, not a pool-end hook.
@@ -146,7 +204,7 @@ $post=@'
         var tr=new TrailController{id=-31};var a=new Projectile{id=-22,Owner=own,children=new[]{tr}};
         GunGateBirth(a);var w=p.gateTrails[tr];int first=p.gateBorrow[a];
         var m=new Mod();var row=new Row{projectile=a,frame=new Frame{shot=new Shot{id=13},part=2}};
-        m.localPlayerMeshes[tr.filter]=row;
+        Register(m,tr,row);
         p.ObserveTrails(m,"shot",true);Assert(first>0 && w.Gen==first && w.SourceId==-22 && w.TrailId==-31,"original birth");
         Assert(w.Case=="r1"&&w.Slot==2&&w.Wire==13&&w.Part==2&&w.FilterId==301&&w.HadIndices,"first proven tuple");
         Assert(p.rows[p.rows.Count-1].Contains("\"effectiveIndices\":6")&&p.rows[p.rows.Count-1].Contains("\"ownerVerified\":true"),"effective draw, binding");
@@ -189,6 +247,33 @@ $n=[ProbeTrail3328]::Run()
 # Parse the actual production emission payload, not an independently constructed wire record.
 $extra=0
 function Verify([bool]$ok,[string]$why){if(!$ok){throw $why};$script:extra++}
+$remoteMesh=@([ProbeTrail3328]::ReceivingGeometry() | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable })
+Verify ($remoteMesh.Count -eq 4 -and @($remoteMesh | Where-Object { !$_.drawing -or $_.vertices -ne 48 }).Count -eq 0) 'receiver states have identical visibility and vertex counts'
+Verify ($remoteMesh[0].effectiveIndices -eq 6) 'receiver mesh has six actual triangle indices'
+Verify ($remoteMesh[1].effectiveIndices -eq 0) 'enabled receiver with padding triangles is not drawn'
+Verify ($remoteMesh[2].effectiveIndices -eq -1 -and $remoteMesh[3].effectiveIndices -eq -1) 'unreadable or detached mesh is unknown'
+$life=@([ProbeTrail3328]::ZeroLifetime() | ForEach-Object { ($_ -split ' ',2)[1] | ConvertFrom-Json -AsHashtable })
+Verify ($life.Count -eq 4 -and $life[0].birthFrame -eq 51 -and $life[0].birthFilter -eq 301) "component birth identity"
+Verify ($life[1].observedFrame -eq 51 -and $life[1].sameFilter -and $life[1].effectiveIndices -eq 0) "original filter readable empty"
+Verify ($life[2].observedFrame -eq 52 -and $life[2].effectiveIndices -eq -1 -and !$life[2].destroyed) "unreadable is not empty"
+Verify ($life[3].observedFrame -eq 53 -and $life[3].destroyed -and $life[3].birthFilter -eq 301) "original component destroyed"
+foreach($mode in 'valid','alias','filter','renderer'){
+    $s=@([ProbeTrail3328]::ShadowEvidence($mode))
+    $draw=@($s | Where-Object { $_.StartsWith('shadow_trail_draw ') })
+    $bad=@($s | Where-Object { $_.StartsWith('shadow_trail_conflict ') })
+    if($mode -eq 'valid'){
+        Verify ($draw.Count -eq 2 -and $bad.Count -eq 0 -and $s[-1].StartsWith('shadow_trail_end ')) 'draw and independent destroy'
+        $p=($draw[0] -split ' ',2)[1]|ConvertFrom-Json -AsHashtable
+        Verify ($p.renderer -eq 954 -and $p.bodyRenderer -eq 955 -and $p.sameFilter -and $p.currentFilter -eq 301) 'distinct frozen renderer and filter'
+    }else{
+        Verify ($draw.Count -eq 0 -and $bad.Count -eq 1) "$mode cannot emit or recover draw"
+    }
+}
+$revived=@([ProbeTrail3328]::Revived())
+Verify ($revived.Count -eq 2 -and $revived[0].StartsWith('owned_trail_terminal ') -and $revived[1].StartsWith('trail_component_revived ')) 'latch one terminal and one revival'
+$terminal=($revived[0] -split ' ',2)[1]|ConvertFrom-Json -AsHashtable
+$rev=($revived[1] -split ' ',2)[1]|ConvertFrom-Json -AsHashtable
+Verify ($terminal.observedFrame -eq 72 -and $terminal.reason -eq 'indices_exhausted' -and $rev.observedFrame -eq 73 -and $rev.effectiveIndices -eq 6) 'revival does not overwrite first End'
 foreach($mode in 'missing','changed','late','end','end-live'){
     $rows=@([ProbeTrail3328]::Delayed($mode) | ForEach-Object {
         $k,$body=$_ -split ' ',2
@@ -199,7 +284,7 @@ foreach($mode in 'missing','changed','late','end','end-live'){
     Verify ($rows.Count -eq $want) "$mode repeated or lost evidence"
     $q=$rows[0].q
     Verify ($rows[0].kind -ceq 'owned_trail_sample' -and $q.ownerVerified -is [bool] -and $q.ownerVerified -and $q.bindingState -ceq 'verified') "$mode missing initial trusted sample"
-    Verify ($q.observedFrame -eq 101 -and $q.phase -ceq 'first' -and $q.caseId -ceq 'deferred' -and $q.ownerSlot -eq 2) "$mode stamped at delivery or wrong case"
+    Verify ($q.observedFrame -eq 101 -and $q.phase -ceq 'register' -and $q.caseId -ceq 'deferred' -and $q.ownerSlot -eq 2) "$mode stamped at delivery or wrong case"
     Verify ($q.sourceShot -eq -22 -and $q.trail -eq -31 -and $q.borrowGen -gt 0 -and $q.currentFilter -eq 301 -and $q.boundFilter -eq 301) "$mode lost original provenance"
     Verify ($q.wire -eq 13 -and $q.boundWire -eq 13 -and $q.currentWire -eq 13 -and $q.part -eq 2 -and $q.boundPart -eq 2 -and $q.currentPart -eq 2) "$mode not the original binding"
     Verify ($q.vertices -eq 64 -and $q.effectiveIndices -eq 6 -and $q.drawing -is [bool] -and $q.drawing) "$mode geometry not frozen"
@@ -233,7 +318,7 @@ foreach($line in $matrix){
     Verify ($rows.Count -eq $nrows) "$mode sample count"
     if($nrows -eq 2){
         $prior=$rows[0]
-        Verify ($prior.phase -ceq 'trust' -and $prior.bindingState -ceq 'verified' -and $prior.ownerVerified -is [bool] -and $prior.ownerVerified -and $prior.sameGen -and $prior.sourceMatch -and $prior.ownerMatch -and $prior.filterMatch) "$mode prior trusted binding"
+        Verify ($prior.phase -ceq 'register' -and $prior.bindingState -ceq 'verified' -and $prior.ownerVerified -is [bool] -and $prior.ownerVerified -and $prior.sameGen -and $prior.sourceMatch -and $prior.ownerMatch -and $prior.filterMatch) "$mode prior trusted binding"
     }
     $q=$rows[-1]
     Verify ($q.phase -ceq 'now' -and $q.bindingState -ceq $state -and $q.ownerVerified -is [bool] -and !$q.ownerVerified -and $q.wire -eq 0 -and $q.part -eq -1) "$mode state/false ownership sentinel"

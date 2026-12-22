@@ -1,7 +1,7 @@
 """Independent full-leg controls for generation-qualified derived births."""
 import unittest
 from sweep_gates import grade_projectile_tail
-from test_oracles_3320 import add
+from test_oracles_3320 import add, registered_trail, registered_trail_end
 from test_perf_outline import gun_rows
 
 
@@ -316,11 +316,11 @@ def attachment_leg():
         meshWire=71, part=2, filter=-85)
     for wire in (71, 27):
         add(r, "client", "tail_begin", "mesh_view", ownerSlot=0, key=wire, part=2, primary=False,
-            drawing=True, phase="fire", generation=8, renderer=-600-wire, vertices=36)["frame"] = fire["frame"]
-        add(r, "client", "tail_begin", "mesh_end", ownerSlot=0, wire=wire)
-    link = dict(sourceShot=101, borrowGen=1, trail=-77, ownerSlot=0, wire=27, part=2)
-    add(r, "host", "gun_stop", "owned_trail_sample", **link, ownerVerified=True)
-    add(r, "host", "gun_stop", "owned_trail_terminal", **link, ownerVerified=False)
+            drawing=True, phase="fire", generation=8, renderer=-600-wire, vertices=36,
+            epoch=0, effectiveIndices=6)["frame"] = fire["frame"]
+        add(r, "client", "tail_begin", "mesh_end", ownerSlot=0, wire=wire, part=2, epoch=1)
+    root_trail = registered_trail(r, 101, 1, 27, -77, filter_id=-45)
+    registered_trail_end(r, root_trail)
     return r, fire
 
 
@@ -346,15 +346,14 @@ class Attachments(unittest.TestCase):
     def test_real_verified_to_retained_is_one_owned_mesh(self):
         r, _ = attachment_leg()
         sample = of(r, "host", "owned_trail_sample")[0]["payload"]
-        frozen = dict(boundFilter=-45, boundWire=27, boundPart=2, currentWire=27, currentPart=2,
-                      currentFilter=-45, phase="source", observedFrame=11)
-        sample.update(**frozen, bindingState="verified", vertices=48, effectiveIndices=6, drawing=True)
-        mid = {k:v for k,v in sample.items() if k != "caseId"}
-        mid.update(bindingState="retained", ownerVerified=False, wire=0, part=-1, observedFrame=12)
+        lifetime = ("ownerSlot", "sourceShot", "borrowGen", "trail", "trailEpoch", "boundFilter",
+                    "boundWire", "boundPart", "currentFilter", "currentWire", "currentPart",
+                    "effectiveIndices", "vertices", "drawing")
+        mid = {k: sample[k] for k in lifetime}
+        mid.update(phase="settle", observedFrame=sample["observedFrame"]+1, bindingState="retained",
+                   ownerVerified=False, wire=0, part=-1, sameGen=False, ownerMatch=False,
+                   sourceMatch=True, filterMatch=True)
         add(r, "host", "owned_trail_terminal", "owned_trail_sample", **mid)
-        end = of(r, "host", "owned_trail_terminal")[0]["payload"]
-        end.update(**frozen, bindingState="missing", reason="destroyed", effectiveIndices=0)
-        end.update(observedFrame=13, currentWire=0, currentPart=-1)
         result = grade(r)
         self.assertEqual("GREEN", result["status"], result["issues"])
         r["host"].remove(of(r, "host", "owned_trail_sample")[0])
@@ -363,7 +362,7 @@ class Attachments(unittest.TestCase):
     def test_resource_revision_advances_without_identity_change(self):
         r, fire = attachment_leg()
         row = add(r, "client", "mesh_end", "mesh_view", ownerSlot=0, key=71, part=2, primary=False,
-                  renderer=-671, drawing=True, phase="fire", generation=9)
+                  renderer=-671, drawing=True, phase="fire", generation=9, vertices=36, epoch=0, effectiveIndices=6)
         row["frame"] = fire["frame"] + 1
         self.assertEqual("GREEN", grade(r)["status"], grade(r)["issues"])
         row["frame"] = fire["frame"]
