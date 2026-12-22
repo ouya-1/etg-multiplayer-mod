@@ -35,6 +35,7 @@ namespace EtgMultiplayer
         }
         internal bool EnsureAuthoredAudioDeliveryScope(TransportPort port)
         {
+            port.authoredAudioInbox.Site7=port.authoredAudioTransportState.site7;
             int floor = port.IsClient ? port.myFloor : port.hostFloorCounter;
             if (!port.IsCurrent || !port.sessionStarted || (!port.IsClient && !port.hosting)
                 || port.sessionEpoch == 0 || floor <= 0 || port.wireSessionId == Guid.Empty
@@ -125,7 +126,8 @@ namespace EtgMultiplayer
                 Peer current;
                 if (!port.peers.TryGetValue(pair.Key, out current) || !object.ReferenceEquals(current, pair.Value.connection)
                     || current.originBinding != pair.Value.binding || current.assignedSlot <= 0
-                    || current.assignedSlot > port.AuthoredAudioPeerLimit || current.lastRx > port.PeerTimeout)
+                    || current.assignedSlot > port.AuthoredAudioPeerLimit ||
+                    (current.lastRx >= port.PeerTimeout && current.lastRx >= port.SessionPeerTimeout(current)))
                     expired.Add(pair.Key);
             }
             foreach (PeerHandle key in expired)
@@ -133,18 +135,18 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<PeerHandle, Peer> pair in port.peers)
             {
                 if (pair.Value.assignedSlot <= 0 || pair.Value.assignedSlot > port.AuthoredAudioPeerLimit
-                    || pair.Value.lastRx > port.PeerTimeout || port.authoredAudioPeers.ContainsKey(pair.Key)) continue;
+                    || pair.Value.lastRx >= port.PeerTimeout || port.authoredAudioPeers.ContainsKey(pair.Key)) continue;
                 if (port.authoredAudioPeers.Count >= port.AuthoredAudioPeerLimit || port.authoredAudioTransportState.authoredAudioNextStream == ulong.MaxValue)
                 { port.authoredAudioBaselineDebt.RequireBaseline(); continue; }
                 port.authoredAudioPeers.Add(pair.Key, new AuthoredAudioPeerDelivery {
                     connection = pair.Value, binding = pair.Value.originBinding,
-                    sender = new AuthoredAudioDeliverySender(++port.authoredAudioTransportState.authoredAudioNextStream, port.ProtocolRevision, port.authoredAudioSackEnabled, true) });
+                    sender = new AuthoredAudioDeliverySender(++port.authoredAudioTransportState.authoredAudioNextStream, port.ProtocolRevision, port.authoredAudioSackEnabled, true) { Site7=port.authoredAudioTransportState.site7 } });
                 port.authoredAudioBaselineDebt.RequireBaseline();
             }
             PruneAuthoredAudioLeaseIdentities(port);
             port.authoredAudioBaselineDebt.ObserveSource(port.JournalNeedsBaseline);
             foreach (AuthoredAudioPeerDelivery peer in port.authoredAudioPeers.Values)
-                TickAuthoredAudioEmitterLifecycle(port, peer);
+                if (peer.connection.lastRx < port.PeerTimeout) TickAuthoredAudioEmitterLifecycle(port, peer);
             // Native callbacks can reenter the update loop while an earlier invocation is reserved.
             if (!port.HasPostsInFlight)
                 for (int i = 0; i < 32; i++)
@@ -164,7 +166,7 @@ namespace EtgMultiplayer
                     destinations.Clear();
                     foreach (AuthoredAudioPeerDelivery peer in port.authoredAudioPeers.Values)
                     {
-                        if (OutsideAuthoredAudioRange(port, peer.connection, observation.site, observation.frameKind,
+                        if (peer.connection.lastRx >= port.PeerTimeout || OutsideAuthoredAudioRange(port, peer.connection, observation.site, observation.frameKind,
                             observation.eventName, observation.x, observation.y)) continue;
                         destinations.Add(peer);
                         if (!peer.sender.CanEnqueue) room = false;
@@ -222,14 +224,16 @@ namespace EtgMultiplayer
             port.authoredAudioTransportState.authoredAudioDestinations.Clear();
             port.authoredAudioTransportState.authoredAudioPackets.Clear();
             port.authoredAudioTransportState.authoredAudioSendPeers.Clear();
-            foreach (AuthoredAudioPeerDelivery peer in port.authoredAudioPeers.Values) port.authoredAudioTransportState.authoredAudioSendPeers.Add(peer);
+            foreach (AuthoredAudioPeerDelivery peer in port.authoredAudioPeers.Values)
+                if (peer.connection.lastRx < port.PeerTimeout) port.authoredAudioTransportState.authoredAudioSendPeers.Add(peer);
             foreach (AuthoredAudioPeerDelivery peer in port.authoredAudioTransportState.authoredAudioSendPeers)
                 for (int i = 0; i < 8; i++)
                 {
                     AuthoredAudioDeliveryWire.Frame stale;
                     if (peer.sender.StalledProjectile(out stale)) {
                         // Only our own validated, immutable pending frame can cause a rollover.
-                        bool present=stale.OwnerSlot==0 && stale.OwnerLease==port.localOriginBinding;
+                        uint hostBinding=stale.OwnerSlot==0 ? port.ProjectileHostBinding() : 0;
+                        bool present=stale.OwnerSlot==0 && (hostBinding==0 || stale.OwnerLease==hostBinding);
                         if (stale.OwnerSlot!=0) foreach (var source in port.peers.Values)
                             if (source.assignedSlot==stale.OwnerSlot && source.originBinding==stale.OwnerLease) {present=true;break;}
                         if (!present && port.authoredAudioTransportState.authoredAudioNextStream<ulong.MaxValue) {
@@ -477,13 +481,13 @@ namespace EtgMultiplayer
             ulong sequence;
             if (ProjectileAudioFrame(packet)) {
                 AuthoredAudioDeliveryWire.Frame f; Peer origin;
-                if (!AuthoredAudioDeliveryWire.TryInspect(packet,port.ProtocolRevision,out f)) return;
+                if (!AuthoredAudioDeliveryWire.TryInspect(packet,port.ProtocolRevision,out f)) {port.authoredAudioTransportState.site7.RecordPacket(true,packet,port.ProtocolRevision,Site7AudioTrace.Stage.Invalid);return;}
                 bool live=port.remotePlayers.TryGetValue(f.OwnerSlot,out origin) && origin!=null
                     && AuthoredAudioDeliveryWire.MatchesProjectileOrigin(f,f.OwnerSlot,origin.originBinding)
                     && port.RemoteIdentityAdmitted(f.OwnerSlot,origin.originBinding,origin);
                 // The authenticated host delivers a previously admitted, now departed source.
                 // Store and ACK normally; playback retires without posting against a new occupant.
-                if(!live && !port.RetiredProjectile(f.OwnerSlot,f.OwnerLease)) return;
+                if(!live && !port.RetiredProjectile(f.OwnerSlot,f.OwnerLease)) {port.authoredAudioTransportState.site7.Record(true,f,Site7AudioTrace.Stage.Origin);return;}
             }
             ulong oldStream = port.authoredAudioInbox.Stream;
             object scope = port.authoredAudioDeliveryLease;
@@ -499,6 +503,7 @@ namespace EtgMultiplayer
                     && acceptedStream == port.authoredAudioInbox.Stream)
                     TrySendAuthoredAudioAck(port, port.authoredAudioInbox, sequence, port.manualPeer);
             }
+            else if(ProjectileAudioFrame(packet)) port.authoredAudioTransportState.site7.RecordPacket(true,packet,port.ProtocolRevision,Site7AudioTrace.Stage.Storage);
             port.authoredAudioBaselineDebt.ObserveSource(port.authoredAudioInbox.NeedsBaseline);
         }
         internal void FlushAuthoredAudioAck(TransportPort port, AuthoredAudioDeliveryInbox inbox, PeerHandle target)
@@ -569,7 +574,7 @@ namespace EtgMultiplayer
             if (!port.authoredAudioTransportState.authoredAudioUplinkScopeSet)
             {
                 if (port.authoredAudioTransportState.authoredAudioNextStream == ulong.MaxValue) { ClearAuthoredAudioUplinkSend(port); return false; }
-                port.authoredAudioUplinkSender = new AuthoredAudioDeliverySender(++port.authoredAudioTransportState.authoredAudioNextStream, port.ProtocolRevision, port.authoredAudioSackEnabled);
+                port.authoredAudioUplinkSender = new AuthoredAudioDeliverySender(++port.authoredAudioTransportState.authoredAudioNextStream, port.ProtocolRevision, port.authoredAudioSackEnabled) { Site7=port.authoredAudioTransportState.site7 };
                 port.authoredAudioTransportState.authoredAudioUplinkScopeSet = true;
             }
             port.authoredAudioTransportState.authoredAudioUplinkWire = port.wireSessionId;
@@ -724,7 +729,7 @@ namespace EtgMultiplayer
                 Peer actual;
                 if (!port.peers.TryGetValue(connection.handle,out actual) || !object.ReferenceEquals(actual,connection)
                     || !AuthoredAudioDeliveryWire.TryInspect(packet,port.ProtocolRevision,out f)
-                    || !AuthoredAudioDeliveryWire.MatchesProjectileOrigin(f,connection.assignedSlot,connection.originBinding)) return;
+                    || !AuthoredAudioDeliveryWire.MatchesProjectileOrigin(f,connection.assignedSlot,connection.originBinding)) {port.authoredAudioTransportState.site7.RecordPacket(false,packet,port.ProtocolRevision,Site7AudioTrace.Stage.Origin);return;}
             }
             AuthoredAudioUplinkEndpoint endpoint;
             if (!port.authoredAudioUplinks.TryGetValue(connection.handle, out endpoint) || !endpoint.Matches(connection))
@@ -736,6 +741,7 @@ namespace EtgMultiplayer
                 port.authoredAudioUplinks.Add(connection.handle, endpoint);
                 port.authoredAudioBaselineDebt.RequireBaseline();
             }
+            endpoint.inbox.Site7=port.authoredAudioTransportState.site7;
             ulong oldStream = endpoint.inbox.Stream;
             ulong sequence;
             // Host dispatch uses the same exclusive 0xBF copy as client delivery.
@@ -756,6 +762,7 @@ namespace EtgMultiplayer
                 }
                 TrySendAuthoredAudioAck(port, endpoint.inbox, sequence, connection.handle);
             }
+            else if(ProjectileAudioFrame(packet)) port.authoredAudioTransportState.site7.RecordPacket(false,packet,port.ProtocolRevision,Site7AudioTrace.Stage.Storage);
             port.authoredAudioBaselineDebt.ObserveSource(endpoint.inbox.NeedsBaseline);
         }
         internal void RetireAuthoredAudioUplink(TransportPort port, PeerHandle handle)

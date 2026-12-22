@@ -130,6 +130,9 @@ $counter=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../../src/Gameplay/
 $wire+=$counter
 $extra+=@'
 public class BirthCheck {
+ bool IsClient=true;class Time{internal static readonly float realtimeSinceStartup=0;}
+ class Counts{internal readonly Site7AudioTrace site7=new Site7AudioTrace();} readonly Counts authoredAudioTransportState=new Counts();
+ void StageProjectileHost(ProjectileAudioBorrow b,AuthoredAudioDeliveryWire.Frame f,float now){throw new Exception("unexpected host fanout on client");}
  class Projectile{} class ProjectileAudioBorrow {public object scope; public uint binding,shot; public List<AuthoredAudioDeliveryWire.Frame> pending;}
  Dictionary<Projectile,ProjectileAudioBorrow> projectileAudioBorrows=new Dictionary<Projectile,ProjectileAudioBorrow>();
  Stack<List<AuthoredAudioDeliveryWire.Frame>> projectileAudioPendingPool=new Stack<List<AuthoredAudioDeliveryWire.Frame>>();
@@ -179,6 +182,7 @@ public class DeliveryEntry {
  internal class Peer {public uint originBinding;}
  internal class Debt {public void ObserveSource(bool needed){}}
  internal class TransportPort {
+  internal class Stats {internal readonly Site7AudioTrace site7=new Site7AudioTrace();} internal readonly Stats authoredAudioTransportState=new Stats();
   public byte ProtocolRevision=255;public bool IsClient=true,authoredAudioSackEnabled=false;public object authoredAudioDeliveryLease=new object();
   public AuthoredAudioDeliveryInbox authoredAudioInbox=new AuthoredAudioDeliveryInbox();public int manualPeer=1;
   public Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();public Debt authoredAudioBaselineDebt=new Debt();
@@ -206,7 +210,7 @@ public class DeliveryEntry {
  if(posts!=1)throw new Exception("live source never posted");return 5;}
 '@
 $gate=[regex]::Match($text,'if\((source==host.LocalSlot\(\)[^
-]+?)\) continue;').Groups[1].Value.Replace('host.LocalSlot()','3')
+]+?)\) \{').Groups[1].Value.Replace('host.LocalSlot()','3')
 $extra=$extra.Replace('__PLAYGATE__',$gate)+$transport.Substring($start,$end-$start)+'}' 
 # Project the production relay Site7 arm and retirement bookkeeping into a small connected host/client.
 $authority=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../../src/Session/EtgMultiplayerSessionAuthorityAccess.cs'))
@@ -218,15 +222,15 @@ $reopen=$transport.Substring($transport.IndexOf('                    AuthoredAud
 $reopen=$reopen.Substring(0,$reopen.IndexOf('                    if (!TryFlushAuthoredAudioPacket'))
 $extra+=@'
 public partial class EtgMultiplayerPlugin {
- internal class Peer { public int assignedSlot; public uint originBinding; public bool recoveryRequired=false,transportRecoveryPending=false,contentVerified=true;public float lastRx=0; }
+ internal class Peer { public int loadedFloor=2; public int handle,assignedSlot; public uint originBinding; public bool recoveryRequired=false,transportRecoveryPending=false,contentVerified=true;public float lastRx=0; }
  internal class Dest {public Peer connection;public uint binding;public AuthoredAudioDeliverySender sender;}
  internal class Endpoint {public int handle,slot;public uint binding;}
- class State {public readonly List<Dest> authoredAudioDestinations=new List<Dest>();public readonly List<byte[]> authoredAudioPackets=new List<byte[]>();public ulong authoredAudioNextStream=7;}
+ class State {public readonly Site7AudioTrace site7=new Site7AudioTrace();public readonly List<Dest> authoredAudioDestinations=new List<Dest>();public readonly List<byte[]> authoredAudioPackets=new List<byte[]>();public readonly List<Dest> authoredAudioSendPeers=new List<Dest>();public ulong authoredAudioNextStream=7;}
  class Debt { public void RequireBaseline(){} public void ObserveSource(bool need){} }
  readonly Debt authoredAudioBaselineDebt=new Debt();readonly State authoredAudioTransportState=new State();
  readonly Dictionary<int,Dest> authoredAudioPeers=new Dictionary<int,Dest>();
  readonly Dictionary<int,Peer> peers=new Dictionary<int,Peer>(),remotePlayers=new Dictionary<int,Peer>();
- const int MaxPeers=3,mySlot=3;readonly int PeerTimeout=10;readonly byte ProtocolRevision=255;readonly uint localOriginBinding=456; bool IsClient=true;
+ const int MaxPeers=3,mySlot=3;__SESSION_TIMERS__readonly byte ProtocolRevision=255;readonly uint localOriginBinding=456; bool IsClient=true;
  Guid wireSessionId=Guid.NewGuid();uint sessionEpoch=2;
  class CursorBox { public Guid wire;public uint epoch,binding; }
  CursorBox[] identityAnnouncements=new CursorBox[4];uint[] retiredIdentityBindings=new uint[4];object rosterAnnouncements=new object();
@@ -243,6 +247,130 @@ public partial class EtgMultiplayerPlugin {
  bool Relay(EtgMultiplayerPlugin port,Endpoint endpoint,AuthoredAudioDeliveryWire.Frame frame,out bool relayed){
 __RELAY__ return false;}
  void Reopen(EtgMultiplayerPlugin port,Dest peer){__REOPEN__}
+ int AuthoredAudioPeerLimit {get{return MaxPeers;}}
+ internal class GameManager {public static bool HasInstance{get{return false;}}public static GameManager Instance{get{return null;}}public bool IsLoadingLevel=false;}
+ internal class Dungeonator {internal class Dungeon {internal static bool IsGenerating=false;}}
+ bool sessionStarted=true,hosting=true,hostFloorLoading=false,pendingStartSeen=false;int hostFloorCounter=2;object clientLoadingFloor=null;float followLoadTimer=-1f;
+ __SESSION_TIMEOUT__
+ __PORT_TIMEOUT__
+ void MaintainDest(){var port=this;var expired=new List<int>();__EXPIRE__
+ port.authoredAudioTransportState.authoredAudioSendPeers.Clear();__SENDABLE__}
+ EtgMultiplayerPlugin Plugin{get{return this;}}
+ uint hostOrigin=77;uint LocalOriginBinding(){return IsClient?localOriginBinding:hostOrigin;}
+ partial void ReadProjectileHostBinding(ref uint binding);
+ partial void ReadProjectileSessionTimeout(Peer peer,ref float timeout);
+ class ProjectileAudioBorrow {internal uint shot;}
+ __HOSTPORT__
+ __HOSTMETHODS__
+ Dest AddHostTarget(int n,uint binding,bool ready){
+   var p=new Peer{handle=n,assignedSlot=n,originBinding=binding,recoveryRequired=!ready};
+   var d=new Dest{connection=p,binding=binding,sender=new AuthoredAudioDeliverySender((ulong)(20+n),255,false,true){Site7=authoredAudioTransportState.site7}};
+   peers[n]=p;authoredAudioPeers[n]=d;return d;
+ }
+ public int HostRun(){
+    IsClient=false;authoredAudioTransportState.authoredAudioNextStream=30;
+    var slow=AddHostTarget(1,21,false);var fast=AddHostTarget(2,22,true);
+    var birth=new ProjectileAudioBorrow();var f=new AuthoredAudioDeliveryWire.Frame{Kind=1,Site=7,OwnerSlot=0,OwnerLease=77,SourcePostSeq=1,BorrowGen=8,EventKind=1,Name="Play_site7_loop",Guid="Stop_site7_loop"};
+    StageProjectileHost(birth,f,0);f.SourcePostSeq++;f.EventKind=2;f.Name="Stop_site7_loop";
+    // Buffered fixtures use the same per-callback identity as ProjectileAudioBefore: a stop is not a start with a stop alias.
+    var malformed=f;malformed.ShotWireId=17;Check(!AuthoredAudioDeliveryWire.ValidEvent(malformed),"stop retaining start alias must stay invalid");
+    f.Guid="projectile";StageProjectileHost(birth,f,0);
+    var newcomer=AddHostTarget(3,23,true);birth.shot=17;FlushProjectileHost(.25f);
+    Check(slow.sender.Count==0 && fast.sender.Count==2 && newcomer.sender.Count==0 && projectileHostPending==2,"frozen audience / independent ready target");
+    slow.connection.recoveryRequired=false;FlushProjectileHost(.5f);FlushProjectileHost(.5f);
+    Check(slow.sender.Count==2 && fast.sender.Count==2 && newcomer.sender.Count==0 && projectileHostPending==0,"FIFO recovery/no duplicate");
+    var client=new EtgMultiplayerPlugin();var box=new AuthoredAudioDeliveryInbox{Site7=client.authoredAudioTransportState.site7};ulong seq,ack=0;byte[] bytes;
+    Check(slow.sender.TryBeginSend(0,out seq,out bytes) && client.Receive(box,bytes,out ack),"host Open");slow.sender.Sent(seq,0,true);Check(slow.sender.Acknowledge(21,ack),"host Open ack");
+    for(int n=1;n<=3;n++){Check(slow.sender.TryBeginSend(n,out seq,out bytes) && seq==1 && !client.Receive(box,bytes,out ack),"not admitted before roster");slow.sender.Sent(seq,n,true);}
+    hostOrigin=0;Reopen(this,slow);Check(slow.sender.Stream==21 && slow.sender.Count==2,"unknown host binding is not a departure");hostOrigin=77;
+    Reopen(this,slow);Check(slow.sender.Stream==21 && slow.sender.Count==2 && ProjectileHostBinding()!=localOriginBinding,"own authoritative origin survived 3 retries");
+    client.remotePlayers[0]=new Peer{assignedSlot=0,originBinding=77};int posts=PlaybackHarness.posted.Count,stops=PlaybackHarness.stopped.Count;
+    for(int n=1;n<=2;n++){Check(slow.sender.TryBeginSend(3+n,out seq,out bytes)&&seq==(ulong)n,"FIFO sequence");AuthoredAudioDeliveryWire.Frame decoded;
+      Check(AuthoredAudioDeliveryWire.TryRead(bytes,255,out decoded)&&decoded.ShotWireId==17&&decoded.BorrowGen==8&&decoded.SourcePostSeq==(uint)n,"source tuple");
+      Check(client.Receive(box,bytes,out ack)&&ack==seq,"accepted direct");slow.sender.Sent(seq,3+n,true);Check(slow.sender.Acknowledge(21,ack),"storage ack");
+      client.TickAuthoredAudioPlayback();Check(client.Receive(box,bytes,out ack),"repeat ack");client.TickAuthoredAudioPlayback();}
+    Check(PlaybackHarness.posted.Count==posts+1 && PlaybackHarness.stopped.Count==stops+1 && PlaybackHarness.stopped[stops]==(uint)(posts+1),"one native post, exact playing id stop");
+    Check(authoredAudioTransportState.site7.Count(0,Site7AudioTrace.Stage.Acked)==2 && box.Site7.Count(0,Site7AudioTrace.Stage.Accepted)==2 && box.Site7.Count(0,Site7AudioTrace.Stage.Played)==1 && box.Site7.Count(0,Site7AudioTrace.Stage.Origin)==3,"correlated H2C boundaries");
+    Check(authoredAudioTransportState.site7.Count(0,Site7AudioTrace.Stage.Dequeued)==4 && box.Site7.Rejected(0)==3,"destination handoffs and counted rejections");
+    peers.Remove(2);peers.Remove(3);slow.connection.recoveryRequired=true;StageProjectileHost(birth,f,5);
+    slow.connection.originBinding=500;FlushProjectileHost(5.1f);Check(projectileHostPending==0 && slow.sender.Count==0,"same object rebound");
+    slow.binding=500;StageProjectileHost(birth,f,6);slow.connection.recoveryRequired=false;FlushProjectileHost(8);Check(slow.sender.Count==0 && projectileHostPending==0,"deadline inclusive");
+    slow.connection.recoveryRequired=true;for(int i=0;i<70;i++)StageProjectileHost(birth,f,9);
+    Check(projectileHostPending==64 && authoredAudioTransportState.site7.Count(0,Site7AudioTrace.Stage.Full)==6,"bounded pressure");
+    peers.Remove(1);FlushProjectileHost(9.1f);Check(projectileHostPending==0 && slow.sender.Count==0,"leave clears pressure");
+    var later=AddHostTarget(1,501,false);
+    for(int n=0;n<64;n++)StageProjectileHost(birth,f,10);
+    f.SourcePostSeq++;StageProjectileHost(birth,f,12);later.connection.recoveryRequired=false;
+    hostOrigin=0;FlushProjectileHost(12);FlushProjectileHost(12);Check(projectileHostPending==1 && later.sender.Count==0,"expire original debt; hold unknown authority");
+    hostOrigin=77;FlushProjectileHost(12);Check(projectileHostPending==0 && later.sender.Count==1 && authoredAudioTransportState.site7.Count(0,Site7AudioTrace.Stage.Full)==6,"fresh event survives expired capacity without restamping");
+    Check(later.sender.TryBeginSend(12,out seq,out bytes) && seq==0,"replacement stream Open");later.sender.Sent(seq,12,true);Check(later.sender.Acknowledge(21,0),"replacement Open ack");
+    AuthoredAudioDeliveryWire.Frame survivor;
+    Check(later.sender.TryBeginSend(13,out seq,out bytes) && AuthoredAudioDeliveryWire.TryRead(bytes,255,out survivor) && survivor.SourcePostSeq==f.SourcePostSeq && survivor.OwnerLease==77,"original frozen source only");
+    var trace=new Site7AudioTrace();f.ShotWireId=17;f.Stream=22;f.Sequence=1;var sample=AuthoredAudioDeliveryWire.Encode(f,255);
+    Check(sample!=null,"counter sample wire");
+    for(int n=0;n<512;n++){trace.Record(true,f,Site7AudioTrace.Stage.Captured);trace.RecordPacket(true,sample,255,Site7AudioTrace.Stage.Acked);}
+    long before=GC.GetAllocatedBytesForCurrentThread();
+    for(int n=0;n<8192;n++){trace.Record(true,f,Site7AudioTrace.Stage.Captured);trace.RecordPacket(true,sample,255,Site7AudioTrace.Stage.Acked);}
+    long allocated=GC.GetAllocatedBytesForCurrentThread()-before;
+    Check(allocated==0 && trace.Count(0,Site7AudioTrace.Stage.Captured)==8704 && trace.Count(0,Site7AudioTrace.Stage.Acked)==8704,"trace hot path allocation/count: "+allocated);
+    for(int mode=0;mode<11;mode++) (new EtgMultiplayerPlugin()).TerminalRun(mode);
+    return 12;
+ }
+ void TerminalRun(int mode){
+    IsClient=false;var dst=AddHostTarget(1,21,true);var client=new EtgMultiplayerPlugin();
+    client.remotePlayers[0]=new Peer{assignedSlot=0,originBinding=77};
+    var box=new AuthoredAudioDeliveryInbox();var borrow=new ProjectileAudioBorrow{shot=40};
+    var f=new AuthoredAudioDeliveryWire.Frame{Kind=1,Site=7,OwnerSlot=0,OwnerLease=77,SourcePostSeq=1,BorrowGen=9,EventKind=1,Name="Play_tail_loop",Guid="Stop_tail_loop"};
+    int posts=PlaybackHarness.posted.Count,stops=PlaybackHarness.stopped.Count;
+    StageProjectileHost(borrow,f,0);FlushProjectileHost(0);
+    ulong seq,ack=0;byte[] bytes;
+    for(int n=0;n<2;n++){
+      Check(dst.sender.TryBeginSend(n,out seq,out bytes)&&seq==(ulong)n&&client.Receive(box,bytes,out ack),"terminal fixture open/start");
+      dst.sender.Sent(seq,n,true);Check(dst.sender.Acknowledge(21,ack),"start stored");client.TickAuthoredAudioPlayback();}
+    Check(PlaybackHarness.posted.Count==posts+1 && PlaybackHarness.stopped.Count==stops,"one original loop active");
+    if(mode!=0){
+      bool unacked=mode>5;int leave=(mode-1)%5;
+      var terminal=f;terminal.Kind=AuthoredAudioDeliveryWire.End;terminal.EventKind=AuthoredAudioDeliveryWire.StopLoop;terminal.Name="End";terminal.Guid="projectile";terminal.SourcePostSeq=2;
+      if(unacked){StageProjectileHost(borrow,terminal,2);FlushProjectileHost(2);Check(dst.sender.TryBeginSend(2,out seq,out bytes)&&seq==2,"sent End before quiet");dst.sender.Sent(seq,2,true);}
+      dst.connection.loadedFloor=1;dst.connection.lastRx=9;
+      if(!unacked)StageProjectileHost(borrow,terminal,9);FlushProjectileHost(9);MaintainDest();
+      Check(authoredAudioPeers.ContainsKey(1)&&Object.ReferenceEquals(authoredAudioPeers[1],dst)&&authoredAudioTransportState.authoredAudioSendPeers.Count==0&&projectileHostPending==(unacked?0:1)&&dst.sender.Count==(unacked?1:0)&&PlaybackHarness.stopped.Count==stops,"retain both stages without sending at 9s");
+      if(leave!=0){
+        if(leave==1)peers.Remove(1);else if(leave==2)dst.connection.lastRx=30;else if(leave==3)dst.connection.originBinding++;else {dst.connection.loadedFloor=hostFloorCounter;dst.connection.lastRx=8;}
+        FlushProjectileHost(9.1f);MaintainDest();Check(projectileHostPending==0&&!authoredAudioPeers.ContainsKey(1)&&authoredAudioTransportState.authoredAudioSendPeers.Count==0,"true departure clears retained state");client.audio.Clear();return;
+      }
+      dst.connection.lastRx=0;dst.connection.loadedFloor=hostFloorCounter;FlushProjectileHost(10);MaintainDest();
+      Check(authoredAudioTransportState.authoredAudioSendPeers.Count==1&&Object.ReferenceEquals(authoredAudioTransportState.authoredAudioSendPeers[0],dst),"same sender resumes");
+      AuthoredAudioDeliveryWire.Frame stop;
+      Check(dst.sender.TryBeginSend(10,out seq,out bytes)&&seq==2&&AuthoredAudioDeliveryWire.TryRead(bytes,255,out stop)&&stop.Kind==terminal.Kind&&client.Receive(box,bytes,out ack),"original End delivered at 10s");
+      dst.sender.Sent(seq,10,true);Check(dst.sender.Acknowledge(21,ack),"End ACK");client.TickAuthoredAudioPlayback();
+      Check(PlaybackHarness.stopped.Count==stops+1&&PlaybackHarness.stopped[stops]==(uint)(posts+1),"End stops original playing ID before cleanup");
+      Check(client.Receive(box,bytes,out ack),"duplicate End");client.TickAuthoredAudioPlayback();client.audio.Clear();
+      Check(projectileHostPending==0&&box.Count==0&&dst.sender.Count==0&&PlaybackHarness.stopped.Count==stops+1,"no residual, no duplicate stop");return;
+    }
+    dst.connection.recoveryRequired=true;
+    var filler=new ProjectileAudioBorrow{shot=41};var noise=f;noise.BorrowGen=10;
+    for(int i=0;i<64;i++){noise.SourcePostSeq=(uint)i+1;StageProjectileHost(filler,noise,2);}
+    var end=f;end.Kind=AuthoredAudioDeliveryWire.End;end.EventKind=AuthoredAudioDeliveryWire.StopLoop;end.Name="End";end.Guid="projectile";end.SourcePostSeq=2;
+    var late=AddHostTarget(2,22,true);
+    var wrong=end;wrong.BorrowGen++;StageProjectileHost(borrow,wrong,2);
+    wrong=end;wrong.OwnerLease++;StageProjectileHost(borrow,wrong,2);
+    StageProjectileHost(borrow,end,2);StageProjectileHost(borrow,end,2);
+    Check(projectileHostPending==65,"full lane admits only one matching terminal");
+    FlushProjectileHost(5);FlushProjectileHost(5);FlushProjectileHost(5);
+    Check(projectileHostPending==1&&dst.sender.Count==0&&PlaybackHarness.stopped.Count==stops,"ordinary TTL expired, original terminal retained under congestion");
+    dst.connection.recoveryRequired=false;FlushProjectileHost(6);
+    AuthoredAudioDeliveryWire.Frame wire;
+    Check(dst.sender.TryBeginSend(6,out seq,out bytes)&&seq==2&&AuthoredAudioDeliveryWire.TryRead(bytes,255,out wire)&&wire.Kind==end.Kind&&wire.BorrowGen==9&&wire.ShotWireId==40&&client.Receive(box,bytes,out ack),"matching end delivered after TTL");
+    dst.sender.Sent(seq,6,true);Check(dst.sender.Acknowledge(21,ack),"end ACK");client.TickAuthoredAudioPlayback();
+    Check(PlaybackHarness.stopped.Count==stops+1&&PlaybackHarness.stopped[stops]==(uint)(posts+1),"End itself stopped original playing ID before any reset");
+    Check(client.Receive(box,bytes,out ack),"duplicate End ACK");client.TickAuthoredAudioPlayback();client.audio.Clear();
+    Check(projectileHostPending==0&&box.Count==0&&late.sender.Count==0&&dst.sender.Count==0&&PlaybackHarness.posted.Count==posts+1&&PlaybackHarness.stopped.Count==stops+1&&PlaybackHarness.stopped[stops]==(uint)(posts+1),"original playing ID stopped exactly once, even at cleanup");
+    peers.Remove(2);dst.connection.recoveryRequired=true;
+    var other=new ProjectileAudioBorrow{shot=50};f.BorrowGen=11;end.BorrowGen=11;
+    StageProjectileHost(other,f,7);StageProjectileHost(other,end,7);dst.connection.originBinding=121;FlushProjectileHost(10);
+    Check(projectileHostPending==0&&dst.sender.Count==0,"rebound recipient cannot inherit protected terminal");
+ }
 __STATE__
 __RESET__
  static void Check(bool b,string m){if(!b)throw new Exception(m);}
@@ -276,7 +404,7 @@ __RECEIVE_ENTRY__
  for(int i=0;i<2;i++){Check(d.sender.TryBeginSend(i,out seq,out bytes)&&Receive(box,bytes,out ack)&&ack==seq,"ready receive");d.sender.Sent(seq,i,true);Check(d.sender.Acknowledge(7,ack),"ready ACK");}
  AuthoredAudioDeliveryWire.Frame got;Check(box.TryBorrowHead(out head)&&AuthoredAudioDeliveryWire.TryRead(head,255,out got)&&got.Name=="Play_b"&&box.Retire(7,1)&&!box.TryBorrowHead(out head),"only live event delivered");
  // A ready listener may see a frame after its exact retired identity has been evicted. Old packet must remain unacknowledged.
- d.sender=new AuthoredAudioDeliverySender(8,255,false,true);authoredAudioTransportState.authoredAudioNextStream=8;
+ d.sender=new AuthoredAudioDeliverySender(8,255,false,true){Site7=authoredAudioTransportState.site7};authoredAudioTransportState.authoredAudioNextStream=8;
  peers[1]=remotePlayers[1]=new Peer{assignedSlot=1,originBinding=37};
  Check(d.sender.TryBeginSend(0,out seq,out bytes)&&Receive(box,bytes,out ack),"stream eight open");d.sender.Sent(seq,0,true);d.sender.Acknowledge(8,0);
  var loop=g;loop.Guid="Stop_bloop";loop.Name="Play_bloop";loop.SourcePostSeq=10;
@@ -290,7 +418,9 @@ __RECEIVE_ENTRY__
  for(uint i=100;i<165;i++)Depart(1,i);
  Check(retiredProjectileOrigins.Count==64&&!Retired(1,37)&&Retired(1,164),"bounded and evicted");
  for(int i=3;i<6;i++){Check(d.sender.TryBeginSend(i,out seq,out bytes)&&seq==3&&!Receive(box,bytes,out ack),"old unproven accepted");d.sender.Sent(seq,i,true);Check(!d.sender.TryBeginSend(i,out seq,out bytes),"later frame escaped fence");}
+ Check(authoredAudioTransportState.site7.Count(2,Site7AudioTrace.Stage.Dequeued)==4,"four original destination handoffs");
  peers[1]=new Peer{assignedSlot=1,originBinding=999};Reopen(this,d);Check(d.sender.Stream==9&&d.sender.Count==1,"stalled old source rebase");
+ Check(d.sender.Site7==authoredAudioTransportState.site7 && d.sender.Site7.Count(2,Site7AudioTrace.Stage.Dequeued)==4,"rebasing unsent tail is not another first handoff");
  for(int i=0;i<2;i++){Check(d.sender.TryBeginSend(i,out seq,out bytes)&&Receive(box,bytes,out ack),"new open/data");d.sender.Sent(seq,i,true);Check(d.sender.Acknowledge(9,ack),"rebased ACK");Check(Receive(box,bytes,out ack),"duplicate open/data ACK");}
  Check(!Receive(box,oldPrefix,out ack),"old stream replay");TickAuthoredAudioPlayback();TickAuthoredAudioPlayback();
  Check(String.Join(",",PlaybackHarness.posted)=="Play_bloop,Play_bprefix,Play_btail"&&box.Count==0,"B prefix and new tail once, no A or loop restart");
@@ -315,11 +445,26 @@ __RECEIVE_ENTRY__
 }
 '@
 $extra=$extra.Replace('__RELAY__',$relay).Replace('__REOPEN__',$reopen).Replace('__STATE__',$state).Replace('__RESET__',$reset).Replace('__RECEIVE_ENTRY__',$transport.Substring($start,$end-$start).Replace('TransportPort','EtgMultiplayerPlugin'))
+# Project production session liveness and sender retirement/send eligibility.
+$session=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../../src/Session/EtgMultiplayerSession.cs'))
+$timers=[regex]::Match($session,'(?ms)private const float PeerTimeout =[^;]+;\s*private const float FloorLoadPeerTimeout =[^;]+;').Value.Replace('private const float PeerTimeout','private readonly float PeerTimeout')
+$timeout=[regex]::Match($session,'(?ms)private float EffectivePeerTimeout\(Peer peer\).*?^        \}').Value
+$portTimeout=[regex]::Match($ct,'internal float SessionPeerTimeout\(Peer peer\)[^\r\n]+').Value
+$e0=$transport.IndexOf('            foreach (KeyValuePair<PeerHandle, AuthoredAudioPeerDelivery> pair in port.authoredAudioPeers)')
+$e1=$transport.IndexOf('            foreach (KeyValuePair<PeerHandle, Peer> pair in port.peers)',$e0)
+$s0=$transport.IndexOf('            foreach (AuthoredAudioPeerDelivery peer in port.authoredAudioPeers.Values)',$transport.IndexOf('            float now = Time.realtimeSinceStartup;',$e1))
+$s1=$transport.IndexOf('            foreach (AuthoredAudioPeerDelivery peer in port.authoredAudioTransportState.authoredAudioSendPeers)',$s0)
+if(!$timers -or !$timeout -or !$portTimeout -or $e0 -lt 0 -or $s0 -lt 0){throw 'Peer liveness projection missing'}
+$extra=$extra.Replace('__SESSION_TIMERS__',$timers).Replace('__SESSION_TIMEOUT__',$timeout).Replace('__PORT_TIMEOUT__',$portTimeout).Replace('__EXPIRE__',$transport.Substring($e0,$e1-$e0).Replace('PeerHandle','int').Replace('AuthoredAudioPeerDelivery','Dest')).Replace('__SENDABLE__',$transport.Substring($s0,$s1-$s0).Replace('AuthoredAudioPeerDelivery','Dest'))
 # Exercise the actual common Session.Disconnect / ReconnectCurrentClient cleanup, not a fixture-only inbox reset.
 $lifecycle=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../../src/Session/EtgMultiplayerLifecycle.cs'))
 $disconnect=[regex]::Match($lifecycle,'(?ms)^        private void ClearClientLinkEffects\(string phase\)\r?\n        \{.*?^        \}').Value
 if(!$disconnect){throw 'Production disconnect cleanup missing'}
 $extra=$extra.Replace('__DISCONNECT__',$disconnect)
+$h0=$ct.IndexOf('        private sealed class ProjectileHostLane');$h1=$ct.IndexOf('        private void ProjectileAudioTick()',$h0)
+$hostPort=[regex]::Match($ct,'internal uint ProjectileHostBinding\(\)[^\r\n]+').Value
+if($h0 -lt 0 -or $h1 -le $h0 -or !$hostPort){throw 'Host fanout or authority adapter missing'}
+$extra=$extra.Replace('__HOSTPORT__',$hostPort).Replace('__HOSTMETHODS__',$ct.Substring($h0,$h1-$h0).Replace('AuthoredAudioPeerDelivery dst;','Dest dst;'))
 $lane=$text.IndexOf('        private sealed class ProjectileLane')
 $laneEnd=$text.IndexOf('        private readonly Dictionary<AuthoredAudioUplinkLane,ProjectileLane>',$lane)
 $play=$text.IndexOf('                    if (frame.Site==AuthoredAudioDeliveryWire.ProjectileSite)',$text.IndexOf('internal void TickAuthoredAudioPlayback'))
@@ -328,4 +473,4 @@ $extra=$extra.Replace('__LANES__',$text.Substring($lane,$laneEnd-$lane)).Replace
 $pre='namespace EtgMultiplayer { internal static class WireProtocol { internal const uint Magic=0x4D475445; internal const int MaxInnerPayload=1164; }'
 $impactClass='internal static class ImpactContract {private const int TokenMax=48;'+$impact.Substring($i,$j-$i)+'}'
 Add-Type -TypeDefinition ($wire+[Environment]::NewLine+$expected+[Environment]::NewLine+$pre+$impactClass+$text.Substring($a,$b-$a)+$fixture+$extra+'}') -CompilerOptions '/langversion:5'
-"PASS $(([EtgMultiplayer.EtgMultiplayerPlugin]::new()).Run()) recovery/eviction/disconnect timelines; $(([EtgMultiplayer.DeliveryEntry]::new()).Run()) downlink entry checks; $(([EtgMultiplayer.BirthCheck]::new()).Run()) audio-identity and silent-1000 checks; $([EtgMultiplayer.Test]::Run()) production-ledger checks; $([EtgMultiplayer.WirePathTest]::Run()) codec/relay/ledger/C9 checks; native callbacks simulated"
+"PASS $(([EtgMultiplayer.EtgMultiplayerPlugin]::new()).Run()) recovery/eviction/disconnect timelines; $(([EtgMultiplayer.EtgMultiplayerPlugin]::new()).HostRun()) H2C direct/retry/FIFO/expiry/rebind/native-ID timeline; $(([EtgMultiplayer.DeliveryEntry]::new()).Run()) downlink entry checks; $(([EtgMultiplayer.BirthCheck]::new()).Run()) audio-identity and silent-1000 checks; $([EtgMultiplayer.Test]::Run()) production-ledger checks; $([EtgMultiplayer.WirePathTest]::Run()) codec/relay/ledger/C9 checks; native callbacks simulated"
