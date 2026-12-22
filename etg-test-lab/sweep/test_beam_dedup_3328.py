@@ -107,9 +107,223 @@ def bound_child_leg():
     return rows, fire
 
 
+def reflection_leg(damage="none"):
+    rows,_,projection = leg()
+    root_view(rows)
+    own = dict(parentInstance=-71,parentBorrowGen=1,childInstance=-73,childBorrowGen=2)
+    if damage in ("both_ops","wrong_op"): own["operationId"] = 13
+    if damage != "no_source":
+        p3(rows,"beam_derived",reason="reflected_birth",**own)
+        p3(rows,"beam_derived",before="owner_quiet",reason="destroying",**own)
+    if damage == "ambiguous":
+        other = dict(own,childInstance=-74,childBorrowGen=3)
+        p3(rows,"beam_derived",reason="reflected_birth",**other)
+        p3(rows,"beam_derived",before="owner_quiet",reason="destroying",**other)
+    frame = projection["frame"]
+    obs = dict(parentInstance=-11,parentBorrowGen=7,childInstance=-18,childBorrowGen=9,
+               operationId=13 if damage != "wrong_op" else 14)
+    def emit(typ,**p):
+        side = "host" if damage == "wrong_side" and typ == "shadow_beam_derived" else "client"
+        r = add(rows,side,"gun_stop" if side == "host" else "tail_begin",typ,**p)
+        r["frame"] = frame
+        if typ == "shadow_beam_derived":
+            r["payload"] = dict(p,event=typ,frame=frame,case="wrong" if damage=="wrong_case" else "gun_10_host",
+                                slot=1 if damage=="wrong_slot" else 0,floor=r["floor"],
+                                room="wrong" if damage=="wrong_room" else r["room"])
+            if damage=="wrong_end" and p["reason"]=="destroying": r["payload"]["operationId"] += 1
+        return r
+    rows["client"].remove(next(r for r in rows["client"] if r["type"]=="shot_view"
+                               and r["payload"]["instance"]==-11))
+    parent_hit = next(p for p in ps(rows,"client","client_sync_witness") if p["route"]=="shadow_beam")
+    # Ordinary receiver witnesses carry entity/visual, not source generations or tokens.
+    next(r for r in rows["client"] if r["payload"] is parent_hit)["frame"] = frame
+    if damage != "no_peer": emit("shadow_beam_derived",reason="reflected_birth",**obs)
+    emit("client_sync_witness",route="shadow_beam",entityId=-18,visualId=-502,version=2,remoteSlot=0,
+         pickupObjectId=10)
+    for inst,gen,rend in ((-11,7,-501),(-18,9,-502)):
+        r=emit("shot_view",instance=inst,object=-100 if inst==-11 else -118,borrowGen=gen,renderer=rend,drawing=True,phase="fire")
+        r["payload"]["kind"]="BasicBeamController"
+        if inst==-18:
+            if damage=="generation": r["payload"]["borrowGen"]=8
+            if damage=="wrong_renderer": r["payload"]["renderer"]=-599
+            if damage=="wrong_frame": r["frame"]+=1
+            if damage=="duplicate": copy_sample(rows,"client",r,r["frame"])
+    if damage not in ("no_peer","no_end"): emit("shadow_beam_derived",reason="destroying",**obs)
+    return rows
+
+
 class BeamDedup(unittest.TestCase):
     def grade(self, rows):
         return grade_projectile_tail(rows, 10, "host")
+    def test_verified_beam_types_and_optional_impact_flag(self):
+        for kind, marker, ok in (("RaidenBeamController",None,True),("ReverseBeamController",None,True),
+                ("SomeNativeSubclass",True,True),("FakeBeamController",None,False),("Projectile",True,False)):
+            rows, _, _ = bound_leg()
+            root = next(r["payload"] for r in rows["host"] if r["type"] == "shot_view")
+            root["kind"] = kind
+            if marker is not None: root["isBeamController"] = marker
+            self.assertEqual(self.grade(rows)["status"] == "GREEN",ok,kind)
+        for value,ok in ((None,True),(True,True),(False,True),(1,False),("yes",False)):
+            rows,_,_ = bound_leg()
+            bind = ps(rows,"host","beam_mesh_bind")[1]
+            bind["isImpactRenderer"] = value
+            self.assertEqual(self.grade(rows)["status"] == "GREEN",ok)
+            if ok:
+                fire = next(p for p in ps(rows,"client","shot_census") if p["phase"]=="fire")
+                fire["mesh79"] += 1
+                self.assertIn("REMOTE_PEAK_EXCEEDS_BIRTHS",str(self.grade(rows)["issues"]))
+        rows,_,_ = bound_leg()
+        bind = next(r for r in rows["host"] if r["type"]=="beam_mesh_bind")
+        copy_sample(rows,"host",bind,bind["frame"])
+        self.assertIn("CONFLICTING_BEAM_PART",str(self.grade(rows)["issues"]))
+
+    def test_receiver_beam_type_cannot_be_overridden_by_shadow_id(self):
+        for kind, marker in (("BasicBeamController",False),("Projectile",True),("NotABeam",None)):
+            rows,_,_ = shared_draw()
+            view = next(p for p in ps(rows,"client","shot_view") if p["instance"] == -11)
+            view["kind"] = kind
+            if marker is not None: view["isBeamController"] = marker
+            self.assertEqual("RED",self.grade(rows)["status"])
+
+    def test_standalone_shadow_hit_cannot_override_its_actual_component(self):
+        rows,fire,_ = leg()
+        rows["client"] = [r for r in rows["client"]
+                          if r["payload"].get("route") != "shadow_projectile"
+                          and r["payload"].get("instance") != -12]
+        fire["shadow"] = 0
+        self.assertEqual("GREEN",self.grade(rows)["status"])
+        view, = ps(rows,"client","shot_view")
+        view["isBeamController"] = False
+        self.assertIn("INVALID_BEAM_TYPE",str(self.grade(rows)["issues"]))
+
+    def test_impact_metadata_is_typed_on_every_receiver_input(self):
+        for typ in ("shot_view","shadow_beam","client_sync_witness","beam_mesh_bind"):
+            for value in ("false",0,1,True,False,None):
+                rows,_,_ = bound_leg()
+                if typ == "shadow_beam": p = add(rows,"client","tail_begin",typ)["payload"]
+                else: p = ps(rows,"host" if typ=="beam_mesh_bind" else "client",typ)[0]
+                p["isImpactRenderer"] = value
+                self.assertEqual(self.grade(rows)["status"]=="GREEN",value is None or type(value) is bool,(typ,value))
+
+    def test_probe_census_uses_exact_native_frame(self):
+        for delta in (-1,0,1):
+            rows,fire,projection = leg()
+            row = next(r for r in rows["client"] if r["payload"] is fire)
+            fire["nativeFrame"] = projection["frame"] + delta
+            row["frame"] = projection["frame"] - 1
+            self.assertEqual(self.grade(rows)["status"] == "GREEN",delta == 0)
+        rows,fire,_ = leg()
+        fire["nativeFrame"] = True
+        self.assertIn("INVALID_CENSUS_NATIVE_FRAME",str(self.grade(rows)["issues"]))
+
+    def test_shadow_reflection_real_schema_and_local_lifetimes(self):
+        for damage in ("none","both_ops","no_source","wrong_side","wrong_case","wrong_slot","wrong_room",
+                       "wrong_end","ambiguous","no_peer","wrong_op","generation","no_end","wrong_frame","duplicate","wrong_renderer"):
+            rows = reflection_leg(damage)
+            result=self.grade(rows)
+            if damage in ("none","both_ops"): self.assertEqual("GREEN",result["status"],result["issues"])
+            else: self.assertIn("BEAM_PART_RECEIVER_UNPROVEN",str(result["issues"]),damage)
+
+    def test_shadow_factory_event_and_frame_must_be_present_and_exact(self):
+        for index in (0, 1):
+            for key, values in (("event", (None, False, "beam_derived")),
+                                ("frame", (None, True, -1, "1", 1.0))):
+                for missing, value in [(True, None)] + [(False, v) for v in values]:
+                    with self.subTest(index=index, key=key, missing=missing, value=value):
+                        rows = reflection_leg()
+                        p = ps(rows, "client", "shadow_beam_derived")[index]
+                        if missing: del p[key]
+                        else: p[key] = value
+                        z = self.grade(rows)
+                        self.assertEqual("RED", z["status"])
+                        self.assertIn("BEAM_PART_RECEIVER_UNPROVEN", str(z["issues"]))
+
+    def test_shadow_actual_evidence_must_agree_with_local_factory(self):
+        edge = dict(parentInstance=-11, parentBorrowGen=7, childInstance=-18, childBorrowGen=9)
+        for typ, primary in (("shot_view","instance"), ("client_sync_witness","entityId")):
+            for inst, gen in ((-11, 7), (-18, 9)):
+                claims = dict(edge, instance=inst, beamInstance=inst, entityId=inst,
+                              borrowGen=gen, beamBorrowGen=gen, operationId=13)
+                for field in [None] + list(claims):
+                    with self.subTest(typ=typ, inst=inst, field=field):
+                        rows = reflection_leg()
+                        p = next(p for p in ps(rows,"client",typ) if p.get(primary) == inst)
+                        p.update(claims)
+                        if field: p[field] += 1
+                        z = self.grade(rows)
+                        if field:
+                            self.assertEqual("RED", z["status"], z["issues"])
+                            self.assertIn("BEAM_PART_RECEIVER_UNPROVEN", str(z["issues"]))
+                        else: self.assertEqual("GREEN", z["status"], z["issues"])
+
+    def test_shadow_contradictory_extra_row_is_not_hidden_by_its_primary_id(self):
+        for typ, primary in (("shot_view","instance"), ("client_sync_witness","entityId")):
+            for refs in (dict(beamInstance=-18), dict(parentInstance=-11,childInstance=-18)):
+                with self.subTest(typ=typ, refs=refs):
+                    rows = reflection_leg()
+                    stream = rows["client"]
+                    i = next(i for i, r in enumerate(stream) if r["type"] == typ and r["payload"].get(primary) == -18)
+                    source = stream[i]
+                    stream.insert(i+1, dict(source, payload=dict(source["payload"], **{primary:-190, **refs})))
+                    for seq, r in enumerate(stream, 1): r["seq"] = seq
+                    z = self.grade(rows)
+                    self.assertEqual("RED", z["status"])
+                    self.assertIn("BEAM_PART_RECEIVER_UNPROVEN", str(z["issues"]))
+
+    def test_shadow_known_child_borrow_cannot_be_disowned_by_an_extra_draw(self):
+        for named_child in (False, True):
+            with self.subTest(named_child=named_child):
+                rows = reflection_leg()
+                stream = rows["client"]
+                i = next(i for i, r in enumerate(stream) if r["type"] == "shot_view" and r["payload"]["instance"] == -18)
+                view = stream[i]
+                p = view["payload"]
+                p.update(parentInstance=-11, parentBorrowGen=7)
+                if named_child: p.update(childInstance=-18, childBorrowGen=9)
+                self.assertEqual("GREEN", self.grade(rows)["status"])
+                extra = dict(p, parentInstance=-190, parentBorrowGen=70)
+                if named_child: extra["instance"] = -191
+                stream.insert(i+1, dict(view, payload=extra))
+                for seq, row in enumerate(stream, 1): row["seq"] = seq
+                z = self.grade(rows)
+                self.assertEqual("RED", z["status"])
+                self.assertIn("BEAM_PART_RECEIVER_UNPROVEN", str(z["issues"]))
+
+    def test_shadow_same_frame_parent_operation_before_birth_and_after_retirement(self):
+        for reason in ("reflected_birth", "destroying"):
+            for operation in (None, 13, 14):
+                with self.subTest(reason=reason, operation=operation):
+                    rows = reflection_leg()
+                    stream = rows["client"]
+                    i = next(i for i, r in enumerate(stream) if r["type"] == "shadow_beam_derived" and r["payload"]["reason"] == reason)
+                    view = next(r for r in stream if r["type"] == "shot_view" and r["payload"]["instance"] == -11)
+                    p = dict(view["payload"])
+                    if operation is not None: p["operationId"] = operation
+                    stream.insert(i + (reason == "destroying"), dict(view, frame=stream[i]["frame"], payload=p))
+                    for seq, row in enumerate(stream, 1): row["seq"] = seq
+                    z = self.grade(rows)
+                    self.assertEqual("RED" if operation == 14 else "GREEN", z["status"], z["issues"])
+                    if operation == 14:
+                        self.assertIn("BEAM_PART_RECEIVER_UNPROVEN", str(z["issues"]))
+
+    def test_shadow_factory_frame_is_a_native_int_even_if_envelope_agrees(self):
+        rows = reflection_leg()
+        end = next(r for r in rows["client"] if r["type"] == "shadow_beam_derived" and r["payload"]["reason"] == "destroying")
+        end["frame"] = end["payload"]["frame"] = 2**31
+        z = self.grade(rows)
+        self.assertEqual("RED", z["status"])
+        self.assertIn("BEAM_PART_RECEIVER_UNPROVEN", str(z["issues"]))
+
+    def test_shadow_draw_operation_is_frozen_even_without_receiver_factory_op(self):
+        for source_op in (False, True):
+            rows = reflection_leg("both_ops" if source_op else "none")
+            for p in ps(rows,"client","shadow_beam_derived"): del p["operationId"]
+            draws = [p for p in ps(rows,"client","shot_view") if p["instance"] in (-11,-18)]
+            for p in draws: p["operationId"] = 13
+            self.assertEqual("GREEN", self.grade(rows)["status"])
+            draws[-1]["operationId"] = 14
+            self.assertEqual("RED", self.grade(rows)["status"])
+
     def test_derived_beam_requires_root_scope_generation_and_retirement(self):
         for damage in ("none", "room", "generation", "orphan", "leave", "no_root_gen", "wrong_root_gen",
                        "conflicting_views", "missing_source_bind", "missing_child_draw"):

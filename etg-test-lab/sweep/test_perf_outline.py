@@ -537,6 +537,8 @@ class ConservationTests(unittest.TestCase):
     def leased(self, actor="host", births=21, gun=177):
         rows = {r: reg5.numbered(r, [("client_sync_capability", reg5.READY), *reg5.gun_leg(r, gun, actor)])
                 for r in gates.ROLES}
+        # A positive lease fixture includes actual pool evidence from the emitting gun.
+        event(rows[actor], "gun_armed").update(muzzleSpawnable=True,muzzlePoolType="Single",muzzleEffectCount=1)
         for kind in ("gun_stop", "owner_quiet"):
             event(rows[actor], kind)["births"] = births
         return rows
