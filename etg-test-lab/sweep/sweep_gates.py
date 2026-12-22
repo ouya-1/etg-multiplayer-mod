@@ -318,7 +318,225 @@ def po_load(directory, scenario):
     return run, rows, starts, issues
 
 
-def visual_occupation(owner, peer, hits, gun):
+def _derived_births(owner, peer, tag, slot, gun, direct_count, armed, quiet, warn):
+    """Only a native root or a proven child can own an edge. Captures are joins, never births."""
+    from collections import Counter, defaultdict, deque
+
+    roots, parents, children = Counter(), {}, defaultdict(list)
+    edges = [r for r in owner if r["type"] == "shot_derived"]
+    if not edges:
+        return set(), {}, {}
+    scoped = lambda p: (p.get("caseId") == tag and
+                        ("actorSlot" not in p or type(p["actorSlot"]) is int and p["actorSlot"] == slot))
+    boundaries = [r for r in owner if r["type"] in ("case_begin", "gun_begin")]
+    by_child_gen = defaultdict(set)
+    for r in owner:
+        p = r["payload"]
+        if (r["type"] == "shot_native" and scoped(p) and p.get("gun") == gun
+                and _body_id(p.get("instance")) and integral(p.get("borrowGen"), 1)
+                and armed and quiet and armed["seq"] < r["seq"] < quiet["seq"]):
+            if (len(boundaries) != 1 or not _same_birth_scope(r, boundaries[0], slot)
+                    or not -(2**31) <= p["instance"] < 2**31 or p["borrowGen"] >= 2**31):
+                warn("INVALID_NATIVE_ROOT", row=r, red=True)
+                continue
+            key = p["instance"], p["borrowGen"]
+            roots[key] += 1
+            by_child_gen[key[1]].add(key)
+    if len(roots) != direct_count or any(n != 1 for n in roots.values()):
+        warn("DIRECT_BIRTHS_UNPROVEN", red=True)
+    for r in edges:
+        p = r["payload"]
+        parent = p["parentInstance"], p["parentBorrowGen"]
+        child = p["childInstance"], p["childBorrowGen"]
+        if (not scoped(p) or p["gun"] != gun or not armed or not quiet
+                or not armed["seq"] < r["seq"] < quiet["seq"]
+                or len(boundaries) != 1 or not _same_birth_scope(r, boundaries[0], slot)
+                or parent[0] == child[0] or parent[1] == child[1]):
+            warn("INVALID_DERIVED_EDGE", row=r, red=True)
+            continue
+        by_child_gen[parent[1]].add(parent)
+        by_child_gen[child[1]].add(child)
+        if child in parents:
+            warn("DUPLICATE_DERIVED_CHILD", row=r, red=True)
+            parents[child] = None
+            continue
+        parents[child] = parent
+        children[parent].append(child)
+    for identities in by_child_gen.values():
+        if len(identities) > 1:
+            warn("CONFLICTING_CHILD_GENERATION", red=True)
+            for child in identities:
+                if child in parents:
+                    parents[child] = None
+                roots.pop(child, None)
+    # A direct callback overlapping an edge does not legitimize a cycle.
+    ready = deque(k for k, n in roots.items() if n == 1 and k not in parents)
+    derived = set()
+    while ready:
+        parent = ready.popleft()
+        for child in children[parent]:
+            if parents[child] == parent:
+                derived.add(child)
+                ready.append(child)
+    if len(derived) != len(parents):
+        warn("DERIVED_PARENT_UNPROVEN", red=True)
+    extra = derived - roots.keys()
+    binds, inverse = defaultdict(set), defaultdict(set)
+    for r in owner:
+        p = r["payload"]
+        if r["type"] not in ("shot_capture", "shot_source_wire"):
+            continue
+        k, w = (p.get("instance"), p.get("borrowGen")), p.get("wire")
+        if (scoped(p) and _same_birth_scope(r, armed, slot) and integral(w, 1)
+                and (k in derived or roots[k] == 1)):
+            binds[w].add(k)
+            inverse[k].add(w)
+    extra_wires = {w for w, keys in binds.items() if len(keys) == 1
+                   for k in keys if k in extra and len(inverse[k]) == 1}
+    hits = {p["entityId"] for r in peer if r["type"] == "client_sync_witness"
+            and (p := r["payload"]).get("route") == "shot77" and p.get("remoteSlot") == slot
+            and p.get("pickupObjectId") == gun and p.get("entityId") in extra_wires}
+    if len(hits) != len(extra):
+        warn("DERIVED_RELAY_UNPROVEN", red=True)
+    # A new child is not a blanket credit for an unrelated census peak.
+    # Bind observations to this receiver frame and to the actual certified wire.
+    per_frame = defaultdict(set)
+    census_phases = defaultdict(set)
+    for r in peer:
+        if r["type"] == "shot_census":
+            census_phases[r["frame"]].add(r["payload"].get("phase"))
+    for r in peer:
+        p = r["payload"]
+        if (r["type"] != "shot_visual" or p.get("drawing") is not True or p.get("wire") not in hits
+                or not scoped(p) or any(k in p and (type(p[k]) is not int or p[k] != slot)
+                                         for k in ("slot", "remoteSlot", "ownerSlot"))):
+            continue
+        phases = census_phases[r["frame"]]
+        if "phase" in p:
+            per_frame[r["frame"], p["phase"]].add(p["wire"])
+        elif len(phases) == 1:
+            per_frame[r["frame"], next(iter(phases))].add(p["wire"])
+    return derived, extra, per_frame
+
+
+def _same_birth_scope(row, boundary, slot):
+    return (boundary is not None and all(row.get(k) == boundary.get(k) for k in ("floor", "room"))
+            and all(k not in row["payload"] or type(row["payload"][k]) is int and row["payload"][k] == slot
+                    for k in ("ownerSlot", "actorSlot", "remoteSlot", "slot")))
+
+
+def _shot_mesh_parts(owner, peer, gun, slot, derived, armed, quiet, peer_armed, flight, warn):
+    """Credit particular receiver parts, not an extra projectile or an arbitrary mesh budget."""
+    from collections import Counter, defaultdict
+    if not armed or not quiet or not peer_armed:
+        return {}
+    born, source_wires, wire_sources = Counter(), defaultdict(set), defaultdict(set)
+    links, trails = defaultdict(set), defaultdict(set)
+    for r in owner:
+        p, kind = r["payload"], r["type"]
+        if kind == "owned_trail_sample" and p.get("ownerVerified") is True:
+            trails[p.get("wire"), p.get("part")].add((p.get("sourceShot"), p.get("borrowGen")))
+        if not armed["seq"] < r["seq"] < quiet["seq"] or not _same_birth_scope(r, armed, slot):
+            if kind == "mesh_source_wire":
+                warn("INVALID_MESH_SOURCE_SCOPE", row=r, red=True)
+            continue
+        key = p.get("instance"), p.get("borrowGen")
+        if kind == "shot_native" and p.get("gun") == gun and _body_id(key[0]) and integral(key[1], 1):
+            born[key] += 1
+        if kind in ("shot_capture", "shot_source_wire"):
+            source_wires[key].add(p.get("wire"))
+            wire_sources[p.get("wire")].add(key)
+        if kind == "mesh_source_wire":
+            links[p["meshWire"], p["part"]].add((p["sourceShot"], p["borrowGen"], p["filter"]))
+    if not links:
+        return {}
+    filter_parts = defaultdict(set)
+    for part_key, sources in links.items():
+        for source in sources:
+            filter_parts[source].add(part_key)
+    for key in derived:
+        born.setdefault(key, 1)
+    generations = defaultdict(set)
+    for instance, gen in born:
+        generations[gen].add(instance)
+    evidence, draws, meshes, ends = defaultdict(set), defaultdict(set), defaultdict(list), defaultdict(list)
+    phases = defaultdict(set)
+    for r in flight:
+        phases[r["frame"]].add(r["payload"]["phase"])
+    decision = next((r for r in peer if r["type"] == "gun_decision"), None)
+    clears = []
+    mesh_only_frames = {(r["frame"], r["payload"]["phase"]) for r in flight
+                        if r["payload"].get("shot77") == 0}
+    renderer_keys = defaultdict(set)
+    for r in peer:
+        p, kind = r["payload"], r["type"]
+        if not _same_birth_scope(r, peer_armed, slot):
+            continue
+        if (kind == "client_sync_witness" and p.get("route") == "shot77"
+                and p.get("remoteSlot") == slot and p.get("pickupObjectId") == gun):
+            evidence[p["entityId"]].add(p["visualId"])
+        if kind == "shot_visual" and p.get("drawing") is True:
+            phase = p.get("phase")
+            if phase is None and len(phases[r["frame"]]) == 1:
+                phase, = phases[r["frame"]]
+            draws[r["frame"], phase, p.get("wire")].add(p.get("visual"))
+        if kind == "mesh_view" and p.get("ownerSlot") == slot:
+            meshes[p.get("key")].append(r)
+            if _body_id(p.get("renderer")):
+                renderer_keys[r["frame"], p["renderer"]].add((p.get("key"), p.get("part")))
+        if kind == "mesh_end" and p.get("ownerSlot") == slot:
+            ends[p.get("wire")].append(r)
+        if (kind == "shot_census" and p.get("phase") in ("tail", "final", "late") and decision
+                and r["seq"] < decision["seq"] and p.get("epoch") == decision["payload"].get("epoch")
+                and p.get("mesh79") == 0):
+            clears.append(r)
+    credits = defaultdict(set)
+    for (w, part), sources in links.items():
+        if len(sources) != 1 or any(len(filter_parts[src]) != 1 for src in sources):
+            warn("CONFLICTING_SHOT_MESH_BINDING", red=True)
+            continue
+        instance, gen, _ = next(iter(sources))
+        key = instance, gen
+        if (born[key] != 1 or generations[gen] != {instance} or len(source_wires[key]) > 1
+                or trails[w, part] - {key}):
+            warn("MESH_SOURCE_BORROW_UNPROVEN", red=True)
+            continue
+        shot = next(iter(source_wires[key]), None)
+        # A mesh-only route has no primary relay to align. Never fall back to it
+        # when a shot77 is advertised, drawn, or counted in the candidate census.
+        if ((shot is not None and (wire_sources[shot] != {key} or len(evidence[shot]) != 1))
+                or (shot is None and (evidence or draws))):
+            warn("MESH_SOURCE_RELAY_UNPROVEN", red=True)
+            continue
+        views = [r for r in meshes[w] if r["payload"].get("part") == part]
+        if (not views or any(r["payload"].get("primary") is not False for r in views)
+                or len({r["payload"].get("renderer") for r in views}) != 1
+                or not _body_id(views[0]["payload"].get("renderer"))
+                or any(len(renderer_keys[r["frame"], r["payload"].get("renderer")]) > 1 for r in views)):
+            warn("CONFLICTING_SHOT_MESH_BINDING", red=True)
+            continue
+        parts = {r["payload"].get("part") for r in meshes[w]}
+        if any(not integral(r["payload"]["part"]) or r["payload"]["part"] not in parts
+               for r in ends[w] if "part" in r["payload"]):
+            warn("SHOT_MESH_WRONG_END", red=True)
+            continue
+        end = next((r for r in ends[w] if r["payload"].get("part", part if len(parts) == 1 else None) == part), None)
+        if not end or any(r["seq"] >= end["seq"] or r["frame"] > end["frame"] for r in views):
+            warn("SHOT_MESH_END_UNPROVEN_OR_REVIVED", red=True)
+            continue
+        if not any(r["seq"] > end["seq"] and r["frame"] > end["frame"] for r in clears):
+            warn("SHOT_MESH_POST_END_CLEAR_UNPROVEN", red=True)
+            continue
+        for r in views:
+            p = r["payload"]
+            at = r["frame"], p.get("phase")
+            if (p.get("drawing") is True and
+                    (at in mesh_only_frames if shot is None else draws[at + (shot,)] == evidence[shot])):
+                credits[at].add((w, part))
+    return credits
+
+
+def visual_occupation(owner, peer, hits, gun, derived=()):
     """Use one role's frames; bridge roles only by wire, never by Unity id or clock."""
     from collections import defaultdict
     intervals, expected = {}, defaultdict(set)
@@ -328,6 +546,8 @@ def visual_occupation(owner, peer, hits, gun):
         p = row["payload"]
         if row["type"] == "shot_native" and p.get("gun") == gun and integral(p.get("borrowGen"), 1):
             births[p.get("instance"), p["borrowGen"]] += 1
+    for key in derived:
+        births.setdefault(key, 1)
     faults = set()
     for row in owner:
         p = row["payload"]
@@ -611,26 +831,34 @@ def final_fire(rows, stop, quiet, ending, owner_ok):
                 and stop["seq"] < quiet["seq"] and beam_history(rows, stop, quiet))
 
 
-def trail_ownership(owner, peer, gun, slot):
-    """Bridge local birth to receiver by (slot, wire, part), never by a shared Unity id."""
-    born, links, ended, at = set(), set(), {}, {}
+def trail_ownership(owner, peer, gun, slot, derived=()):
+    """Bridge a proven producer generation to a receiver mesh, never by shared Unity id."""
+    from collections import Counter
+    armed = next((r for r in owner if r["type"] == "gun_armed"), None)
+    quiet = next((r for r in reversed(owner) if r["type"] == "owner_quiet"), None)
+    observer = next((r for r in peer if r["type"] == "gun_armed"), None)
+    born = Counter((p["instance"], p["borrowGen"]) for r in owner if r["type"] == "shot_native"
+                   and _same_birth_scope(r, armed, slot) and quiet and armed["seq"] < r["seq"] < quiet["seq"]
+                   and (p := r["payload"]).get("gun") == gun and integral(p.get("borrowGen"), 1))
+    for k in derived:
+        born.setdefault(k, 1)
+    links, ended, at = set(), {}, {}
     for r in owner:
         q = r["payload"]
-        if r["type"] == "shot_native" and q.get("gun") == gun:
-            born.add(q.get("instance"))
-        if (r["type"] == "owned_trail_sample" and type(q.get("sourceShot")) is int
-                and q["sourceShot"] in born and q.get("ownerSlot") == slot and q.get("ownerVerified") is True
+        if (r["type"] == "owned_trail_sample" and _same_birth_scope(r, armed, slot)
+                and born[q.get("sourceShot"), q.get("borrowGen")] == 1
+                and q.get("ownerSlot") == slot and q.get("ownerVerified") is True
                 and integral(q.get("wire"), 1) and integral(q.get("part"))):
             links.add((q["wire"], q["part"]))
     for r in peer:
         q = r["payload"]
-        if r["type"] == "mesh_end" and q.get("ownerSlot") == slot:
+        if r["type"] == "mesh_end" and q.get("ownerSlot") == slot and _same_birth_scope(r, observer, slot):
             ended.setdefault(q.get("wire"), r["seq"])
     for r in peer:
         q = r["payload"]
         key = q.get("key"), q.get("part")
         if (r["type"] == "mesh_view" and q.get("ownerSlot") == slot and q.get("drawing") is True
-                and q.get("primary") is False and key in links and ended.get(key[0], -1) > r["seq"]):
+                and _same_birth_scope(r, observer, slot) and q.get("primary") is False and key in links and ended.get(key[0], -1) > r["seq"]):
             at.setdefault((r.get("frame"), q.get("phase")), set()).add(key)
     return at
 
@@ -870,6 +1098,11 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     # to actual, distinct non-muzzle presentations. A peak is a lower bound,
     # never an alternative to the per-entity evidence. Unity ids are role-local.
     births = quiet["payload"].get("births") if quiet else None
+    direct_births = births
+    derived, extra, derived_frames = _derived_births(by_role[actor], by_role[peer], tag, expected_slot,
+                                                      resolved, direct_births, armed[actor], quiet, warn)
+    if integral(births):
+        births += len(extra)
     at_stop = stop["payload"].get("births") if stop else None
     seen = set()
     visuals = set()
@@ -898,6 +1131,9 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     proof["conservation"] = {"mode": "muzzle_lease" if lease_only else "per_entity",
                              "ownerBirths": births, "stopBirths": at_stop,
                              "remoteEntities": len(seen), "remoteVisuals": len(visuals)}
+    if derived:
+        proof["conservation"].update(directBirths=direct_births, derivedBirths=len(derived),
+                                     additionalDerivedBirths=len(extra))
     if quiet and quiet["payload"].get("valid") is not True:
         warn("OWNER_BIRTHS_UNVERIFIED", actor, quiet)
     if tail_end and tail_end["payload"].get("presented") is False:
@@ -937,7 +1173,7 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             warn("BEAM_COUNT_MISMATCH", peer, red=True)
     if not integral(births) or not (births or beam_births) or not integral(at_stop) or not fire:
         warn("SHOT_COUNT_UNPROVEN", actor)
-    elif at_stop > births:
+    elif at_stop > direct_births:
         warn("OWNER_BIRTH_COUNT_RESET", actor, quiet, True)
     elif not lease_only and entities - beams != ordinary:
         warn("SHOT_COUNT_MISMATCH", peer, red=(bool(seen) or "sourceShot" in proof) and not (non_drawing and leased))
@@ -950,11 +1186,13 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             route, wire = beam_alias[q["entityId"]]
             hit = dict(hit, payload=dict(q, route=route, entityId=wire))
         occupation_hits.append(hit)
-    occupation = visual_occupation(count_rows[actor], count_rows[peer], occupation_hits, resolved)
+    occupation = visual_occupation(count_rows[actor], count_rows[peer], occupation_hits, resolved, derived)
     for issue in occupation:
         warn(issue, peer, red=issue.startswith("CONCURRENT_"))
     if integral(births) and integral(beam_births):
-        subordinate = trail_ownership(count_rows[actor], count_rows[peer], resolved, expected_slot)
+        subordinate = trail_ownership(count_rows[actor], count_rows[peer], resolved, expected_slot, derived)
+        bound_parts = _shot_mesh_parts(count_rows[actor], count_rows[peer], resolved, expected_slot,
+                                     derived, armed[actor], quiet, armed[peer], flight, warn)
         primary = {q.get("entityId") for q in (r["payload"] for r in hits)
                    if q.get("route") in ("mesh79_generic", "mesh79_primary") and beam_witness(q)}
         samples_primary = {}
@@ -968,7 +1206,8 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             counts = [p.get(k) for k in ("shadow", "shot77", "mesh79")]
             if not all(integral(n) for n in counts):
                 continue
-            certified = len(subordinate.get((row.get("frame"), p.get("phase")), ()))
+            at = row["frame"], p.get("phase")
+            certified = len(set(subordinate.get(at, ())) | bound_parts.get(at, set()))
             # Only a causally verified primary beam can use the beam budget.
             if not births and not beam_births and not counts[2]:
                 continue  # no emission proof: preserve SHOT_COUNT_UNPROVEN rather than invent a birth
@@ -978,7 +1217,8 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             linked = alias_samples.get((row.get("frame"), p.get("phase")), ())
             mesh_links = sum(b[0] == "mesh" for b, _ in linked)
             credit = min(mesh_links, beam_budget) + min(len(linked) - mesh_links, beam_births - beam_budget)
-            if sum(counts) - min(counts[0], credit) - min(counts[2], certified + beam_budget) > ordinary:
+            peak_budget = ordinary - len(extra) + min(counts[1], len(derived_frames.get((row["frame"], p.get("phase")), ())))
+            if sum(counts) - min(counts[0], credit) - min(counts[2], certified + beam_budget) > peak_budget:
                 warn("REMOTE_PEAK_EXCEEDS_BIRTHS", peer, row, True)
                 break
     valid_tail = (tail_start and tail_end and len(final) == 1 and armed[peer]
@@ -1045,6 +1285,7 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                 if integral(row["payload"].get("drawable")) and row["payload"]["drawable"] > visible:
                     warn("REMOTE_DRAWABLE_PEAK_EXCEEDS_VISIBLE", peer, row, True)
                     break
+    _trail_terminal_gate(by_role[actor], by_role[peer], expected_slot, issues, derived)
     return dict(caseId=tag, actor=actor, status=worst(issues), issues=issues, witness=proof)
 
 
@@ -1080,14 +1321,14 @@ class _TrailCredits(dict):
 _base_trail_ownership = trail_ownership
 
 
-def trail_ownership(owner, peer, gun, slot):
+def trail_ownership(owner, peer, gun, slot, derived=()):
     conflicts = _conflicting_trails(owner, gun, slot)
     if conflicts:
         # The receiver identifies a mesh only by slot/wire/part. Do not let
         # another sample of that same disputed mesh restore its peak credit.
-        owner = (r for r in owner if r["type"] != "owned_trail_sample" or
-                 tuple(r["payload"].get(k) for k in ("ownerSlot", "wire", "part")) not in conflicts)
-    credits = _TrailCredits(_base_trail_ownership(owner, peer, gun, slot))
+        owner = [r for r in owner if r["type"] != "owned_trail_sample" or
+                 tuple(r["payload"].get(k) for k in ("ownerSlot", "wire", "part")) not in conflicts]
+    credits = _TrailCredits(_base_trail_ownership(owner, peer, gun, slot, derived))
     credits.conflicts = conflicts
     return credits
 
@@ -1296,7 +1537,7 @@ def _trail_payload_issue(kind, p):
     return None
 
 
-def _trail_terminal_gate(owner, peer, slot, issues):
+def _trail_terminal_gate(owner, peer, slot, issues, derived=()):
     """Per-case streams. Only the recipient orders its own views, End and census.
     Producer borrowGen is not the receiver mesh's generation or a remote Unity ID.
     Old owned_trail_sample rows still require receiver retirement; they cannot
@@ -1308,6 +1549,8 @@ def _trail_terminal_gate(owner, peer, slot, issues):
     pending, bindings = [], defaultdict(set)
     verified = set()
     frozen_bindings = {}
+    for instance, gen in derived:
+        births[instance].add(gen)
     for r in owner:
         p, kind = r["payload"], r["type"]
         if kind == "shot_native" and _body_id(p.get("instance")):
@@ -1487,13 +1730,19 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                                  if type(start.get(k)) is str and start[k])
                 if actor == "client" and integral(start.get("clientSlot"), 1) and start["clientSlot"] < 255:
                     beam_case["actorSlot"] = start["clientSlot"]
-        last = 0
+        last, active_case = 0, None
         for r in stream:
             if (not isinstance(r, dict) or not isinstance(r.get("payload"), dict)
                     or type(r.get("type")) is not str):
                 flag("BODY_TRACE_INVALID", role + " event")
                 continue
             p, kind = r["payload"], r["type"]
+            if kind in ("case_begin", "gun_begin"):
+                active_case = p.get("caseId")
+            elif kind in ("case_end", "gun_end"):
+                active_case = None
+            if kind == "mesh_source_wire" and active_case == tag and p.get("caseId") != tag:
+                flag("INVALID_MESH_SOURCE_SCOPE", role + " mesh_source_wire")
             if p.get("caseId") != tag and kind != "client_sync_capability":
                 continue
             # Compare only genuine sequence numbers, including those of case
@@ -1507,6 +1756,22 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             else:
                 detail += " invalid seq"
                 flag("BODY_TRACE_INVALID", detail)
+            if kind == "mesh_source_wire" and (
+                    role != actor or set(p) != {"caseId", "actorSlot", "sourceShot", "borrowGen", "meshWire", "part", "filter"}
+                    or any(type(p.get(k)) is not int or not lo <= p[k] < hi for k, lo, hi in (
+                        ("actorSlot", 0, 2**31), ("sourceShot", -2**31, 2**31), ("borrowGen", 1, 2**31),
+                        ("meshWire", 1, 2**32), ("part", 0, 256), ("filter", -2**31, 2**31)))
+                    or not p["filter"] or not p["sourceShot"]):
+                flag("INVALID_MESH_SOURCE_WIRE", detail)
+            if kind == "mesh_view" and "renderer" in p and (p["renderer"] is not None and
+                    type(p["renderer"]) is not int):
+                flag("INVALID_MESH_RENDERER", detail)
+            if kind == "shot_derived" and (role != actor or any(
+                    type(p.get(k)) is not int or not lo <= p[k] <= 2147483647
+                    for k, lo in (("actorSlot", 0), ("gun", 0), ("parentInstance", -2147483648),
+                                  ("childInstance", -2147483648), ("parentBorrowGen", 1), ("childBorrowGen", 1)))
+                    or not p["parentInstance"] or not p["childInstance"]):
+                flag("INVALID_DERIVED_EDGE", detail)
             # A real unbound trail uses a diagnostic sentinel rather than a
             # wire identity. The ownership join still requires verified, bound IDs.
             if kind in ("owned_trail_sample", "owned_trail_terminal"):
@@ -1557,12 +1822,7 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                     issues=[{"status": "RED", "detail": code + " " + detail}
                             for code, detail in reasons.items()])
     result = _grade_projectile_tail_core(rows, gun, actor, regression=regression)
-    peer = "client" if actor == "host" else "host"
-    stream = {role: [r for r in rows.get(role, ()) if r["payload"].get("caseId") == tag] for role in (actor, peer)}
-    starts = [r for r in stream[actor] if r["type"] == ("gun_begin" if regression else "case_begin")]
-    slot = 0 if actor == "host" else starts[0]["payload"].get("clientSlot") if len(starts) == 1 else None
-    _trail_terminal_gate(stream[actor], stream[peer], slot, result["issues"])
-    result["status"] = worst(result["issues"])
+    # The core evaluated terminal provenance with the same accepted birth graph.
     if reasons:
         # Numeric disorder alone must not hide an independent adverse body or tail observation.
         note(result["issues"], "RED", "BODY_TRACE_INVALID " + reasons["BODY_TRACE_INVALID"])

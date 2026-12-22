@@ -3,7 +3,7 @@ import unittest
 
 from sweep_gates import grade_projectile_tail, trail_ownership, wire_body_contract
 from test_perf_outline import gun_rows
-from test_oracles_3320 import add
+from test_oracles_3320 import add, proven_trail, trail_end
 
 
 def event(kind, **payload):
@@ -251,10 +251,13 @@ class WireBodies(unittest.TestCase):
         fire["payload"]["mesh79"] = meshes
         # RuntimeDiffProbe.Census: all owned-trail payload fields, identical
         # owner frame and monotonic timestamp, with real, already-born sources.
-        for source in sources:
-            add(rows, "host", "gun_stop", "owned_trail_sample", phase="fire",
-                ownerSlot=0, part=2, ownerVerified=True, sourceShot=source,
-                trail=-730, wire=31, vertices=12, drawing=True)
+        # Borrow generations are assigned globally, not per instance.
+        for r in rows["host"]:
+            if r["type"] in ("shot_native", "shot_source_wire"):
+                r["payload"]["borrowGen"] = r["payload"]["instance"] - 100
+        live = [proven_trail(rows, src, src-100, 31, -730) for src in sources]
+        for src in dict.fromkeys(sources):
+            trail_end(rows, next(r for r in live if r["payload"]["sourceShot"] == src))
         add(rows, "client", "tail_begin", "mesh_view", ownerSlot=0, key=31, part=2,
             drawing=True, phase="fire", primary=False)["frame"] = fire["frame"]
         add(rows, "client", "tail_begin", "mesh_end", wire=31, ownerSlot=0)
@@ -278,8 +281,11 @@ class WireBodies(unittest.TestCase):
     def check_two_wire_trail_conflict(self, sources):
         rows = self.trail_leg(sources, meshes=2)
         for r in rows["host"]:
-            if r["type"] == "owned_trail_sample" and r["payload"]["sourceShot"] == 102:
-                r["payload"]["wire"] = 32
+            p = r["payload"]
+            if r["type"] in ("owned_trail_sample", "owned_trail_terminal") and p["sourceShot"] == 102:
+                p.update(wire=32, boundWire=32, boundFilter=-832)
+                if r["type"] == "owned_trail_sample":
+                    p.update(currentWire=32, currentFilter=-832)
         fire = next(r for r in rows["client"] if r["payload"].get("phase") == "fire")
         add(rows, "client", "tail_begin", "mesh_view", ownerSlot=0, key=32, part=2,
             drawing=True, phase="fire", primary=False)["frame"] = fire["frame"]
@@ -303,11 +309,21 @@ class WireBodies(unittest.TestCase):
                 last = [r for r in rows["host"] if r["type"] == "owned_trail_sample"][-1]
                 target = last["payload"] if independent == "trail" else last
                 target[independent] += 1
+                # Distinct physical filters have distinct mesh wires; a receiver key cannot
+                # simultaneously belong to two unrelated source generations.
+                p = last["payload"]
+                p.update(wire=32, boundWire=32, currentWire=32, boundFilter=-832, currentFilter=-832)
+                end = [r["payload"] for r in rows["host"] if r["type"] == "owned_trail_terminal"][-1]
+                end.update(wire=32, boundWire=32, boundFilter=-832, trail=p["trail"])
+                fire = next(r for r in rows["client"] if r["payload"].get("phase") == "fire")
+                fire["payload"]["mesh79"] = 2
+                add(rows, "client", "tail_begin", "mesh_view", ownerSlot=0, key=32, part=2,
+                    drawing=True, phase="fire", primary=False)["frame"] = fire["frame"]
+                add(rows, "client", "tail_begin", "mesh_end", wire=32, ownerSlot=0)
                 self.check(rows, "GREEN")
         # A conflict on 31/2 must not cancel a separately bound mesh on 32/2.
         rows = self.trail_leg((101, 102))
-        add(rows, "host", "gun_stop", "owned_trail_sample", phase="fire", ownerSlot=0,
-            part=2, ownerVerified=True, sourceShot=101, trail=-731, wire=32, vertices=12, drawing=True)
+        trail_end(rows, proven_trail(rows, 101, 1, 32, -731))
         fire = next(r for r in rows["client"] if r["payload"].get("phase") == "fire")
         add(rows, "client", "tail_begin", "mesh_view", ownerSlot=0, key=32, part=2,
             drawing=True, phase="fire", primary=False)["frame"] = fire["frame"]
