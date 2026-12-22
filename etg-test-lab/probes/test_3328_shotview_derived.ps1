@@ -5,28 +5,39 @@ foreach($m in @('bool traceView = traceNativeView && gateArmed && publish;','fie
 $src=@'
 using System; using System.IO; using System.Collections; using System.Collections.Generic;
 class Component {public int id; public int GetInstanceID(){return id;}}
-class Projectile:Component {public object Owner;public Gun PossibleSourceGun=null;public bool SpawnedFromOtherPlayerProjectile;}
+class ChainLightningModifier {public Projectile projectile;public tk2dTiledSprite m_extantLink;} class tk2dTiledSprite {public object filter;public T GetComponent<T>() where T:class{return filter as T;}}
+class Projectile:Component {public ChainLightningModifier[] chains=new ChainLightningModifier[0];public T[] GetComponents<T>(){return (T[])(object)chains;}public object Owner;public Gun PossibleSourceGun=null;public bool SpawnedFromOtherPlayerProjectile;}
 class BeamController:Component{public Projectile projectile=null;} class Beam:BeamController{}
 class Gun {public object CurrentOwner;public int PickupObjectId=19;}
 public class P3 {static P3 active;int gateSlot=2,nextBorrow,derivedEpoch=1;bool gateLocal=true,gateArmed=true,traceShotPath,traceNativeView;
 string gateCase="fixture";object gateOwner=new object();Gun gateGun=new Gun(); HashSet<int> nativeBorrow=new HashSet<int>(),derivedBirths=new HashSet<int>();
 Dictionary<Projectile,int> gateBorrow=new Dictionary<Projectile,int>();List<string> rows=new List<string>();
-static string Quote(string s){return "\""+s+"\"";}static string Num(long x){return x.ToString();}void Add(string t,string x){if(t=="mesh_source_wire"){meshRows.Add(x);return;}if(t!="shot_derived")throw new Exception(t);rows.Add(x);}
+static string Quote(string s){return "\""+s+"\"";}static string Num(long x){return x.ToString();}void Add(string t,string x){if(t=="chain_mesh_birth" || t=="chain_mesh_conflict" || t=="chain_source_operation"){chainRows.Add(t+" "+x);return;}if(t=="mesh_source_wire"){meshRows.Add(x);return;}if(t!="shot_derived")throw new Exception(t);rows.Add(x);}
 Dictionary<BeamController,int> beamGenerations=new Dictionary<BeamController,int>();bool BeamScope(BeamController b){return b.projectile!=null;}
 class File{public static bool Exists(string s){return Path.GetFileName(s)=="shot-trace.test";}}
 class Environment{public static string GetEnvironmentVariable(string k){return k=="ETG_LAB_SCENARIO"?"gun_sweep":"out";}}void Config(){
 '@
 $src+=(Part '        string traceScenario = Environment.GetEnvironmentVariable(' '        p4Trace = traceShotPath')+'}'+(Part '    int ObserveNativeBorrow(' '    // Product capture')+(Part '    sealed class DerivedEdge' '    // The method is void:')+(Part '    string ViewBorrowField(' '    void TraceNativeView(')
-$src+=(Part '    sealed class MeshBirth' '    sealed class DerivedEdge')+(Part '    bool GateOwnerMatches(' '    int ObserveNativeBorrow(')
+$src+=(Part '    static object ChainOrigin(' '    sealed class DerivedEdge')+(Part '    bool GateOwnerMatches(' '    int ObserveNativeBorrow(')
 foreach($call in @('p.ClearMeshBirths();','active.ClearMeshBirths();','if (gateArmed && gateLocal) ObserveMeshSources(mod);','Patch(AccessTools.Method(registry, "Register"), null, "MeshRegistered");')){if(!$s.Contains($call)){throw $call}}
 if(!(Part '    public static void BeginGunGate(' '    public static void SetItemObserverSlot').Contains('p.ClearMeshBirths();') -or !(Part '    public static void EndGunGate()' '    static bool Visible').Contains('active.ClearMeshBirths();')){throw 'mesh lifecycle'}
+$src+=(Part '    string ChainReceiverFields(' '    void AddCensusView(')+(Part '    readonly List<int> trailIndices' '    // Read the mesh attached')+(Part '    static bool Visible(Renderer r)' '    // All census members are fields.')
+$parentVisual=Part '                    AddCensusView("shot_visual"' '                WatchRenderer(r);'
+if(!$s.Contains('part == 33 ? ChainReceiverFields(r, vertices)') -or
+   !$parentVisual.Contains('",\"renderer\":" + Num(r.GetInstanceID())')){throw 'chain census wiring'}
 $src+=@'
+class GO {public bool activeInHierarchy=true;}
+class Renderer {public bool enabled=true; public GO gameObject=new GO(); public MeshFilter filter; public T GetComponent<T>() where T:class{return filter as T;}}
+enum MeshTopology {Triangles}
+class Mesh {public bool isReadable=true; public int subMeshCount=1,vertexCount=4;public int[] data={0,1,2,0,2,3};
+ public MeshTopology GetTopology(int n){return MeshTopology.Triangles;}public void GetTriangles(List<int> a,int n){a.AddRange(data);}}
+static string Yes(bool b){return b?"true":"false";}
 class TrailController{}
-class MeshFilter:Component {public Projectile parent;public TrailController trail;public T GetComponent<T>() where T:class{return trail as T;} public T GetComponentInParent<T>() where T:class{return parent as T;}}
+class MeshFilter:Component {public Mesh sharedMesh;public Projectile parent;public TrailController trail;public T GetComponent<T>() where T:class{return trail as T;} public T GetComponentInParent<T>() where T:class{return parent as T;}}
 class TrailWitness{public string Case;public int Slot,Gen;public Projectile Source;public Dictionary<Projectile,int> OtherBirths=null;}
-Dictionary<TrailController,TrailWitness> gateTrails=new Dictionary<TrailController,TrailWitness>();List<string> meshRows=new List<string>();
+Dictionary<TrailController,TrailWitness> gateTrails=new Dictionary<TrailController,TrailWitness>();List<string> meshRows=new List<string>(),chainRows=new List<string>();
 class Header{public uint id;}class Frame{public Header shot=new Header();public int part;public bool primaryBeam;}
-class Row{public Projectile projectile;public Frame frame=new Frame();}class Mod{public System.Collections.IDictionary localPlayerMeshes=new System.Collections.Hashtable();}
+class Row{public tk2dTiledSprite sprite; public Projectile projectile;public Frame frame=new Frame();}class Mod{public System.Collections.IDictionary localPlayerMeshes=new System.Collections.Hashtable();}
 static object GateField(object o,string n){return o.GetType().GetField(n).GetValue(o);}void SyncFault(Exception e){throw e;}
 static MeshFilter Register(Mod m,Projectile s,uint w,int part,int id,bool primary=false,MeshFilter filter=null){
  var f=filter??new MeshFilter{id=id,parent=s};var r=new Row{projectile=s};r.frame.shot.id=w;r.frame.part=part;r.frame.primaryBeam=primary;
@@ -55,6 +66,26 @@ public static string[] MeshTest(){var p=active=new P3();var m=new Mod();p.gateGu
  p.ClearMeshBirths();src.Owner=p.gateOwner;p.gateCase="next";p.ObserveMeshSources(m);C(p.meshRows.Count==2,"old case not reattributed");
  m.localPlayerMeshes.Clear();Register(m,src,201,3,-301);p.ObserveMeshSources(m);p.ObserveMeshSources(m);C(p.meshRows.Count==3,"new admission per case");
  return p.meshRows.ToArray();}
+public static void ChainTest(){
+ var p=active=new P3(); var m=new Mod(); p.gateGun.CurrentOwner=p.gateOwner;p.chainOrigin=ChainOrigin;
+ var geo=new Mesh();var rr=new Renderer{filter=new MeshFilter{sharedMesh=geo}};
+ C(p.ChainReceiverFields(rr,4)==",\"drawing\":true,\"effectiveIndices\":6","real submitted geometry");
+ C(p.ChainReceiverFields(rr,0)==",\"drawing\":false,\"effectiveIndices\":6","empty wire frame");
+ rr.enabled=false;C(p.ChainReceiverFields(rr,4).Contains("\"drawing\":false"),"hidden");rr.enabled=true;
+ geo.data=new int[6];C(p.ChainReceiverFields(rr,4)==",\"drawing\":false,\"effectiveIndices\":0","padding");
+ geo.isReadable=false;C(p.ChainReceiverFields(rr,4)==",\"drawing\":false,\"effectiveIndices\":-1","unknown");
+ var src=new Projectile{id=-51,Owner=p.gateOwner};p.gateBorrow[src]=12;p.nativeBorrow.Add(12);
+ var f=new MeshFilter{id=71}; var spr=new tk2dTiledSprite{filter=f};var cm=new ChainLightningModifier{projectile=src,m_extantLink=spr};
+ src.chains=new[]{cm};var row=new Row{projectile=src,sprite=spr};row.frame.shot.id=301;row.frame.part=33;
+ m.localPlayerMeshes[f]=row;MeshRegistered(m.localPlayerMeshes,f,row,true);
+ C(p.chainRows.Count==1 && p.chainRows[0].Contains("\"leaseEpoch\":1") && p.chainRows[0].Contains("\"filter\":71"),"admission callback");
+ p.ObserveMeshSources(m);C(p.meshRows.Count==1,"external link has real source");
+ MeshRegistered(m.localPlayerMeshes,f,row,true);C(p.chainRows.Count==2 && p.chainRows[1].StartsWith("chain_mesh_conflict"),"reuse poison");
+ p.ClearMeshBirths();cm.m_extantLink=new tk2dTiledSprite();MeshRegistered(m.localPlayerMeshes,f,row,true);
+ p.ObserveMeshSources(m);C(p.chainRows.Count==2 && p.meshRows.Count==1,"wrong extant link cannot bind");
+ ChainShotConfirmed(p.gateGun,src,true,true);ChainPulseSample(p.gateGun,7,128,true);ChainPulseSample(p.gateGun,7,128,true);
+ C(p.chainRows.Count==3 && p.chainRows[2].Contains("\"operationId\":7"),"one accepted direct source op");
+ }
 '@
 $src+=@'
 static void C(bool b,string m){if(!b)throw new Exception(m);}
@@ -68,7 +99,10 @@ var c=new Projectile{id=9,Owner=p.gateOwner,SpawnedFromOtherPlayerProjectile=tru
 p.gateBorrow[c]=++p.nextBorrow;FinishDerived(f);C(p.rows.Count==1,"reborrow");f=BeginDerived(b,c);p.derivedEpoch++;FinishDerived(f);C(p.rows.Count==1,"case");
 p.gateBorrow[b]=0;C(p.ViewBorrowField(b)=="","zero view");return p.rows[0];}}
 '@
-Add-Type -TypeDefinition $src
+Add-Type -TypeDefinition $src -CompilerOptions "/langversion:5"
+[P3]::ChainTest()
+'PASS C#5 real chain registry/pulse: external filter, collision, wrong link, one accepted source operation'
+'PASS part33 production geometry: submitted triangles, zero vertices, hidden, padding, unreadable'
 $r=[P3]::Run() | ConvertFrom-Json
 if($r.caseId -ne 'fixture' -or $r.actorSlot -ne 2 -or $r.gun -ne 19 -or $r.parentInstance -ne 7 -or $r.parentBorrowGen -ne 1 -or $r.childInstance -ne 8 -or $r.childBorrowGen -ne 2){throw 'edge payload'}
 'PASS real trace-only gate, positive/unknown/zero/beam views, rooted edge, owner/duplicate/reborrow/case controls'

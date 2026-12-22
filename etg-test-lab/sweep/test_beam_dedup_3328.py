@@ -653,6 +653,338 @@ class BeamDedup(unittest.TestCase):
                 self.assertEqual(2 if change else 1, out["witness"]["conservation"]["remoteEntities"])
                 self.assertEqual("RED" if change else "GREEN", out["status"], out["issues"])
 
+    def test_l5_legacy_operation_fork_fails_even_without_any_alias_stamp(self):
+        rows, _, proj = leg()
+        for q in ps(rows, "client", "shot_view"):
+            q.update(borrowGen=4, operationId=8 if q["kind"] == "Projectile" else 7)
+        out = self.grade(rows)
+        self.assertEqual("RED", out["status"], out["issues"])
+        self.assertEqual(0, out["witness"]["conservation"]["remoteBeamAliases"])
+
+    def test_l5_two_baseline_impacts_cannot_alias_with_or_without_drain(self):
+        for drain in (False, True):
+            rows, fire, proj = leg()
+            beam = next(r for r in rows["client"] if r["type"]=="shot_view" and r["payload"]["instance"]==-11)
+            for row in (beam, proj):
+                row["payload"].update(aliasBeam=-11, aliasShot=-12, aliasGen=4, aliasOp=7, aliasRole="root")
+                for rid in (-602, -603):
+                    copy_sample(rows,"client",row,row["frame"],renderer=rid,aliasRole="impact")
+            if drain:
+                frame = proj["frame"] + 3
+                copy_sample(rows,"client",proj,frame,phase="drain",retiredRenderers=[-602,-603])
+                census = next(r for r in rows["client"] if r["payload"] is fire)
+                copy_sample(rows,"client",census,frame,phase="drain",epoch=1)
+            result = self.grade(rows)
+            self.assertEqual("RED", result["status"], result["issues"])
+            self.assertEqual(0, result["witness"]["conservation"]["remoteBeamAliases"])
+
+    def test_l5_retired_child_requires_frozen_parent_and_physical_retirement(self):
+        for change in ("subset","new-impact","outside","live","wrong-gen","wrong-op","no-root","second-impact"):
+            with self.subTest(change=change):
+                rows,fire,proj=leg()
+                beam=next(r for r in rows["client"] if r["type"]=="shot_view" and r["payload"]["instance"]==-11)
+                stamp=dict(aliasBeam=-11,aliasShot=-12,aliasGen=4,aliasOp=7,retiredRenderers=[])
+                for source in (beam,proj):
+                    source["payload"].update(stamp,aliasRole="root")
+                    copy_sample(rows,"client",source,proj["frame"],renderer=-602,aliasRole="impact")
+                census=next(r for r in rows["client"] if r["payload"] is fire)
+                frame=proj["frame"]+3
+                last=copy_sample(rows,"client",proj,frame,phase="drain",retiredRenderers=[] if change=="live" else [-602])
+                if change in ("wrong-gen","wrong-op","no-root"):last["payload"].update(
+                    {"wrong-gen":{"aliasGen":5},"wrong-op":{"aliasOp":8},"no-root":{"aliasRole":""}}[change])
+                if change in ("new-impact","outside","second-impact"):
+                    copy_sample(rows,"client",last,frame,renderer=-604,aliasRole="" if change=="outside" else "impact")
+                    if change=="second-impact":copy_sample(rows,"client",last,frame,renderer=-605,aliasRole="impact")
+                copy_sample(rows,"client",census,frame,phase="drain",epoch=1)
+                out=self.grade(rows)
+                self.assertEqual("GREEN" if change in ("subset","new-impact") else "RED",out["status"],out["issues"])
+
+    def test_l5_paired_drain_must_prove_physical_transition_from_fire(self):
+        for case in ("unchanged", "retired", "new-impact", "missing-retirement",
+                     "ordinary-child", "new-root", "swapped-roles", "one-retired", "misreported-root"):
+            with self.subTest(case=case):
+                rows, fire, shot = leg()
+                beam = next(r for r in rows["client"] if r["type"] == "shot_view"
+                            and r["payload"]["instance"] == -11)
+                stamp = dict(aliasBeam=-11, aliasShot=-12, aliasGen=4, aliasOp=7,
+                             borrowGen=4, operationId=7, retiredRenderers=[])
+                frame = shot["frame"] + 3
+                for source in (beam, shot):
+                    source["payload"].update(stamp, aliasRole="root")
+                    copy_sample(rows, "client", source, shot["frame"], renderer=-602, aliasRole="impact")
+                    retired = [] if case in ("unchanged", "missing-retirement", "swapped-roles", "misreported-root") else [-602]
+                    if case == "one-retired" and source is beam:
+                        retired = []
+                    after = copy_sample(rows, "client", source, frame, phase="drain",
+                                        renderer=-700 if case == "new-root" else -501,
+                                        aliasRole="impact" if case == "swapped-roles" else "root",
+                                        retiredRenderers=retired)
+                    if case in ("unchanged", "swapped-roles", "misreported-root"):
+                        copy_sample(rows, "client", after, frame, renderer=-602,
+                                    aliasRole="root" if case == "swapped-roles" else "impact")
+                    if case == "misreported-root" and source is beam:
+                        after["payload"]["isChildRenderer"] = True
+                    if case in ("new-impact", "ordinary-child"):
+                        copy_sample(rows, "client", after, frame, renderer=-603,
+                                    aliasRole="impact" if case == "new-impact" else "",
+                                    isImpactRenderer=case == "new-impact", isChildRenderer=True)
+                census = next(r for r in rows["client"] if r["payload"] is fire)
+                copy_sample(rows, "client", census, frame, phase="drain", epoch=1)
+                out = self.grade(rows)
+                ok = case in ("unchanged", "retired", "new-impact")
+                c = out["witness"]["conservation"]
+                self.assertEqual(("GREEN", 1, 1) if ok else ("RED", 2, 0),
+                                 (out["status"], c["remoteEntities"], c["remoteBeamAliases"]), out["issues"])
+
+    def test_l5_latest_paired_fire_is_the_drain_baseline(self):
+        for paired in (False, True):
+            for retired in ([], [-602]):
+                with self.subTest(paired=paired, retired=retired):
+                    rows, fire, shot = leg()
+                    beam = next(r for r in rows["client"] if r["type"] == "shot_view"
+                                and r["payload"]["instance"] == -11)
+                    census = next(r for r in rows["client"] if r["payload"] is fire)
+                    frame = shot["frame"]
+                    for source in (beam, shot):
+                        source["payload"].update(aliasBeam=-11, aliasShot=-12, aliasGen=4, aliasOp=7,
+                                                 aliasRole="root", retiredRenderers=[])
+                        copy_sample(rows, "client", source, frame + 1)
+                        copy_sample(rows, "client", source, frame + 1, renderer=-602, aliasRole="impact")
+                        if paired or source is shot:
+                            copy_sample(rows, "client", source, frame + 2, phase="drain", retiredRenderers=retired)
+                    copy_sample(rows, "client", census, frame + 1)
+                    copy_sample(rows, "client", census, frame + 2, phase="drain", epoch=1)
+                    out = self.grade(rows)
+                    self.assertEqual("GREEN" if retired else "RED", out["status"], out["issues"])
+                    self.assertEqual(int(bool(retired)), out["witness"]["conservation"]["remoteBeamAliases"])
+
+    def test_l5_all_phases_use_the_previous_physical_sample(self):
+        for phase in ("tail", "audit"):
+            for mode in ("unchanged", "unchanged-legacy", "retired", "unproved", "unproved-legacy",
+                         "ordinary", "swapped", "wrong-parent", "wrong-root"):
+                with self.subTest(phase=phase, mode=mode):
+                    rows, fire, shot = leg()
+                    beam = next(r for r in rows["client"] if r["type"] == "shot_view"
+                                and r["payload"]["instance"] == -11)
+                    census = next(r for r in rows["client"] if r["payload"] is fire)
+                    # First tail census is nonzero, then an uninterrupted run of zeros.
+                    tail = next(r for r in rows["client"] if r["type"] == "shot_census"
+                                and r["payload"].get("phase") == "tail")
+                    tail["payload"].update(alive=1, shadow=1, drawable=1)
+                    for src in (beam, shot):
+                        src["payload"].update(aliasBeam=-11, aliasShot=-12, aliasGen=4,
+                                              aliasOp=7, aliasRole="root", retiredRenderers=[])
+                        child = copy_sample(rows, "client", src, shot["frame"], renderer=-602, aliasRole="impact")
+                        if src is shot:
+                            for r in (src, child):
+                                copy_sample(rows, "client", r, shot["frame"]+1, phase="drain")
+                        for r in ((src, child) if mode in ("unchanged", "unchanged-legacy", "swapped") else (src,)):
+                            q = copy_sample(rows, "client", r, tail["frame"], before="tail_end", phase=phase,
+                                            retiredRenderers=[-602] if mode in ("retired", "ordinary") else [])["payload"]
+                            if mode in ("unchanged-legacy", "unproved-legacy"):
+                                for k in ("aliasBeam","aliasShot","aliasGen","aliasOp","aliasRole","retiredRenderers"):
+                                    q.pop(k)
+                            if mode == "swapped":
+                                q["aliasRole"] = "root" if r is child else "impact"
+                            if mode == "wrong-parent":
+                                q.update(aliasOp=8, retiredRenderers=[-602])
+                            if mode == "wrong-root":
+                                q.update(renderer=-701, retiredRenderers=[-501,-602])
+                        if mode=="ordinary":
+                            copy_sample(rows, "client", src, tail["frame"], before="tail_end", phase=phase,
+                                        renderer=-604, aliasRole="", isImpactRenderer=False, isChildRenderer=True,
+                                        retiredRenderers=[-602])
+                    copy_sample(rows, "client", census, shot["frame"]+1, phase="drain", epoch=1)
+                    # Put the frame-9 walks at the first tail census, before
+                    # the subsequent clear samples and the final decision.
+                    stream = rows["client"]
+                    walks = [r for r in stream if r["type"] == "shot_view" and r["frame"] == tail["frame"]]
+                    for r in walks:
+                        stream.remove(r)
+                    offset = stream.index(tail)
+                    stream[offset:offset] = walks
+                    for seq, r in enumerate(stream, 1):
+                        r["seq"] = seq
+                    out = self.grade(rows)
+                    c = out["witness"]["conservation"]
+                    expected = ("GREEN", 1, 1) if mode in ("unchanged","unchanged-legacy","retired") else ("RED",2,0)
+                    self.assertEqual(expected,(out["status"],c["remoteEntities"],c["remoteBeamAliases"]),out["issues"])
+
+    def test_l5_fire_after_paired_or_sparse_drain_uses_latest_physical_baseline(self):
+        for paired in (True, False):
+            for legal in (True, False):
+                with self.subTest(paired=paired, legal=legal):
+                    rows, fire, shot = leg()
+                    beam = next(r for r in rows["client"] if r["type"] == "shot_view" and r["payload"]["instance"] == -11)
+                    census = next(r for r in rows["client"] if r["payload"] is fire)
+                    for src in (beam, shot):
+                        src["payload"].update(aliasBeam=-11,aliasShot=-12,aliasGen=4,aliasOp=7,
+                                              aliasRole="root",retiredRenderers=[])
+                        if paired or src is shot:
+                            d = copy_sample(rows,"client",src,shot["frame"]+1,phase="drain")
+                            copy_sample(rows,"client",d,d["frame"],renderer=-603,aliasRole="impact")
+                        copy_sample(rows,"client",src,shot["frame"]+2,retiredRenderers=[-603] if legal else [])
+                    copy_sample(rows,"client",census,shot["frame"]+1,phase="drain",epoch=1)
+                    copy_sample(rows,"client",census,shot["frame"]+2)
+                    out = self.grade(rows)
+                    c = out["witness"]["conservation"]
+                    self.assertEqual(("GREEN",1,1) if legal else ("RED",2,0),
+                                     (out["status"],c["remoteEntities"],c["remoteBeamAliases"]),out["issues"])
+
+    def test_l5_same_frame_phases_require_identical_paired_state(self):
+        for damage in ("none", "adjacent-control", "retired-reordered", "removed", "retired", "one-retired",
+                       "operation", "generation", "root-swap", "drawing", "missing-stamp", "missing-beam"):
+            with self.subTest(damage=damage):
+                rows, fire, shot = leg()
+                stream = rows["client"]
+                beam = next(r for r in stream if r["type"] == "shot_view" and r["payload"]["instance"] == -11)
+                census = next(r for r in stream if r["payload"] is fire)
+                tail = next(r for r in stream if r["type"] == "shot_census" and r["payload"].get("phase") == "tail")
+                fr = tail["frame"]
+                tail["payload"].update(alive=1, shadow=1, drawable=1)
+                for src in (beam, shot):
+                    src["payload"].update(aliasBeam=-11, aliasShot=-12, aliasGen=4, aliasOp=7,
+                                          aliasRole="root", retiredRenderers=[])
+                    copy_sample(rows, "client", src, shot["frame"], renderer=-602, aliasRole="impact")
+                for phase in ("drain", "tail"):
+                    before = "tail_begin" if phase == "drain" else "tail_end"
+                    frame = fr - int(phase == "drain" and damage == "adjacent-control")
+                    for src in (beam, shot):
+                        if phase == "tail" and damage == "missing-beam" and src is beam:
+                            continue
+                        for rid, role in ((-501, "root"), (-602, "impact")):
+                            later = phase == "tail"
+                            if later and damage == "removed" and role == "impact":
+                                continue
+                            row = copy_sample(rows, "client", src, frame, before=before, phase=phase,
+                                              renderer=rid, aliasRole=role)
+                            p = row["payload"]
+                            if damage == "retired-reordered":
+                                p["retiredRenderers"] = [-611, -612] if later else [-612, -611]
+                            if later and damage in ("removed", "retired", "one-retired"):
+                                if damage != "one-retired" or src is shot:
+                                    p["retiredRenderers"] = [-602] if damage == "removed" else [-611]
+                            if later and damage == "operation": p["aliasOp"] = 8
+                            if later and damage == "generation": p["aliasGen"] = 5
+                            if later and damage == "root-swap": p["aliasRole"] = "impact" if role == "root" else "root"
+                            if later and damage == "drawing" and role == "impact": p["drawing"] = False
+                            if later and damage == "missing-stamp":
+                                for key in ("aliasBeam", "aliasShot", "aliasGen", "aliasOp"): p.pop(key)
+                    if phase == "drain":
+                        copy_sample(rows, "client", census, frame, phase=phase, epoch=1)
+                # First live tail sample follows tail_begin and precedes the run of clears.
+                walks = [r for r in stream if r["type"] == "shot_view" and r["payload"].get("phase") == "tail"]
+                for r in walks: stream.remove(r)
+                offset = stream.index(tail)
+                stream[offset:offset] = walks
+                for seq, r in enumerate(stream, 1): r["seq"] = seq
+                out = self.grade(rows)
+                c = out["witness"]["conservation"]
+                ok = damage in ("none", "adjacent-control", "retired-reordered")
+                self.assertEqual(("GREEN", 1, 1) if ok else ("RED", 2, 0),
+                                 (out["status"], c["remoteEntities"], c["remoteBeamAliases"]), out["issues"])
+
+    def test_l5_same_frame_whole_walk_sequence_and_tail_boundary(self):
+        for damage in ("none", "reversed", "interleaved", "census-crossed", "boundary-late",
+                       "seq-view", "seq-census", "seq-boundary", "seq-equal", "seq-backwards",
+                       "late-census-stream", "boundary-epoch", "drain-census-first", "tail-census-first",
+                       "drain-census-middle", "tail-census-middle", "duplicate-drain", "duplicate-tail",
+                       "missing-drain", "missing-tail", "missing-marker", "duplicate-marker", "extra-epoch-marker"):
+            with self.subTest(damage=damage):
+                rows, fire, shot = leg()
+                stream = rows["client"]
+                beam = next(r for r in stream if r["type"] == "shot_view" and r["payload"]["instance"] == -11)
+                census = next(r for r in stream if r["payload"] is fire)
+                mark = next(r for r in stream if r["type"] == "tail_begin")
+                tail = next(r for r in stream if r["type"] == "shot_census" and r["payload"].get("phase") == "tail")
+                frame = tail["frame"]
+                mark["frame"] = frame
+                tail["payload"].update(alive=1, shadow=1, drawable=1)
+                for src in (shot, beam):
+                    src["payload"].update(aliasBeam=-11, aliasShot=-12, aliasGen=4, aliasOp=7,
+                                          aliasRole="root", retiredRenderers=[])
+                    copy_sample(rows, "client", src, shot["frame"], renderer=-602, aliasRole="impact")
+                def views(phase):
+                    return [copy_sample(rows, "client", src, frame, phase=phase, renderer=rid, aliasRole=role)
+                            for src in (shot, beam) for rid, role in ((-501, "root"), (-602, "impact"))]
+                d, t = views("drain"), views("tail")
+                dc = copy_sample(rows, "client", census, frame, phase="drain", epoch=1)
+                order = d + [dc, mark] + t + [tail]
+                if damage == "reversed":
+                    order = [mark] + t + [tail] + d + [dc]
+                if damage == "interleaved":
+                    order = d[:2] + [dc, mark] + t[:2] + d[2:] + t[2:] + [tail]
+                if damage == "census-crossed":
+                    order = d + [mark] + t + [dc, tail]
+                if damage == "boundary-late":
+                    order = d + [dc] + t + [mark, tail]
+                start = min(stream.index(r) for r in order)
+                for r in order:
+                    stream.remove(r)
+                # All R7 malformed streams are renumbered below: seq is strictly
+                # increasing even when a walk ends early, twice, or not at all.
+                for phase, views_at, close in (("drain", d, dc), ("tail", t, tail)):
+                    if damage in (phase + "-census-first", phase + "-census-middle"):
+                        order.remove(close)
+                        order.insert(order.index(views_at[0 if damage.endswith("first") else 2]), close)
+                    if damage == "duplicate-" + phase:
+                        order.insert(order.index(close) + 1, dict(close))
+                    if damage == "missing-" + phase:
+                        order.remove(close)
+                if damage == "missing-marker":
+                    order.remove(mark)
+                if damage in ("duplicate-marker", "extra-epoch-marker"):
+                    other = dict(mark, payload=dict(mark["payload"]))
+                    if damage == "extra-epoch-marker":
+                        other["payload"]["epoch"] = 2
+                    order.insert(order.index(mark) + 1, other)
+                stream[start:start] = order
+                for i, r in enumerate(stream, 1):
+                    r["seq"] = i
+                for mode, which in (("seq-view", d[-1]), ("seq-census", dc), ("seq-boundary", mark)):
+                    if damage == mode:
+                        del which["seq"]
+                if damage == "seq-equal":
+                    t[0]["seq"] = dc["seq"]
+                if damage == "seq-backwards":
+                    t[0]["seq"], t[1]["seq"] = t[1]["seq"], t[0]["seq"]
+                if damage == "late-census-stream":
+                    # Numeric ranges look right, but the drain census actually arrived in the tail walk.
+                    stream.remove(dc)
+                    stream.insert(stream.index(t[1]), dc)
+                if damage == "boundary-epoch":
+                    dc["payload"]["epoch"] = 2
+                out = self.grade(rows)
+                c = out["witness"]["conservation"]
+                self.assertEqual(("GREEN", 1, 1) if damage == "none" else ("RED", 2, 0),
+                                 (out["status"], c["remoteEntities"], c["remoteBeamAliases"]), out["issues"])
+
+    def test_l5_same_frame_fire_and_drain_cannot_guess_a_conflicting_order(self):
+        for mode in ("unchanged", "changed", "conflicting-order"):
+            with self.subTest(mode=mode):
+                rows, fire, shot = leg()
+                stream = rows["client"]
+                beam = next(r for r in stream if r["type"] == "shot_view" and r["payload"]["instance"] == -11)
+                census = next(r for r in stream if r["payload"] is fire)
+                # leg() inserted fire views after its placeholder census. This
+                # same-frame positive must reproduce the native closing census.
+                stream.remove(census)
+                stream.insert(max(stream.index(beam), stream.index(shot)) + 1, census)
+                for src in (beam, shot):
+                    src["payload"].update(aliasBeam=-11, aliasShot=-12, aliasGen=4, aliasOp=7,
+                                          aliasRole="root", retiredRenderers=[])
+                    drain = copy_sample(rows, "client", src, shot["frame"], phase="drain",
+                                        drawing=mode != "changed")
+                    if mode == "conflicting-order" and src is beam:
+                        # One component reports drain then fire, the other fire then drain.
+                        stream.remove(drain)
+                        stream.insert(stream.index(beam), drain)
+                copy_sample(rows, "client", census, shot["frame"], phase="drain", epoch=1)
+                out = self.grade(rows)
+                c = out["witness"]["conservation"]
+                self.assertEqual(("GREEN", 1, 1) if mode == "unchanged" else ("RED", 2, 0),
+                                 (out["status"], c["remoteEntities"], c["remoteBeamAliases"]), out["issues"])
+
     def test_invisible_component_is_one_entity_not_a_presentation(self):
         rows, fire, projectile = leg()
         for p in ps(rows, "client", "shot_view"):
