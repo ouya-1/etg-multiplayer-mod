@@ -1129,7 +1129,189 @@ def _shadow_reflections(owner, peer, children, armed, slot, warn):
     return covered, factory_ops
 
 
-def _peer_beam_parts(links, rows, hits, armed, slot, warn):
+def _beam_takeovers(links, source, peer, hits, armed, flight, slot, warn):
+    """A different renderer is a replacement only with a complete, unique local lifecycle.
+    The source lifetime has already passed _beam_lineage. Only wire/part crosses hosts.
+    Do not infer an association from the ordering of two roots of the same kind.
+    """
+    from collections import defaultdict
+    paired, early, occupied = {}, set(), defaultdict(set)
+    mains = {root: key for key, (root, role, _) in links.items() if role == "main"}
+    shadows = [r for r in hits if r["payload"].get("route") == "shadow_beam"]
+    if not mains or not shadows or not armed:
+        return paired, early, occupied
+    window = {(r["frame"], r["payload"]["phase"]): r for r in flight}
+    phases = {k: r["payload"] for k, r in window.items()}
+    binds = defaultdict(list)
+    for r in source:
+        if r["type"] == "beam_mesh_bind":
+            p = r["payload"]
+            binds[p["meshWire"], p["part"]].append(p)
+    # A sampled controller without a witness is still a possible root. Never
+    # choose the one witnessed instance when two indistinguishable roots exist.
+    peer_kinds = defaultdict(set)
+    for r in peer:
+        p = r["payload"]
+        if r["type"] == "shot_view" and beam_view(p):
+            peer_kinds[p["kind"]].add(p.get("instance"))
+    counts_at = defaultdict(int)
+    for r in flight: counts_at[r["frame"], r["payload"]["phase"]] += 1
+    def here(r):
+        return r["seq"] > armed["seq"] and _same_birth_scope(r, armed, slot)
+    def at(r):
+        return r["frame"], r["payload"].get("phase")
+    # The renderer ID is local to this endpoint. Keep hidden observations too:
+    # a second role cannot turn the very same physical renderer on in this sample.
+    physical = defaultdict(list)
+    for r in peer:
+        p = r["payload"]
+        if not beam_id(p.get("renderer")) or not here(r):
+            continue
+        if r["type"] == "shot_view" and beam_view(p):
+            role = "extra" if p.get("isImpactRenderer") is True else (
+                "attachment" if p.get("isChildRenderer") is True else "main")
+            claim = ("native", p.get("instance"), role, p.get("drawing"))
+        elif r["type"] == "mesh_view" and p.get("ownerSlot") == slot:
+            root_id, role, _ = links.get((p.get("key"), p.get("part")), (None, None, None))
+            claim = ("mesh", root_id, role, p.get("drawing"))
+        else:
+            continue
+        physical[at(r), p["renderer"]].append(claim)
+
+    kinds = defaultdict(set)
+    for r in source:
+        p = r["payload"]
+        if r["type"] == "shot_view" and beam_view(p):
+            kinds[p["kind"]].add((p.get("instance"), p.get("borrowGen")))
+    for hit in shadows:
+        h = hit["payload"]
+        inst, renderer = h["entityId"], h["visualId"]
+        gen, op = h.get("borrowGen"), h.get("operationId")
+        if (not here(hit) or not integral(gen, 1) or not integral(op, 1) or op > 65535
+                or h.get("beamInstance") != inst or h.get("isChildRenderer") is not False
+                or h.get("isImpactRenderer") is not False or "parentInstance" in h):
+            continue
+        views = [r for r in peer if r["type"] == "shot_view" and r["payload"].get("instance") == inst]
+        types = {r["payload"].get("kind") for r in views}
+        if (len(types) != 1 or not views or
+                any(not here(r) or not beam_view(r["payload"]) or
+                    r["payload"].get("borrowGen") != gen or r["payload"].get("operationId") != op or
+                    r["payload"].get("beamInstance") != inst or "parentInstance" in r["payload"] for r in views)):
+            continue
+        kind, = types
+        objects = {r["payload"].get("object") for r in views}
+        if (len(kinds[kind]) != 1 or peer_kinds[kind] != {inst} or len(objects) != 1
+                or not beam_id(next(iter(objects))) or h.get("kind", kind) != kind):
+            continue
+        root, = kinds[kind]
+        main = mains.get(root)
+        lifetime = [r for r in source if r["type"] in ("beam_enter","beam_leave")
+                    and r["payload"].get("instance") == root[0]]
+        if (main is None or [r["type"] for r in lifetime] != ["beam_enter","beam_leave"]
+                or not all(lifetime[0]["frame"] <= p["frame"] <= lifetime[1]["frame"] for p in binds[main])
+                or sum(s["payload"]["entityId"] == inst for s in shadows) != 1):
+            continue
+        parts = {key: role for key, (b, role, _) in links.items() if b == root}
+        if any(p.get("isImpactRenderer") is not (role == "extra") or
+               ("operationId" in p and p["operationId"] != op)
+               for k, role in parts.items() for p in binds[k]):
+            continue  # unknown attachments are not interchangeable with a proven ImpactRenderer
+        wires = {key[0] for key in parts}
+        network = [r for r in peer if r["type"] == "mesh_view" and r["payload"].get("key") in wires]
+        ends = [r for r in peer if r["type"] == "mesh_end" and r["payload"].get("wire") in wires]
+        end = {r["payload"]["wire"]: r for r in ends}
+        if (set(end) != wires or len(ends) != len(wires) or not all(here(r) for r in ends + network)
+                or any(r["payload"].get("ownerSlot") != slot for r in ends + network)):
+            continue
+        body_hits = [r for r in hits if r["payload"].get("entityId") == main[0] and beam_witness(r["payload"])
+                     and r["payload"]["route"] != "shadow_beam"]
+        if len(body_hits) != 1 or not here(body_hits[0]) or body_hits[0]["payload"].get("primary") is not True:
+            continue
+        net_renderer = body_hits[0]["payload"]["visualId"]
+        if (body_hits[0]["seq"] >= end[main[0]]["seq"]
+                or not armed["frame"] <= body_hits[0]["frame"] <= end[main[0]]["frame"]
+                or not armed["frame"] <= hit["frame"] <= end[main[0]]["frame"]):
+            continue
+        if net_renderer == renderer:
+            continue  # old, same-renderer alias proof remains separate
+        # Compare claims in their own identity domain: local instance for the
+        # native side, already wire-bound source root for the mesh side.
+        collision = False
+        for r in views + network:
+            claims = physical[at(r), r["payload"].get("renderer")]
+            if claims:
+                _, _, role, drawing = claims[0]
+                if any(owner != (inst if origin == "native" else root) or
+                       other != role or shown is not drawing for origin, owner, other, shown in claims):
+                    warn("CONFLICTING_BEAM_RENDERER", row=r, red=True)
+                    collision = True
+                    break
+        if collision:
+            continue
+        native, net = defaultdict(list), defaultdict(list)
+        for r in views: native[at(r)].append(r)
+        invalid = False
+        for r in network:
+            p = r["payload"]; key = p["key"], p.get("part")
+            if (key not in parts or p.get("primary") is not (key == main) or
+                    ("operationId" in p and p["operationId"] != op) or
+                    ("beamInstance" in p and p["beamInstance"] != inst) or
+                    ("borrowGen" in p and p["borrowGen"] != gen) or
+                    type(p.get("drawing")) is not bool or not beam_id(p.get("renderer")) or
+                    not integral(p.get("vertices"), 1) or r["seq"] >= end[key[0]]["seq"] or
+                    r["frame"] > end[key[0]]["frame"] or (key == main and p["renderer"] != net_renderer)):
+                invalid = True
+                break
+            if p["drawing"]: net[at(r)].append(key)
+        dates = native.keys() | net.keys()
+        if invalid or not dates or dates - window.keys():
+            continue
+        first = min(f for f, _ in dates)
+        last = max(max(f for f, _ in dates), max(e["frame"] for e in ends) - 1)
+        # Every sampled point of this borrow is checked, not just frames with a convenient pair.
+        anchor = taken = False
+        native_only, replaced = set(), set()
+        for t in sorted((k for k in window if first <= k[0] <= last), key=lambda k: (k[0], window[k]["seq"])):
+            body = [r for r in native[t] if r["payload"].get("isChildRenderer") is False
+                    and r["payload"].get("isImpactRenderer") is False]
+            samples = [r["payload"] for r in native[t]]
+            if (len(body) != 1 or body[0]["payload"].get("renderer") != renderer
+                    or type(body[0]["payload"].get("drawing")) is not bool
+                    or counts_at[t] != 1
+                    or any(p.get("isImpactRenderer") not in (True, False) or type(p.get("isChildRenderer")) is not bool
+                           or type(p.get("drawing")) is not bool for p in samples)):
+                invalid = True; break
+            n = int(body[0]["payload"]["drawing"]); m = net[t].count(main)
+            impact = sum(p["drawing"] for p in samples if p["isImpactRenderer"]) + len(net[t]) - m
+            if (n + m != 1 or impact > 1 or phases[t].get("drawable", 0) < n+m+impact
+                    or phases[t].get("mesh79", 0) < len(net[t]) or
+                    any(p["drawing"] and p["isChildRenderer"] and not p["isImpactRenderer"] for p in samples)):
+                invalid = True; break
+            if m:
+                if not anchor or body_hits[0]["frame"] > t[0]: invalid = True; break
+                taken = True; replaced.add(t)
+            else:
+                terminal = end[main[0]]
+                if taken and (t[0] < terminal["frame"] or body[0]["seq"] <= terminal["seq"]):
+                    warn("BEAM_RESTORE_BEFORE_END", row=body[0], red=True)
+                    invalid = True; break
+                if taken and net[t]: invalid = True; break
+                if t[0] == hit["frame"]: anchor = True
+                native_only.update((t, key) for key in net[t] if key != main)
+        # Explicit Ends and a subsequent, actually empty census prove retirement, not missing views.
+        if (invalid or not taken or not any(r["type"] == "shot_census" and here(r)
+                and r["seq"] > max(e["seq"] for e in ends) and r["frame"] > max(e["frame"] for e in ends)
+                and r["payload"].get("phase") in ("drain", "tail", "final")
+                and all(r["payload"].get(k) == 0 for k in ("alive","shadow","mesh79","drawable"))
+                for r in peer)):
+            continue
+        paired[inst] = main[0]
+        early.update(native_only)
+        for t in replaced: occupied[t].add(inst)
+    return paired, early, occupied
+
+
+def _peer_beam_parts(links, rows, hits, armed, slot, warn, early=()):
     """Only the emitted wire/part crosses processes. Each peer draw is verified locally."""
     from collections import defaultdict
     if not armed:
@@ -1196,7 +1378,7 @@ def _peer_beam_parts(links, rows, hits, armed, slot, warn):
     for key,(beam,role,_) in links.items():
         if role != "extra": continue
         times = {at for at,k in samples if k == key}
-        if not times or beam not in body or any((at,body[beam]) not in samples for at in times):
+        if not times or beam not in body or any((at,body[beam]) not in samples and (at,key) not in early for at in times):
             warn("BEAM_PART_RECEIVER_UNPROVEN", red=True)
             continue
         for at in times: credit[at].add(key)
@@ -1666,7 +1848,9 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
         if r["type"] == "shot_view" and p.get("instance") in shadow_ids and not beam_view(p):
             warn("INVALID_BEAM_TYPE", peer, r, True)
     beam_children, child_leaves, beam_parts = _beam_lineage(count_rows[actor], armed[actor], quiet, expected_slot, warn)
-    part_entities, part_samples, child_wires = _peer_beam_parts(beam_parts, count_rows[peer], hits, armed[peer], expected_slot, warn)
+    takeover, early, replaced = _beam_takeovers(beam_parts, count_rows[actor], count_rows[peer],
+                                                hits, armed[peer], flight, expected_slot, warn)
+    part_entities, part_samples, child_wires = _peer_beam_parts(beam_parts, count_rows[peer], hits, armed[peer], expected_slot, warn, early)
     # Cardinality alone is not correspondence. Match each individual child
     # generation to its producer wire/part and its verified receiver draw.
     covered_children = {beam for (wire, _), (beam, role, _) in beam_parts.items()
@@ -1690,11 +1874,13 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     if beam_children and quiet and integral(beam_births):
         beam_births += len(beam_children)
         proof["verifiedDerivedBeams"] = sorted(beam_children)
-    beams += len(child_wires) - len(beam_alias)
+    replacements = takeover.keys() - beam_alias.keys()
+    proof["beamTakeovers"] = {i: takeover[i] for i in replacements}
+    beams += len(child_wires) - len(beam_alias) - len(replacements)
     witnessed_alias = {p for p in peer_alias if ("shadow_projectile", p) in seen}
     ordinary = births - len(owner_alias) if integral(births) else None
     child_hits = {key for key in seen if key[0] == "mesh79_generic" and key[1] in child_wires}
-    entities = len(seen - part_entities - child_hits) + len(child_wires) - len(witnessed_alias) - len(beam_alias)
+    entities = len(seen - part_entities - child_hits) + len(child_wires) - len(witnessed_alias) - len(beam_alias) - len(replacements)
     proof["conservation"].update(beamBirths=beam_births, beamCount=beam_peak, remoteBeams=beams,
                                  ownerBeamAliases=len(owner_alias), remoteBeamAliases=len(witnessed_alias),
                                  remoteEntities=entities)
@@ -1750,7 +1936,9 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             # ones proven to belong to a beam in this census.
             linked = alias_samples.get((row.get("frame"), p.get("phase")), ())
             mesh_links = sum(b[0] == "mesh" for b, _ in linked)
-            credit = min(mesh_links, beam_budget) + min(len(linked) - mesh_links, beam_births - beam_budget)
+            # Credit a simultaneous raw shadow slot only for that exact hidden body / mesh takeover.
+            hidden_links = sum(b == ("native", i) for b, _ in linked for i in replaced.get(at, set()) & replacements)
+            credit = min(mesh_links + hidden_links, beam_budget) + min(len(linked) - mesh_links - hidden_links, beam_births - beam_budget)
             peak_budget = ordinary - len(extra) + min(counts[1], len(derived_frames.get((row["frame"], p.get("phase")), ())))
             if sum(counts) - min(counts[0], credit) - min(counts[2], certified + beam_budget) > peak_budget:
                 warn("REMOTE_PEAK_EXCEEDS_BIRTHS", peer, row, True)
