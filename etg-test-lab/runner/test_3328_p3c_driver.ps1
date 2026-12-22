@@ -26,6 +26,7 @@ try {
 $pre=@'
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Globalization;
 class Renderer {}
@@ -42,7 +43,7 @@ class I { public GO effect; }
 class ProjectileModule { public enum ShootStyle {Single,Charged} public bool usesOptionalFinalProjectile; public ShootStyle shootStyle; public List<C> chargeProjectiles; }
 class C {public bool UsesOverrideMuzzleFlashVfxPool; public VFXPool OverrideMuzzleFlashVfxPool;}
 class VolleyData {public List<ProjectileModule> projectiles;}
-class Gun {public PlayerController CurrentOwner; public int PickupObjectId; public bool usesContinuousMuzzleFlash=true; public VFXPool muzzleFlashEffects,finalMuzzleFlashEffects,CriticalMuzzleFlashEffects; public VolleyData Volley,alternateVolley,modifiedFinalVolley,OptionalReloadVolley;public ProjectileModule DefaultModule=new ProjectileModule();}
+class Gun {public bool IsReloading; public PlayerController CurrentOwner; public int PickupObjectId; public bool usesContinuousMuzzleFlash=true; public VFXPool muzzleFlashEffects,finalMuzzleFlashEffects,CriticalMuzzleFlashEffects; public VolleyData Volley,alternateVolley,modifiedFinalVolley,OptionalReloadVolley;public ProjectileModule DefaultModule=new ProjectileModule();}
 struct Vector2 {public float x,y;public float sqrMagnitude {get{return x*x+y*y;}}public static Vector2 operator -(Vector2 a,Vector2 b){return new Vector2{x=a.x-b.x,y=a.y-b.y};}}
 class Driver {
 static readonly CultureInfo Invariant=CultureInfo.InvariantCulture;
@@ -52,10 +53,60 @@ object TrailProbe(string tag,int slot){return probe;}
 object Member(object p,string k){return ((Dictionary<string,object>)p)[k];}
 '@
 $post=@'
+// Run the unmodified production owner-settle loop. Only clocks, input observations
+// and the prior soft deadline are supplied by the fixture; it cannot award zeros.
+class Frame {
+    public double now; public int alive, births, beams, beamBirths; public bool reload;
+    public Frame(double at,int alive=0,int births=0,bool reload=false,int beams=0,int beamBirths=0) {
+        now=at;this.alive=alive;this.births=births;this.reload=reload;this.beams=beams;this.beamBirths=beamBirths;
+    }
+}
+Frame frame;
+double SynNow {get{return frame.now;}}
+int localBirths {get{return frame.births;}}
+int observedFrames, finalZeros;bool finalQuiet;
+static void CheckSyn(bool pass,string why){if(!pass)throw new Exception(why);}
+int[] observe(string phase,int epoch,bool log){observedFrames++;return new[]{frame.alive,0,0,1};}
+void SampleCaseBeams(PlayerController p,string fields,HashSet<int> live,HashSet<int> next,ref int births,ref int peak){
+    live.Clear();if(frame.beams!=0)live.Add(1);births=frame.beamBirths;
+}
+IEnumerable<object> Settle(PlayerController p,double due) {
+    const string tag="test",fields="";const int slot=0,epoch=1; const double settleStart=0;
+    double sample=0;bool bsg=false,valid=true,baseline=true,sweepFired=true,reloadSeen=false,autoReload=true;
+    int zeros=0,births=0,observedBeams=0,beamBirths=0,beamPeak=0;
+    Dictionary<int,Vector2> priorNative=null;var liveBeamIds=new HashSet<int>();var nextBeamIds=new HashSet<int>();
+/* ACTUAL OWNER SETTLE LOOP */
+    finalZeros=zeros;finalQuiet=quiet;
+}
+static bool Timeline(double due,bool quiet,int zeros,int reads,params Frame[] frames) {
+    var d=new Driver();var p=new PlayerController();var g=new Gun{CurrentOwner=p};d.sweepGun=g;
+    p.CurrentGun=g;p.inventory.AllGuns.Add(g);d.sweepInventory=p.inventory;d.probe["gateGun"]=g;d.probe["gateOwner"]=p;
+    d.probe["nativeBorrow"]=new HashSet<int>();d.probe["derivedBirths"]=new HashSet<int>();
+    d.probe["gateBorrow"]=new Dictionary<Projectile,int>(); // no surviving movement witness
+    using(var it=d.Settle(p,due).GetEnumerator()) {
+        for(int i=0;i<frames.Length;i++) {
+            d.frame=frames[i];g.IsReloading=d.frame.reload;
+            if(it.MoveNext()!=(i+1<frames.Length))return false;
+        }
+    }
+    return d.finalZeros==zeros && d.finalQuiet==quiet && d.observedFrames==reads;
+}
 static int checks;
 static void Check(bool b,string s){if(!b)throw new Exception(s); checks++;}
 static VFXPool P(GO a){return new VFXPool{type=VFXPoolType.Single,effects=new[]{new G{effects=new[]{new I{effect=a}}}}};}
 public static int Main(){
+// Scheduled zero #1 before cutoff; crossing frames below the next sample cannot count.
+Check(Timeline(9,true,3,5,new Frame(8.943),new Frame(9.005),new Frame(9.020),new Frame(9.053),new Frame(9.163)),"1 pre-deadline zero, 2 genuine spaced zeros");
+Check(Timeline(9,true,3,4,new Frame(8.830),new Frame(8.943),new Frame(9.005),new Frame(9.053)),"2 pre-deadline zeros, 1 genuine spaced zero");
+Check(Timeline(9,false,0,2,new Frame(8.943),new Frame(9.005,alive:1)),"revival on unscheduled frame revokes immediately");
+Check(Timeline(9,false,0,3,new Frame(8.943),new Frame(9.053),new Frame(9.060,births:1)),"newborn already gone before next sample cancels streak");
+Check(Timeline(9,false,0,2,new Frame(8.943),new Frame(9.005,reload:true)),"even permitted auto-reload revokes grace");
+Check(Timeline(9,false,0,2,new Frame(8.943),new Frame(9.005,beams:1)),"live beam revokes grace");
+Check(Timeline(9,false,0,2,new Frame(8.943),new Frame(9.005,beamBirths:1)),"retired beam birth revokes grace");
+Check(Timeline(9,false,0,1,new Frame(8.943,alive:1),new Frame(9.005)),"disappearance without prior zero is not movement");
+Check(Timeline(9,false,1,1,new Frame(8.943),new Frame(10.000)),"deadline+1 is not a rolling grant");
+Check(Timeline(16,false,2,2,new Frame(15.790),new Frame(15.900),new Frame(16.000)),"at 16s no third sample");
+Check(Timeline(16,false,2,2,new Frame(15.790),new Frame(15.900),new Frame(16.021)),"past 16s remains owner_unproven");
 var z=new Vector2();var m=new Vector2{x=2}; Check(MovedNative(z,m),"native moves");Check(!MovedNative(m,m),"stalled");Check(!MovedNative(z,new Vector2{x=float.NaN}),"NaN");
 Check(NextOwnerWindow(0,8,true)==9,"extend");Check(NextOwnerWindow(0,8,false)==8,"no progress");Check(NextOwnerWindow(20,35.7,true)==36,"hard cap");Check(NextOwnerWindow(20,36,true)==36,"no renewal");
 double delayed=8.7; Check(NextOwnerWindow(0,8,true)==9 && NextOwnerWindow(0,8,true)<delayed+1,"late sample cannot move expired deadline");
@@ -101,6 +152,8 @@ before[6]=8;Check(StrictPresentation(before,end),"native source plus bound muzzl
 Check(ReadMuzzle(null)==null && ReadMuzzle("1")==null && ReadMuzzle("unknown")==null,"missing malformed null");Check(ReadMuzzle("true")==true&&ReadMuzzle("false")==false,"boolean");
 Console.WriteLine("PASS "+checks+" checks");return 0;}}
 '@
+$loop=Read-ProductionSpan '                    while (zeros < 3)' '                    EmitEvent(quiet ? "owner_quiet"'
+$post=$post.Replace('/* ACTUAL OWNER SETTLE LOOP */',$loop)
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $cs=Join-Path $t Driver.cs;$exe=Join-Path $t Driver.exe
 [IO.File]::WriteAllText($cs,($pre+"`n"+$formatAndOwner+"`n"+$s.Substring($a,$b-$a)+"`n"+$post))
