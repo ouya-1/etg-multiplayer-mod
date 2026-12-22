@@ -14,6 +14,10 @@ $base = git -C $repo show "2fd364f4:src/$file"
 if ($LASTEXITCODE -ne 0) { throw 'Missing baseline 2fd364f4' }
 $old = ($base -join [Environment]::NewLine).Replace('namespace EtgMultiplayer', 'namespace Before')
 $new = (Get-Content (Resolve-EtgmSrc $repo $file) -Raw).Replace('namespace EtgMultiplayer', 'namespace After')
+# This allocation comparison exercises the live wire encoder, not sender/inbox owners.
+$end = $new.IndexOf('    internal sealed class Site7AudioTrace', [StringComparison]::Ordinal)
+if ($end -lt 0) { throw 'Missing boundary after AuthoredAudioDeliveryWire' }
+$new = $new.Substring(0, $end) + '}'
 $probe = @'
 using System;
 using Old = AudioPair.Before.AuthoredAudioDeliveryWire;

@@ -239,7 +239,7 @@ $cheese = @(
     (Slice $id 'private static bool Current' 'internal static void Retire') + '}'
     'public partial class EtgMultiplayerPlugin {'
     Slice $identityHost 'private readonly IdentityAnnouncementAdmission.State' 'private void ResetIdentityAnnouncements'
-    Slice $identityHost 'private bool RemoteIdentityAdmitted' 'private void RetireRemoteIdentity'
+    Member SessionAuthorityAccess 'private bool RemoteIdentityAdmitted('
     Slice $identityHost 'internal struct IdentityAnnouncementAccess' 'internal const uint PacketMagic'
     (Slice $identityHost 'internal IdentityAnnouncementAdmission.State State' 'internal uint RosterRevision') + '}'
     (Slice $b 'internal const int MaxPeers=3;' 'static void Routes()').Replace('internal sealed class Peer {','internal sealed class Peer : Pose {')

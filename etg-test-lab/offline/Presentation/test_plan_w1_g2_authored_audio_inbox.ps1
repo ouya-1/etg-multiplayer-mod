@@ -22,6 +22,7 @@ namespace EtgMultiplayer
     {
         const byte Rev = 255;
         static int checks;
+        static Inbox NewInbox() { return new Inbox { Site7 = new Site7AudioTrace() }; }
         static void Check(bool ok, string label)
         {
             if (!ok) throw new Exception("FAIL: " + label);
@@ -42,7 +43,7 @@ namespace EtgMultiplayer
         }
         static void Exercise(bool owned)
         {
-            Inbox b = new Inbox();
+            Inbox b = NewInbox();
             Check(!Read(b, owned, Packet(1, 1, "a"), 0), "no stream");
             Check(Read(b, owned, Packet(0, 1, "a"), 0) && b.Stream == 1 && b.NeedsBaseline, "open");
             Check(!Read(b, owned, b.BuildAck(0, Rev), 0), "reject ack");
@@ -73,7 +74,7 @@ namespace EtgMultiplayer
         }
         static long Measure(bool owned, int count)
         {
-            Inbox b = new Inbox();
+            Inbox b = NewInbox();
             Check(Read(b, owned, Packet(0, 1, "a"), 0), "bench open");
             byte[][] packets = new byte[count][];
             for (int i = 0; i < count; i++) packets[i] = Packet((ulong)i + 1, 1, "a");
@@ -90,7 +91,7 @@ namespace EtgMultiplayer
             checks = 0;
             Exercise(false); Exercise(true);
             byte[] input = Packet(1, 1, "a"), ack;
-            Inbox b = new Inbox();
+            Inbox b = NewInbox();
             Check(b.Receive(Packet(0, 1, "a"), Rev, out ack) && b.Receive(input, Rev, out ack), "receive");
             input[0] ^= 1;
             Check(b.Receive(Packet(1, 1, "a"), Rev, out ack), "receive defensive copy");
