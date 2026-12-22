@@ -22,9 +22,18 @@ using System.Reflection;
 public class GameActor {}
 public class PlayerController : GameActor { public Gun CurrentGun; }
 public class Gun { public int PickupObjectId = 77; public GameActor CurrentOwner; }
-public class TrailController { public int GetInstanceID(){return 91;} }
-public class MeshFilter {}
-public class Sprite { public object renderer; }
+// Compile the full trail block alongside the real borrow hooks. No trail is
+// present in these scenarios: fail rather than invent trail or mesh evidence.
+public class TrailComponent3328 {
+    public int GetInstanceID(){throw new InvalidOperationException("unexpected trail instance");}
+    public T GetComponent<T>() {throw new InvalidOperationException("unexpected trail projection");}
+}
+public class Renderer : TrailComponent3328 {}
+public class TrailController : TrailComponent3328 { public TestGo3328 gameObject; }
+public class Mesh3328 { public int vertexCount; }
+public class MeshFilter : TrailComponent3328 { public Mesh3328 sharedMesh; }
+public static class Time { public static int frameCount=10; }
+public class Sprite { public Renderer renderer; }
 public class TestGo3328 { public bool activeInHierarchy=true; }
 public class Projectile {
     public TestGo3328 gameObject = new TestGo3328();
@@ -45,7 +54,11 @@ public class Probe3328 {
     Gun gateGun = new Gun(); PlayerController gateOwner = new PlayerController();
     bool gateArmed = true, gateLocal = true; string gateCase = "fixture";
     HashSet<Projectile> gateProjectiles = new HashSet<Projectile>();
-    int gateSlot;
+    int gateSlot, derivedEpoch;
+    string roomName="fixture-room";
+    Action<MeshFilter,object,Projectile,int,uint,int,bool> trailRegistration;
+    bool RootedParent(Projectile source,int gen){throw new InvalidOperationException("unexpected trail parent");}
+    int EffectiveTrailIndices(Mesh3328 mesh){throw new InvalidOperationException("unexpected trail indices");}
     static string Quote(string s) { return "\"" + s + "\""; }
     static string Num(long n) {return n.ToString(System.Globalization.CultureInfo.InvariantCulture);} static string Yes(bool v){return v?"true":"false";}
     static bool Visible(object o){return false;}
@@ -55,6 +68,9 @@ public class Probe3328 {
     void SyncFault(Exception e) {throw new Exception("production hook failed", e);}
     List<string> rows = new List<string>();
     void Add(string type,string payload){rows.Add("{\"type\":"+Quote(type)+",\"payload\":"+payload+"}");}
+    void Add(string type,string payload,string room,int frame){
+        rows.Add("{\"type\":"+Quote(type)+",\"room\":"+Quote(room)+",\"frame\":"+Num(frame)+",\"payload\":"+payload+"}");
+    }
 '@
 $post = @'
     static void Check(bool b, string label) {if (!b) throw new Exception(label);}

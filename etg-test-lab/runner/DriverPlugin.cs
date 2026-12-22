@@ -1769,11 +1769,12 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                 bool rifle = sweepGun.PickupObjectId == 59 && id == 699 && (sweepEffective == -1 || sweepEffective == id)
                     && transform != null && transform.NonSynergyGunId == 59 && transform.SynergyGunId == id
                     && owner.HasActiveBonusSynergy(transform.SynergyToCheck);
-                if (!rifle && (sweepGun.PickupObjectId != 545 || id != 544
-                    || (sweepEffective >= 0 && sweepEffective != 545 && sweepEffective != 544)
-                    || a == null || a.ArmoredId != 545 || a.UnarmoredId != 544))
+                if (!rifle && (a == null || a.ArmoredId != sweepGun.PickupObjectId || a.UnarmoredId != id
+                    || (sweepEffective >= 0 && sweepEffective != a.ArmoredId && sweepEffective != a.UnarmoredId)))
                     throw new InvalidOperationException("eff_mismatch:" + sweepGun.PickupObjectId + ":" + sweepEffective + "->" + id);
             }
+            if (id != sweepGun.PickupObjectId)
+                PickupProbe("GunGateFormBirth", projectile, sweepGun, id);
             sweepEffective = id;
         }
         catch (Exception ex)
@@ -2194,6 +2195,8 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             if (boundSamples < 3 || !valid) throw new TimeoutException("Unbound gun census: " + tag);
             // Sample all three fields together at the armed event, after the binding wait.
             EmitEvent("gun_armed", fields + ArmedMuzzleFields(local, p, needMuzzle, out muzzleSpawnable)
+                + (local && sweepGun != null && ReferenceEquals(p.CurrentGun,sweepGun) && OwnsSweepGun(p)
+                    ? (string)PickupProbe("GunGateMuzzleCandidates",sweepGun) : "")
                 + ",\"baseline\":" + SynBool(baseline) + "}");
             PickupProbe("GunGateFire");
             bool capture = PeerFile("capture.test");
@@ -2439,7 +2442,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                             yield return null;
                         }
                         bool offered = PeerFile(key + ".trail-offer");
-                        var last = offered ? observe("tail", epoch, true) : null;
+                        var last = offered ? observe("tail_deadline", epoch, true) : null;
                         int ms = (int)((SynNow - at) * 1000), simMs = (int)((BraveTime.ScaledTimeSinceStartup - sim) * 1000);
                         bool tailExtendedForSourceTrail = false, proofComplete = false;
                         double trailDeadline = at + 6.0, retiredAt = -1;
@@ -2456,7 +2459,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                             while (SynNow < handshake && (answer = PickupRead(key + ".trail-allow")) == null)
                             {
                                 yield return null;
-                                var wait = observe("tail", epoch, true);
+                                var wait = observe("tail_checkpoint", epoch, true);
                                 ulong waitKey; int waitVisual;
                                 if (SolePeerTrail(tag, slot, wait, out waitKey, out waitVisual) != candidate || waitKey != meshKey || waitVisual != visual) break;
                             }

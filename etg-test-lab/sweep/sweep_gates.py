@@ -716,8 +716,10 @@ def _shot_mesh_parts(owner, peer, gun, slot, derived, armed, quiet, peer_armed, 
     return credits
 
 
-def visual_occupation(owner, peer, hits, gun, derived=()):
+def visual_occupation(owner, peer, hits, gun, derived=(), *, template=None):
     """Use one role's frames; bridge roles only by wire, never by Unity id or clock."""
+    if template is None:
+        template = gun
     from collections import defaultdict
     intervals, expected = {}, defaultdict(set)
     source, borrow, bindings = {}, defaultdict(set), defaultdict(set)
@@ -756,7 +758,7 @@ def visual_occupation(owner, peer, hits, gun, derived=()):
                 faults.update(("SHOT_CAPTURE_UNPROVEN", "SOURCE_GEN_UNPROVEN"))
     for row in peer:
         p = row["payload"]
-        if row["type"] != "shot_visual" or (p.get("template") != gun and p.get("wire") not in source) or p.get("drawing") is not True:
+        if row["type"] != "shot_visual" or (p.get("template") != template and p.get("wire") not in source) or p.get("drawing") is not True:
             continue
         wire, visual, frame = p.get("wire"), p.get("visual"), row.get("frame")
         if not integral(wire, 1) or type(visual) is not int or not visual or not integral(frame):
@@ -875,7 +877,16 @@ def beam_aliases(rows, hits=(), slot=None, gun=None, flight=(), factory_ops=None
     # counterevidence. Equality requires identical observed sample windows.
     mesh_path, native_path = defaultdict(set), defaultdict(set)
     contradicted = set()
-    lit = {(r["frame"], r["payload"]["phase"]) for r in flight if integral(r["payload"].get("drawable"), 1)}
+    def draw_scope(r):
+        room, floor = r.get("room"), r.get("floor")
+        if isinstance(room, str) and room and integral(floor):
+            return (r["frame"], r["payload"]["phase"], room, floor)
+    lit = {draw_scope(r) for r in flight if integral(r["payload"].get("drawable"), 1)}
+    lit.discard(None)
+    renderer_roles = defaultdict(set)
+    renderer_states, conflicting_states = {}, set()
+    binding_fields = ("instance", "renderParentBeam", "beamInstance", "object", "borrowGen",
+                      "operationId", "renderRole", "isChildRenderer", "drawing")
     lit_views = defaultdict(list)
     observed_ops = defaultdict(lambda: defaultdict(set))
     for position, r in enumerate(rows):
@@ -889,6 +900,15 @@ def beam_aliases(rows, hits=(), slot=None, gun=None, flight=(), factory_ops=None
         if r["type"] == "tail_begin":
             tail_markers[q.get("epoch")].append((position, r.get("seq")))
         renderer = q.get("renderer")
+        if timed and r["type"] == "shot_view" and beam_id(renderer) and beam_view(q):
+            role = q.get("renderRole")
+            renderer_roles[at, renderer].add(role if isinstance(role, str) else None)
+            scope = draw_scope(r)
+            if scope is not None:
+                key = scope, renderer
+                state = tuple((type(q.get(k)), q.get(k)) for k in binding_fields)
+                if renderer_states.setdefault(key, state) != state:
+                    conflicting_states.add(key)
         # Every child renderer is reported. Only a draw can contradict or
         # establish a renderer binding; a hidden sibling is not a second beam.
         drawing = q.get("drawing") is True
@@ -961,7 +981,7 @@ def beam_aliases(rows, hits=(), slot=None, gun=None, flight=(), factory_ops=None
             native_path[inst].add((at, renderer if beam_id(renderer) else None, obj))
             if beam_id(renderer):
                 drawn_components.add(inst)
-                if at in lit:
+                if draw_scope(r) in lit:
                     lit_views[inst, renderer].append(r)
     # Both a native witness and an unwitnessed component observed in shot_view
     # require the same unique, full-window path before joining to a mesh.
@@ -1013,8 +1033,58 @@ def beam_aliases(rows, hits=(), slot=None, gun=None, flight=(), factory_ops=None
             if not integral(h["operationId"], 1) or not integral(op, 1) or op > 65535 or op != h["operationId"]:
                 return False
         return True
-    unseen = {h["seq"] for h in hits if (q := h["payload"]).get("route") == "shadow_beam"
-              and not any(matches_draw(q, r) for r in lit_views[q["entityId"], q["visualId"]])}
+    def presented(hit):
+        h = hit["payload"]
+        inst = h["entityId"]
+        # Historical direct-renderer witnesses do not describe a semantic
+        # binding. Do not use a contradictory bound root as a direct shortcut.
+        def witnessed_identity(q):
+            # Legacy rows may omit semantic fields. A witnessed identity, when
+            # known, must be corroborated by the very view that claims the draw.
+            for p in (h, q):
+                for key in ("beamInstance", "renderParentBeam"):
+                    if p.get(key) is not None and not (beam_id(p[key]) and p[key] == inst):
+                        return False
+                if p.get("isChildRenderer") is not None and type(p["isChildRenderer"]) is not bool:
+                    return False
+                if p.get("renderRole") is not None and p["renderRole"] not in ("body", "impact", "muzzle"):
+                    return False
+            # For a typed beam view its actual component instance is already
+            # independent beam identity, even in archives without beamInstance.
+            if h.get("beamInstance") is not None:
+                actual = q.get("beamInstance", q.get("instance"))
+                if not beam_id(actual) or actual != h["beamInstance"]:
+                    return False
+            return all(h.get(k) is None or type(q.get(k)) is type(h[k]) and q[k] == h[k]
+                       for k in ("renderRole", "renderParentBeam", "isChildRenderer"))
+
+        if any(matches_draw(h, r) and witnessed_identity(r["payload"]) and
+               (("renderRole" not in h and "renderRole" not in r["payload"])
+                or (draw_scope(r), h["visualId"]) not in conflicting_states)
+               for r in lit_views[inst,h["visualId"]]): return True
+        # Different physical renderer: the sampled root and child must independently
+        # agree on the same native semantic role, parent, generation and operation.
+        if not (h.get("isChildRenderer") is False and h.get("renderParentBeam")==inst
+                and h.get("renderRole") in ("body","impact","muzzle")
+                and integral(h.get("borrowGen"),1) and integral(h.get("operationId"),1)): return False
+        for (parent, renderer), views in lit_views.items():
+            if parent!=inst or renderer==h["visualId"]: continue
+            for r in views:
+                q=r["payload"]; at=(r["frame"],q["phase"])
+                def bound(v):
+                    return (v.get("renderParentBeam")==inst and v.get("renderRole")==h["renderRole"]
+                            and v.get("beamInstance")==inst and v.get("borrowGen")==h["borrowGen"]
+                            and v.get("operationId")==h["operationId"])
+                if ((draw_scope(r), renderer) not in conflicting_states
+                        and (draw_scope(r), h["visualId"]) not in conflicting_states
+                        and renderer_roles[at, h["visualId"]] == renderer_roles[at, renderer] == {h["renderRole"]}
+                        and q.get("isChildRenderer") is True and bound(q) and matches_draw(h,r)
+                        and any(witnessed_identity(root) and bound(root) and root.get("renderer")==h["visualId"]
+                                and root.get("object")==q.get("object") and root.get("isChildRenderer") is False
+                                for root, floor, room in alias_rows[inst][at]
+                                if floor==r.get("floor") and room==r.get("room"))): return True
+        return False
+    unseen = {h["seq"] for h in hits if h["payload"].get("route")=="shadow_beam" and not presented(h)}
     for (b, p), times in pairs.items():
         if bc[b] != 1 or pc[p] != 1 or len(sources[b, p]) != 1:
             continue
@@ -1810,6 +1880,8 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                       or integral(r.get("seq"), 1)]
         by_role[role] = events
         left, right = only(role, begin), only(role, end)
+        if role == actor:
+            actor_end = right
         armed[role] = only(role, "gun_armed")
         decision[role] = only(role, "gun_decision")
         caps = [r for r in stream if r["type"] == "client_sync_capability"]
@@ -1854,7 +1926,85 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
         warn("OWNER_ON_OBSERVER", peer, red=True)
     stop = only(actor, "gun_stop")
     resolved = ending[actor].get("effectivePickupObjectId")
-    if resolved != gun and (gun, resolved) not in ((545, 544), (59, 699)):
+    natives = [r["payload"] for r in by_role[actor] if r["type"] == "shot_native"]
+    def shot_key(q): return (q.get("instance"), q.get("borrowGen"))
+    forms = [r["payload"] for r in by_role[actor] if r["type"] == "gun_form_birth"]
+    armed_instance = armed[actor]["payload"].get("muzzleGunInstance") if armed[actor] else None
+    birth_keys = [shot_key(q) for q in natives]
+    form_keys = [shot_key(q) for q in forms]
+    form = (resolved != gun and integral(resolved) and forms and len(natives) == len(set(birth_keys)) == len(forms)
+            and set(birth_keys) == set(form_keys) and len(set(form_keys)) == len(forms)
+            and all(beam_id(i) and integral(n,1) for i,n in birth_keys)
+            and all(q.get("gun")==gun for q in natives) and len({q.get("gunInstance") for q in forms})==1
+            and all(beam_id(q.get("gunInstance")) and q.get("sourceGun")==gun and q.get("effectiveGun")==resolved
+                    and (armed_instance is None or beam_id(armed_instance) and q["gunInstance"] == armed_instance)
+                    and q.get("relation")=="armored" for q in forms))
+    # A declared pair is not proof outside the actual native birth frame/window.
+    if form:
+        born_at, closed_at, current = {}, {}, {}
+        # A new generation can first appear in a confirmed link before its gun
+        # birth. Its cached outer frame is not a native cutoff; its local seq is.
+        last_seen, superseded = {}, {}
+        for row in by_role[actor]:
+            p = row["payload"]
+            if (row["type"] in ("shot_source_wire", "shot_capture", "shot_native")
+                    and beam_id(p.get("instance")) and integral(p.get("borrowGen"), 1)):
+                key = shot_key(p)
+                prev = last_seen.get(key[0])
+                if prev is not None and prev != key:
+                    superseded.setdefault(prev, row["seq"])
+                last_seen[key[0]] = key
+            if row["type"] == "shot_native":
+                key = shot_key(p)
+                prev = current.get(key[0])
+                if prev is not None:
+                    closed_at.setdefault(prev, row)
+                current[key[0]] = key
+                born_at[key] = row
+            elif (row["type"] == "shot_native_motion_boundary" and p.get("terminal") is True
+                  and p.get("reason") in ("component_destroyed", "pool_return", "reborrow")
+                  and beam_id(p.get("instance")) and integral(p.get("borrowGen"), 1)):
+                closed_at.setdefault(shot_key(p), row)
+        form = all(armed[actor] and (n := born_at[shot_key(r["payload"])])
+                   and armed[actor]["seq"] < n["seq"] < r["seq"]
+                   and (shot_key(r["payload"]) not in closed_at
+                        or r["seq"] < closed_at[shot_key(r["payload"])]["seq"])
+                   and integral(n.get("frame")) and r.get("frame")==n["frame"]
+                   and n.get("room")==r.get("room")==armed[actor].get("room")
+                   and n.get("floor")==r.get("floor")==armed[actor].get("floor")
+                   for r in by_role[actor] if r["type"]=="gun_form_birth")
+    def form_wire(wire):
+        if not form or not integral(wire,1): return False
+        linked = [r for r in by_role[actor] if r["type"]=="shot_source_wire" and r["payload"].get("wire")==wire]
+        captured = [r for r in by_role[actor] if r["type"]=="shot_capture" and r["payload"].get("wire")==wire]
+        if len(linked) != 1 or len(captured) != 1: return False
+        link, cap = linked[0], captured[0]
+        key = shot_key(link["payload"])
+        birth = born_at.get(key)
+        # A frozen capture may use an earlier native frame, but its publication
+        # follows the confirmed source link and must still belong to that borrow.
+        # Use local seq to distinguish a return/reborrow within a single frame.
+        until = closed_at.get(key, actor_end)
+        native_frame = cap["payload"].get("nativeFrame")
+        if birth is None or not armed[actor] or not until or not actor_end:
+            return False
+        if not (integral(native_frame) and integral(cap.get("frame")) and cap["frame"] == native_frame
+                and all(integral(r.get("frame")) for r in (armed[actor], birth, link, until, actor_end))):
+            return False
+        # The player postprocess may publish link + capture before the gun-side
+        # birth observer, but only a capture frozen on that same native frame
+        # proves this order. Do not reinterpret the source link's cached frame.
+        normal = birth["seq"] < link["seq"] and link["frame"] <= native_frame
+        early = cap["seq"] < birth["seq"] and native_frame == birth["frame"] and link["frame"] <= native_frame
+        limit = min(until["seq"], superseded.get(key, until["seq"]))
+        return ((normal or early) and armed[actor]["seq"] < link["seq"] < cap["seq"] < limit
+                and armed[actor]["seq"] < birth["seq"] < limit <= until["seq"] <= actor_end["seq"]
+                and armed[actor]["frame"] <= birth["frame"] <= native_frame <= until["frame"] <= actor_end["frame"]
+                and armed[actor]["frame"] <= link["frame"] <= until["frame"]
+                and key == shot_key(cap["payload"]) and cap["payload"].get("template")==resolved
+                and all(r.get("room") == birth.get("room") and integral(r.get("floor"))
+                        and r["floor"] == birth.get("floor") for r in (link, cap)))
+    if resolved != gun and not form and (gun, resolved) != (59, 699):
         warn("EFFECTIVE_ID", actor)
     if any(r["type"] == "shot_derived" for r in by_role[actor]):
         # Gate once, before hits, conservation and the derived-wire draw ledger diverge.
@@ -1971,7 +2121,7 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     # the requested case ID. A positive wrong-gun observation vetoes binding.
     if check_binding:
         for row in by_role[actor]:
-            if row["type"] == "shot_native" and row["payload"].get("gun") != resolved:
+            if row["type"] == "shot_native" and row["payload"].get("gun") != resolved and not form:
                 warn("CONTINUOUS_OWNER_BINDING_UNPROVEN", actor, row, red=True)
                 break
     for hit in hits:
@@ -1981,7 +2131,11 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                 or (q.get("route") in muzzle_routes and
                     (declaration is not True or type(q.get("handId")) is not int or not q["handId"]
                      or not integral(q.get("operationId"), 1) or q["operationId"] > 65535))
-                or (resolved != gun and q.get("route") != ("shot77" if gun == 59 else "shadow_projectile"))
+                or (resolved != gun and not ((gun,resolved)==(59,699) and q.get("route")=="shot77")
+                    and not (form and ((q.get("route")=="shot77" and form_wire(q.get("entityId")))
+                                       or (q.get("route") in muzzle_routes and all(form_wire(h["payload"].get("entityId"))
+                                           for h in hits if h["payload"].get("route")=="shot77")
+                                           and any(h["payload"].get("route")=="shot77" for h in hits)))))
                 or not all(type(q.get(k)) is int and q[k] != 0 for k in ("entityId", "visualId"))
                 or (armed[peer] and hit["seq"] <= armed[peer]["seq"])):
             warn("WRONG_REMOTE_WITNESS", peer, hit, True)
@@ -2210,7 +2364,8 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             route, wire = beam_alias[q["entityId"]]
             hit = dict(hit, payload=dict(q, route=route, entityId=wire))
         occupation_hits.append(hit)
-    occupation = visual_occupation(count_rows[actor], count_rows[peer], occupation_hits + derived_hits, resolved, derived)
+    occupation = visual_occupation(count_rows[actor], count_rows[peer], occupation_hits + derived_hits,
+                                   gun if form else resolved, derived, template=resolved)
     for issue in occupation:
         warn(issue, peer, red=issue.startswith("CONCURRENT_"))
     if integral(births) and integral(beam_births):
@@ -2280,8 +2435,30 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                 warn("RESIDUAL_MUZZLE_VFX", peer, final[0], True)
         if any(p.get(k) != tail_end["payload"].get(k) for k in ("alive", "muzzle")):
             warn("TAIL_COUNT_MISMATCH", peer, final[0], True)
-        if (len(tail) < 3 or not all(tail_start["seq"] < x["seq"] < final[0]["seq"] for x in tail)
-                or span(tail[-3], tail[-1]) < 198 or not all(clear(x, True) for x in tail[-3:] + final)
+        # Non-periodic checkpoints are never zero credits. After a proved clear window,
+        # a positive deadline/handshake observation cannot be erased by a later clear.
+        # A foreign epoch cannot supply a zero. Its positive checkpoint still
+        # interrupts the streak when physically inside this peer's tail window.
+        checkpoints = [r for r in by_role[peer] if r["type"] == "shot_census"
+                       and r["payload"].get("phase") in ("tail_deadline", "tail_checkpoint")
+                       and (r["payload"].get("epoch") == epoch or
+                            tail_start["seq"] < r["seq"] < tail_end["seq"] and not clear(r, True))]
+        zeros_seen = []
+        proved_clear = False
+        for reading in sorted(tail + checkpoints, key=lambda r: r["seq"]):
+            if not tail_start["seq"] < reading["seq"] < final[0]["seq"]:
+                warn("TAIL_ORDER", peer, reading, True)
+            if not clear(reading, True):
+                if proved_clear:
+                    warn("TAIL_REAPPEARED", peer, reading, True)
+                zeros_seen.clear()
+                proved_clear = False
+            elif reading["payload"]["phase"] == "tail":
+                zeros_seen.append(reading)
+                if len(zeros_seen) >= 3 and span(zeros_seen[-3], zeros_seen[-1]) >= 198:
+                    proved_clear = True
+        if (len(zeros_seen) < 3 or span(zeros_seen[-3], zeros_seen[-1]) < 198
+                or not clear(final[0], True)
                 or not integral(tail_end["payload"].get("zeros"), 3)):
             warn("TAIL_NOT_STABLY_CLEAR", peer)
         if decision[peer] and tail_end["seq"] >= decision[peer]["seq"]:
@@ -3060,6 +3237,12 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                 # Keep the RED; these three kinds are stripped from ordinary
                 # evidence and explicitly veto alias credit in the core.
                 flag("BODY_TRACE_INVALID", detail, hard=kind not in ("shot_view", "shot_census", "tail_begin"))
+            if kind == "gun_form_birth" and (
+                    role != actor or not all(beam_id(p.get(k)) and -(2**31) <= p[k] < 2**31
+                                             for k in ("instance", "gunInstance"))
+                    or not integral(p.get("borrowGen"), 1) or p["borrowGen"] >= 2**31
+                    or not all(integral(p.get(k)) for k in ("sourceGun", "effectiveGun"))):
+                flag("INVALID_GUN_FORM_BIRTH", detail)
             if kind == "mesh_source_wire" and (
                     role != actor or set(p) != {"caseId", "actorSlot", "sourceShot", "borrowGen", "meshWire", "part", "filter"}
                     or any(type(p.get(k)) is not int or not lo <= p[k] < hi for k, lo, hi in (

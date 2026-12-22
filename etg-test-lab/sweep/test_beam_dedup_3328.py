@@ -1025,6 +1025,62 @@ class BeamDedup(unittest.TestCase):
                 self.assertEqual(bool(drawing and drawable), out["status"] == "GREEN", out["issues"])
                 self.assertEqual(not (drawing and drawable), "BEAM_PRESENTATION_UNPROVEN" in str(out["issues"]))
 
+    def test_direct_draw_must_match_witness_semantic_identity(self):
+        changes = {"renderRole": "impact", "renderParentBeam": -5010,
+                   "beamInstance": -5010, "isChildRenderer": True}
+        for fault in (None, *changes):
+            rows, fire, projectile = leg()
+            rows["client"].remove(projectile)
+            rows["client"].remove(next(r for r in rows["client"]
+                                       if r["payload"].get("route") == "shadow_projectile"))
+            hit, = ps(rows, "client", "client_sync_witness")
+            inst = hit["entityId"]
+            binding = dict(renderRole="body", renderParentBeam=inst, beamInstance=inst,
+                           isChildRenderer=False, borrowGen=7, operationId=13)
+            hit.update(binding)
+            view, = ps(rows, "client", "shot_view")
+            view.update(binding)
+            if fault: view[fault] = changes[fault]
+            fire.update(shadow=0, drawable=1)
+            out = self.grade(rows)
+            self.assertEqual(fault is None, out["status"] == "GREEN", (fault, out["issues"]))
+            self.assertEqual(fault is not None, "BEAM_PRESENTATION_UNPROVEN" in str(out["issues"]))
+
+    def test_parent_bound_same_role_child_draw(self):
+        fields = ("renderParentBeam", "object", "borrowGen", "drawing")
+        duplicate_conflicts = [(side, field) for side in ("root", "child") for field in fields]
+        for mode in ["valid", "dark", "wrongGen", "orphan", "differentRole",
+                     "rootConflict", "childConflict", "wrongRoom", "wrongFloor", "wrongHitBeam"] + duplicate_conflicts:
+            rows, fire, projectile=leg()
+            rows["client"].remove(projectile)
+            rows["client"].remove(next(r for r in rows["client"] if r["payload"].get("route")=="shadow_projectile"))
+            h,=ps(rows,"client","client_sync_witness"); inst=h["entityId"]
+            binding=dict(renderParentBeam=inst,renderRole="body",beamInstance=inst,borrowGen=7,operationId=13)
+            h.update(isChildRenderer=False, **binding)
+            if mode == "wrongHitBeam":
+                h["beamInstance"] = inst - 1
+            root=next(r for r in rows["client"] if r["type"]=="shot_view")
+            root["payload"].update(drawing=False,isChildRenderer=False,**binding)
+            child = copy_sample(rows,"client",root,root["frame"],renderer=-701,isChildRenderer=True,drawing=mode!="dark",
+                        renderParentBeam=inst if mode!="orphan" else -900,borrowGen=8 if mode=="wrongGen" else 7,
+                        renderRole="impact" if mode=="differentRole" else "body")
+            if mode in ("rootConflict", "childConflict"):
+                conflicting = root if mode == "rootConflict" else child
+                copy_sample(rows, "client", conflicting, root["frame"], renderRole="impact")
+            if isinstance(mode, tuple):
+                side, field = mode
+                original = root if side == "root" else child
+                old = original["payload"][field]
+                changed = not old if field == "drawing" else old + 1
+                copy_sample(rows, "client", original, root["frame"], **{field: changed})
+            if mode in ("wrongRoom", "wrongFloor"):
+                field = "room" if mode == "wrongRoom" else "floor"
+                root[field] = child[field] = "other-room" if field == "room" else 2
+            fire.update(shadow=0,drawable=1)
+            out=self.grade(rows)
+            self.assertEqual(mode == "valid", out["status"] == "GREEN", (mode, out["issues"]))
+            self.assertEqual(mode!="valid", "BEAM_PRESENTATION_UNPROVEN" in str(out["issues"]),out["issues"])
+
     def test_unpaired_draw_belongs_to_witness_borrow_and_operation(self):
         for gen, op in ((7, 13), (8, 14), (7, 14), (8, 13), (None, 13), (7, None)):
             with self.subTest(gen=gen, op=op):

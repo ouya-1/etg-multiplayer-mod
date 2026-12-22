@@ -1,7 +1,7 @@
 """Formal projectile-tail controls for continuous muzzle evidence (#3328)."""
 import unittest
 
-from sweep_gates import grade_projectile_tail
+from sweep_gates import grade_projectile_tail, visual_occupation
 from test_oracles_3320 import leased, ps
 from test_perf_outline import gun_rows
 
@@ -41,6 +41,184 @@ class MuzzleGateTests(unittest.TestCase):
     def assert_issue(self, result, code):
         self.assertNotEqual(result["status"], "GREEN")
         self.assertIn(code, [x["detail"].split()[0] for x in result["issues"]])
+
+    def test_legacy_four_argument_occupation_uses_source_template(self):
+        peer = [dict(type="shot_visual", frame=33, seq=w, payload=dict(
+            wire=w, visual=-2, template=17, drawing=True)) for w in (1, 2)]
+        self.assertEqual(["CONCURRENT_VISUAL_WIRES"], visual_occupation([], peer, [], 17))
+        self.assertEqual([], visual_occupation([], peer, [], 18))
+
+    def test_native_form_needs_each_real_birth_and_wire(self):
+        import copy
+        malformed = ("listInstance", "listGunInstance", "boolInstance", "boolGunInstance")
+        early = ("validEarly", "earlyWrongNativeFrame", "earlyPreArmed", "earlyCrossGen", "earlyAfterReturn",
+                 "earlyOverlap")
+        reuse = ("validReuse", "validSameFrameReuse", "captureNextGen", "linkPreArmed", "linkNextGen",
+                 "linkAfterCapture", "linkFrameOutside", "captureAfterReturn", "validPendingCached",
+                 "pendingFutureLink", *early)
+        for broken in (None, "form", "frame", "gen", "wire", "source", "gunInstance", "captureRoom",
+                       "captureFloor", "preArmed", "afterEnd", "badNativeFrame", *malformed, *reuse):
+            rows = gun_rows()
+            ps(rows, "host", "gun_armed")[0]["muzzleGunInstance"] = 93
+            native = [r for r in rows["host"] if r["type"] == "shot_native"]
+            for gen, row in enumerate(native, 1):
+                if broken not in reuse:
+                    row["frame"] = native[0]["frame"]
+                row["payload"]["borrowGen"] = gen
+                form = copy.deepcopy(row)
+                form["type"] = "gun_form_birth"
+                form["payload"].update(sourceGun=10, effectiveGun=11,
+                                       gunInstance=94 if broken == "gunInstance" else 93, relation="armored")
+                if gen == 2 and broken in malformed:
+                    key = "gunInstance" if "Gun" in broken else "instance"
+                    form["payload"][key] = [93] if broken.startswith("list") else True
+                if gen == 2 and broken == "source":
+                    form["payload"]["sourceGun"] = 12
+                if gen == 2 and broken == "frame":
+                    form["frame"] += 1
+                if not (gen == 2 and broken == "form"):
+                    rows["host"].insert(rows["host"].index(row) + 1, form)
+                wire = next(r for r in rows["host"] if r["type"] == "shot_source_wire"
+                            and r["payload"]["instance"] == row["payload"]["instance"])
+                wire["payload"]["borrowGen"] = gen
+                capture = copy.deepcopy(wire)
+                capture["type"] = "shot_capture"
+                capture["payload"].update(template=11, nativeFrame=capture["frame"],
+                                          borrowGen=gen + int(gen == 2 and broken == "gen"))
+                if gen == 2 and broken == "captureRoom": capture["room"] = "other"
+                if gen == 2 and broken == "captureFloor": capture["floor"] = 2
+                if not (gen == 2 and broken == "wire"):
+                    where = rows["host"].index(wire) + 1
+                    if gen == 2 and broken == "preArmed":
+                        where = next(i for i, r in enumerate(rows["host"]) if r["type"] == "gun_armed")
+                    if gen == 2 and broken in ("afterEnd", "badNativeFrame"):
+                        last_frame = next(r["frame"] for r in rows["host"] if r["type"] == "case_end")
+                        capture["payload"]["nativeFrame"] = last_frame + 1
+                        if broken == "afterEnd": capture["frame"] = last_frame + 1
+                    rows["host"].insert(where, capture)
+            if broken in reuse:
+                stream = rows["host"]
+                evidence = {"shot_native", "gun_form_birth", "shot_source_wire", "shot_capture"}
+                for r in stream:
+                    if r["type"] in evidence:
+                        r["payload"]["instance"] = 101
+                        if broken == "validSameFrameReuse":
+                            r["frame"] = native[0]["frame"]
+                            if r["type"] == "shot_capture": r["payload"]["nativeFrame"] = r["frame"]
+                link = next(r for r in stream if r["type"] == "shot_source_wire")
+                cap = next(r for r in stream if r["type"] == "shot_capture")
+                if broken in ("validPendingCached", "pendingFutureLink"):
+                    # A pending capture is published after GunGateBirth, but the
+                    # link still carries the cached frame; only capture is native.
+                    f = native[0]["frame"]
+                    link["frame"] = f - 1 if broken == "validPendingCached" else f + 1
+                    cap["frame"] = cap["payload"]["nativeFrame"] = f
+                if broken == "linkPreArmed":
+                    stream.remove(link)
+                    stream.insert(next(i for i,r in enumerate(stream) if r["type"] == "gun_armed"), link)
+                if broken in ("captureNextGen", "linkNextGen"):
+                    # Keep valid in-case frames: publication order alone disproves the old borrow.
+                    late = cap if broken == "captureNextGen" else link
+                    stream.remove(late)
+                    stream.insert(stream.index(native[1]) + 1, late)
+                if broken in early:
+                    for birth in native:
+                        source, captured = [next(r for r in stream if r["type"] == kind
+                            and r["payload"]["borrowGen"] == birth["payload"]["borrowGen"])
+                            for kind in ("shot_source_wire", "shot_capture")]
+                        stream.remove(source)
+                        stream.remove(captured)
+                        # r_545: cached link frame f-1; capture and gun birth
+                        # both at f, with the gun's observer publishing last.
+                        source["frame"] = birth["frame"] - 1
+                        captured["frame"] = captured["payload"]["nativeFrame"] = birth["frame"]
+                        pos = stream.index(birth)
+                        stream[pos:pos] = [source, captured]
+                    if broken == "earlyWrongNativeFrame":
+                        cap["frame"] = cap["payload"]["nativeFrame"] = native[0]["frame"] + 1
+                    elif broken == "earlyPreArmed":
+                        stream.remove(link)
+                        stream.insert(next(i for i,r in enumerate(stream) if r["type"] == "gun_armed"), link)
+                    elif broken == "earlyCrossGen":
+                        stream.remove(cap)
+                        stream.insert(stream.index(native[1]) + 1, cap)
+                    elif broken == "earlyAfterReturn":
+                        ret = copy.deepcopy(cap)
+                        ret["type"] = "shot_native_motion_boundary"
+                        ret["payload"].update(terminal=True, reason="pool_return")
+                        stream.insert(stream.index(cap), ret)
+                    elif broken == "earlyOverlap":
+                        # New borrow's source link already exists before old
+                        # capture; even if neither gun-side birth was published.
+                        link2 = next(r for r in stream if r["type"] == "shot_source_wire"
+                                     and r["payload"]["borrowGen"] == 2)
+                        stream.remove(link2)
+                        stream.insert(stream.index(cap), link2)
+                if broken == "linkAfterCapture":
+                    stream.remove(link)
+                    stream.insert(stream.index(cap) + 1, link)
+                if broken == "linkFrameOutside": link["frame"] = native[1]["frame"] + 1
+                if broken == "captureAfterReturn":
+                    ret = copy.deepcopy(cap)
+                    ret["type"] = "shot_native_motion_boundary"
+                    ret["payload"].update(terminal=True, reason="pool_return")
+                    stream.insert(stream.index(cap), ret)
+            ps(rows, "host", "case_end")[0]["effectivePickupObjectId"] = 11
+            for q in ps(rows, "client", "client_sync_witness"):
+                q["pickupObjectId"] = 11
+            for n, row in enumerate(rows["host"], 1):
+                row["seq"] = n
+            out = self.grade(rows)
+            if broken == "validPendingCached":
+                self.assertEqual([(8, 8), (10, 7), (11, 8)],
+                                 [(r["seq"], r["frame"]) for r in (native[0], link, cap)])
+            valid = broken in (None, "validReuse", "validSameFrameReuse", "validEarly", "validPendingCached")
+            self.assertEqual("GREEN" if valid else "RED", out["status"], (broken, out["issues"]))
+            if broken in malformed:
+                self.assertIn("INVALID_GUN_FORM_BIRTH", str(out["issues"]))
+            else:
+                self.assertEqual(not valid, "WRONG_REMOTE_WITNESS" in str(out["issues"]), out["issues"])
+
+    def test_deadline_or_checkpoint_interrupts_periodic_clear_streak(self):
+        for phase in ("tail_deadline", "tail_checkpoint"):
+            for more_zeros, epoch in ((1, 1), (3, 1), (1, 2), (3, 2)):
+                rows = gun_rows()
+                tail = [r for r in rows["client"] if r["payload"].get("phase") == "tail"]
+                kept = tail[:3 + more_zeros]
+                rows["client"] = [r for r in rows["client"] if r not in tail or r in kept]
+                kept[2]["payload"].update(phase=phase, epoch=epoch, alive=1)
+                out = self.grade(rows)
+                if more_zeros == 1:
+                    self.assert_issue(out, "TAIL_NOT_STABLY_CLEAR")
+                else:
+                    self.assertEqual("GREEN", out["status"], out["issues"])
+
+    def test_positive_checkpoint_between_final_and_tail_end_is_red_in_any_epoch(self):
+        import copy
+        for phase in ("tail_deadline", "tail_checkpoint"):
+            for epoch in (1, 2):
+                rows = gun_rows()
+                stream = rows["client"]
+                final = next(r for r in stream if r["payload"].get("phase") == "final")
+                reading = copy.deepcopy(final)
+                reading["payload"].update(phase=phase, epoch=epoch, alive=1)
+                stream.insert(stream.index(final) + 1, reading)
+                for seq, r in enumerate(stream, 1):
+                    r["seq"] = seq
+                out = self.grade(rows)
+                self.assertEqual("RED", out["status"], (phase, epoch, out["issues"]))
+                self.assert_issue(out, "TAIL_ORDER")
+
+    def test_deadline_observation_not_a_periodic_zero(self):
+        for gap, revived, ok in ((198, False, True), (197, False, False), (198, True, False)):
+            r = gun_rows()
+            tail = [x for x in r["client"] if x["payload"].get("phase") == "tail"]
+            for x, delta in zip(tail[-4:], (0, 100, gap, gap+12)):
+                x["tMonoMs"] = tail[-4]["tMonoMs"] + delta
+            tail[-1]["payload"].update(phase="tail_deadline", alive=int(revived))
+            out = self.grade(r)
+            self.assertEqual(ok, out["status"] == "GREEN", out["issues"])
+            if revived: self.assert_issue(out, "TAIL_REAPPEARED")
 
     def test_declared_continuous_complete(self):
         result = self.grade(leased(), True)

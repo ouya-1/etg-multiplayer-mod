@@ -3375,7 +3375,56 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     readonly HashSet<int> gateLive = new HashSet<int>();
     readonly HashSet<int> gateDrawn = new HashSet<int>();
 
-    bool GateMatches(int id) { return gateId == id || (gateId == 545 && id == 544) || (gateId == 59 && id == 699); }
+    static bool ArmoredPair(Gun gun, int source, int effective)
+    {
+        var a = gun == null ? null : gun.GetComponent<ArmoredGunModifier>();
+        return a != null && source >= 0 && effective >= 0 && source != effective
+            && a.ArmoredId == source && a.UnarmoredId == effective;
+    }
+    public static string GunGateMuzzleCandidates(Gun g)
+    {
+        if(active==null || !active.gateLocal || g==null || !ReferenceEquals(active.gateGun,g))return "";
+        try {
+            var pc=g.CurrentOwner as PlayerController;
+            if(pc==null || !ReferenceEquals(pc,active.gateOwner) || !ReferenceEquals(pc.CurrentGun,g))return "";
+            var map=NativeMember(Read(active.syncModInst,null),"transformedGunTargetIds") as IDictionary;
+            int inst=g.GetInstanceID(); object transformed=map==null?null:map[inst];
+            string effective=map==null?"null":transformed==null?Num(g.PickupObjectId):transformed is int?Num((int)transformed):"null";
+            var mod=g.DefaultModule; var volley=g.Volley;
+            string guard=mod==null?"missing_module":g.modifiedFinalVolley!=null?"modified_final_volley":
+                g.OptionalReloadVolley!=null?"optional_reload_volley":g.alternateVolley!=null?"alternate_volley":
+                volley!=null&&(volley.projectiles==null||volley.projectiles.Count!=1||!ReferenceEquals(volley.projectiles[0],mod))?"multiple_or_unbound_modules":
+                mod.shootStyle==ProjectileModule.ShootStyle.Charged?"charge_selection_unobserved":
+                mod.usesOptionalFinalProjectile?"optional_final_projectile":
+                g.finalMuzzleFlashEffects==null||g.finalMuzzleFlashEffects.type!=VFXPoolType.None?"final_pool_possible":
+                g.CriticalMuzzleFlashEffects==null||g.CriticalMuzzleFlashEffects.type!=VFXPoolType.None?"critical_pool_possible":
+                g.muzzleFlashEffects==null?"missing_pool":g.muzzleFlashEffects.type!=VFXPoolType.None&&g.muzzleFlashEffects.effects==null?"missing_effects":"default_candidate";
+            var sb=new StringBuilder();
+            Action<string,VFXPool> candidate=(name,pool)=>{if(sb.Length!=0)sb.Append(",");sb.Append("{\"source\":").Append(Quote(name))
+                .Append(",\"groups\":").Append(pool==null||pool.effects==null?"null":Num(pool.effects.Length))
+                .Append(MuzzleFields(pool)).Append("}");};
+            candidate("default",g.muzzleFlashEffects);candidate("final",g.finalMuzzleFlashEffects);candidate("critical",g.CriticalMuzzleFlashEffects);
+            if(mod!=null && mod.chargeProjectiles!=null) foreach(var charge in mod.chargeProjectiles)
+                if(charge!=null && charge.UsesOverrideMuzzleFlashVfxPool)candidate("charge_override",charge.OverrideMuzzleFlashVfxPool);
+            return ",\"muzzleGunInstance\":"+Num(inst)+",\"muzzleSourceGun\":"+Num(g.PickupObjectId)
+                +",\"muzzleEffectiveGun\":"+effective+",\"muzzleSelectionGuard\":"+Quote(guard)+",\"muzzleCandidates\":["+sb+"]";
+        } catch(Exception){return ",\"muzzleSelectionGuard\":\"unreadable\"";}
+    }
+    bool GateMatches(int id)
+    {
+        if (gateId == id || (gateId == 59 && id == 699)) return true;
+        return ArmoredPair(PickupObjectDatabase.GetById(gateId) as Gun, gateId, id);
+    }
+    public static void GunGateFormBirth(Projectile shot, Gun gun, int effective)
+    {
+        var p=active; int gen;
+        if (p==null || !p.gateLocal || !p.gateArmed || shot==null || gun==null || !ReferenceEquals(gun,p.gateGun)
+            || !ReferenceEquals(gun.CurrentOwner,p.gateOwner) || !p.GateOwnerMatches(shot)
+            || !p.gateBorrow.TryGetValue(shot,out gen) || gen<=0 || !ArmoredPair(gun,gun.PickupObjectId,effective)) return;
+        p.Add("gun_form_birth","{\"caseId\":"+Quote(p.gateCase)+",\"sourceGun\":"+Num(gun.PickupObjectId)
+            +",\"effectiveGun\":"+Num(effective)+",\"gunInstance\":"+Num(gun.GetInstanceID())+",\"relation\":\"armored\""
+            +",\"instance\":"+Num(shot.GetInstanceID())+",\"borrowGen\":"+Num(gen)+"}",p.roomName,Time.frameCount,p.floor);
+    }
 
     public static void BeginGunGate(string tag, int id, int slot, bool local, Gun gun)
     {
@@ -3673,10 +3722,10 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 bool first = pool.type == VFXPoolType.Single || pool.type == VFXPoolType.All;
                 bool group = pool.type == VFXPoolType.SequentialGroups || pool.type == VFXPoolType.RandomGroups;
                 if (pool.type == VFXPoolType.None) spawnable = false;
-                else if (first || group)
+                else if ((first || group) && pool.effects != null)
                 {
                     spawnable = false;
-                    int groups = pool.effects == null ? 0 : pool.effects.Length;
+                    int groups = pool.effects.Length;
                     for (int i = 0; i < (first ? Math.Min(1, groups) : groups); i++)
                     {
                         VFXComplex c = pool.effects[i];
@@ -3739,7 +3788,10 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 && g.CriticalMuzzleFlashEffects != null && g.CriticalMuzzleFlashEffects.type == VFXPoolType.None
                 && g.DefaultModule != null && g.DefaultModule.shootStyle != ProjectileModule.ShootStyle.Charged
                 && (g.Volley == null || (g.Volley.projectiles != null && g.Volley.projectiles.Count == 1))
-                && g.modifiedFinalVolley == null && g.OptionalReloadVolley == null)
+                && g.modifiedFinalVolley == null && g.OptionalReloadVolley == null && g.alternateVolley == null
+                && !g.DefaultModule.usesOptionalFinalProjectile
+                && (g.DefaultModule.chargeProjectiles == null || !g.DefaultModule.chargeProjectiles.Any(c =>
+                    c == null || c.UsesOverrideMuzzleFlashVfxPool)))
                 return MuzzleFields(g.muzzleFlashEffects, existing);
         }
         catch (Exception) { }
@@ -4562,7 +4614,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 + ",\"epoch\":" + Num(epoch) + ",\"alive\":" + Num(live) + ",\"drawable\":" + Num(gateDrawn.Count)
                 + ",\"muzzle\":" + Num(flashes) + ",\"muzzleFlag\":" + Yes(lit) + ",\"continuous\":" + Yes(continuous)
                 + ",\"muzzleSeen\":" + Yes(gateFlashSeen) + ",\"gunBound\":" + Yes(gateGun != null)
-                + (gateLocal && gateGun != null ? ",\"reloading\":" + Yes(gateGun.IsReloading) + CurrentMuzzleFields("", flashes > 0 || lit || claims > 0) : "")
+                + (gateLocal && gateGun != null ? ",\"reloading\":" + Yes(gateGun.IsReloading) + CurrentMuzzleFields("", flashes > 0 || lit || claims > 0) + GunGateMuzzleCandidates(gateGun) : "")
                 + ",\"viewBound\":" + Yes(viewBound) + ",\"operationId\":" + Num(operation)
                 + ",\"muzzleClaims\":" + Num(claims) + ",\"sourceShot\":" + Num(gateSourceShot)
                 + ",\"shadow\":" + Num(shadow) + ",\"shot77\":" + Num(wire) + ",\"mesh79\":" + Num(mesh)
@@ -5446,7 +5498,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             }
             if (p.synMode ? !p.synObserving
                 : (p.itemMode ? !p.itemObserving
-                : (!p.syncIds.Contains(__2.PickupObjectId) && !(p.diagCaseId == 545 && __2.PickupObjectId == 544)))) return;
+                : (!p.syncIds.Contains(__2.PickupObjectId) && !p.GateMatches(__2.PickupObjectId)))) return;
             if (__2.CurrentOwner == null
                 || !(bool)p.syncShadow.Invoke(null, new object[] { __2.CurrentOwner })) return;
             if (!p.itemMode && !p.synMode && p.GateMatches(__2.PickupObjectId))
@@ -6052,8 +6104,15 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     string ReceiverRendererFields(BeamController beam, Renderer draw)
     {
         if(gateLocal || beam==null || draw==null || beam.transform==null || draw.transform==null) return "";
-        if (ReferenceEquals(beam.transform,draw.transform)) return ",\"isChildRenderer\":false";
-        return draw.transform.IsChildOf(beam.transform) ? ",\"isChildRenderer\":true" : "";
+        bool root=ReferenceEquals(beam.transform,draw.transform);
+        if(!root && !draw.transform.IsChildOf(beam.transform))return "";
+        string role=null;
+        if(ReferenceEquals(NativeMember(NativeMember(beam,"m_beamSprite"),"renderer"),draw)
+            || (beam.projectile!=null && beam.projectile.sprite!=null && ReferenceEquals(beam.projectile.sprite.renderer,draw))) role="body";
+        else if(ReferenceEquals(NativeMember(NativeMember(beam,"m_impactSprite"),"renderer"),draw)) role="impact";
+        else if(ReferenceEquals(NativeMember(NativeMember(beam,"m_beamMuzzleSprite"),"renderer"),draw)) role="muzzle";
+        return ",\"isChildRenderer\":"+Yes(!root)+",\"renderParentBeam\":"+Num(beam.GetInstanceID())
+            +",\"renderRole\":"+Quote(role);
     }
     struct DriveBirth { internal Gun Gun; internal int Slot, Epoch, Operation; }
     static class BeamDriveHook
