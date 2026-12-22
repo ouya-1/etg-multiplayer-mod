@@ -3281,7 +3281,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     // Capture provenance while still parented: TrailController.Start can detach the native VFX.
     sealed class TrailWitness
     {
-        internal string Case, Terminal, TerminalPayload, PendingBindSample;
+        internal string Case, Terminal, TerminalPayload;
         internal int Slot, TrailId, SourceId, Gen, FilterId, Part = -1;
         internal uint Wire;
         internal Projectile Source;
@@ -3289,10 +3289,16 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         internal object Capture;
         internal Dictionary<Projectile, int> OtherBirths;
         internal bool HadIndices, TerminalSent;
+        internal MeshFilter BirthFilter;
+        internal int BirthFrame, BirthFilterId, Epoch, BirthRendererId, BirthBodyRendererId;
+        internal Renderer BirthRenderer, BirthBodyRenderer;
+        internal bool RevivalSent;
+        internal bool RegistrationConflict, Shadow, ConflictSent;
     }
     readonly Dictionary<TrailController, TrailWitness> gateTrails = new Dictionary<TrailController, TrailWitness>();
-    void ClearTrailWitnesses() { gateTrails.Clear(); }
-    void TrackTrailBirth(TrailController trail, Projectile source, int gen)
+    readonly Dictionary<ulong,int> trailViewParts = new Dictionary<ulong,int>();
+    void ClearTrailWitnesses() { gateTrails.Clear(); trailViewParts.Clear(); trailRegistration = FreezeTrailRegistration; }
+    void TrackTrailBirth(TrailController trail, Projectile source, int gen, bool shadow = false)
     {
         // The observed component, not its possibly pooled source, owns this witness.
         if (trail == null) return;
@@ -3309,7 +3315,56 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             return;
         }
         gateTrails.Add(trail, new TrailWitness { Case = gateCase, Slot = gateSlot, TrailId = trail.GetInstanceID(),
-            Source = source, SourceId = source.GetInstanceID(), Gen = gen });
+            Source = source, SourceId = source.GetInstanceID(), Gen = gen,
+            BirthFrame = Time.frameCount, BirthFilter = trail.GetComponent<MeshFilter>(), Epoch = derivedEpoch, Shadow = shadow });
+        var w = gateTrails[trail];
+        w.BirthFilterId = w.BirthFilter == null ? 0 : w.BirthFilter.GetInstanceID();
+        w.BirthRenderer = trail.GetComponent<Renderer>();
+        w.BirthBodyRenderer = source.sprite == null ? null : source.sprite.renderer;
+        w.BirthRendererId = w.BirthRenderer == null ? 0 : w.BirthRenderer.GetInstanceID();
+        w.BirthBodyRendererId = w.BirthBodyRenderer == null ? 0 : w.BirthBodyRenderer.GetInstanceID();
+        Add(shadow ? "shadow_trail_birth" : "trail_component_birth", TrailLifetimeFields(w) + "}");
+    }
+    string TrailLifetimeFields(TrailWitness w)
+    {
+        return "{\"caseId\":" + Quote(w.Case) + ",\"ownerSlot\":" + Num(w.Slot)
+            + ",\"sourceShot\":" + Num(w.SourceId) + ",\"borrowGen\":" + Num(w.Gen)
+            + ",\"trail\":" + Num(w.TrailId) + ",\"birthFrame\":" + Num(w.BirthFrame)
+            + ",\"birthFilter\":" + Num(w.BirthFilterId) + ",\"trailEpoch\":" + Num(w.Epoch)
+            + ",\"birthRenderer\":" + Num(w.BirthRendererId) + ",\"bodyRenderer\":" + Num(w.BirthBodyRendererId)
+            + ",\"observedFrame\":" + Num(Time.frameCount);
+    }
+    bool IndependentTrailRenderer(TrailWitness w, Renderer renderer)
+    {
+        return renderer != null && ReferenceEquals(w.BirthRenderer, renderer)
+            && !ReferenceEquals(w.BirthBodyRenderer, renderer)
+            && (w.Source == null || w.Source.sprite == null || !ReferenceEquals(w.Source.sprite.renderer, renderer));
+    }
+    void FreezeTrailRegistration(MeshFilter filter, object captured, Projectile source, int gen, uint wire, int part, bool valid)
+    {
+        var trail = filter.GetComponent<TrailController>();
+        TrailWitness w;
+        foreach (var t in gateTrails.Values)
+            if (t.Wire == wire) t.RegistrationConflict = true; // Any later reuse, even across source/filter.
+        if (trail == null || !gateTrails.TryGetValue(trail, out w)) return;
+        if (!valid || w.Shadow || w.Epoch != derivedEpoch || w.Case != gateCase || w.Slot != gateSlot
+            || w.Gen != gen || !RootedParent(source, gen) || !ReferenceEquals(w.Source, source)
+            || !ReferenceEquals(w.BirthFilter, filter) || w.OtherBirths != null || w.Capture != null)
+        { w.RegistrationConflict = true; return; }
+        w.Capture = captured; w.Wire = wire; w.Part = part; w.Filter = filter; w.FilterId = filter.GetInstanceID();
+        var mesh = filter.sharedMesh;
+        int indices = EffectiveTrailIndices(mesh);
+        string binding = ",\"boundFilter\":" + Num(w.FilterId) + ",\"boundWire\":" + Num(wire) + ",\"boundPart\":" + Num(part);
+        string stem = TrailLifetimeFields(w) + binding;
+        Add("trail_component_register", stem + "}");
+        Add("owned_trail_sample", stem + ",\"phase\":\"register\",\"currentFilter\":" + Num(w.FilterId)
+            + ",\"currentWire\":" + Num(wire) + ",\"currentPart\":" + Num(part) + ",\"wire\":" + Num(wire)
+            + ",\"part\":" + Num(part) + ",\"bindingState\":\"verified\",\"ownerVerified\":true"
+            + ",\"sameGen\":true,\"sourceMatch\":true,\"ownerMatch\":true,\"filterMatch\":true"
+            + ",\"effectiveIndices\":" + Num(indices) + ",\"vertices\":" + Num(mesh == null ? -1 : mesh.vertexCount)
+            + ",\"drawing\":" + Yes(indices > 0 && trail.gameObject.activeInHierarchy
+                && IndependentTrailRenderer(w, trail.GetComponent<Renderer>()) && Visible(w.BirthRenderer)) + "}");
+        w.HadIndices = indices > 0;
     }
     int gateSlot;
     readonly HashSet<ulong> gateMeshViews = new HashSet<ulong>();
@@ -3752,6 +3807,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         internal int Gen, Part;
         internal bool Sent;
     }
+    Action<MeshFilter, object, Projectile, int, uint, int, bool> trailRegistration = null;
     readonly Dictionary<uint,MeshBirth> meshBirths = new Dictionary<uint,MeshBirth>();
     void ClearMeshBirths() { meshBirths.Clear(); }
     bool MeshEpoch(Projectile source, out int gen)
@@ -3800,13 +3856,15 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             uint wire = header == null ? 0 : (uint)GateField(header, "id");
             if (wire == 0) return;
             // A reused mesh wire in this case is ambiguous, even if its new source is ineligible.
-            if (p.meshBirths.ContainsKey(wire)) { p.meshBirths[wire] = null; return; }
-            p.meshBirths.Add(wire, null);
+            bool unique = !p.meshBirths.ContainsKey(wire) && p.UniqueMeshWire((IDictionary)__instance, __0, wire);
+            p.meshBirths[wire] = null;
             var source = GateField(__1, "projectile") as Projectile;
-            int gen, part = Convert.ToInt32(GateField(frame, "part"));
-            if (source == null || source.GetInstanceID() == 0 || __0.GetInstanceID() == 0
-                || !p.MeshEpoch(source, out gen) || !p.MeshOrigin(__0, source, gen)
-                || part < 0 || (bool)GateField(frame, "primaryBeam")) return;
+            int gen = 0, part = Convert.ToInt32(GateField(frame, "part"));
+            bool valid = unique && source != null && source.GetInstanceID() != 0 && __0.GetInstanceID() != 0
+                && p.MeshEpoch(source, out gen) && p.MeshOrigin(__0, source, gen)
+                && part >= 0 && part <= 255 && !(bool)GateField(frame, "primaryBeam");
+            if (p.trailRegistration != null) p.trailRegistration(__0, __1, source, gen, wire, part, valid);
+            if (!valid) return;
             p.meshBirths[wire] = new MeshBirth { Registry = __instance, Row = __1, Source = source,
                 Filter = __0, Gen = gen, Part = part };
         }
@@ -4026,6 +4084,22 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         }
         return used;
     }
+    // Read the mesh attached to THIS receiving renderer. Wire vertex capacity
+    // and Renderer.enabled are not evidence of submitted triangles.
+    string ReceiverTrailGeometry(Renderer renderer)
+    {
+        int indices = -1;
+        if (renderer != null)
+        {
+            try
+            {
+                var filter = renderer.GetComponent<MeshFilter>();
+                indices = EffectiveTrailIndices(filter == null ? null : filter.sharedMesh);
+            }
+            catch (Exception) { } // The census still reports its other fields; geometry is unknown.
+        }
+        return ",\"effectiveIndices\":" + Num(indices);
+    }
     // Source loss alone is not retirement. Require a *finished* native trail:
     // a completed source lifetime, detached component, no bones, no regrowth,
     // and a readable, exhausted draw buffer after previously seeing geometry.
@@ -4039,12 +4113,6 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     }
     void PublishPendingTrailEvents(TrailWitness w)
     {
-        // A genuine earlier observation goes first, even if the current owner or mesh has changed.
-        if (w.PendingBindSample != null)
-        {
-            Add("owned_trail_sample", w.PendingBindSample);
-            w.PendingBindSample = null;
-        }
         if (w.TerminalPayload == null || w.TerminalSent) return;
         Add("owned_trail_terminal", w.TerminalPayload);
         w.TerminalSent = true;
@@ -4060,11 +4128,35 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             TrailController trail = row.Key;
             TrailWitness w = row.Value;
             if (publish) PublishPendingTrailEvents(w);
-            if (w.TerminalPayload != null) continue;
+            if (w.Shadow)
+            {
+                ObserveShadowTrail(trail, w);
+                continue;
+            }
             bool destroyed = trail == null;
             MeshFilter filter = destroyed ? null : trail.GetComponent<MeshFilter>();
+            if (!destroyed && !ReferenceEquals(filter, w.BirthFilter)) w.RegistrationConflict = true;
+            if ((w.RegistrationConflict || w.OtherBirths != null) && !w.ConflictSent)
+            {
+                Add("trail_component_conflict", TrailLifetimeFields(w) + "}");
+                w.ConflictSent = true;
+            }
+            if (destroyed && w.TerminalPayload != null) continue;
             Mesh mesh = filter == null ? null : filter.sharedMesh;
             int indices = EffectiveTrailIndices(mesh);
+            if (w.TerminalPayload != null)
+            {
+                if (w.Terminal == "indices_exhausted" && indices > 0 && !w.RevivalSent)
+                {
+                    if (!w.TerminalSent) PublishPendingTrailEvents(w);
+                    Add("trail_component_revived", TrailLifetimeFields(w) + ",\"effectiveIndices\":" + Num(indices) + "}");
+                    w.RevivalSent = true;
+                }
+                continue;
+            }
+            Renderer renderer = destroyed ? null : trail.GetComponent<Renderer>();
+            bool drawing = indices > 0 && trail.gameObject.activeInHierarchy
+                && IndependentTrailRenderer(w, renderer) && Visible(renderer);
             object captured = filter == null ? null : ((IDictionary)GateField(mod, "localPlayerMeshes"))[filter];
             object frame = captured == null ? null : GateField(captured, "frame");
             object shot = frame == null ? null : GateField(frame, "shot");
@@ -4084,10 +4176,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                         && (other.Value == 0 || (gateBorrow.TryGetValue(other.Key, out live) && live == other.Value)))
                     { competing = true; break; }
                 }
-            bool current = sameGen && sourceMatch && ownerMatch && !competing && filter != null && wire != 0 && part >= 0;
-            bool firstBinding = current && w.Capture == null;
-            if (firstBinding)
-            { w.Capture = captured; w.Wire = wire; w.Part = part; w.Filter = filter; w.FilterId = filter.GetInstanceID(); }
+            bool current = sameGen && sourceMatch && ownerMatch && !competing && !w.RegistrationConflict
+                && filter != null && wire != 0 && part >= 0;
             bool filterMatch = filter != null && ReferenceEquals(w.Filter, filter);
             bool frozen = w.Capture != null && ReferenceEquals(w.Capture, captured) && filterMatch
                 && w.Wire == wire && w.Part == part;
@@ -4096,17 +4186,25 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             bool departed = sourceMatch && (source == null || gen > w.Gen
                 || (!sameGen && w.Gen > 0 && !nativeBorrow.Contains(w.Gen))
                 || (gateOwner != null && ReferenceEquals(source.Owner, null) && !source.gameObject.activeInHierarchy));
-            bool retained = frozen && !competing && (!sameGen || !ownerMatch) && departed;
+            bool retained = frozen && !competing && !w.RegistrationConflict && (!sameGen || !ownerMatch) && departed;
             if (indices > 0 && w.Wire != 0 && ReferenceEquals(w.Filter, filter)) w.HadIndices = true;
             if (w.Terminal == null)
             {
                 if (destroyed) w.Terminal = "destroyed";
                 else if (TrailFinished(trail, w, filter, indices, sameGen)) w.Terminal = "indices_exhausted";
             }
-            if (!publish && !firstBinding && w.Terminal == null) continue;
+            if (w.Wire == 0)
+                Add("trail_component_frame", TrailLifetimeFields(w)
+                    + ",\"currentFilter\":" + Num(filter == null ? 0 : filter.GetInstanceID())
+                    + ",\"sameFilter\":" + Yes(filter != null && ReferenceEquals(filter, w.BirthFilter))
+                    + ",\"effectiveIndices\":" + Num(indices) + ",\"destroyed\":" + Yes(destroyed)
+                    + ",\"drawing\":" + Yes(drawing)
+                    + ",\"currentRenderer\":" + Num(renderer == null ? 0 : renderer.GetInstanceID())
+                    + ",\"captured\":" + Yes(captured != null) + ",\"competing\":" + Yes(w.OtherBirths != null) + "}");
+            if (!publish && w.Terminal == null) continue;
             string state = captured == null ? "missing" : verified ? "verified" : retained ? "retained" : "conflict";
             string fields = "{\"caseId\":" + Quote(w.Case) + ",\"phase\":" + Quote(phase) + ",\"ownerSlot\":" + Num(w.Slot)
-                + ",\"observedFrame\":" + Num(Time.frameCount)
+                + ",\"observedFrame\":" + Num(Time.frameCount) + ",\"trailEpoch\":" + Num(w.Epoch)
                 + ",\"sourceShot\":" + Num(w.SourceId) + ",\"trail\":" + Num(w.TrailId) + ",\"borrowGen\":" + Num(w.Gen)
                 + ",\"boundFilter\":" + Num(w.FilterId) + ",\"boundWire\":" + Num(w.Wire) + ",\"boundPart\":" + Num(w.Part)
                 + ",\"currentFilter\":" + Num(filter == null ? 0 : filter.GetInstanceID()) + ",\"currentWire\":" + Num(wire)
@@ -4123,10 +4221,39 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             }
             string sample = fields + ",\"part\":" + Num(verified ? part : -1) + ",\"ownerVerified\":" + Yes(verified)
                 + ",\"wire\":" + Num(verified ? wire : 0) + ",\"vertices\":" + Num(mesh == null ? -1 : mesh.vertexCount)
-                + ",\"drawing\":" + Yes(indices > 0 && Visible(trail.GetComponent<Renderer>())) + "}";
+                + ",\"drawing\":" + Yes(drawing) + "}";
             if (publish) Add("owned_trail_sample", sample);
-            else w.PendingBindSample = sample; // Only the first trusted binding reaches here unpublished.
         }
+    }
+
+    void ObserveShadowTrail(TrailController trail, TrailWitness w)
+    {
+        bool destroyed = trail == null;
+        var filter = destroyed ? null : trail.GetComponent<MeshFilter>();
+        var renderer = destroyed ? null : trail.GetComponent<Renderer>();
+        w.RegistrationConflict |= w.OtherBirths != null || (!destroyed &&
+            (w.TerminalSent || !ReferenceEquals(filter, w.BirthFilter) || !IndependentTrailRenderer(w, renderer)));
+        if (w.RegistrationConflict)
+        {
+            if (!w.ConflictSent)
+            {
+                Add("shadow_trail_conflict", TrailLifetimeFields(w) + "}");
+                w.ConflictSent = true;
+            }
+            return;
+        }
+        if (destroyed)
+        {
+            if (w.TerminalSent) return;
+            w.TerminalSent = true;
+            Add("shadow_trail_end", TrailLifetimeFields(w) + ",\"reason\":\"destroyed\"}");
+            return;
+        }
+        int indices = EffectiveTrailIndices(filter == null ? null : filter.sharedMesh);
+        if (trail.gameObject.activeInHierarchy && indices > 0 && Visible(renderer))
+            Add("shadow_trail_draw", TrailLifetimeFields(w) + ",\"effectiveIndices\":" + Num(indices)
+                + ",\"currentFilter\":" + Num(filter.GetInstanceID()) + ",\"sameFilter\":true"
+                + ",\"renderer\":" + Num(renderer.GetInstanceID()) + ",\"drawing\":true}");
     }
 
     // Called by the Driver every update, with no witness cap. A wire key is
@@ -4160,7 +4287,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         gateDrawn.Clear();
         int shadow = 0, wire = 0, mesh = 0, hidden = 0, flashes = 0, example = 0;
         bool traceView = traceNativeView && gateArmed && publish;
-        if (gateLocal && gateArmed && gateTrails.Count != 0) ObserveTrails(mod, phase, publish);
+        if (gateArmed && gateTrails.Count != 0) ObserveTrails(mod, phase, publish);
         if (traceView && gateLocal && gateGun != null && gateGun.ActiveBeams != null)
             foreach (var module in gateGun.ActiveBeams)
                 if (module.beam != null) TraceCensusBeam(module.beam, phase, sampleFrame);
@@ -4221,11 +4348,14 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 {
                     gateMeshViews.Add((ulong)row.Key);
                     object frame = GateField(row.Value, "frame");
+                    int knownPart, part = Convert.ToInt32(GateField(frame, "part"));
+                    ulong key = (ulong)row.Key;
+                    trailViewParts[key] = trailViewParts.TryGetValue(key, out knownPart) && knownPart != part ? -1 : part;
                     AddCensusView("mesh_view", "{\"caseId\":" + Quote(gateCase)
                         + ",\"ownerSlot\":" + Num(gateSlot) + ",\"primary\":" + Yes(((byte)GateField(frame, "flags") & 16) != 0) + ",\"key\":" + Num((uint)(ulong)row.Key) + ",\"part\":" + GateField(frame, "part")
                         + ",\"vertices\":" + GateField(frame, "vertexCount") + ",\"generation\":" + GateField(row.Value, "generation")
-                        + ",\"renderer\":" + Num(r.GetInstanceID()) + ",\"drawing\":" + Yes(Visible(r))
-                        + ",\"seenByCamera\":" + Yes(r.isVisible) + ",\"bounds\":" + Quote(r.bounds.ToString()), phase, sampleFrame);
+                        + ",\"epoch\":" + Num(epoch) + ",\"renderer\":" + Num(r.GetInstanceID()) + ",\"drawing\":" + Yes(Visible(r))
+                        + ReceiverTrailGeometry(r) + ",\"seenByCamera\":" + Yes(r.isVisible) + ",\"bounds\":" + Quote(r.bounds.ToString()), phase, sampleFrame);
                 }
                 WatchRenderer(r);
                 if (Visible(r)) mesh++;
@@ -4235,7 +4365,9 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 var ends = (HashSet<ulong>)GateField(mod, "endedPlayerMeshes");
                 foreach (ulong key in gateMeshViews)
                     if (ends.Contains(key) && gateMeshEnds.Add(key))
-                        Add("mesh_end", "{\"caseId\":" + Quote(gateCase) + ",\"wire\":" + Num((uint)key) + ",\"ownerSlot\":" + Num(gateSlot) + "}");
+                        Add("mesh_end", "{\"caseId\":" + Quote(gateCase) + ",\"wire\":" + Num((uint)key)
+                            + ",\"ownerSlot\":" + Num(gateSlot) + ",\"epoch\":" + Num(epoch)
+                            + ",\"part\":" + Num(trailViewParts[key]) + "}", roomName, sampleFrame, floor);
             }
             object receiver = GateField(mod, "genericBeamReceiver");
             if (receiver != null)
@@ -4821,6 +4953,16 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 if (p.gateArmed && p.GateMatches(__state.id))
                 {
                     p.gateProjectiles.Add(v);
+                    if (!p.gateLocal && __0 == p.gateSlot && ReferenceEquals(p.gateGun, __2)
+                        && p.GateOwnerMatches(v) && v.gameObject.activeInHierarchy)
+                    {
+                        int gen = p.ObserveNativeBorrow(v);
+                        p.Add("shadow_trail_source", "{\"caseId\":" + Quote(p.gateCase) + ",\"ownerSlot\":" + Num(p.gateSlot)
+                            + ",\"sourceShot\":" + Num(v.GetInstanceID()) + ",\"borrowGen\":" + Num(gen)
+                            + ",\"trailEpoch\":" + Num(p.derivedEpoch) + ",\"gun\":" + Num(__state.id) + "}");
+                        foreach (var trail in v.GetComponentsInChildren<TrailController>(true))
+                            if (trail != null && trail.transform.IsChildOf(v.transform)) p.TrackTrailBirth(trail, v, gen, true);
+                    }
                     if (p.gateSourceShot == 0 && ReferenceEquals(p.gateGun, __2) && v.gameObject.activeInHierarchy)
                         p.gateSourceShot = v.GetInstanceID();
                 }
