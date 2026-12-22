@@ -75,13 +75,16 @@ $leaseMembers = Pieces $lease @('PlayerShotHeaderSize','PlayerShotSourceOffset',
 $parts = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 $parts.Add($flow)
 $parts.Add((Source 'src/Networking/PlayerShotShapeWire.cs'))
-$wireFields = Pieces (Body (Source 'src/Networking/EtgMultiplayerProtocol.cs') WireProtocol) @('Magic','Revision')
+$wireFields = Pieces (Body (Source 'src/Networking/EtgMultiplayerProtocol.cs') WireProtocol) @('Magic','Revision','DatagramBudget','EnvelopeSize','MaxInnerPayload')
 $parts.Add((Tree ('namespace EtgMultiplayer { public static partial class WireProtocol {' + ($wireFields -join [char]10) + [char]10 + '} }') 'ShotWirePins.cs'))
 $parts.Add((Source "$weapons/EtgMultiplayerPlayerShotLease.cs"))
 $parts.Add((Source 'src/Networking/EtgMultiplayerProjectileWire.cs'))
 $parts.Add((Source 'src/Networking/EtgMultiplayerCompatShotShellWire.cs'))
 $parts.Add((Source 'src/Gameplay/Combat/EtgMultiplayerPlayerShotLifecycleCountersCore.cs'))
-$members = @($bridge) + @($nativeMembers) + @($leaseMembers)
+$parts.Add((Source 'src/Presentation/EtgMultiplayerAuthoredAudioDelivery.cs'))
+$audioMembers = Pieces (Body (Source 'src/Presentation/EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs') EtgMultiplayerPlugin) @(
+    'ProjectileAudioBorrow','projectileAudioBorrows','projectileAudioPendingPool','ProjectileAudioBirth','ProjectileAudioReservedWire')
+$members = @($bridge) + @($nativeMembers) + @($leaseMembers) + @($audioMembers)
 $parts.Add((Tree ("using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n} }") 'ProductionBridgesAndCapture.cs'))
 $fixture = @'
 using System;
@@ -175,6 +178,10 @@ namespace EtgMultiplayer {
         private bool LocalVitalsReady(){return true;}
         private void LogBoth(string s){} private void ShotDropLog(string c,string s){dropped++;}
         private bool TakeShotDropLog(){return true;} private void WriteShotDropLog(string c,string s){dropped++;}
+        // No Wwise posts are made in this visual lifecycle fixture. Real lookup/birth must short-circuit.
+        struct AudioOrigin { internal object lease; }
+        private AudioOrigin CaptureAuthoredAudioOrigin(){throw new InvalidOperationException("unexpected audio-origin lookup");}
+        private void ProjectileAudioQueue(ProjectileAudioBorrow b, AuthoredAudioDeliveryWire.Frame f){throw new InvalidOperationException("unexpected audio delivery");}
         private void ApplyPlayerShotRange(Projectile proj){} private bool ShadowDrawsPlayerShot(PlayerController actor,Projectile proj){return false;}
         private void TrackCoopPastDuelShadowProjectile(Projectile proj){}
         private static tk2dBaseSprite PlayerShotSprite(Projectile proj){return null;}

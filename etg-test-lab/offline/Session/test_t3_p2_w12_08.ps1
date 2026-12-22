@@ -116,7 +116,10 @@ foreach($key in $hashes.Keys){
     }
     $flat=$flat.Replace("IdentityWireBits . Write ( packet , 48 , $owner . AdvanceForPacket ( ) ) ;","$legacy ++ ; if ( $legacy == 0u ) $legacy ++ ; IdentityWireBits . Write ( packet , 48 , $legacy ) ;").Replace("$owner . Reset ( ) ;","$legacy = 0 ;")
     if($key -ceq 'ResetIdentityAnnouncements'){
-        Need ($flat.Contains('identityAdmission . Reset ( System . Guid . Empty , rosterAnnouncements ) ;')) 'explicit reset route'
+        # #3342 adds exactly this Site7 cleanup before the unchanged identity reset.
+        $audioReset='retiredProjectileOrigins . Clear ( ) ; retiredProjectileOrder . Clear ( ) ; retiredProjectileWire = System . Guid . Empty ; retiredProjectileEpoch = 0 ;'
+        Need ((Tok $node.Body) -ceq "{ $audioReset identityAdmission . Reset ( System . Guid . Empty , rosterAnnouncements ) ; }") 'exact Site7 cleanup then explicit identity reset'
+        $flat=$flat.Replace("$audioReset ",'')
         $flat=$flat.Replace('identityAdmission . Reset ( System . Guid . Empty , rosterAnnouncements ) ;',$body.Replace('WIRE','Guid . Empty'))
     }elseif($key -ceq 'EnsureIdentityAnnouncementNamespace'){
         $flat=$flat.Replace('return IdentityAnnouncementAdmission . EnsureNamespace ( identityAdmission , wireSessionId , rosterAnnouncements ) ;',('if ( wireSessionId == Guid . Empty ) return false ; if ( identityAnnouncementWire == wireSessionId ) return true ; '+$body.Replace('WIRE','wireSessionId')+' return true ;'))
@@ -165,6 +168,7 @@ $cs += [Environment]::NewLine + 'internal static class IdentityAnnouncementAdmis
 foreach($n in @((Field $svc Size),$state,$core,(Member $svc EnsureNamespace))){$cs += $n.ToString()+[Environment]::NewLine}
 $cs += '}'+[Environment]::NewLine
 foreach($n in @((Field $na identityAdmission),(Member $na identityAnnouncementWire),(Member $na identityAnnouncements),(Member $na retiredIdentityBindings),(Member $na $owner),(Member $na identityRosterCore),$size,(Member $ni IdentityWireBits),(Member $na ResetIdentityAnnouncements),(Member $na EnsureIdentityAnnouncementNamespace))){$cs+=[Environment]::NewLine+$n.ToString()}
+foreach($name in 'retiredProjectileOrigins','retiredProjectileOrder','retiredProjectileWire','retiredProjectileEpoch'){$cs+=[Environment]::NewLine+(Field $na $name).ToString()}
 # Flatten only the typed host port onto the offline plugin fixture.
 $build=(Member $ni BuildIdentityPacket).ToString().Replace('internal static byte[] BuildIdentityPacket(EtgMultiplayerPlugin.ParticipantIdentityPort port, ', 'private byte[] BuildIdentityPacket(').
     Replace('port.','').Replace('LocalOriginBinding(port)','LocalOriginBinding()').Replace('EtgMultiplayerPlugin.Peer','Peer')

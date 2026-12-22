@@ -171,6 +171,7 @@ $nested+=(Member $actors 'IsCompleteBossState').ToString()
 $nested+=(Member $worldRules 'IsCompleteRoomStatePacket').ToString().Replace('Port.', 'WorldPacketAccess.')
 foreach($owner in ($values.Keys|Sort-Object)){
     $fields=($values[$owner].Values|Sort-Object) -join [char]10
+    if ($owner -ceq 'AuthoredAudioDeliveryWire'){ continue } # Compile the actual codec, including the End/ACK discriminators.
     if ($owner -ceq 'EtgMultiplayerPlugin'){ $nested+=$fields; continue }
     if ($owner.Contains('+')) { $nested+='internal static class '+$owner.Split('+')[1]+'{'+$fields+'}'; continue }
     $decl+='internal static class '+$owner+'{'+$fields+[char]10+$extra[$owner]+'}'
@@ -287,10 +288,22 @@ public partial class EtgMultiplayerPlugin:IEtgEnemyLifecycleRoute {
     string Events(){return string.Join("|",events.ToArray());}
     string Counters(){return hwpChunkEntered+":"+goopIngressCounters.ChunkDispatchSeen+":"+hwpStatsEntered+":"+runStatsDispatchReached+":"+
         enemyRemoveArrivals+":"+sessionAdmission.rejects+":"+pendingProjectileContacts.Count;}
+    // Keep the entire original malformed C0 vector: it used to reach the ACK callback, but
+    // since Site7 shares C0, an invalid body must reach neither the ACK nor delivery callback.
+    public static string MalformedC0(int role) {
+        var p=Make(role); byte op=AuthoredAudioDeliveryWire.AckMessage; var d=Packet(op,32,op);
+        d[6]=2; d[8]=21; p.pendingProjectileContacts[21]=1; p.HandleWorldPacket(d,p.manualPeer);
+        return p.Events()+";"+p.Counters();
+    }
     public static string[] AllRoutes(){
         var result=new List<string>();foreach(int role in new int[]{0,1,2,3,5}){
             for(int op=0;op<=255;op++){var p=Make(role);var d=Packet((byte)op,32,(byte)op);
-                d[6]=2;d[8]=21;p.pendingProjectileContacts[21]=1;p.HandleWorldPacket(d,p.manualPeer);
+                d[6]=2;d[8]=21;
+                if(op==AuthoredAudioDeliveryWire.AckMessage)
+                    d=AuthoredAudioDeliveryWire.Encode(new AuthoredAudioDeliveryWire.Frame { Kind=AuthoredAudioDeliveryWire.Ack, Stream=1, Sequence=1 },WireProtocol.Revision);
+                p.pendingProjectileContacts[21]=1;p.HandleWorldPacket(d,p.manualPeer);
+                if(op==AuthoredAudioDeliveryWire.AckMessage && p.Events()!=((role&1)!=0?"HandleAuthoredAudioUplinkAck:0:192:32:0":""))
+                    throw new Exception("valid C0 storage ACK route differs");
                 result.Add(p.Events()+";"+p.Counters());}
         }return result.ToArray();
     }
@@ -373,13 +386,20 @@ function Compile([string]$tag,[string[]]$parts) {
         return [Reflection.Assembly]::Load($buf.ToArray()).GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true)
     } finally {$buf.Dispose()}
 }
-$shared=@($projected,$common,(Source 'src/Networking/EtgMultiplayerIngressState.cs'),(Source 'src/Networking/EtgMultiplayerGoopIngressCountersCore.cs'),
+$shared=@($projected,$common,(Source 'src/Presentation/EtgMultiplayerAuthoredAudioDelivery.cs'),(Source 'src/Networking/EtgMultiplayerIngressState.cs'),(Source 'src/Networking/EtgMultiplayerGoopIngressCountersCore.cs'),
     (Source 'src/Networking/EtgMultiplayerTransportPolicy.cs'))
 $ref=Compile 'Before' ($shared+@($old,$legacyGenFixture))
 $now=Compile 'After' ($shared+@($new,$hostNow,('using System; '+$partsNow.ToString())))
 $before=$ref::AllRoutes();$after=$now::AllRoutes()
 if($before.Length -ne 1280 -or $after.Length -ne $before.Length){throw 'Incomplete role/byte matrix'}
 for($i=0;$i -lt $before.Length;$i++){if($before[$i] -cne $after[$i]){throw "Route mismatch case $i : $($before[$i]) vs $($after[$i])"}}
+foreach ($role in 0,1,2,3,5) {
+    $suffix=';0:0:0:0:0:0:1'
+    $oldEvents=if ($role -band 1) { 'HandleAuthoredAudioUplinkAck:0:192:32:192' } else { '' }
+    if ($ref::MalformedC0($role) -cne ($oldEvents+$suffix) -or $now::MalformedC0($role) -cne $suffix) {
+        throw "Malformed C0 archived/current route differs for role $role"
+    }
+}
 $nc=$now::Scenarios();$nr=$ref::Scenarios();if($nc -ne $nr){throw 'Scenario count differs'}
 'PASS W22-01 C#5 offline: {0}/{0} role/opcode comparisons; {1}/{1} scenarios on each version; {2} real callback signatures; 2 world calls, 2 Harmony selectors. Wire {3}, compat {4}.' -f
     $before.Length,$nc,$leaves.Count,[W22Symbols]::Const($index,'WireProtocol','Revision').Value,

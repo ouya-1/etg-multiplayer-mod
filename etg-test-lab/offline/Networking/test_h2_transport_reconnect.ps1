@@ -15,6 +15,7 @@ $extraction = Join-Path $out 'Product.cs'
 & (Join-Path $project 'tools/extract_product_members.ps1') -Source $source -Out $extraction -Members @{
     'EtgMultiplayerFoyerLobby.cs' = @('TryHoldLobbySeat','PublishLobbyHoldChange','lobbyMembership','lobbyReadiness')
     'EtgMultiplayerFoyerBossRush.cs' = @('admissionAttemptId')
+    'EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs' = @('authoredAudioInbox')
     'EtgMultiplayerLifecycle.cs' = @('RunCleanupStepIsolated','ClearTransientRevivals','ClearClientLinkEffects','ClearClientLinkPresentation')
     'EtgMultiplayerSessionAuthorityAccess.cs' = @('MsgHello','sessionAuthority','runIdentityHello','wireAdmission','contentGateReadyLogged','contentManifestMatches')
     'EtgMultiplayerRecoveryCompletion.cs' = @('clientRecoveryGate')
@@ -271,7 +272,7 @@ $sources = @('EtgMultiplayerTransport.cs', 'EtgMultiplayerProtocol.cs', 'EtgMult
     'EtgMultiplayerClientRecoveryGateCore.cs','EtgMultiplayerSessionAuthorityCore.cs',
     'EtgMultiplayerConnectionStateCore.cs','EtgMultiplayerRosterAnnouncementLedgerCore.cs',
     'EtgMultiplayerLobbyReadinessCore.cs','EtgMultiplayerDifficultyRules.cs','EtgMultiplayerWireSessionAdmissionIdentityCore.cs',
-    'EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerProjectileWire.cs' | ForEach-Object {
+    'EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerAuthoredAudioDelivery.cs' | ForEach-Object {
         $leaf=$_
         $hit=@(Get-ChildItem -LiteralPath $source -Recurse -File -Filter $leaf)
         if($hit.Count -ne 1){throw "Expected exactly one reconnect source: $leaf"}

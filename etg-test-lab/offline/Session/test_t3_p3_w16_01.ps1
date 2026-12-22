@@ -17,7 +17,8 @@ function Method-Source([string]$owner, [string]$name) {
 
 $hostParts = @(
     foreach ($name in 'sessionAuthority','IdentityAnnouncementSize','identityAdmission','participantId',
-        'originBindings','localIncarnationId','connectionNonce','ProtocolRevision') {
+        'originBindings','localIncarnationId','connectionNonce','ProtocolRevision',
+        'retiredProjectileOrigins','retiredProjectileOrder','retiredProjectileWire','retiredProjectileEpoch') {
         Member-Source "F:$plugin.$name"
     }
     foreach ($name in 'sessionStarted','hosting','mySlot','sessionEpoch','identityAnnouncementWire',
@@ -54,6 +55,7 @@ $models = @(
     foreach ($name in 'IdentityAnnouncementWire','SessionAuthorityCore','RosterAnnouncementLedgerCore','IdentityRosterCore','OriginBindingTable') {
         Member-Source "T:EtgMultiplayer.$name"
     }
+    "internal static class AuthoredAudioDeliverySender { $(Member-Source 'F:EtgMultiplayer.AuthoredAudioDeliverySender.Capacity') }"
     "public static class WireProtocol { $(Member-Source 'F:EtgMultiplayer.WireProtocol.Magic') $(Member-Source 'F:EtgMultiplayer.WireProtocol.Revision') }"
     "public static class EnvelopeCodec { $(Method-Source 'EtgMultiplayer.EnvelopeCodec' 'ReadGuid') }"
     "internal sealed class ParticipantIdentityFlow { $($producer -join [char]10) }"
