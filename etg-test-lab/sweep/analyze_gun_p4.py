@@ -37,6 +37,11 @@ def analyze(case, run_id, ids, streams):
     """Group each operation across the two actual endpoint streams; never sort local journals."""
     issues, groups, reports, covered, variants = [], defaultdict(lambda: [[], []]), [], set(), set()
 
+    # Native callbacks can veto a purported complete ledger; they never score a window.
+    rosters, roster_totals, retired = defaultdict(dict), {}, defaultdict(dict)
+    seen_windows = defaultdict(lambda: defaultdict(set))
+    asserted = defaultdict(lambda: defaultdict(set))
+
     def note(status, reason):
         issues.append({"status": status, "reason": reason})
 
@@ -84,15 +89,47 @@ def analyze(case, run_id, ids, streams):
                         or not num(gun, 0, 2147483647) or gun != ids[idx]):
                     peer_conflict = True
                     note("UNPROVEN", role + ": conflicting receiver gun or fixture")
-                elif not num(frame, 0, 2147483647) or not num(p.get("observedFrame", frame), frame, frame):
+                elif not num(frame, 0, 2147483647) or not num(p.get("observedFrame"), frame, frame):
                     note("UNPROVEN", role + ": invalid or inconsistent receiver witness frame")
                 elif not peer_conflict and num(op, 1, 4294967295):
-                    peer_witness = (gun, op, frame)
+                    peer_witness = (gun, op, frame, p.get("actualPrefab"), p.get("sourceBorrowGen"))
+                continue
+            if tag == "shot_native" and case == "non_tk2d" and active and role == active[1]:
+                idx, actor, slot, cid, inst = active
+                gen, obj = p.get("borrowGen"), p.get("instance")
+                if (p.get("caseId") != cid or p.get("gun") != ids[idx]
+                        or not num(gen, 1, 2147483647) or not num(obj, -2147483648, 2147483647) or obj == 0):
+                    note("UNPROVEN", role + ": unbound source birth")
+                elif gen in rosters[active]:
+                    note("RED", role + ": duplicate source birth generation")
+                else:
+                    rosters[active][gen] = obj
+                continue
+            if tag == "p4_native_retire" and case == "non_tk2d" and active and role == active[1]:
+                gen, obj, frame = p.get("borrowGen"), p.get("instance"), ev.get("frame")
+                if (p.get("caseId") != active[3] or p.get("actorSlot") != active[2]
+                        or p.get("side") != "source" or p.get("role") != role
+                        or not num(gen, 1, 2147483647) or not num(obj, -2147483648, 2147483647)
+                        or not num(frame, 0, 2147483647) or not num(p.get("observedFrame"), frame, frame)
+                        or obj == 0 or rosters[active].get(gen) != obj):
+                    note("UNPROVEN", role + ": retire not bound to actual native generation/frame")
+                elif gen in retired[active]:
+                    note("RED", role + ": duplicate retirement in native roster")
+                else:
+                    retired[active][gen] = frame
                 continue
             if tag == "p4_fixture_end":
                 if active is None or (p.get("fixtureIndex"), p.get("actor"), p.get("actorSlot"),
                                       p.get("caseId"), p.get("fixtureGunInstance")) != active:
                     note("UNPROVEN", role + ": mismatched fixture end")
+                elif case == "non_tk2d" and role == active[1]:
+                    n = p.get("nativeBirthCount")
+                    if active in roster_totals or not num(n, 1, 2147483647):
+                        note("UNPROVEN", role + ": missing or ambiguous closed native birth roster")
+                    else:
+                        roster_totals[active] = n
+                        if n != len(rosters[active]):
+                            note("UNPROVEN", role + ": native callback count and birth roster disagree")
                 active = None
                 peer_witness, peer_conflict = None, False
                 continue
@@ -114,10 +151,12 @@ def analyze(case, run_id, ids, streams):
                     or p.get("fixtureId") != ids[idx] or (case == "charged_melee" and p.get("gun") != ids[idx])):
                 note("UNPROVEN", role + ": observation outside its native fixture/instance")
                 continue
+            if case == "non_tk2d" and num(p.get("borrowGen"), 1, 2147483647):
+                asserted[active][role].add(p["borrowGen"])
             if not source:
                 op, frame = p.get(OP_FIELD[case]), ev.get("frame")
                 if (not num(op, 1, 4294967295) or not num(frame, 0, 2147483647)
-                        or peer_witness != (ids[idx], op, frame)):
+                        or peer_witness is None or peer_witness[:3] != (ids[idx], op, frame)):
                     note("UNPROVEN", role + ": no current receiver gun/operation/frame witness")
                     continue
             key = active
@@ -127,7 +166,25 @@ def analyze(case, run_id, ids, streams):
                         or not num(p.get("borrowGen"), 1, 2147483647)):
                     note("UNPROVEN", role + ": unbound non-tk2d borrow or wrong side")
                     continue
-                key += tuple(p[k] for k in ("op", "prefab", "borrowGen"))
+                if source and (p["borrowGen"] not in retired[active]
+                               or not num(ev.get("frame"), retired[active].get(p["borrowGen"], 0), 2147483647)):
+                    note("UNPROVEN", role + ": normalized closure before verified native retirement")
+                    continue
+                if not source:
+                    actual_prefab, source_gen = peer_witness[3:]
+                    # Compare the shared source identity, not the receiver's
+                    # own pooled generation (lease.borrowGen).
+                    if actual_prefab is not None and (not text(actual_prefab) or actual_prefab != p["prefab"]):
+                        note("UNPROVEN", role + ": receiver lease actualPrefab conflicts with shared borrow identity")
+                        continue
+                    if source_gen is not None and not num(source_gen, p["borrowGen"], p["borrowGen"]):
+                        note("UNPROVEN", role + ": receiver lease sourceBorrowGen conflicts with shared borrow identity")
+                        continue
+                scope = (p["op"], p["prefab"], p["borrowGen"])
+                if scope in seen_windows[active][role]:
+                    note("UNPROVEN", role + ": duplicate closed native borrow window")
+                seen_windows[active][role].add(scope)
+                key += scope
             elif case == "charged_melee":
                 try:
                     key += melee.scope(p)
@@ -149,6 +206,23 @@ def analyze(case, run_id, ids, streams):
 
         if active:
             note("UNPROVEN", role + ": fixture window never closed")
+    for scope, n in roster_totals.items():
+        native = set(rosters[scope])
+        if len(native) != n:
+            continue
+        actor = scope[1]
+        for role in ROLES:
+            observed = [k[2] for k in seen_windows[scope][role]]
+            if len(observed) != len(set(observed)):
+                note("RED", role + ": reused birth generation across normalized identities")
+            if set(observed) - native:
+                note("UNPROVEN", role + ": normalized window outside native roster")
+            # A rejected observation stays rejected; its binding error is reported above.
+            # No normalization at all remains diagnostic-only. Once a leg purports to
+            # close any valid window, dropping any other known birth fails that leg.
+            if any(seen_windows[scope].values()) and native - asserted[scope][role]:
+                note("RED", role + ": omitted native birth generations " +
+                     str(sorted(native - asserted[scope][role])))
     for key, (owner, peer) in groups.items():
         idx, actor = key[:2]
         covered.add((idx, actor))
@@ -187,7 +261,8 @@ def raw_diagnostics(streams):
     """Keep incomplete runtime evidence visible without awarding it a closed window."""
     tags = {"p4_fixture_begin", "p4_fixture_end", "p4_fixture_cleanup", "p4_lease_sample",
             "p4_body_sample", "p4_native_retire", "p4_held_sample", "p4_native_release",
-            "shot_native", "shot_source_wire", "p4_receiver_wire", "p4_receiver_retired"}
+            "shot_native", "shot_source_wire", "p4_receiver_wire", "p4_receiver_retired",
+            "p4_shadow_retire", "p4_bound_retirement"}
     out = {}
     for role, events in streams.items():
         counts = {}
@@ -202,7 +277,7 @@ def raw_diagnostics(streams):
             bucket[kind] = bucket.get(kind, 0) + 1
             if kind == "p4_lease_sample" and p.get("leaseRead") is True:
                 bucket["readLeaseSamples"] = bucket.get("readLeaseSamples", 0) + 1
-            if (kind == "p4_body_sample" and p.get("sourceMatches") is True
+            if (kind == "p4_body_sample" and p.get("side") == "source" and p.get("sourceMatches") is True
                     and text(p.get("actualPrefab")) and num(p.get("borrowGen"), 1, 2147483647)):
                 bucket["sourcePrefabBorrowSamples"] = bucket.get("sourcePrefabBorrowSamples", 0) + 1
         out[role] = counts
