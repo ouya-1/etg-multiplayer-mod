@@ -4137,6 +4137,11 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         catch (Exception e) { p.SyncFault(e); return new int[9]; }
     }
 
+    void AddCensusView(string type, string payload, string phase, int sampleFrame)
+    {
+        Add(type, payload + ",\"phase\":" + Quote(phase) + "}", roomName, sampleFrame, floor);
+    }
+
     void AddCensus(string payload, int sampleFrame)
     {
         Add("shot_census", payload + ",\"nativeFrame\":" + Num(sampleFrame) + "}", roomName, sampleFrame, floor);
@@ -4146,6 +4151,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     {
         if (!syncReady || syncModInst == null) return new int[9];
         int sampleFrame = Time.frameCount;
+        sampledBeams.Clear();
         object mod = Read(syncModInst, null);
         gateLive.Clear();
         if (gateArmed && gateLocal) TraceProduction(mod);
@@ -4156,7 +4162,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         if (gateLocal && gateArmed && gateTrails.Count != 0) ObserveTrails(mod, phase, publish);
         if (traceView && gateLocal && gateGun != null && gateGun.ActiveBeams != null)
             foreach (var module in gateGun.ActiveBeams)
-                if (module.beam != null) TraceNativeView(module.beam, phase, sampleFrame);
+                if (module.beam != null) TraceCensusBeam(module.beam, phase, sampleFrame);
         foreach (Projectile s in StaticReferenceManager.AllProjectiles) WatchShot(s);
         // Reconcile active orphans, even if both the native registry and sync table have already forgotten one.
         if (publish) foreach (Projectile s in UnityEngine.Object.FindObjectsOfType<Projectile>()) WatchShot(s);
@@ -4167,7 +4173,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 if (b != null && b.gameObject.activeInHierarchy && gateOwner != null
                     && (ReferenceEquals(b.Owner, gateOwner) || ReferenceEquals(b.Gun, gateGun)))
                 {
-                    gateLive.Add(b.gameObject.GetInstanceID());
+                    gateLive.Add(b.gameObject.GetInstanceID()); // Raw occupancy is not a view witness.
+                    if (gateArmed && !CurrentCensusBeam(b)) continue;
                     if (gateArmed && gateGun != null && ReferenceEquals(b.Owner, gateOwner)
                         && ReferenceEquals(b.Gun, gateGun))
                     {
@@ -4178,7 +4185,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                         gateBeamChildren.Clear();
                         if (draw != null) SyncEmit(gateGun.PickupObjectId, "shadow_beam", b.GetInstanceID(), draw.GetInstanceID(), proof: ShadowFields(b) + ImpactField(b,draw) + ReceiverRendererFields(b,draw), sampleFrame: sampleFrame);
                     }
-                    if (traceView) TraceNativeView(b, phase, sampleFrame);
+                    if (traceView) TraceCensusBeam(b, phase, sampleFrame);
                 }
             foreach (DictionaryEntry row in (IDictionary)GateField(mod, "teammateShots"))
             {
@@ -4189,16 +4196,16 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                     throw new InvalidOperationException("shot77 binding");
                 tk2dSprite s = sv.GetValue(row.Value) as tk2dSprite;
                 Renderer r = s == null ? null : s.renderer;
-                if (traceShotPath && gateArmed && r != null)
+                if (publish && traceShotPath && gateArmed && r != null)
                 {
                     var material = r.sharedMaterial;
-                    Add("shot_visual", "{\"caseId\":" + Quote(gateCase) + ",\"wire\":" + (uint)k
+                    AddCensusView("shot_visual", "{\"caseId\":" + Quote(gateCase) + ",\"wire\":" + (uint)k
                         + ",\"template\":" + SyncGun(mod, (ushort)st.GetValue(f)) + ",\"shell\":" + Yes((bool)ss.GetValue(row.Value))
                         + ",\"layer\":" + s.gameObject.layer + ",\"sprite\":" + s.spriteId + ",\"alpha\":" + (int)(255 * s.color.a)
                         + ",\"shader\":" + Quote(material == null ? "" : material.shader.name) + ",\"drawing\":" + Yes(Visible(r))
                         + ",\"seenByCamera\":" + Yes(r.isVisible) + ",\"bounds\":" + Quote(r.bounds.ToString())
                         + ",\"position\":" + Quote(s.transform.position.ToString()) + ",\"scale\":" + Quote(s.scale.ToString())
-                        + ",\"collection\":" + Quote(s.Collection.name) + ",\"visual\":" + s.GetInstanceID() + "}");
+                        + ",\"collection\":" + Quote(s.Collection.name) + ",\"visual\":" + s.GetInstanceID(), phase, sampleFrame);
                 }
                 WatchRenderer(r);
                 if (Visible(r)) wire++;
@@ -4213,11 +4220,11 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 {
                     gateMeshViews.Add((ulong)row.Key);
                     object frame = GateField(row.Value, "frame");
-                    Add("mesh_view", "{\"caseId\":" + Quote(gateCase) + ",\"phase\":" + Quote(phase)
+                    AddCensusView("mesh_view", "{\"caseId\":" + Quote(gateCase)
                         + ",\"ownerSlot\":" + Num(gateSlot) + ",\"primary\":" + Yes(((byte)GateField(frame, "flags") & 16) != 0) + ",\"key\":" + Num((uint)(ulong)row.Key) + ",\"part\":" + GateField(frame, "part")
                         + ",\"vertices\":" + GateField(frame, "vertexCount") + ",\"generation\":" + GateField(row.Value, "generation")
                         + ",\"renderer\":" + Num(r.GetInstanceID()) + ",\"drawing\":" + Yes(Visible(r))
-                        + ",\"seenByCamera\":" + Yes(r.isVisible) + ",\"bounds\":" + Quote(r.bounds.ToString()) + "}");
+                        + ",\"seenByCamera\":" + Yes(r.isVisible) + ",\"bounds\":" + Quote(r.bounds.ToString()), phase, sampleFrame);
                 }
                 WatchRenderer(r);
                 if (Visible(r)) mesh++;
@@ -4239,10 +4246,10 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                         object handle = GateField(row.Value, "RenderHandle");
                         var renderer = handle == null ? null : GateField(handle, "Renderer") as Renderer;
                         object header = GateField(GateField(row.Value, "Frame"), "Header");
-                        Add("mesh_view", "{\"caseId\":" + Quote(gateCase) + ",\"phase\":" + Quote(phase)
+                        AddCensusView("mesh_view", "{\"caseId\":" + Quote(gateCase)
                             + ",\"ownerSlot\":" + Num(gateSlot) + ",\"primary\":" + Yes(((byte)GateField(header, "Flags") & 16) != 0)
                             + ",\"key\":" + Num((uint)(ulong)row.Key) + ",\"part\":" + GateField(header, "Part")
-                            + ",\"drawing\":" + Yes(Visible(renderer)) + "}");
+                            + ",\"drawing\":" + Yes(Visible(renderer)), phase, sampleFrame);
                     }
         }
         else if (gateGun != null && (bool)syncLive.Invoke(null, new object[] { gateGun }))
@@ -4266,6 +4273,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                     SyncEmit(gateGun.PickupObjectId, "shadow_projectile", s.GetInstanceID(), s.sprite.GetInstanceID());
             }
         }
+        if (traceView) TraceBoundBeams(phase, sampleFrame);
         foreach (Renderer r in gateRenderers)
             if (Visible(r)) gateDrawn.Add(r.gameObject.GetInstanceID());
         gateLive.UnionWith(gateDrawn);
@@ -4553,6 +4561,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             Patch(AccessTools.Method(typeof(BasicBeamController), "CreateReflectedBeam"), null, "P3Reflected");
             Patch(AccessTools.Method(typeof(FireSubBeamSynergyProcessor), "CreateSubBeam", new[] { typeof(Projectile), typeof(Vector2), typeof(Vector2) }), null, "P3SubBeam");
             Patch(spawn, null, "P3PoolBorn");
+            Patch(AccessTools.Method(typeof(Gun), "BeginFiringBeam", new[] { typeof(ProjectileModule) }), "P3RootBefore", "P3RootAfter");
             harmony.Patch(drive, prefix: new HarmonyMethod(typeof(BeamDriveHook), "Before"),
                 finalizer: new HarmonyMethod(typeof(BeamDriveHook), "End"));
             Patch(AccessTools.Method(t, "LocalBeamStarted"), null, "P3BeamStarted");
@@ -5308,7 +5317,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         {
             __state=Current; Current=default(DriveBirth);
             var p=active;
-            if (p!=null && !p.gateLocal && p.gateArmed && __0==p.remoteSlot && __2!=null)
+            if (p!=null && !p.gateLocal && p.gateArmed && __2!=null)
                 Current=new DriveBirth { Gun=__2, Slot=__0, Epoch=p.derivedEpoch, Operation=__10 };
         }
         public static void End(DriveBirth __state) { Current=__state; }
@@ -5316,6 +5325,65 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     struct BeamBirth { internal DriveBirth Drive; internal int Gen; internal Projectile Shot; internal bool VerifiedRoot; }
     readonly Dictionary<BeamController,BeamBirth> shadowBirths = new Dictionary<BeamController,BeamBirth>();
     int shadowBirthEpoch = -1;
+    // Native BeginFiringBeam writes this invocation's module row and LastProjectile,
+    // then appends that very row. Do not adopt an old beam in the gun's list.
+    struct RootBefore { internal ModuleShootData Row; internal BeamController Prior; internal int Count, Epoch; internal DriveBirth Drive; }
+    static void P3RootBefore(Gun __instance, ProjectileModule __0, out RootBefore __state)
+    {
+        __state=default(RootBefore); var p=active; ModuleShootData row;
+        if (p==null || !p.gateArmed || p.gateLocal || __instance==null || !ReferenceEquals(p.gateGun,__instance)
+            || __0==null || __instance.ActiveBeams==null || __instance.RuntimeModuleData==null
+            || !__instance.RuntimeModuleData.TryGetValue(__0,out row) || row==null) return;
+        __state=new RootBefore { Row=row, Prior=row.beam, Count=__instance.ActiveBeams.Count,
+            Epoch=p.derivedEpoch, Drive=BeamDriveHook.Current };
+    }
+    static void P3RootAfter(Gun __instance, ProjectileModule __0, RootBefore __state, bool __runOriginal)
+    {
+        var p=active; var row=__state.Row; ModuleShootData current;
+        if (!__runOriginal || p==null || row==null || p.derivedEpoch!=__state.Epoch || __instance==null
+            || !ReferenceEquals(p.gateGun,__instance) || __instance.RuntimeModuleData==null
+            || !__instance.RuntimeModuleData.TryGetValue(__0,out current) || !ReferenceEquals(current,row)
+            || __instance.ActiveBeams==null || __instance.ActiveBeams.Count!=__state.Count+1
+            || !ReferenceEquals(__instance.ActiveBeams[__state.Count],row)) return;
+        var beam=row.beam;
+        if (!p.ShadowScope(beam) || ReferenceEquals(beam,__state.Prior)
+            || !ReferenceEquals(beam.projectile,__instance.LastProjectile)) return;
+        var d=__state.Drive;
+        if (d.Gun!=null && (!ReferenceEquals(d.Gun,__instance) || d.Epoch!=p.derivedEpoch || d.Slot!=p.remoteSlot)) return;
+        if (d.Gun==null) d=new DriveBirth { Gun=__instance, Epoch=p.derivedEpoch, Slot=p.remoteSlot }; // operation unknown
+        if (p.shadowBirthEpoch!=p.derivedEpoch) { p.shadowBirths.Clear(); p.shadowBirthEpoch=p.derivedEpoch; }
+        int currentGen, registered;
+        // Module rows may alias the same live root. Its first verified borrow owns the operation.
+        if (p.gateBorrow.TryGetValue(beam.projectile,out currentGen)
+            && p.beamGenerations.TryGetValue(beam,out registered) && currentGen==registered) return;
+        int gen=p.ObserveNativeBorrow(beam.projectile);
+        p.shadowBirths[beam]=new BeamBirth { Drive=d, Gen=gen, Shot=beam.projectile, VerifiedRoot=true };
+        p.beamGenerations[beam]=gen; p.gateProjectiles.Add(beam.projectile);
+    }
+
+    readonly HashSet<BeamController> sampledBeams = new HashSet<BeamController>();
+    void TraceCensusBeam(BeamController beam,string phase,int sampleFrame)
+    {
+        if (beam!=null && sampledBeams.Add(beam)) TraceNativeView(beam,phase,sampleFrame);
+    }
+    bool CurrentCensusBeam(BeamController b)
+    {
+        int current, registered;
+        return b!=null && b.projectile!=null && b.gameObject.activeInHierarchy
+            && ReferenceEquals(b.gameObject,b.projectile.gameObject) && gateProjectiles.Contains(b.projectile)
+            && (gateLocal ? BeamScope(b) && ReferenceEquals(b.Gun,gateGun) : ShadowScope(b))
+            && gateBorrow.TryGetValue(b.projectile,out current) && current>0
+            && beamGenerations.TryGetValue(b,out registered) && registered==current;
+    }
+    readonly List<BeamController> boundBeamScratch = new List<BeamController>();
+    void TraceBoundBeams(string phase,int sampleFrame)
+    {
+        boundBeamScratch.Clear();
+        foreach (var b in beamGenerations.Keys)
+            if (CurrentCensusBeam(b)) boundBeamScratch.Add(b);
+        foreach (var b in boundBeamScratch) TraceCensusBeam(b,phase,sampleFrame);
+        boundBeamScratch.Clear();
+    }
     // Postfix of the actual OnSpawned borrow, inside the receiving DriveShadowGun call.
     // The explicit operation argument belongs to that drive; never sample a hand later.
     static void P3PoolBorn(Projectile __instance, bool __runOriginal)
@@ -5346,7 +5414,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         if (b.VerifiedRoot) return b.Drive.Operation;
         if (gateGun.ActiveBeams!=null)
             foreach (var data in gateGun.ActiveBeams) if (data!=null && ReferenceEquals(data.beam,beam))
-            { b.VerifiedRoot=true; shadowBirths[beam]=b; return b.Drive.Operation; }
+            { b.VerifiedRoot=true; shadowBirths[beam]=b; beamGenerations[beam]=gen; gateProjectiles.Add(beam.projectile); return b.Drive.Operation; }
         return 0;
     }
     bool ShadowParentCurrent(BeamEdge e)
@@ -5395,7 +5463,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         BeamEdge prior;
         if (cg == pg || (beamEdges.TryGetValue(child, out prior) && prior.Epoch == derivedEpoch && prior.Cg == cg)) return;
         var e = new BeamEdge { Parent=parent.GetInstanceID(), Child=child.GetInstanceID(), Pg=pg, Cg=cg, Epoch=derivedEpoch, Shadow=!gateLocal, BirthOperationId=gateLocal ? 0 : FrozenBeamOperation(parent,pg), ParentBeam=parent };
-        beamGenerations[child]=cg; beamEdges[child]=e; EmitBeamEdge(e,why);
+        beamGenerations[child]=cg; gateProjectiles.Add(child.projectile); beamEdges[child]=e; EmitBeamEdge(e,why);
     }
     static void P3Reflected(BasicBeamController __instance, BasicBeamController __result, bool __runOriginal)
     {

@@ -63,6 +63,8 @@ public class Shot{public uint id;} public class Frame{public Shot shot;public by
 public class Row{public Projectile projectile;public Frame frame;}
 public class Mod{public Hashtable localPlayerMeshes=new Hashtable();}
 public class ProbeTrail3328{
+    sealed class P4SpawnWitness {} // BeginGunGate only clears the P4 cache in this projection.
+    readonly Dictionary<Projectile, P4SpawnWitness> p4Prefabs = new Dictionary<Projectile, P4SpawnWitness>();
     readonly HashSet<int> frozenCaptures=new HashSet<int>(),beamGenerations=new HashSet<int>();
     void ForgetFrozen(int gen){} void PublishFrozen(Projectile s,uint w,int g){}
     void ClearMeshBirths(){} // Other projection verifies mesh registry state.

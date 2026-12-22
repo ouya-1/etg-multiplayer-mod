@@ -15,13 +15,15 @@ public enum VFXPoolType {None,All,SequentialGroups,RandomGroups,Single} public c
 public class Projectile:Component{public bool SkipDistanceElapsedCheck;public object Owner;public Gun PossibleSourceGun;public Sprite sprite;public string name="a"; public BeamController beam; public T GetComponent<T>() where T:class{return beam as T;}}
 static class Time{public static int frameCount=1;}bool owner=true;
 public class F{public uint id=9;public ushort template=7;public int spriteId=13,flags=17,position=8;public Projectile projectile;}
-public class Row{public F frame=new F();}public class Mod{public Hashtable remoteGunVisuals=new Hashtable(); public Hashtable localPlayerShots=new Hashtable();}Mod syncModInst=new Mod();
+public class Row{public F frame=new F();}public class Mod{public List<BeamController> shadowBeams=new List<BeamController>();public Hashtable remoteGunVisuals=new Hashtable(); public Hashtable localPlayerShots=new Hashtable();}Mod syncModInst=new Mod();
 FieldInfo sf=typeof(Row).GetField("frame"),si=typeof(F).GetField("id"),st=typeof(F).GetField("template");
 static object Read(object x,object obj){return x;}static object GateField(object x,string n){return x.GetType().GetField(n).GetValue(x);}
 static int SyncGun(object x,ushort t){return t;}string gateCase="case";
 public List<string> rows=new List<string>();void Add(string t,string x){rows.Add(t+":"+x);}
-public class BeamController:Component{public Projectile projectile;public object Owner,Gun;}
-public class ProjectileModule{public enum ShootStyle {Charged,Single}; public ShootStyle shootStyle;} public class Volley{public List<object> projectiles;} int remoteSlot=1; bool gateFlashSeen; static object StateOwner(object o,string n){return o;} class Visual {public ushort gunId=7,lastOperationId=9;public bool drawReady=true;public GameObject go=new GameObject();} public class BeamEntry{public BeamController beam;} public class Gun{public List<BeamEntry> ActiveBeams=new List<BeamEntry>(); public bool usesContinuousMuzzleFlash; public VFXPool finalMuzzleFlashEffects,CriticalMuzzleFlashEffects,muzzleFlashEffects; public ProjectileModule DefaultModule; public Volley Volley,modifiedFinalVolley,OptionalReloadVolley;public object CurrentOwner;public int PickupObjectId=7;}
+public class BeamController:Component{public Projectile projectile;public object Owner,Gun;public void GetComponentsInChildren<T>(bool inactive,List<T> result){result.AddRange(base.GetComponentsInChildren<T>(inactive));}}
+HashSet<int> gateLive=new HashSet<int>();List<Renderer> gateBeamChildren=new List<Renderer>();
+void WatchRenderer(Renderer r){} void SyncEmit(int gun,string route,long entity,int visual,string proof,int? sampleFrame){rows.Add(route+":"+sampleFrame);}
+public class ProjectileModule{public enum ShootStyle {Charged,Single}; public ShootStyle shootStyle;} public class Volley{public List<object> projectiles;} int remoteSlot=1; bool gateFlashSeen; static object StateOwner(object o,string n){return o;} class Visual {public ushort gunId=7,lastOperationId=9;public bool drawReady=true;public GameObject go=new GameObject();} public class ModuleShootData{public BeamController beam;} public class Gun{public Projectile LastProjectile; public Dictionary<ProjectileModule,ModuleShootData> RuntimeModuleData=new Dictionary<ProjectileModule,ModuleShootData>();public List<ModuleShootData> ActiveBeams=new List<ModuleShootData>(); public bool usesContinuousMuzzleFlash; public VFXPool finalMuzzleFlashEffects,CriticalMuzzleFlashEffects,muzzleFlashEffects; public ProjectileModule DefaultModule; public Volley Volley,modifiedFinalVolley,OptionalReloadVolley;public object CurrentOwner;public int PickupObjectId=7;}
 public class Sprite{public Renderer renderer;}public class RobotechProjectile:Projectile{public Data baseData=new Data();public int GetElapsedDistance(){return 0;}}
 public class Data{public int range=8;}public class PlayerController{public Gun CurrentGun;}
 public class TrailController{}void TrackTrailBirth(TrailController t,Projectile p,int g){}
@@ -43,8 +45,29 @@ $c+=(Part '    static string MuzzleFields(' '    void WatchFlash(')
 $c+=(Part '    public static void GunGateBirth(' '    void TraceProduction(')
 $c+=(Part '    string ViewBorrowField(' '    readonly List<int> trailIndices')
 $c+=(Part '    bool MeshEpoch(' '    bool MeshOrigin(')
-$c+=(Part '    void AddCensus(' '    int[] Census(')
+$c+=(Part '    void AddCensusView(' '    int[] Census(')
 $c+=(Part '    sealed class BeamEdge' '    int audioGameThread;')
+# Preserve each actual call site's phase/frame operands; use a minimal JSON payload.
+$census=Part '    int[] Census(' '    // Raw P4 witnesses'
+$c+='void ExerciseCensusFrames(string phase){int sampleFrame=Time.frameCount;Time.frameCount++;'
+$m=[regex]::Matches($census,'(?s)AddCensusView\("(mesh_view|shot_visual)",[^;]+?,\s*([^,;]+?),\s*([^,;]+?)\);')
+if($m.Count -ne 3 -or $m[0].Groups[1].Value -ne 'shot_visual' -or $m[1].Groups[1].Value -ne 'mesh_view' -or $m[2].Groups[1].Value -ne 'mesh_view'){throw 'Census view branches missing'}
+foreach($x in $m){$c+='AddCensusView("'+$x.Groups[1].Value+'","{\"id\":1",'+$x.Groups[2].Value+','+$x.Groups[3].Value+');'}
+# Project the real shot_census call's final argument, just as for the three view calls.
+$cm=[regex]::Matches($census,'(?s)\bAddCensus\([^;]+,\s*(?<frame>[^,;\r\n]+?)\s*\);')
+if($cm.Count -ne 1 -or !$cm[0].Value.Contains('",\"phase\":" + Quote(phase)')){throw 'real shot_census call/phase missing'}
+$frame=$cm[0].Groups['frame'].Value.Trim()
+$c+='AddCensus("{\"phase\":"+Quote(phase),'+$frame+');}'
+# Mutate only the real call site's frame operand in memory. A writer-clock mutant must fail the same proof.
+$lateCall=[regex]::Replace($cm[0].Value,',\s*'+[regex]::Escape($frame)+'\s*\);$',', Time.frameCount);')
+$mutant=$census.Replace($cm[0].Value,$lateCall)
+$late=[regex]::Match($mutant,'(?s)\bAddCensus\([^;]+,\s*(?<frame>[^,;\r\n]+?)\s*\);')
+if(!$late.Success -or $late.Groups['frame'].Value.Trim() -cne 'Time.frameCount'){throw 'shot_census mutant invalid'}
+$c+='void ExerciseLateCensusFrame(string phase){int sampleFrame=Time.frameCount;Time.frameCount++;AddCensus("{\"phase\":"+Quote(phase),'+$late.Groups['frame'].Value+');}'
+$c+='void ExerciseShadowList(string phase,int sampleFrame){bool traceView=true;var mod=syncModInst;'
+$c+=(Part '            foreach (BeamController b in (IEnumerable)GateField(mod, "shadowBeams"))' '            foreach (DictionaryEntry row in (IDictionary)GateField(mod, "teammateShots"))')
+$c+='}'
+if(!$census.Contains('int sampleFrame = Time.frameCount;') -or !$census.Contains('sampledBeams.Clear();') -or !$census.Contains('TraceBoundBeams(phase, sampleFrame);') -or !$s.Contains('"P3RootBefore", "P3RootAfter"')){throw 'P3E census/birth hookup'}
 $c+=@'
 static void Check(bool yes,string label){if(!yes)throw new Exception(label);}
 static void CheckBind(P3C p,BeamController beam,bool body,bool sub,bool expect,string role){
@@ -59,7 +82,47 @@ static void CheckBind(P3C p,BeamController beam,bool body,bool sub,bool expect,s
 static P3C New(out Projectile a,out Row r){var p=active=new P3C();p.gateGun.CurrentOwner=p.gateOwner;((PlayerController)p.gateOwner).CurrentGun=p.gateGun;p.traceShotPath=p.traceNativeView=true;Time.frameCount=7;
 a=new Projectile{Owner=p.gateOwner,SkipDistanceElapsedCheck=true};r=new Row();r.frame.projectile=a;return p;}
 static void Register(P3C p,Projectile a,Row r){GatePoolSpawn(a);ulong old;GateCaptureBefore(p.syncModInst,a,out old);p.syncModInst.localPlayerShots[a]=r;GateCaptureAfter(p.syncModInst,a,old,true);}
-public static void Run(){Projectile a;Row row;var p=New(out a,out row);var live=new Renderer{id=77,sharedMaterial=new Material{shader=new Shader{dead=true}}};
+static void P3E(){
+ Projectile a;Row fake;var p=New(out a,out fake);p.ExerciseCensusFrames("fire");
+ Check(p.rows.Count==4&&p.rows.TrueForAll(x=>x.Contains(":r:7:1:")&&x.Contains("\"phase\":\"fire\""))&&p.rows[3].StartsWith("shot_census:r:7:1:")&&p.rows[3].Contains("\"nativeFrame\":7")&&Time.frameCount==8,"entry frame not clock-at-write");
+ p.rows.Clear();p.ExerciseLateCensusFrame("fire");Check(p.rows.Count==1&&!p.rows[0].StartsWith("shot_census:r:8:1:")&&p.rows[0].StartsWith("shot_census:r:9:1:")&&p.rows[0].Contains("\"nativeFrame\":9"),"write-clock mutant must fail entry-frame proof");
+ foreach(int mode in new[]{0,1,2,3,4,5,6,7,8}){
+ p=New(out a,out fake);p.gateLocal=false;var gun=p.gateGun;var mod=new ProjectileModule();var row=new ModuleShootData();
+ gun.RuntimeModuleData.Add(mod,row);var root=new BasicBeamController{id=41,Gun=gun,Owner=p.gateOwner,projectile=a};a.beam=root;a.gameObject=root.gameObject;
+ if(mode==5)row.beam=root;
+ DriveBirth prev=default(DriveBirth);
+ if(mode!=1)BeamDriveHook.Before(mode==7?2:1,mode==6?new Gun():gun,(ushort)(mode==8?0:9),out prev);
+ RootBefore before;P3RootBefore(gun,mod,out before);
+ row.beam=root;gun.LastProjectile=mode==4?new Projectile():a;if(mode!=3)gun.ActiveBeams.Add(row);
+ P3RootAfter(gun,mod,before,mode!=2);if(mode!=1)BeamDriveHook.End(prev);
+ if(mode>=2&&mode!=8){Check(!p.gateBorrow.ContainsKey(a)&&!p.beamGenerations.ContainsKey(root),"invalid root accepted "+mode);continue;}
+ // Non-pooled root: neither GatePoolSpawn nor LocalBeamStarted was called.
+ Check(p.gateBorrow.ContainsKey(a)&&p.gateProjectiles.Contains(a),"missing real root");
+ var modB=new ProjectileModule();var rowB=new ModuleShootData();gun.RuntimeModuleData.Add(modB,rowB);
+ int frozen=p.gateBorrow[a];BeamDriveHook.Before(1,gun,10,out prev);P3RootBefore(gun,modB,out before);
+ rowB.beam=root;gun.ActiveBeams.Add(rowB);P3RootAfter(gun,modB,before,true);BeamDriveHook.End(prev);
+ Check(p.gateBorrow[a]==frozen&&p.beamGenerations[root]==frozen&&p.FrozenBeamOperation(root,frozen)==(mode==0?9:0),"second module must not relabel same borrow");
+ gun.ActiveBeams.Clear();
+ var c=new BasicBeamController{id=42,Gun=gun,Owner=p.gateOwner,projectile=new Projectile{Owner=p.gateOwner}};c.projectile.beam=c;
+ BeamDriveHook.Before(1,gun,10,out prev);P3Reflected(root,c,true);BeamDriveHook.End(prev);
+ P3BeamEnd(c);Check(p.rows.Count==2&&p.rows[0].Contains("reflected_birth")&&p.rows[1].Contains("destroying")&&p.rows.TrueForAll(x=>x.StartsWith("shadow_beam_derived:")&&x.Contains("\"parentInstance\":41")&&x.Contains("\"childInstance\":42")&&(mode==0?x.Contains("\"operationId\":9,"):!x.Contains("operationId"))),"nonpool reflected op "+mode);
+ p.rows.Clear();p.sampledBeams.Clear();p.TraceNativeView(a,"drain",23);p.TraceBoundBeams("drain",23);p.TraceBoundBeams("drain",23);
+ Check(p.rows.Count==2&&p.rows.TrueForAll(x=>x.StartsWith("shot_view:r:23:1:")&&x.Contains("\"phase\":\"drain\""))&&p.rows[1].Contains("\"instance\":41,"),"bound pair once after removal from list");
+ p.rows.Clear();p.sampledBeams.Clear();root.gameObject.activeInHierarchy=false;p.TraceBoundBeams("drain",24);root.gameObject.activeInHierarchy=true;
+ root.Owner=new object();p.TraceBoundBeams("drain",24);root.Owner=p.gateOwner;GatePoolSpawn(a);p.TraceBoundBeams("drain",24);
+ P3BeamEnd(root);p.TraceBoundBeams("drain",24);Check(p.rows.Count==0,"retired/inactive/foreign/reborrowed beam");}
+ foreach(string fault in new[]{"retired","foreign","reborrow"}){
+ p=New(out a,out fake);p.gateLocal=false;var gun=p.gateGun;var mod=new ProjectileModule();var row=new ModuleShootData();
+ gun.RuntimeModuleData.Add(mod,row);var b=new BasicBeamController{id=41,Gun=gun,Owner=p.gateOwner,projectile=a,renderers=new[]{new Renderer()}};
+ a.beam=b;a.gameObject=b.gameObject;RootBefore start;P3RootBefore(gun,mod,out start);row.beam=b;gun.LastProjectile=a;gun.ActiveBeams.Add(row);P3RootAfter(gun,mod,start,true);
+ p.syncModInst.shadowBeams.Add(b);p.ExerciseShadowList("drain",23);p.TraceBoundBeams("drain",23);
+ Check(p.rows.Count==2&&p.rows[0]=="shadow_beam:23"&&p.rows[1].StartsWith("shot_view:r:23:1:"),"live original list + supplemental exactly once");
+ p.rows.Clear();p.sampledBeams.Clear();
+ if(fault=="retired")P3BeamEnd(b);else if(fault=="foreign")b.Owner=new object();else GatePoolSpawn(a);
+ p.ExerciseShadowList("drain",24);p.TraceBoundBeams("drain",24);
+ Check(p.syncModInst.shadowBeams.Count==1&&p.rows.Count==0,"original shadow list must reject "+fault);}
+}
+public static void Run(){P3E();Projectile a;Row row;var p=New(out a,out row);var live=new Renderer{id=77,sharedMaterial=new Material{shader=new Shader{dead=true}}};
 a.renderers=new[]{null,new Renderer{dead=true},live,new Renderer{id=78},new Renderer{id=79,sharedMaterial=new Material()}};
 Register(p,a,row);Check(p.rows.Count==0&&p.frozenCaptures.Count==1,"unconfirmed leaked");
 Time.frameCount=12;live.enabled=false;live.id=88;row.frame.flags=99;a.renderers=new Renderer[0];p.floor=2;p.roomName="later";
@@ -90,7 +153,7 @@ parent=new BasicBeamController{id=31,projectile=a,Gun=p.gateGun,Owner=p.gateOwne
 child=new BasicBeamController{id=32,projectile=new Projectile{Owner=p.gateOwner},Gun=p.gateGun,Owner=p.gateOwner};child.projectile.beam=child;
 P3Reflected(parent,child,true);Check(p.rows.Count==0,"no known parent lifetime");
 DriveBirth previous;BeamDriveHook.Before(1,p.gateGun,(ushort)(known?9:0),out previous);
-GatePoolSpawn(a);P3PoolBorn(a,true);p.gateGun.ActiveBeams.Add(new BeamEntry{beam=parent});P3BeamStarted(parent);BeamDriveHook.End(previous);
+GatePoolSpawn(a);P3PoolBorn(a,true);p.gateGun.ActiveBeams.Add(new ModuleShootData{beam=parent});P3BeamStarted(parent);BeamDriveHook.End(previous);
 hand.lastOperationId=10;p.gateGun.ActiveBeams.Clear();BeamDriveHook.Before(1,p.gateGun,10,out previous);GatePoolSpawn(child.projectile);P3PoolBorn(child.projectile,true);P3Reflected(parent,child,true);BeamDriveHook.End(previous);
 string op=known?",\"operationId\":9":"";
 string ids=",\"parentInstance\":31,\"parentBorrowGen\":"+p.gateBorrow[a]+",\"childInstance\":32,\"childBorrowGen\":"+p.gateBorrow[child.projectile];
@@ -119,3 +182,5 @@ if(!(Part '    public static void SyncDriverEvent(' '    static int ParseJsonInt
 if(!$s.Contains('Patch(spawn, null, "P3PoolBorn")') -or !$s.Contains('prefix: new HarmonyMethod(typeof(BeamDriveHook), "Before")') -or !$s.Contains('finalizer: new HarmonyMethod(typeof(BeamDriveHook), "End")')){throw 'missing receiver birth hooks'}
 'PASS P3D R2: 2 exact-row controls, 4 birth/destroy rows: 9 -> slot 10 stays 9; unknown -> slot 10 omits operationId'
 'PASS P3D: ordinary muzzle omission vs observed/continuous unknown, nonstandard real beam type+generation, explicit sample frame, native + view skip flag, impact yes/no/null, remote factory operation + stale lifetime negatives'
+
+'PASS P3E C#5: four real Census call sites share entry frame/phase; shot_census write-clock mutant rejected; cross-module same borrow keeps frozen operation; original list and drain reject retired/foreign/reborrow.'
