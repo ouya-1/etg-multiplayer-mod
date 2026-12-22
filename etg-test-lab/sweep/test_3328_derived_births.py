@@ -325,6 +325,49 @@ def attachment_leg():
 
 
 class Attachments(unittest.TestCase):
+    def test_l5_chain_needs_admission_unique_receiver_and_exact_parent_route(self):
+        for mode in ("shot","shadow","unbound","foreign","reused","no-end","dual","wrong-gen","shadow-no-op","wrong-parent",
+                     "split-gen","same-shadow-renderer","same-shot-renderer","empty","no-indices","no-vertices"):
+            with self.subTest(mode=mode):
+                r,fire=attachment_leg()
+                src=of(r,"host","mesh_source_wire")[0]["payload"];src["part"]=33
+                view=next(x for x in of(r,"client","mesh_view") if x["payload"]["key"]==71)
+                end=next(x for x in of(r,"client","mesh_end") if x["payload"]["wire"]==71)
+                view["payload"]["part"]=33;end["payload"]["part"]=33
+                of(r,"client","shot_visual")[0]["payload"]["renderer"] = view["payload"]["renderer"] if mode=="same-shot-renderer" else -402
+                if mode in ("empty","no-indices"): view["payload"]["effectiveIndices"]=0
+                if mode in ("empty","no-vertices"): view["payload"]["vertices"]=0
+                if mode!="unbound":
+                    add(r,"host","gun_stop","chain_mesh_birth",actorSlot=0,part=33,leaseEpoch=1,
+                        sourceShot=101 if mode!="foreign" else 999,borrowGen=1,meshWire=71,filter=-85)
+                if mode=="reused":add(r,"host","gun_stop","chain_mesh_conflict",meshWire=71)
+                if mode=="no-end":r["client"].remove(end)
+                if mode=="dual":
+                    cp=dict(view,payload=dict(view["payload"],renderer=-777));r["client"].insert(r["client"].index(end),cp)
+                if mode in ("shadow","shadow-no-op","wrong-parent","split-gen","same-shadow-renderer"):
+                    r["host"].remove(of(r,"host","shot_source_wire")[0]);r["client"].remove(of(r,"client","shot_visual")[0])
+                    of(r,"client","client_sync_witness")[0]["payload"].update(route="shadow_projectile",entityId=-702,visualId=-702)
+                    fire["payload"].update(shot77=0,shadow=1)
+                    if mode!="shadow-no-op":add(r,"host","gun_stop","chain_source_operation",actorSlot=0,sourceShot=101,borrowGen=1,operationId=7)
+                    add(r,"client","tail_begin","chain_shadow_birth",ownerSlot=0,instance=-702,borrowGen=5,operationId=7)
+                    q=add(r,"client","tail_begin","shot_view",instance=-702,object=-3702,phase="fire",drawing=True,renderer=-402,
+                          chainBorrowGen=4 if mode=="wrong-parent" else 5)
+                    q["frame"]=fire["frame"];q["payload"]["kind"]="Projectile"
+                    if mode=="same-shadow-renderer": q["payload"]["renderer"]=view["payload"]["renderer"]
+                    if mode=="split-gen":
+                        alt=add(r,"client","tail_begin","shot_view")
+                        alt["frame"]=q["frame"];alt["payload"].update(q["payload"],chainBorrowGen=6)
+                if mode=="wrong-gen":view["payload"]["generation"]=0
+                got=grade(r)
+                self.assertEqual("GREEN" if mode in ("shot","shadow") else "RED",got["status"],got["issues"])
+                expected = {"split-gen":"CHAIN_SHADOW_BORROW_CONFLICT",
+                            "same-shadow-renderer":"CHAIN_PARENT_RENDERER_UNPROVEN",
+                            "same-shot-renderer":"CHAIN_PARENT_RENDERER_UNPROVEN",
+                            "empty":"CHAIN_DRAW_GEOMETRY_UNPROVEN","no-indices":"CHAIN_DRAW_GEOMETRY_UNPROVEN",
+                            "no-vertices":"CHAIN_DRAW_GEOMETRY_UNPROVEN"}
+                if mode in expected:
+                    self.assertIn(expected[mode], str(got["issues"]))
+
     def test_projectile_and_two_certified_nonprimary_parts(self):
         r, _ = attachment_leg()
         result = grade(r)

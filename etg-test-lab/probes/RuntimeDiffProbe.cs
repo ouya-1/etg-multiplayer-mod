@@ -3799,17 +3799,50 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
 
     // Stamp the actual 0x79 registry admission. A census alone cannot distinguish
     // a retained row from a new registration after a pooled projectile is borrowed again.
+    static object ChainOrigin(MeshFilter filter, Projectile source, object row)
+    {
+        var sprite=GateField(row,"sprite") as tk2dTiledSprite;
+        if(sprite==null || !ReferenceEquals(sprite.GetComponent<MeshFilter>(),filter)) return null;
+        object found=null;
+        foreach(var mod in source.GetComponents<ChainLightningModifier>())
+            if(mod!=null && ReferenceEquals(mod.projectile,source) && ReferenceEquals(GateField(mod,"m_extantLink"),sprite))
+            { if(found!=null) return null; found=mod; }
+        return found;
+    }
     sealed class MeshBirth
     {
         internal object Registry, Row;
         internal Projectile Source;
         internal MeshFilter Filter;
-        internal int Gen, Part;
+        internal int Gen, Part, Epoch, Slot;
+        internal string Case;
+        internal object Chain;
         internal bool Sent;
     }
     Action<MeshFilter, object, Projectile, int, uint, int, bool> trailRegistration = null;
     readonly Dictionary<uint,MeshBirth> meshBirths = new Dictionary<uint,MeshBirth>();
-    void ClearMeshBirths() { meshBirths.Clear(); }
+    void ClearMeshBirths() { meshBirths.Clear(); chainCandidate=null; }
+    // Confirm() is one accepted stock-shadow discharge per sample for this exact hand.
+    Projectile chainCandidate;
+    int chainCandidateGen;
+    static void ChainShotConfirmed(Gun __0, Projectile __1, bool __result, bool __runOriginal)
+    {
+        var p=active;
+        if(p==null || !p.gateLocal || !p.gateArmed || !__runOriginal || !__result || __1==null
+            || !ReferenceEquals(__0,p.gateGun) || !p.GateOwnerMatches(__1)) return;
+        p.chainCandidate=__1; p.chainCandidateGen=p.ObserveNativeBorrow(__1);
+    }
+    static void ChainPulseSample(Gun __0, ushort __2, byte __result, bool __runOriginal)
+    {
+        var p=active; int gen;
+        if(p==null || !p.gateLocal || !p.gateArmed || !__runOriginal || !ReferenceEquals(p.gateGun,__0)) return;
+        var shot=p.chainCandidate; p.chainCandidate=null;
+        if(shot==null || (__result & 128)==0 || __2==0 || !p.GateOwnerMatches(shot)
+            || !p.MeshEpoch(shot,out gen) || gen!=p.chainCandidateGen) return;
+        p.Add("chain_source_operation","{\"caseId\":"+Quote(p.gateCase)+",\"actorSlot\":"+Num(p.gateSlot)
+            +",\"sourceShot\":"+Num(shot.GetInstanceID())+",\"borrowGen\":"+Num(gen)+",\"operationId\":"+Num(__2)+"}");
+    }
+    Func<MeshFilter,Projectile,object,object> chainOrigin=null;
     bool MeshEpoch(Projectile source, out int gen)
     {
         if (!gateBorrow.TryGetValue(source, out gen) || gen <= 0) return false;
@@ -3857,16 +3890,25 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             if (wire == 0) return;
             // A reused mesh wire in this case is ambiguous, even if its new source is ineligible.
             bool unique = !p.meshBirths.ContainsKey(wire) && p.UniqueMeshWire((IDictionary)__instance, __0, wire);
+            MeshBirth previous;
+            if(p.meshBirths.TryGetValue(wire,out previous) && previous!=null && previous.Part==33)
+                p.Add("chain_mesh_conflict","{\"caseId\":"+Quote(p.gateCase)+",\"meshWire\":"+Num(wire)+"}");
             p.meshBirths[wire] = null;
             var source = GateField(__1, "projectile") as Projectile;
             int gen = 0, part = Convert.ToInt32(GateField(frame, "part"));
+            object chain = part==33 && source!=null && p.chainOrigin!=null ? p.chainOrigin(__0,source,__1) : null;
             bool valid = unique && source != null && source.GetInstanceID() != 0 && __0.GetInstanceID() != 0
-                && p.MeshEpoch(source, out gen) && p.MeshOrigin(__0, source, gen)
+                && p.MeshEpoch(source, out gen) && (part==33 ? chain!=null && p.GateOwnerMatches(source) : p.MeshOrigin(__0, source, gen))
                 && part >= 0 && part <= 255 && !(bool)GateField(frame, "primaryBeam");
             if (p.trailRegistration != null) p.trailRegistration(__0, __1, source, gen, wire, part, valid);
             if (!valid) return;
             p.meshBirths[wire] = new MeshBirth { Registry = __instance, Row = __1, Source = source,
-                Filter = __0, Gen = gen, Part = part };
+                Filter = __0, Gen = gen, Part = part, Case=p.gateCase, Slot=p.gateSlot, Epoch=p.derivedEpoch, Chain=chain };
+            if(part==33)
+                p.Add("chain_mesh_birth","{\"caseId\":"+Quote(p.gateCase)+",\"actorSlot\":"+Num(p.gateSlot)
+                    +",\"sourceShot\":"+Num(source.GetInstanceID())+",\"borrowGen\":"+Num(gen)
+                    +",\"meshWire\":"+Num(wire)+",\"part\":"+Num(part)+",\"filter\":"+Num(__0.GetInstanceID())
+                    +",\"leaseEpoch\":"+Num(p.derivedEpoch)+"}");
         }
         catch (Exception e) { p.SyncFault(e); }
     }
@@ -3885,7 +3927,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             if (h == null || (bool)GateField(f, "primaryBeam") || Convert.ToInt32(GateField(f, "part")) != b.Part
                 || (uint)GateField(h, "id") != kv.Key || !UniqueMeshWire(live, b.Filter, kv.Key)
                 || !MeshEpoch(b.Source, out gen) || gen != b.Gen || !RootedParent(b.Source, gen)
-                || !MeshOrigin(b.Filter, b.Source, gen)) continue;
+                || b.Case!=gateCase || b.Slot!=gateSlot || b.Epoch!=derivedEpoch
+                || (b.Part==33 ? chainOrigin==null || !ReferenceEquals(b.Chain,chainOrigin(b.Filter,b.Source,b.Row)) : !MeshOrigin(b.Filter, b.Source, gen))) continue;
             Add("mesh_source_wire", "{\"caseId\":" + Quote(gateCase) + ",\"actorSlot\":" + Num(gateSlot)
                 + ",\"sourceShot\":" + Num(b.Source.GetInstanceID()) + ",\"borrowGen\":" + Num(gen)
                 + ",\"meshWire\":" + Num(kv.Key) + ",\"part\":" + Num(b.Part) + ",\"filter\":" + Num(b.Filter.GetInstanceID()) + "}");
@@ -3981,6 +4024,43 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         SampleNativeView(source, phase, extra, value => Add("shot_view", value, roomName, sampleFrame, floor));
     }
 
+    sealed class AliasLease
+    {
+        internal int Epoch, Gen, Op; internal BeamController Beam; internal Projectile Shot;
+        internal Dictionary<int,Renderer> Children = new Dictionary<int,Renderer>();
+    }
+    readonly Dictionary<int,AliasLease> aliasLeases=new Dictionary<int,AliasLease>();
+    int aliasEpoch=-1;
+    string AliasFields(Component source, Renderer renderer, string phase)
+    {
+        if(gateLocal || !gateArmed || renderer==null || string.IsNullOrEmpty(phase)) return "";
+        var shot=source as Projectile;
+        var beam=source as BeamController;
+        if(beam==null && shot!=null) beam=shot.GetComponent<BeamController>();
+        if(beam==null || !ShadowScope(beam) || !ReferenceEquals(beam.gameObject,source.gameObject)) return "";
+        if(shot==null) shot=beam.projectile;
+        int gen;
+        if(shot==null || !ReferenceEquals(shot,beam.projectile) || !gateBorrow.TryGetValue(shot,out gen) || gen<=0) return "";
+        int op=FrozenBeamOperation(beam,gen);
+        if(op<=0) return "";
+        if(aliasEpoch!=derivedEpoch) {aliasLeases.Clear();aliasEpoch=derivedEpoch;}
+        AliasLease l; int id=beam.GetInstanceID();
+        if(!aliasLeases.TryGetValue(id,out l) || l.Gen!=gen) {
+            if(phase!="fire" || aliasLeases.Count>=512) return "";
+            l=new AliasLease {Beam=beam,Shot=shot,Gen=gen,Op=op,Epoch=derivedEpoch};aliasLeases[id]=l;
+        }
+        if(!ReferenceEquals(l.Beam,beam) || !ReferenceEquals(l.Shot,shot) || l.Op!=op) return "";
+        int ri=renderer.GetInstanceID();
+        if(!l.Children.ContainsKey(ri) && l.Children.Count<64) l.Children.Add(ri,renderer);
+        string retired="";
+        foreach(var item in l.Children)
+            if(item.Value==null || !item.Value.gameObject.activeInHierarchy || !item.Value.transform.IsChildOf(beam.transform))
+                retired+=(retired.Length==0 ? "" : ",")+Num(item.Key);
+        string role=ReferenceEquals(renderer.transform,beam.transform) ? "root" :
+            (ImpactField(beam,renderer).EndsWith(":true",StringComparison.Ordinal) && renderer.transform.IsChildOf(beam.transform) ? "impact" : "");
+        return ",\"aliasBeam\":"+Num(id)+",\"aliasShot\":"+Num(shot.GetInstanceID())+",\"aliasGen\":"+Num(gen)
+            +",\"aliasOp\":"+Num(op)+",\"aliasRole\":"+Quote(role)+",\"retiredRenderers\":["+retired+"]";
+    }
     void SampleNativeView(Component source, string phase, string extra, Action<string> emit)
     {
         var missile = source as RobotechProjectile;
@@ -3990,6 +4070,9 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         var beam = source as BeamController;
         fields += ",\"isBeamController\":" + Yes(beam != null) + DistanceField(source as Projectile ?? (beam == null ? null : beam.projectile));
         fields += ViewBorrowField(source);
+        int chainGen;
+        if(!gateLocal && source is Projectile && GateOwnerMatches((Projectile)source)
+            && gateBorrow.TryGetValue((Projectile)source,out chainGen) && chainGen>0) fields+=",\"chainBorrowGen\":"+Num(chainGen);
         if (beam != null && !gateLocal) fields += ShadowFields(beam);
         fields += extra;
         if (missile != null)
@@ -4005,7 +4088,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             var material = renderer.sharedMaterial;
             var shader = material == null ? null : material.shader;
             sampled = true;
-            emit(fields + (beam == null ? "" : ImpactField(beam, renderer) + ReceiverRendererFields(beam, renderer)) + ",\"renderer\":" + Num(renderer.GetInstanceID()) + ",\"type\":" + Quote(renderer.GetType().Name)
+            emit(fields + AliasFields(source,renderer,phase) + (beam == null ? "" : ImpactField(beam, renderer) + ReceiverRendererFields(beam, renderer)) + ",\"renderer\":" + Num(renderer.GetInstanceID()) + ",\"type\":" + Quote(renderer.GetType().Name)
                 + ",\"layer\":" + Num(renderer.gameObject.layer) + ",\"drawing\":" + Yes(Visible(renderer))
                 + ",\"seenByCamera\":" + Yes(renderer.isVisible) + ",\"shader\":" + Quote(shader == null ? null : shader.name) + "}");
         }
@@ -4265,6 +4348,20 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         catch (Exception e) { p.SyncFault(e); return new int[9]; }
     }
 
+    // A chain attachment earns a draw only for submitted triangles of its own filter.
+    string ChainReceiverFields(Renderer renderer, int frameVertices)
+    {
+        int used = -1;
+        try
+        {
+            var filter = renderer == null ? null : renderer.GetComponent<MeshFilter>();
+            used = EffectiveTrailIndices(filter == null ? null : filter.sharedMesh);
+        }
+        catch (Exception) { } // Unreadable is not geometric evidence.
+        return ",\"drawing\":" + Yes(Visible(renderer) && frameVertices > 0 && used > 0)
+            + ",\"effectiveIndices\":" + Num(used);
+    }
+
     void AddCensusView(string type, string payload, string phase, int sampleFrame)
     {
         Add(type, payload + ",\"phase\":" + Quote(phase) + "}", roomName, sampleFrame, floor);
@@ -4333,7 +4430,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                         + ",\"shader\":" + Quote(material == null ? "" : material.shader.name) + ",\"drawing\":" + Yes(Visible(r))
                         + ",\"seenByCamera\":" + Yes(r.isVisible) + ",\"bounds\":" + Quote(r.bounds.ToString())
                         + ",\"position\":" + Quote(s.transform.position.ToString()) + ",\"scale\":" + Quote(s.scale.ToString())
-                        + ",\"collection\":" + Quote(s.Collection.name) + ",\"visual\":" + s.GetInstanceID(), phase, sampleFrame);
+                        + ",\"collection\":" + Quote(s.Collection.name) + ",\"renderer\":" + Num(r.GetInstanceID())
+                        + ",\"visual\":" + s.GetInstanceID(), phase, sampleFrame);
                 }
                 WatchRenderer(r);
                 if (Visible(r)) wire++;
@@ -4351,11 +4449,14 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                     int knownPart, part = Convert.ToInt32(GateField(frame, "part"));
                     ulong key = (ulong)row.Key;
                     trailViewParts[key] = trailViewParts.TryGetValue(key, out knownPart) && knownPart != part ? -1 : part;
+                    int vertices = Convert.ToInt32(GateField(frame, "vertexCount"));
+                    string geo = part == 33 ? ChainReceiverFields(r, vertices) + ",\"seenByCamera\":"
+                        : ",\"drawing\":" + Yes(Visible(r)) + ReceiverTrailGeometry(r) + ",\"seenByCamera\":";
                     AddCensusView("mesh_view", "{\"caseId\":" + Quote(gateCase)
                         + ",\"ownerSlot\":" + Num(gateSlot) + ",\"primary\":" + Yes(((byte)GateField(frame, "flags") & 16) != 0) + ",\"key\":" + Num((uint)(ulong)row.Key) + ",\"part\":" + GateField(frame, "part")
-                        + ",\"vertices\":" + GateField(frame, "vertexCount") + ",\"generation\":" + GateField(row.Value, "generation")
-                        + ",\"epoch\":" + Num(epoch) + ",\"renderer\":" + Num(r.GetInstanceID()) + ",\"drawing\":" + Yes(Visible(r))
-                        + ReceiverTrailGeometry(r) + ",\"seenByCamera\":" + Yes(r.isVisible) + ",\"bounds\":" + Quote(r.bounds.ToString()), phase, sampleFrame);
+                        + ",\"vertices\":" + Num(vertices) + ",\"generation\":" + GateField(row.Value, "generation")
+                        + ",\"epoch\":" + Num(epoch) + ",\"renderer\":" + Num(r.GetInstanceID())
+                        + geo + Yes(r.isVisible) + ",\"bounds\":" + Quote(r.bounds.ToString()), phase, sampleFrame);
                 }
                 WatchRenderer(r);
                 if (Visible(r)) mesh++;
@@ -4694,6 +4795,10 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             Patch(AccessTools.Method(typeof(BasicBeamController), "CreateReflectedBeam"), null, "P3Reflected");
             Patch(AccessTools.Method(typeof(FireSubBeamSynergyProcessor), "CreateSubBeam", new[] { typeof(Projectile), typeof(Vector2), typeof(Vector2) }), null, "P3SubBeam");
             Patch(spawn, null, "P3PoolBorn");
+            chainOrigin=ChainOrigin;
+            var shotHand=t.GetNestedType("ShadowShotHand",BindingFlags.NonPublic);
+            Patch(AccessTools.Method(shotHand,"Confirm"),null,"ChainShotConfirmed");
+            Patch(AccessTools.Method(shotHand,"Sample"),null,"ChainPulseSample");
             Patch(AccessTools.Method(typeof(Gun), "BeginFiringBeam", new[] { typeof(ProjectileModule) }), "P3RootBefore", "P3RootAfter");
             harmony.Patch(drive, prefix: new HarmonyMethod(typeof(BeamDriveHook), "Before"),
                 finalizer: new HarmonyMethod(typeof(BeamDriveHook), "End"));
@@ -4926,8 +5031,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             + (hand == 0 ? "" : ",\"handId\":" + Num(hand) + ",\"operationId\":" + Num(operation)) + proof + "}", roomName, sampleFrame, floor);
     }
 
-    public struct SyncState { internal bool valid, beam; internal Projectile previous; internal int id; }
-    public static void SyncBefore(int __0, object __1, Gun __2, ushort __6, byte __8, out SyncState __state)
+    public struct SyncState { internal bool valid, beam; internal Projectile previous; internal int id, operation; }
+    public static void SyncBefore(int __0, object __1, Gun __2, ushort __6, byte __8, ushort __10, out SyncState __state)
     {
         __state = default(SyncState);
         var p = active;
@@ -4959,6 +5064,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 if (!isSecondary) p.proofShadow = __2;
             }
             __state.id = __2.PickupObjectId;
+            __state.operation = (__8 & 128)!=0 ? __10 : 0;
             __state.previous = Read(p.syncLast, __2) as Projectile;
             __state.beam = (bool)p.syncLive.Invoke(null, new object[] { __2 });
             __state.valid = true;
@@ -4995,6 +5101,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                         && p.GateOwnerMatches(v) && v.gameObject.activeInHierarchy)
                     {
                         int gen = p.ObserveNativeBorrow(v);
+                        if(__state.operation>0) p.Add("chain_shadow_birth","{\"caseId\":"+Quote(p.gateCase)+",\"ownerSlot\":"+Num(p.gateSlot)
+                            +",\"instance\":"+Num(v.GetInstanceID())+",\"borrowGen\":"+Num(gen)+",\"operationId\":"+Num(__state.operation)+"}");
                         p.Add("shadow_trail_source", "{\"caseId\":" + Quote(p.gateCase) + ",\"ownerSlot\":" + Num(p.gateSlot)
                             + ",\"sourceShot\":" + Num(v.GetInstanceID()) + ",\"borrowGen\":" + Num(gen)
                             + ",\"trailEpoch\":" + Num(p.derivedEpoch) + ",\"gun\":" + Num(__state.id) + "}");
