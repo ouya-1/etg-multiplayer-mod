@@ -45,7 +45,7 @@ for ($dir = Get-Item ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../off
 CheckPath $src
 $proto = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerProtocol.cs')
 if ($proto -notmatch 'public const byte Revision\s*=\s*255;' -or
-    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*410;') { throw 'Expected current wire 255/410' }
+    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*411;') { throw 'Expected current wire 255/411' }
 $constants = [regex]::Matches($proto, '(?m)^ +public const (?:int|byte|uint) (?:Revision|CompatibilityRevision|EnvelopeSize|DatagramBudget|MaxInnerPayload|Magic|ScopeFloor) = [^;]+;').Value -join [Environment]::NewLine
 $m = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerPlayerMeshes.cs')
 $s = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerCompatShadowGuns.cs')
@@ -63,10 +63,16 @@ $engine = $engine.Replace('public bool SkipDistanceElapsedCheck;', @'
     public bool SkipDistanceElapsedCheck;
     public Action<Projectile> OnDestruction;
     public ProjectileData baseData = new ProjectileData();
+    public ProjectileImpactVFXPool hitEffects = new ProjectileImpactVFXPool();
     public void OnSpawned() {}
     public void OnDespawned() {}
 '@)
-$types = Slice $i 'internal static class CompatProjectileImpactVfxKind' 'internal sealed class CompatProjectileImpactVfxBurstLimiter'
+# The native fixture has a deterministic current projectile. The non-default selector must not use it.
+$engine = $engine.Replace('public int CloneSourceIndex = -1;', @'
+    public int CloneSourceIndex = -1;
+    public Projectile GetCurrentProjectile() { return projectiles[0]; }
+'@)
+$types = Slice $i 'internal static class CompatProjectileImpactVfxKind' 'public partial class EtgMultiplayerPlugin'
 $shadow = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerShadowPlayer.cs')
 $weapon = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerWeapons.cs')
 $shot = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerPlayerShots.cs')
@@ -95,13 +101,18 @@ $members = @(
     Slice $m 'private void OnGenericBeamDirty' 'private void ApplyPlayerMeshVisual'
     Slice $m 'private void RelayPlayerMeshPacket' 'private static long MeshWireSignature'
     Slice (ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerPlayerShots.cs')) 'private static ulong PlayerShotKey' 'private static tk2dBaseSprite PlayerShotSprite'
+    ([regex]::Match($weapon,'(?m)^\s*internal const ushort NoRemoteGun = [^;]+;').Value)
+    Slice $m 'private ushort FromWireGunId' 'internal sealed class RemoteWeaponDescriptor'
+    Slice $shot 'private static bool TryGunShotModule' 'private NetworkProjectile DescribeGunShot'
     Slice $i 'private readonly CompatProjectileImpactVfxReceiverState compatProjectileImpactReceiver' 'private readonly CompatProjectileImpactVfxBurstLimiter'
-    Slice $i 'private void HandleCompatProjectileImpactVfxUplink' 'private ProjectileImpactVFXPool ResolveCompatImpactVfxPool'
+    Slice $i 'private readonly CompatProjectileImpactVfxBurstLimiter compatProjectileImpactReceiverLimiter' 'private static int compatProjectileImpactReplayDepth'
+    Slice $i 'private void HandleCompatProjectileImpactVfxUplink' '// Pure visual-only replay'
     Slice $f 'private sealed class NetworkProjectile' 'internal sealed class Peer'
     Slice $f 'private static byte[] MakeRawGenericBeamPacket' 'private static int totalChecks'
 ) -join [Environment]::NewLine
 $body = @'
 public class ProjectileData { public float range; }
+public class ProjectileImpactVFXPool {}
 namespace EtgMultiplayer {
 using System.Runtime.InteropServices;
 using Stopwatch = System.Diagnostics.Stopwatch;
@@ -297,6 +308,10 @@ class EtgMultiplayerPlugin {
     }
 
     readonly byte[] impact=new byte[CompatProjectileImpactVfxWire.PacketSize];
+    readonly byte[] enemyImpact=new byte[CompatProjectileImpactVfxWire.GenericEnemySize];
+    byte[] expectedImpact;
+    float fixtureTime;
+    float ImpactVfxNowSeconds() { return fixtureTime; }
     readonly CompatAttachedVfxWire.Record[] record=new CompatAttachedVfxWire.Record[1];
     readonly byte[] attached=new byte[CompatAttachedVfxWire.HeaderSize+CompatAttachedVfxWire.RecordSize];
     readonly CompatAttachedVfxRelay host=new CompatAttachedVfxRelay(), client=new CompatAttachedVfxRelay();
@@ -304,11 +319,12 @@ class EtgMultiplayerPlugin {
     Action<byte[]> forward;
     int impacts, relayed, local, remote, packets;
     uint expectedSeq;
-    void PlayCompatProjectileImpactVfxVisual(ref CompatProjectileImpactVfxEvent ev) {
-        Check(ev.Sequence==expectedSeq,"impact replay"); impacts++;
+    void PlayCompatProjectileImpactVfxVisual(ref CompatProjectileImpactVfxEvent ev,Projectile actual,ProjectileImpactVFXPool pool) {
+        Projectile expected=ev.GenericEnemy ? child : shot;
+        Check(ev.Sequence==expectedSeq && actual==expected && pool==expected.hitEffects,"impact replay/selected pool"); impacts++;
     }
     void RelayWrappedPoseForOrigin(byte[] data,ushort floor,Peer peer) {
-        Check(data==impact && BitConverter.ToUInt32(data,8)==expectedSeq,"impact payload"); relayed++;
+        Check(data==expectedImpact && BitConverter.ToUInt32(data,8)==expectedSeq,"impact payload"); relayed++;
     }
     void AttachLocal(CompatAttachedVfxPlaybackRequest req) { Check(req.EventSeq==expectedSeq,"attachment"); local++; }
     void AttachRemote(CompatAttachedVfxPlaybackRequest req) { Check(req.EventSeq==expectedSeq,"downlink"); remote++; }
@@ -318,10 +334,27 @@ class EtgMultiplayerPlugin {
     }
     void Hit(byte slot,uint seq,uint key,byte kind,bool accept,byte flags=0) {
         expectedSeq=seq;
-        var ev=new CompatProjectileImpactVfxEvent { Slot=slot, Sequence=seq, ProjectileEventKey=key, Kind=kind, Flags=flags };
-        Check(CompatProjectileImpactVfxWire.TryWrite(impact,0,ref ev,ProtocolRevision),"impact write");
+        var ev=new CompatProjectileImpactVfxEvent { Slot=slot, Sequence=seq, ProjectileEventKey=key, Kind=kind, Flags=flags, WireGunId=7 };
+        expectedImpact=ev.GenericEnemy ? enemyImpact : impact;
+        if(ev.GenericEnemy) {
+            Check(DescribeImpactSource(gun,child.gameObject,ref ev) && ev.SourceKind==1 && ev.SourceModule==0 && ev.SourceVariant==1,
+                "actual emitted variant, not default");
+        }
+        if(ev.EnemyPool>=CompatProjectileImpactVfxRules.SharkKilled) {
+            uint one=CompatProjectileImpactVfxWire.ScaleCode(1f);
+            ev.PackedScale=one | (one<<10) | (one<<20);
+        }
+        Check(expectedImpact.Length==(ev.GenericEnemy ? 51 : 48)
+            && CompatProjectileImpactVfxWire.TryWrite(expectedImpact,0,ref ev,ProtocolRevision),"impact wire size/write");
+        CompatProjectileImpactVfxEvent read;
+        Check(CompatProjectileImpactVfxWire.TryRead(expectedImpact,ProtocolRevision,out read),"impact must decode before dedup");
+        if(ev.GenericEnemy) {
+            Projectile actual;
+            Check(ResolveCompatImpactVfxPool(ref read,out actual)==child.hitEffects && actual==child,"valid actual source before dedup");
+        }
+        fixtureTime+=0.125f; // Keep independent hits outside the production visual burst window.
         int want=impacts+(accept ? 1 : 0);
-        HandleCompatProjectileImpactVfxUplink(impact,peers[slot]);
+        HandleCompatProjectileImpactVfxUplink(expectedImpact,peers[slot]);
         Check(impacts==want && relayed==want,"impact dedup or forward");
     }
     void Pair(uint seq,bool accept,byte slot=1) {
@@ -339,6 +372,10 @@ class EtgMultiplayerPlugin {
         Pair(serial-1,false); Pair(serial,false);
     }
     void Events(Func<long> bytes) {
+        var db=new PickupObjectDatabase();
+        while(db.Objects.Count<7) db.Objects.Add(null);
+        db.Objects.Add(gun); PickupObjectDatabase.Instance=db;
+        gun.DefaultModule.projectiles.Add(shot); gun.DefaultModule.projectiles.Add(child);
         peers[1]=new Peer { assignedSlot=1 }; peers[2]=new Peer { assignedSlot=2 };
         Check(CompatApi.RegisterAttachedVfx("fixture:fx",new object()),"registration");
         record[0].sourceWireItemId=824; record[0].effectKey="fixture:fx";
@@ -347,7 +384,8 @@ class EtgMultiplayerPlugin {
         Hit(1,11,101,2,false); // duplicate sequence with a different projectile key
         Pair(12,true,2); Pair(11,true,2);
         Hit(1,15,22,5,true); Hit(1,14,22,2,false); Hit(1,14,23,2,true);
-        Hit(1,17,24,1,true,1); Hit(1,16,24,3,false);
+        Hit(1,17,24,1,true,1); Hit(1,16,24,3,false); // well-formed generic enemy hit on terminal key
+        Hit(1,16,26,3,true); Hit(1,16,26,3,false); // same selector and seq, fresh key; then exact duplicate
         Hit(1,1024,24,4,false); Hit(1,13,25,1,true); // rejected terminal cannot shift the window
         Pair(100,true); Pair(37,true); Pair(37,false); Pair(36,false);
         Pair(0x80000064u,false); Pair(164,true); Pair(101,true); Pair(100,false);
@@ -365,10 +403,15 @@ class EtgMultiplayerPlugin {
         serial=1000;
         Warm("impact + attached 12/11, duplicate, terminal, wrap, slot/binding reset",VfxStep,bytes);
         Check(compatProjectileImpactReceiver.TrackedKeyCount==512,"event ring bound");
+        peers[3]=new Peer { assignedSlot=3 };
+        Hit(3,1,1,1,true);
+        Hit(3,2,2,3,true,CompatProjectileImpactVfxRules.SharkSurvived);
+        Hit(3,3,3,3,true,CompatProjectileImpactVfxRules.SharkKilled);
+        Hit(3,4,4,3,true,CompatProjectileImpactVfxRules.Tiger);
     }
     static int Main() {
         try {
-            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410,"protocol epochs");
+            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==411,"protocol epochs");
             var method=typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread",Type.EmptyTypes);
             Check(method!=null,"allocation counter required");
             var bytes=(Func<long>)Delegate.CreateDelegate(typeof(Func<long>),method);

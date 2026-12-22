@@ -4281,6 +4281,15 @@
       "review": "Restored high-priority P1 offline test verified passing."
     },
     {
+      "path": "offline/Presentation/test_3328_charged_impact_vfx.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Runs the production impact selector, wire codec, and receiver against charged tiers, invalid addresses, and legacy packet lengths in memory."
+    },
+    {
       "path": "offline/Presentation/test_3328_detached_trail_lifetime.ps1",
       "capabilities": [
         "offline",

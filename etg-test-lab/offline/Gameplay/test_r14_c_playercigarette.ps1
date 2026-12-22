@@ -534,10 +534,10 @@ public partial class EtgMultiplayerPlugin {
     }
     public static int Main() {
         PickupObjectDatabase.item=new SpawnObjectPlayerItem { objectToSpawn=Prefab() };
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"wire revisions");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==411,"wire revisions");
         Parity(); AssemblyAndMalformed(); LossAndTimeout(); IdentityAndCleanup();
         long bytes=Warm();
-        Console.WriteLine("R14_C_PLAYERCIGARETTE checks={0} failures={1} parity=0..1000 fragments={2} warm=10000 sources=2 allocatedBytes={3} wire=255 compat=410 native=false network=false",
+        Console.WriteLine("R14_C_PLAYERCIGARETTE checks={0} failures={1} parity=0..1000 fragments={2} warm=10000 sources=2 allocatedBytes={3} wire=255 compat=411 native=false network=false",
             checks,failures,fragments,bytes);
         return failures==0?0:1;
     }

@@ -554,7 +554,7 @@ public partial class EtgMultiplayerPlugin {
     }
     public static int Main(){
         try{
-            Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==410,"version");
+            Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==411,"version");
             Check(PlayerBurnBurstWireTests.Main()==0&&PlayerItemPoofWireTests.Main()==0&&PlayerDownwellAfterImageWireTests.Main()==0,"legacy");
             new Mod().Events();new Mod().Windows();new Mod().Trails();new Mod().Hot();
             Console.WriteLine("R14B checks={0} failures=0 wire={1} compat={2} nativeUnityExecution=false network=false",checks,ProtocolRevision,WireProtocol.CompatibilityRevision);

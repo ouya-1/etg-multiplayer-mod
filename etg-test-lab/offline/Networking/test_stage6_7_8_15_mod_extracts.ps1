@@ -42,8 +42,8 @@ foreach ($m in @($protocol.Members; $units.Mod)) {
         }
     }
 }
-if ($constants.Revision -cne '255' -or $constants.CompatibilityRevision -cne '410' -or
-    $constants.PluginVersion -cne '"0.410.0"') { throw 'Protocol or plugin version changed' }
+if ($constants.Revision -cne '255' -or $constants.CompatibilityRevision -cne '411' -or
+    $constants.PluginVersion -cne '"0.411.0"') { throw 'Protocol or plugin version changed' }
 . (Join-Path $PSScriptRoot '../../contracts/test_simple_packet_range.ps1') -ProjectionOnly
 $index = New-PacketDomainIndex
 $heartbeat = @(Get-PacketOuterCases $index (Get-PacketDomainValidator $index B01) | Where-Object { ($_.Name -split '\.')[-1] -ceq 'MsgHeartbeat' })
@@ -464,7 +464,7 @@ namespace EtgMultiplayer {
         new EtgMultiplayerPlugin().Heartbeats();
         new EtgMultiplayerPlugin().Shutdown(true);
         new EtgMultiplayerPlugin().Shutdown(false);
-        return "STAGE6_7_8_15 PASS checks=" + checks + " failures=0 wire=255/410/0.410.0 C#5 in-memory; native=false";
+        return "STAGE6_7_8_15 PASS checks=" + checks + " failures=0 wire=255/411/0.411.0 C#5 in-memory; native=false";
     }
 }
     internal sealed class UdpTransport : EtgMultiplayerPlugin.Adapter {

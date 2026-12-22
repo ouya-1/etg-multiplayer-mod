@@ -242,7 +242,7 @@ public sealed class EnemyHitPoolTests
     void Wire() {
         Reset();
         Check(WireProtocol.Revision == HistoricalHitRevision, "historical hit wire revision");
-        Check(WireProtocol.CompatibilityRevision == 410, "current admission compatibility");
+        Check(WireProtocol.CompatibilityRevision == 411, "current admission compatibility");
         Console.WriteLine("WF-6 historical allocating oracle compatibility {0}; current admission {1}; hit wire {2}",
             HistoricalOracleCompatibility, WireProtocol.CompatibilityRevision, WireProtocol.Revision);
         PixelCollider collider = new PixelCollider();

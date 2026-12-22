@@ -320,10 +320,10 @@ $fixture += @'
         }
         public static int Main() {
             try {
-                Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 410,"protocol");
+                Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 411,"protocol");
                 Rebind(false); Rebind(true); NestedSend();
                 long bytes = Warm();
-                Console.WriteLine("R9_B_SESSION checks={0} failures=0 warm=10000 allocatedBytes={1} wire=255 compat=410 native=false network=false",checks,bytes);
+                Console.WriteLine("R9_B_SESSION checks={0} failures=0 warm=10000 allocatedBytes={1} wire=255 compat=411 native=false network=false",checks,bytes);
                 return 0;
             } catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         }

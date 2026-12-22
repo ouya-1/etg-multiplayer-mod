@@ -13,9 +13,14 @@ function Resolve-Source([string]$leaf) {
 }
 # Keep 409 git paths intact; only the working tree follows the leaf name.
 function Source($path) {
-    if ($generation -eq 410) { return [IO.File]::ReadAllText((Resolve-Source ([IO.Path]::GetFileName($path)))) }
-    $lines = git --no-optional-locks -C $repo show --no-ext-diff --no-textconv "$($prior):$path"
-    if ($LASTEXITCODE) { throw "Missing baseline: $prior $path" }
+    if ($generation -ge 410) {
+        $live = Resolve-Source ([IO.Path]::GetFileName($path))
+        if ($generation -eq 411) { return [IO.File]::ReadAllText($live) }
+        $path = [IO.Path]::GetRelativePath((Resolve-Path $repo).Path,$live).Replace('\','/')
+    }
+    $revision = if ($generation -eq 410) { 'd8493faa7c6b4450ca73ed84573b043982699157' } else { $prior }
+    $lines = git --no-optional-locks -C $repo show --no-ext-diff --no-textconv "$($revision):$path"
+    if ($LASTEXITCODE) { throw "Missing baseline: $revision $path" }
     $lines -join [Environment]::NewLine
 }
 function One($text,$regex) {
@@ -33,11 +38,11 @@ function Constants($text,$names) {
 }
 
 $code = "using System; using System.Collections.Generic; using System.Runtime.InteropServices;" + [Environment]::NewLine
-foreach ($generation in 409,410) {
+foreach ($generation in 409,410,411) {
     $protocol = Source 'src/Networking/EtgMultiplayerProtocol.cs'
     $id = Source 'src/Session/EtgMultiplayerIdentity.cs'
     $session = Source 'src/Session/EtgMultiplayerSession.cs'
-    $identityAccess = if ($generation -eq 410) { Source 'src/Session/EtgMultiplayerSessionAuthorityAccess.cs' } else { $id }
+    $identityAccess = if ($generation -ge 410) { Source 'src/Session/EtgMultiplayerSessionAuthorityAccess.cs' } else { $id }
     $runtime = Source 'src/Runtime/EtgMultiplayerMod.cs'
     $manifest = Source 'src/Gameplay/Combat/EtgMultiplayerProjectileDescriptor.cs'
     $dispatch = Source 'src/Networking/EtgMultiplayerPacketSession.cs'
@@ -52,11 +57,11 @@ foreach ($generation in 409,410) {
         }
         'static class WireProtocol {'
         Constants $protocol 'Revision CompatibilityRevision'
-        if ($generation -eq 410) { Constants $protocol 'BasePacketSize' }
+        if ($generation -ge 410) { Constants $protocol 'BasePacketSize' }
         '} static class ContentManifest {'
         Constants $manifest 'HelloFingerprintOffset HelloAttemptOffset HelloCompatibilityOffset HelloSize'
         '}'
-        if ($generation -eq 410) {
+        if ($generation -ge 410) {
             $owner = One (Source 'src/Session/EtgMultiplayerWireSessionAdmissionIdentityCore.cs') '^    internal static class WireSessionAdmissionIdentityCore\b.*?^    \}'
             # Keep the original counter/mutator checks, but compile the whole production owner.
             $null = One $owner '^            private long contentManifestRejections;'
@@ -65,7 +70,7 @@ foreach ($generation in 409,410) {
             $owner
         }
         'public class Gate {'
-        if ($generation -eq 410) {
+        if ($generation -ge 410) {
             One $identityAccess '^        private readonly WireSessionAdmissionIdentityCore\.State wireAdmission = new WireSessionAdmissionIdentityCore\.State\(\);'
         }
         Constants $id 'MsgHello HelloRequesterBoundBlankAck ProtocolRevision'
@@ -78,7 +83,7 @@ foreach ($generation in 409,410) {
         Method $session HandleSessionHello
         Method $session TryAdmitSlotAssignment
         # Keep the packet construction and all release checks through the identity gate.
-        if ($generation -eq 410) {
+        if ($generation -ge 410) {
             function Adapt-IdentityPort([string]$text) {
                 # The offline Gate itself supplies the live port's boundary values.
                 $text.Replace('EtgMultiplayerPlugin.ParticipantIdentityPort port, ', '').
@@ -184,10 +189,30 @@ public static class M6Admission {
         Check(host.Receive(content)==2,"content reject is not protocol reject");
         Check(peer.Assigned(slot) && peer.Pinned,"410 pin");
         Check(oldPeer.Assigned(oldHost.Assign(a)) && oldPeer.Pinned,"409 pin");
+        M411.Gate currentHost=new M411.Gate(), currentPeer=new M411.Gate();
+        M410.Gate priorHost=new M410.Gate(), priorPeer=new M410.Gate();
+        byte[] hello411=currentPeer.Hello(), hello410=priorPeer.Hello();
+        Check(hello411.Length==80 && hello411[6]==255 && BitConverter.ToInt32(hello411,60)==411,"411 Hello wire");
+        Check(currentHost.Receive(hello410)==4 && priorHost.Receive(hello411)==4,"410/411 Hello both rejected");
+        Check(currentHost.Receive(hello411)==0,"411 Hello admitted");
+        byte[] wrong410=priorHost.Assign(hello411), wrong411=currentHost.Assign(hello410), slot411=currentHost.Assign(hello411);
+        Check(slot411.Length==68 && slot411[7]==255 && BitConverter.ToInt32(slot411,48)==411,"411 SlotAssign wire");
+        Check(!currentPeer.Assigned(wrong410) && !currentPeer.Pinned,"410 assignment cannot pin 411");
+        Check(!priorPeer.Assigned(wrong411) && !priorPeer.Pinned,"411 assignment cannot pin 410");
+        foreach(int offset in new int[]{6,60,61,62,63}) {
+            byte[] bad=(byte[])hello411.Clone(); bad[offset]^=1; Check(currentHost.Receive(bad)==4,"411 Hello wire/revision byte "+offset);
+        }
+        foreach(int offset in new int[]{7,48,49,50,51}) {
+            byte[] bad=(byte[])slot411.Clone(); bad[offset]^=1; Check(!currentPeer.Assigned(bad) && !currentPeer.Pinned,"411 assignment byte "+offset);
+        }
+        byte[] badContent=(byte[])hello411.Clone(); badContent[40]^=1;
+        Check(currentHost.Receive(badContent)==2 && currentHost.Receive(new byte[6])==4,"411 content/short reasons");
+        Check(!currentPeer.Assigned(new byte[67]) && !currentPeer.Pinned,"411 short assignment");
+        Check(currentPeer.Assigned(slot411) && currentPeer.Pinned,"411 same-generation pin");
         return checks;
     }
 }
 '@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/warn:0'
 $checks = [M6Admission]::Run()
-"M6_ADMISSION PASS checks=$checks baseline=$prior wire=255 409<->410 rejected (Hello + SlotAssign); offline C#5, native=false network=false"
+"M6_ADMISSION PASS checks=$checks baseline=$prior wire=255 409<->410 and 410<->411 rejected; same-generation admitted (Hello + SlotAssign); offline C#5, native=false network=false"

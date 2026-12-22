@@ -21,6 +21,9 @@ function Part([string]$text, [string]$from, [string]$to) {
 }
 $constants = (Select-String -LiteralPath $protocol -Pattern '^\s*public const \w+ (Revision|CompatibilityRevision|Magic|EnvelopeSize|DatagramBudget|MaxInnerPayload|MsgEnemyHitBatchAck) =').Line -join "`n"
 $wire = Part $source 'internal static class CompatProjectileImpactVfxKind' 'public partial class EtgMultiplayerPlugin'
+$birth = (Part $source 'private readonly Dictionary<GameObject, GameObject> impactShotSources' 'public static IEnumerable<CodeInstruction>') + (Part $source 'public static GameObject SpawnImpactSourceShot' 'public static void CompatProjectileImpactTilePostfix')
+$birth=$birth.Replace('public static GameObject SpawnImpactSourceShot','private static GameObject SpawnImpactSourceShot').Replace('public static void CompatProjectileLifecycleResetPrefix','private static void CompatProjectileLifecycleResetPrefix')
+$module = Part (Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerPlayerShots.cs')) 'private static bool TryGunShotModule' 'private NetworkProjectile DescribeGunShot'
 $state = Part $source 'private readonly CompatProjectileImpactVfxSenderState' 'private void InstallCompatProjectileImpactVfxHooks('
 $vfx = Part $source 'private void CaptureCompatProjectileImpactVfx(' 'private static void ReplayCompatMidairPoolVfx('
 # Single and batch ACKs share the production ticket scope.
@@ -90,6 +93,7 @@ class GameObject {
     }
 }
 static class SpawnManager {
+    public static GameObject SpawnProjectile(GameObject prefab,Vector3 p,Quaternion q,bool ignoresPools) { return new GameObject(); }
     public static GameObject SpawnVFX(GameObject prefab,Vector3 p,Quaternion q,bool ignore) {
         return new GameObject { name=prefab.name };
     }
@@ -110,6 +114,7 @@ class SpeculativeRigidbody {
     public GameActor gameActor;
 }
 class Projectile {
+    public GameObject gameObject=new GameObject();
     public static float CurrentProjectileDepth=1.25f;
     static int nextID;
     readonly int id=++nextID;
@@ -125,9 +130,20 @@ class Projectile {
 }
 class SharkProjectile : Projectile { public VFXPool enemyNotKilledPool; public ParticleSystem ParticlesPrefab; }
 class TigerProjectile : Projectile {}
-class Module { public Projectile p; public Projectile GetCurrentProjectile() { return p; } }
-class VolleyDefinition { public List<Module> projectiles; }
-class Gun { public int PickupObjectId; public Module DefaultModule; public VolleyDefinition Volley; }
+class ProjectileModule {
+    public enum ShootStyle { Single, Charged } public ShootStyle shootStyle;
+    public class Charge { public Projectile Projectile; }
+    public List<Projectile> projectiles = new List<Projectile>();
+    public List<Charge> chargeProjectiles; public Projectile finalProjectile;
+    public ProjectileVolleyData finalVolley;
+    public Projectile GetCurrentProjectile() { return projectiles[0]; }
+}
+class ProjectileVolleyData { public List<ProjectileModule> projectiles = new List<ProjectileModule>(); }
+class Gun { public int PickupObjectId; public GameActor CurrentOwner;
+    public ProjectileModule singleModule; public ProjectileVolleyData RawSourceVolley, alternateVolley;
+    public ProjectileVolleyData Volley { get {return RawSourceVolley;} }
+    public ProjectileModule DefaultModule { get {return singleModule;} }
+}
 enum VFXPoolType { None,All,SequentialGroups,RandomGroups,Single }
 class VFXObject { public GameObject effect; }
 class Played { public GameObject visual; public float? height; public Vector3 position; }
@@ -189,6 +205,9 @@ class PunchoutGunController {}
 static class Time { public const float unscaledTime=10f; }
 public partial class EtgMultiplayerPlugin {
 $state
+$birth
+$module
+    static EtgMultiplayerPlugin Instance;
 $hitFields
 $tickets
 $writers
@@ -223,7 +242,9 @@ $vfx
     ushort ToWireGunId(int id) { return (ushort)id; }
     Peer PlayerShotPeer(byte slot) { return slot==(IsClient ? 0 : 1) ? peer : null; }
     Gun ResolveWireGun(ushort id) {
-        return model!=null && id==model.source ? new Gun { DefaultModule=new Module { p=model } } : null;
+        if (model==null || id!=model.source) return null;
+        var module=new ProjectileModule(); module.projectiles.Add(model);
+        return new Gun {singleModule=module, CurrentOwner=GameManager.Instance.PrimaryPlayer};
     }
     void SendWorldPacket(byte[] data,PeerHandle to) { sent.Add((byte[])data.Clone()); }
     void BroadcastWorldPacket(byte[] data) { sent.Add((byte[])data.Clone()); }
@@ -269,9 +290,22 @@ $vfx
             new Vector2(x+(right ? 1 : -1),6),new Vector2(0,1),target);
     }
     static byte[] HostPacket(Projectile p,bool right=true,float hp=0,bool terminal=true) {
-        var host=new EtgMultiplayerPlugin(null,false);
+        var prefab=new Projectile {source=p.source,hitEffects=p.hitEffects};
+        var host=new EtgMultiplayerPlugin(prefab,false);
+        bool ordinary=!(p is SharkProjectile) && !(p is TigerProjectile);
+        if (ordinary) {
+            host.Capture(p,8,right,hp,terminal);
+            Check(host.sent.Count==0,"ordinary without a birth is not captured");
+            Instance=host;
+            p.gameObject=SpawnImpactSourceShot(prefab.gameObject, Vector3.zero,Quaternion.identity,true,host.ResolveWireGun(p.source));
+        }
         host.Capture(p,8,right,hp,terminal);
         Check(host.sent.Count==1,"host capture");
+        if (ordinary) {
+            CompatProjectileLifecycleResetPrefix(p);
+            Check(!host.impactShotSources.ContainsKey(p.gameObject),"despawn forgets source");
+            Instance=null;
+        }
         return host.sent[0];
     }
     static CompatProjectileImpactVfxEvent Decode(byte[] data) {
@@ -334,8 +368,11 @@ $vfx
         var pool=Generic();
         var ordinary=new Projectile {source=PlainId,hitEffects=pool};
         var normal=HostPacket(ordinary);
-        new EtgMultiplayerPlugin(null).Expect(normal,"");
-        new EtgMultiplayerPlugin(new Projectile {source=PlainId}).Expect(normal,"");
+        Check(normal.Length==51 && normal[48]==1 && normal[49]==0 && normal[50]==0,"ordinary real birth address");
+        VFXComplex.trace.Clear();
+        Check(!new EtgMultiplayerPlugin(null).ReceiveCompatProjectileImpactVfx(normal)
+            && !new EtgMultiplayerPlugin(new Projectile {source=PlainId}).ReceiveCompatProjectileImpactVfx(normal)
+            && VFXComplex.trace.Count==0,"missing gun or pool rejected without replay");
         // DuctTape: actual specialized sender, ordinary held-gun ID on the wire.
         var shark=Shark(); shark.source=PlainId;
         var tiger=Tiger(); tiger.source=PlainId;
@@ -452,12 +489,12 @@ $vfx
         Check(client.sent.Count==3 && client.pendingEnemyHits.Count==0,"zero applied ACK cannot produce a kill");
     }
     public static int Main() {
-        Check(WireProtocol.CompatibilityRevision==410 && ProtocolRevision==255,"compat410 wire byte");
+        Check(WireProtocol.CompatibilityRevision==411 && ProtocolRevision==255,"compat411 wire byte");
         Directional();
         GenericFallback();
         SurvivingShark();
         AuthoritativeAck();
-        Console.WriteLine("PASS #2402: "+checks+" checks (Framework C# 5, compat410, 48B; Shark/Tiger, fallback, ACK)");
+        Console.WriteLine("PASS #2402: "+checks+" checks (Framework C# 5, compat411, 48B animal / 51B ordinary; Shark/Tiger, fallback, ACK)");
         return 0;
     }
 }

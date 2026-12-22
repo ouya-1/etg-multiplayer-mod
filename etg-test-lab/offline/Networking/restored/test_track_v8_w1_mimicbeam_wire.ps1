@@ -223,9 +223,9 @@ public static class W1Probe {
     }
 
     public static string Run() {
-        Check(Rev==255 && Protocol.CompatibilityRevision==410
+        Check(Rev==255 && Protocol.CompatibilityRevision==411
             && W1Before.EtgMultiplayer.WireProtocol.Revision==Rev
-            && W1Before.EtgMultiplayer.WireProtocol.CompatibilityRevision==Protocol.CompatibilityRevision
+            && W1Before.EtgMultiplayer.WireProtocol.CompatibilityRevision==410
             && New.Message==0xBA && New.HeaderSize==104 && New.ChunkVertices==44 && New.ChunkIndices==66,
             "protocol");
         Shape(0,0,1); Shape(4,6,1); Shape(44,66,1); Shape(48,69,2);

@@ -11,8 +11,8 @@ function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
 $wire = Resolve-EtgmSrc $root 'EtgMultiplayerGoopWire.cs'
 $protocol = Get-Content (Resolve-EtgmSrc $root 'EtgMultiplayerProtocol.cs') -Raw
-if ($protocol -notmatch 'const byte Revision\s*=\s*255;' -or $protocol -notmatch 'const int CompatibilityRevision\s*=\s*410;') {
-    throw 'Expected wire=255 compat=410'
+if ($protocol -notmatch 'const byte Revision\s*=\s*255;' -or $protocol -notmatch 'const int CompatibilityRevision\s*=\s*411;') {
+    throw 'Expected wire=255 compat=411'
 }
 $probe = @'
 using System;
@@ -215,7 +215,7 @@ public static class R8BGoopWire
     public static int Run()
     {
         Definitions(); Baseline(); Ops();
-        Console.WriteLine("R8B checks={0} failures={1} iterations={2} warmBytes={3} wire=255 compat=410 CLR={4}",
+        Console.WriteLine("R8B checks={0} failures={1} iterations={2} warmBytes={3} wire=255 compat=411 CLR={4}",
             checks, failures, N, warmBytes, Environment.Version);
         return failures;
     }
@@ -223,7 +223,7 @@ public static class R8BGoopWire
 '@
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$dir = (New-Item -ItemType Directory -Path (Join-Path $PSScriptRoot ('.r8b-' + [guid]::NewGuid().ToString('N')))).FullName
+$dir = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('.r8b-' + [guid]::NewGuid().ToString('N')))).FullName
 $cs = Join-Path $dir 'R8B.cs'
 $dll = Join-Path $dir 'R8B.dll'
 $oldTemp, $oldTmp = $env:TEMP, $env:TMP

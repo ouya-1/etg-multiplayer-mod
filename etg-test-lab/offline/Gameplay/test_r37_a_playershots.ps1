@@ -176,7 +176,7 @@ $cs += @'
     }
     public static void Run() {
         Check(MaxPeers == 3, "peer limit drift");
-        Check(Revision == 255 && CompatibilityRevision == 410 && PluginVersion == "0.410.0", "protocol drift");
+        Check(Revision == 255 && CompatibilityRevision == 411 && PluginVersion == "0.411.0", "protocol drift");
         new EtgMultiplayerPlugin().MaximumPacket();
         new EtgMultiplayerPlugin().Warm();
         Console.WriteLine("R37A failures=0 wire={0} compat={1} maxRows=240 admitted=235", Revision, CompatibilityRevision);
