@@ -66,6 +66,7 @@ namespace EtgMultiplayer
         private sealed class ProjectileAudioBorrow
         {
             internal Projectile projectile;
+            internal bool audienceFrozen;
             internal uint shot, generation, seq, binding;
             internal int destroyAt = -1, createdAt;
             internal byte slot;
@@ -218,11 +219,15 @@ namespace EtgMultiplayer
         {
             internal const int Capacity=64;
             internal const float Lifetime=2f;
-            internal struct Entry { internal AuthoredAudioDeliveryWire.Frame frame; internal ProjectileAudioBorrow borrow; internal float at; internal ulong order; }
+            internal struct Entry { internal AuthoredAudioDeliveryWire.Frame frame; internal Ticket ticket; internal float at; internal ulong order; }
             // Reserve a bound terminal before admitting a borrow. Retirement transfers the
             // reservation to ends, so later starts cannot fill the space owed to a playing loop.
             internal const int TerminalLimit=512;
-            internal readonly Dictionary<ProjectileAudioBorrow,ulong> reserved=new Dictionary<ProjectileAudioBorrow,ulong>();
+            internal sealed class Ticket {
+                internal object key; internal ulong identity; internal ProjectileAudioBorrow direct;
+                internal AuthoredAudioUplinkEndpoint source; internal object epoch; internal int queued; internal bool handed;
+            }
+            internal readonly Dictionary<object,Ticket> reserved=new Dictionary<object,Ticket>();
             internal readonly Queue<Entry> ends=new Queue<Entry>();
             internal ulong order;
             internal bool HasPending {get{return count!=0 || ends.Count!=0;}}
@@ -236,7 +241,7 @@ namespace EtgMultiplayer
         private void DropProjectileHostLane(ProjectileHostLane lane,Site7AudioTrace.Stage why)
         {
             while(lane.count!=0) {
-                var e=lane.queue[lane.first];e.frame.ShotWireId=e.borrow.shot;
+                var e=lane.queue[lane.first];if(e.ticket.direct!=null)e.frame.ShotWireId=e.ticket.direct.shot;
                 authoredAudioTransportState.site7.Record(true,e.frame,why);lane.Pop();projectileHostPending--;
             }
             while(lane.ends.Count!=0) {
@@ -247,13 +252,58 @@ namespace EtgMultiplayer
         private void StageProjectileHost(ProjectileAudioBorrow borrow,AuthoredAudioDeliveryWire.Frame frame,float now)
         {
             if(frame.OwnerSlot!=0 || frame.OwnerLease==0 || frame.OwnerLease>uint.MaxValue) return;
+            bool fresh=!borrow.audienceFrozen;
+            if(fresh && (frame.Kind==AuthoredAudioDeliveryWire.End || frame.EventKind==AuthoredAudioDeliveryWire.StopLoop))return;
+            borrow.audienceFrozen=true;
+            StageProjectileAudience(borrow,borrow,null,frame,now,fresh);
+        }
+        // One active generation per authenticated source/shot. Retired identities survive an
+        // uplink stream change; the bounded high-water window never reopens an evicted shot.
+        private bool StageProjectileRelay(AuthoredAudioUplinkEndpoint source,AuthoredAudioDeliveryWire.Frame frame,float now)
+        {
+            uint id=frame.ShotWireId;
+            object key;bool fresh=!source.projectileAudience.TryGetValue(id,out key);
+            if(fresh) {
+                if(source.projectileRetired[id%512]==id || (id<=source.projectileHigh && source.projectileHigh-id>=512))return false;
+                if(frame.Kind==AuthoredAudioDeliveryWire.End){CloseProjectileShot(source,id);return false;}
+                if(frame.EventKind==AuthoredAudioDeliveryWire.StopLoop)return false;
+                if(source.projectileAudience.Count>=ProjectileHostLane.TerminalLimit) {authoredAudioTransportState.site7.Record(true,frame,Site7AudioTrace.Stage.Full);CloseProjectileShot(source,id);return false;}
+                key=frame;source.projectileAudience.Add(id,key);
+            } else if(((AuthoredAudioDeliveryWire.Frame)key).BorrowGen!=frame.BorrowGen) {
+                authoredAudioTransportState.site7.Record(true,frame,Site7AudioTrace.Stage.Origin);return false;
+            }
+            StageProjectileAudience(key,null,source,frame,now,fresh);
+            if(frame.Kind==AuthoredAudioDeliveryWire.End) {source.projectileAudience.Remove(id);CloseProjectileShot(source,id);}
+            return true;
+        }
+        private static void CloseProjectileShot(AuthoredAudioUplinkEndpoint source,uint id)
+        {
+            if(id>source.projectileHigh)source.projectileHigh=id;
+            if(source.projectileHigh-id<512)source.projectileRetired[id%512]=id;
+        }
+        private void RetireProjectileRelay(AuthoredAudioUplinkEndpoint source)
+        {
+            // An old ordinary frame cannot cross the stream change. A receiver that already
+            // received that borrow still needs its exact End, on its original binding only.
+            foreach(object key in source.projectileAudience.Values) {
+                var end=(AuthoredAudioDeliveryWire.Frame)key;
+                end.Kind=AuthoredAudioDeliveryWire.End;end.EventKind=AuthoredAudioDeliveryWire.StopLoop;
+                end.Guid="projectile";end.Name="End";
+                StageProjectileAudience(key,null,source,end,Time.realtimeSinceStartup,false);
+                CloseProjectileShot(source,end.ShotWireId);
+            }
+            source.projectileAudience.Clear();source.projectileEpoch=new object();
+        }
+        private void StageProjectileAudience(object key,ProjectileAudioBorrow borrow,AuthoredAudioUplinkEndpoint source,
+            AuthoredAudioDeliveryWire.Frame frame,float now,bool fresh)
+        {
             ulong identity=(frame.OwnerLease<<32)|frame.BorrowGen;
             if(frame.Kind==AuthoredAudioDeliveryWire.End) {
-                for(int slot=1;slot<projectileHostLanes.Length;slot++) {
-                    var lane=projectileHostLanes[slot];ulong original;
-                    if(lane==null || !lane.reserved.TryGetValue(borrow,out original) || original!=identity) continue;
-                    lane.reserved.Remove(borrow);
-                    lane.ends.Enqueue(new ProjectileHostLane.Entry{frame=frame,borrow=borrow,at=now,order=++lane.order});
+                foreach(var lane in projectileHostLanes) {
+                    ProjectileHostLane.Ticket ticket;
+                    if(lane==null || !lane.reserved.TryGetValue(key,out ticket) || ticket.identity!=identity)continue;
+                    lane.reserved.Remove(key);
+                    lane.ends.Enqueue(new ProjectileHostLane.Entry{frame=frame,ticket=ticket,at=now,order=++lane.order});
                     projectileHostPending++;
                 }
                 return;
@@ -261,14 +311,16 @@ namespace EtgMultiplayer
             bool found=false;
             foreach(var pair in peers) {
                 Peer peer=pair.Value;
-                if(peer==null || peer.assignedSlot<=0 || peer.assignedSlot>MaxPeers || peer.originBinding==0 || peer.lastRx>=PeerTimeout) continue;
+                if(peer==null || peer.assignedSlot<=0 || peer.assignedSlot>MaxPeers || peer.originBinding==0 || peer.assignedSlot==frame.OwnerSlot || (fresh && peer.lastRx>=PeerTimeout)) continue;
+                if(fresh && source!=null && !ProjectileRecipientReady(peer,PeerTimeout))continue;
                 found=true;int slot=peer.assignedSlot;var lane=projectileHostLanes[slot];
                 if(lane==null) projectileHostLanes[slot]=lane=new ProjectileHostLane();
                 if(!ReferenceEquals(lane.peer,peer) || lane.binding!=peer.originBinding) {
                     DropProjectileHostLane(lane,Site7AudioTrace.Stage.TargetChanged);lane.peer=peer;lane.binding=peer.originBinding;
                 }
-                ulong original;bool known=lane.reserved.TryGetValue(borrow,out original);
-                if(known && original!=identity) {authoredAudioTransportState.site7.Record(true,frame,Site7AudioTrace.Stage.Origin);continue;}
+                ProjectileHostLane.Ticket ticket;bool known=lane.reserved.TryGetValue(key,out ticket);
+                if(!known && !fresh)continue;
+                if(known && ticket.identity!=identity) {authoredAudioTransportState.site7.Record(true,frame,Site7AudioTrace.Stage.Origin);continue;}
                 if(!known && lane.reserved.Count+lane.ends.Count>=ProjectileHostLane.TerminalLimit) {
                     authoredAudioTransportState.site7.Record(true,frame,Site7AudioTrace.Stage.Full);continue;
                 }
@@ -276,19 +328,30 @@ namespace EtgMultiplayer
                     var head=lane.queue[lane.first];
                     if(now>=head.at && now-head.at<ProjectileHostLane.Lifetime) {authoredAudioTransportState.site7.Record(true,frame,Site7AudioTrace.Stage.Full);continue;}
                     // Expired debt cannot occupy the last available slot before this frame's flush.
-                    head.frame.ShotWireId=head.borrow.shot;
+                    if(head.ticket.direct!=null)head.frame.ShotWireId=head.ticket.direct.shot;
+                    ForgetUnsent(lane,head.ticket);
                     authoredAudioTransportState.site7.Record(true,head.frame,Site7AudioTrace.Stage.Expired);lane.Pop();projectileHostPending--;
                 }
                 int tail=(lane.first+lane.count)%ProjectileHostLane.Capacity;
-                if(!known) lane.reserved.Add(borrow,identity);
-                lane.queue[tail]=new ProjectileHostLane.Entry{frame=frame,borrow=borrow,at=now,order=++lane.order};lane.count++;projectileHostPending++;
+                if(!known) {
+                    ticket=new ProjectileHostLane.Ticket{key=key,identity=identity,direct=borrow,source=source,epoch=source==null?null:source.projectileEpoch};
+                    lane.reserved.Add(key,ticket);
+                } else if(!lane.reserved.ContainsKey(key))lane.reserved.Add(key,ticket);
+                ticket.queued++;
+                lane.queue[tail]=new ProjectileHostLane.Entry{frame=frame,ticket=ticket,at=now,order=++lane.order};lane.count++;projectileHostPending++;
             }
             if(!found) authoredAudioTransportState.site7.Record(true,frame,Site7AudioTrace.Stage.NoAudience);
         }
+        private static void ForgetUnsent(ProjectileHostLane lane,ProjectileHostLane.Ticket ticket)
+        {
+            if(--ticket.queued==0 && !ticket.handed)lane.reserved.Remove(ticket.key);
+        }
+        private int projectileHostCursor;
         private void FlushProjectileHost(float now)
         {
             uint origin=projectileHostPending==0?0:LocalOriginBinding();
-            for(int slot=1;slot<projectileHostLanes.Length;slot++) {
+            int first=projectileHostCursor;projectileHostCursor=(first+1)%MaxPeers;
+            for(int offset=0;offset<MaxPeers;offset++) {int slot=1+(first+offset)%MaxPeers;
                 var lane=projectileHostLanes[slot];if(lane==null || lane.peer==null) continue;
                 Peer current;
                 if(!peers.TryGetValue(lane.peer.handle,out current) || !ReferenceEquals(current,lane.peer) ||
@@ -296,25 +359,34 @@ namespace EtgMultiplayer
                     (current.lastRx>=PeerTimeout && current.lastRx>=EffectivePeerTimeout(current))) {
                     DropProjectileHostLane(lane,Site7AudioTrace.Stage.TargetChanged);continue;
                 }
+                AuthoredAudioPeerDelivery dst;
+                if(!authoredAudioPeers.TryGetValue(current.handle,out dst) || !ReferenceEquals(dst.connection,current) || dst.binding!=lane.binding)dst=null;
+                if(dst!=null)dst.projectileWaiting=false;
+                int handed=0;
                 for(int i=0;i<32 && lane.HasPending;i++) {
                     bool end=lane.EndFirst;
-                    var entry=end?lane.ends.Peek():lane.queue[lane.first];var frame=entry.frame;frame.ShotWireId=entry.borrow.shot;
+                    var entry=end?lane.ends.Peek():lane.queue[lane.first];var frame=entry.frame;var ticket=entry.ticket;if(ticket.direct!=null)frame.ShotWireId=ticket.direct.shot;
+                    Peer src;
                     if(!end && (now<entry.at || now-entry.at>=ProjectileHostLane.Lifetime))
                         authoredAudioTransportState.site7.Record(true,frame,Site7AudioTrace.Stage.Expired);
-                    else if(origin==0) break; // Unknown authority is not a proven departure; original TTL still applies.
-                    else if(frame.OwnerLease!=origin)
+                    else if(end && !ticket.handed) { } // No matching ordinary frame reached the sender.
+                    else if(ticket.source!=null && ((!end && !ReferenceEquals(ticket.epoch,ticket.source.projectileEpoch)) || !peers.TryGetValue(ticket.source.handle,out src) || !ticket.source.Matches(src)))
+                        authoredAudioTransportState.site7.Record(true,frame,Site7AudioTrace.Stage.Origin);
+                    else if(ticket.source!=null && (!remotePlayers.TryGetValue(ticket.source.slot,out src) || !RemoteIdentityAdmitted(ticket.source.slot,ticket.source.binding,src)))break;
+                    else if(ticket.direct!=null && origin==0) break; // Unknown authority is not a proven departure; original TTL still applies.
+                    else if(ticket.direct!=null && frame.OwnerLease!=origin)
                         authoredAudioTransportState.site7.Record(true,frame,Site7AudioTrace.Stage.Origin);
                     else {
-                        AuthoredAudioPeerDelivery dst;
                         if(frame.ShotWireId==0 || !ProjectileRecipientReady(current,PeerTimeout) ||
-                            !authoredAudioPeers.TryGetValue(current.handle,out dst) || !ReferenceEquals(dst.connection,current) ||
-                            dst.binding!=lane.binding || !dst.sender.CanEnqueue) break;
+                            dst==null || handed>=4 || !dst.ProjectileSlot(end)) break;
                         frame.Stream=dst.sender.Stream;frame.Sequence=dst.sender.NextSequence;
-                        if(!dst.sender.EnqueueOwned(AuthoredAudioDeliveryWire.Encode(frame,ProtocolRevision)))
-                            authoredAudioTransportState.site7.Record(true,frame,Site7AudioTrace.Stage.Invalid);
+                        var bytes=AuthoredAudioDeliveryWire.Encode(frame,ProtocolRevision);
+                        if(bytes==null) {authoredAudioTransportState.site7.Record(true,frame,Site7AudioTrace.Stage.Invalid);if(end)break;}
+                        else {if(!dst.sender.EnqueueOwned(bytes))break;dst.projectileTurn=false;ticket.handed=true;handed++;}
                     }
-                    if(end) lane.ends.Dequeue();else lane.Pop();projectileHostPending--;
+                    if(end) lane.ends.Dequeue();else {ForgetUnsent(lane,ticket);lane.Pop();}projectileHostPending--;
                 }
+                if(dst!=null && !lane.HasPending)dst.projectileWaiting=false;
                 if(!lane.HasPending && lane.reserved.Count==0) {lane.peer=null;lane.binding=0;lane.order=0;}
             }
         }
@@ -612,6 +684,83 @@ namespace EtgMultiplayer
             internal readonly Dictionary<ulong, AuthoredAudioTrackedEmitter> emitters
                 = new Dictionary<ulong, AuthoredAudioTrackedEmitter>();
             internal readonly Queue<ulong> lifecycle = new Queue<ulong>();
+            // Bounded local handoff only; the existing sender still owns wire order and retry.
+            internal readonly Queue<AuthoredAudioDeliveryWire.Frame> ordinary=new Queue<AuthoredAudioDeliveryWire.Frame>();
+            // Account for future inverse operations at admission. Queued inverses consume
+            // those same credits until transferred into the existing reliable sender.
+            private const int TerminalLimit = 4 * AuthoredAudioPlaybackEmitterLimit;
+            private readonly Dictionary<ulong, HashSet<string>> obligations = new Dictionary<ulong, HashSet<string>>();
+            private int reserved, queuedTerminals;
+            // A single ACK slot is shared in alternating turns while both lanes have work.
+            // Retain the two idle-lane slots for spontaneous ordinary/terminal arrivals.
+            internal bool projectileWaiting, projectileTurn;
+            internal bool ProjectileSlot(bool end)
+            {
+                projectileWaiting=true;
+                return sender.CanEnqueue && (ordinary.Count==0 || projectileTurn) &&
+                    (end || ordinary.Count!=0 || sender.Count<AuthoredAudioDeliverySender.Capacity-2);
+            }
+            private bool OrdinaryTurn { get { return !projectileWaiting || !projectileTurn; } }
+            internal static bool Inverse(AuthoredAudioDeliveryWire.Frame f)
+            {
+                return f.Kind == AuthoredAudioDeliveryWire.End || (f.Kind == AuthoredAudioDeliveryWire.Event &&
+                    ((f.Site == 5 && f.Name.StartsWith("Stop_WPN_", StringComparison.Ordinal)) ||
+                    (f.Site == 6 && f.Name == AuthoredAudioDuckStop)));
+            }
+            private static string SoundKey(AuthoredAudioDeliveryWire.Frame f)
+            {
+                if (f.Kind != AuthoredAudioDeliveryWire.Event) return null;
+                if (f.Site == 6) return AuthoredAudioDuckStop;
+                // A receiver owes one Cease per open firing cycle on this emitter lease, not per Wwise name.
+                // A handed Play opens it, the first handed Stop closes it, and End discards the tenure.
+                if (f.Site == 5 && (f.Name.StartsWith("Play_WPN_", StringComparison.Ordinal) ||
+                    f.Name.StartsWith("Stop_WPN_", StringComparison.Ordinal))) return "Site5FireCycle";
+                return null;
+            }
+            internal bool CanHandoff(AuthoredAudioDeliveryWire.Frame f)
+            {
+                HashSet<string> sounds;
+                bool known = obligations.TryGetValue(f.EmitterLease, out sounds);
+                string key = SoundKey(f);
+                int used = reserved + queuedTerminals;
+                if (Inverse(f)) return (known && (f.Kind == AuthoredAudioDeliveryWire.End ||
+                    (key != null && sounds.Contains(key))));
+                if (ordinary.Count >= AuthoredAudioDeliverySender.Capacity) return false;
+                return used + (known ? 0 : 1) + (key != null && (!known || !sounds.Contains(key)) ? 1 : 0) <= TerminalLimit;
+            }
+            internal bool HandoffOrdinary(AuthoredAudioDeliveryWire.Frame frame,byte[] packet)
+            {
+                if (!CanHandoff(frame)) return false;
+                bool inverse = Inverse(frame);
+                if (ordinary.Count == 0 && sender.CanEnqueue && OrdinaryTurn) {
+                    if (!sender.EnqueueOwned(packet)) return false;
+                    projectileTurn=true;
+                }
+                else { ordinary.Enqueue(frame); if (inverse) queuedTerminals++; }
+                HashSet<string> sounds;
+                bool known = obligations.TryGetValue(frame.EmitterLease, out sounds);
+                if (frame.Kind == AuthoredAudioDeliveryWire.End) {
+                    if (known) { reserved -= 1 + sounds.Count; obligations.Remove(frame.EmitterLease); }
+                } else {
+                    string key = SoundKey(frame);
+                    if (!known && !inverse) { obligations.Add(frame.EmitterLease, sounds = new HashSet<string>()); reserved++; }
+                    if (key != null && sounds != null) {
+                        if (inverse) { if (sounds.Remove(key)) reserved--; }
+                        else if (sounds.Add(key)) reserved++;
+                    }
+                }
+                return true;
+            }
+            internal void FlushOrdinary(byte revision)
+            {
+                for(int i=0;i<8 && ordinary.Count!=0 && sender.CanEnqueue && OrdinaryTurn;i++) {
+                    var frame=ordinary.Peek();frame.Stream=sender.Stream;frame.Sequence=sender.NextSequence;
+                    if(!sender.EnqueueOwned(AuthoredAudioDeliveryWire.Encode(frame,revision)))break;
+                    projectileTurn=true;
+                    if (Inverse(frame)) queuedTerminals--;
+                    ordinary.Dequeue();
+                }
+            }
         }
         internal sealed class AuthoredAudioTrackedEmitter
         {
@@ -674,6 +823,9 @@ namespace EtgMultiplayer
             internal Peer connection;
             internal int slot;
             internal uint binding;
+            internal readonly Dictionary<ulong,object> projectileAudience=new Dictionary<ulong,object>();
+            internal readonly uint[] projectileRetired=new uint[512]; internal uint projectileHigh;
+            internal object projectileEpoch=new object();
             internal readonly AuthoredAudioDeliveryInbox inbox = new AuthoredAudioDeliveryInbox();
             internal readonly Dictionary<ulong, bool> relayed = new Dictionary<ulong, bool>();
             internal readonly AuthoredAudioUplinkLane lane = new AuthoredAudioUplinkLane();
@@ -773,6 +925,8 @@ namespace EtgMultiplayer
             internal readonly global::EtgMultiplayer.EtgMultiplayerPlugin Plugin;
             internal AuthoredAudioTransportPort(global::EtgMultiplayer.EtgMultiplayerPlugin plugin) { Plugin = plugin; }
             internal bool IsCurrent { get { return object.ReferenceEquals(Instance, Plugin); } }
+            internal bool StageProjectileRelay(AuthoredAudioUplinkEndpoint source,AuthoredAudioDeliveryWire.Frame frame,float now) {return Plugin.StageProjectileRelay(source,frame,now);}
+            internal void RetireProjectileRelay(AuthoredAudioUplinkEndpoint source) {Plugin.RetireProjectileRelay(source);}
             internal bool HasCaptureOrigin() { return Plugin.CaptureAuthoredAudioOrigin().plugin != null; }
             internal bool HasEnemy(int id) { return Plugin.enemyStates.ContainsKey(id); }
             internal bool JournalNeedsBaseline { get { return Plugin.authoredAudioJournal.NeedsBaseline; } }

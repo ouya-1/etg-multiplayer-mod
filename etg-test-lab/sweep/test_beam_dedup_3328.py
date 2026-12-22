@@ -47,8 +47,8 @@ def leg(route="shadow_beam", ordinary=0, native_birth=False):
     return rows, fire["payload"], projection
 
 
-def copy_sample(rows, role, source, frame, **changes):
-    before = "gun_stop" if role == "host" else "tail_begin"
+def copy_sample(rows, role, source, frame, *, before=None, **changes):
+    before = before or ("gun_stop" if role == "host" else "tail_begin")
     row = add(rows, role, before, source["type"])
     row["payload"].update(source["payload"], **changes)
     row["frame"] = frame
@@ -152,9 +152,201 @@ def reflection_leg(damage="none"):
     return rows
 
 
+def takeover_leg(actor="host", two=False):
+    """Role-local identities differ; only the registered mesh wire/part crosses endpoints."""
+    rows = gun_rows(actor, births=0, hits=0, provenance=False)
+    peer = "client" if actor == "host" else "host"
+    slot, tag = int(actor == "client"), "gun_10_" + actor
+    for stream in rows.values():
+        for row in stream: row["frame"] *= 100
+    def emit(role, before, t, frame, **p):
+        row = add(rows, role, before, t, **p)
+        row["payload"].update(caseId=tag)
+        row["frame"] = frame
+        return row
+    n = 2 if two else 1
+    for t in ("gun_stop","owner_quiet"):
+        ps(rows,actor,t)[0].update(beamBirths=n,beamCount=n)
+    for j in range(n):
+        i, w, typ = -71-j, 99+2*j, ("ReverseBeamController","RaidenBeamController")[j]
+        emit(actor,"gun_stop","beam_enter",686,instance=i)
+        v = emit(actor,"gun_stop","shot_view",689,instance=i,object=i-80,borrowGen=16+j,
+                 renderer=i-200,drawing=True,phase="fire")
+        v["payload"]["kind"]=typ
+        for wire,role,impact in ((w,"main",False),(w+1,"extra",True)):
+            r=emit(actor,"gun_stop","beam_mesh_bind",690,event="beam_mesh_bind",case=tag,slot=slot,
+                   beamInstance=i,beamBorrowGen=16+j,meshWire=wire,part=0,partRole=role,
+                   renderer=-400-2*j-int(impact),isImpactRenderer=impact)
+            r["payload"]["frame"]=690
+            if not impact: v["payload"]["renderer"]=r["payload"]["renderer"]
+        emit(actor,"owner_quiet","beam_leave",1030,instance=i)
+    frame0=700
+    census=next(r for r in rows[peer] if r["type"]=="shot_census" and r["payload"]["phase"]=="fire")
+    census["payload"].update(alive=n,shadow=0,drawable=n*2,mesh79=n)
+    for stage in (0,1):
+        at=frame0+stage*10
+        if stage:
+            r=emit(peer,"tail_begin","shot_census",at)
+            r["payload"].update(census["payload"],alive=2*n,drawable=2*n,mesh79=2*n)
+        for j in range(n):
+            w,inst,ren=99+2*j,-100-j,-500-j
+            typ=("ReverseBeamController","RaidenBeamController")[j]
+            def hit(route,id_,vis,**p):
+                return emit(peer,"tail_begin","client_sync_witness",at,version=2,remoteSlot=slot,
+                            pickupObjectId=10,route=route,entityId=id_,visualId=vis,**p)
+            root=dict(beamInstance=inst,borrowGen=7+j,operationId=13+j,isImpactRenderer=False,isChildRenderer=False)
+            if not stage: hit("shadow_beam",inst,ren,**root)
+            r=emit(peer,"tail_begin","shot_view",at,instance=inst,object=inst-100,renderer=ren,
+                   drawing=not stage,phase="fire",**root)
+            r["payload"]["kind"]=typ
+            if stage: hit("mesh79_primary",w,-800-j*2,primary=True)
+            for wire,primary in ((w,True),(w+1,False)):
+                if not stage and primary: continue
+                emit(peer,"tail_begin","mesh_view",at,key=wire,ownerSlot=slot,part=0,primary=primary,
+                     phase="fire",vertices=8,renderer=-800-j*2-int(not primary),drawing=True)
+    for j in range(n):
+        for w in (99+2*j,100+2*j): emit(peer,"tail_begin","mesh_end",740,wire=w,ownerSlot=slot)
+    return rows, peer
+
+
 class BeamDedup(unittest.TestCase):
     def grade(self, rows):
         return grade_projectile_tail(rows, 10, "host")
+    def test_takeover_lifecycle_per_root_and_early_impact(self):
+        for actor in ("client","host"):
+            for two in (False,True):
+                rows,peer=takeover_leg(actor,two)
+                z=grade_projectile_tail(rows,10,actor)
+                self.assertEqual("GREEN",z["status"],z["issues"])
+                self.assertEqual(1+two,len(z["witness"]["beamTakeovers"]))
+                self.assertEqual(1+two,z["witness"]["conservation"]["remoteBeams"])
+
+    def test_takeover_does_not_order_pair_indistinguishable_roots(self):
+        for actor in ("host","client"):
+            rows, peer = takeover_leg(actor, two=True)
+            for stream in rows.values():
+                for r in stream:
+                    if r["type"] == "shot_view":
+                        r["payload"]["kind"] = "ReverseBeamController"
+            z = grade_projectile_tail(rows,10,actor)
+            self.assertEqual("RED", z["status"])
+            self.assertEqual({},z["witness"]["beamTakeovers"])
+
+    def test_native_primary_may_restore_after_wire_end(self):
+        for actor in ("host","client"):
+            rows, peer = takeover_leg(actor)
+            stream = rows[peer]
+            original = next(r for r in stream if r["type"]=="shot_view" and r["frame"]==700)
+            census = next(r for r in stream if r["type"]=="shot_census" and r["payload"].get("phase")=="fire")
+            for src in (original, census):
+                r=add(rows,peer,"tail_begin",src["type"])
+                r["payload"].update(src["payload"],phase="drain"); r["frame"]=750
+                if r["type"]=="shot_census": r["payload"].update(mesh79=0,drawable=1,alive=1,epoch=1)
+            z=grade_projectile_tail(rows,10,actor)
+            self.assertEqual("GREEN",z["status"],z["issues"])
+
+    def test_takeover_physical_renderer_roles_are_consistent_per_sample(self):
+        for actor in ("host", "client"):
+            for mode in ("independent", "mesh_uses_body", "impact_uses_body", "impact_state", "same_renderer_two_roots"):
+                with self.subTest(actor=actor, mode=mode):
+                    rows, peer = takeover_leg(actor, two=mode == "same_renderer_two_roots")
+                    stream = rows[peer]
+                    if mode == "same_renderer_two_roots":
+                        for r in stream:
+                            p = r["payload"]
+                            if r["type"] == "shot_view" and p["instance"] == -101:
+                                p["renderer"] = -500
+                            if p.get("route") == "shadow_beam" and p["entityId"] == -101:
+                                p["visualId"] = -500
+                    else:
+                        extra = [r for r in stream if r["type"] == "mesh_view" and r["payload"]["key"] == 100]
+                        if mode == "mesh_uses_body":
+                            for r in extra: r["payload"]["renderer"] = -500
+                        else:
+                            body = next(r for r in stream if r["type"] == "shot_view" and r["frame"] == 710)
+                            ren = {"independent": -955, "impact_uses_body": -500, "impact_state": -801}[mode]
+                            copy_sample(rows, peer, body, 710, before="tail_begin", renderer=ren,
+                                        isChildRenderer=True, isImpactRenderer=True, drawing=mode != "impact_state")
+                            if mode != "impact_state":
+                                stream.remove(extra[-1])
+                                next(r for r in stream if r["type"] == "shot_census" and r["frame"] == 710)["payload"]["mesh79"] = 1
+                    z = grade_projectile_tail(rows, 10, actor)
+                    self.assertEqual("GREEN" if mode == "independent" else "RED", z["status"], z["issues"])
+                    if mode != "independent":
+                        self.assertIn("CONFLICTING_BEAM_RENDERER", str(z["issues"]))
+                        self.assertEqual({}, z["witness"]["beamTakeovers"])
+
+    def test_takeover_same_frame_restore_requires_post_end_seq(self):
+        for actor in ("host", "client"):
+            for takeover_frame, after in ((710, True), (710, False), (740, True), (740, False)):
+                with self.subTest(actor=actor, after=after, takeover_frame=takeover_frame):
+                    rows, peer = takeover_leg(actor)
+                    stream = rows[peer]
+                    # When the two samples share a frame, fire still precedes drain in this journal.
+                    for r in stream:
+                        if r["frame"] == 710:
+                            r["frame"] = takeover_frame
+                    hidden = next(r for r in stream if r["type"] == "shot_view" and r["frame"] == takeover_frame)
+                    wire_main = next(r for r in stream if r["type"] == "mesh_view" and r["payload"]["key"] == 99)
+                    self.assertEqual((12, False, 14, True), (hidden["seq"], hidden["payload"]["drawing"],
+                                                             wire_main["seq"], wire_main["payload"]["drawing"]))
+                    body = next(r for r in stream if r["type"] == "shot_view" and r["frame"] == 700)
+                    restored = copy_sample(rows, peer, body, 740, before="tail_begin", phase="drain")
+                    census = next(r for r in stream if r["type"] == "shot_census" and r["frame"] == 700)
+                    copy_sample(rows, peer, census, 740, before="tail_begin", phase="drain", mesh79=0, drawable=1, alive=1, epoch=1)
+                    end = next(r for r in stream if r["type"] == "mesh_end" and r["payload"]["wire"] == 99)
+                    if not after:
+                        i, j = stream.index(end), stream.index(restored)
+                        stream[i], stream[j] = stream[j], stream[i]
+                        for seq, r in enumerate(stream, 1): r["seq"] = seq
+                    self.assertEqual((18, 16) if after else (16, 18), (restored["seq"], end["seq"]))
+                    z = grade_projectile_tail(rows, 10, actor)
+                    self.assertEqual("GREEN" if after else "RED", z["status"], z["issues"])
+                    self.assertEqual({-100: 99} if after else {}, z["witness"]["beamTakeovers"])
+                    if not after: self.assertIn("BEAM_RESTORE_BEFORE_END", str(z["issues"]))
+
+    def test_takeover_never_infers_missing_identity_visibility_or_terminal(self):
+        for actor in ("host","client"):
+            for fault in ("no_hidden","dual_main","no_initial","scope","op","gen","wrongwire","wrongpart",
+                          "impact_main","double_impact","missing_end","after_end","phase","frame","two_hidden",
+                          "no_shadow_hit","inconsistent_source_role","peer_crossroot","residual","orphan_extra"):
+                with self.subTest(actor=actor,fault=fault):
+                    rows,peer=takeover_leg(actor,fault=="two_hidden")
+                    stream=rows[peer]
+                    body=next(r for r in stream if r["type"]=="shot_view" and r["frame"]==710)
+                    native=next(r for r in stream if r["type"]=="shot_view" and r["frame"]==700)
+                    mesh=next(r for r in stream if r["type"]=="mesh_view" and r["payload"].get("primary"))
+                    if fault=="no_hidden": stream.remove(body)
+                    if fault=="dual_main": body["payload"]["drawing"]=True
+                    if fault=="no_initial": native["payload"]["drawing"]=False
+                    if fault=="orphan_extra": stream.remove(native)
+                    if fault=="no_shadow_hit": stream.remove(next(r for r in stream if r["type"]=="client_sync_witness"
+                                                                  and r["payload"].get("route")=="shadow_beam"))
+                    if fault=="peer_crossroot": mesh["payload"]["beamInstance"]=-3489
+                    if fault=="residual":
+                        next(p for p in ps(rows,peer,"shot_census") if p.get("phase")=="final")["alive"]=1
+                    if fault=="inconsistent_source_role":
+                        next(p for p in ps(rows,actor,"beam_mesh_bind") if p["partRole"]=="main")["isImpactRenderer"]=True
+                    if fault=="scope": mesh["payload"]["ownerSlot"]=9
+                    if fault=="op": body["payload"]["operationId"]+=1
+                    if fault=="gen": body["payload"]["borrowGen"]+=1
+                    if fault=="wrongwire": mesh["payload"]["key"]+=35
+                    if fault=="wrongpart": mesh["payload"]["part"]+=1
+                    if fault=="impact_main": mesh["payload"]["primary"]=False
+                    if fault=="double_impact":
+                        r=add(rows,peer,"tail_begin","shot_view")
+                        r["frame"]=710
+                        r["payload"].update(body["payload"],drawing=True,renderer=-965,isImpactRenderer=True,isChildRenderer=True)
+                    if fault=="missing_end": stream.remove(next(r for r in stream if r["type"]=="mesh_end"))
+                    if fault=="after_end":
+                        r=add(rows,peer,"tail_begin","mesh_view")
+                        r["frame"]=750; r["payload"].update(mesh["payload"])
+                    if fault=="phase": body["payload"]["phase"]="drain"
+                    if fault=="frame": body["frame"]+=1
+                    if fault=="two_hidden": stream.remove(mesh)
+                    z=grade_projectile_tail(rows,10,actor)
+                    self.assertNotEqual("GREEN",z["status"],(fault,z["witness"]))
+
     def test_verified_beam_types_and_optional_impact_flag(self):
         for kind, marker, ok in (("RaidenBeamController",None,True),("ReverseBeamController",None,True),
                 ("SomeNativeSubclass",True,True),("FakeBeamController",None,False),("Projectile",True,False)):

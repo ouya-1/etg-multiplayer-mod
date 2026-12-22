@@ -3540,10 +3540,11 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             if (projectile != null && TryPublishBoundSource(wire, projectile.GetInstanceID(), out gen)
                 && traceShotPath && !traceNativeView && tracedBirth.Add(wire))
             {
-                Add("shot_capture", "{\"caseId\":" + Quote(gateCase) + ",\"wire\":" + wire
+                int at = Time.frameCount;
+                Add("shot_capture", "{\"caseId\":" + Quote(gateCase) + ",\"wire\":" + wire + ",\"nativeFrame\":" + Num(at)
                     + ",\"instance\":" + (projectile == null ? "null" : Num(projectile.GetInstanceID()))
                     + ",\"borrowGen\":" + Num(gen) + ",\"template\":" + SyncGun(mod, (ushort)st.GetValue(frame)) + ",\"sprite\":" + GateField(frame, "spriteId")
-                    + ",\"flags\":" + GateField(frame, "flags") + ",\"position\":" + Quote(GateField(frame, "position").ToString()) + "}");
+                    + ",\"flags\":" + GateField(frame, "flags") + ",\"position\":" + Quote(GateField(frame, "position").ToString()) + "}", roomName, at);
 
             }
             if (!traceShotPath || sent) continue;
@@ -4924,6 +4925,15 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             if (p.proofAction && p.proofIndex == 437 && mapped == 593 && p.proofShots.Count < 128 && p.proofShots.Add(id))
                 p.Add("synergy_probe_shot77_visible", p.proofFields + ",\"ownerSlot\":0,\"messageCode\":119"
                     + ",\"gunId\":593,\"projectileWireId\":" + Num(id) + ",\"visualId\":" + Num(v.GetInstanceID()) + "}");
+            if (p.gateArmed && !p.gateLocal && !p.synMode && !p.itemMode && mapped >= 0 && !p.GateMatches(mapped))
+            {
+                int visual = v.GetInstanceID();
+                // This is an applied receiver mapping, NOT a witness for the selected gun.
+                if (visual != 0 && p.syncSeen.Add("candidate:" + Num(id) + ":" + Num(mapped) + ":" + Num(visual)))
+                    p.Add("shot77_candidate", "{\"caseId\":" + Quote(p.gateCase) + ",\"remoteSlot\":" + Num(p.remoteSlot)
+                        + ",\"wire\":" + Num(id) + ",\"template\":" + Num(mapped) + ",\"visual\":" + Num(visual) + "}",
+                        p.roomName, Time.frameCount, p.floor);
+            }
             if (p.gateArmed && p.GateMatches(mapped)) p.WatchRenderer(v.renderer);
             p.SyncEmit(mapped, "shot77", id, v.GetInstanceID());
         }
