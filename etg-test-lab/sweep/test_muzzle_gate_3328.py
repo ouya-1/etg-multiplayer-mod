@@ -1,0 +1,170 @@
+"""Formal projectile-tail controls for continuous muzzle evidence (#3328)."""
+import unittest
+
+from sweep_gates import grade_projectile_tail
+from test_oracles_3320 import leased, ps
+from test_perf_outline import gun_rows
+
+
+MISSING = object()
+
+
+def declaration(rows, value):
+    p = ps(rows, "host", "gun_armed")[0]
+    if value is MISSING:
+        p.pop("continuous", None)
+    else:
+        p["continuous"] = value
+
+
+def census(rows, role, phase):
+    return [p for p in ps(rows, role, "shot_census") if p["phase"] == phase]
+
+
+class MuzzleGateTests(unittest.TestCase):
+    def grade(self, rows, continuous_fixture=False, actor="host"):
+        return grade_projectile_tail(rows, 177 if continuous_fixture else 10, actor,
+                                     regression=continuous_fixture)
+
+    def assert_issue(self, result, code):
+        self.assertNotEqual(result["status"], "GREEN")
+        self.assertIn(code, [x["detail"].split()[0] for x in result["issues"]])
+
+    def test_declared_continuous_complete(self):
+        result = self.grade(leased(), True)
+        self.assertEqual("GREEN", result["status"], result["issues"])
+        self.assertEqual("muzzle_lease", result["witness"]["conservation"]["mode"])
+
+    def test_no_muzzle_evidence(self):
+        for value in (MISSING, None, False):
+            with self.subTest(value=value):
+                rows = gun_rows()
+                declaration(rows, value)
+                result = self.grade(rows)
+                self.assertEqual("GREEN", result["status"], result["issues"])
+                self.assertEqual("per_entity", result["witness"]["conservation"]["mode"])
+
+    def test_owner_activity_without_remote_muzzle(self):
+        # Keep both ordinary shot witnesses (the unpatched scorer returned GREEN).
+        for value in (MISSING, None, False):
+            for field, observed in (("muzzle", 1), ("muzzleSeen", True)):
+                with self.subTest(value=value, field=field):
+                    rows = gun_rows()
+                    declaration(rows, value)
+                    census(rows, "host", "fire")[0][field] = observed
+                    result = self.grade(rows)
+                    self.assert_issue(result, "CONTINUOUS_MUZZLE_UNSEEN")
+                    self.assertEqual("RED" if value is False else "YELLOW", result["status"])
+                    self.assert_issue(result, "CONTINUOUS_CAPABILITY_UNPROVEN"
+                                      if value is not False else "CONTINUOUS_CAPABILITY_CONFLICT")
+
+    def test_remote_census_is_a_trigger_not_a_witness(self):
+        rows = gun_rows()
+        census(rows, "client", "fire")[0]["muzzleSeen"] = True
+        result = self.grade(rows)
+        self.assert_issue(result, "CONTINUOUS_MUZZLE_UNSEEN")
+        self.assertNotIn("muzzle", result["witness"])
+
+    def test_remote_presentation_does_not_substitute_for_binding_or_retirement(self):
+        for value in (MISSING, None, False):
+            for defect, code in (("binding", "REMOTE_HAND_BINDING_LOST"),
+                                 ("retirement", "RESIDUAL_MUZZLE_VFX")):
+                with self.subTest(value=value, defect=defect):
+                    rows = leased()
+                    declaration(rows, value)
+                    if defect == "binding":
+                        census(rows, "client", "late")[0].pop("viewBound")
+                    else:
+                        census(rows, "client", "final")[0]["muzzle"] = 1
+                    result = self.grade(rows, True)
+                    self.assert_issue(result, code)
+                    self.assertEqual("per_entity", result["witness"]["conservation"]["mode"])
+
+    def test_missing_final_sample_with_muzzle_witness(self):
+        for value in (MISSING, None, False):
+            rows = leased()
+            declaration(rows, value)
+            rows["client"] = [r for r in rows["client"] if r["payload"].get("phase") != "final"]
+            result = self.grade(rows, True)
+            self.assert_issue(result, "CONTINUOUS_MUZZLE_UNBOUND")
+            self.assert_issue(result, "TAIL_WINDOW_UNPROVEN")
+
+    def test_declared_continuous_without_muzzle_witness(self):
+        rows = leased()
+        rows["client"] = [r for r in rows["client"] if r["type"] != "client_sync_witness"]
+        self.assert_issue(self.grade(rows, True), "CONTINUOUS_MUZZLE_UNSEEN")
+
+    def test_muzzle_route_alone_triggers_checks_not_a_lease(self):
+        for route in ("muzzle_lease", "muzzle_beam"):
+            with self.subTest(route=route):
+                rows = gun_rows()
+                hit = ps(rows, "client", "client_sync_witness")[0]
+                hit.update(route=route, handId=-51, operationId=5)
+                result = self.grade(rows)
+                self.assert_issue(result, "CONTINUOUS_MUZZLE_NOT_EXERCISED")
+                self.assert_issue(result, "CONTINUOUS_MUZZLE_UNBOUND")
+                self.assert_issue(result, "WRONG_REMOTE_WITNESS")
+                self.assertEqual("per_entity", result["witness"]["conservation"]["mode"])
+
+    def test_malformed_continuous_matrix(self):
+        # One field changes in an otherwise complete leg. Exercise both the
+        # ordinary per-entity path and a leg that really qualifies for a lease.
+        for actor in ("host", "client"):
+            for is_lease, make_rows in ((False, gun_rows), (True, leased)):
+                clean = self.grade(make_rows(actor), is_lease, actor)
+                self.assertEqual("GREEN", clean["status"], clean["issues"])
+                self.assertEqual("muzzle_lease" if is_lease else "per_entity",
+                                 clean["witness"]["conservation"]["mode"])
+                for role in ("host", "client"):
+                    for phase in ("armed", "base", "fire"):
+                        code = ("INVALID_CONTINUOUS_CAPABILITY" if phase == "armed"
+                                else "INVALID_MUZZLE_CENSUS")
+                        for value in ("true", [], {}, 0, 1, 1.5):
+                            with self.subTest(actor=actor, lease=is_lease, role=role,
+                                              phase=phase, value=value):
+                                rows = make_rows(actor)
+                                target = (ps(rows, role, "gun_armed") if phase == "armed"
+                                          else census(rows, role, phase))
+                                target[0]["continuous"] = value
+                                result = self.grade(rows, is_lease, actor)
+                                self.assert_issue(result, code)
+                                self.assertEqual("per_entity", result["witness"]["conservation"]["mode"])
+
+    def test_baseline_and_observer_armed_are_not_activity_or_authority(self):
+        for actor, peer in (("host", "client"), ("client", "host")):
+            for owner_value in (MISSING, False):
+                rows = gun_rows(actor)
+                if owner_value is not MISSING:
+                    ps(rows, actor, "gun_armed")[0]["continuous"] = owner_value
+                ps(rows, peer, "gun_armed")[0]["continuous"] = True
+                for role in (actor, peer):
+                    census(rows, role, "base")[0].update(continuous=True, muzzleSeen=True)
+                clean = self.grade(rows, actor=actor)
+                self.assertEqual("GREEN", clean["status"], clean["issues"])
+                self.assertEqual("per_entity", clean["witness"]["conservation"]["mode"])
+                self.assertNotIn("muzzle", clean["witness"])
+                census(rows, actor, "fire")[0]["muzzleSeen"] = True
+                active = self.grade(rows, actor=actor)
+                self.assert_issue(active, "CONTINUOUS_MUZZLE_UNSEEN")
+                self.assert_issue(active, "CONTINUOUS_CAPABILITY_CONFLICT" if owner_value is False
+                                  else "CONTINUOUS_CAPABILITY_UNPROVEN")
+                self.assertNotIn("muzzle", active["witness"])
+                self.assertEqual("per_entity", active["witness"]["conservation"]["mode"])
+
+    def test_bad_census_type(self):
+        for field, value in (("continuous", {}), ("muzzleSeen", [])):
+            with self.subTest(field=field):
+                rows = gun_rows()
+                census(rows, "host", "fire")[0][field] = value
+                self.assert_issue(self.grade(rows), "INVALID_MUZZLE_CENSUS")
+
+    def test_bad_capability_type(self):
+        for value in ("true", [], {}, 0, 1):
+            with self.subTest(value=value):
+                rows = gun_rows()
+                declaration(rows, value)
+                self.assert_issue(self.grade(rows), "INVALID_CONTINUOUS_CAPABILITY")
+
+
+if __name__ == "__main__":
+    unittest.main()

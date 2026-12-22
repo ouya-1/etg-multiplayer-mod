@@ -3310,17 +3310,18 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         p.gateFlash.Clear();
         p.syncSeen.Clear();
         p.tracedSent.Clear();
-        p.tracedBirth.Clear(); p.gateBorrow.Clear(); p.captureBorrow.Clear(); p.captureInstance.Clear(); p.nextBorrow = 0;
+        p.tracedBirth.Clear(); p.gateBorrow.Clear(); p.captureBorrow.Clear(); p.captureInstance.Clear(); p.nativeBorrow.Clear(); p.pendingSource.Clear();
+        p.confirmedSource.Clear(); p.publishedSource.Clear();
     }
 
     public static void SetItemObserverSlot(int slot) { active.remoteSlot = slot; }
     public static void GunGateFire() { active.gateArmed = true; }
     public static void GunGateBirth(Projectile shot)
     {
-        if (active == null || !active.gateArmed || shot == null) return;
+        if (active == null || !active.gateLocal || !active.gateArmed || shot == null || active.gateGun == null) return;
         active.gateProjectiles.Add(shot);
-        int borrow;
-        if (!active.gateBorrow.TryGetValue(shot, out borrow)) { borrow = ++active.nextBorrow; active.gateBorrow[shot] = borrow; }
+        int borrow = active.GateOwnerMatches(shot) ? active.ObserveNativeBorrow(shot) : 0;
+        if (borrow != 0) active.nativeBorrow.Add(borrow);
         foreach (var trail in shot.GetComponentsInChildren<TrailController>(true))
         {
             active.gateBoundTrails.Remove(trail);
@@ -3330,6 +3331,19 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         active.Add("shot_native", "{\"caseId\":" + Quote(active.gateCase) + ",\"instance\":" + shot.GetInstanceID()
                 + ",\"borrowGen\":" + Num(borrow) + ",\"name\":" + Quote(shot.name) + ",\"gun\":" + active.gateGun.PickupObjectId
                 + ",\"sprite\":" + Yes(shot.sprite != null) + ",\"drawing\":" + Yes(shot.sprite != null && Visible(shot.sprite.renderer)) + "}");
+        List<uint> wires;
+        if (borrow != 0 && active.pendingSource.TryGetValue(borrow, out wires))
+        {
+            // Birth confirms the gun; it cannot supply a missing capture-time epoch.
+            foreach (uint wire in wires)
+            {
+                int instance = shot.GetInstanceID(), gen;
+                if (active.captureInstance[wire] != instance || active.captureBorrow[wire] != borrow) continue;
+                active.confirmedSource.Add(wire);
+                active.TryPublishBoundSource(wire, instance, out gen);
+            }
+            active.pendingSource.Remove(borrow);
+        }
     }
 
     bool traceShotPath, traceNativeView;
@@ -3340,14 +3354,57 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     int nextBorrow;
     readonly Dictionary<Projectile,int> gateBorrow = new Dictionary<Projectile,int>();
     readonly Dictionary<uint,int> captureBorrow = new Dictionary<uint,int>(), captureInstance = new Dictionary<uint,int>();
+    readonly HashSet<uint> confirmedSource = new HashSet<uint>(), publishedSource = new HashSet<uint>();
+    readonly HashSet<int> nativeBorrow = new HashSet<int>();
+    readonly Dictionary<int,List<uint>> pendingSource = new Dictionary<int,List<uint>>();
+    bool GateOwnerMatches(Projectile shot)
+    {
+        return gateOwner != null && gateGun != null && ReferenceEquals(gateGun.CurrentOwner, gateOwner)
+            && ReferenceEquals(shot.Owner, gateOwner)
+            && (ReferenceEquals(shot.PossibleSourceGun, null) || ReferenceEquals(shot.PossibleSourceGun, gateGun));
+    }
+    int ObserveNativeBorrow(Projectile shot)
+    {
+        int gen;
+        if (!gateBorrow.TryGetValue(shot, out gen)) gateBorrow[shot] = gen = checked(++nextBorrow);
+        return gen;
+    }
+    // Product capture can run in the player postfix before the gun's birth callback.
+    public static void GatePostprocessBefore(PlayerController __instance, Projectile __0)
+    {
+        var p = active;
+        if (p != null && p.gateLocal && p.gateArmed && __instance != null && __0 != null
+            && ReferenceEquals(__instance, p.gateOwner) && ReferenceEquals(__instance.CurrentGun, p.gateGun)
+            && p.GateOwnerMatches(__0)) p.ObserveNativeBorrow(__0);
+    }
+    // Only capture or a matching native birth can confirm the captured wire.
+    // A zero generation is a latched conflict, never positive evidence.
+    bool TryPublishBoundSource(uint wire, int instance, out int gen)
+    {
+        int bound;
+        gen = 0;
+        if (!captureInstance.TryGetValue(wire, out bound) || bound != instance
+            || !captureBorrow.TryGetValue(wire, out gen) || (gen != 0 && !confirmedSource.Contains(wire))) return false;
+        if (publishedSource.Add(wire))
+            Add("shot_source_wire", "{\"caseId\":" + Quote(gateCase) + ",\"wire\":" + wire
+                + ",\"instance\":" + Num(instance) + ",\"borrowGen\":" + Num(gen) + "}");
+        return true;
+    }
     public static void GatePoolSpawn(Projectile __instance)
     {
         var p = active;
-        if (p != null && p.gateLocal && p.gateArmed && __instance != null) p.gateBorrow[__instance] = ++p.nextBorrow;
+        if (p != null && p.gateLocal && p.gateArmed && __instance != null) p.gateBorrow[__instance] = checked(++p.nextBorrow);
     }
     public static void GatePoolEnd(Projectile __instance)
     {
-        if (active != null && __instance != null) active.gateBorrow.Remove(__instance);
+        var p = active;
+        if (p == null || !p.gateLocal || __instance == null) return;
+        int gen;
+        if (p.gateBorrow.TryGetValue(__instance, out gen))
+        {
+            p.pendingSource.Remove(gen); p.nativeBorrow.Remove(gen); p.gateBorrow.Remove(__instance);
+        }
+        p.gateProjectiles.Remove(__instance); // Do not carry visual membership into another borrow.
     }
     static uint GateMappedWire(object mod, Projectile proj)
     {
@@ -3361,7 +3418,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         __state = 0;
         int gen;
         var p = active;
-        if (p == null || !p.gateLocal || !p.gateArmed || __0 == null || !p.gateBorrow.TryGetValue(__0, out gen)) return;
+        if (p == null || !p.gateLocal || !p.gateArmed || __0 == null || !p.GateOwnerMatches(__0)
+            || !p.gateBorrow.TryGetValue(__0, out gen)) return;
         try { __state = ((ulong)(uint)gen << 32) | GateMappedWire(__instance, __0); }
         catch (Exception e) { p.SyncFault(e); }
     }
@@ -3370,18 +3428,37 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         int gen;
         var p = active;
         if (!__runOriginal || __state == 0 || p == null || __0 == null || !p.gateArmed
+            || !p.gateLocal || !p.GateOwnerMatches(__0)
             || !p.gateBorrow.TryGetValue(__0, out gen) || gen != (int)(__state >> 32)) return;
         try
         {
             uint wire = GateMappedWire(__instance, __0);
             if (wire == 0 || wire == (uint)__state) return;
             int instance = __0.GetInstanceID();
-            if (p.captureBorrow.ContainsKey(wire) && (p.captureInstance[wire] != instance || p.captureBorrow[wire] != gen))
-                gen = 0; // conflicting binding cannot certify a source
-            p.captureBorrow[wire] = gen; p.captureInstance[wire] = instance;
-            if (p.gateProjectiles.Contains(__0) || ReferenceEquals(__0.PossibleSourceGun, p.gateGun))
-                p.Add("shot_source_wire", "{\"caseId\":" + Quote(p.gateCase) + ",\"wire\":" + wire
-                    + ",\"instance\":" + Num(instance) + ",\"borrowGen\":" + Num(gen) + "}");
+            int previous;
+            if (p.captureBorrow.TryGetValue(wire, out previous))
+            {
+                if (previous != gen || p.captureInstance[wire] != instance)
+                {
+                    if (previous != 0) p.publishedSource.Remove(wire); // invalidate an earlier positive publication
+                    p.confirmedSource.Remove(wire);
+                    p.captureBorrow[wire] = 0;
+                    int poison;
+                    p.TryPublishBoundSource(wire, p.captureInstance[wire], out poison);
+                    return;
+                }
+            }
+            else { p.captureBorrow.Add(wire, gen); p.captureInstance.Add(wire, instance); }
+            if (p.nativeBorrow.Contains(gen) || ReferenceEquals(__0.PossibleSourceGun, p.gateGun))
+                p.confirmedSource.Add(wire);
+            int observed;
+            if (!p.TryPublishBoundSource(wire, instance, out observed))
+            {
+                List<uint> wires;
+                if (!p.pendingSource.TryGetValue(gen, out wires))
+                    p.pendingSource[gen] = wires = new List<uint>();
+                wires.Add(wire);
+            }
         }
         catch (Exception e) { p.SyncFault(e); }
     }
@@ -3394,21 +3471,20 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             if (shot == null) continue;
             object frame = sf.GetValue(shot);
             uint wire = (uint)si.GetValue(frame);
-            if (tracedSent.Contains(wire)) continue;
+            // Sending can precede source confirmation. Only skip both witnesses when both exist.
+            bool sent = tracedSent.Contains(wire);
+            if (sent && tracedBirth.Contains(wire)) continue;
             var projectile = GateField(frame, "projectile") as Projectile;
-            if (projectile != null && gateProjectiles.Contains(projectile) && tracedBirth.Add(wire))
+            int gen;
+            if (projectile != null && TryPublishBoundSource(wire, projectile.GetInstanceID(), out gen)
+                && traceShotPath && tracedBirth.Add(wire))
             {
-                int gen, instance;
-                if (!captureInstance.TryGetValue(wire, out instance) || instance != projectile.GetInstanceID()
-                    || !captureBorrow.TryGetValue(wire, out gen)) gen = 0;
-                Add("shot_source_wire", "{\"caseId\":" + Quote(gateCase) + ",\"wire\":" + wire + ",\"instance\":" + Num(projectile.GetInstanceID()) + ",\"borrowGen\":" + Num(gen) + "}");
-                if (traceShotPath)
                 Add("shot_capture", "{\"caseId\":" + Quote(gateCase) + ",\"wire\":" + wire
                     + ",\"instance\":" + (projectile == null ? "null" : Num(projectile.GetInstanceID()))
                     + ",\"borrowGen\":" + Num(gen) + ",\"template\":" + SyncGun(mod, (ushort)st.GetValue(frame)) + ",\"sprite\":" + GateField(frame, "spriteId")
                     + ",\"flags\":" + GateField(frame, "flags") + ",\"position\":" + Quote(GateField(frame, "position").ToString()) + "}");
             }
-            if (!traceShotPath) continue;
+            if (!traceShotPath || sent) continue;
             if ((int)GateField(entry, "targetCount") == 1 && (bool)GateField(GateField(entry, "target0"), "birthSent"))
             {
                 tracedSent.Add(wire);
@@ -3502,6 +3578,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     void WatchShot(Projectile s)
     {
         if (s == null || !s.gameObject.activeInHierarchy) return;
+        // Visual census only. Membership is not source provenance.
         if ((gateOwner != null && ReferenceEquals(s.Owner, gateOwner)) ||
             (gateGun != null && ReferenceEquals(s.PossibleSourceGun, gateGun)))
             gateProjectiles.Add(s);
@@ -3792,11 +3869,10 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             MethodInfo spawn = AccessTools.Method(typeof(Projectile), "OnSpawned", Type.EmptyTypes);
             MethodInfo end = AccessTools.Method(typeof(Projectile), "OnDespawned", Type.EmptyTypes);
             MethodInfo capture = SyncMethod(t, "CaptureLocalPlayerShot", typeof(void), false, typeof(Projectile));
-            if (spawn != null && end != null && capture != null)
-            {
-                Patch(spawn, "GatePoolSpawn", null); Patch(end, "GatePoolEnd", null);
-                Patch(capture, "GateCaptureBefore", "GateCaptureAfter");
-            }
+            Patch(spawn, "GatePoolSpawn", null); Patch(end, "GatePoolEnd", null);
+            foreach (string name in new[] { "DoPostProcessProjectile", "CustomPostProcessProjectile" })
+                Patch(AccessTools.Method(typeof(PlayerController), name), "GatePostprocessBefore", null);
+            Patch(capture, "GateCaptureBefore", "GateCaptureAfter");
         }
         Patch(drive, "SyncBefore", "SyncAfter");
         Patch(tick, null, "SyncShot");
