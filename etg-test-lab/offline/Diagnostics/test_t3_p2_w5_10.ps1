@@ -81,7 +81,14 @@ public static class HookSampleAudit2687
             Check(!root.ContainsDiagnostics && Forbidden(root, null), "negative control not rejected: " + p);
         }
         report = "src=" + files.Length + " fields=2 externalWrites=0 ref/out=0 mutableEscapes=0 negatives=" + probes.Length;
-        return string.Join("\n", new SyntaxNode[] { core, holder, begin, post }.Select(n => n.ToString()));
+        var capture = ((ClassDeclarationSyntax)post.Parent).Members;
+        var native = new System.Collections.Generic.List<SyntaxNode> { core, holder, begin, post };
+        native.Add(capture.OfType<StructDeclarationSyntax>().Single(s => s.Identifier.ValueText == "ProjectileAnimationCall"));
+        foreach (string name in new[] { "projectileAnimationCall", "authoredAudioNativePlaybackDepth" })
+            native.Add(capture.OfType<FieldDeclarationSyntax>().Single(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText == name)));
+        foreach (string name in new[] { "PostAuthoredAudioNative", "AuthoredAudioBeginNativePlayback", "AuthoredAudioEndNativePlayback" })
+            native.Add(capture.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == name));
+        return string.Join("\n", native.Select(n => n.ToString()));
     }
 }
 '@
@@ -105,7 +112,8 @@ namespace HookSample2687
         static EtgMultiplayerPlugin Instance;
         bool IsClient;
         static bool quarantine, authoredAudioFastClient, failNative, failObserve;
-        static int nativePosts, authoredAudioNativePlaybackDepth;
+        static int nativePosts;
+        class tk2dSpriteAnimator : UnityEngine.Object {}
         static bool authoredAudioGunHooksReady { get { return false; } }
         const int AuthoredAudioNameLimit = 256;
         static uint nativeResult;
@@ -136,8 +144,7 @@ namespace HookSample2687
         AuthoredAudioEnemyOwner CaptureAuthoredAudioEnemyOwner(UnityEngine.Object s, int n) { return new AuthoredAudioEnemyOwner { state = null }; }
         static AuthoredAudioEmitterOwner CaptureAuthoredAudioEmitterOwner(GameObject e) { return new AuthoredAudioEmitterOwner { lease = null }; }
         static bool IsQuarantinedAuthoredAudioSource(UnityEngine.Object s) { return quarantine; }
-        static void AuthoredAudioBeginNativePlayback() { authoredAudioNativePlaybackDepth++; }
-        static void AuthoredAudioEndNativePlayback() { authoredAudioNativePlaybackDepth--; }
+
         void ObserveAuthoredAudio(AuthoredAudioOrigin a,string n,GameObject e,UnityEngine.Object s,int i,uint p,AuthoredAudioEnemyOwner o,AuthoredAudioEmitterOwner l,ulong seq) { if (failObserve) throw new ApplicationException("observe"); }
         void AuthoredAudioObserveGunPost(string n, GameObject e) {}
         static int checks;

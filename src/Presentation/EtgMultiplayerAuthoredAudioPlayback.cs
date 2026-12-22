@@ -37,6 +37,7 @@ namespace EtgMultiplayer
                 internal readonly Dictionary<ulong,string> stopNames = new Dictionary<ulong,string>();
                 internal readonly Dictionary<ulong, uint> loops = new Dictionary<ulong, uint>();
             }
+            internal Action<ulong,uint> stopEvidence;
             private readonly List<ulong> stopIds=new List<ulong>();
             private readonly Dictionary<ulong, Borrow> active = new Dictionary<ulong, Borrow>();
             private readonly uint[,] retired = new uint[4, Window];
@@ -97,7 +98,7 @@ namespace EtgMultiplayer
                 if (sustained)
                 {
                     if (playing == 0) { b.loops.Remove(sequence); b.stopNames.Remove(sequence); }
-                    else if (b.ended || !b.loops.ContainsKey(sequence)) nativeStop(playing);
+                    else if (b.ended || !b.loops.ContainsKey(sequence)) {nativeStop(playing); if(stopEvidence!=null)stopEvidence(sequence,playing);}
                     else b.loops[sequence] = playing;
                 }
                 return playing != 0;
@@ -108,7 +109,7 @@ namespace EtgMultiplayer
                 if (!Valid(slot, shot) || nativeStop == null || !active.TryGetValue(Key(slot, shot), out b)
                     || generation != b.generation || !b.loops.TryGetValue(targetSequence, out playing)) return false;
                 b.loops.Remove(targetSequence); b.stopNames.Remove(targetSequence);
-                if (playing != 0) nativeStop(playing);
+                if (playing != 0) {nativeStop(playing); if(stopEvidence!=null)stopEvidence(targetSequence,playing);}
                 return true;
             }
             internal bool Dispatch(AuthoredAudioDeliveryWire.Frame f, Func<uint> post, Action<uint> stop)
@@ -145,7 +146,7 @@ namespace EtgMultiplayer
                 if (b != null)
                 {
                     active.Remove(key); b.ended = true;
-                    foreach (uint id in b.loops.Values) if (id != 0) nativeStop(id);
+                    foreach(var pair in b.loops) if(pair.Value!=0) {nativeStop(pair.Value); if(stopEvidence!=null)stopEvidence(pair.Key,pair.Value);}
                 }
                 return true;
             }
@@ -166,6 +167,10 @@ namespace EtgMultiplayer
             private readonly Func<uint> postCurrent;
             private static readonly Action<uint> stopCurrent=Stop;
             private IHost postingHost;
+            private bool matched;
+            private void StopEvidence(ulong seq,uint id) {
+                matched=true;postingHost.Inbox.Site7.Detail(postingHost.LocalSlot()!=0,postingFrame,"StopPlayingID",id,seq);
+            }
             private AuthoredAudioDeliveryWire.Frame postingFrame;
             internal ProjectileLane(int local,int endpoint) { ledger=new ProjectileAudioLedger(local,endpoint); postCurrent=PostCurrent; }
             private static void Stop(uint id) { AkSoundEngine.StopPlayingID(id); }
@@ -181,6 +186,7 @@ namespace EtgMultiplayer
                     g.transform.position=new Vector3(f.X,f.Y,f.Z);
                     host.BeginNative(); try {
                         uint id=AkSoundEngine.PostEvent(f.Name,g);
+                        if(host.Inbox.Site7!=null)host.Inbox.Site7.Detail(host.LocalSlot()!=0,f,"PostEvent",id,f.SourcePostSeq);
                         if(id!=0 && host.Inbox.Site7!=null) host.Inbox.Site7.Record(host.LocalSlot()!=0,f,Site7AudioTrace.Stage.Played);
                         return id;
                     } finally { host.EndNative(); }
@@ -190,8 +196,17 @@ namespace EtgMultiplayer
                 ulong key=((ulong)f.OwnerSlot<<32)|f.ShotWireId;
                 var oldFrame=postingFrame; var oldHost=postingHost;
                 bool accepted;
-                try { postingFrame=f; postingHost=host; accepted=ledger.Dispatch(f,postCurrent,stopCurrent); }
-                finally { postingFrame=oldFrame; postingHost=oldHost; }
+                var trace=host.Inbox.Site7;var oldEvidence=ledger.stopEvidence;bool oldMatched=matched;
+                try {
+                    postingFrame=f; postingHost=host; matched=false;
+                    if(trace!=null && trace.Detailed) {
+                        ledger.stopEvidence=StopEvidence;trace.Detail(host.LocalSlot()!=0,f,"Dispatch");
+                    }
+                    accepted=ledger.Dispatch(f,postCurrent,stopCurrent);
+                    if(trace!=null && trace.Detailed)trace.Detail(host.LocalSlot()!=0,f,"DispatchResult",0,0,
+                        !accepted?"rejected":(f.Kind==AuthoredAudioDeliveryWire.End || f.EventKind==AuthoredAudioDeliveryWire.StopLoop)?
+                        (matched?"matched":"no-match"):"posted");
+                } finally { postingFrame=oldFrame; postingHost=oldHost; ledger.stopEvidence=oldEvidence; matched=oldMatched; }
                 if(!accepted && host.Inbox.Site7!=null) host.Inbox.Site7.Record(host.LocalSlot()!=0,f,Site7AudioTrace.Stage.Playback);
                 if(accepted && f.Kind==AuthoredAudioDeliveryWire.End) {
                     GameObject g;if(emitters.TryGetValue(key,out g)) { emitters.Remove(key); UnityEngine.Object.Destroy(g,5f); }
