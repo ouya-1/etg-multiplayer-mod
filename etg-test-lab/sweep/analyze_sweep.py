@@ -18,7 +18,7 @@ LAB = Path(__file__).resolve().parent.parent
 RUNS = LAB / "runs"
 ROLES = ("host", "client")
 sys.path.insert(0, str(LAB / "sweep"))
-from sweep_gates import read_role, strict_json, validate_duo, grade_projectile_tail, beam_witness, beam_history
+from sweep_gates import beam_witness, read_role, strict_json, validate_duo, grade_projectile_tail
 
 
 def integer(x):
@@ -283,25 +283,89 @@ def audio_step(pending, p, case, seq):
         del pending[k]
 
 
+# The gate has already resolved source/beam aliases, hidden bodies and lease-only
+# evidence. Never re-count raw witnesses here, or infer quantity from leg color.
+_COUNT_ISSUES = frozenset(("SHOT_COUNT_UNPROVEN", "SHOT_COUNT_MISMATCH", "BEAM_COUNT_MISMATCH",
+                           "BEAM_EVENT_MISMATCH", "BEAM_LIFETIME_UNPROVEN", "OWNER_BIRTH_COUNT_RESET",
+                           "OWNER_BIRTHS_UNVERIFIED", "REMOTE_PEAK_EXCEEDS_BIRTHS",
+                           "REMOTE_DRAWABLE_PEAK_EXCEEDS_VISIBLE", "DUPLICATE_REMOTE_WITNESS",
+                           "INVALID_COUNT_IDENTITY"))
+
+
+def hidden_wires(leg):
+    """Only a complete body proof from this leg can exempt an exact camera path."""
+    body = leg["witness"].get("wireBody")
+    if not isinstance(body, dict) or body.get("status") != "GREEN":
+        return frozenset()
+    wires = body.get("hiddenWires")
+    if (not isinstance(wires, list) or any(type(w) is not int or w <= 0 for w in wires)
+            or len(set(wires)) != len(wires) or not integer(body.get("expectedVisible"))):
+        return frozenset()
+    c = leg["witness"].get("conservation", {})
+    if (not isinstance(c, dict) or not integer(c.get("ownerBirths"))
+            or c["ownerBirths"] != body["expectedVisible"] + len(wires)
+            or not integer(c.get("expectedVisible")) or c["expectedVisible"] != body["expectedVisible"]):
+        return frozenset()
+    return frozenset(wires)
+
+
+def needs_body_proof(streams, tag, actor):
+    # Schema applicability only; the analyzer must not decide which wire is hidden.
+    peer = "client" if actor == "host" else "host"
+    return any(row["payload"].get("caseId") == tag and row["type"] == kind
+               and (row["payload"].get("template") == -1 or (role == peer and row["payload"].get("shell") is True))
+               for role, kind in ((actor, "shot_capture"), (peer, "shot_visual")) for row in streams[role])
+
+
+def quantity_result(leg, streams, actor):
+    """Project the gate's final issues; incomplete conservation is never a pass."""
+    flags = {v["status"] for v in leg["issues"] if v["detail"].split()[0] in _COUNT_ISSUES}
+    if flags:
+        return ("RED" if "RED" in flags else "YELLOW"), "REMOTE_QUANTITY"
+    c = leg["witness"].get("conservation")
+    missing = ("YELLOW", "SHOT_COUNT_UNPROVEN")
+    if (not isinstance(c, dict) or c.get("mode") not in ("per_entity", "muzzle_lease")
+            or not all(integer(c.get(k)) for k in ("ownerBirths", "stopBirths", "remoteEntities",
+                                                    "remoteVisuals", "beamBirths", "beamCount", "remoteBeams"))
+            or not (c["ownerBirths"] or c["beamBirths"])):
+        return missing
+    alias = ("ownerBeamAliases", "remoteBeamAliases")
+    # Raw routes only establish whether the gate relied on deduplication, never
+    # the quantity verdict. A legacy single beam needs no alias subtraction.
+    peer = "client" if actor == "host" else "host"
+    tag = leg["caseId"]
+    raw_beams = {(p["route"], p["entityId"]) for row in streams[peer] if row["type"] == "client_sync_witness"
+                 for p in (row["payload"],) if p.get("caseId") == tag and beam_witness(p)
+                 and type(p.get("entityId")) is int}
+    if (any(k in c for k in alias) or (c["ownerBirths"] and c["beamBirths"]) or len(raw_beams) > c["remoteBeams"]):
+        if not all(integer(c.get(k)) for k in alias):
+            return missing
+    body = leg["witness"].get("wireBody")
+    if needs_body_proof(streams, tag, actor) and (not isinstance(body, dict) or body.get("status") not in ("GREEN", "YELLOW", "RED")
+                          or (body["status"] == "GREEN" and (not isinstance(body.get("hiddenWires"), list)
+                                                             or not integer(body.get("expectedVisible"))))):
+        return missing
+    if c.get("mode") == "per_entity":
+        expected = c["ownerBirths"]
+        if "ownerBeamAliases" in c:
+            expected -= c["ownerBeamAliases"]
+        if "expectedVisible" in c or (isinstance(body, dict) and body.get("hiddenWires")):
+            if not hidden_wires(leg):
+                return missing
+            expected = c["expectedVisible"]
+        if c["remoteBeams"] != c["beamBirths"] or c["remoteEntities"] != expected + c["remoteBeams"]:
+            return missing  # contradictory proof with no gate decision, never invent RED
+    elif not (leg["witness"].get("sourceShot") and leg["witness"].get("muzzle")):
+        return missing
+    return "GREEN", None
+
+
 def witness_count(streams, tag, actor):
-    peer = "host" if actor=="client" else "client"
-    def pick(r,t):
-        return [e["payload"] for e in streams[r] if e["type"]==t and e["payload"].get("caseId")==tag]
-    births=pick(actor,"owner_quiet")
-    hits=[p for p in pick(peer,"client_sync_witness") if p.get("route") not in ("muzzle_lease","muzzle_beam")]
-    if not births or not integer(births[-1].get("births")): return "YELLOW"
-    bullets, beams = births[-1]["births"], births[-1].get("beamBirths", 0)
-    if not integer(beams) or not bullets + beams: return "YELLOW"
-    owner = [e for e in streams[actor] if e["payload"].get("caseId") == tag]
-    quiet = next(e for e in reversed(owner) if e["type"] == "owner_quiet")
-    stop = next((e for e in owner if e["type"] == "gun_stop"), None)
-    if not beam_history(owner, stop, quiet): return "RED"
-    beam_hits = [p for p in hits if beam_witness(p)]
-    if beams != len(beam_hits): return "RED"
-    if not hits: return "YELLOW"
-    unique = {(p.get("route"), p.get("entityId")) for p in hits}
-    if len(unique) != len(hits) or len(hits) - len(beam_hits) != bullets: return "RED"
-    return "GREEN"
+    # Compatibility for direct callers; analyze() passes its already graded leg.
+    match = re.fullmatch(r"gun_([0-9]+)_(host|client)", tag)
+    if not match or match[2] != actor:
+        return "YELLOW"
+    return quantity_result(grade_projectile_tail(streams, int(match[1]), actor), streams, actor)[0]
 
 
 def shot_path(streams, tag, actor):
@@ -314,8 +378,19 @@ def shot_path(streams, tag, actor):
     for row in events(peer, "shot_visual"):
         visuals[row["wire"]].append(row)
     captures = {shot["wire"]: shot for shot in events(actor, "shot_capture")}
+    # A missing trace must not remove its own identity from the checklist.
+    # Source wires are owner-local bindings; only peer shot77 uses the same key.
+    expected = {p["wire"] for p in events(actor, "shot_source_wire")
+                if type(p.get("wire")) is int and p["wire"] > 0}
+    slot = next((p.get("actorSlot") for p in events(actor, "case_begin")), None)
+    gun = next((p.get("effectivePickupObjectId") for p in events(actor, "case_end")), None)
+    expected.update(p["entityId"] for p in events(peer, "client_sync_witness")
+                    if p.get("route") == "shot77" and p.get("version") == 2
+                    and slot is not None and p.get("remoteSlot") == slot
+                    and gun is not None and p.get("pickupObjectId") == gun
+                    and type(p.get("entityId")) is int and p["entityId"] > 0)
     paths = []
-    for wire in sorted(captures.keys() | sent | visuals.keys()):
+    for wire in sorted(expected | captures.keys() | sent | visuals.keys()):
         shot = captures.get(wire, {})
         rows = visuals[wire]
         paths.append(dict(wire=wire, native=shot.get("instance") in native, template=shot.get("template"), sent=wire in sent,
@@ -463,23 +538,31 @@ def analyze(root, state):
             for actor in actors:
                 leg = grade_projectile_tail(streams, i, actor)
                 if cfg.get("trace"):
-                    paths = shot_path(streams, leg["caseId"], actor)
+                    # Exempt only the visibility expectation, never an incomplete
+                    # capture/send/receive path or any independent gate issue.
+                    hidden = hidden_wires(leg)
+                    try:
+                        paths = shot_path(streams, leg["caseId"], actor)
+                    except (KeyError, TypeError, ValueError) as ex:
+                        paths = []
+                        issue(i, "YELLOW", "SHOT_TRACE_INCOMPLETE", shard, actor, detail=ex)
                     leg["shot77Path"] = paths
                     if not paths and leg["witness"].get("hit", {}).get("route") == "shot77":
                         issue(i, "YELLOW", "SHOT_TRACE_MISSING", shard, actor)
                     for path in paths:
                         if not path["native"] or not path["sent"] or not path["observations"]:
                             issue(i, "YELLOW", "SHOT_TRACE_INCOMPLETE", shard, actor, detail=str(path["wire"]))
-                        elif cfg["mode"] == "desktop" and not path["drawn"]:
+                        elif (cfg["mode"] == "desktop" and not path["drawn"]
+                              and not (path["template"] == -1 and type(path["wire"]) is int and path["wire"] in hidden)):
                             issue(i, "RED" if path["observations"] > 1 else "YELLOW", "SHOT_NOT_SEEN_BY_CAMERA",
                                   shard, actor, detail=str(path["wire"]))
                 item.setdefault("legs", []).append(dict(leg, shard=shard))
                 for problem in leg["issues"]:
                     code = problem["detail"].split()[0]
                     issue(i, problem["status"], code, shard, actor, detail=problem["detail"])
-                amount=witness_count(streams,leg["caseId"],actor)
-                if amount!="GREEN":
-                    issue(i,amount,"REMOTE_QUANTITY",shard,actor)
+                amount, reason = quantity_result(leg, streams, actor)
+                if reason:
+                    issue(i, amount, reason, shard, actor)
                 if item["isAudioLoop"] is True:
                     for listener in ROLES:
                         if not loop_closed(streams[listener],leg["caseId"]):
