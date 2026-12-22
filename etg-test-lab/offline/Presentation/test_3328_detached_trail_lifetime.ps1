@@ -19,6 +19,9 @@ $registry=Block $p 'private void DiscoverLocalPlayerMeshesFromRegistry'
 $unsee=Slice $registry 'foreach (LocalPlayerMesh mesh in localPlayerMeshes.Values)' 'localBeamPruneScratch.Clear();'
 $prune=$registry.Substring($registry.IndexOf('scratchMeshSnapshot.Clear();',[StringComparison]::Ordinal))
 $prod=@(Block $p 'private sealed class LocalPlayerMesh';Block $p 'private sealed class PlayerTrailSource';Block $p 'private static bool SameTrailBinding';Block $p 'private void CaptureRegisteredPlayerTrail';Block $p 'private void ForgetReusedPlayerMeshes';Block $p 'private void ForgetLocalPlayerMesh';Block $d 'private void PerfP2ForgetTrailSprites';Block $p 'private enum LocalMeshRead';Block $p 'private static LocalMeshRead ReadPlayerMeshLifetime';Block $p 'private static bool ValidQuadPattern';Block $p 'private static bool ReadQuadPattern';Block $p 'private static bool ReadLocalPlayerMesh';Block $p 'private bool HandlePlayerMeshEnds') -join [Environment]::NewLine
+$prod+=[Environment]::NewLine+((@(Block $p 'public static void PlayerTrailStarting';Block $p 'private int ResolveAttachedTrailPart';Block $p 'private static bool ProvenTrailBeamChild';Block $p 'private bool TrailBorrowCurrent';Block $p 'public static void PlayerTrailStarted') -join [Environment]::NewLine).Replace('public static void','private static void'))
+$shots=[IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerPlayerShots.cs'))
+$prod += [Environment]::NewLine + ((@(Block $shots 'private static bool SameBoundTrailArt';Block $shots 'private static void BindRegisteredTrailArt';Block $shots 'private static void ReadLocalPlayerShot') -join [Environment]::NewLine))
 $cap=Block $p 'private void CaptureLocalPlayerMeshInternal'
 $beamPolicy=[IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/ItemsAndOther/Runtime/EtgMultiplayerCompatBeamRelay.cs'))
 $late=Slice $p 'if (endedPlayerMeshes.Contains(key)) return true;' 'PlayerMeshFrame pending, superseded'
@@ -26,21 +29,28 @@ $ttl=Slice $p 'float staleLimit = pair.Value.isPersistentBeam' 'else if (pair.Va
 $pre=@'
 using System;using System.Collections.Generic;
 public class Trail3328 {
- class Obj {public G gameObject;public T GetComponent<T>() where T:class {return gameObject.Get<T>();}}
- class G {public bool activeInHierarchy=true;public byte layer;public MeshFilter filter;public tk2dBaseSprite sprite;public TrailController trail;public BeamController beam;public T Get<T>() where T:class{return filter as T ?? sprite as T ?? trail as T ?? beam as T;}}
- class Projectile:Obj{public void GetComponentsInChildren<T>(bool inactive,List<T> into) where T:class {var root=GetComponent<T>();if(root!=null)into.Add(root);}} class SpeculativeRigidbody:Obj{} class TrailController:Obj{}
+ class Obj {public Transform transform {get{return gameObject.transform;}} public G gameObject;public T GetComponent<T>() where T:class {return gameObject==null?null:gameObject.Get<T>();}}
+ class G {public Transform transform; public G(){transform=new Transform{go=this};} public Renderer independent; public SpeculativeRigidbody body; public bool activeInHierarchy=true;public byte layer;public MeshFilter filter;public tk2dBaseSprite sprite;public TrailController trail;public BeamController beam;public T Get<T>() where T:class{return body as T ?? filter as T ?? sprite as T ?? trail as T ?? beam as T;}}
+ class Projectile:Obj{public tk2dBaseSprite cached;public Color32 DefaultTintColor;public bool HasDefaultTint;public G child;public SpeculativeRigidbody specRigidbody;public object Owner;public bool shadow;public void GetComponentsInChildren<T>(bool inactive,List<T> into) where T:class {into.Clear();var root=GetComponent<T>();if(root!=null)into.Add(root);if(gameObject!=null && gameObject.independent is T)into.Add(gameObject.independent as T);if(child!=null && child.Get<T>()!=null)into.Add(child.Get<T>());}} class SpeculativeRigidbody:Obj{public Vector2 Velocity;public Projectile projectile;} class TrailController:Obj{public SpeculativeRigidbody specRigidbody;}
  class tk2dSpriteCollectionData{public string name;public int GetInstanceID(){return 1;}} static readonly tk2dSpriteCollectionData fixtureCollection=new tk2dSpriteCollectionData();
  class BeamController{} class TrackedLocalBeam{public Projectile projectile;public tk2dBaseSprite bodySprite;public BeamController beam=new BeamController();public bool isSubBeam,resolvedOnce;public NetworkProjectile cachedDesc;} static int PrimaryBeamType(BeamController beam){return beam==null?0:1;}
- class tk2dBaseSprite:Obj {public Renderer renderer=new Renderer();public int spriteId;public Color32 color;public tk2dSpriteCollectionData Collection=fixtureCollection;}
- class Renderer{public bool enabled=true;public string sortingLayerName;public short sortingOrder;public Material sharedMaterial=new Material();}
+ class tk2dBaseSprite:Obj {public Vector2 scale;public bool FlipX,FlipY,IsPerpendicular;public float HeightOffGround;public Renderer renderer=new Renderer();public int spriteId;public Color32 color;public tk2dSpriteCollectionData Collection=fixtureCollection;}
+ class Renderer{public G gameObject;public bool hasGeometry=true,enabled=true;public string sortingLayerName;public short sortingOrder;public Material sharedMaterial=new Material();}
  class Material{public Shader shader=new Shader();public bool HasProperty(string n){return false;}public float GetFloat(string n){return 0;}public Color GetColor(string n){return new Color();}}class Shader{public string name;}
- struct Vector3{public float x,y,z;public static Vector3 operator -(Vector3 a,Vector3 b){return a;}}struct Vector2{public float x,y;}struct Color32{}struct Color{public static Color white;}
- class Transform {public Vector3 position;public Vector3 TransformPoint(Vector3 a){return a;}}
- enum MeshTopology{Triangles,Lines} class MeshFilter:Obj{public Mesh sharedMesh=new Mesh();public Transform transform=new Transform();}
+ struct Vector3{public float x,y,z;public static Vector3 operator -(Vector3 a,Vector3 b){return a;}}struct Vector2{public float x,y;public Vector2(float a,float b){x=a;y=b;}public static Vector2 zero;public static implicit operator Vector2(Vector3 v){return new Vector2(v.x,v.y);}public static Vector2 operator *(Vector2 a,float b){return new Vector2(a.x*b,a.y*b);}}struct Color32{}struct Color{public static Color32 white;public static implicit operator Color(Color32 c){return new Color();}}
+ class Transform {public Transform parent; public G go;public T GetComponent<T>() where T:class{return go.Get<T>();}public bool IsChildOf(Transform a){return this==a || (parent!=null && parent.IsChildOf(a));}public Vector3 position,eulerAngles,lossyScale;public Vector3 TransformPoint(Vector3 a){return a;}}
+ enum MeshTopology{Triangles,Lines} class MeshFilter:Obj{public Mesh sharedMesh=new Mesh();}
  class Mesh{public int subMeshCount=1,vertexCount=8;public int[] indices={0,1,2,2,1,3};public MeshTopology mode=MeshTopology.Triangles;public MeshTopology GetTopology(int i){return mode;}public void GetTriangles(List<int> v,int n){v.Clear();v.AddRange(indices);}public void GetVertices(List<Vector3> v){v.Clear();for(int i=0;i<vertexCount;i++)v.Add(new Vector3());}public void GetColors(List<Color32> v){v.Clear();}public void GetUVs(int n,List<Vector2> v){v.Clear();for(int i=0;i<vertexCount;i++)v.Add(new Vector2());}}
- class Mathf{public static float Min(float a,float b){return Math.Min(a,b);}public static float Abs(float a){return Math.Abs(a);}}
- static class Time{public static float unscaledTime;}
- class NetworkProjectile{public int owner;public byte kind,module,variant;public ushort template,spriteId;public uint id,sequence;public float lastPacket;public Vector3 position;}
+ class Mathf{public static int Clamp(int a,int b,int c){return Math.Min(c,Math.Max(b,a));}public static float Min(float a,float b){return Math.Min(a,b);}public static float Abs(float a){return Math.Abs(a);}}
+ static class Time{public static float unscaledTime,timeScale=1;}static class BraveTime{public static float DeltaTime=0.016f;}const ushort NoRemoteGun=65535;const int PlayerShotTerminalReplay=0x10;static class CompatShotShell{public const byte Kind=250;}static List<Renderer> playerShotBodyRenderers=new List<Renderer>(); static bool PlayerShotRendererHasGeometry(Renderer r){return r.hasGeometry;}
+ class GameManager{public static readonly GameManager Instance=new GameManager();public object PrimaryPlayer=new object();}
+ static Trail3328 Instance;
+ class Scope {public Guid Session=Guid.NewGuid();public uint Epoch=1,binding=1;public uint LocalBinding(){return binding;}public int Slot,Floor;public object Lifetime;public bool Client,Blocked;}
+ readonly Scope scopeFixture=new Scope();Scope ShotLeasePort{get{scopeFixture.Lifetime=playerShotLifetime;return scopeFixture;}}
+ bool sessionStarted=true;bool LocalVitalsReady(){return true;}object playerShotLifetime=new object();readonly List<PlayerTrailSource> startingTrails=new List<PlayerTrailSource>();bool shadowDraw;static bool IsShadowProjectile(Projectile p){return p.shadow;}bool ShadowDrawsPlayerShot(object o,Projectile p){return shadowDraw;}
+ class PlayerShot{public float height;public Color32 color;public NetworkProjectile frame;public ulong productionLease;public bool shell;public tk2dBaseSprite sampledTrailArt,boundTrailArt;}
+ readonly Dictionary<Projectile,PlayerShot> localPlayerShots=new Dictionary<Projectile,PlayerShot>();
+ class NetworkProjectile{public float angle;public Vector2 velocity,scale;public Projectile projectile;public byte flags;public int owner;public byte kind,module,variant;public ushort template,spriteId;public uint id,sequence;public float lastPacket;public Vector3 position;}
  class PlayerMeshFrame{public NetworkProjectile shot=new NetworkProjectile();public bool primaryBeam;public ushort pattern;public byte part,flags,layer,shader;public int vertexCount,pendingBytes;public short order;public Vector3[] vertices;public Vector2[] uv;public Color32[] colors;public float emission,blackBullet,emissiveColorPower;public Color tint;}
  class RemotePlayerMesh{public PlayerMeshFrame frame;public bool isPersistentBeam;}
  class CompatBeamMeshFrame{} class GR{public bool TryGetActiveFrameWithLastPacket(ulong k,out CompatBeamMeshFrame f,out float t){t=0;f=null;return false;}public void EndBeam(int s,uint i){}}
@@ -60,8 +70,8 @@ public class Trail3328 {
  // Only engine/asset resolution is substituted. The real capture selects the encoding and registers the mesh.
  readonly Projectile fixturePrefab=new Projectile{gameObject=View()};int fixtureGun=27;object pickupWireMap;
  Projectile ResolveProjectilePrefab(NetworkProjectile desc,object unused){return desc==null?null:fixturePrefab;}
- tk2dBaseSprite PlayerShotSprite(Projectile p){return p!=null&&p.gameObject!=null?p.gameObject.sprite:null;}
- NetworkProjectile DescribePlayerShot(Projectile p){return null;}
+ static tk2dBaseSprite PlayerShotSprite(Projectile p){return p!=null&&p.gameObject!=null?(p.cached ?? p.gameObject.sprite ?? (p.child==null?null:p.child.sprite)):null;}
+ NetworkProjectile DescribePlayerShot(Projectile p){return PlayerShotSprite(p)==null?null:new NetworkProjectile{kind=1,template=27};}
  int ResolveLocalBeamGunIdTracked(Projectile owner,tk2dBaseSprite sprite,TrackedLocalBeam tracked){return fixtureGun;}
  static class CompatBeamRelayPolicy{public static ushort ResolveStableWireGunId(object map,int gun){return (ushort)gun;}}
  List<tk2dBaseSprite> playerMeshSpriteScratch=new List<tk2dBaseSprite>();HashSet<ulong> unresolvedPlayerMeshes=new HashSet<ulong>();void LogBoth(string msg){}
@@ -77,8 +87,8 @@ foreach($name in 'PersistentBeamMeshStaleSeconds','TransientNonBeamMeshStaleSeco
 $helpers+="void Ttl(ulong key,float now){var pair=new KeyValuePair<ulong,RemotePlayerMesh>(key,teammateMeshes[key]);"+$ttl+'}'
 $post=@'
  static int count;static void Ok(bool b,string s){if(!b)throw new Exception(s);count++;}
- static G View(){G g=new G();g.sprite=new tk2dBaseSprite{gameObject=g};g.filter=new MeshFilter{gameObject=g};g.beam=new BeamController();return g;}
- PlayerTrailSource Start(G g,Projectile owner,NetworkProjectile d){var c=new TrailController{gameObject=g};g.trail=c;var s=new PlayerTrailSource{component=c,filter=g.filter,projectile=owner,description=d,originalBody=new SpeculativeRigidbody()};localPlayerTrails.Add(c,s);CaptureRegisteredPlayerTrail(s,g.sprite);return s;}
+ static G View(){G g=new G();g.sprite=new tk2dBaseSprite{gameObject=g};g.sprite.renderer.gameObject=g;g.filter=new MeshFilter{gameObject=g};g.beam=new BeamController();return g;}
+ PlayerTrailSource Start(G g,Projectile owner,NetworkProjectile d){var c=new TrailController{gameObject=g};g.trail=c;owner.Owner=GameManager.Instance.PrimaryPlayer;var s=new PlayerTrailSource{component=c,filter=g.filter,frozenSprite=g.sprite,frozenCollection=g.sprite.Collection,projectile=owner,description=d,originalBody=new SpeculativeRigidbody{projectile=owner},owner=owner.Owner,scope=ShotLeasePort.Lifetime,session=ShotLeasePort.Session,epoch=ShotLeasePort.Epoch,bindingId=ShotLeasePort.LocalBinding()};localPlayerTrails.Add(c,s);CaptureRegisteredPlayerTrail(s,g.sprite);return s;}
  void Run(bool p2){perfP2Patched=p2;Projectile owner=new Projectile();G ordinary=View(),old=View(),fresh=View();var d=new NetworkProjectile{kind=1,template=27};
  CaptureLocalPlayerMeshInternal(owner,ordinary.sprite,ref d,0,false,false,null);CaptureLocalPlayerMeshInternal(owner,old.sprite,ref d,0,false,false,null);
  uint oldId=localPlayerMeshes[old.filter].frame.shot.id,bodyId=localPlayerMeshes[ordinary.filter].frame.shot.id;var s=Start(old,owner,d);
@@ -144,8 +154,68 @@ $post=@'
   valid.component=null;Ok(ReadPlayerMeshLifetime(child.filter,prior)==LocalMeshRead.Terminal,"own component ends generic child");
   ForgetLocalPlayerMesh(child.filter);Scan(p2);Ok(valid.closed&&pendingPlayerMeshEnds.ContainsKey(id)&&!localPlayerMeshes.ContainsKey(child.filter),"generic own End without reopen");
  }
- public static int Test(){new Trail3328().Run(false);new Trail3328().Run(true);new Trail3328().BeamChildHandoff(false);new Trail3328().BeamChildHandoff(true);new Trail3328().GenericChild(false);new Trail3328().GenericChild(true);return count;}
+ void Paired(int mode) {
+  Instance=this;
+  G root=new G(),child=View(),outside=new G();
+  var owner=new Projectile{gameObject=root,Owner=GameManager.Instance.PrimaryPlayer,child=child};
+  root.body=owner.specRigidbody=new SpeculativeRigidbody{gameObject=root,projectile=owner};
+  child.transform.parent=root.transform;child.trail=new TrailController{gameObject=child};
+  fixturePrefab.gameObject.trail=new TrailController{gameObject=fixturePrefab.gameObject};
+  var shot=new PlayerShot{frame=new NetworkProjectile{id=42,projectile=owner},productionLease=7};
+  localPlayerShots.Add(owner,shot);
+  if(mode==1)owner.Owner=new object();
+  if(mode==2)owner.shadow=true;
+  if(mode==3)shadowDraw=true;
+  if(mode==4)fixturePrefab.gameObject.trail=null;
+  if(mode==16)child.filter.sharedMesh.mode=MeshTopology.Lines;
+  if(mode==17)fixturePrefab.child=View();if(mode==17)fixturePrefab.child.trail=new TrailController{gameObject=fixturePrefab.child};
+  if(mode==19){fixturePrefab.child=View();fixturePrefab.child.trail=new TrailController{gameObject=fixturePrefab.child};}
+  if(mode==18||mode==19||mode==20){NetworkProjectile draw=DescribePlayerShot(owner);CaptureLocalPlayerMeshInternal(owner,child.sprite,ref draw,0,false,false,null);}
+  if(mode==5){root.sprite=new tk2dBaseSprite{gameObject=root};root.sprite.renderer.gameObject=root;}
+  if(mode==20)localPlayerMeshes[child.filter].frame.part=3;
+  if(mode==21)root.beam=new BeamController();
+  if(mode==22)root.independent=new Renderer{gameObject=root};
+  if(mode==24||mode==25)localPlayerShots.Remove(owner);
+  ReadLocalPlayerShot(shot);owner.cached=shot.sampledTrailArt;
+  Ok((shot.frame.flags&1)!=0 && shot.sampledTrailArt==(mode==5?root.sprite:child.sprite),"actual pre-detach body sample");
+  object state;PlayerTrailStarting(child.trail,true,out state);
+  if((mode>=1&&mode<=4)||mode==17||mode==19||mode==20||mode==21){
+   Ok(state==null,"reject owner/shadow/unsupported part "+mode);
+   PlayerTrailStarted(child.trail,true,state);
+   if(mode==19||mode==20)Ok(localPlayerMeshes.Count==1&&localPlayerMeshes[child.filter].trail==null,"wrong or ambiguous previous part not adopted");
+   if(mode==21){
+    Ok(localPlayerMeshes.Count==0,"trail first must not allocate primary wire");
+    NetworkProjectile desc=DescribePlayerShot(owner);var tr=new TrackedLocalBeam{projectile=owner,bodySprite=child.sprite,beam=root.beam};
+    CaptureLocalPlayerMeshInternal(owner,child.sprite,ref desc,0,true,false,tr);
+    Ok(localPlayerMeshes.Count==1&&localPlayerMeshes[child.filter].frame.primaryBeam&&localPlayerMeshes[child.filter].trail==null,"later beam registration remains authoritative");
+   }
+   return;
+  }
+  Ok(state!=null&&localPlayerMeshes.Count==(mode==18?1:0)&&localPlayerTrails.Count==0,"prefix only");uint existing=mode==18?localPlayerMeshes[child.filter].frame.shot.id:0;
+  if(mode==23)root.independent=new Renderer{gameObject=root};
+  if(mode==24)ForgetReusedPlayerMeshes(owner);
+  if(mode==25)ForgetReusedPlayerMeshes(new Projectile());
+  if(mode!=6){child.transform.parent=outside.transform;owner.child=null;}
+  child.trail.specRigidbody=root.body;
+  if(mode==14)scopeFixture.binding++;if(mode==15)scopeFixture.Epoch++;
+  if(mode==7)playerShotLifetime=new object();
+  if(mode==8)shot.productionLease++;
+  if(mode==9)child.filter=new MeshFilter{gameObject=child};
+  if(mode==10)child.trail.specRigidbody=new SpeculativeRigidbody();
+  if(mode==12||mode==13)child.filter.sharedMesh.indices=new int[6];
+  PlayerTrailStarted(child.trail,mode!=11,state);
+  if((mode>=6&&mode<=11)||mode==14||mode==15||mode==24){Ok(localPlayerTrails.Count==0&&localPlayerMeshes.Count==0,"refuse changed start "+mode);return;}
+  if(mode==16){Ok(localPlayerMeshes.Count==0,"no wire for non-quad topology");return;}
+  if(mode==12||mode==13){Ok(localPlayerTrails.Count==1&&localPlayerMeshes.Count==0,"empty pending");if(mode==13)ForgetReusedPlayerMeshes(owner);child.filter.sharedMesh.indices=new int[]{0,1,2,2,1,3};Scan(true);if(mode==13){Ok(localPlayerMeshes.Count==0,"no late bind after reuse");return;}}
+  var source=localPlayerTrails[child.trail];Ok(source.wire!=0&&SameTrailBinding(source,child.filter,source.binding),"detached captures from frozen source");
+  if(mode==25){Ok(source.wire!=0,"unrelated recycle must not veto original pending start");return;}
+  Ok(mode==5 ? shot.boundTrailArt==null&&shot.frame.flags==1 : shot.boundTrailArt==child.sprite&&shot.frame.flags==((mode==22||mode==23)?1:0),"only proven sole trail art hidden");
+  Ok(SameBoundTrailArt(shot,child.sprite)==(mode!=5)&&!SameBoundTrailArt(shot,new tk2dBaseSprite()),"detached cached sprite and independent replacement");
+  if(mode==18)Ok(source.wire==existing,"true hook adopts original registration");
+  uint id=source.wire;PlayerTrailStarted(child.trail,true,state);Ok(localPlayerMeshes.Count==1&&source.wire==id,"duplicate callback");
+ }
+ public static int Test(){for(int i=0;i<26;i++)new Trail3328().Paired(i);new Trail3328().Run(false);new Trail3328().Run(true);new Trail3328().BeamChildHandoff(false);new Trail3328().BeamChildHandoff(true);new Trail3328().GenericChild(false);new Trail3328().GenericChild(true);return count;}
 }
 '@
-Add-Type -TypeDefinition ($pre+$prod+$capture+$helpers+$post) -WarningAction SilentlyContinue -CompilerOptions '/nowarn:0649,0169,0414'
+Add-Type -TypeDefinition ($pre+$prod+$capture+$helpers+$post) -WarningAction SilentlyContinue -CompilerOptions '/langversion:5','/nowarn:0649,0169,0414'
 "PASS #3328: $([Trail3328]::Test()) checks (legacy + P2, registration/pool/geometry/End/TTL)"

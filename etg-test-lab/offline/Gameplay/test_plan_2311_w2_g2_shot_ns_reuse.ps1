@@ -72,7 +72,7 @@ $nativeMembers = Pieces $native @(
     'PlayerShotCorrectionThreshold','PlayerShotVelocityChanged','ShotVelocityDeltaExceeded','PlayerShotAngleDelta',
     'ResetTeammateShot','PlayerShotKey','BuildPlayerShotPacket','CaptureLocalPlayerShot','CapturePlayerShotNative','PlayerShotCaptureCurrent',
     'playerShotBodyRenderers','PlayerShotHasIndexedMesh','PlayerShotRendererHasGeometry',
-    'ReadLocalPlayerShot','ForgetLocalPlayerShot','PlayerShotOwnerChanging','playerShotFramesSent','playerShotReplayFramesSent','playerShotModelCreated','playerShotModelScanTicks'
+    'SameBoundTrailArt','ReadLocalPlayerShot','ForgetLocalPlayerShot','PlayerShotOwnerChanging','playerShotFramesSent','playerShotReplayFramesSent','playerShotModelCreated','playerShotModelScanTicks'
 )
 $leaseMembers = Pieces $lease @('PlayerShotHeaderSize','PlayerShotSourceOffset','PlayerShotOwnerLease','playerShotOwners','playerShotLifetime',
     'playerShotSourceClock','localPlayerShotOwner','PlayerShotSourceClockCore','ShotLeasePort','PlayerShotLeasePort','PlayerShotPeer',

@@ -485,6 +485,8 @@ namespace EtgMultiplayer
             public ulong primaryBeamGroup;
         }
 
+        private readonly List<PlayerTrailSource> startingTrails = new List<PlayerTrailSource>();
+
         private sealed class PlayerTrailSource
         {
             public TrailController component;
@@ -494,6 +496,15 @@ namespace EtgMultiplayer
             public uint wire;
             public byte part;
             public bool closed;
+            public object scope, owner;
+            public Guid session;
+            public uint epoch, bindingId;
+            public tk2dSpriteCollectionData frozenCollection;
+            public int slot, floor;
+            public ulong lease;
+            public uint shotId;
+            public tk2dBaseSprite frozenSprite;
+            public int resolvedPart;
             public Projectile projectile;
             public NetworkProjectile description;
             // #304 P2: the only sprite memo P2 keeps. The optimized scan resolves the trail's
@@ -761,6 +772,7 @@ namespace EtgMultiplayer
         private void InstallPlayerMeshHooks(Harmony harmony)
         {
             harmony.Patch(AccessTools.Method(typeof(TrailController), "Start"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerTrailStarting")),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerTrailStarted")));
             harmony.Patch(AccessTools.Method(typeof(ChainLightningModifier), "UpdateLinkToProjectile"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerChainLightningLinkUpdated")));
@@ -924,23 +936,109 @@ namespace EtgMultiplayer
             mod.RegisterLocalBeamImmediate(__result, true);
         }
 
-        public static void PlayerTrailStarted(TrailController __instance)
+        // Freeze provenance while the native Start still has its immediate rigidbody parent.
+        // No wire is reserved here. __state belongs only to this invocation.
+        public static void PlayerTrailStarting(TrailController __instance, bool __runOriginal, out object __state)
         {
-            EtgMultiplayerPlugin mod = Instance;
-            if (mod == null || !mod.LocalVitalsReady() || __instance == null || __instance.specRigidbody == null) return;
-            Projectile projectile = __instance.specRigidbody.projectile;
-            tk2dBaseSprite sprite = PlayerShotSprite(projectile);
-            if (projectile == null || projectile.Owner != GameManager.Instance.PrimaryPlayer || sprite == null || sprite.Collection == null
-                || mod.ShadowDrawsPlayerShot(GameManager.Instance.PrimaryPlayer, projectile)) return;
-            NetworkProjectile description = mod.DescribePlayerShot(projectile);
-            if (description == null || __instance.transform.IsChildOf(projectile.transform)
+            __state = null;
+            var mod = Instance;
+            if (!__runOriginal || mod == null || !mod.sessionStarted || !mod.LocalVitalsReady() || __instance == null
+                || __instance.transform.parent == null || mod.localPlayerTrails.ContainsKey(__instance)) return;
+            var body = __instance.transform.parent.GetComponent<SpeculativeRigidbody>();
+            var p = body == null ? null : body.projectile;
+            var sprite = __instance.GetComponent<tk2dBaseSprite>();
+            var filter = __instance.GetComponent<MeshFilter>();
+            if (p == null || !ReferenceEquals(body, p.specRigidbody) || !p.gameObject.activeInHierarchy
+                || p.Owner == null || p.Owner != GameManager.Instance.PrimaryPlayer || IsShadowProjectile(p)
+                || mod.ShadowDrawsPlayerShot(GameManager.Instance.PrimaryPlayer, p)
+                || sprite == null || sprite.Collection == null || filter == null) return;
+            var scope = mod.ShotLeasePort;
+            Guid session = scope.Session;
+            uint epoch = scope.Epoch, binding = scope.LocalBinding();
+            object lifetime = scope.Lifetime;
+            int slot = scope.Slot, floor = scope.Floor;
+            if (session == Guid.Empty || epoch == 0 || binding == 0 || floor < 0 || (scope.Client && scope.Blocked)) return;
+            var desc = mod.DescribePlayerShot(p);
+            if (desc == null) return;
+            int resolvedPart = mod.ResolveAttachedTrailPart(desc, sprite);
+            LocalPlayerMesh existing;
+            bool registered = mod.localPlayerMeshes.TryGetValue(filter, out existing);
+            bool beamOwner = p.GetComponent<BeamController>() != null;
+            bool beamChild = registered && ProvenTrailBeamChild(existing, p, sprite, __instance);
+            if ((beamOwner || (registered && existing.isBeam)) && !beamChild) return;
+            bool genericChild = beamChild && existing.frame.shot.kind == CompatBeamMeshWire.GenericBeamKind;
+            if (!genericChild && (resolvedPart < 0 || (registered && existing.frame.part != resolvedPart))) return;
+            PlayerShot shot;
+            mod.localPlayerShots.TryGetValue(p, out shot);
+            var pending = new PlayerTrailSource { component = __instance, originalBody = body, projectile = p,
+                scope = lifetime, owner = p.Owner, slot = slot, floor = floor, session = session, epoch = epoch, bindingId = binding,
+                frozenCollection = sprite.Collection,
+                lease = shot != null ? shot.productionLease : 0,
+                shotId = shot != null ? shot.frame.id : 0, frozenSprite = sprite, filter = filter, resolvedPart = resolvedPart,
+                description = new NetworkProjectile { owner = desc.owner, kind = desc.kind, template = desc.template,
+                    module = desc.module, variant = desc.variant } };
+            if (mod.startingTrails.Count >= CompatBeamMeshWire.MaxLocalMeshes) return;
+            mod.startingTrails.Add(pending);
+            __state = pending;
+        }
+
+        private int ResolveAttachedTrailPart(NetworkProjectile description, tk2dBaseSprite live)
+        {
+            var prefab = ResolveProjectilePrefab(description, null);
+            if (prefab == null) return -1;
+            var root = PlayerShotSprite(prefab);
+            int found = -1;
+            playerMeshSpriteScratch.Clear();
+            try
+            {
+                prefab.GetComponentsInChildren<tk2dBaseSprite>(true, playerMeshSpriteScratch);
+                for (int i = 0; i < playerMeshSpriteScratch.Count; ++i)
+                {
+                    var candidate = playerMeshSpriteScratch[i];
+                    if (candidate == null || candidate.Collection != live.Collection || candidate.GetComponent<TrailController>() == null) continue;
+                    if (found != -1) return -1; // Same collection alone cannot choose between two trails.
+                    if (!ReferenceEquals(root,candidate) && i >= 32) return -1;
+                    found = ReferenceEquals(root,candidate) ? 0 : i + 1;
+                }
+                return found;
+            }
+            finally { playerMeshSpriteScratch.Clear(); }
+        }
+
+        private static bool ProvenTrailBeamChild(LocalPlayerMesh local, Projectile p, tk2dBaseSprite sprite, TrailController component)
+        {
+            return local.isBeam && local.isSubSprite && !local.frame.primaryBeam && local.trackedBeam != null
+                && local.trackedBeam.bodySprite != null && !ReferenceEquals(local.trackedBeam.bodySprite, sprite)
+                && ReferenceEquals(local.trackedBeam.projectile, p) && ReferenceEquals(local.sprite, sprite)
+                && ReferenceEquals(sprite.GetComponent<TrailController>(), component);
+        }
+
+        private bool TrailBorrowCurrent(PlayerTrailSource s)
+        {
+            var scope = ShotLeasePort;
+            if (!sessionStarted || !LocalVitalsReady() || !ReferenceEquals(s.scope, scope.Lifetime) || s.session != scope.Session
+                || s.epoch != scope.Epoch || s.bindingId != scope.LocalBinding() || (scope.Client && scope.Blocked)
+                || s.slot != scope.Slot || s.floor != scope.Floor || s.projectile == null || s.originalBody == null
+                || !ReferenceEquals(s.originalBody.projectile, s.projectile)
+                || !ReferenceEquals(s.owner, s.projectile.Owner) || s.projectile.Owner != GameManager.Instance.PrimaryPlayer
+                || IsShadowProjectile(s.projectile) || ShadowDrawsPlayerShot(GameManager.Instance.PrimaryPlayer,s.projectile)) return false;
+            PlayerShot shot;
+            return s.shotId == 0 || (localPlayerShots.TryGetValue(s.projectile, out shot) && shot.frame.id == s.shotId
+                && shot.productionLease == s.lease && ReferenceEquals(shot.frame.projectile, s.projectile));
+        }
+
+        public static void PlayerTrailStarted(TrailController __instance, bool __runOriginal, object __state)
+        {
+            var mod = Instance;
+            var s = __state as PlayerTrailSource;
+            if (s == null || mod == null || !mod.startingTrails.Remove(s) || s.closed || !__runOriginal || __instance == null || !ReferenceEquals(s.component,__instance)
+                || !mod.TrailBorrowCurrent(s)
+                || !ReferenceEquals(__instance.specRigidbody,s.originalBody) || __instance.transform.IsChildOf(s.projectile.transform)
+                || !ReferenceEquals(__instance.GetComponent<MeshFilter>(),s.filter)
+                || !ReferenceEquals(__instance.GetComponent<tk2dBaseSprite>(),s.frozenSprite)
                 || mod.localPlayerTrails.ContainsKey(__instance)) return;
-            PlayerTrailSource source = new PlayerTrailSource { component = __instance, originalBody = __instance.specRigidbody,
-                projectile = projectile, filter = __instance.GetComponent<MeshFilter>(),
-                description = new NetworkProjectile { kind = description.kind, template = description.template,
-                    module = description.module, variant = description.variant, owner = description.owner } };
-            mod.localPlayerTrails.Add(__instance, source);
-            mod.CaptureRegisteredPlayerTrail(source, __instance.GetComponent<tk2dBaseSprite>());
+            mod.localPlayerTrails.Add(__instance,s);
+            mod.CaptureRegisteredPlayerTrail(s,s.frozenSprite);
         }
 
         public static void PlayerChainLightningLinkUpdated(ChainLightningModifier __instance, tk2dTiledSprite ___m_extantLink)
@@ -1278,8 +1376,9 @@ namespace EtgMultiplayer
         {
             if (source.closed || source.wire != 0 || source.component == null || sprite == null
                 || !ReferenceEquals(sprite.gameObject, source.component.gameObject)) return;
+            if (!ReferenceEquals(source.frozenSprite,sprite) || sprite.Collection != source.frozenCollection
+                || !TrailBorrowCurrent(source)) return;
             MeshFilter candidate = sprite.GetComponent<MeshFilter>();
-            if (ReferenceEquals(source.filter, null)) source.filter = candidate; // first view can trail Start
             if (candidate == null || !ReferenceEquals(source.filter, candidate)) return;
             LocalPlayerMesh local;
             if (!localPlayerMeshes.TryGetValue(source.filter, out local))
@@ -1287,22 +1386,26 @@ namespace EtgMultiplayer
                 // The projectile may already be on its next borrow. Only the frozen descriptor
                 // and this component's own view are allowed to choose the original part.
                 NetworkProjectile frozen = source.description;
-                CaptureLocalPlayerMeshInternal(null, sprite, ref frozen, 0, false, false, null, source);
+                if (source.projectile.GetComponent<BeamController>() != null || source.resolvedPart < 0 || candidate.sharedMesh == null || candidate.sharedMesh.subMeshCount != 1
+                    || candidate.sharedMesh.GetTopology(0) != MeshTopology.Triangles) return;
+                CaptureLocalPlayerMeshInternal(null, sprite, ref frozen, (byte)source.resolvedPart, false, false, null, source);
                 if (!localPlayerMeshes.TryGetValue(source.filter, out local)) return;
             }
             // ReconcileBeamSprites can register the child before TrailController.Start detaches it.
             // Never transfer the beam body (including a sub-beam's own body) or an untracked mesh effect.
-            bool beamChild = local.isBeam && local.isSubSprite && !local.frame.primaryBeam && local.trackedBeam != null
-                && !ReferenceEquals(local.trackedBeam.bodySprite, sprite)
-                && ReferenceEquals(local.trackedBeam.projectile, source.projectile)
-                && ReferenceEquals(sprite.GetComponent<TrailController>(), source.component);
-            if (local.trail != null || (local.isBeam && !beamChild) || !ReferenceEquals(local.projectile, source.projectile)
+            bool beamChild = ProvenTrailBeamChild(local, source.projectile, sprite, source.component);
+            bool genericChild = beamChild && local.frame.shot.kind == CompatBeamMeshWire.GenericBeamKind;
+            if (local.trail != null || ((local.isBeam || source.projectile.GetComponent<BeamController>() != null) && !beamChild)
+                || (!genericChild && (source.resolvedPart < 0 || local.frame.part != source.resolvedPart)) || !ReferenceEquals(local.projectile, source.projectile)
                 || !ReferenceEquals(local.sprite, sprite) || local.collection != sprite.Collection
                 || !local.MatchesSource(source.description))
                 return;
             // Preserve the admitted part, wire, send state and registry owner; only transfer lifetime.
             source.binding = local; source.wire = local.frame.shot.id; source.part = local.frame.part;
             local.trail = source;
+            PlayerShot shot;
+            if (localPlayerShots.TryGetValue(source.projectile, out shot))
+                BindRegisteredTrailArt(shot, sprite, source.shotId, source.lease);
             if (beamChild) { local.trackedBeam = null; local.seenOnBeam = false; }
         }
 
@@ -1364,7 +1467,7 @@ namespace EtgMultiplayer
                 useGenericBeam = description.template != CompatBeamRelayPolicy.ResolveStableWireGunId(pickupWireMap, gunId)
                     || PrimaryBeamType(prefab.GetComponent<BeamController>()) != PrimaryBeamType(tracked.beam);
             }
-            if (!useGenericBeam && part != 33)
+            if (!useGenericBeam && part != 33 && registered == null)
             {
                 tk2dBaseSprite root = PlayerShotSprite(prefab);
                 if (root == null || root.Collection != sprite.Collection)
@@ -2746,6 +2849,11 @@ namespace EtgMultiplayer
             // #304 P2 F1: the trail-sprite memo must be invalidated before ANY early return, so a
             // pooled projectile that owns no registered local mesh still cannot keep a stale memo
             // (counter: PerfP2ReuseInvalidations in PerfP2Receipt).
+            for (int i = startingTrails.Count - 1; i >= 0; --i)
+                if (ReferenceEquals(startingTrails[i].projectile, projectile))
+                { startingTrails[i].closed = true; startingTrails.RemoveAt(i); }
+            foreach (var pair in localPlayerTrails)
+                if (pair.Value.wire == 0 && ReferenceEquals(pair.Value.projectile, projectile)) pair.Value.closed = true;
             if (perfP2Patched) PerfP2ForgetTrailSprites(projectile);
             if (!localPlayerMeshes.HasOwner(projectile)) return;
             scratchMeshSnapshot.Clear();
@@ -3316,6 +3424,7 @@ namespace EtgMultiplayer
             localBeamRegistry.Clear();
             recycledBeamMeshes.Clear();
             liveBeamSprites.Clear();
+            startingTrails.Clear();
             localPlayerTrails.Clear();
             firedShotSources.Clear();
             foreach (PlayerMeshFrame pendingFrame in pendingPlayerMeshes.Values) ReturnPlayerMeshFrame(pendingFrame);
