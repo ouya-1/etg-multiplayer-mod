@@ -1,6 +1,7 @@
 #requires -Version 7.0
 # Offline C# 5: production receipt/seat handlers, audio transport, delivery and playback.
 # Unity, Wwise, world dispatch, inventory creation, unrelated session services and sockets are stand-ins.
+param([switch]$ProjectionOnly)
 $ErrorActionPreference = 'Stop'
 $root = (Join-Path $PSScriptRoot '../../..')
 function Plain([string]$path) {
@@ -175,6 +176,13 @@ $r24Transport = @(foreach($member in $r24TransportFirst.Parent.Members){
 }) -join [Environment]::NewLine
 $cs += $r24Receipts
 $cs += $r24Transport
+# This pickup fixture never constructs a Site7 borrow. Project the real retirement
+# path (also reached by ordinary transport resets), fail loudly on any Site7 ingress.
+$cs += Get-T3Members AuthoredAudioPlayerImpactCapture 'RetireProjectileRelay/1 CloseProjectileShot/2'
+$cs += @'
+private bool StageProjectileRelay(AuthoredAudioUplinkEndpoint source,AuthoredAudioDeliveryWire.Frame frame,float now){throw new NotSupportedException("unexpected Site7 pickup ingress");}
+private void StageProjectileAudience(object key,object borrow,AuthoredAudioUplinkEndpoint source,AuthoredAudioDeliveryWire.Frame frame,float now,bool fresh){throw new NotSupportedException("unexpected Site7 pickup audience");}
+'@
 $r24AudioHost = Get-T3Member AuthoredAudioCapture authoredPlayback
 $cs += (@($r24AudioHost.Parent.Members | Where-Object {
     "$($_.ExplicitInterfaceSpecifier.Name)" -ceq 'EtgMultiplayer.AuthoredAudioPlaybackRuntime.IHost'
@@ -514,9 +522,9 @@ $cs += @'
             Check(sender.Acknowledge(sender.Stream,n) && frame.Kind==kind,"ordered relay "+kind);
             return frame;
         }
-        void GunEvent(){
+        void GunEvent(string name="Play_WPN_test"){
             Instance=this;
-            AuthoredAudioGunPostPrefix("Play_WPN_test",GameManager.Instance.PrimaryPlayer.CurrentGun.gameObject,true);
+            AuthoredAudioGunPostPrefix(name,GameManager.Instance.PrimaryPlayer.CurrentGun.gameObject,true);
         }
         void AudioRebind(bool sack,bool expire){
             var c=new EtgMultiplayerPlugin(true);
@@ -693,4 +701,4 @@ $cs += @'
 }
 '@
 $files += Join-Path $root 'src/Networking/PickupWire.cs'
-Invoke-H2Fixture R24A $cs $files
+if(!$ProjectionOnly){Invoke-H2Fixture R24A $cs $files}
