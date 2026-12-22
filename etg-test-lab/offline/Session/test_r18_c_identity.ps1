@@ -240,8 +240,8 @@ public class EtgMultiplayerPlugin
     void Check(bool ok, string why) { checks++; if (!ok) throw new Exception(why); }
     void Run() {
         Instance = this;
-        // The historical R18C run was compat 403. This candidate tests the current 410 handshake family.
-        Check(ProtocolRevision == 255 && WireProtocol.CompatibilityRevision == 410 && MsgSpiceState == 0xEB, "current protocol");
+        // The historical R18C run was compat 403. This candidate tests the current 411 handshake family.
+        Check(ProtocolRevision == 255 && WireProtocol.CompatibilityRevision == 411 && MsgSpiceState == 0xEB, "current protocol");
         Peer p = new Peer();
         peers.Add(source, p);
         uint old = BindPeerOrigin(p);

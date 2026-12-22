@@ -729,7 +729,8 @@ namespace EtgMultiplayer
         // v0.408.0: #820 flags bit 0x40 in 0x77 identifies derived clone projectiles, not gun discharge.
         // Compatibility 409: Iron Key (pickup 147) now settles through the team key ledger.
         // v0.410.0: M6 client goop intents; reject 409 in Hello and SlotAssign before entry.
-        public const int CompatibilityRevision = 410;
+        // v0.411.0: generic enemy impact 0x3C appends the actual gun projectile selector.
+        public const int CompatibilityRevision = 411;
         internal const int MaxPeers = 3;
         internal const int BasePacketSize = 24;
         public const int EnvelopeSize = 36;

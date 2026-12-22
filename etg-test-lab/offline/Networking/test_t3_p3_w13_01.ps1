@@ -1,8 +1,9 @@
 #requires -Version 7.0
-# Offline only: real session transitions and both 409/410 admission gates. Compile in memory.
+# Offline only: real session transitions and 409, 410 and 411 admission gates. Compile in memory.
 $ErrorActionPreference = 'Stop'
 $repo = ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))
 $prior = 'f8c5ec0ae7de'
+$prior410 = 'd8493faa7c6b4450ca73ed84573b043982699157'
 $env:GIT_NO_LAZY_FETCH = '1'
 Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
 $parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
@@ -101,13 +102,14 @@ $life = [EtgMultiplayer.EtgMultiplayerPlugin]::Exercise()
 $faults = [EtgMultiplayer.EtgMultiplayerPlugin]::FirstResetAndLeaveFaults()
 
 function Gate-Source([string]$path, [int]$revision) {
-    if ($revision -eq 409) {
-        $lines = git --no-optional-locks -c protocol.allow=never -C $repo show --no-ext-diff --no-textconv "${prior}:$path"
-        if ($LASTEXITCODE) { throw "Missing local C409 input: $path at $prior" }
-        return ($lines -join [Environment]::NewLine)
-    }
-    if ($path -ceq 'src/Gameplay/ItemsAndOther/EtgMultiplayerCompatCatalogHello.cs') {
+    if ($revision -ge 410 -and $path -ceq 'src/Gameplay/ItemsAndOther/EtgMultiplayerCompatCatalogHello.cs') {
         $path = 'src/Gameplay/ItemsAndOther/Runtime/EtgMultiplayerCompatCatalogHello.cs'
+    }
+    if ($revision -lt 411) {
+        $commit = if ($revision -eq 409) { $prior } else { $prior410 }
+        $lines = git --no-optional-locks -c protocol.allow=never -C $repo show --no-ext-diff --no-textconv "${commit}:$path"
+        if ($LASTEXITCODE) { throw "Missing local C$revision input: $path at $commit" }
+        return ($lines -join [Environment]::NewLine)
     }
     Read-Local $path
 }
@@ -121,7 +123,7 @@ $m6 = 'etg-test-lab/offline/Session/test_m6_admission.ps1'
 $adapter = Literal-Fixture $m6 'struct PeerHandle {}'
 $gateCode = @(
     'using System; using System.Collections.Generic; using System.Runtime.InteropServices;'
-    foreach ($rev in 409,410) {
+    foreach ($rev in 409,410,411) {
         "namespace M$rev {"
         foreach ($item in 'Networking/EtgMultiplayerTeamEntryWire','Networking/EtgMultiplayerProjectileWire','Gameplay/ItemsAndOther/EtgMultiplayerCompatCatalogHello') {
             $name = $item.Substring($item.LastIndexOf('EtgMultiplayer')+'EtgMultiplayer'.Length)
@@ -129,7 +131,11 @@ $gateCode = @(
         }
         $protocol = Gate-Type 'src/Networking/EtgMultiplayerProtocol.cs' WireProtocol $rev
         $manifest = Gate-Type 'src/Gameplay/Combat/EtgMultiplayerProjectileDescriptor.cs' ContentManifest $rev
-        $identity = if ($rev -eq 410) { $identityFlow } else { Gate-Type $idFile EtgMultiplayerPlugin $rev }
+        $identity = if ($rev -ge 410) { Gate-Type $idFile ParticipantIdentityFlow $rev } else { Gate-Type $idFile EtgMultiplayerPlugin $rev }
+        if ($rev -ge 410) {
+            $gateCore = Gate-Type $coreFile WireSessionAdmissionIdentityCore $rev
+            $gateAccess = Gate-Type 'src/Session/EtgMultiplayerSessionAuthorityAccess.cs' EtgMultiplayerPlugin $rev
+        }
         $session = Gate-Type 'src/Session/EtgMultiplayerSession.cs' EtgMultiplayerPlugin $rev
         $runtime = Gate-Type 'src/Runtime/EtgMultiplayerMod.cs' EtgMultiplayerPlugin $rev
         $dispatchFile = 'src/Networking/EtgMultiplayerPacketSession.cs'
@@ -147,26 +153,26 @@ $gateCode = @(
         if ($slot.Count -ne 1 -or !(Flat $slot[0]).Contains('TeamEntryWire.Valid(PacketInput.Exact(data,offset,length),ProtocolRevision)')) { throw "C$rev SlotAssign gate not wired" }
         'static class WireProtocol {'
         Members $protocol @('Revision','CompatibilityRevision')
-        if ($rev -eq 410) { Members $protocol @('BasePacketSize') }
+        if ($rev -ge 410) { Members $protocol @('BasePacketSize') }
         '} static class ContentManifest {'
         Members $manifest @('HelloFingerprintOffset','HelloAttemptOffset','HelloCompatibilityOffset','HelloSize')
         '}'
-        if ($rev -eq 410) { $core.ToString() }
+        if ($rev -ge 410) { $gateCore.ToString() }
         'public class Gate {'
-        if ($rev -eq 410) {
-            $field.ToString()
+        if ($rev -ge 410) {
+            (Member $gateAccess wireAdmission).ToString()
             'public long ProtocolRejects {get{return wireAdmission.ProtocolMismatchRejects;}}'
             'public long ContentRejects {get{return wireAdmission.ContentManifestRejections;}}'
         }
         Members $identity @('MsgHello','HelloRequesterBoundBlankAck','ProtocolRevision','IdentityWireBits')
-        if ($rev -eq 410) { Bind-IdentityPort (Member $identity BuildSlotAssignment).ToString() }
+        if ($rev -ge 410) { Bind-IdentityPort (Member $identity BuildSlotAssignment).ToString() }
         else { (Member $identity BuildSlotAssignment).ToString() }
         Members $runtime @('Magic','PacketSize','MsgSlotAssign','BuildPacket','WritePacketHeader')
         Members $session @('MsgReject','RejectReasonProtocol','RejectReasonContentManifest','HelloBoundVisualPages','BoundSessionLayoutMask','StampSessionOffer','HandleSessionHello','TryAdmitSlotAssignment')
         'void SendHello() { uint content=LocalContentFingerprint();'
         $helloBody = (Member $identity TickParticipantHello).ToString()
         $handleBody = (Member $identity HandleParticipantHello).ToString()
-        if ($rev -eq 410) { $helloBody = Bind-IdentityPort $helloBody; $handleBody = Bind-IdentityPort $handleBody }
+        if ($rev -ge 410) { $helloBody = Bind-IdentityPort $helloBody; $handleBody = Bind-IdentityPort $handleBody }
         Slice $helloBody 'byte\[\] packet = new byte\[ContentManifest.HelloSize.*?SendTo\(packet, manualPeer\);'
         '}'
         Slice $handleBody '^private void HandleParticipantHello\(.*?(?=^            if \(lobbyRemovedIdentities)'
@@ -179,7 +185,7 @@ Add-Type -TypeDefinition $gateCode -CompilerOptions $opts
 $compat = [M6Admission]::Run()
 # The unchanged M6 vectors cover each revision byte, both cross-version directions, malformed lengths,
 # reject reasons and pinning. Additionally check which *actual* per-instance counters those paths touch.
-$hostGate = [M410.Gate]::new(); $peerGate = [M410.Gate]::new()
+$hostGate = [M411.Gate]::new(); $peerGate = [M411.Gate]::new()
 [byte[]]$hello = $peerGate.Hello()
 [byte[]]$protocolBad = $hello.Clone(); $protocolBad[6] = $protocolBad[6] -bxor 1
 [byte[]]$contentBad = $hello.Clone(); $contentBad[40] = $contentBad[40] -bxor 1
@@ -188,4 +194,4 @@ if ($hostGate.Receive($protocolBad) -ne 4 -or $hostGate.ProtocolRejects -ne 2 -o
 if ($hostGate.Receive($contentBad) -ne 2 -or $hostGate.ProtocolRejects -ne 2 -or $hostGate.ContentRejects -ne 1) { throw 'Manifest gate accounting' }
 if ($hostGate.Receive($hello) -ne 0 -or $hostGate.ProtocolRejects -ne 2 -or $hostGate.ContentRejects -ne 1) { throw 'Successful admission changed rejects' }
 if ($peerGate.ProtocolRejects -ne 0 -or $peerGate.ContentRejects -ne 0) { throw 'Shared gate counters' }
-"PASS T3-P3-W13-01: lifecycle=$life faultChecks=$faults M6=$compat gateAccounting=5; comparison C409@$prior vs C410; offline C#5, no game/network."
+"PASS T3-P3-W13-01: lifecycle=$life faultChecks=$faults M6=$compat gateAccounting=5; C409@$prior <-> C410@$prior410 and C410 <-> C411 rejected; same-version Hello/SlotAssign admitted; offline C#5, no game/network."

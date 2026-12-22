@@ -279,7 +279,7 @@ public partial class EtgMultiplayerPlugin {
             Check(p[6]==Encoding.UTF8.GetByteCount(expected)&&p.Length==8+p[6]&&Encoding.UTF8.GetString(p,8,p[6])==expected,"UTF8 truncation/replacement");
         }
         a.IsClient=false;Check(a.BuildPlayerNamePacket()[5]==0,"host emits slot zero");
-        Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==410&&PlayerNameMaxBytes==24&&MsgPlayerName==PlayerPacketAccess.MsgPlayerName&&MsgPlayerName==0x82,"wire constants");
+        Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==411&&PlayerNameMaxBytes==24&&MsgPlayerName==PlayerPacketAccess.MsgPlayerName&&MsgPlayerName==0x82,"wire constants");
         byte[] pad=new byte[]{1,1,1,1,1,1};NamesWrite32(pad,1,0x12345678u);
         Check(BitConverter.ToString(pad)=="01-78-56-34-12-01","word offset");
         bool ex=false;try{NamesWrite32(null,0,1);}catch(ArgumentNullException e){ex=e.ParamName=="destinationArray";}Check(ex,"null destination");
@@ -432,4 +432,4 @@ function RunVariant([string]$label, [string[]]$sources) {
 $priorResult=RunVariant 'Baseline' ($shared + @($before,$native,$fixture))
 $liveResult=RunVariant 'Current' ($shared + @($current,$adapter,$native,$fixture))
 if ($priorResult -cne $liveResult) { throw 'Differential verification did not cover the same checks' }
-"PASS #3038: wire 255 / compat 410, 0x82, 8+0..24 bytes. Real outlines and both notice overlays; no game, live Steam, or full plugin build."
+"PASS #3038: wire 255 / compat 411, 0x82, 8+0..24 bytes. Real outlines and both notice overlays; no game, live Steam, or full plugin build."

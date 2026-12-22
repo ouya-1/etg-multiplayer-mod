@@ -305,7 +305,7 @@ namespace CatalogProjection2696
         {
             new EtgMultiplayerPlugin().CatalogWaiting(false);
             new EtgMultiplayerPlugin().CatalogWaiting(true);
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 410, "unchanged catalog wire revision");
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 411, "unchanged catalog wire revision");
             Check(typeof(ProjectileCatalogAssemblyCore).DeclaringType == null && typeof(ProjectileCatalogAssemblyCore).IsSealed &&
                 typeof(ProjectileCatalogAssemblyCore).IsNotPublic, "projected namespace-level internal sealed core");
             var a = new EtgMultiplayerPlugin(); var b = new EtgMultiplayerPlugin();

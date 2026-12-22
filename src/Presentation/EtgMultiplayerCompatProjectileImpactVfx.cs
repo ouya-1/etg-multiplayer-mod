@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.InteropServices;
 using HarmonyLib;
 using UnityEngine;
@@ -36,6 +37,8 @@ namespace EtgMultiplayer
         internal uint ProjectileEventKey;
         internal ushort WireGunId;
         internal byte Flags;
+        internal byte SourceKind, SourceModule, SourceVariant;
+        internal bool GenericEnemy { get { return Kind == CompatProjectileImpactVfxKind.Enemy && EnemyPool == 0; } }
         internal float PosX;
         internal float PosY;
         internal float NormalX;
@@ -137,6 +140,7 @@ namespace EtgMultiplayer
     {
         internal const byte Message = 0x3C;
         internal const int PacketSize = 48;
+        internal const int GenericEnemySize = PacketSize + 3;
         internal const byte MaxSlot = 3;
         internal const float MaxCoordinate = 10000f;
         internal const float MaxNormalComponent = 2f;
@@ -217,6 +221,7 @@ namespace EtgMultiplayer
         internal static bool IsEventValid(ref CompatProjectileImpactVfxEvent ev)
         {
             if (ev.Slot > MaxSlot) return false;
+            if (ev.GenericEnemy && (ev.SourceKind != 1 && ev.SourceKind != 2)) return false;
             if (!CompatProjectileImpactVfxKind.IsValid(ev.Kind)) return false;
             if (ev.Sequence == 0u || ev.ProjectileEventKey == 0u) return false;
             if ((ev.Flags & ~CompatProjectileImpactVfxRules.ValidFlagsMask) != 0) return false;
@@ -244,7 +249,8 @@ namespace EtgMultiplayer
 
         internal static bool TryWrite(byte[] buffer, int offset, ref CompatProjectileImpactVfxEvent ev, byte revision)
         {
-            if (buffer == null || offset < 0 || offset > buffer.Length - PacketSize) return false;
+            int size = ev.GenericEnemy ? GenericEnemySize : PacketSize;
+            if (buffer == null || offset < 0 || offset > buffer.Length - size) return false;
             if (!IsEventValid(ref ev)) return false;
             WriteUInt32(buffer, offset, WireProtocol.Magic);
             buffer[offset + 4] = Message;
@@ -265,12 +271,18 @@ namespace EtgMultiplayer
             if (ev.EnemyPool >= CompatProjectileImpactVfxRules.SharkKilled)
                 WriteUInt32(buffer, offset + 44, ev.PackedScale);
             else WriteSingle(buffer, offset + 44, ev.RotationDeg);
+            if (ev.GenericEnemy)
+            {
+                buffer[offset + 48] = ev.SourceKind;
+                buffer[offset + 49] = ev.SourceModule;
+                buffer[offset + 50] = ev.SourceVariant;
+            }
             return true;
         }
 
         internal static byte[] Build(ref CompatProjectileImpactVfxEvent ev, byte revision)
         {
-            byte[] packet = new byte[PacketSize];
+            byte[] packet = new byte[ev.GenericEnemy ? GenericEnemySize : PacketSize];
             if (!TryWrite(packet, 0, ref ev, revision)) return null;
             return packet;
         }
@@ -289,7 +301,8 @@ namespace EtgMultiplayer
         internal static bool TryReadRange(byte[] packet, int start, int packetLength, byte expectedRevision, out CompatProjectileImpactVfxEvent ev)
         {
             ev = default(CompatProjectileImpactVfxEvent);
-            if (packet == null || packetLength != PacketSize || start < 0 || start > packet.Length - PacketSize) return false;
+            if (packet == null || (packetLength != PacketSize && packetLength != GenericEnemySize)
+                || start < 0 || start > packet.Length - packetLength) return false;
             if (ReadUInt32(packet, start) != WireProtocol.Magic) return false;
             if (packet[start + 4] != Message) return false;
             if (packet[start + 7] != expectedRevision) return false;
@@ -301,6 +314,13 @@ namespace EtgMultiplayer
             ev.ProjectileEventKey = ReadUInt32(packet, start + 12);
             ev.WireGunId = ReadUInt16(packet, start + 16);
             ev.Flags = packet[start + 18];
+            if (packetLength != (ev.GenericEnemy ? GenericEnemySize : PacketSize)) return false;
+            if (ev.GenericEnemy)
+            {
+                ev.SourceKind = packet[start + 48];
+                ev.SourceModule = packet[start + 49];
+                ev.SourceVariant = packet[start + 50];
+            }
             ev.PosX = ReadSingle(packet, start + 20);
             ev.PosY = ReadSingle(packet, start + 24);
             ev.NormalX = ReadSingle(packet, start + 28);
@@ -577,6 +597,8 @@ namespace EtgMultiplayer
         private void InstallCompatProjectileImpactVfxHooks(Harmony harmony)
         {
             Type hooks = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(AccessTools.Method(typeof(Gun), "ShootSingleProjectile"),
+                transpiler: new HarmonyMethod(hooks, "ObserveImpactSourceSpawn"));
 
             MethodInfo tileImpact = AccessTools.Method(typeof(Projectile), "HandleHitEffectsTileMap");
             if (tileImpact != null)
@@ -660,12 +682,42 @@ namespace EtgMultiplayer
             }
         }
 
+        // Both normal and mirrored discharges use SpawnProjectile(..., ignoresPools:true).
+        // Capture its actual prefab argument after native critical/charged substitutions.
+        private readonly Dictionary<GameObject, GameObject> impactShotSources = new Dictionary<GameObject, GameObject>();
+
+        public static IEnumerable<CodeInstruction> ObserveImpactSourceSpawn(IEnumerable<CodeInstruction> input)
+        {
+            MethodInfo spawn = AccessTools.Method(typeof(SpawnManager), "SpawnProjectile",
+                new Type[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion), typeof(bool) });
+            foreach (CodeInstruction instruction in input)
+            {
+                if (instruction.opcode == OpCodes.Call && Equals(instruction.operand, spawn))
+                {
+                    yield return new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(instruction).MoveBlocksFrom(instruction);
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "SpawnImpactSourceShot");
+                }
+                yield return instruction;
+            }
+        }
+
+        public static GameObject SpawnImpactSourceShot(GameObject prefab, Vector3 position, Quaternion rotation, bool ignoresPools, Gun gun)
+        {
+            GameObject result = SpawnManager.SpawnProjectile(prefab, position, rotation, ignoresPools);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (result != null && plugin != null && plugin.sessionStarted && GameManager.HasInstance
+                && gun.CurrentOwner is PlayerController && gun.CurrentOwner == GameManager.Instance.PrimaryPlayer)
+                plugin.impactShotSources[result] = prefab;
+            return result;
+        }
+
         public static void CompatProjectileLifecycleResetPrefix(Projectile __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && __instance != null)
             {
                 plugin.compatProjectileImpactSender.ForgetProjectile(__instance.GetInstanceID());
+                plugin.impactShotSources.Remove(__instance.gameObject);
             }
         }
 
@@ -810,6 +862,14 @@ namespace EtgMultiplayer
                 }
             }
 
+            CompatProjectileImpactVfxEvent ev = new CompatProjectileImpactVfxEvent { Kind = kind, Flags = flags };
+            // Unresolved births must not consume a burst slot or mark this projectile terminal.
+            if (ev.GenericEnemy && !shark && !tiger)
+            {
+                GameObject emitted;
+                if (wireGunId == NoRemoteGun || !impactShotSources.TryGetValue(projectile.gameObject, out emitted)
+                    || !DescribeImpactSource(ResolveWireGun(wireGunId), emitted, ref ev)) return;
+            }
             if (deferred == null && !compatProjectileImpactSenderLimiter.Allow(
                 ImpactVfxNowSeconds(), wireGunId, kind, position.x, position.y)) return;
 
@@ -830,23 +890,18 @@ namespace EtgMultiplayer
                 ? Mathf.Atan2(normal.y, normal.x) * 57.29578f
                 : (projectile.transform != null ? projectile.transform.eulerAngles.z : 0f);
 
-            CompatProjectileImpactVfxEvent ev = new CompatProjectileImpactVfxEvent
-            {
-                Slot = IsClient ? mySlot : (byte)0,
-                Kind = kind,
-                Sequence = sequence,
-                ProjectileEventKey = eventKey,
-                WireGunId = wireGunId,
-                Flags = flags,
-                PosX = position.x,
-                PosY = position.y,
-                NormalX = normal.x,
-                NormalY = normal.y,
-                VelX = velocity.x,
-                VelY = velocity.y,
-                RotationDeg = shark || tiger ? 0f : rotationDeg,
-                PackedScale = packedScale
-            };
+            ev.Slot = IsClient ? mySlot : (byte)0;
+            ev.Sequence = sequence;
+            ev.ProjectileEventKey = eventKey;
+            ev.WireGunId = wireGunId;
+            ev.PosX = position.x;
+            ev.PosY = position.y;
+            ev.NormalX = normal.x;
+            ev.NormalY = normal.y;
+            ev.VelX = velocity.x;
+            ev.VelY = velocity.y;
+            ev.RotationDeg = shark || tiger ? 0f : rotationDeg;
+            ev.PackedScale = packedScale;
 
             if (deferred != null)
                 DeferSharkImpact(deferred, currentSharkHit.enemyId, ev, target.UnitCenter);
@@ -883,25 +938,28 @@ namespace EtgMultiplayer
         }
 
         private byte[] impactVfxScratch = new byte[CompatProjectileImpactVfxWire.PacketSize];
+        private byte[] impactGenericScratch = new byte[CompatProjectileImpactVfxWire.GenericEnemySize];
 
         private void SendImpactVfxNow(ref CompatProjectileImpactVfxEvent ev)
         {
             // World sends copy the inner bytes, including coalescing and reset retries.
             // Take the scratch out of circulation until synchronous fan-out finishes.
-            byte[] packet = impactVfxScratch ?? new byte[CompatProjectileImpactVfxWire.PacketSize];
-            impactVfxScratch = null;
+            byte[] packet = ev.GenericEnemy
+                ? impactGenericScratch ?? new byte[CompatProjectileImpactVfxWire.GenericEnemySize]
+                : impactVfxScratch ?? new byte[CompatProjectileImpactVfxWire.PacketSize];
+            if (ev.GenericEnemy) impactGenericScratch = null; else impactVfxScratch = null;
             try
             {
                 if (!CompatProjectileImpactVfxWire.TryWrite(packet, 0, ref ev, ProtocolRevision)) return;
                 if (IsClient) SendWorldPacket(packet, manualPeer);
                 else BroadcastWorldPacket(packet);
             }
-            finally { impactVfxScratch = packet; }
+            finally { if (ev.GenericEnemy) impactGenericScratch = packet; else impactVfxScratch = packet; }
         }
 
         private void HandleCompatProjectileImpactVfxUplink(byte[] packet, Peer connection)
         {
-            if (connection == null || packet == null || packet.Length != CompatProjectileImpactVfxWire.PacketSize) return;
+            if (connection == null || packet == null || packet.Length < CompatProjectileImpactVfxWire.PacketSize) return;
             if (packet[5] != connection.assignedSlot || currentEnvelopeBinding != connection.originBinding) return;
             if (!ReceiveCompatProjectileImpactVfx(packet)) return;
 
@@ -917,19 +975,58 @@ namespace EtgMultiplayer
             Peer owner = PlayerShotPeer(ev.Slot);
             if (owner == null || owner.originBinding != currentEnvelopeBinding) return false;
 
+            Projectile prefab;
+            ProjectileImpactVFXPool pool = ResolveCompatImpactVfxPool(ref ev, out prefab);
+            // A generic enemy hit names its exact source; an unresolved address is not an event.
+            if (ev.GenericEnemy && pool == null) return false;
+
             if (!compatProjectileImpactReceiver.TryAccept(localSlot, currentEnvelopeBinding, ref ev))
                 return false;
 
-            PlayCompatProjectileImpactVfxVisual(ref ev);
+            if (pool != null && compatProjectileImpactReceiverLimiter.Allow(
+                ImpactVfxNowSeconds(), ev.WireGunId, ev.Kind, ev.PosX, ev.PosY))
+                PlayCompatProjectileImpactVfxVisual(ref ev, prefab, pool);
             return true;
         }
 
-        private ProjectileImpactVFXPool ResolveCompatImpactVfxPool(ushort wireGunId, out Projectile prefab)
+        private static bool DescribeImpactSource(Gun gun, GameObject emitted, ref CompatProjectileImpactVfxEvent ev)
+        {
+            if (gun == null || emitted == null) return false;
+            for (int m = 0; m <= byte.MaxValue; m++)
+            {
+                ProjectileModule module;
+                if (!TryGunShotModule(gun, m, out module)) break;
+                if (module == null) continue;
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    int k = module.shootStyle == ProjectileModule.ShootStyle.Charged ? 2 - pass : 1 + pass;
+                    int n = k == 2 ? (module.chargeProjectiles == null ? 0 : module.chargeProjectiles.Count)
+                        : (module.projectiles == null ? 0 : module.projectiles.Count) + (module.finalProjectile == null ? 0 : 1);
+                    for (int v = 0; v < n && v <= byte.MaxValue; v++)
+                    {
+                        Projectile p = GunShotProjectileAt(module, k, v);
+                        if (p == null || p.gameObject != emitted) continue;
+                        ev.SourceKind = (byte)k; ev.SourceModule = (byte)m; ev.SourceVariant = (byte)v;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private ProjectileImpactVFXPool ResolveCompatImpactVfxPool(ref CompatProjectileImpactVfxEvent ev, out Projectile prefab)
         {
             prefab = null;
-            if (wireGunId == NoRemoteGun) return null;
-            Gun gun = ResolveWireGun(wireGunId);
+            if (ev.WireGunId == NoRemoteGun) return null;
+            Gun gun = ResolveWireGun(ev.WireGunId);
             if (gun == null) return null;
+            if (ev.GenericEnemy)
+            {
+                ProjectileModule m;
+                if (TryGunShotModule(gun, ev.SourceModule, out m) && m != null)
+                    prefab = GunShotProjectileAt(m, ev.SourceKind, ev.SourceVariant);
+                return prefab == null ? null : prefab.hitEffects;
+            }
             prefab = gun.DefaultModule != null ? gun.DefaultModule.GetCurrentProjectile() : null;
             if (prefab == null && gun.Volley != null && gun.Volley.projectiles != null
                 && gun.Volley.projectiles.Count > 0 && gun.Volley.projectiles[0] != null)
@@ -941,13 +1038,9 @@ namespace EtgMultiplayer
 
         // Pure visual-only replay: never invokes OnRigidbodyCollision, DieInAir,
         // ForceDestruction, HealthHaver.ApplyDamage, or Exploder.Explode.
-        private void PlayCompatProjectileImpactVfxVisual(ref CompatProjectileImpactVfxEvent ev)
+        private void PlayCompatProjectileImpactVfxVisual(ref CompatProjectileImpactVfxEvent ev,
+            Projectile prefab, ProjectileImpactVFXPool pool)
         {
-            if (!compatProjectileImpactReceiverLimiter.Allow(ImpactVfxNowSeconds(), ev.WireGunId, ev.Kind, ev.PosX, ev.PosY))
-                return;
-            Projectile prefab;
-            ProjectileImpactVFXPool pool = ResolveCompatImpactVfxPool(ev.WireGunId, out prefab);
-            if (pool == null) return;
 
             Vector3 impact = new Vector3(ev.PosX, ev.PosY, ev.PosY - 1f);
             Vector2 normal = new Vector2(ev.NormalX, ev.NormalY);
@@ -1175,6 +1268,7 @@ namespace EtgMultiplayer
 
         private void ClearCompatProjectileImpactVfx()
         {
+            impactShotSources.Clear();
             compatProjectileImpactSender.Clear();
             compatProjectileImpactReceiver.Clear();
             compatProjectileImpactSenderLimiter.Clear();

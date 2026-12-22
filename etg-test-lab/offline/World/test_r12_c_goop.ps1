@@ -478,7 +478,7 @@ $fixture += @'
         Console.WriteLine("2f293803 dropped Applied: lastLive={0} cursor={1} coveredClient={2}",h.live,h.goopDeferredLiveFrom,h.good.GoopCut());
         return failures==2 && h.live==1024 && h.goopDeferredLiveFrom==1025 && h.good.GoopCut()==1600 ? 0:1;
 #else
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"current wire");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==411,"current wire");
         AssemblyProgress(); AssemblyFloor(); EncodedCut(); LostApplied(); QuietFloor(); CutAndRefusal(); Barriers();
         long bytes=Warm();
         Console.WriteLine("R12C checks={0} failures={1} warm=8192 allocatedBytes={2} wire={3} compat={4} nativeUnityExecution=false network=false",

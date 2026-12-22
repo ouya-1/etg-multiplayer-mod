@@ -372,7 +372,7 @@ __INDEX__
         }
         static int Main(){
             try {
-                Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410,"protocol");
+                Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==411,"protocol");
                 foreach(string key in new[]{"floor","epoch","wire","slot","binding"})new EtgMultiplayerPlugin(true).Scope(key);
                 new EtgMultiplayerPlugin(true).EarlyRebind();
                 new EtgMultiplayerPlugin(true).Pressure();
