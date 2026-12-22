@@ -1237,7 +1237,8 @@ def _trail_payload_issue(kind, p):
     ints = ("ownerSlot", "sourceShot", "trail", "borrowGen", "sourceBorrowGen",
             "wire", "part", "boundWire", "boundPart", "currentWire", "currentPart",
             "boundFilter", "currentFilter", "effectiveIndices", "vertices", "observedFrame")
-    bools = ("ownerVerified", "drawing", "terminal", "bindingConflict")
+    bools = ("ownerVerified", "drawing", "terminal", "bindingConflict",
+             "sameGen", "sourceMatch", "ownerMatch", "filterMatch")
     strings = ("caseId", "phase", "bindingState", "reason")
     if (any(isinstance(v, (list, dict)) for v in p.values())
             or any(k in p and type(p[k]) is not int for k in ints)
@@ -1261,8 +1262,18 @@ def _trail_payload_issue(kind, p):
         if not all(k in p for k in common + specific):
             return "INVALID_TRAIL_IDENTITY"
         state = p["bindingState"]
-        if state not in ("missing", "verified", "conflict"):
+        if state not in ("missing", "verified", "conflict", "retained"):
             return "INVALID_TRAIL_IDENTITY"
+        # A retained sample has no ownership credit. Only an exhausted terminal
+        # may carry the original frozen binding into the retirement checks.
+        if state == "retained" and (
+                (end and (p["reason"] != "indices_exhausted" or p["effectiveIndices"] != 0))
+                or (not end and (p["ownerVerified"] is not False or (p["wire"], p["part"]) != (0, -1)))
+                or not p["boundFilter"]
+                or not p["boundWire"] or p["boundPart"] < 0
+                or (p["currentFilter"], p["currentWire"], p["currentPart"])
+                    != (p["boundFilter"], p["boundWire"], p["boundPart"])):
+            return "CONFLICTING_TRAIL_BINDING"
         if not end and state == "conflict":
             return "CONFLICTING_TRAIL_BINDING"
         if end and p["reason"] not in ("destroyed", "indices_exhausted"):
@@ -1308,9 +1319,22 @@ def _trail_terminal_gate(owner, peer, slot, issues):
             ident = (p["sourceShot"], p["borrowGen"], p["trail"])
             frozen = (p["ownerSlot"], p["boundWire"], p["boundPart"], p["boundFilter"])
             if not end and p.get("ownerVerified") is True:
-                frozen_bindings.setdefault(ident, frozen)
-            if (ident in frozen_bindings or p["boundWire"]) and frozen_bindings.get(ident) != frozen:
+                frozen_bindings.setdefault(ident, (frozen, p["observedFrame"]))
+            prior = frozen_bindings.get(ident)
+            if (prior or p["boundWire"]) and (not prior or prior[0] != frozen):
                 note(issues, "RED", "CONFLICTING_TRAIL_BINDING")
+            if p["bindingState"] == "retained":
+                # A retained row can only continue a previously verified lifetime.
+                pair = (frozen[:3], ident)
+                if pair not in verified or not prior or prior[0] != frozen or p["observedFrame"] < prior[1]:
+                    note(issues, "RED", "RETAINED_TRAIL_UNPROVEN")
+                    continue
+                if pair in terminal:
+                    note(issues, "RED", "TRAIL_SOURCE_REVIVED")
+                    continue
+                if not end:
+                    continue  # live retention grants neither terminal nor peak credit
+                # Fall through: retire this verified key using the ordinary peer checks.
         if not end and p.get("ownerVerified") is not True:
             continue   # exact unbound sentinel has no identity and grants nothing
         wire, part, source, trail = (p.get(f) for f in ("wire", "part", "sourceShot", "trail"))
@@ -1489,6 +1513,11 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                 issue = _trail_payload_issue(kind, p)
                 if issue:
                     flag(issue, detail)
+            if (kind == "tail_end" and "tailExtendedForSourceTrail" in p
+                    and type(p["tailExtendedForSourceTrail"]) is not bool):
+                flag("INVALID_TAIL_EXTENSION", detail)
+            if kind == "owned_trail_sample" and p.get("bindingState") == "retained" and role != actor:
+                flag("RETAINED_TRAIL_UNPROVEN", detail)
             if kind == "owned_trail_sample":
                 wire, part, verified = p.get("wire"), p.get("part"), p.get("ownerVerified")
                 unbound = type(wire) is int and wire == 0 and type(part) is int and part == -1 and verified is False
