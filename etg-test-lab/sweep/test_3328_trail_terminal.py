@@ -7,20 +7,41 @@ from test_perf_outline import gun_rows
 
 
 class TrailTerminal(unittest.TestCase):
+    def register(self, rows, frozen, first=101):
+        base = {k: frozen[k] for k in ("ownerSlot", "sourceShot", "borrowGen", "trail")}
+        known = any(r["type"] == "trail_component_birth" and
+                    all(r["payload"].get(k) == v for k, v in base.items()) for r in rows["host"])
+        base.update(birthFrame=100, birthFilter=frozen["boundFilter"], trailEpoch=frozen["trailEpoch"])
+        if not known:
+            add(rows, "host", "gun_stop", "trail_component_birth", **base, observedFrame=100)
+        binding = {k: frozen[k] for k in ("boundWire", "boundPart", "boundFilter")}
+        add(rows, "host", "gun_stop", "trail_component_register", **base, **binding, observedFrame=first)
+
     def owner(self, rows, kind="owned_trail_sample", **fields):
-        p = dict(ownerSlot=0, wire=2, part=2, sourceShot=101, borrowGen=1,
-                 trail=-77, ownerVerified=(kind == "owned_trail_sample"))
+        live = kind == "owned_trail_sample"
+        p = dict(ownerSlot=0, wire=2, part=2, sourceShot=101, borrowGen=1, trail=-77)
         p.update(fields)
+        if p["wire"]:
+            p.update(boundWire=p["wire"], boundPart=p["part"], boundFilter=p["trail"]-1000, trailEpoch=17)
+            if live:
+                self.register(rows, p)
+                p.update(phase="register", observedFrame=101, currentWire=p["wire"], currentPart=p["part"],
+                         currentFilter=p["boundFilter"], ownerVerified=True, bindingState="verified",
+                         effectiveIndices=6, vertices=48, drawing=True)
+            else:
+                p.update(phase="spent", observedFrame=109, currentWire=0, currentPart=-1, currentFilter=0,
+                         bindingState="missing", reason="destroyed", effectiveIndices=-1)
         return add(rows, "host", "gun_stop", kind, **p)
 
     def view(self, rows, before="tail_begin", **fields):
         p = dict(key=2, ownerSlot=0, part=2, primary=False, drawing=True,
-                 generation=8, vertices=48, phase="fire")
+                 generation=8, vertices=48, phase="fire", epoch=1, effectiveIndices=6)
         p.update(fields)
+        p.setdefault("renderer", -600-p["key"])
         return add(rows, "client", before, "mesh_view", **p)
 
     def end(self, rows, before="tail_begin", **fields):
-        p = dict(wire=2, ownerSlot=0)
+        p = dict(wire=2, ownerSlot=0, part=2, epoch=1)
         p.update(fields)
         return add(rows, "client", before, "mesh_end", **p)
 
@@ -40,8 +61,7 @@ class TrailTerminal(unittest.TestCase):
 
     def test_complete_same_key(self):
         self.check(self.leg(), "GREEN")
-        # mesh_end from the receiving probe has no part. Its prior unique
-        # slot/wire mesh_view supplies it; receiver generation 8 != borrowGen 1.
+        # Receiver generation 8 is local to its renderer; producer borrowGen is 1.
 
     def test_wrong_wire_wrong_part(self):
         for fields, code in ((dict(wire=1, part=3), "MISSING_TRAIL_MESH_END"),
@@ -86,6 +106,7 @@ class TrailTerminal(unittest.TestCase):
 
     def test_legacy_wire_only_end_cannot_identify_two_parts(self):
         rows = self.leg()
+        del next(r["payload"] for r in rows["client"] if r["type"] == "mesh_end")["part"]
         self.view(rows, part=3)
         self.check(rows, "RED", "AMBIGUOUS_TRAIL_PART")
 
@@ -135,15 +156,16 @@ class TrailTerminal(unittest.TestCase):
         # RuntimeDiffProbe.ObserveTrails :3710-3728. Case envelope and peer
         # evidence are synthetic; observedFrame belongs to the producer.
         frozen = dict(ownerSlot=0, sourceShot=101, borrowGen=1, trail=-77,
-                      boundWire=wire, boundPart=part, boundFilter=-45)
-        add(rows, "host", "gun_stop", "owned_trail_sample", phase="first", observedFrame=101,
+                      boundWire=wire, boundPart=part, boundFilter=-45, trailEpoch=17)
+        self.register(rows, frozen)
+        add(rows, "host", "gun_stop", "owned_trail_sample", phase="register", observedFrame=101,
             **frozen, wire=wire, part=part, currentWire=wire, currentPart=part, currentFilter=-45,
             ownerVerified=True, bindingState=state, effectiveIndices=6, vertices=48, drawing=True)
         end = add(rows, "host", "gun_stop", "owned_trail_terminal", phase="spent", observedFrame=109,
                   **frozen, bindingState="missing", reason="indices_exhausted", effectiveIndices=0,
                   currentWire=0, currentPart=-1, currentFilter=-45, wire=wire, part=part)
         self.view(rows, key=wire, part=part)
-        self.end(rows, wire=wire)
+        self.end(rows, wire=wire, part=part)
         return rows, end["payload"]
 
     def middle_missing(self, rows):
@@ -296,7 +318,10 @@ class TrailTerminal(unittest.TestCase):
             rows, retained = self.retained_leg()
             for ok in (False, True):
                 retained[key] = ok
-                self.check(rows, "GREEN")
+                if key == "filterMatch" and not ok:
+                    self.check(rows, "RED", "CONFLICTING_TRAIL_COMPONENT")
+                else:
+                    self.check(rows, "GREEN")
             for bad in (0, 1, "false", None, [], {}):
                 retained[key] = bad
                 with self.subTest(key=key, bad=bad):
@@ -434,6 +459,251 @@ class TrailTerminal(unittest.TestCase):
     def test_unrecognized_binding_state_is_never_positive_provenance(self):
         rows, _ = self.probe_leg(state="not-a-probe-state")
         self.check(rows, "RED", "INVALID_TRAIL_IDENTITY")
+
+    def test_zero_requires_birth_to_destroyed_component_not_body_visibility(self):
+        for mode in ("zero", "late-positive", "hidden-positive", "unknown", "gap", "end-only", "wrong-filter",
+                     "second-birth", "competing", "revive", "no-terminal", "foreign-source",
+                     "sample-positive", "sample-unknown", "terminal-positive"):
+            rows = gun_rows()
+            ident = dict(ownerSlot=0, sourceShot=101, borrowGen=1, trail=-77)
+            base = dict(ident, birthFilter=-45, birthFrame=101)
+            def emit(kind, **kw):
+                return add(rows, "host", "gun_stop", kind, **dict(base, **kw))
+            emit("trail_component_birth", observedFrame=101)
+            if mode == "second-birth":
+                emit("trail_component_birth", observedFrame=101)
+            for f in range(101,105):
+                if mode == "gap" and f == 102 or mode == "end-only" and f < 103:
+                    continue
+                emit("trail_component_frame", observedFrame=f, effectiveIndices=(
+                    -1 if f==104 or mode=="unknown" and f==102 else
+                    3 if mode in ("late-positive","hidden-positive") and f==102 else 0),
+                    currentFilter=0 if f==104 else (-54 if mode=="wrong-filter" and f==102 else -45),
+                    sameFilter=f!=104, destroyed=f==104, captured=False,
+                    competing=mode=="competing" and f==102)
+            if mode in ("sample-positive","sample-unknown"):
+                self.owner(rows,"owned_trail_sample",phase="fire",observedFrame=103,ownerVerified=False,
+                    bindingState="missing",effectiveIndices=6 if mode=="sample-positive" else -1,
+                    boundWire=0,boundPart=-1,boundFilter=0,currentWire=0,currentPart=-1,
+                    currentFilter=-45,wire=0,part=-1,vertices=48,drawing=mode=="sample-positive")
+            if mode != "no-terminal":
+                self.owner(rows, "owned_trail_terminal", phase="spent", observedFrame=104,
+                    bindingState="missing", reason="destroyed", effectiveIndices=6 if mode=="terminal-positive" else -1,
+                    boundWire=0, boundPart=-1, boundFilter=0, currentWire=0, currentPart=-1,
+                    currentFilter=0, wire=0, part=-1, sourceShot=102 if mode=="foreign-source" else 101)
+            if mode=="revive":
+                emit("trail_component_frame", observedFrame=105, effectiveIndices=3, currentFilter=-45,
+                     sameFilter=True,destroyed=False,captured=False,competing=False)
+            with self.subTest(mode=mode):
+                self.check(rows,"GREEN" if mode=="zero" else "RED")
+
+    def test_registered_614_c_retained_and_destroyed_frozen_wire(self):
+        from test_3328_derived_births import orient
+        for mode in ("valid", "no-register", "wrong-epoch", "wrong-slot", "wrong-part", "register-late",
+                     "drop-end", "revive", "wrong-room", "peer-epoch", "never-drawn", "empty-draw",
+                     "legacy-fallback", "owner-revive"):
+            rows, _ = self.retained_leg()
+            terminal=next(r["payload"] for r in rows["host"] if r["type"]=="owned_trail_terminal")
+            reg=next(r for r in rows["host"] if r["type"]=="trail_component_register")
+            terminal.update(reason="destroyed",effectiveIndices=-1,currentFilter=0)
+            for entry in rows["client"]:
+                if entry["type"] in ("mesh_view","mesh_end"): entry["payload"]["epoch"]=1
+                if entry["type"]=="mesh_end": entry["payload"]["part"]=2
+            if mode=="no-register": rows["host"].remove(reg)
+            elif mode=="wrong-epoch": reg["payload"]["trailEpoch"]=18
+            elif mode=="wrong-part": reg["payload"]["boundPart"]=3
+            elif mode=="register-late":
+                late = dict(reg["payload"]);del late["caseId"];rows["host"].remove(reg)
+                add(rows,"host","gun_stop","trail_component_register",**late)
+            elif mode=="drop-end":
+                rows["client"][:]=[r for r in rows["client"] if r["type"]!="mesh_end"]
+            elif mode=="revive": self.view(rows,before="gun_decision",key=13)
+            elif mode=="wrong-room": reg["room"]="elsewhere"
+            elif mode=="peer-epoch":
+                next(r["payload"] for r in rows["client"] if r["type"]=="mesh_end")["epoch"]=2
+            elif mode in ("never-drawn","empty-draw"):
+                next(r["payload"] for r in rows["client"] if r["type"]=="mesh_view").update(
+                    drawing=mode=="empty-draw",vertices=0)
+            elif mode=="legacy-fallback":
+                rows["host"][:]=[r for r in rows["host"] if r["type"] not in
+                                  ("trail_component_birth","trail_component_register")]
+                for r in rows["host"]:
+                    if r["type"].startswith("owned_trail_"): r["payload"].pop("trailEpoch",None)
+                    if r["type"]=="owned_trail_sample" and r["payload"]["ownerVerified"]:
+                        r["payload"]["phase"]="late-first"
+            elif mode=="owner-revive":
+                add(rows,"host","gun_stop","trail_component_revived",ownerSlot=0,sourceShot=101,
+                    borrowGen=1,trail=-77,effectiveIndices=6)
+            with self.subTest(mode=mode):
+                rows=orient(rows,"client")
+                if mode=="wrong-slot": reg["payload"]["ownerSlot"]=0
+                result=grade_projectile_tail(rows,10,"client")
+                self.assertEqual("GREEN" if mode=="valid" else "RED",result["status"],result["issues"])
+
+    def test_registered_live_filter_conflict_requires_no_secondary_row(self):
+        from test_3328_derived_births import orient
+        for actor in ("host", "client"):
+            for mode in ("same", "unknown", "wrong-id", "false-flag", "both", "explicit-same-filter-false"):
+                rows, _ = self.retained_leg()
+                first = next(r["payload"] for r in rows["host"] if r["type"] == "owned_trail_sample")
+                live = {k: v for k, v in first.items() if k != "caseId"}
+                live.update(phase="pending", observedFrame=103, bindingState="missing", ownerVerified=False,
+                            wire=0, part=-1, currentWire=0, currentPart=-1,
+                            currentFilter=0 if mode=="unknown" else -45)
+                if mode in ("wrong-id","both"):
+                    live["currentFilter"]=-9999
+                if mode in ("false-flag","both"):
+                    live["filterMatch"]=False
+                if mode=="explicit-same-filter-false":
+                    live["sameFilter"]=False
+                add(rows,"host","owned_trail_terminal","owned_trail_sample",**live)
+                # The conflicting observation must precede the normal retained row.
+                owner = rows["host"]
+                pending = next(r for r in owner if r["payload"].get("phase")=="pending")
+                owner.remove(pending)
+                owner.insert(next(i for i,r in enumerate(owner) if r["payload"].get("bindingState")=="retained"),pending)
+                for i,r in enumerate(owner,1):
+                    r["seq"]=i
+                result=grade_projectile_tail(orient(rows,actor),10,actor)
+                expected="GREEN" if mode in ("same","unknown") else "RED"
+                with self.subTest(actor=actor,mode=mode):
+                    self.assertEqual(expected,result["status"],result["issues"])
+                    if expected=="RED":
+                        self.assertIn("CONFLICTING_TRAIL_COMPONENT",str(result["issues"]))
+
+    def test_network_draw_needs_receiver_triangles_on_same_key(self):
+        from test_3328_derived_births import orient
+        for actor in ("host","client"):
+            for mode in ("positive","zero","positive-after-zero","unknown","absent","wrong-renderer",
+                         "malformed","positive-only-after-end"):
+                rows,_=self.retained_leg()
+                first=next(r for r in rows["client"] if r["type"]=="mesh_view")
+                view=first["payload"]
+                if mode in ("zero","positive-after-zero","positive-only-after-end"):
+                    view["effectiveIndices"]=0
+                if mode=="positive-after-zero":
+                    self.view(rows,before="mesh_end",key=13)
+                elif mode=="unknown": view["effectiveIndices"]=-1
+                elif mode=="absent": del view["effectiveIndices"]
+                elif mode=="wrong-renderer": view["renderer"]=0
+                elif mode=="malformed": view["effectiveIndices"]=True
+                elif mode=="positive-only-after-end": self.view(rows,before="gun_decision",key=13,phase="late")
+                result=grade_projectile_tail(orient(rows,actor),10,actor)
+                expected={"positive":"GREEN","positive-after-zero":"GREEN","unknown":"YELLOW","absent":"YELLOW"}.get(mode,"RED")
+                with self.subTest(actor=actor,mode=mode):
+                    self.assertEqual(expected,result["status"],result["issues"])
+                    if mode in ("unknown","absent"):
+                        self.assertIn("TRAIL_REMOTE_GEOMETRY_UNPROVEN",str(result["issues"]))
+                    if mode in ("zero","positive-only-after-end"):
+                        self.assertIn("TRAIL_REMOTE_NOT_DRAWN",str(result["issues"]))
+
+    def test_network_draw_uses_inclusive_receiver_armed_to_end_frames(self):
+        from test_3328_derived_births import orient
+        for actor in ("host", "client"):
+            for positive_frame, expected in ((5, "RED"), (6, "GREEN"), (10, "GREEN"), (11, "RED")):
+                with self.subTest(actor=actor, frame=positive_frame):
+                    rows, _ = self.retained_leg()
+                    peer = rows["client"]
+                    start = next(r for r in peer if r["type"] == "gun_armed")
+                    end = next(r for r in peer if r["type"] == "mesh_end")
+                    self.assertEqual((start["frame"], end["frame"]), (6, 10))
+                    zero = next(r for r in peer if r["type"] == "mesh_view")
+                    zero["frame"] = 7
+                    zero["payload"]["effectiveIndices"] = 0
+                    # The positive view on the same renderer/wire always has pre-End
+                    # sequence; only the receiver's actual frame determines eligibility.
+                    draw = self.view(rows, before="mesh_end", key=13)
+                    draw["frame"] = positive_frame
+                    self.assertEqual(zero["payload"]["renderer"], draw["payload"]["renderer"])
+                    self.assertLess(draw["seq"], end["seq"])
+                    result = grade_projectile_tail(orient(rows, actor), 10, actor)
+                    self.assertEqual(result["status"], expected, result["issues"])
+                    if expected == "RED":
+                        self.assertIn("TRAIL_REMOTE_NOT_DRAWN", str(result["issues"]))
+
+    def trail_direct_leg(self, children=0):
+        rows = gun_rows(births=1,hits=1+children)
+        hits = [r for r in rows["client"] if r["type"]=="client_sync_witness"]
+        hits[0]["payload"].update(route="shadow_projectile",entityId=-51,visualId=-51)
+        rows["host"][:]=[r for r in rows["host"] if r["type"]!="shot_source_wire"]
+        fire = next(r for r in rows["client"] if r["type"]=="shot_census" and r["payload"]["phase"]=="fire")
+        fire["payload"].update(shadow=1,shot77=children)
+        for n in range(2,children+2):
+            cap=add(rows,"host","gun_stop","shot_capture",instance=100+n,borrowGen=n,wire=n,template=10)
+            cap["payload"]["nativeFrame"]=cap["frame"]
+            add(rows,"host","gun_stop","shot_derived",actorSlot=0,gun=10,parentInstance=101,parentBorrowGen=1,
+                childInstance=100+n,childBorrowGen=n)
+            add(rows,"client","tail_begin","shot_visual",wire=n,visual=-n,template=10,ownerSlot=0,
+                phase="fire",drawing=True)["frame"]=fire["frame"]
+        base=dict(ownerSlot=0,sourceShot=101,borrowGen=1,trail=-7,birthFilter=-8,birthFrame=101,trailEpoch=17,
+                  birthRenderer=-9,bodyRenderer=-10)
+        add(rows,"host","gun_stop","trail_component_birth",**base,observedFrame=101)
+        for frame in range(101,104):
+            end=frame==103
+            add(rows,"host","gun_stop","trail_component_frame",**base,observedFrame=frame,
+                effectiveIndices=-1 if end else 6,currentFilter=0 if end else -8,
+                sameFilter=not end,destroyed=end,captured=False,competing=False,drawing=not end,
+                currentRenderer=0 if end else -9)
+        self.owner(rows,"owned_trail_terminal",trail=-7,trailEpoch=17,phase="spent",observedFrame=103,
+                   bindingState="missing",reason="destroyed",effectiveIndices=-1,
+                   boundWire=0,boundPart=-1,boundFilter=0,currentWire=0,currentPart=-1,currentFilter=0,wire=0,part=-1)
+        remote=dict(ownerSlot=0,sourceShot=-51,borrowGen=61,trailEpoch=23)
+        add(rows,"client","client_sync_witness","shadow_trail_source",**remote,gun=10)
+        remote.update(trail=-52,birthFilter=-53,birthFrame=81,birthRenderer=-54,bodyRenderer=-55)
+        add(rows,"client","tail_begin","shadow_trail_birth",**remote,observedFrame=81)
+        add(rows,"client","tail_begin","shadow_trail_draw",**remote,observedFrame=82,drawing=True,
+            renderer=-54,effectiveIndices=6,currentFilter=-53,sameFilter=True)
+        add(rows,"client","tail_end","shadow_trail_end",**remote,observedFrame=91,reason="destroyed")
+        return rows
+
+    def test_direct_only_and_563_shape_both_directions(self):
+        from test_3328_derived_births import orient
+        for count in (0,7):
+            for actor in ("host","client"):
+                with self.subTest(derived=count,actor=actor):
+                    r=grade_projectile_tail(orient(self.trail_direct_leg(count),actor),10,actor)
+                    self.assertEqual("GREEN",r["status"],r["issues"])
+                    self.assertEqual(count,len(r["witness"]["verifiedDerivedBirths"]))
+
+    def test_direct_cannot_borrow_body_child_or_duplicate_mesh(self):
+        for mode in ("body-only","hidden","missing-end","wrong-filter","wrong-generation","revive","dual",
+                     "unrelated-source","child-for-root","double-mesh","wrong-room","body-renderer",
+                     "body-view-renderer","owner-filter-swap","peer-filter-swap"):
+            rows=self.trail_direct_leg(7)
+            peer=rows["client"]
+            view=next(r for r in peer if r["type"]=="shadow_trail_draw")
+            end=next(r for r in peer if r["type"]=="shadow_trail_end")
+            if mode=="body-only": peer.remove(view)
+            elif mode=="hidden": view["payload"]["drawing"]=False
+            elif mode=="missing-end": peer.remove(end)
+            elif mode=="wrong-filter": view["payload"]["birthFilter"]=-78
+            elif mode=="wrong-generation": view["payload"]["borrowGen"]=62
+            elif mode=="wrong-room": view["room"]="elsewhere"
+            elif mode=="revive":
+                q=dict(view["payload"]);del q["caseId"];q["observedFrame"]=92
+                add(rows,"client","gun_decision","shadow_trail_draw",**q)
+            elif mode in ("dual","unrelated-source"):
+                src=next(r for r in peer if r["type"]=="shadow_trail_source")
+                q=dict(src["payload"]);del q["caseId"];q["borrowGen"]+=1
+                if mode=="dual": add(rows,"client","tail_begin","shadow_trail_source",**q)
+                else: src["payload"]["sourceShot"]=-123
+            elif mode=="child-for-root":
+                for row in rows["host"]:
+                    if row["type"].startswith("trail_component_") or row["type"]=="owned_trail_terminal":
+                        row["payload"].update(sourceShot=102,borrowGen=2)
+            elif mode=="double-mesh": self.view(rows,key=79)
+            elif mode=="body-renderer":
+                for r in peer:
+                    if r["type"] in ("shadow_trail_birth","shadow_trail_draw","shadow_trail_end"):
+                        r["payload"]["bodyRenderer"]=-54
+            elif mode=="body-view-renderer":
+                add(rows,"client","tail_begin","shot_view",instance=-51,borrowGen=61,renderer=-54)
+            elif mode=="owner-filter-swap":
+                frames=[r for r in rows["host"] if r["type"]=="trail_component_frame"]
+                frames[0]["payload"].update(sameFilter=False,currentFilter=-234)
+            elif mode=="peer-filter-swap":
+                view["payload"].update(sameFilter=False,currentFilter=-234)
+            with self.subTest(mode=mode): self.check(rows,"RED")
 
     def test_ordinary_case_not_activated(self):
         self.check(gun_rows(), "GREEN")

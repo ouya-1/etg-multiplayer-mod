@@ -38,6 +38,34 @@ def trail_end(rows, live):
                currentFilter=0, effectiveIndices=0)
 
 
+def registered_trail(rows, source, gen, wire, trail, *, part=2, filter_id=None):
+    """Probe-shaped L4 source: component born from the native borrow, then registered."""
+    native = next(row for row in rows["host"] if row["type"] == "shot_native"
+                  and row["payload"].get("instance") == source and row["payload"].get("borrowGen") == gen)
+    birth_filter = -800-wire if filter_id is None else filter_id
+    life = dict(ownerSlot=0, sourceShot=source, borrowGen=gen, trail=trail, trailEpoch=17,
+                birthFrame=native["frame"], birthFilter=birth_filter, birthRenderer=-1600, bodyRenderer=-1601)
+    add(rows, "host", "gun_stop", "trail_component_birth", **life, observedFrame=life["birthFrame"])
+    binding = dict(boundWire=wire, boundPart=part, boundFilter=birth_filter)
+    observed = life["birthFrame"] + 1
+    add(rows, "host", "gun_stop", "trail_component_register", **life, **binding, observedFrame=observed)
+    return add(rows, "host", "gun_stop", "owned_trail_sample", **life, **binding,
+               phase="register", observedFrame=observed, ownerVerified=True, bindingState="verified",
+               wire=wire, part=part, currentWire=wire, currentPart=part, currentFilter=birth_filter,
+               sameGen=True, sourceMatch=True, ownerMatch=True, filterMatch=True,
+               effectiveIndices=6, vertices=48, drawing=True)
+
+
+def registered_trail_end(rows, live):
+    first = live["payload"]
+    frozen = {k:first[k] for k in ("ownerSlot", "sourceShot", "borrowGen", "trail", "trailEpoch",
+                                  "wire", "part", "boundWire", "boundPart", "boundFilter")}
+    return add(rows, "host", "gun_stop", "owned_trail_terminal", **frozen,
+               phase="settle", observedFrame=first["observedFrame"] + 2, reason="destroyed",
+               bindingState="missing", currentWire=0, currentPart=-1, currentFilter=0,
+               sameGen=False, sourceMatch=False, ownerMatch=False, filterMatch=False, effectiveIndices=-1)
+
+
 def ps(rows, role, kind):
     return [r["payload"] for r in rows[role] if r["type"] == kind]
 
@@ -57,10 +85,11 @@ class Oracles(unittest.TestCase):
         r=gun_rows()
         fire=next(x for x in r["client"] if x["payload"].get("phase")=="fire")
         fire["payload"]["mesh79"]=1
-        own=proven_trail(r,101,1,31,-730)
-        end=trail_end(r,own)
-        add(r,"client","tail_begin","mesh_view",ownerSlot=0,key=31,part=2,drawing=True,phase="fire",primary=False)["frame"]=fire["frame"]
-        add(r,"client","tail_begin","mesh_end",wire=31,ownerSlot=0)
+        own=registered_trail(r,101,1,31,-730)
+        end=registered_trail_end(r,own)
+        add(r,"client","tail_begin","mesh_view",ownerSlot=0,key=31,part=2,drawing=True,phase="fire",
+            primary=False,epoch=0,vertices=48,renderer=-631,generation=8,effectiveIndices=6)["frame"]=fire["frame"]
+        add(r,"client","tail_begin","mesh_end",wire=31,ownerSlot=0,part=2,epoch=1)
         self.assertEqual("GREEN",self.grade(r)["status"])
         own["payload"]["borrowGen"]=end["payload"]["borrowGen"]=99
         self.assertEqual("RED",self.grade(r)["status"])
