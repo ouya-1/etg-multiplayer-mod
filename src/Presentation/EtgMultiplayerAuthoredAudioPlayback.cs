@@ -179,7 +179,11 @@ namespace EtgMultiplayer
                         g.AddComponent<AkGameObj>(); emitters[key]=g;
                     }
                     g.transform.position=new Vector3(f.X,f.Y,f.Z);
-                    host.BeginNative(); try { return AkSoundEngine.PostEvent(f.Name,g); } finally { host.EndNative(); }
+                    host.BeginNative(); try {
+                        uint id=AkSoundEngine.PostEvent(f.Name,g);
+                        if(id!=0 && host.Inbox.Site7!=null) host.Inbox.Site7.Record(host.LocalSlot()!=0,f,Site7AudioTrace.Stage.Played);
+                        return id;
+                    } finally { host.EndNative(); }
             }
             internal void Apply(IHost host,AuthoredAudioDeliveryWire.Frame f)
             {
@@ -188,6 +192,7 @@ namespace EtgMultiplayer
                 bool accepted;
                 try { postingFrame=f; postingHost=host; accepted=ledger.Dispatch(f,postCurrent,stopCurrent); }
                 finally { postingFrame=oldFrame; postingHost=oldHost; }
+                if(!accepted && host.Inbox.Site7!=null) host.Inbox.Site7.Record(host.LocalSlot()!=0,f,Site7AudioTrace.Stage.Playback);
                 if(accepted && f.Kind==AuthoredAudioDeliveryWire.End) {
                     GameObject g;if(emitters.TryGetValue(key,out g)) { emitters.Remove(key); UnityEngine.Object.Destroy(g,5f); }
                 }
@@ -859,7 +864,10 @@ namespace EtgMultiplayer
                     if (frame.Site==AuthoredAudioDeliveryWire.ProjectileSite) {
                         if(!host.Inbox.RetirePlayback(frame)) break;
                         int source=frame.OwnerSlot;
-                        if(source==host.LocalSlot() || projectileOrigins[source]==0 || frame.OwnerLease!=projectileOrigins[source]) continue;
+                        if(source==host.LocalSlot() || projectileOrigins[source]==0 || frame.OwnerLease!=projectileOrigins[source]) {
+                            if(host.Inbox.Site7!=null) host.Inbox.Site7.Record(true,frame,Site7AudioTrace.Stage.Playback);
+                            continue;
+                        }
                         if(projectileDown[source]==null) projectileDown[source]=new ProjectileLane(host.LocalSlot(),-1);
                         projectileDown[source].Apply(host,frame); continue;
                     }

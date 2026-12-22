@@ -334,6 +334,43 @@ namespace EtgMultiplayer
         }
     }
 
+    internal sealed class Site7AudioTrace
+    {
+        internal enum Stage {Captured,Dequeued,Sent,Acked,Accepted,Played,Invalid,Origin,NoAudience,TargetChanged,Expired,Full,Storage,Playback,Last}
+        private struct Sample {internal long count; internal byte slot; internal uint shot,gen,seq; internal ulong binding,stream,delivery;}
+        private readonly Sample[,] samples=new Sample[4,(int)Stage.Last];
+        internal void Record(bool down,AuthoredAudioDeliveryWire.Frame f,Stage stage)
+        {
+            int d=down?(f.OwnerSlot==0?0:f.OwnerSlot==255?3:2):1,k=(int)stage;
+            samples[d,k].count++;samples[d,k].slot=f.OwnerSlot;samples[d,k].shot=f.ShotWireId;
+            samples[d,k].gen=f.BorrowGen;samples[d,k].seq=f.SourcePostSeq;samples[d,k].binding=f.OwnerLease;
+            samples[d,k].stream=f.Stream;samples[d,k].delivery=f.Sequence;
+        }
+        internal void RecordPacket(bool down,byte[] packet,byte revision,Stage stage) {
+            AuthoredAudioDeliveryWire.Frame f;
+            if(!AuthoredAudioDeliveryWire.TryInspect(packet,revision,out f)) {f=default(AuthoredAudioDeliveryWire.Frame);f.OwnerSlot=255;}
+            Record(down,f,stage);
+        }
+        internal long Count(int direction,Stage stage) {return samples[direction,(int)stage].count;}
+        internal long Rejected(int direction)
+        {
+            long n=0;for(int k=(int)Stage.Invalid;k<(int)Stage.Last;k++) n+=samples[direction,k].count;
+            return n;
+        }
+        internal string Summary()
+        {
+            var s=new StringBuilder();
+            for(int d=0;d<4;d++) {long n=Rejected(d);if(n!=0)s.Append(' ').Append(d==0?"H2C":d==1?"C2H":d==2?"relay":"downUnknown").Append(".Rejected=").Append(n);}
+            for(int d=0;d<4;d++) for(int k=0;k<(int)Stage.Last;k++) {
+                Sample r=samples[d,k];if(r.count==0) continue;
+                s.Append(' ').Append(d==0?"H2C":d==1?"C2H":d==2?"relay":"downUnknown").Append('.').Append((Stage)k).Append('=').Append(r.count)
+                    .Append('@').Append(r.slot).Append(':').Append(r.binding).Append(':').Append(r.shot).Append(':').Append(r.gen)
+                    .Append(':').Append(r.seq).Append('/').Append(r.stream).Append(':').Append(r.delivery);
+            }
+            return s.ToString();
+        }
+    }
+
     // ACKs certify bounded receiver storage, never Wwise execution.
     internal sealed class AuthoredAudioDeliverySender
     {
@@ -342,12 +379,13 @@ namespace EtgMultiplayer
         private sealed class Pending
         {
             internal byte[] Packet;
-            internal bool Attempted, Sent, AckDuringSend, Projectile;
+            internal bool Attempted, Sent, AckDuringSend, Projectile, Site7;
             internal byte Attempts;
             internal float LastAttempt;
         }
         private readonly SortedDictionary<ulong, Pending> pending = new SortedDictionary<ulong, Pending>();
         private readonly Pending open;
+        internal Site7AudioTrace Site7;
         private readonly bool sackEnabled, guardProjectiles;
         private Pending sending;
         private ulong nextSequence = 1;
@@ -387,7 +425,9 @@ namespace EtgMultiplayer
             AuthoredAudioDeliveryWire.Frame f;
             if (!CanEnqueue || !AuthoredAudioDeliveryWire.TryInspect(packet, Revision, out f)
                 || !AuthoredAudioDeliveryWire.IsDelivery(f.Kind) || f.Stream != Stream || f.Sequence != nextSequence) return false;
-            pending.Add(nextSequence++, new Pending { Packet = packet, Projectile = guardProjectiles && f.Site == AuthoredAudioDeliveryWire.ProjectileSite });
+            bool site7=f.Site==AuthoredAudioDeliveryWire.ProjectileSite;
+            pending.Add(nextSequence++, new Pending { Packet = packet, Projectile = guardProjectiles && site7, Site7=site7 });
+            if(site7 && Site7!=null) Site7.Record(guardProjectiles,f,Site7AudioTrace.Stage.Dequeued);
             return true;
         }
         internal bool TrySend(float now, out ulong sequence, out byte[] packet)
@@ -438,6 +478,7 @@ namespace EtgMultiplayer
             if (p.Attempts != byte.MaxValue) p.Attempts++;
             p.Attempted = true; p.LastAttempt = now;
             p.Sent |= acceptedByTransport;
+            if(p.Site7 && Site7!=null && acceptedByTransport) Site7.RecordPacket(guardProjectiles,p.Packet,Revision,Site7AudioTrace.Stage.Sent);
             if (p.AckDuringSend)
             {
                 p.AckDuringSend = false;
@@ -464,6 +505,8 @@ namespace EtgMultiplayer
                 f.Stream = stream; f.Sequence = fresh.NextSequence;
                 if (!fresh.EnqueueOwned(AuthoredAudioDeliveryWire.Encode(f, Revision))) return null;
             }
+            // This tail already counted its first destination handoff on the old stream.
+            fresh.Site7=Site7;
             return fresh;
         }
         // Snapshot keys before retirement; preserve the existing in-flight send guard.
@@ -501,7 +544,10 @@ namespace EtgMultiplayer
             if (object.ReferenceEquals(sending, p)) { p.AckDuringSend = true; return true; }
             if (!p.Sent) return false;
             if (sequence == 0) opened = true;
-            else pending.Remove(sequence);
+            else {
+                pending.Remove(sequence);
+                if(p.Site7 && Site7!=null) Site7.RecordPacket(guardProjectiles,p.Packet,Revision,Site7AudioTrace.Stage.Acked);
+            }
             return true;
         }
     }
@@ -509,6 +555,7 @@ namespace EtgMultiplayer
     internal sealed class AuthoredAudioDeliveryInbox
     {
         internal const int Capacity = 1024;
+        internal Site7AudioTrace Site7;
         private readonly SortedDictionary<ulong, byte[]> packets = new SortedDictionary<ulong, byte[]>();
         private readonly SortedDictionary<ulong, byte[]> retired = new SortedDictionary<ulong, byte[]>();
         private readonly Dictionary<ulong, bool> ackedThisFrame = new Dictionary<ulong, bool>();
@@ -620,6 +667,7 @@ namespace EtgMultiplayer
                     ulong distance = f.Sequence - nextSequence;
                     if (distance != 0 && (!cumulative || distance >= 64 || Count >= Capacity - 1)) return false;
                     packets.Add(f.Sequence, owned ? packet : (byte[])packet.Clone());
+                    if(Site7!=null && f.Site==AuthoredAudioDeliveryWire.ProjectileSite) Site7.Record(preservePlayback,f,Site7AudioTrace.Stage.Accepted);
                     sack |= 1UL << (int)distance;
                     while ((sack & 1UL) != 0) { sack >>= 1; nextSequence++; }
                 }
