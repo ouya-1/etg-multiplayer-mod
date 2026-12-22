@@ -6,12 +6,13 @@ $src=@'
 using System; using System.IO; using System.Collections; using System.Collections.Generic;
 class Component {public int id; public int GetInstanceID(){return id;}}
 class Projectile:Component {public object Owner;public Gun PossibleSourceGun=null;public bool SpawnedFromOtherPlayerProjectile;}
-class Beam:Component{}
+class BeamController:Component{public Projectile projectile=null;} class Beam:BeamController{}
 class Gun {public object CurrentOwner;public int PickupObjectId=19;}
 public class P3 {static P3 active;int gateSlot=2,nextBorrow,derivedEpoch=1;bool gateLocal=true,gateArmed=true,traceShotPath,traceNativeView;
 string gateCase="fixture";object gateOwner=new object();Gun gateGun=new Gun(); HashSet<int> nativeBorrow=new HashSet<int>(),derivedBirths=new HashSet<int>();
 Dictionary<Projectile,int> gateBorrow=new Dictionary<Projectile,int>();List<string> rows=new List<string>();
 static string Quote(string s){return "\""+s+"\"";}static string Num(long x){return x.ToString();}void Add(string t,string x){if(t=="mesh_source_wire"){meshRows.Add(x);return;}if(t!="shot_derived")throw new Exception(t);rows.Add(x);}
+Dictionary<BeamController,int> beamGenerations=new Dictionary<BeamController,int>();bool BeamScope(BeamController b){return b.projectile!=null;}
 class File{public static bool Exists(string s){return Path.GetFileName(s)=="shot-trace.test";}}
 class Environment{public static string GetEnvironmentVariable(string k){return k=="ETG_LAB_SCENARIO"?"gun_sweep":"out";}}void Config(){
 '@
