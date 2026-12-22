@@ -1686,6 +1686,129 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         catch (Exception) { return false; }
     }
 
+
+    Dictionary<int, Vector2> NativePositions(string tag, int slot, PlayerController owner)
+    {
+        var result = new Dictionary<int, Vector2>();
+        object probe = TrailProbe(tag, slot);
+        if (probe == null || !ReferenceEquals(Member(probe, "gateGun"), sweepGun)
+            || !ReferenceEquals(Member(probe, "gateOwner"), owner)) return result;
+        var native = (HashSet<int>)Member(probe, "nativeBorrow");
+        var derived = (HashSet<int>)Member(probe, "derivedBirths");
+        foreach (var row in (Dictionary<Projectile, int>)Member(probe, "gateBorrow"))
+        {
+            Projectile shot = row.Key;
+            if (shot == null || !shot.gameObject.activeInHierarchy || !ReferenceEquals(shot.Owner, owner)
+                || !SameSource(shot, sweepGun) || row.Value <= 0 || !(derived.Contains(row.Value)
+                || (!shot.SpawnedFromOtherPlayerProjectile && native.Contains(row.Value)))) continue;
+            result.Add(row.Value, shot.transform.position);
+        }
+        return result;
+    }
+
+    static double NextOwnerWindow(double start, double previousDue, bool moved)
+    {
+        return moved ? Math.Min(start + 16, previousDue + 1) : previousDue;
+    }
+    static bool SameSource(Projectile shot, Gun expected)
+    {
+        return shot != null && expected != null && ReferenceEquals(shot.PossibleSourceGun, expected);
+    }
+    static bool SawRoot(int[] c) { return c[1] > 0 || c[5] != 0; }
+    static bool LatchRoot(ref bool seen, int[] c)
+    {
+        if (seen || !SawRoot(c)) return false;
+        seen = true;
+        return true;
+    }
+    static bool StrictPresentation(int[] before, int[] end)
+    {
+        return end[7] != 0 && before[5] != 0 && (before[2] != 0 || before[6] != 0);
+    }
+    static bool MovedNative(Vector2 previous, Vector2 current)
+    {
+        float d = (current - previous).sqrMagnitude;
+        return !Single.IsInfinity(d) && d > .0001f;
+    }
+    static bool? MergeMuzzle(bool? a, bool? b)
+    {
+        return a == true || b == true ? (bool?)true : a == false && b == false ? (bool?)false : null;
+    }
+    static bool? PoolMuzzle(VFXPool pool, out int count)
+    {
+        count = 0;
+        if (pool == null) return null;
+        if (pool.type == VFXPoolType.None) return false;
+        bool first = pool.type == VFXPoolType.Single || pool.type == VFXPoolType.All;
+        if ((!first && pool.type != VFXPoolType.RandomGroups && pool.type != VFXPoolType.SequentialGroups)
+            || pool.effects == null) return null;
+        bool? found = false;
+        for (int i = 0; i < (first ? Math.Min(1, pool.effects.Length) : pool.effects.Length); i++)
+        {
+            var group = pool.effects[i];
+            if (group == null || group.effects == null) return null;
+            foreach (var item in group.effects)
+            {
+                if (item == null) return null;
+                if (ReferenceEquals(item.effect, null)) continue;
+                if (item.effect == null || item.effect.GetComponentsInChildren<Renderer>(true).Length == 0) return null;
+                count = checked(count + 1); found = true;
+            }
+        }
+        return found;
+    }
+    static bool? PoolMuzzle(VFXPool pool) { int n; return PoolMuzzle(pool, out n); }
+    static bool? SourceMuzzle(Gun gun) { string kind; int n; return SourceMuzzle(gun, out kind, out n); }
+    static bool? SourceMuzzle(Gun gun, out string kind, out int count)
+    {
+        kind = null; count = 0;
+        try
+        {
+            if (gun == null || !gun.usesContinuousMuzzleFlash || gun.DefaultModule == null
+                || gun.modifiedFinalVolley != null || gun.OptionalReloadVolley != null || gun.alternateVolley != null
+                || PoolMuzzle(gun.finalMuzzleFlashEffects) != false || PoolMuzzle(gun.CriticalMuzzleFlashEffects) != false)
+                return null;
+            var volley = gun.Volley;
+            if (volley != null && (volley.projectiles == null || volley.projectiles.Count != 1
+                || !ReferenceEquals(volley.projectiles[0], gun.DefaultModule))) return null;
+            var m = gun.DefaultModule;
+            if (m.usesOptionalFinalProjectile || m.shootStyle == ProjectileModule.ShootStyle.Charged) return null;
+            if (m.chargeProjectiles != null)
+                foreach (var c in m.chargeProjectiles)
+                    if (c == null || (c.UsesOverrideMuzzleFlashVfxPool && PoolMuzzle(c.OverrideMuzzleFlashVfxPool) != false))
+                        return null;
+            var pool = gun.muzzleFlashEffects;
+            if (pool != null && Enum.IsDefined(typeof(VFXPoolType), pool.type)) kind = pool.type.ToString();
+            return PoolMuzzle(pool, out count);
+        }
+        catch (Exception) { kind = null; count = 0; return null; }
+    }
+    static bool? ReadMuzzle(string proof)
+    {
+        return proof == "false" ? (bool?)false : proof == "true" ? (bool?)true : null;
+    }
+    static string MuzzleFields(bool? state)
+    {
+        return ",\"muzzleSpawnable\":" + (state.HasValue ? SynBool(state.Value) : "null")
+            + ",\"muzzleSpawnableReason\":" + Quote(state == true ? "authored_drawable_prefab" :
+                state == false ? "current_pools_explicitly_empty" : "no_complete_current_pool_proof");
+    }
+
+    string ArmedMuzzleFields(bool local, PlayerController p, bool needMuzzle, out bool? state)
+    {
+        state = null;
+        // Rebind on the emission frame: the baseline loop can yield after the clone was equipped.
+        bool current = local && p != null && sweepGun != null && p.CurrentGun == sweepGun && OwnsSweepGun(p);
+        bool continuous = needMuzzle || (current && sweepGun.usesContinuousMuzzleFlash);
+        string fields = ",\"continuous\":" + SynBool(continuous);
+        // Absent is not a negative or an unknown capability claim; the probe can supply its own sample.
+        if (!current || !continuous) return fields;
+        string pool; int count;
+        state = SourceMuzzle(sweepGun, out pool, out count);
+        return fields + MuzzleFields(state) + ",\"muzzlePoolType\":" + Quote(pool)
+            + ",\"muzzleEffectCount\":" + (state.HasValue ? count.ToString(Invariant) : "null");
+    }
+
     readonly Dictionary<int, BeamController> caseBeamObjects = new Dictionary<int, BeamController>();
 
     void SampleCaseBeams(PlayerController p, string fields, HashSet<int> liveBeamIds, HashSet<int> nextBeamIds,
@@ -1726,11 +1849,11 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         bool local = role == actor;
         int id = sweepIds[sweepIndex], slot = actor == "host" ? 0 : clientLabSlot;
         Gun definition = PickupObjectDatabase.GetById(id) as Gun;
-        bool needMuzzle = definition != null && definition.usesContinuousMuzzleFlash;
+        bool needMuzzle = definition == null || definition.usesContinuousMuzzleFlash;
         bool bsg = id == 21;
         double start = SynNow;
         // Both roles budget for charge and two possible quiet epochs, not a longer peer tail.
-        sweepDeadline = start + (bsg ? 48 : 36);
+        sweepDeadline = start + (bsg ? 48 : 52); // up to two longer owner epochs, not peer tail time
         string tag = "gun_" + id + "_" + actor;
         string fields = "{\"caseId\":" + Quote(tag) + ",\"pickupObjectId\":" + id
             + ",\"actor\":" + Quote(actor) + ",\"actorSlot\":" + slot + ",\"clientSlot\":" + clientLabSlot
@@ -1756,6 +1879,14 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             sweepGun.PostProcessProjectile += SweepProjectile;
         }
         PickupProbe("BeginGunGate", tag, id, slot, local, sweepGun);
+        bool? muzzleSpawnable = null;
+        bool rootObserved = false;
+        Func<string, int, bool, int[]> observe = delegate(string phase, int e, bool publish)
+        {
+            int[] c = Census(phase, e, publish);
+            if (LatchRoot(ref rootObserved, c) && local) OwnFile(tag + ".root-seen", tag);
+            return c;
+        };
         bool baseline = true, valid = true;
         int epoch = 0;
         int? originalFunds = null;
@@ -1783,7 +1914,9 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                 yield return null;
             } while ((SynNow < baselineEnd || boundSamples < 3) && SynNow < due && valid);
             if (boundSamples < 3 || !valid) throw new TimeoutException("Unbound gun census: " + tag);
-            EmitEvent("gun_armed", fields + ",\"continuous\":" + SynBool(local ? sweepGun.usesContinuousMuzzleFlash : needMuzzle) + ",\"baseline\":" + SynBool(baseline) + "}");
+            // Sample all three fields together at the armed event, after the binding wait.
+            EmitEvent("gun_armed", fields + ArmedMuzzleFields(local, p, needMuzzle, out muzzleSpawnable)
+                + ",\"baseline\":" + SynBool(baseline) + "}");
             PickupProbe("GunGateFire");
             bool capture = PeerFile("capture.test");
             foreach (object tick in RegressionBarrier(tag + ".armed")) yield return null;
@@ -1812,14 +1945,20 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                 }
                 sweepHoldGun = sweepGun;
                 double pressed = SynNow;
+                needMuzzle |= sweepGun.usesContinuousMuzzleFlash;
+                if (needMuzzle) muzzleSpawnable = MergeMuzzle(muzzleSpawnable, SourceMuzzle(sweepGun));
                 sweepNote = "Attack=" + sweepGun.Attack();
+                needMuzzle |= sweepGun.usesContinuousMuzzleFlash;
+                if (needMuzzle) muzzleSpawnable = MergeMuzzle(muzzleSpawnable, SourceMuzzle(sweepGun));
                 due = pressed + hold;
                 while (SynNow < due && (!bsg || !sweepGun.HasChargedProjectileReady)
                     && (id != 621 || !sweepGun.HasChargedProjectileReady || sweepGun.GetChargeFraction() < 1f))
                 {
                     sweepGun.ContinueAttack();
+                    needMuzzle |= sweepGun.usesContinuousMuzzleFlash;
+                    if (needMuzzle) muzzleSpawnable = MergeMuzzle(muzzleSpawnable, SourceMuzzle(sweepGun));
                     bool log = SynNow >= sample;
-                    var b = Census("fire", 0, log);
+                    var b = observe("fire", 0, log);
                     if (capture && !charged && SynNow - pressed >= .12)
                     {
                         StartCoroutine(CaptureView(tag));
@@ -1835,6 +1974,8 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                 bool ready = (!bsg && id != 621) || (charged && sweepGun.HasChargedProjectileReady
                     && (id != 621 || sweepGun.GetChargeFraction() >= 1f));
                 int beforeRelease = localBirths;
+                needMuzzle |= sweepGun.usesContinuousMuzzleFlash;
+                if (needMuzzle) muzzleSpawnable = MergeMuzzle(muzzleSpawnable, SourceMuzzle(sweepGun));
                 bool released = sweepGun.CeaseAttack(ready);
                 SampleCaseBeams(p, fields, liveBeamIds, nextBeamIds, ref beamBirths, ref beamPeak);
                 if (originalFunds.HasValue)
@@ -1850,14 +1991,16 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                         + ",\"beforeRelease\":" + beforeRelease;
                 }
                 SampleCaseBeams(p, fields, liveBeamIds, nextBeamIds, ref beamBirths, ref beamPeak);
-                EmitEvent("gun_stop", fields + ",\"fired\":" + SynBool(sweepFired) + ",\"births\":" + localBirths
+                if (needMuzzle) muzzleSpawnable = MergeMuzzle(muzzleSpawnable, SourceMuzzle(sweepGun));
+                OwnFile(tag + ".muzzle", !needMuzzle ? "not_continuous" : muzzleSpawnable == false ? "false" : muzzleSpawnable == true ? "true" : "unknown");
+                EmitEvent("gun_stop", fields + MuzzleFields(muzzleSpawnable) + ",\"fired\":" + SynBool(sweepFired) + ",\"births\":" + localBirths
                     + ",\"beamBirths\":" + beamBirths + ",\"beamCount\":" + beamPeak + release + "}");
                 OwnFile(tag + ".stop", tag);
             }
             else while (!SweepSignal(tag + ".stop", tag))
             {
                 bool log = SynNow >= sample;
-                var flight = Census("fire", 0, log);
+                var flight = observe("fire", 0, log);
                 valid &= flight[3] == 1;
                 if (capture && flight[8] > 0 && !log)
                 {
@@ -1867,6 +2010,14 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                 if (log) sample = SynNow + .1;
                 yield return null;
             }
+
+            if (!local)
+            {
+                string proof = PickupRead(tag + ".muzzle");
+                needMuzzle |= proof != "not_continuous";
+                muzzleSpawnable = ReadMuzzle(proof);
+            }
+            bool strictMuzzle = needMuzzle && muzzleSpawnable != false;
 
             // Clock domains are independent. Only a matching epoch barrier starts the peer's timer.
             // If a late local birth invalidates quiet, the fixed peer deadline does NOT move.
@@ -1879,13 +2030,31 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                 {
                     int zeros = 0, births = localBirths, observedBeams = beamBirths;
                     bool reloadSeen = false;
-                    due = SynNow + (bsg ? 12 : 8);
+                    double settleStart = SynNow;
+                    due = settleStart + (bsg ? 12 : 8);
+                    Dictionary<int, Vector2> priorNative = null;
                     sample = SynNow + .1;
-                    while (zeros < 3 && SynNow < due)
+                    while (zeros < 3)
                     {
                         CheckSyn(OwnsSweepGun(p) && p.CurrentGun == sweepGun, "Owner switched before quiet");
                         bool log = SynNow >= sample;
-                        var c = Census("settle", epoch, log);
+                        double now = SynNow;
+                        if (!bsg && priorNative == null && now >= settleStart + 7 && now < due)
+                            priorNative = NativePositions(tag, slot, p);
+                        if (now >= due)
+                        {
+                            if (bsg || !valid || !baseline || !sweepFired || priorNative == null || now >= settleStart + 16) break;
+                            var current = NativePositions(tag, slot, p);
+                            foreach (int g in current.Keys.ToArray())
+                            {
+                                Vector2 previous;
+                                if (!priorNative.TryGetValue(g, out previous) || !MovedNative(previous, current[g])) current.Remove(g);
+                            }
+                            due = NextOwnerWindow(settleStart, due, current.Count != 0);
+                            if (due <= now) break;
+                            priorNative = current;
+                        }
+                        var c = observe("settle", epoch, log);
                         SampleCaseBeams(p, fields, liveBeamIds, nextBeamIds, ref beamBirths, ref beamPeak);
                         bool reloading = sweepGun.IsReloading;
                         reloadSeen |= reloading;
@@ -1898,7 +2067,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                         if (zeros < 3) yield return null;
                     }
                     bool quiet = zeros == 3 && valid && baseline && sweepFired;
-                    EmitEvent(quiet ? "owner_quiet" : "owner_unproven", fields + ",\"epoch\":" + epoch
+                    EmitEvent(quiet ? "owner_quiet" : "owner_unproven", fields + MuzzleFields(muzzleSpawnable) + ",\"epoch\":" + epoch
                         + ",\"births\":" + births + ",\"beamBirths\":" + beamBirths + ",\"beamCount\":" + beamPeak + ",\"zeros\":" + zeros + ",\"valid\":" + SynBool(valid)
                         + ",\"reloadSeen\":" + SynBool(reloadSeen) + ",\"reloading\":" + SynBool(sweepGun.IsReloading) + "}");
                     OwnFile(key + ".quiet", quiet ? "quiet" : "unproven");
@@ -1908,7 +2077,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                     do
                     {
                         bool log = SynNow >= sample;
-                        var c = Census("owner_wait", epoch, log);
+                        var c = observe("owner_wait", epoch, log);
                         SampleCaseBeams(p, fields, liveBeamIds, nextBeamIds, ref beamBirths, ref beamPeak);
                         if (log) sample = SynNow + .1;
                         valid &= c[3] == 1;
@@ -1944,7 +2113,8 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                         EmitEvent("quiet_revoked", fields + ",\"epoch\":" + epoch + "}");
                         result = epoch == 1 ? "retry" : "unproven";
                     }
-                    if (!valid || !quiet) result = "unproven";
+                    if (!valid || !quiet || (result == "clear" && rootObserved
+                        && PickupRead(key + ".root-proof") != "proved")) result = "unproven";
                     OwnFile(key + ".decision", result);
                 }
                 else
@@ -1953,7 +2123,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                     while ((state = PickupRead(key + ".quiet")) == null)
                     {
                         bool log = SynNow >= sample;
-                        var c = Census("drain", epoch, log);
+                        var c = observe("drain", epoch, log);
                         if (capture && c[8] > 0)
                         {
                             StartCoroutine(CaptureView(tag));
@@ -1968,7 +2138,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                     if (state == "quiet")
                     {
                         // Do not accept a first presentation that only appeared in the tail.
-                        var witness = Census("drain", epoch, true);
+                        var witness = observe("drain", epoch, true);
                         valid &= witness[3] == 1;
                         if (bsg && epoch == 1 && witness[2] != 0 && witness[8] > 0) bsgDrawn = true;
                         double at = SynNow;
@@ -1979,7 +2149,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                         while (SynNow - at < 2.0 || (BraveTime.ScaledTimeSinceStartup - sim < .8f && SynNow - at < 4.0))
                         {
                             bool log = SynNow >= sample;
-                            var c = Census("tail", epoch, log);
+                            var c = observe("tail", epoch, log);
                             valid &= c[3] == 1;
                             if (c[0] + c[1] + c[4] != 0) zeros = 0;
                             else if (log) zeros++;
@@ -1987,7 +2157,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                             yield return null;
                         }
                         bool offered = PeerFile(key + ".trail-offer");
-                        var last = offered ? Census("tail", epoch, true) : null;
+                        var last = offered ? observe("tail", epoch, true) : null;
                         int ms = (int)((SynNow - at) * 1000), simMs = (int)((BraveTime.ScaledTimeSinceStartup - sim) * 1000);
                         bool tailExtendedForSourceTrail = false, proofComplete = false;
                         double trailDeadline = at + 6.0, retiredAt = -1;
@@ -2004,7 +2174,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                             while (SynNow < handshake && (answer = PickupRead(key + ".trail-allow")) == null)
                             {
                                 yield return null;
-                                var wait = Census("tail", epoch, true);
+                                var wait = observe("tail", epoch, true);
                                 ulong waitKey; int waitVisual;
                                 if (SolePeerTrail(tag, slot, wait, out waitKey, out waitVisual) != candidate || waitKey != meshKey || waitVisual != visual) break;
                             }
@@ -2022,7 +2192,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                                         trailDeadline = Math.Min(trailDeadline, retiredAt + 1.0);
                                     }
                                     bool log = SynNow >= sample;
-                                    last = Census("tail", epoch, log);
+                                    last = observe("tail", epoch, log);
                                     valid &= last[3] == 1;
                                     if (!valid || last[1] != 0 || last[4] != 0) break;
                                     if (last[0] > 0)
@@ -2042,17 +2212,18 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                                 }
                             }
                         }
-                        last = Census("final", epoch, true);
+                        last = observe("final", epoch, true);
                         ms = (int)((SynNow - at) * 1000); simMs = (int)((BraveTime.ScaledTimeSinceStartup - sim) * 1000);
                         bool eligible = valid && last[3] == 1 && baseline && ms >= 2000 && simMs >= 800;
                         // Invisible native shots can prove life, never presentation.
                         // These two legs must also have a drawable, bound remote muzzle.
-                        bool presented = needMuzzle
-                            ? last[7] != 0 && witness[5] != 0 && (witness[2] != 0 || witness[6] != 0)
-                            : bsg ? bsgDrawn : last[2] != 0;
+                        // An observed routed root overrides an apparently empty declaration.
+                        strictMuzzle |= rootObserved || PeerFile(tag + ".root-seen");
+                        bool rootProof = StrictPresentation(witness, last);
+                        bool presented = (!bsg || bsgDrawn) && (strictMuzzle ? rootProof : witness[2] != 0);
                         if (eligible && (last[0] > 0 || last[1] > 0 || (freezeResidual && (!proofComplete || SynNow + .15 >= trailDeadline)))) result = "residual";
                         else if (eligible && presented && last[4] == 0 && zeros >= 3) result = "clear";
-                        EmitEvent("tail_end", fields + ",\"epoch\":" + epoch + ",\"alive\":" + last[0]
+                        EmitEvent("tail_end", fields + MuzzleFields(muzzleSpawnable) + ",\"epoch\":" + epoch + ",\"alive\":" + last[0]
                             + ",\"muzzle\":" + last[1] + ",\"zeros\":" + zeros + ",\"realMs\":" + ms
                             + ",\"simMs\":" + simMs + ",\"valid\":" + SynBool(eligible)
                             + ",\"presented\":" + SynBool(presented) + ",\"tailExtendedForSourceTrail\":" + SynBool(tailExtendedForSourceTrail) + "}");
@@ -2063,11 +2234,14 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                         {
                             yield return null;
                             if (tailExtendedForSourceTrail && SynNow >= trailDeadline) { result = "residual"; break; }
-                            var late = Census("late", epoch, true);
+                            var late = observe("late", epoch, true);
+                            strictMuzzle |= rootObserved || PeerFile(tag + ".root-seen");
+                            rootProof &= late[7] != 0;
                             if (late[0] > 0 || late[1] > 0) result = "residual";
-                            else if (late[3] == 0 || late[4] != 0 || (needMuzzle && late[7] == 0))
+                            else if (late[3] == 0 || late[4] != 0 || (strictMuzzle && !rootProof))
                                 result = "unproven";
                         }
+                        OwnFile(key + ".root-proof", rootProof ? "proved" : "none");
                     }
                     OwnFile(key + ".tail", result);
                     while ((result = PickupRead(key + ".decision")) == null) yield return null;
