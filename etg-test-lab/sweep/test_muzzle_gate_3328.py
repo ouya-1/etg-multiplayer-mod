@@ -21,12 +21,15 @@ def census(rows, role, phase):
     return [p for p in ps(rows, role, "shot_census") if p["phase"] == phase]
 
 
-def bound_empty_candidate():
-    rows = gun_rows()
-    for role, phases in (("host", ("fire", "settle")), ("client", ("final",))):
+def bound_empty_candidate(actor="host"):
+    rows = gun_rows(actor)
+    peer = "client" if actor == "host" else "host"
+    for role, phases in ((actor, ("fire", "settle")), (peer, ("final",))):
         for phase in phases:
             for p in census(rows, role, phase):
                 p.update(gunBound=True, continuous=True)
+                if role == actor:
+                    p.update(muzzleSpawnable=False, muzzlePoolType="All", muzzleEffectCount=0)
     return rows
 
 
@@ -52,8 +55,16 @@ class MuzzleGateTests(unittest.TestCase):
             r = bound_empty_candidate()
             ps(r, "host", "gun_armed")[0].update(continuous=True, muzzleSpawnable=value,
                                                  muzzlePoolType=pool, muzzleEffectCount=count)
+            # A nonempty authored pool agrees across both ends of the owner window;
+            # it must fail for lack of presentation, not an unrelated pool conflict.
+            if value is True and pool == "Single" and count == 1:
+                for phase in ("fire", "settle"):
+                    for sample in census(r, "host", phase):
+                        sample.update(muzzleSpawnable=value, muzzlePoolType=pool, muzzleEffectCount=count)
             z = self.grade(r)
             self.assertEqual(z["status"] == "GREEN", exempt, z["issues"])
+            if value is True and pool == "Single" and count == 1:
+                self.assert_issue(z, "CONTINUOUS_MUZZLE_NOT_EXERCISED")
             if exempt:
                 r["client"] = [x for x in r["client"] if x["type"] != "tail_end"]
                 self.assertNotEqual(self.grade(r)["status"], "GREEN")
@@ -96,10 +107,17 @@ class MuzzleGateTests(unittest.TestCase):
         for proved in (False, True):
             rows = bound_empty_candidate()
             ps(rows,"host","gun_armed")[0].update(continuous=True,muzzleSpawnable=False,muzzleSpawnableReason="current_pools_explicitly_empty")
-            if proved:
-                for phase in ("fire","settle"):
-                    census(rows,"host",phase)[0].update(muzzleSpawnable=False,muzzlePoolType="SequentialGroups",muzzleEffectCount=0)
-            self.assertEqual(proved,self.grade(rows)["status"] == "GREEN")
+            for phase in ("fire", "settle"):
+                for sample in census(rows,"host",phase):
+                    if proved:
+                        sample.update(muzzleSpawnable=False,muzzlePoolType="SequentialGroups",muzzleEffectCount=0)
+                    else:
+                        for key in ("muzzleSpawnable","muzzlePoolType","muzzleEffectCount"):
+                            sample.pop(key)
+            result = self.grade(rows)
+            self.assertEqual("GREEN" if proved else "YELLOW", result["status"], result["issues"])
+            if not proved:
+                self.assert_issue(result, "MUZZLE_CAPABILITY_UNPROVEN")
 
     def test_empty_pool_never_waives_source_gun_binding(self):
         for role, phase, field, wrong in (("host", "fire", "nativeGun", 11),
@@ -231,6 +249,128 @@ class MuzzleGateTests(unittest.TestCase):
                                   else "CONTINUOUS_CAPABILITY_UNPROVEN")
                 self.assertNotIn("muzzle", active["witness"])
                 self.assertEqual("per_entity", active["witness"]["conservation"]["mode"])
+
+    def test_l1_undeclared_bound_owner_requires_real_presentation(self):
+        for actor in ("host", "client"):
+            for omitted in (True, False):
+                rows = gun_rows(actor)
+                if not omitted:
+                    ps(rows, actor, "gun_armed")[0]["continuous"] = None
+                clean = self.grade(rows, actor=actor)
+                self.assertEqual(clean["status"], "GREEN", clean["issues"])
+                for phase in ("fire", "settle"):
+                    for p in census(rows, actor, phase):
+                        p.update(gunBound=True, continuous=True)
+                result = self.grade(rows, actor=actor)
+                self.assertEqual(result["status"], "YELLOW", result["issues"])
+                self.assert_issue(result, "CONTINUOUS_CAPABILITY_UNPROVEN")
+                self.assertEqual(result["witness"]["conservation"]["mode"], "per_entity")
+
+    def test_l1_negative_declaration_vs_each_bound_phase(self):
+        for actor in ("host", "client"):
+            for phase in ("fire", "settle"):
+                rows = gun_rows(actor)
+                ps(rows, actor, "gun_armed")[0]["continuous"] = False
+                self.assertEqual(self.grade(rows, actor=actor)["status"], "GREEN")
+                census(rows, actor, phase)[0].update(gunBound=True, continuous=True)
+                result = self.grade(rows, actor=actor)
+                self.assert_issue(result, "CONTINUOUS_CAPABILITY_CONFLICT")
+                self.assertEqual(result["status"], "RED")
+
+    def test_l1_ordinary_shots_never_prove_either_muzzle(self):
+        for actor in ("host", "client"):
+            rows = gun_rows(actor)
+            ps(rows, actor, "gun_armed")[0].update(continuous=True, muzzleSpawnable=True,
+                                                  muzzlePoolType="Single", muzzleEffectCount=1)
+            for phase in ("fire", "settle"):
+                for p in census(rows, actor, phase):
+                    p.update(gunBound=True, continuous=True)
+            result = self.grade(rows, actor=actor)
+            self.assert_issue(result, "CONTINUOUS_MUZZLE_NOT_EXERCISED")
+            self.assert_issue(result, "CONTINUOUS_MUZZLE_UNSEEN")
+            self.assertNotIn("muzzle", result["witness"])
+            self.assertEqual(self.grade(leased(actor), True, actor)["status"], "GREEN")
+
+    def test_l1_pool_reason_must_agree_even_with_structured_proof(self):
+        for actor in ("host", "client"):
+            rows = leased(actor)
+            cap = ps(rows, actor, "gun_armed")[0]
+            cap["muzzleSpawnableReason"] = "authored_drawable_prefab"
+            self.assertEqual(self.grade(rows, True, actor)["status"], "GREEN")
+            cap["muzzleSpawnableReason"] = "current_pools_explicitly_empty"
+            result = self.grade(rows, True, actor)
+            self.assert_issue(result, "MUZZLE_CAPABILITY_CONFLICT")
+            self.assertEqual(result["status"], "RED")
+            cap.update(muzzleSpawnable=False, muzzlePoolType="All", muzzleEffectCount=0)
+            self.assert_issue(self.grade(rows, True, actor), "MUZZLE_CAPABILITY_CONFLICT")
+
+    def test_l1_empty_pool_needs_authority_and_phase_consistency(self):
+        for actor in ("host", "client"):
+            peer = "client" if actor == "host" else "host"
+            rows = gun_rows(actor)
+            cap = ps(rows, actor, "gun_armed")[0]
+            cap.update(continuous=True, muzzleSpawnable=False, muzzleSpawnableReason="current_pools_explicitly_empty")
+            for role, phases in ((actor, ("fire", "settle")), (peer, ("final",))):
+                for phase in phases:
+                    for p in census(rows, role, phase):
+                        p.update(gunBound=True, continuous=True)
+            empty = dict(muzzleSpawnable=False, muzzlePoolType="All", muzzleEffectCount=0)
+            samples = census(rows, actor, "fire") + census(rows, actor, "settle")
+            for p in census(rows, actor, "fire"):
+                p.update(empty)
+            def unproven():
+                result = self.grade(rows, actor=actor)
+                self.assertEqual(result["status"], "YELLOW", result["issues"])
+                self.assert_issue(result, "MUZZLE_CAPABILITY_UNPROVEN")
+            unproven()  # fire alone isn't a complete window
+            for p in samples:
+                p.update(empty)
+            p = samples[-1]
+            for k in empty:
+                del p[k]
+            unproven()  # an omitted last row cannot borrow an earlier proof
+            for bad in ({"muzzleSpawnable": None}, dict.fromkeys(empty)):
+                p.update(bad)
+                unproven()
+            p.update(empty)
+            self.assertEqual(self.grade(rows, actor=actor)["status"], "GREEN")
+            cap.update(empty)
+            for p in samples:
+                for k in empty:
+                    del p[k]
+            unproven()  # a structured armed declaration alone is not two sampled phases
+            cap["muzzleSpawnableReason"] = "authored_drawable_prefab"
+            result = self.grade(rows, actor=actor)
+            self.assertEqual(result["status"], "RED", result["issues"])
+            self.assert_issue(result, "MUZZLE_CAPABILITY_CONFLICT")
+
+    def test_owner_stop_pool_conflict_is_not_a_flash(self):
+        for actor in ("host", "client"):
+            rows = bound_empty_candidate(actor)
+            ps(rows, actor, "gun_armed")[0].update(continuous=True, muzzleSpawnable=False,
+                                                  muzzlePoolType="All", muzzleEffectCount=0)
+            stop = ps(rows, actor, "gun_stop")[0]
+            stop.update(muzzleSpawnable=False, muzzleSpawnableReason="current_pools_explicitly_empty")
+            self.assertEqual(self.grade(rows, actor=actor)["status"], "GREEN")
+            stop.update(muzzleSpawnable=True, muzzleSpawnableReason="authored_drawable_prefab")
+            result = self.grade(rows, actor=actor)
+            self.assertEqual(result["status"], "RED", result["issues"])
+            self.assert_issue(result, "MUZZLE_CAPABILITY_CONFLICT")
+            self.assert_issue(result, "CONTINUOUS_MUZZLE_NOT_EXERCISED")
+            self.assertNotIn("muzzle", result["witness"])
+
+    def test_malformed_owner_gun_bound_never_skips_checks(self):
+        for actor in ("host", "client"):
+            rows = gun_rows(actor)
+            ps(rows, actor, "gun_armed")[0]["continuous"] = False
+            ps(rows, actor, "gun_stop")[0].update(muzzleSpawnable=None,
+                                                 muzzleSpawnableReason="no_complete_current_pool_proof")
+            self.assertEqual(self.grade(rows, actor=actor)["status"], "GREEN")
+            for value in (1, 0, None, "true"):
+                census(rows, actor, "fire")[0].update(continuous=True, gunBound=value)
+                result = self.grade(rows, actor=actor)
+                self.assertEqual(result["status"], "YELLOW", result["issues"])
+                self.assert_issue(result, "INVALID_MUZZLE_CENSUS")
 
     def test_bad_census_type(self):
         for field, value in (("continuous", {}), ("muzzleSeen", [])):

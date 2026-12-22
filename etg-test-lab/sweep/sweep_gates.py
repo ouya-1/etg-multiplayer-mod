@@ -1333,6 +1333,8 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     expected_slot = 0 if actor == "host" else identity.get(actor, (None, None, None))[2]
     declaration = armed[actor]["payload"].get("continuous") if armed[actor] else None
     owner_bound = [x["payload"] for x in by_role[actor] if x["type"] == "shot_census" and x["payload"].get("phase") in ("fire", "settle")]
+    # A positive owner binding is a reason to check, not a flash or a lease.
+    bound_continuous = any(q.get("gunBound") is True and q.get("continuous") is True for q in owner_bound)
     # Peer declarations and baseline samples are type-checked, not activity.
     # Missing/null capability is unknown; numbers never count as booleans.
     valid_muzzle_fields = True
@@ -1345,7 +1347,8 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                 valid_muzzle_fields = False
             if row["type"] != "shot_census":
                 continue
-            if any(q.get(k) is not None and type(q[k]) is not bool for k in ("continuous", "muzzleSeen")):
+            if (("gunBound" in q and type(q["gunBound"]) is not bool)
+                    or any(q.get(k) is not None and type(q[k]) is not bool for k in ("continuous", "muzzleSeen"))):
                 warn("INVALID_MUZZLE_CENSUS", role, row)
                 valid_muzzle_fields = False
             if q.get("phase") != "base" and (q.get("muzzleSeen") is True or integral(q.get("muzzle"), 1)):
@@ -1355,19 +1358,29 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     cap = armed[actor]["payload"] if armed[actor] else {}
     cap_keys = ("muzzleSpawnable", "muzzlePoolType", "muzzleEffectCount")
     pools = ("None", "Single", "All", "RandomGroups", "SequentialGroups")
-    states = []
-    verified_pool = False
-    for q in [cap] + owner_bound:
-        if not any(k in q for k in cap_keys): continue  # legacy trace; no exemption by absence
+    states, stop_states, pool_phases = [], [], []
+    stop_cap = stop["payload"] if stop else {}
+    check_binding = declaration is True or bound_continuous or observed_muzzle
+    for q in [cap, *owner_bound, stop_cap]:
+        driver = q is cap or q is stop_cap
+        if not any(k in q for k in cap_keys) and "muzzleSpawnableReason" not in q:
+            continue  # legacy trace; omission isn't proof of an empty pool
         spawn, pool, effects = (q.get(k) for k in cap_keys)
         known = (all(k in q for k in cap_keys) and type(spawn) is bool and pool in pools
                  and integral(effects) and effects < 2**31 and spawn == (effects > 0)
                  and not (spawn and pool == "None"))
-        verified_pool |= known
-        # Driver emits boolean+reason only; only actual Probe pool/count data
-        # can certify the empty-pool exemption. Neither source overrides null.
-        if ("muzzlePoolType" not in q and "muzzleEffectCount" not in q and type(spawn) is bool
-                and q.get("muzzleSpawnableReason") == ("authored_drawable_prefab" if spawn else "current_pools_explicitly_empty")):
+        # A noncontinuous owner also emits an explicit unknown at stop (Driver MuzzleFields).
+        if (q is stop_cap and not check_binding and spawn is None and "muzzlePoolType" not in q
+                and "muzzleEffectCount" not in q and q.get("muzzleSpawnableReason") == "no_complete_current_pool_proof"):
+            continue
+        # A compact Driver declaration needs corroboration from both Probe phases.
+        reason = ("authored_drawable_prefab" if spawn is True else "current_pools_explicitly_empty"
+                  if spawn is False else "no_complete_current_pool_proof")
+        if "muzzleSpawnableReason" in q and q["muzzleSpawnableReason"] != reason:
+            warn("MUZZLE_CAPABILITY_CONFLICT", actor, red=True)
+            known = False
+        elif (driver and type(spawn) is bool and "muzzlePoolType" not in q
+              and "muzzleEffectCount" not in q and q.get("muzzleSpawnableReason") == reason):
             known = True
         if not known:
             malformed = ((spawn is not None and type(spawn) is not bool)
@@ -1378,19 +1391,26 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             legacy_null = all(k in q and q[k] is None for k in cap_keys)
             if malformed or spawn is not None:
                 warn("INVALID_MUZZLE_CAPABILITY", actor, red=True)
-            elif not legacy_null or declaration is not False or observed_muzzle:
+            elif not legacy_null or declaration is not False or observed_muzzle or bound_continuous:
                 warn("MUZZLE_CAPABILITY_UNPROVEN", actor)
-        states.append(spawn if known else None)
-    if not states and (declaration is True or observed_muzzle):
+        if known and not driver:
+            pool_phases.append(q["phase"])
+        (stop_states if q is stop_cap else states).append(spawn if known else None)
+    if not states and check_binding:
         warn("MUZZLE_CAPABILITY_UNPROVEN", actor)
-    if (False in states and (True in states or observed_muzzle)):
+    # Stop can contradict earlier declarations, but cannot prove coverage or presentation.
+    states.extend(stop_states)
+    if False in states and (True in states or observed_muzzle):
         warn("MUZZLE_CAPABILITY_CONFLICT", actor, red=True)
-    no_root = verified_pool and cap.get("muzzleSpawnable") is False and bool(states) and all(x is False for x in states) and not observed_muzzle
-    check_muzzle = (declaration is True and not no_root) or observed_muzzle
-    if observed_muzzle and declaration is not True:
+    verified_pool = len(pool_phases) == len(owner_bound) and set(pool_phases) == {"fire", "settle"}
+    if continuous and cap.get("muzzleSpawnable") is False and not verified_pool:
+        warn("MUZZLE_CAPABILITY_UNPROVEN", actor)
+    no_root = (continuous and verified_pool and cap.get("muzzleSpawnable") is False
+               and all(x is False for x in states) and not observed_muzzle)
+    check_muzzle = check_binding and not no_root
+    if check_binding and declaration is not True:
         warn("CONTINUOUS_CAPABILITY_CONFLICT" if declaration is False else "CONTINUOUS_CAPABILITY_UNPROVEN",
              actor, red=declaration is False)
-    check_binding = declaration is True or observed_muzzle
     if check_binding and (not all(any(x.get("phase") == phase for x in owner_bound) for phase in ("fire", "settle"))
                          or not all(x.get("gunBound") is True and x.get("continuous") is True
                                     and x.get("pickupObjectId", gun) == gun
