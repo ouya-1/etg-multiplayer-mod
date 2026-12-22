@@ -100,6 +100,7 @@ if (-not $isBaseline) {
         'GetSharedPatternIndices','UploadMeshZeroGc','RentPacketBuffer','ReturnPacketBuffer','ReturnSendQueueBuffers',
         'RentFrameVertexArrays','ReturnFrameVertexArrays','RentPlayerMeshFrame','ReturnPlayerMeshFrame',
         'DiscoverLocalPlayerMeshesFromRegistry','CaptureLocalPlayerMeshInternal',
+        'SameTrailBinding','CaptureRegisteredPlayerTrail',
         'SamePlayerMeshAssetHeader','SameMeshPayloadHeader',
         'SpriteDefMatchesFrameUv','TryExtractAtlasFromProjectile','EnsureGlobalBeamAtlasIndex',
         'CollectBeamPrefabsFromModule','BeamAtlasMissMatches','ResolveGenericBeamAtlas','ResolveGenericBeamProjectileForDispersal',
@@ -115,9 +116,12 @@ $members = @(
     if ($isBaseline) { Get-Members 'EtgMultiplayerIdentity.cs' @('pickupWireMap') }
     else { Get-Members 'EtgMultiplayerSessionAuthorityAccess.cs' @('pickupWireMap') }
     if (-not $isBaseline) {
-        Get-Members 'EtgMultiplayerShadowPlayer.cs' @('PrimaryInbox','PendingPrimary','primaryInbox')
-        Get-Members 'EtgMultiplayerShadowPlayer.cs' @('transformedGunTargetIds','EffectiveGunPickupId')
-        Get-Members 'EtgMultiplayerPlayerShots.cs' @('CloneShotSource820')
+        # The R2 extension emits these same live declarations; compile each only once.
+        if (!$R2Stress) {
+            Get-Members 'EtgMultiplayerShadowPlayer.cs' @('PrimaryInbox','PendingPrimary','primaryInbox')
+            Get-Members 'EtgMultiplayerShadowPlayer.cs' @('transformedGunTargetIds','EffectiveGunPickupId')
+            Get-Members 'EtgMultiplayerPlayerShots.cs' @('CloneShotSource820')
+        }
         Get-Members 'EtgMultiplayerPlayerMeshes.cs' @('PlayerMeshIdCursorCore','playerMeshIdCursor')
         Get-Members 'EtgMultiplayerWeapons.cs' @('ShadowShotHand')
         Get-Members 'EtgMultiplayerCoopPastDuel.cs' @('coopPastDuelActive')
@@ -170,6 +174,16 @@ $slice = Join-Path $out 'Members.cs'
 [IO.File]::WriteAllText($slice, $projection)
 
 $fixture = Join-Path $PSScriptRoot 'CompatBeamRelayTests.cs'
+if (!$isBaseline) {
+    # TrailController and its attached sprite expose the same Unity GameObject.
+    $candidateFixture = Join-Path $out 'CandidateBeamFixture.cs'
+    $testTypes = [IO.File]::ReadAllText($fixture)
+    $field = 'public SpeculativeRigidbody specRigidbody;'
+    if ([regex]::Matches($testTypes,[regex]::Escape($field)).Count -ne 1) { throw 'Expected one TrailController body field' }
+    [IO.File]::WriteAllText($candidateFixture, $testTypes.Replace($field,
+        'public GameObject gameObject { get { return sprite.gameObject; } } ' + $field))
+    $fixture = $candidateFixture
+}
 $consumableTypes = Join-Path $PSScriptRoot '../../support/CompatConsumableTypes.cs'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $out 'BeamRelayFixture.exe'
@@ -195,7 +209,7 @@ $modeLabel = if ($isBaseline) { "baseline=$BaselineCommit" } else { "candidate=$
         if ($p.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse output ancestor; retaining run.' }
     }
     if ((Get-Acl -LiteralPath $out).Owner -cne $owner) { throw 'Output owner changed; retaining run.' }
-    foreach ($f in @($wholeFiles) + @($slice, $exe)) {
+    foreach ($f in @($wholeFiles) + @($slice, $exe) + @($candidateFixture)) {
         if ($f -and (Test-Path -LiteralPath $f)) {
             $file = Get-Item -LiteralPath $f
             if ($file.DirectoryName -ne $out -or $file.LinkType -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {

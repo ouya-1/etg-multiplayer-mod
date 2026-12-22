@@ -34,7 +34,13 @@ $f = ReadSource (Join-Path $PSScriptRoot '../Networking/CompatBeamRelayTests.cs'
 $r2 = ReadSource (Join-Path $PSScriptRoot '../Gameplay/test_r2_beams_mh_sync_stress.ps1')
 # Reuse the fixture's Unity objects, adding the nonallocating mesh reads used by the sender.
 $unity = Slice $f 'using System;' 'namespace EtgMultiplayer'
+$unity = $unity.Replace('public class Mesh : Object', 'public enum MeshTopology { Triangles = 0, Lines = 3 } public class Mesh : Object')
 $unity = $unity.Replace('public void MarkDynamic()', @'
+    public MeshTopology topology = MeshTopology.Triangles;
+    public MeshTopology GetTopology(int submesh) {
+        if (submesh != 0 || subMeshCount != 1) throw new ArgumentOutOfRangeException("submesh");
+        return topology;
+    }
     public void GetVertices(List<Vector3> v) { v.Clear(); foreach(Vector3 p in vertices) v.Add(p); }
     public void GetUVs(int channel, List<Vector2> v) { v.Clear(); foreach(Vector2 p in uv) v.Add(p); }
     public void GetColors(List<Color32> c) { c.Clear(); foreach(Color32 p in colors32) c.Add(p); }
@@ -64,6 +70,7 @@ $paths = @(
     Slice $m 'private static tk2dBaseSprite ResolveBeamMainSprite' 'public static void LocalBeamStarted'
     Slice $m '[System.Runtime.InteropServices.StructLayout' 'private tk2dTiledSprite ResolveDefaultChainLightningVfxSprite'
     Slice $m 'private tk2dBaseSprite ResolvePlayerMeshSprite' 'private void DiscoverLocalPlayerMeshes()'
+    Slice $m 'private static bool SameTrailBinding' 'private void CaptureRegisteredPlayerTrail'
     Slice $m 'private void CaptureLocalPlayerMeshInternal' 'private int ResolveLocalBeamGunId('
     Slice $m 'private static readonly FieldInfo StraightReflection' 'private static bool SpriteDefMatchesFrameUv'
     Slice $m 'private void OnGenericBeamDirty' 'private void ApplyPlayerMeshVisual'

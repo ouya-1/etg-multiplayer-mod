@@ -317,7 +317,7 @@ namespace EtgMultiplayer
                     trailSprite = pair.Key.GetComponent<tk2dBaseSprite>();
                     pair.Value.trailSprite = trailSprite;
                 }
-                CaptureLocalPlayerMesh(pair.Value.projectile, trailSprite, ref pair.Value.description);
+                CaptureRegisteredPlayerTrail(pair.Value, trailSprite);
             }
             perfP2SpriteScratch.Clear();
         }

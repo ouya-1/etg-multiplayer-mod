@@ -89,6 +89,7 @@ $members = @(
     Slice $m 'private static tk2dBaseSprite ResolveBeamMainSprite' 'public static void LocalBeamStarted'
     Slice $m '[System.Runtime.InteropServices.StructLayout' 'private tk2dTiledSprite ResolveDefaultChainLightningVfxSprite'
     Slice $m 'private tk2dBaseSprite ResolvePlayerMeshSprite' 'private void DiscoverLocalPlayerMeshes()'
+    Slice $m 'private static bool SameTrailBinding' 'private void CaptureRegisteredPlayerTrail'
     Slice $m 'private void CaptureLocalPlayerMeshInternal' 'private static bool ReadLocalPlayerMesh'
     Slice $m 'private static bool SamePlayerMeshAsset' 'private static bool SpriteDefMatchesFrameUv'
     Slice $m 'private void OnGenericBeamDirty' 'private void ApplyPlayerMeshVisual'

@@ -22,7 +22,8 @@ using System.Reflection;
 public class GameActor {}
 public class PlayerController : GameActor { public Gun CurrentGun; }
 public class Gun { public int PickupObjectId = 77; public GameActor CurrentOwner; }
-public class TrailController {}
+public class TrailController { public int GetInstanceID(){return 91;} }
+public class MeshFilter {}
 public class Sprite { public object renderer; }
 public class TestGo3328 { public bool activeInHierarchy=true; }
 public class Projectile {
@@ -44,8 +45,7 @@ public class Probe3328 {
     Gun gateGun = new Gun(); PlayerController gateOwner = new PlayerController();
     bool gateArmed = true, gateLocal = true; string gateCase = "fixture";
     HashSet<Projectile> gateProjectiles = new HashSet<Projectile>();
-    HashSet<TrailController> gateBoundTrails = new HashSet<TrailController>();
-    Dictionary<TrailController,int> gateTrails = new Dictionary<TrailController,int>();
+    int gateSlot;
     static string Quote(string s) { return "\"" + s + "\""; }
     static string Num(long n) {return n.ToString(System.Globalization.CultureInfo.InvariantCulture);} static string Yes(bool v){return v?"true":"false";}
     static bool Visible(object o){return false;}
@@ -148,7 +148,9 @@ $post = @'
     }
 }
 '@
-Add-Type -TypeDefinition ($pre + [Environment]::NewLine + $src.Substring($first,$last-$first) + $src.Substring($wf,$we-$wf) + $post) -CompilerOptions '/langversion:5' -WarningAction SilentlyContinue -IgnoreWarnings
+$tf = $src.IndexOf('    sealed class TrailWitness')
+$te = $src.IndexOf('    int gateSlot;', $tf)
+Add-Type -TypeDefinition ($pre + [Environment]::NewLine + $src.Substring($tf,$te-$tf) + $src.Substring($first,$last-$first) + $src.Substring($wf,$we-$wf) + $post) -CompilerOptions '/langversion:5' -WarningAction SilentlyContinue -IgnoreWarnings
 $all=@{}
 foreach ($mode in 'early','pending','reborrow','conflict','dual','unknown','untrusted','interrupted','poll_reborrow','poll_delayed','sent_delayed','sent_reborrow') {
     $all[$mode] = @([Probe3328]::Run($mode) | ForEach-Object { $_ | ConvertFrom-Json })

@@ -1231,6 +1231,191 @@ def wire_body_contract(owner, peer, gun, births):
     return {"status": "GREEN", "hiddenWires": sorted(hidden), "expectedVisible": births - len(hidden)}
 
 
+def _trail_payload_issue(kind, p):
+    """Validate flat native-trail telemetry before older code can hash or credit it."""
+    end = kind == "owned_trail_terminal"
+    ints = ("ownerSlot", "sourceShot", "trail", "borrowGen", "sourceBorrowGen",
+            "wire", "part", "boundWire", "boundPart", "currentWire", "currentPart",
+            "boundFilter", "currentFilter", "effectiveIndices", "vertices", "observedFrame")
+    bools = ("ownerVerified", "drawing", "terminal", "bindingConflict")
+    strings = ("caseId", "phase", "bindingState", "reason")
+    if (any(isinstance(v, (list, dict)) for v in p.values())
+            or any(k in p and type(p[k]) is not int for k in ints)
+            or any(k in p and type(p[k]) is not bool for k in bools)
+            or any(k in p and type(p[k]) is not str for k in strings)
+            or any(k in p and p[k] < 0 for k in ("observedFrame", "currentWire", "boundWire"))
+            or any(k in p and p[k] < -1 for k in ("currentPart", "boundPart", "vertices", "effectiveIndices"))):
+        return "INVALID_TRAIL_IDENTITY"
+    if ("boundWire" in p) != ("boundPart" in p) or ("wire" in p) != ("part" in p):
+        return "INVALID_TRAIL_IDENTITY"
+    if ((end or p.get("ownerVerified") is True) and "boundWire" in p and "wire" in p
+            and (p["wire"], p["part"]) != (p["boundWire"], p["boundPart"])):
+        return "INVALID_TRAIL_IDENTITY"
+    # Native probe ObserveTrails: diagnostic current* may change without
+    # changing the lifetime's frozen binding. No case-specific identifiers.
+    if any(k in p for k in ("bindingState", "boundFilter", "currentFilter", "effectiveIndices", "reason")):
+        common = ("caseId", "phase", "ownerSlot", "observedFrame", "sourceShot", "trail", "borrowGen",
+                  "boundFilter", "boundWire", "boundPart", "currentFilter", "currentWire", "currentPart",
+                  "bindingState", "effectiveIndices")
+        specific = ("reason",) if end else ("ownerVerified", "wire", "part", "drawing", "vertices")
+        if not all(k in p for k in common + specific):
+            return "INVALID_TRAIL_IDENTITY"
+        state = p["bindingState"]
+        if state not in ("missing", "verified", "conflict"):
+            return "INVALID_TRAIL_IDENTITY"
+        if not end and state == "conflict":
+            return "CONFLICTING_TRAIL_BINDING"
+        if end and p["reason"] not in ("destroyed", "indices_exhausted"):
+            return "INVALID_TRAIL_IDENTITY"
+        frozen = (p["boundWire"], p["boundPart"], p["boundFilter"])
+        if p["boundWire"] and (p["boundPart"] < 0 or not p["boundFilter"]):
+            return "INVALID_TRAIL_IDENTITY"
+        if not p["boundWire"] and (p["boundFilter"] or p["boundPart"] != -1):
+            return "INVALID_TRAIL_IDENTITY"
+        if state == "verified" and (not p["boundWire"] or
+                frozen != (p["currentWire"], p["currentPart"], p["currentFilter"])):
+            return "CONFLICTING_TRAIL_BINDING"
+        if state == "missing" and (p["currentWire"], p["currentPart"]) != (0, -1):
+            return "CONFLICTING_TRAIL_BINDING"
+        if not end and ((state == "verified") != p["ownerVerified"] or
+                        not p["ownerVerified"] and (p["wire"], p["part"]) != (0, -1)):
+            return "CONFLICTING_TRAIL_BINDING"
+    if p.get("bindingConflict") is True:
+        return "CONFLICTING_TRAIL_SOURCE"
+    return None
+
+
+def _trail_terminal_gate(owner, peer, slot, issues):
+    """Per-case streams. Only the recipient orders its own views, End and census.
+    Producer borrowGen is not the receiver mesh's generation or a remote Unity ID.
+    Old owned_trail_sample rows still require receiver retirement; they cannot
+    assert a new, generation-qualified native terminal without its provenance.
+    """
+    from collections import defaultdict
+    births, owners, observed, terminal = defaultdict(set), defaultdict(set), set(), set()
+    parts, strict = defaultdict(set), set()
+    pending, bindings = [], defaultdict(set)
+    verified = set()
+    frozen_bindings = {}
+    for r in owner:
+        p, kind = r["payload"], r["type"]
+        if kind == "shot_native" and _body_id(p.get("instance")):
+            births[p["instance"]].add(p.get("borrowGen"))
+        if kind not in ("owned_trail_sample", "owned_trail_terminal"):
+            continue
+        end = kind == "owned_trail_terminal"
+        if "boundFilter" in p:
+            ident = (p["sourceShot"], p["borrowGen"], p["trail"])
+            frozen = (p["ownerSlot"], p["boundWire"], p["boundPart"], p["boundFilter"])
+            if not end and p.get("ownerVerified") is True:
+                frozen_bindings.setdefault(ident, frozen)
+            if (ident in frozen_bindings or p["boundWire"]) and frozen_bindings.get(ident) != frozen:
+                note(issues, "RED", "CONFLICTING_TRAIL_BINDING")
+        if not end and p.get("ownerVerified") is not True:
+            continue   # exact unbound sentinel has no identity and grants nothing
+        wire, part, source, trail = (p.get(f) for f in ("wire", "part", "sourceShot", "trail"))
+        if end and "boundWire" in p:
+            wire, part = p["boundWire"], p["boundPart"]
+        # currentWire/currentPart are diagnostic only, never a terminal binding.
+        if (type(p.get("ownerSlot")) is not int or p["ownerSlot"] != slot or
+                not integral(wire, 1) or not integral(part) or not _body_id(source)):
+            note(issues, "RED", "INVALID_TRAIL_IDENTITY")
+            continue
+        key = (slot, wire, part)
+        parts[wire].add(part)
+        observed.add(key)
+        qualified = end or any(k in p for k in ("borrowGen", "sourceBorrowGen", "bindingState"))
+        if qualified:
+            gen = p.get("borrowGen", p.get("sourceBorrowGen"))
+            if (not integral(gen, 1) or not _body_id(trail) or
+                    "sourceBorrowGen" in p and (not integral(p["sourceBorrowGen"], 1) or p["sourceBorrowGen"] != gen)):
+                note(issues, "RED", "INVALID_TRAIL_IDENTITY")
+                continue
+            strict.add(key)
+            ident = (source, gen, trail)
+            if gen not in births[source]:
+                note(issues, "RED", "TRAIL_BORROW_UNPROVEN")
+            if end:
+                if (key, ident) not in verified:
+                    note(issues, "RED", "TRAIL_TERMINAL_BINDING_UNPROVEN")
+                terminal.add((key, ident))
+            else:
+                verified.add((key, ident))
+                if (key, ident) in terminal:
+                    note(issues, "RED", "TRAIL_SOURCE_REVIVED")
+            owners[key].add(ident)
+            bindings[ident].add(key)
+        else:
+            if not births[source]:
+                note(issues, "YELLOW", "TRAIL_SOURCE_BIRTH_UNPROVEN")
+            pending.append((key, source, trail))
+    for (s, w, part), (source, gen, tid) in sorted(verified - terminal):
+        note(issues, "RED", f"MISSING_TRAIL_LOCAL_TERMINAL slot={s} wire={w} part={part}"
+             f" source={source} borrowGen={gen} trail={tid}")
+    if not observed:
+        return
+    # Legacy traces do not label source generation. Do not join an ambiguous
+    # reborrow or let an unqualified observation launder an explicit generation.
+    for key, source, trail in pending:
+        if (len(births[source]) > 1 or
+                key in strict and not any(s == source and t == trail for s, _, t in owners[key])):
+            note(issues, "RED", "TRAIL_BORROW_UNPROVEN")
+    for key in strict:
+        if len(owners[key]) > 1:
+            note(issues, "RED", "CONFLICTING_TRAIL_SOURCE")
+    if any(len(keys) > 1 for keys in bindings.values()):
+        note(issues, "RED", "CONFLICTING_TRAIL_BINDING")
+    by_wire, ends, clear = defaultdict(list), defaultdict(list), []
+    decisions = [r for r in peer if r["type"] == "gun_decision"]
+    decision = decisions[0] if len(decisions) == 1 else None
+    for r in peer:
+        p, kind = r["payload"], r["type"]
+        if (kind == "shot_census" and p.get("phase") in ("tail", "final", "late")
+                and decision and r["seq"] < decision["seq"]
+                and p.get("epoch") == decision["payload"].get("epoch")
+                and integral(p.get("mesh79")) and p["mesh79"] == 0):
+            clear.append(r)
+        if p.get("ownerSlot") != slot:
+            continue
+        if kind == "mesh_view" and p.get("key") in parts:
+            w = p["key"]
+            if (not integral(p.get("part")) or type(p.get("drawing")) is not bool
+                    or type(p.get("primary")) is not bool or "vertices" in p and not integral(p["vertices"])):
+                note(issues, "RED", "INVALID_TRAIL_MESH_VIEW")
+                continue
+            parts[w].add(p["part"])
+            by_wire[w].append(r)
+        if kind == "mesh_end" and p.get("wire") in parts:
+            if "part" in p and not integral(p["part"]):
+                note(issues, "RED", "INVALID_TRAIL_MESH_END")
+                continue
+            ends[p["wire"]].append(r)
+    for _, w, part in sorted(observed):
+        label = f" slot={slot} wire={w} part={part}"
+        if len(parts[w]) != 1:
+            note(issues, "RED", "AMBIGUOUS_TRAIL_PART" + label)
+            continue
+        views = by_wire[w]
+        end = next((r for r in ends[w] if r["payload"].get("part", part) == part), None)
+        if any(r["payload"].get("part", part) != part for r in ends[w]):
+            note(issues, "RED", "TRAIL_END_WRONG_PART" + label)
+        if end is None:
+            note(issues, "RED", "MISSING_TRAIL_MESH_END" + label)
+            continue
+        if any(r["payload"].get("primary") is True for r in views):
+            note(issues, "RED", "TRAIL_REMOTE_BINDING_CONFLICT" + label)
+        if not any(r["seq"] < end["seq"] and r["frame"] <= end["frame"]
+                   and r["payload"].get("primary") is False for r in views):
+            note(issues, "YELLOW", "TRAIL_REMOTE_BINDING_UNPROVEN" + label)
+        # mesh_view enumerates a still-registered receiver object, even when
+        # it is invisible. A later positive view must never be cancelled by
+        # a second End or a later zero in the global tail window.
+        if any(r["seq"] > end["seq"] for r in views):
+            note(issues, "RED", "TRAIL_MESH_REVIVED" + label)
+        if not any(r["seq"] > end["seq"] and r["frame"] > end["frame"] for r in clear):
+            note(issues, "YELLOW", "TRAIL_POST_END_CLEAR_UNPROVEN" + label)
+
+
 # Legacy occupation/trail code hashes identifiers before reaching the body gate.
 # Guard its public entry without changing those shared regions or mutating evidence.
 _grade_projectile_tail_core = grade_projectile_tail
@@ -1300,6 +1485,10 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                 flag("BODY_TRACE_INVALID", detail)
             # A real unbound trail uses a diagnostic sentinel rather than a
             # wire identity. The ownership join still requires verified, bound IDs.
+            if kind in ("owned_trail_sample", "owned_trail_terminal"):
+                issue = _trail_payload_issue(kind, p)
+                if issue:
+                    flag(issue, detail)
             if kind == "owned_trail_sample":
                 wire, part, verified = p.get("wire"), p.get("part"), p.get("ownerVerified")
                 unbound = type(wire) is int and wire == 0 and type(part) is int and part == -1 and verified is False
@@ -1339,6 +1528,12 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                     issues=[{"status": "RED", "detail": code + " " + detail}
                             for code, detail in reasons.items()])
     result = _grade_projectile_tail_core(rows, gun, actor, regression=regression)
+    peer = "client" if actor == "host" else "host"
+    stream = {role: [r for r in rows.get(role, ()) if r["payload"].get("caseId") == tag] for role in (actor, peer)}
+    starts = [r for r in stream[actor] if r["type"] == ("gun_begin" if regression else "case_begin")]
+    slot = 0 if actor == "host" else starts[0]["payload"].get("clientSlot") if len(starts) == 1 else None
+    _trail_terminal_gate(stream[actor], stream[peer], slot, result["issues"])
+    result["status"] = worst(result["issues"])
     if reasons:
         # Numeric disorder alone must not hide an independent adverse body or tail observation.
         note(result["issues"], "RED", "BODY_TRACE_INVALID " + reasons["BODY_TRACE_INVALID"])

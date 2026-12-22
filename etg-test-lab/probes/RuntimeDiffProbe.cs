@@ -3277,10 +3277,25 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     int gateSourceShot; // Native shot life and drawable muzzle are independent evidence.
     readonly HashSet<Projectile> gateProjectiles = new HashSet<Projectile>();
     // Capture provenance while still parented: TrailController.Start can detach the native VFX.
-    readonly Dictionary<TrailController, int> gateTrails = new Dictionary<TrailController, int>();
-    readonly HashSet<TrailController> gateBoundTrails = new HashSet<TrailController>();
+    sealed class TrailWitness
+    {
+        internal string Case, Terminal, TerminalPayload, PendingBindSample;
+        internal int Slot, TrailId, SourceId, Gen, FilterId, Part = -1;
+        internal uint Wire;
+        internal Projectile Source;
+        internal MeshFilter Filter;
+        internal bool HadIndices, TerminalSent;
+    }
+    readonly Dictionary<TrailController, TrailWitness> gateTrails = new Dictionary<TrailController, TrailWitness>();
+    void ClearTrailWitnesses() { gateTrails.Clear(); }
+    void TrackTrailBirth(TrailController trail, Projectile source, int gen)
+    {
+        // The observed component, not its possibly pooled source, owns this witness.
+        if (trail == null || gateTrails.ContainsKey(trail)) return;
+        gateTrails.Add(trail, new TrailWitness { Case = gateCase, Slot = gateSlot, TrailId = trail.GetInstanceID(),
+            Source = source, SourceId = source.GetInstanceID(), Gen = gen });
+    }
     int gateSlot;
-    readonly List<TrailController> staleTrails = new List<TrailController>();
     readonly HashSet<ulong> gateMeshViews = new HashSet<ulong>();
     readonly HashSet<ulong> gateMeshEnds = new HashSet<ulong>();
     readonly List<Renderer> gateBeamChildren = new List<Renderer>();
@@ -3304,7 +3319,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         p.gateSourceShot = 0;
         p.gateGun = local ? gun : null;
         p.gateOwner = local ? gun.CurrentOwner : null;
-        p.gateTrails.Clear(); p.gateBoundTrails.Clear();
+        p.ClearTrailWitnesses();
         p.gateProjectiles.Clear();
         p.gateRenderers.Clear();
         p.gateFlash.Clear();
@@ -3323,10 +3338,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         int borrow = active.GateOwnerMatches(shot) ? active.ObserveNativeBorrow(shot) : 0;
         if (borrow != 0) active.nativeBorrow.Add(borrow);
         foreach (var trail in shot.GetComponentsInChildren<TrailController>(true))
-        {
-            active.gateBoundTrails.Remove(trail);
-            active.gateTrails[trail] = shot.GetInstanceID();
-        }
+            active.TrackTrailBirth(trail, shot, borrow);
         // Join this native birth to the independently observed pool lifetime, even without verbose tracing.
         active.Add("shot_native", "{\"caseId\":" + Quote(active.gateCase) + ",\"instance\":" + shot.GetInstanceID()
                 + ",\"borrowGen\":" + Num(borrow) + ",\"name\":" + Quote(shot.name) + ",\"gun\":" + active.gateGun.PickupObjectId
@@ -3495,12 +3507,13 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
 
     public static void EndGunGate()
     {
+        active.FlushTrailWitnesses();
         active.gateId = -1;
         active.gateCase = null;
         active.gateArmed = false;
         active.gateGun = null;
         active.gateOwner = null;
-        active.gateTrails.Clear(); active.gateBoundTrails.Clear();
+        active.ClearTrailWitnesses();
         active.gateProjectiles.Clear();
         active.gateRenderers.Clear();
         active.gateFlash.Clear();
@@ -3611,6 +3624,111 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         }
     }
 
+    readonly List<int> trailIndices = new List<int>();
+    int EffectiveTrailIndices(Mesh mesh)
+    {
+        if (mesh == null || !mesh.isReadable || mesh.subMeshCount != 1 || mesh.GetTopology(0) != MeshTopology.Triangles) return -1;
+        trailIndices.Clear();
+        mesh.GetTriangles(trailIndices, 0);
+        int used = trailIndices.Count;
+        if (used % 6 != 0) return -1;
+        while (used >= 6)
+        {
+            bool padding = true;
+            for (int i = used - 6; i < used; i++) if (trailIndices[i] != 0) padding = false;
+            if (!padding) break;
+            used -= 6;
+        }
+        for (int i = 0; i < used; i += 3)
+        {
+            int a = trailIndices[i], b = trailIndices[i + 1], c = trailIndices[i + 2];
+            if (a < 0 || b < 0 || c < 0 || a >= mesh.vertexCount || b >= mesh.vertexCount || c >= mesh.vertexCount
+                || a == b || b == c || a == c) return -1;
+        }
+        return used;
+    }
+    // Source loss alone is not retirement. Require a *finished* native trail:
+    // a completed source lifetime, detached component, no bones, no regrowth,
+    // and a readable, exhausted draw buffer after previously seeing geometry.
+    bool TrailFinished(TrailController trail, TrailWitness w, MeshFilter filter, int indices, bool currentGen)
+    {
+        if (currentGen || !trail.gameObject.activeInHierarchy || !w.HadIndices || indices != 0
+            || w.Wire == 0 || !ReferenceEquals(w.Filter, filter)
+            || (w.Source != null && trail.transform.IsChildOf(w.Source.transform))) return false;
+        var bones = GateField(trail, "m_bones") as ICollection;
+        return bones != null && bones.Count == 0 && (bool)GateField(trail, "destroyOnEmpty");
+    }
+    void PublishPendingTrailEvents(TrailWitness w)
+    {
+        // A genuine earlier observation goes first, even if the current owner or mesh has changed.
+        if (w.PendingBindSample != null)
+        {
+            Add("owned_trail_sample", w.PendingBindSample);
+            w.PendingBindSample = null;
+        }
+        if (w.TerminalPayload == null || w.TerminalSent) return;
+        Add("owned_trail_terminal", w.TerminalPayload);
+        w.TerminalSent = true;
+    }
+    void FlushTrailWitnesses()
+    {
+        foreach (var w in gateTrails.Values) PublishPendingTrailEvents(w);
+    }
+    void ObserveTrails(object mod, string phase, bool publish)
+    {
+        foreach (var row in gateTrails)
+        {
+            TrailController trail = row.Key;
+            TrailWitness w = row.Value;
+            if (publish) PublishPendingTrailEvents(w);
+            if (w.TerminalPayload != null) continue;
+            bool destroyed = trail == null;
+            MeshFilter filter = destroyed ? null : trail.GetComponent<MeshFilter>();
+            Mesh mesh = filter == null ? null : filter.sharedMesh;
+            int indices = EffectiveTrailIndices(mesh);
+            object captured = filter == null ? null : ((IDictionary)GateField(mod, "localPlayerMeshes"))[filter];
+            object frame = captured == null ? null : GateField(captured, "frame");
+            object shot = frame == null ? null : GateField(frame, "shot");
+            uint wire = shot == null ? 0 : (uint)GateField(shot, "id");
+            int part = frame == null ? -1 : Convert.ToInt32(GateField(frame, "part"));
+            Projectile source = captured == null ? null : GateField(captured, "projectile") as Projectile;
+            int gen;
+            bool sameGen = w.Gen > 0 && w.Source != null && gateBorrow.TryGetValue(w.Source, out gen) && gen == w.Gen;
+            bool verified = sameGen && source != null && ReferenceEquals(source, w.Source) && gateOwner != null
+                && ReferenceEquals(source.Owner, gateOwner) && wire != 0 && part >= 0;
+            bool firstBinding = verified && w.Wire == 0;
+            if (firstBinding)
+            { w.Wire = wire; w.Part = part; w.Filter = filter; w.FilterId = filter.GetInstanceID(); }
+            verified = verified && w.Wire == wire && w.Part == part && ReferenceEquals(w.Filter, filter);
+            if (indices > 0 && w.Wire != 0 && ReferenceEquals(w.Filter, filter)) w.HadIndices = true;
+            if (w.Terminal == null)
+            {
+                if (destroyed) w.Terminal = "destroyed";
+                else if (TrailFinished(trail, w, filter, indices, sameGen)) w.Terminal = "indices_exhausted";
+            }
+            if (!publish && !firstBinding && w.Terminal == null) continue;
+            string state = captured == null ? "missing" : verified ? "verified" : "conflict";
+            string fields = "{\"caseId\":" + Quote(w.Case) + ",\"phase\":" + Quote(phase) + ",\"ownerSlot\":" + Num(w.Slot)
+                + ",\"observedFrame\":" + Num(Time.frameCount)
+                + ",\"sourceShot\":" + Num(w.SourceId) + ",\"trail\":" + Num(w.TrailId) + ",\"borrowGen\":" + Num(w.Gen)
+                + ",\"boundFilter\":" + Num(w.FilterId) + ",\"boundWire\":" + Num(w.Wire) + ",\"boundPart\":" + Num(w.Part)
+                + ",\"currentFilter\":" + Num(filter == null ? 0 : filter.GetInstanceID()) + ",\"currentWire\":" + Num(wire)
+                + ",\"currentPart\":" + Num(part) + ",\"bindingState\":" + Quote(state) + ",\"effectiveIndices\":" + Num(indices);
+            if (w.Terminal != null)
+            {
+                w.TerminalPayload = fields + ",\"wire\":" + Num(w.Wire) + ",\"part\":" + Num(w.Part)
+                    + ",\"reason\":" + Quote(w.Terminal) + "}";
+                if (publish) PublishPendingTrailEvents(w);
+                continue;
+            }
+            string sample = fields + ",\"part\":" + Num(verified ? part : -1) + ",\"ownerVerified\":" + Yes(verified)
+                + ",\"wire\":" + Num(verified ? wire : 0) + ",\"vertices\":" + Num(mesh == null ? -1 : mesh.vertexCount)
+                + ",\"drawing\":" + Yes(indices > 0 && Visible(trail.GetComponent<Renderer>())) + "}";
+            if (publish) Add("owned_trail_sample", sample);
+            else w.PendingBindSample = sample; // Only the first trusted binding reaches here unpublished.
+        }
+    }
+
     // Called by the Driver every update, with no witness cap. A wire key is
     // (slot << 32) | id, not an id. Counts are local, not cross-process IDs.
     public static int[] GunGateCensus(string phase, int epoch, bool publish)
@@ -3629,31 +3747,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         gateDrawn.Clear();
         int shadow = 0, wire = 0, mesh = 0, hidden = 0, flashes = 0, example = 0;
         bool traceView = traceNativeView && gateArmed && publish;
-        if (gateLocal && gateArmed && gateTrails.Count != 0)
-        {
-            staleTrails.Clear();
-            foreach (var binding in gateTrails)
-            {
-                var trail = binding.Key;
-                if (trail == null || !trail.gameObject.activeInHierarchy) { staleTrails.Add(trail); continue; }
-                var filter = trail.GetComponent<MeshFilter>();
-                var meshObject = filter == null ? null : filter.sharedMesh;
-                object captured = filter == null ? null : ((IDictionary)GateField(mod, "localPlayerMeshes"))[filter];
-                uint wireId = captured == null ? 0 : (uint)GateField(GateField(GateField(captured, "frame"), "shot"), "id");
-                object meshFrame = captured == null ? null : GateField(captured, "frame");
-                var source = captured == null ? null : GateField(captured, "projectile") as Projectile;
-                bool bound = source != null && source.GetInstanceID() == binding.Value && ReferenceEquals(source.Owner, gateOwner);
-                if (!bound && (captured != null || gateBoundTrails.Contains(trail))) { staleTrails.Add(trail); continue; }
-                if (bound) gateBoundTrails.Add(trail);
-                if (!publish) continue;
-                Add("owned_trail_sample", "{\"caseId\":" + Quote(gateCase) + ",\"phase\":" + Quote(phase)
-                    + ",\"ownerSlot\":" + Num(gateSlot) + ",\"part\":" + (meshFrame == null ? "-1" : GateField(meshFrame, "part").ToString()) + ",\"ownerVerified\":" + Yes(bound) + ",\"sourceShot\":" + Num(binding.Value) + ",\"trail\":" + Num(trail.GetInstanceID())
-                    + ",\"wire\":" + Num(wireId) + ",\"vertices\":" + Num(meshObject == null ? -1 : meshObject.vertexCount)
-                    + ",\"drawing\":" + Yes(Visible(trail.GetComponent<Renderer>())) + "}");
-            }
-            foreach (var trail in staleTrails) { gateTrails.Remove(trail); gateBoundTrails.Remove(trail); }
-            staleTrails.Clear();
-        }
+        if (gateLocal && gateArmed && gateTrails.Count != 0) ObserveTrails(mod, phase, publish);
         if (traceView && gateLocal && gateGun != null && gateGun.ActiveBeams != null)
             foreach (var module in gateGun.ActiveBeams)
                 if (module.beam != null) TraceNativeView(module.beam, phase);

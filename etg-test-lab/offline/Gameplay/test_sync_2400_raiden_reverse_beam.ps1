@@ -44,7 +44,15 @@ $f = ReadText "$PSScriptRoot/../Networking/CompatBeamRelayTests.cs"
 
 # Extend only the fixture engine: native main sprites, selectable shader properties and mesh reads.
 $engine = Slice $f 'using System;' 'namespace EtgMultiplayer'
+$engine = $engine.Replace('public SpeculativeRigidbody specRigidbody;',
+    'public GameObject gameObject { get { return sprite.gameObject; } } public SpeculativeRigidbody specRigidbody;')
+$engine = $engine.Replace('public class Mesh : Object', 'public enum MeshTopology { Triangles = 0, Lines = 3 } public class Mesh : Object')
 $engine = $engine.Replace('public void MarkDynamic()', @'
+    public MeshTopology topology = MeshTopology.Triangles;
+    public MeshTopology GetTopology(int submesh) {
+        if (submesh != 0 || subMeshCount != 1) throw new ArgumentOutOfRangeException("submesh");
+        return topology;
+    }
     public void GetVertices(List<Vector3> v) { v.Clear(); v.AddRange(vertices); }
     public void GetUVs(int channel, List<Vector2> v) { v.Clear(); v.AddRange(uv); }
     public void GetColors(List<Color32> v) { v.Clear(); v.AddRange(colors32); }
