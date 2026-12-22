@@ -17,7 +17,8 @@ def seed():
             x["payload"]["borrowGen"] = x["payload"]["instance"] - 100
     for n in range(5, 10):
         parent = (101, 1) if n != 9 else (105, 5)
-        add(r, "host", "gun_stop", "shot_capture", instance=100+n, borrowGen=n, wire=n, template=10)
+        cap = add(r, "host", "gun_stop", "shot_capture", instance=100+n, borrowGen=n, wire=n, template=10)
+        cap["payload"]["nativeFrame"] = cap["frame"]
         add(r, "host", "gun_stop", "shot_derived", actorSlot=0, gun=10,
             parentInstance=parent[0], parentBorrowGen=parent[1], childInstance=100+n, childBorrowGen=n)
         add(r, "client", "tail_begin", "shot_visual", wire=n, visual=-n, template=10,
@@ -29,7 +30,160 @@ def grade(r):
     return grade_projectile_tail(r, 10, "host")
 
 
+def cross_template(actor):
+    r = seed()
+    fire = next(x for x in r["client"] if x["payload"].get("phase") == "fire")
+    for cap in of(r, "host", "shot_capture"):
+        wire = cap["payload"]["wire"]
+        cap["payload"]["template"] = 77
+        add(r, "host", "gun_stop", "shot_sent", wire=wire)
+    for hit in of(r, "client", "client_sync_witness")[4:]:
+        p = hit["payload"]
+        hit.update(type="shot77_candidate", frame=fire["frame"], payload=dict(caseId="gun_10_host",
+                   remoteSlot=0, wire=p["entityId"], template=77, visual=p["visualId"]))
+    for draw in of(r, "client", "shot_visual"):
+        draw["payload"]["template"] = 77
+    return orient(r, actor)
+
+
+def orient(r, actor):
+    if actor == "client":
+        r = {"host": r["client"], "client": r["host"]}
+        for stream in r.values():
+            for row in stream:
+                p = row["payload"]
+                if "caseId" in p:
+                    p["caseId"] = "gun_10_client"
+                if "actor" in p:
+                    p["actor"] = actor
+                for field in ("actorSlot", "ownerSlot", "remoteSlot"):
+                    if field in p:
+                        p[field] = 1
+    return r
+
+
 class Derived(unittest.TestCase):
+    def test_cross_template_nested_capture_first_both_directions(self):
+        for actor, peer in (("host", "client"), ("client", "host")):
+            r = cross_template(actor)
+            fire = next(x for x in r[peer] if x["payload"].get("phase") == "fire")
+            import copy
+            second = copy.deepcopy(fire)
+            second["frame"] += 1
+            draws = copy.deepcopy(of(r, peer, "shot_visual"))
+            for draw in draws:
+                draw["frame"] = second["frame"]
+            pos = r[peer].index(of(r, peer, "tail_begin")[0])
+            r[peer][pos:pos] = draws + [second]
+            for n, row in enumerate(r[peer], 1):
+                row["seq"] = n
+            z = grade_projectile_tail(r, 10, actor)
+            self.assertEqual("GREEN", z["status"], z["issues"])
+            self.assertEqual(9, z["witness"]["conservation"]["remoteEntities"])
+            self.assertEqual(5, len(z["witness"]["verifiedDerivedCandidates"]))
+
+    def test_pair_envelope_room_agrees_in_both_directions(self):
+        for actor, peer in (("host", "client"), ("client", "host")):
+            r = cross_template(actor)
+            for row in r[peer]:
+                row["room"] = "elsewhere"
+            z = grade_projectile_tail(r, 10, actor)
+            self.assertEqual("RED", z["status"], z["issues"])
+            self.assertIn("GUN_PAIR_MISMATCH", str(z["issues"]))
+            self.assertFalse(z["witness"].get("verifiedDerivedCandidates"))
+
+    def test_capture_frames_in_owner_window_both_directions(self):
+        for actor in ("host", "client"):
+            for which in ("envelope", "native", "both", "missing-native"):
+                with self.subTest(actor=actor, which=which):
+                    r = cross_template(actor)
+                    cap = of(r, actor, "shot_capture")[0]
+                    if which in ("envelope", "both"): cap["frame"] = 999999
+                    if which in ("native", "both"): cap["payload"]["nativeFrame"] = 999999
+                    if which == "missing-native": del cap["payload"]["nativeFrame"]
+                    z = grade_projectile_tail(r, 10, actor)
+                    self.assertEqual("RED", z["status"], z["issues"])
+                    self.assertIn("INVALID_DERIVED_CAPTURE", str(z["issues"]))
+                    self.assertNotIn(cap["payload"]["wire"],
+                                     [p["wire"] for p in z["witness"].get("verifiedDerivedCandidates", ())])
+
+    def test_draw_template_requires_matching_capture_both_routes_and_directions(self):
+        for actor, peer in (("host", "client"), ("client", "host")):
+            for candidate in (False, True):
+                for missing in (False, True):
+                    with self.subTest(actor=actor, candidate=candidate, missing=missing):
+                        r = cross_template(actor) if candidate else orient(seed(), actor)
+                        self.assertEqual("GREEN", grade_projectile_tail(r, 10, actor)["status"])
+                        p = of(r, peer, "shot_visual")[0]["payload"]
+                        if missing: del p["template"]
+                        else: p["template"] = 10 if candidate else 77
+                        z = grade_projectile_tail(r, 10, actor)
+                        self.assertEqual("RED", z["status"], z["issues"])
+                        self.assertIn("INVALID_DERIVED_DRAW", str(z["issues"]))
+                        self.assertIn("REMOTE_PEAK_EXCEEDS_BIRTHS", str(z["issues"]))
+
+    def test_formal_derived_witness_frame_both_directions(self):
+        for actor, peer in (("host", "client"), ("client", "host")):
+            with self.subTest(actor=actor):
+                r = orient(seed(), actor)
+                self.assertEqual("GREEN", grade_projectile_tail(r, 10, actor)["status"])
+                hits = [h for h in of(r, peer, "client_sync_witness")
+                        if h["payload"]["route"] == "shot77" and h["payload"]["entityId"] in range(5, 10)]
+                self.assertEqual(5, len(hits))
+                for h in hits:
+                    h["frame"] = 999999
+                z = grade_projectile_tail(r, 10, actor)
+                self.assertEqual("RED", z["status"], z["issues"])
+                self.assertIn("DERIVED_RELAY_UNPROVEN", str(z["issues"]))
+                self.assertIn("REMOTE_PEAK_EXCEEDS_BIRTHS", str(z["issues"]))
+                self.assertEqual(4, z["witness"]["conservation"]["remoteEntities"])
+                self.assertEqual(4, z["witness"]["conservation"]["remoteVisuals"])
+
+    def test_candidate_requires_scoped_unique_provenance(self):
+        import copy
+        for mode in ("no-root", "wrong-gun", "slot", "other-room", "other-leg", "bad-source-template",
+                     "sent-only", "draw-only", "no-sent", "one-gen-many", "one-wire-many", "dup", "visual-conflict",
+                     "wrong-frame", "wrong-phase", "missing-child", "retired", "late-candidate"):
+            with self.subTest(mode=mode):
+                r = cross_template("host")
+                row = of(r, "client", "shot77_candidate")[0]
+                cap = of(r, "host", "shot_capture")[0]
+                draw = of(r, "client", "shot_visual")[0]
+                if mode == "no-root": r["host"].remove(of(r, "host", "shot_native")[0])
+                elif mode == "wrong-gun": of(r, "host", "shot_native")[0]["payload"]["gun"] += 1
+                elif mode == "slot": row["payload"]["remoteSlot"] += 1
+                elif mode == "other-room": row["room"] = "elsewhere"
+                elif mode == "other-leg": row["payload"]["caseId"] = "gun_10_client"
+                elif mode == "bad-source-template": cap["payload"]["template"] += 1
+                elif mode == "sent-only": r["client"].remove(row); r["client"].remove(draw)
+                elif mode == "draw-only": r["client"].remove(row)
+                elif mode == "missing-child":
+                    r["host"].remove(cap)
+                    r["client"].remove(row)
+                    r["client"].remove(draw)
+                elif mode == "no-sent": r["host"].remove(of(r, "host", "shot_sent")[0])
+                elif mode in ("one-gen-many", "one-wire-many"):
+                    vals = dict(cap["payload"]); del vals["caseId"]
+                    vals["wire" if mode == "one-gen-many" else "borrowGen"] += 200
+                    add(r, "host", "gun_stop", "shot_capture", **vals)
+                elif mode in ("dup", "visual-conflict"):
+                    more = copy.deepcopy(row)
+                    if mode == "visual-conflict": more["payload"]["visual"] -= 99
+                    r["client"].insert(r["client"].index(row) + 1, more)
+                    for n, e in enumerate(r["client"], 1): e["seq"] = n
+                elif mode == "wrong-frame": draw["frame"] += 99
+                elif mode == "wrong-phase": draw["payload"]["phase"] = "tail"
+                elif mode == "late-candidate": row["frame"] += 200
+                else: add(r, "client", "shot77_candidate", "shot_visual_retired", wire=5, visual=-5)
+                z = grade(r)
+                self.assertEqual("RED", z["status"], z["issues"])
+                if mode == "one-gen-many": self.assertIn("CONCURRENT_SOURCE_WIRES", str(z["issues"]))
+
+    def test_no_edge_second_wire_is_not_a_birth(self):
+        r = gun_rows(births=1, hits=2)
+        add(r, "host", "gun_stop", "shot_capture", instance=102, borrowGen=2, wire=2, template=10)
+        self.assertEqual("RED", grade(r)["status"])
+
     def test_four_plus_five_nested_capture_first(self):
         r = seed()
         first, *_, last = of(r, "host", "shot_derived")
