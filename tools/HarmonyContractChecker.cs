@@ -2119,6 +2119,20 @@ internal static class HarmonyContractChecker
         {
             string label=role+" "+p.FullName+" -> "+t.FullName+": ";
             if(t.IsAbstract || t.HasGenericParameters || t.DeclaringType.HasGenericParameters) Issue("TargetShape",loc,label+"abstract/open original");
+            if(role=="transpiler" && p.Name=="ObserveInitializedDerivedShot")
+            {
+                // This ABI binds to the stock void method and its actual child local, not its prefab parameter.
+                var il=t.HasBody ? t.Body.Instructions : null;
+                if(t.DeclaringType.FullName!="SpawnProjModifier" || t.Name!="SpawnProjectile"
+                    || t.ReturnType.FullName!="System.Void" || il==null || il.Count!=267
+                    || t.Body.Variables.Count<2 || t.Body.Variables[1].VariableType.FullName!="Projectile"
+                    || t.Body.ExceptionHandlers.Count!=0 || il.Count(x=>x.OpCode==OpCodes.Ret)!=1
+                    || il[7].OpCode!=OpCodes.Ldc_I4_1 || il[12].OpCode!=OpCodes.Stloc_1
+                    || !object.Equals((il[18].Operand is FieldReference ? ((FieldReference)il[18].Operand).FullName : null),"System.Boolean Projectile::SpawnedFromOtherPlayerProjectile")
+                    || !object.Equals((il[265].Operand is MethodReference ? ((MethodReference)il[265].Operand).Name : null),"RegisterOverlappingGhostCollisionExceptions")
+                    || il[266].OpCode!=OpCodes.Ret)
+                    Issue("DerivedSpawnNativeShape",loc,label+"child local or initialized return does not match stock IL");
+            }
             if(role=="transpiler" || role=="ilmanipulator") return; // Full role-specific ABI already validated above.
             bool pass=role=="postfix" && !Is(p.ReturnType,"System.Void","mscorlib");
             if(pass && (!Same(p.ReturnType,t.ReturnType) || p.Parameters.Count==0 || !Same(p.Parameters[0].ParameterType,t.ReturnType)))

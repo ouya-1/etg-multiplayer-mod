@@ -58,7 +58,7 @@ function Members($file, [string[]]$names, [switch]$Top, [string]$Owner = 'EtgMul
 $code = @(
 'using System; using System.Collections.Generic; using System.Reflection;'
 'namespace UnityEngine { static class Object { public static void Destroy(object value) {} } }'
-'namespace EtgMultiplayer { using Port = EtgMultiplayerPlugin.WeaponDescriptorPort;'
+'namespace EtgMultiplayer { using Port = EtgMultiplayerPlugin.WeaponDescriptorPort; using SpeculativeRigidbody = EtgMultiplayerPlugin.Body;'
 Members WeaponRefactorRules @('WeaponRefactorRules') -Top
 Members Protocol @('WireSessionKey','SourceTickCodec','RemotePoseGate','PoseAcceptResult','PoseReject','RemotePoseWatermark') -Top
 'public sealed class EtgMultiplayerPlugin {'
@@ -107,7 +107,9 @@ Members ShadowPlayer @(
     'ShadowSplitLease','shadowSplitLeases','RelayOwnsSplitPrefab','TakeShadowCollisionSplit','RestoreShadowSplit'
 )
 Members PlayerShots @('playerShotRangeOverrides','UncapPlayerShotRange','ShortPlayerShotRange','ApplyPlayerShotRange',
-                     'PlayerShotCreated','playerShotRangeUncapped','CloneShotSource820')
+                     'PlayerShotCreated','playerShotRangeUncapped','CloneShotSource820',
+                     'DerivedShotOrigin','BeginDerivedShotOrigin','CaptureInitializedDerivedShot',
+                     'PlayerShotSprite','PlayerShotHasIndexedMesh','PlayerShotRendererHasGeometry')
 Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeOverride','NetworkProjectilePoolBoundary')
 @'
     const int MaxPeers=3, PacketSize=24;
@@ -152,13 +154,40 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
     public class GameObject {
         public readonly Transform transform;
         public bool activeSelf=true;
+        public bool activeInHierarchy { get { return activeSelf; } }
         public int returns;
         public Projectile projectile;
+        internal tk2dBaseSprite art;
+        internal MeshFilter filter;
+        List<GameObject> artChildren;
         public bool destroyPending;
         public void SetActive(bool active){activeSelf=active;}
         public GameObject(string name="") {transform=new Transform{gameObject=this};}
+        internal void Attach(GameObject node) {
+            if(artChildren==null)artChildren=new List<GameObject>();
+            artChildren.Add(node);node.transform.parent=transform;
+        }
+        internal T GetComponent<T>() where T:class { return projectile as T ?? art as T ?? filter as T; }
+        internal T GetComponentInChildren<T>(bool includeInactive) where T:class {
+            if(!includeInactive && !activeInHierarchy)return null;
+            T value=GetComponent<T>();
+            if(value!=null || artChildren==null)return value;
+            foreach(var node in artChildren){value=node.GetComponentInChildren<T>(includeInactive);if(value!=null)return value;}
+            return null;
+        }
+        internal T GetComponentInParent<T>() where T:class {
+            for(var node=transform;node!=null;node=node.parent){
+                T value=node.gameObject.GetComponent<T>();if(value!=null)return value;
+            }
+            return null;
+        }
     }
-    internal sealed class tk2dBaseSprite {}
+    internal sealed class tk2dBaseSprite {
+        public object Collection=new object();
+        public GameObject gameObject;
+        public Renderer renderer;
+        public T GetComponentInParent<T>() where T:class {return gameObject.GetComponentInParent<T>();}
+    }
     internal enum VFXPoolType {None,All}
     internal class VFXObject { public GameObject effect=new GameObject(); }
     internal struct Quaternion {}
@@ -585,7 +614,10 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
         public static GameManager Instance=new GameManager();
         public PlayerController PrimaryPlayer=new PlayerController();
     }
-    public class Body { public bool enabled,CollideWithTileMap,CollideWithOthers;public Vector2 Velocity; }
+    public class Body {
+        public bool enabled,CollideWithTileMap,CollideWithOthers,destroyed; public Vector2 Velocity;
+        public static implicit operator bool(Body body){return !ReferenceEquals(body,null) && !body.destroyed;}
+    }
     class PhysicsEngine {
         public static bool HasInstance;public static PhysicsEngine Instance;
         public void Deregister(Body b){}
@@ -598,6 +630,11 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
         public GameObject gameObject=new GameObject();
         public Gun PossibleSourceGun;
         public GameActor Owner;
+        public Body Shooter;
+        internal tk2dBaseSprite sprite {get{return gameObject.GetComponent<tk2dBaseSprite>();}}
+        public T GetComponentInChildren<T>(bool includeInactive) where T:class {
+            return gameObject.GetComponentInChildren<T>(includeInactive);
+        }
         public Body specRigidbody;
         public BeamController beam;
         public SpawnProjModifier spawner;
@@ -641,7 +678,21 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
     }
     class CerebralBoreProjectile:Projectile {}
     class TrailController { public bool enabled; }
-    class Renderer { public bool enabled; }
+    internal class Renderer {
+        public bool enabled;
+        public GameObject gameObject;
+        public T GetComponent<T>() where T:class {return gameObject.GetComponent<T>();}
+        public T GetComponentInParent<T>() where T:class {return gameObject.GetComponentInParent<T>();}
+    }
+    internal class Mesh { public int vertexCount,subMeshCount; public uint indices; public uint GetIndexCount(int i){return indices;} }
+    internal class MeshFilter {public Mesh sharedMesh;}
+    internal class MeshRenderer:Renderer {}
+    internal class SkinnedMeshRenderer:Renderer {public Mesh sharedMesh;}
+    internal class LineRenderer:Renderer {public int positionCount;}
+    internal class TrailRenderer:Renderer {public int positionCount;}
+    internal enum ParticleSystemRenderMode {None}
+    internal class ParticleSystemRenderer:Renderer {public ParticleSystemRenderMode renderMode;}
+    internal class ParticleSystem {public int particleCount; public TrailSettings trails; public struct TrailSettings {public bool enabled;}}
     class ExplosionData {}
     class BlackHoleDoer {
         public bool affectsBullets,destroysBullets,affectsEnemies,affectsPlayer,affectsDebris,destroysDebris,enabled;
@@ -650,6 +701,7 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
     class ExplosiveModifier {public bool enabled,doExplosion,doDistortionWave;public ExplosionData explosionData;}
     class ChainLightningModifier {public object LinkVFXPrefab;public float damagePerHit,maximumLinkDistance;public bool enabled;}
     public class SpawnProjModifier {
+        public Projectile p;
         public Projectile projectileToSpawnOnCollision;
         public Projectile[] collisionSpawnProjectiles;
         public bool UsesMultipleCollisionSpawnProjectiles;
@@ -671,7 +723,95 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
     static void DisarmShadowCerebralBore(CerebralBoreProjectile b,bool d){}
     static ExplosionData MakeSilentNoOpExplosion(){return null;}
     static ExplosionData MakeVisualOnlyExplosion(ExplosionData e){return e;}
-    void CaptureLocalPlayerShot(Projectile p){if(p!=null && p.Owner==GameManager.Instance.PrimaryPlayer)ApplyPlayerShotRange(p);}
+    object playerShotLifetime=new object();
+    readonly Dictionary<Projectile,int> localPlayerShots=new Dictionary<Projectile,int>();
+    int derivedAttempts, derivedWires;
+    bool derivedReady=true, derivedCapacity=true;
+    static tk2dBaseSprite PaintIndexedQuad(GameObject node) {
+        node.filter=new MeshFilter{sharedMesh=new Mesh{vertexCount=4,subMeshCount=1,indices=6}};
+        return node.art=new tk2dBaseSprite{gameObject=node,renderer=new MeshRenderer{gameObject=node,enabled=true}};
+    }
+    bool PlayerShotTrackedByWorld(Projectile p){return false;}
+    void CaptureLocalPlayerShot(Projectile p){
+        if(p==null || p.Owner!=GameManager.Instance.PrimaryPlayer)return;
+        ApplyPlayerShotRange(p);
+        if(!p.SpawnedFromOtherPlayerProjectile)return;
+        derivedAttempts++;
+        if(derivedReady && derivedCapacity && !localPlayerShots.ContainsKey(p))localPlayerShots.Add(p,++derivedWires);
+    }
+    void InitializedDerivedShots() {
+        var owner=GameManager.Instance.PrimaryPlayer;
+        var parent=new Projectile{Owner=owner,Shooter=new Body()};
+        var modifier=new SpawnProjModifier{p=parent};
+        var origin=BeginDerivedShotOrigin(modifier);
+        var early=new Projectile{SpawnedFromOtherPlayerProjectile=true};
+        var artNode=new GameObject();early.gameObject.Attach(artNode);
+        var earlyArt=PaintIndexedQuad(artNode);
+        Check(early.sprite==null && ReferenceEquals(PlayerShotSprite(early),earlyArt)
+            && PlayerShotRendererHasGeometry(earlyArt.renderer),"ordinary art child supplies real indexed geometry");
+        CaptureInitializedDerivedShot(modifier,origin,early);
+        Check(derivedAttempts==0,"pre-init child not captured");
+        early.Owner=owner;early.specRigidbody=new Body();
+        Body liveShooter=parent.Shooter;
+        parent.Shooter=early.Shooter=null;
+        CaptureInitializedDerivedShot(modifier,origin,early);
+        Check(derivedAttempts==0,"same CLR-null shooter is not initialized");
+        parent.Shooter=early.Shooter=new Body{destroyed=true};
+        Check(!ReferenceEquals(early.Shooter,null) && !early.Shooter,"same destroyed shooter models Unity fake null");
+        CaptureInitializedDerivedShot(modifier,origin,early);
+        Check(derivedAttempts==0,"same Unity-fake-null shooter is not initialized");
+        parent.Shooter=liveShooter;early.Shooter=new Body();
+        CaptureInitializedDerivedShot(modifier,origin,early);
+        Check(derivedAttempts==0,"different live shooter is not this origin");
+        early.Shooter=liveShooter;
+        CaptureInitializedDerivedShot(modifier,origin,early);
+        CaptureInitializedDerivedShot(modifier,origin,early);
+        early.Step(0.028f);early.DieInAir();
+        Check(early.deaths==1 && early.ElapsedTime<0.05f && derivedAttempts==1 && localPlayerShots[early]==1,
+            "drawn age1 child admitted once before scan");
+        var misplaced=new Projectile{Owner=owner,Shooter=parent.Shooter,specRigidbody=new Body(),
+            SpawnedFromOtherPlayerProjectile=true};
+        var nested=new Projectile();misplaced.gameObject.Attach(nested.gameObject);
+        var nestedArt=PaintIndexedQuad(nested.gameObject);
+        Check(ReferenceEquals(PlayerShotSprite(misplaced),nestedArt) && PlayerShotRendererHasGeometry(nestedArt.renderer),
+            "recursive sprite lookup finds independently drawn nested projectile");
+        CaptureInitializedDerivedShot(modifier,origin,misplaced);
+        Check(derivedAttempts==1,"nested projectile sprite is not borrowed by outer projectile");
+        var ownArt=PaintIndexedQuad(misplaced.gameObject);
+        Renderer ownRenderer=ownArt.renderer;
+        ownArt.renderer=nestedArt.renderer;
+        CaptureInitializedDerivedShot(modifier,origin,misplaced);
+        Check(derivedAttempts==1,"own sprite does not admit another projectile's renderer");
+        misplaced.gameObject.art=null;
+        nestedArt.renderer=ownRenderer;
+        CaptureInitializedDerivedShot(modifier,origin,misplaced);
+        Check(derivedAttempts==1,"own renderer does not admit another projectile's sprite");
+        var child=new Projectile{Owner=owner,Shooter=parent.Shooter,specRigidbody=new Body(),
+            SpawnedFromOtherPlayerProjectile=true};
+        var childArt=PaintIndexedQuad(child.gameObject);
+        child.gameObject.filter.sharedMesh.indices=0;
+        CaptureInitializedDerivedShot(modifier,origin,child);
+        child.gameObject.filter.sharedMesh.indices=6;child.beam=new BasicBeamController();
+        CaptureInitializedDerivedShot(modifier,origin,child);
+        child.beam=null;childArt.Collection=null;
+        CaptureInitializedDerivedShot(modifier,origin,child);
+        childArt.Collection=new object();parent.Owner=shadow;
+        CaptureInitializedDerivedShot(modifier,BeginDerivedShotOrigin(modifier),child);
+        parent.Owner=owner;shadowProjectiles.Add(child);
+        CaptureInitializedDerivedShot(modifier,origin,child);
+        shadowProjectiles.Remove(child);child.Owner=shadow;
+        CaptureInitializedDerivedShot(modifier,origin,child);
+        Check(derivedAttempts==1,"invisible, beam, not ready, nonlocal parent/child and shadow child excluded");
+        child.Owner=owner;derivedCapacity=false;
+        CaptureInitializedDerivedShot(modifier,origin,child);
+        Check(derivedAttempts==2 && derivedWires==1,"existing full admission does not allocate");
+        derivedCapacity=true;derivedReady=false;
+        CaptureInitializedDerivedShot(modifier,origin,child);
+        Check(derivedAttempts==3 && derivedWires==1,"existing not-ready admission does not allocate");
+        derivedReady=true;CaptureInitializedDerivedShot(modifier,origin,child);
+        child.Step(0.060f);
+        Check(derivedWires==2 && child.deaths==0,"same parent long-lived positive");
+    }
     static void NetworkProjectileReused(Projectile p){ForgetShadowProjectile(p);}
     static void Pool(Projectile p){NetworkProjectilePoolBoundary(p,poolBoundary);}
     static Projectile Spawn(float range,float speed=8f,float damping=0f,bool local=false) {
@@ -892,7 +1032,7 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
         Instance.Muzzles();
         RunBlockedLoop();
         Instance=new EtgMultiplayerPlugin();Instance.MissedLoopStart();int vfx=checks;
-        Instance.ShadowSplits();Instance.SilentRetirement();Instance.Shots();int shots=checks-vfx;
+        Instance.ShadowSplits();Instance.SilentRetirement();Instance.Shots();Instance.InitializedDerivedShots();int shots=checks-vfx;
         Instance=new EtgMultiplayerPlugin();Instance.Warm();
         Console.WriteLine("PASS assertions={0} muzzle={1} shots={2} steady={3} failed=0 C#5 offline; trickForms={4}",checks,vfx-forms,shots,checks-vfx-shots,forms);
     }

@@ -2,6 +2,8 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Net;
+using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using UnityEngine;
 
@@ -530,6 +532,11 @@ namespace EtgMultiplayer
             // 而 setter 的 postfix 手里正好有 `__instance` 与设进去的 `GameActor`。
             harmony.Patch(AccessTools.PropertySetter(typeof(Projectile), "Owner"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerShipBulletOwnerSet")));
+            MethodInfo derivedSpawn = AccessTools.Method(typeof(SpawnProjModifier), "SpawnProjectile",
+                new[] { typeof(Projectile), typeof(Vector3), typeof(float), typeof(SpeculativeRigidbody) });
+            if (derivedSpawn != null)
+                harmony.Patch(derivedSpawn, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveInitializedDerivedShot"));
+            else LogBoth("SpawnProjModifier.SpawnProjectile missing: timely child capture disabled.");
             if (verboseLogs)
                 LogBoth("ship projectile capture hooked=" + (AccessTools.PropertySetter(typeof(Projectile), "Owner") != null ? 1 : 0));
             LogBoth("Teammate projectile visuals use native sprite assets without projectile or damage components.");
@@ -2625,6 +2632,103 @@ namespace EtgMultiplayer
                 foreach (PlayerShot shot in retired) ReleaseTeammateShotToPool(shot);
             }
             ClearPlayerMeshState();
+        }
+
+        // Native SpawnProjectile is void: the first argument is a prefab, not the return value.
+        // This is the four-argument stock method, with a fresh (ignoresPools=true) result in
+        // local 1. Refuse changed IL rather than guessing at any other instantiation or exit.
+        public static IEnumerable<CodeInstruction> ObserveInitializedDerivedShot(IEnumerable<CodeInstruction> instructions,
+            ILGenerator generator)
+        {
+            var code = new List<CodeInstruction>(instructions);
+            var spawn = AccessTools.Method(typeof(SpawnManager), "SpawnProjectile",
+                new[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion), typeof(bool) });
+            var childFlag = AccessTools.Field(typeof(Projectile), "SpawnedFromOtherPlayerProjectile");
+            var childAccessor = code.Count == 267 ? code[11].operand as MethodInfo : null;
+            var owner = AccessTools.PropertySetter(typeof(Projectile), "Owner");
+            var shooter = AccessTools.PropertySetter(typeof(Projectile), "Shooter");
+            var collide = AccessTools.Method(typeof(PhysicsEngine), "RegisterOverlappingGhostCollisionExceptions",
+                new[] { typeof(SpeculativeRigidbody), typeof(int?), typeof(bool) });
+            var force = AccessTools.Field(typeof(ProjectileData), "force");
+            if (code.Count != 267 || code[0].opcode != OpCodes.Ldarg_1
+                || code[7].opcode != OpCodes.Ldc_I4_1 || !code[8].Calls(spawn)
+                || code[9].opcode != OpCodes.Stloc_0 || code[10].opcode != OpCodes.Ldloc_0
+                || code[11].opcode != OpCodes.Callvirt || childAccessor == null
+                || childAccessor.DeclaringType != typeof(GameObject) || childAccessor.Name != "GetComponent"
+                || !childAccessor.IsGenericMethod || childAccessor.ReturnType != typeof(Projectile)
+                || code[12].opcode != OpCodes.Stloc_1 || code[16].opcode != OpCodes.Ldloc_1
+                || code[17].opcode != OpCodes.Ldc_I4_1 || code[18].opcode != OpCodes.Stfld || !Equals(code[18].operand, childFlag)
+                || !code[166].Calls(owner) || !code[171].Calls(shooter)
+                || code[243].opcode != OpCodes.Stfld || !Equals(code[243].operand, force)
+                || !code[265].Calls(collide) || code[266].opcode != OpCodes.Ret)
+            {
+                if (Instance != null) Instance.LogBoth("SpawnProjModifier.SpawnProjectile IL changed: timely child capture disabled.");
+                return code;
+            }
+            for (int i = 0; i < code.Count; i++)
+            {
+                // The child local is assigned exactly once, by the native GetComponent.
+                if (code[i].blocks.Count != 0 || (i != 266 && code[i].opcode == OpCodes.Ret)
+                    || (i != 12 && code[i].opcode == OpCodes.Stloc_1)
+                    || ((code[i].opcode == OpCodes.Stloc || code[i].opcode == OpCodes.Stloc_S
+                        || code[i].opcode == OpCodes.Ldloca || code[i].opcode == OpCodes.Ldloca_S)
+                        && code[i].operand is LocalVariableInfo && ((LocalVariableInfo)code[i].operand).LocalIndex == 1))
+                    return code;
+            }
+            var before = generator.DeclareLocal(typeof(DerivedShotOrigin));
+            var enter = AccessTools.Method(typeof(EtgMultiplayerPlugin), "BeginDerivedShotOrigin");
+            var finish = AccessTools.Method(typeof(EtgMultiplayerPlugin), "CaptureInitializedDerivedShot");
+            var ret = code[266];
+            var atReturn = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(ret);
+            code.InsertRange(266, new[] { atReturn, new CodeInstruction(OpCodes.Ldloc, before),
+                new CodeInstruction(OpCodes.Ldloc_1), new CodeInstruction(OpCodes.Call, finish) });
+            code.InsertRange(0, new[] { new CodeInstruction(OpCodes.Ldarg_0),
+                new CodeInstruction(OpCodes.Call, enter), new CodeInstruction(OpCodes.Stloc, before) });
+            return code;
+        }
+
+        private struct DerivedShotOrigin
+        {
+            public Projectile parent;
+            public PlayerController owner;
+            public object lifetime;
+        }
+
+        private static DerivedShotOrigin BeginDerivedShotOrigin(SpawnProjModifier modifier)
+        {
+            var plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !GameManager.HasInstance || modifier == null)
+                return default(DerivedShotOrigin);
+            Projectile parent = modifier.p;
+            PlayerController owner = GameManager.Instance.PrimaryPlayer;
+            if (parent == null || owner == null || !ReferenceEquals(parent.Owner, owner)
+                || IsShadowPlayer(owner) || IsShadowProjectile(parent) || parent.GetComponent<BeamController>() != null
+                || plugin.PlayerShotTrackedByWorld(parent)) return default(DerivedShotOrigin);
+            return new DerivedShotOrigin { parent = parent, owner = owner, lifetime = plugin.playerShotLifetime };
+        }
+
+        private static void CaptureInitializedDerivedShot(SpawnProjModifier modifier, DerivedShotOrigin origin, Projectile child)
+        {
+            var plugin = Instance;
+            if (origin.parent == null || plugin == null || !plugin.sessionStarted || !GameManager.HasInstance
+                || !ReferenceEquals(origin.lifetime, plugin.playerShotLifetime) || modifier == null
+                || !ReferenceEquals(modifier.p, origin.parent) || !ReferenceEquals(GameManager.Instance.PrimaryPlayer, origin.owner)
+                || !ReferenceEquals(origin.parent.Owner, origin.owner) || IsShadowProjectile(origin.parent)
+                || child == null || ReferenceEquals(child, origin.parent) || !child.SpawnedFromOtherPlayerProjectile
+                || !ReferenceEquals(child.Owner, origin.owner)
+                || !child.enabled || !child.gameObject.activeInHierarchy || child.baseData == null || child.specRigidbody == null
+                || IsShadowProjectile(child) || child.GetComponent<BeamController>() != null
+                || plugin.localPlayerShots.ContainsKey(child)) return;
+            SpeculativeRigidbody parentShooter = origin.parent.Shooter, childShooter = child.Shooter;
+            if (!parentShooter || !childShooter || !ReferenceEquals(parentShooter, childShooter)) return;
+            // A template, a collection/id, or a nested projectile's geometry does not belong to this child.
+            tk2dBaseSprite sprite = PlayerShotSprite(child);
+            if (sprite == null || sprite.Collection == null || !ReferenceEquals(sprite.GetComponentInParent<Projectile>(), child)) return;
+            Renderer renderer = sprite.renderer;
+            if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy
+                || !ReferenceEquals(renderer.GetComponentInParent<Projectile>(), child)
+                || !PlayerShotRendererHasGeometry(renderer)) return;
+            plugin.CaptureLocalPlayerShot(child);
         }
     }
 }
