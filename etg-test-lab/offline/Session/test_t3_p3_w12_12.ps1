@@ -94,7 +94,7 @@ __ORIGIN__
         public static void Run() {
             const string aura = "v:aura", other = "v:other"; const uint id = 7;
             GameObject main = new GameObject(), backup = new GameObject(), fallback = new GameObject();
-            Expect(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 411, "wire and admission");
+            Expect(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 412, "wire and admission");
             Expect(!Attach(id,aura) && !CompatApi.PublishLocalPersistentVisualDetach(id), "no plugin");
             Expect(CompatApi.RegisterVisualAsset(aura,main) && CompatApi.RegisterPersistentVisualAsset(aura,backup)
                 && CompatApi.RegisterPersistentVisualAsset(other,fallback), "independent registries");
@@ -158,7 +158,7 @@ __ORIGIN__
                 "accepted detach and duplicate cannot resurrect");
             joiner.ClearCompatPersistentVisuals();
             Expect(!joiner.Has(0,id) && !joiner.Has(1,id) && h.Has(0,id) && observer.Has(0,id), "session cleanup isolation");
-            Console.WriteLine("W12-12 behavior checks={0} failures=0 wire=255 compat=411 op=0x3E attach={1} detach={2} snapshot={3} Unity=false transport=fixture",
+            Console.WriteLine("W12-12 behavior checks={0} failures=0 wire=255 compat=412 op=0x3E attach={1} detach={2} snapshot={3} Unity=false transport=fixture",
                 checks,delta.Length,detach.Length,snapshot.Length);
         }
     }

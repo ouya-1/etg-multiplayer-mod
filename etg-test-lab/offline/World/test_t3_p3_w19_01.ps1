@@ -447,7 +447,7 @@ namespace EtgMultiplayer
             var find=typeof(EtgMultiplayerPlugin).GetMethod("FindChestCarrySource",BindingFlags.NonPublic|BindingFlags.Instance,
                 null,new Type[]{typeof(int),typeof(Vector2)},null);
             Check(find!=null && find.IsPrivate && !find.IsStatic && find.ReturnType==typeof(Chest),"Mastery reflection target preserved");
-            Check(EnvironmentChestCarried==7 && WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==411,"environment and protocol constants");
+            Check(EnvironmentChestCarried==7 && WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==412,"environment and protocol constants");
             Selection(); Lookup(); Exchange(); ReplayAndClear(); return checks;
         }
     }
@@ -476,7 +476,7 @@ function Run([string]$name,[string]$subject,[string]$expected) {
             "CONTROL $name : $expected"; return
         }
         if ($expected) { throw "Undetected negative control: $name" }
-        "W19-01 PASS $count/$count C#5 in-memory checks; wire 255, compat 411, substatus 7; one-record request/ack 31/17 B"
+        "W19-01 PASS $count/$count C#5 in-memory checks; wire 255, compat 412, substatus 7; one-record request/ack 31/17 B"
     } finally { $ms.Dispose() }
 }
 Run current $flow ''

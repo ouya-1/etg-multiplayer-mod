@@ -37,9 +37,9 @@ namespace EtgMultiplayer
         private const byte MsgGoopBaselineEnd = GoopWire.MsgGoopBaselineEnd;
         private const byte MsgGoopBaselineApplied = GoopWire.MsgGoopBaselineApplied;
 
-        private const int GoopJournalCapacity = 512;
+        private const int GoopJournalCapacity = 768;
         private const int GoopLiveDatagramsPerFrame = 2;
-        private const int GoopLiveLimit = 2 * GoopJournalCapacity;
+        private const int GoopLiveLimit = 1024;
         // The journal prunes in runs when it exceeds the capacity by this many ops (GoopRecord).
         private const int GoopJournalPruneSlack = 64;
         private const float GoopReplayRequestSeconds = GoopRepairWatermarkCore.ReplayRequestSeconds;
@@ -48,7 +48,7 @@ namespace EtgMultiplayer
         private const int GoopRepairAskPerIdCap = 2;
         // The unresolved window is bounded; the cut only needs its lowest member,
         // so dropping a high id keeps the cut conservative (a wider replay).
-        private const int GoopUnresolvedCapacity = 512;
+        private const int GoopUnresolvedCapacity = GoopJournalCapacity;
 
         private readonly EtgMultiplayerGoopState goopState = new EtgMultiplayerGoopState();
 

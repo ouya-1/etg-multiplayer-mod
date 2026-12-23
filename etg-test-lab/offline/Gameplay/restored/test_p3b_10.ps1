@@ -53,7 +53,7 @@ Same (Tok $roleField[0]) 'private IEtgSessionRoleView difficultyModeRole ;'
 $source=[IO.File]::ReadAllText((Join-Path $root 'src/Session/EtgMultiplayerSession.cs'))
 $session=(Types $source) | Where-Object {$_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'}
 $protocol=[IO.File]::ReadAllText((Join-Path $root 'src/Networking/EtgMultiplayerProtocol.cs'))
-if ($protocol -cnotmatch 'public const byte Revision = 255;' -or $protocol -cnotmatch 'public const int CompatibilityRevision = 411;') { throw 'Unexpected wire revisions' }
+if ($protocol -cnotmatch 'public const byte Revision = 255;' -or $protocol -cnotmatch 'public const int CompatibilityRevision = 412;') { throw 'Unexpected wire revisions' }
 
 $fixture=@"
 using System;
@@ -137,7 +137,7 @@ try {
     if ($LASTEXITCODE) { throw "Fixture exit $LASTEXITCODE" }
     & $csc /noconfig /nologo /langversion:5 /warnaserror+ /target:library /define:ETGM_DIFFICULTY_OFFLINE_TEST "/out:$dll" $policyPath
     if ($LASTEXITCODE) { throw "Offline-only compiler exit $LASTEXITCODE" }
-    'D10 source/ABI shells: four hooks frozen, four hook mutation negatives rejected, C#5 /offline compiled; wire 255/411; native=false'
+    'D10 source/ABI shells: four hooks frozen, four hook mutation negatives rejected, C#5 /offline compiled; wire 255/412; native=false'
 } finally {
     foreach ($owned in $cs,$exe,$dll) { [IO.File]::Delete($owned) }
     [IO.Directory]::Delete($scratch,$false)

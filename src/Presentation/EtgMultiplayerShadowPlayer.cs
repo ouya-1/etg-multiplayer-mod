@@ -247,6 +247,7 @@ namespace EtgMultiplayer
             public ushort activeGunId = NoRemoteGun;
             public bool wasFiring;
             public ushort lastPrimaryShot, lastSecondaryShot;
+            public ushort primaryBeamOperation, secondaryBeamOperation;
             public float primaryBeamRestartNextAt;
             public float primaryBeamRestartBackoff;
             public bool primaryTrickAlternate;
@@ -347,6 +348,8 @@ namespace EtgMultiplayer
         {
             public ulong group;
             public Renderer renderer;
+            public Renderer impact;
+            public ulong impactKey;
         }
         private static readonly Dictionary<BeamController, HiddenShadowPrimaryBeam> hiddenShadowPrimaryBeams =
             new Dictionary<BeamController, HiddenShadowPrimaryBeam>();
@@ -400,11 +403,11 @@ namespace EtgMultiplayer
         {
             ShadowPeerRig rig;
             if (primaryBeamMeshes.Count == 0 || !shadowPeers.TryGetValue(slot, out rig) || rig == null) return;
-            SyncShadowGunPrimaryBeams(slot, rig.activeGun);
-            SyncShadowGunPrimaryBeams(slot, rig.secondaryGun);
+            SyncShadowGunPrimaryBeams(slot, rig.activeGun, 0, rig.primaryBeamOperation);
+            SyncShadowGunPrimaryBeams(slot, rig.secondaryGun, 1, rig.secondaryBeamOperation);
         }
 
-        private void SyncShadowGunPrimaryBeams(int slot, Gun gun)
+        private void SyncShadowGunPrimaryBeams(int slot, Gun gun, byte hand, ushort operation)
         {
             if (gun == null || gun.ActiveBeams == null) return;
             for (int i = 0; i < gun.ActiveBeams.Count; i++)
@@ -422,15 +425,23 @@ namespace EtgMultiplayer
                     RestoreShadowPrimaryBeam(beam);
                     continue;
                 }
-                // Only the controller's own tiled sprite, never impact/muzzle descendants.
                 tk2dBaseSprite body = ResolveBeamMainSprite(beam);
                 Renderer renderer = body != null ? body.renderer : null;
                 HiddenShadowPrimaryBeam previous;
                 if (hiddenShadowPrimaryBeams.TryGetValue(beam, out previous)
                     && (previous.renderer != renderer || previous.group != group))
+                {
                     RestoreShadowPrimaryBeam(beam);
-                if (renderer == null || !renderer.enabled) continue;
-                hiddenShadowPrimaryBeams[beam] = new HiddenShadowPrimaryBeam { group = group, renderer = renderer };
+                    previous = default(HiddenShadowPrimaryBeam);
+                }
+                if (renderer == null || (!renderer.enabled && previous.renderer == null)) continue;
+                ulong impactKey = ImpactFor(group, gun, beam, hand, operation);
+                tk2dBaseSprite impact = impactKey != 0 ? BeamImpactSprite(beam) : null;
+                Renderer next = impact != null ? impact.renderer : null;
+                if (previous.impact != null && previous.impact != next) previous.impact.enabled = true;
+                if (next != null && (next.enabled || previous.impact == next)) next.enabled = false;
+                else next = null;
+                hiddenShadowPrimaryBeams[beam] = new HiddenShadowPrimaryBeam { group = group, renderer = renderer, impact = next, impactKey = impactKey };
                 renderer.enabled = false;
             }
         }
@@ -442,6 +453,7 @@ namespace EtgMultiplayer
             hiddenShadowPrimaryBeams.Remove(beam);
             // Only renderers that were originally enabled were ever registered.
             if (hidden.renderer != null) hidden.renderer.enabled = true;
+            if (hidden.impact != null) hidden.impact.enabled = true;
         }
 
         private static void RestoreShadowGunPrimaryBeams(Gun gun)
@@ -2067,6 +2079,11 @@ namespace EtgMultiplayer
         {
             if (gun == null) return;
             bool isSecondary = rig != null && object.ReferenceEquals(gun, rig.secondaryGun);
+            if (rig != null)
+            {
+                if (isSecondary) rig.secondaryBeamOperation = operationId;
+                else rig.primaryBeamOperation = operationId;
+            }
             bool prevDiscard = shadowDiscardActiveShot;
             shadowDiscardActiveShot = true;
             shadowActionDepth++;
@@ -2361,7 +2378,10 @@ namespace EtgMultiplayer
         private void ClearShadowPlayers()
         {
             foreach (HiddenShadowPrimaryBeam hidden in hiddenShadowPrimaryBeams.Values)
+            {
                 if (hidden.renderer != null) hidden.renderer.enabled = true;
+                if (hidden.impact != null) hidden.impact.enabled = true;
+            }
             hiddenShadowPrimaryBeams.Clear();
             Array.Clear(primaryInbox, 0, primaryInbox.Length);
             weaponsState.primaryShot = weaponsState.secondaryShot = default(ShadowShotHand);

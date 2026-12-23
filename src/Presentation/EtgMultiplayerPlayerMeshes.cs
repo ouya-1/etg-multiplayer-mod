@@ -2369,6 +2369,7 @@ namespace EtgMultiplayer
 
         private sealed class GenericBeamVisualHandle
         {
+            public ulong Key;
             public Mesh Mesh;
             public MeshRenderer Renderer;
             public MaterialPropertyBlock PropBlock;
@@ -2434,7 +2435,7 @@ namespace EtgMultiplayer
                     }
                     GameObject visual = new GameObject("EtgmGenericBeamMesh_"
                         + frame.Header.Slot + "_" + frame.Header.Id);
-                    handle = new GenericBeamVisualHandle { MeshId = frame.Header.Id };
+                    handle = new GenericBeamVisualHandle { MeshId = frame.Header.Id, Key = PlayerShotKey(frame.Header.Slot, frame.Header.Id) };
                     handle.Mesh = new Mesh();
                     handle.Mesh.name = visual.name;
                     handle.Mesh.hideFlags = HideFlags.DontSave;
@@ -2532,6 +2533,7 @@ namespace EtgMultiplayer
                     (frame.Header.Flags & CompatBeamMeshWire.FlagPlayerSortingLayer) != 0 ? "Player" : "Default";
                 handle.Renderer.sortingOrder = frame.Header.SortingOrder;
                 handle.Renderer.enabled = (frame.Header.Flags & CompatBeamMeshWire.FlagVisible) != 0;
+                plugin.BindImpactRenderer(handle.Key, frame.Header.Sequence, usingWhiteFallback ? null : handle.Renderer, handle.Mesh);
                 plugin.UpdatePrimaryBeamMesh(ref handle.PrimaryBeamGroup, frame.Header.Slot, handle.MeshId,
                     frame.Header.WireGunId, handle.BeamType, frame.Header.Flags, handle.Renderer);
                 return handle;
@@ -2541,6 +2543,7 @@ namespace EtgMultiplayer
             {
                 GenericBeamVisualHandle handle = existingHandle as GenericBeamVisualHandle;
                 if (handle == null) return;
+                plugin.beamImpacts.Remove(handle.Key);
                 plugin.ReleasePrimaryBeamMesh(ref handle.PrimaryBeamGroup, handle.MeshId);
                 plugin.raidenCurves.Remove(handle.Mesh);
                 if (handle.Renderer != null) UnityEngine.Object.Destroy(handle.Renderer.gameObject);
@@ -2696,6 +2699,8 @@ namespace EtgMultiplayer
         private bool HandlePlayerMesh(byte[] packet, out PlayerShotOwnerLease relayLease)
         {
             relayLease = null;
+            if (packet != null && packet.Length > 20 && packet[20] == CompatBeamMeshWire.ImpactKind)
+                return HandleBeamImpact(packet, out relayLease);
             byte packetKind;
             if (CompatBeamMeshCodec.TryPeekPacketKind(packet, out packetKind)
                 && (packetKind == CompatBeamMeshWire.StraightBeamKind || packetKind == CompatBeamMeshWire.GenericBeamKind))
@@ -3038,6 +3043,8 @@ namespace EtgMultiplayer
                 : (source.renderer != null ? source.renderer.sortingLayerName : "Default");
             remote.renderer.sortingOrder = frame.order;
             remote.renderer.enabled = (frame.flags & 1) != 0;
+            BindImpactRenderer(PlayerShotKey(frame.shot.owner, frame.shot.id), frame.shot.sequence,
+                sharedMat != null && remote.renderer.sharedMaterial == sharedMat ? remote.renderer : null, remote.mesh);
             if (!remote.renderer.enabled && !remote.isPersistentBeam)
             {
                 TrailController trail = source.GetComponent<TrailController>();
@@ -3267,6 +3274,9 @@ namespace EtgMultiplayer
 
         private void RetirePlayerMeshes(int slot)
         {
+            if (beamImpacts.Count != 0)
+                foreach (ulong key in new List<ulong>(beamImpacts.Keys))
+                    if ((int)(key >> 32) == slot) beamImpacts.Remove(key);
             if (remoteTrailScopes != null && slot >= 0 && slot < remoteTrailScopes.Length) remoteTrailScopes[slot] = null;
             if (genericBeamReceiver != null) genericBeamReceiver.RetireSlot(slot);
             foreach (ulong key in new List<ulong>(pendingPlayerMeshes.Keys))
@@ -3292,6 +3302,7 @@ namespace EtgMultiplayer
 
         private void DestroyPlayerMesh(ulong key)
         {
+            beamImpacts.Remove(key);
             RemotePlayerMesh remote;
             if (!teammateMeshes.TryGetValue(key, out remote)) return;
             if (remote.frame != null) SetTrailMeshDisplay(remote.frame.shot.owner, remote.frame.shot.id, false, true);
@@ -3449,6 +3460,7 @@ namespace EtgMultiplayer
                         local.queuedBytes = 0;
                         return;
                     }
+                    if (vCount == 4 && local.isSubSprite) packet = AttachBeamImpact(local, packet);
                     local.sendQueue.Add(packet);
                     local.queuedBytes += packet.Length;
                 }
@@ -3720,6 +3732,7 @@ namespace EtgMultiplayer
                     }
                 }
                 if (genericBeamReceiver != null) genericBeamReceiver.Tick(now);
+                if (beamImpacts.Count != 0) ExpireBeamImpacts();
             }
 
             if (BraveTime.DeltaTime > 0f && raidenCurves.Count != 0)
@@ -3770,6 +3783,7 @@ namespace EtgMultiplayer
 
         private void ClearPlayerMeshState()
         {
+            beamImpacts.Clear();
             raidenCurves.Clear();
             if (genericBeamReceiver != null) genericBeamReceiver.Clear();
             scratchTeammateMeshSnapshot.Clear();

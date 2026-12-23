@@ -127,6 +127,7 @@ $members = @(
         Get-Members 'EtgMultiplayerPlayerShots.cs' @('PlayerShot','LinearShotModel','localPlayerShots','PlayerShotTerminalReplay','playerShotBodyRenderers','PlayerShotHasIndexedMesh','PlayerShotRendererHasGeometry','ReadLocalPlayerShot','SameBoundTrailArt','BindRegisteredTrailArt')
         Get-Members 'EtgMultiplayerPlayerShotProduction.cs' @('PlayerShotLocalCapacity') 'PlayerShotProductionFlow'
         Get-Members 'EtgMultiplayerPlayerMeshes.cs' @('PlayerMeshIdCursorCore','playerMeshIdCursor')
+        Get-Members 'EtgMultiplayerBeamImpact.cs' @('ImpactReceipt','beamImpacts','BeamImpactSprite','ActiveBeamModule','AttachBeamImpact','HandleBeamImpact','BindImpactRenderer','ImpactFor','BeforeShadowBeamDraw')
         Get-Members 'EtgMultiplayerWeapons.cs' @('ShadowShotHand')
         Get-Members 'EtgMultiplayerCoopPastDuel.cs' @('coopPastDuelActive')
         Get-Members 'EtgMultiplayerWeapons.cs' @('FlagFireCaptured','FlagFinalPool','FlagCriticalPool','WeaponDescriptorKindGun')

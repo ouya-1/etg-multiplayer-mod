@@ -304,7 +304,7 @@ __DIAG__
             c.ClearWatermarksAndQueue();Check(c.kickableKickAudioSeen.Count==0,"clear remote players resets current receiver table");
         }
         public static int Main() {
-            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==411 && KickableKickAudioWire.HeaderSize==8 && KickableKickAudioWire.RecordSize==16,"wire/compat");
+            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==412 && KickableKickAudioWire.HeaderSize==8 && KickableKickAudioWire.RecordSize==16,"wire/compat");
             CaptureEntrances();Delivery();Scopes();Receiver();ReceiverFailures();
             Console.WriteLine("W13-09 C#5 in-memory PASS: "+checks+" checks; idle ticks=32768 allocated=0 B; native audibility not tested");
             return 0;

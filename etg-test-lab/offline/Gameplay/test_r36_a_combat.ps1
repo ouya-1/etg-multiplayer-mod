@@ -773,7 +773,7 @@ public sealed class EtgMultiplayerPlugin {
 #endif
     }
     public static int Run(){
-        Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==411
+        Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==412
             &&HostHitQueueCapacityPerConnection==256&&HostHitsPerFrameDrain==4,"wire / budget");
 #if OLDHOST && !OLDCLIENT || OLDCLIENT && !OLDHOST
         Controls();

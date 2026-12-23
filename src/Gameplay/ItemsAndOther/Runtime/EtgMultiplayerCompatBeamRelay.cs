@@ -73,6 +73,9 @@ namespace EtgMultiplayer
         public const byte MsgPlayerMesh = 0x79;
         public const byte MsgPlayerMeshEnds = 0x7A;
         public const byte GenericBeamKind = 3;
+        public const byte ImpactKind = 6;
+        internal const int ImpactOffset = HeaderSize + 4 * VertexSize;
+        internal const int ImpactSize = ImpactOffset + 10;
         public const byte StraightBeamKind = 4;
         public const int StraightBytes = 80;
         public const ushort NoGunWireId = 0xFFFF;
@@ -89,6 +92,14 @@ namespace EtgMultiplayer
         internal static bool IsCompleteShape(PacketSlice packet, byte revision)
         {
             if (packet.Length < HeaderSize || packet[7] != revision || packet[20] == 5) return false;
+            if (packet[20] == ImpactKind)
+                return packet.Length == ImpactSize && packet[6] == 4 && packet.ReadUInt16(26) == 4
+                    && packet.ReadUInt16(28) == 0 && (packet[22] & 16) == 0
+                    && packet[ImpactOffset] >= 1 && packet[ImpactOffset] <= GenericBeamKind
+                    && packet[ImpactOffset + 1] >= 1 && packet[ImpactOffset + 1] <= 2
+                    && packet[ImpactOffset + 2] <= 1 && packet.ReadUInt32(ImpactOffset + 4) != 0
+                    && packet.ReadUInt32(ImpactOffset + 4) != packet.ReadUInt32(8)
+                    && packet.ReadUInt16(ImpactOffset + 8) != 0 && packet.ReadUInt16(16) != NoGunWireId;
             if (packet[20] == StraightBeamKind)
                 return packet.Length == StraightBytes && packet[6] == 1;
             int count = packet[6], total = packet.ReadUInt16(26), start = packet.ReadUInt16(28);
@@ -382,7 +393,7 @@ namespace EtgMultiplayer
             if (!TryPeekPacketKind(input, out kind) || validShape == null) return false;
             if (kind != AssociatedKind)
             {
-                if (kind < 1 || kind > 4 || !validShape(input)) return false;
+                if (kind < 1 || (kind > 4 && kind != CompatBeamMeshWire.ImpactKind) || !validShape(input)) return false;
                 route.Canonical = input;
                 return true;
             }

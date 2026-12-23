@@ -192,7 +192,7 @@ $childCode = @(
         Check(InterpEntity(a,b,0,.25f).x==4 && InterpEntityHistory(history,a,b,0,.25f).x==5, "extrapolation cap");
     }
     static void Playback() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==411 && PluginVersion=="0.411.0", "protocol");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==412 && PluginVersion=="0.412.0", "protocol");
         new EtgMultiplayerPlugin().Interpolation();
         new EtgMultiplayerPlugin().Children();
         Console.WriteLine("PASS Stage6 playback interpolation, 0xC4 host/client and protocol: checks="+checks);
@@ -468,12 +468,12 @@ $code = @(
         Check(fake.events=="RFVP" && fake.flags==0x11, "visible window does not request show");
     }
     public static string Verify() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==411 && PluginVersion=="0.411.0","protocol");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==412 && PluginVersion=="0.412.0","protocol");
         new EtgMultiplayerPlugin().Poses();
         new EtgMultiplayerPlugin().Panel();
         new NetworkPresentationUi.NativeWindow().Selection();
         new EtgMultiplayerPlugin().WindowPlacement();
-        return "STAGE6_13_14 PASS checks="+checks+" failures=0 wire=255/411/0.411.0 C#5 offline; native=false";
+        return "STAGE6_13_14 PASS checks="+checks+" failures=0 wire=255/412/0.412.0 C#5 offline; native=false";
     }
     }
     static class Time { public static int frameCount; public static float unscaledTime,realtimeSinceStartup; }

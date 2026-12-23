@@ -643,10 +643,10 @@ $cs += @'
             Check(c.pendingHeartRequests.Count==0 && c.heartStorageLocalState.heartColdCount==0,"deposits still expire");
         }
         public static string Run() {
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==411,"protocol");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==412,"protocol");
             AdmissionOwnership(); Restart(); SharedReceiptChannel(); long bytes=Loss(); Bounds();
             return "R22A PASS checks="+checks+" failures=0 warmIterations=8192 allocatedBytes="+bytes+
-                " wire=255 compat=411 coldBudget=4 debtCap=255 nativeUnityExecution=false";
+                " wire=255 compat=412 coldBudget=4 debtCap=255 nativeUnityExecution=false";
         }
     }
 }

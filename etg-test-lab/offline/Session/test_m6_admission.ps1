@@ -15,10 +15,10 @@ function Resolve-Source([string]$leaf) {
 function Source($path) {
     if ($generation -ge 410) {
         $live = Resolve-Source ([IO.Path]::GetFileName($path))
-        if ($generation -eq 411) { return [IO.File]::ReadAllText($live) }
+        if ($generation -eq 412) { return [IO.File]::ReadAllText($live) }
         $path = [IO.Path]::GetRelativePath((Resolve-Path $repo).Path,$live).Replace('\','/')
     }
-    $revision = if ($generation -eq 410) { 'd8493faa7c6b4450ca73ed84573b043982699157' } else { $prior }
+    $revision = if ($generation -eq 411) { '83d32649029da3411f43ab8a0eb33fefd4ee0f40' } elseif ($generation -eq 410) { 'd8493faa7c6b4450ca73ed84573b043982699157' } else { $prior }
     $lines = git --no-optional-locks -C $repo show --no-ext-diff --no-textconv "$($revision):$path"
     if ($LASTEXITCODE) { throw "Missing baseline: $revision $path" }
     $lines -join [Environment]::NewLine
@@ -38,7 +38,7 @@ function Constants($text,$names) {
 }
 
 $code = "using System; using System.Collections.Generic; using System.Runtime.InteropServices;" + [Environment]::NewLine
-foreach ($generation in 409,410,411) {
+foreach ($generation in 409,410,411,412) {
     $protocol = Source 'src/Networking/EtgMultiplayerProtocol.cs'
     $id = Source 'src/Session/EtgMultiplayerIdentity.cs'
     $session = Source 'src/Session/EtgMultiplayerSession.cs'
@@ -77,7 +77,7 @@ foreach ($generation in 409,410,411) {
         Constants $runtime 'Magic PacketSize MsgSlotAssign'
         Constants $session 'MsgReject RejectReasonProtocol RejectReasonContentManifest HelloBoundVisualPages BoundSessionLayoutMask'
         One $id '^        \[StructLayout\(LayoutKind.Explicit\)\].*?(?:private|internal) struct IdentityWireBits.*?^        \}'
-        if ($generation -eq 411) {
+        if ($generation -ge 411) {
             $mesh = Source 'src/Presentation/EtgMultiplayerPlayerMeshes.cs'
             One $mesh '^        private sealed class PlayerMeshIdCursorCore\b.*?^        \}'
             One $mesh '^        private readonly PlayerMeshIdCursorCore playerMeshIdCursor = [^;]+;'
@@ -214,10 +214,30 @@ public static class M6Admission {
         Check(currentHost.Receive(badContent)==2 && currentHost.Receive(new byte[6])==4,"411 content/short reasons");
         Check(!currentPeer.Assigned(new byte[67]) && !currentPeer.Pinned,"411 short assignment");
         Check(currentPeer.Assigned(slot411) && currentPeer.Pinned,"411 same-generation pin");
+        M412.Gate liveHost=new M412.Gate(), livePeer=new M412.Gate();
+        M411.Gate lastPeer=new M411.Gate();
+        byte[] hello412=livePeer.Hello();
+        Check(hello412.Length==80 && hello412[6]==255 && BitConverter.ToInt32(hello412,60)==412,"412 Hello wire");
+        Check(liveHost.Receive(hello411)==4 && currentHost.Receive(hello412)==4,"411/412 Hello both rejected");
+        Check(liveHost.Receive(hello412)==0,"412 Hello admitted");
+        byte[] slot412=liveHost.Assign(hello412);
+        Check(slot412.Length==68 && slot412[7]==255 && BitConverter.ToInt32(slot412,48)==412,"412 SlotAssign wire");
+        Check(!livePeer.Assigned(currentHost.Assign(hello412)) && !livePeer.Pinned,"411 assignment cannot pin 412");
+        Check(!lastPeer.Assigned(liveHost.Assign(hello411)) && !lastPeer.Pinned,"412 assignment cannot pin 411");
+        foreach(int offset in new int[]{6,60,61,62,63}) {
+            byte[] bad=(byte[])hello412.Clone(); bad[offset]^=1; Check(liveHost.Receive(bad)==4,"412 Hello wire/revision byte "+offset);
+        }
+        foreach(int offset in new int[]{7,48,49,50,51}) {
+            byte[] bad=(byte[])slot412.Clone(); bad[offset]^=1; Check(!livePeer.Assigned(bad) && !livePeer.Pinned,"412 assignment byte "+offset);
+        }
+        byte[] badLiveContent=(byte[])hello412.Clone(); badLiveContent[40]^=1;
+        Check(liveHost.Receive(badLiveContent)==2 && liveHost.Receive(new byte[6])==4,"412 content/short reasons");
+        Check(!livePeer.Assigned(new byte[67]) && !livePeer.Pinned,"412 short assignment");
+        Check(livePeer.Assigned(slot412) && livePeer.Pinned,"412 same-generation pin");
         return checks;
     }
 }
 '@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/warn:0'
 $checks = [M6Admission]::Run()
-"M6_ADMISSION PASS checks=$checks baseline=$prior wire=255 409<->410 and 410<->411 rejected; same-generation admitted (Hello + SlotAssign); offline C#5, native=false network=false"
+"M6_ADMISSION PASS checks=$checks baseline=$prior wire=255 409<->410, 410<->411 and 411<->412 rejected; same-generation admitted (Hello + SlotAssign); offline C#5, native=false network=false"

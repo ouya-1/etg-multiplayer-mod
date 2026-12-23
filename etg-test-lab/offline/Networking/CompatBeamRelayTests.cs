@@ -267,6 +267,7 @@ namespace UnityEngine
     {
         public static int frameCount = 1;
         public static float unscaledTime = 1f;
+        public static float unscaledDeltaTime = .016f;
     }
 
     public static class Mathf
@@ -395,8 +396,8 @@ public class BasicBeamController : BeamController
     public BasicBeamController m_reflectedBeam;
     public void FrameUpdate() { FrameUpdateInvocations++; }
 }
-public class RaidenBeamController : BeamController { }
-public class ReverseBeamController : BeamController { }
+public class RaidenBeamController : BeamController { public tk2dTiledSprite m_sprite; public tk2dBaseSprite ImpactRenderer; }
+public class ReverseBeamController : BeamController { public tk2dTiledSprite m_sprite; public tk2dBaseSprite ImpactRenderer; }
 public class ModuleShootData { public BeamController beam; }
 
 public class Projectile : Component
@@ -502,6 +503,7 @@ public class Gun : PickupObject
     public ProjectileVolleyData Volley { get { return RawSourceVolley; } }
     public List<int> DuctTapeMergedGunIDs;
     public List<ModuleShootData> ActiveBeams;
+    public readonly Dictionary<ProjectileModule,ModuleShootData> RuntimeModuleData = new Dictionary<ProjectileModule,ModuleShootData>();
     public ProjectileModule singleModule = new ProjectileModule();
     public T[] GetComponents<T>() where T : class { return new T[0]; }
     public void GetComponents<T>(List<T> output) where T : class { output.Clear(); }
@@ -604,6 +606,8 @@ namespace EtgMultiplayer
 #if PR14_CANDIDATE
         private sealed class WeaponState
         {
+            internal WeaponState operationReplay { get { return this; } }
+            internal ushort PrimaryId, SecondaryId;
             internal ShadowShotHand primaryShot, secondaryShot;
             internal readonly Dictionary<int, RemoteSecondarySample> remoteSecondarySamples = new Dictionary<int, RemoteSecondarySample>();
         }
@@ -1193,6 +1197,30 @@ namespace EtgMultiplayer
 
         private static void RunCandidateDeepSuite(EtgMultiplayerPlugin mod, int undeclaredWire, int declaredWire, int passiveWire)
         {
+            byte[] impact = new byte[CompatBeamMeshWire.ImpactSize];
+            int offset = CompatBeamMeshWire.ImpactOffset;
+            impact[4] = 0x79; impact[7] = ProtocolRevision; impact[6] = 4; impact[26] = 4; impact[8] = 1;
+            impact[12] = 1; impact[16] = 7; impact[20] = 6;
+            impact[offset] = 3; impact[offset+1] = 1; impact[offset+4] = 2; impact[offset+8] = 1;
+            Check("impact/quad", impact.Length == 130 && IsCompletePlayerMesh(impact));
+            CompatBeamMeshCodec.TrailPacket impactRoute;
+            Check("impact/not-trail", CompatBeamMeshCodec.TryReadRoute(false,impact,IsCompletePlayerMesh,out impactRoute)
+                && object.ReferenceEquals(impactRoute.Canonical,impact) && impactRoute.Associated==null);
+            foreach (int index in new int[] { 6, 26, offset, offset+1, offset+4, offset+8 })
+            {
+                byte[] broken = (byte[])impact.Clone(); broken[index] = 0;
+                Check("impact/missing-"+index, !IsCompletePlayerMesh(broken));
+            }
+            foreach (int index in new int[] { 22, 28, offset, offset+1, offset+2 })
+            {
+                byte[] broken = (byte[])impact.Clone(); broken[index] = 16;
+                Check("impact/invalid-"+index, !IsCompletePlayerMesh(broken));
+            }
+            impact[offset+4] = 1;
+            Check("impact/self-reference", !IsCompletePlayerMesh(impact));
+            impact[offset+4] = 2;
+            Array.Resize(ref impact, impact.Length - 1);
+            Check("impact/truncated", !IsCompletePlayerMesh(impact));
             // 4a: Policy truth table
             Check("policy/non-primary-never-relayed",
                 !CompatBeamRelayPolicy.ShouldRelayLocalBeamVia0x79(true, false, false, false, false));
