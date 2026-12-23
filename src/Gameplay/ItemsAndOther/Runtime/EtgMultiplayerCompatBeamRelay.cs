@@ -88,7 +88,7 @@ namespace EtgMultiplayer
         // Common 0x79 shape; non-beam mesh kinds are valid here too.
         internal static bool IsCompleteShape(PacketSlice packet, byte revision)
         {
-            if (packet.Length < HeaderSize || packet[7] != revision) return false;
+            if (packet.Length < HeaderSize || packet[7] != revision || packet[20] == 5) return false;
             if (packet[20] == StraightBeamKind)
                 return packet.Length == StraightBytes && packet[6] == 1;
             int count = packet[6], total = packet.ReadUInt16(26), start = packet.ReadUInt16(28);
@@ -97,6 +97,18 @@ namespace EtgMultiplayer
                 && start < total && start % ChunkVertices == 0
                 && count == Math.Min(ChunkVertices, total - start)
                 && packet.Length == HeaderSize + count * VertexSize;
+        }
+
+        internal static bool IsAssociatedShape(byte[] data, int at, int size, byte revision, bool negotiated)
+        {
+            if (!negotiated || data == null || at < 0 || size < HeaderSize + 24
+                || at > data.Length - size || data[at+4] != MsgPlayerMesh || data[at+20] != 5
+                || data[at+7] != revision) return false;
+            byte[] wire = new byte[size];
+            Buffer.BlockCopy(data, at, wire, 0, size);
+            byte[] canonical; uint id; ulong lease;
+            return CompatBeamMeshCodec.TryNormalizeTrail(true, wire,
+                delegate(byte[] p) { return IsCompleteShape(new PacketSlice(p), revision); }, out canonical, out id, out lease);
         }
 
         public const int MaxLocalMeshes = 128;
@@ -189,6 +201,66 @@ namespace EtgMultiplayer
         }
     }
 
+    // One authenticated PlayerShotOwnerLease owns one book. Never store or compare a
+    // local pool generation here: the opaque production lease belongs to the source.
+    internal sealed class RemoteTrailBindingBook
+    {
+        private const int Limit = 4096;
+        private readonly Dictionary<uint, uint> meshShots = new Dictionary<uint, uint>();
+        private readonly Dictionary<uint, ulong> shotLeases = new Dictionary<uint, ulong>();
+        private readonly Dictionary<ulong, uint> leaseShots = new Dictionary<ulong, uint>();
+        private readonly HashSet<uint> retiredArt = new HashSet<uint>();
+        private readonly Dictionary<uint, uint> visibleArt = new Dictionary<uint, uint>();
+        private readonly Dictionary<uint, ulong> frozenShotArt = new Dictionary<uint, ulong>();
+        internal static ulong ArtKey(byte kind, ushort template, byte module, byte variant)
+        { return ((ulong)kind << 32) | ((ulong)template << 16) | ((ulong)module << 8) | variant; }
+        internal void RememberArt(uint shot, ulong art)
+        { if (shot != 0 && !frozenShotArt.ContainsKey(shot) && shotLeases.ContainsKey(shot)) frozenShotArt.Add(shot, art); }
+        internal bool MatchesArt(uint shot, ulong art)
+        { ulong old; return frozenShotArt.TryGetValue(shot, out old) && old == art; }
+        internal bool IsSuppressed(uint shot) { return retiredArt.Contains(shot) || visibleArt.ContainsKey(shot); }
+
+        // A draw decision belongs to the frozen mesh -> shot -> source lease in THIS book.
+        // The remote lease is opaque; it is never compared with a receiver-local pool index.
+        internal bool SetDrawable(uint mesh, bool drawable, bool terminal, out uint shot)
+        {
+            if (!meshShots.TryGetValue(mesh, out shot) || shot == 0) return false;
+            uint current;
+            if (terminal) { retiredArt.Add(shot); visibleArt.Remove(shot); }
+            else if (drawable && !retiredArt.Contains(shot)) visibleArt[shot] = mesh;
+            else if (visibleArt.TryGetValue(shot, out current) && current == mesh) visibleArt.Remove(shot);
+            return true;
+        }
+
+        internal bool Allows(uint mesh, uint shot, ulong sourceLease)
+        {
+            if (mesh == 0 || (shot == 0) != (sourceLease == 0)) return false;
+            uint oldShot;
+            if (meshShots.TryGetValue(mesh, out oldShot) && oldShot != shot) return false;
+            ulong oldLease;
+            if (shot != 0 && shotLeases.TryGetValue(shot, out oldLease) && oldLease != sourceLease)
+                return false;
+            uint leasedShot;
+            if (sourceLease != 0 && leaseShots.TryGetValue(sourceLease, out leasedShot) && leasedShot != shot) return false;
+            // At capacity retain every old decision. Canonical traffic remains available,
+            // but no new mesh can later convert from an unrecorded plain fragment.
+            return shot == 0 || meshShots.ContainsKey(mesh) || meshShots.Count < Limit;
+        }
+
+        // Called only after semantic validation and admission of a new fragment.
+        internal void Remember(uint mesh, uint shot, ulong sourceLease)
+        {
+            // Validate every key before mutating any index (including direct callers).
+            if (!Allows(mesh, shot, sourceLease)) return;
+            if (meshShots.Count < Limit && !meshShots.ContainsKey(mesh)) meshShots.Add(mesh, shot);
+            if (shot != 0 && !shotLeases.ContainsKey(shot))
+            {
+                shotLeases.Add(shot, sourceLease);
+                leaseShots.Add(sourceLease, shot);
+            }
+        }
+    }
+
     internal static class CompatBeamMeshCodec
     {
         [StructLayout(LayoutKind.Explicit)]
@@ -227,6 +299,97 @@ namespace EtgMultiplayer
         internal static int PacketLength(int chunkVertexCount)
         {
             return CompatBeamMeshWire.HeaderSize + chunkVertexCount * CompatBeamMeshWire.VertexSize;
+        }
+
+        // Validate canonical bytes using the caller's original, context-aware route. Never
+        // accept the wrapper's lengths as a substitute for material/asset/fragment checks.
+        private const byte AssociatedKind = 5;
+        private const int AssociationTail = 24;
+        internal enum AssociationRole : byte { SameArtTrail = 1, BeamBody = 2, BeamImpact = 3 }
+
+        private static bool AssociationShape(byte[] frame, byte baseKind, int length)
+        {
+            if (frame == null || length < CompatBeamMeshWire.HeaderSize || length > frame.Length
+                || frame[4] != CompatBeamMeshWire.MsgPlayerMesh || baseKind < 1 || baseKind > 4
+                || (frame[22] & ~CompatBeamMeshWire.AllowedFlagsMask) != 0) return false;
+            if (baseKind == CompatBeamMeshWire.StraightBeamKind)
+                return length == CompatBeamMeshWire.StraightBytes && frame[6] == 1;
+            int count = frame[6], total = ReadUInt16(frame,26), start = ReadUInt16(frame,28);
+            return count > 0 && count <= CompatBeamMeshWire.ChunkVertices && (count & 3) == 0
+                && total > 0 && total <= CompatBeamMeshWire.MaxVertices && (total & 3) == 0
+                && start < total && start % CompatBeamMeshWire.ChunkVertices == 0
+                && count == Math.Min(CompatBeamMeshWire.ChunkVertices, total - start)
+                && frame[55] == 0 && length == PacketLength(count);
+        }
+
+        internal static bool TryWrapTrail(bool negotiated, byte[] canonical, uint shotId,
+            ulong productionLease, out byte[] wire)
+        {
+            wire = null;
+            if (!negotiated || shotId == 0 || productionLease == 0 || canonical == null
+                || canonical.Length < CompatBeamMeshWire.HeaderSize
+                || !AssociationShape(canonical, canonical[20], canonical.Length)) return false;
+            int n = canonical.Length;
+            byte[] b = new byte[n + AssociationTail];
+            Buffer.BlockCopy(canonical,0,b,0,n);
+            b[n] = b[20]; b[20] = AssociatedKind; b[n+1] = (byte)AssociationRole.SameArtTrail;
+            b[n+2] = b[n+3] = 0xff;
+            WriteUInt32(b,n+4,shotId);
+            WriteUInt32(b,n+8,(uint)productionLease); WriteUInt32(b,n+12,(uint)(productionLease >> 32));
+            wire = b;
+            return true;
+        }
+
+        internal static bool TryNormalizeTrail(bool negotiated, byte[] wire,
+            Func<byte[],bool> validateCanonical, out byte[] canonical, out uint shotId, out ulong productionLease)
+        {
+            canonical = null; shotId = 0; productionLease = 0;
+            if (!negotiated || validateCanonical == null || wire == null
+                || wire.Length < CompatBeamMeshWire.HeaderSize + AssociationTail || wire[20] != AssociatedKind) return false;
+            int n = wire.Length - AssociationTail;
+            if (!AssociationShape(wire, wire[n], n)) return false;
+            // Roles 2 and 3 are deliberately unimplemented; do not relay or claim visibility.
+            if (wire[n+1] != (byte)AssociationRole.SameArtTrail || wire[n+2] != 255 || wire[n+3] != 255
+                || ReadUInt32(wire,n+16) != 0 || ReadUInt32(wire,n+20) != 0) return false;
+            uint id = ReadUInt32(wire,n+4);
+            ulong lease = ReadUInt32(wire,n+8) | ((ulong)ReadUInt32(wire,n+12) << 32);
+            if (id == 0 || lease == 0) return false;
+            byte[] b = new byte[n]; Buffer.BlockCopy(wire,0,b,0,n); b[20] = wire[n];
+            if (!validateCanonical(b)) return false;
+            canonical = b; shotId = id; productionLease = lease;
+            return true;
+        }
+
+        // A relay may preserve source-provided metadata, but never synthesizes identity for
+        // an unassociated sender. Both layouts retain the admitted origin slot and binding.
+        internal struct TrailPacket
+        {
+            internal byte[] Canonical, Associated;
+            internal uint ShotId;
+            internal ulong SourceLease;
+
+            internal byte[] ForRecipient(bool negotiated)
+            {
+                return negotiated && Associated != null ? Associated : Canonical;
+            }
+        }
+
+        internal static bool TryReadRoute(bool negotiated, byte[] input, Func<byte[], bool> validShape,
+            out TrailPacket route)
+        {
+            route = default(TrailPacket);
+            byte kind;
+            if (!TryPeekPacketKind(input, out kind) || validShape == null) return false;
+            if (kind != AssociatedKind)
+            {
+                if (kind < 1 || kind > 4 || !validShape(input)) return false;
+                route.Canonical = input;
+                return true;
+            }
+            if (!TryNormalizeTrail(negotiated, input, validShape, out route.Canonical,
+                out route.ShotId, out route.SourceLease)) return false;
+            route.Associated = input;
+            return true;
         }
 
         internal static bool TryPeekPacketKind(byte[] packet, out byte kind)

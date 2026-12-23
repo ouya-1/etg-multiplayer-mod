@@ -161,6 +161,7 @@ namespace EtgMultiplayer
         private sealed class PlayerMeshIdCursorCore
         {
             private uint nextPlayerMeshId;
+            internal bool NonWrapping;
 
             internal uint CurrentId { get { return nextPlayerMeshId; } }
 
@@ -168,13 +169,17 @@ namespace EtgMultiplayer
             {
                 unchecked
                 {
+                    if (NonWrapping && nextPlayerMeshId == uint.MaxValue) return 0;
                     if (++nextPlayerMeshId == 0) ++nextPlayerMeshId;
                     return nextPlayerMeshId;
                 }
             }
 
             // The staged maximum is published only after the recovery snapshot is revalidated.
-            internal void PublishRecoveredId(uint recoveredId) { nextPlayerMeshId = recoveredId; }
+            internal void PublishRecoveredId(uint recoveredId)
+            {
+                if (!NonWrapping || recoveredId >= nextPlayerMeshId) nextPlayerMeshId = recoveredId;
+            }
         }
 
         private readonly PlayerMeshIdCursorCore playerMeshIdCursor = new PlayerMeshIdCursorCore();
@@ -448,6 +453,19 @@ namespace EtgMultiplayer
             public PlayerMeshFrame frame;
             public bool isBeam;
             public bool isSubSprite;
+            // The representation is frozen before the first fragment of this mesh ID.
+            public bool formatFrozen;
+            public uint associatedShot;
+            public ulong associatedLease;
+            public bool FreezeTrailFormat(uint shotId, ulong lease)
+            {
+                if (!formatFrozen)
+                {
+                    formatFrozen = true;
+                    if (shotId != 0 && lease != 0) { associatedShot = shotId; associatedLease = lease; }
+                }
+                return shotId != 0 && lease != 0 && associatedShot == shotId && associatedLease == lease;
+            }
             public TrackedLocalBeam trackedBeam;
             public bool seenOnBeam;
             public Vector3 lastSentOrigin;
@@ -498,7 +516,7 @@ namespace EtgMultiplayer
             public enum Phase { StartPending, DetachedVerifiedAwaitingGeometry, Bound, Closed }
             public Phase phase;
             public bool closed { get { return phase == Phase.Closed; } set { if (value) phase = Phase.Closed; } }
-            public bool originalEnded, beamSource;
+            public bool originalEnded, beamSource, sampledSameArt;
             public object frozenRenderer;
             public LocalPlayerMesh firstRegistration;
             public uint firstRegistrationId;
@@ -989,6 +1007,8 @@ namespace EtgMultiplayer
                 scope = lifetime, owner = p.Owner, slot = slot, floor = floor, session = session, epoch = epoch, bindingId = binding,
                 frozenCollection = sprite.Collection, frozenRenderer = sprite.renderer, beamSource = beamOwner || beamChild,
                 firstRegistration = existing, firstRegistrationId = registered ? existing.frame.shot.id : 0,
+                sampledSameArt = shot != null && !shot.shell && !beamOwner && !beamChild
+                    && ReferenceEquals(shot.sampledTrailArt, sprite) && (shot.frame.flags & PlayerShotTerminalReplay) == 0,
                 lease = shot != null ? shot.productionLease : 0,
                 shotId = shot != null ? shot.frame.id : 0, frozenSprite = sprite, filter = filter, resolvedPart = resolvedPart,
                 description = new NetworkProjectile { owner = desc.owner, kind = desc.kind, template = desc.template,
@@ -1440,7 +1460,13 @@ namespace EtgMultiplayer
             local.trail = source;
             PlayerShot shot;
             if (!expired && localPlayerShots.TryGetValue(source.projectile, out shot))
+            {
+                if (shot.frame.id == source.shotId && shot.productionLease == source.lease && ReferenceEquals(shot.sampledTrailArt, sprite))
+                    shot.fallbackFormat = TeamEntryWire.AssociationTransportReady && source.sampledSameArt
+                        && SameTrailBinding(source, source.filter, local) && TrailScopeCurrent(source)
+                        && local.FreezeTrailFormat(source.shotId, source.lease);
                 BindRegisteredTrailArt(shot, sprite, source.shotId, source.lease);
+            }
             if (beamChild) { local.trackedBeam = null; local.seenOnBeam = false; }
         }
 
@@ -1531,6 +1557,8 @@ namespace EtgMultiplayer
                 return;
             }
             // Keep the frame arrays and send list when a piercing effect disappears and returns.
+            uint meshId = playerMeshIdCursor.AllocateMeshId();
+            if (meshId == 0) return; // Never alias the unversioned 0x7A namespace.
             LocalPlayerMesh captured = tracked != null && recycledBeamMeshes.Count != 0
                 ? recycledBeamMeshes.Pop() : null;
             PlayerMeshFrame frame = captured != null ? captured.frame : new PlayerMeshFrame();
@@ -1549,8 +1577,9 @@ namespace EtgMultiplayer
                 frame.shot.kind = description.kind; frame.shot.template = description.template;
                 frame.shot.module = description.module; frame.shot.variant = description.variant;
             }
-            frame.shot.id = playerMeshIdCursor.AllocateMeshId();
+            frame.shot.id = meshId;
             if (captured == null) captured = new LocalPlayerMesh();
+            captured.formatFrozen = false; captured.associatedShot = 0; captured.associatedLease = 0;
             captured.RememberSource(description);
             captured.projectile = registered != null ? registered.projectile : projectile;
             captured.sprite = sprite;
@@ -2466,6 +2495,100 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private sealed class RemoteTrailScope
+        {
+            internal PlayerShotOwnerLease owner;
+            internal readonly RemoteTrailBindingBook book = new RemoteTrailBindingBook();
+        }
+        private RemoteTrailScope[] remoteTrailScopes;
+
+        private bool TrailFallbackSuppressed(PlayerShot shot)
+        {
+            int slot = shot.frame.owner;
+            RemoteTrailScope scope = remoteTrailScopes == null ? null : remoteTrailScopes[slot];
+            return (shot.frame.flags & CompatShotShell.FallbackOnly) != 0 && scope != null && ReferenceEquals(scope.owner, shot.ownerLease) && scope.book.IsSuppressed(shot.frame.id)
+                && scope.book.MatchesArt(shot.frame.id, RemoteTrailBindingBook.ArtKey(shot.frame.kind,
+                    shot.frame.template, shot.frame.module, shot.frame.variant));
+        }
+
+        private void SetTrailMeshDisplay(int slot, uint mesh, bool drawable, bool terminal)
+        {
+            RemoteTrailScope scope = remoteTrailScopes == null ? null : remoteTrailScopes[slot];
+            uint id;
+            if (scope == null || !scope.book.SetDrawable(mesh, drawable, terminal, out id)) return;
+            ulong key = PlayerShotKey(slot, id);
+            PlayerShot shot;
+            if (!teammateShots.TryGetValue(key, out shot) || !ReferenceEquals(scope.owner, shot.ownerLease)
+                || !scope.book.MatchesArt(id, RemoteTrailBindingBook.ArtKey(shot.frame.kind, shot.frame.template,
+                    shot.frame.module, shot.frame.variant)) || !PlayerShotRenderCurrent(key, shot) || shot.visual == null
+                || shot.visual.renderer == null || !shot.visualPrimed) return;
+            shot.suppressFallbackArt = (shot.frame.flags & CompatShotShell.FallbackOnly) != 0 && scope.book.IsSuppressed(id);
+            bool visible = (shot.frame.flags & 1) != 0 && !shot.suppressFallbackArt;
+            shot.visual.renderer.enabled = visible;
+            shot.appliedVisible = visible;
+        }
+
+        private bool HandleRoutedPlayerMesh(CompatBeamMeshCodec.TrailPacket route, out PlayerShotOwnerLease relayLease)
+        {
+            relayLease = null;
+            byte[] packet = route.Canonical;
+            if (packet == null || packet.Length < CompatBeamMeshWire.HeaderSize) return false;
+            PlayerShotOwnerLease owner;
+            int slot = packet[5];
+            if (slot > MaxPeers || !TryPlayerShotOwner(slot, IsClient ? myFloor : hostFloorCounter,
+                currentEnvelopeBinding, out owner)) return false;
+            uint mesh = BitConverter.ToUInt32(packet, 8);
+            bool ended = endedPlayerMeshes.Contains(PlayerShotKey(slot, mesh));
+            // An ordinary packet cannot establish which 77 an earlier 7A retired.
+            bool endedAssociation = ended && route.Associated != null && route.ShotId != 0
+                && route.SourceLease != 0 && (packet[20] == 1 || packet[20] == 2);
+            if (ended && !endedAssociation) return true;
+            RemoteTrailScope scope = remoteTrailScopes == null ? null : remoteTrailScopes[slot];
+            RemoteTrailBindingBook book = scope != null && ReferenceEquals(scope.owner, owner) ? scope.book : null;
+            if (book != null && !book.Allows(mesh, route.ShotId, route.SourceLease))
+            {
+                meshConflictRejects++;
+                return false;
+            }
+            // Neither invalid geometry nor a duplicate/stale fragment reserves an identity.
+            bool ok = HandlePlayerMesh(packet, out relayLease);
+            // HandlePlayerMesh validated the legacy header and the current owner before
+            // its tombstone return. No render slot, dirty entry or forwarding lease is created.
+            if (ok && (endedAssociation || ReferenceEquals(relayLease, owner)))
+            {
+                if (book == null)
+                {
+                    if (remoteTrailScopes == null) remoteTrailScopes = new RemoteTrailScope[MaxPeers + 1];
+                    scope = new RemoteTrailScope { owner = owner };
+                    remoteTrailScopes[slot] = scope;
+                    book = scope.book;
+                }
+                book.Remember(mesh, route.ShotId, route.SourceLease);
+                if (route.ShotId != 0 && (packet[20] == 1 || packet[20] == 2))
+                    book.RememberArt(route.ShotId, RemoteTrailBindingBook.ArtKey(packet[20],
+                        BitConverter.ToUInt16(packet, 16), packet[18], packet[19]));
+                if (endedAssociation) SetTrailMeshDisplay(slot, mesh, false, true);
+            }
+            return ok;
+        }
+
+        private bool HandleTransportPlayerMesh(byte[] packet, out PlayerShotOwnerLease relayLease)
+        {
+            // On the client, the authenticated transport peer is the host, not the
+            // originating player named by the floor envelope. Never infer capability by slot.
+            Peer host;
+            if (IsClient && TeamEntryWire.AssociationTransportReady && peers.TryGetValue(manualPeer, out host)
+                && host.associatedMeshes)
+            {
+                relayLease = null;
+                CompatBeamMeshCodec.TrailPacket route;
+                if (!CompatBeamMeshCodec.TryReadRoute(true, packet, IsCompletePlayerMesh, out route)) return false;
+                return HandleRoutedPlayerMesh(route, out relayLease);
+            }
+            if (packet != null && packet.Length > 20 && packet[20] == 5) { relayLease = null; return false; }
+            return HandlePlayerMesh(packet, out relayLease);
+        }
+
         private bool HandlePlayerMesh(byte[] packet, out PlayerShotOwnerLease relayLease)
         {
             relayLease = null;
@@ -2808,6 +2931,11 @@ namespace EtgMultiplayer
                 : (source.renderer != null ? source.renderer.sortingLayerName : "Default");
             remote.renderer.sortingOrder = frame.order;
             remote.renderer.enabled = (frame.flags & 1) != 0;
+            if (remoteTrailScopes != null)
+                SetTrailMeshDisplay(frame.shot.owner, frame.shot.id,
+                    remote.renderer.enabled && sharedMat != null && remote.renderer.sharedMaterial == sharedMat
+                    && remote.renderer.gameObject.activeInHierarchy && PlayerShotHasIndexedMesh(remote.mesh),
+                    !remote.renderer.enabled);
             UpdatePrimaryBeamMesh(ref remote.primaryBeamGroup, frame.shot.owner, frame.shot.id,
                 frame.shot.template, remote.beamType, frame.flags, remote.renderer);
         }
@@ -2821,8 +2949,24 @@ namespace EtgMultiplayer
             {
                 Buffer.BlockCopy(packet, 0, canonical, 0, packet.Length);
                 canonical[5] = (byte)peer.assignedSlot;
+                // Authenticate the sending connection before reading its optional trailer.
+                // Older/unassociated sources stay canonical for *all* destinations.
+                CompatBeamMeshCodec.TrailPacket route = default(CompatBeamMeshCodec.TrailPacket);
+                route.Canonical = canonical;
+                if (!ending && canonical.Length > 20 && canonical[20] == 5
+                    && (!TeamEntryWire.AssociationTransportReady || !CompatBeamMeshCodec.TryReadRoute(
+                        peer.associatedMeshes, canonical, IsCompletePlayerMesh, out route))) return;
                 PlayerShotOwnerLease lease;
-                bool handled = ending ? HandlePlayerMeshEnds(canonical, out lease) : HandlePlayerMesh(canonical, out lease);
+                bool handled = ending ? HandlePlayerMeshEnds(canonical, out lease)
+                    : TeamEntryWire.AssociationTransportReady && peer.associatedMeshes
+                        ? HandleRoutedPlayerMesh(route, out lease) : HandlePlayerMesh(route.Canonical, out lease);
+                // A valid role-1 fragment following a known End carries the missing
+                // association, not a live mesh. Repeat the existing End to modern
+                // destinations only; never put retired drawable geometry back on the other channel.
+                bool terminalProof = handled && lease == null && !ending && route.Associated != null
+                    && (route.Canonical[20] == 1 || route.Canonical[20] == 2)
+                    && endedPlayerMeshes.Contains(PlayerShotKey(peer.assignedSlot, BitConverter.ToUInt32(route.Canonical, 8)))
+                    && TryPlayerShotOwner(peer.assignedSlot, IsClient ? myFloor : hostFloorCounter, currentEnvelopeBinding, out lease);
                 bool forwardToPeers = handled && lease != null;
                 if (!forwardToPeers) return;
                 if (ending)
@@ -2835,12 +2979,36 @@ namespace EtgMultiplayer
                     if (recipient != peer && recipient.assignedSlot > 0) { hasOtherRecipient = true; break; }
                 }
                 if (!hasOtherRecipient) return;
-                byte[] wrapped = EnvelopeCodec.RentForSend(canonical, canonical.Length, WireProtocol.ScopeFloor,
+                byte[] wrapped = EnvelopeCodec.RentForSend(route.Canonical, route.Canonical.Length, WireProtocol.ScopeFloor,
                     (ushort)lease.floor, lease.epoch, lease.session, lease.binding);
                 try
                 {
                     foreach (Peer recipient in peers.Values)
-                        if (recipient != peer && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
+                    {
+                        if (recipient == peer || recipient.assignedSlot <= 0) continue;
+                        if (terminalProof)
+                        {
+                            if (!recipient.associatedMeshes) continue;
+                            byte[] end = RentPacketBuffer(12);
+                            try
+                            {
+                                Buffer.BlockCopy(route.Canonical, 0, end, 0, 12);
+                                end[4] = MsgPlayerMeshEnds; end[6] = 1;
+                                byte[] proof = EnvelopeCodec.RentForSend(end, 12, WireProtocol.ScopeFloor,
+                                    (ushort)lease.floor, lease.epoch, lease.session, lease.binding);
+                                try { SendTo(proof, recipient.handle); }
+                                finally { EnvelopeCodec.ReturnAfterSend(proof); }
+                            }
+                            finally { ReturnPacketBuffer(end); }
+                            continue;
+                        }
+                        byte[] selected = route.ForRecipient(recipient.associatedMeshes);
+                        if (ReferenceEquals(selected, route.Canonical)) { SendTo(wrapped, recipient.handle); continue; }
+                        byte[] extended = EnvelopeCodec.RentForSend(selected, selected.Length, WireProtocol.ScopeFloor,
+                            (ushort)lease.floor, lease.epoch, lease.session, lease.binding);
+                        try { SendTo(extended, recipient.handle); }
+                        finally { EnvelopeCodec.ReturnAfterSend(extended); }
+                    }
                 }
                 finally { EnvelopeCodec.ReturnAfterSend(wrapped); }
             }
@@ -2929,6 +3097,7 @@ namespace EtgMultiplayer
                 if (id == 0) continue;
                 ulong key = PlayerShotKey(slot, id);
                 endedPlayerMeshes.Add(key);
+                SetTrailMeshDisplay(slot, id, false, true);
                 // Plan 8.4 step 6: an ending releases both in-flight slots and
                 // the rendered mesh, so no late fragment can keep counting
                 // bytes or resurrect the beam.
@@ -2978,6 +3147,7 @@ namespace EtgMultiplayer
 
         private void RetirePlayerMeshes(int slot)
         {
+            if (remoteTrailScopes != null && slot >= 0 && slot < remoteTrailScopes.Length) remoteTrailScopes[slot] = null;
             if (genericBeamReceiver != null) genericBeamReceiver.RetireSlot(slot);
             foreach (ulong key in new List<ulong>(pendingPlayerMeshes.Keys))
                 if ((int)(key >> 32) == slot) ReleaseMeshSlot(key, false);
@@ -3004,6 +3174,7 @@ namespace EtgMultiplayer
         {
             RemotePlayerMesh remote;
             if (!teammateMeshes.TryGetValue(key, out remote)) return;
+            if (remote.frame != null) SetTrailMeshDisplay(remote.frame.shot.owner, remote.frame.shot.id, false, true);
             teammateMeshes.Remove(key);
             dirtyStandardMeshKeys.Remove(key);
             RecycleOrDestroyPlayerMeshVisual(remote);
@@ -3182,13 +3353,37 @@ namespace EtgMultiplayer
                     return;
                 }
             }
-            IReadySendBatch batch = IsClient && local.sendQueue.Count - local.sentChunks > 1
+            if (TeamEntryWire.AssociationTransportReady && !local.formatFrozen)
+            {
+                PlayerTrailSource trail = local.trail;
+                if (trail != null && trail.sampledSameArt && trail.shotId != 0 && trail.lease != 0
+                    && SameTrailBinding(trail, trail.filter, local) && TrailScopeCurrent(trail))
+                    local.FreezeTrailFormat(trail.shotId, trail.lease);
+                else local.FreezeTrailFormat(0, 0);
+            }
+            IReadySendBatch batch = local.associatedShot == 0 && IsClient && local.sendQueue.Count - local.sentChunks > 1
                 ? activeTransport as IReadySendBatch : null;
             int ready = 0;
             while (local.sentChunks < local.sendQueue.Count)
             {
                 byte[] packet = local.sendQueue[local.sentChunks];
-                if (batch != null)
+                if (local.associatedShot != 0)
+                {
+                    // There is no canonical-first publication or retry promotion. A malformed
+                    // extended form is not sent as an unassociated replacement to a capable peer.
+                    byte[] extended;
+                    bool valid = CompatBeamMeshCodec.TryWrapTrail(true, packet, local.associatedShot, local.associatedLease, out extended);
+                    if (IsClient)
+                    {
+                        Peer host;
+                        if (peers.TryGetValue(manualPeer, out host) && (!host.associatedMeshes || valid))
+                            SendWorldPacket(host.associatedMeshes ? extended : packet, manualPeer);
+                    }
+                    else foreach (Peer target in peers.Values)
+                        if (target.assignedSlot > 0 && (!target.associatedMeshes || valid))
+                            SendWorldPacket(target.associatedMeshes ? extended : packet, target.handle);
+                }
+                else if (batch != null)
                 {
                     int count = packet[6];
                     int slot = count == PlayerMeshChunkVertices ? local.sentChunks
@@ -3499,6 +3694,7 @@ namespace EtgMultiplayer
             rejectedMeshSequences.Clear();
             pendingPlayerMeshEnds.Clear();
             endedPlayerMeshes.Clear();
+            remoteTrailScopes = null;
             meshQueuedSendBytes = 0;
             meshTier0Cursor = 0;
             meshTier1Cursor = 0;

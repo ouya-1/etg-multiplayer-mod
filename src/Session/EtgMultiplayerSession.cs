@@ -206,7 +206,17 @@ namespace EtgMultiplayer
         // on both Hello and SlotAssign. Include the required layout in both offers.
         private void StampSessionOffer(byte[] packet)
         {
-            if (packet[4] == MsgHello) packet[7] |= HelloBoundVisualPages;
+            if (packet[4] == MsgHello)
+            {
+                packet[7] |= HelloBoundVisualPages;
+                if (TeamEntryWire.AssociationTransportReady && admissionAttemptId != Guid.Empty)
+                {
+                    packet[7] |= TeamEntryWire.AssociationBit;
+                    associatedMeshOfferAttempt = admissionAttemptId;
+                }
+            }
+            else if (packet[4] == MsgSlotAssign && TeamEntryWire.CatalogOffset(packet) == TeamEntryWire.AssignmentSize + 1)
+                playerMeshIdCursor.NonWrapping = true;
             CompatCatalogHello.Write(packet, packet.Length - CompatCatalogHello.TrailerBytes,
                 pickupWireMap.CatalogStamp, pickupWireMap.LayoutStamp ^ BoundSessionLayoutMask);
         }
@@ -227,7 +237,7 @@ namespace EtgMultiplayer
             finally { packet[ContentManifest.HelloSize + 8] ^= BoundSessionLayoutMask; }
         }
 
-        private Guid assignedAdmissionAttempt;
+        private Guid assignedAdmissionAttempt, associatedMeshOfferAttempt;
         // Bound visual pages (0x3E/6) and run-qualified character retries (0xE9)
         // require a distinct C402 layout. Leave the saved catalog and blank ACK bit intact.
         private const byte HelloBoundVisualPages = 1 << 4;
@@ -239,6 +249,9 @@ namespace EtgMultiplayer
         private bool TryAdmitSlotAssignment(byte[] data)
         {
             if (admissionAttemptId == Guid.Empty || ReadParticipantId(data, 8) != participantId) return false;
+            int catalogOffset = TeamEntryWire.CatalogOffset(data);
+            if (catalogOffset < 0 || (catalogOffset != TeamEntryWire.AssignmentSize
+                && associatedMeshOfferAttempt != admissionAttemptId)) return false;
             Guid session = ReadParticipantId(data, 24);
             uint binding = BitConverter.ToUInt32(data, 40);
             bool sameAttempt = assignedAdmissionAttempt == admissionAttemptId;
@@ -249,7 +262,7 @@ namespace EtgMultiplayer
             }
             else if (sameAttempt || retiredAssignmentWires.Contains(session)) return false;
             if (LocalContentFingerprint() == 0u || !CompatCatalogHello.Matches(data,
-                TeamEntryWire.AssignmentSize, pickupWireMap.CatalogStamp,
+                catalogOffset, pickupWireMap.CatalogStamp,
                 pickupWireMap.LayoutStamp ^ BoundSessionLayoutMask)) return false;
 
             // A second reconnect must not reopen an already superseded host wire
@@ -299,7 +312,8 @@ namespace EtgMultiplayer
             bool complete;
             if (type == MsgWorldEnvelope)
                 complete = TryPrepareWorldEnvelope(wireData, offset, count, coalescedUnpackScratch,
-                    out envelope, out ownedInner, out batchCount);
+                    out envelope, out ownedInner, out batchCount)
+                    || (innerType == MsgPlayerMesh && TryPrepareAssociatedTrail(wireData, offset, count, from, out envelope));
             else if (type == StateFrameCoalesceWire.Message)
                 complete = false;
             else
@@ -515,8 +529,33 @@ namespace EtgMultiplayer
             }
         }
 
+        private Guid disabledMeshAssignmentWire, hostMeshLegacyWire;
+        private uint disabledMeshAssignmentBinding;
+
+        // SlotAssign carries no epoch or roster revision. Keep a base assignment
+        // sticky for the whole wire/binding, even across an epoch transition.
+        private bool AdmittedMeshAssignment(byte[] data)
+        {
+            Guid wire = ReadParticipantId(data, 24);
+            uint binding = BitConverter.ToUInt32(data, 40);
+            if (TeamEntryWire.CatalogOffset(data) != TeamEntryWire.AssignmentSize + 1)
+            {
+                disabledMeshAssignmentWire = wire;
+                disabledMeshAssignmentBinding = binding;
+                return false;
+            }
+            return wire != disabledMeshAssignmentWire || binding != disabledMeshAssignmentBinding;
+        }
+
         private void ApplyAdmittedSlot(byte[] data, Peer connection)
         {
+            connection.associatedMeshes = AdmittedMeshAssignment(data);
+            if (connection.associatedMeshes) playerMeshIdCursor.NonWrapping = true;
+            if (connection.associatedMeshes)
+            {
+                connection.marker77Wire = ReadParticipantId(data, 24); connection.marker77Binding = BitConverter.ToUInt32(data, 40);
+                connection.marker77Generation = connection.connectionGeneration; connection.marker77Handle = connection.handle;
+            }
             connection.checkpointDeflate = data[45] != 0;
             connection.playerShotShell = data[46] != 0;
             connection.stablePoof = data[47] != 0;

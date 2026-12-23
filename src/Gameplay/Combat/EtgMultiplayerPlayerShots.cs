@@ -384,6 +384,7 @@ namespace EtgMultiplayer
             public SourceSampleClock clock;
             public tk2dSprite visual;
             public bool shell, neutralVisual, derivedVisual;
+            public bool fallbackFormat, fallbackEligible, suppressFallbackArt;
             public tk2dBaseSprite sampledTrailArt, boundTrailArt;
             public ReplaySpriteMesh mesh;
             public PlayerShotAfterImage afterImage;
@@ -439,6 +440,7 @@ namespace EtgMultiplayer
         {
             shot.sampledTrailArt = shot.boundTrailArt = null;
             shot.productionLease = 0;
+            shot.fallbackFormat = shot.fallbackEligible = shot.suppressFallbackArt = false;
             shot.ownerLease = lease;
             if (shot.frame == null) shot.frame = new NetworkProjectile();
             NetworkProjectile frame = shot.frame;
@@ -1020,6 +1022,12 @@ namespace EtgMultiplayer
             }
             NetworkProjectile frame = shot.frame;
             if ((frame.flags & PlayerShotTerminalReplay) != 0) return;
+            // Only the exact sampled native art removed from the legacy visibility test
+            // is a fallback. Never promote a hidden, inactive or unrelated particle/root.
+            tk2dBaseSprite bound = shot.boundTrailArt;
+            shot.fallbackEligible = shot.fallbackFormat && (flags & 1) == 0 && bound != null
+                && SameBoundTrailArt(shot, shot.sampledTrailArt) && sprite == null && bound.Collection != null
+                && bound.renderer != null && bound.renderer.enabled && bound.renderer.gameObject.activeInHierarchy;
             frame.velocity = velocity;
             frame.position = position;
             frame.angle = angle;
@@ -1200,7 +1208,7 @@ namespace EtgMultiplayer
             return ValidatePlayerShotFrames(packet, slot, out unusedMask);
         }
 
-        private bool ValidatePlayerShotFrames(byte[] packet, int slot, out uint unknownTemplateMask)
+        private bool ValidatePlayerShotFrames(byte[] packet, int slot, out uint unknownTemplateMask, bool marker77 = false)
         {
             unknownTemplateMask = 0u;
             // IsComplete bounds this packet to 20 records before either receive path.
@@ -1224,6 +1232,7 @@ namespace EtgMultiplayer
                 ushort template = BitConverter.ToUInt16(packet, o + 4);
                 bool neutral = kind == CompatShotShell.Kind && template == NoRemoteGun;
                 int allowedFlags = 15 | PlayerShotTerminalReplay | PlayerShotDerivedVisual;
+                if (marker77 && (flags & 1) != 0) allowedFlags |= CompatShotShell.FallbackOnly;
                 if (kind == CompatShotShell.Kind && !neutral) allowedFlags |= CompatShotShell.ChargedArt;
                 if (id == 0 || duplicate || kind < 1 || kind > CompatShotShell.Kind || (flags & ~allowedFlags) != 0
                     || (neutral && (packet[o + 6] != 0 || packet[o + 7] != 0))
@@ -1307,13 +1316,13 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private bool HandlePlayerShots(byte[] packet)
+        private bool HandlePlayerShots(byte[] packet, bool marker77 = false)
         {
             PlayerShotProductionEntry.AdmittedRows unused;
-            return HandlePlayerShots(packet, out unused);
+            return HandlePlayerShots(packet, out unused, marker77);
         }
 
-        private bool HandlePlayerShots(byte[] packet, out PlayerShotProductionEntry.AdmittedRows acceptedRows)
+        private bool HandlePlayerShots(byte[] packet, out PlayerShotProductionEntry.AdmittedRows acceptedRows, bool marker77 = false)
         {
             acceptedRows = new PlayerShotProductionEntry.AdmittedRows();
             if (!IsCompletePlayerShotPacket(packet, false)) { shotHeaderRejected++; return false; }
@@ -1325,7 +1334,7 @@ namespace EtgMultiplayer
                 return false;
             }
             uint unknownTemplateMask;
-            if (!ValidatePlayerShotFrames(packet, slot, out unknownTemplateMask)) return false;
+            if (!ValidatePlayerShotFrames(packet, slot, out unknownTemplateMask, marker77)) return false;
             PlayerShotOwnerLease lease;
             if (!TryPlayerShotOwner(packet, out lease)) { shotHeaderRejected++; return false; }
             float receivedAt = SampleArrivalTime();
@@ -1771,7 +1780,7 @@ namespace EtgMultiplayer
                 || !PlayerShotTargetIdentityCurrent(sourceIdentity)) return;
             PlayerShotProductionEntry.AdmittedRows acceptedRows;
             if (ending ? !HandlePlayerShotEnds(packet, out acceptedRows)
-                : !HandlePlayerShots(packet, out acceptedRows)) return;
+                : !HandlePlayerShots(packet, out acceptedRows, NegotiatedMarker77Source(source))) return;
             Peer current;
             PlayerShotOwnerLease lease;
             if (!sessionStarted || session != wireSessionId || epoch != sessionEpoch || floor != hostFloorCounter
@@ -2062,7 +2071,10 @@ namespace EtgMultiplayer
                 sprite.color = shot.color;
                 shot.appliedColorKey = colorKey;
             }
-            bool visible = (shot.frame.flags & 1) != 0;
+            // Sender eligibility is not a receiver flag. Only an authenticated SameArtTrail
+            // mapping scoped to the owner and frozen projectile descriptor suppresses 77.
+            shot.suppressFallbackArt = TrailFallbackSuppressed(shot);
+            bool visible = (shot.frame.flags & 1) != 0 && !shot.suppressFallbackArt;
             if (!shot.visualPrimed || shot.appliedVisible != visible)
             {
                 sprite.renderer.enabled = visible;

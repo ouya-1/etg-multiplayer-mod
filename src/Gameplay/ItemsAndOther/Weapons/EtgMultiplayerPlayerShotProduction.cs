@@ -1468,7 +1468,7 @@ namespace EtgMultiplayer
             byte[] batchBuffer = playerShotBatchBuffer, previousFull = playerShotPreviousBatchBuffer;
             int previousFullLength = 0, previousPackedLength = 0;
             int previousBatchCount = 0;
-            bool previousAcceptsShell = false;
+            bool previousAcceptsShell = false, previousAssociated = false;
             List<Entry> batch = playerShotBatchScratch;
             var sendTickets = playerShotTargetScratch;
             var previousTickets = playerShotPreviousBatchEntries;
@@ -1550,7 +1550,8 @@ namespace EtgMultiplayer
                 long encodeStart = Port.ModelDiag ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
                 bool acceptsShell = recipient.peer.playerShotShell;
                 int innerLength = Port.PlayerShotHeaderSize + batch.Count * Port.PlayerShotRecordSize;
-                bool reuse = batch.Count == previousBatchCount && acceptsShell == previousAcceptsShell
+                bool associated = recipient.peer.associatedMeshes;
+                bool reuse = associated == previousAssociated && batch.Count == previousBatchCount && acceptsShell == previousAcceptsShell
                     && previousFullLength == innerLength;
                 for (int i = 0; reuse && i < batch.Count; i++)
                     reuse = ReferenceEquals(batch[i], previousTickets[i].entry)
@@ -1580,6 +1581,12 @@ namespace EtgMultiplayer
                 {
                     inner = BuildPlayerShotProductionBatch(p, batch, acceptsShell, batchBuffer);
                     if (inner == null || !PlayerShotProductionEntryCurrent(p, first)) return;
+                    for (int i = 0; i < batch.Count; i++)
+                    {
+                        int flagsAt = Port.PlayerShotHeaderSize + i * Port.PlayerShotRecordSize + 9;
+                        inner[flagsAt] = CompatShotShell.ForTrailTarget(inner[flagsAt], batch[i].Local.FallbackEligible, associated);
+                    }
+                    previousAssociated = associated;
                     batchBuffer = previousFull;
                     previousFull = inner;
                     previousFullLength = innerLength;
