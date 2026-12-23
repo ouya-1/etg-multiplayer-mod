@@ -149,10 +149,10 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             if ((role != "host" && role != "client") || !IsRunId(run)
                 || Array.IndexOf(new string[] { "foyer", "kickable", "quarantine", "drill", "bullat", "gun_sweep", "synergy_sweep", "item_sweep", "enemy_sweep", "pickup_sweep", "shrine_sell_sweep",
                     "shrine_pair_sweep", "chest_key_sweep", "shop_sweep", "boss_arena_sweep", "companion_sweep", "refactor_live_verify",
-                    "old_king_perf", "highlight", "gun_goop", "gun_p4", "volley" }, scenario) < 0)
+                    "old_king_perf", "highlight", "gun_goop", "gun_p4", "volley", "site7_trio" }, scenario) < 0)
                 throw new InvalidOperationException("Invalid role/run/scenario.");
             shared = CheckedPath(Path.Combine(Environment.GetEnvironmentVariable("TEMP"), "etg-test-lab-" + run.ToLowerInvariant()));
-            output = Path.Combine(shared, role);
+            output = Path.Combine(shared, scenario == "site7_trio" ? TrioInstanceDir() : role);
             RequirePath(Env("OUT_DIR"), output);
             RequirePath(File.ReadAllText(Path.Combine(shared, "lab-owned.txt")), shared);
             RequirePath(File.ReadAllText(Path.Combine(output, "generation-probe-owned.txt")), shared);
@@ -183,6 +183,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             seed = Int32.Parse(Env("SEED") ?? "892748981", Invariant);
             timeout = Int32.Parse(Env("TIMEOUT_SEC") ?? "120", Invariant);
             if (seed < 1 || timeout < 1) throw new InvalidOperationException("Invalid seed/timeout.");
+            if (scenario == "site7_trio") sweepDeadline = SynNow + timeout;
             Application.runInBackground = true;
             Foyer.DoIntroSequence = false;
             InstallHeadlessGuards();
@@ -318,7 +319,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
     {
         if (finished)
         {
-            if (!quitSent && shared != null && ((PeerFile("host-done.ok") && PeerFile("client-done.ok"))
+            if (!quitSent && shared != null && ((scenario == "site7_trio" ? TrioAll("done.ok") : PeerFile("host-done.ok") && PeerFile("client-done.ok"))
                 || PeerFile("host-failed.ok") || PeerFile("client-failed.ok")))
             { quitSent = true; FlushProbe(); Application.Quit(); }
             return;
@@ -356,6 +357,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         if (mod == null || !GameManager.HasInstance) return;
         GameManager gm = GameManager.Instance;
         PlayerController player = gm.PrimaryPlayer;
+        if(scenario=="site7_trio" && Env("TRIO_GEN")=="2" && step>=3){TrioReplacement(mod,player);return;}
         if (step == 0)
         {
             MainMenuFoyerController menu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
@@ -398,15 +400,16 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         }
         if (step == 3)
         {
-            if (!gm.IsFoyer || (byte)Member(mod, "lobbyMembers") != 3 || (byte)Member(mod, "lobbyFoyerMask") != 3) return;
+            int roster = scenario == "site7_trio" ? TrioRoster(mod) : 3;
+            if (!gm.IsFoyer || roster == 0 || (byte)Member(mod, "lobbyMembers") != roster || (byte)Member(mod, "lobbyFoyerMask") != roster) return;
             dwell = watch.Elapsed.TotalSeconds + 2;
-            Mark("lobby_synced", "memberMask=3 foyerMask=3");
-            OwnFile(role + "-lobby.ok", "3");
+            Mark("lobby_synced", "memberMask=" + roster + " foyerMask=" + roster);
+            OwnFile(TrioName + "-lobby.ok", roster.ToString(Invariant));
             step = 4; return;
         }
         if (step == 4)
         {
-            if (watch.Elapsed.TotalSeconds < dwell || !PeerFile("host-lobby.ok") || !PeerFile("client-lobby.ok")) return;
+            if (watch.Elapsed.TotalSeconds < dwell || !(scenario == "site7_trio" ? TrioAll("lobby.ok") : PeerFile("host-lobby.ok") && PeerFile("client-lobby.ok"))) return;
             if (scenario == "foyer") { if (!gm.IsFoyer) throw new InvalidOperationException("Left foyer early."); Done(); return; }
             if (role == "host") gm.InitializeForRunWithSeed(seed);
             step = 5;
@@ -430,11 +433,12 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
             if (!(bool)Member(mod, "sessionStarted")) return;
             if (gm.IsLoadingLevel || gm.Dungeon == null || Floor() != 1
                 || !String.Equals(gm.Dungeon.tileIndices.tilesetId.ToString(), "CASTLEGEON", StringComparison.Ordinal)) return;
-            Mark("floor1_loaded", "CASTLEGEON seed=" + seed); OwnFile(role + "-floor.ok", "1");
+            Mark("floor1_loaded", "CASTLEGEON seed=" + seed); OwnFile(TrioName + "-floor.ok", "1");
             step = 6;
         }
         if (step == 6)
         {
+            if (scenario == "site7_trio") { if (TrioAll("floor.ok")) TrioTick(mod, player); return; }
             if (!PeerFile("host-floor.ok") || !PeerFile("client-floor.ok")) return;
             if (scenario == "refactor_live_verify") { RefactorTick(mod); return; }
             if (scenario == "boss_arena_sweep") { BossArenaSweep(mod); return; }
@@ -1003,7 +1007,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
     {
         Release();
         Mark("scenario_done", scenario);
-        OwnFile(role + "-done.ok", "done");
+        OwnFile(TrioName + "-done.ok", "done");
         finished = true;
     }
     void Failed(Exception error)

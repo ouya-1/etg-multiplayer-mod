@@ -279,7 +279,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             return;
         }
         if (labScenario == "synergy_sweep") Install("synergy_proof", InstallSynergyProof);
-        if (labScenario == "gun_sweep" || labScenario == "gun_p4" || (role == "client" && (labScenario == "synergy_sweep"
+        if (labScenario == "site7_trio" || labScenario == "gun_sweep" || labScenario == "gun_p4" || (role == "client" && (labScenario == "synergy_sweep"
             || labScenario == "item_sweep")))
             Install("client_sync", InstallClientSync);
         if (role == "host" && labScenario == "item_sweep")
@@ -5388,6 +5388,9 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             __1 = __1.Substring(0, __1.Length - 1) + p.CurrentMuzzleFields(__1) + "}";
         if (__0 == "case_begin" || __0 == "gun_begin")
         {
+            if(Environment.GetEnvironmentVariable("ETG_LAB_SCENARIO")=="site7_trio"){
+                p.trioAudioCase=ParseJsonString(__1,"\"caseId\":");p.trioAudioSlot=ParseJsonInt(__1,"\"actorSlot\":");
+            }
             p.BeginSite7Details();
             p.beamGenerations.Clear(); p.shadowBirths.Clear(); p.beamEdges.Clear();
             p.syncCounts.Clear();
@@ -5427,7 +5430,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 sb.Append("]}");
                 p.Add("client_sync_diag", sb.ToString());
             }
-            p.TrySite7AudioSummary(__1);
+            p.TrySite7AudioSummary(__1);p.trioAudioCase=null;
             p.diagCaseId = -1;
         }
     }
@@ -6434,10 +6437,12 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         } catch(Exception e) { p.Warn("beam_mesh_bind",e); }
     }
 
+    string trioAudioCase;
+    int trioAudioSlot;
     int audioGameThread;
     void TraceAudioAttempt(string op, string name, GameObject emitter, uint? id, bool executed)
     {
-        if (!gateArmed || String.IsNullOrEmpty(gateCase)
+        if (((!gateArmed || String.IsNullOrEmpty(gateCase)) && trioAudioCase!="fairness")
             || System.Threading.Thread.CurrentThread.ManagedThreadId != audioGameThread) return;
         try
         {
@@ -6449,7 +6454,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                     if (c != null) names.Add(Quote(c.GetType().Name));
                 attachments = "[" + String.Join(",", names.ToArray()) + "]";
             }
-            Add("audio_post_attempt", "{\"caseId\":" + Quote(gateCase) + ",\"actorSlot\":" + Num(gateSlot)
+            Add("audio_post_attempt", "{\"caseId\":" + Quote(trioAudioCase ?? gateCase) + ",\"actorSlot\":" + Num(trioAudioCase==null?gateSlot:trioAudioSlot)
                 + ",\"op\":" + Quote(op) + ",\"eventName\":" + Quote(name) + ",\"playingId\":" + (id.HasValue ? Num(id.Value) : "null")
                 + ",\"executedOriginal\":" + Yes(executed) + ",\"emitterId\":" + (emitter == null ? "null" : Num(AudioEmitter(emitter)))
                 + ",\"emitterComponents\":" + attachments + ",\"reason\":" + Quote(op == "post" ? null : op) + "}");
