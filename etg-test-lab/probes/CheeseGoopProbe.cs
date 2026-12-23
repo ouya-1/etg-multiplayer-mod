@@ -248,14 +248,35 @@ public sealed partial class RuntimeDiffProbe
 
     // These hooks report committed actions, not a request, inferred queue gap, or a quiet frame.
     static bool GroundSnapshotActive() { return recoveryCase!=null || groundCase!=null && (holdGoopState!=null || groundCase.StartsWith("goop_333_",StringComparison.Ordinal)); }
-    static void GroundSnapshot(object mod,string phase,uint id,ulong cut,uint hash,int floor,int receiver,uint binding,bool nonempty,uint cells)
+    static void GroundSnapshot(object mod,string phase,uint id,ulong cut,uint hash,int floor,int receiver,uint binding,bool nonempty,uint decoded,uint? occupied)
     {
         if(!GroundSnapshotActive()) return;
         FlushGroundOps();
-        active.Add(recoveryCase==null?"goop_snapshot":"goop_recovery_snapshot",(recoveryCase==null?"{\"caseId\":"+Quote(groundCase):"{\"recoveryId\":"+Quote(recoveryCase))+",\"cells\":"+cells+",\"phase\":"+Quote(phase)+
+        active.Add(recoveryCase==null?"goop_snapshot":"goop_recovery_snapshot",(recoveryCase==null?"{\"caseId\":"+Quote(groundCase):"{\"recoveryId\":"+Quote(recoveryCase))+",\"decodedSlots\":"+decoded+",\"occupiedCells\":"+(occupied.HasValue?occupied.Value.ToString(CultureInfo.InvariantCulture):"null")+",\"phase\":"+Quote(phase)+
             ",\"baselineId\":"+id+",\"opCut\":"+cut+",\"aggregate\":"+hash+
             ",\"session\":"+Quote(GroundRead(mod,"wireSessionId").ToString())+",\"epoch\":"+GroundRead(mod,"sessionEpoch")+
             ",\"floor\":"+floor+",\"receiver\":"+receiver+",\"binding\":"+binding+",\"nonempty\":"+Yes(nonempty)+"}");
+    }
+    // The offered packets are immutable, including cached retransfers. Scan RLE runs, not native cells.
+    static uint? OfferedOccupied(List<byte[]> packets,uint id,uint declared)
+    {
+        uint slots=0, occupied=0;
+        for(int i=1;i<packets.Count-1;i++)
+        {
+            byte[] b=packets[i];
+            if(b==null || b.Length<38 || b[4]!=0x4e || b[5]!=packets[0][5] || BitConverter.ToUInt32(b,6)!=id) return null;
+            int bytes=BitConverter.ToUInt16(b,32), part=0;
+            if(bytes%27!=0 || b.Length!=34+bytes+4) return null;
+            for(int at=34;at<34+bytes;at+=27)
+            {
+                uint n=b[at]; if(n==0) return null;
+                part+=(int)n; if((b[at+2]&128)==0) occupied+=n;
+            }
+            if(part!=BitConverter.ToUInt16(b,30)) return null;
+            slots+=(uint)part;
+            if(slots>declared) return null;
+        }
+        return slots==declared ? (uint?)occupied : null;
     }
     static void GroundBaselineOffered(object __instance,object __0,uint __1,List<byte[]> __2,bool __runOriginal)
     {
@@ -267,7 +288,7 @@ public sealed partial class RuntimeDiffProbe
         // Called only after tracker.TryOpen for this exact peer; use the immutable transfer, not a later host cut.
         GroundSnapshot(__instance,"offer",__1,BitConverter.ToUInt64(begin,28),BitConverter.ToUInt32(end,10),
             Convert.ToInt32(GroundRead(__instance,"GoopTransferFloor")),Convert.ToInt32(GroundRead(__0,"assignedSlot")),
-            Convert.ToUInt32(GroundRead(__0,"originBinding")),BitConverter.ToUInt16(begin,14)>0 && BitConverter.ToUInt32(begin,24)>0,BitConverter.ToUInt32(begin,24));
+            Convert.ToUInt32(GroundRead(__0,"originBinding")),BitConverter.ToUInt16(begin,14)>0 && BitConverter.ToUInt32(begin,24)>0,BitConverter.ToUInt32(begin,24),OfferedOccupied(__2,__1,BitConverter.ToUInt32(begin,24)));
     }
     static void GroundBaselineInstalled(object __instance,uint __0,bool __runOriginal)
     {
@@ -279,7 +300,8 @@ public sealed partial class RuntimeDiffProbe
         ++groundInstallGeneration;
         GroundSnapshot(__instance,"installed",__0,Convert.ToUInt64(GroundRead(__instance,"clientGoopBaselineOpCut")),
             Convert.ToUInt32(GroundRead(receipt,"AggregateHash")),Convert.ToInt32(GroundRead(receipt,"Floor")),
-            Convert.ToInt32(GroundRead(__instance,"mySlot")),Convert.ToUInt32(GroundRead(__instance,"localOriginBinding")),Convert.ToInt32(GroundRead(receipt,"cells"))>0,Convert.ToUInt32(GroundRead(receipt,"cells")));
+            Convert.ToInt32(GroundRead(__instance,"mySlot")),Convert.ToUInt32(GroundRead(__instance,"localOriginBinding")),Convert.ToInt32(GroundRead(receipt,"cells"))>0,
+            Convert.ToUInt32(GroundRead(__instance,"clientGoopBaselineDecodedCells")),Convert.ToUInt32(GroundRead(receipt,"cells")));
     }
 
     partial void InstallCheeseGoopProbe(string labScenario)
@@ -406,17 +428,22 @@ public sealed partial class RuntimeDiffProbe
     // Witness an indexed, nondegenerate coloured triangle at its actual world-space interior.
     // Chunk bounds/unused vertices/transparent preallocated faces are not cell evidence.
     static Dictionary<IntVector2,int> DrawnCells(DeadlyDeadlyGoopManager manager,IDictionary map,
-        UnityEngine.Camera camera,UnityEngine.Plane[] planes,HashSet<IntVector2> transparent,int[] reject)
+        UnityEngine.Camera camera,UnityEngine.Plane[] planes,HashSet<IntVector2> transparent,int[] reject,int[,] layers)
     {
         var drawn=new Dictionary<IntVector2,int>();
         var renderers=(UnityEngine.MeshRenderer[,])GroundRead(manager,"m_mrs");
         if(renderers==null) { ++reject[0]; return drawn; }
-        if(planes==null) { ++reject[1]; return drawn; }
+        if(planes==null) ++reject[1];
         var ambiguous=new HashSet<IntVector2>();
         bool complete=true;
         foreach(var r in renderers)
         {
-            if(r==null || !r.enabled || !r.gameObject.activeInHierarchy) { ++reject[0]; continue; }
+            if(r==null) { ++reject[0]; continue; }
+            int layer=r.gameObject.layer;
+            ++layers[layer,0]; if(r.enabled) ++layers[layer,1]; if(r.gameObject.activeInHierarchy) ++layers[layer,2];
+            if(!r.enabled || !r.gameObject.activeInHierarchy) { ++reject[0]; continue; }
+            ++layers[layer,3];
+            if(planes==null) continue;
             if((camera.cullingMask & (1<<r.gameObject.layer))==0) { ++reject[4]; continue; }
             if(!UnityEngine.GeometryUtility.TestPlanesAABB(planes,r.bounds)) { ++reject[1]; continue; }
             var mf=r.GetComponent<UnityEngine.MeshFilter>();
@@ -471,7 +498,11 @@ public sealed partial class RuntimeDiffProbe
             var transparent=new HashSet<IntVector2>();
             // This is CPU mesh/vertex-alpha evidence, including on NullDevice; never desktop pixels.
             var reject=new int[8];
-            var drawn=DrawnCells(m,map,camera,planes,transparent,reject);
+            var layers=new int[32,4];
+            var drawn=DrawnCells(m,map,camera,planes,transparent,reject,layers);
+            var layerRows=new List<string>();
+            for(int l=0;l<32;l++) if(layers[l,0]>0) layerRows.Add("{\"layer\":"+l+",\"total\":"+layers[l,0]+
+                ",\"enabled\":"+layers[l,1]+",\"active\":"+layers[l,2]+",\"activeEnabled\":"+layers[l,3]+"}");
             var clearKeys=new List<string>();
             foreach(var cell in transparent) clearKeys.Add("["+cell.x+","+cell.y+"]");
             var keys=new List<string>(); var chunks=new HashSet<int>();
@@ -489,13 +520,18 @@ public sealed partial class RuntimeDiffProbe
                 }
             }
             defs.Add("{\"definition\":"+Quote(def)+",\"defIndex\":"+index+
-                ",\"sourceDefinition\":"+Yes(HoldsDefinition(sourceGun,synergy,definition))+
+                ",\"rendererLayers\":["+String.Join(",",layerRows.ToArray())+"],\"sourceDefinition\":"+Yes(HoldsDefinition(sourceGun,synergy,definition))+
                 ",\"meshReject\":{\"rendererUnavailable\":"+reject[0]+",\"cameraOrFrustum\":"+reject[1]+",\"meshAbsentOrUnreadable\":"+reject[2]+",\"alphaNotQualified\":"+reject[3]+",\"cameraLayer\":"+reject[4]+",\"missingMaterial\":"+reject[5]+",\"nonTriangles\":"+reject[6]+",\"degenerate\":"+reject[7]+"}"+
                 ",\"transparentCells\":["+String.Join(",",clearKeys.ToArray())+"],\"cells\":["+String.Join(",",keys.ToArray())+"],\"drawableChunks\":"+chunks.Count+"}");
         }
+        var candidates=new List<string>();
+        foreach(var c in UnityEngine.Camera.allCameras)
+            if(c!=null && candidates.Count<16) candidates.Add("{\"id\":"+c.GetInstanceID()+",\"name\":"+Quote(c.name)+
+                ",\"mask\":"+c.cullingMask+",\"main\":"+Yes(c==camera)+"}");
         var markers=new List<string>();
         foreach(var kv in holdFirst) markers.Add(Quote(kv.Key)+":"+kv.Value);
         return ",\"observed\":"+Yes(groundCase==tag && groundInstalled)+",\"cameraPresent\":"+Yes(camera!=null)
+            +",\"mainCameraMask\":"+(camera==null?"null":camera.cullingMask.ToString())+",\"cameraCandidates\":["+String.Join(",",candidates.ToArray())+"]"
             +",\"meshEvidence\":\"cpuGeometry\",\"desktopPixelsObserved\":false"
             +",\"graphicsDevice\":"+Quote(UnityEngine.SystemInfo.graphicsDeviceType.ToString())+",\"defs\":["+String.Join(",",defs.ToArray())
             +"],\"first\":{"+String.Join(",",markers.ToArray())+"},\"sentGoopBytes\":"+holdSentBytes+",\"admittedGoopBytes\":"+holdRecvBytes;

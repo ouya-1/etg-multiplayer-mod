@@ -169,11 +169,16 @@ def grade(streams, test, actor):
                 if ((test!=333 and head.get("holdSchema")!=2) or not fenced or "base" not in grids[role] or "after" in grids[role]
                         or p.get("phase")!=("offer" if role=="host" else "installed")):
                     return "RED","snapshot outside fenced transfer"
-                fields=("session","epoch","floor","receiver","binding","baselineId","aggregate","cells","opCut")
-                session,epoch,floor,receiver,binding,bid,aggregate,cells,opcut=(p.get(k) for k in fields)
+                fields=("session","epoch","floor","receiver","binding","baselineId","aggregate","opCut")
+                session,epoch,floor,receiver,binding,bid,aggregate,opcut=(p.get(k) for k in fields)
+                decoded,cells=p.get("decodedSlots"),p.get("occupiedCells")
+                # A legacy cells count cannot identify either independent transfer unit.
+                if ("cells" in p or not integer(decoded,1,4096*64) or
+                    not integer(cells,1,MAX_BASELINE_CELLS) or cells>decoded):
+                    return "RED","snapshot requires explicit decodedSlots and occupiedCells"
                 if (not wire_session(session) or not all(integer(n,1,U32) for n in (epoch,binding,bid)) or
                     not integer(floor,1,0xffff if role=="client" else I32) or not integer(receiver,1,3) or
-                    not integer(cells,1,MAX_BASELINE_CELLS) or p.get("nonempty") is not True or
+                    p.get("nonempty") is not True or
                     not integer(aggregate,0,U32) or not integer(opcut,0,U64-1) or  # ulong.MaxValue is reserved.
                     (actor=="client" and receiver!=head.get("slot")) or
                     any(type(head.get(k))!=type(v) or head[k]!=v for k,v in (
@@ -181,7 +186,7 @@ def grade(streams, test, actor):
                         ("clientSlot",receiver),("pairBinding",binding)))):
                     return "RED","snapshot transfer identity"
                 identity=(session,epoch,floor,receiver,binding,bid)
-                metadata=(opcut,aggregate,cells)
+                metadata=(opcut,aggregate,cells,decoded)
                 if snapshot_meta.setdefault(identity,metadata)!=metadata:
                     return "RED","contradictory snapshot metadata"
                 sig=(identity,metadata)
@@ -279,7 +284,7 @@ def grade(streams, test, actor):
     covered_cut=0
     if (test==333 or decay) and fenced and missing:
         last=max(ops["host"],default=cut)
-        covered_cut=max((opcut for _,(opcut,_,cells) in snapshots["host"] & snapshots["client"]
+        covered_cut=max((opcut for _,(opcut,_,cells,_) in snapshots["host"] & snapshots["client"]
                          if cells>0 and cut<opcut<=last),default=0)
         if not covered_cut or any(k>covered_cut for k in missing):
             return "RED","replay gap outside a verified snapshot cut"
