@@ -58,7 +58,7 @@ if ($mutableStatic.Count) { throw 'Producer stores cross-instance state' }
 $native = Body (Source 'src/Gameplay/Combat/EtgMultiplayerPlayerShots.cs') EtgMultiplayerPlugin
 $lease = Body (Source "$weapons/EtgMultiplayerBigShotgun.cs") EtgMultiplayerPlugin
 $nativeMembers = Pieces $native @(
-    'MsgPlayerShots','MsgPlayerShotEnds','PlayerShotRecordSize','PlayerShotTerminalReplay','PlayerShotDerivedVisual','PlayerShotReplayWindow',
+    'ValidatePlayerShotFrames','MsgPlayerShots','MsgPlayerShotEnds','PlayerShotRecordSize','PlayerShotTerminalReplay','PlayerShotDerivedVisual','PlayerShotReplayWindow',
     'TeammateShotCapacity','EndedShotsPerSlotCapacity','SlotEndedShots','endedTeammateShotsBySlot','CreateEndedTeammateShotsBySlot',
     'MarkTeammateShotEnded','IsTeammateShotEnded','ClearEndedTeammateShotsForSlot','localPlayerShots','pendingPlayerShotReplays','pendingPlayerShotEnds','playerShotLifecycleCounters','PlayerShot',
     'PlayerShotSendDecision','PlayerShotSendState','ShotSendReasons','shotSendReasons','shotSpriteOnly','LinearShotModel',
@@ -159,6 +159,7 @@ using System.Reflection;
 using UnityEngine;
 namespace EtgMultiplayer {
     public partial class EtgMultiplayerPlugin {
+        private const bool p16SoleArt = false; // G5 exercises normal projectile body art.
         private readonly List<string> g5Trace = new List<string>();
         private readonly List<string> g5Violations = new List<string>();
         private readonly HashSet<int> g5RelayPoses = new HashSet<int>(), g5RelayEnds = new HashSet<int>();

@@ -77,6 +77,11 @@ foreach ($generation in 409,410,411) {
         Constants $runtime 'Magic PacketSize MsgSlotAssign'
         Constants $session 'MsgReject RejectReasonProtocol RejectReasonContentManifest HelloBoundVisualPages BoundSessionLayoutMask'
         One $id '^        \[StructLayout\(LayoutKind.Explicit\)\].*?(?:private|internal) struct IdentityWireBits.*?^        \}'
+        if ($generation -eq 411) {
+            $mesh = Source 'src/Presentation/EtgMultiplayerPlayerMeshes.cs'
+            One $mesh '^        private sealed class PlayerMeshIdCursorCore\b.*?^        \}'
+            One $mesh '^        private readonly PlayerMeshIdCursorCore playerMeshIdCursor = [^;]+;'
+        }
         Method $runtime BuildPacket
         Method $runtime WritePacketHeader
         Method $session StampSessionOffer
@@ -110,13 +115,13 @@ foreach ($generation in 409,410,411) {
         class Peer {
             public Guid participantId;
             public int assignedSlot = 1;
-            public bool hostResumeRequired,recoveryRequired,checkpointDeflate,playerShotShell,stablePoof;
+            public bool hostResumeRequired,recoveryRequired,checkpointDeflate,playerShotShell,stablePoof,associatedMeshes;
         }
         class Map { public ulong CatalogStamp=127, LayoutStamp=199; }
         static class Foyer { public static bool DoMainMenu=true; }
         Map pickupWireMap = new Map();
         Guid participantId = Guid.NewGuid(), connectionProcessId = Guid.NewGuid(), admissionAttemptId = Guid.NewGuid();
-        Guid assignedAdmissionAttempt, wireSessionId;
+        Guid assignedAdmissionAttempt, associatedMeshOfferAttempt, wireSessionId;
         HashSet<Guid> retiredAssignmentWires = new HashSet<Guid>();
         byte mySlot;
         uint localOriginBinding;

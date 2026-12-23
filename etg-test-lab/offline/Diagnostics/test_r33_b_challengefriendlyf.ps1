@@ -84,6 +84,7 @@ function Friendly {
         (Part $stub 'public enum ChannelId' 'private static bool ProjectileMatches(')
     $head = $head.Replace('private sealed class Peer','internal sealed class Peer').Replace('private sealed class NetworkProjectile','internal sealed class NetworkProjectile')
     $head = $head -replace '(?m)^ +private void (ChallengeFriendlyFireVisualEnded|TickChallengeFriendlyFire|ClearChallengeFriendlyFire)\(.*$',''
+    $head = $head.Replace('public PeerHandle handle;', 'public PeerHandle handle, marker77Handle; public Guid marker77Wire; public uint marker77Generation, marker77Binding; public bool associatedMeshes;')
     # Reuse the offline Unity geometry types consumed by the real frame sampler.
     $render = Read 'etg-test-lab/offline/Gameplay/PlayerShotProductionTests.cs'
     $head = $head.Replace('public class Renderer { public bool enabled = true; }',
@@ -149,6 +150,10 @@ public class Projectile : Component
         $head
         Pick ProjectileNativeCapture @('ProjectileMatches','RestoreProjectileRange')
         Pick Projectiles 'ReplicaRangeOverride'
+        Pick World 'NegotiatedMarker77Source'
+        Pick PlayerMeshes @('RemoteTrailScope','remoteTrailScopes','TrailFallbackSuppressed')
+        Part (Source CompatBeamRelay) 'internal sealed class RemoteTrailBindingBook' 'internal static class CompatBeamMeshCodec'
+        'uint localOriginBinding { get { return LocalOriginBinding(); } }'
         Pick CompatShadowGuns 'firedShotSources'
         'uint ProjectileAudioReservedWire(Projectile p) { return 0; }'
         'void ProjectileAudioBirth(Projectile p,uint shot) {}'
@@ -175,7 +180,7 @@ public class Projectile : Component
             ForEach-Object { $_.ToString() }
         Part $shots 'private const byte MsgPlayerShots' 'private void InstallPlayerShotHooks('
         Part $shots 'private static ulong PlayerShotKey(' 'private struct RemoteCasingTrigger'
-        $shots.Substring($shots.IndexOf('private void RelayPlayerShotPacket('))
+        (Part $shots 'private void RelayPlayerShotPacket(' 'public static IEnumerable<CodeInstruction> ObserveInitializedDerivedShot(') + '}}'
         Part $wire 'namespace EtgMultiplayer' 'public struct WireSessionKey'
         (Part $wire 'public struct WireEnvelope' 'public sealed class RemotePoseGate') + '}'
         Part $ff 'namespace EtgMultiplayer' 'private static readonly FieldInfo ChallengeFriendlyFirePiercedField'
@@ -395,7 +400,7 @@ public class Projectile : Component
 }
 '@
     )
-    Compile Friendly $code @('PacketSlice','src/Networking/PlayerShotShapeWire.cs','PlayerShotLease','PlayerShotProduction','ProjectileMotion','PlayerShotLifecycleCountersCore','SourceClockDiagnosticsCore','ProjectileWire','CompatShotShellWire','AllocA1Pilot')
+    Compile Friendly $code @('PacketSlice','src/Networking/PlayerShotShapeWire.cs','PlayerShotLease','PlayerShotProduction','ProjectileMotion','PlayerShotLifecycleCountersCore','SourceClockDiagnosticsCore','ProjectileWire','CompatShotShellWire','TeamEntryWire','AllocA1Pilot')
 }
 
 function Reflection {

@@ -44,7 +44,8 @@ $paths = @(
     Slice 'private static bool ReadLocalPlayerMesh' 'private enum LocalMeshRead'
     Slice 'private byte[] BuildPlayerMeshPacket' 'int packetLen = PlayerMeshHeaderSize'
     'throw new Exception("non-beam send"); }'
-    Slice 'private void OnGenericBeamDirty' 'if (!IsCompletePlayerMesh(packet))'
+    Slice 'private void OnGenericBeamDirty' 'private sealed class RemoteTrailScope'
+    Slice 'private bool HandlePlayerMesh(byte[] packet' 'if (!IsCompletePlayerMesh(packet))'
     'return false; }'
 ) -join [Environment]::NewLine
 $reset = Slice 'private void ClearPlayerMeshState()' 'localBeamDiffCheckAt = 0f;'

@@ -52,7 +52,7 @@ $s = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerCompatShadowGuns.cs')
 $p = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerProjectiles.cs')
 $i = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerCompatProjectileImpactVfx.cs')
 $f = ReadText "$([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../offline/Networking')))/CompatBeamRelayTests.cs"
-$files = @('PacketSlice','CompatBeamRelay','CompatAttachedVfx') | ForEach-Object {
+$files = @('PacketSlice','TeamEntryWire','CompatShotShellWire','CompatBeamRelay','CompatAttachedVfx') | ForEach-Object {
     $path = Resolve-EtgmSrc $root "EtgMultiplayer$_.cs"
     CheckPath $path
     $path
@@ -107,7 +107,7 @@ $members = @(
     Slice $i 'private readonly CompatProjectileImpactVfxReceiverState compatProjectileImpactReceiver' 'private readonly CompatProjectileImpactVfxBurstLimiter'
     Slice $i 'private readonly CompatProjectileImpactVfxBurstLimiter compatProjectileImpactReceiverLimiter' 'private static int compatProjectileImpactReplayDepth'
     Slice $i 'private void HandleCompatProjectileImpactVfxUplink' '// Pure visual-only replay'
-    Slice $f 'private sealed class NetworkProjectile' 'internal sealed class Peer'
+    (Slice $f 'private sealed class NetworkProjectile' 'internal sealed class Peer').Replace('public int owner;', 'public Projectile projectile; public int owner;').Replace('public PlayerShotOwnerLease ownerLease;', 'public ulong productionLease; public PlayerShotOwnerLease ownerLease;')
     Slice $f 'private static byte[] MakeRawGenericBeamPacket' 'private static int totalChecks'
 ) -join [Environment]::NewLine
 $body = @'
@@ -143,7 +143,9 @@ class EtgMultiplayerPlugin {
     static bool IsFinite(float v) { return CompatBeamMeshCodec.IsFinite(v); }
     float SampleArrivalTime() { return Time.unscaledTime; }
     struct SteamSocketSend {}
-    class Peer { public int assignedSlot, handle; public uint highestPlayerMeshId, originBinding=1; }
+    int manualPeer;
+    readonly Dictionary<Projectile,PlayerShot> localPlayerShots = new Dictionary<Projectile,PlayerShot>();
+    class Peer { public bool associatedMeshes; public int assignedSlot, handle; public uint highestPlayerMeshId, originBinding=1; }
     readonly Dictionary<int,Peer> peers=new Dictionary<int,Peer>();
     Peer PlayerShotPeer(byte slot) { return peers[slot]; }
     class EnvelopeCodec {
@@ -181,7 +183,7 @@ class EtgMultiplayerPlugin {
     }
     void RetireProjectileReflectionLease(Projectile p) {}
     void RetireHostProjectileReflection(Projectile p,bool destroyed) {}
-    void ForgetLocalPlayerShot(Projectile p,bool destroyed) {}
+    void ForgetLocalPlayerShot(Projectile p,bool captureFinalPosition=true) { localPlayerShots.Remove(p); }
     void PerfP2ForgetTrailSprites(Projectile p) {}
     void RemoveHostProjectile(uint id) {}
     static bool ShadowShotRequiresAuthoritativeRelay(Projectile p) { return false; }

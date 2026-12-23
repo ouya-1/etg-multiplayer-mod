@@ -209,7 +209,7 @@ public sealed class W1801Audit : CSharpSyntaxWalker
 
         var guards = new[] { "inner[4]!=MsgPlayerState",
             "!StateFrameCoalesceWire.TryUnpackSlices(data,0,data.Length,UnpackScratch,outcount)",
-            "!TryPrepareWorldEnvelope(packet,0,packet.Length,coalescedUnpackScratch,outenvelope,outownedInner,outbatchCount)" };
+            "!TryPrepareWorldEnvelope(packet,0,packet.Length,coalescedUnpackScratch,outenvelope,outownedInner,outbatchCount)&&!TryPrepareAssociatedTrail(packet,0,packet.Length,source,outenvelope)" };
         var rejects = new[] { "ApplyEnvelopedRemotePose", "HandleStateCoalescedBatch", "HandleWorldEnvelope" };
         for (int i=0;i<rejects.Length;i++) {
             var s=Stmt(i==1 ? rejectCall : At(rejects[i],"RecordEnvelopeReject")); var g=Guard(s,guards[i]);

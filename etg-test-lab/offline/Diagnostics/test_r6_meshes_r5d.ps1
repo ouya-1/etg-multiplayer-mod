@@ -74,9 +74,10 @@ $paths = @(
     Slice $m 'private void CaptureLocalPlayerMeshInternal' 'private int ResolveLocalBeamGunId('
     Slice $m 'private static readonly FieldInfo StraightReflection' 'private static bool SpriteDefMatchesFrameUv'
     Slice $m 'private void OnGenericBeamDirty' 'private void ApplyPlayerMeshVisual'
-    Slice $m 'private void RelayPlayerMeshPacket' 'internal struct RemoteSecondarySample'
+    Slice $m 'private void RelayPlayerMeshPacket' 'private void ForgetDestroyedPlayerShot'
+    Slice $m 'private void ForgetReusedPlayerMeshes' 'internal struct RemoteSecondarySample'
     Slice $shots 'private static ulong PlayerShotKey' 'private static tk2dBaseSprite PlayerShotSprite'
-    Slice $f 'private sealed class NetworkProjectile' 'private bool GhostWantsShip()'
+    (Slice $f 'private sealed class NetworkProjectile' 'private bool GhostWantsShip()').Replace('public int assignedSlot;', 'public int assignedSlot; public bool associatedMeshes;')
     Slice $f 'private static byte[] MakeRawGenericBeamPacket' 'private static int totalChecks'
     (Slice $r2 'private static void Require(' 'private void SendWorldPacket(').Replace('private enum PeerHandle', 'internal enum PeerHandle')
     Slice $r2 'private struct TransportSendPolicy' 'private int batches;'
@@ -89,7 +90,10 @@ $body = $body.Replace('public TimeSpan Elapsed { get { return TimeSpan.Zero; } }
     public TimeSpan Elapsed { get { return ++checks >= maxInspections ? TimeSpan.FromTicks(10000) : TimeSpan.Zero; } }
 '@).Replace('public void Reset() {}','public void Reset() { checks=0; }')
 $body = $body.Replace('class RemoteDispersalParticleEmitter {','class RemoteDispersalParticleEmitter { public void Clear() {}')
+$teamEntry = ReadSource (Join-Path $src 'Networking/EtgMultiplayerTeamEntryWire.cs')
+$body += 'static class TeamEntryWire { ' + (ExactDeclaration $teamEntry '(?m)^        internal static readonly bool AssociationTransportReady = [^;]+;') + ' }'
 $body += @'
+    bool TrailScopeCurrent(PlayerTrailSource trail) { throw new InvalidOperationException("unexpected registered trail in beam-only cadence fixture"); }
     readonly List<int> forcedMeshRelayBeams=new List<int>(), firedShotSources=new List<int>();
     int invalidations;
     void PerfP2ForgetTrailSprites(Projectile p) { invalidations++; }
@@ -276,7 +280,7 @@ try {
     CheckPath $out
     $env:TEMP = $env:TMP = $out
     [IO.File]::WriteAllText($source, $unity + $body.Replace('/*PATHS*/',$paths))
-    & $csc /nologo /noconfig /langversion:5 /optimize+ /nowarn:0649,0169,0414 /define:R2_STRESS /r:System.dll /r:System.Core.dll "/out:$exe" $source $packet $relay $recovery
+    & $csc /nologo /noconfig /langversion:5 /optimize+ /nowarn:0649,0169,0414 /define:R2_STRESS /r:System.dll /r:System.Core.dll "/out:$exe" $source $packet $relay $recovery (Join-Path $src 'Networking/EtgMultiplayerCompatShotShellWire.cs')
     if ($LASTEXITCODE -ne 0) { throw 'R6 compilation failed' }
     CheckPath $exe
     & $exe
