@@ -242,8 +242,10 @@ namespace EtgMultiplayer
             { goopState.goopStaleDatagramDrops++; return; }
             goopState.goopClock.Observe(sequence, GoopWire.ReadUInt32(packet, 12));
             int excess = goopState.pendingGoopOps.Count + goopState.receivedGoopOps.Count - GoopJournalCapacity;
+            if (goopDrainCollect) goopDrainArrived+=goopState.receivedGoopOps.Count;
             if (excess > 0)
             {
+                if (goopDrainCollect) goopDrainDropped+=excess;
                 for (int index = 0; index < excess; index++) goopState.pendingGoopOps.Dequeue();
                 if (!goopState.Capture.SnapshotRequired)
                 {
@@ -257,6 +259,20 @@ namespace EtgMultiplayer
             goopState.goopOpsReceived += goopState.receivedGoopOps.Count;
         }
 
+        // Diagnostic windows are opened explicitly by the lab. No timing calls or logging per op otherwise.
+        private bool goopDrainCollect;
+        private long goopDrainArrived, goopDrainApplied, goopDrainDropped, goopDrainMaxTicks, goopDrainYields;
+        private long[] GoopDrainWindow(bool next)
+        {
+            long oldest=goopState.pendingGoopOps.Count==0 ? 0L :
+                (long)Math.Max(0f,(BraveTime.ScaledTimeSinceStartup-goopState.pendingGoopOps.Peek().admittedAt)*1000f);
+            long[] result={goopDrainArrived,goopDrainApplied,goopDrainDropped,oldest,
+                goopDrainMaxTicks*1000000L/System.Diagnostics.Stopwatch.Frequency,goopDrainYields};
+            goopDrainArrived=goopDrainApplied=goopDrainDropped=goopDrainMaxTicks=goopDrainYields=0;
+            goopDrainCollect=next;
+            return result;
+        }
+
         private void DrainReceivedGoopOps()
         {
             if (goopState.Capture.SnapshotRequired || clientGoopBaselinePhase != GoopBaselinePhaseIdle) return;
@@ -267,7 +283,8 @@ namespace EtgMultiplayer
             long allowance = Math.Max(1L, System.Diagnostics.Stopwatch.Frequency / 500L); // 2 ms, between native calls only.
             for (int index = 0; index < budget && goopState.pendingGoopOps.Count != 0; index++)
             {
-                if (index != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - started >= allowance) break;
+                if (index != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - started >= allowance)
+                { if (goopDrainCollect) ++goopDrainYields; break; }
                 if (index >= GoopReceiveOpsPerFrame && goopState.pendingGoopOps.Peek().replay) break;
                 PendingGoopOp pending = goopState.pendingGoopOps.Dequeue();
                 GoopOpWire op = pending.op;
@@ -314,6 +331,7 @@ namespace EtgMultiplayer
                 bool repairable;
                 bool ok;
                 bool faulted = false;
+                long opStarted=goopDrainCollect ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
                 try
                 {
                     ok = ApplyGoopOp(op, pending.replay, out repairable, now - pending.admittedAt);
@@ -335,6 +353,11 @@ namespace EtgMultiplayer
                     ok = false;
                     faulted = true;
                     repairable = true;
+                }
+                if (goopDrainCollect)
+                {
+                    if (ok) ++goopDrainApplied;
+                    goopDrainMaxTicks=Math.Max(goopDrainMaxTicks,System.Diagnostics.Stopwatch.GetTimestamp()-opStarted);
                 }
                 if (!ok)
                 {

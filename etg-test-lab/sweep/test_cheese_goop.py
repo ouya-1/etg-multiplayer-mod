@@ -475,7 +475,7 @@ def snapshot_case(actor,received=(101,103),refused_duplicate=False):
         case[role][0]["payload"].update(session=SESSION,epoch=1,floor=1,clientSlot=1,pairBinding=12)
         idx=next(i for i,e in enumerate(case[role]) if e["type"]=="goop_grid" and e["payload"]["phase"]=="laid")
         event=dict(type="goop_snapshot",payload=dict(caseId=f"goop_333_{actor}",
-            phase="offer" if role=="host" else "installed",baselineId=7,opCut=102,aggregate=555,nonempty=True,cells=5,
+            phase="offer" if role=="host" else "installed",baselineId=7,opCut=102,aggregate=555,nonempty=True,decodedSlots=64,occupiedCells=5,
             session=SESSION,epoch=1,floor=1,receiver=1,binding=12))
         case[role].insert(idx,event)
     return case
@@ -629,7 +629,7 @@ for actor in ROLES:
                 if variant=="wrong-round" and e["type"]=="goop_settle": p["round"]=7
             if variant=="reinstall":
                 i=next(i for i,e in enumerate(bad[r]) if e["payload"].get("observation")=="expired")
-                bad[r].insert(i,dict(type="goop_snapshot",payload=dict(caseId=d[r][0]["payload"]["caseId"],phase="offer" if r=="host" else "installed",baselineId=7,opCut=102,aggregate=555,nonempty=True,cells=1,session=SESSION,epoch=1,floor=1,receiver=1,binding=17)))
+                bad[r].insert(i,dict(type="goop_snapshot",payload=dict(caseId=d[r][0]["payload"]["caseId"],phase="offer" if r=="host" else "installed",baselineId=7,opCut=102,aggregate=555,nonempty=True,decodedSlots=64,occupiedCells=1,session=SESSION,epoch=1,floor=1,receiver=1,binding=17)))
         expect(bad,608,actor,"RED")
     # R3: authentic in-window round/operation frontier, no contradictory telemetry or native counts.
     for side in ROLES:
@@ -665,7 +665,7 @@ for actor in ROLES:
         for role,num in zip(ROLES,(a,b)):
             variant[role][0]["payload"]["pairBinding"]=val
             receipt=next(e["payload"] for e in variant[role] if e["type"]=="goop_snapshot")
-            receipt.update(binding=val,cells=num)
+            receipt.update(binding=val,occupiedCells=num)
         expect(variant,333,actor,want)
     early=snapshot_case(actor); row=next(e for e in early["host"] if e["type"]=="goop_snapshot"); early["host"].remove(row); early["host"].insert(2,row)
     expect(early,333,actor,"RED")
@@ -714,10 +714,10 @@ for actor in ROLES:
         else: row=receipt
         if fault=="both-empty":
             for side in ROLES:
-                next(e["payload"] for e in variant[side] if e["type"]=="goop_snapshot").update(cells=0,nonempty=False)
+                next(e["payload"] for e in variant[side] if e["type"]=="goop_snapshot").update(occupiedCells=0,nonempty=False)
         elif fault!="duplicate-identical":
             cells=0 if "empty" in fault else 5 if fault=="hash-only" else 6
-            row["payload"].update(aggregate=556,cells=cells,nonempty=cells>0)
+            row["payload"].update(aggregate=556,occupiedCells=cells,nonempty=cells>0)
         expect(variant,333,actor,"GREEN" if fault=="duplicate-identical" else "RED")
 print("R4 decay checks=%d snapshot checks=%d; final fenced checks=%d"%(r4_decay,checks-r4_start-r4_decay,checks))
 
@@ -733,7 +733,7 @@ for actor in ROLES:
                 if variant=="replace-client": row=rec
                 else: events.insert(events.index(rec)+1,row)
                 if variant!="identical": row["payload"]["opCut"]=101
-                if variant not in ("identical","cut-only"): row["payload"].update(aggregate=556,cells=6)
+                if variant not in ("identical","cut-only"): row["payload"].update(aggregate=556,occupiedCells=6)
                 if variant=="new-baseline": row["payload"]["baselineId"]=8
                 expect(case,333,actor,"GREEN" if variant in ("identical","new-baseline") else "RED")
     for field,bound in (("baselineId",0xffffffff),("epoch",0xffffffff),("binding",0xffffffff),
@@ -811,7 +811,7 @@ for actor in ROLES:
         for cells,want in ((-1,"RED"),(0,"RED"),(1,"GREEN"),(20000,"GREEN"),(20001,"RED"),
                            (262145,"RED"),(2147483648,"RED"),(4294967295,"RED")):
             case=snapshot_case(actor,rx)
-            for r in ROLES: snapshot_row(case,r)["payload"].update(cells=cells,nonempty=cells>0)
+            for r in ROLES: snapshot_row(case,r)["payload"].update(decodedSlots=22016,occupiedCells=cells,nonempty=cells>0)
             expect(case,333,actor,want)
             if cells==20000 and 102 not in rx:
                 assert "1 snapshot-covered (cut=102)" in grade(case,333,actor)[1]
@@ -844,3 +844,38 @@ for actor in ROLES:
         hold_expect(case,actor,384,want)
 
 print("R6 receipt/fence checks=%d hold/fence checks=%d; final fenced=%d sustained=%d"%(checks-r6_start,s5checks-r6_hold,checks,s5checks))
+
+# Exact transfer units. Identical raw numbers are not evidence across schema boundaries.
+unit_start=checks
+for actor in ROLES:
+    for rx in ((101,103),(101,102,103)):
+        for defect in ("none","decoded","occupied","missing","null-host","legacy-host","legacy-client","both-legacy","both-missing-occupied","both-missing-decoded","alias","fork","over-limit","occupied-over-slots","decoded-cap","other-round"):
+            case=snapshot_case(actor,rx)
+            h,c=(snapshot_row(case,r)["payload"] for r in ROLES)
+            for p in (h,c):
+                p.update(decodedSlots=1536,occupiedCells=692)
+            if defect=="decoded": c["decodedSlots"]=1535
+            if defect=="occupied": h["occupiedCells"]=691
+            if defect=="missing": del c["decodedSlots"]
+            if defect=="null-host": h["occupiedCells"]=None
+            for side,p in zip(("host","client"),(h,c)):
+                if defect in ("legacy-"+side,"both-legacy"):
+                    del p["decodedSlots"],p["occupiedCells"]
+                    p["cells"]=692
+                if defect=="both-missing-occupied": del p["occupiedCells"]
+                if defect=="both-missing-decoded": del p["decodedSlots"]
+            if defect=="alias": c["cells"]=692
+            if defect=="fork":
+                e=deepcopy(snapshot_row(case,"host")); e["payload"]["occupiedCells"]=693
+                case["host"].insert(case["host"].index(snapshot_row(case,"host"))+1,e)
+            if defect=="over-limit":
+                for p in (h,c): p.update(decodedSlots=22016,occupiedCells=20001)
+            if defect=="occupied-over-slots":
+                for p in (h,c): p.update(decodedSlots=691,occupiedCells=692)
+            if defect=="decoded-cap":
+                for p in (h,c): p["decodedSlots"]=262145
+            if defect=="other-round": c["baselineId"]=8
+            want="GREEN" if defect=="none" or defect=="other-round" and 102 in rx else "RED"
+            expect(case,333,actor,want)
+            if defect=="none" and 102 not in rx: assert "1 snapshot-covered" in grade(case,333,actor)[1]
+print("typed receipt checks=%d; final fenced=%d sustained=%d"%(checks-unit_start,checks,s5checks))

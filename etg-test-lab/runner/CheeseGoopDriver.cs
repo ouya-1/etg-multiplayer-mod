@@ -91,7 +91,59 @@ public sealed partial class EtgLabDriver
             && (int)Member(Member(state,"goopFloodPool"),"active")==0 && !(bool)Member(capture,"SnapshotRequired");
     }
 
-    IEnumerable GoopQuiet(EtgMultiplayerPlugin mod, PlayerController p, string tag, string field = null)
+    string DrainWindow(EtgMultiplayerPlugin mod,bool next)
+    {
+        if(role!="client") return "";
+        var w=(long[])ArenaCall(mod,"GoopDrainWindow",next);
+        return ",\"replayDrain\":{\"arrived\":"+w[0]+",\"applied\":"+w[1]+",\"dropped\":"+w[2]+
+            ",\"oldestAgeMs\":"+w[3]+",\"maxOpMs\":"+(w[4]/1000.0).ToString("0.###",Invariant)+",\"yieldCount\":"+w[5]+"}";
+    }
+
+    void GoopTimeout(EtgMultiplayerPlugin mod,object state,object capture,string tag,string field,int round,double since,string stage)
+    {
+        string detail="{\"barrier\":"+Quote(tag)+",\"round\":"+round+",\"cells\":"+(field==null?0:GoopConverted(field))+
+            ",\"cut\":"+HoldAppliedCut(mod,state)+",\"quietMs\":"+(int)((SynNow-since)*1000)+",\"serial\":"+PickupProbe("GroundActivity")+
+            ",\"pending\":"+((ICollection)Member(state,"pendingGoopOps")).Count+
+            ",\"unresolved\":"+((ICollection)Member(state,"goopUnresolvedOpIds")).Count+
+            ",\"flood\":"+Member(Member(state,"goopFloodPool"),"active")+
+            ",\"snapshot\":"+SynBool((bool)Member(capture,"SnapshotRequired"))+DrainWindow(mod,false)+"}";
+        EmitEvent("goop_timeout",detail);
+        throw new TimeoutException(tag+": goop did not settle ("+stage+") "+detail);
+    }
+
+    // Stopwatch timestamps share a monotonic origin between the two local Windows processes.
+    static double GoopClock { get { return (double)System.Diagnostics.Stopwatch.GetTimestamp()/System.Diagnostics.Stopwatch.Frequency; } }
+
+    sealed class GoopWindow
+    {
+        internal double Original, Cap;
+        internal string Vote, Other;
+        internal bool Voted, Granted;
+    }
+
+    bool GoopWindowOpen(GoopWindow w,bool growing,EtgMultiplayerPlugin mod,object state,object capture,
+        string tag,string field,int round,double since,string stage)
+    {
+        if(w==null) {
+            if(SynNow>=sweepDeadline) GoopTimeout(mod,state,capture,tag,field,round,since,stage);
+            return true;
+        }
+        double now=GoopClock;
+        if(now<w.Original) return true;
+        if(now>=w.Cap) GoopTimeout(mod,state,capture,tag,field,round,since,stage);
+        if(!w.Voted) {
+            OwnFile(w.Vote+role+(growing?".yes":".no"),"1");
+            w.Voted=true; w.Granted=growing;
+        }
+        if(!w.Granted) {
+            if(PeerFile(w.Vote+w.Other+".yes")) w.Granted=true;
+            else if(PeerFile(w.Vote+w.Other+".no")) GoopTimeout(mod,state,capture,tag,field,round,since,stage);
+        }
+        // A stable peer can await the other's decision but cannot accept a late cut/ready without a grant.
+        return w.Granted;
+    }
+
+    IEnumerable GoopQuiet(EtgMultiplayerPlugin mod, PlayerController p, string tag, string field = null, double hardLimit=0)
     {
         object state = Member(mod, "goopState");
         object capture = Member(state, "Capture");
@@ -105,6 +157,22 @@ public sealed partial class EtgLabDriver
             EmitEvent("goop_cleanup_start","{\"recoveryId\":"+Quote(goopRecoveryCase)+",\"frame\":"+UnityEngine.Time.frameCount+","+GoopPhaseScope(mod,p)+"}");
             PickupProbe("GroundRecovery",new object[]{null}); goopRecoveryCase=null;
         }
+        GoopWindow window=null;
+        if(field=="IsOnFire") {
+            string otherRole=role=="host"?"client":"host";
+            string name=tag+".fire-window.";
+            double offset=GoopClock-SynNow;
+            double original=offset+sweepDeadline, outer=offset+hardLimit;
+            OwnFile(name+role,original.ToString("R",Invariant)+";"+outer.ToString("R",Invariant));
+            string offer;
+            while((offer=PickupRead(name+otherRole))==null) yield return null;
+            string[] limits=offer.Split(';');
+            original=Math.Min(original,double.Parse(limits[0],Invariant));
+            outer=Math.Min(outer,double.Parse(limits[1],Invariant));
+            window=new GoopWindow {Original=original, Cap=Math.Min(outer,original+1.5),
+                Vote=name+"vote.", Other=otherRole};
+            sweepDeadline=window.Cap-offset; // PickupRead's transport guard must allow the shared ballot.
+        }
         for (int round = 0; ; ++round)
         {
             int serial = (int)PickupProbe("GroundActivity"), converted = 0;
@@ -113,12 +181,13 @@ public sealed partial class EtgLabDriver
             string positive=null, scope=null;
             ulong positiveCut=0;
             int positiveSerial=-1, positiveFrame=-1, positiveGeneration=-1;
+            double lastGrowth=-100, previousGrowth=-100;
             double since = SynNow;
             double reportAt = since;
             float sim = BraveTime.ScaledTimeSinceStartup;
             while (true)
             {
-                CheckSyn(SynNow < sweepDeadline, tag + ": goop did not settle");
+
                 bool drained = role == "host"
                     ? ((ICollection)Member(state, "goopBatch")).Count == 0
                         && (ulong)Member(capture, "DeferredLiveFrom") == 0 && !(bool)Member(state, "goopReplayJobActive")
@@ -127,6 +196,12 @@ public sealed partial class EtgLabDriver
                         && !(bool)Member(capture, "SnapshotRequired");
                 int now = (int)PickupProbe("GroundActivity");
                 int count = field == null ? 0 : GoopConverted(field);
+                if(window!=null && GoopClock<=window.Original && converted>0 && count>converted)
+                { previousGrowth=lastGrowth; lastGrowth=SynNow; }
+                bool growing=window!=null && !window.Voted && SynNow-lastGrowth<.65 && SynNow-previousGrowth<1.25 &&
+                    drained && GoopDecayDrained(state,capture) && (byte)Member(mod,"clientGoopBaselinePhase")==0;
+                // Still sample instability while waiting for a peer vote: waiting is not quiet evidence.
+                bool windowOpen=GoopWindowOpen(window,growing,mod,state,capture,tag,field,round,since,"stability");
                 bool allowZero=false;
                 if(observeDecay && (!drained || !GoopDecayDrained(state,capture) || (byte)Member(mod,"clientGoopBaselinePhase")!=0)) positive=null;
                 else if(observeDecay && drained)
@@ -166,7 +241,7 @@ public sealed partial class EtgLabDriver
                     since = SynNow;
                     sim = BraveTime.ScaledTimeSinceStartup;
                 }
-                else if (SynNow - since >= .65 && BraveTime.ScaledTimeSinceStartup - sim >= .65f) break;
+                else if (windowOpen && SynNow - since >= .65 && BraveTime.ScaledTimeSinceStartup - sim >= .65f) break;
                 yield return null;
             }
             // A quiet receive queue alone does not prove the final datagram has arrived.
@@ -175,13 +250,19 @@ public sealed partial class EtgLabDriver
             OwnFile(prefix + role, goopCut.ToString(Invariant));
             string other = role == "host" ? "client" : "host";
             string peer;
-            while ((peer = PickupRead(prefix + other)) == null) yield return null;
+            do {
+                while(!GoopWindowOpen(window,false,mod,state,capture,tag,field,round,since,"peer cut")) yield return null;
+                peer=PickupRead(prefix+other); if(peer==null) yield return null;
+            } while(peer==null);
             if (peer != goopCut.ToString(Invariant)) continue;
             // Both must retry the round if either side saw a straggler while waiting.
             bool quiet = (!observeDecay || GoopDecayDrained(state,capture)) && serial == (int)PickupProbe("GroundActivity")
                 && (field == null ? GoopDry(mod, state, p) : converted == GoopConverted(field));
             OwnFile(prefix + "ready." + role, SynBool(quiet));
-            while ((peer = PickupRead(prefix + "ready." + other)) == null) yield return null;
+            do {
+                while(!GoopWindowOpen(window,false,mod,state,capture,tag,field,round,since,"peer quiet")) yield return null;
+                peer=PickupRead(prefix+"ready."+other); if(peer==null) yield return null;
+            } while(peer==null);
             if (quiet && peer == "true")
             {
                 if (field != null)
@@ -243,6 +324,7 @@ public sealed partial class EtgLabDriver
                 && (int)EffectiveMethod.Invoke(mod,new object[]{gun}) == id
                 && p.ActiveExtraSynergies.Contains(132) == (test == 132));
             EmitEvent("goop_begin",head + ",\"valid\":" + SynBool(valid) + "}");
+            if(role=="client") DrainWindow(mod,true); // reset at the exact start of this case
             PickupProbe("GroundSample",tag,"base");
             if (sustained) PickupProbe("GroundHoldArm",Member(mod,"goopState"),test==132 ? "ignite" : test==608 ? "electric" : "creation");
             if (sustained) EmitEvent("hold_open","{\"holdId\":"+Quote(tag)+"}");
@@ -322,7 +404,7 @@ public sealed partial class EtgLabDriver
                 double deadline = sweepDeadline;
                 sweepDeadline = Math.Min(deadline, SynNow + 5);
                 string field = test == 196 ? "IsOnFire" : "IsElectrified";
-                foreach (object tick in GoopQuiet(mod, p, tag, field)) yield return null;
+                foreach (object tick in GoopQuiet(mod, p, tag, field,deadline)) yield return null;
                 sweepDeadline = deadline;
             }
             else
@@ -331,6 +413,7 @@ public sealed partial class EtgLabDriver
                 while (BraveTime.ScaledTimeSinceStartup < until) yield return null;
             }
             PickupProbe("GroundSample",tag,"after");
+            if(role=="client") EmitEvent("goop_drain","{\"window\":"+Quote(tag)+DrainWindow(mod,false)+"}");
             if(sustained) { goopRecoveryCase=tag; PickupProbe("GroundRecovery",tag); }
             if (partner != null && !before.Contains(partner)) inv.DestroyGun(partner);
             if (gun != null && !before.Contains(gun)) inv.DestroyGun(gun);
@@ -407,7 +490,7 @@ public sealed partial class EtgLabDriver
             + ",\"floor\":" + Floor() + ",\"room\":" + Quote(SSRoomKey(p.CurrentRoom)) + ",\"cut\":" + goopCut
             + ",\"actor\":" + Quote(actor) + ",\"slot\":" + (actor == "host" ? 0 : clientLabSlot)
             + ",\"pairBinding\":" + pairBinding + ",\"synergy132\":" + SynBool(p.ActiveExtraSynergies.Contains(132))
-            + ",\"pendingOldestMs\":" + (int)(age*1000f) + ",\"unsent\":" + backlog
+            + ",\"pendingOldestMs\":" + (int)(age*1000f) + ",\"unsent\":" + backlog + DrainWindow(mod,true)
             + ",\"definitionMisses\":" + Member(state,"goopDefinitionResolveMisses") + observation
             + ",\"water\":" + water + ",\"electric\":" + electric + ",\"ops\":" + PickupProbe("GroundActivity")
             + ",\"batch\":" + ((ICollection)Member(state, "goopBatch")).Count
