@@ -147,10 +147,12 @@ function ProjectCore($unit,$names) {
 $code = @(
     'using System; using System.Collections.Generic; using System.Net; using System.Runtime.InteropServices; using System.Text;'
     foreach ($unit in $unitsToCompile) { Read-Unit $unit }
-    foreach ($unit in 'ProjectileWire','Transport','TransportPolicy','StateCoalesce','IngressState','SampleHistory','MovingHazardWire','EnemyGunPoseWire','EnemySnapWire','EntityIds','SessionAdmissionTransitionsCore','EnemyReplicaAdmissionRuntimeCore') {
+    foreach ($unit in 'TeamEntryWire','PacketSlice','ProjectileWire','Transport','TransportPolicy','StateCoalesce','IngressState','SampleHistory','MovingHazardWire','EnemyGunPoseWire','EnemySnapWire','EntityIds','SessionAdmissionTransitionsCore','EnemyReplicaAdmissionRuntimeCore') {
         (Parse-Unit $unit).Members | ForEach-Object ToString
     }
     $authority.Core
+    $mesh=(& (Join-Path $PSScriptRoot 'contracts/test_packet_combat.ps1') -MeshProjection WireAndCodec) -join [Environment]::NewLine
+    "namespace EtgMultiplayer { $mesh }"
     'namespace EtgMultiplayer {'
     'using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer; using Time = EtgMultiplayer.EtgMultiplayerPlugin.Time;'
     (Parse-Unit Protocol).Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'WireProtocol' } | ForEach-Object ToString
@@ -199,7 +201,7 @@ $code = @(
 
     Project Mod 'PluginVersion Magic MsgHeartbeat MsgSlotAssign MsgLeaveSession MsgEnemySnap MsgFloorSync MsgSessionStart PacketSize BuildPacket WritePacketHeader MaxPeers Instance packetsOut sessionFloorFollow localSessionLeftNatively nativeSessionExitTeardownPending NativeLeaveSendCount EnemySnapFlagGunHidden EnemySnapFlagHandHidden EnemySnapFlagGone EnemySnapFlagInactive EnemySnapFlagEngaged'
     Project ChallengeRoomTransport 'InnerTypeOf'
-    Project World 'MsgWorldEnvelope WorldEnvelopeSize envelopeRejects'
+    Project World 'MsgWorldEnvelope WorldEnvelopeSize envelopeRejects NegotiatedTrailSource'
     Project Identity 'MsgHello ProtocolRevision'
     Project CheckpointTransfer 'MsgCheckpoint'
     Project Combat 'MsgRunStats'
@@ -214,7 +216,7 @@ $code = @(
     internal static class Time { public static float unscaledTime; }
     internal class Peer {
         public PeerHandle handle;
-        public bool transportRecoveryPending;
+        public bool transportRecoveryPending, associatedMeshes, recoveryRequired; public Guid participantId,marker77Wire; public uint originBinding, connectionGeneration, marker77Binding,marker77Generation; public PeerHandle marker77Handle;
         public int assignedSlot = 1;
         public float lastTxAt, lastRx; public uint untoleratedDrops;
         public uint datagramsSentTo;
@@ -229,6 +231,7 @@ $code = @(
     uint currentEnvelopeBinding=7;
     Guid wireSessionId = Guid.NewGuid();
     PeerHandle manualPeer;
+    static Guid ReadParticipantId(byte[] d,int o) { return new Guid(new ArraySegment<byte>(d,o,16).ToArray()); }
     uint LocalOriginBinding() { return 7; }
     void LogBoth(string s) {}
     void NotePeerTrace(Peer p, byte t, byte c, bool tx) { trace.Add("tx"+p.handle.id); }

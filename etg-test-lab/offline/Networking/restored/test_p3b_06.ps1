@@ -64,6 +64,7 @@ internal static class EtgMultiplayerTransportPolicy {
     }
 }
 internal static class WireProtocol {
+    internal const byte Revision=255;
     internal const uint Magic=0x4d475445; internal const int MaxInnerPayload=1164;
     internal const byte MsgWorldEnvelope=0x0f, ScopeFloor=2, MsgEnemyHitBatchAck=0x3a, MsgPlayerPoseBatch=0x0a;
     internal static byte ScopeOf(byte op) { return ScopeFloor; }
@@ -178,6 +179,9 @@ internal partial class EtgMultiplayerPlugin : IEtgEnemyLifecycleRoute {
     public static int Main() { try { Run(); return 0; } catch(Exception e) { Console.Error.WriteLine(e.Message); return 1; } }
 }}
 '@
+$mesh = (& (Join-Path $PSScriptRoot '../contracts/test_packet_combat.ps1') -MeshProjection WireAndCodec) -join [Environment]::NewLine
+$slice=Pick (Unit 'src/Networking/EtgMultiplayerPacketSlice.cs') StructDeclaration PacketSlice
+$fixture += [Environment]::NewLine + "namespace EtgMultiplayer { using System; using System.Collections.Generic; $slice $mesh }"
 $fixture = $fixture.Replace('WIRE_DECL',(Pick $wire ClassDeclaration StateFrameCoalesceWire))
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('etg-p3b06-'+[Guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $tmp) { throw 'Scratch collision' }

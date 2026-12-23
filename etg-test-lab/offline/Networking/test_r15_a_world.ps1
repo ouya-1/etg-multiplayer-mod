@@ -66,7 +66,7 @@ $targetStart = $targets.IndexOf('private readonly List<AIActor> playerProjectile
 $targetEnd = $targets.LastIndexOf('    }', [StringComparison]::Ordinal)
 if ($targetStart -lt 0 -or $targetEnd -le $targetStart) { throw 'Player projectile target projection bounds' }
 $inputs = foreach ($name in 'Protocol','ReliableStream','Transport','TransportPolicy','StateCoalesce',
-        'PacketInput','PacketSlice','ProjectileWire','GhostShotWire','EnemyHitBatchAckWire','GunSoulResetWire',
+        'TeamEntryWire','PacketInput','PacketSlice','ProjectileWire','GhostShotWire','EnemyHitBatchAckWire','GunSoulResetWire',
         'EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','BossRoomViewLeaseCore',
         'ProjectileDescriptor','ProjectileCatalogAssemblyCore','WorkScheduler') {
     $path = Resolve-N3Source "$repo/src" "EtgMultiplayer$name.cs"
@@ -96,6 +96,9 @@ $members = @(
     Block $world 'private bool TryGetClientWorldSender('
     (Get-TestMember -Index $coalesceIndex -Id 'T:EtgMultiplayer.WorldEnvelopeStatus').Source
     (Get-TestMember -Index $coalesceIndex -Id 'T:EtgMultiplayer.WorldEnvelopeReceiver').Source
+    Block $world 'private bool NegotiatedTrailSource('
+    Block $world 'private bool TryPrepareAssociatedTrail('
+    Block (Source Identity) 'internal static Guid ReadParticipantId('
     Block $world 'private static bool TryPrepareWorldEnvelope('
     Block $world 'private void HandleWorldEnvelope('
     Slice (Source BossFlagProgress) 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
@@ -321,6 +324,7 @@ internal class ReplicaRootPlayback {
 }
 public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
     public static EtgMultiplayerPlugin Instance;
+    const byte MsgSlotAssign=3;
     const byte ProtocolRevision=WireProtocol.Revision, MsgWorldEnvelope=WireProtocol.MsgWorldEnvelope;
     const float GhostShotLifetime=GhostShotWire.MaxAge,GhostShotInterval=.2f;
     const byte MsgEnemyRequest=0x14,MsgGoopBaselineApplied=0x86,MsgPlayerViewport=0x7B,MsgActiveItemUse=0x5B;
@@ -335,6 +339,7 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
     class EnemyState {public bool visible=true,hasSampleSeq,clientTerminal,deathObserved,inactive,gone,hittable;public ushort wireId;public AIActor actor;public int floor;}
     readonly Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
     internal class Peer { public PeerHandle handle; public int assignedSlot=1; public uint originBinding=11,datagramsSentTo;
+        public bool associatedMeshes; public Guid participantId,marker77Wire; public uint connectionGeneration,marker77Binding,marker77Generation; public PeerHandle marker77Handle;
         public float lastRx,lastTxAt; public bool recoveryRequired,transportRecoveryPending; }
     readonly Peer remote=new Peer();
     static readonly PeerHandle sender=new PeerHandle{id=7};
@@ -387,6 +392,7 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
     void TraceFloorTransitionPacket(byte op,FloorPacketTraceGate stage){}
     void ProfileInvalidPacket(byte type){}
     static class PacketValidationDispatcher {
+    __OPCODE_GATE__
     internal static bool TryValidatePacketRange(byte[] data,int offset,int length,out bool valid){
         switch(data[offset+4]){
             __CATALOG_SHAPE__
@@ -1037,7 +1043,10 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
 }}
 '@
 $catalogShape = Slice (Source PacketCombat) 'case ProjectileDescriptorCatalog.MsgTemplateCatalogRequest:' 'case ProjectileDescriptorCatalog.MsgTemplateCatalog:'
+$fixture=$fixture.Replace('__OPCODE_GATE__',(Block (Source PacketValidation) 'internal static bool TryReadPacketOpcode('))
 $code = @($fixture.Replace('__CATALOG_SHAPE__',$catalogShape).Replace('__MEMBERS__',($members -join [Environment]::NewLine)), $coalesceCode, $ghostCode, $replicaCode)
+$mesh = (& (Join-Path $PSScriptRoot 'contracts/test_packet_combat.ps1') -MeshProjection WireAndCodec) -join [Environment]::NewLine
+$code += "namespace EtgMultiplayer { using System; using System.Collections.Generic; $mesh }"
 foreach ($file in $inputs) { $code += [IO.File]::ReadAllText($file) }
 function Invoke-R15Fixture([string[]]$code, [string]$main) {
     # Keep N3's source trees, System.* reference filter, MainTypeName and Release settings.

@@ -177,7 +177,12 @@ $gateCode = @(
         '}'
         Slice $handleBody '^private void HandleParticipantHello\(.*?(?=^            if \(lobbyRemovedIdentities)'
         'passed=true; }'
-        $adapter
+        if ($rev -eq 411) {
+            $meshHost=Gate-Type 'src/Presentation/EtgMultiplayerPlayerMeshes.cs' EtgMultiplayerPlugin $rev
+            Members $meshHost @('PlayerMeshIdCursorCore','playerMeshIdCursor')
+            $adapter.Replace('class Peer {','Guid associatedMeshOfferAttempt; class Peer { public bool associatedMeshes=false;')
+        }
+        else { $adapter }
     }
     Literal-Fixture $m6 'public static class M6Admission {'
 ) -join [Environment]::NewLine

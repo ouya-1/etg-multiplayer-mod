@@ -145,5 +145,7 @@ public static void Run()
 '@
 ) -join [Environment]::NewLine
 $code = Complete-B08StageUnit $code 'Stage31RoomState' @(0x74,0x0F) @('IsCompleteRoomStatePacket')
+$mesh = (& (Join-Path $PSScriptRoot 'test_packet_combat.ps1') -MeshProjection WireAndCodec) -join [Environment]::NewLine
+$code += [Environment]::NewLine + "namespace EtgMultiplayer { using System; using System.Collections.Generic; $mesh }"
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+'
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()

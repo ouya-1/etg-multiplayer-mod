@@ -86,6 +86,7 @@ $code = @(
     'using System; using System.Net; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices; using UnityEngine;'
     'using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;'
     $live
+    if (!$Baseline) { (Unit 'Networking/EtgMultiplayerTeamEntryWire.cs').Members[0].ToString() }
     (Unit 'Networking/EtgMultiplayerStateCoalesce.cs').Members[0].ToString()
     (Unit 'Networking/EtgMultiplayerTransportPolicy.cs').Members[0].ToString()
     (Unit 'Networking/EtgMultiplayerEnemyTransmogrifyWire.cs').Members[0].ToString()
@@ -114,7 +115,12 @@ $code = @(
         (One $receiveOpcode WorldEnvelopeSize).ToString()
         '}'
     }
+    if (!$Baseline) {
+        'const byte ProtocolRevision=WireProtocol.Revision;'
+        (One (One (Unit 'Session/EtgMultiplayerIdentity.cs').Members[0] ParticipantIdentityFlow) ReadParticipantId).ToString()
+    }
     'internal sealed class Peer {'
+    if (!$Baseline) { 'public Guid participantId, marker77Wire; public uint originBinding, connectionGeneration, marker77Generation, marker77Binding; public PeerHandle marker77Handle;' }
     foreach ($n in 'handle','assignedSlot','lastRx','lastTxAt','datagramsSentTo','stablePoof','untoleratedDrops','transportRecoveryPending') {
         (One $peer $n).ToString()
     }

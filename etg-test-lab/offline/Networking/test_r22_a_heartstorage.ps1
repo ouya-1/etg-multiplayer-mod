@@ -88,7 +88,7 @@ $portCtors = @($portType.Node.Members | Where-Object {
 })
 if ($portCtors.Count -ne 1) { throw 'Expected the actual ParticipantIdentityPort constructor' }
 $flowMembers = foreach ($method in 'BeginWireSession','EnsureWireSession','ReadParticipantId','BindPeerOrigin',
-    'ReleasePeerOrigin','HandleParticipantHello','BuildSlotAssignment','ParticipantForSlot') {
+    'ReleasePeerOrigin','ApplyMeshRosterPolicy','HandleParticipantHello','BuildSlotAssignment','ParticipantForSlot') {
     (Get-TestMember -Index $identityIndex -TypeName $flowType -Kind Method -Name $method).Source
 }
 $portNames = @([regex]::Matches(($flowMembers -join '
@@ -189,7 +189,9 @@ $cs += @'
         Dictionary<PeerHandle,Peer> peers = new Dictionary<PeerHandle,Peer>();
         Dictionary<int,Peer> remotePlayers = new Dictionary<int,Peer>();
         Dictionary<Guid,Peer> participants = new Dictionary<Guid,Peer>();
+        Guid hostMeshLegacyWire;
         internal class Peer {
+            public bool associatedMeshes;
             public PeerHandle handle;
             public int assignedSlot,lastDropOperation,loadedFloor,floorReplayedFloor,
                 drillRoomReplayCursor,drillRoomAcknowledgedCursor,drillRoomReplayCut,spiceStage,superhotFloor;

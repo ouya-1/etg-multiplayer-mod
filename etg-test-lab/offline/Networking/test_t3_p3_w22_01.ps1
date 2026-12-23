@@ -171,7 +171,7 @@ $nested+=(Member $actors 'IsCompleteBossState').ToString()
 $nested+=(Member $worldRules 'IsCompleteRoomStatePacket').ToString().Replace('Port.', 'WorldPacketAccess.')
 foreach($owner in ($values.Keys|Sort-Object)){
     $fields=($values[$owner].Values|Sort-Object) -join [char]10
-    if ($owner -ceq 'AuthoredAudioDeliveryWire'){ continue } # Compile the actual codec, including the End/ACK discriminators.
+    if ($owner -cin 'AuthoredAudioDeliveryWire','CompatBeamMeshWire'){ continue } # Compile the actual codec, including the End/ACK discriminators.
     if ($owner -ceq 'EtgMultiplayerPlugin'){ $nested+=$fields; continue }
     if ($owner.Contains('+')) { $nested+='internal static class '+$owner.Split('+')[1]+'{'+$fields+'}'; continue }
     $decl+='internal static class '+$owner+'{'+$fields+[char]10+$extra[$owner]+'}'
@@ -236,7 +236,7 @@ internal sealed class EnemySubParts {
 }
 public partial class EtgMultiplayerPlugin:IEtgEnemyLifecycleRoute {
     private sealed class EnemyState { internal AIActor actor;internal string guid;internal int floor;internal bool hasSampleSeq,inactive,gone,clientTerminal; }
-    private sealed class Peer {}
+    private sealed class Peer { internal bool associatedMeshes,recoveryRequired,transportRecoveryPending; internal PeerHandle handle,marker77Handle; internal uint marker77Generation,connectionGeneration,marker77Binding,originBinding; internal Guid marker77Wire; internal int assignedSlot; }
     internal sealed class PlayerShotOwnerLease {}
     bool IsClient,hosting,sessionStarted=true,profileEnabled;int mySlot=3,hostFloorCounter,enemyRemoveArrivals;uint currentEnvelopeBinding=77;
     readonly Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
@@ -369,12 +369,16 @@ foreach($m in [regex]::Matches((CodeOnly $borrow),'(?<![.\w])(Msg\w+)\b')) {
 $nested+=$borrow
 $nested+=$caller.ToString()
 $extraWire=@(
+    & (Join-Path $PSScriptRoot 'contracts/test_packet_combat.ps1') -MeshProjection WireAndCodec
+    (TypeNode 'src/Networking/EtgMultiplayerPacketSlice.cs' PacketSlice).ToString()
+    (TypeNode 'src/Networking/EtgMultiplayerTeamEntryWire.cs' TeamEntryWire).ToString()
+
     (TypeNode 'src/Networking/EtgMultiplayerStateCoalesce.cs' 'StateFrameCoalesceWire').ToString()
     (TypeNode 'src/Networking/EtgMultiplayerTransport.cs' 'PeerHandle').ToString()
     (TypeNode 'src/Networking/EtgMultiplayerTransport.cs' 'ChannelId').ToString()
     (TypeNode 'src/Networking/EtgMultiplayerTransport.cs' 'DeliveryKind').ToString()
 )
-$projected="using System; using System.Net; namespace EtgMultiplayer {"+($extraWire -join [char]10)+[char]10+
+$projected="using System; using System.Collections.Generic; using System.Net; namespace EtgMultiplayer {"+($extraWire -join [char]10)+[char]10+
     ($decl -join [char]10)+' public partial class EtgMultiplayerPlugin {'+($nested -join [char]10)+'} }'
 function Compile([string]$tag,[string[]]$parts) {
     $all=[Microsoft.CodeAnalysis.SyntaxTree[]]@($parts|ForEach-Object{ Tree $_ })
@@ -389,7 +393,18 @@ function Compile([string]$tag,[string[]]$parts) {
 $shared=@($projected,$common,(Source 'src/Presentation/EtgMultiplayerAuthoredAudioDelivery.cs'),(Source 'src/Networking/EtgMultiplayerIngressState.cs'),(Source 'src/Networking/EtgMultiplayerGoopIngressCountersCore.cs'),
     (Source 'src/Networking/EtgMultiplayerTransportPolicy.cs'))
 $ref=Compile 'Before' ($shared+@($old,$legacyGenFixture))
-$now=Compile 'After' ($shared+@($new,$hostNow,('using System; '+$partsNow.ToString())))
+$relayFile='src/Gameplay/ItemsAndOther/Runtime/EtgMultiplayerCompatBeamRelay.cs'
+$meshHost=TypeNode 'src/Presentation/EtgMultiplayerPlayerMeshes.cs' EtgMultiplayerPlugin
+$neg=foreach ($n in 'NegotiatedMarker77Source','NegotiatedTrailSource') { (Member $oldWorld $n).ToString() }
+$modern = "using System; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { " + ($neg -join [char]10) + @'
+    Guid wireSessionId; uint localOriginBinding; readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
+    bool IsCompletePlayerMesh(byte[] d) { return CompatBeamMeshWire.IsCompleteShape(new PacketSlice(d),WireProtocol.Revision); }
+    bool HandleRoutedPlayerMesh(CompatBeamMeshCodec.TrailPacket route,out PlayerShotOwnerLease lease){throw new Exception("unexpected negotiated mesh");}
+'@ + (Member $meshHost HandleTransportPlayerMesh).ToString() + '}}'
+$codec=TypeNode $relayFile CompatBeamMeshCodec
+$route=(@('TrailPacket','TryReadRoute','TryPeekPacketKind') | ForEach-Object { (Member $codec $_).ToString() }) -join [char]10
+$projectedNow=$projected.Replace('internal static class CompatBeamMeshCodec {', 'internal static class CompatBeamMeshCodec {' + $route)
+$now=Compile 'After' (@($projectedNow)+$shared[1..($shared.Count-1)]+@($modern,$new,$hostNow,('using System; '+$partsNow.ToString())))
 $before=$ref::AllRoutes();$after=$now::AllRoutes()
 if($before.Length -ne 1280 -or $after.Length -ne $before.Length){throw 'Incomplete role/byte matrix'}
 for($i=0;$i -lt $before.Length;$i++){if($before[$i] -cne $after[$i]){throw "Route mismatch case $i : $($before[$i]) vs $($after[$i])"}}

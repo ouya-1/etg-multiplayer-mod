@@ -1,6 +1,21 @@
 #requires -Version 7.0
-param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline = '68f9f7f9', [switch]$EnemyHitBatchAckWireOnly)
+param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline = '68f9f7f9', [switch]$EnemyHitBatchAckWireOnly, [ValidateSet('Codec','WireAndCodec')][string]$MeshProjection)
 $ErrorActionPreference = 'Stop'
+if ($MeshProjection) {
+    # Project the actual canonical validator and its association decoder, never a permissive fixture.
+    $file=Join-Path $PSScriptRoot '../../../../src/Gameplay/ItemsAndOther/Runtime/EtgMultiplayerCompatBeamRelay.cs'
+    $types=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($file)).GetRoot().Members.Members
+    if ($MeshProjection -eq 'WireAndCodec') { ($types | Where-Object { $_.Identifier.ValueText -ceq 'CompatBeamMeshWire' }).ToString() }
+    $codec=$types | Where-Object { $_.Identifier.ValueText -ceq 'CompatBeamMeshCodec' }
+    'internal static class CompatBeamMeshCodec {'
+    foreach ($name in 'AssociatedKind','AssociationTail','AssociationRole','TryNormalizeTrail','AssociationShape','ReadUInt16','ReadUInt32','PacketLength') {
+        $members=@($codec.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $name -cin @($_.Declaration.Variables.Identifier.ValueText) })
+        if ($members.Count -ne 1) { throw "Expected one CompatBeamMeshCodec.$name" }
+        $members[0].ToString()
+    }
+    '}'
+    return
+}
 function Test-PureCombatWire([string]$test, [string[]]$units, [string]$generatedSource) {
     $net=Join-Path $PSScriptRoot '../../../../src/Networking'
     $inputs=@()
@@ -84,6 +99,7 @@ $now = New-PacketDomainIndex
 # Compile the real mesh-wire declaration, not its pickup-map/scene file, with the complete
 # protocol, reliable stream, slice and shot wire. No host aliases, fake enums or game assemblies.
 $meshType=(Get-TestMember -Index $now -Id 'T:EtgMultiplayer.CompatBeamMeshWire').Source
+$meshType += [Environment]::NewLine + ((& $PSCommandPath -MeshProjection Codec) -join [Environment]::NewLine)
 $pure=@'
 using System;
 using System.Collections.Generic;
@@ -230,6 +246,7 @@ ProjectileReflectionDeliveryWire ProjectileReflectionTransportWire GhostShotInte
 GhostShotWire ChallengeFriendlyFireWire
 '@
     foreach ($type in ($types.Trim() -split '\s+')) { (Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$type").Source }
+    if (!$Legacy) { & $PSCommandPath -MeshProjection Codec }
     # Exclude the Unity scene structs and writers, not the validation methods.
     foreach ($type in 'BlackHolePresentationWire','InstantSingleVisualWire','ProjectileReflectionObservationCodec') {
         $owner = Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$type"

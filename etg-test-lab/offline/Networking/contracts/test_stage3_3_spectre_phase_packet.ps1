@@ -192,5 +192,7 @@ public static void Run()
 '@
 ) -join [Environment]::NewLine
 $code = Complete-B08StageUnit $code 'Stage33SpectrePhase' @(0x81,0x0F) @($helpers)
+$mesh = (& (Join-Path $PSScriptRoot 'test_packet_combat.ps1') -MeshProjection WireAndCodec) -join [Environment]::NewLine
+$code += [Environment]::NewLine + "namespace EtgMultiplayer { using System; using System.Collections.Generic; $mesh }"
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+'
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
