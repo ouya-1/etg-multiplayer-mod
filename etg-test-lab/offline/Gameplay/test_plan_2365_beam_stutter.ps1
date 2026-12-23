@@ -164,7 +164,9 @@ class BeamTest {
         public ushort spriteId, template=65535;
         public uint id=7, sequence;
     }
+    class PlayerTrailSource { public bool particleOnly; }
     class LocalPlayerMesh {
+        public PlayerTrailSource trail;
         public tk2dBaseSprite sprite=new tk2dBaseSprite();
         public PlayerMeshFrame frame=new PlayerMeshFrame();
     }

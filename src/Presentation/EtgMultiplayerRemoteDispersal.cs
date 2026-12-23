@@ -153,6 +153,15 @@ namespace EtgMultiplayer
             return particlePrefab != null && TryGetSafeDispersalSystem(particlePrefab, out info);
         }
 
+        internal bool EmitTrail(TrailController trail, Vector3 origin, Vector3[] vertices, int vertexCount, int count)
+        {
+            CachedSystemInfo info;
+            if (!TryGetSafeDispersalSystem(trail.DispersalParticleSystemPrefab, out info)) return false;
+            EmitAlongVector3Quads(info, origin + Vector3.back, vertices, vertexCount,
+                trail.DispersalMinCoherency, trail.DispersalMaxCoherency, count);
+            return true;
+        }
+
         internal void EmitAlongVector3Quads(CachedSystemInfo info, Vector3 origin, Vector3[] vertices,
             int vertexCount, float minCoh, float maxCoh, int maxParticles)
         {
@@ -240,12 +249,13 @@ namespace EtgMultiplayer
         public void Tick(EtgMultiplayerPlugin plugin,
             CompatBeamMeshReceiver genericReceiver)
         {
-            if (plugin == null || dispersalFailed || !plugin.CanEmitRemoteDispersal()) return;
+            if (plugin == null || dispersalFailed || !GameManager.HasInstance || !plugin.CanEmitRemoteDispersal()) return;
             int budget = ComputeFrameBudget();
-            if (budget <= 0) return;
+            bool trailsOnly = budget == 0;
+            if (trailsOnly) budget = 8;
 
             genericFrameScratch.Clear();
-            if (genericReceiver != null) genericReceiver.CollectActiveFrames(genericFrameScratch);
+            if (!trailsOnly && genericReceiver != null) genericReceiver.CollectActiveFrames(genericFrameScratch);
 
             int stdCount = plugin.RemoteDispersalMeshCount;
             int genCount = genericFrameScratch.Count;
@@ -265,7 +275,7 @@ namespace EtgMultiplayer
                     int toEmit = remaining < perBeamCap ? remaining : perBeamCap;
                     if (idx < stdCount)
                     {
-                        if (!plugin.TryEmitStandardDispersal(this, idx, toEmit)) continue;
+                        if (!plugin.TryEmitStandardDispersal(this, idx, toEmit, trailsOnly)) continue;
                         remaining -= toEmit;
                     }
                     else

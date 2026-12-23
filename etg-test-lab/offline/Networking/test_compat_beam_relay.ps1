@@ -76,6 +76,7 @@ if (-not $isBaseline) {
         'StraightReflection','StraightCharge','IsEligibleStraightBeamModel',
         'MaxLiveBeamChildren','liveBeamSprites','recycledBeamMeshes','ReconcileBeamSprites',
         'GenericBeamVisualHandle','UnityGenericBeamRenderSink','EnsureGenericBeamReceiver',
+        'raidenCurves','RaidenCurve','PrepareRaidenCurve','MatchesBeamAtlas',
         'SetTrailMeshDisplay','TrailFallbackSuppressed','HandleRoutedPlayerMesh','RemoteTrailScope','remoteTrailScopes','HandleGenericBeamMesh','TrackedLocalBeam','PlayerMeshHeaderLite','DirtyMeshToken',
         'BeamMaterialKey','GenericBeamAtlasEntry',
         'PersistentBeamMeshStaleSeconds','TransientNonBeamMeshStaleSeconds','MeshExpirySweepIntervalSeconds',
@@ -238,6 +239,12 @@ if (!$isBaseline) {
     Add-CandidateMember 'public Vector3 localPosition, position;' 'public Vector3 eulerAngles, lossyScale = new Vector3(1,1,1);'
     Add-CandidateMember 'public Vector2(float x, float y)' 'public static implicit operator Vector2(Vector3 v){return new Vector2(v.x,v.y);} public static Vector2 operator *(Vector2 v,float f){return new Vector2(v.x*f,v.y*f);}'
     Add-CandidateMember 'public static int FloorToInt' 'public static int Clamp(int v,int min,int max){return Math.Min(max,Math.Max(min,v));}'
+    Add-CandidateMember 'public static int FloorToInt' 'public static float Clamp(float value,float min,float max){return Math.Min(max,Math.Max(min,value));} public static int CeilToInt(float value){return (int)Math.Ceiling(value);}'
+    Add-CandidateMember 'public static Vector3 back' 'public static Vector3 operator +(Vector3 left,Vector3 right){return new Vector3(left.x+right.x,left.y+right.y,left.z+right.z);} public static float Distance(Vector3 left,Vector3 right){return (float)Math.Sqrt((left-right).sqrMagnitude);} public static Vector3 Lerp(Vector3 from,Vector3 to,float weight){weight=Mathf.Clamp(weight,0f,1f);return new Vector3(from.x+(to.x-from.x)*weight,from.y+(to.y-from.y)*weight,from.z+(to.z-from.z)*weight);}'
+    Add-CandidateMember 'public Bounds(Vector3 c, Vector3 s)' 'public void Encapsulate(Vector3 point){var min=new Vector3(Math.Min(center.x-size.x/2,point.x),Math.Min(center.y-size.y/2,point.y),Math.Min(center.z-size.z/2,point.z));var max=new Vector3(Math.Max(center.x+size.x/2,point.x),Math.Max(center.y+size.y/2,point.y),Math.Max(center.z+size.z/2,point.z));center=Vector3.Lerp(min,max,0.5f);size=max-min;}'
+    Add-CandidateMember 'public class Projectile : Component' 'public class GameActorBleedEffect { public GameObject vfxExplosion; } public class HammerOfDawnController : Component {}'
+    Add-CandidateMember 'public Projectile()' 'public bool AppliesBleed; public GameActorBleedEffect bleedEffect;'
+    Add-CandidateMember $field 'public bool UsesDispersalParticles; public GameObject DispersalParticleSystemPrefab; public float DispersalDensity;'
     Add-CandidateMember 'public static int frameCount = 1;' 'public static float timeScale=1f;'
     Add-CandidateMember 'public class tk2dSpriteDefinition' 'public class tk2dSprite:tk2dBaseSprite {} public static class BraveTime {public static float DeltaTime=.016f;}'
     Add-CandidateMember 'public bool FlipX;' 'public bool FlipY,IsPerpendicular; public float HeightOffGround; public Transform transform {get{return gameObject.transform;}} public Vector2 scale=new Vector2(1,1); public TrailController trail;'
@@ -252,7 +259,7 @@ private readonly BeamScope ShotLeasePort=new BeamScope();
 private bool LocalVitalsReady(){return GameManager.Instance!=null && GameManager.Instance.PrimaryPlayer!=null;}
 '@
     if ($AssocHandoff) {
-        $testTypes=$testTypes.Replace('private class ProjectileMotionHistory {}','private struct ProjectileMotionHistory { public void Add(float x,float y,float z,float t,uint seq,float vx,float vy){} }').Replace('struct SourceSampleClock {}','struct SourceSampleClock {public void Reset(){}}').Replace('class ReplaySpriteMesh {}','class ReplaySpriteMesh {public void Reset(){}}')
+        $testTypes=$testTypes.Replace('private class ProjectileMotionHistory {}','private struct ProjectileMotionHistory { public int Count; public float NewestTime; public void Add(float x,float y,float z,float t,uint seq,float vx,float vy){if(Count==0 || t>NewestTime){Count++;NewestTime=t;}} }').Replace('struct SourceSampleClock {}','struct SourceSampleClock {public void Reset(){}}').Replace('class ReplaySpriteMesh {}','class ReplaySpriteMesh {public void Reset(){}}')
         Add-CandidateMember 'public float lastPacket;' 'public uint sourceMillis;public float damage,receivedAt,createdAt,silence;public int clockCalibration,silenceFrame;public CoreDamageTypes damageTypes;'
         Add-CandidateMember 'public static Vector2 zero' 'public static Vector2 one{get{return new Vector2(1,1);}}'
         $testTypes = (Add-AssocIngress77Types $testTypes).Replace('(byte)(ProtocolRevision + 1)','unchecked((byte)(ProtocolRevision+1))')
