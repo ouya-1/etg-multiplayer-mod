@@ -3,6 +3,8 @@ from analyze_item_sweep import cheese,quantity
 from analyze_gun_goop import GROUND,grade,grade_hold,hold_cases,ROLES
 from analyze_sweep import witness_count,loop_closed,shot_path
 
+SESSION = "a8522438-5748-445f-98c1-aab62de03531"
+
 def fixture(n,a,batches=None):
     streams={}
     for role in ROLES:
@@ -190,7 +192,7 @@ def observed_hold(test,actor):
     asset={"blood":"Blood Goop","water":"Water Goop","napalm":"NapalmGoopThatWorks"}.get(material)
     for role in ROLES:
         h=dict(caseId=tag,valid=True,roomKey="room",cut=100,slot=int(actor=="client"),actor=actor,
-               session="session",epoch=3,floor=1,pairBinding=12,holdSchema=2)
+               session=SESSION,epoch=3,floor=1,pairBinding=12,holdSchema=2)
         rows=out[role]=[dict(type="goop_begin",frame=0,tMonoMs=0,payload=h)]
         rows.append(dict(type="hold_open",frame=0,tMonoMs=1,payload=dict(holdId=tag)))
         rid=-21 if role=="host" else -42
@@ -208,7 +210,7 @@ def observed_hold(test,actor):
         if actor=="client": first["intentAccepted" if role=="host" else "intentSendCall"]=intent
         for i in range(1,12):
             defs=[] if material is None else [dict(definition=asset,defIndex=2,sourceDefinition=True,cells=[[4,5+j,material=="napalm",material=="water",False,rid] for j in range(i+1)],drawableChunks=1)]
-            p=dict(holdId=tag,sample=i,room="room",cut=100,slot=h["slot"],actor=actor,session="session",
+            p=dict(holdId=tag,sample=i,room="room",cut=100,slot=h["slot"],actor=actor,session=SESSION,
                    epoch=3,floor=1,pairBinding=12,observed=True,firing=role==actor,synergy132=material=="napalm",
                    appliedCut=100+i,snapshot=False,cameraPresent=True,graphicsDevice="Direct3D11",
                    gunMatches=True if role==actor else None,isFiring=True if role==actor else None,
@@ -470,15 +472,20 @@ def snapshot_case(actor,received=(101,103),refused_duplicate=False):
     if refused_duplicate: replay.insert(1,pub[0][:-1]+[False])
     case=fixture(333,actor,dict(host=pub,client=replay))
     for role in ROLES:
-        case[role][0]["payload"].update(session="s",epoch=1,floor=1,clientSlot=1,pairBinding=12)
+        case[role][0]["payload"].update(session=SESSION,epoch=1,floor=1,clientSlot=1,pairBinding=12)
         idx=next(i for i,e in enumerate(case[role]) if e["type"]=="goop_grid" and e["payload"]["phase"]=="laid")
         event=dict(type="goop_snapshot",payload=dict(caseId=f"goop_333_{actor}",
-            phase="offer" if role=="host" else "installed",baselineId=7,opCut=102,aggregate=555,
-            session="s",epoch=1,floor=1,receiver=1,binding=12))
+            phase="offer" if role=="host" else "installed",baselineId=7,opCut=102,aggregate=555,nonempty=True,cells=5,
+            session=SESSION,epoch=1,floor=1,receiver=1,binding=12))
         case[role].insert(idx,event)
     return case
 
 for snap_actor in ROLES:
+    for nonempty in (False,None):
+        d=snapshot_case(snap_actor)
+        for r in ROLES:
+            next(e for e in d[r] if e["type"]=="goop_snapshot")["payload"]["nonempty"]=nonempty
+        expect(d,333,snap_actor,"RED")
     for dup in (False,True):
         d=snapshot_case(snap_actor,refused_duplicate=dup)
         expect(d,333,snap_actor,"GREEN")
@@ -503,7 +510,7 @@ for actor in ROLES:
         d=snapshot_case(actor)
         for r in ROLES:
             head=d[r][0]["payload"]; z=next(e["payload"] for e in d[r] if e["type"]=="goop_snapshot")
-            if bad in ("missing-session","foreign-session"): z["session"]="UNRELATED"
+            if bad in ("missing-session","foreign-session"): z["session"]="390b442b-1600-4414-b830-76f0d9bcbeea"
             if bad=="missing-session": del head["session"]
             if bad=="wrong-slot": z["receiver"]=3
             if bad in ("epoch","floor","pairBinding","clientSlot"): del head[bad]
@@ -583,3 +590,257 @@ for actor in ROLES:
     hold_expect(d,actor,608,"YELLOW")
 print("PASS %d sustained hold checks"%s5checks)
 print(f"PASS cheese, quantity, audio, ten legacy ground fixtures and {checks} fenced ground checks")
+
+# A drained water footprint and later natural extinction are separate paired facts.
+decay_cases={}
+for actor in ROLES:
+    d=fixture(608,actor,{})
+    for r in ROLES:
+        h=d[r][0]["payload"]; h.update(session=SESSION,epoch=1,floor=1,pairBinding=17,clientSlot=1,holdSchema=2)
+        i=next(i for i,e in enumerate(d[r]) if e["type"]=="goop_grid" and e["payload"]["phase"]=="after")
+        after=d[r][i]["payload"]["cells"]; before=deepcopy(after); after[0][4]=False
+        scope={k:h[k] for k in ("session","epoch","floor","roomKey","clientSlot","pairBinding")}
+        observations=[dict(type="goop_settle",frame=f,payload=dict(scope,barrier=h["caseId"],observation=obs,round=1,cut=102,phase=0,generation=3,cells=n))
+                      for f,obs,n in [(21,"positive",1),(32,"expired",0)]]
+        next(e for e in d[r] if e["type"]=="goop_grid" and e["payload"]["phase"]=="laid")["frame"]=18
+        opens=[dict(type="goop_settle",frame=19+j,payload=dict(barrier=h["caseId"],roundStart=True,round=j)) for j in (0,1)]
+        d[r][i:i]=opens+observations+[dict(type="goop_decay",frame=32,payload=dict(h,round=1,cut=102,generation=3,positiveFrame=21,expiredFrame=32,positive=before,expired=deepcopy(after)))]
+    expect(d,608,actor,"GREEN")
+    decay_cases[actor]=d
+    for key,value in (("round",2),("cut",103),("pairBinding",18),("positive",[]),("expired",[])):
+        bad=deepcopy(d)
+        next(e for e in bad["client"] if e["type"]=="goop_decay")["payload"][key]=value
+        expect(bad,608,actor,"RED")
+    partial=deepcopy(d)
+    for role in ROLES:
+        for e in partial[role]:
+            p=e["payload"]
+            if e["type"]=="goop_grid" and p["phase"]!="base": p["cells"].append(["water",99,98,False,False,False])
+            if e["type"]=="goop_decay":
+                for k in ("positive","expired"): p[k].append(["water",99,98,False,False,False])
+    expect(partial,608,actor,"GREEN")
+    for variant in ("binding","slot","wrong-round","reinstall"):
+        bad=deepcopy(d)
+        for r in ROLES:
+            for e in bad[r]:
+                p=e["payload"]
+                if variant=="binding" and "pairBinding" in p: p["pairBinding"]=-99
+                if variant=="slot" and "clientSlot" in p: p["clientSlot"]=4 if actor=="host" else 2
+                if variant=="wrong-round" and e["type"]=="goop_settle": p["round"]=7
+            if variant=="reinstall":
+                i=next(i for i,e in enumerate(bad[r]) if e["payload"].get("observation")=="expired")
+                bad[r].insert(i,dict(type="goop_snapshot",payload=dict(caseId=d[r][0]["payload"]["caseId"],phase="offer" if r=="host" else "installed",baselineId=7,opCut=102,aggregate=555,nonempty=True,cells=1,session=SESSION,epoch=1,floor=1,receiver=1,binding=17)))
+        expect(bad,608,actor,"RED")
+    # R3: authentic in-window round/operation frontier, no contradictory telemetry or native counts.
+    for side in ROLES:
+        for fault in ("before-fire","before-frontier","wrong-round","before-round-frame","pending","flood","snapshot","count","quiet"):
+            bad=deepcopy(d); events=bad[side]
+            pos=next(e for e in events if e["payload"].get("observation")=="positive")
+            end=next(e for e in events if e["payload"].get("observation")=="expired")
+            if fault=="before-fire":
+                events.remove(pos); events.insert(2,pos)
+            elif fault=="before-frontier":
+                batch=next(e for e in events if e["type"]=="goop_ops")
+                last=batch["payload"]["items"].pop()
+                late=deepcopy(batch); late["payload"]["items"]=[last]
+                events.insert(events.index(pos)+1,late)
+                payload(bad,side,"grid","laid").update(ops=1,applied=1)
+            elif fault=="wrong-round":
+                for e in events:
+                    if e["payload"].get("observation") or e["type"]=="goop_decay": e["payload"]["round"]=9
+            elif fault=="before-round-frame":
+                pos["frame"]=17
+                next(e for e in events if e["type"]=="goop_decay")["payload"]["positiveFrame"]=17
+            elif fault=="count": pos["payload"]["cells"]=99
+            else:
+                quiet=dict(barrier=pos["payload"]["barrier"],round=1,cut=102,phase=0,pending=0,flood=0,snapshot=False)
+                if fault!="quiet": quiet[fault]=True if fault=="snapshot" else 1
+                events.insert(events.index(end),dict(type="goop_settle",frame=25,payload=quiet))
+            expect(bad,608,actor,"GREEN" if fault=="quiet" else "RED")
+    for a,b,rx,val,want in ((0,0,(101,103),12,"RED"),(5,6,(101,103),12,"RED"),
+                            (5,6,(101,102,103),12,"RED"),(5,5,(101,103),4294967296,"RED"),
+                            (5,5,(101,103),0xffffffff,"GREEN"),(5,5,(101,103),0,"RED"),
+                            (None,5,(101,103),12,"RED"),(True,1,(101,103),12,"RED")):
+        variant=snapshot_case(actor,rx)
+        for role,num in zip(ROLES,(a,b)):
+            variant[role][0]["payload"]["pairBinding"]=val
+            receipt=next(e["payload"] for e in variant[role] if e["type"]=="goop_snapshot")
+            receipt.update(binding=val,cells=num)
+        expect(variant,333,actor,want)
+    early=snapshot_case(actor); row=next(e for e in early["host"] if e["type"]=="goop_snapshot"); early["host"].remove(row); early["host"].insert(2,row)
+    expect(early,333,actor,"RED")
+print("natural-decay paired positives=2 negatives=10; empty/unknown cut controls=4; R2 partial positives=2, identity/round/install/frontier negatives=10")
+print("R3 decay positives=4 negatives=32; snapshot positives=2 negatives=14; final fenced checks=%d"%checks)
+
+r4_start=checks
+for actor in ROLES:
+    for side in ROLES:
+        for fault in ("quiet","unresolved","serial","same-frame-before","same-frame-after","new-positive"):
+            variant=deepcopy(decay_cases[actor]); events=variant[side]
+            pos=next(e for e in events if e["payload"].get("observation")=="positive")
+            end=next(e for e in events if e["payload"].get("observation")=="expired")
+            def settle(frame,cells,serial,unresolved=0):
+                return dict(type="goop_settle",frame=frame,payload=dict(barrier=pos["payload"]["barrier"],
+                    round=1,cut=102,phase=0,pending=0,flood=0,snapshot=False,unresolved=unresolved,
+                    serial=serial,cells=cells))
+            before=fault=="same-frame-before"
+            events.insert(events.index(pos)+(0 if before else 1),
+                          settle(21,0 if fault.startswith("same-frame") else 1,50))
+            events.insert(events.index(end),settle(25,1,51 if fault=="serial" else 50,
+                                                   int(fault in ("unresolved","new-positive"))))
+            if fault=="new-positive":
+                events.insert(events.index(end),dict(deepcopy(pos),frame=28))
+                next(e["payload"] for e in events if e["type"]=="goop_decay")["positiveFrame"]=28
+            expect(variant,608,actor,"GREEN" if fault in ("quiet","new-positive") else "RED")
+    for envelope in ("goop_op","goop_ops"):
+        variant=deepcopy(decay_cases[actor]); events=variant["client"]
+        end=next(e for e in events if e["payload"].get("observation")=="expired")
+        item=next(e["payload"]["items"][0][:] for e in events if e["type"]=="goop_ops")
+        item[-1]=False
+        row=dict(items=[item]) if envelope=="goop_ops" else dict(zip(("opId","kind","index","x","y","applied"),item))
+        events.insert(events.index(end),dict(type=envelope,frame=25,payload=dict(row,caseId=events[0]["payload"]["caseId"])))
+        payload(variant,"client","grid","after")["ops"]+=1  # truthful attempt total; successful total unchanged
+        expect(variant,608,actor,"RED")
+r4_decay=checks-r4_start
+for actor in ROLES:
+    for fault in ("hash-and-cells","hash-and-empty","hash-only","both-empty","extra-empty-offer",
+                  "extra-positive-offer","extra-installed","duplicate-identical"):
+        extra=fault.startswith("extra") or fault=="duplicate-identical"
+        variant=snapshot_case(actor,(101,103) if extra else (101,102,103))
+        role="host" if "offer" in fault or fault=="duplicate-identical" else "client"
+        events=variant[role]; receipt=next(e for e in events if e["type"]=="goop_snapshot")
+        if extra:
+            row=deepcopy(receipt); events.insert(events.index(receipt)+1,row)
+        else: row=receipt
+        if fault=="both-empty":
+            for side in ROLES:
+                next(e["payload"] for e in variant[side] if e["type"]=="goop_snapshot").update(cells=0,nonempty=False)
+        elif fault!="duplicate-identical":
+            cells=0 if "empty" in fault else 5 if fault=="hash-only" else 6
+            row["payload"].update(aggregate=556,cells=cells,nonempty=cells>0)
+        expect(variant,333,actor,"GREEN" if fault=="duplicate-identical" else "RED")
+print("R4 decay checks=%d snapshot checks=%d; final fenced checks=%d"%(r4_decay,checks-r4_start-r4_decay,checks))
+
+# R5: a retransmission cannot change even one component of the payload of a single baseline ID.
+r5_start, r5_hold = checks, s5checks
+for actor in ROLES:
+    for rx in ((101,102,103),(101,103)):
+        for side in ROLES:
+            for variant in ("fork","cut-only","identical","replace-client","new-baseline"):
+                if variant=="replace-client" and side!="client": continue
+                case=snapshot_case(actor,rx); events=case[side]
+                rec=next(e for e in events if e["type"]=="goop_snapshot"); row=deepcopy(rec)
+                if variant=="replace-client": row=rec
+                else: events.insert(events.index(rec)+1,row)
+                if variant!="identical": row["payload"]["opCut"]=101
+                if variant not in ("identical","cut-only"): row["payload"].update(aggregate=556,cells=6)
+                if variant=="new-baseline": row["payload"]["baselineId"]=8
+                expect(case,333,actor,"GREEN" if variant in ("identical","new-baseline") else "RED")
+    for field,bound in (("baselineId",0xffffffff),("epoch",0xffffffff),("binding",0xffffffff),
+                        ("aggregate",0xffffffff),("floor",0xffff)):
+        for value in (bound,bound+1):
+            case=snapshot_case(actor)
+            for r in ROLES:
+                rec=next(e["payload"] for e in case[r] if e["type"]=="goop_snapshot")
+                rec[field]=value
+                headfield={"binding":"pairBinding","floor":"floor","epoch":"epoch"}.get(field)
+                if headfield: case[r][0]["payload"][headfield]=value
+            expect(case,333,actor,"GREEN" if value==bound else "RED")
+    for bid in (0,-1,True):
+        case=snapshot_case(actor)
+        for r in ROLES: next(e["payload"] for e in case[r] if e["type"]=="goop_snapshot")["baselineId"]=bid
+        expect(case,333,actor,"RED")
+    # A 64-bit operation frontier is not a uint32 transfer ID. Starting just below 2**32
+    # permits a real host publication and installed cut beyond 2**32, still covering a gap.
+    case=snapshot_case(actor); offset=0xffffffff-101
+    for r in ROLES:
+        case[r][0]["payload"]["cut"]+=offset
+        for event in case[r]:
+            p=event["payload"]
+            if event["type"]=="goop_ops":
+                for item in p["items"]: item[0]+=offset
+            if event["type"]=="goop_snapshot": p["opCut"]+=offset
+    expect(case,333,actor,"GREEN")
+    for r in ROLES: next(e["payload"] for e in case[r] if e["type"]=="goop_snapshot")["opCut"]=1<<64
+    expect(case,333,actor,"RED")
+    for field,value,status in (("epoch",0xffffffff,"GREEN"),("epoch",1<<32,"INVALID"),
+                               ("pairBinding",0xffffffff,"GREEN"),("pairBinding",1<<32,"INVALID"),
+                               ("session",12,"INVALID"),("session","00000000-0000-0000-0000-000000000000","INVALID")):
+        case=observed_hold(333,actor)
+        for r in ROLES:
+            for e in case[r]:
+                p=e["payload"]
+                if field in p: p[field]=value
+                if field=="pairBinding":
+                    for k,m in p.get("first",{}).items():
+                        if "binding" in m: m["binding"]=value
+        hold_expect(case,actor,333,status)
+    case=snapshot_case(actor,(101,102,103))
+    case["client"][0]["payload"]["epoch"]=2
+    next(e["payload"] for e in case["client"] if e["type"]=="goop_snapshot")["epoch"]=2
+    expect(case,333,actor,"RED")  # full operation replay is not a scope override
+for value in (0,True,0xffffffff,1<<32):
+    case=observed_hold(333,"client")
+    for r in ROLES:
+        for e in case[r]:
+            if e["type"]=="hold_ground":
+                k="intentAccepted" if r=="host" else "intentSendCall"
+                e["payload"]["first"][k]["intentSeq"]=value
+    hold_expect(case,"client",333,"GREEN" if value==0xffffffff else "RED")
+print("R5 snapshot/width checks=%d hold/width checks=%d; final fenced=%d sustained=%d"%(checks-r5_start,s5checks-r5_hold,checks,s5checks))
+
+# R6: match the producer's capture ceiling and the distinct begin/receipt field domains.
+def snapshot_row(case, role):
+    return next(e for e in case[role] if e["type"]=="goop_snapshot")
+
+
+def shift_fence(case, begin):
+    for role in ROLES:
+        head=case[role][0]["payload"]
+        delta=begin-head["cut"]
+        head["cut"]=begin
+        for e in case[role]:
+            if e["type"]=="goop_ops":
+                for item in e["payload"]["items"]: item[0]+=delta
+            if e["type"]=="goop_snapshot": e["payload"]["opCut"]+=delta
+
+
+r6_start,r6_hold=checks,s5checks
+for actor in ROLES:
+    for rx in ((101,102,103),(101,103)):
+        for cells,want in ((-1,"RED"),(0,"RED"),(1,"GREEN"),(20000,"GREEN"),(20001,"RED"),
+                           (262145,"RED"),(2147483648,"RED"),(4294967295,"RED")):
+            case=snapshot_case(actor,rx)
+            for r in ROLES: snapshot_row(case,r)["payload"].update(cells=cells,nonempty=cells>0)
+            expect(case,333,actor,want)
+            if cells==20000 and 102 not in rx:
+                assert "1 snapshot-covered (cut=102)" in grade(case,333,actor)[1]
+
+        for begin,want in ((0,"GREEN"),(0xffffffff,"GREEN"),(0x100000000,"INVALID")):
+            case=snapshot_case(actor,rx)
+            shift_fence(case,begin)
+            expect(case,333,actor,want)
+            if begin==0xffffffff and 102 not in rx:
+                assert "1 snapshot-covered (cut=4294967297)" in grade(case,333,actor)[1]
+
+        # A valid matched pair still covers 102. An unused install with a separate ID
+        # isolates reserved-value rejection from matching, offer bounds and coverage.
+        for opcut,want in ((0,"GREEN"),(0xfffffffffffffffe,"GREEN"),
+                           (0xffffffffffffffff,"RED"),(1<<64,"RED")):
+            case=snapshot_case(actor,rx)
+            receipt=snapshot_row(case,"client"); extra=deepcopy(receipt)
+            extra["payload"].update(baselineId=8,opCut=opcut)
+            case["client"].insert(case["client"].index(receipt)+1,extra)
+            expect(case,333,actor,want)
+
+    # The sustained scorer reads the same matched begin cut, not the ulong opCut.
+    for begin,want in ((0,"GREEN"),(0xffffffff,"GREEN"),(0x100000000,"INVALID")):
+        case=observed_hold(384,actor)
+        for r in ROLES:
+            for e in case[r]:
+                if e["type"] in ("goop_begin","hold_ground","goop_end"): e["payload"]["cut"]=begin
+                # Dry hold: no advancing operation. Keep appliedCut legal even for the bad begin.
+                if e["type"]=="hold_ground": e["payload"]["appliedCut"]=min(begin,0xffffffff)
+        hold_expect(case,actor,384,want)
+
+print("R6 receipt/fence checks=%d hold/fence checks=%d; final fenced=%d sustained=%d"%(checks-r6_start,s5checks-r6_hold,checks,s5checks))

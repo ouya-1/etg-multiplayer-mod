@@ -16,6 +16,7 @@ public sealed partial class EtgLabDriver
     }
 
     ulong goopCut;
+    string goopRecoveryCase;
     static readonly string[] GoopParticles = { "m_fireSystem", "m_fireIntroSystem", "m_fireOutroSystem", "m_elecSystem" };
 
     // Outside the measured window only. The native adapter removes neighbours, global ownership,
@@ -76,14 +77,42 @@ public sealed partial class EtgLabDriver
         return count;
     }
 
+    string GoopPhaseScope(EtgMultiplayerPlugin mod,PlayerController p)
+    {
+        return "\"session\":"+Quote(Member(mod,"wireSessionId").ToString())+",\"epoch\":"+Member(mod,"sessionEpoch")
+            +",\"floor\":"+Floor()+",\"roomKey\":"+Quote(SSRoomKey(p.CurrentRoom))+",\"clientSlot\":"+clientLabSlot
+            +",\"pairBinding\":"+GoopPairBinding(mod);
+    }
+
+    static bool GoopDecayDrained(object state,object capture)
+    {
+        return ((ICollection)Member(state,"pendingGoopOps")).Count==0
+            && ((ICollection)Member(state,"goopUnresolvedOpIds")).Count==0
+            && (int)Member(Member(state,"goopFloodPool"),"active")==0 && !(bool)Member(capture,"SnapshotRequired");
+    }
+
     IEnumerable GoopQuiet(EtgMultiplayerPlugin mod, PlayerController p, string tag, string field = null)
     {
         object state = Member(mod, "goopState");
         object capture = Member(state, "Capture");
         var cut = typeof(EtgMultiplayerPlugin).GetMethod("GoopCut", Instance);
+        if(field==null && goopRecoveryCase!=null)
+        {
+            // No cleanup on either end until both finish this bounded observational window.
+            double until=SynNow+3.0;
+            while(SynNow<until) yield return null;
+            foreach(object tick in RegressionBarrier(goopRecoveryCase+".preDry")) yield return null;
+            EmitEvent("goop_cleanup_start","{\"recoveryId\":"+Quote(goopRecoveryCase)+",\"frame\":"+UnityEngine.Time.frameCount+","+GoopPhaseScope(mod,p)+"}");
+            PickupProbe("GroundRecovery",new object[]{null}); goopRecoveryCase=null;
+        }
         for (int round = 0; ; ++round)
         {
             int serial = (int)PickupProbe("GroundActivity"), converted = 0;
+            bool observeDecay = field=="IsElectrified" && Env("GOOP_HOLD")=="1";
+            if(observeDecay) EmitEvent("goop_settle","{\"barrier\":"+Quote(tag)+",\"roundStart\":true,\"round\":"+round+"}");
+            string positive=null, scope=null;
+            ulong positiveCut=0;
+            int positiveSerial=-1, positiveFrame=-1, positiveGeneration=-1;
             double since = SynNow;
             double reportAt = since;
             float sim = BraveTime.ScaledTimeSinceStartup;
@@ -98,8 +127,25 @@ public sealed partial class EtgLabDriver
                         && !(bool)Member(capture, "SnapshotRequired");
                 int now = (int)PickupProbe("GroundActivity");
                 int count = field == null ? 0 : GoopConverted(field);
+                bool allowZero=false;
+                if(observeDecay && (!drained || !GoopDecayDrained(state,capture) || (byte)Member(mod,"clientGoopBaselinePhase")!=0)) positive=null;
+                else if(observeDecay && drained)
+                {
+                    ulong observed=HoldAppliedCut(mod,state);
+                    string id=GoopPhaseScope(mod,p);
+                    if(positive!=null && (positiveCut!=observed || scope!=id || positiveSerial!=now || positiveGeneration!=(int)PickupProbe("GroundInstallGeneration"))) positive=null;
+                    if(count>0 && observed!=0 && positive==null)
+                    {
+                        PickupProbe("FlushGroundOps"); // The independent observation must follow the journal/replay evidence.
+                        positive=(string)PickupProbe("GroundPhaseRows");
+                        positiveCut=observed; scope=id; positiveSerial=now;
+                        positiveFrame=UnityEngine.Time.frameCount; positiveGeneration=(int)PickupProbe("GroundInstallGeneration");
+                        EmitEvent("goop_settle","{\"barrier\":"+Quote(tag)+",\"observation\":\"positive\",\"round\":"+round+",\"cut\":"+observed+",\"generation\":"+positiveGeneration+",\"phase\":0,\"cells\":"+count+","+scope+"}");
+                    }
+                    allowZero=count==0 && positive!=null;
+                }
                 bool stable = field == null ? GoopDry(mod, state, p)
-                    : count > 0 && count == converted && (int)Member(Member(state, "goopFloodPool"), "active") == 0
+                    : (count > 0 || allowZero) && count == converted && (int)Member(Member(state, "goopFloodPool"), "active") == 0
                         && (byte)Member(mod, "clientGoopBaselinePhase") == 0;
                 if (field != null && SynNow >= reportAt)
                 {
@@ -132,15 +178,23 @@ public sealed partial class EtgLabDriver
             while ((peer = PickupRead(prefix + other)) == null) yield return null;
             if (peer != goopCut.ToString(Invariant)) continue;
             // Both must retry the round if either side saw a straggler while waiting.
-            bool quiet = serial == (int)PickupProbe("GroundActivity")
+            bool quiet = (!observeDecay || GoopDecayDrained(state,capture)) && serial == (int)PickupProbe("GroundActivity")
                 && (field == null ? GoopDry(mod, state, p) : converted == GoopConverted(field));
             OwnFile(prefix + "ready." + role, SynBool(quiet));
             while ((peer = PickupRead(prefix + "ready." + other)) == null) yield return null;
             if (quiet && peer == "true")
             {
                 if (field != null)
-                    CheckSyn(serial == (int)PickupProbe("GroundActivity") && converted == GoopConverted(field),
+                    CheckSyn((!observeDecay || GoopDecayDrained(state,capture)) && serial == (int)PickupProbe("GroundActivity") && converted == GoopConverted(field),
                         tag + ": ground changed during settled handshake");
+                if(observeDecay && converted==0)
+                {
+                    CheckSyn(positive!=null && goopCut==positiveCut && positiveCut==HoldAppliedCut(mod,state)
+                        && scope==GoopPhaseScope(mod,p) && positiveSerial==serial && (byte)Member(mod,"clientGoopBaselinePhase")==0 && (int)PickupProbe("GroundInstallGeneration")==positiveGeneration && UnityEngine.Time.frameCount>positiveFrame,tag+": decay identity/cut changed");
+                    EmitEvent("goop_settle","{\"barrier\":"+Quote(tag)+",\"observation\":\"expired\",\"round\":"+round+",\"cut\":"+goopCut+",\"generation\":"+positiveGeneration+",\"phase\":0,\"cells\":0,"+scope+"}");
+                    EmitEvent("goop_decay","{\"caseId\":"+Quote(tag)+",\"round\":"+round+",\"cut\":"+positiveCut
+                        +",\"positiveFrame\":"+positiveFrame+",\"expiredFrame\":"+UnityEngine.Time.frameCount+",\"generation\":"+positiveGeneration+","+scope+",\"positive\":"+positive+",\"expired\":"+(string)PickupProbe("GroundPhaseRows")+"}");
+                }
                 yield break;
             }
         }
@@ -277,6 +331,7 @@ public sealed partial class EtgLabDriver
                 while (BraveTime.ScaledTimeSinceStartup < until) yield return null;
             }
             PickupProbe("GroundSample",tag,"after");
+            if(sustained) { goopRecoveryCase=tag; PickupProbe("GroundRecovery",tag); }
             if (partner != null && !before.Contains(partner)) inv.DestroyGun(partner);
             if (gun != null && !before.Contains(gun)) inv.DestroyGun(gun);
             if (original != null && inv.AllGuns.Contains(original) && p.CurrentGun != original)

@@ -5,6 +5,7 @@ import math
 import struct
 import sys
 from pathlib import Path
+from uuid import UUID
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from sweep_gates import read_role, strict_json, validate_duo
 
@@ -13,14 +14,37 @@ GROUND = {384:None,132:"napalm",333:"blood",608:"water",196:"oil"}
 RANK = ["GREEN","YELLOW","INVALID","RED"]
 
 
+U32, U64, I32 = (1 << 32)-1, (1 << 64)-1, (1 << 31)-1
+MAX_BASELINE_CELLS = 20000  # GoopBaselineMaxCells: over-limit captures are abandoned.
+
+
+def integer(value, low, high):
+    return type(value) is int and low <= value <= high
+
+
+def wire_session(value):
+    # GroundSnapshot/GoopPhaseScope serialize Guid.ToString() (canonical D).
+    if not isinstance(value,str): return False
+    try: guid=UUID(value)
+    except ValueError: return False
+    return guid.int!=0 and str(guid)==value
+
+
 def grade(streams, test, actor):
     tag = f"goop_{test}_{actor}"
     grids, ops, ids = {}, {}, []
     snapshots = {r:set() for r in ROLES}
+    snapshot_meta = {}  # One immutable offer/install identity has exactly one declared payload.
+    scopes=[]
+    decay={}
     stale = 0
     for role in ROLES:
-        rows = [(e["type"],e["payload"]) for e in streams[role] if e["payload"].get("caseId")==tag]
-        tags = [t for t,p in rows if t not in ("goop_op","goop_ops","goop_snapshot")]
+        rows = [(e["type"],e["payload"],e.get("frame")) for e in streams[role] if
+                e["payload"].get("caseId")==tag or e["type"]=="goop_settle" and e["payload"].get("barrier")==tag]
+        witness = {}
+        # Ordinary settle telemetry is keyed by barrier, not caseId. Dry barriers may precede begin.
+        rows = [r for r in rows if r[0]!="goop_settle" or r[1].get("barrier")==tag]
+        tags = [t for t,p,frame in rows if t not in ("goop_op","goop_ops","goop_snapshot","goop_decay","goop_settle")]
         expected = ["goop_begin","goop_grid"]
         if role == actor:
             expected.append("goop_fire")
@@ -36,16 +60,70 @@ def grade(streams, test, actor):
         # can prove that a late replay belongs to the preceding case.
         fenced = "cut" in head
         cut = head.get("cut",0)
-        if type(cut)!=int or cut<0: return "INVALID","operation cut"
+        # Both quiet barriers must agree; the receiver samples (uint)GoopCut().
+        if not integer(cut,0,U32): return "INVALID","operation cut"
+        if "pairBinding" in head and not integer(head["pairBinding"],1,U32):
+            return "RED","invalid pair binding"
+        if ("epoch" in head and not integer(head["epoch"],1,U32) or
+            "session" in head and not wire_session(head["session"]) or
+            "floor" in head and not integer(head["floor"],1,I32)):
+            return "RED","invalid ground scope"
         ids.append((head["roomKey"],head.get("slot"),fenced,cut))
+        scopes.append(tuple(head.get(k) for k in ("session","epoch","floor","clientSlot","pairBinding")))
         if head.get("gun")!=(384 if test==132 else test) or head.get("actor")!=actor:
             return "RED","wrong gun or direction"
         if rows[-1][1].get("cleaned") is not True:
             return "RED","cleanup"
         grids[role],ops[role]={},{}
+        frontier, settle_round, round_frame, laid_frame = cut, -1, None, None
         total = applied = 0
+        ordinary = {}
+        serial = None
+        if test==608:
+            for t,p,frame in rows:
+                if t=="goop_settle" and p.get("observation") is None and p.get("roundStart") is not True and type(frame)==int:
+                    ordinary.setdefault(frame,[]).append(p)
+        def drained(p):
+            return (all(type(p.get(k))==int and p[k]==0 for k in ("pending","flood"))
+                    and type(p.get("unresolved",0))==int and p.get("unresolved",0)==0 and p.get("snapshot") is False)
         pressed = False
-        for t,p in rows:
+        for t,p,frame in rows:
+            if t=="goop_settle":
+                obs=p.get("observation")
+                if p.get("roundStart") is True:
+                    if (obs is not None or list(grids[role])!=["base","laid"] or type(p.get("round"))!=int
+                            or p["round"]!=settle_round+1 or type(frame)!=int or type(laid_frame)!=int
+                            or frame<laid_frame or round_frame is not None and frame<round_frame):
+                        return "RED","invalid settle round"
+                    settle_round,round_frame=p["round"],frame
+                    witness.clear()
+                    serial=None
+                elif witness and ((p.get("round"),p.get("cut"),p.get("phase"))!=witness["positive"][1:4]
+                        or obs is None and not drained(p)):
+                    witness.clear()
+                if "serial" in p:
+                    if not integer(p["serial"],-I32-1,I32): return "RED","invalid ground activity serial"
+                    if serial is not None and serial!=p["serial"]: witness.clear()
+                    serial=p["serial"]
+                if obs is not None:
+                    signature=(frame,p.get("round"),p.get("cut"),p.get("phase"),p.get("generation"))
+                    if (list(grids[role])!=["base","laid"] or signature[1]!=settle_round or
+                        signature[2]!=frontier or frontier<=cut or type(frame)!=int or round_frame is None or frame<round_frame or
+                        any(type(n)!=int or n<0 for n in signature[1:]) or signature[3]!=0 or
+                        any(type(p.get(k))!=type(head.get(k)) or p.get(k)!=head.get(k)
+                            for k in ("session","epoch","floor","roomKey","clientSlot","pairBinding")) or
+                        type(p.get("cells"))!=int or obs not in ("positive","expired") or
+                        (p["cells"]<=0 if obs=="positive" else p["cells"]!=0)): return "RED","invalid independent settle"
+                    # The producer uses one native count for both same-frame rows, in either log order.
+                    for q in ordinary.get(frame,()):
+                        if q.get("round")!=settle_round: continue
+                        if (not drained(q) or (q.get("cut"),q.get("phase"))!=signature[2:4]
+                                or type(q.get("cells"))!=int or q["cells"]!=p["cells"]):
+                            return "RED","ordinary/independent settle mismatch"
+                    if obs=="positive": witness={"positive":signature,"cells":p["cells"]}
+                    elif not witness or signature[1:]!=witness["positive"][1:] or frame<=witness["positive"][0]:
+                        return "RED","unpaired independent settle"
+                    else: witness["expired"]=signature
             if t=="goop_fire" and p.get("fired") is not True:
                 return "INVALID","attack"
             if t=="goop_key":
@@ -54,21 +132,65 @@ def grade(streams, test, actor):
                         or type(p.get("reload"))!=bool):
                     return "INVALID","reload key"
                 pressed = True
+            if t=="goop_decay":
+                if (role in decay or GROUND[test]!="water" or head.get("holdSchema")!=2 or
+                    list(grids[role])!=["base","laid"] or not fenced or
+                    any(type(p.get(k))!=type(head.get(k)) or p.get(k)!=head.get(k) or not p.get(k)
+                        for k in ("roomKey","session","epoch","floor","pairBinding","clientSlot")) or
+                    not integer(p.get("pairBinding"),1,U32) or
+                    type(p.get("clientSlot"))!=int or not 1<=p["clientSlot"]<=3 or
+                    (actor=="client" and head.get("slot")!=p["clientSlot"]) or
+                    not wire_session(p.get("session")) or
+                    not integer(p.get("epoch"),1,U32) or not integer(p.get("floor"),1,I32) or
+                    frame!=p.get("expiredFrame") or type(p.get("generation"))!=int or p["generation"]<0 or
+                    any(type(p.get(k))!=int or p[k]<0 for k in ("positiveFrame","expiredFrame")) or
+                    any(witness.get(obs)!=(p[obs+"Frame"],p.get("round"),p.get("cut"),0,p["generation"])
+                        for obs in ("positive","expired")) or
+                    type(p.get("round"))!=int or p["round"]<0 or type(p.get("cut"))!=int or p["cut"]<=cut):
+                    return "RED","decay evidence identity or window"
+                maps=[]
+                for key in ("positive","expired"):
+                    rows=p.get(key)
+                    if not isinstance(rows,list) or not rows: return "RED","missing decay footprint"
+                    state={}
+                    for row in rows:
+                        if (not isinstance(row,list) or len(row)!=6 or not isinstance(row[0],str) or
+                            any(type(n)!=int for n in row[1:3]) or any(type(n)!=bool for n in row[3:]) or
+                            "water" not in row[0].lower() or row[3] or row[5] or (key=="expired" and row[4])):
+                            return "RED","invalid decay footprint"
+                        pos=(row[0].lower(),row[1],row[2])
+                        if pos in state: return "RED","duplicate decay cell"
+                        state[pos]=tuple(row[3:])
+                    maps.append(state)
+                if sum(v[1] for v in maps[0].values())!=witness["cells"]: return "RED","charged count/map mismatch"
+                if maps[0].keys()!=maps[1].keys(): return "RED","decay footprint moved"
+                decay[role]=(tuple(p[k] for k in ("roomKey","session","epoch","floor","pairBinding","clientSlot","round","cut")),*maps)
             if t=="goop_snapshot":
-                if (test!=333 or not fenced or "base" not in grids[role] or "after" in grids[role]
+                if ((test!=333 and head.get("holdSchema")!=2) or not fenced or "base" not in grids[role] or "after" in grids[role]
                         or p.get("phase")!=("offer" if role=="host" else "installed")):
-                    return "RED","snapshot outside fenced #333 transfer"
-                fields=("session","epoch","floor","receiver","binding","baselineId","aggregate","opCut")
-                sig=tuple(p.get(k) for k in fields)
-                session,epoch,floor,receiver,binding,bid,aggregate,opcut=sig
-                if (not isinstance(session,str) or not session.strip("0-") or
-                    any(type(n)!=int or n<=0 for n in (epoch,floor,receiver,binding,bid)) or receiver>3 or
-                    type(aggregate)!=int or not 0<=aggregate<=0xffffffff or type(opcut)!=int or opcut<0 or
+                    return "RED","snapshot outside fenced transfer"
+                fields=("session","epoch","floor","receiver","binding","baselineId","aggregate","cells","opCut")
+                session,epoch,floor,receiver,binding,bid,aggregate,cells,opcut=(p.get(k) for k in fields)
+                if (not wire_session(session) or not all(integer(n,1,U32) for n in (epoch,binding,bid)) or
+                    not integer(floor,1,0xffff if role=="client" else I32) or not integer(receiver,1,3) or
+                    not integer(cells,1,MAX_BASELINE_CELLS) or p.get("nonempty") is not True or
+                    not integer(aggregate,0,U32) or not integer(opcut,0,U64-1) or  # ulong.MaxValue is reserved.
                     (actor=="client" and receiver!=head.get("slot")) or
                     any(type(head.get(k))!=type(v) or head[k]!=v for k,v in (
                         ("session",session),("epoch",epoch),("floor",floor),
                         ("clientSlot",receiver),("pairBinding",binding)))):
                     return "RED","snapshot transfer identity"
+                identity=(session,epoch,floor,receiver,binding,bid)
+                metadata=(opcut,aggregate,cells)
+                if snapshot_meta.setdefault(identity,metadata)!=metadata:
+                    return "RED","contradictory snapshot metadata"
+                sig=(identity,metadata)
+                if role=="client":
+                    witness.clear()  # even same-cut installs invalidate a positive sample
+                    if cells and sig in snapshots["host"]:
+                        frontier=max(frontier,opcut)
+                        while frontier+1 in ops[role]: frontier+=1
+                if role=="host" and opcut>cut+total: return "RED","offer exceeds published frontier"
                 snapshots[role].add(sig)
             if t in ("goop_op","goop_ops"):
                 if "base" not in grids[role] or "after" in grids[role]:
@@ -82,10 +204,13 @@ def grade(streams, test, actor):
                 for item in items:
                     if not isinstance(item,list) or len(item)!=6: return "YELLOW","incomplete operation"
                     k,kind,index,x,y,ok = item
-                    if (type(k)!=int or k<=0 or type(kind)!=int or not 0<=kind<=14
+                    if (not integer(k,1,U64) or type(kind)!=int or not 0<=kind<=14
                             or type(index)!=int or not 0<=index<64 or type(ok)!=bool
                             or any(type(v) not in (int,float) or not math.isfinite(v) for v in (x,y))):
                         return "RED","invalid operation"
+                    # GroundOp increments activity for every attempt, including rejected/old replays.
+                    witness.clear()
+                    serial=None
                     total += 1
                     applied += ok
                     if role=="client" and k<=cut:
@@ -101,6 +226,7 @@ def grade(streams, test, actor):
                     if test==196 and kind in (5,8,13) and ("laid" not in grids[role] or role==actor and not pressed):
                         return "RED","ignition before key"
                     ops[role][k]=signature
+                    while frontier+1 in ops[role]: frontier+=1
             if t=="goop_grid":
                 if p.get("ready") is not True or not isinstance(p.get("cells"),list):
                     return "YELLOW","probe unavailable"
@@ -120,10 +246,13 @@ def grade(streams, test, actor):
                     if key in cells: return "RED","duplicate cell"
                     cells[key]=(burn,electric,freeze)
                 grids[role][p.get("phase")]=cells
+                if p.get("phase")=="laid": laid_frame=frame
         if list(grids[role])!=["base","laid","after"] or grids[role]["base"]:
             return "INVALID","baseline"
     if ids[0]!=ids[1] or type(ids[0][1])!=int or not (ids[0][1]==0 if actor=="host" else 1<=ids[0][1]<=3):
         return "INVALID","pair identity"
+
+    if (any(snapshots.values()) or decay) and scopes[0]!=scopes[1]: return "RED","different endpoint transfer scopes"
     if test==608 and stale: return "RED",f"{stale} stale operations"
     def laid_state(role):
         cells=grids[role]["laid"]
@@ -139,16 +268,19 @@ def grade(streams, test, actor):
     if any(GROUND[test] not in k[0] or v[2] for d in (laid,after) for k,v in d.items()):
         return "RED","definition or freeze mismatch"
     if test==196 and any(v[0] for v in laid.values()): return "RED","burn before key"
-    if test in (132,196,608) and not any(after[k][int(test==608)] for k in laid.keys() & after.keys()):
+    if decay and (set(decay)!=set(ROLES) or decay["host"]!=decay["client"] or
+        decay["host"][0][-1]!=max(ops["host"],default=cut) or decay["host"][2]!=after or
+        laid.keys()!=after.keys()): return "RED","unmatched decay phase/cut"
+    if not decay and test in (132,196,608) and not any(after[k][int(test==608)] for k in laid.keys() & after.keys()):
         return "RED","missing conversion"
     # Full laid/after maps have already matched. A matched, in-window offer AND committed
     # install covers state through its cut, not a successful per-operation callback.
     missing=ops["host"].keys()-ops["client"].keys()
     covered_cut=0
-    if test==333 and fenced and missing:
+    if (test==333 or decay) and fenced and missing:
         last=max(ops["host"],default=cut)
-        covered_cut=max((s[-1] for s in snapshots["host"] & snapshots["client"]
-                         if cut<s[-1]<=last),default=0)
+        covered_cut=max((opcut for _,(opcut,_,cells) in snapshots["host"] & snapshots["client"]
+                         if cells>0 and cut<opcut<=last),default=0)
         if not covered_cut or any(k>covered_cut for k in missing):
             return "RED","replay gap outside a verified snapshot cut"
     if not ops["host"] or not ops["client"] and not covered_cut: return "YELLOW","missing applied operation"
@@ -165,6 +297,7 @@ def grade(streams, test, actor):
             if not any(kind in kinds and i in created for kind,i,x,y in ops["client"].values()):
                 return "RED","missing applied conversion"
     path=f", {len(missing)} snapshot-covered (cut={covered_cut})" if covered_cut else ""
+    if decay: path+=", matched charged footprint then natural zero"
     return "GREEN",f"{len(laid)} cells, {len(ops['client'])}/{len(ops['host'])} applied, {stale} stale{path}"
 
 
@@ -217,7 +350,10 @@ def hold_endpoint(samples, material):
     evidence=[]
     for sample in samples:
         native=target=drawn=clear=0
+        rejects={}
         for definition in sample.get("defs") or []:
+            for key,value in (definition.get("meshReject") or {}).items():
+                if type(value) is int and value>=0: rejects[key]=rejects.get(key,0)+value
             for row in definition.get("cells") or []:
                 if not isinstance(row,list) or len(row)!=6: continue
                 native+=1
@@ -234,7 +370,7 @@ def hold_endpoint(samples, material):
                 "partial mesh witness" if drawn<target else "target mesh witnessed; pixels not measured")
         evidence.append(dict(sample=sample.get("sample"),appliedCut=sample.get("appliedCut"),
                              native=native,converted=target,drawn=drawn,transparentTriangles=clear,presentation=reason,
-                             cpuTransparentCells=clear,desktopPixelsObserved=False,
+                             cpuTransparentCells=clear,meshReject=rejects,desktopPixelsObserved=False,
                              camera=sample.get("cameraPresent"),device=device,
                              gun={k:sample.get(k) for k in ("gunMatches","sourceGunId","currentGunId","isFiring",
                                                            "shotCount","ammo","clip","onCooldown")}))
@@ -354,11 +490,14 @@ def sustained_evidence(streams, samples, ticks, actor, peer, tag, material):
         for j,s in enumerate(samples[role]):
             ident=tuple(s.get(k) for k in ("session","epoch","floor","room","cut","actor","slot","pairBinding"))
             session,epoch,floor,room,cut,who,slot,binding=ident
-            if (not isinstance(session,str) or not session.strip("0-") or not room or who!=actor or
-                    any(type(x)!=int or x<=0 for x in (epoch,floor,binding)) or type(cut)!=int or cut<0 or
+            if (not wire_session(session) or not room or who!=actor or
+                    not integer(epoch,1,U32) or not integer(floor,1,I32) or not integer(binding,1,U32) or not integer(cut,0,U32) or
+                    any(type(head.get(k)) is not int for k in ("epoch","floor","pairBinding","cut","slot")) or
                     type(slot)!=int or not (slot==0 if actor=="host" else 1<=slot<=3) or
                     (room,cut,slot,who,session,epoch,floor,binding)!=tuple(head.get(k) for k in ("roomKey","cut","slot","actor","session","epoch","floor","pairBinding"))):
                 return "INVALID","scope: "+role
+            if "appliedCut" in s and not integer(s["appliedCut"],0,U32 if role=="client" else U64):
+                return "RED","invalid applied cut"
             if reference is None: reference=ident
             if ident!=reference: return "INVALID","scope changed: "+role
             if s.get("observed") is not True or not isinstance(s.get("defs"),list): return "YELLOW","missing hold probe"
@@ -418,6 +557,10 @@ def sustained_evidence(streams, samples, ticks, actor, peer, tag, material):
                 if (not isinstance(mark,dict) or type(mark.get("frame"))!=int or
                     not start<=mark["frame"]<=this_frame or k in phases and mark!=phases[k]):
                     return "RED","invalid or mutable first stage "+k
+                if "opId" in mark and not integer(mark["opId"],1,U64): return "RED","invalid stage operation ID"
+                if k in ("intentAccepted","intentSendCall") and (not integer(mark.get("intentSeq"),1,U32)
+                        or not integer(mark.get("binding"),1,U32) or not integer(mark.get("floor"),1,0xffff)
+                        or not integer(mark.get("slot"),1,3)): return "RED","invalid intent identity"
                 if k in ("nativeCell","dirty","drawableChunk","electricChanged","electricAsync","electricAlreadyCharged"):
                     name=mark.get("definition"); x=mark.get("cellX"); y=mark.get("cellY")
                     if type(mark.get('defIndex'))!=int or type(x)!=int or type(y)!=int or (name,mark['defIndex'],x,y) not in known_cells:
