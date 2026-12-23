@@ -5,7 +5,7 @@ $src = Join-Path ((Join-Path $PSScriptRoot '../../..')) 'src'
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
 $authority = Get-SessionAuthorityProjection (Join-Path $src Session)
 $units = 'Menu','SteamBridge','Session','Reconnect','ModPresentationUi'
-$index = New-TestInputIndex -SourceFiles @(foreach ($unit in $units + @('CorpsePresentation','ModProtocolIngress','IngressAdapter','SessionAuthorityCore','SessionAuthorityAccess','Lifecycle','ModNetworkHeartbeat','ConnectionStateCore','SessionAdmissionTransitionsCore','CoopRecoveryInteractionCore','HostContinuation','ClientRecoveryGateCore','RecoveryCompletion','MidRunJoinWarpIntentCore','FloorReadyCore','FloorArrivalHandoffCore','LobbyRules','Mod')) {
+$index = New-TestInputIndex -SourceFiles @(foreach ($unit in $units + @('PlayerMeshes','TeamEntryWire','CorpsePresentation','ModProtocolIngress','IngressAdapter','SessionAuthorityCore','SessionAuthorityAccess','Lifecycle','ModNetworkHeartbeat','ConnectionStateCore','SessionAdmissionTransitionsCore','CoopRecoveryInteractionCore','HostContinuation','ClientRecoveryGateCore','RecoveryCompletion','MidRunJoinWarpIntentCore','FloorReadyCore','FloorArrivalHandoffCore','LobbyRules','Mod')) {
     (Get-ChildItem $src -Recurse -File -Filter "EtgMultiplayer$unit.cs").FullName
 })
 $names = 'sessionStarted','hosting','hostFloorCounter','mySlot','myFloor','sessionEpoch'
@@ -159,7 +159,7 @@ public partial class EtgMultiplayerPlugin {
     uint clientHostResumeCompletedEpoch, clientRecoveryCompletedEpoch, localOriginBinding;
     class ClientRecoveryJournal {} class ClientRecoveryHandshake {}
     Guid wireSessionId;
-    class Peer { public bool checkpointDeflate, playerShotShell, stablePoof; }
+    class Peer { public Guid marker77Wire;public uint marker77Binding,marker77Generation,connectionGeneration;public PeerHandle marker77Handle,handle; public bool checkpointDeflate, playerShotShell, stablePoof, associatedMeshes; }
     internal sealed class FloorDescriptor { public int generation, lobbyMembers; public uint epoch; public bool restart, resume; }
     FloorDescriptor currentFloorDescriptor, clientFloorWait = new FloorDescriptor { epoch = 9, generation = 3 };
     class Lobby { public void NoteSessionEstablished() {} public void NoteBaselineInstalled() {} }
@@ -185,7 +185,7 @@ public partial class EtgMultiplayerPlugin {
     void Step(byte slot, byte binding, bool changed, string expected, byte recoveryMode = 0) {
         trace = ""; changeWire = changed;
         if (mySlot != slot) { bool identityChanged; heartbeatIdentity.TryBeginAnnouncement(MsgPlayerState, 7, out identityChanged); }
-        byte[] admitted = new byte[48]; admitted[5] = slot; admitted[6] = recoveryMode; admitted[40] = binding;
+        byte[] admitted = new byte[68]; admitted[5] = slot; admitted[6] = recoveryMode; admitted[40] = binding;
         connectionState.SetLinkWithError(LinkState.Connecting, "stale");
         ApplyAdmittedSlot(admitted, new Peer());
         if (link != LinkState.Connected || linkError != "") throw new Exception("admission did not publish a clean link");
@@ -194,6 +194,15 @@ public partial class EtgMultiplayerPlugin {
             throw new Exception("slot trace " + trace + " expected " + expected);
     }
     static void Main() {
+        var saturated = new PlayerMeshIdCursorCore();
+        saturated.PublishRecoveredId(uint.MaxValue-1); saturated.NonWrapping = true;
+        if (saturated.AllocateMeshId() != uint.MaxValue || saturated.AllocateMeshId() != 0)
+            throw new Exception("association id exhaustion");
+        saturated.PublishRecoveredId(1);
+        if (saturated.AllocateMeshId() != 0) throw new Exception("stale recovery reused mesh id");
+        var legacy = new PlayerMeshIdCursorCore(); legacy.PublishRecoveredId(uint.MaxValue);
+        if (legacy.AllocateMeshId() != 1) throw new Exception("legacy id rollover changed");
+        Console.WriteLine("PASS non-reusable mesh ID and unchanged legacy rollover");
         var t = new EtgMultiplayerPlugin();
         t.SeedSessionAuthority(started:true, epoch:9, floor:3, hostFloor:6);
         t.Step(1, 7, true,  "wire0resetbind7rotatebarrier0item0to1seat1");
@@ -239,6 +248,8 @@ $ui = New-TestProjection -Index $index -MemberIds @(
 )
 $fixture = $fixture.Replace('__UI_COMMAND__', $ui.Code)
 $slotOwners = New-TestProjection -Index $index -MemberIds @(
+    "T:$owner.PlayerMeshIdCursorCore"; "F:$owner.playerMeshIdCursor"
+    "F:$owner.disabledMeshAssignmentWire"; "F:$owner.disabledMeshAssignmentBinding"; "M:$owner.AdmittedMeshAssignment(System.Byte[])"
     "T:$owner.HeartbeatIdentityAnnouncementCore"; "F:$owner.heartbeatIdentity"; "P:$owner.lastSentIdentity"; "F:$owner.MsgPlayerState"
     "F:$owner.coopRecoveryInteraction"; "P:$owner.clientHostResumeRequired"
     # The recovery holder and its three views live on the RecoveryCompletion partial.
@@ -248,8 +259,11 @@ $coreTypes = New-TestProjection -Index $index -MemberIds @(
     'T:EtgMultiplayer.ClientRecoveryGateCore', 'T:EtgMultiplayer.CoopRecoveryInteractionCore', 'T:EtgMultiplayer.FloorReadyCore', 'T:EtgMultiplayer.MidRunJoinWarpIntentCore'
 )
 $count = Get-TestMember -Index $index -TypeName 'EtgMultiplayer.FoyerLobbyRules' -Kind Method -Name Count
+$assignment = New-TestProjection -Index $index -MemberIds @(
+    'F:EtgMultiplayer.TeamEntryWire.AssignmentSize'; 'F:EtgMultiplayer.TeamEntryWire.AssociationBit'; 'M:EtgMultiplayer.TeamEntryWire.CatalogOffset(System.Byte[])'
+)
 $code = $fixture.Replace('/* MEMBERS */', ($members + [Environment]::NewLine + $slotOwners.Code)) + [Environment]::NewLine + $authority.Core
-$code += [Environment]::NewLine + "namespace EtgMultiplayer { $($coreTypes.Code) }"
+$code += [Environment]::NewLine + "namespace EtgMultiplayer { $($coreTypes.Code) internal static class TeamEntryWire { $($assignment.Code) } }"
 $code += [Environment]::NewLine + "namespace EtgMultiplayer { internal static class FoyerLobbyRules { $($count.Source) } }"
 $work = Join-Path ([IO.Path]::GetTempPath()) ('etgm-a5-' + [guid]::NewGuid().ToString('N'))
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

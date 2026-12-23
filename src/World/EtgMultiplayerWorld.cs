@@ -623,6 +623,33 @@ namespace EtgMultiplayer
             ownedInner = PacketInput.CopyOwned(data, envelope.InnerOffset, envelope.InnerLength);
             return IsCompletePacket(ownedInner);
         }
+        private bool NegotiatedMarker77Source(PeerHandle source)
+        {
+            Peer p;
+            if (!TeamEntryWire.AssociationTransportReady || !source.IsValid || !peers.TryGetValue(source, out p) || p == null
+                || !p.handle.Equals(source) || !p.marker77Handle.Equals(source) || p.marker77Generation != p.connectionGeneration
+                || p.marker77Wire == Guid.Empty || p.marker77Wire != wireSessionId || p.marker77Binding == 0
+                || p.recoveryRequired || p.transportRecoveryPending) return false;
+            return IsClient ? source.Equals(manualPeer) && p.marker77Binding == localOriginBinding
+                : p.assignedSlot > 0 && p.originBinding == p.marker77Binding && currentEnvelopeBinding == p.originBinding;
+        }
+        private bool NegotiatedTrailSource(PeerHandle source)
+        {
+            Peer peer;
+            return TeamEntryWire.AssociationTransportReady && source.IsValid
+                && (!IsClient || source.Equals(manualPeer)) && peers.TryGetValue(source, out peer)
+                && peer != null && peer.associatedMeshes && !peer.recoveryRequired && !peer.transportRecoveryPending
+                && (IsClient || peer.assignedSlot > 0);
+        }
+        private bool TryPrepareAssociatedTrail(byte[] data, int at, int length, PeerHandle source, out WireEnvelope envelope)
+        {
+            envelope = default(WireEnvelope);
+            if (data == null || at < 0 || length <= WireProtocol.EnvelopeSize+20 || at > data.Length-length
+                || data[at+WireProtocol.EnvelopeSize+4] != CompatBeamMeshWire.MsgPlayerMesh
+                || data[at+WireProtocol.EnvelopeSize+20] != 5 || !NegotiatedTrailSource(source)) return false;
+            int count;
+            return WorldEnvelopeReceiver.Read(data, at, length, null, out envelope, out count, true) == WorldEnvelopeStatus.Complete;
+        }
         // Two main-thread slots: synchronous pose dispatch and wire fan-out can overlap.
         private readonly PoseBufferSlot poseReceiveBuffer = new PoseBufferSlot(PlayerStatePacketSize);
         private readonly PoseBufferSlot poseSendBuffer = new PoseBufferSlot(WorldEnvelopeSize + PlayerStatePacketSize);
@@ -801,7 +828,8 @@ namespace EtgMultiplayer
             byte[] ownedInner;
             int batchCount;
             if (!TryPrepareWorldEnvelope(packet, 0, packet.Length, coalescedUnpackScratch,
-                out envelope, out ownedInner, out batchCount))
+                out envelope, out ownedInner, out batchCount)
+                && !TryPrepareAssociatedTrail(packet, 0, packet.Length, source, out envelope))
             {
                 sessionAdmission.RecordEnvelopeReject();
                 ProfileInvalidPacket(MsgWorldEnvelope);

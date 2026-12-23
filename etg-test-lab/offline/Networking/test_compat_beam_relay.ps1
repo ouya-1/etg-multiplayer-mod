@@ -2,7 +2,8 @@
 param(
     [string]$SourceRoot = (([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))),
     [string]$BaselineCommit = '',
-    [switch]$R2Stress
+    [switch]$R2Stress,
+    [switch]$AssocHandoff
 )
 $ErrorActionPreference = 'Stop'
 $rootPath = (Resolve-Path -LiteralPath $SourceRoot).Path
@@ -75,7 +76,7 @@ if (-not $isBaseline) {
         'StraightReflection','StraightCharge','IsEligibleStraightBeamModel',
         'MaxLiveBeamChildren','liveBeamSprites','recycledBeamMeshes','ReconcileBeamSprites',
         'GenericBeamVisualHandle','UnityGenericBeamRenderSink','EnsureGenericBeamReceiver',
-        'HandleGenericBeamMesh','TrackedLocalBeam','PlayerMeshHeaderLite','DirtyMeshToken',
+        'SetTrailMeshDisplay','TrailFallbackSuppressed','HandleRoutedPlayerMesh','RemoteTrailScope','remoteTrailScopes','HandleGenericBeamMesh','TrackedLocalBeam','PlayerMeshHeaderLite','DirtyMeshToken',
         'BeamMaterialKey','GenericBeamAtlasEntry',
         'PersistentBeamMeshStaleSeconds','TransientNonBeamMeshStaleSeconds','MeshExpirySweepIntervalSeconds',
         'LocalBeamDiffCheckIntervalSeconds','MeshSendHardBudgetMs','MeshReceiveDirtyHardBudgetMs',
@@ -132,6 +133,7 @@ $members = @(
     if ($isBaseline) {
         Get-Members 'EtgMultiplayerWeapons.cs' @('NoRemoteGun','ToWireGunId','FromWireGunId','ResolveWireGun','PhaseFire','PhaseCharge','PhaseSlash','PhaseThrownOut','RemoteSecondarySample','RemoteWeaponDescriptor')
     } else {
+        # PlayerShotHasIndexedMesh is already extracted with ReadLocalPlayerShot.
         Get-Members 'EtgMultiplayerWeapons.cs' @('NoRemoteGun','PhaseIdle','PhaseFire','PhaseCharge','PhaseSlash','PhaseThrownOut','ShadowShotBit')
         Get-Members 'EtgMultiplayerPlayerMeshes.cs' @('ToWireGunId','FromWireGunId','ResolveWireGun','RemoteSecondarySample','RemoteWeaponDescriptor','ShadowShotPulse')
     }
@@ -153,6 +155,10 @@ $members = @(
     Get-Members 'EtgMultiplayerPlayerMeshes.cs' $meshMembers
 )
 
+if (-not $isBaseline -and -not $AssocHandoff) {
+    $ready = Get-Members 'EtgMultiplayerTeamEntryWire.cs' @('AssociationTransportReady') 'TeamEntryWire'
+    $members += 'private static class TeamEntryWire { ' + ($ready -join ' ') + ' }'
+}
 if ($R2Stress) {
     if ($isBaseline) { throw 'The stress suite requires current sources' }
     $members += Get-Members 'EtgMultiplayerWorld.cs' @('enemyReplicaRecovery')
@@ -174,6 +180,38 @@ foreach ($w in $wholeNames) {
     $wholeFiles += $dst
 }
 
+
+if ($AssocHandoff) {
+    if ($isBaseline -or $R2Stress) { throw 'Handoff requires its own candidate projection' }
+    # Extract the exact production renderer transition, not a duplicate visibility policy.
+    $pshots = Get-SourceText 'EtgMultiplayerPlayerShots.cs'
+    $start = $pshots.IndexOf('shot.suppressFallbackArt = TrailFallbackSuppressed(shot);')
+    $stop = $pshots.IndexOf('if (!shot.visualPrimed || shot.appliedHeight', $start)
+    if ($start -lt 0 -or $stop -le $start) { throw 'Production 77 draw decision not found' }
+    $members += 'private void DrawAdmitted77(PlayerShot shot){var sprite=shot.visual;'+$pshots.Substring($start,$stop-$start)+'shot.visualPrimed=true;}'
+    $members += Get-Members 'EtgMultiplayerPlayerShots.cs' @('ReadPlayerShotFrame','PlayerShotDerivedVisual','ClassifyPlayerShotEnds','SlotEndedShots','IsTeammateShotEnded','MarkTeammateShotEnded','CreateEndedTeammateShotsBySlot','endedTeammateShotsBySlot','scratchShotEndIds','TeammateShotCapacity','EndedShotsPerSlotCapacity','DestroyTeammateShot','shotEndArrivalLogs','ResetTeammateShot','ReleaseTeammateShotToPool','teammateShotPool','TeammateShotPoolCapacity')
+    $members += Get-Members 'EtgMultiplayerPlayerShotProduction.cs' @('PlayerShotProductionCapacity') 'PlayerShotProductionFlow'
+    $members += 'private static class PlayerShotProductionEntry {'+((Get-Members 'EtgMultiplayerPlayerShotProduction.cs' @('AdmittedRows') 'Entry') -join ' ')+'}'
+    $members += 'private static class Shape {'+((Get-Members 'PlayerShotShapeWire.cs' @('HeaderSize','IsComplete') 'PlayerShotShapeWire') -join ' ').Replace('WireProtocol.Magic','Magic').Replace('WireProtocol.Revision','ProtocolRevision')+'}'
+    $endNode=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($pshots).GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'HandlePlayerShotEnds' -and $_.ParameterList.Parameters.Count -eq 2 }
+    if (@($endNode).Count -ne 1) {throw 'Missing product 78 handler'}
+    $members += $endNode.ToString()
+# Full sender -> actual pooled envelope -> destination, observing a copy at transport send.
+$members += Get-Members 'EtgMultiplayerPlayerMeshes.cs' @('RelayPlayerMeshPacket','HandleTransportPlayerMesh')
+$members += Get-Members 'EtgMultiplayerWorld.cs' @('TryPrepareAssociatedTrail','TryPrepareWorldEnvelope')
+$members += Get-Members 'EtgMultiplayerSession.cs' @('HandlePacketRange')
+$members += [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../Presentation/AssocRangePorts.cs'))
+
+$members += 'private static class WireProtocol {' + ((Get-Members 'EtgMultiplayerProtocol.cs' @('Revision','CompatibilityRevision','EnvelopeSize','DatagramBudget','MaxInnerPayload','Magic','ReservedMustBeZero','MsgWorldEnvelope','OffsetMagic','OffsetEnvelopeType','OffsetScope','OffsetFloor','OffsetSessionEpoch','OffsetWireSessionId','OffsetOriginBinding','OffsetInnerLength','OffsetReserved','ScopeFloor') 'WireProtocol') -join [Environment]::NewLine) + '}'
+$enodes=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-SourceText 'EtgMultiplayerProtocol.cs')).GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'RentForSend' -and $_.ParameterList.Parameters.Count -eq 7 }
+if (@($enodes).Count -ne 1) {throw 'RentForSend 7-argument method missing'}
+$members += 'private static class EnvelopeCodec {'+$enodes.ToString()+((Get-Members 'EtgMultiplayerProtocol.cs' @('cachedWireSessionId','wireSessionIdBytes','sendBuffers','ReturnAfterSend','WriteInto') 'EnvelopeCodec') -join [Environment]::NewLine)+'}'
+. (Join-Path $PSScriptRoot '../Presentation/AssocIngress77Members.ps1')
+$members += & (Join-Path $PSScriptRoot '../Presentation/AssocNegotiation.ps1')
+$members += [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../Presentation/AssocRelayHandoff.cs'))
+    $members += [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../Presentation/AssocTrailHandoffFixture.cs'))
+}
+
 $projection = "using System; using System.Collections.Generic; using System.Reflection; using UnityEngine; using HarmonyLib;`nnamespace EtgMultiplayer {`npublic partial class EtgMultiplayerPlugin {`n$($members -join "`n")`n}`n}"
 $slice = Join-Path $out 'Members.cs'
 [IO.File]::WriteAllText($slice, $projection)
@@ -190,8 +228,11 @@ if (!$isBaseline) {
         if ([regex]::Matches($script:testTypes,[regex]::Escape($anchor)).Count -ne 1) { throw "Ambiguous candidate boundary: $anchor" }
         $script:testTypes = $script:testTypes.Replace($anchor, $extra + [Environment]::NewLine + $anchor)
     }
+    if ($R2Stress) {
+        Add-CandidateMember 'public uint highestPlayerMeshId;' 'public bool associatedMeshes;'
+    }
     Add-CandidateMember 'public class Transform' 'public enum MeshTopology { Triangles, Lines } public class LineRenderer : Renderer { public int positionCount; } public class SkinnedMeshRenderer : Renderer { public Mesh sharedMesh; } public enum ParticleSystemRenderMode { None, Billboard } public class ParticleSystemRenderer : Renderer { public ParticleSystemRenderMode renderMode; } public class ParticleSystem : Component { public int particleCount; public struct Trails { public bool enabled; } public Trails trails; }'
-    Add-CandidateMember 'public int subMeshCount = 1;' 'public MeshTopology topology = MeshTopology.Triangles; public MeshTopology GetTopology(int i) { if (i!=0) throw new ArgumentOutOfRangeException(); return topology; } public uint GetIndexCount(int i) { if(i!=0)throw new ArgumentOutOfRangeException();return (uint)triangles.Length; }'
+    Add-CandidateMember 'public int subMeshCount = 1;' 'public MeshTopology topology = MeshTopology.Triangles; public MeshTopology GetTopology(int i) { if (i!=0) throw new ArgumentOutOfRangeException(); return topology; }'
     $testTypes=$testTypes.Replace('public class TrailRenderer : Renderer','public partial class TrailRenderer : Renderer'); Add-CandidateMember 'public class MeshRenderer : Renderer' 'public partial class TrailRenderer {public int positionCount;}'
     Add-CandidateMember 'public string sortingLayerName' 'public T GetComponent<T>() where T:class { return gameObject==null ? null : gameObject.GetComponent<T>(); }'
     Add-CandidateMember 'public Vector3 localPosition, position;' 'public Vector3 eulerAngles, lossyScale = new Vector3(1,1,1);'
@@ -203,13 +244,21 @@ if (!$isBaseline) {
     $testTypes=$testTypes.Replace('return filter as T;', 'return filter as T ?? trail as T;')
     Add-CandidateMember 'public Action<SpeculativeRigidbody, Vector2, IntVector2> OnPostRigidbodyMovement;' 'public Vector2 Velocity;'
     Add-CandidateMember 'public Projectile()' 'public bool HasDefaultTint; public Color DefaultTintColor; public SpeculativeRigidbody specRigidbody = null;'
-    Add-CandidateMember 'public ushort template, spriteId;' 'public Projectile projectile; public byte flags; public Vector2 scale,velocity; public float angle;'
+    Add-CandidateMember 'public ushort template, spriteId;' 'public Projectile projectile; public Vector2 scale,velocity; public float angle;'
     Add-CandidateMember 'private sealed class NetworkProjectile' @'
 private class ProjectileMotionHistory {} private struct SourceSampleClock {} private class ReplaySpriteMesh {} private class PlayerShotAfterImage {}
 private sealed class BeamScope {public object Lifetime=new object();public Guid Session=Guid.NewGuid();public uint Epoch=1,binding=1;public int Slot,Floor=1;public bool Client,Blocked;public uint LocalBinding(){return binding;}}
 private readonly BeamScope ShotLeasePort=new BeamScope();
 private bool LocalVitalsReady(){return GameManager.Instance!=null && GameManager.Instance.PrimaryPlayer!=null;}
 '@
+    if ($AssocHandoff) {
+        $testTypes=$testTypes.Replace('private class ProjectileMotionHistory {}','private struct ProjectileMotionHistory { public void Add(float x,float y,float z,float t,uint seq,float vx,float vy){} }').Replace('struct SourceSampleClock {}','struct SourceSampleClock {public void Reset(){}}').Replace('class ReplaySpriteMesh {}','class ReplaySpriteMesh {public void Reset(){}}')
+        Add-CandidateMember 'public float lastPacket;' 'public uint sourceMillis;public float damage,receivedAt,createdAt,silence;public int clockCalibration,silenceFrame;public CoreDamageTypes damageTypes;'
+        Add-CandidateMember 'public static Vector2 zero' 'public static Vector2 one{get{return new Vector2(1,1);}}'
+        $testTypes = (Add-AssocIngress77Types $testTypes).Replace('(byte)(ProtocolRevision + 1)','unchecked((byte)(ProtocolRevision+1))')
+        $testTypes=$testTypes.Replace('private const uint Magic = 0x4554474Du;', 'private const uint Magic = WireProtocol.Magic;').Replace('private const byte ProtocolRevision = 5;', 'private const byte ProtocolRevision = WireProtocol.Revision;').Replace('mod.TestAssocHandoff(stockGun);','mod.TestAssocHandoff(stockGun);mod.TestP8Relay(stockGun);').Replace('public int assignedSlot;', 'public PeerHandle handle;public bool associatedMeshes,recoveryRequired,transportRecoveryPending;public uint highestPlayerMeshId;public int assignedSlot;').Replace('public int slot;', 'public int slot;').Replace('public uint binding;', 'public uint epoch=1;public Guid session=Guid.NewGuid();public uint binding;')
+
+    }
     [IO.File]::WriteAllText($candidateFixture, $testTypes.Replace($field,
         'public GameObject gameObject { get { return sprite.gameObject; } } ' + $field))
     $fixture = $candidateFixture
@@ -219,6 +268,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $out 'BeamRelayFixture.exe'
 $define = if ($isBaseline) { '/define:PR14_BASELINE' } else { '/define:PR14_CANDIDATE' }
 
+if ($AssocHandoff) { $define += ',ASSOC_HANDOFF' }
 if ($R2Stress) { $define += ',R2_STRESS' }
 $survey = Get-Content -Raw -LiteralPath (Join-Path $rootPath 'docs/current/gun-sync-discovery-20261017/resource-verification.json') | ConvertFrom-Json
 $slots = ($survey.database.entries | Sort-Object index | ForEach-Object { if (!$_.class -or $_.class -eq 'null') {'-'} elseif ($_.class -eq 'Gun') {'G'} else {'I'} }) -join ''

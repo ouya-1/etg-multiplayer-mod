@@ -476,7 +476,30 @@ namespace EtgMultiplayer
         void SendCoalesceFlow.IPort.HoldOrDropHostSeat(PeerHandle handle, Peer old)
         { if (!TryHoldLobbySeat(handle, old)) DropConnection(handle, old, "reliable-overflow"); }
 
-        private SendResult SendTo(byte[] pkt, PeerHandle to) { return TrySendTo(pkt, to); }
+        private SendResult SendTo(byte[] pkt, PeerHandle to)
+        {
+            Peer source;
+            if (IsClient || !TeamEntryWire.AssociationTransportReady || pkt == null
+                || pkt.Length != TeamEntryWire.AssignmentSize + 17 || pkt[4] != MsgSlotAssign
+                || !TeamEntryWire.Valid(pkt, ProtocolRevision) || !peers.TryGetValue(to, out source)
+                || source == null || !source.handle.Equals(to) || !source.associatedMeshes)
+                return TrySendTo(pkt, to);
+            Guid wire = ReadParticipantId(pkt, 24);
+            uint binding = BitConverter.ToUInt32(pkt, 40), generation = source.connectionGeneration;
+            bool exact = wire == wireSessionId && binding == source.originBinding && pkt[5] == source.assignedSlot
+                && ReadParticipantId(pkt, 8) == source.participantId;
+            SendResult result = TrySendTo(pkt, to);
+            Peer current;
+            if (exact && (result == SendResult.Sent || result == SendResult.BufferConsumed)
+                && peers.TryGetValue(to, out current) && ReferenceEquals(source, current)
+                && source.connectionGeneration == generation && source.handle.Equals(to)
+                && wire == wireSessionId && binding == source.originBinding)
+            {
+                source.marker77Wire = wire; source.marker77Binding = binding;
+                source.marker77Generation = generation; source.marker77Handle = to;
+            }
+            return result;
+        }
         private SendResult TrySendTo(byte[] pkt, PeerHandle to) { return SendCoalesceFlow.TrySendTo(this, pkt, to); }
         private SendResult? RejectSendTo(byte[] pkt, PeerHandle to, out TransportSendPolicy policy)
         { return SendCoalesceFlow.RejectSendTo(this, pkt, to, out policy); }

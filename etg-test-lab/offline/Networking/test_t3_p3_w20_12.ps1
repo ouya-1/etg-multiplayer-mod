@@ -56,7 +56,7 @@ if ($mutableStatic.Count) { throw 'Producer stores cross-instance state' }
 $native = Body (Source 'src/Gameplay/Combat/EtgMultiplayerPlayerShots.cs') EtgMultiplayerPlugin
 $lease = Body (Source "$weapons/EtgMultiplayerBigShotgun.cs") EtgMultiplayerPlugin
 $nativeMembers = Pieces $native @(
-    'MsgPlayerShots','MsgPlayerShotEnds','PlayerShotRecordSize','PlayerShotTerminalReplay','PlayerShotDerivedVisual','PlayerShotReplayWindow',
+    'RelayPlayerShotPacket','ValidatePlayerShotFrames','MsgPlayerShots','MsgPlayerShotEnds','PlayerShotRecordSize','PlayerShotTerminalReplay','PlayerShotDerivedVisual','PlayerShotReplayWindow',
     'TeammateShotCapacity','EndedShotsPerSlotCapacity','SlotEndedShots','endedTeammateShotsBySlot','CreateEndedTeammateShotsBySlot',
     'MarkTeammateShotEnded','IsTeammateShotEnded','ClearEndedTeammateShotsForSlot','localPlayerShots','pendingPlayerShotReplays','pendingPlayerShotEnds','playerShotLifecycleCounters','PlayerShot',
     'PlayerShotSendDecision','PlayerShotSendState','ShotSendReasons','shotSendReasons','shotSpriteOnly','LinearShotModel',
@@ -71,7 +71,7 @@ $nativeMembers = Pieces $native @(
 $leaseMembers = Pieces $lease @('PlayerShotHeaderSize','PlayerShotSourceOffset','PlayerShotOwnerLease','playerShotOwners','playerShotLifetime',
     'playerShotSourceClock','localPlayerShotOwner','PlayerShotSourceClockCore','ShotLeasePort','PlayerShotLeasePort','PlayerShotPeer',
     'PlayerShotOwnerContextCurrent','PlayerShotOwnerCurrent','PrepareLocalPlayerShotOwner','BuildPlayerShotHeader','WritePlayerShotHeader',
-    'BuildPlayerShotEndsPacket','SourceMillisNow')
+    'IsCompletePlayerShotPacket','BuildPlayerShotEndsPacket','SourceMillisNow')
 $parts = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 $parts.Add($flow)
 $parts.Add((Source 'src/Networking/PlayerShotShapeWire.cs'))
@@ -84,7 +84,8 @@ $parts.Add((Source 'src/Gameplay/Combat/EtgMultiplayerPlayerShotLifecycleCounter
 $parts.Add((Source 'src/Presentation/EtgMultiplayerAuthoredAudioDelivery.cs'))
 $audioMembers = Pieces (Body (Source 'src/Presentation/EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs') EtgMultiplayerPlugin) @(
     'ProjectileAudioBorrow','projectileAudioBorrows','projectileAudioPendingPool','ProjectileAudioBirth','ProjectileAudioReservedWire')
-$members = @($bridge) + @($nativeMembers) + @($leaseMembers) + @($audioMembers)
+$history = Pieces (Body (Source "src/World/EtgMultiplayerWorld.cs") EtgMultiplayerPlugin) @("NegotiatedMarker77Source")
+$members = @($history) + @($bridge) + @($nativeMembers) + @($leaseMembers) + @($audioMembers)
 $parts.Add((Tree ("using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n} }") 'ProductionBridgesAndCapture.cs'))
 $fixture = @'
 using System;
@@ -94,9 +95,9 @@ using System.Reflection;
 using UnityEngine;
 
 namespace UnityEngine {
-    public struct Vector2 { public float x,y; public static Vector2 zero { get { return new Vector2(); } }
+    public struct Vector2 { public Vector2(float a,float b){x=a;y=b;} public float x,y; public static Vector2 zero { get { return new Vector2(); } }
         public static Vector2 one { get { return new Vector2 { x=1,y=1 }; } } public float sqrMagnitude { get { return x*x+y*y; } } }
-    public struct Vector3 { public float x,y,z; public static Vector3 zero { get { return new Vector3(); } }
+    public struct Vector3 { public Vector3(float a,float b,float c){x=a;y=b;z=c;} public float x,y,z; public static Vector3 zero { get { return new Vector3(); } }
         public float sqrMagnitude { get { return x*x+y*y+z*z; } } }
     public struct Color32 { public byte r,g,b,a; }
     public class Transform { public Vector3 position; }
@@ -119,7 +120,7 @@ public static class StaticReferenceManager { public static readonly List<Project
 
 namespace EtgMultiplayer {
     public struct PeerHandle : IEquatable<PeerHandle> {
-        private readonly int id; public PeerHandle(int n) {id=n;}
+        public bool IsValid {get{return id!=0;}} private readonly int id; public PeerHandle(int n) {id=n;}
         public bool Equals(PeerHandle other) { return id==other.id; }
         public override int GetHashCode() {return id;}
         public override bool Equals(object other) { return other is PeerHandle && Equals((PeerHandle)other); }
@@ -155,7 +156,7 @@ namespace EtgMultiplayer {
             public byte kind,module,variant,flags; public ushort template,spriteId; public Vector3 position; public Vector2 velocity,scale;
         }
         internal sealed class Peer { public PeerHandle handle; public Guid participantId; public uint originBinding,connectionGeneration;
-            public int assignedSlot; public bool playerShotShell=true,recoveryRequired,transportRecoveryPending; }
+            public Guid marker77Wire;public PeerHandle marker77Handle;public uint marker77Binding, marker77Generation,highestPlayerShotId; public int assignedSlot; public bool associatedMeshes; public bool playerShotShell=true,recoveryRequired,transportRecoveryPending; }
         private bool sessionStarted=true,gameOverRequested,settlementFinalized,hosting=true,IsClient,ClientRecoveryBlocked,TransportReady=true,verboseLogs;
         private int myFloor=1,mySlot,hostFloorCounter=1; private uint hostBinding=7,sessionEpoch=1,currentEnvelopeBinding,playerShotSequence;
         private PeerHandle manualPeer; private Guid wireSessionId=Guid.NewGuid(),participantId=Guid.NewGuid();
@@ -170,7 +171,17 @@ namespace EtgMultiplayer {
         private readonly Dictionary<Projectile,int> firedShotSources=new Dictionary<Projectile,int>();
         private long playerShotForeignOwner,playerShotBeamSkipped,playerShotNotReady,playerShotUnresolved,playerShotTiledCaptured;
         private int dropped,physicalSends,creditEnds; private uint lastId; private int lastCount,lastLength,lastType,maxFrameRows; private PeerHandle lastPeer; private uint lastSeq,lastMillis;
-        private Action onSend;
+        private Action onSend; private byte[] currentPayload; private bool capturePayload;
+        // Product relay and frame validator; the presentation seam has no Unity draw/clock.
+        private class TeamEntryWire{internal static readonly bool AssociationTransportReady=true;}
+        private uint localOriginBinding;private long shotFrameRejected;
+        private ushort FromWireGunId(int id){return (ushort)id;}
+        private bool TryPlayerShotOwner(byte[] b,out PlayerShotOwnerLease l){return playerShotOwners.TryGetValue(b[5],out l)&&l.binding==BitConverter.ToUInt32(b,16);}
+        private bool HandlePlayerShotEnds(byte[] b,out PlayerShotProductionEntry.AdmittedRows r){throw new Exception("unexpected End");}
+        private bool HandlePlayerShots(byte[] b,out PlayerShotProductionEntry.AdmittedRows r,bool marker){
+            uint missing;r=new PlayerShotProductionEntry.AdmittedRows{receivedAt=Time.unscaledTime};
+            if(!ValidatePlayerShotFrames(b,b[5],out missing,marker))return false;
+            for(int i=0;i<b[6];i++)r.Set(i);return true;}
         private uint LocalOriginBinding(){return hostBinding;}
         private bool RemoteIdentityAdmitted(int slot,uint b,Peer peer){return b!=0 && peer.originBinding==b;}
         private Peer FindPeerBySlot(int slot){ Peer p;return remotePlayers.TryGetValue(slot,out p)?p:null; }
@@ -188,7 +199,7 @@ namespace EtgMultiplayer {
         private NetworkProjectile DescribePlayerShot(Projectile proj){return null;} private void NoteUnknownPlayerShotBody(Projectile proj){}
         private int PlayerShotSourceId(Projectile proj){return -1;}
         private static void ReadLocalPlayerShot(PlayerShot shot){shot.frame.position=shot.frame.projectile.transform.position;
-            shot.frame.scale=Vector2.one;shot.frame.flags=1;shot.height=shot.frame.projectile.invalid?float.NaN:0f;}
+            shot.fallbackEligible=p16SoleArt && shot.fallbackFormat;shot.frame.scale=Vector2.one;shot.frame.flags=(byte)(p16SoleArt?0:1);shot.height=shot.frame.projectile.invalid?float.NaN:0f;}
         private static bool IsFinite(float x){return !float.IsInfinity(x)&&!float.IsNaN(x);}
         private void WatchProjectile(Projectile proj){} private void ShotMakeLog(bool origin,NetworkProjectile frame){}
         private void ChallengeFriendlyFireVisualEnded(ulong key){creditEnds++;}
@@ -197,6 +208,7 @@ namespace EtgMultiplayer {
         private static bool PlayerShotHasBounceModifier(Projectile proj){return false;}
         private static float PlayerShotNonModelInterval(int count){return ProjectileSnapshotInterval;}
         private SendResult TrySendTo(byte[] packet,PeerHandle peer) {
+            if(capturePayload){currentPayload=new byte[EnvelopeCodec.Length];Array.Copy(packet,currentPayload,currentPayload.Length);}
             physicalSends++;lastType=packet[4];lastCount=packet[6];lastLength=EnvelopeCodec.Length;
             lastPeer=peer;lastSeq=BitConverter.ToUInt32(packet,8);lastMillis=BitConverter.ToUInt32(packet,20);
             if(lastType==MsgPlayerShots)maxFrameRows=Math.Max(maxFrameRows,lastCount&127);
@@ -329,7 +341,32 @@ namespace EtgMultiplayer {
     }
 }
 '@
-$parts.Add((Tree $fixture 'W2012Fixture.cs'))
+# Real session members inside the same W20 instance as the frozen producer/relay.
+$ip=Body (Source 'src/Session/EtgMultiplayerIdentity.cs') ParticipantIdentityFlow
+$se=Body (Source 'src/Session/EtgMultiplayerSession.cs') EtgMultiplayerPlugin
+$ct=Body (Source 'src/Networking/EtgMultiplayerChallengeRoomTransport.cs') EtgMultiplayerPlugin
+$ids=[IO.File]::ReadAllText((Join-Path $root 'src/Session/EtgMultiplayerIdentity.cs'))
+function Slice14($s,$a,$b){$i=$s.IndexOf($a);$j=$s.IndexOf($b,$i);if($i -lt 0 -or $j -le $i){throw "missing $a"};$s.Substring($i,$j-$i)}
+$b=(Pieces $ip @('BuildSlotAssignment','ApplyMeshRosterPolicy') ) -join [char]10
+$b=$b.Replace('EtgMultiplayerPlugin.ParticipantIdentityPort','EtgMultiplayerPlugin').Replace('port.MsgSlotAssign','MsgSlotAssign')
+$send=Pieces $ct @('SendTo')
+$session=(Pieces $se @('StampSessionOffer','TryAdmitSlotAssignment','AdmittedMeshAssignment','associatedMeshOfferAttempt','HelloBoundVisualPages','BoundSessionLayoutMask','retiredAssignmentWires','disabledMeshAssignmentWire','disabledMeshAssignmentBinding')) -join [char]10
+$apply=Slice14 ((Pieces $se @('ApplyAdmittedSlot')) -join '') 'connection.associatedMeshes = AdmittedMeshAssignment(data);' 'connection.checkpointDeflate ='
+$hostOffer14=Slice14 $ids 'peer.associatedMeshes = TeamEntryWire.AssociationTransportReady' 'peer.playerShotShell ='
+$hello=Slice14 $ids 'byte[] packet = new byte[ContentManifest.HelloSize' 'port.SendTo(packet, port.manualPeer);'
+$team=([IO.File]::ReadAllText((Join-Path $root 'src/Networking/EtgMultiplayerTeamEntryWire.cs')))
+if($env:ETGM_ASSOC_CANDIDATE_READY -eq '1'){$team=$team.Replace('AssociationTransportReady = false','AssociationTransportReady = true')}
+$parts.Add((Tree $team 'P14Team.cs'))
+$parts.Add((Source 'src/Gameplay/ItemsAndOther/Runtime/EtgMultiplayerCompatCatalogHello.cs'))
+$fixture14=$fixture.Replace('private class TeamEntryWire{internal static readonly bool AssociationTransportReady=true;}','').Replace('Sent, WouldBlock, NotConnected, Failed','Sent, WouldBlock, NotConnected, Failed, BufferConsumed').Replace('public bool associatedMeshes;', 'public bool associatedMeshes,checkpointDeflate,hostResumeRequired,stablePoof;').Replace('class FixtureMap {','class FixtureMap {public ulong CatalogStamp=71,LayoutStamp=94;').Replace('private FixtureMap pickupWireMap;', 'private FixtureMap pickupWireMap=new FixtureMap();').Replace('return hostBinding;}','return IsClient?localOriginBinding:hostBinding;}').Replace('if(capturePayload){currentPayload=', 'if(packet[4]==MsgSlotAssign || packet[4]==MsgHello){StampSessionOffer(packet);if(!dropAssignment)lastHandshake=(byte[])packet.Clone();return dropAssignment?SendResult.WouldBlock:SendResult.Sent;} if(capturePayload){currentPayload=')
+$fixture14=$fixture14.Replace('public const byte ScopeFloor=2;','public const byte ScopeFloor=2;public const int CompatibilityRevision=411;')
+$parts.Add((Tree $fixture14 'W2012Fixture.cs'))
+$body14=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Assoc77RoundTripFixture.cs'))
+$body14=$body14.Replace('/*SRC_BUILDER*/',$b).Replace('/*SRC_SEND*/',($send -join [char]10)).Replace('/*SRC_SESSION*/',$session).Replace('/*SRC_APPLY*/',$apply).Replace('/*SRC_HOST*/',$hostOffer14).Replace('/*SRC_HELLO*/',$hello)
+$mesh16 = Body (Source 'src/Presentation/EtgMultiplayerPlayerMeshes.cs') EtgMultiplayerPlugin
+$local16 = @($mesh16.Members | Where-Object { $_.Identifier.ValueText -ceq 'LocalPlayerMesh' })[0]
+$body14=$body14.Replace('/*FREEZE16*/',((Pieces $local16 @('formatFrozen','associatedShot','associatedLease','FreezeTrailFormat')) -join [Environment]::NewLine))
+$parts.Add((Tree $body14 'Assoc77RoundTrip.cs'))
 $refs = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
 foreach ($path in ([AppContext]::GetData('TRUSTED_PLATFORM_ASSEMBLIES') -split [IO.Path]::PathSeparator)) {
     if ($path) { $refs.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($path)) }
@@ -341,5 +378,6 @@ try {
     $emit = $comp.Emit($stream)
     if (!$emit.Success) { throw (($emit.Diagnostics | Where-Object Severity -eq Error | ForEach-Object ToString) -join [Environment]::NewLine) }
     $dll = [Reflection.Assembly]::Load($stream.ToArray())
-    $dll.GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true).GetMethod('RunW2012').Invoke($null,@())
+    $entry=if($env:ETGM_ASSOC_P10_ONLY -eq '1'){'P10Only'}else{'RunW2012'}
+    $dll.GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true).GetMethod($entry).Invoke($null,@())
 } finally { $stream.Dispose() }

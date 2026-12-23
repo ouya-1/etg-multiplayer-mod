@@ -62,7 +62,7 @@ namespace EtgMultiplayer
             DispatchStateCoalescedBatch(port, data, source, clientReceiving, count);
         }
 
-        internal void DispatchStateCoalescedBatch<Port>(Port port, byte[] data, PeerHandle source, bool clientReceiving, int count) where Port : struct, IPort
+        internal void DispatchStateCoalescedBatch<Port>(Port port, byte[] data, PeerHandle source, bool clientReceiving, int count, bool associatedPeer = false) where Port : struct, IPort
         {
             bool profileChildren = port.ProfileEnabled;
             for (int i = 0; i < count; i++)
@@ -70,6 +70,11 @@ namespace EtgMultiplayer
                 StateFrameCoalesceWire.CoalescedSubPacket slice = UnpackScratch[i];
                 bool valid;
                 bool validated = PacketValidationDispatcher.TryValidatePacketShape(data, slice.Offset, slice.Length, slice.Opcode, out valid);
+                if (associatedPeer && slice.Opcode == CompatBeamMeshWire.MsgPlayerMesh && slice.Length > 20 && data[slice.Offset+20] == 5)
+                {
+                    validated = true;
+                    valid = CompatBeamMeshWire.IsAssociatedShape(data, slice.Offset, slice.Length, WireProtocol.Revision, true);
+                }
                 if (validated && !valid) continue;
                 bool borrow = validated && port.CanBorrowEnvelopeInner(slice.Opcode);
                 byte[] sub = borrow ? ingressState.RealtimeBuffers[slice.Length] : null;

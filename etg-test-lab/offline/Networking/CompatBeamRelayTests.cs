@@ -178,6 +178,7 @@ namespace UnityEngine
         public int[] triangles = new int[] { 0, 1, 2, 0, 2, 3 };
         public Bounds bounds;
         public int vertexCount { get { return vertices != null ? vertices.Length : 0; } }
+        public uint GetIndexCount(int submesh) { return submesh == 0 && triangles != null ? (uint)triangles.Length : 0u; }
         public int subMeshCount = 1;
         public void MarkDynamic() { }
         public void Clear() { vertices = new Vector3[0]; triangles = new int[0]; }
@@ -617,11 +618,19 @@ namespace EtgMultiplayer
             public int owner;
             public uint id, sequence;
             public ushort template, spriteId;
-            public byte module, variant, kind;
+            public byte module, variant, kind, flags;
             public Vector3 position;
             public float lastPacket;
         }
 
+#if !PR14_CANDIDATE
+        private sealed class PlayerShot {
+            public PlayerShotOwnerLease ownerLease; public NetworkProjectile frame = new NetworkProjectile();
+            public bool fallbackEligible, suppressFallbackArt, visualPrimed, appliedVisible; public tk2dBaseSprite visual;
+        }
+#endif
+        private readonly Dictionary<ulong,PlayerShot> teammateShots = new Dictionary<ulong,PlayerShot>();
+        private bool PlayerShotRenderCurrent(ulong key,PlayerShot shot){ PlayerShot v; return teammateShots.TryGetValue(key,out v)&&ReferenceEquals(v,shot); }
         private sealed class PlayerShotOwnerLease
         {
 #if R2_STRESS
@@ -673,10 +682,22 @@ namespace EtgMultiplayer
             return ResolvePlayerShotPrefab(shot);
         }
 
+#if PR14_CANDIDATE
+        // Test transport boundary only. Actual routing, ledger and reassembly come from source.
+        private PlayerShotOwnerLease fixtureAssocOwner;
+#endif
         private bool TryPlayerShotOwner(int slot, int floor, uint binding, out PlayerShotOwnerLease lease)
         {
             lease = null;
             if (slot < 0 || slot > MaxPeers) return false;
+#if PR14_CANDIDATE
+            if (fixtureAssocOwner != null)
+            {
+                if (slot != fixtureAssocOwner.slot || floor != fixtureAssocOwner.floor || binding != fixtureAssocOwner.binding)
+                    return false;
+                lease = fixtureAssocOwner; return true;
+            }
+#endif
             lease = new PlayerShotOwnerLease { slot = slot, floor = floor, binding = binding };
             return true;
         }
@@ -855,7 +876,11 @@ namespace EtgMultiplayer
             PassiveItem extPassive;
             EtgMultiplayerPlugin mod = SetupPlugin(slots, out stockGun, out undeclaredExtGun, out declaredExtGun, out extPassive);
 
-#if R2_STRESS
+#if ASSOC_HANDOFF
+            mod.TestAssocHandoff(stockGun);
+            Console.WriteLine("HANDOFF checks="+totalChecks+" failures="+failedChecks);
+            return failedChecks==0 ? 0 : 1;
+#elif R2_STRESS
             try { return mod.RunR2Stress(); }
             catch (Exception error) { Console.Error.WriteLine("FAIL " + error.Message); return 1; }
 #else
@@ -1115,6 +1140,7 @@ namespace EtgMultiplayer
             //          comprehensive negative controls & zero-GC hot-path verification
             // ================================================================
             RunCandidateDeepSuite(mod, undeclaredWire, declaredWire, passiveWire);
+            mod.CheckAssociationFragments((ushort)undeclaredWire);
 #endif
 
             Console.WriteLine("SUMMARY checks=" + totalChecks + " failures=" + failedChecks);
@@ -1123,6 +1149,48 @@ namespace EtgMultiplayer
         }
 
 #if PR14_CANDIDATE
+        private bool AssocFragment(ushort gun, uint mesh, int start, uint shot, ulong sourceLease, out PlayerShotOwnerLease installed)
+        {
+            byte[] plain = MakeRawGenericBeamPacket(2,mesh,1,gun,76,start,start == 0 ? 72 : 4,QuadPattern,
+                new Vector3(1,1,0),0,new Color32(),0,22,1,0,0,0,0,64,0,0,3,4,new Color32());
+            byte[] input = plain;
+            if (shot != 0 && !CompatBeamMeshCodec.TryWrapTrail(true,plain,shot,sourceLease,out input))
+                throw new Exception("fixture association failed");
+            CompatBeamMeshCodec.TrailPacket route;
+            if (!CompatBeamMeshCodec.TryReadRoute(true,input,IsCompletePlayerMesh,out route))
+                throw new Exception("fixture normalize failed");
+            return HandleRoutedPlayerMesh(route,out installed);
+        }
+
+        private void CheckAssociationFragments(ushort gun)
+        {
+            ClearPlayerMeshState();
+            fixtureAssocOwner = new PlayerShotOwnerLease { slot=2, floor=myFloor, binding=currentEnvelopeBinding };
+            PlayerShotOwnerLease accepted;
+            long conflicts=meshConflictRejects, frames=playerMeshFramesReceived;
+            const ulong lease = 0xfedcba9876543210UL;
+            Check("assoc/tail-first",AssocFragment(gun,uint.MaxValue,72,12,lease,out accepted) && accepted!=null);
+            Check("assoc/incomplete",playerMeshFramesReceived==frames);
+            Check("assoc/wrong-source-lease",!AssocFragment(gun,uint.MaxValue,0,12,lease-1,out accepted) && accepted==null);
+            Check("assoc/wrong-shot",!AssocFragment(gun,uint.MaxValue,0,13,lease,out accepted) && accepted==null);
+            Check("assoc/plain-cannot-downgrade",!AssocFragment(gun,uint.MaxValue,0,0,0,out accepted));
+            Check("assoc/other-mesh-same-shot-wrong-lease",!AssocFragment(gun,1,0,12,lease-1,out accepted));
+            Check("assoc/counted",meshConflictRejects==conflicts+4 && playerMeshFramesReceived==frames);
+            Check("assoc/correct-completes",AssocFragment(gun,uint.MaxValue,0,12,lease,out accepted) && accepted!=null && playerMeshFramesReceived==frames+1);
+            Check("assoc/wrap-distinct-mesh",AssocFragment(gun,1,0,12,lease,out accepted) && accepted!=null);
+            Check("assoc/plain-first",AssocFragment(gun,2,72,0,0,out accepted) && accepted!=null);
+            Check("assoc/no-upgrade",!AssocFragment(gun,2,0,12,lease,out accepted));
+            Check("assoc/end-first",HandlePlayerMeshEnds(MakeEndsPacket(2,3),out accepted) && accepted!=null);
+            Check("assoc/end-first-no-resurrection",AssocFragment(gun,3,0,14,lease+1,out accepted) && accepted==null);
+            currentEnvelopeBinding++;
+            Check("assoc/stale-scope",!AssocFragment(gun,4,72,12,lease,out accepted));
+            RetirePlayerMeshes(2);
+            fixtureAssocOwner = new PlayerShotOwnerLease {slot=2, floor=myFloor, binding=currentEnvelopeBinding};
+            Check("assoc/fresh-scope",AssocFragment(gun,1,0,12,lease-1,out accepted) && accepted!=null);
+            fixtureAssocOwner=null;
+            Console.WriteLine("Association fragment checks=15 (real route, owner boundary modeled; not 77/79 render handoff)");
+        }
+
         private static void RunCandidateDeepSuite(EtgMultiplayerPlugin mod, int undeclaredWire, int declaredWire, int passiveWire)
         {
             // 4a: Policy truth table

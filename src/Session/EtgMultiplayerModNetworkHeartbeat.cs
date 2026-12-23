@@ -63,7 +63,10 @@ namespace EtgMultiplayer
             public uint cloverSequence;
             public bool recoveryRequired;
             public bool hostResumeRequired;
-            public bool checkpointDeflate, playerShotShell, stablePoof;
+            public bool checkpointDeflate, playerShotShell, stablePoof, associatedMeshes;
+            public Guid marker77Wire;
+            public uint marker77Binding, marker77Generation;
+            public PeerHandle marker77Handle;
             public CheckpointSender hostResumeSender;
             public int lastDropOperation;
             public uint highestPlayerShotId, highestPlayerMeshId;

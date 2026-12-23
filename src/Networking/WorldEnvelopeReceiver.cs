@@ -19,7 +19,7 @@ namespace EtgMultiplayer
         }
 
         internal static WorldEnvelopeStatus Read(byte[] data, int offset, int length,
-            StateFrameCoalesceWire.CoalescedSubPacket[] slices, out WireEnvelope envelope, out int batchCount)
+            StateFrameCoalesceWire.CoalescedSubPacket[] slices, out WireEnvelope envelope, out int batchCount, bool associatedPeer = false)
         {
             batchCount = 0;
             string error;
@@ -35,6 +35,13 @@ namespace EtgMultiplayer
                 valid = EnemyHitBatchAckWire.ValidRange(data, innerOffset, innerLength);
             else if (innerType == StateFrameCoalesceWire.Message && slices != null)
                 valid = StateFrameCoalesceWire.TryUnpackSlices(data, innerOffset, innerLength, slices, out batchCount);
+            else if (associatedPeer && innerType == CompatBeamMeshWire.MsgPlayerMesh && innerLength > 20 && data[innerOffset+20] == 5)
+            {
+                byte checkedOpcode;
+                valid = envelope.Scope == WireProtocol.ScopeFloor
+                    && PacketValidationDispatcher.TryReadPacketOpcode(data, innerOffset, innerLength, out checkedOpcode)
+                    && CompatBeamMeshWire.IsAssociatedShape(data, innerOffset, innerLength, WireProtocol.Revision, true);
+            }
             else if (!PacketValidationDispatcher.TryValidatePacketRange(data, innerOffset, innerLength, out valid))
                 return WorldEnvelopeStatus.NeedsOwnedInner;
             return valid ? WorldEnvelopeStatus.Complete : WorldEnvelopeStatus.Invalid;

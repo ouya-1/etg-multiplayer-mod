@@ -3,35 +3,9 @@
 param([switch]$EmitMembers)
 $ErrorActionPreference = 'Stop'
 if (!$EmitMembers) {
-    # Extend only the shared test doubles, never rewrite the product projection or assertions.
-    # The relay owns its private scratch directory and cleans the extra fixture with its other files.
-    $driver = Join-Path $PSScriptRoot '../Networking/test_compat_beam_relay.ps1'
-    $script = [IO.File]::ReadAllText($driver)
-    $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../Networking/CompatBeamRelayTests.cs'))
-    $fixture = $fixture.Replace('public uint highestPlayerMeshId;', @'
-public uint highestPlayerMeshId;
-            public ushort floor;
-            public readonly FixtureGate poseGate = new FixtureGate();
-            public class FixtureGate { public FixtureGate Watermark { get { return this; } } public ulong Resets; }
-'@).Replace('public Gun Original;', @'
-public Gun Original;
-    public int GetInstanceID() { return GetHashCode(); }
-    public void GetComponents<T>(List<T> list) { list.Clear(); }
-'@).Replace('public Gun PossibleSourceGun;', @'
-public Gun PossibleSourceGun;
-    public void GetComponents<T>(List<T> list) { list.Clear(); }
-'@)
-    $stressFixtureText = $fixture
-    $sourceLine = '$fixture = Join-Path $PSScriptRoot ''CompatBeamRelayTests.cs'''
-    $script = $script.Replace($sourceLine, @'
-$stressFile = Join-Path $out 'R2BeamFixture.cs'
-[IO.File]::WriteAllText($stressFile, $stressFixtureText)
-$fixture = $stressFile
-'@).Replace('@($slice, $exe)', '@($slice, $exe, $stressFile)')
-    $errors = $null
-    $ast = [System.Management.Automation.Language.Parser]::ParseInput($script,$driver,[ref]$null,[ref]$errors)
-    if ($errors.Count) { throw $errors[0] }
-    & $ast.GetScriptBlock() -R2Stress
+    # Shared fixture already provides Peer.poseGate/floor and the Unity component helpers.
+    # Both entry points must compile exactly the same stress projection, not inject duplicates.
+    & (Join-Path $PSScriptRoot '../Networking/test_compat_beam_relay.ps1') -R2Stress
     exit $LASTEXITCODE
 }
 

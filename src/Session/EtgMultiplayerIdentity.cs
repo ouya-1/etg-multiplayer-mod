@@ -630,6 +630,8 @@ namespace EtgMultiplayer
             }
             peer.assignedSlot = assignedSlot;
             peer.contentVerified = true;
+            peer.associatedMeshes = TeamEntryWire.AssociationTransportReady
+                && (packet[7] & TeamEntryWire.AssociationBit) != 0;
             peer.playerShotShell = (packet[7] & 2) != 0;
             peer.stablePoof = (packet[7] & 4) != 0;
             bool checkpointDeflate = (packet[7] & 1) != 0;
@@ -665,6 +667,7 @@ namespace EtgMultiplayer
                 port.ClearLobbyHoldAndResend(peer.assignedSlot);
             }
             peer.admissionAttempt = attempt;
+            if (TeamEntryWire.AssociationTransportReady) ApplyMeshRosterPolicy(port, peer);
             byte[] assignment = BuildSlotAssignment(port, peer);
             EtgMultiplayerPlugin.PlayerShotProductionTarget accepted = port.CapturePlayerShotTarget(peer);
             EtgMultiplayerPlugin.PlayerShotProductionTarget previous = port.playerShotAcceptedRecipients[assignedSlot - 1];
@@ -674,14 +677,37 @@ namespace EtgMultiplayer
             if (attached) port.BroadcastRoster();
         }
 
+        // Lock an actual host wire, not just the current peers or a remembered
+        // mask. A base assignment is a revocation, not a barrier for traffic
+        // already in flight. The product feature therefore remains disabled.
+        internal static void ApplyMeshRosterPolicy(EtgMultiplayerPlugin.ParticipantIdentityPort port, EtgMultiplayerPlugin.Peer incoming)
+        {
+            EnsureWireSession(port);
+            if (port.wireSessionId == Guid.Empty) { incoming.associatedMeshes = false; return; }
+            bool closed = port.hostMeshLegacyWire == port.wireSessionId || !incoming.associatedMeshes;
+            foreach (EtgMultiplayerPlugin.Peer p in port.peers.Values)
+                if (p != null && p.assignedSlot > 0 && !p.associatedMeshes) closed = true;
+            if (!closed) return;
+            port.hostMeshLegacyWire = port.wireSessionId;
+            incoming.associatedMeshes = false;
+            foreach (EtgMultiplayerPlugin.Peer p in port.peers.Values)
+            {
+                if (p == null || p.assignedSlot <= 0 || !p.associatedMeshes) continue;
+                p.associatedMeshes = false;
+                port.SendTo(BuildSlotAssignment(port, p), p.handle);
+            }
+        }
+
         // protocol 18: the assignment also tells the client which wire session
         // and origin binding it owns, so its pose datagrams can be attributed
         // (and refused) by identity instead of by "some packet from that port".
         internal static byte[] BuildSlotAssignment(EtgMultiplayerPlugin.ParticipantIdentityPort port, EtgMultiplayerPlugin.Peer peer)
         {
             EnsureWireSession(port);
-            byte[] packet = new byte[TeamEntryWire.AssignmentSize + CompatCatalogHello.TrailerBytes];
-            CompatCatalogHello.Write(packet, TeamEntryWire.AssignmentSize, port.pickupWireMap.CatalogStamp, port.pickupWireMap.LayoutStamp);
+            int catalogOffset = TeamEntryWire.AssignmentSize + (peer.associatedMeshes ? 1 : 0);
+            byte[] packet = new byte[catalogOffset + CompatCatalogHello.TrailerBytes];
+            if (peer.associatedMeshes) packet[TeamEntryWire.AssignmentSize] = TeamEntryWire.AssociationBit;
+            CompatCatalogHello.Write(packet, catalogOffset, port.pickupWireMap.CatalogStamp, port.pickupWireMap.LayoutStamp);
             Array.Copy(port.BuildPacket(port.MsgSlotAssign, (byte)peer.assignedSlot, Vector3.zero,
                 peer.hostResumeRequired ? (byte)2 : peer.recoveryRequired ? (byte)1 : (byte)0),
                 packet, port.PacketSize);

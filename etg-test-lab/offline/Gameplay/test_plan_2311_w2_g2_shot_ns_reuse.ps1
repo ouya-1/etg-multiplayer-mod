@@ -61,7 +61,7 @@ if ($mutableStatic.Count) { throw 'Producer stores cross-instance state' }
 $native = Body (Source 'src/Gameplay/Combat/EtgMultiplayerPlayerShots.cs') EtgMultiplayerPlugin
 $lease = Body (Source "$weapons/EtgMultiplayerBigShotgun.cs") EtgMultiplayerPlugin
 $nativeMembers = Pieces $native @(
-    'MsgPlayerShots','MsgPlayerShotEnds','PlayerShotRecordSize','PlayerShotTerminalReplay','PlayerShotDerivedVisual','PlayerShotReplayWindow',
+    'RelayPlayerShotPacket','ValidatePlayerShotFrames','MsgPlayerShots','MsgPlayerShotEnds','PlayerShotRecordSize','PlayerShotTerminalReplay','PlayerShotDerivedVisual','PlayerShotReplayWindow',
     'TeammateShotCapacity','EndedShotsPerSlotCapacity','SlotEndedShots','endedTeammateShotsBySlot','CreateEndedTeammateShotsBySlot',
     'MarkTeammateShotEnded','IsTeammateShotEnded','ClearEndedTeammateShotsForSlot','localPlayerShots','pendingPlayerShotReplays','pendingPlayerShotEnds','playerShotLifecycleCounters','PlayerShot',
     'PlayerShotSendDecision','PlayerShotSendState','ShotSendReasons','shotSendReasons','shotSpriteOnly','LinearShotModel',
@@ -77,7 +77,7 @@ $nativeMembers = Pieces $native @(
 $leaseMembers = Pieces $lease @('PlayerShotHeaderSize','PlayerShotSourceOffset','PlayerShotOwnerLease','playerShotOwners','playerShotLifetime',
     'playerShotSourceClock','localPlayerShotOwner','PlayerShotSourceClockCore','ShotLeasePort','PlayerShotLeasePort','PlayerShotPeer',
     'PlayerShotOwnerContextCurrent','PlayerShotOwnerCurrent','PrepareLocalPlayerShotOwner','BuildPlayerShotHeader','WritePlayerShotHeader',
-    'BuildPlayerShotEndsPacket','SourceMillisNow')
+    'IsCompletePlayerShotPacket','BuildPlayerShotEndsPacket','SourceMillisNow')
 $parts = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 $parts.Add($flow)
 $parts.Add((Source 'src/Networking/PlayerShotShapeWire.cs'))
@@ -90,7 +90,8 @@ $parts.Add((Source 'src/Gameplay/Combat/EtgMultiplayerPlayerShotLifecycleCounter
 $parts.Add((Source 'src/Presentation/EtgMultiplayerAuthoredAudioDelivery.cs'))
 $audioMembers = Pieces (Body (Source 'src/Presentation/EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs') EtgMultiplayerPlugin) @(
     'ProjectileAudioBorrow','projectileAudioBorrows','projectileAudioPendingPool','ProjectileAudioBirth','ProjectileAudioReservedWire')
-$members = @($bridge) + @($nativeMembers) + @($leaseMembers) + @($audioMembers)
+$history = Pieces (Body (Source "src/World/EtgMultiplayerWorld.cs") EtgMultiplayerPlugin) @("NegotiatedMarker77Source")
+$members = @($history) + @($bridge) + @($nativeMembers) + @($leaseMembers) + @($audioMembers)
 $parts.Add((Tree ("using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n} }") 'ProductionBridgesAndCapture.cs'))
 
 # Reuse the managed Unity renderer model; keep the real production visibility predicates.
@@ -115,7 +116,7 @@ $begin = $fixture.IndexOf('private static void ReadLocalPlayerShot(')
 $end = $fixture.IndexOf('private static bool IsFinite(', $begin)
 if ($begin -lt 0 -or $end -lt 0) { throw 'Missing fixture-only frame reader' }
 $fixture = $fixture.Remove($begin,$end-$begin)
-$fixture = $fixture.Replace('public struct Vector2 {', 'public struct Vector2 { public Vector2(float a,float b){x=a;y=b;} public static Vector2 operator *(Vector2 v,float f){return new Vector2(v.x*f,v.y*f);} public static implicit operator Vector2(Vector3 v){return new Vector2(v.x,v.y);}')
+$fixture = $fixture.Replace('public struct Vector2 {', 'public struct Vector2 { public static Vector2 operator *(Vector2 v,float f){return new Vector2(v.x*f,v.y*f);} public static implicit operator Vector2(Vector3 v){return new Vector2(v.x,v.y);}')
 $fixture = $fixture.Replace('public class Transform {', 'public class Transform { public Vector3 eulerAngles,lossyScale=new Vector3{x=1,y=1,z=1};')
 $fixture = $fixture.Replace('public static class Mathf {', 'public static class Mathf { public static int Clamp(int x,int lo,int hi){return Math.Max(lo,Math.Min(hi,x));}')
 $fixture = $fixture.Replace('public static class Time {', 'public static class Time { public static float timeScale=1;')

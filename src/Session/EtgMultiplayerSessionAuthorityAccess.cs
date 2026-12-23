@@ -150,6 +150,7 @@ namespace EtgMultiplayer
             internal System.Guid admissionAttemptId { get { return owner.admissionAttemptId; } }
             internal System.Guid connectionProcessId { get { return owner.connectionProcessId; } }
             internal uint connectionNonce { get { return owner.connectionNonce; } set { owner.connectionNonce = value; } }
+            internal System.Guid hostMeshLegacyWire { get { return owner.hostMeshLegacyWire; } set { owner.hostMeshLegacyWire = value; } }
             internal uint localOriginBinding { get { return owner.localOriginBinding; } }
             internal uint sessionEpoch { get { return owner.sessionEpoch; } }
             internal uint lastRosterRevision { get { return owner.lastRosterRevision; } }

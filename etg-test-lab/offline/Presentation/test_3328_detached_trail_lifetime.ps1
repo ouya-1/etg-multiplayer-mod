@@ -45,13 +45,13 @@ public class Trail3328 {
  enum MeshTopology{Triangles,Lines} class MeshFilter:Obj{public Mesh sharedMesh=new Mesh();}
  class Mesh{public int subMeshCount=1,vertexCount=8;public int[] indices={0,1,2,2,1,3};public MeshTopology mode=MeshTopology.Triangles;public MeshTopology GetTopology(int i){return mode;}public void GetTriangles(List<int> v,int n){v.Clear();v.AddRange(indices);}public void GetVertices(List<Vector3> v){v.Clear();for(int i=0;i<vertexCount;i++)v.Add(new Vector3());}public void GetColors(List<Color32> v){v.Clear();}public void GetUVs(int n,List<Vector2> v){v.Clear();for(int i=0;i<vertexCount;i++)v.Add(new Vector2());}}
  class Mathf{public static int Clamp(int a,int b,int c){return Math.Min(c,Math.Max(b,a));}public static float Min(float a,float b){return Math.Min(a,b);}public static float Abs(float a){return Math.Abs(a);}}
- static class Time{public static float unscaledTime,timeScale=1;}static class BraveTime{public static float DeltaTime=0.016f;}const ushort NoRemoteGun=65535;const int PlayerShotTerminalReplay=0x10;static class CompatShotShell{public const byte Kind=250;}static List<Renderer> playerShotBodyRenderers=new List<Renderer>(); static bool PlayerShotRendererHasGeometry(Renderer r){return r.hasGeometry;}
+ static class Time{public static float unscaledTime,timeScale=1;}static class BraveTime{public static float DeltaTime=0.016f;}const ushort NoRemoteGun=65535;const int PlayerShotTerminalReplay=0x10;static class TeamEntryWire{public static readonly bool AssociationTransportReady=true;}static class CompatShotShell{public const byte Kind=250;}static List<Renderer> playerShotBodyRenderers=new List<Renderer>(); static bool PlayerShotRendererHasGeometry(Renderer r){return r.hasGeometry;}
  class GameManager{public static readonly GameManager Instance=new GameManager();public object PrimaryPlayer=new object();}
  static Trail3328 Instance;
  class Scope {public Guid Session=Guid.NewGuid();public uint Epoch=1,binding=1;public uint LocalBinding(){return binding;}public int Slot,Floor;public object Lifetime;public bool Client,Blocked;}
  readonly Scope scopeFixture=new Scope();Scope ShotLeasePort{get{scopeFixture.Lifetime=playerShotLifetime;return scopeFixture;}}
  bool sessionStarted=true;bool LocalVitalsReady(){return true;}object playerShotLifetime=new object();readonly List<PlayerTrailSource> startingTrails=new List<PlayerTrailSource>();bool shadowDraw;static bool IsShadowProjectile(Projectile p){return p.shadow;}bool ShadowDrawsPlayerShot(object o,Projectile p){return shadowDraw;}
- class PlayerShot{public float height;public Color32 color;public NetworkProjectile frame;public ulong productionLease;public bool shell;public tk2dBaseSprite sampledTrailArt,boundTrailArt;}
+ class PlayerShot{public float height;public Color32 color;public NetworkProjectile frame;public ulong productionLease;public bool shell,fallbackFormat,fallbackEligible;public tk2dBaseSprite sampledTrailArt,boundTrailArt;}
  readonly Dictionary<Projectile,PlayerShot> localPlayerShots=new Dictionary<Projectile,PlayerShot>();
  class NetworkProjectile{public float angle;public Vector2 velocity,scale;public Projectile projectile;public byte flags;public int owner;public byte kind,module,variant;public ushort template,spriteId;public uint id,sequence;public float lastPacket;public Vector3 position;}
  class PlayerMeshFrame{public NetworkProjectile shot=new NetworkProjectile();public bool primaryBeam;public ushort pattern;public byte part,flags,layer,shader;public int vertexCount,pendingBytes;public short order;public Vector3[] vertices;public Vector2[] uv;public Color32[] colors;public float emission,blackBullet,emissiveColorPower;public Color tint;}
@@ -59,6 +59,8 @@ public class Trail3328 {
  class CompatBeamMeshFrame{} class GR{public bool TryGetActiveFrameWithLastPacket(ulong k,out CompatBeamMeshFrame f,out float t){t=0;f=null;return false;}public void EndBeam(int s,uint i){}}
  class Emitter{public void TryEmitGenericDestructionBurst(params object[] o){}public void TryEmitDestructionBurst(params object[] o){}}
  GR genericBeamReceiver;Emitter remoteDispersalEmitter=new Emitter();Projectile ResolvePlayerShotPrefab(NetworkProjectile n){return null;}
+ // This legacy transport fixture has no negotiated body; observe its end callback.
+ void SetTrailMeshDisplay(int slot,uint id,bool draw,bool terminal){if(draw || !terminal)throw new Exception("unexpected draw from mesh end");}
  class PlayerShotOwnerLease{} bool TryPlayerShotOwner(int s,int f,int b,out PlayerShotOwnerLease l){l=new PlayerShotOwnerLease();return true;}
  bool IsClient;int MaxPeers=4,mySlot,myFloor,hostFloorCounter,currentEnvelopeBinding,pendingPlayerMeshBytes,supersededPlayerMeshBytes;
  Dictionary<ulong,PlayerMeshFrame> pendingPlayerMeshes=new Dictionary<ulong,PlayerMeshFrame>(),supersededPlayerMeshes=new Dictionary<ulong,PlayerMeshFrame>();

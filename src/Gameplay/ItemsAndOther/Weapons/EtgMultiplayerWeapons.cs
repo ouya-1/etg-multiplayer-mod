@@ -1087,6 +1087,7 @@ namespace EtgMultiplayer
                 internal void Read() { ReadLocalPlayerShot(value); }
                 internal bool HasValue { get { return value != null; } }
                 internal object Identity { get { return value; } }
+                internal bool FallbackEligible { get { return value != null && value.fallbackFormat && value.fallbackEligible; } }
                 internal bool Same(LocalShot other) { return ReferenceEquals(value, other.value); }
                 internal NetworkProjectile frame { get { return value.frame; } }
                 internal PlayerShotOwnerLease ownerLease { get { return value.ownerLease; } }

@@ -63,7 +63,7 @@ namespace EtgMultiplayer
         // Envelope admission may already have populated this instance's unpack scratch.
         private void DispatchStateCoalescedBatch(byte[] data, PeerHandle source, bool clientReceiving, int count)
         {
-            ingressRoutes.DispatchStateCoalescedBatch(new ProtocolIngressPort(this), data, source, clientReceiving, count);
+            ingressRoutes.DispatchStateCoalescedBatch(new ProtocolIngressPort(this), data, source, clientReceiving, count, NegotiatedTrailSource(source));
         }
 
         // A value port carries the originating plugin, never a process-wide instance.
@@ -108,7 +108,7 @@ namespace EtgMultiplayer
             private void HandlePlayerMesh(byte[] data)
             {
                 PlayerShotOwnerLease lease;
-                owner.HandlePlayerMesh(data, out lease);
+                owner.HandleTransportPlayerMesh(data, out lease);
             }
 
             private void HandlePlayerMeshEnds(byte[] data)
@@ -397,7 +397,7 @@ namespace EtgMultiplayer
                 else if (type == ActorPacketWire.MsgBossAssembly) { if (owner.IsClient) owner.HandleBossAssembly(data); return true; }
                 else if (type == DoorLordSceneWire.Message) { if (owner.IsClient) owner.HandleDoorLordScene(data); return true; }
                 else if (type == PickupWire.ShareResult) { if (owner.IsClient) owner.HandlePickupShareResult(data); return true; }
-                else if (type == MsgPlayerShots) { if (owner.IsClient) owner.HandlePlayerShots(data); return true; }
+                else if (type == MsgPlayerShots) { if (owner.IsClient) owner.HandlePlayerShots(data, owner.NegotiatedMarker77Source(from)); return true; }
                 else if (type == MsgPlayerShotEnds) { if (owner.IsClient) owner.HandlePlayerShotEnds(data); return true; }
                 else if (type == BigShotgunWire.Message) { if (owner.IsClient) owner.HandleBigShotgunVisual(data); return true; }
                 else if (type == InstantSlowWire.Message) { owner.HandleInstantSlow(data, from); return true; }
