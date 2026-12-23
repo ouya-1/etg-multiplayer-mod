@@ -45,7 +45,7 @@ for ($dir = Get-Item ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../off
 CheckPath $src
 $proto = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerProtocol.cs')
 if ($proto -notmatch 'public const byte Revision\s*=\s*255;' -or
-    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*411;') { throw 'Expected current wire 255/411' }
+    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*412;') { throw 'Expected current wire 255/412' }
 $constants = [regex]::Matches($proto, '(?m)^ +public const (?:int|byte|uint) (?:Revision|CompatibilityRevision|EnvelopeSize|DatagramBudget|MaxInnerPayload|Magic|ScopeFloor) = [^;]+;').Value -join [Environment]::NewLine
 $m = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerPlayerMeshes.cs')
 $s = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerCompatShadowGuns.cs')
@@ -77,6 +77,11 @@ $shadow = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerShadowPlayer.cs')
 $weapon = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerWeapons.cs')
 $shot = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerPlayerShots.cs')
 $members = @(
+    $impact=ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerBeamImpact.cs')
+    Slice $impact 'private struct ImpactReceipt' 'private static tk2dBaseSprite BeamImpactSprite'
+    Slice $impact 'private bool HandleBeamImpact' 'private void BindImpactRenderer'
+    Slice $shadow 'private static ulong PrimaryBeamKey' 'private void UpdatePrimaryBeamMesh'
+    'readonly Dictionary<Mesh,object> raidenCurves=new Dictionary<Mesh,object>();'
     Slice $s 'private static bool CanShadowDirectShot' '// Owner fills PossibleSourceGun'
     Slice $shadow 'private static readonly List<BeamController> shadowDeadBeamsScratch' 'private static readonly HashSet<Transform> shadowRootTransforms'
     Slice $shadow 'private readonly Dictionary<ulong, HashSet<uint>> primaryBeamMeshes' 'private static ulong PrimaryBeamKey'
@@ -420,7 +425,7 @@ class EtgMultiplayerPlugin {
     }
     static int Main() {
         try {
-            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==411,"protocol epochs");
+            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==412,"protocol epochs");
             var method=typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread",Type.EmptyTypes);
             Check(method!=null,"allocation counter required");
             var bytes=(Func<long>)Delegate.CreateDelegate(typeof(Func<long>),method);

@@ -198,7 +198,7 @@ namespace EtgMultiplayer
             int end = start + Math.Min(pending, electricBudget * GoopWire.MaxOpsPerMessage);
             for (int index = start; index < end; ++index)
                 if (goopState.goopBatch[index].op == GoopWire.OpElectrifyLine) return electricBudget;
-            return pending > Port.JournalCapacity / 4 ? Port.DatagramsPerFrame + 2 : Port.DatagramsPerFrame;
+            return pending > Port.LiveLimit / 8 ? Port.DatagramsPerFrame + 2 : Port.DatagramsPerFrame;
         }
 
         internal static void Tick(Port port)
@@ -270,7 +270,7 @@ namespace EtgMultiplayer
                 goopState.goopBatch.Clear();
                 goopState.Capture.RestartBatch();
             }
-            else if (goopState.Capture.BatchSent >= Port.JournalCapacity && goopState.Capture.BatchSent >= goopState.goopBatch.Count / 2)
+            else if (goopState.Capture.BatchSent >= Port.LiveLimit / 2 && goopState.Capture.BatchSent >= goopState.goopBatch.Count / 2)
             {
                 goopState.goopBatch.RemoveRange(0, goopState.Capture.BatchSent);
                 goopState.Capture.RestartBatch();

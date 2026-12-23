@@ -552,7 +552,7 @@ $scenario=@(
     static int Main(){
         try{
             goopNativeAdapterReady=true;
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==411,"revision");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==412,"revision");
             new EtgMultiplayerPlugin().LivePressure();
             Gap();Roll();
             int gap=failures;

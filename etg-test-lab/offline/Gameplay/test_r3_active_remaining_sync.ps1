@@ -148,7 +148,7 @@ foreach ($file in Get-ChildItem -LiteralPath $src -Recurse -File -Filter '*.cs')
     $byLeaf[$file.Name]=$file.FullName
 }
 $protocol = Get-Content -Raw -LiteralPath $byLeaf['EtgMultiplayerProtocol.cs']
-if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 411;') {
+if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 412;') {
     throw 'wire pin'
 }
 # Build the current authority projection from the real split hosts and state owner.
@@ -745,7 +745,7 @@ $checks = @'
         while(registrations.MoveNext()){}
         Assert(room.OnEnemyRegistered==null,"late listener removed");
         Console.WriteLine("PASS Time Slow: moving and late targets, phase, composition and cleanup");
-        Console.WriteLine("SUMMARY checks="+checks+" failures=0 wire=255 compat=411 nativeUnityExecution=false");
+        Console.WriteLine("SUMMARY checks="+checks+" failures=0 wire=255 compat=412 nativeUnityExecution=false");
     }
 }}
 '@

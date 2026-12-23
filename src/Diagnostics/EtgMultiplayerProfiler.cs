@@ -536,6 +536,10 @@ namespace EtgMultiplayer
         // 无论 `-etgm-frame-series` 是否开，都会周期性往日志里写一行 `FRAME-STATS`，
         // 这样 runner **不必依赖任何落盘文件名**就能拿到逐端 p95/max。
         private readonly float[] runFrameRing = new float[4096];
+        private readonly float[] sortedFrameTimes = new float[4096];
+        private long runOver100WithGc, runOver100PluginMajority, runOver100GcAndPlugin;
+        private long guiHeapGrowth, guiFrameGrowth, guiFrameTicks;
+        private long guiSampleFrames;
         private int runFrameWrite;
         private long runFrameTotal;
         private float runFrameNextLog;
@@ -544,40 +548,38 @@ namespace EtgMultiplayer
         {
             int count = (int)Math.Min(runFrameTotal, (long)runFrameRing.Length);
             if (count <= 0) return;
-            float[] copy = new float[count];
-            int start = runFrameTotal <= runFrameRing.Length ? 0 : runFrameWrite;
-            for (int i = 0; i < count; i++)
-            {
-                int index = start + i;
-                if (index >= runFrameRing.Length) index -= runFrameRing.Length;
-                copy[i] = runFrameRing[index];
-            }
-            Array.Sort(copy);
+            float[] copy = sortedFrameTimes;
+            Array.Copy(runFrameRing, copy, count);
+            Array.Sort(copy, 0, count);
             float sum = 0f;
-            for (int i = 0; i < copy.Length; i++) sum += copy[i];
-            float avg = sum / copy.Length;
-            float p95 = copy[Math.Min(copy.Length - 1, (int)(copy.Length * 0.95f))];
+            for (int i = 0; i < count; i++) sum += copy[i];
+            float avg = sum / count;
+            float p95 = copy[Math.Min(count - 1, (int)(count * 0.95f))];
             // #242 验收要的是 p99 与 >100ms 帧数。此前只有 p95/max，两个不同长度的窗口无法比较
             // "p99=86.8 / >100ms=46" 这类基线；这里在已经排好序的窗口副本上直接数，零额外分配。
-            float p99 = copy[Math.Min(copy.Length - 1, (int)(copy.Length * 0.99f))];
+            float p99 = copy[Math.Min(count - 1, (int)(count * 0.99f))];
             int over50 = 0, over100 = 0;
-            for (int i = 0; i < copy.Length; i++)
+            for (int i = 0; i < count; i++)
             {
                 if (copy[i] > 50f) over50++;
                 if (copy[i] > 100f) over100++;
             }
-            float max = copy[copy.Length - 1];
+            float max = copy[count - 1];
             LogBoth("FRAME-STATS tag=" + (Instance != null && !string.IsNullOrEmpty(Instance.tag) ? Instance.tag : "-")
                 // 时间戳让"同窗口"可以跨 run 对齐：没有它只能按 15s 行号猜窗口。
                 + " t=" + Time.unscaledTime.ToString("0.00", CultureInfo.InvariantCulture)
-                + " frames=" + runFrameTotal + " window=" + copy.Length
+                + " frames=" + runFrameTotal + " window=" + count
                 + " over100Total=" + profilerState.runFramesOver100.ToString(CultureInfo.InvariantCulture)
                 + " avgMs=" + avg.ToString("0.##", CultureInfo.InvariantCulture)
                 + " p95Ms=" + p95.ToString("0.##", CultureInfo.InvariantCulture)
                 + " p99Ms=" + p99.ToString("0.##", CultureInfo.InvariantCulture)
                 + " over50=" + over50.ToString(CultureInfo.InvariantCulture)
                 + " over100=" + over100.ToString(CultureInfo.InvariantCulture)
-                + " maxMs=" + max.ToString("0.##", CultureInfo.InvariantCulture));
+                + " maxMs=" + max.ToString("0.##", CultureInfo.InvariantCulture)
+                + " over100WithGcTotal=" + runOver100WithGc + " over100PluginMajorityTotal=" + runOver100PluginMajority
+                + " over100BothTotal=" + runOver100GcAndPlugin
+                + " guiKBPerFrame=" + (guiHeapGrowth / (1024.0 * Math.Max(1L, guiSampleFrames))).ToString("0.##", CultureInfo.InvariantCulture));
+            guiHeapGrowth = guiSampleFrames = 0;
         }
 
         private void PerfFrame(double frameMs)
@@ -889,12 +891,20 @@ namespace EtgMultiplayer
             if (ms > perfDelayMaxMs) perfDelayMaxMs = ms;
         }
 
+        private readonly List<KeyValuePair<string, double>> sortedPhases = new List<KeyValuePair<string, double>>(32);
+
+        private void SortProfilePhases(Dictionary<string, double> source)
+        {
+            sortedPhases.Clear();
+            foreach (var phase in source) sortedPhases.Add(phase);
+            sortedPhases.Sort(delegate(KeyValuePair<string, double> a, KeyValuePair<string, double> b)
+                { return b.Value.CompareTo(a.Value); });
+        }
+
         private string TopFramePhases(int count)
         {
-            List<KeyValuePair<string, double>> phases =
-                new List<KeyValuePair<string, double>>(profileFramePhases);
-            phases.Sort(delegate(KeyValuePair<string, double> a, KeyValuePair<string, double> b)
-                { return b.Value.CompareTo(a.Value); });
+            SortProfilePhases(profileFramePhases);
+            List<KeyValuePair<string, double>> phases = sortedPhases;
             StringBuilder text = new StringBuilder();
             for (int i = 0; i < Math.Min(count, phases.Count); i++)
                 if (phases[i].Value > 0.0005)
@@ -1312,6 +1322,7 @@ namespace EtgMultiplayer
                 loadingSpanMs += realFrameMs;
                 profileLoadFrames++;
                 profileLoadMs += realFrameMs;
+                guiFrameGrowth = guiFrameTicks = 0;
                 perfFramePluginMs = 0.0;
                 profileFramePhases.Clear();
                 return;
@@ -1328,7 +1339,26 @@ namespace EtgMultiplayer
             // CPU and GC are sampled first so the stall line below can report
             // the same frame's numbers instead of the previous frame's.
             PerfCpu(realFrameMs);
+            double guiMs = ProfileSeconds(guiFrameTicks) * 1000.0;
+            guiFrameTicks = 0;
+            perfFramePluginMs += guiMs;
+            double guiTotal;
+            profileTotals.TryGetValue("gui", out guiTotal);
+            profileTotals["gui"] = guiTotal + guiMs / 1000.0;
+            profileFramePhases["gui"] = guiMs / 1000.0;
             PerfPlugin(perfFramePluginMs);
+            guiHeapGrowth += guiFrameGrowth;
+            guiFrameGrowth = 0;
+            guiSampleFrames++;
+            if (realFrameMs > 100.0)
+            {
+                if (perfLastFrameGc0 > 0) runOver100WithGc++;
+                if (perfFramePluginMs > realFrameMs * 0.5)
+                {
+                    runOver100PluginMajority++;
+                    if (perfLastFrameGc0 > 0) runOver100GcAndPlugin++;
+                }
+            }
             if (realFrameMs > 50.0)
             {
                 // Classify the stall by independent evidence, not by which
@@ -1398,9 +1428,8 @@ namespace EtgMultiplayer
         private void Report(double window)
         {
             double pluginMs = 0.0;
-            List<KeyValuePair<string, double>> phases = new List<KeyValuePair<string, double>>(profileTotals);
-            phases.Sort(delegate(KeyValuePair<string, double> a, KeyValuePair<string, double> b)
-                { return b.Value.CompareTo(a.Value); });
+            SortProfilePhases(profileTotals);
+            List<KeyValuePair<string, double>> phases = sortedPhases;
             for (int i = 0; i < phases.Count; i++) pluginMs += phases[i].Value * 1000.0;
 
             int readyPads = 0;
@@ -1449,6 +1478,16 @@ namespace EtgMultiplayer
             head.Append(" tx=").Append(profilerState.profileSends).Append(" txBytes=").Append(profilerState.profileSendBytes)
                 .Append(" spawns=").Append(profilerState.profileSpawns).Append(" lookups=").Append(profilerState.profileLookups)
                 .Append(" logs=").Append(profilerState.profileLogs);
+            head.Append(" pendingEnemyShots=").Append(projectilesState.pendingProjectiles.Count)
+                .Append(" activeEnemyShots=").Append(projectilesState.remoteProjectiles.Count)
+                .Append(" active77=").Append(teammateShots.Count);
+            PlayerShot oldest = null;
+            foreach (PlayerShot shot in teammateShots.Values)
+                if (shot.firstSeen > 0f && (oldest == null || shot.firstSeen < oldest.firstSeen)) oldest = shot;
+            if (oldest != null)
+                head.Append(" oldest77Slot=").Append(oldest.frame.owner).Append(" oldest77Id=").Append(oldest.frame.id)
+                    .Append(" oldest77Template=").Append(oldest.frame.template).Append(" oldest77Kind=").Append(oldest.frame.kind)
+                    .Append(" oldest77AgeMs=").Append(Mathf.RoundToInt((Time.unscaledTime - oldest.firstSeen) * 1000f));
             if (profileLoadFrames > 0)
                 head.Append(" loadFrames=").Append(profileLoadFrames)
                     .Append(" loadMs=").Append(profileLoadMs.ToString("0"))

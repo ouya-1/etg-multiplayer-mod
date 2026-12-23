@@ -189,7 +189,7 @@ public static class Stage15FrameTrace
     static string Late(BlockSyntax body)
     {
         Trace("Steam guard", Branch(body, Steam), "steamSocketsTransport.FlushFrame", true);
-        var trace = Trace("LateUpdate", body, "local:lateProfileStart TickBlackHoleAuthority TickNpcGunslingTasks(true) " +
+        var trace = Trace("LateUpdate", body, "local:lateProfileStart if:useGUILayout!=panelOpen TickBlackHoleAuthority TickNpcGunslingTasks(true) " +
             "TickNpcWinchesterGames TickDoctorPresentation PrepareRemoteBabyDragun TickPastScene TickClientPilotPastPlay " +
             "AllocLateProbe DrawSmoothing.Tick FlushPlainProjectileRemoves FlushBirthGroupBatch(false) FlushStateCoalescer if:" + Steam + " ProfileLateUpdate", true);
         return trace.Replace("if:" + Steam, "if:" + Steam + " -> steamSocketsTransport.FlushFrame");
@@ -314,10 +314,12 @@ public static class Stage15FrameTrace
             Step(group.Block.Statements.Last()) == "Log.LogInfo", "Awake Harmony owner, calls and success log");
         var expanded = Expand(group.Block, methods, install);
         Require(expanded.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c =>
-            Tokens(c.Expression) == "TryInstallStartupHook") == 73, "Awake grouped hook count");
+            Tokens(c.Expression) == "TryInstallStartupHook") == 74, "Awake grouped hook count");
+        Require(expanded.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c =>
+            Tokens(c) == "TryInstallStartupHook(\"InstallBeamImpactHooks\",()=>InstallBeamImpactHooks(h))") == 1, "Impact owner hook");
         var flat = Expand(body.ReplaceNode(group, group.WithBlock(expanded)), methods, "BindStartupConfig");
         Require(flat.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c =>
-            Tokens(c.Expression) == "TryInstallStartupHook") == 75, "Awake total hook count");
+            Tokens(c.Expression) == "TryInstallStartupHook") == 76, "Awake total hook count");
         var direct = flat.Statements.Select(Step).ToList();
         int first = direct.IndexOf("steamSocketsRoomPolicy=newSteamSocketsRoomPolicy(Config)");
         Require(first > 0 && direct[first-1] == "Application.runInBackground=true" &&

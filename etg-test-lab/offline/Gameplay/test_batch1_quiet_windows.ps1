@@ -133,6 +133,7 @@ $statsForward
     }
     private sealed class DamageObservation
     {
+        public string source;
         public EnemyState enemy;
         public Guid participantId;
         public bool wasDead = false;
@@ -171,7 +172,7 @@ $death
         var probe = new QuietWindowsProbe { verboseLogs = verbose };
         var health = new HealthHaver { IsBoss = boss, room = room };
         probe.enemyState = new EnemyState { actor = new Actor { healthHaver = health } };
-        probe.NoteEnemyDeathCredit(health, new DamageObservation { enemy = probe.enemyState,
+        probe.NoteEnemyDeathCredit(health, new DamageObservation { enemy = probe.enemyState, source = "test",
             participantId = participant ? probe.identity : Guid.Empty });
         Check(probe.enemyState.deathObserved && probe.enemyState.roomDeathRecorded && !probe.statsRetiredDirty, "death ledgers still mark the body");
         return probe;

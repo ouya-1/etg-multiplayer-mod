@@ -58,6 +58,13 @@ $fixture += @'
     GoopCellRecord GoopNativeLightToWire(GoopNativeLightCell light,ushort index) { throw new NotSupportedException(); }
     static double Now() { return System.Diagnostics.Stopwatch.GetTimestamp()/(double)System.Diagnostics.Stopwatch.Frequency; }
     PeerHandle target;
+#if CONTROL
+    const int JournalLimit=512;
+#else
+    const int JournalLimit=768;
+#endif
+    const int BurstSize=JournalLimit+1088;
+    const ulong Tail=BurstSize+28;
     int blocked, attempts, packets;
     SendResult SendFixture(byte[] packet, PeerHandle h) {
         target=h; attempts++;
@@ -93,7 +100,7 @@ $fixture += @'
         bool capped=true;
         for(int i=0;i<70 && (goopBatch.Count!=0 || goopDeferredLiveFrom!=0);i++) {
             int n=packets; TickGoop();
-            capped &= packets-n<=4 && goopBatch.Count<=1024 && goopJournal.Count<=576;
+            capped &= packets-n<=4 && goopBatch.Count<=1024 && goopJournal.Count<=JournalLimit+64;
         }
         Check(capped && goopBatch.Count==0 && goopDeferredLiveFrom==0,"live did not drain under caps");
     }
@@ -109,7 +116,7 @@ $fixture += @'
     static EtgMultiplayerPlugin Burst() {
         Time.unscaledTime=9.75f;
         var h=New(true); var a=h.AddPeer(1); h.AddPeer(2); var d=h.AddPeer(3);
-        h.Produce(1600);
+        h.Produce(BurstSize);
         Check(h.goopCutStage==GoopCutStageIdle && h.goopBatch.Count==1024 && h.goopDeferredLiveFrom==1025
             && h.goopJournal[0].opId==1041,"exact R9A spill");
         h.SendGoopBaseline(null);
@@ -122,7 +129,7 @@ $fixture += @'
         h.DriveGoopBaselineCutToCompletion();
 #endif
         var block=h.goopBaselineLastDatagrams;
-        Check(block.Count==2 && GoopWire.ReadUInt64(block[0],28)==1600,"cut includes burst");
+        Check(block.Count==2 && GoopWire.ReadUInt64(block[0],28)==BurstSize,"cut includes burst");
         h.FinishSending();
         Check(h.sent.Count==6 && h.baselineTransfers.Completed==3,"three transfers finished");
         h.good=New(false); h.late=New(false);
@@ -132,10 +139,10 @@ $fixture += @'
         h.sent.Clear();
         h.Drain();
         h.Produce(28); h.TickGoop();
-        Check(h.ordered && h.live==1628 && h.good.GoopCut()==1628 && h.late.GoopCut()==1628,
+        Check(h.ordered && h.live==Tail && h.good.GoopCut()==Tail && h.late.GoopCut()==Tail,
             "covered neighbors stalled after dropped Applied");
-        Check(h.goopLiveCoverage[1].confirmed==1600 && h.goopLiveCoverage[2].confirmed==0
-            && h.goopLiveCoverage[3].confirmed==1600 && h.baselineTransfers.IsUnconfirmed(2),
+        Check(h.goopLiveCoverage[1].confirmed==BurstSize && h.goopLiveCoverage[2].confirmed==0
+            && h.goopLiveCoverage[3].confirmed==BurstSize && h.baselineTransfers.IsUnconfirmed(2),
             "no credit inferred from handoff or live traffic");
         return h;
     }
@@ -352,7 +359,7 @@ $fixture += @'
         c.HandleGoopBaselineEnd(h.sent[0]); c.HandleGoopBaselineEnd(end);
         Check(c.sent.Count==2 && !Object.ReferenceEquals(c.sent[0],c.sent[1])
             && System.Linq.Enumerable.SequenceEqual(expectedReceipt,c.sent[1]) && c.goopBaselineApplied==1
-            && c.GoopCut()==1628 && c.clientGoopBaselineId==0,"repeat exact receipt, no reinstall/rewind");
+            && c.GoopCut()==Tail && c.clientGoopBaselineId==0,"repeat exact receipt, no reinstall/rewind");
         Check(t.PrepareCurrent(2,tr.nextProbeSeconds) && gov.BulkPendingBytes==end.Length+WorldEnvelopeSize,
             "late Applied while next probe is staged");
         h.HandleGoopBaselineApplied(c.sent[1],peer.handle);
@@ -360,10 +367,10 @@ $fixture += @'
         Check(gov.PeerPendingBytes(2)==0 && gov.BulkPendingBytes==0 && gov.BulkTransfersStarted==gov.BulkTransfersDone,
             "late Applied releases staged bytes exactly once");
         h.TickGoop();
-        Check(h.goopLiveCoverage[2].confirmed==1600 && h.goopLiveCoverage[2].debtThrough==0 && !h.goopLiveDebtPending
+        Check(h.goopLiveCoverage[2].confirmed==BurstSize && h.goopLiveCoverage[2].debtThrough==0 && !h.goopLiveDebtPending
             && t.AppliedReports==3 && t.ActiveCount==0 && t.SnapshotBytes==0 && h.CanOpenBaselineTransfers(peer),
             "single retirement without waiting 30s");
-        Console.WriteLine("burst=1600 spill=1025 journal=1041 missingThrough=1040 live={0} retry=End/Applied retired={1}",h.live,t.AppliedReports);
+        Console.WriteLine("burst={2} spill=1025 journal=1041 missingThrough=1040 live={0} retry=End/Applied retired={1}",h.live,t.AppliedReports,BurstSize);
     }
     static void QuietFloor() {
         var h=Burst(); var t=h.baselineTransfers; var c=h.late;
@@ -402,7 +409,7 @@ $fixture += @'
     static void CutAndRefusal() {
         Time.unscaledTime=50;
         var h=New(true); var a=h.AddPeer(1); var b=h.AddPeer(2);
-        h.Produce(1600); h.TickGoop(); h.TickGoopBaselineCutImpl(true);
+        h.Produce(BurstSize); h.TickGoop(); h.TickGoopBaselineCutImpl(true);
         Check(h.baselineTransfers.ActiveCount==0 && h.GoopBaselineCutHasPendingWork(),"cut before burst settled");
         Time.unscaledTime+=.25f;
         h.TickGoopBaselineCutImpl(true);
@@ -419,9 +426,9 @@ $fixture += @'
             && !h.goopHostRequests[1].hasBaseline && t.RefusedReports==1,"refusal retains debt under throttle");
         Time.unscaledTime+=2; h.TickGoop();
         Check(h.goopHostRequests[1].freshCut && !h.goopHostRequests[2].hasBaseline,"retry after throttle");
-        h.Produce(1600); h.Drain();
+        h.Produce(BurstSize); h.Drain();
         h.HandleGoopBaselineApplied(GoopWire.BuildBaselineApplied(y.transferId,1,0,hash,ProtocolRevision),b.handle);
-        Check(h.goopLiveCoverage[2].confirmed==1600 && h.goopLiveCoverage[2].debtThrough>1600,
+        Check(h.goopLiveCoverage[2].confirmed==BurstSize && h.goopLiveCoverage[2].debtThrough>BurstSize,
             "late receipt cannot pay a newer spill");
         b.incarnationId=Guid.NewGuid(); h.TickGoop();
         Check(h.goopLiveCoverage[2].confirmed==0 && h.goopLiveCoverage[2].incarnation==b.incarnationId,
@@ -432,7 +439,7 @@ $fixture += @'
             var h=Burst(); var c=h.late; var end=h.goopBaselineLastDatagrams[1];
             if(mode==0)c.ClearPendingGoopBaselineRefusal(); // slot rebind hook
             if(mode==1)c.ResetGoopWireSession();
-            if(mode==2)c.HandleGoopBaselineBegin(GoopWire.BuildBaselineBegin(2,0,0,c.GoopDefinitionTableFingerprint(),0,ProtocolRevision,1628));
+            if(mode==2)c.HandleGoopBaselineBegin(GoopWire.BuildBaselineBegin(2,0,0,c.GoopDefinitionTableFingerprint(),0,ProtocolRevision,Tail));
             if(mode==3)c.ClearGoopBaselineFloorState();
             Time.unscaledTime+=2; c.HandleGoopBaselineEnd(end);
             Check(c.goopBaselineAppliedReceipt==null && c.sent.Count==1,"stale receipt after rebind/session/replacement/floor");
@@ -460,11 +467,11 @@ $fixture += @'
                 if(i>=0)replyBytes+=GC.GetAllocatedBytesForCurrentThread()-beforeReply;
                 h.sent.Clear(); c.sent.Clear();
             }
-            ok &= h.goopBatch.Count==0 && h.goopJournal.Count<=576 && h.goopLiveCoverage[2].debtThrough==1040
+            ok &= h.goopBatch.Count==0 && h.goopJournal.Count<=JournalLimit+64 && h.goopLiveCoverage[2].debtThrough==1040
                 && h.good.GoopCut()==h.live && h.late.GoopCut()==h.live && t.IsUnconfirmed(2);
         }
         long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
-        Check(ok && tr.endProbes==5 && c.goopBaselineAppliedReports==6 && h.ordered && h.live==1628UL+(N+1024UL)*28UL,
+        Check(ok && tr.endProbes==5 && c.goopBaselineAppliedReports==6 && h.ordered && h.live==Tail+(N+1024UL)*28UL,
             "active debt, live send/receive, five End probes and cached replies");
         Console.WriteLine("End retries={0} clientReplyBytes={1} otherBytes={2}",tr.endProbes,replyBytes,bytes-replyBytes);
         Check(bytes==0,"warm allocations");
@@ -478,7 +485,14 @@ $fixture += @'
         Console.WriteLine("2f293803 dropped Applied: lastLive={0} cursor={1} coveredClient={2}",h.live,h.goopDeferredLiveFrom,h.good.GoopCut());
         return failures==2 && h.live==1024 && h.goopDeferredLiveFrom==1025 && h.good.GoopCut()==1600 ? 0:1;
 #else
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==411,"current wire");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==412,"current wire");
+        foreach (int size in new int[] { 548, 561, 593, JournalLimit }) {
+            Time.unscaledTime=10f;
+            var burst=New(true); burst.AddPeer(1); burst.good=New(false);
+            burst.Produce(size); burst.Drain();
+            Check(burst.ordered && burst.live==(ulong)size && burst.good.GoopCut()==(ulong)size
+                && !burst.GoopBaselineCutHasPendingWork() && burst.goopBaselineLastDatagrams.Count==0,"incremental burst "+size);
+        }
         AssemblyProgress(); AssemblyFloor(); EncodedCut(); LostApplied(); QuietFloor(); CutAndRefusal(); Barriers();
         long bytes=Warm();
         Console.WriteLine("R12C checks={0} failures={1} warm=8192 allocatedBytes={2} wire={3} compat={4} nativeUnityExecution=false network=false",

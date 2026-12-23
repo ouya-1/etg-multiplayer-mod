@@ -22,7 +22,7 @@ CheckPath $relay
 CheckPath $packet
 $proto = ReadSource (Join-Path $src 'Networking/EtgMultiplayerProtocol.cs')
 if ($proto -notmatch 'public const byte Revision\s*=\s*255;' -or
-    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*411;') { throw 'Expected wire 255 / compat 411' }
+    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*412;') { throw 'Expected wire 255 / compat 412' }
 $m = (ReadSource (Join-Path $src 'Presentation/EtgMultiplayerPlayerMeshes.cs')).Replace("`r",'')
 $mod = ReadSource (Join-Path $src 'Runtime/EtgMultiplayerMod.cs')
 if (!$mod.Contains('float dt = Time.unscaledDeltaTime;') -or !$mod.Contains('TickPlayerMeshes(dt);')) {
@@ -57,6 +57,11 @@ function ExactDeclaration([string]$source,[string]$pattern) {
     $matches[0].Value
 }
 $paths = @(
+    $impact=ReadSource (Join-Path $src 'Presentation/EtgMultiplayerBeamImpact.cs')
+    Slice $impact 'private struct ImpactReceipt' 'private void BindImpactRenderer'
+    Slice $shadow 'private static ulong PrimaryBeamKey' 'private void UpdatePrimaryBeamMesh'
+    'class Operations { public ushort PrimaryId,SecondaryId; public Operations operationReplay {get{return this;}} } readonly Operations weaponsState=new Operations();'
+    'class BraveTime { public static float DeltaTime=.016f; } class RaidenCurve {public void Advance(Mesh mesh,float dt){throw new Exception("unexpected curve");}} readonly Dictionary<Mesh,RaidenCurve> raidenCurves=new Dictionary<Mesh,RaidenCurve>(); void CaptureDawnColumns(PlayerController player){}'
     ExactDeclaration $weapons '(?m)^        internal const ushort NoRemoteGun = [^;]+;'
     ExactDeclaration $world '(?m)^        private readonly EnemyReplicaRecoveryCore enemyReplicaRecovery = [^;]+;'
     ExactDeclaration $shadow '(?m)^        private static readonly List<BeamController> shadowDeadBeamsScratch\s*=\s*[^;]+;'

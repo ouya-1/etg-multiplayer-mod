@@ -210,6 +210,9 @@ namespace EtgMultiplayer
 
         private static void InstallNativeCombatOwnerHooks(Harmony harmony)
         {
+            HarmonyMethod dawnDamage = new HarmonyMethod(typeof(DawnCombatOwnerPatch), "Transpiler");
+            harmony.Patch(AccessTools.Method(typeof(HammerOfDawnController), "Start"), transpiler: dawnDamage);
+            harmony.Patch(AccessTools.Method(typeof(HammerOfDawnController), "Update"), transpiler: dawnDamage);
             harmony.Patch(AccessTools.Method(typeof(Gun), "DealSwordDamageToEnemy"),
                 prefix: new HarmonyMethod(typeof(SwordCombatOwnerPatch), "Prefix"),
                 finalizer: new HarmonyMethod(typeof(SwordCombatOwnerPatch), "Finalizer"));
@@ -328,6 +331,42 @@ namespace EtgMultiplayer
                 PlayerController owner = item != null ? item.LastOwner : sourceOwner as PlayerController;
                 NativeCombatOwner previous = EnterNativeCombatOwner(owner, true);
                 try { health.ApplyDamage(amount, direction, source, types, category, ignoreFrames, collider, ignoreCaps); }
+                finally { nativeCombatOwner = previous; }
+            }
+        }
+
+        private NativeCombatOwner dawnOwner;
+
+        private static class DawnCombatOwnerPatch
+        {
+            private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+            {
+                MethodInfo radial = AccessTools.Method(typeof(Exploder), "DoRadialDamage");
+                foreach (CodeInstruction instruction in instructions)
+                {
+                    if (!instruction.Calls(radial)) { yield return instruction; continue; }
+                    yield return new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(instruction);
+                    yield return new CodeInstruction(OpCodes.Ldfld, HammerOwnerField);
+                    yield return new CodeInstruction(OpCodes.Ldarg_0);
+                    yield return new CodeInstruction(OpCodes.Ldfld, HammerProjectileField);
+                    yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(DawnCombatOwnerPatch), "Apply"));
+                }
+            }
+
+            private static void Apply(float damage, Vector3 position, float radius, bool players, bool enemies,
+                bool ignoreCaps, VFXPool hitVfx, PlayerController owner, Projectile projectile)
+            {
+                NativeCombatOwner previous = nativeCombatOwner;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin != null && plugin.hosting && plugin.sessionStarted && projectile != null
+                    && plugin.LocalCombatOwnerSlot(owner) == 0 && !IsShadowProjectile(projectile))
+                {
+                    NativeCombatOwner cached = plugin.dawnOwner;
+                    if (cached == null || cached.floor != plugin.hostFloorCounter || cached.session != plugin.wireSessionId
+                        || cached.epoch != plugin.sessionEpoch) plugin.dawnOwner = plugin.CaptureNativeCombatOwner(0, false);
+                    nativeCombatOwner = plugin.dawnOwner;
+                }
+                try { Exploder.DoRadialDamage(damage, position, radius, players, enemies, ignoreCaps, hitVfx); }
                 finally { nativeCombatOwner = previous; }
             }
         }
@@ -1030,6 +1069,7 @@ namespace EtgMultiplayer
 
         private sealed class DamageObservation
         {
+            public string source;
             public int slot;
             public Guid participantId;
             public EnemyState enemy;
@@ -1186,6 +1226,7 @@ namespace EtgMultiplayer
             finally
             {
                 observation.enemy = null;
+                observation.source = null;
                 plugin.spareDamageObservation = observation;
             }
         }
@@ -1310,6 +1351,7 @@ namespace EtgMultiplayer
                 state.participantId = statusDamageScope.DamageParticipant
                     ?? (slot >= 0 && slot <= MaxPeers ? ParticipantForSlot(slot) : Guid.Empty);
                 state.enemy = enemy;
+                state.source = source;
                 state.healthBefore = health.GetCurrentHealth();
                 state.wasDead = health.IsDead;
                 state.devolverErasure = source == "Erasure" && health == devolvingHealth;
@@ -2451,7 +2493,7 @@ namespace EtgMultiplayer
             if (verboseLogs || killer == null || health.IsBoss)
                 LogBoth("STATS-DEATH floor=" + enemy.floor + " native=" + health.GetInstanceID()
                     + " participant=" + enemy.deathParticipant.ToString("N")
-                    + " totalCredited=" + (killer != null) + " room=" + RoomLedgerKey(health));
+                    + " totalCredited=" + (killer != null) + " room=" + RoomLedgerKey(health) + " source=" + observation.source);
             // The native body may disappear before the next host sweep.
             RecordEnemyRoomDeath(enemy, health, health.IsBoss);
         }

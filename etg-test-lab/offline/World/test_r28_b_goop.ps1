@@ -272,24 +272,24 @@ class EtgMultiplayerPlugin {
     }
     void Receive(byte[] packet) { HandleGoopOps(packet); DrainReceivedGoopOps(); }
     static void Saturation() {
-        var h=Host(513,1); var c=new EtgMultiplayerPlugin();
+        var h=Host(769,1); var c=new EtgMultiplayerPlugin();
         byte[] op=h.BuildGoopOps(h.goopJournal,0,1,1,false);
         c.Receive(op);
-        Check(c.goopUnresolvedOpIds.Count==512 && c.goopSnapshotRequired && c.goopBaselineRequested
-            && c.clears==0 && c.goopOpApplyFaults==0,"513th refused op silently lost");
-        c.Receive(GoopWire.BuildSettleMarkers(514,1,2,0,ProtocolRevision));
-        for(int i=1;i<=512;i+=14) c.Receive(GoopWire.BuildSettleMarkers((ulong)i,Math.Min(14,513-i),(uint)i+2,0,ProtocolRevision));
+        Check(c.goopUnresolvedOpIds.Count==768 && c.goopSnapshotRequired && c.goopBaselineRequested
+            && c.clears==0 && c.goopOpApplyFaults==0,"769th refused op silently lost");
+        c.Receive(GoopWire.BuildSettleMarkers(770,1,2,0,ProtocolRevision));
+        for(int i=1;i<=768;i+=14) c.Receive(GoopWire.BuildSettleMarkers((ulong)i,Math.Min(14,769-i),(uint)i+2,0,ProtocolRevision));
         c.TickGoopRepair();
-        Check(c.goopUnresolvedOpIds.Count==512 && c.pendingGoopOps.Count==512 && c.GoopCut()==0 &&
+        Check(c.goopUnresolvedOpIds.Count==768 && c.pendingGoopOps.Count==768 && c.GoopCut()==0 &&
             c.goopSnapshotRequired && c.repair!=null && c.repair[12]==GoopWire.RequestWantBaseline,
             "queued settlements crossed the snapshot barrier or hid the dropped ID");
-        c.PublishGoopBaselineCut(514); c.Receive(h.BuildGoopOps(h.goopJournal,0,1,120,true));
-        Check(c.GoopCut()==514 && !c.goopSnapshotRequired && c.clears==0 && c.goopReplayDuplicates==1 &&
+        c.PublishGoopBaselineCut(770); c.Receive(h.BuildGoopOps(h.goopJournal,0,1,120,true));
+        Check(c.GoopCut()==770 && !c.goopSnapshotRequired && c.clears==0 && c.goopReplayDuplicates==1 &&
             c.goopUnresolvedOpIds.Count==0 && c.goopUnresolvedAsks.Count==0 && c.pendingGoopOps.Count==0,"baseline cut not authoritative");
         c=new EtgMultiplayerPlugin();
-        for(ulong id=1;id<=512;id++) c.NoteGoopUnresolved(id,true);
+        for(ulong id=1;id<=768;id++) c.NoteGoopUnresolved(id,true);
         c.NoteGoopUnresolved(200,true);
-        Check(c.goopUnresolvedDropped==0 && !c.goopSnapshotRequired && c.goopUnresolvedAsks.Count==512,
+        Check(c.goopUnresolvedDropped==0 && !c.goopSnapshotRequired && c.goopUnresolvedAsks.Count==768,
             "full-window duplicate is not overflow");
         c=new EtgMultiplayerPlugin(); h=Host(1,2);
         c.Receive(h.BuildGoopOps(h.goopJournal,0,1,11,false));
@@ -329,7 +329,7 @@ class EtgMultiplayerPlugin {
         return bytes;
     }
     public static int Main() {
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==411,"protocol");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==412,"protocol");
         Admission(); InFlight(); Scheduling(); Settlement(); Saturation();
         long bytes=Warm();
         Console.WriteLine("R28B checks={0} failures={1} warm=8192 allocatedBytes={2} wire={3} compat={4} nativeUnityExecution=false network=false",
@@ -480,7 +480,7 @@ try {
     $status = $child.ExitCode
     $lines = $out.GetAwaiter().GetResult() -split '\r?\n'
 } finally { $child.Dispose() }
-$summary = @($lines -cmatch '^R28B checks=[1-9]\d* failures=[1-9]\d* warm=8192 allocatedBytes=\d+ wire=255 compat=411 nativeUnityExecution=false network=false$')
+$summary = @($lines -cmatch '^R28B checks=[1-9]\d* failures=[1-9]\d* warm=8192 allocatedBytes=\d+ wire=255 compat=412 nativeUnityExecution=false network=false$')
 if ($status -ne 1 -or $summary.Count -ne 1 -or $lines -ccontains 'FAIL protocol' -or
     $lines -cnotcontains 'FAIL wrong floor polluted work' -or $lines -cnotcontains 'FAIL active replay consumed lower cut') {
     $lines

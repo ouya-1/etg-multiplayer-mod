@@ -489,12 +489,12 @@ $vfx
         Check(client.sent.Count==3 && client.pendingEnemyHits.Count==0,"zero applied ACK cannot produce a kill");
     }
     public static int Main() {
-        Check(WireProtocol.CompatibilityRevision==411 && ProtocolRevision==255,"compat411 wire byte");
+        Check(WireProtocol.CompatibilityRevision==412 && ProtocolRevision==255,"compat412 wire byte");
         Directional();
         GenericFallback();
         SurvivingShark();
         AuthoritativeAck();
-        Console.WriteLine("PASS #2402: "+checks+" checks (Framework C# 5, compat411, 48B animal / 51B ordinary; Shark/Tiger, fallback, ACK)");
+        Console.WriteLine("PASS #2402: "+checks+" checks (Framework C# 5, compat412, 48B animal / 51B ordinary; Shark/Tiger, fallback, ACK)");
         return 0;
     }
 }

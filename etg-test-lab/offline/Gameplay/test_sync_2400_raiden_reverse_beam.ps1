@@ -34,7 +34,7 @@ CheckPath $relay
 CheckPath $packet
 $protocol = ReadText (Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs')
 if ($protocol -notmatch 'public const byte Revision\s*=\s*255;' -or
-    $protocol -notmatch 'public const int CompatibilityRevision\s*=\s*411;') { throw 'Expected wire 255 / compatibility 411' }
+    $protocol -notmatch 'public const int CompatibilityRevision\s*=\s*412;') { throw 'Expected wire 255 / compatibility 412' }
 $constants = [regex]::Matches($protocol, '(?m)^ +public const (?:int|byte|uint) (?:Revision|CompatibilityRevision|Magic|EnvelopeSize) = [^;]+;').Value -join [Environment]::NewLine
 $m = ReadText (Resolve-EtgmSrc 'EtgMultiplayerPlayerMeshes.cs')
 $s = ReadText (Resolve-EtgmSrc 'EtgMultiplayerShadowPlayer.cs')
@@ -54,6 +54,12 @@ Add-BeamMember 'public string sortingLayerName' 'public T GetComponent<T>() wher
 Add-BeamMember 'public Vector3 localPosition, position;' 'public Vector3 eulerAngles, lossyScale = new Vector3(1,1,1);'
 Add-BeamMember 'public Vector2(float x, float y)' 'public static implicit operator Vector2(Vector3 v){return new Vector2(v.x,v.y);} public static Vector2 operator *(Vector2 v,float f){return new Vector2(v.x*f,v.y*f);}'
 Add-BeamMember 'public static int FloorToInt' 'public static int Clamp(int v,int min,int max){return Math.Min(max,Math.Max(min,v));}'
+Add-BeamMember 'public static int FloorToInt' 'public static float Clamp(float v,float min,float max){return Math.Min(max,Math.Max(min,v));} public static int CeilToInt(float v){return (int)Math.Ceiling(v);}'
+Add-BeamMember 'public static Vector3 back' 'public static Vector3 operator +(Vector3 a,Vector3 b){return new Vector3(a.x+b.x,a.y+b.y,a.z+b.z);} public static float Distance(Vector3 a,Vector3 b){return (float)Math.Sqrt((a-b).sqrMagnitude);} public static Vector3 Lerp(Vector3 a,Vector3 b,float t){return new Vector3(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t);}'
+Add-BeamMember 'public Bounds(Vector3 c, Vector3 s)' 'public void Encapsulate(Vector3 v){var low=new Vector3(Math.Min(center.x-size.x/2,v.x),Math.Min(center.y-size.y/2,v.y),Math.Min(center.z-size.z/2,v.z));var high=new Vector3(Math.Max(center.x+size.x/2,v.x),Math.Max(center.y+size.y/2,v.y),Math.Max(center.z+size.z/2,v.z));center=Vector3.Lerp(low,high,.5f);size=high-low;}'
+Add-BeamMember 'public class Projectile : Component' 'public class GameActorBleedEffect { public GameObject vfxExplosion; } public class HammerOfDawnController : Component { public static List<HammerOfDawnController> m_extantHammers=new List<HammerOfDawnController>(); public void GetComponentsInChildren<T>(bool inactive,List<T> output){throw new Exception("unexpected dawn column");} }'
+Add-BeamMember 'public Projectile()' 'public bool AppliesBleed; public GameActorBleedEffect bleedEffect;'
+Add-BeamMember 'public SpeculativeRigidbody specRigidbody;' 'public bool UsesDispersalParticles; public GameObject DispersalParticleSystemPrefab; public float DispersalDensity;'
 Add-BeamMember 'public static int frameCount = 1;' 'public static float timeScale=1f;'
 Add-BeamMember 'public class tk2dSpriteDefinition' 'public class tk2dSprite:tk2dBaseSprite {} public static class BraveTime {public static float DeltaTime=.016f;}'
 Add-BeamMember 'public bool FlipX;' 'public bool FlipY,IsPerpendicular; public float HeightOffGround; public Transform transform {get{return gameObject.transform;}} public Vector2 scale=new Vector2(1,1); public TrailController trail;'
@@ -80,13 +86,12 @@ $engine = $engine.Replace('public void MarkDynamic()', @'
 '@)
 $engine = $engine.Replace('public bool HasProperty(string p) { return true; }',
     'public bool HasProperty(string p) { return Colors.ContainsKey(p) || Floats.ContainsKey(p); }')
-$engine = $engine.Replace('BeamController : BeamController { }',
-    'BeamController : BeamController { public tk2dTiledSprite m_sprite; public tk2dBaseSprite ImpactRenderer; }')
 $engine = $engine.Replace('public bool usesChargeDelay;', 'public bool usesChargeDelay; public tk2dBaseSprite m_beamSprite;')
 $engine = $engine.Replace('public virtual void DestroyBeam() { }',
     'public bool visibleAtDestroy; public virtual void DestroyBeam() { visibleAtDestroy = projectile.sprite.renderer.enabled; }')
 
 $paths = @(
+    Slice (ReadText (Resolve-EtgmSrc 'EtgMultiplayerBeamImpact.cs')) 'private struct ImpactReceipt' ([char]10 + '    }' + [char]10 + '}')
     Slice $m 'private const byte MsgPlayerMesh' 'private void InstallPlayerMeshHooks'
     Slice $m 'private static tk2dBaseSprite ResolveBeamMainSprite' 'public static void OnCreateSubBeamPostfix'
     Slice $m '[System.Runtime.InteropServices.StructLayout' 'private tk2dTiledSprite ResolveDefaultChainLightningVfxSprite'
@@ -159,6 +164,9 @@ class EtgMultiplayerPlugin {
     const uint Magic=WireProtocol.Magic;
     const byte ProtocolRevision=WireProtocol.Revision;
     static EtgMultiplayerPlugin Instance;
+    static FieldInfo HammerOwnerField, HammerProjectileField;
+    sealed class Operations { public ushort PrimaryId, SecondaryId; public Operations operationReplay {get{return this;}} }
+    readonly Operations weaponsState=new Operations();
     bool IsClient, sessionStarted=true, perfP2Patched, shadowSafe=true;
     byte mySlot=1, descriptionKind;
     bool mismatchedTemplate;
@@ -311,6 +319,38 @@ class EtgMultiplayerPlugin {
         Check(primaryBeamMeshes.Count==0 && hiddenShadowPrimaryBeams.Count==0,"registration leak");
         shadowBeams.Clear(); shadowBeamSourceGunIds.Clear();
     }
+    void ImpactOwnership(int type,byte kind) {
+        Setup(type);
+        GameManager.Instance.PrimaryPlayer.CurrentGun=source;
+        BeamController local=Capture(kind,null);
+        source.RuntimeModuleData.Add(source.singleModule,new ModuleShootData {beam=local});
+        ShadowPeerRig rig=shadowPeers[1];
+        rig.activeGun.RuntimeModuleData.Add(rig.activeGun.singleModule,rig.activeGun.ActiveBeams[0]);
+        weaponsState.PrimaryId=rig.primaryBeamOperation=7;
+        tk2dBaseSprite child=Child(local);
+        byte[] packet=AttachBeamImpact(localPlayerMeshes[child.filter],Build(child,3,true));
+        PlayerShotOwnerLease lease;
+        Check(packet[20]==6 && HandlePlayerMesh(packet,out lease) && lease!=null,"impact accepted");
+        uint id=BitConverter.ToUInt32(packet,8);
+        ReturnPacketBuffer(packet);
+        Pump(0f); State(false,"unpaired impact");
+        uint bodyId=Receive(Build(local.projectile.sprite,19,true),kind);
+        Pump(0f); SyncShadowPrimaryBeams(1);
+        Check(!Child(native).renderer.enabled && Child(second).renderer.enabled,"exact module only");
+        Child(native).renderer.enabled=true;
+        Check(!BeforeShadowBeamDraw(native) && !Child(native).renderer.enabled,"native re-enable blocked");
+        ulong key=PlayerShotKey(1,id);
+        ImpactReceipt original=beamImpacts[key], changed=original;
+        changed.hand=1; beamImpacts[key]=changed; SyncShadowPrimaryBeams(1); State(true,"different hand");
+        changed=original; changed.body=id; beamImpacts[key]=changed; SyncShadowPrimaryBeams(1); State(true,"wrong root");
+        beamImpacts[key]=original;
+        rig.primaryBeamOperation=8; SyncShadowPrimaryBeams(1); State(true,"different operation");
+        rig.primaryBeamOperation=7; SyncShadowPrimaryBeams(1);
+        Check(!Child(native).renderer.enabled,"resume same operation");
+        End(id); SyncShadowPrimaryBeams(1); State(true,"impact end restores child");
+        Check(beamImpacts.Count==0,"impact lease released");
+        End(bodyId); State(false,"body ended"); Reset();
+    }
     void RoundTrip(int type,byte kind,string property) {
         Setup(type);
         BeamController local=Capture(kind,property);
@@ -442,6 +482,7 @@ class EtgMultiplayerPlugin {
     static void Run() {
         for(int type=1;type<=2;type++) {
             for(byte kind=1;kind<=3;kind++) {
+                new EtgMultiplayerPlugin().ImpactOwnership(type,kind);
                 foreach(string property in new string[] {null,"_OverrideColor","_TintColor"})
                     new EtgMultiplayerPlugin().RoundTrip(type,kind,property);
             }
