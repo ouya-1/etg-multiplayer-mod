@@ -193,7 +193,12 @@ namespace EtgMultiplayer
         private static readonly HashSet<BeamController> shadowDestroyBeamVisited =
             new HashSet<BeamController>();
 
-        private static bool IsDeadShadowProjectile(Projectile p) { return p == null; }
+        private static bool IsDeadShadowProjectile(Projectile p)
+        {
+            if (p != null) return false;
+            if (!ReferenceEquals(p, null)) shadowSplitLeases.Remove(p);
+            return true;
+        }
         private static bool IsDeadShadowBeam(BeamController b) { return b == null; }
         private static bool IsDeadShadowTransform(Transform t) { return t == null; }
 
@@ -502,9 +507,62 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // A remote direct-fire pulse owns just the gun's actual root. Its ordinary
+        // SpawnProjModifier children inherit the shooter, not a direct-fire ticket;
+        // PlayerShots captures those separately on 0x77. Do not suppress unresolved
+        // prefabs, beams (0x79), arbitrary spawn scripts, or a mixed random pool.
+        private struct ShadowSplitLease
+        {
+            public SpawnProjModifier modifier;
+            public PlayerController owner;
+            public bool collision, air;
+        }
+        private static readonly Dictionary<Projectile, ShadowSplitLease> shadowSplitLeases =
+            new Dictionary<Projectile, ShadowSplitLease>();
+
+        private bool RelayOwnsSplitPrefab(Projectile prefab)
+        {
+            return prefab != null && prefab.GetType() == typeof(Projectile)
+                && prefab.GetComponent<BeamController>() == null
+                && ReferenceEquals(ResolvePlayerShotPrefab(DescribePlayerShot(prefab)), prefab);
+        }
+
+        private void TakeShadowCollisionSplit(Gun gun, Projectile previous, PlayerController owner)
+        {
+            Projectile root = gun.LastProjectile;
+            if (root == null || ReferenceEquals(previous, root) || !root.enabled
+                || !IsShadowPlayer(owner) || root.Owner != owner || gun.CurrentOwner != owner
+                || !IsShadowProjectile(root) || root.SpawnedFromOtherPlayerProjectile
+                || root.GetComponent<BeamController>() != null || shadowSplitLeases.ContainsKey(root)) return;
+            SpawnProjModifier sp = root.GetComponent<SpawnProjModifier>();
+            if (sp == null || sp.GetType() != typeof(SpawnProjModifier)
+                || (!sp.spawnProjectilesOnCollision && !sp.spawnProjecitlesOnDieInAir)) return;
+            if (sp.UsesMultipleCollisionSpawnProjectiles)
+            {
+                if (sp.collisionSpawnProjectiles == null || sp.collisionSpawnProjectiles.Length == 0) return;
+                foreach (Projectile child in sp.collisionSpawnProjectiles)
+                    if (!RelayOwnsSplitPrefab(child)) return;
+            }
+            else if (!RelayOwnsSplitPrefab(sp.projectileToSpawnOnCollision)) return;
+            shadowSplitLeases.Add(root, new ShadowSplitLease { modifier = sp, owner = owner,
+                collision = sp.spawnProjectilesOnCollision, air = sp.spawnProjecitlesOnDieInAir });
+            sp.spawnProjectilesOnCollision = sp.spawnProjecitlesOnDieInAir = false;
+        }
+
+        private static void RestoreShadowSplit(Projectile root, GameActor newOwner = null)
+        {
+            ShadowSplitLease lease;
+            if (!shadowSplitLeases.TryGetValue(root, out lease) || ReferenceEquals(lease.owner, newOwner)) return;
+            shadowSplitLeases.Remove(root);
+            if (lease.modifier == null) return;
+            lease.modifier.spawnProjectilesOnCollision = lease.collision;
+            lease.modifier.spawnProjecitlesOnDieInAir = lease.air;
+        }
+
         internal static void ForgetShadowProjectile(Projectile p)
         {
             if (p == null) return;
+            RestoreShadowSplit(p);
             shadowProjectiles.Remove(p);
             if (p.gameObject != null && p.gameObject.transform != null)
                 shadowEntityTransforms.Remove(p.gameObject.transform);
@@ -1323,6 +1381,7 @@ namespace EtgMultiplayer
         public static void ShadowProjectileOwnerSet(Projectile __instance, GameActor __0)
         {
             if (__instance == null) return;
+            if (shadowSplitLeases.Count != 0) RestoreShadowSplit(__instance, __0);
             if (Instance != null && Instance.hosting && !Instance.IsClient
                 && Instance.projectilesState.hostProjectileIds.ContainsKey(__instance)) return;
             if (shadowActionDepth > 0 || IsShadowPlayer(__0))
@@ -2106,7 +2165,9 @@ namespace EtgMultiplayer
                                     rig.primaryBeamRestartBackoff = nextBackoff;
                                 }
                             }
+                            Projectile previous = shot ? gun.LastProjectile : null;
                             gun.Attack(null, null);
+                            if (shot && rig != null) TakeShadowCollisionSplit(gun, previous, rig.pc);
                         }
                         else if (held) gun.ContinueAttack(true, null);
                         wasFiring = true;
@@ -2331,10 +2392,12 @@ namespace EtgMultiplayer
             }
             foreach (Projectile proj in shadowProjectiles)
             {
+                RestoreShadowSplit(proj);
                 if (proj != null && proj.gameObject != null)
                     UnityEngine.Object.Destroy(proj.gameObject);
             }
             shadowProjectiles.Clear();
+            shadowSplitLeases.Clear();
             shadowBeams.Clear();
             shadowBeamSourceGunIds.Clear();
             shadowRootTransforms.Clear();
