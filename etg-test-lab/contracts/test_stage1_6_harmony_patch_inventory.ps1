@@ -2037,6 +2037,23 @@ namespace EtgMultiplayer
             @"public static void PlayerTrailStarting(TrailController __instance, bool __runOriginal, out object __state) { __state=null; }
         public static void PlayerTrailStarted(TrailController __instance, bool __runOriginal, object __state)",meshes+".trailState");
         reference[meshes]=Parse(meshes,text);
+        // #3400: one exact native void split target, after the existing player shot patch roles.
+        const string shots="Gameplay/Combat/EtgMultiplayerPlayerShots.cs";
+        text=ReplaceOnce(reference[shots].ToFullString(),"using System.Net;",
+            "using System.Net;\nusing System.Reflection;\nusing System.Reflection.Emit;",shots+".using");
+        text=ReplaceOnce(text,"if (verboseLogs)\n                LogBoth(\"ship projectile capture hooked=",
+            @"MethodInfo derivedSpawn = AccessTools.Method(typeof(SpawnProjModifier), ""SpawnProjectile"",
+                new[] { typeof(Projectile), typeof(Vector3), typeof(float), typeof(SpeculativeRigidbody) });
+            if (derivedSpawn != null)
+                harmony.Patch(derivedSpawn, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""ObserveInitializedDerivedShot""));
+            else LogBoth(""SpawnProjModifier.SpawnProjectile missing: timely child capture disabled."");
+            if (verboseLogs)
+                LogBoth(""ship projectile capture hooked=",shots+".derivedHook");
+        text=ReplaceOnce(text,"private void InstallPlayerShotHooks(",
+            @"public static IEnumerable<CodeInstruction> ObserveInitializedDerivedShot(IEnumerable<CodeInstruction> instructions,
+            ILGenerator generator) { return instructions; }
+        private void InstallPlayerShotHooks(",shots+".handler");
+        reference[shots]=Parse(shots,text);
     }
 
     static void ContractGate(IDictionary<string,CompilationUnitSyntax> roots,Dictionary<string,string> pinned,string startupError)
