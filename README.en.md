@@ -78,11 +78,11 @@ Latest version: **`v0.412.0`** (`compat=412` / `wire=255` / native bridge `ABI 5
 | :---: | :--- |
 | `F9` | Toggle Multiplayer Panel |
 | `F10` | Invite Steam Friends |
-| `F7` / `F8` | Breach Lobby Quick Actions / Ready |
+| `F8` | Toggle Left Drop & NPC Info Panel (in normal lobbies, gather at the Gungeon entrance to ready up) |
 | `F` | Share Pickup / Item Info |
 | `V` | Cycle Overlapping Pickups |
-| `T` | Open Quick-Signal Wheel |
-| `H` | Ping Location / Minimap |
+| `T` | Open Quick-Signal Wheel (rebindable in Controls; supports controller right stick) |
+| `H` | Ping Location / Minimap (rebindable in Controls; supports controller) |
 
 ---
 
