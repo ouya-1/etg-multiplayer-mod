@@ -100,7 +100,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         lock (gate)
         {
             if (!running) return;
-            if (rows.Count == Capacity) { if (dropped < int.MaxValue) dropped++; return; }
+            if (rows.Count - lifeQueued == Capacity) { if (dropped < int.MaxValue) dropped++; return; }
             rows.Enqueue(new Row { stamp = Stopwatch.GetTimestamp(), frame = originalFrame ?? (type == "shot_native" ? Time.frameCount : ((type == "shot_capture" || type == "shot_view" || type == "beam_derived" || type == "beam_mesh_bind")
                 && System.Threading.Thread.CurrentThread.ManagedThreadId == audioGameThread ? Time.frameCount : frame)), floor = originalFloor ?? floor,
                 room = eventRoom, type = type, payload = payload });
@@ -182,7 +182,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         }
         lock (gate)
         {
-            for (int i = 0; i < count; i++) rows.Dequeue();
+            for (int i = 0; i < count; i++) if (rows.Dequeue().type == "derived_life") lifeQueued--;
             dropped -= lost; // Preserve drops incurred while the file was open.
         }
         scratch.Clear();
@@ -4051,7 +4051,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     sealed class DerivedEdge
     {
         internal Projectile Parent, Child;
-        internal int ParentGen, ChildGen, Epoch;
+        internal int ParentGen, ChildGen, Epoch; internal bool Accepted;
     }
     bool RootedParent(Projectile p, int gen)
     {
@@ -4085,6 +4085,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             + ",\"gun\":" + Num(p.gateGun.PickupObjectId) + ",\"parentInstance\":" + Num(edge.Parent.GetInstanceID())
             + ",\"parentBorrowGen\":" + Num(pg) + ",\"childInstance\":" + Num(edge.Child.GetInstanceID())
             + ",\"childBorrowGen\":" + Num(cg) + "}");
+        edge.Accepted=true;
     }
     // The method is void: a postfix has no child result and argument 0 is only the prefab.
     // Keep the actual flag receiver and the two epochs in an IL local unique to this invocation.
@@ -5303,6 +5304,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             foreach (string name in new[] { "DoPostProcessProjectile", "CustomPostProcessProjectile" })
                 Patch(AccessTools.Method(typeof(PlayerController), name), "GatePostprocessBefore", null);
             Patch(capture, "GateCaptureBefore", "GateCaptureAfter");
+            if (Environment.GetEnvironmentVariable("ETG_LAB_DERIVED_TRACE")=="1") InstallLife(t,capture,spawn);
             var localMesh = t.GetNestedType("LocalPlayerMesh", BindingFlags.NonPublic);
             var registry = localMesh == null ? null : localMesh.GetNestedType("Registry", BindingFlags.Public);
             if (registry == null) throw new TypeLoadException("LocalPlayerMesh.Registry");
@@ -6704,6 +6706,227 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
         bool moved = kickablePos.TryGetValue(cid, out prev) && (pos - prev).sqrMagnitude > 0.0025f;
         kickablePos[cid] = pos;
         return animRolling || moved;
+    }
+
+    // #3400: only install native callbacks for an explicit lab run. The ledger is
+    // bounded per case and per generation. Absence, censoring and null mesh are not death.
+    sealed class Life
+    {
+        internal DerivedEdge Edge; internal string Key; internal int Born, Last=-1, Outcomes;
+        internal bool Registered, Entered, Drawn, Camera, Collision, Ended, Returned, Finished, Fault;
+        internal PathologicalGames.PrefabPool Pool;
+    }
+    Dictionary<Projectile,Life> life; int lifeEpoch, lifeQueued;
+    // Separate ordinary admission, shared FIFO: opt-in rows can delay writer throughput.
+    sealed class LifeBudget {
+        internal int Lines,Objects; internal long OverflowLines,OverflowObjects;
+        internal bool TakeLine(){if(Lines>=2047){OverflowLines++;return false;}Lines++;return true;}
+        internal bool TakeObject(){if(Objects>=256){OverflowObjects++;return false;}Objects++;return true;}
+    }
+    LifeBudget lifeBudget=new LifeBudget();
+    static bool LifeScale(float x,float y,float z){return x!=0f && y!=0f && z!=0f && !(float.IsNaN(x)||float.IsNaN(y)||float.IsNaN(z)||float.IsInfinity(x)||float.IsInfinity(y)||float.IsInfinity(z));}
+    Life LifeFind(Projectile s, bool allowEnded=false)
+    {
+        Life w; int g;
+        if (life==null || !gateArmed || !gateLocal || s==null || !life.TryGetValue(s,out w) || !w.Finished
+            || w.Edge.Epoch!=derivedEpoch || !ReferenceEquals(s,w.Edge.Child) || (!allowEnded && w.Ended)) return null;
+        return gateBorrow.TryGetValue(s,out g) && g==w.Edge.ChildGen ? w : null;
+    }
+    void LifeEmit(Life w,string stage,string extra)
+    {
+        int at=Time.frameCount;
+        string payload="{"+w.Key+",\"stage\":"+Quote(stage)+",\"ageFrames\":"+Num(at-w.Born)
+            +",\"lastAliveFrame\":"+(w.Last<0?"null":Num(w.Last))+",\"capturePrefixObserved\":"+Yes(w.Entered)
+            +",\"drawableObserved\":"+Yes(w.Drawn)+",\"cameraObserved\":"+Yes(w.Camera)
+            +",\"collisionArgCallObserved\":"+Yes(w.Collision)+extra+"}";
+        lock (gate)
+        {
+            if (!running || !lifeBudget.TakeLine()) return;
+            rows.Enqueue(new Row {stamp=Stopwatch.GetTimestamp(),frame=at,floor=floor,room=roomName,type="derived_life",payload=payload});
+            lifeQueued++;
+        }
+    }
+    static void LifeReturn(DerivedEdge __0,bool __runOriginal)
+    {
+        var p=active; var e=__0;
+        if(!__runOriginal||p==null||e==null||!e.Accepted||p.life==null||e.Child==null||e.Parent==null||e.Epoch!=p.derivedEpoch)return;
+        e.Accepted=false;
+        if(p.lifeEpoch!=e.Epoch){p.life.Clear();p.lifeBudget=new LifeBudget();p.lifeEpoch=e.Epoch;}
+        if(!p.lifeBudget.TakeObject())return;
+        var w=new Life { Edge=e,Finished=true,Born=Time.frameCount,Key="\"caseId\":"+Quote(p.gateCase)+",\"ownerSlot\":"+Num(p.gateSlot)
+            +",\"parentInstance\":"+Num(e.Parent.GetInstanceID())+",\"parentBorrowGen\":"+Num(e.ParentGen)
+            +",\"childInstance\":"+Num(e.Child.GetInstanceID())+",\"childBorrowGen\":"+Num(e.ChildGen)};
+        p.life[e.Child]=w;
+        p.LifeSample(w,"spawn_return");
+    }
+    static string LifePosition(Vector3 v)
+    {
+        if(float.IsNaN(v.x)||float.IsNaN(v.y)||float.IsNaN(v.z)||float.IsInfinity(v.x)||float.IsInfinity(v.y)||float.IsInfinity(v.z))return "null";
+        return "["+v.x.ToString("R",CultureInfo.InvariantCulture)+","+v.y.ToString("R",CultureInfo.InvariantCulture)+","+v.z.ToString("R",CultureInfo.InvariantCulture)+"]";
+    }
+    void LifeSample(Life w,string stage)
+    {
+        try {
+            Projectile s=w.Edge.Child;
+            if(s==null || !ReferenceEquals(LifeFind(s),w)) return;
+            if(s.gameObject.activeInHierarchy) w.Last=Time.frameCount;
+            if(stage==null && w.Drawn && w.Camera) return;
+            var sprite=s.sprite!=null ? s.sprite : s.GetComponentInChildren<tk2dBaseSprite>(true);
+            var rs=s.GetComponentsInChildren<Renderer>(true);
+            string parts=""; bool drawable=false,camera=false;
+            for(int j=0;j<rs.Length && j<32;j++){
+                var r=rs[j]; if(r==null || !ReferenceEquals(r.GetComponentInParent<Projectile>(),s)) continue;
+                // A co-located filter is the geometry source only for MeshRenderer.
+                Mesh m=null;
+                if(r is MeshRenderer){
+                    var f=r.GetComponent<MeshFilter>(); if(f!=null) m=f.sharedMesh;
+                }else if(r is SkinnedMeshRenderer){
+                    m=((SkinnedMeshRenderer)r).sharedMesh;
+                }
+                int n=-1, valid=-1, verts=m==null?-1:m.vertexCount;
+                if(m!=null && m.isReadable){
+                    var vs=m.vertices; n=0;valid=0;
+                    for(int k=0;k<m.subMeshCount;k++){
+                        if(m.GetTopology(k)!=MeshTopology.Triangles) continue;
+                        var ix=m.GetTriangles(k); n+=ix.Length;
+                        for(int t=0;t+2<ix.Length;t+=3){
+                            int a=ix[t],b=ix[t+1],c=ix[t+2];
+                            if(a>=0 && a<vs.Length && b>=0 && b<vs.Length && c>=0 && c<vs.Length
+                              && Vector3.Cross(vs[b]-vs[a],vs[c]-vs[a]).sqrMagnitude>0f){valid++;break;}
+                        }
+                    }
+                }
+                var scale=r.transform.lossyScale;
+                bool d=Visible(r)&&valid>0&&LifeScale(scale.x,scale.y,scale.z); drawable|=d; camera|=d&&r.isVisible;
+                var sp=r.GetComponent<tk2dBaseSprite>();
+                parts+=(parts.Length==0?"":",")+"{\"renderer\":"+Num(r.GetInstanceID())+",\"enabled\":"+Yes(r.enabled)
+                  +",\"active\":"+Yes(r.gameObject.activeInHierarchy)+",\"layer\":"+Num(r.gameObject.layer)
+                  +",\"rendererType\":"+Quote(r.GetType().FullName)+",\"readableMesh\":"+(m==null?"null":Yes(m.isReadable))+",\"lossyScale\":"+LifePosition(scale)
+                  +",\"spriteId\":"+(sp==null?"null":Num(sp.spriteId))+",\"verts\":"+(verts<0?"null":Num(verts))
+                  +",\"triangleIndices\":"+(n<0?"null":Num(n))+",\"nondegenerateTriangle\":"+(valid<0?"null":Yes(valid>0))
+                  +",\"position\":"+LifePosition(r.transform.position)+",\"seenByCamera\":"+Yes(r.isVisible)+"}";
+            }
+            bool first=drawable&&!w.Drawn, firstCam=camera&&!w.Camera;
+            w.Drawn|=drawable;w.Camera|=camera;
+            if(stage!=null || first || firstCam) LifeEmit(w,stage??(first?"first_geometry":"first_camera"),
+                ",\"firstGeometry\":"+Yes(first)+",\"firstCamera\":"+Yes(firstCam)+",\"active\":"+Yes(s.gameObject.activeInHierarchy)
+                +",\"position\":"+LifePosition(s.transform.position)+",\"spriteId\":"+(sprite==null?"null":Num(sprite.spriteId))
+                +",\"rendererScanTruncated\":"+Yes(rs.Length>32)+",\"renderers\":["+parts+"]");
+        } catch(Exception ex){if(!w.Fault){w.Fault=true;LifeEmit(w,"sample_unknown",",\"reason\":"+Quote(ex.GetType().Name));}}
+    }
+    void LateUpdate()
+    {
+        if(life==null || !gateArmed || !gateLocal) return;
+        foreach(var w in life.Values){
+            var s=w.Edge.Child;if(s==null || !ReferenceEquals(LifeFind(s),w)) continue;
+            if(!w.Registered && StaticReferenceManager.AllProjectiles.Contains(s)){
+                w.Registered=true;LifeEmit(w,"first_registry_alive","");}
+            LifeSample(w,null);
+        }
+    }
+    static void LifeCapture(Projectile __0)
+    {
+        var p=active; if(p==null||__0==null)return;var w=p.LifeFind(__0);if(w==null||w.Entered)return;
+        w.Entered=true;p.LifeEmit(w,"capture_prefix",",\"capture_guard_detail_available\":false,\"source\":\"capture_hook\"");
+    }
+    static void LifeAdmission(Projectile __0,bool __result,bool __runOriginal)
+    {
+        if(active==null || !__runOriginal) return; var w=active.LifeFind(__0);if(w==null)return;
+        int bit=__result?1:2;if((w.Outcomes&bit)!=0)return;w.Outcomes|=bit;
+        active.LifeEmit(w,"capture_admission",",\"admitted\":"+Yes(__result)+",\"capacity\":null");
+    }
+    static void LifeReject(string __1,Projectile __2)
+    {
+        var p=active;if(p==null)return;var w=p.LifeFind(__2);if(w==null || (w.Outcomes&4)!=0)return;
+        w.Outcomes|=4;p.LifeEmit(w,"first_native_reject",",\"reason\":"+Quote(__1));
+    }
+    static void LifeCaptureReturn(object __instance,Projectile __0,bool __runOriginal)
+    {
+        var p=active;if(p==null || !__runOriginal)return;var w=p.LifeFind(__0);if(w==null)return;
+        try {uint id=GateMappedWire(__instance,__0);int bit=id==0?8:16;
+            if((w.Outcomes&bit)!=0)return;w.Outcomes|=bit;
+            p.LifeEmit(w,"capture_return",",\"capture_guard_detail_available\":false,\"source\":\"capture_hook\",\"mappedWire\":"+(id==0?"null":Num(id)));}
+        catch(Exception){if((w.Outcomes&32)==0){w.Outcomes|=32;p.LifeEmit(w,"capture_map_unreadable","");}}
+    }
+    static void LifeShadow(Projectile __1,bool __result,bool __runOriginal)
+    {
+        var p=active; if(p==null||!__runOriginal)return;var w=p.LifeFind(__1);if(w==null)return;
+        string source=null;
+        foreach(var f in new StackTrace().GetFrames()??new StackFrame[0]){
+            var m=f.GetMethod();if(m==null)continue;
+            if(m.Name=="CaptureLocalPlayerShot"){source="capture_hook";break;}
+            if(m.Name=="DiscoverLocalPlayerMeshesListReuse"){source="periodic_scan";break;}}
+        if(source==null)return;
+        int bit=source=="capture_hook"?64:128;if((w.Outcomes&bit)!=0)return;w.Outcomes|=bit;
+        p.LifeEmit(w,"shadow_predicate",",\"source\":"+Quote(source)+",\"shadow\":"+Yes(__result));
+    }
+    static void LifeCollision(Projectile __instance,CollisionData __0)
+    {
+        var p=active; if(p==null||__0==null)return;var w=p.LifeFind(__instance);
+        if(w==null||w.Collision)return;w.Collision=true;p.LifeEmit(w,"collision_arg_call",",\"causedEnd\":null");
+    }
+    static void LifeDestroyBefore(Projectile __instance,out Life __state){__state=active==null?null:active.LifeFind(__instance);}
+    static void LifeDestroyed(Life __state,bool __runOriginal)
+    {
+        if(!__runOriginal||active==null||__state==null||__state.Ended)return;
+        __state.Ended=true;active.LifeEmit(__state,"native_destroy",",\"collisionCausedEnd\":null");
+    }
+    static void LifePoolBefore(PathologicalGames.PrefabPool __instance,Transform __0,out Life __state)
+    {
+        __state=active==null||__0==null||!__instance.spawned.Contains(__0)||__instance.despawned.Contains(__0)?null:active.LifeFind(__0.GetComponent<Projectile>());
+    }
+    static void LifePoolAfter(PathologicalGames.PrefabPool __instance,Transform __0,Life __state,bool __result,bool __runOriginal)
+    {
+        if(!__runOriginal||!__result||active==null||__state==null||__state.Ended||__0==null||__0.gameObject.activeSelf
+            || __instance.spawned.Contains(__0)||!__instance.despawned.Contains(__0)||!ReferenceEquals(__0.GetComponent<Projectile>(),__state.Edge.Child))return;
+        int g;if(active.gateBorrow.TryGetValue(__state.Edge.Child,out g)&&g!=__state.Edge.ChildGen)return;
+        __state.Pool=__instance;__state.Returned=__state.Ended=true;active.LifeEmit(__state,"pool_return",",\"collisionCausedEnd\":null");
+    }
+    sealed class LifeSpawnCall { internal Life Old; internal int Next; }
+    static void LifeSpawnBefore(Projectile __instance,out LifeSpawnCall __state) {
+        __state=null;var p=active;Life w;int old;
+        if(p==null||!p.gateArmed||!p.gateLocal||p.life==null||__instance==null||!p.life.TryGetValue(__instance,out w)||!w.Returned
+            ||w.Edge.Epoch!=p.derivedEpoch||!ReferenceEquals(w.Edge.Child,__instance)
+            ||(p.gateBorrow.TryGetValue(__instance,out old)&&old!=w.Edge.ChildGen)
+            ||!w.Pool.spawned.Contains(__instance.transform)||w.Pool.despawned.Contains(__instance.transform))return;
+        w.Returned=false;__state=new LifeSpawnCall {Old=w,Next=checked(p.nextBorrow+1)};
+    }
+    static bool LifeNext(int old,int frozen,int current){return old>0&&frozen>old&&current==frozen;}
+    static void LifeSpawned(Projectile __instance,LifeSpawnCall __state,bool __runOriginal)
+    {
+        var p=active;Life w;int g;
+        if(!__runOriginal||__state==null||p==null||p.life==null||__instance==null||!p.life.TryGetValue(__instance,out w)
+            ||!ReferenceEquals(w,__state.Old)||w.Edge.Epoch!=p.derivedEpoch||!ReferenceEquals(w.Edge.Child,__instance)||!p.gateBorrow.TryGetValue(__instance,out g)
+            ||!LifeNext(w.Edge.ChildGen,__state.Next,g)||!w.Pool.spawned.Contains(__instance.transform)||w.Pool.despawned.Contains(__instance.transform))return;
+        p.LifeEmit(w,"next_borrow",",\"nextBorrowGen\":"+Num(g));
+    }
+    static void LifeClose()
+    {
+        var p=active;if(p==null||p.life==null)return;
+        foreach(var w in p.life.Values)if(!w.Ended)p.LifeEmit(w,"window_closed",",\"terminal\":null");
+        if(p.lifeEpoch==p.derivedEpoch && p.lifeBudget.Objects!=0) lock(p.gate) {
+            var b=p.lifeBudget;
+            p.rows.Enqueue(new Row {stamp=Stopwatch.GetTimestamp(),frame=Time.frameCount,floor=p.floor,room=p.roomName,type="derived_life",
+                payload="{\"stage\":\"window_summary\",\"caseId\":"+Quote(p.gateCase)+",\"ownerSlot\":"+Num(p.gateSlot)
+                    +",\"overflow_lines\":"+Num(b.OverflowLines)+",\"overflow_objects\":"+Num(b.OverflowObjects)
+                    +",\"objects\":"+Num(b.Objects)+",\"lines\":"+Num(b.Lines+1)+"}" });p.lifeQueued++;
+        }
+        p.life.Clear();p.lifeBudget=new LifeBudget();
+    }
+    void InstallLife(Type t,MethodInfo capture,MethodInfo spawn)
+    {
+        life=new Dictionary<Projectile,Life>();
+        // Only the successful FinishDerived path permits life registration.
+        Patch(AccessTools.Method(typeof(RuntimeDiffProbe),"FinishDerived"),null,"LifeReturn");
+        Patch(capture,"LifeCapture","LifeCaptureReturn");
+        Patch(AccessTools.Method(t,"BeginPlayerShotCapture"),null,"LifeAdmission");
+        Patch(AccessTools.Method(AccessTools.TypeByName("EtgMultiplayer.PlayerShotProductionFlow"),"LogBeginCaptureReject"),"LifeReject",null);
+        Patch(AccessTools.Method(t,"ShadowDrawsPlayerShot",new[]{typeof(PlayerController),typeof(Projectile)}),null,"LifeShadow");
+        Patch(AccessTools.Method(typeof(Projectile),"HandleDestruction",new[]{typeof(CollisionData),typeof(bool),typeof(bool)}),"LifeCollision",null);
+        Patch(AccessTools.Method(typeof(Projectile),"OnDestroy",Type.EmptyTypes),"LifeDestroyBefore","LifeDestroyed");
+        Patch(AccessTools.Method(typeof(PathologicalGames.PrefabPool),"DespawnInstance",new[]{typeof(Transform),typeof(bool)}),"LifePoolBefore","LifePoolAfter");
+        harmony.Patch(spawn,prefix:new HarmonyMethod(typeof(RuntimeDiffProbe),"LifeSpawnBefore"){priority=Priority.First+4},postfix:new HarmonyMethod(typeof(RuntimeDiffProbe),"LifeSpawned"));
+        Patch(AccessTools.Method(typeof(RuntimeDiffProbe),"EndGunGate"),"LifeClose",null);
     }
 
     bool sampleWarned, writeWarned;
