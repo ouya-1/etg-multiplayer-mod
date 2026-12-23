@@ -524,6 +524,56 @@ def _same_birth_scope(row, boundary, slot):
                     for k in ("ownerSlot", "actorSlot", "remoteSlot", "slot")))
 
 
+def _registered_trail_hit(owner, peer, hit, slot, armed, observer):
+    q=hit["payload"]
+    if not armed or not observer or not _same_birth_scope(hit,observer,slot):
+        return False
+    source,gen,shot,mesh,part,visual=(q.get(k) for k in
+        ("sourceShot","borrowGen","entityId","meshWire","part","visualId"))
+    if not (_body_id(source) and integral(gen,1) and integral(shot,1) and integral(mesh,1)
+            and integral(part) and part!=33 and _body_id(visual)):
+        return False
+    offer_epoch = q.get("offerEpoch")
+    if not integral(offer_epoch, 1) or offer_epoch > 2:
+        return False
+    own = [r for r in owner if r["seq"] > armed["seq"] and _same_birth_scope(r, armed, slot)
+           and r["payload"].get("caseId") == q.get("caseId")]
+    offers = [r for r in own if r["type"] == "owner_quiet"
+              and integral(r["payload"].get("epoch"), 1) and r["payload"]["epoch"] == offer_epoch]
+    if len(offers) != 1 or offers[0]["payload"].get("valid") is not True:
+        return False
+    # Driver publishes once at this quiet, before sampling owner_wait.
+    own = [r["payload"] | {"kind": r["type"], "seq": r["seq"]} for r in own if r["seq"] < offers[0]["seq"]]
+    def sources(kind):
+        return [p for p in own if p["kind"]==kind and p.get("instance")==source and p.get("borrowGen")==gen]
+    reg=[p for p in own if p["kind"]=="trail_component_register" and p.get("boundWire")==mesh]
+    if (len(sources("shot_native"))!=1 or len(reg)!=1 or reg[0].get("ownerSlot")!=slot
+            or (reg[0].get("sourceShot"),reg[0].get("borrowGen"),reg[0].get("boundPart"))!=(source,gen,part)
+            or any([p.get("wire") for p in sources(kind)]!=[shot] for kind in ("shot_capture","shot_source_wire"))
+            or not integral(reg[0].get("trailEpoch"),1)
+            or not any(p["kind"]=="owned_trail_terminal" and p["seq"]>reg[0]["seq"]
+                and integral(p.get("trailEpoch"),1) and all(p.get(k)==reg[0].get(k)
+                for k in ("sourceShot","borrowGen","trail","trailEpoch","boundWire","boundPart","boundFilter")) for p in own)):
+        return False
+    seen=[r for r in peer if r["seq"]>observer["seq"] and _same_birth_scope(r,observer,slot)
+          and r["payload"].get("caseId")==q.get("caseId")]
+    tail = min((r for r in seen if r["type"] == "tail_begin" and r["seq"] > hit["seq"]),
+               key=lambda r: r["seq"], default=None)
+    if not tail or not integral(tail["payload"].get("epoch"), 1) or tail["payload"]["epoch"] != offer_epoch:
+        return False
+    views=[r for r in seen if r["type"]=="mesh_view" and r["payload"].get("ownerSlot")==slot
+           and r["payload"].get("key")==mesh]
+    ends=[r for r in seen if r["type"]=="mesh_end" and r["payload"].get("ownerSlot")==slot
+          and r["payload"].get("wire")==mesh]
+    return (len(ends)==1 and ends[0]["payload"].get("part")==part and ends[0]["seq"]<hit["seq"]
+        and all(r["seq"]<ends[0]["seq"] and r["payload"].get("renderer")==visual
+                and r["payload"].get("part")==part and r["payload"].get("primary") is False for r in views)
+        and any(r["payload"].get("phase")=="fire" and r["payload"].get("drawing") is True
+                and integral(r["payload"].get("vertices"),1) and integral(r["payload"].get("effectiveIndices"),1) for r in views)
+        and any(r["type"]=="shot_visual" and r["seq"]<hit["seq"] and r["payload"].get("phase")=="fire"
+                and r["payload"].get("wire")==shot and r["payload"].get("template")==q.get("pickupObjectId") for r in seen))
+
+
 def _shot_mesh_parts(owner, peer, gun, slot, derived, armed, quiet, peer_armed, flight, warn):
     """Credit particular receiver parts, not an extra projectile or an arbitrary mesh budget."""
     from collections import Counter, defaultdict
@@ -658,7 +708,10 @@ def _shot_mesh_parts(owner, peer, gun, slot, derived, armed, quiet, peer_armed, 
                 shadow_anchor=roots[0]
         # A mesh-only route has no primary relay to align. Never fall back to it
         # when a shot77 is advertised, drawn, or counted in the candidate census.
-        if ((shot is not None and (wire_sources[shot] != {key} or len(evidence[shot]) != 1))
+        alternate = any(r["type"]=="client_sync_witness" and r["payload"].get("route")=="registered_trail"
+                        and (r["payload"].get("entityId"),r["payload"].get("meshWire"),r["payload"].get("part"))==(shot,w,part)
+                        and _registered_trail_hit(owner,peer,r,slot,armed,peer_armed) for r in peer)
+        if ((shot is not None and (wire_sources[shot] != {key} or (len(evidence[shot]) != 1 and not alternate)))
                 or (shot is None and (evidence or draws))):
             warn("MESH_SOURCE_RELAY_UNPROVEN", red=True)
             continue
@@ -2127,7 +2180,8 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     for hit in hits:
         q = hit["payload"]
         if (q.get("version") != 2 or q.get("remoteSlot") != expected_slot or q.get("pickupObjectId") != resolved
-                or q.get("route") not in ("shadow_projectile", "shadow_beam", "shot77", "mesh79_generic", "mesh79_primary") + muzzle_routes
+                or q.get("route") not in ("shadow_projectile", "shadow_beam", "shot77", "mesh79_generic", "mesh79_primary", "registered_trail") + muzzle_routes
+                or q.get("route")=="registered_trail" and not _registered_trail_hit(by_role[actor],by_role[peer],hit,expected_slot,armed[actor],armed[peer])
                 or (q.get("route") in muzzle_routes and
                     (declaration is not True or type(q.get("handId")) is not int or not q["handId"]
                      or not integral(q.get("operationId"), 1) or q["operationId"] > 65535))
@@ -2263,7 +2317,7 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             continue
         if not isinstance(q.get("route"), str) or not all(type(q.get(k)) is int for k in ("entityId", "visualId")):
             continue  # WRONG_REMOTE_WITNESS above
-        key = q["route"], q["entityId"]
+        key = ("shot77" if q["route"]=="registered_trail" else q["route"]), q["entityId"]
         if key in seen:
             warn("DUPLICATE_REMOTE_WITNESS", peer, hit, True)
         seen.add(key)
@@ -3089,9 +3143,23 @@ def _trail_terminal_gate(owner, peer, slot, issues, derived=(), gun=None, direct
         if kind in ("mesh_view", "mesh_end") and any(reg[0] == p.get("key" if kind == "mesh_view" else "wire")
                                                         for reg in registrations.values()):
             final_epoch = decision["payload"].get("epoch") if decision else None
+            fire_end = False
+            if kind == "mesh_end" and p.get("epoch") == 0:
+                # A census publishes mesh_end before its own summary. Never skip a
+                # prior summary (including one on the same frame) to find a match.
+                census = min((c for c in peer if c["type"] == "shot_census" and r["seq"] < c["seq"]
+                              and scoped(c, observer, decision)), key=lambda c: c["seq"], default=None)
+                fire_end = (census is not None and census["frame"] == r["frame"]
+                            and census["payload"].get("phase") == "fire"
+                            and integral(census["payload"].get("epoch")) and census["payload"]["epoch"] == 0
+                            and not any(c["seq"] < census["seq"] and scoped(c, observer, decision)
+                                        and (c["type"] == "tail_begin" or c["type"] == "shot_census"
+                                             and c["payload"].get("phase") in ("drain", "tail", "tail_deadline", "final", "late"))
+                                        for c in peer))
             if (not scoped(r, observer, decision)
                     or not integral(final_epoch, 1) or not integral(p.get("epoch")) or p["epoch"] > final_epoch
-                    or kind == "mesh_end" and (p["epoch"] != final_epoch or not integral(p.get("part")))):
+                    or kind == "mesh_end" and (not observer["frame"] <= r["frame"] <= decision["frame"]
+                        or (p["epoch"] != final_epoch and not fire_end) or not integral(p.get("part")))):
                 scope_failure("INVALID_TRAIL_RECEIVER_SCOPE")
                 continue
         if kind == "mesh_view" and p.get("key") in parts:

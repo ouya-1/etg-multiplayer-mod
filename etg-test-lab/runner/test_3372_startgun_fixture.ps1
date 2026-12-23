@@ -203,7 +203,7 @@ $post=@'
    Assert(c.f.Restored()&&otherData.numberShotsFired==6&&otherData.needsReload&&c.first.ClipShotsRemaining==6,"distinct module state");
    otherData.needsReload=false;Assert(!c.f.Restored(),"hidden needsReload not verified");otherData.needsReload=true;otherData.numberShotsFired--;
    Assert(!c.f.Restored(),"nondefault shots not verified");Pass("distinct volley module counters/flags restored by reference and both verified");
-   Reject("unmapped module rejected before borrowing","Unrestorable starter module layout",x=>x.first.RuntimeModuleData.Clear());
+   Reject("unmapped module rejected before borrowing","runtimeCount=0 expected=1",x=>x.first.RuntimeModuleData.Clear());
    Reject("extra runtime entry rejected before borrowing","Unrestorable starter module layout",x=>x.first.RuntimeModuleData.Add(new ProjectileModule(),new ModuleShootData()));
    Reject("ambiguous shared runtime data rejected before borrowing","Unrestorable starter module layout",x=>{var o=new ProjectileModule();x.first.Volley=new ProjectileVolleyData();x.first.Volley.projectiles.AddRange(new[]{x.first.singleModule,o});x.first.RuntimeModuleData.Add(o,x.first.RuntimeModuleData[x.first.singleModule]);});
    Reject("conditional reload volley rejected before borrowing","Unrestorable starter module layout",x=>x.first.OptionalReloadVolley=new ProjectileVolleyData());

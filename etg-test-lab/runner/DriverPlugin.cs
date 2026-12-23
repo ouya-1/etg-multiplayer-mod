@@ -1460,13 +1460,20 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
         ClipModule[] savedModules;
         // Native ClipShotsRemaining cannot restore needsReload, and a volley's modules
         // need not have identical counters. Only borrow a fully mapped fixed layout.
-        static ProjectileModule[] ClipLayout(Gun g)
+        static ProjectileModule[] ClipLayout(Gun g) { string why; return ClipLayout(g, out why); }
+        static ProjectileModule[] ClipLayout(Gun g, out string why)
         {
+            why = "gun=" + g.PickupObjectId + " funds=" + g.RequiresFundsToShoot
+                + " modifiedFinal=" + (g.modifiedFinalVolley != null) + " optionalReload=" + (g.OptionalReloadVolley != null)
+                + " trick=" + g.IsTrickGun + " alternate=" + (g.alternateVolley != null);
             if (g.RequiresFundsToShoot || g.modifiedFinalVolley != null || g.OptionalReloadVolley != null || g.IsTrickGun || g.alternateVolley != null) return null;
             var volley = g.Volley;
+            if (volley != null) why += " tiers=" + volley.ModulesAreTiers + " moduleCount=" + (volley.projectiles == null ? -1 : volley.projectiles.Count);
             if (volley != null && (volley.ModulesAreTiers || volley.projectiles == null || volley.projectiles.Count == 0)) return null;
             var modules = volley == null ? new[] { g.singleModule } : volley.projectiles.ToArray();
             var map = g.RuntimeModuleData;
+            why += " runtimeCount=" + (map == null ? -1 : map.Count) + " expected=" + modules.Length
+                + " firstNull=" + (modules[0] == null) + " defaultMatches=" + ReferenceEquals(modules[0], g.DefaultModule);
             if (map == null || map.Count != modules.Length || modules[0] == null
                 || !ReferenceEquals(modules[0], g.DefaultModule)) return null;
             for (int i = 0; i < modules.Length; ++i)
@@ -1474,16 +1481,19 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                 var m = modules[i];
                 ModuleShootData data;
                 if (m == null || !map.TryGetValue(m, out data) || data == null
-                    || !map.Keys.Any(k => ReferenceEquals(k, m))) return null;
+                    || !map.Keys.Any(k => ReferenceEquals(k, m)))
+                { why += " missingOrUnmappedModule=" + i + " nullModule=" + (m == null); return null; }
                 for (int j = 0; j < i; ++j)
-                    if (ReferenceEquals(modules[j], m) || ReferenceEquals(map[modules[j]], data)) return null;
+                    if (ReferenceEquals(modules[j], m) || ReferenceEquals(map[modules[j]], data))
+                    { why += " duplicateModuleOrData=" + j + "," + i; return null; }
             }
             return modules;
         }
         static ClipModule[] SnapshotModules(Gun g)
         {
-            var modules = ClipLayout(g);
-            CheckSyn(modules != null, "Unrestorable starter module layout");
+            string why;
+            var modules = ClipLayout(g, out why);
+            CheckSyn(modules != null, "Unrestorable starter module layout: " + why);
             return modules.Select(m => {
                 var d = g.RuntimeModuleData[m];
                 CheckSyn(!d.onCooldown, "Starter module already on native cooldown");
@@ -2355,6 +2365,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                     EmitEvent(quiet ? "owner_quiet" : "owner_unproven", fields + MuzzleFields(muzzleSpawnable) + ",\"epoch\":" + epoch
                         + ",\"births\":" + births + ",\"beamBirths\":" + beamBirths + ",\"beamCount\":" + beamPeak + ",\"zeros\":" + zeros + ",\"valid\":" + SynBool(valid)
                         + ",\"reloadSeen\":" + SynBool(reloadSeen) + ",\"reloading\":" + SynBool(sweepGun.IsReloading) + "}");
+                    if (quiet) OwnFile(key + ".registered-trails", (string)PickupProbe("RegisteredTrailOffer"));
                     OwnFile(key + ".quiet", quiet ? "quiet" : "unproven");
                     bool revoked = false, trailOffered = false, trailAnswered = false, trailTerminal = false;
                     object trailAccepted = null, offeredWitness = null;
@@ -2423,6 +2434,7 @@ public sealed partial class EtgLabDriver : BaseUnityPlugin
                     if (state == "quiet")
                     {
                         // Do not accept a first presentation that only appeared in the tail.
+                        PickupProbe("ReceiveRegisteredTrailOffer", PickupRead(key + ".registered-trails") ?? "", epoch);
                         var witness = observe("drain", epoch, true);
                         valid &= witness[3] == 1;
                         if (bsg && epoch == 1 && witness[2] != 0 && witness[8] > 0) bsgDrawn = true;

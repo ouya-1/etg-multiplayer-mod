@@ -1,7 +1,11 @@
 """Official-entry controls for detached independent-trail termination."""
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
 import unittest
 
-from sweep_gates import grade_projectile_tail
+from sweep_gates import _registered_trail_hit, grade_projectile_tail
 from test_oracles_3320 import add
 from test_perf_outline import gun_rows
 
@@ -62,6 +66,111 @@ class TrailTerminal(unittest.TestCase):
     def test_complete_same_key(self):
         self.check(self.leg(), "GREEN")
         # Receiver generation 8 is local to its renderer; producer borrowGen is 1.
+
+    def test_fire_end_needs_its_own_fire_census(self):
+        for phase,expected in (("fire","GREEN"),("drain","RED")):
+            rows=self.leg()
+            end=next(r for r in rows["client"] if r["type"]=="mesh_end")
+            end["payload"]["epoch"]=0
+            v=next(r for r in rows["client"] if r["type"]=="mesh_view")
+            v["payload"]["epoch"]=0
+            c=add(rows,"client","tail_begin","shot_census",phase=phase,epoch=0,alive=0,drawable=0,
+                  muzzle=0,shot77=0,mesh79=0,shadow=0,hidden=0)
+            c["frame"]=end["frame"]
+            self.check(rows,expected)
+
+    def test_fire_end_cannot_skip_the_first_census(self):
+        for first, offset in (("drain", 0), ("tail", 0), ("fire", -1), ("fire", 1)):
+            with self.subTest(first=first, offset=offset):
+                rows = self.leg()
+                end = next(r for r in rows["client"] if r["type"] == "mesh_end")
+                end["payload"]["epoch"] = 0
+                v = next(r for r in rows["client"] if r["type"] == "mesh_view")
+                v["payload"]["epoch"] = 0
+                fields = dict(epoch=0, alive=0, drawable=0, muzzle=0, hidden=0, mesh79=0, shot77=0, shadow=0)
+                add(rows, "client", "tail_begin", "shot_census", phase=first, **fields)["frame"] = end["frame"] + offset
+                add(rows, "client", "tail_begin", "shot_census", phase="fire", **fields)["frame"] = end["frame"]
+                self.check(rows, "RED", "INVALID_TRAIL_RECEIVER_SCOPE")
+
+    def test_registered_offer_uses_terminal_before_its_own_quiet(self):
+        for mutation in ("none", "owner_wait", "next_quiet", "trail_epoch", "hidden_swap"):
+            with self.subTest(mutation=mutation):
+                rows = self.leg()
+                add(rows, "host", "gun_stop", "shot_capture", instance=101, borrowGen=1, wire=1)
+                first = next(r for r in rows["client"] if r["type"] == "client_sync_witness")
+                rows["client"].remove(first)
+                add(rows, "client", "mesh_end", "shot_visual", phase="fire", wire=1, drawing=False, template=10)
+                hit = add(rows, "client", "tail_begin", "client_sync_witness", version=2, remoteSlot=0,
+                          pickupObjectId=10, route="registered_trail", entityId=1, visualId=-602,
+                          sourceShot=101, borrowGen=1, meshWire=2, part=2, offerEpoch=1)
+                terminal = next(r for r in rows["host"] if r["type"] == "owned_trail_terminal")
+                if mutation in ("owner_wait", "next_quiet"):
+                    rows["host"].remove(terminal)
+                    add(rows, "host", "gun_decision", "owned_trail_terminal",
+                        **{k: v for k, v in terminal["payload"].items() if k != "caseId"})
+                    if mutation == "next_quiet":
+                        second = add(rows, "host", "gun_decision", "owner_quiet", epoch=2, valid=True)
+                        second["payload"].update({k: v for k, v in next(r for r in rows["host"]
+                            if r["type"] == "owner_quiet")["payload"].items() if k != "epoch"})
+                elif mutation == "trail_epoch":
+                    terminal["payload"]["trailEpoch"] += 1
+                elif mutation == "hidden_swap":
+                    self.view(rows, before="mesh_end", renderer=-999, drawing=False, effectiveIndices=0)
+                armed = [next(r for r in rows[role] if r["type"] == "gun_armed") for role in ("host", "client")]
+                self.assertEqual(_registered_trail_hit(rows["host"], rows["client"], hit, 0, *armed),
+                                 mutation == "none")
+
+    @unittest.skipUnless(os.name == "nt", "Framework64 probe projection runs on Windows")
+    def test_runtime_receipt_rejects_hidden_replacement(self):
+        probe = (Path(__file__).resolve().parent.parent / "probes" / "RuntimeDiffProbe.cs").read_text(encoding="utf-8-sig")
+        def section(start, end):
+            a = probe.index(start)
+            return probe[a:probe.index(end, a)]
+        source = """
+using System;
+using System.Collections.Generic;
+class Time { public static int frameCount=101; }
+class Probe {
+    static Probe active;
+    bool syncReady=true, gateArmed=true, gateLocal, gateSeen, synMode, itemMode, synObserving, itemObserving;
+    int synMeshes, itemMesh79, itemShot77, itemShadowBeam, itemShadowProj, gateId=10, remoteSlot=1, gateSlot=1;
+    int floor, diagEmitted, emitted; string gateCase="fixture", roomName="fixture";
+    readonly HashSet<string> syncSeen=new HashSet<string>();
+    readonly HashSet<ulong> gateMeshEnds=new HashSet<ulong>();
+    readonly Dictionary<int,int> synS77=new Dictionary<int,int>(), synSbm=new Dictionary<int,int>(), synSpj=new Dictionary<int,int>();
+    static string Num(long x) { return x.ToString(); }
+    static string Quote(string x) { return ((char)34)+x+((char)34); }
+    static string Yes(bool x) { return x ? "true" : "false"; }
+    bool GateMatches(int x) { return x==gateId; }
+    void Add(string kind, string body, string room, int? frame, int f) {
+        if(kind=="client_sync_witness" && body.Contains("registered_trail") && body.Contains("offerEpoch")) ++emitted;
+    }
+    static int Main() {
+        const ulong key=(1UL<<32)|2; const string offer="101:1:1:2:2";
+        for(int mode=0;mode<3;++mode) {
+            var p=active=new Probe(); p.trailReceivedShots.Add(1);
+            p.RecordTrailReceiverView(key,2,-602,false,false,true);
+            p.RecordTrailReceiverView(key,2,mode==0 ? -602 : -999,false,false,false);
+            if(mode==2) p.RecordTrailReceiverView(key,2,-602,false,false,true); // cannot revive admission
+            p.gateMeshEnds.Add(key);
+            ReceiveRegisteredTrailOffer(offer,1); ReceiveRegisteredTrailOffer(offer,1);
+            if(p.gateSeen!=(mode==0) || p.emitted!=(mode==0 ? 1:0)) return 1+mode;
+        }
+        return 0;
+    }
+""" + section("    readonly Dictionary<ulong,int> trailViewParts", "    void ClearTrailWitnesses")
+        source += section("    void RecordTrailReceiverView", "    void TrackTrailBirth")
+        source += section("    void SyncEmit(", "    public static string RegisteredTrailOffer")
+        source += section("    public static void ReceiveRegisteredTrailOffer", "    public struct SyncState") + "\n}"
+        csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+        with TemporaryDirectory(prefix="trail-receive-") as tmp:
+            cs, exe = Path(tmp) / "Probe.cs", Path(tmp) / "Probe.exe"
+            cs.write_text(source, encoding="utf-8")
+            build = subprocess.run([str(csc), "/nologo", "/utf8output", "/langversion:5", "/out:" + str(exe), str(cs)],
+                                   capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
+            process = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
 
     def test_wrong_wire_wrong_part(self):
         for fields, code in ((dict(wire=1, part=3), "MISSING_TRAIL_MESH_END"),

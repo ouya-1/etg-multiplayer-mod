@@ -3297,7 +3297,26 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     }
     readonly Dictionary<TrailController, TrailWitness> gateTrails = new Dictionary<TrailController, TrailWitness>();
     readonly Dictionary<ulong,int> trailViewParts = new Dictionary<ulong,int>();
-    void ClearTrailWitnesses() { gateTrails.Clear(); trailViewParts.Clear(); trailRegistration = FreezeTrailRegistration; }
+    readonly Dictionary<ulong,int> trailViewRenderers = new Dictionary<ulong,int>();
+    readonly HashSet<ulong> trailPositive = new HashSet<ulong>();
+    readonly HashSet<uint> trailReceivedShots = new HashSet<uint>();
+    void ClearTrailWitnesses() { gateTrails.Clear(); trailViewParts.Clear(); trailViewRenderers.Clear(); trailPositive.Clear(); trailReceivedShots.Clear(); trailRegistration = FreezeTrailRegistration; }
+    void RecordTrailReceiverView(ulong key, int part, int renderer, bool primary, bool ended, bool fireDraw)
+    {
+        int prior;
+        if (trailViewParts.TryGetValue(key, out prior) && prior != part) part = -1;
+        trailViewParts[key] = part;
+        // A hidden replacement is still a replacement. Conflict is sticky for this leg.
+        if (part < 0 || primary || renderer == 0 || ended
+            || (trailViewRenderers.TryGetValue(key, out prior) && prior != renderer))
+        {
+            trailViewRenderers[key] = 0;
+            trailPositive.Remove(key);
+            return;
+        }
+        trailViewRenderers[key] = renderer;
+        if (fireDraw) trailPositive.Add(key);
+    }
     void TrackTrailBirth(TrailController trail, Projectile source, int gen, bool shadow = false)
     {
         // The observed component, not its possibly pooled source, owns this witness.
@@ -4231,7 +4250,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
     }
     // Read the mesh attached to THIS receiving renderer. Wire vertex capacity
     // and Renderer.enabled are not evidence of submitted triangles.
-    string ReceiverTrailGeometry(Renderer renderer)
+    string ReceiverTrailGeometry(Renderer renderer) { return ",\"effectiveIndices\":" + Num(ReceiverTrailIndices(renderer)); }
+    int ReceiverTrailIndices(Renderer renderer)
     {
         int indices = -1;
         if (renderer != null)
@@ -4243,7 +4263,7 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             }
             catch (Exception) { } // The census still reports its other fields; geometry is unknown.
         }
-        return ",\"effectiveIndices\":" + Num(indices);
+        return indices;
     }
     // Source loss alone is not retirement. Require a *finished* native trail:
     // a completed source lifetime, detached component, no bones, no regrowth,
@@ -4483,6 +4503,8 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                     throw new InvalidOperationException("shot77 binding");
                 tk2dSprite s = sv.GetValue(row.Value) as tk2dSprite;
                 Renderer r = s == null ? null : s.renderer;
+                if (publish && gateArmed && phase == "fire" && r != null && SyncGun(mod, (ushort)st.GetValue(f)) == gateId)
+                    trailReceivedShots.Add((uint)k);
                 if (publish && traceShotPath && gateArmed && r != null)
                 {
                     var material = r.sharedMaterial;
@@ -4508,10 +4530,12 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
                 {
                     gateMeshViews.Add((ulong)row.Key);
                     object frame = GateField(row.Value, "frame");
-                    int knownPart, part = Convert.ToInt32(GateField(frame, "part"));
-                    ulong key = (ulong)row.Key;
-                    trailViewParts[key] = trailViewParts.TryGetValue(key, out knownPart) && knownPart != part ? -1 : part;
+                    int part = Convert.ToInt32(GateField(frame, "part"));
                     int vertices = Convert.ToInt32(GateField(frame, "vertexCount"));
+                    bool primary = ((byte)GateField(frame, "flags") & 16) != 0;
+                    ulong key = (ulong)row.Key;
+                    RecordTrailReceiverView(key, part, r.GetInstanceID(), primary, gateMeshEnds.Contains(key),
+                        phase == "fire" && !primary && part != 33 && vertices > 0 && Visible(r) && ReceiverTrailIndices(r) > 0);
                     string geo = part == 33 ? ChainReceiverFields(r, vertices) + ",\"seenByCamera\":"
                         : ",\"drawing\":" + Yes(Visible(r)) + ReceiverTrailGeometry(r) + ",\"seenByCamera\":";
                     AddCensusView("mesh_view", "{\"caseId\":" + Quote(gateCase)
@@ -5482,6 +5506,39 @@ public sealed partial class RuntimeDiffProbe : BaseUnityPlugin
             + (hand == 0 ? "" : ",\"handId\":" + Num(hand) + ",\"operationId\":" + Num(operation)) + proof + "}", roomName, sampleFrame, floor);
     }
 
+    public static string RegisteredTrailOffer()
+    {
+        var p = active;
+        if (p == null || !p.gateArmed || !p.gateLocal) return "";
+        var rows = new List<string>();
+        foreach (var t in p.gateTrails.Values)
+        {
+            uint shot;
+            if (t.Shadow || t.Case != p.gateCase || t.Slot != p.gateSlot || t.Epoch != p.derivedEpoch
+                || t.Wire == 0 || t.Part < 0 || t.Capture == null || !t.TerminalSent || t.RegistrationConflict
+                || t.OtherBirths != null || t.RevivalSent || !P4ResolveWire(t.SourceId,t.Gen,p.captureBorrow,p.captureInstance,
+                    p.confirmedSource,p.motionPoisonedGenerations,out shot) || !p.tracedBirth.Contains(shot)) continue;
+            rows.Add(t.SourceId + ":" + t.Gen + ":" + shot + ":" + t.Wire + ":" + t.Part);
+        }
+        return string.Join(";",rows.ToArray());
+    }
+    public static void ReceiveRegisteredTrailOffer(string offer, int offerEpoch)
+    {
+        var p=active;
+        if (p==null || !p.gateArmed || p.gateLocal || string.IsNullOrEmpty(offer)) return;
+        foreach (string item in offer.Split(';'))
+        {
+            string[] a=item.Split(':'); int instance,gen,part,draw,actual; uint shot,mesh;
+            if(a.Length!=5 || !int.TryParse(a[0],out instance) || instance==0 || !int.TryParse(a[1],out gen) || gen<=0
+                || !uint.TryParse(a[2],out shot) || shot==0 || !uint.TryParse(a[3],out mesh) || mesh==0 || !int.TryParse(a[4],out part)) continue;
+            ulong key=((ulong)(uint)p.gateSlot<<32)|mesh;
+            if(!p.trailReceivedShots.Contains(shot) || !p.gateMeshEnds.Contains(key) || !p.trailViewParts.TryGetValue(key,out actual)
+                || actual!=part || !p.trailPositive.Contains(key) || !p.trailViewRenderers.TryGetValue(key,out draw) || draw==0
+                || p.syncSeen.Contains(Num(p.gateId)+":shot77:"+Num(shot))) continue;
+            p.SyncEmit(p.gateId,"registered_trail",shot,draw,proof:",\"sourceShot\":"+Num(instance)+",\"borrowGen\":"+Num(gen)
+                +",\"meshWire\":"+Num(mesh)+",\"part\":"+Num(part)+",\"offerEpoch\":"+Num(offerEpoch),sampleFrame:Time.frameCount);
+        }
+    }
     public struct SyncState { internal bool valid, beam; internal Projectile previous; internal int id, operation; }
     public static void SyncBefore(int __0, object __1, Gun __2, ushort __6, byte __8, ushort __10, out SyncState __state)
     {
