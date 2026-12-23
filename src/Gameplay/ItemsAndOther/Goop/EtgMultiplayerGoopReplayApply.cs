@@ -263,8 +263,11 @@ namespace EtgMultiplayer
             int managers = StaticReferenceManager.AllGoops != null ? StaticReferenceManager.AllGoops.Count : 0;
             float now = BraveTime.ScaledTimeSinceStartup;
             int budget = GoopReceiveOpsPerFrame;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            long allowance = Math.Max(1L, System.Diagnostics.Stopwatch.Frequency / 500L); // 2 ms, between native calls only.
             for (int index = 0; index < budget && goopState.pendingGoopOps.Count != 0; index++)
             {
+                if (index != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - started >= allowance) break;
                 if (index >= GoopReceiveOpsPerFrame && goopState.pendingGoopOps.Peek().replay) break;
                 PendingGoopOp pending = goopState.pendingGoopOps.Dequeue();
                 GoopOpWire op = pending.op;
