@@ -180,7 +180,7 @@ $gateCode = @(
         if ($rev -eq 411) {
             $meshHost=Gate-Type 'src/Presentation/EtgMultiplayerPlayerMeshes.cs' EtgMultiplayerPlugin $rev
             Members $meshHost @('PlayerMeshIdCursorCore','playerMeshIdCursor')
-            $adapter.Replace('class Peer {','Guid associatedMeshOfferAttempt; class Peer { public bool associatedMeshes=false;')
+            $adapter
         }
         else { $adapter }
     }
