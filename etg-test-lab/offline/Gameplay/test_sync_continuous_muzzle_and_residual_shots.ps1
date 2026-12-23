@@ -100,10 +100,11 @@ Members Weapons @(
     'RetireRemoteGunVfx','DespawnGunVfx'
 )
 Members ShadowPlayer @(
-    'shadowProjectiles','shadowEntityTransforms','shadowBeams','shadowBeamSourceGunIds',
+    'shadowPlayerSet','IsShadowPlayer','shadowProjectiles','shadowEntityTransforms','shadowBeams','shadowBeamSourceGunIds',
     'localTrickGunAlternate','GunRawVolleyField','LocalGunFinishReloadPostfix','IsLocalTrickGunAlternate',
     'shadowDiscardTrailsScratch','shadowDiscardRenderersScratch','IsShadowProjectile','ShadowProjectileOwnerSet',
-    'ShouldDiscardShadowProjectile','NeutralizeShadowProjectile','RetireSpentShadowProjectile','ForgetShadowProjectile'
+    'ShouldDiscardShadowProjectile','NeutralizeShadowProjectile','RetireSpentShadowProjectile','ForgetShadowProjectile',
+    'ShadowSplitLease','shadowSplitLeases','RelayOwnsSplitPrefab','TakeShadowCollisionSplit','RestoreShadowSplit'
 )
 Members PlayerShots @('playerShotRangeOverrides','UncapPlayerShotRange','ShortPlayerShotRange','ApplyPlayerShotRange',
                      'PlayerShotCreated','playerShotRangeUncapped','CloneShotSource820')
@@ -238,6 +239,7 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
         }
         public Transform transform=new Transform();
         public GameActor CurrentOwner;
+        public Projectile LastProjectile;
         public bool IsFiring,IsCharging,IsReloading,IsHeroSword,IsPreppedForThrow,DidTransformGunThisFrame,IsTrickGun;
         public Animator spriteAnimator;
         public string reloadAnimation,alternateReloadAnimation,shootAnimation,alternateShootAnimation;
@@ -598,6 +600,8 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
         public GameActor Owner;
         public Body specRigidbody;
         public BeamController beam;
+        public SpawnProjModifier spawner;
+        public bool SpawnedFromOtherPlayerProjectile;
         public bool SkipDistanceElapsedCheck, enabled=true, collidesWithPlayer=true, pierceMinorBreakables, AppliesPoison,
             AppliesFire,AppliesFreeze,AppliesStun,AppliesBleed,AppliesCheese,AppliesCharm,SuppressHitEffects,
             collidesWithEnemies,collidesWithProjectiles,ManualControl,IsBulletScript;
@@ -608,7 +612,7 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
         public int dieCalls,retirements,explosions,deathEffects;
         public int deaths {get{return dieCalls+retirements;}}
         public event Action<Projectile> OnDestruction;
-        public T GetComponent<T>() where T:class{return beam as T;}
+        public T GetComponent<T>() where T:class{return beam as T ?? spawner as T;}
         public void GetComponentsInChildren<T>(bool all,List<T> items){}
         public float GetElapsedDistance(){return distance;}
         public bool silent {get{return dieCalls==0 && retirements==1;}}
@@ -645,7 +649,10 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
     }
     class ExplosiveModifier {public bool enabled,doExplosion,doDistortionWave;public ExplosionData explosionData;}
     class ChainLightningModifier {public object LinkVFXPrefab;public float damagePerHit,maximumLinkDistance;public bool enabled;}
-    class SpawnProjModifier {
+    public class SpawnProjModifier {
+        public Projectile projectileToSpawnOnCollision;
+        public Projectile[] collisionSpawnProjectiles;
+        public bool UsesMultipleCollisionSpawnProjectiles;
         public bool spawnProjectilesInFlight,spawnProjectilesOnCollision,spawnProjecitlesOnDieInAir,
             spawnCollisionProjectilesOnBounce,enabled;
     }
@@ -653,7 +660,6 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
     class BasicBeamController:BeamController {public bool angularKnockback;}
     static readonly MethodInfo poolBoundary=typeof(Projectile).GetMethod("OnDespawned");
     static readonly PlayerController shadow=new PlayerController();
-    static bool IsShadowPlayer(GameActor owner){return ReferenceEquals(owner,shadow);}
     static MethodInfo ChainLightningClearLinkMethod;
     static FieldInfo ShadowProjOnDestructionField;
     static int shadowActionDepth,shadowProjectilesCreated,shadowBeamsCreated;
@@ -672,6 +678,47 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
         var p=new Projectile{Owner=local?GameManager.Instance.PrimaryPlayer:shadow,Speed=speed};
         p.baseData.range=range; p.baseData.speed=speed; p.baseData.damping=damping;
         ShadowProjectileOwnerSet(p,p.Owner);PlayerShotCreated(p);return p;
+    }
+    // Engine template-resolution port: the non-catalogued child cannot be relayed.
+    Projectile knownSplitPrefab;
+    Projectile DescribePlayerShot(Projectile p){return p==knownSplitPrefab ? p : null;}
+    Projectile ResolvePlayerShotPrefab(Projectile p){return p;}
+    void ShadowSplits() {
+        var root=Spawn(2); var known=knownSplitPrefab=new Projectile(); var unknown=new Projectile();
+        var gun=new Gun{LastProjectile=root,CurrentOwner=shadow};
+        var s=root.spawner=new SpawnProjModifier{enabled=true,projectileToSpawnOnCollision=known,
+            spawnProjectilesInFlight=true,spawnProjectilesOnCollision=true,spawnProjecitlesOnDieInAir=true};
+        TakeShadowCollisionSplit(gun,root,shadow);
+        Check(s.spawnProjectilesOnCollision,"stale LastProjectile not this discharge");
+        s.UsesMultipleCollisionSpawnProjectiles=true;s.collisionSpawnProjectiles=new[]{known,unknown};
+        TakeShadowCollisionSplit(gun,null,shadow);
+        Check(s.spawnProjectilesOnCollision && s.spawnProjecitlesOnDieInAir,"mixed unproven pool kept");
+        s.UsesMultipleCollisionSpawnProjectiles=false; known.beam=new BasicBeamController();
+        TakeShadowCollisionSplit(gun,null,shadow);Check(s.spawnProjectilesOnCollision,"mesh child is not 0x77");
+        known.beam=null;root.beam=new BasicBeamController();
+        TakeShadowCollisionSplit(gun,null,shadow);
+        Check(s.spawnProjectilesOnCollision && s.spawnProjecitlesOnDieInAir,
+            "beam root keeps its split even when the child is a known ordinary prefab");
+        root.beam=null;TakeShadowCollisionSplit(gun,null,shadow);
+        Check(!s.spawnProjectilesOnCollision && !s.spawnProjecitlesOnDieInAir && s.enabled && s.spawnProjectilesInFlight,
+            "only actual relay-owned collision fan disabled");
+        root.Owner=shadow;ShadowProjectileOwnerSet(root,root.Owner);
+        Check(!s.spawnProjectilesOnCollision && !s.spawnProjecitlesOnDieInAir,
+            "same shadow owner A to A leaves the split lease active");
+        Pool(root);Check(s.spawnProjectilesOnCollision && s.spawnProjecitlesOnDieInAir,"pool restores split");
+
+        var otherShadow=new PlayerController();shadowPlayerSet.Add(otherShadow);
+        root=Spawn(2);root.spawner=s;gun.LastProjectile=root;
+        TakeShadowCollisionSplit(gun,null,shadow);
+        Check(!s.spawnProjectilesOnCollision && !s.spawnProjecitlesOnDieInAir,"transfer starts with A's active lease");
+        root.Owner=otherShadow;ShadowProjectileOwnerSet(root,root.Owner);
+        Check(IsShadowProjectile(root) && s.spawnProjectilesOnCollision && s.spawnProjecitlesOnDieInAir,
+            "shadow owner A to shadow owner B immediately restores both original switches");
+        Pool(root);shadowPlayerSet.Remove(otherShadow);
+
+        root=Spawn(2,8f,0f,true);gun.LastProjectile=root;gun.CurrentOwner=GameManager.Instance.PrimaryPlayer;
+        root.spawner=s;TakeShadowCollisionSplit(gun,null,GameManager.Instance.PrimaryPlayer);
+        Check(s.spawnProjectilesOnCollision,"local original split unaffected");Pool(root);
     }
     void SilentRetirement() {
         for(int mode=0;mode<2;mode++) {
@@ -840,11 +887,12 @@ Members Projectiles @('RestoreProjectileRange','projectilesState','ReplicaRangeO
     }
     public static void Run() {
         Instance=new EtgMultiplayerPlugin();
+        shadowPlayerSet.Add(shadow);
         int beforeForms=checks;Instance.TrickGunForms();int forms=checks-beforeForms;
         Instance.Muzzles();
         RunBlockedLoop();
         Instance=new EtgMultiplayerPlugin();Instance.MissedLoopStart();int vfx=checks;
-        Instance.SilentRetirement();Instance.Shots();int shots=checks-vfx;
+        Instance.ShadowSplits();Instance.SilentRetirement();Instance.Shots();int shots=checks-vfx;
         Instance=new EtgMultiplayerPlugin();Instance.Warm();
         Console.WriteLine("PASS assertions={0} muzzle={1} shots={2} steady={3} failed=0 C#5 offline; trickForms={4}",checks,vfx-forms,shots,checks-vfx-shots,forms);
     }
