@@ -110,7 +110,7 @@ $preparePolicy = (Get-TestMember -Index $leaseIndex -TypeName 'EtgMultiplayer.Pl
 $preparePolicy = $preparePolicy.Replace('Port p','PlayerShotLeasePort p').Replace('Lease lease','PlayerShotOwnerLease lease')
 $timer = (Get-TestMember -Index $leaseIndex -Id 'T:EtgMultiplayer.PlayerShotLifecycleCountersCore').Source
 $portAccessor = Named $plugin 'ShotLeasePort'
-$ps = One @($shots.Members | Where-Object { $_.Identifier.ValueText -ceq 'HandlePlayerShots' -and $_.ParameterList.Parameters.Count -eq 2 }) 'player snapshot'
+$ps = One @($shots.Members | Where-Object { $_.Identifier.ValueText -ceq 'HandlePlayerShots' -and $_.ParameterList.Parameters.Count -eq 3 -and $_.ParameterList.Parameters[1].Identifier.ValueText -ceq 'acceptedRows' }) 'player snapshot'
 $pr = Named $route 'Receive'
 function Branch($method,$condition) {
     $ifs = @($method.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq $condition })

@@ -214,6 +214,8 @@ class Probe {
     void ProjectileAudioDestroyGrace(Projectile p) {}
     void RetireProjectileReflectionLease(Projectile p) {}
     void RetireHostProjectileReflection(Projectile p, bool flag) {}
+    // This pool fixture owns no player-shot or detached-trail registrations.
+    void ForgetDestroyedPlayerShot(Projectile p) {}
     void ForgetLocalPlayerShot(Projectile p, bool flag = true) {}
     void ForgetReusedPlayerMeshes(Projectile p) {}
     void RemoveHostProjectile(uint id) {}

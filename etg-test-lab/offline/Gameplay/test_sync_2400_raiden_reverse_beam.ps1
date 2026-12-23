@@ -35,7 +35,7 @@ CheckPath $packet
 $protocol = ReadText (Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs')
 if ($protocol -notmatch 'public const byte Revision\s*=\s*255;' -or
     $protocol -notmatch 'public const int CompatibilityRevision\s*=\s*411;') { throw 'Expected wire 255 / compatibility 411' }
-$constants = [regex]::Matches($protocol, '(?m)^ +public const (?:int|byte|uint) (?:Revision|Magic|EnvelopeSize) = [^;]+;').Value -join [Environment]::NewLine
+$constants = [regex]::Matches($protocol, '(?m)^ +public const (?:int|byte|uint) (?:Revision|CompatibilityRevision|Magic|EnvelopeSize) = [^;]+;').Value -join [Environment]::NewLine
 $m = ReadText (Resolve-EtgmSrc 'EtgMultiplayerPlayerMeshes.cs')
 $s = ReadText (Resolve-EtgmSrc 'EtgMultiplayerShadowPlayer.cs')
 $shots = ReadText (Resolve-EtgmSrc 'EtgMultiplayerPlayerShots.cs')
@@ -48,7 +48,7 @@ function Add-BeamMember([string]$anchor,[string]$member) {
     $script:f = $script:f.Replace($anchor,$member + [Environment]::NewLine + $anchor)
 }
 Add-BeamMember 'public class Transform' 'public class LineRenderer : Renderer { public int positionCount; } public class SkinnedMeshRenderer : Renderer { public Mesh sharedMesh; } public enum ParticleSystemRenderMode { None, Billboard } public class ParticleSystemRenderer : Renderer { public ParticleSystemRenderMode renderMode; } public class ParticleSystem : Component { public int particleCount; public struct Trails { public bool enabled; } public Trails trails; }'
-Add-BeamMember 'public int subMeshCount = 1;' 'public uint GetIndexCount(int i) { if(i!=0)throw new ArgumentOutOfRangeException();return (uint)triangles.Length; }'
+# GetIndexCount comes from the shared engine fixture.
 $f=$f.Replace('public class TrailRenderer : Renderer','public partial class TrailRenderer : Renderer'); Add-BeamMember 'public class MeshRenderer : Renderer' 'public partial class TrailRenderer {public int positionCount;}'
 Add-BeamMember 'public string sortingLayerName' 'public T GetComponent<T>() where T:class { return gameObject==null ? null : gameObject.GetComponent<T>(); }'
 Add-BeamMember 'public Vector3 localPosition, position;' 'public Vector3 eulerAngles, lossyScale = new Vector3(1,1,1);'
@@ -60,7 +60,7 @@ Add-BeamMember 'public bool FlipX;' 'public bool FlipY,IsPerpendicular; public f
 $f=$f.Replace('return filter as T;', 'return filter as T ?? trail as T;')
 Add-BeamMember 'public Action<SpeculativeRigidbody, Vector2, IntVector2> OnPostRigidbodyMovement;' 'public Vector2 Velocity;'
 Add-BeamMember 'public Projectile()' 'public bool HasDefaultTint; public Color DefaultTintColor; public SpeculativeRigidbody specRigidbody = null;'
-Add-BeamMember 'public ushort template, spriteId;' 'public Projectile projectile; public byte flags; public Vector2 scale,velocity; public float angle;'
+Add-BeamMember 'public ushort template, spriteId;' 'public Projectile projectile; public Vector2 scale,velocity; public float angle;'
 
 # Extend only the fixture engine: native main sprites, selectable shader properties and mesh reads.
 $engine = Slice $f 'using System;' 'namespace EtgMultiplayer'
@@ -91,8 +91,10 @@ $paths = @(
     Slice $m 'private static tk2dBaseSprite ResolveBeamMainSprite' 'public static void OnCreateSubBeamPostfix'
     Slice $m '[System.Runtime.InteropServices.StructLayout' 'private tk2dTiledSprite ResolveDefaultChainLightningVfxSprite'
     Slice $m 'private tk2dBaseSprite ResolvePlayerMeshSprite' 'private static void ApplyLocalMeshTopologyLod'
-    Slice $m 'private static readonly FieldInfo StraightReflection' 'private void RelayPlayerMeshPacket'
-    Slice $m 'private void ForgetLocalPlayerMesh' 'private static long MeshWireSignature'
+    Slice $m 'private static readonly FieldInfo StraightReflection' 'private bool HandleTransportPlayerMesh'
+    Slice $m 'private bool HandlePlayerMesh(byte[] packet' 'private void RelayPlayerMeshPacket'
+    Slice $m 'private void ForgetLocalPlayerMesh' 'private void ForgetDestroyedPlayerShot'
+    Slice $m 'private void ForgetReusedPlayerMeshes' 'private static long MeshWireSignature'
     # Exclude local scheduling and transport, not the expiry sweep or upload queue.
     'private void Pump(float dt) {'
     Slice $m '// 10Hz expiry sweep' '// Remote beam dispersal particles'
@@ -127,7 +129,8 @@ $paths = @(
     $limit[0].Value
     Slice $shots 'private static ulong PlayerShotKey' 'private NetworkProjectile DescribeGunShot'
     Slice $shots 'private Projectile ResolvePlayerShotPrefab' 'private NetworkProjectile DescribePlayerShot'
-    Slice $f 'private sealed class NetworkProjectile' 'internal sealed class Peer'
+    Slice $f 'private sealed class NetworkProjectile' '#if !PR14_CANDIDATE'
+    Slice $f 'private readonly Dictionary<ulong,PlayerShot> teammateShots' 'internal sealed class Peer'
     Slice $f 'private static byte[] MakeEndsPacket' 'private static int totalChecks'
 ) -join [Environment]::NewLine
 $fixture = @'
@@ -466,7 +469,7 @@ New-Item -ItemType Directory -Path $scratch | Out-Null
 CheckPath $scratch
 try {
     $env:TEMP = $env:TMP = $scratch
-    $body = $engine + (ReadText (Resolve-EtgmSrc 'EtgMultiplayerCompatShotShellWire.cs')) + $fixture.Replace('/*CONSTANTS*/',$constants).Replace('/*PATHS*/',$paths)
+    $body = $engine + (ReadText (Resolve-EtgmSrc 'EtgMultiplayerTeamEntryWire.cs')) + (ReadText (Resolve-EtgmSrc 'EtgMultiplayerCompatShotShellWire.cs')) + $fixture.Replace('/*CONSTANTS*/',$constants).Replace('/*PATHS*/',$paths)
     [IO.File]::WriteAllText($source,$body,[Text.Encoding]::UTF8)
     & $csc /nologo /noconfig /langversion:5 /optimize+ /nowarn:0649,0169,0414 /r:System.dll /r:System.Core.dll "/out:$exe" $source $relay $packet
     if ($LASTEXITCODE) { throw 'Beam 2400 compilation failed' }

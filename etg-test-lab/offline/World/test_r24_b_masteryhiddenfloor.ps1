@@ -104,6 +104,15 @@ namespace UnityEngine {
 }
 namespace EtgMultiplayer {
 '@
+    # Only the wire validation path is used; do not pull in Unity/gun-catalog policy.
+    Member CompatBeamRelay 'internal static class CompatBeamMeshWire' 4
+    'internal static class CompatBeamMeshCodec {'
+    Part CompatBeamRelay 'private const byte AssociatedKind =' 'internal static bool TryWrapTrail('
+    Member CompatBeamRelay 'internal static bool TryNormalizeTrail('
+    Member CompatBeamRelay 'internal static int PacketLength('
+    Member CompatBeamRelay 'private static ushort ReadUInt16('
+    Member CompatBeamRelay 'private static uint ReadUInt32('
+    '}'
     Member Transport 'public struct PeerHandle' 4
     Member Transport 'public enum SendResult' 4
     Member Transport 'public enum ChannelId' 4
@@ -192,7 +201,8 @@ namespace EtgMultiplayer {
             public float lastRx,lastTxAt;
             public uint datagramsSentTo;
             public bool hasIdentity=true,contentVerified=true,transportRecoveryPending,recoveryRequired,hostResumeRequired;
-            public bool checkpointDeflate,playerShotShell,stablePoof;
+            public bool checkpointDeflate,playerShotShell,stablePoof,associatedMeshes;
+            public Guid marker77Wire; public uint marker77Binding,marker77Generation,connectionGeneration; public PeerHandle marker77Handle;
             public byte charIdentity=(byte)PlayableCharacters.Robot;
         }
         readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
@@ -397,6 +407,8 @@ namespace EtgMultiplayer {
     'uint currentEnvelopeBinding {get{return worldReplayOrigin.EnvelopeBinding;}set{worldReplayOrigin.AdmitWorldEnvelope(value);}}'
     'readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore();'
     'readonly SessionAdmissionTransitionsCore sessionAdmission=new SessionAdmissionTransitionsCore();'
+    (Get-TestMember -Index $index -Id "T:$owner.PlayerMeshIdCursorCore").Source
+    (Get-TestMember -Index $index -Id "F:$owner.playerMeshIdCursor").Source
     (Get-TestMember -Index $index -Id "F:$owner.wireAdmission").Source
     'long protocolMismatchRejects {get{return wireAdmission.ProtocolMismatchRejects;}} long contentManifestRejections {get{return wireAdmission.ContentManifestRejections;}}'
     'void ClearGoopState(){throw new NotSupportedException();} void ResetGoopWireSession(){throw new NotSupportedException();}'

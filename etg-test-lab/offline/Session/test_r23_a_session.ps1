@@ -97,6 +97,15 @@ namespace EtgMultiplayer {
 '@
     Get-B09Wire403
     (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.WeaponRefactorRules').Source
+    # Only the wire validation path is used; do not pull in Unity/gun-catalog policy.
+    Member CompatBeamRelay 'internal static class CompatBeamMeshWire' 4
+    'internal static class CompatBeamMeshCodec {'
+    Part CompatBeamRelay 'private const byte AssociatedKind =' 'internal static bool TryWrapTrail('
+    Member CompatBeamRelay 'internal static bool TryNormalizeTrail('
+    Member CompatBeamRelay 'internal static int PacketLength('
+    Member CompatBeamRelay 'private static ushort ReadUInt16('
+    Member CompatBeamRelay 'private static uint ReadUInt32('
+    '}'
     Member Transport 'public struct PeerHandle' 4
     Member Transport 'public enum SendResult' 4
     Member Transport 'public enum ChannelId' 4
@@ -180,7 +189,8 @@ namespace EtgMultiplayer {
             public byte claimedSlot; public Guid incarnationId;
             public int assignedSlot;public PeerHandle handle;public uint originBinding;
             public bool transportRecoveryPending,recoveryRequired,hostResumeRequired,contentVerified=true,hasIdentity=true;
-            public bool checkpointDeflate,playerShotShell,stablePoof;
+            public bool checkpointDeflate,playerShotShell,stablePoof,associatedMeshes;
+            public Guid marker77Wire; public uint marker77Binding,marker77Generation,connectionGeneration; public PeerHandle marker77Handle;
             public Guid participantId=Guid.NewGuid();
             public byte charIdentity=(byte)PlayableCharacters.Robot,clipIndex,clipFrame,clipFlags;
             public byte remoteOverrideAnimKind;
@@ -328,6 +338,8 @@ namespace EtgMultiplayer {
     }
 
     # Use the live 411 pre-seat gate and port while keeping fixture-only native seams.
+    R23Node PlayerMeshes EtgMultiplayerPlugin PlayerMeshIdCursorCore
+    R23Node PlayerMeshes EtgMultiplayerPlugin playerMeshIdCursor
     R23Node SessionAuthorityAccess EtgMultiplayerPlugin ReadParticipantId
     Part Blanks 'private readonly WorldReplayOriginContextCore' '// ---- diagnostics'
     'class FlippableCover {}'

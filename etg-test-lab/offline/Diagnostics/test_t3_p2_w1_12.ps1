@@ -279,7 +279,7 @@ public sealed class EtgMultiplayerPlugin
     internal class PlayerShot {
         public PlayerShotOwnerLease ownerLease;
         public NetworkProjectile frame = new NetworkProjectile();
-        public bool derivedVisual, shell;
+        public bool derivedVisual, shell, fallbackFormat, fallbackEligible;
         public float replayUntil, height;
         public ulong productionLease;
         public Color32 color;

@@ -136,7 +136,7 @@ $cs += 'internal static class KickableKickAudio {' +
 $cs += 'internal static class ParticipantIdentityFlow {' +
     ((Get-T3Members Identity 'IdentityWireBits MsgHello HelloRequesterBoundBlankAck ProtocolRevision
         ReadParticipantId/2 EnsureWireSession/1 BeginWireSession/1 DeriveGuid/1
-        BindPeerOrigin/2 ReleasePeerOrigin/2 BuildSlotAssignment/2 HandleParticipantHello/3' ParticipantIdentityFlow) -join [Environment]::NewLine) + @'
+        BindPeerOrigin/2 ReleasePeerOrigin/2 BuildSlotAssignment/2 ApplyMeshRosterPolicy/2 HandleParticipantHello/3' ParticipantIdentityFlow) -join [Environment]::NewLine) + @'
         // Unrelated Unity content database remains the same fixture boundary.
         static uint LocalContentFingerprint(EtgMultiplayerPlugin.ParticipantIdentityPort port) { return port.FixtureFingerprint(); }
         static void NoteContentDeferral(EtgMultiplayerPlugin.ParticipantIdentityPort port,string side) { port.FixtureDeferral(side); }
@@ -174,6 +174,8 @@ if($r24TransportFirst.Parent.SpanStart -ne $r24TransportLast.Parent.SpanStart -o
 $r24Transport = @(foreach($member in $r24TransportFirst.Parent.Members){
     if($member.SpanStart -ge $r24TransportFirst.SpanStart -and $member.SpanStart -le $r24TransportLast.SpanStart){$member.ToString()}
 }) -join [Environment]::NewLine
+$cs += Get-T3Members PlayerMeshes 'PlayerMeshIdCursorCore playerMeshIdCursor'
+$cs += Get-T3Members Session 'hostMeshLegacyWire'
 $cs += $r24Receipts
 $cs += $r24Transport
 # This pickup fixture never constructs a Site7 borrow. Project the real retirement
@@ -201,7 +203,7 @@ $r24IdentityPort=Get-T3Member SessionAuthorityAccess ParticipantIdentityPort
 $cs += 'internal struct ParticipantIdentityPort {' + (@(foreach($id in
     'owner','ParticipantIdentityPort/1','BuildPacket/4','pickupWireMap','originBindings','wireAdmission',
     'wireSessionId','ResetGoopWireSession/0','ClearSlotVitalsEquipment/1','teamEntryCommitted','PacketSize',
-    'MsgSlotAssign','participantId','boundPort','wireSessionHolders','localIncarnationId','connectionNonce','LogBoth/1',
+    'hostMeshLegacyWire','MsgSlotAssign','participantId','boundPort','wireSessionHolders','localIncarnationId','connectionNonce','LogBoth/1',
     'ReleaseAttempts/1','RetireCoinAnnounceWindow/2','RetirePlayerShotPeer/1',
     'IsClient','hosting','sessionStarted','contentManifestDeferred','contentGateReadyLogged','contentManifestMatches','SendTo/2',
     'MsgReject','RejectReasonProtocol','RejectReasonContentManifest','lobbyRemovedIdentities','lobbyRemovedSteamIds',
@@ -256,7 +258,7 @@ $cs += @'
 
         internal class Peer {
             public PeerHandle handle;
-            public bool hasIdentity; public byte charIdentity;
+            public bool associatedMeshes,hasIdentity; public byte charIdentity;
             public int assignedSlot,lastDropOperation,loadedFloor,floorReplayedFloor,drillRoomReplayCursor,drillRoomAcknowledgedCursor,
                 drillRoomReplayCut,spiceStage,superhotFloor,floor;
             public uint originBinding,spiceSequence,cloverSequence,superhotSequence;
