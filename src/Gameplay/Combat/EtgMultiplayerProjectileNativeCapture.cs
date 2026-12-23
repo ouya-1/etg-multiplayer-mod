@@ -523,7 +523,7 @@ namespace EtgMultiplayer
                 projectile.OnDestruction -= projectilesState.cachedOnNetworkProjectileDestroyed;
             ForgetShadowProjectile(projectile);
             RetireHostProjectileReflection(projectile, false);
-            ForgetLocalPlayerShot(projectile);
+            ForgetDestroyedPlayerShot(projectile);
             uint preparedId;
             if (projectilesState.preparedProjectileIds.TryGetValue(projectile, out preparedId))
             {

@@ -43,7 +43,7 @@ public class Renderer:Obj{
     public bool enabled=true;public readonly GO gameObject=new GO();public MeshFilter filter;
     public T GetComponent<T>() where T:class {return filter as T;}
 }
-public class Sprite {public Renderer renderer;}
+public class tk2dBaseSprite {public Renderer renderer;} public class Sprite:tk2dBaseSprite {}
 public enum MeshTopology{Triangles,Lines}
 public class Mesh:Obj {
     public bool isReadable=true;public int subMeshCount=1,vertexCount=64;public MeshTopology topology;
@@ -59,18 +59,18 @@ public class TrailController:Obj{
     public readonly Xform transform=new Xform();public readonly GO gameObject=new GO();
     public Renderer renderer=new Renderer();public MeshFilter filter=new MeshFilter{id=301};
     public bool destroyOnEmpty=true;public ArrayList m_bones=new ArrayList{1,2};
-    public T GetComponent<T>() where T:class{return typeof(T)==typeof(MeshFilter)?filter as T:renderer as T;}
+    public tk2dBaseSprite art=new Sprite();public T GetComponent<T>() where T:class{return typeof(T)==typeof(MeshFilter)?filter as T:typeof(T)==typeof(tk2dBaseSprite)?art as T:renderer as T;}
 }
 public class Projectile:Obj{
     public readonly Xform transform=new Xform(); public readonly GO gameObject=new GO();
     public GameActor Owner;public Gun PossibleSourceGun;
     public bool SpawnedFromOtherPlayerProjectile;public TrailController[] children;public Sprite sprite;public string name="test";
-    public T[] GetComponentsInChildren<T>(bool include){return (T[])(object)children;}
+    public T[] GetComponentsInChildren<T>(bool include){if(typeof(T)==typeof(tk2dBaseSprite)){var l=new List<T>();if(sprite!=null)l.Add((T)(object)sprite);foreach(var t in children)l.Add((T)(object)t.art);return l.ToArray();}return (T[])(object)children;}
 }
 public static class Time{public static int frameCount=19;}
 public class Shot{public uint id;} public class Frame{public Shot shot;public byte part;public bool primaryBeam;}
-public class Row{public Projectile projectile;public Frame frame;}
-public class Mod{public Hashtable localPlayerMeshes=new Hashtable();}
+public class Row{public Projectile projectile;public Frame frame;public object registeringTrail;} public class FrozenTicket{public Projectile projectile;public MeshFilter filter;public TrailController component;public int resolvedPart;public uint shotId; public ulong lease;public bool originalEnded,beamSource;}
+public class AdmissionFixture {public string phase="DetachedVerifiedAwaitingGeometry",firstReject="mesh_admission";public bool originalEnded=true;public uint shotId=19;public ulong lease=311;} public class Mod{public Hashtable localPlayerMeshes=new Hashtable(), localPlayerTrails=new Hashtable();}
 public class ProbeTrail3328{
     sealed class P4SpawnWitness {} // BeginGunGate only clears the P4 cache in this projection.
     readonly Dictionary<Projectile, P4SpawnWitness> p4Prefabs = new Dictionary<Projectile, P4SpawnWitness>();
@@ -111,10 +111,10 @@ $post=@'
         var p=active=new ProbeTrail3328();var own=new GameActor();var g=new Gun{CurrentOwner=own};
         BeginGunGate("zero",77,2,true,g);p.gateArmed=true;Time.frameCount=51;
         var tr=new TrailController{id=-31};var a=new Projectile{id=-22,Owner=own,children=new[]{tr}};
-        tr.filter.sharedMesh.indices=new int[6];GunGateBirth(a);var m=new Mod();
+        tr.filter.sharedMesh.indices=new int[6];GunGateBirth(a);var m=new Mod();m.localPlayerTrails[tr]=new AdmissionFixture();
         p.ObserveTrails(m,"fire",false);Time.frameCount++;tr.filter.sharedMesh.isReadable=false;
         p.ObserveTrails(m,"fire",false);Time.frameCount++;tr.dead=true;
-        p.ObserveTrails(m,"tail",true);return p.rows.FindAll(x=>x.StartsWith("trail_component_")).ToArray();
+        p.ObserveTrails(m,"tail",true);var receipts=p.rows.FindAll(x=>x.StartsWith("trail_admission_observed"));Assert(receipts.Count==1 && receipts[0].Contains("DetachedVerifiedAwaitingGeometry") && receipts[0].Contains("mesh_admission") && receipts[0].Contains("311"),"bounded frozen ticket receipt");return p.rows.FindAll(x=>x.StartsWith("trail_component_")).ToArray();
     }
     public static string[] ShadowEvidence(string mode){
         var p=active=new ProbeTrail3328();var own=new GameActor();var g=new Gun{CurrentOwner=own};
@@ -198,7 +198,32 @@ $post=@'
         p.ObserveTrails(m,"now",true);
         return p.rows.FindAll(x=>x.StartsWith("owned_trail_sample ")).ToArray();
     }
+    public static void LateHook(string mode){
+        var p=active=new ProbeTrail3328();var own=new GameActor();var g=new Gun{CurrentOwner=own};
+        BeginGunGate("late",77,2,true,g);p.gateArmed=true;
+        var t=new TrailController{id=110};var old=new Projectile{id=74,Owner=own,children=new[]{t},sprite=new Sprite()};
+        GatePoolSpawn(old);GunGateBirth(old);int gen=p.gateBorrow[old];
+        p.captureInstance[42]=old.id;p.captureBorrow[42]=gen;p.confirmedSource.Add(42);
+        var ticket=new FrozenTicket{component=t,projectile=old,filter=t.filter,resolvedPart=2,lease=8,shotId=42,originalEnded=true};
+        bool ownerRetired=mode.StartsWith("owner-retired-");
+        if(ownerRetired||mode=="confirmed-fake-null"){
+            ticket.originalEnded=!ownerRetired;old.Owner=new GameActor();old.children=new TrailController[0];
+            old.dead=mode!="owner-retired-live";Assert(!ReferenceEquals(old,null)&&(old==null)==old.dead,"native fake-null control");
+        }else {GatePoolEnd(old);old.children=mode=="claim"?new[]{t}:new TrailController[0];GatePoolSpawn(old);GunGateBirth(old);}
+        var m=new Mod();var row=new Row{projectile=old,frame=new Frame{shot=new Shot{id=113},part=2},registeringTrail=ticket};
+        if(mode=="wronggen")p.captureBorrow[42]=p.gateBorrow[old];
+        if(mode=="wrongpart"){ticket.resolvedPart=3;row.frame.part=3;}
+        if(mode=="filter")ticket.filter=new MeshFilter{id=t.filter.id};
+        if(mode=="component")ticket.component=new TrailController{id=t.id};
+        if(mode=="wire")p.meshBirths[113]=null;
+        Register(m,t,row);var w=p.gateTrails[t];
+        bool expectBound=mode=="ok"||mode=="confirmed-fake-null";
+        Assert((w.Wire==113 && w.Gen==gen && w.Part==2 && !w.RegistrationConflict)==expectBound,"late actual Register "+mode);
+        if(!expectBound)Assert(w.RegistrationConflict,"negative must latch "+mode);
+        else Assert(p.rows.Exists(x=>x.Contains("\"frozenBirthProof\":true")),"explicit frozen proof");
+    }
     public static int Run(){
+        foreach(string mode in new[]{"ok","wronggen","wrongpart","filter","component","wire","claim","owner-retired-live","owner-retired-dead","confirmed-fake-null"})LateHook(mode);
         var p=active=new ProbeTrail3328();var own=new GameActor();var g=new Gun{CurrentOwner=own};
         BeginGunGate("r1",77,2,true,g);p.gateArmed=true;
         var tr=new TrailController{id=-31};var a=new Projectile{id=-22,Owner=own,children=new[]{tr}};

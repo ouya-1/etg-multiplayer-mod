@@ -19,7 +19,10 @@ $registry=Block $p 'private void DiscoverLocalPlayerMeshesFromRegistry'
 $unsee=Slice $registry 'foreach (LocalPlayerMesh mesh in localPlayerMeshes.Values)' 'localBeamPruneScratch.Clear();'
 $prune=$registry.Substring($registry.IndexOf('scratchMeshSnapshot.Clear();',[StringComparison]::Ordinal))
 $prod=@(Block $p 'private sealed class LocalPlayerMesh';Block $p 'private sealed class PlayerTrailSource';Block $p 'private static bool SameTrailBinding';Block $p 'private void CaptureRegisteredPlayerTrail';Block $p 'private void ForgetReusedPlayerMeshes';Block $p 'private void ForgetLocalPlayerMesh';Block $d 'private void PerfP2ForgetTrailSprites';Block $p 'private enum LocalMeshRead';Block $p 'private static LocalMeshRead ReadPlayerMeshLifetime';Block $p 'private static bool ValidQuadPattern';Block $p 'private static bool ReadQuadPattern';Block $p 'private static bool ReadLocalPlayerMesh';Block $p 'private bool HandlePlayerMeshEnds') -join [Environment]::NewLine
-$prod+=[Environment]::NewLine+((@(Block $p 'public static void PlayerTrailStarting';Block $p 'private int ResolveAttachedTrailPart';Block $p 'private static bool ProvenTrailBeamChild';Block $p 'private bool TrailBorrowCurrent';Block $p 'public static void PlayerTrailStarted') -join [Environment]::NewLine).Replace('public static void','private static void'))
+$prod+=[Environment]::NewLine+((@(Block $p 'public static void PlayerTrailStarting';Block $p 'private int ResolveAttachedTrailPart';Block $p 'private static bool ProvenTrailBeamChild';Block $p 'private bool TrailScopeCurrent';Block $p 'private bool TrailBorrowCurrent';Block $p 'public static void PlayerTrailStarted') -join [Environment]::NewLine).Replace('public static void','private static void'))
+$native=[IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerProjectileNativeCapture.cs'))
+if(!(Block $native 'private void OnNetworkProjectileDestroyed').Contains('ForgetDestroyedPlayerShot(projectile);')){throw 'Missing real destroy callback notification'}
+$prod+=[Environment]::NewLine+(Block $p 'private void ForgetDestroyedPlayerShot')
 $shots=[IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerPlayerShots.cs'))
 $prod += [Environment]::NewLine + ((@(Block $shots 'private static bool SameBoundTrailArt';Block $shots 'private static void BindRegisteredTrailArt';Block $shots 'private static void ReadLocalPlayerShot') -join [Environment]::NewLine))
 $cap=Block $p 'private void CaptureLocalPlayerMeshInternal'
@@ -31,7 +34,7 @@ using System;using System.Collections.Generic;
 public class Trail3328 {
  class Obj {public Transform transform {get{return gameObject.transform;}} public G gameObject;public T GetComponent<T>() where T:class {return gameObject==null?null:gameObject.Get<T>();}}
  class G {public Transform transform; public G(){transform=new Transform{go=this};} public Renderer independent; public SpeculativeRigidbody body; public bool activeInHierarchy=true;public byte layer;public MeshFilter filter;public tk2dBaseSprite sprite;public TrailController trail;public BeamController beam;public T Get<T>() where T:class{return body as T ?? filter as T ?? sprite as T ?? trail as T ?? beam as T;}}
- class Projectile:Obj{public tk2dBaseSprite cached;public Color32 DefaultTintColor;public bool HasDefaultTint;public G child;public SpeculativeRigidbody specRigidbody;public object Owner;public bool shadow;public void GetComponentsInChildren<T>(bool inactive,List<T> into) where T:class {into.Clear();var root=GetComponent<T>();if(root!=null)into.Add(root);if(gameObject!=null && gameObject.independent is T)into.Add(gameObject.independent as T);if(child!=null && child.Get<T>()!=null)into.Add(child.Get<T>());}} class SpeculativeRigidbody:Obj{public Vector2 Velocity;public Projectile projectile;} class TrailController:Obj{public SpeculativeRigidbody specRigidbody;}
+ class Projectile:Obj{public bool dead; public static bool operator ==(Projectile a,Projectile b){if(ReferenceEquals(a,b))return true;if(ReferenceEquals(a,null))return b.dead;if(ReferenceEquals(b,null))return a.dead;return false;} public static bool operator !=(Projectile a,Projectile b){return !(a==b);} public override bool Equals(object o){return ReferenceEquals(this,o);} public override int GetHashCode(){return base.GetHashCode();} public tk2dBaseSprite cached;public Color32 DefaultTintColor;public bool HasDefaultTint;public G child;public SpeculativeRigidbody specRigidbody;public object Owner;public bool shadow;public void GetComponentsInChildren<T>(bool inactive,List<T> into) where T:class {into.Clear();var root=GetComponent<T>();if(root!=null)into.Add(root);if(gameObject!=null && gameObject.independent is T)into.Add(gameObject.independent as T);if(child!=null && child.Get<T>()!=null)into.Add(child.Get<T>());}} class SpeculativeRigidbody:Obj{public Vector2 Velocity;public Projectile projectile;} class TrailController:Obj{public SpeculativeRigidbody specRigidbody;}
  class tk2dSpriteCollectionData{public string name;public int GetInstanceID(){return 1;}} static readonly tk2dSpriteCollectionData fixtureCollection=new tk2dSpriteCollectionData();
  class BeamController{} class TrackedLocalBeam{public Projectile projectile;public tk2dBaseSprite bodySprite;public BeamController beam=new BeamController();public bool isSubBeam,resolvedOnce;public NetworkProjectile cachedDesc;} static int PrimaryBeamType(BeamController beam){return beam==null?0:1;}
  class tk2dBaseSprite:Obj {public Vector2 scale;public bool FlipX,FlipY,IsPerpendicular;public float HeightOffGround;public Renderer renderer=new Renderer();public int spriteId;public Color32 color;public tk2dSpriteCollectionData Collection=fixtureCollection;}
@@ -88,7 +91,7 @@ $helpers+="void Ttl(ulong key,float now){var pair=new KeyValuePair<ulong,RemoteP
 $post=@'
  static int count;static void Ok(bool b,string s){if(!b)throw new Exception(s);count++;}
  static G View(){G g=new G();g.sprite=new tk2dBaseSprite{gameObject=g};g.sprite.renderer.gameObject=g;g.filter=new MeshFilter{gameObject=g};g.beam=new BeamController();return g;}
- PlayerTrailSource Start(G g,Projectile owner,NetworkProjectile d){var c=new TrailController{gameObject=g};g.trail=c;owner.Owner=GameManager.Instance.PrimaryPlayer;var s=new PlayerTrailSource{component=c,filter=g.filter,frozenSprite=g.sprite,frozenCollection=g.sprite.Collection,projectile=owner,description=d,originalBody=new SpeculativeRigidbody{projectile=owner},owner=owner.Owner,scope=ShotLeasePort.Lifetime,session=ShotLeasePort.Session,epoch=ShotLeasePort.Epoch,bindingId=ShotLeasePort.LocalBinding()};localPlayerTrails.Add(c,s);CaptureRegisteredPlayerTrail(s,g.sprite);return s;}
+ PlayerTrailSource Start(G g,Projectile owner,NetworkProjectile d){var c=new TrailController{gameObject=g};g.trail=c;owner.Owner=GameManager.Instance.PrimaryPlayer;var s=new PlayerTrailSource{component=c,filter=g.filter,frozenSprite=g.sprite,frozenCollection=g.sprite.Collection,projectile=owner,description=d,originalBody=new SpeculativeRigidbody{projectile=owner},owner=owner.Owner,scope=ShotLeasePort.Lifetime,session=ShotLeasePort.Session,epoch=ShotLeasePort.Epoch,bindingId=ShotLeasePort.LocalBinding()};s.phase=PlayerTrailSource.Phase.DetachedVerifiedAwaitingGeometry;s.frozenRenderer=g.sprite.renderer;localPlayerMeshes.TryGetValue(g.filter,out s.firstRegistration);if(s.firstRegistration!=null){s.firstRegistrationId=s.firstRegistration.frame.shot.id;s.beamSource=s.firstRegistration.isBeam;}localPlayerTrails.Add(c,s);CaptureRegisteredPlayerTrail(s,g.sprite);return s;}
  void Run(bool p2){perfP2Patched=p2;Projectile owner=new Projectile();G ordinary=View(),old=View(),fresh=View();var d=new NetworkProjectile{kind=1,template=27};
  CaptureLocalPlayerMeshInternal(owner,ordinary.sprite,ref d,0,false,false,null);CaptureLocalPlayerMeshInternal(owner,old.sprite,ref d,0,false,false,null);
  uint oldId=localPlayerMeshes[old.filter].frame.shot.id,bodyId=localPlayerMeshes[ordinary.filter].frame.shot.id;var s=Start(old,owner,d);
@@ -154,6 +157,7 @@ $post=@'
   valid.component=null;Ok(ReadPlayerMeshLifetime(child.filter,prior)==LocalMeshRead.Terminal,"own component ends generic child");
   ForgetLocalPlayerMesh(child.filter);Scan(p2);Ok(valid.closed&&pendingPlayerMeshEnds.ContainsKey(id)&&!localPlayerMeshes.ContainsKey(child.filter),"generic own End without reopen");
  }
+ void ForgetLocalPlayerShot(Projectile p){localPlayerShots.Remove(p);}
  void Paired(int mode) {
   Instance=this;
   G root=new G(),child=View(),outside=new G();
@@ -175,7 +179,7 @@ $post=@'
   if(mode==20)localPlayerMeshes[child.filter].frame.part=3;
   if(mode==21)root.beam=new BeamController();
   if(mode==22)root.independent=new Renderer{gameObject=root};
-  if(mode==24||mode==25)localPlayerShots.Remove(owner);
+  if(mode==24||mode==25||mode==26)localPlayerShots.Remove(owner);
   ReadLocalPlayerShot(shot);owner.cached=shot.sampledTrailArt;
   Ok((shot.frame.flags&1)!=0 && shot.sampledTrailArt==(mode==5?root.sprite:child.sprite),"actual pre-detach body sample");
   object state;PlayerTrailStarting(child.trail,true,out state);
@@ -202,11 +206,29 @@ $post=@'
   if(mode==8)shot.productionLease++;
   if(mode==9)child.filter=new MeshFilter{gameObject=child};
   if(mode==10)child.trail.specRigidbody=new SpeculativeRigidbody();
-  if(mode==12||mode==13)child.filter.sharedMesh.indices=new int[6];
+  if(mode==12||mode==13||mode>=26)child.filter.sharedMesh.indices=new int[6];
   PlayerTrailStarted(child.trail,mode!=11,state);
   if((mode>=6&&mode<=11)||mode==14||mode==15||mode==24){Ok(localPlayerTrails.Count==0&&localPlayerMeshes.Count==0,"refuse changed start "+mode);return;}
   if(mode==16){Ok(localPlayerMeshes.Count==0,"no wire for non-quad topology");return;}
-  if(mode==12||mode==13){Ok(localPlayerTrails.Count==1&&localPlayerMeshes.Count==0,"empty pending");if(mode==13)ForgetReusedPlayerMeshes(owner);child.filter.sharedMesh.indices=new int[]{0,1,2,2,1,3};Scan(true);if(mode==13){Ok(localPlayerMeshes.Count==0,"no late bind after reuse");return;}}
+  if(mode>=32){
+   var s=localPlayerTrails[child.trail];bool confirmed=mode==34;
+   if(!confirmed){owner.Owner=new object();ForgetLocalPlayerShot(owner);} // owner setter already retired the mapping
+   ForgetDestroyedPlayerShot(owner); // can confirm only the exact mapping still present
+   owner.dead=mode!=32;Ok(!ReferenceEquals(owner,null)&&(owner==null)==owner.dead,"late scan models native fake-null");
+   child.filter.sharedMesh.indices=new int[]{0,1,2,2,1,3};Scan(mode!=32);
+   Ok(s.originalEnded==confirmed&&(s.wire!=0)==confirmed&&localPlayerMeshes.Count==(confirmed?1:0),"owner retirement without receipt cannot admit in either scan order");
+   if(!confirmed)Ok(s.closed&&s.firstReject!=null,"unconfirmed retired borrow fails closed");return;
+  }
+  if(mode>=30){
+   var s=localPlayerTrails[child.trail];
+   if(mode==31)shot.productionLease++;
+   ForgetDestroyedPlayerShot(owner);
+   Ok(s.originalEnded==(mode==30),"only exact shot id/lease retired by destruction");
+   var fresh=new PlayerShot{frame=new NetworkProjectile{id=99,projectile=owner},productionLease=71};localPlayerShots[owner]=fresh;
+   Scan(true);child.filter.sharedMesh.indices=new int[]{0,1,2,2,1,3};Scan(true);
+   Ok((s.wire!=0)==(mode==30)&&ReferenceEquals(localPlayerShots[owner],fresh)&&fresh.boundTrailArt==null&&shot.boundTrailArt==null,"destroyed old ticket only; new shot untouched");return;
+  }
+  if(mode==12||mode==13||mode>=26){Ok(localPlayerTrails.Count==1&&localPlayerMeshes.Count==0,"empty pending");if(mode!=12){ForgetReusedPlayerMeshes(owner);localPlayerShots.Remove(owner);owner.Owner=new object();root.beam=new BeamController();}if(mode==27)scopeFixture.binding++;if(mode==28)child.sprite.renderer.enabled=false;if(mode==29){object ignored;PlayerTrailStarting(child.trail,true,out ignored);}child.filter.sharedMesh.indices=new int[]{0,1,2,2,1,3};Scan(true);if(mode>=26){Ok(localPlayerMeshes.Count==0,"late bind refused missing ticket/scope/no draw/reused component "+mode);return;}if(mode==13){Ok(localPlayerMeshes.Count==1&&localPlayerTrails[child.trail].wire!=0&&shot.boundTrailArt==null,"late old ticket only, never attach to recycled projectile");return;}}
   var source=localPlayerTrails[child.trail];Ok(source.wire!=0&&SameTrailBinding(source,child.filter,source.binding),"detached captures from frozen source");
   if(mode==25){Ok(source.wire!=0,"unrelated recycle must not veto original pending start");return;}
   Ok(mode==5 ? shot.boundTrailArt==null&&shot.frame.flags==1 : shot.boundTrailArt==child.sprite&&shot.frame.flags==((mode==22||mode==23)?1:0),"only proven sole trail art hidden");
@@ -214,7 +236,7 @@ $post=@'
   if(mode==18)Ok(source.wire==existing,"true hook adopts original registration");
   uint id=source.wire;PlayerTrailStarted(child.trail,true,state);Ok(localPlayerMeshes.Count==1&&source.wire==id,"duplicate callback");
  }
- public static int Test(){for(int i=0;i<26;i++)new Trail3328().Paired(i);new Trail3328().Run(false);new Trail3328().Run(true);new Trail3328().BeamChildHandoff(false);new Trail3328().BeamChildHandoff(true);new Trail3328().GenericChild(false);new Trail3328().GenericChild(true);return count;}
+ public static int Test(){for(int i=0;i<35;i++)new Trail3328().Paired(i);new Trail3328().Run(false);new Trail3328().Run(true);new Trail3328().BeamChildHandoff(false);new Trail3328().BeamChildHandoff(true);new Trail3328().GenericChild(false);new Trail3328().GenericChild(true);return count;}
 }
 '@
 Add-Type -TypeDefinition ($pre+$prod+$capture+$helpers+$post) -WarningAction SilentlyContinue -CompilerOptions '/langversion:5','/nowarn:0649,0169,0414'

@@ -100,7 +100,7 @@ if (-not $isBaseline) {
         'GetSharedPatternIndices','UploadMeshZeroGc','RentPacketBuffer','ReturnPacketBuffer','ReturnSendQueueBuffers',
         'RentFrameVertexArrays','ReturnFrameVertexArrays','RentPlayerMeshFrame','ReturnPlayerMeshFrame',
         'DiscoverLocalPlayerMeshesFromRegistry','CaptureLocalPlayerMeshInternal',
-        'startingTrails','TrailBorrowCurrent','ProvenTrailBeamChild','SameTrailBinding','CaptureRegisteredPlayerTrail',
+        'startingTrails','TrailScopeCurrent','TrailBorrowCurrent','ProvenTrailBeamChild','SameTrailBinding','CaptureRegisteredPlayerTrail',
         'SamePlayerMeshAssetHeader','SameMeshPayloadHeader',
         'SpriteDefMatchesFrameUv','TryExtractAtlasFromProjectile','EnsureGlobalBeamAtlasIndex',
         'CollectBeamPrefabsFromModule','BeamAtlasMissMatches','ResolveGenericBeamAtlas','ResolveGenericBeamProjectileForDispersal',
