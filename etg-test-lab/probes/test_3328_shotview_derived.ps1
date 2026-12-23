@@ -93,8 +93,8 @@ public static string Run(){var p=active=new P3();p.gateGun.CurrentOwner=p.gateOw
 var a=new Projectile{id=7,Owner=p.gateOwner};var b=new Projectile{id=8,SpawnedFromOtherPlayerProjectile=true};
 C(p.ViewBorrowField(a)==""&&p.ViewBorrowField(new Beam())=="","unknown view");C(BeginDerived(a,b)==null,"unknown parent");
 int ag=p.ObserveNativeBorrow(a);C(BeginDerived(a,b)==null,"unrooted");p.nativeBorrow.Add(ag);var e=BeginDerived(a,b);C(e!=null&&e.ChildGen>0,"birth");
-FinishDerived(e);b.Owner=new object();FinishDerived(e);C(p.rows.Count==0&&p.ViewBorrowField(b)=="","foreign owner");
-b.Owner=p.gateOwner;C(p.ViewBorrowField(b)==",\"borrowGen\":"+e.ChildGen,"known view");FinishDerived(e);FinishDerived(e);C(p.rows.Count==1,"duplicate");
+FinishDerived(e);b.Owner=new object();FinishDerived(e);C(!e.Accepted && p.rows.Count==0&&p.ViewBorrowField(b)=="","foreign owner");
+b.Owner=p.gateOwner;C(p.ViewBorrowField(b)==",\"borrowGen\":"+e.ChildGen,"known view");FinishDerived(e);C(e.Accepted,"finished owned");FinishDerived(e);C(p.rows.Count==1,"duplicate");
 var c=new Projectile{id=9,Owner=p.gateOwner,SpawnedFromOtherPlayerProjectile=true};var f=BeginDerived(b,c);C(f!=null,"nested");
 p.gateBorrow[c]=++p.nextBorrow;FinishDerived(f);C(p.rows.Count==1,"reborrow");f=BeginDerived(b,c);p.derivedEpoch++;FinishDerived(f);C(p.rows.Count==1,"case");
 p.gateBorrow[b]=0;C(p.ViewBorrowField(b)=="","zero view");return p.rows[0];}}
@@ -116,3 +116,97 @@ foreach($i in 0..2){$x=$mr[$i];$v=$expected[$i]
  $x.meshWire -ne $v[2] -or $x.part -ne $v[3] -or $x.filter -ne $v[4]){throw "mesh payload $i"}}
 'PASS mesh_source_wire: 3 exact 7-field rows across 2 cases; part 3 + nonprimary part 0 once; fail-closed guards'
 
+# Use the exact production decision methods. No replacement LifeEmit or artificial success row.
+$impl='using System; public class L3400 {'+(Part '    sealed class LifeBudget' '    LifeBudget lifeBudget')+(Part '    static bool LifeScale(' '    Life LifeFind(')+(Part '    static bool LifeNext(' '    static void LifeSpawned(')
+$impl+=@"
+ public static void Run(){
+ var b=new LifeBudget();for(int i=0;i<2052;i++)if(b.TakeLine()!=(i<2047))throw new Exception("line budget");
+ if(b.Lines+1!=2048 || b.OverflowLines!=5)throw new Exception("window cap/overflow");
+ for(int i=0;i<259;i++)if(b.TakeObject()!=(i<256))throw new Exception("object budget");
+ if(b.Objects!=256||b.OverflowObjects!=3)throw new Exception("object overflow");
+ if(!LifeScale(-1,2,3)||LifeScale(1,0,1)||LifeScale(float.NaN,1,1)||LifeScale(1,1,float.PositiveInfinity))throw new Exception("geometry");
+ if(!LifeNext(7,8,8)||LifeNext(7,8,9)||LifeNext(7,7,7)||LifeNext(0,1,1))throw new Exception("frozen invocation");
+ }}
+"@
+Add-Type -TypeDefinition $impl -CompilerOptions '/langversion:5'
+[L3400]::Run()
+'PASS #3400 cumulative budget: 2052 attempts -> 2047 data + 1 reserved summary, 5 overflow; 259 objects -> 256 + 3; signed/zero/nonfinite scale; exact vs nested generation'
+# Execute the actual sampler, ownership check and emitter against a small Unity-shaped hierarchy.
+# The same GameObject supplies a valid MeshFilter to every renderer kind, including the counterexample.
+$sample=@'
+using System; using System.Collections.Generic; using System.Diagnostics; using System.Globalization;
+public class Renderer3400 {
+ struct Vector3 {
+  public float x,y,z; public Vector3(float a,float b,float c){x=a;y=b;z=c;}
+  public static Vector3 operator -(Vector3 a,Vector3 b){return new Vector3(a.x-b.x,a.y-b.y,a.z-b.z);}
+  public static Vector3 Cross(Vector3 a,Vector3 b){return new Vector3(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);}
+  public float sqrMagnitude{get{return x*x+y*y+z*z;}}
+ }
+ class Transform{public Vector3 lossyScale=new Vector3(1,1,1),position=new Vector3();}
+ enum MeshTopology{Triangles}
+ class Mesh{public bool isReadable=true; public int subMeshCount=1; public Vector3[] vertices={new Vector3(),new Vector3(1,0,0),new Vector3(0,1,0)};
+  public int vertexCount{get{return vertices.Length;}} public MeshTopology GetTopology(int k){return MeshTopology.Triangles;}public int[] GetTriangles(int k){return new[]{0,1,2};}}
+ class MeshFilter{public Mesh sharedMesh;}
+ class GameObject{public MeshFilter filter=new MeshFilter();public bool activeInHierarchy=true;public int layer=22;}
+ class tk2dBaseSprite{public int spriteId=0;}
+ class Renderer{public Projectile parent;public GameObject gameObject;public Transform transform=new Transform();public bool enabled=true,isVisible=true;
+  public T GetComponentInParent<T>() where T:class{return parent as T;}public T GetComponent<T>() where T:class{return gameObject.filter as T;}public int GetInstanceID(){return 23;}}
+ class MeshRenderer:Renderer{} class SkinnedMeshRenderer:Renderer{public Mesh sharedMesh;}
+ class OtherRenderer:Renderer{}
+ class Projectile{public GameObject gameObject=new GameObject();public Transform transform=new Transform();public tk2dBaseSprite sprite=null;
+  public Renderer[] renderers;public T[] GetComponentsInChildren<T>(bool inactive){return (T[])(object)renderers;}public T GetComponentInChildren<T>(bool inactive) where T:class{return null;}}
+ static class Time{public static int frameCount=4;}
+ class Edge{public Projectile Child;public int Epoch=1,ChildGen=1;}
+ class Life{public Edge Edge;public string Key="\"test\":true";public int Born=1,Last=-1;public bool Finished=true,Ended=false,Fault,Collision=false,Entered=false,Drawn,Camera;}
+ class Row{public long stamp;public int frame,floor;public string room,type,payload;}
+ bool gateArmed=true,gateLocal=true,running=true;int derivedEpoch=1,lifeQueued,floor=1;string roomName="fixture";object gate=new object();
+ Dictionary<Projectile,Life> life=new Dictionary<Projectile,Life>();Dictionary<Projectile,int> gateBorrow=new Dictionary<Projectile,int>();Queue<Row> rows=new Queue<Row>();
+ static string Quote(string v){return "\""+v+"\"";} static string Num(int n){return n.ToString(CultureInfo.InvariantCulture);}static string Yes(bool v){return v?"true":"false";}
+'@
+$sample+=(Part '    sealed class LifeBudget' '    static void LifeReturn(')+(Part '    static string LifePosition(' '    void LateUpdate(')+(Part '    static bool Visible(Renderer r)' '    // All census members are fields.')
+$sample+=@'
+ public static string[] Cases(){
+  var p=new Renderer3400();var source=new Projectile();var shape=new Mesh();source.gameObject.filter.sharedMesh=shape;
+  var skinned=new SkinnedMeshRenderer{parent=source,gameObject=source.gameObject,sharedMesh=null};
+  var ordinary=new MeshRenderer{parent=source,gameObject=source.gameObject};
+  var other=new OtherRenderer{parent=source,gameObject=source.gameObject};
+  var life=new Life{Edge=new Edge{Child=source}};p.life[source]=life;p.gateBorrow[source]=1;
+  source.renderers=new Renderer[]{skinned};p.LifeSample(life,"skinned_null");
+  source.renderers=new Renderer[]{other};p.LifeSample(life,"unsupported");
+  source.renderers=new Renderer[]{ordinary};p.LifeSample(life,null);
+  p.LifeSample(life,null); // sticky first geometry cannot be emitted twice
+  var fresh=new Life{Edge=new Edge{Child=source}};p.life[source]=fresh;
+  source.gameObject.filter.sharedMesh=null;skinned.sharedMesh=shape;source.renderers=new Renderer[]{skinned};
+  p.LifeSample(fresh,null);
+  var output=new List<string>();foreach(var row in p.rows)output.Add(row.payload);return output.ToArray();
+ }}
+'@
+Add-Type -TypeDefinition $sample -CompilerOptions '/langversion:5'
+$rr=@([Renderer3400]::Cases() | ForEach-Object { $_ | ConvertFrom-Json })
+if($rr.Count -ne 4){throw "sampler row count $($rr.Count)"}
+foreach($i in 0..3){
+ $x=$rr[$i];$r=$x.renderers[0];$expectedPositive=$i -ge 2
+ $kind=@('SkinnedMeshRenderer','OtherRenderer','MeshRenderer','SkinnedMeshRenderer')[$i]
+ $stage=@('skinned_null','unsupported','first_geometry','first_geometry')[$i]
+ if($x.stage -cne $stage -or $x.firstGeometry -ne $expectedPositive -or $x.drawableObserved -ne $expectedPositive -or
+    $x.firstCamera -ne $expectedPositive -or $x.renderers.Count -ne 1 -or !($r.rendererType.EndsWith('+'+$kind))){throw "renderer case $i"}
+ if($expectedPositive){if($r.readableMesh -ne $true -or $r.nondegenerateTriangle -ne $true -or $r.triangleIndices -ne 3){throw "positive geometry $i"}}
+ elseif($null -ne $r.readableMesh -or $null -ne $r.nondegenerateTriangle -or $null -ne $r.triangleIndices){throw "foreign geometry $i"}
+}
+'PASS #3400 production LifeSample/LifeEmit: skinned null + valid sibling filter and unknown renderer give no firstGeometry; MeshRenderer filter and skinned own mesh each emit first_geometry once'
+function Has([string]$v,[string]$n){if(!$v.Contains($n)){throw $n}}
+$find=Part '    Life LifeFind(' '    void LifeEmit('
+Has $find 's==null || !life.TryGetValue';Has $find '!w.Finished'
+$cap=Part '    static void LifeCapture(' '    static void LifeAdmission('
+Has $cap '__0==null';Has $cap 'capture_guard_detail_available';if($cap.Contains('.sprite') -or $cap.Contains('GetComponent')){throw 'reads native components in capture prefix'}
+$emit=Part '    void LifeEmit(' '    static void LifeReturn('
+Has $emit '!lifeBudget.TakeLine()';Has $emit 'rows.Enqueue(';Has (Part '    static void LifeReturn(' '    static string LifePosition(') '!e.Accepted'
+$flush=Part '    void FlushBatch(' '    static string EventPath('
+if($flush.Contains('lifeBudget')){throw 'flush modified per-window budget'}
+$geo=Part '    void LifeSample(' '    void LateUpdate('
+foreach($n in 'r.transform.lossyScale','LifeScale(scale.x,scale.y,scale.z)','m.isReadable','rendererType','Vector3.Cross','rendererScanTruncated'){Has $geo $n}
+$collision=Part '    static void LifeCollision(' '    static void LifeDestroyBefore('
+Has $collision '"collision_arg_call"';if($collision.Contains('.Ended')){throw 'collision treated as terminal'}
+$close=Part '    static void LifeClose()' '    void InstallLife('
+foreach($n in 'overflow_lines','overflow_objects','b.Lines+1','window_summary'){Has $close $n}
+'PASS #3400 static hook wiring: Unity null guard, no capture sprite access; finished owner gate, real queue/budget/flush, geometry observation, nonterminal collision and window summary'
