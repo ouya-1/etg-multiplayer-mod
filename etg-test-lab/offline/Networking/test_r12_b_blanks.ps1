@@ -97,7 +97,7 @@ $cs=$cs.Replace('private int applyingFreezeHitSlot = -1;', 'private readonly Fre
     Replace('class SilencerItem {','class SilencerItem : PickupObject {').
     Replace('static class PickupObjectDatabase {','class PickupObjectDatabase { public static PickupObjectDatabase Instance=new PickupObjectDatabase(); public List<PickupObject> Objects=new List<PickupObject>{new Gun()};').
     Replace('private class Peer {','internal class Peer {').
-    Replace('public int assignedSlot;', 'public int assignedSlot; public Guid participantId,incarnationId; public bool checkpointDeflate,playerShotShell,stablePoof,recoveryRequired,hostResumeRequired;').
+    Replace('public int assignedSlot;', 'public int assignedSlot; public Guid participantId,incarnationId; public bool checkpointDeflate,playerShotShell,stablePoof,recoveryRequired,hostResumeRequired,associatedMeshes;').
     Replace('private void LogBoth(string msg) {}','string logged; private void LogBoth(string msg){logged=msg;}')
 $cs+=Part $r9 'private readonly OriginBindingTable originBindings' 'private void EnsureWireSession('
 if (!$cs.Contains('SessionAdmissionTransitionsCore sessionAdmission')) { $cs += 'readonly SessionAdmissionTransitionsCore sessionAdmission=new SessionAdmissionTransitionsCore();' }
@@ -109,6 +109,8 @@ foreach ($name in 'AcceptWireSession','wireAdmission','wireSessionId','wireSessi
     'BuildSlotAssignment','TickParticipantHello','HandleParticipantHello','LocalContentFingerprint','LocalOriginBinding','BindPeerOrigin') {
     $cs += Exact-R12Member SessionAuthorityAccess EtgMultiplayerPlugin $name
 }
+$cs += Exact-R12Member PlayerMeshes EtgMultiplayerPlugin PlayerMeshIdCursorCore
+$cs += Exact-R12Member PlayerMeshes EtgMultiplayerPlugin playerMeshIdCursor
 $cs += Exact-R12Member ModNetworkHeartbeat EtgMultiplayerPlugin boundPort
 $port = Exact-R12Member SessionAuthorityAccess EtgMultiplayerPlugin ParticipantIdentityPort -Syntax
 $cs += 'internal struct ParticipantIdentityPort {' + [Environment]::NewLine

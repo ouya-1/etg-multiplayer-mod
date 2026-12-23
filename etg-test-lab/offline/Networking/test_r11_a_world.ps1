@@ -24,6 +24,8 @@ $inputs += 'BigShotgunWire','PacketInput','GoopBaselineReceiptCore','WireSession
     ForEach-Object { Get-T3Path $_ }
 $r11Admission += @(
     Get-T3Members Identity 'wireAdmission wireSessionId'
+    Get-T3Members PlayerMeshes 'PlayerMeshIdCursorCore playerMeshIdCursor'
+    Get-T3Members Session 'disabledMeshAssignmentWire disabledMeshAssignmentBinding AdmittedMeshAssignment/1'
     Get-T3Members Session sessionAdmission
     Get-T3Members ClientRecoveryGateCore 'clientRecoveryGate clientRecoveryRequired'
     Get-T3Members CoopRecoveryInteractionCore coopRecoveryInteraction
@@ -79,6 +81,7 @@ public partial class EtgMultiplayerPlugin {
         public Guid incarnationId=Guid.NewGuid(), participantId=Guid.NewGuid();
         public uint originBinding, connectionGeneration=3;
         public int assignedSlot=1, environmentInFlight;
+        public Guid marker77Wire; public uint marker77Binding,marker77Generation; public PeerHandle marker77Handle; public bool associatedMeshes;
         public bool recoveryRequired, hostResumeRequired, checkpointDeflate, playerShotShell, stablePoof;
         public float lastRx;
         public EnvironmentTransactionLedger environmentLedger=new EnvironmentTransactionLedger();

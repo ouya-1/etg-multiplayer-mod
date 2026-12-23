@@ -105,6 +105,7 @@ $code = @(
         "static class $other { internal static bool TryValidate(byte[] d,int o,int n,byte op,W15Entry e,out bool v) { return $boundary.TryValidate(d,o,n,op,e,out v); } }"
     }
     'enum DamageCategory { Unstoppable = 5 }'
+    & (Join-Path $PSScriptRoot 'contracts/test_packet_combat.ps1') -MeshProjection Codec
     foreach ($type in ($types.Trim() -split '\s+')) { TypeSource $type }
     # These three files also contain scene types; retain their real constants and wire computations.
     foreach ($type in 'BlackHolePresentationWire','InstantSingleVisualWire','ProjectileReflectionObservationCodec') {

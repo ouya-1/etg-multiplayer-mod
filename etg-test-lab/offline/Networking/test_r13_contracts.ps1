@@ -276,6 +276,43 @@ $accountParams = '(IPortp,ReceivedPacketreceived,outlongreceivedTicks,outbyteinn
 $deferredParams = '(IPortp,refReceivedPacketreceived,refintattempts)'
 $steamGateParams = '(IPortp,PeerHandlefrom,byte[]data,intoffset,intcount)'
 $steamDenialReason = 'steam-roster-denial-does-not-reject-before-dispatch'
+# Find the actual fallback, not just an arbitrary if followed by two sends.
+function Get-R13SendFallback($method) {
+    if ($null -eq $method) { return }
+    $condition = 'IsClient||!TeamEntryWire.AssociationTransportReady||pkt==null' +
+        '||pkt.Length!=TeamEntryWire.AssignmentSize+17||pkt[4]!=MsgSlotAssign' +
+        '||!TeamEntryWire.Valid(pkt,ProtocolRevision)||!peers.TryGetValue(to,outsource)' +
+        '||source==null||!source.handle.Equals(to)||!source.associatedMeshes'
+    foreach ($branch in $method.Body.Statements) {
+        if ($branch -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -or
+            $branch.Else -or (Get-R13Tokens $branch.Condition) -cne $condition) { continue }
+        $exit = $branch.Statement
+        if ($exit -is [Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax] -and $exit.Statements.Count -eq 1) { $exit = $exit.Statements[0] }
+        if ($exit -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax] -and
+            (Get-R13Tokens $exit) -ceq 'returnTrySendTo(pkt,to);') { $branch }
+    }
+}
+# Match the storage being written or exposed, not incidental reads such as
+# table[to]. Cover escaped identifiers, nested lvalues and tuple assignment.
+function Test-R13SendInputStorage($expression) {
+    while ($null -ne $expression) {
+        if ($expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]) {
+            return $expression.Identifier.ValueText -cin @('pkt','to')
+        }
+        if ($expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.TupleExpressionSyntax]) {
+            foreach ($part in $expression.Arguments) {
+                if (Test-R13SendInputStorage $part.Expression) { return $true }
+            }
+            return $false
+        }
+        if ($expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax] -or
+            $expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -or
+            $expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.ElementAccessExpressionSyntax]) {
+            $expression = $expression.Expression
+        } else { return $false }
+    }
+    return $false
+}
 function Get-R13SteamDeniedBranch($method) {
     if ($null -eq $method) { return }
     $branches = @($method.Body.Statements | Where-Object {
@@ -379,7 +416,39 @@ function Get-TransportWiringReasons([hashtable]$text) {
     $sendTree = New-R13Syntax $text['send']
     $sendFlow = Get-R13Method $sendTree SendCoalesceFlow TrySendTo '(IPortport,byte[]pkt,PeerHandleto)'
     $sendModel = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('R13SendReachability').AddSyntaxTrees([Microsoft.CodeAnalysis.SyntaxTree[]]@($sendTree)).GetSemanticModel($sendTree)
-    if (!(Test-R13Forward $sendTo 'returnTrySendTo(pkt,to);') -or
+    $nodes = @(if ($sendTo) { $sendTo.Body.DescendantNodes() })
+    $returns = @($nodes | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax] } | ForEach-Object { Get-R13Tokens $_ })
+    $sendPortModel=[Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('R13SendPortReachability').AddSyntaxTrees([Microsoft.CodeAnalysis.SyntaxTree[]]@($ports)).GetSemanticModel($ports)
+    # Reject unknown callees, including forwarding helpers with no "Send" in their
+    # name. Only these reads/comparisons and the two canonical sends belong here.
+    $allowedTargets = @('TrySendTo','TeamEntryWire.Valid','peers.TryGetValue','source.handle.Equals',
+        'ReadParticipantId','BitConverter.ToUInt32','ReferenceEquals')
+    $unexpectedCalls = @($nodes | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+        (Get-R13Tokens $_.Expression) -cnotin $allowedTargets
+    })
+    # Call text alone does not prove that either send still has its original
+    # inputs. Check the complete method, including statements before the guard.
+    $inputWrites = @(foreach ($node in $nodes) {
+        $target = if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax]) { $node.Left }
+            elseif ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.ArgumentSyntax] -and
+                $node.RefKindKeyword.ValueText -cin @('ref','out')) { $node.Expression }
+            elseif ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.RefExpressionSyntax]) { $node.Expression }
+            elseif (($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.PrefixUnaryExpressionSyntax] -or
+                $node -is [Microsoft.CodeAnalysis.CSharp.Syntax.PostfixUnaryExpressionSyntax]) -and
+                $node.OperatorToken.Text -cin @('++','--','&')) { $node.Operand }
+        if (Test-R13SendInputStorage $target) { $node }
+    })
+    $fallback = @(Get-R13SendFallback $sendTo)
+    $jumps = @($nodes | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.GotoStatementSyntax] })
+    # The fallback returns immediately. Only fallthrough can reach the normal
+    # send and its final return; count and reachability alone cannot prove this.
+    $guardedSend = $fallback.Count -eq 1 -and $jumps.Count -eq 0 -and $unexpectedCalls.Count -eq 0 -and $inputWrites.Count -eq 0 -and
+        $returns.Count -eq 2 -and $returns[0] -ceq 'returnTrySendTo(pkt,to);' -and $returns[1] -ceq 'returnresult;' -and
+        (Get-R13CallCount $sendTo 'TrySendTo') -eq 2 -and
+        (Test-R13Order $sendPortModel $sendTo.Body @((Get-R13Tokens $fallback[0]),'SendResultresult=TrySendTo(pkt,to);','returnresult;')) -and
+        @($sendTo.Body.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax] -and (Get-R13Tokens $_.Left) -ceq 'result' }).Count -eq 0
+    if (!$guardedSend -or
         !(Test-R13Forward $trySendTo 'returnSendCoalesceFlow.TrySendTo(this,pkt,to);') -or
         !(Test-R13Forward $sendPort 'returnactiveTransport.TrySend(handle,policy,buffer,offset,count);') -or
         (Get-R13CallCount $sendFlow 'port.Send') -ne 1 -or
@@ -493,6 +562,11 @@ if (@(Get-TransportWiringReasons $mutated).Count -eq 0) { $transportControl++ }
 
     foreach ($entry in @(
         @{ label='send-to-bypasses-try-send'; from='return TrySendTo(pkt, to);'; to='return default(SendResult);' },
+        @{ label='associated-send-bypasses-try-send'; from='SendResult result = TrySendTo(pkt, to);'; to='SendResult result = default(SendResult);' },
+        @{ label='associated-send-appends-active-transport'; from='SendResult result = TrySendTo(pkt, to);'; to='SendResult result = TrySendTo(pkt, to); activeTransport.TrySend(to, default(TransportSendPolicy), pkt, 0, pkt.Length);' },
+        @{ label='fallback-send-adds-active-transport'; from='return TrySendTo(pkt, to);'; to='{ activeTransport.TrySend(to, default(TransportSendPolicy), pkt, 0, pkt == null ? 0 : pkt.Length); return TrySendTo(pkt, to); }' },
+        @{ label='associated-send-appends-udp-transport'; from='SendResult result = TrySendTo(pkt, to);'; to='SendResult result = TrySendTo(pkt, to); udpTransport.TrySend(to, default(TransportSendPolicy), pkt, 0, pkt.Length);' },
+        @{ label='associated-send-appends-broadcast-helper'; from='SendResult result = TrySendTo(pkt, to);'; to='SendResult result = TrySendTo(pkt, to); BroadcastPacket(pkt);' },
         @{ label='try-send-bypasses-coalesce-flow'; from='return SendCoalesceFlow.TrySendTo(this, pkt, to);'; to='return default(SendResult);' }
     )) {
         foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
@@ -501,6 +575,27 @@ if (@(Get-TransportWiringReasons $mutated).Count -eq 0) { $transportControl++ }
         if (@(Get-TransportWiringReasons $mutated) -cnotcontains 'send-path-does-not-use-the-selected-transport') { $transportControl++ }
         else { Write-Host "R13_TRANSPORT_CONTROL $($entry.label) rejected" }
     }
+    foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
+    # Move, do not duplicate, the existing declaration: both send sites, both
+    # returns and all marker bookkeeping survive this independent order mutant.
+    $controlOwner = Get-R13Method (New-R13Syntax $r133['ports']) EtgMultiplayerPlugin SendTo '(byte[]pkt,PeerHandleto)'
+    $controlFallback = @(Get-R13SendFallback $controlOwner)
+    $controlSend = @($controlOwner.Body.Statements | Where-Object { (Get-R13Tokens $_) -ceq 'SendResultresult=TrySendTo(pkt,to);' })
+    if ($controlFallback.Count -ne 1 -or $controlSend.Count -ne 1 -or
+        $controlFallback[0].Span.End -gt $controlSend[0].SpanStart) { throw 'Missing or unordered normal-send movement anchors' }
+    $span = $controlSend[0].Span
+    $mutated['ports'] = $r133['ports'].Remove($span.Start,$span.Length).Insert(
+        $controlFallback[0].SpanStart,$r133['ports'].Substring($span.Start,$span.Length) + ' ')
+    $orderReasons = @(Get-TransportWiringReasons $mutated)
+    if ($orderReasons.Count -ne 1 -or $orderReasons[0] -cne 'send-path-does-not-use-the-selected-transport') { $transportControl++ }
+    else { Write-Host 'R13_TRANSPORT_CONTROL normal-send-before-fallback rejected' }
+    # Independent of movement: insert only the destination rewrite into clean
+    # source; leave both calls, the fallback condition and marker logic intact.
+    foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
+    $mutated['ports'] = $r133['ports'].Insert($controlFallback[0].SpanStart,'to = default(PeerHandle); ')
+    $rewriteReasons = @(Get-TransportWiringReasons $mutated)
+    if ($rewriteReasons.Count -ne 1 -or $rewriteReasons[0] -cne 'send-path-does-not-use-the-selected-transport') { $transportControl++ }
+    else { Write-Host 'R13_TRANSPORT_CONTROL send-to-rewrites-destination rejected' }
     foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
     $mutated['directory'] = $r133['directory'] -replace 'port\.Lobby\.ExpectedLobbyMember\(', 'AlwaysExpected('
     if (@(Get-TransportWiringReasons $mutated).Count -eq 0) { $transportControl++ }
