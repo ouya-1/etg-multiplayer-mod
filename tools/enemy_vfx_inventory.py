@@ -10,8 +10,8 @@ Inputs are the local discovery artifacts <repo>/docs/current/enemy-presentation-
 is the checkout that still holds them.
 
 usage: python -I tools/enemy_vfx_inventory.py <repo> <out.json> <ticket> [<ticket> ...]
-The #368 fixture tests/fixtures/enemy-roster/vfx-inventory-368.json was produced byte-for-byte with the 38
-tickets listed in tests/fixtures/enemy-roster/README.md.
+The #368 fixture etg-test-lab/fixtures/enemy-roster/vfx-inventory-368.json was produced byte-for-byte with the 38
+tickets listed in etg-test-lab/fixtures/enemy-roster/README.md.
 """
 import io
 import json

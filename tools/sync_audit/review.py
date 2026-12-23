@@ -16,6 +16,40 @@ def animator_edge_allowed(edge):
         ("$.library", "$.ChildAnimator"))
 
 
+# Logical text is for shape checks only. Physical evidence keeps the actual
+# fragment's baseline hash and line coordinates; unrelated prefixed files
+# such as GoopWire and Currency helpers are not part of these partials.
+REVIEW_PARTS = {
+    "src/EtgMultiplayerWeapons.cs": (
+        "WeaponDescriptorWire", "WeaponRemoteOperation", "WeaponRemoteVisual",
+        "WeaponNativeVfx", "WeaponReloadScene", "WeaponLifeOrb"),
+    "src/EtgMultiplayerGoop.cs": (
+        "GoopDefinitionsSync", "GoopCaptureHooks", "GoopLiveJournal",
+        "GoopReplayApply", "GoopRecovery"),
+    "src/EtgMultiplayerCurrency.cs": (
+        "CurrencyClaims", "CurrencyWorldView", "CurrencyAnnounceRuntime",
+        "CurrencyBaseline", "CurrencyDurability", "CurrencyPacketAdapters"),
+}
+
+
+def review_parts(project, baseline, relative):
+    paths = [project / relative]
+    siblings = [project / "src" / ("EtgMultiplayer" + part + ".cs")
+                for part in REVIEW_PARTS.get(relative, ())]
+    if any(path.exists() or str(path) in baseline for path in siblings):
+        paths.extend(siblings)
+    for path in paths:
+        if not path.is_file() or path.is_symlink() or digest(path) != baseline.get(str(path)):
+            raise ValueError("Review input changed or absent from baseline: " + str(path))
+        yield path, path.read_text(encoding="utf-8-sig")
+
+
+def review_source(project, baseline, relative):
+    if relative not in REVIEW_PARTS:
+        return (project / relative).read_text(encoding="utf-8-sig")
+    return "\n".join(source for _, source in review_parts(project, baseline, relative))
+
+
 def anchor(project, baseline, relative, text):
     path = project / relative
     if path.suffix != ".cs":
@@ -33,6 +67,10 @@ def anchor(project, baseline, relative, text):
     found = [i + 1 for i, line in enumerate(lines) if first in line
              and text in "\n".join(lines[i:i + width])]
     if not found:
+        if relative in REVIEW_PARTS:
+            for part, source in review_parts(project, baseline, relative):
+                if part != path and text in source:
+                    return anchor(project, baseline, part.relative_to(project).as_posix(), text)
         raise ValueError("Review anchor absent: " + str(path) + " :: " + text)
     return {"path": str(path), "sha256": current, "lines": found, "text": text,
             "basis": "human_source_review_checked_against_frozen_bytes"}
@@ -2498,6 +2536,12 @@ def build(out):
     samples = json.loads((out / "sample-selection.json").read_text())
     anchors = {}
 
+    def src(name):
+        return review_source(project, baseline, "src/" + name)
+
+    currency_source = src("EtgMultiplayerCurrency.cs")
+    goop_source = src("EtgMultiplayerGoop.cs")
+
     def ev(key, relative, text):
         anchors[key] = anchor(project, baseline, relative, text)
 
@@ -2510,16 +2554,16 @@ def build(out):
     intro_state = mimic_intro_state(intro_sources)
     states["mimicIntro"] = intro_state["state"]
     weapons = "src/EtgMultiplayerWeapons.cs"
-    weapon_review = weapon_states((project / weapons).read_text(encoding="utf-8-sig"))
+    weapon_review = weapon_states(review_source(project, baseline, weapons))
     states.update({"weapon_" + name: state for name, state in weapon_review["states"].items()})
     weapon_tick_review = weapon_tick_state({
-        name: (project / "src" / name).read_text(encoding="utf-8-sig") for name in WEAPON_TICK_SHAPES})
+        name: src(name) for name in WEAPON_TICK_SHAPES})
     states["weaponTickPresentation"] = weapon_tick_review["state"]
     bandwidth_review = bandwidth_state({
         name: (project / "src" / name).read_text(encoding="utf-8-sig") for name in BANDWIDTH_SHAPES})
     states["transportBandwidth"] = bandwidth_review["state"]
     goop_allocation_review = goop_allocation_state(
-        (project / "src/EtgMultiplayerGoop.cs").read_text(encoding="utf-8-sig"))
+        goop_source)
     states["goopAllocation"] = goop_allocation_review["state"]
     audio_capture_review = audio_capture_state({
         name: (project / "src" / name).read_text(encoding="utf-8-sig")
@@ -2577,29 +2621,29 @@ def build(out):
         if (project / "src" / name).exists() else "" for key, name in AUDIO_PLAYBACK_FILES.items()})
     states["authoredAudioLifecycleOrder"] = audio_lifecycle_order_review["state"]
     recovery_baseline_review = recovery_baseline_state(
-        (project / "src/EtgMultiplayerCurrency.cs").read_text(encoding="utf-8-sig"))
+        currency_source)
     states["recoveryIncomePrerequisites"] = recovery_baseline_review["state"]
     recovery_durability_review = recovery_durability_state({
-        name: (project / "src" / name).read_text(encoding="utf-8-sig") for name in RECOVERY_DURABILITY_SHAPES})
+        name: src(name) for name in RECOVERY_DURABILITY_SHAPES})
     states["recoveryIncomeDurability"] = recovery_durability_review["state"]
     recovery_journal_income_review = recovery_journal_income_state({
-        name: (project / "src" / name).read_text(encoding="utf-8-sig") for name in RECOVERY_JOURNAL_INCOME_FILES})
+        name: src(name) for name in RECOVERY_JOURNAL_INCOME_FILES})
     states["recoveryJournalIncome"] = recovery_journal_income_review["state"]
     recovery_inventory_failure_sources = {
         name: (project / "src" / name).read_text(encoding="utf-8-sig") for name in RECOVERY_INVENTORY_FAILURE_FILES}
     recovery_inventory_failure_review = recovery_inventory_failure_state(recovery_inventory_failure_sources)
     states["recoveryInventoryFailure"] = recovery_inventory_failure_review["state"]
     goop_player_step_review = goop_player_step_state(
-        (project / "src/EtgMultiplayerGoop.cs").read_text(encoding="utf-8-sig"))
+        goop_source)
     states["goopPlayerStep"] = goop_player_step_review["state"]
     receive_admission_review = receive_admission_state(
         (project / "src/EtgMultiplayerMod.cs").read_text(encoding="utf-8-sig"))
     states["receiveAdmission"] = receive_admission_review["state"]
     recovery_coin_review = recovery_coin_state(
-        (project / "src/EtgMultiplayerCurrency.cs").read_text(encoding="utf-8-sig"))
+        currency_source)
     states["recoveryLiveCoins"] = recovery_coin_review["state"]
     coin_identity_review = recovery_coin_identity_state(
-        (project / "src/EtgMultiplayerCurrency.cs").read_text(encoding="utf-8-sig"))
+        currency_source)
     states["recoveryCoinIdentity"] = coin_identity_review["state"]
     floor_readiness_review = floor_readiness_state(
         (project / "src/EtgMultiplayerFloors.cs").read_text(encoding="utf-8-sig"),
@@ -2609,45 +2653,45 @@ def build(out):
         (project / "src/EtgMultiplayerFloors.cs").read_text(encoding="utf-8-sig"))
     states["floorDeadline"] = floor_deadline_review["state"]
     coin_terminal_review = coin_terminal_state(
-        (project / "src/EtgMultiplayerCurrency.cs").read_text(encoding="utf-8-sig"),
+        currency_source,
         (project / "src/EtgMultiplayerIncome.cs").read_text(encoding="utf-8-sig"))
     states["recoveryCoinTerminal"] = coin_terminal_review["state"]
     coin_admission_review = coin_admission_state(
-        (project / "src/EtgMultiplayerCurrency.cs").read_text(encoding="utf-8-sig"))
+        currency_source)
     states["recoveryCoinAdmission"] = coin_admission_review["state"]
     coin_order_review = coin_order_state(
-        (project / "src/EtgMultiplayerCurrency.cs").read_text(encoding="utf-8-sig"))
+        currency_source)
     states["recoveryCoinOrder"] = coin_order_review["state"]
     coin_snapshot_review = coin_snapshot_state({
-        name: (project / "src" / name).read_text(encoding="utf-8-sig")
+        name: src(name)
         for name in (*COIN_SNAPSHOT_SHAPES, "EtgMultiplayerCurrency.cs",
                      "EtgMultiplayerMod.cs", "EtgMultiplayerProtocol.cs")
         if (project / "src" / name).exists()})
     states["recoveryCoinSnapshot"] = coin_snapshot_review["state"]
-    coin_adopt_review = coin_adopt_state((project / "src/EtgMultiplayerCurrency.cs").read_text(encoding="utf-8-sig"))
+    coin_adopt_review = coin_adopt_state(currency_source)
     states["recoveryCoinAdopt"] = coin_adopt_review["state"]
-    coin_grant_review = coin_grant_state({name: (project / "src" / name).read_text(encoding="utf-8-sig")
+    coin_grant_review = coin_grant_state({name: src(name)
                                          for name in (*COIN_GRANT_SHAPES, "EtgMultiplayerProtocol.cs")})
     states["recoveryCoinGrant"] = coin_grant_review["state"]
     coin_capacity_review = coin_capacity_state(
-        (project / "src/EtgMultiplayerCurrency.cs").read_text(encoding="utf-8-sig"),
+        currency_source,
         (project / "src/EtgMultiplayerIncome.cs").read_text(encoding="utf-8-sig"))
     states["recoveryCoinCapacity"] = coin_capacity_review["state"]
     coin_host_cut_review = coin_host_cut_state({
-        name: (project / "src" / name).read_text(encoding="utf-8-sig") for name in COIN_HOST_CUT_SHAPES
+        name: src(name) for name in COIN_HOST_CUT_SHAPES
         if (project / "src" / name).exists()})
     states["recoveryCoinHostCut"] = coin_host_cut_review["state"]
     coin_pickup_review = coin_pickup_state(
-        (project / "src/EtgMultiplayerCurrency.cs").read_text(encoding="utf-8-sig"))
+        currency_source)
     states["recoveryCoinPickup"] = coin_pickup_review["state"]
     coin_expiry_review = coin_expiry_state({
-        name: (project / "src" / name).read_text(encoding="utf-8-sig") for name in COIN_EXPIRY_SHAPES})
+        name: src(name) for name in COIN_EXPIRY_SHAPES})
     states["recoveryCoinExpiry"] = coin_expiry_review["state"]
     coin_causality_review = coin_causality_state(
         (project / "src/EtgMultiplayerIncome.cs").read_text(encoding="utf-8-sig"))
     states["recoveryCoinCausality"] = coin_causality_review["state"]
     coin_namespace_review = coin_namespace_state({
-        name: (project / "src" / name).read_text(encoding="utf-8-sig") for name in COIN_NAMESPACE_SHAPES
+        name: src(name) for name in COIN_NAMESPACE_SHAPES
         if (project / "src" / name).exists()})
     states["recoveryCoinNamespace"] = coin_namespace_review["state"]
     if "unrecognized" in states.values():
@@ -2763,15 +2807,14 @@ def build(out):
     else:
         ev("audio_owner_original", mod, "public static void EnemyEnableHook(AIActor __instance)")
     for index, marker in enumerate(RECOVERY_BASELINE_SHAPES):
-        if "wallet.AdoptBaseline(" in marker and "wallet.AdoptPendingBaseline(" in (
-                project / "src/EtgMultiplayerCurrency.cs").read_text(encoding="utf-8-sig"):
+        if "wallet.AdoptBaseline(" in marker and "wallet.AdoptPendingBaseline(" in currency_source:
             marker = marker.replace("wallet.AdoptBaseline(", "wallet.AdoptPendingBaseline(")
         if index == 7 and recovery_baseline_review["state"] == "original_partial_install_before_ready":
             continue
         ev("recovery_income_" + str(index), "src/EtgMultiplayerCurrency.cs", marker.splitlines()[0])
     for name, markers in RECOVERY_DURABILITY_SHAPES.items():
         for index, marker in enumerate(markers):
-            if marker in (project / "src" / name).read_text(encoding="utf-8-sig"):
+            if marker in src(name):
                 ev("recovery_durable_" + name + "_" + str(index), "src/" + name, marker.splitlines()[0])
     if recovery_journal_income_review["state"] == "snapshot_applied_income_cut_native_acceptance_open":
         for index, marker in enumerate(RECOVERY_JOURNAL_INCOME_SHAPES):
@@ -2806,7 +2849,7 @@ def build(out):
     else:
         ev("receive_admission_original", "src/EtgMultiplayerMod.cs", "private void PumpReceive()")
     for index, marker in enumerate(RECOVERY_COIN_SHAPES):
-        if marker in (project / "src/EtgMultiplayerCurrency.cs").read_text(encoding="utf-8-sig"):
+        if marker in currency_source:
             ev("recovery_coin_" + str(index), "src/EtgMultiplayerCurrency.cs", marker.splitlines()[0])
     ev("coin_identity_receiver", "src/EtgMultiplayerCurrency.cs", "private void HandleCoinBaseline(byte[] packet)")
     ev("coin_identity_install", "src/EtgMultiplayerCurrency.cs",
@@ -2827,7 +2870,7 @@ def build(out):
         ev("floor_deadline_original", "src/EtgMultiplayerFloors.cs", "private void TickExplicitFloor(")
     for index, marker in enumerate(COIN_TERMINAL_SHAPES):
         relative = "src/EtgMultiplayerCurrency.cs" if index == 0 else "src/EtgMultiplayerIncome.cs"
-        if marker in (project / relative).read_text(encoding="utf-8-sig").replace("\r\n", "\n"):
+        if marker in review_source(project, baseline, relative).replace("\r\n", "\n"):
             ev("coin_terminal_" + str(index), relative, marker.splitlines()[0])
     ev("coin_terminal_install", "src/EtgMultiplayerCurrency.cs", "private void InstallBaselineCoinState(")
     if coin_admission_review["state"] == "live_ledger_admission_gate_only":

@@ -12,6 +12,8 @@ from statistics import median
 
 STAMP = re.compile(r"^(\d{2}:\d{2}:\d{2}\.\d{3}) (.*)")
 COMBAT_HEADER = "PROFILE   combat-parts(name,n,totalMs,maxMs,peakFrame):"
+COMBAT_PARTS = ("core", "consumablesHud", "deathSummary", "projectiles", "playerShots",
+                "playerMeshes", "rockets", "bossPresentation", "telegraphs")
 NUMBER = re.compile(r"(?:^|[ ,])([A-Za-z][\w/]*)=(-?\d+(?:\.\d+)?)")
 ALLOC_FIELDS = ("modKB/f", "otherKB/f", "preKB/f", "midKB/f", "tailKB/f",
                 "postUpdKB/f", "renderKB/f", "preRenderKB/f", "inRenderKB/f", "postRenderKB/f")
@@ -186,17 +188,21 @@ def profile_phase_buckets(rows):
         ("worst80-99", lambda worst: 80 <= worst < 100),
         ("worst<80", lambda worst: worst < 80),
     )
-    phase_names = ("session", "world", "ghosts", "combat", "net", "tail", "vitals", "ui", "rooms")
+    phase_names = ("session", "world", "ghosts", "combat", "net", "tail", "vitals", "ui", "rooms",
+                   "late", "prelude", "window", "input", "reset", "epilogue")
     result = {}
     for name, predicate in buckets:
         selected = [row for row in eligible if predicate(int(row["worst"]))]
         frames = sum(int(row["frames"]) for row in selected)
         phases = {}
         for phase in phase_names:
-            total = sum(row["phase_ms"].get(phase, 0.0) for row in selected)
+            reported = [row for row in selected if phase in row["phase_ms"]]
+            reported_frames = sum(int(row["frames"]) for row in reported)
+            total = sum(row["phase_ms"][phase] for row in reported)
             phases[phase] = {
-                "total_ms": round(total, 3),
-                "ms_per_frame": round(total / frames, 4) if frames else None,
+                "reported_windows": len(reported), "reported_frames": reported_frames,
+                "total_ms": round(total, 3) if reported else None,
+                "ms_per_frame": round(total / reported_frames, 4) if reported_frames else None,
             }
         result[name] = {
             "windows": len(selected), "frames": frames,
@@ -281,20 +287,24 @@ def parse_log(lines):
             profile["phase_ms"] = numbers(text)
         elif text.startswith("PROFILE   combat-part=") and profile is not None:
             part = text[len("PROFILE   combat-part="):].split(" ", 1)[0]
-            if part in ("telegraphs", "bossPresentation"):
+            if part in COMBAT_PARTS:
                 sample = numbers(text)
-                if sample.get("n", 0) > 0 and "total" in sample:
+                if (sample.get("n", 0) > 0 and sample["n"].is_integer()
+                        and all(sample.get(k, -1) >= 0 for k in ("total", "max", "peakFrame"))
+                        and sample["peakFrame"].is_integer()):
+                    sample.update(n=int(sample["n"]), peakFrame=int(sample["peakFrame"]))
                     profile.setdefault("combat_parts", {})[part] = sample
         elif text.startswith(COMBAT_HEADER) and profile is not None:
             for part, count, total, maximum, peak in re.findall(
-                    r" (telegraphs|bossPresentation),(\d+),(\d+\.\d+),(\d+\.\d+),(\d+)(?=\s|$)", text):
-                if int(count) > 0:
+                    r" (\w+),(\d+),(\d+(?:\.\d+)?),(\d+(?:\.\d+)?),(\d+)(?=\s|$)", text):
+                if part in COMBAT_PARTS and int(count) > 0:
                     profile.setdefault("combat_parts", {})[part] = {
                         "n": int(count), "total": float(total), "max": float(maximum), "peakFrame": int(peak)}
         elif text.startswith("TICKS window="):
             row["previous_line"] = previous_tick
             row["profile"] = profile
-            row["worst_tick"] = re.search(r" worst=(\S+)", text)[1]
+            worst_match = re.search(r" worst=(\S+)", text)
+            row["worst_tick"] = worst_match[1] if worst_match else "UNCOVERED"
             role_match = re.search(r" role=(\w+)", text)
             row["report_role"] = role_match[1] if role_match else None
             row["tick_fields"] = tick_fields(text)
@@ -320,6 +330,9 @@ def parse_log(lines):
         elif text.startswith(("BURST-PLUGIN ", "STALL-OURS ")):
             row["kind"] = text.split(maxsplit=1)[0]
             row["phase_ms"] = numbers(text.split("phases:", 1)[1].split("combatParts:", 1)[0])
+            if "combatParts:" in text:
+                parts = numbers(text.split("combatParts:", 1)[1])
+                row["combat_parts_ms"] = {name: parts[name] for name in COMBAT_PARTS if name in parts}
             result["bursts"].append(row)
         elif text.startswith("PROFILE load end "):
             result["loads"].append(row)
@@ -420,11 +433,14 @@ def summarize(data):
     for profile in profiles:
         phase_totals.update(profile.get("phase_ms", {}))
     combat_parts = {}
-    for part in ("telegraphs", "bossPresentation"):
+    for part in COMBAT_PARTS:
         samples = [row["combat_parts"][part] for row in profiles if part in row.get("combat_parts", {})]
         calls = sum(int(sample["n"]) for sample in samples)
         total_ms = sum(sample["total"] for sample in samples)
+        peak = max(samples, key=lambda sample: sample["max"], default=None)
         combat_parts[part] = {"reported_windows": len(samples), "calls": calls,
+                              "max": peak["max"] if peak else None,
+                              "peakFrame": peak["peakFrame"] if peak else None,
                               "total_ms": round(total_ms, 3) if samples else None,
                               "ms_per_call": round(total_ms / calls, 6) if calls else None}
     anchors = sorted(data["frames"] + data["alloc"], key=lambda row: (row["t"], row["line"]))

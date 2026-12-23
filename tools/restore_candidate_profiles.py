@@ -48,8 +48,9 @@ def canonical_inputs(root):
     src_dir = _first_dir(os.path.join(root, 'multiplayer_mod', 'src'),
                          os.path.join(root, 'src'),
                          os.path.join(root, 'inputs', 'src'))
-    tests_dir = _first_dir(os.path.join(root, 'multiplayer_mod', 'tests'),
-                           os.path.join(root, 'tests'),
+    tests_dir = _first_dir(os.path.join(root, 'multiplayer_mod', 'etg-test-lab', 'probes'),
+                           os.path.join(root, 'etg-test-lab', 'probes'),
+                           os.path.join(root, 'inputs', 'etg-test-lab', 'probes'),
                            os.path.join(root, 'inputs', 'tests'))
     tools_dir = _first_dir(os.path.join(root, 'multiplayer_mod', 'tools'),
                            os.path.join(root, 'tools'),

@@ -6,7 +6,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '..\tests\ProbeRunRules.ps1')
+. (Join-Path $PSScriptRoot '..\etg-test-lab\probes\ProbeRunRules.ps1')
 Assert-ProbeNativeStorageLaunch -LaunchRequested ([bool]$LaunchGame)
 $availableEntries = @()
 if ($Set -in @('core','all')) {
@@ -36,7 +36,7 @@ $allowed = [IO.Path]::GetFullPath((Join-Path $project 'build\next-round')) + '\'
 if (-not $output.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be under build/next-round.' }
 if (Test-Path -LiteralPath $output) { throw "Existing suite preserved: $output" }
 $null = New-Item -ItemType Directory -Path $output
-$runner = Join-Path $project 'tests\run_r1_dungeon.ps1'
+$runner = Join-Path $project 'etg-test-lab\probes\run_r1_dungeon.ps1'
 $shell = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
 $rows = New-Object 'System.Collections.Generic.List[object]'
 $failure = ''
@@ -117,7 +117,7 @@ try {
             @{name='outage2000'; case='HUB-01'; kind='drop'}
         )
         foreach ($plan in $plans) {
-            $path = Join-Path $project ("tests\assets\test-dungeon\faults\" + $plan.name + '.json')
+            $path = Join-Path $project ("etg-test-lab\fixtures\assets\test-dungeon\faults\" + $plan.name + '.json')
             $null = Run-Entry $plan.name @('-CaseSet',$plan.case,'-FaultScript',$path) 'PASS' $plan.kind
         }
     }

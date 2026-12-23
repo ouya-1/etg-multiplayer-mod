@@ -72,8 +72,11 @@ def selected_resources(game):
 
 def protected_files(project):
     game = project.parent
-    roots = [game / "EtG_Data", game / "BepInEx", project / "src", project / "tests",
+    roots = [game / "EtG_Data", game / "BepInEx", project / "src", project / "etg-test-lab",
              project / "tools", project / "dist", project / "assets", project / "native"]
+    # Keep the retiring tree protected until the separate verified deletion.
+    if (project / "tests").is_dir():
+        roots.append(project / "tests")
     paths = set()
     for root in roots:
         for path in root.rglob("*"):

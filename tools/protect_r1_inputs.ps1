@@ -29,20 +29,20 @@ foreach ($file in Get-EtgmSourceFile (Join-Path $project 'src')) {
 foreach ($file in Get-ChildItem -LiteralPath (Join-Path $project 'src') -File -Filter '*.ps1') {
     Archive-Input $file.FullName "src\$($file.Name)" 'src'
 }
-foreach ($folder in @('tests', 'tools')) {
+foreach ($folder in @('etg-test-lab\probes', 'etg-test-lab\support', 'tools')) {
     foreach ($file in Get-ChildItem -LiteralPath (Join-Path $project $folder) -File) {
         if ($file.Extension -in @('.cs', '.ps1')) {
             Archive-Input $file.FullName "$folder\$($file.Name)" $folder
         }
     }
 }
-foreach ($file in Get-ChildItem -LiteralPath (Join-Path $project 'tests\assets') -File -Recurse) {
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $project 'etg-test-lab\fixtures\assets') -File -Recurse) {
     Archive-Input $file.FullName $file.FullName.Substring($project.Length + 1) 'test-asset'
 }
-foreach ($file in Get-ChildItem -LiteralPath (Join-Path $project 'tests\templates') -File) {
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $project 'etg-test-lab\fixtures\templates') -File) {
     Archive-Input $file.FullName $file.FullName.Substring($project.Length + 1) 'authoring-template'
 }
-Archive-Input (Join-Path $project 'tests\r1-fixture-sources.txt') 'tests\r1-fixture-sources.txt' 'test-compile-list'
+Archive-Input (Join-Path $project 'etg-test-lab\probes\r1-fixture-sources.txt') 'etg-test-lab\probes\r1-fixture-sources.txt' 'test-compile-list'
 foreach ($relative in @(
     'PROGRESS.md', 'PROJECT_STATUS.md',
     'docs\currency-enemy-goop-implementation-plan-2026-09-12.md',

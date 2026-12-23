@@ -12,7 +12,7 @@ param(
 )
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $bridgeRoot = Split-Path -Parent $PSScriptRoot
-. (Join-Path $project 'tests/steam-evidence/OfflineFixture.ps1')
+. (Join-Path $project 'etg-test-lab/support/steam-evidence/OfflineFixture.ps1')
 if ($PreFix -and ($PostFix -or $NegativeControl)) { throw '-PreFix cannot combine with -PostFix or -NegativeControl.' }
 if ($PreFix -and -not $BridgeSource) { throw '-PreFix requires an explicit old BridgeSource.' }
 if (-not $BridgeSource) { $BridgeSource = Join-Path $bridgeRoot 'src/etgm_steamnet_bridge.cpp' }

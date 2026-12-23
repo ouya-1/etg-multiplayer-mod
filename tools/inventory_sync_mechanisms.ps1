@@ -531,7 +531,8 @@ foreach ($p in $profileConsts) {
 }
 $nums = @($profileConsts | ForEach-Object { if ($_.value -match '^0x') { [Convert]::ToInt32($_.value, 16) } else { [int]$_.value } } | Sort-Object -Unique)
 if ($nums.Count -ge 2) {
-    for ($i = 1; $i -le $nums[-1]; $i++) { if ($nums -notcontains $i) { Add-Unknown "active-item profile number $i is not declared (gap in 1..$($nums[-1]))" 'src/EtgMultiplayerActiveEffects.cs' } }
+    $profileFiles = ($profileConsts.file | Sort-Object -Unique) -join ', '
+    for ($i = 1; $i -le $nums[-1]; $i++) { if ($nums -notcontains $i) { Add-Unknown "active-item profile number $i is not declared (gap in 1..$($nums[-1]))" $profileFiles } }
 }
 $registerMethods = @($methods | Where-Object { $_.name -match '^Register[A-Za-z0-9]+$' -or $_.name -match '^Adopt[A-Za-z0-9]*Baseline$' })
 foreach ($r in $registerMethods) {

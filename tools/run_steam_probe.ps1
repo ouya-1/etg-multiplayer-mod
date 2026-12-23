@@ -13,7 +13,7 @@ param(
 # the 1200B send limit with a named error instead of truncation, and the failed-join path.
 # What it does NOT close: two-account/remote-NAT connectivity and relay (`m_bUsingRelay`) results.
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '../tests/ProbeRunRules.ps1')
+. (Join-Path $PSScriptRoot '../etg-test-lab/probes/ProbeRunRules.ps1')
 Assert-ProbeNativeStorageLaunch -LaunchRequested $true
 $project = Split-Path -Parent $PSScriptRoot
 $game = Split-Path -Parent $project

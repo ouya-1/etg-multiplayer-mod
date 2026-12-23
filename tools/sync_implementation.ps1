@@ -42,7 +42,7 @@ if ($Action -eq 'init') {
     $inputs = Get-Content -LiteralPath (Join-Path $old 'inputs.json') -Raw | ConvertFrom-Json
     $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($row in $inputs.files) { [void]$paths.Add($row.path) }
-    foreach ($root in @('src', 'tests', 'tools', 'decompiled', 'dist')) {
+    foreach ($root in @('src', 'etg-test-lab', 'tools', 'decompiled', 'dist')) {
         Get-ChildItem -LiteralPath (Join-Path $project $root) -File -Recurse |
             Where-Object { $_.FullName -notmatch '\\(__pycache__|node_modules|bin|obj)\\' } |
             ForEach-Object { [void]$paths.Add($_.FullName) }
@@ -58,7 +58,7 @@ if ($Action -eq 'init') {
         }
         $record = Identity $path
         $record['editable'] = $path.StartsWith((Join-Path $project 'src') + '\') -or
-            $path.StartsWith((Join-Path $project 'tests') + '\') -or $path.StartsWith((Join-Path $project 'tools') + '\')
+            $path.StartsWith((Join-Path $project 'etg-test-lab') + '\') -or $path.StartsWith((Join-Path $project 'tools') + '\')
         $records += $record
         if ($prior.ContainsKey($path) -and $prior[$path].sha256 -ne $record.sha256) {
             $drift += @{ path = $path; before = $prior[$path].sha256; after = $record.sha256 }
@@ -197,8 +197,10 @@ if ($CoinExpiry) { $CoinPickup = $true }
 if ($CoinPickup) { $CoinHostCut = $true }
 if ($CoinNamespace) { $CoinCausality = $false; $CoinCapacity = $false }
 if ($Action -eq 'audit-tests') {
+    $suiteDir = Join-Path $project 'etg-test-lab/support/sync_audit'
+    if (-not (Test-Path -LiteralPath $suiteDir -PathType Container) -or -not @(Get-ChildItem -LiteralPath $suiteDir -Filter 'test_*.py' -File -Recurse).Count) { throw 'Missing sync_audit test inputs.' }
     $command = @('-3.13', '-B', '-W', 'error::ResourceWarning', '-m', 'unittest', 'discover',
-        '-s', (Join-Path $project 'tests\sync_audit'), '-p', 'test_*.py', '-v')
+        '-s', (Join-Path $project 'etg-test-lab\support\sync_audit'), '-p', 'test_*.py', '-v')
     $output = & py @command 2>&1
     $code = $LASTEXITCODE
     $log = Join-Path $out 'tests.log'
@@ -207,7 +209,7 @@ if ($Action -eq 'audit-tests') {
         ForEach-Object FullName)
     $paths += @(Get-ChildItem -LiteralPath (Join-Path $project 'tools') -Filter 'sync_*.py' -File |
         ForEach-Object FullName)
-    $paths += @(Get-ChildItem -LiteralPath (Join-Path $project 'tests\sync_audit') -Filter '*.py' -File |
+    $paths += @(Get-ChildItem -LiteralPath (Join-Path $project 'etg-test-lab\support\sync_audit') -Filter '*.py' -File |
         ForEach-Object FullName)
     WriteJson (Join-Path $out 'result.json') @{
         command = @('py') + $command; exit = $code; log = Identity $log
@@ -218,7 +220,7 @@ if ($Action -eq 'audit-tests') {
     exit $code
 }
 if ($Action -eq 'review') {
-    $fixture = Join-Path $project 'tests\test_sync_review_states.py'
+    $fixture = Join-Path $project 'etg-test-lab\support\test_sync_review_states.py'
     $before = Join-Path $Run 'before-src\EtgMultiplayerMod.cs'
     $current = Join-Path $Source 'EtgMultiplayerMod.cs'
     $command = @('-3.13', '-B', $fixture, '--before', $before, '--current', $current)
@@ -252,7 +254,7 @@ if ($Action -eq 'build') {
     $artifact = Join-Path $out 'RecoveryMechanismTests.exe'
     $sources = @((Join-Path $Source 'EtgMultiplayerProtocol.cs'), (Join-Path $Source 'EtgMultiplayerRecoveryReadiness.cs'),
         (Join-Path $Source 'EtgMultiplayerReliableStream.cs'),
-        (Join-Path $project 'tests\RecoveryMechanismTests.cs'))
+        (Join-Path $project 'etg-test-lab\support\RecoveryMechanismTests.cs'))
     if ($Action -in @('recovery-plugin', 'recovery-income', 'recovery-coins', 'recovery-coin-identity', 'recovery-coin-terminal', 'recovery-coin-admission', 'recovery-coin-order', 'recovery-coin-snapshot', 'recovery-coin-adopt', 'recovery-coin-grant')) {
         $extracted = Join-Path $out 'RecoveryProductMembers.cs'
         $members = @{
@@ -362,8 +364,8 @@ if ($Action -eq 'build') {
         foreach ($key in @($members.Keys)) { $members[$key] = @($members[$key] | Select-Object -Unique) }
         & (Join-Path $PSScriptRoot 'extract_product_members.ps1') -Source $Source -Out $extracted -Members $members
         $sources = $sources[0..2] + @((Join-Path $Source 'EtgMultiplayerIncome.cs'), $extracted,
-            (Join-Path $project 'tests\RecoveryPluginTests.cs'),
-            (Join-Path $project 'tests\RecoveryIncomePersistenceTests.cs'))
+            (Join-Path $project 'etg-test-lab\support\RecoveryPluginTests.cs'),
+            (Join-Path $project 'etg-test-lab\support\RecoveryIncomePersistenceTests.cs'))
         $controlMain = @{
             plugin='EtgMultiplayerPlugin'; income='RecoveryIncomePersistenceTests'; live='RecoveryLiveCoinTests'
             identity='RecoveryCoinIdentityTests'; terminal='RecoveryCoinTerminalTests'; admission='RecoveryCoinAdmissionTests'
@@ -389,68 +391,68 @@ if ($Action -eq 'build') {
             elseif ($Action -eq 'recovery-coins') { '-main:EtgMultiplayer.RecoveryLiveCoinTests' }
             else { '-main:EtgMultiplayer.EtgMultiplayerPlugin' }
         if ($Action -in @('recovery-coins', 'recovery-coin-identity', 'recovery-coin-terminal', 'recovery-coin-admission', 'recovery-coin-order', 'recovery-coin-snapshot', 'recovery-coin-adopt', 'recovery-coin-grant')) {
-            $sources += Join-Path $project 'tests\RecoveryLiveCoinTests.cs'
+            $sources += Join-Path $project 'etg-test-lab\support\RecoveryLiveCoinTests.cs'
             $switches += '-define:RECOVERY_LIVE_COINS'
         }
         if ($Action -in @('recovery-coin-identity', 'recovery-coin-terminal', 'recovery-coin-admission', 'recovery-coin-order')) {
-            $sources += Join-Path $project 'tests\RecoveryCoinIdentityTests.cs'
+            $sources += Join-Path $project 'etg-test-lab\support\RecoveryCoinIdentityTests.cs'
         }
         if ($Action -in @('recovery-coin-terminal', 'recovery-coin-order')) {
-            $sources += Join-Path $project 'tests\RecoveryCoinTerminalTests.cs'
+            $sources += Join-Path $project 'etg-test-lab\support\RecoveryCoinTerminalTests.cs'
         }
         if ($Action -eq 'recovery-coin-order') {
-            $sources += Join-Path $project 'tests\RecoveryCoinOrderTests.cs'
+            $sources += Join-Path $project 'etg-test-lab\support\RecoveryCoinOrderTests.cs'
         }
         if ($Action -eq 'recovery-coin-admission') {
-            $sources += Join-Path $project 'tests\RecoveryCoinAdmissionTests.cs'
+            $sources += Join-Path $project 'etg-test-lab\support\RecoveryCoinAdmissionTests.cs'
         }
         if ($Action -eq 'recovery-coin-adopt' -or $CoinHostCut) {
-            $sources += Join-Path $project 'tests\RecoveryCoinAdoptTests.cs'
+            $sources += Join-Path $project 'etg-test-lab\support\RecoveryCoinAdoptTests.cs'
             $switches += '-define:COIN_ADOPT_TEST'
         }
         if ($Action -eq 'recovery-coin-grant') {
-            $sources += @((Join-Path $project 'tests\RecoveryCoinGrantTests.cs'),
+            $sources += @((Join-Path $project 'etg-test-lab\support\RecoveryCoinGrantTests.cs'),
                 (Join-Path $Source 'EtgMultiplayerTransport.cs'))
         }
         if ($Action -in @('recovery-coin-snapshot', 'recovery-coin-adopt')) {
-            $sources += @((Join-Path $project 'tests\RecoveryCoinSnapshotTests.cs'),
+            $sources += @((Join-Path $project 'etg-test-lab\support\RecoveryCoinSnapshotTests.cs'),
                 (Join-Path $(if ($CoinNamespace) { $Source } else { Join-Path $project 'src' }) 'EtgMultiplayerCoinBaselineWire.cs'))
             if ($CoinNamespace) {
-                $sources += Join-Path $project 'tests\RecoveryCoinNamespaceTests.cs'
+                $sources += Join-Path $project 'etg-test-lab\support\RecoveryCoinNamespaceTests.cs'
                 $namespaceSource = Join-Path $Source 'EtgMultiplayerCoinNamespace.cs'
                 if (Test-Path -LiteralPath $namespaceSource) { $sources += $namespaceSource }
                 if ($NamespaceControl -in @('identity', 'terminal', 'admission', 'order')) {
-                    $sources += Join-Path $project 'tests\RecoveryCoinIdentityTests.cs'
+                    $sources += Join-Path $project 'etg-test-lab\support\RecoveryCoinIdentityTests.cs'
                 }
                 if ($NamespaceControl -in @('terminal', 'order')) {
-                    $sources += Join-Path $project 'tests\RecoveryCoinTerminalTests.cs'
+                    $sources += Join-Path $project 'etg-test-lab\support\RecoveryCoinTerminalTests.cs'
                 }
                 if ($NamespaceControl -in @('admission', 'order', 'grant', 'causality', 'capacity')) {
-                    $sources += Join-Path $project "tests\RecoveryCoin$($NamespaceControl.Substring(0,1).ToUpperInvariant() + $NamespaceControl.Substring(1))Tests.cs"
+                    $sources += Join-Path $project "etg-test-lab\support\RecoveryCoin$($NamespaceControl.Substring(0,1).ToUpperInvariant() + $NamespaceControl.Substring(1))Tests.cs"
                 }
                 if ($NamespaceControl -eq 'causality') {
-                    $sources += Join-Path $project 'tests\RecoveryCoinCapacityTests.cs'
+                    $sources += Join-Path $project 'etg-test-lab\support\RecoveryCoinCapacityTests.cs'
                 }
             }
-            if ($CoinCapacity) { $sources += Join-Path $project 'tests\RecoveryCoinCapacityTests.cs' }
-            if ($CoinCausality) { $sources += Join-Path $project 'tests\RecoveryCoinCausalityTests.cs' }
+            if ($CoinCapacity) { $sources += Join-Path $project 'etg-test-lab\support\RecoveryCoinCapacityTests.cs' }
+            if ($CoinCausality) { $sources += Join-Path $project 'etg-test-lab\support\RecoveryCoinCausalityTests.cs' }
             if ($CoinHostCut) {
-                $sources += Join-Path $project 'tests\RecoveryCoinHostCutTests.cs'
+                $sources += Join-Path $project 'etg-test-lab\support\RecoveryCoinHostCutTests.cs'
                 $resend = Join-Path $out 'CoinRemoveResendProduct.cs'
-                & (Join-Path $project 'tests\extract_coin_remove_resend.ps1') -Source $Source -Out $resend
+                & (Join-Path $project 'etg-test-lab\support\extract_coin_remove_resend.ps1') -Source $Source -Out $resend
                 $sources += $resend
             }
             if ($CoinPickup) {
-                $sources += Join-Path $project 'tests\RecoveryCoinPickupTests.cs'
+                $sources += Join-Path $project 'etg-test-lab\support\RecoveryCoinPickupTests.cs'
                 $switches += '-define:COIN_PICKUP_TEST'
             }
             if ($CoinExpiry) {
-                $sources += Join-Path $project 'tests\RecoveryCoinExpiryTests.cs'
+                $sources += Join-Path $project 'etg-test-lab\support\RecoveryCoinExpiryTests.cs'
                 $expiry = Join-Path $out 'CoinExpiryProduct.cs'
-                & (Join-Path $project 'tests\extract_coin_remove_resend.ps1') -Source $Source -Out $expiry -Block Expiry
+                & (Join-Path $project 'etg-test-lab\support\extract_coin_remove_resend.ps1') -Source $Source -Out $expiry -Block Expiry
                 $sources += $expiry
                 $flight = Join-Path $out 'CoinFlightNullProduct.cs'
-                & (Join-Path $project 'tests\extract_coin_remove_resend.ps1') -Source $Source -Out $flight -Block FlightNull
+                & (Join-Path $project 'etg-test-lab\support\extract_coin_remove_resend.ps1') -Source $Source -Out $flight -Block FlightNull
                 $sources += $flight
             }
             if (Test-Path -LiteralPath $coinTransferSource) {
@@ -476,13 +478,13 @@ if ($Action -eq 'build') {
         }
         & (Join-Path $PSScriptRoot 'extract_product_members.ps1') -Source $Source -Out $extracted -Members $members
         $sources = @((Join-Path $Source 'EtgMultiplayerSampleHistory.cs'), $extracted,
-            (Join-Path $project 'tests\ClockMechanismTests.cs'))
+            (Join-Path $project 'etg-test-lab\support\ClockMechanismTests.cs'))
         $gunWire = Join-Path $Source 'EtgMultiplayerEnemyGunPoseWire.cs'
         if (Test-Path -LiteralPath $gunWire) { $sources += $gunWire }
         if ($extracted -and (Select-String -LiteralPath $extracted -SimpleMatch 'ProjectileWire.ReadSingle' -Quiet)) { $sources += Join-Path $Source 'EtgMultiplayerProjectileWire.cs' }
-        if ($Action -eq 'clock') { $sources += Join-Path $project 'tests\ClockTickBoundary.cs' }
+        if ($Action -eq 'clock') { $sources += Join-Path $project 'etg-test-lab\support\ClockTickBoundary.cs' }
         if ($Action -eq 'authority') {
-            $sources += Join-Path $project 'tests\AuthorityEventTests.cs'
+            $sources += Join-Path $project 'etg-test-lab\support\AuthorityEventTests.cs'
             $switches += '-define:AUTHORITY_EVENTS'
             $longitudinal = Join-Path $local 'sync-audit-20261009-000500\longitudinal.json'
             $data = Get-Content -LiteralPath $longitudinal -Raw | ConvertFrom-Json
@@ -514,7 +516,7 @@ if ($Action -eq 'build') {
             'EtgMultiplayerGoopBaseline.cs' = @('GoopDefinitionTableFingerprint')
         }
         $sources = $sources[0..2] + @((Join-Path $Source 'EtgMultiplayerGoopWire.cs'), $extracted,
-            (Join-Path $project 'tests\GoopDefinitionTests.cs'))
+            (Join-Path $project 'etg-test-lab\support\GoopDefinitionTests.cs'))
     }
     if ($Action -eq 'goop-effects') {
         $extracted = Join-Path $out 'GoopEffectProductMembers.cs'
@@ -522,7 +524,7 @@ if ($Action -eq 'build') {
             'EtgMultiplayerGoop.cs' = @('InstallGoopHooks', 'GoopEffectPostfix', 'GoopIgniteCellPostfix',
                 '?GoopEffectAllowed', '?GoopEffectPrefix', '?GoopProcessActorPrefix')
         }
-        $sources = @($extracted, (Join-Path $project 'tests\GoopEffectAuthorityTests.cs'))
+        $sources = @($extracted, (Join-Path $project 'etg-test-lab\support\GoopEffectAuthorityTests.cs'))
     }
     if ($Action -eq 'goop-ops') {
         $extracted = Join-Path $out 'GoopOperationProductMembers.cs'
@@ -537,7 +539,7 @@ if ($Action -eq 'build') {
             'EtgMultiplayerGoopBaseline.cs' = @('clientGoopBaselinePhase', 'GoopBaselinePhaseIdle')
         }
         $sources = $sources[0..2] + @((Join-Path $Source 'EtgMultiplayerGoopWire.cs'), $extracted,
-            (Join-Path $project 'tests\GoopOperationTests.cs'))
+            (Join-Path $project 'etg-test-lab\support\GoopOperationTests.cs'))
     }
     $refs = @('C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.dll',
         'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Core.dll')

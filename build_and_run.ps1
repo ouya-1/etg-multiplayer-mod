@@ -14,11 +14,11 @@ $ErrorActionPreference = 'Stop'
 if ($BuildOnly -and $DeployOnly) { throw 'Choose either -BuildOnly or -DeployOnly.' }
 if ($BuildGameRoot -and (-not $BuildOnly -or $LaunchGame)) { throw '-BuildGameRoot is for BuildOnly, never deployment or launch.' }
 # 默认（不传授权开关）仍然按原生存储隔离未验收处理：报 NATIVE_STORAGE_ISOLATION_UNVERIFIED，
-# 并由 tests/test_probe_historical_entry_block.ps1 守着。只有显式 -LaunchGame + -UserAuthorizedLive
+# 并由 历史入口授权回归测试 守着。只有显式 -LaunchGame + -UserAuthorizedLive
 # + -SaveProtectionWaived 才按 docs/current/NATIVE_TEST_AUTHORIZATION.md 的长期授权执行
-#（与 tests/run_real_play_probe.ps1 同一套入口，且仍然如实记 nativeStorageIsolationVerified=false）。
-. (Join-Path $PSScriptRoot 'tests\ProbeRunRules.ps1')
-. (Join-Path $PSScriptRoot 'tests\ProbeAuthorizedLive.ps1')
+#（与 etg-test-lab/probes/run_real_play_probe.ps1 同一套入口，且仍然如实记 nativeStorageIsolationVerified=false）。
+. (Join-Path $PSScriptRoot 'etg-test-lab\probes\ProbeRunRules.ps1')
+. (Join-Path $PSScriptRoot 'etg-test-lab\probes\ProbeAuthorizedLive.ps1')
 if ($LaunchGame) {
     Assert-ProbeLaunchMode -LaunchRequested $true -UserAuthorizedLive ([bool]$UserAuthorizedLive) `
         -SaveProtectionWaived ([bool]$SaveProtectionWaived)
@@ -32,19 +32,21 @@ $src = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot 'src') | ForEach-Object Ful
 $managed = Join-Path $root 'EtG_Data\Managed'
 
 $defaultPublicized = 'C:\workbase\挺进地牢mod开发社区推荐工具\publicized-dll\Assembly-CSharp.dll'
-$assemblyCSharpRef = if ($PublicizedAssemblyCSharp) {
-    $PublicizedAssemblyCSharp
-} elseif ($env:ETGM_PUBLICIZED_ASSEMBLY_CSHARP) {
-    $env:ETGM_PUBLICIZED_ASSEMBLY_CSHARP
-} elseif (Test-Path -LiteralPath $defaultPublicized -PathType Leaf) {
+$pubDir = Join-Path $PSScriptRoot 'build\publicized'
+$pubAsmPath = Join-Path $pubDir 'Assembly-CSharp.dll'
+$override = if ($PublicizedAssemblyCSharp) { $PublicizedAssemblyCSharp } else { $env:ETGM_PUBLICIZED_ASSEMBLY_CSHARP }
+if ($BuildGameRoot -and $override -and [IO.Path]::GetFullPath($override) -ine $pubAsmPath) {
+    throw 'BLOCKED: explicit BuildGameRoot requires publicizing its own Assembly-CSharp.dll in this checkout.'
+}
+$assemblyCSharpRef = if (!$BuildGameRoot -and $override) {
+    $override
+} elseif (!$BuildGameRoot -and (Test-Path -LiteralPath $defaultPublicized -PathType Leaf)) {
     $defaultPublicized
 } else {
     $rawAsmPath = Join-Path $managed 'Assembly-CSharp.dll'
-    $pubDir = Join-Path $PSScriptRoot 'build\publicized'
-    $pubAsmPath = Join-Path $pubDir 'Assembly-CSharp.dll'
     $pubStampPath = $pubAsmPath + '.stamp'
     $rawInfo = Get-Item -LiteralPath $rawAsmPath
-    $wantStamp = "$($rawInfo.Length):$($rawInfo.LastWriteTimeUtc.Ticks)"
+    $wantStamp = "$($rawInfo.FullName):$($rawInfo.Length):$($rawInfo.LastWriteTimeUtc.Ticks)"
     $haveStamp = if (Test-Path -LiteralPath $pubStampPath -PathType Leaf) {
         (Get-Content -LiteralPath $pubStampPath -Raw).Trim()
     } else { '' }

@@ -157,7 +157,7 @@ def run(args, argv):
         store.progress('audit_manifest_begin')
         records, linked, reused = references.load_audit(store, audit, game)
         store.progress('native_discovery_begin')
-        excluded = {out, (project / 'tools/audio_inventory').resolve(), (project / 'tests/audio_inventory').resolve()}
+        excluded = {out, (project / 'tools/audio_inventory').resolve(), (project / 'etg-test-lab/support/audio_inventory').resolve()}
         ledger = project / 'local/sync-implementation-20261009-084000'
         if ledger.is_dir():
             excluded.update(p.resolve() for p in ledger.glob('audio-inventory-*') if p.is_dir())

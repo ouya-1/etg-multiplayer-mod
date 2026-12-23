@@ -20,15 +20,24 @@ function Get-TestInputPlainItem([string]$Path) {
 function Get-EtgmSourceFile([string]$SourceDirectory) {
     $dir = Get-TestInputPlainItem $SourceDirectory
     if ($dir -isnot [IO.DirectoryInfo]) { throw "Expected a source directory: $SourceDirectory" }
-    $files = [Collections.Generic.Dictionary[string,IO.FileInfo]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($file in Get-ChildItem -LiteralPath $dir.FullName -Filter '*.cs' -File -Recurse -Force -ErrorAction Stop) {
+    $discovered = @(foreach ($file in Get-ChildItem -LiteralPath $dir.FullName -Filter '*.cs' -File -Recurse -Force -ErrorAction Stop) {
         if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point in source: $file" }
-        $relative = [IO.Path]::GetRelativePath($dir.FullName, $file.FullName).Replace('\','/')
-        $files.Add($relative, $file)
+        $file
+    })
+    Sort-EtgmSourceFile $dir.FullName $discovered
+}
+
+# T3: a theme changes the physical path, not partial-class initializer order.
+function Sort-EtgmSourceFile([string]$Root, [IO.FileInfo[]]$Files) {
+    $leaves = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $ordered = [Collections.Generic.SortedDictionary[string,IO.FileInfo]]::new([StringComparer]::Ordinal)
+    foreach ($file in $Files) {
+        if (!$leaves.Add($file.Name)) { throw "Duplicate source leaf: $($file.Name)" }
+        $relative = [IO.Path]::GetRelativePath($Root, $file.FullName).Replace('\','/')
+        $key = $relative -creplace '^(Gameplay/ItemsAndOther/)[^/]+/([^/]+)$', '$1$2'
+        $ordered.Add($key, $file)
     }
-    [string[]]$paths = @($files.Keys)
-    [Array]::Sort($paths, [StringComparer]::Ordinal)
-    foreach ($path in $paths) { $files[$path] }
+    $ordered.Values
 }
 
 function New-TestInputIndex {

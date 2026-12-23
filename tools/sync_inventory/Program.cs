@@ -9,7 +9,7 @@ if (args.Length != 2) throw new ArgumentException("Catalog <project> <fresh-outp
 string project = Path.GetFullPath(args[0]);
 using var output = new StreamWriter(new FileStream(args[1], FileMode.CreateNew), new UTF8Encoding(false));
 int files = 0, members = 0;
-foreach (string area in new[] { "decompiled", "src", "tests" })
+foreach (string area in new[] { "decompiled", "src", "etg-test-lab" })
 foreach (string path in Directory.EnumerateFiles(Path.Combine(project, area), "*.cs", SearchOption.AllDirectories).Order())
 {
     string relative = Path.GetRelativePath(project, path).Replace('\\', '/');

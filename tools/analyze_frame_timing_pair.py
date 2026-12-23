@@ -3,7 +3,7 @@
 import argparse
 import csv
 import json
-from math import ceil
+from math import ceil, isfinite
 from pathlib import Path
 import re
 
@@ -14,6 +14,22 @@ COMBAT_STATE_FIELDS = "floor scene room character cameraSize targetFrameRate vSy
 COMBAT_COLUMNS = "frame isClient sessionStarted loading sameRoom inputOverridden dead ghost health initialActorsAlive nativeAiEnabled projectileStates".split()
 BOSS_COLUMNS = COMBAT_COLUMNS + ["bossActorsAlive", "nativeBossAiEnabled"]
 BOSS_RAW_COLUMNS = BOSS_COLUMNS + "bossPresent bossGone bossActive bossLiving bossInRoom bossInstance".split()
+
+
+# EtgMultiplayerTickSections: 14 session + 22 tail + 7 pre. The hash is nested.
+TOP_SLOTS = set("""
+sess:TickNativeSessionExit sess:TickNativeSessionExitTeardown sess:TickPeerMaintenance
+sess:TickRecoveryBarrier sess:TickParticipantHello sess:TickClientRecovery sess:TickHostCheckpoints
+sess:TickNetworkEmulation sess:TickSend sess:TickSession sess:TickSteamBridge sess:TickGroundLootSweep
+sess:TickFoyerLobby sess:TickFoyerGate tail:TickPlayerName tail:TickPauseMenuLabel tail:TickReopenNetworkMenu
+tail:TickFoyerRestart tail:TickNativeKeyRebind tail:TickExitGate tail:TickMasteryAndHiddenFloor
+tail:TickSharedPickups tail:TickCurrency tail:TickGoop tail:TickGoopResend tail:TickGoopRequest
+tail:TickGoopRepair tail:TickGoopBaselineOutbox tail:ServiceCatalogBroadcast tail:TickGoopBaselineInstall
+tail:TickPickupSharingInput tail:TickDropInfoText tail:TickPickupHighlight tail:TickSettlement
+tail:TickFlipMonitor tail:ProcessTransportRecovery pre:EnforceWindowArrangement pre:TickKeyConflictNotice
+pre:TickGodMode pre:TickSteamSocketsFlow pre:ProcessTransportRecoveryBeforeReceive
+pre:PumpReceive pre:ProcessTransportRecoveryAfterReceive
+""".split())
 
 
 def tick_heap_windows(source, selected, role):
@@ -41,7 +57,8 @@ def tick_heap_windows(source, selected, role):
     for group in groups:
         fields = group["fields"]
         first = int(fields["firstFrame"])
-        last = int(fields["frame"])
+        # Update reports the completed window BEFORE measuring the new frame.
+        last = int(fields["frame"]) - 1
         if not first_frame <= first <= last <= last_frame:
             continue
         frames = int(fields.get("heapFrames", fields["frames"]))
@@ -50,15 +67,14 @@ def tick_heap_windows(source, selected, role):
         top_slots = [slot for slot in slots if not slot["name"].startswith("nested:")]
         if fields["role"] != ("client" if role == "B" else "host"):
             raise ValueError(f"INVALID(tick-heap-role): {role}")
-        if frames != last - first + 1 or len(top_slots) != 42 or len({slot["name"] for slot in slots}) != len(slots):
+        if (frames != last - first + 1 or {slot["name"] for slot in top_slots} != TOP_SLOTS
+                or len({slot["name"] for slot in slots}) != len(slots)):
             raise ValueError(f"UNCOVERED(tick-heap-window-or-detail): {role} line {group['line']}")
-        if "nestedCalls" in fields and (len(nested) != 1
+        if ("nestedCalls" not in fields or len(nested) != 1
                 or nested[0]["name"] != "nested:CheckpointLayoutHash"
                 or nested[0].get("scope") != "nested" or nested[0].get("parent") != "sess:TickSession"
                 or int(nested[0]["n"]) != int(fields["nestedCalls"])):
             raise ValueError(f"UNCOVERED(tick-heap-nested-detail): {role} line {group['line']}")
-        if nested and "nestedCalls" not in fields:
-            raise ValueError(f"UNCOVERED(tick-heap-nested-header): {role} line {group['line']}")
         windows.append({"source": group["source"], "line": group["line"], "firstFrame": first,
             "lastFrame": last, "frames": frames, "windowSeconds": float(fields["window"].removesuffix("s")),
             "heapProbeMs": float(fields["heapProbeMs"]), "heapReads": int(fields["heapReads"]),
@@ -179,6 +195,8 @@ def analyze(directory, frequency_windows=1):
             raise ValueError(f"INVALID(loading-inside-fixed-window): {role}")
         selected = window[120:]
         intervals = sorted(float(row["deltaMs"]) for row in selected)
+        if any(not isfinite(t) or t <= 0 for t in intervals):
+            raise ValueError(f"INVALID(frame-duration): {role}")
         before = window[119]
         long_frames = []
         gc_events = []
@@ -263,15 +281,23 @@ def analyze(directory, frequency_windows=1):
             if [int(row["frame"]) for row in load] != list(range(receipt["firstFrame"], receipt["lastFrame"] + 1)):
                 raise ValueError(f"UNCOVERED(nonconsecutive-combat-load): {role}")
             measured_load = load[120:]
+            counts = [int(row["projectileStates"]) for row in measured_load]
+            if min(counts) < 0:
+                raise ValueError(f"INVALID(negative-projectile-count): {role}")
+            # No load in an entire retained block cannot be hidden by warm-up or another block.
+            empty_blocks = [i for i in range(frequency_windows) if not any(counts[i * 3000:(i + 1) * 3000])]
             invalid_load = [int(row["frame"]) for row in measured_load if
                 row["isClient"] != str(role == "B") or row["sessionStarted"] != "True" or row["loading"] != "False"
                 or row["sameRoom"] != "True" or row["dead"] != "False" or row["ghost"] != "False"
-                or row["inputOverridden"] != "False" or float(row["health"]) <= 0 or int(row["initialActorsAlive"]) <= 0
+                or row["inputOverridden"] != "False" or not isfinite(float(row["health"]))
+                or float(row["health"]) <= 0 or int(row["initialActorsAlive"]) <= 0
                 or (role == "A" and int(row["nativeAiEnabled"]) <= 0) or (role == "B" and int(row["nativeAiEnabled"]) != 0)
                 or (scenario == "Boss" and (int(row["bossActorsAlive"]) <= 0
                     or (role == "A" and int(row["nativeBossAiEnabled"]) <= 0)
                     or (role == "B" and int(row["nativeBossAiEnabled"]) != 0)))]
-            roles[role]["combatLoad"] = {"status": "UNCOVERED(combat-load-or-life)" if invalid_load else "OBSERVED",
+            roles[role]["combatLoad"] = {
+                "status": "UNCOVERED(combat-load-or-life)" if invalid_load or empty_blocks else "OBSERVED",
+                "zeroProjectileBlocks": empty_blocks,
                 "invalidFrames": len(invalid_load), "firstInvalidFrame": invalid_load[0] if invalid_load else None,
                 "firstDeathOrGhostFrame": next((int(row["frame"]) for row in load if row["dead"] == "True" or row["ghost"] == "True"), None),
                 "initialActorsAliveMin": min(int(row["initialActorsAlive"]) for row in measured_load),
