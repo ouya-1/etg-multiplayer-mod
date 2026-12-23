@@ -380,6 +380,8 @@ namespace EtgMultiplayer
             public ulong productionLease;
             public NetworkProjectile frame;
             public ProjectileMotionHistory motion;
+            public bool smoothHomingAngle;
+            public float previousAngle, previousAngleTime;
             // #246：共享表现钟（源时间映射/≤120ms 有界外推/单帧回正限速）；0x77 无重定位位。
             public SourceSampleClock clock;
             public tk2dSprite visual;
@@ -468,6 +470,7 @@ namespace EtgMultiplayer
             frame.silence = 0f;
             frame.silenceFrame = -1;
             shot.motion = default(ProjectileMotionHistory);
+            shot.smoothHomingAngle = false;
             shot.clock.Reset();
             shot.visual = null;
             shot.shell = false;
@@ -1269,6 +1272,11 @@ namespace EtgMultiplayer
             frame.position = new Vector3(BitConverter.ToSingle(packet, o + 12),
                 BitConverter.ToSingle(packet, o + 16), BitConverter.ToSingle(packet, o + 20));
             frame.velocity = new Vector2(BitConverter.ToSingle(packet, o + 24), BitConverter.ToSingle(packet, o + 28));
+            if (shot.motion.Count > 0 && mappedTime > shot.motion.NewestTime)
+            {
+                shot.previousAngle = frame.angle;
+                shot.previousAngleTime = shot.motion.NewestTime;
+            }
             frame.angle = BitConverter.ToSingle(packet, o + 32);
             frame.scale = new Vector2(BitConverter.ToSingle(packet, o + 36), BitConverter.ToSingle(packet, o + 40));
             shot.height = BitConverter.ToSingle(packet, o + 44);
@@ -1963,6 +1971,8 @@ namespace EtgMultiplayer
                 }
                 if (created == null) return;
                 shot.visual = created;
+                shot.smoothHomingAngle = !shot.shell && prefab != null && prefab.shouldRotate
+                    && prefab.GetComponent<HomingModifier>() != null;
                 shot.visualPrimed = false;
                 if (shot.mesh != null) shot.mesh.Reset();
                 shot.visual.transform.position = shot.frame.position;
@@ -2017,7 +2027,14 @@ namespace EtgMultiplayer
                     ? new Vector3(x, y, z) : shot.frame.position;
             }
             sprite.transform.position = displayed;
-            sprite.transform.rotation = Quaternion.Euler(0f, 0f, shot.frame.angle);
+            float displayedAngle = shot.frame.angle;
+            if (shot.smoothHomingAngle && !terminal && shot.motion.Count > 1)
+            {
+                float displayTime = SourceClock.Legacy ? Time.unscaledTime - ProjectileMotionHistory.Delay : shot.clock.DisplayTime;
+                float fraction = Mathf.InverseLerp(shot.previousAngleTime, shot.motion.NewestTime, displayTime);
+                displayedAngle = Mathf.LerpAngle(shot.previousAngle, displayedAngle, fraction);
+            }
+            sprite.transform.rotation = Quaternion.Euler(0f, 0f, displayedAngle);
             try
             {
                 if (!shot.neutralVisual && shot.frame.spriteId < sprite.Collection.spriteDefinitions.Length && sprite.spriteId != shot.frame.spriteId)

@@ -24,13 +24,24 @@ namespace EtgMultiplayer
             return ResolveGenericBeamProjectileForDispersal(frame);
         }
 
-        internal bool TryEmitStandardDispersal(RemoteDispersalParticleEmitter emitter, int index, int count)
+        internal bool TryEmitStandardDispersal(RemoteDispersalParticleEmitter emitter, int index, int count, bool trailsOnly)
         {
             RemotePlayerMesh remote = scratchTeammateMeshSnapshot[index].Value;
-            if (remote == null || remote.frame == null || remote.renderer == null || !remote.renderer.enabled)
+            if (remote == null || remote.frame == null || remote.renderer == null)
                 return false;
             PlayerMeshFrame frame = remote.frame;
             if (frame.vertices == null || frame.vertexCount < 4) return false;
+            if (!remote.renderer.enabled)
+            {
+                if (remote.trailParticles == null || remote.uploadedGeneration != remote.generation
+                    || remote.trailEmitted >= remote.trailLimit) return false;
+                int sparks = Math.Min(count, remote.trailLimit - remote.trailEmitted);
+                if (!emitter.EmitTrail(remote.trailParticles, frame.shot.position, frame.vertices, frame.vertexCount, sparks))
+                    return false;
+                remote.trailEmitted += sparks;
+                return true;
+            }
+            if (trailsOnly) return false;
             bool electric = frame.part == 33;
             GameObject electricPrefab = electric ? ResolveDefaultElectricDispersalPrefab() : null;
             Projectile prefab = electric ? null : ResolveProjectilePrefab(frame.shot, null);
@@ -501,6 +512,8 @@ namespace EtgMultiplayer
             public bool isPersistentBeam;
             public byte beamType;
             public ulong primaryBeamGroup;
+            public TrailController trailParticles;
+            public int trailLimit, trailEmitted;
         }
 
         private readonly List<PlayerTrailSource> startingTrails = new List<PlayerTrailSource>();
@@ -508,6 +521,7 @@ namespace EtgMultiplayer
         private sealed class PlayerTrailSource
         {
             public TrailController component;
+            public bool particleOnly;
             public SpeculativeRigidbody originalBody;
             public MeshFilter filter;
             public LocalPlayerMesh binding;
@@ -1080,6 +1094,10 @@ namespace EtgMultiplayer
                 || !ReferenceEquals(__instance.GetComponent<tk2dBaseSprite>(),s.frozenSprite)
                 || mod.localPlayerTrails.ContainsKey(__instance)) return;
             s.phase = PlayerTrailSource.Phase.DetachedVerifiedAwaitingGeometry;
+            s.particleOnly = !s.beamSource && __instance.UsesDispersalParticles
+                && __instance.DispersalParticleSystemPrefab != null && s.frozenSprite.renderer != null
+                && !s.frozenSprite.renderer.enabled;
+            if (s.particleOnly) mod.playerMeshTimer = Mathf.Min(mod.playerMeshTimer, 0.025f);
             mod.localPlayerTrails.Add(__instance,s);
             mod.CaptureRegisteredPlayerTrail(s,s.frozenSprite);
         }
@@ -1408,6 +1426,23 @@ namespace EtgMultiplayer
             }
         }
 
+        private void CaptureDawnColumns(PlayerController player)
+        {
+            if (player == null || HammerOwnerField == null || HammerProjectileField == null) return;
+            foreach (HammerOfDawnController column in HammerOfDawnController.m_extantHammers)
+            {
+                if (column == null || (HammerOwnerField.GetValue(column) as PlayerController) != player) continue;
+                Projectile beam = HammerProjectileField.GetValue(column) as Projectile;
+                if (beam == null || IsShadowProjectile(beam)) continue;
+                liveBeamSprites.Clear();
+                column.GetComponentsInChildren<tk2dBaseSprite>(false, liveBeamSprites);
+                NetworkProjectile description = null;
+                foreach (tk2dBaseSprite section in liveBeamSprites)
+                    CaptureLocalPlayerMeshInternal(beam, section, ref description, 0, true, true, null, detachedEffect: true);
+                liveBeamSprites.Clear();
+            }
+        }
+
         private static bool SameTrailBinding(PlayerTrailSource source, MeshFilter filter, LocalPlayerMesh local)
         {
             return source != null && !source.closed && ReferenceEquals(source.binding, local)
@@ -1481,10 +1516,11 @@ namespace EtgMultiplayer
         }
 
         private void CaptureLocalPlayerMeshInternal(Projectile projectile, tk2dBaseSprite sprite, ref NetworkProjectile description,
-            byte part, bool isBeam, bool isSubSprite, TrackedLocalBeam tracked, PlayerTrailSource registered = null)
+            byte part, bool isBeam, bool isSubSprite, TrackedLocalBeam tracked, PlayerTrailSource registered = null,
+            bool detachedEffect = false)
         {
             if (sprite == null || !sprite.gameObject.activeInHierarchy || sprite.Collection == null
-                || sprite.renderer == null || !sprite.renderer.enabled) return;
+                || sprite.renderer == null || (!sprite.renderer.enabled && (registered == null || !registered.particleOnly))) return;
             MeshFilter filter = sprite.GetComponent<MeshFilter>();
             Mesh mesh = filter != null ? filter.sharedMesh : null;
             if (mesh == null || mesh.vertexCount == 0) return;
@@ -1513,7 +1549,7 @@ namespace EtgMultiplayer
                 || !ReadQuadPattern(mesh, out pattern, out activeVertices)
                 || activeVertices > MaxPlayerMeshVertices || localPlayerMeshes.Count >= CompatBeamMeshWire.MaxLocalMeshes) return;
             tk2dBaseSprite bodySprite = projectile != null ? PlayerShotSprite(projectile) : null;
-            if (description == null && (tracked == null || !tracked.resolvedOnce) && bodySprite != null && bodySprite.Collection != null)
+            if (!detachedEffect && description == null && (tracked == null || !tracked.resolvedOnce) && bodySprite != null && bodySprite.Collection != null)
             {
                 description = DescribePlayerShot(projectile);
                 if (tracked != null) { tracked.cachedDesc = description; tracked.resolvedOnce = true; }
@@ -1600,7 +1636,7 @@ namespace EtgMultiplayer
             tk2dBaseSprite sprite = local.sprite;
             if (filter == null || sprite == null || !filter.gameObject.activeInHierarchy) return false;
             var meshRenderer = sprite.renderer;
-            if (meshRenderer == null || !meshRenderer.enabled) return false;
+            if (meshRenderer == null || (!meshRenderer.enabled && (local.trail == null || !local.trail.particleOnly))) return false;
             Mesh mesh = filter.sharedMesh;
             if (mesh == null || mesh.vertexCount <= 0
                 || mesh.vertexCount % 4 != 0 || mesh.subMeshCount != 1) return false;
@@ -1638,7 +1674,8 @@ namespace EtgMultiplayer
                 frame.vertices[i] = vertex;
             }
             frame.shot.spriteId = (ushort)sprite.spriteId;
-            frame.flags = (byte)(1 | (meshRenderer.sortingLayerName == "Player" ? 2 : 0));
+            frame.flags = (byte)((meshRenderer.enabled ? CompatBeamMeshWire.FlagVisible : 0)
+                | (meshRenderer.sortingLayerName == "Player" ? 2 : 0));
             if (frame.primaryBeam) frame.flags |= PlayerMeshFlagPrimaryBeam;
             frame.order = meshRenderer.sortingOrder;
             frame.layer = (byte)sprite.gameObject.layer;
@@ -2070,16 +2107,26 @@ namespace EtgMultiplayer
             if (proj == null) return false;
             tk2dBaseSprite sprite = proj.GetComponent<tk2dBaseSprite>();
             if (sprite == null) sprite = proj.GetComponentInChildren<tk2dBaseSprite>(true);
-            if (sprite == null || sprite.Collection == null || sprite.Collection.spriteDefinitions == null)
-                return false;
-            if (spriteId >= sprite.Collection.spriteDefinitions.Length) return false;
-            tk2dSpriteDefinition def = sprite.Collection.spriteDefinitions[spriteId];
-            if (!SpriteDefMatchesFrameUv(def, frame)) return false;
+            if (!MatchesBeamAtlas(sprite, spriteId, frame))
+            {
+                GameActorBleedEffect bleed = proj.AppliesBleed ? proj.bleedEffect : null;
+                if (bleed == null || bleed.vfxExplosion == null
+                    || bleed.vfxExplosion.GetComponent<HammerOfDawnController>() == null) return false;
+                sprite = bleed.vfxExplosion.GetComponent<tk2dBaseSprite>();
+                if (!MatchesBeamAtlas(sprite, spriteId, frame)) return false;
+            }
             entry.Resolved = true;
             entry.Collection = sprite.Collection;
-            entry.SourceMaterial = def.material;
+            entry.SourceMaterial = sprite.Collection.spriteDefinitions[spriteId].material;
             entry.SourcePrefab = proj;
             return true;
+        }
+
+        private static bool MatchesBeamAtlas(tk2dBaseSprite sprite, ushort spriteId, CompatBeamMeshFrame frame)
+        {
+            return sprite != null && sprite.Collection != null && sprite.Collection.spriteDefinitions != null
+                && spriteId < sprite.Collection.spriteDefinitions.Length
+                && SpriteDefMatchesFrameUv(sprite.Collection.spriteDefinitions[spriteId], frame);
         }
 
         private void EnsureGlobalBeamAtlasIndex()
@@ -2266,6 +2313,60 @@ namespace EtgMultiplayer
             return entry.SourcePrefab;
         }
 
+        private readonly Dictionary<Mesh, RaidenCurve> raidenCurves = new Dictionary<Mesh, RaidenCurve>();
+
+        private sealed class RaidenCurve
+        {
+            private readonly List<Vector3> displayed = new List<Vector3>();
+            private readonly List<Vector3> target = new List<Vector3>();
+            private Vector3 origin;
+            private float lastUpdate, remaining;
+
+            public void Retarget(Vector3 nextOrigin, List<Vector3> vertices, ref Bounds bounds)
+            {
+                float now = Time.unscaledTime;
+                int oldQuads = displayed.Count / 4;
+                int newQuads = vertices.Count / 4;
+                target.Clear();
+                target.AddRange(vertices);
+                if (oldQuads > 0 && now - lastUpdate < 0.35f)
+                {
+                    Vector3 shift = origin - nextOrigin;
+                    for (int index = 0; index < vertices.Count; index++)
+                    {
+                        float edge = (index / 4 + (index & 1)) * (float)oldQuads / newQuads;
+                        int quad = Math.Min((int)edge, oldQuads - 1);
+                        int side = quad * 4 + (index & 2);
+                        vertices[index] = shift + Vector3.Lerp(displayed[side], displayed[side + 1], edge - quad);
+                        bounds.Encapsulate(vertices[index]);
+                    }
+                    remaining = Mathf.Clamp(now - lastUpdate, 0.04f, 0.12f);
+                }
+                else remaining = 0f;
+                displayed.Clear();
+                displayed.AddRange(vertices);
+                origin = nextOrigin;
+                lastUpdate = now;
+            }
+
+            public void Advance(Mesh mesh, float elapsed)
+            {
+                if (remaining <= 0f || mesh == null) return;
+                float weight = Mathf.Min(1f, elapsed / remaining);
+                for (int index = 0; index < displayed.Count; index++)
+                    displayed[index] = Vector3.Lerp(displayed[index], target[index], weight);
+                remaining -= elapsed;
+                mesh.SetVertices(displayed);
+            }
+        }
+
+        private void PrepareRaidenCurve(Mesh mesh, Vector3 origin, ref Bounds bounds)
+        {
+            RaidenCurve curve;
+            if (!raidenCurves.TryGetValue(mesh, out curve)) raidenCurves.Add(mesh, curve = new RaidenCurve());
+            curve.Retarget(origin, uploadMeshVerts, ref bounds);
+        }
+
         private sealed class GenericBeamVisualHandle
         {
             public Mesh Mesh;
@@ -2328,6 +2429,7 @@ namespace EtgMultiplayer
                     if (handle != null)
                     {
                         plugin.ReleasePrimaryBeamMesh(ref handle.PrimaryBeamGroup, handle.MeshId);
+                        plugin.raidenCurves.Remove(handle.Mesh);
                         if (handle.Mesh != null) UnityEngine.Object.Destroy(handle.Mesh);
                     }
                     GameObject visual = new GameObject("EtgmGenericBeamMesh_"
@@ -2417,18 +2519,19 @@ namespace EtgMultiplayer
                     new Vector3((minX + maxX) * 0.5f, (minY + maxY) * 0.5f, (minZ + maxZ) * 0.5f),
                     new Vector3(Mathf.Max(0.1f, maxX - minX), Mathf.Max(0.1f, maxY - minY), Mathf.Max(0.1f, maxZ - minZ)));
 
+                if (handle.BeamType == 0 && (frame.Header.Flags & PlayerMeshFlagPrimaryBeam) != 0)
+                    handle.BeamType = GenericPrimaryBeamType(frame.Header.WireGunId);
+                Vector3 origin = new Vector3(frame.Header.PosX, frame.Header.PosY, frame.Header.PosZ);
+                if (handle.BeamType == 1) plugin.PrepareRaidenCurve(handle.Mesh, origin, ref bounds);
                 UploadMeshZeroGc(handle.Mesh, uploadMeshVerts, uploadMeshUvs, uploadMeshColors,
                     frame.Header.Pattern, ref handle.CachedVertexCount, ref handle.CachedPattern, bounds);
 
-                handle.Renderer.transform.position = new Vector3(
-                    frame.Header.PosX, frame.Header.PosY, frame.Header.PosZ);
+                handle.Renderer.transform.position = origin;
                 handle.Renderer.gameObject.layer = frame.Header.Layer;
                 handle.Renderer.sortingLayerName =
                     (frame.Header.Flags & CompatBeamMeshWire.FlagPlayerSortingLayer) != 0 ? "Player" : "Default";
                 handle.Renderer.sortingOrder = frame.Header.SortingOrder;
                 handle.Renderer.enabled = (frame.Header.Flags & CompatBeamMeshWire.FlagVisible) != 0;
-                if (handle.BeamType == 0 && (frame.Header.Flags & PlayerMeshFlagPrimaryBeam) != 0)
-                    handle.BeamType = GenericPrimaryBeamType(frame.Header.WireGunId);
                 plugin.UpdatePrimaryBeamMesh(ref handle.PrimaryBeamGroup, frame.Header.Slot, handle.MeshId,
                     frame.Header.WireGunId, handle.BeamType, frame.Header.Flags, handle.Renderer);
                 return handle;
@@ -2439,6 +2542,7 @@ namespace EtgMultiplayer
                 GenericBeamVisualHandle handle = existingHandle as GenericBeamVisualHandle;
                 if (handle == null) return;
                 plugin.ReleasePrimaryBeamMesh(ref handle.PrimaryBeamGroup, handle.MeshId);
+                plugin.raidenCurves.Remove(handle.Mesh);
                 if (handle.Renderer != null) UnityEngine.Object.Destroy(handle.Renderer.gameObject);
                 if (handle.Mesh != null) UnityEngine.Object.Destroy(handle.Mesh);
             }
@@ -2863,6 +2967,7 @@ namespace EtgMultiplayer
             {
                 if (remote.mesh != null)
                 {
+                    raidenCurves.Remove(remote.mesh);
                     UnityEngine.Object.Destroy(remote.mesh);
                     remote.mesh = null;
                 }
@@ -2920,9 +3025,11 @@ namespace EtgMultiplayer
                 uploadMeshUvs.Add(frame.uv[i]);
                 uploadMeshColors.Add(frame.colors[i]);
             }
+            Bounds bounds = new Bounds(frame.boundsCenter, frame.boundsSize);
+            if (remote.beamType == 1 && ((frame.flags & PlayerMeshFlagPrimaryBeam) != 0 || vertexCount == 4))
+                PrepareRaidenCurve(remote.mesh, frame.shot.position, ref bounds);
             UploadMeshZeroGc(remote.mesh, uploadMeshVerts, uploadMeshUvs, uploadMeshColors,
-                frame.pattern, ref remote.cachedVertexCount, ref remote.cachedPattern,
-                new Bounds(frame.boundsCenter, frame.boundsSize));
+                frame.pattern, ref remote.cachedVertexCount, ref remote.cachedPattern, bounds);
 
             remote.renderer.transform.position = frame.shot.position;
             remote.renderer.gameObject.layer = frame.layer;
@@ -2931,6 +3038,19 @@ namespace EtgMultiplayer
                 : (source.renderer != null ? source.renderer.sortingLayerName : "Default");
             remote.renderer.sortingOrder = frame.order;
             remote.renderer.enabled = (frame.flags & 1) != 0;
+            if (!remote.renderer.enabled && !remote.isPersistentBeam)
+            {
+                TrailController trail = source.GetComponent<TrailController>();
+                if (trail != null && trail.UsesDispersalParticles && trail.DispersalParticleSystemPrefab != null)
+                {
+                    float length = 0f;
+                    for (int index = 0; index < vertexCount; index += 4)
+                        length += 0.5f * Vector3.Distance(frame.vertices[index] + frame.vertices[index + 2],
+                            frame.vertices[index + 1] + frame.vertices[index + 3]);
+                    remote.trailParticles = trail;
+                    remote.trailLimit = Mathf.CeilToInt(length * trail.DispersalDensity);
+                }
+            }
             if (remoteTrailScopes != null)
                 SetTrailMeshDisplay(frame.shot.owner, frame.shot.id,
                     remote.renderer.enabled && sharedMat != null && remote.renderer.sharedMaterial == sharedMat
@@ -3183,6 +3303,7 @@ namespace EtgMultiplayer
         private void RecycleOrDestroyPlayerMeshVisual(RemotePlayerMesh remote)
         {
             if (remote == null) return;
+            if (!ReferenceEquals(remote.mesh, null)) raidenCurves.Remove(remote.mesh);
             remote.generation = ++remoteMeshGenerationCounter;
             if (remote.frame != null)
             {
@@ -3192,6 +3313,8 @@ namespace EtgMultiplayer
             }
             remote.cachedSourceSprite = null;
             remote.sourceMaterial = null;
+            remote.trailParticles = null;
+            remote.trailLimit = remote.trailEmitted = 0;
             if (remote.renderer != null && remote.mesh != null && remoteBeamVisualPool.Count < MaxPooledRemoteVisuals)
             {
                 remote.renderer.enabled = false;
@@ -3436,7 +3559,11 @@ namespace EtgMultiplayer
                 float interval = localPlayerMeshes.Count > 2 ? 0.12f : 0.08f;
                 // Keep sub-frame overshoot, but never build up a backlog after a hitch.
                 playerMeshTimer = Mathf.Max(0f, playerMeshTimer + interval);
-                if (LocalVitalsReady()) DiscoverLocalPlayerMeshes();
+                if (LocalVitalsReady())
+                {
+                    DiscoverLocalPlayerMeshes();
+                    CaptureDawnColumns(GameManager.Instance.PrimaryPlayer);
+                }
                 uint sequence = ++playerMeshSequence;
                 if (sequence == 0) sequence = ++playerMeshSequence;
 
@@ -3595,6 +3722,9 @@ namespace EtgMultiplayer
                 if (genericBeamReceiver != null) genericBeamReceiver.Tick(now);
             }
 
+            if (BraveTime.DeltaTime > 0f && raidenCurves.Count != 0)
+                foreach (var pair in raidenCurves) pair.Value.Advance(pair.Key, Time.unscaledDeltaTime);
+
             // Unified dirty-token receive upload queue with 1.5ms hard frame budget
             if (dirtyRemoteMeshQueue.Count > 0)
             {
@@ -3640,6 +3770,7 @@ namespace EtgMultiplayer
 
         private void ClearPlayerMeshState()
         {
+            raidenCurves.Clear();
             if (genericBeamReceiver != null) genericBeamReceiver.Clear();
             scratchTeammateMeshSnapshot.Clear();
             foreach (KeyValuePair<ulong, RemotePlayerMesh> entry in teammateMeshes) scratchTeammateMeshSnapshot.Add(entry);
