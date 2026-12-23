@@ -1,0 +1,23 @@
+// TestCaseCatalog.All(): choose an unused stable room-local ID.
+Add("T01-90", "T01", "Literal behaviour under test",
+    "player,feature-tag", "finding-or-requirement", "legacy-test-or-new",
+    new[] { "PlayerController" },
+    "Exact initial native state and registered fixture-only setup",
+    "Named source role performs the native action",
+    "Per-role native observations, tolerances and forbidden substitutes",
+    "none", 60f, "SameRoomReset", "versioned-native-observation-fields", false);
+Configure("T01-90", "draft", "Not implemented; no live result claimed.",
+    "T01/spawn0,T01/spawn1,T01/spawn2,T01/spawn3");
+
+// TestCaseActions.All(): insert BEFORE the final HUB-02 binding.
+Binding example = Add(result, "T01-90", "FeatureExampleCase.cs", "ExecuteFeatureExample");
+example.PrepareMethod = "PrepareFeatureExample";
+example.ObserveMethod = "ObserveFeatureExample";
+
+// tests/r1-fixture-sources.txt:
+FeatureExampleCase.cs
+
+// Replace __CASE_ID__ with T01-90 and __METHOD__ with FeatureExample in
+// R1Case.cs.template. Do not add the template itself to the compilation list.
+// When the COMPLETE contract exists, use Implemented=true and suite=regression.
+// Passing preflight/compilation does not make that contract a live PASS.

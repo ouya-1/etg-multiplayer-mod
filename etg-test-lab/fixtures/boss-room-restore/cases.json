@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "issue": 298,
+  "lane": "298-a1",
+  "description": "One native window runs intro-off / intro-on / intro-mid, each repeated >=3 times; every cycle also performs one vanilla rewind and one decoration diff.",
+  "floorScene": "tt_castle",
+  "seed": 17317,
+  "cameraView": "room",
+  "minRepeats": 3,
+  "action": "rewind",
+  "boss": {
+    "subcategory": "FLOOR_BOSS",
+    "expectedName": null,
+    "expectedGuid": null
+  },
+  "decorations": {
+    "damageDecorations": true,
+    "positionToleranceWorld": 1,
+    "minRows": 3
+  },
+  "reset": {
+    "path": "V",
+    "requireRewardNotGiven": true
+  },
+  "cases": [
+    {
+      "id": "intro-off",
+      "skipPath": "off",
+      "midPhase": 2,
+      "repeats": 3,
+      "invariants": {
+        "mustContainPhases": [
+          0,
+          4
+        ],
+        "monotonic": true,
+        "mustNotInject": true
+      }
+    },
+    {
+      "id": "intro-on",
+      "skipPath": "on",
+      "midPhase": 2,
+      "repeats": 3,
+      "invariants": {
+        "mustContainPhases": [
+          4
+        ],
+        "injectBeforeFirstPhase": true
+      }
+    },
+    {
+      "id": "intro-mid",
+      "skipPath": "mid",
+      "midPhase": 2,
+      "repeats": 3,
+      "invariants": {
+        "mustContainPhases": [
+          4
+        ],
+        "injectAtOrAfterPhase": 2
+      }
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+using System;
+
+namespace EtgMultiplayer.SteamSocketsTests
+{
+    // Integration template only. NOT compiled by the default runner.
+    // Implement a thin driver over the migrated product adapter and scheduler.
+    // Do not reproduce their state machine or queues in this factory.
+    public sealed class ProductCandidateFactory : ICandidateFactory
+    {
+        public IMigrationDriver Create(FixtureEnvironment environment)
+        {
+            // Inject environment.Native, environment.Clock and
+            // environment.IsAllowed into the actual product dependencies.
+            // Return a driver forwarding IMigrationDriver to that product.
+            // Missing scheduler methods must throw NotSupportedException.
+            throw new NotSupportedException(
+                "Product Sockets adapter/driver is not connected. No product verification.");
+        }
+    }
+}

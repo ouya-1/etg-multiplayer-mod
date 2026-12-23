@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "gun-sync/audio-player-impact",
+      "issue": 250,
+      "key": "audio-player-impact",
+      "gunIds": [15],
+      "ownerRoles": ["A", "B"],
+      "variants": ["default", "enemy", "object", "tile", "air-end"],
+      "input": {
+        "source": "owner process 上本地玩家 Projectile 实际触发的 AkSoundEngine.PostEvent(\"Play_WPN_*_impact_01\")",
+        "scenarios": ["enemy", "object", "tile"],
+        "negative": ["air-end"],
+        "gunIdSource": "docs/current/gun-discovery-20261016-resources.json gun 15（候选；§8.0 只读探针确认 impact 字段非空后回填本文件并同步回执）",
+        "topology": ["A->B", "B->A"],
+        "action": "tests/GunSyncFixtureActions.cs:ActionPlayerImpact"
+      },
+      "expect": {
+        "wire": "0xC9 State/UnreliableNoDelay；12B 头/72B 记录；每包 <=15 条；无 ACK/不重传",
+        "oneShot": "每个实际源 impact 调用恰一条唯一 (owner, shot, ordinal) 记录；观察端只播一次",
+        "forbidden": ["不得由 0x78 Ends 推断命中", "air-end 不得凭空发", "不得重复播放", "不得战斗结束后可靠重传补响"],
+        "performance": "声事件率/带宽/队列丢弃原因/API 耗时/帧分位独立报告"
+      },
+      "manualReview": [
+        "impact 实际发声/听感由 #257 另行验证；本轮只做功能与性能。"
+      ],
+      "limitations": [
+        "air-end/pierce 可达性按 §8.0 只读确认；不可达→须 sisyphus 书面同意 UNCOVERED。"
+      ]
+    }
+  ]
+}
