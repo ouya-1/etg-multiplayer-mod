@@ -47,9 +47,42 @@ foreach($name in 'ChestBreakLockSyncPostfix','ChestRevealRainbowSyncPostfix','Ha
 foreach($name in 'KeepBelloActiveForRemotePlayerPrefix','PotFairyPreventLonelySuicidePrefix') {
     $null = Member $remote $name
 }
+$requests = Source EnvironmentRequests
+$environment = Source Environment
+$rooms = Source Rooms
+$admission = Member $requests HandleEnvironmentRequest
+$admission = $admission.Substring($admission.IndexOf('EnvironmentTransactionLedger ledger = connection.environmentLedger;'))
+$drain = Member $requests TickHostEnvironmentRequests
+$otherKinds = $drain.IndexOf('else if (request.packet[25] == EnvironmentChest')
+$trap = $drain.IndexOf('else if (request.packet[24] == EnvironmentTrapRequest)')
+$drain = $drain.Remove($otherKinds, $trap - $otherKinds)
+$receiveAck = Member $requests HandleEnvironmentAck
+$receiveAck = $receiveAck.Substring(0, $receiveAck.IndexOf('environmentState.pendingUnlockedChestOpens.Remove')) + '}'
 $members = @(
-    Member (Source EnvironmentRequests) MatchesHostTrapAction
-    Member (Source Rooms) LiveRoomClearEnemies
+    foreach ($name in 'MatchesHostTrapAction','SendEnvironmentAck','TryApplyQueuedEnvironmentTrapRequest','HostEnvironmentQueueFor','BuildEnvironmentTrapRequestPacket') {
+        Member $requests $name
+    }
+    foreach ($name in 'HostYellowChamberWave','LiveRoomClearEnemies','YellowChamberReinforcementPostfix') { Member $rooms $name }
+    foreach ($name in 'EnvironmentPacketSize','EnvironmentFlipDirectionOffset','EnvironmentTrapRequest','EnvironmentTrap','EnvironmentRequestTotalTimeout',
+        'EnvironmentAckApplied','EnvironmentAckUnknown','EnvironmentAckBusy','EnvironmentLedgerRetryable','MsgEnvironmentAck','MsgEnvironmentState',
+        'TrapIndexRefreshSeconds','HostEnvironmentRequestsPerFrame','PendingHostRequestCapacity','PendingHostRequestPerConnection','EnvironmentReplaysPerFrame') {
+        [regex]::Match($environment, "(?:private|internal) const \w+ $name = [^;]+;").Value
+    }
+    [regex]::Match((Source EnvironmentState), '(?ms)^    internal sealed class EnvironmentReplayQueueCore\s*\{.*?^    \}').Value
+    $drain
+    $receiveAck
+    @"
+    void AdmitTrap(byte[] packet, Peer connection)
+    {
+        int id = BitConverter.ToInt32(packet, 8);
+        uint txn = BitConverter.ToUInt32(packet, 12);
+        byte kind = packet[25];
+        bool fireplace = false, kickable = false, torch = false, demonFace = false, truthChest = false,
+            blockner = false, bigShotgun = false, crest = false, ratTrapdoor = false, hanging = false;
+        object torchValue = null, water = null;
+        uint bigShotgunBinding = 0;
+        $admission
+"@
     Member (Source RoomDamageControlSummons) ApplyYellowChamberTrapPrefix
     Member (Source RoomDamageControlSummons) ClientYellowChamberEnteredCombatPrefix
     Member $status SendSniperWolfOnEngagement
@@ -77,10 +110,13 @@ $guardChecks = foreach ($key in $actions.Keys) {
 $code = @"
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using EtgMultiplayer;
+$(foreach ($name in 'TransactionLedger','ProjectileWire','EnvironmentAttributionCore') { (Source $name) -replace '(?m)^using [^;]+;', '' })
 $rules
 $(Source RoomItemFloorSentinelsCore)
 $(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'RoomCharmTests.cs'))
+$(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'RoomCharmQueueTests.cs'))
 public sealed partial class EtgMultiplayerPlugin {
 $actionConstants
 $($guards -join "`n")
@@ -98,7 +134,8 @@ $($guards -join "`n")
         }
         Check(passThrough(null,expected),name+" null instance");
     }
-    struct Vector2 {public float x;public RoomHandler room;public RoomHandler GetAbsoluteRoom(){return room;}public float sqrMagnitude{get{return x*x;}}
+    struct Vector2 {public float x,y;public RoomHandler room;public RoomHandler GetAbsoluteRoom(){return room;}public float sqrMagnitude{get{return x*x;}}
+        public Vector2(float horizontal,float vertical){x=horizontal;y=vertical;room=roomsByCell[(int)horizontal];}
         public static Vector2 operator -(Vector2 a,Vector2 b){return new Vector2{x=a.x-b.x};}}
     sealed class Scene {public bool IsValid(){return true;}}
     sealed class Obj {public Scene scene=new Scene();}
@@ -120,10 +157,9 @@ $($guards -join "`n")
     sealed class PlayerVitals {public string equipText;}
     enum Achievement { PREFIRE_ON_MIMIC }
     static EtgMultiplayerPlugin Instance;
-    const byte EnvironmentTrap=6;
     const int MaxPeers=3;
     bool hosting=true,sessionStarted=true,IsClient;
-    sealed class EnvironmentState { public bool replayingChestFuse; }
+    sealed partial class EnvironmentState { public bool replayingChestFuse; }
     sealed class ProjectilesState { public readonly Dictionary<Projectile,int> remoteProjectileIds=new Dictionary<Projectile,int>(); }
     readonly EnvironmentState environmentState=new EnvironmentState();
     readonly ProjectilesState projectilesState=new ProjectilesState();
@@ -150,6 +186,7 @@ $members
     static bool Near(float a,float b){return Math.Abs(a-b)<.0001f;}
     public static void ValidateStage4710(){
         CheckRoomCharms();
+        CheckRoomCharmQueue();
 $($guardChecks -join "`n")
         var plugin=Instance=new EtgMultiplayerPlugin();
         var first=new HangingObjectController{id=7};

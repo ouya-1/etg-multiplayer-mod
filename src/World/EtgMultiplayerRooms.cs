@@ -200,6 +200,8 @@ namespace EtgMultiplayer
                 }
                 catch (Exception e) { LogBoth("Intro hook failed for " + type.Name + ": " + e.Message); }
             }
+            harmony.Patch(AccessTools.Method(typeof(RoomHandler), "TriggerReinforcementLayer"),
+                postfix: new HarmonyMethod(hooks, "YellowChamberReinforcementPostfix"));
             LogBoth("Per-room authority and remote room activation hooks applied.");
         }
 
@@ -791,24 +793,45 @@ namespace EtgMultiplayer
             }
         }
 
+        private static void YellowChamberReinforcementPostfix(RoomHandler __instance, bool __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!__result || plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted) return;
+            plugin.HostYellowChamberWave(__instance).Ended = true;
+        }
+
+        private RoomItemFloorSentinelsCore.YellowChamberWave HostYellowChamberWave(RoomHandler room)
+        {
+            if (roomItemFloors.EnterYellowChamberFloor(hostFloorCounter)) remoteYellowChamberCharmed.Clear();
+            return roomItemFloors.YellowChamberWaveFor(NetworkRoomKey(room.area.basePosition));
+        }
+
         private int LiveRoomClearEnemies(RoomHandler room)
         {
-            List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
-            if (enemies == null) return 0;
+            List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
             int live = 0;
-            HashSet<int> firstWave = null;
-            for (int i = 0; i < enemies.Count; i++)
+            RoomItemFloorSentinelsCore.YellowChamberWave firstWave = null;
+            int present = 0, eligible = 0;
+            for (int index = 0; enemies != null && index < enemies.Count; index++)
             {
-                AIActor actor = enemies[i];
-                if (actor == null || actor.IsGone || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
-                if (live == 0 && !IsClient)
+                AIActor actor = enemies[index];
+                if (actor == null || actor.IgnoreForRoomClear || actor.IsGone
+                    || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
+                if (live == 0 && !IsClient) firstWave = HostYellowChamberWave(room);
+                if (firstWave != null && firstWave.Registering
+                    && firstWave.Observe(actor.GetInstanceID(), actor.IsInReinforcementLayer))
                 {
-                    if (roomItemFloors.EnterYellowChamberFloor(hostFloorCounter)) remoteYellowChamberCharmed.Clear();
-                    firstWave = roomItemFloors.BeginYellowChamberWave(NetworkRoomKey(room.area.basePosition));
+                    present++;
+                    if (actor.IsNormalEnemy && !actor.healthHaver.IsBoss && !actor.IsHarmlessEnemy) eligible++;
                 }
-                if (firstWave != null && !actor.IsInReinforcementLayer) firstWave.Add(actor.GetInstanceID());
                 live++;
             }
+            if (firstWave != null && firstWave.Registering)
+            {
+                if (present == 0 || present < firstWave.Members.Count) firstWave.Ended = true;
+                else if (eligible >= 2) firstWave.Ready = true;
+            }
+            if (!IsClient && live == 0) roomItemFloors.NoteYellowChamberRoomEmpty(NetworkRoomKey(room.area.basePosition));
             return live;
         }
 
@@ -839,8 +862,7 @@ namespace EtgMultiplayer
                 // natively while its dead-but-not-yet-deregistered actors are still
                 // listed, and a client gates its own doors on this number.  With the
                 // raw count the occupant of a cleared room could never reopen it.
-                int enemies = Math.Min(65535, room.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.RoomClear));
-                if (enemies > 0) enemies = Math.Min(65535, LiveRoomClearEnemies(room));
+                int enemies = Math.Min(65535, LiveRoomClearEnemies(room));
                 bool liveBossFallback = enemies == 0 && room.IsSealed && HasLiveBossInRoom(room);
                 if (liveBossFallback) enemies = 1;
                 bool hasAnyActive = room.HasActiveEnemies(RoomHandler.ActiveEnemyType.All) || liveBossFallback;
