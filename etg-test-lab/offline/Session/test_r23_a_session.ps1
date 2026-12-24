@@ -337,7 +337,7 @@ namespace EtgMultiplayer {
         $member.ToFullString()
     }
 
-    # Use the live 412 pre-seat gate and port while keeping fixture-only native seams.
+    # Use the live 413 pre-seat gate and port while keeping fixture-only native seams.
     R23Node PlayerMeshes EtgMultiplayerPlugin PlayerMeshIdCursorCore
     R23Node PlayerMeshes EtgMultiplayerPlugin playerMeshIdCursor
     R23Node SessionAuthorityAccess EtgMultiplayerPlugin ReadParticipantId
@@ -509,8 +509,8 @@ namespace EtgMultiplayer {
             var p=h.Join(1);p.participantId=c.participantId;
             byte[] oldHello=c.Hello(),offer=c.Hello(),oldSlot=h.BuildSlotAssignment(p),assignment=h.BuildSlotAssignment(p);
             c.SendTo(offer,c.manualPeer);h.SendTo(assignment,p.handle);
-            Check(offer.Length==80&&(offer[7]&31)==31&&BitConverter.ToInt32(offer,60)==412
-                &&TeamEntryWire.Valid(assignment,255)&&assignment.Length==68,"C412 shape");
+            Check(offer.Length==80&&(offer[7]&31)==31&&BitConverter.ToInt32(offer,60)==413
+                &&TeamEntryWire.Valid(assignment,255)&&assignment.Length==68,"C413 shape");
             // A current layout carrying the actual prior revision must not admit a seat.
             var priorHost=new EtgMultiplayerPlugin();var priorPeer=priorHost.Join(1);
             priorPeer.participantId=c.participantId;
@@ -655,7 +655,7 @@ namespace EtgMultiplayer {
         }
         public static string Run(){
             Check(Wire403.Revision==255&&Wire403.CompatibilityRevision==403,"ad05db88 revision");
-            Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==412,"revision");
+            Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==413,"revision");
             long bytes=Poses()+Admission()+Rewards()+Fairness();
             return "R23A PASS checks="+checks+" failures=0 warm="+N+" allocatedBytes="+bytes+
                 " wire="+WireProtocol.Revision+" compat="+WireProtocol.CompatibilityRevision+" nativeUnityExecution=false";

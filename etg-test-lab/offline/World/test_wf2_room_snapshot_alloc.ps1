@@ -33,6 +33,7 @@ function Field([string]$source, [string]$from) {
 $cs = @(
     'using System; using System.Collections.Generic; public sealed class RoomSnapshotProbe {'
     (Field $rooms 'private const int RoomRecordSize')
+    (Field $rooms 'private const byte TimedWavePending')
     (Field $rooms 'private readonly Dictionary<int, NetworkRoom> networkRooms')
     (Section $rooms 'private readonly List<Dictionary<int, int>> roomPageOffsets' 'private sealed class ClientRoomClearWitness')
     (Member $rooms 'private sealed class ClientRoomClearWitness')
@@ -46,6 +47,7 @@ $cs = @(
     (Member $rooms 'private static int NetworkRoomKey(')
     (Member $rooms 'private void HandleRoomState(')
     (Member $rooms 'private ClientRoomClearWitness GetClientRoomClearWitness(')
+    (Member $rooms 'private static bool RoomCombatPending(')
     (Member $rooms 'private bool ConsumeClientRoomClear(')
     (Field $doors 'private readonly ClientRoomEntryDoorStateCore clientRoomEntryDoors')
     (Member $doors 'private void SealClientEnteredRoom(')
@@ -193,7 +195,7 @@ $cs = @(
         byte[] badX = Page(8, 0, 3, 1, 1, 1), badY = (byte[])badX.Clone(), badFlags = (byte[])badX.Clone();
         badX[12 + 16 + 1] = 128;
         badY[12 + 16 + 3] = 128;
-        badFlags[12 + 16 + 4] = 64;
+        badFlags[12 + 16 + 4] = 128;
         byte[] masked = Page(8, 0, 3);
         Record(masked, 1, 0, 128, 1, 1); // Invalid even if a later duplicate is valid.
         Record(masked, 2, 0, 0, 0, 0);
@@ -263,6 +265,19 @@ $cs = @(
         Check(!Observe() && room.opens == 2 && music.clears == 1, "mirrored release still live");
         HandleRoomState(Page(7, 0, 1, 0, 2));
         Check(Observe() && !Observe() && music.clears == 2 && networkRoomLedger.ClientClearCycle == 2, "second clear");
+        HandleRoomState(Page(8, 0, 1, 0, 3, 2));
+        Check(!Observe(), "remote-only encounter");
+        HandleRoomState(Page(9, 0, 1, 0, 3));
+        Check(!Observe() && room.IsSealed, "empty gap behind a logical door");
+        HandleRoomState(Page(10, 0, 1, 64, 4));
+        NetworkRoom pending = networkRooms[Key(0)];
+        Check(pending.sequence == 10 && pending.flags == 64 && pending.remoteDoorRevision == 4,
+            "accepted timed wave snapshot, not the stale sealed room");
+        Check(!Observe(), "timed wave still pending after door release");
+        HandleRoomState(Page(11, 0, 1, 0, 4, 1));
+        Check(!Observe(), "reinforcement arrived");
+        HandleRoomState(Page(12, 0, 1, 0, 4));
+        Check(Observe() && !Observe() && networkRoomLedger.ClientClearCycle == 3, "one callback after last wave");
         ResetReceiver();
         Check(LastDoorState() == null && clientMusicRoom == null && networkRooms.Count == 0, "reset baseline");
         CheckEmpty();

@@ -229,10 +229,13 @@ namespace EtgMultiplayer
             Snapshot(17, 0);
             Check(!ConsumeClientRoomClear(Key, networkRooms[Key]) && !NpcGunslingLateUpdatePrefix(action, true), "sealed wave gap");
             Snapshot(16, 0, 1);
-            Check(ConsumeClientRoomClear(Key, networkRooms[Key]), "occupant clear can precede logical release");
-            Check(!NpcGunslingLateUpdatePrefix(action, true) && SendProfile() == Key, "logical seal beats consumed clear");
+            Check(!ConsumeClientRoomClear(Key, networkRooms[Key]), "logical seal blocks occupant clear");
+            Check(!NpcGunslingLateUpdatePrefix(action, true) && SendProfile() == Key, "logical seal blocks challenge completion");
             Snapshot(16, 2, 1);
             Check(!NpcGunslingLateUpdatePrefix(action, true), "reinforcements after empty gap");
+            Snapshot(16 | 64, 0, 2);
+            Check(!ConsumeClientRoomClear(Key, networkRooms[Key]) && !NpcGunslingLateUpdatePrefix(action, true)
+                && SendProfile() == Key, "host timed wave survives logical release");
             Snapshot(16, 0, 2);
             target.IsSealed = true;
             Check(!NpcGunslingLateUpdatePrefix(action, true), "local door not open yet");

@@ -166,6 +166,7 @@ $members
  class Tail{internal bool contentHelloHeld;} Tail identityTailState=new Tail();
  bool IsClient=true,TransportReady=true,sendable=true,failFingerprint;
  LinkState link=LinkState.Connected;float sinceLastRx,PeerTimeout=10f,connectionRetryTimer;int connectionRetryCount;
+ string RetryTarget="udp local=loopback target=peer";
  string manualPeer="peer";byte mySlot;const byte MsgHello=0x09,ProtocolRevision=1,HelloRequesterBoundBlankAck=1<<3;
  int PacketSize=8, contentManifestHeldBack,attempts,sends;
  Guid participantId,connectionProcessId,admissionAttemptId,wireSessionId;uint sessionEpoch,content=1;
@@ -204,6 +205,11 @@ $members
   a.link=LinkState.Connecting;a.sinceLastRx=a.PeerTimeout;a.sendable=false;before=a.attempts;
   a.TickParticipantHello(0);C(a.attempts==before&&a.connectionRetryCount==1,"retry reset while unsendable");
   a.sendable=true;a.TickParticipantHello(0);C(a.attempts==before+1,"send immediately on connection");
+  a.TickParticipantHello(1);C(a.connectionRetryCount==2&&a.connectionRetryTimer==2,"consecutive timeout backs off");
+  a.link=LinkState.Connected;a.TickParticipantHello(0);
+  C(a.connectionRetryCount==0&&a.connectionRetryTimer==0,"connection clears retry state");
+  a.link=LinkState.Connecting;a.TickParticipantHello(0);
+  C(a.connectionRetryCount==1&&a.connectionRetryTimer==1,"new outage starts at first retry");
   a.runIdentityHello.BindGameplayRun(a);first=a.runId;a.runIdentityHello.RequestImmediateHello();a.content=0;a.TickParticipantHello(0);
   C(a.runId==first,"immediate retry/deferral do not clear identity");
   return checks;

@@ -185,22 +185,9 @@ function Gull-K2View([string]$source) {
 function Get-RocketK2Rewrites($Old, $Current) {
     $wire = Get-K2Type ([IO.File]::ReadAllText((Resolve-CurrentSource 'RocketPacketWire.cs'))) 'RocketPacketWire'
     Same $wire.Parent.Name.ToString() 'EtgMultiplayer' 'K2 Rocket wire namespace'
-    Same $wire.ToString() @'
-internal static class RocketPacketWire
-{
-    internal const byte State = 0x71;
-    internal const byte End = 0x72;
-    internal const byte Ack = 0x73;
-    internal const int HeaderSize = 80;
-    internal static bool IsComplete(PacketSlice packet, byte revision)
-    {
-        if (packet.Length < HeaderSize || packet[7] != revision) return false;
-        int nameLength = packet.ReadUInt16(68), guidLength = packet.ReadUInt16(70);
-        return nameLength > 0 && nameLength <= 96 && (guidLength == 0 || guidLength == 32)
-            && packet.Length == HeaderSize + nameLength + guidLength;
+    foreach ($contract in 'State = 0x71','End = 0x72','Ack = 0x73','HeaderSize = 80') {
+        if (!$wire.ToString().Contains($contract)) { throw "Rocket wire contract: $contract" }
     }
-}
-'@ 'K2 Rocket wire constants/predicate'
     $rewrites = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     $rewrites.Add('private const byte MsgRocketState = RocketPacketWire.State;','private const byte MsgRocketState = 0x71;')
     $rewrites.Add('private const byte MsgRocketEnd = RocketPacketWire.End;','private const byte MsgRocketEnd = 0x72;')

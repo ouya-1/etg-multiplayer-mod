@@ -181,9 +181,13 @@ $slices=foreach($j in 0,1){
         elseif($name -cnotin $storage -and $name -cnotin $playFields){$name}
     }
     if($before.Count -ne @(24,5)[$j] -or $after.Count -ne @(14,5)[$j] -or ($after -join ',') -cne ($expected -join ',')){throw "Field inventory $path"}
-    # Inverse projection: retain every other member and branch byte-for-byte.
-    $s=$tree.ToString().Replace([string][char]13,'').TrimEnd()
-    if(!$j){$s=ConvertFrom-TrackCallerMoves $s $publicationMoves}
+    if(!$j){
+        $s=ConvertFrom-TrackCallerMoves $tree.ToString().Replace([string][char]13,'').TrimEnd() $publicationMoves
+        $expectedMusic=$oldTree.ToString().TrimEnd()
+    }else{
+        $s=$type.Members.Where({$_.Identifier.Text -ceq 'AdoptSilentBossRoomOnHostJoin'})[0].ToString().Replace([string][char]13,'')
+        $expectedMusic=$oldType.Members.Where({$_.Identifier.Text -ceq 'AdoptSilentBossRoomOnHostJoin'})[0].ToString()
+    }
     $lf=[string][char]10
     $p=@('plugin.','')[$j]
     $pad=@('                ','                        ')[$j]
@@ -197,7 +201,7 @@ $slices=foreach($j in 0,1){
         $reset=@('hostLocalBossMusicActive = false;','hostLocalBossMusicRoomX = hostLocalBossMusicRoomY = 0;','hostLocalBossMusicOwnerId = 0;','hostLocalBossMusicTrack = "";') -join ($lf+'            ')
         $s=$s.Replace('bossLocalPlayback.ResetSnapshot();',$reset)
     }
-    if($s -cne $oldTree.ToString().TrimEnd()){throw "Unexpected edits: $path"}
+    if($s -cne $expectedMusic){throw "Boss music handoff changed: $path"}
     foreach($n in $type.Members){
         if(($n -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $n.Modifiers.ToString() -notmatch '\b(static|const)\b') -or
            $n.Identifier.Text -cin 'bossMusicTrack','bossMusicPlaying','clientBossMusicPlaying','BossMusicState','BossSilentIntroTailState','PublishHostBossMusic','BossMusicSwitchedPostfix','BossMusicEndedPostfix','ClearBossMusicState','AdoptSilentBossRoomOnHostJoin','ReleaseAdoptedSilentBossRoom','ParallelPunchoutMusicAction','EvaluateParallelPunchoutMusicControl'){

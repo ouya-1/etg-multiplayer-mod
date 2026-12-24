@@ -143,8 +143,9 @@ public sealed class BadgeFrameProbe {
         preloader.Frame();
         if(preloader.draws.Count!=0) throw new Exception("HUD invoked before game initialization");
         GameManager.HasInstance=true;
-        for(int mask=0;mask<32;mask++) {
+        for(int mask=0;mask<64;mask++) {
             var h=new BadgeFrameProbe(); h.settlementVisible=(mask&1)!=0; h.blocking=(mask&2)!=0;
+            h.profileEnabled=(mask&32)!=0;
             h.panelOpen=(mask&4)!=0; h.reconnect=(mask&8)!=0;
             h.seqPastOverlayPhase=(mask&16)!=0 ? SeqPastOverlayPhase.Opaque : SeqPastOverlayPhase.Hidden;
             h.Frame();

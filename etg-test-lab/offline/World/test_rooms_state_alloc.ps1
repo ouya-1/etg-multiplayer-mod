@@ -36,7 +36,7 @@ namespace Dungeonator {
         public enum VisibilityStatus { OBSCURED, Visible }
         public VisibilityStatus visibility;
         public bool IsSealed, RevealedOnMap, boss;
-        public int live, wall;
+        public int live, wall, numberOfTimedWavesOnDeck;
         public Area area = new Area();
         public Action onRead;
         public int GetActiveEnemiesCount(ActiveEnemyType type) {
@@ -129,6 +129,14 @@ $fixture = @'
         Check(roomStateSequence == 1);
         return string.Join("|", records.ToArray());
     }
+    public void Wave() {
+        a.numberOfTimedWavesOnDeck=1;
+        PublishNetworkRoom(a);
+        Check((last[16]&64)!=0);
+        a.numberOfTimedWavesOnDeck=0;
+        PublishNetworkRoom(a);
+        Check((last[16]&64)==0 && sent==2);
+    }
     public void Reentry() {
         a.area.basePosition.x = 25; b.area.basePosition.x = 71;
         a.onRead = delegate { PublishNetworkRoom(b); };
@@ -168,6 +176,7 @@ function Probe($name, $baseline) {
     Slice $s 'private const byte MsgRoomState' 'private static readonly MethodInfo NativeRoomEntered'
     if ($baseline) { Slice $s 'private uint roomStateSequence;' 'private float roomStateTimer;' }
     else {
+        Slice $s 'private const byte TimedWavePending' 'private static readonly FieldInfo NativeRoomTriggerAreas'
         # Probe the same wrap edge on the real sequence owner; no copy of its counter.
         Slice $s 'private readonly NetworkRoomApplyLedgerCore networkRoomLedger' 'private readonly Dictionary<int, byte[]> roomStateSendBuffers'
         Slice $s 'private bool publishingNetworkRoom;' 'private float roomStateTimer;'
@@ -186,6 +195,7 @@ Add-Type -TypeDefinition ($code -join [Environment]::NewLine) -CompilerOptions '
 $expected = [Before]::new().Cases()
 if ($expected -cne [After]::new().Cases()) { throw 'Packet bytes or order changed' }
 [After]::new().Reentry()
+[After]::new().Wave()
 foreach ($mode in 0..2) {
     $before = [Before]::new().Measure($mode)
     $after = [After]::new().Measure($mode)

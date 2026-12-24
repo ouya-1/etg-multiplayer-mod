@@ -393,7 +393,7 @@ $code=@(
         int port;System.Net.Sockets.SocketError error;string log;
         if(!drop.TryBind(0,1,out port,out error,out log))throw new Exception("stub initialization");
         UdpClient stub=drop.Client;
-        Check(stub!=null&&WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==412&&CorpseStateSendLimit==60,"stub and protocol");
+        Check(stub!=null&&WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==413&&CorpseStateSendLimit==60,"stub and protocol");
         Shapes();Negotiation();Order();Loss();
         long bytes=Warm();
         Check(drop.SendsAttempted>=N&&drop.SendsSent==0&&drop.SendsFailed==0,"actual 100% emulated UDP loss branch, no socket");
@@ -406,7 +406,8 @@ $code=@(
     // A namespace-local stub shadows System.Net.Sockets.UdpClient in the adapter, with a
     // compile-time type check in Main. Not even a loopback socket is created.
     sealed class UdpClient {
-        public UdpClient(int ignored){}
+        public System.Net.EndPoint LocalEndPoint {get;private set;}
+        public UdpClient(int port){LocalEndPoint = new System.Net.IPEndPoint(System.Net.IPAddress.Any,port);}
         public UdpClient Client {get{return this;}}
         public int ReceiveBufferSize,SendBufferSize,Available;
         public int ReceiveFrom(byte[] b,ref System.Net.EndPoint endpoint){throw new Exception("no receive");}

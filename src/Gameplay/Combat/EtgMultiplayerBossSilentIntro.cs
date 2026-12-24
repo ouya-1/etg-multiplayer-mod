@@ -224,6 +224,14 @@ namespace EtgMultiplayer
                 AIActor actor = intro.aiActor;
                 if (actor != null)
                 {
+                    MetalGearRatIntroDoer mech = actor.GetComponent<MetalGearRatIntroDoer>();
+                    if (mech != null && !mech.IsIntroFinished)
+                    {
+                        mech.Init();
+                        mech.StartIntro(bossSilentIntroTailState.silentIntroAnimScratch);
+                        mech.EndIntro();
+                        mech.OnCleanup();
+                    }
                     if (actor.State != AIActor.ActorState.Normal)
                         actor.State = AIActor.ActorState.Normal;
                     if (intro.InvisibleBeforeIntroAnim)

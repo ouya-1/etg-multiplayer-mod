@@ -609,6 +609,11 @@ namespace EtgMultiplayer
                 drop.floor = heartOrigin.floor;
             }
             pendingLocalDrops[instanceId] = drop;
+            if (!IsClient && drop.heartStorageTransaction == 0 && !IsOrdinarySharedKey(pickup) && !WasPlayerEquipment(pickup))
+            {
+                pickup.IgnoredByRat = true;
+                pickup.ClearIgnoredByRatFlagOnPickup = true;
+            }
             TraceNpcRewardOrigin(pickup, "drop-observed", debris);
             localDropsObserved++;
             if (pickupsLocalState.localDropLogCount < 6)
@@ -1125,7 +1130,9 @@ namespace EtgMultiplayer
                 SendWorldPacket(BuildPickupControl(MsgPickupReject, id), source);
                 return;
             }
-            CommitHostPickup(entry, (byte)connection.assignedSlot);
+            if (entry.pedestalVariant != 0 && entry.state.pedestalMimic)
+                entry.pedestal.DoMimicTransformation(entry.pedestal.contents);
+            else CommitHostPickup(entry, (byte)connection.assignedSlot);
         }
 
         private void CommitHostPickup(NetPickup entry, byte slot)

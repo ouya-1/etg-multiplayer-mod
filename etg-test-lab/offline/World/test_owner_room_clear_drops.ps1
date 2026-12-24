@@ -72,7 +72,10 @@ public class GameObject {
 }
 class SellCellController { public static int lookups; public void AttemptSellItem(PickupObject item) { throw new Exception("sale"); } }
 class Renderer { public bool enabled; }
-class RewardPedestal {}
+class RewardPedestal {
+    public PickupObject contents;
+    public void DoMimicTransformation(PickupObject item) { throw new Exception("clear drop cannot spawn a pedestal mimic"); }
+}
 class RainbowLootGroup {}
 interface IPlayerInteractable {}
 class DebrisObject {
@@ -108,12 +111,20 @@ class CurrencyPickup : PickupObject { public bool IsMetaCurrency; public int cur
 class SilencerItem : PickupObject {}
 class FragileGunItemPiece : PickupObject {}
 class NPCCellKeyItem : PickupObject { public bool IsBeingDestroyed; }
-class PassiveItem : PickupObject { public bool picked; }
+class PlayerStats { public enum StatType { Curse } }
+class StatModifier {
+    public enum ModifyMethod { ADDITIVE }
+    public PlayerStats.StatType statToBoost;
+    public ModifyMethod modifyType;
+    public float amount;
+}
+class PassiveItem : PickupObject { public bool picked; public StatModifier[] passiveStatModifiers; }
 class CompanionItem : PassiveItem { public string CompanionGuid; }
 class SpawnItemOnRoomClearItem : PassiveItem { public int spawnItemId; }
 class MetronomeItem : PassiveItem {}
-class PlayerItem : PickupObject { public bool picked; public float CurrentTimeCooldown, CurrentDamageCooldown; public int CurrentRoomCooldown, numberOfUses; }
+class PlayerItem : PickupObject { public bool picked; public float CurrentTimeCooldown, CurrentDamageCooldown; public int CurrentRoomCooldown, numberOfUses; public StatModifier[] passiveStatModifiers; }
 class Gun : PickupObject {
+    public StatModifier[] passiveStatModifiers;
     public int ammo, ClipShotsRemaining;
     public bool HasBeenPickedUp, HasEverBeenAcquiredByPlayer, IsMinusOneGun;
     public List<int> DuctTapeMergedGunIDs;
@@ -184,7 +195,7 @@ $source += Get-T3Members Pickups 'MsgPickupDrop MsgPickupDropAck MsgPickupSpawn 
     CanAdmitLocalPickupDrop PickupWireBytes BuildPickupMessage ReadPickupMessage IsCompletePickupStatePacket BuildPickupControl
     HandlePickupDrop SendPickupDropReceipt HandlePickupDropAck HandlePickupSpawn DrainPendingPickupSpawns CreateOwnedSharedPickup
     TrackPickup EquipmentPickupPrefix FilterEquipmentPickup SendPickupClaim HandlePickupClaim HandlePickupReject CommitHostPickup'
-$source += Get-T3Members PickupState 'MaxPickupStateBytes PickupStateMinimum PickupState EquipmentKind CapturePickupState
+$source += Get-T3Members PickupState 'MaxPickupStateBytes PickupStateMinimum PickupState EquipmentKind WasPlayerEquipment EquipmentModifiers AppendedCurse CapturePickupState
     CapturePickupStateCore PickupStateEncodedSize TryMetronomeLayout TryMetronomeGun EncodePickupStateCore DecodePickupStateCore'
 $source += Get-T3Members SharedKeys 'IsOrdinarySharedKey OrdinarySharedKey CreditSharedKeyPickup NoteSharedKeyCollected'
 $source += Get-T3Members HeartStorageDrops 'HeartStorageDropSource IsHeartStorageDrop'

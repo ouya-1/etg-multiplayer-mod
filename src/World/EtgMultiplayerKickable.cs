@@ -287,7 +287,6 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             if (binding == null || !binding.item.enabled || !binding.item.gameObject.activeInHierarchy
                 || binding.minor.IsBroken || gm.PrimaryPlayer == null || gm.PrimaryPlayer.specRigidbody == null
-                || ((Vector3)position).GetAbsoluteRoom() != binding.item.transform.position.GetAbsoluteRoom()
                 || binding.item.GetDistanceToPoint(position) >= 1f
                 || binding.item.specRigidbody.Velocity.sqrMagnitude > 0.01f) return EnvironmentAckUnknown;
             KickableObject previous = kickableState.requestedKickable;

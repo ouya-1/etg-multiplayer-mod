@@ -409,7 +409,8 @@ namespace EtgMultiplayer
             {
                 AIActor actor = state.actor;
                 if (actor == null || state.floor != hostFloorCounter) continue;
-                if (targetsState.targetSelectionRooms.Contains(actor.GetAbsoluteParentRoom())) UpdateNetworkEnemyTarget(actor);
+                if (targetsState.targetSelectionRooms.Contains(actor.GetAbsoluteParentRoom())
+                    || (actor.IsMimicEnemy && networkEnemyTargets.ContainsKey(actor))) UpdateNetworkEnemyTarget(actor);
                 else
                 {
                     SpeculativeRigidbody previous;
@@ -441,7 +442,7 @@ namespace EtgMultiplayer
             return gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell);
         }
 
-        private int GatherRoomTargetCandidates(RoomHandler room)
+        private int GatherRoomTargetCandidates(RoomHandler room, SpeculativeRigidbody chaseTarget)
         {
             int count = 0;
             PlayerController local = GameManager.HasInstance && GameManager.Instance != null
@@ -477,7 +478,7 @@ namespace EtgMultiplayer
                 if (body == null || !body.enabled || !body.gameObject.activeInHierarchy || !body.m_initialized) continue;
                 if (!remotePlayers.TryGetValue(pair.Key, out peer) || peer == null || peer.remoteStealthed) continue;
                 if (!IsRemoteTargetEligible(pair.Key, peer)) continue;
-                if (ResolveRemoteTargetRoomReadOnly(peer) != room) continue;
+                if (body != chaseTarget && ResolveRemoteTargetRoomReadOnly(peer) != room) continue;
                 targetsState.targetCandidateScratch[count].IsLocal = false;
                 targetsState.targetCandidateScratch[count].Slot = pair.Key;
                 targetsState.targetCandidateScratch[count].Body = body;
@@ -524,7 +525,7 @@ namespace EtgMultiplayer
             }
             if (actor.OverrideTarget != null && actor.OverrideTarget != previous) return;
             RoomHandler room = actor.GetAbsoluteParentRoom();
-            if (!actor.healthHaver.IsBoss && !CanEngageNetworkRoom(room))
+            if (!actor.healthHaver.IsBoss && !(actor.IsMimicEnemy && previous != null) && !CanEngageNetworkRoom(room))
             {
                 if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
                 networkEnemyTargets.Remove(actor);
@@ -616,7 +617,7 @@ namespace EtgMultiplayer
         {
             selectedBody = null;
             if (room == null || actor.specRigidbody == null) return NetworkTargetSelectionKind.None;
-            int candidateCount = GatherRoomTargetCandidates(room);
+            int candidateCount = GatherRoomTargetCandidates(room, actor.IsMimicEnemy ? track.Target : null);
             if (candidateCount == 0) return NetworkTargetSelectionKind.None;
 
             Vector2 origin = actor.specRigidbody.GetUnitCenter(ColliderType.HitBox);

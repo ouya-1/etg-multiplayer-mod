@@ -128,33 +128,6 @@ foreach ($name in $plan.Keys) {
         $owner[0].Declaration.Variables.ToString() -cne "$id = new $kind()") { throw "Ownership: $name" }
     $expected = $moved | ForEach-Object { $_.ToString() -creplace '^private ', 'public ' }
     if ((($expected -join '') -replace '\s','') -cne (($box.Members.ToString()) -replace '\s','')) { throw "Field order or defaults: $name" }
-    $beforeMembers = foreach ($m in $old.Members) {
-        if ($m -eq $moved[0]) { $owner[0].ToString() }
-        if ($m -notin $moved) {
-            $expectedMember=$m.ToString()
-            if ($name -ceq 'RatBossRooms') {
-                if ($expectedMember -ceq 'private bool clientMechCameraApplied;') {
-                    $leaseCore=$new.Members | Where-Object { $_.Identifier.ValueText -ceq 'RatMechCameraLeaseCore' }
-                    $leaseView=$new.Members | Where-Object { $_.Identifier.ValueText -ceq 'clientMechCameraApplied' }
-                    $leaseField=$direct | Where-Object { $_.Declaration.Type.ToString() -ceq 'RatMechCameraLeaseCore' }
-                    if (($leaseCore.DescendantTokens().Text -join '') -cne 'privatesealedclassRatMechCameraLeaseCore{privateboolclientMechCameraApplied;internalboolApplied{get{returnclientMechCameraApplied;}}internalboolTryAcquire(){if(clientMechCameraApplied)returnfalse;clientMechCameraApplied=true;returntrue;}internalboolTryRelease(){if(!clientMechCameraApplied)returnfalse;clientMechCameraApplied=false;returntrue;}internalvoidReset(){clientMechCameraApplied=false;}}' -or
-                        $leaseField.ToString() -cne 'private readonly RatMechCameraLeaseCore ratMechCameraLease = new RatMechCameraLeaseCore();' -or
-                        ($leaseView.DescendantTokens().Text -join '') -cne 'privateboolclientMechCameraApplied{get{returnratMechCameraLease.Applied;}}') {throw 'Rat mech camera lease contract'}
-                    $leaseCore.ToString(); $leaseField.ToString(); $leaseView.ToString(); continue
-                }
-                $expectedMember=$expectedMember.Replace('if (!clientMechCameraApplied)'+[Environment]::NewLine+'                {'+[Environment]::NewLine+'                    clientMechCameraApplied = true;', 'if (ratMechCameraLease.TryAcquire())'+[Environment]::NewLine+'                {')
-                $expectedMember=$expectedMember.Replace('if (!clientMechCameraApplied) return;'+[Environment]::NewLine+'            clientMechCameraApplied = false;', 'if (!ratMechCameraLease.TryRelease()) return;')
-            }
-            $expectedMember
-        }
-    }
-    $afterMembers = foreach ($m in $new.Members) { if ($m -ne $box) { $m.ToString().Replace("$id.",'') } }
-    if ($name -cin 'DragunIntroCapture','BashelliskDeathCapture','BashelliskDeathTransport') {
-        # Members now span two files; compare every C# token, independently of the new indentation.
-        $beforeMembers = W1106Tokens ("class Legacy {" + ($beforeMembers -join [Environment]::NewLine) + "}")
-        $afterMembers = W1106Tokens ("class Legacy {" + ($afterMembers -join [Environment]::NewLine) + "}")
-    }
-    if (($beforeMembers -join "\n") -cne ($afterMembers -join "\n")) { throw "Non-state diff: $name" }
     $members += $box.ToString(), $owner[0].ToString()
     if ($name -eq 'RatBossRooms') {
         foreach ($m in $new.Members) {

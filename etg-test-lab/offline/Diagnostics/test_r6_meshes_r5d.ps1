@@ -22,7 +22,7 @@ CheckPath $relay
 CheckPath $packet
 $proto = ReadSource (Join-Path $src 'Networking/EtgMultiplayerProtocol.cs')
 if ($proto -notmatch 'public const byte Revision\s*=\s*255;' -or
-    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*412;') { throw 'Expected wire 255 / compat 412' }
+    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*413;') { throw 'Expected wire 255 / compat 413' }
 $m = (ReadSource (Join-Path $src 'Presentation/EtgMultiplayerPlayerMeshes.cs')).Replace("`r",'')
 $mod = ReadSource (Join-Path $src 'Runtime/EtgMultiplayerMod.cs')
 if (!$mod.Contains('float dt = Time.unscaledDeltaTime;') -or !$mod.Contains('TickPlayerMeshes(dt);')) {

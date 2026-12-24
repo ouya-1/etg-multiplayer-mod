@@ -15,7 +15,7 @@ $wire = (Get-Content -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerKickable
 # Compile the production binding, packet intake, replay tick and reset against small native API stubs.
 $members = foreach ($name in @('KickableBits', 'KickableBinding', 'KickableSnapshot',
     'KickableStartPostfix', 'KickableInWorld', 'FindKickable\(int id\)', 'HandleKickableState',
-    'PositionKickable', 'DeregisterRollingKickable', 'ReplayKickable', 'TickKickables', 'ClearKickables')) {
+    'PositionKickable', 'DeregisterRollingKickable', 'ReplayKickable', 'TickKickables', 'ClearKickables','ApplyKickableRequest')) {
     $match = [regex]::Match($source, '(?ms)(?:^        \[[^\r\n]+\]\r?\n)?^        (?:public|private) [^\r\n]*\b' + $name + '(?=\(|\r?$)[^\r\n]*\r?\n        \{\r?\n.*?^        \}')
     if (!$match.Success) { throw "Production member not found: $name" }
     $match.Value
@@ -30,7 +30,12 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 namespace EtgMultiplayer
 {
-    struct Vector2 { public static Vector2 zero { get { return default(Vector2); } } }
+    struct Vector2 {
+        public float x,y;
+        public float sqrMagnitude { get { return x*x+y*y; } }
+        public static Vector2 zero { get { return default(Vector2); } }
+        public static explicit operator Vector3(Vector2 point) { return new Vector3(point.x,point.y,0); }
+    }
     struct Vector3
     {
         public readonly float x, y, z;
@@ -55,7 +60,10 @@ namespace EtgMultiplayer
         public static FieldInfo Field(Type type, string name) { return type.GetField(name, BindingFlags.NonPublic | BindingFlags.Instance); }
     }
     sealed class Dungeon { public readonly object data = new object(); }
-    sealed class GameManager { public static readonly GameManager Instance = new GameManager(); public Dungeon Dungeon = new Dungeon(); }
+    sealed class GameManager {
+        public static readonly GameManager Instance = new GameManager(); public Dungeon Dungeon = new Dungeon();
+        public KickableObject PrimaryPlayer=new KickableObject(0,0,0,null);
+    }
     sealed class MinorBreakable
     {
         public int instance, id;
@@ -86,7 +94,18 @@ $fixture = @'
         bool TryReplayEnvironmentState(byte[] data) { breaking.minor.IsBroken = true; breakCount++; return true; }
         void ClearPendingEnvironmentReplay(int id) {}
         void EnvironmentLogThrottled(string key, string message) { throw new Exception(message); }
-        void CaptureKickable(KickableBinding binding, bool force) { throw new Exception("Entered host capture"); }
+        const byte EnvironmentAckApplied=1, EnvironmentAckUnknown=2;
+        float kickerX;
+        int captured;
+        bool down;
+        bool IsCoopDown(int slot){return down;}
+        bool TryCoopPosition(int slot,out Vector2 position){position=new Vector2{x=kickerX};return true;}
+        static bool IsFinite(float value){return float.IsFinite(value);}
+        void CaptureKickable(KickableBinding binding, bool force) {
+            Check(hosting && force && requestedKickSlot==1 && kickableState.requestedKickable==binding.item
+                && kickableState.requestedKickerPosition.x==kickerX,"host capture and direction owner");
+            captured++;
+        }
         void ResendKickableStates() { throw new Exception("Entered host resend"); }
 
         static void Check(bool pass, string label) { if (!pass) throw new Exception(label); }
@@ -163,6 +182,18 @@ $fixture = @'
             for (int i = 0; i < 20000; ++i) { snapshot.value.Sequence++; p.TickKickables(0.051f); }
             long delta = GC.GetAllocatedBytesForCurrentThread() - before;
             Check(delta == 0 && snapshot.applied == snapshot.value.Sequence, "warm rolling replay: " + delta);
+            p.hosting=true; p.IsClient=false;
+            var request=KickableWire.Build(Magic,ProtocolRevision,true,new KickableEvent{Id=11,Slot=1,Sequence=2});
+            replacement.transform.position=new Vector3(10.2f,0,0);
+            p.kickerX=9.2f;
+            Check(p.ApplyKickableRequest(request,1)==EnvironmentAckUnknown,"out of reach");
+            p.kickerX=9.8f;
+            p.down=true;
+            Check(p.ApplyKickableRequest(request,1)==EnvironmentAckUnknown,"downed");
+            p.down=false;
+            Check(p.ApplyKickableRequest(request,2)==EnvironmentAckUnknown,"wrong slot");
+            Check(p.ApplyKickableRequest(request,1)==EnvironmentAckApplied && p.captured==1 && p.kickableState.requestedKickable==null,"doorway kick");
+            Check(p.ApplyKickableRequest(request,1)==EnvironmentAckUnknown && p.captured==1,"already rolling");
             return delta;
         }
     }
@@ -175,6 +206,10 @@ $fixture = @'
         internal readonly Sprite sprite = new Sprite();
         internal readonly Animator spriteAnimator = new Animator();
         internal readonly Vfx timerVFX = new Vfx();
+        internal bool enabled=true,activeInHierarchy=true;
+        internal KickableObject gameObject {get{return this;}}
+        internal float GetDistanceToPoint(Vector2 point){return Math.Abs(point.x-transform.position.x);}
+        internal void Interact(KickableObject player){specRigidbody.Velocity=new Vector2{x=1};}
         internal KickableObject(int instance, int id, float x, RoomHandler room)
         {
             m_room = room;

@@ -15,7 +15,7 @@ namespace EtgMultiplayer
         // 可上线的身份，主机在注册点（`EtgMultiplayerMod.cs` 的 `OnEnemyEnabled`）会直接 return，
         // 客机因此从来没有高级体复制体。这里补一条"预制体字段身份"：两端各自在本地用同一个公开
         // 字段解析出同一个预制体，不需要新协议、不改 EnemyGuid 语义。
-        private const string AdvancedDragunResourcePrefix = "etgm-dragun-advanced";
+        private const string AdvancedDragunResourcePrefix = RocketPacketWire.AdvancedDragun;
 
         // #93：幼龙（Baby Dragun）是 `PlayerOrbitalItem.OrbitalPrefab`（`decompiled/PlayerOrbitalItem.cs:6`）
         // 上的环绕体，被原生 `BabyDragunController.BecomeEnemy` 转成敌人

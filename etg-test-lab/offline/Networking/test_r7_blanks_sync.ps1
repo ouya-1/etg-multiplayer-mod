@@ -466,7 +466,7 @@ namespace EtgMultiplayer
             Check(BitConverter.ToUInt32(next, 40) == 1 && BitConverter.ToUInt32(next, 44) == 401,
                 "host must repeat a stable cut for each slot");
             bool rangeValid;
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 412 && next.Length == 52
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 413 && next.Length == 52
                 && next[32] == 0 && BitConverter.ToUInt32(next,28) == 0 && Whole(next) && Range(next,0,next.Length,out rangeValid) && rangeValid,
                 "wire shape or revision");
             WireEnvelope envelope; string error;
@@ -494,7 +494,7 @@ namespace EtgMultiplayer
             h.BeginBlankFloorNamespace(1,2); h.hostFloorCounter = 2;
             Check(h.blankRelays.Count == 0 && BitConverter.ToUInt32(h.Broadcast(1),44) == 1,
                 "prior audience or relay leaked to new floor");
-            Console.WriteLine("PASS 3 #2 before #1, late cut 401, legacy gates and wire 255/412");
+            Console.WriteLine("PASS 3 #2 before #1, late cut 401, legacy gates and wire 255/413");
         }
 
         private static void Rearm() {

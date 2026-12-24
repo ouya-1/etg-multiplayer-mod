@@ -157,7 +157,6 @@ namespace EtgMultiplayer
                 view.UsesDelayedConfiguration = true;
                 view.SpawnsTertiarySet = false;
                 view.ReturnCoopPlayerOnLand = false;
-                view.MimicGuid = null;
                 view.contents = contents;
                 view.pickedUp = false;
                 if (view.spriteAnimator != null)
@@ -174,6 +173,11 @@ namespace EtgMultiplayer
                 view.renderer.enabled = true;
                 view.ConfigureOnPlacement(room);
                 view.ForceConfiguration();
+                if (entry.state.pedestalMimic)
+                {
+                    view.m_isMimic = true;
+                    view.StartCoroutine(view.MimicIdleAnimCR());
+                }
                 view.sprite.UpdateZDepth();
                 if (view.specRigidbody != null)
                 {
@@ -310,6 +314,8 @@ namespace EtgMultiplayer
                     plugin.SendPickupClaim(entry);
                 }
             }
+            else if (entry.state.pedestalMimic)
+                __instance.DoMimicTransformation(__instance.contents);
             else if (plugin.TryAcquireSharedPickup(entry.state, null, player))
             {
                 plugin.CommitHostPickup(entry, 0);
@@ -437,6 +443,8 @@ namespace EtgMultiplayer
                 Minimap.Instance.DeregisterRoomIcon(iconRoom, icon);
                 iconRoomField.SetValue(view, null);
             }
+            if (IsClient && entry.state != null && entry.state.pedestalMimic)
+                UnityEngine.Object.Destroy(view.gameObject);
             entry.pedestal = null;
         }
 

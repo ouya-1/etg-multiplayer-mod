@@ -50,7 +50,7 @@ public static class RoomEntryAudit2699
     public static string[] Project(string[] files, out int negatives)
     {
         ClassDeclarationSyntax core = null, room = null, ledger = null, rules = null;
-        FieldDeclarationSyntax holder = null, sealHolder = null;
+        FieldDeclarationSyntax holder = null, sealHolder = null, timedWave = null;
         ClassDeclarationSyntax sealSnapshot = null;
         MethodDeclarationSyntax entered = null, seal = null, clear = null, key = null;
         foreach (string file in files)
@@ -82,6 +82,7 @@ public static class RoomEntryAudit2699
                 var plugin = Class(root, "EtgMultiplayerPlugin");
                 entered = Method(plugin, "ClientRoomEnteredPostfix"); clear = Method(plugin, "ClearNetworkRooms");
                 key = Method(plugin, "NetworkRoomKey"); room = Class(plugin, "NetworkRoom");
+                timedWave = plugin.Members.OfType<FieldDeclarationSyntax>().Single(field => field.Declaration.Variables.Any(variable => variable.Identifier.ValueText == "TimedWavePending"));
             }
             if (leaf == "EtgMultiplayerModSessionFloorBridge.cs")
             {
@@ -133,7 +134,7 @@ public static class RoomEntryAudit2699
         var reversed = reset.WithBody(reset.Body.WithStatements(SyntaxFactory.List(reset.Body.Statements.Reverse())));
         Need(!Statements(reversed, "pendingClientRoomEntry=null;", "lastClientDoorState=null;"), "missed reversed reset"); negatives++;
 
-        return new[] { string.Join("\n", new SyntaxNode[] { room, holder, sealSnapshot, sealHolder, key, entered, seal }.Select(n => n.ToString())) + "\n" + resetSegment,
+        return new[] { string.Join("\n", new SyntaxNode[] { room, timedWave, holder, sealSnapshot, sealHolder, key, entered, seal }.Select(n => n.ToString())) + "\n" + resetSegment,
             core.ToString() + "\n" + ledger.ToString() + "\n" + rules.ToString() };
     }
 }

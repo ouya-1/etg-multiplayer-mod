@@ -284,6 +284,11 @@ namespace EtgMultiplayer
         internal static void TickParticipantHello(EtgMultiplayerPlugin.ParticipantIdentityPort port, float dt)
         {
             if (!port.IsClient || !port.TransportReady) return;
+            if (port.link == LinkState.Connected && port.connectionRetryCount != 0)
+            {
+                port.connectionRetryTimer = 0f;
+                port.connectionRetryCount = 0;
+            }
             if (port.link == LinkState.Connecting && port.sinceLastRx >= port.PeerTimeout)
             {
                 port.connectionRetryTimer -= dt;
@@ -292,7 +297,7 @@ namespace EtgMultiplayer
                     port.connectionRetryCount++;
                     port.connectionRetryTimer = Mathf.Min(8f, 0.5f * (float)Math.Pow(2, Math.Min(port.connectionRetryCount, 4)));
                     port.runIdentityHello.RequestImmediateHello();
-                    port.LogBoth("Connection retry " + port.connectionRetryCount + " to " + port.manualPeer);
+                    port.LogBoth("Connection retry " + port.connectionRetryCount + " to " + port.RetryTarget);
                 }
             }
             // An unsendable transport must not consume any of the hello interval.

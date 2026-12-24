@@ -106,6 +106,13 @@ namespace EtgMultiplayer
         private readonly Dictionary<IPEndPoint, int> handleIds = new Dictionary<IPEndPoint, int>();
 
         public TransportState State { get { return state; } }
+        internal string DescribeLink(PeerHandle peer)
+        {
+            return "udp=" + state + " local=" + (client == null ? "unbound" : client.Client.LocalEndPoint.ToString())
+                + " target=" + peer.endpoint + " rx=" + PhysicalReceives + " tx=" + SendsSent
+                + "/" + SendsAttempted + " sendFailed=" + SendsFailed + " reset=" + ReceivesConnectionReset
+                + " recvRefused=" + ReceivesRefusedClosed;
+        }
         public int MaxDatagramBytes { get { return maxDatagramBytes; } }
         public UdpClient Client { get { return client; } }
 
@@ -147,7 +154,7 @@ namespace EtgMultiplayer
                     client.Client.SendBufferSize = 1024 * 1024;
                     state = TransportState.Listening;
                     boundPort = port;
-                    log = "UDP_READY requested=" + basePort + " bound=" + port + " pid="
+                    log = "UDP_READY requested=" + basePort + " bound=" + port + " local=" + client.Client.LocalEndPoint + " pid="
                         + System.Diagnostics.Process.GetCurrentProcess().Id + (attempt > 0
                             ? " (auto-avoided " + attempt + " occupied port(s))" : "");
                     return true;

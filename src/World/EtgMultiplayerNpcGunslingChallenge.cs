@@ -56,7 +56,7 @@ namespace EtgMultiplayer
             int key = NetworkRoomKey(target.area.basePosition);
             NetworkRoom state;
             if (!networkRooms.TryGetValue(key, out state) || (state.flags & 16) == 0) return false;
-            if (state.enemies != 0 || (state.flags & 1) != 0 || (state.remoteDoorRevision & 1) != 0) return false;
+            if (RoomCombatPending(state)) return false;
 
             ClientRoomClearWitness witness;
             if (!clientRoomClearWitnesses.TryGetValue(key, out witness) || witness.live != 0) return false;

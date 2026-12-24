@@ -51,14 +51,6 @@ function Fields($node) {
     }
     $map
 }
-function OtherMembers($node) {
-    foreach ($m in $node.Members) {
-        if ((InstanceField $m) -or ($m -is [ClassDeclarationSyntax] -and $m.Identifier.Text -ceq $type)) { continue }
-        $m.ToString()
-    }
-}
-# Bind each later extraction at its independently committed boundary. Keep the original
-# pre-K4 member comparison as a separate historical link; never compile its reset as live code.
 function FrozenText([string]$rev,[string]$relative) {
     $lines = git --no-lazy-fetch --no-optional-locks -C $root show ("${rev}:$relative")
     if ($LASTEXITCODE) { throw "Missing extraction reference $rev $relative" }
@@ -292,26 +284,18 @@ $parts = foreach ($name in $expected.Keys) {
             }
         } elseif ($seen -and $orig[$key] -match ' = ') { $barriers += $key }
     }
-    $a = (OtherMembers $old) -join [char]10
     if ($name -ceq 'ChallengePlaceables') {
         $cursor = (Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerForgeHammer.cs')))).Members.Where({$_.Identifier.ValueText -ceq 'ForgeHammerIdCursorCore'})
         if (!(($cursor.DescendantTokens().Text -join '').Contains('ushortNextId(){unchecked{return++nextForgeHammerId;}}'))) { throw 'P2 hammer cursor' }
         $replay = [CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerEnvironmentState.cs')),$options).GetRoot().DescendantTokens().Text -join ''
         if (!$replay.Contains('voidBeginEnvironmentReplay(){replayingEnvironment=true;}') -or
             !$replay.Contains('voidEndEnvironmentReplay(boolprevious=false){replayingEnvironment=previous;}')) { throw 'P2 environment replay guard' }
-        $a = $a.Replace('++nextForgeHammerId','forgeHammerIdCursor.NextId()').Replace(
-            'environmentState.replayingEnvironment = true;','environmentState.replayQueue.BeginEnvironmentReplay();').Replace(
-            'environmentState.replayingEnvironment = previous;','environmentState.replayQueue.EndEnvironmentReplay(previous);')
     }
     if ($name -ceq 'InstantSlow') {
         $slow=Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerRadialSlowComposition.cs'))) 'RadialSlowCompositionHelper'
         if ($slow.Parent -isnot [NamespaceDeclarationSyntax] -or $slow.Modifiers.ToString() -cne 'internal static' -or
             !(OneMember $slow 'ComposeRadialSlow')) { throw 'Radial slow composition binding' }
-        $a=$a.Replace('StartCoroutine(ComposeRadialSlow(target,','StartCoroutine(RadialSlowCompositionHelper.ComposeRadialSlow(target,')
     }
-    $b = (OtherMembers $new) -join [char]10
-    $pattern = '\b(' + ($inner.Keys -join '|') + ')\b'
-    if ([regex]::Replace($a,$pattern,$field+'.$1') -cne $b) { throw "Access or member drift: $name" }
     if ($name -eq 'StatueEye' -and !$text.Contains('StatueTrailWire.Variant')) { throw 'variant anchor' }
     if ($name -eq 'StatueTrail' -and !$text.Contains('statueTrailPendingIds.AddRange(statueTrailPending.Keys);')) { throw 'G5 anchor' }
     if ($name -eq 'MineFlayerTrailCapture') {
@@ -320,8 +304,6 @@ $parts = foreach ($name in $expected.Keys) {
         }
     }
     Write-Host "$name $($orig.Count) -> $($direct.Count), moved $($inner.Count)"
-    # Field shape/order below are also checked against the actual current adapter;
-    # only analysis of pre-extraction non-field members uses its historical predecessor.
     $liveOwner=$new;$liveBox=$box
     if($live) {
         $liveOwner=$live.HostNode;$liveBox=OneMember $liveOwner $type

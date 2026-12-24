@@ -168,7 +168,7 @@ $members
             $(Extract $rainbow '^        internal bool HasSelected\(Guid owner\).*?^        \}')
         }
         class PickupState {
-            public int pickupId, ammo; public byte kind;
+            public int pickupId, ammo; public byte kind; public float bonusCurse;
             public PickupState CopyForAcquisition() { return (PickupState)MemberwiseClone(); }
         }
         class PickupObjectDatabase {
@@ -396,6 +396,11 @@ $members
                 Check(h.drops.Count==3 && h.Drop(2)==700 && h.Drop(3)==700
                     && h.personalLootTemplates[0].materializedOwners.Count==4,"rainbow backfill rerolled or repeated");
             }
+            var awards=Start(0,0,0);
+            var original=new PickupState {pickupId=702,kind=2,bonusCurse=1.5f};
+            var rolled=awards.RollPersonalRewardState(original,1,"equipment");
+            Check(rolled.pickupId==803 && rolled.bonusCurse==1.5f && original.pickupId==702 && original.bonusCurse==1.5f,
+                "personal roll transfers only the instance bonus; public original remains intact");
             CheckAllPinned();
             CheckCreationThrow(true);
             CheckCreationThrow(false);

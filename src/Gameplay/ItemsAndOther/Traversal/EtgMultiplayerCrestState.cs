@@ -117,7 +117,7 @@ namespace EtgMultiplayer
 
         private static bool CrestDoorInWorld(CrestDoorBinding binding)
         {
-            return binding != null && binding.door != null && binding.door.isActiveAndEnabled
+            return binding != null && binding.door != null
                 && GameManager.HasInstance && binding.dungeon != null
                 && GameManager.Instance.Dungeon == binding.dungeon && binding.dungeon.data != null
                 && binding.dungeon.data.rooms.Contains(binding.room);
@@ -130,12 +130,13 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private static CrestDoorBinding FindCrestDoor(CrestDoorEvent value)
+        private static CrestDoorBinding FindCrestDoor(CrestDoorEvent value, bool includeInactive = false)
         {
             CrestDoorBinding found = null;
             foreach (CrestDoorBinding binding in crestDoorBindings)
             {
-                if (!CrestDoorInWorld(binding) || EnvironmentId(CrestDoorWire.EnvironmentKind, binding.door) != value.Id)
+                if (!CrestDoorInWorld(binding) || (!includeInactive && !binding.door.isActiveAndEnabled)
+                    || EnvironmentId(CrestDoorWire.EnvironmentKind, binding.door) != value.Id)
                     continue;
                 Vector3 position = binding.door.transform.position;
                 if (Math.Abs(position.x - value.X) > 1f / 16f || Math.Abs(position.y - value.Y) > 1f / 16f) continue;
@@ -178,6 +179,7 @@ namespace EtgMultiplayer
             private readonly int floor;
             private List<CrestDoorOffering> offering;
             private bool admitted, ended, disposed;
+            private Vector3 openPosition;
             public CrestDoorOpenObserver(EtgMultiplayerPlugin owner, CrestDoorBinding binding, IEnumerator native)
             {
                 this.owner = owner; this.binding = binding; this.native = native;
@@ -190,48 +192,62 @@ namespace EtgMultiplayer
                 get { try { return native.Current; } catch { binding.failed = true; throw; } }
             }
             public void Reset() { native.Reset(); }
+            private bool CurrentSession()
+            {
+                return Instance == owner && owner.sessionStarted && owner.sessionEpoch == epoch
+                    && owner.crestStateTailState.crestDoorResetSerial == resetSerial
+                    && (owner.IsClient ? owner.myFloor : owner.hostFloorCounter) == floor;
+            }
+            private void FinishSlide()
+            {
+                ended = true;
+                CrestDoorController door = binding.door;
+                if (door == null || door.SarcoRigidbody == null) return;
+                SpeculativeRigidbody body = door.SarcoRigidbody;
+                body.Velocity = Vector2.zero;
+                if (!CrestDoorInWorld(binding)) return;
+                GameManager.Instance.MainCameraController.StopContinuousScreenShake(door);
+                if (!CurrentSession() || (!binding.queued && !(bool)CrestIsOpen.GetValue(door))) return;
+                body.transform.position = openPosition;
+                body.Reinitialize();
+                CrestIsOpen.SetValue(door, true);
+                door.CrestSprite.renderer.enabled = true;
+                binding.completed = CrestDoorNativeFinished(binding);
+                binding.failed = !binding.completed;
+            }
             public bool MoveNext()
             {
                 if (ended) return false;
-                if (!CrestDoorInWorld(binding))
+                if (!CrestDoorInWorld(binding) || !CurrentSession())
                 {
-                    if (admitted) binding.failed = true;
+                    if (admitted) FinishSlide();
                     ended = true;
                     return false;
-                }
-                bool current = Instance == owner && owner.sessionStarted && owner.sessionEpoch == epoch
-                    && owner.crestStateTailState.crestDoorResetSerial == resetSerial
-                    && (owner.IsClient ? owner.myFloor : owner.hostFloorCounter) == floor;
-                if (!current)
-                {
-                    // Finish movement already in progress, but never commit it into a new session.
-                    if (admitted) binding.failed = true;
-                    else { binding.queued = false; ended = true; return false; }
                 }
                 if (!admitted)
                 {
                     if (binding.started || binding.failed) { ended = true; return false; }
+                    openPosition = binding.door.SarcoRigidbody.transform.position + Vector3.down * 2f;
                     binding.started = true;
                     admitted = true;
                 }
+                if (!binding.door.isActiveAndEnabled) { FinishSlide(); return false; }
                 List<CrestDoorOffering> previous = crestDoorOfferingScope;
                 crestDoorOfferingScope = offering;
                 try
                 {
                     if (native.MoveNext()) return true;
-                    ended = true;
-                    binding.completed = !binding.failed && CrestDoorNativeFinished(binding);
-                    if (!binding.completed) binding.failed = true;
+                    FinishSlide();
                     return false;
                 }
-                catch { binding.failed = true; ended = true; throw; }
+                catch { if (!ended) FinishSlide(); throw; }
                 finally { crestDoorOfferingScope = previous; }
             }
             public void Dispose()
             {
                 if (disposed) return;
                 disposed = true;
-                if (admitted && !ended) binding.failed = true;
+                if (admitted && !ended) FinishSlide();
                 ended = true;
                 IDisposable disposable = native as IDisposable;
                 try { if (disposable != null) disposable.Dispose(); }
@@ -286,7 +302,7 @@ namespace EtgMultiplayer
                 CrestDoorTerminal terminal = crestStateTailState.crestDoorTerminals[crestStateTailState.crestDoorCursor++];
                 if (crestStateTailState.crestDoorClock < terminal.retryAt) continue;
                 terminal.retryAt = crestStateTailState.crestDoorClock + 0.75f;
-                CrestDoorBinding binding = FindCrestDoor(terminal.value);
+                CrestDoorBinding binding = FindCrestDoor(terminal.value, true);
                 if (binding == null || binding.started || binding.failed || binding.queued || binding.requestPending
                     || (bool)CrestIsOpen.GetValue(binding.door)) continue;
                 binding.queued = true;

@@ -39,6 +39,8 @@ namespace EtgMultiplayer
             public float damageCooldown;
             public int roomCooldown;
             public int uses;
+            public float bonusCurse;
+            public bool pedestalMimic;
             public List<int> mergedGunIds = new List<int>();
             public List<object> extra = new List<object>();
 
@@ -57,6 +59,14 @@ namespace EtgMultiplayer
                 || pickup is CurrencyPickup || pickup is SilencerItem || pickup is NPCCellKeyItem ? (byte)4
                 : pickup is Gun ? (byte)1 : pickup is PassiveItem ? (byte)2
                 : pickup is PlayerItem ? (byte)3 : (byte)0;
+        }
+
+        private static bool WasPlayerEquipment(PickupObject pickup)
+        {
+            Gun gun = pickup as Gun;
+            if (gun != null) return gun.HasBeenPickedUp;
+            if (pickup is PassiveItem) return (bool)PassivePickedThisRun.GetValue(pickup);
+            return pickup is PlayerItem && (bool)ActivePickedThisRun.GetValue(pickup);
         }
 
         private static PickupState CapturePickupState(PickupObject pickup)
@@ -85,13 +95,38 @@ namespace EtgMultiplayer
             return state;
         }
 
+        private static StatModifier[] EquipmentModifiers(PickupObject pickup)
+        {
+            if (pickup is Gun) return ((Gun)pickup).passiveStatModifiers;
+            if (pickup is PassiveItem) return ((PassiveItem)pickup).passiveStatModifiers;
+            return pickup is PlayerItem ? ((PlayerItem)pickup).passiveStatModifiers : null;
+        }
+
+        private static float AppendedCurse(PickupObject pickup)
+        {
+            StatModifier[] modifiers = EquipmentModifiers(pickup);
+            if (modifiers == null || modifiers.Length == 0) return 0f;
+            PickupObject prefab = PickupObjectDatabase.GetById(pickup.PickupObjectId);
+            if (prefab == null || pickup == prefab) return 0f;
+            StatModifier[] inherent = EquipmentModifiers(prefab);
+            float amount = 0f;
+            for (int index = inherent == null ? 0 : inherent.Length; index < modifiers.Length; index++)
+            {
+                StatModifier modifier = modifiers[index];
+                if (modifier.statToBoost == PlayerStats.StatType.Curse
+                    && modifier.modifyType == StatModifier.ModifyMethod.ADDITIVE) amount += modifier.amount;
+            }
+            return amount;
+        }
+
         private static PickupState CapturePickupStateCore(PickupObject pickup)
         {
             if (pickup == null || EquipmentKind(pickup) == 0) return null;
             PickupState state = new PickupState();
             state.pickupId = pickup.PickupObjectId;
             state.kind = EquipmentKind(pickup);
-            state.flags = (byte)((pickup.HasBeenStatProcessed ? 2 : 0)
+            state.bonusCurse = AppendedCurse(pickup);
+            state.flags = (byte)((WasPlayerEquipment(pickup) ? 1 : 0) | (pickup.HasBeenStatProcessed ? 2 : 0)
                 | (pickup.HasProcessedStatMods ? 4 : 0));
             if (state.kind == 4)
             {
@@ -120,7 +155,6 @@ namespace EtgMultiplayer
                 if (gun.DuctTapeMergedGunIDs != null)
                     for (int i = 0; i < gun.DuctTapeMergedGunIDs.Count && i < 16; i++)
                         state.mergedGunIds.Add(gun.DuctTapeMergedGunIDs[i]);
-                if (gun.HasBeenPickedUp) state.flags |= 1;
                 if (gun.HasEverBeenAcquiredByPlayer) state.flags |= 8;
                 if (gun.IsMinusOneGun) state.flags |= 16;
                 state.ammo = Math.Max(0, gun.ammo);
@@ -128,8 +162,6 @@ namespace EtgMultiplayer
             }
             else
             {
-                FieldInfo picked = pickup is PassiveItem ? PassivePickedThisRun : ActivePickedThisRun;
-                if ((bool)picked.GetValue(pickup)) state.flags |= 1;
                 PlayerItem active = pickup as PlayerItem;
                 if (active != null)
                 {
@@ -150,6 +182,7 @@ namespace EtgMultiplayer
             if (state == null || state.kind < 1 || state.kind > 4 || (state.flags & ~31) != 0 || state.extra.Count > 64)
                 throw new InvalidDataException("Invalid equipment state.");
             int size = PickupStateMinimum + state.mergedGunIds.Count * 2;
+            if (state.pedestalMimic || state.bonusCurse != 0f) size += 5;
             for (int i = 0; i < state.extra.Count; i++)
             {
                 object value = state.extra[i];
@@ -268,6 +301,11 @@ namespace EtgMultiplayer
                     // Payday cache-id strings may be null before StoreData.
                     else writer.Write((byte)5);
                 }
+                if (state.pedestalMimic || state.bonusCurse != 0f)
+                {
+                    writer.Write(state.pedestalMimic);
+                    writer.Write(state.bonusCurse);
+                }
                 if (ground != null && external)
                 {
                     encoded[3] |= CompatPickupWireMap.GroundExternalIdFlag;
@@ -377,7 +415,14 @@ namespace EtgMultiplayer
                     if (state.pickupId == NpcJailKeyId && (state.kind != 4 || state.extra.Count != 1
                         || !(state.extra[0] is int) || (int)state.extra[0] <= 0
                         || (int)state.extra[0] > ushort.MaxValue)) return null;
-                    return stream.Position == stream.Length ? state : null;
+                    if (stream.Position == stream.Length) return state;
+                    if (stream.Length - stream.Position != 5) return null;
+                    byte mimic = reader.ReadByte();
+                    state.bonusCurse = reader.ReadSingle();
+                    if (mimic > 1 || !IsFinite(state.bonusCurse)
+                        || (state.kind == 4 && state.bonusCurse != 0f) || (mimic == 0 && state.bonusCurse == 0f)) return null;
+                    state.pedestalMimic = mimic != 0;
+                    return state;
                 }
             }
             catch (IOException) { return null; }
@@ -422,6 +467,16 @@ namespace EtgMultiplayer
                 if (health != null) { health.healAmount = state.timeCooldown; health.armorAmount = state.roomCooldown; }
                 if (ammo != null && state.uses <= 2) ammo.mode = (AmmoPickup.AmmoPickupMode)state.uses;
                 return;
+            }
+            if (state.bonusCurse != 0f && AppendedCurse(pickup) == 0f)
+            {
+                StatModifier[] modifiers = EquipmentModifiers(pickup);
+                Array.Resize(ref modifiers, modifiers == null ? 1 : modifiers.Length + 1);
+                modifiers[modifiers.Length - 1] = new StatModifier { statToBoost = PlayerStats.StatType.Curse,
+                    modifyType = StatModifier.ModifyMethod.ADDITIVE, amount = state.bonusCurse };
+                if (pickup is Gun) ((Gun)pickup).passiveStatModifiers = modifiers;
+                else if (pickup is PassiveItem) ((PassiveItem)pickup).passiveStatModifiers = modifiers;
+                else ((PlayerItem)pickup).passiveStatModifiers = modifiers;
             }
             if (!acquired) pickup.HasBeenStatProcessed = (state.flags & 2) != 0;
             pickup.HasProcessedStatMods = (state.flags & 4) != 0;

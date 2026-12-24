@@ -21,8 +21,8 @@ CheckPath $meshes
 CheckPath $proto
 $protocol = [IO.File]::ReadAllText($proto)
 if ($protocol -notmatch '(?m)^\s*public const byte Revision\s*=\s*255;' -or
-    $protocol -notmatch '(?m)^\s*public const int CompatibilityRevision\s*=\s*412;') {
-    throw 'Expected wire 255 / compatibility 412'
+    $protocol -notmatch '(?m)^\s*public const int CompatibilityRevision\s*=\s*413;') {
+    throw 'Expected wire 255 / compatibility 413'
 }
 $mesh = [IO.File]::ReadAllText($meshes)
 function Slice([string]$from, [string]$until) {
@@ -260,7 +260,7 @@ class BeamTest {
         acceptOwner=false;
         Check(!Receive(lastStraight),"missing owner");
         acceptOwner=true; mySlot=1;
-        Console.WriteLine("PASS wire 255/412: straight/generic parity, ownership, stale and malformed input");
+        Console.WriteLine("PASS wire 255/413: straight/generic parity, ownership, stale and malformed input");
         Hot(256);
         PlayerMeshFrame frame=local.frame;
         Vector3[] v=frame.vertices; Vector2[] uv=frame.uv; Color32[] c=frame.colors;
