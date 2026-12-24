@@ -751,10 +751,9 @@
       "capabilities": [
         "offline",
         "source",
-        "compiler",
-        "scratch"
+        "compiler"
       ],
-      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+      "review": "Runs the smoke host and replay with synthetic peers, batch and control budget mutations, floor and draw controls."
     },
     {
       "path": "offline/Gameplay/test_3328_robotech_range.ps1",
@@ -2642,7 +2641,7 @@
         "source",
         "compiler"
       ],
-      "review": "Validates enemy smoke capture and historical ownership against the production state bindings."
+      "review": "Checks per-instance isolation, trap deduplication, camera release and the smoke host, transport and replay."
     },
     {
       "path": "offline/Gameplay/test_track_n3_state.ps1",
@@ -4343,6 +4342,15 @@
         "compiler"
       ],
       "review": "Compares authored-audio packet bytes, coordinate boundaries and allocation against the prior encoder."
+    },
+    {
+      "path": "offline/Presentation/test_bashellisk_death_sampling.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises death sampling, registered effects, pooled foreign impacts and rejected owned resources."
     },
     {
       "path": "offline/Presentation/test_p3_mineflayer_visuals.ps1",
@@ -6548,6 +6556,15 @@
         "compiler"
       ],
       "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_trap_replay_window.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises deferred trap expiry, snapshot retries, persistent switch matching and floor/session isolation."
     },
     {
       "path": "offline/World/test_v8_c1_environment_attribution.ps1",
