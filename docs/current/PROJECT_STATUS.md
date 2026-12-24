@@ -1,5 +1,7 @@
 # 当前项目状态
 
+[#3486 性能一波](steam-stutter-audit-20261120.md)：E4 候选，未合入；二波待门禁。
+
 ## 兼容与武器
 
 [#3418 矩阵](mod-compat-matrix.md) · [限制](mod-compat-runtime-limits.md)：十批 374 有载荷包/214 托管 DLL，另 2 空壳，开放 4/5。#3475–79 引擎提示、旧件退订、零伤请求、拖拽未随 414 发行。停其他联机、CoopBot、Versus、AllFloorsSafety、GGV Goop；避开 CC 重名。

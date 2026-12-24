@@ -60,7 +60,7 @@ namespace EtgMultiplayer {
         public int creates;
         public void Validate(J j){ClientJournalCodecPolicy.ValidateWorld(j,4);ClientJournalCodecPolicy.ValidateWatermarks(j);}
         public J Create(){creates++;return new J();}
-        public byte[] EncodeInventory(J j,RecoveryPickupRefs r){return new byte[]{42};}
+        public void WriteInventory(BinaryWriter writer,J journal,RecoveryPickupRefs refs){writer.Write((byte)42);}
         public void DecodeInventory(J j,byte[] data,RecoveryPickupRefs r){if(data.Length!=1||data[0]!=42)throw new InvalidDataException();}
         public void WriteBody(BinaryWriter w,J j,RecoveryPickupRefs r){w.Write((byte)68);}
         public void ReadBody(BinaryReader r,J j,RecoveryPickupRefs refs){if(r.ReadByte()!=68)throw new InvalidDataException();}

@@ -93,6 +93,7 @@ $fixture += Part World 'private SendResult SendWrappedPoseForOrigin(' 'private v
 $fixture += Part World 'private bool IsWorldSessionEnvelopeReady(' 'private bool BroadcastWorldPacket('
 $fixture += Part World 'private void SendWorldPacket(' '// P4 (plan 10.3)'
 $fixture += Part World 'private void DispatchWorldEnvelope(' '// HandleWorldPacket itself has Harmony prefixes.'
+$fixture += [IO.File]::ReadAllText("$PSScriptRoot/../Networking/fixtures/WorldUnrelatedDelivery.cs.inc")
 $slot = Part Session 'bool firstSlotAssignment = mySlot == 0;' 'if (data[6] == 2 && (!sessionStarted'
 $fixture += @'
         private readonly OriginBindingTable originBindings = new OriginBindingTable();

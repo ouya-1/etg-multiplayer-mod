@@ -89,7 +89,9 @@ namespace EtgMultiplayer
         private struct PeerHandle { public int Id; }
         private sealed class Peer {}
         private struct WireEnvelope { internal int InnerOffset, InnerLength; internal uint OriginBindingId; }
-        private sealed class Replay { internal void AdmitWorldEnvelope(uint origin) {} }
+        private int envelopeDispatchDepth;
+        private uint currentEnvelopeBinding { get { return worldReplayOrigin.Binding; } }
+        private sealed class Replay { internal uint Binding; internal void AdmitWorldEnvelope(uint origin) { Binding = origin; } }
         private readonly Replay worldReplayOrigin = new Replay();
         private readonly PeerHandle manualPeer = new PeerHandle { Id = 2 };
         private const byte MsgGoopChunk = 0x4e;

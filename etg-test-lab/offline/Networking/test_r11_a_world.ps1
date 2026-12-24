@@ -302,6 +302,7 @@ $cs += @'
         DispatchWorldEnvelope(data,from,e,null,0);
     }
 '@
+$cs += [IO.File]::ReadAllText("$PSScriptRoot/fixtures/WorldUnrelatedDelivery.cs.inc")
 $cs += $r11World
 $cs += @'
     }

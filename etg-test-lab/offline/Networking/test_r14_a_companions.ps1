@@ -97,6 +97,7 @@ $parts=@(
     (Slice (Product BossFlagProgress) 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress')
     (Slice $w 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided')
     (Block $w 'private void DispatchWorldEnvelope(')
+    [IO.File]::ReadAllText("$PSScriptRoot/fixtures/WorldUnrelatedDelivery.cs.inc")
     (Block $w 'private bool TryGetClientWorldSender(')
     (Block (Product BigShotgun) 'private Peer PlayerShotPeer(')
     (Block (Product BigShotgun) 'private bool PlayerShotPeerOnFloor(')

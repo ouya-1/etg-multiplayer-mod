@@ -134,6 +134,7 @@ $cs+=Member World 'private SendResult SendWrappedPoseForOrigin('
 $cs+=Member World 'private bool IsWorldSessionEnvelopeReady('
 $cs+=Member World 'private ushort CurrentWorldFloor('
 $cs+=Member World 'private void SendWorldPacket('
+$cs += [IO.File]::ReadAllText("$PSScriptRoot/fixtures/WorldUnrelatedDelivery.cs.inc")
 $cs+=Part World 'private void DispatchWorldEnvelope(' '// HandleWorldPacket itself has Harmony prefixes.'
 $cs+=Part OldIdentity '[StructLayout(LayoutKind.Explicit)]' '// 15: enemy snapshots'
 $cs+=Part OldIdentity 'private bool contentFingerprintReady;' 'private uint contentFingerprint;'

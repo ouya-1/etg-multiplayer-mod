@@ -16,6 +16,7 @@ namespace EtgMultiplayer
 
         private sealed class EnemyViewsState
         {
+            internal readonly PoseBufferSlot viewportSend = new PoseBufferSlot(PlayerViewportSize);
             internal uint localViewportSequence;
             internal float viewportSendTimer;
             internal long playerViewportAccepted, remoteEnemyViewportScopes;
@@ -67,18 +68,17 @@ namespace EtgMultiplayer
         [ThreadStatic]
         private static EnemyViewportScope enemyViewportScope;
 
-        private static byte[] BuildPlayerViewport(byte slot, Guid process, uint sequence, Rect bounds)
+        private static void BuildPlayerViewport(byte slot, Guid process, uint sequence, Rect bounds, byte[] packet)
         {
-            byte[] packet = new byte[PlayerViewportSize];
             ProjectileWire.WriteUInt32(packet, 0, Magic);
-            packet[4] = MsgPlayerViewport; packet[5] = slot; packet[7] = ProtocolRevision;
-            Array.Copy(process.ToByteArray(), 0, packet, 8, 16);
+            packet[4] = MsgPlayerViewport; packet[5] = slot; packet[6] = 0; packet[7] = ProtocolRevision;
+            if (EnvelopeCodec.ReadGuid(packet, 8) != process)
+                Array.Copy(process.ToByteArray(), 0, packet, 8, 16);
             ProjectileWire.WriteUInt32(packet, 24, sequence);
             ProjectileWire.WriteSingle(packet, 28, bounds.xMin);
             ProjectileWire.WriteSingle(packet, 32, bounds.yMin);
             ProjectileWire.WriteSingle(packet, 36, bounds.xMax);
             ProjectileWire.WriteSingle(packet, 40, bounds.yMax);
-            return packet;
         }
 
         private static bool IsCompletePlayerViewport(byte[] packet)
@@ -107,9 +107,14 @@ namespace EtgMultiplayer
             enemyViewsState.viewportSendTimer = 0.1f;
             Vector2 lower = BraveUtility.ViewportToWorldpoint(Vector2.zero, ViewportType.Gameplay);
             Vector2 upper = BraveUtility.ViewportToWorldpoint(Vector2.one, ViewportType.Gameplay);
-            byte[] packet = BuildPlayerViewport(mySlot, connectionProcessId, ++enemyViewsState.localViewportSequence,
-                Rect.MinMaxRect(lower.x, lower.y, upper.x, upper.y));
-            if (IsCompletePlayerViewport(packet)) SendWorldPacket(packet, manualPeer);
+            byte[] packet = enemyViewsState.viewportSend.Rent(PlayerViewportSize);
+            try
+            {
+                BuildPlayerViewport(mySlot, connectionProcessId, ++enemyViewsState.localViewportSequence,
+                    Rect.MinMaxRect(lower.x, lower.y, upper.x, upper.y), packet);
+                if (IsCompletePlayerViewport(packet)) SendWorldPacket(packet, manualPeer);
+            }
+            finally { enemyViewsState.viewportSend.Return(packet); }
         }
 
         private void HandlePlayerViewport(byte[] packet, Peer peer)

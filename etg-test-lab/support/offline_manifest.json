@@ -2,6 +2,26 @@
   "schemaVersion": 1,
   "tests": [
     {
+      "path": "offline/Networking/test_synchronous_wire_allocations.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Runs production packing, pose slot, envelope, mesh range and Goop codec in memory with five strict warm allocation rounds."
+    },
+    {
+      "path": "offline/Networking/test_world_delivery_allocations.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Exercises synchronous client delivery, relay and deferred ownership, Goop gaps and sight replay against managed ports."
+    },
+    {
+      "path": "offline/Presentation/test_presentation_hot_paths.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Uses managed mesh, renderer and send doubles for topology order, nested pickup scans, viewport identity and allocation checks."
+    },
+    {
+      "path": "offline/Session/test_recovery_hot_paths.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks room bindings, checkpoint transfers, compression and journal publication with a managed in-memory writer and transport."
+    },
+    {
       "path": "offline/Gameplay/test_duel_hit_batch.ps1",
       "capabilities": ["offline", "source", "compiler", "scratch"],
       "review": "Checks batch-start duel eligibility, mutual hits, deduplication, retirement and overtime."

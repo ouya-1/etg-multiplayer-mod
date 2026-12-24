@@ -317,6 +317,7 @@ namespace EtgMultiplayer {
         'private byte[] BorrowEnvelopeInnerBuffer(','private static bool TryPrepareWorldEnvelope(',
         'private void DispatchWorldEnvelope(','private bool AdmitWorldEnvelope(',
         'private void DeliverWorldInner(') { Member World $signature }
+    [IO.File]::ReadAllText("$PSScriptRoot/../Networking/fixtures/WorldUnrelatedDelivery.cs.inc")
     (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.WorldEnvelopeStatus').Source
     (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.WorldEnvelopeReceiver').Source
     $playerPort = R23Node ActiveEffectFeedback EtgMultiplayerPlugin PlayerPacketAccess -Syntax

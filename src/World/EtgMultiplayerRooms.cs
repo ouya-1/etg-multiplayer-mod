@@ -1460,38 +1460,38 @@ namespace EtgMultiplayer
             if (!sessionStarted || room == null || room.area == null) return;
             if (IsClient && (flags & 16) != 0 && !IsPermanentSecretRoom(room))
                 ghostExploredRooms.Add(room);
-            if (!room.RevealedOnMap && !room.IsSecretRoom
-                && ((flags & (2 | 32)) != 0 || ghostExploredRooms.Contains(room))
-                && Minimap.Instance != null && room.OverrideTilemap == null)
+            if (!room.RevealedOnMap)
             {
-                try { Minimap.Instance.RevealMinimapRoom(room, true, true, false); }
+                if (room.IsSecretRoom || ((flags & (2 | 32)) == 0 && !ghostExploredRooms.Contains(room))) return;
+                Minimap map = Minimap.Instance;
+                if (map == null || room.OverrideTilemap != null) return;
+                try { map.RevealMinimapRoom(room, true, true, false); }
                 catch (Exception e) { LogBoth("Remote minimap reveal failed: " + e.Message); }
             }
             // This must not be inside the one-time reveal: clear and registration may arrive later.
-            if (room.RevealedOnMap) ReconcileMapTeleporter(room);
+            ReconcileMapTeleporter(room);
         }
 
-        internal bool IsNetworkRoomSealedOrOccupied(RoomHandler room)
+        internal bool IsNetworkRoomSealedOrOccupied(RoomHandler room, bool blockUnknown = false)
         {
             if (!IsClient || room == null) return false;
             NetworkRoom state;
-            if (!networkRooms.TryGetValue(NetworkRoomKey(room.area.basePosition), out state)) return false;
+            if (!networkRooms.TryGetValue(NetworkRoomKey(room.area.basePosition), out state)) return blockUnknown;
             return MinimapCoopRules.ShouldBlockClientRemoteTeleporterByNetworkState(
                 true, true, (state.flags & 1) != 0, state.enemies);
         }
 
-        private bool MapTeleportRoomOpen(RoomHandler room)
+        private bool MapTeleportRoomOpen(RoomHandler room, bool requireNetworkState = false)
         {
             return room != null && room.area != null && !room.IsSealed
                 && !room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)
-                && !IsNetworkRoomSealedOrOccupied(room);
+                && !IsNetworkRoomSealedOrOccupied(room, requireNetworkState);
         }
 
         internal bool IsNetworkRoomAuthoritativelyCleared(RoomHandler room)
         {
             // On replicas, absence of a known blocker is not proof that a dormant pad is safe.
-            return MapTeleportRoomOpen(room) && (!IsClient
-                || networkRooms.ContainsKey(NetworkRoomKey(room.area.basePosition)));
+            return MapTeleportRoomOpen(room, true);
         }
     }
 }

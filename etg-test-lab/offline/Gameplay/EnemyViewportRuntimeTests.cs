@@ -11,7 +11,9 @@ public sealed partial class RuntimeSmokeTests
 {
     private static byte[] ViewportMessage(byte slot, Guid process, uint sequence, Rect bounds)
     {
-        return (byte[])PickupStaticCall("BuildPlayerViewport", slot, process, sequence, bounds);
+        var packet = new byte[44];
+        PickupStaticCall("BuildPlayerViewport", slot, process, sequence, bounds, packet);
+        return packet;
     }
 
     private void TestRemoteViewport(AIActor enemy, SpeculativeRigidbody body, UdpClient sender, IDictionary connections)

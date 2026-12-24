@@ -838,6 +838,8 @@ namespace EtgMultiplayer
             DispatchWorldEnvelope(packet, source, envelope, ownedInner, batchCount);
         }
 
+        private int envelopeDispatchDepth;
+
         private void DispatchWorldEnvelope(byte[] packet, PeerHandle source, WireEnvelope envelope,
             byte[] ownedInner, int batchCount)
         {
@@ -846,39 +848,48 @@ namespace EtgMultiplayer
             bool posePayload;
             if (!AdmitWorldEnvelope(envelope, innerType, out posePayload)) return;
 
+            uint previousBinding = currentEnvelopeBinding;
             worldReplayOrigin.AdmitWorldEnvelope(envelope.OriginBindingId);
-            if (posePayload)
+            envelopeDispatchDepth++;
+            try
             {
-                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.PoseRoute);
-                ApplyEnvelopedRemotePose(packet, source, envelope);
-                return;
-            }
-            if (IsClient)
-            {
-                if (!source.Equals(manualPeer))
+                if (posePayload)
                 {
-                    TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Source);
-                    // R6-P12: same uncounted source gate as HandlePacket's, one layer
-                    // deeper - counted so "read from the socket but never dispatched"
-                    // can be attributed to the endpoint the datagram actually came from.
-                    envSrcMismatch++;
-                    if (innerType == MsgGoopChunk) envSrcMismatchChunk++;
+                    TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.PoseRoute);
+                    ApplyEnvelopedRemotePose(packet, source, envelope);
                     return;
                 }
-                // R6-P12: the last point before the dispatch chain, counted for the
-                // baseline chunk type so "entered the envelope handler" and "reached
-                // the dispatch" can be compared directly.
-                if (innerType == MsgGoopChunk) envChunkToDispatch++;
-                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Dispatch);
+                if (IsClient)
+                {
+                    if (!source.Equals(manualPeer))
+                    {
+                        TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Source);
+                        // R6-P12: same uncounted source gate as HandlePacket's, one layer
+                        // deeper - counted so "read from the socket but never dispatched"
+                        // can be attributed to the endpoint the datagram actually came from.
+                        envSrcMismatch++;
+                        if (innerType == MsgGoopChunk) envSrcMismatchChunk++;
+                        return;
+                    }
+                    // R6-P12: the last point before the dispatch chain, counted for the
+                    // baseline chunk type so "entered the envelope handler" and "reached
+                    // the dispatch" can be compared directly.
+                    if (innerType == MsgGoopChunk) envChunkToDispatch++;
+                    TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Dispatch);
+                }
+                if (batchCount != 0)
+                {
+                    Peer connection;
+                    if (IsClient || TryGetClientWorldSender(source, innerType, out connection))
+                        DispatchStateCoalescedBatch(packet, source, IsClient, batchCount);
+                    return;
+                }
+                DeliverWorldInner(packet, source, innerOffset, envelope.InnerLength, innerType, ownedInner);
             }
-            if (batchCount != 0)
+            finally
             {
-                Peer connection;
-                if (IsClient || TryGetClientWorldSender(source, innerType, out connection))
-                    DispatchStateCoalescedBatch(packet, source, IsClient, batchCount);
-                return;
+                if (--envelopeDispatchDepth != 0) worldReplayOrigin.AdmitWorldEnvelope(previousBinding);
             }
-            DeliverWorldInner(packet, source, innerOffset, envelope.InnerLength, innerType, ownedInner);
         }
 
         private bool AdmitWorldEnvelope(WireEnvelope envelope, byte innerType, out bool posePayload)
@@ -980,7 +991,12 @@ namespace EtgMultiplayer
                     finally { slot.Return(inner); }
                     return;
                 }
-                else inner = PacketInput.CopyOwned(packet, innerOffset, innerLength);
+                else
+                {
+                    if (IsClient && ingressRoutes.TryDeliverClientSlice(new ProtocolIngressPort(this), packet,
+                        innerOffset, innerLength, innerType, source, false)) return;
+                    inner = PacketInput.CopyOwned(packet, innerOffset, innerLength);
+                }
             }
             if (IsClient) DispatchClientWorldPacket(inner, source);
             else HandleClientWorldPacket(inner, source);

@@ -65,6 +65,7 @@ $holes = @(
     Member World 'private bool AdmitWorldEnvelope('
     Member World 'private void DeliverWorldInner('
     Member World 'private void DispatchWorldEnvelope('
+    [IO.File]::ReadAllText("$PSScriptRoot/../Networking/fixtures/WorldUnrelatedDelivery.cs.inc")
     Member World 'private bool TryGetClientWorldSender('
     Get-B09WorldUplink $world 'packet[4] == MsgBlackHoleState || packet[4] == MsgBlackHoleEnd'
     (Slice $a 'const int PacketSize=' 'class AdrenalineRoomState').Replace('sessionEpoch=4,currentEnvelopeBinding;', 'sessionEpoch=4;').Replace('applyingEffectAttributionSlot,','')
