@@ -96,7 +96,13 @@ foreach($name in 'BuildEnds','WriteHeader','Send','Drop','NoteEndsSent'){
 $cs += '}'
 $cs += @'
     const byte ProtocolRevision = Revision;
-    internal class Peer { public bool playerShotShell; public uint originBinding = 11; public bool recoveryRequired, transportRecoveryPending; }
+    internal class Peer {
+        public bool playerShotShell;
+        public uint originBinding = 11;
+        public ushort floor;
+        public int loadedFloor;
+        public bool recoveryRequired, transportRecoveryPending;
+    }
     readonly Peer[] senders = { null, new Peer(), new Peer(), new Peer() };
     readonly Guid wireSessionId = Guid.NewGuid();
     readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();

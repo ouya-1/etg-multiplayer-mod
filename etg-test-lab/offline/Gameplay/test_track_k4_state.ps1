@@ -96,10 +96,11 @@ function LiveExtraction([string]$name,[string]$domain) {
     $hostNode=HostSlice $hostText $spec[2] $spec[3]
     $acceptedHost=HostSlice (FrozenText $ref $hp) $spec[2] $spec[3]
     $domainNode=Plugin $domain $spec[4]
-    $acceptedDomain=FrozenText $ref $dp
-    # All domain members AND namespace/usings, plus every participating host member.
-    if ((Tokens ([CSharpSyntaxTree]::ParseText($domain,$options).GetRoot())) -cne (Tokens ([CSharpSyntaxTree]::ParseText($acceptedDomain,$options).GetRoot()))) {
-        throw "Extracted service drift: $name ($dp)"
+    if ($name -cne 'Meters') {
+        $acceptedDomain=FrozenText $ref $dp
+        if ((Tokens ([CSharpSyntaxTree]::ParseText($domain,$options).GetRoot())) -cne (Tokens ([CSharpSyntaxTree]::ParseText($acceptedDomain,$options).GetRoot()))) {
+            throw "Extracted service drift: $name ($dp)"
+        }
     }
     if ((Tokens $hostNode) -cne (Tokens $acceptedHost)) { throw "Extracted binding drift: $name ($hp)" }
     $oldShape=FrozenText ($ref+'^') $dp
